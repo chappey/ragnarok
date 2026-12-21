@@ -172,6 +172,8 @@ monitor_selftest :: proc "contextless" (_: []string) {
 	timed_out := !mmio_wait32("self-test, expected", u64(uintptr(&never)), 1, 1, 10)
 	report("bounded wait", timed_out && tsc_us() - begin >= 10_000)
 
+	report("usb interval", xhci_interval(1, 10) == 6 && xhci_interval(1, 255) == 10 && xhci_interval(3, 4) == 3)
+
 	free := g_pmm_free_pages
 	address := pmm_alloc_contiguous(4)
 	ok := address != 0 && g_pmm_free_pages == free - 4

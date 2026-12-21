@@ -20,6 +20,7 @@ SMOKE_EXPECTED :: []string{
 	"breakpoint: PASS",
 	"timer: PASS",
 	"bounded wait: PASS",
+	"usb interval: PASS",
 	"dma memory: PASS",
 	"NVMe SSD",
 	"[0] nvme",

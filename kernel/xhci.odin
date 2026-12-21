@@ -261,6 +261,19 @@ xhci_zero_page :: proc "contextless" (phys: u64) {
 	}
 }
 
+// xHCI 1.2, 6.2.3.6: the interval is 2^n * 125 us. Low and full speed devices count in
+// milliseconds and are rounded down; faster ones already give the exponent, plus one.
+xhci_interval :: proc "contextless" (speed: u32, b_interval: u8) -> u32 {
+	if speed > 2 {
+		return u32(clamp(b_interval, 1, 16)) - 1
+	}
+	n := u32(3) // 1 ms
+	for n < 10 && (u32(1) << (n - 2)) <= u32(b_interval) {
+		n += 1
+	}
+	return n
+}
+
 xhci_attach_device :: proc "contextless" (
 	root_port: u32,
 	route_string: u32,
@@ -479,29 +492,13 @@ xhci_attach_device :: proc "contextless" (
 
 	xhci_zero_page(in_ctx)
 
-	xhci_iv := u32(6)
-	if speed <= 2 {
-		ms := u32(kbd_interval)
-		if ms < 1 { ms = 1 }
-		iv := u32(3)
-		for (u32(1) << (iv - 3)) < ms && iv < 10 {
-			iv += 1
-		}
-		xhci_iv = iv
-	} else {
-		iv := u32(kbd_interval)
-		if iv >= 1 && iv <= 16 {
-			xhci_iv = iv - 1
-		}
-	}
-
 	xhci_ctx_dw(in_ctx, 0, 1)^ = (1 << 0) | (u32(1) << dci)
 	xhci_ctx_dw(in_ctx, 1, 0)^ = (dci << 27) | (speed << 20) | route
 	xhci_ctx_dw(in_ctx, 1, 1)^ = root_port << 16
 	xhci_ctx_dw(in_ctx, 1, 2)^ = tt_dw2
 
 	ep_ctx_idx := u64(1 + dci)
-	xhci_ctx_dw(in_ctx, ep_ctx_idx, 0)^ = xhci_iv << 16
+	xhci_ctx_dw(in_ctx, ep_ctx_idx, 0)^ = xhci_interval(speed, kbd_interval) << 16
 	xhci_ctx_dw(in_ctx, ep_ctx_idx, 1)^ = (u32(3) << 1) | (u32(7) << 3) | (u32(kbd_mps) << 16)
 	xhci_ctx_dw(in_ctx, ep_ctx_idx, 2)^ = u32((int_pg & 0xFFFF_FFFF) | 1)
 	xhci_ctx_dw(in_ctx, ep_ctx_idx, 3)^ = u32(int_pg >> 32)
