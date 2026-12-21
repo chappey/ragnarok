@@ -63,4 +63,6 @@ The kernel is one package today. It is split as the roadmap reaches each part, a
 
 ## Tools
 
-`tools/` is the only harness; there are no scripts. It assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
+`tools/` is the only harness; there are no scripts. On Windows it assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
+
+What differs between build hosts lives in `host_windows.odin` and `host_linux.odin`. The Linux file compiles but has not been tried on a machine.

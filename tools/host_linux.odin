@@ -1,0 +1,48 @@
+package tools
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+
+// Not tried on a Linux machine yet: it compiles, and says what is missing.
+
+// The compiler does not ship these here; the distribution does
+NASM     :: "nasm"
+LLD_LINK :: "lld-link"
+
+FIRMWARE :: []string{
+	"/usr/share/edk2/ovmf/OVMF_CODE.fd",     // Fedora
+	"/usr/share/OVMF/OVMF_CODE_4M.fd",       // Debian and Ubuntu
+	"/usr/share/edk2/x64/OVMF_CODE.4m.fd",   // Arch
+}
+
+host_check_build :: proc() {
+	for tool in ([]string{"odin", NASM, LLD_LINK}) {
+		if find_on_path(tool) == "" {
+			fail("'%s' is not on PATH", tool)
+		}
+	}
+}
+
+host_find_qemu :: proc() -> (qemu, firmware: string) {
+	qemu = find_on_path("qemu-system-x86_64")
+	if qemu == "" {
+		fail("qemu-system-x86_64 is not on PATH")
+	}
+	for path in FIRMWARE {
+		if os.exists(path) {
+			return qemu, path
+		}
+	}
+	fail("no UEFI firmware found; install your distribution's OVMF package")
+}
+
+find_on_path :: proc(name: string) -> string {
+	dirs := os.get_env("PATH", context.allocator)
+	for dir in strings.split_iterator(&dirs, ":") {
+		if path := fmt.tprintf("%s/%s", dir, name); os.is_file(path) {
+			return path
+		}
+	}
+	return ""
+}

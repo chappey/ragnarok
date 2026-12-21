@@ -10,10 +10,6 @@ EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
 
-// Both ship with the compiler
-NASM     :: ODIN_ROOT + "bin/nasm/windows/nasm.exe"
-LLD_LINK :: ODIN_ROOT + "bin/lld-link.exe"
-
 KERNEL_FLAGS :: []string{
 	"-target:freestanding_amd64_win64",
 	"-build-mode:obj",
@@ -94,6 +90,7 @@ concat :: proc(parts: ..[]string) -> []string {
 }
 
 build_kernel :: proc(debug := false) {
+	host_check_build()
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, KERNEL_FLAGS, {"-debug"} if debug else {}))
@@ -121,13 +118,7 @@ build_image :: proc() {
 
 // Builds everything and returns the QEMU command line shared by all VM commands.
 prepare_vm :: proc(debug := false) -> []string {
-	// The QEMU installer does not add itself to PATH
-	dir := fmt.tprintf("%s/qemu", os.get_env("ProgramFiles", context.allocator))
-	qemu := fmt.tprintf("%s/qemu-system-x86_64.exe", dir)
-	firmware := fmt.tprintf("%s/share/edk2-x86_64-code.fd", dir)
-	if !os.exists(firmware) {
-		fail("UEFI firmware not found at %s (is QEMU installed? see README.md)", firmware)
-	}
+	qemu, firmware := host_find_qemu()
 	build_kernel(debug)
 	build_image()
 	return concat({
