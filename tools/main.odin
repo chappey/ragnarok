@@ -137,7 +137,7 @@ prepare_vm :: proc(debug := false) -> []string {
 		"-nodefaults", "-vga", "std", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
-		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1",
+		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 	})

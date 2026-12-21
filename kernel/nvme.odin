@@ -47,6 +47,7 @@ NVMe_Queue :: struct {
 	cq_head: u16,
 	phase:   u16,
 	qid:     u16,
+	depth:   u16,
 }
 
 NVMe_Ctrl :: struct {
@@ -69,7 +70,7 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 
 	sq := ([^]NVMe_SQE)(uintptr(q.sq_phys))
 	sq[q.sq_tail] = cmd^
-	q.sq_tail = (q.sq_tail + 1) % NVME_Q_DEPTH
+	q.sq_tail = (q.sq_tail + 1) % q.depth
 
 	arch_mfence()
 	sq_db := c.bar0 + 0x1000 + u64(2 * q.qid) * c.stride
@@ -83,7 +84,7 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 		if (cqe.status & 1) == q.phase {
 			ok := ((cqe.status >> 1) == 0)
 			q.cq_head += 1
-			if q.cq_head == NVME_Q_DEPTH {
+			if q.cq_head == q.depth {
 				q.cq_head = 0
 				q.phase ~= 1
 			}
@@ -153,6 +154,13 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	// NVMe Base 2.4, 3.1.4 (CAP.TO): the controller states its worst-case time, in 500 ms units.
 	ready_ms := max((cap >> 24) & 0xFF, 1) * 500
 
+	// NVMe Base 2.4, 3.1.4 (CAP.MPSMIN, CAP.MQES): the smallest page and the longest I/O queue.
+	if ((cap >> 48) & 0xF) != 0 {
+		klog_line("WARN", "NVMe: no support for 4 KiB pages")
+		return
+	}
+	io_depth := u16(min((cap & 0xFFFF) + 1, u64(NVME_Q_DEPTH)))
+
 	// 1. Disable the controller. An earlier reset may still be running, so wait even if it is off.
 	cc := mmio_read32(bar0 + 0x14)
 	if (cc & 1) != 0 {
@@ -187,8 +195,8 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	g_nvme_ctrls[idx] = NVMe_Ctrl{
 		bar0     = bar0,
 		stride   = stride,
-		admin_q  = NVMe_Queue{sq_phys = asq, cq_phys = acq, phase = 1, qid = 0},
-		io_q     = NVMe_Queue{sq_phys = isq, cq_phys = icq, phase = 1, qid = 1},
+		admin_q  = NVMe_Queue{sq_phys = asq, cq_phys = acq, phase = 1, qid = 0, depth = NVME_Q_DEPTH},
+		io_q     = NVMe_Queue{sq_phys = isq, cq_phys = icq, phase = 1, qid = 1, depth = io_depth},
 		dma_phys = dma,
 	}
 	c := &g_nvme_ctrls[idx]
@@ -205,13 +213,19 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	}
 	ns_ptr := ([^]u8)(uintptr(dma))
 	nsze := (^u64)(uintptr(dma))^
-	flbas := ns_ptr[26] & 0x0F
-	lbaf  := (^u32)(uintptr(dma + 128 + u64(flbas) * 4))^
-	lbads := (lbaf >> 16) & 0xFF
-	block_size := u32(1) << lbads
-	if block_size < 512 || block_size > 4096 {
-		block_size = 512
+	// NVMe NVM Command Set 1.3, 4.1.5.1: the upper index bits count only with more than 16 formats.
+	format := ns_ptr[26] & 0x0F
+	if ns_ptr[25] >= 16 {
+		format |= ((ns_ptr[26] >> 5) & 3) << 4
 	}
+	lbaf := (^u32)(uintptr(dma + 128 + u64(format) * 4))^
+	metadata := lbaf & 0xFFFF
+	lbads := (lbaf >> 16) & 0xFF
+	if nsze == 0 || metadata != 0 || lbads < 9 || lbads > 12 {
+		klog_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
+		return
+	}
+	block_size := u32(1) << lbads
 	c.block_size = block_size
 	c.ns_blocks  = nsze
 
@@ -219,7 +233,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	cq_cmd := NVMe_SQE{
 		opcode = NVME_ADMIN_CREATE_CQ,
 		prp1   = icq,
-		cdw10  = (u32(NVME_Q_DEPTH - 1) << 16) | 1,
+		cdw10  = (u32(io_depth - 1) << 16) | 1,
 		cdw11  = 1, // Physically Contiguous
 	}
 	if !nvme_submit_and_wait(c, &c.admin_q, &cq_cmd) {
@@ -230,7 +244,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	sq_cmd := NVMe_SQE{
 		opcode = NVME_ADMIN_CREATE_SQ,
 		prp1   = isq,
-		cdw10  = (u32(NVME_Q_DEPTH - 1) << 16) | 1,
+		cdw10  = (u32(io_depth - 1) << 16) | 1,
 		cdw11  = (1 << 16) | 1,
 	}
 	if !nvme_submit_and_wait(c, &c.admin_q, &sq_cmd) {
