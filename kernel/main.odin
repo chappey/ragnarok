@@ -166,7 +166,6 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 	}
 
 	gfx_init(fb_base, fb_w, fb_h, fb_pitch)
-	ps2_init()
 	con_init()
 	kernel_main(map_size, desc_size)
 	return EFI_SUCCESS
@@ -175,9 +174,6 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 input_getc :: proc "contextless" () -> u8 {
 	for {
 		if ch, ok := xhci_poll_char(); ok {
-			return ch
-		}
-		if ch, ok := ps2_poll_char(); ok {
 			return ch
 		}
 		if ch, ok := serial_poll_char(); ok {

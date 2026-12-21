@@ -157,12 +157,8 @@ con_draw_status_bar :: proc "contextless" () {
 	_ = rtc_format_utc(clk_buf[:])
 	gfx_text((GFX_WIDTH - 19 * 8) / 2, 4, string(clk_buf[:]), COL_WHITE, COL_BLUE)
 
-	if g_xhci.kbd_ready && g_ps2_present {
-		gfx_text(GFX_WIDTH - 92, 4, "[USB+PS/2]", COL_LTGREEN, COL_BLUE)
-	} else if g_xhci.kbd_ready {
+	if g_xhci.kbd_ready {
 		gfx_text(GFX_WIDTH - 52, 4, "[USB]", COL_LTGREEN, COL_BLUE)
-	} else if g_ps2_present {
-		gfx_text(GFX_WIDTH - 60, 4, "[PS/2]", COL_LTGREEN, COL_BLUE)
 	} else {
 		gfx_text(GFX_WIDTH - 52, 4, "[SER]", COL_LTRED, COL_BLUE)
 	}
