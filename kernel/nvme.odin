@@ -1,7 +1,7 @@
 package kernel
 
 // Polling NVMe (NVM Express) SSD driver.
-// Targets PCI class 0x01 / subclass 0x08 / progif 0x02 (ThinkPad T480, QEMU NVMe, etc.).
+// Targets PCI class 0x01 / subclass 0x08 / progif 0x02.
 
 NVME_MAX_CTRLS :: 4
 NVME_Q_DEPTH   :: u16(64)
@@ -10,7 +10,6 @@ NVME_ADMIN_CREATE_SQ :: u8(0x01)
 NVME_ADMIN_CREATE_CQ :: u8(0x05)
 NVME_ADMIN_IDENTIFY  :: u8(0x06)
 
-NVME_IO_WRITE :: u8(0x01)
 NVME_IO_READ  :: u8(0x02)
 
 NVMe_SQE :: struct #packed {
@@ -94,7 +93,7 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 	return false
 }
 
-nvme_block_io :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr, is_write: bool) -> bool {
+nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^NVMe_Ctrl)(dev.driver_data)
 	bs := c.block_size
 	if bs == 0 || bs > 4096 {
@@ -111,14 +110,8 @@ nvme_block_io :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, b
 		bytes := chunk * bs
 		dma := ([^]u8)(uintptr(c.dma_phys))
 
-		if is_write {
-			for i := u32(0); i < bytes; i += 1 {
-				dma[i] = raw[off + i]
-			}
-		}
-
 		cmd := NVMe_SQE{
-			opcode = NVME_IO_WRITE if is_write else NVME_IO_READ,
+			opcode = NVME_IO_READ,
 			nsid   = 1,
 			prp1   = c.dma_phys,
 			cdw10  = u32(cur_lba & 0xFFFF_FFFF),
@@ -129,10 +122,8 @@ nvme_block_io :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, b
 			return false
 		}
 
-		if !is_write {
-			for i := u32(0); i < bytes; i += 1 {
-				raw[off + i] = dma[i]
-			}
+		for i := u32(0); i < bytes; i += 1 {
+			raw[off + i] = dma[i]
 		}
 
 		off += bytes
@@ -140,14 +131,6 @@ nvme_block_io :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, b
 		rem -= chunk
 	}
 	return true
-}
-
-nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
-	return nvme_block_io(dev, lba, count, buf, false)
-}
-
-nvme_block_write :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
-	return nvme_block_io(dev, lba, count, buf, true)
 }
 
 nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
@@ -260,7 +243,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	}
 
 	g_nvme_count += 1
-	block_register("nvme", rawptr(c), block_size, nsze, nvme_block_read, nvme_block_write)
+	block_register("nvme", rawptr(c), block_size, nsze, nvme_block_read)
 }
 
 nvme_init :: proc "contextless" () {

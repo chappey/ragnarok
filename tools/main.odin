@@ -33,7 +33,7 @@ main :: proc() {
 
 	command := os.args[1] if len(os.args) > 1 else "build"
 	switch command {
-	case "build":  build_kernel(); build_images()
+	case "build":  build_kernel(); build_image()
 	case "run":    vm("-display", "sdl,gl=off", "-full-screen", "-serial", "none")
 	case "test":   smoke_test()
 	case "debug":  debug()
@@ -103,11 +103,10 @@ read_file :: proc(path: string) -> []u8 {
 	return data
 }
 
-build_images :: proc() {
-	write_image("build/ragnarok.img", 64, "RAGNAROK", GUID_ESP, {
+build_image :: proc() {
+	write_image("build/ragnarok.img", {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
 	})
-	write_image("build/nvme.img", 40, "RAGNVME", GUID_DATA, {})
 }
 
 // Builds everything and returns the QEMU command line shared by all VM commands.
@@ -120,16 +119,13 @@ prepare_vm :: proc(debug := false) -> []string {
 		fail("UEFI firmware not found at %s (is QEMU installed? see README.md)", firmware)
 	}
 	build_kernel(debug)
-	build_images()
+	build_image()
 	return concat({
 		qemu, "-accel", "tcg", "-cpu", "max", "-m", "512M", "-smp", "2",
 		"-nodefaults", "-vga", "std", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
-		"-device", "ich9-ahci,id=ahci",
-		"-drive", "if=none,id=esp,format=raw,file=build/ragnarok.img",
-		"-device", "ide-hd,drive=esp,bus=ahci.0,bootindex=1",
-		"-drive", "if=none,id=nvmedisk,format=raw,file=build/nvme.img",
-		"-device", "nvme,serial=RAGNAROK0,drive=nvmedisk",
+		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
+		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 	})

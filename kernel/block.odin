@@ -1,11 +1,10 @@
 package kernel
 
-// Unified Block_Device abstraction shared by AHCI (SATA), NVMe, and future storage drivers.
+// Block devices, read only: nothing in the kernel can write to a disk.
 
 BLOCK_MAX_DEVS :: 16
 
 Block_Read_Proc  :: #type proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool
-Block_Write_Proc :: #type proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool
 
 Block_Device :: struct {
 	name:         string,
@@ -13,7 +12,6 @@ Block_Device :: struct {
 	block_size:   u32,
 	total_blocks: u64,
 	read:         Block_Read_Proc,
-	write:        Block_Write_Proc,
 }
 
 g_block_devs:  [BLOCK_MAX_DEVS]Block_Device
@@ -25,7 +23,6 @@ block_register :: proc "contextless" (
 	block_size: u32,
 	total_blocks: u64,
 	read_fn: Block_Read_Proc,
-	write_fn: Block_Write_Proc,
 ) -> ^Block_Device {
 	if g_block_count >= BLOCK_MAX_DEVS {
 		return nil
@@ -38,7 +35,6 @@ block_register :: proc "contextless" (
 		block_size   = block_size,
 		total_blocks = total_blocks,
 		read         = read_fn,
-		write        = write_fn,
 	}
 	return &g_block_devs[idx]
 }
@@ -48,13 +44,6 @@ block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf:
 		return false
 	}
 	return dev.read(dev, lba, count, buf)
-}
-
-block_write :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
-	if dev == nil || dev.write == nil || count == 0 {
-		return false
-	}
-	return dev.write(dev, lba, count, buf)
 }
 
 block_print_devices :: proc "contextless" () {

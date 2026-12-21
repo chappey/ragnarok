@@ -10,7 +10,7 @@ import "core:time"
 
 SMOKE_TIMEOUT :: 120 * time.Second
 
-SMOKE_INPUT :: "mem\nhelp\nselftest\npci\ndisks\nsector 0 1\nsector 1 1\nsector 9 9\nlogx\x7F\nno-such\nmem\nhalt\n"
+SMOKE_INPUT :: "mem\nhelp\nselftest\npci\ndisks\nsector 0 1\nsector 9 9\nlogx\x7F\nno-such\nmem\nhalt\n"
 
 SMOKE_EXPECTED :: []string{
 	"RAGNAROK_READY",
@@ -21,8 +21,7 @@ SMOKE_EXPECTED :: []string{
 	"timer: PASS",
 	"dma memory: PASS",
 	"NVMe SSD",
-	"[0] ahci",
-	"[1] nvme",
+	"[0] nvme",
 	"|EFI PART",
 	"No such sector",
 	"[INFO] PCI enumerated",

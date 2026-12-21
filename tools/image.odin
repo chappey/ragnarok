@@ -7,6 +7,8 @@ import "core:strings"
 
 // Writes a GPT disk image holding one FAT32 partition, entirely in memory.
 
+IMAGE_SIZE :: 64 * 1024 * 1024 // FAT32 needs at least 65,525 clusters
+LABEL      :: "RAGNAROK"
 SECTOR     :: 512
 PART_START :: 2048 // 1 MiB alignment
 GPT_ENTRIES_SECTORS :: 32
@@ -15,7 +17,6 @@ END_OF_CHAIN :: 0x0FFF_FFFF
 
 // GUIDs in on-disk (mixed-endian) byte order
 GUID_ESP  :: [16]u8{0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B}
-GUID_DATA :: [16]u8{0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7}
 
 Node :: struct {
 	name:     string, // upper case, 8.3
@@ -33,11 +34,11 @@ put :: proc(b: []u8, off: int, v: $T) {
 	copy(b[off:], (cast([^]u8)&v)[:size_of(T)])
 }
 
-write_image :: proc(path: string, size_mib: int, label: string, type_guid: [16]u8, root: []Node) {
-	img := make([]u8, size_mib * 1024 * 1024)
+write_image :: proc(path: string, root: []Node) {
+	img := make([]u8, IMAGE_SIZE)
 	total := len(img) / SECTOR
 	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
-	write_gpt(img, total, part_end, label, type_guid)
+	write_gpt(img, total, part_end)
 
 	part := img[PART_START * SECTOR:(part_end + 1) * SECTOR]
 	sectors := len(part) / SECTOR
@@ -52,10 +53,10 @@ write_image :: proc(path: string, size_mib: int, label: string, type_guid: [16]u
 	}
 	put(vol.fat, 0, u32(0x0FFF_FFF8))
 	put(vol.fat, 4, u32(END_OF_CHAIN))
-	write_dir(&vol, root, 0, label)
+	write_dir(&vol, root, 0, LABEL)
 	copy(part[(RESERVED + fat_sectors) * SECTOR:], vol.fat)
 
-	volume_label := fmt.tprintf("%-11s", label)
+	volume_label := fmt.tprintf("%-11s", LABEL)
 	bs := part[:SECTOR]
 	copy(bs, "\xEB\x58\x90RAGNAROK")
 	put(bs, 11, u16(SECTOR))
@@ -73,7 +74,7 @@ write_image :: proc(path: string, size_mib: int, label: string, type_guid: [16]u
 	put(bs, 50, u16(6)) // backup boot sector
 	bs[64] = 0x80
 	bs[66] = 0x29
-	put(bs, 67, hash.crc32(transmute([]u8)label))
+	put(bs, 67, hash.crc32(transmute([]u8)string(LABEL)))
 	copy(bs[71:], volume_label)
 	copy(bs[82:], "FAT32   ")
 	put(bs, 510, u16(0xAA55))
@@ -91,7 +92,7 @@ write_image :: proc(path: string, size_mib: int, label: string, type_guid: [16]u
 	}
 }
 
-write_gpt :: proc(img: []u8, total, part_end: int, label: string, type_guid: [16]u8) {
+write_gpt :: proc(img: []u8, total, part_end: int) {
 	// Protective MBR
 	img[446 + 2] = 0x02
 	img[446 + 4] = 0xEE
@@ -100,17 +101,16 @@ write_gpt :: proc(img: []u8, total, part_end: int, label: string, type_guid: [16
 	put(img, 446 + 12, u32(total - 1))
 	put(img, 510, u16(0xAA55))
 
-	// Stable per-image GUIDs keep builds reproducible
-	guid := [16]u8{0 = 1, 7 = 0x40, 8 = 0x80}
-	copy(guid[9:], label[max(0, len(label) - 7):])
+	// Fixed GUIDs keep the image reproducible
+	guid := [16]u8{0 = 1, 7 = 0x40, 8 = 0x80, 15 = 1}
 
 	entries := img[2 * SECTOR:][:GPT_ENTRIES_SECTORS * SECTOR]
-	put(entries, 0, type_guid)
+	put(entries, 0, GUID_ESP)
 	put(entries, 16, guid)
 	put(entries, 32, u64(PART_START))
 	put(entries, 40, u64(part_end))
-	for i in 0 ..< len(label) {
-		entries[56 + i * 2] = label[i]
+	for c, i in LABEL {
+		entries[56 + i * 2] = u8(c)
 	}
 	guid[0] = 2
 	copy(img[(total - 1 - GPT_ENTRIES_SECTORS) * SECTOR:], entries)

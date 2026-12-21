@@ -149,7 +149,6 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 	klog_put_u64(u64(g_pci_count))
 	klog_puts(" devices\n")
 
-	ahci_init()
 	nvme_init()
 	klog_prefix("INFO")
 	klog_puts("Storage block_devs=")
