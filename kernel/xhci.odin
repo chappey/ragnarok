@@ -602,21 +602,30 @@ xhci_init :: proc "contextless" () {
 		return
 	}
 
-	// Allocate Scratchpad Buffers if required by controller (real Intel xHCI requires this!)
+	// xHCI 1.2, 5.4.3: scratchpad buffers are pages of the controller's own size.
+	if (mmio_read32(op_base + 0x08) & 1) == 0 {
+		klog_line("WARN", "USB: no support for 4 KiB pages")
+		return
+	}
+
+	// xHCI 1.2, 4.20: the controller may use every buffer it asked for, so all or nothing.
 	sp_hi := (hcs2 >> 21) & 0x1F
 	sp_lo := (hcs2 >> 27) & 0x1F
-	num_sp := (sp_hi << 5) | sp_lo
+	num_sp := (sp_hi << 5) | sp_lo // at most 1023
 	if num_sp > 0 {
-		if num_sp > 64 { num_sp = 64 }
-		sp_arr_pg := pmm_alloc_page()
-		if sp_arr_pg != 0 {
-			sp_arr := ([^]u64)(uintptr(sp_arr_pg))
-			for i := u32(0); i < num_sp; i += 1 {
-				sp_arr[i] = pmm_alloc_page()
-			}
-			dcbaa := ([^]u64)(uintptr(dcbaa_pg))
-			dcbaa[0] = sp_arr_pg
+		sp_arr_pg := pmm_alloc_contiguous((u64(num_sp) * 8 + PAGE_SIZE - 1) / PAGE_SIZE)
+		if sp_arr_pg == 0 {
+			return
 		}
+		sp_arr := ([^]u64)(uintptr(sp_arr_pg))
+		for i := u32(0); i < num_sp; i += 1 {
+			sp_arr[i] = pmm_alloc_page()
+			if sp_arr[i] == 0 {
+				return
+			}
+		}
+		dcbaa := ([^]u64)(uintptr(dcbaa_pg))
+		dcbaa[0] = sp_arr_pg
 	}
 
 	g_xhci.present       = true
