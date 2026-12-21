@@ -96,11 +96,6 @@ arch_load_idt:
     lidt [rcx]
     ret
 
-global arch_int3
-arch_int3:
-    int3
-    ret
-
 %macro ISR_NOERR 1
 align 16
 isr_stub_%1:
@@ -204,7 +199,6 @@ arch_get_isr_stub:
 global arch_irq0_stub
 arch_irq0_stub:
     push rax
-    inc qword [rel g_pit_ticks]
     mov al, 0x20
     out 0x20, al
     pop rax
@@ -222,11 +216,6 @@ arch_get_irq0_stub:
 global arch_get_spurious_stub
 arch_get_spurious_stub:
     lea rax, [rel arch_irq_spurious_stub]
-    ret
-
-global arch_get_pit_ticks
-arch_get_pit_ticks:
-    mov rax, [rel g_pit_ticks]
     ret
 
 global arch_hlt
@@ -288,7 +277,3 @@ gdt_start:
     dq 0x00AF9A000000FFFF ; 0x08 64-bit Ring-0 Code
     dq 0x00CF92000000FFFF ; 0x10 Ring-0 Data
 gdt_end:
-
-align 8
-global g_pit_ticks
-g_pit_ticks: dq 0

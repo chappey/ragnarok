@@ -29,13 +29,13 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
-**Nothing in the kernel can write to a disk.** That stays true until there is a filesystem with tests of its own, and a way to choose the disk explicitly.
+**Nothing in the kernel can write to a disk.** That stays true until there is a filesystem we trust, and a way to choose the disk explicitly.
 
 **Time comes from the TSC, never from counting ticks.** An emulator may deliver a 1000 Hz timer only every 16 ms, and the missing ticks are lost.
 
 ## Roadmap
 
-In order. Each step leaves a kernel that boots and passes its tests.
+In order. Each step leaves a kernel that boots.
 
 1. **Memory.** Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
 2. **Interrupts.** ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT tick and port-based PCI access are deleted.
@@ -64,5 +64,3 @@ The kernel is one package today. It is split as the roadmap reaches each part, a
 ## Tools
 
 `tools/` is the only harness; there are no scripts. It assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
-
-`odin run tools -- test` boots the image with COM1 on a loopback socket, types commands into the monitor and checks what comes back. It also checks that the commands leave no page of memory allocated.

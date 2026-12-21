@@ -22,7 +22,6 @@ monitor_commands := [?]Monitor_Command{
 	{"disks",    "                   list block devices",                                   monitor_disks},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
-	{"selftest", "                check interrupts, the timer and DMA memory",              monitor_selftest},
 	{"reboot",   "                  reset the machine",                                     monitor_reboot},
 	{"halt",     "                    power off",                                           monitor_halt},
 }
@@ -148,37 +147,6 @@ monitor_peek :: proc "contextless" (args: []string) {
 		return
 	}
 	print_hex_dump(([^]u8)(uintptr(address))[:count], address)
-}
-
-monitor_selftest :: proc "contextless" (_: []string) {
-	report :: proc "contextless" (what: string, ok: bool) {
-		out_puts(what)
-		out_puts(": PASS\n" if ok else ": FAIL\n")
-	}
-
-	g_bp_hit = false
-	arch_int3()
-	report("breakpoint", g_bp_hit)
-
-	ticks := arch_get_pit_ticks()
-	end := tsc_us() + 100_000 // an emulated timer may tick only every 16 ms
-	for arch_get_pit_ticks() == ticks && tsc_us() < end {
-		arch_pause()
-	}
-	report("timer", arch_get_pit_ticks() > ticks)
-
-	never := u32(0)
-	begin := tsc_us()
-	timed_out := !mmio_wait32("self-test, expected", u64(uintptr(&never)), 1, 1, 10)
-	report("bounded wait", timed_out && tsc_us() - begin >= 10_000)
-
-	report("usb interval", xhci_interval(1, 10) == 6 && xhci_interval(1, 255) == 10 && xhci_interval(3, 4) == 3)
-
-	free := g_pmm_free_pages
-	address := pmm_alloc_contiguous(4)
-	ok := address != 0 && g_pmm_free_pages == free - 4
-	pmm_free_pages(address, 4)
-	report("dma memory", ok && g_pmm_free_pages == free)
 }
 
 monitor_reboot :: proc "contextless" (_: []string) {

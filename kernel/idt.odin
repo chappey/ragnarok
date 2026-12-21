@@ -29,7 +29,6 @@ IDTR :: struct #packed {
 
 g_idt:    [256]IDT_Entry
 g_idtr:   IDTR
-g_bp_hit: bool
 
 g_exc_names := [32]string{
 	"#DE Divide Error",
@@ -149,8 +148,7 @@ panic_reg_row :: proc "contextless" (y: i32, lbl1: string, v1: u64, lbl2: string
 
 @(export, link_name="exception_handler")
 exception_handler :: proc "c" (f: ^Interrupt_Frame) {
-	if f.vector == 3 { // Resumable #BP breakpoint self-test / debugger trap
-		g_bp_hit = true
+	if f.vector == 3 { // #BP resumes, for a debugger trap
 		klog_prefix("WARN")
 		klog_puts("#BP breakpoint hit at RIP=")
 		klog_put_hex(f.rip)

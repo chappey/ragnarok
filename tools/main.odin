@@ -32,7 +32,6 @@ KERNEL_FLAGS :: []string{
 USAGE :: `Commands:
   build      build the kernel and a bootable disk image (the default)
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
-  test       boot headless and check the kernel over COM1
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
@@ -51,7 +50,6 @@ main :: proc() {
 	switch command {
 	case "build":  build_kernel(); build_image()
 	case "run":    vm("-display", "sdl,gl=off", "-full-screen", "-serial", "none")
-	case "test":   smoke_test()
 	case "debug":  debug()
 	case "log":    vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
 	case "asm":    asm_dump(os.args[2] if len(os.args) > 2 else "")

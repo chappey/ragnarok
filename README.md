@@ -19,7 +19,6 @@ Everything goes through one program, run from the repository root:
 ```
 odin run tools             # build the kernel and a bootable disk image
 odin run tools -- run      # boot it in QEMU
-odin run tools -- test     # boot it headless and check it over the serial port
 odin run tools -- help     # list every command
 ```
 

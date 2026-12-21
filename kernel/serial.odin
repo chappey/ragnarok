@@ -13,11 +13,9 @@ foreign {
 	arch_read_cr2          :: proc "c" () -> u64 ---
 	arch_load_gdt          :: proc "c" () ---
 	arch_load_idt          :: proc "c" (idtr: rawptr) ---
-	arch_int3              :: proc "c" () ---
 	arch_get_isr_stub      :: proc "c" (vec: u64) -> u64 ---
 	arch_get_irq0_stub     :: proc "c" () -> u64 ---
 	arch_get_spurious_stub :: proc "c" () -> u64 ---
-	arch_get_pit_ticks     :: proc "c" () -> u64 ---
 	arch_hlt               :: proc "c" () ---
 	arch_pause    :: proc "c" () ---
 	arch_mfence   :: proc "c" () ---

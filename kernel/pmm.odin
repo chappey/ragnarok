@@ -140,13 +140,3 @@ pmm_alloc_contiguous :: proc "contextless" (count: u64) -> u64 {
 pmm_alloc_page :: proc "contextless" () -> u64 {
 	return pmm_alloc_contiguous(1)
 }
-
-pmm_free_pages :: proc "contextless" (phys: u64, count: u64) {
-	if phys == 0 || (phys & (PAGE_SIZE - 1)) != 0 {
-		return
-	}
-	start_pg := phys / PAGE_SIZE
-	for i := u64(0); i < count; i += 1 {
-		pmm_set_free(start_pg + i)
-	}
-}

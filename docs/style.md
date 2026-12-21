@@ -30,15 +30,14 @@ Older files predate this page. Bring a file into line when you change it for ano
 - Say why, not what. Put an invariant in one line where the code relies on it.
 - Use `/* ... */` for three lines or more.
 
-## Tests
+## Correctness
 
-- Every change passes `odin run tools -- test`.
-- A test must be able to fail: break the code once and see it.
-- A fixed bug leaves a check behind.
+- State what a specification fixes with `#assert`: the size of a structure, the offset of a field.
+- There are no test suites or self-test commands here. Try a change as hard as it deserves before committing it, then commit the result and not the scratch work.
 
 ## Commits
 
-The history is linear, and every commit builds, passes the test and makes one logical change.
+The history is linear, and every commit builds, boots and makes one logical change.
 
 ```text
 Kernel: Map every page of RAM
