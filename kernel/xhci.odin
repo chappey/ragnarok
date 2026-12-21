@@ -7,6 +7,11 @@ package kernel
 
 XHCI_RING_SIZE :: u32(64)
 
+XHCI_HALT_MS    :: u64(16)    // xHCI 1.2, 5.4.1.1
+XHCI_HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
+XHCI_REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
+XHCI_RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
+
 // TRB Types
 TRB_NORMAL          :: u32(1)
 TRB_SETUP_STAGE     :: u32(2)
@@ -136,7 +141,8 @@ xhci_evt_pop :: proc "contextless" () -> (XHCI_TRB, bool) {
 }
 
 xhci_wait_event :: proc "contextless" (want_type: u32) -> (XHCI_TRB, bool) {
-	for i := 0; i < 3_000_000; i += 1 {
+	end := tsc_us() + XHCI_REPLY_MS * 1000
+	for tsc_us() < end {
 		if ev, ok := xhci_evt_pop(); ok {
 			t := (ev.control >> 10) & 0x3F
 			if t == want_type {
@@ -145,6 +151,7 @@ xhci_wait_event :: proc "contextless" (want_type: u32) -> (XHCI_TRB, bool) {
 		}
 		arch_pause()
 	}
+	klog_line("WARN", "Timeout: USB reply")
 	return XHCI_TRB{}, false
 }
 
@@ -218,12 +225,8 @@ xhci_bios_handoff :: proc "contextless" (bar0: u64, hcc1: u32) {
 		cap_id := v & 0xFF
 		if cap_id == 1 { // USBLEGSUP
 			mmio_write32(bar0 + off, v | (1 << 24)) // Set OS Owned
-			for i := 0; i < 1_000_000; i += 1 {
-				if (mmio_read32(bar0 + off) & (1 << 16)) == 0 {
-					break
-				}
-				arch_pause()
-			}
+			// Firmware that never answers must not cost us the keyboard, so carry on regardless.
+			_ = mmio_wait32("USB handoff from firmware", bar0 + off, 1 << 16, 0, XHCI_HANDOFF_MS)
 			// Disable legacy SMIs in USBLEGCTLSTS
 			mmio_write32(bar0 + off + 4, 0)
 			return
@@ -526,12 +529,8 @@ xhci_try_port :: proc "contextless" (port: u32) -> bool {
 
 	if (sc & 2) == 0 {
 		mmio_write32(portsc_addr, (sc & 0x0E00_C3E0) | (1 << 4))
-		for i := 0; i < 2_000_000; i += 1 {
-			sc = mmio_read32(portsc_addr)
-			if (sc & (1 << 4)) == 0 && (sc & 2) != 0 {
-				break
-			}
-			arch_pause()
+		if !mmio_wait32("USB port reset", portsc_addr, (1 << 4) | 2, 2, XHCI_RESET_MS) {
+			return false
 		}
 	}
 	sc = mmio_read32(portsc_addr)
@@ -572,24 +571,23 @@ xhci_init :: proc "contextless" () {
 	rt_base := bar0 + rtsoff
 	db_base := bar0 + dboff
 
+	// xHCI 1.2, 4.2: write no operational register while Controller Not Ready (CNR) is set.
+	if !mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
+		return
+	}
+
 	// Stop controller & wait for HCH
 	cmd := mmio_read32(op_base + 0x00)
 	mmio_write32(op_base + 0x00, cmd & ~u32(1))
-	for i := 0; i < 1_000_000; i += 1 {
-		if (mmio_read32(op_base + 0x04) & 1) != 0 {
-			break
-		}
-		arch_pause()
+	if !mmio_wait32("USB controller halt", op_base + 0x04, 1, 1, XHCI_HALT_MS) {
+		return
 	}
 
 	// Reset controller (HCRST) & wait for HCRST==0 and CNR==0
 	mmio_write32(op_base + 0x00, 1 << 1)
-	for i := 0; i < 2_000_000; i += 1 {
-		if (mmio_read32(op_base + 0x00) & (1 << 1)) == 0 &&
-		   (mmio_read32(op_base + 0x04) & (1 << 11)) == 0 {
-			break
-		}
-		arch_pause()
+	if !mmio_wait32("USB controller reset", op_base + 0x00, 1 << 1, 0, XHCI_RESET_MS) ||
+	   !mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
+		return
 	}
 
 	max_slots := hcs1 & 0xFF
@@ -656,11 +654,8 @@ xhci_init :: proc "contextless" () {
 	// Start controller (RS = 1)
 	arch_mfence()
 	mmio_write32(op_base + 0x00, 1)
-	for i := 0; i < 1_000_000; i += 1 {
-		if (mmio_read32(op_base + 0x04) & 1) == 0 {
-			break
-		}
-		arch_pause()
+	if !mmio_wait32("USB controller start", op_base + 0x04, 1, 0, XHCI_RESET_MS) {
+		return
 	}
 
 	// Scan root hub ports for the first HID Boot Keyboard
