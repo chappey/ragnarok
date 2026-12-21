@@ -10,6 +10,8 @@ XHCI_RING_SIZE :: u32(64)
 XHCI_HALT_MS    :: u64(16)    // xHCI 1.2, 5.4.1.1
 XHCI_HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
 XHCI_REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
+USB_DEBOUNCE_MS :: u32(100)   // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
+USB_RECOVERY_MS :: u32(10)    // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
 XHCI_RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
 
 // TRB Types
@@ -368,6 +370,7 @@ xhci_attach_device :: proc "contextless" (
 		if nbr_ports > 8 {
 			nbr_ports = 8
 		}
+		power_good_ms := u32(cfg[5]) * 2 // USB 2.0, 11.23.2.1 (bPwrOn2PwrGood)
 
 		// Notify xHCI that this slot is a Hub with `nbr_ports` downstream ports
 		xhci_zero_page(in_ctx)
@@ -379,7 +382,7 @@ xhci_attach_device :: proc "contextless" (
 		for hp := u32(1); hp <= nbr_ports; hp += 1 {
 			_ = xhci_ctrl_transfer(slot_id, &ep0, 0x23, 3, 8, u16(hp), 0, 0) // SET_FEATURE PORT_POWER
 		}
-		xhci_sleep_ms(20)
+		xhci_sleep_ms(power_good_ms + USB_DEBOUNCE_MS)
 
 		for hp := u32(1); hp <= nbr_ports; hp += 1 {
 			if !xhci_ctrl_transfer(slot_id, &ep0, 0xA3, 0, 0, u16(hp), 4, dma_pg) {
@@ -394,6 +397,7 @@ xhci_attach_device :: proc "contextless" (
 			xhci_sleep_ms(25)
 			_ = xhci_ctrl_transfer(slot_id, &ep0, 0x23, 1, 20, u16(hp), 0, 0) // C_PORT_RESET
 			_ = xhci_ctrl_transfer(slot_id, &ep0, 0x23, 1, 16, u16(hp), 0, 0) // C_PORT_CONNECTION
+			xhci_sleep_ms(USB_RECOVERY_MS)
 
 			if !xhci_ctrl_transfer(slot_id, &ep0, 0xA3, 0, 0, u16(hp), 4, dma_pg) {
 				continue
@@ -532,6 +536,7 @@ xhci_try_port :: proc "contextless" (port: u32) -> bool {
 		if !mmio_wait32("USB port reset", portsc_addr, (1 << 4) | 2, 2, XHCI_RESET_MS) {
 			return false
 		}
+		xhci_sleep_ms(USB_RECOVERY_MS)
 	}
 	sc = mmio_read32(portsc_addr)
 	if (sc & 2) == 0 {
@@ -666,6 +671,9 @@ xhci_init :: proc "contextless" () {
 	if !mmio_wait32("USB controller start", op_base + 0x04, 1, 0, XHCI_RESET_MS) {
 		return
 	}
+
+	// The reset dropped every connection; give them time to come back.
+	xhci_sleep_ms(USB_DEBOUNCE_MS)
 
 	// Scan root hub ports for the first HID Boot Keyboard
 	for p := u32(1); p <= max_ports; p += 1 {
