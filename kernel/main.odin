@@ -188,9 +188,7 @@ input_getc :: proc "contextless" () -> u8 {
 }
 
 kernel_main :: proc "contextless" (map_size, desc_size: uintptr) {
-	// Signal readiness on COM1 and boot straight into the live animated Ragnarok splash
-	serial_puts("RAGNAROK_READY\n")
-	run_ragnarok_splash()
+	serial_puts("RAGNAROK_READY\n") // the smoke test waits for this
 
 	con_set_color(COL_YELLOW, COL_BLACK)
 	out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")

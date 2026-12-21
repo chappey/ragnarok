@@ -10,8 +10,7 @@ import "core:time"
 
 SMOKE_TIMEOUT :: 120 * time.Second
 
-// The first newline leaves the splash.
-SMOKE_INPUT :: "\nmem\nhelp\nselftest\npci\ndisks\nsector 0 1\nsector 1 1\nsector 9 9\nlogx\x7F\nno-such\nmem\nhalt\n"
+SMOKE_INPUT :: "mem\nhelp\nselftest\npci\ndisks\nsector 0 1\nsector 1 1\nsector 9 9\nlogx\x7F\nno-such\nmem\nhalt\n"
 
 SMOKE_EXPECTED :: []string{
 	"RAGNAROK_READY",

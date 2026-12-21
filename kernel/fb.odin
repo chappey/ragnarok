@@ -27,26 +27,6 @@ COL_YELLOW :: u8(14)
 COL_WHITE :: u8(15)
 COL_TRANSPARENT :: u8(255)
 
-// Classic TempleOS / VGA 16-color LUT (0x00RRGGBB, matches UEFI GOP BGRX8 little-endian)
-PALETTE_TEMPLEOS :: [16]u32 {
-	0x00000000, // 0  BLACK
-	0x000000AA, // 1  BLUE
-	0x0000AA00, // 2  GREEN
-	0x0000AAAA, // 3  CYAN
-	0x00AA0000, // 4  RED
-	0x00AA00AA, // 5  PURPLE
-	0x00AA5500, // 6  BROWN
-	0x00AAAAAA, // 7  LTGRAY
-	0x00555555, // 8  DKGRAY
-	0x005555FF, // 9  LTBLUE
-	0x0055FF55, // 10 LTGREEN
-	0x0055FFFF, // 11 LTCYAN
-	0x00FF5555, // 12 LTRED
-	0x00FF55FF, // 13 LTPURPLE
-	0x00FFFF55, // 14 YELLOW
-	0x00FFFFFF, // 15 WHITE
-}
-
 // Nordic dusk LUT
 PALETTE_NORSE :: [16]u32 {
 	0x000B0E14, // 0  deep night
@@ -119,16 +99,6 @@ gfx_reset_palette :: proc "contextless" () {
 	for i := 0; i < 16; i += 1 {
 		g_palette[i] = pal[i]
 	}
-}
-
-gfx_set_palette :: proc "contextless" (pal: [16]u32) {
-	for i := 0; i < 16; i += 1 {
-		g_palette[i] = pal[i]
-	}
-}
-
-gfx_set_color :: proc "contextless" (idx: u8, rgb: u32) {
-	g_palette[idx & 15] = rgb
 }
 
 // Atomic blit of 640x480 indexed g_canvas -> physical GOP framebuffer via g_palette LUT
@@ -244,59 +214,6 @@ gfx_rect :: proc "contextless" (x, y, w, h: i32, col: u8) {
 	}
 }
 
-// Integer Bresenham line
-gfx_line :: proc "contextless" (x0, y0, x1, y1: i32, col: u8) {
-	cx := x0
-	cy := y0
-	dx := x1 - x0
-	if dx < 0 {dx = -dx}
-	dy := y1 - y0
-	if dy < 0 {dy = -dy}
-	sx := i32(1) if x0 < x1 else i32(-1)
-	sy := i32(1) if y0 < y1 else i32(-1)
-	err := dx - dy
-
-	for {
-		gfx_plot(cx, cy, col)
-		if cx == x1 && cy == y1 {
-			break
-		}
-		e2 := err * 2
-		if e2 > -dy {
-			err -= dy
-			cx += sx
-		}
-		if e2 < dx {
-			err += dx
-			cy += sy
-		}
-	}
-}
-
-// Integer midpoint filled circle (zero floating-point)
-gfx_disc :: proc "contextless" (cx, cy, r: i32, col: u8) {
-	if r <= 0 {
-		gfx_plot(cx, cy, col)
-		return
-	}
-	x := r
-	y := i32(0)
-	err := 1 - r
-	for x >= y {
-		gfx_hline(cx - x, cx + x, cy + y, col)
-		gfx_hline(cx - x, cx + x, cy - y, col)
-		gfx_hline(cx - y, cx + y, cy + x, col)
-		gfx_hline(cx - y, cx + y, cy - x, col)
-		y += 1
-		if err < 0 {
-			err += 2 * y + 1
-		} else {
-			x -= 1
-			err += 2 * (y - x) + 1
-		}
-	}
-}
-
 // Draw a single 8x8 ASCII glyph. Pass bg = COL_TRANSPARENT for transparent background.
 gfx_char :: proc "contextless" (x, y: i32, ch: u8, fg, bg: u8) {
 	if ch < FONT_8X8_FIRST || ch > FONT_8X8_LAST {
@@ -324,137 +241,4 @@ gfx_text :: proc "contextless" (x, y: i32, s: string, fg, bg: u8) {
 		gfx_char(cx, y, s[i], fg, bg)
 		cx += 8
 	}
-}
-
-// Boot splash showcasing the 640x480 16-color Bayer-dithered twilight sky,
-// Blood Eclipse, chiseled RAGNARÖK title, and live 16-color palette bar.
-g_rag_title_font := [8 * 5]u8 {
-	0x1E,
-	0x11,
-	0x1E,
-	0x14,
-	0x12, // R
-	0x0E,
-	0x11,
-	0x1F,
-	0x11,
-	0x11, // A
-	0x0E,
-	0x10,
-	0x17,
-	0x11,
-	0x0E, // G
-	0x11,
-	0x19,
-	0x15,
-	0x13,
-	0x11, // N
-	0x0E,
-	0x11,
-	0x1F,
-	0x11,
-	0x11, // A
-	0x1E,
-	0x11,
-	0x1E,
-	0x14,
-	0x12, // R
-	0x0E,
-	0x11,
-	0x11,
-	0x11,
-	0x0E, // O
-	0x11,
-	0x12,
-	0x1C,
-	0x12,
-	0x11, // K
-}
-
-gfx_draw_splash :: proc "contextless" () {
-	// 1. 2x2 Bayer-dithered twilight sky
-	for y := i32(0); y < GFX_HEIGHT; y += 1 {
-		for x := i32(0); x < GFX_WIDTH; x += 1 {
-			phase := ((y & 1) << 1) | (x & 1)
-			c := COL_BLACK
-			if y < 96 {
-				c = COL_BLACK
-			} else if y < 164 {
-				c = COL_BLUE if ((y - 96) * 4 / 68 > phase) else COL_BLACK
-			} else if y < 236 {
-				c = COL_PURPLE if ((y - 164) * 4 / 72 > phase) else COL_BLUE
-			} else if y < 312 {
-				c = COL_RED if ((y - 236) * 4 / 76 > phase) else COL_PURPLE
-			} else if y < 392 {
-				c = COL_BROWN if ((y - 312) * 4 / 80 > phase) else COL_RED
-			} else {
-				c = COL_BLUE
-			}
-			g_canvas[u32(y) * GFX_WIDTH + u32(x)] = c
-		}
-	}
-
-	// 2. Blood Eclipse
-	gfx_disc(320, 224, 56, COL_RED)
-	gfx_disc(320, 224, 48, COL_LTRED)
-	gfx_disc(320, 224, 42, COL_YELLOW)
-	gfx_disc(320, 224, 37, COL_BLACK)
-
-	// 3. Chiseled RAGNARÖK title + TWILIGHT OF THE GODS
-	scale := i32(6)
-	total_w := 8 * 6 * scale - scale
-	cx := i32(320)
-	cy := i32(28)
-	for ch := i32(0); ch < 8; ch += 1 {
-		for row := i32(0); row < 5; row += 1 {
-			bits := g_rag_title_font[ch * 5 + row]
-			for bit := i32(0); bit < 5; bit += 1 {
-				if (bits & (1 << u32(4 - bit))) != 0 {
-					bx := cx - total_w / 2 + (ch * 6 + bit) * scale
-					by := cy + row * scale
-					gfx_rect(bx + 2, by + 2, scale, scale, COL_BLACK)
-					col := COL_LTRED
-					if row == 0 {
-						col = COL_WHITE
-					} else if row <= 2 {
-						col = COL_YELLOW
-					}
-					gfx_rect(bx, by, scale, scale, col)
-				}
-			}
-		}
-		// Umlaut over O
-		if ch == 6 {
-			bx := cx - total_w / 2 + (ch * 6 + 1) * scale
-			by := cy - scale - 3
-			gfx_rect(bx + 2, by + 2, scale - 1, scale - 2, COL_BLACK)
-			gfx_rect(bx + 2 * scale + 2, by + 2, scale - 1, scale - 2, COL_BLACK)
-			gfx_rect(bx, by, scale - 1, scale - 2, COL_WHITE)
-			gfx_rect(bx + 2 * scale, by, scale - 1, scale - 2, COL_WHITE)
-		}
-	}
-
-	by := cy + 5 * scale + 10
-	gfx_hline(cx - 188, cx - 96, by + 3, COL_YELLOW)
-	gfx_hline(cx + 96, cx + 188, by + 3, COL_YELLOW)
-	gfx_text(cx - 80 + 1, by + 1, "TWILIGHT OF THE GODS", COL_BLACK, COL_TRANSPARENT)
-	gfx_text(cx - 80, by, "TWILIGHT OF THE GODS", COL_WHITE, COL_TRANSPARENT)
-
-	// 4. Sea horizon foam line
-	gfx_hline(0, GFX_WIDTH - 1, 392, COL_LTCYAN)
-
-	// 5. 16-color palette bar + status footer
-	gfx_rect(0, 424, GFX_WIDTH, 56, COL_BLACK)
-	gfx_hline(0, GFX_WIDTH - 1, 424, COL_DKGRAY)
-	for i := i32(0); i < 16; i += 1 {
-		gfx_rect(16 + i * 38, 434, 34, 16, u8(i))
-	}
-	gfx_text(
-		16,
-		458,
-		"RAGNAROK OS | 640x480x16 LOGICAL CANVAS | ODIN RING-0 UEFI",
-		COL_YELLOW,
-		COL_TRANSPARENT,
-	)
-	gfx_present()
 }
