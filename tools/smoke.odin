@@ -19,6 +19,7 @@ SMOKE_EXPECTED :: []string{
 	"power off",
 	"breakpoint: PASS",
 	"timer: PASS",
+	"bounded wait: PASS",
 	"dma memory: PASS",
 	"NVMe SSD",
 	"[0] nvme",

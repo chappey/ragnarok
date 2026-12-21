@@ -14,6 +14,27 @@ mmio_write32 :: proc "contextless" (addr: u64, val: u32) {
 	intrinsics.volatile_store((^u32)(uintptr(addr)), val)
 }
 
+// Waits until the masked bits equal `want`. On timeout it logs `what` and returns false.
+mmio_wait32 :: proc "contextless" (what: string, addr: u64, mask, want: u32, ms: u64) -> bool {
+	end := tsc_us() + ms * 1000
+	for {
+		if (mmio_read32(addr) & mask) == want {
+			return true
+		}
+		if tsc_us() >= end {
+			break
+		}
+		arch_pause()
+	}
+	klog_prefix("WARN")
+	klog_puts("Timeout: ")
+	klog_puts(what)
+	klog_puts(" after ")
+	klog_put_u64(ms)
+	klog_puts(" ms\n")
+	return false
+}
+
 mmio_read64 :: proc "contextless" (addr: u64) -> u64 {
 	lo := u64(mmio_read32(addr))
 	hi := u64(mmio_read32(addr + 4))

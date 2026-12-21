@@ -167,6 +167,11 @@ monitor_selftest :: proc "contextless" (_: []string) {
 	}
 	report("timer", arch_get_pit_ticks() > ticks)
 
+	never := u32(0)
+	begin := tsc_us()
+	timed_out := !mmio_wait32("self-test, expected", u64(uintptr(&never)), 1, 1, 10)
+	report("bounded wait", timed_out && tsc_us() - begin >= 10_000)
+
 	free := g_pmm_free_pages
 	address := pmm_alloc_contiguous(4)
 	ok := address != 0 && g_pmm_free_pages == free - 4

@@ -4,7 +4,9 @@ package kernel
 // Targets PCI class 0x01 / subclass 0x08 / progif 0x02.
 
 NVME_MAX_CTRLS :: 4
-NVME_Q_DEPTH   :: u16(64)
+NVME_Q_DEPTH   :: u16(64) // one 4 KiB page of 64-byte commands
+
+NVME_COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 
 NVME_ADMIN_CREATE_SQ :: u8(0x01)
 NVME_ADMIN_CREATE_CQ :: u8(0x05)
@@ -74,7 +76,8 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 	mmio_write32(sq_db, u32(q.sq_tail))
 
 	cq := ([^]NVMe_CQE)(uintptr(q.cq_phys))
-	for i := 0; i < 5_000_000; i += 1 {
+	end := tsc_us() + NVME_COMMAND_MS * 1000
+	for tsc_us() < end {
 		arch_mfence()
 		cqe := cq[q.cq_head]
 		if (cqe.status & 1) == q.phase {
@@ -90,6 +93,7 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 		}
 		arch_pause()
 	}
+	klog_line("WARN", "Timeout: NVMe command")
 	return false
 }
 
@@ -146,17 +150,16 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	cap := mmio_read64(bar0 + 0x00)
 	dstrd := (cap >> 32) & 0x0F
 	stride := u64(4) << dstrd
+	// NVMe Base 2.4, 3.1.4 (CAP.TO): the controller states its worst-case time, in 500 ms units.
+	ready_ms := max((cap >> 24) & 0xFF, 1) * 500
 
-	// 1. Disable controller and wait for CSTS.RDY == 0
+	// 1. Disable the controller. An earlier reset may still be running, so wait even if it is off.
 	cc := mmio_read32(bar0 + 0x14)
 	if (cc & 1) != 0 {
 		mmio_write32(bar0 + 0x14, cc & ~u32(1))
-		for i := 0; i < 2_000_000; i += 1 {
-			if (mmio_read32(bar0 + 0x1C) & 1) == 0 {
-				break
-			}
-			arch_pause()
-		}
+	}
+	if !mmio_wait32("NVMe disable", bar0 + 0x1C, 1, 0, ready_ms) {
+		return
 	}
 
 	asq := pmm_alloc_page()
@@ -176,15 +179,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 
 	// 3. Enable controller: IOCQES=4 (16B), IOSQES=6 (64B), EN=1
 	mmio_write32(bar0 + 0x14, (u32(4) << 20) | (u32(6) << 16) | 1)
-	ready := false
-	for i := 0; i < 2_000_000; i += 1 {
-		if (mmio_read32(bar0 + 0x1C) & 1) != 0 {
-			ready = true
-			break
-		}
-		arch_pause()
-	}
-	if !ready {
+	if !mmio_wait32("NVMe enable", bar0 + 0x1C, 1, 1, ready_ms) {
 		return
 	}
 
