@@ -156,17 +156,6 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 	klog_put_u64(u64(g_block_count))
 	klog_putc('\n')
 
-	if fat32_mount_first() {
-		klog_prefix("INFO")
-		klog_puts("FAT32 mounted dev=")
-		klog_puts(g_fat32.dev.name)
-		klog_puts(" part_lba=")
-		klog_put_u64(g_fat32.part_lba)
-		klog_putc('\n')
-	} else {
-		klog_line("WARN", "FAT32 no volume found")
-	}
-
 	xhci_init()
 	if g_xhci.kbd_ready {
 		klog_line("INFO", "xHCI USB3 + HID Boot keyboard ready")
@@ -205,13 +194,5 @@ kernel_main :: proc "contextless" (map_size, desc_size: uintptr) {
 
 	con_set_color(COL_YELLOW, COL_BLACK)
 	out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
-	con_set_color(COL_LTGRAY, COL_BLACK)
-
-	if g_fat32.mounted {
-		if _, ok := fat32_resolve_path(transmute([]u8)string("/AUTO.RSH")); ok {
-			_ = script_exec_file("/AUTO.RSH", nil, nil)
-		}
-	}
-
-	shell_loop()
+	monitor_run()
 }

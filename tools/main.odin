@@ -3,15 +3,12 @@ package tools
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:time"
 
 // The one harness: odin run tools -- <command>
 
 EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
-CRT0_OBJ   :: "build/prg_crt0.obj"
-APPS       :: "userspace/apps"
 
 // Both ship with the compiler
 NASM     :: ODIN_ROOT + "bin/nasm/windows/nasm.exe"
@@ -32,14 +29,11 @@ main :: proc() {
 	if err := os.set_working_directory(#directory + "/.."); err != nil {
 		fail("cannot enter the repository root: %v", err)
 	}
-	os.make_directory_all("build/bin")
+	os.make_directory_all("build")
 
 	command := os.args[1] if len(os.args) > 1 else "build"
 	switch command {
-	case "build":  build_kernel(); build_apps()
-	case "kernel": build_kernel()
-	case "apps":   build_apps()
-	case "usb":    usb()
+	case "build":  build_kernel(); build_images()
 	case "run":    vm("-display", "sdl,gl=off", "-full-screen", "-serial", "none")
 	case "test":   smoke_test()
 	case "debug":  debug()
@@ -48,7 +42,7 @@ main :: proc() {
 	case "sym":    sym_dump()
 	case "clean":  clean()
 	case:
-		fail("unknown command '%s'\nCommands: build kernel apps usb run test debug asm [sym] sym log clean", command)
+		fail("unknown command '%s'\nCommands: build run test debug asm [sym] sym log clean", command)
 	}
 }
 
@@ -101,84 +95,6 @@ build_kernel :: proc(debug := false) {
 	fmt.println("Built", EFI)
 }
 
-App :: struct {
-	dir, obj, prg: string,
-}
-
-list_apps :: proc() -> []App {
-	entries, err := os.read_all_directory_by_path(APPS, context.allocator)
-	if err != nil {
-		fail("cannot read %s: %v", APPS, err)
-	}
-	apps: [dynamic]App
-	for e in entries {
-		if e.type == .Directory {
-			name := strings.to_upper(e.name)
-			append(&apps, App{
-				dir = fmt.tprintf("%s/%s", APPS, e.name),
-				obj = fmt.tprintf("build/bin/%s.obj", name),
-				prg = fmt.tprintf("build/bin/%s.PRG", name),
-			})
-		}
-	}
-	return apps[:]
-}
-
-// Rebuilds, in parallel, only the apps older than something they depend on.
-build_apps :: proc() {
-	shared := newest("userspace/prg", "kernel/syscalls", "userspace/crt0.asm", "tools")
-	stale: [dynamic]App
-	for app in list_apps() {
-		built, err := os.modification_time_by_path(app.prg)
-		if err != nil || time.diff(built, shared) > 0 || time.diff(built, newest(app.dir)) > 0 {
-			append(&stale, app)
-		}
-	}
-	if len(stale) == 0 {
-		fmt.println("Userspace apps up to date")
-		return
-	}
-
-	fmt.printfln("Building %d userspace app(s)...", len(stale))
-	run({NASM, "-f", "win64", "userspace/crt0.asm", "-o", CRT0_OBJ})
-	compiles := make([]os.Process, len(stale))
-	for app, i in stale {
-		compiles[i] = start(odin_build(app.dir, app.obj, "-o:size"))
-	}
-	ok := true
-	for p in compiles {
-		ok = finish(p) && ok
-	}
-	if !ok {
-		fail("userspace build failed")
-	}
-	for app in stale {
-		run({
-			LLD_LINK, "/subsystem:efi_application", "/entry:prg_main", "/nodefaultlib",
-			"/fixed:no", "/dynamicbase", "/opt:ref", "/opt:icf", "/noimplib",
-			fmt.tprintf("/out:%s", app.prg), app.obj, CRT0_OBJ,
-		})
-		fmt.println("  Built", app.prg)
-	}
-}
-
-// Latest modification time among files and the files directly inside directories.
-newest :: proc(paths: ..string) -> (latest: time.Time) {
-	for path in paths {
-		if os.is_dir(path) {
-			entries, _ := os.read_all_directory_by_path(path, context.allocator)
-			for e in entries {
-				if time.diff(latest, e.modification_time) > 0 {
-					latest = e.modification_time
-				}
-			}
-		} else if t, err := os.modification_time_by_path(path); err == nil && time.diff(latest, t) > 0 {
-			latest = t
-		}
-	}
-	return
-}
-
 read_file :: proc(path: string) -> []u8 {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
@@ -187,31 +103,11 @@ read_file :: proc(path: string) -> []u8 {
 	return data
 }
 
-text :: proc(s: string) -> []u8 {
-	return transmute([]u8)s
-}
-
 build_images :: proc() {
-	bin: [dynamic]Node
-	for app in list_apps() {
-		append(&bin, Node{name = app.prg[len("build/bin/"):], data = read_file(app.prg)})
-	}
 	write_image("build/ragnarok.img", 64, "RAGNAROK", GUID_ESP, {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
-		{name = "BIN", children = bin[:]},
-		{name = "WELCOME.TXT", data = text("Welcome to Ragnarok OS (x86_64 Ring-0, Odin + Direct UEFI)!\nRead directly via AHCI/NVMe DMA + GPT + FAT32.\n")},
-		{name = "AUTO.RSH", data = text("# Ragnarok startup script (/AUTO.RSH)\nlet os = Ragnarok\nlet ver = 0.1\n")},
 	})
-	write_image("build/nvme.img", 40, "RAGNVME", GUID_DATA, {
-		{name = "NVME.TXT", data = text("Hello from NVMe SSD via DMA!\n")},
-	})
-}
-
-usb :: proc() {
-	build_kernel()
-	build_apps()
-	build_images()
-	fmt.println("Built bootable UEFI USB image -> build/ragnarok.img")
+	write_image("build/nvme.img", 40, "RAGNVME", GUID_DATA, {})
 }
 
 // Builds everything and returns the QEMU command line shared by all VM commands.
@@ -224,7 +120,6 @@ prepare_vm :: proc(debug := false) -> []string {
 		fail("UEFI firmware not found at %s (is QEMU installed? see README.md)", firmware)
 	}
 	build_kernel(debug)
-	build_apps()
 	build_images()
 	return concat({
 		qemu, "-accel", "tcg", "-cpu", "max", "-m", "512M", "-smp", "2",

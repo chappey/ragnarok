@@ -185,8 +185,11 @@ con_flush :: proc "contextless" () {
 	gfx_present()
 }
 
-// Dual output helpers: mirror to both 80x60 on-screen console and COM1 serial
+// Output to the screen and COM1. The screen changes at the next con_flush.
 out_putc :: proc "contextless" (c: u8) {
+	if c == '\n' {
+		serial_putc('\r')
+	}
 	serial_putc(c)
 	con_putc_raw(c)
 }
@@ -196,22 +199,6 @@ out_puts :: proc "contextless" (s: string) {
 	for i := 0; i < len(s); i += 1 {
 		con_putc_raw(s[i])
 	}
-	con_flush()
-}
-
-out_put_bytes :: proc "contextless" (b: []u8) {
-	if len(b) == 0 {
-		return
-	}
-	for i := 0; i < len(b); i += 1 {
-		c := b[i]
-		if c == '\n' {
-			serial_putc('\r')
-		}
-		serial_putc(c)
-		con_putc_raw(c)
-	}
-	con_flush()
 }
 
 out_put_u64 :: proc "contextless" (val: u64) {

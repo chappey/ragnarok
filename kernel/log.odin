@@ -125,17 +125,10 @@ klog_line :: proc "contextless" (level, msg: string) {
 	klog_putc('\n')
 }
 
-klog_write :: proc "contextless" (ob: ^Out_Buf) {
-	if g_klog_count < KLOG_CAP {
-		for i := u64(0); i < g_klog_count; i += 1 {
-			ob_putc(ob, g_klog_buf[i])
-		}
-		return
-	}
-	for i := g_klog_head; i < KLOG_CAP; i += 1 {
-		ob_putc(ob, g_klog_buf[i])
-	}
-	for i := u64(0); i < g_klog_head; i += 1 {
-		ob_putc(ob, g_klog_buf[i])
+// Prints the ring from its oldest byte to the screen and COM1.
+klog_print :: proc "contextless" () {
+	start := g_klog_head if g_klog_count == KLOG_CAP else 0
+	for i in 0 ..< g_klog_count {
+		out_putc(g_klog_buf[(start + i) % KLOG_CAP])
 	}
 }

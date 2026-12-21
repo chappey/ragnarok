@@ -10,64 +10,25 @@ import "core:time"
 
 SMOKE_TIMEOUT :: 120 * time.Second
 
-// The first newline exits the live animated splash into the shell
-SMOKE_INPUT :: "\nsys\nrtc\nuptime\nselftest\ndmesg | find PMM\ntime echo bench\nmem\npci | head 3\ndisks\ndf\nls\nls /EFI/BOOT\nls /BIN\n" +
-	"mount 1\nread NVME.TXT\nmount 0\n" +
-	"mkdir TESTDIR\ncd TESTDIR\npwd\n" +
-	"write A.TXT subfile\ncopy A.TXT B.TXT\nmove B.TXT C.TXT\n" +
-	"read /TESTDIR/C.TXT\ndel A.TXT\ndel C.TXT\ncd ..\nrmdir TESTDIR\n" +
-	"tree / | find PRG\nexec /BIN/TREE.PRG /EFI\n" +
-	"note NTEST.TXT first line\necho second line | note NTEST.TXT\nnote NTEST.TXT | count\nread NTEST.TXT\ndel NTEST.TXT\n" +
-	"echo boot=$os-$ver\nlet x = 20\nlet y = $x + 22\necho sum=$y\nread NO_SUCH_FILE\necho st=$status\n" +
-	"note T.RSH 'let total = 0'\nnote T.RSH 'for i in 1..4'\nnote T.RSH 'let total = $total + $i'\nnote T.RSH 'end'\n" +
-	"note T.RSH 'if $total == 10'\nnote T.RSH 'echo rsh_ok=$total arg1=$1'\nnote T.RSH 'else'\nnote T.RSH 'echo rsh_fail'\nnote T.RSH 'end'\n" +
-	"run T.RSH hello\nT.RSH piped | find rsh_ok\ndel T.RSH\n" +
-	"read WELCOME.TXT | find AHCI\nread WELCOME.TXT | count\n" +
-	"echo hello | hex\n" +
-	"echo foo bar\x17baz\n" +
-	"\x1b[A\n" +
-	"history\n" +
-	"edit EDTEST.TXT\n" +
-	"hello ragnarok\x03\x16\x06ragnarok\n\x13\x11" +
-	"read EDTEST.TXT\nread EDTEST.TXT | count\ndel EDTEST.TXT\n" +
-	"matrix\nqstarfield\nqspiro\nqc64\nq" +
-	"mem\nhalt\n"
+// The first newline leaves the splash.
+SMOKE_INPUT :: "\nmem\nhelp\nselftest\npci\ndisks\nsector 0 1\nsector 1 1\nsector 9 9\nlogx\x7F\nno-such\nmem\nhalt\n"
 
 SMOKE_EXPECTED :: []string{
 	"RAGNAROK_READY",
-	"USB=kbd",
-	"[TXT] WELCOME.TXT",
-	"BOOTX64.EFI",
-	"/TESTDIR",
-	"subfile",
-	"Read directly via AHCI/NVMe DMA",
-	"lines=2",
-	"68 65 6C 6C 6F",
-	"foo baz",
-	"UTC",
-	"[INFO]",
-	"tsc=",
-	"[time]",
-	"us (",
-	"IDT #BP test: PASS",
-	"PIT IRQ0",
-	"Arena test: PASS",
-	"Hello from NVMe SSD",
+	"xHCI USB3 + HID Boot keyboard ready",
 	"ACPI PM1a_CNT=",
-	"[PRG] MATRIX.PRG",
-	"[PRG] TREE.PRG",
-	"[PRG] NOTE.PRG",
-	"STARFIELD.PRG",
-	"Appended",
-	"first line",
-	"second line",
-	"boot=Ragnarok-0.1",
-	"sum=42",
-	"st=1",
-	"rsh_ok=10 arg1=hello",
-	"rsh_ok=10 arg1=piped",
-	"[PRG] EDIT.PRG",
-	"hello ragnarok",
+	"power off",
+	"breakpoint: PASS",
+	"timer: PASS",
+	"dma memory: PASS",
+	"NVMe SSD",
+	"[0] ahci",
+	"[1] nvme",
+	"|EFI PART",
+	"No such sector",
+	"[INFO] PCI enumerated",
+	"Unknown command: no-such",
+	"Powering off",
 }
 
 smoke_test :: proc() {
@@ -134,7 +95,7 @@ smoke_test :: proc() {
 		}
 	}
 
-	// Page usage must match before and after running everything
+	// The two mem commands must report the same page count
 	used: [dynamic]string
 	for chunk in strings.split(output, "used=")[1:] {
 		digits := len(chunk) - len(strings.trim_left(chunk, "0123456789"))
@@ -145,5 +106,5 @@ smoke_test :: proc() {
 	if len(used) != 2 || used[0] != used[1] {
 		fail("expected two matching PMM used page counts, got %v", used)
 	}
-	fmt.printfln("\nPASS: booted, ran the shell script, and powered off in %.1fs", time.duration_seconds(time.tick_since(begin)))
+	fmt.printfln("\nPASS: booted, ran every check, and powered off in %.1fs", time.duration_seconds(time.tick_since(begin)))
 }

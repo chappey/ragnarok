@@ -18,7 +18,7 @@ GUID_ESP  :: [16]u8{0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 
 GUID_DATA :: [16]u8{0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7}
 
 Node :: struct {
-	name:     string,
+	name:     string, // upper case, 8.3
 	data:     []u8,
 	children: []Node, // non-nil for directories
 }
@@ -151,10 +151,7 @@ alloc_chain :: proc(vol: ^Volume, size: int) -> (first: u32, buf: []u8) {
 
 // parent is 0 when the parent is the root, as FAT requires for ".." entries.
 write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 {
-	slots := 2 // label, or "." and ".."
-	for n in nodes {
-		slots += 1 + (len(n.name) + 12) / 13
-	}
+	slots := 2 + len(nodes) // after the label, or "." and ".."
 	self, buf := alloc_chain(vol, slots * 32)
 
 	pos := 0
@@ -165,7 +162,7 @@ write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 
 		put_entry(buf, &pos, "..         ", 0x10, parent, 0)
 	}
 
-	for n, i in nodes {
+	for n in nodes {
 		first: u32
 		attr := u8(0x20)
 		if n.children != nil {
@@ -176,11 +173,8 @@ write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 
 			first, contents = alloc_chain(vol, len(n.data))
 			copy(contents, n.data)
 		}
-		short, needs_long := short_name(n.name, i)
-		if needs_long {
-			put_long_name(buf, &pos, n.name, short)
-		}
-		put_entry(buf, &pos, short, attr, first, u32(len(n.data)))
+		stem, _, ext := strings.partition(n.name, ".")
+		put_entry(buf, &pos, fmt.tprintf("%-8s%-3s", stem, ext), attr, first, u32(len(n.data)))
 	}
 	return self
 }
@@ -195,39 +189,4 @@ put_entry :: proc(buf: []u8, pos: ^int, name: string, attr: u8, cluster, size: u
 	put(e, 26, u16(cluster))
 	put(e, 28, size)
 	pos^ += 32
-}
-
-// Names are expected to be upper case; only over-long ones need a long name.
-short_name :: proc(name: string, index: int) -> (short: string, needs_long: bool) {
-	stem, ext := name, ""
-	if dot := strings.last_index_byte(name, '.'); dot >= 0 {
-		stem, ext = name[:dot], name[dot + 1:]
-	}
-	if len(stem) > 8 || len(ext) > 3 {
-		needs_long = true
-		suffix := fmt.tprintf("~%d", index + 1)
-		stem = strings.concatenate({stem[:min(len(stem), 8 - len(suffix))], suffix})
-		ext = ext[:min(len(ext), 3)]
-	}
-	return fmt.tprintf("%-8s%-3s", stem, ext), needs_long
-}
-
-put_long_name :: proc(buf: []u8, pos: ^int, name, short: string) {
-	sum: u8
-	for i in 0 ..< len(short) {
-		sum = (sum >> 1 | sum << 7) + short[i]
-	}
-	offsets := [13]int{1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30}
-	count := (len(name) + 12) / 13
-	for part := count; part > 0; part -= 1 {
-		e := buf[pos^:][:32]
-		e[0] = u8(part) | (0x40 if part == count else 0)
-		e[11] = 0x0F
-		e[13] = sum
-		for off, i in offsets {
-			c := (part - 1) * 13 + i
-			put(e, off, u16(name[c]) if c < len(name) else u16(0) if c == len(name) else u16(0xFFFF))
-		}
-		pos^ += 32
-	}
 }
