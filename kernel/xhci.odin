@@ -3,7 +3,7 @@ package kernel
 // Polling xHCI (USB 3.0) Host Controller + USB HID Boot Keyboard driver.
 // Targets PCI class 0x0C / subclass 0x03 / progif 0x30.
 // Supports 32-byte & 64-byte contexts (CSZ), BIOS->OS handoff (USBLEGSUP),
-// Scratchpad Buffers, and Boot Protocol keyboards (QEMU, ThinkPad T480, OptiPlex 7020).
+// Scratchpad Buffers, and Boot Protocol keyboards.
 
 XHCI_RING_SIZE :: u32(64)
 
@@ -565,7 +565,7 @@ xhci_init :: proc "contextless" () {
 	dboff  := u64(mmio_read32(bar0 + 0x14) & ~u32(3))
 	rtsoff := u64(mmio_read32(bar0 + 0x18) & ~u32(0x1F))
 
-	// Claim ownership from UEFI/BIOS (essential on real ThinkPad / OptiPlex!)
+	// Claim ownership from the firmware
 	xhci_bios_handoff(bar0, hcc1)
 
 	op_base := bar0 + caplen

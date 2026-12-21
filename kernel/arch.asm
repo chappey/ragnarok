@@ -244,7 +244,7 @@ arch_reboot:
     mov dx, 0x64
     mov al, 0xFE
     out dx, al
-    ; Intel PCH CF9 full reset (works on ThinkPad T480 & OptiPlex 7020)
+    ; Full reset through the chipset reset control register
     mov dx, 0xCF9
     mov al, 0x06
     out dx, al

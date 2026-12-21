@@ -150,7 +150,3 @@ pmm_free_pages :: proc "contextless" (phys: u64, count: u64) {
 		pmm_set_free(start_pg + i)
 	}
 }
-
-pmm_free_page :: proc "contextless" (phys: u64) {
-	pmm_free_pages(phys, 1)
-}

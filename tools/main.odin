@@ -14,14 +14,19 @@ KERNEL_MAP :: "build/kernel.map"
 NASM     :: ODIN_ROOT + "bin/nasm/windows/nasm.exe"
 LLD_LINK :: ODIN_ROOT + "bin/lld-link.exe"
 
-ODIN_FLAGS :: []string{
+KERNEL_FLAGS :: []string{
 	"-target:freestanding_amd64_win64",
 	"-build-mode:obj",
+	"-use-single-module",
 	"-no-crt",
 	"-no-entry-point",
-	"-default-to-nil-allocator",
 	"-no-thread-local",
 	"-disable-red-zone",
+	"-default-to-panic-allocator",
+	"-vet",
+	"-vet-packages:kernel",
+	"-vet-unused-procedures",
+	"-strict-style",
 }
 
 main :: proc() {
@@ -71,10 +76,6 @@ run :: proc(command: []string) {
 	}
 }
 
-odin_build :: proc(dir, out: string, extra: ..string) -> []string {
-	return concat({"odin", "build", dir, fmt.tprintf("-out:%s", out)}, ODIN_FLAGS, extra)
-}
-
 concat :: proc(parts: ..[]string) -> []string {
 	all: [dynamic]string
 	for p in parts {
@@ -86,7 +87,7 @@ concat :: proc(parts: ..[]string) -> []string {
 build_kernel :: proc(debug := false) {
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch.asm", "-o", "build/arch.obj"})
-	run(odin_build("kernel", KERNEL_OBJ, ..([]string{"-use-single-module", "-debug"} if debug else []string{"-use-single-module"})))
+	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, KERNEL_FLAGS, {"-debug"} if debug else {}))
 	run({
 		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
 		"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,

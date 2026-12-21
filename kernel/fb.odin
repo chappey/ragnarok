@@ -6,7 +6,6 @@ package kernel
 GFX_WIDTH :: 640
 GFX_HEIGHT :: 480
 GFX_COLS :: GFX_WIDTH / 8 // 80 columns
-GFX_ROWS :: GFX_HEIGHT / 8 // 60 rows
 
 // Standard TempleOS / IBM VGA 16-color palette indices
 COL_BLACK :: u8(0)

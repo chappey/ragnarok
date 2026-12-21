@@ -1,7 +1,7 @@
 package kernel
 
 // Minimal ACPI RSDP/XSDT/FADT/DSDT parser for clean bare-metal S5 poweroff
-// on real UEFI hardware (ThinkPad T480, OptiPlex 7020) as well as QEMU.
+// on real UEFI hardware as well as QEMU.
 
 g_acpi_pm1a_cnt: u16
 g_acpi_slp_typa: u16
