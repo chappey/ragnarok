@@ -86,7 +86,8 @@ acpi_parse_s5_dsdt :: proc "contextless" (dsdt: u64) -> (typa, typb: u16, ok: bo
 				if p < int(dsdt_len) && b[p] == 0x12 { // PackageOp
 					p += 1
 					if p >= int(dsdt_len) { continue }
-					// PkgLength: top 2 bits indicate extra length bytes (0..3)
+					// PkgLength: the top 2 bits count the extra length bytes
+					// https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#package-length-encoding
 					extra := int(b[p] >> 6)
 					p += 1 + extra // skip PkgLength
 					p += 1         // skip NumElements
@@ -136,6 +137,7 @@ acpi_parse_fadt :: proc "contextless" (fadt: u64) {
 	g_acpi_slp_typa, g_acpi_slp_typb, g_acpi_ready = acpi_parse_s5_dsdt(dsdt)
 }
 
+// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#root-system-description-pointer-rsdp-structure
 acpi_init :: proc "contextless" (st: ^EFI_System_Table) {
 	g_acpi_ready = false
 

@@ -14,6 +14,7 @@ NVME_ADMIN_IDENTIFY  :: u8(0x06)
 
 NVME_IO_READ  :: u8(0x02)
 
+// NVMe Base 2.4, 4.1
 NVMe_SQE :: struct #packed {
 	opcode: u8,
 	flags:  u8,
@@ -30,7 +31,9 @@ NVMe_SQE :: struct #packed {
 	cdw14:  u32,
 	cdw15:  u32,
 }
+#assert(size_of(NVMe_SQE) == 64)
 
+// NVMe Base 2.4, 4.2.1
 NVMe_CQE :: struct #packed {
 	dw0:    u32,
 	dw1:    u32,
@@ -39,6 +42,7 @@ NVMe_CQE :: struct #packed {
 	cid:    u16,
 	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status Code
 }
+#assert(size_of(NVMe_CQE) == 16)
 
 NVMe_Queue :: struct {
 	sq_phys: u64,
@@ -64,6 +68,7 @@ NVMe_Ctrl :: struct {
 g_nvme_ctrls: [NVME_MAX_CTRLS]NVMe_Ctrl
 g_nvme_count: int
 
+// NVMe PCIe Transport 1.4, 3.1.2 (doorbells); NVMe Base 2.4, 4.2.4 (phase tag)
 nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: ^NVMe_SQE) -> bool {
 	c.next_cid += 1
 	cmd.cid = c.next_cid
@@ -98,6 +103,7 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 	return false
 }
 
+// NVMe NVM Command Set 1.3, 3.3.4
 nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^NVMe_Ctrl)(dev.driver_data)
 	bs := c.block_size
@@ -138,6 +144,7 @@ nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32,
 	return true
 }
 
+// NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
 nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	if g_nvme_count >= NVME_MAX_CTRLS {
 		return
@@ -202,6 +209,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	c := &g_nvme_ctrls[idx]
 
 	// 4. Identify Namespace 1 (CNS = 0)
+	// NVMe Base 2.4, 5.2.14; NVMe NVM Command Set 1.3, 4.1.5.1
 	id_cmd := NVMe_SQE{
 		opcode = NVME_ADMIN_IDENTIFY,
 		nsid   = 1,
@@ -230,6 +238,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	c.ns_blocks  = nsze
 
 	// 5. Create I/O Completion Queue (QID = 1, PC = 1)
+	// NVMe Base 2.4, 5.3.1
 	cq_cmd := NVMe_SQE{
 		opcode = NVME_ADMIN_CREATE_CQ,
 		prp1   = icq,
@@ -241,6 +250,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	}
 
 	// 6. Create I/O Submission Queue (QID = 1, CQID = 1, PC = 1)
+	// NVMe Base 2.4, 5.3.2
 	sq_cmd := NVMe_SQE{
 		opcode = NVME_ADMIN_CREATE_SQ,
 		prp1   = isq,

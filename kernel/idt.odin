@@ -3,6 +3,7 @@ package kernel
 // 64-bit Ring-0 GDT, 256-entry IDT, Exception Panic Screen (#BP resumable),
 // 8259 PIC remap (IRQ0..15 -> vec 32..47), and 1000 Hz PIT Channel 0 tick.
 
+// AMD64 APM vol. 2, 8.9.3, below the registers that isr_common pushes
 Interrupt_Frame :: struct #packed {
 	rax, rbx, rcx, rdx:       u64,
 	rsi, rdi, rbp:            u64,
@@ -11,7 +12,9 @@ Interrupt_Frame :: struct #packed {
 	vector, err_code:         u64,
 	rip, cs, rflags, rsp, ss: u64,
 }
+#assert(size_of(Interrupt_Frame) == 22 * 8)
 
+// AMD64 APM vol. 2, 4.8.4
 IDT_Entry :: struct #packed {
 	offset_lo: u16,
 	selector:  u16,
@@ -21,15 +24,19 @@ IDT_Entry :: struct #packed {
 	offset_hi: u32,
 	reserved:  u32,
 }
+#assert(size_of(IDT_Entry) == 16)
 
+// AMD64 APM vol. 2, 4.6.6
 IDTR :: struct #packed {
 	limit: u16,
 	base:  u64,
 }
+#assert(size_of(IDTR) == 10)
 
 g_idt:    [256]IDT_Entry
 g_idtr:   IDTR
 
+// AMD64 APM vol. 2, 8.2
 g_exc_names := [32]string{
 	"#DE Divide Error",
 	"#DB Debug",

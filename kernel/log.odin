@@ -14,6 +14,7 @@ g_klog_buf:   [KLOG_CAP]u8
 g_klog_head:  u64
 g_klog_count: u64
 
+// AMD64 APM vol. 2, 13.2.4
 tsc_init :: proc "contextless" () {
 	g_tsc_boot = arch_rdtsc()
 

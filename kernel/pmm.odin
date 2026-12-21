@@ -8,6 +8,7 @@ PAGE_SIZE      :: u64(4096)
 PMM_MAX_PAGES  :: u64(2 * 1024 * 1024) // 2M pages = 8 GiB
 PMM_BITMAP_LEN :: PMM_MAX_PAGES / 64   // 32,768 u64 words = 256 KiB
 
+// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#efi-boot-services-allocatepages
 EFI_CONVENTIONAL_MEMORY :: u32(7)
 
 g_pmm_bitmap:      [PMM_BITMAP_LEN]u64 // 1 = used/reserved, 0 = free

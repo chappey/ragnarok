@@ -34,6 +34,7 @@ put :: proc(b: []u8, off: int, v: $T) {
 	copy(b[off:], (cast([^]u8)&v)[:size_of(T)])
 }
 
+// Microsoft FAT 1.02, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
 write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
 	total := len(img) / SECTOR
@@ -93,7 +94,7 @@ write_image :: proc(path: string, root: []Node) {
 }
 
 write_gpt :: proc(img: []u8, total, part_end: int) {
-	// Protective MBR
+	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#protective-mbr
 	img[446 + 2] = 0x02
 	img[446 + 4] = 0xEE
 	put(img, 446 + 5, u32(0x00FF_FFFF))
@@ -104,6 +105,7 @@ write_gpt :: proc(img: []u8, total, part_end: int) {
 	// Fixed GUIDs keep the image reproducible
 	guid := [16]u8{0 = 1, 7 = 0x40, 8 = 0x80, 15 = 1}
 
+	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
 	entries := img[2 * SECTOR:][:GPT_ENTRIES_SECTORS * SECTOR]
 	put(entries, 0, GUID_ESP)
 	put(entries, 16, guid)
@@ -115,6 +117,7 @@ write_gpt :: proc(img: []u8, total, part_end: int) {
 	guid[0] = 2
 	copy(img[(total - 1 - GPT_ENTRIES_SECTORS) * SECTOR:], entries)
 
+	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
 	header :: proc(img: []u8, lba, other, entries_lba, part_end: int, guid: [16]u8, entries: []u8) {
 		h := img[lba * SECTOR:][:92]
 		copy(h, "EFI PART")
@@ -179,6 +182,7 @@ write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 
 	return self
 }
 
+// Microsoft FAT 1.02, "FAT Directory Structure"
 put_entry :: proc(buf: []u8, pos: ^int, name: string, attr: u8, cluster, size: u32) {
 	e := buf[pos^:][:32]
 	copy(e[:11], name)

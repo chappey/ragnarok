@@ -14,7 +14,7 @@ USB_DEBOUNCE_MS :: u32(100)   // USB 2.0, 7.1.7.3 (TATTDB): a new connection set
 USB_RECOVERY_MS :: u32(10)    // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
 XHCI_RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
 
-// TRB Types
+// xHCI 1.2, 6.4.6
 TRB_NORMAL          :: u32(1)
 TRB_SETUP_STAGE     :: u32(2)
 TRB_DATA_STAGE      :: u32(3)
@@ -27,17 +27,21 @@ TRB_EVALUATE_CTX    :: u32(13)
 TRB_TRANSFER_EVENT  :: u32(32)
 TRB_CMD_COMPLETION  :: u32(33)
 
+// xHCI 1.2, 4.11.1
 XHCI_TRB :: struct #packed {
 	param:   u64,
 	status:  u32,
 	control: u32,
 }
+#assert(size_of(XHCI_TRB) == 16)
 
+// xHCI 1.2, 6.5
 XHCI_ERST_Entry :: struct #packed {
 	ring_base: u64,
 	ring_size: u32,
 	reserved:  u32,
 }
+#assert(size_of(XHCI_ERST_Entry) == 16)
 
 XHCI_Ring :: struct {
 	phys:    u64,
@@ -75,7 +79,7 @@ XHCI_Ctrl :: struct {
 
 g_xhci: XHCI_Ctrl
 
-// USB HID Usage ID (0x00..0x38) -> US QWERTY ASCII
+// HID Usage Tables 1.7, 10: usage IDs 0x00 to 0x38 as US QWERTY ASCII
 g_hid_normal := [64]u8{
 	0,   0,   0,   0,   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
 	'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '1', '2',
@@ -90,6 +94,7 @@ g_hid_shift := [64]u8{
 	'}', '|', 0,   ':', '"',  '~', '<', '>', '?', 0,   0,   0,   0,   0,   0,   0,
 }
 
+// xHCI 1.2, 4.9.2 and 6.4.4.1
 xhci_ring_init :: proc "contextless" (r: ^XHCI_Ring, phys: u64) {
 	r.phys  = phys
 	r.enq   = 0
@@ -119,11 +124,13 @@ xhci_ring_push :: proc "contextless" (r: ^XHCI_Ring, param: u64, status: u32, ct
 	}
 }
 
+// xHCI 1.2, 5.6
 xhci_ring_doorbell :: proc "contextless" (slot: u32, target: u32) {
 	arch_mfence()
 	mmio_write32(g_xhci.db_base + u64(slot) * 4, target)
 }
 
+// xHCI 1.2, 4.9.4 and 5.5.2.3.3 (ERDP)
 xhci_evt_pop :: proc "contextless" () -> (XHCI_TRB, bool) {
 	arch_mfence()
 	trbs := ([^]XHCI_TRB)(uintptr(g_xhci.evt_ring_phys))
@@ -157,6 +164,7 @@ xhci_wait_event :: proc "contextless" (want_type: u32) -> (XHCI_TRB, bool) {
 	return XHCI_TRB{}, false
 }
 
+// xHCI 1.2, 4.6.1; completion codes are in 6.4.5
 xhci_cmd :: proc "contextless" (param: u64, ctrl: u32) -> (XHCI_TRB, bool) {
 	xhci_ring_push(&g_xhci.cmd_ring, param, 0, ctrl)
 	xhci_ring_doorbell(0, 0)
@@ -168,6 +176,7 @@ xhci_cmd :: proc "contextless" (param: u64, ctrl: u32) -> (XHCI_TRB, bool) {
 	return ev, (cc == 1) // 1 = Success
 }
 
+// xHCI 1.2, 4.11.2.2 and 6.4.1.2; the setup packet is USB 2.0, 9.3
 xhci_ctrl_transfer :: proc "contextless" (
 	slot_id: u32,
 	ep0: ^XHCI_Ring,
@@ -212,10 +221,12 @@ xhci_ctrl_transfer :: proc "contextless" (
 	return (cc == 1 || cc == 13) // 1 = Success, 13 = Short Packet
 }
 
+// xHCI 1.2, 6.2.5: an Input Context is a control context, then the slot, then each endpoint.
 xhci_ctx_dw :: proc "contextless" (base_phys: u64, ctx_idx: u64, dw_idx: u64) -> ^u32 {
 	return (^u32)(uintptr(base_phys + ctx_idx * g_xhci.ctx_size + dw_idx * 4))
 }
 
+// xHCI 1.2, 4.22.1 and 7.1
 xhci_bios_handoff :: proc "contextless" (bar0: u64, hcc1: u32) {
 	xecp := u64((hcc1 >> 16) & 0xFFFF) << 2
 	if xecp == 0 {
@@ -241,6 +252,7 @@ xhci_bios_handoff :: proc "contextless" (bar0: u64, hcc1: u32) {
 	}
 }
 
+// xHCI 1.2, 6.4.1.1
 xhci_queue_kbd_transfer :: proc "contextless" () {
 	// Normal TRB for 8-byte HID boot keyboard report, IOC=1 (bit 5), ISP=1 (bit 2)
 	xhci_ring_push(&g_xhci.kbd_int_ring, g_xhci.kbd_buf_phys, 8, (TRB_NORMAL << 10) | (1 << 5) | (1 << 2))
@@ -274,6 +286,7 @@ xhci_interval :: proc "contextless" (speed: u32, b_interval: u8) -> u32 {
 	return n
 }
 
+// xHCI 1.2, 4.3 (the order of steps), 6.2.2 (slot context) and 6.2.3 (endpoint context)
 xhci_attach_device :: proc "contextless" (
 	root_port: u32,
 	route_string: u32,
@@ -281,6 +294,7 @@ xhci_attach_device :: proc "contextless" (
 	tt_slot: u32,
 	tt_port: u32,
 ) -> bool {
+	// xHCI 1.2, table 7-13: 1 is full speed, 2 low, 3 high, 4 and up SuperSpeed.
 	mps0 := u32(8)
 	if speed == 3 {
 		mps0 = 64
@@ -370,6 +384,7 @@ xhci_attach_device :: proc "contextless" (
 		if !xhci_ctrl_transfer(slot_id, &ep0, 0x00, 9, u16(cfg_val), 0, 0, 0) {
 			return false
 		}
+		// USB 2.0, 11.24.2 (hub requests); USB 3.2, 10.15.2.1 for the 0x2A descriptor
 		hub_wval := u16(0x2A00) if speed >= 4 else u16(0x2900)
 		if !xhci_ctrl_transfer(slot_id, &ep0, 0xA0, 6, hub_wval, 0, 9, dma_pg) {
 			if !xhci_ctrl_transfer(slot_id, &ep0, 0xA0, 6, 0x2900, 0, 9, dma_pg) {
@@ -440,6 +455,7 @@ xhci_attach_device :: proc "contextless" (
 	}
 
 	// 6. Parse Configuration Descriptor for HID Boot Keyboard (class=3, sub=1, proto=1)
+	// HID 1.11, 4.2 and 4.3; the descriptors are USB 2.0, 9.6.3 to 9.6.6
 	in_kbd_iface := false
 	kbd_iface := u8(0)
 	kbd_ep_addr := u8(0)
@@ -478,6 +494,7 @@ xhci_attach_device :: proc "contextless" (
 	}
 
 	// 7. SET_CONFIGURATION, SET_PROTOCOL(0=Boot), SET_IDLE(0)
+	// USB 2.0, 9.4.7; HID 1.11, 7.2.6 and 7.2.4
 	_ = xhci_ctrl_transfer(slot_id, &ep0, 0x00, 9, u16(cfg_val), 0, 0, 0)
 	_ = xhci_ctrl_transfer(slot_id, &ep0, 0x21, 11, 0, u16(kbd_iface), 0, 0)
 	_ = xhci_ctrl_transfer(slot_id, &ep0, 0x21, 10, 0, u16(kbd_iface), 0, 0)
@@ -521,6 +538,7 @@ xhci_attach_device :: proc "contextless" (
 	return true
 }
 
+// xHCI 1.2, 4.3.1 and 5.4.8 (PORTSC)
 xhci_try_port :: proc "contextless" (port: u32) -> bool {
 	portsc_addr := g_xhci.op_base + 0x400 + u64(port - 1) * 0x10
 	sc := mmio_read32(portsc_addr)
@@ -545,6 +563,7 @@ xhci_try_port :: proc "contextless" (port: u32) -> bool {
 	return xhci_attach_device(port, 0, speed, 0, 0)
 }
 
+// xHCI 1.2, 4.2 (the order of steps), 5.3 to 5.5 (the registers)
 xhci_init :: proc "contextless" () {
 	g_xhci.present   = false
 	g_xhci.kbd_ready = false
@@ -688,6 +707,7 @@ xhci_key_push :: proc "contextless" (ch: u8) {
 	}
 }
 
+// HID 1.11, B.1 (the report); a key held down stays in the list
 xhci_process_kbd_report :: proc "contextless" () {
 	rep := ([^]u8)(uintptr(g_xhci.kbd_buf_phys))
 	mods  := rep[0]

@@ -11,17 +11,21 @@ EFI_GUID :: struct {
 	data3: u16,
 	data4: [8]u8,
 }
+#assert(size_of(EFI_GUID) == 16)
 
+// https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-graphics-output-protocol
 EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID :: EFI_GUID{
 	0x9042a9de, 0x23dc, 0x4a38,
 	{0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a},
 }
 
+// https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_Loaded_Image.html#efi-loaded-image-protocol
 EFI_LOADED_IMAGE_PROTOCOL_GUID :: EFI_GUID{
 	0x5B1B31A1, 0x9562, 0x11D2,
 	{0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B},
 }
 
+// https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#industry-standard-configuration-tables
 EFI_ACPI_20_TABLE_GUID :: EFI_GUID{
 	0x8868E871, 0xE4F1, 0x11D3,
 	{0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81},
@@ -44,6 +48,7 @@ efi_guid_eq :: proc "contextless" (a, b: EFI_GUID) -> bool {
 	return true
 }
 
+// https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-table-header
 EFI_Table_Header :: struct {
 	signature:   u64,
 	revision:    u32,
@@ -51,7 +56,9 @@ EFI_Table_Header :: struct {
 	crc32:       u32,
 	reserved:    u32,
 }
+#assert(size_of(EFI_Table_Header) == 24)
 
+// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#efi-boot-services-getmemorymap
 EFI_Memory_Descriptor :: struct {
 	type:           u32,
 	_pad:           u32,
@@ -60,7 +67,9 @@ EFI_Memory_Descriptor :: struct {
 	number_of_pages: u64,
 	attribute:      u64,
 }
+#assert(size_of(EFI_Memory_Descriptor) == 40)
 
+// https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-graphics-output-protocol
 EFI_GOP_Mode_Info :: struct {
 	version:               u32,
 	horizontal_resolution: u32,
@@ -123,6 +132,7 @@ EFI_Handle_Protocol :: #type proc "c" (
 	iface:    ^rawptr,
 ) -> EFI_Status
 
+// https://uefi.org/specs/UEFI/2.11/09_Protocols_EFI_Loaded_Image.html#efi-loaded-image-protocol
 EFI_Loaded_Image :: struct {
 	revision:          u32,
 	_pad0:             u32,
@@ -138,11 +148,13 @@ EFI_Loaded_Image :: struct {
 	image_size:        u64,
 }
 
+// https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-configuration-table
 EFI_Configuration_Table :: struct {
 	vendor_guid:  EFI_GUID,
 	vendor_table: rawptr,
 }
 
+// https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-boot-services-table
 EFI_Boot_Services :: struct {
 	hdr:                                    EFI_Table_Header,
 	// Task Priority Services
@@ -192,8 +204,10 @@ EFI_Boot_Services :: struct {
 	protocols_per_handle:                   rawptr,
 	locate_handle_buffer:                   rawptr,
 	locate_protocol:                        EFI_Locate_Protocol,
+	// The rest is not used
 }
 
+// https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-system-table-1
 EFI_System_Table :: struct {
 	hdr:                   EFI_Table_Header,
 	firmware_vendor:       rawptr,
@@ -210,3 +224,4 @@ EFI_System_Table :: struct {
 	number_of_table_entries: uintptr,
 	configuration_table:     [^]EFI_Configuration_Table,
 }
+#assert(size_of(EFI_System_Table) == 120)

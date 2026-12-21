@@ -81,7 +81,8 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 	// Parse ACPI RSDP/FADT/DSDT before ExitBootServices for bare-metal S5 poweroff
 	acpi_init(st)
 
-	// ExitBootServices -> full bare-metal Ring-0 ownership
+	// The map key goes stale if the firmware changes the map meanwhile, so ask again and retry once.
+	// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#efi-boot-services-exitbootservices
 	map_size: uintptr = len(g_mem_map_buf)
 	map_key: uintptr
 	desc_size: uintptr

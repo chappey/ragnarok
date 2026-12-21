@@ -1,5 +1,6 @@
 ; arch.asm — Minimal x86_64 Win64 ABI hardware I/O & CPU primitives for Ring-0 Ragnarök
 ; Win64 ABI: args in RCX, RDX, R8, R9; return in RAX
+; https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention#callercallee-saved-registers
 
 bits 64
 default rel
@@ -96,6 +97,8 @@ arch_load_idt:
     lidt [rcx]
     ret
 
+; Vectors without an error code push 0, so every frame has the same shape.
+; AMD64 APM vol. 2, 8.2 (which vectors have one) and 8.9.3
 %macro ISR_NOERR 1
 align 16
 isr_stub_%1:
@@ -271,6 +274,7 @@ section .data
 global _fltused
 _fltused: dd 0
 
+; AMD64 APM vol. 2, 4.8.1 and 4.8.2
 align 8
 gdt_start:
     dq 0x0000000000000000 ; 0x00 Null

@@ -27,6 +27,7 @@ COM1 :: u16(0x3F8)
 
 g_serial_present: bool
 
+// PC16550D, 8.1 to 8.8
 serial_init :: proc "contextless" () {
 	arch_outb(COM1 + 1, 0x00) // Disable interrupts
 	arch_outb(COM1 + 3, 0x80) // Enable DLAB
@@ -44,7 +45,7 @@ serial_init :: proc "contextless" () {
 		return
 	}
 
-	arch_outb(COM1 + 4, 0x0B) // Normal operation: IRQs enabled, RTS/DSR set
+	arch_outb(COM1 + 4, 0x0B) // Normal operation: DTR, RTS and OUT2
 	g_serial_present = true
 }
 

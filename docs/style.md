@@ -16,7 +16,11 @@ Older files predate this page. Bring a file into line when you change it for ano
 - Every wait on a device has a bound in time, not in loop turns, and says so in the log when it passes it.
 - Device registers go through the `mmio_*` procedures. Name a register or bit when it is used more than once.
 - Trust nothing a device or the firmware reports: check lengths, counts and indexes before use.
-- Cite the specification and section for anything a reader could not guess.
+- Cite the specification for every register block, structure and procedure that follows one, in one line above it. Do not cite each bit.
+  - Link to the section where the text is on the web: `// https://uefi.org/specs/UEFI/2.11/...#efi-table-header`.
+  - Otherwise give the name, version and section: `// NVMe Base 2.4, 3.5.1`.
+  - Say why in the same comment when the code would look odd without it.
+  - Open the text before citing it. If it is not public, say so instead of guessing a number.
 
 ## Procedures
 
