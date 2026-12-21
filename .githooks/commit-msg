@@ -1,0 +1,117 @@
+#!/bin/sh
+# Checks a commit message: "Category: Summary", 72 columns, no merges.
+# The rules are in docs/style.md, "Commits".
+# Enable once per clone: git config core.hooksPath .githooks
+
+file=$1
+cut='# ------------------------ >8 ------------------------'
+most=72
+upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+lower=abcdefghijklmnopqrstuvwxyz
+digits=0123456789
+tab=$(printf '\t')
+cr=$(printf '\r')
+
+errors=0
+fail() {
+	if [ "$errors" -eq 0 ]; then
+		echo 'Commit message failed lint:' >&2
+	fi
+	echo "  - $1" >&2
+	errors=$((errors + 1))
+}
+
+subject() {
+	case $1 in
+	'Merge branch'* | 'Merge pull request'* | 'Merge remote-tracking branch'*)
+		fail 'Commit is a merge commit; rebase instead.'
+		exit 1
+		;;
+	'fixup! '?* | 'squash! '?* | 'amend! '?*)
+		exit 0
+		;;
+	'Revert "'?*'"')
+		return
+		;;
+	esac
+	category=${1%%: *}
+	summary=${1#*: }
+	case $category in
+	"$1" | '' | *[!$upper$lower${digits}_+./-]*)
+		fail "Subject must start with 'Category: Summary' (e.g. 'Kernel: Map every page of RAM')."
+		;;
+	*)
+		case $summary in
+		[$upper$digits]*) ;;
+		*) fail "First word after 'Category: ' must be capitalized or a number." ;;
+		esac
+		;;
+	esac
+	if [ "${#1}" -gt "$most" ]; then
+		fail "Subject line is ${#1} chars (maximum is $most)."
+	fi
+	case $1 in
+	*.) fail 'Subject line must not end with a period.' ;;
+	esac
+}
+
+body() { # $1 the line's number, $2 the line
+	case $2 in
+	'Signed-off-by: '*) fail "Line $1 contains a Signed-off-by tag; omit DCO trailers." ;;
+	esac
+	if [ "${#2}" -le "$most" ]; then
+		return
+	fi
+	# A URL on a line of its own may be longer.
+	url=${2#"${2%%[! $tab]*}"}
+	case $url in
+	*[" $tab"]*) ;;
+	http://?* | https://?*) return ;;
+	esac
+	fail "Line $1 is ${#2} chars (maximum is $most, except standalone URLs)."
+}
+
+line_check() { # $1 the line's number, $2 the line
+	if [ "$1" -eq 1 ]; then
+		subject "$2"
+	elif [ "$1" -eq 2 ]; then
+		if [ -n "$2" ]; then
+			fail 'Line 2 must be blank between the subject and the body.'
+		fi
+	else
+		body "$1" "$2"
+	fi
+}
+
+n=0     # lines checked so far: comments are dropped
+blank=0 # blank lines held back: those at the start and the end are dropped
+while IFS= read -r line || [ -n "$line" ]; do
+	line=${line%"$cr"}
+	if [ "$line" = "$cut" ]; then
+		break
+	fi
+	case $line in
+	'#'*) continue ;;
+	esac
+	if [ -z "$line" ]; then
+		if [ "$n" -gt 0 ]; then
+			blank=$((blank + 1))
+		fi
+		continue
+	fi
+	while [ "$blank" -gt 0 ]; do
+		n=$((n + 1))
+		line_check "$n" ''
+		blank=$((blank - 1))
+	done
+	n=$((n + 1))
+	line_check "$n" "$line"
+done <"$file"
+
+if [ "$n" -eq 0 ]; then
+	fail 'Commit message is empty.'
+fi
+if [ "$errors" -gt 0 ]; then
+	exit 1
+fi
+exit 0

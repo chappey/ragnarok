@@ -1,0 +1,5 @@
+# Text is LF in the repository and in the working tree, on every machine.
+* text=auto eol=lf
+
+*.gif binary
+*.png binary
