@@ -4,19 +4,14 @@
 
 A Ring-0 x86_64 operating system written in freestanding Odin, booting directly via UEFI (OVMF) with a custom shell language.
 
-## Quick Start
+## Building
 
-```sh
-./build.sh           # Compile kernel/ + incremental parallel userspace/apps/ (.PRG)
-./build.sh kernel    # Compile only kernel/ -> BOOTX64.EFI
-./build.sh apps      # Compile stale userspace/apps/*/ -> build/bin/*.PRG in parallel
-./build.sh run       # Boot Ragnarök in QEMU/KVM
-./build.sh usb       # Build UEFI-bootable GPT/FAT32 USB image (build/ragnarok.img)
-./build.sh test      # Headless smoke test via COM1 serial
-./build.sh debug     # Boot in QEMU paused with GDB stub (:1234) + LLDB/GDB helper
-./build.sh asm [sym] # Disassemble kernel PE/COFF (optionally centered on symbol)
-./build.sh sym       # Dump PE/PDB symbol table from BOOTX64.EFI
-./build.sh log       # Tail latest build/qemu.log
+Ragnarök builds on Windows with [Odin](https://odin-lang.org/docs/install/) alone and runs in QEMU (`winget install SoftwareFreedomConservancy.QEMU`).
+
+```
+odin run tools             # build the kernel and disk images
+odin run tools -- run      # boot it in QEMU
+odin run tools -- test     # boot headless and check it over COM1
 ```
 
 ## Architecture
