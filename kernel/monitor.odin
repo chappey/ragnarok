@@ -211,7 +211,7 @@ print_hex_dump :: proc "contextless" (data: []u8, address: u64) {
 		out_puts(": ")
 		for i in 0 ..< 16 {
 			if i < len(row) {
-				out_put_hex8(row[i])
+				out_put_digits(u64(row[i]), 2)
 				out_putc(' ')
 			} else {
 				out_puts("   ")

@@ -152,17 +152,6 @@ pci_class_name :: proc "contextless" (d: ^PCI_Device) -> string {
 	return "Device"
 }
 
-out_put_hex8 :: proc "contextless" (v: u8) {
-	hex := "0123456789ABCDEF"
-	out_putc(hex[(v >> 4) & 0xF])
-	out_putc(hex[v & 0xF])
-}
-
-out_put_hex16 :: proc "contextless" (v: u16) {
-	out_put_hex8(u8(v >> 8))
-	out_put_hex8(u8(v & 0xFF))
-}
-
 pci_print_devices :: proc "contextless" () {
 	out_puts("PCI devices (")
 	out_put_u64(u64(g_pci_count))
@@ -170,21 +159,21 @@ pci_print_devices :: proc "contextless" () {
 	for i := 0; i < g_pci_count; i += 1 {
 		d := &g_pci_devs[i]
 		out_puts("  ")
-		out_put_hex8(d.bus)
+		out_put_digits(u64(d.bus), 2)
 		out_putc(':')
-		out_put_hex8(d.slot)
+		out_put_digits(u64(d.slot), 2)
 		out_putc('.')
 		out_putc(u8('0' + d.func))
 		out_puts("  ")
-		out_put_hex16(d.vendor_id)
+		out_put_digits(u64(d.vendor_id), 4)
 		out_putc(':')
-		out_put_hex16(d.device_id)
+		out_put_digits(u64(d.device_id), 4)
 		out_puts("  cls=")
-		out_put_hex8(d.class)
+		out_put_digits(u64(d.class), 2)
 		out_putc('/')
-		out_put_hex8(d.subclass)
+		out_put_digits(u64(d.subclass), 2)
 		out_putc('/')
-		out_put_hex8(d.progif)
+		out_put_digits(u64(d.progif), 2)
 		out_puts("  ")
 		out_puts(pci_class_name(d))
 		out_puts("\n")

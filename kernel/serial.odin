@@ -36,7 +36,7 @@ serial_init :: proc "contextless" () {
 	arch_outb(COM1 + 3, 0x03) // 8N1
 	arch_outb(COM1 + 2, 0xC7) // Enable FIFO
 
-	// Loopback probe so bare-metal machines without COM1 (e.g. ThinkPad T480)
+	// Loopback probe so bare-metal machines without COM1
 	// never hang waiting on LSR or read floating 0xFF garbage.
 	arch_outb(COM1 + 4, 0x1E) // Set loopback mode
 	arch_outb(COM1 + 0, 0xAE) // Send test byte
@@ -71,41 +71,6 @@ serial_puts :: proc "contextless" (s: string) {
 	}
 }
 
-serial_put_u64 :: proc "contextless" (val: u64) {
-	if !g_serial_present {
-		return
-	}
-	if val == 0 {
-		serial_putc('0')
-		return
-	}
-	buf: [20]u8
-	n := 0
-	v := val
-	for v > 0 {
-		buf[n] = u8('0' + (v % 10))
-		v /= 10
-		n += 1
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		serial_putc(buf[i])
-	}
-}
-
-serial_put_hex :: proc "contextless" (val: u64) {
-	if !g_serial_present {
-		return
-	}
-	hex := "0123456789ABCDEF"
-	serial_puts("0x")
-	for shift := u64(60); ; shift -= 4 {
-		serial_putc(hex[(val >> shift) & 0xF])
-		if shift == 0 {
-			break
-		}
-	}
-}
-
 serial_has_data :: proc "contextless" () -> bool {
 	if !g_serial_present {
 		return false
@@ -118,4 +83,15 @@ serial_poll_char :: proc "contextless" () -> (u8, bool) {
 		return 0, false
 	}
 	return arch_inb(COM1), true
+}
+
+serial_put_u64 :: proc "contextless" (value: u64) {
+	buf: [20]u8
+	serial_puts(format_u64(&buf, value))
+}
+
+serial_put_hex :: proc "contextless" (value: u64) {
+	buf: [16]u8
+	serial_puts("0x")
+	serial_puts(format_hex(&buf, value, 16))
 }

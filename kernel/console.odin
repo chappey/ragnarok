@@ -197,34 +197,19 @@ out_puts :: proc "contextless" (s: string) {
 	}
 }
 
-out_put_u64 :: proc "contextless" (val: u64) {
-	serial_put_u64(val)
-	if val == 0 {
-		con_putc_raw('0')
-		return
-	}
+out_put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	n := 0
-	v := val
-	for v > 0 {
-		buf[n] = u8('0' + (v % 10))
-		v /= 10
-		n += 1
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		con_putc_raw(buf[i])
-	}
+	out_puts(format_u64(&buf, value))
 }
 
-out_put_hex :: proc "contextless" (val: u64) {
-	serial_put_hex(val)
-	hex := "0123456789ABCDEF"
-	con_putc_raw('0')
-	con_putc_raw('x')
-	for shift := u64(60); ; shift -= 4 {
-		con_putc_raw(hex[(val >> shift) & 0xF])
-		if shift == 0 {
-			break
-		}
-	}
+out_put_hex :: proc "contextless" (value: u64) {
+	buf: [16]u8
+	out_puts("0x")
+	out_puts(format_hex(&buf, value, 16))
+}
+
+// `digits` hexadecimal digits without a prefix.
+out_put_digits :: proc "contextless" (value: u64, digits: int) {
+	buf: [16]u8
+	out_puts(format_hex(&buf, value, digits))
 }

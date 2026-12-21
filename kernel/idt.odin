@@ -124,21 +124,10 @@ idt_init :: proc "contextless" () {
 	klog_line("INFO", "GDT/IDT loaded, PIC remapped (32..47), PIT IRQ0 active (1000 Hz)")
 }
 
-panic_fmt_hex64 :: proc "contextless" (buf: []u8, val: u64) -> string {
-	hex := "0123456789ABCDEF"
-	buf[0] = '0'
-	buf[1] = 'x'
-	for i := 0; i < 16; i += 1 {
-		shift := u64((15 - i) * 4)
-		buf[2 + i] = hex[(val >> shift) & 0xF]
-	}
-	return string(buf[:18])
-}
-
 panic_reg_row :: proc "contextless" (y: i32, lbl1: string, v1: u64, lbl2: string, v2: u64) {
-	b1, b2: [18]u8
-	s1 := panic_fmt_hex64(b1[:], v1)
-	s2 := panic_fmt_hex64(b2[:], v2)
+	b1, b2: [16]u8
+	s1 := format_hex(&b1, v1, 16)
+	s2 := format_hex(&b2, v2, 16)
 
 	serial_puts("  ")
 	serial_puts(lbl1)

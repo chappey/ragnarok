@@ -69,35 +69,6 @@ klog_puts :: proc "contextless" (s: string) {
 	}
 }
 
-klog_put_u64 :: proc "contextless" (val: u64) {
-	if val == 0 {
-		klog_putc('0')
-		return
-	}
-	buf: [20]u8
-	n := 0
-	v := val
-	for v > 0 {
-		buf[n] = u8('0' + (v % 10))
-		v /= 10
-		n += 1
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		klog_putc(buf[i])
-	}
-}
-
-klog_put_hex :: proc "contextless" (val: u64) {
-	hex := "0123456789ABCDEF"
-	klog_puts("0x")
-	for shift := u64(60); ; shift -= 4 {
-		klog_putc(hex[(val >> shift) & 0xF])
-		if shift == 0 {
-			break
-		}
-	}
-}
-
 klog_prefix :: proc "contextless" (level: string) {
 	ms := tsc_ms() if g_tsc_khz > 0 else u64(0)
 	sec := ms / 1000
@@ -131,4 +102,15 @@ klog_print :: proc "contextless" () {
 	for i in 0 ..< g_klog_count {
 		out_putc(g_klog_buf[(start + i) % KLOG_CAP])
 	}
+}
+
+klog_put_u64 :: proc "contextless" (value: u64) {
+	buf: [20]u8
+	klog_puts(format_u64(&buf, value))
+}
+
+klog_put_hex :: proc "contextless" (value: u64) {
+	buf: [16]u8
+	klog_puts("0x")
+	klog_puts(format_hex(&buf, value, 16))
 }
