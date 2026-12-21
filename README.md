@@ -1,20 +1,31 @@
 # Ragnarök
 
-A Ring-0 x86_64 operating system written in freestanding Odin, booting directly via UEFI (OVMF) with a custom shell language.
+An operating system kernel for modern 64-bit desktops, written from scratch in [Odin](https://odin-lang.org).
+
+Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and support for legacy devices is being removed rather than added. The kernel uses no libraries beyond the compiler's own runtime.
+
+**Status:** early. The kernel boots, finds its devices, reads NVMe disks, takes input from a USB keyboard or serial port, and drops into a debug monitor. It runs on one core and does not run programs yet. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Building
 
-Ragnarök builds on Windows with [Odin](https://odin-lang.org/docs/install/) alone and runs in QEMU (`winget install SoftwareFreedomConservancy.QEMU`).
+You need Windows, the [Odin compiler](https://odin-lang.org/docs/install/), and QEMU to run it:
 
 ```
-odin run tools             # build the kernel and disk images
+winget install SoftwareFreedomConservancy.QEMU
+```
+
+Everything goes through one program, run from the repository root:
+
+```
+odin run tools             # build the kernel and a bootable disk image
 odin run tools -- run      # boot it in QEMU
-odin run tools -- test     # boot headless and check it over COM1
+odin run tools -- test     # boot it headless and check it over the serial port
+odin run tools -- help     # list every command
 ```
 
-## Architecture
-- **Boot**: Direct UEFI (`freestanding_amd64_win64` + `lld-link /subsystem:efi_application`)
-- **Execution & Interrupts**: Ring-0 single identity-mapped 64-bit address space, custom 64-bit GDT, 256-entry IDT with `#BP` trap and panic register dump (including active `.prg` base/offset), remapped 8259 PIC (`32..47`), `1000 Hz` PIT IRQ0 timer, and ACPI FADT/DSDT `_S5_` bare-metal poweroff
-- **Diagnostics & Timing**: 16 KiB `dmesg` ring-buffer kernel logger, PIT-calibrated RDTSC microsecond profiling (`uptime`, `time`), and `selftest`
-- **Memory**: UEFI memory-map 4 KiB page-frame bitmap PMM (contiguous DMA allocations) + growable 64 KiB PMM-backed Arena allocator (`context.allocator`)
-- **Graphics**: Logical `640×480` 16-color indexed canvas with mutable LUT, integer-scaled to UEFI GOP
+QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
+
+## Documentation
+
+- [Architecture](docs/architecture.md): what the kernel is, how it is put together, and where it is going
+- [Style](docs/style.md): how code and commits are written
