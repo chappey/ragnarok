@@ -19,6 +19,13 @@ arch_outb:
     out dx, al
     ret
 
+global arch_inw
+arch_inw:
+    mov dx, cx
+    xor eax, eax
+    in ax, dx
+    ret
+
 global arch_outw
 arch_outw:
     mov ax, dx
