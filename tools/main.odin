@@ -29,6 +29,17 @@ KERNEL_FLAGS :: []string{
 	"-strict-style",
 }
 
+USAGE :: `Commands:
+  build      build the kernel and a bootable disk image (the default)
+  run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
+  test       boot headless and check the kernel over COM1
+  debug      boot paused, waiting for a debugger on port 1234
+  log        boot headless, tracing interrupts to build/qemu.log
+  asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
+  sym        print the kernel symbol map
+  clean      delete build/
+`
+
 main :: proc() {
 	context.allocator = context.temp_allocator // short-lived process: never free
 	if err := os.set_working_directory(#directory + "/.."); err != nil {
@@ -46,8 +57,8 @@ main :: proc() {
 	case "asm":    asm_dump(os.args[2] if len(os.args) > 2 else "")
 	case "sym":    sym_dump()
 	case "clean":  clean()
-	case:
-		fail("unknown command '%s'\nCommands: build run test debug asm [sym] sym log clean", command)
+	case "help":   fmt.print(USAGE)
+	case:          fail("unknown command '%s'\n%s", command, USAGE)
 	}
 }
 
