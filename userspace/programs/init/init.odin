@@ -8,6 +8,7 @@ all its clients back. Together with the kernel it is all that security rests on.
   launch.odin   what programs ask for
   pictures.odin what is behind the windows, and what is saved of the screen
   volumes.odin  volumes, and what is loaded from them
+  system.odin   which volume the system is on
 
 Every step that gives a program something can fail, and then the program does not start. Security 3.6
 */
@@ -58,6 +59,7 @@ g_next_id: u32
 g_font: sys.Handle
 g_font_bytes: u32
 g_wm, g_net, g_audio, g_serial: int // programs, or -1
+g_began: bool // the services were started
 g_screen: proto.Screen // as the window manager knows it
 
 @(export, link_name="program_main")
@@ -75,10 +77,12 @@ program_main :: proc "c" (memory: ^proto.System) -> ! {
 	g_boot, g_wm, g_net, g_audio, g_serial, g_backdrop_program = -1, -1, -1, -1, -1, -1
 
 	volumes_follow()
-	if g_boot >= 0 {
-		services_start()
-	}
 	for {
+		if !g_began && g_boot >= 0 {
+			g_began = true
+			volumes_follow() // those that we only looked at
+			services_start()
+		}
 		if !requests_handle() {
 			wait()
 		}

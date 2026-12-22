@@ -97,7 +97,7 @@ app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (
 	app := &APPS[which]
 	image := image_named(app.name)
 	if image == 0 {
-		return 0, .Not_Found
+		return 0, g_load_error
 	}
 	number := program_new(app.kind, image, args, parent)
 	if number < 0 {
@@ -220,7 +220,7 @@ stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto
 		image = image_named(name)
 	}
 	if image == 0 {
-		return -1, .Not_Found
+		return -1, g_load_error
 	}
 
 	delegations: [FILES_MOST]Delegation

@@ -23,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,draw,font,hash,image,inflate,keys,line,pattern,proto,sys,theme,ui,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon,wallpaper,screenshot",
+	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,draw,font,hash,image,inflate,keys,line,lms,manifest,pattern,proto,sys,theme,ui,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon,wallpaper,screenshot",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -42,8 +42,9 @@ USAGE :: `Commands:
   log        boot headless, tracing interrupts to build/qemu.log
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
+  keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
   roots <f>  remake the list of trusted authorities from a PEM bundle
-  clean      delete build/
+  clean      delete all in build/ but the signing key
 `
 
 main :: proc() {
@@ -57,8 +58,9 @@ main :: proc() {
 	argument := os.args[2] if len(os.args) > 2 else ""
 	switch command {
 	case "build":
+		key, stays := key_open()
 		build_kernel()
-		build_image()
+		build_image(&key, stays)
 	case "app":
 		app_build(argument)
 	case "run":
@@ -71,6 +73,8 @@ main :: proc() {
 		asm_dump(argument)
 	case "sym":
 		sym_dump()
+	case "keygen":
+		key_make()
 	case "roots":
 		roots_make(argument)
 	case "clean":
@@ -121,6 +125,9 @@ PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "
 
 build_kernel :: proc(debug := false) {
 	host_check_build()
+	if !os.exists(PUBLIC_FILE) {
+		key_open()
+	}
 	fmt.println("Building programs...")
 	build_programs(PROGRAMS)
 	fmt.println("Building kernel...")
@@ -189,7 +196,7 @@ write_file :: proc(path: string, data: []u8) {
 	}
 }
 
-build_image :: proc() {
+build_image :: proc(key: ^Signing_Key, stays: bool) {
 	programs: [dynamic]Node
 	names := PROGRAMS
 	for name in names[2:] {
@@ -199,10 +206,13 @@ build_image :: proc() {
 		})
 	}
 	append(&programs, Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")})
+	wallpapers := []Node{{name = "DEFAULT.PNG", data = wallpaper_png()}}
+	list := manifest_make(key, stays, {{name = "PROGRAMS", children = programs[:]}, {name = "WALLPAPERS", children = wallpapers}})
+	append(&programs, Node{name = "MANIFEST", data = list})
 	write_image("build/ragnarok.img", {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
 		{name = "PROGRAMS", children = programs[:]},
-		{name = "WALLPAPERS", children = {{name = "DEFAULT.PNG", data = wallpaper_png()}}},
+		{name = "WALLPAPERS", children = wallpapers},
 	})
 }
 
@@ -216,8 +226,9 @@ iommu_option :: proc(qemu: string) -> string {
 // Builds everything and returns the QEMU command line shared by all VM commands.
 prepare_vm :: proc(debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
+	key, stays := key_open()
 	build_kernel(debug)
-	build_image()
+	build_image(&key, stays)
 	files_image_make()
 	return concat({
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
@@ -292,7 +303,13 @@ sym_dump :: proc() {
 }
 
 clean :: proc() {
-	if err := os.remove_all("build"); err != nil {
-		fail("cannot remove build: %v", err)
+	files, err := os.read_all_directory_by_path("build", context.allocator)
+	for file in files {
+		if err == nil && file.name != KEY_NAME {
+			err = os.remove_all(file.fullpath)
+		}
+	}
+	if err != nil {
+		fail("cannot clean build: %v", err)
 	}
 }

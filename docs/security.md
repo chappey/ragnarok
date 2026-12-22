@@ -7,14 +7,14 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **1.1** Any program may be hostile, or be taken over by what it reads: a page, a picture, a font, a disk, a packet. We assume that this happens. What counts is what such a program can reach then.
 - **1.2** It must not read or change files, the clipboard, keys, the network, sound, the screen or the memory of others, unless somebody who had that gave it to it. It must not stop other programs, the services or the machine.
 - **1.3** Devices are hostile too, as far as they send data. What they can write to memory is limited by an IOMMU where there is one (Drivers 12).
-- **1.4** Not defended against: whoever can open the case or change the boot disk; the firmware; flaws and timing of the processor; and a program that uses up what it was given, such as processor time.
+- **1.4** Not defended against: whoever can change the kernel on the boot disk, or open the case; the firmware; flaws and timing of the processor; and a program that uses up what it was given, such as processor time.
 - **1.5** There is one user, and so no accounts, no owners of files and no passwords. The question is never who runs a program, but what it was given.
 
 ## 2 What everything rests on
 
 - **2.1** The kernel and `init`. A flaw in either breaks every rule here, so both stay small enough to read: the kernel has eleven calls, and `init` only starts programs and connects them.
 - **2.2** The kernel keeps tasks apart and counts handles. It knows no files, windows or names (Kernel ABI 1.2).
-- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but the one for requests, and reads files only through the services.
+- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but the one for requests, and reads files only through the services. From the volume of the system it takes only what is signed (5.1).
 - **2.4** The services are trusted with what they serve and no more. `exfat` can spoil its volume, `net` can lie about a page, and `wm` sees every key and picture. None of them can reach what the others have.
 - **2.5** The drivers are in the kernel, which is the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
 
@@ -53,7 +53,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 
 ## 5 Known limits
 
-- **5.1** `init` takes programs from the first FAT32 volume with a `/PROGRAMS/`, in the order in which disks were found. A disk that is found before the right one is trusted. Nothing is signed.
+- **5.1** The files of the system are signed, and `init` uses none that was changed or that comes from another disk (Services 21). But the chain starts at `/EFI/BOOT/BOOTX64.EFI`, which holds the key and is checked by nobody: there is no Secure Boot. Whoever can write to the boot disk can replace it. With a key that stays, an older system that was signed with it is still good.
 - **5.2** Files are not encrypted, and all data on a volume is open to whoever has the volume.
 - **5.3** A program can tell how busy the machine is, by a clock if not by telemetry.
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.

@@ -1,6 +1,7 @@
 package init
 
 import "lib:proto"
+import "lib:sys"
 
 // Pictures between the window manager and programs that live for one of them. The window manager never sees
 // a file, and those programs never see a window. Security 3.10
@@ -12,6 +13,7 @@ Backdrop :: struct {
 	path:   [proto.PATH_BYTES_MOST]u8,
 	volume: int,
 	serial: u32, // of its partition
+	system: bool, // it is a file of the system, and nobody has looked yet if it is as it was signed
 }
 
 g_backdrop, g_backdrop_next: Backdrop // the one on show, and the one that is being drawn
@@ -48,7 +50,7 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 backdrop_default :: proc "contextless" () {
 	b := &g_backdrop
 	if b.count == 0 {
-		b.count, b.volume, b.serial = copy(b.path[:], "WALLPAPERS/DEFAULT.PNG"), g_boot, g_volumes[g_boot].serial
+		b.count, b.volume, b.serial, b.system = copy(b.path[:], "WALLPAPERS/DEFAULT.PNG"), g_boot, g_volumes[g_boot].serial, true
 	}
 }
 
@@ -63,6 +65,16 @@ backdrop_follow :: proc "contextless" () {
 	image := image_named("wallpaper")
 	if v := g_volumes[b.volume]; image == 0 || v.state != .Ready || v.serial != b.serial {
 		return
+	}
+	if b.system {
+		// The program reads it again, but it can do no more than with any other picture. Security 3.10
+		region, _ := file_load(b.volume, string(b.path[:b.count]))
+		if region == 0 {
+			g_backdrop.count = 0
+			return
+		}
+		sys.handle_close(region)
+		g_backdrop.system = false
 	}
 	number := program_new(.Program, image, nil, -1)
 	if number < 0 {

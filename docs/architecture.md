@@ -112,6 +112,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
 | `lib:pattern` | Regular expressions | POSIX |
 | `lib:crypto` | Hashes, ciphers, public keys and certificates, for `net`; signatures, for `init` | FIPS and RFCs |
+| `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
 | `lib:inflate` | Decompression | RFC 1950, RFC 1951 |
 | `lib:draw` | Rectangles, round corners and pictures in memory | sRGB |

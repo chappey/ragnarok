@@ -1,6 +1,7 @@
 package init
 
 import "base:intrinsics"
+import "lib:manifest"
 import "lib:proto"
 import "lib:sys"
 
@@ -22,7 +23,6 @@ Volume :: struct {
 }
 
 g_volumes: [proto.BLOCK_CHANNELS]Volume // each on the channel with its number
-g_boot: int // the volume with /PROGRAMS/, or -1
 
 READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
 
@@ -36,11 +36,17 @@ volumes_follow :: proc "contextless" () {
 			}
 		}
 	}
-	// FAT32 first, as the program for all others is on such a volume.
+	// FAT32 first, as the program for all others is on such a volume. Until the system is found we let go of
+	// each other one, so that they cannot take all channels.
 	for number in u32(0) ..< proto.PARTITIONS_MOST {
 		p := intrinsics.volatile_load(&g_telemetry.partitions[number])
-		if p.block_size != 0 && !volume_is_known(number) {
-			volume_new({state = .Unread, number = number, serial = p.serial, writable = bool(p.writable), is_fat = true})
+		if p.block_size == 0 || volume_is_known(number) || (!g_began && g_boot < 0 && g_looked_at[number] == p.serial) {
+			continue
+		}
+		volume := volume_new({state = .Unread, number = number, serial = p.serial, writable = bool(p.writable), is_fat = true})
+		if volume >= 0 && !g_began && g_boot < 0 {
+			g_looked_at[number] = p.serial
+			volume_drop(volume)
 		}
 	}
 	for &v, i in g_volumes {
@@ -60,14 +66,25 @@ volume_is_known :: proc "contextless" (partition: u32) -> bool {
 	return false
 }
 
-// Without a free channel nothing happens.
-volume_new :: proc "contextless" (volume: Volume) {
+// Returns its channel, or -1 without a free one.
+volume_new :: proc "contextless" (volume: Volume) -> int {
 	for &v, i in g_volumes {
 		if v.state == .None {
 			v = volume
 			volume_start(i)
-			return
+			return i
 		}
+	}
+	return -1
+}
+
+// Lets go of a volume that has no clients, and returns once its program is gone.
+volume_drop :: proc "contextless" (number: int) {
+	v := g_volumes[number]
+	volume_end(number)
+	if v.state == .Ready && g_programs[v.program].task != 0 {
+		sys.event_wait(g_programs[v.program].task)
+		program_ended(v.program)
 	}
 }
 
@@ -99,7 +116,7 @@ volume_start :: proc "contextless" (number: int) {
 		v.files = proto.files_open(&m)
 	}
 	request_end(p, .None)
-	if g_boot < 0 && v.is_fat && volume_call(number, .Open, "PROGRAMS/EXFAT.EXE") == .None {
+	if g_boot < 0 && v.is_fat && system_open(number) {
 		g_boot = number
 		backdrop_default()
 	}
@@ -195,8 +212,32 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 	return c.error
 }
 
-// A whole file, in memory of its own. 0 if it cannot be read.
+pages_of :: proc "contextless" (bytes: u64) -> u64 {
+	return (bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+}
+
+// A whole file, in memory of its own. 0 if it cannot be read, or is on the volume of the system and not as
+// it was signed. It is checked where nobody can change it any more. Security 5.1
 file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, size: u64) {
+	bytes: []u8
+	region, bytes = file_read(volume, path)
+	if region == 0 {
+		g_load_error = .Not_Found
+		return
+	}
+	good := volume != g_boot || manifest.check(g_signed, path, bytes)
+	sys.region_unmap(raw_data(bytes), pages_of(u64(len(bytes))))
+	if !good {
+		sys.handle_close(region)
+		g_load_error = .Broken
+		say(path, " is not as it was signed, and is not used")
+		return 0, 0
+	}
+	return region, u64(len(bytes))
+}
+
+// The same without a check, and mapped here as well.
+file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, bytes: []u8) {
 	if volume < 0 {
 		return
 	}
@@ -208,21 +249,21 @@ file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 			return
 		}
 		c := g_volumes[volume].files.channel
-		size = c.size
+		size := c.size
 		if c.is_directory || size == 0 || size > FILE_BYTES_MOST {
-			return 0, 0
+			return 0, nil
 		}
-		pages := (size + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+		pages := pages_of(size)
 		error: sys.Error
 		if region, error = sys.region_new(pages); error != .None {
-			return 0, 0
+			return 0, nil
 		}
 		at: rawptr
 		if at, error = sys.region_map(region, {.Read, .Write}); error != .None {
 			sys.handle_close(region)
-			return 0, 0
+			return 0, nil
 		}
-		bytes := ([^]u8)(at)[:size]
+		bytes = ([^]u8)(at)[:size]
 		done := u64(0)
 		for done < size {
 			c.offset, c.count = done, proto.FILE_BYTES
@@ -231,14 +272,13 @@ file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 			}
 			done += u64(copy(bytes[done:], c.data.bytes[:min(c.count, proto.FILE_BYTES)]))
 		}
-		sys.region_unmap(at, pages)
 		if done == size {
 			return
 		}
+		sys.region_unmap(at, pages)
 		sys.handle_close(region)
-		region = 0
 	}
-	return 0, 0
+	return 0, nil
 }
 
 // -- Images of programs --
@@ -262,6 +302,7 @@ image_at :: proc "contextless" (volume: int, path: string) -> sys.Handle {
 
 // By a name in /PROGRAMS/, of letters, digits, - and _, so that it cannot lead anywhere else.
 image_named :: proc "contextless" (name: string) -> sys.Handle {
+	g_load_error = .Not_Found
 	if len(name) > len(g_images[0].name) {
 		return 0
 	}

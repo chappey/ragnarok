@@ -12,7 +12,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 2 The first program: `init`
 
-- **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that the machine started from. It is the only program that can.
+- **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that is signed for this kernel (section 21). It is the only program that can.
 - **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
 - **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry, the clipboard and what is behind the windows have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal has all of that. The window manager has none of it: it asks `init` for an `App`, one of four programs that get what a table says.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
@@ -211,7 +211,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.1** PNG and nothing else, but all of it: every color type and depth, interlaced or not, transparency, and the CRC of every chunk that is used. Up to 32 MiB in the file, 24 million pixels and 16384 on a side. Colors are taken as sRGB; gamma and color profiles are ignored.
 - **17.2** It is written as 8 bit RGB without filters, in one block with the fixed codes of RFC 1951, 3.2.6. Of earlier text only the last place with the same three bytes is tried, which is quick and does well with a screen, that has few colors.
 - **17.3** `wallpaper` scales the picture so that it covers the screen, and cuts what is left over at two sides. It averages if the picture is larger and mixes neighbors if it is smaller, and dithers what comes out, so that a slow gradient shows no steps. A damaged picture is not shown. Then it ends, and only the pixels stay.
-- **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. Until somebody chooses another it is `/WALLPAPERS/DEFAULT.PNG` beside `/PROGRAMS/`, also after a restart of the machine. `meta` draws that one when it builds the image.
+- **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. Until somebody chooses another it is `/WALLPAPERS/DEFAULT.PNG` beside `/PROGRAMS/`, also after a restart of the machine. `meta` draws that one when it builds the image, and signs it.
 - **17.5** For Super+S the window manager puts the screen together once more, without the pointer, for `screenshot`. That saves it in `/screenshots` of the first volume that can be written, under the date and time in UTC. The folder is made if it is not there.
 
 ## 18 Drawing: `userspace/lib/draw`
@@ -240,3 +240,13 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 verify          :: proc(key: ^Public_Key, message, signature: []u8) -> bool
 signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ```
+
+## 21 The signed system: `userspace/lib/manifest`
+
+- **21.1** `/PROGRAMS/MANIFEST` is one signature, and behind it an entry of 96 bytes for each file of the system: its SHA-256, and its path from the top of the volume. `meta` writes it for all files in `/PROGRAMS/` and the picture in `/WALLPAPERS/`. The key that it is checked with is in `init`, and so in the kernel's image.
+- **21.2** `init` looks at the FAT32 volumes one after another until it finds one whose list is signed for this kernel, and lets go of the others meanwhile. If there is none it says so on COM1 and waits for a disk.
+- **21.3** From that volume it loads only what is in the list, and only if the hash is right. It checks its own copy in memory, so a disk that answers differently the second time gains nothing. What was refused is named on COM1 as long as no terminal is there, and after that the terminal says it.
+- **21.4** The picture is checked in the same way, but `wallpaper` reads it once more through its own connection. A disk that changes it in between can do no more than any other picture (Security 3.10).
+- **21.5** Programs on other volumes are not signed. They get only what they were started with, like all others (Security 3).
+- **21.6** Each build makes a key of its own (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), signs once and forgets it. So a kernel takes only the files that were built with it.
+- **21.7** `odin run meta -- keygen` makes a key that stays instead, `build/lms.key`, for 1024 builds (`LMS_SHA256_M32_H10`). Before each signature the number of the next leaf is on the disk. When all are used up `meta` refuses to sign. An older copy of that file must never be brought back.
