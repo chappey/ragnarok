@@ -174,10 +174,12 @@ signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8)
 
 ## 15 Fonts: `userspace/lib/font`
 
-- **15.1** TrueType outlines from an OpenType file, drawn as coverage from 0 to 255. No hinting, no layout tables, no color.
+- **15.1** TrueType outlines from an OpenType file, drawn as coverage from 0 to 255. No layout tables, no color.
 - **15.2** Whole and fixed point numbers only. The same glyph at the same size is always the same picture.
-- **15.3** Composite glyphs have limits on depth and on parts.
-- **15.4** `Renderer` draws characters of a font with one width for all into a picture, and keeps the last ones drawn. `Grid` is a window full of them. The font is JetBrains Mono, under the SIL Open Font License.
+- **15.3** Glyphs are fitted to the rows of pixels: the baseline, the tops of small and of capital letters, what hangs below and level strokes move to whole rows, and the rest follows in proportion. The heights are measured from the letters; the programs inside the font are not run. Widths stay as they are.
+- **15.4** A color is mixed with its background by light and not by its sRGB numbers, so thin strokes keep their weight.
+- **15.5** Composite glyphs have limits on depth and on parts.
+- **15.6** `Renderer` draws characters of a font with one width for all into a picture, and keeps the last ones drawn. A character may reach half a cell into the ones beside it. `Grid` is a window full of them. The font is JetBrains Mono, under the SIL Open Font License.
 
 ```
 Font :: struct {...} // slices of the file
@@ -187,7 +189,8 @@ metrics    :: proc(f: ^Font, size: i32) -> Metrics // size: pixels for one em
 glyph_find :: proc(f: ^Font, character: rune) -> u16 // 0 if there is none
 advance    :: proc(f: ^Font, glyph: u16, size: i32) -> i32 // 1/64 pixel
 Bitmap     :: struct {pixels: []u8, width, height: int, left, top: int} // from the pen on the baseline
-draw       :: proc(f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool)
+hints_make :: proc(f: ^Font, size: i32, scratch: ^Scratch) -> Hints
+draw       :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool)
 ```
 
 ## 16 Patterns: `userspace/lib/pattern`

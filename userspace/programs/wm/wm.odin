@@ -383,8 +383,9 @@ text_width :: proc "contextless" (text: string) -> int {
 // Draws ASCII and returns the pixel after it.
 text_draw :: proc "contextless" (to: font.Target, x, y: int, text: string, color, ground: u32) -> int {
 	x := x
+	font.fill(to, x, y, text_width(text), g_text.height, ground)
 	for c in transmute([]u8)text {
-		font.text_put(&g_text, to, x, y, rune(c) if c >= ' ' && c < 0x7F else '?', color, ground)
+		font.ink_put(&g_text, to, x, y, rune(c) if c >= ' ' && c < 0x7F else '?', color, ground)
 		x += g_text.width
 	}
 	return x

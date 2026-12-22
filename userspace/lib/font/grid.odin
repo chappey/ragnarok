@@ -60,29 +60,60 @@ grid_put :: proc "contextless" (row: []Cell, column: int, text: string, color: u
 // Draws what is new, and returns the rows of pixels it is in; none if `end` is 0.
 grid_show :: proc "contextless" (g: ^Grid, to: Target) -> (top, end: int) {
 	first, last := g.rows, -1
-	for cell, i in g.wanted[:g.columns * g.rows] {
-		if cell == g.shown[i] {
-			continue
+	for row in 0 ..< g.rows {
+		wanted := g.wanted[row * g.columns:][:g.columns]
+		shown := g.shown[row * g.columns:][:g.columns]
+		// Runs of cells that have changed, and one more on each side, as characters reach into those
+		from, until := 0, 0
+		for column in 0 ..< g.columns {
+			if wanted[column] == shown[column] {
+				continue
+			}
+			if column > until + 1 || until == 0 {
+				run_draw(g, to, row, from, until)
+				from = max(column - 1, 0)
+			}
+			until = min(column + 2, g.columns)
+			first, last = min(first, row), row
 		}
-		g.shown[i] = cell
-		row := i / g.columns
-		x, y := g.padding + i % g.columns * g.width, g.padding + row * g.height
-		color, ground := cell.color, cell.ground
-		if cell.cursor == .Block {
-			color, ground = ground, color
-		}
-		text_put(&g.renderer, to, x, y, cell.character, color, ground)
-		thick := max(int(g.size) / 10, 2)
-		#partial switch cell.cursor {
-		case .Bar:       fill(to, x, y, thick, g.height, color)
-		case .Underline: fill(to, x, y + g.height - thick, g.width, thick, color)
-		}
-		first, last = min(first, row), row
+		run_draw(g, to, row, from, until)
+		copy(shown, wanted)
 	}
 	if last < 0 {
 		return 0, 0
 	}
 	return g.padding + first * g.height, g.padding + (last + 1) * g.height
+}
+
+// Draws the cells of a row from `from` to before `until`, with what the ones beside them reach in.
+@(private)
+run_draw :: proc "contextless" (g: ^Grid, to: Target, row, from, until: int) {
+	if from == until {
+		return
+	}
+	// All is cut to the run, whose first pixel is at 0.
+	left := g.padding + from * g.width
+	run := Target{to.pixels[left:], to.pitch, min((until - from) * g.width, to.width - left), to.height}
+	cells := g.wanted[row * g.columns:][:g.columns]
+	y := g.padding + row * g.height
+	for cell, i in cells[from:until] {
+		ground := cell.color if cell.cursor == .Block else cell.ground
+		fill(run, i * g.width, y, g.width, g.height, ground)
+	}
+	for column in max(from - 1, 0) ..< min(until + 1, g.columns) {
+		cell := cells[column]
+		x := (column - from) * g.width
+		color, ground := cell.color, cell.ground
+		if cell.cursor == .Block {
+			color, ground = ground, color
+		}
+		ink_put(&g.renderer, run, x, y, cell.character, color, ground)
+		thick := max(int(g.size) / 10, 2)
+		#partial switch cell.cursor {
+		case .Bar:       fill(run, x, y, thick, g.height, color)
+		case .Underline: fill(run, x, y + g.height - thick, g.width, thick, color)
+		}
+	}
 }
 
 fill :: proc "contextless" (to: Target, x, y, width, height: int, color: u32) {

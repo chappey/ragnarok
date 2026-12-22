@@ -229,7 +229,7 @@ cells_draw :: proc "contextless" (cells: []font.Cell, left, y: int) {
 	for cell, i in cells {
 		x := left + i * app.g_grid.width
 		if x + app.g_grid.width <= app.g_target.width {
-			font.text_put(&app.g_grid.renderer, app.g_target, x, y, cell.character, cell.color, cell.ground)
+			font.ink_put(&app.g_grid.renderer, app.g_target, x, y, cell.character, cell.color, cell.ground)
 		}
 	}
 }

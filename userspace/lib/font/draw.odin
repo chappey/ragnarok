@@ -13,13 +13,15 @@ HEIGHT_MOST :: 1024 // the tallest is 2.3 em
 
 // All a drawing needs besides the picture. It need not be cleared.
 Scratch :: struct {
-	edges:     [EDGES_MOST]Edge,
-	in_row:    [EDGES_MOST]u16, // the edges that reach into the row being drawn
-	crossings: [CROSSINGS_MOST]i32, // x << 1, the low bit set where the edge goes down
-	line:      [WIDTH_MOST]u16, // one row: 256 for each sample line that covers a pixel
-	count:     int, // of edges
-	parts:     int,
-	points:    int,
+	edges:      [EDGES_MOST]Edge,
+	in_row:     [EDGES_MOST]u16, // the edges that reach into the row being drawn
+	crossings:  [CROSSINGS_MOST]i32, // x << 1, the low bit set where the edge goes down
+	line:       [WIDTH_MOST]u16, // one row: 256 for each sample line that covers a pixel
+	flats:      [FLATS_MOST]Flat, // the level pieces of the outline
+	count:      int, // of edges
+	flat_count: int,
+	parts:      int,
+	points:     int,
 }
 #assert(size_of(Scratch) < 128 * 1024)
 
@@ -31,27 +33,41 @@ Bitmap :: struct {
 	left, top:     int,
 }
 
-/*
-Draws `glyph` at `size` pixels for one em into `into`. False, with nothing promised about `into`, if it
-is too small, the glyph is broken or it breaks a limit.
-*/
-draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
+// Puts the edges of a glyph into the scratch.
+@(private)
+outline_start :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^Scratch) -> bool {
 	if size < 1 || size > SIZE_MOST {
-		return
+		return false
 	}
-	scratch.count, scratch.parts, scratch.points = 0, 0, 0
-	identity := Transform{xx = 1 << 16, yy = 1 << 16}
-	outline(f, u32(glyph), size, identity, 0, scratch) or_return
-	if scratch.count == 0 {
-		return {}, true
-	}
+	scratch.count, scratch.flat_count, scratch.parts, scratch.points = 0, 0, 0, 0
+	return outline(f, u32(glyph), size, {xx = 1 << 16, yy = 1 << 16}, 0, scratch)
+}
 
-	low := Point{max(i32), max(i32)}
-	high := Point{min(i32), min(i32)}
+@(private)
+edges_bounds :: proc "contextless" (scratch: ^Scratch) -> (low, high: Point) {
+	low = {max(i32), max(i32)}
+	high = {min(i32), min(i32)}
 	for e in scratch.edges[:scratch.count] {
 		low = {min(low.x, e.x0, e.x1), min(low.y, e.y0, e.y1)}
 		high = {max(high.x, e.x0, e.x1), max(high.y, e.y0, e.y1)}
 	}
+	return
+}
+
+/*
+Draws `glyph` at `size` pixels for one em into `into`, fitted to the rows if there are hints for that
+size. False, with nothing promised about `into`, if it is too small, the glyph is broken or it breaks a
+limit.
+*/
+draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
+	outline_start(f, glyph, size, scratch) or_return
+	if scratch.count == 0 {
+		return {}, true
+	}
+	if hints != nil {
+		hint(scratch, hints)
+	}
+	low, high := edges_bounds(scratch)
 	p.left, p.top = int(low.x >> 8), int(low.y >> 8)
 	p.width, p.height = int((high.x + 255) >> 8) - p.left, int((high.y + 255) >> 8) - p.top
 	if p.width > WIDTH_MOST || p.height > HEIGHT_MOST || p.width * p.height > len(into) {

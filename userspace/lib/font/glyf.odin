@@ -320,6 +320,13 @@ curve_add :: proc "contextless" (scratch: ^Scratch, a, control, b: Point) -> boo
 	for n < 64 && n * n * 64 < i64(bend) {
 		n += 1
 	}
+	// Level at an end: a straight line, whose control point is on it, or the top or bottom of a curve
+	if control.y == a.y {
+		flat_add(scratch, a.y, control.x - a.x)
+	}
+	if control.y == b.y {
+		flat_add(scratch, b.y, b.x - control.x)
+	}
 	from := a
 	for i in 1 ..= n {
 		u, v, half := n - i, i, n * n / 2
