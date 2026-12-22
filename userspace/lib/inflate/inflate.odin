@@ -1,20 +1,19 @@
 /*
-Decompresses a zlib stream: RFC 1950, and RFC 1951 for what is in it. The output is handed on in pieces,
+Decompresses a zlib stream: RFC 1950, and RFC 1951 for what is in it. The output is handed on in chunks,
 as all of it may be more than a task can hold. It owns the state of the one stream that is being read.
-Call zlib_inflate.
 */
 package inflate
 
 import "base:intrinsics"
 
 RING_BYTES  :: 65536
-PIECE_BYTES :: RING_BYTES / 2 // handed on at a time, and as far back as a distance reaches
+CHUNK_BYTES :: RING_BYTES / 2 // handed on at a time, and as far back as a distance reaches
 FAST_BITS   :: 9
 TABLES_MOST :: 100_000 // our choice: each costs time, and a file could have millions of empty blocks
 BAD_LENGTHS :: "bad code lengths"
 
-// Takes the next piece of the output, which is valid until it returns. A text ends the stream.
-Take :: proc "contextless" (piece: []u8) -> string
+// Takes the next chunk of the output, which is valid until it returns. A text ends the stream.
+Take :: proc "contextless" (chunk: []u8) -> string
 
 // A canonical Huffman code, RFC 1951, 3.2.2. Short codes are also in a table, for speed.
 @(private)
@@ -61,8 +60,8 @@ zlib_inflate :: proc "contextless" (input: []u8, limit: int, take: Take) -> stri
 		return "not a zlib stream"
 	}
 	blocks_inflate(s)
-	if s.written % PIECE_BYTES != 0 {
-		piece_hand_on(s, s.written % PIECE_BYTES)
+	if s.written % CHUNK_BYTES != 0 {
+		chunk_hand_on(s, s.written % CHUNK_BYTES)
 	}
 	if s.written != s.limit {
 		note(s, "too little data for the picture")
@@ -79,16 +78,16 @@ zlib_inflate :: proc "contextless" (input: []u8, limit: int, take: Take) -> stri
 }
 
 @(private)
-piece_hand_on :: proc "contextless" (s: ^Stream, count: int) {
+chunk_hand_on :: proc "contextless" (s: ^Stream, count: int) {
 	start := (s.written - count) & (RING_BYTES - 1)
-	piece := g_ring[start:start + count]
-	// RFC 1950, 2.2; 64 bits hold the sums of a whole piece, so one modulo each is enough
+	chunk := g_ring[start:start + count]
+	// RFC 1950, 2.2; 64 bits hold the sums of a whole chunk, so one modulo each is enough
 	a, b := u64(s.adler_1), u64(s.adler_2)
-	for x in piece {
+	for x in chunk {
 		a, b = a + u64(x), b + a + u64(x)
 	}
 	s.adler_1, s.adler_2 = u32(a % 65521), u32(b % 65521)
-	note(s, s.take(piece))
+	note(s, s.take(chunk))
 }
 
 @(private)
@@ -99,8 +98,8 @@ byte_put :: proc "contextless" (s: ^Stream, value: u8) {
 	}
 	g_ring[s.written & (RING_BYTES - 1)] = value
 	s.written += 1
-	if s.written & (PIECE_BYTES - 1) == 0 {
-		piece_hand_on(s, PIECE_BYTES)
+	if s.written & (CHUNK_BYTES - 1) == 0 {
+		chunk_hand_on(s, CHUNK_BYTES)
 	}
 }
 
@@ -109,15 +108,22 @@ byte_put :: proc "contextless" (s: ^Stream, value: u8) {
 bits_read :: proc "contextless" (s: ^Stream, count: uint) -> u32 {
 	for s.bit_count <= 56 && s.at < len(s.input) {
 		s.bits |= u64(s.input[s.at]) << s.bit_count
-		s.at, s.bit_count = s.at + 1, s.bit_count + 8
+		s.at += 1
+		s.bit_count += 8
 	}
 	if count > s.bit_count {
 		note(s, "the compressed data breaks off")
 		return 0
 	}
 	value := u32(s.bits & (1 << count - 1))
-	s.bits, s.bit_count = s.bits >> count, s.bit_count - count
+	bits_drop(s, count)
 	return value
+}
+
+@(private)
+bits_drop :: proc "contextless" (s: ^Stream, count: uint) {
+	s.bits >>= count
+	s.bit_count -= count
 }
 
 // From the lengths (3.2.2). Only a code of at most one symbol may be incomplete (3.2.7).
@@ -169,7 +175,7 @@ symbol_read :: proc "contextless" (s: ^Stream, h: ^Huffman, most: int) -> int {
 	bits_read(s, 0)
 	entry := h.fast[s.bits & (1 << FAST_BITS - 1)]
 	if length := uint(entry & 15); length != 0 && length <= s.bit_count && int(entry >> 4) < most {
-		s.bits, s.bit_count = s.bits >> length, s.bit_count - length
+		bits_drop(s, length)
 		return int(entry >> 4)
 	}
 	symbol, code, first, index := -1, 0, 0, 0
@@ -195,28 +201,9 @@ blocks_inflate :: proc "contextless" (s: ^Stream) {
 		final = bits_read(s, 1) == 1
 		switch bits_read(s, 2) {
 		case 0:
-			// 3.2.4
-			bits_read(s, s.bit_count % 8)
-			count, check := bits_read(s, 16), bits_read(s, 16)
-			if count ~ check != 0xFFFF {
-				note(s, "a bad length of a stored block")
-			}
-			for i := u32(0); i < count && s.trouble == ""; i += 1 {
-				value := bits_read(s, 8)
-				if s.trouble == "" {
-					byte_put(s, u8(value))
-				}
-			}
+			block_stored(s)
 		case 1:
-			// 3.2.6; built once, as a file can have millions of empty blocks
-			if g_fixed_literals.count[8] == 0 {
-				lengths: [320]u8
-				for &length, i in lengths {
-					length = 8 if i < 144 else 9 if i < 256 else 7 if i < 280 else 8 if i < 288 else 5
-				}
-				huffman_build(&g_fixed_literals, lengths[:288])
-				huffman_build(&g_fixed_distances, lengths[288:])
-			}
+			fixed_codes_build()
 			block_coded(s, &g_fixed_literals, &g_fixed_distances)
 		case 2:
 			tables += 1
@@ -225,9 +212,46 @@ blocks_inflate :: proc "contextless" (s: ^Stream) {
 			}
 			codes_read(s)
 			block_coded(s, &g_literals, &g_distances)
-		case: note(s, "a reserved block type")
+		case:
+			note(s, "a reserved block type")
 		}
 	}
+}
+
+// RFC 1951, 3.2.4
+@(private)
+block_stored :: proc "contextless" (s: ^Stream) {
+	bits_read(s, s.bit_count % 8)
+	count, check := bits_read(s, 16), bits_read(s, 16)
+	if count ~ check != 0xFFFF {
+		note(s, "a bad length of a stored block")
+	}
+	for i := u32(0); i < count && s.trouble == ""; i += 1 {
+		value := bits_read(s, 8)
+		if s.trouble == "" {
+			byte_put(s, u8(value))
+		}
+	}
+}
+
+// RFC 1951, 3.2.6. Built once, as a file can have millions of empty blocks.
+@(private)
+fixed_codes_build :: proc "contextless" () {
+	if g_fixed_literals.count[8] != 0 {
+		return
+	}
+	lengths: [320]u8 // of 288 literals and 32 distances
+	for &length, i in lengths {
+		switch i {
+		case 0 ..< 144:   length = 8
+		case 144 ..< 256: length = 9
+		case 256 ..< 280: length = 7
+		case 280 ..< 288: length = 8
+		case:             length = 5
+		}
+	}
+	huffman_build(&g_fixed_literals, lengths[:288])
+	huffman_build(&g_fixed_distances, lengths[288:])
 }
 
 // RFC 1951, 3.2.7
@@ -264,7 +288,8 @@ codes_read :: proc "contextless" (s: ^Stream) {
 		at += repeat
 	}
 	// 256 ends the block, so a code without it could not end.
-	if !(lengths[256] != 0 && huffman_build(&g_literals, lengths[:literals]) && huffman_build(&g_distances, lengths[literals:total])) {
+	if lengths[256] == 0 || !huffman_build(&g_literals, lengths[:literals]) ||
+	   !huffman_build(&g_distances, lengths[literals:total]) {
 		note(s, BAD_LENGTHS)
 	}
 }
@@ -272,10 +297,22 @@ codes_read :: proc "contextless" (s: ^Stream) {
 // RFC 1951, 3.2.5
 @(private)
 block_coded :: proc "contextless" (s: ^Stream, literals, distances: ^Huffman) {
-	@(static, rodata) LENGTH_BASE := [29]u16{3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258}
-	@(static, rodata) LENGTH_EXTRA := [29]u8{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0}
-	@(static, rodata) DISTANCE_BASE := [30]u16{1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577}
-	@(static, rodata) DISTANCE_EXTRA := [30]u8{0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13}
+	@(static, rodata) LENGTH_BASE := [29]u16{
+		3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+		35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+	}
+	@(static, rodata) LENGTH_EXTRA := [29]u8{
+		0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+		3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+	}
+	@(static, rodata) DISTANCE_BASE := [30]u16{
+		1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
+		1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+	}
+	@(static, rodata) DISTANCE_EXTRA := [30]u8{
+		0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8,
+		9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+	}
 	for s.trouble == "" {
 		symbol := symbol_read(s, literals, 286)
 		if symbol == 256 || s.trouble != "" {
