@@ -23,7 +23,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
-| Storage | NVMe, one queue, read only; GPT partitions listed |
+| Storage | NVMe, one queue, and USB disks plugged in at boot, both read only; GPT partitions listed |
 | Input | USB boot keyboards and mice on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Programs | None |
@@ -75,7 +75,7 @@ A package imports only packages above it in this table.
 | `block` | The disk interface that drivers fill in, and GPT | UEFI, chapter 5 |
 | `input` | Key and pointer events | HID Usage Tables |
 | `nvme` | The NVMe driver; registers with `block` | NVMe |
-| `usb` | Descriptors, requests, hubs and HID, over any controller | USB 2.0 and 3.2, HID |
+| `usb` | Descriptors, requests, hubs, HID and disks, over any controller | USB 2.0 and 3.2, HID |
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
 | `screen` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |

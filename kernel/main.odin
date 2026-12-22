@@ -118,16 +118,15 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts(" devices\n")
 
 	nvme.init()
-	base.log_prefix("INFO")
-	base.log_puts("Storage block_devs=")
-	base.log_put_u64(u64(block.g_count))
-	base.log_putc('\n')
-
 	input.init()
 	xhci.init()
 	base.log_prefix("INFO")
 	base.log_puts("USB keyboards=")
 	base.log_put_u64(u64(usb.g_keyboards))
+	base.log_putc('\n')
+	base.log_prefix("INFO")
+	base.log_puts("Storage block_devs=")
+	base.log_put_u64(u64(block.g_count))
 	base.log_putc('\n')
 
 	block.partitions_find()

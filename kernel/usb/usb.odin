@@ -1,7 +1,7 @@
 /*
-USB devices, over any controller: descriptors, hubs, keyboards and mice.
+USB devices, over any controller: descriptors, hubs, keyboards, mice and disks.
 Controller drivers fill in a Host, then call attach and report_arrived.
-Follows USB 2.0, USB 3.2 and HID 1.11. Drivers 2
+Follows USB 2.0, USB 3.2, HID 1.11 and Bulk-Only Transport 1.0. Drivers 2 and 6
 */
 package usb
 
@@ -131,7 +131,7 @@ attach :: proc "contextless" (host: ^Host, place: Place) {
 	}
 	if class == CLASS_HUB {
 		hub_start(&d, configuration)
-	} else {
+	} else if !storage_start(&d, configuration) {
 		hid_start(&d, configuration)
 	}
 }

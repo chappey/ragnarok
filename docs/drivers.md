@@ -49,7 +49,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **6.1** Bulk-Only Transport with transparent SCSI commands, one command at a time. A disk goes to `block` like any other.
 - **6.2** The only commands sent are those that ask and those that read. None that writes, formats or ejects is in the source.
-- **6.3** Every answer is checked: signature, tag, residue. After a stall or a bad answer the device gets the reset recovery its specification describes, and the command is tried once more.
+- **6.3** Every answer is checked: signature, tag, residue. A stall that cuts the data short is cleared and the status read; after a bad answer or none, the device gets the reset recovery its specification describes. A command that fails is tried once more.
 - **6.4** A disk that is not ready is asked again for a few seconds, then skipped.
 
 ## 7 HID reports
