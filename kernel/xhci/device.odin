@@ -195,7 +195,24 @@ bulk :: proc "contextless" (host: ^usb.Host, device, address: u8, data: []u8) ->
 bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool {
 	c := (^Controller)(host)
 	slot, endpoint := &c.slots[device], endpoint_index(address)
-	return endpoint_reset(c, slot, u32(device), endpoint, &slot.rings[endpoint])
+	known := ([^]u32)(uintptr(slot.output + u64(endpoint) * c.context_size))
+	if known[0] & 7 == ENDPOINT_HALTED {
+		return endpoint_reset(c, slot, u32(device), endpoint, &slot.rings[endpoint])
+	}
+	// An endpoint that is not halted starts its data toggle over only when it is dropped and
+	// added again. xHCI 1.2, 4.6.8
+	input_begin(c, slot, 1 << 0 | 1 << endpoint)
+	input_word(c, slot, 0, 0)^ = 1 << endpoint
+	input_slot(c, slot)
+	for word in u64(0) ..< 5 {
+		input_word(c, slot, endpoint + 1, word)^ = known[word]
+	}
+	place := ring_place(&slot.rings[endpoint])
+	input_word(c, slot, endpoint + 1, 0)^ &~= 7
+	input_word(c, slot, endpoint + 1, 2)^ = u32(place)
+	input_word(c, slot, endpoint + 1, 3)^ = u32(place >> 32)
+	_, ok := command(c, slot.input, TRB_CONFIGURE | u32(device) << 24)
+	return ok
 }
 
 // xHCI 1.2, 6.4.1.1

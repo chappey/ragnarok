@@ -30,6 +30,8 @@ TRB_INTERRUPT :: u32(1) << 5 // interrupt on completion
 TRB_IMMEDIATE :: u32(1) << 6 // the data is in the TRB itself
 TRB_IN        :: u32(1) << 16
 
+ENDPOINT_HALTED :: u32(2) // the state in an endpoint context. xHCI 1.2, 6.2.3
+
 // xHCI 1.2, 6.4.5
 DONE       :: u8(1)
 STALLED    :: u8(6)
