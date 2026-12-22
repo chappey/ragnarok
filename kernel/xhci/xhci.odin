@@ -25,6 +25,7 @@ Controller :: struct {
 	event_at:     u32,
 	event_cycle:  u32,
 	command:      Reply,
+	mutex:        thread.Mutex, // one command at a time
 	slots:        []Slot, // by slot number; 0 is not used
 }
 
@@ -35,7 +36,7 @@ Slot :: struct {
 	output:  u64, // the context that the controller keeps
 	last:    u32, // the highest endpoint in use
 	control: Ring,
-	reply:   Reply, // to the control transfer that is running
+	reply:   Reply, // to the one control or bulk transfer that is running
 	pipes:   [32]^usb.Pipe,
 	rings:   [32]Ring, // by endpoint index, as pipes
 }
@@ -43,9 +44,11 @@ Slot :: struct {
 // What came back for something we wait for.
 @(private)
 Reply :: struct {
-	waiting: bool,
-	code:    u8,
-	slot:    u8,
+	signal: thread.Signal,
+	code:   u8,
+	slot:   u8,
+	left:   u32, // bytes that were not moved
+	lost:   bool, // an answer did not come in time
 }
 
 @(private)
@@ -77,15 +80,18 @@ init :: proc "contextless" () {
 		c^ = {}
 		if start(c, &dev) {
 			g_count += 1
-			attach_ports(c)
 		}
 	}
-	if g_count > 0 {
-		thread.start("usb", run, .Urgent)
+	if g_count == 0 {
+		return
+	}
+	thread.start("usb", run, .Urgent)
+	for &c in g_controllers[:g_count] {
+		attach_ports(&c)
 	}
 }
 
-// Handles what the controllers report, once all are started. One thread for all of them, so
+// Handles what the controllers report, and never waits for a transfer itself. One thread for all of them, so
 // that input has a single producer.
 @(private)
 run :: proc "contextless" () -> ! {
@@ -215,6 +221,9 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		control     = device_control,
 		pipe_open   = pipe_open,
 		pipe_ask    = pipe_ask,
+		bulk_open   = bulk_open,
+		bulk        = bulk,
+		bulk_reset  = bulk_reset,
 	}
 	return true
 }

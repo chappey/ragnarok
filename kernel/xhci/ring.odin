@@ -68,19 +68,16 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	code, number := u8(event.status >> 24), u8(event.control >> 24)
 	switch event.control & TRB_TYPE {
 	case TRB_COMMAND_EVENT:
-		c.command = {code = code, slot = number}
+		reply_give(&c.command, code, number, 0)
 	case TRB_TRANSFER_EVENT:
 		if int(number) >= len(c.slots) {
 			return
 		}
 		slot := &c.slots[number]
 		endpoint := (event.control >> 16) & 0x1F
-		if endpoint == 1 {
-			slot.reply = {code = code}
-			return
-		}
 		pipe := slot.pipes[endpoint]
 		if pipe == nil {
+			reply_give(&slot.reply, code, number, event.status & 0xFF_FFFF)
 			return
 		}
 		if code != DONE && code != DONE_SHORT {
@@ -92,31 +89,31 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	}
 }
 
-// Handles events until the reply is there.
-reply_wait :: proc "contextless" (c: ^Controller, reply: ^Reply) -> bool {
-	end := arch.tsc_us() + REPLY_MS * 1000
-	for {
-		for {
-			event := event_pop(c) or_break
-			event_handle(c, event)
-		}
-		if !reply.waiting {
-			return true
-		}
-		if arch.tsc_us() >= end {
-			base.log_line("WARN", "Timeout: USB reply")
-			reply.waiting = false
-			return false
-		}
-		thread.wait(&g_signal, end)
+reply_give :: proc "contextless" (reply: ^Reply, code, slot: u8, left: u32) {
+	reply.code, reply.slot, reply.left = code, slot, left
+	thread.raise(&reply.signal)
+}
+
+// Waits for the one answer that is due. One that never came might come later and pass for the
+// next, so after that nobody asks again.
+reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
+	if thread.wait(&reply.signal, arch.tsc_us() + REPLY_MS * 1000) {
+		return true
 	}
+	base.log_line("WARN", "Timeout: USB reply")
+	reply.lost = true
+	return false
 }
 
 // Runs one command. xHCI 1.2, 4.6.1
 command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slot: u8, ok: bool) {
-	c.command = {waiting = true}
+	thread.mutex_lock(&c.mutex)
+	defer thread.mutex_unlock(&c.mutex)
+	if c.command.lost {
+		return
+	}
 	ring_push(&c.commands, param, 0, control)
 	doorbell(c, 0, 0)
-	ok = reply_wait(c, &c.command) && c.command.code == DONE
+	ok = reply_wait(&c.command) && c.command.code == DONE
 	return c.command.slot, ok
 }

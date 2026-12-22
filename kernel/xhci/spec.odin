@@ -32,6 +32,7 @@ TRB_IN        :: u32(1) << 16
 
 // xHCI 1.2, 6.4.5
 DONE       :: u8(1)
+STALLED    :: u8(6)
 DONE_SHORT :: u8(13)
 
 // xHCI 1.2, 4.11.1

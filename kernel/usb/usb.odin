@@ -52,6 +52,15 @@ Host :: struct {
 	control:     proc "contextless" (host: ^Host, device: u8, setup: Setup, data: []u8) -> bool,
 	pipe_open:   proc "contextless" (host: ^Host, pipe: ^Pipe) -> bool,
 	pipe_ask:    proc "contextless" (host: ^Host, pipe: ^Pipe),
+	bulk_open:   proc "contextless" (host: ^Host, device, address: u8, packet: u16, burst: u8) -> bool,
+	bulk:        proc "contextless" (host: ^Host, device, address: u8, data: []u8) -> (moved: int, result: Result), // data in one 64 KiB block
+	bulk_reset:  proc "contextless" (host: ^Host, device, address: u8) -> bool, // after anything but Done
+}
+
+Result :: enum u8 {
+	Done, // perhaps with less than asked for
+	Stalled,
+	Failed,
 }
 
 // An endpoint that sends reports.

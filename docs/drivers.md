@@ -21,7 +21,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **2.1 Host:** `usb` defines `Host`, a table of procedures that a controller driver fills in: address a device, correct its packet size, mark it as a hub, carry a control transfer, open an endpoint, and ask for the next report from one. `xhci` imports `usb`, as `nvme` imports `block`.
 - **2.2 Attaching:** for every port with a device the controller driver calls `usb.attach`. `usb` addresses it, reads its descriptors and picks a class driver. A hub attaches what is behind it the same way, up to the five hubs in a row that USB allows.
-- **2.3 Control transfers** wait for their answer. They happen while a device is being attached, never while a report is handled.
+- **2.3 Transfers:** control and bulk transfers wait for their answer. One runs at a time for each device, and never on the thread that handles reports. Bulk data stays inside one 64 KiB block of memory. After a bulk transfer that is not `Done`, `bulk_reset` comes before the next.
 - **2.4 Reports** do not wait. The controller driver calls `usb.report_arrived` for each finished one; the class driver reads it, pushes events to `input` and asks for the next.
 - **2.5 Trust:** a descriptor is read with `Reader`. A length that does not fit ends the parse of that device and no other.
 
@@ -44,3 +44,39 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **5.2** A table counts only if its signature, its sizes and both of its checksums are right. If the first copy is bad, the copy at the end of the disk is tried.
 - **5.3** A partition must lie inside its disk and within the usable range the table states, or it is skipped.
 - **5.4** Nothing is written, not even to repair a bad copy.
+
+## 6 USB storage
+
+- **6.1** Bulk-Only Transport with transparent SCSI commands, one command at a time. A disk goes to `block` like any other.
+- **6.2** The only commands sent are those that ask and those that read. None that writes, formats or ejects is in the source.
+- **6.3** Every answer is checked: signature, tag, residue. After a stall or a bad answer the device gets the reset recovery its specification describes, and the command is tried once more.
+- **6.4** A disk that is not ready is asked again for a few seconds, then skipped.
+
+## 7 HID reports
+
+- **7.1** A device's report descriptor says where its keys, buttons and axes are. It is read once, into a small table of fields; a report is then a walk over that table.
+- **7.2** This replaces the boot protocol wherever the descriptor makes sense. The boot protocol remains for a boot device whose descriptor does not.
+- **7.3** Understood: the keyboard page as an array or as single bits, buttons, relative X and Y, and the wheel. Everything else is skipped by its size.
+- **7.4** Nothing in a descriptor is trusted: sizes, counts, nesting and offsets have limits, and a field that would lie outside the largest report is dropped.
+
+## 8 NVMe queues
+
+- **8.1** Each core has a pair of queues with its own interrupt vector, sent to that core. With fewer pairs than cores, cores share them.
+- **8.2** Several threads may read at once. Each command has a slot with the signal its thread waits for; the interrupt raises a signal, and the thread that finds completions hands them out.
+- **8.3** Data goes straight to the caller's buffer if that is aligned for the device, and over a bounce buffer if not. Requests are split at the controller's largest transfer.
+- **8.4** A command that does not finish in time takes its queue out of use, as its buffer may still be written.
+
+## 9 Audio
+
+- **9.1** `audio` owns the output: one stream of 48 kHz, 16 bit stereo, taken from a ring of samples that one thread fills. With no samples there is silence, never an old buffer.
+- **9.2** `hda` drives every HD Audio controller that has a codec, finds the path from an output pin to a converter by walking the widgets, and unmutes that path. Which pin is used follows from the pins' default configuration: speakers, then line out, then headphones.
+- **9.3** The walk has limits, as the graph comes from the device and may have loops.
+- **9.4** The monitor command `tone` plays a quiet note for a second.
+
+## 10 FAT32
+
+- **10.1** `fat` reads FAT32 volumes from the partitions of `block`, and never writes.
+- **10.2** Everything in the volume is untrusted. A chain ends at a cluster outside the volume, and after as many clusters as the volume has, so a loop ends too.
+- **10.3** Names are matched without regard to case, long and short. Characters that are not ASCII are shown as `?`.
+- **10.4** A file is read at any offset into a caller's buffer. The last sector of the allocation table is kept, nothing else is cached.
+- **10.5** The monitor commands `ls` and `cat` take a partition number and a path.

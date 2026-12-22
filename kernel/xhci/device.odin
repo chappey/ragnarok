@@ -100,7 +100,9 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	if len(data) > 0 {
 		stage = 3 if reads else 2
 	}
-	slot.reply = {waiting = true}
+	if slot.reply.lost {
+		return false
+	}
 	ring_push(&slot.control, transmute(u64)setup, 8, TRB_SETUP | TRB_IMMEDIATE | stage << 16)
 	if len(data) > 0 {
 		ring_push(&slot.control, u64(uintptr(raw_data(data))), u32(len(data)), TRB_DATA | (TRB_IN if reads else 0))
@@ -108,41 +110,92 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	// The status goes the other way than the data did.
 	ring_push(&slot.control, 0, 0, TRB_STATUS | TRB_INTERRUPT | (0 if reads && len(data) > 0 else TRB_IN))
 	doorbell(c, u32(device), 1)
-	if !reply_wait(c, &slot.reply) {
+	if !reply_wait(&slot.reply) {
 		return false
 	}
 	if slot.reply.code == DONE || slot.reply.code == DONE_SHORT {
 		return true
 	}
-	// A device that refuses a request halts the endpoint; get it going again for the next one.
-	// xHCI 1.2, 4.6.8 and 4.6.10
-	command(c, 0, TRB_RESET_ENDPOINT | 1 << 16 | u32(device) << 24)
-	command(c, ring_place(&slot.control), TRB_SET_DEQUEUE | 1 << 16 | u32(device) << 24)
+	endpoint_reset(c, slot, u32(device), 1, &slot.control) // a request that is refused halts it
 	return false
 }
 
+// Gets a halted endpoint going again, past the transfer that failed. xHCI 1.2, 4.6.8 and 4.6.10
+endpoint_reset :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
+	command(c, 0, TRB_RESET_ENDPOINT | endpoint << 16 | device << 24)
+	_, ok := command(c, ring_place(ring), TRB_SET_DEQUEUE | endpoint << 16 | device << 24)
+	return ok
+}
+
 // xHCI 1.2, 4.6.6 and 6.2.3
-pipe_open :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) -> bool {
-	c := (^Controller)(host)
-	slot := &c.slots[pipe.device]
-	endpoint := u32(pipe.endpoint) * 2 + 1
-	if slot.pipes[endpoint] != nil {
+endpoint_open :: proc "contextless" (c: ^Controller, device, endpoint, type, packet, burst, first_word, last_word: u32) -> bool {
+	slot := &c.slots[device]
+	if endpoint < 2 || slot.rings[endpoint].trbs != nil {
 		return false
 	}
 	ring_init(&slot.rings[endpoint])
 	slot.last = max(slot.last, endpoint)
 	input_begin(c, slot, 1 << 0 | 1 << endpoint)
 	input_slot(c, slot)
-	input_endpoint(c, slot, endpoint, 7, u32(pipe.packet), u32(pipe.burst), &slot.rings[endpoint])
-	input_word(c, slot, endpoint + 1, 0)^ = interval(slot.place.speed, pipe.interval) << 16
-	bytes := u32(pipe.packet) * (u32(pipe.burst) + 1)
-	input_word(c, slot, endpoint + 1, 4)^ = bytes << 16 | u32(pipe.packet)
-	if _, ok := command(c, slot.input, TRB_CONFIGURE | u32(pipe.device) << 24); !ok {
+	input_endpoint(c, slot, endpoint, type, packet, burst, &slot.rings[endpoint])
+	input_word(c, slot, endpoint + 1, 0)^ = first_word
+	input_word(c, slot, endpoint + 1, 4)^ = last_word
+	_, ok := command(c, slot.input, TRB_CONFIGURE | device << 24)
+	if !ok {
 		base.log_line("WARN", "USB: the controller refuses an endpoint")
+	}
+	return ok
+}
+
+pipe_open :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) -> bool {
+	c := (^Controller)(host)
+	slot := &c.slots[pipe.device]
+	endpoint := u32(pipe.endpoint) * 2 + 1
+	packet, burst := u32(pipe.packet), u32(pipe.burst)
+	first := interval(slot.place.speed, pipe.interval) << 16
+	if !endpoint_open(c, u32(pipe.device), endpoint, 7, packet, burst, first, packet * (burst + 1) << 16 | packet) {
 		return false
 	}
 	slot.pipes[endpoint] = pipe
 	return true
+}
+
+// The index of an endpoint by its address, whose top bit is set if it sends. xHCI 1.2, 4.5.1
+endpoint_index :: proc "contextless" (address: u8) -> u32 {
+	return u32(address & 0xF) * 2 + u32(address >> 7)
+}
+
+bulk_open :: proc "contextless" (host: ^usb.Host, device, address: u8, packet: u16, burst: u8) -> bool {
+	type := u32(6) if address & 0x80 != 0 else 2
+	return endpoint_open((^Controller)(host), u32(device), endpoint_index(address), type, u32(packet), u32(burst), 0, 4096)
+}
+
+// xHCI 1.2, 6.4.1.1
+bulk :: proc "contextless" (host: ^usb.Host, device, address: u8, data: []u8) -> (moved: int, result: usb.Result) {
+	c := (^Controller)(host)
+	slot := &c.slots[device]
+	endpoint := endpoint_index(address)
+	start := u64(uintptr(raw_data(data)))
+	if slot.reply.lost || len(data) == 0 || start >> 16 != (start + u64(len(data)) - 1) >> 16 {
+		return 0, .Failed
+	}
+	ring_push(&slot.rings[endpoint], start, u32(len(data)), TRB_NORMAL | TRB_INTERRUPT | TRB_SHORT)
+	doorbell(c, u32(device), endpoint)
+	if !reply_wait(&slot.reply) {
+		return 0, .Failed
+	}
+	moved = len(data) - min(int(slot.reply.left), len(data))
+	switch slot.reply.code {
+	case DONE, DONE_SHORT: return moved, .Done
+	case STALLED:          return moved, .Stalled
+	}
+	return moved, .Failed
+}
+
+bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool {
+	c := (^Controller)(host)
+	slot, endpoint := &c.slots[device], endpoint_index(address)
+	return endpoint_reset(c, slot, u32(device), endpoint, &slot.rings[endpoint])
 }
 
 // xHCI 1.2, 6.4.1.1
