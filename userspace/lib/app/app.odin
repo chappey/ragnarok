@@ -5,6 +5,7 @@ as text, and shows a grid of characters. It keeps the state of the one window. d
 */
 package app
 
+import "lib:draw"
 import "lib:font"
 import "lib:keys"
 import "lib:proto"
@@ -22,7 +23,7 @@ Folder :: struct {
 g_folders: [FOLDERS_MOST]Folder
 g_folder_count: int
 g_grid: font.Grid
-g_target: font.Target // the picture
+g_target: draw.Surface // the picture
 g_trouble: [proto.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
 g_trouble_count: int
 @(private)
@@ -98,7 +99,7 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 begin :: proc "contextless" (ground := theme.BG) -> bool {
 	messages_read()
 	width, height, new := proto.window_resize() or_return
-	g_target = {proto.pixels(proto.g_window), width, width, height}
+	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
 	if new || g_grid.columns == 0 {
 		font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
 		font.grid_resize(&g_grid, g_target, ground)

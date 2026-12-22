@@ -1,6 +1,7 @@
 package wm
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
@@ -67,17 +68,14 @@ wallpaper_left :: proc "contextless" (id: u32) {
 	}
 }
 
-// What is behind everything in row `y`, or a plain color.
-wallpaper_line :: proc "contextless" (y: int, part: Rect) {
+// What is behind everything, or a plain color.
+wallpaper_draw :: proc "contextless" (to: draw.Surface) {
 	w := g_wallpaper
-	have := part.x
-	if w.picture != nil && y < w.height {
-		have = clamp(w.width, part.x, part.x + part.w)
-		count := have - part.x
-		intrinsics.mem_copy_non_overlapping(&g_line[part.x], &proto.picture_pixels(w.picture)[y * w.width + part.x], count * size_of(u32))
+	if w.picture == nil || w.width < g_screen.w || w.height < g_screen.h {
+		draw.fill(to, to.clip, theme.BG)
 	}
-	for &pixel in g_line[have:part.x + part.w] {
-		pixel = theme.BG
+	if w.picture != nil {
+		draw.blit(to, 0, 0, draw.surface(proto.picture_pixels(w.picture), w.width, w.width, w.height), {0, 0, w.width, w.height})
 	}
 }
 
@@ -88,11 +86,7 @@ screenshot_give :: proc "contextless" (m: ^proto.Message) {
 		return
 	}
 	if proto.picture_fits(g_screen.w, g_screen.h, s.pages) {
-		pixels := proto.picture_pixels(s.picture)
-		for y in 0 ..< g_screen.h {
-			line_draw(y, g_screen)
-			copy(pixels[y * g_screen.w:][:g_screen.w], g_line[:])
-		}
+		screen_draw(draw.surface(proto.picture_pixels(s.picture), g_screen.w, g_screen.w, g_screen.h))
 		s.picture.width, s.picture.height = u32(g_screen.w), u32(g_screen.h)
 		intrinsics.atomic_store(&s.picture.ready, true)
 		sys.event_raise(s.peer)

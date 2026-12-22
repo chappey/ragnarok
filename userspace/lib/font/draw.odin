@@ -59,7 +59,7 @@ Draws `glyph` at `size` pixels for one em into `into`, fitted to the rows if the
 size. False, with nothing promised about `into`, if it is too small, the glyph is broken or it breaks a
 limit.
 */
-draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
+glyph_draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
 	outline_start(f, glyph, size, scratch) or_return
 	if scratch.count == 0 {
 		return {}, true

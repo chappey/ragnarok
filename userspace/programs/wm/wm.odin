@@ -5,6 +5,7 @@ other programs as tiles. It trusts none of them, and can start again at any time
 package wm
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:font"
 import "lib:keys"
 import "lib:proto"
@@ -216,7 +217,7 @@ overlay_close :: proc "contextless" () {
 window_look :: proc "contextless" (w: ^Window, i: int) {
 	if r := g_rect[i]; r.w > 0 {
 		top, end := proto.window_change_take(w.shared)
-		dirty_add(cut(r, {r.x, r.y + top, r.w, end - top}))
+		dirty_add(draw.intersect(r, {r.x, r.y + top, r.w, end - top}))
 	}
 	if copies := intrinsics.atomic_load(&w.shared.copies); copies != w.copies {
 		w.copies = copies
@@ -429,9 +430,9 @@ text_width :: proc "contextless" (text: string) -> int {
 }
 
 // Draws ASCII and returns the pixel after it.
-text_draw :: proc "contextless" (to: font.Target, x, y: int, text: string, color, ground: u32) -> int {
+text_draw :: proc "contextless" (to: draw.Surface, x, y: int, text: string, color, ground: u32) -> int {
 	x := x
-	font.fill(to, x, y, text_width(text), g_text.height, ground)
+	draw.fill(to, {x, y, text_width(text), g_text.height}, ground)
 	for c in transmute([]u8)text {
 		font.ink_put(&g_text, to, x, y, rune(c) if c >= ' ' && c < 0x7F else '?', color, ground)
 		x += g_text.width

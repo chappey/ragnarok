@@ -1,6 +1,7 @@
 package wm
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:proto"
 import "lib:theme"
 
@@ -9,15 +10,14 @@ import "lib:theme"
 g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
-	r := cut(g_screen, part)
-	if r.w <= 0 || r.h <= 0 {
-		return
-	}
+	r := draw.intersect(g_screen, part)
+	row := draw.Surface{&g_line[0], 0, g_screen.w, g_screen.h, r} // whichever row is asked for
 	line := g_line[r.x:][:r.w]
 	for y in r.y ..< r.y + r.h {
-		line_draw(y, r)
+		row.clip = {r.x, y, r.w, 1}
+		screen_draw(row)
 		if g_known.direct {
-			pointer_line(y, r)
+			pointer_draw(row)
 		}
 		if g_known.red_first {
 			for &pixel in line {
@@ -28,52 +28,37 @@ compose :: proc "contextless" (part: Rect) {
 	}
 }
 
-// Draws what row `y` shows between the sides of `part`, all but the pointer.
-line_draw :: proc "contextless" (y: int, part: Rect) {
-	wallpaper_line(y, part)
-	bar_line(y, part)
+// Draws what is in the clip of a surface as large as the screen, all but the pointer.
+screen_draw :: proc "contextless" (to: draw.Surface) {
+	wallpaper_draw(to)
+	bar_show(to)
 	for workspace in ([2]int{g_workspace_under, g_workspace}) {
 		for _, w in g_rect {
 			if w != g_overlay && g_where[w] == workspace {
-				window_line(w, y, part)
+				window_draw(to, w, 0)
 			}
 		}
 	}
 	if g_overlay >= 0 {
-		window_line(g_overlay, y, part)
+		window_draw(to, g_overlay, theme.RADIUS)
 	}
 	if g_menu != .None {
-		picture_line(g_menu_buffer.pixels, g_menu_rect, y, part)
+		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS)
 	}
 }
 
-// What row `y` has of a picture of our own at `at`.
-picture_line :: proc "contextless" (pixels: [^]u32, at: Rect, y: int, part: Rect) {
-	r := cut(at, part)
-	if y >= r.y && y < r.y + r.h && r.w > 0 {
-		copy(g_line[r.x:][:r.w], pixels[(y - at.y) * at.w + r.x - at.x:][:r.w])
-	}
-}
-
-// What row `y` has of a window and its border, between the sides of `part`.
-window_line :: proc "contextless" (w, y: int, part: Rect) {
+// A window and the border around it.
+window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
 	r := g_rect[w]
-	if r.w <= 0 || y < r.y - BORDER || y >= r.y + r.h + BORDER {
+	around := draw.inset(r, -BORDER)
+	if draw.is_empty(r) || draw.is_empty(draw.intersect(around, to.clip)) {
 		return
 	}
 	color := theme.ACCENT if w == key_window() else theme.BORDER
-	inside := y >= r.y && y < r.y + r.h
-	for x in max(r.x - BORDER, part.x) ..< min(r.x + r.w + BORDER, part.x + part.w) {
-		if inside && x == max(r.x, part.x) {
-			break
-		}
-		g_line[x] = color
-	}
-	if !inside {
-		return
-	}
-	for x in max(r.x + r.w, part.x) ..< min(r.x + r.w + BORDER, part.x + part.w) {
-		g_line[x] = color
+	if radius > 0 {
+		draw.rounded_rect(to, around, radius, color)
+	} else {
+		draw.stroke(to, around, BORDER, color)
 	}
 	t := g_windows[w].shared
 	width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
@@ -81,12 +66,8 @@ window_line :: proc "contextless" (w, y: int, part: Rect) {
 	if width * height > g_windows[w].pixels {
 		width = 0 // that is a lie
 	}
-	from, end := max(r.x, part.x), min(r.x + r.w, part.x + part.w)
-	have := r.x + width if y - r.y < height else r.x
-	if n := min(end, have) - from; n > 0 {
-		intrinsics.mem_copy_non_overlapping(&g_line[from], &proto.pixels(t)[(y - r.y) * width + from - r.x], n * size_of(u32))
+	if width < r.w || height < r.h { // it has not drawn at this size yet
+		draw.rounded_rect(to, r, radius - BORDER, theme.BG)
 	}
-	for x in max(from, have) ..< end { // it has not drawn at this size yet
-		g_line[x] = theme.BG
-	}
+	draw.blit(to, r.x, r.y, draw.surface(proto.pixels(t), width, width, height), {0, 0, r.w, r.h}, radius - BORDER)
 }

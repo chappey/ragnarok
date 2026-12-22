@@ -1,7 +1,7 @@
 package wm
 
 import "base:intrinsics"
-import "lib:font"
+import "lib:draw"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
@@ -63,7 +63,6 @@ notice_show :: proc "contextless" (text: string, failed: bool) {
 bar_fit :: proc "contextless" () {
 	g_bar = {theme.GAP_OUT, 0, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + 2 * theme.GAP_OUT, BAR_ROWS_MOST)}
 	g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
-	corners_make()
 	buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
 }
 
@@ -81,8 +80,8 @@ bar_draw :: proc "contextless" () -> bool {
 	}
 	g_bar_shown = b
 
-	to := font.Target{g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h}
-	font.fill(to, 0, 0, to.width, to.height, theme.SURFACE)
+	to := draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h)
+	draw.fill(to, to.clip, theme.SURFACE)
 	y := (to.height - g_text.height) / 2
 	pad := g_text.width
 	g_pills[.Tabs] = pill(0, tabs_draw(to, theme.GAP_IN, y, &b) + theme.GAP_IN)
@@ -121,19 +120,13 @@ pill_end :: proc "contextless" (p: Rect) -> int {
 	return p.x + p.w
 }
 
-// What row `y` of the screen has of the bar. What is behind shows between the parts and at their corners.
-bar_line :: proc "contextless" (y: int, part: Rect) {
-	row := y - g_bar.y
-	if g_bar.w == 0 || row < 0 || row >= g_bar.h {
+// What is behind shows between the parts of the bar and at their corners.
+bar_show :: proc "contextless" (to: draw.Surface) {
+	if g_bar.w == 0 {
 		return
 	}
-	from := g_bar_buffer.pixels[row * g_bar.w:]
 	for p in g_pills {
-		r := cut({g_bar.x + p.x, g_bar.y, p.w, p.h}, part)
-		for x in r.x ..< r.x + r.w {
-			at := x - g_bar.x
-			g_line[x] = font.blend(g_line[x], from[at], corner_cover(p, at - p.x, row))
-		}
+		draw.blit(to, g_bar.x + p.x, g_bar.y, draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h), p, theme.RADIUS)
 	}
 }
 
@@ -167,14 +160,14 @@ bar_read :: proc "contextless" () -> Bar {
 }
 
 // The numbers of the workspaces. Returns the pixel after them.
-tabs_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
+tabs_draw :: proc "contextless" (to: draw.Surface, x, y: int, b: ^Bar) -> int {
 	x := x
 	for i in 0 ..< WORKSPACES {
 		digit := [1]u8{u8('0' + (i + 1) % 10)}
 		color, ground := theme.FG_HI if b.used[i] else theme.MUTED, theme.SURFACE
 		if i == b.workspace {
 			color, ground = theme.WHITE, theme.ACCENT
-			round_fill(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, ground)
+			draw.rounded_rect(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, theme.RADIUS, ground)
 		}
 		text_draw(to, x + (tab_width() - g_text.width) / 2, y, string(digit[:]), color, ground)
 		x += tab_width()
@@ -183,7 +176,7 @@ tabs_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
 }
 
 // The load of the cores and the memory in use. Returns the pixel after them.
-load_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
+load_draw :: proc "contextless" (to: draw.Surface, x, y: int, b: ^Bar) -> int {
 	number: [20]u8
 	color := theme.FG if b.percent < 60 else theme.WARN if b.percent < 90 else theme.ERR
 	x := x
@@ -204,7 +197,7 @@ two :: proc "contextless" (value: u32, unit: u32) -> u8 {
 }
 
 // Ends before `x`, and has room for `least` characters after the name.
-service_draw :: proc "contextless" (to: font.Target, x, y: int, name, status: string, least: int) -> Rect {
+service_draw :: proc "contextless" (to: draw.Surface, x, y: int, name, status: string, least: int) -> Rect {
 	start := x - g_text.width - text_width(name) - max(text_width(status), least * g_text.width)
 	after := text_draw(to, start, y, name, theme.MUTED_HI, theme.SURFACE)
 	text_draw(to, after, y, status if status != "" else "off", theme.FG if status != "" else theme.MUTED, theme.SURFACE)
@@ -227,7 +220,7 @@ load_read :: proc "contextless" () {
 
 bar_click :: proc "contextless" (p: [2]int) {
 	x := p.x - g_bar.x - theme.GAP_IN
-	if within(volume_place(), p) {
+	if draw.contains(volume_place(), p) {
 		if g_volume > 0 {
 			g_volume_loud = g_volume
 			volume_wish(0)
@@ -270,39 +263,4 @@ volume_told :: proc "contextless" (status: string) {
 		}
 	}
 	g_volume = percent
-}
-
-// -- Round corners --
-
-g_corner: [theme.RADIUS][theme.RADIUS]u32 // how much of each pixel is inside, up to 255; the outermost first
-
-corners_make :: proc "contextless" () {
-	FINE :: 8 // samples of a pixel, each way
-	LIMIT :: theme.RADIUS * 2 * FINE // in half samples
-	for &row, y in g_corner {
-		for &part, x in row {
-			inside := u32(0)
-			for i in 0 ..< FINE * FINE {
-				dx := LIMIT - 2 * (x * FINE + i % FINE) - 1
-				dy := LIMIT - 2 * (y * FINE + i / FINE) - 1
-				inside += 1 if dx * dx + dy * dy <= LIMIT * LIMIT else 0
-			}
-			part = inside * 255 / (FINE * FINE)
-		}
-	}
-}
-
-// How much of the pixel at (x, y) in a rectangle is inside its round corners.
-corner_cover :: proc "contextless" (r: Rect, x, y: int) -> u32 {
-	from_side, from_end := min(x, r.w - 1 - x), min(y, r.h - 1 - y)
-	return g_corner[from_end][from_side] if from_side < theme.RADIUS && from_end < theme.RADIUS else 255
-}
-
-round_fill :: proc "contextless" (to: font.Target, r: Rect, color: u32) {
-	for y in 0 ..< r.h {
-		for x in 0 ..< r.w {
-			pixel := &to.pixels[(r.y + y) * to.pitch + r.x + x]
-			pixel^ = font.blend(pixel^, color, corner_cover(r, x, y))
-		}
-	}
 }

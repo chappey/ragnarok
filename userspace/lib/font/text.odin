@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package font
 
+import "lib:draw"
+
 // Text in a font whose characters all have the same width, drawn into a picture of 32-bit pixels.
 
 SLOTS_MOST :: 512 // characters kept
@@ -27,12 +29,6 @@ Renderer :: struct {
 	kept:          [SLOTS_MOST]rune,
 	slots:         [SLOTS_MOST][SLOT_BYTES]u8, // coverage of the cell and its margins
 	ramps:         [RAMPS_MOST]Ramp,
-}
-
-Target :: struct {
-	pixels:        [^]u32,
-	pitch:         int,
-	width, height: int,
 }
 
 text_open :: proc "contextless" (t: ^Renderer, file: []u8, size: int) -> bool {
@@ -74,7 +70,7 @@ slot_get :: proc "contextless" (t: ^Renderer, character: rune) -> []u8 {
 	}
 	// Lines and blocks have to meet those of the next cell, so they stay where they are.
 	hints := &t.hints if character < 0x2500 || character > 0x259F else nil
-	if p, ok := draw(&t.font, glyph_find(&t.font, character), t.size, hints, &t.scratch, t.drawn[:]); ok {
+	if p, ok := glyph_draw(&t.font, glyph_find(&t.font, character), t.size, hints, &t.scratch, t.drawn[:]); ok {
 		left, top := t.margin + p.left, t.baseline + p.top
 		for row in max(0, -top) ..< min(p.height, t.height - top) {
 			for column in max(0, -left) ..< min(p.width, pitch - left) {
@@ -91,31 +87,32 @@ ramp_get :: proc "contextless" (t: ^Renderer, color, ground: u32) -> ^[256]u32 {
 	if !ramp.made || ramp.color != color || ramp.ground != ground {
 		ramp.color, ramp.ground, ramp.made = color, ground, true
 		for &mixed, part in ramp.mixed {
-			mixed = blend(ground, color, u32(part))
+			mixed = draw.blend(ground, color, u32(part))
 		}
 	}
 	return &ramp.mixed
 }
 
-// Draws one character with its background, where that is inside the target.
-text_put :: proc "contextless" (t: ^Renderer, to: Target, x, y: int, character: rune, color, ground: u32) {
-	fill(to, x, y, t.width, t.height, ground)
+// Draws one character with its background, as far as the clip of the surface lets it.
+text_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, character: rune, color, ground: u32) {
+	draw.fill(to, {x, y, t.width, t.height}, ground)
 	ink_put(t, to, x, y, character, color, ground)
 }
 
 // Draws only the character, also where it reaches out of its cell. Most of what is there is `ground`.
 // To keep all of a text, fill the ground of the whole of it first.
-ink_put :: proc "contextless" (t: ^Renderer, to: Target, x, y: int, character: rune, color, ground: u32) {
+ink_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, character: rune, color, ground: u32) {
 	slot, ramp := slot_get(t, character), ramp_get(t, color, ground)
 	left, pitch := x - t.margin, t.width + 2 * t.margin
-	for row in max(0, -y) ..< min(t.height, to.height - y) {
-		for column in max(0, -left) ..< min(pitch, to.width - left) {
+	r := draw.intersect({left, y, pitch, t.height}, to.clip)
+	for row in r.y - y ..< r.y - y + r.h {
+		for column in r.x - left ..< r.x - left + r.w {
 			part := slot[row * pitch + column]
 			if part == 0 {
 				continue
 			}
 			pixel := &to.pixels[(y + row) * to.pitch + left + column]
-			pixel^ = ramp[part] if pixel^ == ground else blend(pixel^, color, u32(part))
+			pixel^ = ramp[part] if pixel^ == ground else draw.blend(pixel^, color, u32(part))
 		}
 	}
 }

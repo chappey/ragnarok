@@ -1,5 +1,6 @@
 package wm
 
+import "lib:draw"
 import "lib:keys"
 import "lib:proto"
 
@@ -77,7 +78,7 @@ handle :: proc "contextless" (event: proto.Event) {
 		}
 		send_pointer(event)
 	case .Wheel:
-		if within(volume_place(), g_pointer) {
+		if draw.contains(volume_place(), g_pointer) {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu == .None {
 			send_pointer(event)

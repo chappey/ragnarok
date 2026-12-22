@@ -1,6 +1,7 @@
 package terminal
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:font"
 import "lib:proto"
 import "lib:sys"
@@ -234,7 +235,7 @@ screen_draw :: proc "contextless" () {
 		return
 	}
 	g_changed = false
-	target := font.Target{proto.pixels(proto.g_window), width, width, height}
+	target := draw.surface(proto.pixels(proto.g_window), width, width, height)
 	if new || g_grid.columns == 0 {
 		if !font.text_resize(&g_grid.renderer, proto.window_text_size()) {
 			return

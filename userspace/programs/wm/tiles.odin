@@ -1,14 +1,13 @@
 package wm
 
+import "lib:draw"
 import "lib:sys"
 import "lib:theme"
 
 // Tiles: each workspace is a tree whose leaves are windows. A node splits its place along the longer
 // side it has when it is made, so a new window takes half of the one that had the focus.
 
-Rect :: struct {
-	x, y, w, h: int,
-}
+Rect :: draw.Rect
 
 Node :: struct {
 	parent:  int,
@@ -205,19 +204,15 @@ workspace_arrange :: proc "contextless" (workspace: int) {
 	case .Fullscreen:
 		g_rect[w] = g_screen
 		g_bar.w = 0
-	case .Maximized: g_rect[w] = inner(area(workspace))
+	case .Maximized: g_rect[w] = draw.inset(area(workspace), BORDER)
 	}
-}
-
-inner :: proc "contextless" (r: Rect) -> Rect {
-	return {r.x + BORDER, r.y + BORDER, r.w - 2 * BORDER, r.h - 2 * BORDER}
 }
 
 node_arrange :: proc "contextless" (node: int, r: Rect) {
 	n := &g_nodes[node]
 	n.rect = r
 	if n.child[0] == 0 {
-		g_rect[n.window] = inner(r)
+		g_rect[n.window] = draw.inset(r, BORDER)
 		return
 	}
 	a, b := r, r
@@ -290,22 +285,13 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 }
 
 window_at :: proc "contextless" (p: [2]int) -> int {
-	if g_overlay >= 0 && within(g_rect[g_overlay], p) {
+	if g_overlay >= 0 && draw.contains(g_rect[g_overlay], p) {
 		return g_overlay
 	}
 	for r, i in g_rect {
-		if g_where[i] == g_workspace && i != g_overlay && within(r, p) {
+		if g_where[i] == g_workspace && i != g_overlay && draw.contains(r, p) {
 			return i
 		}
 	}
 	return -1
-}
-
-within :: proc "contextless" (r: Rect, p: [2]int) -> bool {
-	return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
-}
-
-cut :: proc "contextless" (a, b: Rect) -> Rect {
-	x, y := max(a.x, b.x), max(a.y, b.y)
-	return {x, y, min(a.x + a.w, b.x + b.w) - x, min(a.y + a.h, b.y + b.h) - y}
 }

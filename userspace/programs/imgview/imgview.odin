@@ -3,6 +3,7 @@
 package imgview
 
 import "lib:app"
+import "lib:draw"
 import "lib:font"
 import "lib:image"
 import "lib:keys"
@@ -210,7 +211,7 @@ window_draw :: proc "contextless" () {
 	width, height := target.width, target.height
 	g_view_width, g_view_height = width, max(height - cell_height, 0)
 	view_settle()
-	font.fill(target, 0, 0, width, height, theme.BG)
+	draw.fill(target, target.clip, theme.BG)
 	if g_refused != "" {
 		cells := app.row(0, theme.BG)
 		app.put(cells, 0, g_refused, theme.WARN)
@@ -220,7 +221,7 @@ window_draw :: proc "contextless" () {
 		picture_draw()
 	}
 	if height >= cell_height {
-		font.fill(target, 0, g_view_height, width, cell_height, theme.SURFACE)
+		draw.fill(target, {0, g_view_height, width, cell_height}, theme.SURFACE)
 		if g_refused == "" {
 			status_draw()
 		}

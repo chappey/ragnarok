@@ -1,6 +1,6 @@
 package wm
 
-import "lib:font"
+import "lib:draw"
 import "lib:keys"
 import "lib:theme"
 
@@ -111,9 +111,9 @@ menu_key :: proc "contextless" (c: u8) {
 
 menu_draw :: proc "contextless" () {
 	r := g_menu_rect
-	to := font.Target{g_menu_buffer.pixels, r.w, r.w, r.h}
-	font.fill(to, 0, 0, r.w, r.h, theme.ACCENT)
-	font.fill(to, BORDER, BORDER, r.w - 2 * BORDER, r.h - 2 * BORDER, theme.SURFACE)
+	to := draw.surface(g_menu_buffer.pixels, r.w, r.w, r.h)
+	draw.fill(to, to.clip, theme.ACCENT)
+	draw.rounded_rect(to, draw.inset(to.clip, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
 	line := g_text.height + theme.GAP_IN
 	x, y := 2 * theme.PADDING, 2 * theme.PADDING
 	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Keybinds = "Keybinds"}
@@ -126,7 +126,7 @@ menu_draw :: proc "contextless" () {
 		ground := theme.SURFACE
 		if i == g_menu_at && g_menu != .Keybinds {
 			ground = theme.SELECTED
-			font.fill(to, theme.PADDING, y - theme.GAP_IN / 2, r.w - 2 * theme.PADDING, line, ground)
+			draw.fill(to, {theme.PADDING, y - theme.GAP_IN / 2, r.w - 2 * theme.PADDING, line}, ground)
 		}
 		text: string
 		switch g_menu {

@@ -1,6 +1,7 @@
 package wm
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:font"
 import "lib:proto"
 import "lib:sys"
@@ -59,12 +60,12 @@ screen_follow :: proc "contextless" () -> bool {
 }
 
 dirty_add :: proc "contextless" (part: Rect) {
-	r := cut(g_screen, part)
+	r := draw.intersect(g_screen, part)
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
 	for old in g_dirty[:g_dirty_count] {
-		if cut(old, r) == r {
+		if draw.intersect(old, r) == r {
 			return
 		}
 	}
@@ -160,14 +161,13 @@ pointer_move :: proc "contextless" (to: [2]int) {
 	sys.event_raise(g_display_peer)
 }
 
-pointer_line :: proc "contextless" (y: int, part: Rect) {
-	r := cut(part, pointer_rect(g_pointer))
-	if y < r.y || y >= r.y + r.h {
-		return
-	}
-	for x in r.x ..< r.x + r.w {
-		if color, there := pointer_pixel(x - g_pointer.x, y - g_pointer.y); there {
-			g_line[x] = color
+pointer_draw :: proc "contextless" (to: draw.Surface) {
+	r := draw.intersect(to.clip, pointer_rect(g_pointer))
+	for y in r.y ..< r.y + r.h {
+		for x in r.x ..< r.x + r.w {
+			if color, there := pointer_pixel(x - g_pointer.x, y - g_pointer.y); there {
+				draw.fill(to, {x, y, 1, 1}, color)
+			}
 		}
 	}
 }

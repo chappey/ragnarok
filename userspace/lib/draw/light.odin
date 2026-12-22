@@ -1,4 +1,4 @@
-package font
+package draw
 
 /*
 Mixing colors by their light. The numbers of a color are not in proportion to its light, so a half of
