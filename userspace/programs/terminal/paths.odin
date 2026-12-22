@@ -104,6 +104,23 @@ path_above :: proc "contextless" (p: ^Path) -> string {
 	return string(p.bytes[:max(path_last(path_text(p)) - 1, 0)])
 }
 
+// The last folders of a path that have room, or else the end of the last one.
+path_shorten :: proc "contextless" (path: string, room: int) -> string {
+	if len(path) <= room {
+		return path
+	}
+	at := len(path) - room
+	for i in at ..< len(path) {
+		if path[i - 1] == '/' {
+			return path[i:]
+		}
+	}
+	for at < len(path) && path[at] & 0xC0 == 0x80 { // no half characters
+		at += 1
+	}
+	return path[at:]
+}
+
 cut_at :: proc "contextless" (text: string, mark: u8) -> (before, after: string) {
 	for i in 0 ..< len(text) {
 		if text[i] == mark {

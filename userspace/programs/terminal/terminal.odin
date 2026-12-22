@@ -70,9 +70,17 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	}
 }
 
+// Where we are, such as "1:/notes> ". The end of a deep path is enough, so that there is room to type.
 prompt :: proc "contextless" () {
+	room := max((g_grid.columns if proto.g_window != nil else 80) / 2 - len("0:/../> "), 8)
+	path := path_text(&g_folder)
+	cut := path_shorten(path, room)
 	out_color(.Prompt)
-	out_puts("ragnarok> ")
+	out_u64(u64(g_folder.volume))
+	out_puts(":/", "../" if len(cut) < len(path) else "")
+	out_text(transmute([]u8)cut)
+	out_color(.Mark)
+	out_puts("> " if path != "" else " > ")
 	out_color(.Typed)
 }
 

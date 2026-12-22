@@ -19,6 +19,7 @@ Ink :: enum u8 {
 	Plain,
 	Typed,
 	Prompt,
+	Mark, // at the end of the prompt
 	Error,
 	Folder,
 }
@@ -275,6 +276,7 @@ lines_draw :: proc "contextless" () {
 		.Plain  = theme.FG,
 		.Typed  = theme.FG_HI,
 		.Prompt = theme.ACCENT,
+		.Mark   = theme.OK,
 		.Error  = theme.ERR,
 		.Folder = theme.ACCENT,
 	}
