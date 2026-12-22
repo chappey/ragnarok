@@ -11,6 +11,7 @@ IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
 RANGES      :: 8 // our choice: separate pieces that came too early
 TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
+SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes
 LINGER_US   :: 60 * SECOND // our choice: for the other side to finish too, and for old segments to die out
 
 Connection_State :: enum u8 {
@@ -121,8 +122,14 @@ tcp_write :: proc "contextless" (c: ^Connection, data: []u8) -> bool {
 
 // Waits for data, and returns how much there was: 0 when there will be no more. Then state says why.
 tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
+	end := now() + SILENCE_US
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
-		pump(0)
+		if now() >= end {
+			c.problem = "The host has gone silent"
+			tcp_abort(c)
+			break
+		}
+		pump(end)
 	}
 	n := copy(into, c.in_bytes[c.in_first:][:min(c.in_count, IN_BYTES - c.in_first)])
 	c.in_first = (c.in_first + u32(n)) % IN_BYTES
