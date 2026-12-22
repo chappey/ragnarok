@@ -99,10 +99,8 @@ solicit :: proc "contextless" (from, target: Address) {
 	packet_send(&p, length)
 }
 
-ndp_in :: proc "contextless" (from, to: Address, body: []u8) {
-	// The hop limit proves that it comes from this link. Section 6.1.2 and 7.1
-	header := (^Ipv6)(uintptr(raw_data(body)) - size_of(Ipv6))
-	if header.protocol != PROTOCOL_ICMPV6 || header.hops != 255 || body[1] != 0 {
+ndp_in :: proc "contextless" (from: Address, body: []u8) {
+	if body[1] != 0 {
 		return
 	}
 	v := &g_v6
@@ -270,5 +268,8 @@ ipv6_in :: proc "contextless" (packet: []u8) {
 	if to[0] == 0xFF && protocol != PROTOCOL_ICMPV6 {
 		return
 	}
-	transport_in(header.from, to, protocol, body)
+	// The hop limit proves that it comes from this link. https://www.rfc-editor.org/rfc/rfc4861.html#section-7.1, and 6.1.2
+	// We want it without headers in between as well, which have no use there.
+	from_link := header.hops == 255 && header.protocol == PROTOCOL_ICMPV6
+	transport_in(header.from, to, protocol, body, from_link)
 }

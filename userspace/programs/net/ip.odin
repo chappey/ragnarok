@@ -171,16 +171,17 @@ ipv4_in :: proc "contextless" (packet: []u8) {
 	if g_v4.address == {} || header.to != g_v4.address {
 		return
 	}
-	transport_in(mapped(header.from), mapped(header.to), header.protocol, body)
+	transport_in(mapped(header.from), mapped(header.to), header.protocol, body, false)
 }
 
-transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8) {
+// `from_link` if it is IPv6 and nobody can have passed it on to this link.
+transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8, from_link: bool) {
 	if len(body) < size_of(Udp) || (protocol != PROTOCOL_UDP && transport_checksum(from, to, protocol, body) != 0) {
 		return
 	}
 	switch protocol {
-	case PROTOCOL_ICMP:   icmp_in(from, to, body, {8, 0, 3})
-	case PROTOCOL_ICMPV6: icmp_in(from, to, body, {128, 129, 1})
+	case PROTOCOL_ICMP:   icmp_in(from, to, body, {8, 0, 3}, false)
+	case PROTOCOL_ICMPV6: icmp_in(from, to, body, {128, 129, 1}, from_link)
 	case PROTOCOL_TCP:    tcp_in(from, to, body)
 	case PROTOCOL_UDP:
 		if data, ok := udp_open(from, to, body); ok {
@@ -221,7 +222,7 @@ g_echo: struct {
 }
 
 // https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.2; https://www.rfc-editor.org/rfc/rfc4443.html
-icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types) {
+icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types, from_link: bool) {
 	header := (^Icmp)(raw_data(body))
 	switch header.type {
 	case types.request:
@@ -249,8 +250,8 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types)
 			tcp_unreachable(target, inner[skip:])
 		}
 	case:
-		if !is_v4(to) {
-			ndp_in(from, to, body)
+		if from_link {
+			ndp_in(from, body)
 		}
 	}
 }
