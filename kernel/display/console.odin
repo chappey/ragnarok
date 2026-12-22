@@ -34,7 +34,7 @@ putc :: proc "contextless" (c: u8) {
 		log.serial_putc('\r')
 	}
 	log.serial_putc(c)
-	if g_screen.base == nil {
+	if g_screen.pixels == nil {
 		return
 	}
 	cols, rows := int(g_screen.width / (GLYPH * g_scale)), int(g_screen.height / (LINE * g_scale))

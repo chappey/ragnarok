@@ -98,7 +98,7 @@ kernel_main :: proc "c" () -> ! {
 	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
 		fb.pixels = nil
 	}
-	display.init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
+	display.init(fb)
 	display.clock_init()
 	hardware_run()
 }

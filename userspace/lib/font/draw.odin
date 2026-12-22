@@ -23,8 +23,8 @@ Scratch :: struct {
 }
 #assert(size_of(Scratch) < 128 * 1024)
 
-// Coverage, a byte a pixel, row after row without gaps. Its first byte belongs `left` pixels right of the pen and `top` pixels
-// below the baseline; `top` is negative for what rises above it.
+// Coverage, a byte a pixel, row after row without gaps. Its first byte belongs `left` pixels right of
+// the pen and `top` pixels below the baseline; `top` is negative for what rises above it.
 Bitmap :: struct {
 	pixels:        []u8,
 	width, height: int,
@@ -32,8 +32,8 @@ Bitmap :: struct {
 }
 
 /*
-Draws `glyph` at `size` pixels for one em into `into`. False, with nothing
-promised about `into`, if it is too small, the glyph is broken or it breaks a limit.
+Draws `glyph` at `size` pixels for one em into `into`. False, with nothing promised about `into`, if it
+is too small, the glyph is broken or it breaks a limit.
 */
 draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
 	if size < 1 || size > SIZE_MOST {

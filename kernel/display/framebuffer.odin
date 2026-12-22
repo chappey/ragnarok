@@ -1,6 +1,7 @@
 package display
 
 import "kernel:arch"
+import "kernel:uefi"
 
 // The framebuffer. It is write-combining, so it is only ever written. A read is very slow.
 
@@ -10,16 +11,7 @@ GLYPH :: 8 // the font's width and height
 LINE :: 10 // the height of a cell
 
 @(private)
-Picture :: struct {
-	base:      [^]u32, // nil without a usable screen
-	width:     u32,
-	height:    u32,
-	pitch:     u32, // pixels from one row to the next
-	red_first: bool,
-}
-
-@(private)
-g_screen: Picture
+g_screen: uefi.Framebuffer // the zero one without a usable screen
 @(private)
 g_scale: u32 // pixels per font pixel, each way
 
@@ -45,15 +37,15 @@ g_palette := [16]u32{
 }
 
 // Takes the mapped framebuffer and clears all of it, also the border no cell covers.
-init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_first: bool) {
-	if base == nil || pitch < width {
+init :: proc "contextless" (screen: uefi.Framebuffer) {
+	if screen.pixels == nil || screen.pitch < screen.width {
 		return
 	}
-	g_screen = {base, width, height, pitch, red_first}
-	g_scale = max((height + 300) / 600, 1)
-	for y in 0 ..< int(height) {
-		for x in 0 ..< int(width) {
-			base[y * int(pitch) + x] = color_of(COL_BLACK)
+	g_screen = screen
+	g_scale = max((screen.height + 300) / 600, 1)
+	for y in 0 ..< int(screen.height) {
+		for x in 0 ..< int(screen.width) {
+			screen.pixels[y * int(screen.pitch) + x] = color_of(COL_BLACK)
 		}
 	}
 	arch.mfence()
@@ -75,7 +67,7 @@ cell_draw :: proc "contextless" (cx, cy: int, c, foreground, background: u8) {
 		if row / scale < GLYPH && c >= FONT_8X8_FIRST && c <= FONT_8X8_LAST {
 			bits = g_font8x8[c - FONT_8X8_FIRST][row / scale]
 		}
-		line := g_screen.base[(cy * LINE * scale + row) * int(g_screen.pitch) + cx * GLYPH * scale:]
+		line := g_screen.pixels[(cy * LINE * scale + row) * int(g_screen.pitch) + cx * GLYPH * scale:]
 		for x in 0 ..< GLYPH * scale {
 			line[x] = fg if bits & (1 << u32(x / scale)) != 0 else bg
 		}

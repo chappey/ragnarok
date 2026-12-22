@@ -184,16 +184,8 @@ name_matches :: proc "contextless" (a, b: string) -> bool {
 open :: proc "contextless" (path: string) -> proto.Fs_Error {
 	g_dir = {}
 	g_dir.file = {first = g_volume.root, is_directory = true}
-	start := 0
-	for end in 0 ..= len(path) {
-		if end < len(path) && path[end] != '/' {
-			continue
-		}
-		name := path[start:end]
-		start = end + 1
-		if name == "" {
-			continue
-		}
+	path := path
+	for name in proto.path_next(&path) {
 		found := false
 		for !found && dir_next(&g_dir, &g_entry) {
 			e := &g_entry

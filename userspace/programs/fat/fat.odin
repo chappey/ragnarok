@@ -6,7 +6,7 @@ package fat
 
 import "lib:proto"
 
-CLUSTER_BYTES_MOST :: 64 * 1024 // the most that Microsoft FAT 1.03, "Boot Sector and BPB Structure" has any system allow
+CLUSTER_BYTES_MOST :: 64 * 1024 // that any system allows. Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: proto.FILE_BYTES

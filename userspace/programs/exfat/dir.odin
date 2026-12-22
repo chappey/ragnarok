@@ -242,16 +242,8 @@ dir_find :: proc "contextless" (d: ^Dir, units: []u16, hash: u16) -> bool {
 open :: proc "contextless" (path: string) -> proto.Fs_Error {
 	g_dir, g_above = {}, {}
 	g_dir.file = root_file()
-	start := 0
-	for end in 0 ..= len(path) {
-		if end < len(path) && path[end] != '/' {
-			continue
-		}
-		name := path[start:end]
-		start = end + 1
-		if name == "" {
-			continue
-		}
+	path := path
+	for name in proto.path_next(&path) {
 		units: [NAME_UNITS_MOST]u16
 		length, ok := name_utf16(name, &units)
 		hash := name_upper(units[:length])

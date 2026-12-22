@@ -90,6 +90,20 @@ path_is_below :: proc "contextless" (path: string) -> bool {
 	return true
 }
 
+// Takes the first name off a path of names with a slash between them. False once there is none.
+path_next :: proc "contextless" (path: ^string) -> (name: string, ok: bool) {
+	if path^ == "" {
+		return
+	}
+	rest := path^
+	end := 0
+	for end < len(rest) && rest[end] != '/' {
+		end += 1
+	}
+	path^ = rest[min(end + 1, len(rest)):]
+	return rest[:end], true
+}
+
 // -- The client --
 
 // A connection to one volume, as its message told.
