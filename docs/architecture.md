@@ -45,9 +45,9 @@ In order. Each step leaves a kernel that boots.
 2. **Interrupts.** Done. ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT and port-based PCI access are gone.
 3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Programs in Ring 3 with an address space each, `syscall`, and handles instead of pointers across the boundary.
-5. **Drivers on interrupts.** NVMe with a queue per core; USB devices that come and go, and USB storage.
+5. **Drivers on interrupts.** NVMe with a queue per core, USB storage and HID reports are done. Left: USB devices that come and go.
 6. **Desktop.** The framebuffer at its native resolution, a compositor, a filesystem with writes.
-7. **Beyond.** Ethernet, HD Audio, and IOMMU protection against devices.
+7. **Beyond.** HD Audio is done. Left: Ethernet, and IOMMU protection against devices.
 
 Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware. They are left out on purpose, not forgotten.
 

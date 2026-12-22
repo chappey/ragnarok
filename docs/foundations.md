@@ -142,7 +142,7 @@ A structure starts inside its first user and moves to `base` when a second one n
 - **11.5 Interrupts:** a handler raises a signal and does nothing else. The work is done by a thread.
 - **11.6 Lifetime:** threads of the kernel never end. Their stacks come from the boot arena.
 
-## 11 Sources
+## 12 Sources
 
 We write our own, but others got here first:
 
