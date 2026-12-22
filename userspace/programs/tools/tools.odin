@@ -98,16 +98,6 @@ option_read :: proc "contextless" (tool: ^proto.Tool, word: string) -> (option: 
 	return
 }
 
-number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
-	for i in 0 ..< len(text) {
-		if text[i] < '0' || text[i] > '9' {
-			return 0, false
-		}
-		value = min(value * 10 + int(text[i] - '0'), 1 << 50)
-	}
-	return value, text != ""
-}
-
 // Before the lines of each of several files
 title :: proc "contextless" () {
 	if g.input.names {
@@ -226,11 +216,6 @@ wc :: proc "contextless" () {
 		}
 		put("\n")
 	}
-}
-
-// Of the characters that are no more than space between words, those that can be within a line
-is_blank :: proc "contextless" (c: u8) -> bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f'
 }
 
 HEX := "0123456789abcdef"

@@ -13,13 +13,7 @@ pattern_read :: proc "contextless" (p: ^pattern.Pattern, text: string, any_case 
 // Where to look on after a match: behind it, or a character further if it was empty.
 match_after :: proc "contextless" (text: []u8, m: pattern.Places) -> int {
 	at := int(m[1])
-	if m[1] == m[0] {
-		at += 1
-		for at < len(text) && text[at] & 0xC0 == 0x80 {
-			at += 1
-		}
-	}
-	return at
+	return at if m[1] > m[0] else character_end(text, at)
 }
 
 grep :: proc "contextless" () {

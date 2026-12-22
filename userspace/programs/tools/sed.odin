@@ -65,9 +65,7 @@ script_until :: proc "contextless" (mark: u8) -> string {
 
 script_address :: proc "contextless" (a: ^Address) -> bool {
 	start := g_script_at
-	for g_script_at < len(g_script) && g_script[g_script_at] >= '0' && g_script[g_script_at] <= '9' {
-		g_script_at += 1
-	}
+	g_script_at = digits_end(g_script, g_script_at)
 	switch {
 	case g_script_at > start:
 		a.kind = .Number

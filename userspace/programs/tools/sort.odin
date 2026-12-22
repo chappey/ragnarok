@@ -5,96 +5,84 @@ package tools
 FIELD_RANGES_MOST :: 32 // our choice
 
 cut :: proc "contextless" () {
-	characters := g_values['c'] != ""
-	list := g_values['c'] if characters else g_values['f']
-	ranges: [FIELD_RANGES_MOST][2]int
-	count := 0
-	for list != "" {
-		end := 0
-		for end < len(list) && list[end] != ',' {
-			end += 1
-		}
-		if count == len(ranges) {
-			fail("too many fields")
-		}
-		ok: bool
-		if ranges[count], ok = range_read(list[:end]); !ok {
-			fail("not a field or a range like 2-4: ", list[:end])
-		}
-		count += 1
-		list = list[min(end + 1, len(list)):]
-	}
-	if count == 0 {
-		fail("needs -f 1,3-5 for fields or -c for characters")
-	}
+	characters, blanks := g_values['c'] != "", g_flags['w']
+	storage: [FIELD_RANGES_MOST][2]int
+	ranges := ranges_read(g_values['c'] if characters else g_values['f'], storage[:])
 	mark := u8('\t')
 	if d := g_values['d']; len(d) > 1 {
 		fail("-d needs one character")
 	} else if d != "" {
 		mark = d[0]
 	}
-	wanted :: proc "contextless" (ranges: [][2]int, number: int) -> bool {
-		for r in ranges {
-			if number >= r[0] && number <= r[1] {
-				return true
-			}
-		}
-		return false
-	}
 	for file_next() {
 		for {
 			text, whole := line() or_break
+			// POSIX.1-2024, cut: a line without the mark stays whole
+			if !characters && !blanks && byte_find(string(text), 0, mark) == len(text) {
+				put_line(text, whole)
+				continue
+			}
 			first := true
 			at := 0
-			if !characters && !g_flags['w'] { // POSIX.1-2024, cut: a line without the mark stays whole
-				for at < len(text) && text[at] != mark {
-					at += 1
-				}
-				if at == len(text) {
-					put_line(text, whole)
-					continue
-				}
-				at = 0
-			}
 			for number := 1; ; number += 1 {
-				if g_flags['w'] {
-					for at < len(text) && is_blank(text[at]) {
-						at += 1
-					}
+				if blanks {
+					at = blanks_end(text, at)
 				}
-				if at > len(text) || (at == len(text) && (characters || g_flags['w'])) {
+				if at > len(text) || (at == len(text) && (characters || blanks)) {
 					break
 				}
-				start := at
-				if characters {
-					at += 1
-					for at < len(text) && text[at] & 0xC0 == 0x80 {
-						at += 1
-					}
-				} else {
-					for at < len(text) && !(is_blank(text[at]) if g_flags['w'] else text[at] == mark) {
-						at += 1
-					}
+				end: int
+				switch {
+				case characters: end = character_end(text, at)
+				case blanks:     end = word_end(text, at)
+				case:            end = byte_find(string(text), at, mark)
 				}
-				if wanted(ranges[:count], number) {
+				if in_ranges(ranges, number) {
 					if !first && !characters {
-						put([]u8{' ' if g_flags['w'] else mark})
+						put([]u8{' ' if blanks else mark})
 					}
-					put(text[start:at])
+					put(text[at:end])
 					first = false
 				}
-				at += 0 if characters else 1
+				at = end if characters else end + 1
 			}
 			put_line(nil, whole)
 		}
 	}
 }
 
-range_read :: proc "contextless" (text: string) -> (r: [2]int, ok: bool) {
-	dash := 0
-	for dash < len(text) && text[dash] != '-' {
-		dash += 1
+in_ranges :: proc "contextless" (ranges: [][2]int, number: int) -> bool {
+	for r in ranges {
+		if number >= r[0] && number <= r[1] {
+			return true
+		}
 	}
+	return false
+}
+
+// The fields or characters that a list such as 1,3-5 names
+ranges_read :: proc "contextless" (list: string, storage: [][2]int) -> [][2]int {
+	count := 0
+	for at := 0; at < len(list); {
+		end := byte_find(list, at, ',')
+		if count == len(storage) {
+			fail("too many fields")
+		}
+		ok: bool
+		if storage[count], ok = range_read(list[at:end]); !ok {
+			fail("not a field or a range like 2-4: ", list[at:end])
+		}
+		count += 1
+		at = end + 1
+	}
+	if count == 0 {
+		fail("needs -f 1,3-5 for fields or -c for characters")
+	}
+	return storage[:count]
+}
+
+range_read :: proc "contextless" (text: string) -> (r: [2]int, ok: bool) {
+	dash := byte_find(text, 0, '-')
 	if dash == len(text) {
 		r[0], ok = number_read(text)
 		r[1] = r[0]
@@ -183,7 +171,13 @@ before :: proc "contextless" (a, b: Line) -> bool {
 	if g_flags['r'] {
 		order = -order
 	}
-	return order < 0 || (order == 0 && a.at < b.at) || (order == 0 && a.at == b.at && a.count < b.count)
+	if order == 0 {
+		order = int(a.at) - int(b.at)
+	}
+	if order == 0 { // an empty line is at the place of the one behind it
+		order = int(a.count) - int(b.count)
+	}
+	return order < 0
 }
 
 compare :: proc "contextless" (a, b: Line) -> int {
@@ -191,21 +185,14 @@ compare :: proc "contextless" (a, b: Line) -> int {
 	return compare_numbers(x, y) if g_flags['n'] else compare_bytes(x, y)
 }
 
+// The line from the field on that it is sorted by
 key :: proc "contextless" (text: []u8) -> []u8 {
-	at := 0
-	for field := 1; g_key > 0; field += 1 {
-		for at < len(text) && is_blank(text[at]) {
-			at += 1
-		}
-		if field == g_key {
-			break
-		}
-		for at < len(text) && !is_blank(text[at]) {
-			at += 1
-		}
-		if at == len(text) {
-			break
-		}
+	if g_key == 0 {
+		return text
+	}
+	at := blanks_end(text, 0)
+	for field := 1; field < g_key && at < len(text); field += 1 {
+		at = blanks_end(text, word_end(text, at))
 	}
 	return text[at:]
 }
@@ -219,43 +206,35 @@ compare_bytes :: proc "contextless" (a, b: []u8) -> int {
 	return len(a) - len(b)
 }
 
-// By the decimal number each begins with, however long that is; without one it is 0.
+Number :: struct {
+	negative:        bool,
+	whole, fraction: []u8, // digits, without zeroes that mean nothing
+}
+
+// The decimal number that the text begins with, however long that is; without one it is 0.
+number_split :: proc "contextless" (text: []u8) -> (n: Number) {
+	at := blanks_end(text, 0)
+	if at < len(text) && text[at] == '-' {
+		n.negative = true
+		at += 1
+	}
+	end := digits_end(string(text), at)
+	n.whole = text[at:end]
+	if end < len(text) && text[end] == '.' {
+		n.fraction = text[end + 1:digits_end(string(text), end + 1)]
+	}
+	for len(n.whole) > 0 && n.whole[0] == '0' {
+		n.whole = n.whole[1:]
+	}
+	for len(n.fraction) > 0 && n.fraction[len(n.fraction) - 1] == '0' {
+		n.fraction = n.fraction[:len(n.fraction) - 1]
+	}
+	n.negative &&= len(n.whole) + len(n.fraction) > 0
+	return
+}
+
 compare_numbers :: proc "contextless" (a, b: []u8) -> int {
-	Number :: struct {
-		negative:        bool,
-		whole, fraction: []u8, // digits, without zeroes that mean nothing
-	}
-	parse :: proc "contextless" (text: []u8) -> (n: Number) {
-		digits :: proc "contextless" (text: []u8, at: int) -> int {
-			end := at
-			for end < len(text) && text[end] >= '0' && text[end] <= '9' {
-				end += 1
-			}
-			return end
-		}
-		at := 0
-		for at < len(text) && is_blank(text[at]) {
-			at += 1
-		}
-		if at < len(text) && text[at] == '-' {
-			n.negative = true
-			at += 1
-		}
-		end := digits(text, at)
-		n.whole = text[at:end]
-		if end < len(text) && text[end] == '.' {
-			n.fraction = text[end + 1:digits(text, end + 1)]
-		}
-		for len(n.whole) > 0 && n.whole[0] == '0' {
-			n.whole = n.whole[1:]
-		}
-		for len(n.fraction) > 0 && n.fraction[len(n.fraction) - 1] == '0' {
-			n.fraction = n.fraction[:len(n.fraction) - 1]
-		}
-		n.negative &&= len(n.whole) + len(n.fraction) > 0
-		return
-	}
-	x, y := parse(a), parse(b)
+	x, y := number_split(a), number_split(b)
 	if x.negative != y.negative {
 		return -1 if x.negative else 1
 	}
