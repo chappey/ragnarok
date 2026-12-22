@@ -240,7 +240,8 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **19.4** The `Context` remembers up to 64 places that look different under the pointer. Motion asks for a new picture only when the pointer comes to another of them, or to another row.
 - **19.5** `lib:app` draws these pictures in memory, compares them with what is shown, and copies only rows that differ.
 - **19.6** `terminal` and `edit` use the grid of `lib:font` instead: they are all text, and it draws only cells that changed.
-- **19.7** Left out: focus that moves between parts by Tab, text of different sizes, icons, parts that lie on top of each other.
+- **19.7** A dialog lies on top of the window and asks one question with two answers. Until it has one, no click and no wheel gets to what is behind it. It answers to `y`, `n` and Escape and to its buttons, and to nothing else: Enter could have been typed ahead.
+- **19.8** Left out: focus that moves between parts by Tab, text of different sizes, icons, menus.
 
 ## 20 Signatures: `userspace/lib/crypto/lms`
 

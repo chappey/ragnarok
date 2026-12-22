@@ -20,15 +20,20 @@ Context :: struct {
 	text:               ^font.Renderer,
 	clips:              [CLIPS_MOST]draw.Rect, // those to come back to
 	clip_count:         int,
-	// What the user did since the last picture
-	pointer:            [2]int, // outside of everything if it is not known
-	pressed_at:         [2]int,
+	using input:        Input,
+	kept:               Input, // for the dialog, while what is behind it is drawn
 	down:               bool, // the left button
-	pressed, released:  bool,
-	wheel:              int, // lines up
 	// Where the last picture can change with the pointer
 	spots:              [SPOTS_MOST]Spot,
 	spot_count:         int,
+}
+
+// What the user did since the last picture.
+Input :: struct {
+	pointer:           [2]int, // outside of everything if it is not known
+	pressed_at:        [2]int,
+	pressed, released: bool,
+	wheel:             int, // lines up
 }
 
 @(private)
