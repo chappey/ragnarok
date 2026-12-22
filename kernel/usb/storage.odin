@@ -27,7 +27,6 @@ Storage :: struct {
 	broken:    int, // failures in a row while they were asked
 }
 
-
 WRAPPER_GAP :: 64
 
 // What block knows as one disk.
@@ -54,60 +53,19 @@ Outcome :: enum u8 {
 	Broken, // the transport failed, and has been reset
 }
 
+// The interface of a disk, and its two endpoints. An address is 0 if the endpoint is missing.
+Storage_Interface :: struct {
+	number:    u8,
+	into, out: Bulk_Endpoint,
+}
+
 // Starts the disks of a device, if it has any.
 storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
-	found, inside := false, false
-	interface: u8
-	into, out: Bulk_Endpoint
-	last: ^Bulk_Endpoint // the one a companion descriptor would belong to
-	r := dsa.Reader{data = configuration}
-	for r.at < len(r.data) {
-		start := r.at
-		length := int(dsa.reader_read(&r, u8))
-		type := dsa.reader_read(&r, u8)
-		if length < 2 || !dsa.reader_skip(&r, length - 2) {
-			break
-		}
-		body := dsa.Reader{data = configuration[start:][:length], at = 2}
-		switch type {
-		case DESCRIPTOR_INTERFACE: // USB 2.0, 9.6.5
-			number := dsa.reader_read(&body, u8)
-			alternate := dsa.reader_read(&body, u8)
-			dsa.reader_skip(&body, 1)
-			class := dsa.reader_read(&body, u8)
-			subclass := dsa.reader_read(&body, u8)
-			protocol := dsa.reader_read(&body, u8)
-			inside = !found && !body.failed && alternate == 0 && class == CLASS_MASS_STORAGE &&
-			         subclass == SUBCLASS_SCSI && protocol == PROTOCOL_BULK_ONLY
-			if inside {
-				found, interface = true, number
-			}
-			last = nil
-		case DESCRIPTOR_ENDPOINT: // USB 2.0, 9.6.6
-			address := dsa.reader_read(&body, u8)
-			attributes := dsa.reader_read(&body, u8)
-			packet := dsa.reader_read(&body, u16) & 0x7FF
-			last = nil
-			if !inside || body.failed || attributes & 3 != 2 || address & 0xF == 0 || packet == 0 || packet > 1024 {
-				continue
-			}
-			// The first of each direction. USB Mass Storage Class Bulk-Only Transport 1.0, 4
-			endpoint := &into if address & 0x80 != 0 else &out
-			if endpoint.address == 0 {
-				endpoint^ = {address = address, packet = packet}
-				last = endpoint
-			}
-		case DESCRIPTOR_ENDPOINT_COMPANION: // USB 3.2, 9.6.7
-			burst := dsa.reader_read(&body, u8)
-			if last != nil && !body.failed && d.route.speed >= .Super {
-				last.burst = min(burst, 15)
-			}
-			last = nil
-		}
-	}
+	interface, found := storage_find(configuration, super = d.route.speed >= .Super)
 	if !found {
 		return
 	}
+	into, out := interface.into, interface.out
 	if into.address == 0 || out.address == 0 {
 		attach_failed(d.route, "a disk without both bulk endpoints")
 		return
@@ -126,33 +84,76 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	}
 	s^ = {
 		device    = d,
-		interface = interface,
+		interface = interface.number,
 		into      = into.address,
 		out       = out.address,
 		wrappers  = d.buffer[d.taken:][:WRAPPER_GAP + size_of(Status_Wrapper)],
 		bounce    = bounce,
 	}
-
-	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
-	answer := d.buffer[d.taken + 128:][:1]
-	d.taken += 192 // the wrappers and the answer stay ours
-	answer[0] = 0
-	units := 1
-	if request(d, 0xA1, GET_MAX_LUN, 0, u16(interface), answer) {
-		units = min(int(answer[0]) + 1, LUNS_MOST)
+	units_find(s)
+	d.storage = s
+	for _ in 0 ..< READY_TRIES {
+		storage_poll(s) or_break
 	}
+}
 
+// The first interface that speaks as we do, with the first endpoint of each direction.
+// USB Mass Storage Class Bulk-Only Transport 1.0, 4
+storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found: Storage_Interface, ok: bool) {
+	inside := false // the descriptors are of that interface
+	last: ^Bulk_Endpoint // the one a companion descriptor would belong to
+	r := dsa.Reader{data = configuration}
+	for r.at < len(r.data) {
+		type, body := descriptor_next(&r) or_break
+		switch type {
+		case DESCRIPTOR_INTERFACE:
+			interface, good := interface_read(body)
+			inside = !ok && good && interface.alternate == 0 && interface.class == CLASS_MASS_STORAGE &&
+			         interface.subclass == SUBCLASS_SCSI && interface.protocol == PROTOCOL_BULK_ONLY
+			if inside {
+				found.number, ok = interface.number, true
+			}
+			last = nil
+		case DESCRIPTOR_ENDPOINT:
+			last = nil
+			endpoint, good := endpoint_read(body)
+			packet := endpoint.packet & 0x7FF
+			if !inside || !good || endpoint.kind != .Bulk || packet > 1024 {
+				continue
+			}
+			into := &found.into if endpoint.address & 0x80 != 0 else &found.out
+			if into.address == 0 {
+				into^ = {address = endpoint.address, packet = packet}
+				last = into
+			}
+		case DESCRIPTOR_ENDPOINT_COMPANION: // USB 3.2, 9.6.7
+			burst := dsa.reader_read(&body, u8)
+			if last != nil && !body.failed && super {
+				last.burst = min(burst, 15)
+			}
+			last = nil
+		}
+	}
+	return
+}
+
+// Asks how many units there are, and which of them are disks.
+units_find :: proc "contextless" (s: ^Storage) {
+	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
+	d := s.device
+	highest := d.buffer[d.taken + 128:][:1]
+	d.taken += 192 // the wrappers and this byte stay ours
+	highest[0] = 0
+	units := 1
+	if request(d, 0xA1, GET_MAX_LUN, 0, u16(s.interface), highest) {
+		units = min(int(highest[0]) + 1, LUNS_MOST)
+	}
 	for lun in 0 ..< units {
 		inquiry := [6]u8{INQUIRY, 0, 0, 0, INQUIRY_BYTES, 0}
 		// Zero is a direct access device, connected. SCSI Commands Reference Manual J, 3.6.2
 		if storage_command(s, u8(lun), inquiry[:], INQUIRY_BYTES) && s.bounce[0] == 0 {
 			s.waiting += {lun}
 		}
-	}
-
-	d.storage = s
-	for _ in 0 ..< READY_TRIES {
-		storage_poll(s) or_break
 	}
 }
 
@@ -218,8 +219,8 @@ unit_size :: proc "contextless" (s: ^Storage, lun: u8) -> (last: u64, block_size
 	defer thread.mutex_unlock(&s.mutex)
 	short := [10]u8{0 = READ_CAPACITY_10}
 	storage_command(s, lun, short[:], size_of(Capacity_10)) or_return
-	answer := (^Capacity_10)(raw_data(s.bounce))
-	last, block_size = u64(answer.last_block), u32(answer.block_size)
+	size := (^Capacity_10)(raw_data(s.bounce))
+	last, block_size = u64(size.last_block), u32(size.block_size)
 	if last == u64(max(u32)) {
 		long := Capacity_Command_16{code = SERVICE_ACTION, action = READ_CAPACITY_16, bytes = size_of(Capacity_16)}
 		storage_command(s, lun, ([^]u8)(&long)[:size_of(long)], size_of(Capacity_16)) or_return

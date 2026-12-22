@@ -82,7 +82,7 @@ Capacity_Command_16 :: struct #packed {
 	code:     u8,
 	action:   u8,
 	lba:      u64be,
-	bytes:    u32be, // of the answer
+	bytes:    u32be, // of the response
 	reserved: u8,
 	control:  u8,
 }

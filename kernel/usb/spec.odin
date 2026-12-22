@@ -48,6 +48,7 @@ PORT_IN_RESET   :: u16(1) << 4
 PORT_LOW_SPEED  :: u16(1) << 9
 PORT_HIGH_SPEED :: u16(1) << 10
 
+HUB_REPORT_MOST :: 64 // our choice: a bit for each port needs far less. USB 2.0, 11.12.4
 HUB_RESET_MS :: 500 // our choice: 20 ms is typical. USB 2.0, 11.5.1.5
 
 // HID 1.11, 7.2.4 and 7.2.6

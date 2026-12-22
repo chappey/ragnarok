@@ -87,106 +87,148 @@ Locals :: struct {
 	chosen:       bool, // the delimited set has given its usage
 }
 
+// One item of a descriptor. HID 1.11, 6.2.2.2
+@(private="file")
+Item :: struct {
+	tag:    u8, // with its type, as in the prefix
+	size:   int, // of its data: 0, 1, 2 or 4 bytes
+	data:   u32,
+	signed: i64, // the same data as a signed number
+}
+
+@(private="file")
+Parser :: struct {
+	layout:  ^Layout,
+	globals: Globals,
+	pushed:  [PUSH_MOST]Globals,
+	pushes:  int,
+	locals:  Locals,
+	bits:    [256]u32, // taken so far by the input report of each ID
+	depth:   int, // of collections
+	pointer: bool, // inside an application collection of a mouse or a pointer
+}
+
 // Reads a report descriptor. False if nothing in it is of use. HID 1.11, 6.2.2
 report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 	layout^ = {}
-	globals: Globals
-	stack: [PUSH_MOST]Globals
-	pushed := 0
-	locals: Locals
-	bits: [256]u32 // taken so far by the input report of each ID
-	depth := 0
-	pointer := false // inside an application collection of a mouse or a pointer
-
+	p := Parser{layout = layout}
 	r := dsa.Reader{data = descriptor}
 	for r.at < len(r.data) {
-		prefix := dsa.reader_read(&r, u8)
-		if prefix == 0xFE { // a long item, of which none are defined. HID 1.11, 6.2.2.3
-			size := int(dsa.reader_read(&r, u8))
-			dsa.reader_skip(&r, 1 + size)
-			continue
-		}
-		// HID 1.11, 6.2.2.2
-		data: u32
-		signed: i64
-		size := int(prefix & 3)
-		switch size {
-		case 1:
-			data = u32(dsa.reader_read(&r, u8))
-			signed = i64(i8(data))
-		case 2:
-			data = u32(dsa.reader_read(&r, u16))
-			signed = i64(i16(data))
-		case 3:
-			data = dsa.reader_read(&r, u32)
-			signed = i64(i32(data))
-		}
-		if r.failed {
-			break
-		}
-
-		switch prefix & 0xFC {
-		case 0x80: // Input. HID 1.11, 6.2.2.5
-			input_item(layout, &globals, &locals, &bits[globals.id], data, pointer)
-		case 0xA0: // Collection. HID 1.11, 6.2.2.6
-			if depth == 0 && data == 1 && locals.count > 0 {
-				first := locals.ranges[0]
-				page := first.page if first.page != 0 else globals.page
-				pointer = page == PAGE_DESKTOP && (first.first == USAGE_POINTER || first.first == USAGE_MOUSE)
-			}
-			depth += 1
-		case 0xC0: // End Collection
-			depth = max(depth - 1, 0)
-			pointer &&= depth > 0
-
-		case 0x04: globals.page = u16(data)
-		case 0x14: globals.low = signed
-		case 0x24: globals.high, globals.high_unsigned = signed, i64(data)
-		case 0x74: globals.size = data
-		case 0x94: globals.count = data
-		case 0x84:
-			if data > 0 && data <= 0xFF {
-				globals.id = u8(data)
-				layout.numbered = true
-			}
-		case 0xA4:
-			if pushed == PUSH_MOST {
+		item := item_read(&r) or_break
+		switch item.tag & 0x0C {
+		case 0x00:
+			main_item(&p, item)
+			p.locals = {}
+		case 0x04:
+			if !global_item(&p, item) {
 				return false
 			}
-			stack[pushed] = globals
-			pushed += 1
-		case 0xB4:
-			if pushed > 0 {
-				pushed -= 1
-				globals = stack[pushed]
-			}
-
-		case 0x08: // Usage; four bytes carry the page as well
-			page := u16(data >> 16) if size == 3 else 0
-			if !locals.delimited || !locals.chosen {
-				usage_add(&locals, page, u16(data), u16(data))
-				locals.chosen = locals.delimited
-			}
-		case 0x18:
-			locals.minimum, locals.has_minimum, locals.extended = data, true, size == 3
-			range_add(&locals)
-		case 0x28:
-			locals.maximum, locals.has_maximum = data, true
-			range_add(&locals)
-		case 0xA8: // Delimiter: of the usages that follow, the first is preferred
-			locals.delimited, locals.chosen = data == 1, false
-		}
-		if prefix & 0x0C == 0 { // any main item
-			locals = {}
+		case 0x08:
+			local_item(&p, item)
 		}
 	}
-
 	longest := u32(0)
-	for b in bits {
+	for b in p.bits {
 		longest = max(longest, b)
 	}
 	layout.longest = int((longest + 7) / 8) + int(layout.numbered)
 	return layout.field_count > 0
+}
+
+@(private="file")
+item_read :: proc "contextless" (r: ^dsa.Reader) -> (item: Item, ok: bool) {
+	prefix := dsa.reader_read(r, u8)
+	if prefix == 0xFE { // a long item, of which none are defined. HID 1.11, 6.2.2.3
+		size := int(dsa.reader_read(r, u8))
+		dsa.reader_skip(r, 1 + size)
+		return {tag = 0x0C}, !r.failed // of the reserved type
+	}
+	item.tag = prefix & 0xFC
+	switch prefix & 3 {
+	case 1:
+		item.size = 1
+		item.data = u32(dsa.reader_read(r, u8))
+		item.signed = i64(i8(item.data))
+	case 2:
+		item.size = 2
+		item.data = u32(dsa.reader_read(r, u16))
+		item.signed = i64(i16(item.data))
+	case 3:
+		item.size = 4
+		item.data = dsa.reader_read(r, u32)
+		item.signed = i64(i32(item.data))
+	}
+	return item, !r.failed
+}
+
+@(private="file")
+main_item :: proc "contextless" (p: ^Parser, item: Item) {
+	switch item.tag {
+	case 0x80: // Input. HID 1.11, 6.2.2.5
+		input_item(p, item.data)
+	case 0xA0: // Collection. HID 1.11, 6.2.2.6
+		if p.depth == 0 && item.data == 1 && p.locals.count > 0 {
+			first := p.locals.ranges[0]
+			page := first.page if first.page != 0 else p.globals.page
+			p.pointer = page == PAGE_DESKTOP && (first.first == USAGE_POINTER || first.first == USAGE_MOUSE)
+		}
+		p.depth += 1
+	case 0xC0: // End Collection
+		p.depth = max(p.depth - 1, 0)
+		p.pointer &&= p.depth > 0
+	}
+}
+
+// False if a descriptor pushes more than we keep. HID 1.11, 6.2.2.7
+@(private="file")
+global_item :: proc "contextless" (p: ^Parser, item: Item) -> bool {
+	g := &p.globals
+	switch item.tag {
+	case 0x04: g.page = u16(item.data)
+	case 0x14: g.low = item.signed
+	case 0x24: g.high, g.high_unsigned = item.signed, i64(item.data)
+	case 0x74: g.size = item.data
+	case 0x94: g.count = item.data
+	case 0x84: // Report ID
+		if item.data > 0 && item.data <= 0xFF {
+			g.id = u8(item.data)
+			p.layout.numbered = true
+		}
+	case 0xA4: // Push
+		if p.pushes == PUSH_MOST {
+			return false
+		}
+		p.pushed[p.pushes] = g^
+		p.pushes += 1
+	case 0xB4: // Pop
+		if p.pushes > 0 {
+			p.pushes -= 1
+			g^ = p.pushed[p.pushes]
+		}
+	}
+	return true
+}
+
+// HID 1.11, 6.2.2.8
+@(private="file")
+local_item :: proc "contextless" (p: ^Parser, item: Item) {
+	l := &p.locals
+	switch item.tag {
+	case 0x08: // Usage; four bytes carry the page as well
+		page := u16(item.data >> 16) if item.size == 4 else 0
+		if !l.delimited || !l.chosen {
+			usage_add(l, page, u16(item.data), u16(item.data))
+			l.chosen = l.delimited
+		}
+	case 0x18:
+		l.minimum, l.has_minimum, l.extended = item.data, true, item.size == 4
+		range_add(l)
+	case 0x28:
+		l.maximum, l.has_maximum = item.data, true
+		range_add(l)
+	case 0xA8: // Delimiter: of the usages that follow, the first is preferred
+		l.delimited, l.chosen = item.data == 1, false
+	}
 }
 
 @(private="file")
@@ -220,7 +262,9 @@ range_add :: proc "contextless" (locals: ^Locals) {
 
 // Moves past the data of an Input item, and notes the parts of it we understand.
 @(private="file")
-input_item :: proc "contextless" (layout: ^Layout, globals: ^Globals, locals: ^Locals, bits: ^u32, flags: u32, pointer: bool) {
+input_item :: proc "contextless" (p: ^Parser, flags: u32) {
+	globals, locals := &p.globals, &p.locals
+	bits := &p.bits[globals.id]
 	// Far beyond any report we read, and far from overflowing.
 	BITS_MOST :: u64(1) << 20
 	at := u64(bits^)
@@ -265,8 +309,8 @@ input_item :: proc "contextless" (layout: ^Layout, globals: ^Globals, locals: ^L
 			field.low += i64(before)
 		}
 		before += length
-		if field.count > 0 && field_understood(field, pointer) {
-			field_add(layout, field, globals.id)
+		if field.count > 0 && field_understood(field, p.pointer) {
+			field_add(p.layout, field, globals.id)
 		}
 	}
 }

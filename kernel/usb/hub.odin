@@ -14,21 +14,14 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		attach_failed(route, "too many hubs in a row")
 		return
 	}
-	// Before the next answer lands on top of the configuration
-	address, interval: u8
-	packet: u16
+	// Before the next response lands on top of the configuration
+	endpoint: Endpoint_Descriptor
 	r := dsa.Reader{data = configuration}
-	for r.at < len(r.data) && address == 0 {
-		start := r.at
-		length := int(dsa.reader_read(&r, u8))
-		type := dsa.reader_read(&r, u8)
-		if length < 2 || !dsa.reader_skip(&r, length - 2) {
-			break
-		}
-		if type == DESCRIPTOR_ENDPOINT && length >= 7 { // USB 2.0, 9.6.6
-			e := configuration[start:][:length]
-			if e[2] & 0x80 != 0 && e[2] & 0xF != 0 && e[3] & 3 == 3 {
-				address, packet, interval = e[2], u16(e[4]) | u16(e[5]) << 8, e[6]
+	for r.at < len(r.data) && endpoint == {} {
+		type, body := descriptor_next(&r) or_break
+		if type == DESCRIPTOR_ENDPOINT {
+			if found, ok := endpoint_read(body); ok && endpoint_reports(found) {
+				endpoint = found
 			}
 		}
 	}
@@ -52,19 +45,20 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 
-	if address == 0 || packet & 0x7FF == 0 || packet & 0x7FF > 64 {
+	packet := int(endpoint.packet & 0x7FF)
+	if packet == 0 || packet > HUB_REPORT_MOST {
 		attach_failed(route, "a hub that reports no changes")
 		return
 	}
-	d.hub_pipe = device_pipe(d, address, interval, packet)
+	d.hub_pipe = device_pipe(d, endpoint)
 	if d.hub_pipe == nil {
 		attach_failed(route, "the hub does not start")
 		return
 	}
 	d.hub_pipe.told = &d.hub_told
 	for &report in d.hub_pipe.reports {
-		report = d.buffer[d.taken:][:packet & 0x7FF]
-		d.taken += 64
+		report = d.buffer[d.taken:][:packet]
+		d.taken += HUB_REPORT_MOST
 	}
 
 	for port in 1 ..= ports {

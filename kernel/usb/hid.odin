@@ -14,14 +14,12 @@ Hid :: struct {
 	buttons: [REPORT_IDS_MOST]u32, // what another holds down
 }
 
-// One HID interface with an interrupt IN endpoint, as the configuration tells of it.
+// One HID interface, as the configuration tells of it.
 Interface :: struct {
 	number:     u8,
 	boot:       u8, // 1 a boot keyboard, 2 a boot mouse. HID 1.11, 4.2 and 4.3
 	descriptor: u16, // bytes of its report descriptor
-	address:    u8,
-	interval:   u8,
-	packet:     u16, // wMaxPacketSize
+	endpoint:   Endpoint_Descriptor, // the zero one if none sends reports
 	pipe:       ^Pipe,
 }
 
@@ -42,32 +40,33 @@ BOOT_MOUSE := [?]u8 {
 // Starts every HID interface of a device whose reports we understand.
 hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	found: [INTERFACES_MOST]Interface
-	count := 0
+	count := interfaces_find(configuration, &found)
+	for &interface in found[:count] {
+		if interface.endpoint != {} {
+			interface.pipe = device_pipe(d, interface.endpoint)
+		}
+	}
+	for interface in found[:count] {
+		if interface.pipe != nil {
+			interface_start(d, interface)
+		}
+	}
+}
 
+interfaces_find :: proc "contextless" (configuration: []u8, found: ^[INTERFACES_MOST]Interface) -> (count: int) {
 	current: ^Interface
 	r := dsa.Reader{data = configuration}
 	for r.at < len(r.data) {
-		start := r.at
-		length := int(dsa.reader_read(&r, u8))
-		type := dsa.reader_read(&r, u8)
-		if length < 2 || !dsa.reader_skip(&r, length - 2) {
-			break
-		}
-		body := dsa.Reader{data = configuration[start:][:length], at = 2}
+		type, body := descriptor_next(&r) or_break
 		switch type {
-		case DESCRIPTOR_INTERFACE: // USB 2.0, 9.6.5
-			number := dsa.reader_read(&body, u8)
-			alternate := dsa.reader_read(&body, u8)
-			dsa.reader_skip(&body, 1)
-			class := dsa.reader_read(&body, u8)
-			subclass := dsa.reader_read(&body, u8)
-			protocol := dsa.reader_read(&body, u8)
+		case DESCRIPTOR_INTERFACE:
 			current = nil
-			if !body.failed && alternate == 0 && class == CLASS_HID && count < INTERFACES_MOST {
+			interface, ok := interface_read(body)
+			if ok && interface.alternate == 0 && interface.class == CLASS_HID && count < INTERFACES_MOST {
 				current = &found[count]
 				count += 1
-				current.number = number
-				current.boot = protocol if subclass == 1 && protocol <= 2 else 0
+				current.number = interface.number
+				current.boot = interface.protocol if interface.subclass == 1 && interface.protocol <= 2 else 0
 			}
 		case DESCRIPTOR_HID: // HID 1.11, 6.2.1
 			dsa.reader_skip(&body, 3)
@@ -79,31 +78,14 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 					break
 				}
 			}
-		case DESCRIPTOR_ENDPOINT: // USB 2.0, 9.6.6
-			address := dsa.reader_read(&body, u8)
-			attributes := dsa.reader_read(&body, u8)
-			packet := dsa.reader_read(&body, u16)
-			interval := dsa.reader_read(&body, u8)
-			// We want interrupt endpoints that send. One is enough for an interface.
-			if current == nil || current.address != 0 || body.failed || address & 0x80 == 0 || attributes & 3 != 3 ||
-			   address & 0xF == 0 || packet & 0x7FF == 0 {
-				continue
+		case DESCRIPTOR_ENDPOINT:
+			endpoint, ok := endpoint_read(body)
+			if ok && endpoint_reports(endpoint) && current != nil && current.endpoint == {} { // one is enough
+				current.endpoint = endpoint
 			}
-			current.address, current.packet, current.interval = address, packet, interval
 		}
 	}
-
-	for &interface in found[:count] {
-		if interface.address == 0 {
-			continue
-		}
-		interface.pipe = device_pipe(d, interface.address, interface.interval, interface.packet)
-	}
-	for interface in found[:count] {
-		if interface.pipe != nil {
-			interface_start(d, interface)
-		}
-	}
+	return
 }
 
 // Finds out what an interface reports, and asks for the first report.

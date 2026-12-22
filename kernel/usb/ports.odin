@@ -287,7 +287,7 @@ device_push :: proc "contextless" (d: ^Device, $T: typeid) -> ^T {
 
 // Opens an endpoint that sends reports.
 @(private)
-device_pipe :: proc "contextless" (d: ^Device, address, interval: u8, packet: u16) -> ^Pipe {
+device_pipe :: proc "contextless" (d: ^Device, e: Endpoint_Descriptor) -> ^Pipe {
 	pipe := device_push(d, Pipe)
 	if pipe == nil || d.pipe_count == PIPES_MOST {
 		return nil
@@ -295,10 +295,10 @@ device_pipe :: proc "contextless" (d: ^Device, address, interval: u8, packet: u1
 	pipe^ = {
 		host     = d.host,
 		device   = d.number,
-		endpoint = address & 0xF,
-		interval = interval,
-		packet   = packet & 0x7FF,
-		burst    = u8(packet >> 11) & 3,
+		endpoint = e.address & 0xF,
+		interval = e.interval,
+		packet   = e.packet & 0x7FF,
+		burst    = u8(e.packet >> 11) & 3,
 	}
 	if !d.host.pipe_open(d.host, pipe) {
 		d.refused = true
