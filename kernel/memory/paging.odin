@@ -35,22 +35,28 @@ entry_at :: proc "contextless" (table: [^]u64, address: u64, level: int) -> ^u64
 	return &table[address / entry_span(level) & 511]
 }
 
+@(private)
+map_range :: proc "contextless" (start, size, flags: u64) {
+	map_to(g_root, start, start, size, flags)
+}
+
 // Maps whole pages with the largest entries that fit, replacing what was there; no flags unmaps.
 // A large page that is only partly replaced is split first. AMD64 APM vol. 2, 5.3.3 to 5.3.5
 @(private)
-map_range :: proc "contextless" (start, size, flags: u64) {
+map_to :: proc "contextless" (root: [^]u64, start, physical, size, flags: u64) {
 	end := start + size
 	for address := start; address < end; {
-		table := g_root
+		target := physical + (address - start)
+		table := root
 		for level := g_levels - 1; ; level -= 1 {
 			entry := entry_at(table, address, level)
 			span := entry_span(level)
 			old := entry^
 			is_table := level > 0 && old & arch.PAGE_PRESENT != 0 && old & arch.PAGE_LARGE == 0
 
-			if level == 0 || (level <= 2 && !is_table && address % span == 0 && end - address >= span) {
+			if level == 0 || (level <= 2 && !is_table && (address | target) % span == 0 && end - address >= span) {
 				large := arch.PAGE_LARGE if level > 0 else 0
-				entry^ = address | flags | large if flags != 0 else 0
+				entry^ = target | flags | large if flags != 0 else 0
 				if old & arch.PAGE_PRESENT != 0 {
 					arch.invlpg(address)
 				}
@@ -65,7 +71,7 @@ map_range :: proc "contextless" (start, size, flags: u64) {
 						([^]u64)(uintptr(child))[i] = part + i * entry_span(level - 1)
 					}
 				}
-				entry^ = child | arch.PAGE_PRESENT | arch.PAGE_WRITE
+				entry^ = child | arch.PAGE_PRESENT | arch.PAGE_WRITE | flags & arch.PAGE_PROGRAM
 			}
 			table = ([^]u64)(uintptr(entry^ & arch.PAGE_ADDRESS))
 		}

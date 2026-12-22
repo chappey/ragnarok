@@ -10,7 +10,8 @@ EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
 
-KERNEL_FLAGS :: []string{
+// For the kernel and the nuggets
+FLAGS :: []string{
 	"-target:freestanding_amd64_win64",
 	"-build-mode:obj",
 	"-use-single-module",
@@ -20,7 +21,7 @@ KERNEL_FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,fat,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,fat_shared,door,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -97,15 +98,28 @@ concat :: proc(parts: ..[]string) -> []string {
 
 build_kernel :: proc(debug := false) {
 	host_check_build()
+	build_nugget("fat")
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
-	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, KERNEL_FLAGS, {"-debug"} if debug else {}))
+	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
 	run({
 		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
 		"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
 		"/out:" + EFI, KERNEL_OBJ, "build/arch.obj",
 	})
 	fmt.println("Built", EFI)
+}
+
+// The kernel's image contains it, so it comes first. The address is the first that is not the
+// kernel's, and the stack is all it will ever have.
+build_nugget :: proc(name: string) {
+	object, program := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
+	run({NASM, "-f", "win64", "nuggets/door/door.asm", "-o", "build/door.obj"})
+	run(concat({"odin", "build", fmt.tprintf("nuggets/%s", name), fmt.tprintf("-out:%s", object)}, FLAGS))
+	run({
+		LLD_LINK, "/subsystem:native", "/entry:nugget_main", "/nodefaultlib", "/fixed",
+		"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:%s", program), object, "build/door.obj",
+	})
 }
 
 read_file :: proc(path: string) -> []u8 {

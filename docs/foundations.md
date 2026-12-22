@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`; section 11 is `kernel/thread`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`; section 11 is `kernel/thread`, and section 13 is `kernel/nugget`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -14,13 +14,13 @@ There is no general-purpose allocator. Memory is grouped by when it dies, and ea
 |---|---|---|
 | Forever | Boot | Device queues, tables, the storage of every pool |
 | One system call or interrupt | Scratch, one per core, rewound on exit | Copied paths, temporary lists |
-| One process | Process, dropped whole at exit | Its address ranges, its handles, its threads' kernel state |
+| One nugget (section 13) | None: its memory is fixed at its start | Its image, its stack, what it shares |
 
 Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
 
 ### 1.2 Pages
 
-Physical pages are the one exception, because programs return them in any order. Until there are programs, nothing is returned and the boot arena holds the longest run of free memory. After that, `memory` tracks pages in a bitmap (section 6). Each core keeps a small stack of free pages, so the common case touches nothing shared. Every later arena gets its memory from here.
+Nothing returns a page. The boot arena holds the longest run of free memory, and a nugget gets all it will ever have from there. Tracking free pages (section 6) waits for something that gives them back.
 
 ### 1.3 Capacity
 
@@ -34,11 +34,11 @@ A capacity guessed in the source is wrong on the next machine. A table that grow
 
 ### 1.4 Full
 
-Every insertion can fail, and reports it to its caller. The kernel never ends one program to make room for another. A process pays for its own kernel objects from its own arena, so running out harms only that process.
+Every insertion can fail, and reports it to its caller. The kernel never ends one nugget to make room for another, and a nugget cannot make the kernel spend memory.
 
 ### 1.5 Programs
 
-The kernel gives programs whole regions of pages and nothing smaller. Our own user library follows the same lifetimes and has no `malloc`.
+A program is a nugget (section 13). It never grows: there is no call for memory and no `malloc`.
 
 ## 2 Layout
 
@@ -61,7 +61,7 @@ These hold for every structure below.
 
 ## 4 Pool
 
-Rows that come and go one at a time: processes, threads, open files, devices.
+Rows that come and go one at a time. Nothing does yet: a nugget's handles are fixed, so they are plain indexes.
 
 - **4.1 Handle:** a 32-bit index and a 32-bit generation. Anything that outlives a procedure, or crosses into a program, is a handle and not a bare index.
 - **4.2 Generation:** odd while the row is in use, even while it is free. Adding and removing each raise it by one. Zero is therefore free, and the zero handle is invalid.
@@ -125,7 +125,7 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 
 | Structure | Instead |
 |---|---|
-| Balanced tree | Address ranges are a sorted array per process, searched by halves. If real programs need thousands of ranges, use a B-tree with wide nodes. |
+| Balanced tree | Not needed: a nugget has three address ranges, fixed at its start. |
 | Timer heap | A small array of deadlines per core |
 | Hash table | Added with the page cache, its first user |
 | Growable array | Section 1.3 |
@@ -152,3 +152,16 @@ We write our own, but others got here first:
 - [seL4](https://github.com/seL4/seL4): a process pays for its kernel objects, from memory used linearly
 - [Tina](https://github.com/pmbanugo/tina): one core, one owner, and rings between them
 - [Linux's maple tree](https://docs.kernel.org/core-api/maple_tree.html): wide nodes for address ranges
+
+## 13 Nuggets
+
+A nugget is one isolated program: Ring 3, one thread, and page tables of its own. The kernel gains a mechanism only if the processor provides it, a specification defines it, or a nugget that exists cannot work without it.
+
+- **13.1 Image:** PE, sections only, built into the kernel. No imports, no relocations.
+- **13.2 Memory:** the image, a stack of the size the image asks for, and the pages it shares with whoever uses it. All of it is fixed at the start. The address of the shared pages is the argument of `nugget_main`.
+- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for a signal, `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
+- **13.4 Handles:** indexes into a small table of signals that is filled at the start. There is nothing else a nugget can name.
+- **13.5 Talking:** through the shared memory. A signal passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
+- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its signals are raised, so whoever waits for it finds out. There is no call to exit.
+- **13.7 Registers:** SSE is kept across switches. AVX is off. The x87 registers are not kept, nor hidden from the next nugget.
+- **13.8 Limits:** a nugget that loops forever keeps its share of a core, as nothing can stop it from outside.

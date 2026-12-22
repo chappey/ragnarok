@@ -3,9 +3,10 @@ package kernel
 import "base:intrinsics"
 import "arch"
 import "base"
+import "nugget"
 import "screen"
 
-// The exception handler: a breakpoint resumes, anything else ends in the panic screen.
+// The exception handler: a breakpoint resumes, a nugget ends, anything else is a panic.
 
 // AMD64 APM vol. 2, 8.2
 g_exc_names := [32]string{
@@ -66,6 +67,18 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		return
 	}
 
+	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
+	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
+		base.log_prefix("WARN")
+		base.log_puts(name)
+		base.log_puts(" at RIP=")
+		base.log_put_hex(f.rip)
+		base.log_puts(" CR2=")
+		base.log_put_hex(arch.read_cr2())
+		base.log_putc('\n')
+		nugget.end("ended by the processor")
+	}
+
 	arch.cli()
 	if intrinsics.atomic_exchange(&g_panicking, true) { // another core was first, and stops us
 		for {
@@ -75,7 +88,6 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	arch.apic_stop_others()
 	base.g_locks_on = false // whoever holds one has stopped
 	cr2 := arch.read_cr2()
-	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 
 	screen.con_reset()

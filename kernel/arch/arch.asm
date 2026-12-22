@@ -6,6 +6,11 @@ bits 64
 default rel
 section .text
 
+PROGRAM_SS          equ 0x2B
+PROGRAM_CS          equ 0x33
+CORE_PROGRAM_STACK  equ 16 ; in Core
+CORE_KERNEL_STACK   equ 84
+
 global arch_inb
 arch_inb:
     mov dx, cx
@@ -239,6 +244,12 @@ align 16
 %endrep
 
 isr_common:
+    ; A program can change GS, and AC, which lets the kernel touch its pages
+    test byte [rsp + 24], 3 ; CS
+    jz .from_kernel
+    swapgs
+.from_kernel:
+    clac
     push r15
     push r14
     push r13
@@ -296,7 +307,74 @@ isr_common:
     pop r14
     pop r15
     add rsp, 16
+    test byte [rsp + 8], 3
+    jz .to_kernel
+    swapgs
+.to_kernel:
     iretq
+
+; Begins a program: at rcx, on the stack rdx, with r8 as its argument and nothing of the kernel's
+; in any other register
+global arch_program_enter
+arch_program_enter:
+    cli
+    push qword PROGRAM_SS
+    push rdx
+    push qword 0x202 ; interrupts on
+    push qword PROGRAM_CS
+    push rcx
+    mov rcx, r8
+    xor eax, eax
+    xor ebx, ebx
+    xor edx, edx
+    xor esi, esi
+    xor edi, edi
+    xor ebp, ebp
+%assign i 8
+%rep 8
+    xor r %+ i, r %+ i
+%assign i i + 1
+%endrep
+%assign i 0
+%rep 16
+    xorps xmm %+ i, xmm %+ i
+%assign i i + 1
+%endrep
+    fninit
+    swapgs
+    iretq
+
+; Where SYSCALL arrives, with interrupts off: the call in eax, its handle in r10. The stack is still
+; the program's. The registers that a call may change go back empty. AMD64 APM vol. 2, 6.1.1
+global arch_syscall_entry
+arch_syscall_entry:
+    swapgs
+    mov [gs:CORE_PROGRAM_STACK], rsp
+    mov rsp, [gs:CORE_KERNEL_STACK]
+    push qword [gs:CORE_PROGRAM_STACK]
+    push r11 ; RFLAGS
+    push rcx ; RIP
+    sub rsp, 40
+    mov ecx, eax
+    mov rdx, r10
+    extern syscall_handler
+    call syscall_handler
+    add rsp, 40
+    pop rcx
+    pop r11
+    xor eax, eax
+    xor edx, edx
+    xor r8, r8
+    xor r9, r9
+    xor r10, r10
+%assign i 0
+%rep 6
+    xorps xmm %+ i, xmm %+ i
+%assign i i + 1
+%endrep
+    pop rsp
+    swapgs
+    o64 sysret
 
 global arch_get_isr_stub
 arch_get_isr_stub:

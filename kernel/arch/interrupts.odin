@@ -45,11 +45,13 @@ TSS_SELECTOR :: u16(0x18)
 
 // AMD64 APM vol. 2, 4.8.1 to 4.8.3
 @(private)
-GDT :: [5]u64{
+GDT :: [7]u64{
 	0,
 	0x00AF_9B00_0000_FFFF, // 0x08: 64-bit code
 	0x00CF_9300_0000_FFFF, // 0x10: data
 	0, 0,                  // 0x18: the TSS, filled in by interrupt_stacks_set
+	0x00CF_F300_0000_FFFF, // 0x28: data of a program
+	0x00AF_FB00_0000_FFFF, // 0x30: code of a program
 }
 
 // AMD64 APM vol. 2, 4.6.6

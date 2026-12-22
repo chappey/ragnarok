@@ -26,6 +26,7 @@ State :: enum u8 {
 	Ready,
 	Running,
 	Waiting,
+	Ended,
 }
 
 // What the scheduler reads for every thread. Rows are numbered from 1; the first ones are the
@@ -36,6 +37,8 @@ Thread :: struct #align (64) {
 	stack:          u64, // where its registers are while it does not run
 	deadline_us:    u64, // 0 is none
 	waits_in:       ^Queue, // or nil
+	space:          u64, // the page tables of its program, 0 for a thread of the kernel
+	stack_top:      u64,
 	core:           u32, // where it runs, or did last
 	left_us:        u32, // of its slice
 	state:          State,
@@ -48,6 +51,7 @@ Thread :: struct #align (64) {
 Detail :: struct {
 	name:   string,
 	entry:  proc "contextless" () -> !,
+	argument: rawptr,
 	ran_us: u64,
 }
 
@@ -55,6 +59,7 @@ Detail :: struct {
 @(private)
 Run :: struct #align (64) {
 	current:      u32, // its thread, 0 until the core has started
+	space:        u64, // the page tables it has loaded, 0 for the kernel's
 	sleeping:     u32,
 	since_us:     u64, // when the thread got the core
 	slice_end_us: u64,
@@ -102,7 +107,8 @@ init :: proc "contextless" () {
 		schedule()
 		base.unlock(&g_lock, interrupts)
 	})
-	g_threads[1] = {state = .Ready, stack = stack_new()}
+	_, idle_stack := stack_new()
+	g_threads[1] = {state = .Ready, stack = idle_stack}
 
 	g_count += 1
 	g_threads[g_count] = {state = .Running}
@@ -113,23 +119,39 @@ init :: proc "contextless" () {
 }
 
 // Starts a thread, for the kernel's lifetime. Only the first thread may call it, during boot.
-start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) {
+start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal, space: u64 = 0, argument: rawptr = nil) {
 	if int(g_count) + 1 == len(g_threads) {
 		base.log_line("WARN", "Threads: no room for another")
 		return
 	}
-	stack := stack_new()
+	top, stack := stack_new()
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	g_count += 1
-	g_threads[g_count] = {stack = stack, priority = priority}
-	g_details[g_count] = {name = name, entry = entry}
+	g_threads[g_count] = {stack = stack, stack_top = top, space = space, priority = priority}
+	g_details[g_count] = {name = name, entry = entry, argument = argument}
 	ready(g_count)
 }
 
 @(private)
-stack_new :: proc "contextless" () -> u64 {
-	return arch.stack_prepare(memory.stack_push(STACK_PAGES), thread_begin)
+stack_new :: proc "contextless" () -> (top, stack: u64) {
+	top = memory.stack_push(STACK_PAGES)
+	return top, arch.stack_prepare(top, thread_begin)
+}
+
+// What the calling thread was started with.
+argument :: proc "contextless" () -> rawptr {
+	interrupts := base.lock(&g_lock)
+	defer base.unlock(&g_lock, interrupts)
+	return g_details[g_runs[arch.core().index].current].argument
+}
+
+// Ends the calling thread. Its row and stack are not used again.
+end :: proc "contextless" () -> ! {
+	base.lock(&g_lock)
+	g_threads[g_runs[arch.core().index].current].state = .Ended
+	schedule()
+	arch.trap()
 }
 
 // The first thing a new thread runs, with the lock that schedule was called under.
@@ -217,6 +239,14 @@ schedule :: proc "contextless" () {
 	g_threads[next].state = .Running
 	g_threads[next].core = index
 	timer_set(run, next == index + 1)
+	// A thread of the kernel runs under any program's tables, as they all hold the kernel's half.
+	if space := g_threads[next].space; space != 0 {
+		arch.kernel_stack_set(g_threads[next].stack_top)
+		if space != run.space {
+			run.space = space
+			arch.write_cr3(space)
+		}
+	}
 	arch.stack_exchange(&g_threads[old].stack, g_threads[next].stack)
 }
 

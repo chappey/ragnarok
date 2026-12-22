@@ -6,15 +6,30 @@ Core :: struct #align (64) {
 	self:  ^Core, // first, as core reads it through GS
 	index: u32, // 0 is the core that booted
 	ranks: u32, // the locks it holds, a bit for each rank. Foundations 9.3
-	gdt:   [5]u64,
+	program_stack: u64, // of the program that makes a system call, for its first instructions
+	gdt:   [7]u64,
 	tss:   TSS,
 }
 #assert(offset_of(Core, self) == 0)
+#assert(offset_of(Core, program_stack) == 16)
+#assert(offset_of(Core, tss) + offset_of(TSS, rsp) == 84)
 
 g_first_core: Core
 
 @(private)
 MSR_GS_BASE :: u32(0xC000_0101) // AMD64 APM vol. 2, 4.5.3
+@(private)
+MSR_KERNEL_GS_BASE :: u32(0xC000_0102) // AMD64 APM vol. 2, 6.1.3
+
+// AMD64 APM vol. 2, 6.1.1
+@(private)
+MSR_STAR   :: u32(0xC000_0081)
+@(private)
+MSR_LSTAR  :: u32(0xC000_0082)
+@(private)
+MSR_SFMASK :: u32(0xC000_0084)
+@(private)
+SYSCALL_CLEARS :: u64(0x4_4700) // AC, NT, DF, IF and TF of RFLAGS. AMD64 APM vol. 2, 3.1.6
 
 // Gives the core that runs this its own tables. core works from here on.
 core_load :: proc "contextless" (c: ^Core) {
@@ -25,6 +40,18 @@ core_load :: proc "contextless" (c: ^Core) {
 	idtr := Table_Register{limit = size_of(g_idt) - 1, base = u64(uintptr(&g_idt))}
 	load_idt(&idtr)
 	wrmsr(MSR_GS_BASE, u64(uintptr(c)))
+	wrmsr(MSR_KERNEL_GS_BASE, 0) // the program's, until swapgs
+
+	// AMD64 APM vol. 2, 6.1.1. SYSRET takes SS from 8 past its selector and CS from 16 past it.
+	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE)
+	wrmsr(MSR_STAR, 0x23 << 48 | 0x08 << 32)
+	wrmsr(MSR_LSTAR, u64(uintptr(rawptr(syscall_entry))))
+	wrmsr(MSR_SFMASK, SYSCALL_CLEARS)
+}
+
+// The stack on which the kernel is entered from the program that runs next on this core.
+kernel_stack_set :: proc "contextless" (top: u64) {
+	core().tss.rsp[0] = top
 }
 
 // What stack_exchange leaves on a stack.

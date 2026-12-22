@@ -39,6 +39,9 @@ foreign {
 	load_tr           :: proc "c" (selector: u16) ---
 	load_gdt          :: proc "c" (gdtr: rawptr) ---
 	load_idt          :: proc "c" (idtr: rawptr) ---
+	program_enter     :: proc "c" (entry, stack, argument: u64) -> ! ---
+	@(private)
+	syscall_entry     :: proc "c" () ---
 	get_isr_stub      :: proc "c" (vec: u64) -> u64 ---
 	sti_hlt           :: proc "c" () ---
 	hlt               :: proc "c" () ---

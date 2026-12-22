@@ -214,7 +214,7 @@ monitor_threads :: proc "contextless" (_: []string) {
 		t := thread.info(number) or_break
 		screen.out_puts("  core ")
 		screen.out_put_u64(u64(t.core))
-		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
+		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  ", .Ended = "  ended    "}
 		screen.out_puts(states[t.state])
 		screen.out_puts(t.name)
 		screen.out_puts("  ")

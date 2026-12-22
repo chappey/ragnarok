@@ -8,7 +8,6 @@ import "acpi"
 import "memory"
 import "pci"
 import "block"
-import "fat"
 import "hda"
 import "input"
 import "nvme"
@@ -25,7 +24,7 @@ g_framebuffer: uefi.Framebuffer
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi.Status {
 	base.serial_init()
-	base.serial_puts("\n=== Ragnarok OS (x86_64 Ring-0, Odin + Direct UEFI) ===\n")
+	base.serial_puts("\n=== Ragnarok ===\n")
 
 	bs := st.boot_services
 
@@ -139,8 +138,6 @@ kernel_main :: proc "c" () -> ! {
 	base.log_put_u64(u64(len(block.g_partitions)))
 	base.log_putc('\n')
 
-	fat.volumes_find()
-
 	fb := g_framebuffer
 	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
 	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
@@ -150,5 +147,6 @@ kernel_main :: proc "c" () -> ! {
 	screen.con_init("[USB]" if usb.g_keyboards > 0 else "[SER]")
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
+	fat_start() // last, as nuggets share the page tables the kernel has now
 	monitor_run()
 }
