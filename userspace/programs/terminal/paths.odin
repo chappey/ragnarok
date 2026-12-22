@@ -181,81 +181,92 @@ walk_name :: proc "contextless" (w: ^Walk) -> string {
 // False at the end, and after an error, which it tells.
 walk_next :: proc "contextless" (w: ^Walk) -> bool {
 	for !line_over() {
+		found, ok: bool
 		if w.depth == 0 {
-			if len(w.words) == 0 {
-				return false
-			}
-			word := w.words[0]
-			w.words = w.words[1:]
-			w.pattern, w.matched, w.is_open = "", false, false
-			if last := path_last(word); has_pattern(word[last:]) {
-				w.pattern, word = word[last:], word[:last]
-			}
-			if len(word) > len(w.shown) {
-				return error_write("That path is too long\n")
-			}
-			path_find(&w.path, word) or_return
-			w.shown_count = copy(w.shown[:], word)
-			c := path_open(&w.path) or_return
-			w.is_directory, w.size = bool(c.is_directory), c.size
-			if w.is_directory && (w.within || w.inside || w.pattern != "") {
-				walk_into(w) or_return
-				if w.pattern != "" || w.inside || !w.folders {
-					continue
-				}
-			}
-			if w.pattern != "" {
-				return error_write("Not a folder: ", word, "\n")
-			}
-			return true
+			found, ok = walk_word(w)
+		} else {
+			found, ok = walk_entry(w)
 		}
-
-		level := &w.levels[w.depth - 1]
-		w.count, w.shown_count = level.count, level.shown_count
-		if !w.is_open {
-			path_open(&w.path) or_return
-			w.is_open = true
-		}
-		f := files_of(&w.path)
-		if f == nil {
-			return false
-		}
-		s := f.channel
-		s.offset = level.at
-		if error := proto.fs_call(f, .Next); error != .None {
-			if error != .Not_Found {
-				return check_status(error)
-			}
-			w.depth -= 1
-			w.is_open = false
-			if w.depth == 0 && w.pattern != "" && !w.matched {
-				return error_write("Nothing is called ", w.pattern, "\n")
-			}
-			continue
-		}
-		level.at = s.offset
-		name := string(s.name[:min(s.name_count, len(s.name))])
-		if w.depth == 1 && w.pattern != "" && !name_fits(w.pattern, name) {
-			continue
-		}
-		w.is_directory, w.size = bool(s.is_directory), s.size
-		w.matched = true
-		if !path_add(&w.path, name) || w.shown_count + 1 + len(name) > len(w.shown) {
-			return error_write("A path is too long\n")
-		}
-		if n := w.shown_count; n > 0 && w.shown[n - 1] != '/' && w.shown[n - 1] != ':' {
-			w.shown[n] = '/'
-			w.shown_count += 1
-		}
-		w.shown_count += copy(w.shown[w.shown_count:], name)
-		if w.is_directory && w.within {
-			walk_into(w) or_return
-		}
-		if !w.is_directory || w.folders {
-			return true
+		if found || !ok {
+			return ok
 		}
 	}
 	return false
+}
+
+// Goes on to the next word. Not ok after the last one, and after an error.
+@(private="file")
+walk_word :: proc "contextless" (w: ^Walk) -> (found, ok: bool) {
+	if len(w.words) == 0 {
+		return
+	}
+	word := w.words[0]
+	w.words = w.words[1:]
+	w.pattern, w.matched, w.is_open = "", false, false
+	if last := path_last(word); has_pattern(word[last:]) {
+		w.pattern, word = word[last:], word[:last]
+	}
+	if len(word) > len(w.shown) {
+		return false, error_write("That path is too long\n")
+	}
+	path_find(&w.path, word) or_return
+	w.shown_count = copy(w.shown[:], word)
+	c := path_open(&w.path) or_return
+	w.is_directory, w.size = bool(c.is_directory), c.size
+	if w.is_directory && (w.within || w.inside || w.pattern != "") {
+		walk_into(w) or_return
+		return w.folders && !w.inside && w.pattern == "", true
+	}
+	if w.pattern != "" {
+		return false, error_write("Not a folder: ", word, "\n")
+	}
+	return true, true
+}
+
+// Goes on to the next entry of the deepest folder, or leaves that folder at its end.
+@(private="file")
+walk_entry :: proc "contextless" (w: ^Walk) -> (found, ok: bool) {
+	level := &w.levels[w.depth - 1]
+	w.count, w.shown_count = level.count, level.shown_count
+	if !w.is_open {
+		path_open(&w.path) or_return
+		w.is_open = true
+	}
+	f := files_of(&w.path)
+	if f == nil {
+		return
+	}
+	c := f.channel
+	c.offset = level.at
+	error := proto.fs_call(f, .Next)
+	if error == .Not_Found {
+		w.depth -= 1
+		w.is_open = false
+		if w.depth == 0 && w.pattern != "" && !w.matched {
+			return false, error_write("Nothing is called ", w.pattern, "\n")
+		}
+		return false, true
+	}
+	check_status(error) or_return
+	level.at = c.offset
+	name := string(c.name[:min(c.name_count, len(c.name))])
+	if w.depth == 1 && w.pattern != "" && !name_fits(w.pattern, name) {
+		return false, true
+	}
+	w.is_directory, w.size = bool(c.is_directory), c.size
+	w.matched = true
+	if !path_add(&w.path, name) || w.shown_count + 1 + len(name) > len(w.shown) {
+		return false, error_write("A path is too long\n")
+	}
+	if n := w.shown_count; n > 0 && w.shown[n - 1] != '/' && w.shown[n - 1] != ':' {
+		w.shown[n] = '/'
+		w.shown_count += 1
+	}
+	w.shown_count += copy(w.shown[w.shown_count:], name)
+	if w.is_directory && w.within {
+		walk_into(w) or_return
+	}
+	return !w.is_directory || w.folders, true
 }
 
 // Opens what was found, to read it.
