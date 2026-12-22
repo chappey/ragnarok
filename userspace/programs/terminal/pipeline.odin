@@ -247,8 +247,7 @@ stage_ended :: proc "contextless" (m: ^proto.Message) {
 	stage := &g_stages[m.stage]
 	stage.ended = true
 	if m.text_count > 0 && !g_cancelled && !g_stopping {
-		show_puts(stage.words[0])
-		show_puts(": ")
+		show_puts(stage.words[0], ": ")
 		show_text(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
 		show_puts("\n")
 	}

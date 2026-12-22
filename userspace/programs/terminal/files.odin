@@ -90,10 +90,8 @@ save_put :: proc "contextless" (data: []u8) {
 save_finish :: proc "contextless" (name: string) {
 	keep := !g_failed && !g_cancelled
 	if check_status(save_end(keep), name) && keep {
-		show_puts("Saved ")
 		buffer: [20]u8
-		show_puts(proto.format_u64(&buffer, g_saved_bytes))
-		show_puts(" bytes\n")
+		show_puts("Saved ", proto.format_u64(&buffer, g_saved_bytes), " bytes\n")
 	} else {
 		show_puts("Nothing was saved\n")
 	}
@@ -132,8 +130,7 @@ command_ls :: proc "contextless" (args: []string) {
 		for _ in len(size) ..< 12 {
 			out_putc(' ')
 		}
-		out_puts(size)
-		out_puts("  ")
+		out_puts(size, "  ")
 		if g_walk.is_directory {
 			out_color(.Folder)
 		}

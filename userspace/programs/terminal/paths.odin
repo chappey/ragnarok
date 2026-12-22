@@ -148,12 +148,7 @@ name_fits :: proc "contextless" (pattern, name: string) -> bool {
 }
 
 has_pattern :: proc "contextless" (text: string) -> bool {
-	for i in 0 ..< len(text) {
-		if text[i] == '*' || text[i] == '?' {
-			return true
-		}
-	}
-	return false
+	return proto.has(text, '*') || proto.has(text, '?')
 }
 
 // Finds one file or folder after another that some words name.

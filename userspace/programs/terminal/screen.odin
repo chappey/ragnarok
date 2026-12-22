@@ -80,11 +80,13 @@ out_putc :: proc "contextless" (c: u8) {
 	}
 }
 
-out_puts :: proc "contextless" (s: string) {
-	if g_out != nil {
-		g_out(transmute([]u8)s)
-	} else {
-		show_puts(s)
+out_puts :: proc "contextless" (parts: ..string) {
+	if g_out == nil {
+		show_puts(..parts)
+		return
+	}
+	for part in parts {
+		g_out(transmute([]u8)part)
 	}
 }
 
@@ -115,9 +117,11 @@ out_hex :: proc "contextless" (value: u64, digits: int) {
 
 // -- The screen itself --
 
-show_puts :: proc "contextless" (s: string) {
-	for i in 0 ..< len(s) {
-		show_putc(s[i])
+show_puts :: proc "contextless" (parts: ..string) {
+	for part in parts {
+		for i in 0 ..< len(part) {
+			show_putc(part[i])
+		}
 	}
 }
 

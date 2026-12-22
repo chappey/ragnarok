@@ -45,16 +45,11 @@ g_commands := [?]Command {
 
 command_help :: proc "contextless" (_: []string) {
 	row :: proc "contextless" (name, args, about: string) {
-		out_puts("  ")
-		out_puts(name)
-		out_putc(' ')
-		out_puts(args)
+		out_puts("  ", name, " ", args)
 		for _ in len(name) + len(args) ..< 28 {
 			out_putc(' ')
 		}
-		out_puts("  ")
-		out_puts(about)
-		out_putc('\n')
+		out_puts("  ", about, "\n")
 	}
 	for command in g_commands {
 		row(command.name, command.args, command.about)
@@ -69,12 +64,7 @@ command_help :: proc "contextless" (_: []string) {
 
 // A path, and not a word that was meant as a command.
 is_program :: proc "contextless" (word: string) -> bool {
-	for c in transmute([]u8)word {
-		if c == '/' || c == '.' || c == ':' {
-			return true
-		}
-	}
-	return false
+	return proto.has(word, '/') || proto.has(word, '.') || proto.has(word, ':')
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.
@@ -186,9 +176,7 @@ command_irq :: proc "contextless" (_: []string) {
 		out_puts("  ")
 		out_hex(u64(number), 2)
 		out_u64(v.count, 10)
-		out_puts("  ")
-		out_puts(proto.name_text(&v.name) if v.name[0] != 0 else "(nobody's)")
-		out_putc('\n')
+		out_puts("  ", proto.name_text(&v.name) if v.name[0] != 0 else "(nobody's)", "\n")
 	}
 }
 
@@ -200,9 +188,7 @@ command_threads :: proc "contextless" (_: []string) {
 		out_puts("  core ")
 		out_u64(u64(t.core))
 		@(static, rodata) states := [proto.Thread_State]string{.None = "", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
-		out_puts(states[t.state])
-		out_puts(proto.name_text(&t.name))
-		out_puts("  ")
+		out_puts(states[t.state], proto.name_text(&t.name), "  ")
 		out_u64(t.ran_us / 1000)
 		out_puts(" ms\n")
 	}
@@ -256,9 +242,7 @@ command_pci :: proc "contextless" (_: []string) {
 		out_hex(u64(d.vendor), 4)
 		out_putc(':')
 		out_hex(u64(d.device), 4)
-		out_puts("  ")
-		out_puts(device_name(d.class, d.subclass, d.progif))
-		out_putc('\n')
+		out_puts("  ", device_name(d.class, d.subclass, d.progif), "\n")
 	}
 }
 
@@ -269,9 +253,7 @@ command_disks :: proc "contextless" (_: []string) {
 		}
 		out_puts("  [")
 		out_u64(u64(i))
-		out_puts("] ")
-		out_puts(proto.name_text(&d.name))
-		out_puts("  ")
+		out_puts("] ", proto.name_text(&d.name), "  ")
 		out_u64(d.blocks * u64(d.block_size) / (1024 * 1024))
 		out_puts(" MiB in blocks of ")
 		out_u64(u64(d.block_size))
@@ -290,13 +272,9 @@ command_parts :: proc "contextless" (_: []string) {
 		out_u64(u64(p.disk))
 		out_puts("  ")
 		out_u64(p.blocks * u64(p.block_size) / (1024 * 1024))
-		out_puts(" MiB  ")
-		out_puts("writable  " if p.writable else "read only  ")
-		count := 0
-		for count < len(p.name) && p.name[count] != 0 {
-			count += 1
-		}
-		out_text(p.name[:count])
+		out_puts(" MiB  ", "writable  " if p.writable else "read only  ")
+		name, _ := cut_at(string(p.name[:]), 0)
+		out_text(transmute([]u8)name)
 		out_putc('\n')
 	}
 }
