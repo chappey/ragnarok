@@ -37,7 +37,18 @@ Target :: struct {
 
 text_open :: proc "contextless" (t: ^Renderer, file: []u8, size: int) -> bool {
 	t.font = open(file) or_return
+	return text_resize(t, size)
+}
+
+// Goes on with the same font at another size.
+text_resize :: proc "contextless" (t: ^Renderer, size: int) -> bool {
+	if t.size == i32(size) {
+		return true
+	}
 	t.size = i32(size)
+	for &character in t.kept {
+		character = 0
+	}
 	t.hints = hints_make(&t.font, t.size, &t.scratch)
 	m := metrics(&t.font, t.size)
 	t.width = int(advance(&t.font, glyph_find(&t.font, 'M'), t.size) + 32) / 64

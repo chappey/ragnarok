@@ -17,13 +17,12 @@ Window :: struct {
 	id:           u32,
 	region, peer: sys.Handle,
 	pages:        u64,
+	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
 	copies, pastes: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 }
 
-g_screen: Rect
-g_pixels: [^]u32 // the screen itself, only to be written
 g_text: font.Renderer
 g_windows: [WINDOWS]Window
 g_overlay := -1 // the window above the tiles, if there is one
@@ -32,22 +31,25 @@ g_modifiers: u8 // a bit for each key from KEY_MODIFIERS on that is down
 g_typing: keys.State // for menus
 g_pointer: [2]int
 g_held: int // mouse buttons that are down
-g_dirty: [8]Rect // parts of the screen to draw
-g_dirty_count: int
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
 	proto.start_open(start)
-	g_screen = {0, 0, int(start.screen.width), int(start.screen.height)}
-	if !font.text_open(&g_text, proto.font_map(), clamp(g_screen.h / 54, 14, 48)) || g_screen.w > LINE_MOST {
-		proto.exit("There is no font, or the screen is too wide")
+	if !font.text_open(&g_text, proto.font_map(), 14) {
+		proto.exit("There is no font")
 	}
-	g_pointer = {g_screen.w / 2, g_screen.h / 2}
-	bar_open()
-	menu_open()
-	arrange()
+	g_telemetry = proto.telemetry_map()
+	for g_display == nil || g_pixels == nil { // first of all, as windows need places on it
+		m, ok := proto.message_pop()
+		if !ok {
+			proto.exit("There is no screen")
+		}
+		message_handle(m)
+	}
+	g_pointer = {int(start.screen.width / 2), int(start.screen.height / 2)}
 	for {
 		messages_read()
+		screen_follow()
 		if g_events != nil {
 			for event in proto.event_pop(g_events) {
 				handle(event)
@@ -63,12 +65,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		if bar_draw() {
 			dirty_add(g_bar)
 		}
-		if g_pixels != nil {
-			for r in g_dirty[:g_dirty_count] {
-				compose(r)
-			}
-		}
-		g_dirty_count = 0
+		screen_show()
 		requests_send()
 		until := (now / 1_000_000 + 1) * 1_000_000
 		if g_repeat_us != 0 {
@@ -83,33 +80,48 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 messages_read :: proc "contextless" () {
 	for m in proto.message_pop() {
-		#partial switch m.kind {
-		case .Connect:
-			#partial switch m.service {
-			case .Keyboard:
-				g_events = &proto.connect(proto.Input, m).events
-				proto.wake_add(m.arrived)
-			case .Display:
-				at, _ := sys.region_map(m.region, {.Write_Combining})
-				g_pixels = ([^]u32)(at)
-			case .Window: window_add(m)
+		message_handle(m)
+	}
+}
+
+message_handle :: proc "contextless" (m: ^proto.Message) {
+	#partial switch m.kind {
+	case .Connect:
+		#partial switch m.service {
+		case .Keyboard:
+			g_events = &proto.connect(proto.Input, m).events
+			proto.wake_add(m.arrived)
+		case .Display:
+			g_display, g_display_peer = proto.connect(proto.Display, m), m.peer
+			proto.wake_add(m.arrived)
+		case .Pixels:
+			direct := proto.g_start.screen.direct
+			at, _ := sys.region_map(m.region, {.Write_Combining} if direct else {.Read, .Write})
+			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
+		case .Window: window_add(m)
+		}
+	case .Disconnect:
+		for w, i in g_windows {
+			if w.shared != nil && w.id == m.id {
+				window_remove(i)
 			}
-		case .Disconnect:
-			for w, i in g_windows {
-				if w.shared != nil && w.id == m.id {
-					window_remove(i)
-				}
-			}
-		case .Ended:
-			launcher_know()
-			if m.id == g_launcher && !m.failed {
-				launcher_response(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
-			}
+		}
+	case .Ended:
+		launcher_know()
+		if m.id == g_launcher && !m.failed {
+			launcher_response(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
 		}
 	}
 }
 
+// A window, or larger memory for one that is there.
 window_add :: proc "contextless" (m: ^proto.Message) {
+	for &w, i in g_windows {
+		if w.shared != nil && w.id == m.id {
+			window_grow(&w, i, m)
+			return
+		}
+	}
 	for &w, i in g_windows {
 		if w.shared != nil {
 			continue
@@ -124,6 +136,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 			region    = m.region,
 			peer      = m.peer,
 			pages     = u64(m.pages),
+			pixels    = window_pixels(m),
 			clipboard = bool(m.clipboard),
 			copies    = shared.copies,
 			pastes    = shared.pastes,
@@ -140,6 +153,29 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		return
 	}
 	proto.connection_drop(m)
+}
+
+window_pixels :: proc "contextless" (m: ^proto.Message) -> int {
+	return (int(m.pages) * sys.PAGE_BYTES - size_of(proto.Window)) / size_of(u32)
+}
+
+// The program moves there as well, and may miss keys that are on their way in the old one.
+window_grow :: proc "contextless" (w: ^Window, i: int, m: ^proto.Message) {
+	shared := proto.connect(proto.Window, m)
+	if shared == nil {
+		proto.connection_drop(m)
+		return
+	}
+	sys.region_unmap(w.shared, w.pages)
+	sys.handle_close(w.region)
+	sys.handle_close(w.peer)
+	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
+	w.copies, w.pastes = shared.copies, shared.pastes
+	send(i, {kind = .Blur})
+	if i == key_window() {
+		focus_enter()
+	}
+	arrange()
 }
 
 window_remove :: proc "contextless" (i: int) {
@@ -184,19 +220,6 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 			clip_paste(0)
 		}
 	}
-}
-
-dirty_add :: proc "contextless" (r: Rect) {
-	if r.w <= 0 || r.h <= 0 {
-		return
-	}
-	if g_dirty_count == len(g_dirty) {
-		g_dirty_count = 0
-		dirty_add(g_screen)
-		return
-	}
-	g_dirty[g_dirty_count] = r
-	g_dirty_count += 1
 }
 
 // -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --

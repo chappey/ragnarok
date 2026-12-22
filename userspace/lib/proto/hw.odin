@@ -19,10 +19,12 @@ System :: struct #align (4096) {
 	block:             [BLOCK_CHANNELS]Interface,
 	net:               Interface, // a Net_Card
 	input:             Interface, // an Input
-	display:           Interface, // the pixels
+	display:           Interface, // a Display
 	audio:             Interface, // an Audio_Ring
 	serial:            Interface, // a Serial
-	screen:            Screen,
+	pixels:            sys.Handle, // of the screen
+	pixels_pages:      u64,
+	screen:            Screen, // `wake` says when it has another size
 	clock:             Clock,
 	// A request, one at a time
 	turn:              Turn,
@@ -66,6 +68,32 @@ Screen :: struct {
 	width, height: u32,
 	pitch:         u32, // pixels from one row to the next
 	red_first:     b32,
+	direct:        b32, // what is written there is seen at once: there are no pictures to give, and no pointer
+}
+
+// -- display: the program changes the pixels, says which, and leaves them alone until they are shown --
+
+PARTS_MOST   :: 8
+POINTER_SIZE :: 64
+
+Part :: struct {
+	x, y, width, height: u32,
+}
+
+Display :: struct #align (4096) {
+	shown:          Count, // by the kernel: how many pictures it is done with
+	// By the program
+	given:          Count, // how many it has finished
+	width, height:  u32, // of the picture, whose rows follow each other without gaps. With a new size all is new
+	part_count:     u32,
+	parts:          [PARTS_MOST]Part, // what is new in it
+	pointer:        [2]u16, // where the pointer is, written as one
+	pointer_shapes: u32, // rises when its image is another one
+	pointer_image:  Pointer_Image,
+}
+
+Pointer_Image :: struct #align (4096) {
+	pixels: [POINTER_SIZE * POINTER_SIZE]u32, // 0xAARRGGBB; the first one is where it points
 }
 
 // -- block --

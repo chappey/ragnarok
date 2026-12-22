@@ -57,6 +57,7 @@ g_next_id: u32
 g_font: sys.Handle
 g_font_bytes: u32
 g_wm, g_net, g_audio, g_serial: int // programs, or -1
+g_screen: proto.Screen // as the window manager knows it
 
 @(export, link_name="program_main")
 program_main :: proc "c" (memory: ^proto.System) -> ! {
@@ -92,6 +93,7 @@ services_start :: proc "contextless" () {
 	if s.audio.region != 0 {
 		g_audio = service_new(.Audio)
 	}
+	g_screen = s.screen
 	if s.display.region != 0 {
 		g_wm = service_new(.Wm)
 	}
@@ -132,9 +134,23 @@ wait :: proc "contextless" () {
 		}
 	}
 	volumes_follow()
+	screen_follow()
 	if g_wm >= 0 && g_programs[g_wm].start != nil {
 		start := g_programs[g_wm].start
 		start.net_status, start.audio_status = status_of(g_net), status_of(g_audio)
+	}
+}
+
+// When the screen has another size, the windows get room for it before the window manager knows.
+screen_follow :: proc "contextless" () {
+	if s.screen == g_screen || g_wm < 0 {
+		return
+	}
+	g_screen = s.screen
+	windows_grow()
+	if p := &g_programs[g_wm]; p.start != nil {
+		p.start.screen = g_screen
+		sys.event_raise(p.wake)
 	}
 }
 
@@ -210,7 +226,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 		program_unmake(number)
 		return false
 	}
-	p.start.clock, p.start.screen = s.clock, s.screen
+	p.start.clock, p.start.screen = s.clock, g_screen
 	p.start.args_count = u32(copy(p.start.args[:], args))
 	if !grant(p, p.wake, {.Read}, &p.start.wake) || !grant(p, s.wake, {.Write}, &p.start.init) {
 		program_unmake(number)
@@ -348,6 +364,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		font_grant(number) or_return
 		telemetry_grant(number) or_return
 		hardware_connect(number, .Display, s.display) or_return
+		pixels_connect(number) or_return
 		hardware_connect(number, .Keyboard, s.input) or_return
 		g_input.events.popped = g_input.events.pushed
 	case .Terminal:

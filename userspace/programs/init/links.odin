@@ -49,9 +49,15 @@ message_push :: proc "contextless" (to: int, m: ^proto.Message) -> bool {
 hardware_connect :: proc "contextless" (number: int, service: proto.Service, hardware: proto.Interface) -> bool {
 	p := &g_programs[number]
 	m := proto.Message{kind = .Connect, service = service, pages = u32(hardware.pages)}
-	grant(p, hardware.region, {.Write_Combining} if service == .Display else {.Read, .Write}, &m.region) or_return
+	grant(p, hardware.region, {.Read, .Write}, &m.region) or_return
 	grant(p, hardware.arrived, {.Read}, &m.arrived) or_return
 	grant(p, hardware.notify, {.Write}, &m.peer) or_return
+	return message_push(number, &m)
+}
+
+pixels_connect :: proc "contextless" (number: int) -> bool {
+	m := proto.Message{kind = .Connect, service = .Pixels, pages = u32(s.pixels_pages)}
+	grant(&g_programs[number], s.pixels, {.Write_Combining} if s.screen.direct else {.Read, .Write}, &m.region) or_return
 	return message_push(number, &m)
 }
 
@@ -123,8 +129,34 @@ volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
 
 window_link :: proc "contextless" (client: int, overlay := false) -> bool {
 	font_grant(client) or_return
-	bytes := size_of(proto.Window) + int(s.screen.width) * int(s.screen.height) * size_of(u32)
-	return link_new(client, g_wm, .Window, bytes, {overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
+	return link_new(client, g_wm, .Window, window_bytes(), {overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
+}
+
+// Room for a picture as large as the screen, in steps, so that a screen that grows slowly does not need
+// new memory over and over.
+window_bytes :: proc "contextless" () -> int {
+	STEP :: 4 * 1024 * 1024 // our choice
+	pixels := int(g_screen.width) * int(g_screen.height) * size_of(u32)
+	return size_of(proto.Window) + (pixels + STEP - 1) / STEP * STEP
+}
+
+// Gives larger memory to the windows that need it. Where there is none, the window keeps what it has.
+windows_grow :: proc "contextless" () {
+	pages := u64(window_bytes() + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+	for &link in g_links {
+		if link.id == 0 || link.service != .Window || u64(link.pages) >= pages {
+			continue
+		}
+		region, error := sys.region_new(pages)
+		if error != .None {
+			continue
+		}
+		sys.handle_close(link.region)
+		link.region, link.pages = region, u32(pages)
+		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
+			program_stop(link.client) // the two would not share anything any more
+		}
+	}
 }
 
 net_link :: proc "contextless" (client: int) -> bool {

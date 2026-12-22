@@ -60,12 +60,13 @@ What the programs of the system do, and how programs talk to each other. Code ci
 | `Escape`, `/` | show the power menu and this list | | |
 
 - **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC.
-- **5.6** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
-- **5.7** The clipboard belongs to the window manager, which keeps the last eight texts. It gives one only to the window with the keys, and only when the user picks it from the list. A program that was given `Clipboard` can also put a text there, one for each key or button that it got, and ask for the newest one while it has the keys, as the editor does on Space and `p`. No other program can do either.
-- **5.8** The launcher has the folder `/programs` of each volume, and starts what is in there with a window and nothing else. It gets the windows as arguments. For everything else its status says what the user chose when it ends: `open terminal`, `files` or `sysmon`, `window <number>`, `restart` or `poweroff`. The window manager then does that, if it is one of these.
-- **5.9** What was on which workspace is lost when it starts again.
-- **5.10** Colors and distances are in `userspace/lib/theme`, and nowhere else.
-- **5.11** Left out: animation, transparency, windows that float, settings.
+- **5.6** Every row of the screen is put together in memory and then copied, so nothing flickers. What changes while a picture is on its way to a graphics card waits for the next one. The card draws the pointer; without one it is part of the rows.
+- **5.7** When the screen gets another size, `init` first gives the windows that need it larger memory, which comes as another `Connect` with the same number, and then tells the window manager. That works out the bar and the tiles anew, and the size of the text. A window for which there was no memory stays empty where it would be too large.
+- **5.8** The clipboard belongs to the window manager, which keeps the last eight texts. It gives one only to the window with the keys, and only when the user picks it from the list. A program that was given `Clipboard` can also put a text there, one for each key or button that it got, and ask for the newest one while it has the keys, as the editor does on Space and `p`. No other program can do either.
+- **5.9** The launcher has the folder `/programs` of each volume, and starts what is in there with a window and nothing else. It gets the windows as arguments. For everything else its status says what the user chose when it ends: `open terminal`, `files` or `sysmon`, `window <number>`, `restart` or `poweroff`. The window manager then does that, if it is one of these.
+- **5.10** What was on which workspace is lost when it starts again.
+- **5.11** Colors and distances are in `userspace/lib/theme`, and nowhere else.
+- **5.12** Left out: animation, transparency, windows that float, settings.
 
 ## 6 Sound: `audio`
 

@@ -11,7 +11,7 @@ import "lib:theme"
 BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
-g_bar_pixels: [^]u32
+g_bar_buffer: Buffer
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
 g_load: struct {
@@ -31,11 +31,11 @@ Bar :: struct {
 	second:      i64,
 }
 
-bar_open :: proc "contextless" () {
+// Gives it the place that suits the screen.
+bar_fit :: proc "contextless" () {
 	g_bar = {theme.GAP_OUT, 0, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + 2 * theme.GAP_OUT, BAR_ROWS_MOST)}
 	g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
-	g_bar_pixels = ([^]u32)(proto.memory_new(g_bar.w * g_bar.h * size_of(u32)))
-	g_telemetry = proto.telemetry_map()
+	buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
 }
 
 // Draws it if it has something new to say.
@@ -49,7 +49,7 @@ bar_draw :: proc "contextless" () -> bool {
 	}
 	g_bar_shown = b
 
-	to := font.Target{g_bar_pixels, g_bar.w, g_bar.w, g_bar.h}
+	to := font.Target{g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h}
 	font.fill(to, 0, 0, to.width, to.height, theme.BG)
 	round_fill(to, {0, 0, to.width, to.height}, to.height / 2, theme.SURFACE)
 	y := (to.height - g_text.height) / 2

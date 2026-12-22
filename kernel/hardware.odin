@@ -79,11 +79,7 @@ hardware_run :: proc "contextless" () -> ! {
 	g_input, g_serial = shared_new(proto.Input), shared_new(proto.Serial)
 	s.input = interface(init, g_input, size_of(proto.Input), &g_input_arrived, &g_console_wake)
 	s.serial = interface(init, g_serial, size_of(proto.Serial), &g_serial_arrived, &g_console_wake)
-	if fb := g_framebuffer; fb.pixels != nil && fb.pitch >= fb.width && u64(uintptr(fb.pixels)) % memory.PAGE_SIZE == 0 {
-		@(static) unused: thread.Event // whoever draws here is seen at once. A card with page flips waits for it
-		s.display = interface(init, fb.pixels, int(fb.pitch) * int(fb.height) * size_of(u32), &unused, &unused, {.Write_Combining, .Grant})
-		s.screen = {fb.width, fb.height, fb.pitch, b32(fb.red_first)}
-	}
+	screen_start(init, s)
 	thread.start("console", console_run)
 
 	if task.start(init) != .None {
@@ -115,9 +111,9 @@ region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int,
 	return auto_cast task.grant(init, r, rights)
 }
 
-interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event, rights := task.Rights{.Read, .Write, .Grant}) -> proto.Interface {
+interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event) -> proto.Interface {
 	return {
-		region  = region_grant(init, start, bytes, rights),
+		region  = region_grant(init, start, bytes, {.Read, .Write, .Grant}),
 		arrived = auto_cast task.grant(init, arrived, {.Read, .Grant}),
 		notify  = auto_cast task.grant(init, notify, {.Write, .Grant}),
 		pages   = memory.pages_of(u64(bytes)),

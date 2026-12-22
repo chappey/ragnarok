@@ -41,7 +41,7 @@ open :: proc "contextless" (start: ^proto.Start, title: string) {
 		proto.wake_wait()
 	}
 	g_grid.padding = theme.PADDING
-	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(proto.g_window.text_size, 8, 48))) {
+	if !font.text_open(&g_grid.renderer, proto.font_map(), proto.window_text_size()) {
 		proto.exit("There is no font")
 	}
 	proto.window_title(title)
@@ -100,6 +100,7 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 	width, height, new := proto.window_resize() or_return
 	g_target = {proto.pixels(proto.g_window), width, width, height}
 	if new || g_grid.columns == 0 {
+		font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
 		font.grid_resize(&g_grid, g_target, ground)
 		g_new = true
 	}

@@ -47,7 +47,7 @@ g_out: proc "contextless" (data: []u8) // where commands print instead: into a p
 
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
-	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(proto.g_window.text_size, 8, 48))) {
+	if !font.text_open(&g_grid.renderer, proto.font_map(), proto.window_text_size()) {
 		proto.exit("There is no font")
 	}
 	g_line_count = 1
@@ -235,6 +235,9 @@ screen_draw :: proc "contextless" () {
 	g_changed = false
 	target := font.Target{proto.pixels(proto.g_window), width, width, height}
 	if new || g_grid.columns == 0 {
+		if !font.text_resize(&g_grid.renderer, proto.window_text_size()) {
+			return
+		}
 		font.grid_resize(&g_grid, target, theme.BG)
 	}
 	font.grid_clear(&g_grid, theme.FG, theme.BG)

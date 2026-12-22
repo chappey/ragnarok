@@ -26,7 +26,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe with a queue pair for each core, and USB disks, GPT partitions; services in Ring 3 read FAT32 and exFAT, and write files to exFAT |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs; COM1 |
-| Screen | A tiling window manager in Ring 3, in the firmware's mode |
+| Screen | A tiling window manager in Ring 3, on a virtio graphics card whose size can change, or in the firmware's mode |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs, mixed from any number of programs |
 | Network | A virtio card, and a service with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
 | Programs | Isolated, in Ring 3, loaded from `/PROGRAMS/` on the boot volume by `init`, which is in the kernel's image with the FAT32 reader. A service that crashes starts again and keeps its clients |
@@ -86,6 +86,7 @@ A package imports only packages above it in this table, by the name of the colle
 | `hda` | The HD Audio driver; plays what `audio` queues | HD Audio |
 | `virtio` | What virtio devices share: finding and starting one, and its queues | Virtio 1.2 |
 | `virtio_net` | The virtio network card; moves frames for the network service | Virtio 1.2 |
+| `virtio_gpu` | The virtio graphics card: pictures, their size, and the pointer | Virtio 1.2 |
 | `display` | The framebuffer and plain text for a panic, and the clock | |
 | `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |
 | `kernel` | Boot order, the hardware as programs see it, and the panic | |

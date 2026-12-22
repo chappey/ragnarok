@@ -38,7 +38,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 | `edit`, `imgview` from `files` | The one file, and for `edit` the clipboard |
 | Any other | What was named with `run` |
 
-- **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.7). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
+- **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.8). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
 
 ## 4 Memory
 

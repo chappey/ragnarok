@@ -180,7 +180,7 @@ arrange :: proc "contextless" () {
 			continue
 		}
 		width, height := u32(r.w), u32(r.h)
-		if t.width != width || t.height != height {
+		if t.width != width || t.height != height || t.text_size != u32(g_text.size) {
 			t.text_size, t.width, t.height = u32(g_text.size), width, height
 			sys.event_raise(g_windows[i].peer)
 		}

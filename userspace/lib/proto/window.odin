@@ -110,10 +110,26 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 g_window: ^Window
 g_window_peer: sys.Handle
 @(private)
+g_window_region: sys.Handle
+@(private)
+g_window_pages: u64
+@(private)
 g_window_pixels: int // that fit
 
+// Takes the window, or more memory for the same one: then only its title stays, and all is drawn anew.
 window_open :: proc "contextless" (m: ^Message) {
-	g_window, g_window_peer = connect(Window, m), m.peer
+	new := connect(Window, m)
+	if old := g_window; old != nil {
+		if new == nil {
+			connection_drop(m)
+			return
+		}
+		new.title, new.title_count = old.title, old.title_count
+		sys.region_unmap(old, g_window_pages)
+		sys.handle_close(g_window_region)
+		sys.handle_close(g_window_peer)
+	}
+	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
 }
 
@@ -132,6 +148,11 @@ window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
 		intrinsics.volatile_store(&w.drawn_width, u32(width))
 	}
 	return width, height, new, true
+}
+
+// Pixels for one em. It can change with the size.
+window_text_size :: proc "contextless" () -> int {
+	return int(clamp(intrinsics.volatile_load(&g_window.text_size), 8, 48))
 }
 
 // Shows what was drawn since the last time.

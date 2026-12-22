@@ -23,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_net,xhci,app,certificate,cipher,curve,font,hash,inflate,keys,line,pattern,proto,sys,theme,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon",
+	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,font,hash,inflate,keys,line,pattern,proto,sys,theme,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -222,7 +222,7 @@ prepare_vm :: proc(debug := false) -> []string {
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
 		"-smp", "4",
 		"-device", iommu_option(qemu),
-		"-nodefaults", "-vga", "std", "-boot", "menu=off",
+		"-nodefaults", "-device", "virtio-vga,disable-legacy=on,iommu_platform=on", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",

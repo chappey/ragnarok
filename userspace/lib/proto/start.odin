@@ -32,7 +32,7 @@ Start :: struct #align (4096) {
 	status:           [STATUS_BYTES_MOST]u8,
 	request:          Request,
 	messages:         Messages,
-	// By init, for the window manager: what those services have as their status
+	// By init, for the window manager, also later: `screen`, and what those services have as their status
 	net_status:       Name,
 	audio_status:     Name,
 }
@@ -62,7 +62,8 @@ Service :: enum u32 {
 	Serial, // COM1
 	Card, // a Net_Card
 	Keyboard, // an Input
-	Display, // the pixels
+	Display, // a Display
+	Pixels, // of the screen
 	Speaker, // an Audio_Ring
 }
 

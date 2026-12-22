@@ -52,11 +52,7 @@ handle :: proc "contextless" (event: proto.Event) {
 		g_typing.repeat_us = 0
 		send(key_window(), event)
 	case .Motion:
-		was := g_pointer
-		g_pointer.x = clamp(was.x + int(event.x), 0, g_screen.w - 1)
-		g_pointer.y = clamp(was.y + int(event.y), 0, g_screen.h - 1)
-		dirty_add(pointer_rect(was))
-		dirty_add(pointer_rect(g_pointer))
+		pointer_move({g_pointer.x + int(event.x), g_pointer.y + int(event.y)})
 		if g_menu != .None {
 			return
 		}

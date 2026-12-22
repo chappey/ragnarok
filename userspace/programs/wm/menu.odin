@@ -2,7 +2,6 @@ package wm
 
 import "lib:font"
 import "lib:keys"
-import "lib:proto"
 import "lib:theme"
 
 // What the window manager shows itself above everything: a list to pick from, or to read.
@@ -20,7 +19,7 @@ MENU_ROWS    :: 24
 g_menu: Menu
 g_menu_at: int // the row that Enter picks
 g_menu_rect: Rect
-g_menu_pixels: [^]u32
+g_menu_buffer: Buffer
 
 @(rodata)
 g_keybinds := [?]string{
@@ -47,8 +46,9 @@ g_keybinds := [?]string{
 @(rodata)
 g_power := [2]string{"Restart", "Power off"}
 
-menu_open :: proc "contextless" () {
-	g_menu_pixels = ([^]u32)(proto.memory_new(menu_width() * menu_height(MENU_ROWS) * size_of(u32)))
+menu_fit :: proc "contextless" () {
+	menu_close()
+	buffer_fit(&g_menu_buffer, menu_width() * menu_height(MENU_ROWS))
 }
 
 menu_width :: proc "contextless" () -> int {
@@ -107,7 +107,7 @@ menu_key :: proc "contextless" (c: u8) {
 
 menu_draw :: proc "contextless" () {
 	r := g_menu_rect
-	to := font.Target{g_menu_pixels, r.w, r.w, r.h}
+	to := font.Target{g_menu_buffer.pixels, r.w, r.w, r.h}
 	font.fill(to, 0, 0, r.w, r.h, theme.ACCENT)
 	font.fill(to, BORDER, BORDER, r.w - 2 * BORDER, r.h - 2 * BORDER, theme.SURFACE)
 	line := g_text.height + theme.GAP_IN

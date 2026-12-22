@@ -118,7 +118,7 @@ panic_begin :: proc "contextless" () {
 	}
 	arch.apic_stop_others()
 	arch.g_locks_on = false // whoever holds one has stopped
-	display.reset()
+	screen_panic()
 	display.color_set(display.COL_WHITE, display.COL_RED)
 	display.puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
 	display.color_set(display.COL_YELLOW, display.COL_BLACK)
