@@ -24,7 +24,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, and USB disks plugged in at boot, both read only; GPT partitions listed |
-| Input | USB boot keyboards and mice on every xHCI controller, through hubs, if plugged in at boot; COM1 |
+| Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Programs | None |
 

@@ -25,10 +25,15 @@ Motion :: struct {
 	x, y: i16, // right and down
 }
 
+Wheel :: struct {
+	lines: i16, // up, away from the user. HID Usage Tables 1.7, 4.3
+}
+
 Event :: union {
 	Key,
 	Button,
 	Motion,
+	Wheel,
 }
 
 @(private)

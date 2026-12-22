@@ -72,13 +72,7 @@ Pipe :: struct {
 	packet:   u16,
 	burst:    u8, // further packets in the same turn
 	report:   []u8, // where the next one goes
-	kind:     Report_Kind,
-	last:     [8]u8, // the report before, to see what changed
-}
-
-Report_Kind :: enum u8 {
-	Keyboard,
-	Mouse,
+	hid:      ^Hid, // what its reports mean
 }
 
 g_keyboards: int
@@ -139,10 +133,7 @@ attach :: proc "contextless" (host: ^Host, place: Place) {
 // Takes a finished report. Drivers 2.4
 report_arrived :: proc "contextless" (pipe: ^Pipe, bytes: int) {
 	report := pipe.report[:clamp(bytes, 0, len(pipe.report))]
-	switch pipe.kind {
-	case .Keyboard: keyboard_report(pipe, report)
-	case .Mouse:    mouse_report(pipe, report)
-	}
+	hid_report(pipe.hid, report)
 	pipe.host.pipe_ask(pipe.host, pipe)
 }
 

@@ -185,6 +185,10 @@ monitor_events :: proc "contextless" (_: []string) {
 				screen.out_putc(' ')
 				put_signed(e.y)
 				screen.out_putc('\n')
+			case input.Wheel:
+				screen.out_puts("wheel ")
+				put_signed(e.lines)
+				screen.out_putc('\n')
 			}
 			screen.con_flush()
 		}
