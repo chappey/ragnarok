@@ -299,15 +299,13 @@ line_over :: proc "contextless" () -> bool {
 
 // Feeds the files of g_walk.
 files_feed :: proc "contextless" () {
-	@(static) chunk: [proto.FILE_BYTES]u8
 	for walk_next(&g_walk) {
 		if !walk_open(&g_walk) || !file_begin(walk_name(&g_walk)) {
 			return
 		}
 		for offset := u64(0); !line_over(); {
 			data := file_chunk(&g_walk, offset) or_break
-			// Out of the channel, as writing what comes out may need that.
-			if len(data) == 0 || !feed(chunk[:copy(chunk[:], data)]) {
+			if len(data) == 0 || !feed(data) {
 				break
 			}
 			offset += u64(len(data))

@@ -99,8 +99,11 @@ save_finish :: proc "contextless" (name: string) {
 	}
 }
 
-// The next chunk of the file that a walk has open, from `offset` on; empty at its end.
+// The next chunk of the file that a walk has open, from `offset` on; empty at its end. It stays until
+// the next call. It is our copy, as a file that is saved meanwhile can use the same channel, and the
+// volume can go away.
 file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: bool) {
+	@(static) chunk: [proto.FILE_BYTES]u8
 	if offset >= w.size {
 		return nil, true
 	}
@@ -108,9 +111,11 @@ file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: boo
 	if f == nil {
 		return
 	}
-	error: proto.Fs_Error
-	data, error = proto.fs_read(f, offset)
-	return data, check_status(.Broken if error == .None && len(data) == 0 else error)
+	read, error := proto.fs_read(f, offset)
+	if error == .None && len(read) == 0 {
+		error = .Broken
+	}
+	return chunk[:copy(chunk[:], read)], check_status(error)
 }
 
 command_ls :: proc "contextless" (args: []string) {
@@ -232,7 +237,6 @@ files_copy :: proc "contextless" (args: []string, move: bool) {
 file_copy :: proc "contextless" (from: ^Walk, to: ^Path) -> bool {
 	walk_open(from) or_return
 	check_status(save_begin(to), path_text(to)) or_return
-	@(static) chunk: [proto.FILE_BYTES]u8 // the channel may be the same for both
 	good := false
 	for offset := u64(0); !line_over(); {
 		data := file_chunk(from, offset) or_break
@@ -241,7 +245,7 @@ file_copy :: proc "contextless" (from: ^Walk, to: ^Path) -> bool {
 			break
 		}
 		offset += u64(len(data))
-		save_add(chunk[:copy(chunk[:], data)]) or_break
+		save_add(data) or_break
 	}
 	return check_status(save_end(good), path_text(to)) && good
 }

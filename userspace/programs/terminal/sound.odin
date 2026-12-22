@@ -121,11 +121,9 @@ command_play :: proc "contextless" (args: []string) {
 		if whole == 0 {
 			break
 		}
-		@(static) chunk: [proto.FILE_BYTES]u8
-		copy(chunk[:], data[:whole])
 		for i := u64(0); i < whole; i += wide {
-			x := intrinsics.unaligned_load((^i16le)(&chunk[i]))
-			y := intrinsics.unaligned_load((^i16le)(&chunk[i + wide - 2]))
+			x := intrinsics.unaligned_load((^i16le)(&data[i]))
+			y := intrinsics.unaligned_load((^i16le)(&data[i + wide - 2]))
 			for due += proto.AUDIO_RATE; due >= rate; due -= rate {
 				frames[count] = {i16(x), i16(y)}
 				count += 1
