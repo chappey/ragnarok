@@ -18,6 +18,7 @@ TIMEOUT_MS_MOST   :: 600_000 // our choice
 Run :: struct {
 	id:            u32, // 0: nothing runs
 	ended, failed: bool,
+	code:          u32,
 	text:          [proto.STATUS_BYTES_MOST]u8, // its last word
 	text_count:    int,
 }
@@ -95,6 +96,7 @@ call :: proc "contextless" (params: json.Value) -> bool {
 	result_begin()
 	bool_put("ok", status == "done")
 	text_put("status", status)
+	number_put("code", u64(g_run.code) if status == "done" else 2)
 	bytes := g_output[:output]
 	if is_text(bytes) {
 		text_put("encoding", "utf-8")

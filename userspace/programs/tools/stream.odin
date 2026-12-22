@@ -202,11 +202,12 @@ fail :: proc "contextless" (parts: ..string) -> ! {
 	proto.exit(..parts)
 }
 
-finish :: proc "contextless" () -> ! {
+finish :: proc "contextless" (code: u32 = 0) -> ! {
 	flush()
 	intrinsics.atomic_store(&g.output.ended, 1)
 	intrinsics.atomic_store(&g.output.last, true)
 	leave()
+	proto.g_start.code = code
 	proto.exit()
 }
 

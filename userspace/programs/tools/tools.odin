@@ -13,15 +13,22 @@ WORK_BYTES :: 8 * 1024 * 1024 // our choice
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
+g_given: [2]proto.Files // files and folders among the words, in that order
 g_usage: [128]u8
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
 	proto.start_open(start)
+	given := 0
 	for m in proto.message_pop() {
 		#partial switch m.service {
 		case .Input:  g.input, g.before = proto.connect(proto.Pipe, m), m.peer
 		case .Output: g.output, g.after = proto.connect(proto.Pipe, m), m.peer
+		case .Files:
+			if given < len(g_given) {
+				g_given[given] = proto.files_open(m)
+				given += 1
+			}
 		}
 	}
 	if g.input == nil || g.output == nil {
@@ -44,7 +51,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	finish()
 }
 
-// The files among the words are not told to us, so every operand is a pattern, a script or the like.
+// The files that we are fed are not among the words, so every operand is a pattern, a script or the like, or
+// the path of something in g_given.
 args_read :: proc "contextless" () -> (id: tool.Id) {
 	at := 0
 	name, _ := proto.arg_next(&at)
@@ -57,12 +65,12 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	option := u8(0)
 	words := 0
 	for word in proto.arg_next(&at) {
-		kind, type := tool.word_read(&reader, word)
+		kind, _ := tool.word_read(&reader, word)
 		switch kind {
 		case .Value:            g_values[option] = word
 		case .Option, .Unknown: option = option_read(entry, word)
 		case .Operand:
-			if type != .Path && words < len(g_words) {
+			if words < len(g_words) {
 				g_words[words] = word
 				words += 1
 			}
@@ -71,7 +79,7 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	if reader.pending != nil {
 		fail("a value is missing at the end")
 	}
-	if words < tool.args_least(entry) {
+	if words < tool.args_least(entry, told = true) {
 		fail("needs ", tool.usage(entry, g_usage[:]))
 	}
 	return

@@ -31,6 +31,7 @@ Arg :: struct {
 	name:  string,
 	type:  Type,
 	count: Count,
+	given: bool, // to a stream tool: it can use the file or folder itself, instead of being fed what is in it
 }
 
 Flag :: struct {
@@ -137,10 +138,29 @@ arg_at :: proc "contextless" (e: ^Entry, place: int) -> ^Arg {
 	return nil
 }
 
-// How many arguments there have to be.
-args_least :: proc "contextless" (e: ^Entry) -> (least: int) {
+// Whether a stream tool gets what is in the file that stands there, and does not hear of the word itself.
+is_fed :: proc "contextless" (a: Arg) -> bool {
+	return a.type == .Path && !a.given
+}
+
+// Whether a tool can work on what comes through a pipe, instead of on files that are named.
+reads_input :: proc "contextless" (t: ^Tool) -> bool {
+	fed := false
+	for a in t.args {
+		if t.kind == .Stream && is_fed(a) {
+			fed = true
+			if a.count == .One || a.count == .Some {
+				return false
+			}
+		}
+	}
+	return fed
+}
+
+// How many arguments there have to be. `told`: only those that a stream tool hears of.
+args_least :: proc "contextless" (e: ^Entry, told := false) -> (least: int) {
 	for a in e.args {
-		least += 1 if a.count == .One || a.count == .Some else 0
+		least += 1 if (a.count == .One || a.count == .Some) && !(told && is_fed(a)) else 0
 	}
 	return
 }

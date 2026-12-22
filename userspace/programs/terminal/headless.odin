@@ -15,6 +15,7 @@ NOTE_BYTES :: 4096 // our choice: more is not worth reading
 
 g_result, g_input: proto.Pipe_End // to and from whoever started it
 g_input_given: bool // it has something for the first tool
+g_folder_missing: bool // no folder was given, so none is the current one
 g_result_full: bool // nobody wants more
 g_result_bytes: [4096]u8 // that wait, as commands print letter by letter
 g_result_count: int
@@ -43,6 +44,7 @@ headless_run :: proc "contextless" () -> ! {
 	if g_failed {
 		proto.exit("The line failed")
 	}
+	proto.g_start.code = g_code
 	proto.exit()
 }
 
@@ -55,6 +57,7 @@ headless_folder :: proc "contextless" () {
 			return
 		}
 	}
+	g_folder_missing = true
 }
 
 // The line as arguments: "=" in front of each word, "|" between programs, ">" in front of a path to save

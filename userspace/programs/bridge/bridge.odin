@@ -104,7 +104,7 @@ collect :: proc "contextless" () {
 			}
 		case .Ended:
 			if m.id == g_run.id {
-				g_run.ended, g_run.failed = true, bool(m.failed)
+				g_run.ended, g_run.failed, g_run.code = true, bool(m.failed), m.code
 				g_run.text_count = copy(g_run.text[:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
 			}
 		}

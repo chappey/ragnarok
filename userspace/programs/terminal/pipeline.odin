@@ -23,6 +23,7 @@ Stage :: struct {
 g_stages: [proto.STAGES_MOST]Stage // those that are programs
 g_stage_count: int
 g_run_id: u32
+g_code: u32 // that the last of them left
 g_feed, g_drain: proto.Pipe_End // to the first and from the last of them
 
 // Our own counts, as a program can write what it likes into its pipes.
@@ -155,16 +156,16 @@ line_split :: proc "contextless" (typed: string, stages: ^[proto.STAGES_MOST][]s
 
 // Writes the request to init. What the first tool reads stays here, in g_walk: a tool gets no path.
 stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -> bool {
-	g_stage_count = 0
+	g_stage_count, g_code = 0, 0
 	g_names = false
 	proto.run_begin({.Pipes})
 	for words, number in programs {
 		id, known := tool.tool_find(words[0])
-		if known && g_runners[id] == nil {
+		if known && g_runners[id] == nil && (number == 0 && reads_files || tool.reads_input(&tool.tools[id])) {
 			tool_prepare(&tool.tools[id], words, reads_files && number == 0) or_return
 		} else {
 			if known {
-				return error_write(words[0], " reads nothing, so it can only come first\n")
+				return error_write(words[0], " takes nothing from a |, so it can only come first\n")
 			}
 			if tool.app_find(words[0]) != nil {
 				return error_write(words[0], OF_APP)
@@ -191,15 +192,30 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 }
 #assert(line.BYTES_MOST + WORDS_MOST + 8 * proto.STAGES_MOST <= proto.ARGS_BYTES_MOST)
 
-// Adds a tool to the request, without the paths among its words.
-tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_files: bool) -> bool {
+// Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
+// hear of those that it is fed.
+tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_files: bool) -> bool {
 	proto.run_add("tools")
 	proto.run_add(entry.name)
 	paths := 0
 	reader := tool.Reader{entry = entry}
-	within := false
+	within, known := false, true
 	for word in words[1:] {
-		if kind, type := tool.word_read(&reader, word); kind != .Operand || type != .Path {
+		kind, type := tool.word_read(&reader, word)
+		arg: tool.Arg
+		if kind == .Operand {
+			at := tool.arg_at(entry, reader.operands - 1)
+			if at == nil {
+				known = false
+				break
+			}
+			arg = at^
+		}
+		if arg.given {
+			run_path(word, folder = type == .Folder) or_return
+			continue
+		}
+		if kind != .Operand || type != .Path {
 			within |= kind == .Option && tool.has_feeder(entry, word)
 			word_add(word) or_return
 			continue
@@ -210,12 +226,17 @@ tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_f
 		g_paths[paths] = word
 		paths += 1
 	}
-	if !reads_files {
-		return true
+	if next := tool.arg_at(entry, reader.operands); next != nil && next.given && next.type == .Folder && !g_folder_missing {
+		run_path("", folder = true) or_return // the current one
 	}
-	if paths == 0 && !g_input_given {
+	// Whoever is fed nothing by name can still read the pipe, if there is one.
+	waits := paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given
+	if !known || reader.operands < tool.args_least(entry) || waits {
 		buffer: [128]u8
 		return error_write("Usage: ", entry.name, " ", tool.usage(entry, buffer[:]), "\n")
+	}
+	if !reads_files {
+		return true
 	}
 	g_walk = {words = g_paths[:paths], within = within}
 	g_names = paths > 1 || within || (paths == 1 && has_pattern(g_paths[0]))
@@ -245,6 +266,9 @@ stage_ended :: proc "contextless" (m: ^proto.Message) {
 	}
 	stage := &g_stages[m.stage]
 	stage.ended = true
+	if int(m.stage) == g_stage_count - 1 {
+		g_code = m.code
+	}
 	if m.text_count > 0 && !g_cancelled && !g_stopping {
 		show_puts(stage.words[0], ": ")
 		show_text(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])

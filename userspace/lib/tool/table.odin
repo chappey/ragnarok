@@ -52,50 +52,50 @@ tools := [Id]Tool {
 	.Ls = {
 		name   = "ls",
 		about  = "list folders",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {{name = "r", about = "with all in them", feeder = true}},
 		grants = {.Read},
 	},
 	.Cat = {
 		name   = "cat",
 		about  = "print files",
-		args   = {{"path", .Path, .Some}},
+		args   = {{"path", .Path, .Some, false}},
 		grants = {.Read},
 	},
 	.Cp = {
 		name   = "cp",
 		about  = "copy files",
-		args   = {{"path", .Path, .Some}, {"to", .Path, .One}},
+		args   = {{"path", .Path, .Some, false}, {"to", .Path, .One, false}},
 		grants = {.Read, .Write},
 	},
 	.Mv = {
 		name   = "mv",
 		about  = "rename or move files",
-		args   = {{"path", .Path, .Some}, {"to", .Path, .One}},
+		args   = {{"path", .Path, .Some, false}, {"to", .Path, .One, false}},
 		grants = {.Read, .Write},
 	},
 	.Rm = {
 		name   = "rm",
 		about  = "remove files and empty folders",
-		args   = {{"path", .Path, .Some}},
+		args   = {{"path", .Path, .Some, false}},
 		grants = {.Read, .Write},
 	},
 	.Mkdir = {
 		name   = "mkdir",
 		about  = "make folders",
-		args   = {{"path", .Path, .Some}},
+		args   = {{"path", .Path, .Some, false}},
 		grants = {.Write},
 	},
 	.Wallpaper = {
 		name   = "wallpaper",
 		about  = "put a PNG picture behind the windows",
-		args   = {{"path", .Path, .One}},
+		args   = {{"path", .Path, .One, false}},
 		grants = {.Read, .Launch},
 	},
 	.Grep = {
 		name   = "grep",
 		about  = "lines that match a pattern",
-		args   = {{"pattern", .Text, .One}, {"path", .Path, .Any}},
+		args   = {{"pattern", .Text, .One, false}, {"path", .Path, .Any, false}},
 		flags  = {
 			{name = "i", about = "letters match in either case"},
 			{name = "n", about = "with the number of each line"},
@@ -113,7 +113,7 @@ tools := [Id]Tool {
 	.Sed = {
 		name   = "sed",
 		about  = "change, pick or drop lines",
-		args   = {{"script", .Text, .One}, {"path", .Path, .Any}},
+		args   = {{"script", .Text, .One, false}, {"path", .Path, .Any, false}},
 		flags  = {
 			{name = "n", about = "print only what the script says"},
 			{name = "E", about = "changes nothing: patterns are always extended"},
@@ -124,7 +124,7 @@ tools := [Id]Tool {
 	.Head = {
 		name   = "head",
 		about  = "the first lines",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {{name = "n", about = "how many, or else 10", value = "count", type = .Number}},
 		kind   = .Stream,
 		grants = {.Read},
@@ -132,7 +132,7 @@ tools := [Id]Tool {
 	.Tail = {
 		name   = "tail",
 		about  = "the last lines, or all from one on",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {{name = "n", about = "how many, or else 10; +5 is all from line 5 on", value = "count", type = .Number}},
 		kind   = .Stream,
 		grants = {.Read},
@@ -140,7 +140,7 @@ tools := [Id]Tool {
 	.Cut = {
 		name   = "cut",
 		about  = "fields or characters of each line",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {
 			{name = "f", about = "which fields, such as 1,3-5", value = "fields"},
 			{name = "c", about = "which characters, instead of fields", value = "places"},
@@ -153,7 +153,7 @@ tools := [Id]Tool {
 	.Wc = {
 		name   = "wc",
 		about  = "count lines, words and bytes",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {
 			{name = "l", about = "only lines"},
 			{name = "w", about = "only words"},
@@ -165,7 +165,7 @@ tools := [Id]Tool {
 	.Sort = {
 		name   = "sort",
 		about  = "sort lines",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		flags  = {
 			{name = "n", about = "by number"},
 			{name = "r", about = "backwards"},
@@ -178,51 +178,57 @@ tools := [Id]Tool {
 	.Hex = {
 		name   = "hex",
 		about  = "show bytes",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		kind   = .Stream,
 		grants = {.Read},
 	},
 	.Sha256 = {
 		name   = "sha256",
 		about  = "sums that tell files apart",
-		args   = {{"path", .Path, .Any}},
+		args   = {{"path", .Path, .Any, false}},
 		kind   = .Stream,
 		grants = {.Read},
 	},
+
+
+
+
+
+
 	.Net = {
 		name   = "net",
 		about  = "describe the network, or set the clock by it",
-		args   = {{"sync", .Literal, .Optional}, {"host", .Host, .Optional}},
+		args   = {{"sync", .Literal, .Optional, false}, {"host", .Host, .Optional, false}},
 		grants = {.Net},
 	},
 	.Ping = {
 		name   = "ping",
 		about  = "ask a host for four answers",
-		args   = {{"host", .Host, .One}},
+		args   = {{"host", .Host, .One, false}},
 		grants = {.Net},
 	},
 	.Wget = {
 		name   = "wget",
 		about  = "get a page, and save it if there is a path",
-		args   = {{"url", .Url, .One}, {"path", .Path, .Optional}},
+		args   = {{"url", .Url, .One, false}, {"path", .Path, .Optional, false}},
 		grants = {.Net, .Write},
 	},
 	.Play = {
 		name   = "play",
 		about  = "play a WAV file",
-		args   = {{"path", .Path, .One}},
+		args   = {{"path", .Path, .One, false}},
 		grants = {.Read, .Audio},
 	},
 	.Tone = {
 		name   = "tone",
 		about  = "play a note for a second",
-		args   = {{"hertz", .Number, .Optional}},
+		args   = {{"hertz", .Number, .Optional, false}},
 		grants = {.Audio},
 	},
 	.Vol = {
 		name   = "vol",
 		about  = "set the volume of everything",
-		args   = {{"percent", .Number, .One}},
+		args   = {{"percent", .Number, .One, false}},
 		grants = {.Audio, .Volume},
 	},
 	.Log     = {name = "log", about = "print the kernel log", grants = {.Telemetry}},
@@ -237,20 +243,20 @@ tools := [Id]Tool {
 	.Help = {
 		name  = "help",
 		about = "list all of this, or describe one",
-		args  = {{"name", .Tool, .Optional}},
+		args  = {{"name", .Tool, .Optional, false}},
 		kind  = .Prompt,
 	},
 	.Cd = {
 		name   = "cd",
 		about  = "go to a folder, or tell the current one",
-		args   = {{"folder", .Folder, .Optional}},
+		args   = {{"folder", .Folder, .Optional, false}},
 		kind   = .Prompt,
 		grants = {.Read},
 	},
 	.Run = {
 		name   = "run",
 		about  = "start a program in a window, with what the options give it",
-		args   = {{"program", .Program, .One}, {"argument", .Text, .Any}},
+		args   = {{"program", .Program, .One, false}, {"argument", .Text, .Any, false}},
 		flags  = {
 			{name = "file", about = "this file", value = "path", type = .Path},
 			{name = "dir", about = "all in this folder", value = "path", type = .Folder},
@@ -271,19 +277,19 @@ apps := [?]App {
 	{
 		name  = "edit",
 		about = "a text editor",
-		args  = {{"path", .Path, .One}},
+		args  = {{"path", .Path, .One, false}},
 	},
 	{
 		name   = "files",
 		about  = "look through folders and change them",
-		args   = {{"folder", .Folder, .Optional}},
+		args   = {{"folder", .Folder, .Optional, false}},
 		grants = {.Launch},
 		alone  = true,
 	},
 	{
 		name  = "imgview",
 		about = "show a PNG picture",
-		args  = {{"path", .Path, .One}},
+		args  = {{"path", .Path, .One, false}},
 	},
 	{
 		name   = "sysmon",

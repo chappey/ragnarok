@@ -38,6 +38,8 @@ Start :: struct #align (4096) {
 	net_status:       Name,
 	audio_status:     Name,
 	unix_start:       i64, // by the network service, for the request Clock
+	// By the program, with `done`: what else it has to say than that it failed. `diff` says 1 for a difference
+	code:             u32,
 }
 
 // From init. Pushed and popped only rise.
@@ -82,7 +84,10 @@ Message :: struct {
 	peer:       sys.Handle, // raise it for the other side
 	arrived:    sys.Handle, // raised by the kernel, for hardware
 	pages:      u32,
-	volume:     u32, // Files: the number of the partition
+	using _:    struct #raw_union {
+		volume: u32, // Files: the number of the partition
+		code:   u32, // Ended: the one in its Start, and never 0 if it failed
+	},
 	writable:   b32, // Files. Audio, to the service: the client can set the volume of all
 	single:     b32, // Files, to the service: `text` is one file and not a folder
 	restored:   b32, // to a service: the connection is older than this run of it

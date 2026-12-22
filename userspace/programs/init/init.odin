@@ -328,12 +328,15 @@ telemetry_grant :: proc "contextless" (number: int) -> bool {
 	return grant(p, s.telemetry, {.Read}, &p.start.telemetry) && grant(p, s.telemetry_notify, {.Write}, &p.start.telemetry_notify)
 }
 
+CODE_FAILED :: 2 // as POSIX has it for tools for which 1 has a meaning
+
 // Everything that is left of a program goes, and whoever cares is told.
 program_ended :: proc "contextless" (number: int) {
 	p := &g_programs[number]
 	start := p.start
 	if p.parent >= 0 && g_programs[p.parent].task != 0 {
 		m := proto.Message{kind = .Ended, id = p.run, stage = p.stage, failed = start.failed || (!start.done && !b32(p.stopped))}
+		m.code = start.code if start.code != 0 || !m.failed else CODE_FAILED
 		m.text_count = u32(copy(m.text[:], start.status[:min(start.status_count, proto.STATUS_BYTES_MOST)]))
 		if m.failed && m.text_count == 0 {
 			m.text_count = u32(copy(m.text[:], "ended by the processor"))

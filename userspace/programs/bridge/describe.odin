@@ -33,7 +33,7 @@ describe :: proc "contextless" (params: json.Value) -> bool {
 		json.object_begin(w)
 		entry_put(&t)
 		bool_put("callable", t.kind != .Prompt && t.grants & {.Launch, .Power, .Volume} == {})
-		bool_put("stdin", t.kind == .Stream)
+		bool_put("stdin", tool.reads_input(&t))
 		@(static, rodata) names := [tool.Grant]string {
 			.Read = "read", .Write = "write", .Net = "net", .Audio = "audio",
 			.Telemetry = "telemetry", .Launch = "launch", .Power = "power", .Volume = "volume",
