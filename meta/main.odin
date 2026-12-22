@@ -40,6 +40,11 @@ USAGE :: `Commands:
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
+             With --rpc behind them, these three let programs on this computer
+             drive the machine:
+  rpc <method> [json]     send it a request; - reads the JSON from the input,
+             and 'rpc describe' lists all there is
+  rpc screenshot [f.png]  save what is on its screen
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
@@ -64,11 +69,13 @@ main :: proc() {
 	case "app":
 		app_build(argument)
 	case "run":
-		vm(..concat(WINDOW, {"-full-screen", "-serial", "none"}))
+		vm(vm_options(argument), WINDOW, {"-full-screen", "-serial", "none"})
 	case "debug":
-		debug()
+		debug(vm_options(argument))
 	case "log":
-		vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
+		vm(vm_options(argument), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
+	case "rpc":
+		rpc(argument, os.args[3] if len(os.args) > 3 else "")
 	case "asm":
 		asm_dump(argument)
 	case "sym":
@@ -247,11 +254,11 @@ prepare_vm :: proc(debug := false) -> []string {
 	})
 }
 
-vm :: proc(extra: ..string) {
-	run(concat(prepare_vm(), extra))
+vm :: proc(extra: ..[]string) {
+	run(concat(prepare_vm(), concat(..extra)))
 }
 
-debug :: proc() {
+debug :: proc(options: []string) {
 	command := prepare_vm(debug = true)
 	fmt.println("QEMU paused at reset vector on gdbserver :1234 (COM1 on stdio).")
 	fmt.println("Attach with LLDB:")
@@ -260,7 +267,7 @@ debug :: proc() {
 	fmt.println("  #   target modules load --file " + EFI + " --slide <ImageBase - 0x140000000>")
 	fmt.println("Or GDB:")
 	fmt.println("  gdb -ex 'target remote :1234'")
-	run(concat(command, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
+	run(concat(command, options, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
 }
 
 asm_dump :: proc(symbol: string) {

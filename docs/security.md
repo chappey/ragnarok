@@ -60,6 +60,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
 - **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
 - **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock by a day, and by more when the user types `net sync`. So a certificate that has just expired can look good (Services 4.10).
+- **5.7** With `--rpc`, any program on the host that can open a connection to its own port 47110 has what the bridge has. There is no password, as whoever can start QEMU there has the disks anyway. Other computers cannot reach that port. Leave the option out when nobody needs it.
 
 ## 6 Where this comes from
 

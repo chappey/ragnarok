@@ -284,7 +284,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 ## 24 Bridge: `userspace/programs/bridge` and `userspace/lib/json`
 
-- **24.1** Programs on the host drive the machine through it: scripts, tests and agents. `init` starts it if whoever runs the machine attached a virtio console (Drivers 14), and never otherwise.
+- **24.1** Programs on the host drive the machine through it: scripts, tests and agents. `init` starts it if whoever runs the machine attached a virtio console (Drivers 14), and never otherwise. `odin run meta -- run --rpc` attaches one, at port 47110 of the host itself, and `odin run meta -- rpc describe` asks.
 - **24.2** A request is one line of JSON, `{"id":1,"method":"call","params":{...}}`, and gets one line back, with `result` or with `error` and the same `id`. An `id` is a number or a string and comes back as it was written. Requests are done one after another. A line has at most 1 MiB. A member that nobody knows, or that is there twice, is an error, so nothing that was asked for is ever left out without a word. Empty lines mean nothing between requests.
 - **24.3** For each 32 KiB of a response the host sends an empty line, as QEMU drops what it cannot get rid of. If anything else comes instead, or nothing for ten seconds, the rest of that response is dropped, and its line ends there.
 - **24.4** `describe` tells all of this: the methods with an example of each, every tool and app of the registry (22) with its options, arguments and needs, the volumes, and the version.
