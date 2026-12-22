@@ -76,7 +76,7 @@ object_drop :: proc "contextless" (object: Object) {
 			if o.refs == 1 && o.owned {
 				pages = o^
 				if t := &g_tasks[o.owner]; t.generation == o.owner_generation {
-					t.pages -= o.pages
+					t.pages -= memory.region_cost(o.pages)
 				}
 			}
 			o.refs -= 1
@@ -89,8 +89,8 @@ object_drop :: proc "contextless" (object: Object) {
 			}
 		}
 	}
-	if pages.pages != 0 {
-		memory.pages_free(pages.start, pages.pages)
+	if pages.owned {
+		memory.region_empty(&pages)
 	}
 	if unused != nil {
 		teardown(unused)

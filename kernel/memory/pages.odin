@@ -78,14 +78,48 @@ pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 		if start == 0 {
 			return 0
 		}
-		pages_mark(start, count, true)
-		// The arena must not grow into them.
-		if arena := u64(uintptr(raw_data(g_boot_arena.memory))); start >= arena && start < arena + u64(len(g_boot_arena.memory)) {
-			g_boot_arena.memory = g_boot_arena.memory[:start - arena]
-		}
+		pages_take(start, count)
 	}
 	intrinsics.mem_zero(rawptr(uintptr(start)), int(count * PAGE_SIZE))
 	return start
+}
+
+// Writes the addresses of zeroed pages from anywhere to `into`, or none if there are too few.
+@(private)
+pages_gather :: proc "contextless" (into: []u64) -> bool {
+	{
+		interrupts := klib.lock(&g_pages_lock)
+		defer klib.unlock(&g_pages_lock, interrupts)
+		if u64(len(into)) > g_pages_free {
+			return false
+		}
+		left := len(into) // from the end, so that neighbours stay in order
+		for i := g_page_count - 1; i >= 0 && left > 0; i -= 1 {
+			r := &g_page_runs[i]
+			for word := len(r.taken) - 1; word >= 0 && left > 0; word -= 1 {
+				for free := ~r.taken[word]; free != 0 && left > 0; {
+					bit := 63 - intrinsics.count_leading_zeros(free)
+					free &~= 1 << bit
+					left -= 1
+					into[left] = r.start + (u64(word) * 64 + bit) * PAGE_SIZE
+					pages_take(into[left], 1)
+				}
+			}
+		}
+	}
+	for page in into {
+		intrinsics.mem_zero(rawptr(uintptr(page)), PAGE_SIZE)
+	}
+	return true
+}
+
+// Marks free pages as taken, and keeps the arena from growing into them. Needs the lock.
+@(private)
+pages_take :: proc "contextless" (start, count: u64) {
+	pages_mark(start, count, true)
+	if arena := u64(uintptr(raw_data(g_boot_arena.memory))); start >= arena && start < arena + u64(len(g_boot_arena.memory)) {
+		g_boot_arena.memory = g_boot_arena.memory[:start - arena]
+	}
 }
 
 // Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.

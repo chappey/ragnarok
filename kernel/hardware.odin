@@ -43,7 +43,7 @@ hardware_run :: proc "contextless" () -> ! {
 
 	s := shared_new(proto.System)
 	g_system = s
-	init, error := task.create("init", init_image, memory.g_pages_all)
+	init, error := task.create("init", image_region(init_image), memory.g_pages_all)
 	if error == .None {
 		error = task.share(init, memory.region_open(u64(uintptr(s)), size_of(proto.System) / memory.PAGE_SIZE), {.Read, .Write})
 	}
@@ -59,10 +59,9 @@ hardware_run :: proc "contextless" () -> ! {
 	s.telemetry_notify = auto_cast task.grant(init, &g_telemetry_notify, RAISE)
 	s.clock = {arch.g_tsc_boot, arch.g_tsc_khz, display.clock_unix_start()}
 
-	fat := memory.boot_push_pages((len(fat_image) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
-	copy(([^]u8)(uintptr(fat))[:len(fat_image)], fat_image)
-	s.fat_pages = u64(len(fat_image) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
-	s.fat = region_grant(init, rawptr(uintptr(fat)), len(fat_image), {.Read})
+	fat := image_region(fat_image)
+	s.fat_pages = fat.pages
+	s.fat = auto_cast task.grant(init, fat, {.Read})
 
 	for &c, i in g_channels {
 		c.memory = shared_new(proto.Block_Channel)
@@ -100,6 +99,14 @@ hardware_run :: proc "contextless" () -> ! {
 			thread.raise(&g_system_wake)
 		}
 	}
+}
+
+// A program that is part of the kernel, in whole pages.
+image_region :: proc "contextless" (image: []u8) -> ^memory.Region {
+	pages := (len(image) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
+	start := memory.boot_push_pages(pages)
+	copy(([^]u8)(uintptr(start))[:len(image)], image)
+	return memory.region_open(start, u64(pages))
 }
 
 region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, rights: task.Rights) -> (handle: type_of(proto.System{}.wake)) {

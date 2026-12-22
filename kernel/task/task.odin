@@ -72,7 +72,7 @@ current :: proc "contextless" () -> ^Task {
 
 // Makes a task of a PE image, with one reference, that does nothing until start. The image may change
 // while this reads it, so every number is read once. Its headers are not mapped.
-create :: proc "contextless" (name: string, file: []u8, pages_most: u64) -> (t: ^Task, error: Error) {
+create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u64) -> (t: ^Task, error: Error) {
 	{
 		interrupts := klib.lock(&g_lock)
 		defer klib.unlock(&g_lock, interrupts)
@@ -105,17 +105,20 @@ create :: proc "contextless" (name: string, file: []u8, pages_most: u64) -> (t: 
 @(private)
 LABEL_AT :: 0x28 // in the DOS header, where PE reserves 20 bytes that nobody uses
 
-// Sections in rising order, at least a page apart, and nothing else: no imports and no relocations.
+// Sections in rising order, at least a page apart, and nothing else: no imports and no relocations. All
+// headers are in the first page. Kernel ABI 5.1
 @(private)
-image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
-	pe, good := klib.pe_open(file)
+image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
+	first, _ := memory.region_run(file, 0, 1)
+	headers := ([^]u8)(uintptr(first))[:memory.PAGE_SIZE]
+	pe, good := klib.pe_open(headers)
 	if !good || pe.base != IMAGE_AT || pe.imports != 0 || pe.relocations != 0 ||
 	   pe.size == 0 || u64(pe.size) > STACK_AT - IMAGE_AT - memory.PAGE_SIZE ||
 	   pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
 		return .Bad_Image
 	}
 	if t.name == "" { // Kernel ABI 5
-		count := copy(t.label[:], file[LABEL_AT:])
+		count := copy(t.label[:], headers[LABEL_AT:])
 		for c, i in t.label {
 			if c <= ' ' || c > '~' {
 				count = i
@@ -126,19 +129,18 @@ image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
 	}
 	image := region_create(t, pages_of(u64(pe.size))) or_return
 	defer object_drop(image)
-	bytes := ([^]u8)(uintptr(image.start))[:image.pages * memory.PAGE_SIZE]
 	entered := false
 	end := u64(memory.PAGE_SIZE) // the headers
 	for {
 		s := klib.pe_section_next(&pe) or_break
 		offset, size := u64(s.offset), u64(s.size)
 		if offset % memory.PAGE_SIZE != 0 || offset < end || size == 0 || offset + size > u64(pe.size) ||
-		   u64(s.file_offset) + u64(s.file_size) > u64(len(file)) || (s.executable && s.writable) {
+		   u64(s.file_offset) + u64(s.file_size) > file.pages * memory.PAGE_SIZE || (s.executable && s.writable) {
 			return .Bad_Image
 		}
 		end = offset + pages_of(size) * memory.PAGE_SIZE
 		entered |= s.executable && u64(pe.entry) >= offset && u64(pe.entry) < offset + size
-		copy(bytes[offset:][:size], file[s.file_offset:][:s.file_size])
+		memory.region_copy(image, offset, file, u64(s.file_offset), min(size, u64(s.file_size)))
 		rights := Rights{.Read}
 		if s.executable {
 			rights += {.Execute}
@@ -162,7 +164,7 @@ pages_of :: proc "contextless" (bytes: u64) -> u64 {
 	return (bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
 }
 
-// New zeroed pages that count against the task's limit, with one reference.
+// New zeroed pages that count against the task's limit, as does their index, with one reference.
 @(private)
 region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region, error: Error) {
 	{
@@ -171,27 +173,29 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 		if pages == 0 {
 			return nil, .Bad_Argument
 		}
-		if used := t.pages + t.vspace.tables; used > t.pages_most || pages > t.pages_most - used {
+		// First without the index, whose sum could wrap.
+		if used := t.pages + t.vspace.tables; used > t.pages_most || pages > t.pages_most - used || memory.region_cost(pages) > t.pages_most - used {
 			return nil, .No_Memory
 		}
-		t.pages += pages
+		t.pages += memory.region_cost(pages)
 	}
-	start := memory.pages_alloc(pages)
-	if start != 0 {
-		r = memory.region_open(start, pages, owned = true)
+	if r = memory.region_open(0, 0); r == nil {
+		error = .Full
+	} else if !memory.region_fill(r, pages) {
+		error = .No_Memory
 	}
-	if r == nil {
-		if start != 0 {
-			memory.pages_free(start, pages)
-		}
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
-		t.pages -= pages
-		return nil, .Full if start != 0 else .No_Memory
+	if error == .None {
+		r.owner = u32(intrinsics.ptr_sub(t, &g_tasks[0]))
+		r.owner_generation = t.generation
+		return r, .None
 	}
-	r.owner = u32(intrinsics.ptr_sub(t, &g_tasks[0]))
-	r.owner_generation = t.generation
-	return r, .None
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
+	t.pages -= memory.region_cost(pages)
+	if r != nil {
+		r.refs = 0
+	}
+	return nil, error
 }
 
 // Lets a task that does not run yet reach a region at SHARED_AT or behind what is there, and tells it
@@ -234,9 +238,13 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u
 		t.vspace.tables_most = t.pages_most - min(t.pages, t.pages_most)
 	}
 	mapping^ = {r, at, pages, rights}
-	if !memory.vspace_map(&t.vspace, at, r.start + first * memory.PAGE_SIZE, pages * memory.PAGE_SIZE, access) {
-		unmap(t, mapping)
-		return .No_Memory
+	for done := u64(0); done < pages; {
+		start, count := memory.region_run(r, first + done, pages - done)
+		if !memory.vspace_map(&t.vspace, at + done * memory.PAGE_SIZE, start, count * memory.PAGE_SIZE, access) {
+			unmap(t, mapping)
+			return .No_Memory
+		}
+		done += count
 	}
 	return .None
 }

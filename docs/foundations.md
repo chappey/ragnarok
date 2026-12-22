@@ -21,7 +21,12 @@ Something whose death cannot be predicted gets a row in a pool (section 4), and 
 
 ### 1.2 Pages
 
-Every page of RAM that the firmware leaves is tracked by a bit (section 6), in one bitmap for each run of memory. `pages_alloc` returns zeroed pages that follow one another, and `pages_free` takes them back. Taking or freeing a page twice is an error of the kernel and stops it.
+Every page of RAM that the firmware leaves is tracked by a bit (section 6), in one bitmap for each run of memory. `pages_free` takes them back.
+
+- **For devices and tables**, `pages_alloc` and `boot_push_pages` return pages that follow one another.
+- **For programs**, `region_fill` takes single pages from wherever they are, and keeps a list of them. So a program never fails for want of a large hole, however long the machine has run.
+
+All of them are zeroed. Taking or freeing a page twice is an error of the kernel and stops it.
 
 The boot arena grows up from the bottom of the longest run, and other pages are handed out from the top down. Neither has a size of its own: they share what is there until they meet.
 
@@ -96,7 +101,7 @@ Two things that look like this are not. The log overwrites its oldest bytes. NVM
 Claiming numbers from a fixed range: pages, interrupt vectors, controller slots.
 
 - **6.1 Layout:** 64-bit words, one bit per number, set when taken. Large ones add a summary with one bit per full word.
-- **6.2 Operations:** claim any, claim a contiguous run, release.
+- **6.2 Operations:** claim any, claim many from anywhere, claim a contiguous run, release.
 - **6.3 Callers:** the owner's lock.
 - **6.4 Cost:** one word scanned per 64 numbers, or per 4,096 with a summary.
 - **6.5 Full:** the claim fails.

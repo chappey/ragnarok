@@ -194,7 +194,7 @@ task_new :: proc "contextless" (t: ^Task, image, shared, pages_most: u64) -> i64
 	}
 	defer object_drop(pe)
 	child: ^Task
-	child, error = create("", ([^]u8)(uintptr(pe.start))[:pe.pages * memory.PAGE_SIZE], pages_most)
+	child, error = create("", pe, pages_most)
 	if error != .None {
 		return i64(error)
 	}

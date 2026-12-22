@@ -27,7 +27,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 ## 3 Objects
 
 - **3.1 Event:** says that something may have happened. It stays raised until one waiter takes it, so the order of looking and waiting does not matter: look, wait, look again.
-- **3.2 Region:** whole pages of 4 KiB that follow one another in memory, zeroed at first. They count against the task that made it until the last reference is gone.
+- **3.2 Region:** whole pages of 4 KiB, zeroed at first, up to 1 GiB. They follow one another where they are mapped, but not in RAM, so any free pages will do and it does not matter how RAM is cut up. They count against the task that made the region until the last reference is gone, and so does the list of where they are: one page for each 512, and one more above 512. Only memory that a device uses (6) follows one another in RAM as well.
 - **3.3** What a program has written can never run. The only code is in the sections of an image that `task_new` has checked (5.1), and no handle leads there: `region_new` gives `Read`, `Write` and `Grant`, and asking for `Execute` is `Denied`.
 - **3.4 Task:** counts as raised, for everybody and for good, once it has ended.
 
@@ -66,7 +66,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 5 Programs
 
-- **5.1** A PE image with sections only, linked for `0x400000000000`: no imports, no relocations, and no section that is writable and executable. Sections lie in rising order and do not overlap.
+- **5.1** A PE image with sections only, linked for `0x400000000000`, with all headers in its first 4 KiB: no imports, no relocations, and no section that is writable and executable. Sections lie in rising order and do not overlap.
 - **5.2** It begins at its entry, `program_main`, with one argument: the address of the region from `task_new`, or 0. Everything else a program knows at its start is in that region.
 
 | Address | Holds |
