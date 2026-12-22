@@ -352,26 +352,8 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		return
 	}
 
-	// First, is it in the window at all? https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4
-	window := i32(IN_BYTES - c.in_count)
-	at := i32(sequence - c.in_next)
-	fits := at >= 0 && at < window || at == 0
-	if length > 0 {
-		fits = at < window && at + i32(length) > 0
-	}
-	if !fits || (flags & RST != 0 && at != 0) || flags & SYN != 0 {
-		if !fits && flags & RST != 0 {
-			return
-		}
-		c.ack_due = true // also the challenge that RFC 9293, 3.10.7.4 wants for a guessed RST or SYN
-		return
-	}
-	if flags & RST != 0 {
-		if c.state == .Waiting {
-			c.state = .Free
-		} else {
-			tcp_fail(c, "The host broke the connection off")
-		}
+	// The order of the checks is that of https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4
+	if !sequence_check(c, flags, sequence, length) {
 		return
 	}
 	if flags & ACK == 0 || c.state == .Waiting {
@@ -382,6 +364,54 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		c.ack_due = true
 		return
 	}
+	ack_in(c, header, length)
+	if c.finished && len(data) > 0 {
+		tcp_abort(c) // nobody will read it. Section 3.6.1
+		return
+	}
+	text_in(c, sequence, data, flags & FIN != 0)
+	if length > 0 {
+		c.ack_due = true
+	}
+	if c.finish_acked && c.peer_finished {
+		c.state = .Waiting
+		c.until = now() + LINGER_US
+	}
+	tcp_output(c)
+}
+
+// Whether to go on with a segment: a part of it is in the window, and it neither resets nor opens.
+sequence_check :: proc "contextless" (c: ^Connection, flags: u8, sequence, length: u32) -> bool {
+	window := i32(IN_BYTES - c.in_count)
+	at := i32(sequence - c.in_next)
+	fits := at == 0 || (at > 0 && at < window)
+	if length > 0 {
+		fits = at < window && at + i32(length) > 0
+	}
+	if !fits {
+		if flags & RST == 0 {
+			c.ack_due = true
+		}
+		return false
+	}
+	if flags & SYN != 0 || (flags & RST != 0 && at != 0) {
+		c.ack_due = true // the challenge for one that is guessed
+		return false
+	}
+	if flags & RST != 0 {
+		if c.state == .Waiting {
+			c.state = .Free
+		} else {
+			tcp_fail(c, "The host broke the connection off")
+		}
+		return false
+	}
+	return true
+}
+
+// Takes what a segment acknowledges, and the window that it tells.
+ack_in :: proc "contextless" (c: ^Connection, header: ^Tcp, length: u32) {
+	sequence, ack := u32(header.sequence), u32(header.ack)
 	told := u32(header.window) << c.scale
 	if after(ack, c.una) {
 		acked(c, ack)
@@ -394,36 +424,30 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 			c.tries = 0 // it lives and is only busy
 		}
 	}
+}
 
-	if c.finished && len(data) > 0 {
-		tcp_abort(c) // nobody will read it. Section 3.6.1
-		return
-	}
+// Takes the part of the data that is new and in the window, and the end of all data behind it.
+text_in :: proc "contextless" (c: ^Connection, sequence: u32, data: []u8, last: bool) {
+	window := int(IN_BYTES - c.in_count)
+	at := int(i32(sequence - c.in_next))
+	new := data
 	if at < 0 {
-		data = data[min(int(-at), len(data)):]
+		new = new[min(-at, len(new)):]
 		at = 0
 	}
-	if len(data) > int(window - at) {
-		data = data[:window - at]
-	} else if flags & FIN != 0 {
-		c.peer_ends, c.peer_end = true, sequence + length - 1
+	if len(new) > window - at {
+		new = new[:window - at]
+	} else if last {
+		c.peer_ends, c.peer_end = true, sequence + u32(len(data))
 	}
-	if len(data) > 0 && !c.peer_finished {
-		data_in(c, u32(at), data)
+	if len(new) > 0 && !c.peer_finished {
+		data_in(c, u32(at), new)
 	}
 	if c.peer_ends && c.in_next == c.peer_end && !c.peer_finished {
 		c.in_next += 1
 		c.peer_finished = true
 		c.ack_due = true
 	}
-	if length > 0 {
-		c.ack_due = true
-	}
-	if c.finish_acked && c.peer_finished {
-		c.state = .Waiting
-		c.until = now() + LINGER_US
-	}
-	tcp_output(c)
 }
 
 // https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.3
