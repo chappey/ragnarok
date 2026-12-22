@@ -178,7 +178,7 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 			}
 			run_program(words[0]) or_return
 			for word in words[1:] {
-				proto.run_add(word)
+				word_add(word) or_return
 			}
 			if reads_files && number == 0 {
 				g_walk = {}
@@ -205,7 +205,7 @@ tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_f
 	for word in words[1:] {
 		if kind, type := tool.word_read(&reader, word); kind != .Operand || type != .Path {
 			within |= kind == .Option && tool.has_feeder(entry, word)
-			proto.run_add(word)
+			word_add(word) or_return
 			continue
 		}
 		if !reads_files {

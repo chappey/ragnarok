@@ -353,9 +353,10 @@ run_begin :: proc "contextless" (flags: Run_Flags) {
 	r.flags, r.stages, r.text_count = flags, 0, 0
 }
 
-// Adds a word. False if there is no room.
+// Adds a word. False if there is no room, or if it could be taken for something else: an empty one ends a
+// program, a 0 ends a word, and a mark in front gives a file away.
 run_add :: proc "contextless" (parts: ..string) -> bool {
-	return len(parts) > 0 && (parts[0] == "" || parts[0][0] > FOLDER_MARK) && run_put(..parts)
+	return len(parts) > 0 && parts[0] != "" && parts[0][0] > FOLDER_MARK && run_put(..parts)
 }
 
 // Adds a file, or a folder, that this program can use itself: a path below what it was given. The program
@@ -372,6 +373,9 @@ run_put :: proc "contextless" (parts: ..string) -> bool {
 	bytes := 2
 	for part in parts {
 		bytes += len(part)
+		if has(part, 0) {
+			return false
+		}
 	}
 	if int(r.text_count) + bytes + STAGES_MOST > len(r.text) {
 		return false

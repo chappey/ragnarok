@@ -136,7 +136,11 @@ run_path :: proc "contextless" (word: string, folder := false) -> bool {
 }
 
 run_program :: proc "contextless" (word: string) -> bool {
-	return run_path(word) if is_program(word) else proto.run_add(word)
+	return run_path(word) if is_program(word) else word_add(word)
+}
+
+word_add :: proc "contextless" (word: string) -> bool {
+	return proto.run_add(word) || error_write("A program cannot be given an empty word\n" if word == "" else "That is too long\n")
 }
 
 run_start :: proc "contextless" () {
@@ -194,8 +198,7 @@ command_run :: proc "contextless" (args: []string) {
 		}
 	}
 	for arg in args[at:] {
-		if !proto.run_add(arg) {
-			error_write("That is too long\n")
+		if !word_add(arg) {
 			return
 		}
 	}
