@@ -23,7 +23,7 @@ g_card: ^proto.Net_Card
 g_card_notify: sys.Handle
 g_clients: [proto.CLIENTS_MOST]Client
 g_client: ^Client // whose request it is, or nil
-g_channel: ^proto.Net_Channel // of that one
+g_data_count: int // what we have put in its `data`; ours, as the client can write to the channel
 g_received_read: u64
 g_sent: u64
 g_sending: bool // the card has not been told yet
@@ -44,12 +44,12 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	sys.event_raise(g_card_notify)
 	next := 0
 	for {
-		g_client, g_channel = nil, nil
+		g_client = nil
 		for _ in 0 ..< len(g_clients) {
 			c := &g_clients[next]
 			next = (next + 1) % len(g_clients)
 			if c.channel != nil && intrinsics.atomic_load(&c.channel.turn) == .Requested {
-				g_client, g_channel = c, c.channel
+				g_client = c
 				break
 			}
 		}
@@ -66,12 +66,14 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 request_serve :: proc "contextless" () {
 	@(static) bytes: [proto.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
-	text := string(bytes[:copy(bytes[:], g_channel.text[:min(g_channel.text_count, proto.NET_TEXT_BYTES_MOST)])])
+	channel := g_client.channel
+	text := string(bytes[:copy(bytes[:], channel.text[:min(channel.text_count, proto.NET_TEXT_BYTES_MOST)])])
 	problem := ""
 	g_dropped = false
-	switch intrinsics.volatile_load(&g_channel.op) {
+	g_data_count = 0
+	switch intrinsics.volatile_load(&channel.op) {
 	case .None, .Cancel:
-		intrinsics.atomic_store(&g_channel.turn, .Idle)
+		intrinsics.atomic_store(&channel.turn, .Idle)
 		sys.event_raise(g_client.peer)
 		return
 	case .More:   problem = "The answer took too long to read"
@@ -82,9 +84,9 @@ request_serve :: proc "contextless" () {
 	}
 	connections_drop()
 	if !g_dropped {
-		g_channel.data_count = 0
+		g_data_count = 0 // a part of a page that did not become whole
 		put(problem)
-		respond(.Failed if problem != "" else .End)
+		respond(g_client, .Failed if problem != "" else .End, g_data_count)
 	}
 }
 
@@ -101,10 +103,8 @@ messages_read :: proc "contextless" () {
 					if c.channel == nil {
 						c = {channel = proto.connect(proto.Net_Channel, m), id = m.id, region = m.region, peer = m.peer}
 						if m.restored && intrinsics.atomic_load(&c.channel.turn) == .Requested { // it may be what ended us
-							c.channel.response = .Failed
-							c.channel.data_count = u32(copy(c.channel.data[:], "The network service failed and was started again"))
-							intrinsics.atomic_store(&c.channel.turn, .Answered)
-							sys.event_raise(c.peer)
+							count := copy(c.channel.data[:], "The network service failed and was started again")
+							respond(&c, .Failed, count)
 						}
 						break
 					}
@@ -130,21 +130,24 @@ client_close :: proc "contextless" (c: ^Client) {
 	c^ = {}
 }
 
-// Hands over what is in `data`. False if the client does not want the rest.
+// Hands over what is in `data`, which is empty then. False if the client does not want the rest.
 chunk_send :: proc "contextless" (kind: proto.Response) -> bool {
-	respond(kind)
+	respond(g_client, kind, g_data_count)
+	g_data_count = 0
+	channel := g_client.channel
 	end := now() + PATIENCE_US
-	for intrinsics.atomic_load(&g_channel.turn) != .Requested && !g_client.gone && now() < end {
+	for intrinsics.atomic_load(&channel.turn) != .Requested && !g_client.gone && now() < end {
 		pump(end)
 	}
-	g_dropped = g_client.gone || intrinsics.atomic_load(&g_channel.turn) != .Requested || g_channel.op != .More
+	g_dropped = g_client.gone || intrinsics.atomic_load(&channel.turn) != .Requested || channel.op != .More
 	return !g_dropped
 }
 
-respond :: proc "contextless" (kind: proto.Response) {
-	g_channel.response = kind
-	intrinsics.atomic_store(&g_channel.turn, .Answered)
-	sys.event_raise(g_client.peer)
+respond :: proc "contextless" (c: ^Client, kind: proto.Response, data_count: int) {
+	c.channel.response = kind
+	c.channel.data_count = u32(data_count)
+	intrinsics.atomic_store(&c.channel.turn, .Answered)
+	sys.event_raise(c.peer)
 }
 
 // Microseconds, on the kernel's clock
@@ -242,7 +245,6 @@ frame_in :: proc "contextless" (frame: []u8) {
 
 // For `net`
 status :: proc "contextless" () {
-	g_channel.data_count = 0
 	put("  mac    ")
 	put_mac(g_card.mac)
 	put("\n  ipv4   ")

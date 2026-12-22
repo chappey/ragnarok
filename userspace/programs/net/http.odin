@@ -48,7 +48,6 @@ get :: proc "contextless" (text: string) -> string {
 		if count == 0 {
 			return "The page moved to a URL that is too long"
 		}
-		g_channel.data_count = 0
 		put("Moved to ")
 		put(string(g_url[which][:count]))
 		if !chunk_send(.Note) {
@@ -335,7 +334,6 @@ response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
 	}
 
 	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
-	g_channel.data_count = 0
 	left := i64(PAGE_BYTES_MOST)
 	switch {
 	case chunked: // https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
@@ -380,7 +378,7 @@ response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
 			return why, ""
 		}
 	}
-	if g_channel.data_count > 0 {
+	if g_data_count > 0 {
 		chunk_send(.Body)
 	}
 	return "", ""
@@ -394,15 +392,12 @@ body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> (done, whole: bool
 		if r.at == r.count && !fill(r) {
 			return false, false
 		}
-		n := copy(g_channel.data[g_channel.data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
+		n := copy(g_client.channel.data[g_data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
 		r.at += n
 		left -= i64(n)
-		g_channel.data_count += u32(n)
-		if int(g_channel.data_count) == len(g_channel.data) {
-			if !chunk_send(.Body) {
-				return true, false
-			}
-			g_channel.data_count = 0
+		g_data_count += n
+		if g_data_count == proto.NET_DATA_BYTES && !chunk_send(.Body) {
+			return true, false
 		}
 	}
 	return false, true

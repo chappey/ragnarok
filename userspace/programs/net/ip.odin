@@ -284,7 +284,6 @@ ping :: proc "contextless" (host: string) -> string {
 		for g_echo.replied == 0 && now() < next {
 			pump(next)
 		}
-		g_channel.data_count = 0
 		put_address(to[0])
 		if g_echo.replied == 0 {
 			put(": no answer")

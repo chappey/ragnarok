@@ -5,7 +5,7 @@ import "lib:proto"
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
 
 put :: proc "contextless" (text: string) {
-	g_channel.data_count += u32(copy(g_channel.data[g_channel.data_count:], text))
+	g_data_count += copy(g_client.channel.data[g_data_count:], text)
 }
 
 put_number :: proc "contextless" (value: u64) {
