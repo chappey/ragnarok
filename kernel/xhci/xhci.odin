@@ -178,7 +178,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		base.log_line("WARN", "USB: no support for 4 KiB pages")
 		return false
 	}
-	if !pci.msix_enable(dev, thread.vector_claim("USB", &g_signal)) {
+	if !pci.message_enable(dev, thread.vector_claim("USB", &g_signal)) {
 		base.log_line("WARN", "USB: no MSI-X")
 		return false
 	}

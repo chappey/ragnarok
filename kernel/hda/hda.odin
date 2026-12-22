@@ -246,7 +246,7 @@ output_open :: proc "contextless" (out: ^Output) {
 		return
 	}
 	vector := thread.vector_claim("HDA", &g_interrupt)
-	if !pci.msix_enable(out.device, vector) {
+	if !pci.message_enable(out.device, vector) {
 		base.log_line("WARN", "HDA: no MSI or MSI-X")
 		return
 	}

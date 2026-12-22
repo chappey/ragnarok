@@ -1,6 +1,6 @@
 /*
 Finds PCI devices and reads their configuration. Others call init once, look
-through g_devs, then use enable_mmio_dma, bar_map and msix_enable, or msix_open and msix_route.
+through g_devs, then use enable_mmio_dma, bar_map and message_enable, or msix_open and msix_route.
 */
 package pci
 
@@ -118,7 +118,7 @@ msix_route :: proc "contextless" (m: Msix, entry: int, vector: u8, core: u32) {
 
 // Sends the device's first message to the vector on this core, and keeps the others masked. A
 // device without MSI-X gets its one message of plain MSI.
-msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
+message_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	if vector == 0 {
 		return false
 	}
