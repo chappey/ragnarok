@@ -140,38 +140,17 @@ core_enter :: proc "contextless" () {
 }
 
 // Gives each section of the kernel only the access it asks for.
-// https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#section-table-section-headers
 @(private)
 image_map :: proc "contextless" (image: uefi.Image) -> bool {
-	r := base.Reader{data = ([^]u8)(uintptr(image.base))[:PAGE_SIZE], at = 0x3C}
-	r.at = int(base.reader_read(&r, u32))
-	signature := base.reader_read(&r, u32)
-	base.reader_skip(&r, 2)
-	sections := base.reader_read(&r, u16)
-	base.reader_skip(&r, 12)
-	optional_header := base.reader_read(&r, u16)
-	base.reader_skip(&r, 2 + int(optional_header))
-	if r.failed || signature != 0x4550 { // "PE", then two zeros
-		return false
-	}
-
+	pe := base.pe_open(([^]u8)(uintptr(image.base))[:PAGE_SIZE]) or_return
 	map_range(image.base, (image.size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, READ_ONLY)
-	for _ in 0 ..< sections {
-		base.reader_skip(&r, 8) // Name
-		size := u64(base.reader_read(&r, u32))
-		offset := u64(base.reader_read(&r, u32))
-		base.reader_skip(&r, 20)
-		access := base.reader_read(&r, u32)
-		if r.failed || offset % PAGE_SIZE != 0 || offset + size > image.size {
+	for s in base.pe_section_next(&pe) {
+		offset, size := u64(s.offset), u64(s.size)
+		if offset % PAGE_SIZE != 0 || offset + size > image.size || (s.executable && s.writable) {
 			return false
 		}
-		// https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#section-flags
-		executable, writable := access & 0x2000_0000 != 0, access & 0x8000_0000 != 0
-		if executable && writable {
-			return false
-		}
-		flags := CODE if executable else DATA if writable else READ_ONLY
+		flags := CODE if s.executable else DATA if s.writable else READ_ONLY
 		map_range(image.base + offset, (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, flags)
 	}
-	return true
+	return !pe.sections.failed
 }
