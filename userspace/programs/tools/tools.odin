@@ -50,6 +50,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	case .Patch:  patch()
 	case .Gzip:   gzip()
 	case .Gunzip: gunzip()
+	case .Zip:    zip()
+	case .Unzip:  unzip()
 	case:         fail("no such tool")
 	}
 	finish()

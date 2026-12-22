@@ -26,6 +26,8 @@ Id :: enum u8 {
 	Patch,
 	Gzip,
 	Gunzip,
+	Zip,
+	Unzip,
 	// The network
 	Net,
 	Ping,
@@ -221,8 +223,25 @@ tools := [Id]Tool {
 		kind   = .Stream,
 		grants = {.Read},
 	},
-
-
+	.Zip = {
+		name   = "zip",
+		about  = "pack files into one, for > and a path",
+		args   = {{name = "path", type = .Path, count = .Some}},
+		flags  = {{name = "r", about = "all files in folders", feeder = true}},
+		kind   = .Stream,
+		grants = {.Read},
+	},
+	.Unzip = {
+		name   = "unzip",
+		about  = "unpack a ZIP file into a folder",
+		args   = {
+			{name = "file", type = .Path, given = true},
+			{name = "folder", type = .Folder, count = .Optional, given = true},
+		},
+		flags  = {{name = "l", about = "only list what is in it"}},
+		kind   = .Stream,
+		grants = {.Read, .Write},
+	},
 	.Net = {
 		name   = "net",
 		about  = "describe the network, or set the clock by it",
