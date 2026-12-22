@@ -54,18 +54,31 @@ main :: proc() {
 	os.make_directory_all("build")
 
 	command := os.args[1] if len(os.args) > 1 else "build"
+	argument := os.args[2] if len(os.args) > 2 else ""
 	switch command {
-	case "build":  build_kernel(); build_image()
-	case "app":    app_build(os.args[2] if len(os.args) > 2 else "")
-	case "run":    vm(..concat(WINDOW, {"-full-screen", "-serial", "none"}))
-	case "debug":  debug()
-	case "log":    vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
-	case "asm":    asm_dump(os.args[2] if len(os.args) > 2 else "")
-	case "sym":    sym_dump()
-	case "roots":  roots_make(os.args[2] if len(os.args) > 2 else "")
-	case "clean":  clean()
-	case "help":   fmt.print(USAGE)
-	case:          fail("unknown command '%s'\n%s", command, USAGE)
+	case "build":
+		build_kernel()
+		build_image()
+	case "app":
+		app_build(argument)
+	case "run":
+		vm(..concat(WINDOW, {"-full-screen", "-serial", "none"}))
+	case "debug":
+		debug()
+	case "log":
+		vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
+	case "asm":
+		asm_dump(argument)
+	case "sym":
+		sym_dump()
+	case "roots":
+		roots_make(argument)
+	case "clean":
+		clean()
+	case "help":
+		fmt.print(USAGE)
+	case:
+		fail("unknown command '%s'\n%s", command, USAGE)
 	}
 }
 
@@ -136,23 +149,22 @@ build_programs :: proc(names: []string, folder := "userspace/programs") {
 		fail("a program does not build")
 	}
 	for name in names {
+		path := fmt.tprintf("build/%s.exe", name)
 		run({
 			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-			"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:build/%s.exe", name), fmt.tprintf("build/%s.obj", name), "build/sys.obj",
+			"/base:0x400000000000", "/stack:0x8000",
+			fmt.tprintf("/out:%s", path), fmt.tprintf("build/%s.obj", name), "build/sys.obj",
 		})
 		// Its name goes where the kernel looks for one. docs/abi.md, 5
-		path := fmt.tprintf("build/%s.exe", name)
 		image := read_file(path)
 		copy(image[0x28:][:16], name)
-		if err := os.write_entire_file(path, image); err != nil {
-			fail("cannot write %s: %v", path, err)
-		}
+		write_file(path, image)
 	}
 }
 
 // A program of its own, to be taken into the system by disk or network. docs/program.md
 app_build :: proc(folder: string) {
-	path := strings.trim_right(strings.concatenate({folder}), "/\\")
+	path := strings.trim_right(folder, "/\\")
 	at := strings.last_index_any(path, "/\\")
 	if name := path[at + 1:]; name != "" && os.is_dir(path) {
 		host_check_build()
@@ -171,11 +183,20 @@ read_file :: proc(path: string) -> []u8 {
 	return data
 }
 
+write_file :: proc(path: string, data: []u8) {
+	if err := os.write_entire_file(path, data); err != nil {
+		fail("cannot write %s: %v", path, err)
+	}
+}
+
 build_image :: proc() {
 	programs: [dynamic]Node
 	names := PROGRAMS
 	for name in names[2:] {
-		append(&programs, Node{name = fmt.tprintf("%s.EXE", strings.to_upper(name)), data = read_file(fmt.tprintf("build/%s.exe", name))})
+		append(&programs, Node{
+			name = fmt.tprintf("%s.EXE", strings.to_upper(name)),
+			data = read_file(fmt.tprintf("build/%s.exe", name)),
+		})
 	}
 	append(&programs, Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")})
 	write_image("build/ragnarok.img", {
@@ -187,8 +208,8 @@ build_image :: proc() {
 // Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
 iommu_option :: proc(qemu: string) -> string {
 	_, stdout, stderr, _ := os.process_exec({command = {qemu, "-device", "amd-iommu,help"}}, context.allocator)
-	asks := strings.contains(string(stdout), "dma-remap") || strings.contains(string(stderr), "dma-remap")
-	return "amd-iommu,dma-remap=on" if asks else "amd-iommu"
+	known := strings.contains(string(stdout), "dma-remap") || strings.contains(string(stderr), "dma-remap")
+	return "amd-iommu,dma-remap=on" if known else "amd-iommu"
 }
 
 // Builds everything and returns the QEMU command line shared by all VM commands.
@@ -247,9 +268,7 @@ asm_dump :: proc(symbol: string) {
 	}
 	listing := string(stdout)
 	if symbol == "" {
-		if err := os.write_entire_file("build/kernel.asm", listing); err != nil {
-			fail("cannot write build/kernel.asm: %v", err)
-		}
+		write_file("build/kernel.asm", stdout)
 		fmt.println("Wrote build/kernel.asm")
 		return
 	}

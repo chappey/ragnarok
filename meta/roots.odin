@@ -2,7 +2,6 @@ package meta
 
 import "core:encoding/base64"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:time"
 import "../userspace/lib/crypto/certificate"
@@ -40,8 +39,6 @@ roots_make :: proc(bundle: string) {
 	if kept == 0 {
 		fail("no certificates in %s", bundle)
 	}
-	if err := os.write_entire_file(ROOTS, out[:]); err != nil {
-		fail("cannot write %s: %v", ROOTS, err)
-	}
+	write_file(ROOTS, out[:])
 	fmt.printfln("Wrote %s: %d authorities, %d left out", ROOTS, kept, left)
 }

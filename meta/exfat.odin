@@ -6,11 +6,11 @@ import "core:unicode"
 // The disk that Ragnarok may write to: one partition of its own type, with an empty exFAT volume.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
 
-FILES_IMAGE    :: "files.img" // not in build/, as nothing may delete what was saved
-FILES_SIZE     :: 256 * 1024 * 1024
-CLUSTER_SHIFT  :: 3 // 4 KiB
-CLUSTER        :: SECTOR << CLUSTER_SHIFT
-FAT_OFFSET     :: 24 // sectors
+FILES_IMAGE   :: "files.img" // not in build/, as nothing may delete what was saved
+FILES_SIZE    :: 256 * 1024 * 1024
+CLUSTER_SHIFT :: 3 // 4 KiB
+CLUSTER       :: SECTOR << CLUSTER_SHIFT
+FAT_OFFSET    :: 24 // sectors
 // block.OUR_TYPE, as it is on the disk
 GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
 
@@ -19,11 +19,7 @@ files_image_make :: proc() {
 		return
 	}
 	img := make([]u8, FILES_SIZE)
-	total := len(img) / SECTOR
-	part_end := total - GPT_ENTRIES_SECTORS - 2
-	write_gpt(img, total, part_end, GUID_OURS, "FILES", 3)
-
-	part := img[PART_START * SECTOR:(part_end + 1) * SECTOR]
+	part := write_gpt(img, GUID_OURS, "FILES", 3)
 	sectors := len(part) / SECTOR
 	fat_sectors := sectors >> CLUSTER_SHIFT / 128 + 1
 	heap := (FAT_OFFSET + fat_sectors + 7) &~ 7
@@ -77,9 +73,7 @@ files_image_make :: proc() {
 		put(b, 11 * SECTOR + i * 4, sum)
 	}
 	copy(part[12 * SECTOR:], b)
-	if err := os.write_entire_file(FILES_IMAGE, img); err != nil {
-		fail("cannot write %s: %v", FILES_IMAGE, err)
-	}
+	write_file(FILES_IMAGE, img)
 }
 
 sum_32 :: proc(data: []u8, boot := false) -> (sum: u32) {

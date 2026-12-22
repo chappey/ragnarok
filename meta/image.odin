@@ -2,7 +2,6 @@ package meta
 
 import "core:fmt"
 import "core:hash"
-import "core:os"
 import "core:strings"
 
 // Writes a GPT disk image holding one FAT32 partition, entirely in memory.
@@ -37,11 +36,7 @@ put :: proc(b: []u8, off: int, v: $T) {
 // Microsoft FAT 1.03, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
 write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
-	total := len(img) / SECTOR
-	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
-	write_gpt(img, total, part_end, GUID_ESP, LABEL, 1)
-
-	part := img[PART_START * SECTOR:(part_end + 1) * SECTOR]
+	part := write_gpt(img, GUID_ESP, LABEL, 1)
 	sectors := len(part) / SECTOR
 	fat_sectors := (sectors - RESERVED) / 128 + 1 // one-sector clusters, 4 bytes each
 	data_start := RESERVED + 2 * fat_sectors
@@ -88,12 +83,15 @@ write_image :: proc(path: string, root: []Node) {
 	put(info, 508, u32(0xAA55_0000))
 	copy(part[6 * SECTOR:], part[:2 * SECTOR])
 
-	if err := os.write_entire_file(path, img); err != nil {
-		fail("cannot write %s: %v", path, err)
-	}
+	write_file(path, img)
 }
 
-write_gpt :: proc(img: []u8, total, part_end: int, type: [16]u8, label: string, number: u8) {
+// Makes one partition of all there is between the two tables, and returns its bytes. `number` makes its
+// GUIDs differ from those of other disks.
+write_gpt :: proc(img: []u8, type: [16]u8, label: string, number: u8) -> (part: []u8) {
+	total := len(img) / SECTOR
+	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
+
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#protective-mbr
 	img[446 + 2] = 0x02
 	img[446 + 4] = 0xEE
@@ -136,6 +134,7 @@ write_gpt :: proc(img: []u8, total, part_end: int, type: [16]u8, label: string, 
 	}
 	header(img, 1, total - 1, 2, part_end, guid, entries)
 	header(img, total - 1, 1, total - 1 - GPT_ENTRIES_SECTORS, part_end, guid, entries)
+	return img[PART_START * SECTOR:(part_end + 1) * SECTOR]
 }
 
 // Reserves a cluster chain and returns its first cluster and contents.
