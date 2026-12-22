@@ -11,12 +11,15 @@ ANSWERED :: 1
 Step :: enum u32 {
 	None,
 	Open, // from the kernel: the file or directory at `path`
-	Next, // the next entry of the open directory
+	Next, // the next entry of the open directory from the place `offset` on, which then is the place after it
 	Read, // `count` bytes of the open file from `offset` on, into the start of `data`
 	Create, // a file at `path`, in place of one that is there. No other question may come before its end
 	Write, // add the first `count` bytes of `data` to it: FILE_BYTES, or less in the last piece
 	Keep, // its end: from now on it is there. Or
 	Forget, // everything is as it was
+	Remove, // the file or empty directory at `path`
+	Rename, // what is at `path`, to `name` in the same directory
+	Make_Directory, // an empty one at `path`
 	Disk, // from the nugget, any number of times: read these blocks into `data`, or write them, then ask again
 	Done,
 }
@@ -26,7 +29,9 @@ Error :: enum u32 {
 	No_Volume, // the partition holds no volume that the nugget reads
 	Not_Found, // or, after Next, the end of the directory
 	Broken, // the disk failed or the volume is damaged
-	Refused, // no file can be written there or have that name
+	Refused, // nothing can be written there or have that name
+	Exists, // something has that name already
+	Not_Empty,
 	Full,
 }
 
@@ -44,10 +49,10 @@ Shared :: struct #align (4096) {
 	block_size:   u32,
 	blocks:       u64,
 	path_count:   u32,
-	// Read; in the answer, count is what there was
+	// Read; in the answer, count is what there was. Open and Next also use offset
 	count:        u32,
 	offset:       u64,
-	// The answer to Open and Next
+	// The answer to Open and Next; the name also goes into Rename
 	size:         u64,
 	is_directory: b32,
 	name_count:   u32,

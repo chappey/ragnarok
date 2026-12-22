@@ -10,6 +10,13 @@ Dir :: struct {
 	failed: bool, // something was damaged: entries may be missing, or the directory ended early
 }
 
+// An entry set, by the directory that has it.
+Place :: struct {
+	parent:  File,
+	index:   int,
+	entries: int, // 0: none
+}
+
 // What dir_next found.
 Entry :: struct {
 	file:   File,
@@ -28,6 +35,20 @@ Set :: struct {
 	named:      int, // units of the name that have arrived
 	sum, want:  u16,
 	attributes: u16,
+}
+
+// Goes to a place that an earlier look at this directory has given, unless it is there.
+dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
+	if u64(d.index) == index {
+		return true
+	}
+	d^ = {file = d.file, index = int(min(index, DIR_BYTES_MOST / ENTRY_BYTES))}
+	offset := u64(d.index) * ENTRY_BYTES
+	if within := offset % u64(g_volume.sector_size); within != 0 {
+		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))
+		d.failed = !ok || count == 0
+	}
+	return !d.failed
 }
 
 // The next file or directory. False at the end, and d.failed then says if anything was damaged.
@@ -208,7 +229,7 @@ name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool 
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
 open :: proc "contextless" (path: string) -> shared.Error {
-	g_dir = {}
+	g_dir, g_above = {}, {}
 	g_new.open = false
 	if error := volume_open(); error != .None {
 		return error
@@ -238,6 +259,7 @@ open :: proc "contextless" (path: string) -> shared.Error {
 		if !found {
 			return .Broken if g_dir.failed else .Not_Found
 		}
+		g_above = {g_dir.file, g_entry.index, g_entry.entries}
 		g_dir = {file = g_entry.file}
 	}
 	return .None

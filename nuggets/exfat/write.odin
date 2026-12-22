@@ -13,11 +13,11 @@ SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
 
 g_new: struct {
 	open:         bool,
-	parent:       File,
-	index:        int, // in the parent, of the entry set that it replaces, or of the room for one
-	entries:      int, // in that set
-	replaces:     bool,
+	above:        Place, // the entry set of the parent directory itself
+	using place:  Place, // the entry set that the change is about, or the room for one
+	exists:       bool, // it was there before
 	old:          File,
+	attributes:   u16,
 	name:         [NAME_UNITS_MOST]u16,
 	length:       int,
 	hash:         u16,
@@ -30,8 +30,8 @@ g_new: struct {
 	was_dirty:    bool,
 }
 
-// Begins a file at `path`, which replaces one that is there.
-create :: proc "contextless" (path: string) -> shared.Error {
+// Finds what a change is about: the directory, and what `path` names in it if that is there.
+change_find :: proc "contextless" (path: string) -> shared.Error {
 	n := &g_new
 	n^ = {next = 2}
 	slash := len(path)
@@ -44,32 +44,62 @@ create :: proc "contextless" (path: string) -> shared.Error {
 	if !g_volume.writable || !g_dir.file.is_directory {
 		return .Refused
 	}
-	n.parent = g_dir.file
+	n.parent, n.above = g_dir.file, g_above
+	return change_name(path[slash:])
+}
+
+// Looks for a name in the directory of the change.
+change_name :: proc "contextless" (name: string) -> shared.Error {
+	n := &g_new
+	n.exists = false
 	ok: bool
-	if n.length, ok = name_new(path[slash:], &n.name); !ok {
+	if n.length, ok = name_new(name, &n.name); !ok {
 		return .Refused
 	}
 	units: [NAME_UNITS_MOST]u16
-	_, n.hash, _ = name_wanted(path[slash:], &units)
-	for !n.replaces && dir_next(&g_dir, &g_entry) {
-		n.replaces = name_matches(&g_entry, units[:n.length], n.hash)
+	_, n.hash, _ = name_wanted(name, &units)
+	d := Dir{file = n.parent}
+	for !n.exists && dir_next(&d, &g_entry) {
+		n.exists = name_matches(&g_entry, units[:n.length], n.hash)
 	}
-	if g_dir.failed {
+	if d.failed {
 		return .Broken
 	}
-	if n.replaces {
-		if g_entry.file.is_directory || g_entry.attributes & ATTR_READ_ONLY != 0 {
-			return .Refused
-		}
-		n.index, n.entries, n.old = g_entry.index, g_entry.entries, g_entry.file
+	if n.exists {
+		n.index, n.entries, n.old, n.attributes = g_entry.index, g_entry.entries, g_entry.file, g_entry.attributes
 	}
-	if !bitmap_find() || !dirty_set(true) {
+	return .None
+}
+
+change_begin :: proc "contextless" () -> bool {
+	return bitmap_find() && dirty_set(true)
+}
+
+change_end :: proc "contextless" () -> bool {
+	return caches_write() && dirty_set(false)
+}
+
+// How many entries the name of the change takes, and the two before it.
+name_entries :: proc "contextless" () -> int {
+	return 2 + (g_new.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
+}
+
+// Begins a file at `path`, which replaces one that is there.
+create :: proc "contextless" (path: string) -> shared.Error {
+	n := &g_new
+	if error := change_find(path); error != .None {
+		return error
+	}
+	if n.exists && (n.old.is_directory || n.attributes & ATTR_READ_ONLY != 0) {
+		return .Refused
+	}
+	if !change_begin() {
 		return .Broken
 	}
-	if !n.replaces {
-		n.entries = 2 + (n.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
+	if !n.exists {
+		n.entries = name_entries()
 		if error := room_find(); error != .None {
-			dirty_set(false)
+			change_end()
 			return error
 		}
 	}
@@ -121,15 +151,14 @@ finish :: proc "contextless" (keep: bool) -> bool {
 	if keep {
 		caches_write() or_return
 		disk_flush() or_return
-		set_write() or_return
-		if n.replaces {
-			clusters_free(n.old) or_return
+		file_name() or_return
+		if n.exists {
+			old_free() or_return
 		}
 	} else if n.first != 0 {
 		clusters_free({first = n.first, size = n.size}) or_return
 	}
-	caches_write() or_return
-	return dirty_set(false)
+	return change_end()
 }
 
 // -- The disk --
@@ -258,6 +287,19 @@ clusters_free :: proc "contextless" (file: File) -> bool {
 	return true
 }
 
+// Frees the clusters of what the change took away, unless another name in the directory has them too:
+// a power cut in the middle of a change of name leaves both.
+old_free :: proc "contextless" () -> bool {
+	n := &g_new
+	d := Dir{file = n.parent}
+	for dir_next(&d, &g_entry) {
+		if g_entry.file.first == n.old.first && g_entry.index != n.index {
+			return true
+		}
+	}
+	return clusters_free(n.old) if !d.failed else false
+}
+
 // -- The directory --
 
 // Where a byte of a file or directory is on the disk.
@@ -270,8 +312,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 	return v.heap_start + u64(cluster - 2) * u64(v.cluster_bytes / v.sector_size) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
 }
 
-// Finds unused entries in a row for a new set. Only the root directory grows, as it alone has no
-// length of its own to change.
+// Finds unused entries in a row for a new set. The directory grows if it has to.
 room_find :: proc "contextless" () -> shared.Error {
 	n, v := &g_new, &g_volume
 	run := 0
@@ -279,16 +320,16 @@ room_find :: proc "contextless" () -> shared.Error {
 	for index := 0; ; index += 1 {
 		offset := u64(index) * ENTRY_BYTES
 		at := int(offset % u64(v.sector_size))
-		if offset >= n.parent.size {
-			return .Full
-		}
 		if at == 0 {
-			count, ok := chain_read(&n.parent, offset, SECTOR_AT, int(v.sector_size))
-			if !ok {
-				return .Broken
+			count := 0
+			if offset < n.parent.size {
+				ok: bool
+				if count, ok = chain_read(&n.parent, offset, SECTOR_AT, int(v.sector_size)); !ok || (count == 0 && !n.parent.is_root) {
+					return .Broken
+				}
 			}
 			if count == 0 {
-				if error := root_grow(offset); error != .None {
+				if error := parent_grow(offset); error != .None {
 					return error
 				}
 			}
@@ -320,84 +361,176 @@ room_find :: proc "contextless" () -> shared.Error {
 	}
 }
 
-// Adds a cluster of zeroes, and leaves the first sector of it at SECTOR_AT.
-root_grow :: proc "contextless" (end: u64) -> shared.Error {
+// Adds a cluster of zeroes to the directory, `end` bytes long until now, and leaves the first sector
+// of it at SECTOR_AT. All but the root have their length in their own entry set, which changes last.
+parent_grow :: proc "contextless" (end: u64) -> shared.Error {
 	n, v := &g_new, &g_volume
-	last, ok := chain_cluster(&n.parent, u32(end / u64(v.cluster_bytes)) - 1)
-	cluster, error := cluster_take()
-	if !ok || error != .None {
-		return .Broken if !ok else error
+	p := &n.parent
+	if end >= DIR_BYTES_MOST {
+		return .Full
 	}
-	for &byte in s.data.bytes[SECTOR_AT:][:shared.SECTOR_BYTES] {
-		byte = 0
-	}
-	first := v.heap_start + u64(cluster - 2) * u64(v.cluster_bytes / v.sector_size)
-	for i in 0 ..< u64(v.cluster_bytes / v.sector_size) {
-		if !sectors_write(first + i, 1, SECTOR_AT) {
+	count := u32(end / u64(v.cluster_bytes))
+	last := u32(0)
+	if count > 0 {
+		ok: bool
+		if last, ok = chain_cluster(p, count - 1); !ok || last == 0 {
 			return .Broken
 		}
 	}
-	if !table_set(cluster, ENTRY_END) || !caches_write() || !disk_flush() || !table_set(last, cluster) {
+	cluster, error := cluster_take()
+	if error != .None {
+		return error
+	}
+	if p.contiguous { // until now the table said nothing of its clusters
+		for i in 1 ..< count {
+			if !table_set(p.first + i - 1, p.first + i) {
+				return .Broken
+			}
+		}
+		p.contiguous, p.at_cluster = false, 0
+	}
+	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_write() || !disk_flush() || (last != 0 && !table_set(last, cluster)) {
 		return .Broken
+	}
+	if !p.is_root {
+		set, ok := set_read(n.above)
+		if !ok || !caches_write() || !disk_flush() {
+			return .Broken
+		}
+		p.first = p.first if last != 0 else cluster
+		p.size = end + u64(v.cluster_bytes)
+		p.valid = p.size
+		stream := (^Stream_Entry)(&set[ENTRY_BYTES])
+		stream.flags = FLAG_ALLOCATION
+		stream.first, stream.bytes, stream.valid_bytes = p.first, p.size, p.size
+		if !set_write(n.above, set) {
+			return .Broken
+		}
+		for &byte in s.data.bytes[SECTOR_AT:][:shared.SECTOR_BYTES] {
+			byte = 0
+		}
 	}
 	return .None
 }
 
-// Writes the entry set of the new file.
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#74-file-directory-entry
-set_write :: proc "contextless" () -> bool {
-	@(static) set: [SET_ENTRIES_MOST * ENTRY_BYTES]u8
-	n := &g_new
-	bytes := set[:n.entries * ENTRY_BYTES]
-	file := (^File_Entry)(&set[0])
-	stream := (^Stream_Entry)(&set[ENTRY_BYTES])
-	start := u64(n.index) * ENTRY_BYTES
-	if n.replaces { // its name, and what else belongs to it, stay
-		count := chain_read(&n.parent, start, 0, len(bytes)) or_return
-		if count != len(bytes) || s.data.bytes[0] != TYPE_FILE || s.data.bytes[ENTRY_BYTES] != TYPE_STREAM {
-			return false
-		}
-		copy(bytes, s.data.bytes[:count])
-	} else {
-		for &byte in bytes {
-			byte = 0
-		}
-		file^ = {type = TYPE_FILE, secondary = u8(n.entries - 1), created = date(), created_10ms = 0, created_zone = UTC}
-		stream^ = {type = TYPE_STREAM, name_length = u8(n.length), name_hash = n.hash}
-		for i := 0; i * NAME_ENTRY_UNITS < n.length; i += 1 {
-			name := (^Name_Entry)(&set[(2 + i) * ENTRY_BYTES])
-			name.type = TYPE_NAME
-			units := name.units
-			copy(units[:], n.name[i * NAME_ENTRY_UNITS:n.length])
-			name.units = units
-		}
+cluster_clear :: proc "contextless" (cluster: u32) -> bool {
+	v := &g_volume
+	for &byte in s.data.bytes[SECTOR_AT:][:shared.SECTOR_BYTES] {
+		byte = 0
 	}
-	file.attributes |= ATTR_ARCHIVE
-	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
-	file.accessed, file.accessed_zone = file.modified, UTC
-	stream.flags = FLAG_ALLOCATION
-	stream.first, stream.bytes, stream.valid_bytes = n.first, n.size, n.size
+	sectors := u64(v.cluster_bytes / v.sector_size)
+	for i in 0 ..< sectors {
+		sectors_write(v.heap_start + u64(cluster - 2) * sectors + i, 1, SECTOR_AT) or_return
+	}
+	return true
+}
+
+// -- Entry sets --
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#74-file-directory-entry
+
+g_set: [SET_ENTRIES_MOST * ENTRY_BYTES]u8
+
+// Its bytes stay until the next one is read or made.
+set_read :: proc "contextless" (p: Place) -> (set: []u8, ok: bool) {
+	p := p
+	set = g_set[:p.entries * ENTRY_BYTES]
+	for done := 0; done < len(set); { // by way of what set_write also uses, as the start may hold a file
+		offset := u64(p.index) * ENTRY_BYTES + u64(done)
+		sector := sector_find(&p.parent, offset) or_return
+		sectors_read(sector, 1, SECTOR_AT) or_return
+		done += copy(set[done:], s.data.bytes[SECTOR_AT + int(offset % u64(g_volume.sector_size)):][:g_volume.sector_size - u32(offset % u64(g_volume.sector_size))])
+	}
+	return set, len(set) >= 3 * ENTRY_BYTES && set[0] == TYPE_FILE && set[ENTRY_BYTES] == TYPE_STREAM
+}
+
+// Makes the first entries of a set with the name of the change.
+set_make :: proc "contextless" (attributes: u16) -> []u8 {
+	set := g_set[:name_entries() * ENTRY_BYTES]
+	for &byte in set {
+		byte = 0
+	}
+	(^File_Entry)(&set[0])^ = {
+		type = TYPE_FILE, attributes = attributes,
+		created = date(), modified = date(), accessed = date(),
+		created_zone = UTC, modified_zone = UTC, accessed_zone = UTC,
+	}
+	(^Stream_Entry)(&set[ENTRY_BYTES])^ = {type = TYPE_STREAM, flags = FLAG_ALLOCATION}
+	set_name(set)
+	return set
+}
+
+set_name :: proc "contextless" (set: []u8) {
+	n := &g_new
+	stream := (^Stream_Entry)(&set[ENTRY_BYTES])
+	stream.name_length, stream.name_hash = u8(n.length), n.hash
+	for i := 0; i * NAME_ENTRY_UNITS < n.length; i += 1 {
+		entry := Name_Entry{type = TYPE_NAME}
+		copy(entry.units[:], n.name[i * NAME_ENTRY_UNITS:n.length])
+		(^Name_Entry)(&set[(2 + i) * ENTRY_BYTES])^ = entry
+	}
+}
+
+// Puts a set in its place, from the last sector to the first: it is not there before its file entry is.
+set_write :: proc "contextless" (p: Place, set: []u8) -> bool {
+	p := p
+	file := (^File_Entry)(&set[0])
+	file.secondary = u8(len(set) / ENTRY_BYTES - 1)
 	file.checksum = 0
 	sum := u16(0)
-	for byte, i in bytes {
+	for byte, i in set {
 		if i != 2 && i != 3 {
 			sum = sum_16(sum, byte)
 		}
 	}
 	file.checksum = sum
-
-	// From the last sector to the first: the set is not there before its file entry is.
-	size := u64(g_volume.sector_size)
-	for end := start + u64(len(bytes)); end > start; {
+	start, size := u64(p.index) * ENTRY_BYTES, u64(g_volume.sector_size)
+	for end := start + u64(len(set)); end > start; {
 		from := max(start, (end - 1) / size * size)
-		sector := sector_find(&n.parent, from) or_return
+		sector := sector_find(&p.parent, from) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
-		copy(s.data.bytes[SECTOR_AT + int(from % size):], bytes[from - start:end - start])
+		copy(s.data.bytes[SECTOR_AT + int(from % size):], set[from - start:end - start])
 		sectors_write(sector, 1, SECTOR_AT) or_return
 		disk_flush() or_return
 		end = from
 	}
 	return true
+}
+
+// Marks the entries of a set as unused, from the first sector to the last: without its file entry
+// the rest means nothing.
+set_remove :: proc "contextless" (p: Place) -> bool {
+	p := p
+	size := int(g_volume.sector_size)
+	for i := 0; i < p.entries; {
+		offset := u64(p.index + i) * ENTRY_BYTES
+		sector := sector_find(&p.parent, offset) or_return
+		sectors_read(sector, 1, SECTOR_AT) or_return
+		for at := int(offset % u64(size)); at < size && i < p.entries; at += ENTRY_BYTES {
+			s.data.bytes[SECTOR_AT + at] &~= TYPE_IN_USE
+			i += 1
+		}
+		sectors_write(sector, 1, SECTOR_AT) or_return
+		disk_flush() or_return
+	}
+	return true
+}
+
+// Gives the new file its name.
+file_name :: proc "contextless" () -> bool {
+	n := &g_new
+	set: []u8
+	if n.exists { // its name, and what else belongs to it, stay
+		set = set_read(n.place) or_return
+	} else {
+		set = set_make(0)
+	}
+	file, stream := (^File_Entry)(&set[0]), (^Stream_Entry)(&set[ENTRY_BYTES])
+	file.attributes |= ATTR_ARCHIVE
+	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
+	file.accessed, file.accessed_zone = file.modified, UTC
+	stream.flags = FLAG_ALLOCATION
+	stream.first, stream.bytes, stream.valid_bytes = n.first, n.size, n.size
+	return set_write(n.place, set)
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields

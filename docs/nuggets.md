@@ -13,8 +13,8 @@ What each isolated program does and what it promises. Code cites this page like 
 
 - **2.1** `fat` and `exfat` answer the same questions, in `nuggets/fat/shared`: open a path, list, read. The kernel asks `fat` first, and `exfat` if that finds no volume it knows.
 - **2.2** Each asks the kernel for blocks of one partition and gets no others. Drivers 10
-- **2.3** `exfat` also writes: one whole file at a time, in pieces of 64 KiB, in place of a file of that name if there is one. It makes no directories and deletes nothing else. Only the root directory grows.
-- **2.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. The exception is a file whose first two entries another system put in different sectors.
+- **2.3** `exfat` also writes: one whole file at a time, in pieces of 64 KiB, in place of a file of that name if there is one. It removes files and empty directories, makes directories, and changes a name within a directory. A directory grows when it has to, by a cluster at a time.
+- **2.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
 - **2.5** It writes nothing if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables.
 
 ## 3 Hashes: `nuggets/crypto/hash`

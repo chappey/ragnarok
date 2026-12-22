@@ -43,6 +43,7 @@ s: ^shared.Shared
 g_volume: Volume
 g_dir: Dir // what is open: its file, and the place in it if that is a directory
 g_entry: Entry
+g_above: Place // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
 @(export, link_name="nugget_main")
@@ -54,11 +55,12 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 		#partial switch s.step {
 		case .Open:
 			s.error = open(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
-			s.size, s.is_directory = file_size(&g_dir.file), b32(g_dir.file.is_directory)
+			s.size, s.is_directory, s.offset = file_size(&g_dir.file), b32(g_dir.file.is_directory), 0
 		case .Next:
-			if dir_next(&g_dir, &g_entry) {
+			if dir_seek(&g_dir, s.offset) && dir_next(&g_dir, &g_entry) {
 				s.size, s.is_directory = file_size(&g_entry.file), b32(g_entry.file.is_directory)
 				s.name_count = u32(name_utf8(&g_entry, s.name[:]))
+				s.offset = u64(g_dir.index)
 			} else {
 				s.error = .Broken if g_dir.failed else .Not_Found
 			}
@@ -72,6 +74,12 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			s.error = append_piece(int(s.count))
 		case .Keep, .Forget:
 			s.error = .None if finish(s.step == .Keep) else .Broken
+		case .Remove:
+			s.error = remove(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
+		case .Rename:
+			s.error = rename(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]), string(s.name[:min(s.name_count, shared.NAME_BYTES_MOST)]))
+		case .Make_Directory:
+			s.error = make_directory(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
 		}
 		s.step = .Done
 		door.raise(shared.ANSWERED)

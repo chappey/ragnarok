@@ -30,6 +30,20 @@ entry_name :: proc "contextless" (e: ^Entry) -> string {
 	return string(e.name_bytes[:e.name_count])
 }
 
+// Goes to a place that an earlier look at this directory has given, unless it is there.
+dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
+	if u64(d.index) == index {
+		return true
+	}
+	d^ = {file = d.file, index = int(min(index, DIR_ENTRIES_MOST))}
+	offset := u64(d.index) * size_of(Dir_Entry)
+	if within := offset % u64(g_volume.sector_size); within != 0 {
+		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))
+		d.failed = !ok || count == 0
+	}
+	return !d.failed
+}
+
 // The next file or directory, without "." and "..". False at the end, or with d.failed set.
 // Microsoft FAT 1.03, "FAT Directory Structure"
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {

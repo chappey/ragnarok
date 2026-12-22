@@ -134,6 +134,8 @@ files_good :: proc "contextless" (error: files.Error) -> bool {
 	switch error {
 	case .None:      return true
 	case .Refused:   screen.out_puts("No file can be written there, or not with that name\n")
+	case .Exists:    screen.out_puts("Something has that name already\n")
+	case .Not_Empty: screen.out_puts("The directory is not empty\n")
 	case .Full:      screen.out_puts("The volume is full\n")
 	case .No_Volume: screen.out_puts("No FAT32 or exFAT volume there\n")
 	case .Not_Found: screen.out_puts("Not found\n")

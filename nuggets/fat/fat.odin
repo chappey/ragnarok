@@ -49,11 +49,12 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 		#partial switch s.step {
 		case .Open:
 			s.error = open(string(s.path[:s.path_count]))
-			s.size, s.is_directory = u64(g_dir.file.size), b32(g_dir.file.is_directory)
+			s.size, s.is_directory, s.offset = u64(g_dir.file.size), b32(g_dir.file.is_directory), 0
 		case .Next:
-			if dir_next(&g_dir, &g_entry) {
+			if dir_seek(&g_dir, s.offset) && dir_next(&g_dir, &g_entry) {
 				s.size, s.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
 				s.name_count = u32(copy(s.name[:], g_entry.name_bytes[:g_entry.name_count]))
+				s.offset = u64(g_dir.index)
 			} else {
 				s.error = .Broken if g_dir.failed else .Not_Found
 			}
@@ -61,7 +62,7 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			count, ok := read(&g_dir.file, s.offset, int(min(s.count, shared.FILE_BYTES)))
 			s.count = u32(count)
 			s.error = .None if ok else .Broken
-		case .Create, .Write, .Keep, .Forget:
+		case .Create, .Write, .Keep, .Forget, .Remove, .Rename, .Make_Directory:
 			s.error = .Refused
 		}
 		s.step = .Done
