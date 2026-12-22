@@ -171,7 +171,7 @@ firmware_leave :: proc "contextless" (registers: u64, capabilities: u32) {
 	}
 }
 
-// xHCI 1.2, 4.2 (the order of steps) and 5.3 to 5.5 (the registers)
+// xHCI 1.2, 4.2 (the order of steps)
 @(private)
 start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	registers := pci.bar_map(dev, 0)
@@ -179,15 +179,38 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		return false
 	}
 	pci.enable_mmio_dma(dev)
-	limits := arch.mmio_read32(registers + 0x04)
-	buffers := arch.mmio_read32(registers + 0x08)
-	capabilities := arch.mmio_read32(registers + 0x10)
+	c.device = dev
+	capabilities := arch.mmio_read32(registers + HCCPARAMS)
+	registers_find(c, registers, capabilities) or_return
+	firmware_leave(registers, capabilities)
+	reset(c) or_return
+	if !pci.message_enable(dev, thread.vector_claim("USB", &g_arrived)) {
+		log.line("WARN", "USB: no MSI-X")
+		return false
+	}
+	memory_give(c, arch.mmio_read32(registers + HCSPARAMS2))
+	arch.mmio_write32(c.operational + USBCMD, 1 << 2 | 1) // run, with interrupts
+	log.mmio_wait32("USB controller start", c.operational + USBSTS, 1, 0, RESET_MS) or_return
+
+	for port in 1 ..= c.ports {
+		address := port_address(c, port)
+		status := arch.mmio_read32(address)
+		if status & PORT_POWER == 0 { // xHCI 1.2, 4.19.4
+			arch.mmio_write32(address, status & PORT_KEEP | PORT_POWER)
+		}
+	}
+	return true
+}
+
+// Finds the parts of the controller's registers, and how many slots and ports it has. xHCI 1.2, 5.3
+@(private)
+registers_find :: proc "contextless" (c: ^Controller, registers: u64, capabilities: u32) -> bool {
+	limits := arch.mmio_read32(registers + HCSPARAMS1)
+	slots, ports := limits & 0xFF, u8(limits >> 24)
 	c.operational = registers + u64(arch.mmio_read8(registers))
-	c.doorbells = registers + u64(arch.mmio_read32(registers + 0x14) &~ 3)
-	c.runtime = registers + u64(arch.mmio_read32(registers + 0x18) &~ 0x1F)
+	c.doorbells = registers + u64(arch.mmio_read32(registers + DBOFF) &~ 3)
+	c.runtime = registers + u64(arch.mmio_read32(registers + RTSOFF) &~ 0x1F)
 	c.context_size = 64 if capabilities & (1 << 2) != 0 else 32
-	slots := limits & 0xFF
-	ports := u8(limits >> 24)
 	if slots == 0 || ports == 0 ||
 	   !memory.is_mapped(c.operational, PORTSC + u64(ports) * 0x10) ||
 	   !memory.is_mapped(c.doorbells, u64(slots + 1) * 4) ||
@@ -199,62 +222,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		log.line("WARN", "USB: the controller cannot reach all memory")
 		return false
 	}
-	firmware_leave(registers, capabilities)
-
-	// Write no operational register while the controller is not ready. xHCI 1.2, 4.2
-	if !log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
-		return false
-	}
-	arch.mmio_write32(c.operational + USBCMD, arch.mmio_read32(c.operational + USBCMD) &~ 1)
-	if !log.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) {
-		return false
-	}
-	arch.mmio_write32(c.operational + USBCMD, 1 << 1)
-	if !log.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) ||
-	   !log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
-		return false
-	}
-	// Scratchpad buffers are pages of the controller's own size. xHCI 1.2, 5.4.3
-	if arch.mmio_read32(c.operational + PAGES) & 1 == 0 {
-		log.line("WARN", "USB: no support for 4 KiB pages")
-		return false
-	}
-	if !pci.message_enable(dev, thread.vector_claim("USB", &g_arrived)) {
-		log.line("WARN", "USB: no MSI-X")
-		return false
-	}
-
 	c.slots = memory.boot_push(Slot, int(slots) + 1)
-	c.contexts = ([^]u64)(uintptr(pci.dma_push(dev, 1)))
-	// The controller may use every scratchpad buffer it asks for. xHCI 1.2, 4.20
-	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
-		list := ([^]u64)(uintptr(pci.dma_push(dev, int(memory.pages_of(u64(count) * 8)))))
-		for i in 0 ..< count {
-			list[i] = pci.dma_push(dev, 1)
-		}
-		c.contexts[0] = u64(uintptr(list))
-	}
-	ring_init(&c.commands, pci.dma_push(dev, 1))
-	c.events = ([^]TRB)(uintptr(pci.dma_push(dev, 1)))
-	c.event_cycle = 1
-	segments := (^ERST_Entry)(uintptr(pci.dma_push(dev, 1)))
-	segments^ = {ring_base = u64(uintptr(c.events)), ring_size = RING_TRBS}
-
-	arch.mmio_write32(c.operational + CONFIG, slots)
-	arch.mmio_write64(c.operational + DCBAAP, u64(uintptr(c.contexts)))
-	arch.mmio_write64(c.operational + CRCR, u64(uintptr(c.commands.trbs)) | 1)
-	arch.mmio_write32(c.runtime + ERSTSZ, 1)
-	arch.mmio_write64(c.runtime + ERDP, segments.ring_base)
-	arch.mmio_write64(c.runtime + ERSTBA, u64(uintptr(segments)))
-	arch.mmio_write32(c.runtime + IMOD, 0) // no delay
-	arch.mmio_write32(c.runtime + IMAN, 3) // on, and clear what is pending. xHCI 1.2, 5.5.2.1
-	arch.mfence()
-	arch.mmio_write32(c.operational + USBCMD, 1 << 2 | 1) // run, with interrupts
-	if !log.mmio_wait32("USB controller start", c.operational + USBSTS, 1, 0, RESET_MS) {
-		return false
-	}
-
-	c.device = dev
 	c.host = {
 		allow       = allow,
 		ports       = ports,
@@ -272,14 +240,55 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		bulk        = bulk,
 		bulk_reset  = bulk_reset,
 	}
-	for port in 1 ..= ports {
-		address := port_address(c, port)
-		status := arch.mmio_read32(address)
-		if status & PORT_POWER == 0 { // xHCI 1.2, 4.19.4
-			arch.mmio_write32(address, status & PORT_KEEP | PORT_POWER)
-		}
+	return true
+}
+
+// Stops and resets the controller. xHCI 1.2, 4.2 and 5.4
+@(private)
+reset :: proc "contextless" (c: ^Controller) -> bool {
+	// Write no operational register while the controller is not ready.
+	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
+	arch.mmio_write32(c.operational + USBCMD, arch.mmio_read32(c.operational + USBCMD) &~ 1)
+	log.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) or_return
+	arch.mmio_write32(c.operational + USBCMD, 1 << 1)
+	log.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) or_return
+	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
+	// Scratchpad buffers are pages of the controller's own size. xHCI 1.2, 5.4.3
+	if arch.mmio_read32(c.operational + PAGES) & 1 == 0 {
+		log.line("WARN", "USB: no support for 4 KiB pages")
+		return false
 	}
 	return true
+}
+
+// Gives the controller all memory that it works with: contexts, scratchpads, and the two rings.
+@(private)
+memory_give :: proc "contextless" (c: ^Controller, buffers: u32) {
+	c.contexts = ([^]u64)(uintptr(pci.dma_push(c.device, 1)))
+	// It may use every scratchpad buffer that it asks for. xHCI 1.2, 4.20
+	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
+		list := ([^]u64)(uintptr(pci.dma_push(c.device, int(memory.pages_of(u64(count) * 8)))))
+		for i in 0 ..< count {
+			list[i] = pci.dma_push(c.device, 1)
+		}
+		c.contexts[0] = u64(uintptr(list))
+	}
+	ring_init(&c.commands, pci.dma_push(c.device, 1))
+	c.events = ([^]TRB)(uintptr(pci.dma_push(c.device, 1)))
+	c.event_cycle = 1
+	segments := (^ERST_Entry)(uintptr(pci.dma_push(c.device, 1)))
+	segments^ = {ring_base = u64(uintptr(c.events)), ring_size = RING_TRBS}
+
+	// xHCI 1.2, 5.4 and 5.5
+	arch.mmio_write32(c.operational + CONFIG, u32(len(c.slots) - 1))
+	arch.mmio_write64(c.operational + DCBAAP, u64(uintptr(c.contexts)))
+	arch.mmio_write64(c.operational + CRCR, u64(uintptr(c.commands.trbs)) | 1)
+	arch.mmio_write32(c.runtime + ERSTSZ, 1)
+	arch.mmio_write64(c.runtime + ERDP, segments.ring_base)
+	arch.mmio_write64(c.runtime + ERSTBA, u64(uintptr(segments)))
+	arch.mmio_write32(c.runtime + IMOD, 0) // no delay
+	arch.mmio_write32(c.runtime + IMAN, 3) // on, and clear what is pending. xHCI 1.2, 5.5.2.1
+	arch.mfence()
 }
 
 @(private)

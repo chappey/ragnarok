@@ -81,7 +81,7 @@ init :: proc "contextless" () {
 				continue
 			}
 			codec := Codec{controller = &c, address = address}
-			if route_find(verb_send, &codec, &best.path) {
+			if route_find(&codec, &best.path) {
 				best.device, best.codec = &dev, address
 			}
 		}
@@ -198,11 +198,10 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	       log.mmio_wait32("HDA response ring start", c.registers + RIRBCTL, 1 << 1, 1 << 1, RESET_MS)
 }
 
-// Sends one command and waits the microseconds its response takes. A codec that stays silent is
-// not asked again. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
+// Sends a verb (bits 19:0) to a node and waits the microseconds its response takes. A codec that stays
+// silent gives 0, and is not asked again. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
 @(private)
-verb_send :: proc "contextless" (codec: rawptr, node: u8, verb: u32) -> u32 {
-	k := (^Codec)(codec)
+verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 	c := k.controller
 	if k.lost || k.verbs == VERBS_MOST {
 		return 0
@@ -255,8 +254,8 @@ output_open :: proc "contextless" (out: ^Output) {
 	}
 
 	codec := Codec{controller = &c, address = out.codec}
-	vendor := parameter(verb_send, &codec, 0, 0x00) // 7.3.4.1
-	route_apply(verb_send, &codec, &out.path, STREAM_TAG)
+	vendor := parameter(&codec, 0, 0x00) // 7.3.4.1
+	route_apply(&codec, &out.path, STREAM_TAG)
 	rings_stop(&c) // nothing more to say to the codec
 	if codec.lost {
 		return

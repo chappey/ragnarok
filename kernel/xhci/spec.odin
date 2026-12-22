@@ -60,6 +60,13 @@ ERST_Entry :: struct #packed {
 }
 #assert(size_of(ERST_Entry) == 16)
 
+// Capability registers. xHCI 1.2, 5.3
+HCSPARAMS1 :: u64(0x04)
+HCSPARAMS2 :: u64(0x08)
+HCCPARAMS  :: u64(0x10)
+DBOFF      :: u64(0x14)
+RTSOFF     :: u64(0x18)
+
 // Operational registers. xHCI 1.2, 5.4
 USBCMD :: u64(0x00)
 USBSTS :: u64(0x04)
