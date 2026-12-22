@@ -12,7 +12,7 @@ BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
 g_bar_pixels: [^]u32
-g_bar_shown: Bar // to see if there is something new
+g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
 g_load: struct {
 	version:         u64,
@@ -29,7 +29,6 @@ Bar :: struct {
 	title_count: int,
 	net, audio:  proto.Name,
 	second:      i64,
-	there:       bool,
 }
 
 bar_open :: proc "contextless" () {
@@ -44,22 +43,7 @@ bar_draw :: proc "contextless" () -> bool {
 	if g_bar.w == 0 {
 		return false
 	}
-	b := Bar{workspace = g_workspace, second = proto.now_unix(), there = true}
-	for root, i in g_root {
-		b.used[i] = root != 0
-	}
-	if b.second != g_bar_shown.second && g_telemetry != nil {
-		load_read()
-	}
-	b.percent = g_load.percent
-	if g_telemetry != nil {
-		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
-	}
-	if w := key_window(); w >= 0 {
-		b.title = g_windows[w].shared.title
-		b.title_count = int(min(g_windows[w].shared.title_count, len(b.title)))
-	}
-	b.net, b.audio = proto.g_start.net_status, proto.g_start.audio_status
+	b := bar_read()
 	if b == g_bar_shown {
 		return false
 	}
@@ -69,41 +53,79 @@ bar_draw :: proc "contextless" () -> bool {
 	font.fill(to, 0, 0, to.width, to.height, theme.BG)
 	round_fill(to, {0, 0, to.width, to.height}, to.height / 2, theme.SURFACE)
 	y := (to.height - g_text.height) / 2
-	x := theme.GAP_OUT
+	left := tabs_draw(to, theme.GAP_OUT, y, &b)
+	left = load_draw(to, left + g_text.width, y, &b)
+
+	d := proto.date(b.second)
+	clock := [8]u8{two(d[3], 10), two(d[3], 1), ':', two(d[4], 10), two(d[4], 1), ':', two(d[5], 10), two(d[5], 1)}
+	right := to.width - 2 * theme.GAP_OUT - text_width(string(clock[:]))
+	text_draw(to, right, y, string(clock[:]), theme.FG_HI, theme.SURFACE)
+	right = service_draw(to, right - 2 * g_text.width, y, "VOL ", &b.audio)
+	right = service_draw(to, right - 2 * g_text.width, y, "NET ", &b.net)
+
+	// In the middle, or else in what is left.
+	title := string(b.title[:b.title_count])
+	at := (to.width - text_width(title)) / 2
+	if at < left + g_text.width || at + text_width(title) > right - g_text.width {
+		at = left + 2 * g_text.width
+		title = title[:clamp((right - g_text.width - at) / g_text.width, 0, len(title))]
+	}
+	text_draw(to, at, y, title, theme.FG, theme.SURFACE)
+	return true
+}
+
+// What it has to say now.
+bar_read :: proc "contextless" () -> Bar {
+	b := Bar{
+		workspace = g_workspace,
+		net       = proto.g_start.net_status,
+		audio     = proto.g_start.audio_status,
+		second    = proto.now_unix(),
+	}
+	for root, i in g_root {
+		b.used[i] = root != 0
+	}
+	if g_telemetry != nil {
+		if b.second != g_bar_shown.second {
+			load_read()
+		}
+		b.percent = g_load.percent
+		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
+	}
+	if w := key_window(); w >= 0 {
+		b.title = g_windows[w].shared.title
+		b.title_count = int(min(g_windows[w].shared.title_count, len(b.title)))
+	}
+	return b
+}
+
+// The numbers of the workspaces. Returns the pixel after them.
+tabs_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
+	x := x
 	for i in 0 ..< WORKSPACES {
 		digit := [1]u8{u8('0' + (i + 1) % 10)}
 		color, ground := theme.FG_HI if b.used[i] else theme.MUTED, theme.SURFACE
-		if i == g_workspace {
+		if i == b.workspace {
 			color, ground = theme.WHITE, theme.ACCENT
 			round_fill(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, to.height / 2 - theme.GAP_IN, ground)
 		}
 		text_draw(to, x + (tab_width() - g_text.width) / 2, y, string(digit[:]), color, ground)
 		x += tab_width()
 	}
+	return x
+}
+
+// The load of the cores and the memory in use. Returns the pixel after them.
+load_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
 	number: [20]u8
-	x = text_draw(to, x + g_text.width, y, "CPU ", theme.MUTED_HI, theme.SURFACE)
 	color := theme.FG if b.percent < 60 else theme.WARN if b.percent < 90 else theme.ERR
+	x := x
+	x = text_draw(to, x, y, "CPU ", theme.MUTED_HI, theme.SURFACE)
 	x = text_draw(to, x, y, proto.format_u64(&number, u64(b.percent)), color, theme.SURFACE)
 	x = text_draw(to, x, y, "%", color, theme.SURFACE)
 	x = text_draw(to, x + g_text.width, y, "RAM ", theme.MUTED_HI, theme.SURFACE)
 	x = text_draw(to, x, y, proto.format_u64(&number, b.mebibytes), theme.FG, theme.SURFACE)
-	left := text_draw(to, x, y, " MiB", theme.FG, theme.SURFACE)
-
-	d := proto.date(b.second)
-	clock := [8]u8{two(d[3], 10), two(d[3], 1), ':', two(d[4], 10), two(d[4], 1), ':', two(d[5], 10), two(d[5], 1)}
-	x = to.width - 2 * theme.GAP_OUT - text_width(string(clock[:]))
-	text_draw(to, x, y, string(clock[:]), theme.FG_HI, theme.SURFACE)
-	x = service_draw(to, x - 2 * g_text.width, y, "VOL ", &b.audio)
-	x = service_draw(to, x - 2 * g_text.width, y, "NET ", &b.net)
-
-	title := string(b.title[:b.title_count])
-	at := (to.width - text_width(title)) / 2
-	if at < left + g_text.width || at + text_width(title) > x - g_text.width {
-		at = left + 2 * g_text.width
-		title = title[:clamp((x - g_text.width - at) / g_text.width, 0, len(title))]
-	}
-	text_draw(to, at, y, title, theme.FG, theme.SURFACE)
-	return true
+	return text_draw(to, x, y, " MiB", theme.FG, theme.SURFACE)
 }
 
 tab_width :: proc "contextless" () -> int {
