@@ -23,7 +23,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	g_at = 0 if app.g_folder_count == 1 else TOP
 	folder_read("")
 	if app.g_folder_count == 0 {
-		message_set(true, "Nothing to browse: start it with --dir and a folder")
+		message_set("Nothing to browse: start it with --dir and a folder")
 	}
 	for {
 		for event, key in app.next() {
@@ -44,7 +44,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			}
 		}
 		if app.g_trouble_count > 0 {
-			message_set(true, string(app.g_trouble[:app.g_trouble_count]))
+			message_set(string(app.g_trouble[:app.g_trouble_count]))
 			app.g_trouble_count = 0
 		}
 		draw()

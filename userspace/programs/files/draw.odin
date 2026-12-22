@@ -92,7 +92,7 @@ status_draw :: proc "contextless" (cells: []font.Cell) {
 		return
 	case .List:
 		if g_message_count > 0 {
-			app.put(cells, 0, string(g_message[:g_message_count]), theme.ERR if g_message_bad else theme.FG)
+			app.put(cells, 0, string(g_message[:g_message_count]), theme.ERR)
 			return
 		}
 		place := g_picked + 1 if g_shown_count > 0 else 0

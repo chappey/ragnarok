@@ -29,11 +29,10 @@ g_order, g_shown: [ENTRIES_MOST]u16
 g_filter: Text
 g_message: [512]u8
 g_message_count: int
-g_message_bad: bool
 
-message_set :: proc "contextless" (bad: bool, parts: ..string) {
+// Says in the status line what went wrong, until the next key.
+message_set :: proc "contextless" (parts: ..string) {
 	g_message_count = 0
-	g_message_bad = bad
 	for part in parts {
 		g_message_count += copy(g_message[g_message_count:], part)
 	}
@@ -62,7 +61,7 @@ path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
 	@(static) joined: [PATH_MOST]u8
 	slash := 1 if g_path_count > 0 else 0
 	if g_path_count + slash + len(name) > PATH_MOST {
-		message_set(true, "The path would be too long")
+		message_set("The path would be too long")
 		return "", false
 	}
 	count := copy(joined[:], path_now())
@@ -119,7 +118,7 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 		}
 		// .Not_Found ends a listing, but from .Open it says that the folder is gone.
 		if error != .None && (!opened || error != .Not_Found) {
-			message_set(true, "Cannot read the folder: ", proto.fs_error_text(error))
+			message_set("Cannot read the folder: ", proto.fs_error_text(error))
 		}
 	}
 	for i in 0 ..< g_count {
@@ -240,7 +239,7 @@ picked_open :: proc "contextless" () {
 	}
 	// Stay here if it cannot be opened.
 	if error := proto.fs_call(&app.g_folders[g_at].files, .Open, path); error != .None {
-		message_set(true, "Cannot open: ", proto.fs_error_text(error))
+		message_set("Cannot open: ", proto.fs_error_text(error))
 		return
 	}
 	g_path_count = copy(g_path[:], path)
@@ -272,22 +271,22 @@ file_open :: proc "contextless" (path: string) {
 	proto.run_begin({})
 	proto.run_add(program)
 	if !proto.run_give(&app.g_folders[g_at].files, path) {
-		message_set(true, "The path is too long")
+		message_set("The path is too long")
 		return
 	}
 	proto.run_end()
 	if error := proto.request(.Run); error != .None {
 		// The general words for .Refused are about files.
 		why := "not allowed to start programs (run --launch)" if error == .Refused else proto.fs_error_text(error)
-		message_set(true, "Cannot start ", program, ": ", why)
+		message_set("Cannot start ", program, ": ", why)
 	}
 }
 
 change_allowed :: proc "contextless" () -> bool {
 	if g_at == TOP {
-		message_set(true, "Open a folder first")
+		message_set("Open a folder first")
 	} else if !app.g_folders[g_at].files.writable {
-		message_set(true, "This folder can only be read")
+		message_set("This folder can only be read")
 	} else {
 		return true
 	}
@@ -297,7 +296,7 @@ change_allowed :: proc "contextless" () -> bool {
 // False, with the reason in the status line, if that cannot be the name of anything.
 name_usable :: proc "contextless" (name: string) -> bool {
 	if name_has(name, "/") {
-		message_set(true, "A name cannot have a slash")
+		message_set("A name cannot have a slash")
 		return false
 	}
 	return name != "" && name != "." && name != ".."
@@ -308,7 +307,7 @@ folder_change :: proc "contextless" (op: proto.Fs_Op, entry, name, failed: strin
 	path := path_join(entry) or_return
 	error := proto.fs_call(&app.g_folders[g_at].files, op, path, name)
 	if error != .None {
-		message_set(true, failed, proto.fs_error_text(error))
+		message_set(failed, proto.fs_error_text(error))
 	}
 	return error == .None
 }
