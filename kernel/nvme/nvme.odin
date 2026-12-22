@@ -235,7 +235,9 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	base.log_putc('\n')
 
 	g_count += 1
-	block.register("nvme", rawptr(c), c.block_size, nsze, block_read)
+	if _, added := block.register({"nvme", c, c.block_size, nsze, block_read}); !added {
+		base.log_line("WARN", "NVMe: no room for another disk")
+	}
 }
 
 init :: proc "contextless" () {

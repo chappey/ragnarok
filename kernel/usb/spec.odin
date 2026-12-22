@@ -37,10 +37,9 @@ GET_STATUS    :: u8(0)
 SET_HUB_DEPTH :: u8(12)
 
 // USB 2.0, table 11-17
-PORT_RESET         :: u16(4)
-PORT_POWER         :: u16(8)
-CHANGED_CONNECTION :: u16(16)
-CHANGED_RESET      :: u16(20)
+PORT_RESET    :: u16(4)
+PORT_POWER    :: u16(8)
+CHANGED_RESET :: u16(20)
 
 // USB 2.0, 11.24.2.7.1
 PORT_CONNECTED  :: u16(1) << 0

@@ -1,9 +1,10 @@
 /*
-The xHCI driver: finds every controller, starts it and attaches what is plugged
-in. Follows xHCI 1.2. Others call init once.
+The xHCI driver: finds every controller, starts it and gives it to usb. Follows
+xHCI 1.2. Others call init once.
 */
 package xhci
 
+import "base:intrinsics"
 import "../arch"
 import "../base"
 import "../thread"
@@ -17,7 +18,6 @@ Controller :: struct {
 	operational:  u64,
 	runtime:      u64,
 	doorbells:    u64,
-	ports:        u64,
 	context_size: u64, // 32 or 64
 	contexts:     [^]u64, // the output context of each slot, for the controller
 	commands:     Ring,
@@ -25,6 +25,8 @@ Controller :: struct {
 	event_at:     u32,
 	event_cycle:  u32,
 	command:      Reply,
+	lost:         bool, // it did not answer a command
+	leaving:      bool, // some slot is
 	mutex:        thread.Mutex, // one command at a time
 	slots:        []Slot, // by slot number; 0 is not used
 }
@@ -32,6 +34,10 @@ Controller :: struct {
 @(private)
 Slot :: struct {
 	place:   usb.Place,
+	storage: ^base.Arena, // of the device
+	gone:    bool, // no transfer starts any more
+	leaving: bool, // its pipes are to be let go, and then:
+	left:    thread.Signal,
 	input:   u64, // the context that commands read
 	output:  u64, // the context that the controller keeps
 	last:    u32, // the highest endpoint in use
@@ -48,7 +54,6 @@ Reply :: struct {
 	code:   u8,
 	slot:   u8,
 	left:   u32, // bytes that were not moved
-	lost:   bool, // an answer did not come in time
 }
 
 @(private)
@@ -80,14 +85,11 @@ init :: proc "contextless" () {
 		c^ = {}
 		if start(c, &dev) {
 			g_count += 1
+			usb.host_add(c)
 		}
 	}
-	if g_count == 0 {
-		return
-	}
-	thread.start("usb", run, .Urgent)
-	for &c in g_controllers[:g_count] {
-		attach_ports(&c)
+	if g_count > 0 {
+		thread.start("usb", run, .Urgent)
 	}
 }
 
@@ -101,9 +103,45 @@ run :: proc "contextless" () -> ! {
 				event := event_pop(&c) or_break
 				event_handle(&c, event)
 			}
+			if intrinsics.atomic_exchange(&c.leaving, false) {
+				slots_leave(&c)
+			}
 		}
 		thread.wait(&g_signal)
 	}
+}
+
+@(private)
+slots_leave :: proc "contextless" (c: ^Controller) {
+	for &slot in c.slots {
+		if intrinsics.atomic_exchange(&slot.leaving, false) {
+			for &pipe in slot.pipes {
+				if pipe != nil {
+					usb.pipe_ended(pipe)
+					pipe = nil
+				}
+			}
+			reply_give(&slot.reply, GONE, 0, 0)
+			thread.raise(&slot.left)
+		}
+	}
+}
+
+// Wakes whoever waits for a device behind a port that lost it. The rest is up to usb.
+@(private)
+port_event :: proc "contextless" (c: ^Controller, port: u8) {
+	if port == 0 || port > c.ports {
+		return
+	}
+	if arch.mmio_read32(port_address(c, port)) & PORT_CONNECTED == 0 {
+		for &slot in c.slots {
+			if slot.place.port == port {
+				intrinsics.atomic_store(&slot.gone, true)
+				reply_give(&slot.reply, GONE, 0, 0)
+			}
+		}
+	}
+	usb.ports_changed()
 }
 
 // xHCI 1.2, 4.22.1 and 7.1
@@ -146,9 +184,9 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	c.runtime = registers + u64(arch.mmio_read32(registers + 0x18) &~ 0x1F)
 	c.context_size = 64 if capabilities & (1 << 2) != 0 else 32
 	slots := limits & 0xFF
-	c.ports = u64(limits >> 24)
-	if slots == 0 || c.ports == 0 ||
-	   !memory.is_mapped(c.operational, PORTSC + c.ports * 0x10) ||
+	ports := u8(limits >> 24)
+	if slots == 0 || ports == 0 ||
+	   !memory.is_mapped(c.operational, PORTSC + u64(ports) * 0x10) ||
 	   !memory.is_mapped(c.doorbells, u64(slots + 1) * 4) ||
 	   !memory.is_mapped(c.runtime, 0x40) {
 		base.log_line("WARN", "USB: the controller's registers make no sense")
@@ -194,7 +232,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		}
 		c.contexts[0] = u64(uintptr(list))
 	}
-	ring_init(&c.commands)
+	ring_init(&c.commands, memory.boot_push_pages(1))
 	c.events = ([^]TRB)(uintptr(memory.boot_push_pages(1)))
 	c.event_cycle = 1
 	segments := (^ERST_Entry)(uintptr(memory.boot_push_pages(1)))
@@ -215,7 +253,12 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	}
 
 	c.host = {
+		ports       = ports,
+		port_status = port_status,
+		port_enable = port_enable,
 		address     = device_address,
+		leave       = device_leave,
+		release     = device_release,
 		packet_size = device_packet_size,
 		hub         = device_hub,
 		control     = device_control,
@@ -225,40 +268,51 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		bulk        = bulk,
 		bulk_reset  = bulk_reset,
 	}
-	return true
-}
-
-// xHCI 1.2, 4.3.1 and 4.19.4
-@(private)
-attach_ports :: proc "contextless" (c: ^Controller) {
-	for port in 0 ..< c.ports {
-		address := c.operational + PORTSC + port * 0x10
+	for port in 1 ..= ports {
+		address := port_address(c, port)
 		status := arch.mmio_read32(address)
-		if status & PORT_POWER == 0 {
+		if status & PORT_POWER == 0 { // xHCI 1.2, 4.19.4
 			arch.mmio_write32(address, status & PORT_KEEP | PORT_POWER)
 		}
 	}
-	// The reset dropped every connection; give them time to come back.
-	thread.sleep_ms(usb.DEBOUNCE_MS)
-	for port in 0 ..< c.ports {
-		address := c.operational + PORTSC + port * 0x10
-		status := arch.mmio_read32(address)
-		if status & PORT_CONNECTED == 0 {
-			continue
-		}
-		if status & PORT_ENABLED == 0 { // a USB 2 port; the others enable themselves
-			arch.mmio_write32(address, status & PORT_KEEP | PORT_RESET)
-			if !base.mmio_wait32("USB port reset", address, PORT_RESET | PORT_ENABLED, PORT_ENABLED, RESET_MS) {
-				continue
-			}
-			thread.sleep_ms(usb.RECOVERY_MS)
-			status = arch.mmio_read32(address)
-		}
-		arch.mmio_write32(address, status & PORT_KEEP | PORT_CHANGES)
-		speed := (status >> 10) & 0xF
-		if speed == 0 || speed > u32(max(usb.Speed)) {
-			continue
-		}
-		usb.attach(c, {port = u8(port + 1), speed = usb.Speed(speed)})
+	return true
+}
+
+@(private)
+port_address :: proc "contextless" (c: ^Controller, port: u8) -> u64 {
+	return c.operational + PORTSC + u64(port - 1) * 0x10
+}
+
+// Clears every change it sees, as the next one is reported only then. xHCI 1.2, 4.19.2
+@(private)
+port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, changed: bool) {
+	address := port_address((^Controller)(host), port)
+	status := arch.mmio_read32(address)
+	if status & PORT_CHANGES != 0 {
+		arch.mmio_write32(address, status & (PORT_KEEP | PORT_CHANGES))
 	}
+	return status & PORT_CONNECTED != 0, status & PORT_NEW != 0
+}
+
+// xHCI 1.2, 4.3.1
+@(private)
+port_enable :: proc "contextless" (host: ^usb.Host, port: u8, reset: bool) -> usb.Speed {
+	address := port_address((^Controller)(host), port)
+	status := arch.mmio_read32(address)
+	if reset || status & PORT_ENABLED == 0 { // a USB 2 port; the others enable themselves
+		arch.mmio_write32(address, status & PORT_KEEP | PORT_RESET)
+		end := arch.tsc_us() + RESET_MS * 1000
+		for {
+			thread.sleep_ms(usb.RECOVERY_MS) // also what the device needs once it is enabled
+			status = arch.mmio_read32(address)
+			if status & (PORT_RESET | PORT_ENABLED) == PORT_ENABLED {
+				break
+			}
+			if status & PORT_CONNECTED == 0 || arch.tsc_us() >= end {
+				return .None
+			}
+		}
+	}
+	speed := (status >> 10) & 0xF
+	return usb.Speed(speed) if speed <= u32(max(usb.Speed)) else .None
 }

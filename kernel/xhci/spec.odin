@@ -13,13 +13,16 @@ TRB_DATA           :: u32(3) << 10
 TRB_STATUS         :: u32(4) << 10
 TRB_LINK           :: u32(6) << 10
 TRB_ENABLE_SLOT    :: u32(9) << 10
+TRB_DISABLE_SLOT   :: u32(10) << 10
 TRB_ADDRESS_DEVICE :: u32(11) << 10
 TRB_CONFIGURE      :: u32(12) << 10
 TRB_EVALUATE       :: u32(13) << 10
 TRB_RESET_ENDPOINT :: u32(14) << 10
+TRB_STOP_ENDPOINT  :: u32(15) << 10
 TRB_SET_DEQUEUE    :: u32(16) << 10
 TRB_TRANSFER_EVENT :: u32(32) << 10
 TRB_COMMAND_EVENT  :: u32(33) << 10
+TRB_PORT_EVENT     :: u32(34) << 10
 TRB_TYPE           :: u32(0x3F) << 10
 
 // Bits of a TRB's control word. xHCI 1.2, 6.4.1 and 6.4.4.1
@@ -33,6 +36,7 @@ TRB_IN        :: u32(1) << 16
 ENDPOINT_HALTED :: u32(2) // the state in an endpoint context. xHCI 1.2, 6.2.3
 
 // xHCI 1.2, 6.4.5
+GONE       :: u8(0) // ours, as the controller never sends it: the device has left
 DONE       :: u8(1)
 STALLED    :: u8(6)
 DONE_SHORT :: u8(13)
@@ -68,6 +72,7 @@ PORT_ENABLED   :: u32(1) << 1
 PORT_RESET     :: u32(1) << 4
 PORT_POWER     :: u32(1) << 9
 PORT_KEEP      :: u32(0x0E00_C3E0) // the bits a write must repeat
+PORT_NEW       :: u32(1) << 17 // the connection changed
 PORT_CHANGES   :: u32(0x00FE_0000) // cleared by writing ones
 
 // Registers of interrupter 0. xHCI 1.2, 5.5.2

@@ -19,7 +19,7 @@ FAT_US :: u64(60_000_000) // our choice: for one question, however many disk rea
 g_fat: ^nugget.Nugget
 g_fat_shared: ^fat_shared.Shared
 g_fat_asked, g_fat_answered: thread.Signal
-g_fat_partition: ^block.Partition // the only one it can read from now
+g_fat_partition: block.Partition // the only one it can read from now
 
 fat_start :: proc "contextless" () {
 	@(static, rodata) image := #load("../build/fat.exe")
@@ -56,27 +56,27 @@ fat_ask :: proc "contextless" (step: fat_shared.Step) -> bool {
 
 fat_disk_read :: proc "contextless" (first: u64, blocks, into: u32) -> bool {
 	p := g_fat_partition
-	dev := &block.g_devs[p.disk]
 	size := p.last_block - p.first_block + 1
 	if first >= size || u64(blocks) > size - first || into % 512 != 0 ||
-	   u64(into) + u64(blocks) * u64(dev.block_size) > fat_shared.DATA_BYTES {
+	   u64(into) + u64(blocks) * u64(p.block_size) > fat_shared.DATA_BYTES {
 		return false
 	}
-	return block.read(dev, p.first_block + first, blocks, &g_fat_shared.data.bytes[into])
+	return block.read(p.disk, p.first_block + first, blocks, &g_fat_shared.data.bytes[into])
 }
 
 // Opens what `<partition> [path]` names. A space would split the path, so '*', which no FAT name
 // may hold, is typed for it.
 path_open :: proc "contextless" (args: []string) -> bool {
-	partition, number_ok := parse_u64(args[0], 10)
-	if !number_ok || partition >= u64(len(block.g_partitions)) {
+	number, number_ok := parse_u64(args[0], 10)
+	partition, there := block.partition_at(number)
+	if !number_ok || !there {
 		screen.out_puts("No such partition\n")
 		return false
 	}
-	g_fat_partition = &block.g_partitions[partition]
+	g_fat_partition = partition
 	s := g_fat_shared
-	s.block_size = block.g_devs[g_fat_partition.disk].block_size
-	s.blocks = g_fat_partition.last_block - g_fat_partition.first_block + 1
+	s.block_size = partition.block_size
+	s.blocks = partition.last_block - partition.first_block + 1
 	length := copy(s.path[:], args[1]) if len(args) > 1 else 0
 	s.path_count = u32(length)
 	for &c in s.path[:length] {

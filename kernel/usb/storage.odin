@@ -5,15 +5,13 @@ package usb
 // device has one mutex, one command at a time and one buffer for its data. Drivers 6
 
 import "base:intrinsics"
-import "../arch"
 import "../base"
 import "../block"
-import "../memory"
 import "../thread"
 
 BOUNCE_BYTES :: 64 * 1024 // the most one bulk transfer may carry. Drivers 2.3
-READY_MS     :: u64(5_000) // Drivers 6.4
-READY_GAP_MS :: u64(100) // our choice
+READY_TRIES  :: 3 // our choice: the first question after a reset is always refused
+BROKEN_MOST  :: 3 // our choice: failures of the transport before a unit is given up
 
 // Aligned to its size, so that it never crosses a 64 KiB boundary.
 Bounce :: struct #align (BOUNCE_BYTES) {
@@ -22,14 +20,16 @@ Bounce :: struct #align (BOUNCE_BYTES) {
 
 Storage :: struct {
 	mutex:     thread.Mutex,
-	host:      ^Host,
-	number:    u8, // of the device
+	device:    ^Device,
 	interface: u8,
 	into:      u8, // the endpoint addresses
 	out:       u8,
 	tag:       u32,
 	wrappers:  []u8, // the command wrapper, then the status wrapper at WRAPPER_GAP
 	bounce:    []u8,
+	units:     [LUNS_MOST]Unit,
+	waiting:   bit_set[0 ..< LUNS_MOST], // units that are not ready
+	broken:    int, // failures in a row while they were asked
 }
 
 #assert(align_of(Bounce) == BOUNCE_BYTES)
@@ -40,6 +40,7 @@ WRAPPER_GAP :: 64
 Unit :: struct {
 	storage: ^Storage,
 	lun:     u8,
+	disk:    block.Disk, // the zero one until it is ready
 }
 
 Bulk_Endpoint :: struct {
@@ -118,90 +119,114 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 
-	s := &memory.boot_push(Storage, 1)[0]
+	s, bounce := device_push(d, Storage), device_push(d, Bounce)
+	if s == nil || bounce == nil {
+		attach_failed(d.place, "no room for the disk")
+		return
+	}
 	s^ = {
-		host      = d.host,
-		number    = d.number,
+		device    = d,
 		interface = interface,
 		into      = into.address,
 		out       = out.address,
-		wrappers  = d.buffer[d.used:][:WRAPPER_GAP + size_of(Status_Wrapper)],
-		bounce    = memory.boot_push(Bounce, 1)[0].bytes[:],
+		wrappers  = d.buffer[d.taken:][:WRAPPER_GAP + size_of(Status_Wrapper)],
+		bounce    = bounce.bytes[:],
 	}
 
 	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
-	answer := d.buffer[d.used + 128:][:1]
-	d.used += 192 // the wrappers and the answer stay ours
+	answer := d.buffer[d.taken + 128:][:1]
+	d.taken += 192 // the wrappers and the answer stay ours
 	answer[0] = 0
 	units := 1
 	if request(d, 0xA1, GET_MAX_LUN, 0, u16(interface), answer) {
 		units = min(int(answer[0]) + 1, LUNS_MOST)
 	}
 
-	waiting: bit_set[0 ..< LUNS_MOST]
 	for lun in 0 ..< units {
 		inquiry := [6]u8{INQUIRY, 0, 0, 0, INQUIRY_BYTES, 0}
 		// Zero is a direct access device, connected. SCSI Commands Reference Manual J, 3.6.2
 		if storage_command(s, u8(lun), inquiry[:], INQUIRY_BYTES) && s.bounce[0] == 0 {
-			waiting += {lun}
+			s.waiting += {lun}
 		}
 	}
 
-	// All units are asked in turn, so that empty ones cost their time once. Drivers 6.4
-	end := arch.tsc_us() + READY_MS * 1000
-	for {
-		for lun in 0 ..< units {
-			if lun not_in waiting {
-				continue
+	d.storage = s
+	for _ in 0 ..< READY_TRIES {
+		storage_poll(s) or_break
+	}
+}
+
+// Asks the units that are not ready, such as a card reader without a card. True if some are left.
+storage_poll :: proc "contextless" (s: ^Storage) -> bool {
+	for lun in 0 ..< LUNS_MOST {
+		if lun not_in s.waiting {
+			continue
+		}
+		ready := [6]u8{TEST_UNIT_READY, 0, 0, 0, 0, 0}
+		thread.mutex_lock(&s.mutex)
+		_, outcome := storage_transport(s, u8(lun), ready[:], 0)
+		if outcome == .Refused {
+			storage_sense(s, u8(lun))
+		}
+		thread.mutex_unlock(&s.mutex)
+		switch outcome {
+		case .Good:
+			s.waiting -= {lun}
+			unit_open(s, u8(lun))
+			s.broken = 0
+		case .Refused:
+			s.broken = 0
+		case .Broken:
+			s.broken += 1
+			if s.broken == BROKEN_MOST {
+				attach_failed(s.device.place, "a disk does not answer")
+				s.waiting = {}
 			}
-			ready := [6]u8{TEST_UNIT_READY, 0, 0, 0, 0, 0}
-			if _, outcome := storage_transport(s, u8(lun), ready[:], 0); outcome == .Good {
-				waiting -= {lun}
-				unit_open(s, u8(lun))
-			} else if outcome == .Refused {
-				storage_sense(s, u8(lun))
-			}
 		}
-		if waiting == {} {
-			break
+	}
+	return s.waiting != {}
+}
+
+// After leave, so whoever still reads fails soon.
+storage_end :: proc "contextless" (s: ^Storage) {
+	for unit in s.units {
+		if unit.disk != {} {
+			block.unregister(unit.disk)
 		}
-		if arch.tsc_us() >= end {
-			attach_failed(d.place, "a disk is not ready")
-			break
-		}
-		thread.sleep_ms(READY_GAP_MS)
 	}
 }
 
 // Learns the size of a unit and gives it to block.
 unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
-	short := [10]u8{0 = READ_CAPACITY_10}
-	if !storage_command(s, lun, short[:], size_of(Capacity_10)) {
-		base.log_line("WARN", "USB: a disk does not tell its size")
+	last, block_size, ok := unit_size(s, lun)
+	// The size in bytes must fit 64 bits.
+	if !ok || block_size < 512 || block_size > 4096 || block_size & (block_size - 1) != 0 ||
+	   last >= max(u64) / u64(block_size) {
+		base.log_line("WARN", "USB: a disk has no usable size")
 		return
 	}
+	unit := &s.units[lun]
+	unit.storage, unit.lun = s, lun
+	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read})
+	if !ok {
+		base.log_line("WARN", "USB: no room for another disk")
+	}
+}
+
+unit_size :: proc "contextless" (s: ^Storage, lun: u8) -> (last: u64, block_size: u32, ok: bool) {
+	thread.mutex_lock(&s.mutex)
+	defer thread.mutex_unlock(&s.mutex)
+	short := [10]u8{0 = READ_CAPACITY_10}
+	storage_command(s, lun, short[:], size_of(Capacity_10)) or_return
 	answer := (^Capacity_10)(raw_data(s.bounce))
-	last, block_size := u64(answer.last_block), u32(answer.block_size)
+	last, block_size = u64(answer.last_block), u32(answer.block_size)
 	if last == u64(max(u32)) {
 		long := Capacity_Command_16{code = SERVICE_ACTION, action = READ_CAPACITY_16, bytes = size_of(Capacity_16)}
-		if !storage_command(s, lun, ([^]u8)(&long)[:size_of(long)], size_of(Capacity_16)) {
-			base.log_line("WARN", "USB: a disk does not tell its size")
-			return
-		}
+		storage_command(s, lun, ([^]u8)(&long)[:size_of(long)], size_of(Capacity_16)) or_return
 		wide := (^Capacity_16)(raw_data(s.bounce))
 		last, block_size = u64(wide.last_block), u32(wide.block_size)
 	}
-	// The size in bytes must fit 64 bits.
-	if block_size < 512 || block_size > 4096 || block_size & (block_size - 1) != 0 ||
-	   last >= max(u64) / u64(block_size) {
-		base.log_line("WARN", "USB: a disk has an unsupported size")
-		return
-	}
-	unit := &memory.boot_push(Unit, 1)[0]
-	unit^ = {s, lun}
-	if block.register("usb", unit, block_size, last + 1, storage_read) == nil {
-		base.log_line("WARN", "USB: no room for another disk")
-	}
+	return last, block_size, true
 }
 
 // A block.Read_Proc.
@@ -274,16 +299,16 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 		command_bytes = u8(len(command)),
 	}
 	copy(wrapper.command[:], command)
-	sent, result := s.host.bulk(s.host, s.number, s.out, s.wrappers[:size_of(Command_Wrapper)])
+	sent, result := storage_bulk(s, s.out, s.wrappers[:size_of(Command_Wrapper)])
 	if result != .Done || sent != size_of(Command_Wrapper) {
 		storage_recover(s)
 		return 0, .Broken
 	}
 
 	if bytes > 0 {
-		moved, result = s.host.bulk(s.host, s.number, s.into, s.bounce[:bytes])
+		moved, result = storage_bulk(s, s.into, s.bounce[:bytes])
 		// A device may end its data early with a stall; the status still follows.
-		if result == .Failed || (result == .Stalled && !endpoint_unhalt(s, s.into)) {
+		if result == .Failed || (result == .Stalled && !endpoint_unhalt(s.device, s.into)) {
 			storage_recover(s)
 			return 0, .Broken
 		}
@@ -291,9 +316,9 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 
 	buffer := s.wrappers[WRAPPER_GAP:][:size_of(Status_Wrapper)]
 	got: int
-	got, result = s.host.bulk(s.host, s.number, s.into, buffer)
-	if result == .Stalled && endpoint_unhalt(s, s.into) {
-		got, result = s.host.bulk(s.host, s.number, s.into, buffer)
+	got, result = storage_bulk(s, s.into, buffer)
+	if result == .Stalled && endpoint_unhalt(s.device, s.into) {
+		got, result = storage_bulk(s, s.into, buffer)
 	}
 	status := (^Status_Wrapper)(raw_data(buffer))
 	if result != .Done || got != size_of(Status_Wrapper) || status.signature != STATUS_SIGNATURE ||
@@ -308,13 +333,11 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 // Reset recovery. USB Mass Storage Class Bulk-Only Transport 1.0, 5.3.4
 storage_recover :: proc "contextless" (s: ^Storage) {
 	base.log_line("WARN", "USB: resetting a disk")
-	s.host.control(s.host, s.number, {0x21, BULK_ONLY_RESET, 0, u16(s.interface), 0}, nil)
-	endpoint_unhalt(s, s.into)
-	endpoint_unhalt(s, s.out)
+	request(s.device, 0x21, BULK_ONLY_RESET, 0, u16(s.interface))
+	endpoint_unhalt(s.device, s.into)
+	endpoint_unhalt(s.device, s.out)
 }
 
-// Both ends forget the stall and start their data toggle over. USB 2.0, 9.4.1 and 9.4.5
-endpoint_unhalt :: proc "contextless" (s: ^Storage, address: u8) -> bool {
-	return s.host.bulk_reset(s.host, s.number, address) &&
-	       s.host.control(s.host, s.number, {0x02, CLEAR_FEATURE, ENDPOINT_HALT, u16(address), 0}, nil)
+storage_bulk :: proc "contextless" (s: ^Storage, address: u8, data: []u8) -> (int, Result) {
+	return s.device.host.bulk(s.device.host, s.device.number, address, data)
 }

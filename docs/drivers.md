@@ -19,11 +19,13 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 | `usb` | Descriptors, requests, hubs, HID | Which controller carries a transfer |
 | `input` | Keys and pointer motion | USB |
 
-- **2.1 Host:** `usb` defines `Host`, a table of procedures that a controller driver fills in: address a device, correct its packet size, mark it as a hub, carry a control transfer, open an endpoint, and ask for the next report from one. `xhci` imports `usb`, as `nvme` imports `block`.
-- **2.2 Attaching:** for every port with a device the controller driver calls `usb.attach`. `usb` addresses it, reads its descriptors and picks a class driver. A hub attaches what is behind it the same way, up to the five hubs in a row that USB allows.
-- **2.3 Transfers:** control and bulk transfers wait for their answer. One runs at a time for each device, and never on the thread that handles reports. Bulk data stays inside one 64 KiB block of memory. After a bulk transfer that is not `Done`, `bulk_reset` comes before the next.
+- **2.1 Host:** `usb` defines `Host`, a table of procedures that a controller driver fills in: look at and reset a port, address a device, carry transfers, ask for reports, and let go of a device. `xhci` imports `usb`, as `nvme` imports `block`.
+- **2.2 Ports:** one thread looks at every port that reports a change, of controllers and hubs alike. It ends the device that left, waits for the connection to settle, and starts the new one. A device that fails twice is left alone until it is unplugged. Up to five hubs may follow each other, as USB allows.
+- **2.3 Transfers:** control and bulk transfers wait for their answer. One runs at a time for each device, and never on the thread that handles reports. Bulk data stays inside one 64 KiB block of memory. After a bulk transfer that is not `Done`, `bulk_reset` comes before the next. If no answer comes, the endpoint is stopped and only that transfer is lost.
 - **2.4 Reports** do not wait. The controller driver calls `usb.report_arrived` for each finished one; the class driver reads it, pushes events to `input` and asks for the next.
 - **2.5 Trust:** a descriptor is read with `Reader`. A length that does not fit ends the parse of that device and no other.
+- **2.6 Leaving:** first all transfers of the device fail and its held keys are let go, then its disks leave `block`, then the controller frees the slot. Only then is its memory used again.
+- **2.7 Memory:** each device has one arena (Foundations 1.1) for its rings, buffers and drivers. The number of devices is fixed at boot.
 
 ## 3 Input
 
@@ -40,17 +42,18 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 ## 5 Partitions
 
-- **5.1** `block` reads the GUID Partition Table of every disk once, after the drivers have started.
+- **5.1** `block` reads the GUID Partition Table of a disk once, when the disk is registered. A partition keeps its number until its disk leaves.
 - **5.2** A table counts only if its signature, its sizes and both of its checksums are right. If the first copy is bad, the copy at the end of the disk is tried.
 - **5.3** A partition must lie inside its disk and within the usable range the table states, or it is skipped.
 - **5.4** Nothing is written, not even to repair a bad copy.
+- **5.5** Disks come and go, so everyone but the drivers holds a `Disk` handle (Foundations 4.1). A read through an old one fails. A disk leaves only after its last read has returned.
 
 ## 6 USB storage
 
 - **6.1** Bulk-Only Transport with transparent SCSI commands, one command at a time. A disk goes to `block` like any other.
 - **6.2** The only commands sent are those that ask and those that read. None that writes, formats or ejects is in the source.
 - **6.3** Every answer is checked: signature, tag, residue. A stall that cuts the data short is cleared and the status read; after a bad answer or none, the device gets the reset recovery its specification describes. A command that fails is tried once more.
-- **6.4** A disk that is not ready is asked again for a few seconds, then skipped.
+- **6.4** A unit that is not ready, such as a card reader without a card, is asked again every second and holds up nothing else.
 
 ## 7 HID reports
 

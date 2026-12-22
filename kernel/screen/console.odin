@@ -55,8 +55,6 @@ g_x, g_y: int // where the next character goes, always inside the grid
 g_cursor: int // the cell the cursor was last drawn in
 @(private)
 g_fg, g_bg: u8
-@(private)
-g_input: string // where typing comes from, for the status bar
 
 // Held while the console changes or is drawn, but not in a panic: whoever has it is stopped.
 @(private)
@@ -79,8 +77,7 @@ console_leave :: proc "contextless" () {
 }
 
 // After gfx_init.
-con_init :: proc "contextless" (input: string) {
-	g_input = input
+con_init :: proc "contextless" () {
 	g_top = CON_TOP
 	con_set_color(COL_LTGRAY, COL_BLACK)
 	if g_fb.base == nil {
@@ -185,7 +182,6 @@ con_status_update :: proc "contextless" () {
 	clock_format(&clock)
 	con_status_put(1, "RAGNAROK v0.1", COL_YELLOW)
 	con_status_put((g_cols - len(clock)) / 2, string(clock[:]), COL_WHITE)
-	con_status_put(g_cols - 1 - len(g_input), g_input, COL_LTGREEN)
 }
 
 // Draws the cells that changed, and the cursor.

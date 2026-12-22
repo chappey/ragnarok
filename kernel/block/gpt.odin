@@ -1,11 +1,10 @@
 /*
-The GUID Partition Table of every disk. main calls partitions_find once after the
-drivers have started, then reads g_partitions. Drivers 5
+The GUID Partition Table of a disk, read when the disk is registered. Drivers 5
 */
 package block
 
 import "../base"
-import "../memory"
+import "../thread"
 import "../uefi"
 
 @(private)
@@ -20,7 +19,8 @@ GPT_ENTRIES_MOST :: 1024 // our choice; partitioning tools make 128
 GPT_NAME_UNITS :: 36
 
 Partition :: struct {
-	disk:        int, // index into g_devs
+	disk:        Disk, // the zero one while the row is free
+	block_size:  u32, // of the disk
 	type_guid:   uefi.GUID,
 	unique_guid: uefi.GUID,
 	first_block: u64,
@@ -28,56 +28,81 @@ Partition :: struct {
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
 }
 
-g_partitions: []Partition // as many as the first pass counts
+PARTITIONS_MOST :: GPT_ENTRIES_MOST // our choice: any one disk fits
 
 @(private)
-g_found: int
-@(private)
-g_block: [4096]u8 // the one block being looked at
+g_partitions: [PARTITIONS_MOST]Partition
 
-// Counts the partitions, takes their storage from the boot arena, then reads them again.
-partitions_find :: proc "contextless" () {
-	gpt_scan()
-	if g_found == 0 {
+// One table is read at a time, into here.
+@(private)
+g_mutex: thread.Mutex
+@(private)
+g_found: [GPT_ENTRIES_MOST]Partition
+@(private)
+g_block: [4096]u8
+
+// Partitions keep their number as long as their disk is there.
+partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
+	interrupts := base.lock(&g_lock)
+	defer base.unlock(&g_lock, interrupts)
+	if number >= PARTITIONS_MOST || g_partitions[number].disk == {} {
 		return
 	}
-	g_partitions = memory.boot_push(Partition, g_found)
-	g_found = 0
-	gpt_scan()
-	g_partitions = g_partitions[:min(g_found, len(g_partitions))]
+	return g_partitions[number], true
 }
 
 // Drivers 5.2: the copy at the end of the disk stands in for a bad first one.
 @(private)
-gpt_scan :: proc "contextless" () {
-	report := g_partitions == nil // say what is wrong once, not on both passes
-	for disk in 0 ..< g_count {
-		dev := &g_devs[disk]
-		if dev.block_size < 512 || dev.block_size > len(g_block) || dev.total_blocks < 3 {
-			continue
+partitions_add :: proc "contextless" (disk: Disk) {
+	thread.mutex_lock(&g_mutex)
+	defer thread.mutex_unlock(&g_mutex)
+	_, dev, there := disk_at(u64(disk.row))
+	if !there || dev.block_size < 512 || dev.block_size > len(g_block) || dev.total_blocks < 3 {
+		return
+	}
+	found, skipped, ok := table_read(disk, dev, 1)
+	if !ok {
+		found, skipped, ok = table_read(disk, dev, dev.total_blocks - 1)
+		base.log_line("WARN" if ok else "INFO", "GPT: bad first table, using the backup" if ok else "GPT: a disk has no usable table")
+	}
+	if skipped > 0 {
+		base.log_line("WARN", "GPT: skipped a partition outside its usable range")
+	}
+	if !ok {
+		return
+	}
+	interrupts := base.lock(&g_lock)
+	added := 0
+	for &row in g_partitions {
+		if added < found && row.disk == {} {
+			row = g_found[added]
+			added += 1
 		}
-		skipped, ok := table_read(disk, 1)
-		if !ok {
-			skipped, ok = table_read(disk, dev.total_blocks - 1)
-			if report {
-				base.log_line("WARN" if ok else "INFO", "GPT: bad first table, using the backup" if ok else "GPT: a disk has no usable table")
-			}
-		}
-		if report && skipped > 0 {
-			base.log_line("WARN", "GPT: skipped a partition outside its usable range")
+	}
+	base.unlock(&g_lock, interrupts)
+	if added < found {
+		base.log_line("WARN", "GPT: no room for all partitions")
+	}
+}
+
+// Under g_lock.
+@(private)
+partitions_remove :: proc "contextless" (disk: Disk) {
+	for &row in g_partitions {
+		if row.disk == disk {
+			row = {}
 		}
 	}
 }
 
 /*
-Checks the table whose header is at `lba` and takes its partitions, or none of them.
+Checks the table whose header is at `lba` and puts its partitions into g_found.
 https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
 */
 @(private)
-table_read :: proc "contextless" (disk: int, lba: u64) -> (skipped: int, ok: bool) {
-	dev := &g_devs[disk]
+table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, skipped: int, ok: bool) {
 	block_size := u64(dev.block_size)
-	if !read(dev, lba, 1, &g_block) {
+	if !read(disk, lba, 1, &g_block) {
 		return
 	}
 	r := base.Reader{data = g_block[:block_size]}
@@ -125,18 +150,16 @@ table_read :: proc "contextless" (disk: int, lba: u64) -> (skipped: int, ok: boo
 	}
 
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
-	found_before := g_found
 	crc := max(u32)
 	for index in 0 ..< blocks {
-		if !read(dev, entries_lba + index, 1, &g_block) {
-			g_found = found_before
-			return 0, false
+		if !read(disk, entries_lba + index, 1, &g_block) {
+			return 0, 0, false
 		}
 		used := min(bytes - index * block_size, block_size)
 		crc = crc32_add(crc, g_block[:used])
 		for at := u64(0); at < used; at += u64(entry_size) {
 			e := base.Reader{data = g_block[at:][:entry_size]}
-			p := Partition{disk = disk}
+			p := Partition{disk = disk, block_size = dev.block_size}
 			p.type_guid = guid_read(&e)
 			p.unique_guid = guid_read(&e)
 			p.first_block = base.reader_read(&e, u64)
@@ -157,17 +180,14 @@ table_read :: proc "contextless" (disk: int, lba: u64) -> (skipped: int, ok: boo
 				}
 				c = u8(unit) if unit >= 0x20 && unit <= 0x7E else '?'
 			}
-			if g_found < len(g_partitions) {
-				g_partitions[g_found] = p
-			}
-			g_found += 1
+			g_found[found] = p // no more than entries, which are at most GPT_ENTRIES_MOST
+			found += 1
 		}
 	}
 	if ~crc != entries_crc {
-		g_found = found_before
-		return 0, false
+		return 0, 0, false
 	}
-	return skipped, true
+	return found, skipped, true
 }
 
 @(private)

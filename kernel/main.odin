@@ -7,7 +7,6 @@ import "uefi"
 import "acpi"
 import "memory"
 import "pci"
-import "block"
 import "hda"
 import "input"
 import "nvme"
@@ -121,22 +120,8 @@ kernel_main :: proc "c" () -> ! {
 	nvme.init()
 	input.init()
 	xhci.init()
-	base.log_prefix("INFO")
-	base.log_puts("USB keyboards=")
-	base.log_put_u64(u64(usb.g_keyboards))
-	base.log_putc('\n')
-	base.log_prefix("INFO")
-	base.log_puts("Storage block_devs=")
-	base.log_put_u64(u64(block.g_count))
-	base.log_putc('\n')
-
+	usb.start()
 	hda.init()
-
-	block.partitions_find()
-	base.log_prefix("INFO")
-	base.log_puts("GPT partitions=")
-	base.log_put_u64(u64(len(block.g_partitions)))
-	base.log_putc('\n')
 
 	fb := g_framebuffer
 	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
@@ -144,7 +129,7 @@ kernel_main :: proc "c" () -> ! {
 		fb.pixels = nil
 	}
 	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
-	screen.con_init("[USB]" if usb.g_keyboards > 0 else "[SER]")
+	screen.con_init()
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	fat_start() // last, as nuggets share the page tables the kernel has now

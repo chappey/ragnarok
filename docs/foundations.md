@@ -14,6 +14,7 @@ There is no general-purpose allocator. Memory is grouped by when it dies, and ea
 |---|---|---|
 | Forever | Boot | Device queues, tables, the storage of every pool |
 | One system call or interrupt | Scratch, one per core, rewound on exit | Copied paths, temporary lists |
+| One USB device | Device, one a row, empty again when it is unplugged | Its rings, buffers and drivers |
 | One nugget (section 13) | None: its memory is fixed at its start | Its image, its stack, what it shares |
 
 Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
@@ -61,7 +62,7 @@ These hold for every structure below.
 
 ## 4 Pool
 
-Rows that come and go one at a time. Nothing does yet: a nugget's handles are fixed, so they are plain indexes.
+Rows that come and go one at a time. Disks are the only ones so far, in `kernel/block`, few enough that a free row is found by looking at each. Everything below is for the second user.
 
 - **4.1 Handle:** a 32-bit index and a 32-bit generation. Anything that outlives a procedure, or crosses into a program, is a handle and not a bare index.
 - **4.2 Generation:** odd while the row is in use, even while it is free. Adding and removing each raise it by one. Zero is therefore free, and the zero handle is invalid.

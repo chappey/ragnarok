@@ -280,14 +280,11 @@ monitor_pci :: proc "contextless" (_: []string) {
 }
 
 monitor_disks :: proc "contextless" (_: []string) {
-	screen.out_puts("Block devices (")
-	screen.out_put_u64(u64(block.g_count))
-	screen.out_puts(" found):\n")
-	for i := 0; i < block.g_count; i += 1 {
-		d := &block.g_devs[i]
+	for i in u64(0) ..< block.DISKS_MOST {
+		_, d := block.disk_at(i) or_continue
 		mib := (d.total_blocks * u64(d.block_size)) / (1024 * 1024)
 		screen.out_puts("  [")
-		screen.out_put_u64(u64(i))
+		screen.out_put_u64(i)
 		screen.out_puts("] ")
 		screen.out_puts(d.name)
 		screen.out_puts("  ")
@@ -301,14 +298,15 @@ monitor_disks :: proc "contextless" (_: []string) {
 }
 
 monitor_parts :: proc "contextless" (_: []string) {
-	for &p, number in block.g_partitions {
-		screen.out_puts("  ["); screen.out_put_u64(u64(number))
+	for number in u64(0) ..< block.PARTITIONS_MOST {
+		p := block.partition_at(number) or_continue
+		screen.out_puts("  ["); screen.out_put_u64(number)
 		screen.out_puts("] disk ")
-		screen.out_put_u64(u64(p.disk))
+		screen.out_put_u64(u64(p.disk.row))
 		screen.out_puts("  block ")
 		screen.out_put_u64(p.first_block)
 		screen.out_puts("  ")
-		screen.out_put_u64((p.last_block - p.first_block + 1) / u64((1 << 20) / block.g_devs[p.disk].block_size))
+		screen.out_put_u64((p.last_block - p.first_block + 1) / u64((1 << 20) / p.block_size))
 		screen.out_puts(" MiB  ")
 		for c in p.name {
 			if c == 0 {break}
@@ -326,12 +324,12 @@ monitor_sector :: proc "contextless" (args: []string) {
 	}
 	disk, disk_ok := parse_u64(args[0], 10)
 	lba, lba_ok := parse_u64(args[1], 10)
-	if !disk_ok || !lba_ok || disk >= u64(block.g_count) || lba >= block.g_devs[disk].total_blocks {
+	handle, dev, there := block.disk_at(disk)
+	if !disk_ok || !lba_ok || !there || lba >= dev.total_blocks {
 		screen.out_puts("No such sector\n")
 		return
 	}
-	dev := &block.g_devs[disk]
-	if !block.read(dev, lba, 1, &sector) {
+	if !block.read(handle, lba, 1, &sector) {
 		screen.out_puts("Read failed\n")
 		return
 	}

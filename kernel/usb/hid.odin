@@ -3,7 +3,6 @@ package usb
 
 import "../base"
 import "../input"
-import "../memory"
 
 INTERFACES_MOST :: 8 // HID interfaces of one device; a gaming keyboard or a receiver has two or three
 REPORT_DESCRIPTOR_MOST :: 1536 // our choice: twice what an elaborate receiver sends
@@ -98,18 +97,7 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		if interface.address == 0 {
 			continue
 		}
-		pipe := &memory.boot_push(Pipe, 1)[0]
-		pipe^ = {
-			host     = d.host,
-			device   = d.number,
-			endpoint = interface.address & 0xF,
-			interval = interface.interval,
-			packet   = interface.packet & 0x7FF,
-			burst    = u8(interface.packet >> 11) & 3,
-		}
-		if d.host.pipe_open(d.host, pipe) {
-			interface.pipe = pipe
-		}
+		interface.pipe = device_pipe(d, interface.address, interface.interval, interface.packet)
 	}
 	for interface in found[:count] {
 		if interface.pipe != nil {
@@ -122,7 +110,7 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	pipe, number := interface.pipe, u16(interface.number)
 	// The descriptor is read where the reports will go, which leaves the configuration whole.
-	free := d.buffer[d.used:]
+	free := d.buffer[d.taken:]
 	layout: Layout
 	usable := false
 	bytes := int(interface.descriptor)
@@ -156,16 +144,13 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	}
 	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. HID 1.11, 7.2.4
 
-	pipe.hid = &memory.boot_push(Hid, 1)[0]
+	pipe.hid = device_push(d, Hid)
+	if pipe.hid == nil {
+		return
+	}
 	pipe.hid.layout = layout
 	pipe.report = free[:size]
-	d.used = min(d.used + (size + 63) &~ 63, len(d.buffer))
-	for field in layout.fields[:layout.field_count] {
-		if field.page == PAGE_KEYBOARD {
-			g_keyboards += 1
-			break
-		}
-	}
+	d.taken = min(d.taken + (size + 63) &~ 63, len(d.buffer))
 	d.host.pipe_ask(d.host, pipe)
 }
 
@@ -209,6 +194,20 @@ hid_report :: proc "contextless" (hid: ^Hid, report: []u8) {
 	}
 	if values.wheel != 0 {
 		input.push(input.Wheel{lines = values.wheel})
+	}
+}
+
+hid_release :: proc "contextless" (hid: ^Hid) {
+	keys, buttons := keys_down(hid), buttons_down(hid)
+	for usage in 0 ..< 256 {
+		if key_in(keys, usage) {
+			input.push(input.Key{usage = u8(usage)})
+		}
+	}
+	for i in u8(0) ..< 32 {
+		if buttons & (1 << i) != 0 {
+			input.push(input.Button{number = i + 1})
+		}
 	}
 }
 

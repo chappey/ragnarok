@@ -4,6 +4,7 @@ package xhci
 import "base:intrinsics"
 import "../base"
 import "../memory"
+import "../thread"
 import "../usb"
 
 // The procedures of usb.Host. Drivers 2.1
@@ -37,20 +38,25 @@ input_endpoint :: proc "contextless" (c: ^Controller, slot: ^Slot, endpoint, typ
 }
 
 // xHCI 1.2, 4.3.2 to 4.3.4, and 6.2.2 for the slot
-device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place) -> (device: u8, ok: bool) {
+device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage: ^base.Arena) -> (device: u8, ok: bool) {
 	c := (^Controller)(host)
+	pages := base.arena_push(storage, 3 * memory.PAGE_SIZE, memory.PAGE_SIZE)
+	if pages == nil {
+		return
+	}
 	number := command(c, 0, TRB_ENABLE_SLOT) or_return
 	if number == 0 || int(number) >= len(c.slots) {
 		return
 	}
 	slot := &c.slots[number]
 	slot^ = {
-		place  = place,
-		input  = memory.boot_push_pages(1),
-		output = memory.boot_push_pages(1),
-		last   = 1,
+		place   = place,
+		storage = storage,
+		input   = u64(uintptr(raw_data(pages))),
+		output  = u64(uintptr(raw_data(pages))) + memory.PAGE_SIZE,
+		last    = 1,
 	}
-	ring_init(&slot.control)
+	ring_init(&slot.control, slot.output + memory.PAGE_SIZE)
 	c.contexts[number] = slot.output
 
 	packet := u32(8)
@@ -64,8 +70,47 @@ device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place) -> (dev
 	input_word(c, slot, 1, 2)^ = u32(place.translator) | u32(place.translator_port) << 8
 	input_endpoint(c, slot, 1, 4, packet, 0, &slot.control)
 	input_word(c, slot, 2, 4)^ = 8 // the usual length of a transfer
-	command(c, slot.input, TRB_ADDRESS_DEVICE | u32(number) << 24) or_return
-	return number, true
+	_, ok = command(c, slot.input, TRB_ADDRESS_DEVICE | u32(number) << 24)
+	return number, ok
+}
+
+// The thread that takes reports lets go of the pipes, so that none is used by both.
+device_leave :: proc "contextless" (host: ^usb.Host, device: u8) {
+	c := (^Controller)(host)
+	slot := &c.slots[device]
+	intrinsics.atomic_store(&slot.gone, true)
+	intrinsics.atomic_store(&slot.leaving, true)
+	intrinsics.atomic_store(&c.leaving, true)
+	thread.raise(&g_signal)
+	thread.wait(&slot.left)
+}
+
+// Every endpoint must have stopped before its slot is disabled. xHCI 1.2, 4.6.4
+device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
+	c := (^Controller)(host)
+	slot := &c.slots[device]
+	for endpoint in 1 ..= slot.last {
+		if endpoint == 1 || slot.rings[endpoint].trbs != nil {
+			command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
+		}
+	}
+	command(c, 0, TRB_DISABLE_SLOT | u32(device) << 24) or_return
+	c.contexts[device] = 0
+	slot^ = {}
+	return true
+}
+
+// Waits for the transfer just started. If nothing comes the endpoint is stopped, and what it still
+// reports arrives before the answer to that. xHCI 1.2, 4.6.9 and 4.6.10
+transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
+	doorbell(c, device, endpoint)
+	if reply_wait(&slot.reply) {
+		return slot.reply.code != GONE
+	}
+	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | device << 24)
+	endpoint_reset(c, slot, device, endpoint, ring)
+	thread.wait(&slot.reply.signal, 1) // forgets it
+	return false
 }
 
 // xHCI 1.2, 6.2.3.3
@@ -100,7 +145,7 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	if len(data) > 0 {
 		stage = 3 if reads else 2
 	}
-	if slot.reply.lost {
+	if intrinsics.atomic_load(&slot.gone) {
 		return false
 	}
 	ring_push(&slot.control, transmute(u64)setup, 8, TRB_SETUP | TRB_IMMEDIATE | stage << 16)
@@ -109,8 +154,7 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	}
 	// The status goes the other way than the data did.
 	ring_push(&slot.control, 0, 0, TRB_STATUS | TRB_INTERRUPT | (0 if reads && len(data) > 0 else TRB_IN))
-	doorbell(c, u32(device), 1)
-	if !reply_wait(&slot.reply) {
+	if !transfer_wait(c, slot, u32(device), 1, &slot.control) {
 		return false
 	}
 	if slot.reply.code == DONE || slot.reply.code == DONE_SHORT {
@@ -133,7 +177,11 @@ endpoint_open :: proc "contextless" (c: ^Controller, device, endpoint, type, pac
 	if endpoint < 2 || slot.rings[endpoint].trbs != nil {
 		return false
 	}
-	ring_init(&slot.rings[endpoint])
+	page := base.arena_push(slot.storage, memory.PAGE_SIZE, memory.PAGE_SIZE)
+	if page == nil {
+		return false
+	}
+	ring_init(&slot.rings[endpoint], u64(uintptr(raw_data(page))))
 	slot.last = max(slot.last, endpoint)
 	input_begin(c, slot, 1 << 0 | 1 << endpoint)
 	input_slot(c, slot)
@@ -176,12 +224,11 @@ bulk :: proc "contextless" (host: ^usb.Host, device, address: u8, data: []u8) ->
 	slot := &c.slots[device]
 	endpoint := endpoint_index(address)
 	start := u64(uintptr(raw_data(data)))
-	if slot.reply.lost || len(data) == 0 || start >> 16 != (start + u64(len(data)) - 1) >> 16 {
+	if intrinsics.atomic_load(&slot.gone) || len(data) == 0 || start >> 16 != (start + u64(len(data)) - 1) >> 16 {
 		return 0, .Failed
 	}
 	ring_push(&slot.rings[endpoint], start, u32(len(data)), TRB_NORMAL | TRB_INTERRUPT | TRB_SHORT)
-	doorbell(c, u32(device), endpoint)
-	if !reply_wait(&slot.reply) {
+	if !transfer_wait(c, slot, u32(device), endpoint, &slot.rings[endpoint]) {
 		return 0, .Failed
 	}
 	moved = len(data) - min(int(slot.reply.left), len(data))
