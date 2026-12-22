@@ -5,7 +5,7 @@ other programs as tiles. It needs nothing of them, and can start again at any ti
 package desktop
 
 import "base:intrinsics"
-import "../door"
+import "../../userspace/lib/sys"
 import "../font"
 import "../window"
 
@@ -28,7 +28,7 @@ nugget_main :: proc "c" (memory: ^window.Desktop) -> ! {
 	file := ([^]u8)(uintptr(d) + uintptr(d.font_at))[:d.font_bytes]
 	if !font.text_open(&g_text, file, clamp(g_screen.h / 54, 14, 48)) || g_screen.w > LINE_MOST {
 		for {
-			door.wait(window.WAKE)
+			sys.event_wait(window.WAKE)
 		}
 	}
 	g_bar.h = g_text.height + 4
@@ -53,7 +53,7 @@ nugget_main :: proc "c" (memory: ^window.Desktop) -> ! {
 		}
 		g_dirty_count = 0
 		now := (u64(intrinsics.read_cycle_counter()) - d.clock_start) * 1000 / d.clock_khz
-		door.wait(window.WAKE, (now / 1_000_000 + 1) * 1_000_000)
+		sys.event_wait(window.WAKE, (now / 1_000_000 + 1) * 1_000_000)
 	}
 }
 
@@ -163,7 +163,7 @@ ours :: proc "contextless" (key: u8) -> bool {
 	case KEY_Q:
 		if w >= 0 && shift && g_modifiers & SUPER != 0 {
 			d.end[w] = true
-			door.raise(window.KERNEL)
+			sys.event_raise(window.KERNEL)
 		} else {
 			send(w, {kind = .Close})
 		}
@@ -176,7 +176,7 @@ ours :: proc "contextless" (key: u8) -> bool {
 send :: proc "contextless" (w: int, event: window.Event) {
 	if w >= 0 {
 		window.push(&the_window(w).events, event)
-		door.raise(u32(window.ASK + w))
+		sys.event_raise(sys.Handle(window.ASK + w))
 	}
 }
 

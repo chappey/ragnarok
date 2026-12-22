@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,door,desktop,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,desktop,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -121,11 +121,11 @@ build_kernel :: proc(debug := false) {
 // kernel's, and the stack is all it will ever have.
 build_nugget :: proc(name: string) {
 	object, program := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
-	run({NASM, "-f", "win64", "nuggets/door/door.asm", "-o", "build/door.obj"})
+	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
 	run(concat({"odin", "build", fmt.tprintf("nuggets/%s", name), fmt.tprintf("-out:%s", object)}, FLAGS))
 	run({
 		LLD_LINK, "/subsystem:native", "/entry:nugget_main", "/nodefaultlib", "/fixed",
-		"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:%s", program), object, "build/door.obj",
+		"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:%s", program), object, "build/sys.obj",
 	})
 }
 

@@ -10,13 +10,13 @@ import "base:intrinsics"
 WINDOWS :: 5 // our choice: the monitor, then four programs
 
 // Handles of a program
-ASKED   :: 0 // to it: an event, another size, or something else that it takes part in
-CHANGED :: 1 // from it: something of the window is new
+ASKED   :: 1 // to it: an event, another size, or something else that it takes part in
+CHANGED :: 2 // from it: something of the window is new
 
 // Handles of the desktop, before one for each window that raises ASKED
-WAKE   :: 0
-KERNEL :: 1 // from it: a size, or a window to end
-ASK    :: 2
+WAKE   :: 1
+KERNEL :: 2 // from it: a size, or a window to end
+ASK    :: 3
 
 Kind :: enum u8 {
 	None,

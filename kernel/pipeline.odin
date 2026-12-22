@@ -4,7 +4,6 @@ import "base:intrinsics"
 import "arch"
 import "line"
 import "memory"
-import "nugget"
 import "screen"
 import "thread"
 import tools "../nuggets/tools/shared"
@@ -21,7 +20,7 @@ FEED_BYTES  :: 16 * 1024 // our choice: input that is worth waking a tool for
 POLL_US     :: u64(100_000) // our choice: how soon Ctrl+C is seen
 
 Slot :: struct {
-	nugget: ^nugget.Nugget,
+	nugget: ^Nugget,
 	talk:   ^tools.Talk,
 	wake:   thread.Event,
 	tool:   ^tools.Tool, // that it is now
@@ -58,8 +57,8 @@ pipeline_start :: proc "contextless" () {
 		slot.talk = (^tools.Talk)(raw_data(talk))
 		input := ([^]u8)(g_pipes[i])[:size_of(tools.Pipe)]
 		output := ([^]u8)(g_pipes[i + 1])[:size_of(tools.Pipe)]
-		handles := [3]^thread.Event{tools.WAKE = &slot.wake, tools.BEFORE = &g_tools_wake, tools.AFTER = &g_tools_wake}
-		slot.nugget = nugget.start("tool", image, handles[:], {talk, .Write}, {input, .Write}, {output, .Write}, {pages(tools.WORK_BYTES), .Write})
+		handles := [4]^thread.Event{tools.WAKE = &slot.wake, tools.BEFORE = &g_tools_wake, tools.AFTER = &g_tools_wake}
+		slot.nugget = nugget_start("tool", image, handles[:], {talk, {.Read, .Write}}, {input, {.Read, .Write}}, {output, {.Read, .Write}}, {pages(tools.WORK_BYTES), {.Read, .Write}})
 	}
 	g_first = STAGES_MOST
 }
@@ -202,7 +201,7 @@ slot_prepare :: proc "contextless" (slot: ^Slot, words: []string, reads_files: b
 	if slot.tool == nil {
 		return complain("Unknown: ", words[0], " (try help)\n")
 	}
-	nugget.stop(slot.nugget)
+	nugget_stop(slot.nugget)
 	slot.talk^ = {}
 	used, paths := 0, 0
 	kinds := tools.Words{tool = slot.tool}
@@ -246,7 +245,7 @@ tools_begin :: proc "contextless" (first: int) {
 		header_clear(g_pipes[i + 1])
 	}
 	for i in first ..< STAGES_MOST {
-		nugget.restart(g_slots[i].nugget)
+		nugget_restart(g_slots[i].nugget)
 	}
 }
 
@@ -283,7 +282,7 @@ tools_end :: proc "contextless" () {
 		g_failed |= bool(slot.talk.failed)
 	}
 	for &slot in g_slots[g_first:] {
-		nugget.stop(slot.nugget)
+		nugget_stop(slot.nugget)
 	}
 	g_first = STAGES_MOST
 }
@@ -405,7 +404,7 @@ tools_drain :: proc "contextless" () -> (moved: bool) {
 		moved = true
 	}
 	for &slot in g_slots[g_first:] {
-		if nugget.has_ended(slot.nugget) && !g_failed {
+		if nugget_has_ended(slot.nugget) && !g_failed {
 			complain(slot.tool.name, " failed\n")
 		}
 	}

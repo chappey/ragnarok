@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`; section 11 is `kernel/thread`, and section 13 is `kernel/nugget`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`; section 11 is `kernel/thread`, and section 13 is `kernel/task`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -15,7 +15,7 @@ There is no general-purpose allocator. Memory is grouped by when it dies, and ea
 | Forever | Boot | Device queues, tables, the storage of every pool |
 | One system call or interrupt | Scratch, one per core, rewound on exit | Copied paths, temporary lists |
 | One USB device | Device, one a row, empty again when it is unplugged | Its rings, buffers and drivers |
-| One nugget (section 13) | None: its memory is fixed at its start, but for its page tables, which are single pages up to a limit | Its image, its stack, what it shares |
+| One task (section 13) | None: pages up to its limit, all given back when it ends | Its image, its stack, its page tables, its regions |
 
 Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
 
@@ -39,11 +39,11 @@ A capacity guessed in the source is wrong on the next machine. A table that grow
 
 ### 1.4 Full
 
-Every insertion can fail, and reports it to its caller. The kernel never ends one nugget to make room for another, and a nugget cannot make the kernel spend memory.
+Every insertion can fail, and reports it to its caller. The kernel never ends one task to make room for another, and a task cannot make the kernel spend memory beyond its own limit.
 
 ### 1.5 Programs
 
-A program is a nugget (section 13). It never grows: there is no call for memory and no `malloc`.
+A program is a task (section 13). It can ask for whole regions up to its limit and uses each linearly. There is no `malloc`.
 
 ## 2 Layout
 
@@ -132,11 +132,10 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 
 | Structure | Instead |
 |---|---|
-| Balanced tree | Not needed: a nugget has three address ranges, fixed at its start. |
+| Balanced tree | Not needed: a task has at most 64 mappings, few enough to look at each. |
 | Timer heap | A small array of deadlines per core |
 | Hash table | Added with the page cache, its first user |
 | Growable array | Section 1.3 |
-| Reference count | Handles go stale safely. Memory shared between processes will need a count. |
 
 A structure starts inside its first user and moves to `base` when a second one needs it. Then it gets a section here.
 
@@ -147,7 +146,8 @@ A structure starts inside its first user and moves to `base` when a second one n
 - **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. A thread can wait for up to 64 at once, and learns which one it was. The waiter looks for itself, waits, and looks again.
 - **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. It is handed over in order.
 - **11.5 Interrupts:** a handler raises an event and does nothing else. The work is done by a thread.
-- **11.6 Lifetime:** threads of the kernel never end. Their stacks come from the boot arena.
+- **11.6 Lifetime:** threads of the kernel never end. Those of programs come and go in rows of their own. Every stack in the kernel comes from the boot arena, so its page tables never change after the boot.
+- **11.7 TLB:** whoever takes a mapping away asks each core that has those page tables loaded to load them again, and waits until it has. No lock is held meanwhile and interrupts are on, as two cores may ask each other. Page tables are freed only after every core has left them.
 
 ## 12 Sources
 
@@ -160,15 +160,12 @@ We write our own, but others got here first:
 - [Tina](https://github.com/pmbanugo/tina): one core, one owner, and rings between them
 - [Linux's maple tree](https://docs.kernel.org/core-api/maple_tree.html): wide nodes for address ranges
 
-## 13 Nuggets
+## 13 Tasks
 
-A nugget is one isolated program: Ring 3, one thread, and page tables of its own. The kernel gains a mechanism only if the processor provides it, a specification defines it, or a nugget that exists cannot work without it.
+What a program can do is in [abi.md](abi.md). This is how the kernel keeps it.
 
-- **13.1 Image:** PE, sections only, built into the kernel. No imports, no relocations.
-- **13.2 Memory:** the image, a stack of the size the image asks for, and the pages it shares with whoever uses it. All of it is fixed at the start. The shared parts lie one behind the other, and their address is the argument of `nugget_main`.
-- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for an event, until the time in `r8` if that is not 0; `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
-- **13.4 Handles:** indexes into a small table of events that is filled at the start. There is nothing else a nugget can name.
-- **13.5 Talking:** through the shared memory. An event passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
-- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its events are raised, so whoever waits for it finds out. There is no call to exit. The kernel can also stop one from outside: a busy one ends at its next interrupt.
-- **13.7 Registers:** the x87 and SSE registers are kept across switches, and no nugget sees those of another. AVX is off.
-- **13.8 Restart:** an ended nugget can start again from the beginning, in the same memory. Whoever uses it decides so, and first clears the events they share.
+- **13.1 Objects:** events, regions and tasks have a row each, with a count of the handles, mappings and waits that hold it. There are as many rows as every task together could hold, so only a task's own table can be full.
+- **13.2 Locks:** one lock guards all handle tables and counts, and is held for a few instructions. Mappings have a mutex in each task, as changing them waits for other cores.
+- **13.3 Values from outside:** the kernel copies what a call points to before it looks at it, and reads it by its physical address, so SMAP stays on throughout. A program's image is read once, front to back, while someone may be changing it.
+- **13.4 Ending:** a stopped thread ends when it is about to go back to its program, never inside the kernel. A wait that a program asked for is cut short for this; the kernel's own waits are not. The last thread leaves the page tables, frees them, lets go of everything, and only then does the row say that the task is gone.
+- **13.5 Memory shared with the kernel:** the kernel checks every value it takes from there, once, and keeps its own state elsewhere.

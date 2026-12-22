@@ -5,9 +5,9 @@ nothing else: no path, no disk, no other tool. Nuggets 12
 package tools_shared
 
 // Handles of a tool
-WAKE   :: 0 // something changed in one of its pipes
-BEFORE :: 1 // whoever writes its input
-AFTER  :: 2 // whoever reads its output
+WAKE   :: 1 // something changed in one of its pipes
+BEFORE :: 2 // whoever writes its input
+AFTER  :: 3 // whoever reads its output
 
 PIPE_BYTES      :: 64 * 1024
 WORK_BYTES      :: 8 * 1024 * 1024 // our choice

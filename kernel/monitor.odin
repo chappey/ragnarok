@@ -237,9 +237,12 @@ put_signed :: proc "contextless" (value: i16) {
 monitor_threads :: proc "contextless" (_: []string) {
 	for number := 1; ; number += 1 {
 		t := thread.info(number) or_break
+		if t.state == .None {
+			continue
+		}
 		screen.out_puts("  core ")
 		screen.out_put_u64(u64(t.core))
-		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  ", .Ended = "  ended    "}
+		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
 		screen.out_puts(states[t.state])
 		screen.out_puts(t.name)
 		screen.out_puts("  ")

@@ -46,7 +46,7 @@ In order. Each step leaves a kernel that boots.
 1. **Memory.** Done. Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
 2. **Interrupts.** Done. ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT and port-based PCI access are gone.
 3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
-4. **Isolation.** Done. Programs in Ring 3 with an address space each, two system calls, and handles instead of pointers across the boundary.
+4. **Isolation.** Done. Programs in Ring 3 with an address space each, eleven system calls, and handles instead of pointers across the boundary.
 5. **Drivers on interrupts.** Done. NVMe with a queue per core, USB storage, HID reports, and USB devices that come and go.
 6. **Desktop.** Done. A compositor with tiles, a text editor, a filesystem with writes.
 7. **Beyond.** HD Audio, the network on a virtio card and the IOMMU are done.
@@ -85,14 +85,13 @@ A package imports only packages above it in this table.
 | `virtio_net` | The virtio network card; moves frames for the network nugget | Virtio 1.2 |
 | `screen` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |
-| `nugget` | Starting and ending isolated programs, and their system calls | AMD64 APM, PE |
+| `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |
 | `kernel` | Boot order, the monitor with its files and pipes | |
 
-Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, and nothing but their `shared` package is imported by it.
+The system calls are in `userspace/lib/sys`, for all programs. Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, and nothing but their `shared` package is imported by it.
 
 | Nugget | Does | Follows |
 |---|---|---|
-| `door` | Not one itself: the two system calls, for all others | |
 | `fat` | Reads FAT32, on one partition at a time | Microsoft FAT |
 | `exfat` | Reads and changes exFAT, on one partition at a time | Microsoft exFAT |
 | `net` | The network, from frames to pages | RFCs, cited where they are followed |
@@ -107,7 +106,7 @@ Rules that keep a package independent:
 - Drivers never import each other. They meet in `block`, `input`, `usb` or `audio`, which own the shared types.
 - The first file of a package states its specification, what it owns, and the procedures others may call. Everything else is `@(private)`.
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
-- Only `memory` hands out memory, and only `arch` and `door` hold assembly.
+- Only `memory` hands out memory, and only `arch` and `userspace/lib/sys` hold assembly.
 
 ## The base library
 

@@ -3,8 +3,8 @@ package kernel
 import "base:intrinsics"
 import "arch"
 import "base"
-import "nugget"
 import "screen"
+import "task"
 
 // The exception handler: a breakpoint resumes, a nugget ends, anything else is a panic.
 
@@ -76,7 +76,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		base.log_puts(" CR2=")
 		base.log_put_hex(arch.read_cr2())
 		base.log_putc('\n')
-		nugget.end("ended by the processor")
+		task.fault("ended by the processor")
 	}
 
 	arch.cli()

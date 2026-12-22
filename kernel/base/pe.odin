@@ -8,6 +8,8 @@ Pe :: struct {
 	entry:    u32, // from the base, like every offset here
 	size:     u32, // in memory
 	stack:    u64, // bytes it asks for
+	imports:  u32, // bytes of those, and
+	relocations: u32,
 	sections: Reader, // failed after the last one if they were cut off
 	left:     int,
 }
@@ -41,6 +43,15 @@ pe_open :: proc "contextless" (image: []u8) -> (pe: Pe, ok: bool) {
 	pe.size = reader_read(&r, u32)
 	r.at = start + 72
 	pe.stack = reader_read(&r, u64)
+	r.at = start + 108
+	if directories := reader_read(&r, u32); directories > 1 { // each 8 bytes, with the size last
+		r.at = start + 112 + 1 * 8 + 4
+		pe.imports = reader_read(&r, u32)
+		if directories > 5 {
+			r.at = start + 112 + 5 * 8 + 4
+			pe.relocations = reader_read(&r, u32)
+		}
+	}
 	// "PE" with two zeros, then 64-bit addresses
 	return pe, !r.failed && !pe.sections.failed && signature == 0x4550 && kind == 0x20B
 }

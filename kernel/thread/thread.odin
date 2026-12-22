@@ -26,7 +26,6 @@ State :: enum u8 {
 	Ready,
 	Running,
 	Waiting,
-	Ended,
 }
 
 // What the scheduler reads for every thread. Rows are numbered from 1; the first ones are the
@@ -37,7 +36,7 @@ Thread :: struct #align (64) {
 	stack:          u64, // where its registers are while it does not run
 	deadline_us:    u64, // 0 is none
 	waits_in:       ^Queue, // or nil
-	space:          u64, // the page tables of its program, 0 for a thread of the kernel
+	vspace:         u64, // the page tables of its program, 0 for a thread of the kernel
 	stack_top:      u64,
 	core:           u32, // where it runs, or did last
 	left_us:        u32, // of its slice
@@ -52,16 +51,19 @@ Detail :: struct {
 	name:   string,
 	entry:  proc "contextless" () -> !,
 	argument: rawptr,
+	begin:  [3]u64, // of a program's thread: the address, the stack and the argument
 	ran_us: u64,
 	waits:  int, // events it waits for now
 	woken:  int, // which of them was raised
+	can_cancel, cancelled: bool,
 }
 
 // What one core does.
 @(private)
 Run :: struct #align (64) {
 	current:      u32, // its thread, 0 until the core has started
-	space:        u64, // the page tables it has loaded, 0 for the kernel's
+	vspace:       u64, // the page tables it has loaded, 0 for the kernel's
+	request:      Tlb_Request, // what another core wants done about them
 	sleeping:     u32,
 	since_us:     u64, // when the thread got the core
 	slice_end_us: u64,
@@ -81,7 +83,9 @@ g_threads: []Thread
 @(private)
 g_details: []Detail
 @(private)
-g_count:   u32 // rows in use, without row 0
+g_count:   u32 // rows of the kernel in use, without row 0
+@(private)
+g_programs_first: u32 // the row from which on threads of programs are
 @(private)
 g_runs:    []Run
 @(private)
@@ -94,7 +98,8 @@ g_reschedule_vector: u8
 // Turns the code that calls it into the first thread, then starts the other cores.
 init :: proc "contextless" () {
 	cores := len(interrupt.g_cores)
-	rows := 1 + cores + THREADS_MOST
+	g_programs_first = u32(1 + cores + THREADS_MOST)
+	rows := int(g_programs_first) + PROGRAM_THREADS_MOST
 	g_threads = memory.boot_push(Thread, rows)
 	g_details = memory.boot_push(Detail, rows)
 	g_waits = memory.boot_push(Wait, rows * WAITS_MOST)
@@ -107,9 +112,13 @@ init :: proc "contextless" () {
 	}
 	g_reschedule_vector = interrupt.vector_claim("reschedule", proc "contextless" (_: rawptr) {
 		interrupts := base.lock(&g_lock)
+		tlb_answer(&g_runs[arch.core().index])
 		schedule()
 		base.unlock(&g_lock, interrupts)
 	})
+	for &t in g_threads[g_programs_first:] {
+		t.stack_top = memory.stack_push(STACK_PAGES)
+	}
 	_, idle_stack := stack_new()
 	g_threads[1] = {state = .Ready, stack = idle_stack}
 
@@ -122,8 +131,8 @@ init :: proc "contextless" () {
 }
 
 // Starts a thread and returns its number, 0 without room. Only the first thread may call it, during boot.
-start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal, space: u64 = 0, argument: rawptr = nil) -> u32 {
-	if int(g_count) + 1 == len(g_threads) {
+start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) -> u32 {
+	if g_count + 1 == g_programs_first {
 		base.log_line("WARN", "Threads: no room for another")
 		return 0
 	}
@@ -131,8 +140,8 @@ start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, pr
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	g_count += 1
-	g_threads[g_count] = {stack = stack, stack_top = top, space = space, priority = priority}
-	g_details[g_count] = {name = name, entry = entry, argument = argument}
+	g_threads[g_count] = {stack = stack, stack_top = top, priority = priority}
+	g_details[g_count] = {name = name, entry = entry}
 	ready(g_count)
 	return g_count
 }
@@ -143,35 +152,11 @@ stack_new :: proc "contextless" () -> (top, stack: u64) {
 	return top, arch.stack_prepare(top, thread_begin)
 }
 
-// What the calling thread was started with.
+// What the calling thread of a program was started with.
 argument :: proc "contextless" () -> rawptr {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	return g_details[g_runs[arch.core().index].current].argument
-}
-
-has_ended :: proc "contextless" (number: u32) -> bool {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
-	return g_threads[number].state == .Ended
-}
-
-// Starts a thread that has ended once more, in the same row and on the same stack.
-restart :: proc "contextless" (number: u32) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
-	if t := &g_threads[number]; t.state == .Ended {
-		t.stack = arch.stack_prepare(t.stack_top, thread_begin)
-		ready(number)
-	}
-}
-
-// Ends the calling thread, until a restart.
-end :: proc "contextless" () -> ! {
-	base.lock(&g_lock)
-	g_threads[g_runs[arch.core().index].current].state = .Ended
-	schedule()
-	arch.trap()
 }
 
 // The first thing a new thread runs, with the lock that schedule was called under.
@@ -200,7 +185,7 @@ Info :: struct {
 info :: proc "contextless" (number: int) -> (i: Info, ok: bool) {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
-	if number < 1 || number > int(g_count) {
+	if number < 1 || number >= len(g_threads) {
 		return
 	}
 	t, d := g_threads[number], g_details[number]
@@ -260,11 +245,12 @@ schedule :: proc "contextless" () {
 	g_threads[next].core = index
 	timer_set(run, next == index + 1)
 	// A thread of the kernel runs under any program's tables, as they all hold the kernel's half.
-	if space := g_threads[next].space; space != 0 {
+	if vspace := g_threads[next].vspace; vspace != 0 {
 		arch.kernel_stack_set(g_threads[next].stack_top)
-		if space != run.space {
-			run.space = space
-			arch.write_cr3(space)
+		if vspace != run.vspace {
+			run.vspace = vspace
+			arch.write_cr3(vspace)
+			intrinsics.atomic_store_explicit(&run.request, .None, .Release) // that did it too
 		}
 	}
 	arch.stack_exchange(&g_threads[old].stack, g_threads[next].stack)

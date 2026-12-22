@@ -5,7 +5,6 @@ import "arch"
 import "base"
 import "block"
 import "memory"
-import "nugget"
 import "screen"
 import "thread"
 import files "../nuggets/fat/shared"
@@ -19,7 +18,7 @@ FILES_US :: u64(60_000_000) // our choice: for one question, however many disk r
 // A file system's nugget, and what it shares with us.
 Volume_Reader :: struct {
 	name:            string,
-	nugget:          ^nugget.Nugget,
+	nugget:          ^Nugget,
 	shared:          ^files.Shared,
 	asked, answered: thread.Event,
 	partition:       block.Partition, // the only one it can use now
@@ -48,8 +47,8 @@ reader_start :: proc "contextless" (r: ^Volume_Reader, name: string, image: []u8
 	bytes := ([^]u8)(uintptr(memory.boot_push_pages(size / memory.PAGE_SIZE)))[:size]
 	r.name, r.shared = name, (^files.Shared)(raw_data(bytes))
 	block.buffer_allow(u64(uintptr(&r.shared.data)), size_of(files.Data))
-	handles := [2]^thread.Event{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
-	r.nugget = nugget.start(name, image, handles[:], {bytes, .Write})
+	handles := [3]^thread.Event{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
+	r.nugget = nugget_start(name, image, handles[:], {bytes, {.Read, .Write}})
 }
 
 // Asks one question and reads the blocks it takes. False, and says why, without an answer.
@@ -57,9 +56,9 @@ files_ask :: proc "contextless" (r: ^Volume_Reader, step: files.Step) -> bool {
 	s := r.shared
 	s.step = step
 	end := arch.tsc_us() + FILES_US
-	asking: for !nugget.has_ended(r.nugget) {
+	asking: for !nugget_has_ended(r.nugget) {
 		thread.raise(&r.asked)
-		if !thread.wait(&r.answered, end) || nugget.has_ended(r.nugget) {
+		if !thread.wait(&r.answered, end) || nugget_has_ended(r.nugget) {
 			break
 		}
 		#partial switch intrinsics.atomic_load(&s.step) {
@@ -69,9 +68,9 @@ files_ask :: proc "contextless" (r: ^Volume_Reader, step: files.Step) -> bool {
 		}
 	}
 	// A new one, as the next answer of this one could be to an old question.
-	nugget.stop(r.nugget)
+	nugget_stop(r.nugget)
 	r.asked, r.answered = {}, {}
-	nugget.restart(r.nugget)
+	nugget_restart(r.nugget)
 	return complain("The ", r.name, " nugget failed and was started again\n")
 }
 

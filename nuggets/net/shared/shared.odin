@@ -5,9 +5,9 @@ by two rings, and questions, by turns. Nuggets 8
 package net_shared
 
 // Handles of the nugget
-WORK     :: 0 // to it: frames or a question
-CARD     :: 1 // from it: frames to send, or slots given back
-ANSWERED :: 2
+WORK     :: 1 // to it: frames or a question
+CARD     :: 2 // from it: frames to send, or slots given back
+ANSWERED :: 3
 
 SLOTS      :: 64
 SLOT_BYTES :: 2048

@@ -6,7 +6,7 @@ Nuggets 11
 package edit
 
 import "base:intrinsics"
-import "../door"
+import "../../userspace/lib/sys"
 import "../font"
 import "../keys"
 import "../window"
@@ -44,11 +44,11 @@ g_dragging: bool
 nugget_main :: proc "c" (memory: ^edit_shared.Document) -> ! {
 	d = memory
 	for intrinsics.atomic_load(&d.step) != .Edit {
-		door.wait(window.ASKED)
+		sys.event_wait(window.ASKED)
 	}
 	w = (^window.Window)(uintptr(d) + uintptr(d.window_at))
 	for intrinsics.atomic_load(&w.text_size) == 0 { // until it has a tile
-		door.wait(window.ASKED)
+		sys.event_wait(window.ASKED)
 	}
 	text_open(&d.text.bytes[0], int(d.size))
 	view_open()
@@ -60,7 +60,7 @@ nugget_main :: proc "c" (memory: ^edit_shared.Document) -> ! {
 			key(byte)
 		}
 		view_draw()
-		door.wait(window.ASKED, g_typing.repeat_us)
+		sys.event_wait(window.ASKED, g_typing.repeat_us)
 	}
 }
 
@@ -527,8 +527,8 @@ quit :: proc "contextless" (discard: bool) {
 
 kernel_ask :: proc "contextless" (step: edit_shared.Step) {
 	intrinsics.atomic_store(&d.step, step)
-	door.raise(edit_shared.KERNEL)
+	sys.event_raise(edit_shared.KERNEL)
 	for intrinsics.atomic_load(&d.step) != .Edit {
-		door.wait(window.ASKED)
+		sys.event_wait(window.ASKED)
 	}
 }

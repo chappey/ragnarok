@@ -73,3 +73,41 @@ vspace_map :: proc "contextless" (v: ^Vspace, address, physical, size: u64, acce
 	}
 	return map_to(v, address, physical, (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, flags)
 }
+
+// Takes whole pages away from a program. What cores still have in their TLB is the caller's to flush.
+vspace_unmap :: proc "contextless" (v: ^Vspace, address, size: u64) {
+	map_to(v, address, 0, size, 0)
+}
+
+// Gives back all page tables, but none of the memory they map. No core may use them any more.
+vspace_destroy :: proc "contextless" (v: ^Vspace) {
+	top := v.root
+	if g_levels == 5 {
+		top = ([^]u64)(uintptr(v.root))[0] & arch.PAGE_ADDRESS
+		pages_free(v.root, 1)
+	}
+	table_free(top, 3, int(VSPACE_START / entry_span(3)), int(VSPACE_END / entry_span(3)))
+	v^ = {}
+}
+
+// At most four deep, one for each level.
+@(private)
+table_free :: proc "contextless" (table: u64, level, first, end: int) {
+	if level > 0 {
+		for entry in ([^]u64)(uintptr(table))[first:end] {
+			if entry & arch.PAGE_PRESENT != 0 {
+				table_free(entry & arch.PAGE_ADDRESS, level - 1, 0, 512)
+			}
+		}
+	}
+	pages_free(table, 1)
+}
+
+// Where in physical memory something is that a program can read, or not ok.
+vspace_find :: proc "contextless" (v: ^Vspace, address: u64) -> (physical: u64, ok: bool) {
+	if address < VSPACE_START || address >= VSPACE_END {
+		return
+	}
+	entry := entry_find(([^]u64)(uintptr(v.root)), address)
+	return entry & arch.PAGE_ADDRESS | address % PAGE_SIZE, entry != 0
+}

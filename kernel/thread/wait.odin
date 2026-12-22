@@ -8,6 +8,8 @@ import "../interrupt"
 // looking and waiting does not matter: look, wait, look again. Foundations 11.3
 Event :: struct {
 	raised:      bool,
+	forever:     bool, // once raised it stays so, for everybody
+	refs:        u32, // handles and waits of programs. Kernel ABI 3
 	first, last: u32, // the waits for it, in g_waits; 0 is none
 }
 
@@ -27,12 +29,14 @@ g_waits: []Wait
 raise :: proc "contextless" (e: ^Event) {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
-	if e.first != 0 {
+	e.raised = e.forever || e.first == 0
+	for e.first != 0 {
 		id := e.first / WAITS_MOST
 		g_details[id].woken = int(e.first % WAITS_MOST)
 		ready(id)
-	} else {
-		e.raised = true
+		if !e.forever {
+			break
+		}
 	}
 }
 
@@ -44,17 +48,22 @@ wait :: proc "contextless" (e: ^Event, deadline_us: u64 = 0) -> bool {
 
 // Returns which of the events was raised, the first of several, and takes that one back. The others stay
 // as they are. At most WAITS_MOST. -1 when tsc_us reached the deadline first; 0 sets none.
-wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0) -> int {
+// -1 also after a cancel, for those who allow that.
+wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel := false) -> int {
 	events := list[:min(len(list), WAITS_MOST)]
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	for e, i in events {
 		if e.raised {
-			e.raised = false
+			e.raised = e.forever
 			return i
 		}
 	}
 	id := g_runs[arch.core().index].current
+	d := &g_details[id]
+	if can_cancel && d.cancelled {
+		return -1
+	}
 	for e, i in events {
 		number := id * WAITS_MOST + u32(i)
 		g_waits[number] = {event = e, previous = e.last}
@@ -65,12 +74,13 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0) -> int {
 		}
 		e.last = number
 	}
-	g_details[id].waits = len(events)
+	d.waits, d.can_cancel = len(events), can_cancel
+	defer d.can_cancel = false
 	if !block(nil, deadline_us) {
 		waits_end(id) // the deadline may have passed before it slept
 		return -1
 	}
-	return g_details[id].woken
+	return d.woken
 }
 
 // Takes a thread away from every event that it waits for.

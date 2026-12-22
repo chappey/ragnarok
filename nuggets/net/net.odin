@@ -6,7 +6,7 @@ going. It never lets a program in from outside, so nothing listens. Nuggets 8
 package net
 
 import "base:intrinsics"
-import "../door"
+import "../../userspace/lib/sys"
 import "shared"
 
 s: ^shared.Shared
@@ -54,7 +54,7 @@ piece :: proc "contextless" (kind: shared.Answer) -> bool {
 answer :: proc "contextless" (kind: shared.Answer) {
 	s.answer = kind
 	intrinsics.atomic_store(&s.step, .Done)
-	door.raise(shared.ANSWERED)
+	sys.event_raise(shared.ANSWERED)
 }
 
 // Microseconds, on the kernel's clock
@@ -93,7 +93,7 @@ pump :: proc "contextless" (until: u64) {
 	}
 	frames_flush()
 	if !g_failed && intrinsics.atomic_load_explicit(&s.received.count, .Acquire) == g_received_read {
-		door.wait(shared.WORK, due)
+		sys.event_wait(shared.WORK, due)
 	}
 	g_failed = false
 	for _ in 0 ..< shared.SLOTS {
@@ -115,7 +115,7 @@ pump :: proc "contextless" (until: u64) {
 frames_flush :: proc "contextless" () {
 	if g_sending {
 		g_sending = false
-		door.raise(shared.CARD)
+		sys.event_raise(shared.CARD)
 	}
 }
 

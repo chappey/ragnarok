@@ -331,8 +331,9 @@ arch_program_enter:
     swapgs
     iretq
 
-; Where SYSCALL arrives, with interrupts off: the call in eax, its handle in r10, a time in r8. The
-; stack is still the program's. The registers that a call may change go back empty. AMD64 APM vol. 2, 6.1.1
+; Where SYSCALL arrives, with interrupts off: the number in eax, up to three arguments in r10, rdx and r8.
+; The stack is still the program's. The answer goes back in rax, and the other registers that a call may
+; change go back empty. AMD64 APM vol. 2, 6.1.1
 global arch_syscall_entry
 arch_syscall_entry:
     swapgs
@@ -342,14 +343,15 @@ arch_syscall_entry:
     push r11 ; RFLAGS
     push rcx ; RIP
     sub rsp, 40
-    mov ecx, eax
+    mov r9, r8
+    mov r8, rdx
     mov rdx, r10
+    mov ecx, eax
     extern syscall_handler
     call syscall_handler
     add rsp, 40
     pop rcx
     pop r11
-    xor eax, eax
     xor edx, edx
     xor r8, r8
     xor r9, r9

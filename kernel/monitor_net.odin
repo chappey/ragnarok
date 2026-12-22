@@ -3,7 +3,6 @@ package kernel
 import "base:intrinsics"
 import "arch"
 import "memory"
-import "nugget"
 import "screen"
 import "thread"
 import "virtio_net"
@@ -18,7 +17,7 @@ import net_shared "../nuggets/net/shared"
 NET_US :: u64(60_000_000) // our choice: for one answer
 WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
-g_net: ^nugget.Nugget
+g_net: ^Nugget
 g_net_shared: ^net_shared.Shared
 g_net_work, g_net_card, g_net_answered: thread.Event
 
@@ -47,12 +46,12 @@ net_start :: proc "contextless" () {
 		virtio_net.give(.Receive, slot)
 	}
 	virtio_net.notify(.Receive)
-	handles := [3]^thread.Event {
+	handles := [4]^thread.Event {
 		net_shared.WORK     = &g_net_work,
 		net_shared.CARD     = &g_net_card,
 		net_shared.ANSWERED = &g_net_answered,
 	}
-	g_net = nugget.start("net", image, handles[:], {bytes, .Write})
+	g_net = nugget_start("net", image, handles[:], {bytes, {.Read, .Write}})
 	thread.start("card", net_card_run)
 }
 
@@ -122,17 +121,17 @@ net_ask :: proc "contextless" (step: net_shared.Step) -> bool {
 	intrinsics.atomic_store(&s.step, step)
 	end := arch.tsc_us() + NET_US
 	thread.raise(&g_net_work)
-	if thread.wait(&g_net_answered, end) && !nugget.has_ended(g_net) && intrinsics.atomic_load(&s.step) == .Done {
+	if thread.wait(&g_net_answered, end) && !nugget_has_ended(g_net) && intrinsics.atomic_load(&s.step) == .Done {
 		return true
 	}
-	nugget.stop(g_net)
+	nugget_stop(g_net)
 	thread.mutex_lock(&g_net_lock)
 	// A new one starts from the counts it finds, so they have to be right.
 	g_net_work, g_net_answered = {}, {}
 	s.received.count, s.received_read.count = g_net_received, g_net_received
 	s.sent.count, s.sent_read.count = g_net_sent, g_net_done
 	s.step = .None
-	nugget.restart(g_net)
+	nugget_restart(g_net)
 	thread.mutex_unlock(&g_net_lock)
 	return complain("The network nugget failed and was started again\n")
 }

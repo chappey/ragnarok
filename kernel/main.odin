@@ -11,6 +11,7 @@ import "hda"
 import "input"
 import "nvme"
 import "screen"
+import "task"
 import "thread"
 import "usb"
 import "xhci"
@@ -101,6 +102,7 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts(" MiB free\n")
 
 	thread.init()
+	task.init()
 	if base.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &input.g_arrived)) {
 		base.serial_interrupts_on()
 	}

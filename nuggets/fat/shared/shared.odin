@@ -5,8 +5,8 @@ one whose turn it is touches it: the kernel until it raises ASKED, the nugget un
 package files_shared
 
 // Handles of the nugget
-ASKED    :: 0
-ANSWERED :: 1
+ASKED    :: 1
+ANSWERED :: 2
 
 Step :: enum u32 {
 	None,

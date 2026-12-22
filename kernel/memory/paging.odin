@@ -86,8 +86,8 @@ map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> 
 
 // Returns the entry that maps the address, or 0.
 @(private)
-entry_find :: proc "contextless" (address: u64) -> u64 {
-	table := g_root
+entry_find :: proc "contextless" (root: [^]u64, address: u64) -> u64 {
+	table := root
 	for level := g_levels - 1; ; level -= 1 {
 		entry := entry_at(table, address, level)^
 		if entry & arch.PAGE_PRESENT == 0 {
@@ -105,7 +105,7 @@ is_mapped :: proc "contextless" (start, size: u64) -> bool {
 		return false
 	}
 	for page := start / PAGE_SIZE; page <= (start + size - 1) / PAGE_SIZE; page += 1 {
-		if entry_find(page * PAGE_SIZE) == 0 {
+		if entry_find(g_root, page * PAGE_SIZE) == 0 {
 			return false
 		}
 	}
@@ -144,6 +144,11 @@ start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 	map_range(g_start_pages, PAGE_SIZE, CODE)
 	start(g_start_pages)
 	map_range(g_start_pages, PAGE_SIZE, DATA)
+}
+
+// The kernel's own page tables, which hold no program.
+root :: proc "contextless" () -> u64 {
+	return u64(uintptr(g_root))
 }
 
 // Switches a core that has just started to the kernel's page tables.

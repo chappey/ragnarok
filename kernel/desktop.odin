@@ -4,7 +4,6 @@ import "arch"
 import "base"
 import "input"
 import "memory"
-import "nugget"
 import "screen"
 import "thread"
 import "../nuggets/window"
@@ -15,7 +14,7 @@ import "../nuggets/window"
 HANG_US :: u64(2_000_000) // our choice
 
 g_desktop: ^window.Desktop // nil without a screen
-g_desktop_nugget: ^nugget.Nugget
+g_desktop_nugget: ^Nugget
 g_desktop_wake: thread.Event
 g_windows: [window.WINDOWS]^window.Window
 g_asked: [window.WINDOWS]thread.Event
@@ -56,7 +55,7 @@ desktop_start :: proc "contextless" () {
 	g_desktop = d
 	screen.g_drawn = monitor_drawn
 	fb_bytes := int(fb.pitch) * int(fb.height) * size_of(u32)
-	g_desktop_nugget = nugget.start("desktop", image, handles[:], {bytes, .Write}, {([^]u8)(fb.pixels)[:fb_bytes], .Write_Combining})
+	g_desktop_nugget = nugget_start("desktop", image, handles[:], {bytes, {.Read, .Write}}, {([^]u8)(fb.pixels)[:fb_bytes], {.Write_Combining}})
 	programs_start(bytes[font_at:screen_at], window_bytes)
 	thread.start("desktop input", desktop_run)
 }
@@ -80,11 +79,11 @@ desktop_run :: proc "contextless" () -> ! {
 		if popped == pushed || popped != taken {
 			taken, patience = popped, 0 if popped == pushed else arch.tsc_us() + HANG_US
 		}
-		if nugget.has_ended(n) || (patience != 0 && arch.tsc_us() >= patience) {
+		if nugget_has_ended(n) || (patience != 0 && arch.tsc_us() >= patience) {
 			thread.sleep_ms(100)
-			nugget.stop(n)
+			nugget_stop(n)
 			d.events.pushed, d.events.popped = 0, 0
-			nugget.restart(n)
+			nugget_restart(n)
 			taken, patience = 0, 0
 		}
 		thread.raise(&g_desktop_wake)

@@ -1,6 +1,6 @@
 package desktop
 
-import "../door"
+import "../../userspace/lib/sys"
 import "../window"
 
 // Tiles: each workspace is a tree whose leaves are windows. A node splits its place along the longer
@@ -129,8 +129,8 @@ arrange :: proc "contextless" () {
 	for r, i in g_rect {
 		if t := the_window(i); r.w > 0 && (t.width != u32(r.w) || t.height != u32(r.h)) {
 			t.text_size, t.width, t.height = u32(g_text.size), u32(r.w), u32(r.h)
-			door.raise(u32(window.ASK + i))
-			door.raise(window.KERNEL)
+			sys.event_raise(sys.Handle(window.ASK + i))
+			sys.event_raise(window.KERNEL)
 		}
 	}
 	dirty_add(g_screen)

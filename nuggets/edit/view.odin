@@ -1,6 +1,6 @@
 package edit
 
-import "../door"
+import "../../userspace/lib/sys"
 import "../font"
 import "../window"
 
@@ -100,7 +100,7 @@ view_draw :: proc "contextless" () {
 	if last >= 0 {
 		window.change(w, first * g_draw.height, (last + 1) * g_draw.height)
 	}
-	door.raise(window.CHANGED)
+	sys.event_raise(window.CHANGED)
 }
 
 // Moves what is on show so that the cursor is.

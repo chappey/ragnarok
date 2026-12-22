@@ -1,6 +1,6 @@
 # Nuggets
 
-What each isolated program does and what it promises. Code cites this page like a specification: `// Nuggets 5.2`. How a nugget is started, isolated and ended is in [foundations.md](foundations.md), section 13.
+What each isolated program does and what it promises. Code cites this page like a specification: `// Nuggets 5.2`. A nugget is a program, and what it can ask of the kernel is in [abi.md](abi.md).
 
 ## 1 Every nugget
 

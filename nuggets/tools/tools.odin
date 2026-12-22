@@ -5,7 +5,7 @@ and each that runs is a nugget of its own, from bytes to bytes. Nuggets 12
 package tools
 
 import "../crypto/hash"
-import "../door"
+import "../../userspace/lib/sys"
 import "shared"
 
 g_flags: [128]bool
@@ -16,7 +16,7 @@ g_words: [2]string
 nugget_main :: proc "c" (memory: ^shared.Memory) -> ! {
 	g = memory
 	for g.args_count == 0 {
-		door.wait(shared.WAKE)
+		sys.event_wait(shared.WAKE)
 	}
 	g.output.file = 1
 	name := args_read()

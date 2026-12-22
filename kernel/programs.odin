@@ -3,7 +3,6 @@ package kernel
 import "arch"
 import "block"
 import "memory"
-import "nugget"
 import "thread"
 import edit_shared "../nuggets/edit/shared"
 import files "../nuggets/fat/shared"
@@ -13,7 +12,7 @@ import "../nuggets/window"
 // do; closing one puts it back to its start. One thread saves their files and closes them. Nuggets 11
 
 Program :: struct {
-	nugget:    ^nugget.Nugget,
+	nugget:    ^Nugget,
 	document:  ^edit_shared.Document,
 	partition: block.Partition,
 	path:      Path, // ours, as the program could change its own
@@ -32,12 +31,12 @@ programs_start :: proc "contextless" (font: []u8, window_bytes: int) {
 		d.window_at, d.window_bytes = u64(size + len(font)), u64(window_bytes)
 		d.clock_start, d.clock_khz = arch.g_tsc_boot, arch.g_tsc_khz
 		p.document = d
-		handles := [3]^thread.Event {
+		handles := [4]^thread.Event {
 			window.ASKED       = &g_asked[1 + i],
 			window.CHANGED     = &g_desktop_wake,
 			edit_shared.KERNEL = &g_programs_asked,
 		}
-		p.nugget = nugget.start("edit", image, handles[:], {bytes, .Write}, {font, .Read}, {([^]u8)(g_windows[1 + i])[:window_bytes], .Write})
+		p.nugget = nugget_start("edit", image, handles[:], {bytes, {.Read, .Write}}, {font, {.Read}}, {([^]u8)(g_windows[1 + i])[:window_bytes], {.Read, .Write}})
 	}
 	thread.start("programs", programs_run)
 }
@@ -49,10 +48,10 @@ programs_run :: proc "contextless" () -> ! {
 			d := p.document
 			switch {
 			case !g_desktop.open[1 + i]:
-				if nugget.has_ended(p.nugget) { // while it waited for work
+				if nugget_has_ended(p.nugget) { // while it waited for work
 					program_reset(&p, 1 + i)
 				}
-			case nugget.has_ended(p.nugget) || g_desktop.end[1 + i] || d.step == .Close:
+			case nugget_has_ended(p.nugget) || g_desktop.end[1 + i] || d.step == .Close:
 				g_desktop.open[1 + i] = false
 				thread.raise(&g_desktop_wake)
 				program_reset(&p, 1 + i)
@@ -66,14 +65,14 @@ programs_run :: proc "contextless" () -> ! {
 }
 
 program_reset :: proc "contextless" (p: ^Program, number: int) {
-	nugget.stop(p.nugget)
+	nugget_stop(p.nugget)
 	w := g_windows[number]
 	w.events.pushed, w.events.popped = 0, 0
 	w.drawn_width, w.drawn_height, w.width, w.height = 0, 0, 0, 0
 	w.text_size, w.title_count = 0, 0
 	g_desktop.end[number] = false
 	p.document.step = .Closed
-	nugget.restart(p.nugget)
+	nugget_restart(p.nugget)
 }
 
 program_save :: proc "contextless" (p: ^Program) -> files.Error {
@@ -96,7 +95,7 @@ monitor_edit :: proc "contextless" (args: []string) {
 		return
 	}
 	for &p, i in g_programs {
-		if !g_desktop.open[1 + i] && p.document.step == .Closed && !nugget.has_ended(p.nugget) {
+		if !g_desktop.open[1 + i] && p.document.step == .Closed && !nugget_has_ended(p.nugget) {
 			if program_open(&p, args[0]) {
 				g_desktop.open[1 + i] = true
 				thread.raise(&g_asked[1 + i])

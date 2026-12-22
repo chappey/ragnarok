@@ -1,7 +1,7 @@
 package tools
 
 import "base:intrinsics"
-import "../door"
+import "../../userspace/lib/sys"
 import "shared"
 
 // Input and output in pieces, and lines of text. Nuggets 12.3
@@ -25,7 +25,7 @@ file_next :: proc "contextless" () -> bool {
 	in_ := &g.input
 	if g_file != 0 {
 		intrinsics.atomic_store(&in_.left, g_file)
-		door.raise(shared.BEFORE)
+		sys.event_raise(shared.BEFORE)
 	}
 	for intrinsics.atomic_load(&in_.file) == g_file {
 		if intrinsics.atomic_load(&in_.last) {
@@ -46,7 +46,7 @@ file_title :: proc "contextless" () -> string {
 // Puts out what there is before it waits, as somebody may watch.
 input_wait :: proc "contextless" () {
 	flush()
-	door.wait(shared.WAKE)
+	sys.event_wait(shared.WAKE)
 }
 
 // Takes some bytes of the file, at least one; 0 at its end.
@@ -59,7 +59,7 @@ take :: proc "contextless" (into: []u8) -> int {
 			count := copy(into, in_.data.bytes[at:min(at + int(min(ready, shared.PIPE_BYTES)), shared.PIPE_BYTES)])
 			g_read += u64(count)
 			intrinsics.atomic_store(&in_.read, g_read)
-			door.raise(shared.BEFORE)
+			sys.event_raise(shared.BEFORE)
 			return count
 		}
 		if ended {
@@ -145,7 +145,7 @@ put_bytes :: proc "contextless" (data: []u8) {
 		}
 		if room == 0 {
 			flush()
-			door.wait(shared.WAKE)
+			sys.event_wait(shared.WAKE)
 			continue
 		}
 		at := int(g_written % shared.PIPE_BYTES)
@@ -162,7 +162,7 @@ flush :: proc "contextless" () {
 	if g_told != g_written {
 		g_told = g_written
 		intrinsics.atomic_store(&g.output.written, g_told)
-		door.raise(shared.AFTER)
+		sys.event_raise(shared.AFTER)
 	}
 }
 
@@ -214,9 +214,9 @@ finish :: proc "contextless" () -> ! {
 	intrinsics.atomic_store(&g.output.ended, 1)
 	intrinsics.atomic_store(&g.output.last, true)
 	intrinsics.atomic_store(&g.input.quit, true)
-	door.raise(shared.AFTER)
-	door.raise(shared.BEFORE)
+	sys.event_raise(shared.AFTER)
+	sys.event_raise(shared.BEFORE)
 	for {
-		door.wait(shared.WAKE)
+		sys.event_wait(shared.WAKE)
 	}
 }

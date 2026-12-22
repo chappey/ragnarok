@@ -4,7 +4,7 @@ writes. It has no way to a disk but to ask for blocks of that partition. Drivers
 */
 package fat
 
-import "../door"
+import "../../userspace/lib/sys"
 import "shared"
 
 SECTOR_BYTES_MOST :: shared.SECTOR_BYTES // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
@@ -44,7 +44,7 @@ g_entry: Entry
 nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 	s = memory
 	for {
-		door.wait(shared.ASKED)
+		sys.event_wait(shared.ASKED)
 		s.error = .None
 		#partial switch s.step {
 		case .Open:
@@ -66,7 +66,7 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			s.error = .Refused
 		}
 		s.step = .Done
-		door.raise(shared.ANSWERED)
+		sys.event_raise(shared.ANSWERED)
 	}
 }
 
@@ -79,8 +79,8 @@ sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
 blocks_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	asked := s.step
 	s.step, s.disk_first, s.disk_blocks, s.disk_into = .Disk, first, count, u32(into)
-	door.raise(shared.ANSWERED)
-	door.wait(shared.ASKED)
+	sys.event_raise(shared.ANSWERED)
+	sys.event_wait(shared.ASKED)
 	s.step = asked
 	return bool(s.disk_ok)
 }

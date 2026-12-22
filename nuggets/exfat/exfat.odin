@@ -4,7 +4,7 @@ specification, and writes whole files. It answers the same questions as the FAT3
 */
 package exfat
 
-import "../door"
+import "../../userspace/lib/sys"
 import shared "../fat/shared"
 
 // Where sectors are kept in the shared data, behind what a file is read into
@@ -50,7 +50,7 @@ g_upcase: [0x10000]u16
 nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 	s = memory
 	for {
-		door.wait(shared.ASKED)
+		sys.event_wait(shared.ASKED)
 		s.error = .None
 		#partial switch s.step {
 		case .Open:
@@ -82,7 +82,7 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			s.error = make_directory(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
 		}
 		s.step = .Done
-		door.raise(shared.ANSWERED)
+		sys.event_raise(shared.ANSWERED)
 	}
 }
 
@@ -99,8 +99,8 @@ sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 blocks_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	asked := s.step
 	s.step, s.disk_first, s.disk_blocks, s.disk_into = .Disk, first, count, u32(into)
-	door.raise(shared.ANSWERED)
-	door.wait(shared.ASKED)
+	sys.event_raise(shared.ANSWERED)
+	sys.event_wait(shared.ASKED)
 	s.step = asked
 	return bool(s.disk_ok)
 }
