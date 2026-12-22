@@ -103,12 +103,12 @@ monitor_log :: proc "contextless" (_: []string) {
 }
 
 monitor_mem :: proc "contextless" (_: []string) {
-	out_puts("used=")
-	out_put_u64(g_pmm_total_pages - g_pmm_free_pages)
-	out_puts(" pages, free=")
-	out_put_u64(g_pmm_free_pages)
-	out_puts(" pages, total=")
-	out_put_u64(g_pmm_total_pages * PAGE_SIZE / (1024 * 1024))
+	out_puts("boot arena: ")
+	out_put_u64(u64(g_boot_arena.used) / 1024)
+	out_puts(" KiB used of ")
+	out_put_u64(u64(len(g_boot_arena.memory)) / 1024)
+	out_puts(" KiB; machine: ")
+	out_put_u64(g_memory_bytes / (1024 * 1024))
 	out_puts(" MiB\n")
 }
 

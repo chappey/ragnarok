@@ -315,13 +315,10 @@ xhci_attach_device :: proc "contextless" (
 		return false
 	}
 
-	dev_ctx := pmm_alloc_page()
-	in_ctx  := pmm_alloc_page()
-	ep0_pg  := pmm_alloc_page()
-	dma_pg  := pmm_alloc_page()
-	if dev_ctx == 0 || in_ctx == 0 || ep0_pg == 0 || dma_pg == 0 {
-		return false
-	}
+	dev_ctx := boot_push_pages(1)
+	in_ctx  := boot_push_pages(1)
+	ep0_pg  := boot_push_pages(1)
+	dma_pg  := boot_push_pages(1)
 
 	dcbaa := ([^]u64)(uintptr(g_xhci.dcbaa_phys))
 	dcbaa[slot_id] = dev_ctx
@@ -505,10 +502,7 @@ xhci_attach_device :: proc "contextless" (
 	// 8. Configure Interrupt IN Endpoint
 	ep_num := u32(kbd_ep_addr & 0x0F)
 	dci    := ep_num * 2 + 1
-	int_pg := pmm_alloc_page()
-	if int_pg == 0 {
-		return false
-	}
+	int_pg := boot_push_pages(1)
 
 	xhci_zero_page(in_ctx)
 
@@ -588,6 +582,12 @@ xhci_init :: proc "contextless" () {
 	dboff  := u64(arch.mmio_read32(bar0 + 0x14) & ~u32(3))
 	rtsoff := u64(arch.mmio_read32(bar0 + 0x18) & ~u32(0x1F))
 
+	// xHCI 1.2, 5.3.6 (AC64): our buffers may lie above 4 GiB.
+	if (hcc1 & 1) == 0 {
+		base.log_line("WARN", "USB: the controller cannot reach all memory")
+		return
+	}
+
 	// Claim ownership from the firmware
 	xhci_bios_handoff(bar0, hcc1)
 
@@ -618,13 +618,10 @@ xhci_init :: proc "contextless" () {
 	if max_slots > 32 { max_slots = 32 }
 	max_ports := (hcs1 >> 24) & 0xFF
 
-	dcbaa_pg := pmm_alloc_page()
-	cmd_pg   := pmm_alloc_page()
-	evt_pg   := pmm_alloc_page()
-	erst_pg  := pmm_alloc_page()
-	if dcbaa_pg == 0 || cmd_pg == 0 || evt_pg == 0 || erst_pg == 0 {
-		return
-	}
+	dcbaa_pg := boot_push_pages(1)
+	cmd_pg   := boot_push_pages(1)
+	evt_pg   := boot_push_pages(1)
+	erst_pg  := boot_push_pages(1)
 
 	// xHCI 1.2, 5.4.3: scratchpad buffers are pages of the controller's own size.
 	if (arch.mmio_read32(op_base + 0x08) & 1) == 0 {
@@ -632,21 +629,15 @@ xhci_init :: proc "contextless" () {
 		return
 	}
 
-	// xHCI 1.2, 4.20: the controller may use every buffer it asked for, so all or nothing.
+	// xHCI 1.2, 4.20: the controller may use every buffer it asked for.
 	sp_hi := (hcs2 >> 21) & 0x1F
 	sp_lo := (hcs2 >> 27) & 0x1F
 	num_sp := (sp_hi << 5) | sp_lo // at most 1023
 	if num_sp > 0 {
-		sp_arr_pg := pmm_alloc_contiguous((u64(num_sp) * 8 + PAGE_SIZE - 1) / PAGE_SIZE)
-		if sp_arr_pg == 0 {
-			return
-		}
+		sp_arr_pg := boot_push_pages((int(num_sp) * 8 + PAGE_SIZE - 1) / PAGE_SIZE)
 		sp_arr := ([^]u64)(uintptr(sp_arr_pg))
 		for i := u32(0); i < num_sp; i += 1 {
-			sp_arr[i] = pmm_alloc_page()
-			if sp_arr[i] == 0 {
-				return
-			}
+			sp_arr[i] = boot_push_pages(1)
 		}
 		dcbaa := ([^]u64)(uintptr(dcbaa_pg))
 		dcbaa[0] = sp_arr_pg

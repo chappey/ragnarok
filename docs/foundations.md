@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** a design. None of it is implemented yet. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena` and `Reader` exist, in `kernel/base`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -20,7 +20,7 @@ Something whose death cannot be predicted gets a row in a pool (section 4), and 
 
 ### 1.2 Pages
 
-Physical pages are the one exception, because programs return them in any order. `memory` tracks them in a bitmap (section 6). Each core keeps a small stack of free pages, so the common case touches nothing shared. Every arena gets its memory from here.
+Physical pages are the one exception, because programs return them in any order. Until there are programs, nothing is returned and the boot arena holds the longest run of free memory. After that, `memory` tracks pages in a bitmap (section 6). Each core keeps a small stack of free pages, so the common case touches nothing shared. Every later arena gets its memory from here.
 
 ### 1.3 Capacity
 
@@ -54,7 +54,7 @@ These hold for every structure below.
 ## 3 Arena
 
 - **3.1 Layout:** a base, a size and an offset.
-- **3.2 Operations:** `arena_push` returns zeroed, aligned memory. `arena_mark` and `arena_rewind` free everything pushed after the mark.
+- **3.2 Operations:** `arena_push` returns zeroed, aligned memory. `arena_mark` and `arena_rewind`, which free everything pushed after the mark, come with the scratch arena.
 - **3.3 Callers:** one owner. It takes no lock, and an arena is never shared between cores.
 - **3.4 Cost:** constant, plus zeroing.
 - **3.5 Full:** returns nil. During boot that is a panic.
@@ -110,7 +110,7 @@ Rows of a pool waiting in order: ready threads, threads waiting for an event.
 Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 
 - **8.1 Layout:** a slice, an offset and a failed flag.
-- **8.2 Operations:** read a little-endian integer, take a sub-reader of a given length, skip.
+- **8.2 Operations:** read a little-endian integer, or skip. To move elsewhere, set the offset; the next read checks it.
 - **8.3 Failure sticks:** a read past the end returns zero and sets the flag. A parser reads a whole structure, then checks once.
 - **8.4 Cost:** one comparison per read.
 

@@ -19,7 +19,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Area | State |
 |---|---|
 | Boot | A UEFI application that leaves boot services and never returns |
-| Memory | A bitmap of 4 KiB pages covering at most 8 GiB, on the firmware's page tables |
+| Memory | One boot arena in the longest run of free memory, never freed, on the firmware's page tables |
 | Interrupts | Exceptions, and a 1000 Hz tick through the 8259 PIC and the PIT |
 | Time | The TSC, calibrated once against the PIT |
 | Storage | NVMe, one queue, polled, read only |

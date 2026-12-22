@@ -180,14 +180,11 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 		return
 	}
 
-	asq := pmm_alloc_page()
-	acq := pmm_alloc_page()
-	isq := pmm_alloc_page()
-	icq := pmm_alloc_page()
-	dma := pmm_alloc_page()
-	if asq == 0 || acq == 0 || isq == 0 || icq == 0 || dma == 0 {
-		return
-	}
+	asq := boot_push_pages(1)
+	acq := boot_push_pages(1)
+	isq := boot_push_pages(1)
+	icq := boot_push_pages(1)
+	dma := boot_push_pages(1)
 
 	// 2. Configure Admin Queues (64 entries each)
 	aqa := (u32(NVME_Q_DEPTH - 1) << 16) | u32(NVME_Q_DEPTH - 1)
