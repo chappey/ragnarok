@@ -6,7 +6,7 @@ import "kernel:line"
 import "kernel:memory"
 import "kernel:display"
 import "kernel:thread"
-import tools "../nuggets/tools/shared"
+import tools "lib:proto/stream"
 
 /*
 A typed line: a command or tool, more tools behind |, and a file behind >. The kernel feeds the first

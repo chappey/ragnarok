@@ -1,6 +1,6 @@
 package tools
 
-import "../pattern"
+import "lib:pattern"
 
 g_machine: pattern.Machine
 

@@ -1,6 +1,6 @@
 package exfat
 
-import shared "../fat/shared"
+import shared "lib:proto/fs"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {

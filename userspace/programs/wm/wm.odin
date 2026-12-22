@@ -2,12 +2,12 @@
 The desktop: a nugget that has the screen, the keyboard and the mouse, and shows the pictures of all
 other programs as tiles. It needs nothing of them, and can start again at any time. Nuggets 10
 */
-package desktop
+package wm
 
 import "base:intrinsics"
-import "../../userspace/lib/sys"
-import "../font"
-import "../window"
+import "lib:sys"
+import "lib:font"
+import "lib:proto/window"
 
 SPACES :: 9
 
@@ -21,8 +21,8 @@ g_held: int // mouse buttons that are down
 g_dirty: [8]Rect // parts of the screen to draw
 g_dirty_count: int
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^window.Desktop) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^window.Desktop) -> ! {
 	d = memory
 	g_screen = {0, 0, int(d.width), int(d.height)}
 	file := ([^]u8)(uintptr(d) + uintptr(d.font_at))[:d.font_bytes]

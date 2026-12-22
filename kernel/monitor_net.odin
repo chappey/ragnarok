@@ -6,7 +6,7 @@ import "kernel:memory"
 import "kernel:display"
 import "kernel:thread"
 import "kernel:virtio_net"
-import net_shared "../nuggets/net/shared"
+import net_shared "lib:proto/net"
 
 // The network, by way of its nugget. The kernel passes frames and questions on and knows no
 // protocol. Drivers 11

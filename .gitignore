@@ -1,3 +1,5 @@
 /build/
 /*.exe
 /files.img
+/ols.json
+/.helix/

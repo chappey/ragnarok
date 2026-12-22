@@ -1,8 +1,8 @@
-package desktop
+package wm
 
 import "base:intrinsics"
-import "../font"
-import "../window"
+import "lib:font"
+import "lib:proto/window"
 
 // Drawing: any part of the screen, row by row, each finished in memory before the screen gets it.
 

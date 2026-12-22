@@ -4,8 +4,8 @@ specification, and writes whole files. It answers the same questions as the FAT3
 */
 package exfat
 
-import "../../userspace/lib/sys"
-import shared "../fat/shared"
+import "lib:sys"
+import shared "lib:proto/fs"
 
 // Where sectors are kept in the shared data, behind what a file is read into
 TABLE_AT  :: shared.FILE_BYTES
@@ -46,8 +46,8 @@ g_entry: Entry
 g_above: Place // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^shared.Shared) -> ! {
 	s = memory
 	for {
 		sys.event_wait(shared.ASKED)

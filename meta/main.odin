@@ -10,9 +10,10 @@ EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
 
-// For the kernel and the nuggets
+// For the kernel and the programs
 FLAGS :: []string{
 	"-collection:kernel=kernel",
+	"-collection:lib=userspace/lib",
 	"-target:freestanding_amd64_win64",
 	"-build-mode:obj",
 	"-use-single-module",
@@ -22,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,klib,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,desktop,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,display,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,klib,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,wm,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,display,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -101,12 +102,12 @@ concat :: proc(parts: ..[]string) -> []string {
 
 build_kernel :: proc(debug := false) {
 	host_check_build()
-	build_nugget("fat")
-	build_nugget("exfat")
-	build_nugget("net")
-	build_nugget("desktop")
-	build_nugget("edit")
-	build_nugget("tools")
+	build_program("fat")
+	build_program("exfat")
+	build_program("net")
+	build_program("wm")
+	build_program("edit")
+	build_program("tools")
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
@@ -120,12 +121,12 @@ build_kernel :: proc(debug := false) {
 
 // The kernel's image contains it, so it comes first. The address is the first that is not the
 // kernel's, and the stack is all it will ever have.
-build_nugget :: proc(name: string) {
+build_program :: proc(name: string) {
 	object, program := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
 	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
-	run(concat({"odin", "build", fmt.tprintf("nuggets/%s", name), fmt.tprintf("-out:%s", object)}, FLAGS))
+	run(concat({"odin", "build", fmt.tprintf("userspace/programs/%s", name), fmt.tprintf("-out:%s", object)}, FLAGS))
 	run({
-		LLD_LINK, "/subsystem:native", "/entry:nugget_main", "/nodefaultlib", "/fixed",
+		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
 		"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:%s", program), object, "build/sys.obj",
 	})
 }

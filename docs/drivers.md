@@ -31,7 +31,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **3.1 Event:** a key going down or up, a button going down or up, or relative motion. Keys are named by their HID usage, so no layout is baked into a driver.
 - **3.2 Queue:** one `Ring` for all devices. When it is full the new event is lost.
-- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `nuggets/keys`, for the monitor and programs alike.
+- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `userspace/lib/keys`, for the monitor and programs alike.
 - **3.4 Reader:** one thread, which passes everything to the desktop (Nuggets 10). Without a screen the monitor reads it.
 
 ## 4 Display

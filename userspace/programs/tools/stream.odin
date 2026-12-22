@@ -1,8 +1,8 @@
 package tools
 
 import "base:intrinsics"
-import "../../userspace/lib/sys"
-import "shared"
+import "lib:sys"
+import shared "lib:proto/stream"
 
 // Input and output in pieces, and lines of text. Nuggets 12.3
 

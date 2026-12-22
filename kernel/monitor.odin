@@ -15,9 +15,9 @@ import "kernel:memory"
 import "kernel:pci"
 import "kernel:block"
 import "kernel:display"
-import "../nuggets/keys"
-import tools "../nuggets/tools/shared"
-import "../nuggets/window"
+import "lib:keys"
+import tools "lib:proto/stream"
+import "lib:proto/window"
 
 PEEK_BYTES_MOST :: 512
 

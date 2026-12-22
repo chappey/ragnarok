@@ -2,7 +2,7 @@ package kernel
 
 import "kernel:block"
 import "kernel:display"
-import files "../nuggets/fat/shared"
+import files "lib:proto/fs"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
 // partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.

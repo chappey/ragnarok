@@ -6,11 +6,11 @@ Nuggets 11
 package edit
 
 import "base:intrinsics"
-import "../../userspace/lib/sys"
-import "../font"
-import "../keys"
-import "../window"
-import edit_shared "shared"
+import "lib:sys"
+import "lib:font"
+import "lib:keys"
+import "lib:proto/window"
+import edit_shared "lib:proto/edit"
 
 Mode :: enum u8 {
 	Normal,
@@ -40,8 +40,8 @@ g_yanked_count: int
 g_message: string // on the last line until the next key
 g_dragging: bool
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^edit_shared.Document) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^edit_shared.Document) -> ! {
 	d = memory
 	for intrinsics.atomic_load(&d.step) != .Edit {
 		sys.event_wait(window.ASKED)

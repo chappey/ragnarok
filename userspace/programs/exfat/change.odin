@@ -1,6 +1,6 @@
 package exfat
 
-import shared "../fat/shared"
+import shared "lib:proto/fs"
 
 // Changes to directories. As with files, a power cut never loses what was not to go. Nuggets 2.4
 

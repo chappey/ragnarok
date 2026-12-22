@@ -49,3 +49,4 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 - [Drivers](docs/drivers.md): what disks, USB, input and the screen owe each other
 - [Nuggets](docs/nuggets.md): the isolated programs and the parts they are made of
 - [Style](docs/style.md): how code and commits are written
+- Editors: [OLS](docs/editors/ols.md) and [Helix](docs/editors/helix.md)

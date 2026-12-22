@@ -6,8 +6,8 @@ going. It never lets a program in from outside, so nothing listens. Nuggets 8
 package net
 
 import "base:intrinsics"
-import "../../userspace/lib/sys"
-import "shared"
+import "lib:sys"
+import shared "lib:proto/net"
 
 s: ^shared.Shared
 g_received_read: u64
@@ -16,8 +16,8 @@ g_sending: bool // the card has not been told yet
 g_failed: bool // a connection broke, which somebody may be waiting for
 g_dropped: bool // the kernel asked something else in the middle of an answer
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^shared.Shared) -> ! {
 	s = memory
 	g_received_read, g_sent = s.received_read.count, s.sent.count
 	for {

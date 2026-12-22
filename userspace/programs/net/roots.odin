@@ -1,6 +1,6 @@
 package net
 
-import "../crypto/certificate"
+import "lib:crypto/certificate"
 
 ROOTS_MOST :: 256 // our choice: twice what there are
 

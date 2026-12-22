@@ -7,7 +7,7 @@ import "kernel:block"
 import "kernel:memory"
 import "kernel:display"
 import "kernel:thread"
-import files "../nuggets/fat/shared"
+import files "lib:proto/fs"
 
 // Files, by way of the nuggets that read volumes. Nothing that is in the shared memory is trusted.
 // Whoever wants a file holds g_files_mutex until done with it. Nuggets 2

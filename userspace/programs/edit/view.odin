@@ -1,8 +1,8 @@
 package edit
 
-import "../../userspace/lib/sys"
-import "../font"
-import "../window"
+import "lib:sys"
+import "lib:font"
+import "lib:proto/window"
 
 // The picture: a grid of characters, of which only those that changed are drawn.
 

@@ -4,21 +4,21 @@ What each isolated program does and what it promises. Code cites this page like 
 
 ## 1 Every nugget
 
-- **1.1** One folder in `nuggets/`. What it says to the kernel or another nugget is a package of its own, `shared`, with types and limits only.
+- **1.1** One folder in `userspace/programs/`. What it says to the kernel or another program is a package in `userspace/lib/proto`, with types and limits only.
 - **1.2** A part that knows nothing of nuggets, such as a cipher or a font reader, is a package without global state. Whoever calls it owns all memory. It never allocates: what it needs is in a struct of fixed size, on the stack, or passed in.
 - **1.3** Everything from outside is hostile: disks, packets, certificates, fonts. Every offset, count and length is checked before use, no loop runs without a limit, and wrong input ends in `false`, never in a fault.
 - **1.4** Every global is zero or constant at the start, as a restart puts the image back.
 
 ## 2 Files
 
-- **2.1** `fat` and `exfat` answer the same questions, in `nuggets/fat/shared`: open a path, list, read. The kernel asks `fat` first, and `exfat` if that finds no volume it knows.
+- **2.1** `fat` and `exfat` answer the same questions, in `userspace/lib/proto/fs`: open a path, list, read. The kernel asks `fat` first, and `exfat` if that finds no volume it knows.
 - **2.2** Each asks the kernel for blocks of one partition and gets no others. Drivers 10
 - **2.3** `exfat` also writes: one whole file at a time, in pieces of 64 KiB, in place of a file of that name if there is one. It removes files and empty directories, makes directories, and changes a name within a directory. A directory grows when it has to, by a cluster at a time.
 - **2.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
 - **2.5** Three run: `fat`, `exfat`, and a second `exfat` that alone may write. So one file can be read while the next is written.
 - **2.6** It writes nothing if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables.
 
-## 3 Hashes: `nuggets/crypto/hash`
+## 3 Hashes: `userspace/lib/crypto/hash`
 
 - **3.1** SHA-256 and SHA-384, fed piece by piece. A running hash may be copied to get its value so far.
 - **3.2** HMAC and HKDF over SHA-256.
@@ -34,7 +34,7 @@ hkdf_extract :: proc(salt, secret: []u8) -> [32]u8
 hkdf_expand  :: proc(key: [32]u8, info: []u8, out: []u8) -> bool
 ```
 
-## 4 Ciphers: `nuggets/crypto/cipher`
+## 4 Ciphers: `userspace/lib/crypto/cipher`
 
 - **4.1** AES-128-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag.
 - **4.2** AES and GCM use the instructions the processor has for them. No table is indexed by a secret and no branch depends on one, here and in 5.1.
@@ -48,7 +48,7 @@ seal    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8)
 open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
 ```
 
-## 5 Public keys: `nuggets/crypto/curve`
+## 5 Public keys: `userspace/lib/crypto/curve`
 
 - **5.1** X25519, in constant time. An answer of all zeroes is refused.
 - **5.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret. The salt of PSS is as long as the hash.
@@ -62,7 +62,7 @@ Digest :: enum u8 {Sha256, Sha384}
 rsa_verify    :: proc(modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool
 ```
 
-## 6 Certificates: `nuggets/crypto/certificate`
+## 6 Certificates: `userspace/lib/crypto/certificate`
 
 - **6.1** Reads DER with one small reader, and rejects lengths that are not in their shortest form.
 - **6.2** A chain counts if every link is signed by the next, the last by a root we have, all are valid now, all but the first may sign others, the path length holds, and the first names the server.
@@ -78,7 +78,7 @@ chain_check :: proc(chain: [][]u8, server: string, now: i64, roots: []Root) -> (
 signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8) -> bool
 ```
 
-## 7 Fonts: `nuggets/font`
+## 7 Fonts: `userspace/lib/font`
 
 - **7.1** TrueType outlines from an OpenType file, drawn as coverage from 0 to 255. No hinting, no layout tables, no color.
 - **7.2** Whole and fixed point numbers only. The same glyph at the same size is always the same picture.
@@ -97,7 +97,7 @@ Picture    :: struct {pixels: []u8, stride, width, height: int, left, top: int} 
 draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> (p: Picture, ok: bool)
 ```
 
-## 8 Network: `nuggets/net`
+## 8 Network: `userspace/programs/net`
 
 - **8.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP, TLS (9) and HTTP. The kernel only passes frames (Drivers 11) and questions.
 - **8.2** It opens connections and never accepts one. Nothing listens.
@@ -107,7 +107,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **8.6** A host that sends nothing for 20 seconds while we wait for it has gone silent, and the connection ends.
 - **8.7** An answer comes in pieces of up to 64 KiB. The kernel asks for each, so a page that nobody wants any more stops there.
 
-## 9 TLS: `nuggets/net/tls.odin`
+## 9 TLS: `userspace/programs/net/tls.odin`
 
 - **9.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
 - **9.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
@@ -115,10 +115,10 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **9.4** A connection that ends before the server says so is an error, unless the page was complete.
 - **9.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
 
-## 10 Desktop: `nuggets/desktop`
+## 10 Desktop: `userspace/programs/wm`
 
 - **10.1** A nugget like any other, that has the framebuffer and all keys and mouse events. The kernel knows nothing of tiles or focus. Programs have neither.
-- **10.2** Each program shares one block with it, a `Window` with a picture behind it (`nuggets/window`). The program draws, says which rows are new and raises a signal. The desktop writes the size it wants and events into it. Neither believes the other: sizes are cut to what there is, and counts are only used modulo the queue.
+- **10.2** Each program shares one block with it, a `Window` with a picture behind it (`userspace/lib/proto/window`). The program draws, says which rows are new and raises a signal. The desktop writes the size it wants and events into it. Neither believes the other: sizes are cut to what there is, and counts are only used modulo the queue.
 - **10.3** Tiles after Hyprland. A new window takes half of the focused one, split along its longer side. Nine workspaces, each a tree. The focus follows the mouse.
 - **10.4** Keys, with Super: arrows move the focus, with Shift they swap windows; `1` to `9` show a workspace, with Shift they send the window there; `F` fills the screen; `Q` asks the window to close, with Shift it ends the program. Alt works too, except for `F` and `Q` without Shift, which text needs.
 - **10.5** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
@@ -126,7 +126,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **10.7** The debug monitor is window 0, drawn by the kernel. In a panic the kernel takes the whole screen.
 - **10.8** Left out: animation, transparency, floating windows, settings, a clipboard between programs.
 
-## 11 Editor: `nuggets/edit`
+## 11 Editor: `userspace/programs/edit`
 
 - **11.1** `edit <path>` in the monitor opens a text file of up to 4 MiB. Four can be open. Their memory is set aside at boot, where each waits for a text; closing one starts it anew.
 - **11.2** The text is in memory shared with the kernel, not with the desktop. The kernel keeps the partition and the path itself, so an editor can only ever write the file it was opened for.
@@ -137,7 +137,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **11.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
 - **11.8** Left out: several cursors, colors for syntax, regular expressions, counts before keys, text that does not come from a US keyboard.
 
-## 12 Tools: `nuggets/tools`
+## 12 Tools: `userspace/programs/tools`
 
 - **12.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A tool turns bytes into bytes. It has no path, no disk and no other tool; the kernel feeds it the files that a line names.
 - **12.2** All are one image, in four slots that are set aside at boot. Each stage of a line is a nugget of its own, started from the beginning and stopped at the end of the line.
@@ -154,7 +154,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **12.10** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
 - **12.11** `rm` removes files and empty folders, and never a folder with something in it.
 
-## 13 Patterns: `nuggets/pattern`
+## 13 Patterns: `userspace/lib/pattern`
 
 - **13.1** Extended regular expressions of POSIX.1-2024, and `\w \d \s \b`. The leftmost match counts, and of those the longest.
 - **13.2** All ways to match are followed at once, so the time is at most the text times the pattern. No pattern can hang whoever uses it.

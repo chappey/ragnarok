@@ -1,7 +1,7 @@
 package edit
 
 import "base:intrinsics"
-import edit_shared "shared"
+import edit_shared "lib:proto/edit"
 
 /*
 The text: bytes in a row, moved on every edit. That is one short copy even for the largest text, and

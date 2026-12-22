@@ -6,7 +6,7 @@ import "kernel:input"
 import "kernel:memory"
 import "kernel:display"
 import "kernel:thread"
-import "../nuggets/window"
+import "lib:proto/window"
 
 // The kernel's side of the desktop: it hands out the screen and the input, and starts what ended.
 // The monitor is a program like any other to it, with window 0. Nuggets 10
@@ -20,8 +20,8 @@ g_windows: [window.WINDOWS]^window.Window
 g_asked: [window.WINDOWS]thread.Event
 
 desktop_start :: proc "contextless" () {
-	@(static, rodata) image := #load("../build/desktop.exe")
-	@(static, rodata) font := #load("../nuggets/font/CascadiaMono-Regular.ttf")
+	@(static, rodata) image := #load("../build/wm.exe")
+	@(static, rodata) font := #load("../userspace/lib/font/CascadiaMono-Regular.ttf")
 	fb := g_framebuffer
 	if fb.pixels == nil || fb.pitch < fb.width || u64(uintptr(fb.pixels)) % memory.PAGE_SIZE != 0 {
 		return

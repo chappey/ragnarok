@@ -1,6 +1,6 @@
 package tools
 
-import "../pattern"
+import "lib:pattern"
 
 /*
 A script of `sed` is some commands with ; between them. Each has at most two addresses in front, a line

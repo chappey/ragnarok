@@ -1,7 +1,7 @@
-package desktop
+package wm
 
-import "../../userspace/lib/sys"
-import "../window"
+import "lib:sys"
+import "lib:proto/window"
 
 // Tiles: each workspace is a tree whose leaves are windows. A node splits its place along the longer
 // side, so a new window takes half of the one that had the focus.

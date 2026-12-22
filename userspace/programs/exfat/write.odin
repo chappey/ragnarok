@@ -1,6 +1,6 @@
 package exfat
 
-import shared "../fat/shared"
+import shared "lib:proto/fs"
 
 /*
 Writes one whole file at a time. Its contents go to free clusters first, then its directory entries

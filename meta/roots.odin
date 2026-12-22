@@ -5,9 +5,9 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
-import "../nuggets/crypto/certificate"
+import "../userspace/lib/crypto/certificate"
 
-ROOTS :: "nuggets/net/roots.bin"
+ROOTS :: "userspace/programs/net/roots.bin"
 
 // Makes the list of authorities that TLS trusts from a PEM bundle, such as the one of Mozilla that
 // comes with Git and curl. Each is the DER of its name and of its key, with 16 bits of length before

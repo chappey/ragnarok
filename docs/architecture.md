@@ -88,16 +88,22 @@ A package imports only packages above it in this table, by the name of the colle
 | `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |
 | `kernel` | Boot order, the monitor with its files and pipes | |
 
-The system calls are in `userspace/lib/sys`, for all programs. Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, and nothing but their `shared` package is imported by it.
+Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 
-| Nugget | Does | Follows |
+- `userspace/programs/` holds one program in each folder.
+- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other: types and limits only. The kernel imports `proto` and `keys` and nothing else from here.
+
+| Program or library | Does | Follows |
 |---|---|---|
 | `fat` | Reads FAT32, on one partition at a time | Microsoft FAT |
 | `exfat` | Reads and changes exFAT, on one partition at a time | Microsoft exFAT |
 | `net` | The network, from frames to pages | RFCs, cited where they are followed |
+| `wm` | The desktop: tiles, the status line, keys and the mouse | HID Usage Tables |
+| `edit` | A text editor | |
 | `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
-| `pattern` | Not one itself: regular expressions | POSIX |
-| `crypto` | Not one itself: hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
+| `lib:pattern` | Regular expressions | POSIX |
+| `lib:crypto` | Hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
+| `lib:font` | TrueType outlines to pixels | OpenType |
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md).
 

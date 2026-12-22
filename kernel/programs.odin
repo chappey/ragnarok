@@ -4,9 +4,9 @@ import "kernel:arch"
 import "kernel:block"
 import "kernel:memory"
 import "kernel:thread"
-import edit_shared "../nuggets/edit/shared"
-import files "../nuggets/fat/shared"
-import "../nuggets/window"
+import edit_shared "lib:proto/edit"
+import files "lib:proto/fs"
+import "lib:proto/window"
 
 // Programs with a window. The memory of each is set aside at boot, where it waits for something to
 // do; closing one puts it back to its start. One thread saves their files and closes them. Nuggets 11

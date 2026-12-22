@@ -4,8 +4,8 @@ desktop has no part in this memory. Only the one whose turn it is touches it. Nu
 */
 package edit_shared
 
-import files "../../fat/shared"
-import "../../window"
+import files "lib:proto/fs"
+import "lib:proto/window"
 
 // A handle, after those of every program
 KERNEL :: window.CHANGED + 1

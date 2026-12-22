@@ -4,8 +4,8 @@ writes. It has no way to a disk but to ask for blocks of that partition. Drivers
 */
 package fat
 
-import "../../userspace/lib/sys"
-import "shared"
+import "lib:sys"
+import shared "lib:proto/fs"
 
 SECTOR_BYTES_MOST :: shared.SECTOR_BYTES // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 CLUSTER_BYTES_MOST :: 64 * 1024 // the most that same section has any system allow
@@ -40,8 +40,8 @@ g_volume: Volume
 g_dir: Dir // what is open: its file, and the place in it if that is a directory
 g_entry: Entry
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^shared.Shared) -> ! {
 	s = memory
 	for {
 		sys.event_wait(shared.ASKED)

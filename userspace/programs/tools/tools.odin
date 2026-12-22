@@ -4,16 +4,16 @@ and each that runs is a nugget of its own, from bytes to bytes. Nuggets 12
 */
 package tools
 
-import "../crypto/hash"
-import "../../userspace/lib/sys"
-import "shared"
+import "lib:crypto/hash"
+import "lib:sys"
+import shared "lib:proto/stream"
 
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
 
-@(export, link_name="nugget_main")
-nugget_main :: proc "c" (memory: ^shared.Memory) -> ! {
+@(export, link_name="program_main")
+program_main :: proc "c" (memory: ^shared.Memory) -> ! {
 	g = memory
 	for g.args_count == 0 {
 		sys.event_wait(shared.WAKE)
