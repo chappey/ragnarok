@@ -6,6 +6,8 @@ package kernel
 
 import "arch"
 import "base"
+import "acpi"
+import "memory"
 
 MONITOR_LINE_MOST :: 64 // with the prompt, one screen row
 MONITOR_ARGS_MOST :: 4
@@ -104,11 +106,11 @@ monitor_log :: proc "contextless" (_: []string) {
 
 monitor_mem :: proc "contextless" (_: []string) {
 	out_puts("boot arena: ")
-	out_put_u64(u64(g_boot_arena.used) / 1024)
+	out_put_u64(u64(memory.g_boot_arena.used) / 1024)
 	out_puts(" KiB used of ")
-	out_put_u64(u64(len(g_boot_arena.memory)) / 1024)
+	out_put_u64(u64(len(memory.g_boot_arena.memory)) / 1024)
 	out_puts(" KiB; machine: ")
-	out_put_u64(g_memory_bytes / (1024 * 1024))
+	out_put_u64(memory.g_bytes / (1024 * 1024))
 	out_puts(" MiB\n")
 }
 
@@ -159,7 +161,7 @@ monitor_reboot :: proc "contextless" (_: []string) {
 monitor_halt :: proc "contextless" (_: []string) {
 	out_puts("Powering off\n")
 	con_flush()
-	acpi_poweroff()
+	acpi.poweroff()
 }
 
 parse_u64 :: proc "contextless" (s: string, base: u64) -> (value: u64, ok: bool) {

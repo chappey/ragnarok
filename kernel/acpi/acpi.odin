@@ -1,21 +1,31 @@
-package kernel
+/*
+Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
+Others call init, before the firmware is left, and poweroff.
+*/
+package acpi
 
-import "arch"
-import "base"
+import "../arch"
+import "../base"
+import "../uefi"
 
 // Minimal ACPI RSDP/XSDT/FADT/DSDT parser for clean bare-metal S5 poweroff
 // on real UEFI hardware as well as QEMU.
 
-ACPI_HEADER_BYTES :: 36
-ACPI_TABLE_BYTES_MOST :: 4 * 1024 * 1024 // our choice, to catch a corrupt length
+@(private)
+HEADER_BYTES :: 36
+@(private)
+TABLE_BYTES_MOST :: 4 * 1024 * 1024 // our choice, to catch a corrupt length
 
-g_acpi_pm1a_cnt: u16
-g_acpi_pm1b_cnt: u16 // 0 when the machine has only one block
-g_acpi_slp_typa: u16
-g_acpi_slp_typb: u16
-g_acpi_ready:    bool
+g_pm1a_cnt: u16
+@(private)
+g_pm1b_cnt: u16 // 0 when the machine has only one block
+g_slp_typa: u16
+@(private)
+g_slp_typb: u16
+g_ready:    bool
 
-acpi_sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
+@(private)
+sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
 	sum := u8(0)
 	for b in bytes {
 		sum += b
@@ -25,7 +35,8 @@ acpi_sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
 
 // Checks a table's signature, length and checksum. The reader starts after the header.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#system-description-table-header
-acpi_table :: proc "contextless" (addr: u64, sig: string) -> (table: base.Reader, ok: bool) {
+@(private)
+table_open :: proc "contextless" (addr: u64, sig: string) -> (table: base.Reader, ok: bool) {
 	if addr == 0 {
 		return
 	}
@@ -33,20 +44,21 @@ acpi_table :: proc "contextless" (addr: u64, sig: string) -> (table: base.Reader
 	if string(bytes[:4]) != sig {
 		return
 	}
-	header := base.Reader{data = bytes[:ACPI_HEADER_BYTES], at = 4}
+	header := base.Reader{data = bytes[:HEADER_BYTES], at = 4}
 	length := base.reader_read(&header, u32)
-	if length < ACPI_HEADER_BYTES || length > ACPI_TABLE_BYTES_MOST || !acpi_sum_is_zero(bytes[:length]) {
+	if length < HEADER_BYTES || length > TABLE_BYTES_MOST || !sum_is_zero(bytes[:length]) {
 		base.log_prefix("WARN")
 		base.log_puts("ACPI: corrupt table ")
 		base.log_puts(sig)
 		base.log_putc('\n')
 		return
 	}
-	return {data = bytes[:length], at = ACPI_HEADER_BYTES}, true
+	return {data = bytes[:length], at = HEADER_BYTES}, true
 }
 
 // https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#data-objects-encoding
-acpi_read_sleep_type :: proc "contextless" (r: ^base.Reader) -> (value: u16, ok: bool) {
+@(private)
+read_sleep_type :: proc "contextless" (r: ^base.Reader) -> (value: u16, ok: bool) {
 	switch base.reader_read(r, u8) {
 	case 0x00: value = 0 // ZeroOp
 	case 0x01: value = 1 // OneOp
@@ -58,7 +70,8 @@ acpi_read_sleep_type :: proc "contextless" (r: ^base.Reader) -> (value: u16, ok:
 
 // Finds the \_S5 package by its bytes, as we have no AML interpreter.
 // https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html#system-s5-state-soft-off
-acpi_parse_s5 :: proc "contextless" (dsdt: base.Reader) -> (typa, typb: u16, ok: bool) {
+@(private)
+parse_s5 :: proc "contextless" (dsdt: base.Reader) -> (typa, typb: u16, ok: bool) {
 	aml := dsdt.data
 	for i in dsdt.at ..< len(aml) - 4 {
 		if string(aml[i:][:4]) != "_S5_" {
@@ -76,11 +89,11 @@ acpi_parse_s5 :: proc "contextless" (dsdt: base.Reader) -> (typa, typb: u16, ok:
 		// https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#package-length-encoding
 		extra := int(base.reader_read(&r, u8) >> 6)
 		base.reader_skip(&r, extra + 1)
-		a, a_ok := acpi_read_sleep_type(&r)
+		a, a_ok := read_sleep_type(&r)
 		if !a_ok {
 			continue
 		}
-		b, b_ok := acpi_read_sleep_type(&r)
+		b, b_ok := read_sleep_type(&r)
 		return a, b if b_ok else a, true
 	}
 	return
@@ -88,7 +101,8 @@ acpi_parse_s5 :: proc "contextless" (dsdt: base.Reader) -> (typa, typb: u16, ok:
 
 // Reads a 12-byte Generic Address. The result is 0 unless it holds an I/O port we can use.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#generic-address-structure-gas
-acpi_read_port :: proc "contextless" (r: ^base.Reader) -> u16 {
+@(private)
+read_port :: proc "contextless" (r: ^base.Reader) -> u16 {
 	space := base.reader_read(r, u8)
 	base.reader_skip(r, 3)
 	address := base.reader_read(r, u64)
@@ -97,7 +111,8 @@ acpi_read_port :: proc "contextless" (r: ^base.Reader) -> u16 {
 
 // The 64-bit fields win over the 32-bit ones. Old tables end before them, so they read as 0.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#fixed-acpi-description-table-fadt
-acpi_parse_fadt :: proc "contextless" (table: base.Reader) {
+@(private)
+parse_fadt :: proc "contextless" (table: base.Reader) {
 	r := table
 	r.at = 40
 	dsdt := u64(base.reader_read(&r, u32)) // DSDT
@@ -112,41 +127,42 @@ acpi_parse_fadt :: proc "contextless" (table: base.Reader) {
 		dsdt = x_dsdt
 	}
 	r.at = 172
-	if port := acpi_read_port(&r); port != 0 { // X_PM1a_CNT_BLK
+	if port := read_port(&r); port != 0 { // X_PM1a_CNT_BLK
 		pm1a = port
 	}
-	if port := acpi_read_port(&r); port != 0 { // X_PM1b_CNT_BLK
+	if port := read_port(&r); port != 0 { // X_PM1b_CNT_BLK
 		pm1b = port
 	}
 	if pm1a == 0 {
 		return
 	}
 
-	g_acpi_pm1a_cnt = pm1a
-	g_acpi_pm1b_cnt = pm1b
-	if aml, ok := acpi_table(dsdt, "DSDT"); ok {
-		g_acpi_slp_typa, g_acpi_slp_typb, g_acpi_ready = acpi_parse_s5(aml)
+	g_pm1a_cnt = pm1a
+	g_pm1b_cnt = pm1b
+	if aml, ok := table_open(dsdt, "DSDT"); ok {
+		g_slp_typa, g_slp_typb, g_ready = parse_s5(aml)
 	}
 }
 
 // Walks a root table, whose entries are addresses of type T.
-acpi_find_fadt :: proc "contextless" (root: base.Reader, $T: typeid) -> bool {
+@(private)
+find_fadt :: proc "contextless" (root: base.Reader, $T: typeid) -> bool {
 	r := root
 	for {
 		addr := base.reader_read(&r, T)
 		if r.failed {
 			return false
 		}
-		if fadt, ok := acpi_table(u64(addr), "FACP"); ok {
-			acpi_parse_fadt(fadt)
+		if fadt, ok := table_open(u64(addr), "FACP"); ok {
+			parse_fadt(fadt)
 			return true
 		}
 	}
 }
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#root-system-description-pointer-rsdp-structure
-acpi_init :: proc "contextless" (st: ^EFI_System_Table) {
-	g_acpi_ready = false
+init :: proc "contextless" (st: ^uefi.System_Table) {
+	g_ready = false
 
 	if st == nil || st.configuration_table == nil {
 		return
@@ -154,14 +170,14 @@ acpi_init :: proc "contextless" (st: ^EFI_System_Table) {
 
 	rsdp_20, rsdp_10: [^]u8
 	for entry in st.configuration_table[:st.number_of_table_entries] {
-		if efi_guid_eq(entry.vendor_guid, EFI_ACPI_20_TABLE_GUID) {
+		if uefi.guid_eq(entry.vendor_guid, uefi.ACPI_20_TABLE_GUID) {
 			rsdp_20 = ([^]u8)(entry.vendor_table)
-		} else if efi_guid_eq(entry.vendor_guid, EFI_ACPI_10_TABLE_GUID) {
+		} else if uefi.guid_eq(entry.vendor_guid, uefi.ACPI_10_TABLE_GUID) {
 			rsdp_10 = ([^]u8)(entry.vendor_table)
 		}
 	}
 	rsdp := rsdp_20 if rsdp_20 != nil else rsdp_10
-	if rsdp == nil || string(rsdp[:8]) != "RSD PTR " || !acpi_sum_is_zero(rsdp[:20]) {
+	if rsdp == nil || string(rsdp[:8]) != "RSD PTR " || !sum_is_zero(rsdp[:20]) {
 		return
 	}
 
@@ -172,27 +188,28 @@ acpi_init :: proc "contextless" (st: ^EFI_System_Table) {
 	base.reader_skip(&r, 4) // Length
 	xsdt_addr := base.reader_read(&r, u64)
 
-	if xsdt, ok := acpi_table(xsdt_addr, "XSDT"); ok && acpi_find_fadt(xsdt, u64) {
+	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && find_fadt(xsdt, u64) {
 		return
 	}
-	if rsdt, ok := acpi_table(rsdt_addr, "RSDT"); ok {
-		acpi_find_fadt(rsdt, u32)
+	if rsdt, ok := table_open(rsdt_addr, "RSDT"); ok {
+		find_fadt(rsdt, u32)
 	}
 }
 
 // Sets the sleep type and SLP_EN, and keeps every other bit.
 // https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#pm1-control-registers-2
-acpi_sleep :: proc "contextless" (port, sleep_type: u16) {
+@(private)
+sleep :: proc "contextless" (port, sleep_type: u16) {
 	arch.outw(port, (arch.inw(port) & ~u16(7 << 10)) | (sleep_type << 10) | (1 << 13))
 }
 
 // https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
-acpi_poweroff :: proc "contextless" () {
-	if g_acpi_ready && g_acpi_pm1a_cnt != 0 {
+poweroff :: proc "contextless" () {
+	if g_ready && g_pm1a_cnt != 0 {
 		arch.cli()
-		acpi_sleep(g_acpi_pm1a_cnt, g_acpi_slp_typa)
-		if g_acpi_pm1b_cnt != 0 {
-			acpi_sleep(g_acpi_pm1b_cnt, g_acpi_slp_typb)
+		sleep(g_pm1a_cnt, g_slp_typa)
+		if g_pm1b_cnt != 0 {
+			sleep(g_pm1b_cnt, g_slp_typb)
 		}
 	}
 	arch.poweroff()

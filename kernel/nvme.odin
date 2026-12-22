@@ -2,6 +2,7 @@ package kernel
 
 import "arch"
 import "base"
+import "memory"
 
 // Polling NVMe (NVM Express) SSD driver.
 // Targets PCI class 0x01 / subclass 0x08 / progif 0x02.
@@ -180,11 +181,11 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 		return
 	}
 
-	asq := boot_push_pages(1)
-	acq := boot_push_pages(1)
-	isq := boot_push_pages(1)
-	icq := boot_push_pages(1)
-	dma := boot_push_pages(1)
+	asq := memory.boot_push_pages(1)
+	acq := memory.boot_push_pages(1)
+	isq := memory.boot_push_pages(1)
+	icq := memory.boot_push_pages(1)
+	dma := memory.boot_push_pages(1)
 
 	// 2. Configure Admin Queues (64 entries each)
 	aqa := (u32(NVME_Q_DEPTH - 1) << 16) | u32(NVME_Q_DEPTH - 1)

@@ -2,6 +2,7 @@ package kernel
 
 import "arch"
 import "base"
+import "memory"
 
 // Polling xHCI (USB 3.0) Host Controller + USB HID Boot Keyboard driver.
 // Targets PCI class 0x0C / subclass 0x03 / progif 0x30.
@@ -315,10 +316,10 @@ xhci_attach_device :: proc "contextless" (
 		return false
 	}
 
-	dev_ctx := boot_push_pages(1)
-	in_ctx  := boot_push_pages(1)
-	ep0_pg  := boot_push_pages(1)
-	dma_pg  := boot_push_pages(1)
+	dev_ctx := memory.boot_push_pages(1)
+	in_ctx  := memory.boot_push_pages(1)
+	ep0_pg  := memory.boot_push_pages(1)
+	dma_pg  := memory.boot_push_pages(1)
 
 	dcbaa := ([^]u64)(uintptr(g_xhci.dcbaa_phys))
 	dcbaa[slot_id] = dev_ctx
@@ -502,7 +503,7 @@ xhci_attach_device :: proc "contextless" (
 	// 8. Configure Interrupt IN Endpoint
 	ep_num := u32(kbd_ep_addr & 0x0F)
 	dci    := ep_num * 2 + 1
-	int_pg := boot_push_pages(1)
+	int_pg := memory.boot_push_pages(1)
 
 	xhci_zero_page(in_ctx)
 
@@ -618,10 +619,10 @@ xhci_init :: proc "contextless" () {
 	if max_slots > 32 { max_slots = 32 }
 	max_ports := (hcs1 >> 24) & 0xFF
 
-	dcbaa_pg := boot_push_pages(1)
-	cmd_pg   := boot_push_pages(1)
-	evt_pg   := boot_push_pages(1)
-	erst_pg  := boot_push_pages(1)
+	dcbaa_pg := memory.boot_push_pages(1)
+	cmd_pg   := memory.boot_push_pages(1)
+	evt_pg   := memory.boot_push_pages(1)
+	erst_pg  := memory.boot_push_pages(1)
 
 	// xHCI 1.2, 5.4.3: scratchpad buffers are pages of the controller's own size.
 	if (arch.mmio_read32(op_base + 0x08) & 1) == 0 {
@@ -634,10 +635,10 @@ xhci_init :: proc "contextless" () {
 	sp_lo := (hcs2 >> 27) & 0x1F
 	num_sp := (sp_hi << 5) | sp_lo // at most 1023
 	if num_sp > 0 {
-		sp_arr_pg := boot_push_pages((int(num_sp) * 8 + PAGE_SIZE - 1) / PAGE_SIZE)
+		sp_arr_pg := memory.boot_push_pages((int(num_sp) * 8 + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
 		sp_arr := ([^]u64)(uintptr(sp_arr_pg))
 		for i := u32(0); i < num_sp; i += 1 {
-			sp_arr[i] = boot_push_pages(1)
+			sp_arr[i] = memory.boot_push_pages(1)
 		}
 		dcbaa := ([^]u64)(uintptr(dcbaa_pg))
 		dcbaa[0] = sp_arr_pg
