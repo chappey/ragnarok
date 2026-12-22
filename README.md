@@ -8,13 +8,20 @@ Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, 
 
 ## Building
 
-You need Windows, the [Odin compiler](https://odin-lang.org/docs/install/), and QEMU to run it:
+Build on Windows or Linux. Install the [Odin compiler](https://odin-lang.org/docs/install/), then:
 
 ```
+# Windows
 winget install SoftwareFreedomConservancy.QEMU
+
+# Debian
+sudo apt install nasm lld qemu-system-x86 ovmf
+
+# Fedora
+sudo dnf install nasm lld qemu-system-x86 edk2-ovmf
 ```
 
-Everything goes through one program, run from the repository root:
+Everything goes through one program, run from the repository root on either system:
 
 ```
 odin run tools             # build the kernel and a bootable disk image
@@ -22,7 +29,7 @@ odin run tools -- run      # boot it in QEMU
 odin run tools -- help     # list every command
 ```
 
-QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
+By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
 
 ## Documentation
 
