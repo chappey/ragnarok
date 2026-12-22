@@ -1,10 +1,7 @@
 /*
-Edits one line of text with the keys of readline, and remembers earlier lines.
-Others feed keys to edit, call draw after each, and read text when it says Done.
-
-A key is one byte: a character, a control code as readline names it, or a
-character plus ALT. Arrows and the like arrive as the control code that does the
-same. Nothing here knows where keys come from or where the text is shown.
+Edits one line of text with the keys of readline, and remembers earlier lines. Others feed keys to
+edit, call draw after each, and read text when it says Done. Nothing here knows where keys come from
+or where the text is shown.
 */
 package line
 
@@ -12,6 +9,8 @@ BYTES_MOST :: 256 // our choice
 @(private)
 LINES_MOST :: 16 // our choice
 
+// A key is one byte: a character, a control code as readline names it, or a character plus ALT. Arrows
+// and the like arrive as the control code that does the same.
 ALT :: u8(0x80)
 @(private)
 CONTROL :: u8(0x1F) // what a letter keeps of itself together with Control

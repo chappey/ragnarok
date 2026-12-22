@@ -294,7 +294,7 @@ parse_u64 :: proc "contextless" (s: string) -> (value: u64, ok: bool) {
 
 // -- The network. Services 4 --
 
-NET_US :: u64(60_000_000) // our choice: for one answer
+NET_US :: u64(60_000_000) // our choice: for one response
 WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
 command_net :: proc "contextless" (_: []string) {
@@ -323,7 +323,7 @@ command_wget :: proc "contextless" (args: []string) {
 	save_finish(args[1])
 }
 
-// Asks, and prints all that comes back. What is only said about a page is not part of it.
+// Sends a request, and prints all that comes back. A note about a page is not part of the page.
 net_print :: proc "contextless" (op: proto.Net_Op, text: string) {
 	c := g_net.channel
 	if c == nil {

@@ -2,7 +2,7 @@ package terminal
 
 import "lib:proto"
 
-// Files, by way of the services of their volumes. What those answer is not trusted either. Services 3
+// Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
 
 CAT_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
@@ -34,7 +34,7 @@ path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^proto
 	return f.channel, true
 }
 
-// Changes something by one question.
+// Changes something by one request.
 change :: proc "contextless" (p: ^Path, op: proto.Fs_Op, name := "") -> proto.Fs_Error {
 	f := files_of(p)
 	return proto.fs_call(f, op, path_text(p), name) if f != nil else .No_Volume
