@@ -64,13 +64,12 @@ put_u64 :: proc "contextless" (value: u64) {
 }
 
 put_hex :: proc "contextless" (value: u64) {
-	buf: [16]u8
 	puts("0x")
-	puts(log.format_hex(&buf, value, 16))
+	put_digits(value)
 }
 
-// `digits` hexadecimal digits without a prefix.
-put_digits :: proc "contextless" (value: u64, digits: int) {
+// 16 hexadecimal digits without a prefix.
+put_digits :: proc "contextless" (value: u64) {
 	buf: [16]u8
-	puts(log.format_hex(&buf, value, digits))
+	puts(log.format_hex(&buf, value))
 }

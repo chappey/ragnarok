@@ -54,7 +54,7 @@ panic_reg :: proc "contextless" (label: string, value: u64) {
 	display.puts(label)
 	display.putc('=')
 	display.color_set(display.COL_WHITE, display.COL_BLACK)
-	display.put_digits(value, 16)
+	display.put_digits(value)
 }
 
 @(export, link_name="exception_handler")

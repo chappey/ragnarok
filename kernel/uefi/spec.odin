@@ -40,18 +40,6 @@ ACPI_10_TABLE_GUID :: GUID{
 	{0x9A, 0x16, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0x4D},
 }
 
-guid_eq :: proc "contextless" (a, b: GUID) -> bool {
-	if a.data1 != b.data1 || a.data2 != b.data2 || a.data3 != b.data3 {
-		return false
-	}
-	for i := 0; i < 8; i += 1 {
-		if a.data4[i] != b.data4[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-table-header
 Table_Header :: struct {
 	signature:   u64,
@@ -147,57 +135,22 @@ Configuration_Table :: struct {
 }
 
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-boot-services-table
+// Only what we call has a name, and nothing after the last of those is listed.
 Boot_Services :: struct {
-	hdr:                                    Table_Header,
-	// Task Priority Services
-	raise_tpl:                              rawptr,
-	restore_tpl:                            rawptr,
-	// Memory Services
-	allocate_pages:                         rawptr,
-	free_pages:                             rawptr,
-	get_memory_map:                         Get_Memory_Map,
-	allocate_pool:                          rawptr,
-	free_pool:                              rawptr,
-	// Event & Timer Services
-	create_event:                           rawptr,
-	set_timer:                              rawptr,
-	wait_for_event:                         rawptr,
-	signal_event:                           rawptr,
-	close_event:                            rawptr,
-	check_event:                            rawptr,
-	// Protocol Handler Services
-	install_protocol_interface:             rawptr,
-	reinstall_protocol_interface:           rawptr,
-	uninstall_protocol_interface:           rawptr,
-	handle_protocol:                        Handle_Protocol,
-	reserved:                               rawptr,
-	register_protocol_notify:               rawptr,
-	locate_handle:                          rawptr,
-	locate_device_path:                     rawptr,
-	install_configuration_table:            rawptr,
-	// Image Services
-	load_image:                             rawptr,
-	start_image:                            rawptr,
-	exit:                                   rawptr,
-	unload_image:                           rawptr,
-	exit_boot_services:                     Exit_Boot_Services,
-	// Miscellaneous Services
-	get_next_monotonic_count:               rawptr,
-	stall:                                  rawptr,
-	set_watchdog_timer:                     rawptr,
-	// DriverSupport Services
-	connect_controller:                     rawptr,
-	disconnect_controller:                  rawptr,
-	// Open and Close Protocol Services
-	open_protocol:                          rawptr,
-	close_protocol:                         rawptr,
-	open_protocol_information:              rawptr,
-	// Library Services
-	protocols_per_handle:                   rawptr,
-	locate_handle_buffer:                   rawptr,
-	locate_protocol:                        Locate_Protocol,
-	// The rest is not used
+	hdr:                Table_Header,
+	_:                  [4]rawptr, // task priorities, and pages
+	get_memory_map:     Get_Memory_Map,
+	_:                  [11]rawptr, // pools, events, and installing protocols
+	handle_protocol:    Handle_Protocol,
+	_:                  [9]rawptr, // finding handles, and images
+	exit_boot_services: Exit_Boot_Services,
+	_:                  [10]rawptr, // time, drivers, and opening protocols
+	locate_protocol:    Locate_Protocol,
 }
+#assert(offset_of(Boot_Services, get_memory_map) == 56)
+#assert(offset_of(Boot_Services, handle_protocol) == 152)
+#assert(offset_of(Boot_Services, exit_boot_services) == 232)
+#assert(offset_of(Boot_Services, locate_protocol) == 320)
 
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-system-table-1
 System_Table :: struct {

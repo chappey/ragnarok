@@ -107,14 +107,11 @@ vector_claim :: proc "contextless" (name: string, e: ^Event) -> u8 {
 	}, e)
 }
 
-sleep_until :: proc "contextless" (us: u64) {
+sleep_ms :: proc "contextless" (ms: u64) {
+	end := arch.tsc_us() + ms * 1000
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	block(nil, us)
-}
-
-sleep_ms :: proc "contextless" (ms: u64) {
-	sleep_until(arch.tsc_us() + ms * 1000)
+	block(nil, end)
 }
 
 // Keeps other threads out for longer than a spinlock may, also across a wait. Foundations 11.4

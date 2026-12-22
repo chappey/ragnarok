@@ -39,15 +39,9 @@ tsc_calibrate :: proc "contextless" (pm_timer_port: u16) -> bool {
 }
 
 tsc_us :: proc "contextless" () -> u64 {
-	if g_tsc_khz == 0 {
-		return 0
-	}
 	return ((rdtsc() - g_tsc_boot) * 1000) / g_tsc_khz
 }
 
 tsc_ms :: proc "contextless" () -> u64 {
-	if g_tsc_khz == 0 {
-		return 0
-	}
 	return (rdtsc() - g_tsc_boot) / g_tsc_khz
 }

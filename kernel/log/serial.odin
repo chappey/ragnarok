@@ -6,6 +6,7 @@ package log
 
 import "kernel:arch"
 
+@(private)
 COM1 :: u16(0x3F8)
 
 g_serial_present: bool
@@ -53,10 +54,7 @@ serial_putc :: proc "contextless" (c: u8) {
 }
 
 serial_puts :: proc "contextless" (s: string) {
-	if !g_serial_present {
-		return
-	}
-	for i := 0; i < len(s); i += 1 {
+	for i in 0 ..< len(s) {
 		if s[i] == '\n' {
 			serial_putc('\r')
 		}
@@ -64,15 +62,9 @@ serial_puts :: proc "contextless" (s: string) {
 	}
 }
 
-serial_has_data :: proc "contextless" () -> bool {
-	if !g_serial_present {
-		return false
-	}
-	return (arch.inb(COM1 + 5) & 0x01) != 0
-}
-
+// The next byte that has arrived, if there is one.
 serial_poll_char :: proc "contextless" () -> (u8, bool) {
-	if !serial_has_data() {
+	if !g_serial_present || arch.inb(COM1 + 5) & 0x01 == 0 {
 		return 0, false
 	}
 	return arch.inb(COM1), true

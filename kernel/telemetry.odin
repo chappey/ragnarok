@@ -49,12 +49,17 @@ telemetry_fill :: proc "contextless" () {
 	}
 	for &row, i in t.devices {
 		row = {}
-		if i < pci.g_count {
+		if i < len(pci.g_devs) {
 			d := &pci.g_devs[i]
 			row = {
-				bus = u8(d.bus), slot = u8(d.slot), function = u8(d.func),
-				class = u8(d.class), subclass = u8(d.subclass), progif = u8(d.progif),
-				vendor = u16(d.vendor_id), device = u16(d.device_id),
+				bus      = d.bus,
+				slot     = d.slot,
+				function = d.func,
+				class    = d.class,
+				subclass = d.subclass,
+				progif   = d.progif,
+				vendor   = d.vendor_id,
+				device   = d.device_id,
 			}
 		}
 	}
@@ -66,20 +71,17 @@ telemetry_fill :: proc "contextless" () {
 		row = {}
 		if p, there := block.partition_at(u64(i)); there {
 			row = {
-				name = p.name, disk = p.disk.row, block_size = p.block_size, first = p.first_block, blocks = p.last_block - p.first_block + 1,
-				serial = p.disk.generation, writable = b32(block.is_writable(p)),
+				name       = p.name,
+				disk       = p.disk.row,
+				block_size = p.block_size,
+				first      = p.first_block,
+				blocks     = p.last_block - p.first_block + 1,
+				serial     = p.disk.generation,
+				writable   = b32(block.is_writable(p)),
 			}
 		}
 	}
-	@(static) count: u32
-	count = 0
-	log.read(proc "contextless" (c: u8) {
-		if count < proto.LOG_BYTES {
-			g_telemetry.log[count] = c
-			count += 1
-		}
-	})
-	t.log_count = count
+	t.log_count = u32(log.read(t.log[:]))
 	intrinsics.atomic_add(&t.version, 1)
 }
 

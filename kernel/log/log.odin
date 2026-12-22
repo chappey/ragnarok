@@ -7,8 +7,7 @@ import "kernel:arch"
 @(private) LOG_CAP :: u64(16384)
 
 @(private) g_log_buf:   [LOG_CAP]u8
-@(private) g_log_head:  u64
-@(private) g_log_count: u64
+@(private) g_log_count: u64 // of all bytes ever. A byte is at its count modulo LOG_CAP
 
 // Held from prefix to the end of the line, so that lines of two cores do not mix.
 @(private) g_log_lock := arch.Lock{rank = .Log}
@@ -20,18 +19,15 @@ putc :: proc "contextless" (c: u8) {
 	}
 	serial_putc(c)
 
-	g_log_buf[g_log_head] = c
-	g_log_head = (g_log_head + 1) % LOG_CAP
-	if g_log_count < LOG_CAP {
-		g_log_count += 1
-	}
+	g_log_buf[g_log_count % LOG_CAP] = c
+	g_log_count += 1
 	if c == '\n' {
 		arch.unlock(&g_log_lock, g_log_interrupts)
 	}
 }
 
 puts :: proc "contextless" (s: string) {
-	for i := 0; i < len(s); i += 1 {
+	for i in 0 ..< len(s) {
 		putc(s[i])
 	}
 }
@@ -40,7 +36,7 @@ puts :: proc "contextless" (s: string) {
 prefix :: proc "contextless" (level: string) {
 	interrupts := arch.lock(&g_log_lock)
 	g_log_interrupts = interrupts
-	ms := arch.tsc_ms() if arch.g_tsc_khz > 0 else u64(0)
+	ms := arch.tsc_ms()
 	sec := ms / 1000
 	rem := ms % 1000
 
@@ -66,12 +62,14 @@ line :: proc "contextless" (level, msg: string) {
 	putc('\n')
 }
 
-// Passes every byte kept to `put`, oldest first. Lines that arrive meanwhile may garble it.
-read :: proc "contextless" (put: proc "contextless" (c: u8)) {
-	start := g_log_head if g_log_count == LOG_CAP else 0
-	for i in 0 ..< g_log_count {
-		put(g_log_buf[(start + i) % LOG_CAP])
+// Copies the newest bytes that fit, oldest first. Lines that arrive meanwhile may garble it.
+read :: proc "contextless" (into: []u8) -> (count: int) {
+	end := g_log_count
+	count = int(min(end, LOG_CAP, u64(len(into))))
+	for &c, i in into[:count] {
+		c = g_log_buf[(end - u64(count - i)) % LOG_CAP]
 	}
+	return
 }
 
 put_u64 :: proc "contextless" (value: u64) {
@@ -82,5 +80,5 @@ put_u64 :: proc "contextless" (value: u64) {
 put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
 	puts("0x")
-	puts(format_hex(&buf, value, 16))
+	puts(format_hex(&buf, value))
 }

@@ -22,8 +22,7 @@ ring_init :: proc "contextless" (r: ^Ring, page: u64) {
 	r^ = {trbs = ([^]TRB)(uintptr(page)), cycle = 1}
 }
 
-// Returns where the entry is, by which the controller names it in its answer.
-ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) -> u64 {
+ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
 	entry := &r.trbs[r.at]
 	entry.param, entry.status = param, status
 	arch.mfence() // the cycle bit hands the entry over, so it goes last
@@ -37,7 +36,6 @@ ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) -> 
 		r.at = 0
 		r.cycle ~= 1
 	}
-	return u64(uintptr(entry))
 }
 
 // Where the controller would find the next entry.

@@ -9,9 +9,7 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:proto"
 
-RATE :: proto.AUDIO_RATE // Drivers 9.1
-
-Frame :: proto.Frame
+Frame :: proto.Frame // Drivers 9.1
 
 @(private)
 g_ring: ^proto.Audio_Ring // nil until there is an output

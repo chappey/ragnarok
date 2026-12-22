@@ -12,8 +12,8 @@ PAGE_NO_EXECUTE :: u64(1) << 63
 PAGE_ADDRESS    :: u64(0x000F_FFFF_FFFF_F000)
 
 // The memory types that paging_enable puts in the PAT. An entry selects one with its PWT and PCD
-// bits, which sit in the same place for every page size. AMD64 APM vol. 2, 7.8.2
-PAGE_WRITE_BACK      :: u64(0)
+// bits, which sit in the same place for every page size; with neither it is write-back.
+// AMD64 APM vol. 2, 7.8.2
 PAGE_WRITE_COMBINING :: u64(1) << 3
 PAGE_UNCACHED        :: u64(3) << 3
 

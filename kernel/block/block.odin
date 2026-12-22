@@ -97,7 +97,7 @@ OUR_TYPE :: uefi.GUID{0x211EF76E, 0x3128, 0x47EE, {0x8C, 0x92, 0x6C, 0xD7, 0x2A,
 
 is_writable :: proc "contextless" (p: Partition) -> bool {
 	_, dev, there := disk_at(u64(p.disk.row))
-	return there && dev.write != nil && uefi.guid_eq(p.type_guid, OUR_TYPE)
+	return there && dev.write != nil && p.type_guid == OUR_TYPE
 }
 
 // Writes to the partition with that number, if it is still `p` and ours; `first` counts from its start.
@@ -105,7 +105,7 @@ is_writable :: proc "contextless" (p: Partition) -> bool {
 write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, buf: rawptr) -> bool {
 	now := partition_at(number) or_return
 	size := now.last_block - now.first_block + 1
-	if now.disk != p.disk || !uefi.guid_eq(now.type_guid, OUR_TYPE) || first > size || u64(count) > size - first {
+	if now.disk != p.disk || now.type_guid != OUR_TYPE || first > size || u64(count) > size - first {
 		return false
 	}
 	row := enter(now.disk) or_return

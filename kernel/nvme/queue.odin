@@ -276,6 +276,7 @@ pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, add
 	return pair_wait(c, p, id)
 }
 
+@(private)
 block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
 	return transfer(dev, IO_READ, lba, count, buf)
 }

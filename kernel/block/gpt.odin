@@ -24,7 +24,6 @@ Partition :: struct {
 	disk:        Disk, // the zero one while the row is free
 	block_size:  u32, // of the disk
 	type_guid:   uefi.GUID,
-	unique_guid: uefi.GUID,
 	first_block: u64,
 	last_block:  u64, // inclusive
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
@@ -163,11 +162,11 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 			e := dsa.Reader{data = g_block[at:][:entry_size]}
 			p := Partition{disk = disk, block_size = dev.block_size}
 			p.type_guid = guid_read(&e)
-			p.unique_guid = guid_read(&e)
+			dsa.reader_skip(&e, 16) // its own GUID
 			p.first_block = dsa.reader_read(&e, u64)
 			p.last_block = dsa.reader_read(&e, u64)
 			dsa.reader_skip(&e, 8) // attributes
-			if uefi.guid_eq(p.type_guid, {}) { // an unused entry
+			if p.type_guid == {} { // an unused entry
 				continue
 			}
 			// Drivers 5.3

@@ -59,9 +59,7 @@ hardware_run :: proc "contextless" () -> ! {
 	s.telemetry_notify = auto_cast task.grant(init, &g_telemetry_notify, RAISE)
 	s.clock = {arch.g_tsc_boot, arch.g_tsc_khz, display.clock_unix_start()}
 
-	fat := image_region(fat_image)
-	s.fat_pages = fat.pages
-	s.fat = auto_cast task.grant(init, fat, {.Read})
+	s.fat = auto_cast task.grant(init, image_region(fat_image), {.Read})
 
 	for &c, i in g_channels {
 		c.memory = shared_new(proto.Block_Channel)

@@ -10,9 +10,6 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:uefi"
 
-// Minimal ACPI RSDP/XSDT/FADT/DSDT parser for clean bare-metal S5 poweroff
-// on real UEFI hardware as well as QEMU.
-
 @(private)
 HEADER_BYTES :: 36
 @(private)
@@ -24,7 +21,7 @@ g_pm1b_cnt: u16 // 0 when the machine has only one block
 g_slp_typa: u16
 @(private)
 g_slp_typb: u16
-g_ready:    bool
+g_ready:    bool // poweroff knows how
 
 g_timer_port: u16 // the power management timer, 0 when the machine has none
 
@@ -207,17 +204,14 @@ walk_root :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) 
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#root-system-description-pointer-rsdp-structure
 init :: proc "contextless" (st: ^uefi.System_Table) {
-	g_ready = false
-
 	if st == nil || st.configuration_table == nil {
 		return
 	}
-
 	rsdp_20, rsdp_10: [^]u8
 	for entry in st.configuration_table[:st.number_of_table_entries] {
-		if uefi.guid_eq(entry.vendor_guid, uefi.ACPI_20_TABLE_GUID) {
+		if entry.vendor_guid == uefi.ACPI_20_TABLE_GUID {
 			rsdp_20 = ([^]u8)(entry.vendor_table)
-		} else if uefi.guid_eq(entry.vendor_guid, uefi.ACPI_10_TABLE_GUID) {
+		} else if entry.vendor_guid == uefi.ACPI_10_TABLE_GUID {
 			rsdp_10 = ([^]u8)(entry.vendor_table)
 		}
 	}
@@ -250,7 +244,7 @@ sleep :: proc "contextless" (port, sleep_type: u16) {
 
 // https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
 poweroff :: proc "contextless" () {
-	if g_ready && g_pm1a_cnt != 0 {
+	if g_ready {
 		arch.cli()
 		sleep(g_pm1a_cnt, g_slp_typa)
 		if g_pm1b_cnt != 0 {

@@ -16,7 +16,6 @@ System :: struct #align (4096) {
 	telemetry:         sys.Handle, // a Telemetry
 	telemetry_notify:  sys.Handle, // from whoever reads it: make it new
 	fat:               sys.Handle, // the program that reads what the machine started from
-	fat_pages:         u64,
 	block:             [BLOCK_CHANNELS]Interface,
 	net:               Interface, // a Net_Card
 	input:             Interface, // an Input

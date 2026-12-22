@@ -65,6 +65,7 @@ pages_init :: proc "contextless" () {
 }
 
 // Returns zeroed pages that follow one another, or 0 if there are none.
+@(private)
 pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 	{
 		interrupts := arch.lock(&g_pages_lock)
@@ -123,6 +124,7 @@ pages_take :: proc "contextless" (start, count: u64) {
 }
 
 // Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.
+@(private)
 pages_free :: proc "contextless" (start, count: u64) {
 	interrupts := arch.lock(&g_pages_lock)
 	defer arch.unlock(&g_pages_lock, interrupts)

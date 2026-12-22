@@ -24,7 +24,8 @@ Device :: struct {
 	progif:    u8,
 }
 
-g_devs:  []Device // as many as the first scan counts
+g_devs: []Device // as many as the first scan counts
+@(private)
 g_count: int
 
 // Maps the registers behind a memory BAR and returns their address, or 0 if there are none.
@@ -238,6 +239,6 @@ init :: proc "contextless" () {
 	g_devs = memory.boot_push(Device, g_count)
 	g_count = 0
 	scan()
-	g_count = min(g_count, len(g_devs))
+	g_devs = g_devs[:min(g_count, len(g_devs))]
 	iommu_init()
 }

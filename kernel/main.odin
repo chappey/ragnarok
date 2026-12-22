@@ -116,7 +116,7 @@ kernel_main :: proc "c" () -> ! {
 	pci.init()
 	log.prefix("INFO")
 	log.puts("PCI enumerated ")
-	log.put_u64(u64(pci.g_count))
+	log.put_u64(u64(len(pci.g_devs)))
 	log.puts(" devices\n")
 
 	nvme.init()

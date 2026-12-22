@@ -241,11 +241,9 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 }
 
 init :: proc "contextless" () {
-	g_count = 0
-	for i := 0; i < pci.g_count; i += 1 {
-		d := &pci.g_devs[i]
+	for &d in pci.g_devs {
 		if d.class == 0x01 && d.subclass == 0x08 && d.progif == 0x02 {
-			init_ctrl(d)
+			init_ctrl(&d)
 		}
 	}
 }
