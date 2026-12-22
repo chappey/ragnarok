@@ -9,6 +9,7 @@ import "pci"
 import "block"
 import "nvme"
 import "screen"
+import "xhci"
 
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi.Status {
@@ -93,24 +94,24 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	base.log_put_u64(u64(block.g_count))
 	base.log_putc('\n')
 
-	xhci_init()
-	if g_xhci.kbd_ready {
+	xhci.init()
+	if xhci.g_ctrl.kbd_ready {
 		base.log_line("INFO", "xHCI USB3 + HID Boot keyboard ready")
-	} else if g_xhci.present {
+	} else if xhci.g_ctrl.present {
 		base.log_line("WARN", "xHCI controller active, no HID keyboard found")
 	} else {
 		base.log_line("INFO", "xHCI controller not present")
 	}
 
 	screen.gfx_init(framebuffer.pixels, framebuffer.width, framebuffer.height, framebuffer.pitch)
-	screen.con_init("[USB]" if g_xhci.kbd_ready else "[SER]")
+	screen.con_init("[USB]" if xhci.g_ctrl.kbd_ready else "[SER]")
 	kernel_main()
 	return uefi.SUCCESS
 }
 
 input_getc :: proc "contextless" () -> u8 {
 	for {
-		if ch, ok := xhci_poll_char(); ok {
+		if ch, ok := xhci.poll_char(); ok {
 			return ch
 		}
 		if ch, ok := base.serial_poll_char(); ok {
