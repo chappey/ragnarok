@@ -25,7 +25,7 @@ Everything goes through one program, run from the repository root on either syst
 
 ```
 odin run meta             # build the kernel and a bootable disk image
-odin run meta -- run      # boot it in QEMU
+odin run meta -- run      # boot it in QEMU; with --rpc, programs on the host can drive it
 odin run meta -- help     # list every command
 ```
 
