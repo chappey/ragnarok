@@ -108,6 +108,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **9.5** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
 - **9.6** `rm` removes files and empty folders, and never a folder with something in it.
 - **9.7** A selection with the mouse goes to the clipboard once the button is let go. Text that is pasted never ends a line, so nothing runs by itself.
+- **9.8** The prompt is the volume and the current folder, such as `1:/notes> `. Of a path that would take more than half a row only the last folders are shown, behind `../`.
 
 ## 10 TLS: `userspace/programs/net/tls.odin`
 
@@ -209,6 +210,6 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 - **17.1** PNG and nothing else, but all of it: every color type and depth, interlaced or not, transparency, and the CRC of every chunk that is used. Up to 32 MiB in the file, 24 million pixels and 16384 on a side. Colors are taken as sRGB; gamma and color profiles are ignored.
 - **17.2** It is written as 8 bit RGB without filters, in one block with the fixed codes of RFC 1951, 3.2.6. Of earlier text only the last place with the same three bytes is tried, which is quick and does well with a screen, that has few colors.
-- **17.3** `wallpaper` scales the picture so that it covers the screen, and cuts what is left over at two sides. It averages if the picture is larger and mixes neighbors if it is smaller. A damaged picture is not shown. Then it ends, and only the pixels stay.
-- **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. After a restart of the machine there is none.
+- **17.3** `wallpaper` scales the picture so that it covers the screen, and cuts what is left over at two sides. It averages if the picture is larger and mixes neighbors if it is smaller, and dithers what comes out, so that a slow gradient shows no steps. A damaged picture is not shown. Then it ends, and only the pixels stay.
+- **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. Until somebody chooses another it is `/WALLPAPERS/DEFAULT.PNG` beside `/PROGRAMS/`, also after a restart of the machine. `meta` draws that one when it builds the image.
 - **17.5** For Super+S the window manager puts the screen together once more, without the pointer, for `screenshot`. That saves it in `/screenshots` of the first volume that can be written, under the date and time in UTC. The folder is made if it is not there.

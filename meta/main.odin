@@ -202,6 +202,7 @@ build_image :: proc() {
 	write_image("build/ragnarok.img", {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
 		{name = "PROGRAMS", children = programs[:]},
+		{name = "WALLPAPERS", children = {{name = "DEFAULT.PNG", data = wallpaper_png()}}},
 	})
 }
 

@@ -101,6 +101,7 @@ volume_start :: proc "contextless" (number: int) {
 	request_end(p, .None)
 	if g_boot < 0 && v.is_fat && volume_call(number, .Open, "PROGRAMS/EXFAT.EXE") == .None {
 		g_boot = number
+		backdrop_default()
 	}
 	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
 		if other.kind == .Terminal && other.task != 0 {

@@ -44,9 +44,18 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 	}
 }
 
-// Has it drawn again when the screen has another size, or the window manager has started again.
+// The picture for as long as nobody has chosen another: it is on the volume with /PROGRAMS/.
+backdrop_default :: proc "contextless" () {
+	b := &g_backdrop
+	if b.count == 0 {
+		b.count, b.volume, b.serial = copy(b.path[:], "WALLPAPERS/DEFAULT.PNG"), g_boot, g_volumes[g_boot].serial
+	}
+}
+
+// Has it drawn at the start, and again when the screen has another size, or the window manager has started again.
 backdrop_follow :: proc "contextless" () {
-	if g_backdrop_program >= 0 || g_backdrop.count == 0 || g_backdrop_screen == g_screen {
+	if g_backdrop_program >= 0 || g_backdrop.count == 0 || g_backdrop_screen == g_screen ||
+	   g_wm < 0 || g_programs[g_wm].start == nil {
 		return
 	}
 	g_backdrop_screen = g_screen // it is tried once

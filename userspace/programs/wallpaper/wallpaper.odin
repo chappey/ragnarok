@@ -54,34 +54,35 @@ fill :: proc "contextless" (to: [^]u32, to_width, to_height: int, from: [^]u8, w
 		if used_width >= to_width {
 			first := top + y * used_height / to_height
 			end := max(top + (y + 1) * used_height / to_height, first + 1)
-			row_shrink(row, from, width, left, used_width, first, end)
+			row_shrink(row, y, from, width, left, used_width, first, end)
 		} else {
 			// In 1/256 pixel, from middle to middle
 			at := clamp(top * 256 + (2 * y + 1) * used_height * 128 / to_height - 128, 0, (height - 1) * 256)
-			row_stretch(row, from, width, height, left, used_width, at)
+			row_stretch(row, y, from, width, height, left, used_width, at)
 		}
 	}
 }
 
 // Each pixel is the average of all that it covers.
-row_shrink :: proc "contextless" (row: []u32, from: [^]u8, width, left, used, first, end: int) {
+row_shrink :: proc "contextless" (row: []u32, y: int, from: [^]u8, width, left, used, first, end: int) {
 	for &pixel, x in row {
 		start := left + x * used / len(row)
 		stop := max(left + (x + 1) * used / len(row), start + 1)
 		sum: [3]u32
-		for y in first ..< end {
-			line := from[y * width * 3:]
+		for source in first ..< end {
+			line := from[source * width * 3:]
 			for i in start ..< stop {
 				sum += {u32(line[i * 3]), u32(line[i * 3 + 1]), u32(line[i * 3 + 2])}
 			}
 		}
-		sum /= u32((end - first) * (stop - start))
+		count := u32((end - first) * (stop - start))
+		sum = (sum + count * threshold(x, y) / 64) / count
 		pixel = sum.r << 16 | sum.g << 8 | sum.b
 	}
 }
 
 // Each pixel is a mixture of the four around its middle.
-row_stretch :: proc "contextless" (row: []u32, from: [^]u8, width, height, left, used, at: int) {
+row_stretch :: proc "contextless" (row: []u32, y: int, from: [^]u8, width, height, left, used, at: int) {
 	above := from[at / 256 * width * 3:]
 	below := from[min(at / 256 + 1, height - 1) * width * 3:]
 	down := u32(at % 256)
@@ -92,7 +93,17 @@ row_stretch :: proc "contextless" (row: []u32, from: [^]u8, width, height, left,
 		for part in 0 ..< 3 {
 			high := u32(above[i + part]) * (256 - right) + u32(above[next + part]) * right
 			low := u32(below[i + part]) * (256 - right) + u32(below[next + part]) * right
-			pixel = pixel << 8 | (high * (256 - down) + low * down) >> 16
+			pixel = pixel << 8 | (high * (256 - down) + low * down + threshold(x, y) << 10) >> 16
 		}
 	}
+}
+
+// What to add to a number before its fraction is cut off, in 64th, so that on average nothing is lost and a
+// slow gradient shows no steps. Ordered dithering: neighbors get numbers that are far apart.
+threshold :: proc "contextless" (x, y: int) -> (value: u32) {
+	a, b := u32(x ~ y), u32(y)
+	for bit in u32(0) ..< 3 {
+		value = value << 2 | (a >> bit & 1) << 1 | b >> bit & 1
+	}
+	return
 }
