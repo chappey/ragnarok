@@ -615,7 +615,7 @@ pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> boo
 
 // Lets a program reach one file or folder, by a path like 1:/folder/name.
 file_link :: proc "contextless" (number: int, path: string, single: bool) -> bool {
-	if len(path) > 3 && path[:3] == "*:/" {
+	if len(path) >= 3 && path[:3] == "*:/" {
 		for i in -1 ..< len(g_volumes) {
 			v := g_boot if i < 0 else i
 			if g_volumes[v].state == .Ready && (i < 0 || i != g_boot) {

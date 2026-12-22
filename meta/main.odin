@@ -104,7 +104,7 @@ concat :: proc(parts: ..[]string) -> []string {
 
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "sysmon"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "sysmon"}
 
 build_kernel :: proc(debug := false) {
 	host_check_build()
