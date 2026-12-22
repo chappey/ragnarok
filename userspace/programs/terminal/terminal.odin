@@ -134,7 +134,10 @@ collect :: proc "contextless" () {
 		for event in proto.event_pop(&proto.g_window.events) {
 			handle(event)
 		}
-		key_add(keys.text_repeat(&g_typing, proto.now_us()))
+		if again := g_typing.repeat_us; again != 0 && proto.now_us() >= again {
+			page_key(g_typing.held)
+			key_add(keys.text_repeat(&g_typing, proto.now_us()))
+		}
 	}
 	if s := g_serial; s != nil {
 		read := s.typed_read.count
@@ -148,6 +151,9 @@ collect :: proc "contextless" () {
 }
 
 key_add :: proc "contextless" (key: u8) {
+	if key != 0 && g_above > 0 {
+		screen_scroll(-g_above) // back to where typing shows
+	}
 	if key == 'C' & 0x1F && g_busy {
 		g_cancelled = true
 		g_key_count = 0
@@ -197,7 +203,11 @@ message :: proc "contextless" (m: ^proto.Message) {
 
 handle :: proc "contextless" (event: proto.Event) {
 	#partial switch event.kind {
-	case .Key: key_add(keys.text(&g_typing, event.code, event.down, proto.now_us()))
+	case .Key:
+		key_add(keys.text(&g_typing, event.code, event.down, proto.now_us()))
+		if event.down {
+			page_key(event.code)
+		}
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)

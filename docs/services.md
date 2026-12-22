@@ -114,6 +114,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **9.8** The prompt is the volume and the current folder, such as `1:/notes> `. Of a path that would take more than half a row only the last folders are shown, behind `../`.
 - **9.9** Tab finishes the word before the cursor, or lists what it could become: a tool or app, an option, or a file or folder of any volume, whichever the registry says can stand there (22). Behind `|` those are the stream tools. A name with a space gets quotes. Names that a US keyboard cannot type are left out.
 - **9.10** The keys in a line are those of readline. The last 256 lines are kept until the terminal closes. Control-R looks back through them for what is typed then, and once more goes further back; Enter runs what was found, Control-G gives up, and any other key edits it. Control-L clears the screen.
+- **9.11** At least 2000 lines can be looked at again, with Shift and Page Up or Page Down and with the wheel, also those from before Control-L. The view stays where it is while more is printed, and any key that types goes back to the end.
 
 ## 10 TLS: `userspace/programs/net/tls.odin`
 

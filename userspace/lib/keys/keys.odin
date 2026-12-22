@@ -22,6 +22,8 @@ ESCAPE    :: 0x1B
 KEY_PAGE_UP   :: 0x4B
 KEY_PAGE_DOWN :: 0x4E
 
+SHIFT :: u8(0x22) // the bits of both in State.modifiers
+
 @(private) KEY_CAPS_LOCK :: 0x39
 @(private) KEY_HOME      :: 0x4A
 @(private) KEY_PAD_ENTER :: 0x58
@@ -88,7 +90,7 @@ text_repeat :: proc "contextless" (state: ^State, now_us: u64) -> u8 {
 
 @(private)
 key_text :: proc "contextless" (state: State, usage: u8) -> u8 {
-	control, shift := state.modifiers & 0x11 != 0, state.modifiers & 0x22 != 0
+	control, shift := state.modifiers & 0x11 != 0, state.modifiers & SHIFT != 0
 	alt := u8(0x80) if state.modifiers & 0x44 != 0 else 0
 	if usage == KEY_PAD_ENTER {
 		return '\n'

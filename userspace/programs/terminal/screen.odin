@@ -3,6 +3,7 @@ package terminal
 import "base:intrinsics"
 import "lib:draw"
 import "lib:font"
+import "lib:keys"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
@@ -12,7 +13,7 @@ What is shown: all that was printed, in one long row of characters that the wind
 as wide as it is now. Without a window it goes to COM1.
 */
 
-HISTORY :: 1 << 17 // our choice: characters
+HISTORY :: 1 << 19 // our choice: characters, which are 2000 lines of 262
 LINES   :: 1 << 13 // and lines
 #assert(HISTORY & (HISTORY - 1) == 0)
 
@@ -25,9 +26,9 @@ Ink :: enum u8 {
 	Folder,
 }
 
-Glyph :: struct {
-	character: rune,
-	ink:       Ink,
+Glyph :: bit_field u32 {
+	character: rune | 24,
+	ink:       Ink  | 8,
 }
 
 g_grid: font.Grid
@@ -168,12 +169,17 @@ show_glyph :: proc "contextless" (c: rune) {
 			}
 		}
 	}
-	g_glyphs[g_at % HISTORY] = {c, g_ink}
+	g_glyphs[g_at % HISTORY] = {character = c, ink = g_ink}
 	g_at += 1
+	more := g_at > g_end
 	g_end = max(g_end, g_at)
 	if c == '\n' {
 		g_lines[g_line_count % LINES] = g_end
 		g_line_count += 1
+	}
+	// Whoever looks at what was before goes on seeing the same rows.
+	if g_above > 0 && more && (g_end - g_lines[(g_line_count - 1) % LINES]) % u64(g_grid.columns) == 0 {
+		g_above += 1
 	}
 }
 
@@ -224,6 +230,16 @@ line_first :: proc "contextless" () -> u64 {
 screen_scroll :: proc "contextless" (rows: int) {
 	g_above = max(g_above + rows, 0)
 	g_changed = true
+}
+
+// The page keys with Shift look back, and all but one row further each time.
+page_key :: proc "contextless" (code: u8) {
+	if g_typing.modifiers & keys.SHIFT != 0 {
+		switch code {
+		case keys.KEY_PAGE_UP:   screen_scroll(g_grid.rows - 1)
+		case keys.KEY_PAGE_DOWN: screen_scroll(1 - g_grid.rows)
+		}
+	}
 }
 
 screen_draw :: proc "contextless" () {
