@@ -25,6 +25,12 @@ KERNEL_FLAGS :: []string{
 	"-strict-style",
 }
 
+// A window, and a sound card without a microphone that plays on the host's default output.
+WINDOW :: []string{
+	"-display", "sdl,gl=off",
+	"-audiodev", "sdl,id=sound,out.frequency=48000", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+}
+
 USAGE :: `Commands:
   build      build the kernel and a bootable disk image (the default)
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
@@ -45,7 +51,7 @@ main :: proc() {
 	command := os.args[1] if len(os.args) > 1 else "build"
 	switch command {
 	case "build":  build_kernel(); build_image()
-	case "run":    vm("-display", "sdl,gl=off", "-full-screen", "-serial", "none")
+	case "run":    vm(..concat(WINDOW, {"-full-screen", "-serial", "none"}))
 	case "debug":  debug()
 	case "log":    vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
 	case "asm":    asm_dump(os.args[2] if len(os.args) > 2 else "")
@@ -146,7 +152,7 @@ debug :: proc() {
 	fmt.println("  #   target modules load --file " + EFI + " --slide <ImageBase - 0x140000000>")
 	fmt.println("Or GDB:")
 	fmt.println("  gdb -ex 'target remote :1234'")
-	run(concat(command, {"-s", "-S", "-no-reboot", "-display", "sdl,gl=off", "-serial", "stdio"}))
+	run(concat(command, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
 }
 
 asm_dump :: proc(symbol: string) {
