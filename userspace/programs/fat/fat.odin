@@ -6,8 +6,7 @@ package fat
 
 import "lib:proto"
 
-SECTOR_BYTES_MOST :: proto.SECTOR_BYTES_MOST // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
-CLUSTER_BYTES_MOST :: 64 * 1024 // the most that same section has any system allow
+CLUSTER_BYTES_MOST :: 64 * 1024 // the most that Microsoft FAT 1.03, "Boot Sector and BPB Structure" has any system allow
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: proto.FILE_BYTES
@@ -78,7 +77,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 			return .Broken if d.failed else .Not_Found
 		}
 		c.size, c.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
-		c.name_count = u32(copy(c.name[:], g_entry.name_bytes[:g_entry.name_count]))
+		c.name_count = u32(copy(c.name[:], entry_name(&g_entry)))
 		c.offset = u64(d.index)
 	case .Read:
 		g_looking = -1
@@ -98,7 +97,6 @@ sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
 }
 
 volume_open :: proc "contextless" () -> bool {
-	g_volume = {}
 	return s.blocks > 0 && proto.block_move(.Read, 0, 1, SECTOR_AT) && volume_check(&g_volume, (^Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
 }
 
@@ -113,7 +111,7 @@ volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, block_size: u32
 	total := u64(b.total_sectors_32)
 	fat_sectors := u64(b.fat_sectors_32)
 	data_start := u64(b.reserved_sectors) + u64(b.fats) * fat_sectors
-	ok := sector >= 512 && sector <= SECTOR_BYTES_MOST && sector & (sector - 1) == 0 &&
+	ok := sector >= 512 && sector <= proto.SECTOR_BYTES_MOST && sector & (sector - 1) == 0 &&
 	      sector >= block_size && sector % block_size == 0 &&
 	      spc != 0 && spc & (spc - 1) == 0 && spc <= CLUSTER_BYTES_MOST / sector &&
 	      b.reserved_sectors != 0 && b.total_sectors_16 == 0 &&

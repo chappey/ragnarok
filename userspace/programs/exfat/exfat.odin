@@ -150,7 +150,6 @@ sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 // Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
 volume_open :: proc "contextless" () -> proto.Fs_Error {
-	g_volume = {}
 	if s.block_size < 512 || s.block_size > proto.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
 		return .No_Volume
 	}
