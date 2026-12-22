@@ -71,49 +71,59 @@ command_vol :: proc "contextless" (args: []string) {
 	}
 }
 
-// Plays 16-bit PCM of any rate with one or two channels, as in Microsoft's "Multimedia Programming
-// Interface and Data Specifications 1.0": chunks of a name, a size and their bytes.
+Wave :: struct {
+	channels, rate: u64,
+	at, bytes:      u64, // where its sound is in the file
+}
+
+// Finds the sound in a file of 16-bit PCM with one or two channels, as in Microsoft's "Multimedia
+// Programming Interface and Data Specifications 1.0": chunks of a name, a size and their bytes.
+wave_open :: proc "contextless" (w: ^Walk) -> (wave: Wave, ok: bool) {
+	head := file_chunk(w, 0) or_return
+	if len(head) < 12 || string(head[0:4]) != "RIFF" || string(head[8:12]) != "WAVE" {
+		return {}, error_write("Not a WAV file\n")
+	}
+	at := u64(12)
+	for {
+		if at + 8 > u64(len(head)) {
+			return {}, error_write("There is no sound at the start of that file\n")
+		}
+		name, size := string(head[at:][:4]), u64(intrinsics.unaligned_load((^u32le)(&head[at + 4])))
+		at += 8
+		if name == "data" {
+			wave.at, wave.bytes = at, min(size, w.size - at)
+			break
+		}
+		if name == "fmt " && size >= 16 && at + 16 <= u64(len(head)) {
+			f := head[at:][:16]
+			wave.channels = u64(f[2])
+			wave.rate = u64(intrinsics.unaligned_load((^u32le)(&f[4])))
+			if f[0] != 1 || f[1] != 0 || f[14] != 16 || f[15] != 0 { // PCM, bits
+				wave.channels = 0
+			}
+		}
+		at += size + size & 1
+	}
+	if (wave.channels != 1 && wave.channels != 2) || wave.rate < 1000 || wave.rate > 192_000 {
+		return {}, error_write("Only 16-bit PCM with one or two channels\n")
+	}
+	return wave, true
+}
+
+// Plays a WAV file at our rate, by leaving out or repeating frames.
 command_play :: proc "contextless" (args: []string) {
 	g_walk = {words = args}
 	if !audio_there() || !walk_next(&g_walk) || !walk_open(&g_walk) {
 		return
 	}
-	head, ok := file_chunk(&g_walk, 0)
+	wave, ok := wave_open(&g_walk)
 	if !ok {
-		return
-	}
-	if len(head) < 12 || string(head[0:4]) != "RIFF" || string(head[8:12]) != "WAVE" {
-		error_write("Not a WAV file\n")
-		return
-	}
-	channels, rate, at, left := u64(0), u64(0), u64(12), u64(0)
-	for {
-		if at + 8 > u64(len(head)) {
-			error_write("There is no sound at the start of that file\n")
-			return
-		}
-		name, size := string(head[at:][:4]), u64(intrinsics.unaligned_load((^u32le)(&head[at + 4])))
-		at += 8
-		if name == "data" {
-			left = min(size, g_walk.size - at)
-			break
-		}
-		if name == "fmt " && size >= 16 && at + 16 <= u64(len(head)) {
-			f := head[at:][:16]
-			channels, rate = u64(f[2]), u64(intrinsics.unaligned_load((^u32le)(&f[4])))
-			if f[0] != 1 || f[1] != 0 || f[14] != 16 || f[15] != 0 { // PCM, bits
-				channels = 0
-			}
-		}
-		at += size + size & 1
-	}
-	if (channels != 1 && channels != 2) || rate < 1000 || rate > 192_000 {
-		error_write("Only 16-bit PCM with one or two channels\n")
 		return
 	}
 	@(static) frames: [1024]proto.Frame
 	count := 0
-	wide := channels * 2
+	wide := wave.channels * 2
+	at, left := wave.at, wave.bytes
 	due := u64(0) // of our frames, times the rate of the file
 	for left >= wide && !line_over() {
 		data := file_chunk(&g_walk, at) or_break
@@ -124,14 +134,15 @@ command_play :: proc "contextless" (args: []string) {
 		for i := u64(0); i < whole; i += wide {
 			x := intrinsics.unaligned_load((^i16le)(&data[i]))
 			y := intrinsics.unaligned_load((^i16le)(&data[i + wide - 2]))
-			for due += proto.AUDIO_RATE; due >= rate; due -= rate {
+			for due += proto.AUDIO_RATE; due >= wave.rate; due -= wave.rate {
 				frames[count] = {i16(x), i16(y)}
 				count += 1
-				if count == len(frames) {
-					count = 0
-					if !play_frames(frames[:]) {
-						return
-					}
+				if count < len(frames) {
+					continue
+				}
+				count = 0
+				if !play_frames(frames[:]) {
+					return
 				}
 			}
 		}
