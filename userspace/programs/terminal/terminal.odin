@@ -174,8 +174,8 @@ message :: proc "contextless" (m: ^proto.Message) {
 			proto.window_open(m)
 		case .Net:    g_net = {proto.connect(proto.Net_Channel, m), m.peer}
 		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer}
-		case .Output: pipe_open(&g_feed, m)
-		case .Input:  pipe_open(&g_drain, m)
+		case .Output: proto.pipe_open(&g_feed, m)
+		case .Input:  proto.pipe_open(&g_drain, m)
 		case .Files:
 			for &f in g_files {
 				if f.channel == nil {

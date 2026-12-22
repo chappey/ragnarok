@@ -108,14 +108,15 @@ app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (
 	if number < 0 {
 		return 0, .Full
 	}
+	g_next_id += 1
+	id = g_next_id
+	g_programs[number].run = id
 	if !app_connect(number, app) {
 		program_discard(number)
 		return 0, .Full
 	}
-	g_next_id += 1
-	g_programs[number].run = g_next_id
 	program_start(number)
-	return g_next_id, .None
+	return id, .None
 }
 
 app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
@@ -171,10 +172,10 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 	at := 0
 	for stage in 0 ..< stages {
 		number: int
-		if number, error = stage_new(parent, text[:count], &at, flags); error != .None {
+		if number, error = stage_new(parent, id, text[:count], &at, flags); error != .None {
 			break
 		}
-		g_programs[number].run, g_programs[number].stage = id, stage
+		g_programs[number].stage = stage
 		made[have] = number
 		have += 1
 	}
@@ -200,7 +201,7 @@ Delegation :: struct {
 }
 
 // Makes the next program of a request, up to its first instruction, with all that it is given.
-stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto.Run_Flags) -> (number: int, error: proto.Fs_Error) {
+stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, flags: proto.Run_Flags) -> (number: int, error: proto.Fs_Error) {
 	@(static) args: [proto.ARGS_BYTES_MOST]u8
 	name, there := proto.word_next(text, at)
 	if !there || name == "" {
@@ -237,7 +238,7 @@ stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto
 	if number < 0 {
 		return -1, .Full
 	}
-	g_programs[number].grants = grants
+	g_programs[number].run, g_programs[number].grants = id, grants
 	if !stage_connect(number, delegations[:count], flags) {
 		program_discard(number)
 		return -1, .Full

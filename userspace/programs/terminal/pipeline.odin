@@ -20,21 +20,14 @@ Stage :: struct {
 	ended: bool,
 }
 
-Pipe_End :: struct {
-	pipe:   ^proto.Pipe, // nil: there is none
-	peer:   sys.Handle,
-	region: sys.Handle,
-}
-
 g_stages: [proto.STAGES_MOST]Stage // those that are programs
 g_stage_count: int
 g_run_id: u32
-g_feed, g_drain: Pipe_End // to the first and from the last of them
+g_feed, g_drain: proto.Pipe_End // to the first and from the last of them
 
 // Our own counts, as a program can write what it likes into its pipes.
 g_file: u32 // that the first one is fed
 g_fed, g_told: u64 // bytes put into its pipe, and how many of them it knows of
-g_drained: u64 // bytes taken out of the last pipe
 g_names: bool // there may be several files
 
 g_save: Path
@@ -228,7 +221,7 @@ tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_f
 
 // Starts them, each between its neighbors.
 stages_begin :: proc "contextless" () -> bool {
-	g_file, g_fed, g_told, g_drained = 0, 0, 0, 0
+	g_file, g_fed, g_told = 0, 0, 0
 	error := proto.request(.Run)
 	if error != .None {
 		g_stage_count = 0
@@ -241,20 +234,6 @@ stages_begin :: proc "contextless" () -> bool {
 	}
 	g_feed.pipe.names = b32(g_names)
 	return true
-}
-
-pipe_open :: proc "contextless" (end: ^Pipe_End, m: ^proto.Message) {
-	pipe_close(end)
-	end^ = {proto.connect(proto.Pipe, m), m.peer, m.region}
-}
-
-pipe_close :: proc "contextless" (end: ^Pipe_End) {
-	if end.pipe != nil {
-		sys.region_unmap(end.pipe, size_of(proto.Pipe) / sys.PAGE_BYTES)
-	}
-	sys.handle_close(end.region)
-	sys.handle_close(end.peer)
-	end^ = {}
 }
 
 stage_ended :: proc "contextless" (m: ^proto.Message) {
@@ -304,8 +283,8 @@ stages_end :: proc "contextless" () {
 	highlight_end()
 	g_stopping = false
 	g_stage_count, g_run_id = 0, 0
-	pipe_close(&g_feed)
-	pipe_close(&g_drain)
+	proto.pipe_close(&g_feed)
+	proto.pipe_close(&g_drain)
 }
 
 // True if whatever feeds the line can stop: it failed, was cancelled, or nobody wants more.
@@ -399,26 +378,23 @@ feed_put :: proc "contextless" (data: []u8) {
 
 // Takes all that the last program has put out. False if there was nothing.
 drain :: proc "contextless" () -> (moved: bool) {
-	p := g_drain.pipe
-	if p == nil {
-		return
-	}
-	ready := intrinsics.atomic_load(&p.written) - g_drained
-	if ready > proto.PIPE_BYTES {
-		return protocol_invalid(g_stage_count - 1)
-	}
-	for ready > 0 && !g_cancelled {
-		at := int(g_drained % proto.PIPE_BYTES)
-		data := p.data.bytes[at:min(at + int(ready), proto.PIPE_BYTES)]
+	for _ in 0 ..< 2 { // the ring has two parts at most
+		if g_drain.pipe == nil || g_cancelled {
+			break
+		}
+		data, ok := proto.pipe_look(&g_drain)
+		if !ok {
+			return protocol_invalid(g_stage_count - 1)
+		}
+		if len(data) == 0 {
+			break
+		}
 		if g_saving {
 			save_put(data)
 		} else {
 			highlight_show(data)
 		}
-		ready -= u64(len(data))
-		g_drained += u64(len(data))
-		intrinsics.atomic_store(&p.read, g_drained)
-		sys.event_raise(g_drain.peer)
+		proto.pipe_take(&g_drain, len(data))
 		collect()
 		moved = true
 	}

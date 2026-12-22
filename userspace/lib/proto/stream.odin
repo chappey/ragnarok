@@ -1,6 +1,9 @@
 #+vet !unused-procedures
 package proto
 
+import "base:intrinsics"
+import "lib:sys"
+
 /*
 Streams of bytes between programs. A tool reads one pipe and writes another, and has nothing else: no
 path, no disk, no other tool. Services 7
@@ -33,6 +36,47 @@ Pipe :: struct #align (4096) {
 
 Pipe_Data :: struct #align (4096) {
 	bytes: [PIPE_BYTES]u8,
+}
+
+// One side of a pipe, as its message brought it.
+Pipe_End :: struct {
+	pipe:   ^Pipe, // nil: there is none
+	peer:   sys.Handle,
+	region: sys.Handle,
+	// Our own, as the other side can write what it likes there
+	count:  u64, // bytes put in, or taken out
+	file:   u32, // the one that is being written
+}
+
+pipe_open :: proc "contextless" (end: ^Pipe_End, m: ^Message) {
+	pipe_close(end)
+	end^ = {pipe = connect(Pipe, m), peer = m.peer, region = m.region}
+}
+
+pipe_close :: proc "contextless" (end: ^Pipe_End) {
+	if end.pipe != nil {
+		sys.region_unmap(end.pipe, size_of(Pipe) / sys.PAGE_BYTES)
+	}
+	sys.handle_close(end.region)
+	sys.handle_close(end.peer)
+	end^ = {}
+}
+
+// What there is to read, up to the end of the ring. Not ok if the writer miscounts.
+pipe_look :: proc "contextless" (end: ^Pipe_End) -> (data: []u8, ok: bool) {
+	ready := intrinsics.atomic_load(&end.pipe.written) - end.count
+	if ready > PIPE_BYTES {
+		return
+	}
+	at := int(end.count % PIPE_BYTES)
+	return end.pipe.data.bytes[at:min(at + int(ready), PIPE_BYTES)], true
+}
+
+// Gives back the first bytes of that.
+pipe_take :: proc "contextless" (end: ^Pipe_End, count: int) {
+	end.count += u64(count)
+	intrinsics.atomic_store(&end.pipe.read, end.count)
+	sys.event_raise(end.peer)
 }
 
 has :: proc "contextless" (letters: string, letter: u8) -> bool {

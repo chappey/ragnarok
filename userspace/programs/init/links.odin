@@ -76,9 +76,12 @@ link_new :: proc "contextless" (client, server: int, service: proto.Service, byt
 		if error != .None {
 			return nil
 		}
-		g_next_id += 1
 		link = want
-		link.id, link.service, link.client, link.server = g_next_id, service, client, server
+		if link.id == 0 {
+			g_next_id += 1
+			link.id = g_next_id
+		}
+		link.service, link.client, link.server = service, client, server
 		link.region, link.pages = region, u32(pages)
 		link.root_count = copy(link.root[:], root)
 		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
@@ -127,9 +130,10 @@ volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
 	return files_link(client, volume, root, single = false, writable = g_volumes[volume].writable) != nil
 }
 
+// A window has the number of the run of its program, so that whoever started that can tell which it is.
 window_link :: proc "contextless" (client: int, overlay := false) -> bool {
 	font_grant(client) or_return
-	return link_new(client, g_wm, .Window, window_bytes(), {overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
+	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
 }
 
 // Room for a picture as large as the screen, in steps, so that a screen that grows slowly does not need
