@@ -6,9 +6,6 @@ import "screen"
 
 // The exception handler: a breakpoint resumes, anything else ends in the panic screen.
 
-g_image_base: u64
-g_image_size: u64
-
 // AMD64 APM vol. 2, 8.2
 g_exc_names := [32]string{
 	"#DE Divide Error",
@@ -76,7 +73,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	arch.cli()
 	cr2 := arch.read_cr2()
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
-	rel_rip := f.rip - g_image_base if (g_image_base != 0 && f.rip >= g_image_base) else f.rip
+	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 
 	base.serial_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
 	base.serial_puts("Exception: ")
@@ -105,7 +102,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row(192, "R9  ", f.r9,       "R10 ", f.r10)
 	panic_reg_row(208, "R11 ", f.r11,      "R12 ", f.r12)
 	panic_reg_row(224, "R13 ", f.r13,      "R14 ", f.r14)
-	panic_reg_row(240, "R15 ", f.r15,      "BASE", g_image_base)
+	panic_reg_row(240, "R15 ", f.r15,      "BASE", g_image.base)
 
 	if screen.g_fb.base != nil {
 		screen.gfx_text(16, 272, "System halted cleanly (attach LLDB or inspect COM1 log).", screen.COL_LTRED, screen.COL_BLACK)

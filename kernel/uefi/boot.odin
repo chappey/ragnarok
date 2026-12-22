@@ -12,6 +12,10 @@ Framebuffer :: struct {
 	pitch:         u32, // pixels from one row to the next
 }
 
+Image :: struct {
+	base, size: u64, // where the firmware put the kernel
+}
+
 Memory_Map :: struct {
 	bytes:  []u8,
 	stride: int, // from one descriptor to the next, which may exceed the struct
@@ -61,6 +65,16 @@ gop_mode_select :: proc "c" (gop: ^GOP) {
 	if best_score > 0 && best_mode != gop.mode.mode {
 		gop.set_mode(gop, best_mode)
 	}
+}
+
+image_find :: proc "c" (handle: Handle, bs: ^Boot_Services) -> Image {
+	guid := LOADED_IMAGE_PROTOCOL_GUID
+	raw: rawptr
+	if bs.handle_protocol(handle, &guid, &raw) != SUCCESS || raw == nil {
+		return {}
+	}
+	loaded := (^Loaded_Image)(raw)
+	return {loaded.image_base, loaded.image_size}
 }
 
 framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {

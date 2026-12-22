@@ -1,0 +1,80 @@
+package arch
+
+// Page table entries, and the registers that turn protection on.
+
+// AMD64 APM vol. 2, 5.4.1
+PAGE_PRESENT    :: u64(1) << 0
+PAGE_WRITE      :: u64(1) << 1
+PAGE_LARGE      :: u64(1) << 7
+PAGE_GLOBAL     :: u64(1) << 8
+PAGE_NO_EXECUTE :: u64(1) << 63
+PAGE_ADDRESS    :: u64(0x000F_FFFF_FFFF_F000)
+
+// The memory types that paging_enable puts in the PAT. An entry selects one with its PWT and PCD
+// bits, which sit in the same place for every page size. AMD64 APM vol. 2, 7.8.2
+PAGE_WRITE_BACK      :: u64(0)
+PAGE_WRITE_COMBINING :: u64(1) << 3
+PAGE_UNCACHED        :: u64(3) << 3
+
+// AMD64 APM vol. 2, 7.8.1: write-back, write-combining, UC-, uncached, then the same again.
+@(private)
+PAT_TYPES :: u64(0x0007_0106_0007_0106)
+
+@(private)
+MSR_PAT  :: u32(0x277)
+@(private)
+MSR_EFER :: u32(0xC000_0080)
+
+@(private)
+EFER_NXE :: u64(1) << 11 // AMD64 APM vol. 2, 3.1.7
+@(private)
+CR0_WP   :: u64(1) << 16 // AMD64 APM vol. 2, 3.1.1
+
+// AMD64 APM vol. 2, 3.1.3
+@(private)
+CR4_PGE  :: u64(1) << 7
+@(private)
+CR4_UMIP :: u64(1) << 11
+@(private)
+CR4_LA57 :: u64(1) << 12
+@(private)
+CR4_SMEP :: u64(1) << 20
+@(private)
+CR4_SMAP :: u64(1) << 21
+@(private)
+CR4_CET  :: u64(1) << 23
+
+// Names a processor feature we cannot do without that is missing, or returns "".
+// AMD64 APM vol. 3, E.3.6 and E.4.2
+cpu_missing_feature :: proc "contextless" () -> string {
+	structured, extended: [4]u32
+	cpuid(7, 0, &structured)
+	cpuid(0x8000_0001, 0, &extended)
+	switch {
+	case structured[1] & (1 << 7) == 0:  return "SMEP"
+	case structured[1] & (1 << 20) == 0: return "SMAP"
+	case structured[2] & (1 << 2) == 0:  return "UMIP"
+	case extended[3] & (1 << 20) == 0:   return "NX"
+	case extended[3] & (1 << 26) == 0:   return "1 GiB pages"
+	}
+	return ""
+}
+
+// The number of table levels in use. The firmware chose it, and it cannot change in long mode.
+paging_levels :: proc "contextless" () -> int {
+	return 5 if read_cr4() & CR4_LA57 != 0 else 4
+}
+
+// Switches to our page tables. The caches and the TLB must not keep anything typed by the old PAT.
+// AMD64 APM vol. 2, 7.8.7
+paging_enable :: proc "contextless" (root: u64) {
+	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE)
+	cr4 := read_cr4() &~ (CR4_PGE | CR4_CET)
+	write_cr4(cr4)
+	wbinvd()
+	wrmsr(MSR_PAT, PAT_TYPES)
+	write_cr3(root)
+	wbinvd()
+	write_cr0(read_cr0() | CR0_WP)
+	write_cr4(cr4 | CR4_PGE | CR4_UMIP | CR4_SMEP | CR4_SMAP)
+}

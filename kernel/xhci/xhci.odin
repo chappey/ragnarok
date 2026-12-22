@@ -551,7 +551,7 @@ init :: proc "contextless" () {
 		return
 	}
 	pci.enable_mmio_dma(dev)
-	bar0 := pci.read_mmio_bar(dev, 0)
+	bar0 := pci.bar_map(dev, 0)
 	if bar0 == 0 {
 		return
 	}

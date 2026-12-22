@@ -213,6 +213,10 @@ monitor_peek :: proc "contextless" (args: []string) {
 		screen.out_puts("Usage: peek <address> [n], n at most 512\n")
 		return
 	}
+	if !memory.is_mapped(address, count) {
+		screen.out_puts("Nothing is mapped there\n")
+		return
+	}
 	print_hex_dump(([^]u8)(uintptr(address))[:count], address)
 }
 

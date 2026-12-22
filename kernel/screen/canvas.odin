@@ -1,5 +1,7 @@
 package screen
 
+import "../arch"
+
 // Logical TempleOS-compatible 640x480 16-color indexed canvas,
 // integer-scaled through a mutable 16-entry LUT onto the physical UEFI GOP framebuffer.
 
@@ -159,6 +161,7 @@ gfx_present :: proc "contextless" () {
 			}
 		}
 	}
+	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
 }
 
 gfx_clear :: proc "contextless" (col: u8) {

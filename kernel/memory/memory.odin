@@ -1,7 +1,6 @@
 /*
-All memory comes from here. Physical addresses are usable as pointers: the
-firmware maps all memory one to one.
-https://uefi.org/specs/UEFI/2.11/02_Overview.html#x64-platforms
+All memory comes from here: the boot arena, the kernel's page tables, stacks and
+the mapping of device memory. Every address equals its physical one.
 */
 package memory
 
@@ -11,24 +10,70 @@ import "../uefi"
 
 PAGE_SIZE :: 4096
 
+RAM_RUNS_MOST :: 256 // our choice, a run needs a gap before it; more would stop the boot
+
+@(private)
+Run :: struct {
+	start, end: u64,
+}
+
 g_boot_arena: base.Arena // everything the kernel keeps forever. Foundations 1.1
 g_bytes:      u64 // all free memory the firmware reported, in every run
 
-// Gives the boot arena the longest run of free memory, so its size is never a guess.
-init :: proc "contextless" (memory_map: uefi.Memory_Map) {
-	start, longest: u64
+@(private)
+g_ram:       [RAM_RUNS_MOST]Run // all RAM, free or not
+@(private)
+g_ram_count: int
+
+// Finds the RAM, then replaces the firmware's page tables with ours.
+init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
+	arena: Run
 	for offset := 0; offset + memory_map.stride <= len(memory_map.bytes); offset += memory_map.stride {
 		desc := (^uefi.Memory_Descriptor)(&memory_map.bytes[offset])
-		if desc.type != uefi.CONVENTIONAL_MEMORY {
+		run := Run{desc.physical_start, desc.physical_start + desc.number_of_pages * PAGE_SIZE}
+		run.start = max(run.start, PAGE_SIZE) // page 0 stays unmapped, to catch nil
+		if run.end <= run.start || !memory_type_is_ram(desc.type) {
 			continue
 		}
-		bytes := desc.number_of_pages * PAGE_SIZE
-		g_bytes += bytes
-		if bytes > longest {
-			start, longest = desc.physical_start, bytes
+		ram_add(run)
+		if desc.type == uefi.CONVENTIONAL_MEMORY {
+			g_bytes += run.end - run.start
+			if run.end - run.start > arena.end - arena.start {
+				arena = run
+			}
 		}
 	}
-	g_boot_arena.memory = ([^]u8)(uintptr(start))[:longest]
+	g_boot_arena.memory = ([^]u8)(uintptr(arena.start))[:arena.end - arena.start]
+
+	g_levels = arch.paging_levels()
+	g_root = ([^]u64)(uintptr(boot_push_pages(1)))
+	for run in g_ram[:g_ram_count] {
+		map_range(run.start, run.end - run.start, DATA)
+	}
+	if !image_map(image) {
+		boot_stop("The kernel image has no usable sections")
+	}
+	arch.paging_enable(u64(uintptr(g_root)))
+}
+
+// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#memory-type-usage-after-exitbootservices
+@(private)
+memory_type_is_ram :: proc "contextless" (type: u32) -> bool {
+	return (type >= 1 && type <= 7) || type == 9 || type == 10
+}
+
+// The firmware lists touching runs one by one; joined, they fit larger pages.
+@(private)
+ram_add :: proc "contextless" (run: Run) {
+	if g_ram_count > 0 && g_ram[g_ram_count - 1].end == run.start {
+		g_ram[g_ram_count - 1].end = run.end
+		return
+	}
+	if g_ram_count == len(g_ram) {
+		boot_stop("The firmware's memory map has too many gaps")
+	}
+	g_ram[g_ram_count] = run
+	g_ram_count += 1
 }
 
 // Returns the address of zeroed pages that follow one another, ready for a device.
@@ -36,11 +81,16 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map) {
 boot_push_pages :: proc "contextless" (count: int) -> u64 {
 	pages := base.arena_push(&g_boot_arena, count * PAGE_SIZE, PAGE_SIZE)
 	if pages == nil {
-		base.log_line("PANIC", "The boot arena is full")
-		arch.cli()
-		for {
-			arch.hlt()
-		}
+		boot_stop("The boot arena is full")
 	}
 	return u64(uintptr(raw_data(pages)))
+}
+
+@(private)
+boot_stop :: proc "contextless" (why: string) -> ! {
+	base.log_line("PANIC", why)
+	arch.cli()
+	for {
+		arch.hlt()
+	}
 }

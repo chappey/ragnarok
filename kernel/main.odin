@@ -11,6 +11,12 @@ import "nvme"
 import "screen"
 import "xhci"
 
+BOOT_STACK_PAGES  :: 16 // our choice; the page below catches an overflow
+FAULT_STACK_PAGES :: 4
+
+g_image:       uefi.Image
+g_framebuffer: uefi.Framebuffer
+
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi.Status {
 	base.serial_init()
@@ -18,18 +24,15 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 	bs := st.boot_services
 
-	// Acquire LoadedImage protocol to record UEFI load base/size for symbolication
-	if bs.handle_protocol != nil {
-		li_guid := uefi.LOADED_IMAGE_PROTOCOL_GUID
-		li_raw: rawptr
-		if bs.handle_protocol(image_handle, &li_guid, &li_raw) == uefi.SUCCESS && li_raw != nil {
-			li := (^uefi.Loaded_Image)(li_raw)
-			g_image_base = li.image_base
-			g_image_size = li.image_size
-		}
+	if missing := arch.cpu_missing_feature(); missing != "" {
+		base.serial_puts("ERR: this processor lacks ")
+		base.serial_puts(missing)
+		base.serial_putc('\n')
+		return uefi.UNSUPPORTED
 	}
 
-	framebuffer := uefi.framebuffer_open(bs)
+	g_image = uefi.image_find(image_handle, bs)
+	g_framebuffer = uefi.framebuffer_open(bs)
 
 	// Parse ACPI RSDP/FADT/DSDT before ExitBootServices for bare-metal S5 poweroff
 	acpi.init(st)
@@ -58,23 +61,29 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 	base.log_prefix("INFO")
 	base.log_puts("ImageBase=")
-	base.log_put_hex(g_image_base)
+	base.log_put_hex(g_image.base)
 	base.log_puts(" size=")
-	base.log_put_u64(g_image_size)
+	base.log_put_u64(g_image.size)
 	base.log_puts(" tsc=")
 	base.log_put_u64(arch.g_tsc_khz / 1000)
 	base.log_puts(" MHz\n")
 
 	base.log_prefix("INFO")
 	base.log_puts("GOP=")
-	base.log_put_u64(u64(framebuffer.width))
+	base.log_put_u64(u64(g_framebuffer.width))
 	base.log_putc('x')
-	base.log_put_u64(u64(framebuffer.height))
+	base.log_put_u64(u64(g_framebuffer.height))
 	base.log_puts(" fb=")
-	base.log_put_hex(u64(uintptr(framebuffer.pixels)))
+	base.log_put_hex(u64(uintptr(g_framebuffer.pixels)))
 	base.log_putc('\n')
 
-	memory.init(memory_map)
+	memory.init(memory_map, g_image)
+	arch.interrupt_stacks_set({memory.stack_push(FAULT_STACK_PAGES), memory.stack_push(FAULT_STACK_PAGES), memory.stack_push(FAULT_STACK_PAGES)})
+	arch.stack_switch(memory.stack_push(BOOT_STACK_PAGES), kernel_main)
+}
+
+// Runs on our own stack and page tables; nothing of the firmware is left.
+kernel_main :: proc "c" () -> ! {
 	base.log_prefix("INFO")
 	base.log_puts("Memory: ")
 	base.log_put_u64(memory.g_bytes / (1024 * 1024))
@@ -103,10 +112,16 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		base.log_line("INFO", "xHCI controller not present")
 	}
 
-	screen.gfx_init(framebuffer.pixels, framebuffer.width, framebuffer.height, framebuffer.pitch)
+	fb := g_framebuffer
+	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
+	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
+		fb.pixels = nil
+	}
+	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch)
 	screen.con_init("[USB]" if xhci.g_ctrl.kbd_ready else "[SER]")
-	kernel_main()
-	return uefi.SUCCESS
+	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
+	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
+	monitor_run()
 }
 
 input_getc :: proc "contextless" () -> u8 {
@@ -119,10 +134,4 @@ input_getc :: proc "contextless" () -> u8 {
 		}
 		arch.pause()
 	}
-}
-
-kernel_main :: proc "contextless" () {
-	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
-	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
-	monitor_run()
 }

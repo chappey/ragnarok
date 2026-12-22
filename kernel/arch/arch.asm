@@ -69,14 +69,86 @@ arch_read_cr2:
     mov rax, cr2
     ret
 
+global arch_read_cr0
+arch_read_cr0:
+    mov rax, cr0
+    ret
+
+global arch_write_cr0
+arch_write_cr0:
+    mov cr0, rcx
+    ret
+
+global arch_write_cr3
+arch_write_cr3:
+    mov cr3, rcx
+    ret
+
+global arch_read_cr4
+arch_read_cr4:
+    mov rax, cr4
+    ret
+
+global arch_write_cr4
+arch_write_cr4:
+    mov cr4, rcx
+    ret
+
+global arch_rdmsr
+arch_rdmsr:
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    ret
+
+global arch_wrmsr
+arch_wrmsr:
+    mov rax, rdx
+    shr rdx, 32
+    wrmsr
+    ret
+
+global arch_invlpg
+arch_invlpg:
+    invlpg [rcx]
+    ret
+
+global arch_wbinvd
+arch_wbinvd:
+    wbinvd
+    ret
+
+; Writes eax, ebx, ecx and edx to the array in r8
+global arch_cpuid
+arch_cpuid:
+    push rbx
+    mov eax, ecx
+    mov ecx, edx
+    cpuid
+    mov [r8], eax
+    mov [r8 + 4], ebx
+    mov [r8 + 8], ecx
+    mov [r8 + 12], edx
+    pop rbx
+    ret
+
+; Leaves the current stack for good and calls rdx on the one that ends at rcx
+global arch_stack_switch
+arch_stack_switch:
+    mov rsp, rcx
+    xor ebp, ebp
+    sub rsp, 32
+    call rdx
+    ud2
+
+global arch_load_tr
+arch_load_tr:
+    ltr cx
+    ret
+
 global arch_load_gdt
 arch_load_gdt:
-    sub rsp, 16
-    mov word [rsp], (gdt_end - gdt_start - 1)
-    lea rax, [rel gdt_start]
-    mov [rsp + 2], rax
-    lgdt [rsp]
-    add rsp, 16
+    lgdt [rcx]
 
     mov ax, 0x10
     mov ds, ax
@@ -273,11 +345,3 @@ __chkstk:
 section .data
 global _fltused
 _fltused: dd 0
-
-; AMD64 APM vol. 2, 4.8.1 and 4.8.2
-align 8
-gdt_start:
-    dq 0x0000000000000000 ; 0x00 Null
-    dq 0x00AF9A000000FFFF ; 0x08 64-bit Ring-0 Code
-    dq 0x00CF92000000FFFF ; 0x10 Ring-0 Data
-gdt_end:

@@ -16,7 +16,19 @@ foreign {
 	sti               :: proc "c" () ---
 	rdtsc             :: proc "c" () -> u64 ---
 	read_cr2          :: proc "c" () -> u64 ---
-	load_gdt          :: proc "c" () ---
+	read_cr0          :: proc "c" () -> u64 ---
+	write_cr0         :: proc "c" (value: u64) ---
+	write_cr3         :: proc "c" (value: u64) ---
+	read_cr4          :: proc "c" () -> u64 ---
+	write_cr4         :: proc "c" (value: u64) ---
+	rdmsr             :: proc "c" (msr: u32) -> u64 ---
+	wrmsr             :: proc "c" (msr: u32, value: u64) ---
+	invlpg            :: proc "c" (address: u64) ---
+	wbinvd            :: proc "c" () ---
+	cpuid             :: proc "c" (leaf, subleaf: u32, out: ^[4]u32) ---
+	stack_switch      :: proc "c" (top: u64, entry: proc "c" () -> !) -> ! ---
+	load_tr           :: proc "c" (selector: u16) ---
+	load_gdt          :: proc "c" (gdtr: rawptr) ---
 	load_idt          :: proc "c" (idtr: rawptr) ---
 	get_isr_stub      :: proc "c" (vec: u64) -> u64 ---
 	get_irq0_stub     :: proc "c" () -> u64 ---

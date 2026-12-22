@@ -19,7 +19,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Area | State |
 |---|---|
 | Boot | A UEFI application that leaves boot services and never returns |
-| Memory | One boot arena in the longest run of free memory, never freed, on the firmware's page tables |
+| Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
 | Interrupts | Exceptions, and a 1000 Hz tick through the 8259 PIC and the PIT |
 | Time | The TSC, calibrated once against the PIT |
 | Storage | NVMe, one queue, polled, read only |
@@ -37,7 +37,7 @@ The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monit
 
 In order. Each step leaves a kernel that boots.
 
-1. **Memory.** Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
+1. **Memory.** Done. Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
 2. **Interrupts.** ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT tick and port-based PCI access are deleted.
 3. **Cores.** Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Programs in Ring 3 with an address space each, `syscall`, and handles instead of pointers across the boundary.
@@ -46,6 +46,12 @@ In order. Each step leaves a kernel that boots.
 7. **Beyond.** Ethernet, HD Audio, and IOMMU protection against devices.
 
 Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware. They are left out on purpose, not forgotten.
+
+## Addresses
+
+Every address the kernel uses equals the physical one, so a device can be given a pointer as it is. RAM, the kernel image and mapped devices are reachable; page 0 and everything else fault.
+
+The kernel keeps the low 64 TiB, for itself only. Programs will live between there and 128 TiB, so an entry to the kernel need not switch page tables.
 
 ## Packages
 

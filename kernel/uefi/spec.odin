@@ -6,7 +6,8 @@ CONVENTIONAL_MEMORY :: u32(7)
 Status :: distinct uintptr
 Handle :: distinct rawptr
 
-SUCCESS :: Status(0)
+SUCCESS     :: Status(0)
+UNSUPPORTED :: Status(1 << 63 | 3) // https://uefi.org/specs/UEFI/2.11/Apx_D_Status_Codes.html
 
 GUID :: struct {
 	data1: u32,
