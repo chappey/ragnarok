@@ -74,6 +74,8 @@ NO_VECTOR :: 0xFFFF // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.
 FEATURE_MAC :: 1 << 5
 @(private)
 FEATURE_VERSION_1 :: 1 << (32 - 32)
+@(private)
+FEATURE_ACCESS_PLATFORM :: 1 << (33 - 32) // it goes through the IOMMU like any device
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-430005
 @(private)

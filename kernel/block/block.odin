@@ -23,6 +23,7 @@ Device :: struct {
 	block_size:   u32,
 	total_blocks: u64,
 	read:         Read_Proc,
+	buffer_allow: proc "contextless" (dev: ^Device, start, bytes: u64), // or nil if it copies
 }
 
 @(private)
@@ -89,6 +90,16 @@ read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bo
 	}
 	defer intrinsics.atomic_sub(&row.readers, 1)
 	return row.read(&row.device, lba, count, buf)
+}
+
+// Lets the disks there are write straight into whole pages. Any other buffer works too, by way of the
+// driver's own. Only during boot.
+buffer_allow :: proc "contextless" (start, bytes: u64) {
+	for &row in g_rows {
+		if row.generation & 1 != 0 && row.buffer_allow != nil {
+			row.buffer_allow(&row.device, start, bytes)
+		}
+	}
 }
 
 // The disk that is in a row now. Rows are numbered from 0 to DISKS_MOST - 1.

@@ -79,10 +79,10 @@ pair_create :: proc "contextless" (c: ^Ctrl, i: int, bar0, stride: u64, depth: u
 	p := &c.pairs[i]
 	qid := u32(i + 1)
 	p.lock.rank = .Queue
-	p.queue = queue_open(bar0, stride, u64(qid), depth)
+	p.queue = queue_open(c.device, bar0, stride, u64(qid), depth)
 	p.slots = memory.boot_push(Slot, int(depth) - 1)
-	p.lists = memory.boot_push_pages(len(p.slots))
-	p.bounce = memory.boot_push_pages(1)
+	p.lists = pci.dma_push(c.device, len(p.slots))
+	p.bounce = pci.dma_push(c.device, 1)
 
 	size := u32(depth - 1) << 16 | qid
 	// Interrupts through message i, and the queue is physically contiguous.
@@ -153,7 +153,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	}
 
 	// 2. Configure the admin queues
-	c.admin = queue_open(bar0, stride, 0, DEPTH_MOST)
+	c.admin = queue_open(dev, bar0, stride, 0, DEPTH_MOST)
 	aqa := u32(DEPTH_MOST - 1) << 16 | u32(DEPTH_MOST - 1)
 	arch.mmio_write32(bar0 + 0x24, aqa)
 	arch.mmio_write64(bar0 + 0x28, u64(uintptr(c.admin.sq)))
@@ -167,7 +167,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 
 	// 4. NVMe Base 2.4, 5.2.14.2.1 (MDTS): the largest transfer, as a power of two of the
 	// smallest page; 0 is no limit.
-	dma := memory.boot_push_pages(1)
+	dma := pci.dma_push(dev, 1)
 	data := ([^]u8)(uintptr(dma))
 	if _, ok := admin_run(c, {opcode = ADMIN_IDENTIFY, prp1 = dma, cdw10 = IDENTIFY_CONTROLLER}); !ok {
 		return
@@ -235,7 +235,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	base.log_putc('\n')
 
 	g_count += 1
-	if _, added := block.register({"nvme", c, c.block_size, nsze, block_read}); !added {
+	if _, added := block.register({"nvme", c, c.block_size, nsze, block_read, block_buffer_allow}); !added {
 		base.log_line("WARN", "NVMe: no room for another disk")
 	}
 }

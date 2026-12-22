@@ -48,6 +48,7 @@ Setup :: struct #packed {
 // One controller, as its driver fills it in. Devices go by the number that address returns.
 Host :: struct {
 	ports:       u8,
+	allow:       proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
 	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None if it fails; without reset only if it must
 	address:     proc "contextless" (host: ^Host, place: Place, memory: ^base.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0

@@ -106,11 +106,12 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [Direction]^[SLOTS]Sl
 
 	for want, word in ([2]u32{FEATURE_MAC, FEATURE_VERSION_1}) {
 		arch.mmio_write32(common + DEVICE_FEATURE_SELECT, u32(word))
-		if arch.mmio_read32(common + DEVICE_FEATURE) & want != want {
+		offered := arch.mmio_read32(common + DEVICE_FEATURE)
+		if offered & want != want {
 			return
 		}
 		arch.mmio_write32(common + DRIVER_FEATURE_SELECT, u32(word))
-		arch.mmio_write32(common + DRIVER_FEATURE, want)
+		arch.mmio_write32(common + DRIVER_FEATURE, want | (offered & FEATURE_ACCESS_PLATFORM if word == 1 else 0))
 	}
 	arch.mmio_write8(common + STATUS, ACKNOWLEDGE | DRIVER | FEATURES_OK)
 	if arch.mmio_read8(common + STATUS) & FEATURES_OK == 0 {
@@ -124,9 +125,12 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [Direction]^[SLOTS]Sl
 	table := pci.msix_open(dev) or_return
 	pci.msix_route(table, 0, vector, arch.core().index)
 	arch.mmio_write16(common + CONFIG_VECTOR, NO_VECTOR)
-	header := memory.boot_push_pages(1) // always zero: a whole frame with nothing left to do
+	for direction in slots {
+		pci.dma_allow(dev, u64(uintptr(direction)), size_of([SLOTS]Slot))
+	}
+	header := pci.dma_push(dev, 1) // always zero: a whole frame with nothing left to do
 	for &q, direction in g_queues {
-		queue_open(&q, direction, common, notify, multiplier) or_return
+		queue_open(dev, &q, direction, common, notify, multiplier) or_return
 		for i in 0 ..< u16(SLOTS) {
 			slot := u64(uintptr(&slots[direction][i]))
 			if direction == .Receive {
@@ -146,7 +150,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [Direction]^[SLOTS]Sl
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1550003
 @(private)
-queue_open :: proc "contextless" (q: ^Queue, direction: Direction, common, notify, multiplier: u64) -> bool {
+queue_open :: proc "contextless" (dev: ^pci.Device, q: ^Queue, direction: Direction, common, notify, multiplier: u64) -> bool {
 	q.stride = 1 if direction == .Receive else 2
 	q.size = SLOTS * q.stride
 	arch.mmio_write16(common + QUEUE_SELECT, u16(direction))
@@ -165,7 +169,7 @@ queue_open :: proc "contextless" (q: ^Queue, direction: Direction, common, notif
 
 	// Each part at most 2 KiB, so all fit one page, at alignments of 16, 2 and 4.
 	#assert(2 * SLOTS * size_of(Descriptor) <= 2048 && 6 + 2 * SLOTS * size_of(Used) <= 1536)
-	page := memory.boot_push_pages(1)
+	page := pci.dma_push(dev, 1)
 	q.descriptors = ([^]Descriptor)(uintptr(page))
 	q.available = ([^]u16)(uintptr(page + 2048))
 	q.used_index = (^u16)(uintptr(page + 2560 + 2))

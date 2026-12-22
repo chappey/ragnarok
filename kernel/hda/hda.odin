@@ -33,6 +33,7 @@ STREAM_TAG :: 1 // High Definition Audio 1.0a, 3.3.35: 0 means unused
 
 @(private)
 Controller :: struct {
+	device:    ^pci.Device,
 	registers: u64,
 	corb:      [^]u32,
 	rirb:      u64, // pairs of a response and where it came from
@@ -97,6 +98,7 @@ init :: proc "contextless" () {
 // High Definition Audio 1.0a, 4.2 to 4.4 and 5.5.1
 @(private)
 controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (codecs: u32) {
+	c.device = dev
 	c.registers = pci.bar_map(dev, 0)
 	if c.registers == 0 || !memory.is_mapped(c.registers, STREAMS) {
 		return
@@ -160,8 +162,9 @@ rings_stop :: proc "contextless" (c: ^Controller) -> bool {
 @(private)
 rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	if g_rings == 0 {
-		g_rings = memory.boot_push_pages(1)
+		g_rings = memory.boot_push_pages(1) // the same for whichever controller has a use for it
 	}
+	pci.dma_allow(c.device, g_rings, memory.PAGE_SIZE)
 	// Take the largest of 256, 16 and 2 entries that both rings have. 3.3.24 and 3.3.31
 	sizes := arch.mmio_read8(c.registers + CORBSIZE) & arch.mmio_read8(c.registers + RIRBSIZE)
 	size: u8 = 2 if sizes & 0x40 != 0 else 1 if sizes & 0x20 != 0 else 0
@@ -260,9 +263,9 @@ output_open :: proc "contextless" (out: ^Output) {
 	}
 
 	g_stream = c.registers + STREAMS + inputs * STREAM_STRIDE // the first output stream
-	buffer := memory.boot_push_pages(PERIODS)
+	buffer := pci.dma_push(c.device, PERIODS)
 	g_frames = ([^]audio.Frame)(uintptr(buffer))
-	g_list = ([^]Buffer_Descriptor)(uintptr(memory.boot_push_pages(1))) // 3.6.2
+	g_list = ([^]Buffer_Descriptor)(uintptr(pci.dma_push(c.device, 1))) // 3.6.2
 	for i in 0 ..< PERIODS {
 		g_list[i] = {address = buffer + u64(i) * PERIOD_BYTES, length = PERIOD_BYTES, flags = 1}
 	}

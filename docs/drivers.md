@@ -87,8 +87,17 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 ## 11 Network card
 
-- **11.1** `virtio_net` drives the first virtio network card. It moves whole frames, knows no protocol, and turns on nothing the card offers beyond its MAC address.
+- **11.1** `virtio_net` drives the first virtio network card. It moves whole frames, knows no protocol, and turns on nothing the card offers beyond its MAC address and going through the IOMMU (12).
 - **11.2** The frames lie in memory shared with the network nugget (Nuggets 8), 64 slots for each direction, and the card reads and writes them there. Nothing is copied. The queues themselves are the kernel's, so the nugget cannot point the card anywhere.
 - **11.3** Two rings of slots connect them, one for each direction. The kernel keeps its own counts and its own list of which slots the card has. A count that the nugget wrote is only believed if it lies between them, and a length only if a frame can have it.
 - **11.4** One thread moves frames both ways. The card's interrupt and the nugget raise the same signal.
 - **11.5** The monitor commands `net`, `ping` and `wget` put a question to the nugget and print its answer, up to 64 KiB of it.
+
+## 12 Memory for devices
+
+- **12.1** With an AMD IOMMU a device reaches only the pages that its driver allowed, and the kernel says so in the log when it tries another. A device without a driver reaches nothing. Addresses stay the physical ones.
+- **12.2** A driver takes its device's memory from `pci.dma_push`, or allows whole pages of others with `pci.dma_allow`. Both work only during boot, and nothing is ever taken back.
+- **12.3** What a device can write to is never believed: no pointer, length or index of ours lies there. The state of a USB device is therefore apart from its buffers.
+- **12.4** A disk writes straight into memory that was shared with it by `block.buffer_allow`. Any other buffer is filled by the processor, from a page of the driver's own.
+- **12.5** Without an IOMMU everything works the same, and a device can reach all memory. The log says so.
+- **12.6** Left out: Intel's IOMMU, more than one, devices that speak in another's name, and interrupts, which any device may still send to any vector.

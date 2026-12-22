@@ -20,6 +20,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 |---|---|
 | Boot | A UEFI application that leaves boot services and never returns |
 | Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
+| Devices | Behind an AMD IOMMU each reaches only its own buffers |
 | Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X or MSI for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
@@ -73,7 +74,7 @@ A package imports only packages above it in this table.
 | `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |
 | `interrupt` | The list of cores, vector allocation and the IOAPIC | ACPI, 82093AA |
 | `thread` | Starting cores, the scheduler, signals and mutexes | AMD64 APM |
-| `pci` | Configuration space, BARs, MSI-X and MSI | PCI Express |
+| `pci` | Configuration space, BARs, MSI-X and MSI, the IOMMU | PCI Express, AMD IOMMU |
 | `block` | The disk interface that drivers fill in, and GPT | UEFI, chapter 5 |
 | `input` | Key and pointer events | HID Usage Tables |
 | `audio` | The sound output and the ring of samples it plays | |

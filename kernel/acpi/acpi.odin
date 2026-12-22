@@ -1,7 +1,7 @@
 /*
 Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
 Others call init, before the firmware is left, then poweroff,
-and read g_timer_port, g_mcfg and, with madt_next, g_madt.
+and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs.
 */
 package acpi
 
@@ -30,6 +30,7 @@ g_timer_port: u16 // the power management timer, 0 when the machine has none
 // The tables' entries, or empty when the machine has none.
 g_mcfg: base.Reader
 g_madt: base.Reader
+g_ivrs: base.Reader // what describes an AMD IOMMU
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
 MADT_CORE     :: u8(0)
@@ -195,6 +196,10 @@ walk_root :: proc "contextless" (root: base.Reader, $T: typeid) -> (found: bool)
 		if madt, ok := table_open(addr, "APIC"); ok {
 			g_madt = madt
 			base.reader_skip(&g_madt, 8) // the APIC's address, and flags
+		}
+		if ivrs, ok := table_open(addr, "IVRS"); ok {
+			g_ivrs = ivrs
+			base.reader_skip(&g_ivrs, 12) // about all IOMMUs, and reserved
 		}
 	}
 }

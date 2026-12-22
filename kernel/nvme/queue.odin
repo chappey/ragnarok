@@ -7,7 +7,6 @@ package nvme
 import "base:intrinsics"
 import "../arch"
 import "../base"
-import "../memory"
 import "../pci"
 import "../thread"
 import "../block"
@@ -59,10 +58,10 @@ Pair :: struct #align (64) {
 
 // NVMe PCIe Transport 1.4, 3.1.2 (the doorbells)
 @(private)
-queue_open :: proc "contextless" (bar0, stride, qid: u64, depth: u16) -> Queue {
+queue_open :: proc "contextless" (dev: ^pci.Device, bar0, stride, qid: u64, depth: u16) -> Queue {
 	return {
-		sq          = ([^]SQE)(uintptr(memory.boot_push_pages(1))),
-		cq          = ([^]CQE)(uintptr(memory.boot_push_pages(1))),
+		sq          = ([^]SQE)(uintptr(pci.dma_push(dev, 1))),
+		cq          = ([^]CQE)(uintptr(pci.dma_push(dev, 1))),
 		sq_doorbell = bar0 + 0x1000 + 2 * qid * stride,
 		cq_doorbell = bar0 + 0x1000 + (2 * qid + 1) * stride,
 		depth       = depth,
@@ -283,7 +282,8 @@ block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf:
 		return false
 	}
 	bs := u64(c.block_size)
-	direct := uintptr(buf) & 3 == 0 // NVMe Base 2.4, 4.3.1: an offset is a multiple of 4
+	// NVMe Base 2.4, 4.3.1: an offset is a multiple of 4
+	direct := uintptr(buf) & 3 == 0 && pci.dma_reaches(c.device, u64(uintptr(buf)), u64(count) * bs)
 	most := c.blocks_most if direct else PAGE / bs
 	for done := u64(0); done < u64(count); {
 		blocks := min(u64(count) - done, most)
@@ -303,4 +303,9 @@ block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf:
 		done += blocks
 	}
 	return true
+}
+
+@(private)
+block_buffer_allow :: proc "contextless" (dev: ^block.Device, start, bytes: u64) {
+	pci.dma_allow((^Ctrl)(dev.driver_data).device, start, bytes)
 }

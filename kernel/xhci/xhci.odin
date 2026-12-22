@@ -15,6 +15,7 @@ import "../usb"
 @(private)
 Controller :: struct {
 	using host:   usb.Host, // first, so that a Host is a Controller
+	device:       ^pci.Device,
 	operational:  u64,
 	runtime:      u64,
 	doorbells:    u64,
@@ -222,20 +223,20 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	}
 
 	c.slots = memory.boot_push(Slot, int(slots) + 1)
-	c.contexts = ([^]u64)(uintptr(memory.boot_push_pages(1)))
+	c.contexts = ([^]u64)(uintptr(pci.dma_push(dev, 1)))
 	// The controller may use every scratchpad buffer it asks for. xHCI 1.2, 4.20
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
 		pages := (count * 8 + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
-		list := ([^]u64)(uintptr(memory.boot_push_pages(pages)))
+		list := ([^]u64)(uintptr(pci.dma_push(dev, pages)))
 		for i in 0 ..< count {
-			list[i] = memory.boot_push_pages(1)
+			list[i] = pci.dma_push(dev, 1)
 		}
 		c.contexts[0] = u64(uintptr(list))
 	}
-	ring_init(&c.commands, memory.boot_push_pages(1))
-	c.events = ([^]TRB)(uintptr(memory.boot_push_pages(1)))
+	ring_init(&c.commands, pci.dma_push(dev, 1))
+	c.events = ([^]TRB)(uintptr(pci.dma_push(dev, 1)))
 	c.event_cycle = 1
-	segments := (^ERST_Entry)(uintptr(memory.boot_push_pages(1)))
+	segments := (^ERST_Entry)(uintptr(pci.dma_push(dev, 1)))
 	segments^ = {ring_base = u64(uintptr(c.events)), ring_size = RING_TRBS}
 
 	arch.mmio_write32(c.operational + CONFIG, slots)
@@ -252,7 +253,9 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		return false
 	}
 
+	c.device = dev
 	c.host = {
+		allow       = allow,
 		ports       = ports,
 		port_status = port_status,
 		port_enable = port_enable,
@@ -276,6 +279,11 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		}
 	}
 	return true
+}
+
+@(private)
+allow :: proc "contextless" (host: ^usb.Host, start, bytes: u64) {
+	pci.dma_allow((^Controller)(host).device, start, bytes)
 }
 
 @(private)

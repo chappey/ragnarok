@@ -140,6 +140,13 @@ build_image :: proc() {
 	})
 }
 
+// Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
+iommu_option :: proc(qemu: string) -> string {
+	_, stdout, stderr, _ := os.process_exec({command = {qemu, "-device", "amd-iommu,help"}}, context.allocator)
+	asks := strings.contains(string(stdout), "dma-remap") || strings.contains(string(stderr), "dma-remap")
+	return "amd-iommu,dma-remap=on" if asks else "amd-iommu"
+}
+
 // Builds everything and returns the QEMU command line shared by all VM commands.
 prepare_vm :: proc(debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
@@ -148,13 +155,14 @@ prepare_vm :: proc(debug := false) -> []string {
 	return concat({
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
 		"-smp", "4",
+		"-device", iommu_option(qemu),
 		"-nodefaults", "-vga", "std", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
-		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on",
+		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
 	})
 }
 

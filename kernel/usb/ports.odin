@@ -20,10 +20,17 @@ FAILURES_MOST :: 3 // our choice: reports lost in a row before we stop asking
 @(private)
 POLL_US :: u64(1_000_000) // our choice: how often a drive without a medium is asked again
 
-// Everything a device needs until it is unplugged, in one piece. Foundations 1.1
+// What a device needs until it is unplugged, in one piece. Foundations 1.1
+// This one the controllers can write to, so nothing in it is believed.
 @(private)
 Device_Memory :: struct #align (BOUNCE_BYTES) {
 	bytes: [2 * BOUNCE_BYTES]u8,
+}
+
+// And this is only ours.
+@(private)
+Device_State :: struct {
+	bytes: [PIPES_MOST * (size_of(Pipe) + size_of(Hid)) + size_of(Storage) + 64]u8,
 }
 
 @(private)
@@ -34,7 +41,8 @@ Device :: struct {
 	port:       u8, // of that hub or controller
 	number:     u8, // 0 until it has an address
 	place:      Place,
-	memory:     base.Arena,
+	memory:     base.Arena, // of a Device_Memory
+	state:      base.Arena, // of a Device_State
 	buffer:     []u8, // one page: control data first, then a report for each pipe
 	taken:      int, // bytes of the buffer
 	pipes:      [PIPES_MOST]^Pipe,
@@ -73,8 +81,13 @@ start :: proc "contextless" () {
 		return
 	}
 	g_devices = memory.boot_push(Device, DEVICES_MOST)
-	for &m, i in memory.boot_push(Device_Memory, DEVICES_MOST) {
-		g_devices[i].memory.memory = m.bytes[:]
+	pages := memory.boot_push(Device_Memory, DEVICES_MOST)
+	for &state, i in memory.boot_push(Device_State, DEVICES_MOST) {
+		g_devices[i].memory.memory = pages[i].bytes[:]
+		g_devices[i].state.memory = state.bytes[:]
+	}
+	for host in g_hosts[:g_host_count] {
+		host.allow(host, u64(uintptr(raw_data(pages))), DEVICES_MOST * size_of(Device_Memory))
 	}
 	thread.start("usb ports", run)
 	thread.wait(&g_settled, arch.tsc_us() + 10_000_000)
@@ -260,14 +273,14 @@ device_free :: proc "contextless" (d: ^Device) -> bool {
 			return false
 		}
 	}
-	d^ = {memory = {memory = d.memory.memory}}
+	d^ = {memory = {memory = d.memory.memory}, state = {memory = d.state.memory}}
 	return true
 }
 
 // Zeroed storage that lasts as long as the device, or nil.
 @(private)
 device_push :: proc "contextless" (d: ^Device, $T: typeid) -> ^T {
-	return (^T)(raw_data(base.arena_push(&d.memory, size_of(T), align_of(T))))
+	return (^T)(raw_data(base.arena_push(&d.state, size_of(T), align_of(T))))
 }
 
 // Opens an endpoint that sends reports.

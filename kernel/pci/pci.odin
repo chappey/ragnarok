@@ -1,6 +1,7 @@
 /*
 Finds PCI devices and reads their configuration. Others call init once, look
 through g_devs, then use enable_mmio_dma, bar_map and message_enable, or msix_open and msix_route.
+Memory for a device comes from dma_push, or is allowed with dma_allow.
 */
 package pci
 
@@ -237,4 +238,5 @@ init :: proc "contextless" () {
 	g_count = 0
 	scan()
 	g_count = min(g_count, len(g_devs))
+	iommu_init()
 }

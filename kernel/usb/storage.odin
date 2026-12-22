@@ -13,11 +13,6 @@ BOUNCE_BYTES :: 64 * 1024 // the most one bulk transfer may carry. Drivers 2.3
 READY_TRIES  :: 3 // our choice: the first question after a reset is always refused
 BROKEN_MOST  :: 3 // our choice: failures of the transport before a unit is given up
 
-// Aligned to its size, so that it never crosses a 64 KiB boundary.
-Bounce :: struct #align (BOUNCE_BYTES) {
-	bytes: [BOUNCE_BYTES]u8,
-}
-
 Storage :: struct {
 	mutex:     thread.Mutex,
 	device:    ^Device,
@@ -26,13 +21,12 @@ Storage :: struct {
 	out:       u8,
 	tag:       u32,
 	wrappers:  []u8, // the command wrapper, then the status wrapper at WRAPPER_GAP
-	bounce:    []u8,
+	bounce:    []u8, // aligned to its size, so that it never crosses a 64 KiB boundary
 	units:     [LUNS_MOST]Unit,
 	waiting:   bit_set[0 ..< LUNS_MOST], // units that are not ready
 	broken:    int, // failures in a row while they were asked
 }
 
-#assert(align_of(Bounce) == BOUNCE_BYTES)
 
 WRAPPER_GAP :: 64
 
@@ -119,7 +113,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 
-	s, bounce := device_push(d, Storage), device_push(d, Bounce)
+	s, bounce := device_push(d, Storage), base.arena_push(&d.memory, BOUNCE_BYTES, BOUNCE_BYTES)
 	if s == nil || bounce == nil {
 		attach_failed(d.place, "no room for the disk")
 		return
@@ -130,7 +124,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		into      = into.address,
 		out       = out.address,
 		wrappers  = d.buffer[d.taken:][:WRAPPER_GAP + size_of(Status_Wrapper)],
-		bounce    = bounce.bytes[:],
+		bounce    = bounce,
 	}
 
 	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
@@ -207,7 +201,7 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	}
 	unit := &s.units[lun]
 	unit.storage, unit.lun = s, lun
-	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read})
+	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, nil})
 	if !ok {
 		base.log_line("WARN", "USB: no room for another disk")
 	}

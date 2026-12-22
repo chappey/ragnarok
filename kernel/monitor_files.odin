@@ -39,6 +39,7 @@ reader_start :: proc "contextless" (r: ^Volume_Reader, name: string, image: []u8
 	size := (size_of(files.Shared) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE * memory.PAGE_SIZE
 	bytes := ([^]u8)(uintptr(memory.boot_push_pages(size / memory.PAGE_SIZE)))[:size]
 	r.name, r.shared = name, (^files.Shared)(raw_data(bytes))
+	block.buffer_allow(u64(uintptr(&r.shared.data)), size_of(files.Data))
 	handles := [2]^thread.Signal{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
 	r.nugget = nugget.start(name, image, bytes, handles[:])
 }
