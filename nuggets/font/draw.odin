@@ -1,0 +1,138 @@
+/*
+From edges to coverage. Each row of pixels is sampled along 16 lines; along a line the inside, by
+the nonzero winding rule, is measured exactly. Unlike a buffer of signed areas that is summed up,
+this is right where contours overlap, as they do in variable fonts and composites.
+*/
+package font
+
+SAMPLES :: 16 // lines per pixel row
+EDGES_MOST :: 6656
+CROSSINGS_MOST :: 256 // of one line with the outline
+WIDTH_MOST :: 2048 // the widest glyph seen is 5.4 em
+HEIGHT_MOST :: 1024 // the tallest is 2.3 em
+
+// All a drawing needs besides the picture. It need not be cleared.
+Work :: struct {
+	edges:     [EDGES_MOST]Edge,
+	in_row:    [EDGES_MOST]u16, // the edges that reach into the row being drawn
+	crossings: [CROSSINGS_MOST]i32, // x << 1, the low bit set where the edge goes down
+	line:      [WIDTH_MOST]u16, // one row: 256 for each sample line that covers a pixel
+	count:     int, // of edges
+	parts:     int,
+	points:    int,
+}
+#assert(size_of(Work) < 128 * 1024)
+
+// Coverage, a byte a pixel. Its first byte belongs `left` pixels right of the pen and `top` pixels
+// below the baseline; `top` is negative for what rises above it.
+Picture :: struct {
+	pixels:        []u8,
+	stride:        int,
+	width, height: int,
+	left, top:     int,
+}
+
+/*
+Draws `glyph` at `size` pixels for one em into `into`, row after row without gaps. False, with
+nothing promised about `into`, if it is too small, the glyph is broken or it breaks a limit.
+*/
+draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> (p: Picture, ok: bool) {
+	if size < 1 || size > SIZE_MOST {
+		return
+	}
+	work.count, work.parts, work.points = 0, 0, 0
+	identity := Transform{xx = 1 << 16, yy = 1 << 16}
+	outline(f, u32(glyph), size, identity, 0, work) or_return
+	if work.count == 0 {
+		return {}, true
+	}
+
+	low := Point{max(i32), max(i32)}
+	high := Point{min(i32), min(i32)}
+	for e in work.edges[:work.count] {
+		low = {min(low.x, e.x0, e.x1), min(low.y, e.y0, e.y1)}
+		high = {max(high.x, e.x0, e.x1), max(high.y, e.y0, e.y1)}
+	}
+	p.left, p.top = int(low.x >> 8), int(low.y >> 8)
+	p.width, p.height = int((high.x + 255) >> 8) - p.left, int((high.y + 255) >> 8) - p.top
+	if p.width > WIDTH_MOST || p.height > HEIGHT_MOST || p.width * p.height > len(into) {
+		return {}, false
+	}
+	p.stride = p.width
+	p.pixels = into[:p.width * p.height]
+	for row in 0 ..< p.height {
+		if !row_draw(work, i32(p.left) << 8, i32(p.top + row) << 8, p.pixels[row * p.stride:][:p.width]) {
+			return {}, false
+		}
+	}
+	return p, true
+}
+
+row_draw :: proc "contextless" (work: ^Work, left, top: i32, out: []u8) -> bool {
+	reaching := 0
+	for e, i in work.edges[:work.count] {
+		if max(e.y0, e.y1) > top && min(e.y0, e.y1) < top + 256 {
+			work.in_row[reaching] = u16(i)
+			reaching += 1
+		}
+	}
+	line := work.line[:len(out)]
+	for &sum in line {
+		sum = 0
+	}
+	for sample in 0 ..< i32(SAMPLES) {
+		y := top + sample * (256 / SAMPLES) + 128 / SAMPLES
+		count := 0
+		for i in work.in_row[:reaching] {
+			e := work.edges[i]
+			// The upper end belongs to an edge and the lower does not, so that a corner counts once.
+			if (e.y0 <= y) == (e.y1 <= y) {
+				continue
+			}
+			if count == CROSSINGS_MOST {
+				return false
+			}
+			x := e.x0 + i32(i64(e.x1 - e.x0) * i64(y - e.y0) / i64(e.y1 - e.y0))
+			crossing := (x - left) << 1 | i32(e.y1 > e.y0)
+			at := count
+			for ; at > 0 && work.crossings[at - 1] > crossing; at -= 1 {
+				work.crossings[at] = work.crossings[at - 1]
+			}
+			work.crossings[at] = crossing
+			count += 1
+		}
+		winding := 0
+		from: i32
+		for crossing in work.crossings[:count] {
+			before := winding
+			winding += 1 if crossing & 1 != 0 else -1
+			if before == 0 {
+				from = crossing >> 1
+			} else if winding == 0 {
+				span_add(line, from, crossing >> 1)
+			}
+		}
+	}
+	for sum, i in line {
+		out[i] = u8((u32(sum) * 255 + SAMPLES * 128) / (SAMPLES * 256))
+	}
+	return true
+}
+
+// Covers from `a` to `b`, in 1/256 pixel from the left of the line.
+span_add :: proc "contextless" (line: []u16, a, b: i32) {
+	first, last := int(a >> 8), int(b >> 8)
+	if first == last {
+		if b > a {
+			line[first] += u16(b - a)
+		}
+		return
+	}
+	line[first] += u16(256 - a & 255)
+	for &sum in line[first + 1:last] {
+		sum += 256
+	}
+	if b & 255 != 0 {
+		line[last] += u16(b & 255)
+	}
+}
