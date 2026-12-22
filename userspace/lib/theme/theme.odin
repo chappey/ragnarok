@@ -8,6 +8,7 @@ BG        :: u32(0x1E1F22)
 HOVER     :: u32(0x26282E)
 SURFACE   :: u32(0x2B2D30)
 BORDER    :: u32(0x313438)
+BORDER_HI :: u32(0x4B5059)
 SELECTED  :: u32(0x2E436E)
 MUTED     :: u32(0x6F737A)
 MUTED_HI  :: u32(0x7A7E85)
@@ -18,6 +19,7 @@ OK        :: u32(0x499C54)
 WARN      :: u32(0xC29E4A)
 ERR       :: u32(0xD64D5B)
 WHITE     :: u32(0xFFFFFF)
+FOUND     :: u32(0x2D543F) // behind what a search has found
 
 GAP_IN      :: 4 // pixels
 GAP_OUT     :: 8

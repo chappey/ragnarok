@@ -24,12 +24,11 @@ g_typing: keys.State
 // The selection is from the one to the other, with both characters. The cursor is on g_head.
 g_anchor, g_head: int
 g_column: int // where moving up and down wants to be
-g_pending: u8 // 'g', 'Z' or a space, if the next key completes it
+g_pending: u8 // such as 'g', if the next key completes it
+g_times: int // the number that was typed before a key, or 0
 
 g_prompt: [256]u8 // after ':' or '/'
 g_prompt_count: int
-g_search: [256]u8
-g_search_count: int
 g_yanked: [TEXT_MOST]u8
 g_yanked_count: int
 g_paste_before: bool // the selection, once what was asked for comes from the clipboard
@@ -116,11 +115,36 @@ key :: proc "contextless" (byte: u8) {
 	case .Normal, .Select:
 		pending := g_pending
 		g_pending = 0
+		if pending == 0 && (byte >= '1' && byte <= '9' || byte == '0' && g_times > 0) {
+			g_times = min(g_times * 10 + int(byte - '0'), TEXT_MOST)
+			return
+		}
 		switch pending {
-		case 'g': goto_key(byte)
-		case 'Z': close_key(byte)
-		case ' ': space_key(byte)
-		case:     normal_key(byte)
+		case 'g':                goto_key(byte)
+		case 'Z':                close_key(byte)
+		case ' ':                space_key(byte)
+		case 'f', 't', 'F', 'T': character_select(pending, byte, g_times)
+		case:                    normal_keys(byte)
+		}
+		if g_pending == 0 {
+			g_times = 0
+		}
+	}
+}
+
+// A key as often as the number before it says, or until it changes nothing, or takes too long.
+normal_keys :: proc "contextless" (byte: u8) {
+	times := 1
+	switch byte {
+	case 'h', 'l', 'w', 'e', 'b', 'x', 'n', 'N', 'u', 'U', keys.LEFT, keys.RIGHT, keys.DELETE, keys.CONTROL_U:
+		times = max(g_times, 1)
+	}
+	end_us := proto.now_us() + SEARCH_US
+	for _ in 0 ..< times {
+		was := [?]int{g_anchor, g_head, g_count, g_undo_last}
+		normal_key(byte)
+		if was == {g_anchor, g_head, g_count, g_undo_last} || proto.now_us() > end_us {
+			break
 		}
 	}
 }
@@ -235,8 +259,8 @@ normal_key :: proc "contextless" (byte: u8) {
 	switch byte {
 	case 'h', keys.LEFT:  move(previous(g_head))
 	case 'l', keys.RIGHT: move(next(g_head))
-	case 'j', keys.DOWN:  move_lines(1)
-	case 'k', keys.UP:    move_lines(-1)
+	case 'j', keys.DOWN:  move_lines(max(g_times, 1))
+	case 'k', keys.UP:    move_lines(-max(g_times, 1))
 	case keys.DELETE:     move_lines(view_rows() / 2)
 	case keys.CONTROL_U:  move_lines(-view_rows() / 2)
 	case keys.HOME:       move(line_start(g_head))
@@ -247,9 +271,16 @@ normal_key :: proc "contextless" (byte: u8) {
 	case 'x':             select_lines()
 	case '%':             select(0, g_count)
 	case ';':             g_anchor = g_head
-	case 'g', 'Z', ' ':   g_pending = byte
+	case 'g', 'Z', ' ', 'f', 't', 'F', 'T':
+		g_pending = byte
+	case 'G':
+		if g_times > 0 {
+			goto_key('g')
+		} else {
+			goto_key('e')
+		}
 	case 'v':             g_mode = .Normal if g_mode == .Select else .Select
-	case keys.ESCAPE:     g_mode = .Normal
+	case keys.ESCAPE:     g_mode, g_marking = .Normal, false
 	case 'i':             insert_at(from)
 	case 'a':             insert_at(to)
 	case 'I':             insert_at(text_start(g_head))
@@ -340,7 +371,7 @@ space_key :: proc "contextless" (byte: u8) {
 
 goto_key :: proc "contextless" (byte: u8) {
 	switch byte {
-	case 'g': move(0)
+	case 'g': move(line_move(0, g_times - 1))
 	case 'e': move(line_start(max(g_count - 1, 0)))
 	case 'h': move(line_start(g_head))
 	case 'l': move(line_last(g_head))
@@ -377,39 +408,6 @@ changed :: proc "contextless" (from, to: int, ok: bool) {
 	select(from, to)
 }
 
-// Finds the text of the last search from the cursor on, or back from it, and around the end. Without
-// a capital letter in it, all letters are alike.
-search :: proc "contextless" (forward: bool) {
-	what := g_search[:g_search_count]
-	exact := false
-	for c in what {
-		exact ||= c >= 'A' && c <= 'Z'
-	}
-	if len(what) == 0 || len(what) > g_count {
-		status_set("Not found")
-		return
-	}
-	places := g_count - len(what) + 1
-	from, _ := selected()
-	at := min(from, places - 1)
-	next: for _ in 0 ..< places {
-		at = (at + 1) % places if forward else (at + places - 1) % places
-		for c, i in what {
-			have := g_text[at + i]
-			if !exact && have >= 'A' && have <= 'Z' {
-				have += 'a' - 'A'
-			}
-			if have != c {
-				continue next
-			}
-		}
-		g_mode = .Normal
-		select(at, at + len(what))
-		return
-	}
-	status_set("Not found")
-}
-
 // -- Insert mode --
 
 insert_at :: proc "contextless" (at: int) {
@@ -418,13 +416,37 @@ insert_at :: proc "contextless" (at: int) {
 	move(at)
 }
 
-// A line feed at `at`, and the indentation of the line of `like`.
+// A line feed at `at`, and the indentation of the line of `like`; one more behind an opening bracket.
 line_open :: proc "contextless" (at, like: int) {
 	start := line_start(like)
 	indent := min(text_start(like), at) - start
+	last := at - 1
+	for last > start && class(last) == .Space {
+		last -= 1
+	}
+	opened := last >= start && proto.has("([{", g_text[last]) && (at == g_count || !proto.has(")]}", g_text[at]))
 	if replace(at, at, "\n") {
 		g_mode = .Insert
 		indent_copy(at + 1, start, indent)
+		if opened {
+			insert("    " if indent > 0 && g_text[start] == ' ' else "\t")
+		}
+	}
+}
+
+// The closing bracket before the cursor, if it is the first in its line, goes below the start of the line
+// with the opening one.
+bracket_align :: proc "contextless" () {
+	at := g_head - 1
+	start, other := line_start(at), bracket_find(at)
+	if other < 0 || other >= start || text_start(at) != at {
+		return
+	}
+	like := line_start(other)
+	indent: [64]u8
+	n := copy(indent[:], g_text[like:text_start(other)])
+	if string(indent[:n]) != string(g_text[start:at]) && replace(start, at, string(indent[:n])) {
+		move(start + n + 1)
 	}
 }
 
@@ -468,25 +490,38 @@ insert_key :: proc "contextless" (byte: u8) {
 		line_open(g_head, g_head)
 	case '\t', ' ' ..= '~':
 		insert(string(([^]u8)(&byte)[:1]))
+		if byte == ')' || byte == ']' || byte == '}' {
+			bracket_align()
+		}
 	}
 }
 
 // -- The last line: commands and what to search for --
 
 prompt_key :: proc "contextless" (byte: u8) {
+	defer if g_mode == .Search { // what it matches so far is marked at once
+		pattern_set(string(g_prompt[:g_prompt_count]))
+	}
 	switch byte {
 	case keys.ESCAPE:
-		g_mode = .Normal
+		g_mode, g_marking = .Normal, false
 	case keys.BACKSPACE:
 		if g_prompt_count == 0 {
-			g_mode = .Normal
+			g_mode, g_marking = .Normal, false
 		}
 		g_prompt_count = max(g_prompt_count - 1, 0)
 	case '\n':
 		was := g_mode
 		g_mode = .Normal
 		if was == .Search {
-			g_search_count = copy(g_search[:], g_prompt[:g_prompt_count])
+			if g_prompt_count == 0 { // the last one again
+				g_marking = false
+			} else if error := pattern_set(string(g_prompt[:g_prompt_count])); error != "" {
+				status_set(error)
+				return
+			} else {
+				g_search_count = copy(g_search[:], g_prompt[:g_prompt_count])
+			}
 			search(forward = true)
 		} else {
 			command(string(g_prompt[:g_prompt_count]))

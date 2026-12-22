@@ -24,6 +24,10 @@ view_draw :: proc "contextless" () {
 	at, number := g_top, line_number(g_top)
 	here := line_number(g_head)
 	from, to := selected()
+	bracket := g_head if g_mode != .Insert || bracket_find(g_head) >= 0 else g_head - 1
+	other := bracket_find(bracket)
+	bracket = bracket if other >= 0 else -1
+	end_us := proto.now_us() + MARKING_US
 	for row in 0 ..< app.g_grid.rows - 1 {
 		if at < 0 {
 			break
@@ -34,7 +38,16 @@ view_draw :: proc "contextless" () {
 		} else { // how far it is to this one
 			put_number(line, abs(number - here), theme.MUTED)
 		}
-		at = line_draw(line, at, from, to)
+		marks := marks_begin(at, end_us)
+		for place in ([?]int{bracket, other}) { // under the rest
+			if place < at || place > marks.end {
+				continue
+			}
+			if x := GUTTER + column_of(place) - g_left; x >= GUTTER && x < len(line) {
+				line[x].ground = theme.BORDER_HI
+			}
+		}
+		at = line_draw(line, at, from, to, &marks)
 		number += 1
 	}
 	status_draw(app.row(app.g_grid.rows - 1, theme.SURFACE))
@@ -77,17 +90,21 @@ view_place :: proc "contextless" (x, y: int) -> int {
 }
 
 // Draws one line of the text, and returns the start of the next; -1 if there is none.
-line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int) -> int {
+line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, marks: ^Marks) -> int {
 	column, at := 0, start
 	for {
 		c, bytes := character(at)
 		after := column_after(column, c)
+		marked := is_marked(marks, at)
 		for i in column ..< after {
 			x := GUTTER + i - g_left
 			if x < GUTTER || x >= len(line) {
 				continue
 			}
 			cell := &line[x]
+			if marked {
+				cell.ground = theme.FOUND
+			}
 			if at >= from && at < to && (g_mode != .Insert || to - from > 1) {
 				cell.ground = theme.SELECTED
 			}
@@ -130,9 +147,9 @@ put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
 status_draw :: proc "contextless" (line: []font.Cell) {
 	x: int
 	switch g_mode {
-	case .Normal: x = app.put(line, 0, "NOR", theme.ACCENT)
-	case .Insert: x = app.put(line, 0, "INS", theme.OK)
-	case .Select: x = app.put(line, 0, "SEL", theme.WARN)
+	case .Normal: x = app.put(line, 1, "NOR", theme.ACCENT)
+	case .Insert: x = app.put(line, 1, "INS", theme.OK)
+	case .Select: x = app.put(line, 1, "SEL", theme.WARN)
 	case .Command, .Search:
 		x = app.put(line, 0, ":" if g_mode == .Command else "/", theme.WARN)
 		x = app.put(line, x, string(g_prompt[:g_prompt_count]), theme.FG_HI)
@@ -141,12 +158,28 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 		}
 		return
 	}
-	app.put(line, x + 2, g_message, theme.WARN)
-	number := len(line) - 6
-	if number > 16 {
-		put_number(line[number:], column_of(g_head) + 1, theme.MUTED_HI)
-		put_number(line[number - 6:], line_number(g_head) + 1, theme.MUTED_HI)
+	// On the right: the keys that wait for more, and where the cursor is. The rest has what is left.
+	buffers: [3][20]u8
+	number := proto.format_u64(&buffers[0], u64(line_number(g_head) + 1))
+	column := proto.format_u64(&buffers[1], u64(column_of(g_head) + 1))
+	place := len(line) - len(number) - len(column) - 2
+	if place <= x + 12 {
+		return
 	}
+	app.put(line, app.put(line, app.put(line, place, number, theme.FG), ":", theme.MUTED_HI), column, theme.FG)
+	place -= 10
+	waiting := app.put(line, place, proto.format_u64(&buffers[2], u64(g_times)), theme.WARN) if g_times > 0 else place
+	if g_pending > ' ' {
+		app.put(line, waiting, string(([^]u8)(&g_pending)[:1]), theme.WARN)
+	}
+	rest := line[:place - 1]
+	x += 2
+	if g_message == "" || x + len(g_path) + len(g_message) + 6 <= len(rest) {
+		x = app.put(rest, x, g_path, theme.FG)
+		x = app.put(rest, x + 1, "[+]", theme.WARN) if g_modified else x
+		x += 2
+	}
+	app.put(rest, x, g_message, theme.WARN)
 }
 
 // Its name, and whether it has changes, for the bar.

@@ -95,12 +95,14 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **8.1** `edit <path>` in a terminal opens a text file of up to 4 MiB.
 - **8.2** Its connection to the volume is confined to that one file, so an editor can only ever write the file it was opened for.
-- **8.3** After Helix: select, then act. Normal: `h j k l`, `w b e`, `x` lines, `%` all, `;` one character, `v` select mode, `gg ge gh gl gs`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, Control-U and Control-D. Space and `y`, `p` or `P` use the clipboard of the system.
+- **8.3** After Helix: select, then act. Normal: `h j k l`, `w b e`, `x` lines, `%` all, `;` one character, `v` select mode, `gg ge gh gl gs`, `G`, `f t F T` and a character of the line, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, Control-U and Control-D. A number before a key that moves, or before `u` and `U`, does it as often; `10G` goes to line 10. Space and `y`, `p` or `P` use the clipboard of the system.
 - **8.4** `:w`, `:q`, `:q!`, `:wq` and `:<line>`; `ZZ` is `:wq` and `ZQ` is `:q!`. Closing the window is `:q`, which refuses while there are changes.
 - **8.5** The mouse places the cursor, selects and scrolls.
-- **8.6** Line numbers count from the line of the cursor. The cursor is a block, in insert mode a bar, in select mode a line below. The text is one row of bytes, moved on every edit. Edits are kept in one log of 8 MiB; when it is full it starts anew, and what was before cannot be undone.
+- **8.6** Line numbers count from the line of the cursor. The cursor is a block, in insert mode a bar, in select mode a line below. The text is one row of bytes, moved on every edit. Edits are kept in one log of 8 MiB; when it is full it starts anew, and what was before cannot be undone. The last row has the mode, the file, `[+]` if it has changes, what there is to say, the keys that wait for more, and the line and column.
 - **8.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
-- **8.8** Left out: several cursors, colors for syntax, regular expressions, counts before keys, text that does not come from a US keyboard.
+- **8.8** `/` takes a pattern as `grep` does (`lib:pattern`), and without a capital letter in it all letters are alike. Matches are marked while it is typed, until Escape. A match is within one line. A search that takes longer than a second gives up.
+- **8.9** The bracket that belongs to the one at the cursor is marked. A new line gets the indentation of the one before, and one level more behind an opening bracket; a closing bracket that begins a line goes below the line of its opening one. None of this knows strings or comments.
+- **8.10** Left out: several cursors, colors for syntax, and text that does not come from a US keyboard.
 
 ## 9 Terminal: `terminal`
 
