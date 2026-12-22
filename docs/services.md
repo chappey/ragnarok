@@ -13,7 +13,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 ## 2 The first program: `init`
 
 - **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that is signed for this kernel (section 21). It is the only program that can.
-- **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
+- **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started: whether it failed, its last word, and a code. That is 0 unless the program left another one in its `Start`, and never 0 if it failed.
 - **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry, the clipboard and what is behind the windows have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal in a window has all of that. The window manager has none of it: it asks `init` for an `App`, one of a few programs that get what a table says.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
 - **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A request that was open fails, as it may have been the reason.
@@ -85,13 +85,17 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 7 Tools: `userspace/programs/tools`
 
-- **7.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A stream tool turns bytes into bytes. It has no path, no disk and no other tool; the terminal feeds it the files that a line names.
+- **7.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex`, `sha256`, `diff`, `patch`, `gzip`, `gunzip`, `zip` and `unzip`, after the Unix ones, with the options that see use. A stream tool turns bytes into bytes. It has no path, no disk and no other tool; the terminal feeds it the files that a line names. Only `patch` and `unzip` get a connection as well, to the one file or folder that they are about (22.8).
 - **7.2** All are one image. Each stage of a line is a program of its own, started for that line.
 - **7.3** Two neighbours share one pipe: 64 KiB, a count from each side, and the name of the file that is in it. Files go one after another, so each tool can treat them apart. A reader can leave a file early, or want nothing more at all, and the writer then stops.
-- **7.4** The terminal keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was.
+- **7.4** The terminal keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was. A stream only counts as complete if whoever writes it says so, and one that failed or was cut off never does. The next tool then waits for the rest until it is stopped with the line, so `patch` never takes a part of a patch for all of it.
 - **7.5** What differs from Unix: every file has line numbers of its own in `sed`, which also says when an `s` never matched. There is one kind of pattern (16). Text is compared by its bytes.
-- **7.6** Limits: a line of text has at most 1 MiB, and `sort` holds 7 MiB. Both say so when they are reached.
+- **7.6** Limits: a line of text has at most 1 MiB, and `sort` holds 7 MiB. Both say so when they are reached. `diff` takes 32 MiB and a million lines in both files together, and what one `gunzip` or `unzip` puts out is at most 1 GiB.
 - **7.7** Left out: `uniq` is `sort -u`, `tr` is `sed`, `find` is `ls -r | grep`. `awk` and `xargs` would be a language, which this is not.
+- **7.8** `diff <old> <new>` prints a unified diff (26), or nothing if the files are the same. Its code is 1 if they differ and 0 if not, and a difference is no failure, so `diff a b > p` and `diff a b | patch c` work. `patch <file> [patch]` changes one file by one diff. Every place has to be where the diff says and just as it says. If one is not, the message has the line of both, and the file stays as it was. It also stays if the patch breaks off, has something else behind it, or is for several files. The names in the patch mean nothing: the file is the one that was named, and a new one if it is not there and the patch begins with nothing.
+- **7.9** `gzip` and `gunzip` go from bytes to bytes, so the result needs a `>`. Several files become the members of one, which `gunzip` puts together again. The CRC-32 and the length of each are checked. What was printed before an error is no good, and nothing behind `>` is saved then.
+- **7.10** `zip [-r] <path...>` puts an archive out, with the paths as they were typed but without a volume or anything that leads up. A file is stored if packing does not make it smaller. All have the date 1980-01-01, as a tool is told no other. `unzip <file> [folder]` looks at everything before it writes anything: that no name leads out of the folder or could not be one, that none is there twice or already in the folder, that both headers of a file agree, and that its data has the size and the CRC-32 it should have. Only then it writes, each file whole or not at all, and never in place of another. If the volume is full in the middle, the files before that stay. `-l` only lists, and needs no folder.
+- **7.11** Left out of archives: encryption, Zip64 and so files of 4 GiB, several parts, other methods, and times, rights and links, which come out as files with a path in them.
 
 ## 8 Editor: `userspace/programs/edit`
 
@@ -111,13 +115,13 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **9.1** Each window is a program of its own. One more, without a window, talks through COM1, so the machine can be used without a screen.
 - **9.2** `help` lists all tools and apps, and `help <name>` tells what the registry knows of one (22). An app opens by its name with the files or the folder behind it. `run [options] <program> [args...]` starts a program in a window. It gets what the options name ([program.md](program.md) 1.3) and nothing else. A program is a name in `/PROGRAMS/`, or a path.
-- **9.3** Up to four parts with `|` between them, of which the first can be any command and any can be a program that reads and writes streams, given by its path, and `> path` at the end. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
+- **9.3** Up to four parts with `|` between them, of which the first can be any command and any can be a program that reads and writes streams, given by its path, and `> path` at the end. Some tools need files by name, such as `diff`, and can only come first. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
 - **9.4** A path is `name`, `folder/name`, `/name` from the top of the partition, or `1:/name` from the top of partition 1. `*` and `?` in its last part stand for names that are there. `cd` changes where the first two begin.
 - **9.5** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
 - **9.6** `rm` removes files and empty folders, and never a folder with something in it.
 - **9.7** A selection with the mouse goes to the clipboard once the button is let go. Text that is pasted never ends a line, so nothing runs by itself.
 - **9.8** The prompt is the volume and the current folder, such as `1:/notes> `. Of a path that would take more than half a row only the last folders are shown, behind `../`.
-- **9.9** Tab finishes the word before the cursor, or lists what it could become: a tool or app, an option, or a file or folder of any volume, whichever the registry says can stand there (22). Behind `|` those are the stream tools. A name with a space gets quotes. Names that a US keyboard cannot type are left out.
+- **9.9** Tab finishes the word before the cursor, or lists what it could become: a tool or app, an option, or a file or folder of any volume, whichever the registry says can stand there (22). Behind `|` those are the stream tools that read from it, and the files that such a tool is given. A name with a space gets quotes. Names that a US keyboard cannot type are left out.
 - **9.10** The keys in a line are those of readline. The last 256 lines are kept until the terminal closes. Control-R looks back through them for what is typed then, and once more goes further back; Enter runs what was found, Control-G gives up, and any other key edits it. Control-L clears the screen.
 - **9.11** At least 2000 lines can be looked at again, with Shift and Page Up or Page Down and with the wheel, also those from before Control-L. The view stays where it is while more is printed, and any key that types goes back to the end.
 - **9.12** In a window, folders and what `grep` found have a color of their own. The terminal adds it as it draws, by looking for the pattern of the line once more, so no tool knows of it and nothing but plain text gets into a pipe, a file or COM1.
@@ -279,6 +283,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.5** An option is one letter behind `-`, of which several can stand together, or a word behind `--`. A value follows as the next word, or joined to its letter. `--` ends the options. If a tool has none, a word with `-` in front is an argument.
 - **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
 - **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it (9.12), and never get into a pipe, a file or COM1.
+- **22.8** An argument of a stream tool is either fed or given. If it is fed, the tool sees the bytes and not the path. If it is given, the tool gets the path and a connection confined to that one file or folder, as an app does, and nothing else of the volume. The registry says which it is, and the terminal passes on the connection.
 
 ## 23 File browser: `userspace/programs/files`
 
@@ -294,7 +299,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.2** A request is one line of JSON, `{"id":1,"method":"call","params":{...}}`, and gets one line back, with `result` or with `error` and the same `id`. An `id` is a number or a string and comes back as it was written. Requests are done one after another. A line has at most 1 MiB. A member that nobody knows, or that is there twice, is an error, so nothing that was asked for is ever left out without a word. Empty lines mean nothing between requests.
 - **24.3** For each 32 KiB of a response the host sends an empty line, as QEMU drops what it cannot get rid of. If anything else comes instead, or nothing for ten seconds, the rest of that response is dropped, and its line ends there.
 - **24.4** `describe` tells all of this: the methods with an example of each, every tool and app of the registry (22) with its options, arguments and needs, the volumes, and the version.
-- **24.5** `call` runs a line of one to four tools, as lists of words that nobody takes apart. It names what the line is given: `dir` and `file` with whole paths, `net`, `audio` and `telemetry`. A terminal without a window does the line (9.13), so all else is as at the prompt. `stdin` is for a first tool that names no file, and `save` is what `>` is. The result has `ok`, `status` (`done`, `failed`, `timeout` or `refused`), `stdout` with at most 1 MiB, `truncated` if there was more, `stderr`, and `encoding`, which is `base64` if the output is not UTF-8. After `timeout_ms`, or else ten seconds, all programs of the line are stopped.
+- **24.5** `call` runs a line of one to four tools, as lists of words that nobody takes apart. It names what the line is given: `dir` and `file` with whole paths, `net`, `audio` and `telemetry`. A terminal without a window does the line (9.13), so all else is as at the prompt. `stdin` is for a first tool that names no file, and `save` is what `>` is. The result has `ok`, `status` (`done`, `failed`, `timeout` or `refused`), `code` (that of the last tool, such as 1 if `diff` found a difference, and 2 if the line is not `done`), `stdout` with at most 1 MiB, `truncated` if there was more, `stderr`, and `encoding`, which is `base64` if the output is not UTF-8. After `timeout_ms`, or else ten seconds, all programs of the line are stopped.
 - **24.6** `windows` lists what the window manager tells of its windows, in memory that it only writes. `open` starts an app with its arguments, or a program with what is named as for `call`, and returns once it has a window. `stop` ends the program behind a window. `screenshot` is the whole screen as a PNG in base64, from the program behind Super+S.
 - **24.7** Each program it starts is one that `init` starts for it, by the same requests as from a terminal. The bridge itself reads no file, no picture and no packet: it parses JSON and moves bytes.
 - **24.8** `lib:json` follows RFC 8259. A text is checked as a whole before anything is read from it: strict UTF-8, no half of a surrogate pair, at most 32 levels. Values are read where they lie, and names that repeat are left to the caller. Numbers are only read if they are whole and below 2^53, which every implementation agrees on.
@@ -315,4 +320,22 @@ sponge_take :: proc(s: ^Sponge, out: []u8) // the next bytes of the result
 key_make    :: proc(d, z: [32]u8, public: ^[1184]u8, private: ^[2400]u8) // d and z: random bytes
 encapsulate :: proc(public: []u8, m: [32]u8, ciphertext: ^[1088]u8) -> (shared: [32]u8, ok: bool) // m: random bytes
 decapsulate :: proc(private: ^[2400]u8, ciphertext: []u8) -> (shared: [32]u8, ok: bool)
+```
+
+## 26 Differences: `userspace/lib/diff`
+
+- **26.1** Two texts are compared line by line, and a line counts with its newline, so one without is another line. The result has as few lines as can be. It is found from both ends at once, in memory that grows with the lines and not with the differences (Myers, *An O(ND) Difference Algorithm and Its Variations*, 1986, 4b).
+- **26.2** The time grows with the square of the differences, so the caller says how many steps there may be. Once they are used up, whatever is still open counts as changed. That is a correct difference too, and only longer.
+- **26.3** It writes and reads unified diffs, with three equal lines around each place. A name with a space in it is followed by a tab.
+- **26.4** `unified_apply` reads the text and the diff once, line by line, so neither has to fit into memory. Nothing is searched for, and no place is left out. Text in front of the first `---` is skipped, as other programs put some there. A diff whose last line has no newline is refused, as nobody can tell whether it is all.
+- **26.5** All memory comes from the caller.
+
+```
+Line :: struct {...}
+Text :: struct {bytes: []u8, lines: []Line, count: int}
+text_split    :: proc(bytes: []u8, lines: []Line) -> (text: Text, ok: bool)
+work_count    :: proc(a, b: ^Text) -> int
+compare       :: proc(a, b: ^Text, work: []i32, steps: int) // marks the lines that differ
+unified_write :: proc(a, b: ^Text, name_a, name_b: string, put: proc(bytes: []u8))
+unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: proc(bytes: []u8)) -> Report // problem is "" if all went well
 ```

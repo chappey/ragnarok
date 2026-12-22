@@ -112,13 +112,14 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `imgview` | Shows pictures | PNG |
 | `wallpaper`, `screenshot` | One picture behind the windows, or of the screen | |
 | `bridge` | Drives the machine for its host, if there is a channel to it | RFC 8259 |
-| `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
+| `tools` | `grep`, `sed`, `diff`, `gzip`, `zip` and others, from bytes to bytes | POSIX, loosely |
 | `lib:pattern` | Regular expressions | POSIX |
 | `lib:crypto` | Hashes, ciphers, public keys, ML-KEM and certificates, for `net`; signatures, for `init` | FIPS and RFCs |
 | `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
 | `lib:json` | JSON, read where it lies and written piece by piece | RFC 8259 |
 | `lib:inflate` | Decompression and compression | RFC 1950, RFC 1951, RFC 1952 |
+| `lib:diff` | Differences between texts, written and applied | Myers 1986, POSIX |
 | `lib:draw` | Rectangles, round corners and pictures in memory | sRGB |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
 | `lib:ui` | Panels, lists, buttons and other parts of windows | |
