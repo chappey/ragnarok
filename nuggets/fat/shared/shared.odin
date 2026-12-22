@@ -1,8 +1,8 @@
 /*
-What the FAT32 nugget and the kernel tell each other, in memory both can write at any time. Only the
+What a nugget that reads volumes and the kernel tell each other, in memory both can write at any time. Only the
 one whose turn it is touches it: the kernel until it raises ASKED, the nugget until ANSWERED.
 */
-package fat_shared
+package files_shared
 
 // Handles of the nugget
 ASKED    :: 0
@@ -19,13 +19,13 @@ Step :: enum u32 {
 
 Error :: enum u32 {
 	None,
-	No_Volume, // the partition holds no FAT32 volume
+	No_Volume, // the partition holds no volume that the nugget reads
 	Not_Found, // or, after Next, the end of the directory
 	Broken, // the disk failed or the volume is damaged
 }
 
 PATH_BYTES_MOST :: 1024 // our choice
-NAME_BYTES_MOST :: 255 // Microsoft FAT 1.03, "Name Limits and Character Sets"
+NAME_BYTES_MOST :: 255 // UTF-8; a longer name is cut at a whole character when listed
 
 FILE_BYTES   :: 64 * 1024 // where Read leaves the file
 SECTOR_BYTES :: 4096 // the largest sector there is

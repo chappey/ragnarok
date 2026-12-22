@@ -1,0 +1,350 @@
+/*
+The exFAT nugget: reads the volume of one partition at a time, after Microsoft's exFAT
+specification, and never writes. It answers the same questions as the FAT32 one. Nuggets 2
+*/
+package exfat
+
+import "../door"
+import shared "../fat/shared"
+
+// Where sectors are kept in the shared data, behind what a file is read into
+TABLE_AT  :: shared.FILE_BYTES
+SECTOR_AT :: shared.FILE_BYTES + shared.SECTOR_BYTES
+#assert(BOOT_REGION_SECTORS * shared.SECTOR_BYTES <= shared.FILE_BYTES)
+
+// Sector numbers count from the start of the volume, in the volume's sectors.
+Volume :: struct {
+	sector_size:   u32,
+	cluster_bytes: u32,
+	table_start:   u64, // of the allocation table in use
+	heap_start:    u64, // of cluster 2
+	clusters:      u32, // numbered 2 to clusters + 1
+	root:          u32,
+	kept:          u64, // the sector at TABLE_AT; 0, the boot sector, means none
+}
+
+// A file or directory, and the place of a reader in it.
+File :: struct {
+	first:        u32, // cluster
+	size:         u64, // bytes
+	valid:        u64, // of those, how many have been written
+	contiguous:   bool, // NoFatChain
+	is_directory: bool,
+	is_root:      bool,
+	// The cluster last found, so that reading on does not walk the chain from the start.
+	at_index:     u32,
+	at_cluster:   u32, // 0: none
+	mark:         u32, // a cluster passed earlier: meeting it again is a loop
+}
+
+s: ^shared.Shared
+g_volume: Volume
+g_dir: Dir // what is open: its file, and the place in it if that is a directory
+g_entry: Entry
+g_upcase: [0x10000]u16
+
+@(export, link_name="nugget_main")
+nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
+	s = memory
+	for {
+		door.wait(shared.ASKED)
+		s.error = .None
+		#partial switch s.step {
+		case .Open:
+			s.error = open(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
+			s.size, s.is_directory = file_size(&g_dir.file), b32(g_dir.file.is_directory)
+		case .Next:
+			if dir_next(&g_dir, &g_entry) {
+				s.size, s.is_directory = file_size(&g_entry.file), b32(g_entry.file.is_directory)
+				s.name_count = u32(name_utf8(&g_entry, s.name[:]))
+			} else {
+				s.error = .Broken if g_dir.failed else .Not_Found
+			}
+		case .Read:
+			count, ok := read(&g_dir.file, s.offset, int(min(s.count, shared.FILE_BYTES)))
+			s.count = u32(count)
+			s.error = .None if ok else .Broken
+		}
+		s.step = .Done
+		door.raise(shared.ANSWERED)
+	}
+}
+
+file_size :: proc "contextless" (f: ^File) -> u64 {
+	return 0 if f.is_directory else f.size
+}
+
+// Asks for whole sectors and waits until they are at `into` in the shared data.
+sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
+	per := g_volume.sector_size / s.block_size
+	return blocks_read(first * u64(per), count * per, into)
+}
+
+blocks_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
+	asked := s.step
+	s.step, s.disk_first, s.disk_blocks, s.disk_into = .Disk, first, count, u32(into)
+	door.raise(shared.ANSWERED)
+	door.wait(shared.ASKED)
+	s.step = asked
+	return bool(s.disk_ok)
+}
+
+// Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
+volume_open :: proc "contextless" () -> shared.Error {
+	g_volume = {}
+	if s.block_size < 512 || s.block_size > shared.SECTOR_BYTES || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
+		return .No_Volume
+	}
+	if !blocks_read(0, 1, 0) {
+		return .Broken
+	}
+	main := (^Boot_Sector)(&s.data.bytes[0])
+	named := string(main.name[:]) == FILE_SYSTEM_NAME
+	// Only the main sector's flags are current, even if the rest of its region is damaged.
+	second := named && main.flags & FLAGS_ACTIVE_FAT != 0
+	if named && region_check(0, main.sector_shift, second) {
+		return .None
+	}
+	for shift in u8(9) ..= 12 { // the backup's place depends on the sector size, which is in doubt
+		if region_check(BACKUP_REGION_AT, shift, second) {
+			return .None
+		}
+	}
+	return .Broken if named else .No_Volume
+}
+
+// Reads the boot region at sector `first`, with sectors of 1 << shift bytes, and fills in g_volume
+// if its checksum is right and every number of its boot sector makes sense.
+region_check :: proc "contextless" (first: u64, shift: u8, second: bool) -> bool {
+	if shift < 9 || shift > 12 {
+		return false
+	}
+	sector := u32(1) << shift
+	if sector < s.block_size {
+		return false
+	}
+	per := u64(sector / s.block_size)
+	if (first + BOOT_REGION_SECTORS) * per > s.blocks ||
+	   !blocks_read(first * per, u32(BOOT_REGION_SECTORS * per), 0) {
+		return false
+	}
+	// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#34-main-and-backup-boot-checksum-sub-regions
+	sum := u32(0)
+	for i in 0 ..< int(sector) * (BOOT_REGION_SECTORS - 1) {
+		if i != 106 && i != 107 && i != 112 { // VolumeFlags and PercentInUse
+			sum = sum_32(sum, s.data.bytes[i])
+		}
+	}
+	sums := ([^]u32)(&s.data.bytes[int(sector) * (BOOT_REGION_SECTORS - 1)])
+	for i in 0 ..< int(sector / 4) {
+		if sums[i] != sum {
+			return false
+		}
+	}
+	b := (^Boot_Sector)(&s.data.bytes[0])
+	return b.sector_shift == shift && volume_check(&g_volume, b, s.blocks / per, second)
+}
+
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31-main-and-backup-boot-sector-sub-regions
+volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, sectors: u64, second: bool) -> bool {
+	zero := b.must_be_zero
+	for byte in zero {
+		if byte != 0 {
+			return false
+		}
+	}
+	if string(b.name[:]) != FILE_SYSTEM_NAME || b.signature != BOOT_SIGNATURE || b.revision >> 8 != 1 ||
+	   b.cluster_shift > 25 - b.sector_shift || b.fats < 1 || b.fats > 2 {
+		return false
+	}
+	sector := u64(1) << b.sector_shift
+	heap_end := u64(b.heap_offset) + u64(b.clusters) << b.cluster_shift
+	if b.volume_length < (1 << 20) / sector || b.volume_length > sectors || b.fat_offset < 24 ||
+	   u64(b.fat_length) * sector < (u64(b.clusters) + 2) * 4 ||
+	   u64(b.fat_offset) + u64(b.fat_length) * u64(b.fats) > u64(b.heap_offset) ||
+	   b.clusters < 1 || b.clusters > CLUSTERS_MOST || heap_end > b.volume_length ||
+	   b.root_cluster < 2 || b.root_cluster > b.clusters + 1 {
+		return false
+	}
+	v.sector_size = u32(sector)
+	v.cluster_bytes = u32(sector) << b.cluster_shift
+	v.table_start = u64(b.fat_offset) + (u64(b.fat_length) if second && b.fats == 2 else 0)
+	v.heap_start = u64(b.heap_offset)
+	v.clusters, v.root = b.clusters, b.root_cluster
+	return true
+}
+
+// The table's entry for `cluster`: the next cluster of its chain, or ENTRY_END.
+// False for anything else: free, bad or outside the volume.
+table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
+	v := &g_volume
+	per := v.sector_size / 4
+	sector := v.table_start + u64(cluster / per)
+	if v.kept != sector {
+		v.kept = 0
+		if !sectors_read(sector, 1, TABLE_AT) {
+			return
+		}
+		v.kept = sector
+	}
+	next = ([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per]
+	return next, next == ENTRY_END || (next >= 2 && u64(next) <= u64(v.clusters) + 1)
+}
+
+// The cluster that is number `index` of the file; 0 if its chain ends before that.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6342-nofatchain-field
+chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok: bool) {
+	v := &g_volume
+	if f.first < 2 || u64(f.first) > u64(v.clusters) + 1 {
+		return
+	}
+	if f.contiguous {
+		at := u64(f.first) + u64(index)
+		return u32(at), at <= u64(v.clusters) + 1
+	}
+	if f.at_cluster == 0 || index < f.at_index {
+		f.at_index, f.at_cluster, f.mark = 0, f.first, f.first
+	}
+	for f.at_index < index {
+		next := table_next(f.at_cluster) or_return
+		if next == ENTRY_END {
+			return 0, true
+		}
+		// A loop: the mark moves up at every power of two, so one of any length comes back to it.
+		if next == f.mark || f.at_index + 1 >= v.clusters {
+			return
+		}
+		f.at_index += 1
+		f.at_cluster = next
+		if f.at_index & (f.at_index - 1) == 0 {
+			f.mark = next
+		}
+	}
+	return f.at_cluster, true
+}
+
+// Brings `length` bytes of the file's clusters to `into` in the shared data, less only where the
+// chain ends. What is not a whole, well placed sector passes through SECTOR_AT.
+chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
+	v := &g_volume
+	sector_size := int(v.sector_size)
+	for count < length {
+		at := offset + u64(count)
+		index := at / u64(v.cluster_bytes)
+		if index >= u64(v.clusters) {
+			return
+		}
+		cluster := chain_cluster(f, u32(index)) or_return
+		if cluster == 0 {
+			break
+		}
+		within := int(at % u64(v.cluster_bytes))
+		sector := v.heap_start + u64(cluster - 2) * u64(v.cluster_bytes / v.sector_size) + u64(within / sector_size)
+		skip := within % sector_size
+		// A disk can only write at multiples of 512.
+		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
+			whole := min(length - count, int(v.cluster_bytes) - within) / sector_size
+			sectors_read(sector, u32(whole), into + count) or_return
+			count += whole * sector_size
+		} else {
+			sectors_read(sector, 1, SECTOR_AT) or_return
+			part := min(length - count, sector_size - skip)
+			copy(s.data.bytes[into + count:][:part], s.data.bytes[SECTOR_AT + skip:][:part])
+			count += part
+		}
+	}
+	return count, true
+}
+
+// Reads the file from `offset` on to the start of the shared data: up to its end, so 0 there and
+// beyond. False if the disk fails or the chain is broken or shorter than the file.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#765-validdatalength-field
+read :: proc "contextless" (file: ^File, offset: u64, length: int) -> (count: int, ok: bool) {
+	if file.is_directory || offset >= file.size {
+		return 0, !file.is_directory
+	}
+	want := int(min(u64(length), file.size - offset))
+	written := int(min(u64(want), file.valid - offset)) if offset < file.valid else 0
+	count = chain_read(file, offset, 0, written) or_return
+	if count != written {
+		return count, false
+	}
+	for &byte in s.data.bytes[written:want] {
+		byte = 0
+	}
+	return want, true
+}
+
+// Loads the up-case table that the root directory names into g_upcase.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#725-up-case-table
+upcase_open :: proc "contextless" () -> bool {
+	root := root_file()
+	entry: ^Upcase_Entry
+	for offset := u64(0); entry == nil; offset += ENTRY_BYTES {
+		at := int(offset % u64(g_volume.sector_size))
+		if offset >= root.size {
+			return false
+		}
+		if at == 0 {
+			count := chain_read(&root, offset, SECTOR_AT, int(g_volume.sector_size)) or_return
+			if count == 0 {
+				return false
+			}
+		}
+		switch s.data.bytes[SECTOR_AT + at] {
+		case TYPE_END:    return false
+		case TYPE_UPCASE: entry = (^Upcase_Entry)(&s.data.bytes[SECTOR_AT + at])
+		}
+	}
+	bytes, want := entry.bytes, entry.checksum
+	if bytes == 0 || bytes % 2 != 0 || bytes > UPCASE_BYTES_MOST {
+		return false
+	}
+	for &u, i in g_upcase {
+		u = u16(i)
+	}
+	table := File{first = entry.first, size = bytes}
+	sum := u32(0)
+	at := 0 // the character that the next mapping is for
+	run := false
+	for offset := u64(0); offset < bytes; offset += shared.FILE_BYTES {
+		part := int(min(bytes - offset, shared.FILE_BYTES))
+		count := chain_read(&table, offset, 0, part) or_return
+		if count != part {
+			return false
+		}
+		for byte in s.data.bytes[:part] {
+			sum = sum_32(sum, byte)
+		}
+		for u, i in ([^]u16)(&s.data.bytes[0])[:part / 2] {
+			last := offset + u64(i) * 2 + 2 == bytes // as the last mapping, 0xFFFF is itself
+			switch {
+			case run:
+				at += int(u)
+				run = false
+			case u == UPCASE_RUN && !last:
+				run = true
+			case at < len(g_upcase):
+				g_upcase[at] = u
+				at += 1
+			case:
+				return false
+			}
+			if at > len(g_upcase) {
+				return false
+			}
+		}
+	}
+	// The mappings of the first 128 are fixed, by the same section.
+	for i in 0 ..< u16(128) {
+		if g_upcase[i] != (i - 32 if i >= 'a' && i <= 'z' else i) {
+			return false
+		}
+	}
+	return sum == want
+}
+
+root_file :: proc "contextless" () -> File {
+	return {first = g_volume.root, size = DIR_BYTES_MOST, is_directory = true, is_root = true}
+}

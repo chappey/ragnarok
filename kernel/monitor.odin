@@ -35,7 +35,7 @@ monitor_commands := [?]Monitor_Command{
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
 	{"parts",    "                   list partitions",                                     monitor_parts},
-	{"ls",       " <partition> [path]   list a directory on FAT32",                         monitor_ls},
+	{"ls",       " <partition> [path]   list a directory on FAT32 or exFAT",                monitor_ls},
 	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
 	{"net",      "                     describe the network",                               monitor_net},
 	{"ping",     " <host>              ask a host for four echoes",                         monitor_ping},
