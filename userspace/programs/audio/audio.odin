@@ -46,18 +46,7 @@ messages_read :: proc "contextless" () {
 				proto.wake_add(m.arrived)
 				continue
 			}
-			for &s in g_streams {
-				if s.stream == nil {
-					s = {
-						stream = proto.connect(proto.Audio_Stream, m),
-						id     = m.id,
-						region = m.region,
-						peer   = m.peer,
-						loud   = bool(m.writable),
-					}
-					break
-				}
-			}
+			stream_add(m)
 		case .Disconnect:
 			for &s in g_streams {
 				if s.stream != nil && s.id == m.id {
@@ -69,6 +58,21 @@ messages_read :: proc "contextless" () {
 			}
 		}
 	}
+}
+
+stream_add :: proc "contextless" (m: ^proto.Message) {
+	for &s in g_streams {
+		if s.stream != nil {
+			continue
+		}
+		stream := proto.connect(proto.Audio_Stream, m)
+		if stream == nil {
+			break
+		}
+		s = {stream = stream, id = m.id, region = m.region, peer = m.peer, loud = bool(m.writable)}
+		return
+	}
+	proto.connection_drop(m)
 }
 
 volume_set :: proc "contextless" (percent: int) {

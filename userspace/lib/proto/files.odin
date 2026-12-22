@@ -218,14 +218,19 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		if client.channel != nil {
 			continue
 		}
-		client = {files = files_open(m), single = bool(m.single)}
+		files := files_open(m)
+		if files.channel == nil {
+			break
+		}
+		client = {files = files, single = bool(m.single)}
 		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
 		// A request to the one before us: what it knew of this client is gone.
-		if c := client.channel; c != nil && m.restored && intrinsics.atomic_load(&c.turn) == .Requested {
+		if m.restored && intrinsics.atomic_load(&client.channel.turn) == .Requested {
 			fs_respond(&client, .Broken)
 		}
 		return
 	}
+	connection_drop(m)
 }
 
 @(private)

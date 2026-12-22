@@ -99,16 +99,7 @@ messages_read :: proc "contextless" () {
 				g_card, g_card_notify = proto.connect(proto.Net_Card, m), m.peer
 				proto.wake_add(m.arrived)
 			case .Net:
-				for &c in g_clients {
-					if c.channel == nil {
-						c = {channel = proto.connect(proto.Net_Channel, m), id = m.id, region = m.region, peer = m.peer}
-						if m.restored && intrinsics.atomic_load(&c.channel.turn) == .Requested { // it may be what ended us
-							count := copy(c.channel.data[:], "The network service failed and was started again")
-							respond(&c, .Failed, count)
-						}
-						break
-					}
-				}
+				client_add(m)
 			}
 		case .Disconnect:
 			for &c in g_clients {
@@ -121,6 +112,24 @@ messages_read :: proc "contextless" () {
 			}
 		}
 	}
+}
+
+client_add :: proc "contextless" (m: ^proto.Message) {
+	for &c in g_clients {
+		if c.channel != nil {
+			continue
+		}
+		channel := proto.connect(proto.Net_Channel, m)
+		if channel == nil {
+			break
+		}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer}
+		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
+			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
+		}
+		return
+	}
+	proto.connection_drop(m)
 }
 
 client_close :: proc "contextless" (c: ^Client) {

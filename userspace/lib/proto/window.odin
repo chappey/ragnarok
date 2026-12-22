@@ -56,7 +56,7 @@ Window :: struct #align (4096) {
 	title:         [64]u8, // ASCII
 	copies:        u32, // rises when `copied` has something new for the clipboard
 	copied:        Clip,
-	asks:          u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
+	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
 }
 
 pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB
@@ -154,7 +154,7 @@ clip_copy :: proc "contextless" (text: []u8) {
 
 // Asks for what is on the clipboard, which comes as a Paste.
 clip_request :: proc "contextless" () {
-	intrinsics.atomic_add(&g_window.asks, 1)
+	intrinsics.atomic_add(&g_window.pastes, 1)
 	sys.event_raise(g_window_peer)
 }
 

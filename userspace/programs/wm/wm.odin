@@ -18,7 +18,7 @@ Window :: struct {
 	region, peer: sys.Handle,
 	pages:        u64,
 	clipboard:    bool, // it can use it by its own keys
-	copies, asks: u32, // of these we know
+	copies, pastes: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 }
 
@@ -116,7 +116,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		}
 		shared := proto.connect(proto.Window, m)
 		if shared == nil {
-			return
+			break
 		}
 		w = {
 			shared    = shared,
@@ -126,7 +126,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 			pages     = u64(m.pages),
 			clipboard = bool(m.clipboard),
 			copies    = shared.copies,
-			asks      = shared.asks,
+			pastes    = shared.pastes,
 		}
 		if m.overlay {
 			overlay_close()
@@ -139,6 +139,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		arrange()
 		return
 	}
+	proto.connection_drop(m)
 }
 
 window_remove :: proc "contextless" (i: int) {
@@ -177,8 +178,8 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 			clip_add(&w.shared.copied)
 		}
 	}
-	if asks := intrinsics.atomic_load(&w.shared.asks); asks != w.asks {
-		w.asks = asks
+	if pastes := intrinsics.atomic_load(&w.shared.pastes); pastes != w.pastes {
+		w.pastes = pastes
 		if i == key_window() && w.clipboard {
 			clip_paste(0)
 		}

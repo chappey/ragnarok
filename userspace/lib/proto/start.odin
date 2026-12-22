@@ -214,6 +214,12 @@ connect :: proc "contextless" ($T: typeid, m: ^Message, rights := sys.Rights{.Re
 	return (^T)(at)
 }
 
+// Lets go of what a message brought, where there is no room for it.
+connection_drop :: proc "contextless" (m: ^Message) {
+	sys.handle_close(m.region)
+	sys.handle_close(m.peer)
+}
+
 // Whole pages of zeroes, or the end of the program.
 memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
