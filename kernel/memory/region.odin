@@ -7,8 +7,6 @@ import "kernel:klib"
 Region :: struct {
 	start, pages:    u64,
 	refs:            u32, // handles and mappings; 0 is a free row
-	writers:         u32, // mappings that may write, and
-	executors:       u32, // that may execute: never both. Kernel ABI 3.3
 	owned:           bool, // its pages came from pages_alloc and go back there
 	owner:           u32, // the task whose limit they count against, and
 	owner_generation: u32,

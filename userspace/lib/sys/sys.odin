@@ -12,7 +12,7 @@ Handle :: distinct u32 // 0 is none
 Right :: enum u32 {
 	Read, // map to read; wait for
 	Write, // map to write; raise; start, stop and grant to
-	Execute,
+	Execute, // no handle has it. Kernel ABI 3.3
 	Write_Combining,
 	Grant, // pass on
 }

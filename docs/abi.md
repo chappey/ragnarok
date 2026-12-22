@@ -18,7 +18,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 |---|---|---|---|---|
 | `Read` | 1 | wait for | map to read | wait for its end |
 | `Write` | 2 | raise | map to write | start, stop, grant to |
-| `Execute` | 4 | | map to execute | |
+| `Execute` | 4 | | none has it (3.3) | |
 | `Write_Combining` | 8 | | map to write, for a framebuffer | |
 | `Grant` | 16 | pass on | pass on | |
 
@@ -28,7 +28,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 - **3.1 Event:** says that something may have happened. It stays raised until one waiter takes it, so the order of looking and waiting does not matter: look, wait, look again.
 - **3.2 Region:** whole pages of 4 KiB that follow one another in memory, zeroed at first. They count against the task that made it until the last reference is gone.
-- **3.3** No region is writable and executable: not in one mapping, and not in two at a time, in any task.
+- **3.3** What a program has written can never run. The only code is in the sections of an image that `task_new` has checked (5.1), and no handle leads there: `region_new` gives `Read`, `Write` and `Grant`, and asking for `Execute` is `Denied`.
 - **3.4 Task:** counts as raised, for everybody and for good, once it has ended.
 
 ## 4 Calls
@@ -41,7 +41,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | 0 | `event_new() -> handle` | Makes an event with every right that fits it |
 | 1 | `event_raise(event)` | Raises it and wakes one waiter |
 | 2 | `event_wait(list, count, deadline) -> index` | Waits until any of up to 64 events or tasks is raised, or until the deadline in microseconds, if that is not 0 |
-| 3 | `region_new(pages) -> handle` | Takes zeroed pages from the task's limit |
+| 3 | `region_new(pages) -> handle` | Takes zeroed pages from the task's limit, to read, write and grant |
 | 4 | `region_map(region, address, rights) -> address` | Maps all of it; at 0 the kernel chooses |
 | 5 | `region_unmap(address, pages)` | Takes one whole mapping away, on every core, before it returns |
 | 6 | `task_new(image, region, limit) -> handle` | Makes a task from a program (5), with the region mapped and its address as the argument. The limit is in pages |
@@ -57,7 +57,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | Error | | |
 |---|---|---|
 | `Bad_Handle` | -1 | It is free, or stands for something else |
-| `Denied` | -2 | The handle lacks a right, or the rule in 3.3 or 1.2 forbids it |
+| `Denied` | -2 | The handle lacks a right, or 1.2 forbids it |
 | `Bad_Argument` | -3 | An address, a count or a number that makes no sense |
 | `No_Memory` | -4 | The task's limit or the machine's memory is reached |
 | `Full` | -5 | No handle, mapping or thread is left |

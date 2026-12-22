@@ -114,10 +114,12 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 	return i64(index) if index >= 0 else i64(Error.Timeout)
 }
 
+// What a program has written can never run: only create maps code, from an image it has checked.
+// Kernel ABI 3.3
 @(private)
 region_new :: proc "contextless" (t: ^Task, pages: u64) -> i64 {
 	r, error := region_create(t, pages)
-	return handle_give(t, r, {.Read, .Write, .Execute, .Grant}) if error == .None else i64(error)
+	return handle_give(t, r, {.Read, .Write, .Grant}) if error == .None else i64(error)
 }
 
 @(private)

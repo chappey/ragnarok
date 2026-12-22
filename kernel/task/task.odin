@@ -222,16 +222,9 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u
 	case .Write_Combining in rights: access = .Write_Combining
 	case .Write in rights:           access = .Write
 	}
-	writes := access == .Write || access == .Write_Combining
 	{
 		interrupts := klib.lock(&g_lock)
 		defer klib.unlock(&g_lock, interrupts)
-		// The image is one region with parts of both kinds, that do not overlap.
-		if part := pages != r.pages; !part && ((writes && r.executors != 0) || (access == .Execute && r.writers != 0)) {
-			return .Denied
-		}
-		r.writers += 1 if writes else 0
-		r.executors += 1 if access == .Execute else 0
 		r.refs += 1
 		t.vspace.tables_most = t.pages_most - min(t.pages, t.pages_most)
 	}
@@ -254,12 +247,6 @@ unmap :: proc "contextless" (t: ^Task, m: ^Mapping) {
 @(private)
 mapping_drop :: proc "contextless" (m: ^Mapping) {
 	r := m.region
-	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
-		r.executors -= 1 if .Execute in m.rights else 0
-		r.writers -= 1 if .Execute not_in m.rights && m.rights & {.Write, .Write_Combining} != {} else 0
-	}
 	m^ = {}
 	object_drop(r)
 }
