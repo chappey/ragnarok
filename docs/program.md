@@ -22,7 +22,7 @@ A path that is not there is given all the same, and `.Open` says so.
 ## 2 Rules
 
 - **2.1** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap, no `context` and no `fmt`: every procedure is `proc "contextless"`, except `program_main`.
-- **2.2** The stack has 32 KiB. Anything above 4 KiB is a global, a `@(static)` local, or comes from `proto.memory_new(bytes)`, which cannot be given back. A task has at most 128 MiB.
+- **2.2** The stack has 32 KiB. Anything above 4 KiB is a global, a `@(static)` local, or comes from `proto.memory_new(bytes) -> [^]u8`: zeroes, or the end of the program if there is no more. It cannot be given back. A task has at most 128 MiB.
 - **2.3** A global begins with zeroes or a constant; other initial values are silently lost. For constant tables use `@(rodata)`.
 - **2.4** An index out of range, a bad address or a failed `x.(T)` ends the program, and no other. Whoever started it is told.
 - **2.5** All that comes from files or other programs can be wrong. Check a size before using it, add only what cannot overflow, and give each loop an end. Say what is wrong in the window and go on.
@@ -101,8 +101,8 @@ g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count]
 ```
 
 - **4.1 Keys:** `key: u8` is a character of a US keyboard, or 0, which it also is when a key goes up. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Control-A to Control-Z are 1 to 26. The arrows are Control-P (up, `0x10`), Control-N (down, `0x0E`), Control-B (left, `0x02`) and Control-F (right, `0x06`); Home is `0x01`, End `0x05`, Delete `0x04`, which is also Control-D. Page Up and Down are only in `event.code`, as `0x4B` and `0x4E` (HID usages). Super belongs to the window manager.
-- **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code` 1 is left, `down`), `.Motion`, `.Wheel` (`y` lines, up is positive), or `.Paste`, for which `proto.clip_pasted()` has the text. `proto.clip_copy(bytes)` offers text to the clipboard after a key or a click.
-- **4.3 Pixels:** a `font.Cell`, from `lib:font`, has a rune as `character`, `color`, `ground` and `cursor` (`.Block`, `.Bar`, `.Underline`). To draw pictures, use `app.g_target` instead of the grid: `pixels[y * pitch + x]` is `0x00RRGGBB`, with `width` and `height`. Do that between `app.begin()` and `proto.window_show(0, height)`, and leave out `app.end()`; draw everything each time, as the grid does not know what it lost. `font.fill(app.g_target, x, y, width, height, color)` fills, and `font.text_put(&app.g_grid.renderer, app.g_target, x, y, character, color, ground)` draws one character of `g_grid.width` by `g_grid.height` pixels.
+- **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code` 1 is left, `down`), `.Motion`, `.Wheel` (`y` lines, up is positive), or `.Paste`, for which `proto.clip_pasted()` has the text. `proto.clip_copy(bytes)` offers text to the clipboard after a key or a click. For `.Button` and `.Motion`, `x` and `y` are pixels from the top left of the window; a wheel turns where the mouse was last. While something takes long, call `app.next()` now and then, or the window cannot be closed.
+- **4.3 Pixels:** a `font.Cell`, from `lib:font`, has a rune as `character`, `color`, `ground` and `cursor` (`.Block`, `.Bar`, `.Underline`). To draw pictures, use `app.g_target` instead of the grid: `pixels[y * pitch + x]` is `0x00RRGGBB`, with `width` and `height`. `app.begin()` leaves the old pixels there, and `proto.window_show(top, end)` shows the rows of pixels from `top` up to `end`. Draw between `app.begin()` and `proto.window_show(0, height)`, and leave out `app.end()`; draw everything each time, as the grid does not know what it lost. `font.fill(app.g_target, x, y, width, height, color)` fills, and `font.text_put(&app.g_grid.renderer, app.g_target, x, y, character, color, ground)` draws one character of `g_grid.width` by `g_grid.height` pixels.
 - **4.4 Text** is UTF-8, one cell for each character, and nothing in it is a command. Numbers are `u64`, set to the right in `width`. A part of a row, such as `cells[10:20]`, is a row too. The font has box drawing and block elements, which can leave a seam between cells; a `ground` does not. The user decides how large the window is, from a few cells up to about 160 by 40, and can change that at any time: the next `begin` has the new size.
 - **4.5 Looks:** colors come from `lib:theme` only: `BG`, `SURFACE` (bars and panels), `SELECTED` and `HOVER` (grounds), `FG`, `FG_HI`, `MUTED`, `MUTED_HI` (text), `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`. Keys follow Helix and Vim: `h j k l`, `g` and `G`, `/`, and `q` or Escape to leave. The last row is a status line on `SURFACE`.
 
@@ -110,7 +110,7 @@ g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count]
 
 ```
 fs_call (&files, op, path = "", name = "") -> Fs_Error    fs_error_text(error) says it in words
-fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty at the end. Until the next call
+fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty at the end
 now_us () -> u64    now_unix () -> i64    date (unix) -> [6]u32: year, month, day, hour, minute, second
 arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why
@@ -118,7 +118,7 @@ status_set (parts..)                                      a word for whoever sta
 format_u64 (&buffer, value) -> string                     buffer: [20]u8
 ```
 
-- **5.1** `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `..` is refused. A single file is always `""`.
+- **5.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `..` is refused. A single file is always `""`.
 - **5.2** `.Open` a file or folder; then `files.channel` has `size` and `is_directory`. `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`; `.Not_Found` is the end, while from `.Open` it means what it says. Errors are `.None`, `.Not_Found`, `.No_Volume`, `.Broken` (the disk or the volume), `.Refused`, `.Exists`, `.Not_Empty`, `.Full` and `.Busy`. A path has at most `PATH_BYTES_MOST` = 1024 bytes with the root, a name `NAME_BYTES_MOST` = 255. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
 - **5.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
 - **5.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.

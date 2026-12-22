@@ -4,7 +4,7 @@ An operating system for modern 64-bit desktops, written from scratch in [Odin](h
 
 Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and support for legacy devices is being removed rather than added. The kernel uses no libraries beyond the compiler's own runtime.
 
-**Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs that come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a text editor and tools for text. Each reaches only what it was given. See the [roadmap](docs/architecture.md#roadmap).
+**Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs that come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a launcher, a file browser, a picture viewer, a system monitor, a text editor and tools for text. Each reaches only what it was given. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Building
 
@@ -37,7 +37,7 @@ wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```
 
-Super+Q opens another terminal, and Super+/ lists the other keys.
+Super+Q opens another terminal, Super+R the launcher and Super+E the files. Super+/ lists the other keys.
 
 By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
 

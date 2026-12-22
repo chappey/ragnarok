@@ -103,9 +103,12 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `wm` | Tiles, the bar, the clipboard, keys and the mouse | HID Usage Tables |
 | `terminal` | The prompt: files, pipelines, the network, starting programs | ECMA-48 |
 | `edit` | A text editor | |
+| `launcher`, `files`, `sysmon` | Starting programs, browsing volumes, watching the machine | |
+| `imgview` | Shows pictures | PNG |
 | `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
 | `lib:pattern` | Regular expressions | POSIX |
 | `lib:crypto` | Hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
+| `lib:inflate` | Decompression | RFC 1950, RFC 1951 |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
 | `lib:app` | What each program with a window does the same way | |
 | `lib:theme` | Every color and distance on the screen | |

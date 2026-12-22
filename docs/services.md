@@ -49,7 +49,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 | Key | Does | With Shift | With Control |
 |---|---|---|---|
 | `Q` | opens a terminal | | |
-| `E`, `R` | open `files` and `launcher`, if they are there | | |
+| `E`, `R` | open `files` and `launcher` | | |
 | `C` | closes the window | ends its program | |
 | `F` | fills the screen | fills all but the bar | |
 | `O` | turns the split | | |
