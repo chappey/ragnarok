@@ -89,10 +89,7 @@ handle :: proc "contextless" (event: proto.Event) {
 	case .Paste:
 		text := string(proto.clip_pasted())
 		if g_mode == .Insert {
-			at := g_head
-			if replace(at, at, text) {
-				move(at + len(text))
-			}
+			insert(text)
 		} else {
 			paste(text, g_paste_before)
 		}
@@ -451,6 +448,13 @@ indent_copy :: proc "contextless" (to, from, count: int) {
 	move(to + n)
 }
 
+// Puts text before the cursor.
+insert :: proc "contextless" (text: string) {
+	if replace(g_head, g_head, text) {
+		move(g_head + len(text))
+	}
+}
+
 insert_key :: proc "contextless" (byte: u8) {
 	byte := byte
 	g_anchor = g_head // the mouse may have selected something
@@ -475,9 +479,7 @@ insert_key :: proc "contextless" (byte: u8) {
 	case '\n':
 		line_open(g_head, g_head)
 	case '\t', ' ' ..= '~':
-		if replace(g_head, g_head, string(([^]u8)(&byte)[:1])) {
-			move(g_head + 1)
-		}
+		insert(string(([^]u8)(&byte)[:1]))
 	}
 }
 
@@ -533,8 +535,7 @@ command :: proc "contextless" (text: string) {
 }
 
 file_load :: proc "contextless" () {
-	text := proto.memory_new(TEXT_MOST)
-	text_open(text, 0)
+	text_open()
 	error := proto.fs_call(&g_file, .Open)
 	size := int(min(g_file.channel.size, TEXT_MOST + 1))
 	#partial switch error {
@@ -552,7 +553,7 @@ file_load :: proc "contextless" () {
 			if error != .None || len(data) == 0 {
 				proto.exit(proto.fs_error_text(.Broken))
 			}
-			g_count += copy(text[g_count:TEXT_MOST], data)
+			g_count += copy(g_text[g_count:TEXT_MOST], data)
 		}
 	case:
 		proto.exit(proto.fs_error_text(error))

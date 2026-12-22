@@ -25,19 +25,19 @@ view_draw :: proc "contextless" () {
 	here := line_number(g_head)
 	from, to := selected()
 	for row in 0 ..< app.g_grid.rows - 1 {
-		line := font.grid_row(&app.g_grid, row)
-		if at >= 0 && at <= g_count {
-			if number == here { // the others say how far it is to them
-				for &cell in line {
-					cell.ground = theme.HOVER
-				}
-			}
-			put_number(line, number + 1 if number == here else abs(number - here), theme.FG_HI if number == here else theme.MUTED)
-			at = line_draw(line, at, from, to)
-			number += 1
+		if at < 0 {
+			break
 		}
+		line := app.row(row, theme.HOVER if number == here else theme.BG)
+		if number == here {
+			put_number(line, number + 1, theme.FG_HI)
+		} else { // how far it is to this one
+			put_number(line, abs(number - here), theme.MUTED)
+		}
+		at = line_draw(line, at, from, to)
+		number += 1
 	}
-	status_draw(font.grid_row(&app.g_grid, app.g_grid.rows - 1))
+	status_draw(app.row(app.g_grid.rows - 1, theme.SURFACE))
 	title_set()
 	app.end()
 }
@@ -91,7 +91,11 @@ line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int) -> int
 			if at >= from && at < to && (g_mode != .Insert || to - from > 1) {
 				cell.ground = theme.SELECTED
 			}
-			cell.character = ' ' if c == '\t' || c == '\n' || c == 0 else c if c >= ' ' && c != 0x7F else 0xB7
+			switch c {
+			case '\t', '\n', 0:   cell.character = ' '
+			case 1 ..< ' ', 0x7F: cell.character = 0xB7 // a dot in the middle
+			case:                 cell.character = c
+			}
 			if at == g_head && i == column {
 				#partial switch g_mode {
 				case .Insert: cell.cursor, cell.color = .Bar, theme.FG_HI
@@ -115,35 +119,29 @@ line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int) -> int
 	}
 }
 
-// So that it ends before the last column of the gutter.
+// So that it ends before the last column of the gutter. Only its last digits if there are more.
 put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
-	number := number
-	for x := GUTTER - 2; x >= 0; x -= 1 {
-		if x < len(line) {
-			line[x].character, line[x].color = '0' + rune(number % 10), color
-		}
-		number /= 10
-		if number == 0 {
-			break
-		}
-	}
+	buffer: [20]u8
+	digits := proto.format_u64(&buffer, u64(number))
+	digits = digits[max(len(digits) - GUTTER + 1, 0):]
+	app.put(line, GUTTER - 1 - len(digits), digits, color)
 }
 
 status_draw :: proc "contextless" (line: []font.Cell) {
-	for &cell in line {
-		cell.ground = theme.SURFACE
-	}
-	#partial switch g_mode {
+	x: int
+	switch g_mode {
+	case .Normal: x = app.put(line, 0, "NOR", theme.ACCENT)
+	case .Insert: x = app.put(line, 0, "INS", theme.OK)
+	case .Select: x = app.put(line, 0, "SEL", theme.WARN)
 	case .Command, .Search:
-		x := font.grid_put(line, 0, ":" if g_mode == .Command else "/", theme.WARN)
-		x = font.grid_put(line, x, string(g_prompt[:g_prompt_count]), theme.FG_HI)
+		x = app.put(line, 0, ":" if g_mode == .Command else "/", theme.WARN)
+		x = app.put(line, x, string(g_prompt[:g_prompt_count]), theme.FG_HI)
 		if x < len(line) {
 			line[x].cursor = .Bar
 		}
 		return
 	}
-	x := font.grid_put(line, 0, "INS" if g_mode == .Insert else "SEL" if g_mode == .Select else "NOR", theme.OK if g_mode == .Insert else theme.WARN if g_mode == .Select else theme.ACCENT)
-	font.grid_put(line, x + 2, g_message, theme.WARN)
+	app.put(line, x + 2, g_message, theme.WARN)
 	number := len(line) - 6
 	if number > 16 {
 		put_number(line[number:], column_of(g_head) + 1, theme.MUTED_HI)

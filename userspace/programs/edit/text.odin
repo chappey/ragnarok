@@ -1,6 +1,7 @@
 package edit
 
 import "base:intrinsics"
+import "lib:proto"
 
 /*
 The text: bytes in a row, moved on every edit. That is one short copy even for the largest text, and
@@ -30,8 +31,9 @@ g_undo_last: int // the edit that undo takes back, or -1
 g_undo_next: int // the one that redo does again, if it is before the end
 g_group: int
 
-text_open :: proc "contextless" (text: [^]u8, count: int) {
-	g_text, g_count = text, count
+// Begins with an empty text.
+text_open :: proc "contextless" () {
+	g_text = proto.memory_new(TEXT_MOST)
 	g_undo_last = -1
 }
 
@@ -137,8 +139,13 @@ character :: proc "contextless" (at: int) -> (c: rune, bytes: int) {
 	if first < 0x80 {
 		return rune(first), 1
 	}
-	bytes = 2 if first & 0xE0 == 0xC0 else 3 if first & 0xF0 == 0xE0 else 4 if first & 0xF8 == 0xF0 else 0
-	if bytes == 0 || at + bytes > g_count {
+	switch {
+	case first & 0xE0 == 0xC0: bytes = 2
+	case first & 0xF0 == 0xE0: bytes = 3
+	case first & 0xF8 == 0xF0: bytes = 4
+	case:                      return 0xFFFD, 1
+	}
+	if at + bytes > g_count {
 		return 0xFFFD, 1
 	}
 	c = rune(first & (0x7F >> u8(bytes)))
