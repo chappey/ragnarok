@@ -9,8 +9,11 @@ import "../hash"
 
 Digest :: enum u8 {Sha256, Sha384}
 
+@(rodata)
+DIGEST_BYTES := [Digest]int{.Sha256 = 32, .Sha384 = 48}
+
 RSA_BITS_LEAST :: 2048
-RSA_BITS_MOST :: 4096
+RSA_BITS_MOST  :: 4096
 RSA_BYTES_MOST :: RSA_BITS_MOST / 8
 
 // RFC 8017, 9.2, note 1: the DER of DigestInfo up to the digest itself
@@ -29,15 +32,9 @@ big-endian, with or without leading zeroes. PSS is as TLS 1.3 has it: MGF1 over 
 a salt as long as the digest. RFC 8017, 8.1.2 and 8.2.2
 */
 rsa_verify :: proc "contextless" (modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool {
-	size: int
-	switch digest {
-	case .Sha256: size = 32
-	case .Sha384: size = 48
-	case: return false
-	}
 	digits, power := bytes_trim(modulus), bytes_trim(exponent)
 	k := len(digits)
-	if len(value) != size || k == 0 || k > RSA_BYTES_MOST || len(signature) != k || len(power) > 4 {
+	if len(value) != DIGEST_BYTES[digest] || k == 0 || k > RSA_BYTES_MOST || len(signature) != k || len(power) > 4 {
 		return false
 	}
 	bits := 8 * k - int(intrinsics.count_leading_zeros(digits[0]))
@@ -90,7 +87,7 @@ pkcs1_check :: proc "contextless" (em: []u8, digest: Digest, value: []u8) -> boo
 	}
 	copy(want[at:], info)
 	copy(want[at + len(info):], value)
-	return bytes_equal(em, want[:len(em)])
+	return string(em) == string(want[:len(em)])
 }
 
 // EMSA-PSS-VERIFY with a salt as long as the digest. Unmasks `em` in place. RFC 8017, 9.1.2
@@ -109,8 +106,7 @@ pss_check :: proc "contextless" (em: []u8, bits: int, digest: Digest, value: []u
 	}
 	db := em[:len(em) - size - 1]
 	h := em[len(db):][:size]
-	unused := 8 * len(em) - bits // bits at the top that must be 0
-	spare := uint(unused)
+	spare := 8 * uint(len(em)) - uint(bits) // bits at the top that must be 0
 	if db[0] >> (8 - spare) != 0 {
 		return false
 	}
@@ -139,7 +135,7 @@ pss_check :: proc "contextless" (em: []u8, bits: int, digest: Digest, value: []u
 	}
 	eight: [8]u8
 	hash_parts(digest, {eight[:], value, db[zeroes + 1:]}, block[:])
-	return bytes_equal(h, block[:size])
+	return string(h) == string(block[:size])
 }
 
 // The hash of the parts one after another, at the start of `out`
@@ -162,16 +158,4 @@ hash_parts :: proc "contextless" (digest: Digest, parts: [3][]u8, out: []u8) {
 		sum := hash.sha384_end(&h)
 		copy(out, sum[:])
 	}
-}
-
-bytes_equal :: proc "contextless" (a, b: []u8) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for x, i in a {
-		if x != b[i] {
-			return false
-		}
-	}
-	return true
 }

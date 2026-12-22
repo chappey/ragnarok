@@ -1,8 +1,7 @@
-// Checks that one key signed one certificate. The arithmetic is in ../curve, the hashes in ../hash.
+// Checks that one key signed one certificate. The arithmetic and the hashes are in ../curve.
 package certificate
 
 import "../curve"
-import "../hash"
 
 // What is in the AlgorithmIdentifiers we take. RFC 8017, A.2.4 (RSA, with NULL parameters, which
 // some leave out) and RFC 5480, appendix A (ECDSA, without parameters).
@@ -64,11 +63,10 @@ pss_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
 
 	whole := der_done(&outer) && der_done(&fields) && der_done(&first) && der_done(&second)
 	whole &&= der_done(&third) && der_done(&mask)
-	length := 32 if digest == .Sha256 else 48
 	if !whole || string(id) != OID_PSS || string(generator) != OID_MGF1 || !digest_ok || !mask_ok {
 		return
 	}
-	if mask_digest != digest || len(salt) != 1 || int(salt[0]) != length {
+	if mask_digest != digest || len(salt) != 1 || int(salt[0]) != curve.DIGEST_BYTES[digest] {
 		return
 	}
 	return {rsa = true, pss = true, digest = digest}, true
@@ -90,22 +88,8 @@ signature_verify :: proc "contextless" (key: Public_Key, scheme: Scheme, data, s
 	}
 
 	buffer: [48]u8
-	digest: []u8
-	switch scheme.digest {
-	case .Sha256:
-		h: hash.Sha256
-		hash.sha256_begin(&h)
-		hash.sha256_add(&h, data)
-		sum := hash.sha256_end(&h)
-		digest = buffer[:copy(buffer[:], sum[:])]
-	case .Sha384:
-		h: hash.Sha384
-		hash.sha384_begin(&h)
-		hash.sha384_add(&h, data)
-		sum := hash.sha384_end(&h)
-		digest = buffer[:copy(buffer[:], sum[:])]
-	}
-
+	digest := buffer[:curve.DIGEST_BYTES[scheme.digest]]
+	curve.hash_parts(scheme.digest, {data, nil, nil}, digest)
 	if scheme.rsa {
 		return curve.rsa_verify(key.modulus, key.exponent, scheme.digest, digest, signature, scheme.pss)
 	}
@@ -114,8 +98,7 @@ signature_verify :: proc "contextless" (key: Public_Key, scheme: Scheme, data, s
 	pair := Der{data = der_read(&outer, SEQUENCE)}
 	r := der_unsigned(&pair)
 	s := der_unsigned(&pair)
-	size := 32 if key.kind == .P256 else 48
-	if !der_done(&outer) || !der_done(&pair) || len(r) > size || len(s) > size {
+	if !der_done(&outer) || !der_done(&pair) {
 		return false
 	}
 	which := curve.Curve.P256 if key.kind == .P256 else curve.Curve.P384
