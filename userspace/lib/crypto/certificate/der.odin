@@ -73,9 +73,14 @@ der_whole :: proc "contextless" (d: ^Der, tag: u8) -> []u8 {
 	return whole
 }
 
+// Whether another element can be read. Afterwards all was read, or `failed` is set.
+der_more :: proc "contextless" (d: ^Der) -> bool {
+	return !d.failed && d.at < len(d.data)
+}
+
 // Whether the next element has this tag.
 der_is :: proc "contextless" (d: ^Der, tag: u8) -> bool {
-	return !d.failed && d.at < len(d.data) && d.data[d.at] == tag
+	return der_more(d) && d.data[d.at] == tag
 }
 
 // True if nothing went wrong and nothing is left over.

@@ -2,6 +2,8 @@
 // slice of the certificate. RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
 package certificate
 
+import "../curve"
+
 // Object identifiers, as the bytes inside their element.
 OID_KEY_USAGE        :: "\x55\x1d\x0f" // RFC 5280, 4.2.1.3
 OID_ALT_NAME         :: "\x55\x1d\x11" // 4.2.1.6
@@ -55,7 +57,11 @@ certificate_read :: proc "contextless" (data: []u8, c: ^Certificate) -> Error {
 	if !der_done(&outer) || !der_done(&all) {
 		return .Malformed
 	}
+	return body_read(c, algorithm)
+}
 
+// TBSCertificate: all that is signed. `algorithm` is the one named outside of it.
+body_read :: proc "contextless" (c: ^Certificate, algorithm: []u8) -> Error {
 	wrapper := Der{data = c.signed}
 	tbs := Der{data = der_read(&wrapper, SEQUENCE)}
 	if der_is(&tbs, CONTEXT | CONSTRUCTED) {
@@ -132,17 +138,17 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 		if len(parameters) != 0 || !der_done(&algorithm) || !der_done(&numbers) || !der_done(&pair) {
 			return {}, .Malformed
 		}
-		if len(modulus) < 2048 / 8 || len(modulus) > 4096 / 8 {
+		if len(modulus) < curve.RSA_BITS_LEAST / 8 || len(modulus) > curve.RSA_BYTES_MOST {
 			return {}, .Unsupported
 		}
 		return {kind = .Rsa, modulus = modulus, exponent = exponent}, .None
 	case OID_EC:
-		curve := der_read(&algorithm, OID)
+		name := der_read(&algorithm, OID)
 		if !der_done(&algorithm) {
 			return {}, .Malformed
 		}
 		size: int
-		switch string(curve) {
+		switch string(name) {
 		case OID_P256:
 			key.kind, size = .P256, 32
 		case OID_P384:
@@ -166,7 +172,7 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 	list := Der{data = data}
 	error := Error.None
-	for !list.failed && list.at < len(list.data) {
+	for der_more(&list) {
 		one := Der{data = der_read(&list, SEQUENCE)}
 		id := der_read(&one, OID)
 		critical := der_flag(&one)
@@ -175,47 +181,16 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			return .Malformed
 		}
 		kind: Extension
+		good: bool
 		switch string(id) {
 		case OID_KEY_USAGE:
-			kind = .Key_Usage
-			bits := der_read(&value, BIT_STRING)
-			if len(bits) < 2 || bits[0] > 7 {
-				return .Malformed
-			}
-			c.usage = bits[1]
-		case OID_ALT_NAME: // 4.2.1.6
-			kind = .Alt_Name
-			c.alt_names = der_read(&value, SEQUENCE)
-			names := Der{data = c.alt_names}
-			for !names.failed && names.at < len(names.data) {
-				der_next(&names)
-			}
-			if names.failed {
-				return .Malformed
-			}
-		case OID_CONSTRAINTS: // 4.2.1.9
-			kind = .Constraints
-			fields := Der{data = der_read(&value, SEQUENCE)}
-			c.is_ca = der_flag(&fields)
-			if der_is(&fields, INTEGER) {
-				length := der_unsigned(&fields)
-				c.path_length = int(length[0]) if len(length) == 1 else CHAIN_MOST
-			}
-			if !der_done(&fields) {
-				return .Malformed
-			}
-		case OID_PURPOSES: // 4.2.1.12
-			kind = .Purposes
-			purposes := Der{data = der_read(&value, SEQUENCE)}
-			for !purposes.failed && purposes.at < len(purposes.data) {
-				switch string(der_read(&purposes, OID)) {
-				case OID_SERVER_AUTH, OID_ANY_PURPOSE:
-					c.for_servers = true
-				}
-			}
-			if purposes.failed {
-				return .Malformed
-			}
+			kind, good = .Key_Usage, key_usage_read(c, &value)
+		case OID_ALT_NAME:
+			kind, good = .Alt_Name, alt_names_read(c, &value)
+		case OID_CONSTRAINTS:
+			kind, good = .Constraints, constraints_read(c, &value)
+		case OID_PURPOSES:
+			kind, good = .Purposes, purposes_read(c, &value)
 		case OID_NAME_CONSTRAINTS:
 			error = .Unsupported
 			continue
@@ -228,12 +203,55 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			continue
 		}
 		// RFC 5280, 4.2: no extension twice.
-		if !der_done(&value) || kind in c.present {
+		if !good || !der_done(&value) || kind in c.present {
 			return .Malformed
 		}
 		c.present += {kind}
 	}
 	return .Malformed if list.failed else error
+}
+
+// RFC 5280, 4.2.1.3
+key_usage_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
+	bits := der_read(value, BIT_STRING)
+	if len(bits) < 2 || bits[0] > 7 {
+		return false
+	}
+	c.usage = bits[1]
+	return true
+}
+
+// RFC 5280, 4.2.1.6
+alt_names_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
+	c.alt_names = der_read(value, SEQUENCE)
+	names := Der{data = c.alt_names}
+	for der_more(&names) {
+		der_next(&names)
+	}
+	return !names.failed
+}
+
+// RFC 5280, 4.2.1.9
+constraints_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
+	fields := Der{data = der_read(value, SEQUENCE)}
+	c.is_ca = der_flag(&fields)
+	if der_is(&fields, INTEGER) {
+		length := der_unsigned(&fields)
+		c.path_length = int(length[0]) if len(length) == 1 else CHAIN_MOST
+	}
+	return der_done(&fields)
+}
+
+// RFC 5280, 4.2.1.12
+purposes_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
+	purposes := Der{data = der_read(value, SEQUENCE)}
+	for der_more(&purposes) {
+		switch string(der_read(&purposes, OID)) {
+		case OID_SERVER_AUTH, OID_ANY_PURPOSE:
+			c.for_servers = true
+		}
+	}
+	return !purposes.failed
 }
 
 // A time, as seconds since 1970. RFC 5280, 4.1.2.5:

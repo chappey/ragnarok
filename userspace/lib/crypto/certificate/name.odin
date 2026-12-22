@@ -19,7 +19,7 @@ server_named :: proc "contextless" (alt_names: []u8, server: string) -> bool {
 	}
 
 	names := Der{data = alt_names}
-	for !names.failed && names.at < len(names.data) {
+	for der_more(&names) {
 		tag, body, _ := der_next(&names)
 		if tag != CONTEXT | 2 { // dNSName
 			continue
