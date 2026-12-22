@@ -42,7 +42,7 @@ Shared :: struct #align (4096) {
 	count:        u32,
 	offset:       u64,
 	// The answer to Open and Next
-	size:         u32,
+	size:         u64,
 	is_directory: b32,
 	name_count:   u32,
 	// Disk

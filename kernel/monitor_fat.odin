@@ -120,7 +120,7 @@ monitor_ls :: proc "contextless" (args: []string) {
 		if s.is_directory {
 			screen.out_puts("dir")
 		} else {
-			screen.out_put_u64(u64(s.size))
+			screen.out_put_u64(s.size)
 		}
 		screen.out_puts("  ")
 		for c in s.name[:min(s.name_count, len(s.name))] {

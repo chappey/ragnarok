@@ -49,10 +49,10 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 		#partial switch s.step {
 		case .Open:
 			s.error = open(string(s.path[:s.path_count]))
-			s.size, s.is_directory = g_dir.file.size, b32(g_dir.file.is_directory)
+			s.size, s.is_directory = u64(g_dir.file.size), b32(g_dir.file.is_directory)
 		case .Next:
 			if dir_next(&g_dir, &g_entry) {
-				s.size, s.is_directory = g_entry.file.size, b32(g_entry.file.is_directory)
+				s.size, s.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
 				s.name_count = u32(copy(s.name[:], g_entry.name_bytes[:g_entry.name_count]))
 			} else {
 				s.error = .Broken if g_dir.failed else .Not_Found
