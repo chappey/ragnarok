@@ -122,7 +122,8 @@ prepare_vm :: proc(debug := false) -> []string {
 	build_kernel(debug)
 	build_image()
 	return concat({
-		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M", "-smp", "2",
+		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
+		"-smp", "1", // a core we do not start would spin in the firmware
 		"-nodefaults", "-vga", "std", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
