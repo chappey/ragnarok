@@ -13,6 +13,8 @@ import "../thread"
 
 @(private)
 HANDLES_MOST :: 8 // our choice
+@(private)
+TABLES_MOST :: 256 // our choice: enough to share 400 MiB
 
 // Where a nugget finds its memory, from the address its image is linked for. What lies between is
 // not mapped, so running over an end faults.
@@ -54,12 +56,12 @@ start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Signal
 	n.name, n.file = name, file
 	interrupt.g_program_interrupted = stopping_check
 	copy(n.handles[:], handles)
-	space := memory.space_create()
-	good := image_map(n, space)
+	vspace, good := memory.vspace_create(TABLES_MOST)
+	good = good && image_map(n, &vspace)
 	at := n.shared
 	for part in parts {
 		size := u64(len(part.bytes))
-		good = good && memory.space_map(space, at, u64(uintptr(raw_data(part.bytes))), size, part.access)
+		good = good && memory.vspace_map(&vspace, at, u64(uintptr(raw_data(part.bytes))), size, part.access)
 		at += size
 	}
 	if !good {
@@ -68,7 +70,7 @@ start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Signal
 		return n
 	}
 	image_fill(n)
-	n.thread = thread.start(name, enter, space = space, argument = n)
+	n.thread = thread.start(name, enter, space = vspace.root, argument = n)
 	return n
 }
 
@@ -98,7 +100,7 @@ restart :: proc "contextless" (n: ^Nugget) {
 
 // Sections and nothing else: no imports and no relocations.
 @(private)
-image_map :: proc "contextless" (n: ^Nugget, space: u64) -> bool {
+image_map :: proc "contextless" (n: ^Nugget, vspace: ^memory.Vspace) -> bool {
 	pe := base.pe_open(n.file) or_return
 	if pe.size == 0 || u64(pe.size) > STACK_AT - memory.PAGE_SIZE || pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
 		return false
@@ -111,10 +113,10 @@ image_map :: proc "contextless" (n: ^Nugget, space: u64) -> bool {
 		}
 		physical := u64(uintptr(raw_data(n.image))) + u64(s.offset)
 		access := memory.Access.Execute if s.executable else .Write if s.writable else .Read
-		memory.space_map(space, pe.base + u64(s.offset), physical, u64(s.size), access) or_return
+		memory.vspace_map(vspace, pe.base + u64(s.offset), physical, u64(s.size), access) or_return
 	}
 	n.stack = pages_push(pe.stack)
-	memory.space_map(space, pe.base + STACK_AT, u64(uintptr(raw_data(n.stack))), pe.stack, .Write) or_return
+	memory.vspace_map(vspace, pe.base + STACK_AT, u64(uintptr(raw_data(n.stack))), pe.stack, .Write) or_return
 	n.entry = pe.base + u64(pe.entry)
 	n.top = pe.base + STACK_AT + u64(len(n.stack))
 	n.shared = pe.base + SHARED_AT

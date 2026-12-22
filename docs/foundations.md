@@ -15,13 +15,17 @@ There is no general-purpose allocator. Memory is grouped by when it dies, and ea
 | Forever | Boot | Device queues, tables, the storage of every pool |
 | One system call or interrupt | Scratch, one per core, rewound on exit | Copied paths, temporary lists |
 | One USB device | Device, one a row, empty again when it is unplugged | Its rings, buffers and drivers |
-| One nugget (section 13) | None: its memory is fixed at its start | Its image, its stack, what it shares |
+| One nugget (section 13) | None: its memory is fixed at its start, but for its page tables, which are single pages up to a limit | Its image, its stack, what it shares |
 
 Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
 
 ### 1.2 Pages
 
-Nothing returns a page. The boot arena holds the longest run of free memory, and a nugget gets all it will ever have from there. Tracking free pages (section 6) waits for something that gives them back.
+Every page of RAM that the firmware leaves is tracked by a bit (section 6), in one bitmap for each run of memory. `pages_alloc` returns zeroed pages that follow one another, and `pages_free` takes them back. Taking or freeing a page twice is an error of the kernel and stops it.
+
+The boot arena grows up from the bottom of the longest run, and other pages are handed out from the top down. Neither has a size of its own: they share what is there until they meet.
+
+Pages are freed only once nothing can reach them: no page table, no device, and no core's TLB.
 
 ### 1.3 Capacity
 

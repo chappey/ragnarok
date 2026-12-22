@@ -1,6 +1,6 @@
 /*
-All memory comes from here: the boot arena, the kernel's page tables, stacks and
-the mapping of device memory. Every address equals its physical one.
+All memory comes from here: the boot arena, pages that come back, page tables,
+stacks and the mapping of device memory. Every address equals its physical one.
 */
 package memory
 
@@ -19,7 +19,6 @@ Run :: struct {
 
 g_boot_arena: base.Arena // everything the kernel keeps forever. Foundations 1.1
 g_start_pages: u64 // arch.START_PAGES below 1 MiB for starting cores, or 0
-g_bytes:      u64 // all free memory the firmware reported, in every run
 
 @(private)
 g_ram:       [RAM_RUNS_MOST]Run // all RAM, free or not
@@ -37,8 +36,10 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 			continue
 		}
 		ram_add(run)
+		if memory_type_is_free(desc.type) {
+			page_run_add(run)
+		}
 		if desc.type == uefi.CONVENTIONAL_MEMORY {
-			g_bytes += run.end - run.start
 			low := min(run.end, 1 << 20)
 			if low > run.start && low - run.start >= arch.START_PAGES * PAGE_SIZE {
 				g_start_pages = low - arch.START_PAGES * PAGE_SIZE
@@ -52,6 +53,7 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 		g_start_pages = 0 // they are the arena's
 	}
 	g_boot_arena.memory = ([^]u8)(uintptr(arena.start))[:arena.end - arena.start]
+	pages_init()
 
 	g_levels = arch.paging_levels()
 	g_root = ([^]u64)(uintptr(boot_push_pages(1)))
@@ -82,25 +84,6 @@ ram_add :: proc "contextless" (run: Run) {
 	}
 	g_ram[g_ram_count] = run
 	g_ram_count += 1
-}
-
-// Returns the address of zeroed pages that follow one another, ready for a device.
-// Boot cannot go on without them, so running out stops it. Foundations 3.5
-boot_push_pages :: proc "contextless" (count: int) -> u64 {
-	pages := base.arena_push(&g_boot_arena, count * PAGE_SIZE, PAGE_SIZE)
-	if pages == nil {
-		boot_stop("The boot arena is full")
-	}
-	return u64(uintptr(raw_data(pages)))
-}
-
-// Returns zeroed storage that the kernel keeps forever.
-boot_push :: proc "contextless" ($T: typeid, count: int) -> []T {
-	bytes := base.arena_push(&g_boot_arena, count * size_of(T), align_of(T))
-	if bytes == nil {
-		boot_stop("The boot arena is full")
-	}
-	return ([^]T)(raw_data(bytes))[:count]
 }
 
 @(private)

@@ -95,10 +95,10 @@ kernel_main :: proc "c" () -> ! {
 	interrupt.init(thread.timer_fired)
 	base.log_prefix("INFO")
 	base.log_puts("Memory: ")
-	base.log_put_u64(memory.g_bytes / (1024 * 1024))
-	base.log_puts(" MiB free, boot arena ")
-	base.log_put_u64(u64(len(memory.g_boot_arena.memory)) / (1024 * 1024))
-	base.log_puts(" MiB\n")
+	base.log_put_u64(memory.g_pages_free * memory.PAGE_SIZE / (1024 * 1024))
+	base.log_puts(" of ")
+	base.log_put_u64(memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024))
+	base.log_puts(" MiB free\n")
 
 	thread.init()
 	if base.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &input.g_arrived)) {

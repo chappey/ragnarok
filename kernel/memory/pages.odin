@@ -1,0 +1,172 @@
+package memory
+
+import "base:intrinsics"
+import "../arch"
+import "../base"
+
+/*
+Every page of RAM that the firmware left us, a bit for each. The boot arena grows up from the bottom of
+the longest run, and all others are handed out from the top down, so neither needs a size. Foundations 1.2
+*/
+
+@(private)
+Page_Run :: struct {
+	using run: Run,
+	taken:     []u64, // a bit for each page, set while somebody has it. Foundations 6
+}
+
+@(private)
+g_page_runs:   [RAM_RUNS_MOST]Page_Run
+@(private)
+g_page_count:  int // runs in use
+@(private)
+g_pages_lock := base.Lock{rank = .Memory} // for the bits, the count and the boot arena
+
+g_pages_free: u64
+g_pages_all:  u64
+
+// What the firmware used only for itself is free once it has left.
+// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#memory-type-usage-after-exitbootservices
+@(private)
+memory_type_is_free :: proc "contextless" (type: u32) -> bool {
+	return type == 3 || type == 4 || type == 7
+}
+
+@(private)
+page_run_add :: proc "contextless" (run: Run) {
+	if last := &g_page_runs[max(g_page_count - 1, 0)]; g_page_count > 0 && last.end == run.start {
+		last.end = run.end
+		return
+	}
+	if g_page_count == len(g_page_runs) {
+		boot_stop("The firmware's memory map has too many gaps")
+	}
+	g_page_runs[g_page_count].run = run
+	g_page_count += 1
+}
+
+// Once the boot arena has its memory. Until this no page is given out.
+@(private)
+pages_init :: proc "contextless" () {
+	all := u64(0)
+	for &r in g_page_runs[:g_page_count] {
+		pages := (r.end - r.start) / PAGE_SIZE
+		r.taken = boot_push(u64, int((pages + 63) / 64))
+		if pages % 64 != 0 {
+			r.taken[len(r.taken) - 1] = ~u64(0) << (pages % 64)
+		}
+		all += pages
+	}
+	g_pages_all, g_pages_free = all, all // from here on the arena marks what it takes
+	pages_mark(u64(uintptr(raw_data(g_boot_arena.memory))), (u64(g_boot_arena.used) + PAGE_SIZE - 1) / PAGE_SIZE, true)
+	if g_start_pages != 0 {
+		pages_mark(g_start_pages, arch.START_PAGES, true)
+	}
+}
+
+// Returns zeroed pages that follow one another, or 0 if there are none.
+pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
+	{
+		interrupts := base.lock(&g_pages_lock)
+		defer base.unlock(&g_pages_lock, interrupts)
+		if count == 0 || count > g_pages_free {
+			return 0
+		}
+		for i := g_page_count - 1; i >= 0 && start == 0; i -= 1 {
+			start = run_find(&g_page_runs[i], count)
+		}
+		if start == 0 {
+			return 0
+		}
+		pages_mark(start, count, true)
+		// The arena must not grow into them.
+		if arena := u64(uintptr(raw_data(g_boot_arena.memory))); start >= arena && start < arena + u64(len(g_boot_arena.memory)) {
+			g_boot_arena.memory = g_boot_arena.memory[:start - arena]
+		}
+	}
+	intrinsics.mem_zero(rawptr(uintptr(start)), int(count * PAGE_SIZE))
+	return start
+}
+
+// Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.
+pages_free :: proc "contextless" (start, count: u64) {
+	interrupts := base.lock(&g_pages_lock)
+	defer base.unlock(&g_pages_lock, interrupts)
+	pages_mark(start, count, false)
+}
+
+// The highest pages in a run that are free together, or 0.
+@(private)
+run_find :: proc "contextless" (r: ^Page_Run, count: u64) -> u64 {
+	found := u64(0)
+	for i := (r.end - r.start) / PAGE_SIZE; i > 0; {
+		if i % 64 == 0 && r.taken[i / 64 - 1] == ~u64(0) {
+			i, found = i - 64, 0
+			continue
+		}
+		i -= 1
+		found = found + 1 if r.taken[i / 64] & (1 << (i % 64)) == 0 else 0
+		if found == count {
+			return r.start + i * PAGE_SIZE
+		}
+	}
+	return 0
+}
+
+// Sets or clears bits that must all be the other way now: anything else is an error of ours.
+@(private)
+pages_mark :: proc "contextless" (start, count: u64, taken: bool) {
+	for &r in g_page_runs[:g_page_count] {
+		if start < r.start || start >= r.end || count > (r.end - start) / PAGE_SIZE {
+			continue
+		}
+		first := (start - r.start) / PAGE_SIZE
+		for i in first ..< first + count {
+			bit := u64(1) << (i % 64)
+			if (r.taken[i / 64] & bit != 0) == taken {
+				break
+			}
+			r.taken[i / 64] ~= bit
+			if i + 1 == first + count {
+				g_pages_free = g_pages_free - count if taken else g_pages_free + count
+				return
+			}
+		}
+		break
+	}
+	base.g_locks_on = false
+	base.serial_puts("Memory: a page is taken or freed twice\n")
+	arch.trap()
+}
+
+// Returns the address of zeroed pages that follow one another, ready for a device.
+// Boot cannot go on without them, so running out stops it. Foundations 3.5
+boot_push_pages :: proc "contextless" (count: int) -> u64 {
+	return u64(uintptr(raw_data(boot_push_bytes(count * PAGE_SIZE, PAGE_SIZE))))
+}
+
+// Returns zeroed storage that the kernel keeps forever.
+boot_push :: proc "contextless" ($T: typeid, count: int) -> []T {
+	return ([^]T)(raw_data(boot_push_bytes(count * size_of(T), align_of(T))))[:count]
+}
+
+@(private)
+boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
+	bytes: []u8
+	{
+		interrupts := base.lock(&g_pages_lock)
+		defer base.unlock(&g_pages_lock, interrupts)
+		a := &g_boot_arena
+		before := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
+		bytes = base.arena_reserve(a, size, align)
+		after := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
+		if after > before && g_pages_all != 0 {
+			pages_mark(u64(uintptr(raw_data(a.memory))) + u64(before) * PAGE_SIZE, u64(after - before), true)
+		}
+	}
+	if bytes == nil {
+		boot_stop("The boot arena is full")
+	}
+	intrinsics.mem_zero(raw_data(bytes), len(bytes))
+	return bytes
+}

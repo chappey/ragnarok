@@ -11,6 +11,13 @@ Arena :: struct {
 
 // Returns zeroed memory, or nil when it does not fit. `align` is a power of two.
 arena_push :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
+	block := arena_reserve(a, size, align)
+	intrinsics.mem_zero(raw_data(block), len(block))
+	return block
+}
+
+// The same with whatever was in the memory before.
+arena_reserve :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	start := uintptr(raw_data(a.memory)) + uintptr(a.used)
 	padding := int(-start & uintptr(align - 1))
 	left := len(a.memory) - a.used
@@ -18,7 +25,6 @@ arena_push :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 		return nil
 	}
 	block := a.memory[a.used + padding:][:size]
-	intrinsics.mem_zero(raw_data(block), size)
 	a.used += padding + size
 	return block
 }

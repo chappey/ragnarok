@@ -251,10 +251,10 @@ monitor_threads :: proc "contextless" (_: []string) {
 monitor_mem :: proc "contextless" (_: []string) {
 	screen.out_puts("boot arena: ")
 	screen.out_put_u64(u64(memory.g_boot_arena.used) / 1024)
-	screen.out_puts(" KiB used of ")
-	screen.out_put_u64(u64(len(memory.g_boot_arena.memory)) / 1024)
-	screen.out_puts(" KiB; machine: ")
-	screen.out_put_u64(memory.g_bytes / (1024 * 1024))
+	screen.out_puts(" KiB; free: ")
+	screen.out_put_u64(memory.g_pages_free * memory.PAGE_SIZE / 1024)
+	screen.out_puts(" KiB of ")
+	screen.out_put_u64(memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024))
 	screen.out_puts(" MiB\n")
 }
 

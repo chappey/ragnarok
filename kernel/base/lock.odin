@@ -9,6 +9,7 @@ import "../arch"
 Rank :: enum u32 {
 	Log,
 	Queue, // a driver's queue; it raises signals while it holds it
+	Memory,
 	Threads,
 	Serial,
 }

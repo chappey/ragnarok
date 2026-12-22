@@ -37,13 +37,15 @@ entry_at :: proc "contextless" (table: [^]u64, address: u64, level: int) -> ^u64
 
 @(private)
 map_range :: proc "contextless" (start, size, flags: u64) {
-	map_to(g_root, start, start, size, flags)
+	map_to(nil, start, start, size, flags)
 }
 
 // Maps whole pages with the largest entries that fit, replacing what was there; no flags unmaps.
-// A large page that is only partly replaced is split first. AMD64 APM vol. 2, 5.3.3 to 5.3.5
+// A large page that is only partly replaced is split first. Those of a program are all small, so that
+// taking one away never needs memory; without it for a table, false. AMD64 APM vol. 2, 5.3.3 to 5.3.5
 @(private)
-map_to :: proc "contextless" (root: [^]u64, start, physical, size, flags: u64) {
+map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> bool {
+	root := g_root if v == nil else ([^]u64)(uintptr(v.root))
 	end := start + size
 	for address := start; address < end; {
 		target := physical + (address - start)
@@ -54,7 +56,7 @@ map_to :: proc "contextless" (root: [^]u64, start, physical, size, flags: u64) {
 			old := entry^
 			is_table := level > 0 && old & arch.PAGE_PRESENT != 0 && old & arch.PAGE_LARGE == 0
 
-			if level == 0 || (level <= 2 && !is_table && (address | target) % span == 0 && end - address >= span) {
+			if level == 0 || (v == nil && level <= 2 && !is_table && (address | target) % span == 0 && end - address >= span) {
 				large := arch.PAGE_LARGE if level > 0 else 0
 				entry^ = target | flags | large if flags != 0 else 0
 				if old & arch.PAGE_PRESENT != 0 {
@@ -64,7 +66,10 @@ map_to :: proc "contextless" (root: [^]u64, start, physical, size, flags: u64) {
 				break
 			}
 			if !is_table {
-				child := boot_push_pages(1)
+				child := table_new(v)
+				if child == 0 {
+					return false
+				}
 				if old & arch.PAGE_PRESENT != 0 {
 					part := old if level > 1 else old &~ arch.PAGE_LARGE
 					for i in 0 ..< u64(512) {
@@ -76,6 +81,7 @@ map_to :: proc "contextless" (root: [^]u64, start, physical, size, flags: u64) {
 			table = ([^]u64)(uintptr(entry^ & arch.PAGE_ADDRESS))
 		}
 	}
+	return true
 }
 
 // Returns the entry that maps the address, or 0.
