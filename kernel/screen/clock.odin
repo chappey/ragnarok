@@ -5,6 +5,9 @@ import "../arch"
 // The wall clock in CMOS memory, for the status bar.
 
 @(private)
+UPDATE_US :: u64(10_000) // our choice: an update takes about 2 ms
+
+@(private)
 cmos_read_reg :: proc "contextless" (reg: u8) -> u8 {
 	arch.outb(0x70, reg)
 	return arch.inb(0x71)
@@ -24,7 +27,8 @@ fmt_2d :: proc "contextless" (buf: []u8, off: int, v: u8) {
 // Format CMOS hardware clock as "YYYY-MM-DD HH:MM:SS" (19 bytes)
 @(private)
 rtc_format_utc :: proc "contextless" (buf: []u8) -> int {
-	for (cmos_read_reg(0x0A) & 0x80) != 0 {
+	end := arch.tsc_us() + UPDATE_US
+	for (cmos_read_reg(0x0A) & 0x80) != 0 && arch.tsc_us() < end {
 		arch.pause()
 	}
 	sec   := cmos_read_reg(0x00)
