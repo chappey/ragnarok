@@ -127,6 +127,7 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^Dir_Entry, set: Long_Set) {
 		first        = u32(short.cluster_high) << 16 | u32(short.cluster_low),
 		size         = 0 if directory else short.size,
 		is_directory = directory,
+		modified     = proto.date_packed(u32(short.written_date) << 16 | u32(short.written_time)),
 	}
 
 	// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.

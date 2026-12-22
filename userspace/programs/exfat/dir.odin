@@ -35,6 +35,7 @@ Set :: struct {
 	named:      int, // units of the name that have arrived
 	sum, want:  u16,
 	attributes: u16,
+	modified:   i64,
 }
 
 // Goes to a place that an earlier look at this directory has given, unless it is there.
@@ -96,7 +97,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 				continue
 			}
 			e.index, e.entries, e.attributes = d.index - 1, 1 + int(f.secondary), f.attributes
-			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes}
+			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes, modified = modified_at(f)}
 		case type == TYPE_IN_USE:
 			d.failed = true
 		case type & TYPE_IN_USE != 0 && type & (TYPE_SECONDARY | TYPE_BENIGN) == 0:
@@ -110,6 +111,15 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	d.failed |= set.left > 0
 	d.done = true
 	return false
+}
+
+// A zone that is not known counts as ours, which is UTC.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#7410-utcoffset-fields
+@(private="file")
+modified_at :: proc "contextless" (f: ^File_Entry) -> i64 {
+	local := proto.date_packed(f.modified)
+	quarters := i64(i8(f.modified_zone << 1) >> 1) if f.modified_zone & UTC != 0 else 0 // 7 bits with a sign
+	return max(local - quarters * 15 * 60, 0) if local != 0 else 0
 }
 
 // Takes in a secondary entry. True once e holds the whole of a set that is sound. A damaged set
@@ -133,6 +143,7 @@ set_add :: proc "contextless" (set: ^Set, e: ^Entry, raw: []u8) -> bool {
 			valid        = x.valid_bytes,
 			contiguous   = x.flags & FLAG_NO_FAT_CHAIN != 0,
 			is_directory = directory,
+			modified     = set.modified,
 		}
 		if type != TYPE_STREAM || e.length == 0 || (e.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS > set.left ||
 		   (directory && x.bytes > DIR_BYTES_MOST) {

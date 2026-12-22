@@ -47,11 +47,13 @@ Dir_Entry :: struct #packed {
 	attributes:    u8,
 	unused:        [8]u8,
 	cluster_high:  u16,
-	written:       [2]u16,
+	written_time:  u16,
+	written_date:  u16,
 	cluster_low:   u16,
 	size:          u32,
 }
 #assert(offset_of(Dir_Entry, cluster_high) == 20)
+#assert(offset_of(Dir_Entry, written_time) == 22)
 #assert(offset_of(Dir_Entry, cluster_low) == 26)
 #assert(size_of(Dir_Entry) == 32)
 

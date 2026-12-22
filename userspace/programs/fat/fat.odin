@@ -28,6 +28,7 @@ File :: struct {
 	first:        u32, // cluster
 	size:         u32, // bytes; 0 for a directory
 	is_directory: bool,
+	modified:     i64, // as in proto.Fs_Channel; its zone is not on the disk, so it is taken as UTC
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
 	at_cluster:   u32, // 0: none
@@ -68,6 +69,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		}
 		d^ = g_dir
 		c.size, c.is_directory, c.offset = u64(d.file.size), b32(d.file.is_directory), 0
+		c.modified = d.file.modified
 	case .Next:
 		if g_looking != client {
 			d.index = -1 // so that its sector is read again
@@ -77,6 +79,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 			return .Broken if d.failed else .Not_Found
 		}
 		c.size, c.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
+		c.modified = g_entry.file.modified
 		c.name_count = u32(copy(c.name[:], entry_name(&g_entry)))
 		c.offset = u64(d.index)
 	case .Read:

@@ -204,6 +204,26 @@ date :: proc "contextless" (unix: i64) -> (d: [6]u32) {
 	return {u32(year), u32(month) + 1, u32(days) + 1, u32(rest / 3600), u32(rest / 60 % 60), u32(rest % 60)}
 }
 
+// Seconds since 1970 from a time as FAT and exFAT have it on the disk, the date in the upper half; 0 if
+// there is no such time. It does not know its zone.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
+// Microsoft FAT 1.03, "Date and Time Formats"
+date_packed :: proc "contextless" (packed: u32) -> i64 {
+	t := i64(packed)
+	year, month, day := t >> 25, t >> 21 & 15, t >> 16 & 31 // the year from 1980 on
+	hour, minute, second := t >> 11 & 31, t >> 5 & 63, (t & 31) * 2
+	if month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59 {
+		return 0
+	}
+	@(static, rodata) before := [12]i64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334}
+	EPOCH :: 3652 // days from 1970 to 1980
+	days := EPOCH + year * 365 + (year + 3) / 4 + before[month - 1] + day - 1
+	days -= 1 if year > 2100 - 1980 else 0 // which has no 29th of February
+	days += 1 if month > 2 && year % 4 == 0 && year != 2100 - 1980 else 0
+	unix := days * 86400 + hour * 3600 + minute * 60 + second
+	return unix if date(unix)[2] == u32(day) else 0 // such as the 31st of April
+}
+
 message_pop :: proc "contextless" () -> (m: ^Message, ok: bool) {
 	q := &g_start.messages
 	@(static) copy_of: Message // init may already write the next one there

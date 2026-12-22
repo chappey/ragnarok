@@ -32,6 +32,7 @@ File :: struct {
 	contiguous:   bool, // NoFatChain
 	is_directory: bool,
 	is_root:      bool,
+	modified:     i64, // as in proto.Fs_Channel
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
 	at_cluster:   u32, // 0: none
@@ -88,6 +89,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		}
 		d^ = g_dir
 		c.size, c.is_directory, c.offset = file_size(&d.file), b32(d.file.is_directory), 0
+		c.modified = d.file.modified
 	case .Next:
 		if g_looking != client {
 			d.index = -1 // so that its sector is read again
@@ -97,6 +99,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 			return .Broken if d.failed else .Not_Found
 		}
 		c.size, c.is_directory = file_size(&g_entry.file), b32(g_entry.file.is_directory)
+		c.modified = g_entry.file.modified
 		c.name_count = u32(name_utf8(&g_entry, c.name[:]))
 		c.offset = u64(d.index)
 	case .Read:

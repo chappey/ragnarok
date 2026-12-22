@@ -51,6 +51,7 @@ Fs_Channel :: struct #align (4096) {
 	name_count:   u32, // in the response to Next, and for Rename
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,
+	modified:     i64, // in the response to Open and Next: seconds since 1970 in UTC, or 0 if it is not known
 	data:         File_Data,
 }
 #assert(offset_of(Fs_Channel, data) == 4096)

@@ -27,6 +27,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **3.3** One file is written at a time, whole and in chunks of 64 KiB. It gets its name with `Keep`, in place of a file of that name if there is one. Whoever had the old one open can read no more of it.
 - **3.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
 - **3.5** Nothing is written if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables. `fat` never writes.
+- **3.6** Of each file and folder they also tell when it was last changed, in seconds since 1970 in UTC; 0 if the volume does not say or says nonsense. FAT does not know the zone of its times, so they are taken as UTC.
 
 ## 4 Network: `userspace/programs/net`
 
