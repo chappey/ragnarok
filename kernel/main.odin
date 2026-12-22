@@ -138,22 +138,3 @@ kernel_main :: proc "c" () -> ! {
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	monitor_run()
 }
-
-input_getc :: proc "contextless" () -> u8 {
-	arch.cli()
-	defer arch.sti()
-	@(static) state: input.Text_State
-	for {
-		xhci.poll()
-		for {
-			event := input.pop() or_break
-			if ch := input.text(&state, event); ch != 0 {
-				return ch
-			}
-		}
-		if ch, ok := base.serial_poll_char(); ok {
-			return ch
-		}
-		interrupt.wait()
-	}
-}

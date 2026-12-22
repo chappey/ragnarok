@@ -2,67 +2,89 @@ package screen
 
 import "../arch"
 
-// The wall clock in CMOS memory, for the status bar.
+// The wall clock for the status bar: read from CMOS once, then carried on by the TSC.
 
 @(private)
 UPDATE_US :: u64(10_000) // our choice: an update takes about 2 ms
 
 @(private)
-cmos_read_reg :: proc "contextless" (reg: u8) -> u8 {
-	arch.outb(0x70, reg)
+g_clock_start: u64 // seconds from 2000 to the start of the TSC clock
+
+@(private)
+cmos_read :: proc "contextless" (register: u8) -> u8 {
+	arch.outb(0x70, register)
 	return arch.inb(0x71)
 }
 
+// Days from the start of 2000 to the first of a month. Holds until 2099.
 @(private)
-bcd_to_bin :: proc "contextless" (v: u8) -> u8 {
-	return (v & 0x0F) + ((v >> 4) * 10)
+days_before :: proc "contextless" (year, month: u64) -> u64 {
+	@(static, rodata) before := [12]u64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334}
+	days := year * 365 + (year + 3) / 4 + before[month - 1]
+	return days + 1 if year % 4 == 0 && month > 2 else days
 }
 
 @(private)
-fmt_2d :: proc "contextless" (buf: []u8, off: int, v: u8) {
-	buf[off]     = u8('0' + (v / 10) % 10)
-	buf[off + 1] = u8('0' + v % 10)
-}
-
-// Format CMOS hardware clock as "YYYY-MM-DD HH:MM:SS" (19 bytes)
-@(private)
-rtc_format_utc :: proc "contextless" (buf: []u8) -> int {
+clock_init :: proc "contextless" () {
 	end := arch.tsc_us() + UPDATE_US
-	for (cmos_read_reg(0x0A) & 0x80) != 0 && arch.tsc_us() < end {
+	for cmos_read(0x0A) & 0x80 != 0 && arch.tsc_us() < end {
 		arch.pause()
 	}
-	sec   := cmos_read_reg(0x00)
-	min   := cmos_read_reg(0x02)
-	hour  := cmos_read_reg(0x04)
-	day   := cmos_read_reg(0x07)
-	month := cmos_read_reg(0x08)
-	year  := cmos_read_reg(0x09)
-	reg_b := cmos_read_reg(0x0B)
-
-	if (reg_b & 0x04) == 0 {
-		sec   = bcd_to_bin(sec)
-		min   = bcd_to_bin(min)
-		hour  = bcd_to_bin(hour & 0x7F) | (hour & 0x80)
-		day   = bcd_to_bin(day)
-		month = bcd_to_bin(month)
-		year  = bcd_to_bin(year)
+	fields: [6]u64 // second, minute, hour, day, month, year
+	@(static, rodata) registers := [6]u8{0x00, 0x02, 0x04, 0x07, 0x08, 0x09}
+	mode := cmos_read(0x0B)
+	afternoon := false
+	for register, i in registers {
+		value := cmos_read(register)
+		if i == 2 && mode & 2 == 0 { // a 12 hour clock
+			afternoon = value & 0x80 != 0
+			value &= 0x7F
+		}
+		if mode & 4 == 0 { // binary coded decimal
+			value = value & 0xF + (value >> 4) * 10
+		}
+		fields[i] = u64(value)
 	}
-	if (reg_b & 0x02) == 0 && (hour & 0x80) != 0 {
-		hour = ((hour & 0x7F) + 12) % 24
+	if mode & 2 == 0 {
+		fields[2] = fields[2] % 12 + (12 if afternoon else 0)
 	}
+	if fields[3] < 1 || fields[3] > 31 || fields[4] < 1 || fields[4] > 12 || fields[5] > 99 {
+		return // no clock worth showing: count from 2000
+	}
+	days := days_before(fields[5], fields[4]) + fields[3] - 1
+	g_clock_start = ((days * 24 + fields[2]) * 60 + fields[1]) * 60 + fields[0] - arch.tsc_us() / 1_000_000
+}
 
-	buf[0] = '2'
-	buf[1] = '0'
-	fmt_2d(buf, 2, year)
-	buf[4] = '-'
-	fmt_2d(buf, 5, month)
-	buf[7] = '-'
-	fmt_2d(buf, 8, day)
-	buf[10] = ' '
-	fmt_2d(buf, 11, hour)
-	buf[13] = ':'
-	fmt_2d(buf, 14, min)
-	buf[16] = ':'
-	fmt_2d(buf, 17, sec)
-	return 19
+// When the shown time is next out of date, for interrupt.wait; 0 without a screen.
+clock_next :: proc "contextless" () -> u64 {
+	if len(g_wanted) == 0 {
+		return 0
+	}
+	return (arch.tsc_us() / 1_000_000 + 1) * 1_000_000
+}
+
+// "YYYY-MM-DD HH:MM:SS"
+@(private)
+clock_format :: proc "contextless" (out: ^[19]u8) {
+	seconds := g_clock_start + arch.tsc_us() / 1_000_000
+	days := seconds / 86400
+	year := days / 366 // at most one too few
+	for days_before(year + 1, 1) <= days {
+		year += 1
+	}
+	month := u64(12)
+	for days_before(year, month) > days {
+		month -= 1
+	}
+	copy(out[:], "2000-00-00 00:00:00")
+	digits :: proc "contextless" (out: []u8, value: u64) {
+		out[0] = '0' + u8(value / 10 % 10)
+		out[1] = '0' + u8(value % 10)
+	}
+	digits(out[2:], year)
+	digits(out[5:], month)
+	digits(out[8:], days - days_before(year, month) + 1)
+	digits(out[11:], seconds / 3600 % 24)
+	digits(out[14:], seconds / 60 % 60)
+	digits(out[17:], seconds % 60)
 }

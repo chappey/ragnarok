@@ -55,7 +55,7 @@ monitor_run :: proc "contextless" () -> ! {
 
 monitor_read_line :: proc "contextless" (line: []u8) -> (n: int) {
 	for {
-		switch c := input_getc(); c {
+		switch c := monitor_key(); c {
 		case '\r', '\n':
 			screen.out_putc('\n')
 			return
@@ -70,6 +70,30 @@ monitor_read_line :: proc "contextless" (line: []u8) -> (n: int) {
 			screen.out_putc(c)
 		}
 		screen.con_flush()
+	}
+}
+
+// Waits for a key, and keeps the clock on the screen going.
+monitor_key :: proc "contextless" () -> u8 {
+	arch.cli()
+	defer arch.sti()
+	@(static) state: input.Text_State
+	for {
+		xhci.poll()
+		for {
+			event := input.pop() or_break
+			if ch := input.text(&state, event); ch != 0 {
+				return ch
+			}
+		}
+		if ch, ok := base.serial_poll_char(); ok {
+			return ch
+		}
+		tick := screen.clock_next()
+		interrupt.wait(tick)
+		if tick != 0 && arch.tsc_us() >= tick {
+			screen.con_flush()
+		}
 	}
 }
 

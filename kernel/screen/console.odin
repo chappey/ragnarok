@@ -74,6 +74,7 @@ con_init :: proc "contextless" (input: string) {
 	count := cols * rows
 	cells := memory.boot_push(Console_Cell, 2 * count)
 	g_wanted, g_shown = cells[:count], cells[count:]
+	clock_init()
 	con_clear()
 }
 
@@ -157,7 +158,7 @@ con_status_update :: proc "contextless" () {
 		cell = {' ', COL_WHITE, COL_BLUE}
 	}
 	clock: [19]u8
-	_ = rtc_format_utc(clock[:])
+	clock_format(&clock)
 	con_status_put(1, "RAGNAROK v0.1", COL_YELLOW)
 	con_status_put((g_cols - len(clock)) / 2, string(clock[:]), COL_WHITE)
 	con_status_put(g_cols - 1 - len(g_input), g_input, COL_LTGREEN)
