@@ -1,14 +1,23 @@
-// Reads a PNG picture (RFC 2083) into three bytes per pixel, blended over a ground color, and
-// keeps the rows that were good if the file is damaged.
-package imgview
+#+vet !unused-procedures
+/*
+PNG pictures, read in full and written in one form. RFC 2083 is the specification, and W3C's third
+edition (https://www.w3.org/TR/png-3/) changes nothing in what is here. The caller has all the memory.
+*/
+package image
 
 import "base:intrinsics"
 import "lib:inflate"
+
+// Reads one picture at a time into three bytes per pixel, blended over a ground color, and keeps the rows
+// that were good if the file is damaged.
 
 FILE_BYTES_MOST :: 32 << 20
 SIDE_MOST       :: 16384
 PIXELS_MOST     :: 24_000_000
 HEADER_BYTES    :: 33 // signature and IHDR
+@(private)
+SIGNATURE :: "\x89PNG\r\n\x1a\n"
+@(private)
 ROW_BYTES_MOST  :: SIDE_MOST * 8 + 1 // 16-bit RGBA and the filter type
 
 Picture :: struct {
@@ -18,23 +27,41 @@ Picture :: struct {
 	trouble:                     string, // what is wrong with the file, or ""
 }
 
+@(private)
 g_target: ^Picture
+@(private)
+g_check: proc "contextless" () // called now and then
+@(private)
 g_out: [^]u8 // three bytes per pixel
+@(private)
 g_palette: [256][4]u8
+@(private)
 g_palette_count: int
+@(private)
 g_ground: [3]u32 // the color behind
+@(private)
 g_key: [3]u32 // the transparent gray or color of tRNS
+@(private)
 g_has_key: bool
+@(private)
 g_pass, g_last_pass: int // in PASSES
+@(private)
 g_pass_width, g_pass_height: int
+@(private)
 g_pass_row: int // the one that is coming in
+@(private)
 g_row_bytes: int // it has, with its filter type
+@(private)
 g_fill: int // that are there already
+@(private)
 g_current: int // which of g_rows it is
+@(private)
 g_rows: [2][ROW_BYTES_MOST]u8
+@(private)
 g_crc_table: [256]u32
 // Which pixels of the picture a pass has, and the block that each fills, so that a broken picture stays
 // whole (10.9).
+@(private)
 Pass :: struct {
 	x, y:                      int,
 	step_x, step_y:            int,
@@ -42,20 +69,25 @@ Pass :: struct {
 }
 // Adam7 (2.6) and, last, no interlace.
 @(rodata)
+@(private)
 PASSES := [8]Pass{
 	{0, 0, 8, 8, 8, 8}, {4, 0, 8, 8, 4, 8}, {0, 4, 4, 8, 4, 4}, {2, 0, 4, 4, 2, 4},
 	{0, 2, 2, 4, 2, 2}, {1, 0, 2, 2, 1, 2}, {0, 1, 1, 2, 1, 1}, {0, 0, 1, 1, 1, 1},
 }
 @(rodata)
+@(private)
 SAMPLES := [7]int{1, 0, 3, 1, 2, 0, 4} // per pixel of each color type
 @(rodata)
+@(private)
 DEPTHS := [7]int{1 | 2 | 4 | 8 | 16, 0, 8 | 16, 1 | 2 | 4 | 8, 8 | 16, 0, 8 | 16} // allowed for each
 
+@(private)
 number_read :: proc "contextless" (b: []u8) -> u32 {
 	return u32((^u32be)(raw_data(b[:4]))^)
 }
 
 // Only the first thing found wrong is kept, as the rest tends to follow from it.
+@(private)
 note :: proc "contextless" (picture: ^Picture, what: string) {
 	if picture.trouble == "" {
 		picture.trouble = what
@@ -63,7 +95,8 @@ note :: proc "contextless" (picture: ^Picture, what: string) {
 }
 
 // RFC 2083, 3.4 and 15
-crc_matches :: proc "contextless" (bytes: []u8, stored: u32) -> bool {
+@(private)
+crc :: proc "contextless" (bytes: []u8) -> u32 {
 	if g_crc_table[1] == 0 {
 		for &entry, n in g_crc_table {
 			entry = u32(n)
@@ -76,7 +109,7 @@ crc_matches :: proc "contextless" (bytes: []u8, stored: u32) -> bool {
 	for b in bytes {
 		c = g_crc_table[u8(c) ~ b] ~ (c >> 8)
 	}
-	return ~c == stored
+	return ~c
 }
 
 // Checks the signature and IHDR (3.1, 4.1.1). `data` is the start of the file.
@@ -84,7 +117,7 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: strin
 	if len(data) == 0 {
 		return picture, "The file is empty"
 	}
-	if len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n" {
+	if len(data) < 8 || string(data[:8]) != SIGNATURE {
 		return picture, "This is not a PNG file"
 	}
 	if len(data) < HEADER_BYTES {
@@ -93,7 +126,7 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: strin
 	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" {
 		return picture, "The first chunk is not a header"
 	}
-	if !crc_matches(data[12:29], number_read(data[29:])) {
+	if crc(data[12:29]) != number_read(data[29:]) {
 		return picture, "The header has a wrong CRC"
 	}
 	width, height := number_read(data[16:]), number_read(data[20:])
@@ -114,6 +147,7 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: strin
 }
 
 // 4.1.2; for other color types than 3 it is only a suggestion.
+@(private)
 palette_read :: proc "contextless" (body: []u8) -> bool {
 	picture, count := g_target, len(body) / 3
 	if count < 1 || count > 256 || len(body) % 3 != 0 || g_palette_count != 0 {
@@ -133,6 +167,7 @@ palette_read :: proc "contextless" (body: []u8) -> bool {
 }
 
 // 4.2.9; it comes after PLTE. Only for a palette it can be of any length, so there it must be `whole`.
+@(private)
 transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
 	color := g_target.color
 	switch {
@@ -152,6 +187,7 @@ transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
 }
 
 // Walks the chunks and joins the IDAT data at the start of `data` (4.1.3). Damage ends the walk.
+@(private)
 chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 	picture := g_target
 	joined := 0
@@ -162,7 +198,7 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 		rest := len(data) - at - 8
 		whole := length <= rest - 4
 		body := data[at + 8:at + 8 + min(length, rest)]
-		good := whole && crc_matches(data[at + 4:at + 8 + length], number_read(data[at + 8 + length:]))
+		good := whole && crc(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
 		critical := data[at + 4] & 32 == 0 // 3.3
 		if whole && !good {
 			note(picture, "wrong CRC in the picture data" if name == "IDAT" else "wrong CRC in a chunk")
@@ -210,6 +246,7 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 }
 
 // Passes without pixels are skipped (2.6).
+@(private)
 pass_begin :: proc "contextless" () {
 	for ; g_pass <= g_last_pass; g_pass += 1 {
 		p := PASSES[g_pass]
@@ -227,6 +264,7 @@ pass_begin :: proc "contextless" () {
 }
 
 // 6.2 to 6.6, a loop for each type as it runs for every byte. `step` leads to the pixel before.
+@(private)
 row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 	switch filter {
 	case 1:
@@ -254,6 +292,7 @@ row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 }
 
 // Turns an unfiltered row into pixels. False: a palette index is out of range.
+@(private)
 row_store :: proc "contextless" (row: []u8) -> bool {
 	picture, depth, p := g_target, g_target.depth, PASSES[g_pass]
 	y := p.y + g_pass_row * p.step_y
@@ -317,8 +356,11 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 }
 
 // Takes the filtered rows as they are inflated, in chunks of any length.
+@(private)
 rows_take :: proc "contextless" (bytes: []u8) -> string {
-	loading_check()
+	if g_check != nil {
+		g_check()
+	}
 	for left := bytes; len(left) > 0 && g_pass <= g_last_pass; {
 		n := copy(g_rows[g_current][g_fill:g_row_bytes], left)
 		g_fill += n
@@ -347,8 +389,9 @@ rows_take :: proc "contextless" (bytes: []u8) -> string {
 }
 
 // Decodes `data`, which is overwritten, into width * height * 3 bytes. Returns why nothing can be shown.
-png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, ground: u32) -> string {
-	g_target, g_out = picture, pixels
+// `check` is called now and then meanwhile.
+png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, ground: u32, check: proc "contextless" () = nil) -> string {
+	g_target, g_out, g_check = picture, pixels, check
 	g_ground = {ground >> 16 & 255, ground >> 8 & 255, ground & 255}
 	g_palette_count, g_has_key, g_current = 0, false, 0
 	idat, refused := chunks_read(data)

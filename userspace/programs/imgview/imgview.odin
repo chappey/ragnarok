@@ -4,6 +4,7 @@ package imgview
 
 import "lib:app"
 import "lib:font"
+import "lib:image"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
@@ -18,7 +19,7 @@ ZOOMS := [17]int{
 	ONE * 3 / 2, ONE * 2, ONE * 3, ONE * 4, ONE * 6, ONE * 8, ONE * 12, ONE * 16,
 }
 
-g_picture: Picture
+g_picture: image.Picture
 g_pixels: [^]u8
 g_refused: string // why nothing is shown
 g_left, g_top: int // of the picture, in the window
@@ -71,41 +72,8 @@ picture_load :: proc "contextless" () -> string {
 	if app.g_folder_count == 0 {
 		return "Start it with --file and a PNG picture"
 	}
-	files := &app.g_folders[0].files
-	if error := proto.fs_call(files, .Open); error != .None {
-		return proto.fs_error_text(error)
-	}
-	if files.channel.is_directory {
-		return "This is a folder, not a picture"
-	}
-	size := int(files.channel.size)
-	if size < 0 || size > FILE_BYTES_MOST {
-		return "The file is larger than 32 MiB"
-	}
-	data, error := proto.fs_read(files, 0)
-	if error != .None {
-		return proto.fs_error_text(error)
-	}
-	header, refused := png_header(data[:min(len(data), size)])
-	if refused != "" {
-		return refused
-	}
-	// Three bytes per pixel, so that the largest file and picture fit in a task together.
-	file := proto.memory_new(size)
-	g_pixels = proto.memory_new(header.width * header.height * 3)
-	g_picture = header
-	count := 0
-	for len(data) > 0 && count < size {
-		count += copy(file[count:size], data)
-		data, error = proto.fs_read(files, u64(count))
-	}
-	if error != .None {
-		g_picture.trouble = proto.fs_error_text(error)
-	}
-	wrong := png_decode(&g_picture, file[:count], g_pixels, theme.SURFACE)
-	if wrong == "" && g_picture.rows == 0 {
-		wrong = g_picture.trouble
-	}
+	pixels, wrong := image.png_load(&app.g_folders[0].files, &g_picture, theme.SURFACE, loading_check)
+	g_pixels = pixels
 	if wrong != "" {
 		g_picture = {}
 	}

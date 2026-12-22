@@ -25,6 +25,7 @@ g_commands := [?]Command {
 	{"run",     "[options] <program> [args...]", "start a program in a window: --file <path>", 1, WORDS_MOST, command_run},
 	{"",        "",                 "and --dir <path> let it use those, --net, --audio, --telemetry", 0, 0, nil},
 	{"",        "",                 "--launch and --clipboard as well: docs/program.md",   0, 0, nil},
+	{"wallpaper", "<path>",         "put a PNG picture behind the windows",    1, 1, command_wallpaper},
 	{"net",     "",                 "describe the network",                    0, 0, command_net},
 	{"ping",    "<host>",           "ask a host for four answers",             1, 1, command_ping},
 	{"wget",    "<url> [path]",     "get a page, and save it",                 1, 2, command_wget},
@@ -91,6 +92,14 @@ run_start :: proc "contextless" () {
 command_edit :: proc "contextless" (args: []string) {
 	proto.run_begin({})
 	proto.run_add("edit")
+	if run_path(args[0]) {
+		run_start()
+	}
+}
+
+command_wallpaper :: proc "contextless" (args: []string) {
+	proto.run_begin({.Wallpaper})
+	proto.run_add("wallpaper")
 	if run_path(args[0]) {
 		run_start()
 	}

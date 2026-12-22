@@ -26,6 +26,8 @@ g_keybinds := [?]string{
 	"Super+Q                terminal",
 	"Super+E                files",
 	"Super+R                launcher",
+	"Super+W                wallpaper",
+	"Super+S                save a picture of the screen",
 	"Super+C                close the window",
 	"Super+Shift+C          end its program",
 	"Super+F                full screen",

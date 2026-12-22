@@ -59,6 +59,23 @@ Window :: struct #align (4096) {
 	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
 }
 
+// All of the screen as one picture: from a program that draws what is behind the windows, or for one that
+// saves what is to be seen. Its pixels follow it, as with a Window. Services 17
+Picture :: struct #align (4096) {
+	width, height: u32, // by whoever draws it, like all here
+	ready:         b32,
+}
+
+picture_pixels :: proc "contextless" (p: ^Picture) -> [^]u32 {
+	return ([^]u32)(uintptr(p) + size_of(Picture))
+}
+
+// Whether a picture of that size, which the other side has told, is all in the memory that it has.
+picture_fits :: proc "contextless" (width, height: int, pages: u32) -> bool {
+	return width > 0 && height > 0 && width <= 1 << 15 && height <= 1 << 15 &&
+	       width * height * size_of(u32) <= int(pages) * sys.PAGE_BYTES - size_of(Picture)
+}
+
 pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB
 	return ([^]u32)(uintptr(w) + size_of(Window))
 }

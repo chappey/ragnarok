@@ -50,6 +50,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	for {
 		messages_read()
 		screen_follow()
+		wallpaper_look()
 		if g_events != nil {
 			for event in proto.event_pop(g_events) {
 				handle(event)
@@ -98,9 +99,12 @@ message_handle :: proc "contextless" (m: ^proto.Message) {
 			direct := proto.g_start.screen.direct
 			at, _ := sys.region_map(m.region, {.Write_Combining} if direct else {.Read, .Write})
 			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
-		case .Window: window_add(m)
+		case .Window:     window_add(m)
+		case .Wallpaper:  wallpaper_coming(m)
+		case .Screenshot: screenshot_give(m)
 		}
 	case .Disconnect:
+		wallpaper_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)
@@ -110,6 +114,8 @@ message_handle :: proc "contextless" (m: ^proto.Message) {
 		launcher_know()
 		if m.id == g_launcher && !m.failed {
 			launcher_response(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
+		} else if m.id != g_launcher && m.text_count > 0 {
+			notice_show(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]), bool(m.failed))
 		}
 	}
 }
@@ -282,6 +288,9 @@ requests_send :: proc "contextless" () {
 	if r.op == .App && proto.App(r.id) == .Launcher {
 		windows_add()
 		g_launching = true
+	}
+	if r.op == .App && proto.App(r.id) == .Wallpapers {
+		proto.run_add("wallpapers")
 	}
 	proto.request_begin(r.op)
 }

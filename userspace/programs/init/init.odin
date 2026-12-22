@@ -6,6 +6,7 @@ all its clients back. Together with the kernel it is all that security rests on.
   init.odin     programs: what they have, how they begin, end and begin again
   links.odin    connections, and the messages about them
   launch.odin   what programs ask for
+  pictures.odin what is behind the windows, and what is saved of the screen
   volumes.odin  volumes, and what is loaded from them
 
 Every step that gives a program something can fail, and then the program does not start. Security 3.6
@@ -43,11 +44,11 @@ Program :: struct {
 	parent:       int, // -1: nobody wants to know
 	stopped:      bool, // on purpose
 	began_us:     u64,
-	grants:       proto.Run_Flags, // Telemetry, Launch and Clipboard, if it was given them
+	grants:       proto.Run_Flags, // those that lead to no connection, if it was given them
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
-TERMINAL_GRANTS :: proto.Run_Flags{.Telemetry, .Launch, .Clipboard}
+TERMINAL_GRANTS :: proto.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper}
 
 s: ^proto.System
 g_telemetry: ^proto.Telemetry
@@ -71,7 +72,7 @@ program_main :: proc "c" (memory: ^proto.System) -> ! {
 		sys.thread_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^proto.Telemetry)(telemetry), (^proto.Input)(input)
-	g_boot, g_wm, g_net, g_audio, g_serial = -1, -1, -1, -1, -1
+	g_boot, g_wm, g_net, g_audio, g_serial, g_backdrop_program = -1, -1, -1, -1, -1, -1
 
 	volumes_follow()
 	if g_boot >= 0 {
@@ -135,6 +136,7 @@ wait :: proc "contextless" () {
 	}
 	volumes_follow()
 	screen_follow()
+	backdrop_follow()
 	if g_wm >= 0 && g_programs[g_wm].start != nil {
 		start := g_programs[g_wm].start
 		start.net_status, start.audio_status = status_of(g_net), status_of(g_audio)
@@ -306,6 +308,7 @@ program_ended :: proc "contextless" (number: int) {
 		}
 		message_push(p.parent, &m)
 	}
+	backdrop_ended(number, bool(start.done && !start.failed))
 	program_unmake(number)
 	for &child in g_programs {
 		if child.kind != .None && child.parent == number {
@@ -367,6 +370,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		pixels_connect(number) or_return
 		hardware_connect(number, .Keyboard, s.input) or_return
 		g_input.events.popped = g_input.events.pushed
+		g_backdrop_screen = {} // it has to be drawn for this one again
 	case .Terminal:
 		hardware_connect(number, .Serial, s.serial) or_return
 		terminal_links(number) or_return

@@ -14,7 +14,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that the machine started from. It is the only program that can.
 - **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
-- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry and the clipboard have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal has all of that. The window manager has none of it: it asks `init` for an `App`, one of four programs that get what a table says.
+- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry, the clipboard and what is behind the windows have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal has all of that. The window manager has none of it: it asks `init` for an `App`, one of four programs that get what a table says.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
 - **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A request that was open fails, as it may have been the reason.
 - **2.6** The window manager is also ended if it takes no event for some seconds.
@@ -50,6 +50,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 |---|---|---|---|
 | `Q` | opens a terminal | | |
 | `E`, `R` | open `files` and `launcher` | | |
+| `W`, `S` | chooses a wallpaper, and saves a picture of the screen | | |
 | `C` | closes the window | ends its program | |
 | `F` | fills the screen | fills all but the bar | |
 | `O` | turns the split | | |
@@ -59,11 +60,11 @@ What the programs of the system do, and how programs talk to each other. Code ci
 | `V` | | shows the clipboard | |
 | `Escape`, `/` | show the power menu and this list | | |
 
-- **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC.
+- **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC. For five seconds the title makes room for what a program that it opened said at its end.
 - **5.6** Every row of the screen is put together in memory and then copied, so nothing flickers. What changes while a picture is on its way to a graphics card waits for the next one. The card draws the pointer; without one it is part of the rows.
 - **5.7** When the screen gets another size, `init` first gives the windows that need it larger memory, which comes as another `Connect` with the same number, and then tells the window manager. That works out the bar and the tiles anew, and the size of the text. A window for which there was no memory stays empty where it would be too large.
 - **5.8** The clipboard belongs to the window manager, which keeps the last eight texts. It gives one only to the window with the keys, and only when the user picks it from the list. A program that was given `Clipboard` can also put a text there, one for each key or button that it got, and ask for the newest one while it has the keys, as the editor does on Space and `p`. No other program can do either.
-- **5.9** The launcher has the folder `/programs` of each volume, and starts what is in there with a window and nothing else. It gets the windows as arguments. For everything else its status says what the user chose when it ends: `open terminal`, `files` or `sysmon`, `window <number>`, `restart` or `poweroff`. The window manager then does that, if it is one of these.
+- **5.9** The launcher has the folder `/programs` of each volume, and starts what is in there with a window and nothing else. It gets the windows as arguments. For everything else its status says what the user chose when it ends: `open terminal`, `files` or `sysmon`, `window <number>`, `restart` or `poweroff`. The window manager then does that, if it is one of these. With the argument `wallpapers` it lists the PNG files in `/wallpapers` instead, and stays open, so that one can try them.
 - **5.10** What was on which workspace is lost when it starts again.
 - **5.11** Colors and distances are in `userspace/lib/theme`, and nowhere else.
 - **5.12** Left out: animation, transparency, windows that float, settings.
@@ -200,3 +201,11 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **16.2** All ways to match are followed at once, so the time is at most the text times the pattern. No pattern can hang whoever uses it.
 - **16.3** Text is UTF-8. Case is ignored for ASCII only, and every other character counts as part of a word.
 - **16.4** A pattern has at most 1024 instructions after repeats are written out. No reference back to a group within it: that cannot be done in 16.2.
+
+## 17 Pictures: `userspace/lib/image`, `wallpaper` and `screenshot`
+
+- **17.1** PNG and nothing else, but all of it: every color type and depth, interlaced or not, transparency, and the CRC of every chunk that is used. Up to 32 MiB in the file, 24 million pixels and 16384 on a side. Colors are taken as sRGB; gamma and color profiles are ignored.
+- **17.2** It is written as 8 bit RGB without filters, in one block with the fixed codes of RFC 1951, 3.2.6. Of earlier text only the last place with the same three bytes is tried, which is quick and does well with a screen, that has few colors.
+- **17.3** `wallpaper` scales the picture so that it covers the screen, and cuts what is left over at two sides. It averages if the picture is larger and mixes neighbors if it is smaller. A damaged picture is not shown. Then it ends, and only the pixels stay.
+- **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. After a restart of the machine there is none.
+- **17.5** For Super+S the window manager puts the screen together once more, without the pointer, for `screenshot`. That saves it in `/screenshots` of the first volume that can be written, under the date and time in UTC. The folder is made if it is not there.

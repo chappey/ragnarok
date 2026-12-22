@@ -15,7 +15,9 @@ KEY_L             :: 0x0F
 KEY_O             :: 0x12
 KEY_Q             :: 0x14
 KEY_R             :: 0x15
+KEY_S             :: 0x16
 KEY_V             :: 0x19
+KEY_W             :: 0x1A
 KEY_1             :: 0x1E // up to 9, then 0
 KEY_ESCAPE        :: 0x29
 KEY_TAB           :: 0x2B
@@ -103,6 +105,13 @@ handle_keybind :: proc "contextless" (key: u8) {
 			send(g_overlay, {kind = .Close})
 		} else {
 			app_open(.Launcher)
+		}
+	case KEY_S: app_open(.Screenshot)
+	case KEY_W:
+		if g_overlay >= 0 {
+			send(g_overlay, {kind = .Close})
+		} else {
+			app_open(.Wallpapers)
 		}
 	case KEY_C:
 		if to := key_window(); to >= 0 && shift {

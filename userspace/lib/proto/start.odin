@@ -65,6 +65,8 @@ Service :: enum u32 {
 	Display, // a Display
 	Pixels, // of the screen
 	Speaker, // an Audio_Ring
+	Wallpaper, // a Picture, by the client
+	Screenshot, // a Picture, by the window manager
 }
 
 Message :: struct {
@@ -105,6 +107,8 @@ App :: enum u32 {
 	Files,
 	Launcher,
 	Sysmon,
+	Wallpapers, // to choose the picture behind the windows
+	Screenshot, // saves what is on the screen
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
@@ -117,6 +121,7 @@ Run_Flag :: enum u32 {
 	Telemetry,
 	Launch, // it can start programs itself, and pass on to them what it has
 	Clipboard, // it can put text there, and ask for it, by a key that the user presses in its window
+	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 

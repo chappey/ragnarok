@@ -80,14 +80,17 @@ App :: struct {
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
+	saves:   bool, // no window: it can write to `folder` of one volume, and gets a picture of the screen
 }
 
 @(rodata)
 APPS := [proto.App]App {
-	.Terminal = {name = "terminal", kind = .Terminal},
-	.Files    = {name = "files", kind = .Program, grants = {.Launch}, folders = true},
-	.Launcher = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
-	.Sysmon   = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
+	.Terminal   = {name = "terminal", kind = .Terminal},
+	.Files      = {name = "files", kind = .Program, grants = {.Launch}, folders = true},
+	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
+	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
+	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
+	.Screenshot = {name = "screenshot", kind = .Program, folder = "screenshots", saves = true},
 }
 
 app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (id: u32, error: proto.Fs_Error) {
@@ -125,7 +128,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 			}
 		}
 	}
-	return window_link(number, app.overlay)
+	return saving_connect(number, app.folder) if app.saves else window_link(number, app.overlay)
 }
 
 // -- Programs that others start --
@@ -150,6 +153,9 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
 	stages, flags := intrinsics.volatile_load(&r.stages), intrinsics.volatile_load(&r.flags)
 	if stages < 1 || stages > proto.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || flags - flags_held(parent) != {} {
+		return .Refused
+	}
+	if .Wallpaper in flags && (flags != {.Wallpaper} || stages != 1) { // whoever draws that has nothing else
 		return .Refused
 	}
 	g_next_id += 1
@@ -219,6 +225,9 @@ stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto
 
 	delegations: [FILES_MOST]Delegation
 	used, count := args_read(parent, text, at, args[:], &delegations) or_return
+	if .Wallpaper in flags && (count != 1 || !delegations[0].single) {
+		return -1, .Refused
+	}
 	number = program_new(kind, image, args[:used], parent)
 	if number < 0 {
 		return -1, .Full
@@ -269,6 +278,9 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 	if g_programs[number].kind == .Terminal {
 		terminal_links(number) or_return
 		return window_link(number)
+	}
+	if .Wallpaper in flags {
+		return backdrop_connect(number, delegations[0])
 	}
 	for d in delegations {
 		if files_link(number, d.volume, d.path, d.single, d.writable) == nil {

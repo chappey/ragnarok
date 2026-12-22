@@ -14,6 +14,7 @@ g_bar: Rect // no width while a window fills the screen
 g_bar_buffer: Buffer
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
+g_notice: Notice
 g_load: struct {
 	version:         u64,
 	now_us, idle_us: u64,
@@ -27,8 +28,24 @@ Bar :: struct {
 	mebibytes:   u64,
 	title:       [64]u8,
 	title_count: int,
+	color:       u32, // of the title
 	net, audio:  proto.Name,
 	second:      i64,
+}
+
+// What a program that we started said at its end. It is in the place of the title for a while.
+Notice :: struct {
+	text:     [64]u8,
+	count:    int,
+	failed:   bool,
+	until_us: u64,
+}
+
+NOTICE_US :: u64(5_000_000) // our choice
+
+notice_show :: proc "contextless" (text: string, failed: bool) {
+	g_notice = {failed = failed, until_us = proto.now_us() + NOTICE_US}
+	g_notice.count = copy(g_notice.text[:], text)
 }
 
 // Gives it the place that suits the screen.
@@ -70,7 +87,7 @@ bar_draw :: proc "contextless" () -> bool {
 		at = left + 2 * g_text.width
 		title = title[:clamp((right - g_text.width - at) / g_text.width, 0, len(title))]
 	}
-	text_draw(to, at, y, title, theme.FG, theme.SURFACE)
+	text_draw(to, at, y, title, b.color, theme.SURFACE)
 	return true
 }
 
@@ -92,7 +109,11 @@ bar_read :: proc "contextless" () -> Bar {
 		b.percent = g_load.percent
 		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
 	}
-	if w := key_window(); w >= 0 {
+	b.color = theme.FG
+	if proto.now_us() < g_notice.until_us {
+		b.title, b.title_count = g_notice.text, g_notice.count
+		b.color = theme.ERR if g_notice.failed else theme.OK
+	} else if w := key_window(); w >= 0 {
 		b.title = g_windows[w].shared.title
 		b.title_count = int(min(g_windows[w].shared.title_count, len(b.title)))
 	}

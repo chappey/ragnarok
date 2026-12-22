@@ -15,21 +15,7 @@ compose :: proc "contextless" (part: Rect) {
 	}
 	line := g_line[r.x:][:r.w]
 	for y in r.y ..< r.y + r.h {
-		for &pixel in line {
-			pixel = theme.BG
-		}
-		picture_line(g_bar_buffer.pixels, g_bar, y, r)
-		for _, w in g_rect {
-			if w != g_overlay {
-				window_line(w, y, r)
-			}
-		}
-		if g_overlay >= 0 {
-			window_line(g_overlay, y, r)
-		}
-		if g_menu != .None {
-			picture_line(g_menu_buffer.pixels, g_menu_rect, y, r)
-		}
+		line_draw(y, r)
 		if g_known.direct {
 			pointer_line(y, r)
 		}
@@ -39,6 +25,23 @@ compose :: proc "contextless" (part: Rect) {
 			}
 		}
 		intrinsics.mem_copy_non_overlapping(&g_pixels[y * int(g_known.pitch) + r.x], raw_data(line), r.w * size_of(u32))
+	}
+}
+
+// Draws what row `y` shows between the sides of `part`, all but the pointer.
+line_draw :: proc "contextless" (y: int, part: Rect) {
+	wallpaper_line(y, part)
+	picture_line(g_bar_buffer.pixels, g_bar, y, part)
+	for _, w in g_rect {
+		if w != g_overlay {
+			window_line(w, y, part)
+		}
+	}
+	if g_overlay >= 0 {
+		window_line(g_overlay, y, part)
+	}
+	if g_menu != .None {
+		picture_line(g_menu_buffer.pixels, g_menu_rect, y, part)
 	}
 }
 

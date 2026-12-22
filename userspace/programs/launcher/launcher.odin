@@ -1,5 +1,6 @@
 // A chooser for the programs, the open windows and the power actions, filtered by typing.
 // It starts what is in the folders it was given. For all else its exit status says what was chosen.
+// With the argument "wallpapers" those folders have pictures instead, and one of them goes behind the windows.
 package launcher
 
 import "lib:app"
@@ -31,7 +32,7 @@ Item :: struct {
 
 // These make no sense when started by themselves.
 @(rodata)
-HIDDEN := [?]string{"exfat", "fat", "net", "audio", "wm", "tools", "edit", "imgview", "launcher"}
+HIDDEN := [?]string{"exfat", "fat", "net", "audio", "wm", "tools", "edit", "imgview", "launcher", "wallpaper", "screenshot"}
 
 g_items: [ITEMS_MOST]Item
 g_item_count: int
@@ -44,13 +45,16 @@ g_picked: int
 g_top: int // the first match in sight
 g_wrong: string // why the last choice did not start
 g_list_rows: int
+g_wallpapers: bool
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
 	app.open(start, "launcher")
 	args_read()
-	item_add({tab = .Power}, "Restart")
-	item_add({tab = .Power}, "Power off")
+	if !g_wallpapers {
+		item_add({tab = .Power}, "Restart")
+		item_add({tab = .Power}, "Power off")
+	}
 	// Last, so that a flood of programs cannot push out the other lists.
 	apps_read()
 	matches_find()
@@ -85,6 +89,7 @@ item_name :: proc "contextless" (item: ^Item) -> string {
 }
 
 apps_read :: proc "contextless" () {
+	ending := ".png" if g_wallpapers else ".exe"
 	for index in 0 ..< app.g_folder_count {
 		folder := &app.g_folders[index]
 		if proto.fs_call(&folder.files, .Open) != .None {
@@ -96,11 +101,11 @@ apps_read :: proc "contextless" () {
 			}
 			c := folder.channel
 			file := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
-			if c.is_directory || len(file) <= 4 || !text_equal(file[len(file) - 4:], ".exe") {
+			if c.is_directory || len(file) <= 4 || !text_equal(file[len(file) - 4:], ending) {
 				continue
 			}
 			name := file[:len(file) - 4]
-			if len(name) > NAME_MOST || (index == 0 && name_is_hidden(name)) {
+			if len(name) > NAME_MOST || (index == 0 && !g_wallpapers && name_is_hidden(name)) {
 				continue
 			}
 			item_add({tab = .Apps, folder = index}, name)
@@ -121,6 +126,9 @@ name_is_hidden :: proc "contextless" (name: string) -> bool {
 args_read :: proc "contextless" () {
 	at := 0
 	for arg in proto.arg_next(&at) {
+		if arg == "wallpapers" {
+			g_wallpapers = true
+		}
 		number: u64
 		digits := 0
 		for digits < len(arg) && arg[digits] >= '0' && arg[digits] <= '9' && number <= u64(max(u32)) {
@@ -177,6 +185,9 @@ key_handle :: proc "contextless" (key: u8) {
 	case '\n':
 		choose()
 	case '\t':
+		if g_wallpapers {
+			break
+		}
 		g_tab = Tab((int(g_tab) + 1) % len(Tab))
 		matches_find()
 	case keys.UP:
@@ -216,7 +227,7 @@ choose :: proc "contextless" () {
 	name := item_name(item)
 	switch item.tab {
 	case .Apps:
-		if item.folder == 0 {
+		if item.folder == 0 && !g_wallpapers {
 			// Volumes may list in capitals, but a program of the system is called in lower case.
 			for &character in item.name[:item.length] {
 				character = lower(character)
@@ -226,13 +237,20 @@ choose :: proc "contextless" () {
 		}
 		file: [NAME_MOST + 4]u8
 		count := copy(file[:], name)
-		count += copy(file[count:], ".exe")
-		proto.run_begin({})
+		count += copy(file[count:], ".png" if g_wallpapers else ".exe")
+		proto.run_begin({.Wallpaper} if g_wallpapers else {})
+		if g_wallpapers {
+			proto.run_add("wallpaper")
+		}
 		proto.run_give(&app.g_folders[item.folder].files, string(file[:count]))
 		proto.run_end()
 		if error := proto.request(.Run); error != .None {
 			g_wrong = proto.fs_error_text(error)
 			return
+		}
+		if g_wallpapers {
+			app.g_trouble_count = 0
+			return // it stays, to try another one
 		}
 	case .Windows:
 		digits: [20]u8
@@ -262,7 +280,7 @@ draw :: proc "contextless" () {
 	}
 
 	if g_match_count == 0 && g_list_rows > 0 {
-		app.put(app.row(1), 3, "No matches", theme.MUTED)
+		app.put(app.row(1), 3, "No PNG pictures in /wallpapers" if g_wallpapers && g_query_length == 0 else "No matches", theme.MUTED)
 	}
 	for line in 0 ..< min(g_list_rows, g_match_count - g_top) {
 		match := g_top + line
@@ -285,19 +303,23 @@ item_draw :: proc "contextless" (cells: []font.Cell, item: ^Item) {
 	name := item_name(item)
 	text: [NAME_MOST]u8
 	for i in 0 ..< len(name) {
-		text[i] = lower(name[i]) if item.tab == .Apps else name[i]
+		text[i] = lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
 	}
 	// Put as a whole, so that characters of more than one byte stay together.
 	app.put(cells[:max(end - 1, 0)], 3, string(text[:len(name)]), theme.FG)
 }
 
 status_draw :: proc "contextless" (cells: []font.Cell) {
-	if g_wrong != "" {
-		app.put(cells, 1, g_wrong, theme.ERR)
+	if wrong := g_wrong if g_wrong != "" else string(app.g_trouble[:app.g_trouble_count]); wrong != "" {
+		app.put(cells, 1, wrong, theme.ERR)
 		return
 	}
 	column := 1
 	for title, tab in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
+		if g_wallpapers {
+			column = app.put(cells, 1, "Wallpapers", theme.ACCENT)
+			break
+		}
 		column = app.put(cells, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2
 	}
 	column = max(len(cells) - 13, column)

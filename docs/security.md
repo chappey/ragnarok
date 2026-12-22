@@ -27,7 +27,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **3.5** Rights to a handle can only be taken away (Kernel ABI 2.3). A task cannot be passed on, and the right to stop a program is with whoever started it.
 - **3.6** What fails is refused. If any step of giving a program something goes wrong, it does not start, and a service is tried again later. No error is dropped on the way, and no handle 0 is passed on as if it were one.
 - **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager, and another terminal can start one.
-- **3.8** The window manager can do four things and no more: open a program from a fixed table in `init` (`terminal`, `files`, `launcher`, `sysmon`), end the program behind one of its windows, restart, and power off. What the four get is in the table, not in the request.
+- **3.8** The window manager can do four things and no more: open a program from a fixed table in `init` (`terminal`, `files`, `launcher`, `sysmon`, the choice of a wallpaper, `screenshot`), end the program behind one of its windows, restart, and power off. What those get is in the table, not in the request.
 
 | Program | Besides a window |
 |---|---|
@@ -35,10 +35,14 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 | `files` | All volumes, `Launch` |
 | `launcher` | The folder `programs` of each volume, `Launch` |
 | `sysmon` | Telemetry |
+| `launcher` for wallpapers | The folder `wallpapers` of each volume, `Launch`, `Wallpaper` |
+| `screenshot` | No window. The folder `screenshots` of one volume, one picture of the screen |
+| `wallpaper` | No window. The one file, one picture to fill |
 | `edit`, `imgview` from `files` | The one file, and for `edit` the clipboard |
 | Any other | What was named with `run` |
 
 - **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.8). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
+- **3.10** The window manager reads no picture file. A program with the right to `Wallpaper` can have another one started that gets exactly one file, only to be read, and memory for a picture as large as the screen, and no window, network, clipboard or further right: `init` refuses anything more. A bad file can at worst end that program or make it draw something wrong. The window manager checks the size it is told against the memory it has, and copies pixels (Services 17).
 
 ## 4 Memory
 
