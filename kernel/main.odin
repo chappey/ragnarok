@@ -45,6 +45,10 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 	arch.cli()
 	arch.tsc_init()
+	if !arch.tsc_calibrate(acpi.g_timer_port) {
+		base.log_line("PANIC", "The ACPI timer does not run, so there is no clock")
+		arch.poweroff()
+	}
 	arch.interrupts_init()
 	base.log_line("INFO", "Interrupts on, timer at 1000 Hz")
 

@@ -10,6 +10,7 @@ foreign {
 	outb     :: proc "c" (port: u16, val: u8) ---
 	inw      :: proc "c" (port: u16) -> u16 ---
 	outw     :: proc "c" (port: u16, val: u16) ---
+	inl      :: proc "c" (port: u16) -> u32 ---
 	config_read32     :: proc "c" (address: u64) -> u32 ---
 	config_write32    :: proc "c" (address: u64, value: u32) ---
 	cli               :: proc "c" () ---

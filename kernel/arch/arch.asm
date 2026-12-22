@@ -34,6 +34,12 @@ arch_outw:
     out dx, ax
     ret
 
+global arch_inl
+arch_inl:
+    mov dx, cx
+    in eax, dx
+    ret
+
 ; PCI Express configuration space. AMD processors require eax as the data register, which a
 ; compiler does not promise. https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/pci_x86.h
 global arch_config_read32

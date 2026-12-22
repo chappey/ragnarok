@@ -21,7 +21,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Boot | A UEFI application that leaves boot services and never returns |
 | Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
 | Interrupts | Exceptions, and a 1000 Hz tick through the 8259 PIC and the PIT |
-| Time | The TSC, calibrated once against the PIT |
+| Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, polled, read only |
 | Input | One USB boot keyboard on the first xHCI controller, polled; COM1 |
 | Screen | A 640x480 16-color canvas scaled onto the UEFI framebuffer |

@@ -1,6 +1,7 @@
 /*
 Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
-Others call init, before the firmware is left, then poweroff, and read g_mcfg.
+Others call init, before the firmware is left, then poweroff,
+and read g_mcfg and g_timer_port.
 */
 package acpi
 
@@ -23,6 +24,8 @@ g_slp_typa: u16
 @(private)
 g_slp_typb: u16
 g_ready:    bool
+
+g_timer_port: u16 // the power management timer, 0 when the machine has none
 
 g_mcfg: base.Reader // the table's entries, or empty when the machine has none
 
@@ -121,9 +124,12 @@ parse_fadt :: proc "contextless" (table: base.Reader) {
 	r.at = 64
 	pm1a := u16(base.reader_read(&r, u32)) // PM1a_CNT_BLK
 	pm1b := u16(base.reader_read(&r, u32)) // PM1b_CNT_BLK
+	r.at = 76
+	timer := u16(base.reader_read(&r, u32)) // PM_TMR_BLK
 	if r.failed {
 		return
 	}
+	g_timer_port = timer
 	r.at = 140
 	if x_dsdt := base.reader_read(&r, u64); x_dsdt != 0 {
 		dsdt = x_dsdt
@@ -134,6 +140,10 @@ parse_fadt :: proc "contextless" (table: base.Reader) {
 	}
 	if port := read_port(&r); port != 0 { // X_PM1b_CNT_BLK
 		pm1b = port
+	}
+	r.at = 208
+	if port := read_port(&r); port != 0 { // X_PM_TMR_BLK
+		g_timer_port = port
 	}
 	if pm1a == 0 {
 		return
