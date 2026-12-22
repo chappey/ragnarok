@@ -39,10 +39,11 @@ Set :: struct {
 
 // Goes to a place that an earlier look at this directory has given, unless it is there.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
-	if u64(d.index) == index {
+	wanted := int(min(index, DIR_BYTES_MOST / ENTRY_BYTES)) // never the -1 of a place that is not known
+	if d.index == wanted {
 		return true
 	}
-	d^ = {file = d.file, index = int(min(index, DIR_BYTES_MOST / ENTRY_BYTES))}
+	d^ = {file = d.file, index = wanted}
 	offset := u64(d.index) * ENTRY_BYTES
 	if within := offset % u64(g_volume.sector_size); within != 0 {
 		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))

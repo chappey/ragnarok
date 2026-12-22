@@ -32,10 +32,11 @@ entry_name :: proc "contextless" (e: ^Entry) -> string {
 
 // Goes to a place that an earlier look at this directory has given, unless it is there.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
-	if u64(d.index) == index {
+	wanted := int(min(index, DIR_ENTRIES_MOST)) // never the -1 of a place that is not known
+	if d.index == wanted {
 		return true
 	}
-	d^ = {file = d.file, index = int(min(index, DIR_ENTRIES_MOST))}
+	d^ = {file = d.file, index = wanted}
 	offset := u64(d.index) * size_of(Dir_Entry)
 	if within := offset % u64(g_volume.sector_size); within != 0 {
 		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))
