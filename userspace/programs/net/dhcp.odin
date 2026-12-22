@@ -27,6 +27,13 @@ Dhcp_State :: enum u8 {
 	Renewing,
 }
 
+Dhcp_Offer :: struct {
+	kind:                   Dhcp_Kind,
+	lease:                  V4,
+	server:                 [4]u8,
+	seconds, renew, rebind: u64, // how long, and when to ask for more; 0: it does not say
+}
+
 g_dhcp: struct {
 	state:            Dhcp_State,
 	tries:            uint,
@@ -112,12 +119,46 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 	if header.operation != 2 || header.id != u32be(d.id) || header.cookie != DHCP_COOKIE || string(header.client_mac[:6]) != string(g_card.mac[:]) {
 		return
 	}
-	// https://www.rfc-editor.org/rfc/rfc2132.html#section-2
-	kind: Dhcp_Kind
-	lease := V4{address = header.yours}
-	server: [4]u8
-	seconds, renew, rebind: u64
-	options := data[size_of(Dhcp):]
+	offer, read := dhcp_options_read(data[size_of(Dhcp):])
+	if !read {
+		return
+	}
+	lease, seconds := offer.lease, offer.seconds
+	lease.address = header.yours
+
+	#partial switch offer.kind {
+	case .Offer:
+		if d.state == .Selecting && lease.address != {} && offer.server != {} {
+			d.state = .Requesting
+			d.offered, d.server = lease.address, offer.server
+			d.tries, d.due = 0, 0
+		}
+	case .Ack:
+		mask := u32(transmute(u32be)lease.mask)
+		first := lease.address[0]
+		if (d.state != .Requesting && d.state != .Renewing) || seconds == 0 || first == 0 || first == 127 || first >= 224 ||
+		   ~mask & (~mask + 1) != 0 { // the mask has a hole
+			return
+		}
+		address_set(lease)
+		d.server = offer.server
+		d.state = .Bound
+		d.renew = d.requested + (offer.renew if offer.renew != 0 && offer.renew < seconds else seconds / 2)
+		d.rebind = d.requested + (offer.rebind if offer.rebind != 0 && offer.rebind < seconds else seconds / 8 * 7)
+		d.end = d.requested + seconds
+		d.due = d.renew
+	case .Nak:
+		if d.state == .Requesting || d.state == .Renewing {
+			address_set({})
+			d.state = .Selecting
+			d.tries, d.due = 0, 0
+		}
+	}
+}
+
+// All that we understand; the address is not among them. https://www.rfc-editor.org/rfc/rfc2132.html#section-2
+dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: bool) {
+	options := data
 	for len(options) > 0 && options[0] != 255 {
 		if options[0] == 0 {
 			options = options[1:]
@@ -131,46 +172,18 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		copy(number[:], value)
 		time := u64(transmute(u32be)number) * SECOND
 		switch options[0] {
-		case 1:  lease.mask = number
-		case 3:  lease.router = number
-		case 6:  lease.dns = mapped(number)
-		case 51: seconds = time
-		case 53: kind = Dhcp_Kind(number[0])
-		case 54: server = number
-		case 58: renew = time
-		case 59: rebind = time
+		case 1:  offer.lease.mask = number
+		case 3:  offer.lease.router = number
+		case 6:  offer.lease.dns = mapped(number)
+		case 51: offer.seconds = time
+		case 53: offer.kind = Dhcp_Kind(number[0])
+		case 54: offer.server = number
+		case 58: offer.renew = time
+		case 59: offer.rebind = time
 		}
 		options = options[2 + len(value):]
 	}
-
-	#partial switch kind {
-	case .Offer:
-		if d.state == .Selecting && lease.address != {} && server != {} {
-			d.state = .Requesting
-			d.offered, d.server = lease.address, server
-			d.tries, d.due = 0, 0
-		}
-	case .Ack:
-		mask := u32(transmute(u32be)lease.mask)
-		first := lease.address[0]
-		if (d.state != .Requesting && d.state != .Renewing) || seconds == 0 || first == 0 || first == 127 || first >= 224 ||
-		   ~mask & (~mask + 1) != 0 { // the mask has a hole
-			return
-		}
-		address_set(lease)
-		d.server = server
-		d.state = .Bound
-		d.renew = d.requested + (renew if renew != 0 && renew < seconds else seconds / 2)
-		d.rebind = d.requested + (rebind if rebind != 0 && rebind < seconds else seconds / 8 * 7)
-		d.end = d.requested + seconds
-		d.due = d.renew
-	case .Nak:
-		if d.state == .Requesting || d.state == .Renewing {
-			address_set({})
-			d.state = .Selecting
-			d.tries, d.due = 0, 0
-		}
-	}
+	return offer, true
 }
 
 // Takes on an address, or none, and shows it as the status of the service.
