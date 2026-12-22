@@ -1,17 +1,20 @@
 package net
 
+import "base:intrinsics"
 import "lib:crypto/certificate"
 import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:crypto/kem"
 import "lib:proto"
 
-// TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-GCM and
-// ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
+// TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, alone and with
+// ML-KEM-768 (RFC 10024), AES-GCM and ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
 SEALED_BYTES_MOST  :: RECORD_BYTES_MOST + 256 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2
 MESSAGE_BYTES_MOST :: 64 * 1024 // our choice: a server's certificates take a tenth of it
+COOKIE_BYTES_MOST  :: 4096 // our choice: the few that there are have about a hundred
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.1
 Content :: enum u8 {
@@ -32,6 +35,7 @@ Message :: enum u8 {
 	Certificate_Verify   = 15,
 	Finished             = 20,
 	Key_Update           = 24,
+	Message_Hash         = 254, // never sent
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.2
@@ -42,10 +46,12 @@ Alert :: enum u8 {
 	Handshake_Failure = 40,
 	Bad_Certificate   = 42,
 	Expired           = 45,
+	Illegal           = 47,
 	Unknown_Authority = 48,
 	Decode_Error      = 50,
 	Decrypt_Error     = 51,
 	Old_Version       = 70,
+	Internal          = 80,
 	Unsupported       = 110,
 }
 
@@ -62,6 +68,26 @@ suites := [?]Suite {
 	{0x1302, .Aes_256_Gcm, .Sha384, "TLS_AES_256_GCM_SHA384"},
 	{0x1301, .Aes_128_Gcm, .Sha256, "TLS_AES_128_GCM_SHA256"},
 	{0x1303, .Chacha20_Poly1305, .Sha256, "TLS_CHACHA20_POLY1305_SHA256"},
+}
+
+// The ways to agree on a secret, the best first. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.7
+Group :: struct {
+	number: u16be,
+	hybrid: bool, // ML-KEM-768 before X25519, so that both have to fail
+	name:   string,
+}
+
+@(rodata)
+groups := [?]Group {
+	{0x11EC, true, "X25519MLKEM768"}, // https://www.rfc-editor.org/rfc/rfc10024.html#section-7.1
+	{29, false, "X25519"},
+}
+
+// Our side of it, for one handshake
+g_exchange: struct {
+	secret:      [32]u8, // X25519, by itself or as the second half
+	kem_public:  kem.Public_Key,
+	kem_private: kem.Private_Key,
 }
 
 // As long as the hash of the suite; the rest of it means nothing.
@@ -93,6 +119,10 @@ g_tls: struct {
 	message_count: int, // bytes that have arrived
 	message_used:  int, // and those of the last message returned
 	sealed:        [5 + SEALED_BYTES_MOST]u8,
+	last:          struct { // the last connection that was secure, for `net`
+		group: ^Group,
+		suite: ^Suite,
+	},
 }
 
 NOT_ALLOWED  :: "The server sent something it may not"
@@ -426,18 +456,20 @@ random_bytes :: proc "contextless" () -> [32]u8 {
 
 handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	t := &g_tls
-	secret := random_bytes()
-	session := random_bytes()
-	hello_send(name, curve.x25519_public(secret), session) or_return
-	peer := hello_in(session) or_return
-	shared_secret, good := curve.x25519(secret, peer)
-	if !good {
-		return tls_fail(.Handshake_Failure, "The server's key is worthless")
+	exchange_begin()
+	// Only the best share goes out at once: the other server says that it wants the other one.
+	hello := Hello{random = random_bytes(), session = random_bytes(), group = &groups[0]}
+	hello_send(name, &hello) or_return
+	share, retry := hello_in(&hello, false) or_return
+	if retry {
+		hello_send(name, &hello) or_return
+		share, retry = hello_in(&hello, true) or_return
 	}
+	shared, count := exchange_end(hello.group, share) or_return
 
 	zero: Secret
 	early := hash.hkdf_extract(t.suite.hash, nil, whole(&zero))
-	stage := secret_next(&early, shared_secret[:])
+	stage := secret_next(&early, shared[:count])
 	in_secret, out_secret := secret_derive(&stage, "s hs traffic"), secret_derive(&stage, "c hs traffic")
 	message_is_last() or_return
 	traffic_start(&t.in_, in_secret)
@@ -467,6 +499,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	message_send(finished[:4 + copy(finished[4:], whole(&proof))]) or_return
 	traffic_start(&t.in_, in_next)
 	traffic_start(&t.out, out_next)
+	t.last = {hello.group, t.suite}
 	return true
 }
 
@@ -477,23 +510,31 @@ finished_make :: proc "contextless" (secret: ^Secret) -> Secret {
 	return hash.hmac(g_tls.suite.hash, whole(&key), whole(&sum))
 }
 
+// What one ClientHello says that the next one may have to say again
+Hello :: struct {
+	random:  [32]u8,
+	session: [32]u8,
+	group:   ^Group, // of the share
+	cookie:  []u8, // what the server wants back, in the second one only
+}
+
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.2
-hello_send :: proc "contextless" (name: string, public: [32]u8, session: [32]u8) -> bool {
-	@(static) bytes: [512]u8
+hello_send :: proc "contextless" (name: string, hello: ^Hello) -> bool {
+	@(static) bytes: [512 + size_of(kem.Public_Key) + COOKIE_BYTES_MOST]u8
 	at := 0
 	add :: proc "contextless" (at: ^int, data: []u8) {
 		at^ += copy(bytes[at^:], data)
 	}
-	number := random_bytes()
-	public, session := public, session
+	add_number :: proc "contextless" (at: ^int, number: int) {
+		add(at, {u8(number >> 8), u8(number)})
+	}
 	add(&at, {u8(Message.Client_Hello), 0, 0, 0, 3, 3})
-	add(&at, number[:])
+	add(&at, hello.random[:])
 	add(&at, {32})
-	add(&at, session[:])
-	add(&at, {0, len(suites) * 2})
+	add(&at, hello.session[:])
+	add_number(&at, len(suites) * 2)
 	for &suite in suites {
-		number := transmute([2]u8)suite.number
-		add(&at, number[:])
+		add_number(&at, int(suite.number))
 	}
 	add(&at, {1, 0}) // no compression
 	start := at
@@ -502,61 +543,175 @@ hello_send :: proc "contextless" (name: string, public: [32]u8, session: [32]u8)
 	add(&at, {0, 0, 0, n + 5, 0, n + 3, 0, 0, n})
 	add(&at, transmute([]u8)name)
 	add(&at, {0, 43, 0, 3, 2, 3, 4}) // TLS 1.3 only
-	add(&at, {0, 10, 0, 4, 0, 2, 0, 29}) // X25519
+	add(&at, {0, 10, 0, 2 * len(groups) + 2, 0, 2 * len(groups)})
+	for &group in groups {
+		add_number(&at, int(group.number))
+	}
 	add(&at, {0, 13, 0, len(SIGNATURE_ALGORITHMS) + 2, 0, len(SIGNATURE_ALGORITHMS)})
 	add(&at, SIGNATURE_ALGORITHMS[:])
-	add(&at, {0, 51, 0, 38, 0, 36, 0, 29, 0, 32})
+	if len(hello.cookie) > 0 { // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.2
+		add(&at, {0, 44})
+		add_number(&at, len(hello.cookie) + 2)
+		add_number(&at, len(hello.cookie))
+		add(&at, hello.cookie)
+	}
+	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.8
+	size := 32 + (size_of(kem.Public_Key) if hello.group.hybrid else 0)
+	add(&at, {0, 51})
+	add_number(&at, size + 6)
+	add_number(&at, size + 4)
+	add_number(&at, int(hello.group.number))
+	add_number(&at, size)
+	if hello.group.hybrid { // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.1
+		add(&at, g_exchange.kem_public[:])
+	}
+	public := curve.x25519_public(g_exchange.secret)
 	add(&at, public[:])
 	bytes[start], bytes[start + 1] = u8((at - start - 2) >> 8), u8(at - start - 2)
 	return message_send(bytes[:at])
 }
 
-// Reads the server's choice and returns its key. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.3
-hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
+/*
+Reads the server's choice and returns its share, which stays until the next message.
+https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.3
+Or the server wants another ClientHello: then `hello` is changed to that, and `retry` is set.
+https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.4
+*/
+hello_in :: proc "contextless" (hello: ^Hello, again: bool) -> (share: []u8, retry, ok: bool) {
 	RETRY :: "\xCF\x21\xAD\x74\xE5\x9A\x61\x11\xBE\x1D\x8C\x02\x1E\x65\xB8\x91\xC2\xA2\x11\x16\x7A\xBB\x8C\x5E\x07\x9E\x09\xE2\xC8\xA8\x33\x9C"
-	session := session
-	body := message_want(.Server_Hello) or_return
+	NOT_OFFERED :: "The server chose something that we did not offer"
+	kind, message := message_read() or_return
+	if kind != .Server_Hello {
+		tls_fail(.Unexpected, OUT_OF_ORDER)
+		return
+	}
+	body := Reader{data = message[4:]}
 	version := take_number(&body, 2)
-	number := take(&body, 32)
+	retry = string(take(&body, 32)) == RETRY
 	echo := take_sized(&body, 1)
 	suite, compression := take_number(&body, 2), take_number(&body, 1)
 	extensions := Reader{data = take_sized(&body, 2)}
-	if string(number) == RETRY {
-		return {}, tls_fail(.Handshake_Failure, "The server wants a key exchange that we do not have")
-	}
-	chosen, keys := 0, 0
+	chosen, group := 0, 0
+	cookie: []u8
+	seen: bit_set[0 ..< 64]
 	strange := false // something we did not ask about, unless the server is older than that
 	for len(extensions.data) > 0 && !extensions.failed {
 		kind := take_number(&extensions, 2)
 		value := Reader{data = take_sized(&extensions, 2)}
-		switch kind {
-		case 43:
+		switch {
+		case kind == 43:
 			chosen = take_number(&value, 2)
-		case 51:
-			group := take_number(&value, 2)
-			key := take_sized(&value, 2)
-			if group == 29 && len(key) == 32 {
-				keys += 1
-				copy(public[:], key)
+		case kind == 51:
+			group = take_number(&value, 2)
+			if !retry {
+				share = take_sized(&value, 2)
 			}
+		case kind == 44 && retry:
+			cookie = take_sized(&value, 2)
+			extensions.failed |= len(cookie) == 0
 		case:
 			strange = true
 			continue
 		}
-		if !read_whole(&value) {
+		if !read_whole(&value) || kind in seen {
 			extensions.failed = true
 		}
+		seen += {kind}
 	}
-	if !read_whole(&extensions) || !read_whole(&body) {
-		return {}, tls_fail(.Decode_Error, MALFORMED)
+	switch {
+	case !read_whole(&extensions) || !read_whole(&body):
+		tls_fail(.Decode_Error, MALFORMED)
+		return
+	case chosen != 0x0304:
+		tls_fail(.Old_Version, "The server only knows an older TLS")
+		return
+	case strange:
+		tls_fail(.Unsupported, NOT_ALLOWED)
+		return
+	case retry && again:
+		tls_fail(.Unexpected, "The server asks for a third try")
+		return
 	}
-	if chosen != 0x0304 {
-		return {}, tls_fail(.Old_Version, "The server only knows an older TLS")
+	first := g_tls.suite
+	if version != 0x0303 || string(echo) != string(hello.session[:]) || compression != 0 || !suite_choose(suite) || again && g_tls.suite != first {
+		tls_fail(.Illegal, NOT_OFFERED)
+		return
 	}
-	if strange || version != 0x0303 || string(echo) != string(session[:]) || compression != 0 || keys != 1 || !suite_choose(suite) {
-		return {}, tls_fail(.Handshake_Failure, "The server chose something that we did not offer")
+	if !retry {
+		if group != int(hello.group.number) {
+			tls_fail(.Illegal, NOT_OFFERED)
+			return
+		}
+		transcript_add(message)
+		return share, false, true
 	}
-	return public, true
+
+	// It has to want something else than what it got.
+	if 51 in seen {
+		wanted: ^Group
+		for &one in groups {
+			if int(one.number) == group && &one != hello.group {
+				wanted = &one
+			}
+		}
+		if wanted == nil {
+			tls_fail(.Illegal, "The server wants a key exchange that we do not have")
+			return
+		}
+		hello.group = wanted
+	} else if cookie == nil {
+		tls_fail(.Illegal, "The server asks for the same again")
+		return
+	}
+	if len(cookie) > COOKIE_BYTES_MOST {
+		tls_fail(.Illegal, "The server's cookie is too long")
+		return
+	}
+	hello.cookie = cookie
+	message_is_last() or_return
+	// The first ClientHello only counts by its hash. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.1
+	sum := transcript_sum()
+	transcript_begin()
+	transcript_add({u8(Message.Message_Hash), 0, 0, u8(len(whole(&sum)))})
+	transcript_add(whole(&sum))
+	transcript_add(message)
+	return nil, true, true
+}
+
+// Makes both keys. Each is used for one connection only.
+exchange_begin :: proc "contextless" () {
+	x := &g_exchange
+	x.secret = random_bytes()
+	kem.key_make(random_bytes(), random_bytes(), &x.kem_public, &x.kem_private)
+}
+
+// Gets the secret out of the server's share. https://www.rfc-editor.org/rfc/rfc8446.html#section-7.4.2
+exchange_end :: proc "contextless" (group: ^Group, share: []u8) -> (shared: [64]u8, count: int, ok: bool) {
+	x := &g_exchange
+	defer intrinsics.mem_zero_volatile(x, size_of(x^))
+	share := share
+	if len(share) != 32 + (size_of(kem.Ciphertext) if group.hybrid else 0) {
+		tls_fail(.Illegal, "The server's key has a wrong length")
+		return
+	}
+	if group.hybrid { // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.3
+		secret, good := kem.decapsulate(&x.kem_private, share[:size_of(kem.Ciphertext)])
+		if !good {
+			tls_fail(.Internal, "Our own key is damaged")
+			return
+		}
+		share = share[size_of(kem.Ciphertext):]
+		count = copy(shared[:], secret[:])
+	}
+	peer: [32]u8
+	copy(peer[:], share)
+	secret, good := curve.x25519(x.secret, peer)
+	if !good {
+		tls_fail(.Illegal, "The server's key is worthless")
+		return
+	}
+	count += copy(shared[count:], secret[:])
+	return shared, count, true
 }
 
 suite_choose :: proc "contextless" (number: int) -> bool {

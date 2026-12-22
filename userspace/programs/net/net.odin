@@ -290,6 +290,13 @@ status :: proc "contextless" () {
 		}
 	}
 	sync_status()
+	if last := g_tls.last; last.group != nil {
+		put("\n  tls    ")
+		put(last.group.name)
+		put(", ")
+		put(last.suite.name)
+		put(" the last time")
+	}
 	put("\n  frames ")
 	put_number(g_received_read)
 	put(" in, ")

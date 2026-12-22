@@ -124,11 +124,13 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 10 TLS: `userspace/programs/net/tls.odin`
 
-- **10.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-256-GCM and SHA-384 if the server has it, or else AES-128-GCM or ChaCha20-Poly1305 with SHA-256. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
+- **10.1** TLS 1.3 only, as a client, for one connection at a time. The secret comes from X25519MLKEM768 (25.2) if the server has that, or else from X25519. The data is under AES-256-GCM and SHA-384 if the server has it, or else AES-128-GCM or ChaCha20-Poly1305 with SHA-256. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
 - **10.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
 - **10.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time is that of 4.9. If it is wrong, a good certificate can fail.
 - **10.4** A connection that ends before the server says so is an error, unless the page was complete.
-- **10.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
+- **10.5** Left out: earlier versions, resuming a session, early data, and certificates of our own.
+- **10.6** Only the share for X25519MLKEM768 is sent at once, as it is large and most servers want it. One that has only X25519 asks for that, which costs one more round trip. It may ask once, for something that we offered and did not send, and may have a cookie of up to 4 KiB sent back. Both hellos count for the check at the end, so nobody on the way can talk the two sides into the weaker one.
+- **10.7** `net` in the terminal shows the key exchange and the suite of the last connection that was secure.
 
 ## 11 Hashes: `userspace/lib/crypto/hash`
 
