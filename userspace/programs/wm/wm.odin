@@ -9,7 +9,6 @@ import "lib:font"
 import "lib:keys"
 import "lib:proto"
 import "lib:sys"
-import "lib:theme"
 
 WINDOWS :: 32 // our choice
 
@@ -104,7 +103,7 @@ messages_read :: proc "contextless" () {
 		case .Ended:
 			launcher_know()
 			if m.id == g_launcher && !m.failed {
-				launcher_answer(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
+				launcher_response(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
 			}
 		}
 	}
@@ -115,12 +114,20 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		if w.shared != nil {
 			continue
 		}
-		w = {shared = proto.connect(proto.Window, m), id = m.id, region = m.region, peer = m.peer, pages = u64(m.pages), clipboard = bool(m.clipboard)}
-		if w.shared == nil {
-			w = {}
+		shared := proto.connect(proto.Window, m)
+		if shared == nil {
 			return
 		}
-		w.copies, w.asks = w.shared.copies, w.shared.asks
+		w = {
+			shared    = shared,
+			id        = m.id,
+			region    = m.region,
+			peer      = m.peer,
+			pages     = u64(m.pages),
+			clipboard = bool(m.clipboard),
+			copies    = shared.copies,
+			asks      = shared.asks,
+		}
 		if m.overlay {
 			overlay_close()
 			focus_leave()
@@ -255,7 +262,7 @@ requests_send :: proc "contextless" () {
 	proto.request_begin(r.op)
 }
 
-// -- Programs, and the launcher: it sees what there is and answers with what the user chose. Services 5 --
+// -- Programs, and the launcher: it sees what there is and says what the user chose. Services 5 --
 
 g_launching: bool // the last request started a launcher
 g_launcher: u32 // the number of its run
@@ -281,14 +288,14 @@ windows_add :: proc "contextless" () {
 	}
 }
 
-// Its number is in the answer to the request, which the next one takes away.
+// Its number is in the response to the request, which the next one takes away.
 launcher_know :: proc "contextless" () {
 	if g_launching && !proto.request_busy() {
 		g_launcher, g_launching = proto.g_start.request.id, false
 	}
 }
 
-launcher_answer :: proc "contextless" (text: string) {
+launcher_response :: proc "contextless" (text: string) {
 	word, rest := text, ""
 	for i in 0 ..< len(text) {
 		if text[i] == ' ' {
@@ -381,5 +388,3 @@ text_draw :: proc "contextless" (to: font.Target, x, y: int, text: string, color
 	}
 	return x
 }
-
-#assert(theme.BORDER_SIZE == BORDER)

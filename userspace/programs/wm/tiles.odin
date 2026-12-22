@@ -27,7 +27,7 @@ Full :: enum {
 }
 
 GAP        :: theme.GAP_IN
-BORDER     :: 2
+BORDER     :: theme.BORDER_SIZE
 WORKSPACES :: 10
 
 g_nodes: [2 * WINDOWS]Node // 0 is no node
@@ -56,70 +56,73 @@ node_new :: proc "contextless" (node: Node) -> int {
 }
 
 // Puts `to` where `from` is in its tree.
-node_replace :: proc "contextless" (from, to, space: int) {
+node_replace :: proc "contextless" (from, to, workspace: int) {
 	parent := g_nodes[from].parent
 	g_nodes[to].parent = parent
 	if parent == 0 {
-		g_root[space] = to
+		g_root[workspace] = to
 	} else {
 		g_nodes[parent].child[0 if g_nodes[parent].child[0] == from else 1] = to
 	}
 }
 
 // Splits the tile that has the focus there, and takes it.
-tile_add :: proc "contextless" (w, space: int) {
-	if space == g_workspace {
+tile_add :: proc "contextless" (w, workspace: int) {
+	if workspace == g_workspace {
 		focus_leave()
 	}
 	leaf := node_new({window = w})
-	if g_root[space] == 0 {
-		g_root[space] = leaf
+	if g_root[workspace] == 0 {
+		g_root[workspace] = leaf
 	} else {
-		old := g_leaf[g_focus[space]]
-		node_arrange(g_root[space], area()) // it may not be on show
+		old := g_leaf[g_focus[workspace]]
+		node_arrange(g_root[workspace], area()) // it may not be on show
 		r := g_nodes[old].rect
 		above := node_new({stacked = r.w < r.h, share = 500})
-		node_replace(old, above, space)
+		node_replace(old, above, workspace)
 		g_nodes[above].child = {old, leaf}
 		g_nodes[old].parent, g_nodes[leaf].parent = above, above
 	}
-	g_leaf[w], g_where[w], g_focus[space], g_full[space] = leaf, space, w, .None
+	g_leaf[w] = leaf
+	g_where[w] = workspace
+	g_focus[workspace] = w
+	g_full[workspace] = .None
 	send(w, {kind = .Blur}) // it may remember keys from before we started again
-	if space == g_workspace {
+	if workspace == g_workspace {
 		focus_enter()
 	}
 }
 
 // Its neighbor in the tree gets the place, and the focus if it had that.
 tile_remove :: proc "contextless" (w: int) {
-	leaf, space := g_leaf[w], g_where[w]
+	leaf, workspace := g_leaf[w], g_where[w]
 	if leaf == 0 {
 		return // it was above the tiles
 	}
-	had := g_focus[space] == w
-	if had && space == g_workspace {
+	had := g_focus[workspace] == w
+	if had && workspace == g_workspace {
 		focus_leave()
 	}
 	above := g_nodes[leaf].parent
 	if above == 0 {
-		g_root[space] = 0
+		g_root[workspace] = 0
 	} else {
 		child := g_nodes[above].child
 		other := child[1] if child[0] == leaf else child[0]
-		node_replace(above, other, space)
+		node_replace(above, other, workspace)
 		g_nodes[above] = {}
 		for g_nodes[other].child[0] != 0 {
 			other = g_nodes[other].child[0]
 		}
 		if had {
-			g_focus[space] = g_nodes[other].window
+			g_focus[workspace] = g_nodes[other].window
 		}
 	}
 	g_nodes[leaf] = {}
 	g_leaf[w], g_rect[w] = 0, {}
 	if had {
-		g_full[space] = .None
-		if space == g_workspace {
+		g_full[workspace] = .None
+		if workspace == g_workspace {
 			focus_enter()
 		}
 	}
@@ -167,12 +170,18 @@ arrange :: proc "contextless" () {
 	case .Maximized:  g_rect[w] = inner(area())
 	}
 	if g_overlay >= 0 {
-		size := [2]int{min(MENU_COLUMNS * g_text.width, g_screen.w * 9 / 10), min(MENU_ROWS * g_text.height, g_screen.h * 8 / 10)}
-		g_rect[g_overlay] = {(g_screen.w - size.x) / 2, (g_screen.h - size.y) / 2, size.x, size.y}
+		width := min(MENU_COLUMNS * g_text.width, g_screen.w * 9 / 10)
+		height := min(MENU_ROWS * g_text.height, g_screen.h * 8 / 10)
+		g_rect[g_overlay] = {(g_screen.w - width) / 2, (g_screen.h - height) / 2, width, height}
 	}
 	for r, i in g_rect {
-		if t := g_windows[i].shared; t != nil && r.w > 0 && (t.width != u32(r.w) || t.height != u32(r.h)) {
-			t.text_size, t.width, t.height = u32(g_text.size), u32(r.w), u32(r.h)
+		t := g_windows[i].shared
+		if t == nil || r.w <= 0 {
+			continue
+		}
+		width, height := u32(r.w), u32(r.h)
+		if t.width != width || t.height != height {
+			t.text_size, t.width, t.height = u32(g_text.size), width, height
 			sys.event_raise(g_windows[i].peer)
 		}
 	}

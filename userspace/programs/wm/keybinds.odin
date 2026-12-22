@@ -53,7 +53,8 @@ handle :: proc "contextless" (event: proto.Event) {
 		send(key_window(), event)
 	case .Motion:
 		was := g_pointer
-		g_pointer = {clamp(was.x + int(event.x), 0, g_screen.w - 1), clamp(was.y + int(event.y), 0, g_screen.h - 1)}
+		g_pointer.x = clamp(was.x + int(event.x), 0, g_screen.w - 1)
+		g_pointer.y = clamp(was.y + int(event.y), 0, g_screen.h - 1)
 		dirty_add(pointer_rect(was))
 		dirty_add(pointer_rect(g_pointer))
 		if g_menu != .None {
@@ -127,20 +128,7 @@ handle_keybind :: proc "contextless" (key: u8) {
 			}
 		}
 	case KEY_H, KEY_J, KEY_K, KEY_L:
-		direction := [2]int{-1, 0} if key == KEY_H else {0, 1} if key == KEY_J else {0, -1} if key == KEY_K else {1, 0}
-		if control {
-			tile_resize(w, direction)
-			if g_repeat_us == 0 {
-				g_repeat_key, g_repeat_us = key, proto.now_us() + 400_000 // our choice
-			}
-		} else if to := neighbor(w, direction); to >= 0 {
-			if shift {
-				tiles_swap(w, to)
-				arrange()
-			} else {
-				focus(to)
-			}
-		}
+		direction_handle(key, w, shift, control)
 	case KEY_1 ..< KEY_1 + WORKSPACES:
 		workspace := int(key - KEY_1)
 		if !shift {
@@ -168,3 +156,31 @@ handle_keybind :: proc "contextless" (key: u8) {
 	}
 }
 #assert(WORKSPACES == 10)
+
+// Resizes the tile, swaps it with the one to that side, or moves the focus there.
+direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
+	direction: [2]int
+	switch key {
+	case KEY_H: direction = {-1, 0}
+	case KEY_J: direction = {0, 1}
+	case KEY_K: direction = {0, -1}
+	case KEY_L: direction = {1, 0}
+	}
+	if control {
+		tile_resize(w, direction)
+		if g_repeat_us == 0 {
+			g_repeat_key, g_repeat_us = key, proto.now_us() + 400_000 // our choice
+		}
+		return
+	}
+	to := neighbor(w, direction)
+	if to < 0 {
+		return
+	}
+	if shift {
+		tiles_swap(w, to)
+		arrange()
+	} else {
+		focus(to)
+	}
+}
