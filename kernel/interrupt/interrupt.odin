@@ -20,6 +20,8 @@ Vector :: struct {
 
 g_vectors: [256]Vector // as many as the processor has
 
+g_program_interrupted: proc "contextless" () // runs before a program goes on
+
 g_counts: [][256]u64 // by core, then by vector
 g_cores: []u32 // the APIC ID of every usable core, this one first
 
@@ -192,5 +194,8 @@ interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	arch.apic_end() // before the handler, as that may go on with another thread
 	if vector := g_vectors[f.vector]; vector.handler != nil {
 		vector.handler(vector.argument)
+	}
+	if f.cs & 3 != 0 {
+		g_program_interrupted()
 	}
 }

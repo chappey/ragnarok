@@ -162,6 +162,6 @@ A nugget is one isolated program: Ring 3, one thread, and page tables of its own
 - **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for a signal, `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
 - **13.4 Handles:** indexes into a small table of signals that is filled at the start. There is nothing else a nugget can name.
 - **13.5 Talking:** through the shared memory. A signal passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
-- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its signals are raised, so whoever waits for it finds out. There is no call to exit.
-- **13.7 Registers:** SSE is kept across switches. AVX is off. The x87 registers are not kept, nor hidden from the next nugget.
-- **13.8 Limits:** a nugget that loops forever keeps its share of a core, as nothing can stop it from outside.
+- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its signals are raised, so whoever waits for it finds out. There is no call to exit. The kernel can also stop one from outside: a busy one ends at its next interrupt.
+- **13.7 Registers:** the x87 and SSE registers are kept across switches, and no nugget sees those of another. AVX is off.
+- **13.8 Restart:** an ended nugget can start again from the beginning, in the same memory. Whoever uses it decides so, and first clears the signals they share.

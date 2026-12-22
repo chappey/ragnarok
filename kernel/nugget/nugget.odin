@@ -7,6 +7,7 @@ package nugget
 import "base:intrinsics"
 import "../arch"
 import "../base"
+import "../interrupt"
 import "../memory"
 import "../thread"
 
@@ -21,12 +22,17 @@ STACK_AT  :: u64(1) << 30
 SHARED_AT :: u64(2) << 30
 
 Nugget :: struct {
-	name:    string,
-	handles: [HANDLES_MOST]^thread.Signal,
-	ended:   bool,
-	entry:   u64, // addresses of its own
-	stack:   u64,
-	shared:  u64,
+	name:     string,
+	handles:  [HANDLES_MOST]^thread.Signal,
+	ended:    bool,
+	stopping: bool,
+	thread:   u32, // 0 if it could never be started
+	file:     []u8,
+	image:    []u8, // where the kernel sees its memory
+	stack:    []u8,
+	entry:    u64, // addresses of its own
+	top:      u64,
+	shared:   u64,
 }
 
 @(private)
@@ -39,55 +45,92 @@ Call :: enum u64 {
 // for and raise the signals in `handles`, by their index. Only during boot, after all drivers.
 start :: proc "contextless" (name: string, file: []u8, shared: []u8, handles: []^thread.Signal) -> ^Nugget {
 	n := &memory.boot_push(Nugget, 1)[0]
-	n.name = name
+	n.name, n.file = name, file
+	interrupt.g_program_interrupted = stopping_check
 	copy(n.handles[:], handles)
 	space := memory.space_create()
-	if !image_load(n, space, file) ||
+	if !image_map(n, space) ||
 	   !memory.space_map(space, n.shared, u64(uintptr(raw_data(shared))), u64(len(shared)), .Write) {
 		base.log_line("WARN", "Nugget: an image that cannot be loaded")
 		n.ended = true
 		return n
 	}
-	thread.start(name, enter, space = space, argument = n)
+	image_fill(n)
+	n.thread = thread.start(name, enter, space = space, argument = n)
 	return n
+}
+
+// Ends a nugget from outside and returns once it has: at its next interrupt if it is busy, and as
+// its signals are raised if it waits.
+stop :: proc "contextless" (n: ^Nugget) {
+	if n.thread == 0 {
+		return
+	}
+	intrinsics.atomic_store(&n.stopping, true)
+	handles_raise(n)
+	for !thread.has_ended(n.thread) {
+		thread.sleep_ms(1)
+	}
+}
+
+// Starts a stopped nugget from the beginning, in the memory it had. What it shares stays as it is.
+restart :: proc "contextless" (n: ^Nugget) {
+	if n.thread == 0 || !thread.has_ended(n.thread) {
+		return
+	}
+	image_fill(n)
+	n.stopping = false
+	intrinsics.atomic_store(&n.ended, false)
+	thread.restart(n.thread)
 }
 
 // Sections and nothing else: no imports and no relocations.
 @(private)
-image_load :: proc "contextless" (n: ^Nugget, space: u64, file: []u8) -> bool {
-	pe := base.pe_open(file) or_return
+image_map :: proc "contextless" (n: ^Nugget, space: u64) -> bool {
+	pe := base.pe_open(n.file) or_return
 	if pe.size == 0 || u64(pe.size) > STACK_AT - memory.PAGE_SIZE || pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
 		return false
 	}
-	image := memory.boot_push_pages(pages(u64(pe.size)))
+	n.image = pages_push(u64(pe.size))
 	for s in base.pe_section_next(&pe) {
 		if s.offset % memory.PAGE_SIZE != 0 || u64(s.offset) + u64(s.size) > u64(pe.size) ||
-		   u64(s.file_offset) + u64(s.file_size) > u64(len(file)) || (s.executable && s.writable) {
+		   u64(s.file_offset) + u64(s.file_size) > u64(len(n.file)) || (s.executable && s.writable) {
 			return false
 		}
-		physical := image + u64(s.offset)
-		copy(([^]u8)(uintptr(physical))[:s.size], file[s.file_offset:][:s.file_size])
+		physical := u64(uintptr(raw_data(n.image))) + u64(s.offset)
 		access := memory.Access.Execute if s.executable else .Write if s.writable else .Read
 		memory.space_map(space, pe.base + u64(s.offset), physical, u64(s.size), access) or_return
 	}
-	stack_pages := pages(pe.stack)
-	memory.space_map(space, pe.base + STACK_AT, memory.boot_push_pages(stack_pages), pe.stack, .Write) or_return
+	n.stack = pages_push(pe.stack)
+	memory.space_map(space, pe.base + STACK_AT, u64(uintptr(raw_data(n.stack))), pe.stack, .Write) or_return
 	n.entry = pe.base + u64(pe.entry)
-	n.stack = pe.base + STACK_AT + u64(stack_pages) * memory.PAGE_SIZE
+	n.top = pe.base + STACK_AT + u64(len(n.stack))
 	n.shared = pe.base + SHARED_AT
 	return !pe.sections.failed
 }
 
 @(private)
-pages :: proc "contextless" (bytes: u64) -> int {
-	return int((bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
+pages_push :: proc "contextless" (bytes: u64) -> []u8 {
+	pages := int((bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
+	return ([^]u8)(uintptr(memory.boot_push_pages(pages)))[:pages * memory.PAGE_SIZE]
+}
+
+// Puts the image, which image_map has checked, and an empty stack into the memory.
+@(private)
+image_fill :: proc "contextless" (n: ^Nugget) {
+	intrinsics.mem_zero(raw_data(n.image), len(n.image))
+	intrinsics.mem_zero(raw_data(n.stack), len(n.stack))
+	pe, _ := base.pe_open(n.file)
+	for s in base.pe_section_next(&pe) {
+		copy(n.image[s.offset:][:s.size], n.file[s.file_offset:][:s.file_size])
+	}
 }
 
 @(private)
 enter :: proc "contextless" () -> ! {
 	n := (^Nugget)(thread.argument())
 	// As after a call: an empty return address, and room for four arguments above it.
-	arch.program_enter(n.entry, n.stack - 40, n.shared)
+	arch.program_enter(n.entry, n.top - 40, n.shared)
 }
 
 // A system call. It comes from outside, so any number may be in it. Foundations 13.3
@@ -107,6 +150,14 @@ syscall_handler :: proc "c" (call: Call, handle: u64) {
 	case:
 		end("made a call that does not exist")
 	}
+	stopping_check()
+}
+
+@(private)
+stopping_check :: proc "contextless" () {
+	if n := (^Nugget)(thread.argument()); intrinsics.atomic_load(&n.stopping) {
+		end("was stopped")
+	}
 }
 
 has_ended :: proc "contextless" (n: ^Nugget) -> bool {
@@ -123,10 +174,15 @@ end :: proc "contextless" (why: string) -> ! {
 	base.log_puts(why)
 	base.log_putc('\n')
 	intrinsics.atomic_store(&n.ended, true)
+	handles_raise(n)
+	thread.end()
+}
+
+@(private)
+handles_raise :: proc "contextless" (n: ^Nugget) {
 	for signal in n.handles {
 		if signal != nil {
 			thread.raise(signal)
 		}
 	}
-	thread.end()
 }

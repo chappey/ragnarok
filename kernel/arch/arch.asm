@@ -152,7 +152,8 @@ arch_stack_switch:
     call rdx
     ud2
 
-; Saves what a call must keep, stores rsp at rcx, and goes on where the stack in rdx left off
+; Saves what a call must keep and all x87 and SSE registers, stores rsp at rcx, and goes on where
+; the stack in rdx left off. So no program finds the registers of another.
 global arch_stack_exchange
 arch_stack_exchange:
     push rbx
@@ -163,26 +164,12 @@ arch_stack_exchange:
     push r13
     push r14
     push r15
-    sub rsp, 10 * 16 + 8
-%assign i 0
-%assign j 6
-%rep 10
-    movaps [rsp + i * 16], xmm %+ j
-%assign i i + 1
-%assign j j + 1
-%endrep
-    stmxcsr [rsp + 160]
+    sub rsp, 512 + 8
+    fxsave64 [rsp]
     mov [rcx], rsp
     mov rsp, rdx
-    ldmxcsr [rsp + 160]
-%assign i 0
-%assign j 6
-%rep 10
-    movaps xmm %+ j, [rsp + i * 16]
-%assign i i + 1
-%assign j j + 1
-%endrep
-    add rsp, 10 * 16 + 8
+    fxrstor64 [rsp]
+    add rsp, 512 + 8
     pop r15
     pop r14
     pop r13

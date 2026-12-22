@@ -20,7 +20,6 @@ g_fat: ^nugget.Nugget
 g_fat_shared: ^fat_shared.Shared
 g_fat_asked, g_fat_answered: thread.Signal
 g_fat_partition: ^block.Partition // the only one it can read from now
-g_fat_lost: bool // it did not keep to its turn, so its next answer could be to an old question
 
 fat_start :: proc "contextless" () {
 	@(static, rodata) image := #load("../build/fat.exe")
@@ -36,19 +35,22 @@ fat_ask :: proc "contextless" (step: fat_shared.Step) -> bool {
 	s := g_fat_shared
 	s.step = step
 	end := arch.tsc_us() + FAT_US
-	for !g_fat_lost && !nugget.has_ended(g_fat) {
+	asking: for !nugget.has_ended(g_fat) {
 		thread.raise(&g_fat_asked)
-		g_fat_lost = !thread.wait(&g_fat_answered, end)
-		if g_fat_lost || nugget.has_ended(g_fat) {
+		if !thread.wait(&g_fat_answered, end) || nugget.has_ended(g_fat) {
 			break
 		}
 		#partial switch intrinsics.atomic_load(&s.step) {
 		case .Done: return true
 		case .Disk: s.disk_ok = b32(fat_disk_read(s.disk_first, s.disk_blocks, s.disk_into))
-		case:       g_fat_lost = true
+		case:       break asking
 		}
 	}
-	screen.out_puts("The FAT32 nugget has stopped\n")
+	// A new one, as the next answer of this one could be to an old question.
+	nugget.stop(g_fat)
+	g_fat_asked, g_fat_answered = {}, {}
+	nugget.restart(g_fat)
+	screen.out_puts("The FAT32 nugget failed and was started again\n")
 	return false
 }
 

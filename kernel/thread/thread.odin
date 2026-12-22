@@ -118,11 +118,11 @@ init :: proc "contextless" () {
 	cores_start_all()
 }
 
-// Starts a thread, for the kernel's lifetime. Only the first thread may call it, during boot.
-start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal, space: u64 = 0, argument: rawptr = nil) {
+// Starts a thread and returns its number, 0 without room. Only the first thread may call it, during boot.
+start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal, space: u64 = 0, argument: rawptr = nil) -> u32 {
 	if int(g_count) + 1 == len(g_threads) {
 		base.log_line("WARN", "Threads: no room for another")
-		return
+		return 0
 	}
 	top, stack := stack_new()
 	interrupts := base.lock(&g_lock)
@@ -131,6 +131,7 @@ start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, pr
 	g_threads[g_count] = {stack = stack, stack_top = top, space = space, priority = priority}
 	g_details[g_count] = {name = name, entry = entry, argument = argument}
 	ready(g_count)
+	return g_count
 }
 
 @(private)
@@ -146,7 +147,23 @@ argument :: proc "contextless" () -> rawptr {
 	return g_details[g_runs[arch.core().index].current].argument
 }
 
-// Ends the calling thread. Its row and stack are not used again.
+has_ended :: proc "contextless" (number: u32) -> bool {
+	interrupts := base.lock(&g_lock)
+	defer base.unlock(&g_lock, interrupts)
+	return g_threads[number].state == .Ended
+}
+
+// Starts a thread that has ended once more, in the same row and on the same stack.
+restart :: proc "contextless" (number: u32) {
+	interrupts := base.lock(&g_lock)
+	defer base.unlock(&g_lock, interrupts)
+	if t := &g_threads[number]; t.state == .Ended {
+		t.stack = arch.stack_prepare(t.stack_top, thread_begin)
+		ready(number)
+	}
+}
+
+// Ends the calling thread, until a restart.
 end :: proc "contextless" () -> ! {
 	base.lock(&g_lock)
 	g_threads[g_runs[arch.core().index].current].state = .Ended

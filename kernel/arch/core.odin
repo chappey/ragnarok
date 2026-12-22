@@ -57,18 +57,24 @@ kernel_stack_set :: proc "contextless" (top: u64) {
 // What stack_exchange leaves on a stack.
 @(private)
 Kept :: struct #packed {
-	xmm:                [10][2]u64,
-	mxcsr:              u64,
+	fcw:                u16, // the FXSAVE area. AMD64 APM vol. 2, 11.4.4
+	_:                  [22]u8,
+	mxcsr:              u32,
+	_:                  [484]u8,
+	_:                  u64,
 	r15, r14, r13, r12: u64,
 	rsi, rdi, rbp, rbx: u64,
 	next:               rawptr,
 }
-#assert(size_of(Kept) == 30 * 8)
+#assert(offset_of(Kept, mxcsr) == 24)
+#assert(offset_of(Kept, r15) == 512 + 8)
+#assert(size_of(Kept) % 16 == 0)
 
 // Makes stack_exchange to the result call `entry` on the new stack that ends at `top`.
 stack_prepare :: proc "contextless" (top: u64, entry: proc "c" () -> !) -> u64 {
 	kept := (^Kept)(uintptr(top - size_of(Kept)))
 	kept^ = {
+		fcw   = 0x037F, // as after FNINIT
 		mxcsr = 0x1F80, // every exception masked. AMD64 APM vol. 1, 4.2.2
 		rbx   = u64(uintptr(rawptr(entry))),
 		next  = rawptr(stack_begin),
