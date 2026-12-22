@@ -4,13 +4,13 @@ NVM Command Set 1.3. Others call init; the disks then appear in block.
 */
 package nvme
 
-import "../arch"
-import "../base"
-import "../interrupt"
-import "../memory"
-import "../pci"
-import "../thread"
-import "../block"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:interrupt"
+import "kernel:memory"
+import "kernel:pci"
+import "kernel:thread"
+import "kernel:block"
 
 @(private)
 MAX_CTRLS :: 4
@@ -55,7 +55,7 @@ admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 			return cqe.dw0, cqe.status >> 1 == 0
 		}
 		if arch.tsc_us() >= end {
-			base.log_line("WARN", "Timeout: NVMe admin command")
+			klib.log_line("WARN", "Timeout: NVMe admin command")
 			return
 		}
 		thread.wait(&c.pairs[0].irq, end)
@@ -111,12 +111,12 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 
 	// NVMe Base 2.4, 3.1.4 (CAP.MPSMIN, CAP.MQES): the smallest page and the longest I/O queue.
 	if ((cap >> 48) & 0xF) != 0 {
-		base.log_line("WARN", "NVMe: no support for 4 KiB pages")
+		klib.log_line("WARN", "NVMe: no support for 4 KiB pages")
 		return
 	}
 	depth := u16(min((cap & 0xFFFF) + 1, u64(DEPTH_MOST)))
 	if depth < 2 {
-		base.log_line("WARN", "NVMe: its queues are too short")
+		klib.log_line("WARN", "NVMe: its queues are too short")
 		return
 	}
 
@@ -125,7 +125,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	if (cc & 1) != 0 {
 		arch.mmio_write32(bar0 + 0x14, cc & ~u32(1))
 	}
-	if !base.mmio_wait32("NVMe disable", bar0 + 0x1C, 1, 0, ready_ms) {
+	if !klib.mmio_wait32("NVMe disable", bar0 + 0x1C, 1, 0, ready_ms) {
 		return
 	}
 
@@ -141,14 +141,14 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	table, msix := pci.msix_open(dev)
 	want := min(reachable, table.entries, max(interrupt.vectors_free() - VECTORS_KEPT, 1))
 	if !msix || want == 0 {
-		base.log_line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
+		klib.log_line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
 		return
 	}
 
 	c := &g_ctrls[g_count]
 	c^ = {device = dev, bar0 = bar0, ready_ms = ready_ms, pairs = memory.boot_push(Pair, want)}
 	if !irq_route(table, 0, &c.pairs[0].irq, targets[0]) {
-		base.log_line("WARN", "NVMe: no interrupt vector left")
+		klib.log_line("WARN", "NVMe: no interrupt vector left")
 		return
 	}
 
@@ -161,7 +161,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 
 	// 3. Enable controller: IOCQES=4 (16B), IOSQES=6 (64B), EN=1
 	arch.mmio_write32(bar0 + 0x14, (u32(4) << 20) | (u32(6) << 16) | 1)
-	if !base.mmio_wait32("NVMe enable", bar0 + 0x1C, 1, 1, ready_ms) {
+	if !klib.mmio_wait32("NVMe enable", bar0 + 0x1C, 1, 1, ready_ms) {
 		return
 	}
 
@@ -192,7 +192,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	metadata := lbaf & 0xFFFF
 	lbads := (lbaf >> 16) & 0xFF
 	if nsze == 0 || metadata != 0 || lbads < 9 || lbads > 12 || nsze > max(u64) >> lbads {
-		base.log_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
+		klib.log_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
 		return
 	}
 	c.block_size = u32(1) << lbads
@@ -203,7 +203,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	asked := u32(want - 1)
 	granted, ok := admin_run(c, {opcode = ADMIN_SET_FEATURES, cdw10 = FEATURE_QUEUES, cdw11 = asked << 16 | asked})
 	if !ok {
-		base.log_line("WARN", "NVMe: it grants no queues")
+		klib.log_line("WARN", "NVMe: it grants no queues")
 		return
 	}
 	want = min(want, int(min(granted & 0xFFFF, granted >> 16)) + 1)
@@ -215,7 +215,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 			break
 		}
 		if !pair_create(c, made, bar0, stride, depth) {
-			base.log_line("WARN", "NVMe: cannot make a queue pair")
+			klib.log_line("WARN", "NVMe: cannot make a queue pair")
 			break
 		}
 		made += 1
@@ -225,18 +225,18 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	}
 	c.pairs = c.pairs[:made]
 
-	base.log_prefix("INFO")
-	base.log_puts("NVMe: queue pairs=")
-	base.log_put_u64(u64(made))
-	base.log_puts(" entries=")
-	base.log_put_u64(u64(depth))
-	base.log_puts(" bytes a command=")
-	base.log_put_u64(transfer)
-	base.log_putc('\n')
+	klib.log_prefix("INFO")
+	klib.log_puts("NVMe: queue pairs=")
+	klib.log_put_u64(u64(made))
+	klib.log_puts(" entries=")
+	klib.log_put_u64(u64(depth))
+	klib.log_puts(" bytes a command=")
+	klib.log_put_u64(transfer)
+	klib.log_putc('\n')
 
 	g_count += 1
 	if _, added := block.register({"nvme", c, c.block_size, nsze, block_read, block_write, block_buffer_allow}); !added {
-		base.log_line("WARN", "NVMe: no room for another disk")
+		klib.log_line("WARN", "NVMe: no room for another disk")
 	}
 }
 

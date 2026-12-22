@@ -5,9 +5,9 @@ driver empties. The driver: open, samples_wait, take, close. Others: present, pu
 package audio
 
 import "base:intrinsics"
-import "../base"
-import "../memory"
-import "../thread"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:thread"
 
 RATE :: 48_000 // Drivers 9.1
 
@@ -17,7 +17,7 @@ Frame :: [2]i16 // one sample for the left, one for the right
 RING_FRAMES :: 8192 // our choice: 170 ms, so that a producer may be late by some time slices
 
 @(private)
-g_ring: base.Ring(Frame)
+g_ring: klib.Ring(Frame)
 @(private)
 g_present: bool
 @(private)
@@ -46,7 +46,7 @@ push :: proc "contextless" (frames: []Frame) -> (count: int) {
 	if !present() {
 		return
 	}
-	for count < len(frames) && base.ring_push(&g_ring, frames[count]) {
+	for count < len(frames) && klib.ring_push(&g_ring, frames[count]) {
 		count += 1
 	}
 	if count > 0 {
@@ -71,7 +71,7 @@ samples_wait :: proc "contextless" () {
 // For the driver: fills the start of `into` and returns how far.
 take :: proc "contextless" (into: []Frame) -> (count: int) {
 	for count < len(into) {
-		into[count] = base.ring_pop(&g_ring) or_break
+		into[count] = klib.ring_pop(&g_ring) or_break
 		count += 1
 	}
 	if count > 0 {

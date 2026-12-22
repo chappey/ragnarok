@@ -1,9 +1,9 @@
 // The monitor's tone command: a quiet 440 Hz sine for one second. Drivers 9.4
 package kernel
 
-import "arch"
-import "audio"
-import "display"
+import "kernel:arch"
+import "kernel:audio"
+import "kernel:display"
 
 TONE_FRAMES    :: audio.RATE // a second
 TONE_FADE      :: audio.RATE / 100 // 10 ms in and out, so that it does not click

@@ -3,10 +3,10 @@ package thread
 // Starting the other cores.
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
-import "../interrupt"
-import "../memory"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:interrupt"
+import "kernel:memory"
 
 @(private)
 STACK_PAGES :: 8 // our choice; the page below catches an overflow
@@ -22,7 +22,7 @@ g_start_clock: u64 // what a starting core read from its clock
 @(private)
 cores_start_all :: proc "contextless" () {
 	if len(interrupt.g_cores) > 1 && memory.g_start_pages == 0 {
-		base.log_line("WARN", "Cores: no room below 1 MiB to start the others")
+		klib.log_line("WARN", "Cores: no room below 1 MiB to start the others")
 		return
 	}
 	if len(interrupt.g_cores) > 1 {
@@ -46,14 +46,14 @@ cores_start :: proc "contextless" (pages: u64) {
 		for intrinsics.atomic_load_explicit(&g_running, .Acquire) != c.index + 1 {
 			if arch.tsc_us() >= end {
 				// It may still wake up in the start pages, so nobody else can use them.
-				base.log_line("WARN", "Cores: one does not start, so the rest stay off")
+				klib.log_line("WARN", "Cores: one does not start, so the rest stay off")
 				return
 			}
 			arch.pause()
 		}
 		// Deadlines are shared, so every core must tell the same time. AMD64 APM vol. 2, 13.2.4
 		if g_start_clock < before || g_start_clock > arch.rdtsc() {
-			base.log_line("WARN", "Cores: the clocks of two cores differ")
+			klib.log_line("WARN", "Cores: the clocks of two cores differ")
 		}
 	}
 }
@@ -66,12 +66,12 @@ core_main :: proc "c" (c: ^arch.Core) -> ! {
 	interrupt.core_enter()
 	g_start_clock = arch.rdtsc()
 
-	interrupts := base.lock(&g_lock)
+	interrupts := klib.lock(&g_lock)
 	g_runs[c.index].current = c.index + 1
 	g_runs[c.index].since_us = arch.tsc_us()
 	g_threads[c.index + 1] = {state = .Running, core = c.index}
 	schedule() // marks it idle, or finds it something to do
-	base.unlock(&g_lock, interrupts)
+	klib.unlock(&g_lock, interrupts)
 	intrinsics.atomic_store_explicit(&g_running, c.index + 1, .Release)
 	idle()
 }

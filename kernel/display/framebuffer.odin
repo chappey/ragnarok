@@ -1,6 +1,6 @@
 package display
 
-import "../arch"
+import "kernel:arch"
 
 // What the console draws on: the picture of its window, or the framebuffer itself without a desktop and
 // in a panic. That is write-combining, so it is only ever written. A read is very slow.

@@ -6,11 +6,11 @@ Drivers 11
 package virtio_net
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
-import "../memory"
-import "../pci"
-import "../thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:pci"
+import "kernel:thread"
 
 SLOTS :: 64 // our choice, for each direction
 SLOT_BYTES :: 2048 // HEADER_BYTES, which the card may write, and then the frame
@@ -52,7 +52,7 @@ open :: proc "contextless" (receive, send: ^[SLOTS]Slot, arrived: ^thread.Event)
 		if dev.vendor_id == VENDOR && (dev.device_id == DEVICE || dev.device_id == DEVICE_TRANSITIONAL) {
 			mac, ok = card_start(&dev, {.Receive = receive, .Send = send}, arrived)
 			if !ok {
-				base.log_line("WARN", "virtio-net: the card does not start")
+				klib.log_line("WARN", "virtio-net: the card does not start")
 			}
 			return
 		}

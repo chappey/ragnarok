@@ -7,8 +7,8 @@ Follows USB 2.0, USB 3.2, HID 1.11 and Bulk-Only Transport 1.0. Drivers 2 and 6
 package usb
 
 import "base:intrinsics"
-import "../base"
-import "../thread"
+import "kernel:klib"
+import "kernel:thread"
 
 DEBOUNCE_MS :: u64(100) // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
 RECOVERY_MS :: u64(10) // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
@@ -51,7 +51,7 @@ Host :: struct {
 	allow:       proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
 	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None if it fails; without reset only if it must
-	address:     proc "contextless" (host: ^Host, place: Place, memory: ^base.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
+	address:     proc "contextless" (host: ^Host, place: Place, memory: ^klib.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
 	leave:       proc "contextless" (host: ^Host, device: u8), // no more reports; every transfer fails, also one that waits
 	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // after that. If it fails, the memory stays in use
 	packet_size: proc "contextless" (host: ^Host, device: u8, bytes: u16) -> bool,
@@ -97,7 +97,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	number := d.number
 	thread.sleep_ms(ADDRESS_MS)
-	d.buffer = base.arena_push(&d.memory, 4096, 4096)
+	d.buffer = klib.arena_push(&d.memory, 4096, 4096)
 	if d.buffer == nil {
 		return true
 	}
@@ -169,14 +169,14 @@ pipe_ended :: proc "contextless" (pipe: ^Pipe) {
 
 @(private)
 attach_failed :: proc "contextless" (place: Place, why: string) {
-	base.log_prefix("WARN")
-	base.log_puts("USB: port ")
-	base.log_put_u64(u64(place.port))
-	base.log_puts(" route ")
-	base.log_put_hex(u64(place.route))
-	base.log_puts(": ")
-	base.log_puts(why)
-	base.log_putc('\n')
+	klib.log_prefix("WARN")
+	klib.log_puts("USB: port ")
+	klib.log_put_u64(u64(place.port))
+	klib.log_puts(" route ")
+	klib.log_put_hex(u64(place.route))
+	klib.log_puts(": ")
+	klib.log_puts(why)
+	klib.log_putc('\n')
 }
 
 @(private)

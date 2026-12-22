@@ -1,4 +1,4 @@
-package base
+package klib
 
 // A PE image, the format of UEFI applications and of our programs.
 // https://learn.microsoft.com/en-us/windows/win32/debug/pe-format

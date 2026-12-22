@@ -4,10 +4,10 @@ them. Drivers claim theirs through thread, which wakes the one that waits.
 */
 package interrupt
 
-import "../acpi"
-import "../arch"
-import "../base"
-import "../memory"
+import "kernel:acpi"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:memory"
 
 @(private)
 VECTOR_FIRST :: 32 // those below are exceptions
@@ -45,7 +45,7 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 		}
 		io, ok := ioapic_open(body)
 		if !ok {
-			base.log_line("WARN", "Interrupts: unusable IOAPIC")
+			klib.log_line("WARN", "Interrupts: unusable IOAPIC")
 			continue
 		}
 		for pin in 0 ..< io.pins {
@@ -58,7 +58,7 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 	cores_find()
 	g_counts = memory.boot_push([256]u64, len(g_cores))
 	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
-		base.log_line("WARN", "Interrupts: this core is out of reach for devices")
+		klib.log_line("WARN", "Interrupts: this core is out of reach for devices")
 	}
 	arch.sti()
 }
@@ -98,19 +98,19 @@ cores_find :: proc "contextless" () {
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-apic-structure
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-x2apic-structure
 @(private)
-core_id :: proc "contextless" (kind: u8, body: base.Reader) -> (id: u32, ok: bool) {
+core_id :: proc "contextless" (kind: u8, body: klib.Reader) -> (id: u32, ok: bool) {
 	r := body
 	flags: u32
 	switch kind {
 	case acpi.MADT_CORE:
-		base.reader_skip(&r, 1)
-		id = u32(base.reader_read(&r, u8))
-		flags = base.reader_read(&r, u32)
+		klib.reader_skip(&r, 1)
+		id = u32(klib.reader_read(&r, u8))
+		flags = klib.reader_read(&r, u32)
 		ok = id != 0xFF
 	case acpi.MADT_CORE_WIDE:
-		base.reader_skip(&r, 2)
-		id = base.reader_read(&r, u32)
-		flags = base.reader_read(&r, u32)
+		klib.reader_skip(&r, 2)
+		id = klib.reader_read(&r, u32)
+		flags = klib.reader_read(&r, u32)
 		ok = id > 0xFE && id != max(u32) // the smaller ones have an entry of the other kind
 	}
 	return id, ok && !r.failed && flags & 1 != 0
@@ -143,10 +143,10 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 		if kind != acpi.MADT_OVERRIDE {
 			continue
 		}
-		base.reader_skip(&body, 1) // the bus, always ISA
-		source := base.reader_read(&body, u8)
-		target := base.reader_read(&body, u32)
-		how := base.reader_read(&body, u16)
+		klib.reader_skip(&body, 1) // the bus, always ISA
+		source := klib.reader_read(&body, u8)
+		target := klib.reader_read(&body, u32)
+		how := klib.reader_read(&body, u16)
 		if !body.failed && source == line {
 			global, flags = target, how
 		}

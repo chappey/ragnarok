@@ -5,12 +5,12 @@ xHCI 1.2. Others call init once.
 package xhci
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
-import "../thread"
-import "../memory"
-import "../pci"
-import "../usb"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:thread"
+import "kernel:memory"
+import "kernel:pci"
+import "kernel:usb"
 
 @(private)
 Controller :: struct {
@@ -35,7 +35,7 @@ Controller :: struct {
 @(private)
 Slot :: struct {
 	place:   usb.Place,
-	storage: ^base.Arena, // of the device
+	storage: ^klib.Arena, // of the device
 	gone:    bool, // no transfer starts any more
 	leaving: bool, // its pipes are to be let go, and then:
 	left:    thread.Event,
@@ -157,7 +157,7 @@ firmware_leave :: proc "contextless" (registers: u64, capabilities: u32) {
 		if value & 0xFF == 1 {
 			arch.mmio_write32(registers + offset, value | 1 << 24)
 			// Firmware that never answers must not cost us the keyboard, so carry on regardless.
-			base.mmio_wait32("USB handoff from firmware", registers + offset, 1 << 16, 0, HANDOFF_MS)
+			klib.mmio_wait32("USB handoff from firmware", registers + offset, 1 << 16, 0, HANDOFF_MS)
 			arch.mmio_write32(registers + offset + 4, 0) // no more SMIs
 			return
 		}
@@ -190,35 +190,35 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	   !memory.is_mapped(c.operational, PORTSC + u64(ports) * 0x10) ||
 	   !memory.is_mapped(c.doorbells, u64(slots + 1) * 4) ||
 	   !memory.is_mapped(c.runtime, 0x40) {
-		base.log_line("WARN", "USB: the controller's registers make no sense")
+		klib.log_line("WARN", "USB: the controller's registers make no sense")
 		return false
 	}
 	if capabilities & 1 == 0 { // xHCI 1.2, 5.3.6 (AC64): our buffers may lie above 4 GiB
-		base.log_line("WARN", "USB: the controller cannot reach all memory")
+		klib.log_line("WARN", "USB: the controller cannot reach all memory")
 		return false
 	}
 	firmware_leave(registers, capabilities)
 
 	// Write no operational register while the controller is not ready. xHCI 1.2, 4.2
-	if !base.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
+	if !klib.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
 		return false
 	}
 	arch.mmio_write32(c.operational + USBCMD, arch.mmio_read32(c.operational + USBCMD) &~ 1)
-	if !base.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) {
+	if !klib.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) {
 		return false
 	}
 	arch.mmio_write32(c.operational + USBCMD, 1 << 1)
-	if !base.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) ||
-	   !base.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
+	if !klib.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) ||
+	   !klib.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) {
 		return false
 	}
 	// Scratchpad buffers are pages of the controller's own size. xHCI 1.2, 5.4.3
 	if arch.mmio_read32(c.operational + PAGES) & 1 == 0 {
-		base.log_line("WARN", "USB: no support for 4 KiB pages")
+		klib.log_line("WARN", "USB: no support for 4 KiB pages")
 		return false
 	}
 	if !pci.message_enable(dev, thread.vector_claim("USB", &g_arrived)) {
-		base.log_line("WARN", "USB: no MSI-X")
+		klib.log_line("WARN", "USB: no MSI-X")
 		return false
 	}
 
@@ -249,7 +249,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	arch.mmio_write32(c.runtime + IMAN, 3) // on, and clear what is pending. xHCI 1.2, 5.5.2.1
 	arch.mfence()
 	arch.mmio_write32(c.operational + USBCMD, 1 << 2 | 1) // run, with interrupts
-	if !base.mmio_wait32("USB controller start", c.operational + USBSTS, 1, 0, RESET_MS) {
+	if !klib.mmio_wait32("USB controller start", c.operational + USBSTS, 1, 0, RESET_MS) {
 		return false
 	}
 

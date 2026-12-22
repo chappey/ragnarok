@@ -1,10 +1,10 @@
 package kernel
 
 import "base:intrinsics"
-import "arch"
-import "base"
-import "display"
-import "task"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:display"
+import "kernel:task"
 
 // The exception handler: a breakpoint resumes, a nugget ends, anything else is a panic.
 
@@ -60,22 +60,22 @@ panic_reg :: proc "contextless" (label: string, value: u64) {
 @(export, link_name="exception_handler")
 exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	if f.vector == 3 { // #BP resumes, for a debugger trap
-		base.log_prefix("WARN")
-		base.log_puts("#BP breakpoint hit at RIP=")
-		base.log_put_hex(f.rip)
-		base.log_putc('\n')
+		klib.log_prefix("WARN")
+		klib.log_puts("#BP breakpoint hit at RIP=")
+		klib.log_put_hex(f.rip)
+		klib.log_putc('\n')
 		return
 	}
 
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
-		base.log_prefix("WARN")
-		base.log_puts(name)
-		base.log_puts(" at RIP=")
-		base.log_put_hex(f.rip)
-		base.log_puts(" CR2=")
-		base.log_put_hex(arch.read_cr2())
-		base.log_putc('\n')
+		klib.log_prefix("WARN")
+		klib.log_puts(name)
+		klib.log_puts(" at RIP=")
+		klib.log_put_hex(f.rip)
+		klib.log_puts(" CR2=")
+		klib.log_put_hex(arch.read_cr2())
+		klib.log_putc('\n')
 		task.fault("ended by the processor")
 	}
 
@@ -86,7 +86,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		}
 	}
 	arch.apic_stop_others()
-	base.g_locks_on = false // whoever holds one has stopped
+	klib.g_locks_on = false // whoever holds one has stopped
 	cr2 := arch.read_cr2()
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 

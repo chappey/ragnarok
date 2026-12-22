@@ -1,6 +1,6 @@
-package base
+package klib
 
-import "../arch"
+import "kernel:arch"
 
 // Waits until the masked bits equal `want`. On timeout it logs `what` and returns false.
 mmio_wait32 :: proc "contextless" (what: string, addr: u64, mask, want: u32, ms: u64) -> bool {

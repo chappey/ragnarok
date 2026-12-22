@@ -3,7 +3,7 @@ package usb
 
 // HID report descriptors: where keys, buttons and axes are in a report. Drivers 7
 
-import "../base"
+import "kernel:klib"
 
 REPORT_BYTES_MOST :: 1024 // our choice: a field that ends further in is dropped
 FIELDS_MOST :: 32 // our choice, for one interface; a keyboard with a mouse has under ten
@@ -98,12 +98,12 @@ report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 	depth := 0
 	pointer := false // inside an application collection of a mouse or a pointer
 
-	r := base.Reader{data = descriptor}
+	r := klib.Reader{data = descriptor}
 	for r.at < len(r.data) {
-		prefix := base.reader_read(&r, u8)
+		prefix := klib.reader_read(&r, u8)
 		if prefix == 0xFE { // a long item, of which none are defined. HID 1.11, 6.2.2.3
-			size := int(base.reader_read(&r, u8))
-			base.reader_skip(&r, 1 + size)
+			size := int(klib.reader_read(&r, u8))
+			klib.reader_skip(&r, 1 + size)
 			continue
 		}
 		// HID 1.11, 6.2.2.2
@@ -112,13 +112,13 @@ report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 		size := int(prefix & 3)
 		switch size {
 		case 1:
-			data = u32(base.reader_read(&r, u8))
+			data = u32(klib.reader_read(&r, u8))
 			signed = i64(i8(data))
 		case 2:
-			data = u32(base.reader_read(&r, u16))
+			data = u32(klib.reader_read(&r, u16))
 			signed = i64(i16(data))
 		case 3:
-			data = base.reader_read(&r, u32)
+			data = klib.reader_read(&r, u32)
 			signed = i64(i32(data))
 		}
 		if r.failed {

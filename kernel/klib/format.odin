@@ -1,4 +1,4 @@
-package base
+package klib
 
 // Numbers as text, written into the caller's buffer.
 

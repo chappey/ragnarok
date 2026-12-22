@@ -1,11 +1,11 @@
 package kernel
 
 import "base:intrinsics"
-import "arch"
-import "memory"
-import "display"
-import "thread"
-import "virtio_net"
+import "kernel:arch"
+import "kernel:memory"
+import "kernel:display"
+import "kernel:thread"
+import "kernel:virtio_net"
 import net_shared "../nuggets/net/shared"
 
 // The network, by way of its nugget. The kernel passes frames and questions on and knows no

@@ -1,6 +1,6 @@
-package base
+package klib
 
-import "../arch"
+import "kernel:arch"
 
 // The kernel log: written to COM1 and kept in a ring that overwrites its oldest bytes.
 

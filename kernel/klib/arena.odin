@@ -1,4 +1,4 @@
-package base
+package klib
 
 import "base:intrinsics"
 

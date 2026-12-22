@@ -1,7 +1,7 @@
 package kernel
 
-import "block"
-import "display"
+import "kernel:block"
+import "kernel:display"
 import files "../nuggets/fat/shared"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current

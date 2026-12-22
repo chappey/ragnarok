@@ -1,11 +1,11 @@
 #+private
 package xhci
 
-import "../arch"
-import "../base"
-import "../thread"
-import "../memory"
-import "../usb"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:thread"
+import "kernel:memory"
+import "kernel:usb"
 
 RING_TRBS :: u32(memory.PAGE_SIZE / size_of(TRB))
 
@@ -101,7 +101,7 @@ reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
 	if thread.wait(&reply.event, arch.tsc_us() + REPLY_MS * 1000) {
 		return true
 	}
-	base.log_line("WARN", "Timeout: USB reply")
+	klib.log_line("WARN", "Timeout: USB reply")
 	return false
 }
 

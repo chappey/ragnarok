@@ -4,9 +4,9 @@ stacks and the mapping of device memory. Every address equals its physical one.
 */
 package memory
 
-import "../arch"
-import "../base"
-import "../uefi"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:uefi"
 
 PAGE_SIZE :: 4096
 
@@ -17,7 +17,7 @@ Run :: struct {
 	start, end: u64,
 }
 
-g_boot_arena: base.Arena // everything the kernel keeps forever. Foundations 1.1
+g_boot_arena: klib.Arena // everything the kernel keeps forever. Foundations 1.1
 g_start_pages: u64 // arch.START_PAGES below 1 MiB for starting cores, or 0
 
 @(private)
@@ -88,7 +88,7 @@ ram_add :: proc "contextless" (run: Run) {
 
 @(private)
 boot_stop :: proc "contextless" (why: string) -> ! {
-	base.log_line("PANIC", why)
+	klib.log_line("PANIC", why)
 	arch.cli()
 	for {
 		arch.hlt()

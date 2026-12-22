@@ -1,8 +1,8 @@
 package thread
 
-import "../arch"
-import "../base"
-import "../interrupt"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:interrupt"
 
 // Says that something may have happened. It is remembered until somebody waits, so the order of
 // looking and waiting does not matter: look, wait, look again. Foundations 11.3
@@ -27,8 +27,8 @@ g_waits: []Wait
 
 // Wakes one waiting thread, or the next that comes. Interrupts may call it.
 raise :: proc "contextless" (e: ^Event) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	e.raised = e.forever || e.first == 0
 	for e.first != 0 {
 		id := e.first / WAITS_MOST
@@ -51,8 +51,8 @@ wait :: proc "contextless" (e: ^Event, deadline_us: u64 = 0) -> bool {
 // -1 also after a cancel, for those who allow that.
 wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel := false) -> int {
 	events := list[:min(len(list), WAITS_MOST)]
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	for e, i in events {
 		if e.raised {
 			e.raised = e.forever
@@ -109,8 +109,8 @@ vector_claim :: proc "contextless" (name: string, e: ^Event) -> u8 {
 }
 
 sleep_until :: proc "contextless" (us: u64) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	block(nil, us)
 }
 
@@ -125,8 +125,8 @@ Mutex :: struct {
 }
 
 mutex_lock :: proc "contextless" (m: ^Mutex) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	if m.taken {
 		block(&m.waiting, 0) // whoever unlocks hands it over
 	}
@@ -134,8 +134,8 @@ mutex_lock :: proc "contextless" (m: ^Mutex) {
 }
 
 mutex_unlock :: proc "contextless" (m: ^Mutex) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	if m.waiting.first != 0 {
 		ready(m.waiting.first)
 	} else {

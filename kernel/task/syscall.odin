@@ -1,8 +1,8 @@
 package task
 
-import "../arch"
-import "../memory"
-import "../thread"
+import "kernel:arch"
+import "kernel:memory"
+import "kernel:thread"
 
 // The calls of a program, all there will ever be. Each argument comes from outside, so any number may be
 // in it: a wrong one gives an error and changes nothing. Kernel ABI 4

@@ -1,8 +1,8 @@
 package memory
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
+import "kernel:arch"
+import "kernel:klib"
 
 /*
 Every page of RAM that the firmware left us, a bit for each. The boot arena grows up from the bottom of
@@ -20,7 +20,7 @@ g_page_runs:   [RAM_RUNS_MOST]Page_Run
 @(private)
 g_page_count:  int // runs in use
 @(private)
-g_pages_lock := base.Lock{rank = .Memory} // for the bits, the count and the boot arena
+g_pages_lock := klib.Lock{rank = .Memory} // for the bits, the count and the boot arena
 
 g_pages_free: u64
 g_pages_all:  u64
@@ -67,8 +67,8 @@ pages_init :: proc "contextless" () {
 // Returns zeroed pages that follow one another, or 0 if there are none.
 pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 	{
-		interrupts := base.lock(&g_pages_lock)
-		defer base.unlock(&g_pages_lock, interrupts)
+		interrupts := klib.lock(&g_pages_lock)
+		defer klib.unlock(&g_pages_lock, interrupts)
 		if count == 0 || count > g_pages_free {
 			return 0
 		}
@@ -90,8 +90,8 @@ pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 
 // Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.
 pages_free :: proc "contextless" (start, count: u64) {
-	interrupts := base.lock(&g_pages_lock)
-	defer base.unlock(&g_pages_lock, interrupts)
+	interrupts := klib.lock(&g_pages_lock)
+	defer klib.unlock(&g_pages_lock, interrupts)
 	pages_mark(start, count, false)
 }
 
@@ -134,8 +134,8 @@ pages_mark :: proc "contextless" (start, count: u64, taken: bool) {
 		}
 		break
 	}
-	base.g_locks_on = false
-	base.serial_puts("Memory: a page is taken or freed twice\n")
+	klib.g_locks_on = false
+	klib.serial_puts("Memory: a page is taken or freed twice\n")
 	arch.trap()
 }
 
@@ -154,11 +154,11 @@ boot_push :: proc "contextless" ($T: typeid, count: int) -> []T {
 boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
 	bytes: []u8
 	{
-		interrupts := base.lock(&g_pages_lock)
-		defer base.unlock(&g_pages_lock, interrupts)
+		interrupts := klib.lock(&g_pages_lock)
+		defer klib.unlock(&g_pages_lock, interrupts)
 		a := &g_boot_arena
 		before := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
-		bytes = base.arena_reserve(a, size, align)
+		bytes = klib.arena_reserve(a, size, align)
 		after := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
 		if after > before && g_pages_all != 0 {
 			pages_mark(u64(uintptr(raw_data(a.memory))) + u64(before) * PAGE_SIZE, u64(after - before), true)

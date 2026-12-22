@@ -5,11 +5,11 @@ once its last thread has ended. main calls init; the exception handler calls fau
 package task
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
-import "../interrupt"
-import "../memory"
-import "../thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:interrupt"
+import "kernel:memory"
+import "kernel:thread"
 
 TASKS_MOST :: 64 // our choice
 THREADS_MOST :: 8 // our choice, for each task
@@ -73,8 +73,8 @@ current :: proc "contextless" () -> ^Task {
 // while this reads it, so every number is read once. Its headers are not mapped.
 create :: proc "contextless" (name: string, file: []u8, pages_most: u64) -> (t: ^Task, error: Error) {
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		for &row in g_tasks {
 			if !row.used {
 				generation := row.generation + 1
@@ -104,7 +104,7 @@ create :: proc "contextless" (name: string, file: []u8, pages_most: u64) -> (t: 
 // Sections in rising order, at least a page apart, and nothing else: no imports and no relocations.
 @(private)
 image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
-	pe, good := base.pe_open(file)
+	pe, good := klib.pe_open(file)
 	if !good || pe.base != IMAGE_AT || pe.imports != 0 || pe.relocations != 0 ||
 	   pe.size == 0 || u64(pe.size) > STACK_AT - IMAGE_AT - memory.PAGE_SIZE ||
 	   pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
@@ -116,7 +116,7 @@ image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
 	entered := false
 	end := u64(memory.PAGE_SIZE) // the headers
 	for {
-		s := base.pe_section_next(&pe) or_break
+		s := klib.pe_section_next(&pe) or_break
 		offset, size := u64(s.offset), u64(s.size)
 		if offset % memory.PAGE_SIZE != 0 || offset < end || size == 0 || offset + size > u64(pe.size) ||
 		   u64(s.file_offset) + u64(s.file_size) > u64(len(file)) || (s.executable && s.writable) {
@@ -152,8 +152,8 @@ pages_of :: proc "contextless" (bytes: u64) -> u64 {
 @(private)
 region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region, error: Error) {
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		if pages == 0 {
 			return nil, .Bad_Argument
 		}
@@ -164,8 +164,8 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 	}
 	start := memory.pages_alloc(pages)
 	if start == 0 {
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		t.pages -= pages
 		return nil, .No_Memory
 	}
@@ -210,8 +210,8 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u
 	}
 	writes := access == .Write || access == .Write_Combining
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		// The image is one region with parts of both kinds, that do not overlap.
 		if part := pages != r.pages; !part && ((writes && r.executors != 0) || (access == .Execute && r.writers != 0)) {
 			return .Denied
@@ -241,8 +241,8 @@ unmap :: proc "contextless" (t: ^Task, m: ^Mapping) {
 mapping_drop :: proc "contextless" (m: ^Mapping) {
 	r := m.region
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		r.executors -= 1 if .Execute in m.rights else 0
 		r.writers -= 1 if .Execute not_in m.rights && m.rights & {.Write, .Write_Combining} != {} else 0
 	}
@@ -253,8 +253,8 @@ mapping_drop :: proc "contextless" (m: ^Mapping) {
 // Lets a task wait for or raise an event of the caller's. Returns its handle there, or 0.
 grant :: proc "contextless" (t: ^Task, e: ^thread.Event) -> u64 {
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		e.refs += 1
 	}
 	handle := handle_add(t, e, {.Read, .Write})
@@ -266,8 +266,8 @@ grant :: proc "contextless" (t: ^Task, e: ^thread.Event) -> u64 {
 
 start :: proc "contextless" (t: ^Task) -> Error {
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		if t.started {
 			return .Denied
 		}
@@ -282,8 +282,8 @@ start :: proc "contextless" (t: ^Task) -> Error {
 
 @(private)
 thread_add :: proc "contextless" (t: ^Task, begin: [3]u64) -> bool {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	for &id in t.threads {
 		if id == 0 && !intrinsics.atomic_load(&t.stopping) {
 			id = thread.program_start(t.name, enter, t.vspace.root, t, begin)
@@ -304,8 +304,8 @@ enter :: proc "contextless" () -> ! {
 stop :: proc "contextless" (t: ^Task) {
 	unused := false
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		intrinsics.atomic_store(&t.stopping, true)
 		for id in t.threads {
 			if id != 0 {
@@ -343,8 +343,8 @@ thread_end :: proc "contextless" () -> ! {
 	arch.sti() // other cores may want something of this one
 	t, self, last := current(), thread.current(), true
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		for &id in t.threads {
 			if id == self {
 				id = 0
@@ -361,12 +361,12 @@ thread_end :: proc "contextless" () -> ! {
 // Ends the task whose thread this is, for something that it may not do.
 fault :: proc "contextless" (why: string) -> ! {
 	t := current()
-	base.log_prefix("WARN")
-	base.log_puts("Task ")
-	base.log_puts(t.name)
-	base.log_puts(": ")
-	base.log_puts(why)
-	base.log_putc('\n')
+	klib.log_prefix("WARN")
+	klib.log_puts("Task ")
+	klib.log_puts(t.name)
+	klib.log_puts(": ")
+	klib.log_puts(why)
+	klib.log_putc('\n')
 	stop(t)
 	thread_end()
 }
@@ -375,8 +375,8 @@ fault :: proc "contextless" (why: string) -> ! {
 @(private)
 teardown :: proc "contextless" (t: ^Task) {
 	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
+		interrupts := klib.lock(&g_lock)
+		defer klib.unlock(&g_lock, interrupts)
 		t.over = true // no handle comes in any more
 	}
 	if t.vspace.root != 0 {
@@ -392,8 +392,8 @@ teardown :: proc "contextless" (t: ^Task) {
 		handle_close(t, handle)
 	}
 	// Under one lock, as the row can be used again right after it.
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	intrinsics.atomic_store(&t.gone, true)
 	thread.raise(&t.ended)
 	t.used = t.refs != 0

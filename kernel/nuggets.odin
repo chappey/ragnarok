@@ -1,9 +1,9 @@
 package kernel
 
-import "base"
-import "memory"
-import "task"
-import "thread"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:task"
+import "kernel:thread"
 
 // The programs that are built into the kernel, as tasks that can start again. Gone once a program
 // does this for the others.
@@ -54,7 +54,7 @@ nugget_restart :: proc "contextless" (n: ^Nugget) {
 		error = task.start(t)
 	}
 	if error != .None {
-		base.log_line("WARN", "Nugget: one cannot be loaded")
+		klib.log_line("WARN", "Nugget: one cannot be loaded")
 		if t != nil {
 			task.release(t)
 		}

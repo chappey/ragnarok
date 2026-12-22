@@ -2,9 +2,9 @@
 package usb
 
 import "base:intrinsics"
-import "../arch"
-import "../base"
-import "../thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:thread"
 
 // Powers a hub's ports and leaves them for ports_look. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
@@ -16,12 +16,12 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	// Before the next answer lands on top of the configuration
 	address, interval: u8
 	packet: u16
-	r := base.Reader{data = configuration}
+	r := klib.Reader{data = configuration}
 	for r.at < len(r.data) && address == 0 {
 		start := r.at
-		length := int(base.reader_read(&r, u8))
-		type := base.reader_read(&r, u8)
-		if length < 2 || !base.reader_skip(&r, length - 2) {
+		length := int(klib.reader_read(&r, u8))
+		type := klib.reader_read(&r, u8)
+		if length < 2 || !klib.reader_skip(&r, length - 2) {
 			break
 		}
 		if type == DESCRIPTOR_ENDPOINT && length >= 7 { // USB 2.0, 9.6.6
@@ -104,7 +104,7 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8, reset: bool) -> Spe
 				break
 			}
 			if arch.tsc_us() >= end {
-				base.log_line("WARN", "Timeout: USB hub port reset")
+				klib.log_line("WARN", "Timeout: USB hub port reset")
 				return .None
 			}
 		}

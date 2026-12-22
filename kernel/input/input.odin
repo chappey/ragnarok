@@ -4,9 +4,9 @@ events; one reader takes them with pop. Others call init before any driver start
 */
 package input
 
-import "../base"
-import "../memory"
-import "../thread"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:thread"
 
 @(private)
 EVENTS_MOST :: 256 // our choice: two seconds of a mouse at 125 Hz
@@ -37,7 +37,7 @@ Event :: union {
 }
 
 @(private)
-g_events: base.Ring(Event)
+g_events: klib.Ring(Event)
 
 g_arrived: thread.Event // for the one reader, who may raise it for other sources too
 
@@ -46,10 +46,10 @@ init :: proc "contextless" () {
 }
 
 push :: proc "contextless" (event: Event) {
-	base.ring_push(&g_events, event)
+	klib.ring_push(&g_events, event)
 	thread.raise(&g_arrived)
 }
 
 pop :: proc "contextless" () -> (event: Event, ok: bool) {
-	return base.ring_pop(&g_events)
+	return klib.ring_pop(&g_events)
 }

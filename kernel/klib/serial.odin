@@ -2,9 +2,9 @@
 What every other package may use: the log, COM1, number formatting and bounded
 waits. Imports only arch.
 */
-package base
+package klib
 
-import "../arch"
+import "kernel:arch"
 
 COM1 :: u16(0x3F8)
 

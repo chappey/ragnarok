@@ -2,10 +2,10 @@
 package xhci
 
 import "base:intrinsics"
-import "../base"
-import "../memory"
-import "../thread"
-import "../usb"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:thread"
+import "kernel:usb"
 
 // The procedures of usb.Host. Drivers 2.1
 
@@ -38,9 +38,9 @@ input_endpoint :: proc "contextless" (c: ^Controller, slot: ^Slot, endpoint, typ
 }
 
 // xHCI 1.2, 4.3.2 to 4.3.4, and 6.2.2 for the slot
-device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage: ^base.Arena) -> (device: u8, ok: bool) {
+device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage: ^klib.Arena) -> (device: u8, ok: bool) {
 	c := (^Controller)(host)
-	pages := base.arena_push(storage, 3 * memory.PAGE_SIZE, memory.PAGE_SIZE)
+	pages := klib.arena_push(storage, 3 * memory.PAGE_SIZE, memory.PAGE_SIZE)
 	if pages == nil {
 		return
 	}
@@ -177,7 +177,7 @@ endpoint_open :: proc "contextless" (c: ^Controller, device, endpoint, type, pac
 	if endpoint < 2 || slot.rings[endpoint].trbs != nil {
 		return false
 	}
-	page := base.arena_push(slot.storage, memory.PAGE_SIZE, memory.PAGE_SIZE)
+	page := klib.arena_push(slot.storage, memory.PAGE_SIZE, memory.PAGE_SIZE)
 	if page == nil {
 		return false
 	}
@@ -190,7 +190,7 @@ endpoint_open :: proc "contextless" (c: ^Controller, device, endpoint, type, pac
 	input_word(c, slot, endpoint + 1, 4)^ = last_word
 	_, ok := command(c, slot.input, TRB_CONFIGURE | device << 24)
 	if !ok {
-		base.log_line("WARN", "USB: the controller refuses an endpoint")
+		klib.log_line("WARN", "USB: the controller refuses an endpoint")
 	}
 	return ok
 }

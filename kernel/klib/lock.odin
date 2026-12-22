@@ -1,7 +1,7 @@
-package base
+package klib
 
 import "base:intrinsics"
-import "../arch"
+import "kernel:arch"
 
 // Keeps other cores, and interrupts on this one, out of a few instructions. Foundations 9
 

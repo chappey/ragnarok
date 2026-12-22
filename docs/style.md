@@ -39,6 +39,8 @@ New and moved code follows this table. Older code still has the names on the lef
 |---|---|
 | `nugget` / `nugget_main` / `kernel/nugget` | `program` (on disk / `userspace/programs/`, entry `program_main`) + `Task` (`kernel/task`) |
 | `door` (`door.wait`, `door.raise`) | `sys` (`userspace/lib/sys`: `sys.event_wait`, `sys.event_raise`, `sys.region_*`, `sys.task_*`) |
+| `kernel/base` | `kernel/klib`, as `base:` is a collection of Odin's own |
+| Relative imports (`../arch`, `../../lib/sys`) | The collections `kernel:` and `lib:` (`kernel:arch`, `lib:sys`) |
 | `tools/` (host) | `meta/` (`odin run meta -- ...`) |
 | `kernel/screen` / `nuggets/desktop` / `docs/nuggets.md` | `kernel/display` / `userspace/programs/wm` / `docs/services.md` |
 | `Signal` (handle) / `nugget.Part` | `Event` (`kernel/thread`) / `Region` (`kernel/memory`) |

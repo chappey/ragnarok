@@ -1,11 +1,11 @@
 package kernel
 
 import "base:intrinsics"
-import "arch"
-import "line"
-import "memory"
-import "display"
-import "thread"
+import "kernel:arch"
+import "kernel:line"
+import "kernel:memory"
+import "kernel:display"
+import "kernel:thread"
 import tools "../nuggets/tools/shared"
 
 /*

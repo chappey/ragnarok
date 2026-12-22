@@ -4,12 +4,12 @@ and plays what `audio` queues. Follows High Definition Audio 1.0a. Others call i
 */
 package hda
 
-import "../arch"
-import "../audio"
-import "../base"
-import "../memory"
-import "../pci"
-import "../thread"
+import "kernel:arch"
+import "kernel:audio"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:pci"
+import "kernel:thread"
 
 @(private)
 RESET_MS :: 100 // our choice for every register handshake; they take microseconds
@@ -108,11 +108,11 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
 	if !memory.is_mapped(c.registers, STREAMS + streams * STREAM_STRIDE) {
-		base.log_line("WARN", "HDA: the controller's registers make no sense")
+		klib.log_line("WARN", "HDA: the controller's registers make no sense")
 		return
 	}
 	if capabilities & 1 == 0 { // 3.3.2 (64OK): our buffers may lie above 4 GiB
-		base.log_line("WARN", "HDA: the controller cannot reach all memory")
+		klib.log_line("WARN", "HDA: the controller cannot reach all memory")
 		return
 	}
 
@@ -123,24 +123,24 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	for i in 0 ..< streams {
 		stream := c.registers + STREAMS + i * STREAM_STRIDE
 		arch.mmio_write32(stream + SD_CTL, 0)
-		if !base.mmio_wait32("HDA stream stop", stream + SD_CTL, SD_RUN, 0, RESET_MS) {
+		if !klib.mmio_wait32("HDA stream stop", stream + SD_CTL, SD_RUN, 0, RESET_MS) {
 			return
 		}
 	}
 	arch.mmio_write16(c.registers + STATESTS, 0x7FFF) // old news would outlive the reset
 	arch.mmio_write32(c.registers + GCTL, 0)
-	if !base.mmio_wait32("HDA reset", c.registers + GCTL, 1, 0, RESET_MS) {
+	if !klib.mmio_wait32("HDA reset", c.registers + GCTL, 1, 0, RESET_MS) {
 		return
 	}
 	thread.sleep_ms(1) // the link stays in reset for at least 100 us, 5.5.1.2
 	arch.mmio_write32(c.registers + GCTL, 1)
-	if !base.mmio_wait32("HDA start", c.registers + GCTL, 1, 1, RESET_MS) {
+	if !klib.mmio_wait32("HDA start", c.registers + GCTL, 1, 1, RESET_MS) {
 		return
 	}
 	thread.sleep_ms(1) // codecs report within 521 us, 4.3
 	codecs = u32(arch.mmio_read16(c.registers + STATESTS) & 0x7FFF)
 	if codecs == 0 {
-		base.log_line("INFO", "HDA: a controller without a codec")
+		klib.log_line("INFO", "HDA: a controller without a codec")
 		return
 	}
 	if !rings_start(c) {
@@ -154,8 +154,8 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 rings_stop :: proc "contextless" (c: ^Controller) -> bool {
 	arch.mmio_write8(c.registers + CORBCTL, 0)
 	arch.mmio_write8(c.registers + RIRBCTL, 0)
-	return base.mmio_wait32("HDA command ring stop", c.registers + CORBCTL, 1 << 1, 0, RESET_MS) &&
-	       base.mmio_wait32("HDA response ring stop", c.registers + RIRBCTL, 1 << 1, 0, RESET_MS)
+	return klib.mmio_wait32("HDA command ring stop", c.registers + CORBCTL, 1 << 1, 0, RESET_MS) &&
+	       klib.mmio_wait32("HDA response ring stop", c.registers + RIRBCTL, 1 << 1, 0, RESET_MS)
 }
 
 // High Definition Audio 1.0a, 4.4.1.3 and 4.4.2.2
@@ -194,8 +194,8 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	// RINTCTL sets, and us clearing it, some controllers stop taking commands.
 	arch.mmio_write8(c.registers + CORBCTL, 1 << 1)
 	arch.mmio_write8(c.registers + RIRBCTL, 1 << 1 | 1 << 0)
-	return base.mmio_wait32("HDA command ring start", c.registers + CORBCTL, 1 << 1, 1 << 1, RESET_MS) &&
-	       base.mmio_wait32("HDA response ring start", c.registers + RIRBCTL, 1 << 1, 1 << 1, RESET_MS)
+	return klib.mmio_wait32("HDA command ring start", c.registers + CORBCTL, 1 << 1, 1 << 1, RESET_MS) &&
+	       klib.mmio_wait32("HDA response ring start", c.registers + RIRBCTL, 1 << 1, 1 << 1, RESET_MS)
 }
 
 // Sends one command and waits the microseconds its response takes. A codec that stays silent is
@@ -230,7 +230,7 @@ verb_send :: proc "contextless" (codec: rawptr, node: u8, verb: u32) -> u32 {
 		}
 		arch.pause()
 	}
-	base.log_line("WARN", "HDA: a codec does not answer")
+	klib.log_line("WARN", "HDA: a codec does not answer")
 	k.lost = true
 	return 0
 }
@@ -245,12 +245,12 @@ output_open :: proc "contextless" (out: ^Output) {
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	inputs := u64((capabilities >> 8) & 0xF)
 	if capabilities >> 12 == 0 {
-		base.log_line("WARN", "HDA: no output stream")
+		klib.log_line("WARN", "HDA: no output stream")
 		return
 	}
 	vector := thread.vector_claim("HDA", &g_interrupt)
 	if !pci.message_enable(out.device, vector) {
-		base.log_line("WARN", "HDA: no MSI or MSI-X")
+		klib.log_line("WARN", "HDA: no MSI or MSI-X")
 		return
 	}
 
@@ -274,14 +274,14 @@ output_open :: proc "contextless" (out: ^Output) {
 	audio.open()
 	thread.start("audio", run, .Urgent)
 
-	base.log_prefix("INFO")
-	base.log_puts("Audio: codec ")
-	base.log_put_hex(u64(vendor))
-	base.log_puts(", pin ")
-	base.log_put_u64(u64(out.route.nodes[0]))
-	base.log_puts(", converter ")
-	base.log_put_u64(u64(out.route.nodes[out.route.count - 1]))
-	base.log_putc('\n')
+	klib.log_prefix("INFO")
+	klib.log_puts("Audio: codec ")
+	klib.log_put_hex(u64(vendor))
+	klib.log_puts(", pin ")
+	klib.log_put_u64(u64(out.route.nodes[0]))
+	klib.log_puts(", converter ")
+	klib.log_put_u64(u64(out.route.nodes[out.route.count - 1]))
+	klib.log_putc('\n')
 }
 
 // Resets the stream, so that it starts at the start of the buffer, and describes it again.
@@ -289,11 +289,11 @@ output_open :: proc "contextless" (out: ^Output) {
 @(private)
 stream_prepare :: proc "contextless" () -> bool {
 	arch.mmio_write32(g_stream + SD_CTL, SD_RESET)
-	if !base.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, SD_RESET, RESET_MS) {
+	if !klib.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, SD_RESET, RESET_MS) {
 		return false
 	}
 	arch.mmio_write32(g_stream + SD_CTL, 0)
-	if !base.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, 0, RESET_MS) {
+	if !klib.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, 0, RESET_MS) {
 		return false
 	}
 	list := u64(uintptr(g_list))
@@ -349,12 +349,12 @@ run :: proc "contextless" () -> ! {
 		}
 		stuck := silent < IDLE_PERIODS
 		arch.mmio_write32(g_stream + SD_CTL, STREAM_TAG << 20)
-		base.mmio_wait32("HDA stream stop", g_stream + SD_CTL, SD_RUN, 0, RESET_MS)
+		klib.mmio_wait32("HDA stream stop", g_stream + SD_CTL, SD_RUN, 0, RESET_MS)
 		if stuck {
 			break
 		}
 	}
-	base.log_line("WARN", "Audio: the stream stopped moving")
+	klib.log_line("WARN", "Audio: the stream stopped moving")
 	audio.close()
 	for {
 		thread.wait(&g_interrupt)

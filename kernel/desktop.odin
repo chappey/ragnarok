@@ -1,11 +1,11 @@
 package kernel
 
-import "arch"
-import "base"
-import "input"
-import "memory"
-import "display"
-import "thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:input"
+import "kernel:memory"
+import "kernel:display"
+import "kernel:thread"
 import "../nuggets/window"
 
 // The kernel's side of the desktop: it hands out the screen and the input, and starts what ended.
@@ -32,7 +32,7 @@ desktop_start :: proc "contextless" () {
 	font_at := windows_at + window.WINDOWS * window_bytes
 	screen_at := font_at + (len(font) + PAGE - 1) / PAGE * PAGE
 	if screen_at > len(memory.g_boot_arena.memory) / 2 {
-		base.log_line("WARN", "Desktop: not enough memory for a screen of this size")
+		klib.log_line("WARN", "Desktop: not enough memory for a screen of this size")
 		return
 	}
 	bytes := ([^]u8)(uintptr(memory.boot_push_pages(screen_at / PAGE)))[:screen_at]

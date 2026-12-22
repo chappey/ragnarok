@@ -1,8 +1,8 @@
 package memory
 
-import "../arch"
-import "../base"
-import "../uefi"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:uefi"
 
 // The kernel's page tables. Every address equals its physical one, no page is both writable and
 // executable, and what we do not know to be memory or a device is not mapped.
@@ -122,7 +122,7 @@ device_map :: proc "contextless" (address, size: u64, caching: Caching) -> bool 
 	}
 	for run in g_ram[:g_ram_count] {
 		if start < run.end && run.start < end {
-			base.log_line("WARN", "Memory: a device claims an address that is RAM")
+			klib.log_line("WARN", "Memory: a device claims an address that is RAM")
 			return false
 		}
 	}
@@ -159,9 +159,9 @@ core_enter :: proc "contextless" () {
 // Gives each section of the kernel only the access it asks for.
 @(private)
 image_map :: proc "contextless" (image: uefi.Image) -> bool {
-	pe := base.pe_open(([^]u8)(uintptr(image.base))[:PAGE_SIZE]) or_return
+	pe := klib.pe_open(([^]u8)(uintptr(image.base))[:PAGE_SIZE]) or_return
 	map_range(image.base, (image.size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, READ_ONLY)
-	for s in base.pe_section_next(&pe) {
+	for s in klib.pe_section_next(&pe) {
 		offset, size := u64(s.offset), u64(s.size)
 		if offset % PAGE_SIZE != 0 || offset + size > image.size || (s.executable && s.writable) {
 			return false

@@ -1,8 +1,8 @@
 #+private
 package usb
 
-import "../base"
-import "../input"
+import "kernel:klib"
+import "kernel:input"
 
 INTERFACES_MOST :: 8 // HID interfaces of one device; a gaming keyboard or a receiver has two or three
 REPORT_DESCRIPTOR_MOST :: 1536 // our choice: twice what an elaborate receiver sends
@@ -45,23 +45,23 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	count := 0
 
 	current: ^Interface
-	r := base.Reader{data = configuration}
+	r := klib.Reader{data = configuration}
 	for r.at < len(r.data) {
 		start := r.at
-		length := int(base.reader_read(&r, u8))
-		type := base.reader_read(&r, u8)
-		if length < 2 || !base.reader_skip(&r, length - 2) {
+		length := int(klib.reader_read(&r, u8))
+		type := klib.reader_read(&r, u8)
+		if length < 2 || !klib.reader_skip(&r, length - 2) {
 			break
 		}
-		body := base.Reader{data = configuration[start:][:length], at = 2}
+		body := klib.Reader{data = configuration[start:][:length], at = 2}
 		switch type {
 		case DESCRIPTOR_INTERFACE: // USB 2.0, 9.6.5
-			number := base.reader_read(&body, u8)
-			alternate := base.reader_read(&body, u8)
-			base.reader_skip(&body, 1)
-			class := base.reader_read(&body, u8)
-			subclass := base.reader_read(&body, u8)
-			protocol := base.reader_read(&body, u8)
+			number := klib.reader_read(&body, u8)
+			alternate := klib.reader_read(&body, u8)
+			klib.reader_skip(&body, 1)
+			class := klib.reader_read(&body, u8)
+			subclass := klib.reader_read(&body, u8)
+			protocol := klib.reader_read(&body, u8)
 			current = nil
 			if !body.failed && alternate == 0 && class == CLASS_HID && count < INTERFACES_MOST {
 				current = &found[count]
@@ -70,20 +70,20 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 				current.boot = protocol if subclass == 1 && protocol <= 2 else 0
 			}
 		case DESCRIPTOR_HID: // HID 1.11, 6.2.1
-			base.reader_skip(&body, 3)
-			for _ in 0 ..< base.reader_read(&body, u8) {
-				kind := base.reader_read(&body, u8)
-				bytes := base.reader_read(&body, u16)
+			klib.reader_skip(&body, 3)
+			for _ in 0 ..< klib.reader_read(&body, u8) {
+				kind := klib.reader_read(&body, u8)
+				bytes := klib.reader_read(&body, u16)
 				if current != nil && !body.failed && kind == DESCRIPTOR_REPORT {
 					current.descriptor = bytes
 					break
 				}
 			}
 		case DESCRIPTOR_ENDPOINT: // USB 2.0, 9.6.6
-			address := base.reader_read(&body, u8)
-			attributes := base.reader_read(&body, u8)
-			packet := base.reader_read(&body, u16)
-			interval := base.reader_read(&body, u8)
+			address := klib.reader_read(&body, u8)
+			attributes := klib.reader_read(&body, u8)
+			packet := klib.reader_read(&body, u16)
+			interval := klib.reader_read(&body, u8)
 			// We want interrupt endpoints that send. One is enough for an interface.
 			if current == nil || current.address != 0 || body.failed || address & 0x80 == 0 || attributes & 3 != 3 ||
 			   address & 0xF == 0 || packet & 0x7FF == 0 {

@@ -1,11 +1,11 @@
 package pci
 
 import "base:intrinsics"
-import "../acpi"
-import "../arch"
-import "../base"
-import "../memory"
-import "../thread"
+import "kernel:acpi"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:thread"
 
 // The IOMMU, after AMD's specification. With one, a device reaches only the pages that its driver
 // allows, at their physical addresses. Without one, dma_allow does nothing. Drivers 12
@@ -100,7 +100,7 @@ commands_finish :: proc "contextless" () {
 	end := arch.tsc_us() + 1_000_000
 	for intrinsics.volatile_load(&m.done) != m.waits {
 		if arch.tsc_us() > end {
-			base.log_line("WARN", "Timeout: IOMMU command")
+			klib.log_line("WARN", "Timeout: IOMMU command")
 			return
 		}
 		arch.pause()
@@ -116,19 +116,19 @@ iommu_init :: proc "contextless" () {
 	flags: u8
 	registers: u64
 	for !table.failed && registers == 0 {
-		type := base.reader_read(&table, u8)
-		flags = base.reader_read(&table, u8)
-		length := int(base.reader_read(&table, u16))
-		number = base.reader_read(&table, u16)
-		base.reader_skip(&table, 2)
-		address := base.reader_read(&table, u64)
-		base.reader_skip(&table, length - 16)
+		type := klib.reader_read(&table, u8)
+		flags = klib.reader_read(&table, u8)
+		length := int(klib.reader_read(&table, u16))
+		number = klib.reader_read(&table, u16)
+		klib.reader_skip(&table, 2)
+		address := klib.reader_read(&table, u64)
+		klib.reader_skip(&table, length - 16)
 		if type == BLOCK_HARDWARE && !table.failed {
 			registers = address
 		}
 	}
 	if registers == 0 || !memory.device_map(registers, IOMMU_BYTES, .Uncached) {
-		base.log_line("WARN", "No IOMMU: devices can reach all memory")
+		klib.log_line("WARN", "No IOMMU: devices can reach all memory")
 		return
 	}
 	arch.mmio_write64(registers + CONTROL, 0) // the firmware may have used it
@@ -157,7 +157,7 @@ iommu_init :: proc "contextless" () {
 	}
 	commands_finish()
 	thread.start("iommu", events_run)
-	base.log_line("INFO", "IOMMU on: devices reach only what is theirs")
+	klib.log_line("INFO", "IOMMU on: devices reach only what is theirs")
 }
 
 // Says which device was refused what. At most once a second, so that none can flood the log.
@@ -171,18 +171,18 @@ events_run :: proc "contextless" () -> ! {
 		tail := arch.mmio_read64(m.registers + EVENT_TAIL)
 		if head != tail {
 			event := m.events[head / 16 % 256]
-			base.log_prefix("WARN")
-			base.log_puts("IOMMU: ")
+			klib.log_prefix("WARN")
+			klib.log_puts("IOMMU: ")
 			if event[0] >> 60 == EVENT_PAGE_FAULT {
-				base.log_puts("a device may not touch ")
-				base.log_put_hex(event[1])
+				klib.log_puts("a device may not touch ")
+				klib.log_put_hex(event[1])
 			} else {
-				base.log_puts("event ")
-				base.log_put_u64(event[0] >> 60)
+				klib.log_puts("event ")
+				klib.log_put_u64(event[0] >> 60)
 			}
-			base.log_puts(", device ")
-			base.log_put_hex(event[0] & 0xFFFF)
-			base.log_putc('\n')
+			klib.log_puts(", device ")
+			klib.log_put_hex(event[0] & 0xFFFF)
+			klib.log_putc('\n')
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
 		}
 		thread.sleep_ms(1000)

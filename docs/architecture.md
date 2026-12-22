@@ -63,12 +63,12 @@ The kernel keeps the low 64 TiB, for itself only. Programs live between there an
 
 The kernel is being split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
 
-A package imports only packages above it in this table.
+A package imports only packages above it in this table, by the name of the collection: `import "kernel:arch"`.
 
 | Package | Holds | Follows |
 |---|---|---|
 | `arch` | CPU instructions, descriptor tables, page table entries, interrupt entry, the TSC, the local APIC | AMD64 APM |
-| `base` | The data structures, the log, COM1 | PC16550D |
+| `klib` | The data structures, the log, COM1 | PC16550D |
 | `uefi` | Boot services, the memory map, the framebuffer handover | UEFI |
 | `acpi` | Table discovery and parsing, power-off | ACPI |
 | `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |
@@ -108,9 +108,9 @@ Rules that keep a package independent:
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
 - Only `memory` hands out memory, and only `arch` and `userspace/lib/sys` hold assembly.
 
-## The base library
+## The kernel library
 
-The kernel uses neither `core` nor `vendor`, so `base` holds the few data structures it needs. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
+The kernel uses neither `core` nor `vendor`, so `klib` holds the few data structures it needs. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
 
 ## The host program
 

@@ -1,6 +1,6 @@
 package display
 
-import "../arch"
+import "kernel:arch"
 
 // The wall clock: read from CMOS once, then carried on by the TSC.
 

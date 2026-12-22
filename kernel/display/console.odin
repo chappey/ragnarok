@@ -3,10 +3,10 @@ The screen: a text console of cells. Others print with out_*, which also reaches
 */
 package display
 
-import "../arch"
-import "../base"
-import "../memory"
-import "../thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:memory"
+import "kernel:thread"
 
 // Indexes into the palette, named as the VGA colors.
 COL_BLACK :: u8(0)
@@ -232,9 +232,9 @@ out_putc :: proc "contextless" (c: u8) {
 	}
 	console_enter()
 	if c == '\n' {
-		base.serial_putc('\r')
+		klib.serial_putc('\r')
 	}
-	base.serial_putc(c)
+	klib.serial_putc(c)
 	con_putc_raw(c)
 }
 
@@ -249,7 +249,7 @@ out_puts :: proc "contextless" (s: string) {
 // To the screen and COM1 in any case.
 out_direct :: proc "contextless" (s: string) {
 	console_enter()
-	base.serial_puts(s)
+	klib.serial_puts(s)
 	for i := 0; i < len(s); i += 1 {
 		con_putc_raw(s[i])
 	}
@@ -257,17 +257,17 @@ out_direct :: proc "contextless" (s: string) {
 
 out_put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	out_puts(base.format_u64(&buf, value))
+	out_puts(klib.format_u64(&buf, value))
 }
 
 out_put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
 	out_puts("0x")
-	out_puts(base.format_hex(&buf, value, 16))
+	out_puts(klib.format_hex(&buf, value, 16))
 }
 
 // `digits` hexadecimal digits without a prefix.
 out_put_digits :: proc "contextless" (value: u64, digits: int) {
 	buf: [16]u8
-	out_puts(base.format_hex(&buf, value, digits))
+	out_puts(klib.format_hex(&buf, value, digits))
 }

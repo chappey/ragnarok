@@ -1,6 +1,6 @@
 package memory
 
-import "../arch"
+import "kernel:arch"
 
 // The page tables of programs. Each has its own upper half and shares the kernel's lower one, which
 // it cannot use, so entering the kernel switches nothing.

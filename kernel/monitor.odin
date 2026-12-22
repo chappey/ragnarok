@@ -5,16 +5,16 @@ and that is all: no variables, conditions or scripts.
 */
 package kernel
 
-import "arch"
-import "base"
-import "interrupt"
-import "line"
-import "thread"
-import "acpi"
-import "memory"
-import "pci"
-import "block"
-import "display"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:interrupt"
+import "kernel:line"
+import "kernel:thread"
+import "kernel:acpi"
+import "kernel:memory"
+import "kernel:pci"
+import "kernel:block"
+import "kernel:display"
 import "../nuggets/keys"
 import tools "../nuggets/tools/shared"
 import "../nuggets/window"
@@ -86,7 +86,7 @@ monitor_line :: proc "contextless" () -> line.Result {
 	for {
 		result := line.edit(&g_line, monitor_key())
 		if result == .Clear {
-			base.serial_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
+			klib.serial_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
 			display.con_clear()
 			monitor_prompt()
 			line.redraw(&g_line)
@@ -127,7 +127,7 @@ key_poll :: proc "contextless" () -> u8 {
 		return key
 	}
 	for {
-		byte := base.serial_poll_char() or_break
+		byte := klib.serial_poll_char() or_break
 		if key := line.terminal_key(&terminal, byte); key != 0 {
 			return key
 		}
@@ -165,7 +165,7 @@ monitor_help :: proc "contextless" (_: []string) {
 }
 
 monitor_log :: proc "contextless" (_: []string) {
-	base.log_read(display.out_putc)
+	klib.log_read(display.out_putc)
 }
 
 monitor_irq :: proc "contextless" (_: []string) {
@@ -220,7 +220,7 @@ monitor_events :: proc "contextless" (_: []string) {
 			}
 			display.con_flush()
 		}
-		if ch, ok := base.serial_poll_char(); ok && ch == 0x1B {
+		if ch, ok := klib.serial_poll_char(); ok && ch == 0x1B {
 			return
 		}
 		thread.wait(monitor_signal())

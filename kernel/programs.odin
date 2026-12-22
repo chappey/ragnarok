@@ -1,9 +1,9 @@
 package kernel
 
-import "arch"
-import "block"
-import "memory"
-import "thread"
+import "kernel:arch"
+import "kernel:block"
+import "kernel:memory"
+import "kernel:thread"
 import edit_shared "../nuggets/edit/shared"
 import files "../nuggets/fat/shared"
 import "../nuggets/window"

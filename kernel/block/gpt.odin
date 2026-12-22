@@ -3,9 +3,9 @@ The GUID Partition Table of a disk, read when the disk is registered. Drivers 5
 */
 package block
 
-import "../base"
-import "../thread"
-import "../uefi"
+import "kernel:klib"
+import "kernel:thread"
+import "kernel:uefi"
 
 @(private)
 GPT_SIGNATURE :: u64(0x5452415020494645) // "EFI PART"
@@ -43,8 +43,8 @@ g_block: [4096]u8
 
 // Partitions keep their number as long as their disk is there.
 partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
-	interrupts := base.lock(&g_lock)
-	defer base.unlock(&g_lock, interrupts)
+	interrupts := klib.lock(&g_lock)
+	defer klib.unlock(&g_lock, interrupts)
 	if number >= PARTITIONS_MOST || g_partitions[number].disk == {} {
 		return
 	}
@@ -63,15 +63,15 @@ partitions_add :: proc "contextless" (disk: Disk) {
 	found, skipped, ok := table_read(disk, dev, 1)
 	if !ok {
 		found, skipped, ok = table_read(disk, dev, dev.total_blocks - 1)
-		base.log_line("WARN" if ok else "INFO", "GPT: bad first table, using the backup" if ok else "GPT: a disk has no usable table")
+		klib.log_line("WARN" if ok else "INFO", "GPT: bad first table, using the backup" if ok else "GPT: a disk has no usable table")
 	}
 	if skipped > 0 {
-		base.log_line("WARN", "GPT: skipped a partition outside its usable range")
+		klib.log_line("WARN", "GPT: skipped a partition outside its usable range")
 	}
 	if !ok {
 		return
 	}
-	interrupts := base.lock(&g_lock)
+	interrupts := klib.lock(&g_lock)
 	added := 0
 	for &row in g_partitions {
 		if added < found && row.disk == {} {
@@ -79,9 +79,9 @@ partitions_add :: proc "contextless" (disk: Disk) {
 			added += 1
 		}
 	}
-	base.unlock(&g_lock, interrupts)
+	klib.unlock(&g_lock, interrupts)
 	if added < found {
-		base.log_line("WARN", "GPT: no room for all partitions")
+		klib.log_line("WARN", "GPT: no room for all partitions")
 	}
 }
 
@@ -105,21 +105,21 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 	if !read(disk, lba, 1, &g_block) {
 		return
 	}
-	r := base.Reader{data = g_block[:block_size]}
-	signature := base.reader_read(&r, u64)
-	base.reader_skip(&r, 4) // revision
-	header_size := base.reader_read(&r, u32)
-	header_crc := base.reader_read(&r, u32)
-	base.reader_skip(&r, 4)
-	my_lba := base.reader_read(&r, u64)
-	base.reader_skip(&r, 8) // the other header
-	first_usable := base.reader_read(&r, u64)
-	last_usable := base.reader_read(&r, u64)
-	base.reader_skip(&r, 16) // disk GUID
-	entries_lba := base.reader_read(&r, u64)
-	entry_count := base.reader_read(&r, u32)
-	entry_size := base.reader_read(&r, u32)
-	entries_crc := base.reader_read(&r, u32)
+	r := klib.Reader{data = g_block[:block_size]}
+	signature := klib.reader_read(&r, u64)
+	klib.reader_skip(&r, 4) // revision
+	header_size := klib.reader_read(&r, u32)
+	header_crc := klib.reader_read(&r, u32)
+	klib.reader_skip(&r, 4)
+	my_lba := klib.reader_read(&r, u64)
+	klib.reader_skip(&r, 8) // the other header
+	first_usable := klib.reader_read(&r, u64)
+	last_usable := klib.reader_read(&r, u64)
+	klib.reader_skip(&r, 16) // disk GUID
+	entries_lba := klib.reader_read(&r, u64)
+	entry_count := klib.reader_read(&r, u32)
+	entry_size := klib.reader_read(&r, u32)
+	entries_crc := klib.reader_read(&r, u32)
 
 	if signature != GPT_SIGNATURE || my_lba != lba ||
 	   header_size < GPT_HEADER_BYTES || u64(header_size) > block_size {
@@ -158,13 +158,13 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 		used := min(bytes - index * block_size, block_size)
 		crc = crc32_add(crc, g_block[:used])
 		for at := u64(0); at < used; at += u64(entry_size) {
-			e := base.Reader{data = g_block[at:][:entry_size]}
+			e := klib.Reader{data = g_block[at:][:entry_size]}
 			p := Partition{disk = disk, block_size = dev.block_size}
 			p.type_guid = guid_read(&e)
 			p.unique_guid = guid_read(&e)
-			p.first_block = base.reader_read(&e, u64)
-			p.last_block = base.reader_read(&e, u64)
-			base.reader_skip(&e, 8) // attributes
+			p.first_block = klib.reader_read(&e, u64)
+			p.last_block = klib.reader_read(&e, u64)
+			klib.reader_skip(&e, 8) // attributes
 			if uefi.guid_eq(p.type_guid, {}) { // an unused entry
 				continue
 			}
@@ -174,7 +174,7 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 				continue
 			}
 			for &c in p.name { // UTF-16
-				unit := base.reader_read(&e, u16)
+				unit := klib.reader_read(&e, u16)
 				if unit == 0 {
 					break
 				}
@@ -191,12 +191,12 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 }
 
 @(private)
-guid_read :: proc "contextless" (r: ^base.Reader) -> (guid: uefi.GUID) {
-	guid.data1 = base.reader_read(r, u32)
-	guid.data2 = base.reader_read(r, u16)
-	guid.data3 = base.reader_read(r, u16)
+guid_read :: proc "contextless" (r: ^klib.Reader) -> (guid: uefi.GUID) {
+	guid.data1 = klib.reader_read(r, u32)
+	guid.data2 = klib.reader_read(r, u16)
+	guid.data3 = klib.reader_read(r, u16)
 	for &b in guid.data4 {
-		b = base.reader_read(r, u8)
+		b = klib.reader_read(r, u8)
 	}
 	return
 }

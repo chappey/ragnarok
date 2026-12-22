@@ -1,12 +1,12 @@
 package kernel
 
 import "base:intrinsics"
-import "arch"
-import "base"
-import "block"
-import "memory"
-import "display"
-import "thread"
+import "kernel:arch"
+import "kernel:klib"
+import "kernel:block"
+import "kernel:memory"
+import "kernel:display"
+import "kernel:thread"
 import files "../nuggets/fat/shared"
 
 // Files, by way of the nuggets that read volumes. Nothing that is in the shared memory is trusted.
@@ -216,7 +216,7 @@ monitor_ls :: proc "contextless" (args: []string) {
 	g_walk = {words = args if len(args) > 0 else here[:], within = within, folders = true, inside = true}
 	for walk_next(&g_walk) {
 		buffer: [20]u8
-		size := "dir" if g_walk.is_directory else base.format_u64(&buffer, g_walk.size)
+		size := "dir" if g_walk.is_directory else klib.format_u64(&buffer, g_walk.size)
 		for _ in len(size) ..< 12 {
 			display.out_putc(' ')
 		}
