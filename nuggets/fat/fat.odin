@@ -183,7 +183,8 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 		within := int(at % cluster_size)
 		sector := v.data_start + (cluster - 2) * v.cluster_sectors + u32(within / sector_size)
 		skip := within % sector_size
-		if skip == 0 && length - count >= sector_size { // whole sectors go where they belong
+		// Whole sectors go where they belong, if a disk can write there.
+		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
 			whole := min(length - count, int(cluster_size) - within) / sector_size
 			sectors_read(sector, u32(whole), into + count) or_return
 			count += whole * sector_size
