@@ -57,8 +57,6 @@ g_fill: int // that are there already
 g_current: int // which of g_rows it is
 @(private)
 g_rows: [2][ROW_BYTES_MOST]u8
-@(private)
-g_crc_table: [256]u32
 // Which pixels of the picture a pass has, and the block that each fills, so that a broken picture stays
 // whole (10.9).
 @(private)
@@ -94,24 +92,6 @@ note :: proc "contextless" (picture: ^Picture, what: string) {
 	}
 }
 
-// RFC 2083, 3.4 and 15
-@(private)
-crc :: proc "contextless" (bytes: []u8) -> u32 {
-	if g_crc_table[1] == 0 {
-		for &entry, n in g_crc_table {
-			entry = u32(n)
-			for _ in 0 ..< 8 {
-				entry = 0xEDB88320 ~ (entry >> 1) if entry & 1 != 0 else entry >> 1
-			}
-		}
-	}
-	c := ~u32(0)
-	for b in bytes {
-		c = g_crc_table[u8(c) ~ b] ~ (c >> 8)
-	}
-	return ~c
-}
-
 // Checks the signature and IHDR (3.1, 4.1.1). `data` is the start of the file.
 png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: string) {
 	if len(data) == 0 {
@@ -126,7 +106,7 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: strin
 	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" {
 		return picture, "The first chunk is not a header"
 	}
-	if crc(data[12:29]) != number_read(data[29:]) {
+	if inflate.crc_32(data[12:29]) != number_read(data[29:]) {
 		return picture, "The header has a wrong CRC"
 	}
 	width, height := number_read(data[16:]), number_read(data[20:])
@@ -198,7 +178,7 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 		rest := len(data) - at - 8
 		whole := length <= rest - 4
 		body := data[at + 8:at + 8 + min(length, rest)]
-		good := whole && crc(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
+		good := whole && inflate.crc_32(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
 		critical := data[at + 4] & 32 == 0 // 3.3
 		if whole && !good {
 			note(picture, "wrong CRC in the picture data" if name == "IDAT" else "wrong CRC in a chunk")
