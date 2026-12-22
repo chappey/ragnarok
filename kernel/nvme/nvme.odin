@@ -1,11 +1,12 @@
 /*
-The NVMe driver: one queue per controller, polled. Follows NVMe Base 2.4 and
+The NVMe driver: one queue per controller. Follows NVMe Base 2.4 and
 NVM Command Set 1.3. Others call init; the disks then appear in block.
 */
 package nvme
 
 import "../arch"
 import "../base"
+import "../interrupt"
 import "../memory"
 import "../pci"
 import "../block"
@@ -61,8 +62,10 @@ submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 	arch.mmio_write32(sq_db, u32(q.sq_tail))
 
 	cq := ([^]CQE)(uintptr(q.cq_phys))
+	arch.cli()
+	defer arch.sti()
 	end := arch.tsc_us() + COMMAND_MS * 1000
-	for arch.tsc_us() < end {
+	for {
 		arch.mfence()
 		cqe := cq[q.cq_head]
 		if (cqe.status & 1) == q.phase {
@@ -76,10 +79,12 @@ submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 			arch.mmio_write32(cq_db, u32(q.cq_head))
 			return ok
 		}
-		arch.pause()
+		if arch.tsc_us() >= end {
+			base.log_line("WARN", "Timeout: NVMe command")
+			return false
+		}
+		interrupt.wait(end)
 	}
-	base.log_line("WARN", "Timeout: NVMe command")
-	return false
 }
 
 // NVMe NVM Command Set 1.3, 3.3.4
@@ -158,6 +163,11 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		return
 	}
 
+	if !pci.msix_enable(dev, interrupt.vector_claim("NVMe")) {
+		base.log_line("WARN", "NVMe: no MSI-X")
+		return
+	}
+
 	asq := memory.boot_push_pages(1)
 	acq := memory.boot_push_pages(1)
 	isq := memory.boot_push_pages(1)
@@ -221,7 +231,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		opcode = ADMIN_CREATE_CQ,
 		prp1   = icq,
 		cdw10  = (u32(io_depth - 1) << 16) | 1,
-		cdw11  = 1, // Physically Contiguous
+		cdw11  = 1 << 1 | 1, // interrupts through message 0; physically contiguous
 	}
 	if !submit_and_wait(c, &c.admin_q, &cq_cmd) {
 		return

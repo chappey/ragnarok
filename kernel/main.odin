@@ -143,6 +143,6 @@ input_getc :: proc "contextless" () -> u8 {
 		if ch, ok := base.serial_poll_char(); ok {
 			return ch
 		}
-		interrupt.wait(arch.tsc_us() + 5_000) // the keyboard is still polled
+		interrupt.wait()
 	}
 }

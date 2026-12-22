@@ -45,6 +45,9 @@ init :: proc "contextless" () {
 	}
 	g_vectors[arch.VECTOR_SPURIOUS].name = "spurious"
 	arch.apic_init(vector_claim("timer"))
+	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
+		base.log_line("WARN", "Interrupts: this core is out of reach for devices")
+	}
 	arch.sti()
 }
 
@@ -105,6 +108,12 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 	return false
 }
 
+// What a device must write, and where, to raise the vector on this core: edge, fixed delivery.
+// Intel SDM vol. 3, 13.11.1 and 13.11.2
+message :: proc "contextless" (vector: u8) -> (address: u64, data: u32) {
+	return 0xFEE0_0000 | u64(arch.apic_id() & 0xFF) << 12, u32(vector)
+}
+
 @(export, link_name="interrupt_handler")
 interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	g_vectors[f.vector].count += 1
@@ -127,4 +136,13 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 	arch.apic_timer_start(left)
 	arch.sti_hlt()
 	arch.cli()
+}
+
+sleep_ms :: proc "contextless" (ms: u64) {
+	arch.cli()
+	defer arch.sti()
+	end := arch.tsc_us() + ms * 1000
+	for arch.tsc_us() < end {
+		wait(end)
+	}
 }

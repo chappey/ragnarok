@@ -1,12 +1,13 @@
 /*
 Finds PCI devices and reads their configuration. Others call init once, then
-find_class, enable_mmio_dma and bar_map.
+find_class, enable_mmio_dma, bar_map and msix_enable.
 */
 package pci
 
 import "../arch"
 import "../acpi"
 import "../base"
+import "../interrupt"
 import "../memory"
 
 Device :: struct {
@@ -50,6 +51,58 @@ bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 
 	address := u64(high) << 32 | u64(low & 0xFFFF_FFF0)
 	return address if memory.device_map(address, ~mask + 1, .Uncached) else 0
+}
+
+// Finds a capability by its ID. NVMe over PCIe 1.4, 3.8 shows the list; PCI Express itself is not public.
+@(private)
+capability_find :: proc "contextless" (dev: ^Device, id: u8) -> (offset: u64, ok: bool) {
+	if arch.config_read32(dev.config + 0x04) & (1 << 20) == 0 { // the device has no list
+		return
+	}
+	offset = u64(arch.config_read32(dev.config + 0x34) & 0xFC)
+	for _ in 0 ..< 48 { // more would not fit, so the list is a loop
+		if offset < 0x40 {
+			return
+		}
+		header := arch.config_read32(dev.config + offset)
+		if u8(header) == id {
+			return offset, true
+		}
+		offset = u64((header >> 8) & 0xFC)
+	}
+	return
+}
+
+// Sends the device's first message to the vector on this core, and keeps the others masked.
+// xHCI 1.2, 5.2.8.2 and 5.2.8.5 (the table); NVMe over PCIe 1.4, 3.8.4 (the registers)
+msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
+	capability, ok := capability_find(dev, 0x11)
+	if !ok || vector == 0 {
+		return false
+	}
+	control := arch.config_read32(dev.config + capability)
+	place := arch.config_read32(dev.config + capability + 4)
+	registers := bar_map(dev, u8(place & 7)) if place & 7 < 6 else 0
+	if registers == 0 {
+		return false
+	}
+	table := registers + u64(place &~ 7)
+	entries := u64((control >> 16) & 0x7FF) + 1
+	if !memory.is_mapped(table, entries * 16) {
+		return false
+	}
+
+	arch.config_write32(dev.config + capability, control | 1 << 31 | 1 << 30) // on, all masked
+	for entry in 0 ..< entries {
+		arch.mmio_write32(table + entry * 16 + 12, 1)
+	}
+	address, data := interrupt.message(vector)
+	arch.mmio_write32(table, u32(address))
+	arch.mmio_write32(table + 4, u32(address >> 32))
+	arch.mmio_write32(table + 8, data)
+	arch.mmio_write32(table + 12, 0)
+	arch.config_write32(dev.config + capability, (control | 1 << 31) &~ (1 << 30))
+	return true
 }
 
 // Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register

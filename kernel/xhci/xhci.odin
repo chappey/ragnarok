@@ -1,11 +1,12 @@
 /*
-The xHCI driver: the first controller and the first boot keyboard on it, polled.
+The xHCI driver: the first controller and the first boot keyboard on it.
 Follows xHCI 1.2, USB 2.0 and HID 1.11. Others call init, then poll_char.
 */
 package xhci
 
 import "../arch"
 import "../base"
+import "../interrupt"
 import "../memory"
 import "../pci"
 
@@ -19,9 +20,9 @@ HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
 @(private)
 REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
 @(private)
-USB_DEBOUNCE_MS :: u32(100)   // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
+USB_DEBOUNCE_MS :: u64(100)   // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
 @(private)
-USB_RECOVERY_MS :: u32(10)    // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
+USB_RECOVERY_MS :: u64(10)    // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
 @(private)
 RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
 
@@ -124,18 +125,22 @@ evt_pop :: proc "contextless" () -> (TRB, bool) {
 
 @(private)
 wait_event :: proc "contextless" (want_type: u32) -> (TRB, bool) {
+	arch.cli()
+	defer arch.sti()
 	end := arch.tsc_us() + REPLY_MS * 1000
-	for arch.tsc_us() < end {
-		if ev, ok := evt_pop(); ok {
-			t := (ev.control >> 10) & 0x3F
-			if t == want_type {
+	for {
+		for {
+			ev := evt_pop() or_break
+			if (ev.control >> 10) & 0x3F == want_type {
 				return ev, true
 			}
 		}
-		arch.pause()
+		if arch.tsc_us() >= end {
+			base.log_line("WARN", "Timeout: USB reply")
+			return TRB{}, false
+		}
+		interrupt.wait(end)
 	}
-	base.log_line("WARN", "Timeout: USB reply")
-	return TRB{}, false
 }
 
 // xHCI 1.2, 4.6.1; completion codes are in 6.4.5
@@ -236,14 +241,6 @@ queue_kbd_transfer :: proc "contextless" () {
 	// Normal TRB for 8-byte HID boot keyboard report, IOC=1 (bit 5), ISP=1 (bit 2)
 	ring_push(&g_ctrl.kbd_int_ring, g_ctrl.kbd_buf_phys, 8, (TRB_NORMAL << 10) | (1 << 5) | (1 << 2))
 	ring_doorbell(g_ctrl.kbd_slot, g_ctrl.kbd_dci)
-}
-
-@(private)
-sleep_ms :: proc "contextless" (ms: u32) {
-	end := arch.tsc_us() + u64(ms) * 1000
-	for arch.tsc_us() < end {
-		arch.pause()
-	}
 }
 
 @(private)
@@ -378,7 +375,7 @@ attach_device :: proc "contextless" (
 		if nbr_ports > 8 {
 			nbr_ports = 8
 		}
-		power_good_ms := u32(cfg[5]) * 2 // USB 2.0, 11.23.2.1 (bPwrOn2PwrGood)
+		power_good_ms := u64(cfg[5]) * 2 // USB 2.0, 11.23.2.1 (bPwrOn2PwrGood)
 
 		// Notify xHCI that this slot is a Hub with `nbr_ports` downstream ports
 		zero_page(in_ctx)
@@ -390,7 +387,7 @@ attach_device :: proc "contextless" (
 		for hp := u32(1); hp <= nbr_ports; hp += 1 {
 			_ = ctrl_transfer(slot_id, &ep0, 0x23, 3, 8, u16(hp), 0, 0) // SET_FEATURE PORT_POWER
 		}
-		sleep_ms(power_good_ms + USB_DEBOUNCE_MS)
+		interrupt.sleep_ms(power_good_ms + USB_DEBOUNCE_MS)
 
 		for hp := u32(1); hp <= nbr_ports; hp += 1 {
 			if !ctrl_transfer(slot_id, &ep0, 0xA3, 0, 0, u16(hp), 4, dma_pg) {
@@ -402,10 +399,10 @@ attach_device :: proc "contextless" (
 			}
 			// Reset hub downstream port & clear change bits
 			_ = ctrl_transfer(slot_id, &ep0, 0x23, 3, 4, u16(hp), 0, 0) // PORT_RESET
-			sleep_ms(25)
+			interrupt.sleep_ms(25)
 			_ = ctrl_transfer(slot_id, &ep0, 0x23, 1, 20, u16(hp), 0, 0) // C_PORT_RESET
 			_ = ctrl_transfer(slot_id, &ep0, 0x23, 1, 16, u16(hp), 0, 0) // C_PORT_CONNECTION
-			sleep_ms(USB_RECOVERY_MS)
+			interrupt.sleep_ms(USB_RECOVERY_MS)
 
 			if !ctrl_transfer(slot_id, &ep0, 0xA3, 0, 0, u16(hp), 4, dma_pg) {
 				continue
@@ -529,7 +526,7 @@ try_port :: proc "contextless" (port: u32) -> bool {
 		if !base.mmio_wait32("USB port reset", portsc_addr, (1 << 4) | 2, 2, RESET_MS) {
 			return false
 		}
-		sleep_ms(USB_RECOVERY_MS)
+		interrupt.sleep_ms(USB_RECOVERY_MS)
 	}
 	sc = arch.mmio_read32(portsc_addr)
 	if (sc & 2) == 0 {
@@ -599,6 +596,11 @@ init :: proc "contextless" () {
 	if max_slots > 32 { max_slots = 32 }
 	max_ports := (hcs1 >> 24) & 0xFF
 
+	if !pci.msix_enable(dev, interrupt.vector_claim("USB")) {
+		base.log_line("WARN", "USB: no MSI-X")
+		return
+	}
+
 	dcbaa_pg := memory.boot_push_pages(1)
 	cmd_pg   := memory.boot_push_pages(1)
 	evt_pg   := memory.boot_push_pages(1)
@@ -654,17 +656,18 @@ init :: proc "contextless" () {
 	arch.mmio_write32(ir0 + 0x08, 1)       // ERSTSZ = 1
 	arch.mmio_write64(ir0 + 0x18, evt_pg)  // ERDP
 	arch.mmio_write64(ir0 + 0x10, erst_pg) // ERSTBA
-	arch.mmio_write32(ir0 + 0x00, 0)       // IMAN (polling)
+	arch.mmio_write32(ir0 + 0x04, 0)       // IMOD: no delay
+	arch.mmio_write32(ir0 + 0x00, 3)       // IMAN: on, and clear what is pending
 
-	// Start controller (RS = 1)
+	// Start controller (RS = 1). Interrupts: xHCI 1.2, 4.17 and 5.5.2.1
 	arch.mfence()
-	arch.mmio_write32(op_base + 0x00, 1)
+	arch.mmio_write32(op_base + 0x00, 1 << 2 | 1) // with interrupts
 	if !base.mmio_wait32("USB controller start", op_base + 0x04, 1, 0, RESET_MS) {
 		return
 	}
 
 	// The reset dropped every connection; give them time to come back.
-	sleep_ms(USB_DEBOUNCE_MS)
+	interrupt.sleep_ms(USB_DEBOUNCE_MS)
 
 	// Scan root hub ports for the first HID Boot Keyboard
 	for p := u32(1); p <= max_ports; p += 1 {
