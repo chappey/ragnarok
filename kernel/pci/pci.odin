@@ -129,6 +129,15 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	return true
 }
 
+// Makes a PCI Express device keep its accesses coherent with the processor's caches.
+// NVMe over PCIe 1.4, 3.8.5.4 (Enable No Snoop)
+no_snoop_forbid :: proc "contextless" (dev: ^Device) {
+	if capability, ok := capability_find(dev, 0x10); ok {
+		control := arch.config_read32(dev.config + capability + 8)
+		arch.config_write32(dev.config + capability + 8, control & 0xFFFF &~ (1 << 11)) // the status stays
+	}
+}
+
 // Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register
 enable_mmio_dma :: proc "contextless" (dev: ^Device) {
 	cmd := arch.config_read32(dev.config + 0x04)

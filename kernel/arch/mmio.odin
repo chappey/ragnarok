@@ -6,8 +6,20 @@ mmio_read8 :: proc "contextless" (addr: u64) -> u8 {
 	return intrinsics.volatile_load((^u8)(uintptr(addr)))
 }
 
+mmio_read16 :: proc "contextless" (addr: u64) -> u16 {
+	return intrinsics.volatile_load((^u16)(uintptr(addr)))
+}
+
 mmio_read32 :: proc "contextless" (addr: u64) -> u32 {
 	return intrinsics.volatile_load((^u32)(uintptr(addr)))
+}
+
+mmio_write8 :: proc "contextless" (addr: u64, val: u8) {
+	intrinsics.volatile_store((^u8)(uintptr(addr)), val)
+}
+
+mmio_write16 :: proc "contextless" (addr: u64, val: u16) {
+	intrinsics.volatile_store((^u16)(uintptr(addr)), val)
 }
 
 mmio_write32 :: proc "contextless" (addr: u64, val: u32) {

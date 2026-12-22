@@ -1,0 +1,359 @@
+/*
+The HD Audio driver: finds the codecs of every controller, picks the best output pin among them
+and plays what `audio` queues. Follows High Definition Audio 1.0a. Others call init once. Drivers 9
+*/
+package hda
+
+import "../arch"
+import "../audio"
+import "../base"
+import "../memory"
+import "../pci"
+import "../thread"
+
+@(private)
+RESET_MS :: 100 // our choice for every register handshake; they take microseconds
+@(private)
+VERB_US :: 10_000 // our choice: a codec answers in the next frame of 21 microseconds
+@(private)
+VERBS_MOST :: 4096 // our choice: several times what walking a large codec takes
+
+@(private)
+PERIOD_BYTES :: memory.PAGE_SIZE // 21 ms
+@(private)
+PERIODS :: 4
+@(private)
+BUFFER_BYTES :: PERIODS * PERIOD_BYTES
+@(private)
+IDLE_PERIODS :: 16 // our choice: silent ones before the stream stops, a third of a second
+@(private)
+STUCK_US :: 1_000_000 // our choice: a running stream that no longer moves is given up
+@(private)
+STREAM_TAG :: 1 // High Definition Audio 1.0a, 3.3.35: 0 means unused
+
+@(private)
+Controller :: struct {
+	registers: u64,
+	corb:      [^]u32,
+	rirb:      u64, // pairs of a response and where it came from
+	entries:   u32, // of each ring
+	written:   u32, // the last command's place
+	read:      u32, // the last response's place
+}
+
+@(private)
+Codec :: struct {
+	controller: ^Controller,
+	address:    u32,
+	verbs:      int,
+	lost:       bool, // it did not answer
+}
+
+@(private)
+Output :: struct {
+	device: ^pci.Device,
+	codec:  u32,
+	route:  Route,
+}
+
+@(private)
+g_interrupt: thread.Signal // the stream's
+@(private)
+g_rings: u64 // one page for both rings, of one controller at a time
+@(private)
+g_stream: u64 // the registers of the output stream
+@(private)
+g_frames: [^]audio.Frame // the cyclic buffer
+@(private)
+g_list: [^]Buffer_Descriptor // one for each period
+
+init :: proc "contextless" () {
+	best: Output
+	for &dev in pci.g_devs {
+		if dev.class != 0x04 || dev.subclass != 0x03 {
+			continue
+		}
+		c: Controller
+		codecs := controller_start(&c, &dev)
+		for address in u32(0) ..< 15 {
+			if codecs & (1 << address) == 0 {
+				continue
+			}
+			codec := Codec{controller = &c, address = address}
+			if route_find(verb_send, &codec, &best.route) {
+				best.device, best.codec = &dev, address
+			}
+		}
+		if codecs != 0 {
+			rings_stop(&c)
+		}
+	}
+	if best.route.key != 0 {
+		output_open(&best)
+	}
+}
+
+// Resets the controller, starts its rings and returns a bit for each codec that is there.
+// High Definition Audio 1.0a, 4.2 to 4.4 and 5.5.1
+@(private)
+controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (codecs: u32) {
+	c.registers = pci.bar_map(dev, 0)
+	if c.registers == 0 || !memory.is_mapped(c.registers, STREAMS) {
+		return
+	}
+	pci.enable_mmio_dma(dev)
+	pci.no_snoop_forbid(dev) // our buffers are cached, so the device has to look in the caches
+	capabilities := arch.mmio_read16(c.registers + GCAP)
+	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
+	if !memory.is_mapped(c.registers, STREAMS + streams * STREAM_STRIDE) {
+		base.log_line("WARN", "HDA: the controller's registers make no sense")
+		return
+	}
+	if capabilities & 1 == 0 { // 3.3.2 (64OK): our buffers may lie above 4 GiB
+		base.log_line("WARN", "HDA: the controller cannot reach all memory")
+		return
+	}
+
+	// Nothing may be running when the controller goes into reset. 3.3.7
+	if !rings_stop(c) {
+		return
+	}
+	for i in 0 ..< streams {
+		stream := c.registers + STREAMS + i * STREAM_STRIDE
+		arch.mmio_write32(stream + SD_CTL, 0)
+		if !base.mmio_wait32("HDA stream stop", stream + SD_CTL, SD_RUN, 0, RESET_MS) {
+			return
+		}
+	}
+	arch.mmio_write16(c.registers + STATESTS, 0x7FFF) // old news would outlive the reset
+	arch.mmio_write32(c.registers + GCTL, 0)
+	if !base.mmio_wait32("HDA reset", c.registers + GCTL, 1, 0, RESET_MS) {
+		return
+	}
+	thread.sleep_ms(1) // the link stays in reset for at least 100 us, 5.5.1.2
+	arch.mmio_write32(c.registers + GCTL, 1)
+	if !base.mmio_wait32("HDA start", c.registers + GCTL, 1, 1, RESET_MS) {
+		return
+	}
+	thread.sleep_ms(1) // codecs report within 521 us, 4.3
+	codecs = u32(arch.mmio_read16(c.registers + STATESTS) & 0x7FFF)
+	if codecs == 0 {
+		base.log_line("INFO", "HDA: a controller without a codec")
+		return
+	}
+	if !rings_start(c) {
+		return 0
+	}
+	return
+}
+
+// High Definition Audio 1.0a, 4.4.1.3
+@(private)
+rings_stop :: proc "contextless" (c: ^Controller) -> bool {
+	arch.mmio_write8(c.registers + CORBCTL, 0)
+	arch.mmio_write8(c.registers + RIRBCTL, 0)
+	return base.mmio_wait32("HDA command ring stop", c.registers + CORBCTL, 1 << 1, 0, RESET_MS) &&
+	       base.mmio_wait32("HDA response ring stop", c.registers + RIRBCTL, 1 << 1, 0, RESET_MS)
+}
+
+// High Definition Audio 1.0a, 4.4.1.3 and 4.4.2.2
+@(private)
+rings_start :: proc "contextless" (c: ^Controller) -> bool {
+	if g_rings == 0 {
+		g_rings = memory.boot_push_pages(1)
+	}
+	// Take the largest of 256, 16 and 2 entries that both rings have. 3.3.24 and 3.3.31
+	sizes := arch.mmio_read8(c.registers + CORBSIZE) & arch.mmio_read8(c.registers + RIRBSIZE)
+	size: u8 = 2 if sizes & 0x40 != 0 else 1 if sizes & 0x20 != 0 else 0
+	c.entries = 256 if size == 2 else 16 if size == 1 else 2
+	c.corb = ([^]u32)(uintptr(g_rings))
+	c.rirb = g_rings + 2048
+	c.written, c.read = 0, 0
+
+	arch.mmio_write8(c.registers + CORBSIZE, size)
+	arch.mmio_write32(c.registers + CORBLBASE, u32(g_rings))
+	arch.mmio_write32(c.registers + CORBUBASE, u32(g_rings >> 32))
+	// The read pointer's reset is shown by a 1 and then a 0, but not every controller shows the 1.
+	arch.mmio_write16(c.registers + CORBRP, 1 << 15)
+	for end := arch.tsc_us() + 100; arch.mmio_read16(c.registers + CORBRP) >> 15 == 0 && arch.tsc_us() < end; {
+		arch.pause()
+	}
+	arch.mmio_write16(c.registers + CORBRP, 0)
+	arch.mmio_write16(c.registers + CORBWP, 0)
+
+	arch.mmio_write8(c.registers + RIRBSIZE, size)
+	arch.mmio_write32(c.registers + RIRBLBASE, u32(c.rirb))
+	arch.mmio_write32(c.registers + RIRBUBASE, u32(c.rirb >> 32))
+	arch.mmio_write16(c.registers + RIRBWP, 1 << 15) // reset
+	arch.mmio_write16(c.registers + RINTCNT, 1)
+
+	// The controller interrupt stays off: responses are looked for. But without the flag that
+	// RINTCTL sets, and us clearing it, some controllers stop taking commands.
+	arch.mmio_write8(c.registers + CORBCTL, 1 << 1)
+	arch.mmio_write8(c.registers + RIRBCTL, 1 << 1 | 1 << 0)
+	return base.mmio_wait32("HDA command ring start", c.registers + CORBCTL, 1 << 1, 1 << 1, RESET_MS) &&
+	       base.mmio_wait32("HDA response ring start", c.registers + RIRBCTL, 1 << 1, 1 << 1, RESET_MS)
+}
+
+// Sends one command and waits the microseconds its response takes. A codec that stays silent is
+// not asked again. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
+@(private)
+verb_send :: proc "contextless" (codec: rawptr, node: u8, verb: u32) -> u32 {
+	k := (^Codec)(codec)
+	c := k.controller
+	if k.lost || k.verbs == VERBS_MOST {
+		return 0
+	}
+	k.verbs += 1
+	mask := c.entries - 1
+	c.written = (c.written + 1) & mask
+	c.corb[c.written] = k.address << 28 | u32(node) << 20 | verb
+	arch.mfence()
+	arch.mmio_write16(c.registers + CORBWP, u16(c.written))
+
+	end := arch.tsc_us() + VERB_US
+	for {
+		for c.read != u32(arch.mmio_read16(c.registers + RIRBWP)) & mask {
+			c.read = (c.read + 1) & mask
+			response := arch.mmio_read32(c.rirb + u64(c.read) * 8)
+			from := arch.mmio_read32(c.rirb + u64(c.read) * 8 + 4)
+			arch.mmio_write8(c.registers + RIRBSTS, 1 << 2 | 1 << 0)
+			if from & 0x1F == k.address { // the codec, and not unsolicited
+				return response
+			}
+		}
+		if arch.tsc_us() >= end {
+			break
+		}
+		arch.pause()
+	}
+	base.log_line("WARN", "HDA: a codec does not answer")
+	k.lost = true
+	return 0
+}
+
+// Sets up the chosen route, the stream that feeds it and the thread that fills the stream.
+@(private)
+output_open :: proc "contextless" (out: ^Output) {
+	c: Controller
+	if controller_start(&c, out.device) & (1 << out.codec) == 0 {
+		return
+	}
+	capabilities := arch.mmio_read16(c.registers + GCAP)
+	inputs := u64((capabilities >> 8) & 0xF)
+	if capabilities >> 12 == 0 {
+		base.log_line("WARN", "HDA: no output stream")
+		return
+	}
+	vector := thread.vector_claim("HDA", &g_interrupt)
+	if !pci.msix_enable(out.device, vector) {
+		base.log_line("WARN", "HDA: no MSI or MSI-X")
+		return
+	}
+
+	codec := Codec{controller = &c, address = out.codec}
+	vendor := parameter(verb_send, &codec, 0, 0x00) // 7.3.4.1
+	route_apply(verb_send, &codec, &out.route, STREAM_TAG)
+	rings_stop(&c) // nothing more to say to the codec
+	if codec.lost {
+		return
+	}
+
+	g_stream = c.registers + STREAMS + inputs * STREAM_STRIDE // the first output stream
+	buffer := memory.boot_push_pages(PERIODS)
+	g_frames = ([^]audio.Frame)(uintptr(buffer))
+	g_list = ([^]Buffer_Descriptor)(uintptr(memory.boot_push_pages(1))) // 3.6.2
+	for i in 0 ..< PERIODS {
+		g_list[i] = {address = buffer + u64(i) * PERIOD_BYTES, length = PERIOD_BYTES, flags = 1}
+	}
+	arch.mmio_write32(c.registers + INTCTL, 1 << 31 | 1 << uint(inputs)) // 3.3.14
+
+	audio.open()
+	thread.start("audio", run, .Urgent)
+
+	base.log_prefix("INFO")
+	base.log_puts("Audio: codec ")
+	base.log_put_hex(u64(vendor))
+	base.log_puts(", pin ")
+	base.log_put_u64(u64(out.route.nodes[0]))
+	base.log_puts(", converter ")
+	base.log_put_u64(u64(out.route.nodes[out.route.count - 1]))
+	base.log_putc('\n')
+}
+
+// Resets the stream, so that it starts at the start of the buffer, and describes it again.
+// High Definition Audio 1.0a, 3.3.35 (SRST) and 4.5.3
+@(private)
+stream_prepare :: proc "contextless" () -> bool {
+	arch.mmio_write32(g_stream + SD_CTL, SD_RESET)
+	if !base.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, SD_RESET, RESET_MS) {
+		return false
+	}
+	arch.mmio_write32(g_stream + SD_CTL, 0)
+	if !base.mmio_wait32("HDA stream reset", g_stream + SD_CTL, SD_RESET, 0, RESET_MS) {
+		return false
+	}
+	list := u64(uintptr(g_list))
+	arch.mmio_write32(g_stream + SD_CBL, BUFFER_BYTES)
+	arch.mmio_write16(g_stream + SD_LVI, PERIODS - 1)
+	arch.mmio_write16(g_stream + SD_FMT, FORMAT_48K_16_STEREO)
+	arch.mmio_write32(g_stream + SD_BDPL, u32(list))
+	arch.mmio_write32(g_stream + SD_BDPU, u32(list >> 32))
+	return true
+}
+
+/*
+Keeps the buffer filled while there are samples. It starts silent, which gives the producer a
+period to get ahead, and every period the controller is done with is filled again, to be played
+after the others.
+High Definition Audio 1.0a, 4.5.4 and 4.5.6
+*/
+@(private)
+run :: proc "contextless" () -> ! {
+	CONTROL :: STREAM_TAG << 20 | SD_INTERRUPT_ON_COMPLETION | SD_RUN
+	frames := PERIOD_BYTES / size_of(audio.Frame)
+	for {
+		audio.samples_wait()
+		if !stream_prepare() {
+			break
+		}
+		for i in 0 ..< BUFFER_BYTES / size_of(audio.Frame) {
+			g_frames[i] = {}
+		}
+		arch.mfence()
+		arch.mmio_write32(g_stream + SD_CTL, CONTROL)
+
+		next, silent := 0, 0
+		moved := arch.tsc_us()
+		for silent < IDLE_PERIODS && arch.tsc_us() - moved < STUCK_US {
+			thread.wait(&g_interrupt, moved + STUCK_US)
+			// Before looking. The status is written as a byte of its own, 4.5.6: in the 32 bit
+			// register QEMU takes the ones as they are, and never stops interrupting.
+			arch.mmio_write8(g_stream + SD_STS, SD_STATUS_ALL)
+			// A period is only free once the position has passed it. The interrupt may come a FIFO's
+			// length earlier; then the period waits for the next one. 3.3.36 and 3.3.37
+			playing := int(arch.mmio_read32(g_stream + SD_LPIB) % BUFFER_BYTES / PERIOD_BYTES)
+			for next != playing {
+				period := g_frames[next * frames:][:frames]
+				taken := audio.take(period)
+				for &frame in period[taken:] {
+					frame = {}
+				}
+				silent = silent + 1 if taken == 0 else 0
+				next = (next + 1) % PERIODS
+				moved = arch.tsc_us()
+			}
+		}
+		stuck := silent < IDLE_PERIODS
+		arch.mmio_write32(g_stream + SD_CTL, STREAM_TAG << 20)
+		base.mmio_wait32("HDA stream stop", g_stream + SD_CTL, SD_RUN, 0, RESET_MS)
+		if stuck {
+			break
+		}
+	}
+	base.log_line("WARN", "Audio: the stream stopped moving")
+	audio.close()
+	for {
+		thread.wait(&g_interrupt)
+	}
+}

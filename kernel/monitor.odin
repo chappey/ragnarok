@@ -39,6 +39,7 @@ monitor_commands := [?]Monitor_Command{
 	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
+	{"tone",     "                    play a note for a second",                          monitor_tone},
 	{"reboot",   "                  reset the machine",                                     monitor_reboot},
 	{"halt",     "                    power off",                                           monitor_halt},
 }

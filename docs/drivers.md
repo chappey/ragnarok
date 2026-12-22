@@ -69,7 +69,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 ## 9 Audio
 
 - **9.1** `audio` owns the output: one stream of 48 kHz, 16 bit stereo, taken from a ring of samples that one thread fills. With no samples there is silence, never an old buffer.
-- **9.2** `hda` drives every HD Audio controller that has a codec, finds the path from an output pin to a converter by walking the widgets, and unmutes that path. Which pin is used follows from the pins' default configuration: speakers, then line out, then headphones.
+- **9.2** `hda` looks at every HD Audio controller that has a codec, finds the path from an output pin to a converter by walking the widgets, and unmutes that path. One pin of one controller plays; which follows from the pins' default configuration: analog and connected, speakers, then line out, then headphones.
 - **9.3** The walk has limits, as the graph comes from the device and may have loops.
 - **9.4** The monitor command `tone` plays a quiet note for a second.
 

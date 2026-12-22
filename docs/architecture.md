@@ -26,6 +26,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Storage | NVMe, one queue, and USB disks plugged in at boot, both read only; GPT partitions listed; FAT32 volumes read |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
+| Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
 | Programs | None |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
@@ -75,9 +76,11 @@ A package imports only packages above it in this table.
 | `block` | The disk interface that drivers fill in, and GPT | UEFI, chapter 5 |
 | `fat` | FAT32, read only, on the partitions of `block` | Microsoft FAT |
 | `input` | Key and pointer events | HID Usage Tables |
+| `audio` | The sound output and the ring of samples it plays | |
 | `nvme` | The NVMe driver; registers with `block` | NVMe |
 | `usb` | Descriptors, requests, hubs, HID and disks, over any controller | USB 2.0 and 3.2, HID |
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
+| `hda` | The HD Audio driver; plays what `audio` queues | HD Audio |
 | `screen` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |
 | `kernel` | Boot order, system calls, the monitor | |
@@ -86,7 +89,7 @@ What drivers and the packages above them owe each other is in [drivers.md](drive
 
 Rules that keep a package independent:
 
-- Drivers never import each other. They meet in `block`, `input` or `usb`, which own the shared types.
+- Drivers never import each other. They meet in `block`, `input`, `usb` or `audio`, which own the shared types.
 - The first file of a package states its specification, what it owns, and the procedures others may call. Everything else is `@(private)`.
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
 - Only `memory` hands out memory, and only `arch` holds assembly.

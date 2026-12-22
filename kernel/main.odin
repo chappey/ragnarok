@@ -9,6 +9,7 @@ import "memory"
 import "pci"
 import "block"
 import "fat"
+import "hda"
 import "input"
 import "nvme"
 import "screen"
@@ -129,6 +130,8 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts("Storage block_devs=")
 	base.log_put_u64(u64(block.g_count))
 	base.log_putc('\n')
+
+	hda.init()
 
 	block.partitions_find()
 	base.log_prefix("INFO")
