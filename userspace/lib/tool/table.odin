@@ -22,6 +22,8 @@ Id :: enum u8 {
 	Sort,
 	Hex,
 	Sha256,
+	Diff,
+	Patch,
 	// The network
 	Net,
 	Ping,
@@ -189,8 +191,20 @@ tools := [Id]Tool {
 		kind   = .Stream,
 		grants = {.Read},
 	},
-
-
+	.Diff = {
+		name   = "diff",
+		about  = "how two texts differ, as a patch",
+		args   = {{name = "old", type = .Path}, {name = "new", type = .Path}},
+		kind   = .Stream,
+		grants = {.Read},
+	},
+	.Patch = {
+		name   = "patch",
+		about  = "change a file as a patch says",
+		args   = {{name = "file", type = .Path, given = true}, {name = "patch", type = .Path, count = .Optional}},
+		kind   = .Stream,
+		grants = {.Read, .Write},
+	},
 
 
 

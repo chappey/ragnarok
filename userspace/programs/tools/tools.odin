@@ -46,6 +46,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	case .Sort:   sort()
 	case .Hex:    hex()
 	case .Sha256: sha256()
+	case .Diff:   diff_texts()
+	case .Patch:  patch()
 	case:         fail("no such tool")
 	}
 	finish()
