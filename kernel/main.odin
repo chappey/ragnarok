@@ -132,7 +132,7 @@ kernel_main :: proc "c" () -> ! {
 	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
 		fb.pixels = nil
 	}
-	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch)
+	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
 	screen.con_init("[USB]" if usb.g_keyboards > 0 else "[SER]")
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")

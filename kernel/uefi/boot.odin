@@ -10,6 +10,7 @@ Framebuffer :: struct {
 	pixels:        [^]u32, // nil without a usable screen
 	width, height: u32,
 	pitch:         u32, // pixels from one row to the next
+	red_first:     bool, // red is the lowest byte of a pixel, not blue
 }
 
 Image :: struct {
@@ -45,8 +46,8 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 		return
 	}
 	info := gop.mode.info
-	// Formats from PixelBltOnly on have no framebuffer to write. UEFI 2.11, 12.9.2
-	if info.pixel_format > 2 {
+	// Red first or blue first. The others have odd masks or no framebuffer. UEFI 2.11, 12.9.2
+	if info.pixel_format > 1 {
 		return
 	}
 	return {
@@ -54,6 +55,7 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 		width  = info.horizontal_resolution,
 		height = info.vertical_resolution,
 		pitch  = info.pixels_per_scan_line,
+		red_first = info.pixel_format == 0,
 	}
 }
 

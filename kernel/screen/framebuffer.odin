@@ -41,9 +41,14 @@ g_palette := [16]u32{
 }
 
 // Takes the mapped framebuffer and clears all of it, also the border no cell covers.
-gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32) {
+gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_first: bool) {
 	if base == nil || pitch < width {
 		return
+	}
+	if red_first {
+		for &color in g_palette {
+			color = color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16
+		}
 	}
 	g_fb = {base, width, height, pitch, max(height / 480, 1)}
 	for y in 0 ..< int(height) {
