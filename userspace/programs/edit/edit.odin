@@ -4,7 +4,7 @@ and can reach nothing else. Services 8
 */
 package edit
 
-import "lib:font"
+import "lib:app"
 import "lib:keys"
 import "lib:proto"
 
@@ -19,7 +19,6 @@ Mode :: enum u8 {
 g_file: proto.Files
 g_window: ^proto.Window
 g_path: string
-g_draw: font.Grid
 g_mode: Mode
 g_typing: keys.State
 
@@ -40,20 +39,15 @@ g_dragging: bool
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
+	app.open(start, "edit")
+	if app.g_folder_count == 0 {
+		proto.exit("It needs a file")
+	}
 	at := 0
 	g_path, _ = proto.arg_next(&at)
-	messages_read()
-	if g_file.channel == nil || g_window == nil {
-		proto.exit("It needs a file and a window")
-	}
-	for g_window.text_size == 0 { // until it has a tile
-		proto.wake_wait()
-	}
+	g_window, g_file = proto.g_window, app.g_folders[0].files
 	file_load()
-	view_open()
 	for {
-		messages_read()
 		for event in proto.event_pop(&g_window.events) {
 			handle(event)
 		}
@@ -62,20 +56,6 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		}
 		view_draw()
 		proto.wake_wait(g_typing.repeat_us)
-	}
-}
-
-messages_read :: proc "contextless" () {
-	for m in proto.message_pop() {
-		if m.kind != .Connect {
-			continue
-		}
-		#partial switch m.service {
-		case .Files: g_file = proto.files_open(m)
-		case .Window:
-			proto.window_open(m)
-			g_window = proto.g_window
-		}
 	}
 }
 

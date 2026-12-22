@@ -23,7 +23,8 @@ g_commands := [?]Command {
 	{"mkdir",   "<path...>",        "make folders",                            1, WORDS_MOST, command_mkdir},
 	{"edit",    "<path>",           "edit a text file in a window",            1, 1, command_edit},
 	{"run",     "[options] <program> [args...]", "start a program in a window: --file <path>", 1, WORDS_MOST, command_run},
-	{"",        "",                 "and --dir <path> let it use those, --net and --audio as well", 0, 0, nil},
+	{"",        "",                 "and --dir <path> let it use those, --net, --audio, --telemetry", 0, 0, nil},
+	{"",        "",                 "and --launch as well: docs/program.md",   0, 0, nil},
 	{"net",     "",                 "describe the network",                    0, 0, command_net},
 	{"ping",    "<host>",           "ask a host for four answers",             1, 1, command_ping},
 	{"wget",    "<url> [path]",     "get a page, and save it",                 1, 2, command_wget},
@@ -111,8 +112,10 @@ command_run :: proc "contextless" (args: []string) {
 	at := 0
 	options: for ; at < len(args); at += 1 {
 		switch args[at] {
-		case "--net":   flags += {.Net}
-		case "--audio": flags += {.Audio}
+		case "--net":       flags += {.Net}
+		case "--audio":     flags += {.Audio}
+		case "--telemetry": flags += {.Telemetry}
+		case "--launch":    flags += {.Launch}
 		case "--file", "--dir":
 			at += 1 // its path is looked at below
 		case:
@@ -120,7 +123,7 @@ command_run :: proc "contextless" (args: []string) {
 		}
 	}
 	if at >= len(args) {
-		error_write("Usage: run [--file path] [--dir path] [--net] [--audio] <program> [args...]\n")
+		error_write("Usage: run [--file path] [--dir path] [--net] [--audio] [--telemetry] [--launch] <program> [args...]\n")
 		return
 	}
 	proto.run_begin(flags)

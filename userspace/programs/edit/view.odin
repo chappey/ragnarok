@@ -1,7 +1,7 @@
 package edit
 
+import "lib:app"
 import "lib:font"
-import "lib:proto"
 import "lib:theme"
 
 // The picture.
@@ -11,33 +11,20 @@ GUTTER :: 6 // columns: the number of the line, and a space
 g_top: int // the start of the first line on show
 g_left: int // the first column on show
 
-view_open :: proc "contextless" () {
-	g_draw.padding = theme.PADDING
-	if !font.text_open(&g_draw.renderer, proto.font_map(), int(clamp(g_window.text_size, 8, 48))) {
-		proto.exit("There is no font")
-	}
-}
-
 view_rows :: proc "contextless" () -> int {
-	return max(g_draw.rows - 1, 1)
+	return max(app.g_grid.rows - 1, 1)
 }
 
 view_draw :: proc "contextless" () {
-	width, height, new, ok := proto.window_resize()
-	if !ok {
+	if !app.begin() {
 		return
 	}
-	target := font.Target{proto.pixels(g_window), width, width, height}
-	if new || g_draw.columns == 0 {
-		font.grid_resize(&g_draw, target, theme.BG)
-	}
 	view_follow()
-	font.grid_clear(&g_draw, theme.FG, theme.BG)
 	at, number := g_top, line_number(g_top)
 	here := line_number(g_head)
 	from, to := selected()
-	for row in 0 ..< g_draw.rows - 1 {
-		line := font.grid_row(&g_draw, row)
+	for row in 0 ..< app.g_grid.rows - 1 {
+		line := font.grid_row(&app.g_grid, row)
 		if at >= 0 && at <= g_count {
 			if number == here { // the others say how far it is to them
 				for &cell in line {
@@ -49,15 +36,9 @@ view_draw :: proc "contextless" () {
 			number += 1
 		}
 	}
-	status_draw(font.grid_row(&g_draw, g_draw.rows - 1))
+	status_draw(font.grid_row(&app.g_grid, app.g_grid.rows - 1))
 	title_set()
-	top, end := font.grid_show(&g_draw, target)
-	if new {
-		top, end = 0, height
-	}
-	if end > 0 {
-		proto.window_show(top, end)
-	}
+	app.end()
 }
 
 // Moves what is on show so that the cursor is.
@@ -71,7 +52,7 @@ view_follow :: proc "contextless" () {
 	} else if line >= top + rows {
 		g_top = line_move(g_top, line - top - rows + 1)
 	}
-	column, columns := column_of(g_head), max(g_draw.columns - GUTTER, 1)
+	column, columns := column_of(g_head), max(app.g_grid.columns - GUTTER, 1)
 	if column < g_left {
 		g_left = column
 	} else if column >= g_left + columns {
@@ -90,8 +71,8 @@ view_scroll :: proc "contextless" (lines: int) {
 
 // The character at a pixel.
 view_place :: proc "contextless" (x, y: int) -> int {
-	row := clamp((y - g_draw.padding) / g_draw.height, 0, view_rows() - 1)
-	return column_find(line_move(g_top, row), max((x - g_draw.padding) / g_draw.width - GUTTER, 0) + g_left)
+	row := clamp((y - app.g_grid.padding) / app.g_grid.height, 0, view_rows() - 1)
+	return column_find(line_move(g_top, row), max((x - app.g_grid.padding) / app.g_grid.width - GUTTER, 0) + g_left)
 }
 
 // Draws one line of the text, and returns the start of the next; -1 if there is none.

@@ -93,6 +93,9 @@ tile_add :: proc "contextless" (w, space: int) {
 // Its neighbor in the tree gets the place, and the focus if it had that.
 tile_remove :: proc "contextless" (w: int) {
 	leaf, space := g_leaf[w], g_where[w]
+	if leaf == 0 {
+		return // it was above the tiles
+	}
 	had := g_focus[space] == w
 	if had && space == g_workspace {
 		focus_leave()

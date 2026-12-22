@@ -105,6 +105,7 @@ Run_Flag :: enum u32 {
 	Audio,
 	Telemetry,
 	Overlay, // its window is above the tiles, in the middle
+	Launch, // it can start programs itself, and give them files that it can use, but nothing else
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 
@@ -119,6 +120,8 @@ Request :: struct {
 	// Run: for each program its file, its arguments, each with a 0 behind it, and one more 0. The file
 	// is a name in /PROGRAMS/ or a path like 1:/folder/name.exe. An argument that starts with FILE_MARK
 	// is such a path too, and the program gets a connection to that file; with FOLDER_MARK, to a folder.
+	// A path like *:/name is one on each volume: the program gets a connection for each, first to the
+	// volume that the machine started from.
 	text:       [ARGS_BYTES_MOST]u8,
 }
 

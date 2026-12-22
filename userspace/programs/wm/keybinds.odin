@@ -99,13 +99,13 @@ handle_keybind :: proc "contextless" (key: u8) {
 	menu := g_menu
 	menu_close()
 	switch key {
-	case KEY_Q: request_add({op = .Run, name = "terminal"})
-	case KEY_E: request_add({op = .Run, name = "files"})
+	case KEY_Q: app_run("terminal")
+	case KEY_E: app_run("files")
 	case KEY_R:
 		if g_overlay >= 0 {
 			send(g_overlay, {kind = .Close})
 		} else {
-			request_add({op = .Run, name = "launcher", flags = {.Overlay}})
+			app_run("launcher")
 		}
 	case KEY_C:
 		if to := key_window(); to >= 0 && shift {

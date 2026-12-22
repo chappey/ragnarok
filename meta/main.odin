@@ -23,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,acpi,arch,audio,block,display,hda,input,interrupt,klib,memory,nvme,pci,task,thread,uefi,usb,virtio_net,xhci,certificate,cipher,curve,font,hash,keys,line,pattern,proto,sys,theme,edit,exfat,fat,init,net,terminal,tools,wm",
+	"-vet-packages:kernel,acpi,arch,audio,block,display,hda,input,interrupt,klib,memory,nvme,pci,task,thread,uefi,usb,virtio_net,xhci,app,certificate,cipher,curve,font,hash,keys,line,pattern,proto,sys,theme,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -36,6 +36,7 @@ WINDOW :: []string{
 
 USAGE :: `Commands:
   build      build the kernel and a bootable disk image (the default)
+  app <dir>  build the program in a folder, as build/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
@@ -55,6 +56,7 @@ main :: proc() {
 	command := os.args[1] if len(os.args) > 1 else "build"
 	switch command {
 	case "build":  build_kernel(); build_image()
+	case "app":    app_build(os.args[2] if len(os.args) > 2 else "")
 	case "run":    vm(..concat(WINDOW, {"-full-screen", "-serial", "none"}))
 	case "debug":  debug()
 	case "log":    vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
@@ -120,11 +122,11 @@ build_kernel :: proc(debug := false) {
 }
 
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
-build_programs :: proc(names: []string) {
+build_programs :: proc(names: []string, folder := "userspace/programs") {
 	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
 	compilers := make([]os.Process, len(names))
 	for name, i in names {
-		compilers[i] = start(concat({"odin", "build", fmt.tprintf("userspace/programs/%s", name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS))
+		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS))
 	}
 	good := true
 	for p in compilers {
@@ -145,6 +147,19 @@ build_programs :: proc(names: []string) {
 		if err := os.write_entire_file(path, image); err != nil {
 			fail("cannot write %s: %v", path, err)
 		}
+	}
+}
+
+// A program of its own, to be taken into the system by disk or network. docs/program.md
+app_build :: proc(folder: string) {
+	path := strings.trim_right(strings.concatenate({folder}), "/\\")
+	at := strings.last_index_any(path, "/\\")
+	if name := path[at + 1:]; name != "" && os.is_dir(path) {
+		host_check_build()
+		build_programs({name}, path[:at] if at > 0 else "/" if at == 0 else ".")
+		fmt.printfln("Built build/%s.exe", name)
+	} else {
+		fail("app needs the folder of a program")
 	}
 }
 

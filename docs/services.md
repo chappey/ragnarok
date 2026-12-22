@@ -14,7 +14,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that the machine started from. It is the only program that can.
 - **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
-- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network and sound have to be named in `Run`. Only `terminal` and `wm` can ask for that; a terminal has all volumes, the network and sound.
+- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network and sound have to be named in `Run`. `terminal` and `wm` can ask for all of that; a terminal has all volumes, the network and sound. A program that was given `Launch` can start others too, but give them only files that it can use itself.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
 - **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A question that was open is answered with an error, as it may have been the reason.
 - **2.6** The window manager is also ended if it takes no event for some seconds.
@@ -62,9 +62,10 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC.
 - **5.6** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
 - **5.7** The clipboard belongs to the window manager, which keeps the last eight texts. It takes one only from the window with the keys, and only one for each key or button that it got. It gives one only to that window, and only when the user picks it from the list. A program from `/PROGRAMS/` can also ask for it while it has the keys, as the editor does on Space and `p`. No other program can look at it.
-- **5.8** What was on which workspace is lost when it starts again.
-- **5.9** Colors and distances are in `userspace/lib/theme`, and nowhere else.
-- **5.10** Left out: animation, transparency, windows that float, settings.
+- **5.8** The launcher has no rights of its own. It sees `/programs` of each volume and gets the windows as arguments, and when it ends, its status says what the user chose: `run <program>`, `window <number>`, `restart` or `poweroff`. The window manager then does that.
+- **5.9** What was on which workspace is lost when it starts again.
+- **5.10** Colors and distances are in `userspace/lib/theme`, and nowhere else.
+- **5.11** Left out: animation, transparency, windows that float, settings.
 
 ## 6 Sound: `audio`
 
@@ -96,7 +97,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 ## 9 Terminal: `terminal`
 
 - **9.1** Each window is a program of its own. One more, without a window, talks through COM1, so the machine can be used without a screen.
-- **9.2** `help` lists the commands. `run [--file path] [--dir path] [--net] [--audio] <program> [args...]` starts a program in a window. It gets what the options name and nothing else. A program is a name in `/PROGRAMS/`, or a path.
+- **9.2** `help` lists the commands. `run [options] <program> [args...]` starts a program in a window. It gets what the options name ([program.md](program.md) 1.3) and nothing else. A program is a name in `/PROGRAMS/`, or a path.
 - **9.3** Up to four parts with `|` between them, of which the first can be any command and any can be a program that reads and writes streams, given by its path, and `> path` at the end. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
 - **9.4** A path is `name`, `folder/name`, `/name` from the top of the partition, or `1:/name` from the top of partition 1. `*` and `?` in its last part stand for names that are there. `cd` changes where the first two begin.
 - **9.5** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.

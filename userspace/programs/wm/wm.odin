@@ -101,6 +101,11 @@ messages_read :: proc "contextless" () {
 					window_remove(i)
 				}
 			}
+		case .Ended:
+			launcher_know()
+			if m.id == g_launcher && !m.failed {
+				launcher_answer(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
+			}
 		}
 	}
 }
@@ -223,6 +228,7 @@ Request :: struct {
 	id:    u32, // Stop
 	name:  string, // Run
 	flags: proto.Run_Flags,
+	files: string, // Run: a folder that the program can use, if any
 }
 
 g_requests: [8]Request
@@ -242,13 +248,85 @@ requests_send :: proc "contextless" () {
 	r := g_requests[0]
 	g_request_count -= 1
 	copy(g_requests[:], g_requests[1:])
+	launcher_know()
 	proto.g_start.request.id = r.id
 	if r.op == .Run {
 		proto.run_begin(r.flags)
 		proto.run_add(r.name)
+		if r.files != "" {
+			proto.run_add(r.files, mark = proto.FOLDER_MARK)
+		}
+		if r.name == "launcher" {
+			windows_add()
+			g_launching = true
+		}
 		proto.run_end()
 	}
 	proto.request_begin(r.op)
+}
+
+// -- Programs, and the launcher: it sees what there is and answers with what the user chose. Services 5 --
+
+g_launching: bool // the last request started a launcher
+g_launcher: u32 // the number of its run
+
+// What programs of the system get besides a window. All others get nothing more.
+app_run :: proc "contextless" (name: string) {
+	r := Request{op = .Run, name = name}
+	switch name {
+	case "files":    r.files, r.flags = "*:/", {.Launch}
+	case "launcher": r.files, r.flags = "*:/programs", {.Overlay}
+	case "sysmon":   r.flags = {.Telemetry}
+	}
+	request_add(r)
+}
+
+// An argument for each window: its number, a space and its title.
+windows_add :: proc "contextless" () {
+	for &w, i in g_windows {
+		if w.shared == nil || i == g_overlay {
+			continue
+		}
+		title := w.shared.title
+		count := min(int(w.shared.title_count), len(title))
+		for &c in title[:count] {
+			c = c if c >= ' ' && c <= '~' else '?'
+		}
+		number: [20]u8
+		proto.run_add(proto.format_u64(&number, u64(w.id)), " ", string(title[:count]))
+	}
+}
+
+// Its number is in the answer to the request, which the next one takes away.
+launcher_know :: proc "contextless" () {
+	if g_launching && !proto.request_busy() {
+		g_launcher, g_launching = proto.g_start.request.id, false
+	}
+}
+
+launcher_answer :: proc "contextless" (text: string) {
+	word, rest := text, ""
+	for i in 0 ..< len(text) {
+		if text[i] == ' ' {
+			word, rest = text[:i], text[i + 1:]
+			break
+		}
+	}
+	switch word {
+	case "restart":  request_add({op = .Reboot})
+	case "poweroff": request_add({op = .Halt})
+	case "run":
+		@(static) name: [proto.STATUS_BYTES_MOST]u8 // until the request goes out
+		app_run(string(name[:copy(name[:], rest)]))
+	case "window":
+		for w, i in g_windows {
+			number: [20]u8
+			if w.shared != nil && i != g_overlay && proto.format_u64(&number, u64(w.id)) == rest {
+				workspace_switch(g_where[i])
+				focus(i)
+			}
+		}
+	}
 }
 
 // -- What goes to the programs --

@@ -1,0 +1,121 @@
+# Writing a program
+
+All it takes to write a program for Ragnarök, on one page. Together with [abi.md](abi.md) it needs no other reading, and nothing in the kernel has to change.
+
+## 1 Building and running
+
+- **1.1** A program is a folder with Odin files of one package. `odin run meta -- app <folder>`, from the top of the repository, makes `build/<name of the folder>.exe`. The name has at most 16 characters.
+- **1.2** In the system: `mkdir /programs`, then `wget http://<host>/hello.exe /programs/hello.exe` and `run /programs/hello.exe`. Programs in `/programs` of any volume are also in the launcher, Super+R.
+- **1.3** A program gets a window and the font. It gets more only if whoever starts it says so, before the name:
+
+| Option of `run` | The program gets | Where |
+|---|---|---|
+| `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated | `app.g_folders`, in this order |
+| `--net`, `--audio` | The network, a stream of sound | `proto/net.odin`, `proto/audio.odin` |
+| `--telemetry` | What the kernel counts | `proto.telemetry_map()` |
+| `--launch` | It may start programs, and give them files that it can use | 5 |
+
+- **1.4** Without a window, a program can be a part of a line, such as `cat a.txt | /programs/upper.exe`. It reads and writes the streams in `proto/stream.odin`.
+
+## 2 Rules
+
+- **2.1** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap, no `context` and no `fmt`: every procedure is `proc "contextless"`, except `program_main`.
+- **2.2** The stack has 32 KiB. Anything above 4 KiB is a global, a `@(static)` local, or comes from `proto.memory_new(bytes)`, which cannot be given back. A task has at most 128 MiB.
+- **2.3** A global begins with zeroes or a constant; other initial values are silently lost. For constant tables use `@(rodata)`.
+- **2.4** An index out of range, a bad address or a failed `x.(T)` ends the program, and no other. Whoever started it is told.
+- **2.5** All that comes from files or other programs can be wrong. Check a size before using it, add only what cannot overflow, and give each loop an end. Say what is wrong in the window and go on.
+- **2.6** The build runs with `-vet -strict-style`: tabs, no unused names, no shadowing that vet dislikes, and no unused procedures.
+- **2.7** Never spin. Draw when something has changed, then `app.wait()`.
+
+## 3 A whole program
+
+```odin
+// Lists a folder. Try: run --dir / /programs/hello.exe
+package hello
+
+import "lib:app"
+import "lib:proto"
+import "lib:theme"
+
+g_picked: int
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	app.open(start, "hello")
+	for {
+		for event, key in app.next() {
+			switch key {
+			case 'j', 0x0E: g_picked += 1
+			case 'k', 0x10: g_picked = max(g_picked - 1, 0)
+			case 'q', 0x1B: proto.exit()
+			}
+			if event.kind == .Button && event.down {
+				_, g_picked = app.cell_at(event)
+			}
+		}
+		draw()
+		app.wait()
+	}
+}
+
+draw :: proc "contextless" () {
+	if !app.begin() {
+		return
+	}
+	defer app.end()
+	if app.g_folder_count == 0 {
+		app.put(app.row(0), 0, "Start it with --dir and a folder", theme.WARN)
+		return
+	}
+	folder := &app.g_folders[0]
+	error := proto.fs_call(&folder.files, .Open)
+	for line := 0; error == .None; line += 1 {
+		if error = proto.fs_call(&folder.files, .Next); error != .None {
+			break
+		}
+		c := folder.channel
+		cells := app.row(line, theme.SELECTED if line == g_picked else theme.BG)
+		app.put(cells, 0, string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)]), theme.ACCENT if c.is_directory else theme.FG)
+		app.put_number(cells, 50, c.size, 10, theme.MUTED_HI)
+	}
+}
+```
+
+(A real one reads the folder once into an array of its own, and not for each picture.)
+
+## 4 The window: `lib:app`
+
+```
+open  (start, title)                       first of all; ends the program if it has no window
+next  () -> (event, key, ok)               what the user did; ends the program when the window is closed
+wait  (deadline_us = 0)                    until something is new, or until that time of proto.now_us()
+begin (ground = theme.BG) -> bool          a new picture: an empty grid. False: there is no size yet
+end   ()                                   shows what has changed
+row   (number, ground) -> []font.Cell      a row of app.g_grid, which has .rows and .columns; {} below the end
+put   (cells, column, text, color) -> int  the column behind it. Cuts at the end of the row
+put_number (cells, column, value, width, color) -> int
+cell_at (event) -> (column, row)           where the mouse is
+g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count]
+```
+
+- **4.1 Keys:** `key` is a character of a US keyboard, or 0. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Control-A to Control-Z are 1 to 26. The arrows are Control-P (up, `0x10`), Control-N (down, `0x0E`), Control-B (left, `0x02`) and Control-F (right, `0x06`); Home is `0x01`, End `0x05`, Delete `0x04`. Page Up and Down are only in `event.code`, as `0x4B` and `0x4E` (HID usages). Super belongs to the window manager.
+- **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code` 1 to 3, `down`), `.Motion`, `.Wheel` (`y` lines, up is positive), or `.Paste`, for which `proto.clip_pasted()` has the text. `proto.clip_copy(bytes)` offers text to the clipboard after a key or a click.
+- **4.3 Pixels:** a cell has `character`, `color`, `ground` and `cursor` (`.Block`, `.Bar`, `.Underline`). To draw pictures, use `app.g_target` instead of the grid: `pixels[y * pitch + x]` is `0x00RRGGBB`, with `width` and `height`. Do that between `app.begin()` and `proto.window_show(0, height)`, and leave out `app.end()`; draw everything each time, as the grid does not know what it lost. `font.fill(app.g_target, x, y, width, height, color)` fills, and `font.text_put(&app.g_grid.renderer, app.g_target, x, y, character, color, ground)` draws one character of `g_grid.width` by `g_grid.height` pixels.
+- **4.4 Looks:** colors come from `lib:theme` only: `BG`, `SURFACE` (bars and panels), `SELECTED` and `HOVER` (grounds), `FG`, `FG_HI`, `MUTED`, `MUTED_HI` (text), `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`. Keys follow Helix and Vim: `h j k l`, `g` and `G`, `/`, and `q` or Escape to leave. The last row is a status line on `SURFACE`.
+
+## 5 Files, time and other programs: `lib:proto`
+
+```
+fs_call (&files, op, path = "", name = "") -> Fs_Error    fs_error_text(error) says it in words
+fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty at the end. Until the next call
+now_us () -> u64    now_unix () -> i64    date (unix) -> [6]u32: year, month, day, hour, minute, second
+arg_next (&at) -> (arg, ok)                               begin with at := 0
+exit (parts..)                                            with parts: it failed, and they say why
+```
+
+- **5.1** `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `..` is refused. A single file is always `""`.
+- **5.2** `.Open` a file or folder; then `files.channel` has `size` and `is_directory`. `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`; `.Not_Found` is the end. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
+- **5.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
+- **5.4** Arguments come in one row with the folders: the argument of a file or folder is its path, such as `1:/notes`.
+- **5.5** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_add("1:/", path, mark = FILE_MARK)`, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is the number of the volume (`files.volume`), `:/`, then `root[:root_count]` of the folder and what is in it, with a slash between. If the program fails later, `app.g_trouble` says why. A name without a slash is a program of the system, and gets no more than such a file.
+- **5.6** Telemetry: `t := proto.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it. It has `cores`, `now_us`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` (`name`, `state`, `core`, `ran_us`), `vectors` (`name`, `count`: interrupts), `disks` and `partitions`; an entry without a name is not there. `name_text(&entry.name)` is a name as text. Loads are differences between two readings.

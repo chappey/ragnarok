@@ -1,0 +1,145 @@
+#+vet !unused-procedures
+/*
+What every program with a window and a keyboard does the same way: takes what it was given, reads keys
+as text, and shows a grid of characters. It keeps the state of the one window. docs/program.md 3
+*/
+package app
+
+import "lib:font"
+import "lib:keys"
+import "lib:proto"
+import "lib:theme"
+
+FOLDERS_MOST :: 9 // our choice: files and folders that a program was given
+
+// A file or folder that this program was given, in the order of its arguments.
+Folder :: struct {
+	using files: proto.Files,
+	root:        [proto.PATH_BYTES_MOST]u8, // where it is on its volume, without a slash in front
+	root_count:  int,
+}
+
+g_folders: [FOLDERS_MOST]Folder
+g_folder_count: int
+g_grid: font.Grid
+g_target: font.Target // the picture
+g_trouble: [proto.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
+g_trouble_count: int
+@(private)
+g_typing: keys.State
+@(private)
+g_new: bool
+
+// The first thing in program_main. Without a window the program ends here.
+open :: proc "contextless" (start: ^proto.Start, title: string) {
+	proto.start_open(start)
+	messages_read()
+	if proto.g_window == nil {
+		proto.exit("It needs a window")
+	}
+	for proto.g_window.text_size == 0 { // until it has a place on the screen
+		proto.wake_wait()
+	}
+	g_grid.padding = theme.PADDING
+	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(proto.g_window.text_size, 8, 48))) {
+		proto.exit("There is no font")
+	}
+	proto.window_title(title)
+}
+
+@(private)
+messages_read :: proc "contextless" () {
+	for m in proto.message_pop() {
+		if m.kind == .Ended && m.failed {
+			g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+		}
+		if m.kind != .Connect {
+			continue
+		}
+		#partial switch m.service {
+		case .Window: proto.window_open(m)
+		case .Files:
+			if g_folder_count < len(g_folders) {
+				f := &g_folders[g_folder_count]
+				f.files = proto.files_open(m)
+				f.root_count = copy(f.root[:], m.text[:min(m.text_count, proto.PATH_BYTES_MOST)])
+				g_folder_count += 1
+			}
+		}
+	}
+}
+
+// What the user did, until there is no more: an event, and the text of the key if it was one. A key that
+// repeats comes as an event of the kind None. The program ends here if the user closes the window.
+next :: proc "contextless" () -> (event: proto.Event, key: u8, ok: bool) {
+	event, ok = proto.event_pop(&proto.g_window.events)
+	if !ok {
+		key = keys.text_repeat(&g_typing, proto.now_us())
+		return event, key, key != 0
+	}
+	#partial switch event.kind {
+	case .Key:   key = keys.text(&g_typing, event.code, event.down, proto.now_us())
+	case .Blur:  g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+	case .Close: proto.exit()
+	}
+	return
+}
+
+// Returns when there may be something new, or at the deadline.
+wait :: proc "contextless" (deadline_us: u64 = 0) {
+	until := g_typing.repeat_us
+	if deadline_us != 0 && (until == 0 || deadline_us < until) {
+		until = deadline_us
+	}
+	proto.wake_wait(until)
+}
+
+// Begins a picture with an empty grid. False if there is nothing to draw on yet: wait.
+begin :: proc "contextless" (ground := theme.BG) -> bool {
+	messages_read()
+	width, height, new := proto.window_resize() or_return
+	g_target = {proto.pixels(proto.g_window), width, width, height}
+	if new || g_grid.columns == 0 {
+		font.grid_resize(&g_grid, g_target, ground)
+		g_new = true
+	}
+	font.grid_clear(&g_grid, theme.FG, ground)
+	return true
+}
+
+// Shows what is new in the grid.
+end :: proc "contextless" () {
+	top, end := font.grid_show(&g_grid, g_target)
+	if g_new {
+		top, end, g_new = 0, g_target.height, false
+	}
+	if end > 0 {
+		proto.window_show(top, end)
+	}
+}
+
+// A row of the grid, with a ground of its own if one is given. It is empty below the last row.
+row :: proc "contextless" (number: int, ground := theme.BG) -> []font.Cell {
+	cells := font.grid_row(&g_grid, number)
+	if ground != theme.BG {
+		for &cell in cells {
+			cell.ground = ground
+		}
+	}
+	return cells
+}
+
+put :: proc "contextless" (cells: []font.Cell, column: int, text: string, color := theme.FG) -> int {
+	return font.grid_put(cells, column, text, color)
+}
+
+put_number :: proc "contextless" (cells: []font.Cell, column: int, value: u64, width := 0, color := theme.FG) -> int {
+	buffer: [20]u8
+	digits := proto.format_u64(&buffer, value)
+	return font.grid_put(cells, column + max(width - len(digits), 0), digits, color)
+}
+
+// The cell of the grid at a place in the window, as an event has it.
+cell_at :: proc "contextless" (event: proto.Event) -> (column, row: int) {
+	return (int(event.x) - g_grid.padding) / max(g_grid.width, 1), (int(event.y) - g_grid.padding) / max(g_grid.height, 1)
+}

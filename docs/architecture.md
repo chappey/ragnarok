@@ -107,6 +107,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:pattern` | Regular expressions | POSIX |
 | `lib:crypto` | Hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
+| `lib:app` | What each program with a window does the same way | |
 | `lib:theme` | Every color and distance on the screen | |
 | `lib:line` | Editing a line of text, and its history | |
 | `lib:keys` | Keys to text | HID Usage Tables |

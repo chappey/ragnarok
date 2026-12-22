@@ -35,6 +35,7 @@ Program :: struct {
 	parent:       int, // -1: nobody wants to know
 	stopped:      bool, // on purpose
 	began_us:     u64,
+	launches:     bool, // it was given Launch
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
@@ -454,7 +455,7 @@ request_answer :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 	case .Ready: // volume_start waits for this one; a service that started again says it as well
 		return r.error
 	case .Run:
-		if p.kind != .Terminal && p.kind != .Wm {
+		if !is_master(number) && !p.launches {
 			return .Refused
 		}
 		return run(number, r)
@@ -474,7 +475,7 @@ request_answer :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 			}
 		}
 	case .Reboot, .Halt:
-		if p.kind != .Terminal && p.kind != .Wm {
+		if !is_master(number) {
 			return .Refused
 		}
 		system_call(.Reboot if op == .Reboot else .Halt)
@@ -493,7 +494,8 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 	@(static) args: [proto.ARGS_BYTES_MOST]u8
 	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
 	stages, flags := intrinsics.volatile_load(&r.stages), intrinsics.volatile_load(&r.flags)
-	if stages < 1 || stages > proto.STAGES_MOST || (stages > 1 && .Pipes not_in flags) {
+	master := is_master(parent)
+	if stages < 1 || stages > proto.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || (!master && flags != {}) {
 		return .Refused
 	}
 	g_next_id += 1
@@ -504,7 +506,7 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 	at := 0
 	for stage in 0 ..< stages {
 		name, there := proto.word_next(text[:count], &at)
-		if !there || name == "" {
+		if !there || name == "" || (!master && (name == "terminal" || (!is_plain(name) && !can_reach(parent, name)))) {
 			error = .Refused
 			break
 		}
@@ -534,12 +536,18 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 		made[have] = number
 		have += 1
 		g_programs[number].run, g_programs[number].stage = id, stage
+		g_programs[number].launches = .Launch in flags
 		for {
 			word := proto.word_next(text[:count], &files) or_break
 			if word == "" {
 				break
 			}
-			if (word[0] == proto.FILE_MARK || word[0] == proto.FOLDER_MARK) && !file_link(number, word[1:], single = word[0] == proto.FILE_MARK) {
+			if word[0] != proto.FILE_MARK && word[0] != proto.FOLDER_MARK {
+				continue
+			}
+			if !master && !can_reach(parent, word[1:]) {
+				error = .Refused
+			} else if !file_link(number, word[1:], single = word[0] == proto.FILE_MARK) {
 				error = .Not_Found
 			}
 		}
@@ -607,8 +615,47 @@ pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> boo
 
 // Lets a program reach one file or folder, by a path like 1:/folder/name.
 file_link :: proc "contextless" (number: int, path: string, single: bool) -> bool {
+	if len(path) > 3 && path[:3] == "*:/" {
+		for i in -1 ..< len(g_volumes) {
+			v := g_boot if i < 0 else i
+			if g_volumes[v].state == .Ready && (i < 0 || i != g_boot) {
+				link_new(number, g_volumes[v].program, .Files, size_of(proto.Fs_Channel), v, path[3:], single)
+			}
+		}
+		return true
+	}
 	volume, rest := volume_of(path) or_return
 	return link_new(number, g_volumes[volume].program, .Files, size_of(proto.Fs_Channel), volume, rest, single) != nil
+}
+
+// True for those who can use everything, and give it to others.
+is_master :: proc "contextless" (number: int) -> bool {
+	kind := g_programs[number].kind
+	return kind == .Terminal || kind == .Wm
+}
+
+// True if a program has a connection to that file or folder, or to one that it is in.
+can_reach :: proc "contextless" (number: int, path: string) -> bool {
+	volume, rest := volume_of(path) or_return
+	start := 0
+	for end in 0 ..= len(rest) {
+		if end == len(rest) || rest[end] == '/' {
+			if rest[start:end] == ".." {
+				return false
+			}
+			start = end + 1
+		}
+	}
+	for &link in g_links {
+		if link.id == 0 || link.client != number || link.service != .Files || link.server != g_volumes[volume].program {
+			continue
+		}
+		root := string(link.root[:link.root_count])
+		if root == "" || rest == root || (!link.single && len(rest) > len(root) && rest[:len(root)] == root && rest[len(root)] == '/') {
+			return true
+		}
+	}
+	return false
 }
 
 system_call :: proc "contextless" (op: proto.System_Op) -> bool {
