@@ -55,7 +55,7 @@ multiply :: proc "contextless" (a, b: Block) -> Block {
 // SP 800-38D, 7.1 step 1: the hash key is the encryption of zero.
 ghash_key :: proc "contextless" (k: ^Key) {
 	zero: [1]Block
-	aes_encrypt(&k.rounds, &zero)
+	aes_encrypt(k, &zero)
 	h := transmute([2]u64)reverse(transmute([16]u8)zero[0])
 	// Times x, without a branch on the bit that falls out.
 	out := -(h[1] >> 63)
@@ -105,7 +105,7 @@ gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 		for &block, i in stream {
 			block = counter_block(nonce, counter + u32(i))
 		}
-		aes_encrypt(&k.rounds, &stream)
+		aes_encrypt(k, &stream)
 		data = stream_xor(data, ([^]u8)(&stream)[:size_of(stream)])
 	}
 }
@@ -117,6 +117,6 @@ gcm_tag :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> [16
 	lengths := Block{u64(len(data)) * 8, u64(len(extra)) * 8} // already reversed
 	y = multiply(y ~ lengths, k.powers[0])
 	mask := [1]Block{counter_block(nonce, 1)}
-	aes_encrypt(&k.rounds, &mask)
+	aes_encrypt(k, &mask)
 	return transmute([16]u8)(reverse(transmute([16]u8)y) ~ mask[0])
 }

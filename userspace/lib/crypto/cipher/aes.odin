@@ -1,4 +1,4 @@
-// AES-128 encryption with the processor's AES instructions, which use no tables. Services 12.2
+// AES-128 and AES-256 encryption with the processor's AES instructions, which use no tables. Services 12.2
 package cipher
 
 import "base:intrinsics"
@@ -14,42 +14,49 @@ foreign _ {
 	aesenclast :: proc(state, round_key: Block) -> Block ---
 }
 
-// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory.
+ROUND_KEYS_MOST :: 15 // of AES-256: 14 rounds, and one before them. FIPS 197, 5
+
+// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory. The secret has 16 or 32 bytes.
 @(enable_target_feature = "aes")
-aes_expand :: proc "contextless" (rounds: ^[11]Block, secret: []u8) {
-	w: [44]u32
-	intrinsics.mem_copy_non_overlapping(&w, raw_data(secret), 16)
+aes_expand :: proc "contextless" (k: ^Key, secret: []u8) {
+	words := len(secret) / 4
+	k.last = words + 6
+	w := ([^]u32)(&k.rounds)[:4 * (k.last + 1)]
+	intrinsics.mem_copy_non_overlapping(raw_data(w), raw_data(secret), len(secret))
 	constant := u32(1)
-	for i in 4 ..< 44 {
+	for i in words ..< len(w) {
 		t := w[i - 1]
-		if i % 4 == 0 {
-			/*
-			AESENCLAST does SubWord, without a table. With four equal columns its ShiftRows
-			changes nothing, and it adds the round constant too.
-			*/
-			t = t >> 8 | t << 24 // RotWord
-			columns := [4]u32{t, t, t, t}
-			added := [4]u32{constant, 0, 0, 0}
-			t = (transmute([4]u32)aesenclast(transmute(Block)columns, transmute(Block)added))[0]
+		if i % words == 0 {
+			t = word_substitute(t >> 8 | t << 24, constant) // RotWord
 			constant = (constant << 1 ~ (constant >> 7) * 0x1B) & 0xFF
+		} else if words > 6 && i % words == 4 {
+			t = word_substitute(t, 0)
 		}
-		w[i] = w[i - 4] ~ t
+		w[i] = w[i - words] ~ t
 	}
-	rounds^ = transmute([11]Block)w
+}
+
+// AESENCLAST does SubWord, without a table. With four equal columns its ShiftRows changes nothing, and it
+// adds the round constant too.
+@(private = "file", enable_target_feature = "aes")
+word_substitute :: proc "contextless" (t, constant: u32) -> u32 {
+	columns := [4]u32{t, t, t, t}
+	added := [4]u32{constant, 0, 0, 0}
+	return (transmute([4]u32)aesenclast(transmute(Block)columns, transmute(Block)added))[0]
 }
 
 // Encrypts blocks side by side, as the processor works on several at once. FIPS 197, 5.1 "Cipher()"
 @(enable_target_feature = "aes")
-aes_encrypt :: proc "contextless" (rounds: ^[11]Block, blocks: ^[$N]Block) {
+aes_encrypt :: proc "contextless" (k: ^Key, blocks: ^[$N]Block) {
 	for &block in blocks {
-		block ~= rounds[0]
+		block ~= k.rounds[0]
 	}
-	for round in 1 ..< 10 {
+	for &round in k.rounds[1:k.last] {
 		for &block in blocks {
-			block = aesenc(block, rounds[round])
+			block = aesenc(block, round)
 		}
 	}
 	for &block in blocks {
-		block = aesenclast(block, rounds[10])
+		block = aesenclast(block, k.rounds[k.last])
 	}
 }

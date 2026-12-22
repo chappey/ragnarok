@@ -1,72 +1,112 @@
-// HMAC and HKDF over SHA-256. Services 11.2
+// HMAC and HKDF over SHA-256 and SHA-384. Services 11.2
 package crypto_hash
 
+Kind :: enum u8 {Sha256, Sha384}
+
+DIGEST_BYTES_MOST :: 48
+
+digest_bytes :: proc "contextless" (kind: Kind) -> int {
+	return 32 if kind == .Sha256 else 48
+}
+
 // The two hashes of one key, ready for the text. A copy starts another text under the same key.
-Hmac :: struct {
-	inner, outer: Sha256,
+@(private)
+Hmac :: struct($Word: typeid) {
+	inner, outer: Sha2(Word),
+}
+
+@(private)
+sha2_begin :: proc "contextless" (h: ^Sha2($Word)) {
+	when Word == u32 {
+		sha256_begin(h)
+	} else {
+		sha384_begin(h)
+	}
+}
+
+// How much of the state is the digest
+@(private)
+sha2_bytes :: proc "contextless" (h: ^Sha2($Word)) -> int {
+	return digest_bytes(.Sha256 when Word == u32 else .Sha384)
 }
 
 // RFC 2104, section 2: a key longer than a block is hashed first.
-hmac_begin :: proc "contextless" (m: ^Hmac, key: []u8) {
-	pad: [64]u8
+@(private)
+hmac_begin :: proc "contextless" (m: ^Hmac($Word), key: []u8) {
+	pad: [16 * size_of(Word)]u8
 	if len(key) > len(pad) {
-		h: Sha256
-		sha256_begin(&h)
-		sha256_add(&h, key)
-		digest := sha256_end(&h)
-		copy(pad[:], digest[:])
+		h: Sha2(Word)
+		sha2_begin(&h)
+		sha2_add(&h, key)
+		sha2_end(&h, pad[:sha2_bytes(&h)])
 	} else {
 		copy(pad[:], key)
 	}
 	for &b in pad {
 		b ~= 0x36 // ipad
 	}
-	sha256_begin(&m.inner)
-	sha256_add(&m.inner, pad[:])
+	sha2_begin(&m.inner)
+	sha2_add(&m.inner, pad[:])
 	for &b in pad {
 		b ~= 0x36 ~ 0x5C // to opad
 	}
-	sha256_begin(&m.outer)
-	sha256_add(&m.outer, pad[:])
+	sha2_begin(&m.outer)
+	sha2_add(&m.outer, pad[:])
 }
 
-hmac_end :: proc "contextless" (m: ^Hmac) -> [32]u8 {
-	digest := sha256_end(&m.inner)
-	sha256_add(&m.outer, digest[:])
-	return sha256_end(&m.outer)
+@(private)
+hmac_end :: proc "contextless" (m: ^Hmac($Word), digest: ^[DIGEST_BYTES_MOST]u8) {
+	bytes := sha2_bytes(&m.inner)
+	sha2_end(&m.inner, digest[:bytes])
+	sha2_add(&m.outer, digest[:bytes])
+	sha2_end(&m.outer, digest[:bytes])
 }
 
-hmac_sha256 :: proc "contextless" (key: []u8, data: []u8) -> [32]u8 {
-	m: Hmac
-	hmac_begin(&m, key)
-	sha256_add(&m.inner, data)
-	return hmac_end(&m)
+// Only the first digest_bytes of the result count, here and below.
+hmac :: proc "contextless" (kind: Kind, key, data: []u8) -> (digest: [DIGEST_BYTES_MOST]u8) {
+	one :: proc "contextless" ($Word: typeid, key, data: []u8, digest: ^[DIGEST_BYTES_MOST]u8) {
+		m: Hmac(Word)
+		hmac_begin(&m, key)
+		sha2_add(&m.inner, data)
+		hmac_end(&m, digest)
+	}
+	switch kind {
+	case .Sha256: one(u32, key, data, &digest)
+	case .Sha384: one(u64, key, data, &digest)
+	}
+	return
 }
 
 // RFC 5869, section 2.2. No salt is the same as one of zeroes.
-hkdf_extract :: proc "contextless" (salt, secret: []u8) -> [32]u8 {
-	return hmac_sha256(salt, secret)
+hkdf_extract :: proc "contextless" (kind: Kind, salt, secret: []u8) -> [DIGEST_BYTES_MOST]u8 {
+	return hmac(kind, salt, secret)
 }
 
 // RFC 5869, section 2.3. False if `out` is longer than 255 hashes, the most there is.
-hkdf_expand :: proc "contextless" (key: [32]u8, info: []u8, out: []u8) -> bool {
-	if len(out) > 255 * 32 {
+hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
+	expand :: proc "contextless" ($Word: typeid, key, info, out: []u8) {
+		keyed: Hmac(Word)
+		hmac_begin(&keyed, key)
+		bytes := sha2_bytes(&keyed.inner)
+		block: [DIGEST_BYTES_MOST]u8
+		for i := 0; i * bytes < len(out); i += 1 {
+			m := keyed
+			if i > 0 {
+				sha2_add(&m.inner, block[:bytes])
+			}
+			sha2_add(&m.inner, info)
+			counter := [1]u8{u8(i + 1)}
+			sha2_add(&m.inner, counter[:])
+			hmac_end(&m, &block)
+			copy(out[i * bytes:], block[:bytes])
+		}
+	}
+	if len(out) > 255 * digest_bytes(kind) {
 		return false
 	}
-	key := key
-	keyed: Hmac
-	hmac_begin(&keyed, key[:])
-	block: [32]u8
-	for i := 0; i * 32 < len(out); i += 1 {
-		m := keyed
-		if i > 0 {
-			sha256_add(&m.inner, block[:])
-		}
-		sha256_add(&m.inner, info)
-		counter := [1]u8{u8(i + 1)}
-		sha256_add(&m.inner, counter[:])
-		block = hmac_end(&m)
-		copy(out[i * 32:], block[:])
+	switch kind {
+	case .Sha256: expand(u32, key, info, out)
+	case .Sha384: expand(u64, key, info, out)
 	}
 	return true
 }

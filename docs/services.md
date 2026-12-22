@@ -124,7 +124,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 10 TLS: `userspace/programs/net/tls.odin`
 
-- **10.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
+- **10.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-256-GCM and SHA-384 if the server has it, or else AES-128-GCM or ChaCha20-Poly1305 with SHA-256. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
 - **10.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
 - **10.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time is that of 4.9. If it is wrong, a good certificate can fail.
 - **10.4** A connection that ends before the server says so is an error, unless the page was complete.
@@ -133,7 +133,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 ## 11 Hashes: `userspace/lib/crypto/hash`
 
 - **11.1** SHA-256 and SHA-384, fed chunk by chunk. A running hash may be copied to get its value so far.
-- **11.2** HMAC and HKDF over SHA-256.
+- **11.2** HMAC and HKDF over either. What comes back has room for the longer one, and only the first `digest_bytes` count.
 
 ```
 Sha256 :: struct {...}
@@ -141,20 +141,23 @@ sha256_begin :: proc(h: ^Sha256)
 sha256_add   :: proc(h: ^Sha256, data: []u8)
 sha256_end   :: proc(h: ^Sha256) -> [32]u8
 Sha384, sha384_begin, sha384_add, sha384_end -> [48]u8
-hmac_sha256  :: proc(key: []u8, data: []u8) -> [32]u8
-hkdf_extract :: proc(salt, secret: []u8) -> [32]u8
-hkdf_expand  :: proc(key: [32]u8, info: []u8, out: []u8) -> bool
+Kind :: enum u8 {Sha256, Sha384}
+digest_bytes :: proc(kind: Kind) -> int
+hmac         :: proc(kind: Kind, key, data: []u8) -> [48]u8
+hkdf_extract :: proc(kind: Kind, salt, secret: []u8) -> [48]u8
+hkdf_expand  :: proc(kind: Kind, key, info, out: []u8) -> bool
 ```
 
 ## 12 Ciphers: `userspace/lib/crypto/cipher`
 
-- **12.1** AES-128-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag.
+- **12.1** AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag.
 - **12.2** AES and GCM use the instructions the processor has for them. No table is indexed by a secret and no branch depends on one, here and in 13.1.
 - **12.3** `open` changes nothing and returns false if the tag is wrong. Tags are compared in constant time.
 
 ```
-Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305}
+Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
 Key  :: struct {...}
+secret_bytes :: proc(kind: Kind) -> int
 key_set :: proc(k: ^Key, kind: Kind, secret: []u8) -> bool
 seal    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8)
 open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool

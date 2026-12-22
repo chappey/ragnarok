@@ -6,7 +6,7 @@ import "lib:crypto/curve"
 import "lib:crypto/hash"
 import "lib:proto"
 
-// TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-128-GCM and
+// TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-GCM and
 // ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
@@ -49,9 +49,27 @@ Alert :: enum u8 {
 	Unsupported       = 110,
 }
 
+// The suites that we offer, the best first. https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.4
+Suite :: struct {
+	number: u16be,
+	kind:   cipher.Kind,
+	hash:   hash.Kind, // of the transcript and of all secrets
+	name:   string,
+}
+
+@(rodata)
+suites := [?]Suite {
+	{0x1302, .Aes_256_Gcm, .Sha384, "TLS_AES_256_GCM_SHA384"},
+	{0x1301, .Aes_128_Gcm, .Sha256, "TLS_AES_128_GCM_SHA256"},
+	{0x1303, .Chacha20_Poly1305, .Sha256, "TLS_CHACHA20_POLY1305_SHA256"},
+}
+
+// As long as the hash of the suite; the rest of it means nothing.
+Secret :: [hash.DIGEST_BYTES_MOST]u8
+
 // What protects one direction
 Traffic :: struct {
-	secret: [32]u8,
+	secret: Secret,
 	key:    cipher.Key,
 	iv:     [12]u8,
 	count:  u64, // records so far
@@ -60,9 +78,13 @@ Traffic :: struct {
 
 g_tls: struct {
 	c:             ^Connection,
-	kind:          cipher.Kind,
+	suite:         ^Suite,
 	in_, out:      Traffic,
-	transcript:    hash.Sha256,
+	// Of all messages. Which of the two counts is only known once the server has chosen a suite.
+	transcript:    struct {
+		sha256: hash.Sha256,
+		sha384: hash.Sha384,
+	},
 	over:          bool, // the server has said that it is done
 	problem:       string,
 	record:        [SEALED_BYTES_MOST]u8,
@@ -186,54 +208,76 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 // -- Keys --
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1
-label_expand :: proc "contextless" (secret: [32]u8, label: string, extra: []u8, out: []u8) {
-	info: [2 + 1 + 6 + 12 + 1 + 32]u8
+label_expand :: proc "contextless" (secret: ^Secret, label: string, extra: []u8, out: []u8) {
+	info: [2 + 1 + 6 + 12 + 1 + hash.DIGEST_BYTES_MOST]u8
 	info[1], info[2] = u8(len(out)), u8(6 + len(label))
 	at := 3 + copy(info[3:], "tls13 ")
 	at += copy(info[at:], label)
 	info[at] = u8(len(extra))
 	at += 1
 	at += copy(info[at:], extra)
-	hash.hkdf_expand(secret, info[:at], out)
+	hash.hkdf_expand(g_tls.suite.hash, whole(secret), info[:at], out)
+}
+
+// The part of a secret or hash that counts
+whole :: proc "contextless" (secret: ^Secret) -> []u8 {
+	return secret[:hash.digest_bytes(g_tls.suite.hash)]
 }
 
 // With the hash of all messages so far
-secret_derive :: proc "contextless" (secret: [32]u8, label: string) -> (out: [32]u8) {
+secret_derive :: proc "contextless" (secret: ^Secret, label: string) -> (out: Secret) {
 	sum := transcript_sum()
-	label_expand(secret, label, sum[:], out[:])
+	label_expand(secret, label, whole(&sum), whole(&out))
 	return
 }
 
 // The next secret down the schedule, with what is new mixed in.
-secret_next :: proc "contextless" (secret: [32]u8, new: []u8) -> [32]u8 {
-	h: hash.Sha256
-	hash.sha256_begin(&h)
-	nothing := hash.sha256_end(&h)
-	salt: [32]u8
-	label_expand(secret, "derived", nothing[:], salt[:])
-	return hash.hkdf_extract(salt[:], new)
+secret_next :: proc "contextless" (secret: ^Secret, new: []u8) -> Secret {
+	messages := g_tls.transcript
+	transcript_begin()
+	salt := secret_derive(secret, "derived") // from no messages at all
+	g_tls.transcript = messages
+	return hash.hkdf_extract(g_tls.suite.hash, whole(&salt), new)
 }
 
-transcript_sum :: proc "contextless" () -> [32]u8 {
+transcript_begin :: proc "contextless" () {
+	hash.sha256_begin(&g_tls.transcript.sha256)
+	hash.sha384_begin(&g_tls.transcript.sha384)
+}
+
+transcript_add :: proc "contextless" (message: []u8) {
+	hash.sha256_add(&g_tls.transcript.sha256, message)
+	hash.sha384_add(&g_tls.transcript.sha384, message)
+}
+
+transcript_sum :: proc "contextless" () -> (sum: Secret) {
 	h := g_tls.transcript
-	return hash.sha256_end(&h)
+	switch g_tls.suite.hash {
+	case .Sha256:
+		digest := hash.sha256_end(&h.sha256)
+		copy(sum[:], digest[:])
+	case .Sha384:
+		sum = hash.sha384_end(&h.sha384)
+	}
+	return
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-7.3
-traffic_start :: proc "contextless" (t: ^Traffic, secret: [32]u8) {
+traffic_start :: proc "contextless" (t: ^Traffic, secret: Secret) {
 	t.secret = secret
-	key: [32]u8
-	size := 16 if g_tls.kind == .Aes_128_Gcm else 32
-	label_expand(secret, "key", nil, key[:size])
-	label_expand(secret, "iv", nil, t.iv[:])
-	t.on = cipher.key_set(&t.key, g_tls.kind, key[:size])
+	kind := g_tls.suite.kind
+	bytes: [32]u8
+	key := bytes[:cipher.secret_bytes(kind)]
+	label_expand(&t.secret, "key", nil, key)
+	label_expand(&t.secret, "iv", nil, t.iv[:])
+	t.on = cipher.key_set(&t.key, kind, key)
 	t.count = 0
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-7.2
 traffic_update :: proc "contextless" (t: ^Traffic) {
-	next: [32]u8
-	label_expand(t.secret, "traffic upd", nil, next[:])
+	next: Secret
+	label_expand(&t.secret, "traffic upd", nil, whole(&next))
 	traffic_start(t, next)
 }
 
@@ -312,7 +356,7 @@ message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) 
 message_next :: proc "contextless" () -> (kind: Message, body: Reader, ok: bool) {
 	whole: []u8
 	kind, whole = message_read() or_return
-	hash.sha256_add(&g_tls.transcript, whole)
+	transcript_add(whole)
 	return kind, {data = whole[4:]}, true
 }
 
@@ -328,7 +372,7 @@ message_want :: proc "contextless" (want: Message) -> (body: Reader, ok: bool) {
 
 message_send :: proc "contextless" (whole: []u8) -> bool {
 	whole[1], whole[2], whole[3] = 0, u8((len(whole) - 4) >> 8), u8(len(whole) - 4)
-	hash.sha256_add(&g_tls.transcript, whole)
+	transcript_add(whole)
 	return record_send(.Handshake, whole)
 }
 
@@ -365,7 +409,7 @@ tls_open :: proc "contextless" (c: ^Connection, host: string, now: i64) -> strin
 	t.c, t.problem, t.over = c, "", false
 	t.in_, t.out = {}, {}
 	t.at, t.count, t.message_count, t.message_used = 0, 0, 0, 0
-	hash.sha256_begin(&t.transcript)
+	transcript_begin()
 	name := host
 	if name[len(name) - 1] == '.' {
 		name = name[:len(name) - 1]
@@ -391,46 +435,46 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 		return tls_fail(.Handshake_Failure, "The server's key is worthless")
 	}
 
-	zero: [32]u8
-	stage := secret_next(hash.hkdf_extract(zero[:], zero[:]), shared_secret[:])
-	in_secret, out_secret := secret_derive(stage, "s hs traffic"), secret_derive(stage, "c hs traffic")
+	zero: Secret
+	early := hash.hkdf_extract(t.suite.hash, nil, whole(&zero))
+	stage := secret_next(&early, shared_secret[:])
+	in_secret, out_secret := secret_derive(&stage, "s hs traffic"), secret_derive(&stage, "c hs traffic")
 	message_is_last() or_return
 	traffic_start(&t.in_, in_secret)
-	stage = secret_next(stage, zero[:])
+	stage = secret_next(&stage, whole(&zero))
 
 	extensions_in() or_return
 	key, requested := certificate_in(name, now) or_return
 	certificate_verify_in(key) or_return
 
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.4
-	expected := finished_make(in_secret)
+	expected := finished_make(&in_secret)
 	body := message_want(.Finished) or_return
-	if string(body.data) != string(expected[:]) {
+	if string(body.data) != string(whole(&expected)) {
 		return tls_fail(.Decrypt_Error, "The server's handshake was changed on the way")
 	}
 	message_is_last() or_return
-	in_next, out_next := secret_derive(stage, "s ap traffic"), secret_derive(stage, "c ap traffic")
+	in_next, out_next := secret_derive(&stage, "s ap traffic"), secret_derive(&stage, "c ap traffic")
 
 	record_send(.Change, {1}) or_return // https://www.rfc-editor.org/rfc/rfc8446.html#appendix-D.4
 	traffic_start(&t.out, out_secret)
 	if requested { // we have no certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
 		message_send({u8(Message.Certificate), 0, 0, 0, 0, 0, 0, 0}) or_return
 	}
-	finished: [4 + 32]u8
+	finished: [4 + hash.DIGEST_BYTES_MOST]u8
 	finished[0] = u8(Message.Finished)
-	proof := finished_make(out_secret)
-	copy(finished[4:], proof[:])
-	message_send(finished[:]) or_return
+	proof := finished_make(&out_secret)
+	message_send(finished[:4 + copy(finished[4:], whole(&proof))]) or_return
 	traffic_start(&t.in_, in_next)
 	traffic_start(&t.out, out_next)
 	return true
 }
 
-finished_make :: proc "contextless" (secret: [32]u8) -> [32]u8 {
-	key: [32]u8
-	label_expand(secret, "finished", nil, key[:])
+finished_make :: proc "contextless" (secret: ^Secret) -> Secret {
+	key: Secret
+	label_expand(secret, "finished", nil, whole(&key))
 	sum := transcript_sum()
-	return hash.hmac_sha256(key[:], sum[:])
+	return hash.hmac(g_tls.suite.hash, whole(&key), whole(&sum))
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.2
@@ -446,7 +490,12 @@ hello_send :: proc "contextless" (name: string, public: [32]u8, session: [32]u8)
 	add(&at, number[:])
 	add(&at, {32})
 	add(&at, session[:])
-	add(&at, {0, 4, 0x13, 0x01, 0x13, 0x03, 1, 0}) // the ciphers, and no compression
+	add(&at, {0, len(suites) * 2})
+	for &suite in suites {
+		number := transmute([2]u8)suite.number
+		add(&at, number[:])
+	}
+	add(&at, {1, 0}) // no compression
 	start := at
 	add(&at, {0, 0})
 	n := u8(len(name)) // https://www.rfc-editor.org/rfc/rfc6066.html#section-3
@@ -504,11 +553,20 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 	if chosen != 0x0304 {
 		return {}, tls_fail(.Old_Version, "The server only knows an older TLS")
 	}
-	if strange || version != 0x0303 || string(echo) != string(session[:]) || compression != 0 || keys != 1 || (suite != 0x1301 && suite != 0x1303) {
+	if strange || version != 0x0303 || string(echo) != string(session[:]) || compression != 0 || keys != 1 || !suite_choose(suite) {
 		return {}, tls_fail(.Handshake_Failure, "The server chose something that we did not offer")
 	}
-	g_tls.kind = .Aes_128_Gcm if suite == 0x1301 else .Chacha20_Poly1305
 	return public, true
+}
+
+suite_choose :: proc "contextless" (number: int) -> bool {
+	for &suite in suites {
+		if int(suite.number) == number {
+			g_tls.suite = &suite
+			return true
+		}
+	}
+	return false
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1
@@ -576,13 +634,13 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (key: certifica
 
 // Checks that the server has the key of its certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3
 certificate_verify_in :: proc "contextless" (key: certificate.Public_Key) -> bool {
-	signed: [64 + 34 + 32]u8
+	signed: [64 + 34 + hash.DIGEST_BYTES_MOST]u8
 	for &b in signed[:64] {
 		b = ' '
 	}
 	copy(signed[64:], "TLS 1.3, server CertificateVerify\x00")
 	sum := transcript_sum()
-	copy(signed[98:], sum[:])
+	count := 98 + copy(signed[98:], whole(&sum))
 	body := message_want(.Certificate_Verify) or_return
 	algorithm := take_number(&body, 2)
 	signature := take_sized(&body, 2)
@@ -594,7 +652,7 @@ certificate_verify_in :: proc "contextless" (key: certificate.Public_Key) -> boo
 	case 0x0804: scheme, fits = {rsa = true, pss = true, digest = .Sha256}, key.kind == .Rsa
 	case 0x0805: scheme, fits = {rsa = true, pss = true, digest = .Sha384}, key.kind == .Rsa
 	}
-	if !read_whole(&body) || !fits || !certificate.signature_verify(key, scheme, signed[:], signature) {
+	if !read_whole(&body) || !fits || !certificate.signature_verify(key, scheme, signed[:count], signature) {
 		return tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
 	}
 	return true
