@@ -73,6 +73,10 @@ g_tls: struct {
 	sealed:        [5 + SEALED_BYTES_MOST]u8,
 }
 
+NOT_ALLOWED  :: "The server sent something it may not"
+OUT_OF_ORDER :: "The server's handshake is out of order"
+MALFORMED    :: "The server's handshake makes no sense"
+
 // Ends the connection for a reason that it also tells the server.
 tls_fail :: proc "contextless" (alert: Alert, problem: string) -> bool {
 	if g_tls.problem == "" {
@@ -158,7 +162,7 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 		}
 		tag: [16]u8
 		if content != .Data || length < 17 {
-			tls_fail(.Unexpected, "The server sent something it may not")
+			tls_fail(.Unexpected, NOT_ALLOWED)
 			return
 		}
 		data = data[:length - 16]
@@ -171,7 +175,7 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 			data = data[:len(data) - 1]
 		}
 		if len(data) == 0 || len(data) > RECORD_BYTES_MOST + 1 {
-			tls_fail(.Unexpected, "The server sent something it may not")
+			tls_fail(.Unexpected, NOT_ALLOWED)
 			return
 		}
 		content = Content(data[len(data) - 1])
@@ -263,6 +267,11 @@ take_sized :: proc "contextless" (t: ^Reader, bytes: int) -> []u8 {
 	return take(t, take_number(t, bytes))
 }
 
+// Whether that was all of it
+read_whole :: proc "contextless" (t: ^Reader) -> bool {
+	return !t.failed && len(t.data) == 0
+}
+
 // The next handshake message with its 4 byte header, which stays until the next call. The caller
 // adds it to the transcript.
 message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) {
@@ -288,7 +297,7 @@ message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) 
 			return
 		}
 		if content != .Handshake || len(data) == 0 {
-			tls_fail(.Unexpected, "The server sent something it may not")
+			tls_fail(.Unexpected, NOT_ALLOWED)
 			return
 		}
 		if copy(t.message[t.message_count:], data) != len(data) {
@@ -299,14 +308,22 @@ message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) 
 	}
 }
 
-// A message of the kind that has to come now, added to the transcript.
-message_want :: proc "contextless" (want: Message) -> (body: Reader, ok: bool) {
-	kind, whole := message_read() or_return
-	if kind != want {
-		return {}, tls_fail(.Unexpected, "The server's handshake is out of order")
-	}
+// The next message, without its header, added to the transcript
+message_next :: proc "contextless" () -> (kind: Message, body: Reader, ok: bool) {
+	whole: []u8
+	kind, whole = message_read() or_return
 	hash.sha256_add(&g_tls.transcript, whole)
-	return {data = whole[4:]}, true
+	return kind, {data = whole[4:]}, true
+}
+
+// The same for one of the kind that has to come now
+message_want :: proc "contextless" (want: Message) -> (body: Reader, ok: bool) {
+	kind: Message
+	kind, body = message_next() or_return
+	if kind != want {
+		return {}, tls_fail(.Unexpected, OUT_OF_ORDER)
+	}
+	return body, true
 }
 
 message_send :: proc "contextless" (whole: []u8) -> bool {
@@ -317,7 +334,7 @@ message_send :: proc "contextless" (whole: []u8) -> bool {
 
 // New keys begin with a record of their own. https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
 message_is_last :: proc "contextless" () -> bool {
-	return g_tls.message_used == g_tls.message_count || tls_fail(.Unexpected, "The server sent something it may not")
+	return g_tls.message_used == g_tls.message_count || tls_fail(.Unexpected, NOT_ALLOWED)
 }
 
 alert_in :: proc "contextless" (data: []u8) {
@@ -359,10 +376,14 @@ tls_open :: proc "contextless" (c: ^Connection, host: string, now: i64) -> strin
 	return t.problem
 }
 
+random_bytes :: proc "contextless" () -> [32]u8 {
+	return transmute([32]u8)[4]u64{random(), random(), random(), random()}
+}
+
 handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	t := &g_tls
-	secret := transmute([32]u8)[4]u64{random(), random(), random(), random()}
-	session := transmute([32]u8)[4]u64{random(), random(), random(), random()}
+	secret := random_bytes()
+	session := random_bytes()
 	hello_send(name, curve.x25519_public(secret), session) or_return
 	peer := hello_in(session) or_return
 	shared_secret, good := curve.x25519(secret, peer)
@@ -377,24 +398,13 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	traffic_start(&t.in_, in_secret)
 	stage = secret_next(stage, zero[:])
 
-	body := message_want(.Encrypted_Extensions) or_return
-	extensions := Reader{data = take_sized(&body, 2)}
-	for len(extensions.data) > 0 && !extensions.failed {
-		// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1: only answers to what we sent
-		if kind := take_number(&extensions, 2); kind != 0 && kind != 10 {
-			return tls_fail(.Unsupported, "The server sent something it may not")
-		}
-		take_sized(&extensions, 2)
-	}
-	if body.failed || extensions.failed || len(body.data) != 0 {
-		return tls_fail(.Decode_Error, "The server's handshake makes no sense")
-	}
-
-	requested := certificate_in(name, now) or_return
+	extensions_in() or_return
+	key, requested := certificate_in(name, now) or_return
+	certificate_verify_in(key) or_return
 
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.4
 	expected := finished_make(in_secret)
-	body = message_want(.Finished) or_return
+	body := message_want(.Finished) or_return
 	if string(body.data) != string(expected[:]) {
 		return tls_fail(.Decrypt_Error, "The server's handshake was changed on the way")
 	}
@@ -430,7 +440,7 @@ hello_send :: proc "contextless" (name: string, public: [32]u8, session: [32]u8)
 	add :: proc "contextless" (at: ^int, data: []u8) {
 		at^ += copy(bytes[at^:], data)
 	}
-	number := transmute([32]u8)[4]u64{random(), random(), random(), random()}
+	number := random_bytes()
 	public, session := public, session
 	add(&at, {u8(Message.Client_Hello), 0, 0, 0, 3, 3})
 	add(&at, number[:])
@@ -484,12 +494,12 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 			strange = true
 			continue
 		}
-		if value.failed || len(value.data) != 0 {
+		if !read_whole(&value) {
 			extensions.failed = true
 		}
 	}
-	if body.failed || extensions.failed || len(body.data) != 0 {
-		return {}, tls_fail(.Decode_Error, "The server's handshake makes no sense")
+	if !read_whole(&extensions) || !read_whole(&body) {
+		return {}, tls_fail(.Decode_Error, MALFORMED)
 	}
 	if chosen != 0x0304 {
 		return {}, tls_fail(.Old_Version, "The server only knows an older TLS")
@@ -501,23 +511,39 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 	return public, true
 }
 
-// Checks who the server is: its certificates, and that it has the key of the first. `requested` if it
-// wants to know who we are. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4
-certificate_in :: proc "contextless" (name: string, now: i64) -> (requested: bool, ok: bool) {
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1
+extensions_in :: proc "contextless" () -> bool {
+	body := message_want(.Encrypted_Extensions) or_return
+	extensions := Reader{data = take_sized(&body, 2)}
+	for len(extensions.data) > 0 && !extensions.failed {
+		// Only responses to what we sent
+		if kind := take_number(&extensions, 2); kind != 0 && kind != 10 {
+			return tls_fail(.Unsupported, NOT_ALLOWED)
+		}
+		take_sized(&extensions, 2)
+	}
+	if !read_whole(&extensions) || !read_whole(&body) {
+		return tls_fail(.Decode_Error, MALFORMED)
+	}
+	return true
+}
+
+// Checks who the server is by its certificates, and returns the key of the first. `requested` if it wants
+// to know who we are. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
+certificate_in :: proc "contextless" (name: string, now: i64) -> (key: certificate.Public_Key, requested, ok: bool) {
 	// The key points into them, and the next message comes to the same place, so they are kept.
 	@(static) kept: [MESSAGE_BYTES_MOST]u8
 
-	kind, whole := message_read() or_return
-	hash.sha256_add(&g_tls.transcript, whole)
+	kind, body := message_next() or_return
 	if kind == .Certificate_Request {
 		requested = true
-		kind, whole = message_read() or_return
-		hash.sha256_add(&g_tls.transcript, whole)
+		kind, body = message_next() or_return
 	}
 	if kind != .Certificate {
-		return requested, tls_fail(.Unexpected, "The server's handshake is out of order")
+		tls_fail(.Unexpected, OUT_OF_ORDER)
+		return
 	}
-	body := Reader{data = kept[:copy(kept[:], whole[4:])]}
+	body.data = kept[:copy(kept[:], body.data)]
 	extra := take_sized(&body, 1)
 	list := Reader{data = take_sized(&body, 3)}
 	chain: [certificate.CHAIN_MOST][]u8
@@ -530,21 +556,26 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (requested: boo
 			count += 1
 		}
 	}
-	if body.failed || list.failed || len(body.data) != 0 || len(extra) != 0 {
-		return requested, tls_fail(.Decode_Error, "The server's handshake makes no sense")
+	if !read_whole(&list) || !read_whole(&body) || len(extra) != 0 {
+		tls_fail(.Decode_Error, MALFORMED)
+		return
 	}
-	key, wrong := certificate.chain_check(chain[:count], name, now, roots())
-	switch wrong {
-	case .None:
-	case .Malformed:     return requested, tls_fail(.Bad_Certificate, "The server's certificate makes no sense")
-	case .Expired:       return requested, tls_fail(.Expired, "The server's certificate has expired, or our clock is wrong")
-	case .Wrong_Name:    return requested, tls_fail(.Bad_Certificate, "The server's certificate is for another name")
-	case .Untrusted:     return requested, tls_fail(.Unknown_Authority, "Nobody we trust vouches for the server")
-	case .Bad_Signature: return requested, tls_fail(.Bad_Certificate, "The server's certificate is forged")
-	case .Unsupported:   return requested, tls_fail(.Bad_Certificate, "The server's certificate uses something that we do not know")
+	error: certificate.Error
+	key, error = certificate.chain_check(chain[:count], name, now, roots())
+	switch error {
+	case .None:          ok = true
+	case .Malformed:     tls_fail(.Bad_Certificate, "The server's certificate makes no sense")
+	case .Expired:       tls_fail(.Expired, "The server's certificate has expired, or our clock is wrong")
+	case .Wrong_Name:    tls_fail(.Bad_Certificate, "The server's certificate is for another name")
+	case .Untrusted:     tls_fail(.Unknown_Authority, "Nobody we trust vouches for the server")
+	case .Bad_Signature: tls_fail(.Bad_Certificate, "The server's certificate is forged")
+	case .Unsupported:   tls_fail(.Bad_Certificate, "The server's certificate uses something that we do not know")
 	}
+	return
+}
 
-	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3
+// Checks that the server has the key of its certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3
+certificate_verify_in :: proc "contextless" (key: certificate.Public_Key) -> bool {
 	signed: [64 + 34 + 32]u8
 	for &b in signed[:64] {
 		b = ' '
@@ -552,7 +583,7 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (requested: boo
 	copy(signed[64:], "TLS 1.3, server CertificateVerify\x00")
 	sum := transcript_sum()
 	copy(signed[98:], sum[:])
-	body = message_want(.Certificate_Verify) or_return
+	body := message_want(.Certificate_Verify) or_return
 	algorithm := take_number(&body, 2)
 	signature := take_sized(&body, 2)
 	scheme: certificate.Scheme
@@ -563,10 +594,10 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (requested: boo
 	case 0x0804: scheme, fits = {rsa = true, pss = true, digest = .Sha256}, key.kind == .Rsa
 	case 0x0805: scheme, fits = {rsa = true, pss = true, digest = .Sha384}, key.kind == .Rsa
 	}
-	if body.failed || len(body.data) != 0 || !fits || !certificate.signature_verify(key, scheme, signed[:], signature) {
-		return requested, tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
+	if !read_whole(&body) || !fits || !certificate.signature_verify(key, scheme, signed[:], signature) {
+		return tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
 	}
-	return requested, true
+	return true
 }
 
 // -- Data --
@@ -599,7 +630,7 @@ tls_read :: proc "contextless" (into: []u8) -> int {
 		case .Handshake:
 			handle_post_handshake(data)
 		case:
-			tls_fail(.Unexpected, "The server sent something it may not")
+			tls_fail(.Unexpected, NOT_ALLOWED)
 		}
 	}
 	n := copy(into, t.record[t.at:t.count])
@@ -621,7 +652,7 @@ handle_post_handshake :: proc "contextless" (data: []u8) {
 		case .New_Ticket: // we never come back
 		case .Key_Update: // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.3
 			if len(whole) != 5 || whole[4] > 1 || !message_is_last() {
-				tls_fail(.Decode_Error, "The server sent something it may not")
+				tls_fail(.Decode_Error, NOT_ALLOWED)
 				return
 			}
 			traffic_update(&t.in_)
@@ -630,7 +661,7 @@ handle_post_handshake :: proc "contextless" (data: []u8) {
 				traffic_update(&t.out)
 			}
 		case:
-			tls_fail(.Unexpected, "The server sent something it may not")
+			tls_fail(.Unexpected, NOT_ALLOWED)
 			return
 		}
 		if t.message_used == t.message_count {
