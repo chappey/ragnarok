@@ -26,10 +26,10 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe with a queue pair for each core, and USB disks, GPT partitions; FAT32 and exFAT read by nuggets, and files written to exFAT on NVMe |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs; COM1 |
-| Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
+| Screen | A tiling desktop in a nugget, in the firmware's mode. The debug monitor is one of its windows |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
 | Network | A virtio card, and a nugget with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
-| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, and one is the network |
+| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, one is the network, and one the desktop |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
@@ -48,8 +48,8 @@ In order. Each step leaves a kernel that boots.
 3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Done. Programs in Ring 3 with an address space each, two system calls, and handles instead of pointers across the boundary.
 5. **Drivers on interrupts.** Done. NVMe with a queue per core, USB storage, HID reports, and USB devices that come and go.
-6. **Desktop.** The framebuffer at its native resolution, a compositor, a filesystem with writes.
-7. **Beyond.** HD Audio is done. The network is there on a virtio card. Left: IOMMU protection against devices.
+6. **Desktop.** A compositor with tiles and a filesystem with writes are done. Left: programs to run on it.
+7. **Beyond.** HD Audio, the network on a virtio card and the IOMMU are done.
 
 Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware. They are left out on purpose, not forgotten.
 

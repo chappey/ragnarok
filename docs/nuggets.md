@@ -83,6 +83,8 @@ signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8)
 - **7.2** Whole and fixed point numbers only. The same glyph at the same size is always the same picture.
 - **7.3** Composite glyphs have limits on depth and on parts.
 
+- **7.4** `Text` draws characters of a font with one width for all into a picture, and keeps the last ones drawn. The font is Cascadia Mono, under the SIL Open Font License.
+
 ```
 Font :: struct {...} // slices of the file
 open       :: proc(file: []u8) -> (f: Font, ok: bool)
@@ -111,3 +113,14 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **9.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run tools -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
 - **9.4** A connection that ends before the server says so is an error, unless the page was complete.
 - **9.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
+
+## 10 Desktop: `nuggets/desktop`
+
+- **10.1** A nugget like any other, that has the framebuffer and all keys and mouse events. The kernel knows nothing of tiles or focus. Programs have neither.
+- **10.2** Each program shares one block with it, a `Window` with a picture behind it (`nuggets/window`). The program draws, says which rows are new and raises a signal. The desktop writes the size it wants and events into it. Neither believes the other: sizes are cut to what there is, and counts are only used modulo the queue.
+- **10.3** Tiles after Hyprland. A new window takes half of the focused one, split along its longer side. Nine workspaces, each a tree. The focus follows the mouse.
+- **10.4** Keys, with Super: arrows move the focus, with Shift they swap windows; `1` to `9` show a workspace, with Shift they send the window there; `F` fills the screen; `Q` asks the window to close, with Shift it ends the program. Alt works too, except for `F` and `Q` without Shift, which text needs.
+- **10.5** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
+- **10.6** Everything it must know is in shared memory: which windows are open, and their pictures. If it ends, or takes no event for two seconds, the kernel starts it again. Programs notice nothing. What was on which workspace is lost.
+- **10.7** The debug monitor is window 0, drawn by the kernel. In a panic the kernel takes the whole screen.
+- **10.8** Left out: animation, transparency, floating windows, settings, a clipboard between programs.

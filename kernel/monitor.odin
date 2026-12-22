@@ -6,7 +6,6 @@ package kernel
 
 import "arch"
 import "base"
-import "input"
 import "interrupt"
 import "line"
 import "thread"
@@ -15,6 +14,8 @@ import "memory"
 import "pci"
 import "block"
 import "screen"
+import "../nuggets/keys"
+import "../nuggets/window"
 
 MONITOR_ARGS_MOST :: 4
 PEEK_BYTES_MOST   :: 512
@@ -38,8 +39,8 @@ monitor_commands := [?]Monitor_Command{
 	{"ls",       " <partition> [path]   list a directory on FAT32 or exFAT",                monitor_ls},
 	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
 	{"net",      "                     describe the network",                               monitor_net},
-	{"ping",     " <host>              ask a host for four echoes",                         monitor_ping},
-	{"wget",     " <url> [<p> <path>]  print a page, or save it to a partition",           monitor_wget},
+	{"ping",     " <host>             ask a host for four echoes",                         monitor_ping},
+	{"wget",     " <url> [<p> <path>] print a page, or save it to a partition",            monitor_wget},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
 	{"tone",     "                    play a note for a second",                          monitor_tone},
@@ -47,7 +48,7 @@ monitor_commands := [?]Monitor_Command{
 	{"halt",     "                    power off",                                           monitor_halt},
 }
 
-g_typing: input.Text_State
+g_typing: keys.State
 g_line: line.Editor
 
 monitor_run :: proc "contextless" () -> ! {
@@ -91,12 +92,12 @@ monitor_key :: proc "contextless" () -> u8 {
 	@(static) terminal: line.Terminal
 	for {
 		for {
-			event := input.pop() or_break
-			if key := input.text(&g_typing, event, arch.tsc_us()); key != 0 {
+			event := monitor_event() or_break
+			if key := monitor_type(event); key != 0 {
 				return key
 			}
 		}
-		if key := input.text_repeat(&g_typing, arch.tsc_us()); key != 0 {
+		if key := keys.text_repeat(&g_typing, arch.tsc_us()); key != 0 {
 			return key
 		}
 		for {
@@ -105,8 +106,15 @@ monitor_key :: proc "contextless" () -> u8 {
 				return key
 			}
 		}
-		thread.wait(&input.g_arrived, g_typing.repeat_us)
+		thread.wait(monitor_signal(), g_typing.repeat_us)
 	}
+}
+
+monitor_type :: proc "contextless" (event: window.Event) -> u8 {
+	if event.kind == .Blur {
+		g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+	}
+	return keys.text(&g_typing, event.code, event.down, arch.tsc_us()) if event.kind == .Key else 0
 }
 
 monitor_execute :: proc "contextless" (typed: string) {
@@ -171,37 +179,40 @@ monitor_irq :: proc "contextless" (_: []string) {
 monitor_events :: proc "contextless" (_: []string) {
 	for {
 		for {
-			event := input.pop() or_break
-			input.text(&g_typing, event, arch.tsc_us()) // so that it misses no release
-			switch e in event {
-			case input.Key:
+			e := monitor_event() or_break
+			monitor_type(e) // so that it misses no release
+			switch e.kind {
+			case .Key:
 				screen.out_puts("key ")
-				screen.out_put_digits(u64(e.usage), 2)
+				screen.out_put_digits(u64(e.code), 2)
 				screen.out_puts(" down\n" if e.down else " up\n")
-				if e.usage == 0x29 && !e.down {
+				if e.code == 0x29 && !e.down {
 					return
 				}
-			case input.Button:
+			case .Button:
 				screen.out_puts("button ")
-				screen.out_put_u64(u64(e.number))
+				screen.out_put_u64(u64(e.code))
 				screen.out_puts(" down\n" if e.down else " up\n")
-			case input.Motion:
+			case .Motion:
 				screen.out_puts("motion ")
 				put_signed(e.x)
 				screen.out_putc(' ')
 				put_signed(e.y)
 				screen.out_putc('\n')
-			case input.Wheel:
+			case .Wheel:
 				screen.out_puts("wheel ")
-				put_signed(e.lines)
+				put_signed(e.y)
 				screen.out_putc('\n')
+			case .Blur:  screen.out_puts("blur\n")
+			case .Close: screen.out_puts("close\n")
+			case .None:
 			}
 			screen.con_flush()
 		}
 		if ch, ok := base.serial_poll_char(); ok && ch == 0x1B {
 			return
 		}
-		thread.wait(&input.g_arrived)
+		thread.wait(monitor_signal())
 	}
 }
 

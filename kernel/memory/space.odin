@@ -12,6 +12,7 @@ Access :: enum u8 {
 	Read,
 	Write,
 	Execute,
+	Write_Combining, // the screen
 }
 
 // Returns new page tables. The kernel must have mapped all it will ever map: a later entry in its
@@ -38,6 +39,7 @@ space_map :: proc "contextless" (root, address, physical, size: u64, access: Acc
 	case .Read:    flags |= arch.PAGE_NO_EXECUTE
 	case .Write:   flags |= arch.PAGE_NO_EXECUTE | arch.PAGE_WRITE
 	case .Execute:
+	case .Write_Combining: flags |= arch.PAGE_NO_EXECUTE | arch.PAGE_WRITE | arch.PAGE_WRITE_COMBINING
 	}
 	map_to(([^]u64)(uintptr(root)), address, physical, (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, flags)
 	return true

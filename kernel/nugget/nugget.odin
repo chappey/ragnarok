@@ -12,7 +12,7 @@ import "../memory"
 import "../thread"
 
 @(private)
-HANDLES_MOST :: 4 // our choice
+HANDLES_MOST :: 8 // our choice
 
 // Where a nugget finds its memory, from the address its image is linked for. What lies between is
 // not mapped, so running over an end faults.
@@ -41,16 +41,28 @@ Call :: enum u64 {
 	Raise,
 }
 
-// Starts a PE image. It gets `shared`, whole pages that whoever talks to it also uses, and may wait
-// for and raise the signals in `handles`, by their index. Only during boot, after all drivers.
-start :: proc "contextless" (name: string, file: []u8, shared: []u8, handles: []^thread.Signal) -> ^Nugget {
+// Whole pages that a nugget shares with whoever talks to it
+Part :: struct {
+	bytes:  []u8,
+	access: memory.Access,
+}
+
+// Starts a PE image. It finds the parts one behind the other, and may wait for and raise the signals
+// in `handles`, by their index. Only during boot, after all drivers.
+start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Signal, parts: ..Part) -> ^Nugget {
 	n := &memory.boot_push(Nugget, 1)[0]
 	n.name, n.file = name, file
 	interrupt.g_program_interrupted = stopping_check
 	copy(n.handles[:], handles)
 	space := memory.space_create()
-	if !image_map(n, space) ||
-	   !memory.space_map(space, n.shared, u64(uintptr(raw_data(shared))), u64(len(shared)), .Write) {
+	good := image_map(n, space)
+	at := n.shared
+	for part in parts {
+		size := u64(len(part.bytes))
+		good = good && memory.space_map(space, at, u64(uintptr(raw_data(part.bytes))), size, part.access)
+		at += size
+	}
+	if !good {
 		base.log_line("WARN", "Nugget: an image that cannot be loaded")
 		n.ended = true
 		return n

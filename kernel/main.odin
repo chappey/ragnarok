@@ -130,9 +130,11 @@ kernel_main :: proc "c" () -> ! {
 	}
 	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
 	screen.con_init()
+	screen.clock_init()
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	net_start()
+	desktop_start()
 	files_start() // nuggets last, as they share the page tables the kernel has now
 	monitor_run()
 }

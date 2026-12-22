@@ -1,6 +1,5 @@
 /*
-The screen: a text console of cells on the framebuffer, under a status bar. It owns
-both. Others print with out_*, which also reaches COM1, and show it with con_flush.
+The screen: a text console of cells. Others print with out_*, which also reaches COM1, and show it with con_flush.
 */
 package screen
 
@@ -28,8 +27,6 @@ COL_YELLOW :: u8(14)
 COL_WHITE :: u8(15)
 
 @(private)
-CON_TOP :: 2 // the status bar and a blank row
-@(private)
 STALE :: u8(0xFF) // no wanted cell has this foreground, so the cell gets drawn
 
 @(private)
@@ -39,7 +36,7 @@ Console_Cell :: struct {
 	bg: u8,
 }
 
-// Both hold g_cols * g_rows cells, and are empty without a usable screen.
+// Both have room for the whole screen, and are empty if there is none we can use.
 @(private)
 g_wanted: []Console_Cell
 @(private)
@@ -48,13 +45,13 @@ g_shown: []Console_Cell // what the framebuffer holds
 @(private)
 g_cols, g_rows: int
 @(private)
-g_top: int // the first row that scrolls
-@(private)
 g_x, g_y: int // where the next character goes, always inside the grid
 @(private)
 g_cursor: int // the cell the cursor was last drawn in
 @(private)
 g_fg, g_bg: u8
+
+g_drawn: proc "contextless" (top, end: int) // told which rows of pixels are new, if somebody wants to know
 
 // Held while the console changes or is drawn, but not in a panic: whoever has it is stopped.
 @(private)
@@ -78,23 +75,55 @@ console_leave :: proc "contextless" () {
 
 // After gfx_init.
 con_init :: proc "contextless" () {
-	g_top = CON_TOP
 	con_set_color(COL_LTGRAY, COL_BLACK)
 	if g_fb.base == nil {
 		return
 	}
-	size := GLYPH * int(g_fb.scale)
-	cols, rows := int(g_fb.width) / size, int(g_fb.height) / size
-	if cols == 0 || rows <= CON_TOP {
+	cols, rows := con_grid()
+	if cols == 0 || rows == 0 {
 		return
 	}
 	g_cols, g_rows = cols, rows
 	count := cols * rows
 	cells := memory.boot_push(Console_Cell, 2 * count)
 	g_wanted, g_shown = cells[:count], cells[count:]
-	clock_init()
 	con_clear()
-	thread.start("clock", clock_run)
+}
+
+@(private)
+con_grid :: proc "contextless" () -> (cols, rows: int) {
+	return int(g_fb.width / (GLYPH * g_scale)), int(g_fb.height / (LINE * g_scale))
+}
+
+// Goes on in another picture, or in this one at another size, with as many of the last rows as fit.
+con_resize :: proc "contextless" (pixels: [^]u32, width, height: u32) -> bool {
+	console_enter()
+	was := g_fb
+	g_fb = {pixels, width, height, width, false}
+	cols, rows := con_grid()
+	if cols == 0 || rows == 0 || cols * rows > len(g_wanted) {
+		g_fb = was
+		return false
+	}
+	for i in 0 ..< int(width) * int(height) {
+		pixels[i] = gfx_color(COL_BLACK)
+	}
+	old := g_shown[:g_cols * g_rows]
+	copy(old, g_wanted)
+	for &cell in g_wanted {
+		cell = {' ', g_fg, g_bg}
+	}
+	first := max(g_y + 1 - rows, 0) // the old row that is at the top now
+	for row in 0 ..< min(rows, g_rows - first) {
+		copy(g_wanted[row * cols:][:cols], old[(first + row) * g_cols:][:g_cols])
+	}
+	g_cols, g_rows = cols, rows
+	g_x, g_y = min(g_x, cols - 1), g_y - first
+	g_cursor = 0
+	for &cell in g_shown {
+		cell.fg = STALE
+	}
+	return true
 }
 
 con_set_color :: proc "contextless" (fg, bg: u8) {
@@ -102,11 +131,14 @@ con_set_color :: proc "contextless" (fg, bg: u8) {
 	g_bg = bg & 15
 }
 
-// For the panic screen: an empty console without a status bar, drawn anew in full,
-// whatever it was doing.
+// For the panic screen: an empty console on the whole screen, drawn anew in full, whatever
+// it was doing.
 con_reset :: proc "contextless" () {
 	g_panicking = true
-	g_top = 0
+	g_fb, g_drawn = g_screen, nil
+	if len(g_wanted) > 0 {
+		g_cols, g_rows = con_grid()
+	}
 	con_set_color(COL_LTGRAY, COL_BLACK)
 	con_clear()
 	for &cell in g_shown {
@@ -114,13 +146,13 @@ con_reset :: proc "contextless" () {
 	}
 }
 
-// Empties the console below the status bar.
+// Empties the console.
 con_clear :: proc "contextless" () {
 	console_enter()
 	for &cell in g_wanted {
 		cell = {' ', g_fg, g_bg}
 	}
-	g_x, g_y = 0, g_top
+	g_x, g_y = 0, 0
 	g_cursor = 0
 }
 
@@ -132,8 +164,8 @@ con_newline :: proc "contextless" () {
 		return
 	}
 	g_y = g_rows - 1
-	copy(g_wanted[g_top * g_cols:], g_wanted[(g_top + 1) * g_cols:])
-	for &cell in g_wanted[g_y * g_cols:] {
+	copy(g_wanted, g_wanted[g_cols:g_rows * g_cols])
+	for &cell in g_wanted[g_y * g_cols:][:g_cols] {
 		cell = {' ', g_fg, g_bg}
 	}
 }
@@ -163,45 +195,27 @@ con_putc_raw :: proc "contextless" (c: u8) {
 	}
 }
 
-// Writes into the top row, cut off at the screen's edges.
-@(private)
-con_status_put :: proc "contextless" (x: int, s: string, fg: u8) {
-	for i in 0 ..< len(s) {
-		if x + i >= 0 && x + i < g_cols {
-			g_wanted[x + i] = {s[i], fg, COL_BLUE}
-		}
-	}
-}
-
-@(private)
-con_status_update :: proc "contextless" () {
-	for &cell in g_wanted[:g_cols] {
-		cell = {' ', COL_WHITE, COL_BLUE}
-	}
-	clock: [19]u8
-	clock_format(&clock)
-	con_status_put(1, "RAGNAROK v0.1", COL_YELLOW)
-	con_status_put((g_cols - len(clock)) / 2, string(clock[:]), COL_WHITE)
-}
-
 // Draws the cells that changed, and the cursor.
 con_flush :: proc "contextless" () {
 	console_enter()
 	if len(g_wanted) == 0 {
 		return
 	}
-	if g_top > 0 {
-		con_status_update()
-	}
 	g_shown[g_cursor].fg = STALE // the cursor may have left it
 	g_cursor = g_y * g_cols + g_x
-	for cell, i in g_wanted {
+	first, last := g_rows, -1
+	for cell, i in g_wanted[:g_cols * g_rows] {
 		if cell != g_shown[i] || i == g_cursor {
 			cell_draw(i % g_cols, i / g_cols, cell, i == g_cursor)
 			g_shown[i] = cell
+			first, last = min(first, i / g_cols), i / g_cols
 		}
 	}
 	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
+	if g_drawn != nil {
+		size := LINE * int(g_scale)
+		g_drawn(first * size, (last + 1) * size)
+	}
 }
 
 // Output to the screen and COM1. The screen changes at the next con_flush.

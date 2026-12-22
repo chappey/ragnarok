@@ -52,7 +52,7 @@ net_start :: proc "contextless" () {
 		net_shared.CARD     = &g_net_card,
 		net_shared.ANSWERED = &g_net_answered,
 	}
-	g_net = nugget.start("net", image, bytes, handles[:])
+	g_net = nugget.start("net", image, handles[:], {bytes, .Write})
 	thread.start("card", net_card_run)
 }
 
@@ -206,7 +206,15 @@ monitor_wget :: proc "contextless" (args: []string) {
 	}
 	if len(args) == 1 {
 		net_print(.Get, args[0])
-	} else if save_begin(args[1], args[2]) && save_end(net_print(.Get, args[0], save = true)) {
+		return
+	}
+	thread.mutex_lock(&g_files_mutex)
+	defer thread.mutex_unlock(&g_files_mutex)
+	if !partition_choose(args[1]) || !files_good(save_begin(g_partition, g_number, args[2])) {
+		return
+	}
+	got := net_print(.Get, args[0], save = true)
+	if files_good(save_end(got)) && got {
 		screen.out_puts("Saved\n")
 	}
 }

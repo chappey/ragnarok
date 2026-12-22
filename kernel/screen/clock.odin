@@ -1,9 +1,8 @@
 package screen
 
 import "../arch"
-import "../thread"
 
-// The wall clock for the status bar: read from CMOS once, then carried on by the TSC.
+// The wall clock: read from CMOS once, then carried on by the TSC.
 
 @(private)
 UPDATE_US :: u64(10_000) // our choice: an update takes about 2 ms
@@ -25,7 +24,6 @@ days_before :: proc "contextless" (year, month: u64) -> u64 {
 	return days + 1 if year % 4 == 0 && month > 2 else days
 }
 
-@(private)
 clock_init :: proc "contextless" () {
 	end := arch.tsc_us() + UPDATE_US
 	for cmos_read(0x0A) & 0x80 != 0 && arch.tsc_us() < end {
@@ -61,15 +59,6 @@ clock_unix_start :: proc "contextless" () -> i64 {
 	return i64(g_clock_start) + (30 * 365 + 7) * 24 * 60 * 60
 }
 
-// Shows each second as it begins.
-@(private)
-clock_run :: proc "contextless" () -> ! {
-	for {
-		thread.sleep_until((arch.tsc_us() / 1_000_000 + 1) * 1_000_000)
-		con_flush()
-	}
-}
-
 // Year, month, day, hour, minute and second, in UTC
 clock_date :: proc "contextless" () -> [6]u32 {
 	seconds := g_clock_start + arch.tsc_us() / 1_000_000
@@ -84,14 +73,4 @@ clock_date :: proc "contextless" () -> [6]u32 {
 	}
 	day := days - days_before(year, month) + 1
 	return {2000 + u32(year), u32(month), u32(day), u32(seconds / 3600 % 24), u32(seconds / 60 % 60), u32(seconds % 60)}
-}
-
-// "YYYY-MM-DD HH:MM:SS"
-@(private)
-clock_format :: proc "contextless" (out: ^[19]u8) {
-	copy(out[:], "2000-00-00 00:00:00")
-	for value, i in clock_date() {
-		out[2 + 3 * i] = '0' + u8(value / 10 % 10)
-		out[3 + 3 * i] = '0' + u8(value % 10)
-	}
 }

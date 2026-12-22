@@ -2,22 +2,29 @@ package screen
 
 import "../arch"
 
-// The framebuffer: write-combining, so it is only ever written. A read is very slow.
+// What the console draws on: the picture of its window, or the framebuffer itself without a desktop and
+// in a panic. That is write-combining, so it is only ever written. A read is very slow.
 
 @(private)
 GLYPH :: 8 // the font's width and height
+@(private)
+LINE :: 10 // the height of a cell
 
 @(private)
-Framebuffer :: struct {
-	base:   [^]u32, // nil without a usable screen
-	width:  u32,
-	height: u32,
-	pitch:  u32, // pixels from one row to the next
-	scale:  u32, // screen pixels per font pixel, each way
+Picture :: struct {
+	base:      [^]u32, // nil without a usable screen
+	width:     u32,
+	height:    u32,
+	pitch:     u32, // pixels from one row to the next
+	red_first: bool,
 }
 
 @(private)
-g_fb: Framebuffer
+g_screen: Picture
+@(private)
+g_fb: Picture // the one in use
+@(private)
+g_scale: u32 // pixels per font pixel, each way
 
 // Nordic dusk, in the order of the VGA 16 colors.
 @(private)
@@ -45,35 +52,37 @@ gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_fir
 	if base == nil || pitch < width {
 		return
 	}
-	if red_first {
-		for &color in g_palette {
-			color = color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16
-		}
-	}
-	g_fb = {base, width, height, pitch, max(height / 480, 1)}
+	g_screen = {base, width, height, pitch, red_first}
+	g_fb = g_screen
+	g_scale = max((height + 300) / 600, 1)
 	for y in 0 ..< int(height) {
 		for x in 0 ..< int(width) {
-			base[y * int(pitch) + x] = g_palette[COL_BLACK]
+			base[y * int(pitch) + x] = gfx_color(COL_BLACK)
 		}
 	}
 	arch.mfence()
 }
 
+@(private)
+gfx_color :: proc "contextless" (index: u8) -> u32 {
+	color := g_palette[index & 15]
+	return color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16 if g_fb.red_first else color
+}
+
 // Draws the cell in column `cx` of row `cy`, which the caller keeps inside the screen.
 @(private)
 cell_draw :: proc "contextless" (cx, cy: int, cell: Console_Cell, cursor: bool) {
-	scale := int(g_fb.scale)
-	size := GLYPH * scale
-	for row in 0 ..< size {
+	scale := int(g_scale)
+	for row in 0 ..< LINE * scale {
 		bits: u8
-		fg := g_palette[cell.fg & 15]
-		bg := g_palette[cell.bg & 15]
-		if cursor && row / scale >= GLYPH - 2 {
-			bits, fg = 0xFF, g_palette[COL_YELLOW]
-		} else if cell.ch >= FONT_8X8_FIRST && cell.ch <= FONT_8X8_LAST {
+		fg := gfx_color(cell.fg)
+		bg := gfx_color(cell.bg)
+		if cursor && row / scale >= LINE - 2 {
+			bits, fg = 0xFF, gfx_color(COL_YELLOW)
+		} else if row / scale < GLYPH && cell.ch >= FONT_8X8_FIRST && cell.ch <= FONT_8X8_LAST {
 			bits = g_font8x8[cell.ch - FONT_8X8_FIRST][row / scale]
 		}
-		line := g_fb.base[(cy * size + row) * int(g_fb.pitch) + cx * size:]
+		line := g_fb.base[(cy * LINE * scale + row) * int(g_fb.pitch) + cx * GLYPH * scale:]
 		for col in 0 ..< GLYPH {
 			color := fg if bits & (1 << u32(col)) != 0 else bg
 			for i in 0 ..< scale {

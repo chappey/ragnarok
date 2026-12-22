@@ -31,12 +31,13 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **3.1 Event:** a key going down or up, a button going down or up, or relative motion. Keys are named by their HID usage, so no layout is baked into a driver.
 - **3.2 Queue:** one `Ring` for all devices. When it is full the new event is lost.
-- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers.
+- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `nuggets/keys`, for the monitor and programs alike.
+- **3.4 Reader:** one thread, which passes everything to the desktop (Nuggets 10). Without a screen the monitor reads it.
 
 ## 4 Screen
 
 - **4.1 Mode:** the one the firmware chose. It is the display's own on any current machine.
-- **4.2 Cells:** the console is a grid of characters with a foreground and a background color. Its size follows from the resolution: glyphs are scaled by the height divided by 480, and at least by 1.
+- **4.2 Cells:** the console is a grid of characters with a foreground and a background color. Its size follows from the resolution: glyphs are scaled by the height divided by 600, rounded, and at least by 1. With a desktop the grid is as large as the monitor's window (Nuggets 10.7).
 - **4.3 Drawing:** each cell remembers what is on the screen, and a flush draws only the cells that differ. The framebuffer is written and never read: it is write-combining, so a read is very slow.
 - **4.4 Panic:** the panic screen prints through the same console, and must work with whatever state the console was in.
 

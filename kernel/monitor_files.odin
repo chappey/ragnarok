@@ -9,8 +9,8 @@ import "screen"
 import "thread"
 import files "../nuggets/fat/shared"
 
-// Files, by way of the nuggets that read volumes. Only the monitor's thread talks to them, and
-// trusts nothing that it finds in the shared memory. Nuggets 2
+// Files, by way of the nuggets that read volumes. Nothing that is in the shared memory is trusted.
+// Whoever wants a file holds g_files_mutex until done with it. Nuggets 2
 
 CAT_BYTES_MOST :: 64 * 1024
 #assert(CAT_BYTES_MOST <= files.FILE_BYTES)
@@ -29,6 +29,8 @@ g_reader: ^Volume_Reader // the one that has the open file
 g_partition: block.Partition // the only one they can use now
 g_number: u64 // and its number
 g_saved: int // bytes of the file being saved that wait for the next piece
+g_save_error: files.Error // the first one of this file
+g_files_mutex: thread.Mutex // held while somebody uses all this
 
 files_start :: proc "contextless" () {
 	@(static, rodata) fat := #load("../build/fat.exe")
@@ -43,7 +45,7 @@ reader_start :: proc "contextless" (r: ^Volume_Reader, name: string, image: []u8
 	r.name, r.shared = name, (^files.Shared)(raw_data(bytes))
 	block.buffer_allow(u64(uintptr(&r.shared.data)), size_of(files.Data))
 	handles := [2]^thread.Signal{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
-	r.nugget = nugget.start(name, image, bytes, handles[:])
+	r.nugget = nugget.start(name, image, handles[:], {bytes, .Write})
 }
 
 // Asks one question and reads the blocks it takes. False, and says why, without an answer.
@@ -87,7 +89,7 @@ files_disk :: proc "contextless" (s: ^files.Shared, write: bool, first: u64, blo
 
 // Opens what `<partition> [path]` names, leaving g_reader at the nugget that knows the volume. A
 // space would split the path, so '*', which no such file name may hold, is typed for it.
-path_open :: proc "contextless" (args: []string) -> bool {
+path_open :: proc "contextless" (args: []string, missing_is_good := false) -> bool {
 	partition_choose(args[0]) or_return
 	for &r in g_readers {
 		path_set(&r, args[1] if len(args) > 1 else "")
@@ -98,7 +100,8 @@ path_open :: proc "contextless" (args: []string) -> bool {
 			break
 		}
 	}
-	return files_good(g_reader.shared.error)
+	error := g_reader.shared.error
+	return (missing_is_good && error == .Not_Found) || files_good(error)
 }
 
 partition_choose :: proc "contextless" (text: string) -> bool {
@@ -140,40 +143,49 @@ files_good :: proc "contextless" (error: files.Error) -> bool {
 }
 
 // Begins to save a file on a partition of ours. What was there stays until save_end.
-save_begin :: proc "contextless" (partition, path: string) -> bool {
-	partition_choose(partition) or_return
-	if !block.is_writable(g_partition) {
-		screen.out_puts("That partition is not ours to write to, or its disk only reads\n")
-		return false
+save_begin :: proc "contextless" (partition: block.Partition, number: u64, path: string) -> files.Error {
+	if !block.is_writable(partition) {
+		return .Refused
 	}
+	g_partition, g_number = partition, number
 	path_set(&g_readers[1], path) // only exFAT is ever written
 	g_reader.shared.date = screen.clock_date()
-	g_saved = 0
-	return files_ask(g_reader, .Create) && files_good(g_reader.shared.error)
+	g_saved, g_save_error = 0, .None
+	return save_ask(.Create)
 }
 
+// False if the file cannot be saved any more. save_end says why.
 save_add :: proc "contextless" (data: []u8) -> bool {
 	s := g_reader.shared
-	for done := 0; done < len(data); {
+	for done := 0; done < len(data) && g_save_error == .None; {
 		n := copy(s.data.bytes[g_saved:files.FILE_BYTES], data[done:])
 		done += n
 		g_saved += n
 		if g_saved == files.FILE_BYTES {
-			save_piece() or_return
+			save_piece()
 		}
 	}
-	return true
+	return g_save_error == .None
 }
 
-save_piece :: proc "contextless" () -> bool {
+save_piece :: proc "contextless" () {
 	g_reader.shared.count = u32(g_saved)
 	g_saved = 0
-	return files_ask(g_reader, .Write) && files_good(g_reader.shared.error)
+	g_save_error = save_ask(.Write)
 }
 
-save_end :: proc "contextless" (keep: bool) -> bool {
-	kept := keep && save_piece()
-	return files_ask(g_reader, .Keep if kept else .Forget) && files_good(g_reader.shared.error) && kept
+// Puts the file in its place, or forgets it if it is not to be kept or could not be written.
+save_end :: proc "contextless" (keep: bool) -> files.Error {
+	if keep && g_save_error == .None {
+		save_piece()
+	}
+	kept := keep && g_save_error == .None
+	error := save_ask(.Keep if kept else .Forget)
+	return g_save_error if g_save_error != .None else error
+}
+
+save_ask :: proc "contextless" (step: files.Step) -> files.Error {
+	return g_reader.shared.error if files_ask(g_reader, step) else .Broken
 }
 
 monitor_ls :: proc "contextless" (args: []string) {
@@ -181,6 +193,8 @@ monitor_ls :: proc "contextless" (args: []string) {
 		screen.out_puts("Usage: ls <partition> [path], with * for a space\n")
 		return
 	}
+	thread.mutex_lock(&g_files_mutex)
+	defer thread.mutex_unlock(&g_files_mutex)
 	if !path_open(args) {
 		return
 	}
@@ -217,6 +231,8 @@ monitor_cat :: proc "contextless" (args: []string) {
 		screen.out_puts("Usage: cat <partition> <path>, with * for a space\n")
 		return
 	}
+	thread.mutex_lock(&g_files_mutex)
+	defer thread.mutex_unlock(&g_files_mutex)
 	if !path_open(args) {
 		return
 	}

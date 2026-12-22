@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,crypto_hash,cipher,curve,certificate,door,virtio_net,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,crypto_hash,cipher,curve,certificate,door,desktop,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -103,6 +103,7 @@ build_kernel :: proc(debug := false) {
 	build_nugget("fat")
 	build_nugget("exfat")
 	build_nugget("net")
+	build_nugget("desktop")
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
@@ -165,6 +166,7 @@ prepare_vm :: proc(debug := false) -> []string {
 		"-device", "nvme,serial=RAGNAROK1,drive=files,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
+		"-device", "usb-mouse,bus=xhci.0",
 		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
 	})
 }

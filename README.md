@@ -4,7 +4,7 @@ An operating system kernel for modern 64-bit desktops, written from scratch in [
 
 Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and support for legacy devices is being removed rather than added. The kernel uses no libraries beyond the compiler's own runtime.
 
-**Status:** early. The kernel boots, finds its devices, reads NVMe and USB disks, plays sound, takes input from USB or a serial port, and drops into a debug monitor. It runs threads on every core, and its isolated programs read FAT32 and exFAT, fetch pages over HTTPS and save them to files. See the [roadmap](docs/architecture.md#roadmap).
+**Status:** early. The kernel boots, finds its devices, reads NVMe and USB disks, plays sound, takes input from USB or a serial port, and shows a tiling desktop with a debug monitor. It runs threads on every core, and its isolated programs read FAT32 and exFAT, fetch pages over HTTPS and save them to files. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Building
 
@@ -28,6 +28,8 @@ odin run tools             # build the kernel and a bootable disk image
 odin run tools -- run      # boot it in QEMU
 odin run tools -- help     # list every command
 ```
+
+In the monitor, `help` lists the commands. Super and an arrow move between windows; [Nuggets](docs/nuggets.md#10-desktop-nuggetsdesktop) has the other keys.
 
 By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
 
