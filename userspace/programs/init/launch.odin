@@ -49,19 +49,22 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
 		r.id = app_start(proto.App(id), number, args[:count]) or_return
 	case .Stop:
-		if p.kind == .Wm { // the program behind one of its windows
+		found := false
+		for child, i in g_programs { // what the caller has started
+			if child.task != 0 && child.parent == number && child.run == id && id != 0 {
+				program_stop(i)
+				found = true
+			}
+		}
+		if p.kind == .Wm || p.kind == .Bridge { // or the program behind a window
 			for &link in g_links {
-				if link.id == id && link.service == .Window && link.server == number {
+				if link.id == id && link.service == .Window {
 					program_stop(link.client)
+					found = true
 				}
 			}
-			return .None
 		}
-		for child, i in g_programs { // or what the caller has started
-			if child.task != 0 && child.parent == number && child.run == id {
-				program_stop(i)
-			}
-		}
+		return .None if found else .Not_Found
 	case .Clock:
 		if p.kind != .Net {
 			return .Refused
@@ -215,7 +218,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_at(file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
-		if g_programs[parent].kind != .Terminal {
+		if k := g_programs[parent].kind; k != .Terminal && k != .Bridge {
 			return -1, .Refused
 		}
 		kind = .Terminal

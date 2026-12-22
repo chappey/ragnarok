@@ -68,6 +68,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			dirty_add(g_bar)
 		}
 		screen_show()
+		desktop_tell()
 		requests_send()
 		until := (now / 1_000_000 + 1) * 1_000_000
 		if g_repeat_us != 0 {
@@ -105,6 +106,9 @@ message_handle :: proc "contextless" (m: ^proto.Message) {
 			g_sound, g_sound_peer = proto.connect(proto.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
 		case .Screenshot: screenshot_give(m)
+		case .Desktop:
+			g_desktop, g_desktop_peer = proto.connect(proto.Desktop, m), m.peer
+			g_desktop_told = {}
 		}
 	case .Disconnect:
 		wallpaper_left(m.id)

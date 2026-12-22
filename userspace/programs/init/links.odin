@@ -173,9 +173,13 @@ audio_link :: proc "contextless" (client: int) -> bool {
 	return link_new(client, g_audio, .Audio, size_of(proto.Audio_Stream), {writable = g_programs[client].kind in KINDS_LOUD}) != nil
 }
 
-// A machine without a card has no such service, which is no error.
 terminal_links :: proc "contextless" (number: int) -> bool {
-	g_programs[number].grants = TERMINAL_GRANTS
+	return user_links(number, TERMINAL_GRANTS)
+}
+
+// All volumes, the network and sound. A machine without a card has no such service, which is no error.
+user_links :: proc "contextless" (number: int, grants: proto.Run_Flags) -> bool {
+	g_programs[number].grants = grants
 	telemetry_grant(number) or_return
 	for v, i in g_volumes {
 		if v.state == .Ready {

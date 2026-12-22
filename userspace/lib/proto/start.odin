@@ -9,6 +9,8 @@ How a program begins. init gives each one page of its own, a Start, before anyth
 program may reach comes from there: it is told of each connection by a message. Services 2
 */
 
+VERSION :: "0.9" // of the system, for whoever asks
+
 ARGS_BYTES_MOST   :: 2048
 STATUS_BYTES_MOST :: 160
 MESSAGES_MOST     :: 32
@@ -68,6 +70,8 @@ Service :: enum u32 {
 	Speaker, // an Audio_Ring
 	Wallpaper, // a Picture, by the client
 	Screenshot, // a Picture, by the window manager
+	Host, // a Host_Channel. `arrived` is raised by the kernel
+	Desktop, // a Desktop, by the window manager
 }
 
 Message :: struct {
@@ -97,7 +101,7 @@ Init_Op :: enum u32 {
 	Ready, // from a service that has looked at its volume: `error` says if it can serve it
 	Run, // start the programs in `text`, up to STAGES_MOST. The response is `id`
 	App, // from the wm: open the App `id`, with the arguments in `text`. The response is `id`
-	Stop, // end the program `id` that the caller started, or, from the wm, that has window `id`
+	Stop, // end the program `id` that the caller started, or, from the wm or bridge, that has window `id`
 	Reboot,
 	Halt,
 	Clock, // from the network service: the machine was started at `unix_start` of its Start

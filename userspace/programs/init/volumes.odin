@@ -121,7 +121,7 @@ volume_start :: proc "contextless" (number: int) {
 		backdrop_default()
 	}
 	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
-		if other.kind == .Terminal && other.task != 0 {
+		if (other.kind == .Terminal || other.kind == .Bridge) && other.task != 0 {
 			volume_link(i, number)
 		}
 	}

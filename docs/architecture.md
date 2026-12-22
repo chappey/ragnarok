@@ -29,6 +29,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Screen | A tiling window manager in Ring 3, on a virtio graphics card whose size can change, or in the firmware's mode |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs, mixed from any number of programs |
 | Network | A virtio card, and a service with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
+| Host | Whoever runs the machine can attach a channel and drive it with lines of JSON: tools, windows, pictures of the screen. Without it nothing listens |
 | Programs | Isolated, in Ring 3, loaded from `/PROGRAMS/` on the boot volume by `init`, which is in the kernel's image with the FAT32 reader. A service that crashes starts again and keeps its clients |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends by starting `init` and handling its requests (`kernel/hardware.odin`).
@@ -110,11 +111,13 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `launcher`, `files`, `sysmon` | Starting programs, browsing volumes, watching the machine | |
 | `imgview` | Shows pictures | PNG |
 | `wallpaper`, `screenshot` | One picture behind the windows, or of the screen | |
+| `bridge` | Drives the machine for its host, if there is a channel to it | RFC 8259 |
 | `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
 | `lib:pattern` | Regular expressions | POSIX |
 | `lib:crypto` | Hashes, ciphers, public keys and certificates, for `net`; signatures, for `init` | FIPS and RFCs |
 | `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
+| `lib:json` | JSON, read where it lies and written piece by piece | RFC 8259 |
 | `lib:inflate` | Decompression | RFC 1950, RFC 1951 |
 | `lib:draw` | Rectangles, round corners and pictures in memory | sRGB |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |

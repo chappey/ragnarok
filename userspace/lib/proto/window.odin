@@ -122,6 +122,36 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 	return int(rows >> 32), int(rows & 0xFFFF_FFFF)
 }
 
+// What windows there are, for whoever drives the desktop from outside. Only the window manager writes it.
+DESKTOP_WINDOWS :: 32
+
+Desktop :: struct #align (4096) {
+	version: u64, // rises with every change, and is odd meanwhile
+	using now: Desktop_State,
+}
+
+Desktop_State :: struct {
+	width, height: u32, // of the screen
+	count:         u32,
+	windows:       [DESKTOP_WINDOWS]Desktop_Window,
+}
+
+Desktop_Window :: struct {
+	id:            u32,
+	workspace:     Workspace,
+	focused:       b32, // it has the keys
+	x, y:          i32, // of its picture
+	width, height: u32, // 0 if it is not to be seen
+	title_count:   u32,
+	title:         [64]u8, // ASCII
+}
+
+Workspace :: enum u32 { // below these: its number, from 0
+	Scratchpad = 10,
+	Minimized,
+	Overlay, // above all of them
+}
+
 // -- The program's side --
 
 g_window: ^Window

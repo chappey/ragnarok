@@ -1,0 +1,316 @@
+/*
+Speaks for the machine to whoever runs it: requests come in as lines of JSON over the channel that they
+attached, and each gets one line back. init starts this program only if there is such a channel. It holds
+what the user holds, and passes on to each program it starts only what that request names.
+
+  bridge.odin   the channel, lines, requests and responses
+  describe.odin what there is
+  call.odin     lines of tools, with what they are given and what comes out
+  desktop.odin  windows, apps and the picture of the screen
+
+Services 24, Security 3.11
+*/
+package bridge
+
+import "base:intrinsics"
+import "lib:json"
+import "lib:proto"
+import "lib:sys"
+
+FRAME_BYTES_MOST :: 1 << 20 // our choice: one request
+CREDIT_BYTES     :: 32 * 1024 // our choice: of a response, before the host has to say that it keeps up. Drivers 14.5
+CREDIT_US        :: u64(10_000_000) // our choice: for that
+TOLD_BYTES       :: 4096 // our choice: output that is worth waking the kernel for
+
+Method :: struct {
+	name, about: string,
+	example:     string, // of its params
+	handle:      proc "contextless" (params: json.Value) -> bool, // false: it was refused, and nothing written
+}
+
+g_methods := [?]Method {
+	{"describe", "all of this", `{}`, describe},
+	{"call", "run a tool, or up to 4 in a row, with nothing but what is named here", `{"tools":[["grep","-rn","TODO","1:/notes"],["sort"]],"dir":["1:/notes"],"file":["1:/a.txt"],"net":false,"audio":false,"telemetry":false,"stdin":"text for the first tool if it names no file","save":"1:/notes/out.txt","timeout_ms":10000}`, call},
+	{"windows", "list the windows, and the size of the screen", `{}`, windows},
+	{"open", "open an app with its files, or a program with what is named here", `{"name":"edit","args":["1:/a.txt"]}`, open},
+	{"stop", "end the program behind a window", `{"id":7}`, stop},
+	{"screenshot", "the screen as a PNG picture in base64", `{}`, screenshot},
+}
+
+g_host: ^proto.Host_Channel
+g_host_peer: sys.Handle
+g_files: [proto.BLOCK_CHANNELS]proto.Files
+g_net, g_audio: bool // there is such a thing to pass on
+g_desktop: ^proto.Desktop // nil: there is no window manager
+g_telemetry: ^proto.Telemetry
+
+g_frame: [FRAME_BYTES_MOST]u8
+g_read: u64 // bytes from the host
+g_sent, g_told: u64 // to it, and how many of them the kernel knows of
+g_unpaid: int // of this response, since the host last said that it keeps up
+g_lost: bool // it does not, so the rest of this response goes nowhere
+g_out: json.Writer
+g_id: json.Value // of the request
+g_error: [256]u8
+g_error_count: int
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	g_telemetry = proto.telemetry_map()
+	collect()
+	if g_host == nil {
+		proto.exit("There is no channel to a host")
+	}
+	g_read, g_sent = g_host.received_read.count, g_host.sent.count
+	g_told = g_sent
+	if g_sent > 0 { // by the one before us, which may have ended within a line
+		host_put({'\n'})
+		refuse("The bridge has started again")
+		error_respond()
+	}
+	for {
+		request_handle(frame_read())
+	}
+}
+
+// Takes in messages from init.
+collect :: proc "contextless" () {
+	for m in proto.message_pop() {
+		#partial switch m.kind {
+		case .Connect:
+			#partial switch m.service {
+			case .Host:
+				g_host, g_host_peer = proto.connect(proto.Host_Channel, m), m.peer
+				proto.wake_add(m.arrived)
+			case .Files:
+				for &f in g_files {
+					if f.channel == nil {
+						f = proto.files_open(m)
+						break
+					}
+				}
+			case .Desktop: g_desktop = proto.connect(proto.Desktop, m)
+			case .Net:     g_net = true // it is only passed on
+			case .Audio:   g_audio = true
+			case .Output:  proto.pipe_open(&g_to, m)
+			case .Input:   proto.pipe_open(&g_from, m)
+			}
+		case .Disconnect:
+			for &f in g_files {
+				if f.channel != nil && f.id == m.id {
+					proto.files_close(&f)
+				}
+			}
+		case .Ended:
+			if m.id == g_run.id {
+				g_run.ended, g_run.failed = true, bool(m.failed)
+				g_run.text_count = copy(g_run.text[:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+			}
+		}
+	}
+}
+
+wait :: proc "contextless" (deadline_us: u64 = 0) {
+	host_tell()
+	proto.wake_wait(deadline_us)
+	collect()
+}
+
+// -- The channel --
+
+// The next byte from the host. Not ok at the deadline.
+host_byte :: proc "contextless" (deadline_us: u64 = 0) -> (c: u8, ok: bool) {
+	for intrinsics.atomic_load(&g_host.received.count) == g_read {
+		if deadline_us != 0 && proto.now_us() >= deadline_us {
+			return
+		}
+		wait(deadline_us)
+	}
+	return g_host.received_data.bytes[g_read % proto.HOST_BYTES], true
+}
+
+host_byte_take :: proc "contextless" () {
+	g_read += 1
+	if at := g_read; at % TOLD_BYTES == 0 || at == intrinsics.atomic_load(&g_host.received.count) {
+		intrinsics.atomic_store(&g_host.received_read.count, at)
+		sys.event_raise(g_host_peer)
+	}
+}
+
+// The next line that is not empty. One that is too long is skipped, and refused.
+frame_read :: proc "contextless" () -> []u8 {
+	count := 0
+	for {
+		c, _ := host_byte()
+		host_byte_take()
+		if c != '\n' {
+			if count < len(g_frame) {
+				g_frame[count] = c
+			}
+			count += 1
+			continue
+		}
+		if count > len(g_frame) {
+			g_id = {}
+			refuse("A request has at most 1 MiB")
+			error_respond()
+		} else if count > 0 && !(count == 1 && g_frame[0] == '\r') {
+			return g_frame[:count]
+		}
+		count = 0
+	}
+}
+
+// Sends bytes of a response, but not further ahead of the host than it can take: QEMU would drop them. Each
+// CREDIT_BYTES the host says with an empty line that it has them. With anything else, or nothing, it has
+// given up on this response.
+host_put :: proc "contextless" (bytes: []u8) {
+	for done := 0; done < len(bytes) && !g_lost; {
+		if g_unpaid == CREDIT_BYTES {
+			c, ok := host_byte(proto.now_us() + CREDIT_US)
+			if !ok || c != '\n' {
+				g_lost = true
+				return
+			}
+			host_byte_take()
+			g_unpaid = 0
+		}
+		room := proto.HOST_BYTES - int(g_sent - intrinsics.atomic_load(&g_host.sent_read.count))
+		if room <= 0 {
+			wait()
+			continue
+		}
+		at := int(g_sent % proto.HOST_BYTES)
+		most := min(len(bytes) - done, room, CREDIT_BYTES - g_unpaid)
+		n := copy(g_host.sent_data.bytes[at:], bytes[done:][:most])
+		done += n
+		g_unpaid += n
+		g_sent += u64(n)
+		if g_sent - g_told >= TOLD_BYTES {
+			host_tell()
+		}
+	}
+}
+
+host_tell :: proc "contextless" () {
+	if g_told != g_sent {
+		g_told = g_sent
+		intrinsics.atomic_store(&g_host.sent.count, g_told)
+		sys.event_raise(g_host_peer)
+	}
+}
+
+// -- Requests and responses --
+
+request_handle :: proc "contextless" (frame: []u8) {
+	g_id = {}
+	fields: [3]json.Value
+	v, ok := json.parse(frame)
+	if !ok {
+		refuse("That is not JSON, or its strings are not UTF-8, or it nests more than 32 levels")
+	} else {
+		ok = members(v, {"id", "method", "params"}, fields[:])
+		if fields[0].kind == .Number || fields[0].kind == .Text {
+			g_id = fields[0]
+		}
+		if ok {
+			refuse("There is no such method. describe lists them")
+			for m in g_methods {
+				if json.text_is(fields[1], m.name) {
+					if m.handle(fields[2]) {
+						response_end()
+						return
+					}
+					break
+				}
+			}
+		}
+	}
+	error_respond()
+}
+
+// Finds the members of an object by their names. False if there is one that nobody knows, or one twice, so
+// that nothing that was asked for is ever left out without a word. No object at all is an empty one.
+members :: proc "contextless" (v: json.Value, names: []string, into: []json.Value) -> bool {
+	if v.kind == .None {
+		return true
+	}
+	if v.kind != .Object {
+		return refuse("An object was expected")
+	}
+	each := json.each(v)
+	next: for name, value in json.next(&each) {
+		for known, i in names {
+			if json.text_is(name, known) {
+				if into[i].kind != .None {
+					return refuse(known, " is there twice")
+				}
+				into[i] = value
+				continue next
+			}
+		}
+		buffer: [64]u8
+		text, _ := json.text_read(name, buffer[:])
+		return refuse("Nothing here is called ", text)
+	}
+	return true
+}
+
+// Remembers why a request cannot be done. Always false.
+refuse :: proc "contextless" (parts: ..string) -> bool {
+	g_error_count = 0
+	for part in parts {
+		g_error_count += copy(g_error[g_error_count:], part)
+	}
+	return false
+}
+
+response_begin :: proc "contextless" () {
+	g_out = {put = host_put}
+	g_unpaid, g_lost = 0, false
+	json.object_begin(&g_out)
+	json.name(&g_out, "id")
+	json.raw_put(&g_out, g_id.text if g_id.kind != .None else transmute([]u8)string("null"))
+}
+
+result_begin :: proc "contextless" () {
+	response_begin()
+	json.name(&g_out, "result")
+	json.object_begin(&g_out)
+}
+
+// The line ends in any case, so that the next response is one of its own.
+response_end :: proc "contextless" () {
+	json.object_end(&g_out)
+	json.object_end(&g_out)
+	line_end()
+}
+
+error_respond :: proc "contextless" () {
+	response_begin()
+	text_put("error", string(g_error[:g_error_count]))
+	json.object_end(&g_out)
+	line_end()
+}
+
+line_end :: proc "contextless" () {
+	g_unpaid, g_lost = 0, false
+	host_put({'\n'})
+	host_tell()
+}
+
+text_put :: proc "contextless" (name, text: string) {
+	json.name(&g_out, name)
+	json.text_put(&g_out, text)
+}
+
+number_put :: proc "contextless" (name: string, value: u64) {
+	json.name(&g_out, name)
+	json.number_put(&g_out, value)
+}
+
+bool_put :: proc "contextless" (name: string, value: bool) {
+	json.name(&g_out, name)
+	json.bool_put(&g_out, value)
+}
