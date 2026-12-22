@@ -238,29 +238,44 @@ screen_draw :: proc "contextless" () {
 		font.grid_resize(&g_grid, target, theme.BG)
 	}
 	font.grid_clear(&g_grid, theme.FG, theme.BG)
+	lines_draw()
+	top, bottom := font.grid_show(&g_grid, target)
+	if new {
+		top, bottom = 0, height
+	}
+	if bottom > 0 {
+		proto.window_show(top, bottom)
+	}
+}
 
-	// Up from the end until the rows are full
+// Goes up from the end until the rows are full. The first rows of that line may be above the view, and
+// `row` is negative then.
+view_start :: proc "contextless" () -> (number: u64, row: int) {
 	oldest := line_first()
-	number, rows := g_line_count - 1, 0
-	want := g_grid.rows + g_above
 	least := oldest if g_above > 0 else max(oldest, g_top_line)
-	for {
-		rows += rows_of(number)
-		if rows >= want || number <= least {
-			break
-		}
+	number = g_line_count - 1
+	rows := rows_of(number)
+	for rows < g_grid.rows + g_above && number > least {
 		number -= 1
+		rows += rows_of(number)
 	}
 	g_above = min(g_above, max(rows - g_grid.rows, 0))
-	row := min(g_grid.rows + g_above - rows, 0) // the first rows of that line may not fit
-	if rows < g_grid.rows {
-		row = 0
-	}
+	return number, min(g_grid.rows + g_above - rows, 0)
+}
+
+lines_draw :: proc "contextless" () {
 	for &place in g_places[:g_grid.columns * g_grid.rows] {
 		place = g_end
 	}
-	from, to := min(g_drag_from, g_drag_to), max(g_drag_from, g_drag_to)
-	@(static, rodata) colors := [Ink]u32{.Plain = theme.FG, .Typed = theme.FG_HI, .Prompt = theme.ACCENT, .Error = theme.ERR, .Folder = theme.ACCENT}
+	from, to := selection()
+	@(static, rodata) colors := [Ink]u32 {
+		.Plain  = theme.FG,
+		.Typed  = theme.FG_HI,
+		.Prompt = theme.ACCENT,
+		.Error  = theme.ERR,
+		.Folder = theme.ACCENT,
+	}
+	number, row := view_start()
 	for ; number < g_line_count && row < g_grid.rows; number += 1 {
 		start := g_lines[number % LINES]
 		end := g_lines[(number + 1) % LINES] if number + 1 < g_line_count else g_end + 1
@@ -274,7 +289,8 @@ screen_draw :: proc "contextless" () {
 			g_places[i] = at
 			if at < g_end {
 				glyph := g_glyphs[at % HISTORY]
-				cell.character, cell.color = glyph.character if glyph.character != '\n' else ' ', colors[glyph.ink]
+				cell.character = glyph.character if glyph.character != '\n' else ' '
+				cell.color = colors[glyph.ink]
 			}
 			if g_selected && at >= from && at <= to {
 				cell.ground = theme.SELECTED
@@ -285,18 +301,15 @@ screen_draw :: proc "contextless" () {
 		}
 		row += rows_of(number)
 	}
-	top, bottom := font.grid_show(&g_grid, target)
-	if new {
-		top, bottom = 0, height
-	}
-	if bottom > 0 {
-		proto.window_show(top, bottom)
-	}
+}
+
+selection :: proc "contextless" () -> (from, to: u64) {
+	return min(g_drag_from, g_drag_to), max(g_drag_from, g_drag_to)
 }
 
 // Selects with the left button, and copies that once it is let go.
 screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
-	if proto.g_window == nil || g_grid.columns == 0 {
+	if g_grid.columns == 0 { // nothing is on show yet
 		return
 	}
 	was := g_dragging
@@ -320,16 +333,23 @@ screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
 		g_changed = true
 	}
 	if was && !down && g_selected {
-		@(static) bytes: [proto.CLIP_BYTES_MOST]u8
-		count := 0
-		for at in max(min(g_drag_from, g_drag_to), g_end - min(g_end, HISTORY)) ..< min(max(g_drag_from, g_drag_to) + 1, g_end) {
-			if count + 4 > len(bytes) {
-				break
-			}
-			count += utf8_put(bytes[count:], g_glyphs[at % HISTORY].character)
-		}
-		proto.clip_copy(bytes[:count])
+		selection_copy()
 	}
+}
+
+// Offers what is selected to the clipboard, as far as it is still remembered and has room.
+selection_copy :: proc "contextless" () {
+	@(static) bytes: [proto.CLIP_BYTES_MOST]u8
+	count := 0
+	from, to := selection()
+	oldest := g_end - min(g_end, HISTORY)
+	for at in max(from, oldest) ..< min(to + 1, g_end) {
+		if count + 4 > len(bytes) {
+			break
+		}
+		count += utf8_put(bytes[count:], g_glyphs[at % HISTORY].character)
+	}
+	proto.clip_copy(bytes[:count])
 }
 
 utf8_put :: proc "contextless" (to: []u8, c: rune) -> int {
