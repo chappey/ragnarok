@@ -230,3 +230,13 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **19.5** `lib:app` draws these pictures in memory, compares them with what is shown, and copies only rows that differ.
 - **19.6** `terminal` and `edit` use the grid of `lib:font` instead: they are all text, and it draws only cells that changed.
 - **19.7** Left out: focus that moves between parts by Tab, text of different sizes, icons, parts that lie on top of each other.
+
+## 20 Signatures: `userspace/lib/crypto/lms`
+
+- **20.1** Leighton-Micali signatures (RFC 8554) with all sets of parameters of NIST SP 800-208, 4.1. They need nothing but SHA-256, so there is no new mathematics to trust, and a quantum computer does not break them.
+- **20.2** Only checking is in the system. Each key can sign a fixed number of times, and each of its leaves only once: whoever sees two messages signed with one leaf can sign a third. So the signer is in `meta/`, and has to remember which leaves are used up.
+
+```
+verify          :: proc(key: ^Public_Key, message, signature: []u8) -> bool
+signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
+```
