@@ -163,42 +163,18 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 				tool = &t
 			}
 		}
-		if tool == nil {
+		if tool != nil {
+			tool_prepare(tool, words, reads_files && number == 0) or_return
+		} else {
 			if !is_program(words[0]) {
 				return error_write("Unknown: ", words[0], " (try help)\n")
 			}
-			if !run_program(words[0]) {
-				return false
-			}
+			run_program(words[0]) or_return
 			for word in words[1:] {
 				proto.run_add(word)
 			}
-			if number == 0 && reads_files {
+			if reads_files && number == 0 {
 				g_walk = {}
-			}
-		} else {
-			proto.run_add("tools")
-			paths := 0
-			args := proto.Args{tool = tool}
-			within := false
-			for word, i in words {
-				if i > 0 && proto.arg_kind(&args, word) == .Path {
-					if number > 0 || !reads_files {
-						return error_write("Only the first part of a line can read files, so not ", word, "\n")
-					}
-					g_paths[paths] = word
-					paths += 1
-					continue
-				}
-				within |= tool.walks && !args.plain && len(word) > 1 && word[0] == '-' && proto.has(word[1:], 'r') && proto.flags_only(tool, word[1:])
-				proto.run_add(word)
-			}
-			if number == 0 && reads_files {
-				if paths == 0 {
-					return error_write("Usage: ", tool.name, " ", tool.args, "\n")
-				}
-				g_walk = {words = g_paths[:paths], within = within}
-				g_names = paths > 1 || within || has_pattern(g_paths[0])
 			}
 		}
 		proto.run_end()
@@ -208,6 +184,37 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 	return true
 }
 #assert(line.BYTES_MOST + WORDS_MOST + 8 * proto.STAGES_MOST <= proto.ARGS_BYTES_MOST)
+
+// Adds a tool to the request, without the paths among its words.
+tool_prepare :: proc "contextless" (tool: ^proto.Tool, words: []string, reads_files: bool) -> bool {
+	proto.run_add("tools")
+	proto.run_add(tool.name)
+	paths := 0
+	args := proto.Args{tool = tool}
+	within := false
+	for word in words[1:] {
+		if proto.arg_kind(&args, word) != .Path {
+			is_flags := !args.plain && len(word) > 1 && word[0] == '-' && proto.flags_only(tool, word[1:])
+			within |= tool.walks && is_flags && proto.has(word[1:], 'r')
+			proto.run_add(word)
+			continue
+		}
+		if !reads_files {
+			return error_write("Only the first part of a line can read files, so not ", word, "\n")
+		}
+		g_paths[paths] = word
+		paths += 1
+	}
+	if !reads_files {
+		return true
+	}
+	if paths == 0 {
+		return error_write("Usage: ", tool.name, " ", tool.args, "\n")
+	}
+	g_walk = {words = g_paths[:paths], within = within}
+	g_names = paths > 1 || within || has_pattern(g_paths[0])
+	return true
+}
 
 // Starts them, each between its neighbors.
 stages_begin :: proc "contextless" () -> bool {
