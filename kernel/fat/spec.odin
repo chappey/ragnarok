@@ -2,7 +2,7 @@ package fat
 
 // The structures the FAT specification lays out on the disk.
 
-// Microsoft FAT 1.02, "Boot Sector and BPB Structure"; from offset 36 on the FAT32 one.
+// Microsoft FAT 1.03, "Boot Sector and BPB Structure"; from offset 36 on the FAT32 one.
 @(private)
 Boot_Sector :: struct #packed {
 	jump:                [3]u8,
@@ -38,9 +38,9 @@ BOOT_SIGNATURE :: 0xAA55
 @(private)
 FLAGS_ONE_FAT :: 0x80 // only the table that the low 4 bits number is kept up to date
 @(private)
-CLUSTERS_LEAST :: 65525 // Microsoft FAT 1.02, "FAT Type Determination": fewer is FAT12 or FAT16
+CLUSTERS_LEAST :: 65525 // Microsoft FAT 1.03, "FAT Type Determination": fewer is FAT12 or FAT16
 
-// Microsoft FAT 1.02, "FAT Data Structure"
+// Microsoft FAT 1.03, "FAT Data Structure"
 @(private)
 ENTRY_MASK :: u32(0x0FFF_FFFF) // the top 4 bits are reserved
 @(private)
@@ -48,7 +48,7 @@ ENTRY_BAD :: u32(0x0FFF_FFF7)
 @(private)
 ENTRY_END :: u32(0x0FFF_FFF8) // this and above end a chain
 
-// Microsoft FAT 1.02, "FAT 32 Byte Directory Entry Structure"
+// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure"
 @(private)
 Dir_Entry :: struct #packed {
 	name:          [11]u8,
@@ -72,9 +72,9 @@ ATTR_VOLUME_ID :: u8(0x08)
 @(private)
 ATTR_DIRECTORY :: u8(0x10)
 @(private)
-DIR_ENTRIES_MOST :: 65536 // Microsoft FAT 1.02, "Other Notes Relating to FAT Directories"
+DIR_ENTRIES_MOST :: 65536 // Microsoft FAT 1.03, "Other Notes Relating to FAT Directories"
 
-// Microsoft FAT 1.03 (1.02 leaves long names out), "FAT Long Directory Entries"
+// Microsoft FAT 1.03, "FAT Long Directory Entries"
 @(private)
 Long_Entry :: struct #packed {
 	order:      u8,

@@ -47,7 +47,7 @@ dir_open :: proc "contextless" (d: ^Dir, file: File) -> bool {
 }
 
 // The next file or directory, without "." and "..". False at the end, or with d.failed set.
-// Microsoft FAT 1.02, "FAT Directory Structure"
+// Microsoft FAT 1.03, "FAT Directory Structure"
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	set: Long_Set
 	for !d.done && d.file.is_directory {
@@ -133,7 +133,7 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^Dir_Entry, set: Long_Set, v
 		is_directory = directory,
 	}
 
-	// Microsoft FAT 1.02, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.
+	// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.
 	name := short.name
 	e.short_count = 0
 	for part in ([2][]u8{name[:8], name[8:]}) {

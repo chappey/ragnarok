@@ -1,5 +1,5 @@
 /*
-FAT32, read only, after Microsoft FAT 1.02 (long names 1.03). Drivers 10
+FAT32, read only, after Microsoft FAT 1.03. Drivers 10
 Owns the volumes on the partitions of block. main calls volumes_find once; anyone
 may then call open, read, dir_open and dir_next, from any thread.
 */
@@ -13,7 +13,7 @@ import "../thread"
 @(private)
 VOLUMES_MOST :: 16 // our choice
 @(private)
-SECTOR_BYTES_MOST :: 4096 // Microsoft FAT 1.02, "Boot Sector and BPB Structure"
+SECTOR_BYTES_MOST :: 4096 // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 @(private)
 CLUSTER_BYTES_MOST :: 64 * 1024 // the most that same section has any system allow
 

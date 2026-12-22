@@ -34,7 +34,7 @@ put :: proc(b: []u8, off: int, v: $T) {
 	copy(b[off:], (cast([^]u8)&v)[:size_of(T)])
 }
 
-// Microsoft FAT 1.02, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
+// Microsoft FAT 1.03, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
 write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
 	total := len(img) / SECTOR
@@ -182,7 +182,7 @@ write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 
 	return self
 }
 
-// Microsoft FAT 1.02, "FAT Directory Structure"
+// Microsoft FAT 1.03, "FAT Directory Structure"
 put_entry :: proc(buf: []u8, pos: ^int, name: string, attr: u8, cluster, size: u32) {
 	e := buf[pos^:][:32]
 	copy(e[:11], name)
