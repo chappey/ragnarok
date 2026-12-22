@@ -49,7 +49,7 @@ execute :: proc "contextless" (typed: string) {
 	}
 	command: ^Command
 	for &c in g_commands {
-		if c.name == stages[0][0] {
+		if c.name == stages[0][0] && c.run != nil { // help has lines that only go on with the one before
 			command = &c
 		}
 	}
