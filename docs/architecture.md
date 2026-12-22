@@ -118,7 +118,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
 | `lib:json` | JSON, read where it lies and written piece by piece | RFC 8259 |
-| `lib:inflate` | Decompression and compression | RFC 1950, RFC 1951 |
+| `lib:inflate` | Decompression and compression | RFC 1950, RFC 1951, RFC 1952 |
 | `lib:draw` | Rectangles, round corners and pictures in memory | sRGB |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
 | `lib:ui` | Panels, lists, buttons and other parts of windows | |

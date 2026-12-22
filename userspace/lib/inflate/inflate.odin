@@ -1,6 +1,8 @@
+#+vet !unused-procedures
 /*
-Decompresses a zlib stream: RFC 1950, and RFC 1951 for what is in it. The output is handed on in chunks,
-as all of it may be more than a task can hold. It owns the state of the one stream that is being read.
+Decompresses what was packed with DEFLATE, RFC 1951, by itself or within zlib (RFC 1950) and gzip (gzip.odin).
+The input may come piece by piece, and the output is handed on in chunks, as all of it may be more than a
+task can hold. It owns the state of the one stream that is being read.
 */
 package inflate
 
@@ -11,6 +13,10 @@ CHUNK_BYTES :: RING_BYTES / 2 // handed on at a time, and as far back as a dista
 FAST_BITS   :: 9
 TABLES_MOST :: 100_000 // our choice: each costs time, and a file could have millions of empty blocks
 BAD_LENGTHS :: "bad code lengths"
+UNPACKED_BYTES_MOST :: 1 << 30 // our choice, for callers who do not know how much it will be: a small file can hold far more
+
+// Gives the next piece of the input, which is valid until the next call. An empty one is the end.
+More :: proc "contextless" () -> []u8
 
 // Takes the next chunk of the output, which is valid until it returns. A text ends the stream.
 Take :: proc "contextless" (chunk: []u8) -> string
@@ -25,13 +31,21 @@ Huffman :: struct {
 
 @(private)
 Stream :: struct {
-	input:            []u8,
-	at, written:      int,
+	input:            []u8, // the piece that is being read
+	at:               int, // in it
+	more:             More, // for the next one, or nil if that was all
+	taken:            int, // bytes of the input, with those in `bits`
+	written, handed:  int, // bytes of the output, and those that `take` has got
+	start:            int, // where the member of a gzip file begins in the output
 	limit:            int, // of the output
+	over:             string, // what is wrong when there is more
 	take:             Take,
 	bits:             u64,
 	bit_count:        uint,
+	check:            enum u8 {Adler_32, Crc_32},
 	adler_1, adler_2: u32,
+	crc:              u32,
+	tables:           int, // read so far
 	trouble:          string, // the first thing found wrong; it ends all loops
 }
 
@@ -52,7 +66,7 @@ note :: proc "contextless" (s: ^Stream, what: string) {
 
 // Hands exactly `limit` bytes to `take`, or as many as there are before an error. Returns the error, or "".
 zlib_inflate :: proc "contextless" (input: []u8, limit: int, take: Take) -> string {
-	g_stream = {input = input, limit = limit, take = take, adler_1 = 1}
+	g_stream = {input = input, limit = limit, take = take, adler_1 = 1, over = "more data than the picture needs"}
 	s := &g_stream
 	// RFC 1950, 2.2
 	method, flags := bits_read(s, 8), bits_read(s, 8)
@@ -60,9 +74,7 @@ zlib_inflate :: proc "contextless" (input: []u8, limit: int, take: Take) -> stri
 		return "not a zlib stream"
 	}
 	blocks_inflate(s)
-	if s.written % CHUNK_BYTES != 0 {
-		chunk_hand_on(s, s.written % CHUNK_BYTES)
-	}
+	hand_on(s)
 	if s.written != s.limit {
 		note(s, "too little data for the picture")
 	}
@@ -78,37 +90,56 @@ zlib_inflate :: proc "contextless" (input: []u8, limit: int, take: Take) -> stri
 }
 
 @(private)
-chunk_hand_on :: proc "contextless" (s: ^Stream, count: int) {
-	start := (s.written - count) & (RING_BYTES - 1)
-	chunk := g_ring[start:start + count]
+hand_on :: proc "contextless" (s: ^Stream) {
+	start := s.handed & (RING_BYTES - 1)
+	chunk := g_ring[start:start + s.written - s.handed] // never across a multiple of CHUNK_BYTES
+	if len(chunk) == 0 {
+		return
+	}
+	s.handed = s.written
+	defer note(s, s.take(chunk))
+	if s.check == .Crc_32 {
+		s.crc = crc_32(chunk, s.crc)
+		return
+	}
 	// RFC 1950, 2.2; 64 bits hold the sums of a whole chunk, so one modulo each is enough
 	a, b := u64(s.adler_1), u64(s.adler_2)
 	for x in chunk {
 		a, b = a + u64(x), b + a + u64(x)
 	}
 	s.adler_1, s.adler_2 = u32(a % 65521), u32(b % 65521)
-	note(s, s.take(chunk))
 }
 
 @(private)
 byte_put :: proc "contextless" (s: ^Stream, value: u8) {
 	if s.written >= s.limit {
-		note(s, "more data than the picture needs")
+		note(s, s.over)
 		return
 	}
 	g_ring[s.written & (RING_BYTES - 1)] = value
 	s.written += 1
 	if s.written & (CHUNK_BYTES - 1) == 0 {
-		chunk_hand_on(s, CHUNK_BYTES)
+		hand_on(s)
 	}
 }
 
 // Bits fill each byte from its least significant end (RFC 1951, 3.1.1). A count of 0 only refills.
 @(private)
 bits_read :: proc "contextless" (s: ^Stream, count: uint) -> u32 {
-	for s.bit_count <= 56 && s.at < len(s.input) {
+	for s.bit_count <= 56 {
+		if s.at == len(s.input) {
+			if s.more == nil {
+				break
+			}
+			s.input, s.at = s.more(), 0
+			if len(s.input) == 0 {
+				s.more = nil
+				break
+			}
+		}
 		s.bits |= u64(s.input[s.at]) << s.bit_count
 		s.at += 1
+		s.taken += 1
 		s.bit_count += 8
 	}
 	if count > s.bit_count {
@@ -197,7 +228,7 @@ symbol_read :: proc "contextless" (s: ^Stream, h: ^Huffman, most: int) -> int {
 // RFC 1951, 3.2.3
 @(private)
 blocks_inflate :: proc "contextless" (s: ^Stream) {
-	for final, tables := false, 0; !final && s.trouble == ""; {
+	for final := false; !final && s.trouble == ""; {
 		final = bits_read(s, 1) == 1
 		switch bits_read(s, 2) {
 		case 0:
@@ -206,8 +237,8 @@ blocks_inflate :: proc "contextless" (s: ^Stream) {
 			fixed_codes_build()
 			block_coded(s, &g_fixed_literals, &g_fixed_distances)
 		case 2:
-			tables += 1
-			if tables > TABLES_MOST {
+			s.tables += 1
+			if s.tables > TABLES_MOST {
 				note(s, "too many blocks")
 			}
 			codes_read(s)
@@ -325,7 +356,7 @@ block_coded :: proc "contextless" (s: ^Stream, literals, distances: ^Huffman) {
 		length := int(LENGTH_BASE[symbol - 257]) + int(bits_read(s, uint(LENGTH_EXTRA[symbol - 257])))
 		code := symbol_read(s, distances, 30)
 		distance := int(DISTANCE_BASE[code]) + int(bits_read(s, uint(DISTANCE_EXTRA[code])))
-		if distance > s.written {
+		if distance > s.written - s.start {
 			note(s, "a distance before the start of the data")
 		}
 		// Byte by byte, since the copy may overlap what it writes (3.2.3).
