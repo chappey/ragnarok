@@ -48,7 +48,13 @@ messages_read :: proc "contextless" () {
 			}
 			for &s in g_streams {
 				if s.stream == nil {
-					s = {proto.connect(proto.Audio_Stream, m), m.id, m.region, m.peer, bool(m.writable)}
+					s = {
+						stream = proto.connect(proto.Audio_Stream, m),
+						id     = m.id,
+						region = m.region,
+						peer   = m.peer,
+						loud   = bool(m.writable),
+					}
 					break
 				}
 			}
@@ -67,8 +73,8 @@ messages_read :: proc "contextless" () {
 
 volume_set :: proc "contextless" (percent: int) {
 	g_volume = min(percent, 100)
-	text := [4]u8{u8('0' + g_volume / 100), u8('0' + g_volume / 10 % 10), u8('0' + g_volume % 10), '%'}
-	proto.status_set(string(text[0 if g_volume == 100 else 1 if g_volume >= 10 else 2:]))
+	number: [20]u8
+	proto.status_set(proto.format_u64(&number, u64(g_volume)), "%")
 }
 
 // Fills the ring as far as it should be, if anybody plays.
