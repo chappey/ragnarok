@@ -144,7 +144,7 @@ A structure starts inside its first user and moves to `base` when a second one n
 
 - **11.1 Order:** the most urgent ready thread runs. Equal ones take turns of 10 ms; there is no tick otherwise. One that gives way to more urgent work goes on with its turn afterwards. A thread can lose its core between any two instructions, unless it holds a lock.
 - **11.2 Cores:** a ready thread goes to the core it ran on last if that is idle, then to any idle core, then to one that does less urgent work. One lock guards all of it.
-- **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. The waiter looks for itself, waits, and looks again.
+- **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. A thread can wait for up to 64 at once, and learns which one it was. The waiter looks for itself, waits, and looks again.
 - **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. It is handed over in order.
 - **11.5 Interrupts:** a handler raises an event and does nothing else. The work is done by a thread.
 - **11.6 Lifetime:** threads of the kernel never end. Their stacks come from the boot arena.

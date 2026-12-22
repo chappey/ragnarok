@@ -7,37 +7,95 @@ import "../interrupt"
 // Says that something may have happened. It is remembered until somebody waits, so the order of
 // looking and waiting does not matter: look, wait, look again. Foundations 11.3
 Event :: struct {
-	raised:  bool,
-	waiting: Queue,
+	raised:      bool,
+	first, last: u32, // the waits for it, in g_waits; 0 is none
 }
 
+WAITS_MOST :: 64 // our choice: events that one thread can wait for at once
+
+// One thread waiting for one event. Each thread has WAITS_MOST in a row, from its number times that on.
+@(private)
+Wait :: struct {
+	event:          ^Event,
+	next, previous: u32,
+}
+
+@(private)
+g_waits: []Wait
+
 // Wakes one waiting thread, or the next that comes. Interrupts may call it.
-raise :: proc "contextless" (s: ^Event) {
+raise :: proc "contextless" (e: ^Event) {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
-	if s.waiting.first != 0 {
-		ready(s.waiting.first)
+	if e.first != 0 {
+		id := e.first / WAITS_MOST
+		g_details[id].woken = int(e.first % WAITS_MOST)
+		ready(id)
 	} else {
-		s.raised = true
+		e.raised = true
 	}
 }
 
 // False when tsc_us reached the deadline first; 0 sets none.
-wait :: proc "contextless" (s: ^Event, deadline_us: u64 = 0) -> bool {
+wait :: proc "contextless" (e: ^Event, deadline_us: u64 = 0) -> bool {
+	events := [1]^Event{e}
+	return wait_any(events[:], deadline_us) == 0
+}
+
+// Returns which of the events was raised, the first of several, and takes that one back. The others stay
+// as they are. At most WAITS_MOST. -1 when tsc_us reached the deadline first; 0 sets none.
+wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0) -> int {
+	events := list[:min(len(list), WAITS_MOST)]
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
-	if s.raised {
-		s.raised = false
-		return true
+	for e, i in events {
+		if e.raised {
+			e.raised = false
+			return i
+		}
 	}
-	return block(&s.waiting, deadline_us)
+	id := g_runs[arch.core().index].current
+	for e, i in events {
+		number := id * WAITS_MOST + u32(i)
+		g_waits[number] = {event = e, previous = e.last}
+		if e.last != 0 {
+			g_waits[e.last].next = number
+		} else {
+			e.first = number
+		}
+		e.last = number
+	}
+	g_details[id].waits = len(events)
+	if !block(nil, deadline_us) {
+		waits_end(id) // the deadline may have passed before it slept
+		return -1
+	}
+	return g_details[id].woken
+}
+
+// Takes a thread away from every event that it waits for.
+@(private)
+waits_end :: proc "contextless" (id: u32) {
+	for &w in g_waits[id * WAITS_MOST:][:g_details[id].waits] {
+		if w.previous != 0 {
+			g_waits[w.previous].next = w.next
+		} else {
+			w.event.first = w.next
+		}
+		if w.next != 0 {
+			g_waits[w.next].previous = w.previous
+		} else {
+			w.event.last = w.previous
+		}
+	}
+	g_details[id].waits = 0
 }
 
 // Returns a vector that raises the event, or 0 when they have run out.
-vector_claim :: proc "contextless" (name: string, s: ^Event) -> u8 {
-	return interrupt.vector_claim(name, proc "contextless" (s: rawptr) {
-		raise((^Event)(s))
-	}, s)
+vector_claim :: proc "contextless" (name: string, e: ^Event) -> u8 {
+	return interrupt.vector_claim(name, proc "contextless" (e: rawptr) {
+		raise((^Event)(e))
+	}, e)
 }
 
 sleep_until :: proc "contextless" (us: u64) {

@@ -53,6 +53,8 @@ Detail :: struct {
 	entry:  proc "contextless" () -> !,
 	argument: rawptr,
 	ran_us: u64,
+	waits:  int, // events it waits for now
+	woken:  int, // which of them was raised
 }
 
 // What one core does.
@@ -95,6 +97,7 @@ init :: proc "contextless" () {
 	rows := 1 + cores + THREADS_MOST
 	g_threads = memory.boot_push(Thread, rows)
 	g_details = memory.boot_push(Detail, rows)
+	g_waits = memory.boot_push(Wait, rows * WAITS_MOST)
 	g_runs = memory.boot_push(Run, cores)
 	g_idle = memory.boot_push(u64, (cores + 63) / 64)
 	for &run in g_runs {
@@ -308,6 +311,7 @@ ready :: proc "contextless" (id: u32) {
 		queue_remove(t.waits_in, id)
 		t.waits_in = nil
 	}
+	waits_end(id)
 	if t.deadline_us != 0 {
 		run := &g_runs[t.core]
 		for &sleeper in run.sleepers[:run.sleeping] {
