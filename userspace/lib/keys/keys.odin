@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Keys as US QWERTY text, for whoever wants that: one byte for each press. Alt sets the top bit. Keys
 that move through text give the control code that does the same in readline, as an arrow to the left
@@ -53,6 +54,11 @@ text :: proc "contextless" (state: ^State, usage: u8, down: bool, now_us: u64) -
 	}
 	state.held, state.repeat_us = usage, now_us + REPEAT_FIRST_US
 	return key_text(state^, usage)
+}
+
+// Takes all keys for up, as when they go to somebody else. Caps Lock stays.
+release :: proc "contextless" (state: ^State) {
+	state.modifiers, state.held, state.repeat_us = 0, 0, 0
 }
 
 // The text of the key that is held down, if it is time for it again, or 0.

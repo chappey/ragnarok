@@ -2,6 +2,7 @@ package edit
 
 import "lib:app"
 import "lib:font"
+import "lib:proto"
 import "lib:theme"
 
 // The picture.
@@ -152,7 +153,7 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 
 // Its name, and whether it has changes, for the bar.
 title_set :: proc "contextless" () {
-	w := g_window
+	w := proto.g_window
 	n := copy(w.title[:], g_path[max(len(g_path) - len(w.title) + 4, 0):])
 	if g_modified {
 		n += copy(w.title[n:], " [+]")

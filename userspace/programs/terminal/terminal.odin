@@ -14,7 +14,6 @@ VOLUMES_MOST :: proto.BLOCK_CHANNELS
 
 g_serial: ^proto.Serial // or a window
 g_serial_notify: sys.Handle
-g_window: ^proto.Window
 g_files: [VOLUMES_MOST]proto.Files
 g_net: struct {
 	channel: ^proto.Net_Channel, // nil: there is none
@@ -41,8 +40,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	proto.start_open(start)
 	g_telemetry = proto.telemetry_map()
 	collect()
-	if g_window != nil {
-		for g_window.text_size == 0 { // until it has a tile
+	if proto.g_window != nil {
+		for proto.g_window.text_size == 0 { // until it has a tile
 			proto.wake_wait()
 			collect()
 		}
@@ -119,8 +118,8 @@ collect :: proc "contextless" () {
 	for m in proto.message_pop() {
 		message(m)
 	}
-	if g_window != nil {
-		for event in proto.event_pop(&g_window.events) {
+	if proto.g_window != nil {
+		for event in proto.event_pop(&proto.g_window.events) {
 			handle(event)
 		}
 		key_add(keys.text_repeat(&g_typing, proto.now_us()))
@@ -155,7 +154,6 @@ message :: proc "contextless" (m: ^proto.Message) {
 			proto.wake_add(m.arrived)
 		case .Window:
 			proto.window_open(m)
-			g_window = proto.g_window
 		case .Net:    g_net = {proto.connect(proto.Net_Channel, m), m.peer}
 		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer}
 		case .Output: pipe_open(&g_feed, m)
@@ -189,7 +187,7 @@ handle :: proc "contextless" (event: proto.Event) {
 	#partial switch event.kind {
 	case .Key: key_add(keys.text(&g_typing, event.code, event.down, proto.now_us()))
 	case .Blur:
-		g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+		keys.release(&g_typing)
 		screen_drag(event, false)
 	case .Close: proto.exit()
 	case .Paste:

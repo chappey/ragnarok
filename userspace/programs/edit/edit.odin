@@ -17,7 +17,6 @@ Mode :: enum u8 {
 }
 
 g_file: proto.Files
-g_window: ^proto.Window
 g_path: string
 g_mode: Mode
 g_typing: keys.State
@@ -45,10 +44,10 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	}
 	at := 0
 	g_path, _ = proto.arg_next(&at)
-	g_window, g_file = proto.g_window, app.g_folders[0].files
+	g_file = app.g_folders[0].files
 	file_load()
 	for {
-		for event in proto.event_pop(&g_window.events) {
+		for event in proto.event_pop(&proto.g_window.events) {
 			handle(event)
 		}
 		if byte := keys.text_repeat(&g_typing, proto.now_us()); byte != 0 {
@@ -70,7 +69,7 @@ handle :: proc "contextless" (event: proto.Event) {
 			key(byte)
 		}
 	case .Blur:
-		g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+		keys.release(&g_typing)
 		g_dragging = false
 	case .Close:
 		quit(discard = false)

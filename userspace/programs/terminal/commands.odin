@@ -149,7 +149,7 @@ command_run :: proc "contextless" (args: []string) {
 }
 
 command_exit :: proc "contextless" (_: []string) {
-	if g_window == nil {
+	if proto.g_window == nil {
 		error_write("This is the only terminal at COM1\n")
 		return
 	}

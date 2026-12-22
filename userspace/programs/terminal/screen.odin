@@ -47,14 +47,14 @@ g_out: proc "contextless" (data: []u8) // where commands print instead: into a p
 
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
-	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(g_window.text_size, 8, 48))) {
+	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(proto.g_window.text_size, 8, 48))) {
 		proto.exit("There is no font")
 	}
 	g_line_count = 1
 }
 
 screen_clear :: proc "contextless" () {
-	if g_window == nil {
+	if proto.g_window == nil {
 		show_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
 		return
 	}
@@ -129,7 +129,7 @@ show_putc :: proc "contextless" (c: u8) {
 		serial_put(c)
 		sys.event_raise(g_serial_notify)
 	}
-	if g_window != nil {
+	if proto.g_window != nil {
 		show_glyph(rune(c))
 	}
 }
@@ -183,14 +183,14 @@ show_text :: proc "contextless" (text: []u8) {
 		case c & 0xC0 == 0x80:
 			partial = partial << 6 | rune(c & 0x3F)
 			more -= 1
-			if more == 0 && g_window != nil {
+			if more == 0 && proto.g_window != nil {
 				show_glyph(partial if partial >= 0xA0 && partial <= 0x10FFFF else 0xFFFD)
 			}
 			continue
 		case c >= 0xC0:
 			more = 1 if c < 0xE0 else 2 if c < 0xF0 else 3
 			partial = rune(c & (0x3F >> u8(more)))
-			if g_window == nil {
+			if proto.g_window == nil {
 				show_putc('?')
 			}
 			continue
@@ -221,7 +221,7 @@ screen_scroll :: proc "contextless" (rows: int) {
 }
 
 screen_draw :: proc "contextless" () {
-	if g_window == nil {
+	if proto.g_window == nil {
 		return
 	}
 	width, height, new, ok := proto.window_resize()
@@ -229,7 +229,7 @@ screen_draw :: proc "contextless" () {
 		return
 	}
 	g_changed = false
-	target := font.Target{proto.pixels(g_window), width, width, height}
+	target := font.Target{proto.pixels(proto.g_window), width, width, height}
 	if new || g_grid.columns == 0 {
 		font.grid_resize(&g_grid, target, theme.BG)
 	}
@@ -292,7 +292,7 @@ screen_draw :: proc "contextless" () {
 
 // Selects with the left button, and copies that once it is let go.
 screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
-	if g_window == nil || g_grid.columns == 0 {
+	if proto.g_window == nil || g_grid.columns == 0 {
 		return
 	}
 	was := g_dragging
