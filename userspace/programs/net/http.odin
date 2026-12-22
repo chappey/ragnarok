@@ -190,6 +190,11 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 		tls_close()
 	}
 
+	request_send(r, url)
+	return response_read(r)
+}
+
+request_send :: proc "contextless" (r: ^Response, url: Url) {
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2: the host with its port, unless that is the usual one
 	bracket := find(url.host, ':') >= 0
 	request := [?]string {
@@ -205,8 +210,6 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 		write(r, proto.format_u64(&digits, u64(url.port)))
 	}
 	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nConnection: close\r\n\r\n")
-
-	return response_read(r)
 }
 
 write :: proc "contextless" (r: ^Response, text: string) {
@@ -261,138 +264,164 @@ cut_why :: proc "contextless" (r: ^Response) -> string {
 	return why if why != "" else "The connection ended before the page did"
 }
 
-BROKEN :: "The server's answer makes no sense"
+BROKEN    :: "The server's answer makes no sense"
+TOO_LARGE :: "The page is too large"
+
+// What comes before the page
+Head :: struct {
+	status:   u64,
+	reason:   string, // the status in words, for when there is no page
+	location: string, // empty if there is none
+	length:   i64, // -1 if there is none
+	chunked:  bool,
+}
 
 response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
-	@(static) location: [URL_BYTES_MOST]u8
-	status: u64
-	length := i64(-1)
-	chunked := false
-	for status < 200 { // 1xx only announce another. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
+	head: Head
+	head, problem = head_read(r)
+	if problem != "" {
+		return
+	}
+	switch head.status {
+	case 200 ..= 299:
+		return body_read(r, &head), ""
+	case 301, 302, 303, 307, 308:
+		if head.location != "" {
+			return "", head.location
+		}
+	}
+	return head.reason, ""
+}
+
+head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
+	head.length = -1
+	for head.status < 200 { // 1xx only announce another. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
 		line, ok := line_read(r)
 		if !ok {
 			why := ended_why(r)
-			return why if why != "" else BROKEN, ""
+			return head, why if why != "" else BROKEN
 		}
 		if len(line) < 12 || line[:7] != "HTTP/1." || line[8] != ' ' {
-			return BROKEN, ""
+			return head, BROKEN
 		}
 		digits: int
-		status, digits = number_parse(line[9:12], 10)
-		if digits != 3 || status < 100 {
-			return BROKEN, ""
+		head.status, digits = number_parse(line[9:12], 10)
+		if digits != 3 || head.status < 100 {
+			return head, BROKEN
 		}
 		count := copy(g_problem[:], "The server says ")
 		count += copy(g_problem[count:], line[9:])
-		problem = string(g_problem[:count])
+		head.reason = string(g_problem[:count])
 		for {
 			line, ok = line_read(r)
 			if !ok {
-				return BROKEN, ""
+				return head, BROKEN
 			}
 			if line == "" {
 				break
 			}
-			colon := find(line, ':')
-			if colon <= 0 {
-				return BROKEN, ""
-			}
-			name, value := line[:colon], trim(line[colon + 1:])
-			switch {
-			case same(name, "Content-Length"):
-				number, read := number_parse(value, 10)
-				if read == 0 || read != len(value) || (length >= 0 && length != i64(number)) {
-					return BROKEN, ""
-				}
-				length = i64(number)
-			case same(name, "Transfer-Encoding"):
-				if !same(value, "chunked") {
-					return "The server packs the page in a way we do not know", ""
-				}
-				chunked = true
-			case same(name, "Location"):
-				if len(value) <= len(location) {
-					leads = string(location[:copy(location[:], value)])
-				}
+			problem = field_in(&head, line)
+			if problem != "" {
+				return
 			}
 		}
 	}
-	switch status {
-	case 301, 302, 303, 307, 308:
-		return problem if leads == "" else "", leads
-	case 200 ..= 299:
-	case:
-		return problem, ""
-	}
-
-	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
-	left := i64(PAGE_BYTES_MOST)
-	switch {
-	case chunked: // https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
-		for {
-			r.header_left = HEADER_BYTES_MOST
-			line, ok := line_read(r)
-			size, digits := number_parse(line, 16)
-			if !ok || digits == 0 {
-				return cut_why(r), ""
-			}
-			if size == 0 {
-				break
-			}
-			if i64(size) > left {
-				return "The page is too large", ""
-			}
-			left -= i64(size)
-			done, whole := body_pass(r, i64(size))
-			if done {
-				return "", ""
-			}
-			line, ok = line_read(r)
-			if !whole || !ok || line != "" {
-				return cut_why(r), ""
-			}
-		}
-	case length > left:
-		return "The page is too large", ""
-	case length >= 0:
-		if done, whole := body_pass(r, length); !done && !whole {
-			return cut_why(r), ""
-		} else if done {
-			return "", ""
-		}
-	case:
-		if done, whole := body_pass(r, left); done {
-			return "", ""
-		} else if whole {
-			return "The page is too large", ""
-		}
-		if why := ended_why(r); why != "" {
-			return why, ""
-		}
-	}
-	if g_data_count > 0 {
-		chunk_send(.Body)
-	}
-	return "", ""
+	return
 }
 
-// Passes on so many bytes; what does not fill a chunk stays in `data`. `done` if nobody wants more,
-// `whole` if all of them came.
-body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> (done, whole: bool) {
+// Takes what we need from one line of the header.
+field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) {
+	@(static) location: [URL_BYTES_MOST]u8
+	colon := find(line, ':')
+	if colon <= 0 {
+		return BROKEN
+	}
+	name, value := line[:colon], trim(line[colon + 1:])
+	switch {
+	case same(name, "Content-Length"):
+		number, digits := number_parse(value, 10)
+		if digits == 0 || digits != len(value) || (head.length >= 0 && head.length != i64(number)) {
+			return BROKEN
+		}
+		head.length = i64(number)
+	case same(name, "Transfer-Encoding"):
+		if !same(value, "chunked") {
+			return "The server packs the page in a way we do not know"
+		}
+		head.chunked = true
+	case same(name, "Location"):
+		if len(value) <= len(location) {
+			head.location = string(location[:copy(location[:], value)])
+		}
+	}
+	return ""
+}
+
+// Hands the page over. Nobody hears of a problem once g_dropped is set.
+// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+body_read :: proc "contextless" (r: ^Response, head: ^Head) -> (problem: string) {
+	switch {
+	case head.chunked:
+		problem = body_read_chunked(r)
+	case head.length > PAGE_BYTES_MOST:
+		problem = TOO_LARGE
+	case head.length >= 0:
+		if !body_pass(r, head.length) {
+			problem = cut_why(r)
+		}
+	case: // it ends with the connection
+		problem = TOO_LARGE if body_pass(r, PAGE_BYTES_MOST) else ended_why(r)
+	}
+	if problem == "" && g_data_count > 0 {
+		chunk_send(.Body)
+	}
+	return
+}
+
+// https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
+body_read_chunked :: proc "contextless" (r: ^Response) -> (problem: string) {
+	left := i64(PAGE_BYTES_MOST)
+	for {
+		r.header_left = HEADER_BYTES_MOST
+		line, ok := line_read(r)
+		size, digits := number_parse(line, 16)
+		if !ok || digits == 0 {
+			return cut_why(r)
+		}
+		if size == 0 {
+			return ""
+		}
+		if i64(size) > left {
+			return TOO_LARGE
+		}
+		left -= i64(size)
+		if !body_pass(r, i64(size)) {
+			return cut_why(r)
+		}
+		line, ok = line_read(r)
+		if !ok || line != "" {
+			return cut_why(r)
+		}
+	}
+}
+
+// Passes on so many bytes; what does not fill a chunk stays in `data`. False if fewer came, or if nobody
+// wants more, which sets g_dropped.
+body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> bool {
 	left := bytes
 	for left > 0 {
 		if r.at == r.count && !fill(r) {
-			return false, false
+			return false
 		}
 		n := copy(g_client.channel.data[g_data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
 		r.at += n
 		left -= i64(n)
 		g_data_count += n
 		if g_data_count == proto.NET_DATA_BYTES && !chunk_send(.Body) {
-			return true, false
+			return false
 		}
 	}
-	return false, true
+	return true
 }
 
 trim :: proc "contextless" (text: string) -> string {
