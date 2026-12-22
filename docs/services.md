@@ -296,3 +296,20 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.7** Each program it starts is one that `init` starts for it, by the same requests as from a terminal. The bridge itself reads no file, no picture and no packet: it parses JSON and moves bytes.
 - **24.8** `lib:json` follows RFC 8259. A text is checked as a whole before anything is read from it: strict UTF-8, no half of a surrogate pair, at most 32 levels. Values are read where they lie, and names that repeat are left to the caller. Numbers are only read if they are whole and below 2^53, which every implementation agrees on.
 - **24.9** Left out: keys and the mouse, several requests at once, news without a request, and starting programs with `Launch` or the clipboard.
+
+## 25 Secrets against quantum computers: `userspace/lib/crypto/kem`
+
+- **25.1** SHA3-256, SHA3-512, SHAKE128 and SHAKE256, fed piece by piece, whole bytes only. FIPS 202.
+- **25.2** ML-KEM-768. One side makes a pair of keys and sends the public one. The other gets a secret and a ciphertext out of it, and the first gets the same secret back out of that. FIPS 203. The random bytes come from the caller, who has the source of them.
+- **25.3** No branch and no index depends on a secret, and nothing is divided. The working memory is one block that is wiped at the end, so a program does one of these at a time.
+- **25.4** `encapsulate` refuses a public key that is no list of numbers below 3329, and `decapsulate` a ciphertext of another length and a key that was damaged. A ciphertext that somebody made up is not refused: it gives a secret that nobody else knows, so what follows fails, and tells the sender nothing about the key.
+
+```
+Sponge :: struct {...}
+sha3_256_begin, sha3_512_begin, shake_128_begin, shake_256_begin :: proc(s: ^Sponge)
+sponge_add  :: proc(s: ^Sponge, data: []u8)
+sponge_take :: proc(s: ^Sponge, out: []u8) // the next bytes of the result
+key_make    :: proc(d, z: [32]u8, public: ^[1184]u8, private: ^[2400]u8) // d and z: random bytes
+encapsulate :: proc(public: []u8, m: [32]u8, ciphertext: ^[1088]u8) -> (shared: [32]u8, ok: bool) // m: random bytes
+decapsulate :: proc(private: ^[2400]u8, ciphertext: []u8) -> (shared: [32]u8, ok: bool)
+```
