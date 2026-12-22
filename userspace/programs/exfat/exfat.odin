@@ -64,7 +64,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	if error != .None {
 		proto.exit()
 	}
-	proto.fs_serve(answer, proc "contextless" (client: int) {
+	proto.fs_serve(request_handle, proc "contextless" (client: int) {
 		if g_new.open && g_writer == client {
 			finish(keep = false)
 		}
@@ -73,7 +73,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 }
 
 // A proto.Fs_Handler.
-answer :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
+request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
 	d := &g_dirs[client]
 	if op != .Next {
 		g_looking = -1

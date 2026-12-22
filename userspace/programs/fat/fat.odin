@@ -52,13 +52,13 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	if !good {
 		proto.exit()
 	}
-	proto.fs_serve(answer, proc "contextless" (client: int) {
+	proto.fs_serve(request_handle, proc "contextless" (client: int) {
 		g_dirs[client] = {}
 	})
 }
 
 // A proto.Fs_Handler.
-answer :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
+request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
 	d := &g_dirs[client]
 	#partial switch op {
 	case .Open:
