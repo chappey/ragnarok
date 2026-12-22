@@ -94,7 +94,6 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		}
 	}
 
-	opened := 0
 	for &interface in found[:count] {
 		if interface.address == 0 {
 			continue
@@ -110,16 +109,7 @@ hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		}
 		if d.host.pipe_open(d.host, pipe) {
 			interface.pipe = pipe
-			opened += 1
 		}
-	}
-	if opened == 0 {
-		return
-	}
-
-	if !configuration_set(d, configuration) {
-		attach_failed(d.place, "the device does not start")
-		return
 	}
 	for interface in found[:count] {
 		if interface.pipe != nil {

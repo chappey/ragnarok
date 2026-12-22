@@ -125,9 +125,15 @@ attach :: proc "contextless" (host: ^Host, place: Place) {
 	}
 	if class == CLASS_HUB {
 		hub_start(&d, configuration)
-	} else if !storage_start(&d, configuration) {
-		hid_start(&d, configuration)
+		return
 	}
+	// A device may be a disk and a keyboard at once, so both drivers look at it.
+	if !configuration_set(&d, configuration) {
+		attach_failed(place, "the device does not start")
+		return
+	}
+	storage_start(&d, configuration)
+	hid_start(&d, configuration)
 }
 
 // Takes a finished report. Drivers 2.4

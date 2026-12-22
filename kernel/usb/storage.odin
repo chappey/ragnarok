@@ -54,8 +54,8 @@ Outcome :: enum u8 {
 	Broken, // the transport failed, and has been reset
 }
 
-// Starts the disks of a device, or returns false if it has no interface for this driver.
-storage_start :: proc "contextless" (d: ^Device, configuration: []u8) -> bool {
+// Starts the disks of a device, if it has any.
+storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	found, inside := false, false
 	interface: u8
 	into, out: Bulk_Endpoint
@@ -106,17 +106,16 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) -> bool {
 		}
 	}
 	if !found {
-		return false
+		return
 	}
 	if into.address == 0 || out.address == 0 {
 		attach_failed(d.place, "a disk without both bulk endpoints")
-		return true
+		return
 	}
-	if !configuration_set(d, configuration) ||
-	   !d.host.bulk_open(d.host, d.number, into.address, into.packet, into.burst) ||
+	if !d.host.bulk_open(d.host, d.number, into.address, into.packet, into.burst) ||
 	   !d.host.bulk_open(d.host, d.number, out.address, out.packet, out.burst) {
 		attach_failed(d.place, "the disk does not start")
-		return true
+		return
 	}
 
 	s := &memory.boot_push(Storage, 1)[0]
@@ -132,6 +131,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) -> bool {
 
 	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
 	answer := d.buffer[d.used + 128:][:1]
+	d.used += 192 // the wrappers and the answer stay ours
 	answer[0] = 0
 	units := 1
 	if request(d, 0xA1, GET_MAX_LUN, 0, u16(interface), answer) {
@@ -171,7 +171,6 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) -> bool {
 		}
 		thread.sleep_ms(READY_GAP_MS)
 	}
-	return true
 }
 
 // Learns the size of a unit and gives it to block.
