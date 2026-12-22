@@ -4,6 +4,7 @@ package imgview
 
 import "lib:app"
 import "lib:font"
+import "lib:keys"
 import "lib:proto"
 import "lib:theme"
 
@@ -114,7 +115,7 @@ picture_load :: proc "contextless" () -> string {
 // Called now and then while the picture is decoded, so that the window can be closed meanwhile.
 loading_check :: proc "contextless" () {
 	for _, key in app.next() {
-		if key == 'q' || key == 0x1B {
+		if key == 'q' || key == keys.ESCAPE {
 			proto.exit()
 		}
 	}
@@ -124,15 +125,15 @@ key_take :: proc "contextless" (key: u8) {
 	middle_x, middle_y := g_view_width / 2, g_view_height / 2
 	step_x, step_y := max(g_view_width / 8, 1), max(g_view_height / 8, 1)
 	switch key {
-	case 'q', 0x1B: proto.exit()
-	case '+':       zoom_step(true, middle_x, middle_y)
-	case '-':       zoom_step(false, middle_x, middle_y)
-	case '=', '1':  zoom_set(ONE, middle_x, middle_y)
-	case 'f', '0':  g_fitted = true
-	case 'h', 0x02: view_pan(step_x, 0)
-	case 'l', 0x06: view_pan(-step_x, 0)
-	case 'k', 0x10: view_pan(0, step_y)
-	case 'j', 0x0E: view_pan(0, -step_y)
+	case 'q', keys.ESCAPE: proto.exit()
+	case '+':              zoom_step(true, middle_x, middle_y)
+	case '-':              zoom_step(false, middle_x, middle_y)
+	case '=', '1':         zoom_set(ONE, middle_x, middle_y)
+	case 'f', '0':         g_fitted = true
+	case 'h', keys.LEFT:   view_pan(step_x, 0)
+	case 'l', keys.RIGHT:  view_pan(-step_x, 0)
+	case 'k', keys.UP:     view_pan(0, step_y)
+	case 'j', keys.DOWN:   view_pan(0, -step_y)
 	}
 }
 

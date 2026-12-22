@@ -1,6 +1,7 @@
 package wm
 
 import "lib:font"
+import "lib:keys"
 import "lib:proto"
 import "lib:theme"
 
@@ -85,9 +86,9 @@ menu_close :: proc "contextless" () {
 menu_key :: proc "contextless" (c: u8) {
 	rows := menu_rows()
 	switch c {
-	case 'j', 0x0E, '\t': g_menu_at = min(g_menu_at + 1, max(rows - 1, 0))
-	case 'k', 0x10:       g_menu_at = max(g_menu_at - 1, 0)
-	case 0x1B, 'q':
+	case 'j', keys.DOWN, '\t': g_menu_at = min(g_menu_at + 1, max(rows - 1, 0))
+	case 'k', keys.UP:         g_menu_at = max(g_menu_at - 1, 0)
+	case keys.ESCAPE, 'q':
 		menu_close()
 		return
 	case '\n':

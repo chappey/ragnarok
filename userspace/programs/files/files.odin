@@ -3,11 +3,8 @@
 package files
 
 import "lib:app"
+import "lib:keys"
 import "lib:proto"
-
-// Without a text. HID Usage Tables 1.7, 10
-KEY_PAGE_UP   :: 0x4B
-KEY_PAGE_DOWN :: 0x4E
 
 // What the keys go to: the list, or a line that is being typed or answered.
 Mode :: enum {
@@ -58,7 +55,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 key_take :: proc "contextless" (key: u8, code: int) {
 	page := max(list_height() / 2, 1)
-	if key == 0 && code != KEY_PAGE_UP && code != KEY_PAGE_DOWN {
+	if key == 0 && code != keys.KEY_PAGE_UP && code != keys.KEY_PAGE_DOWN {
 		return
 	}
 	g_message_count = 0
@@ -67,20 +64,20 @@ key_take :: proc "contextless" (key: u8, code: int) {
 		return
 	}
 	switch code {
-	case KEY_PAGE_UP:   list_move(-page)
-	case KEY_PAGE_DOWN: list_move(page)
+	case keys.KEY_PAGE_UP:   list_move(-page)
+	case keys.KEY_PAGE_DOWN: list_move(page)
 	}
 	switch key {
-	case 'j', 0x0E:       list_move(1)
-	case 'k', 0x10:       list_move(-1)
-	case 0x04:            list_move(page)
-	case 0x15:            list_move(-page)
-	case 'g':             list_move(-ENTRIES_MOST)
-	case 'G':             list_move(ENTRIES_MOST)
-	case 'h', 0x02, 0x08: folder_leave()
-	case 'l', 0x06, '\n': picked_open()
-	case '/':             g_mode = .Filter
-	case 'r':             folder_reread()
+	case 'j', keys.DOWN:                 list_move(1)
+	case 'k', keys.UP:                   list_move(-1)
+	case keys.DELETE:                    list_move(page)
+	case keys.CONTROL_U:                 list_move(-page)
+	case 'g':                            list_move(-ENTRIES_MOST)
+	case 'G':                            list_move(ENTRIES_MOST)
+	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
+	case 'l', keys.RIGHT, '\n':          picked_open()
+	case '/':                            g_mode = .Filter
+	case 'r':                            folder_reread()
 	case 'n':
 		if change_allowed() {
 			g_mode = .Make
@@ -95,7 +92,7 @@ key_take :: proc "contextless" (key: u8, code: int) {
 		if change_allowed() && g_shown_count > 0 {
 			g_mode = .Remove
 		}
-	case 0x1B:
+	case keys.ESCAPE:
 		if g_filter.count == 0 {
 			proto.exit()
 		}
@@ -123,14 +120,14 @@ line_key :: proc "contextless" (key: u8) {
 		case .Rename: picked_rename()
 		}
 		return
-	case 0x1B:
+	case keys.ESCAPE:
 		if g_mode == .Filter {
 			g_filter.count = 0
 			filter_apply()
 		}
 		g_mode = .List
 		return
-	case 0x08:
+	case keys.BACKSPACE:
 		// A whole character of UTF-8, not only its last byte.
 		for line.count > 0 {
 			line.count -= 1

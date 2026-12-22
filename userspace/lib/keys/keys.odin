@@ -6,6 +6,22 @@ gives Control-B. The kernel and programs use it alike. Drivers 3.3
 */
 package keys
 
+// What keys give besides characters, as in readline
+HOME      :: 0x01 // Control-A
+LEFT      :: 0x02 // Control-B
+DELETE    :: 0x04 // Control-D
+END       :: 0x05 // Control-E
+RIGHT     :: 0x06 // Control-F
+BACKSPACE :: 0x08
+DOWN      :: 0x0E // Control-N
+UP        :: 0x10 // Control-P
+CONTROL_U :: 0x15
+ESCAPE    :: 0x1B
+
+// Two that give no text. HID Usage Tables 1.7, 10
+KEY_PAGE_UP   :: 0x4B
+KEY_PAGE_DOWN :: 0x4E
+
 @(private) KEY_CAPS_LOCK :: 0x39
 @(private) KEY_HOME      :: 0x4A
 @(private) KEY_PAD_ENTER :: 0x58
@@ -79,10 +95,10 @@ key_text :: proc "contextless" (state: State, usage: u8) -> u8 {
 	}
 	moves := MOVES
 	if move := int(usage) - KEY_HOME; move >= 0 && move < len(moves) {
-		if control && moves[move] == 0x06 {
+		if control && moves[move] == RIGHT {
 			return 0x80 | 'f'
 		}
-		if control && moves[move] == 0x02 {
+		if control && moves[move] == LEFT {
 			return 0x80 | 'b'
 		}
 		return moves[move]

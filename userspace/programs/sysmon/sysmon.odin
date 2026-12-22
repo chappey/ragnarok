@@ -3,6 +3,7 @@
 package sysmon
 
 import "lib:app"
+import "lib:keys"
 import "lib:proto"
 
 SECOND          :: 1_000_000
@@ -50,20 +51,20 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	for {
 		for event, key in app.next() {
 			switch key {
-			case 'q', 0x1B:
+			case 'q', keys.ESCAPE:
 				proto.exit()
 			case '\t':
 				g_focus = 1 - g_focus
 			case 's':
 				g_order = Order((int(g_order) + 1) % len(Order))
 				threads_sort()
-			case 'j', 0x0E:
+			case 'j', keys.DOWN:
 				list_scroll(1)
-			case 'k', 0x10:
+			case 'k', keys.UP:
 				list_scroll(-1)
-			case 0x04:
+			case keys.DELETE:
 				list_scroll(max(g_page / 2, 1))
-			case 0x15:
+			case keys.CONTROL_U:
 				list_scroll(-max(g_page / 2, 1))
 			case 'g':
 				g_top[g_focus] = 0

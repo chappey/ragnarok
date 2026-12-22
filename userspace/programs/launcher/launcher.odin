@@ -4,6 +4,7 @@ package launcher
 
 import "lib:app"
 import "lib:font"
+import "lib:keys"
 import "lib:proto"
 import "lib:theme"
 
@@ -171,23 +172,23 @@ matches_find :: proc "contextless" () {
 
 key_handle :: proc "contextless" (key: u8) {
 	switch key {
-	case 0x1B:
+	case keys.ESCAPE:
 		proto.exit()
 	case '\n':
 		choose()
 	case '\t':
 		g_tab = Tab((int(g_tab) + 1) % len(Tab))
 		matches_find()
-	case 0x10:
+	case keys.UP:
 		g_picked = max(g_picked - 1, 0)
-	case 0x0E:
+	case keys.DOWN:
 		g_picked = max(min(g_picked + 1, g_match_count - 1), 0)
-	case 0x08:
+	case keys.BACKSPACE:
 		if g_query_length > 0 {
 			g_query_length -= 1
 			matches_find()
 		}
-	case 0x15:
+	case keys.CONTROL_U:
 		g_query_length = 0
 		matches_find()
 	case ' ' ..= '~':

@@ -125,18 +125,6 @@ key :: proc "contextless" (byte: u8) {
 	}
 }
 
-ESCAPE :: 0x1B
-
-// Arrows and the like come as the control codes of readline. Drivers 3.3
-LEFT   :: 0x02
-RIGHT  :: 0x06
-DOWN   :: 0x0E
-UP     :: 0x10
-HOME   :: 0x01
-END    :: 0x05
-DELETE :: 0x04 // and Control-D
-PAGE_UP :: 0x15 // Control-U
-
 // -- Selecting --
 
 // The selection as a range of bytes.
@@ -245,27 +233,27 @@ select_lines :: proc "contextless" () {
 normal_key :: proc "contextless" (byte: u8) {
 	from, to := selected()
 	switch byte {
-	case 'h', LEFT:  move(previous(g_head))
-	case 'l', RIGHT: move(next(g_head))
-	case 'j', DOWN:  move_lines(1)
-	case 'k', UP:    move_lines(-1)
-	case DELETE:     move_lines(view_rows() / 2)
-	case PAGE_UP:    move_lines(-view_rows() / 2)
-	case HOME:       move(line_start(g_head))
-	case END:        move(line_last(g_head))
-	case 'w':        word_next(to_end = false)
-	case 'e':        word_next(to_end = true)
-	case 'b':        word_previous()
-	case 'x':        select_lines()
-	case '%':        select(0, g_count)
-	case ';':        g_anchor = g_head
-	case 'g', 'Z', ' ': g_pending = byte
-	case 'v':        g_mode = .Normal if g_mode == .Select else .Select
-	case ESCAPE:     g_mode = .Normal
-	case 'i':        insert_at(from)
-	case 'a':        insert_at(to)
-	case 'I':        insert_at(text_start(g_head))
-	case 'A':        insert_at(line_end(g_head))
+	case 'h', keys.LEFT:  move(previous(g_head))
+	case 'l', keys.RIGHT: move(next(g_head))
+	case 'j', keys.DOWN:  move_lines(1)
+	case 'k', keys.UP:    move_lines(-1)
+	case keys.DELETE:     move_lines(view_rows() / 2)
+	case keys.CONTROL_U:  move_lines(-view_rows() / 2)
+	case keys.HOME:       move(line_start(g_head))
+	case keys.END:        move(line_last(g_head))
+	case 'w':             word_next(to_end = false)
+	case 'e':             word_next(to_end = true)
+	case 'b':             word_previous()
+	case 'x':             select_lines()
+	case '%':             select(0, g_count)
+	case ';':             g_anchor = g_head
+	case 'g', 'Z', ' ':   g_pending = byte
+	case 'v':             g_mode = .Normal if g_mode == .Select else .Select
+	case keys.ESCAPE:     g_mode = .Normal
+	case 'i':             insert_at(from)
+	case 'a':             insert_at(to)
+	case 'I':             insert_at(text_start(g_head))
+	case 'A':             insert_at(line_end(g_head))
 	case 'o':
 		g_group += 1
 		line_open(line_end(g_head), g_head)
@@ -459,21 +447,21 @@ insert_key :: proc "contextless" (byte: u8) {
 	byte := byte
 	g_anchor = g_head // the mouse may have selected something
 	switch byte {
-	case ESCAPE:
+	case keys.ESCAPE:
 		g_mode = .Normal
 		return
-	case LEFT:  insert_at(previous(g_head))
-	case RIGHT: insert_at(next(g_head))
-	case HOME:  insert_at(line_start(g_head))
-	case END:   insert_at(line_end(g_head))
-	case DOWN, UP:
+	case keys.LEFT:  insert_at(previous(g_head))
+	case keys.RIGHT: insert_at(next(g_head))
+	case keys.HOME:  insert_at(line_start(g_head))
+	case keys.END:   insert_at(line_end(g_head))
+	case keys.DOWN, keys.UP:
 		g_group += 1
-		move_lines(1 if byte == DOWN else -1)
-	case 0x08: // backspace
+		move_lines(1 if byte == keys.DOWN else -1)
+	case keys.BACKSPACE:
 		before := previous(g_head)
 		replace(before, g_head, "")
 		move(before)
-	case DELETE:
+	case keys.DELETE:
 		replace(g_head, next(g_head), "")
 		move(g_head)
 	case '\n':
@@ -487,9 +475,9 @@ insert_key :: proc "contextless" (byte: u8) {
 
 prompt_key :: proc "contextless" (byte: u8) {
 	switch byte {
-	case ESCAPE:
+	case keys.ESCAPE:
 		g_mode = .Normal
-	case 0x08:
+	case keys.BACKSPACE:
 		if g_prompt_count == 0 {
 			g_mode = .Normal
 		}
