@@ -1,4 +1,4 @@
-// HMAC and HKDF over SHA-256. Nuggets 3.2
+// HMAC and HKDF over SHA-256. Services 11.2
 package crypto_hash
 
 // The two hashes of one key, ready for the text. A copy starts another text under the same key.

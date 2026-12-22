@@ -1,16 +1,12 @@
 /*
-A text editor with the essentials of Helix: select first, then act. It edits one file, in one window.
-The kernel gives it the text and writes it back; the desktop gives it keys and shows its picture.
-Nuggets 11
+A text editor with the essentials of Helix: select first, then act. It edits one file, in one window,
+and can reach nothing else. Services 8
 */
 package edit
 
-import "base:intrinsics"
-import "lib:sys"
 import "lib:font"
 import "lib:keys"
-import "lib:proto/window"
-import edit_shared "lib:proto/edit"
+import "lib:proto"
 
 Mode :: enum u8 {
 	Normal,
@@ -20,16 +16,17 @@ Mode :: enum u8 {
 	Search, // typing after '/'
 }
 
-d: ^edit_shared.Document
-w: ^window.Window
-g_draw: font.Text
+g_file: proto.Files
+g_window: ^proto.Window
+g_path: string
+g_draw: font.Grid
 g_mode: Mode
 g_typing: keys.State
 
 // The selection is from the one to the other, with both characters. The cursor is on g_head.
 g_anchor, g_head: int
 g_column: int // where moving up and down wants to be
-g_pending: u8 // 'g', if the next key completes it
+g_pending: u8 // 'g', 'Z' or a space, if the next key completes it
 
 g_prompt: [256]u8 // after ':' or '/'
 g_prompt_count: int
@@ -37,45 +34,59 @@ g_search: [256]u8
 g_search_count: int
 g_yanked: [TEXT_MOST]u8
 g_yanked_count: int
+g_paste_before: bool // the selection, once what was asked for comes from the clipboard
 g_message: string // on the last line until the next key
 g_dragging: bool
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^edit_shared.Document) -> ! {
-	d = memory
-	for intrinsics.atomic_load(&d.step) != .Edit {
-		sys.event_wait(window.ASKED)
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	at := 0
+	g_path, _ = proto.arg_next(&at)
+	messages_read()
+	if g_file.channel == nil || g_window == nil {
+		proto.exit("It needs a file and a window")
 	}
-	w = (^window.Window)(uintptr(d) + uintptr(d.window_at))
-	for intrinsics.atomic_load(&w.text_size) == 0 { // until it has a tile
-		sys.event_wait(window.ASKED)
+	for g_window.text_size == 0 { // until it has a tile
+		proto.wake_wait()
 	}
-	text_open(&d.text.bytes[0], int(d.size))
+	file_load()
 	view_open()
 	for {
-		for event in window.pop(&w.events) {
+		messages_read()
+		for event in proto.event_pop(&g_window.events) {
 			handle(event)
 		}
-		if byte := keys.text_repeat(&g_typing, clock_us()); byte != 0 {
+		if byte := keys.text_repeat(&g_typing, proto.now_us()); byte != 0 {
 			key(byte)
 		}
 		view_draw()
-		sys.event_wait(window.ASKED, g_typing.repeat_us)
+		proto.wake_wait(g_typing.repeat_us)
 	}
 }
 
-clock_us :: proc "contextless" () -> u64 {
-	return (u64(intrinsics.read_cycle_counter()) - d.clock_start) * 1000 / d.clock_khz
+messages_read :: proc "contextless" () {
+	for m in proto.message_pop() {
+		if m.kind != .Connect {
+			continue
+		}
+		#partial switch m.service {
+		case .Files: g_file = proto.files_open(m)
+		case .Window:
+			proto.window_open(m)
+			g_window = proto.g_window
+		}
+	}
 }
 
-say :: proc "contextless" (message: string) {
+status_set :: proc "contextless" (message: string) {
 	g_message = message
 }
 
-handle :: proc "contextless" (event: window.Event) {
-	switch event.kind {
+handle :: proc "contextless" (event: proto.Event) {
+	#partial switch event.kind {
 	case .Key:
-		if byte := keys.text(&g_typing, event.code, event.down, clock_us()); byte != 0 {
+		if byte := keys.text(&g_typing, event.code, event.down, proto.now_us()); byte != 0 {
 			key(byte)
 		}
 	case .Blur:
@@ -96,11 +107,21 @@ handle :: proc "contextless" (event: window.Event) {
 		}
 	case .Wheel:
 		view_scroll(-3 * int(event.y))
-	case .None:
+	case .Paste:
+		text := string(proto.clip_pasted())
+		if g_mode == .Insert {
+			at := g_head
+			if replace(at, at, text) {
+				move(at + len(text))
+			}
+		} else {
+			paste(text, g_paste_before)
+		}
+		g_paste_before = false
 	}
 }
 
-point :: proc "contextless" (event: window.Event, extend: bool) {
+point :: proc "contextless" (event: proto.Event, extend: bool) {
 	if g_mode == .Command || g_mode == .Search {
 		g_mode = .Normal
 	}
@@ -119,10 +140,11 @@ key :: proc "contextless" (byte: u8) {
 	case .Normal, .Select:
 		pending := g_pending
 		g_pending = 0
-		if pending == 'g' {
-			goto_key(byte)
-		} else {
-			normal_key(byte)
+		switch pending {
+		case 'g': goto_key(byte)
+		case 'Z': close_key(byte)
+		case ' ': space_key(byte)
+		case:     normal_key(byte)
 		}
 	}
 }
@@ -261,7 +283,7 @@ normal_key :: proc "contextless" (byte: u8) {
 	case 'x':        select_lines()
 	case '%':        select(0, g_count)
 	case ';':        g_anchor = g_head
-	case 'g':        g_pending = 'g'
+	case 'g', 'Z', ' ': g_pending = byte
 	case 'v':        g_mode = .Normal if g_mode == .Select else .Select
 	case ESCAPE:     g_mode = .Normal
 	case 'i':        insert_at(from)
@@ -281,7 +303,7 @@ normal_key :: proc "contextless" (byte: u8) {
 		}
 	case 'y':
 		yank(from, to)
-		say("Yanked")
+		status_set("Yanked")
 		g_mode = .Normal
 	case 'd':
 		yank(from, to)
@@ -299,19 +321,7 @@ normal_key :: proc "contextless" (byte: u8) {
 		g_mode = .Insert
 		move(from)
 	case 'p', 'P':
-		whole := g_yanked_count > 0 && g_yanked[g_yanked_count - 1] == '\n'
-		at := from if byte == 'P' else to
-		if whole {
-			at = line_start(from) if byte == 'P' else min(line_end(max(previous(to), from)) + 1, g_count)
-		}
-		g_group += 1
-		if whole && at == g_count && at > 0 && g_text[at - 1] != '\n' && replace(at, at, "\n") {
-			at += 1
-		}
-		if replace(at, at, string(g_yanked[:g_yanked_count])) {
-			select(at, at + g_yanked_count)
-		}
-		g_mode = .Normal
+		paste(string(g_yanked[:g_yanked_count]), byte == 'P')
 	case 'u': changed(undo())
 	case 'U': changed(redo())
 	case 'n': search(forward = true)
@@ -319,6 +329,48 @@ normal_key :: proc "contextless" (byte: u8) {
 	case '/', ':':
 		g_mode = .Search if byte == '/' else .Command
 		g_prompt_count = 0
+	}
+}
+
+// Puts text next to the selection; whole lines go between lines.
+paste :: proc "contextless" (text: string, before: bool) {
+	from, to := selected()
+	at := from if before else to
+	whole := len(text) > 0 && text[len(text) - 1] == '\n'
+	if whole {
+		at = line_start(from) if before else min(line_end(max(previous(to), from)) + 1, g_count)
+	}
+	g_group += 1
+	if whole && at == g_count && at > 0 && g_text[at - 1] != '\n' && replace(at, at, "\n") {
+		at += 1
+	}
+	g_mode = .Normal
+	if replace(at, at, text) {
+		select(at, at + len(text))
+	}
+}
+
+close_key :: proc "contextless" (byte: u8) {
+	switch byte {
+	case 'Z':
+		if save() {
+			quit(discard = false)
+		}
+	case 'Q': quit(discard = true)
+	}
+}
+
+// The clipboard that all programs share.
+space_key :: proc "contextless" (byte: u8) {
+	switch byte {
+	case 'y':
+		from, to := selected()
+		proto.clip_copy(g_text[from:to])
+		status_set("Copied")
+		g_mode = .Normal
+	case 'p', 'P':
+		g_paste_before = byte == 'P'
+		proto.clip_request()
 	}
 }
 
@@ -354,7 +406,7 @@ yank :: proc "contextless" (from, to: int) {
 
 changed :: proc "contextless" (from, to: int, ok: bool) {
 	if !ok {
-		say("Nothing there")
+		status_set("Nothing there")
 		return
 	}
 	g_mode = .Normal
@@ -370,7 +422,7 @@ search :: proc "contextless" (forward: bool) {
 		exact ||= c >= 'A' && c <= 'Z'
 	}
 	if len(what) == 0 || len(what) > g_count {
-		say("Not found")
+		status_set("Not found")
 		return
 	}
 	places := g_count - len(what) + 1
@@ -391,7 +443,7 @@ search :: proc "contextless" (forward: bool) {
 		select(at, at + len(what))
 		return
 	}
-	say("Not found")
+	status_set("Not found")
 }
 
 // -- Insert mode --
@@ -492,7 +544,7 @@ command :: proc "contextless" (text: string) {
 		line := 0
 		for c in transmute([]u8)text {
 			if c < '0' || c > '9' {
-				say("There is no such command")
+				status_set("There is no such command")
 				return
 			}
 			line = min(line * 10 + int(c - '0'), TEXT_MOST)
@@ -501,34 +553,63 @@ command :: proc "contextless" (text: string) {
 	}
 }
 
-save :: proc "contextless" () -> bool {
-	d.size = u32(g_count)
-	kernel_ask(.Save)
-	#partial switch d.error {
+file_load :: proc "contextless" () {
+	text := proto.memory_new(TEXT_MOST)
+	text_open(text, 0)
+	error := proto.fs_call(&g_file, .Open)
+	size := int(min(g_file.channel.size, TEXT_MOST + 1))
+	#partial switch error {
+	case .Not_Found: status_set("A new file")
 	case .None:
-		say("Saved")
-		g_modified = false
-		return true
-	case .Refused:   say("No file can be written there, or not with that name")
-	case .Full:      say("The volume is full")
-	case .Not_Found: say("There is no such directory")
-	case:            say("The volume is damaged or the disk failed")
+		if g_file.channel.is_directory {
+			proto.exit("That is a folder")
+		}
+		if size > TEXT_MOST {
+			proto.exit("The file is larger than 4 MiB")
+		}
+		for g_count < size {
+			data: []u8
+			data, error = proto.fs_read(&g_file, u64(g_count))
+			if error != .None || len(data) == 0 {
+				proto.exit(proto.fs_error_text(.Broken))
+			}
+			g_count += copy(text[g_count:TEXT_MOST], data)
+		}
+	case:
+		proto.exit(proto.fs_error_text(error))
 	}
-	return false
+}
+
+// The file on the disk stays as it was until the new one is complete.
+save :: proc "contextless" () -> bool {
+	error := proto.fs_call(&g_file, .Create)
+	if error == .None {
+		for at := 0; error == .None; {
+			c := g_file.channel
+			count := copy(c.data.bytes[:], g_text[at:g_count])
+			c.count = u32(count)
+			error = proto.fs_call(&g_file, .Write)
+			at += count
+			if count < proto.FILE_BYTES {
+				break
+			}
+		}
+		end := proto.fs_call(&g_file, .Keep if error == .None else .Forget)
+		error = end if error == .None else error
+	}
+	if error != .None {
+		status_set(proto.fs_error_text(error))
+		return false
+	}
+	status_set("Saved")
+	g_modified = false
+	return true
 }
 
 quit :: proc "contextless" (discard: bool) {
 	if g_modified && !discard {
-		say("There are changes: ':w' saves them, ':q!' drops them")
+		status_set("There are changes: ':w' saves them, ':q!' drops them")
 		return
 	}
-	kernel_ask(.Close)
-}
-
-kernel_ask :: proc "contextless" (step: edit_shared.Step) {
-	intrinsics.atomic_store(&d.step, step)
-	sys.event_raise(edit_shared.KERNEL)
-	for intrinsics.atomic_load(&d.step) != .Edit {
-		sys.event_wait(window.ASKED)
-	}
+	proto.exit()
 }

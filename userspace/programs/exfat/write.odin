@@ -1,14 +1,14 @@
 package exfat
 
-import shared "lib:proto/fs"
+import "lib:proto"
 
 /*
 Writes one whole file at a time. Its contents go to free clusters first, then its directory entries
 change to them, and only then are the clusters of an older file of that name freed. Whatever stops
-us in between, the name has all of the old contents or all of the new. Nuggets 2.4
+us in between, the name has all of the old contents or all of the new. Services 3.4
 */
 
-BITMAP_AT :: shared.FILE_BYTES + 2 * shared.SECTOR_BYTES
+BITMAP_AT :: proto.FILE_BYTES + 2 * proto.SECTOR_BYTES_MOST
 SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
 
 g_new: struct {
@@ -31,7 +31,7 @@ g_new: struct {
 }
 
 // Finds what a change is about: the directory, and what `path` names in it if that is there.
-change_find :: proc "contextless" (path: string) -> shared.Error {
+change_find :: proc "contextless" (path: string) -> proto.Fs_Error {
 	n := &g_new
 	n^ = {next = 2}
 	slash := len(path)
@@ -49,7 +49,7 @@ change_find :: proc "contextless" (path: string) -> shared.Error {
 }
 
 // Looks for a name in the directory of the change.
-change_name :: proc "contextless" (name: string) -> shared.Error {
+change_name :: proc "contextless" (name: string) -> proto.Fs_Error {
 	n := &g_new
 	n.exists = false
 	ok: bool
@@ -85,7 +85,7 @@ name_entries :: proc "contextless" () -> int {
 }
 
 // Begins a file at `path`, which replaces one that is there.
-create :: proc "contextless" (path: string) -> shared.Error {
+create :: proc "contextless" (path: string) -> proto.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -107,14 +107,14 @@ create :: proc "contextless" (path: string) -> shared.Error {
 	return .None
 }
 
-// Adds the first `count` bytes of the shared data. All but the last piece have FILE_BYTES.
-append_piece :: proc "contextless" (count: int) -> shared.Error {
+// Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
+append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 	n, v := &g_new, &g_volume
-	if !n.open || count > shared.FILE_BYTES || n.size % shared.FILE_BYTES != 0 {
+	if !n.open || count > proto.FILE_BYTES || n.size % proto.FILE_BYTES != 0 {
 		return .Refused
 	}
 	sector := int(v.sector_size)
-	for &byte in s.data.bytes[count:min((count + sector - 1) / sector * sector, shared.FILE_BYTES)] {
+	for &byte in s.data.bytes[count:min((count + sector - 1) / sector * sector, proto.FILE_BYTES)] {
 		byte = 0
 	}
 	for done := 0; done < count; {
@@ -163,12 +163,10 @@ finish :: proc "contextless" (keep: bool) -> bool {
 
 // -- The disk --
 
-// Asks for whole sectors to be written from `from` in the shared data.
+// Asks for whole sectors to be written from `from` in the memory it shares with the disk.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
-	s.disk_write = true
-	ok := sectors_read(first, count, from)
-	s.disk_write = false
-	return ok
+	per := g_volume.sector_size / s.block_size
+	return proto.block_move(.Write, first * u64(per), count * per, from)
 }
 
 // Returns once what was written so far would survive a power cut.
@@ -250,7 +248,7 @@ bitmap_byte :: proc "contextless" (cluster: u32) -> (byte: ^u8, ok: bool) {
 	return &s.data.bytes[BITMAP_AT + int(offset % u64(g_volume.sector_size))], true
 }
 
-cluster_take :: proc "contextless" () -> (cluster: u32, error: shared.Error) {
+cluster_take :: proc "contextless" () -> (cluster: u32, error: proto.Fs_Error) {
 	n, v := &g_new, &g_volume
 	for tried := u32(0); tried < v.clusters; {
 		cluster = n.next
@@ -313,7 +311,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 }
 
 // Finds unused entries in a row for a new set. The directory grows if it has to.
-room_find :: proc "contextless" () -> shared.Error {
+room_find :: proc "contextless" () -> proto.Fs_Error {
 	n, v := &g_new, &g_volume
 	run := 0
 	ended := false
@@ -363,7 +361,7 @@ room_find :: proc "contextless" () -> shared.Error {
 
 // Adds a cluster of zeroes to the directory, `end` bytes long until now, and leaves the first sector
 // of it at SECTOR_AT. All but the root have their length in their own entry set, which changes last.
-parent_grow :: proc "contextless" (end: u64) -> shared.Error {
+parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
 	n, v := &g_new, &g_volume
 	p := &n.parent
 	if end >= DIR_BYTES_MOST {
@@ -406,7 +404,7 @@ parent_grow :: proc "contextless" (end: u64) -> shared.Error {
 		if !set_write(n.above, set) {
 			return .Broken
 		}
-		for &byte in s.data.bytes[SECTOR_AT:][:shared.SECTOR_BYTES] {
+		for &byte in s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST] {
 			byte = 0
 		}
 	}
@@ -415,7 +413,7 @@ parent_grow :: proc "contextless" (end: u64) -> shared.Error {
 
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
 	v := &g_volume
-	for &byte in s.data.bytes[SECTOR_AT:][:shared.SECTOR_BYTES] {
+	for &byte in s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST] {
 		byte = 0
 	}
 	sectors := u64(v.cluster_bytes / v.sector_size)
@@ -535,7 +533,7 @@ file_name :: proc "contextless" () -> bool {
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
 date :: proc "contextless" () -> u32 {
-	d := s.date
+	d := proto.date(proto.now_unix())
 	return (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
 }
 

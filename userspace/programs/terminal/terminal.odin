@@ -1,0 +1,217 @@
+/*
+The prompt: a line editor, commands for files, the network and the machine, and pipelines of tools.
+Each window is a program of its own; one without a window talks through COM1. Services 9
+*/
+package terminal
+
+import "base:intrinsics"
+import "lib:keys"
+import "lib:line"
+import "lib:proto"
+import "lib:sys"
+
+VOLUMES_MOST :: proto.BLOCK_CHANNELS
+
+g_serial: ^proto.Serial // or a window
+g_serial_notify: sys.Handle
+g_window: ^proto.Window
+g_files: [VOLUMES_MOST]proto.Files
+g_net: struct {
+	channel: ^proto.Net_Channel, // nil: there is none
+	peer:    sys.Handle,
+}
+g_audio: struct {
+	stream: ^proto.Audio_Stream,
+	peer:   sys.Handle,
+}
+g_telemetry: ^proto.Telemetry
+
+g_typing: keys.State
+g_line: line.Editor
+g_decoder: line.Terminal
+g_keys: [4096]u8 // typed and not used yet
+g_key_count: int
+g_busy: bool // a line runs, so Ctrl+C ends it
+g_failed, g_cancelled: bool // the line, so nothing more of it should happen
+g_notice: [256]u8 // on a program that ended, for before the next prompt
+g_notice_count: int
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	g_telemetry = proto.telemetry_map()
+	collect()
+	if g_window != nil {
+		for g_window.text_size == 0 { // until it has a tile
+			proto.wake_wait()
+			collect()
+		}
+		screen_open()
+		proto.window_title("terminal")
+	} else if g_serial == nil {
+		proto.exit("It needs a window")
+	}
+	folder_start()
+	for {
+		if g_notice_count > 0 {
+			out_color(.Error)
+			out_puts(string(g_notice[:g_notice_count]))
+			g_notice_count = 0
+		}
+		prompt()
+		line.begin(&g_line)
+		result := line_read()
+		out_color(.Plain)
+		out_puts("\n" if result == .Done else "^C\n")
+		if result == .Done {
+			g_busy = true
+			execute(line.text(&g_line))
+			g_busy = false
+		}
+	}
+}
+
+prompt :: proc "contextless" () {
+	out_color(.Prompt)
+	out_puts("ragnarok> ")
+	out_color(.Typed)
+}
+
+line_read :: proc "contextless" () -> line.Result {
+	for {
+		result := line.edit(&g_line, key_next())
+		if result == .Clear {
+			screen_clear()
+			prompt()
+			line.redraw(&g_line)
+		}
+		line.draw(&g_line, out_putc)
+		if result == .Done || result == .Cancelled {
+			return result
+		}
+	}
+}
+
+key_next :: proc "contextless" () -> u8 {
+	collect()
+	for g_key_count == 0 {
+		wait()
+	}
+	key := g_keys[0]
+	g_key_count -= 1
+	copy(g_keys[:], g_keys[1:][:g_key_count])
+	return key
+}
+
+// Shows what is new, sleeps until anything happens, and takes that in.
+wait :: proc "contextless" (deadline_us: u64 = 0) {
+	screen_draw()
+	until := deadline_us
+	if again := g_typing.repeat_us; again != 0 && (until == 0 || again < until) {
+		until = again
+	}
+	proto.wake_wait(until)
+	collect()
+}
+
+// Takes in messages, keys and the mouse.
+collect :: proc "contextless" () {
+	for m in proto.message_pop() {
+		message(m)
+	}
+	if g_window != nil {
+		for event in proto.event_pop(&g_window.events) {
+			handle(event)
+		}
+		key_add(keys.text_repeat(&g_typing, proto.now_us()))
+	}
+	if s := g_serial; s != nil {
+		read := s.typed_read.count
+		for read != intrinsics.atomic_load(&s.typed.count) && g_key_count < len(g_keys) {
+			byte := s.typed_bytes[read % proto.SERIAL_BYTES]
+			read += 1
+			key_add(line.terminal_key(&g_decoder, byte))
+		}
+		intrinsics.atomic_store(&s.typed_read.count, read)
+	}
+}
+
+key_add :: proc "contextless" (key: u8) {
+	if key == 'C' & 0x1F && g_busy {
+		g_cancelled = true
+		g_key_count = 0
+	} else if key != 0 && g_key_count < len(g_keys) {
+		g_keys[g_key_count] = key
+		g_key_count += 1
+	}
+}
+
+message :: proc "contextless" (m: ^proto.Message) {
+	#partial switch m.kind {
+	case .Connect:
+		#partial switch m.service {
+		case .Serial:
+			g_serial, g_serial_notify = proto.connect(proto.Serial, m), m.peer
+			proto.wake_add(m.arrived)
+		case .Window:
+			proto.window_open(m)
+			g_window = proto.g_window
+		case .Net:    g_net = {proto.connect(proto.Net_Channel, m), m.peer}
+		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer}
+		case .Output: pipe_open(&g_feed, m)
+		case .Input:  pipe_open(&g_drain, m)
+		case .Files:
+			for &f in g_files {
+				if f.channel == nil {
+					f = proto.files_open(m)
+					break
+				}
+			}
+		}
+	case .Disconnect:
+		for &f in g_files {
+			if f.channel != nil && f.id == m.id {
+				proto.files_close(&f)
+			}
+		}
+	case .Ended:
+		if m.id == g_run_id && g_run_id != 0 {
+			stage_ended(m)
+		} else if m.failed {
+			g_notice_count = copy(g_notice[:], "A program ended: ")
+			g_notice_count += copy(g_notice[g_notice_count:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+			g_notice_count += copy(g_notice[g_notice_count:], "\n")
+		}
+	}
+}
+
+handle :: proc "contextless" (event: proto.Event) {
+	#partial switch event.kind {
+	case .Key: key_add(keys.text(&g_typing, event.code, event.down, proto.now_us()))
+	case .Blur:
+		g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+		screen_drag(event, false)
+	case .Close: proto.exit()
+	case .Paste:
+		for c in proto.clip_pasted() {
+			key_add(c if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
+		}
+	case .Button:
+		if event.code == 1 {
+			screen_drag(event, event.down)
+		}
+	case .Motion: screen_drag(event, g_dragging)
+	case .Wheel:  screen_scroll(3 * int(event.y))
+	}
+}
+
+// Tells the person that the line failed, wherever its output goes. Always false.
+error_write :: proc "contextless" (parts: ..string) -> bool {
+	g_failed = true
+	out_color(.Error)
+	for part in parts {
+		show_text(transmute([]u8)part)
+	}
+	out_color(.Plain)
+	return false
+}

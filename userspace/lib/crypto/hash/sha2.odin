@@ -1,5 +1,5 @@
 // SHA-256 and SHA-384, fed piece by piece. The caller owns the state, which may be copied.
-// Nuggets 3.1
+// Services 11.1
 package crypto_hash
 
 import "base:intrinsics"

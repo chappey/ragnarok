@@ -40,6 +40,7 @@ Row :: struct {
 
 @(private)
 g_rows: [DISKS_MOST]Row
+g_changed: thread.Event // raised when a disk has come or gone
 @(private)
 g_lock := klib.Lock{rank = .Queue} // for the rows and the partitions
 
@@ -59,6 +60,7 @@ register :: proc "contextless" (device: Device) -> (disk: Disk, ok: bool) {
 	}
 	if ok {
 		partitions_add(disk)
+		thread.raise(&g_changed)
 	}
 	return
 }
@@ -78,6 +80,7 @@ unregister :: proc "contextless" (disk: Disk) {
 	for intrinsics.atomic_load(&row.readers) != 0 {
 		thread.sleep_ms(1)
 	}
+	thread.raise(&g_changed)
 }
 
 read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bool {

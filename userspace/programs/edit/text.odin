@@ -1,17 +1,16 @@
 package edit
 
 import "base:intrinsics"
-import edit_shared "lib:proto/edit"
 
 /*
 The text: bytes in a row, moved on every edit. That is one short copy even for the largest text, and
 everything that reads it stays simple. Every edit goes through replace, which remembers it.
 */
 
-TEXT_MOST :: edit_shared.TEXT_BYTES_MOST
+TEXT_MOST :: 4 * 1024 * 1024 // our choice
 UNDO_MOST :: 2 * TEXT_MOST // our choice: the largest edit always fits
 
-g_text: [^]u8 // in the document
+g_text: [^]u8
 g_count: int
 g_modified: bool
 g_line: struct { // a place whose line number is known; the next one asked for is usually near
@@ -40,7 +39,7 @@ text_open :: proc "contextless" (text: [^]u8, count: int) {
 // must not be a part of the text.
 replace :: proc "contextless" (from, to: int, with: string) -> bool {
 	if g_count - (to - from) + len(with) > TEXT_MOST {
-		say("The text would be larger than 4 MiB")
+		status_set("The text would be larger than 4 MiB")
 		return false
 	}
 	if from == to && len(with) == 0 {

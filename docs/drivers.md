@@ -31,15 +31,15 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **3.1 Event:** a key going down or up, a button going down or up, or relative motion. Keys are named by their HID usage, so no layout is baked into a driver.
 - **3.2 Queue:** one `Ring` for all devices. When it is full the new event is lost.
-- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `userspace/lib/keys`, for the monitor and programs alike.
-- **3.4 Reader:** one thread, which passes everything to the desktop (Nuggets 10). Without a screen the monitor reads it.
+- **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `userspace/lib/keys`, for all programs that take text.
+- **3.4 Reader:** one thread, which passes everything to the window manager (Kernel ABI 6).
 
 ## 4 Display
 
 - **4.1 Mode:** the one the firmware chose. It is the display's own on any current machine.
-- **4.2 Cells:** the console is a grid of characters with a foreground and a background color. Its size follows from the resolution: glyphs are scaled by the height divided by 600, rounded, and at least by 1. With a desktop the grid is as large as the monitor's window (Nuggets 10.7).
-- **4.3 Drawing:** each cell remembers what is on the screen, and a flush draws only the cells that differ. The framebuffer is written and never read: it is write-combining, so a read is very slow.
-- **4.4 Panic:** the panic screen prints through the same console, and must work with whatever state the console was in.
+- **4.2 Cells:** the console is a grid of characters with a foreground and a background color. Its size follows from the resolution: glyphs are scaled by the height divided by 600, rounded, and at least by 1. It is there for a panic; otherwise the window manager has the screen.
+- **4.3 Drawing:** the framebuffer is written and never read: it is write-combining, so a read is very slow.
+- **4.4 Panic:** the panic screen prints through it, over whatever a program has drawn.
 
 ## 5 Partitions
 
@@ -75,24 +75,21 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **9.1** `audio` owns the output: one stream of 48 kHz, 16 bit stereo, taken from a ring of samples that one thread fills. With no samples there is silence, never an old buffer.
 - **9.2** `hda` looks at every HD Audio controller that has a codec, finds the path from an output pin to a converter by walking the widgets, and unmutes that path. One pin of one controller plays; which follows from the pins' default configuration: analog and connected, speakers, then line out, then headphones.
 - **9.3** The walk has limits, as the graph comes from the device and may have loops.
-- **9.4** The monitor command `tone` plays a quiet note for a second.
 
 ## 10 FAT32 and exFAT
 
-- **10.1** `fat` is a nugget (Foundations 13) that reads FAT32 and never writes. It asks the kernel for blocks, and gets only those of the partition it was asked about.
+- **10.1** `fat` is a program that reads FAT32 and never writes. It asks the kernel for blocks, and gets only those of its partition (Kernel ABI 6.2).
 - **10.2** Everything in the volume is untrusted. A chain ends at a cluster outside the volume, and after as many clusters as the volume has, so a loop ends too.
-- **10.3** Names are matched without regard to case, long and short. Characters that are not ASCII are shown as `?`.
-- **10.4** One file or directory is open at a time. A file is read at any offset into the shared memory. The last sector of the allocation table is kept, nothing else is cached.
+- **10.3** Names are matched without regard to case, long and short.
+- **10.4** Each client has one file or directory open (Services 3), and reads it at any offset. The last sector of the allocation table is kept, nothing else is cached.
 - **10.5** `exfat` does the same for exFAT, and shows names as UTF-8. If the main boot region is damaged it uses the backup.
-- **10.6** How the monitor names files is in Nuggets 12.9.
 
 ## 11 Network card
 
 - **11.1** `virtio_net` drives the first virtio network card. It moves whole frames, knows no protocol, and turns on nothing the card offers beyond its MAC address and going through the IOMMU (12).
-- **11.2** The frames lie in memory shared with the network nugget (Nuggets 8), 64 slots for each direction, and the card reads and writes them there. Nothing is copied. The queues themselves are the kernel's, so the nugget cannot point the card anywhere.
-- **11.3** Two rings of slots connect them, one for each direction. The kernel keeps its own counts and its own list of which slots the card has. A count that the nugget wrote is only believed if it lies between them, and a length only if a frame can have it.
-- **11.4** One thread moves frames both ways. The card's interrupt and the nugget raise the same event.
-- **11.5** The monitor commands `net`, `ping` and `wget` put a question to the nugget and print its answer, up to 64 KiB of it on the screen.
+- **11.2** The frames lie in memory shared with the network service (Services 4), 64 slots for each direction, and the card reads and writes them there. Nothing is copied. The queues themselves are the kernel's, so the service cannot point the card anywhere.
+- **11.3** Two rings of slots connect them, one for each direction. The kernel keeps its own counts and its own list of which slots the card has. A count that the service wrote is only believed if it lies between them, and a length only if a frame can have it.
+- **11.4** One thread moves frames both ways. The card's interrupt and the service raise the same event.
 
 ## 12 Memory for devices
 
@@ -108,4 +105,3 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
 - **13.2** NVMe and USB disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
 - **13.3** `odin run meta -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
-- **13.4** A line in the monitor saves with `>` (Nuggets 12.8). The file is there once all of it has arrived.

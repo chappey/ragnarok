@@ -39,15 +39,16 @@ Event :: union {
 @(private)
 g_events: klib.Ring(Event)
 
-g_arrived: thread.Event // for the one reader, who may raise it for other sources too
+g_arrived: ^thread.Event // raised for the one reader
 
-init :: proc "contextless" () {
+init :: proc "contextless" (arrived: ^thread.Event) {
+	g_arrived = arrived
 	g_events.items = memory.boot_push(Event, EVENTS_MOST)
 }
 
 push :: proc "contextless" (event: Event) {
 	klib.ring_push(&g_events, event)
-	thread.raise(&g_arrived)
+	thread.raise(g_arrived)
 }
 
 pop :: proc "contextless" () -> (event: Event, ok: bool) {

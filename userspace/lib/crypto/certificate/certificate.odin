@@ -1,7 +1,7 @@
 /*
 Reads X.509 certificates and decides whether the chain a TLS server sent ends in a root we have and
 names that server. It keeps nothing: the caller owns every byte, and what is returned points into it.
-Revocation is not checked. Nuggets 6; RFC 5280, 6: https://www.rfc-editor.org/rfc/rfc5280.html#section-6
+Revocation is not checked. Services 14; RFC 5280, 6: https://www.rfc-editor.org/rfc/rfc5280.html#section-6
 */
 package certificate
 

@@ -11,7 +11,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 2 Handles
 
-- **2.1** A handle is a number from 1 to 127 in the task's own table. 0 is none. A new one gets the lowest free number.
+- **2.1** A handle is a number from 1 to 255 in the task's own table. 0 is none. A new one gets the lowest free number.
 - **2.2** It stands for an `Event`, a `Region` or a `Task`, with rights. What it stands for lives until the last handle, mapping and wait is gone.
 
 | Right | Bit | Event | Region | Task |
@@ -77,4 +77,23 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | from 4 GiB behind it | What `region_map` places by itself |
 
 - **5.3** What lies between is not mapped, so running over an end faults.
-- **5.4** The x87 and SSE registers are kept across switches, and no program sees those of another. AVX is off.
+- **5.4** The 16 bytes at `0x28` of the file, which PE leaves unused, are its name for people, in lists and in the log.
+- **5.5** The x87 and SSE registers are kept across switches, and no program sees those of another. AVX is off.
+
+## 6 Hardware
+
+- **6.1** The kernel gives `init` six interfaces and nothing else: one region, `System`, whose fields are the handles of all others. Each interface is a region and two events, one that the kernel raises and one that it waits for. The structs are in `userspace/lib/proto/hw.odin`.
+
+| Interface | The region holds | Raised by the kernel | Raised by the program |
+|---|---|---|---|
+| `block` | Eight channels, each a question and 76 KiB of data | It is answered | It is asked |
+| `net` | Two rings of 64 frames, and the address of the card | Frames came, or were sent | Slots are free again, or full |
+| `input` | A ring of keys, buttons, motion and wheel | There are some | |
+| `display` | The pixels, write-combining | A new picture is on the screen | One is ready |
+| `audio` | A ring of 8192 samples for two channels | There is room | There are samples |
+| `system` | Requests, COM1 as two rings, and `Telemetry` | A request is answered, or disks came or went | It is asked |
+
+- **6.2** `block`: `init` binds a channel to one partition, to be read or also written. Blocks count from the start of that partition, and no channel reaches any other. The kernel writes only to partitions of its own type (Drivers 13).
+- **6.3** `display`: the firmware's framebuffer shows every change at once, so its events do nothing yet. A card that flips pictures will use them.
+- **6.4** `system`: binding a channel, restarting and powering off are for `init` alone. `Telemetry` is only read: memory, threads, interrupts, devices, disks, partitions and the log, made new when somebody asks.
+- **6.5** The kernel keeps its own counts and lists. What a program writes there can stop its own work and no more.

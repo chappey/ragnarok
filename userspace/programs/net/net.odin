@@ -1,65 +1,155 @@
 /*
-The network nugget: everything from Ethernet frames up to a page on the web, in one thread. It
+The network service: everything from Ethernet frames up to a page on the web, in one thread. It
 answers one question at a time, and while an answer waits for the network, `pump` keeps the rest
-going. It never lets a program in from outside, so nothing listens. Nuggets 8
+going. It never lets a program in from outside, so nothing listens. Services 4
 */
 package net
 
 import "base:intrinsics"
 import "lib:sys"
-import shared "lib:proto/net"
+import "lib:proto"
 
-s: ^shared.Shared
+PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave an answer unread
+
+Client :: struct {
+	channel: ^proto.Net_Channel, // nil: a free row
+	id:      u32,
+	region:  sys.Handle,
+	peer:    sys.Handle,
+	gone:    bool, // but its question is still being answered
+}
+
+g_card: ^proto.Net_Card
+g_card_notify: sys.Handle
+g_clients: [proto.CLIENTS_MOST]Client
+g_client: ^Client // whose question it is, or nil
+g_channel: ^proto.Net_Channel // of that one
 g_received_read: u64
 g_sent: u64
 g_sending: bool // the card has not been told yet
 g_failed: bool // a connection broke, which somebody may be waiting for
-g_dropped: bool // the kernel asked something else in the middle of an answer
+g_dropped: bool // nobody wants the rest of the answer
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^shared.Shared) -> ! {
-	s = memory
-	g_received_read, g_sent = s.received_read.count, s.sent.count
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	messages_read()
+	if g_card == nil {
+		proto.exit("There is no network card")
+	}
+	// We may not be the first: go on where the kernel is.
+	g_received_read, g_sent = g_card.received.count, g_card.sent_seen.count
+	intrinsics.atomic_store(&g_card.sent.count, g_sent)
+	intrinsics.atomic_store(&g_card.received_read.count, g_received_read)
+	sys.event_raise(g_card_notify)
+	next := 0
 	for {
-		text := string(s.text[:min(s.text_count, shared.TEXT_BYTES_MOST)])
-		problem := ""
-		g_dropped = false
-		#partial switch intrinsics.atomic_load(&s.step) {
-		case .None, .Done:
+		g_client, g_channel = nil, nil
+		for _ in 0 ..< len(g_clients) {
+			c := &g_clients[next]
+			next = (next + 1) % len(g_clients)
+			if c.channel != nil && intrinsics.atomic_load(&c.channel.turn) == .Requested {
+				g_client, g_channel = c, c.channel
+				break
+			}
+		}
+		if g_client == nil {
 			pump(0)
 			continue
-		case .Status: status()
-		case .Ping:   problem = ping(text)
-		case .Get:    problem = get(text)
 		}
-		connections_drop()
-		if !g_dropped {
-			s.data_count = 0
-			put(problem)
-			answer(.Failed if problem != "" else .End)
+		answer_client()
+		if g_client.gone {
+			client_close(g_client)
 		}
 	}
 }
 
-// Hands over what is in `data`. False if the kernel does not want the rest.
-piece :: proc "contextless" (kind: shared.Answer) -> bool {
-	answer(kind)
-	for s.step == .Done {
-		pump(0)
+answer_client :: proc "contextless" () {
+	@(static) bytes: [proto.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
+	text := string(bytes[:copy(bytes[:], g_channel.text[:min(g_channel.text_count, proto.NET_TEXT_BYTES_MOST)])])
+	problem := ""
+	g_dropped = false
+	switch intrinsics.volatile_load(&g_channel.op) {
+	case .None, .Cancel:
+		intrinsics.atomic_store(&g_channel.turn, .Idle)
+		sys.event_raise(g_client.peer)
+		return
+	case .More:   problem = "The answer took too long to read"
+	case .Status: status()
+	case .Ping:   problem = ping(text)
+	case .Get:    problem = get(text)
+	case:         problem = "That is no question"
 	}
-	g_dropped = s.step != .More
+	connections_drop()
+	if !g_dropped {
+		g_channel.data_count = 0
+		put(problem)
+		answer(.Failed if problem != "" else .End)
+	}
+}
+
+messages_read :: proc "contextless" () {
+	for m in proto.message_pop() {
+		#partial switch m.kind {
+		case .Connect:
+			#partial switch m.service {
+			case .Card:
+				g_card, g_card_notify = proto.connect(proto.Net_Card, m), m.peer
+				proto.wake_add(m.arrived)
+			case .Net:
+				for &c in g_clients {
+					if c.channel == nil {
+						c = {channel = proto.connect(proto.Net_Channel, m), id = m.id, region = m.region, peer = m.peer}
+						if m.restored && intrinsics.atomic_load(&c.channel.turn) == .Requested { // it may be what ended us
+							c.channel.response = .Failed
+							c.channel.data_count = u32(copy(c.channel.data[:], "The network service failed and was started again"))
+							intrinsics.atomic_store(&c.channel.turn, .Answered)
+							sys.event_raise(c.peer)
+						}
+						break
+					}
+				}
+			}
+		case .Disconnect:
+			for &c in g_clients {
+				if c.channel != nil && c.id == m.id {
+					c.gone = true
+					if &c != g_client {
+						client_close(&c)
+					}
+				}
+			}
+		}
+	}
+}
+
+client_close :: proc "contextless" (c: ^Client) {
+	sys.region_unmap(c.channel, size_of(proto.Net_Channel) / sys.PAGE_BYTES)
+	sys.handle_close(c.region)
+	sys.handle_close(c.peer)
+	c^ = {}
+}
+
+// Hands over what is in `data`. False if the client does not want the rest.
+chunk :: proc "contextless" (kind: proto.Response) -> bool {
+	answer(kind)
+	end := now() + PATIENCE_US
+	for intrinsics.atomic_load(&g_channel.turn) != .Requested && !g_client.gone && now() < end {
+		pump(end)
+	}
+	g_dropped = g_client.gone || intrinsics.atomic_load(&g_channel.turn) != .Requested || g_channel.op != .More
 	return !g_dropped
 }
 
-answer :: proc "contextless" (kind: shared.Answer) {
-	s.answer = kind
-	intrinsics.atomic_store(&s.step, .Done)
-	sys.event_raise(shared.ANSWERED)
+answer :: proc "contextless" (kind: proto.Response) {
+	g_channel.response = kind
+	intrinsics.atomic_store(&g_channel.turn, .Answered)
+	sys.event_raise(g_client.peer)
 }
 
 // Microseconds, on the kernel's clock
 now :: proc "contextless" () -> u64 {
-	return (u64(intrinsics.read_cycle_counter()) - s.clock_start) * 1000 / s.clock_khz
+	return proto.now_us()
 }
 
 // The generator of the processor. AMD64 APM vol. 3, RDRAND
@@ -92,20 +182,21 @@ pump :: proc "contextless" (until: u64) {
 		}
 	}
 	frames_flush()
-	if !g_failed && intrinsics.atomic_load_explicit(&s.received.count, .Acquire) == g_received_read {
-		sys.event_wait(shared.WORK, due)
+	if !g_failed && intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
+		proto.wake_wait(due)
+		messages_read()
 	}
 	g_failed = false
-	for _ in 0 ..< shared.SLOTS {
-		if intrinsics.atomic_load_explicit(&s.received.count, .Acquire) == g_received_read {
+	for _ in 0 ..< proto.SLOTS {
+		if intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
 			break
 		}
-		item := s.received_list[g_received_read % shared.SLOTS]
-		if item.slot < shared.SLOTS && item.length <= shared.FRAME_BYTES_MOST {
-			frame_in(s.received_data.slots[item.slot][shared.FRAME_AT:][:item.length])
+		item := g_card.received_list[g_received_read % proto.SLOTS]
+		if item.slot < proto.SLOTS && item.length <= proto.FRAME_BYTES_MOST {
+			frame_in(g_card.received_data.slots[item.slot][proto.FRAME_AT:][:item.length])
 		}
 		g_received_read += 1
-		intrinsics.atomic_store_explicit(&s.received_read.count, g_received_read, .Release)
+		intrinsics.atomic_store_explicit(&g_card.received_read.count, g_received_read, .Release)
 		g_sending = true
 	}
 	tcp_acks_send()
@@ -115,22 +206,22 @@ pump :: proc "contextless" (until: u64) {
 frames_flush :: proc "contextless" () {
 	if g_sending {
 		g_sending = false
-		sys.event_raise(shared.CARD)
+		sys.event_raise(g_card_notify)
 	}
 }
 
 // Where the next frame goes; nil if the card is behind.
 frame_begin :: proc "contextless" () -> []u8 {
-	if g_sent - intrinsics.atomic_load_explicit(&s.sent_read.count, .Acquire) >= shared.SLOTS {
+	if g_sent - intrinsics.atomic_load_explicit(&g_card.sent_read.count, .Acquire) >= proto.SLOTS {
 		return nil
 	}
-	return s.sent_data.slots[g_sent % shared.SLOTS][shared.FRAME_AT:][:shared.FRAME_BYTES_MOST]
+	return g_card.sent_data.slots[g_sent % proto.SLOTS][proto.FRAME_AT:][:proto.FRAME_BYTES_MOST]
 }
 
 frame_send :: proc "contextless" (length: int) {
-	s.sent_lengths[g_sent % shared.SLOTS] = u32(length)
+	g_card.sent_lengths[g_sent % proto.SLOTS] = u32(length)
 	g_sent += 1
-	intrinsics.atomic_store_explicit(&s.sent.count, g_sent, .Release)
+	intrinsics.atomic_store_explicit(&g_card.sent.count, g_sent, .Release)
 	g_sending = true
 }
 
@@ -139,7 +230,7 @@ frame_in :: proc "contextless" (frame: []u8) {
 		return
 	}
 	header := (^Ethernet)(raw_data(frame))
-	if header.to != s.mac && header.to[0] & 1 == 0 { // for another
+	if header.to != g_card.mac && header.to[0] & 1 == 0 { // for another
 		return
 	}
 	switch header.type {
@@ -151,9 +242,9 @@ frame_in :: proc "contextless" (frame: []u8) {
 
 // For `net`
 status :: proc "contextless" () {
-	s.data_count = 0
+	g_channel.data_count = 0
 	put("  mac    ")
-	put_mac(s.mac)
+	put_mac(g_card.mac)
 	put("\n  ipv4   ")
 	if g_v4.address == {} {
 		put("none yet")
@@ -184,5 +275,5 @@ status :: proc "contextless" () {
 	put(" in, ")
 	put_number(g_sent)
 	put(" out\n")
-	piece(.Note)
+	chunk(.Note)
 }

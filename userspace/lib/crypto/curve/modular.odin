@@ -1,6 +1,6 @@
 /*
 Arithmetic modulo an odd number, on 64 bit limbs, least significant first, for the signature checks.
-It handles nothing secret and takes its time as the values have it. Nuggets 5.2
+It handles nothing secret and takes its time as the values have it. Services 13.2
 */
 package curve
 
@@ -31,7 +31,7 @@ modulus_make :: proc "contextless" (n: []u64) -> Modulus {
 /*
 r = a * b / R mod n, for b below n and any a. r may be a or b.
 Koc, Acar and Kaliski, "Analyzing and Comparing Montgomery Multiplication Algorithms", CIOS.
-Without bounds checks, which more than double the time of a check as nuggets are built: every index
+Without bounds checks, which more than double the time of a check as programs are built: every index
 is below len(n) + 2, and a, b and r have len(n) limbs as all numbers here do.
 */
 mod_mul :: proc "contextless" (m: Modulus, r, a, b: []u64) #no_bounds_check {

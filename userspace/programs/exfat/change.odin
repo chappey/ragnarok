@@ -1,11 +1,11 @@
 package exfat
 
-import shared "lib:proto/fs"
+import "lib:proto"
 
-// Changes to directories. As with files, a power cut never loses what was not to go. Nuggets 2.4
+// Changes to directories. As with files, a power cut never loses what was not to go. Services 3.4
 
 // Removes a file or an empty directory.
-remove :: proc "contextless" (path: string) -> shared.Error {
+remove :: proc "contextless" (path: string) -> proto.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -26,7 +26,7 @@ remove :: proc "contextless" (path: string) -> shared.Error {
 }
 
 // Gives a file or directory another name in the same directory. For a moment it has both.
-rename :: proc "contextless" (path, name: string) -> shared.Error {
+rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -77,7 +77,7 @@ rename :: proc "contextless" (path, name: string) -> shared.Error {
 	return .None if set_write(n.place, set) && set_remove(old) && change_end() else .Broken
 }
 
-make_directory :: proc "contextless" (path: string) -> shared.Error {
+make_directory :: proc "contextless" (path: string) -> proto.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error

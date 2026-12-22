@@ -1,37 +1,47 @@
 package wm
 
 import "lib:sys"
-import "lib:proto/window"
+import "lib:theme"
 
 // Tiles: each workspace is a tree whose leaves are windows. A node splits its place along the longer
-// side, so a new window takes half of the one that had the focus.
+// side it has when it is made, so a new window takes half of the one that had the focus.
 
 Rect :: struct {
 	x, y, w, h: int,
 }
 
 Node :: struct {
-	parent: int,
-	child:  [2]int, // 0 in a leaf
-	window: int, // of a leaf
-	used:   bool,
+	parent:  int,
+	child:   [2]int, // 0 in a leaf
+	window:  int, // of a leaf
+	used:    bool,
+	stacked: bool, // the second child is below the first, and not beside it
+	share:   int, // of the first child, in thousandths
+	rect:    Rect,
 }
 
-GAP    :: 6
-BORDER :: 2
+Full :: enum {
+	None,
+	Fullscreen,
+	Maximized, // the bar stays
+}
 
-g_nodes: [2 * window.WINDOWS]Node // 0 is no node
-g_root:  [SPACES]int
-g_focus: [SPACES]int // a window, if the workspace has any
-g_full:  [SPACES]bool // the focused window fills the screen
-g_space: int // the workspace on show
-g_leaf:  [window.WINDOWS]int // 0 if it has no tile
-g_where: [window.WINDOWS]int // its workspace
-g_rect:  [window.WINDOWS]Rect // of its picture on the screen; empty if it is not shown
+GAP        :: theme.GAP_IN
+BORDER     :: 2
+WORKSPACES :: 10
+
+g_nodes: [2 * WINDOWS]Node // 0 is no node
+g_root:  [WORKSPACES]int
+g_focus: [WORKSPACES]int // a window, if the workspace has any
+g_full:  [WORKSPACES]Full // the focused window has all the room
+g_workspace, g_workspace_before: int // the one on show, and the one before that
+g_leaf:  [WINDOWS]int // 0 if it has no tile
+g_where: [WINDOWS]int // its workspace
+g_rect:  [WINDOWS]Rect // of its picture on the screen; empty if it is not shown
 
 // The window with the keys, or -1.
 focused :: proc "contextless" () -> int {
-	return g_focus[g_space] if g_root[g_space] != 0 else -1
+	return g_focus[g_workspace] if g_root[g_workspace] != 0 else -1
 }
 
 node_new :: proc "contextless" (node: Node) -> int {
@@ -58,7 +68,7 @@ node_replace :: proc "contextless" (from, to, space: int) {
 
 // Splits the tile that has the focus there, and takes it.
 tile_add :: proc "contextless" (w, space: int) {
-	if space == g_space {
+	if space == g_workspace {
 		focus_leave()
 	}
 	leaf := node_new({window = w})
@@ -66,14 +76,16 @@ tile_add :: proc "contextless" (w, space: int) {
 		g_root[space] = leaf
 	} else {
 		old := g_leaf[g_focus[space]]
-		above := node_new({})
+		node_arrange(g_root[space], area()) // it may not be on show
+		r := g_nodes[old].rect
+		above := node_new({stacked = r.w < r.h, share = 500})
 		node_replace(old, above, space)
 		g_nodes[above].child = {old, leaf}
 		g_nodes[old].parent, g_nodes[leaf].parent = above, above
 	}
-	g_leaf[w], g_where[w], g_focus[space], g_full[space] = leaf, space, w, false
-	send(w, {kind = .Blur}) // it may remember keys from before the desktop started again
-	if space == g_space {
+	g_leaf[w], g_where[w], g_focus[space], g_full[space] = leaf, space, w, .None
+	send(w, {kind = .Blur}) // it may remember keys from before we started again
+	if space == g_workspace {
 		focus_enter()
 	}
 }
@@ -82,7 +94,7 @@ tile_add :: proc "contextless" (w, space: int) {
 tile_remove :: proc "contextless" (w: int) {
 	leaf, space := g_leaf[w], g_where[w]
 	had := g_focus[space] == w
-	if had && space == g_space {
+	if had && space == g_workspace {
 		focus_leave()
 	}
 	above := g_nodes[leaf].parent
@@ -103,8 +115,8 @@ tile_remove :: proc "contextless" (w: int) {
 	g_nodes[leaf] = {}
 	g_leaf[w], g_rect[w] = 0, {}
 	if had {
-		g_full[space] = false
-		if space == g_space {
+		g_full[space] = .None
+		if space == g_workspace {
 			focus_enter()
 		}
 	}
@@ -115,43 +127,87 @@ tiles_swap :: proc "contextless" (a, b: int) {
 	g_leaf[a], g_leaf[b] = g_leaf[b], g_leaf[a]
 }
 
-// Works out where everything is, and tells the windows their size.
-arrange :: proc "contextless" () {
-	g_rect = {}
-	g_bar = {0, 0, g_screen.w, g_bar.h}
-	w := focused()
-	if w >= 0 && g_full[g_space] {
-		g_rect[w] = g_screen
-		g_bar.w = 0
-	} else if w >= 0 {
-		node_arrange(g_root[g_space], {GAP, g_bar.h + GAP, g_screen.w - 2 * GAP, g_screen.h - g_bar.h - 2 * GAP})
+// Moves the edge of a tile that has another one behind it on that axis.
+tile_resize :: proc "contextless" (w: int, direction: [2]int) {
+	if w < 0 {
+		return
 	}
-	for r, i in g_rect {
-		if t := the_window(i); r.w > 0 && (t.width != u32(r.w) || t.height != u32(r.h)) {
-			t.text_size, t.width, t.height = u32(g_text.size), u32(r.w), u32(r.h)
-			sys.event_raise(sys.Handle(window.ASK + i))
-			sys.event_raise(window.KERNEL)
+	for node := g_nodes[g_leaf[w]].parent; node != 0; node = g_nodes[node].parent {
+		if n := &g_nodes[node]; n.stacked == (direction.y != 0) {
+			n.share = clamp(n.share + 25 * (direction.x + direction.y), 100, 900) // our choice
+			arrange()
+			return
 		}
 	}
+}
+
+// Where the tiles go.
+area :: proc "contextless" () -> Rect {
+	return {theme.GAP_OUT, theme.GAP_OUT, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
+}
+
+// Works out where everything is, and tells the windows their size.
+arrange :: proc "contextless" () {
+	w := focused()
+	full := g_full[g_workspace] if w >= 0 else .None
+	if w >= 0 {
+		node_arrange(g_root[g_workspace], area())
+	}
+	for &r, i in g_rect {
+		if g_leaf[i] == 0 || g_where[i] != g_workspace || (full != .None && i != w) {
+			r = {}
+		}
+	}
+	g_bar.w = 0 if full == .Fullscreen else g_screen.w - 2 * theme.GAP_OUT
+	#partial switch full {
+	case .Fullscreen: g_rect[w] = g_screen
+	case .Maximized:  g_rect[w] = inner(area())
+	}
+	if g_overlay >= 0 {
+		size := [2]int{min(MENU_COLUMNS * g_text.width, g_screen.w * 9 / 10), min(MENU_ROWS * g_text.height, g_screen.h * 8 / 10)}
+		g_rect[g_overlay] = {(g_screen.w - size.x) / 2, (g_screen.h - size.y) / 2, size.x, size.y}
+	}
+	for r, i in g_rect {
+		if t := g_windows[i].shared; t != nil && r.w > 0 && (t.width != u32(r.w) || t.height != u32(r.h)) {
+			t.text_size, t.width, t.height = u32(g_text.size), u32(r.w), u32(r.h)
+			sys.event_raise(g_windows[i].peer)
+		}
+	}
+	g_bar_shown = {}
 	dirty_add(g_screen)
+}
+
+inner :: proc "contextless" (r: Rect) -> Rect {
+	return {r.x + BORDER, r.y + BORDER, r.w - 2 * BORDER, r.h - 2 * BORDER}
 }
 
 node_arrange :: proc "contextless" (node: int, r: Rect) {
 	n := &g_nodes[node]
+	n.rect = r
 	if n.child[0] == 0 {
-		g_rect[n.window] = {r.x + BORDER, r.y + BORDER, r.w - 2 * BORDER, r.h - 2 * BORDER}
+		g_rect[n.window] = inner(r)
 		return
 	}
 	a, b := r, r
-	if r.w >= r.h {
-		a.w = (r.w - GAP) / 2
-		b.x, b.w = r.x + a.w + GAP, r.w - a.w - GAP
-	} else {
-		a.h = (r.h - GAP) / 2
+	if n.stacked {
+		a.h = (r.h - GAP) * n.share / 1000
 		b.y, b.h = r.y + a.h + GAP, r.h - a.h - GAP
+	} else {
+		a.w = (r.w - GAP) * n.share / 1000
+		b.x, b.w = r.x + a.w + GAP, r.w - a.w - GAP
 	}
 	node_arrange(n.child[0], a)
 	node_arrange(n.child[1], b)
+}
+
+workspace_switch :: proc "contextless" (workspace: int) {
+	if workspace == g_workspace {
+		return
+	}
+	focus_leave()
+	g_workspace_before, g_workspace = g_workspace, workspace
+	focus_enter()
+	arrange()
 }
 
 // The window next to `w` in a direction that shares most of that side, or -1.
@@ -162,7 +218,7 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 	}
 	a := g_rect[w]
 	for b, i in g_rect {
-		if i == w || b.w <= 0 {
+		if i == w || i == g_overlay || b.w <= 0 {
 			continue
 		}
 		shared, gap: int
@@ -181,12 +237,19 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 }
 
 window_at :: proc "contextless" (p: [2]int) -> int {
+	if g_overlay >= 0 && within(g_rect[g_overlay], p) {
+		return g_overlay
+	}
 	for r, i in g_rect {
-		if p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h {
+		if within(r, p) {
 			return i
 		}
 	}
 	return -1
+}
+
+within :: proc "contextless" (r: Rect, p: [2]int) -> bool {
+	return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
 }
 
 cut :: proc "contextless" (a, b: Rect) -> Rect {

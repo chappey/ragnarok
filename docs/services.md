@@ -1,0 +1,197 @@
+# Services
+
+What the programs of the system do, and how programs talk to each other. Code cites this page like a specification: `// Services 3.2`. What a program can ask of the kernel is in [abi.md](abi.md).
+
+## 1 Shared memory: `userspace/lib/proto`
+
+- **1.1** Two programs that work together share one region, and each has the event that wakes the other. What lies in the region is a struct in `proto`, with types, limits and the few procedures that keep both sides honest.
+- **1.2** Everything from outside is hostile: the other side, disks, packets, certificates, fonts. A value in shared memory is read once and checked, every offset, count and length before its use. No loop runs without a limit, and wrong input ends in an error, never in a fault.
+- **1.3** A program has one event of its own and waits for nothing else, except for hardware. So whenever it wakes, it looks at everything.
+- **1.4** Where two sides take turns, a `Turn` says whose it is. Where one side writes and the other reads, each has a count that only rises, and an item lies at its count modulo the size.
+- **1.5** Every global is zero or constant at the start, and a service gets its memory again when it starts again. It goes on from the counts that it finds there.
+
+## 2 The first program: `init`
+
+- **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that the machine started from. It is the only program that can.
+- **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
+- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network and sound have to be named in `Run`. Only `terminal` and `wm` can ask for that; a terminal has all volumes, the network and sound.
+- **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
+- **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A question that was open is answered with an error, as it may have been the reason.
+- **2.6** The window manager is also ended if it takes no event for some seconds.
+- **2.7** If `init` ends, the kernel stops: nobody else could start a program.
+
+## 3 Files: `fat` and `exfat`
+
+- **3.1** Both answer the same questions, one after another, for up to 32 clients: open, list and read, and for `exfat` also create, write, remove, rename and make a folder. Each client has one file or folder open.
+- **3.2** With the connection, `init` tells the service what the client is confined to: a volume, a folder or one file. The service puts that in front of every path and refuses `..`.
+- **3.3** One file is written at a time, whole and in chunks of 64 KiB. It gets its name with `Keep`, in place of a file of that name if there is one. Whoever had the old one open can read no more of it.
+- **3.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
+- **3.5** Nothing is written if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables. `fat` never writes.
+
+## 4 Network: `userspace/programs/net`
+
+- **4.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP, TLS (10) and HTTP. The kernel only passes frames (Drivers 11).
+- **4.2** It opens connections and never accepts one. Nothing listens.
+- **4.3** Fixed at the start: 4 connections with 256 KiB to receive and 32 KiB to send, 16 neighbors, one address of each kind.
+- **4.4** It answers one question at a time, for up to 32 clients in turn. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
+- **4.5** Left out: fragments, SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
+- **4.6** A host that sends nothing for 20 seconds while we wait for it has gone silent, and the connection ends.
+- **4.7** An answer comes in chunks of up to 64 KiB. The client asks for each, so a page that nobody wants any more stops there.
+- **4.8** A client that leaves a chunk unread for ten seconds gets no more.
+
+## 5 Windows: `wm`
+
+- **5.1** A program like any other that has the screen and all keys and mouse events. The kernel knows nothing of tiles or focus.
+- **5.2** Each program shares a `Window` with it, with a picture behind. The program draws at the size it was told, says which rows are new and wakes it. The window manager writes events into it. Sizes are cut to what there is.
+- **5.3** Tiles after Hyprland. A new window takes half of the focused one, split along its longer side; the split stays as it is until it is turned. Ten workspaces, each a tree. The focus follows the mouse.
+- **5.4** All keys are with Super:
+
+| Key | Does | With Shift | With Control |
+|---|---|---|---|
+| `Q` | opens a terminal | | |
+| `E`, `R` | open `files` and `launcher`, if they are there | | |
+| `C` | closes the window | ends its program | |
+| `F` | fills the screen | fills all but the bar | |
+| `O` | turns the split | | |
+| `H J K L` | move the focus | swap windows | resize |
+| `1` to `9`, `0` | show a workspace | send the window there | |
+| `Tab`, `[`, `]` | show the workspace before, or the next to a side | | |
+| `V` | | shows the clipboard | |
+| `Escape`, `/` | show the power menu and this list | | |
+
+- **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC.
+- **5.6** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
+- **5.7** The clipboard belongs to the window manager, which keeps the last eight texts. It takes one only from the window with the keys. It gives one only to that window, and only when the user picks it from the list. A program from `/PROGRAMS/` can also ask for it while it has the keys, as the editor does on Space and `p`. No other program can look at it.
+- **5.8** What was on which workspace is lost when it starts again.
+- **5.9** Colors and distances are in `userspace/lib/theme`, and nowhere else.
+- **5.10** Left out: animation, transparency, windows that float, settings.
+
+## 6 Sound: `audio`
+
+- **6.1** Every program that plays has a stream of its own: 48 kHz, 16 bit, two channels, 170 ms of room. The service adds them up into the ring of the sound card (Drivers 9) and cuts what is too loud.
+- **6.2** One volume for everything, which only a terminal can set.
+- **6.3** It stays at most 85 ms ahead of the card, so a new sound starts soon.
+
+## 7 Tools: `userspace/programs/tools`
+
+- **7.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A tool turns bytes into bytes. It has no path, no disk and no other tool; the terminal feeds it the files that a line names.
+- **7.2** All are one image. Each stage of a line is a program of its own, started for that line.
+- **7.3** Two neighbours share one pipe: 64 KiB, a count from each side, and the name of the file that is in it. Files go one after another, so each tool can treat them apart. A reader can leave a file early, or want nothing more at all, and the writer then stops.
+- **7.4** The terminal keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was.
+- **7.5** What differs from Unix: every file has line numbers of its own in `sed`, which also says when an `s` never matched. There is one kind of pattern (16). Text is compared by its bytes.
+- **7.6** Limits: a line of text has at most 1 MiB, and `sort` holds 7 MiB. Both say so when they are reached.
+- **7.7** Left out: `uniq` is `sort -u`, `tr` is `sed`, `find` is `ls -r | grep`. `awk` and `xargs` would be a language, which this is not.
+
+## 8 Editor: `userspace/programs/edit`
+
+- **8.1** `edit <path>` in a terminal opens a text file of up to 4 MiB.
+- **8.2** Its connection to the volume is confined to that one file, so an editor can only ever write the file it was opened for.
+- **8.3** After Helix: select, then act. Normal: `h j k l`, `w b e`, `x` lines, `%` all, `;` one character, `v` select mode, `gg ge gh gl gs`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, Control-U and Control-D. Space and `y`, `p` or `P` use the clipboard of the system.
+- **8.4** `:w`, `:q`, `:q!`, `:wq` and `:<line>`; `ZZ` is `:wq` and `ZQ` is `:q!`. Closing the window is `:q`, which refuses while there are changes.
+- **8.5** The mouse places the cursor, selects and scrolls.
+- **8.6** Line numbers count from the line of the cursor. The cursor is a block, in insert mode a bar, in select mode a line below. The text is one row of bytes, moved on every edit. Edits are kept in one log of 8 MiB; when it is full it starts anew, and what was before cannot be undone.
+- **8.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
+- **8.8** Left out: several cursors, colors for syntax, regular expressions, counts before keys, text that does not come from a US keyboard.
+
+## 9 Terminal: `terminal`
+
+- **9.1** Each window is a program of its own. One more, without a window, talks through COM1, so the machine can be used without a screen.
+- **9.2** `help` lists the commands. `run [--file path] [--dir path] [--net] [--audio] <program> [args...]` starts a program in a window. It gets what the options name and nothing else. A program is a name in `/PROGRAMS/`, or a path.
+- **9.3** Up to four parts with `|` between them, of which the first can be any command and any can be a program that reads and writes streams, given by its path, and `> path` at the end. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
+- **9.4** A path is `name`, `folder/name`, `/name` from the top of the partition, or `1:/name` from the top of partition 1. `*` and `?` in its last part stand for names that are there. `cd` changes where the first two begin.
+- **9.5** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
+- **9.6** `rm` removes files and empty folders, and never a folder with something in it.
+- **9.7** A selection with the mouse goes to the clipboard once the button is let go. Text that is pasted never ends a line, so nothing runs by itself.
+
+## 10 TLS: `userspace/programs/net/tls.odin`
+
+- **10.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
+- **10.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
+- **10.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
+- **10.4** A connection that ends before the server says so is an error, unless the page was complete.
+- **10.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
+
+## 11 Hashes: `userspace/lib/crypto/hash`
+
+- **11.1** SHA-256 and SHA-384, fed chunk by chunk. A running hash may be copied to get its value so far.
+- **11.2** HMAC and HKDF over SHA-256.
+
+```
+Sha256 :: struct {...}
+sha256_begin :: proc(h: ^Sha256)
+sha256_add   :: proc(h: ^Sha256, data: []u8)
+sha256_end   :: proc(h: ^Sha256) -> [32]u8
+Sha384, sha384_begin, sha384_add, sha384_end -> [48]u8
+hmac_sha256  :: proc(key: []u8, data: []u8) -> [32]u8
+hkdf_extract :: proc(salt, secret: []u8) -> [32]u8
+hkdf_expand  :: proc(key: [32]u8, info: []u8, out: []u8) -> bool
+```
+
+## 12 Ciphers: `userspace/lib/crypto/cipher`
+
+- **12.1** AES-128-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag.
+- **12.2** AES and GCM use the instructions the processor has for them. No table is indexed by a secret and no branch depends on one, here and in 13.1.
+- **12.3** `open` changes nothing and returns false if the tag is wrong. Tags are compared in constant time.
+
+```
+Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305}
+Key  :: struct {...}
+key_set :: proc(k: ^Key, kind: Kind, secret: []u8) -> bool
+seal    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8)
+open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
+```
+
+## 13 Public keys: `userspace/lib/crypto/curve`
+
+- **13.1** X25519, in constant time. An answer of all zeroes is refused.
+- **13.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret. The salt of PSS is as long as the hash.
+
+```
+x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
+x25519_public :: proc(scalar: [32]u8) -> [32]u8
+Curve :: enum u8 {P256, P384}
+ecdsa_verify  :: proc(curve: Curve, public, digest, r, s: []u8) -> bool // public: the point uncompressed, 0x04 first
+Digest :: enum u8 {Sha256, Sha384}
+rsa_verify    :: proc(modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool
+```
+
+## 14 Certificates: `userspace/lib/crypto/certificate`
+
+- **14.1** Reads DER with one small reader, and rejects lengths that are not in their shortest form.
+- **14.2** A chain counts if every link is signed by the next, the last by a root we have, all are valid now, all but the first may sign others, the path length holds, and the first names the server.
+- **14.3** A critical extension that we do not know fails the chain, and so does any name constraint. Revocation is not checked.
+- **14.4** A server is named by its host name, never by an address. A certificate that is not valid yet counts as expired.
+- **14.5** The key that comes back is a slice of the first certificate, and lasts as long as that does.
+
+```
+Public_Key :: struct {kind: enum {Rsa, P256, P384}, modulus, exponent, point: []u8} // slices of the certificate
+Root  :: struct {subject, key: []u8} // DER of the name and of SubjectPublicKeyInfo
+Error :: enum u8 {None, Malformed, Expired, Wrong_Name, Untrusted, Bad_Signature, Unsupported}
+chain_check :: proc(chain: [][]u8, server: string, now: i64, roots: []Root) -> (key: Public_Key, error: Error)
+signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8) -> bool
+```
+
+## 15 Fonts: `userspace/lib/font`
+
+- **15.1** TrueType outlines from an OpenType file, drawn as coverage from 0 to 255. No hinting, no layout tables, no color.
+- **15.2** Whole and fixed point numbers only. The same glyph at the same size is always the same picture.
+- **15.3** Composite glyphs have limits on depth and on parts.
+- **15.4** `Renderer` draws characters of a font with one width for all into a picture, and keeps the last ones drawn. `Grid` is a window full of them. The font is JetBrains Mono, under the SIL Open Font License.
+
+```
+Font :: struct {...} // slices of the file
+open       :: proc(file: []u8) -> (f: Font, ok: bool)
+Metrics    :: struct {ascent, descent, line_gap: i32} // in 1/64 pixel, at the given size
+metrics    :: proc(f: ^Font, size: i32) -> Metrics // size: pixels for one em
+glyph_find :: proc(f: ^Font, character: rune) -> u16 // 0 if there is none
+advance    :: proc(f: ^Font, glyph: u16, size: i32) -> i32 // 1/64 pixel
+Bitmap     :: struct {pixels: []u8, stride, width, height: int, left, top: int} // from the pen on the baseline
+draw       :: proc(f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool)
+```
+
+## 16 Patterns: `userspace/lib/pattern`
+
+- **16.1** Extended regular expressions of POSIX.1-2024, and `\w \d \s \b`. The leftmost match counts, and of those the longest.
+- **16.2** All ways to match are followed at once, so the time is at most the text times the pattern. No pattern can hang whoever uses it.
+- **16.3** Text is UTF-8. Case is ignored for ASCII only, and every other character counts as part of a word.
+- **16.4** A pattern has at most 1024 steps after repeats are written out. No reference back to a group within it: that cannot be done in 16.2.

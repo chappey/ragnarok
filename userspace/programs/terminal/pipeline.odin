@@ -1,0 +1,415 @@
+package terminal
+
+import "base:intrinsics"
+import "lib:line"
+import "lib:proto"
+import "lib:sys"
+
+/*
+A typed line: a command or program, more programs behind |, and a file behind >. This feeds the first
+program with files or with what a command prints, takes what comes out of the last, and trusts
+neither. Services 7
+*/
+
+WORDS_MOST :: 32 // our choice
+FEED_BYTES :: 16 * 1024 // our choice: input that is worth waking a program for
+
+Stage :: struct {
+	words: []string,
+	ended: bool,
+}
+
+Pipe_End :: struct {
+	pipe:   ^proto.Pipe, // nil: there is none
+	peer:   sys.Handle,
+	region: sys.Handle,
+}
+
+g_stages: [proto.STAGES_MOST]Stage // those that are programs
+g_stage_count: int
+g_run_id: u32
+g_feed, g_drain: Pipe_End // to the first and from the last of them
+
+// Our own counts, as a program can write what it likes into its pipes.
+g_file: u32 // that the first one is fed
+g_fed, g_told: u64 // bytes put into its pipe, and how many of them it knows of
+g_drained: u64 // bytes taken out of the last pipe
+g_names: bool // there may be several files
+
+g_save: Path
+g_words: [WORDS_MOST]string
+g_paths: [WORDS_MOST]string // of the first tool
+
+execute :: proc "contextless" (typed: string) {
+	g_failed, g_cancelled = false, false
+	stages: [proto.STAGES_MOST][]string
+	count, into, ok := line_split(typed, &stages)
+	if !ok || count == 0 {
+		return
+	}
+	command: ^Command
+	for &c in g_commands {
+		if c.name == stages[0][0] {
+			command = &c
+		}
+	}
+	args := stages[0][1:]
+	if command != nil && (len(args) < command.least || len(args) > command.most) {
+		error_write("Usage: ", command.name, " ", command.args, "\n")
+		return
+	}
+	programs := stages[1 if command != nil else 0:count]
+	if len(programs) > 0 && !stages_prepare(programs, command == nil) {
+		return
+	}
+	if into != "" && (!path_find(&g_save, into) || !check_status(save_begin(&g_save), into)) {
+		return
+	}
+	if len(programs) == 0 || stages_begin() {
+		if command == nil {
+			files_feed()
+		} else {
+			if len(programs) > 0 {
+				file_begin("")
+				g_out = feed_put
+			} else if into != "" {
+				g_out = save_put
+			}
+			command.run(args)
+			g_out = nil
+			if len(programs) > 0 {
+				file_end()
+			}
+		}
+	}
+	stages_end()
+	if g_cancelled {
+		show_puts("^C\n")
+	}
+	if into != "" {
+		save_finish(into)
+	}
+}
+
+// Takes a line apart into words, without the quotes around some of them, and those into stages.
+line_split :: proc "contextless" (typed: string, stages: ^[proto.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
+	@(static) bytes: [line.BYTES_MOST]u8
+	used, start, words, first := 0, 0, 0, 0
+	quote := u8(0)
+	within, saves := false, false
+	for i in 0 ..= len(typed) {
+		c := typed[i] if i < len(typed) else 0
+		if quote != 0 && c != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+		} else if c == '"' || c == '\'' {
+			quote, within = c, true
+			continue
+		} else if c == ' ' || c == '|' || c == '>' || c == 0 {
+			if within {
+				if words == len(g_words) {
+					return 0, "", error_write("More than 32 words\n")
+				}
+				g_words[words] = string(bytes[start:used])
+				words += 1
+				start, within = used, false
+			}
+			if c == ' ' {
+				continue
+			}
+			if saves {
+				if c != 0 || words != first + 1 || g_words[first] == "" {
+					return 0, "", error_write("Behind > goes one path, and nothing else\n")
+				}
+				into = g_words[first]
+				break
+			}
+			if words == first {
+				return 0, "", c == 0 && count == 0 || error_write("Something is missing next to ", "|" if c != '>' else ">", "\n")
+			}
+			if count == len(stages) {
+				return 0, "", error_write("More than 4 parts\n")
+			}
+			stages[count] = g_words[first:words]
+			count += 1
+			first = words
+			saves = c == '>'
+			if c == 0 {
+				break
+			}
+			continue
+		}
+		bytes[used] = c
+		used += 1
+		within = true
+	}
+	if quote != 0 {
+		return 0, "", error_write("A quote is not closed\n")
+	}
+	return count, into, true
+}
+
+// Writes the request to init. What the first tool reads stays here, in g_walk: a tool gets no path.
+stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -> bool {
+	g_stage_count = 0
+	g_names = false
+	proto.run_begin({.Pipes})
+	for words, number in programs {
+		tool: ^proto.Tool
+		for &t in proto.tools {
+			if t.name == words[0] {
+				tool = &t
+			}
+		}
+		if tool == nil {
+			if !is_program(words[0]) {
+				return error_write("Unknown: ", words[0], " (try help)\n")
+			}
+			if !run_program(words[0]) {
+				return false
+			}
+			for word in words[1:] {
+				proto.run_add(word)
+			}
+			if number == 0 && reads_files {
+				g_walk = {}
+			}
+		} else {
+			proto.run_add("tools")
+			paths := 0
+			args := proto.Args{tool = tool}
+			within := false
+			for word, i in words {
+				if i > 0 && proto.arg_kind(&args, word) == .Path {
+					if number > 0 || !reads_files {
+						return error_write("Only the first part of a line can read files, so not ", word, "\n")
+					}
+					g_paths[paths] = word
+					paths += 1
+					continue
+				}
+				within |= tool.walks && !args.plain && len(word) > 1 && word[0] == '-' && proto.has(word[1:], 'r') && proto.flags_only(tool, word[1:])
+				proto.run_add(word)
+			}
+			if number == 0 && reads_files {
+				if paths == 0 {
+					return error_write("Usage: ", tool.name, " ", tool.args, "\n")
+				}
+				g_walk = {words = g_paths[:paths], within = within}
+				g_names = paths > 1 || within || has_pattern(g_paths[0])
+			}
+		}
+		proto.run_end()
+		g_stages[number] = {words = words}
+		g_stage_count += 1
+	}
+	return true
+}
+#assert(line.BYTES_MOST + WORDS_MOST + 8 * proto.STAGES_MOST <= proto.ARGS_BYTES_MOST)
+
+// Starts them, each between its neighbors.
+stages_begin :: proc "contextless" () -> bool {
+	g_file, g_fed, g_told, g_drained = 0, 0, 0, 0
+	error := proto.request(.Run)
+	if error != .None {
+		g_stage_count = 0
+		return error_write("It cannot be started: ", proto.fs_error_text(error), "\n")
+	}
+	g_run_id = proto.g_start.request.id
+	collect()
+	if g_feed.pipe == nil || g_drain.pipe == nil {
+		return error_write("There is no room for the pipes\n")
+	}
+	g_feed.pipe.names = b32(g_names)
+	return true
+}
+
+pipe_open :: proc "contextless" (end: ^Pipe_End, m: ^proto.Message) {
+	pipe_close(end)
+	end^ = {proto.connect(proto.Pipe, m), m.peer, m.region}
+}
+
+pipe_close :: proc "contextless" (end: ^Pipe_End) {
+	if end.pipe != nil {
+		sys.region_unmap(end.pipe, size_of(proto.Pipe) / sys.PAGE_BYTES)
+	}
+	sys.handle_close(end.region)
+	sys.handle_close(end.peer)
+	end^ = {}
+}
+
+stage_ended :: proc "contextless" (m: ^proto.Message) {
+	if int(m.stage) >= g_stage_count {
+		return
+	}
+	stage := &g_stages[m.stage]
+	stage.ended = true
+	if m.text_count > 0 && !g_cancelled && !g_stopping {
+		show_puts(stage.words[0])
+		show_puts(": ")
+		show_text(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+		show_puts("\n")
+	}
+	g_failed |= bool(m.failed)
+}
+
+g_stopping: bool // they are ended from here, which is no news
+
+// Waits until they are done and passes on what comes out, or stops them.
+stages_end :: proc "contextless" () {
+	if g_stage_count == 0 {
+		return
+	}
+	if g_feed.pipe != nil {
+		intrinsics.atomic_store(&g_feed.pipe.last, true)
+		sys.event_raise(g_feed.peer)
+	}
+	running :: proc "contextless" () -> bool {
+		for stage in g_stages[:g_stage_count] {
+			if !stage.ended {
+				return true
+			}
+		}
+		return false
+	}
+	for g_run_id != 0 && running() {
+		if (g_failed || g_cancelled) && !g_stopping {
+			g_stopping = true
+			proto.g_start.request.id = g_run_id
+			proto.request(.Stop)
+		}
+		if !drain() {
+			wait()
+		}
+	}
+	drain()
+	g_stopping = false
+	g_stage_count, g_run_id = 0, 0
+	pipe_close(&g_feed)
+	pipe_close(&g_drain)
+}
+
+// True if whatever feeds the line can stop: it failed, was cancelled, or nobody wants more.
+line_over :: proc "contextless" () -> bool {
+	collect()
+	return g_failed || g_cancelled || (g_run_id != 0 && (g_stages[0].ended || bool(intrinsics.atomic_load(&g_feed.pipe.quit))))
+}
+
+// Feeds the files of g_walk.
+files_feed :: proc "contextless" () {
+	@(static) chunk: [proto.FILE_BYTES]u8
+	for walk_next(&g_walk) {
+		if !walk_open(&g_walk) || !file_begin(walk_name(&g_walk)) {
+			return
+		}
+		for offset := u64(0); !line_over(); {
+			data := file_chunk(&g_walk, offset) or_break
+			// Out of the channel, as writing what comes out may need that.
+			if len(data) == 0 || !feed(chunk[:copy(chunk[:], data)]) {
+				break
+			}
+			offset += u64(len(data))
+		}
+		file_end()
+	}
+}
+
+// Goes on to another file once the program is done with the one before.
+file_begin :: proc "contextless" (name: string) -> bool {
+	p := g_feed.pipe
+	for intrinsics.atomic_load(&p.left) < g_file {
+		if line_over() {
+			return false
+		}
+		if !drain() {
+			wait()
+		}
+	}
+	// What it did not read of that one is dropped.
+	read := intrinsics.atomic_load(&p.read)
+	if g_fed - read > proto.PIPE_BYTES {
+		return protocol_invalid(0)
+	}
+	g_fed, g_told = read, read
+	p.written = read
+	p.name_count = u32(copy(p.name[:], name))
+	g_file += 1
+	intrinsics.atomic_store(&p.file, g_file)
+	sys.event_raise(g_feed.peer)
+	return true
+}
+
+file_end :: proc "contextless" () {
+	feed_tell()
+	intrinsics.atomic_store(&g_feed.pipe.ended, g_file)
+	sys.event_raise(g_feed.peer)
+}
+
+feed_tell :: proc "contextless" () {
+	g_told = g_fed
+	intrinsics.atomic_store(&g_feed.pipe.written, g_told)
+	sys.event_raise(g_feed.peer)
+}
+
+// Adds to the file of the first program. False if it wants no more of it.
+feed :: proc "contextless" (data: []u8) -> bool {
+	p := g_feed.pipe
+	for done := 0; done < len(data); {
+		if g_failed || g_cancelled || g_stages[0].ended || intrinsics.atomic_load(&p.quit) || intrinsics.atomic_load(&p.left) >= g_file {
+			return false
+		}
+		used := g_fed - intrinsics.atomic_load(&p.read)
+		if used > proto.PIPE_BYTES {
+			return protocol_invalid(0)
+		}
+		at := int(g_fed % proto.PIPE_BYTES)
+		count := copy(p.data.bytes[at:min(at + proto.PIPE_BYTES - int(used), proto.PIPE_BYTES)], data[done:])
+		done += count
+		g_fed += u64(count)
+		if g_fed - g_told >= FEED_BYTES || (count == 0 && g_fed != g_told) {
+			feed_tell()
+		}
+		if count == 0 && !drain() {
+			wait()
+		}
+	}
+	return true
+}
+
+feed_put :: proc "contextless" (data: []u8) {
+	feed(data)
+}
+
+// Takes all that the last program has put out. False if there was nothing.
+drain :: proc "contextless" () -> (moved: bool) {
+	p := g_drain.pipe
+	if p == nil {
+		return
+	}
+	ready := intrinsics.atomic_load(&p.written) - g_drained
+	if ready > proto.PIPE_BYTES {
+		return protocol_invalid(g_stage_count - 1)
+	}
+	for ready > 0 && !g_cancelled {
+		at := int(g_drained % proto.PIPE_BYTES)
+		data := p.data.bytes[at:min(at + int(ready), proto.PIPE_BYTES)]
+		if g_saving {
+			save_put(data)
+		} else {
+			show_text(data)
+		}
+		ready -= u64(len(data))
+		g_drained += u64(len(data))
+		intrinsics.atomic_store(&p.read, g_drained)
+		sys.event_raise(g_drain.peer)
+		collect()
+		moved = true
+	}
+	return
+}
+
+protocol_invalid :: proc "contextless" (number: int) -> bool {
+	return !g_failed && error_write(g_stages[number].words[0], " failed: it miscounts\n")
+}

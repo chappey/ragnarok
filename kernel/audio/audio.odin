@@ -1,81 +1,69 @@
 /*
-The sound output everyone uses: 48 kHz 16 bit stereo, from a ring that one thread fills and one
-driver empties. The driver: open, samples_wait, take, close. Others: present, push, room_wait.
+The sound output: 48 kHz 16 bit stereo, from a ring that a program fills and one driver empties. The
+driver: open, samples_wait, read, close. Others: ring. Drivers 9
 */
 package audio
 
 import "base:intrinsics"
-import "kernel:klib"
 import "kernel:memory"
 import "kernel:thread"
+import "lib:proto"
 
-RATE :: 48_000 // Drivers 9.1
+RATE :: proto.AUDIO_RATE // Drivers 9.1
 
-Frame :: [2]i16 // one sample for the left, one for the right
-
-@(private)
-RING_FRAMES :: 8192 // our choice: 170 ms, so that a producer may be late by some time slices
+Frame :: proto.Frame
 
 @(private)
-g_ring: klib.Ring(Frame)
+g_ring: ^proto.Audio_Ring // nil until there is an output
 @(private)
-g_present: bool
-@(private)
-g_room: thread.Event
-@(private)
-g_queued: thread.Event
+g_read: u64 // our count, as a program can write what it likes to the shared one
+
+g_writable: thread.Event // room in the ring
+g_queued:   thread.Event // raised by whoever has written to it
 
 // For a driver that has an output, during boot and once.
 open :: proc "contextless" () {
-	g_ring.items = memory.boot_push(Frame, RING_FRAMES)
-	intrinsics.atomic_store(&g_present, true)
+	#assert(size_of(proto.Audio_Ring) % memory.PAGE_SIZE == 0)
+	g_ring = (^proto.Audio_Ring)(uintptr(memory.boot_push_pages(size_of(proto.Audio_Ring) / memory.PAGE_SIZE)))
 }
 
-// For the driver whose device stopped working. Who waits for room is let go.
-close :: proc "contextless" () {
-	intrinsics.atomic_store(&g_present, false)
-	thread.raise(&g_room)
-}
-
-present :: proc "contextless" () -> bool {
-	return intrinsics.atomic_load(&g_present)
-}
-
-// Returns how many of the frames fitted. Only one thread may push.
-push :: proc "contextless" (frames: []Frame) -> (count: int) {
-	if !present() {
-		return
+// For the driver whose device stopped working: from now on everything is taken and nothing heard.
+close :: proc "contextless" () -> ! {
+	silence: [1024]Frame
+	for {
+		samples_wait()
+		for read(silence[:]) > 0 {}
 	}
-	for count < len(frames) && klib.ring_push(&g_ring, frames[count]) {
-		count += 1
-	}
-	if count > 0 {
-		thread.raise(&g_queued) // once for all, so that the driver finds them together
-	}
-	return
 }
 
-// For the producer after a push that did not take everything. False at the deadline.
-room_wait :: proc "contextless" (deadline_us: u64) -> bool {
-	return thread.wait(&g_room, deadline_us)
+// The memory of the ring, or nil without an output.
+ring :: proc "contextless" () -> ^proto.Audio_Ring {
+	return g_ring
 }
 
-// For the driver that has stopped: returns when there is something to take. While it runs it does
-// not wait here, so a push wakes nobody and does not take the producer's core from it.
+// For the driver that has stopped: returns when there is something to read. While it runs it does
+// not wait here, so a write wakes nobody and does not take the writer's core from it.
 samples_wait :: proc "contextless" () {
-	for intrinsics.atomic_load_explicit(&g_ring.write.count, .Acquire) == g_ring.read.count {
+	for intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) == g_read {
 		thread.wait(&g_queued)
 	}
 }
 
 // For the driver: fills the start of `into` and returns how far.
-take :: proc "contextless" (into: []Frame) -> (count: int) {
-	for count < len(into) {
-		into[count] = klib.ring_pop(&g_ring) or_break
+read :: proc "contextless" (into: []Frame) -> (count: int) {
+	ready := intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) - g_read
+	if ready > proto.AUDIO_FRAMES { // that cannot be: begin anew from there
+		g_read += ready
+		ready = 0
+	}
+	for count < min(len(into), int(ready)) {
+		into[count] = g_ring.frames[g_read % proto.AUDIO_FRAMES]
+		g_read += 1
 		count += 1
 	}
+	intrinsics.atomic_store_explicit(&g_ring.read.count, g_read, .Release)
 	if count > 0 {
-		thread.raise(&g_room)
+		thread.raise(&g_writable)
 	}
 	return
 }

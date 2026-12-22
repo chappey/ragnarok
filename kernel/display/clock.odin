@@ -58,19 +58,3 @@ clock_init :: proc "contextless" () {
 clock_unix_start :: proc "contextless" () -> i64 {
 	return i64(g_clock_start) + (30 * 365 + 7) * 24 * 60 * 60
 }
-
-// Year, month, day, hour, minute and second, in UTC
-clock_date :: proc "contextless" () -> [6]u32 {
-	seconds := g_clock_start + arch.tsc_us() / 1_000_000
-	days := seconds / 86400
-	year := days / 366 // at most one too few
-	for days_before(year + 1, 1) <= days {
-		year += 1
-	}
-	month := u64(12)
-	for days_before(year, month) > days {
-		month -= 1
-	}
-	day := days - days_before(year, month) + 1
-	return {2000 + u32(year), u32(month), u32(day), u32(seconds / 3600 % 24), u32(seconds / 60 % 60), u32(seconds % 60)}
-}

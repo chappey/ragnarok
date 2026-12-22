@@ -1,11 +1,12 @@
 package tools
 
+import "lib:proto"
 import "lib:pattern"
 
 /*
 A script of `sed` is some commands with ; between them. Each has at most two addresses in front, a line
 number, $ or /pattern/, and perhaps ! for all other lines. Unlike elsewhere every file has line
-numbers of its own, and a change that never happens is reported. Nuggets 12.5
+numbers of its own, and a change that never happens is reported. Services 7.5
 */
 
 COMMANDS_MOST :: 16 // our choice
@@ -217,7 +218,7 @@ sed :: proc "contextless" () {
 	}
 	for &c in g_commands[:g_command_count] {
 		if c.letter == 's' && !c.changed {
-			say("nothing matched for an s in ", g_script)
+			proto.status_set("nothing matched for an s in ", g_script)
 		}
 	}
 }

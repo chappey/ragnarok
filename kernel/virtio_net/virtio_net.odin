@@ -1,6 +1,6 @@
 /*
 The virtio network card: moves whole frames between it and slots of memory, whose owner decides what
-is in them. Follows Virtio 1.2. One thread calls open and then, for each direction, give and take.
+is in them. Follows Virtio 1.2. One thread calls open and then, for each direction, submit and reap.
 Drivers 11
 */
 package virtio_net
@@ -183,7 +183,7 @@ queue_open :: proc "contextless" (dev: ^pci.Device, q: ^Queue, direction: Direct
 
 // Lends a slot to the card: to fill it, or to send the `bytes` of frame in it. The card looks at the
 // next notify.
-give :: proc "contextless" (direction: Direction, slot: u32, bytes: u32 = 0) {
+submit :: proc "contextless" (direction: Direction, slot: u32, bytes: u32 = 0) {
 	q := &g_queues[direction]
 	if slot >= SLOTS || q.lent[slot] {
 		return
@@ -204,7 +204,7 @@ notify :: proc "contextless" (direction: Direction) {
 }
 
 // Gets a slot back, and how long the frame in it is; 0 if the card made no sense.
-take :: proc "contextless" (direction: Direction) -> (slot: u32, bytes: u32, ok: bool) {
+reap :: proc "contextless" (direction: Direction) -> (slot: u32, bytes: u32, ok: bool) {
 	q := &g_queues[direction]
 	for q.taken != intrinsics.atomic_load_explicit(q.used_index, .Acquire) {
 		used := intrinsics.volatile_load(&q.used[q.taken & (q.size - 1)])

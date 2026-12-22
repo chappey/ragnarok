@@ -1,19 +1,13 @@
+#+vet !unused-procedures
+package proto
+
 /*
-What the tools and the kernel tell each other. A tool reads one pipe and writes another, and has
-nothing else: no path, no disk, no other tool. Nuggets 12
+Streams of bytes between programs, and the tools that work on them. A tool reads one pipe and writes
+another, and has nothing else: no path, no disk, no other tool. Services 7
 */
-package tools_shared
 
-// Handles of a tool
-WAKE   :: 1 // something changed in one of its pipes
-BEFORE :: 2 // whoever writes its input
-AFTER  :: 3 // whoever reads its output
-
-PIPE_BYTES      :: 64 * 1024
-WORK_BYTES      :: 8 * 1024 * 1024 // our choice
-ARGS_BYTES_MOST :: 512
-SAID_BYTES_MOST :: 160
-NAME_BYTES_MOST :: 1100 // a path with its partition
+PIPE_BYTES       :: 64 * 1024
+TITLE_BYTES_MOST :: 1100 // a path with its partition
 
 /*
 One file after another. The writer names a file, writes it and says that it ended; it begins the next
@@ -27,7 +21,8 @@ Pipe :: struct #align (4096) {
 	ended:      u32, // number of the last one that is complete
 	last:       b32, // no more follow
 	name_count: u32,
-	name:       [NAME_BYTES_MOST]u8,
+	names:      b32, // there can be several files, so output says which
+	name:       [TITLE_BYTES_MOST]u8,
 	// By the reader
 	read:       u64,
 	left:       u32, // number of the last file it is done with, complete or not
@@ -40,24 +35,6 @@ Pipe_Data :: struct #align (4096) {
 	bytes: [PIPE_BYTES]u8,
 }
 
-Memory :: struct {
-	using talk: Talk,
-	input:      Pipe,
-	output:     Pipe,
-	work:       [WORK_BYTES]u8,
-}
-
-Talk :: struct #align (4096) {
-	// From the kernel
-	args_count: u32, // 0: nothing to do
-	args:       [ARGS_BYTES_MOST]u8, // each with a 0 behind it, the name of the tool first
-	names:      b32, // there can be several files, so output says which
-	// From the tool
-	failed:     b32,
-	said_count: u32,
-	said:       [SAID_BYTES_MOST]u8, // for the person, not for the output
-}
-
 Tool :: struct {
 	name:   string,
 	args:   string,
@@ -65,7 +42,7 @@ Tool :: struct {
 	flags:  string, // options that are one letter
 	values: string, // and those that take a value
 	words:  int, // that it needs before any path
-	walks:  bool, // -r is for files in folders, and up to the kernel
+	walks:  bool, // -r is for files in folders, and up to the terminal
 }
 
 @(rodata)
@@ -81,7 +58,7 @@ tools := [?]Tool {
 	{"sha256", "[path...]",                           "sums that tell files apart", "", "", 0, false},
 }
 
-Kind :: enum {
+Arg_Kind :: enum {
 	Option,
 	Value, // of the option before it
 	Word,
@@ -89,14 +66,14 @@ Kind :: enum {
 }
 
 // Tells what each word behind the name of a tool is. Start with only `tool` set.
-Words :: struct {
+Args :: struct {
 	tool:  ^Tool,
 	words: int,
 	value: bool, // the next word is one
 	plain: bool, // -- was there: no more options
 }
 
-kind_of :: proc "contextless" (w: ^Words, word: string) -> Kind {
+arg_kind :: proc "contextless" (w: ^Args, word: string) -> Arg_Kind {
 	if w.value {
 		w.value = false
 		return .Value

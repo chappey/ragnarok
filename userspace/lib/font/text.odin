@@ -5,12 +5,12 @@ package font
 SLOTS_MOST :: 512 // characters kept
 CELL_BYTES :: 4096 // enough for 64 pixels for one em
 
-Text :: struct {
+Renderer :: struct {
 	font:          Font,
 	size:          i32,
 	width, height: int, // of a character's cell
 	baseline:      int, // rows below its top
-	work:          Work,
+	scratch:          Scratch,
 	drawn:         [WIDTH_MOST * 16]u8, // a glyph before it is cut to its cell
 	kept:          [SLOTS_MOST]rune,
 	cells:         [SLOTS_MOST][CELL_BYTES]u8, // coverage
@@ -22,7 +22,7 @@ Target :: struct {
 	width, height: int,
 }
 
-text_open :: proc "contextless" (t: ^Text, file: []u8, size: int) -> bool {
+text_open :: proc "contextless" (t: ^Renderer, file: []u8, size: int) -> bool {
 	t.font = open(file) or_return
 	t.size = i32(size)
 	m := metrics(&t.font, t.size)
@@ -33,7 +33,7 @@ text_open :: proc "contextless" (t: ^Text, file: []u8, size: int) -> bool {
 }
 
 // Draws one character, with its background, where that is inside the target.
-text_put :: proc "contextless" (t: ^Text, to: Target, x, y: int, character: rune, color, ground: u32) {
+text_put :: proc "contextless" (t: ^Renderer, to: Target, x, y: int, character: rune, color, ground: u32) {
 	character := character if character > 0 else ' '
 	slot := int(character) % SLOTS_MOST
 	cell := t.cells[slot][:t.width * t.height]
@@ -42,7 +42,7 @@ text_put :: proc "contextless" (t: ^Text, to: Target, x, y: int, character: rune
 		for &c in cell {
 			c = 0
 		}
-		if p, ok := draw(&t.font, glyph_find(&t.font, character), t.size, &t.work, t.drawn[:]); ok {
+		if p, ok := draw(&t.font, glyph_find(&t.font, character), t.size, &t.scratch, t.drawn[:]); ok {
 			for row in max(0, -t.baseline - p.top) ..< min(p.height, t.height - t.baseline - p.top) {
 				for column in max(0, -p.left) ..< min(p.width, t.width - p.left) {
 					cell[(t.baseline + p.top + row) * t.width + p.left + column] = p.pixels[row * p.stride + column]
@@ -57,7 +57,7 @@ text_put :: proc "contextless" (t: ^Text, to: Target, x, y: int, character: rune
 	}
 }
 
-@(private)
+// `part` of 255 of `b` over `a`.
 blend :: proc "contextless" (a, b, part: u32) -> u32 {
 	if part == 0 || part == 255 {
 		return b if part != 0 else a

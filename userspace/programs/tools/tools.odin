@@ -1,23 +1,31 @@
 /*
 Tools for text, after the ones every Unix has, with the options that see use. All are in one image,
-and each that runs is a nugget of its own, from bytes to bytes. Nuggets 12
+and each that runs is a program of its own, from bytes to bytes. Services 7
 */
 package tools
 
 import "lib:crypto/hash"
-import "lib:sys"
-import shared "lib:proto/stream"
+import "lib:proto"
+
+WORK_BYTES :: 8 * 1024 * 1024 // our choice
 
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^shared.Memory) -> ! {
-	g = memory
-	for g.args_count == 0 {
-		sys.event_wait(shared.WAKE)
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	for m in proto.message_pop() {
+		#partial switch m.service {
+		case .Input:  g.input, g.before = proto.connect(proto.Pipe, m), m.peer
+		case .Output: g.output, g.after = proto.connect(proto.Pipe, m), m.peer
+		}
 	}
+	if g.input == nil || g.output == nil {
+		proto.exit("It works between two pipes")
+	}
+	g.work = proto.memory_new(WORK_BYTES)[:WORK_BYTES]
 	g.output.file = 1
 	name := args_read()
 	switch name {
@@ -35,19 +43,13 @@ program_main :: proc "c" (memory: ^shared.Memory) -> ! {
 }
 
 args_read :: proc "contextless" () -> (name: string) {
-	rest := string(g.args[:min(g.args_count, shared.ARGS_BYTES_MOST)])
-	words: shared.Words
+	at := 0
+	words: proto.Args
 	option := u8(0)
-	for rest != "" {
-		end := 0
-		for end < len(rest) && rest[end] != 0 {
-			end += 1
-		}
-		word := rest[:end]
-		rest = rest[min(end + 1, len(rest)):]
+	for word in proto.arg_next(&at) {
 		if name == "" {
 			name = word
-			for &tool in shared.tools {
+			for &tool in proto.tools {
 				if tool.name == name {
 					words.tool = &tool
 				}
@@ -57,7 +59,7 @@ args_read :: proc "contextless" () -> (name: string) {
 			}
 			continue
 		}
-		switch shared.kind_of(&words, word) {
+		switch proto.arg_kind(&words, word) {
 		case .Value:  g_values[option] = word
 		case .Option: option = option_read(words.tool, word)
 		case .Word:   g_words[words.words - 1] = word
@@ -74,21 +76,21 @@ args_read :: proc "contextless" () -> (name: string) {
 }
 
 // Returns the letter that a value in the next word is for.
-option_read :: proc "contextless" (tool: ^shared.Tool, word: string) -> (option: u8) {
+option_read :: proc "contextless" (tool: ^proto.Tool, word: string) -> (option: u8) {
 	if word == "--" {
 		return
 	}
-	if word[1] >= '0' && word[1] <= '9' && shared.has(tool.values, 'n') { // -5 is short for -n 5
+	if word[1] >= '0' && word[1] <= '9' && proto.has(tool.values, 'n') { // -5 is short for -n 5
 		g_values['n'] = word[1:]
 		return
 	}
 	for i in 1 ..< len(word) {
 		letter := word[i]
-		if shared.has(tool.values, letter) {
+		if proto.has(tool.values, letter) {
 			g_values[letter] = word[i + 1:]
 			return letter
 		}
-		if !shared.has(tool.flags, letter) {
+		if !proto.has(tool.flags, letter) {
 			fail("no option ", word[i:i + 1], ". Use: ", tool.args)
 		}
 		g_flags[letter] = true
@@ -108,7 +110,7 @@ number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
 
 // Before the lines of each of several files
 title :: proc "contextless" () {
-	if g.names {
+	if g.input.names {
 		put("==> ")
 		put(file_title())
 		put(" <==\n")
@@ -193,7 +195,7 @@ wc :: proc "contextless" () {
 	for file_next() {
 		lines, words, bytes := u64(0), u64(0), u64(0)
 		within := false
-		data := g.work[REST_AT:][:shared.PIPE_BYTES]
+		data := g.work[REST_AT:][:proto.PIPE_BYTES]
 		for {
 			count := take(data)
 			if count == 0 {
@@ -281,7 +283,7 @@ sha256 :: proc "contextless" () {
 	for file_next() {
 		sum: hash.Sha256
 		hash.sha256_begin(&sum)
-		data := g.work[REST_AT:][:shared.PIPE_BYTES]
+		data := g.work[REST_AT:][:proto.PIPE_BYTES]
 		for {
 			count := take(data)
 			if count == 0 {

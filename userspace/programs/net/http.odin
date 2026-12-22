@@ -1,5 +1,7 @@
 package net
 
+import "lib:proto"
+
 // Fetches a page. https://www.rfc-editor.org/rfc/rfc9112.html
 
 URL_BYTES_MOST    :: 2048 // our choice
@@ -46,10 +48,10 @@ get :: proc "contextless" (text: string) -> string {
 		if count == 0 {
 			return "The page moved to a URL that is too long"
 		}
-		s.data_count = 0
+		g_channel.data_count = 0
 		put("Moved to ")
 		put(string(g_url[which][:count]))
-		if !piece(.Note) {
+		if !chunk(.Note) {
 			return ""
 		}
 	}
@@ -189,7 +191,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	}
 	defer tcp_close(r.c)
 	if url.secure {
-		if problem = tls_open(r.c, url.host, s.unix_start + i64(now() / SECOND)); problem != "" {
+		if problem = tls_open(r.c, url.host, proto.g_start.clock.unix_start + i64(now() / SECOND)); problem != "" {
 			return
 		}
 	}
@@ -341,7 +343,7 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 	}
 
 	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
-	s.data_count = 0
+	g_channel.data_count = 0
 	left := i64(PAGE_BYTES_MOST)
 	switch {
 	case chunked: // https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
@@ -386,13 +388,13 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 			return why, ""
 		}
 	}
-	if s.data_count > 0 {
-		piece(.Body)
+	if g_channel.data_count > 0 {
+		chunk(.Body)
 	}
 	return "", ""
 }
 
-// Passes on so many bytes; what does not fill a piece stays in `data`. `done` if nobody wants more,
+// Passes on so many bytes; what does not fill a chunk stays in `data`. `done` if nobody wants more,
 // `whole` if all of them came.
 body_pass :: proc "contextless" (r: ^Reader, bytes: i64) -> (done, whole: bool) {
 	left := bytes
@@ -400,15 +402,15 @@ body_pass :: proc "contextless" (r: ^Reader, bytes: i64) -> (done, whole: bool) 
 		if r.at == r.count && !fill(r) {
 			return false, false
 		}
-		n := copy(s.data[s.data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
+		n := copy(g_channel.data[g_channel.data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
 		r.at += n
 		left -= i64(n)
-		s.data_count += u32(n)
-		if int(s.data_count) == len(s.data) {
-			if !piece(.Body) {
+		g_channel.data_count += u32(n)
+		if int(g_channel.data_count) == len(g_channel.data) {
+			if !chunk(.Body) {
 				return true, false
 			}
-			s.data_count = 0
+			g_channel.data_count = 0
 		}
 	}
 	return false, true

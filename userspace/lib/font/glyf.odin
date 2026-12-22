@@ -71,11 +71,11 @@ glyph_data :: proc "contextless" (f: ^Font, glyph: u32) -> (data: []u8, ok: bool
 	return f.glyf[start:end], true
 }
 
-// Adds the edges of `glyph`, placed by `t`, to the work.
+// Adds the edges of `glyph`, placed by `t`, to the scratch.
 // https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#glyph-headers
-outline :: proc "contextless" (f: ^Font, glyph: u32, size: i32, t: Transform, depth: int, work: ^Work) -> bool {
-	work.parts += 1
-	if depth > DEPTH_MOST || work.parts > PARTS_MOST {
+outline :: proc "contextless" (f: ^Font, glyph: u32, size: i32, t: Transform, depth: int, scratch: ^Scratch) -> bool {
+	scratch.parts += 1
+	if depth > DEPTH_MOST || scratch.parts > PARTS_MOST {
 		return false
 	}
 	data := glyph_data(f, glyph) or_return
@@ -86,7 +86,7 @@ outline :: proc "contextless" (f: ^Font, glyph: u32, size: i32, t: Transform, de
 		return false
 	}
 	if get_i16(data, 0) >= 0 {
-		return outline_simple(f, data, size, t, work)
+		return outline_simple(f, data, size, t, scratch)
 	}
 	at := 10
 	for {
@@ -138,7 +138,7 @@ outline :: proc "contextless" (f: ^Font, glyph: u32, size: i32, t: Transform, de
 		   max(abs(child.dx), abs(child.dy)) > SHIFT_MOST {
 			return false
 		}
-		outline(f, part, size, child, depth + 1, work) or_return
+		outline(f, part, size, child, depth + 1, scratch) or_return
 		if flags & MORE_PARTS == 0 {
 			return true
 		}
@@ -190,7 +190,7 @@ middle :: proc "contextless" (a, b: Point) -> Point {
 }
 
 // The points are read as they are needed: flags, x and y each have a place of their own.
-outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transform, work: ^Work) -> bool {
+outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transform, scratch: ^Scratch) -> bool {
 	contours := int(get_i16(data, 0))
 	if contours == 0 {
 		return true
@@ -202,8 +202,8 @@ outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transf
 		return false
 	}
 	points := int(get_u16(data, ends + 2 * contours - 2)) + 1
-	work.points += points
-	if work.points > POINTS_MOST {
+	scratch.points += points
+	if scratch.points > POINTS_MOST {
 		return false
 	}
 
@@ -250,12 +250,12 @@ outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transf
 					at, control, started, has_control = first, p, true, true
 				}
 			} else if on {
-				curve_add(work, at, control if has_control else middle(at, p), p) or_return
+				curve_add(scratch, at, control if has_control else middle(at, p), p) or_return
 				at, has_control = p, false
 			} else {
 				if has_control {
 					next := middle(control, p)
-					curve_add(work, at, control, next) or_return
+					curve_add(scratch, at, control, next) or_return
 					at = next
 				}
 				control, has_control = p, true
@@ -267,12 +267,12 @@ outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transf
 		if has_first_off {
 			if has_control {
 				next := middle(control, first_off)
-				curve_add(work, at, control, next) or_return
+				curve_add(scratch, at, control, next) or_return
 				at = next
 			}
 			control, has_control = first_off, true
 		}
-		curve_add(work, at, control if has_control else middle(at, first), first) or_return
+		curve_add(scratch, at, control if has_control else middle(at, first), first) or_return
 	}
 	return true
 }
@@ -282,7 +282,7 @@ A quadratic Bezier as straight edges. In n equal steps they stray at most d / 4n
 where d = |a - 2 control + b|; n is taken to keep that under 1/16 pixel. A straight line comes here
 with its middle as the control point, so d is next to nothing and it stays one edge.
 */
-curve_add :: proc "contextless" (work: ^Work, a, control, b: Point) -> bool {
+curve_add :: proc "contextless" (scratch: ^Scratch, a, control, b: Point) -> bool {
 	bend := abs(a.x - 2 * control.x + b.x) + abs(a.y - 2 * control.y + b.y)
 	n := i64(1)
 	for n < 64 && n * n * 64 < i64(bend) {
@@ -297,11 +297,11 @@ curve_add :: proc "contextless" (work: ^Work, a, control, b: Point) -> bool {
 		}
 		// A level edge crosses no line of samples.
 		if from.y != to.y {
-			if work.count == EDGES_MOST {
+			if scratch.count == EDGES_MOST {
 				return false
 			}
-			work.edges[work.count] = {from.x, from.y, to.x, to.y}
-			work.count += 1
+			scratch.edges[scratch.count] = {from.x, from.y, to.x, to.y}
+			scratch.count += 1
 		}
 		from = to
 	}

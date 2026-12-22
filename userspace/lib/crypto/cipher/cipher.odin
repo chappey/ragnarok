@@ -1,5 +1,5 @@
 // AES-128-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag. The caller owns the key.
-// Nuggets 4
+// Services 12
 package cipher
 
 import "base:intrinsics"
@@ -48,7 +48,7 @@ seal :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: 
 	return tag_make(k, nonce, extra, data)
 }
 
-// False, with `data` unchanged, if the tag is wrong. Nuggets 4.3
+// False, with `data` unchanged, if the tag is wrong. Services 12.3
 open :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool {
 	if len(data) > DATA_MOST {
 		return false

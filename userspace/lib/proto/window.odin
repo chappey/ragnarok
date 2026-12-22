@@ -1,0 +1,164 @@
+#+vet !unused-procedures
+package proto
+
+import "base:intrinsics"
+import "lib:sys"
+
+/*
+Windows: a program shares one region with the window manager, a Window and behind it its picture. It
+draws, and gets keys, the mouse and the size it should have. Services 5
+*/
+
+Event_Kind :: enum u8 {
+	None,
+	Key, // `code` is a HID usage
+	Button, // `code` is its number, x and y where the pointer is
+	Motion, // to where the pointer is now
+	Wheel, // y lines up
+	Blur, // the keys go elsewhere now, so none is down any more
+	Close, // the user asks for the end
+	Paste, // the user gives the text in `clip`
+}
+
+Event :: struct {
+	kind: Event_Kind,
+	code: u8,
+	down: bool,
+	x, y: i16,
+}
+
+EVENTS_MOST :: 256
+
+Events :: struct {
+	pushed: u64,
+	popped: u64,
+	items:  [EVENTS_MOST]Event,
+}
+
+CLIP_BYTES_MOST :: 64 * 1024 // our choice
+
+Clip :: struct {
+	count: u32,
+	bytes: [CLIP_BYTES_MOST]u8,
+}
+
+Window :: struct #align (4096) {
+	// By the window manager
+	events:        Events,
+	width, height: u32, // the size it should have
+	text_size:     u32, // pixels for one em
+	pasted:        Clip,
+	// By the program
+	drawn_width:   u32, // the size of the picture, whose rows follow each other without gaps
+	drawn_height:  u32,
+	changed:       u64, // rows, see window_change
+	title_count:   u32,
+	title:         [64]u8, // ASCII
+	copies:        u32, // rises when `copied` has something new for the clipboard
+	copied:        Clip,
+	asks:          u32, // rises to ask for a Paste, which only a trusted program that has the keys gets
+}
+
+pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB
+	return ([^]u32)(uintptr(w) + size_of(Window))
+}
+
+// False if the other side is far behind.
+event_push :: proc "contextless" (e: ^Events, event: Event) -> bool {
+	at := e.pushed
+	if at - intrinsics.atomic_load(&e.popped) >= EVENTS_MOST {
+		return false
+	}
+	e.items[at % EVENTS_MOST] = event
+	intrinsics.atomic_store(&e.pushed, at + 1)
+	return true
+}
+
+event_pop :: proc "contextless" (e: ^Events) -> (event: Event, ok: bool) {
+	at := e.popped
+	if at == intrinsics.atomic_load(&e.pushed) {
+		return
+	}
+	event = e.items[at % EVENTS_MOST]
+	intrinsics.atomic_store(&e.popped, at + 1)
+	return event, true
+}
+
+// Says that rows of the picture are new, which adds to what was not taken yet.
+window_change :: proc "contextless" (w: ^Window, top, end: int) {
+	old := intrinsics.atomic_load(&w.changed)
+	for {
+		new := u64(top) << 32 | u64(end)
+		if old != 0 {
+			new = min(new >> 32, old >> 32) << 32 | max(new & 0xFFFF_FFFF, old & 0xFFFF_FFFF)
+		}
+		seen, ok := intrinsics.atomic_compare_exchange_strong(&w.changed, old, new)
+		if ok {
+			return
+		}
+		old = seen
+	}
+}
+
+window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
+	rows := intrinsics.atomic_exchange(&w.changed, 0)
+	return int(rows >> 32), int(rows & 0xFFFF_FFFF)
+}
+
+// -- The program's side --
+
+g_window: ^Window
+g_window_peer: sys.Handle
+@(private)
+g_window_pixels: int // that fit
+
+window_open :: proc "contextless" (m: ^Message) {
+	g_window, g_window_peer = connect(Window, m), m.peer
+	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
+}
+
+// Takes on the size that the window manager wants. `new`: the picture is another one, all of it to draw.
+// Not ok while there is no size.
+window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
+	w := g_window
+	width, height = int(intrinsics.volatile_load(&w.width)), int(intrinsics.volatile_load(&w.height))
+	if width <= 0 || height <= 0 || width > 1 << 15 || height > 1 << 15 || width * height > g_window_pixels {
+		return
+	}
+	new = width != int(w.drawn_width) || height != int(w.drawn_height)
+	if new {
+		intrinsics.volatile_store(&w.drawn_width, 0) // so that no row is read at the wrong width
+		w.drawn_height = u32(height)
+		intrinsics.volatile_store(&w.drawn_width, u32(width))
+	}
+	return width, height, new, true
+}
+
+// Shows what was drawn since the last time.
+window_show :: proc "contextless" (top, end: int) {
+	window_change(g_window, top, end)
+	sys.event_raise(g_window_peer)
+}
+
+window_title :: proc "contextless" (text: string) {
+	g_window.title_count = u32(copy(g_window.title[:], text))
+}
+
+// Offers text to the clipboard.
+clip_copy :: proc "contextless" (text: []u8) {
+	w := g_window
+	w.copied.count = u32(copy(w.copied.bytes[:], text))
+	intrinsics.atomic_add(&w.copies, 1)
+	sys.event_raise(g_window_peer)
+}
+
+// Asks for what is on the clipboard, which comes as a Paste.
+clip_request :: proc "contextless" () {
+	intrinsics.atomic_add(&g_window.asks, 1)
+	sys.event_raise(g_window_peer)
+}
+
+// What came with a Paste.
+clip_pasted :: proc "contextless" () -> []u8 {
+	return g_window.pasted.bytes[:min(g_window.pasted.count, CLIP_BYTES_MOST)]
+}

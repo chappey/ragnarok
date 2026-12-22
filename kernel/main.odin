@@ -103,7 +103,7 @@ kernel_main :: proc "c" () -> ! {
 
 	thread.init()
 	task.init()
-	if klib.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &input.g_arrived)) {
+	if klib.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &g_console_wake)) {
 		klib.serial_interrupts_on()
 	}
 	klib.log_prefix("INFO")
@@ -120,7 +120,7 @@ kernel_main :: proc "c" () -> ! {
 	klib.log_puts(" devices\n")
 
 	nvme.init()
-	input.init()
+	input.init(&g_console_wake)
 	xhci.init()
 	usb.start()
 	hda.init()
@@ -131,13 +131,6 @@ kernel_main :: proc "c" () -> ! {
 		fb.pixels = nil
 	}
 	display.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
-	display.con_init()
 	display.clock_init()
-	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
-	display.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
-	net_start()
-	desktop_start()
-	files_start() // nuggets last, as they share the page tables the kernel has now
-	pipeline_start()
-	monitor_run()
+	hardware_run()
 }

@@ -87,7 +87,7 @@ One producer handing items to one consumer: an interrupt to a thread, or one cor
 - **5.4 Cost:** constant. It never waits. The other side's line is read only when the ring looks full or empty.
 - **5.5 Full:** `ring_push` returns false, and the new item is lost unless the caller keeps it.
 
-Between the kernel and a nugget, each side's count is in shared memory, but the kernel keeps its own and checks the other's (Drivers 11.3).
+Between the kernel and a program, each side's count is in shared memory, but the kernel keeps its own and checks the other's (Drivers 11.3).
 
 Two things that look like this are not. The log overwrites its oldest bytes. NVMe and xHCI queues mark entries with a phase or cycle bit, so they stay with their drivers.
 

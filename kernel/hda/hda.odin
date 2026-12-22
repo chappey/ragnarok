@@ -338,7 +338,7 @@ run :: proc "contextless" () -> ! {
 			playing := int(arch.mmio_read32(g_stream + SD_LPIB) % BUFFER_BYTES / PERIOD_BYTES)
 			for next != playing {
 				period := g_frames[next * frames:][:frames]
-				taken := audio.take(period)
+				taken := audio.read(period)
 				for &frame in period[taken:] {
 					frame = {}
 				}
@@ -356,7 +356,4 @@ run :: proc "contextless" () -> ! {
 	}
 	klib.log_line("WARN", "Audio: the stream stopped moving")
 	audio.close()
-	for {
-		thread.wait(&g_interrupt)
-	}
 }

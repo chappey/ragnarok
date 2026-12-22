@@ -3,7 +3,7 @@ package net
 // Text for the kernel to print goes to the end of `data`; what does not fit is lost.
 
 put :: proc "contextless" (text: string) {
-	s.data_count += u32(copy(s.data[s.data_count:], text))
+	g_channel.data_count += u32(copy(g_channel.data[g_channel.data_count:], text))
 }
 
 put_number :: proc "contextless" (value: u64, base: u64 = 10) {

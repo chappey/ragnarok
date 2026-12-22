@@ -1,5 +1,5 @@
 /*
-TrueType outlines from an OpenType file, drawn as coverage. Nuggets 7. The caller owns the file and
+TrueType outlines from an OpenType file, drawn as coverage. Services 15. The caller owns the file and
 all memory; the file is hostile, and every read of it is checked. Fixed point throughout.
 */
 package font

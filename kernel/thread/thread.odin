@@ -12,7 +12,7 @@ import "kernel:interrupt"
 import "kernel:memory"
 
 @(private)
-THREADS_MOST :: 32 // our choice: those of the kernel itself, besides one idle thread a core
+THREADS_MOST :: 48 // our choice: those of the kernel itself, besides one idle thread a core
 @(private)
 SLICE_US :: 10_000 // our choice: how long a thread runs while an equal one waits
 

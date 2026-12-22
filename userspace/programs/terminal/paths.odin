@@ -1,8 +1,6 @@
-package kernel
+package terminal
 
-import "kernel:block"
-import "kernel:display"
-import files "lib:proto/fs"
+import "lib:proto"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
 // partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.
@@ -10,8 +8,8 @@ import files "lib:proto/fs"
 FOLDERS_DEEP_MOST :: 32 // our choice
 
 Path :: struct {
-	number: u64, // of the partition
-	bytes:  [files.PATH_BYTES_MOST]u8, // from its top, without . and .. and empty parts
+	volume: u32, // the number of its partition
+	bytes:  [proto.PATH_BYTES_MOST]u8, // from its top, without . and .. and empty parts
 	count:  int,
 }
 
@@ -19,12 +17,23 @@ g_folder: Path // the current one
 
 // Begins at the top of the first partition that is ours, if there is one.
 folder_start :: proc "contextless" () {
-	for number in u64(0) ..< block.PARTITIONS_MOST {
-		if p, there := block.partition_at(number); there && block.is_writable(p) {
-			g_folder.number = number
-			return
+	found := false
+	for f in g_files {
+		if f.channel != nil && f.writable && (!found || f.volume < g_folder.volume) {
+			g_folder.volume, found = f.volume, true
 		}
 	}
+}
+
+// The connection to its volume, or nil.
+files_of :: proc "contextless" (p: ^Path) -> ^proto.Files {
+	for &f in g_files {
+		if f.channel != nil && f.volume == p.volume {
+			return &f
+		}
+	}
+	error_write("No volume with that number, or none that can be read\n")
+	return nil
 }
 
 path_text :: proc "contextless" (p: ^Path) -> string {
@@ -38,8 +47,8 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 		digits += 1
 	}
 	if digits > 0 && digits < len(text) && text[digits] == ':' {
-		number, _ := parse_u64(text[:digits], 10)
-		p.number, p.count = number, 0
+		number, _ := parse_u64(text[:digits])
+		p.volume, p.count = u32(min(number, u64(max(u32)))), 0
 		rest = text[digits + 1:]
 	} else {
 		p^ = g_folder
@@ -61,7 +70,7 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 			}
 		case:
 			if !path_add(p, part) {
-				return complain("That path is too long\n")
+				return error_write("That path is too long\n")
 			}
 		}
 	}
@@ -154,7 +163,7 @@ Walk :: struct {
 	inside:       bool, // of a folder that is named, report what is in it instead
 	// What was found: where it is, its name as typed, and what it is
 	using path:   Path,
-	shown:        [files.PATH_BYTES_MOST + 32]u8,
+	shown:        [proto.PATH_BYTES_MOST + 32]u8,
 	shown_count:  int,
 	is_directory: bool,
 	size:         u64,
@@ -175,7 +184,7 @@ walk_name :: proc "contextless" (w: ^Walk) -> string {
 
 // False at the end, and after an error, which it tells.
 walk_next :: proc "contextless" (w: ^Walk) -> bool {
-	for !tools_over() {
+	for !line_over() {
 		if w.depth == 0 {
 			if len(w.words) == 0 {
 				return false
@@ -187,12 +196,12 @@ walk_next :: proc "contextless" (w: ^Walk) -> bool {
 				w.pattern, word = word[last:], word[:last]
 			}
 			if len(word) > len(w.shown) {
-				return complain("That path is too long\n")
+				return error_write("That path is too long\n")
 			}
 			path_find(&w.path, word) or_return
 			w.shown_count = copy(w.shown[:], word)
-			path_open(&w.path) or_return
-			w.is_directory, w.size = bool(g_reader.shared.is_directory), g_reader.shared.size
+			c := path_open(&w.path) or_return
+			w.is_directory, w.size = bool(c.is_directory), c.size
 			if w.is_directory && (w.within || w.inside || w.pattern != "") {
 				walk_into(w) or_return
 				if w.pattern != "" || w.inside || !w.folders {
@@ -200,7 +209,7 @@ walk_next :: proc "contextless" (w: ^Walk) -> bool {
 				}
 			}
 			if w.pattern != "" {
-				return complain("Not a folder: ", word, "\n")
+				return error_write("Not a folder: ", word, "\n")
 			}
 			return true
 		}
@@ -211,17 +220,20 @@ walk_next :: proc "contextless" (w: ^Walk) -> bool {
 			path_open(&w.path) or_return
 			w.is_open = true
 		}
-		s := g_reader.shared
+		f := files_of(&w.path)
+		if f == nil {
+			return false
+		}
+		s := f.channel
 		s.offset = level.at
-		files_ask(g_reader, .Next) or_return
-		if s.error != .None {
-			if s.error != .Not_Found {
-				return files_good(s.error)
+		if error := proto.fs_call(f, .Next); error != .None {
+			if error != .Not_Found {
+				return check_status(error)
 			}
 			w.depth -= 1
 			w.is_open = false
 			if w.depth == 0 && w.pattern != "" && !w.matched {
-				return complain("Nothing is called ", w.pattern, "\n")
+				return error_write("Nothing is called ", w.pattern, "\n")
 			}
 			continue
 		}
@@ -233,7 +245,7 @@ walk_next :: proc "contextless" (w: ^Walk) -> bool {
 		w.is_directory, w.size = bool(s.is_directory), s.size
 		w.matched = true
 		if !path_add(&w.path, name) || w.shown_count + 1 + len(name) > len(w.shown) {
-			return complain("A path is too long\n")
+			return error_write("A path is too long\n")
 		}
 		if n := w.shown_count; n > 0 && w.shown[n - 1] != '/' && w.shown[n - 1] != ':' {
 			w.shown[n] = '/'
@@ -254,16 +266,16 @@ walk_next :: proc "contextless" (w: ^Walk) -> bool {
 walk_open :: proc "contextless" (w: ^Walk) -> bool {
 	w.is_open = false
 	if w.is_directory {
-		return complain("A folder: ", walk_name(w), "\n")
+		return error_write("A folder: ", walk_name(w), "\n")
 	}
-	path_open(&w.path) or_return
-	w.size = g_reader.shared.size
+	c := path_open(&w.path) or_return
+	w.size = c.size
 	return true
 }
 
 walk_into :: proc "contextless" (w: ^Walk) -> bool {
 	if w.depth == len(w.levels) {
-		return complain("Folders are more than 32 deep\n")
+		return error_write("Folders are more than 32 deep\n")
 	}
 	w.levels[w.depth] = {w.count, w.shown_count, 0}
 	w.depth += 1
@@ -271,26 +283,3 @@ walk_into :: proc "contextless" (w: ^Walk) -> bool {
 	return true
 }
 
-// Prints the current folder, or goes to another.
-monitor_cd :: proc "contextless" (args: []string) {
-	@(static) to: Path
-	if len(args) > 1 {
-		complain("Usage: cd [folder]\n")
-		return
-	}
-	if len(args) == 1 {
-		if !path_find(&to, args[0]) || !path_open(&to) {
-			return
-		}
-		if !g_reader.shared.is_directory {
-			complain("Not a folder\n")
-			return
-		}
-		g_folder = to
-		return
-	}
-	display.out_put_u64(g_folder.number)
-	display.out_puts(":/")
-	put_text(g_folder.bytes[:g_folder.count])
-	display.out_putc('\n')
-}

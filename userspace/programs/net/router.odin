@@ -93,7 +93,7 @@ solicit :: proc "contextless" (from, target: Address) {
 	length := 24
 	if from != {} {
 		p.body[24], p.body[25] = 1, 1 // our MAC address follows
-		copy(p.body[26:], s.mac[:])
+		copy(p.body[26:], g_card.mac[:])
 		length = 32
 	}
 	packet_send(&p, length)
@@ -150,7 +150,7 @@ ndp_in :: proc "contextless" (from, to: Address, body: []u8) {
 			p.body[4] = 0x60 if from != {} else 0x20 // solicited, override
 			copy(p.body[8:], target[:])
 			p.body[24], p.body[25] = 2, 1
-			copy(p.body[26:], s.mac[:])
+			copy(p.body[26:], g_card.mac[:])
 			packet_send(&p, 32)
 		}
 	case ROUTER_ADVERTISE:

@@ -1,6 +1,6 @@
 package fat
 
-import shared "lib:proto/fs"
+import "lib:proto"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {
@@ -13,7 +13,7 @@ Dir :: struct {
 // What dir_next found. Characters that are not ASCII are '?'. Drivers 10.3
 Entry :: struct {
 	file:        File,
-	name_bytes:  [shared.NAME_BYTES_MOST]u8, // the long name, or else the short one
+	name_bytes:  [proto.NAME_BYTES_MOST]u8, // the long name, or else the short one
 	name_count:  int,
 	short_bytes: [12]u8, // 8.3
 	short_count: int,
@@ -107,7 +107,7 @@ long_add :: proc "contextless" (set: ^Long_Set, l: ^Long_Entry, e: ^Entry) {
 		if unit == 0 && last { // the name ends here, and 0xFFFF fills the rest
 			break
 		}
-		if unit == 0 || unit == 0xFFFF || start + used >= shared.NAME_BYTES_MOST {
+		if unit == 0 || unit == 0xFFFF || start + used >= proto.NAME_BYTES_MOST {
 			set^ = {}
 			return
 		}
@@ -180,11 +180,8 @@ name_matches :: proc "contextless" (a, b: string) -> bool {
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
 // A name matches the long or the short one of an entry.
-open :: proc "contextless" (path: string) -> shared.Error {
+open :: proc "contextless" (path: string) -> proto.Fs_Error {
 	g_dir = {}
-	if !volume_open() {
-		return .No_Volume
-	}
 	g_dir.file = {first = g_volume.root, is_directory = true}
 	start := 0
 	for end in 0 ..= len(path) {

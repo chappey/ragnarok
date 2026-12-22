@@ -1,0 +1,343 @@
+package terminal
+
+import "base:intrinsics"
+import "lib:font"
+import "lib:proto"
+import "lib:sys"
+import "lib:theme"
+
+/*
+What is shown: all that was printed, in one long row of characters that the window breaks into lines
+as wide as it is now. Without a window it goes to COM1.
+*/
+
+HISTORY :: 1 << 17 // our choice: characters
+LINES   :: 1 << 13 // and lines
+#assert(HISTORY & (HISTORY - 1) == 0)
+
+Ink :: enum u8 {
+	Plain,
+	Typed,
+	Prompt,
+	Error,
+	Folder,
+}
+
+Glyph :: struct {
+	character: rune,
+	ink:       Ink,
+}
+
+g_grid: font.Grid
+g_glyphs: [HISTORY]Glyph // at their number modulo that
+g_lines: [LINES]u64 // where each begins
+g_top_line: u64 // after a clear, lines above it are only seen by scrolling
+g_line_count: u64 // the last one is where output goes
+g_end: u64 // of the glyphs
+g_at: u64 // where the next one goes, in the last line
+g_ink: Ink
+g_above: int // rows that the view is scrolled up
+g_changed := true
+g_places: [font.CELLS_MOST]u64 // the glyph in each cell
+g_dragging: bool
+g_drag_from, g_drag_to: u64 // the selection, both within it; none if g_selected is false
+g_selected: bool
+
+g_out: proc "contextless" (data: []u8) // where commands print instead: into a pipe or a file
+
+screen_open :: proc "contextless" () {
+	g_grid.padding = theme.PADDING
+	if !font.text_open(&g_grid.renderer, proto.font_map(), int(clamp(g_window.text_size, 8, 48))) {
+		proto.exit("There is no font")
+	}
+	g_line_count = 1
+}
+
+screen_clear :: proc "contextless" () {
+	if g_window == nil {
+		show_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
+		return
+	}
+	g_lines[g_line_count % LINES] = g_end
+	g_line_count += 1
+	g_at = g_end
+	// The view begins here, until there is more than fits.
+	g_top_line = g_line_count - 1
+	g_changed = true
+}
+
+out_color :: proc "contextless" (ink: Ink) {
+	g_ink = ink
+}
+
+// -- For commands: the screen, or a pipe or file --
+
+out_putc :: proc "contextless" (c: u8) {
+	if g_out != nil {
+		g_out({c})
+	} else {
+		show_putc(c)
+	}
+}
+
+out_puts :: proc "contextless" (s: string) {
+	if g_out != nil {
+		g_out(transmute([]u8)s)
+	} else {
+		show_puts(s)
+	}
+}
+
+// Text from outside.
+out_text :: proc "contextless" (text: []u8) {
+	if g_out != nil {
+		g_out(text)
+	} else {
+		show_text(text)
+	}
+}
+
+out_u64 :: proc "contextless" (value: u64, width := 0) {
+	buffer: [20]u8
+	text := proto.format_u64(&buffer, value)
+	for _ in len(text) ..< width {
+		out_putc(' ')
+	}
+	out_puts(text)
+}
+
+out_hex :: proc "contextless" (value: u64, digits: int) {
+	letters := "0123456789abcdef"
+	for i := digits - 1; i >= 0; i -= 1 {
+		out_putc(letters[value >> u64(i * 4) & 15])
+	}
+}
+
+// -- The screen itself --
+
+show_puts :: proc "contextless" (s: string) {
+	for i in 0 ..< len(s) {
+		show_putc(s[i])
+	}
+}
+
+show_putc :: proc "contextless" (c: u8) {
+	if g_serial != nil {
+		if c == '\n' {
+			serial_put('\r')
+		}
+		serial_put(c)
+		sys.event_raise(g_serial_notify)
+	}
+	if g_window != nil {
+		show_glyph(rune(c))
+	}
+}
+
+serial_put :: proc "contextless" (c: u8) {
+	s := g_serial
+	for s.put.count - intrinsics.atomic_load(&s.put_read.count) >= proto.SERIAL_BYTES {
+		sys.event_raise(g_serial_notify)
+		proto.wake_wait()
+	}
+	s.put_bytes[s.put.count % proto.SERIAL_BYTES] = c
+	intrinsics.atomic_store(&s.put.count, s.put.count + 1)
+}
+
+show_glyph :: proc "contextless" (c: rune) {
+	g_changed = true
+	switch c {
+	case '\b':
+		if g_at > g_lines[(g_line_count - 1) % LINES] {
+			g_at -= 1
+		}
+		return
+	case '\n':
+		g_at = g_end
+	case '\t':
+		for {
+			show_glyph(' ')
+			if (g_at - g_lines[(g_line_count - 1) % LINES]) % 8 == 0 {
+				return
+			}
+		}
+	}
+	g_glyphs[g_at % HISTORY] = {c, g_ink}
+	g_at += 1
+	g_end = max(g_end, g_at)
+	if c == '\n' {
+		g_lines[g_line_count % LINES] = g_end
+		g_line_count += 1
+	}
+}
+
+// What can be shown of some bytes: UTF-8 in a window, ASCII at COM1.
+// https://www.rfc-editor.org/rfc/rfc3629.html#section-3
+show_text :: proc "contextless" (text: []u8) {
+	@(static) partial: rune
+	@(static) more: int
+	for c in text {
+		switch {
+		case c == '\n' || c == '\t' || (c >= 0x20 && c <= 0x7E): show_putc(c)
+		case c == '\r':
+		case c & 0xC0 == 0x80:
+			partial = partial << 6 | rune(c & 0x3F)
+			more -= 1
+			if more == 0 && g_window != nil {
+				show_glyph(partial if partial >= 0xA0 && partial <= 0x10FFFF else 0xFFFD)
+			}
+			continue
+		case c >= 0xC0:
+			more = 1 if c < 0xE0 else 2 if c < 0xF0 else 3
+			partial = rune(c & (0x3F >> u8(more)))
+			if g_window == nil {
+				show_putc('?')
+			}
+			continue
+		case: show_putc('.')
+		}
+		more = 0
+	}
+}
+
+rows_of :: proc "contextless" (number: u64) -> int {
+	from := g_lines[number % LINES]
+	end := g_lines[(number + 1) % LINES] - 1 if number + 1 < g_line_count else g_end
+	return int(end - from) / g_grid.columns + 1
+}
+
+// The oldest line that is still whole.
+line_first :: proc "contextless" () -> u64 {
+	number := g_line_count - min(g_line_count, LINES - 1)
+	for number + 1 < g_line_count && g_lines[number % LINES] + HISTORY <= g_end {
+		number += 1
+	}
+	return number
+}
+
+screen_scroll :: proc "contextless" (rows: int) {
+	g_above = max(g_above + rows, 0)
+	g_changed = true
+}
+
+screen_draw :: proc "contextless" () {
+	if g_window == nil {
+		return
+	}
+	width, height, new, ok := proto.window_resize()
+	if !ok || (!new && !g_changed && g_grid.columns != 0) {
+		return
+	}
+	g_changed = false
+	target := font.Target{proto.pixels(g_window), width, width, height}
+	if new || g_grid.columns == 0 {
+		font.grid_resize(&g_grid, target, theme.BG)
+	}
+	font.grid_clear(&g_grid, theme.FG, theme.BG)
+
+	// Up from the end until the rows are full
+	oldest := line_first()
+	number, rows := g_line_count - 1, 0
+	want := g_grid.rows + g_above
+	least := oldest if g_above > 0 else max(oldest, g_top_line)
+	for {
+		rows += rows_of(number)
+		if rows >= want || number <= least {
+			break
+		}
+		number -= 1
+	}
+	g_above = min(g_above, max(rows - g_grid.rows, 0))
+	row := min(g_grid.rows + g_above - rows, 0) // the first rows of that line may not fit
+	if rows < g_grid.rows {
+		row = 0
+	}
+	for &place in g_places[:g_grid.columns * g_grid.rows] {
+		place = g_end
+	}
+	from, to := min(g_drag_from, g_drag_to), max(g_drag_from, g_drag_to)
+	@(static, rodata) colors := [Ink]u32{.Plain = theme.FG, .Typed = theme.FG_HI, .Prompt = theme.ACCENT, .Error = theme.ERR, .Folder = theme.ACCENT}
+	for ; number < g_line_count && row < g_grid.rows; number += 1 {
+		start := g_lines[number % LINES]
+		end := g_lines[(number + 1) % LINES] if number + 1 < g_line_count else g_end + 1
+		for at in start ..< end {
+			y, x := row + int(at - start) / g_grid.columns, int(at - start) % g_grid.columns
+			if y < 0 || y >= g_grid.rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count) {
+				continue
+			}
+			i := y * g_grid.columns + x
+			cell := &g_grid.wanted[i]
+			g_places[i] = at
+			if at < g_end {
+				glyph := g_glyphs[at % HISTORY]
+				cell.character, cell.color = glyph.character if glyph.character != '\n' else ' ', colors[glyph.ink]
+			}
+			if g_selected && at >= from && at <= to {
+				cell.ground = theme.SELECTED
+			}
+			if at == g_at && number + 1 == g_line_count && !g_busy {
+				cell.cursor, cell.color = .Block, theme.FG_HI
+			}
+		}
+		row += rows_of(number)
+	}
+	top, bottom := font.grid_show(&g_grid, target)
+	if new {
+		top, bottom = 0, height
+	}
+	if bottom > 0 {
+		proto.window_show(top, bottom)
+	}
+}
+
+// Selects with the left button, and copies that once it is let go.
+screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
+	if g_window == nil || g_grid.columns == 0 {
+		return
+	}
+	was := g_dragging
+	g_dragging = down
+	if !was && !down {
+		return
+	}
+	if event.kind != .Blur {
+		x := clamp((int(event.x) - g_grid.padding) / g_grid.width, 0, g_grid.columns - 1)
+		y := clamp((int(event.y) - g_grid.padding) / g_grid.height, 0, g_grid.rows - 1)
+		at := g_places[y * g_grid.columns + x]
+		for left := x; left > 0 && at == g_end; left -= 1 { // behind the end of a line
+			at = g_places[y * g_grid.columns + left - 1]
+		}
+		if !was {
+			g_drag_from, g_selected = at, false
+		} else if at != g_drag_from {
+			g_selected = true
+		}
+		g_drag_to = at
+		g_changed = true
+	}
+	if was && !down && g_selected {
+		@(static) bytes: [proto.CLIP_BYTES_MOST]u8
+		count := 0
+		for at in max(min(g_drag_from, g_drag_to), g_end - min(g_end, HISTORY)) ..< min(max(g_drag_from, g_drag_to) + 1, g_end) {
+			if count + 4 > len(bytes) {
+				break
+			}
+			count += utf8_put(bytes[count:], g_glyphs[at % HISTORY].character)
+		}
+		proto.clip_copy(bytes[:count])
+	}
+}
+
+utf8_put :: proc "contextless" (to: []u8, c: rune) -> int {
+	if c < 0x80 {
+		to[0] = u8(c)
+		return 1
+	}
+	more := 1 if c < 0x800 else 2 if c < 0x10000 else 3
+	for i in 0 ..= more {
+		to[i] = 0x80 | u8(c >> u32(6 * (more - i))) & 0x3F
+	}
+	@(static, rodata) marks := [4]u8{0, 0xC0, 0xE0, 0xF0}
+	to[0] = marks[more] | u8(c >> u32(6 * more))
+	return more + 1
+}

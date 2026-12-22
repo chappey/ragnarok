@@ -1,0 +1,170 @@
+package wm
+
+import "lib:keys"
+import "lib:proto"
+
+// Keys and the mouse. HID Usage Tables 1.7, 10
+
+KEY_C             :: 0x06
+KEY_E             :: 0x08
+KEY_F             :: 0x09
+KEY_H             :: 0x0B
+KEY_J             :: 0x0D
+KEY_K             :: 0x0E
+KEY_L             :: 0x0F
+KEY_O             :: 0x12
+KEY_Q             :: 0x14
+KEY_R             :: 0x15
+KEY_V             :: 0x19
+KEY_1             :: 0x1E // up to 9, then 0
+KEY_ESCAPE        :: 0x29
+KEY_TAB           :: 0x2B
+KEY_BRACKET_LEFT  :: 0x2F
+KEY_BRACKET_RIGHT :: 0x30
+KEY_SLASH         :: 0x38
+KEY_MODIFIERS     :: 0xE0 // control, shift, alt and GUI, first left, then right
+CONTROL :: u8(0x11)
+SHIFT   :: u8(0x22)
+SUPER   :: u8(0x88)
+
+g_events: ^proto.Events
+g_repeat_key: u8 // a keybind that is held down
+g_repeat_us: u64 // when it works again; 0: never
+
+handle :: proc "contextless" (event: proto.Event) {
+	#partial switch event.kind {
+	case .Key:
+		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
+			bit := u8(1) << (event.code - KEY_MODIFIERS)
+			g_modifiers = g_modifiers | bit if event.down else g_modifiers &~ bit
+			g_repeat_us = 0
+		} else if !event.down && event.code == g_repeat_key {
+			g_repeat_us = 0
+		} else if event.down && g_modifiers & SUPER != 0 {
+			handle_keybind(event.code)
+			return
+		}
+		c := keys.text(&g_typing, event.code, event.down, proto.now_us())
+		if g_menu != .None {
+			menu_key(c)
+			return
+		}
+		g_typing.repeat_us = 0
+		send(key_window(), event)
+	case .Motion:
+		was := g_pointer
+		g_pointer = {clamp(was.x + int(event.x), 0, g_screen.w - 1), clamp(was.y + int(event.y), 0, g_screen.h - 1)}
+		dirty_add(pointer_rect(was))
+		dirty_add(pointer_rect(g_pointer))
+		if g_menu != .None {
+			return
+		}
+		if w := window_at(g_pointer); w >= 0 && w != focused() && g_held == 0 && g_overlay < 0 {
+			focus(w)
+		}
+		send_pointer(event)
+	case .Button:
+		g_held = max(g_held + (1 if event.down else -1), 0)
+		if g_menu != .None {
+			if event.down {
+				menu_close()
+			}
+			return
+		}
+		if event.down {
+			bar_click(g_pointer)
+		}
+		send_pointer(event)
+	case .Wheel:
+		if g_menu == .None {
+			send_pointer(event)
+		}
+	}
+}
+
+keys_repeat :: proc "contextless" (now: u64) {
+	if g_repeat_us != 0 && now >= g_repeat_us {
+		handle_keybind(g_repeat_key)
+		g_repeat_us = now + 40_000 // our choice
+	}
+	if c := keys.text_repeat(&g_typing, now); c != 0 && g_menu != .None {
+		menu_key(c)
+	}
+}
+
+// Does what a key with Super stands for.
+handle_keybind :: proc "contextless" (key: u8) {
+	shift, control := g_modifiers & SHIFT != 0, g_modifiers & CONTROL != 0
+	w := focused()
+	menu := g_menu
+	menu_close()
+	switch key {
+	case KEY_Q: request_add({op = .Run, name = "terminal"})
+	case KEY_E: request_add({op = .Run, name = "files"})
+	case KEY_R:
+		if g_overlay >= 0 {
+			send(g_overlay, {kind = .Close})
+		} else {
+			request_add({op = .Run, name = "launcher", flags = {.Overlay}})
+		}
+	case KEY_C:
+		if to := key_window(); to >= 0 && shift {
+			request_add({op = .Stop, id = g_windows[to].id})
+		} else {
+			send(to, {kind = .Close})
+		}
+	case KEY_F:
+		if w >= 0 {
+			want := Full.Maximized if shift else Full.Fullscreen
+			g_full[g_workspace] = .None if g_full[g_workspace] == want else want
+			arrange()
+		}
+	case KEY_O:
+		if w >= 0 {
+			if above := g_nodes[g_leaf[w]].parent; above != 0 {
+				g_nodes[above].stacked = !g_nodes[above].stacked
+				arrange()
+			}
+		}
+	case KEY_H, KEY_J, KEY_K, KEY_L:
+		direction := [2]int{-1, 0} if key == KEY_H else {0, 1} if key == KEY_J else {0, -1} if key == KEY_K else {1, 0}
+		if control {
+			tile_resize(w, direction)
+			if g_repeat_us == 0 {
+				g_repeat_key, g_repeat_us = key, proto.now_us() + 400_000 // our choice
+			}
+		} else if to := neighbor(w, direction); to >= 0 {
+			if shift {
+				tiles_swap(w, to)
+				arrange()
+			} else {
+				focus(to)
+			}
+		}
+	case KEY_1 ..< KEY_1 + WORKSPACES:
+		workspace := int(key - KEY_1)
+		if !shift {
+			workspace_switch(workspace)
+		} else if w >= 0 && workspace != g_workspace {
+			tile_remove(w)
+			tile_add(w, workspace)
+			arrange()
+		}
+	case KEY_TAB:           workspace_switch(g_workspace_before)
+	case KEY_BRACKET_LEFT:  workspace_switch((g_workspace + WORKSPACES - 1) % WORKSPACES)
+	case KEY_BRACKET_RIGHT: workspace_switch((g_workspace + 1) % WORKSPACES)
+	case KEY_V:
+		if shift && menu != .Clipboard {
+			menu_show(.Clipboard)
+		}
+	case KEY_ESCAPE:
+		if menu != .Power {
+			menu_show(.Power)
+		}
+	case KEY_SLASH:
+		if menu != .Keybinds {
+			menu_show(.Keybinds)
+		}
+	}
+}
+#assert(WORKSPACES == 10)

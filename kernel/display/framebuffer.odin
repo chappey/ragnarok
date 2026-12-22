@@ -2,8 +2,7 @@ package display
 
 import "kernel:arch"
 
-// What the console draws on: the picture of its window, or the framebuffer itself without a desktop and
-// in a panic. That is write-combining, so it is only ever written. A read is very slow.
+// The framebuffer. It is write-combining, so it is only ever written. A read is very slow.
 
 @(private)
 GLYPH :: 8 // the font's width and height
@@ -21,8 +20,6 @@ Picture :: struct {
 
 @(private)
 g_screen: Picture
-@(private)
-g_fb: Picture // the one in use
 @(private)
 g_scale: u32 // pixels per font pixel, each way
 
@@ -53,7 +50,6 @@ gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_fir
 		return
 	}
 	g_screen = {base, width, height, pitch, red_first}
-	g_fb = g_screen
 	g_scale = max((height + 300) / 600, 1)
 	for y in 0 ..< int(height) {
 		for x in 0 ..< int(width) {
@@ -66,28 +62,22 @@ gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_fir
 @(private)
 gfx_color :: proc "contextless" (index: u8) -> u32 {
 	color := g_palette[index & 15]
-	return color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16 if g_fb.red_first else color
+	return color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16 if g_screen.red_first else color
 }
 
-// Draws the cell in column `cx` of row `cy`, which the caller keeps inside the screen.
+// Draws a character in column `cx` of row `cy`, which the caller keeps inside the screen.
 @(private)
-cell_draw :: proc "contextless" (cx, cy: int, cell: Console_Cell, cursor: bool) {
+cell_draw :: proc "contextless" (cx, cy: int, c, foreground, background: u8) {
 	scale := int(g_scale)
+	fg, bg := gfx_color(foreground), gfx_color(background)
 	for row in 0 ..< LINE * scale {
 		bits: u8
-		fg := gfx_color(cell.fg)
-		bg := gfx_color(cell.bg)
-		if cursor && row / scale >= LINE - 2 {
-			bits, fg = 0xFF, gfx_color(COL_YELLOW)
-		} else if row / scale < GLYPH && cell.ch >= FONT_8X8_FIRST && cell.ch <= FONT_8X8_LAST {
-			bits = g_font8x8[cell.ch - FONT_8X8_FIRST][row / scale]
+		if row / scale < GLYPH && c >= FONT_8X8_FIRST && c <= FONT_8X8_LAST {
+			bits = g_font8x8[c - FONT_8X8_FIRST][row / scale]
 		}
-		line := g_fb.base[(cy * LINE * scale + row) * int(g_fb.pitch) + cx * GLYPH * scale:]
-		for col in 0 ..< GLYPH {
-			color := fg if bits & (1 << u32(col)) != 0 else bg
-			for i in 0 ..< scale {
-				line[col * scale + i] = color
-			}
+		line := g_screen.base[(cy * LINE * scale + row) * int(g_screen.pitch) + cx * GLYPH * scale:]
+		for x in 0 ..< GLYPH * scale {
+			line[x] = fg if bits & (1 << u32(x / scale)) != 0 else bg
 		}
 	}
 }

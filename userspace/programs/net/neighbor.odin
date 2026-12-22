@@ -98,8 +98,8 @@ arp_send :: proc "contextless" (operation: u16be, mac: [6]u8, to: Address) {
 	if frame == nil {
 		return
 	}
-	(^Ethernet)(raw_data(frame))^ = {255 if operation == 1 else mac, s.mac, TYPE_ARP}
-	(^Arp)(raw_data(frame[ETHERNET_BYTES:]))^ = {1, TYPE_IPV4, 6, 4, operation, s.mac, g_v4.address, mac, v4_of(to)}
+	(^Ethernet)(raw_data(frame))^ = {255 if operation == 1 else mac, g_card.mac, TYPE_ARP}
+	(^Arp)(raw_data(frame[ETHERNET_BYTES:]))^ = {1, TYPE_IPV4, 6, 4, operation, g_card.mac, g_v4.address, mac, v4_of(to)}
 	frame_send(ETHERNET_BYTES + size_of(Arp))
 }
 

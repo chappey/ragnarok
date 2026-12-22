@@ -71,7 +71,7 @@ packet_begin_from :: proc "contextless" (p: ^Packet, from, to: Address, mac: [6]
 		return false
 	}
 	p.from, p.to, p.protocol = from, to, protocol
-	(^Ethernet)(raw_data(p.frame))^ = {mac, s.mac, TYPE_IPV4 if is_v4(to) else TYPE_IPV6}
+	(^Ethernet)(raw_data(p.frame))^ = {mac, g_card.mac, TYPE_IPV4 if is_v4(to) else TYPE_IPV6}
 	if is_v4(to) {
 		p.body = p.frame[ETHERNET_BYTES + size_of(Ipv4):]
 		(^Ipv4)(raw_data(p.frame[ETHERNET_BYTES:]))^ = {
@@ -284,7 +284,7 @@ ping :: proc "contextless" (host: string) -> string {
 		for g_echo.answered == 0 && now() < next {
 			pump(next)
 		}
-		s.data_count = 0
+		g_channel.data_count = 0
 		put_address(to[0])
 		if g_echo.answered == 0 {
 			put(": no answer")
@@ -293,7 +293,7 @@ ping :: proc "contextless" (host: string) -> string {
 			put_number(g_echo.answered - sent)
 			put(" us")
 		}
-		if !piece(.Note) {
+		if !chunk(.Note) {
 			break
 		}
 		for i < 3 && now() < next {

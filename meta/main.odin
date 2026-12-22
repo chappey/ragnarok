@@ -23,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,klib,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,wm,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,display,xhci,audio,hda",
+	"-vet-packages:kernel,acpi,arch,audio,block,display,hda,input,interrupt,klib,memory,nvme,pci,task,thread,uefi,usb,virtio_net,xhci,certificate,cipher,curve,font,hash,keys,line,pattern,proto,sys,theme,edit,exfat,fat,init,net,terminal,tools,wm",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -100,14 +100,14 @@ concat :: proc(parts: ..[]string) -> []string {
 	return all[:]
 }
 
+// The first two are in the kernel's image, which has nothing else to start from; the others are on the
+// disk.
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools"}
+
 build_kernel :: proc(debug := false) {
 	host_check_build()
-	build_program("fat")
-	build_program("exfat")
-	build_program("net")
-	build_program("wm")
-	build_program("edit")
-	build_program("tools")
+	fmt.println("Building programs...")
+	build_programs(PROGRAMS)
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
@@ -119,16 +119,33 @@ build_kernel :: proc(debug := false) {
 	fmt.println("Built", EFI)
 }
 
-// The kernel's image contains it, so it comes first. The address is the first that is not the
-// kernel's, and the stack is all it will ever have.
-build_program :: proc(name: string) {
-	object, program := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
+// The address is the first that is not the kernel's, and the stack is all it will ever have.
+build_programs :: proc(names: []string) {
 	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
-	run(concat({"odin", "build", fmt.tprintf("userspace/programs/%s", name), fmt.tprintf("-out:%s", object)}, FLAGS))
-	run({
-		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-		"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:%s", program), object, "build/sys.obj",
-	})
+	compilers := make([]os.Process, len(names))
+	for name, i in names {
+		compilers[i] = start(concat({"odin", "build", fmt.tprintf("userspace/programs/%s", name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS))
+	}
+	good := true
+	for p in compilers {
+		good = finish(p) && good
+	}
+	if !good {
+		fail("a program does not build")
+	}
+	for name in names {
+		run({
+			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
+			"/base:0x400000000000", "/stack:0x8000", fmt.tprintf("/out:build/%s.exe", name), fmt.tprintf("build/%s.obj", name), "build/sys.obj",
+		})
+		// Its name goes where the kernel looks for one. docs/abi.md, 5
+		path := fmt.tprintf("build/%s.exe", name)
+		image := read_file(path)
+		copy(image[0x28:][:16], name)
+		if err := os.write_entire_file(path, image); err != nil {
+			fail("cannot write %s: %v", path, err)
+		}
+	}
 }
 
 read_file :: proc(path: string) -> []u8 {
@@ -140,8 +157,15 @@ read_file :: proc(path: string) -> []u8 {
 }
 
 build_image :: proc() {
+	programs: [dynamic]Node
+	names := PROGRAMS
+	for name in names[2:] {
+		append(&programs, Node{name = fmt.tprintf("%s.EXE", strings.to_upper(name)), data = read_file(fmt.tprintf("build/%s.exe", name))})
+	}
+	append(&programs, Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")})
 	write_image("build/ragnarok.img", {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
+		{name = "PROGRAMS", children = programs[:]},
 	})
 }
 

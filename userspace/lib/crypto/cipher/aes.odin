@@ -1,4 +1,4 @@
-// AES-128 encryption with the processor's AES instructions, which use no tables. Nuggets 4.2
+// AES-128 encryption with the processor's AES instructions, which use no tables. Services 12.2
 package cipher
 
 import "base:intrinsics"

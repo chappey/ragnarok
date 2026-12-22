@@ -1,5 +1,7 @@
 package net
 
+import "lib:proto"
+
 import "base:intrinsics"
 
 // Gets an IPv4 address and keeps it. https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4
@@ -54,7 +56,7 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 		d.id = u32(random())
 	case .Renewing:
 		if at >= d.end {
-			g_v4 = {}
+			address_set({})
 			d.state = .Selecting
 			d.tries = 0
 		}
@@ -89,7 +91,7 @@ dhcp_send :: proc "contextless" (kind: Dhcp_Kind) {
 	intrinsics.mem_zero(raw_data(data), len(data))
 	header := (^Dhcp)(raw_data(data))
 	header^ = {operation = 1, hardware = 1, hardware_bytes = 6, id = u32be(d.id), client = g_v4.address, cookie = DHCP_COOKIE}
-	copy(header.client_mac[:], s.mac[:])
+	copy(header.client_mac[:], g_card.mac[:])
 	options := data[size_of(Dhcp):]
 	at := copy(options, []u8{53, 1, u8(kind), 55, 3, 1, 3, 6})
 	if d.state == .Requesting {
@@ -107,7 +109,7 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		return
 	}
 	header := (^Dhcp)(raw_data(data))
-	if header.operation != 2 || header.id != u32be(d.id) || header.cookie != DHCP_COOKIE || string(header.client_mac[:6]) != string(s.mac[:]) {
+	if header.operation != 2 || header.id != u32be(d.id) || header.cookie != DHCP_COOKIE || string(header.client_mac[:6]) != string(g_card.mac[:]) {
 		return
 	}
 	// https://www.rfc-editor.org/rfc/rfc2132.html#section-2
@@ -155,7 +157,7 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		   ~mask & (~mask + 1) != 0 { // the mask has a hole
 			return
 		}
-		g_v4 = lease
+		address_set(lease)
 		d.server = server
 		d.state = .Bound
 		d.renew = d.asked + (renew if renew != 0 && renew < seconds else seconds / 2)
@@ -164,9 +166,30 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		d.due = d.renew
 	case .Nak:
 		if d.state == .Requesting || d.state == .Renewing {
-			g_v4 = {}
+			address_set({})
 			d.state = .Selecting
 			d.tries, d.due = 0, 0
 		}
 	}
+}
+
+// Takes on an address, or none, and shows it as the status of the service.
+@(private="file")
+address_set :: proc "contextless" (lease: V4) {
+	g_v4 = lease
+	text: [16]u8
+	count := 0
+	for byte, i in lease.address {
+		if i > 0 {
+			text[count] = '.'
+			count += 1
+		}
+		for unit := u8(100); unit > 0; unit /= 10 {
+			if byte >= unit || unit == 1 {
+				text[count] = '0' + byte / unit % 10
+				count += 1
+			}
+		}
+	}
+	proto.status_set(string(text[:count]) if lease.address != {} else "")
 }

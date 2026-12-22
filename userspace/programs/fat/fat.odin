@@ -1,18 +1,17 @@
 /*
-The FAT32 nugget: reads the volume of one partition at a time, after Microsoft FAT 1.03, and never
-writes. It has no way to a disk but to ask for blocks of that partition. Drivers 10
+The service of a FAT32 volume, after Microsoft FAT 1.03: it reads for many clients and never writes.
+It has no way to a disk but to ask for blocks of its one partition. Drivers 10
 */
 package fat
 
-import "lib:sys"
-import shared "lib:proto/fs"
+import "lib:proto"
 
-SECTOR_BYTES_MOST :: shared.SECTOR_BYTES // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
+SECTOR_BYTES_MOST :: proto.SECTOR_BYTES_MOST // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 CLUSTER_BYTES_MOST :: 64 * 1024 // the most that same section has any system allow
 
-// Where sectors are kept in the shared data, behind what a file is read into
-TABLE_AT  :: shared.FILE_BYTES
-SECTOR_AT :: shared.FILE_BYTES + shared.SECTOR_BYTES
+// Where sectors are kept in the memory it shares with the disk, behind what a file is read into
+TABLE_AT  :: proto.FILE_BYTES
+SECTOR_AT :: proto.FILE_BYTES + proto.SECTOR_BYTES_MOST
 
 // Sector numbers count from the start of the volume, in the volume's sectors.
 Volume :: struct {
@@ -35,59 +34,72 @@ File :: struct {
 	at_cluster:   u32, // 0: none
 }
 
-s: ^shared.Shared
+s: ^proto.Block_Channel // the disk, and the memory that everything is read into
 g_volume: Volume
-g_dir: Dir // what is open: its file, and the place in it if that is a directory
+g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
 g_entry: Entry
+g_dirs: [proto.CLIENTS_MOST]Dir // what each client has open
+g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^shared.Shared) -> ! {
-	s = memory
-	for {
-		sys.event_wait(shared.ASKED)
-		s.error = .None
-		#partial switch s.step {
-		case .Open:
-			s.error = open(string(s.path[:s.path_count]))
-			s.size, s.is_directory, s.offset = u64(g_dir.file.size), b32(g_dir.file.is_directory), 0
-		case .Next:
-			if dir_seek(&g_dir, s.offset) && dir_next(&g_dir, &g_entry) {
-				s.size, s.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
-				s.name_count = u32(copy(s.name[:], g_entry.name_bytes[:g_entry.name_count]))
-				s.offset = u64(g_dir.index)
-			} else {
-				s.error = .Broken if g_dir.failed else .Not_Found
-			}
-		case .Read:
-			count, ok := read(&g_dir.file, s.offset, int(min(s.count, shared.FILE_BYTES)))
-			s.count = u32(count)
-			s.error = .None if ok else .Broken
-		case .Create, .Write, .Keep, .Forget, .Remove, .Rename, .Make_Directory:
-			s.error = .Refused
-		}
-		s.step = .Done
-		sys.event_raise(shared.ANSWERED)
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	good := proto.block_open()
+	s = proto.g_block
+	good = good && volume_open()
+	start.request.error = .None if good else .No_Volume
+	proto.request(.Ready)
+	if !good {
+		proto.exit()
 	}
+	proto.fs_serve(answer, proc "contextless" (client: int) {
+		g_dirs[client] = {}
+	})
 }
 
-// Asks for whole sectors and waits until they are at `into` in the shared data.
+// A proto.Fs_Handler.
+answer :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
+	d := &g_dirs[client]
+	#partial switch op {
+	case .Open:
+		g_looking = -1
+		d^ = {}
+		if error := open(path); error != .None {
+			return error
+		}
+		d^ = g_dir
+		c.size, c.is_directory, c.offset = u64(d.file.size), b32(d.file.is_directory), 0
+	case .Next:
+		if g_looking != client {
+			d.index = -1 // so that its sector is read again
+			g_looking = client
+		}
+		if !dir_seek(d, c.offset) || !dir_next(d, &g_entry) {
+			return .Broken if d.failed else .Not_Found
+		}
+		c.size, c.is_directory = u64(g_entry.file.size), b32(g_entry.file.is_directory)
+		c.name_count = u32(copy(c.name[:], g_entry.name_bytes[:g_entry.name_count]))
+		c.offset = u64(d.index)
+	case .Read:
+		g_looking = -1
+		count, ok := read(&d.file, c.offset, int(min(c.count, proto.FILE_BYTES)))
+		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))
+		return .None if ok else .Broken
+	case:
+		return .Refused
+	}
+	return .None
+}
+
+// Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return blocks_read(u64(first) * u64(per), count * per, into)
-}
-
-blocks_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
-	asked := s.step
-	s.step, s.disk_first, s.disk_blocks, s.disk_into = .Disk, first, count, u32(into)
-	sys.event_raise(shared.ANSWERED)
-	sys.event_wait(shared.ASKED)
-	s.step = asked
-	return bool(s.disk_ok)
+	return proto.block_move(.Read, u64(first) * u64(per), count * per, into)
 }
 
 volume_open :: proc "contextless" () -> bool {
 	g_volume = {}
-	return blocks_read(0, 1, SECTOR_AT) && volume_check(&g_volume, (^Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
+	return s.blocks > 0 && proto.block_move(.Read, 0, 1, SECTOR_AT) && volume_check(&g_volume, (^Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
 }
 
 // Fills in the layout of `v` if every number of the boot sector makes sense.
@@ -171,7 +183,7 @@ chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok:
 	return f.at_cluster, true
 }
 
-// Brings `length` bytes of the chain to `into` in the shared data, less only where the chain ends.
+// Brings `length` bytes of the chain to `into` in the memory it shares with the disk, less only where the chain ends.
 // What is not a whole sector passes through SECTOR_AT, where a single sector may also stay.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
 	v := &g_volume
@@ -201,7 +213,7 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 	return count, true
 }
 
-// Reads the file from `offset` on to the start of the shared data: up to its end, so 0 there and
+// Reads the file from `offset` on to the start of that memory: up to its end, so 0 there and
 // beyond. False if the disk fails or the chain is broken or shorter than the file. Drivers 10.4
 read :: proc "contextless" (file: ^File, offset: u64, length: int) -> (count: int, ok: bool) {
 	if file.is_directory || offset >= u64(file.size) {

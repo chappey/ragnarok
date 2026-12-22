@@ -32,7 +32,8 @@ Mapping :: struct {
 }
 
 Task :: struct {
-	name:       string, // for the log
+	name:       string, // for people
+	label:      [16]u8, // where it is if the program brought it
 	// Guarded by g_lock
 	refs:       u32,
 	generation: u32,
@@ -101,6 +102,9 @@ create :: proc "contextless" (name: string, file: []u8, pages_most: u64) -> (t: 
 	return t, .None
 }
 
+@(private)
+LABEL_AT :: 0x28 // in the DOS header, where PE reserves 20 bytes that nobody uses
+
 // Sections in rising order, at least a page apart, and nothing else: no imports and no relocations.
 @(private)
 image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
@@ -109,6 +113,16 @@ image_load :: proc "contextless" (t: ^Task, file: []u8) -> Error {
 	   pe.size == 0 || u64(pe.size) > STACK_AT - IMAGE_AT - memory.PAGE_SIZE ||
 	   pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
 		return .Bad_Image
+	}
+	if t.name == "" { // Kernel ABI 5
+		count := copy(t.label[:], file[LABEL_AT:])
+		for c, i in t.label {
+			if c <= ' ' || c > '~' {
+				count = i
+				break
+			}
+		}
+		t.name = string(t.label[:count])
 	}
 	image := region_create(t, pages_of(u64(pe.size))) or_return
 	defer object_drop(image)
@@ -250,16 +264,16 @@ mapping_drop :: proc "contextless" (m: ^Mapping) {
 	object_drop(r)
 }
 
-// Lets a task wait for or raise an event of the caller's. Returns its handle there, or 0.
-grant :: proc "contextless" (t: ^Task, e: ^thread.Event) -> u64 {
+// Gives a task something of the kernel's own. Returns its handle there, or 0.
+grant :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> u64 {
 	{
 		interrupts := klib.lock(&g_lock)
 		defer klib.unlock(&g_lock, interrupts)
-		e.refs += 1
+		object_keep(object)
 	}
-	handle := handle_add(t, e, {.Read, .Write})
+	handle := handle_add(t, object, rights)
 	if handle == 0 {
-		object_drop(e)
+		object_drop(object)
 	}
 	return handle
 }
@@ -319,14 +333,6 @@ stop :: proc "contextless" (t: ^Task) {
 	if unused {
 		teardown(t)
 	}
-}
-
-has_ended :: proc "contextless" (t: ^Task) -> bool {
-	return intrinsics.atomic_load(&t.gone)
-}
-
-release :: proc "contextless" (t: ^Task) {
-	object_drop(t)
 }
 
 // Ends the calling thread if its task is to stop.
@@ -397,8 +403,4 @@ teardown :: proc "contextless" (t: ^Task) {
 	intrinsics.atomic_store(&t.gone, true)
 	thread.raise(&t.ended)
 	t.used = t.refs != 0
-}
-
-region_release :: proc "contextless" (r: ^memory.Region) {
-	object_drop(r)
 }

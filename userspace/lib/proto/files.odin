@@ -1,0 +1,283 @@
+#+vet !unused-procedures
+package proto
+
+import "base:intrinsics"
+import "lib:sys"
+
+/*
+Files: a client asks, and the service of a volume answers. Both write the same page, by turns. The
+service keeps what the client has open. Services 3
+*/
+
+PATH_BYTES_MOST :: 1024 // our choice
+NAME_BYTES_MOST :: 255 // UTF-8; a longer name is cut at a whole character when listed
+FILE_BYTES      :: 64 * 1024 // what one Read or Write moves
+
+Fs_Op :: enum u32 {
+	None,
+	Open, // the file or folder at `path`
+	Next, // the next entry of the open folder from the place `offset` on, which then is the place after it
+	Read, // `count` bytes of the open file from `offset` on
+	Create, // a file at `path`, in place of one that is there
+	Write, // add the first `count` bytes of `data` to it: FILE_BYTES, or less in the last chunk
+	Keep, // its end: from now on it is there. Or
+	Forget, // everything is as it was
+	Remove, // the file or empty folder at `path`
+	Rename, // what is at `path`, to `name` in the same folder
+	Make_Directory, // an empty one at `path`
+}
+
+Fs_Error :: enum u32 {
+	None,
+	No_Volume, // the partition holds no volume that the service reads
+	Not_Found, // or, after Next, the end of the folder
+	Broken, // the disk failed or the volume is damaged
+	Refused, // nothing can be written there or have that name
+	Exists, // something has that name already
+	Not_Empty,
+	Full,
+	Busy, // somebody else is writing a file there
+}
+
+Fs_Channel :: struct #align (4096) {
+	turn:         Turn,
+	op:           Fs_Op,
+	error:        Fs_Error,
+	count:        u32, // of a Read; in the answer, what there was
+	offset:       u64,
+	size:         u64, // the answer to Open and Next
+	is_directory: b32,
+	path_count:   u32,
+	name_count:   u32, // in the answer to Next, and for Rename
+	path:         [PATH_BYTES_MOST]u8,
+	name:         [NAME_BYTES_MOST]u8,
+	data:         File_Data,
+}
+#assert(offset_of(Fs_Channel, data) == 4096)
+
+File_Data :: struct #align (4096) {
+	bytes: [FILE_BYTES]u8,
+}
+
+fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
+	@(static, rodata) texts := [Fs_Error]string {
+		.None      = "",
+		.No_Volume = "No FAT32 or exFAT volume there",
+		.Not_Found = "Not found",
+		.Broken    = "The volume is damaged or the disk failed",
+		.Refused   = "Nothing can be changed there, or have that name",
+		.Exists    = "Something has that name already",
+		.Not_Empty = "The folder is not empty",
+		.Full      = "The volume is full",
+		.Busy      = "Another file is being written there",
+	}
+	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
+}
+
+// -- The client --
+
+// A connection to one volume, as its message told.
+Files :: struct {
+	id:       u32,
+	volume:   u32,
+	writable: bool,
+	peer:     sys.Handle,
+	region:   sys.Handle,
+	channel:  ^Fs_Channel, // nil: there is none
+}
+
+files_open :: proc "contextless" (m: ^Message) -> Files {
+	return {id = m.id, volume = m.volume, writable = bool(m.writable), peer = m.peer, region = m.region, channel = connect(Fs_Channel, m)}
+}
+
+files_close :: proc "contextless" (f: ^Files) {
+	sys.region_unmap(f.channel, size_of(Fs_Channel) / sys.PAGE_BYTES)
+	sys.handle_close(f.region)
+	sys.handle_close(f.peer)
+	f^ = {}
+}
+
+// One question and its answer. A service that ends meanwhile is started again, and its answer is Broken.
+fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
+	c := f.channel
+	if c == nil {
+		return .Broken
+	}
+	if len(path) > PATH_BYTES_MOST || len(name) > NAME_BYTES_MOST {
+		return .Refused
+	}
+	c.op = op
+	c.path_count = u32(copy(c.path[:], path))
+	if op == .Rename {
+		c.name_count = u32(copy(c.name[:], name))
+	}
+	if _, ok := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Idle, Turn.Requested); !ok {
+		return .Broken
+	}
+	sys.event_raise(f.peer)
+	for intrinsics.atomic_load(&c.turn) == .Requested {
+		sys.event_wait(g_start.wake)
+	}
+	sys.event_raise(g_start.wake) // whatever else that was for
+	error := c.error
+	_, answered := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Answered, Turn.Idle)
+	return error if answered else .Broken
+}
+
+// The next chunk of the open file, from `offset` on; empty at its end. It stays until the next call.
+fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (data: []u8, error: Fs_Error) {
+	c := f.channel
+	if c == nil {
+		return nil, .Broken
+	}
+	c.offset, c.count = offset, u32(bytes)
+	error = fs_call(f, .Read)
+	return c.data.bytes[:min(c.count, FILE_BYTES)] if error == .None else nil, error
+}
+
+// -- The service --
+
+CLIENTS_MOST :: 32 // our choice
+
+@(private)
+Fs_Client :: struct {
+	using files: Files,
+	single:      bool,
+	root_count:  int,
+	root:        [PATH_BYTES_MOST]u8, // what the client is confined to
+}
+
+@(private)
+g_clients: [CLIENTS_MOST]Fs_Client
+
+// Answers one question: with `path` from the top of the volume, and data in the channel.
+Fs_Handler :: #type proc "contextless" (client: int, c: ^Fs_Channel, op: Fs_Op, path, name: string) -> Fs_Error
+
+// Serves whoever init connects, for ever. `gone` is told of a client that left.
+fs_serve :: proc "contextless" (handler: Fs_Handler, gone: proc "contextless" (client: int)) -> ! {
+	for {
+		for m in message_pop() {
+			#partial switch m.kind {
+			case .Connect:
+				if m.service == .Files {
+					fs_client_add(m)
+				}
+			case .Disconnect:
+				for &client, i in g_clients {
+					if client.channel != nil && client.id == m.id {
+						gone(i)
+						files_close(&client.files)
+					}
+				}
+			}
+		}
+		for &client, i in g_clients {
+			c := client.channel
+			if c == nil || intrinsics.atomic_load(&c.turn) != .Requested {
+				continue
+			}
+			c.error = fs_answer(&client, i, handler)
+			intrinsics.atomic_store(&c.turn, .Answered)
+			sys.event_raise(client.peer)
+		}
+		wake_wait()
+	}
+}
+
+@(private)
+fs_client_add :: proc "contextless" (m: ^Message) {
+	for &client in g_clients {
+		if client.channel != nil {
+			continue
+		}
+		client = {files = files_open(m), single = bool(m.single)}
+		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
+		// A question to the one before us: what it knew of this client is gone.
+		if c := client.channel; c != nil && m.restored && intrinsics.atomic_load(&c.turn) == .Requested {
+			c.error = .Broken
+			intrinsics.atomic_store(&c.turn, .Answered)
+			sys.event_raise(client.peer)
+		}
+		return
+	}
+}
+
+@(private)
+fs_answer :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Handler) -> Fs_Error {
+	@(static) path: [PATH_BYTES_MOST]u8
+	@(static) name: [NAME_BYTES_MOST]u8
+	c := client.channel
+	op := intrinsics.volatile_load(&c.op)
+	#partial switch op {
+	case .None, .Open, .Next, .Read:
+	case:
+		if !client.writable || op > max(Fs_Op) {
+			return .Refused
+		}
+	}
+	// Our own copies, as the client can still write there. What it asks for goes behind its root.
+	at := copy(path[:], client.root[:client.root_count])
+	given := int(min(intrinsics.volatile_load(&c.path_count), PATH_BYTES_MOST))
+	if given > 0 {
+		if client.single || at + 1 + given > len(path) {
+			return .Refused
+		}
+		if at > 0 {
+			path[at] = '/'
+			at += 1
+		}
+		first := at
+		at += copy(path[at:], c.path[:given])
+		start := first
+		for end in first ..= at {
+			if end == at || path[end] == '/' {
+				if string(path[start:end]) == ".." {
+					return .Refused
+				}
+				start = end + 1
+			}
+		}
+	}
+	name_count := copy(name[:], c.name[:min(intrinsics.volatile_load(&c.name_count), NAME_BYTES_MOST)])
+	if at == 0 || (at == client.root_count && !client.single) {
+		#partial switch op {
+		case .Create, .Remove, .Rename, .Make_Directory: return .Refused // its root itself
+		}
+	}
+	if client.single && op == .Rename {
+		return .Refused
+	}
+	return handler(number, c, op, string(path[:at]), string(name[:name_count]))
+}
+
+// -- The disk below a service --
+
+g_block: ^Block_Channel
+@(private)
+g_block_notify, g_block_arrived: sys.Handle
+
+// Finds the channel among the first messages.
+block_open :: proc "contextless" () -> bool {
+	for m in message_pop() {
+		if m.kind == .Connect && m.service == .Block {
+			g_block, g_block_notify, g_block_arrived = connect(Block_Channel, m), m.peer, m.arrived
+			break
+		}
+	}
+	return g_block != nil
+}
+
+// Moves whole blocks between the disk and `at` in the channel's data.
+block_move :: proc "contextless" (op: Block_Op, first: u64, count: u32, at: int) -> bool {
+	b := g_block
+	for intrinsics.atomic_load(&b.turn) == .Requested { // by the one before us
+		sys.event_wait(g_block_arrived)
+	}
+	b.op, b.first, b.count, b.at = op, first, count, u32(at)
+	intrinsics.atomic_store(&b.turn, .Requested)
+	sys.event_raise(g_block_notify)
+	for intrinsics.atomic_load(&b.turn) == .Requested {
+		sys.event_wait(g_block_arrived)
+	}
+	return bool(b.ok)
+}

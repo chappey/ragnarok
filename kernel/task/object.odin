@@ -6,7 +6,7 @@ import "kernel:thread"
 
 // What handles stand for, and who still holds it. Kernel ABI 2 and 3
 
-HANDLES_MOST :: 128 // our choice, for each task, with handle 0 that is none
+HANDLES_MOST :: 256 // our choice, for each task, with handle 0 that is none
 
 Right :: enum u32 {
 	Read, // map to read; wait for
@@ -17,7 +17,6 @@ Right :: enum u32 {
 }
 Rights :: bit_set[Right; u32]
 
-@(private)
 Object :: union {
 	^thread.Event,
 	^memory.Region,

@@ -1,5 +1,5 @@
 // Reads DER, the one encoding of ASN.1 that certificates use. Lengths not in their shortest form are
-// refused. Nuggets 6.1, RFC 5280, 4.1: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1
+// refused. Services 14.1, RFC 5280, 4.1: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1
 package certificate
 
 BOOLEAN          :: 0x01

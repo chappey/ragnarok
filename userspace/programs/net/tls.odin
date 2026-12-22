@@ -6,7 +6,7 @@ import "lib:crypto/curve"
 import "lib:crypto/hash"
 
 // TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-128-GCM and
-// ChaCha20-Poly1305. No earlier version, no sessions, no early data. Nuggets 9
+// ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
 SEALED_BYTES_MOST  :: RECORD_BYTES_MOST + 256 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2

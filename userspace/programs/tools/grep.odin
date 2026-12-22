@@ -67,7 +67,7 @@ grep :: proc "contextless" () {
 			}
 		}
 		if g_flags['c'] {
-			if g.names {
+			if g.input.names {
 				put(file_title())
 				put(":")
 			}
@@ -79,7 +79,7 @@ grep :: proc "contextless" () {
 
 // Which file and line it is, as far as that was asked for
 prefix :: proc "contextless" (number: u64) {
-	if g.names {
+	if g.input.names {
 		put(file_title())
 		put(":")
 	}

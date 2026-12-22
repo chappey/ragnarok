@@ -1,76 +1,172 @@
 /*
-The desktop: a nugget that has the screen, the keyboard and the mouse, and shows the pictures of all
-other programs as tiles. It needs nothing of them, and can start again at any time. Nuggets 10
+The window manager: it has the screen, the keyboard and the mouse, and shows the pictures of all
+other programs as tiles. It trusts none of them, and can start again at any time. Services 5
 */
 package wm
 
 import "base:intrinsics"
-import "lib:sys"
 import "lib:font"
-import "lib:proto/window"
+import "lib:keys"
+import "lib:proto"
+import "lib:sys"
+import "lib:theme"
 
-SPACES :: 9
+WINDOWS :: 32 // our choice
 
-d: ^window.Desktop
+Window :: struct {
+	shared:       ^proto.Window, // nil: a free row
+	id:           u32,
+	region, peer: sys.Handle,
+	pages:        u64,
+	trusted:      bool,
+	copies, asks: u32, // of these we know
+}
+
 g_screen: Rect
-g_text: font.Text
+g_pixels: [^]u32 // the screen itself, only to be written
+g_text: font.Renderer
+g_windows: [WINDOWS]Window
+g_overlay := -1 // the window above the tiles, if there is one
 
 g_modifiers: u8 // a bit for each key from KEY_MODIFIERS on that is down
+g_typing: keys.State // for menus
 g_pointer: [2]int
 g_held: int // mouse buttons that are down
 g_dirty: [8]Rect // parts of the screen to draw
 g_dirty_count: int
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^window.Desktop) -> ! {
-	d = memory
-	g_screen = {0, 0, int(d.width), int(d.height)}
-	file := ([^]u8)(uintptr(d) + uintptr(d.font_at))[:d.font_bytes]
-	if !font.text_open(&g_text, file, clamp(g_screen.h / 54, 14, 48)) || g_screen.w > LINE_MOST {
-		for {
-			sys.event_wait(window.WAKE)
-		}
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	g_screen = {0, 0, int(start.screen.width), int(start.screen.height)}
+	if !font.text_open(&g_text, proto.font_map(), clamp(g_screen.h / 54, 14, 48)) || g_screen.w > LINE_MOST {
+		proto.exit("There is no font, or the screen is too wide")
 	}
-	g_bar.h = g_text.height + 4
 	g_pointer = {g_screen.w / 2, g_screen.h / 2}
+	bar_open()
+	menu_open()
 	arrange()
 	for {
-		windows_follow()
-		for event in window.pop(&d.events) {
-			handle(event)
+		messages_read()
+		if g_events != nil {
+			for event in proto.event_pop(g_events) {
+				handle(event)
+			}
 		}
-		for w in 0 ..< window.WINDOWS {
-			if r := g_rect[w]; r.w > 0 {
-				top, end := window.change_take(the_window(w))
-				dirty_add(cut(r, {r.x, r.y + top, r.w, end - top}))
+		now := proto.now_us()
+		keys_repeat(now)
+		for &w, i in g_windows {
+			if w.shared != nil {
+				window_look(&w, i)
 			}
 		}
 		if bar_draw() {
 			dirty_add(g_bar)
 		}
-		for r in g_dirty[:g_dirty_count] {
-			compose(r)
+		if g_pixels != nil {
+			for r in g_dirty[:g_dirty_count] {
+				compose(r)
+			}
 		}
 		g_dirty_count = 0
-		now := (u64(intrinsics.read_cycle_counter()) - d.clock_start) * 1000 / d.clock_khz
-		sys.event_wait(window.WAKE, (now / 1_000_000 + 1) * 1_000_000)
+		requests_send()
+		until := (now / 1_000_000 + 1) * 1_000_000
+		if g_repeat_us != 0 {
+			until = min(until, g_repeat_us)
+		}
+		if g_typing.repeat_us != 0 {
+			until = min(until, g_typing.repeat_us)
+		}
+		proto.wake_wait(until)
 	}
 }
 
-the_window :: proc "contextless" (w: int) -> ^window.Window {
-	return (^window.Window)(uintptr(d) + uintptr(d.windows_at) + uintptr(w) * uintptr(d.window_bytes))
+messages_read :: proc "contextless" () {
+	for m in proto.message_pop() {
+		#partial switch m.kind {
+		case .Connect:
+			#partial switch m.service {
+			case .Keyboard:
+				g_events = &proto.connect(proto.Input, m).events
+				proto.wake_add(m.arrived)
+			case .Display:
+				at, _ := sys.region_map(m.region, {.Write_Combining})
+				g_pixels = ([^]u32)(at)
+			case .Window: window_add(m)
+			}
+		case .Disconnect:
+			for w, i in g_windows {
+				if w.shared != nil && w.id == m.id {
+					window_remove(i)
+				}
+			}
+		}
+	}
 }
 
-// Gives new windows a tile and takes back those of closed ones.
-windows_follow :: proc "contextless" () {
-	for w in 0 ..< window.WINDOWS {
-		open := bool(intrinsics.volatile_load(&d.open[w]))
-		if open && g_leaf[w] == 0 {
-			tile_add(w, g_space)
-			arrange()
-		} else if !open && g_leaf[w] != 0 {
-			tile_remove(w)
-			arrange()
+window_add :: proc "contextless" (m: ^proto.Message) {
+	for &w, i in g_windows {
+		if w.shared != nil {
+			continue
+		}
+		w = {shared = proto.connect(proto.Window, m), id = m.id, region = m.region, peer = m.peer, pages = u64(m.pages), trusted = bool(m.trusted)}
+		if w.shared == nil {
+			w = {}
+			return
+		}
+		w.copies, w.asks = w.shared.copies, w.shared.asks
+		if m.overlay {
+			overlay_close()
+			focus_leave()
+			g_overlay = i
+			focus_enter()
+		} else {
+			tile_add(i, g_workspace)
+		}
+		arrange()
+		return
+	}
+}
+
+window_remove :: proc "contextless" (i: int) {
+	w := &g_windows[i]
+	if i == g_overlay {
+		g_overlay = -1
+		focus_enter()
+	} else {
+		tile_remove(i)
+	}
+	sys.region_unmap(w.shared, w.pages)
+	sys.handle_close(w.region)
+	sys.handle_close(w.peer)
+	w^ = {}
+	arrange()
+}
+
+// A program for the overlay ends as soon as another takes its place.
+overlay_close :: proc "contextless" () {
+	if g_overlay >= 0 {
+		send(g_overlay, {kind = .Close})
+		g_overlay = -1
+	}
+}
+
+// Takes what a program has done since the last time: drawn, copied or asked for a paste.
+window_look :: proc "contextless" (w: ^Window, i: int) {
+	if r := g_rect[i]; r.w > 0 {
+		top, end := proto.window_change_take(w.shared)
+		dirty_add(cut(r, {r.x, r.y + top, r.w, end - top}))
+	}
+	if copies := intrinsics.atomic_load(&w.shared.copies); copies != w.copies {
+		w.copies = copies
+		if i == key_window() { // whoever has not got the keys cannot have been asked to copy
+			clip_add(&w.shared.copied)
+		}
+	}
+	if asks := intrinsics.atomic_load(&w.shared.asks); asks != w.asks {
+		w.asks = asks
+		if i == key_window() && w.trusted {
+			clip_paste(0)
 		}
 	}
 }
@@ -88,102 +184,89 @@ dirty_add :: proc "contextless" (r: Rect) {
 	g_dirty_count += 1
 }
 
-// -- Keys and the mouse. HID Usage Tables 1.7, 10 --
+// -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --
 
-KEY_F         :: 0x09
-KEY_Q         :: 0x14
-KEY_1         :: 0x1E
-KEY_RIGHT     :: 0x4F // then left, down and up
-KEY_MODIFIERS :: 0xE0 // control, shift, alt and GUI, first left, then right
-SHIFT :: u8(0x22)
-ALT   :: u8(0x44)
-SUPER :: u8(0x88)
+CLIPS :: 8 // our choice
 
-handle :: proc "contextless" (event: window.Event) {
-	event := event
-	switch event.kind {
-	case .Key:
-		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
-			bit := u8(1) << (event.code - KEY_MODIFIERS)
-			g_modifiers = g_modifiers | bit if event.down else g_modifiers &~ bit
-		} else if event.down && ours(event.code) {
-			return
-		}
-		send(focused(), event)
-	case .Motion:
-		was := g_pointer
-		g_pointer = {clamp(was.x + int(event.x), 0, g_screen.w - 1), clamp(was.y + int(event.y), 0, g_screen.h - 1)}
-		dirty_add(pointer_rect(was))
-		dirty_add(pointer_rect(g_pointer))
-		if w := window_at(g_pointer); w >= 0 && w != focused() && g_held == 0 {
-			focus(w)
-		}
-		send_pointer(event)
-	case .Button:
-		g_held = max(g_held + (1 if event.down else -1), 0)
-		send_pointer(event)
-	case .Wheel:
-		send_pointer(event)
-	case .None, .Blur, .Close:
+g_clips: [CLIPS]proto.Clip // the newest first
+g_clip_count: int
+
+clip_add :: proc "contextless" (from: ^proto.Clip) {
+	count := min(intrinsics.volatile_load(&from.count), proto.CLIP_BYTES_MOST)
+	if count == 0 {
+		return
+	}
+	for i := min(g_clip_count, CLIPS - 1); i > 0; i -= 1 {
+		clip_copy(&g_clips[i], &g_clips[i - 1])
+	}
+	g_clip_count = min(g_clip_count + 1, CLIPS)
+	g_clips[0].count = u32(copy(g_clips[0].bytes[:], from.bytes[:count]))
+}
+
+clip_copy :: proc "contextless" (to, from: ^proto.Clip) {
+	to.count = u32(copy(to.bytes[:], from.bytes[:from.count]))
+}
+
+clip_paste :: proc "contextless" (number: int) {
+	if w := key_window(); w >= 0 && number < g_clip_count {
+		clip_copy(&g_windows[w].shared.pasted, &g_clips[number])
+		send(w, {kind = .Paste})
 	}
 }
 
-// Does what a key with Super stands for. Alt works as well, in case the host keeps Super, but not
-// for the letters that readline uses with it.
-ours :: proc "contextless" (key: u8) -> bool {
-	shift := g_modifiers & SHIFT != 0
-	letter := key == KEY_F || key == KEY_Q
-	if g_modifiers & SUPER == 0 && (g_modifiers & ALT == 0 || (letter && !shift)) {
-		return false
-	}
-	w := focused()
-	switch key {
-	case KEY_RIGHT ..= KEY_RIGHT + 3:
-		@(static, rodata) directions := [4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
-		if to := neighbor(w, directions[key - KEY_RIGHT]); to >= 0 {
-			if shift {
-				tiles_swap(w, to)
-				arrange()
-			} else {
-				focus(to)
-			}
-		}
-	case KEY_1 ..< KEY_1 + SPACES:
-		space := int(key - KEY_1)
-		if shift && w >= 0 && space != g_space {
-			tile_remove(w)
-			tile_add(w, space)
-		} else if !shift {
-			space_show(space)
-		}
-		arrange()
-	case KEY_F:
-		g_full[g_space] = !g_full[g_space]
-		arrange()
-	case KEY_Q:
-		if w >= 0 && shift && g_modifiers & SUPER != 0 {
-			d.end[w] = true
-			sys.event_raise(window.KERNEL)
-		} else {
-			send(w, {kind = .Close})
-		}
-	case:
-		return false
-	}
-	return true
+// -- Requests to init, which go out one after another while everything here goes on --
+
+Request :: struct {
+	op:    proto.Init_Op,
+	id:    u32, // Stop
+	name:  string, // Run
+	flags: proto.Run_Flags,
 }
 
-send :: proc "contextless" (w: int, event: window.Event) {
+g_requests: [8]Request
+g_request_count: int
+
+request_add :: proc "contextless" (r: Request) {
+	if g_request_count < len(g_requests) {
+		g_requests[g_request_count] = r
+		g_request_count += 1
+	}
+}
+
+requests_send :: proc "contextless" () {
+	if g_request_count == 0 || proto.request_busy() {
+		return
+	}
+	r := g_requests[0]
+	g_request_count -= 1
+	copy(g_requests[:], g_requests[1:])
+	proto.g_start.request.id = r.id
+	if r.op == .Run {
+		proto.run_begin(r.flags)
+		proto.run_add(r.name)
+		proto.run_end()
+	}
+	proto.request_begin(r.op)
+}
+
+// -- What goes to the programs --
+
+// The window that gets the keys, or -1.
+key_window :: proc "contextless" () -> int {
+	return g_overlay if g_overlay >= 0 else focused()
+}
+
+send :: proc "contextless" (w: int, event: proto.Event) {
 	if w >= 0 {
-		window.push(&the_window(w).events, event)
-		sys.event_raise(sys.Handle(window.ASK + w))
+		proto.event_push(&g_windows[w].shared.events, event)
+		sys.event_raise(g_windows[w].peer)
 	}
 }
 
-// Mouse events go to the focused window if the pointer is in it, or was when a button went down.
-send_pointer :: proc "contextless" (event: window.Event) {
+// Mouse events go to the window with the keys if the pointer is in it, or was when a button went down.
+send_pointer :: proc "contextless" (event: proto.Event) {
 	event := event
-	w := focused()
+	w := key_window()
 	if w < 0 || (g_held == 0 && event.kind != .Button && window_at(g_pointer) != w) {
 		return
 	}
@@ -193,28 +276,42 @@ send_pointer :: proc "contextless" (event: window.Event) {
 	send(w, event)
 }
 
-// Moves the keys to another window, which gets those modifiers that are down.
+// Moves the keys to another tile, which gets those modifiers that are down.
 focus :: proc "contextless" (w: int) {
 	focus_leave()
-	g_focus[g_space] = w
+	g_focus[g_workspace] = w
 	focus_enter()
-	arrange()
-}
-
-space_show :: proc "contextless" (space: int) {
-	focus_leave()
-	g_space = space
-	focus_enter()
+	if g_full[g_workspace] == .None {
+		dirty_add(g_screen) // only the borders
+	} else {
+		arrange()
+	}
 }
 
 focus_leave :: proc "contextless" () {
-	send(focused(), {kind = .Blur})
+	send(key_window(), {kind = .Blur})
 }
 
 focus_enter :: proc "contextless" () {
 	for i in u8(0) ..< 8 {
 		if g_modifiers & (1 << i) != 0 {
-			send(focused(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})
+			send(key_window(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})
 		}
 	}
 }
+
+text_width :: proc "contextless" (text: string) -> int {
+	return len(text) * g_text.width
+}
+
+// Draws ASCII and returns the pixel after it.
+text_draw :: proc "contextless" (to: font.Target, x, y: int, text: string, color, ground: u32) -> int {
+	x := x
+	for c in transmute([]u8)text {
+		font.text_put(&g_text, to, x, y, rune(c) if c >= ' ' && c < 0x7F else '?', color, ground)
+		x += g_text.width
+	}
+	return x
+}
+
+#assert(theme.BORDER_SIZE == BORDER)

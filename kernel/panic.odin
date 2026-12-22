@@ -6,7 +6,7 @@ import "kernel:klib"
 import "kernel:display"
 import "kernel:task"
 
-// The exception handler: a breakpoint resumes, a nugget ends, anything else is a panic.
+// The exception handler: a breakpoint resumes, a task ends, anything else is a panic.
 
 // AMD64 APM vol. 2, 8.2
 g_exc_names := [32]string{
@@ -79,21 +79,9 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		task.fault("ended by the processor")
 	}
 
-	arch.cli()
-	if intrinsics.atomic_exchange(&g_panicking, true) { // another core was first, and stops us
-		for {
-			arch.hlt()
-		}
-	}
-	arch.apic_stop_others()
-	klib.g_locks_on = false // whoever holds one has stopped
+	panic_begin()
 	cr2 := arch.read_cr2()
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
-
-	display.con_reset()
-	display.con_set_color(display.COL_WHITE, display.COL_RED)
-	display.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
-	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
 	display.out_puts("Exception: ")
 	display.out_puts(name)
 	display.out_puts("  vec=")
@@ -115,10 +103,35 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row("R13 ", f.r13,      "R14 ", f.r14)
 	panic_reg_row("R15 ", f.r15,      "BASE", g_image.base)
 
+	panic_end()
+}
+
+// Ends the machine's work for something that no program can put right.
+panic :: proc "contextless" (why: string) -> ! {
+	panic_begin()
+	display.out_puts(why)
+	display.out_putc('\n')
+	panic_end()
+}
+
+panic_begin :: proc "contextless" () {
+	arch.cli()
+	if intrinsics.atomic_exchange(&g_panicking, true) { // another core was first, and stops us
+		for {
+			arch.hlt()
+		}
+	}
+	arch.apic_stop_others()
+	klib.g_locks_on = false // whoever holds one has stopped
+	display.con_reset()
+	display.con_set_color(display.COL_WHITE, display.COL_RED)
+	display.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
+	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
+}
+
+panic_end :: proc "contextless" () -> ! {
 	display.con_set_color(display.COL_LTRED, display.COL_BLACK)
 	display.out_puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
-	display.con_flush()
-
 	for {
 		arch.hlt()
 	}

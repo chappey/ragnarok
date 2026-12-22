@@ -1,6 +1,6 @@
 package exfat
 
-import shared "lib:proto/fs"
+import "lib:proto"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {
@@ -228,15 +228,8 @@ name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool 
 }
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
-open :: proc "contextless" (path: string) -> shared.Error {
+open :: proc "contextless" (path: string) -> proto.Fs_Error {
 	g_dir, g_above = {}, {}
-	g_new.open = false
-	if error := volume_open(); error != .None {
-		return error
-	}
-	if !upcase_open() {
-		return .Broken
-	}
 	g_dir.file = root_file()
 	start := 0
 	for end in 0 ..= len(path) {

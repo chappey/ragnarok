@@ -1,0 +1,122 @@
+/*
+The mixer: it has the sound card's ring to itself, and adds up what all programs play. Services 6
+*/
+package audio
+
+import "base:intrinsics"
+import "lib:proto"
+import "lib:sys"
+
+LEAD :: 4096 // our choice: frames that wait for the card at most, 85 ms
+
+Stream :: struct {
+	stream: ^proto.Audio_Stream, // nil: a free row
+	id:     u32,
+	region: sys.Handle,
+	peer:   sys.Handle,
+	loud:   bool, // it can set the volume
+}
+
+g_ring: ^proto.Audio_Ring
+g_ring_notify: sys.Handle
+g_streams: [proto.CLIENTS_MOST]Stream
+g_volume := 100 // percent
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	proto.start_open(start)
+	messages_read()
+	if g_ring == nil {
+		proto.exit("There is no sound card")
+	}
+	volume_set(g_volume)
+	for {
+		messages_read()
+		mix()
+		proto.wake_wait()
+	}
+}
+
+messages_read :: proc "contextless" () {
+	for m in proto.message_pop() {
+		#partial switch m.kind {
+		case .Connect:
+			if m.service == .Speaker {
+				g_ring, g_ring_notify = proto.connect(proto.Audio_Ring, m), m.peer
+				proto.wake_add(m.arrived)
+				continue
+			}
+			for &s in g_streams {
+				if s.stream == nil {
+					s = {proto.connect(proto.Audio_Stream, m), m.id, m.region, m.peer, bool(m.writable)}
+					break
+				}
+			}
+		case .Disconnect:
+			for &s in g_streams {
+				if s.stream != nil && s.id == m.id {
+					sys.region_unmap(s.stream, size_of(proto.Audio_Stream) / sys.PAGE_BYTES)
+					sys.handle_close(s.region)
+					sys.handle_close(s.peer)
+					s = {}
+				}
+			}
+		}
+	}
+}
+
+volume_set :: proc "contextless" (percent: int) {
+	g_volume = min(percent, 100)
+	text := [4]u8{u8('0' + g_volume / 100), u8('0' + g_volume / 10 % 10), u8('0' + g_volume % 10), '%'}
+	proto.status_set(string(text[0 if g_volume == 100 else 1 if g_volume >= 10 else 2:]))
+}
+
+// Fills the ring as far as it should be, if anybody plays.
+mix :: proc "contextless" () {
+	@(static) sums: [LEAD][2]i32
+	written := g_ring.written.count
+	waiting := written - intrinsics.atomic_load(&g_ring.read.count)
+	room := LEAD - int(min(waiting, LEAD))
+	most := 0
+	for &s in g_streams {
+		if s.stream == nil {
+			continue
+		}
+		if wish := intrinsics.volatile_load(&s.stream.volume); wish != 0 {
+			s.stream.volume = 0
+			if s.loud {
+				volume_set(int(min(wish, 101)) - 1)
+			}
+		}
+		read := s.stream.read.count
+		ready := intrinsics.atomic_load(&s.stream.written.count) - read
+		if ready > proto.STREAM_FRAMES { // that cannot be: begin anew from there
+			s.stream.read.count = read + ready
+			continue
+		}
+		count := min(int(ready), room)
+		if count == 0 {
+			continue
+		}
+		for i in most ..< count {
+			sums[i] = 0
+		}
+		most = max(most, count)
+		for i in 0 ..< count {
+			frame := s.stream.frames[(read + u64(i)) % proto.STREAM_FRAMES]
+			sums[i] += {i32(frame.x), i32(frame.y)}
+		}
+		intrinsics.atomic_store(&s.stream.read.count, read + u64(count))
+		sys.event_raise(s.peer)
+	}
+	if most == 0 {
+		return
+	}
+	for sum, i in sums[:most] {
+		x := clamp(sum.x * i32(g_volume) / 100, -0x8000, 0x7FFF)
+		y := clamp(sum.y * i32(g_volume) / 100, -0x8000, 0x7FFF)
+		g_ring.frames[(written + u64(i)) % proto.AUDIO_FRAMES] = {i16(x), i16(y)}
+	}
+	intrinsics.atomic_store(&g_ring.written.count, written + u64(most))
+	sys.event_raise(g_ring_notify)
+}
