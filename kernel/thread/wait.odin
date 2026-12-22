@@ -120,15 +120,20 @@ sleep_ms :: proc "contextless" (ms: u64) {
 
 // Keeps other threads out for longer than a spinlock may, also across a wait. Foundations 11.4
 Mutex :: struct {
-	taken:   bool,
-	waiting: Queue,
+	taken:       bool,
+	passed_over: u32, // threads at the front of the queue that were woken once and came too late
+	waiting:     Queue,
 }
 
 mutex_lock :: proc "contextless" (m: ^Mutex) {
 	interrupts := klib.lock(&g_lock)
 	defer klib.unlock(&g_lock, interrupts)
 	if m.taken {
-		block(&m.waiting, 0) // whoever unlocks hands it over
+		block(&m.waiting, 0)
+		if m.taken { // another was quicker, but not a second time
+			m.passed_over += 1
+			block(&m.waiting, 0, first = true)
+		}
 	}
 	m.taken = true
 }
@@ -136,9 +141,13 @@ mutex_lock :: proc "contextless" (m: ^Mutex) {
 mutex_unlock :: proc "contextless" (m: ^Mutex) {
 	interrupts := klib.lock(&g_lock)
 	defer klib.unlock(&g_lock, interrupts)
-	if m.waiting.first != 0 {
-		ready(m.waiting.first)
+	// Handing it over every time would make all wait for the turn of each, and never end.
+	if m.passed_over > 0 {
+		m.passed_over -= 1
 	} else {
 		m.taken = false
+	}
+	if m.waiting.first != 0 {
+		ready(m.waiting.first)
 	}
 }

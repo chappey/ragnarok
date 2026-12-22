@@ -341,7 +341,7 @@ core_for :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 
 // Stops the calling thread until ready, or false at the deadline; 0 sets none.
 @(private)
-block :: proc "contextless" (queue: ^Queue, deadline_us: u64) -> bool {
+block :: proc "contextless" (queue: ^Queue, deadline_us: u64, first := false) -> bool {
 	c := arch.core()
 	if c.ranks != 1 << u32(klib.Rank.Threads) {
 		klib.g_locks_on = false
@@ -357,7 +357,11 @@ block :: proc "contextless" (queue: ^Queue, deadline_us: u64) -> bool {
 	t.state, t.timed_out = .Waiting, false
 	t.waits_in, t.deadline_us = queue, deadline_us
 	if queue != nil {
-		queue_push(queue, id)
+		if first {
+			queue_push_first(queue, id)
+		} else {
+			queue_push(queue, id)
+		}
 	}
 	if deadline_us != 0 {
 		run.sleepers[run.sleeping] = id
