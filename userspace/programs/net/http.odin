@@ -1,5 +1,6 @@
 package net
 
+import "lib:inflate"
 import "lib:proto"
 
 // Fetches a page. https://www.rfc-editor.org/rfc/rfc9112.html
@@ -8,6 +9,7 @@ URL_BYTES_MOST    :: 2048 // our choice
 HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of a response's header
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
+#assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
 
 Url :: struct {
 	secure:    bool,
@@ -209,7 +211,7 @@ request_send :: proc "contextless" (r: ^Response, url: Url) {
 		write(r, ":")
 		write(r, proto.format_u64(&digits, u64(url.port)))
 	}
-	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nConnection: close\r\n\r\n")
+	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n")
 }
 
 write :: proc "contextless" (r: ^Response, text: string) {
@@ -266,6 +268,7 @@ cut_why :: proc "contextless" (r: ^Response) -> string {
 
 BROKEN    :: "The server's answer makes no sense"
 TOO_LARGE :: "The page is too large"
+PACKED    :: "The server packs the page in a way we do not know"
 
 // What comes before the page
 Head :: struct {
@@ -274,6 +277,7 @@ Head :: struct {
 	location: string, // empty if there is none
 	length:   i64, // -1 if there is none
 	chunked:  bool,
+	packing:  enum u8 {None, Gzip, Unknown}, // of the page itself
 }
 
 response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
@@ -346,9 +350,17 @@ field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) 
 		head.length = i64(number)
 	case same(name, "Transfer-Encoding"):
 		if !same(value, "chunked") {
-			return "The server packs the page in a way we do not know"
+			return PACKED
 		}
 		head.chunked = true
+	case same(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
+		switch {
+		case same(value, "identity"):
+		case head.packing == .None && (same(value, "gzip") || same(value, "x-gzip")):
+			head.packing = .Gzip
+		case:
+			head.packing = .Unknown
+		}
 	case same(name, "Location"):
 		if len(value) <= len(location) {
 			head.location = string(location[:copy(location[:], value)])
@@ -357,71 +369,114 @@ field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) 
 	return ""
 }
 
+// The page as it comes in
+g_body: struct {
+	chunked: bool,
+	to_end:  bool, // of the connection
+	begun:   bool, // the first chunk was
+	left:    i64, // of the chunk, or of the page
+	room:    i64, // for more chunks
+	ahead:   []u8, // was read already
+	ended:   bool,
+	problem: string, // if it ended too early
+}
+
 // Hands the page over. Nobody hears of a problem once g_dropped is set.
 // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
-body_read :: proc "contextless" (r: ^Response, head: ^Head) -> (problem: string) {
+body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
+	b := &g_body
+	b^ = {chunked = head.chunked, to_end = !head.chunked && head.length < 0, room = PAGE_BYTES_MOST}
 	switch {
-	case head.chunked:
-		problem = body_read_chunked(r)
-	case head.length > PAGE_BYTES_MOST:
-		problem = TOO_LARGE
-	case head.length >= 0:
-		if !body_pass(r, head.length) {
-			problem = cut_why(r)
-		}
-	case: // it ends with the connection
-		problem = TOO_LARGE if body_pass(r, PAGE_BYTES_MOST) else ended_why(r)
+	case head.packing == .Unknown:       return PACKED
+	case b.to_end:                       b.left = PAGE_BYTES_MOST
+	case !b.chunked:                     b.left = head.length
 	}
-	if problem == "" && g_data_count > 0 {
+	if b.left > PAGE_BYTES_MOST {
+		return TOO_LARGE
+	}
+	b.ahead = body_next()
+	trouble := ""
+	if head.packing == .Gzip && len(b.ahead) > 0 { // some servers also say so when there is nothing
+		trouble = inflate.gzip_inflate(body_next, PAGE_BYTES_MOST, page_put)
+	} else {
+		for piece := body_next(); len(piece) > 0 && page_put(piece) == ""; piece = body_next() {}
+	}
+	if b.problem != "" {
+		return b.problem
+	}
+	if trouble != "" {
+		count := copy(g_problem[:], "The page does not unpack: ")
+		count += copy(g_problem[count:], trouble)
+		return string(g_problem[:count])
+	}
+	if g_data_count > 0 {
 		chunk_send(.Body)
 	}
-	return
+	return ""
 }
 
+// The next piece of the page as it comes in, which stays until the next call. Empty at its end.
+body_next :: proc "contextless" () -> []u8 {
+	r, b := &g_response, &g_body
+	if len(b.ahead) > 0 {
+		ahead := b.ahead
+		b.ahead = nil
+		return ahead
+	}
+	if !b.ended && b.left == 0 {
+		b.problem = body_chunk_begin(r) if b.chunked else TOO_LARGE if b.to_end else ""
+		b.ended = b.problem != "" || b.left == 0
+	}
+	if b.ended {
+		return nil
+	}
+	if r.at == r.count && !fill(r) {
+		b.ended = true
+		b.problem = ended_why(r) if b.to_end else cut_why(r)
+		return nil
+	}
+	piece := r.bytes[r.at:][:min(i64(r.count - r.at), b.left)]
+	r.at += len(piece)
+	b.left -= i64(len(piece))
+	return piece
+}
+
+// Sets how long the next chunk is, which is 0 behind the last one.
 // https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
-body_read_chunked :: proc "contextless" (r: ^Response) -> (problem: string) {
-	left := i64(PAGE_BYTES_MOST)
-	for {
-		r.header_left = HEADER_BYTES_MOST
-		line, ok := line_read(r)
-		size, digits := number_parse(line, 16)
-		if !ok || digits == 0 {
-			return cut_why(r)
-		}
-		if size == 0 {
-			return ""
-		}
-		if i64(size) > left {
-			return TOO_LARGE
-		}
-		left -= i64(size)
-		if !body_pass(r, i64(size)) {
-			return cut_why(r)
-		}
-		line, ok = line_read(r)
-		if !ok || line != "" {
+body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
+	b := &g_body
+	r.header_left = HEADER_BYTES_MOST
+	if b.begun {
+		if line, ok := line_read(r); !ok || line != "" {
 			return cut_why(r)
 		}
 	}
+	b.begun = true
+	line, ok := line_read(r)
+	size, digits := number_parse(line, 16)
+	if !ok || digits == 0 {
+		return cut_why(r)
+	}
+	if i64(size) > b.room {
+		return TOO_LARGE
+	}
+	b.room -= i64(size)
+	b.left = i64(size)
+	return ""
 }
 
-// Passes on so many bytes; what does not fill a chunk stays in `data`. False if fewer came, or if nobody
-// wants more, which sets g_dropped.
-body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> bool {
-	left := bytes
-	for left > 0 {
-		if r.at == r.count && !fill(r) {
-			return false
-		}
-		n := copy(g_client.channel.data[g_data_count:], r.bytes[r.at:][:min(i64(r.count - r.at), left)])
-		r.at += n
-		left -= i64(n)
+// Passes on a part of the page. What does not fill a chunk stays in `data`. A text if nobody wants more,
+// which sets g_dropped.
+page_put :: proc "contextless" (bytes: []u8) -> string {
+	for rest := bytes; len(rest) > 0; {
+		n := copy(g_client.channel.data[g_data_count:], rest)
+		rest = rest[n:]
 		g_data_count += n
 		if g_data_count == proto.NET_DATA_BYTES && !chunk_send(.Body) {
-			return false
+			return "nobody wants it"
 		}
 	}
-	return true
+	return ""
 }
 
 trim :: proc "contextless" (text: string) -> string {
