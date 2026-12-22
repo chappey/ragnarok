@@ -16,9 +16,11 @@ Disk :: struct {
 	row, generation: u32,
 }
 
+@(private)
 Read_Proc :: #type proc "contextless" (dev: ^Device, lba: u64, count: u32, buf: rawptr) -> bool
 
 // No blocks at all mean: make what was written permanent.
+@(private)
 Write_Proc :: Read_Proc
 
 Device :: struct {

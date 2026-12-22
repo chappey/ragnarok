@@ -58,12 +58,12 @@ Pair :: struct #align (64) {
 
 // NVMe PCIe Transport 1.4, 3.1.2 (the doorbells)
 @(private)
-queue_open :: proc "contextless" (dev: ^pci.Device, bar0, stride, qid: u64, depth: u16) -> Queue {
+queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 	return {
-		sq          = ([^]SQE)(uintptr(pci.dma_push(dev, 1))),
-		cq          = ([^]CQE)(uintptr(pci.dma_push(dev, 1))),
-		sq_doorbell = bar0 + 0x1000 + 2 * qid * stride,
-		cq_doorbell = bar0 + 0x1000 + (2 * qid + 1) * stride,
+		sq          = ([^]SQE)(uintptr(pci.dma_push(c.device, 1))),
+		cq          = ([^]CQE)(uintptr(pci.dma_push(c.device, 1))),
+		sq_doorbell = c.bar0 + 0x1000 + 2 * qid * c.stride,
+		cq_doorbell = c.bar0 + 0x1000 + (2 * qid + 1) * c.stride,
 		depth       = depth,
 		phase       = 1,
 	}
@@ -203,8 +203,7 @@ NVMe Base 2.4, 3.1.4 (CC.EN) and 3.7.2. Drivers 8.4
 @(private)
 ctrl_stop :: proc "contextless" (c: ^Ctrl) {
 	log.line("WARN", "Timeout: NVMe command; its disk is out of use")
-	arch.mmio_write32(c.bar0 + 0x14, arch.mmio_read32(c.bar0 + 0x14) &~ 1)
-	log.mmio_wait32("NVMe disable", c.bar0 + 0x1C, 1, 0, c.ready_ms)
+	ctrl_disable(c)
 	pci.dma_forbid(c.device)
 
 	for &p in c.pairs {

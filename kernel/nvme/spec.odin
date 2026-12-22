@@ -16,6 +16,14 @@ IDENTIFY_NAMESPACE  :: u32(0x00) // CNS. NVMe Base 2.4, 5.2.14
 IDENTIFY_CONTROLLER :: u32(0x01)
 FEATURE_QUEUES      :: u32(0x07) // NVMe Base 2.4, 5.2.30.1.5
 
+// NVMe Base 2.4, 3.1.4
+CAP  :: u64(0x00)
+CC   :: u64(0x14)
+CSTS :: u64(0x1C)
+AQA  :: u64(0x24)
+ASQ  :: u64(0x28)
+ACQ  :: u64(0x30)
+
 PAGE :: u64(4096) // the memory page size we set in CC.MPS
 
 // NVMe Base 2.4, 4.1.1

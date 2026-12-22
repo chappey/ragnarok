@@ -96,12 +96,53 @@ partitions_remove :: proc "contextless" (disk: Disk) {
 	}
 }
 
-/*
-Checks the table whose header is at `lba` and puts its partitions into g_found.
-https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
-*/
+// What we need of a header.
+@(private)
+Gpt_Header :: struct {
+	first_usable, last_usable: u64,
+	entries_lba:               u64,
+	entry_count, entry_size:   u32,
+	entries_crc:               u32,
+}
+
+// Checks the table whose header is at `lba` and puts its partitions into g_found.
 @(private)
 table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, skipped: int, ok: bool) {
+	h := header_read(disk, dev, lba) or_return
+	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
+	block_size := u64(dev.block_size)
+	bytes := u64(h.entry_count) * u64(h.entry_size)
+	crc := max(u32)
+	for done := u64(0); done < bytes; done += block_size {
+		if !read(disk, h.entries_lba + done / block_size, 1, &g_block) {
+			return 0, 0, false
+		}
+		used := min(bytes - done, block_size)
+		crc = crc32_add(crc, g_block[:used])
+		for at := u64(0); at < used; at += u64(h.entry_size) {
+			p := entry_read(g_block[at:][:h.entry_size])
+			if p.type_guid == {} { // an unused entry
+				continue
+			}
+			// Drivers 5.3
+			if p.first_block < h.first_usable || p.last_block > h.last_usable || p.first_block > p.last_block {
+				skipped += 1
+				continue
+			}
+			p.disk, p.block_size = disk, dev.block_size
+			g_found[found] = p // no more than entries, which are at most GPT_ENTRIES_MOST
+			found += 1
+		}
+	}
+	if ~crc != h.entries_crc {
+		return 0, 0, false
+	}
+	return found, skipped, true
+}
+
+// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
+@(private)
+header_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (h: Gpt_Header, ok: bool) {
 	block_size := u64(dev.block_size)
 	if !read(disk, lba, 1, &g_block) {
 		return
@@ -114,13 +155,13 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 	dsa.reader_skip(&r, 4)
 	my_lba := dsa.reader_read(&r, u64)
 	dsa.reader_skip(&r, 8) // the other header
-	first_usable := dsa.reader_read(&r, u64)
-	last_usable := dsa.reader_read(&r, u64)
+	h.first_usable = dsa.reader_read(&r, u64)
+	h.last_usable = dsa.reader_read(&r, u64)
 	dsa.reader_skip(&r, 16) // disk GUID
-	entries_lba := dsa.reader_read(&r, u64)
-	entry_count := dsa.reader_read(&r, u32)
-	entry_size := dsa.reader_read(&r, u32)
-	entries_crc := dsa.reader_read(&r, u32)
+	h.entries_lba = dsa.reader_read(&r, u64)
+	h.entry_count = dsa.reader_read(&r, u32)
+	h.entry_size = dsa.reader_read(&r, u32)
+	h.entries_crc = dsa.reader_read(&r, u32)
 
 	if signature != GPT_SIGNATURE || my_lba != lba ||
 	   header_size < GPT_HEADER_BYTES || u64(header_size) > block_size {
@@ -131,64 +172,42 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 		return
 	}
 	// A power of two no larger than a block, so no entry straddles two.
-	if entry_size < GPT_ENTRY_BYTES || u64(entry_size) > block_size ||
-	   entry_size & (entry_size - 1) != 0 || entry_count > GPT_ENTRIES_MOST {
+	if h.entry_size < GPT_ENTRY_BYTES || u64(h.entry_size) > block_size ||
+	   h.entry_size & (h.entry_size - 1) != 0 || h.entry_count > GPT_ENTRIES_MOST {
 		return
 	}
 	// The last block holds the backup header, so nothing usable reaches it.
-	if first_usable < 2 || first_usable > last_usable || last_usable > dev.total_blocks - 2 {
+	if h.first_usable < 2 || h.first_usable > h.last_usable || h.last_usable > dev.total_blocks - 2 {
 		return
 	}
 	// The array lies between its header and the usable range: after the first, before the backup.
-	bytes := u64(entry_count) * u64(entry_size)
-	blocks := (bytes + block_size - 1) / block_size
-	low, high := u64(2), first_usable
+	blocks := (u64(h.entry_count) * u64(h.entry_size) + block_size - 1) / block_size
+	low, high := u64(2), h.first_usable
 	if lba != 1 {
-		low, high = last_usable + 1, lba
+		low, high = h.last_usable + 1, lba
 	}
-	if entries_lba < low || entries_lba > high || blocks > high - entries_lba {
+	if h.entries_lba < low || h.entries_lba > high || blocks > high - h.entries_lba {
 		return
 	}
+	return h, true
+}
 
-	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
-	crc := max(u32)
-	for index in 0 ..< blocks {
-		if !read(disk, entries_lba + index, 1, &g_block) {
-			return 0, 0, false
+@(private)
+entry_read :: proc "contextless" (bytes: []u8) -> (p: Partition) {
+	r := dsa.Reader{data = bytes}
+	p.type_guid = guid_read(&r)
+	dsa.reader_skip(&r, 16) // its own GUID
+	p.first_block = dsa.reader_read(&r, u64)
+	p.last_block = dsa.reader_read(&r, u64)
+	dsa.reader_skip(&r, 8) // attributes
+	for &c in p.name { // UTF-16
+		unit := dsa.reader_read(&r, u16)
+		if unit == 0 {
+			break
 		}
-		used := min(bytes - index * block_size, block_size)
-		crc = crc32_add(crc, g_block[:used])
-		for at := u64(0); at < used; at += u64(entry_size) {
-			e := dsa.Reader{data = g_block[at:][:entry_size]}
-			p := Partition{disk = disk, block_size = dev.block_size}
-			p.type_guid = guid_read(&e)
-			dsa.reader_skip(&e, 16) // its own GUID
-			p.first_block = dsa.reader_read(&e, u64)
-			p.last_block = dsa.reader_read(&e, u64)
-			dsa.reader_skip(&e, 8) // attributes
-			if p.type_guid == {} { // an unused entry
-				continue
-			}
-			// Drivers 5.3
-			if p.first_block < first_usable || p.last_block > last_usable || p.first_block > p.last_block {
-				skipped += 1
-				continue
-			}
-			for &c in p.name { // UTF-16
-				unit := dsa.reader_read(&e, u16)
-				if unit == 0 {
-					break
-				}
-				c = u8(unit) if unit >= 0x20 && unit <= 0x7E else '?'
-			}
-			g_found[found] = p // no more than entries, which are at most GPT_ENTRIES_MOST
-			found += 1
-		}
+		c = u8(unit) if unit >= 0x20 && unit <= 0x7E else '?'
 	}
-	if ~crc != entries_crc {
-		return 0, 0, false
-	}
-	return found, skipped, true
+	return
 }
 
 @(private)
