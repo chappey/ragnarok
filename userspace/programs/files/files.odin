@@ -11,7 +11,8 @@ import "lib:ui"
 Mode :: enum {
 	List,
 	Filter,
-	Make,
+	Make_File,
+	Make_Folder,
 	Rename,
 	Remove,
 }
@@ -32,8 +33,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		due, idle := false, true
 		for event, key in app.next() {
 			idle = false
-			if g_mode != .List && (event.kind == .Button || event.kind == .Wheel) {
-				continue // the question is about the entry that is picked now
+			if g_mode != .List && g_mode != .Remove && (event.kind == .Button || event.kind == .Wheel) {
+				continue // what is typed is about the entry that is picked now
 			}
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Key && event.down {
@@ -71,18 +72,18 @@ key_take :: proc "contextless" (key, usage: u8) {
 	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
 	case 'l', keys.RIGHT, '\n':          picked_open()
 	case '/':                            g_mode = .Filter
-	case 'r':                            folder_reread()
-	case 'n':
+	case 'R':                            folder_reread()
+	case 'n', 'N':
 		if change_allowed() {
-			g_mode = .Make
+			g_mode = .Make_File if key == 'n' else .Make_Folder
 			g_input.count = 0
 		}
-	case 'R':
+	case 'r':
 		if change_allowed() && g_list.count > 0 {
 			g_mode = .Rename
 			g_input = picked_entry().name
 		}
-	case 'D':
+	case 'd':
 		if change_allowed() && g_list.count > 0 {
 			g_mode = .Remove
 		}
@@ -98,10 +99,7 @@ key_take :: proc "contextless" (key, usage: u8) {
 
 line_key :: proc "contextless" (key: u8) {
 	if g_mode == .Remove {
-		g_mode = .List
-		if key == 'y' {
-			picked_remove()
-		}
+		remove_answer(ui.dialog_key(key))
 		return
 	}
 	line := &g_filter if g_mode == .Filter else &g_input
@@ -110,8 +108,9 @@ line_key :: proc "contextless" (key: u8) {
 		mode := g_mode
 		g_mode = .List
 		#partial switch mode {
-		case .Make:   folder_make()
-		case .Rename: picked_rename()
+		case .Make_File:   file_make()
+		case .Make_Folder: folder_make()
+		case .Rename:      picked_rename()
 		}
 		return
 	case keys.ESCAPE:
@@ -124,5 +123,14 @@ line_key :: proc "contextless" (key: u8) {
 	}
 	if ui.field_key(line, key) && g_mode == .Filter {
 		filter_apply()
+	}
+}
+
+remove_answer :: proc "contextless" (answer: ui.Answer) {
+	if answer != .None {
+		g_mode = .List
+	}
+	if answer == .Yes {
+		picked_remove()
 	}
 }

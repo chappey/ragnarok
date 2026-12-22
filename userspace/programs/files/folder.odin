@@ -15,6 +15,7 @@ Name :: ui.Field // of an entry, or one that is being typed
 Entry :: struct {
 	name:      Name,
 	size:      u64,
+	modified:  i64, // as in proto.Fs_Channel
 	is_folder: bool,
 }
 
@@ -120,6 +121,7 @@ entries_read :: proc "contextless" () {
 		g_entries[g_count] = {
 			name      = name_of(string(channel.name[:min(channel.name_count, NAME_MOST)])),
 			size      = u64(channel.size),
+			modified  = channel.modified,
 			is_folder = bool(channel.is_directory),
 		}
 		g_count += 1
@@ -326,6 +328,36 @@ folder_make :: proc "contextless" () {
 	if name_usable(name) && folder_change(.Make_Directory, name, "", "Cannot make it: ") {
 		folder_show(name)
 	}
+}
+
+// An empty file. One that is there stays: Create would replace it.
+file_make :: proc "contextless" () {
+	name := ui.field_text(&g_input)
+	if !name_usable(name) {
+		return
+	}
+	path, ok := path_join(name)
+	if !ok {
+		return
+	}
+	files := &app.g_folders[g_at].files
+	error := proto.fs_call(files, .Open, path)
+	if error == .None {
+		error = .Exists
+	} else if error == .Not_Found {
+		error = proto.fs_call(files, .Create, path)
+		if error == .None {
+			files.channel.count = 0
+			error = proto.fs_call(files, .Write)
+			end := proto.fs_call(files, .Keep if error == .None else .Forget)
+			error = end if error == .None else error
+		}
+	}
+	if error != .None {
+		message_set("Cannot make it: ", proto.fs_error_text(error))
+		return
+	}
+	folder_show(name)
 }
 
 picked_rename :: proc "contextless" () {

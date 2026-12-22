@@ -272,3 +272,11 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.5** An option is one letter behind `-`, of which several can stand together, or a word behind `--`. A value follows as the next word, or joined to its letter. `--` ends the options. If a tool has none, a word with `-` in front is an argument.
 - **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
 - **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it (9.12), and never get into a pipe, a file or COM1.
+
+## 23 File browser: `userspace/programs/files`
+
+- **23.1** It shows one folder at a time: folders first, then by name, with the size and when each was changed, in UTC. In a narrow window the time goes first, then the size. It holds up to 4096 entries and says if there are more.
+- **23.2** Keys: `j k g G` and the page keys move, `l` or Enter opens, `h` goes up, `R` reads the folder again, `q` ends. A file opens in `edit`, a `.png` in `imgview`, and either gets that one file only.
+- **23.3** `/` filters the list while one types, without regard to case. Enter keeps the filter, Escape drops it.
+- **23.4** `n` makes an empty file and `N` a folder, `r` renames and `d` deletes. Nothing that exists is replaced. `d` asks first (19.7), as there is no way back, and a folder must be empty.
+- **23.5** Left out: copying, moving to another folder, choosing several, and other orders. The terminal has `cp` and `mv`.

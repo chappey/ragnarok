@@ -2,14 +2,21 @@ package files
 
 import "lib:app"
 import "lib:draw"
+import "lib:proto"
 import "lib:theme"
 import "lib:ui"
 
-SIZE_WIDTH :: 12 // characters
+// Characters
+SIZE_WIDTH :: 13
+DATE_WIDTH :: 18
+NAME_LEAST :: 20 // the others give way to it
 
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
+	}
+	if g_mode == .Remove {
+		ui.dialog_begin(&g_ui)
 	}
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
 	title := ui.panel(&g_ui, draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING), theme.SURFACE)
@@ -20,11 +27,28 @@ view_draw :: proc "contextless" () {
 	}
 	draw.split_top(&area, theme.GAP_OUT)
 	status_draw(ui.status_bar(&g_ui, &area))
+	head := ui.line_take(&g_ui, &area) if g_at != TOP else {}
 	rows, click := ui.list(&g_ui, area, &g_list)
 	for row, index in ui.list_row(&rows) {
 		entry_draw(row, &g_entries[g_shown[index]])
 	}
+	if g_at != TOP { // as wide as the rows, which may have a bar at their side
+		head = {rows.area.x + theme.PADDING, head.y, max(rows.area.w - 2 * theme.PADDING, 0), head.h}
+		size, date := columns_split(&head)
+		ui.label(&g_ui, head, "Name", theme.MUTED_HI)
+		ui.label(&g_ui, size, "Size", theme.MUTED_HI, .Right)
+		ui.label(&g_ui, date, "Changed (UTC)", theme.MUTED_HI, .Right)
+	}
+	answer: ui.Answer
+	if g_mode == .Remove {
+		entry := picked_entry()
+		answer = ui.dialog(&g_ui, "Delete this folder?" if entry.is_folder else "Delete this file for good?", ui.field_text(&entry.name), "Delete (y)")
+	}
 	app.frame_end(&g_ui)
+	if answer != .None {
+		remove_answer(answer)
+		view_draw()
+	}
 	if click != .None {
 		g_message_count = 0
 		if click == .Again {
@@ -34,11 +58,37 @@ view_draw :: proc "contextless" () {
 	}
 }
 
+// Takes the columns behind the name off a row, as far as there is room.
+columns_split :: proc "contextless" (row: ^draw.Rect) -> (size, date: draw.Rect) {
+	if row.w >= ui.columns(&g_ui, NAME_LEAST + SIZE_WIDTH + DATE_WIDTH) {
+		date = draw.split_right(row, ui.columns(&g_ui, DATE_WIDTH))
+	}
+	if row.w >= ui.columns(&g_ui, NAME_LEAST + SIZE_WIDTH) {
+		size = draw.split_right(row, ui.columns(&g_ui, SIZE_WIDTH))
+	}
+	return
+}
+
 entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 	row := row
 	name := ui.field_text(&entry.name)
+	if g_at != TOP {
+		size, date := columns_split(&row)
+		if entry.modified != 0 {
+			d := proto.date(entry.modified)
+			text: ui.Phrase
+			@(static, rodata) signs := [5]string{"", "-", "-", " ", ":"}
+			for sign, i in signs {
+				ui.phrase_add(&text, sign)
+				ui.phrase_number(&text, u64(d[i]), 2)
+			}
+			ui.label(&g_ui, date, ui.phrase_text(&text), theme.MUTED_HI, .Right)
+		}
+		if !entry.is_folder {
+			ui.number(&g_ui, size, entry.size, theme.MUTED_HI)
+		}
+	}
 	if !entry.is_folder {
-		ui.number(&g_ui, draw.split_right(&row, ui.columns(&g_ui, SIZE_WIDTH)), entry.size, theme.MUTED_HI)
 		ui.label(&g_ui, row, name)
 		return
 	}
@@ -53,20 +103,11 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List:   list_status_draw(r)
-	case .Filter: ui.text_input(&g_ui, r, "/", &g_filter)
-	case .Make:   ui.text_input(&g_ui, r, "New folder: ", &g_input)
-	case .Rename: ui.text_input(&g_ui, r, "New name: ", &g_input)
-	case .Remove:
-		QUESTION :: "? y/n"
-		rest := r
-		ui.label_next(&g_ui, &rest, "Remove ", theme.WARN)
-		// The name gives way to the question.
-		name := ui.field_text(&picked_entry().name)
-		room := max(rest.w - ui.columns(&g_ui, len(QUESTION)), 0)
-		place := draw.split_left(&rest, min(room, ui.columns(&g_ui, ui.text_columns(name))))
-		ui.label(&g_ui, place, name, theme.FG_HI)
-		ui.label(&g_ui, rest, QUESTION, theme.WARN)
+	case .List, .Remove: list_status_draw(r)
+	case .Filter:      ui.text_input(&g_ui, r, "/", &g_filter)
+	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
+	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
+	case .Rename:      ui.text_input(&g_ui, r, "New name: ", &g_input)
 	}
 }
 
