@@ -102,7 +102,8 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **8.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
 - **8.8** `/` takes a pattern as `grep` does (`lib:pattern`), and without a capital letter in it all letters are alike. Matches are marked while it is typed, until Escape. A match is within one line. A search that takes longer than a second gives up.
 - **8.9** The bracket that belongs to the one at the cursor is marked. A new line gets the indentation of the one before, and one level more behind an opening bracket; a closing bracket that begins a line goes below the line of its opening one. None of this knows strings or comments.
-- **8.10** Left out: several cursors, colors for syntax, and text that does not come from a US keyboard.
+- **8.10** `.odin` and `.md` files have colors. A lexer goes through what is on show and keeps nothing but the state at every 4 KiB of text, such as how many comments are open, so it needs no memory beyond a fixed table. It knows words, not meaning. Of a line it looks at the first 4 KiB.
+- **8.11** Left out: several cursors, colors for other languages, and text that does not come from a US keyboard.
 
 ## 9 Terminal: `terminal`
 

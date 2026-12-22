@@ -21,6 +21,14 @@ ERR       :: u32(0xD64D5B)
 WHITE     :: u32(0xFFFFFF)
 FOUND     :: u32(0x2D543F) // behind what a search has found
 
+// Text of programs
+CODE_KEYWORD   :: u32(0xCF8E6D)
+CODE_STRING    :: u32(0x6AAB73)
+CODE_NUMBER    :: u32(0x2AACB8)
+CODE_NAME      :: u32(0x56A8F5)
+CODE_CONSTANT  :: u32(0xC77DBB)
+CODE_DIRECTIVE :: u32(0xB3AE60)
+
 GAP_IN      :: 4 // pixels
 GAP_OUT     :: 8
 BORDER_SIZE :: 2

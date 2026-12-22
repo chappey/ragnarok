@@ -1,0 +1,334 @@
+package edit
+
+import "lib:proto"
+import "lib:theme"
+
+/*
+Colors for Odin and Markdown. This only takes a text apart into words, strings and comments, line by line,
+and does not understand it. What a line begins in, such as a comment, is remembered every few KiB, so a
+picture never needs all that is above it. Nothing here can fail: any bytes have some colors.
+*/
+
+LEXED_BYTES :: 4096 // our choice: of a line. The rest has no colors, and changes nothing for the next one
+MARK_BYTES  :: 4096 // our choice: between two places whose state is known
+
+Language :: enum u8 {
+	None,
+	Odin,
+	Markdown,
+}
+
+Token :: enum u8 {
+	Plain,
+	Keyword,
+	String,
+	Number,
+	Comment,
+	Name, // where something gets its name
+	Constant,
+	Directive,
+	Strong,
+}
+
+@(rodata)
+g_colors := [Token]u32 {
+	.Plain     = theme.FG,
+	.Keyword   = theme.CODE_KEYWORD,
+	.String    = theme.CODE_STRING,
+	.Number    = theme.CODE_NUMBER,
+	.Comment   = theme.MUTED_HI,
+	.Name      = theme.CODE_NAME,
+	.Constant  = theme.CODE_CONSTANT,
+	.Directive = theme.CODE_DIRECTIVE,
+	.Strong    = theme.FG_HI,
+}
+
+// What a line begins in.
+State :: struct {
+	comments: u16, // that are open, one in the other
+	raw:      bool, // a string in backquotes
+	fence:    u8, // the sign that opened a block of code, or 0
+}
+
+Lexer :: struct {
+	using state: State,
+	start, end:  int, // of the line, as far as it is looked at
+	at:          int, // the end of the current token
+	token:       Token, // and what it is
+	unclosed:    bool, // no more backquotes in this line,
+	unstrong:    bool, // and no more **
+}
+
+g_language: Language
+g_known: [TEXT_MOST / MARK_BYTES + 1]struct { // the first line that starts at this number of MARK_BYTES, or later
+	at:    int,
+	state: State,
+}
+g_known_count := 1 // those that are known; the first is the start of the text
+
+language_set :: proc "contextless" (path: string) {
+	ends :: proc "contextless" (path, ending: string) -> bool {
+		if len(path) < len(ending) {
+			return false
+		}
+		for i in 0 ..< len(ending) {
+			if path[len(path) - len(ending) + i] | 0x20 != ending[i] { // letters of either case
+				return false
+			}
+		}
+		return true
+	}
+	g_language = .Odin if ends(path, ".odin") else .Markdown if ends(path, ".md") else .None
+}
+
+// The text changes from here on.
+known_forget :: proc "contextless" (from: int) {
+	for g_known_count > 1 && g_known[g_known_count - 1].at > from {
+		g_known_count -= 1
+	}
+}
+
+// Begins at the start of a line, with all that is known of what is above.
+lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
+	if g_language == .None {
+		return
+	}
+	mark := min(line / MARK_BYTES, g_known_count - 1)
+	for g_known[mark].at > line {
+		mark -= 1
+	}
+	at := g_known[mark].at
+	l.state = g_known[mark].state
+	for at < line {
+		lexer_line(&l, at)
+		lexer_finish(&l)
+		at = line_end(at) + 1
+		for g_known_count < len(g_known) && g_known_count * MARK_BYTES <= at {
+			g_known[g_known_count] = {at, l.state}
+			g_known_count += 1
+		}
+	}
+	return
+}
+
+lexer_line :: proc "contextless" (l: ^Lexer, start: int) {
+	end := min(line_end(start), start + LEXED_BYTES)
+	l^ = {state = l.state, start = start, end = end, at = start}
+}
+
+// Goes through the rest of the line, for what it leaves open.
+lexer_finish :: proc "contextless" (l: ^Lexer) {
+	for g_language != .None && l.at < l.end {
+		token_next(l)
+	}
+}
+
+// The color of a place in the line. Ask from left to right.
+lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
+	if g_language == .None || at >= l.end {
+		return theme.FG
+	}
+	for at >= l.at {
+		token_next(l)
+	}
+	return g_colors[l.token]
+}
+
+@(private="file")
+token_next :: proc "contextless" (l: ^Lexer) {
+	was := l.at
+	line := g_text[:l.end]
+	if g_language == .Odin {
+		l.at, l.token = odin_token(l, line, was)
+	} else {
+		l.at, l.token = markdown_token(l, line, was)
+	}
+	l.at = clamp(l.at, was + 1, l.end)
+}
+
+is_name :: proc "contextless" (c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80
+}
+
+starts :: proc "contextless" (text: []u8, at: int, with: string) -> bool {
+	return at + len(with) <= len(text) && string(text[at:][:len(with)]) == with
+}
+
+// Where `mark` is next, or the end.
+until :: proc "contextless" (text: []u8, from: int, mark: string) -> int {
+	for at in from ..< len(text) {
+		if starts(text, at, mark) {
+			return at
+		}
+	}
+	return len(text)
+}
+
+name_end :: proc "contextless" (text: []u8, from: int) -> int {
+	at := from
+	for at < len(text) && is_name(text[at]) {
+		at += 1
+	}
+	return at
+}
+
+// -- Odin. https://odin-lang.org/docs/overview/#lexical-elements-and-literals --
+
+odin_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, token: Token) {
+	switch {
+	case l.comments > 0:                                return comment_end(l, text, from), .Comment
+	case l.raw:
+		end = until(text, from, "`")
+		l.raw = end == len(text)
+		return end + 1, .String
+	case starts(text, from, "//"):                      return len(text), .Comment
+	case starts(text, from, "/*"):                      return comment_end(l, text, from), .Comment
+	}
+	c := text[from]
+	switch c {
+	case '`':
+		l.raw = true
+		return from + 1, .String
+	case '"', '\'':
+		for end = from + 1; end < len(text) && text[end] != c; end += 1 {
+			end += 1 if text[end] == '\\' else 0
+		}
+		return end + 1, .String
+	case '0' ..= '9':
+		for end = from; end < len(text) && (is_name(text[end]) || (text[end] == '.' && !starts(text, end, ".."))); {
+			end += 1
+		}
+		return end, .Number
+	case '#', '@':
+		end = from + 1
+		if end < len(text) && (text[end] == '(' || text[end] == '+') {
+			end += 1
+		}
+		return name_end(text, end), .Directive
+	}
+	if !is_name(c) {
+		return from + 1, .Plain
+	}
+	end = name_end(text, from)
+	token = word_token(string(text[from:end]))
+	if token == .Plain {
+		behind := end
+		for behind < len(text) && text[behind] == ' ' {
+			behind += 1
+		}
+		token = .Name if starts(text, behind, "::") else .Plain
+	}
+	return
+}
+
+// Comments can be in comments. https://odin-lang.org/docs/overview/#comments
+@(private="file")
+comment_end :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> int {
+	for at := from; at < len(text); at += 1 {
+		if starts(text, at, "/*") {
+			l.comments += 1 if l.comments < max(u16) else 0
+			at += 1
+		} else if starts(text, at, "*/") {
+			l.comments -= 1
+			at += 1
+			if l.comments == 0 {
+				return at + 1
+			}
+		}
+	}
+	return len(text)
+}
+
+@(private="file")
+word_token :: proc "contextless" (word: string) -> Token {
+	switch word {
+	case "asm", "auto_cast", "bit_field", "bit_set", "break", "case", "cast", "context", "continue", "defer", "distinct", "do", "dynamic",
+	     "else", "enum", "fallthrough", "for", "foreign", "if", "import", "in", "map", "matrix", "not_in", "or_break", "or_continue",
+	     "or_else", "or_return", "package", "proc", "return", "struct", "switch", "transmute", "typeid", "union", "using", "when", "where":
+		return .Keyword
+	case "bool", "b8", "b16", "b32", "b64", "int", "i8", "i16", "i32", "i64", "i128", "uint", "u8", "u16", "u32", "u64", "u128", "uintptr",
+	     "f16", "f32", "f64", "rune", "string", "cstring", "rawptr", "any":
+		return .Keyword
+	case "true", "false", "nil":
+		return .Constant
+	}
+	return .Plain
+}
+
+// -- Markdown. https://spec.commonmark.org/0.31.2/ --
+
+markdown_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, token: Token) {
+	if from == l.start {
+		at := from
+		for at < len(text) && (text[at] == ' ' || text[at] == '\t') {
+			at += 1
+		}
+		if starts(text, at, "```") || starts(text, at, "~~~") {
+			if l.fence == 0 || l.fence == text[at] {
+				l.fence = text[at] if l.fence == 0 else 0
+			}
+			return len(text), .String
+		}
+		if l.fence != 0 {
+			return len(text), .String
+		}
+		level := at
+		for level < len(text) && text[level] == '#' {
+			level += 1
+		}
+		if level > at && level - at <= 6 && (level == len(text) || text[level] == ' ') {
+			return len(text), .Name
+		}
+		if starts(text, at, ">") {
+			return len(text), .Comment
+		}
+		if starts(text, at, "- ") || starts(text, at, "* ") || starts(text, at, "+ ") {
+			return at + 1, .Keyword
+		}
+		digits := at
+		for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
+			digits += 1
+		}
+		if digits > at && (starts(text, digits, ". ") || starts(text, digits, ") ")) {
+			return digits + 1, .Keyword
+		}
+	}
+	switch text[from] {
+	case '`':
+		if !l.unclosed {
+			end = until(text, from + 1, "`")
+			l.unclosed = end == len(text)
+			if !l.unclosed {
+				return end + 1, .String
+			}
+		}
+	case '*':
+		if !l.unstrong && starts(text, from, "**") {
+			end = until(text, from + 2, "**")
+			l.unstrong = end == len(text)
+			if !l.unstrong {
+				return end + 2, .Strong
+			}
+		}
+	case '[': // a link; the first [ inside of it begins anew, so no part is looked at twice
+		for end = from + 1; end < len(text) && text[end] != ']' && text[end] != '['; {
+			end += 1
+		}
+		if starts(text, end, "](") {
+			return end + 1, .Name
+		}
+	case '(':
+		if from > l.start && text[from - 1] == ']' {
+			for end = from + 1; end < len(text) && text[end] != ')' && text[end] != '('; {
+				end += 1
+			}
+			return end + 1, .Comment
+		}
+	case '|':
+		return from + 1, .Comment
+	}
+	for end = from + 1; end < len(text) && !proto.has("`*[(|", text[end]); {
+		end += 1
+	}
+	return end, .Plain
+}

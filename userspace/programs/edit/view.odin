@@ -27,6 +27,7 @@ view_draw :: proc "contextless" () {
 	bracket := g_head if g_mode != .Insert || bracket_find(g_head) >= 0 else g_head - 1
 	other := bracket_find(bracket)
 	bracket = bracket if other >= 0 else -1
+	lexer := lexer_open(g_top)
 	end_us := proto.now_us() + MARKING_US
 	for row in 0 ..< app.g_grid.rows - 1 {
 		if at < 0 {
@@ -38,6 +39,7 @@ view_draw :: proc "contextless" () {
 		} else { // how far it is to this one
 			put_number(line, abs(number - here), theme.MUTED)
 		}
+		lexer_line(&lexer, at)
 		marks := marks_begin(at, end_us)
 		for place in ([?]int{bracket, other}) { // under the rest
 			if place < at || place > marks.end {
@@ -47,7 +49,8 @@ view_draw :: proc "contextless" () {
 				line[x].ground = theme.BORDER_HI
 			}
 		}
-		at = line_draw(line, at, from, to, &marks)
+		at = line_draw(line, at, from, to, &lexer, &marks)
+		lexer_finish(&lexer)
 		number += 1
 	}
 	status_draw(app.row(app.g_grid.rows - 1, theme.SURFACE))
@@ -90,18 +93,19 @@ view_place :: proc "contextless" (x, y: int) -> int {
 }
 
 // Draws one line of the text, and returns the start of the next; -1 if there is none.
-line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, marks: ^Marks) -> int {
+line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, lexer: ^Lexer, marks: ^Marks) -> int {
 	column, at := 0, start
 	for {
 		c, bytes := character(at)
 		after := column_after(column, c)
-		marked := is_marked(marks, at)
+		color, marked := lexer_color(lexer, at), is_marked(marks, at)
 		for i in column ..< after {
 			x := GUTTER + i - g_left
 			if x < GUTTER || x >= len(line) {
 				continue
 			}
 			cell := &line[x]
+			cell.color = color
 			if marked {
 				cell.ground = theme.FOUND
 			}

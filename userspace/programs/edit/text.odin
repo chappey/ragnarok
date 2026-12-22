@@ -55,6 +55,7 @@ replace :: proc "contextless" (from, to: int, with: string) -> bool {
 @(private="file")
 apply :: proc "contextless" (from, to: int, with: string) {
 	line_number(from) // what is before this place stays as it is
+	known_forget(from)
 	intrinsics.mem_copy(&g_text[from + len(with)], &g_text[to], g_count - to)
 	copy(g_text[from:][:len(with)], with)
 	g_count += len(with) - (to - from)

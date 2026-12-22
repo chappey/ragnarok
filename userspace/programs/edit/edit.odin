@@ -559,6 +559,7 @@ command :: proc "contextless" (text: string) {
 
 file_load :: proc "contextless" () {
 	text_open()
+	language_set(g_path)
 	error := proto.fs_call(&g_file, .Open)
 	size := int(min(g_file.channel.size, TEXT_MOST + 1))
 	#partial switch error {
