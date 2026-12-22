@@ -8,6 +8,7 @@ import "base:intrinsics"
 import "../arch"
 import "../base"
 import "../memory"
+import "../pci"
 import "../thread"
 import "../block"
 
@@ -46,7 +47,7 @@ Pair :: struct #align (64) {
 	queue:        Queue,
 	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
 	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
-	dead:         bool, // a command timed out; nothing is submitted any more
+	dead:         bool, // the controller is stopped; nothing is submitted any more
 	irq:          thread.Signal,
 	queued:       int, // threads that found no slot free, and have not got one yet
 	gate:         thread.Mutex, // lets the first of them wait for freed
@@ -192,17 +193,31 @@ pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 	}
 }
 
-// Takes the pair out of use and wakes all who wait on it. Needs the lock. Drivers 8.4
+/*
+Takes the disk out of use, because a command did not finish. The controller may still write to
+that command's buffer, so it is stopped before any thread gets its buffer back: by a reset, which
+deletes its queues, and in case it does not obey, by cutting it off from memory.
+NVMe Base 2.4, 3.1.4 (CC.EN) and 3.7.2. Drivers 8.4
+*/
 @(private)
-pair_kill :: proc "contextless" (p: ^Pair) {
-	p.dead = true
-	for &slot in p.slots {
-		if slot.state == .Pending {
-			thread.raise(&slot.done)
+ctrl_stop :: proc "contextless" (c: ^Ctrl) {
+	base.log_line("WARN", "Timeout: NVMe read; its disk is out of use")
+	arch.mmio_write32(c.bar0 + 0x14, arch.mmio_read32(c.bar0 + 0x14) &~ 1)
+	base.mmio_wait32("NVMe disable", c.bar0 + 0x1C, 1, 0, c.ready_ms)
+	pci.dma_forbid(c.device)
+
+	for &p in c.pairs {
+		interrupts := base.lock(&p.lock)
+		p.dead = true
+		for &slot in p.slots {
+			if slot.state == .Pending {
+				thread.raise(&slot.done)
+			}
 		}
+		thread.raise(&p.irq)
+		thread.raise(&p.freed)
+		base.unlock(&p.lock, interrupts)
 	}
-	thread.raise(&p.irq)
-	thread.raise(&p.freed)
 }
 
 /*
@@ -212,19 +227,19 @@ leaves no leader behind wakes one that still waits, so the interrupt always find
 every completion is handed out. Drivers 8.2
 */
 @(private)
-pair_wait :: proc "contextless" (p: ^Pair, id: int) -> (ok: bool) {
+pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
 	slot := &p.slots[id]
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
 		interrupts := base.lock(&p.lock)
 		pair_reap(p, id)
-		timed_out := slot.state == .Pending && !p.dead && arch.tsc_us() >= end
-		if timed_out {
-			pair_kill(p)
+		if slot.state == .Pending && !p.dead && arch.tsc_us() >= end {
+			base.unlock(&p.lock, interrupts)
+			ctrl_stop(c)
+			continue
 		}
 		if slot.state == .Done || p.dead {
 			ok = slot.state == .Done && slot.ok
-			// A command that never finished keeps its slot, as the controller may still use it.
 			if slot.state == .Done {
 				slot.state = .Free
 				if p.queued > 0 {
@@ -243,9 +258,6 @@ pair_wait :: proc "contextless" (p: ^Pair, id: int) -> (ok: bool) {
 				}
 			}
 			base.unlock(&p.lock, interrupts)
-			if timed_out {
-				base.log_line("WARN", "Timeout: NVMe read; its queue pair is out of use")
-			}
 			return
 		}
 		if p.leader == 0 {
@@ -258,23 +270,9 @@ pair_wait :: proc "contextless" (p: ^Pair, id: int) -> (ok: bool) {
 }
 
 @(private)
-pair_read :: proc "contextless" (p: ^Pair, lba, blocks, address, bytes: u64) -> bool {
+pair_read :: proc "contextless" (c: ^Ctrl, p: ^Pair, lba, blocks, address, bytes: u64) -> bool {
 	id := pair_submit(p, lba, blocks, address, bytes) or_return
-	return pair_wait(p, id)
-}
-
-// The pair of this core, or else the next that works. The thread may move at any moment, which
-// only means that the interrupt goes to another core. Drivers 8.1
-@(private)
-pair_pick :: proc "contextless" (c: ^Ctrl) -> (^Pair, bool) {
-	first := int(arch.core().index)
-	for i in 0 ..< len(c.pairs) {
-		p := &c.pairs[(first + i) % len(c.pairs)]
-		if !p.dead { // a hint; pair_submit looks again under the lock
-			return p, true
-		}
-	}
-	return nil, false
+	return pair_wait(c, p, id)
 }
 
 // Drivers 8.3
@@ -290,14 +288,16 @@ block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf:
 	for done := u64(0); done < u64(count); {
 		blocks := min(u64(count) - done, most)
 		bytes := blocks * bs
-		p := pair_pick(c) or_return
+		// The pair of this core. The thread may move at any moment, which only means that the
+		// interrupt goes to another core. Drivers 8.1
+		p := &c.pairs[int(arch.core().index) % len(c.pairs)]
 		rest := ([^]u8)(buf)[done * bs:]
 		if direct {
-			pair_read(p, lba + done, blocks, u64(uintptr(rest)), bytes) or_return
+			pair_read(c, p, lba + done, blocks, u64(uintptr(rest)), bytes) or_return
 		} else {
 			thread.mutex_lock(&p.bounce_mutex)
 			defer thread.mutex_unlock(&p.bounce_mutex)
-			pair_read(p, lba + done, blocks, p.bounce, bytes) or_return
+			pair_read(c, p, lba + done, blocks, p.bounce, bytes) or_return
 			copy(rest[:bytes], ([^]u8)(uintptr(p.bounce))[:bytes])
 		}
 		done += blocks

@@ -29,6 +29,9 @@ COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 
 @(private)
 Ctrl :: struct {
+	device:      ^pci.Device,
+	bar0:        u64,
+	ready_ms:    u64, // what it may take to start or stop
 	admin:       Queue,
 	pairs:       []Pair,
 	block_size:  u32,
@@ -143,7 +146,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	}
 
 	c := &g_ctrls[g_count]
-	c^ = {pairs = memory.boot_push(Pair, want)}
+	c^ = {device = dev, bar0 = bar0, ready_ms = ready_ms, pairs = memory.boot_push(Pair, want)}
 	if !irq_route(table, 0, &c.pairs[0].irq, targets[0]) {
 		base.log_line("WARN", "NVMe: no interrupt vector left")
 		return

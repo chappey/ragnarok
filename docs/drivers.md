@@ -64,7 +64,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **8.1** Each core has a pair of queues with its own interrupt vector, sent to that core. With fewer pairs than cores, cores share them.
 - **8.2** Several threads may read at once. Each command has a slot with the signal its thread waits for. The interrupt raises the signal of its pair, where one of the waiting threads listens; whoever finds completions hands them out, and the one that listens passes that on when it leaves.
 - **8.3** Data goes straight to the caller's buffer if that is aligned for the device, and over a bounce buffer if not. Requests are split at the controller's largest transfer.
-- **8.4** A command that does not finish in time takes its queue out of use, as its buffer may still be written.
+- **8.4** A command that does not finish in time takes its disk out of use. The controller is stopped first, and only then do its readers get their buffers back, as it could still write to them.
 
 ## 9 Audio
 
