@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader` and `Ring` exist, in `kernel/dsa`; section 9 is `lock.odin` in `kernel/arch`, section 11 is `kernel/thread`, and section 13 is `kernel/task`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader` and `Ring` exist, in `kernel/dsa`; section 9 is `lock.odin` in `kernel/arch`, section 11 is `kernel/thread`, and section 13 is `kernel/task`. The one pool is in `kernel/block`, and the bitmap of pages in `kernel/memory`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -59,7 +59,7 @@ These hold for every structure below.
 - **2.3** Split a row by how often it is used. What the scheduler reads for every thread is one array; saved registers are another.
 - **2.4** Two cores never write to the same 64-byte cache line. `#assert` it where it matters.
 - **2.5** Capacities of rings are powers of two, so wrapping is a mask.
-- **2.6** A structure does not own its storage. It takes a slice, so the same code serves a boot arena and a process arena.
+- **2.6** A structure does not own its storage. It takes a slice, so the same code serves the boot arena and that of a device.
 
 ## 3 Arena
 
@@ -138,7 +138,7 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 | Structure | Instead |
 |---|---|
 | Balanced tree | Not needed: a task has at most 64 mappings, few enough to look at each. |
-| Timer heap | A small array of deadlines per core |
+| Timer heap | A short list of the threads that sleep, for each core |
 | Hash table | Added with the page cache, its first user |
 | Growable array | Section 1.3 |
 

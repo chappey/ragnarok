@@ -31,7 +31,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Network | A virtio card, and a service with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
 | Programs | Isolated, in Ring 3, loaded from `/PROGRAMS/` on the boot volume by `init`, which is in the kernel's image with the FAT32 reader. A service that crashes starts again and keeps its clients |
 
-The boot order is in `efi_main` (`kernel/main.odin`) and ends by starting `init` and answering it (`kernel/hardware.odin`).
+The boot order is in `efi_main` (`kernel/main.odin`) and ends by starting `init` and handling its requests (`kernel/hardware.odin`).
 
 **The kernel writes only to partitions of its own type** (Drivers 13), which no other system makes.
 
@@ -92,7 +92,7 @@ A package imports only packages above it in this table, by the name of the colle
 Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 
 - `userspace/programs/` holds one program in each folder.
-- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other: types and limits only. The kernel imports `proto` and nothing else from here.
+- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other. The kernel imports the types and limits of these two and nothing else from here.
 
 | Program or library | Does | Follows |
 |---|---|---|
@@ -123,7 +123,7 @@ Rules that keep a package independent:
 - Drivers never import each other. They meet in `block`, `input`, `usb` or `audio`, which own the shared types.
 - The first file of a package states its specification, what it owns, and the procedures others may call. Everything else is `@(private)`.
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
-- Only `memory` hands out memory, and only `arch` and `userspace/lib/sys` hold assembly.
+- Only `memory` hands out memory, and only `arch` and `lib:sys` hold assembly. The exceptions are single instructions: AES and its multiplication in `lib:crypto/cipher`, and RDRAND in `net`.
 
 ## Data structures
 
