@@ -1,7 +1,7 @@
 /*
 The screen: a text console of cells. Others print with out_*, which also reaches COM1, and show it with con_flush.
 */
-package screen
+package display
 
 import "../arch"
 import "../base"

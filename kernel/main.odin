@@ -10,7 +10,7 @@ import "pci"
 import "hda"
 import "input"
 import "nvme"
-import "screen"
+import "display"
 import "task"
 import "thread"
 import "usb"
@@ -130,11 +130,11 @@ kernel_main :: proc "c" () -> ! {
 	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
 		fb.pixels = nil
 	}
-	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
-	screen.con_init()
-	screen.clock_init()
-	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
-	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
+	display.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch, fb.red_first)
+	display.con_init()
+	display.clock_init()
+	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
+	display.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	net_start()
 	desktop_start()
 	files_start() // nuggets last, as they share the page tables the kernel has now

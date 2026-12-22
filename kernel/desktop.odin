@@ -4,7 +4,7 @@ import "arch"
 import "base"
 import "input"
 import "memory"
-import "screen"
+import "display"
 import "thread"
 import "../nuggets/window"
 
@@ -41,7 +41,7 @@ desktop_start :: proc "contextless" () {
 	d.windows_at, d.window_bytes = u64(windows_at), u64(window_bytes)
 	d.font_at, d.font_bytes, d.screen_at = u64(font_at), u64(len(font)), u64(screen_at)
 	d.width, d.height, d.pitch, d.red_first = fb.width, fb.height, fb.pitch, b32(fb.red_first)
-	d.clock_start, d.clock_khz, d.unix_start = arch.g_tsc_boot, arch.g_tsc_khz, screen.clock_unix_start()
+	d.clock_start, d.clock_khz, d.unix_start = arch.g_tsc_boot, arch.g_tsc_khz, display.clock_unix_start()
 
 	handles: [window.ASK + window.WINDOWS]^thread.Event
 	handles[window.WAKE], handles[window.KERNEL] = &g_desktop_wake, &input.g_arrived
@@ -53,7 +53,7 @@ desktop_start :: proc "contextless" () {
 	monitor.title_count = u32(copy(monitor.title[:], "monitor"))
 	d.open[0] = true
 	g_desktop = d
-	screen.g_drawn = monitor_drawn
+	display.g_drawn = monitor_drawn
 	fb_bytes := int(fb.pitch) * int(fb.height) * size_of(u32)
 	g_desktop_nugget = nugget_start("desktop", image, handles[:], {bytes, {.Read, .Write}}, {([^]u8)(fb.pixels)[:fb_bytes], {.Write_Combining}})
 	programs_start(bytes[font_at:screen_at], window_bytes)
@@ -91,9 +91,9 @@ desktop_run :: proc "contextless" () -> ! {
 
 		w := g_windows[0]
 		if width, height := w.width, w.height; width != w.drawn_width || height != w.drawn_height {
-			if width <= d.width && height <= d.height && screen.con_resize(window.pixels(w), width, height) {
+			if width <= d.width && height <= d.height && display.con_resize(window.pixels(w), width, height) {
 				w.drawn_width, w.drawn_height = width, height
-				screen.con_flush()
+				display.con_flush()
 			}
 		}
 		thread.raise(&g_asked[0]) // for the monitor, which also reads COM1

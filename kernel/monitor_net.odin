@@ -3,7 +3,7 @@ package kernel
 import "base:intrinsics"
 import "arch"
 import "memory"
-import "screen"
+import "display"
 import "thread"
 import "virtio_net"
 import net_shared "../nuggets/net/shared"
@@ -41,7 +41,7 @@ net_start :: proc "contextless" () {
 	g_net_shared = s
 	s.mac = mac
 	s.clock_start, s.clock_khz = arch.g_tsc_boot, arch.g_tsc_khz
-	s.unix_start = screen.clock_unix_start()
+	s.unix_start = display.clock_unix_start()
 	for slot in u32(0) ..< net_shared.SLOTS {
 		virtio_net.give(.Receive, slot)
 	}
@@ -145,14 +145,14 @@ net_print :: proc "contextless" (step: net_shared.Step, text: string) {
 	s := g_net_shared
 	s.text_count = u32(copy(s.text[:], text))
 	next := step
-	out := screen.g_out
-	defer screen.g_out = out
+	out := display.g_out
+	defer display.g_out = out
 	printed := 0
 	for !tools_over() && net_ask(next) {
 		next = .More
 		answer := intrinsics.volatile_load(&s.answer)
 		data := s.data[:min(intrinsics.volatile_load(&s.data_count), net_shared.DATA_BYTES)]
-		screen.g_out = out if answer == .Body || step != .Get else nil
+		display.g_out = out if answer == .Body || step != .Get else nil
 		if answer == .End {
 			return
 		}
@@ -162,17 +162,17 @@ net_print :: proc "contextless" (step: net_shared.Step, text: string) {
 		}
 		put_text(data)
 		if answer != .Body && len(data) > 0 && data[len(data) - 1] != '\n' {
-			screen.out_putc('\n')
+			display.out_putc('\n')
 		}
 		if answer == .Failed {
 			g_failed = true
 			return
 		}
 		if printed == WGET_BYTES_MOST {
-			screen.out_puts("\n(stopped at 64 KiB)\n")
+			display.out_puts("\n(stopped at 64 KiB)\n")
 			return
 		}
-		screen.con_flush()
+		display.con_flush()
 	}
 }
 

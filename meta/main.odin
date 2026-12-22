@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,desktop,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,task,fat,exfat,files_shared,net,net_shared,cipher,curve,certificate,sys,desktop,edit,tools,tools_shared,pattern,keys,font,virtio_net,nvme,display,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }

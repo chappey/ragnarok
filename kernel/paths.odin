@@ -1,7 +1,7 @@
 package kernel
 
 import "block"
-import "screen"
+import "display"
 import files "../nuggets/fat/shared"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
@@ -289,8 +289,8 @@ monitor_cd :: proc "contextless" (args: []string) {
 		g_folder = to
 		return
 	}
-	screen.out_put_u64(g_folder.number)
-	screen.out_puts(":/")
+	display.out_put_u64(g_folder.number)
+	display.out_puts(":/")
 	put_text(g_folder.bytes[:g_folder.count])
-	screen.out_putc('\n')
+	display.out_putc('\n')
 }

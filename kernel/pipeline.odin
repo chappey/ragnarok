@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "arch"
 import "line"
 import "memory"
-import "screen"
+import "display"
 import "thread"
 import tools "../nuggets/tools/shared"
 
@@ -103,30 +103,30 @@ monitor_execute :: proc "contextless" (typed: string) {
 	} else {
 		if first < STAGES_MOST {
 			file_begin("")
-			screen.g_out = tools_put
+			display.g_out = tools_put
 		} else if into != "" {
-			screen.g_out = save_put
+			display.g_out = save_put
 		}
 		command.run(args)
-		screen.g_out = nil
+		display.g_out = nil
 		if first < STAGES_MOST {
 			file_end()
 		}
 	}
 	tools_end()
 	if g_cancelled {
-		screen.out_puts("^C\n")
+		display.out_puts("^C\n")
 	}
 	if into == "" {
 		return
 	}
 	keep := !g_failed && !g_cancelled
 	if files_good(save_end(keep), into) && keep {
-		screen.out_puts("Saved ")
-		screen.out_put_u64(g_saved_bytes)
-		screen.out_puts(" bytes\n")
+		display.out_puts("Saved ")
+		display.out_put_u64(g_saved_bytes)
+		display.out_puts(" bytes\n")
 	} else {
-		screen.out_puts("Nothing was saved\n")
+		display.out_puts("Nothing was saved\n")
 	}
 }
 
@@ -394,7 +394,7 @@ tools_drain :: proc "contextless" () -> (moved: bool) {
 			save_put(data)
 		} else {
 			show_text(data)
-			screen.con_flush()
+			display.con_flush()
 		}
 		ready -= u64(len(data))
 		g_drained += u64(len(data))
@@ -416,7 +416,7 @@ tool_lied :: proc "contextless" (number: int) -> bool {
 }
 
 tools_wait :: proc "contextless" () {
-	screen.con_flush()
+	display.con_flush()
 	thread.wait(&g_tools_wake, arch.tsc_us() + POLL_US)
 	cancel_poll()
 }
@@ -451,13 +451,13 @@ complain :: proc "contextless" (parts: ..string) -> bool {
 }
 
 say :: proc "contextless" (text: string) {
-	screen.out_direct(text)
+	display.out_direct(text)
 }
 
 // Text from outside, wherever output goes now.
 put_text :: proc "contextless" (text: []u8) {
-	if screen.g_out != nil {
-		screen.g_out(text)
+	if display.g_out != nil {
+		display.g_out(text)
 	} else {
 		show_text(text)
 	}

@@ -5,7 +5,7 @@ import "arch"
 import "base"
 import "block"
 import "memory"
-import "screen"
+import "display"
 import "thread"
 import files "../nuggets/fat/shared"
 
@@ -139,7 +139,7 @@ change :: proc "contextless" (p: ^Path, step: files.Step, name := "") -> files.E
 	if !there || !block.is_writable(partition) || g_saving || len(name) > files.NAME_BYTES_MOST {
 		return .Refused
 	}
-	g_writer.shared.date = screen.clock_date()
+	g_writer.shared.date = display.clock_date()
 	g_writer.shared.name_count = u32(copy(g_writer.shared.name[:], name))
 	return g_writer.shared.error if path_ask(&g_writer, p, step) else .Broken
 }
@@ -218,18 +218,18 @@ monitor_ls :: proc "contextless" (args: []string) {
 		buffer: [20]u8
 		size := "dir" if g_walk.is_directory else base.format_u64(&buffer, g_walk.size)
 		for _ in len(size) ..< 12 {
-			screen.out_putc(' ')
+			display.out_putc(' ')
 		}
-		screen.out_puts(size)
-		screen.out_puts("  ")
+		display.out_puts(size)
+		display.out_puts("  ")
 		put_text(g_walk.shown[:g_walk.shown_count])
-		screen.out_putc('\n')
+		display.out_putc('\n')
 	}
 }
 
 monitor_cat :: proc "contextless" (args: []string) {
 	g_walk = {words = args}
-	to_screen := screen.g_out == nil
+	to_screen := display.g_out == nil
 	for walk_next(&g_walk) {
 		if !walk_open(&g_walk) {
 			return
@@ -244,13 +244,13 @@ monitor_cat :: proc "contextless" (args: []string) {
 			last = data[len(data) - 1]
 			put_text(data)
 			if to_screen && offset >= CAT_BYTES_MOST && offset < g_walk.size {
-				screen.out_puts("\n(stopped at 64 KiB)")
+				display.out_puts("\n(stopped at 64 KiB)")
 				last = 0
 				break
 			}
 		}
 		if to_screen && last != '\n' {
-			screen.out_putc('\n')
+			display.out_putc('\n')
 		}
 	}
 }

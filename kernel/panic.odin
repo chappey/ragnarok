@@ -3,7 +3,7 @@ package kernel
 import "base:intrinsics"
 import "arch"
 import "base"
-import "screen"
+import "display"
 import "task"
 
 // The exception handler: a breakpoint resumes, a nugget ends, anything else is a panic.
@@ -42,19 +42,19 @@ g_exc_names := [32]string{
 g_panicking: bool
 
 panic_reg_row :: proc "contextless" (lbl1: string, v1: u64, lbl2: string, v2: u64) {
-	screen.out_puts("  ")
+	display.out_puts("  ")
 	panic_reg(lbl1, v1)
-	screen.out_puts("  ")
+	display.out_puts("  ")
 	panic_reg(lbl2, v2)
-	screen.out_putc('\n')
+	display.out_putc('\n')
 }
 
 panic_reg :: proc "contextless" (label: string, value: u64) {
-	screen.con_set_color(screen.COL_LTCYAN, screen.COL_BLACK)
-	screen.out_puts(label)
-	screen.out_putc('=')
-	screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
-	screen.out_put_digits(value, 16)
+	display.con_set_color(display.COL_LTCYAN, display.COL_BLACK)
+	display.out_puts(label)
+	display.out_putc('=')
+	display.con_set_color(display.COL_WHITE, display.COL_BLACK)
+	display.out_put_digits(value, 16)
 }
 
 @(export, link_name="exception_handler")
@@ -90,17 +90,17 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	cr2 := arch.read_cr2()
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 
-	screen.con_reset()
-	screen.con_set_color(screen.COL_WHITE, screen.COL_RED)
-	screen.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
-	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
-	screen.out_puts("Exception: ")
-	screen.out_puts(name)
-	screen.out_puts("  vec=")
-	screen.out_put_u64(f.vector)
-	screen.out_puts("  err=")
-	screen.out_put_hex(f.err_code)
-	screen.out_puts("\n\n")
+	display.con_reset()
+	display.con_set_color(display.COL_WHITE, display.COL_RED)
+	display.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
+	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
+	display.out_puts("Exception: ")
+	display.out_puts(name)
+	display.out_puts("  vec=")
+	display.out_put_u64(f.vector)
+	display.out_puts("  err=")
+	display.out_put_hex(f.err_code)
+	display.out_puts("\n\n")
 
 	panic_reg_row("RIP ", f.rip,      "OFF ", rel_rip)
 	panic_reg_row("ERR ", f.err_code, "CR2 ", cr2)
@@ -115,9 +115,9 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row("R13 ", f.r13,      "R14 ", f.r14)
 	panic_reg_row("R15 ", f.r15,      "BASE", g_image.base)
 
-	screen.con_set_color(screen.COL_LTRED, screen.COL_BLACK)
-	screen.out_puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
-	screen.con_flush()
+	display.con_set_color(display.COL_LTRED, display.COL_BLACK)
+	display.out_puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
+	display.con_flush()
 
 	for {
 		arch.hlt()

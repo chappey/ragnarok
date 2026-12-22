@@ -14,7 +14,7 @@ import "acpi"
 import "memory"
 import "pci"
 import "block"
-import "screen"
+import "display"
 import "../nuggets/keys"
 import tools "../nuggets/tools/shared"
 import "../nuggets/window"
@@ -66,10 +66,10 @@ monitor_run :: proc "contextless" () -> ! {
 	for {
 		monitor_prompt()
 		line.begin(&g_line)
-		screen.con_flush()
+		display.con_flush()
 		result := monitor_line()
-		screen.con_set_color(screen.COL_LTGRAY, screen.COL_BLACK)
-		screen.out_puts("\n" if result == .Done else "^C\n")
+		display.con_set_color(display.COL_LTGRAY, display.COL_BLACK)
+		display.out_puts("\n" if result == .Done else "^C\n")
 		if result == .Done {
 			monitor_execute(line.text(&g_line))
 		}
@@ -77,9 +77,9 @@ monitor_run :: proc "contextless" () -> ! {
 }
 
 monitor_prompt :: proc "contextless" () {
-	screen.con_set_color(screen.COL_LTGREEN, screen.COL_BLACK)
-	screen.out_puts("ragnarok> ")
-	screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
+	display.con_set_color(display.COL_LTGREEN, display.COL_BLACK)
+	display.out_puts("ragnarok> ")
+	display.con_set_color(display.COL_WHITE, display.COL_BLACK)
 }
 
 monitor_line :: proc "contextless" () -> line.Result {
@@ -87,15 +87,15 @@ monitor_line :: proc "contextless" () -> line.Result {
 		result := line.edit(&g_line, monitor_key())
 		if result == .Clear {
 			base.serial_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
-			screen.con_clear()
+			display.con_clear()
 			monitor_prompt()
 			line.redraw(&g_line)
 		}
-		line.draw(&g_line, screen.out_putc)
+		line.draw(&g_line, display.out_putc)
 		if result == .Done || result == .Cancelled {
 			return result
 		}
-		screen.con_flush()
+		display.con_flush()
 	}
 }
 
@@ -144,28 +144,28 @@ monitor_type :: proc "contextless" (event: window.Event) -> u8 {
 
 monitor_help :: proc "contextless" (_: []string) {
 	row :: proc "contextless" (name, args, about: string) {
-		screen.out_puts("  ")
-		screen.out_puts(name)
-		screen.out_putc(' ')
-		screen.out_puts(args)
+		display.out_puts("  ")
+		display.out_puts(name)
+		display.out_putc(' ')
+		display.out_puts(args)
 		for _ in len(name) + len(args) ..< 28 {
-			screen.out_putc(' ')
+			display.out_putc(' ')
 		}
-		screen.out_puts("  ")
-		screen.out_puts(about)
-		screen.out_putc('\n')
+		display.out_puts("  ")
+		display.out_puts(about)
+		display.out_putc('\n')
 	}
 	for command in monitor_commands {
 		row(command.name, command.args, command.about)
 	}
-	screen.out_puts("Tools, for files or behind a command and |. With > and a path, a line saves what it prints:\n")
+	display.out_puts("Tools, for files or behind a command and |. With > and a path, a line saves what it prints:\n")
 	for tool in tools.tools {
 		row(tool.name, tool.args, tool.about)
 	}
 }
 
 monitor_log :: proc "contextless" (_: []string) {
-	base.log_read(screen.out_putc)
+	base.log_read(display.out_putc)
 }
 
 monitor_irq :: proc "contextless" (_: []string) {
@@ -177,13 +177,13 @@ monitor_irq :: proc "contextless" (_: []string) {
 		if vector.name == "" && count == 0 {
 			continue
 		}
-		screen.out_puts("  ")
-		screen.out_put_digits(u64(number), 2)
-		screen.out_puts("  ")
-		screen.out_put_u64(count)
-		screen.out_puts("  ")
-		screen.out_puts(vector.name if vector.name != "" else "(nobody's)")
-		screen.out_putc('\n')
+		display.out_puts("  ")
+		display.out_put_digits(u64(number), 2)
+		display.out_puts("  ")
+		display.out_put_u64(count)
+		display.out_puts("  ")
+		display.out_puts(vector.name if vector.name != "" else "(nobody's)")
+		display.out_putc('\n')
 	}
 }
 
@@ -194,31 +194,31 @@ monitor_events :: proc "contextless" (_: []string) {
 			monitor_type(e) // so that it misses no release
 			switch e.kind {
 			case .Key:
-				screen.out_puts("key ")
-				screen.out_put_digits(u64(e.code), 2)
-				screen.out_puts(" down\n" if e.down else " up\n")
+				display.out_puts("key ")
+				display.out_put_digits(u64(e.code), 2)
+				display.out_puts(" down\n" if e.down else " up\n")
 				if e.code == 0x29 && !e.down {
 					return
 				}
 			case .Button:
-				screen.out_puts("button ")
-				screen.out_put_u64(u64(e.code))
-				screen.out_puts(" down\n" if e.down else " up\n")
+				display.out_puts("button ")
+				display.out_put_u64(u64(e.code))
+				display.out_puts(" down\n" if e.down else " up\n")
 			case .Motion:
-				screen.out_puts("motion ")
+				display.out_puts("motion ")
 				put_signed(e.x)
-				screen.out_putc(' ')
+				display.out_putc(' ')
 				put_signed(e.y)
-				screen.out_putc('\n')
+				display.out_putc('\n')
 			case .Wheel:
-				screen.out_puts("wheel ")
+				display.out_puts("wheel ")
 				put_signed(e.y)
-				screen.out_putc('\n')
-			case .Blur:  screen.out_puts("blur\n")
-			case .Close: screen.out_puts("close\n")
+				display.out_putc('\n')
+			case .Blur:  display.out_puts("blur\n")
+			case .Close: display.out_puts("close\n")
 			case .None:
 			}
-			screen.con_flush()
+			display.con_flush()
 		}
 		if ch, ok := base.serial_poll_char(); ok && ch == 0x1B {
 			return
@@ -229,9 +229,9 @@ monitor_events :: proc "contextless" (_: []string) {
 
 put_signed :: proc "contextless" (value: i16) {
 	if value < 0 {
-		screen.out_putc('-')
+		display.out_putc('-')
 	}
-	screen.out_put_u64(u64(abs(i32(value))))
+	display.out_put_u64(u64(abs(i32(value))))
 }
 
 monitor_threads :: proc "contextless" (_: []string) {
@@ -240,25 +240,25 @@ monitor_threads :: proc "contextless" (_: []string) {
 		if t.state == .None {
 			continue
 		}
-		screen.out_puts("  core ")
-		screen.out_put_u64(u64(t.core))
+		display.out_puts("  core ")
+		display.out_put_u64(u64(t.core))
 		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
-		screen.out_puts(states[t.state])
-		screen.out_puts(t.name)
-		screen.out_puts("  ")
-		screen.out_put_u64(t.ran_us / 1000)
-		screen.out_puts(" ms\n")
+		display.out_puts(states[t.state])
+		display.out_puts(t.name)
+		display.out_puts("  ")
+		display.out_put_u64(t.ran_us / 1000)
+		display.out_puts(" ms\n")
 	}
 }
 
 monitor_mem :: proc "contextless" (_: []string) {
-	screen.out_puts("boot arena: ")
-	screen.out_put_u64(u64(memory.g_boot_arena.used) / 1024)
-	screen.out_puts(" KiB; free: ")
-	screen.out_put_u64(memory.g_pages_free * memory.PAGE_SIZE / 1024)
-	screen.out_puts(" KiB of ")
-	screen.out_put_u64(memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024))
-	screen.out_puts(" MiB\n")
+	display.out_puts("boot arena: ")
+	display.out_put_u64(u64(memory.g_boot_arena.used) / 1024)
+	display.out_puts(" KiB; free: ")
+	display.out_put_u64(memory.g_pages_free * memory.PAGE_SIZE / 1024)
+	display.out_puts(" KiB of ")
+	display.out_put_u64(memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024))
+	display.out_puts(" MiB\n")
 }
 
 device_kind :: proc "contextless" (d: ^pci.Device) -> string {
@@ -280,30 +280,30 @@ device_kind :: proc "contextless" (d: ^pci.Device) -> string {
 }
 
 monitor_pci :: proc "contextless" (_: []string) {
-	screen.out_puts("PCI devices (")
-	screen.out_put_u64(u64(pci.g_count))
-	screen.out_puts(" found):\n")
+	display.out_puts("PCI devices (")
+	display.out_put_u64(u64(pci.g_count))
+	display.out_puts(" found):\n")
 	for i := 0; i < pci.g_count; i += 1 {
 		d := &pci.g_devs[i]
-		screen.out_puts("  ")
-		screen.out_put_digits(u64(d.bus), 2)
-		screen.out_putc(':')
-		screen.out_put_digits(u64(d.slot), 2)
-		screen.out_putc('.')
-		screen.out_putc(u8('0' + d.func))
-		screen.out_puts("  ")
-		screen.out_put_digits(u64(d.vendor_id), 4)
-		screen.out_putc(':')
-		screen.out_put_digits(u64(d.device_id), 4)
-		screen.out_puts("  cls=")
-		screen.out_put_digits(u64(d.class), 2)
-		screen.out_putc('/')
-		screen.out_put_digits(u64(d.subclass), 2)
-		screen.out_putc('/')
-		screen.out_put_digits(u64(d.progif), 2)
-		screen.out_puts("  ")
-		screen.out_puts(device_kind(d))
-		screen.out_puts("\n")
+		display.out_puts("  ")
+		display.out_put_digits(u64(d.bus), 2)
+		display.out_putc(':')
+		display.out_put_digits(u64(d.slot), 2)
+		display.out_putc('.')
+		display.out_putc(u8('0' + d.func))
+		display.out_puts("  ")
+		display.out_put_digits(u64(d.vendor_id), 4)
+		display.out_putc(':')
+		display.out_put_digits(u64(d.device_id), 4)
+		display.out_puts("  cls=")
+		display.out_put_digits(u64(d.class), 2)
+		display.out_putc('/')
+		display.out_put_digits(u64(d.subclass), 2)
+		display.out_putc('/')
+		display.out_put_digits(u64(d.progif), 2)
+		display.out_puts("  ")
+		display.out_puts(device_kind(d))
+		display.out_puts("\n")
 	}
 }
 
@@ -311,36 +311,36 @@ monitor_disks :: proc "contextless" (_: []string) {
 	for i in u64(0) ..< block.DISKS_MOST {
 		_, d := block.disk_at(i) or_continue
 		mib := (d.total_blocks * u64(d.block_size)) / (1024 * 1024)
-		screen.out_puts("  [")
-		screen.out_put_u64(i)
-		screen.out_puts("] ")
-		screen.out_puts(d.name)
-		screen.out_puts("  ")
-		screen.out_put_u64(d.total_blocks)
-		screen.out_puts(" x ")
-		screen.out_put_u64(u64(d.block_size))
-		screen.out_puts("B  (")
-		screen.out_put_u64(mib)
-		screen.out_puts(" MiB)\n")
+		display.out_puts("  [")
+		display.out_put_u64(i)
+		display.out_puts("] ")
+		display.out_puts(d.name)
+		display.out_puts("  ")
+		display.out_put_u64(d.total_blocks)
+		display.out_puts(" x ")
+		display.out_put_u64(u64(d.block_size))
+		display.out_puts("B  (")
+		display.out_put_u64(mib)
+		display.out_puts(" MiB)\n")
 	}
 }
 
 monitor_parts :: proc "contextless" (_: []string) {
 	for number in u64(0) ..< block.PARTITIONS_MOST {
 		p := block.partition_at(number) or_continue
-		screen.out_puts("  ["); screen.out_put_u64(number)
-		screen.out_puts("] disk ")
-		screen.out_put_u64(u64(p.disk.row))
-		screen.out_puts("  block ")
-		screen.out_put_u64(p.first_block)
-		screen.out_puts("  ")
-		screen.out_put_u64((p.last_block - p.first_block + 1) / u64((1 << 20) / p.block_size))
-		screen.out_puts(" MiB  ")
+		display.out_puts("  ["); display.out_put_u64(number)
+		display.out_puts("] disk ")
+		display.out_put_u64(u64(p.disk.row))
+		display.out_puts("  block ")
+		display.out_put_u64(p.first_block)
+		display.out_puts("  ")
+		display.out_put_u64((p.last_block - p.first_block + 1) / u64((1 << 20) / p.block_size))
+		display.out_puts(" MiB  ")
 		for c in p.name {
 			if c == 0 {break}
-			screen.out_putc(c)
+			display.out_putc(c)
 		}
-		screen.out_putc('\n')
+		display.out_putc('\n')
 	}
 }
 
@@ -381,8 +381,8 @@ monitor_reboot :: proc "contextless" (_: []string) {
 }
 
 monitor_halt :: proc "contextless" (_: []string) {
-	screen.out_puts("Powering off\n")
-	screen.con_flush()
+	display.out_puts("Powering off\n")
+	display.con_flush()
 	acpi.poweroff()
 }
 
@@ -409,20 +409,20 @@ parse_u64 :: proc "contextless" (s: string, base: u64) -> (value: u64, ok: bool)
 print_hex_dump :: proc "contextless" (data: []u8, address: u64) {
 	for off := 0; off < len(data); off += 16 {
 		row := data[off:min(off + 16, len(data))]
-		screen.out_put_hex(address + u64(off))
-		screen.out_puts(": ")
+		display.out_put_hex(address + u64(off))
+		display.out_puts(": ")
 		for i in 0 ..< 16 {
 			if i < len(row) {
-				screen.out_put_digits(u64(row[i]), 2)
-				screen.out_putc(' ')
+				display.out_put_digits(u64(row[i]), 2)
+				display.out_putc(' ')
 			} else {
-				screen.out_puts("   ")
+				display.out_puts("   ")
 			}
 		}
-		screen.out_putc('|')
+		display.out_putc('|')
 		for c in row {
-			screen.out_putc(c if c >= 0x20 && c <= 0x7E else '.')
+			display.out_putc(c if c >= 0x20 && c <= 0x7E else '.')
 		}
-		screen.out_puts("|\n")
+		display.out_puts("|\n")
 	}
 }

@@ -3,7 +3,7 @@ package kernel
 
 import "arch"
 import "audio"
-import "screen"
+import "display"
 
 TONE_FRAMES    :: audio.RATE // a second
 TONE_FADE      :: audio.RATE / 100 // 10 ms in and out, so that it does not click
@@ -29,7 +29,7 @@ monitor_tone :: proc "contextless" (_: []string) {
 		}
 		for sent := audio.push(frames); sent < len(frames); sent += audio.push(frames[sent:]) {
 			if !audio.room_wait(arch.tsc_us() + 1_000_000) {
-				screen.out_puts("The audio output does not take any more\n")
+				display.out_puts("The audio output does not take any more\n")
 				return
 			}
 		}

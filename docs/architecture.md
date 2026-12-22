@@ -83,7 +83,7 @@ A package imports only packages above it in this table.
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
 | `hda` | The HD Audio driver; plays what `audio` queues | HD Audio |
 | `virtio_net` | The virtio network card; moves frames for the network nugget | Virtio 1.2 |
-| `screen` | The framebuffer, the font, the text console | |
+| `display` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |
 | `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |
 | `kernel` | Boot order, the monitor with its files and pipes | |

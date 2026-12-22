@@ -1,4 +1,4 @@
-package screen
+package display
 
 // Classic 8x8 bitmap font for printable ASCII (0x20..0x7E).
 // Each glyph is 8 rows, LSB = leftmost pixel.
