@@ -1,0 +1,170 @@
+package init
+
+import "base:intrinsics"
+import "lib:proto"
+import "lib:sys"
+
+// Connections. Each is memory that two programs share, and the event that wakes the other one. A row here
+// is what a program may do: whoever asks for something is asked for its rows, never for its name.
+// Services 2.2, Security 3
+
+LINKS_MOST :: 128 // our choice
+
+// A connection. It outlives a server that ends, and not a client.
+Link :: struct {
+	id:             u32, // 0: a free row
+	service:        proto.Service,
+	client, server: int, // programs; a client of -1 is init
+	region:         sys.Handle,
+	pages:          u32,
+	writable:       bool, // Files. Audio: it can set the volume of all
+	overlay:        bool, // Window
+	clipboard:      bool, // Window
+	// Files: what the client is confined to
+	volume:         int,
+	single:         bool, // one file, or something that is treated as one
+	root_count:     int,
+	root:           [proto.PATH_BYTES_MOST]u8,
+}
+
+g_links: [LINKS_MOST]Link
+
+// Puts a message into a program's queue. One that has not started again yet needs none: it is told then.
+message_push :: proc "contextless" (to: int, m: ^proto.Message) -> bool {
+	p := &g_programs[to]
+	if p.start == nil {
+		return true
+	}
+	q := &p.start.messages
+	at := q.pushed
+	if at - intrinsics.atomic_load(&q.popped) >= proto.MESSAGES_MOST {
+		sys.task_stop(p.task) // it does not listen
+		return false
+	}
+	q.items[at % proto.MESSAGES_MOST] = m^
+	intrinsics.atomic_store(&q.pushed, at + 1)
+	return sys.event_raise(p.wake) == .None
+}
+
+hardware_connect :: proc "contextless" (number: int, service: proto.Service, hardware: proto.Interface) -> bool {
+	p := &g_programs[number]
+	m := proto.Message{kind = .Connect, service = service, pages = u32(hardware.pages)}
+	grant(p, hardware.region, {.Write_Combining} if service == .Display else {.Read, .Write}, &m.region) or_return
+	grant(p, hardware.arrived, {.Read}, &m.arrived) or_return
+	grant(p, hardware.notify, {.Write}, &m.peer) or_return
+	return message_push(number, &m)
+}
+
+// Connects a client to a service by new memory. `want` has what only some services need. Nil, and
+// nothing has changed for the client, if it is not possible.
+link_new :: proc "contextless" (client, server: int, service: proto.Service, bytes: int, want := Link{}, root := "") -> ^Link {
+	if server < 0 || len(root) > proto.PATH_BYTES_MOST {
+		return nil
+	}
+	for &link in g_links {
+		if link.id != 0 {
+			continue
+		}
+		pages := u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+		region, error := sys.region_new(pages)
+		if error != .None {
+			return nil
+		}
+		g_next_id += 1
+		link = want
+		link.id, link.service, link.client, link.server = g_next_id, service, client, server
+		link.region, link.pages = region, u32(pages)
+		link.root_count = copy(link.root[:], root)
+		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
+			link_end(&link)
+			return nil
+		}
+		return &link
+	}
+	return nil
+}
+
+link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -> bool {
+	to, other := link.server if server else link.client, link.client if server else link.server
+	if to < 0 || g_programs[to].task == 0 {
+		return true // that is init itself, or it is told when it starts again
+	}
+	p := &g_programs[to]
+	m := proto.Message{
+		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
+		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
+		overlay = b32(link.overlay), clipboard = b32(link.clipboard),
+	}
+	if link.service == .Files {
+		m.volume = g_volumes[link.volume].number
+	}
+	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
+	grant(p, link.region, {.Read, .Write}, &m.region) or_return
+	grant(p, g_programs[other].wake if other >= 0 else s.wake, {.Write}, &m.peer) or_return
+	return message_push(to, &m)
+}
+
+link_end :: proc "contextless" (link: ^Link) {
+	m := proto.Message{kind = .Disconnect, id = link.id}
+	message_push(link.server, &m)
+	sys.handle_close(link.region)
+	link^ = {}
+}
+
+// -- What each service needs to know --
+
+files_link :: proc "contextless" (client, volume: int, root: string, single, writable: bool) -> ^Link {
+	return link_new(client, g_volumes[volume].program, .Files, size_of(proto.Fs_Channel), {volume = volume, single = single, writable = writable}, root)
+}
+
+volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
+	return files_link(client, volume, root, single = false, writable = g_volumes[volume].writable) != nil
+}
+
+window_link :: proc "contextless" (client: int, overlay := false) -> bool {
+	font_grant(client) or_return
+	bytes := size_of(proto.Window) + int(s.screen.width) * int(s.screen.height) * size_of(u32)
+	return link_new(client, g_wm, .Window, bytes, {overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
+}
+
+net_link :: proc "contextless" (client: int) -> bool {
+	return link_new(client, g_net, .Net, size_of(proto.Net_Channel)) != nil
+}
+
+audio_link :: proc "contextless" (client: int) -> bool {
+	return link_new(client, g_audio, .Audio, size_of(proto.Audio_Stream), {writable = g_programs[client].kind == .Terminal}) != nil
+}
+
+// A machine without a card has no such service, which is no error.
+terminal_links :: proc "contextless" (number: int) -> bool {
+	g_programs[number].grants = TERMINAL_GRANTS
+	telemetry_grant(number) or_return
+	for v, i in g_volumes {
+		if v.state == .Ready {
+			volume_link(number, i) or_return
+		}
+	}
+	return (g_net < 0 || net_link(number)) && (g_audio < 0 || audio_link(number))
+}
+
+// Between each two of them a pipe, and one at either end for the parent.
+pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> bool {
+	PAGES :: size_of(proto.Pipe) / sys.PAGE_BYTES
+	for i in 0 ..= len(stages) {
+		writer := stages[i - 1] if i > 0 else parent
+		reader := stages[i] if i < len(stages) else parent
+		region, error := sys.region_new(PAGES)
+		if error != .None {
+			return false
+		}
+		defer sys.handle_close(region) // those two have it now
+		for to, side in ([2]int{writer, reader}) {
+			p := &g_programs[to]
+			m := proto.Message{kind = .Connect, service = .Output if side == 0 else .Input, id = id, pages = PAGES}
+			grant(p, region, {.Read, .Write}, &m.region) or_return
+			grant(p, g_programs[reader if side == 0 else writer].wake, {.Write}, &m.peer) or_return
+			message_push(to, &m) or_return
+		}
+	}
+	return true
+}

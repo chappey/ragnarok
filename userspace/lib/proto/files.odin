@@ -74,6 +74,22 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
 }
 
+// True for a path that can only lead down from wherever it is put: names with a slash between them, and
+// none of them empty, "." or "..". Security 3.3
+path_is_below :: proc "contextless" (path: string) -> bool {
+	start := 0
+	for end in 0 ..= len(path) {
+		if end < len(path) && path[end] != '/' {
+			continue
+		}
+		if name := path[start:end]; name == "." || name == ".." || (name == "" && path != "") {
+			return false
+		}
+		start = end + 1
+	}
+	return true
+}
+
 // -- The client --
 
 // A connection to one volume, as its message told.
@@ -228,14 +244,8 @@ fs_answer :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Ha
 		}
 		first := at
 		at += copy(path[at:], c.path[:given])
-		start := first
-		for end in first ..= at {
-			if end == at || path[end] == '/' {
-				if string(path[start:end]) == ".." {
-					return .Refused
-				}
-				start = end + 1
-			}
+		if !path_is_below(string(path[first:at])) {
+			return .Refused
 		}
 	}
 	name_count := copy(name[:], c.name[:min(intrinsics.volatile_load(&c.name_count), NAME_BYTES_MOST)])

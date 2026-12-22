@@ -79,7 +79,7 @@ Message :: struct {
 	single:     b32, // Files, to the service: `text` is one file and not a folder
 	restored:   b32, // to a service: the connection is older than this run of it
 	overlay:    b32, // Window, to the window manager
-	trusted:    b32, // the same: the program is from /PROGRAMS/, so it can ask for the clipboard
+	clipboard:  b32, // the same: the program can use the clipboard by its own keys
 	failed:     b32, // Ended
 	stage:      u32, // Ended: which of the programs in a row
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name
@@ -92,20 +92,30 @@ Init_Op :: enum u32 {
 	None,
 	Ready, // from a service that has looked at its volume: `error` says if it can serve it
 	Run, // start the programs in `text`, up to STAGES_MOST. The answer is `id`
+	App, // from the wm: open the App `id`, with the arguments in `text`. The answer is `id`
 	Stop, // end the program `id` that the caller started, or, from the wm, that has window `id`
 	Reboot,
 	Halt,
 }
 
+// What the wm can open. init knows what each of them gets.
+App :: enum u32 {
+	Terminal,
+	Files,
+	Launcher,
+	Sysmon,
+}
+
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
+// What the program gets besides a window and files. Whoever asks must have it too, except for Pipes.
 Run_Flag :: enum u32 {
 	Pipes, // no window: the caller writes the input of the first and reads the output of the last
 	Net,
 	Audio,
 	Telemetry,
-	Overlay, // its window is above the tiles, in the middle
-	Launch, // it can start programs itself, and give them files that it can use, but nothing else
+	Launch, // it can start programs itself, and pass on to them what it has
+	Clipboard, // it can put text there, and ask for it, by a key that the user presses in its window
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 
@@ -117,11 +127,11 @@ Request :: struct {
 	stages:     u32,
 	error:      Fs_Error, // the answer
 	text_count: u32,
-	// Run: for each program its file, its arguments, each with a 0 behind it, and one more 0. The file
-	// is a name in /PROGRAMS/ or a path like 1:/folder/name.exe. An argument that starts with FILE_MARK
-	// is such a path too, and the program gets a connection to that file; with FOLDER_MARK, to a folder.
-	// A path like *:/name is one on each volume: the program gets a connection for each, first to the
-	// volume that the machine started from.
+	// Run: for each program its file, its arguments, each with a 0 behind it, and one more 0. The file is
+	// a name in /PROGRAMS/. Or else it, and any argument, is a file that the caller can use: FILE_MARK,
+	// the number of its connection to a folder or that file, a colon, and the path from there. The
+	// program gets a connection to that file, and as the argument its whole path. The same with
+	// FOLDER_MARK for a folder. Security 3.3
 	text:       [ARGS_BYTES_MOST]u8,
 }
 
@@ -292,8 +302,21 @@ run_begin :: proc "contextless" (flags: Run_Flags) {
 	r.flags, r.stages, r.text_count = flags, 0, 0
 }
 
-// `mark`: 0, FILE_MARK or FOLDER_MARK. False if there is no room.
-run_add :: proc "contextless" (parts: ..string, mark: u8 = 0) -> bool {
+// Adds a word. False if there is no room.
+run_add :: proc "contextless" (parts: ..string) -> bool {
+	return len(parts) > 0 && (parts[0] == "" || parts[0][0] > FOLDER_MARK) && run_put(..parts)
+}
+
+// Adds a file, or a folder, that this program can use itself: a path below what it was given. The program
+// that starts can use it too, or is loaded from it if this is the first word.
+run_give :: proc "contextless" (f: ^Files, path: string, folder := false) -> bool {
+	number: [20]u8
+	return run_put("\x02" if folder else "\x01", format_u64(&number, u64(f.id)), ":", path)
+}
+#assert(FILE_MARK == 1 && FOLDER_MARK == 2)
+
+@(private)
+run_put :: proc "contextless" (parts: ..string) -> bool {
 	r := &g_start.request
 	bytes := 2
 	for part in parts {
@@ -301,10 +324,6 @@ run_add :: proc "contextless" (parts: ..string, mark: u8 = 0) -> bool {
 	}
 	if int(r.text_count) + bytes + STAGES_MOST > len(r.text) {
 		return false
-	}
-	if mark != 0 {
-		r.text[r.text_count] = mark
-		r.text_count += 1
 	}
 	for part in parts {
 		r.text_count += u32(copy(r.text[r.text_count:], part))

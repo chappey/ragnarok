@@ -115,7 +115,7 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 }
 
 // What a program has written can never run: only create maps code, from an image it has checked.
-// Kernel ABI 3.3
+// Kernel ABI 3.3, Security 4.1
 @(private)
 region_new :: proc "contextless" (t: ^Task, pages: u64) -> i64 {
 	r, error := region_create(t, pages)

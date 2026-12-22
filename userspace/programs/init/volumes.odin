@@ -7,6 +7,23 @@ import "lib:sys"
 // Volumes: each partition gets the service that can read it, and what we load ourselves comes through
 // those too. Services 2.4
 
+Volume :: struct {
+	state:     enum {
+		None,
+		Unread, // no service knows it
+		Ready,
+	},
+	number:    u32, // of the partition
+	serial:    u32,
+	writable:  bool,
+	is_fat:    bool,
+	program:   int,
+	files:     proto.Files, // our own connection
+}
+
+g_volumes: [proto.BLOCK_CHANNELS]Volume // each on the channel with its number
+g_boot: int // the volume with /PROGRAMS/, or -1
+
 READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
 
 // Finds partitions that came or went since the last time.
@@ -56,20 +73,12 @@ volume_start :: proc "contextless" (number: int) {
 	if !system_call(.Bind) {
 		return
 	}
-	program := -1
-	for &p, i in g_programs {
-		if p.kind == .None {
-			p = {kind = .Volume, volume = number, parent = -1}
-			p.wake, _ = sys.event_new()
-			program = i
-			break
-		}
+	program := program_row(.Volume, volume = number)
+	if program < 0 {
+		return
 	}
-	if program < 0 || !service_start(program) {
-		if program >= 0 {
-			sys.handle_close(g_programs[program].wake)
-			g_programs[program] = {}
-		}
+	if !service_start(program) {
+		program_forget(program)
 		return
 	}
 	p := &g_programs[program]
@@ -88,8 +97,7 @@ volume_start :: proc "contextless" (number: int) {
 		return
 	}
 	v.state, v.program = .Ready, program
-	link := link_new(-1, program, .Files, size_of(proto.Fs_Channel), number)
-	if link != nil {
+	if link := files_link(-1, number, "", single = false, writable = v.writable); link != nil { // without it we load nothing from there
 		m := proto.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = p.wake, region = link.region}
 		v.files = proto.files_open(&m)
 	}
@@ -99,9 +107,9 @@ volume_start :: proc "contextless" (number: int) {
 	if g_boot < 0 && v.is_fat && volume_call(number, .Open, "PROGRAMS/EXFAT.EXE") == .None {
 		g_boot = number
 	}
-	for other, i in g_programs { // those that see all volumes
+	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
 		if other.kind == .Terminal && other.task != 0 {
-			link_new(i, program, .Files, size_of(proto.Fs_Channel), number)
+			volume_link(i, number)
 		}
 	}
 }
@@ -180,24 +188,6 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 	return c.error
 }
 
-// Takes a path like 1:/folder/name apart.
-volume_of :: proc "contextless" (path: string) -> (volume: int, rest: string, ok: bool) {
-	number, at := u32(0), 0
-	for at < len(path) && path[at] >= '0' && path[at] <= '9' && at < 6 {
-		number = number * 10 + u32(path[at] - '0')
-		at += 1
-	}
-	if at == 0 || at + 1 >= len(path) || path[at:at + 2] != ":/" {
-		return
-	}
-	for v, i in g_volumes {
-		if v.state == .Ready && v.number == number {
-			return i, path[at + 2:], true
-		}
-	}
-	return
-}
-
 // A whole file, in memory of its own. 0 if it cannot be read.
 file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, size: u64) {
 	if volume < 0 {
@@ -254,17 +244,25 @@ g_images: [24]struct {
 }
 g_loaded: sys.Handle // the last one from elsewhere
 
-// By a name in /PROGRAMS/, or by a path like 1:/folder/name.exe.
-image_find :: proc "contextless" (name: string) -> sys.Handle {
-	if volume, rest, is_path := volume_of(name); is_path {
-		if g_loaded != 0 {
-			sys.handle_close(g_loaded)
-		}
-		g_loaded, _ = file_load(volume, rest)
-		return g_loaded
+// From anywhere, loaded anew each time. 0 if there is none.
+image_at :: proc "contextless" (volume: int, path: string) -> sys.Handle {
+	if g_loaded != 0 {
+		sys.handle_close(g_loaded)
 	}
-	if len(name) > len(g_images[0].name) || !is_plain(name) {
+	g_loaded, _ = file_load(volume, path)
+	return g_loaded
+}
+
+// By a name in /PROGRAMS/, of letters, digits, - and _, so that it cannot lead anywhere else.
+image_named :: proc "contextless" (name: string) -> sys.Handle {
+	if len(name) > len(g_images[0].name) {
 		return 0
+	}
+	for c in transmute([]u8)name {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
+		case: return 0
+		}
 	}
 	for &image in g_images {
 		if image.region != 0 && string(image.name[:image.count]) == name {

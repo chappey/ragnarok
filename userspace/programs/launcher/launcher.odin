@@ -1,5 +1,5 @@
 // A chooser for the programs, the open windows and the power actions, filtered by typing.
-// It does nothing itself: its exit status says what was chosen.
+// It starts what is in the folders it was given. For all else its exit status says what was chosen.
 package launcher
 
 import "lib:app"
@@ -10,8 +10,7 @@ QUERY_MOST   :: 60
 NAME_MOST    :: 64
 ITEMS_MOST   :: 512
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
-// The longest status is "run <volume>:/programs/<name>.exe", which has to stay within 160 bytes.
-#assert(NAME_MOST + 40 <= 160)
+#assert(NAME_MOST + 8 <= proto.STATUS_BYTES_MOST) // "open <name>"
 
 Tab :: enum {
 	Apps,
@@ -21,7 +20,8 @@ Tab :: enum {
 
 Item :: struct {
 	tab:    Tab,
-	system: bool, // of the first folder, so it is started by its name alone
+	system: bool, // of the first folder, so the window manager opens it
+	folder: int, // of an app, in app.g_folders
 	number: u32, // the volume of an app, or the number of a window
 	name:   [NAME_MOST]u8,
 	length: int,
@@ -40,6 +40,7 @@ g_query_length: int
 g_tab: Tab
 g_picked: int
 g_top: int // the first match in sight
+g_wrong: string // why the last choice did not start
 g_list_rows: int
 
 @(export, link_name="program_main")
@@ -53,6 +54,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	matches_find()
 	for {
 		for event, key in app.next() {
+			g_wrong = "" if key != 0 else g_wrong
 			key_handle(key)
 			if event.kind == .Button && event.down && event.code == 1 {
 				_, row := app.cell_at(event)
@@ -97,7 +99,7 @@ apps_read :: proc "contextless" () {
 			if len(name) > NAME_MOST || (index == 0 && name_is_hidden(name)) {
 				continue
 			}
-			item_add({tab = .Apps, system = index == 0, number = u32(folder.files.volume)}, name)
+			item_add({tab = .Apps, system = index == 0, folder = index, number = u32(folder.files.volume)}, name)
 		}
 	}
 }
@@ -221,9 +223,18 @@ choose :: proc "contextless" () {
 			for &character in item.name[:item.length] {
 				character = lower(character)
 			}
-			proto.status_set("run ", name)
-		} else {
-			proto.status_set("run ", number, ":/programs/", name, ".exe")
+			proto.status_set("open ", name)
+			break
+		}
+		file: [NAME_MOST + 4]u8
+		count := copy(file[:], name)
+		count += copy(file[count:], ".exe")
+		proto.run_begin({})
+		proto.run_give(&app.g_folders[item.folder].files, string(file[:count]))
+		proto.run_end()
+		if error := proto.request(.Run); error != .None {
+			g_wrong = proto.fs_error_text(error)
+			return
 		}
 	case .Windows:
 		proto.status_set("window ", number)
@@ -278,6 +289,10 @@ draw :: proc "contextless" () {
 		return
 	}
 	status := app.row(height - 1, theme.SURFACE)
+	if g_wrong != "" {
+		app.put(status, 1, g_wrong, theme.ERR)
+		return
+	}
 	column = 1
 	for title, tab in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
 		column = app.put(status, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2

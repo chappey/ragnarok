@@ -1,0 +1,70 @@
+# Security
+
+Who is trusted with what, and why it holds. Code cites this page like a specification: `// Security 3.3`. The calls behind it are in [abi.md](abi.md), the programs in [services.md](services.md).
+
+## 1 What we defend against
+
+- **1.1** Any program may be hostile, or be taken over by what it reads: a page, a picture, a font, a disk, a packet. We assume that this happens. What counts is what such a program can reach then.
+- **1.2** It must not read or change files, the clipboard, keys, the network, sound, the screen or the memory of others, unless somebody who had that gave it to it. It must not stop other programs, the services or the machine.
+- **1.3** Devices are hostile too, as far as they send data. What they can write to memory is limited by an IOMMU where there is one (Drivers 12).
+- **1.4** Not defended against: whoever can open the case or change the boot disk; the firmware; flaws and timing of the processor; and a program that uses up what it was given, such as processor time.
+- **1.5** There is one user, and so no accounts, no owners of files and no passwords. The question is never who runs a program, but what it was given.
+
+## 2 What everything rests on
+
+- **2.1** The kernel and `init`. A flaw in either breaks every rule here, so both stay small enough to read: the kernel has eleven calls, and `init` only starts programs and connects them.
+- **2.2** The kernel keeps tasks apart and counts handles. It knows no files, windows or names (Kernel ABI 1.2).
+- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but the one for requests, and reads files only through the services.
+- **2.4** The services are trusted with what they serve and no more. `exfat` can spoil its volume, `net` can lie about a page, and `wm` sees every key and picture. None of them can reach what the others have.
+- **2.5** The drivers are in the kernel, which is the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
+
+## 3 Authority
+
+- **3.1** To hold is to be allowed. A program has handles in the kernel and connections in `init`, and no other fact about it counts: not its name, its place on the disk, or who started it. There is no class of programs that may do everything.
+- **3.2** A program starts with nothing but its own memory, a clock and the way to ask `init`. All else is named when it is started, and is there before its first instruction (Services 2.3).
+- **3.3** A file is named by a connection that the caller has, and a path below it. The number means nothing in the hands of another program. The path has only names in it, none of them empty, `.` or `..`, and is put behind the root of the connection. So it leads down or nowhere, and there are no two spellings of a path to be compared. The name says which file, and is the right to use it, in one.
+- **3.4** A program with `Launch` can pass on what it has, or less: its files, or a part of them, and the network, sound, telemetry, the clipboard or `Launch` itself if it was given those. Nothing grows on the way: a file stays read-only, and one file never becomes its folder.
+- **3.5** Rights to a handle can only be taken away (Kernel ABI 2.3). A task cannot be passed on, and the right to stop a program is with whoever started it.
+- **3.6** What fails is refused. If any step of giving a program something goes wrong, it does not start, and a service is tried again later. No error is dropped on the way, and no handle 0 is passed on as if it were one.
+- **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager, and another terminal can start one.
+- **3.8** The window manager can do four things and no more: open a program from a fixed table in `init` (`terminal`, `files`, `launcher`, `sysmon`), end the program behind one of its windows, restart, and power off. What the four get is in the table, not in the request.
+
+| Program | Besides a window |
+|---|---|
+| `terminal` | All volumes, the network, sound, telemetry, the clipboard, `Launch` |
+| `files` | All volumes, `Launch` |
+| `launcher` | The folder `programs` of each volume, `Launch` |
+| `sysmon` | Telemetry |
+| `edit`, `imgview` from `files` | The one file, and for `edit` the clipboard |
+| Any other | What was named with `run` |
+
+- **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.7). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
+
+## 4 Memory
+
+- **4.1** What was written never runs. The only code is in the image of a program, whose sections are checked before anything is mapped, and no handle leads there (Kernel ABI 3.3). There is no way to ask for an exception, so no program can make code at run time.
+- **4.2** Memory from outside is read once and checked before use (Services 1.2). Whoever shares it can still write there.
+- **4.3** Pages are zeroed before anybody gets them, and taken from every core's TLB before anybody else does.
+- **4.4** Each task has a limit on its memory, set when it is made. All it had comes back when it ends.
+
+## 5 Known limits
+
+- **5.1** `init` takes programs from the first FAT32 volume with a `/PROGRAMS/`, in the order in which disks were found. A disk that is found before the right one is trusted. Nothing is signed.
+- **5.2** Files are not encrypted, and all data on a volume is open to whoever has the volume.
+- **5.3** A program can tell how busy the machine is, by a clock if not by telemetry.
+- **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
+- **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
+
+## 6 Where this comes from
+
+The design principles are those of Saltzer and Schroeder, *The Protection of Information in Computer Systems* (1975), I.A.3, and most rules above are one of them applied.
+
+| Source | We took | We left out |
+|---|---|---|
+| Saltzer and Schroeder 1975 | A small mechanism (2.1), refusing by default (3.2, 3.6), checking every access (3.3), least privilege (3.8), little that is shared (2.4) | Lists of who may do what, levels of secrecy |
+| Hardy, *The Confused Deputy* (1988) | One thing that both names a file and gives the right to it (3.3). `init` acts for others and never uses its own right to a file for them | |
+| Watson and others, *Capsicum* (2010), 2.1 and 2.2 | A path counts from a folder that one holds, and `..` is refused everywhere, not only at the top (3.3) | Two modes: here nothing runs outside |
+| OpenBSD, `pledge(2)` and `unveil(2)` | Programs are expected to fail (1.1), written memory never runs (4.1) | A program that gives up rights by itself: it never had them |
+| seL4 manual 17.0.0, 3.1.4 | Handles with rights that only shrink (3.5) | Taking back what was passed on, memory as a right |
+| Liedtke, *On Micro-Kernel Construction* (1995), 2 | Only what cannot be outside is in the kernel (2.2) | Drivers as programs (2.5), messages through the kernel |
+| Pike and others, *Plan 9 from Bell Labs* | Each program sees a world of its own, put together by whoever started it (3.2) | Everything as a file, one protocol for all |

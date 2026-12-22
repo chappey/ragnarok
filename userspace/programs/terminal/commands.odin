@@ -24,7 +24,7 @@ g_commands := [?]Command {
 	{"edit",    "<path>",           "edit a text file in a window",            1, 1, command_edit},
 	{"run",     "[options] <program> [args...]", "start a program in a window: --file <path>", 1, WORDS_MOST, command_run},
 	{"",        "",                 "and --dir <path> let it use those, --net, --audio, --telemetry", 0, 0, nil},
-	{"",        "",                 "and --launch as well: docs/program.md",   0, 0, nil},
+	{"",        "",                 "--launch and --clipboard as well: docs/program.md",   0, 0, nil},
 	{"net",     "",                 "describe the network",                    0, 0, command_net},
 	{"ping",    "<host>",           "ask a host for four answers",             1, 1, command_ping},
 	{"wget",    "<url> [path]",     "get a page, and save it",                 1, 2, command_wget},
@@ -77,14 +77,14 @@ is_program :: proc "contextless" (word: string) -> bool {
 	return false
 }
 
-// Adds a path to the request to init, from the top of its partition.
-run_path :: proc "contextless" (word: string, mark: u8 = 0) -> bool {
+// Adds a file or folder to the request to init, by our connection to its volume.
+run_path :: proc "contextless" (word: string, folder := false) -> bool {
 	@(static) p: Path
 	if !path_find(&p, word) {
 		return false
 	}
-	number: [20]u8
-	return proto.run_add(proto.format_u64(&number, u64(p.volume)), ":/", path_text(&p), mark = mark) || error_write("That is too long\n")
+	f := files_of(&p)
+	return f != nil && (proto.run_give(f, path_text(&p), folder) || error_write("That is too long\n"))
 }
 
 run_program :: proc "contextless" (word: string) -> bool {
@@ -101,7 +101,7 @@ run_start :: proc "contextless" () {
 command_edit :: proc "contextless" (args: []string) {
 	proto.run_begin({})
 	proto.run_add("edit")
-	if run_path(args[0], proto.FILE_MARK) {
+	if run_path(args[0]) {
 		run_start()
 	}
 }
@@ -116,6 +116,7 @@ command_run :: proc "contextless" (args: []string) {
 		case "--audio":     flags += {.Audio}
 		case "--telemetry": flags += {.Telemetry}
 		case "--launch":    flags += {.Launch}
+		case "--clipboard": flags += {.Clipboard}
 		case "--file", "--dir":
 			at += 1 // its path is looked at below
 		case:
@@ -123,7 +124,7 @@ command_run :: proc "contextless" (args: []string) {
 		}
 	}
 	if at >= len(args) {
-		error_write("Usage: run [--file path] [--dir path] [--net] [--audio] [--telemetry] [--launch] <program> [args...]\n")
+		error_write("Usage: run [--file path] [--dir path] [--net] [--audio] [--telemetry] [--launch] [--clipboard] <program> [args...]\n")
 		return
 	}
 	proto.run_begin(flags)
@@ -133,7 +134,7 @@ command_run :: proc "contextless" (args: []string) {
 	for i := 0; i < at; i += 1 {
 		if args[i] == "--file" || args[i] == "--dir" {
 			i += 1
-			if !run_path(args[i], proto.FILE_MARK if args[i - 1] == "--file" else proto.FOLDER_MARK) {
+			if !run_path(args[i], folder = args[i - 1] == "--dir") {
 				return
 			}
 		}

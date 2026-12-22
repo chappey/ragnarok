@@ -18,7 +18,7 @@ Window :: struct {
 	id:           u32,
 	region, peer: sys.Handle,
 	pages:        u64,
-	trusted:      bool,
+	clipboard:    bool, // it can use it by its own keys
 	copies, asks: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 }
@@ -115,7 +115,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		if w.shared != nil {
 			continue
 		}
-		w = {shared = proto.connect(proto.Window, m), id = m.id, region = m.region, peer = m.peer, pages = u64(m.pages), trusted = bool(m.trusted)}
+		w = {shared = proto.connect(proto.Window, m), id = m.id, region = m.region, peer = m.peer, pages = u64(m.pages), clipboard = bool(m.clipboard)}
 		if w.shared == nil {
 			w = {}
 			return
@@ -165,14 +165,14 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	}
 	if copies := intrinsics.atomic_load(&w.shared.copies); copies != w.copies {
 		w.copies = copies
-		if i == key_window() && w.touched { // else nobody can have asked it to copy
+		if i == key_window() && w.touched && w.clipboard { // else nobody can have asked it to copy
 			w.touched = false
 			clip_add(&w.shared.copied)
 		}
 	}
 	if asks := intrinsics.atomic_load(&w.shared.asks); asks != w.asks {
 		w.asks = asks
-		if i == key_window() && w.trusted {
+		if i == key_window() && w.clipboard {
 			clip_paste(0)
 		}
 	}
@@ -224,11 +224,8 @@ clip_paste :: proc "contextless" (number: int) {
 // -- Requests to init, which go out one after another while everything here goes on --
 
 Request :: struct {
-	op:    proto.Init_Op,
-	id:    u32, // Stop
-	name:  string, // Run
-	flags: proto.Run_Flags,
-	files: string, // Run: a folder that the program can use, if any
+	op: proto.Init_Op,
+	id: u32, // Stop: a window. App: which
 }
 
 g_requests: [8]Request
@@ -250,17 +247,10 @@ requests_send :: proc "contextless" () {
 	copy(g_requests[:], g_requests[1:])
 	launcher_know()
 	proto.g_start.request.id = r.id
-	if r.op == .Run {
-		proto.run_begin(r.flags)
-		proto.run_add(r.name)
-		if r.files != "" {
-			proto.run_add(r.files, mark = proto.FOLDER_MARK)
-		}
-		if r.name == "launcher" {
-			windows_add()
-			g_launching = true
-		}
-		proto.run_end()
+	proto.run_begin({})
+	if r.op == .App && proto.App(r.id) == .Launcher {
+		windows_add()
+		g_launching = true
 	}
 	proto.request_begin(r.op)
 }
@@ -270,15 +260,9 @@ requests_send :: proc "contextless" () {
 g_launching: bool // the last request started a launcher
 g_launcher: u32 // the number of its run
 
-// What programs of the system get besides a window. All others get nothing more.
-app_run :: proc "contextless" (name: string) {
-	r := Request{op = .Run, name = name}
-	switch name {
-	case "files":    r.files, r.flags = "*:/", {.Launch}
-	case "launcher": r.files, r.flags = "*:/programs", {.Overlay}
-	case "sysmon":   r.flags = {.Telemetry}
-	}
-	request_add(r)
+// What it gets is up to init. Security 3.8
+app_open :: proc "contextless" (app: proto.App) {
+	request_add({op = .App, id = u32(app)})
 }
 
 // An argument for each window: its number, a space and its title.
@@ -315,9 +299,12 @@ launcher_answer :: proc "contextless" (text: string) {
 	switch word {
 	case "restart":  request_add({op = .Reboot})
 	case "poweroff": request_add({op = .Halt})
-	case "run":
-		@(static) name: [proto.STATUS_BYTES_MOST]u8 // until the request goes out
-		app_run(string(name[:copy(name[:], rest)]))
+	case "open":
+		switch rest {
+		case "terminal": app_open(.Terminal)
+		case "files":    app_open(.Files)
+		case "sysmon":   app_open(.Sysmon)
+		}
 	case "window":
 		for w, i in g_windows {
 			number: [20]u8

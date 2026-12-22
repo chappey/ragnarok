@@ -1,0 +1,321 @@
+package init
+
+import "base:intrinsics"
+import "lib:proto"
+import "lib:sys"
+
+// What programs ask for. Nobody is trusted for what it is or where it came from: a program can pass on
+// what it has itself, and nothing else. Security 3
+
+FILES_MOST :: 16 // our choice: files and folders that one program is started with
+
+// Answers all that are there. False if there were none.
+requests_answer :: proc "contextless" () -> (any: bool) {
+	for &p, i in g_programs {
+		if p.start == nil || intrinsics.atomic_load(&p.start.request.turn) != .Requested {
+			continue
+		}
+		any = true
+		r := &p.start.request
+		error := request_answer(i, r)
+		if p.start != nil {
+			r.error = error
+			intrinsics.atomic_store(&r.turn, .Answered)
+			sys.event_raise(p.wake)
+		}
+	}
+	return
+}
+
+request_answer :: proc "contextless" (number: int, r: ^proto.Request) -> proto.Fs_Error {
+	p := &g_programs[number]
+	id := intrinsics.volatile_load(&r.id)
+	op := intrinsics.volatile_load(&r.op)
+	switch op {
+	case .None:
+	case .Ready: // volume_start waits for this one; a service that started again says it as well
+		return r.error
+	case .Run:
+		return run(number, r) if .Launch in p.grants else .Refused
+	case .App: // Security 3.8
+		if p.kind != .Wm || id > u32(max(proto.App)) {
+			return .Refused
+		}
+		@(static) args: [proto.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
+		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
+		r.id = app_start(proto.App(id), number, args[:count]) or_return
+	case .Stop:
+		if p.kind == .Wm { // the program behind one of its windows
+			for &link in g_links {
+				if link.id == id && link.service == .Window && link.server == number {
+					program_stop(link.client)
+				}
+			}
+			return .None
+		}
+		for child, i in g_programs { // or what the caller has started
+			if child.task != 0 && child.parent == number && child.run == id {
+				program_stop(i)
+			}
+		}
+	case .Reboot, .Halt: // the user, in a menu or at a prompt
+		if p.kind != .Wm && p.kind != .Terminal {
+			return .Refused
+		}
+		system_call(.Reboot if op == .Reboot else .Halt)
+	}
+	return .None
+}
+
+// -- Programs of the system that the window manager opens. This table is all it can ask for --
+
+App :: struct {
+	name:    string,
+	kind:    Kind,
+	grants:  proto.Run_Flags,
+	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
+	folder:  string,
+	overlay: bool, // its window is above the tiles, in the middle
+}
+
+@(rodata)
+APPS := [proto.App]App {
+	.Terminal = {name = "terminal", kind = .Terminal},
+	.Files    = {name = "files", kind = .Program, grants = {.Launch}, folders = true},
+	.Launcher = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
+	.Sysmon   = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
+}
+
+app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (id: u32, error: proto.Fs_Error) {
+	app := &APPS[which]
+	image := image_named(app.name)
+	if image == 0 {
+		return 0, .Not_Found
+	}
+	number := program_new(app.kind, image, args, parent)
+	if number < 0 {
+		return 0, .Full
+	}
+	if !app_connect(number, app) {
+		program_unmake(number)
+		program_forget(number)
+		return 0, .Full
+	}
+	g_next_id += 1
+	g_programs[number].run = g_next_id
+	program_start(number)
+	return g_next_id, .None
+}
+
+app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
+	g_programs[number].grants = app.grants
+	if app.kind == .Terminal {
+		terminal_links(number) or_return
+	} else if .Telemetry in app.grants {
+		telemetry_grant(number) or_return
+	}
+	if app.folders {
+		for i in -1 ..< len(g_volumes) {
+			volume := g_boot if i < 0 else i
+			if volume >= 0 && g_volumes[volume].state == .Ready && (i < 0 || i != g_boot) {
+				volume_link(number, volume, app.folder) or_return
+			}
+		}
+	}
+	return window_link(number, app.overlay)
+}
+
+// -- Programs that others start --
+
+// What a program can pass on. Security 3.4
+flags_held :: proc "contextless" (number: int) -> proto.Run_Flags {
+	held := g_programs[number].grants + {.Pipes} // those only lead to whoever asks
+	for &link in g_links {
+		if link.id != 0 && link.client == number {
+			#partial switch link.service {
+			case .Net:   held += {.Net}
+			case .Audio: held += {.Audio}
+			}
+		}
+	}
+	return held
+}
+
+// Starts up to STAGES_MOST programs in a row, or none of them.
+run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
+	@(static) text: [proto.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
+	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
+	stages, flags := intrinsics.volatile_load(&r.stages), intrinsics.volatile_load(&r.flags)
+	if stages < 1 || stages > proto.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || flags - flags_held(parent) != {} {
+		return .Refused
+	}
+	g_next_id += 1
+	id := g_next_id
+	made: [proto.STAGES_MOST]int
+	have := 0
+	error := proto.Fs_Error.None
+	at := 0
+	for stage in 0 ..< stages {
+		number: int
+		if number, error = stage_new(parent, text[:count], &at, flags); error != .None {
+			break
+		}
+		g_programs[number].run, g_programs[number].stage = id, stage
+		made[have] = number
+		have += 1
+	}
+	if error == .None && .Pipes in flags && !pipes_connect(parent, id, made[:have]) {
+		error = .Full
+	}
+	for number in made[:have] {
+		if error == .None {
+			program_start(number)
+		} else {
+			program_unmake(number)
+			program_forget(number)
+		}
+	}
+	r.id = id
+	return error
+}
+
+// Part of a volume that a caller has named by a connection of its own.
+Place :: struct {
+	volume:           int,
+	single, writable: bool,
+	path:             string, // from the top of the volume
+}
+
+// Makes the next program of a request, up to its first instruction, with all that it is given.
+stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto.Run_Flags) -> (number: int, error: proto.Fs_Error) {
+	@(static) args: [proto.ARGS_BYTES_MOST]u8
+	@(static) path: [proto.PATH_BYTES_MOST]u8
+	name, there := proto.word_next(text, at)
+	if !there || name == "" {
+		return -1, .Refused
+	}
+	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard}
+	image: sys.Handle
+	switch {
+	case name[0] == proto.FILE_MARK:
+		place := place_find(parent, name, path[:]) or_return
+		image = image_at(place.volume, place.path)
+	case name == "terminal": // it has more than anybody else could pass on
+		if g_programs[parent].kind != .Terminal || .Pipes in flags {
+			return -1, .Refused
+		}
+		kind = .Terminal
+		image = image_named(name)
+	case:
+		// The one right that comes with a name: only the editor asks for the clipboard by its own keys.
+		grants += {.Clipboard} if name == "edit" else {}
+		image = image_named(name)
+	}
+	if image == 0 {
+		return -1, .Not_Found
+	}
+
+	// Its arguments, with whole paths for people in place of what was named by a connection
+	places: [FILES_MOST]Place
+	place_count, used := 0, 0
+	for {
+		word := proto.word_next(text, at) or_break
+		if word == "" {
+			break
+		}
+		if word[0] == proto.FILE_MARK || word[0] == proto.FOLDER_MARK {
+			if place_count == len(places) {
+				return -1, .Refused
+			}
+			place := place_find(parent, word, path[:]) or_return
+			digits: [20]u8
+			used += copy(args[used:], proto.format_u64(&digits, u64(g_volumes[place.volume].number)))
+			used += copy(args[used:], ":/")
+			start := used
+			used += copy(args[used:], place.path)
+			place.path = string(args[start:used])
+			places[place_count] = place
+			place_count += 1
+		} else {
+			used += copy(args[used:], word)
+		}
+		if used == len(args) {
+			return -1, .Refused // it may have been cut
+		}
+		args[used] = 0
+		used += 1
+	}
+
+	number = program_new(kind, image, args[:used], parent)
+	if number < 0 {
+		return -1, .Full
+	}
+	g_programs[number].grants = grants
+	if !stage_connect(number, places[:place_count], flags) {
+		program_unmake(number)
+		program_forget(number)
+		return -1, .Full
+	}
+	return number, .None
+}
+
+stage_connect :: proc "contextless" (number: int, places: []Place, flags: proto.Run_Flags) -> bool {
+	if g_programs[number].kind == .Terminal {
+		terminal_links(number) or_return
+		return window_link(number)
+	}
+	for p in places {
+		if files_link(number, p.volume, p.path, p.single, p.writable) == nil {
+			return false
+		}
+	}
+	return (.Pipes in flags || window_link(number)) && (.Net not_in flags || net_link(number)) &&
+	       (.Audio not_in flags || audio_link(number)) && (.Telemetry not_in flags || telemetry_grant(number))
+}
+
+/*
+Finds what a caller means by "<mark><number of its connection>:<path below it>". The number is worth
+nothing in the hands of another program. The path goes behind the root of that connection, and as no
+part of it can lead up, there is nothing to compare and no name to be mistaken about. Security 3.3
+*/
+place_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (place: Place, error: proto.Fs_Error) {
+	id := u64(0)
+	at := 1
+	for ; at < len(word) && word[at] >= '0' && word[at] <= '9' && id <= u64(max(u32)); at += 1 {
+		id = id * 10 + u64(word[at] - '0')
+	}
+	if at >= len(word) || word[at] != ':' {
+		return {}, .Refused
+	}
+	below, single := word[at + 1:], word[0] == proto.FILE_MARK
+	for &link in g_links {
+		if link.id == 0 || u64(link.id) != id || link.client != caller || link.service != .Files {
+			continue
+		}
+		if !proto.path_is_below(below) || (link.single && (below != "" || !single)) {
+			return {}, .Refused
+		}
+		count := copy(into, link.root[:link.root_count])
+		if count > 0 && below != "" {
+			count += copy(into[count:], "/")
+		}
+		if count + len(below) > len(into) {
+			return {}, .Refused
+		}
+		count += copy(into[count:], below)
+		return {link.volume, single, link.writable, string(into[:count])}, .None
+	}
+	return {}, .Refused
+}
+
+// Asks the kernel. Kernel ABI 6.4
+system_call :: proc "contextless" (op: proto.System_Op) -> bool {
+	s.op = op
+	intrinsics.atomic_store(&s.turn, .Requested)
+	sys.event_raise(s.notify)
+	for intrinsics.atomic_load(&s.turn) != .Answered {
+		sys.event_wait(s.wake)
+	}
+	s.turn = .Idle
+	return bool(s.ok)
+}

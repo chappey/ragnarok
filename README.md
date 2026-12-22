@@ -48,6 +48,7 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 - [Foundations](docs/foundations.md): how memory is used, and the data structures underneath
 - [Drivers](docs/drivers.md): what disks, USB, input and the screen owe each other
 - [Writing a program](docs/program.md): all it takes, on one page
+- [Security](docs/security.md): who is trusted with what, and why it holds
 - [Services](docs/services.md): the programs of the system, and how programs talk to each other
 - [Style](docs/style.md): how code and commits are written
 - Editors: [OLS](docs/editors/ols.md) and [Helix](docs/editors/helix.md)

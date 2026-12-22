@@ -56,7 +56,7 @@ Window :: struct #align (4096) {
 	title:         [64]u8, // ASCII
 	copies:        u32, // rises when `copied` has something new for the clipboard
 	copied:        Clip,
-	asks:          u32, // rises to ask for a Paste, which only a trusted program that has the keys gets
+	asks:          u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
 }
 
 pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB

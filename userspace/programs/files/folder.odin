@@ -271,7 +271,7 @@ file_open :: proc "contextless" (path: string) {
 	program := "imgview" if png else "edit"
 	proto.run_begin({})
 	proto.run_add(program)
-	if !proto.run_add(path_full(g_at, path), mark = proto.FILE_MARK) {
+	if !proto.run_give(&app.g_folders[g_at].files, path) {
 		message_set(true, "The path is too long")
 		return
 	}
