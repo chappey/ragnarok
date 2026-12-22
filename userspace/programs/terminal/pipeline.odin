@@ -342,8 +342,12 @@ file_begin :: proc "contextless" (name: string) -> bool {
 	return true
 }
 
+// The file is complete. If something went wrong it never is, and stages_end stops whoever waits for the rest.
 file_end :: proc "contextless" () {
 	feed_tell()
+	if g_failed || g_cancelled {
+		return
+	}
 	intrinsics.atomic_store(&g_feed.pipe.ended, g_file)
 	sys.event_raise(g_feed.peer)
 }

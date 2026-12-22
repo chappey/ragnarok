@@ -195,21 +195,23 @@ put_number :: proc "contextless" (value: u64, width := 0) {
 	put(digits)
 }
 
-// The end of the tool, with a word on what went wrong.
+// The end of the tool, with a word on what went wrong. The output does not count as complete, so the next one
+// does not take a part of it for all, and is stopped with the line.
 fail :: proc "contextless" (parts: ..string) -> ! {
 	leave()
 	proto.exit(..parts)
 }
 
 finish :: proc "contextless" () -> ! {
+	flush()
+	intrinsics.atomic_store(&g.output.ended, 1)
+	intrinsics.atomic_store(&g.output.last, true)
 	leave()
 	proto.exit()
 }
 
 leave :: proc "contextless" () {
 	flush()
-	intrinsics.atomic_store(&g.output.ended, 1)
-	intrinsics.atomic_store(&g.output.last, true)
 	intrinsics.atomic_store(&g.input.quit, true)
 	sys.event_raise(g.after)
 	sys.event_raise(g.before)
