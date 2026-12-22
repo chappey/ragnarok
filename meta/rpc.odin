@@ -13,6 +13,8 @@ import "core:time"
 
 RPC_PORT     :: 47110 // our choice
 CREDIT_BYTES :: 32 * 1024 // as in userspace/programs/bridge
+READY_TRIES  :: 60 // a second each, our choice: a machine starts in less
+ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 
 // What a VM gets besides, for the options behind the command.
 vm_options :: proc(option: string) -> []string {
@@ -56,9 +58,14 @@ rpc :: proc(method: string, argument: string) {
 		fail("no machine listens; start one with 'run --rpc' or 'log --rpc'")
 	}
 	id := fmt.tprintf("%d-%d", os.get_pid(), time.now()._nsec)
+	rpc_ready(socket, id)
+	rpc_wait(socket, ANSWER_LIMIT)
 	rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
-	response := rpc_receive(socket, fmt.tprintf("{{\"id\":\"%s\",", id))
+	response, in_time := rpc_receive(socket, fmt.tprintf("{{\"id\":\"%s\",", id))
 	net.close(socket)
+	if !in_time {
+		fail("the machine does not answer any more")
+	}
 
 	RESULT :: "\"result\":"
 	if !strings.has_prefix(response, RESULT) {
@@ -86,6 +93,26 @@ rpc :: proc(method: string, argument: string) {
 	}
 }
 
+// QEMU listens before the machine has started, and what arrives before the bridge runs is lost. So this asks
+// for something that changes nothing until there is an answer; only then is the request sent, and only once.
+rpc_ready :: proc(socket: net.TCP_Socket, id: string) {
+	rpc_wait(socket, time.Second)
+	for _ in 0 ..< READY_TRIES {
+		rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
+		if _, in_time := rpc_receive(socket, fmt.tprintf("{{\"id\":\"%s-ready\",", id)); in_time {
+			return
+		}
+	}
+	fail("the machine does not answer: it has not started, or is busy with another request")
+}
+
+// How long the socket waits for the next bytes.
+rpc_wait :: proc(socket: net.TCP_Socket, limit: time.Duration) {
+	if err := net.set_option(socket, .Receive_Timeout, limit); err != nil {
+		fail("cannot limit how long to wait: %v", err)
+	}
+}
+
 json_text :: proc(text: string) -> string {
 	data, err := json.marshal(text)
 	if err != nil {
@@ -101,13 +128,16 @@ rpc_send :: proc(socket: net.TCP_Socket, text: string) {
 }
 
 // Waits for the line that begins like that, and returns the rest of it without its last bracket. Others are
-// responses that somebody before us did not wait for.
-rpc_receive :: proc(socket: net.TCP_Socket, start: string) -> string {
+// responses that somebody before us did not wait for. False if nothing came for as long as the socket waits.
+rpc_receive :: proc(socket: net.TCP_Socket, start: string) -> (string, bool) {
 	line := strings.builder_make()
 	chunk := make([]u8, CREDIT_BYTES)
 	paid := 0
 	for {
 		count, err := net.recv_tcp(socket, chunk)
+		if err == .Timeout || err == .Would_Block { // the second is what Linux says
+			return "", false
+		}
 		if err != nil || count == 0 {
 			fail("the machine is gone")
 		}
@@ -122,7 +152,7 @@ rpc_receive :: proc(socket: net.TCP_Socket, start: string) -> string {
 			}
 			text := strings.to_string(line)
 			if strings.has_prefix(text, start) {
-				return text[len(start):len(text) - 1]
+				return text[len(start):len(text) - 1], true
 			}
 			if strings.contains(text, "The bridge has started again") {
 				fail("the bridge failed, and has started again")
