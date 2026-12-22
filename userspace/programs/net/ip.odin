@@ -212,28 +212,28 @@ udp_send :: proc "contextless" (p: ^Packet, length: int) {
 }
 
 Icmp_Types :: struct {
-	ask, answer, unreachable: u8,
+	request, reply, unreachable: u8,
 }
 
 g_echo: struct {
-	id, sequence: u16, // of the last one asked
-	answered:     u64, // when, or 0
+	id, sequence: u16, // of the last request
+	replied:      u64, // when, or 0
 }
 
 // https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.2; https://www.rfc-editor.org/rfc/rfc4443.html
 icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types) {
 	header := (^Icmp)(raw_data(body))
 	switch header.type {
-	case types.ask:
+	case types.request:
 		p: Packet
 		if packet_begin(&p, from, PROTOCOL_ICMP if is_v4(to) else PROTOCOL_ICMPV6) && len(body) <= len(p.body) {
 			copy(p.body, body)
-			(^Icmp)(raw_data(p.body)).type = types.answer
+			(^Icmp)(raw_data(p.body)).type = types.reply
 			packet_send(&p, len(body))
 		}
-	case types.answer:
-		if u16(header.id) == g_echo.id && u16(header.sequence) == g_echo.sequence && g_echo.answered == 0 {
-			g_echo.answered = now()
+	case types.reply:
+		if u16(header.id) == g_echo.id && u16(header.sequence) == g_echo.sequence && g_echo.replied == 0 {
+			g_echo.replied = now()
 		}
 	case types.unreachable:
 		// It holds the start of the packet that did not arrive.
@@ -270,7 +270,7 @@ ping :: proc "contextless" (host: string) -> string {
 		}
 		p: Packet
 		sent := now()
-		g_echo.answered = 0
+		g_echo.replied = 0
 		g_echo.sequence += 1
 		if packet_begin(&p, to[0], PROTOCOL_ICMP if is_v4(to[0]) else PROTOCOL_ICMPV6) {
 			(^Icmp)(raw_data(p.body))^ = {
@@ -281,19 +281,19 @@ ping :: proc "contextless" (host: string) -> string {
 			intrinsics.mem_zero(raw_data(p.body[size_of(Icmp):]), 32)
 			packet_send(&p, size_of(Icmp) + 32)
 		}
-		for g_echo.answered == 0 && now() < next {
+		for g_echo.replied == 0 && now() < next {
 			pump(next)
 		}
 		g_channel.data_count = 0
 		put_address(to[0])
-		if g_echo.answered == 0 {
+		if g_echo.replied == 0 {
 			put(": no answer")
 		} else {
 			put(": ")
-			put_number(g_echo.answered - sent)
+			put_number(g_echo.replied - sent)
 			put(" us")
 		}
-		if !chunk(.Note) {
+		if !chunk_send(.Note) {
 			break
 		}
 		for i < 3 && now() < next {

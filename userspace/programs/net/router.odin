@@ -38,7 +38,7 @@ router_tick :: proc "contextless" () -> (due: u64) {
 	if v.solicits == 0 {
 		// The interface half is random, so it tells nobody the MAC address.
 		v.link = transmute(Address)[2]u64be{0xFE80 << 48, u64be(random())}
-		v.link_from = at + ASK_US
+		v.link_from = at + REQUEST_US
 		solicit({}, v.link)
 	}
 	if v.router_until != 0 && at >= v.router_until {
@@ -56,7 +56,7 @@ router_tick :: proc "contextless" () -> (due: u64) {
 				packet_send(&p, 8)
 			}
 		}
-		v.due = at + (ASK_US if v.solicits == 0 else SOLICIT_US)
+		v.due = at + (REQUEST_US if v.solicits == 0 else SOLICIT_US)
 		v.solicits += 1
 	}
 	return v.due
@@ -216,7 +216,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 			halves := transmute([2]u64be)v.address
 			if v.address == {} && valid != 0 {
 				v.address = transmute(Address)[2]u64be{prefix, (transmute([2]u64be)v.link)[1]}
-				v.from = at + ASK_US
+				v.from = at + REQUEST_US
 				solicit({}, v.address)
 			} else if halves[0] != prefix {
 				continue
@@ -235,7 +235,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 			}
 		}
 	}
-	v.due = at + ASK_US
+	v.due = at + REQUEST_US
 }
 
 // https://www.rfc-editor.org/rfc/rfc8200.html#section-4: headers in between are skipped, fragments dropped.

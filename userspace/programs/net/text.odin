@@ -1,6 +1,6 @@
 package net
 
-// Text for the kernel to print goes to the end of `data`; what does not fit is lost.
+// Text for the client to show goes to the end of `data`; what does not fit is lost.
 
 put :: proc "contextless" (text: string) {
 	g_channel.data_count += u32(copy(g_channel.data[g_channel.data_count:], text))

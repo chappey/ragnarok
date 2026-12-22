@@ -18,7 +18,7 @@ Connection_State :: enum u8 {
 	Free,
 	Opening,
 	Open,
-	Waiting, // over; only answers what comes late
+	Waiting, // over; only acknowledges what comes late
 	Failed, // over, and `problem` says why
 }
 

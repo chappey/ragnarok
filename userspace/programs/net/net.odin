@@ -1,6 +1,6 @@
 /*
 The network service: everything from Ethernet frames up to a page on the web, in one thread. It
-answers one question at a time, and while an answer waits for the network, `pump` keeps the rest
+serves one request at a time, and while a response waits for the network, `pump` keeps the rest
 going. It never lets a program in from outside, so nothing listens. Services 4
 */
 package net
@@ -9,26 +9,26 @@ import "base:intrinsics"
 import "lib:sys"
 import "lib:proto"
 
-PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave an answer unread
+PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave a response unread
 
 Client :: struct {
 	channel: ^proto.Net_Channel, // nil: a free row
 	id:      u32,
 	region:  sys.Handle,
 	peer:    sys.Handle,
-	gone:    bool, // but its question is still being answered
+	gone:    bool, // but its request is still being served
 }
 
 g_card: ^proto.Net_Card
 g_card_notify: sys.Handle
 g_clients: [proto.CLIENTS_MOST]Client
-g_client: ^Client // whose question it is, or nil
+g_client: ^Client // whose request it is, or nil
 g_channel: ^proto.Net_Channel // of that one
 g_received_read: u64
 g_sent: u64
 g_sending: bool // the card has not been told yet
 g_failed: bool // a connection broke, which somebody may be waiting for
-g_dropped: bool // nobody wants the rest of the answer
+g_dropped: bool // nobody wants the rest of the response
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
@@ -57,14 +57,14 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			pump(0)
 			continue
 		}
-		answer_client()
+		request_serve()
 		if g_client.gone {
 			client_close(g_client)
 		}
 	}
 }
 
-answer_client :: proc "contextless" () {
+request_serve :: proc "contextless" () {
 	@(static) bytes: [proto.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
 	text := string(bytes[:copy(bytes[:], g_channel.text[:min(g_channel.text_count, proto.NET_TEXT_BYTES_MOST)])])
 	problem := ""
@@ -84,7 +84,7 @@ answer_client :: proc "contextless" () {
 	if !g_dropped {
 		g_channel.data_count = 0
 		put(problem)
-		answer(.Failed if problem != "" else .End)
+		respond(.Failed if problem != "" else .End)
 	}
 }
 
@@ -131,8 +131,8 @@ client_close :: proc "contextless" (c: ^Client) {
 }
 
 // Hands over what is in `data`. False if the client does not want the rest.
-chunk :: proc "contextless" (kind: proto.Response) -> bool {
-	answer(kind)
+chunk_send :: proc "contextless" (kind: proto.Response) -> bool {
+	respond(kind)
 	end := now() + PATIENCE_US
 	for intrinsics.atomic_load(&g_channel.turn) != .Requested && !g_client.gone && now() < end {
 		pump(end)
@@ -141,7 +141,7 @@ chunk :: proc "contextless" (kind: proto.Response) -> bool {
 	return !g_dropped
 }
 
-answer :: proc "contextless" (kind: proto.Response) {
+respond :: proc "contextless" (kind: proto.Response) {
 	g_channel.response = kind
 	intrinsics.atomic_store(&g_channel.turn, .Answered)
 	sys.event_raise(g_client.peer)
@@ -172,7 +172,7 @@ rdrand :: proc "contextless" () -> (u64, u32) {
 	return rdrand_64()
 }
 
-// Does what is due, then waits for frames, a timer, a question or `until`, whichever is first, and
+// Does what is due, then waits for frames, a timer, a request or `until`, whichever is first, and
 // takes the frames in.
 pump :: proc "contextless" (until: u64) {
 	due := until
@@ -275,5 +275,5 @@ status :: proc "contextless" () {
 	put(" in, ")
 	put_number(g_sent)
 	put(" out\n")
-	chunk(.Note)
+	chunk_send(.Note)
 }

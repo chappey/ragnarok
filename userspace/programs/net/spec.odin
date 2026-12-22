@@ -19,7 +19,7 @@ Arp :: struct #packed {
 	protocol:       u16be,
 	hardware_bytes: u8,
 	protocol_bytes: u8,
-	operation:      u16be, // 1 asks, 2 answers
+	operation:      u16be, // 1 requests, 2 replies
 	sender_mac:     [6]u8,
 	sender:         [4]u8,
 	target_mac:     [6]u8,

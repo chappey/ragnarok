@@ -2,24 +2,24 @@ package net
 
 // Who has which address on the link: ARP and Neighbor Discovery fill the same table.
 
-NEIGHBORS :: 16 // our choice
-FRESH_US  :: 30_000_000 // https://www.rfc-editor.org/rfc/rfc4861.html#section-10, REACHABLE_TIME
-ASK_US    :: 1_000_000 // the same, RETRANS_TIMER; https://www.rfc-editor.org/rfc/rfc1122.html, 2.3.2.1 for ARP
-ASKS_MOST :: 3 // MAX_UNICAST_SOLICIT
+NEIGHBORS     :: 16 // our choice
+FRESH_US      :: 30_000_000 // https://www.rfc-editor.org/rfc/rfc4861.html#section-10, REACHABLE_TIME
+REQUEST_US    :: 1_000_000 // the same, RETRANS_TIMER; https://www.rfc-editor.org/rfc/rfc1122.html, 2.3.2.1 for ARP
+REQUESTS_MOST :: 3 // MAX_UNICAST_SOLICIT
 
 Neighbor :: struct {
-	address: Address,
-	mac:     [6]u8,
-	known:   bool,
-	fresh:   u64, // until when
-	asked:   u64, // the last time
-	asks:    int, // without an answer
-	used:    u64,
+	address:   Address,
+	mac:       [6]u8,
+	known:     bool,
+	fresh:     u64, // until when
+	requested: u64, // the last time
+	requests:  int, // without a reply
+	used:      u64,
 }
 
 g_neighbors: [NEIGHBORS]Neighbor
 
-// The MAC address of a host on the link. It asks when that is not known or old, and an old answer
+// The MAC address of a host on the link. It asks when that is not known or old, and an old reply
 // serves until nobody confirms it.
 neighbor_mac :: proc "contextless" (address: Address) -> (mac: [6]u8, ok: bool) {
 	if is_v4(address) && v4_of(address) == BROADCAST {
@@ -40,12 +40,12 @@ neighbor_mac :: proc "contextless" (address: Address) -> (mac: [6]u8, ok: bool) 
 		n^ = {address = address}
 	}
 	n.used = at
-	if at >= n.fresh && (n.asked == 0 || at - n.asked >= ASK_US) {
-		if n.asks >= ASKS_MOST {
+	if at >= n.fresh && (n.requested == 0 || at - n.requested >= REQUEST_US) {
+		if n.requests >= REQUESTS_MOST {
 			n.known = false
 		}
-		n.asks += 1
-		n.asked = at
+		n.requests += 1
+		n.requested = at
 		if is_v4(address) {
 			arp_send(1, {}, address)
 		} else {
@@ -67,14 +67,14 @@ neighbor_find :: proc "contextless" (address: Address) -> ^Neighbor {
 // Takes news only of those we asked about, so nobody can fill the table.
 neighbor_learn :: proc "contextless" (address: Address, mac: [6]u8) {
 	if n := neighbor_find(address); n != nil && mac[0] & 1 == 0 {
-		n.mac, n.known, n.asks = mac, true, 0
+		n.mac, n.known, n.requests = mac, true, 0
 		n.fresh = now() + FRESH_US
 	}
 }
 
 // Waits until packets to the address can go out.
 route_ready :: proc "contextless" (to: Address) -> string {
-	end := now() + (ASKS_MOST + 1) * ASK_US
+	end := now() + (REQUESTS_MOST + 1) * REQUEST_US
 	for {
 		_, next, ok := route(to)
 		if !ok && !is_v4(to) {
@@ -89,7 +89,7 @@ route_ready :: proc "contextless" (to: Address) -> string {
 		if at >= end {
 			return "The next host on the way does not answer" if ok else "No network address yet"
 		}
-		pump(min(at + ASK_US / 10, end))
+		pump(min(at + REQUEST_US / 10, end))
 	}
 }
 

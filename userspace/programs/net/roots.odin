@@ -4,7 +4,7 @@ import "lib:crypto/certificate"
 
 ROOTS_MOST :: 256 // our choice: twice what there are
 
-// The authorities whose word we take for who a server is, made by `odin run tools -- roots`.
+// The authorities whose word we take for who a server is, made by `odin run meta -- roots`.
 roots :: proc "contextless" () -> []certificate.Root {
 	@(static, rodata) list := #load("roots.bin")
 	@(static) all: [ROOTS_MOST]certificate.Root

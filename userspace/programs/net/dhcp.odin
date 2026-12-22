@@ -33,7 +33,7 @@ g_dhcp: struct {
 	id:               u32,
 	due:              u64,
 	server, offered:  [4]u8,
-	asked:            u64, // when the lease was asked for, as it counts from there
+	requested:        u64, // when the lease was requested, as it counts from there
 	renew, rebind, end: u64,
 }
 
@@ -65,7 +65,7 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 	if d.state == .Selecting {
 		d.id = u32(random())
 	}
-	d.asked = at
+	d.requested = at
 	dhcp_send(.Discover if d.state == .Selecting else .Request)
 	if d.state == .Renewing { // https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5
 		next := d.rebind if at < d.rebind else d.end
@@ -160,9 +160,9 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		address_set(lease)
 		d.server = server
 		d.state = .Bound
-		d.renew = d.asked + (renew if renew != 0 && renew < seconds else seconds / 2)
-		d.rebind = d.asked + (rebind if rebind != 0 && rebind < seconds else seconds / 8 * 7)
-		d.end = d.asked + seconds
+		d.renew = d.requested + (renew if renew != 0 && renew < seconds else seconds / 2)
+		d.rebind = d.requested + (rebind if rebind != 0 && rebind < seconds else seconds / 8 * 7)
+		d.end = d.requested + seconds
 		d.due = d.renew
 	case .Nak:
 		if d.state == .Requesting || d.state == .Renewing {

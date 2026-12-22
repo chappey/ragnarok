@@ -393,7 +393,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 		return tls_fail(.Decode_Error, "The server's handshake makes no sense")
 	}
 
-	asked := certificate_in(name, now) or_return
+	requested := certificate_in(name, now) or_return
 
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.4
 	expected := finished_make(in_secret)
@@ -406,7 +406,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 
 	record_send(.Change, {1}) or_return // https://www.rfc-editor.org/rfc/rfc8446.html#appendix-D.4
 	traffic_start(&t.out, out_secret)
-	if asked { // we have no certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
+	if requested { // we have no certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
 		message_send({u8(Message.Certificate), 0, 0, 0, 0, 0, 0, 0}) or_return
 	}
 	finished: [4 + 32]u8
@@ -504,21 +504,21 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 	return public, true
 }
 
-// Checks who the server is: its certificates, and that it has the key of the first. `asked` if it
+// Checks who the server is: its certificates, and that it has the key of the first. `requested` if it
 // wants to know who we are. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4
-certificate_in :: proc "contextless" (name: string, now: i64) -> (asked: bool, ok: bool) {
+certificate_in :: proc "contextless" (name: string, now: i64) -> (requested: bool, ok: bool) {
 	// The key points into them, and the next message comes to the same place, so they are kept.
 	@(static) kept: [MESSAGE_BYTES_MOST]u8
 
 	kind, whole := message_read() or_return
 	hash.sha256_add(&g_tls.transcript, whole)
 	if kind == .Certificate_Request {
-		asked = true
+		requested = true
 		kind, whole = message_read() or_return
 		hash.sha256_add(&g_tls.transcript, whole)
 	}
 	if kind != .Certificate {
-		return asked, tls_fail(.Unexpected, "The server's handshake is out of order")
+		return requested, tls_fail(.Unexpected, "The server's handshake is out of order")
 	}
 	body := Reader{data = kept[:copy(kept[:], whole[4:])]}
 	extra := take_sized(&body, 1)
@@ -534,17 +534,17 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (asked: bool, o
 		}
 	}
 	if body.failed || list.failed || len(body.data) != 0 || len(extra) != 0 {
-		return asked, tls_fail(.Decode_Error, "The server's handshake makes no sense")
+		return requested, tls_fail(.Decode_Error, "The server's handshake makes no sense")
 	}
 	key, wrong := certificate.chain_check(chain[:count], name, now, roots())
 	switch wrong {
 	case .None:
-	case .Malformed:     return asked, tls_fail(.Bad_Certificate, "The server's certificate makes no sense")
-	case .Expired:       return asked, tls_fail(.Expired, "The server's certificate has expired, or our clock is wrong")
-	case .Wrong_Name:    return asked, tls_fail(.Bad_Certificate, "The server's certificate is for another name")
-	case .Untrusted:     return asked, tls_fail(.Unknown_Authority, "Nobody we trust vouches for the server")
-	case .Bad_Signature: return asked, tls_fail(.Bad_Certificate, "The server's certificate is forged")
-	case .Unsupported:   return asked, tls_fail(.Bad_Certificate, "The server's certificate uses something that we do not know")
+	case .Malformed:     return requested, tls_fail(.Bad_Certificate, "The server's certificate makes no sense")
+	case .Expired:       return requested, tls_fail(.Expired, "The server's certificate has expired, or our clock is wrong")
+	case .Wrong_Name:    return requested, tls_fail(.Bad_Certificate, "The server's certificate is for another name")
+	case .Untrusted:     return requested, tls_fail(.Unknown_Authority, "Nobody we trust vouches for the server")
+	case .Bad_Signature: return requested, tls_fail(.Bad_Certificate, "The server's certificate is forged")
+	case .Unsupported:   return requested, tls_fail(.Bad_Certificate, "The server's certificate uses something that we do not know")
 	}
 
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3
@@ -567,9 +567,9 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (asked: bool, o
 	case 0x0805: scheme, fits = {rsa = true, pss = true, digest = .Sha384}, key.kind == .Rsa
 	}
 	if body.failed || len(body.data) != 0 || !fits || !certificate.signature_verify(key, scheme, signed[:], signature) {
-		return asked, tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
+		return requested, tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
 	}
-	return asked, true
+	return requested, true
 }
 
 // -- Data --

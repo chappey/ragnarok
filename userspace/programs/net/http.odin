@@ -5,7 +5,7 @@ import "lib:proto"
 // Fetches a page. https://www.rfc-editor.org/rfc/rfc9112.html
 
 URL_BYTES_MOST    :: 2048 // our choice
-HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of an answer's header
+HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of a response's header
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 
@@ -51,7 +51,7 @@ get :: proc "contextless" (text: string) -> string {
 		g_channel.data_count = 0
 		put("Moved to ")
 		put(string(g_url[which][:count]))
-		if !chunk(.Note) {
+		if !chunk_send(.Note) {
 			return ""
 		}
 	}
@@ -201,11 +201,11 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2: the host with its port, unless that is the usual one
 	bracket := find(url.host, ':') >= 0
-	ask := [?]string {
+	request := [?]string {
 		"GET ", "/" if url.path == "" || url.path[0] != '/' else "", url.path, " HTTP/1.1\r\nHost: ",
 		"[" if bracket else "", url.host, "]" if bracket else "",
 	}
-	for part in ask {
+	for part in request {
 		write(r, part)
 	}
 	if url.port != (443 if url.secure else 80) {
@@ -223,7 +223,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	}
 	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nConnection: close\r\n\r\n")
 
-	return answer_read(r)
+	return response_read(r)
 }
 
 write :: proc "contextless" (r: ^Response, text: string) {
@@ -280,7 +280,7 @@ cut_why :: proc "contextless" (r: ^Response) -> string {
 
 BROKEN :: "The server's answer makes no sense"
 
-answer_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
+response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
 	@(static) location: [URL_BYTES_MOST]u8
 	status: u64
 	length := i64(-1)
@@ -389,7 +389,7 @@ answer_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
 		}
 	}
 	if g_channel.data_count > 0 {
-		chunk(.Body)
+		chunk_send(.Body)
 	}
 	return "", ""
 }
@@ -407,7 +407,7 @@ body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> (done, whole: bool
 		left -= i64(n)
 		g_channel.data_count += u32(n)
 		if int(g_channel.data_count) == len(g_channel.data) {
-			if !chunk(.Body) {
+			if !chunk_send(.Body) {
 				return true, false
 			}
 			g_channel.data_count = 0

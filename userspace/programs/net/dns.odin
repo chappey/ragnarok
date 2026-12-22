@@ -82,13 +82,13 @@ name_ok :: proc "contextless" (name: string) -> bool {
 
 lookup :: proc "contextless" (name: string, type: Dns_Type) -> (found: Address, problem: string) {
 	d := &g_dns
-	defer d.result = .Failed // so that late answers are ignored
+	defer d.result = .Failed // so that late responses are ignored
 	for try in 0 ..< DNS_TRIES {
 		server := g_v4.dns if try % 2 == 0 && g_v4.dns != {} || g_v6.dns == {} else g_v6.dns
 		if problem = route_ready(server); problem != "" {
 			continue
 		}
-		// Both are hard to guess for whoever would like to answer in the server's place.
+		// Both are hard to guess for whoever would like to respond in the server's place.
 		d^ = {server = server, port = u16(49152 + random() % 16384), id = u16be(random()), name = name, type = type}
 		dns_send()
 		for end := now() + DNS_US; d.result == .Waiting && now() < end; {
@@ -135,8 +135,8 @@ dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8
 	}
 	names: [2][NAME_BYTES_MOST + 2]u8
 	at := size_of(Dns)
-	asked, ok := name_read(data, &at, &names[0])
-	if !ok || !same(asked, d.name) || len(data) - at < 4 || (^Dns_Type)(raw_data(data[at:]))^ != d.type {
+	question, ok := name_read(data, &at, &names[0])
+	if !ok || !same(question, d.name) || len(data) - at < 4 || (^Dns_Type)(raw_data(data[at:]))^ != d.type {
 		return
 	}
 	at += 4
@@ -151,7 +151,7 @@ dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8
 	}
 
 	// An alias comes before what it stands for. https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.3
-	wanted, spare := asked, 1
+	wanted, spare := question, 1
 	d.result = .None
 	for _ in 0 ..< int(header.answers) {
 		owner := name_read(data, &at, &names[spare]) or_break
