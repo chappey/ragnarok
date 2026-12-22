@@ -37,27 +37,20 @@ g_exc_names := [32]string{
 	"Reserved",
 }
 
-panic_reg_row :: proc "contextless" (y: i32, lbl1: string, v1: u64, lbl2: string, v2: u64) {
-	b1, b2: [16]u8
-	s1 := base.format_hex(&b1, v1, 16)
-	s2 := base.format_hex(&b2, v2, 16)
+panic_reg_row :: proc "contextless" (lbl1: string, v1: u64, lbl2: string, v2: u64) {
+	screen.out_puts("  ")
+	panic_reg(lbl1, v1)
+	screen.out_puts("  ")
+	panic_reg(lbl2, v2)
+	screen.out_putc('\n')
+}
 
-	base.serial_puts("  ")
-	base.serial_puts(lbl1)
-	base.serial_puts("=")
-	base.serial_puts(s1)
-	base.serial_puts("  ")
-	base.serial_puts(lbl2)
-	base.serial_puts("=")
-	base.serial_puts(s2)
-	base.serial_puts("\n")
-
-	if screen.g_fb.base != nil {
-		screen.gfx_text(16, y, lbl1, screen.COL_LTCYAN, screen.COL_BLACK)
-		screen.gfx_text(64, y, s1, screen.COL_WHITE, screen.COL_BLACK)
-		screen.gfx_text(256, y, lbl2, screen.COL_LTCYAN, screen.COL_BLACK)
-		screen.gfx_text(304, y, s2, screen.COL_WHITE, screen.COL_BLACK)
-	}
+panic_reg :: proc "contextless" (label: string, value: u64) {
+	screen.con_set_color(screen.COL_LTCYAN, screen.COL_BLACK)
+	screen.out_puts(label)
+	screen.out_putc('=')
+	screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
+	screen.out_put_digits(value, 16)
 }
 
 @(export, link_name="exception_handler")
@@ -75,39 +68,34 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 
-	base.serial_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
-	base.serial_puts("Exception: ")
-	base.serial_puts(name)
-	base.serial_puts("  vec=")
-	base.serial_put_u64(f.vector)
-	base.serial_puts("  err=")
-	base.serial_put_hex(f.err_code)
-	base.serial_puts("\n")
+	screen.con_reset()
+	screen.con_set_color(screen.COL_WHITE, screen.COL_RED)
+	screen.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
+	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
+	screen.out_puts("Exception: ")
+	screen.out_puts(name)
+	screen.out_puts("  vec=")
+	screen.out_put_u64(f.vector)
+	screen.out_puts("  err=")
+	screen.out_put_hex(f.err_code)
+	screen.out_puts("\n\n")
 
-	if screen.g_fb.base != nil {
-		screen.gfx_clear(screen.COL_BLACK)
-		screen.gfx_rect(0, 0, screen.GFX_WIDTH, 20, screen.COL_RED)
-		screen.gfx_text(16, 6, "=== RAGNAROK KERNEL PANIC ===", screen.COL_WHITE, screen.COL_RED)
-		screen.gfx_text(16, 32, name, screen.COL_YELLOW, screen.COL_BLACK)
-	}
+	panic_reg_row("RIP ", f.rip,      "OFF ", rel_rip)
+	panic_reg_row("ERR ", f.err_code, "CR2 ", cr2)
+	panic_reg_row("RSP ", f.rsp,      "FLG ", f.rflags)
+	panic_reg_row("CS  ", f.cs,       "SS  ", f.ss)
+	panic_reg_row("RAX ", f.rax,      "RBX ", f.rbx)
+	panic_reg_row("RCX ", f.rcx,      "RDX ", f.rdx)
+	panic_reg_row("RSI ", f.rsi,      "RDI ", f.rdi)
+	panic_reg_row("RBP ", f.rbp,      "R8  ", f.r8)
+	panic_reg_row("R9  ", f.r9,       "R10 ", f.r10)
+	panic_reg_row("R11 ", f.r11,      "R12 ", f.r12)
+	panic_reg_row("R13 ", f.r13,      "R14 ", f.r14)
+	panic_reg_row("R15 ", f.r15,      "BASE", g_image.base)
 
-	panic_reg_row(56,  "RIP ", f.rip,      "OFF ", rel_rip)
-	panic_reg_row(72,  "ERR ", f.err_code, "CR2 ", cr2)
-	panic_reg_row(88,  "RSP ", f.rsp,      "FLG ", f.rflags)
-	panic_reg_row(104, "CS  ", f.cs,       "SS  ", f.ss)
-	panic_reg_row(128, "RAX ", f.rax,      "RBX ", f.rbx)
-	panic_reg_row(144, "RCX ", f.rcx,      "RDX ", f.rdx)
-	panic_reg_row(160, "RSI ", f.rsi,      "RDI ", f.rdi)
-	panic_reg_row(176, "RBP ", f.rbp,      "R8  ", f.r8)
-	panic_reg_row(192, "R9  ", f.r9,       "R10 ", f.r10)
-	panic_reg_row(208, "R11 ", f.r11,      "R12 ", f.r12)
-	panic_reg_row(224, "R13 ", f.r13,      "R14 ", f.r14)
-	panic_reg_row(240, "R15 ", f.r15,      "BASE", g_image.base)
-
-	if screen.g_fb.base != nil {
-		screen.gfx_text(16, 272, "System halted cleanly (attach LLDB or inspect COM1 log).", screen.COL_LTRED, screen.COL_BLACK)
-		screen.gfx_present()
-	}
+	screen.con_set_color(screen.COL_LTRED, screen.COL_BLACK)
+	screen.out_puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
+	screen.con_flush()
 
 	for {
 		arch.hlt()

@@ -24,7 +24,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, read only; GPT partitions listed |
 | Input | USB boot keyboards and mice on every xHCI controller, through hubs, if plugged in at boot; COM1 |
-| Screen | A 640x480 16-color canvas scaled onto the UEFI framebuffer |
+| Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Programs | None |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).

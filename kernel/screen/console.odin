@@ -1,20 +1,35 @@
 /*
-The screen: a text console over a scaled 640x480 canvas. Others print with
-out_*, which also reaches COM1, and show it with con_flush.
+The screen: a text console of cells on the framebuffer, under a status bar. It owns
+both. Others print with out_*, which also reaches COM1, and show it with con_flush.
 */
 package screen
 
+import "../arch"
 import "../base"
+import "../memory"
 
-// 80x60 on-screen text console rendered onto the 640x480x16 logical canvas.
-// Row 0 is the fixed status bar; rows 1..59 are the scrolling terminal area.
+// Indexes into the palette, named as the VGA colors.
+COL_BLACK :: u8(0)
+COL_BLUE :: u8(1)
+COL_GREEN :: u8(2)
+COL_CYAN :: u8(3)
+COL_RED :: u8(4)
+COL_PURPLE :: u8(5)
+COL_BROWN :: u8(6)
+COL_LTGRAY :: u8(7)
+COL_DKGRAY :: u8(8)
+COL_LTBLUE :: u8(9)
+COL_LTGREEN :: u8(10)
+COL_LTCYAN :: u8(11)
+COL_LTRED :: u8(12)
+COL_LTPURPLE :: u8(13)
+COL_YELLOW :: u8(14)
+COL_WHITE :: u8(15)
 
 @(private)
-CON_TOP_PX :: 24                                // 16px padded bar + 8px bottom margin
+CON_TOP :: 2 // the status bar and a blank row
 @(private)
-CON_COLS   :: GFX_COLS                          // 80
-@(private)
-CON_ROWS   :: (GFX_HEIGHT - CON_TOP_PX) / 8     // 57 scrolling text rows
+STALE :: u8(0xFF) // no wanted cell has this foreground, so the cell gets drawn
 
 @(private)
 Console_Cell :: struct {
@@ -23,125 +38,148 @@ Console_Cell :: struct {
 	bg: u8,
 }
 
+// Both hold g_cols * g_rows cells, and are empty without a usable screen.
 @(private)
-g_con_cells: [CON_ROWS * CON_COLS]Console_Cell
+g_wanted: []Console_Cell
 @(private)
-g_con_x:     i32
-@(private)
-g_con_y:     i32
-@(private)
-g_con_fg:    u8
-@(private)
-g_con_bg:    u8
-@(private)
-g_con_input: string // where typing comes from, for the status bar
+g_shown: []Console_Cell // what the framebuffer holds
 
+@(private)
+g_cols, g_rows: int
+@(private)
+g_top: int // the first row that scrolls
+@(private)
+g_x, g_y: int // where the next character goes, always inside the grid
+@(private)
+g_cursor: int // the cell the cursor was last drawn in
+@(private)
+g_fg, g_bg: u8
+@(private)
+g_input: string // where typing comes from, for the status bar
+
+// After gfx_init.
 con_init :: proc "contextless" (input: string) {
-	g_con_input = input
-	g_con_fg = COL_LTGRAY
-	g_con_bg = COL_BLACK
+	g_input = input
+	g_top = CON_TOP
+	con_set_color(COL_LTGRAY, COL_BLACK)
+	if g_fb.base == nil {
+		return
+	}
+	size := GLYPH * int(g_fb.scale)
+	cols, rows := int(g_fb.width) / size, int(g_fb.height) / size
+	if cols == 0 || rows <= CON_TOP {
+		return
+	}
+	g_cols, g_rows = cols, rows
+	count := cols * rows
+	cells := memory.boot_push(Console_Cell, 2 * count)
+	g_wanted, g_shown = cells[:count], cells[count:]
 	con_clear()
 }
 
 con_set_color :: proc "contextless" (fg, bg: u8) {
-	g_con_fg = fg & 15
-	g_con_bg = bg & 15
+	g_fg = fg & 15
+	g_bg = bg & 15
+}
+
+// For the panic screen: an empty console without a status bar, drawn anew in full,
+// whatever it was doing.
+con_reset :: proc "contextless" () {
+	g_top = 0
+	con_set_color(COL_LTGRAY, COL_BLACK)
+	con_clear()
+	for &cell in g_shown {
+		cell.fg = STALE
+	}
 }
 
 @(private)
 con_clear :: proc "contextless" () {
-	for i := 0; i < len(g_con_cells); i += 1 {
-		g_con_cells[i] = Console_Cell{' ', g_con_fg, g_con_bg}
+	for &cell in g_wanted {
+		cell = {' ', g_fg, g_bg}
 	}
-	g_con_x = 0
-	g_con_y = 0
+	g_x, g_y = 0, g_top
+	g_cursor = 0
 }
 
 @(private)
-con_scroll :: proc "contextless" () {
-	for y := 1; y < CON_ROWS; y += 1 {
-		dst := (y - 1) * CON_COLS
-		src := y * CON_COLS
-		for x := 0; x < CON_COLS; x += 1 {
-			g_con_cells[dst + x] = g_con_cells[src + x]
-		}
+con_newline :: proc "contextless" () {
+	g_x = 0
+	g_y += 1
+	if g_y < g_rows {
+		return
 	}
-	last := (CON_ROWS - 1) * CON_COLS
-	for x := 0; x < CON_COLS; x += 1 {
-		g_con_cells[last + x] = Console_Cell{' ', g_con_fg, g_con_bg}
+	g_y = g_rows - 1
+	copy(g_wanted[g_top * g_cols:], g_wanted[(g_top + 1) * g_cols:])
+	for &cell in g_wanted[g_y * g_cols:] {
+		cell = {' ', g_fg, g_bg}
 	}
-	g_con_y = CON_ROWS - 1
 }
 
 @(private)
 con_putc_raw :: proc "contextless" (c: u8) {
-	if c == '\r' {
-		g_con_x = 0
+	if len(g_wanted) == 0 {
 		return
 	}
-	if c == '\n' {
-		g_con_x = 0
-		g_con_y += 1
-		if g_con_y >= CON_ROWS {
-			con_scroll()
-		}
-		return
-	}
-	if c == '\b' {
-		if g_con_x > 0 {
-			g_con_x -= 1
-		}
-		return
-	}
-	if c == '\t' {
-		spaces := 4 - (g_con_x & 3)
-		for i := i32(0); i < spaces; i += 1 {
+	switch c {
+	case '\r':
+		g_x = 0
+	case '\n':
+		con_newline()
+	case '\b':
+		g_x = max(g_x - 1, 0)
+	case '\t':
+		for _ in 0 ..< 4 - (g_x & 3) {
 			con_putc_raw(' ')
 		}
-		return
+	case:
+		g_wanted[g_y * g_cols + g_x] = {c, g_fg, g_bg}
+		g_x += 1
+		if g_x >= g_cols {
+			con_newline()
+		}
 	}
+}
 
-	g_con_cells[g_con_y * CON_COLS + g_con_x] = Console_Cell{c, g_con_fg, g_con_bg}
-	g_con_x += 1
-	if g_con_x >= CON_COLS {
-		g_con_x = 0
-		g_con_y += 1
-		if g_con_y >= CON_ROWS {
-			con_scroll()
+// Writes into the top row, cut off at the screen's edges.
+@(private)
+con_status_put :: proc "contextless" (x: int, s: string, fg: u8) {
+	for i in 0 ..< len(s) {
+		if x + i >= 0 && x + i < g_cols {
+			g_wanted[x + i] = {s[i], fg, COL_BLUE}
 		}
 	}
 }
 
 @(private)
-con_draw_status_bar :: proc "contextless" () {
-	gfx_rect(0, 0, GFX_WIDTH, 16, COL_BLUE)
-	gfx_hline(0, GFX_WIDTH - 1, 16, COL_DKGRAY)
-	gfx_rect(0, 17, GFX_WIDTH, CON_TOP_PX - 17, COL_BLACK)
-
-	gfx_text(12, 4, "RAGNAROK v0.1", COL_YELLOW, COL_BLUE)
-
-	clk_buf: [19]u8
-	_ = rtc_format_utc(clk_buf[:])
-	gfx_text((GFX_WIDTH - 19 * 8) / 2, 4, string(clk_buf[:]), COL_WHITE, COL_BLUE)
-
-	gfx_text(GFX_WIDTH - 52, 4, g_con_input, COL_LTGREEN, COL_BLUE)
+con_status_update :: proc "contextless" () {
+	for &cell in g_wanted[:g_cols] {
+		cell = {' ', COL_WHITE, COL_BLUE}
+	}
+	clock: [19]u8
+	_ = rtc_format_utc(clock[:])
+	con_status_put(1, "RAGNAROK v0.1", COL_YELLOW)
+	con_status_put((g_cols - len(clock)) / 2, string(clock[:]), COL_WHITE)
+	con_status_put(g_cols - 1 - len(g_input), g_input, COL_LTGREEN)
 }
 
+// Draws the cells that changed, and the cursor.
 con_flush :: proc "contextless" () {
-	con_draw_status_bar()
-	for y := i32(0); y < CON_ROWS; y += 1 {
-		py := CON_TOP_PX + y * 8
-		row := y * CON_COLS
-		for x := i32(0); x < CON_COLS; x += 1 {
-			cell := g_con_cells[row + x]
-			gfx_char(x * 8, py, cell.ch, cell.fg, cell.bg)
+	if len(g_wanted) == 0 {
+		return
+	}
+	if g_top > 0 {
+		con_status_update()
+	}
+	g_shown[g_cursor].fg = STALE // the cursor may have left it
+	g_cursor = g_y * g_cols + g_x
+	for cell, i in g_wanted {
+		if cell != g_shown[i] || i == g_cursor {
+			cell_draw(i % g_cols, i / g_cols, cell, i == g_cursor)
+			g_shown[i] = cell
 		}
 	}
-	// Draw crisp yellow block cursor
-	cx := g_con_x * 8
-	cy := CON_TOP_PX + g_con_y * 8
-	gfx_rect(cx, cy + 6, 8, 2, COL_YELLOW)
-	gfx_present()
+	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
 }
 
 // Output to the screen and COM1. The screen changes at the next con_flush.

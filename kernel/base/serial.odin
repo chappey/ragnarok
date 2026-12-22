@@ -72,14 +72,3 @@ serial_poll_char :: proc "contextless" () -> (u8, bool) {
 	}
 	return arch.inb(COM1), true
 }
-
-serial_put_u64 :: proc "contextless" (value: u64) {
-	buf: [20]u8
-	serial_puts(format_u64(&buf, value))
-}
-
-serial_put_hex :: proc "contextless" (value: u64) {
-	buf: [16]u8
-	serial_puts("0x")
-	serial_puts(format_hex(&buf, value, 16))
-}
