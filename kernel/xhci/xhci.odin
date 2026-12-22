@@ -228,8 +228,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	c.contexts = ([^]u64)(uintptr(pci.dma_push(dev, 1)))
 	// The controller may use every scratchpad buffer it asks for. xHCI 1.2, 4.20
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
-		pages := (count * 8 + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
-		list := ([^]u64)(uintptr(pci.dma_push(dev, pages)))
+		list := ([^]u64)(uintptr(pci.dma_push(dev, int(memory.pages_of(u64(count) * 8)))))
 		for i in 0 ..< count {
 			list[i] = pci.dma_push(dev, 1)
 		}

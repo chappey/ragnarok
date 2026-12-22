@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-The eleven calls of the kernel. Everything else goes through memory that programs share. What is
-negative is an Error. Kernel ABI 4
+The eleven calls of the kernel, with the types that the kernel takes them by. Everything else goes
+through memory that programs share. What is negative is an Error. Kernel ABI 4
 */
 package sys
 
@@ -12,12 +12,13 @@ Handle :: distinct u32 // 0 is none
 Right :: enum u32 {
 	Read, // map to read; wait for
 	Write, // map to write; raise; start, stop and grant to
-	Execute, // no handle has it. Kernel ABI 3.3
-	Write_Combining,
+	Execute, // map to execute. No handle has it: only task_new maps code. Kernel ABI 3.3
+	Write_Combining, // map to write so, and in no other way
 	Grant, // pass on
 }
 Rights :: bit_set[Right; u32]
 
+// What a call gives back that did not work. Everything else is 0 or above. Kernel ABI 4.2
 Error :: enum i64 {
 	None         = 0,
 	Bad_Handle   = -1,
@@ -29,7 +30,6 @@ Error :: enum i64 {
 	Bad_Image    = -7,
 }
 
-@(private)
 Call :: enum u32 {
 	Event_New,
 	Event_Raise,

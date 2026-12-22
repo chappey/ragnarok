@@ -13,6 +13,7 @@ import "kernel:pci"
 import "kernel:thread"
 
 SLOTS :: 64 // our choice, for each direction
+HEADER_BYTES :: 12 // before each frame. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2280006
 SLOT_BYTES :: 2048 // HEADER_BYTES, which the card may write, and then the frame
 FRAME_BYTES_LEAST :: 14
 FRAME_BYTES_MOST  :: 1514 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2340003

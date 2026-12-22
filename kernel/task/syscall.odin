@@ -3,41 +3,17 @@ package task
 import "kernel:arch"
 import "kernel:memory"
 import "kernel:thread"
+import "lib:sys"
 
 // The calls of a program, all there will ever be. Each argument comes from outside, so any number may be
 // in it: a wrong one gives an error and changes nothing. Kernel ABI 4
 
-@(private)
-Call :: enum u32 {
-	Event_New,
-	Event_Raise,
-	Event_Wait,
-	Region_New,
-	Region_Map,
-	Region_Unmap,
-	Task_New,
-	Task_Grant,
-	Task_Run,
-	Thread_New,
-	Handle_Close,
-}
-
-// What a call gives back that did not work. Everything else is 0 or above. Kernel ABI 4.2
-Error :: enum i64 {
-	None         = 0,
-	Bad_Handle   = -1,
-	Denied       = -2,
-	Bad_Argument = -3,
-	No_Memory    = -4,
-	Full         = -5,
-	Timeout      = -6,
-	Bad_Image    = -7,
-}
+Error :: sys.Error
 
 g_init: ^Task // the only one that may make tasks
 
 @(export, link_name="syscall_handler")
-syscall_handler :: proc "c" (call: Call, a, b, c: u64) -> i64 {
+syscall_handler :: proc "c" (call: sys.Call, a, b, c: u64) -> i64 {
 	arch.sti() // a call can take long, and other cores may want this one to flush its TLB
 	t := current()
 	result: i64
@@ -131,7 +107,7 @@ region_new :: proc "contextless" (t: ^Task, pages: u64) -> i64 {
 @(private)
 region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64 {
 	wanted := transmute(Rights)u32(rights)
-	if rights >= 1 << u64(Right.Grant) || wanted == {} || wanted >= {.Write, .Execute} || wanted >= {.Execute, .Write_Combining} ||
+	if rights >= 1 << u64(sys.Right.Grant) || wanted == {} || wanted >= {.Write, .Execute} || wanted >= {.Execute, .Write_Combining} ||
 	   address % memory.PAGE_SIZE != 0 {
 		return i64(Error.Bad_Argument)
 	}
@@ -216,7 +192,7 @@ task_new :: proc "contextless" (t: ^Task, image, shared, pages_most: u64) -> i64
 @(private)
 task_grant :: proc "contextless" (t: ^Task, to, handle, rights: u64) -> i64 {
 	wanted := transmute(Rights)u32(rights)
-	if rights >= 1 << len(Right) || wanted == {} {
+	if rights >= 1 << len(sys.Right) || wanted == {} {
 		return i64(Error.Bad_Argument)
 	}
 	child, error := object_find(Task, t, to, {.Write})

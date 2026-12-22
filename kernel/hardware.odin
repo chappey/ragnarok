@@ -13,6 +13,7 @@ import "kernel:task"
 import "kernel:thread"
 import "kernel:virtio_net"
 import "lib:proto"
+import "lib:sys"
 
 // The hardware as init sees it: six interfaces, each some memory and events. The drivers know nothing
 // of programs, and nothing that a program writes there is trusted. Kernel ABI 6
@@ -22,7 +23,9 @@ g_system_wake:    thread.Event
 g_system_notify:  thread.Event
 g_console_wake:   thread.Event // a key, the mouse, COM1, or a program that wants something put there
 
-g_channels: [proto.BLOCK_CHANNELS]struct {
+g_channels: [proto.BLOCK_CHANNELS]Channel
+
+Channel :: struct {
 	mutex:           thread.Mutex, // held while the disk moves something
 	memory:          ^proto.Block_Channel,
 	arrived, notify: thread.Event,
@@ -33,7 +36,7 @@ g_channels: [proto.BLOCK_CHANNELS]struct {
 
 // Whole zeroed pages that the kernel shares, and never frees.
 shared_new :: proc "contextless" ($T: typeid) -> ^T {
-	return (^T)(uintptr(memory.boot_push_pages((size_of(T) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)))
+	return (^T)(uintptr(memory.boot_push_pages(int(memory.pages_of(size_of(T))))))
 }
 
 // Starts init, and then answers its requests. Runs on the first thread.
@@ -64,21 +67,21 @@ hardware_run :: proc "contextless" () -> ! {
 	for &c, i in g_channels {
 		c.memory = shared_new(proto.Block_Channel)
 		block.buffer_allow(u64(uintptr(&c.memory.data)), size_of(proto.Block_Data))
-		s.block[i] = interface(init, c.memory, size_of(proto.Block_Channel), {.Read, .Write, .Grant}, &c.arrived, &c.notify)
+		s.block[i] = interface(init, c.memory, size_of(proto.Block_Channel), &c.arrived, &c.notify)
 		thread.start("block", block_run)
 	}
 	if card := card_start(); card != nil {
-		s.net = interface(init, card, size_of(proto.Net_Card), {.Read, .Write, .Grant}, &g_card_arrived, &g_card_wake)
+		s.net = interface(init, card, size_of(proto.Net_Card), &g_card_arrived, &g_card_wake)
 	}
 	if ring := audio.ring(); ring != nil {
-		s.audio = interface(init, ring, size_of(proto.Audio_Ring), {.Read, .Write, .Grant}, &audio.g_writable, &audio.g_queued)
+		s.audio = interface(init, ring, size_of(proto.Audio_Ring), &audio.g_writable, &audio.g_queued)
 	}
 	g_input, g_serial = shared_new(proto.Input), shared_new(proto.Serial)
-	s.input = interface(init, g_input, size_of(proto.Input), {.Read, .Write, .Grant}, &g_input_arrived, &g_console_wake)
-	s.serial = interface(init, g_serial, size_of(proto.Serial), {.Read, .Write, .Grant}, &g_serial_arrived, &g_console_wake)
+	s.input = interface(init, g_input, size_of(proto.Input), &g_input_arrived, &g_console_wake)
+	s.serial = interface(init, g_serial, size_of(proto.Serial), &g_serial_arrived, &g_console_wake)
 	if fb := g_framebuffer; fb.pixels != nil && fb.pitch >= fb.width && u64(uintptr(fb.pixels)) % memory.PAGE_SIZE == 0 {
 		@(static) unused: thread.Event // whoever draws here is seen at once. A card with page flips waits for it
-		s.display = interface(init, fb.pixels, int(fb.pitch) * int(fb.height) * size_of(u32), {.Write_Combining, .Grant}, &unused, &unused)
+		s.display = interface(init, fb.pixels, int(fb.pitch) * int(fb.height) * size_of(u32), &unused, &unused, {.Write_Combining, .Grant})
 		s.screen = {fb.width, fb.height, fb.pitch, b32(fb.red_first)}
 	}
 	thread.start("console", console_run)
@@ -101,23 +104,23 @@ hardware_run :: proc "contextless" () -> ! {
 
 // A program that is part of the kernel, in whole pages.
 image_region :: proc "contextless" (image: []u8) -> ^memory.Region {
-	pages := (len(image) + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
-	start := memory.boot_push_pages(pages)
+	pages := memory.pages_of(u64(len(image)))
+	start := memory.boot_push_pages(int(pages))
 	copy(([^]u8)(uintptr(start))[:len(image)], image)
-	return memory.region_open(start, u64(pages))
+	return memory.region_open(start, pages)
 }
 
-region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, rights: task.Rights) -> (handle: type_of(proto.System{}.wake)) {
-	r := memory.region_open(u64(uintptr(start)), u64(bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
+region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, rights: task.Rights) -> sys.Handle {
+	r := memory.region_open(u64(uintptr(start)), memory.pages_of(u64(bytes)))
 	return auto_cast task.grant(init, r, rights)
 }
 
-interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, rights: task.Rights, arrived, notify: ^thread.Event) -> proto.Interface {
+interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event, rights := task.Rights{.Read, .Write, .Grant}) -> proto.Interface {
 	return {
 		region  = region_grant(init, start, bytes, rights),
 		arrived = auto_cast task.grant(init, arrived, {.Read, .Grant}),
 		notify  = auto_cast task.grant(init, notify, {.Write, .Grant}),
-		pages   = u64(bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE,
+		pages   = memory.pages_of(u64(bytes)),
 	}
 }
 
@@ -131,19 +134,9 @@ system_answer :: proc "contextless" (s: ^proto.System) {
 	case .Reboot: arch.reboot()
 	case .Halt:   acpi.poweroff()
 	case .Bind:
-		channel, number := intrinsics.volatile_load(&s.channel), u64(intrinsics.volatile_load(&s.partition))
+		channel := intrinsics.volatile_load(&s.channel)
 		if channel < proto.BLOCK_CHANNELS {
-			c := &g_channels[channel]
-			thread.mutex_lock(&c.mutex)
-			there: bool
-			c.partition, there = block.partition_at(number)
-			c.number = number
-			c.writable = there && bool(s.writable) && block.is_writable(c.partition)
-			c.memory.turn = .Idle
-			c.memory.block_size = c.partition.block_size
-			c.memory.blocks = c.partition.last_block - c.partition.first_block + 1 if there else 0
-			thread.mutex_unlock(&c.mutex)
-			s.ok = b32(there)
+			s.ok = b32(channel_bind(&g_channels[channel], u64(intrinsics.volatile_load(&s.partition)), bool(s.writable)))
 		}
 	}
 	intrinsics.atomic_store(&s.turn, .Answered)
@@ -151,6 +144,19 @@ system_answer :: proc "contextless" (s: ^proto.System) {
 }
 
 // -- block --
+
+// Points a channel at another partition, once the disk is done with the last one. False if there is none.
+channel_bind :: proc "contextless" (c: ^Channel, number: u64, writable: bool) -> (there: bool) {
+	thread.mutex_lock(&c.mutex)
+	defer thread.mutex_unlock(&c.mutex)
+	c.partition, there = block.partition_at(number)
+	c.number = number
+	c.writable = there && writable && block.is_writable(c.partition)
+	c.memory.turn = .Idle
+	c.memory.block_size = c.partition.block_size
+	c.memory.blocks = c.partition.last_block - c.partition.first_block + 1 if there else 0
+	return
+}
 
 block_run :: proc "contextless" () -> ! {
 	@(static) started: int
@@ -163,7 +169,10 @@ block_run :: proc "contextless" () -> ! {
 		}
 		thread.mutex_lock(&c.mutex)
 		m, p := c.memory, c.partition
-		op, first, count, at := intrinsics.volatile_load(&m.op), intrinsics.volatile_load(&m.first), intrinsics.volatile_load(&m.count), intrinsics.volatile_load(&m.at)
+		op := intrinsics.volatile_load(&m.op)
+		first := intrinsics.volatile_load(&m.first)
+		count := intrinsics.volatile_load(&m.count)
+		at := intrinsics.volatile_load(&m.at)
 		size := p.last_block - p.first_block + 1
 		ok := false
 		if p.disk != {} && first < size && u64(count) <= size - first && at % 512 == 0 &&

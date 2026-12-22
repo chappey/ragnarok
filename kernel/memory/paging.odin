@@ -115,7 +115,7 @@ is_mapped :: proc "contextless" (start, size: u64) -> bool {
 // Makes a device's memory reachable. Refuses a range the device cannot really have.
 device_map :: proc "contextless" (address, size: u64, caching: Caching) -> bool {
 	start := address / PAGE_SIZE * PAGE_SIZE
-	end := (address + size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE
+	end := pages_of(address + size) * PAGE_SIZE
 	type := arch.PAGE_UNCACHED if caching == .Uncached else arch.PAGE_WRITE_COMBINING
 	if start == 0 || end <= start || end > 1 << 46 {
 		return false
@@ -160,14 +160,14 @@ core_enter :: proc "contextless" () {
 @(private)
 image_map :: proc "contextless" (image: uefi.Image) -> bool {
 	pe := pe_open(([^]u8)(uintptr(image.base))[:PAGE_SIZE]) or_return
-	map_range(image.base, (image.size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, READ_ONLY)
+	map_range(image.base, pages_of(image.size) * PAGE_SIZE, READ_ONLY)
 	for s in pe_section_next(&pe) {
 		offset, size := u64(s.offset), u64(s.size)
 		if offset % PAGE_SIZE != 0 || offset + size > image.size || (s.executable && s.writable) {
 			return false
 		}
 		flags := CODE if s.executable else DATA if s.writable else READ_ONLY
-		map_range(image.base + offset, (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, flags)
+		map_range(image.base + offset, pages_of(size) * PAGE_SIZE, flags)
 	}
 	return !pe.sections.failed
 }

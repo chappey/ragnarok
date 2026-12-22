@@ -8,11 +8,8 @@ ADMIN_IDENTIFY     :: u8(0x06)
 ADMIN_SET_FEATURES :: u8(0x09)
 
 // NVMe NVM Command Set 1.3, 3.3; Flush is in NVMe Base 2.4
-@(private)
 IO_READ :: u8(0x02)
-@(private)
 IO_WRITE :: u8(0x01)
-@(private)
 IO_FLUSH :: u8(0x00)
 
 IDENTIFY_NAMESPACE  :: u32(0x00) // CNS. NVMe Base 2.4, 5.2.14

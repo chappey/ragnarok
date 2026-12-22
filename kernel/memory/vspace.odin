@@ -71,7 +71,7 @@ vspace_map :: proc "contextless" (v: ^Vspace, address, physical, size: u64, acce
 	case .Execute:
 	case .Write_Combining: flags |= arch.PAGE_NO_EXECUTE | arch.PAGE_WRITE | arch.PAGE_WRITE_COMBINING
 	}
-	return map_to(v, address, physical, (size + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE, flags)
+	return map_to(v, address, physical, pages_of(size) * PAGE_SIZE, flags)
 }
 
 // Takes whole pages away from a program. What cores still have in their TLB is the caller's to flush.

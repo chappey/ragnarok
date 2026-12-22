@@ -127,7 +127,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		}
 		t.name = string(t.label[:count])
 	}
-	image := region_create(t, pages_of(u64(pe.size))) or_return
+	image := region_create(t, memory.pages_of(u64(pe.size))) or_return
 	defer object_drop(image)
 	entered := false
 	end := u64(memory.PAGE_SIZE) // the headers
@@ -138,7 +138,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		   u64(s.file_offset) + u64(s.file_size) > file.pages * memory.PAGE_SIZE || (s.executable && s.writable) {
 			return .Bad_Image
 		}
-		end = offset + pages_of(size) * memory.PAGE_SIZE
+		end = offset + memory.pages_of(size) * memory.PAGE_SIZE
 		entered |= s.executable && u64(pe.entry) >= offset && u64(pe.entry) < offset + size
 		memory.region_copy(image, offset, file, u64(s.file_offset), min(size, u64(s.file_size)))
 		rights := Rights{.Read}
@@ -147,21 +147,16 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		} else if s.writable {
 			rights += {.Write}
 		}
-		map_part(t, image, offset / memory.PAGE_SIZE, pages_of(size), IMAGE_AT + offset, rights) or_return
+		map_part(t, image, offset / memory.PAGE_SIZE, memory.pages_of(size), IMAGE_AT + offset, rights) or_return
 	}
 	if pe.sections.failed || !entered {
 		return .Bad_Image
 	}
-	stack := region_create(t, pages_of(pe.stack)) or_return
+	stack := region_create(t, memory.pages_of(pe.stack)) or_return
 	defer object_drop(stack)
 	map_part(t, stack, 0, stack.pages, STACK_AT, {.Read, .Write}) or_return
 	t.begin = {IMAGE_AT + u64(pe.entry), STACK_AT + stack.pages * memory.PAGE_SIZE, 0}
 	return .None
-}
-
-@(private)
-pages_of :: proc "contextless" (bytes: u64) -> u64 {
-	return (bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE
 }
 
 // New zeroed pages that count against the task's limit, as does their index, with one reference.

@@ -11,6 +11,11 @@ import "kernel:uefi"
 
 PAGE_SIZE :: 4096
 
+// How many pages hold that many bytes.
+pages_of :: proc "contextless" (bytes: u64) -> u64 {
+	return (bytes + PAGE_SIZE - 1) / PAGE_SIZE
+}
+
 RAM_RUNS_MOST :: 256 // our choice, a run needs a gap before it; more would stop the boot
 
 @(private)

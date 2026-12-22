@@ -58,7 +58,7 @@ pages_init :: proc "contextless" () {
 		all += pages
 	}
 	g_pages_all, g_pages_free = all, all // from here on the arena marks what it takes
-	pages_mark(u64(uintptr(raw_data(g_boot_arena.memory))), (u64(g_boot_arena.used) + PAGE_SIZE - 1) / PAGE_SIZE, true)
+	pages_mark(u64(uintptr(raw_data(g_boot_arena.memory))), pages_of(u64(g_boot_arena.used)), true)
 	if g_start_pages != 0 {
 		pages_mark(g_start_pages, arch.START_PAGES, true)
 	}
@@ -191,11 +191,11 @@ boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
 		interrupts := arch.lock(&g_pages_lock)
 		defer arch.unlock(&g_pages_lock, interrupts)
 		a := &g_boot_arena
-		before := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
+		before := pages_of(u64(a.used))
 		bytes = dsa.arena_reserve(a, size, align)
-		after := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
+		after := pages_of(u64(a.used))
 		if after > before && g_pages_all != 0 {
-			pages_mark(u64(uintptr(raw_data(a.memory))) + u64(before) * PAGE_SIZE, u64(after - before), true)
+			pages_mark(u64(uintptr(raw_data(a.memory))) + before * PAGE_SIZE, after - before, true)
 		}
 	}
 	if bytes == nil {

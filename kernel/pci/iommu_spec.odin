@@ -1,3 +1,4 @@
+#+private
 package pci
 
 // What the AMD IOMMU specification lays out: 48882, revision 3.11.

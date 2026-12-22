@@ -3,19 +3,13 @@ package task
 import "kernel:arch"
 import "kernel:memory"
 import "kernel:thread"
+import "lib:sys"
 
 // What handles stand for, and who still holds it. Kernel ABI 2 and 3
 
 HANDLES_MOST :: 256 // our choice, for each task, with handle 0 that is none
 
-Right :: enum u32 {
-	Read, // map to read; wait for
-	Write, // map to write; raise; start, stop and grant to
-	Execute, // map to execute. No handle has it: only create maps code. Kernel ABI 3.3
-	Write_Combining, // map to write so, and in no other way
-	Grant, // pass on
-}
-Rights :: bit_set[Right; u32]
+Rights :: sys.Rights
 
 Object :: union {
 	^thread.Event,
