@@ -26,11 +26,11 @@ Speed :: enum u8 {
 }
 
 // Where a device is plugged in.
-Place :: struct {
+Route :: struct {
 	port:            u8, // of the controller
 	speed:           Speed,
 	depth:           u8, // hubs in between
-	route:           u32, // the port taken at each of them, 4 bits each. USB 3.2, 8.9
+	route_string:    u32, // the port taken at each of them, 4 bits each. USB 3.2, 8.9
 	translator:      u8, // the high speed hub that slows down for this device, or 0
 	translator_port: u8,
 }
@@ -51,7 +51,7 @@ Host :: struct {
 	allow:       proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
 	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None if it fails; without reset only if it must
-	address:     proc "contextless" (host: ^Host, place: Place, memory: ^klib.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
+	address:     proc "contextless" (host: ^Host, route: Route, memory: ^klib.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
 	leave:       proc "contextless" (host: ^Host, device: u8), // no more reports; every transfer fails, also one that waits
 	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // after that. If it fails, the memory stays in use
 	packet_size: proc "contextless" (host: ^Host, device: u8, bytes: u16) -> bool,
@@ -88,11 +88,11 @@ Pipe :: struct {
 // Starts a device that has just been reset. It may wait for seconds. False if trying again may help.
 @(private)
 attach :: proc "contextless" (d: ^Device) -> bool {
-	host, place := d.host, d.place
+	host, route := d.host, d.route
 	ok: bool
-	d.number, ok = host.address(host, place, &d.memory)
+	d.number, ok = host.address(host, route, &d.memory)
 	if !ok {
-		attach_failed(place, "no address")
+		attach_failed(route, "no address")
 		return false
 	}
 	number := d.number
@@ -107,20 +107,20 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	// USB 2.0, 5.5.3 and 9.6.1
 	head := descriptor_read(d, DESCRIPTOR_DEVICE, 8) or_else nil
 	if len(head) < 8 || head[1] != DESCRIPTOR_DEVICE {
-		attach_failed(place, "no device descriptor")
+		attach_failed(route, "no device descriptor")
 		return false
 	}
 	class, packet := head[4], u16(head[7])
-	if place.speed == .Full && packet != 8 {
+	if route.speed == .Full && packet != 8 {
 		if (packet != 16 && packet != 32 && packet != 64) || !host.packet_size(host, number, packet) {
-			attach_failed(place, "bad packet size")
+			attach_failed(route, "bad packet size")
 			return false
 		}
 	}
 
 	configuration := configuration_read(d)
 	if configuration == nil {
-		attach_failed(place, "bad configuration")
+		attach_failed(route, "bad configuration")
 		return false
 	}
 	if class == CLASS_HUB {
@@ -129,7 +129,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	// A device may be a disk and a keyboard at once, so both drivers look at it.
 	if !configuration_set(d, configuration) {
-		attach_failed(place, "the device does not start")
+		attach_failed(route, "the device does not start")
 		return false
 	}
 	storage_start(d, configuration)
@@ -168,12 +168,12 @@ pipe_ended :: proc "contextless" (pipe: ^Pipe) {
 }
 
 @(private)
-attach_failed :: proc "contextless" (place: Place, why: string) {
+attach_failed :: proc "contextless" (route: Route, why: string) {
 	klib.log_prefix("WARN")
 	klib.log_puts("USB: port ")
-	klib.log_put_u64(u64(place.port))
+	klib.log_put_u64(u64(route.port))
 	klib.log_puts(" route ")
-	klib.log_put_hex(u64(place.route))
+	klib.log_put_hex(u64(route.route_string))
 	klib.log_puts(": ")
 	klib.log_puts(why)
 	klib.log_putc('\n')

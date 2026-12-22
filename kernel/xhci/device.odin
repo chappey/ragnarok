@@ -31,14 +31,14 @@ input_slot :: proc "contextless" (c: ^Controller, slot: ^Slot) {
 
 // xHCI 1.2, 6.2.3: three tries, a type, a packet size, and the ring.
 input_endpoint :: proc "contextless" (c: ^Controller, slot: ^Slot, endpoint, type, packet, burst: u32, ring: ^Ring) {
-	place := ring_place(ring)
+	dequeue := ring_dequeue(ring)
 	input_word(c, slot, endpoint + 1, 1)^ = 3 << 1 | type << 3 | burst << 8 | packet << 16
-	input_word(c, slot, endpoint + 1, 2)^ = u32(place)
-	input_word(c, slot, endpoint + 1, 3)^ = u32(place >> 32)
+	input_word(c, slot, endpoint + 1, 2)^ = u32(dequeue)
+	input_word(c, slot, endpoint + 1, 3)^ = u32(dequeue >> 32)
 }
 
 // xHCI 1.2, 4.3.2 to 4.3.4, and 6.2.2 for the slot
-device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage: ^klib.Arena) -> (device: u8, ok: bool) {
+device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage: ^klib.Arena) -> (device: u8, ok: bool) {
 	c := (^Controller)(host)
 	pages := klib.arena_push(storage, 3 * memory.PAGE_SIZE, memory.PAGE_SIZE)
 	if pages == nil {
@@ -50,7 +50,7 @@ device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage
 	}
 	slot := &c.slots[number]
 	slot^ = {
-		place   = place,
+		route   = route,
 		storage = storage,
 		input   = u64(uintptr(raw_data(pages))),
 		output  = u64(uintptr(raw_data(pages))) + memory.PAGE_SIZE,
@@ -60,14 +60,14 @@ device_address :: proc "contextless" (host: ^usb.Host, place: usb.Place, storage
 	c.contexts[number] = slot.output
 
 	packet := u32(8)
-	#partial switch place.speed {
+	#partial switch route.speed {
 	case .High:               packet = 64
 	case .Super, .Super_Plus: packet = 512
 	}
 	input_begin(c, slot, 1 << 0 | 1 << 1)
-	input_word(c, slot, 1, 0)^ = 1 << 27 | u32(place.speed) << 20 | place.route
-	input_word(c, slot, 1, 1)^ = u32(place.port) << 16
-	input_word(c, slot, 1, 2)^ = u32(place.translator) | u32(place.translator_port) << 8
+	input_word(c, slot, 1, 0)^ = 1 << 27 | u32(route.speed) << 20 | route.route_string
+	input_word(c, slot, 1, 1)^ = u32(route.port) << 16
+	input_word(c, slot, 1, 2)^ = u32(route.translator) | u32(route.translator_port) << 8
 	input_endpoint(c, slot, 1, 4, packet, 0, &slot.control)
 	input_word(c, slot, 2, 4)^ = 8 // the usual length of a transfer
 	_, ok = command(c, slot.input, TRB_ADDRESS_DEVICE | u32(number) << 24)
@@ -167,7 +167,7 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 // Gets a halted endpoint going again, past the transfer that failed. xHCI 1.2, 4.6.8 and 4.6.10
 endpoint_reset :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
 	command(c, 0, TRB_RESET_ENDPOINT | endpoint << 16 | device << 24)
-	_, ok := command(c, ring_place(ring), TRB_SET_DEQUEUE | endpoint << 16 | device << 24)
+	_, ok := command(c, ring_dequeue(ring), TRB_SET_DEQUEUE | endpoint << 16 | device << 24)
 	return ok
 }
 
@@ -200,7 +200,7 @@ pipe_open :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) -> bool {
 	slot := &c.slots[pipe.device]
 	endpoint := u32(pipe.endpoint) * 2 + 1
 	packet, burst := u32(pipe.packet), u32(pipe.burst)
-	first := interval(slot.place.speed, pipe.interval) << 16
+	first := interval(slot.route.speed, pipe.interval) << 16
 	if !endpoint_open(c, u32(pipe.device), endpoint, 7, packet, burst, first, packet * (burst + 1) << 16 | packet) {
 		return false
 	}
@@ -254,10 +254,10 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 	for word in u64(0) ..< 5 {
 		input_word(c, slot, endpoint + 1, word)^ = known[word]
 	}
-	place := ring_place(&slot.rings[endpoint])
+	dequeue := ring_dequeue(&slot.rings[endpoint])
 	input_word(c, slot, endpoint + 1, 0)^ &~= 7
-	input_word(c, slot, endpoint + 1, 2)^ = u32(place)
-	input_word(c, slot, endpoint + 1, 3)^ = u32(place >> 32)
+	input_word(c, slot, endpoint + 1, 2)^ = u32(dequeue)
+	input_word(c, slot, endpoint + 1, 3)^ = u32(dequeue >> 32)
 	_, ok := command(c, slot.input, TRB_CONFIGURE | u32(device) << 24)
 	return ok
 }

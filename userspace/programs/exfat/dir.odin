@@ -11,7 +11,7 @@ Dir :: struct {
 }
 
 // An entry set, by the directory that has it.
-Place :: struct {
+Dir_Slot :: struct {
 	parent:  File,
 	index:   int,
 	entries: int, // 0: none

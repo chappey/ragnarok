@@ -98,7 +98,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 			}
 		case DESCRIPTOR_ENDPOINT_COMPANION: // USB 3.2, 9.6.7
 			burst := klib.reader_read(&body, u8)
-			if last != nil && !body.failed && d.place.speed >= .Super {
+			if last != nil && !body.failed && d.route.speed >= .Super {
 				last.burst = min(burst, 15)
 			}
 			last = nil
@@ -108,18 +108,18 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 	if into.address == 0 || out.address == 0 {
-		attach_failed(d.place, "a disk without both bulk endpoints")
+		attach_failed(d.route, "a disk without both bulk endpoints")
 		return
 	}
 	if !d.host.bulk_open(d.host, d.number, into.address, into.packet, into.burst) ||
 	   !d.host.bulk_open(d.host, d.number, out.address, out.packet, out.burst) {
-		attach_failed(d.place, "the disk does not start")
+		attach_failed(d.route, "the disk does not start")
 		return
 	}
 
 	s, bounce := device_push(d, Storage), klib.arena_push(&d.memory, BOUNCE_BYTES, BOUNCE_BYTES)
 	if s == nil || bounce == nil {
-		attach_failed(d.place, "no room for the disk")
+		attach_failed(d.route, "no room for the disk")
 		return
 	}
 	s^ = {
@@ -177,7 +177,7 @@ storage_poll :: proc "contextless" (s: ^Storage) -> bool {
 		case .Broken:
 			s.broken += 1
 			if s.broken == BROKEN_MOST {
-				attach_failed(s.device.place, "a disk does not answer")
+				attach_failed(s.device.route, "a disk does not answer")
 				s.waiting = {}
 			}
 		}

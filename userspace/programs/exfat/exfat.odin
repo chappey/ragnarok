@@ -45,7 +45,7 @@ g_entry: Entry
 g_dirs: [proto.CLIENTS_MOST]Dir // what each client has open
 g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
 g_writer: int // the client that writes a file while g_new.open
-g_above: Place // where the entry set of what is open is; nothing for the root
+g_above: Dir_Slot // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
 @(export, link_name="program_main")

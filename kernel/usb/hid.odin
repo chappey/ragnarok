@@ -139,7 +139,7 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	// Only boot devices have two protocols, and one that stays in the wrong one is no use
 	// to the boot format; a mouse may refuse to be told what it does anyway. HID 1.11, 7.2.6
 	if interface.boot != 0 && !request(d, 0x21, SET_PROTOCOL, u16(!boot), number) && boot {
-		attach_failed(d.place, "no boot protocol")
+		attach_failed(d.route, "no boot protocol")
 		return
 	}
 	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. HID 1.11, 7.2.4

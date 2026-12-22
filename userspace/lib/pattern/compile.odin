@@ -1,6 +1,6 @@
 package pattern
 
-// Turns the text of a pattern into steps. Where POSIX.1-2024, 9.4 leaves a meaning open, or gives a
+// Turns the text of a pattern into instructions. Where POSIX.1-2024, 9.4 leaves a meaning open, or gives a
 // backslash in brackets none, this does what most programs do.
 
 @(private)
@@ -61,20 +61,20 @@ next_is :: proc "contextless" (c: ^Source, byte: u8) -> bool {
 
 @(private)
 emit :: proc "contextless" (c: ^Source, kind: Kind, a: int = 0, b: int = 0) {
-	if c.p.count == STEPS_MOST {
+	if c.p.count == INSTS_MOST {
 		failed(c, "too long a pattern")
 		return
 	}
-	c.p.steps[c.p.count] = {kind, u32(a), u32(b)}
+	c.p.insts[c.p.count] = {kind, u32(a), u32(b)}
 	c.p.count += 1
 }
 
-// Appends steps again, with what they point to among themselves.
+// Appends instructions again, with what they point to among themselves.
 @(private)
 again :: proc "contextless" (c: ^Source, from, count: int) {
 	by := u32(c.p.count - from)
 	for i in from ..< from + count {
-		s := c.p.steps[i]
+		s := c.p.insts[i]
 		if s.kind == .Fork || s.kind == .Jump {
 			s.a, s.b = s.a + by, s.b + by
 		}
@@ -82,7 +82,7 @@ again :: proc "contextless" (c: ^Source, from, count: int) {
 	}
 }
 
-// Makes room for a Fork before the steps from `at` on.
+// Makes room for a Fork before the instructions from `at` on.
 @(private)
 fork_before :: proc "contextless" (c: ^Source, at: int) {
 	emit(c, .Fork)
@@ -90,20 +90,20 @@ fork_before :: proc "contextless" (c: ^Source, at: int) {
 		return
 	}
 	for i := c.p.count - 1; i > at; i -= 1 {
-		s := c.p.steps[i - 1]
+		s := c.p.insts[i - 1]
 		if s.kind == .Fork || s.kind == .Jump {
 			s.a, s.b = s.a + 1, s.b + 1
 		}
-		c.p.steps[i] = s
+		c.p.insts[i] = s
 	}
-	c.p.steps[at] = {.Fork, u32(at + 1), 0}
+	c.p.insts[at] = {.Fork, u32(at + 1), 0}
 }
 
 @(private)
 either :: proc "contextless" (c: ^Source) {
 	start := c.p.count
 	for c.at < len(c.text) && peek(c) != '|' && peek(c) != ')' {
-		piece(c)
+		repeat_parse(c)
 	}
 	if !next_is(c, '|') {
 		return
@@ -117,16 +117,16 @@ either :: proc "contextless" (c: ^Source) {
 	if c.error != "" {
 		return
 	}
-	c.p.steps[start].b = u32(c.p.count)
+	c.p.insts[start].b = u32(c.p.count)
 	c.depth += 1
 	either(c)
 	c.depth -= 1
-	c.p.steps[jump].a = u32(c.p.count)
+	c.p.insts[jump].a = u32(c.p.count)
 }
 
 // One thing to match, and how often.
 @(private)
-piece :: proc "contextless" (c: ^Source) {
+repeat_parse :: proc "contextless" (c: ^Source) {
 	start := c.p.count
 	switch peek(c) {
 	case '*', '+', '?': failed(c, "nothing before a *, + or ?")
@@ -221,7 +221,7 @@ number :: proc "contextless" (c: ^Source) -> (value, digits: int) {
 	return
 }
 
-// Repeats the steps from `start` on.
+// Repeats the instructions from `start` on.
 @(private)
 repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
 	p := c.p
@@ -254,7 +254,7 @@ repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
 		}
 	}
 	for open != 0 && c.error == "" {
-		fork := &p.steps[open - 1]
+		fork := &p.insts[open - 1]
 		open = int(fork.b)
 		fork.b = u32(p.count)
 	}
@@ -419,8 +419,8 @@ class_add :: proc "contextless" (c: ^Source) -> bool {
 @(private)
 first_find :: proc "contextless" (p: ^Pattern) {
 	p.first = {}
-	@(static) seen: [STEPS_MOST]bool
-	@(static) pending: [STEPS_MOST * 2]u16
+	@(static) seen: [INSTS_MOST]bool
+	@(static) pending: [INSTS_MOST * 2]u16
 	seen, pending[0] = {}, 0
 	for count := 1; count > 0; {
 		count -= 1
@@ -429,7 +429,7 @@ first_find :: proc "contextless" (p: ^Pattern) {
 			continue
 		}
 		seen[at] = true
-		s := p.steps[at]
+		s := p.insts[at]
 		switch s.kind {
 		case .Match:
 			p.anywhere = true

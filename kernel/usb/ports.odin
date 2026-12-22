@@ -40,7 +40,7 @@ Device :: struct {
 	hub:        ^Device, // or nil at a port of the controller
 	port:       u8, // of that hub or controller
 	number:     u8, // 0 until it has an address
-	place:      Place,
+	route:      Route,
 	memory:     klib.Arena, // of a Device_Memory
 	state:      klib.Arena, // of a Device_State
 	buffer:     []u8, // one page: control data first, then a report for each pipe
@@ -226,9 +226,9 @@ port_enter :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 		if speed == .None {
 			continue
 		}
-		d.place = {port = port, speed = speed}
+		d.route = {port = port, speed = speed}
 		if hub != nil {
-			d.place = hub_place(hub, port, speed)
+			d.route = hub_route(hub, port, speed)
 		}
 		if attach(d) {
 			break
@@ -315,7 +315,7 @@ pipe_mend :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 	pipe.failures += 1
 	if pipe.failures == FAILURES_MOST || !endpoint_unhalt(d, pipe.endpoint | 0x80) {
 		pipe.failures = FAILURES_MOST
-		attach_failed(d.place, "stopped reporting")
+		attach_failed(d.route, "stopped reporting")
 		return
 	}
 	pipe.failed = false

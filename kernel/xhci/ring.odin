@@ -38,7 +38,7 @@ ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
 }
 
 // Where the controller would find the next entry.
-ring_place :: proc "contextless" (r: ^Ring) -> u64 {
+ring_dequeue :: proc "contextless" (r: ^Ring) -> u64 {
 	return u64(uintptr(&r.trbs[r.at])) | u64(r.cycle)
 }
 

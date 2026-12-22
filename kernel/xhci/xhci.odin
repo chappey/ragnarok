@@ -34,7 +34,7 @@ Controller :: struct {
 
 @(private)
 Slot :: struct {
-	place:   usb.Place,
+	route:   usb.Route,
 	storage: ^klib.Arena, // of the device
 	gone:    bool, // no transfer starts any more
 	leaving: bool, // its pipes are to be let go, and then:
@@ -136,7 +136,7 @@ port_event :: proc "contextless" (c: ^Controller, port: u8) {
 	}
 	if arch.mmio_read32(port_address(c, port)) & PORT_CONNECTED == 0 {
 		for &slot in c.slots {
-			if slot.place.port == port {
+			if slot.route.port == port {
 				intrinsics.atomic_store(&slot.gone, true)
 				reply_give(&slot.reply, GONE, 0, 0)
 			}

@@ -1,6 +1,6 @@
 /*
 The sound output: 48 kHz 16 bit stereo, from a ring that a program fills and one driver empties. The
-driver: open, samples_wait, read, close. Others: ring. Drivers 9
+driver: open, wait_readable, read, close. Others: ring. Drivers 9
 */
 package audio
 
@@ -31,7 +31,7 @@ open :: proc "contextless" () {
 close :: proc "contextless" () -> ! {
 	silence: [1024]Frame
 	for {
-		samples_wait()
+		wait_readable()
 		for read(silence[:]) > 0 {}
 	}
 }
@@ -43,7 +43,7 @@ ring :: proc "contextless" () -> ^proto.Audio_Ring {
 
 // For the driver that has stopped: returns when there is something to read. While it runs it does
 // not wait here, so a write wakes nobody and does not take the writer's core from it.
-samples_wait :: proc "contextless" () {
+wait_readable :: proc "contextless" () {
 	for intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) == g_read {
 		thread.wait(&g_queued)
 	}

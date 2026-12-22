@@ -8,9 +8,9 @@ import "kernel:thread"
 
 // Powers a hub's ports and leaves them for ports_look. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
-	place := d.place
-	if place.depth == HUBS_DEEP_MOST {
-		attach_failed(place, "too many hubs in a row")
+	route := d.route
+	if route.depth == HUBS_DEEP_MOST {
+		attach_failed(route, "too many hubs in a row")
 		return
 	}
 	// Before the next answer lands on top of the configuration
@@ -31,32 +31,32 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 			}
 		}
 	}
-	super := place.speed >= .Super
-	if !configuration_set(d, configuration) || (super && !request(d, 0x20, SET_HUB_DEPTH, u16(place.depth), 0)) {
-		attach_failed(place, "the hub does not start")
+	super := route.speed >= .Super
+	if !configuration_set(d, configuration) || (super && !request(d, 0x20, SET_HUB_DEPTH, u16(route.depth), 0)) {
+		attach_failed(route, "the hub does not start")
 		return
 	}
 	kind := DESCRIPTOR_HUB_SUPER if super else DESCRIPTOR_HUB
 	head := descriptor_read(d, kind, 8, 0xA0) or_else nil
 	if len(head) < 8 || head[1] != kind || head[2] == 0 {
-		attach_failed(place, "no hub descriptor")
+		attach_failed(route, "no hub descriptor")
 		return
 	}
 	ports := min(head[2], 15) // what a route can name
-	think_time := (head[3] >> 5) & 3 if place.speed == .High else 0
+	think_time := (head[3] >> 5) & 3 if route.speed == .High else 0
 	power_ms := u64(head[5]) * 2
 	if !d.host.hub(d.host, d.number, ports, think_time) {
-		attach_failed(place, "the controller refuses the hub")
+		attach_failed(route, "the controller refuses the hub")
 		return
 	}
 
 	if address == 0 || packet & 0x7FF == 0 || packet & 0x7FF > 64 {
-		attach_failed(place, "a hub that reports no changes")
+		attach_failed(route, "a hub that reports no changes")
 		return
 	}
 	d.hub_pipe = device_pipe(d, address, interval, packet)
 	if d.hub_pipe == nil {
-		attach_failed(place, "the hub does not start")
+		attach_failed(route, "the hub does not start")
 		return
 	}
 	d.hub_pipe.told = &d.hub_told
@@ -72,17 +72,17 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	ports_changed()
 }
 
-hub_place :: proc "contextless" (d: ^Device, port: u8, speed: Speed) -> Place {
-	place := d.place
-	child := Place {
-		port            = place.port,
+hub_route :: proc "contextless" (d: ^Device, port: u8, speed: Speed) -> Route {
+	route := d.route
+	child := Route {
+		port            = route.port,
 		speed           = speed,
-		depth           = place.depth + 1,
-		route           = place.route | u32(port) << (4 * place.depth),
-		translator      = place.translator,
-		translator_port = place.translator_port,
+		depth           = route.depth + 1,
+		route_string    = route.route_string | u32(port) << (4 * route.depth),
+		translator      = route.translator,
+		translator_port = route.translator_port,
 	}
-	if place.speed == .High && speed != .High {
+	if route.speed == .High && speed != .High {
 		child.translator, child.translator_port = d.number, port
 	}
 	return child
@@ -94,7 +94,7 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8, reset: bool) -> Spe
 	if status & PORT_CONNECTED == 0 {
 		return .None
 	}
-	if reset || status & PORT_ENABLED == 0 || d.place.speed < .Super {
+	if reset || status & PORT_ENABLED == 0 || d.route.speed < .Super {
 		request(d, 0x23, SET_FEATURE, PORT_RESET, u16(port))
 		end := arch.tsc_us() + HUB_RESET_MS * 1000
 		for {
@@ -112,7 +112,7 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8, reset: bool) -> Spe
 		thread.sleep_ms(RECOVERY_MS)
 	}
 	switch {
-	case d.place.speed >= .Super:       return d.place.speed
+	case d.route.speed >= .Super:       return d.route.speed
 	case status & PORT_LOW_SPEED != 0:  return .Low
 	case status & PORT_HIGH_SPEED != 0: return .High
 	}

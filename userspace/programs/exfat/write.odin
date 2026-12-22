@@ -13,8 +13,8 @@ SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
 
 g_new: struct {
 	open:         bool,
-	above:        Place, // the entry set of the parent directory itself
-	using place:  Place, // the entry set that the change is about, or the room for one
+	above:        Dir_Slot, // the entry set of the parent directory itself
+	using slot:   Dir_Slot, // the entry set that the change is about, or the room for one
 	exists:       bool, // it was there before
 	old:          File,
 	attributes:   u16,
@@ -429,7 +429,7 @@ cluster_clear :: proc "contextless" (cluster: u32) -> bool {
 g_set: [SET_ENTRIES_MOST * ENTRY_BYTES]u8
 
 // Its bytes stay until the next one is read or made.
-set_read :: proc "contextless" (p: Place) -> (set: []u8, ok: bool) {
+set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 	p := p
 	set = g_set[:p.entries * ENTRY_BYTES]
 	for done := 0; done < len(set); { // by way of what set_write also uses, as the start may hold a file
@@ -469,7 +469,7 @@ set_name :: proc "contextless" (set: []u8) {
 }
 
 // Puts a set in its place, from the last sector to the first: it is not there before its file entry is.
-set_write :: proc "contextless" (p: Place, set: []u8) -> bool {
+set_write :: proc "contextless" (p: Dir_Slot, set: []u8) -> bool {
 	p := p
 	file := (^File_Entry)(&set[0])
 	file.secondary = u8(len(set) / ENTRY_BYTES - 1)
@@ -496,7 +496,7 @@ set_write :: proc "contextless" (p: Place, set: []u8) -> bool {
 
 // Marks the entries of a set as unused, from the first sector to the last: without its file entry
 // the rest means nothing.
-set_remove :: proc "contextless" (p: Place) -> bool {
+set_remove :: proc "contextless" (p: Dir_Slot) -> bool {
 	p := p
 	size := int(g_volume.sector_size)
 	for i := 0; i < p.entries; {
@@ -518,7 +518,7 @@ file_name :: proc "contextless" () -> bool {
 	n := &g_new
 	set: []u8
 	if n.exists { // its name, and what else belongs to it, stay
-		set = set_read(n.place) or_return
+		set = set_read(n.slot) or_return
 	} else {
 		set = set_make(0)
 	}
@@ -528,7 +528,7 @@ file_name :: proc "contextless" () -> bool {
 	file.accessed, file.accessed_zone = file.modified, UTC
 	stream.flags = FLAG_ALLOCATION
 	stream.first, stream.bytes, stream.valid_bytes = n.first, n.size, n.size
-	return set_write(n.place, set)
+	return set_write(n.slot, set)
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields

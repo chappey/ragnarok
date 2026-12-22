@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:sys"
 import "lib:proto"
 
-// Input and output in pieces, and lines of text. Services 7.3
+// Input and output in chunks, and lines of text. Services 7.3
 
 LINE_BYTES_MOST :: 1 << 20 // our choice
 LINE_AT :: 0 // where lines are put together in the work memory
@@ -180,22 +180,12 @@ put_line :: proc "contextless" (text: []u8, whole := true) {
 }
 
 put_number :: proc "contextless" (value: u64, width := 0) {
-	digits: [20]u8
-	at := len(digits)
-	value := value
-	for {
-		at -= 1
-		digits[at] = u8('0' + value % 10)
-		value /= 10
-		if value == 0 {
-			break
-		}
+	buffer: [20]u8
+	digits := proto.format_u64(&buffer, value)
+	for _ in len(digits) ..< width {
+		put(" ")
 	}
-	for at > 0 && len(digits) - at < width {
-		at -= 1
-		digits[at] = ' '
-	}
-	put(digits[at:])
+	put(digits)
 }
 
 // The end of the tool, with a word on what went wrong.

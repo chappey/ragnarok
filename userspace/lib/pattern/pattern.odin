@@ -6,7 +6,7 @@ package pattern
 
 import "base:intrinsics"
 
-STEPS_MOST  :: 1024 // our choice
+INSTS_MOST  :: 1024 // our choice
 RANGES_MOST :: 512 // our choice, of all sets in brackets together
 GROUPS_MOST :: 10 // the whole match and \1 to \9
 REPEAT_MOST :: 255 // the least that POSIX.1-2024 lets RE_DUP_MAX be
@@ -25,7 +25,7 @@ Kind :: enum u8 {
 	Word_Edge,
 }
 
-Step :: struct {
+Inst :: struct {
 	kind: Kind,
 	a, b: u32,
 }
@@ -35,7 +35,7 @@ Range :: struct {
 }
 
 Pattern :: struct {
-	steps:       [STEPS_MOST]Step,
+	insts:       [INSTS_MOST]Inst,
 	ranges:      [RANGES_MOST]Range,
 	count:       int,
 	range_count: int,
@@ -45,30 +45,30 @@ Pattern :: struct {
 	anywhere:    bool, // it can be empty, so `first` says nothing
 }
 
-// A thread of the search, at one step.
+// A thread of the search, at one instruction.
 Thread :: struct {
-	step:   u32,
+	inst:   u32,
 	places: Places,
 }
 
 Places :: [GROUPS_MOST * 2]i32 // where each group begins and ends; -1: nowhere
 
 Threads :: struct {
-	items: [STEPS_MOST]Thread,
+	items: [INSTS_MOST]Thread,
 	count: int,
 }
 
 // What a search needs. Its contents mean nothing between two.
 Machine :: struct {
 	lists:   [2]Threads,
-	seen:    [STEPS_MOST]u32, // the round in which a step was reached last
+	seen:    [INSTS_MOST]u32, // the round in which an instruction was reached last
 	round:   u32,
-	pending: [STEPS_MOST * 2]Pending,
+	pending: [INSTS_MOST * 2]Pending,
 }
 
 @(private)
 Pending :: struct {
-	step:  u32,
+	inst:  u32,
 	place: i32, // of the Save to undo
 	undo:  bool,
 }
@@ -104,14 +104,14 @@ find :: proc "contextless" (p: ^Pattern, m: ^Machine, text: []u8, from := 0) -> 
 			if ok && thread.places[0] > found[0] {
 				break // the rest began later still
 			}
-			step := p.steps[thread.step]
-			if step.kind == .Match {
+			inst := p.insts[thread.inst]
+			if inst.kind == .Match {
 				if !ok || at > int(found[1]) {
 					found, ok = thread.places, true
 					found[1] = i32(at)
 				}
-			} else if bytes > 0 && takes(p, step, c) {
-				follow(p, m, next, thread.step + 1, text, at + bytes, thread.places)
+			} else if bytes > 0 && takes(p, inst, c) {
+				follow(p, m, next, thread.inst + 1, text, at + bytes, thread.places)
 			}
 		}
 		if bytes == 0 {
@@ -131,53 +131,53 @@ round_begin :: proc "contextless" (m: ^Machine) {
 	}
 }
 
-// Adds a thread for every step that takes a character, or is the end, and can be reached from one.
+// Adds a thread for every instruction that takes a character, or is the end, and can be reached from one.
 @(private)
-follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, step: u32, text: []u8, at: int, places: Places) {
+follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, inst: u32, text: []u8, at: int, places: Places) {
 	places := places
-	m.pending[0] = {step = step}
+	m.pending[0] = {inst = inst}
 	for count := 1; count > 0; {
 		count -= 1
 		one := m.pending[count]
 		if one.undo {
-			places[one.step] = one.place
+			places[one.inst] = one.place
 			continue
 		}
-		if m.seen[one.step] == m.round {
+		if m.seen[one.inst] == m.round {
 			continue
 		}
-		m.seen[one.step] = m.round
-		s := p.steps[one.step]
+		m.seen[one.inst] = m.round
+		s := p.insts[one.inst]
 		go := false
 		#partial switch s.kind {
 		case .Jump:
-			m.pending[count] = {step = s.a}
+			m.pending[count] = {inst = s.a}
 			count += 1
 		case .Fork: // the last one added is followed first
-			m.pending[count] = {step = s.b}
-			m.pending[count + 1] = {step = s.a}
+			m.pending[count] = {inst = s.b}
+			m.pending[count + 1] = {inst = s.a}
 			count += 2
 		case .Save:
-			m.pending[count] = {step = s.a, place = places[s.a], undo = true}
-			m.pending[count + 1] = {step = one.step + 1}
+			m.pending[count] = {inst = s.a, place = places[s.a], undo = true}
+			m.pending[count + 1] = {inst = one.inst + 1}
 			count += 2
 			places[s.a] = i32(at)
 		case .Begin:     go = at == 0
 		case .End:       go = at == len(text)
 		case .Word_Edge: go = (at > 0 && is_word(text[at - 1])) != (at < len(text) && is_word(text[at]))
 		case:
-			list.items[list.count] = {one.step, places}
+			list.items[list.count] = {one.inst, places}
 			list.count += 1
 		}
 		if go {
-			m.pending[count] = {step = one.step + 1}
+			m.pending[count] = {inst = one.inst + 1}
 			count += 1
 		}
 	}
 }
 
 @(private)
-takes :: proc "contextless" (p: ^Pattern, s: Step, c: rune) -> bool {
+takes :: proc "contextless" (p: ^Pattern, s: Inst, c: rune) -> bool {
 	#partial switch s.kind {
 	case .Character: return rune(s.a) == c || (p.any_case && other_case(rune(s.a)) == c)
 	case .Any:       return true
@@ -188,7 +188,7 @@ takes :: proc "contextless" (p: ^Pattern, s: Step, c: rune) -> bool {
 }
 
 @(private)
-in_ranges :: proc "contextless" (p: ^Pattern, s: Step, c: rune) -> bool {
+in_ranges :: proc "contextless" (p: ^Pattern, s: Inst, c: rune) -> bool {
 	for r in p.ranges[s.a:s.b] {
 		if c >= r.first && c <= r.last {
 			return true

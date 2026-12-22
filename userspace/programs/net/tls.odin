@@ -234,23 +234,23 @@ traffic_update :: proc "contextless" (t: ^Traffic) {
 
 // -- Messages --
 
-// Takes numbers and pieces off the front of a message. After running out it stays `failed`.
-Take :: struct {
+// Takes numbers and chunks off the front of a message. After running out it stays `failed`.
+Reader :: struct {
 	data:   []u8,
 	failed: bool,
 }
 
-take :: proc "contextless" (t: ^Take, bytes: int) -> []u8 {
+take :: proc "contextless" (t: ^Reader, bytes: int) -> []u8 {
 	if t.failed || bytes > len(t.data) {
 		t.failed = true
 		return nil
 	}
-	piece := t.data[:bytes]
+	chunk := t.data[:bytes]
 	t.data = t.data[bytes:]
-	return piece
+	return chunk
 }
 
-take_number :: proc "contextless" (t: ^Take, bytes: int) -> (n: int) {
+take_number :: proc "contextless" (t: ^Reader, bytes: int) -> (n: int) {
 	for b in take(t, bytes) {
 		n = n << 8 | int(b)
 	}
@@ -258,7 +258,7 @@ take_number :: proc "contextless" (t: ^Take, bytes: int) -> (n: int) {
 }
 
 // Something behind its own length
-take_sized :: proc "contextless" (t: ^Take, bytes: int) -> []u8 {
+take_sized :: proc "contextless" (t: ^Reader, bytes: int) -> []u8 {
 	return take(t, take_number(t, bytes))
 }
 
@@ -299,7 +299,7 @@ message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) 
 }
 
 // A message of the kind that has to come now, added to the transcript.
-message_want :: proc "contextless" (want: Message) -> (body: Take, ok: bool) {
+message_want :: proc "contextless" (want: Message) -> (body: Reader, ok: bool) {
 	kind, whole := message_read() or_return
 	if kind != want {
 		return {}, tls_fail(.Unexpected, "The server's handshake is out of order")
@@ -381,7 +381,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	stage = secret_next(stage, zero[:])
 
 	body := message_want(.Encrypted_Extensions) or_return
-	extensions := Take{data = take_sized(&body, 2)}
+	extensions := Reader{data = take_sized(&body, 2)}
 	for len(extensions.data) > 0 && !extensions.failed {
 		// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1: only answers to what we sent
 		if kind := take_number(&extensions, 2); kind != 0 && kind != 10 {
@@ -464,7 +464,7 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 	number := take(&body, 32)
 	echo := take_sized(&body, 1)
 	suite, compression := take_number(&body, 2), take_number(&body, 1)
-	extensions := Take{data = take_sized(&body, 2)}
+	extensions := Reader{data = take_sized(&body, 2)}
 	if string(number) == RETRY {
 		return {}, tls_fail(.Handshake_Failure, "The server wants a key exchange that we do not have")
 	}
@@ -472,7 +472,7 @@ hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
 	strange := false // something we did not ask about, unless the server is older than that
 	for len(extensions.data) > 0 && !extensions.failed {
 		kind := take_number(&extensions, 2)
-		value := Take{data = take_sized(&extensions, 2)}
+		value := Reader{data = take_sized(&extensions, 2)}
 		switch kind {
 		case 43:
 			chosen = take_number(&value, 2)
@@ -520,9 +520,9 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (asked: bool, o
 	if kind != .Certificate {
 		return asked, tls_fail(.Unexpected, "The server's handshake is out of order")
 	}
-	body := Take{data = kept[:copy(kept[:], whole[4:])]}
+	body := Reader{data = kept[:copy(kept[:], whole[4:])]}
 	extra := take_sized(&body, 1)
-	list := Take{data = take_sized(&body, 3)}
+	list := Reader{data = take_sized(&body, 3)}
 	chain: [certificate.CHAIN_MOST][]u8
 	count := 0
 	for len(list.data) > 0 && !list.failed {
@@ -600,7 +600,7 @@ tls_read :: proc "contextless" (into: []u8) -> int {
 		case .Alert:
 			alert_in(data)
 		case .Handshake:
-			later_in(data)
+			handle_post_handshake(data)
 		case:
 			tls_fail(.Unexpected, "The server sent something it may not")
 		}
@@ -611,7 +611,7 @@ tls_read :: proc "contextless" (into: []u8) -> int {
 }
 
 // What a server may still say after the handshake. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6
-later_in :: proc "contextless" (data: []u8) {
+handle_post_handshake :: proc "contextless" (data: []u8) {
 	t := &g_tls
 	// message_read goes on from what has arrived, so this record comes first.
 	t.message_count, t.message_used = copy(t.message[:], data), 0

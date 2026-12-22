@@ -22,7 +22,7 @@ remove :: proc "contextless" (path: string) -> proto.Fs_Error {
 			return .Broken
 		}
 	}
-	return .None if change_begin() && set_remove(n.place) && old_free() && change_end() else .Broken
+	return .None if change_begin() && set_remove(n.slot) && old_free() && change_end() else .Broken
 }
 
 // Gives a file or directory another name in the same directory. For a moment it has both.
@@ -34,7 +34,7 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	if !n.exists {
 		return .Not_Found
 	}
-	old, old_name := n.place, (n.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
+	old, old_name := n.slot, (n.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
 	if n.attributes & ATTR_READ_ONLY != 0 {
 		return .Refused
 	}
@@ -74,7 +74,7 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	copy(g_set[to:], set[from:])
 	set = g_set[:n.entries * ENTRY_BYTES]
 	set_name(set)
-	return .None if set_write(n.place, set) && set_remove(old) && change_end() else .Broken
+	return .None if set_write(n.slot, set) && set_remove(old) && change_end() else .Broken
 }
 
 make_directory :: proc "contextless" (path: string) -> proto.Fs_Error {
@@ -106,5 +106,5 @@ make_directory :: proc "contextless" (path: string) -> proto.Fs_Error {
 	stream.first = cluster
 	stream.bytes = u64(g_volume.cluster_bytes)
 	stream.valid_bytes = stream.bytes
-	return .None if set_write(n.place, set) && change_end() else .Broken
+	return .None if set_write(n.slot, set) && change_end() else .Broken
 }

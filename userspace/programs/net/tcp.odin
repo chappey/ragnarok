@@ -8,7 +8,7 @@ CONNECTIONS :: 4 // our choice
 IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its way to us
 OUT_BYTES   :: 32 * 1024
 IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
-RANGES      :: 8 // our choice: separate pieces that came too early
+RANGES      :: 8 // our choice: separate chunks that came too early
 TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
 SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes

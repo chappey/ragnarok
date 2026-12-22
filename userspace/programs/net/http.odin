@@ -16,7 +16,7 @@ Url :: struct {
 	path:   string, // with the query
 }
 
-Reader :: struct {
+Response :: struct {
 	c:           ^Connection,
 	secure:      bool,
 	at, count:   int,
@@ -25,7 +25,7 @@ Reader :: struct {
 }
 
 g_url:    [2][URL_BYTES_MOST]u8 // the one in use, and room for where it leads
-g_reader: Reader
+g_response: Response
 g_problem: [128]u8
 
 get :: proc "contextless" (text: string) -> string {
@@ -175,7 +175,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	if problem = host_find(url.host, &to); problem != "" {
 		return
 	}
-	r := &g_reader
+	r := &g_response
 	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
 	r.secure = url.secure
 	for address in to {
@@ -226,7 +226,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	return answer_read(r)
 }
 
-write :: proc "contextless" (r: ^Reader, text: string) {
+write :: proc "contextless" (r: ^Response, text: string) {
 	// A broken connection shows when we read.
 	if r.secure {
 		tls_write(transmute([]u8)text)
@@ -236,19 +236,19 @@ write :: proc "contextless" (r: ^Reader, text: string) {
 }
 
 // Why there was nothing more to read; empty if the server was done.
-ended_why :: proc "contextless" (r: ^Reader) -> string {
+ended_why :: proc "contextless" (r: ^Response) -> string {
 	return g_tls.problem if r.secure else r.c.problem
 }
 
 // False at the end of what the server sends.
-fill :: proc "contextless" (r: ^Reader) -> bool {
+fill :: proc "contextless" (r: ^Response) -> bool {
 	r.at = 0
 	r.count = tls_read(r.bytes[:]) if r.secure else tcp_read(r.c, r.bytes[:])
 	return r.count > 0
 }
 
 // A line without its end. It stays until the next one is read.
-line_read :: proc "contextless" (r: ^Reader) -> (line: string, ok: bool) {
+line_read :: proc "contextless" (r: ^Response) -> (line: string, ok: bool) {
 	@(static) bytes: [8 * 1024]u8
 	count := 0
 	for {
@@ -273,14 +273,14 @@ line_read :: proc "contextless" (r: ^Reader) -> (line: string, ok: bool) {
 	return string(bytes[:count]), true
 }
 
-cut_why :: proc "contextless" (r: ^Reader) -> string {
+cut_why :: proc "contextless" (r: ^Response) -> string {
 	why := ended_why(r)
 	return why if why != "" else "The connection ended before the page did"
 }
 
 BROKEN :: "The server's answer makes no sense"
 
-answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
+answer_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
 	@(static) location: [URL_BYTES_MOST]u8
 	status: u64
 	length := i64(-1)
@@ -396,7 +396,7 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 
 // Passes on so many bytes; what does not fill a chunk stays in `data`. `done` if nobody wants more,
 // `whole` if all of them came.
-body_pass :: proc "contextless" (r: ^Reader, bytes: i64) -> (done, whole: bool) {
+body_pass :: proc "contextless" (r: ^Response, bytes: i64) -> (done, whole: bool) {
 	left := bytes
 	for left > 0 {
 		if r.at == r.count && !fill(r) {

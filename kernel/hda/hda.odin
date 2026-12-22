@@ -54,7 +54,7 @@ Codec :: struct {
 Output :: struct {
 	device: ^pci.Device,
 	codec:  u32,
-	route:  Route,
+	path:   Path,
 }
 
 @(private)
@@ -81,7 +81,7 @@ init :: proc "contextless" () {
 				continue
 			}
 			codec := Codec{controller = &c, address = address}
-			if route_find(verb_send, &codec, &best.route) {
+			if route_find(verb_send, &codec, &best.path) {
 				best.device, best.codec = &dev, address
 			}
 		}
@@ -89,7 +89,7 @@ init :: proc "contextless" () {
 			rings_stop(&c)
 		}
 	}
-	if best.route.key != 0 {
+	if best.path.key != 0 {
 		output_open(&best)
 	}
 }
@@ -235,7 +235,7 @@ verb_send :: proc "contextless" (codec: rawptr, node: u8, verb: u32) -> u32 {
 	return 0
 }
 
-// Sets up the chosen route, the stream that feeds it and the thread that fills the stream.
+// Sets up the chosen path, the stream that feeds it and the thread that fills the stream.
 @(private)
 output_open :: proc "contextless" (out: ^Output) {
 	c: Controller
@@ -256,7 +256,7 @@ output_open :: proc "contextless" (out: ^Output) {
 
 	codec := Codec{controller = &c, address = out.codec}
 	vendor := parameter(verb_send, &codec, 0, 0x00) // 7.3.4.1
-	route_apply(verb_send, &codec, &out.route, STREAM_TAG)
+	route_apply(verb_send, &codec, &out.path, STREAM_TAG)
 	rings_stop(&c) // nothing more to say to the codec
 	if codec.lost {
 		return
@@ -278,9 +278,9 @@ output_open :: proc "contextless" (out: ^Output) {
 	klib.log_puts("Audio: codec ")
 	klib.log_put_hex(u64(vendor))
 	klib.log_puts(", pin ")
-	klib.log_put_u64(u64(out.route.nodes[0]))
+	klib.log_put_u64(u64(out.path.nodes[0]))
 	klib.log_puts(", converter ")
-	klib.log_put_u64(u64(out.route.nodes[out.route.count - 1]))
+	klib.log_put_u64(u64(out.path.nodes[out.path.count - 1]))
 	klib.log_putc('\n')
 }
 
@@ -316,7 +316,7 @@ run :: proc "contextless" () -> ! {
 	CONTROL :: STREAM_TAG << 20 | SD_INTERRUPT_ON_COMPLETION | SD_RUN
 	frames := PERIOD_BYTES / size_of(audio.Frame)
 	for {
-		audio.samples_wait()
+		audio.wait_readable()
 		if !stream_prepare() {
 			break
 		}

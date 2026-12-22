@@ -1,4 +1,4 @@
-// SHA-256 and SHA-384, fed piece by piece. The caller owns the state, which may be copied.
+// SHA-256 and SHA-384, fed chunk by chunk. The caller owns the state, which may be copied.
 // Services 11.1
 package crypto_hash
 

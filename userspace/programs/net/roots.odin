@@ -9,7 +9,7 @@ roots :: proc "contextless" () -> []certificate.Root {
 	@(static, rodata) list := #load("roots.bin")
 	@(static) all: [ROOTS_MOST]certificate.Root
 	@(static) count: int
-	rest := Take{data = list}
+	rest := Reader{data = list}
 	for count == 0 || (len(rest.data) > 0 && len(rest.data) < len(list)) {
 		if count == len(all) {
 			break
