@@ -175,14 +175,7 @@ pipe_ended :: proc "contextless" (pipe: ^Pipe) {
 
 @(private)
 attach_failed :: proc "contextless" (route: Route, why: string) {
-	log.prefix("WARN")
-	log.puts("USB: port ")
-	log.put_u64(u64(route.port))
-	log.puts(" route ")
-	log.put_hex(u64(route.route_string))
-	log.puts(": ")
-	log.puts(why)
-	log.putc('\n')
+	log.line("WARN", "USB: port ", u64(route.port), " route ", log.Hex(route.route_string), ": ", why)
 }
 
 @(private)

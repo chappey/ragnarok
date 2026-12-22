@@ -14,11 +14,6 @@ mmio_wait32 :: proc "contextless" (what: string, addr: u64, mask, want: u32, ms:
 		}
 		arch.pause()
 	}
-	prefix("WARN")
-	puts("Timeout: ")
-	puts(what)
-	puts(" after ")
-	put_u64(ms)
-	puts(" ms\n")
+	line("WARN", "Timeout: ", what, " after ", ms, " ms")
 	return false
 }

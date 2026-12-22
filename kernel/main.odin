@@ -58,33 +58,14 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.g_locks_on = true
 
 	if acpi.g_ready {
-		log.prefix("INFO")
-		log.puts("ACPI PM1a_CNT=")
-		log.put_hex(u64(acpi.g_pm1a_cnt))
-		log.puts(" SLP_TYPa=")
-		log.put_u64(u64(acpi.g_slp_typa))
-		log.putc('\n')
+		log.line("INFO", "ACPI PM1a_CNT=", log.Hex(acpi.g_pm1a_cnt), " SLP_TYPa=", u64(acpi.g_slp_typa))
 	} else {
 		log.line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
 	}
 
-	log.prefix("INFO")
-	log.puts("ImageBase=")
-	log.put_hex(g_image.base)
-	log.puts(" size=")
-	log.put_u64(g_image.size)
-	log.puts(" tsc=")
-	log.put_u64(arch.g_tsc_khz / 1000)
-	log.puts(" MHz\n")
+	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz")
 
-	log.prefix("INFO")
-	log.puts("GOP=")
-	log.put_u64(u64(g_framebuffer.width))
-	log.putc('x')
-	log.put_u64(u64(g_framebuffer.height))
-	log.puts(" fb=")
-	log.put_hex(u64(uintptr(g_framebuffer.pixels)))
-	log.putc('\n')
+	log.line("INFO", "GOP=", u64(g_framebuffer.width), "x", u64(g_framebuffer.height), " fb=", log.Hex(u64(uintptr(g_framebuffer.pixels))))
 
 	memory.init(memory_map, g_image)
 	arch.interrupt_stacks_set({memory.stack_push(thread.FAULT_STACK_PAGES), memory.stack_push(thread.FAULT_STACK_PAGES), memory.stack_push(thread.FAULT_STACK_PAGES)})
@@ -94,30 +75,17 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 // Runs on our own stack and page tables; nothing of the firmware is left.
 kernel_main :: proc "c" () -> ! {
 	interrupt.init(thread.timer_fired)
-	log.prefix("INFO")
-	log.puts("Memory: ")
-	log.put_u64(memory.g_pages_free * memory.PAGE_SIZE / (1024 * 1024))
-	log.puts(" of ")
-	log.put_u64(memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024))
-	log.puts(" MiB free\n")
+	log.line("INFO", "Memory: ", memory.g_pages_free * memory.PAGE_SIZE / (1024 * 1024), " of ", memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024), " MiB free")
 
 	thread.init()
 	task.init()
 	if log.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &g_console_wake)) {
 		log.serial_interrupts_on()
 	}
-	log.prefix("INFO")
-	log.puts("Cores running=")
-	log.put_u64(u64(thread.g_running))
-	log.puts(" of ")
-	log.put_u64(u64(len(interrupt.g_cores)))
-	log.putc('\n')
+	log.line("INFO", "Cores running=", u64(thread.g_running), " of ", u64(len(interrupt.g_cores)))
 
 	pci.init()
-	log.prefix("INFO")
-	log.puts("PCI enumerated ")
-	log.put_u64(u64(len(pci.g_devs)))
-	log.puts(" devices\n")
+	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
 
 	nvme.init()
 	input.init(&g_console_wake)

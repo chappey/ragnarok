@@ -70,10 +70,7 @@ table_open :: proc "contextless" (addr: u64, sig: string) -> (table: dsa.Reader,
 	header := dsa.Reader{data = bytes[:HEADER_BYTES], at = 4}
 	length := dsa.reader_read(&header, u32)
 	if length < HEADER_BYTES || length > TABLE_BYTES_MOST || !sum_is_zero(bytes[:length]) {
-		log.prefix("WARN")
-		log.puts("ACPI: corrupt table ")
-		log.puts(sig)
-		log.putc('\n')
+		log.line("WARN", "ACPI: corrupt table ", sig)
 		return
 	}
 	return {data = bytes[:length], at = HEADER_BYTES}, true

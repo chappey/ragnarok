@@ -362,12 +362,7 @@ thread_end :: proc "contextless" () -> ! {
 // Ends the task whose thread this is, for something that it may not do.
 fault :: proc "contextless" (why: string) -> ! {
 	t := current()
-	log.prefix("WARN")
-	log.puts("Task ")
-	log.puts(t.name)
-	log.puts(": ")
-	log.puts(why)
-	log.putc('\n')
+	log.line("WARN", "Task ", t.name, ": ", why)
 	stop(t)
 	thread_end()
 }

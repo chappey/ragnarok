@@ -60,22 +60,13 @@ panic_reg :: proc "contextless" (label: string, value: u64) {
 @(export, link_name="exception_handler")
 exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	if f.vector == 3 { // #BP resumes, for a debugger trap
-		log.prefix("WARN")
-		log.puts("#BP breakpoint hit at RIP=")
-		log.put_hex(f.rip)
-		log.putc('\n')
+		log.line("WARN", "#BP breakpoint hit at RIP=", log.Hex(f.rip))
 		return
 	}
 
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
-		log.prefix("WARN")
-		log.puts(name)
-		log.puts(" at RIP=")
-		log.put_hex(f.rip)
-		log.puts(" CR2=")
-		log.put_hex(arch.read_cr2())
-		log.putc('\n')
+		log.line("WARN", name, " at RIP=", log.Hex(f.rip), " CR2=", log.Hex(arch.read_cr2()))
 		task.fault("ended by the processor")
 	}
 

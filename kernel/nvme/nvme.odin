@@ -225,14 +225,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	}
 	c.pairs = c.pairs[:made]
 
-	log.prefix("INFO")
-	log.puts("NVMe: queue pairs=")
-	log.put_u64(u64(made))
-	log.puts(" entries=")
-	log.put_u64(u64(depth))
-	log.puts(" bytes a command=")
-	log.put_u64(transfer)
-	log.putc('\n')
+	log.line("INFO", "NVMe: queue pairs=", u64(made), " entries=", u64(depth), " bytes a command=", transfer)
 
 	g_count += 1
 	if _, added := block.register({"nvme", c, c.block_size, nsze, block_read, block_write, block_buffer_allow}); !added {

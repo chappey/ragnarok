@@ -172,18 +172,12 @@ events_run :: proc "contextless" () -> ! {
 		tail := arch.mmio_read64(m.registers + EVENT_TAIL)
 		if head != tail {
 			event := m.events[head / 16 % 256]
-			log.prefix("WARN")
-			log.puts("IOMMU: ")
+			device := log.Hex(event[0] & 0xFFFF)
 			if event[0] >> 60 == EVENT_PAGE_FAULT {
-				log.puts("a device may not touch ")
-				log.put_hex(event[1])
+				log.line("WARN", "IOMMU: a device may not touch ", log.Hex(event[1]), ", device ", device)
 			} else {
-				log.puts("event ")
-				log.put_u64(event[0] >> 60)
+				log.line("WARN", "IOMMU: event ", event[0] >> 60, ", device ", device)
 			}
-			log.puts(", device ")
-			log.put_hex(event[0] & 0xFFFF)
-			log.putc('\n')
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
 		}
 		thread.sleep_ms(1000)

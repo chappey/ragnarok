@@ -274,14 +274,7 @@ output_open :: proc "contextless" (out: ^Output) {
 	audio.open()
 	thread.start("audio", run, .Urgent)
 
-	log.prefix("INFO")
-	log.puts("Audio: codec ")
-	log.put_hex(u64(vendor))
-	log.puts(", pin ")
-	log.put_u64(u64(out.path.nodes[0]))
-	log.puts(", converter ")
-	log.put_u64(u64(out.path.nodes[out.path.count - 1]))
-	log.putc('\n')
+	log.line("INFO", "Audio: codec ", log.Hex(vendor), ", pin ", u64(out.path.nodes[0]), ", converter ", u64(out.path.nodes[out.path.count - 1]))
 }
 
 // Resets the stream, so that it starts at the start of the buffer, and describes it again.
