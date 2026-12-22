@@ -15,6 +15,7 @@ KEY_L             :: 0x0F
 KEY_O             :: 0x12
 KEY_Q             :: 0x14
 KEY_R             :: 0x15
+KEY_M             :: 0x10
 KEY_S             :: 0x16
 KEY_V             :: 0x19
 KEY_W             :: 0x1A
@@ -23,6 +24,7 @@ KEY_ESCAPE        :: 0x29
 KEY_TAB           :: 0x2B
 KEY_BRACKET_LEFT  :: 0x2F
 KEY_BRACKET_RIGHT :: 0x30
+KEY_GRAVE         :: 0x35
 KEY_SLASH         :: 0x38
 KEY_MODIFIERS     :: 0xE0 // control, shift, alt and GUI, first left, then right
 CONTROL :: u8(0x11)
@@ -75,7 +77,9 @@ handle :: proc "contextless" (event: proto.Event) {
 		}
 		send_pointer(event)
 	case .Wheel:
-		if g_menu == .None {
+		if within(volume_place(), g_pointer) {
+			volume_wish(g_volume + 5 * int(event.y))
+		} else if g_menu == .None {
 			send_pointer(event)
 		}
 	}
@@ -138,14 +142,24 @@ handle_keybind :: proc "contextless" (key: u8) {
 		workspace := int(key - KEY_1)
 		if !shift {
 			workspace_switch(workspace)
-		} else if w >= 0 && workspace != g_workspace {
-			tile_remove(w)
-			tile_add(w, workspace)
-			arrange()
+		} else {
+			window_send(w, workspace)
+		}
+	case KEY_GRAVE:
+		if shift {
+			window_send(w, SCRATCH)
+		} else {
+			scratch_toggle()
+		}
+	case KEY_M:
+		if shift {
+			special_toggle(MINIMIZED)
+		} else {
+			window_send(w, g_workspace_under if g_workspace == MINIMIZED else MINIMIZED)
 		}
 	case KEY_TAB:           workspace_switch(g_workspace_before)
-	case KEY_BRACKET_LEFT:  workspace_switch((g_workspace + WORKSPACES - 1) % WORKSPACES)
-	case KEY_BRACKET_RIGHT: workspace_switch((g_workspace + 1) % WORKSPACES)
+	case KEY_BRACKET_LEFT:  workspace_switch((g_workspace_under + WORKSPACES - 1) % WORKSPACES)
+	case KEY_BRACKET_RIGHT: workspace_switch((g_workspace_under + 1) % WORKSPACES)
 	case KEY_V:
 		if shift && menu != .Clipboard {
 			menu_show(.Clipboard)

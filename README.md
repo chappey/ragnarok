@@ -37,7 +37,7 @@ wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```
 
-Super+Q opens another terminal, Super+R the launcher and Super+E the files. Super+/ lists the other keys.
+Super+Q opens another terminal, Super+R the launcher and Super+E the files. Super+W chooses a PNG picture from `/wallpapers` for the background, and Super+S saves one of the screen. Super+/ lists the other keys.
 
 By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
 

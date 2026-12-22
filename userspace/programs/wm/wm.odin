@@ -100,6 +100,8 @@ message_handle :: proc "contextless" (m: ^proto.Message) {
 			at, _ := sys.region_map(m.region, {.Write_Combining} if direct else {.Read, .Write})
 			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
 		case .Window:     window_add(m)
+		case .Audio:
+			g_sound, g_sound_peer = proto.connect(proto.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
 		case .Screenshot: screenshot_give(m)
 		}
@@ -153,7 +155,10 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 			g_overlay = i
 			focus_enter()
 		} else {
-			tile_add(i, g_workspace)
+			workspace := SCRATCH if g_scratch_until_us > proto.now_us() else g_workspace
+			g_scratch_until_us = 0
+			tile_add(i, workspace)
+			workspace_switch(workspace)
 		}
 		arrange()
 		return
@@ -297,12 +302,23 @@ requests_send :: proc "contextless" () {
 
 // -- Programs, and the launcher: it sees what there is and says what the user chose. Services 5 --
 
+g_scratch_until_us: u64 // the next window goes to the scratchpad if it comes before that
 g_launching: bool // the last request started a launcher
 g_launcher: u32 // the number of its run
 
 // What it gets is up to init. Security 3.8
 app_open :: proc "contextless" (app: proto.App) {
 	request_add({op = .App, id = u32(app)})
+}
+
+// Shows the scratchpad, or hides it. An empty one gets a terminal.
+scratch_toggle :: proc "contextless" () {
+	if g_workspace != SCRATCH && g_root[SCRATCH] == 0 {
+		g_scratch_until_us = proto.now_us() + 5_000_000 // our choice
+		app_open(.Terminal)
+	} else {
+		special_toggle(SCRATCH)
+	}
 }
 
 // An argument for each window: its number, a space and its title.

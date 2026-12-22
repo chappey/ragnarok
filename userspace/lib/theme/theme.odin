@@ -22,4 +22,5 @@ WHITE     :: u32(0xFFFFFF)
 GAP_IN      :: 4 // pixels
 GAP_OUT     :: 8
 BORDER_SIZE :: 2
+RADIUS      :: 8 // of round corners
 PADDING     :: 8 // between a window's edge and its text

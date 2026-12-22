@@ -28,6 +28,8 @@ g_keybinds := [?]string{
 	"Super+R                launcher",
 	"Super+W                wallpaper",
 	"Super+S                save a picture of the screen",
+	"Super+`                scratchpad (Shift: send there)",
+	"Super+M                minimize (Shift: show those)",
 	"Super+C                close the window",
 	"Super+Shift+C          end its program",
 	"Super+F                full screen",

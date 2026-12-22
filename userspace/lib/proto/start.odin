@@ -359,6 +359,7 @@ status_set :: proc "contextless" (parts: ..string) {
 	for part in parts {
 		s.status_count += u32(copy(s.status[s.status_count:], part))
 	}
+	sys.event_raise(s.init) // it shows those of the services
 }
 
 // Ends the calling thread, which should be the last one. With parts to say, the program has failed.

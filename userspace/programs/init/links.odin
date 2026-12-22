@@ -163,8 +163,10 @@ net_link :: proc "contextless" (client: int) -> bool {
 	return link_new(client, g_net, .Net, size_of(proto.Net_Channel)) != nil
 }
 
+KINDS_LOUD :: bit_set[Kind]{.Terminal, .Wm} // they can set the volume of all
+
 audio_link :: proc "contextless" (client: int) -> bool {
-	return link_new(client, g_audio, .Audio, size_of(proto.Audio_Stream), {writable = g_programs[client].kind == .Terminal}) != nil
+	return link_new(client, g_audio, .Audio, size_of(proto.Audio_Stream), {writable = g_programs[client].kind in KINDS_LOUD}) != nil
 }
 
 // A machine without a card has no such service, which is no error.

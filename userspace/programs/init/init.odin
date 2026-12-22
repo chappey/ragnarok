@@ -139,7 +139,10 @@ wait :: proc "contextless" () {
 	backdrop_follow()
 	if g_wm >= 0 && g_programs[g_wm].start != nil {
 		start := g_programs[g_wm].start
-		start.net_status, start.audio_status = status_of(g_net), status_of(g_audio)
+		if net, audio := status_of(g_net), status_of(g_audio); net != start.net_status || audio != start.audio_status {
+			start.net_status, start.audio_status = net, audio
+			sys.event_raise(g_programs[g_wm].wake)
+		}
 	}
 }
 
@@ -369,6 +372,9 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		hardware_connect(number, .Display, s.display) or_return
 		pixels_connect(number) or_return
 		hardware_connect(number, .Keyboard, s.input) or_return
+		if g_audio >= 0 {
+			audio_link(number) or_return
+		}
 		g_input.events.popped = g_input.events.pushed
 		g_backdrop_screen = {} // it has to be drawn for this one again
 	case .Terminal:

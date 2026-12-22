@@ -29,12 +29,17 @@ Full :: enum {
 GAP        :: theme.GAP_IN
 BORDER     :: theme.BORDER_SIZE
 WORKSPACES :: 10
+SCRATCH    :: WORKSPACES // these two come up above the others, and only when they are asked for
+MINIMIZED  :: WORKSPACES + 1
+SPACES     :: WORKSPACES + 2
 
 g_nodes: [2 * WINDOWS]Node // 0 is no node
-g_root:  [WORKSPACES]int
-g_focus: [WORKSPACES]int // a window, if the workspace has any
-g_full:  [WORKSPACES]Full // the focused window has all the room
-g_workspace, g_workspace_before: int // the one on show, and the one before that
+g_root:  [SPACES]int
+g_focus: [SPACES]int // a window, if the workspace has any
+g_full:  [SPACES]Full // the focused window has all the room
+g_workspace: int // the one with the keys
+g_workspace_under: int // the same, or the one below it if that is one of the two above
+g_workspace_before: int // on show before g_workspace_under
 g_leaf:  [WINDOWS]int // 0 if it has no tile
 g_where: [WINDOWS]int // its workspace
 g_rect:  [WINDOWS]Rect // of its picture on the screen; empty if it is not shown
@@ -76,7 +81,7 @@ tile_add :: proc "contextless" (w, workspace: int) {
 		g_root[workspace] = leaf
 	} else {
 		old := g_leaf[g_focus[workspace]]
-		node_arrange(g_root[workspace], area()) // it may not be on show
+		node_arrange(g_root[workspace], area(workspace)) // it may not be on show
 		r := g_nodes[old].rect
 		above := node_new({stacked = r.w < r.h, share = 500})
 		node_replace(old, above, workspace)
@@ -147,27 +152,27 @@ tile_resize :: proc "contextless" (w: int, direction: [2]int) {
 	}
 }
 
-// Where the tiles go.
-area :: proc "contextless" () -> Rect {
-	return {theme.GAP_OUT, theme.GAP_OUT, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
+// Where the tiles go. What is below the scratchpad stays in sight around it.
+area :: proc "contextless" (workspace: int) -> Rect {
+	r := Rect{theme.GAP_OUT, theme.GAP_OUT, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
+	if workspace < WORKSPACES {
+		return r
+	}
+	x, y := r.w / 12, r.h / 12 // our choice
+	return {r.x + x, r.y + y, r.w - 2 * x, r.h - 2 * y}
 }
 
 // Works out where everything is, and tells the windows their size.
 arrange :: proc "contextless" () {
-	w := focused()
-	full := g_full[g_workspace] if w >= 0 else .None
-	if w >= 0 {
-		node_arrange(g_root[g_workspace], area())
+	if g_workspace >= WORKSPACES && g_root[g_workspace] == 0 { // its last window has gone
+		g_workspace = g_workspace_under
+		focus_enter()
 	}
-	for &r, i in g_rect {
-		if g_leaf[i] == 0 || g_where[i] != g_workspace || (full != .None && i != w) {
-			r = {}
-		}
-	}
-	g_bar.w = 0 if full == .Fullscreen else g_screen.w - 2 * theme.GAP_OUT
-	#partial switch full {
-	case .Fullscreen: g_rect[w] = g_screen
-	case .Maximized:  g_rect[w] = inner(area())
+	g_rect = {}
+	g_bar.w = g_screen.w - 2 * theme.GAP_OUT
+	workspace_arrange(g_workspace_under)
+	if g_workspace != g_workspace_under {
+		workspace_arrange(g_workspace)
 	}
 	if g_overlay >= 0 {
 		width := min(MENU_COLUMNS * g_text.width, g_screen.w * 9 / 10)
@@ -187,6 +192,21 @@ arrange :: proc "contextless" () {
 	}
 	g_bar_shown = {}
 	dirty_add(g_screen)
+}
+
+// Gives the windows of one workspace their places.
+workspace_arrange :: proc "contextless" (workspace: int) {
+	if g_root[workspace] == 0 {
+		return
+	}
+	w := g_focus[workspace]
+	switch g_full[workspace] {
+	case .None: node_arrange(g_root[workspace], area(workspace))
+	case .Fullscreen:
+		g_rect[w] = g_screen
+		g_bar.w = 0
+	case .Maximized: g_rect[w] = inner(area(workspace))
+	}
 }
 
 inner :: proc "contextless" (r: Rect) -> Rect {
@@ -217,9 +237,30 @@ workspace_switch :: proc "contextless" (workspace: int) {
 		return
 	}
 	focus_leave()
-	g_workspace_before, g_workspace = g_workspace, workspace
+	if workspace < WORKSPACES && workspace != g_workspace_under {
+		g_workspace_before, g_workspace_under = g_workspace_under, workspace
+	}
+	g_workspace = workspace
 	focus_enter()
 	arrange()
+}
+
+// Shows or hides one of the two above the others. An empty one stays hidden.
+special_toggle :: proc "contextless" (workspace: int) {
+	if g_workspace == workspace {
+		workspace_switch(g_workspace_under)
+	} else if g_root[workspace] != 0 {
+		workspace_switch(workspace)
+	}
+}
+
+// Puts a window at the end of another workspace, which does not come up.
+window_send :: proc "contextless" (w, workspace: int) {
+	if w >= 0 && workspace != g_where[w] {
+		tile_remove(w)
+		tile_add(w, workspace)
+		arrange()
+	}
 }
 
 // The window next to `w` in a direction that shares most of that side, or -1.
@@ -230,7 +271,7 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 	}
 	a := g_rect[w]
 	for b, i in g_rect {
-		if i == w || i == g_overlay || b.w <= 0 {
+		if i == w || i == g_overlay || g_where[i] != g_where[w] || b.w <= 0 {
 			continue
 		}
 		shared, gap: int
@@ -253,7 +294,7 @@ window_at :: proc "contextless" (p: [2]int) -> int {
 		return g_overlay
 	}
 	for r, i in g_rect {
-		if within(r, p) {
+		if g_where[i] == g_workspace && i != g_overlay && within(r, p) {
 			return i
 		}
 	}

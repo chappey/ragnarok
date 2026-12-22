@@ -3,6 +3,7 @@ package wm
 import "base:intrinsics"
 import "lib:font"
 import "lib:proto"
+import "lib:sys"
 import "lib:theme"
 
 // The bar at the bottom: workspaces and the load of the machine, the name of the window, the services
@@ -12,6 +13,7 @@ BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
 g_bar_buffer: Buffer
+g_pills: [Pill]Rect // in the bar
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
 g_notice: Notice
@@ -19,6 +21,15 @@ g_load: struct {
 	version:         u64,
 	now_us, idle_us: u64,
 	percent:         int,
+}
+
+Pill :: enum {
+	Tabs,
+	Load,
+	Title,
+	Net,
+	Volume,
+	Clock,
 }
 
 Bar :: struct {
@@ -52,6 +63,7 @@ notice_show :: proc "contextless" (text: string, failed: bool) {
 bar_fit :: proc "contextless" () {
 	g_bar = {theme.GAP_OUT, 0, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + 2 * theme.GAP_OUT, BAR_ROWS_MOST)}
 	g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
+	corners_make()
 	buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
 }
 
@@ -64,43 +76,77 @@ bar_draw :: proc "contextless" () -> bool {
 	if b == g_bar_shown {
 		return false
 	}
+	if b.audio != g_bar_shown.audio {
+		volume_told(proto.name_text(&b.audio))
+	}
 	g_bar_shown = b
 
 	to := font.Target{g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h}
-	font.fill(to, 0, 0, to.width, to.height, theme.BG)
-	round_fill(to, {0, 0, to.width, to.height}, to.height / 2, theme.SURFACE)
+	font.fill(to, 0, 0, to.width, to.height, theme.SURFACE)
 	y := (to.height - g_text.height) / 2
-	left := tabs_draw(to, theme.GAP_OUT, y, &b)
-	left = load_draw(to, left + g_text.width, y, &b)
+	pad := g_text.width
+	g_pills[.Tabs] = pill(0, tabs_draw(to, theme.GAP_IN, y, &b) + theme.GAP_IN)
+	left := pill_end(g_pills[.Tabs]) + theme.GAP_OUT
+	g_pills[.Load] = pill(left, load_draw(to, left + pad, y, &b) + pad)
+	left = pill_end(g_pills[.Load]) + theme.GAP_OUT
 
 	d := proto.date(b.second)
 	clock := [8]u8{two(d[3], 10), two(d[3], 1), ':', two(d[4], 10), two(d[4], 1), ':', two(d[5], 10), two(d[5], 1)}
-	right := to.width - 2 * theme.GAP_OUT - text_width(string(clock[:]))
+	right := to.width - pad - text_width(string(clock[:]))
 	text_draw(to, right, y, string(clock[:]), theme.FG_HI, theme.SURFACE)
-	right = service_draw(to, right - 2 * g_text.width, y, "VOL ", &b.audio)
-	right = service_draw(to, right - 2 * g_text.width, y, "NET ", &b.net)
+	g_pills[.Clock] = pill(right - pad, to.width)
+	volume := proto.name_text(&b.audio)
+	g_pills[.Volume] = service_draw(to, g_pills[.Clock].x - theme.GAP_OUT, y, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
+	g_pills[.Net] = service_draw(to, g_pills[.Volume].x - theme.GAP_OUT, y, "NET ", proto.name_text(&b.net), len("off"))
+	right = g_pills[.Net].x - theme.GAP_OUT
 
 	// In the middle, or else in what is left.
 	title := string(b.title[:b.title_count])
-	at := (to.width - text_width(title)) / 2
-	if at < left + g_text.width || at + text_width(title) > right - g_text.width {
-		at = left + 2 * g_text.width
-		title = title[:clamp((right - g_text.width - at) / g_text.width, 0, len(title))]
+	title = title[:clamp((right - left - 2 * pad) / g_text.width, 0, len(title))]
+	width := text_width(title) + 2 * pad
+	at := clamp((to.width - width) / 2, left, max(right - width, left))
+	g_pills[.Title] = {}
+	if len(title) > 0 {
+		g_pills[.Title] = pill(at, at + width)
+		text_draw(to, at + pad, y, title, b.color, theme.SURFACE)
 	}
-	text_draw(to, at, y, title, b.color, theme.SURFACE)
 	return true
+}
+
+pill :: proc "contextless" (from, end: int) -> Rect {
+	return {from, 0, end - from, g_bar.h}
+}
+
+pill_end :: proc "contextless" (p: Rect) -> int {
+	return p.x + p.w
+}
+
+// What row `y` of the screen has of the bar. What is behind shows between the parts and at their corners.
+bar_line :: proc "contextless" (y: int, part: Rect) {
+	row := y - g_bar.y
+	if g_bar.w == 0 || row < 0 || row >= g_bar.h {
+		return
+	}
+	from := g_bar_buffer.pixels[row * g_bar.w:]
+	for p in g_pills {
+		r := cut({g_bar.x + p.x, g_bar.y, p.w, p.h}, part)
+		for x in r.x ..< r.x + r.w {
+			at := x - g_bar.x
+			g_line[x] = font.blend(g_line[x], from[at], corner_cover(p, at - p.x, row))
+		}
+	}
 }
 
 // What it has to say now.
 bar_read :: proc "contextless" () -> Bar {
 	b := Bar{
-		workspace = g_workspace,
+		workspace = g_workspace_under,
 		net       = proto.g_start.net_status,
 		audio     = proto.g_start.audio_status,
 		second    = proto.now_unix(),
 	}
-	for root, i in g_root {
-		b.used[i] = root != 0
+	for &used, i in b.used {
+		used = g_root[i] != 0
 	}
 	if g_telemetry != nil {
 		if b.second != g_bar_shown.second {
@@ -128,7 +174,7 @@ tabs_draw :: proc "contextless" (to: font.Target, x, y: int, b: ^Bar) -> int {
 		color, ground := theme.FG_HI if b.used[i] else theme.MUTED, theme.SURFACE
 		if i == b.workspace {
 			color, ground = theme.WHITE, theme.ACCENT
-			round_fill(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, to.height / 2 - theme.GAP_IN, ground)
+			round_fill(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, ground)
 		}
 		text_draw(to, x + (tab_width() - g_text.width) / 2, y, string(digit[:]), color, ground)
 		x += tab_width()
@@ -157,13 +203,12 @@ two :: proc "contextless" (value: u32, unit: u32) -> u8 {
 	return u8('0' + value / unit % 10)
 }
 
-// Ends before `x`, and returns where it starts.
-service_draw :: proc "contextless" (to: font.Target, x, y: int, name: string, status: ^proto.Name) -> int {
-	text := proto.name_text(status)
-	start := x - text_width(name) - max(text_width(text), text_width("off"))
+// Ends before `x`, and has room for `least` characters after the name.
+service_draw :: proc "contextless" (to: font.Target, x, y: int, name, status: string, least: int) -> Rect {
+	start := x - g_text.width - text_width(name) - max(text_width(status), least * g_text.width)
 	after := text_draw(to, start, y, name, theme.MUTED_HI, theme.SURFACE)
-	text_draw(to, after, y, text if text != "" else "off", theme.FG if text != "" else theme.MUTED, theme.SURFACE)
-	return start
+	text_draw(to, after, y, status if status != "" else "off", theme.FG if status != "" else theme.MUTED, theme.SURFACE)
+	return pill(start - g_text.width, x)
 }
 
 // Works out how busy the cores were since the last time, and has the numbers made new for the next.
@@ -181,33 +226,83 @@ load_read :: proc "contextless" () {
 }
 
 bar_click :: proc "contextless" (p: [2]int) {
-	x := p.x - g_bar.x - theme.GAP_OUT
-	if g_bar.w > 0 && p.y >= g_bar.y && x >= 0 && x < WORKSPACES * tab_width() {
+	x := p.x - g_bar.x - theme.GAP_IN
+	if within(volume_place(), p) {
+		if g_volume > 0 {
+			g_volume_loud = g_volume
+			volume_wish(0)
+		} else {
+			volume_wish(g_volume_loud)
+		}
+	} else if g_bar.w > 0 && p.y >= g_bar.y && p.y < g_bar.y + g_bar.h && x >= 0 && x < WORKSPACES * tab_width() {
 		workspace_switch(x / tab_width())
 	}
 }
 
-// A rectangle with round corners, whose edges are blended with what is there.
-round_fill :: proc "contextless" (to: font.Target, r: Rect, corner: int, color: u32) {
-	FINE :: 4 // samples of a pixel, each way
-	radius := min(corner, r.w / 2, r.h / 2)
+// -- The volume: the sound service has it, and tells what it is in its status --
+
+g_sound: ^proto.Audio_Stream // nil: there is none. We play nothing in it
+g_sound_peer: sys.Handle
+g_volume: int // percent, as wished or as last told
+g_volume_loud := 100 // before it was muted
+
+// Where it is on the screen. Empty if there is none.
+volume_place :: proc "contextless" () -> Rect {
+	p := g_pills[.Volume]
+	if g_bar.w == 0 || g_sound == nil || g_menu != .None {
+		return {}
+	}
+	return {g_bar.x + p.x, g_bar.y, p.w, p.h}
+}
+
+volume_wish :: proc "contextless" (percent: int) {
+	g_volume = clamp(percent, 0, 100)
+	intrinsics.atomic_store(&g_sound.volume, u32(g_volume) + 1)
+	sys.event_raise(g_sound_peer)
+}
+
+// From a status such as "80%". Somebody else may have set it.
+volume_told :: proc "contextless" (status: string) {
+	percent := 0
+	for c in transmute([]u8)status {
+		if c >= '0' && c <= '9' {
+			percent = min(percent * 10 + int(c - '0'), 100)
+		}
+	}
+	g_volume = percent
+}
+
+// -- Round corners --
+
+g_corner: [theme.RADIUS][theme.RADIUS]u32 // how much of each pixel is inside, up to 255; the outermost first
+
+corners_make :: proc "contextless" () {
+	FINE :: 8 // samples of a pixel, each way
+	LIMIT :: theme.RADIUS * 2 * FINE // in half samples
+	for &row, y in g_corner {
+		for &part, x in row {
+			inside := u32(0)
+			for i in 0 ..< FINE * FINE {
+				dx := LIMIT - 2 * (x * FINE + i % FINE) - 1
+				dy := LIMIT - 2 * (y * FINE + i / FINE) - 1
+				inside += 1 if dx * dx + dy * dy <= LIMIT * LIMIT else 0
+			}
+			part = inside * 255 / (FINE * FINE)
+		}
+	}
+}
+
+// How much of the pixel at (x, y) in a rectangle is inside its round corners.
+corner_cover :: proc "contextless" (r: Rect, x, y: int) -> u32 {
+	from_side, from_end := min(x, r.w - 1 - x), min(y, r.h - 1 - y)
+	return g_corner[from_end][from_side] if from_side < theme.RADIUS && from_end < theme.RADIUS else 255
+}
+
+round_fill :: proc "contextless" (to: font.Target, r: Rect, color: u32) {
 	for y in 0 ..< r.h {
 		for x in 0 ..< r.w {
-			// Into the corner's own square, with its center at (radius, radius)
-			cx, cy := min(x, r.w - 1 - x), min(y, r.h - 1 - y)
-			part := u32(255)
-			if cx < radius && cy < radius {
-				inside := u32(0)
-				for i in 0 ..< FINE * FINE {
-					dx := (radius - cx) * 2 * FINE - 2 * (i % FINE) - 1
-					dy := (radius - cy) * 2 * FINE - 2 * (i / FINE) - 1
-					limit := radius * 2 * FINE
-					inside += 1 if dx * dx + dy * dy <= limit * limit else 0
-				}
-				part = inside * 255 / (FINE * FINE)
-			}
 			pixel := &to.pixels[(r.y + y) * to.pitch + r.x + x]
-			pixel^ = font.blend(pixel^, color, part)
+			pixel^ = font.blend(pixel^, color, corner_cover(r, x, y))
 		}
 	}
 }

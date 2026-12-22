@@ -31,10 +31,12 @@ compose :: proc "contextless" (part: Rect) {
 // Draws what row `y` shows between the sides of `part`, all but the pointer.
 line_draw :: proc "contextless" (y: int, part: Rect) {
 	wallpaper_line(y, part)
-	picture_line(g_bar_buffer.pixels, g_bar, y, part)
-	for _, w in g_rect {
-		if w != g_overlay {
-			window_line(w, y, part)
+	bar_line(y, part)
+	for workspace in ([2]int{g_workspace_under, g_workspace}) {
+		for _, w in g_rect {
+			if w != g_overlay && g_where[w] == workspace {
+				window_line(w, y, part)
+			}
 		}
 	}
 	if g_overlay >= 0 {
