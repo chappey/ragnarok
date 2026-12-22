@@ -18,12 +18,11 @@ Order :: enum {
 
 // A thread or an interrupt, copied so that keys can sort and draw between two readings.
 Entry :: struct {
-	name:       proto.Name,
-	name_count: int,
-	state:      proto.Thread_State,
-	core:       u32,
-	total:      u64, // microseconds of processor time, or interrupts
-	rate:       u64, // how much that grew in the last second
+	name:  proto.Name,
+	state: proto.Thread_State,
+	core:  u32,
+	total: u64, // microseconds of processor time, or interrupts
+	rate:  u64, // how much that grew in the last second
 }
 
 // Indexed like the telemetry, to find the reading before.
@@ -109,36 +108,32 @@ reading_take :: proc "contextless" (t: ^proto.Telemetry) {
 
 	g_thread_count = 0
 	for &thread, i in t.threads {
-		entry := Entry{state = thread.state, core = thread.core, total = thread.ran_us}
-		entry.name_count = copy(entry.name[:], proto.name_text(&thread.name))
+		entry := Entry{name = thread.name, state = thread.state, core = thread.core, total = thread.ran_us}
 		// One that has ended keeps its name, and the idle ones only run when nobody else does.
-		entry_keep(entry, &g_thread_slots[i], span, g_threads[:], &g_thread_count, thread.state != .None && entry_name(&entry) != "idle")
+		listed := thread.state != .None && proto.name_text(&entry.name) != "idle"
+		entry_keep(entry, &g_thread_slots[i], span, g_threads[:], &g_thread_count, listed)
 	}
 	threads_sort()
 
 	g_vector_count = 0
 	for &vector, i in t.vectors {
-		entry := Entry{total = vector.count}
-		entry.name_count = copy(entry.name[:], proto.name_text(&vector.name))
+		entry := Entry{name = vector.name, total = vector.count}
 		entry_keep(entry, &g_vector_slots[i], span, g_vectors[:], &g_vector_count, true)
 	}
 }
 
-entry_keep :: proc "contextless" (entry: Entry, slot: ^Entry, span: u64, list: []Entry, count: ^int, there: bool) {
+// Works out the rate from the reading before, and adds the entry to the list if it is one to show.
+entry_keep :: proc "contextless" (entry: Entry, slot: ^Entry, span: u64, list: []Entry, count: ^int, listed: bool) {
 	entry := entry
 	// The index can be another thread by now, which the name or a total that fell shows.
 	if span > 0 && slot.name == entry.name && entry.total >= slot.total {
 		entry.rate = ((entry.total - slot.total) * SECOND + span / 2) / span
 	}
 	slot^ = entry
-	if there && entry.name_count > 0 {
+	if listed && entry.name[0] != 0 {
 		list[count^] = entry
 		count^ += 1
 	}
-}
-
-entry_name :: proc "contextless" (entry: ^Entry) -> string {
-	return string(entry.name[:entry.name_count])
 }
 
 thread_comes_first :: proc "contextless" (a, b: ^Entry) -> bool {
@@ -148,7 +143,7 @@ thread_comes_first :: proc "contextless" (a, b: ^Entry) -> bool {
 	case .Time:
 		return a.total > b.total
 	case .Name:
-		return entry_name(a) < entry_name(b)
+		return proto.name_text(&a.name) < proto.name_text(&b.name)
 	}
 	return false
 }

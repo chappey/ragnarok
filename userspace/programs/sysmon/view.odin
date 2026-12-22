@@ -121,7 +121,8 @@ memory_draw :: proc "contextless" (cells: []font.Cell, columns: int) {
 }
 
 two_digits_put :: proc "contextless" (cells: []font.Cell, column: int, value: u64) -> int {
-	return app.put_number(cells, app.put_number(cells, column, value / 10 % 10, 0, theme.FG), value % 10, 0, theme.FG)
+	next := app.put_number(cells, column, value / 10 % 10, 0, theme.FG)
+	return app.put_number(cells, next, value % 10, 0, theme.FG)
 }
 
 uptime_draw :: proc "contextless" (cells: []font.Cell) {
@@ -136,53 +137,61 @@ uptime_draw :: proc "contextless" (cells: []font.Cell) {
 	two_digits_put(cells, x, seconds % 60)
 }
 
-// A column of a list is placed from the right, and left out if the name would get too narrow.
-column_take :: proc "contextless" (cells: []font.Cell, edge: ^int, left, width: int, title: string) -> int {
-	if edge^ - width - left < NAME_LEAST {
-		edge^ = left
+// The header of a list, whose columns are placed from the right.
+Header :: struct {
+	cells:    []font.Cell,
+	left:     int, // where the name begins
+	name_end: int, // where the last column that was placed begins
+	full:     bool,
+}
+
+// Places a column and returns where it begins. If the name would get too narrow, this one and all after it
+// are left out, which is -1.
+column_take :: proc "contextless" (header: ^Header, width: int, title: string) -> int {
+	if header.full || header.name_end - width - header.left < NAME_LEAST {
+		header.full = true
 		return -1
 	}
-	edge^ -= width
-	app.put(cells, edge^ + width - len(title), title, theme.MUTED_HI)
-	return edge^
+	app.put(header.cells, header.name_end - len(title), title, theme.MUTED_HI)
+	header.name_end -= width
+	return header.name_end
 }
 
 // The header of a list, and which of its entries are in the window.
-list_begin :: proc "contextless" (list, y, last, left, right: int, title: string, entries: []Entry) -> (header: []font.Cell, shown: []Entry) {
+list_begin :: proc "contextless" (list, y, last, left, right: int, title: string, entries: []Entry) -> (header: Header, shown: []Entry) {
 	if y >= last {
 		return
 	}
-	header = app.row(y)[:right]
-	for &cell in header[left:] {
+	cells := app.row(y)[:right]
+	for &cell in cells[left:] {
 		cell.ground = theme.SELECTED if list == g_focus else theme.SURFACE
 	}
-	app.put(header, left, title, theme.FG_HI)
+	app.put(cells, left, title, theme.FG_HI)
 	page := last - y - 1
 	if list == g_focus {
 		g_page = page
 	}
 	g_top_most[list] = max(len(entries) - page, 0)
 	g_top[list] = min(g_top[list], g_top_most[list])
+	header = {
+		cells    = cells,
+		left     = left,
+		name_end = right,
+	}
 	return header, entries[g_top[list]:][:min(page, len(entries) - g_top[list])]
 }
 
 threads_draw :: proc "contextless" (y, last, left, right: int) {
 	header, shown := list_begin(0, y, last, left, right, "Thread", g_threads[:g_thread_count])
-	if header == nil {
-		return
-	}
-	edge := right
-	load_x := column_take(header, &edge, left, 5, "load")
-	time_x := column_take(header, &edge, left, 10, "time")
-	state_x := column_take(header, &edge, left, 9, "state   ")
-	core_x := column_take(header, &edge, left, 5, "core")
-	// The name ends where the leftmost column that was kept begins.
-	name_end := core_x if core_x >= 0 else state_x if state_x >= 0 else time_x if time_x >= 0 else load_x if load_x >= 0 else right
+	load_x := column_take(&header, 5, "load")
+	time_x := column_take(&header, 10, "time")
+	state_x := column_take(&header, 9, "state   ")
+	core_x := column_take(&header, 5, "core")
 
 	@(static, rodata) states := [proto.Thread_State]string{.None = "", .Ready = "ready", .Running = "running", .Waiting = "waiting"}
 	for &thread, i in shown {
 		cells := app.row(y + 1 + i)[:right]
-		app.put(cells[:name_end], left, entry_name(&thread), theme.FG)
+		app.put(cells[:header.name_end], left, proto.name_text(&thread.name), theme.FG)
 		if core_x >= 0 {
 			app.put_number(cells, core_x, u64(thread.core), 5, theme.MUTED_HI)
 		}
@@ -208,17 +217,12 @@ threads_draw :: proc "contextless" (y, last, left, right: int) {
 
 interrupts_draw :: proc "contextless" (y, last, left, right: int) {
 	header, shown := list_begin(1, y, last, left, right, "Interrupt", g_vectors[:g_vector_count])
-	if header == nil {
-		return
-	}
-	edge := right
-	rate_x := column_take(header, &edge, left, 8, "a sec")
-	total_x := column_take(header, &edge, left, 12, "in all")
-	name_end := total_x if total_x >= 0 else rate_x if rate_x >= 0 else right
+	rate_x := column_take(&header, 8, "a sec")
+	total_x := column_take(&header, 12, "in all")
 
 	for &vector, i in shown {
 		cells := app.row(y + 1 + i)[:right]
-		app.put(cells[:name_end], left, entry_name(&vector), theme.FG)
+		app.put(cells[:header.name_end], left, proto.name_text(&vector.name), theme.FG)
 		if total_x >= 0 {
 			app.put_number(cells, total_x, vector.total, 12, theme.MUTED_HI)
 		}
