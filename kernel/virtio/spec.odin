@@ -1,12 +1,11 @@
 #+private
-package virtio_net
+package virtio
 
 // Structures and registers of Virtio 1.2.
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1180001
 VENDOR :: 0x1AF4
-DEVICE :: 0x1041
-DEVICE_TRANSITIONAL :: 0x1000
+DEVICE :: 0x1040 // and the number of the type
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1240004
 CAPABILITY :: 0x09
@@ -45,24 +44,5 @@ NO_VECTOR :: 0xFFFF // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.
 
 // Feature bits: the second word starts at bit 32.
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2200003
-FEATURE_MAC :: 1 << 5
 FEATURE_VERSION_1 :: 1 << (32 - 32)
 FEATURE_ACCESS_PLATFORM :: 1 << (33 - 32) // it goes through the IOMMU like any device
-
-// https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-430005
-Descriptor :: struct {
-	address: u64,
-	length:  u32,
-	flags:   u16,
-	next:    u16,
-}
-#assert(size_of(Descriptor) == 16)
-DESCRIPTOR_NEXT :: 1
-DESCRIPTOR_WRITE :: 2
-
-// https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-540008
-Used :: struct {
-	id:     u32,
-	length: u32,
-}
-#assert(size_of(Used) == 8)

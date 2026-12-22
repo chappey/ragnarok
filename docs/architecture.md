@@ -84,6 +84,7 @@ A package imports only packages above it in this table, by the name of the colle
 | `usb` | Descriptors, requests, hubs, HID and disks, over any controller | USB 2.0 and 3.2, HID |
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
 | `hda` | The HD Audio driver; plays what `audio` queues | HD Audio |
+| `virtio` | What virtio devices share: finding and starting one, and its queues | Virtio 1.2 |
 | `virtio_net` | The virtio network card; moves frames for the network service | Virtio 1.2 |
 | `display` | The framebuffer and plain text for a panic, and the clock | |
 | `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |
