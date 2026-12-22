@@ -73,7 +73,14 @@ take :: proc "contextless" (into: []u8) -> int {
 	}
 }
 
-// The next line of the file, without its end; `whole` if it had one. It stays until the next is asked for.
+// The next bytes of the file, for a tool that needs no lines. They stay until the next call.
+chunk_next :: proc "contextless" () -> (data: []u8, ok: bool) {
+	data = g.work[REST_AT:][:proto.PIPE_BYTES]
+	data = data[:take(data)]
+	return data, len(data) > 0
+}
+
+// The next line of the file, without its end; `whole` if it had one. It stays until the next call.
 line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
 	lines := g.work[LINE_AT:][:LINE_BYTES_MOST]
 	scan := g_from

@@ -44,33 +44,33 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 args_read :: proc "contextless" () -> (name: string) {
 	at := 0
-	words: proto.Args
+	args: proto.Args
 	option := u8(0)
 	for word in proto.arg_next(&at) {
 		if name == "" {
 			name = word
 			for &tool in proto.tools {
 				if tool.name == name {
-					words.tool = &tool
+					args.tool = &tool
 				}
 			}
-			if words.tool == nil {
+			if args.tool == nil {
 				fail("no such tool")
 			}
 			continue
 		}
-		switch proto.arg_kind(&words, word) {
+		switch proto.arg_kind(&args, word) {
 		case .Value:  g_values[option] = word
-		case .Option: option = option_read(words.tool, word)
-		case .Word:   g_words[words.words - 1] = word
+		case .Option: option = option_read(args.tool, word)
+		case .Word:   g_words[args.words - 1] = word
 		case .Path:
 		}
 	}
-	if words.value {
+	if args.value {
 		fail("a value is missing at the end")
 	}
-	if words.words < words.tool.words {
-		fail("needs ", words.tool.args)
+	if args.words < args.tool.words {
+		fail("needs ", args.tool.args)
 	}
 	return
 }
@@ -133,16 +133,7 @@ head :: proc "contextless" () {
 tail :: proc "contextless" () {
 	wanted := g_values['n']
 	if wanted != "" && wanted[0] == '+' {
-		first := lines_wanted(wanted[1:])
-		for file_next() {
-			title()
-			for number := 1; ; number += 1 {
-				text, whole := line() or_break
-				if number >= first {
-					put_line(text, whole)
-				}
-			}
-		}
+		tail_from(lines_wanted(wanted[1:]))
 		return
 	}
 	count := lines_wanted(wanted)
@@ -180,24 +171,32 @@ tail :: proc "contextless" () {
 	}
 }
 
+// All lines from number `first` on
+tail_from :: proc "contextless" (first: int) {
+	for file_next() {
+		title()
+		for number := 1; ; number += 1 {
+			text, whole := line() or_break
+			if number >= first {
+				put_line(text, whole)
+			}
+		}
+	}
+}
+
 wc :: proc "contextless" () {
 	all := !g_flags['l'] && !g_flags['w'] && !g_flags['c']
 	for file_next() {
 		lines, words, bytes := u64(0), u64(0), u64(0)
 		within := false
-		data := g.work[REST_AT:][:proto.PIPE_BYTES]
-		for {
-			count := take(data)
-			if count == 0 {
-				break
-			}
-			for c in data[:count] {
+		for data in chunk_next() {
+			for c in data {
 				blank := is_blank(c) || c == '\n'
 				words += 1 if !blank && !within else 0
 				within = !blank
 				lines += 1 if c == '\n' else 0
 			}
-			bytes += u64(count)
+			bytes += u64(len(data))
 		}
 		counts, letters := [3]u64{lines, words, bytes}, "lwc"
 		first := true
@@ -237,44 +236,39 @@ hex :: proc "contextless" () {
 			if count == 0 {
 				break
 			}
-			shown: [80]u8
-			at := 0
-			for shift := uint(28); ; shift -= 4 {
-				shown[at] = HEX[offset >> shift & 15]
-				at += 1
-				if shift == 0 {
-					break
-				}
-			}
-			for i in 0 ..< len(row) {
-				at += copy(shown[at:], "  " if i % 8 == 0 else " ")
-				at += copy(shown[at:], "  ")
-				if i < count {
-					shown[at - 2], shown[at - 1] = HEX[row[i] >> 4], HEX[row[i] & 15]
-				}
-			}
-			at += copy(shown[at:], "  ")
-			for c in row[:count] {
-				shown[at] = c if c >= 0x20 && c <= 0x7E else '.'
-				at += 1
-			}
-			put_line(shown[:at])
+			hex_line(offset, row[:count])
 			offset += u64(count)
 		}
 	}
+}
+
+hex_line :: proc "contextless" (offset: u64, row: []u8) {
+	shown: [80]u8
+	for i in 0 ..< 8 {
+		shown[i] = HEX[offset >> uint(28 - i * 4) & 15]
+	}
+	at := 8
+	for i in 0 ..< 16 {
+		at += copy(shown[at:], "  " if i % 8 == 0 else " ")
+		at += copy(shown[at:], "  ")
+		if i < len(row) {
+			shown[at - 2], shown[at - 1] = HEX[row[i] >> 4], HEX[row[i] & 15]
+		}
+	}
+	at += copy(shown[at:], "  ")
+	for c in row {
+		shown[at] = c if c >= 0x20 && c <= 0x7E else '.'
+		at += 1
+	}
+	put_line(shown[:at])
 }
 
 sha256 :: proc "contextless" () {
 	for file_next() {
 		sum: hash.Sha256
 		hash.sha256_begin(&sum)
-		data := g.work[REST_AT:][:proto.PIPE_BYTES]
-		for {
-			count := take(data)
-			if count == 0 {
-				break
-			}
-			hash.sha256_add(&sum, data[:count])
+		for data in chunk_next() {
+			hash.sha256_add(&sum, data)
 		}
 		digest := hash.sha256_end(&sum)
 		for byte in digest {
