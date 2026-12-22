@@ -16,7 +16,7 @@ TEXT_BYTES_MOST   :: PATH_BYTES_MOST + 32
 
 Start :: struct #align (4096) {
 	wake:             sys.Handle, // to the program: something changed, in any memory it has a part in
-	init:             sys.Handle, // from it: a request in this page, or its answer to one
+	init:             sys.Handle, // from it: a request in this page, or its response to one
 	font:             sys.Handle, // a TrueType file, to read. This and the next: only if it was granted
 	telemetry:        sys.Handle,
 	telemetry_notify: sys.Handle,
@@ -52,7 +52,7 @@ Message_Kind :: enum u32 {
 
 Service :: enum u32 {
 	None,
-	Block, // a Block_Channel. `arrived` is the kernel's answer
+	Block, // a Block_Channel. `arrived` is the kernel's response
 	Files, // a Fs_Channel
 	Net, // a Net_Channel
 	Audio, // an Audio_Stream
@@ -91,8 +91,8 @@ Message :: struct {
 Init_Op :: enum u32 {
 	None,
 	Ready, // from a service that has looked at its volume: `error` says if it can serve it
-	Run, // start the programs in `text`, up to STAGES_MOST. The answer is `id`
-	App, // from the wm: open the App `id`, with the arguments in `text`. The answer is `id`
+	Run, // start the programs in `text`, up to STAGES_MOST. The response is `id`
+	App, // from the wm: open the App `id`, with the arguments in `text`. The response is `id`
 	Stop, // end the program `id` that the caller started, or, from the wm, that has window `id`
 	Reboot,
 	Halt,
@@ -125,7 +125,7 @@ Request :: struct {
 	id:         u32,
 	flags:      Run_Flags,
 	stages:     u32,
-	error:      Fs_Error, // the answer
+	error:      Fs_Error, // the response
 	text_count: u32,
 	// Run: for each program its file, its arguments, each with a 0 behind it, and one more 0. The file is
 	// a name in /PROGRAMS/. Or else it, and any argument, is a file that the caller can use: FILE_MARK,
@@ -275,7 +275,7 @@ word_next :: proc "contextless" (bytes: []u8, at: ^int) -> (word: string, ok: bo
 	return word, true
 }
 
-// Asks init, and returns once it has answered.
+// Sends a request to init, and returns once it has responded.
 request :: proc "contextless" (op: Init_Op) -> Fs_Error {
 	request_begin(op)
 	for request_busy() {

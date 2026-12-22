@@ -98,7 +98,7 @@ shootdown :: proc "contextless" (vspace: u64, request: Tlb_Request) {
 			}
 			run.request = max(run.request, request)
 			if u32(i) == self {
-				tlb_answer(&run)
+				tlb_request_handle(&run)
 			} else {
 				arch.apic_interrupt(interrupt.g_cores[i], g_reschedule_vector)
 			}
@@ -113,7 +113,7 @@ shootdown :: proc "contextless" (vspace: u64, request: Tlb_Request) {
 
 // Does what was asked of this core. Needs g_lock.
 @(private)
-tlb_answer :: proc "contextless" (run: ^Run) {
+tlb_request_handle :: proc "contextless" (run: ^Run) {
 	switch run.request {
 	case .None:  return
 	case .Flush: arch.write_cr3(run.vspace)

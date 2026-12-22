@@ -33,8 +33,8 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 4 Calls
 
-- **4.1** By `SYSCALL`: the number in `eax`, arguments in `r10`, `rdx` and `r8`, the answer in `rax`. `rcx`, `r11` and the registers that a procedure may change are lost.
-- **4.2** An answer below 0 is an error, and then nothing has changed. No argument can hurt the kernel or end the task.
+- **4.1** By `SYSCALL`: the number in `eax`, arguments in `r10`, `rdx` and `r8`, the result in `rax`. `rcx`, `r11` and the registers that a procedure may change are lost.
+- **4.2** A result below 0 is an error, and then nothing has changed. No argument can hurt the kernel or end the task.
 
 | # | Call | Does |
 |---|---|---|
@@ -45,7 +45,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | 4 | `region_map(region, address, rights) -> address` | Maps all of it; at 0 the kernel chooses |
 | 5 | `region_unmap(address, pages)` | Takes one whole mapping away, on every core, before it returns |
 | 6 | `task_new(image, region, limit) -> handle` | Makes a task from a program (5), with the region mapped and its address as the argument. The limit is in pages |
-| 7 | `task_grant(task, handle, rights) -> handle` | Gives a task an event or a region, before it starts or while it runs. The answer is its number there |
+| 7 | `task_grant(task, handle, rights) -> handle` | Gives a task an event or a region, before it starts or while it runs. The result is its number there |
 | 8 | `task_run(task, run)` | 1 starts it, once. 0 stops all of its threads and returns at once |
 | 9 | `thread_new(entry, stack, argument)` | Starts a thread on a stack that the task has set aside, aligned to 16 bytes. Without an entry, the calling thread ends |
 | 10 | `handle_close(handle)` | Lets go of it |

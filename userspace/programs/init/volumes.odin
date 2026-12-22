@@ -143,7 +143,7 @@ volume_end :: proc "contextless" (number: int) {
 		if link.client >= 0 {
 			m := proto.Message{kind = .Disconnect, id = link.id}
 			message_push(link.client, &m)
-			// It may be waiting for an answer, or ask before it has read that.
+			// It may be waiting for a response, or ask before it has read that.
 			if at, error := sys.region_map(link.region, {.Read, .Write}); error == .None {
 				intrinsics.atomic_store(&(^proto.Fs_Channel)(at).turn, .Closed)
 				sys.region_unmap(at, u64(link.pages))
@@ -177,7 +177,7 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 	c.op, c.path_count = op, u32(copy(c.path[:], path))
 	intrinsics.atomic_store(&c.turn, .Requested)
 	sys.event_raise(p.wake)
-	for intrinsics.atomic_load(&c.turn) != .Answered {
+	for intrinsics.atomic_load(&c.turn) != .Responded {
 		list := [2]sys.Handle{s.wake, p.task}
 		if index, _ := sys.event_wait_any(list[:]); index == 1 {
 			program_ended(v.program)

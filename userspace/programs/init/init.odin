@@ -77,7 +77,7 @@ program_main :: proc "c" (memory: ^proto.System) -> ! {
 		services_start()
 	}
 	for {
-		if !requests_answer() {
+		if !requests_handle() {
 			wait()
 		}
 	}

@@ -112,7 +112,7 @@ init :: proc "contextless" () {
 	}
 	g_reschedule_vector = interrupt.vector_claim("reschedule", proc "contextless" (_: rawptr) {
 		interrupts := arch.lock(&g_lock)
-		tlb_answer(&g_runs[arch.core().index])
+		tlb_request_handle(&g_runs[arch.core().index])
 		schedule()
 		arch.unlock(&g_lock, interrupts)
 	})

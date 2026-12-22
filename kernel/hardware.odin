@@ -39,7 +39,7 @@ shared_new :: proc "contextless" ($T: typeid) -> ^T {
 	return (^T)(uintptr(memory.boot_push_pages(int(memory.pages_of(size_of(T))))))
 }
 
-// Starts init, and then answers its requests. Runs on the first thread.
+// Starts init, and then handles its requests. Runs on the first thread.
 hardware_run :: proc "contextless" () -> ! {
 	@(static, rodata) init_image := #load("../build/init.exe")
 	@(static, rodata) fat_image := #load("../build/fat.exe")
@@ -93,7 +93,7 @@ hardware_run :: proc "contextless" () -> ! {
 	for {
 		switch thread.wait_any(events[:]) {
 		case 0: panic("init has ended, and nobody else can start programs")
-		case 1: system_answer(s)
+		case 1: system_request_handle(s)
 		case 2: telemetry_fill()
 		case 3:
 			telemetry_fill()
@@ -124,7 +124,7 @@ interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, ar
 	}
 }
 
-system_answer :: proc "contextless" (s: ^proto.System) {
+system_request_handle :: proc "contextless" (s: ^proto.System) {
 	if intrinsics.atomic_load(&s.turn) != .Requested {
 		return
 	}
@@ -139,7 +139,7 @@ system_answer :: proc "contextless" (s: ^proto.System) {
 			s.ok = b32(channel_bind(&g_channels[channel], u64(intrinsics.volatile_load(&s.partition)), bool(s.writable)))
 		}
 	}
-	intrinsics.atomic_store(&s.turn, .Answered)
+	intrinsics.atomic_store(&s.turn, .Responded)
 	thread.raise(&g_system_wake)
 }
 
@@ -184,7 +184,7 @@ block_run :: proc "contextless" () -> ! {
 			}
 		}
 		m.ok = b32(ok)
-		intrinsics.atomic_store(&m.turn, .Answered)
+		intrinsics.atomic_store(&m.turn, .Responded)
 		thread.mutex_unlock(&c.mutex)
 		thread.raise(&c.arrived)
 	}

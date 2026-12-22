@@ -11,7 +11,7 @@ import "lib:sys"
 
 // The first thing init sees. Its own events are raised by the kernel, the others by init.
 System :: struct #align (4096) {
-	wake:              sys.Handle, // to init: an answer, or disks have come or gone
+	wake:              sys.Handle, // to init: a response, or disks have come or gone
 	notify:            sys.Handle, // from init: a request in this page
 	telemetry:         sys.Handle, // a Telemetry
 	telemetry_notify:  sys.Handle, // from whoever reads it: make it new
@@ -52,8 +52,8 @@ System_Op :: enum u32 {
 Turn :: enum u32 {
 	Idle, // the client's
 	Requested, // the server's
-	Answered, // the client's
-	Closed, // by init: nobody answers any more
+	Responded, // the client's
+	Closed, // by init: nobody responds any more
 }
 
 Clock :: struct {

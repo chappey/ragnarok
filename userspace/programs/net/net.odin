@@ -146,7 +146,7 @@ chunk_send :: proc "contextless" (kind: proto.Response) -> bool {
 respond :: proc "contextless" (c: ^Client, kind: proto.Response, data_count: int) {
 	c.channel.response = kind
 	c.channel.data_count = u32(data_count)
-	intrinsics.atomic_store(&c.channel.turn, .Answered)
+	intrinsics.atomic_store(&c.channel.turn, .Responded)
 	sys.event_raise(c.peer)
 }
 

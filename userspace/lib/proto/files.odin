@@ -5,7 +5,7 @@ import "base:intrinsics"
 import "lib:sys"
 
 /*
-Files: a client asks, and the service of a volume answers. Both write the same page, by turns. The
+Files: a client sends requests to the service of a volume. Both write the same page, by turns. The
 service keeps what the client has open. Services 3
 */
 
@@ -43,12 +43,12 @@ Fs_Channel :: struct #align (4096) {
 	turn:         Turn,
 	op:           Fs_Op,
 	error:        Fs_Error,
-	count:        u32, // of a Read; in the answer, what there was
+	count:        u32, // of a Read; in the response, what there was
 	offset:       u64,
-	size:         u64, // the answer to Open and Next
+	size:         u64, // the response to Open and Next
 	is_directory: b32,
 	path_count:   u32,
-	name_count:   u32, // in the answer to Next, and for Rename
+	name_count:   u32, // in the response to Next, and for Rename
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,
 	data:         File_Data,
@@ -127,7 +127,7 @@ files_close :: proc "contextless" (f: ^Files) {
 	f^ = {}
 }
 
-// One question and its answer. A service that ends meanwhile is started again, and its answer is Broken.
+// One request and its response. A service that ends meanwhile is started again, and responds Broken.
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
 	c := f.channel
 	if c == nil {
@@ -150,8 +150,8 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> 
 	}
 	sys.event_raise(g_start.wake) // whatever else that was for
 	error := c.error
-	_, answered := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Answered, Turn.Idle)
-	return error if answered else .Broken
+	_, responded := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Responded, Turn.Idle)
+	return error if responded else .Broken
 }
 
 // The next chunk of the open file, from `offset` on; empty at its end. It stays until the next call.
@@ -180,7 +180,7 @@ Fs_Client :: struct {
 @(private)
 g_clients: [CLIENTS_MOST]Fs_Client
 
-// Answers one question: with `path` from the top of the volume, and data in the channel.
+// Handles one request: with `path` from the top of the volume, and data in the channel.
 Fs_Handler :: #type proc "contextless" (client: int, c: ^Fs_Channel, op: Fs_Op, path, name: string) -> Fs_Error
 
 // Serves whoever init connects, for ever. `gone` is told of a client that left.
@@ -206,9 +206,7 @@ fs_serve :: proc "contextless" (handler: Fs_Handler, gone: proc "contextless" (c
 			if c == nil || intrinsics.atomic_load(&c.turn) != .Requested {
 				continue
 			}
-			c.error = fs_answer(&client, i, handler)
-			intrinsics.atomic_store(&c.turn, .Answered)
-			sys.event_raise(client.peer)
+			fs_respond(&client, fs_request_handle(&client, i, handler))
 		}
 		wake_wait()
 	}
@@ -222,18 +220,23 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		}
 		client = {files = files_open(m), single = bool(m.single)}
 		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
-		// A question to the one before us: what it knew of this client is gone.
+		// A request to the one before us: what it knew of this client is gone.
 		if c := client.channel; c != nil && m.restored && intrinsics.atomic_load(&c.turn) == .Requested {
-			c.error = .Broken
-			intrinsics.atomic_store(&c.turn, .Answered)
-			sys.event_raise(client.peer)
+			fs_respond(&client, .Broken)
 		}
 		return
 	}
 }
 
 @(private)
-fs_answer :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Handler) -> Fs_Error {
+fs_respond :: proc "contextless" (client: ^Fs_Client, error: Fs_Error) {
+	client.channel.error = error
+	intrinsics.atomic_store(&client.channel.turn, .Responded)
+	sys.event_raise(client.peer)
+}
+
+@(private)
+fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Handler) -> Fs_Error {
 	@(static) path: [PATH_BYTES_MOST]u8
 	@(static) name: [NAME_BYTES_MOST]u8
 	c := client.channel

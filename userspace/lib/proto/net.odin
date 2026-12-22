@@ -1,7 +1,7 @@
 package proto
 
 /*
-The network: a client asks, and the answer comes in chunks, each of which it asks for. Services 4
+The network: the response to a request comes in chunks, each of which the client asks for. Services 4
 */
 
 Net_Op :: enum u32 {
@@ -9,8 +9,8 @@ Net_Op :: enum u32 {
 	Status, // describe the network
 	Ping, // the host in `text`
 	Get, // the page at the URL in `text`
-	More, // go on after an answer
-	Cancel, // no more of it. Nothing is answered
+	More, // go on after a response
+	Cancel, // no more of it. This gets no response
 }
 
 // What `data` holds. More may follow after a Note or a Body.

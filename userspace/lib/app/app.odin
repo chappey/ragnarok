@@ -79,7 +79,7 @@ next :: proc "contextless" () -> (event: proto.Event, key: u8, ok: bool) {
 	}
 	#partial switch event.kind {
 	case .Key:   key = keys.text(&g_typing, event.code, event.down, proto.now_us())
-	case .Blur:  g_typing.modifiers, g_typing.held, g_typing.repeat_us = 0, 0, 0
+	case .Blur:  keys.release(&g_typing)
 	case .Close: proto.exit()
 	}
 	return

@@ -16,13 +16,13 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started.
 - **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry and the clipboard have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal has all of that. The window manager has none of it: it asks `init` for an `App`, one of four programs that get what a table says.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
-- **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A question that was open is answered with an error, as it may have been the reason.
+- **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A request that was open fails, as it may have been the reason.
 - **2.6** The window manager is also ended if it takes no event for some seconds.
 - **2.7** If `init` ends, the kernel stops: nobody else could start a program.
 
 ## 3 Files: `fat` and `exfat`
 
-- **3.1** Both answer the same questions, one after another, for up to 32 clients: open, list and read, and for `exfat` also create, write, remove, rename and make a folder. Each client has one file or folder open.
+- **3.1** Both handle the same requests, one after another, for up to 32 clients: open, list and read, and for `exfat` also create, write, remove, rename and make a folder. Each client has one file or folder open.
 - **3.2** With the connection, `init` tells the service what the client is confined to: a volume, a folder or one file. The service puts that in front of every path and refuses `..`.
 - **3.3** One file is written at a time, whole and in chunks of 64 KiB. It gets its name with `Keep`, in place of a file of that name if there is one. Whoever had the old one open can read no more of it.
 - **3.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
@@ -33,10 +33,10 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **4.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP, TLS (10) and HTTP. The kernel only passes frames (Drivers 11).
 - **4.2** It opens connections and never accepts one. Nothing listens.
 - **4.3** Fixed at the start: 4 connections with 256 KiB to receive and 32 KiB to send, 16 neighbors, one address of each kind.
-- **4.4** It answers one question at a time, for up to 32 clients in turn. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
+- **4.4** It handles one request at a time, for up to 32 clients in turn. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
 - **4.5** Left out: fragments, SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
 - **4.6** A host that sends nothing for 20 seconds while we wait for it has gone silent, and the connection ends.
-- **4.7** An answer comes in chunks of up to 64 KiB. The client asks for each, so a page that nobody wants any more stops there.
+- **4.7** A response comes in chunks of up to 64 KiB. The client asks for each, so a page that nobody wants any more stops there.
 - **4.8** A client that leaves a chunk unread for ten seconds gets no more.
 
 ## 5 Windows: `wm`
@@ -144,7 +144,7 @@ open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
 
 ## 13 Public keys: `userspace/lib/crypto/curve`
 
-- **13.1** X25519, in constant time. An answer of all zeroes is refused.
+- **13.1** X25519, in constant time. A result of all zeroes is refused.
 - **13.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret. The salt of PSS is as long as the hash.
 
 ```
@@ -186,7 +186,7 @@ Metrics    :: struct {ascent, descent, line_gap: i32} // in 1/64 pixel, at the g
 metrics    :: proc(f: ^Font, size: i32) -> Metrics // size: pixels for one em
 glyph_find :: proc(f: ^Font, character: rune) -> u16 // 0 if there is none
 advance    :: proc(f: ^Font, glyph: u16, size: i32) -> i32 // 1/64 pixel
-Bitmap     :: struct {pixels: []u8, stride, width, height: int, left, top: int} // from the pen on the baseline
+Bitmap     :: struct {pixels: []u8, width, height: int, left, top: int} // from the pen on the baseline
 draw       :: proc(f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool)
 ```
 
@@ -195,4 +195,4 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u
 - **16.1** Extended regular expressions of POSIX.1-2024, and `\w \d \s \b`. The leftmost match counts, and of those the longest.
 - **16.2** All ways to match are followed at once, so the time is at most the text times the pattern. No pattern can hang whoever uses it.
 - **16.3** Text is UTF-8. Case is ignored for ASCII only, and every other character counts as part of a word.
-- **16.4** A pattern has at most 1024 steps after repeats are written out. No reference back to a group within it: that cannot be done in 16.2.
+- **16.4** A pattern has at most 1024 instructions after repeats are written out. No reference back to a group within it: that cannot be done in 16.2.

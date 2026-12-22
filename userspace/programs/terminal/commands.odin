@@ -337,7 +337,7 @@ net_print :: proc "contextless" (op: proto.Net_Op, text: string) {
 		intrinsics.atomic_store(&c.turn, .Requested)
 		sys.event_raise(g_net.peer)
 		end := proto.now_us() + NET_US
-		for intrinsics.atomic_load(&c.turn) != .Answered {
+		for intrinsics.atomic_load(&c.turn) != .Responded {
 			if g_cancelled || proto.now_us() >= end {
 				net_cancel()
 				if !g_cancelled {

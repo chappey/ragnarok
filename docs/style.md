@@ -2,8 +2,6 @@
 
 How code and commits are written here. The shape of the kernel is in [architecture.md](architecture.md).
 
-Older files predate this page. Bring a file into line when you change it for another reason, in a commit of its own.
-
 ## Memory and data
 
 - **No heap.** The kernel builds with an allocator that panics, so a hidden allocation stops it.
@@ -49,6 +47,7 @@ What is on the left was used once and does not come back.
 | `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe_Header` / `Args` |
 | `ask` / `asked` / `piece` / `missing_is_good` / `files_good` | `request`/`notify`/`call` / `chunk` / `allow_missing` / `check_status` |
 | `say` / `complain` / `tool_lied` | `status_set` / `error_write` / `protocol_invalid` |
+| `answer`, for a message between programs | `response`; a request is `handled`, and a turn is `Responded` |
 | `virtio_net.give` / `take` | `submit` / `reap` |
 | `audio.push` / `take` / `room_wait` / `samples_wait` | `write` / `read` / `wait_writable` / `wait_readable` |
 | `usb.Place` / `exfat.Place` | `usb.Route` / `exfat.Dir_Slot` |

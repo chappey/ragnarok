@@ -9,14 +9,14 @@ import "lib:sys"
 
 FILES_MOST :: 16 // our choice: files and folders that one program is started with
 
-// Answers all that are there. False if there were none.
-requests_answer :: proc "contextless" () -> (any: bool) {
+// Handles all that are there. False if there were none.
+requests_handle :: proc "contextless" () -> (any: bool) {
 	for &p, i in g_programs {
 		if p.start == nil || intrinsics.atomic_load(&p.start.request.turn) != .Requested {
 			continue
 		}
 		any = true
-		error := request_answer(i, &p.start.request)
+		error := request_handle(i, &p.start.request)
 		if p.start != nil {
 			request_end(&p, error)
 		}
@@ -27,11 +27,11 @@ requests_answer :: proc "contextless" () -> (any: bool) {
 // Lets a program go on that waits for what it has asked for.
 request_end :: proc "contextless" (p: ^Program, error: proto.Fs_Error) {
 	p.start.request.error = error
-	intrinsics.atomic_store(&p.start.request.turn, .Answered)
+	intrinsics.atomic_store(&p.start.request.turn, .Responded)
 	sys.event_raise(p.wake)
 }
 
-request_answer :: proc "contextless" (number: int, r: ^proto.Request) -> proto.Fs_Error {
+request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.Fs_Error {
 	p := &g_programs[number]
 	id := intrinsics.volatile_load(&r.id)
 	op := intrinsics.volatile_load(&r.op)
@@ -321,7 +321,7 @@ system_call :: proc "contextless" (op: proto.System_Op) -> bool {
 	s.op = op
 	intrinsics.atomic_store(&s.turn, .Requested)
 	sys.event_raise(s.notify)
-	for intrinsics.atomic_load(&s.turn) != .Answered {
+	for intrinsics.atomic_load(&s.turn) != .Responded {
 		sys.event_wait(s.wake)
 	}
 	s.turn = .Idle
