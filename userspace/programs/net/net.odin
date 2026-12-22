@@ -133,6 +133,13 @@ client_add :: proc "contextless" (m: ^proto.Message) {
 	proto.connection_drop(m)
 }
 
+GONE :: "Nobody waits for that any more"
+
+// Whoever asked has ended meanwhile, and others may be waiting for their turn.
+client_is_gone :: proc "contextless" () -> bool {
+	return g_client != nil && g_client.gone
+}
+
 client_close :: proc "contextless" (c: ^Client) {
 	sys.region_unmap(c.channel, size_of(proto.Net_Channel) / sys.PAGE_BYTES)
 	sys.handle_close(c.region)

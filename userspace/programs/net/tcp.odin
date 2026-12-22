@@ -100,6 +100,10 @@ tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, p
 	tcp_output(c)
 	for c.state == .Opening {
 		pump(0)
+		if client_is_gone() {
+			c.problem = GONE
+			tcp_abort(c)
+		}
 	}
 	return c, c.problem
 }
@@ -124,8 +128,8 @@ tcp_write :: proc "contextless" (c: ^Connection, data: []u8) -> bool {
 tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	end := now() + SILENCE_US
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
-		if now() >= end {
-			c.problem = "The host has gone silent"
+		if gone := client_is_gone(); gone || now() >= end {
+			c.problem = GONE if gone else "The host has gone silent"
 			tcp_abort(c)
 			break
 		}
