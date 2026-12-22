@@ -1,0 +1,89 @@
+# Nuggets
+
+What each isolated program does and what it promises. Code cites this page like a specification: `// Nuggets 5.2`. How a nugget is started, isolated and ended is in [foundations.md](foundations.md), section 13.
+
+## 1 Every nugget
+
+- **1.1** One folder in `nuggets/`. What it says to the kernel or another nugget is a package of its own, `shared`, with types and limits only.
+- **1.2** A part that knows nothing of nuggets, such as a cipher or a font reader, is a package without global state. Whoever calls it owns all memory. It never allocates: what it needs is in a struct of fixed size, on the stack, or passed in.
+- **1.3** Everything from outside is hostile: disks, packets, certificates, fonts. Every offset, count and length is checked before use, no loop runs without a limit, and wrong input ends in `false`, never in a fault.
+- **1.4** Every global is zero or constant at the start, as a restart puts the image back.
+
+## 2 Files
+
+- **2.1** `fat` and `exfat` answer the same questions, in `nuggets/fat/shared`: open a path, list, read. The kernel asks the one that recognizes the volume.
+- **2.2** Each asks the kernel for blocks of one partition and gets no others. Drivers 10
+
+## 3 Hashes: `nuggets/crypto/hash`
+
+- **3.1** SHA-256 and SHA-384, fed piece by piece. A running hash may be copied to get its value so far.
+- **3.2** HMAC and HKDF over SHA-256.
+
+```
+Sha256 :: struct {...}
+sha256_begin :: proc(h: ^Sha256)
+sha256_add   :: proc(h: ^Sha256, data: []u8)
+sha256_end   :: proc(h: ^Sha256) -> [32]u8
+Sha384, sha384_begin, sha384_add, sha384_end -> [48]u8
+hmac_sha256  :: proc(key: []u8, data: []u8) -> [32]u8
+hkdf_extract :: proc(salt, secret: []u8) -> [32]u8
+hkdf_expand  :: proc(key: [32]u8, info: []u8, out: []u8) -> bool
+```
+
+## 4 Ciphers: `nuggets/crypto/cipher`
+
+- **4.1** AES-128-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag.
+- **4.2** AES and GCM use the instructions the processor has for them. No table is indexed by a secret and no branch depends on one, here and in 5.1.
+- **4.3** `open` changes nothing and returns false if the tag is wrong. Tags are compared in constant time.
+
+```
+Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305}
+Key  :: struct {...}
+key_set :: proc(k: ^Key, kind: Kind, secret: []u8) -> bool
+seal    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8)
+open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
+```
+
+## 5 Public keys: `nuggets/crypto/curve`
+
+- **5.1** X25519, in constant time. An answer of all zeroes is refused.
+- **5.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret.
+
+```
+x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
+x25519_public :: proc(scalar: [32]u8) -> [32]u8
+Curve :: enum u8 {P256, P384}
+ecdsa_verify  :: proc(curve: Curve, public, digest, r, s: []u8) -> bool // public: the point uncompressed, 0x04 first
+Digest :: enum u8 {Sha256, Sha384}
+rsa_verify    :: proc(modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool
+```
+
+## 6 Certificates: `nuggets/crypto/certificate`
+
+- **6.1** Reads DER with one small reader, and rejects lengths that are not in their shortest form.
+- **6.2** A chain counts if every link is signed by the next, the last by a root we have, all are valid now, all but the first may sign others, the path length holds, and the first names the server.
+- **6.3** A critical extension that we do not know fails the chain. Revocation is not checked.
+
+```
+Public_Key :: struct {kind: enum {Rsa, P256, P384}, modulus, exponent, point: []u8} // slices of the certificate
+Root  :: struct {subject, key: []u8} // DER of the name and of SubjectPublicKeyInfo
+Error :: enum u8 {None, Malformed, Expired, Wrong_Name, Untrusted, Bad_Signature, Unsupported}
+chain_check :: proc(chain: [][]u8, server: string, now: i64, roots: []Root) -> (key: Public_Key, error: Error)
+```
+
+## 7 Fonts: `nuggets/font`
+
+- **7.1** TrueType outlines from an OpenType file, drawn as coverage from 0 to 255. No hinting, no layout tables, no color.
+- **7.2** Whole and fixed point numbers only. The same glyph at the same size is always the same picture.
+- **7.3** Composite glyphs have limits on depth and on parts.
+
+```
+Font :: struct {...} // slices of the file
+open       :: proc(file: []u8) -> (f: Font, ok: bool)
+Metrics    :: struct {ascent, descent, line_gap: i32} // in 1/64 pixel, at the given size
+metrics    :: proc(f: ^Font, size: i32) -> Metrics // size: pixels for one em
+glyph_find :: proc(f: ^Font, character: rune) -> u16 // 0 if there is none
+advance    :: proc(f: ^Font, glyph: u16, size: i32) -> i32 // 1/64 pixel
+Picture    :: struct {pixels: []u8, stride, width, height: int, left, top: int} // from the pen on the baseline
+draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> (p: Picture, ok: bool)
+```
