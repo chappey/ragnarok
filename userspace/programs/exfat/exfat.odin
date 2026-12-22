@@ -111,32 +111,38 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		if !writes {
 			return .Refused
 		}
-		return forget_open(g_new.old) if finish(op == .Keep) else .Broken
-	case .Create, .Remove, .Rename, .Make_Directory:
-		if g_new.open {
-			return .Busy
+		if !finish(op == .Keep) {
+			return .Broken
 		}
-		#partial switch op {
-		case .Create:
+		readers_forget(g_new.old)
+	case .Create:
+		error := create(path)
+		if error == .None {
 			g_writer = client
-			return create(path)
-		case .Rename:         return rename(path, name)
-		case .Make_Directory: return make_directory(path)
 		}
+		return error
+	case .Remove:
 		error := remove(path)
-		return forget_open(g_new.old) if error == .None else error
+		if error == .None {
+			readers_forget(g_new.old)
+		}
+		return error
+	case .Rename:         return rename(path, name)
+	case .Make_Directory: return make_directory(path)
 	}
 	return .None
 }
 
 // Whoever has a file open that is gone now reads nothing more of it: its clusters may be another's.
-forget_open :: proc "contextless" (old: File) -> proto.Fs_Error {
+readers_forget :: proc "contextless" (old: File) {
+	if old.first == 0 {
+		return
+	}
 	for &d in g_dirs {
-		if old.first != 0 && d.file.first == old.first {
+		if d.file.first == old.first {
 			d = {}
 		}
 	}
-	return .None
 }
 
 file_size :: proc "contextless" (f: ^File) -> u64 {

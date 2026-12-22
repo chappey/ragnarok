@@ -30,9 +30,13 @@ g_new: struct {
 	was_dirty:    bool,
 }
 
-// Finds what a change is about: the directory, and what `path` names in it if that is there.
+// Finds what a change is about: the directory, and what `path` names in it if that is there. Every
+// change begins here, and there is one at a time.
 change_find :: proc "contextless" (path: string) -> proto.Fs_Error {
 	n := &g_new
+	if n.open {
+		return .Busy
+	}
 	n^ = {next = 2}
 	slash := len(path)
 	for slash > 0 && path[slash - 1] != '/' {
