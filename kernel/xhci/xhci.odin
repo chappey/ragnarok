@@ -26,7 +26,7 @@ Controller :: struct {
 	event_at:     u32,
 	event_cycle:  u32,
 	command:      Reply,
-	lost:         bool, // it did not answer a command
+	lost:         bool, // its command ring does not even stop any more
 	leaving:      bool, // some slot is
 	mutex:        thread.Mutex, // one command at a time
 	slots:        []Slot, // by slot number; 0 is not used
@@ -52,6 +52,7 @@ Slot :: struct {
 @(private)
 Reply :: struct {
 	event:  thread.Event,
+	trb:    u64, // the command that it is to, or 0. Not for transfers
 	code:   u8,
 	slot:   u8,
 	left:   u32, // bytes that were not moved

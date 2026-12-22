@@ -114,6 +114,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	if !d.host.bulk_open(d.host, d.number, into.address, into.packet, into.burst) ||
 	   !d.host.bulk_open(d.host, d.number, out.address, out.packet, out.burst) {
 		attach_failed(d.route, "the disk does not start")
+		d.refused = true
 		return
 	}
 

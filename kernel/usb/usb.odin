@@ -78,7 +78,9 @@ Pipe :: struct {
 	interval: u8, // as the descriptor gives it
 	packet:   u16,
 	burst:    u8, // further packets in the same turn
-	report:   []u8, // where the next one goes
+	reports:  [2][]u8, // where they go, in turn
+	asked:    u32, // reports, since the start
+	taken:    u32, // of those
 	hid:      ^Hid, // what its reports mean, or
 	told:     ^u32, // where a hub's are gathered
 	failed:   bool, // the last one never came, so none is asked for
@@ -125,7 +127,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	if class == CLASS_HUB {
 		hub_start(d, configuration)
-		return true
+		return !d.refused
 	}
 	// A device may be a disk and a keyboard at once, so both drivers look at it.
 	if !configuration_set(d, configuration) {
@@ -134,12 +136,13 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	storage_start(d, configuration)
 	hid_start(d, configuration)
-	return true
+	return !d.refused
 }
 
-// Takes a finished report. Drivers 2.4
+// Takes a finished report, always the oldest that was asked for. Drivers 2.4
 report_arrived :: proc "contextless" (pipe: ^Pipe, bytes: int) {
-	report := pipe.report[:clamp(bytes, 0, len(pipe.report))]
+	report := pipe.reports[pipe.taken % len(pipe.reports)]
+	report = report[:clamp(bytes, 0, len(report))]
 	pipe.failures = 0
 	if pipe.told != nil { // USB 2.0, 11.12.4
 		ports := u32(0)
@@ -147,10 +150,12 @@ report_arrived :: proc "contextless" (pipe: ^Pipe, bytes: int) {
 			ports |= u32(b) << (8 * uint(i))
 		}
 		intrinsics.atomic_or(pipe.told, ports)
+		intrinsics.atomic_store(&pipe.taken, pipe.taken + 1)
 		ports_changed() // whoever looks at them asks for the next report
 		return
 	}
 	hid_report(pipe.hid, report)
+	intrinsics.atomic_store(&pipe.taken, pipe.taken + 1)
 	pipe.host.pipe_ask(pipe.host, pipe)
 }
 

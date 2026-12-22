@@ -21,11 +21,12 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **2.1 Host:** `usb` defines `Host`, a table of procedures that a controller driver fills in: look at and reset a port, address a device, carry transfers, ask for reports, and let go of a device. `xhci` imports `usb`, as `nvme` imports `block`.
 - **2.2 Ports:** one thread looks at every port that reports a change, of controllers and hubs alike. It ends the device that left, waits for the connection to settle, and starts the new one. A device that fails twice is left alone until it is unplugged. Up to five hubs may follow each other, as USB allows.
-- **2.3 Transfers:** control and bulk transfers wait for their answer. One runs at a time for each device, and never on the thread that handles reports. Bulk data stays inside one 64 KiB block of memory. After a bulk transfer that is not `Done`, `bulk_reset` comes before the next. If no answer comes, the endpoint is stopped and only that transfer is lost.
-- **2.4 Reports** do not wait. The controller driver calls `usb.report_arrived` for each finished one; the class driver reads it, pushes events to `input` and asks for the next.
+- **2.3 Transfers:** control and bulk transfers wait for their answer. One runs at a time for each device, and never on the thread that handles reports. Bulk data stays inside one 64 KiB block of memory. After a bulk transfer that is not `Done`, `bulk_reset` comes before the next. If no answer comes in five seconds, the endpoint is stopped, moved past that transfer and used again, so only that one is lost. A disk command is then tried once more.
+- **2.4 Reports** do not wait. The controller driver calls `usb.report_arrived` for each finished one; the class driver reads it, pushes events to `input` and asks for the next. Two are always asked for. If the news of one is lost, the news of the next names a later place in the ring, and both are read then. An idle keyboard says nothing, so nothing else could tell.
 - **2.5 Trust:** a descriptor is read with `Reader`. A length that does not fit ends the parse of that device and no other.
 - **2.6 Leaving:** first all transfers of the device fail and its held keys are let go, then its disks leave `block`, then the controller frees the slot. Only then is its memory used again.
 - **2.7 Memory:** each device has one arena (Foundations 1.1) for its rings, buffers and drivers. The number of devices is fixed at boot.
+- **2.8 Commands** to the controller run one at a time, and each answer names its command. If none comes in five seconds, the command is aborted and the ring goes on behind it. An answer that comes later matches nothing. A device that could not be started because of that is reset and started once more.
 
 ## 3 Input
 

@@ -4,6 +4,7 @@ package xhci
 HALT_MS    :: u64(16) // xHCI 1.2, 5.4.1.1
 HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
 REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
+ABORT_MS   :: u64(10) // our choice: for the answers that come before the ring stops
 RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
 
 // xHCI 1.2, 6.4.6
@@ -40,6 +41,8 @@ GONE       :: u8(0) // ours, as the controller never sends it: the device has le
 DONE       :: u8(1)
 STALLED    :: u8(6)
 DONE_SHORT :: u8(13)
+NOT_ENABLED :: u8(11) // of a command for a slot that is not in use
+RING_STOPPED :: u8(24)
 
 // xHCI 1.2, 4.11.1
 TRB :: struct #packed {
@@ -65,6 +68,10 @@ CRCR   :: u64(0x18)
 DCBAAP :: u64(0x30)
 CONFIG :: u64(0x38)
 PORTSC :: u64(0x400) // 0x10 for each port, from port 1
+
+// xHCI 1.2, 5.4.5
+COMMAND_ABORT   :: u32(1) << 2
+COMMAND_RUNNING :: u32(1) << 3
 
 // xHCI 1.2, 5.4.8
 PORT_CONNECTED :: u32(1) << 0

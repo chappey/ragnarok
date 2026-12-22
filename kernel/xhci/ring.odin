@@ -1,6 +1,7 @@
 #+private
 package xhci
 
+import "base:intrinsics"
 import "kernel:arch"
 import "kernel:klib"
 import "kernel:thread"
@@ -21,7 +22,8 @@ ring_init :: proc "contextless" (r: ^Ring, page: u64) {
 	r^ = {trbs = ([^]TRB)(uintptr(page)), cycle = 1}
 }
 
-ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
+// Returns where the entry is, by which the controller names it in its answer.
+ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) -> u64 {
 	entry := &r.trbs[r.at]
 	entry.param, entry.status = param, status
 	arch.mfence() // the cycle bit hands the entry over, so it goes last
@@ -35,6 +37,7 @@ ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
 		r.at = 0
 		r.cycle ~= 1
 	}
+	return u64(uintptr(entry))
 }
 
 // Where the controller would find the next entry.
@@ -69,7 +72,10 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	code, number := u8(event.status >> 24), u8(event.control >> 24)
 	switch event.control & TRB_TYPE {
 	case TRB_COMMAND_EVENT:
-		reply_give(&c.command, code, number, 0)
+		// Not one that we gave up on, and not the news that the ring has stopped, which names the next command.
+		if code != RING_STOPPED && event.param == intrinsics.atomic_load(&c.command.trb) {
+			reply_give(&c.command, code, number, 0)
+		}
 	case TRB_PORT_EVENT: // xHCI 1.2, 6.4.2.3
 		port_event(c, u8(event.param >> 24))
 	case TRB_TRANSFER_EVENT:
@@ -87,7 +93,18 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 			usb.report_failed(pipe)
 			return
 		}
-		usb.report_arrived(pipe, len(pipe.report) - int(event.status & 0xFF_FFFF))
+		// The ring has nothing but reports, so its entry says which one this is. If it is not the next, we
+		// never heard of those before it, but they are here.
+		at := u32(event.param - u64(uintptr(slot.rings[endpoint].trbs))) / size_of(TRB)
+		taken := pipe.taken
+		skipped := (at + (RING_TRBS - 1) - taken % (RING_TRBS - 1)) % (RING_TRBS - 1)
+		if skipped >= intrinsics.atomic_load(&pipe.asked) - taken {
+			return // of none that we wait for
+		}
+		for _ in 0 ..< skipped {
+			usb.report_arrived(pipe, len(pipe.reports[0]))
+		}
+		usb.report_arrived(pipe, len(pipe.reports[0]) - int(event.status & 0xFF_FFFF))
 	}
 }
 
@@ -105,16 +122,31 @@ reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
 	return false
 }
 
-// Runs one command. An answer that never came might still come and pass for the next, so after that
-// there are no more. xHCI 1.2, 4.6.1
+// Runs one command. xHCI 1.2, 4.6.1
 command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slot: u8, ok: bool) {
 	thread.mutex_lock(&c.mutex)
 	defer thread.mutex_unlock(&c.mutex)
 	if c.lost {
 		return
 	}
+	intrinsics.atomic_store(&c.command.trb, u64(uintptr(&c.commands.trbs[c.commands.at])))
 	ring_push(&c.commands, param, 0, control)
 	doorbell(c, 0, 0)
-	c.lost = !reply_wait(&c.command)
-	return c.command.slot, !c.lost && c.command.code == DONE
+	ok = reply_wait(&c.command) || command_abort(c)
+	intrinsics.atomic_store(&c.command.trb, 0)
+	return c.command.slot, ok && c.command.code == DONE
+}
+
+// Gets the command ring going again after an answer that did not come: the command may hang, or only its
+// answer was lost. The next doorbell starts the ring behind it. True if the answer came after all.
+// xHCI 1.2, 4.6.1.2
+command_abort :: proc "contextless" (c: ^Controller) -> bool {
+	if arch.mmio_read32(c.operational + CRCR) & COMMAND_RUNNING != 0 {
+		arch.mmio_write64(c.operational + CRCR, u64(COMMAND_ABORT))
+		if !klib.mmio_wait32("USB command ring", c.operational + CRCR, COMMAND_RUNNING, 0, REPLY_MS) {
+			c.lost = true // only a reset of the controller, with all its devices, would help
+			return false
+		}
+	}
+	return thread.wait(&c.command.event, arch.tsc_us() + ABORT_MS * 1000)
 }

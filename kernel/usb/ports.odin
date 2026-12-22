@@ -45,6 +45,7 @@ Device :: struct {
 	state:      klib.Arena, // of a Device_State
 	buffer:     []u8, // one page: control data first, then a report for each pipe
 	taken:      int, // bytes of the buffer
+	refused:    bool, // the controller did not do something it should be able to do
 	pipes:      [PIPES_MOST]^Pipe,
 	pipe_count: int,
 	storage:    ^Storage,
@@ -299,6 +300,7 @@ device_pipe :: proc "contextless" (d: ^Device, address, interval: u8, packet: u1
 		burst    = u8(packet >> 11) & 3,
 	}
 	if !d.host.pipe_open(d.host, pipe) {
+		d.refused = true
 		return nil
 	}
 	d.pipes[d.pipe_count] = pipe
@@ -318,6 +320,7 @@ pipe_mend :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 		attach_failed(d.route, "stopped reporting")
 		return
 	}
+	pipe.taken = pipe.asked // what was asked for has gone from the ring
 	pipe.failed = false
 	d.host.pipe_ask(d.host, pipe)
 }

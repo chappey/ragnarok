@@ -144,12 +144,13 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	}
 	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. HID 1.11, 7.2.4
 
+	second := klib.arena_push(&d.memory, size, 64)
 	pipe.hid = device_push(d, Hid)
-	if pipe.hid == nil {
+	if pipe.hid == nil || second == nil {
 		return
 	}
 	pipe.hid.layout = layout
-	pipe.report = free[:size]
+	pipe.reports = {free[:size], second}
 	d.taken = min(d.taken + (size + 63) &~ 63, len(d.buffer))
 	d.host.pipe_ask(d.host, pipe)
 }

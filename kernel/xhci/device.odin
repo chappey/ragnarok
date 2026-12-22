@@ -94,7 +94,13 @@ device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 			command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 		}
 	}
-	command(c, 0, TRB_DISABLE_SLOT | u32(device) << 24) or_return
+	// If only the answer to the first one was lost, the second finds nothing to do. xHCI 1.2, 4.6.4
+	control := TRB_DISABLE_SLOT | u32(device) << 24
+	if _, ok := command(c, 0, control); !ok {
+		if _, ok = command(c, 0, control); !ok && c.command.code != NOT_ENABLED {
+			return false
+		}
+	}
 	c.contexts[device] = 0
 	slot^ = {}
 	return true
@@ -248,6 +254,7 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 	}
 	// An endpoint that is not halted starts its data toggle over only when it is dropped and
 	// added again. xHCI 1.2, 4.6.8
+	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 	input_begin(c, slot, 1 << 0 | 1 << endpoint)
 	input_word(c, slot, 0, 0)^ = 1 << endpoint
 	input_slot(c, slot)
@@ -262,12 +269,17 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 	return ok
 }
 
-// xHCI 1.2, 6.4.1.1
+// Asks for as many reports as there is room for. With two of them, one that we never heard of shows when
+// the other arrives, and the device goes on. xHCI 1.2, 6.4.1.1
 pipe_ask :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
 	c := (^Controller)(host)
 	endpoint := u32(pipe.endpoint) * 2 + 1
 	ring := &c.slots[pipe.device].rings[endpoint]
-	ring_push(ring, u64(uintptr(raw_data(pipe.report))), u32(len(pipe.report)), TRB_NORMAL | TRB_INTERRUPT | TRB_SHORT)
+	for pipe.asked - intrinsics.atomic_load(&pipe.taken) < len(pipe.reports) {
+		report := pipe.reports[pipe.asked % len(pipe.reports)]
+		ring_push(ring, u64(uintptr(raw_data(report))), u32(len(report)), TRB_NORMAL | TRB_INTERRUPT | TRB_SHORT)
+		intrinsics.atomic_store(&pipe.asked, pipe.asked + 1)
+	}
 	doorbell(c, u32(pipe.device), endpoint)
 }
 

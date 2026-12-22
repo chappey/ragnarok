@@ -47,6 +47,7 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	power_ms := u64(head[5]) * 2
 	if !d.host.hub(d.host, d.number, ports, think_time) {
 		attach_failed(route, "the controller refuses the hub")
+		d.refused = true
 		return
 	}
 
@@ -60,8 +61,10 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 	d.hub_pipe.told = &d.hub_told
-	d.hub_pipe.report = d.buffer[d.taken:][:packet & 0x7FF]
-	d.taken += 64
+	for &report in d.hub_pipe.reports {
+		report = d.buffer[d.taken:][:packet & 0x7FF]
+		d.taken += 64
+	}
 
 	for port in 1 ..= ports {
 		request(d, 0x23, SET_FEATURE, PORT_POWER, u16(port))
