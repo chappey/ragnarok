@@ -53,15 +53,13 @@ change_name :: proc "contextless" (name: string) -> proto.Fs_Error {
 	n := &g_new
 	n.exists = false
 	ok: bool
-	if n.length, ok = name_new(name, &n.name); !ok {
+	if n.length, ok = name_utf16(name, &n.name); !ok || !name_allowed(name) {
 		return .Refused
 	}
-	units: [NAME_UNITS_MOST]u16
-	_, n.hash, _ = name_wanted(name, &units)
+	units := n.name
+	n.hash = name_upper(units[:n.length])
 	d := Dir{file = n.parent}
-	for !n.exists && dir_next(&d, &g_entry) {
-		n.exists = name_matches(&g_entry, units[:n.length], n.hash)
-	}
+	n.exists = dir_find(&d, units[:n.length], n.hash)
 	if d.failed {
 		return .Broken
 	}
@@ -114,9 +112,7 @@ append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 		return .Refused
 	}
 	sector := int(v.sector_size)
-	for &byte in s.data.bytes[count:min((count + sector - 1) / sector * sector, proto.FILE_BYTES)] {
-		byte = 0
-	}
+	bytes_clear(s.data.bytes[count:min((count + sector - 1) / sector * sector, proto.FILE_BYTES)])
 	for done := 0; done < count; {
 		within := n.size % u64(v.cluster_bytes)
 		if within == 0 {
@@ -127,10 +123,13 @@ append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 			if !table_set(cluster, ENTRY_END) || (n.last != 0 && !table_set(n.last, cluster)) {
 				return .Broken
 			}
-			n.first, n.last = n.first if n.first != 0 else cluster, cluster
+			if n.first == 0 {
+				n.first = cluster
+			}
+			n.last = cluster
 		}
 		part := min(count - done, int(u64(v.cluster_bytes) - within))
-		at := v.heap_start + u64(n.last - 2) * u64(v.cluster_bytes / v.sector_size) + within / u64(sector)
+		at := cluster_sector(n.last) + within / u64(sector)
 		if !sectors_write(at, u32((part + sector - 1) / sector), done) {
 			return .Broken
 		}
@@ -149,8 +148,7 @@ finish :: proc "contextless" (keep: bool) -> bool {
 	}
 	n.open = false
 	if keep {
-		caches_write() or_return
-		disk_flush() or_return
+		caches_flush() or_return
 		file_name() or_return
 		if n.exists {
 			old_free() or_return
@@ -200,6 +198,11 @@ caches_write :: proc "contextless" () -> bool {
 	return true
 }
 
+// Returns once every change so far would survive a power cut.
+caches_flush :: proc "contextless" () -> bool {
+	return caches_write() && disk_flush()
+}
+
 // -- Clusters --
 
 table_set :: proc "contextless" (cluster, next: u32) -> bool {
@@ -219,19 +222,12 @@ table_write :: proc "contextless" () -> bool {
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#71-allocation-bitmap-directory-entry
 bitmap_find :: proc "contextless" () -> bool {
-	root := root_file()
-	for offset := u64(0); ; offset += ENTRY_BYTES {
-		count := chain_read(&root, offset, 0, ENTRY_BYTES) or_return
-		type := s.data.bytes[0]
-		if count == 0 || type == TYPE_END {
-			return false
-		}
-		if type == TYPE_BITMAP {
-			entry := (^Upcase_Entry)(&s.data.bytes[0]) // both have these fields at the same place
-			g_new.bitmap = {first = entry.first, size = entry.bytes}
-			return entry.bytes >= (u64(g_volume.clusters) + 7) / 8
-		}
+	entry := root_entry_find(TYPE_BITMAP)
+	if entry == nil || entry.bytes < (u64(g_volume.clusters) + 7) / 8 {
+		return false
 	}
+	g_new.bitmap = {first = entry.first, size = entry.bytes}
+	return true
 }
 
 // The byte that has the bit of a cluster.
@@ -307,7 +303,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 	if cluster == 0 {
 		return
 	}
-	return v.heap_start + u64(cluster - 2) * u64(v.cluster_bytes / v.sector_size) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
+	return cluster_sector(cluster) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
 }
 
 // Finds unused entries in a row for a new set. The directory grows if it has to.
@@ -387,38 +383,33 @@ parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
 		}
 		p.contiguous, p.at_cluster = false, 0
 	}
-	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_write() || !disk_flush() || (last != 0 && !table_set(last, cluster)) {
+	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_flush() {
+		return .Broken
+	}
+	if last != 0 && !table_set(last, cluster) {
 		return .Broken
 	}
 	if !p.is_root {
 		set, ok := set_read(n.above)
-		if !ok || !caches_write() || !disk_flush() {
+		if !ok || !caches_flush() {
 			return .Broken
 		}
 		p.first = p.first if last != 0 else cluster
 		p.size = end + u64(v.cluster_bytes)
 		p.valid = p.size
-		stream := (^Stream_Entry)(&set[ENTRY_BYTES])
-		stream.flags = FLAG_ALLOCATION
-		stream.first, stream.bytes, stream.valid_bytes = p.first, p.size, p.size
+		set_contents(set, p.first, p.size)
 		if !set_write(n.above, set) {
 			return .Broken
 		}
-		for &byte in s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST] {
-			byte = 0
-		}
+		bytes_clear(s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST])
 	}
 	return .None
 }
 
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
-	v := &g_volume
-	for &byte in s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST] {
-		byte = 0
-	}
-	sectors := u64(v.cluster_bytes / v.sector_size)
-	for i in 0 ..< sectors {
-		sectors_write(v.heap_start + u64(cluster - 2) * sectors + i, 1, SECTOR_AT) or_return
+	bytes_clear(s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST])
+	for i in 0 ..< u64(g_volume.cluster_bytes / g_volume.sector_size) {
+		sectors_write(cluster_sector(cluster) + i, 1, SECTOR_AT) or_return
 	}
 	return true
 }
@@ -431,12 +422,13 @@ g_set: [SET_ENTRIES_MOST * ENTRY_BYTES]u8
 // Its bytes stay until the next one is read or made.
 set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 	p := p
+	size := u64(g_volume.sector_size)
 	set = g_set[:p.entries * ENTRY_BYTES]
 	for done := 0; done < len(set); { // by way of what set_write also uses, as the start may hold a file
 		offset := u64(p.index) * ENTRY_BYTES + u64(done)
 		sector := sector_find(&p.parent, offset) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
-		done += copy(set[done:], s.data.bytes[SECTOR_AT + int(offset % u64(g_volume.sector_size)):][:g_volume.sector_size - u32(offset % u64(g_volume.sector_size))])
+		done += copy(set[done:], s.data.bytes[SECTOR_AT:][offset % size:size])
 	}
 	return set, len(set) >= 3 * ENTRY_BYTES && set[0] == TYPE_FILE && set[ENTRY_BYTES] == TYPE_STREAM
 }
@@ -444,17 +436,22 @@ set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 // Makes the first entries of a set with the name of the change.
 set_make :: proc "contextless" (attributes: u16) -> []u8 {
 	set := g_set[:name_entries() * ENTRY_BYTES]
-	for &byte in set {
-		byte = 0
-	}
+	bytes_clear(set)
 	(^File_Entry)(&set[0])^ = {
 		type = TYPE_FILE, attributes = attributes,
 		created = date(), modified = date(), accessed = date(),
 		created_zone = UTC, modified_zone = UTC, accessed_zone = UTC,
 	}
-	(^Stream_Entry)(&set[ENTRY_BYTES])^ = {type = TYPE_STREAM, flags = FLAG_ALLOCATION}
+	set[ENTRY_BYTES] = TYPE_STREAM
 	set_name(set)
 	return set
+}
+
+// Says where the contents are: all of them written, and chained by the table.
+set_contents :: proc "contextless" (set: []u8, first: u32, bytes: u64) {
+	stream := (^Stream_Entry)(&set[ENTRY_BYTES])
+	stream.flags = FLAG_ALLOCATION
+	stream.first, stream.bytes, stream.valid_bytes = first, bytes, bytes
 }
 
 set_name :: proc "contextless" (set: []u8) {
@@ -473,14 +470,7 @@ set_write :: proc "contextless" (p: Dir_Slot, set: []u8) -> bool {
 	p := p
 	file := (^File_Entry)(&set[0])
 	file.secondary = u8(len(set) / ENTRY_BYTES - 1)
-	file.checksum = 0
-	sum := u16(0)
-	for byte, i in set {
-		if i != 2 && i != 3 {
-			sum = sum_16(sum, byte)
-		}
-	}
-	file.checksum = sum
+	file.checksum = set_sum(set)
 	start, size := u64(p.index) * ENTRY_BYTES, u64(g_volume.sector_size)
 	for end := start + u64(len(set)); end > start; {
 		from := max(start, (end - 1) / size * size)
@@ -522,12 +512,11 @@ file_name :: proc "contextless" () -> bool {
 	} else {
 		set = set_make(0)
 	}
-	file, stream := (^File_Entry)(&set[0]), (^Stream_Entry)(&set[ENTRY_BYTES])
+	file := (^File_Entry)(&set[0])
 	file.attributes |= ATTR_ARCHIVE
 	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
 	file.accessed, file.accessed_zone = file.modified, UTC
-	stream.flags = FLAG_ALLOCATION
-	stream.first, stream.bytes, stream.valid_bytes = n.first, n.size, n.size
+	set_contents(set, n.first, n.size)
 	return set_write(n.slot, set)
 }
 
@@ -537,29 +526,14 @@ date :: proc "contextless" () -> u32 {
 	return (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
 }
 
-// The name as UTF-16. False if no file may have it.
+// False if no file may have that name.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#773-filename-field
-name_new :: proc "contextless" (name: string, units: ^[NAME_UNITS_MOST]u16) -> (length: int, ok: bool) {
-	if name == "" || name == "." || name == ".." {
-		return
-	}
+name_allowed :: proc "contextless" (name: string) -> bool {
 	for r in name {
-		c := u32(r)
 		switch r {
 		case 0 ..< ' ', '"', '*', '/', ':', '<', '>', '?', '\\', '|', 0xFFFD: // the last for broken UTF-8
-			return
+			return false
 		}
-		count := 2 if c >= 0x10000 else 1
-		if length + count > NAME_UNITS_MOST {
-			return
-		}
-		if count == 2 {
-			units[length] = u16(0xD800 + (c - 0x10000) >> 10)
-			units[length + 1] = u16(0xDC00 + (c - 0x10000) & 0x3FF)
-		} else {
-			units[length] = u16(c)
-		}
-		length += count
 	}
-	return length, true
+	return name != "" && name != "." && name != ".."
 }

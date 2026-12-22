@@ -34,7 +34,7 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	if !n.exists {
 		return .Not_Found
 	}
-	old, old_name := n.slot, (n.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
+	old, old_name_end := n.slot, name_entries()
 	if n.attributes & ATTR_READ_ONLY != 0 {
 		return .Refused
 	}
@@ -54,7 +54,7 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 		}
 	}
 	// Entries behind the name also belong to it, and move along.
-	n.entries = name_entries() + old.entries - 2 - old_name
+	n.entries = name_entries() + old.entries - old_name_end
 	if n.entries > SET_ENTRIES_MOST {
 		return .Refused
 	}
@@ -67,11 +67,10 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	}
 	old.parent = n.parent // it may have grown
 	set, ok := set_read(old)
-	if !ok || !caches_write() || !disk_flush() {
+	if !ok || !caches_flush() {
 		return .Broken
 	}
-	from, to := (2 + old_name) * ENTRY_BYTES, name_entries() * ENTRY_BYTES
-	copy(g_set[to:], set[from:])
+	copy(g_set[name_entries() * ENTRY_BYTES:], set[old_name_end * ENTRY_BYTES:])
 	set = g_set[:n.entries * ENTRY_BYTES]
 	set_name(set)
 	return .None if set_write(n.slot, set) && set_remove(old) && change_end() else .Broken
@@ -98,13 +97,10 @@ make_directory :: proc "contextless" (path: string) -> proto.Fs_Error {
 		change_end()
 		return error
 	}
-	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_write() || !disk_flush() {
+	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_flush() {
 		return .Broken
 	}
 	set := set_make(ATTR_DIRECTORY)
-	stream := (^Stream_Entry)(&set[ENTRY_BYTES])
-	stream.first = cluster
-	stream.bytes = u64(g_volume.cluster_bytes)
-	stream.valid_bytes = stream.bytes
+	set_contents(set, cluster, u64(g_volume.cluster_bytes))
 	return .None if set_write(n.slot, set) && change_end() else .Broken
 }

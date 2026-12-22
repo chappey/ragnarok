@@ -96,12 +96,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 				continue
 			}
 			e.index, e.entries, e.attributes = d.index - 1, 1 + int(f.secondary), f.attributes
-			set = {left = int(f.secondary), want = f.checksum, attributes = f.attributes}
-			for byte, i in raw {
-				if i != 2 && i != 3 { // the checksum itself
-					set.sum = sum_16(set.sum, byte)
-				}
-			}
+			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes}
 		case type == TYPE_IN_USE:
 			d.failed = true
 		case type & TYPE_IN_USE != 0 && type & (TYPE_SECONDARY | TYPE_BENIGN) == 0:
@@ -191,9 +186,8 @@ name_utf8 :: proc "contextless" (e: ^Entry, into: []u8) -> (count: int) {
 	return
 }
 
-// A name as it is looked for: upper-case UTF-16, and its hash. False if no entry can have it.
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#764-namehash-field
-name_wanted :: proc "contextless" (name: string, units: ^[NAME_UNITS_MOST]u16) -> (length: int, hash: u16, ok: bool) {
+// A name as UTF-16. False if it is too long for any entry.
+name_utf16 :: proc "contextless" (name: string, units: ^[NAME_UNITS_MOST]u16) -> (length: int, ok: bool) {
 	for r in name {
 		c := u32(r)
 		pair := [2]u16{u16(c), 0}
@@ -206,16 +200,22 @@ name_wanted :: proc "contextless" (name: string, units: ^[NAME_UNITS_MOST]u16) -
 		if length + count > NAME_UNITS_MOST {
 			return
 		}
-		for u in pair[:count] {
-			up := g_upcase[u]
-			units[length] = up
-			length += 1
-			hash = sum_16(sum_16(hash, u8(up)), u8(up >> 8))
-		}
+		length += copy(units[length:], pair[:count])
 	}
-	return length, hash, true
+	return length, true
 }
 
+// Turns a name into upper case, as it is looked for, and returns the hash of that.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#764-namehash-field
+name_upper :: proc "contextless" (units: []u16) -> (hash: u16) {
+	for &u in units {
+		u = g_upcase[u]
+		hash = sum_16(sum_16(hash, u8(u)), u8(u >> 8))
+	}
+	return
+}
+
+// The name in `units` is in upper case.
 name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool {
 	if e.length != len(units) || e.hash != hash {
 		return false
@@ -226,6 +226,16 @@ name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool 
 		}
 	}
 	return true
+}
+
+// Looks on in a directory for a name in upper case. If it is there, g_entry has it.
+dir_find :: proc "contextless" (d: ^Dir, units: []u16, hash: u16) -> bool {
+	for dir_next(d, &g_entry) {
+		if name_matches(&g_entry, units, hash) {
+			return true
+		}
+	}
+	return false
 }
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
@@ -243,14 +253,9 @@ open :: proc "contextless" (path: string) -> proto.Fs_Error {
 			continue
 		}
 		units: [NAME_UNITS_MOST]u16
-		length, hash, found := name_wanted(name, &units)
-		if found {
-			found = false
-			for !found && dir_next(&g_dir, &g_entry) {
-				found = name_matches(&g_entry, units[:length], hash)
-			}
-		}
-		if !found {
+		length, ok := name_utf16(name, &units)
+		hash := name_upper(units[:length])
+		if !ok || !dir_find(&g_dir, units[:length], hash) {
 			return .Broken if g_dir.failed else .Not_Found
 		}
 		g_above = {g_dir.file, g_entry.index, g_entry.entries}

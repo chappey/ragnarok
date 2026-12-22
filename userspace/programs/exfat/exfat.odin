@@ -258,6 +258,11 @@ table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 	return &([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per], true
 }
 
+// The first sector of a cluster.
+cluster_sector :: proc "contextless" (cluster: u32) -> u64 {
+	return g_volume.heap_start + u64(cluster - 2) * u64(g_volume.cluster_bytes / g_volume.sector_size)
+}
+
 // The cluster that is number `index` of the file; 0 if its chain ends before that.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6342-nofatchain-field
 chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok: bool) {
@@ -306,7 +311,7 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 			break
 		}
 		within := int(at % u64(v.cluster_bytes))
-		sector := v.heap_start + u64(cluster - 2) * u64(v.cluster_bytes / v.sector_size) + u64(within / sector_size)
+		sector := cluster_sector(cluster) + u64(within / sector_size)
 		skip := within % sector_size
 		// A disk can only write at multiples of 512.
 		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
@@ -336,32 +341,16 @@ read :: proc "contextless" (file: ^File, offset: u64, length: int) -> (count: in
 	if count != written {
 		return count, false
 	}
-	for &byte in s.data.bytes[written:want] {
-		byte = 0
-	}
+	bytes_clear(s.data.bytes[written:want])
 	return want, true
 }
 
 // Loads the up-case table that the root directory names into g_upcase.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#725-up-case-table
 upcase_open :: proc "contextless" () -> bool {
-	root := root_file()
-	entry: ^Upcase_Entry
-	for offset := u64(0); entry == nil; offset += ENTRY_BYTES {
-		at := int(offset % u64(g_volume.sector_size))
-		if offset >= root.size {
-			return false
-		}
-		if at == 0 {
-			count := chain_read(&root, offset, SECTOR_AT, int(g_volume.sector_size)) or_return
-			if count == 0 {
-				return false
-			}
-		}
-		switch s.data.bytes[SECTOR_AT + at] {
-		case TYPE_END:    return false
-		case TYPE_UPCASE: entry = (^Upcase_Entry)(&s.data.bytes[SECTOR_AT + at])
-		}
+	entry := root_entry_find(TYPE_UPCASE)
+	if entry == nil {
+		return false
 	}
 	bytes, want := entry.bytes, entry.checksum
 	if bytes == 0 || bytes % 2 != 0 || bytes > UPCASE_BYTES_MOST {
@@ -413,4 +402,33 @@ upcase_open :: proc "contextless" () -> bool {
 
 root_file :: proc "contextless" () -> File {
 	return {first = g_volume.root, size = DIR_BYTES_MOST, is_directory = true, is_root = true}
+}
+
+// The entry of the root directory for the bitmap or the up-case table, which have the same fields at the
+// same place. It lies at SECTOR_AT. Nil if there is none.
+root_entry_find :: proc "contextless" (type: u8) -> ^Upcase_Entry {
+	root := root_file()
+	for offset := u64(0); offset < root.size; offset += ENTRY_BYTES {
+		at := int(offset % u64(g_volume.sector_size))
+		if at == 0 {
+			count, ok := chain_read(&root, offset, SECTOR_AT, int(g_volume.sector_size))
+			if !ok || count == 0 {
+				return nil
+			}
+		}
+		entry := (^Upcase_Entry)(&s.data.bytes[SECTOR_AT + at])
+		if entry.type == type {
+			return entry
+		}
+		if entry.type == TYPE_END {
+			return nil
+		}
+	}
+	return nil
+}
+
+bytes_clear :: proc "contextless" (bytes: []u8) {
+	for &byte in bytes {
+		byte = 0
+	}
 }

@@ -134,3 +134,13 @@ sum_32 :: proc "contextless" (sum: u32, byte: u8) -> u32 {
 sum_16 :: proc "contextless" (sum: u16, byte: u8) -> u16 {
 	return (sum >> 1 | sum << 15) + u16(byte)
 }
+
+// Of an entry set, or the first entry of one. The two bytes of the checksum itself do not count.
+set_sum :: proc "contextless" (set: []u8) -> (sum: u16) {
+	for byte, i in set {
+		if i != 2 && i != 3 {
+			sum = sum_16(sum, byte)
+		}
+	}
+	return
+}
