@@ -24,6 +24,8 @@ Ink :: enum u8 {
 	Mark, // at the end of the prompt
 	Error,
 	Folder,
+	Match, // what a pattern found
+	Quiet, // what stands beside it
 }
 
 Glyph :: bit_field u32 {
@@ -296,6 +298,8 @@ lines_draw :: proc "contextless" () {
 		.Mark   = theme.OK,
 		.Error  = theme.ERR,
 		.Folder = theme.ACCENT,
+		.Match  = theme.WARN,
+		.Quiet  = theme.MUTED_HI,
 	}
 	number, row := view_start()
 	for ; number < g_line_count && row < g_grid.rows; number += 1 {

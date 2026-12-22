@@ -115,6 +115,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **9.9** Tab finishes the word before the cursor, or lists what it could become: a tool or app, an option, or a file or folder of any volume, whichever the registry says can stand there (22). Behind `|` those are the stream tools. A name with a space gets quotes. Names that a US keyboard cannot type are left out.
 - **9.10** The keys in a line are those of readline. The last 256 lines are kept until the terminal closes. Control-R looks back through them for what is typed then, and once more goes further back; Enter runs what was found, Control-G gives up, and any other key edits it. Control-L clears the screen.
 - **9.11** At least 2000 lines can be looked at again, with Shift and Page Up or Page Down and with the wheel, also those from before Control-L. The view stays where it is while more is printed, and any key that types goes back to the end.
+- **9.12** In a window, folders and what `grep` found have a color of their own. The terminal adds it as it draws, by looking for the pattern of the line once more, so no tool knows of it and nothing but plain text gets into a pipe, a file or COM1.
 
 ## 10 TLS: `userspace/programs/net/tls.odin`
 
@@ -265,4 +266,4 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.4** What a tool needs is a fact for whoever grants, and not a grant: the registry gives nobody anything. A line can only do what its terminal, or whoever else runs it, holds itself (Security 3.1).
 - **22.5** An option is one letter behind `-`, of which several can stand together, or a word behind `--`. A value follows as the next word, or joined to its letter. `--` ends the options. If a tool has none, a word with `-` in front is an argument.
 - **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
-- **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it, and never get into a pipe, a file or COM1.
+- **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it (9.12), and never get into a pipe, a file or COM1.

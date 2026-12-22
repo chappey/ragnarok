@@ -137,10 +137,9 @@ command_ls :: proc "contextless" (args: []string) {
 		for _ in len(size) ..< 12 {
 			out_putc(' ')
 		}
+		out_color(.Quiet)
 		out_puts(size, "  ")
-		if g_walk.is_directory {
-			out_color(.Folder)
-		}
+		out_color(.Folder if g_walk.is_directory else .Plain)
 		out_text(g_walk.shown[:g_walk.shown_count])
 		out_color(.Plain)
 		out_putc('\n')

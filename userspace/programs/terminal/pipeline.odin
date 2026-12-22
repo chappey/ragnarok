@@ -184,6 +184,9 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 				g_walk = {}
 			}
 		}
+		if number == len(programs) - 1 {
+			highlight_begin(id if known else .Help, words, g_names && number == 0)
+		}
 		proto.run_end()
 		g_stages[number] = {words = words}
 		g_stage_count += 1
@@ -298,6 +301,7 @@ stages_end :: proc "contextless" () {
 		}
 	}
 	drain()
+	highlight_end()
 	g_stopping = false
 	g_stage_count, g_run_id = 0, 0
 	pipe_close(&g_feed)
@@ -409,7 +413,7 @@ drain :: proc "contextless" () -> (moved: bool) {
 		if g_saving {
 			save_put(data)
 		} else {
-			show_text(data)
+			highlight_show(data)
 		}
 		ready -= u64(len(data))
 		g_drained += u64(len(data))
