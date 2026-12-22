@@ -27,12 +27,19 @@ folder_start :: proc "contextless" () {
 
 // The connection to its volume, or nil.
 files_of :: proc "contextless" (p: ^Path) -> ^proto.Files {
+	f := volume_find(p.volume)
+	if f == nil {
+		error_write("No volume with that number, or none that can be read\n")
+	}
+	return f
+}
+
+volume_find :: proc "contextless" (number: u32) -> ^proto.Files {
 	for &f in g_files {
-		if f.channel != nil && f.volume == p.volume {
+		if f.channel != nil && f.volume == number {
 			return &f
 		}
 	}
-	error_write("No volume with that number, or none that can be read\n")
 	return nil
 }
 
@@ -41,6 +48,10 @@ path_text :: proc "contextless" (p: ^Path) -> string {
 }
 
 path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
+	return path_read(p, text) || error_write("That path is too long\n")
+}
+
+path_read :: proc "contextless" (p: ^Path, text: string) -> bool {
 	rest := text
 	digits := 0
 	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
@@ -70,9 +81,7 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 				}
 			}
 		case:
-			if !path_add(p, part) {
-				return error_write("That path is too long\n")
-			}
+			path_add(p, part) or_return
 		}
 	}
 	return true
@@ -130,11 +139,12 @@ cut_at :: proc "contextless" (text: string, mark: u8) -> (before, after: string)
 	return text, ""
 }
 
+lower :: proc "contextless" (c: u8) -> u8 {
+	return c + 32 if c >= 'A' && c <= 'Z' else c
+}
+
 // Whether a name fits a pattern with * and ?. Letters of ASCII match in either case, as names do.
 name_fits :: proc "contextless" (pattern, name: string) -> bool {
-	lower :: proc "contextless" (c: u8) -> u8 {
-		return c + 32 if c >= 'A' && c <= 'Z' else c
-	}
 	p, n := 0, 0
 	star, star_n := -1, 0
 	for n < len(name) {

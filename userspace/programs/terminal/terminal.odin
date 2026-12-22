@@ -86,11 +86,15 @@ prompt :: proc "contextless" () {
 
 line_read :: proc "contextless" () -> line.Result {
 	for {
-		result := line.edit(&g_line, key_next())
+		key := key_next()
+		result := line.edit(&g_line, key)
 		if result == .Clear {
 			screen_clear()
 			prompt()
 			line.redraw(&g_line)
+		}
+		if key == '\t' {
+			complete()
 		}
 		line.draw(&g_line, out_putc)
 		if result == .Done || result == .Cancelled {

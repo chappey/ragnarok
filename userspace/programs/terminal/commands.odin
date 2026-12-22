@@ -82,7 +82,7 @@ help_row :: proc "contextless" (entry: ^tool.Entry) {
 	buffer: [128]u8
 	usage := tool.usage(entry, buffer[:])
 	out_puts("  ", entry.name, " ", usage)
-	for _ in len(entry.name) + len(usage) ..< 30 {
+	for _ in len(entry.name) + len(usage) ..< 36 {
 		out_putc(' ')
 	}
 	out_puts("  ", entry.about, "\n")
@@ -104,7 +104,7 @@ help_entry :: proc "contextless" (name: string) {
 	for flag in entry.flags {
 		start := "      -" if len(flag.name) == 1 else "      --"
 		out_puts(start, flag.name, " ", flag.value)
-		for _ in len(start) + len(flag.name) + len(flag.value) ..< 30 {
+		for _ in len(start) + len(flag.name) + len(flag.value) ..< 36 {
 			out_putc(' ')
 		}
 		out_puts("   ", flag.about, "\n")

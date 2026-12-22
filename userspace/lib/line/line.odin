@@ -7,13 +7,15 @@ package line
 
 BYTES_MOST :: 256 // our choice
 @(private)
-LINES_MOST :: 16 // our choice
+LINES_MOST :: 256 // our choice
 
 // A key is one byte: a character, a control code as readline names it, or a character plus ALT. Arrows
 // and the like arrive as the control code that does the same.
 ALT :: u8(0x80)
 @(private)
 CONTROL :: u8(0x1F) // what a letter keeps of itself together with Control
+@(private)
+ESCAPE :: u8(0x1B)
 
 Result :: enum u8 {
 	None,
@@ -35,8 +37,21 @@ Editor :: struct {
 	lines:      int, // number of the next line
 	looking:    int, // number of the line on show; `lines` is the new one
 	draft:      Text, // the new one, while an older one is on show
-	shown:      Text, // what draw has put out
+	shown:      View, // what draw has put out
 	shown_at:   int,
+	// While looking for an older line by a part of it
+	searching:  bool,
+	missing:    bool, // no line further back has it
+	query:      Text,
+	found:      int, // number of the line on show, or where to look from
+	origin:     Text, // what was typed before
+}
+
+// A line, and in front of it what is looked for.
+@(private)
+View :: struct {
+	bytes: [2 * BYTES_MOST + 16]u8,
+	count: int,
 }
 
 text :: proc "contextless" (e: ^Editor) -> string {
@@ -47,6 +62,7 @@ text :: proc "contextless" (e: ^Editor) -> string {
 begin :: proc "contextless" (e: ^Editor) {
 	e.count, e.at = 0, 0
 	e.looking = e.lines
+	e.searching = false
 	redraw(e)
 }
 
@@ -56,6 +72,9 @@ redraw :: proc "contextless" (e: ^Editor) {
 }
 
 edit :: proc "contextless" (e: ^Editor, key: u8) -> Result {
+	if e.searching && search_key(e, key) {
+		return .None
+	}
 	switch key {
 	case '\r', '\n':
 		e.at = e.count
@@ -93,6 +112,7 @@ edit :: proc "contextless" (e: ^Editor, key: u8) -> Result {
 		}
 	case CONTROL & 'P': look(e, e.looking - 1)
 	case CONTROL & 'N': look(e, e.looking + 1)
+	case CONTROL & 'R': search_begin(e)
 	case ' ' ..= '~':  insert(e, key)
 	}
 	return .None
@@ -100,22 +120,100 @@ edit :: proc "contextless" (e: ^Editor, key: u8) -> Result {
 
 // Puts out what changed since the last call, as characters and backspaces only.
 draw :: proc "contextless" (e: ^Editor, put: proc "contextless" (c: u8)) {
+	v: View
+	if e.searching {
+		v.count = copy(v.bytes[:], "(nothing older: " if e.missing else "(search: ")
+		v.count += copy(v.bytes[v.count:], e.query.bytes[:e.query.count])
+		v.count += copy(v.bytes[v.count:], ") ")
+	}
+	at := v.count + e.at
+	v.count += copy(v.bytes[v.count:], e.bytes[:e.count])
 	same := 0
-	for same < min(e.count, e.shown.count) && e.bytes[same] == e.shown.bytes[same] {
+	for same < min(v.count, e.shown.count) && v.bytes[same] == e.shown.bytes[same] {
 		same += 1
 	}
-	if same < max(e.count, e.shown.count) {
+	if same < max(v.count, e.shown.count) {
 		draw_move(e, same, put)
-		for c in e.bytes[same:e.count] {
+		for c in v.bytes[same:v.count] {
 			put(c)
 		}
-		for _ in e.count ..< e.shown.count {
+		for _ in v.count ..< e.shown.count {
 			put(' ')
 		}
-		e.shown_at = max(e.count, e.shown.count)
-		e.shown = e.line
+		e.shown_at = max(v.count, e.shown.count)
+		e.shown = v
 	}
-	draw_move(e, e.at, put)
+	draw_move(e, at, put)
+}
+
+// Puts `with` in place of what is from `from` up to the cursor. False if there is no room.
+replace :: proc "contextless" (e: ^Editor, from: int, with: string) -> bool {
+	if e.count - (e.at - from) + len(with) > len(e.bytes) {
+		return false
+	}
+	remove(e, from, e.at)
+	for i in 0 ..< len(with) {
+		insert(e, with[i])
+	}
+	return true
+}
+
+@(private)
+search_begin :: proc "contextless" (e: ^Editor) {
+	if e.looking == e.lines {
+		e.draft = e.line
+	}
+	e.searching, e.missing = true, false
+	e.origin, e.query.count, e.found = e.line, 0, e.lines - 1
+}
+
+// False if the key ends the search and does what it always does, with the line that was found.
+@(private)
+search_key :: proc "contextless" (e: ^Editor, key: u8) -> bool {
+	switch key {
+	case CONTROL & 'R':
+		search(e, e.found - 1, other = true)
+	case CONTROL & 'H', 0x7F: // looks from the newest again
+		e.query.count = max(e.query.count - 1, 0)
+		search(e, e.lines - 1)
+	case ' ' ..= '~':
+		if e.query.count < len(e.query.bytes) {
+			e.query.bytes[e.query.count] = key
+			e.query.count += 1
+		}
+		search(e, e.found)
+	case CONTROL & 'G', ESCAPE:
+		e.line, e.at, e.looking = e.origin, e.origin.count, e.lines
+		e.searching = false
+	case:
+		e.searching = false
+		return false
+	}
+	return true
+}
+
+// Shows the newest line up to number `from` that has the query in it, or the newest `other` than now.
+@(private)
+search :: proc "contextless" (e: ^Editor, from: int, other := false) {
+	query := e.query.bytes[:e.query.count]
+	e.missing = false
+	if len(query) == 0 {
+		e.line, e.at = e.origin, e.origin.count
+		return
+	}
+	for number := from; number >= max(e.lines - LINES_MOST, 0); number -= 1 {
+		older := &e.history[number % LINES_MOST]
+		if other && string(older.bytes[:older.count]) == text(e) {
+			continue
+		}
+		for at in 0 ..= older.count - len(query) {
+			if string(older.bytes[at:][:len(query)]) == string(query) {
+				e.line, e.at, e.looking, e.found = older^, at, number, number
+				return
+			}
+		}
+	}
+	e.missing = true
 }
 
 // Going right means printing what is already there.
