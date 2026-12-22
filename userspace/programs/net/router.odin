@@ -86,17 +86,31 @@ solicit :: proc "contextless" (from, target: Address) {
 	if !packet_begin_from(&p, from, to, mac, PROTOCOL_ICMPV6, 255) {
 		return
 	}
+	neighbor_send(&p, SOLICIT, 0, target, 1 if from != {} else 0)
+}
+
+// Says that an address is ours: to whoever asked, or to all if that was nobody.
+advertise :: proc "contextless" (target, to: Address, mac: [6]u8) {
+	p: Packet
+	if packet_begin_from(&p, target, to, mac, PROTOCOL_ICMPV6, 255) {
+		neighbor_send(&p, ADVERTISE, 0x60 if to != ALL_NODES else 0x20, target, 2) // solicited, override
+	}
+}
+
+// The two messages differ in their flags, and in the option with our MAC address, which 0 leaves out.
+// https://www.rfc-editor.org/rfc/rfc4861.html#section-4.3, and 4.4
+neighbor_send :: proc "contextless" (p: ^Packet, type, flags: u8, target: Address, option: u8) {
 	intrinsics.mem_zero(raw_data(p.body), 32)
 	target := target
-	p.body[0] = SOLICIT
+	p.body[0], p.body[4] = type, flags
 	copy(p.body[8:], target[:])
 	length := 24
-	if from != {} {
-		p.body[24], p.body[25] = 1, 1 // our MAC address follows
+	if option != 0 {
+		p.body[24], p.body[25] = option, 1
 		copy(p.body[26:], g_card.mac[:])
 		length = 32
 	}
-	packet_send(&p, length)
+	packet_send(p, length)
 }
 
 ndp_in :: proc "contextless" (from: Address, body: []u8) {
@@ -134,23 +148,17 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 			}
 			return
 		}
-		if has_mac && from != {} {
-			neighbor_learn(from, mac)
+		if from == {} {
+			mac, _ = neighbor_mac(ALL_NODES)
+			advertise(target, ALL_NODES, mac)
+			return
 		}
-		p: Packet
-		answer_to := from if from != {} else ALL_NODES
-		if !has_mac || from == {} {
+		if has_mac {
+			neighbor_learn(from, mac)
+		} else {
 			mac, _ = neighbor_mac(ALL_NODES)
 		}
-		if packet_begin_from(&p, target, answer_to, mac, PROTOCOL_ICMPV6, 255) {
-			intrinsics.mem_zero(raw_data(p.body), 32)
-			p.body[0] = ADVERTISE
-			p.body[4] = 0x60 if from != {} else 0x20 // solicited, override
-			copy(p.body[8:], target[:])
-			p.body[24], p.body[25] = 2, 1
-			copy(p.body[26:], g_card.mac[:])
-			packet_send(&p, 32)
-		}
+		advertise(target, from, mac)
 	case ROUTER_ADVERTISE:
 		if len(body) >= 16 && from[0] == 0xFE && from[1] & 0xC0 == 0x80 {
 			router_in(from, body)
