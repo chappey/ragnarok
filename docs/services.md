@@ -83,7 +83,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 7 Tools: `userspace/programs/tools`
 
-- **7.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A tool turns bytes into bytes. It has no path, no disk and no other tool; the terminal feeds it the files that a line names.
+- **7.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A stream tool turns bytes into bytes. It has no path, no disk and no other tool; the terminal feeds it the files that a line names.
 - **7.2** All are one image. Each stage of a line is a program of its own, started for that line.
 - **7.3** Two neighbours share one pipe: 64 KiB, a count from each side, and the name of the file that is in it. Files go one after another, so each tool can treat them apart. A reader can leave a file early, or want nothing more at all, and the writer then stops.
 - **7.4** The terminal keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was.
@@ -105,7 +105,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 ## 9 Terminal: `terminal`
 
 - **9.1** Each window is a program of its own. One more, without a window, talks through COM1, so the machine can be used without a screen.
-- **9.2** `help` lists the commands. `run [options] <program> [args...]` starts a program in a window. It gets what the options name ([program.md](program.md) 1.3) and nothing else. A program is a name in `/PROGRAMS/`, or a path.
+- **9.2** `help` lists all tools and apps, and `help <name>` tells what the registry knows of one (22). An app opens by its name with the files or the folder behind it. `run [options] <program> [args...]` starts a program in a window. It gets what the options name ([program.md](program.md) 1.3) and nothing else. A program is a name in `/PROGRAMS/`, or a path.
 - **9.3** Up to four parts with `|` between them, of which the first can be any command and any can be a program that reads and writes streams, given by its path, and `> path` at the end. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
 - **9.4** A path is `name`, `folder/name`, `/name` from the top of the partition, or `1:/name` from the top of partition 1. `*` and `?` in its last part stand for names that are there. `cd` changes where the first two begin.
 - **9.5** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
@@ -253,3 +253,13 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **21.5** Programs on other volumes are not signed. They get only what they were started with, like all others (Security 3).
 - **21.6** Each build makes a key of its own (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), signs once and forgets it. So a kernel takes only the files that were built with it.
 - **21.7** `odin run meta -- keygen` makes a key that stays instead, `build/lms.key`, for 1024 builds (`LMS_SHA256_M32_H10`). Before each signature the number of the next leaf is on the disk. When all are used up `meta` refuses to sign. An older copy of that file must never be brought back.
+
+## 22 Tools and apps: `userspace/lib/tool`
+
+- **22.1** A tool has no window and asks nothing. It gets words, and files or bytes, and gives bytes and a word on how it went. An app has a window and a user (Architecture, "Tools and apps").
+- **22.2** Each has one entry in the registry: its name, one line on what it does, its arguments with their types and how many there may be, its options with their values, and what whoever runs it has to hold. All of it is constant data, so a program can read it without running anything.
+- **22.3** A tool is one of three kinds. `Stream` is a program between two pipes (7), which works on whatever it is fed. `Builtin` is done by whoever runs the line, with the files, the network and the rest that it holds. `Prompt` changes the terminal it is typed in (`cd`, `help`, `run`, `exit`), and is no use to anybody else.
+- **22.4** What a tool needs is a fact for whoever grants, and not a grant: the registry gives nobody anything. A line can only do what its terminal, or whoever else runs it, holds itself (Security 3.1).
+- **22.5** An option is one letter behind `-`, of which several can stand together, or a word behind `--`. A value follows as the next word, or joined to its letter. `--` ends the options. If a tool has none, a word with `-` in front is an argument.
+- **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
+- **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it, and never get into a pipe, a file or COM1.

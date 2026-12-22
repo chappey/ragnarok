@@ -6,12 +6,14 @@ package tools
 
 import "lib:crypto/hash"
 import "lib:proto"
+import "lib:tool"
 
 WORK_BYTES :: 8 * 1024 * 1024 // our choice
 
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
+g_usage: [128]u8
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
@@ -27,71 +29,72 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	}
 	g.work = proto.memory_new(WORK_BYTES)[:WORK_BYTES]
 	g.output.file = 1
-	name := args_read()
-	switch name {
-	case "grep":   grep()
-	case "sed":    sed()
-	case "head":   head()
-	case "tail":   tail()
-	case "cut":    cut()
-	case "wc":     wc()
-	case "sort":   sort()
-	case "hex":    hex()
-	case "sha256": sha256()
+	#partial switch args_read() {
+	case .Grep:   grep()
+	case .Sed:    sed()
+	case .Head:   head()
+	case .Tail:   tail()
+	case .Cut:    cut()
+	case .Wc:     wc()
+	case .Sort:   sort()
+	case .Hex:    hex()
+	case .Sha256: sha256()
+	case:         fail("no such tool")
 	}
 	finish()
 }
 
-args_read :: proc "contextless" () -> (name: string) {
+// The files among the words are not told to us, so every operand is a pattern, a script or the like.
+args_read :: proc "contextless" () -> (id: tool.Id) {
 	at := 0
-	args: proto.Args
+	name, _ := proto.arg_next(&at)
+	known: bool
+	if id, known = tool.tool_find(name); !known {
+		fail("no such tool")
+	}
+	entry := &tool.tools[id]
+	reader := tool.Reader{entry = entry}
 	option := u8(0)
+	words := 0
 	for word in proto.arg_next(&at) {
-		if name == "" {
-			name = word
-			for &tool in proto.tools {
-				if tool.name == name {
-					args.tool = &tool
-				}
+		kind, type := tool.word_read(&reader, word)
+		switch kind {
+		case .Value:            g_values[option] = word
+		case .Option, .Unknown: option = option_read(entry, word)
+		case .Operand:
+			if type != .Path && words < len(g_words) {
+				g_words[words] = word
+				words += 1
 			}
-			if args.tool == nil {
-				fail("no such tool")
-			}
-			continue
-		}
-		switch proto.arg_kind(&args, word) {
-		case .Value:  g_values[option] = word
-		case .Option: option = option_read(args.tool, word)
-		case .Word:   g_words[args.words - 1] = word
-		case .Path:
 		}
 	}
-	if args.value {
+	if reader.pending != nil {
 		fail("a value is missing at the end")
 	}
-	if args.words < args.tool.words {
-		fail("needs ", args.tool.args)
+	if words < tool.args_least(entry) {
+		fail("needs ", tool.usage(entry, g_usage[:]))
 	}
 	return
 }
 
 // Returns the letter that a value in the next word is for.
-option_read :: proc "contextless" (tool: ^proto.Tool, word: string) -> (option: u8) {
+option_read :: proc "contextless" (entry: ^tool.Tool, word: string) -> (option: u8) {
 	if word == "--" {
 		return
 	}
-	if word[1] >= '0' && word[1] <= '9' && proto.has(tool.values, 'n') { // -5 is short for -n 5
+	if tool.is_count(entry, word) {
 		g_values['n'] = word[1:]
 		return
 	}
 	for i in 1 ..< len(word) {
 		letter := word[i]
-		if proto.has(tool.values, letter) {
+		flag := tool.flag_find(entry, word[i:i + 1])
+		if flag == nil {
+			fail("no option ", word[i:i + 1], ". Use: ", tool.usage(entry, g_usage[:]))
+		}
+		if flag.value != "" {
 			g_values[letter] = word[i + 1:]
 			return letter
-		}
-		if !proto.has(tool.flags, letter) {
-			fail("no option ", word[i:i + 1], ". Use: ", tool.args)
 		}
 		g_flags[letter] = true
 	}

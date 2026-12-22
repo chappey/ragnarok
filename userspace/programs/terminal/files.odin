@@ -1,6 +1,7 @@
 package terminal
 
 import "lib:proto"
+import "lib:tool"
 
 // Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
 
@@ -117,13 +118,19 @@ file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: boo
 }
 
 command_ls :: proc "contextless" (args: []string) {
-	here := [1]string{""}
-	args := args
-	within := len(args) > 0 && args[0] == "-r"
-	if within {
-		args = args[1:]
+	words: [WORDS_MOST]string // the first is the current folder if there is no other
+	count := 0
+	within := false
+	reader := tool.Reader{entry = &tool.tools[.Ls]}
+	for arg in args {
+		if kind, _ := tool.word_read(&reader, arg); kind == .Operand {
+			words[count] = arg
+			count += 1
+		} else {
+			within |= tool.has_feeder(reader.entry, arg)
+		}
 	}
-	g_walk = {words = args if len(args) > 0 else here[:], within = within, folders = true, inside = true}
+	g_walk = {words = words[:max(count, 1)], within = within, folders = true, inside = true}
 	for walk_next(&g_walk) {
 		buffer: [20]u8
 		size := "dir" if g_walk.is_directory else proto.format_u64(&buffer, g_walk.size)

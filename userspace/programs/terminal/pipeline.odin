@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:line"
 import "lib:proto"
 import "lib:sys"
+import "lib:tool"
 
 /*
 A typed line: a command or program, more programs behind |, and a file behind >. This feeds the first
@@ -40,6 +41,8 @@ g_save: Path
 g_words: [WORDS_MOST]string
 g_paths: [WORDS_MOST]string // of the first tool
 
+OF_APP :: " opens a window, so it cannot be a part of a line with | or >\n"
+
 execute :: proc "contextless" (typed: string) {
 	g_failed, g_cancelled = false, false
 	stages: [proto.STAGES_MOST][]string
@@ -47,15 +50,18 @@ execute :: proc "contextless" (typed: string) {
 	if !ok || count == 0 {
 		return
 	}
-	command: ^Command
-	for &c in g_commands {
-		if c.name == stages[0][0] && c.run != nil { // help has lines that only go on with the one before
-			command = &c
+	name, args := stages[0][0], stages[0][1:]
+	if app := tool.app_find(name); app != nil {
+		if count > 1 || into != "" {
+			error_write(name, OF_APP)
+		} else if args_check(app, args) {
+			app_start(app, args)
 		}
+		return
 	}
-	args := stages[0][1:]
-	if command != nil && (len(args) < command.least || len(args) > command.most) {
-		error_write("Usage: ", command.name, " ", command.args, "\n")
+	id, known := tool.tool_find(name)
+	command := g_runners[id] if known else nil
+	if command != nil && !args_check(&tool.tools[id], args) {
 		return
 	}
 	programs := stages[1 if command != nil else 0:count]
@@ -75,7 +81,7 @@ execute :: proc "contextless" (typed: string) {
 			} else if into != "" {
 				g_out = save_put
 			}
-			command.run(args)
+			command(args)
 			g_out = nil
 			if len(programs) > 0 {
 				file_end()
@@ -157,15 +163,16 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 	g_names = false
 	proto.run_begin({.Pipes})
 	for words, number in programs {
-		tool: ^proto.Tool
-		for &t in proto.tools {
-			if t.name == words[0] {
-				tool = &t
-			}
-		}
-		if tool != nil {
-			tool_prepare(tool, words, reads_files && number == 0) or_return
+		id, known := tool.tool_find(words[0])
+		if known && g_runners[id] == nil {
+			tool_prepare(&tool.tools[id], words, reads_files && number == 0) or_return
 		} else {
+			if known {
+				return error_write(words[0], " reads nothing, so it can only come first\n")
+			}
+			if tool.app_find(words[0]) != nil {
+				return error_write(words[0], OF_APP)
+			}
 			if !is_program(words[0]) {
 				return error_write("Unknown: ", words[0], " (try help)\n")
 			}
@@ -186,16 +193,15 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 #assert(line.BYTES_MOST + WORDS_MOST + 8 * proto.STAGES_MOST <= proto.ARGS_BYTES_MOST)
 
 // Adds a tool to the request, without the paths among its words.
-tool_prepare :: proc "contextless" (tool: ^proto.Tool, words: []string, reads_files: bool) -> bool {
+tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_files: bool) -> bool {
 	proto.run_add("tools")
-	proto.run_add(tool.name)
+	proto.run_add(entry.name)
 	paths := 0
-	args := proto.Args{tool = tool}
+	reader := tool.Reader{entry = entry}
 	within := false
 	for word in words[1:] {
-		if proto.arg_kind(&args, word) != .Path {
-			is_flags := !args.plain && len(word) > 1 && word[0] == '-' && proto.flags_only(tool, word[1:])
-			within |= tool.walks && is_flags && proto.has(word[1:], 'r')
+		if kind, type := tool.word_read(&reader, word); kind != .Operand || type != .Path {
+			within |= kind == .Option && tool.has_feeder(entry, word)
 			proto.run_add(word)
 			continue
 		}
@@ -209,7 +215,8 @@ tool_prepare :: proc "contextless" (tool: ^proto.Tool, words: []string, reads_fi
 		return true
 	}
 	if paths == 0 {
-		return error_write("Usage: ", tool.name, " ", tool.args, "\n")
+		buffer: [128]u8
+		return error_write("Usage: ", entry.name, " ", tool.usage(entry, buffer[:]), "\n")
 	}
 	g_walk = {words = g_paths[:paths], within = within}
 	g_names = paths > 1 || within || has_pattern(g_paths[0])

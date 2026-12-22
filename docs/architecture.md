@@ -120,8 +120,18 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:ui` | Panels, lists, buttons and other parts of windows | |
 | `lib:app` | What each program with a window does the same way | |
 | `lib:theme` | Every color and distance on the screen | |
+| `lib:tool` | The registry of all tools and apps | |
 | `lib:line` | Editing a line of text, and its history | |
 | `lib:keys` | Keys to text | HID Usage Tables |
+
+### Tools and apps
+
+What a user can start is one of two things, and never something in between.
+
+- **A tool** does one job and ends: `ls`, `grep`, `wget`, `mem`. It has no window and asks no questions, and what it prints is plain text without any control codes, so the same words give the same result to a person, to the next tool in a line, and to a program that drives the system from outside.
+- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`.
+
+Both are described in one place, `lib:tool`: name, summary, arguments, options, and what each has to be given. Help, completion, the check of what was typed and the launcher read that table, and so does whatever describes the system to others. A tool without an entry does not exist, and an entry without a tool does not compile. The rules are in [services.md](services.md), section 22.
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md), and what programs owe each other in [services.md](services.md).
 

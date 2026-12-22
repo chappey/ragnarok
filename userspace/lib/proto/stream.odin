@@ -2,8 +2,8 @@
 package proto
 
 /*
-Streams of bytes between programs, and the tools that work on them. A tool reads one pipe and writes
-another, and has nothing else: no path, no disk, no other tool. Services 7
+Streams of bytes between programs. A tool reads one pipe and writes another, and has nothing else: no
+path, no disk, no other tool. Services 7
 */
 
 PIPE_BYTES       :: 64 * 1024
@@ -33,76 +33,6 @@ Pipe :: struct #align (4096) {
 
 Pipe_Data :: struct #align (4096) {
 	bytes: [PIPE_BYTES]u8,
-}
-
-Tool :: struct {
-	name:   string,
-	args:   string,
-	about:  string,
-	flags:  string, // options that are one letter
-	values: string, // and those that take a value
-	words:  int, // that it needs before any path
-	walks:  bool, // -r is for files in folders, and up to the terminal
-}
-
-@(rodata)
-tools := [?]Tool {
-	{"grep",   "[-invclor] [-F] <pattern> [path...]", "lines that match a pattern", "invclorFE", "", 1, true},
-	{"sed",    "[-n] <script> [path...]",             "change, pick or drop lines", "nE", "", 1, false},
-	{"head",   "[-n 10] [path...]",                   "the first lines", "", "n", 0, false},
-	{"tail",   "[-n 10 | -n +5] [path...]",           "the last lines, or all from one on", "", "n", 0, false},
-	{"cut",    "-f 1,3-5 [-w | -d ,] [path...]",      "fields of each line, or with -c characters", "w", "fdc", 0, false},
-	{"wc",     "[-lwc] [path...]",                    "count lines, words and bytes", "lwc", "", 0, false},
-	{"sort",   "[-nru] [-k 2] [path...]",             "sort lines, -n by number, -u without doubles", "nru", "k", 0, false},
-	{"hex",    "[path...]",                           "show bytes", "", "", 0, false},
-	{"sha256", "[path...]",                           "sums that tell files apart", "", "", 0, false},
-}
-
-Arg_Kind :: enum {
-	Option,
-	Value, // of the option before it
-	Word,
-	Path,
-}
-
-// Tells what each word behind the name of a tool is. Start with only `tool` set.
-Args :: struct {
-	tool:  ^Tool,
-	words: int,
-	value: bool, // the next word is one
-	plain: bool, // -- was there: no more options
-}
-
-arg_kind :: proc "contextless" (w: ^Args, word: string) -> Arg_Kind {
-	if w.value {
-		w.value = false
-		return .Value
-	}
-	if !w.plain && len(word) > 1 && word[0] == '-' {
-		if word == "--" {
-			w.plain = true
-		}
-		last := word[len(word) - 1]
-		for i in 0 ..< len(w.tool.values) {
-			// Before the last letter only flags may stand; anything else is a value that is joined to it.
-			w.value |= w.tool.values[i] == last && flags_only(w.tool, word[1:len(word) - 1])
-		}
-		return .Option
-	}
-	if w.words < w.tool.words {
-		w.words += 1
-		return .Word
-	}
-	return .Path
-}
-
-flags_only :: proc "contextless" (tool: ^Tool, letters: string) -> bool {
-	for i in 0 ..< len(letters) {
-		if !has(tool.flags, letters[i]) {
-			return false
-		}
-	}
-	return true
 }
 
 has :: proc "contextless" (letters: string, letter: u8) -> bool {

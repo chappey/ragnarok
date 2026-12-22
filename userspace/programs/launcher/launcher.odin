@@ -8,6 +8,7 @@ import "lib:draw"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
+import "lib:tool"
 import "lib:ui"
 
 NAME_MOST    :: 64
@@ -29,10 +30,6 @@ Item :: struct {
 	name:   [NAME_MOST]u8,
 	length: int,
 }
-
-// These make no sense when started by themselves.
-@(rodata)
-HIDDEN := [?]string{"exfat", "fat", "net", "audio", "wm", "tools", "edit", "imgview", "launcher", "wallpaper", "screenshot"}
 
 g_items: [ITEMS_MOST]Item
 g_item_count: int
@@ -106,7 +103,7 @@ apps_read :: proc "contextless" () {
 				continue
 			}
 			name := file[:len(file) - 4]
-			if len(name) > NAME_MOST || (index == 0 && !g_wallpapers && name_is_hidden(name)) {
+			if len(name) > NAME_MOST || (index == 0 && !g_wallpapers && !stands_alone(name)) {
 				continue
 			}
 			item_add({tab = .Apps, folder = index}, name)
@@ -114,9 +111,10 @@ apps_read :: proc "contextless" () {
 	}
 }
 
-name_is_hidden :: proc "contextless" (name: string) -> bool {
-	for hidden in HIDDEN {
-		if text_equal(name, hidden) {
+// Whether a program of the system makes sense when it is started by itself.
+stands_alone :: proc "contextless" (name: string) -> bool {
+	for app in tool.apps {
+		if app.alone && text_equal(name, app.name) {
 			return true
 		}
 	}

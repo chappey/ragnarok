@@ -3,64 +3,121 @@ package terminal
 import "base:intrinsics"
 import "lib:proto"
 import "lib:sys"
+import "lib:tool"
 
-Command :: struct {
-	name:        string,
-	args:        string,
-	about:       string,
-	least, most: int, // how many arguments
-	run:         proc "contextless" (args: []string),
+// What does the work of each tool. Those without are programs between pipes. The compiler wants all of them.
+g_runners := [tool.Id]proc "contextless" (args: []string) {
+	.Ls        = command_ls,
+	.Cat       = command_cat,
+	.Cp        = command_cp,
+	.Mv        = command_mv,
+	.Rm        = command_rm,
+	.Mkdir     = command_mkdir,
+	.Wallpaper = command_wallpaper,
+	.Grep ..= .Sha256 = nil,
+	.Net       = command_net,
+	.Ping      = command_ping,
+	.Wget      = command_wget,
+	.Play      = command_play,
+	.Tone      = command_tone,
+	.Vol       = command_vol,
+	.Log       = command_log,
+	.Irq       = command_irq,
+	.Threads   = command_threads,
+	.Mem       = command_mem,
+	.Pci       = command_pci,
+	.Disks     = command_disks,
+	.Parts     = command_parts,
+	.Reboot    = command_reboot,
+	.Halt      = command_halt,
+	.Help      = command_help,
+	.Cd        = command_cd,
+	.Run       = command_run,
+	.Exit      = command_exit,
 }
 
-g_commands := [?]Command {
-	{"help",    "",                 "list commands and tools",                 0, 0, command_help},
-	{"ls",      "[-r] [path...]",   "list folders, -r with all in them",       0, WORDS_MOST, command_ls},
-	{"cd",      "[folder]",         "go to a folder, or tell the current one", 0, 1, command_cd},
-	{"cat",     "<path...>",        "print files",                             1, WORDS_MOST, command_cat},
-	{"cp",      "<path...> <to>",   "copy files",                              2, WORDS_MOST, command_cp},
-	{"mv",      "<path...> <to>",   "rename or move files",                    2, WORDS_MOST, command_mv},
-	{"rm",      "<path...>",        "remove files and empty folders",          1, WORDS_MOST, command_rm},
-	{"mkdir",   "<path...>",        "make folders",                            1, WORDS_MOST, command_mkdir},
-	{"edit",    "<path>",           "edit a text file in a window",            1, 1, command_edit},
-	{"run",     "[options] <program> [args...]", "start a program in a window: --file <path>", 1, WORDS_MOST, command_run},
-	{"",        "",                 "and --dir <path> let it use those, --net, --audio, --telemetry", 0, 0, nil},
-	{"",        "",                 "--launch and --clipboard as well: docs/program.md",   0, 0, nil},
-	{"wallpaper", "<path>",         "put a PNG picture behind the windows",    1, 1, command_wallpaper},
-	{"net",     "[sync [host]]",    "describe the network, or set the clock",  0, 2, command_net},
-	{"ping",    "<host>",           "ask a host for four answers",             1, 1, command_ping},
-	{"wget",    "<url> [path]",     "get a page, and save it",                 1, 2, command_wget},
-	{"play",    "<path>",           "play a WAV file",                         1, 1, command_play},
-	{"tone",    "[hertz]",          "play a note for a second",                0, 1, command_tone},
-	{"vol",     "<percent>",        "set the volume of everything",            1, 1, command_vol},
-	{"log",     "",                 "print the kernel log",                    0, 0, command_log},
-	{"irq",     "",                 "count the interrupts",                    0, 0, command_irq},
-	{"threads", "",                 "list the threads",                        0, 0, command_threads},
-	{"mem",     "",                 "print physical memory use",               0, 0, command_mem},
-	{"pci",     "",                 "list PCI devices",                        0, 0, command_pci},
-	{"disks",   "",                 "list disks",                              0, 0, command_disks},
-	{"parts",   "",                 "list partitions",                         0, 0, command_parts},
-	{"reboot",  "",                 "reset the machine",                       0, 0, command_reboot},
-	{"halt",    "",                 "power off",                               0, 0, command_halt},
-	{"exit",    "",                 "close this terminal",                     0, 0, command_exit},
+// Compares what was typed behind a name with what the registry says. Otherwise tells how it is used.
+args_check :: proc "contextless" (entry: ^tool.Entry, args: []string) -> bool {
+	reader := tool.Reader{entry = entry}
+	known := true
+	for arg in args {
+		kind, _ := tool.word_read(&reader, arg)
+		known &&= kind != .Unknown
+	}
+	count := reader.operands
+	if known && reader.pending == nil && count >= tool.args_least(entry) && (count == 0 || tool.arg_at(entry, count - 1) != nil) {
+		return true
+	}
+	buffer: [128]u8
+	usage := tool.usage(entry, buffer[:])
+	return error_write("Usage: ", entry.name, " " if usage != "" else "", usage, "\n")
 }
 
-command_help :: proc "contextless" (_: []string) {
-	row :: proc "contextless" (name, args, about: string) {
-		out_puts("  ", name, " ", args)
-		for _ in len(name) + len(args) ..< 28 {
+command_help :: proc "contextless" (args: []string) {
+	if len(args) == 1 {
+		help_entry(args[0])
+		return
+	}
+	@(static, rodata) titles := [tool.Kind]string {
+		.Builtin = "Tools:\n",
+		.Stream  = "Tools for text, for files or behind a command and |:\n",
+		.Prompt  = "This terminal:\n",
+	}
+	for title, kind in titles {
+		out_puts(title)
+		for &t in tool.tools {
+			if t.kind == kind {
+				help_row(&t)
+			}
+		}
+	}
+	out_puts("Apps, each in a window of its own:\n")
+	for &a in tool.apps {
+		help_row(&a)
+	}
+	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more.\n")
+}
+
+help_row :: proc "contextless" (entry: ^tool.Entry) {
+	buffer: [128]u8
+	usage := tool.usage(entry, buffer[:])
+	out_puts("  ", entry.name, " ", usage)
+	for _ in len(entry.name) + len(usage) ..< 30 {
+		out_putc(' ')
+	}
+	out_puts("  ", entry.about, "\n")
+}
+
+// All that the registry knows of one of them.
+help_entry :: proc "contextless" (name: string) {
+	entry: ^tool.Entry
+	grants: tool.Grants
+	if id, ok := tool.tool_find(name); ok {
+		entry, grants = &tool.tools[id], tool.tools[id].grants
+	} else if app := tool.app_find(name); app != nil {
+		entry = app
+	} else {
+		error_write("Nothing is called ", name, "\n")
+		return
+	}
+	help_row(entry)
+	for flag in entry.flags {
+		start := "      -" if len(flag.name) == 1 else "      --"
+		out_puts(start, flag.name, " ", flag.value)
+		for _ in len(start) + len(flag.name) + len(flag.value) ..< 30 {
 			out_putc(' ')
 		}
-		out_puts("  ", about, "\n")
+		out_puts("   ", flag.about, "\n")
 	}
-	for command in g_commands {
-		row(command.name, command.args, command.about)
+	separator := "  It needs "
+	for text, grant in tool.grant_names {
+		if grant in grants {
+			out_puts(separator, text)
+			separator = ", "
+		}
 	}
-	out_puts("Tools, for files or behind a command and |. With > and a path, a line saves what it prints:\n")
-	for tool in proto.tools {
-		row(tool.name, tool.args, tool.about)
-	}
+	out_puts("\n" if grants != {} else "")
 }
-
 // -- Programs --
 
 // A path, and not a word that was meant as a command.
@@ -89,14 +146,22 @@ run_start :: proc "contextless" () {
 	}
 }
 
-command_edit :: proc "contextless" (args: []string) {
-	proto.run_begin({})
-	proto.run_add("edit")
-	if run_path(args[0]) {
-		run_start()
+// Opens an app with what its arguments name, which are files and folders. An optional one that is not
+// there is the current folder.
+app_start :: proc "contextless" (app: ^tool.App, args: []string) {
+	if app.overlay {
+		error_write("Only the window manager opens that, by its key: ", app.about, "\n")
+		return
 	}
+	proto.run_begin(app.grants)
+	proto.run_add(app.name)
+	for arg, i in app.args {
+		if !run_path(args[i] if i < len(args) else "", folder = arg.type == .Folder) {
+			return
+		}
+	}
+	run_start()
 }
-
 command_wallpaper :: proc "contextless" (args: []string) {
 	proto.run_begin({.Wallpaper})
 	proto.run_add("wallpaper")
@@ -107,38 +172,28 @@ command_wallpaper :: proc "contextless" (args: []string) {
 
 // Starts a program with a window. It gets what the options name, and nothing else.
 command_run :: proc "contextless" (args: []string) {
+	entry := &tool.tools[.Run]
 	flags: proto.Run_Flags
-	at := 0
-	options: for ; at < len(args); at += 1 {
-		switch args[at] {
-		case "--net":       flags += {.Net}
-		case "--audio":     flags += {.Audio}
-		case "--telemetry": flags += {.Telemetry}
-		case "--launch":    flags += {.Launch}
-		case "--clipboard": flags += {.Clipboard}
-		case "--file", "--dir":
-			at += 1 // its path is looked at below
-		case:
-			break options
-		}
-	}
-	if at >= len(args) {
-		error_write("Usage: run [--file path] [--dir path] [--net] [--audio] [--telemetry] [--launch] [--clipboard] <program> [args...]\n")
-		return
-	}
-	proto.run_begin(flags)
-	if !run_program(args[at]) {
-		return
-	}
-	for i := 0; i < at; i += 1 {
-		if args[i] == "--file" || args[i] == "--dir" {
-			i += 1
-			if !run_path(args[i], folder = args[i - 1] == "--dir") {
-				return
+	reader := tool.Reader{entry = entry}
+	at := 0 // behind the program
+	for ; reader.operands == 0; at += 1 {
+		if kind, _ := tool.word_read(&reader, args[at]); kind == .Option {
+			if flag := tool.flag_find(entry, args[at][2:]); flag != nil {
+				flags += flag.grants
 			}
 		}
 	}
-	for arg in args[at + 1:] {
+	proto.run_begin(flags)
+	if !run_program(args[at - 1]) {
+		return
+	}
+	reader = {entry = entry}
+	for arg in args[:at - 1] {
+		if kind, type := tool.word_read(&reader, arg); kind == .Value && !run_path(arg, folder = type == .Folder) {
+			return
+		}
+	}
+	for arg in args[at:] {
 		if !proto.run_add(arg) {
 			error_write("That is too long\n")
 			return
@@ -146,7 +201,6 @@ command_run :: proc "contextless" (args: []string) {
 	}
 	run_start()
 }
-
 command_exit :: proc "contextless" (_: []string) {
 	if proto.g_window == nil {
 		error_write("This is the only terminal at COM1\n")
