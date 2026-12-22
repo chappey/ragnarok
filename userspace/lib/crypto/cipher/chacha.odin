@@ -23,9 +23,6 @@ quarter_round :: #force_inline proc "contextless" (x: ^[16]Lanes, a, b, c, d: in
 
 // The key stream of the blocks `counter` to `counter` + 3. RFC 8439, section 2.3
 chacha_blocks :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8) -> (stream: [4][16]u32) {
-	words: [3]u32
-	nonce := nonce
-	intrinsics.mem_copy_non_overlapping(&words, &nonce, size_of(nonce))
 	start: [16]Lanes
 	start[0], start[1] = Lanes(0x61707865), Lanes(0x3320646e)
 	start[2], start[3] = Lanes(0x79622d32), Lanes(0x6b206574)
@@ -33,7 +30,7 @@ chacha_blocks :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8) 
 		start[4 + i] = Lanes(word)
 	}
 	start[12] = intrinsics.simd_add(Lanes(counter), Lanes{0, 1, 2, 3})
-	for word, i in words {
+	for word, i in transmute([3]u32)nonce {
 		start[13 + i] = Lanes(word)
 	}
 

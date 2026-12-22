@@ -11,7 +11,7 @@ Fe :: [5]u64
 FE_MASK :: u64(1) << 51 - 1
 A24 :: 121665 // RFC 7748, 5
 
-// RFC 7748, 5 and 6.1: false if the answer is all zeroes, as for a point of small order.
+// RFC 7748, 5 and 6.1: false if the result is all zeroes, as for a point of small order.
 x25519 :: proc "contextless" (scalar, point: [32]u8) -> (shared: [32]u8, ok: bool) {
 	shared = x25519_ladder(scalar, point)
 	folded: u8

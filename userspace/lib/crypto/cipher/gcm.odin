@@ -93,11 +93,8 @@ ghash :: proc "contextless" (k: ^Key, y: Block, data: []u8) -> Block {
 
 // The block of the counter. SP 800-38D, 7.1 step 2: a 96-bit nonce, then 32 bits, big-endian.
 counter_block :: proc "contextless" (nonce: [12]u8, counter: u32) -> Block {
-	words: [4]u32
-	nonce := nonce
-	intrinsics.mem_copy_non_overlapping(&words, &nonce, size_of(nonce))
-	words[3] = intrinsics.byte_swap(counter)
-	return transmute(Block)words
+	words := transmute([3]u32)nonce
+	return transmute(Block)[4]u32{words[0], words[1], words[2], intrinsics.byte_swap(counter)}
 }
 
 // SP 800-38D, 6.5 "GCTR Function". Counter 1 is for the tag, so the data starts at 2.
