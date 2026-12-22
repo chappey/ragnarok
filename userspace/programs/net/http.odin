@@ -10,10 +10,11 @@ REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 
 Url :: struct {
-	secure: bool,
-	host:   string,
-	port:   u16,
-	path:   string, // with the query
+	secure:    bool,
+	authority: string, // host and port as they were written
+	host:      string, // without the brackets of an IPv6 address
+	port:      u16,
+	path:      string, // with the query
 }
 
 Response :: struct {
@@ -80,18 +81,22 @@ url_parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	for end < len(rest) && rest[end] != '/' && rest[end] != '?' {
 		end += 1
 	}
-	url.host, url.path = rest[:end], rest[end:]
+	url.authority, url.path = rest[:end], rest[end:]
+	url.host = url.authority
 	if len(url.host) > 0 && url.host[0] == '[' { // an IPv6 address
 		close := find(url.host, ']')
 		if close < 0 {
 			return
 		}
-		rest = url.host[close + 1:]
-		url.host = url.host[1:close]
+		rest = url.authority[close + 1:]
+		url.host = url.authority[1:close]
 	} else {
 		colon := find(url.host, ':')
-		rest = url.host[colon:] if colon >= 0 else ""
-		url.host = url.host[:colon] if colon >= 0 else url.host
+		rest = ""
+		if colon >= 0 {
+			rest = url.authority[colon:]
+			url.host = url.authority[:colon]
+		}
 	}
 	if len(rest) > 1 {
 		port, digits := number_parse(rest[1:], 10)
@@ -108,7 +113,7 @@ url_parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 // Where a Location leads, https://www.rfc-editor.org/rfc/rfc3986.html#section-5.2, without tidying up
 // dots, which servers do too. Returns its length, or 0 if it does not fit.
 url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: string) -> int {
-	parts: [7]string
+	parts: [5]string
 	scheme := "https:" if base.secure else "http:"
 	colon := find(leads, ':')
 	slash := find(leads, '/')
@@ -118,20 +123,7 @@ url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: str
 	case len(leads) >= 2 && leads[:2] == "//":
 		parts[0], parts[1] = scheme, leads
 	case:
-		start := raw_data(base.host)
-		length := len(base.host)
-		if find(base.host, ':') >= 0 {
-			start = ([^]u8)(uintptr(start) - 1)
-			length += 2
-		}
-		parts[0], parts[1], parts[2] = scheme, "//", string(start[:length])
-		// The port stands behind the host in the same text.
-		behind := 0
-		for start[length:] != raw_data(base.path) && behind < 6 {
-			length += 1
-			behind += 1
-		}
-		parts[2] = string(start[:length])
+		parts[0], parts[1], parts[2] = scheme, "//", base.authority
 		if leads != "" && leads[0] != '/' {
 			directory := 0
 			for c, i in transmute([]u8)base.path {
