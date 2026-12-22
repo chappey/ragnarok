@@ -47,8 +47,9 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 		digits += 1
 	}
 	if digits > 0 && digits < len(text) && text[digits] == ':' {
-		number, _ := parse_u64(text[:digits])
-		p.volume, p.count = u32(min(number, u64(max(u32)))), 0
+		number, ok := parse_u64(text[:digits])
+		p.volume = u32(min(number, u64(max(u32)))) if ok else max(u32) // which no volume has
+		p.count = 0
 		rest = text[digits + 1:]
 	} else {
 		p^ = g_folder
