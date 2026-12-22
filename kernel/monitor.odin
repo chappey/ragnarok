@@ -33,6 +33,7 @@ monitor_commands := [?]Monitor_Command{
 	{"mem",      "                     print physical memory use",                          monitor_mem},
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
+	{"parts",    "                   list partitions",                                     monitor_parts},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
 	{"reboot",   "                  reset the machine",                                     monitor_reboot},
@@ -243,6 +244,23 @@ monitor_disks :: proc "contextless" (_: []string) {
 		screen.out_puts("B  (")
 		screen.out_put_u64(mib)
 		screen.out_puts(" MiB)\n")
+	}
+}
+
+monitor_parts :: proc "contextless" (_: []string) {
+	for &p in block.g_partitions {
+		screen.out_puts("  disk ")
+		screen.out_put_u64(u64(p.disk))
+		screen.out_puts("  block ")
+		screen.out_put_u64(p.first_block)
+		screen.out_puts("  ")
+		screen.out_put_u64((p.last_block - p.first_block + 1) / u64((1 << 20) / block.g_devs[p.disk].block_size))
+		screen.out_puts(" MiB  ")
+		for c in p.name {
+			if c == 0 {break}
+			screen.out_putc(c)
+		}
+		screen.out_putc('\n')
 	}
 }
 

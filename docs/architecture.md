@@ -22,7 +22,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
-| Storage | NVMe, one queue, read only |
+| Storage | NVMe, one queue, read only; GPT partitions listed |
 | Input | USB boot keyboards and mice on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 640x480 16-color canvas scaled onto the UEFI framebuffer |
 | Programs | None |

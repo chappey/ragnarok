@@ -121,6 +121,12 @@ kernel_main :: proc "c" () -> ! {
 	base.log_put_u64(u64(usb.g_keyboards))
 	base.log_putc('\n')
 
+	block.partitions_find()
+	base.log_prefix("INFO")
+	base.log_puts("GPT partitions=")
+	base.log_put_u64(u64(len(block.g_partitions)))
+	base.log_putc('\n')
+
 	fb := g_framebuffer
 	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
 	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {

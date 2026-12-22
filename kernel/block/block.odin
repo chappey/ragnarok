@@ -1,6 +1,6 @@
 /*
 Block devices, read only: nothing in the kernel can write to a disk. Drivers
-call register; everyone else calls read.
+call register; everyone else calls read, and main partitions_find.
 */
 package block
 
