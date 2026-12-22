@@ -79,6 +79,15 @@ script_address :: proc "contextless" (a: ^Address) -> bool {
 	return a.kind != .None
 }
 
+// The next byte of the script, whatever it is; 0 at its end.
+script_next :: proc "contextless" () -> (byte: u8) {
+	if g_script_at < len(g_script) {
+		byte = g_script[g_script_at]
+	}
+	g_script_at += 1
+	return
+}
+
 script_read :: proc "contextless" () {
 	g_script = g_words[0]
 	for {
@@ -95,44 +104,43 @@ script_read :: proc "contextless" () {
 			fail("no address behind the , in ", g_script)
 		}
 		c.other = script_is('!')
-		c.letter = g_script[g_script_at] if g_script_at < len(g_script) else 0
-		g_script_at += 1
+		c.letter = script_next()
 		switch c.letter {
-		case 's':
-			mark := g_script[g_script_at] if g_script_at < len(g_script) else 0
-			g_script_at += 1
-			if mark == 0 || mark == '\\' || mark == '\n' {
-				fail("needs s/pattern/new/")
-			}
-			old := script_until(mark)
-			c.new = script_until(mark)
-			any_case := false
-			for {
-				switch {
-				case script_is('g'):                   c.every = true
-				case script_is('p'):                   c.print = true
-				case script_is('i') || script_is('I'): any_case = true
-				case:
-					pattern_read(&c.pattern, old, any_case)
-				}
-				if c.pattern.count != 0 {
-					break
-				}
-			}
-			for i := 0; i < len(c.new); i += 1 {
-				if c.new[i] == '\\' {
-					i += 1
-					if c.new[i] >= '0' && c.new[i] <= '9' && int(c.new[i] - '0') >= c.pattern.groups {
-						fail("no group ", c.new[i:i + 1], " in ", old)
-					}
-				}
-			}
+		case 's': script_substitute(c)
 		case 'd', 'p', 'q':
 		case: fail("only s, d, p and q are known, not ", g_script[min(g_script_at - 1, len(g_script)):])
 		}
 		for script_is(' ') {}
 		if g_script_at < len(g_script) && g_script[g_script_at] != ';' && g_script[g_script_at] != '\n' {
 			fail("what is ", g_script[g_script_at:], "?")
+		}
+	}
+}
+
+// What is behind an s: /pattern/new/ and its flags, with any character for the /.
+script_substitute :: proc "contextless" (c: ^Command) {
+	mark := script_next()
+	if mark == 0 || mark == '\\' || mark == '\n' {
+		fail("needs s/pattern/new/")
+	}
+	old := script_until(mark)
+	c.new = script_until(mark)
+	any_case := false
+	flags: for {
+		switch {
+		case script_is('g'):                   c.every = true
+		case script_is('p'):                   c.print = true
+		case script_is('i') || script_is('I'): any_case = true
+		case:                                  break flags
+		}
+	}
+	pattern_read(&c.pattern, old, any_case)
+	for i := 0; i < len(c.new); i += 1 {
+		if c.new[i] == '\\' {
+			i += 1
+			if c.new[i] >= '0' && c.new[i] <= '9' && int(c.new[i] - '0') >= c.pattern.groups {
+				fail("no group ", c.new[i:i + 1], " in ", old)
+			}
 		}
 	}
 }
@@ -174,43 +182,14 @@ sed :: proc "contextless" () {
 		for &c in g_commands[:g_command_count] {
 			c.within = false
 		}
-		number := 0
-		reading: for {
+		for number := 1; ; number += 1 {
 			text, whole := line() or_break
-			number += 1
-			lines_kept := text
-			gone, over := false, false
-			spare := 0
-			commands: for &c in g_commands[:g_command_count] {
-				if selects(&c, lines_kept, number) == c.other {
-					continue
-				}
-				switch c.letter {
-				case 'd':
-					gone = true
-					break commands
-				case 'p':
-					put_line(lines_kept, whole)
-				case 'q':
-					over = true
-					break commands
-				case 's':
-					into := g.work[REST_AT + spare * TEXT_BYTES:][:TEXT_BYTES]
-					if count, changed := change(&c, lines_kept, into); changed {
-						c.changed = true
-						lines_kept = into[:count]
-						spare = 1 - spare
-						if c.print {
-							put_line(lines_kept, whole)
-						}
-					}
-				}
-			}
+			changed, gone, over := commands_run(text, whole, number)
 			if !gone && !g_flags['n'] {
-				put_line(lines_kept, whole)
+				put_line(changed, whole)
 			}
 			if over {
-				break reading
+				break
 			}
 		}
 	}
@@ -221,40 +200,41 @@ sed :: proc "contextless" () {
 	}
 }
 
+// Does to one line what the script says, and returns what became of it. `gone`: it is not to be shown.
+// `over`: nothing of the file is wanted behind it.
+commands_run :: proc "contextless" (line: []u8, whole: bool, number: int) -> (text: []u8, gone, over: bool) {
+	text = line
+	spare := 0 // which of two places the next change goes to, as `text` may be in the other
+	for &c in g_commands[:g_command_count] {
+		if selects(&c, text, number) == c.other {
+			continue
+		}
+		switch c.letter {
+		case 'd': return text, true, false
+		case 'q': return text, false, true
+		case 'p': put_line(text, whole)
+		case 's':
+			into := g.work[REST_AT + spare * TEXT_BYTES:][:TEXT_BYTES]
+			count := change(&c, text, into) or_continue
+			c.changed = true
+			text = into[:count]
+			spare = 1 - spare
+			if c.print {
+				put_line(text, whole)
+			}
+		}
+	}
+	return
+}
+
 // Puts the line with its matches replaced into `into`.
 change :: proc "contextless" (c: ^Command, text, into: []u8) -> (count: int, changed: bool) {
-	add :: proc "contextless" (into: []u8, count: ^int, data: []u8) {
-		if len(data) > len(into) - count^ {
-			fail("a line grows longer than 2 MiB")
-		}
-		count^ += copy(into[count^:], data)
-	}
 	done := 0
 	for at := 0; at <= len(text); {
 		m := pattern.find(&c.pattern, &g_machine, text, at) or_break
 		changed = true
-		add(into, &count, text[done:m[0]])
-		new := transmute([]u8)c.new
-		for i := 0; i < len(new); i += 1 {
-			group := -1
-			switch {
-			case new[i] == '&':
-				group = 0
-			case new[i] == '\\':
-				i += 1
-				switch new[i] {
-				case '0' ..= '9': group = int(new[i] - '0')
-				case 'n':         add(into, &count, {'\n'})
-				case 't':         add(into, &count, {'\t'})
-				case:             add(into, &count, new[i:i + 1])
-				}
-			case:
-				add(into, &count, new[i:i + 1])
-			}
-			if group >= 0 && m[group * 2] >= 0 && m[group * 2 + 1] >= m[group * 2] {
-				add(into, &count, text[m[group * 2]:m[group * 2 + 1]])
-			}
-		}
+		text_add(into, &count, text[done:m[0]])
+		new_add(into, &count, transmute([]u8)c.new, text, m)
 		done = int(m[1])
 		at = match_after(text, m)
 		if !c.every {
@@ -262,7 +242,38 @@ change :: proc "contextless" (c: ^Command, text, into: []u8) -> (count: int, cha
 		}
 	}
 	if changed {
-		add(into, &count, text[done:])
+		text_add(into, &count, text[done:])
 	}
 	return
+}
+
+// Adds what takes the place of the match `m`: `new`, with the groups of the match for \1 and &.
+new_add :: proc "contextless" (into: []u8, count: ^int, new, text: []u8, m: pattern.Places) {
+	for i := 0; i < len(new); i += 1 {
+		group := -1
+		switch {
+		case new[i] == '&':
+			group = 0
+		case new[i] == '\\':
+			i += 1
+			switch new[i] {
+			case '0' ..= '9': group = int(new[i] - '0')
+			case 'n':         text_add(into, count, {'\n'})
+			case 't':         text_add(into, count, {'\t'})
+			case:             text_add(into, count, new[i:i + 1])
+			}
+		case:
+			text_add(into, count, new[i:i + 1])
+		}
+		if group >= 0 && m[group * 2] >= 0 && m[group * 2 + 1] >= m[group * 2] {
+			text_add(into, count, text[m[group * 2]:m[group * 2 + 1]])
+		}
+	}
+}
+
+text_add :: proc "contextless" (into: []u8, count: ^int, data: []u8) {
+	if len(data) > len(into) - count^ {
+		fail("a line grows longer than 2 MiB")
+	}
+	count^ += copy(into[count^:], data)
 }
