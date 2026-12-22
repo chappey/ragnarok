@@ -78,6 +78,8 @@ A package imports only packages above it in this table. `input` and `usb` do not
 | `screen` | The framebuffer, the font, the text console | |
 | `kernel` | Boot order, scheduling, system calls, the monitor | |
 
+What drivers and the packages above them owe each other is in [drivers.md](drivers.md).
+
 Rules that keep a package independent:
 
 - Drivers never import each other. They meet in `block`, `input` or `usb`, which own the shared types.

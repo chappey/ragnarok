@@ -35,4 +35,5 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 
 - [Architecture](docs/architecture.md): what the kernel is, how it is put together, and where it is going
 - [Foundations](docs/foundations.md): how memory is used, and the data structures underneath
+- [Drivers](docs/drivers.md): what disks, USB, input and the screen owe each other
 - [Style](docs/style.md): how code and commits are written
