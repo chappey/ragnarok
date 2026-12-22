@@ -184,6 +184,9 @@ terminal_links :: proc "contextless" (number: int) -> bool {
 // Between each two of them a pipe, and one at either end for the parent.
 pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> bool {
 	PAGES :: size_of(proto.Pipe) / sys.PAGE_BYTES
+	for stage in stages {
+		g_programs[stage].piped = true
+	}
 	for i in 0 ..= len(stages) {
 		writer := stages[i - 1] if i > 0 else parent
 		reader := stages[i] if i < len(stages) else parent

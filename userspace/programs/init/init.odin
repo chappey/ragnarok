@@ -44,6 +44,7 @@ Program :: struct {
 	stage:        u32,
 	parent:       int, // -1: nobody wants to know
 	stopped:      bool, // on purpose
+	piped:        bool, // it works for its parent, between pipes, and ends with it
 	began_us:     u64,
 	grants:       proto.Run_Flags, // those that lead to no connection, if it was given them
 	again_us:     u64, // when a service that ended starts again; 0: not at all
@@ -336,9 +337,12 @@ program_ended :: proc "contextless" (number: int) {
 	}
 	backdrop_ended(number, bool(start.done && !start.failed))
 	program_unmake(number)
-	for &child in g_programs {
+	for &child, i in g_programs {
 		if child.kind != .None && child.parent == number {
 			child.parent = -1
+			if child.piped { // nobody is left who could feed it, or tell it to stop
+				program_stop(i)
+			}
 		}
 	}
 	if is_service(number) {
