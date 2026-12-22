@@ -1,5 +1,6 @@
 package kernel
 
+import "base:intrinsics"
 import "arch"
 import "base"
 import "screen"
@@ -37,6 +38,8 @@ g_exc_names := [32]string{
 	"Reserved",
 }
 
+g_panicking: bool
+
 panic_reg_row :: proc "contextless" (lbl1: string, v1: u64, lbl2: string, v2: u64) {
 	screen.out_puts("  ")
 	panic_reg(lbl1, v1)
@@ -64,6 +67,13 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	}
 
 	arch.cli()
+	if intrinsics.atomic_exchange(&g_panicking, true) { // another core was first, and stops us
+		for {
+			arch.hlt()
+		}
+	}
+	arch.apic_stop_others()
+	base.g_locks_on = false // whoever holds one has stopped
 	cr2 := arch.read_cr2()
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip

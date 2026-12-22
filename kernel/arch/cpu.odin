@@ -15,6 +15,11 @@ foreign {
 	config_write32    :: proc "c" (address: u64, value: u32) ---
 	cli               :: proc "c" () ---
 	sti               :: proc "c" () ---
+	interrupts_off    :: proc "c" () -> bool ---
+	core              :: proc "c" () -> ^Core ---
+	trap              :: proc "c" () -> ! ---
+	@(private)
+	start_code        :: proc "c" (label: u64) -> u64 ---
 	rdtsc             :: proc "c" () -> u64 ---
 	read_cr2          :: proc "c" () -> u64 ---
 	read_cr0          :: proc "c" () -> u64 ---

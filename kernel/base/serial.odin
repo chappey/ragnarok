@@ -10,6 +10,9 @@ COM1 :: u16(0x3F8)
 
 g_serial_present: bool
 
+@(private)
+g_serial_lock := Lock{rank = .Serial}
+
 // PC16550D, 8.1 to 8.8
 serial_init :: proc "contextless" () {
 	arch.outb(COM1 + 1, 0x00) // Disable interrupts
@@ -41,6 +44,8 @@ serial_putc :: proc "contextless" (c: u8) {
 	if !g_serial_present {
 		return
 	}
+	interrupts := lock(&g_serial_lock)
+	defer unlock(&g_serial_lock, interrupts)
 	for (arch.inb(COM1 + 5) & 0x20) == 0 {
 		arch.pause()
 	}

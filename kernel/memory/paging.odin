@@ -125,6 +125,20 @@ stack_push :: proc "contextless" (pages: int) -> u64 {
 	return bottom + u64(pages + 1) * PAGE_SIZE
 }
 
+// Runs `start` for other cores while they may execute the first of the start pages.
+start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
+	map_range(g_start_pages, PAGE_SIZE, DATA)
+	arch.start_prepare(g_start_pages, (^[512]u64)(g_root))
+	map_range(g_start_pages, PAGE_SIZE, CODE)
+	start(g_start_pages)
+	map_range(g_start_pages, PAGE_SIZE, DATA)
+}
+
+// Switches a core that has just started to the kernel's page tables.
+core_enter :: proc "contextless" () {
+	arch.paging_enable(u64(uintptr(g_root)))
+}
+
 // Gives each section of the kernel only the access it asks for.
 // https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#section-table-section-headers
 @(private)

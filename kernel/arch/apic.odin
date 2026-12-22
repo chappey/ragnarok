@@ -8,6 +8,7 @@ package arch
 @(private) APIC_PRIORITY    :: u32(0x808)
 @(private) APIC_END         :: u32(0x80B)
 @(private) APIC_SPURIOUS    :: u32(0x80F)
+@(private) APIC_COMMAND     :: u32(0x830)
 @(private) APIC_LVT_TIMER   :: u32(0x832)
 @(private) APIC_LVT_THERMAL :: u32(0x833)
 @(private) APIC_LVT_COUNTER :: u32(0x834)
@@ -20,6 +21,12 @@ package arch
 
 @(private) LVT_MASKED :: u64(1) << 16
 @(private) LVT_NMI    :: u64(4) << 8
+
+// AMD64 APM vol. 2, 16.5
+@(private) IPI_NMI    :: u64(0x4400)
+@(private) IPI_INIT   :: u64(0x4500)
+@(private) IPI_START  :: u64(0x4600)
+@(private) IPI_OTHERS :: u64(3) << 18
 
 VECTOR_SPURIOUS :: u8(0xFF)
 
@@ -41,8 +48,12 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 	wrmsr(APIC_PRIORITY, 0)
 	wrmsr(APIC_SPURIOUS, 1 << 8 | u64(VECTOR_SPURIOUS)) // bit 8 turns delivery on
 
-	// The timer's rate is not architectural, so measure it. AMD64 APM vol. 2, 16.4.1
 	wrmsr(APIC_TIMER_RATE, 3) // divide by 16
+	defer wrmsr(APIC_LVT_TIMER, u64(timer_vector)) // fires once per start
+	if g_apic_timer_khz != 0 { // the same for every core
+		return
+	}
+	// The timer's rate is not architectural, so measure it. AMD64 APM vol. 2, 16.4.1
 	start := tsc_us()
 	wrmsr(APIC_TIMER_START, 0xFFFF_FFFF)
 	for tsc_us() - start < 10_000 {
@@ -50,7 +61,13 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 	}
 	g_apic_timer_khz = max((0xFFFF_FFFF - rdmsr(APIC_TIMER_LEFT)) / 10, 1)
 	wrmsr(APIC_TIMER_START, 0)
-	wrmsr(APIC_LVT_TIMER, u64(timer_vector)) // fires once per start
+}
+
+// Sends every other core an NMI, for a panic.
+apic_stop_others :: proc "contextless" () {
+	if g_apic_timer_khz != 0 { // or there is no other core yet
+		wrmsr(APIC_COMMAND, IPI_OTHERS | IPI_NMI)
+	}
 }
 
 apic_id :: proc "contextless" () -> u32 {

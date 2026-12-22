@@ -18,6 +18,7 @@ Run :: struct {
 }
 
 g_boot_arena: base.Arena // everything the kernel keeps forever. Foundations 1.1
+g_start_pages: u64 // arch.START_PAGES below 1 MiB for starting cores, or 0
 g_bytes:      u64 // all free memory the firmware reported, in every run
 
 @(private)
@@ -38,10 +39,17 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 		ram_add(run)
 		if desc.type == uefi.CONVENTIONAL_MEMORY {
 			g_bytes += run.end - run.start
+			low := min(run.end, 1 << 20)
+			if low > run.start && low - run.start >= arch.START_PAGES * PAGE_SIZE {
+				g_start_pages = low - arch.START_PAGES * PAGE_SIZE
+			}
 			if run.end - run.start > arena.end - arena.start {
 				arena = run
 			}
 		}
+	}
+	if g_start_pages + arch.START_PAGES * PAGE_SIZE > arena.start && g_start_pages < arena.end {
+		g_start_pages = 0 // they are the arena's
 	}
 	g_boot_arena.memory = ([^]u8)(uintptr(arena.start))[:arena.end - arena.start]
 

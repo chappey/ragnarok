@@ -32,8 +32,10 @@ g_mcfg: base.Reader
 g_madt: base.Reader
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
+MADT_CORE     :: u8(0)
 MADT_IOAPIC   :: u8(1)
 MADT_OVERRIDE :: u8(2)
+MADT_CORE_WIDE :: u8(9)
 
 // Takes the next entry off a copy of g_madt. Its reader starts after the type and the length.
 madt_next :: proc "contextless" (r: ^base.Reader) -> (kind: u8, body: base.Reader, ok: bool) {

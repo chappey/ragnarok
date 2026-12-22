@@ -7,6 +7,7 @@ package interrupt
 import "../acpi"
 import "../arch"
 import "../base"
+import "../memory"
 
 @(private)
 VECTOR_FIRST :: 32 // those below are exceptions
@@ -18,6 +19,10 @@ Vector :: struct {
 
 g_vectors: [256]Vector // as many as the processor has
 
+g_cores: []u32 // the APIC ID of every usable core, this one first
+
+@(private)
+g_timer_vector: u8
 @(private)
 g_next := u8(VECTOR_FIRST)
 
@@ -44,11 +49,66 @@ init :: proc "contextless" () {
 		}
 	}
 	g_vectors[arch.VECTOR_SPURIOUS].name = "spurious"
-	arch.apic_init(vector_claim("timer"))
+	g_timer_vector = vector_claim("timer")
+	arch.apic_init(g_timer_vector)
+	cores_find()
 	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
 		base.log_line("WARN", "Interrupts: this core is out of reach for devices")
 	}
 	arch.sti()
+}
+
+// Gets the interrupt controller of a core that has just started ready.
+core_enter :: proc "contextless" () {
+	arch.apic_init(g_timer_vector)
+	arch.sti()
+}
+
+// Counts the cores, then writes them down.
+@(private)
+cores_find :: proc "contextless" () {
+	first := arch.apic_id()
+	for {
+		count := 1
+		table := acpi.g_madt
+		for {
+			kind, body := acpi.madt_next(&table) or_break
+			id := core_id(kind, body) or_continue
+			if id == first {
+				continue
+			}
+			if count < len(g_cores) {
+				g_cores[count] = id
+			}
+			count += 1
+		}
+		if g_cores != nil {
+			return
+		}
+		g_cores = memory.boot_push(u32, count)
+		g_cores[0] = first
+	}
+}
+
+// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-apic-structure
+// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-x2apic-structure
+@(private)
+core_id :: proc "contextless" (kind: u8, body: base.Reader) -> (id: u32, ok: bool) {
+	r := body
+	flags: u32
+	switch kind {
+	case acpi.MADT_CORE:
+		base.reader_skip(&r, 1)
+		id = u32(base.reader_read(&r, u8))
+		flags = base.reader_read(&r, u32)
+		ok = id != 0xFF
+	case acpi.MADT_CORE_WIDE:
+		base.reader_skip(&r, 2)
+		id = base.reader_read(&r, u32)
+		flags = base.reader_read(&r, u32)
+		ok = id > 0xFE && id != max(u32) // the smaller ones have an entry of the other kind
+	}
+	return id, ok && !r.failed && flags & 1 != 0
 }
 
 // Returns a vector nobody else has, or 0 when they have run out.

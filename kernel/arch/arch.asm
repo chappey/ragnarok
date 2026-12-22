@@ -313,6 +313,80 @@ global __chkstk
 __chkstk:
     ret
 
+; Returns the core that runs this. Only sure to be right while interrupts are off
+global arch_core
+arch_core:
+    mov rax, [gs:0]
+    ret
+
+; Turns interrupts off and returns whether they were on
+global arch_interrupts_off
+arch_interrupts_off:
+    pushfq
+    pop rax
+    cli
+    shr eax, 9
+    and eax, 1
+    ret
+
+global arch_trap
+arch_trap:
+    ud2
+
+; Where a core starts, copied to a page below 1 MiB. The page after it is Start_Data, which holds
+; everything that depends on the address. AMD64 APM vol. 2, 14.6.1
+bits 16
+start_16:
+    cli
+    cld
+    mov ax, cs
+    add ax, 0x100
+    mov ds, ax
+    xor ebx, ebx
+    mov bx, ax
+    shl ebx, 4
+    o32 lgdt [32]
+    mov eax, cr0
+    or al, 1
+    mov cr0, eax
+    o32 jmp far [40]
+bits 32
+start_32:
+    mov ax, 0x10
+    mov ds, ax
+    mov ss, ax
+    mov eax, [ebx + 64]
+    mov cr4, eax
+    mov eax, [ebx + 60]
+    mov cr3, eax
+    mov ecx, 0xC0000080
+    mov eax, [ebx + 68]
+    xor edx, edx
+    wrmsr
+    mov eax, [ebx + 56]
+    mov cr0, eax
+    jmp far [ebx + 48]
+bits 64
+start_64:
+    mov rsp, [rbx + 72]
+    mov rcx, [rbx + 80]
+    xor ebp, ebp
+    sub rsp, 32
+    call [rbx + 88]
+    ud2
+start_end:
+
+; The address of one of the four labels above
+global arch_start_code
+arch_start_code:
+    lea rax, [rel .labels]
+    movsxd rcx, dword [rax + rcx * 4]
+    lea rax, [rel start_16]
+    add rax, rcx
+    ret
+align 4
+.labels: dd 0, start_32 - start_16, start_64 - start_16, start_end - start_16
+
 section .data
 global _fltused
 _fltused: dd 0

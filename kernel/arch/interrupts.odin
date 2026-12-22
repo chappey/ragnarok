@@ -45,15 +45,12 @@ TSS_SELECTOR :: u16(0x18)
 
 // AMD64 APM vol. 2, 4.8.1 to 4.8.3
 @(private)
-g_gdt := [5]u64{
+GDT :: [5]u64{
 	0,
-	0x00AF_9A00_0000_FFFF, // 0x08: 64-bit code
-	0x00CF_9200_0000_FFFF, // 0x10: data
+	0x00AF_9B00_0000_FFFF, // 0x08: 64-bit code
+	0x00CF_9300_0000_FFFF, // 0x10: data
 	0, 0,                  // 0x18: the TSS, filled in by interrupt_stacks_set
 }
-
-@(private)
-g_tss: TSS
 
 // AMD64 APM vol. 2, 4.6.6
 @(private)
@@ -79,27 +76,24 @@ idt_set_gate :: proc "contextless" (vec: u8, handler: u64) {
 	}
 }
 
-// Points every vector at its stub. Exceptions end in the kernel's exception_handler, the rest in
-// interrupt_handler.
+// Points every vector at its stub, once for all cores. Exceptions end in the kernel's
+// exception_handler, the rest in interrupt_handler.
 interrupts_init :: proc "contextless" () {
-	gdtr := Table_Register{limit = size_of(g_gdt) - 1, base = u64(uintptr(&g_gdt))}
-	load_gdt(&gdtr)
 	for vector in 0 ..< len(g_idt) {
 		idt_set_gate(u8(vector), get_isr_stub(u64(vector)))
 	}
-	idtr := Table_Register{limit = size_of(g_idt) - 1, base = u64(uintptr(&g_idt))}
-	load_idt(&idtr)
 }
 
-// Gives each of IST_VECTORS a stack of its own, by the address it starts down from.
+// Gives each of IST_VECTORS a stack of its own on this core, by the address it starts down from.
 interrupt_stacks_set :: proc "contextless" (tops: [len(IST_VECTORS)]u64) {
+	c := core()
 	for vector, i in IST_VECTORS {
-		g_tss.ist[i] = tops[i]
+		c.tss.ist[i] = tops[i]
 		g_idt[vector].ist = u8(i + 1)
 	}
-	g_tss.io_map = size_of(TSS) // past the end: no port is open to programs
-	base := u64(uintptr(&g_tss))
-	g_gdt[3] = (size_of(TSS) - 1) | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56
-	g_gdt[4] = base >> 32
+	c.tss.io_map = size_of(TSS) // past the end: no port is open to programs
+	base := u64(uintptr(&c.tss))
+	c.gdt[3] = (size_of(TSS) - 1) | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56
+	c.gdt[4] = base >> 32
 	load_tr(TSS_SELECTOR)
 }

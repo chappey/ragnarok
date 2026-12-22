@@ -10,6 +10,10 @@ import "../arch"
 @(private) g_log_head:  u64
 @(private) g_log_count: u64
 
+// Held from log_prefix to the end of the line, so that lines of two cores do not mix.
+@(private) g_log_lock := Lock{rank = .Log}
+@(private) g_log_interrupts: bool
+
 log_putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
 		serial_putc('\r')
@@ -21,6 +25,9 @@ log_putc :: proc "contextless" (c: u8) {
 	if g_log_count < LOG_CAP {
 		g_log_count += 1
 	}
+	if c == '\n' {
+		unlock(&g_log_lock, g_log_interrupts)
+	}
 }
 
 log_puts :: proc "contextless" (s: string) {
@@ -29,7 +36,10 @@ log_puts :: proc "contextless" (s: string) {
 	}
 }
 
+// Starts a line. Everything up to the next newline belongs to it.
 log_prefix :: proc "contextless" (level: string) {
+	interrupts := lock(&g_log_lock)
+	g_log_interrupts = interrupts
 	ms := arch.tsc_ms() if arch.g_tsc_khz > 0 else u64(0)
 	sec := ms / 1000
 	rem := ms % 1000
@@ -56,7 +66,7 @@ log_line :: proc "contextless" (level, msg: string) {
 	log_putc('\n')
 }
 
-// Passes every byte kept to `put`, oldest first.
+// Passes every byte kept to `put`, oldest first. Lines that arrive meanwhile may garble it.
 log_read :: proc "contextless" (put: proc "contextless" (c: u8)) {
 	start := g_log_head if g_log_count == LOG_CAP else 0
 	for i in 0 ..< g_log_count {

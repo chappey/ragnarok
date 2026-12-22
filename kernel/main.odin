@@ -11,11 +11,11 @@ import "block"
 import "input"
 import "nvme"
 import "screen"
+import "thread"
 import "usb"
 import "xhci"
 
 BOOT_STACK_PAGES  :: 16 // our choice; the page below catches an overflow
-FAULT_STACK_PAGES :: 4
 
 g_image:       uefi.Image
 g_framebuffer: uefi.Framebuffer
@@ -53,6 +53,8 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		arch.poweroff()
 	}
 	arch.interrupts_init()
+	arch.core_load(&arch.g_first_core)
+	base.g_locks_on = true
 
 	if acpi.g_ready {
 		base.log_prefix("INFO")
@@ -84,7 +86,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	base.log_putc('\n')
 
 	memory.init(memory_map, g_image)
-	arch.interrupt_stacks_set({memory.stack_push(FAULT_STACK_PAGES), memory.stack_push(FAULT_STACK_PAGES), memory.stack_push(FAULT_STACK_PAGES)})
+	arch.interrupt_stacks_set({memory.stack_push(thread.FAULT_STACK_PAGES), memory.stack_push(thread.FAULT_STACK_PAGES), memory.stack_push(thread.FAULT_STACK_PAGES)})
 	arch.stack_switch(memory.stack_push(BOOT_STACK_PAGES), kernel_main)
 }
 
@@ -101,6 +103,14 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts(" MiB free, boot arena ")
 	base.log_put_u64(u64(len(memory.g_boot_arena.memory)) / (1024 * 1024))
 	base.log_puts(" MiB\n")
+
+	thread.init()
+	base.log_prefix("INFO")
+	base.log_puts("Cores running=")
+	base.log_put_u64(u64(thread.g_running))
+	base.log_puts(" of ")
+	base.log_put_u64(u64(len(interrupt.g_cores)))
+	base.log_putc('\n')
 
 	pci.init()
 	base.log_prefix("INFO")

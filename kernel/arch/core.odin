@@ -1,0 +1,100 @@
+package arch
+
+// What each core has for itself, and how a core that waits for its first instruction gets it.
+
+Core :: struct #align (64) {
+	self:  ^Core, // first, as core reads it through GS
+	index: u32, // 0 is the core that booted
+	ranks: u32, // the locks it holds, a bit for each rank. Foundations 9.3
+	gdt:   [5]u64,
+	tss:   TSS,
+}
+#assert(offset_of(Core, self) == 0)
+
+g_first_core: Core
+
+@(private)
+MSR_GS_BASE :: u32(0xC000_0101) // AMD64 APM vol. 2, 4.5.3
+
+// Gives the core that runs this its own tables. core works from here on.
+core_load :: proc "contextless" (c: ^Core) {
+	c.self = c
+	c.gdt = GDT
+	gdtr := Table_Register{limit = size_of(c.gdt) - 1, base = u64(uintptr(&c.gdt))}
+	load_gdt(&gdtr)
+	idtr := Table_Register{limit = size_of(g_idt) - 1, base = u64(uintptr(&g_idt))}
+	load_idt(&idtr)
+	wrmsr(MSR_GS_BASE, u64(uintptr(c)))
+}
+
+// The page after the start code, which reads it by these offsets.
+@(private)
+Start_Data :: struct #packed {
+	gdt:       [4]u64, // empty, 64-bit code, data, 32-bit code
+	gdt_limit: u16,
+	gdt_base:  u32,
+	_:         u16,
+	code_32:   Far_Pointer,
+	code_64:   Far_Pointer,
+	cr0:       u32,
+	cr3:       u32,
+	cr4:       u32,
+	efer:      u32,
+	stack:     u64,
+	core:      ^Core,
+	entry:     proc "c" (c: ^Core) -> !,
+}
+#assert(offset_of(Start_Data, code_32) == 40)
+#assert(offset_of(Start_Data, cr0) == 56)
+#assert(offset_of(Start_Data, stack) == 72)
+
+@(private)
+Far_Pointer :: struct #packed {
+	offset:   u32,
+	selector: u16,
+	_:        u16,
+}
+
+START_PAGES :: 3 // code, Start_Data, and a top page table that 32-bit code can load
+
+// Fills in the low pages where other cores start. They take over this core's settings.
+start_prepare :: proc "contextless" (pages: u64, root: ^[512]u64) {
+	first := ([^]u8)(uintptr(start_code(0)))
+	copy(([^]u8)(uintptr(pages))[:4096], first[:start_code(3) - start_code(0)])
+	(^[512]u64)(uintptr(pages + 0x2000))^ = root^
+	data := (^Start_Data)(uintptr(pages + 0x1000))
+	data^ = {
+		gdt       = {0, GDT[1], GDT[2], 0x00CF_9B00_0000_FFFF},
+		gdt_limit = 4 * 8 - 1,
+		gdt_base  = u32(pages + 0x1000),
+		code_32   = {offset = u32(pages + start_code(1) - start_code(0)), selector = 0x18},
+		code_64   = {offset = u32(pages + start_code(2) - start_code(0)), selector = 0x08},
+		cr0       = u32(read_cr0()),
+		cr3       = u32(pages + 0x2000),
+		cr4       = u32(read_cr4()),
+		efer      = u32(rdmsr(MSR_EFER)) &~ (1 << 10), // LMA is not ours to set
+	}
+}
+
+// Starts one core at `entry`. It must have left the low pages before the next one starts.
+// AMD64 APM vol. 2, 16.5; the waits are those of Intel SDM vol. 3, 11.4.4
+start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, entry: proc "c" (c: ^Core) -> !) {
+	data := (^Start_Data)(uintptr(pages + 0x1000))
+	data.stack, data.core, data.entry = stack, c, entry
+	mfence()
+	target := u64(apic) << 32
+	wrmsr(APIC_COMMAND, target | IPI_INIT)
+	start_pause(10_000)
+	for _ in 0 ..< 2 { // a core that runs already ignores the second
+		wrmsr(APIC_COMMAND, target | IPI_START | pages >> 12)
+		start_pause(200)
+	}
+}
+
+@(private)
+start_pause :: proc "contextless" (us: u64) {
+	end := tsc_us() + us
+	for tsc_us() < end {
+		pause()
+	}
+}
