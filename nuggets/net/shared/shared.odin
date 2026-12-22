@@ -56,6 +56,7 @@ Shared :: struct #align (4096) {
 	mac:           [6]u8,
 	clock_start:   u64, // the TSC at 0
 	clock_khz:     u64,
+	unix_start:    i64, // seconds from 1970 to 0 of that clock
 
 	step:          Step,
 	answer:        Answer,

@@ -11,7 +11,7 @@ What each isolated program does and what it promises. Code cites this page like 
 
 ## 2 Files
 
-- **2.1** `fat` and `exfat` answer the same questions, in `nuggets/fat/shared`: open a path, list, read. The kernel asks the one that recognizes the volume.
+- **2.1** `fat` and `exfat` answer the same questions, in `nuggets/fat/shared`: open a path, list, read. The kernel asks `fat` first, and `exfat` if that finds no volume it knows.
 - **2.2** Each asks the kernel for blocks of one partition and gets no others. Drivers 10
 
 ## 3 Hashes: `nuggets/crypto/hash`
@@ -47,7 +47,7 @@ open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
 ## 5 Public keys: `nuggets/crypto/curve`
 
 - **5.1** X25519, in constant time. An answer of all zeroes is refused.
-- **5.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret.
+- **5.2** Checking signatures of ECDSA on P-256 and P-384, and of RSA with PKCS #1 v1.5 and PSS, 2048 to 4096 bits. These handle nothing secret. The salt of PSS is as long as the hash.
 
 ```
 x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
@@ -62,13 +62,16 @@ rsa_verify    :: proc(modulus, exponent: []u8, digest: Digest, value, signature:
 
 - **6.1** Reads DER with one small reader, and rejects lengths that are not in their shortest form.
 - **6.2** A chain counts if every link is signed by the next, the last by a root we have, all are valid now, all but the first may sign others, the path length holds, and the first names the server.
-- **6.3** A critical extension that we do not know fails the chain. Revocation is not checked.
+- **6.3** A critical extension that we do not know fails the chain, and so does any name constraint. Revocation is not checked.
+- **6.4** A server is named by its host name, never by an address. A certificate that is not valid yet counts as expired.
+- **6.5** The key that comes back is a slice of the first certificate, and lasts as long as that does.
 
 ```
 Public_Key :: struct {kind: enum {Rsa, P256, P384}, modulus, exponent, point: []u8} // slices of the certificate
 Root  :: struct {subject, key: []u8} // DER of the name and of SubjectPublicKeyInfo
 Error :: enum u8 {None, Malformed, Expired, Wrong_Name, Untrusted, Bad_Signature, Unsupported}
 chain_check :: proc(chain: [][]u8, server: string, now: i64, roots: []Root) -> (key: Public_Key, error: Error)
+signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8) -> bool
 ```
 
 ## 7 Fonts: `nuggets/font`
@@ -90,9 +93,18 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 
 ## 8 Network: `nuggets/net`
 
-- **8.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP and HTTP. The kernel only passes frames (Drivers 11) and questions.
+- **8.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP, TLS (9) and HTTP. The kernel only passes frames (Drivers 11) and questions.
 - **8.2** It opens connections and never accepts one. Nothing listens.
 - **8.3** Fixed at the start: 4 connections with 256 KiB to receive and 32 KiB to send, 16 neighbors, one address of each kind.
 - **8.4** It answers one question at a time. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
 - **8.5** Left out: fragments, SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
-- **8.6** An answer comes in pieces of up to 64 KiB. The kernel asks for each, so a page that nobody wants any more stops there.
+- **8.6** A host that sends nothing for 20 seconds while we wait for it has gone silent, and the connection ends.
+- **8.7** An answer comes in pieces of up to 64 KiB. The kernel asks for each, so a page that nobody wants any more stops there.
+
+## 9 TLS: `nuggets/net/tls.odin`
+
+- **9.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
+- **9.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
+- **9.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run tools -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
+- **9.4** A connection that ends before the server says so is an error, unless the page was complete.
+- **9.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.

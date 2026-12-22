@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,door,virtio_net,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,crypto_hash,cipher,curve,certificate,door,virtio_net,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -39,6 +39,7 @@ USAGE :: `Commands:
   log        boot headless, tracing interrupts to build/qemu.log
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
+  roots <f>  remake the list of trusted authorities from a PEM bundle
   clean      delete build/
 `
 
@@ -57,6 +58,7 @@ main :: proc() {
 	case "log":    vm("-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio")
 	case "asm":    asm_dump(os.args[2] if len(os.args) > 2 else "")
 	case "sym":    sym_dump()
+	case "roots":  roots_make(os.args[2] if len(os.args) > 2 else "")
 	case "clean":  clean()
 	case "help":   fmt.print(USAGE)
 	case:          fail("unknown command '%s'\n%s", command, USAGE)

@@ -76,13 +76,14 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **9.3** The walk has limits, as the graph comes from the device and may have loops.
 - **9.4** The monitor command `tone` plays a quiet note for a second.
 
-## 10 FAT32
+## 10 FAT32 and exFAT
 
 - **10.1** `fat` is a nugget (Foundations 13) that reads FAT32 and never writes. It asks the kernel for blocks, and gets only those of the partition it was asked about.
 - **10.2** Everything in the volume is untrusted. A chain ends at a cluster outside the volume, and after as many clusters as the volume has, so a loop ends too.
 - **10.3** Names are matched without regard to case, long and short. Characters that are not ASCII are shown as `?`.
 - **10.4** One file or directory is open at a time. A file is read at any offset into the shared memory. The last sector of the allocation table is kept, nothing else is cached.
-- **10.5** The monitor commands `ls` and `cat` take a partition number and a path. A space in a path is typed as `*`, which no name may hold.
+- **10.5** `exfat` does the same for exFAT, and shows names as UTF-8. If the main boot region is damaged it uses the backup.
+- **10.6** The monitor commands `ls` and `cat` take a partition number and a path. A space in a path is typed as `*`, which no name may hold.
 
 ## 11 Network card
 

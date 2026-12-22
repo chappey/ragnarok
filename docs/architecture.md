@@ -23,12 +23,12 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X or MSI for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
-| Storage | NVMe with a queue pair for each core, and USB disks, both read only; GPT partitions listed; FAT32 read by a nugget |
+| Storage | NVMe with a queue pair for each core, and USB disks, both read only; GPT partitions listed; FAT32 and exFAT read by nuggets |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
-| Network | A virtio card, and a nugget with everything from ARP to HTTP over IPv4 and IPv6. It can open connections and accepts none |
-| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one is the network |
+| Network | A virtio card, and a nugget with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
+| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, and one is the network |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
@@ -93,7 +93,9 @@ Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, a
 |---|---|---|
 | `door` | Not one itself: the two system calls, for all others | |
 | `fat` | Reads FAT32, on one partition at a time | Microsoft FAT |
+| `exfat` | Reads exFAT, on one partition at a time | Microsoft exFAT |
 | `net` | The network, from frames to pages | RFCs, cited where they are followed |
+| `crypto` | Not one itself: hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md).
 

@@ -80,8 +80,13 @@ signature_check :: proc "contextless" (c: ^Certificate, key: Public_Key) -> Erro
 	if !known {
 		return .Unsupported
 	}
+	return .None if signature_verify(key, scheme, c.signed, c.signature) else .Bad_Signature
+}
+
+// Whether `key` signed `data`. An ECDSA signature is in DER, as certificates and TLS both have it.
+signature_verify :: proc "contextless" (key: Public_Key, scheme: Scheme, data, signature: []u8) -> bool {
 	if scheme.rsa != (key.kind == .Rsa) {
-		return .Bad_Signature
+		return false
 	}
 
 	buffer: [48]u8
@@ -90,32 +95,29 @@ signature_check :: proc "contextless" (c: ^Certificate, key: Public_Key) -> Erro
 	case .Sha256:
 		h: hash.Sha256
 		hash.sha256_begin(&h)
-		hash.sha256_add(&h, c.signed)
+		hash.sha256_add(&h, data)
 		sum := hash.sha256_end(&h)
 		digest = buffer[:copy(buffer[:], sum[:])]
 	case .Sha384:
 		h: hash.Sha384
 		hash.sha384_begin(&h)
-		hash.sha384_add(&h, c.signed)
+		hash.sha384_add(&h, data)
 		sum := hash.sha384_end(&h)
 		digest = buffer[:copy(buffer[:], sum[:])]
 	}
 
-	good: bool
 	if scheme.rsa {
-		good = curve.rsa_verify(key.modulus, key.exponent, scheme.digest, digest, c.signature, scheme.pss)
-	} else {
-		// ECDSA-Sig-Value, RFC 5480, appendix A: https://www.rfc-editor.org/rfc/rfc5480.html#appendix-A
-		outer := Der{data = c.signature}
-		pair := Der{data = der_read(&outer, SEQUENCE)}
-		r := der_unsigned(&pair)
-		s := der_unsigned(&pair)
-		size := 32 if key.kind == .P256 else 48
-		if !der_done(&outer) || !der_done(&pair) || len(r) > size || len(s) > size {
-			return .Bad_Signature
-		}
-		which := curve.Curve.P256 if key.kind == .P256 else curve.Curve.P384
-		good = curve.ecdsa_verify(which, key.point, digest, r, s)
+		return curve.rsa_verify(key.modulus, key.exponent, scheme.digest, digest, signature, scheme.pss)
 	}
-	return .None if good else .Bad_Signature
+	// ECDSA-Sig-Value, RFC 5480, appendix A: https://www.rfc-editor.org/rfc/rfc5480.html#appendix-A
+	outer := Der{data = signature}
+	pair := Der{data = der_read(&outer, SEQUENCE)}
+	r := der_unsigned(&pair)
+	s := der_unsigned(&pair)
+	size := 32 if key.kind == .P256 else 48
+	if !der_done(&outer) || !der_done(&pair) || len(r) > size || len(s) > size {
+		return false
+	}
+	which := curve.Curve.P256 if key.kind == .P256 else curve.Curve.P384
+	return curve.ecdsa_verify(which, key.point, digest, r, s)
 }

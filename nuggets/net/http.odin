@@ -16,6 +16,7 @@ Url :: struct {
 
 Reader :: struct {
 	c:           ^Connection,
+	secure:      bool,
 	at, count:   int,
 	header_left: int,
 	bytes:       [16 * 1024]u8,
@@ -168,15 +169,13 @@ number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, dig
 
 // Gets one page and hands it over, or says where it moved.
 fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
-	if url.secure {
-		return "https is not there yet", ""
-	}
 	to: [2]Address
 	if problem = host_find(url.host, &to); problem != "" {
 		return
 	}
 	r := &g_reader
 	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
+	r.secure = url.secure
 	for address in to {
 		if address != {} {
 			r.c, problem = tcp_connect(address, url.port)
@@ -189,6 +188,14 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 		return
 	}
 	defer tcp_close(r.c)
+	if url.secure {
+		if problem = tls_open(r.c, url.host, s.unix_start + i64(now() / SECOND)); problem != "" {
+			return
+		}
+	}
+	defer if url.secure {
+		tls_close()
+	}
 
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2: the host with its port, unless that is the usual one
 	bracket := find(url.host, ':') >= 0
@@ -218,13 +225,23 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 }
 
 write :: proc "contextless" (r: ^Reader, text: string) {
-	tcp_write(r.c, transmute([]u8)text) // a broken connection shows when we read
+	// A broken connection shows when we read.
+	if r.secure {
+		tls_write(transmute([]u8)text)
+	} else {
+		tcp_write(r.c, transmute([]u8)text)
+	}
+}
+
+// Why there was nothing more to read; empty if the server was done.
+ended_why :: proc "contextless" (r: ^Reader) -> string {
+	return g_tls.problem if r.secure else r.c.problem
 }
 
 // False at the end of what the server sends.
 fill :: proc "contextless" (r: ^Reader) -> bool {
 	r.at = 0
-	r.count = tcp_read(r.c, r.bytes[:])
+	r.count = tls_read(r.bytes[:]) if r.secure else tcp_read(r.c, r.bytes[:])
 	return r.count > 0
 }
 
@@ -254,6 +271,11 @@ line_read :: proc "contextless" (r: ^Reader) -> (line: string, ok: bool) {
 	return string(bytes[:count]), true
 }
 
+cut_why :: proc "contextless" (r: ^Reader) -> string {
+	why := ended_why(r)
+	return why if why != "" else "The connection ended before the page did"
+}
+
 BROKEN :: "The server's answer makes no sense"
 
 answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
@@ -264,7 +286,8 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 	for status < 200 { // 1xx only announce another. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
 		line, ok := line_read(r)
 		if !ok {
-			return r.c.problem if r.c.problem != "" else BROKEN, ""
+			why := ended_why(r)
+			return why if why != "" else BROKEN, ""
 		}
 		if len(line) < 12 || line[:7] != "HTTP/1." || line[8] != ' ' {
 			return BROKEN, ""
@@ -327,7 +350,7 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 			line, ok := line_read(r)
 			size, digits := number_parse(line, 16)
 			if !ok || digits == 0 {
-				return "The connection ended before the page did", ""
+				return cut_why(r), ""
 			}
 			if size == 0 {
 				break
@@ -342,14 +365,14 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 			}
 			line, ok = line_read(r)
 			if !whole || !ok || line != "" {
-				return "The connection ended before the page did", ""
+				return cut_why(r), ""
 			}
 		}
 	case length > left:
 		return "The page is too large", ""
 	case length >= 0:
 		if done, whole := body_pass(r, length); !done && !whole {
-			return "The connection ended before the page did", ""
+			return cut_why(r), ""
 		} else if done {
 			return "", ""
 		}
@@ -359,8 +382,8 @@ answer_read :: proc "contextless" (r: ^Reader) -> (problem, leads: string) {
 		} else if whole {
 			return "The page is too large", ""
 		}
-		if r.c.problem != "" {
-			return r.c.problem, ""
+		if why := ended_why(r); why != "" {
+			return why, ""
 		}
 	}
 	if s.data_count > 0 {

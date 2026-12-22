@@ -42,6 +42,7 @@ net_start :: proc "contextless" () {
 	g_net_shared = s
 	s.mac = mac
 	s.clock_start, s.clock_khz = arch.g_tsc_boot, arch.g_tsc_khz
+	s.unix_start = screen.clock_unix_start()
 	for slot in u32(0) ..< net_shared.SLOTS {
 		virtio_net.give(.Receive, slot)
 	}

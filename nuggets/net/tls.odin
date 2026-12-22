@@ -1,0 +1,650 @@
+package net
+
+import "../crypto/certificate"
+import "../crypto/cipher"
+import "../crypto/curve"
+import "../crypto/hash"
+
+// TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-128-GCM and
+// ChaCha20-Poly1305. No earlier version, no sessions, no early data. Nuggets 9
+
+RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
+SEALED_BYTES_MOST  :: RECORD_BYTES_MOST + 256 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2
+MESSAGE_BYTES_MOST :: 64 * 1024 // our choice: a server's certificates take a tenth of it
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.1
+Content :: enum u8 {
+	Change    = 20, // means nothing any more
+	Alert     = 21,
+	Handshake = 22,
+	Data      = 23,
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.3
+Message :: enum u8 {
+	Client_Hello         = 1,
+	Server_Hello         = 2,
+	New_Ticket           = 4,
+	Encrypted_Extensions = 8,
+	Certificate          = 11,
+	Certificate_Request  = 13,
+	Certificate_Verify   = 15,
+	Finished             = 20,
+	Key_Update           = 24,
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.2
+Alert :: enum u8 {
+	Close             = 0,
+	Unexpected        = 10,
+	Bad_Record        = 20,
+	Handshake_Failure = 40,
+	Bad_Certificate   = 42,
+	Expired           = 45,
+	Unknown_Authority = 48,
+	Decode_Error      = 50,
+	Decrypt_Error     = 51,
+	Old_Version       = 70,
+	Unsupported       = 110,
+}
+
+// What protects one direction
+Traffic :: struct {
+	secret: [32]u8,
+	key:    cipher.Key,
+	iv:     [12]u8,
+	count:  u64, // records so far
+	on:     bool,
+}
+
+g_tls: struct {
+	c:             ^Connection,
+	kind:          cipher.Kind,
+	in_, out:      Traffic,
+	transcript:    hash.Sha256,
+	over:          bool, // the server has said that it is done
+	problem:       string,
+	record:        [SEALED_BYTES_MOST]u8,
+	at, count:     int, // of the data in `record` that nobody has read
+	message:       [MESSAGE_BYTES_MOST]u8,
+	message_count: int, // bytes that have arrived
+	message_used:  int, // and those of the last message returned
+	sealed:        [5 + SEALED_BYTES_MOST]u8,
+}
+
+// Ends the connection for a reason that it also tells the server.
+tls_fail :: proc "contextless" (alert: Alert, problem: string) -> bool {
+	if g_tls.problem == "" {
+		g_tls.problem = problem
+		record_send(.Alert, {2, u8(alert)})
+	}
+	return false
+}
+
+// -- Records --
+
+// Sends up to RECORD_BYTES_MOST bytes. https://www.rfc-editor.org/rfc/rfc8446.html#section-5
+record_send :: proc "contextless" (content: Content, data: []u8) -> bool {
+	t := &g_tls
+	length := copy(t.sealed[5:][:RECORD_BYTES_MOST], data)
+	outer := content
+	if t.out.on {
+		t.sealed[5 + length] = u8(content)
+		length += 1
+		outer = .Data
+	}
+	total := length + (16 if t.out.on else 0)
+	t.sealed[0], t.sealed[1], t.sealed[2] = u8(outer), 3, 3
+	t.sealed[3], t.sealed[4] = u8(total >> 8), u8(total)
+	if t.out.on {
+		tag := cipher.seal(&t.out.key, nonce_next(&t.out), t.sealed[:5], t.sealed[5:][:length])
+		copy(t.sealed[5 + length:], tag[:])
+	}
+	return tcp_write(t.c, t.sealed[:5 + total])
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-5.3
+nonce_next :: proc "contextless" (t: ^Traffic) -> (nonce: [12]u8) {
+	nonce = t.iv
+	count := transmute([8]u8)u64be(t.count)
+	for b, i in count {
+		nonce[4 + i] ~= b
+	}
+	t.count += 1
+	return
+}
+
+exact_read :: proc "contextless" (into: []u8) -> bool {
+	rest := into
+	for len(rest) > 0 {
+		n := tcp_read(g_tls.c, rest)
+		if n == 0 {
+			return false
+		}
+		rest = rest[n:]
+	}
+	return true
+}
+
+// Brings the next record into `record`, opened.
+record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool) {
+	t := &g_tls
+	for {
+		header: [5]u8
+		if !exact_read(header[:]) {
+			if t.problem == "" { // whoever cut it off need not be the server
+				t.problem = t.c.problem if t.c.problem != "" else "The connection ended before the server said so"
+			}
+			return
+		}
+		length := int(header[3]) << 8 | int(header[4])
+		content = Content(header[0])
+		if length > (SEALED_BYTES_MOST if t.in_.on else RECORD_BYTES_MOST) || header[1] != 3 {
+			tls_fail(.Decode_Error, "The server does not speak TLS")
+			return
+		}
+		data = t.record[:length]
+		if !exact_read(data) {
+			t.problem = "The connection ended before the server said so"
+			return
+		}
+		// https://www.rfc-editor.org/rfc/rfc8446.html#appendix-D.4
+		if content == .Change && length == 1 && data[0] == 1 && !t.out.on {
+			continue
+		}
+		if !t.in_.on {
+			return content, data, length > 0
+		}
+		tag: [16]u8
+		if content != .Data || length < 17 {
+			tls_fail(.Unexpected, "The server sent something it may not")
+			return
+		}
+		data = data[:length - 16]
+		copy(tag[:], t.record[length - 16:length])
+		if !cipher.open(&t.in_.key, nonce_next(&t.in_), header[:], data, tag) {
+			tls_fail(.Bad_Record, "Something on the way changed the data")
+			return
+		}
+		for len(data) > 0 && data[len(data) - 1] == 0 { // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.4
+			data = data[:len(data) - 1]
+		}
+		if len(data) == 0 || len(data) > RECORD_BYTES_MOST + 1 {
+			tls_fail(.Unexpected, "The server sent something it may not")
+			return
+		}
+		content = Content(data[len(data) - 1])
+		return content, data[:len(data) - 1], true
+	}
+}
+
+// -- Keys --
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1
+label_expand :: proc "contextless" (secret: [32]u8, label: string, extra: []u8, out: []u8) {
+	info: [2 + 1 + 6 + 12 + 1 + 32]u8
+	info[1], info[2] = u8(len(out)), u8(6 + len(label))
+	at := 3 + copy(info[3:], "tls13 ")
+	at += copy(info[at:], label)
+	info[at] = u8(len(extra))
+	at += 1
+	at += copy(info[at:], extra)
+	hash.hkdf_expand(secret, info[:at], out)
+}
+
+// With the hash of all messages so far
+secret_derive :: proc "contextless" (secret: [32]u8, label: string) -> (out: [32]u8) {
+	sum := transcript_sum()
+	label_expand(secret, label, sum[:], out[:])
+	return
+}
+
+// The next secret down the schedule, with what is new mixed in.
+secret_next :: proc "contextless" (secret: [32]u8, new: []u8) -> [32]u8 {
+	h: hash.Sha256
+	hash.sha256_begin(&h)
+	nothing := hash.sha256_end(&h)
+	salt: [32]u8
+	label_expand(secret, "derived", nothing[:], salt[:])
+	return hash.hkdf_extract(salt[:], new)
+}
+
+transcript_sum :: proc "contextless" () -> [32]u8 {
+	h := g_tls.transcript
+	return hash.sha256_end(&h)
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-7.3
+traffic_start :: proc "contextless" (t: ^Traffic, secret: [32]u8) {
+	t.secret = secret
+	key: [32]u8
+	size := 16 if g_tls.kind == .Aes_128_Gcm else 32
+	label_expand(secret, "key", nil, key[:size])
+	label_expand(secret, "iv", nil, t.iv[:])
+	t.on = cipher.key_set(&t.key, g_tls.kind, key[:size])
+	t.count = 0
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-7.2
+traffic_update :: proc "contextless" (t: ^Traffic) {
+	next: [32]u8
+	label_expand(t.secret, "traffic upd", nil, next[:])
+	traffic_start(t, next)
+}
+
+// -- Messages --
+
+// Takes numbers and pieces off the front of a message. After running out it stays `failed`.
+Take :: struct {
+	data:   []u8,
+	failed: bool,
+}
+
+take :: proc "contextless" (t: ^Take, bytes: int) -> []u8 {
+	if t.failed || bytes > len(t.data) {
+		t.failed = true
+		return nil
+	}
+	piece := t.data[:bytes]
+	t.data = t.data[bytes:]
+	return piece
+}
+
+take_number :: proc "contextless" (t: ^Take, bytes: int) -> (n: int) {
+	for b in take(t, bytes) {
+		n = n << 8 | int(b)
+	}
+	return
+}
+
+// Something behind its own length
+take_sized :: proc "contextless" (t: ^Take, bytes: int) -> []u8 {
+	return take(t, take_number(t, bytes))
+}
+
+// The next handshake message with its 4 byte header, which stays until the next call. The caller
+// adds it to the transcript.
+message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) {
+	t := &g_tls
+	copy(t.message[:], t.message[t.message_used:t.message_count])
+	t.message_count -= t.message_used
+	t.message_used = 0
+	for {
+		if t.message_count >= 4 {
+			length := 4 + (int(t.message[1]) << 16 | int(t.message[2]) << 8 | int(t.message[3]))
+			if length > len(t.message) {
+				tls_fail(.Decode_Error, "The server's handshake is too long")
+				return
+			}
+			if t.message_count >= length {
+				t.message_used = length
+				return Message(t.message[0]), t.message[:length], true
+			}
+		}
+		content, data := record_read() or_return
+		if content == .Alert {
+			alert_in(data)
+			return
+		}
+		if content != .Handshake || len(data) == 0 {
+			tls_fail(.Unexpected, "The server sent something it may not")
+			return
+		}
+		if copy(t.message[t.message_count:], data) != len(data) {
+			tls_fail(.Decode_Error, "The server's handshake is too long")
+			return
+		}
+		t.message_count += len(data)
+	}
+}
+
+// A message of the kind that has to come now, added to the transcript.
+message_want :: proc "contextless" (want: Message) -> (body: Take, ok: bool) {
+	kind, whole := message_read() or_return
+	if kind != want {
+		return {}, tls_fail(.Unexpected, "The server's handshake is out of order")
+	}
+	hash.sha256_add(&g_tls.transcript, whole)
+	return {data = whole[4:]}, true
+}
+
+message_send :: proc "contextless" (whole: []u8) -> bool {
+	whole[1], whole[2], whole[3] = 0, u8((len(whole) - 4) >> 8), u8(len(whole) - 4)
+	hash.sha256_add(&g_tls.transcript, whole)
+	return record_send(.Handshake, whole)
+}
+
+// New keys begin with a record of their own. https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
+message_is_last :: proc "contextless" () -> bool {
+	return g_tls.message_used == g_tls.message_count || tls_fail(.Unexpected, "The server sent something it may not")
+}
+
+alert_in :: proc "contextless" (data: []u8) {
+	@(static) text: [48]u8
+	t := &g_tls
+	if len(data) == 2 && data[1] == u8(Alert.Close) {
+		t.over = true
+		return
+	}
+	n := copy(text[:], "The server ends TLS with alert ")
+	code := data[1] if len(data) == 2 else 0
+	for place := u8(100); place > 0; place /= 10 {
+		if code >= place || place == 1 {
+			text[n] = '0' + code / place % 10
+			n += 1
+		}
+	}
+	t.problem = string(text[:n])
+	if len(data) == 2 && data[1] == u8(Alert.Old_Version) {
+		t.problem = "The server only knows an older TLS"
+	}
+}
+
+// -- The handshake --
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.3
+SIGNATURE_ALGORITHMS := [?]u8{4, 3, 5, 3, 8, 4, 8, 5, 4, 1, 5, 1} // the last two only in certificates
+
+// Makes a connection secure. `now` is in seconds since 1970. https://www.rfc-editor.org/rfc/rfc8446.html#section-2
+tls_open :: proc "contextless" (c: ^Connection, host: string, now: i64) -> string {
+	t := &g_tls
+	t.c, t.problem, t.over = c, "", false
+	t.in_, t.out = {}, {}
+	t.at, t.count, t.message_count, t.message_used = 0, 0, 0, 0
+	hash.sha256_begin(&t.transcript)
+	name := host
+	if name[len(name) - 1] == '.' {
+		name = name[:len(name) - 1]
+	}
+	if !handshake(name, now) && t.problem == "" {
+		t.problem = t.c.problem if t.c.problem != "" else "The server ends TLS"
+	}
+	return t.problem
+}
+
+handshake :: proc "contextless" (name: string, now: i64) -> bool {
+	t := &g_tls
+	secret := transmute([32]u8)[4]u64{random(), random(), random(), random()}
+	session := transmute([32]u8)[4]u64{random(), random(), random(), random()}
+	hello_send(name, curve.x25519_public(secret), session) or_return
+	peer := hello_in(session) or_return
+	shared_secret, good := curve.x25519(secret, peer)
+	if !good {
+		return tls_fail(.Handshake_Failure, "The server's key is worthless")
+	}
+
+	zero: [32]u8
+	stage := secret_next(hash.hkdf_extract(zero[:], zero[:]), shared_secret[:])
+	in_secret, out_secret := secret_derive(stage, "s hs traffic"), secret_derive(stage, "c hs traffic")
+	message_is_last() or_return
+	traffic_start(&t.in_, in_secret)
+	stage = secret_next(stage, zero[:])
+
+	body := message_want(.Encrypted_Extensions) or_return
+	extensions := Take{data = take_sized(&body, 2)}
+	for len(extensions.data) > 0 && !extensions.failed {
+		// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1: only answers to what we sent
+		if kind := take_number(&extensions, 2); kind != 0 && kind != 10 {
+			return tls_fail(.Unsupported, "The server sent something it may not")
+		}
+		take_sized(&extensions, 2)
+	}
+	if body.failed || extensions.failed || len(body.data) != 0 {
+		return tls_fail(.Decode_Error, "The server's handshake makes no sense")
+	}
+
+	asked := certificate_in(name, now) or_return
+
+	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.4
+	expected := finished_make(in_secret)
+	body = message_want(.Finished) or_return
+	if string(body.data) != string(expected[:]) {
+		return tls_fail(.Decrypt_Error, "The server's handshake was changed on the way")
+	}
+	message_is_last() or_return
+	in_next, out_next := secret_derive(stage, "s ap traffic"), secret_derive(stage, "c ap traffic")
+
+	record_send(.Change, {1}) or_return // https://www.rfc-editor.org/rfc/rfc8446.html#appendix-D.4
+	traffic_start(&t.out, out_secret)
+	if asked { // we have no certificate. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2
+		message_send({u8(Message.Certificate), 0, 0, 0, 0, 0, 0, 0}) or_return
+	}
+	finished: [4 + 32]u8
+	finished[0] = u8(Message.Finished)
+	proof := finished_make(out_secret)
+	copy(finished[4:], proof[:])
+	message_send(finished[:]) or_return
+	traffic_start(&t.in_, in_next)
+	traffic_start(&t.out, out_next)
+	return true
+}
+
+finished_make :: proc "contextless" (secret: [32]u8) -> [32]u8 {
+	key: [32]u8
+	label_expand(secret, "finished", nil, key[:])
+	sum := transcript_sum()
+	return hash.hmac_sha256(key[:], sum[:])
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.2
+hello_send :: proc "contextless" (name: string, public: [32]u8, session: [32]u8) -> bool {
+	@(static) bytes: [512]u8
+	at := 0
+	add :: proc "contextless" (at: ^int, data: []u8) {
+		at^ += copy(bytes[at^:], data)
+	}
+	number := transmute([32]u8)[4]u64{random(), random(), random(), random()}
+	public, session := public, session
+	add(&at, {u8(Message.Client_Hello), 0, 0, 0, 3, 3})
+	add(&at, number[:])
+	add(&at, {32})
+	add(&at, session[:])
+	add(&at, {0, 4, 0x13, 0x01, 0x13, 0x03, 1, 0}) // the ciphers, and no compression
+	start := at
+	add(&at, {0, 0})
+	n := u8(len(name)) // https://www.rfc-editor.org/rfc/rfc6066.html#section-3
+	add(&at, {0, 0, 0, n + 5, 0, n + 3, 0, 0, n})
+	add(&at, transmute([]u8)name)
+	add(&at, {0, 43, 0, 3, 2, 3, 4}) // TLS 1.3 only
+	add(&at, {0, 10, 0, 4, 0, 2, 0, 29}) // X25519
+	add(&at, {0, 13, 0, len(SIGNATURE_ALGORITHMS) + 2, 0, len(SIGNATURE_ALGORITHMS)})
+	add(&at, SIGNATURE_ALGORITHMS[:])
+	add(&at, {0, 51, 0, 38, 0, 36, 0, 29, 0, 32})
+	add(&at, public[:])
+	bytes[start], bytes[start + 1] = u8((at - start - 2) >> 8), u8(at - start - 2)
+	return message_send(bytes[:at])
+}
+
+// Reads the server's choice and returns its key. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.3
+hello_in :: proc "contextless" (session: [32]u8) -> (public: [32]u8, ok: bool) {
+	RETRY :: "\xCF\x21\xAD\x74\xE5\x9A\x61\x11\xBE\x1D\x8C\x02\x1E\x65\xB8\x91\xC2\xA2\x11\x16\x7A\xBB\x8C\x5E\x07\x9E\x09\xE2\xC8\xA8\x33\x9C"
+	session := session
+	body := message_want(.Server_Hello) or_return
+	version := take_number(&body, 2)
+	number := take(&body, 32)
+	echo := take_sized(&body, 1)
+	suite, compression := take_number(&body, 2), take_number(&body, 1)
+	extensions := Take{data = take_sized(&body, 2)}
+	if string(number) == RETRY {
+		return {}, tls_fail(.Handshake_Failure, "The server wants a key exchange that we do not have")
+	}
+	chosen, keys := 0, 0
+	strange := false // something we did not ask about, unless the server is older than that
+	for len(extensions.data) > 0 && !extensions.failed {
+		kind := take_number(&extensions, 2)
+		value := Take{data = take_sized(&extensions, 2)}
+		switch kind {
+		case 43:
+			chosen = take_number(&value, 2)
+		case 51:
+			group := take_number(&value, 2)
+			key := take_sized(&value, 2)
+			if group == 29 && len(key) == 32 {
+				keys += 1
+				copy(public[:], key)
+			}
+		case:
+			strange = true
+			continue
+		}
+		if value.failed || len(value.data) != 0 {
+			extensions.failed = true
+		}
+	}
+	if body.failed || extensions.failed || len(body.data) != 0 {
+		return {}, tls_fail(.Decode_Error, "The server's handshake makes no sense")
+	}
+	if chosen != 0x0304 {
+		return {}, tls_fail(.Old_Version, "The server only knows an older TLS")
+	}
+	if strange || version != 0x0303 || string(echo) != string(session[:]) || compression != 0 || keys != 1 || (suite != 0x1301 && suite != 0x1303) {
+		return {}, tls_fail(.Handshake_Failure, "The server chose something that we did not offer")
+	}
+	g_tls.kind = .Aes_128_Gcm if suite == 0x1301 else .Chacha20_Poly1305
+	return public, true
+}
+
+// Checks who the server is: its certificates, and that it has the key of the first. `asked` if it
+// wants to know who we are. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4
+certificate_in :: proc "contextless" (name: string, now: i64) -> (asked: bool, ok: bool) {
+	// The key points into them, and the next message comes to the same place, so they are kept.
+	@(static) kept: [MESSAGE_BYTES_MOST]u8
+
+	kind, whole := message_read() or_return
+	hash.sha256_add(&g_tls.transcript, whole)
+	if kind == .Certificate_Request {
+		asked = true
+		kind, whole = message_read() or_return
+		hash.sha256_add(&g_tls.transcript, whole)
+	}
+	if kind != .Certificate {
+		return asked, tls_fail(.Unexpected, "The server's handshake is out of order")
+	}
+	body := Take{data = kept[:copy(kept[:], whole[4:])]}
+	extra := take_sized(&body, 1)
+	list := Take{data = take_sized(&body, 3)}
+	chain: [certificate.CHAIN_MOST][]u8
+	count := 0
+	for len(list.data) > 0 && !list.failed {
+		one := take_sized(&list, 3)
+		take_sized(&list, 2)
+		if count < len(chain) {
+			chain[count] = one
+			count += 1
+		}
+	}
+	if body.failed || list.failed || len(body.data) != 0 || len(extra) != 0 {
+		return asked, tls_fail(.Decode_Error, "The server's handshake makes no sense")
+	}
+	key, wrong := certificate.chain_check(chain[:count], name, now, roots())
+	switch wrong {
+	case .None:
+	case .Malformed:     return asked, tls_fail(.Bad_Certificate, "The server's certificate makes no sense")
+	case .Expired:       return asked, tls_fail(.Expired, "The server's certificate has expired, or our clock is wrong")
+	case .Wrong_Name:    return asked, tls_fail(.Bad_Certificate, "The server's certificate is for another name")
+	case .Untrusted:     return asked, tls_fail(.Unknown_Authority, "Nobody we trust vouches for the server")
+	case .Bad_Signature: return asked, tls_fail(.Bad_Certificate, "The server's certificate is forged")
+	case .Unsupported:   return asked, tls_fail(.Bad_Certificate, "The server's certificate uses something that we do not know")
+	}
+
+	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3
+	signed: [64 + 34 + 32]u8
+	for &b in signed[:64] {
+		b = ' '
+	}
+	copy(signed[64:], "TLS 1.3, server CertificateVerify\x00")
+	sum := transcript_sum()
+	copy(signed[98:], sum[:])
+	body = message_want(.Certificate_Verify) or_return
+	algorithm := take_number(&body, 2)
+	signature := take_sized(&body, 2)
+	scheme: certificate.Scheme
+	fits := false
+	switch algorithm {
+	case 0x0403: scheme, fits = {digest = .Sha256}, key.kind == .P256
+	case 0x0503: scheme, fits = {digest = .Sha384}, key.kind == .P384
+	case 0x0804: scheme, fits = {rsa = true, pss = true, digest = .Sha256}, key.kind == .Rsa
+	case 0x0805: scheme, fits = {rsa = true, pss = true, digest = .Sha384}, key.kind == .Rsa
+	}
+	if body.failed || len(body.data) != 0 || !fits || !certificate.signature_verify(key, scheme, signed[:], signature) {
+		return asked, tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")
+	}
+	return asked, true
+}
+
+// -- Data --
+
+tls_write :: proc "contextless" (data: []u8) -> bool {
+	for rest := data; len(rest) > 0; {
+		n := min(len(rest), RECORD_BYTES_MOST)
+		record_send(.Data, rest[:n]) or_return
+		rest = rest[n:]
+	}
+	return true
+}
+
+// As tcp_read: 0 when there will be no more, and then g_tls.problem says why unless the server is done.
+tls_read :: proc "contextless" (into: []u8) -> int {
+	t := &g_tls
+	for t.at == t.count {
+		if t.over || t.problem != "" {
+			return 0
+		}
+		content, data, ok := record_read()
+		if !ok {
+			return 0
+		}
+		#partial switch content {
+		case .Data:
+			t.at, t.count = 0, len(data)
+		case .Alert:
+			alert_in(data)
+		case .Handshake:
+			later_in(data)
+		case:
+			tls_fail(.Unexpected, "The server sent something it may not")
+		}
+	}
+	n := copy(into, t.record[t.at:t.count])
+	t.at += n
+	return n
+}
+
+// What a server may still say after the handshake. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6
+later_in :: proc "contextless" (data: []u8) {
+	t := &g_tls
+	// message_read goes on from what has arrived, so this record comes first.
+	t.message_count, t.message_used = copy(t.message[:], data), 0
+	for {
+		kind, whole, ok := message_read()
+		if !ok {
+			return
+		}
+		#partial switch kind {
+		case .New_Ticket: // we never come back
+		case .Key_Update: // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.3
+			if len(whole) != 5 || whole[4] > 1 || !message_is_last() {
+				tls_fail(.Decode_Error, "The server sent something it may not")
+				return
+			}
+			traffic_update(&t.in_)
+			if whole[4] == 1 {
+				record_send(.Handshake, {u8(Message.Key_Update), 0, 0, 1, 0})
+				traffic_update(&t.out)
+			}
+		case:
+			tls_fail(.Unexpected, "The server sent something it may not")
+			return
+		}
+		if t.message_used == t.message_count {
+			return
+		}
+	}
+}
+
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+tls_close :: proc "contextless" () {
+	if g_tls.problem == "" {
+		record_send(.Alert, {1, u8(Alert.Close)})
+	}
+}

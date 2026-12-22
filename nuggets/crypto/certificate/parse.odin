@@ -27,6 +27,7 @@ Certificate :: struct {
 	subject:     []u8,
 	alt_names:   []u8, // what is in the GeneralNames; empty if there are none
 	key:         Public_Key,
+	key_info:    []u8, // SubjectPublicKeyInfo with its header
 	not_before:  i64,
 	not_after:   i64,
 	version:     u8, // 1 to 3
@@ -82,7 +83,7 @@ certificate_read :: proc "contextless" (data: []u8, c: ^Certificate) -> Error {
 		return .Malformed
 	}
 	c.subject = der_whole(&tbs, SEQUENCE)
-	key_info := der_whole(&tbs, SEQUENCE)
+	c.key_info = der_whole(&tbs, SEQUENCE)
 
 	// The unique identifiers of issuer and subject, RFC 5280, 4.1.2.8.
 	for number in u8(1) ..= 2 {
@@ -103,7 +104,7 @@ certificate_read :: proc "contextless" (data: []u8, c: ^Certificate) -> Error {
 	}
 
 	key_error: Error
-	c.key, key_error = key_read(key_info)
+	c.key, key_error = key_read(c.key_info)
 	if key_error != .None {
 		return key_error
 	}

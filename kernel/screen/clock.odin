@@ -56,6 +56,11 @@ clock_init :: proc "contextless" () {
 	g_clock_start = ((days * 24 + fields[2]) * 60 + fields[1]) * 60 + fields[0] - arch.tsc_us() / 1_000_000
 }
 
+// Seconds from 1970 to the start of the TSC clock
+clock_unix_start :: proc "contextless" () -> i64 {
+	return i64(g_clock_start) + (30 * 365 + 7) * 24 * 60 * 60
+}
+
 // Shows each second as it begins.
 @(private)
 clock_run :: proc "contextless" () -> ! {
