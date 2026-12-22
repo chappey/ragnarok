@@ -16,15 +16,19 @@ requests_answer :: proc "contextless" () -> (any: bool) {
 			continue
 		}
 		any = true
-		r := &p.start.request
-		error := request_answer(i, r)
+		error := request_answer(i, &p.start.request)
 		if p.start != nil {
-			r.error = error
-			intrinsics.atomic_store(&r.turn, .Answered)
-			sys.event_raise(p.wake)
+			request_end(&p, error)
 		}
 	}
 	return
+}
+
+// Lets a program go on that waits for what it has asked for.
+request_end :: proc "contextless" (p: ^Program, error: proto.Fs_Error) {
+	p.start.request.error = error
+	intrinsics.atomic_store(&p.start.request.turn, .Answered)
+	sys.event_raise(p.wake)
 }
 
 request_answer :: proc "contextless" (number: int, r: ^proto.Request) -> proto.Fs_Error {
@@ -97,8 +101,7 @@ app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (
 		return 0, .Full
 	}
 	if !app_connect(number, app) {
-		program_unmake(number)
-		program_forget(number)
+		program_discard(number)
 		return 0, .Full
 	}
 	g_next_id += 1
@@ -171,8 +174,7 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 		if error == .None {
 			program_start(number)
 		} else {
-			program_unmake(number)
-			program_forget(number)
+			program_discard(number)
 		}
 	}
 	r.id = id
@@ -180,7 +182,7 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 }
 
 // Part of a volume that a caller has named by a connection of its own.
-Place :: struct {
+Delegation :: struct {
 	volume:           int,
 	single, writable: bool,
 	path:             string, // from the top of the volume
@@ -189,7 +191,6 @@ Place :: struct {
 // Makes the next program of a request, up to its first instruction, with all that it is given.
 stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto.Run_Flags) -> (number: int, error: proto.Fs_Error) {
 	@(static) args: [proto.ARGS_BYTES_MOST]u8
-	@(static) path: [proto.PATH_BYTES_MOST]u8
 	name, there := proto.word_next(text, at)
 	if !there || name == "" {
 		return -1, .Refused
@@ -198,8 +199,9 @@ stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto
 	image: sys.Handle
 	switch {
 	case name[0] == proto.FILE_MARK:
-		place := place_find(parent, name, path[:]) or_return
-		image = image_at(place.volume, place.path)
+		path: [proto.PATH_BYTES_MOST]u8
+		file := delegation_find(parent, name, path[:]) or_return
+		image = image_at(file.volume, file.path)
 	case name == "terminal": // it has more than anybody else could pass on
 		if g_programs[parent].kind != .Terminal || .Pipes in flags {
 			return -1, .Refused
@@ -215,62 +217,68 @@ stage_new :: proc "contextless" (parent: int, text: []u8, at: ^int, flags: proto
 		return -1, .Not_Found
 	}
 
-	// Its arguments, with whole paths for people in place of what was named by a connection
-	places: [FILES_MOST]Place
-	place_count, used := 0, 0
+	delegations: [FILES_MOST]Delegation
+	used, count := args_read(parent, text, at, args[:], &delegations) or_return
+	number = program_new(kind, image, args[:used], parent)
+	if number < 0 {
+		return -1, .Full
+	}
+	g_programs[number].grants = grants
+	if !stage_connect(number, delegations[:count], flags) {
+		program_discard(number)
+		return -1, .Full
+	}
+	return number, .None
+}
+
+// Reads the arguments of one program, up to an empty word or the end of the request. What the caller
+// names by a connection is written as a whole path for people, and collected in `delegations`.
+args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, delegations: ^[FILES_MOST]Delegation) -> (used, count: int, error: proto.Fs_Error) {
+	path: [proto.PATH_BYTES_MOST]u8
 	for {
 		word := proto.word_next(text, at) or_break
 		if word == "" {
 			break
 		}
 		if word[0] == proto.FILE_MARK || word[0] == proto.FOLDER_MARK {
-			if place_count == len(places) {
-				return -1, .Refused
+			if count == len(delegations) {
+				return 0, 0, .Refused
 			}
-			place := place_find(parent, word, path[:]) or_return
+			d := delegation_find(parent, word, path[:]) or_return
 			digits: [20]u8
-			used += copy(args[used:], proto.format_u64(&digits, u64(g_volumes[place.volume].number)))
+			used += copy(args[used:], proto.format_u64(&digits, u64(g_volumes[d.volume].number)))
 			used += copy(args[used:], ":/")
 			start := used
-			used += copy(args[used:], place.path)
-			place.path = string(args[start:used])
-			places[place_count] = place
-			place_count += 1
+			used += copy(args[used:], d.path)
+			d.path = string(args[start:used])
+			delegations[count] = d
+			count += 1
 		} else {
 			used += copy(args[used:], word)
 		}
 		if used == len(args) {
-			return -1, .Refused // it may have been cut
+			return 0, 0, .Refused // it may have been cut
 		}
 		args[used] = 0
 		used += 1
 	}
-
-	number = program_new(kind, image, args[:used], parent)
-	if number < 0 {
-		return -1, .Full
-	}
-	g_programs[number].grants = grants
-	if !stage_connect(number, places[:place_count], flags) {
-		program_unmake(number)
-		program_forget(number)
-		return -1, .Full
-	}
-	return number, .None
+	return
 }
 
-stage_connect :: proc "contextless" (number: int, places: []Place, flags: proto.Run_Flags) -> bool {
+stage_connect :: proc "contextless" (number: int, delegations: []Delegation, flags: proto.Run_Flags) -> bool {
 	if g_programs[number].kind == .Terminal {
 		terminal_links(number) or_return
 		return window_link(number)
 	}
-	for p in places {
-		if files_link(number, p.volume, p.path, p.single, p.writable) == nil {
+	for d in delegations {
+		if files_link(number, d.volume, d.path, d.single, d.writable) == nil {
 			return false
 		}
 	}
-	return (.Pipes in flags || window_link(number)) && (.Net not_in flags || net_link(number)) &&
-	       (.Audio not_in flags || audio_link(number)) && (.Telemetry not_in flags || telemetry_grant(number))
+	return (.Pipes in flags || window_link(number)) &&
+	       (.Net not_in flags || net_link(number)) &&
+	       (.Audio not_in flags || audio_link(number)) &&
+	       (.Telemetry not_in flags || telemetry_grant(number))
 }
 
 /*
@@ -278,7 +286,7 @@ Finds what a caller means by "<mark><number of its connection>:<path below it>".
 nothing in the hands of another program. The path goes behind the root of that connection, and as no
 part of it can lead up, there is nothing to compare and no name to be mistaken about. Security 3.3
 */
-place_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (place: Place, error: proto.Fs_Error) {
+delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: proto.Fs_Error) {
 	id := u64(0)
 	at := 1
 	for ; at < len(word) && word[at] >= '0' && word[at] <= '9' && id <= u64(max(u32)); at += 1 {

@@ -28,7 +28,7 @@ READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
 
 // Finds partitions that came or went since the last time.
 volumes_follow :: proc "contextless" () {
-	for &v, i in g_volumes {
+	for v, i in g_volumes {
 		if v.state != .None {
 			p := intrinsics.volatile_load(&g_telemetry.partitions[v.number])
 			if p.block_size == 0 || p.serial != v.serial {
@@ -37,31 +37,36 @@ volumes_follow :: proc "contextless" () {
 		}
 	}
 	// FAT32 first, as the program for all others is on such a volume.
-	for is_fat in ([2]bool{true, false}) {
-		for number in u32(0) ..< proto.PARTITIONS_MOST {
-			p := intrinsics.volatile_load(&g_telemetry.partitions[number])
-			if p.block_size == 0 {
-				continue
-			}
-			known := -1
-			for v, i in g_volumes {
-				if v.state != .None && v.number == number {
-					known = i
-				}
-			}
-			if known < 0 && is_fat {
-				for &v, i in g_volumes {
-					if v.state == .None {
-						v = {state = .Unread, number = number, serial = p.serial, writable = bool(p.writable), is_fat = true}
-						known = i
-						volume_start(i)
-						break
-					}
-				}
-			} else if known >= 0 && !is_fat && g_volumes[known].state == .Unread && g_volumes[known].is_fat && g_boot >= 0 {
-				g_volumes[known].is_fat = false // tried once
-				volume_start(known)
-			}
+	for number in u32(0) ..< proto.PARTITIONS_MOST {
+		p := intrinsics.volatile_load(&g_telemetry.partitions[number])
+		if p.block_size != 0 && !volume_is_known(number) {
+			volume_new({state = .Unread, number = number, serial = p.serial, writable = bool(p.writable), is_fat = true})
+		}
+	}
+	for &v, i in g_volumes {
+		if v.state == .Unread && v.is_fat && g_boot >= 0 {
+			v.is_fat = false // tried once
+			volume_start(i)
+		}
+	}
+}
+
+volume_is_known :: proc "contextless" (partition: u32) -> bool {
+	for v in g_volumes {
+		if v.state != .None && v.number == partition {
+			return true
+		}
+	}
+	return false
+}
+
+// Without a free channel nothing happens.
+volume_new :: proc "contextless" (volume: Volume) {
+	for &v, i in g_volumes {
+		if v.state == .None {
+			v = volume
+			volume_start(i)
+			return
 		}
 	}
 }
@@ -82,16 +87,8 @@ volume_start :: proc "contextless" (number: int) {
 		return
 	}
 	p := &g_programs[program]
-	end := proto.now_us() + READY_US
-	list := [2]sys.Handle{s.wake, p.task}
-	index := 0
-	error := sys.Error.None
-	for index == 0 && error == .None && intrinsics.atomic_load(&p.start.request.turn) != .Requested {
-		index, error = sys.event_wait_any(list[:], end)
-	}
-	if index != 0 || error != .None || p.start.request.op != .Ready || p.start.request.error != .None {
-		p.stopped = true
-		sys.task_stop(p.task)
+	if !volume_is_ready(p) {
+		program_stop(program)
 		sys.event_wait(p.task)
 		program_ended(program)
 		return
@@ -101,9 +98,7 @@ volume_start :: proc "contextless" (number: int) {
 		m := proto.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = p.wake, region = link.region}
 		v.files = proto.files_open(&m)
 	}
-	p.start.request.error = .None
-	intrinsics.atomic_store(&p.start.request.turn, .Answered)
-	sys.event_raise(p.wake)
+	request_end(p, .None)
 	if g_boot < 0 && v.is_fat && volume_call(number, .Open, "PROGRAMS/EXFAT.EXE") == .None {
 		g_boot = number
 	}
@@ -112,6 +107,19 @@ volume_start :: proc "contextless" (number: int) {
 			volume_link(i, number)
 		}
 	}
+}
+
+// Waits until the service says whether it can read its volume.
+volume_is_ready :: proc "contextless" (p: ^Program) -> bool {
+	r := &p.start.request
+	end := proto.now_us() + READY_US
+	list := [2]sys.Handle{s.wake, p.task}
+	for intrinsics.atomic_load(&r.turn) != .Requested {
+		if index, error := sys.event_wait_any(list[:], end); index != 0 || error != .None {
+			return false
+		}
+	}
+	return r.op == .Ready && r.error == .None
 }
 
 volume_end :: proc "contextless" (number: int) {
@@ -148,8 +156,7 @@ volume_end :: proc "contextless" (number: int) {
 	if p.task != 0 {
 		sys.task_stop(p.task)
 	} else { // it had just ended, and was to start again
-		sys.handle_close(p.wake)
-		p^ = {}
+		program_forget(was.program)
 	}
 }
 
@@ -180,8 +187,7 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 			}
 		}
 		if p.start != nil && p.start.request.turn == .Requested && p.start.request.op == .Ready { // one that started again
-			intrinsics.atomic_store(&p.start.request.turn, .Answered)
-			sys.event_raise(p.wake)
+			request_end(p, p.start.request.error)
 		}
 	}
 	c.turn = .Idle
@@ -269,24 +275,24 @@ image_named :: proc "contextless" (name: string) -> sys.Handle {
 			return image.region
 		}
 	}
+	free := -1
+	for image, i in g_images {
+		if image.region == 0 {
+			free = i
+			break
+		}
+	}
 	path: [64]u8
 	count := copy(path[:], "PROGRAMS/")
 	count += copy(path[count:], name)
 	count += copy(path[count:], ".EXE")
+	if free < 0 {
+		return image_at(g_boot, string(path[:count]))
+	}
 	region, _ := file_load(g_boot, string(path[:count]))
-	if region == 0 {
-		return 0
+	if region != 0 {
+		g_images[free].count = copy(g_images[free].name[:], name)
+		g_images[free].region = region
 	}
-	for &image in g_images {
-		if image.region == 0 {
-			image.count = copy(image.name[:], name)
-			image.region = region
-			return region
-		}
-	}
-	if g_loaded != 0 {
-		sys.handle_close(g_loaded)
-	}
-	g_loaded = region
 	return region
 }

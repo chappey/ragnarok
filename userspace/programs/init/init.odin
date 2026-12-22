@@ -115,8 +115,7 @@ wait :: proc "contextless" () {
 			count += 1
 		}
 	}
-	@(static) popped, tick: u64
-	@(static) stuck: int
+	@(static) tick: u64
 	index, error := sys.event_wait_any(list[:count], proto.now_us() + TICK_US)
 	if index > 0 {
 		program_ended(whose[index])
@@ -124,13 +123,7 @@ wait :: proc "contextless" () {
 	now := proto.now_us()
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
-		// It takes events at once, or it hangs.
-		events := &g_input.events
-		stuck = stuck + 1 if events.popped != events.pushed && events.popped == popped else 0
-		if g_wm >= 0 && stuck == 3 {
-			sys.task_stop(g_programs[g_wm].task)
-		}
-		popped = events.popped
+		wm_watch()
 	}
 	for &p, i in g_programs {
 		if p.again_us != 0 && now >= p.again_us {
@@ -142,6 +135,19 @@ wait :: proc "contextless" () {
 	if g_wm >= 0 && g_programs[g_wm].start != nil {
 		start := g_programs[g_wm].start
 		start.net_status, start.audio_status = status_of(g_net), status_of(g_audio)
+	}
+}
+
+// Stops a window manager that hangs: one that leaves events waiting for three ticks. A good one takes
+// them at once.
+wm_watch :: proc "contextless" () {
+	@(static) popped: u64 // at the last tick
+	@(static) stuck: int // ticks without progress
+	events := &g_input.events
+	stuck = stuck + 1 if events.popped != events.pushed && events.popped == popped else 0
+	popped = events.popped
+	if g_wm >= 0 && stuck == 3 {
+		sys.task_stop(g_programs[g_wm].task)
 	}
 }
 
@@ -229,6 +235,12 @@ program_unmake :: proc "contextless" (number: int) {
 			link_end(&link)
 		}
 	}
+}
+
+// Gives up a program that was made, but not started.
+program_discard :: proc "contextless" (number: int) {
+	program_unmake(number)
+	program_forget(number)
 }
 
 // If the kernel cannot start it, it counts as ended, and wait sees that.
