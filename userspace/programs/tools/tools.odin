@@ -48,6 +48,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	case .Sha256: sha256()
 	case .Diff:   diff_texts()
 	case .Patch:  patch()
+	case .Gzip:   gzip()
+	case .Gunzip: gunzip()
 	case:         fail("no such tool")
 	}
 	finish()

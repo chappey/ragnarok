@@ -14,7 +14,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Rm        = command_rm,
 	.Mkdir     = command_mkdir,
 	.Wallpaper = command_wallpaper,
-	.Grep ..= .Patch = nil,
+	.Grep ..= .Gunzip = nil,
 	.Net       = command_net,
 	.Ping      = command_ping,
 	.Wget      = command_wget,

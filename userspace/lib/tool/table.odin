@@ -24,6 +24,8 @@ Id :: enum u8 {
 	Sha256,
 	Diff,
 	Patch,
+	Gzip,
+	Gunzip,
 	// The network
 	Net,
 	Ping,
@@ -205,8 +207,20 @@ tools := [Id]Tool {
 		kind   = .Stream,
 		grants = {.Read, .Write},
 	},
-
-
+	.Gzip = {
+		name   = "gzip",
+		about  = "pack bytes",
+		args   = {{name = "path", type = .Path, count = .Any}},
+		kind   = .Stream,
+		grants = {.Read},
+	},
+	.Gunzip = {
+		name   = "gunzip",
+		about  = "unpack what gzip packed",
+		args   = {{name = "path", type = .Path, count = .Any}},
+		kind   = .Stream,
+		grants = {.Read},
+	},
 
 
 	.Net = {
