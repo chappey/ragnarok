@@ -24,49 +24,6 @@ Memory_Map :: struct {
 @(private)
 g_memory_map: [MEMORY_MAP_BYTES_MOST]u8
 
-// Picks the mode that scales our 640x480 canvas most cleanly, best at exactly twice its size.
-@(private)
-gop_mode_select :: proc "c" (gop: ^GOP) {
-	if gop == nil || gop.mode == nil || gop.query_mode == nil || gop.set_mode == nil {
-		return
-	}
-	best_mode := gop.mode.mode
-	best_score := u32(0)
-
-	for m := u32(0); m < gop.mode.max_mode; m += 1 {
-		info_size: uintptr
-		info: ^GOP_Mode_Info
-		if gop.query_mode(gop, m, &info_size, &info) != SUCCESS || info == nil {
-			continue
-		}
-		if info.pixel_format > 1 {
-			continue
-		}
-		w := info.horizontal_resolution
-		h := info.vertical_resolution
-		score := u32(0)
-		if w == 1280 && h == 960 {
-			score = 100
-		} else if w == 1280 && h == 1024 {
-			score = 90
-		} else if w == 1920 && h == 1080 {
-			score = 85
-		} else if w == 640 && h == 480 {
-			score = 80
-		} else if w >= 1280 && h >= 960 {
-			score = 70
-		}
-		if score > best_score {
-			best_score = score
-			best_mode = m
-		}
-	}
-
-	if best_score > 0 && best_mode != gop.mode.mode {
-		gop.set_mode(gop, best_mode)
-	}
-}
-
 image_find :: proc "c" (handle: Handle, bs: ^Boot_Services) -> Image {
 	guid := LOADED_IMAGE_PROTOCOL_GUID
 	raw: rawptr
@@ -84,8 +41,14 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 		return
 	}
 	gop := (^GOP)(raw)
-	gop_mode_select(gop)
+	if gop.mode == nil || gop.mode.info == nil {
+		return
+	}
 	info := gop.mode.info
+	// Formats from PixelBltOnly on have no framebuffer to write. UEFI 2.11, 12.9.2
+	if info.pixel_format > 2 {
+		return
+	}
 	return {
 		pixels = ([^]u32)(uintptr(gop.mode.frame_buffer_base)),
 		width  = info.horizontal_resolution,

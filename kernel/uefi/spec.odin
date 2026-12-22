@@ -92,21 +92,9 @@ GOP_Mode :: struct {
 	frame_buffer_size: uintptr,
 }
 
-GOP_Query_Mode :: #type proc "c" (
-	this:          ^GOP,
-	mode_number:   u32,
-	size_of_info:  ^uintptr,
-	info:          ^^GOP_Mode_Info,
-) -> Status
-
-GOP_Set_Mode :: #type proc "c" (
-	this:        ^GOP,
-	mode_number: u32,
-) -> Status
-
 GOP :: struct {
-	query_mode: GOP_Query_Mode,
-	set_mode:   GOP_Set_Mode,
+	query_mode: rawptr,
+	set_mode:   rawptr,
 	blt:        rawptr,
 	mode:       ^GOP_Mode,
 }
