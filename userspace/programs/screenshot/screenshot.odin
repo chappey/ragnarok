@@ -1,6 +1,7 @@
 /*
 Saves what is on the screen as a PNG picture named after the time, and ends. It has the folder for those
-and a picture that the window manager draws, and sees nothing else of the screen. Services 17
+and a picture that the window manager draws, and sees nothing else of the screen. With a pipe instead of
+the folder, the picture goes there. Services 17
 */
 package screenshot
 
@@ -11,6 +12,7 @@ import "lib:proto"
 WAIT_US :: u64(10_000_000) // our choice: for the picture
 
 g_files: proto.Files
+g_pipe: proto.Pipe_End // instead of them
 g_name: string // of the file
 g_count: int // bytes that wait in the channel
 
@@ -22,10 +24,11 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	for m in proto.message_pop() {
 		#partial switch m.service {
 		case .Files:      g_files = proto.files_open(m)
+		case .Output:     proto.pipe_open(&g_pipe, m)
 		case .Screenshot: from, pages = proto.connect(proto.Picture, m), m.pages
 		}
 	}
-	if g_files.channel == nil || from == nil {
+	if (g_files.channel == nil && g_pipe.pipe == nil) || from == nil {
 		proto.exit("Only the window manager can start it")
 	}
 	for end := proto.now_us() + WAIT_US; !intrinsics.atomic_load(&from.ready); {
@@ -39,15 +42,25 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		proto.exit("The picture makes no sense")
 	}
 
-	if error := file_create(); error != .None {
+	if g_pipe.pipe != nil {
+		proto.pipe_file(&g_pipe, "")
+	} else if error := file_create(); error != .None {
 		proto.exit(proto.fs_error_text(error))
 	}
 	pixels := proto.picture_pixels(from)
-	image.png_begin(width, height, file_put)
+	image.png_begin(width, height, file_put if g_pipe.pipe == nil else pipe_put)
 	for y in 0 ..< height {
 		image.png_row(pixels[y * width:][:width])
 	}
-	good := image.png_end() && file_flush()
+	good := image.png_end()
+	if g_pipe.pipe != nil {
+		if !good {
+			proto.exit("Nobody wants the picture")
+		}
+		proto.pipe_end(&g_pipe, last = true)
+		proto.exit()
+	}
+	good = good && file_flush()
 	if proto.fs_call(&g_files, .Keep if good else .Forget) != .None || !good {
 		proto.exit("The picture could not be written")
 	}
@@ -92,6 +105,10 @@ file_put :: proc "contextless" (bytes: []u8) -> bool {
 		}
 	}
 	return true
+}
+
+pipe_put :: proc "contextless" (bytes: []u8) -> bool {
+	return proto.pipe_write(&g_pipe, bytes)
 }
 
 file_flush :: proc "contextless" () -> bool {

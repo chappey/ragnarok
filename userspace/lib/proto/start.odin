@@ -124,6 +124,7 @@ Run_Flag :: enum u32 {
 	Launch, // it can start programs itself, and pass on to them what it has
 	Clipboard, // it can put text there, and ask for it, by a key that the user presses in its window
 	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
+	Screen, // a picture of all that is on the screen
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 

@@ -296,7 +296,8 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 	return (.Pipes in flags || window_link(number)) &&
 	       (.Net not_in flags || net_link(number)) &&
 	       (.Audio not_in flags || audio_link(number)) &&
-	       (.Telemetry not_in flags || telemetry_grant(number))
+	       (.Telemetry not_in flags || telemetry_grant(number)) &&
+	       (.Screen not_in flags || picture_link(number, .Screenshot))
 }
 
 /*

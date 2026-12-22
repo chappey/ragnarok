@@ -224,7 +224,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.2** It is written as 8 bit RGB without filters, in one block with the fixed codes of RFC 1951, 3.2.6. Of earlier text only the last place with the same three bytes is tried, which is quick and does well with a screen, that has few colors.
 - **17.3** `wallpaper` scales the picture so that it covers the screen, and cuts what is left over at two sides. It averages if the picture is larger and mixes neighbors if it is smaller, and dithers what comes out, so that a slow gradient shows no steps. A damaged picture is not shown. Then it ends, and only the pixels stay.
 - **17.4** `init` remembers which file that was, and starts `wallpaper` again when the screen has another size or the window manager has started again. Until it is done the old picture stays, with a plain color where it does not reach. Until somebody chooses another it is `/WALLPAPERS/DEFAULT.PNG` beside `/PROGRAMS/`, also after a restart of the machine. `meta` draws that one when it builds the image, and signs it.
-- **17.5** For Super+S the window manager puts the screen together once more, without the pointer, for `screenshot`. That saves it in `/screenshots` of the first volume that can be written, under the date and time in UTC. The folder is made if it is not there.
+- **17.5** For Super+S the window manager puts the screen together once more, without the pointer, for `screenshot`. That saves it in `/screenshots` of the first volume that can be written, under the date and time in UTC. The folder is made if it is not there. Between two pipes it writes the picture to the pipe instead.
 
 ## 18 Drawing: `userspace/lib/draw`
 
