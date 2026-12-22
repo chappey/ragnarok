@@ -73,7 +73,9 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **8.1** Each core has a pair of queues with its own interrupt vector, sent to that core. With fewer pairs than cores, cores share them.
 - **8.2** Several threads may read at once. Each command has a slot with the event its thread waits for. The interrupt raises the event of its pair, where one of the waiting threads listens; whoever finds completions hands them out, and the one that listens passes that on when it leaves.
 - **8.3** Data goes straight to the caller's buffer if that is aligned for the device, and over a bounce buffer if not. Requests are split at the controller's largest transfer.
-- **8.4** A command that does not finish in time takes its disk out of use. The controller is stopped first, and only then do its readers get their buffers back, as it could still write to them.
+- **8.4** If a command does not finish within 30 seconds, its controller is reset. One thread does that while the others wait. It lets nobody submit anything more, clears `CC.EN` and waits until the controller says that it has stopped. Only then do the threads get their buffers back, as it could still write to them. Then the controller starts again, with the same memory for its queues.
+- **8.5** A command that a reset has ended runs once more, and fails if that ends in a reset too. A write may so reach the disk twice, which changes nothing, as its thread still waits. We assume that a reset loses nothing that was written before: NVMe names no such loss.
+- **8.6** After three resets without a command that succeeded, or if the controller does not stop, its disk is out of use, and every command fails at once. It is then no longer allowed to reach memory (Bus Master in its PCI command register). For a controller that does not stop this is all there is, and QEMU cannot show whether it is enough: there a controller always stops.
 
 ## 9 Audio
 

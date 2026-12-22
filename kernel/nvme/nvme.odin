@@ -38,6 +38,10 @@ Ctrl :: struct {
 	block_size:  u32,
 	ns_blocks:   u64,
 	blocks_most: u64, // in one command
+	recovery:    thread.Mutex, // held while it is being reset. Covers the next one and lost
+	restarting:  bool,
+	lost:        bool, // it is out of use for good
+	resets:      int, // since a command last succeeded
 }
 
 @(private)
@@ -45,7 +49,8 @@ g_ctrls: [MAX_CTRLS]Ctrl
 @(private)
 g_count: int
 
-// Runs one admin command. Its completions interrupt through message 0, as pair 0 does.
+// Runs one admin command. Its completions interrupt through message 0, as pair 0 does. During a reset the
+// threads of pair 0 still need that event, so then it only looks from time to time.
 @(private)
 admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 	cmd := cmd
@@ -59,7 +64,11 @@ admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 			log.line("WARN", "Timeout: NVMe admin command")
 			return
 		}
-		thread.wait(&c.pairs[0].irq, end)
+		if c.restarting {
+			thread.sleep_ms(1)
+		} else {
+			thread.wait(&c.pairs[0].irq, end)
+		}
 	}
 }
 
@@ -74,18 +83,23 @@ irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Event, 
 	return true
 }
 
-// NVMe Base 2.4, 5.3.1 and 5.3.2
 @(private)
 pair_create :: proc "contextless" (c: ^Ctrl, i: int, depth: u16) -> bool {
 	p := &c.pairs[i]
-	qid := u32(i + 1)
 	p.lock.rank = .Queue
-	p.queue = queue_open(c, u64(qid), depth)
+	p.queue = queue_open(c, u64(i + 1), depth)
 	p.slots = memory.boot_push(Slot, int(depth) - 1)
 	p.lists = pci.dma_push(c.device, len(p.slots))
 	p.bounce = pci.dma_push(c.device, 1)
+	return pair_connect(c, i)
+}
 
-	size := u32(depth - 1) << 16 | qid
+// Tells the controller about the queues of a pair, which are empty. NVMe Base 2.4, 5.3.1 and 5.3.2
+@(private)
+pair_connect :: proc "contextless" (c: ^Ctrl, i: int) -> bool {
+	p := &c.pairs[i]
+	qid := u32(i + 1)
+	size := u32(p.queue.depth - 1) << 16 | qid
 	// Interrupts through message i, and the queue is physically contiguous.
 	admin_run(c, {opcode = ADMIN_CREATE_CQ, prp1 = u64(uintptr(p.queue.cq)), cdw10 = size, cdw11 = u32(i) << 16 | 1 << 1 | 1}) or_return
 	// Its completions go to the queue just made.
@@ -101,18 +115,38 @@ ctrl_disable :: proc "contextless" (c: ^Ctrl) -> bool {
 		arch.mmio_write32(c.bar0 + CC, cc &~ 1)
 	}
 	// An earlier reset may still be running, so wait even if it was off.
-	return log.mmio_wait32("NVMe disable", c.bar0 + CSTS, 1, 0, c.ready_ms)
+	return ready_wait(c, 0)
 }
 
-// Starts a controller that is off, with its admin queues.
+// NVMe Base 2.4, 3.1.4 (CSTS) and 9.5 (a fatal status)
+@(private)
+ready_wait :: proc "contextless" (c: ^Ctrl, want: u32) -> bool {
+	end := arch.tsc_us() + c.ready_ms * 1000
+	for {
+		status := arch.mmio_read32(c.bar0 + CSTS)
+		if status == max(u32) || (want == 1 && status & CSTS_FATAL != 0) {
+			log.line("WARN", "NVMe: the controller has failed or is gone")
+			return false
+		}
+		if status & 1 == want {
+			return true
+		}
+		if arch.tsc_us() >= end {
+			log.line("WARN", "Timeout: NVMe ", "start" if want == 1 else "stop", " after ", c.ready_ms, " ms")
+			return false
+		}
+		thread.sleep_ms(1)
+	}
+}
+
+// Starts a controller that is off, with its admin queues, which are empty.
 @(private)
 ctrl_enable :: proc "contextless" (c: ^Ctrl) -> bool {
-	c.admin = queue_open(c, 0, DEPTH_MOST)
 	arch.mmio_write32(c.bar0 + AQA, u32(DEPTH_MOST - 1) << 16 | u32(DEPTH_MOST - 1))
 	arch.mmio_write64(c.bar0 + ASQ, u64(uintptr(c.admin.sq)))
 	arch.mmio_write64(c.bar0 + ACQ, u64(uintptr(c.admin.cq)))
 	arch.mmio_write32(c.bar0 + CC, 4 << 20 | 6 << 16 | 1) // 16 and 64 bytes an entry, and on
-	return log.mmio_wait32("NVMe enable", c.bar0 + CSTS, 1, 1, c.ready_ms)
+	return ready_wait(c, 1)
 }
 
 // Learns how much a command may move, and what namespace 1 is.
@@ -148,18 +182,24 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	return true
 }
 
-// Makes the I/O queue pairs, each with its message to its core, and keeps those that worked.
+// Asks for a pair of queues for each of ours. Returns how many we may make.
 @(private)
-pairs_create :: proc "contextless" (c: ^Ctrl, table: pci.Msix, cores: []u32, depth: u16) -> bool {
+pairs_request :: proc "contextless" (c: ^Ctrl) -> int {
 	// Both numbers are 0-based. NVMe Base 2.4, 5.2.30.1.5
 	want := u32(len(c.pairs) - 1)
 	granted, ok := admin_run(c, {opcode = ADMIN_SET_FEATURES, cdw10 = FEATURE_QUEUES, cdw11 = want << 16 | want})
 	if !ok {
 		log.line("WARN", "NVMe: it grants no queues")
-		return false
+		return 0
 	}
-	made := 0
-	for made < min(len(c.pairs), int(min(granted & 0xFFFF, granted >> 16)) + 1) {
+	return min(len(c.pairs), int(min(granted & 0xFFFF, granted >> 16)) + 1)
+}
+
+// Makes the I/O queue pairs, each with its message to its core, and keeps those that worked.
+@(private)
+pairs_create :: proc "contextless" (c: ^Ctrl, table: pci.Msix, cores: []u32, depth: u16) -> bool {
+	made, most := 0, pairs_request(c)
+	for made < most {
 		if made > 0 && !irq_route(table, made, &c.pairs[made].irq, cores[made]) {
 			break
 		}
@@ -230,6 +270,7 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 		log.line("WARN", "NVMe: no interrupt vector left")
 		return
 	}
+	c.admin = queue_open(c, 0, DEPTH_MOST)
 	if !ctrl_enable(c) || !ctrl_identify(c) || !pairs_create(c, table, cores[:want], depth) {
 		return
 	}

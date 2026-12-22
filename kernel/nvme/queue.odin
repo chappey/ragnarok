@@ -1,13 +1,12 @@
 /*
-The queues and the reads that go through them. A pair belongs to the threads that hold its lock;
-only the boot thread uses the admin queue.
+The queues and the reads that go through them. A pair belongs to the threads that hold its lock, and
+the admin queue to the boot thread, and later to whoever resets the controller. recovery.odin does that.
 */
 package nvme
 
 import "base:intrinsics"
 import "kernel:arch"
 import "kernel:block"
-import "kernel:log"
 import "kernel:pci"
 import "kernel:thread"
 
@@ -37,6 +36,7 @@ Slot :: struct {
 	done:  thread.Event,
 	state: Slot_State,
 	ok:    bool,
+	ended: bool, // by a reset, and not by the controller
 }
 
 // An I/O queue pair with its interrupt. The lock covers queue, slots, leader and dead.
@@ -46,7 +46,7 @@ Pair :: struct #align (64) {
 	queue:        Queue,
 	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
 	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
-	dead:         bool, // the controller is stopped; nothing is submitted any more
+	dead:         bool, // the controller is being reset, or is lost: the queue is not touched
 	irq:          thread.Event,
 	queued:       int, // threads that found no slot free, and have not got one yet
 	gate:         thread.Mutex, // lets the first of them wait for freed
@@ -59,7 +59,7 @@ Pair :: struct #align (64) {
 // NVMe PCIe Transport 1.4, 3.1.2 (the doorbells)
 @(private)
 queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
-	return {
+	return { // a new page is all zeroes
 		sq          = ([^]SQE)(uintptr(pci.dma_push(c.device, 1))),
 		cq          = ([^]CQE)(uintptr(pci.dma_push(c.device, 1))),
 		sq_doorbell = c.bar0 + 0x1000 + 2 * qid * c.stride,
@@ -67,6 +67,13 @@ queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 		depth       = depth,
 		phase       = 1,
 	}
+}
+
+// Makes it empty again, for a controller that is off.
+@(private)
+queue_reset :: proc "contextless" (q: ^Queue) {
+	intrinsics.mem_zero(q.cq, int(q.depth) * size_of(CQE))
+	q.sq_tail, q.cq_head, q.phase = 0, 0, 1
 }
 
 @(private)
@@ -77,9 +84,17 @@ queue_push :: proc "contextless" (q: ^Queue, cmd: ^SQE) {
 	arch.mmio_write32(q.sq_doorbell, u32(q.sq_tail))
 }
 
-// Takes the next completion, if there is a new one. NVMe Base 2.4, 4.2.4 (the phase tag)
+// Takes the next completion, if there is a new one.
 @(private)
 queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
+	cqe = queue_take(q) or_return
+	arch.mmio_write32(q.cq_doorbell, u32(q.cq_head))
+	return cqe, true
+}
+
+// The same without telling the controller. NVMe Base 2.4, 4.2.4 (the phase tag)
+@(private)
+queue_take :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	entry := &q.cq[q.cq_head]
 	// The tag is written last, so the rest is read after it.
 	if intrinsics.atomic_load_explicit((^u16)(uintptr(entry) + offset_of(CQE, status)), .Acquire) & 1 != q.phase {
@@ -91,7 +106,6 @@ queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 		q.cq_head = 0
 		q.phase ~= 1
 	}
-	arch.mmio_write32(q.cq_doorbell, u32(q.cq_head))
 	return cqe, true
 }
 
@@ -119,7 +133,7 @@ slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 		if slot.state != .Free {
 			continue
 		}
-		slot.state = .Pending
+		slot.state, slot.ended = .Pending, false
 		cmd := SQE{
 			opcode = opcode,
 			cid    = u16(i),
@@ -137,7 +151,7 @@ slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	return
 }
 
-// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead.
+// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead, and has not begun then.
 @(private)
 pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	interrupts := arch.lock(&p.lock)
@@ -177,6 +191,9 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 @(private)
 pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 	for _ in 0 ..< p.queue.depth {
+		if p.dead {
+			return
+		}
 		cqe := queue_pop(&p.queue) or_break
 		id := int(cqe.cid)
 		if id >= len(p.slots) || p.slots[id].state != .Pending {
@@ -195,56 +212,29 @@ pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 }
 
 /*
-Takes the disk out of use, because a command did not finish. The controller may still write to
-that command's buffer, so it is stopped before any thread gets its buffer back: by a reset, which
-deletes its queues, and in case it does not obey, by cutting it off from memory.
-NVMe Base 2.4, 3.1.4 (CC.EN) and 3.7.2. Drivers 8.4
-*/
-@(private)
-ctrl_stop :: proc "contextless" (c: ^Ctrl) {
-	log.line("WARN", "Timeout: NVMe command; its disk is out of use")
-	ctrl_disable(c)
-	pci.dma_forbid(c.device)
-
-	for &p in c.pairs {
-		interrupts := arch.lock(&p.lock)
-		p.dead = true
-		for &slot in p.slots {
-			if slot.state == .Pending {
-				thread.raise(&slot.done)
-			}
-		}
-		thread.raise(&p.irq)
-		thread.raise(&p.freed)
-		arch.unlock(&p.lock, interrupts)
-	}
-}
-
-/*
 Waits for the command in a slot. Of the threads that wait on a pair, one leads and waits for the
 interrupt; the others wait for their slot's event, which whoever reaps raises. A thread that
 leaves no leader behind wakes one that still waits, so the interrupt always finds a thread, and
-every completion is handed out. Drivers 8.2
+every completion is handed out. `ended` if a reset came first, and then the buffer is ours again
+as well. Drivers 8.2
 */
 @(private)
-pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
+pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok, ended: bool) {
 	slot := &p.slots[id]
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
 		interrupts := arch.lock(&p.lock)
 		pair_reap(p, id)
-		if slot.state == .Pending && !p.dead && arch.tsc_us() >= end {
+		if slot.state == .Pending && arch.tsc_us() >= end {
 			arch.unlock(&p.lock, interrupts)
-			ctrl_stop(c)
+			ctrl_recover(c, p, id)
 			continue
 		}
-		if slot.state == .Done || p.dead {
-			ok = slot.state == .Done && slot.ok
-			if slot.state == .Done {
-				slot.state = .Free
-				if p.queued > 0 {
-					thread.raise(&p.freed)
-				}
+		if slot.state == .Done {
+			ok, ended = slot.ok, slot.ended
+			slot.state = .Free
+			if p.queued > 0 {
+				thread.raise(&p.freed)
 			}
 			if p.leader == id + 1 {
 				p.leader = 0
@@ -269,10 +259,25 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
 	}
 }
 
+// Runs one command. One that a reset has ended runs once more, on the new queues. Drivers 8.4
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
-	id := pair_submit(p, opcode, lba, blocks, address, bytes) or_return
-	return pair_wait(c, p, id)
+	for runs := 0; runs < 2; {
+		if id, begun := pair_submit(p, opcode, lba, blocks, address, bytes); begun {
+			ok, ended := pair_wait(c, p, id)
+			if !ended {
+				if ok && intrinsics.atomic_load(&c.resets) != 0 {
+					intrinsics.atomic_store(&c.resets, 0)
+				}
+				return ok
+			}
+			runs += 1
+		}
+		if !ctrl_is_back(c) {
+			return false
+		}
+	}
+	return false
 }
 
 @(private)

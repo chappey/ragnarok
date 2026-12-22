@@ -24,6 +24,8 @@ AQA  :: u64(0x24)
 ASQ  :: u64(0x28)
 ACQ  :: u64(0x30)
 
+CSTS_FATAL :: u32(1 << 1) // CFS
+
 PAGE :: u64(4096) // the memory page size we set in CC.MPS
 
 // NVMe Base 2.4, 4.1.1
