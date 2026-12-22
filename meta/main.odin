@@ -126,7 +126,7 @@ build_programs :: proc(names: []string, folder := "userspace/programs") {
 	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
 	compilers := make([]os.Process, len(names))
 	for name, i in names {
-		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS))
+		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS, {"-o:speed"}))
 	}
 	good := true
 	for p in compilers {
