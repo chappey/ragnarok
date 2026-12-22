@@ -343,20 +343,24 @@ room_find :: proc "contextless" () -> proto.Fs_Error {
 			return .None
 		}
 		if at == int(v.sector_size) - ENTRY_BYTES {
-			// The directory now ends in the next sector, before anything of the set is there.
-			if type^ == TYPE_END {
-				for i := at; i >= 0 && s.data.bytes[SECTOR_AT + i] == TYPE_END; i -= ENTRY_BYTES {
-					s.data.bytes[SECTOR_AT + i] = TYPE_FILE &~ TYPE_IN_USE
-				}
-				sector, ok := sector_find(&n.parent, offset)
-				if !ok || !sectors_write(sector, 1, SECTOR_AT) || !disk_flush() {
-					return .Broken
-				}
+			if type^ == TYPE_END && !end_move(offset) {
+				return .Broken
 			}
 			// One sector has all that changes when a file is replaced: the first two entries.
 			run = 0 if run == 1 else run
 		}
 	}
+}
+
+// Has the directory end in the next sector and not in this one, before anything of the set is there.
+// `offset` is that of the last entry of the sector, which lies at SECTOR_AT.
+end_move :: proc "contextless" (offset: u64) -> bool {
+	entries := s.data.bytes[SECTOR_AT:][:g_volume.sector_size]
+	for i := len(entries) - ENTRY_BYTES; i >= 0 && entries[i] == TYPE_END; i -= ENTRY_BYTES {
+		entries[i] = TYPE_FILE &~ TYPE_IN_USE
+	}
+	sector := sector_find(&g_new.parent, offset) or_return
+	return sectors_write(sector, 1, SECTOR_AT) && disk_flush()
 }
 
 // Adds a cluster of zeroes to the directory, `end` bytes long until now, and leaves the first sector
@@ -379,13 +383,8 @@ parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
 	if error != .None {
 		return error
 	}
-	if p.contiguous { // until now the table said nothing of its clusters
-		for i in 1 ..< count {
-			if !table_set(p.first + i - 1, p.first + i) {
-				return .Broken
-			}
-		}
-		p.contiguous, p.at_cluster = false, 0
+	if p.contiguous && !chain_make(p, count) {
+		return .Broken
 	}
 	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_flush() {
 		return .Broken
@@ -408,6 +407,15 @@ parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
 		bytes_clear(s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST])
 	}
 	return .None
+}
+
+// Puts the clusters of a contiguous file into the table, which said nothing of them until now.
+chain_make :: proc "contextless" (f: ^File, clusters: u32) -> bool {
+	for i in 1 ..< clusters {
+		table_set(f.first + i - 1, f.first + i) or_return
+	}
+	f.contiguous, f.at_cluster = false, 0
+	return true
 }
 
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
