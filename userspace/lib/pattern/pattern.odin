@@ -131,11 +131,11 @@ round_begin :: proc "contextless" (m: ^Machine) {
 	}
 }
 
-// Adds a thread for every instruction that takes a character, or is the end, and can be reached from one.
+// Adds a thread for every instruction that takes a character, or is the end, and can be reached from `start`.
 @(private)
-follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, inst: u32, text: []u8, at: int, places: Places) {
+follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, start: u32, text: []u8, at: int, places: Places) {
 	places := places
-	m.pending[0] = {inst = inst}
+	m.pending[0] = {inst = start}
 	for count := 1; count > 0; {
 		count -= 1
 		one := m.pending[count]
@@ -147,21 +147,21 @@ follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, inst: u3
 			continue
 		}
 		m.seen[one.inst] = m.round
-		s := p.insts[one.inst]
+		inst := p.insts[one.inst]
 		go := false
-		#partial switch s.kind {
+		#partial switch inst.kind {
 		case .Jump:
-			m.pending[count] = {inst = s.a}
+			m.pending[count] = {inst = inst.a}
 			count += 1
 		case .Fork: // the last one added is followed first
-			m.pending[count] = {inst = s.b}
-			m.pending[count + 1] = {inst = s.a}
+			m.pending[count] = {inst = inst.b}
+			m.pending[count + 1] = {inst = inst.a}
 			count += 2
 		case .Save:
-			m.pending[count] = {inst = s.a, place = places[s.a], undo = true}
+			m.pending[count] = {inst = inst.a, place = places[inst.a], undo = true}
 			m.pending[count + 1] = {inst = one.inst + 1}
 			count += 2
-			places[s.a] = i32(at)
+			places[inst.a] = i32(at)
 		case .Begin:     go = at == 0
 		case .End:       go = at == len(text)
 		case .Word_Edge: go = (at > 0 && is_word(text[at - 1])) != (at < len(text) && is_word(text[at]))
@@ -177,19 +177,19 @@ follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, inst: u3
 }
 
 @(private)
-takes :: proc "contextless" (p: ^Pattern, s: Inst, c: rune) -> bool {
-	#partial switch s.kind {
-	case .Character: return rune(s.a) == c || (p.any_case && other_case(rune(s.a)) == c)
+takes :: proc "contextless" (p: ^Pattern, inst: Inst, c: rune) -> bool {
+	#partial switch inst.kind {
+	case .Character: return rune(inst.a) == c || (p.any_case && other_case(rune(inst.a)) == c)
 	case .Any:       return true
-	case .Set:       return in_ranges(p, s, c) || (p.any_case && in_ranges(p, s, other_case(c)))
-	case .Other_Set: return !in_ranges(p, s, c) && !(p.any_case && in_ranges(p, s, other_case(c)))
+	case .Set:       return in_ranges(p, inst, c) || (p.any_case && in_ranges(p, inst, other_case(c)))
+	case .Other_Set: return !in_ranges(p, inst, c) && !(p.any_case && in_ranges(p, inst, other_case(c)))
 	}
 	return false
 }
 
 @(private)
-in_ranges :: proc "contextless" (p: ^Pattern, s: Inst, c: rune) -> bool {
-	for r in p.ranges[s.a:s.b] {
+in_ranges :: proc "contextless" (p: ^Pattern, inst: Inst, c: rune) -> bool {
+	for r in p.ranges[inst.a:inst.b] {
 		if c >= r.first && c <= r.last {
 			return true
 		}

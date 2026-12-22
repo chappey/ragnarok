@@ -72,14 +72,20 @@ emit :: proc "contextless" (c: ^Source, kind: Kind, a: int = 0, b: int = 0) {
 // Appends instructions again, with what they point to among themselves.
 @(private)
 again :: proc "contextless" (c: ^Source, from, count: int) {
-	by := u32(c.p.count - from)
+	by := c.p.count - from
 	for i in from ..< from + count {
-		s := c.p.insts[i]
-		if s.kind == .Fork || s.kind == .Jump {
-			s.a, s.b = s.a + by, s.b + by
-		}
-		emit(c, s.kind, int(s.a), int(s.b))
+		inst := inst_moved(c.p.insts[i], by)
+		emit(c, inst.kind, int(inst.a), int(inst.b))
 	}
+}
+
+// The same instruction for code that is `by` further on.
+@(private)
+inst_moved :: proc "contextless" (inst: Inst, by: int) -> Inst {
+	if inst.kind == .Fork || inst.kind == .Jump {
+		return {inst.kind, inst.a + u32(by), inst.b + u32(by)}
+	}
+	return inst
 }
 
 // Makes room for a Fork before the instructions from `at` on.
@@ -90,11 +96,7 @@ fork_before :: proc "contextless" (c: ^Source, at: int) {
 		return
 	}
 	for i := c.p.count - 1; i > at; i -= 1 {
-		s := c.p.insts[i - 1]
-		if s.kind == .Fork || s.kind == .Jump {
-			s.a, s.b = s.a + 1, s.b + 1
-		}
-		c.p.insts[i] = s
+		c.p.insts[i] = inst_moved(c.p.insts[i - 1], 1)
 	}
 	c.p.insts[at] = {.Fork, u32(at + 1), 0}
 }
@@ -128,15 +130,23 @@ either :: proc "contextless" (c: ^Source) {
 @(private)
 repeat_parse :: proc "contextless" (c: ^Source) {
 	start := c.p.count
-	switch peek(c) {
-	case '*', '+', '?': failed(c, "nothing before a *, + or ?")
-	case '(':           group(c)
-	case '[':           brackets(c)
-	case '.':           c.at += 1; emit(c, .Any)
-	case '^':           c.at += 1; emit(c, .Begin)
-	case '$':           c.at += 1; emit(c, .End)
-	case '\\':          c.at += 1; escape(c)
-	case:               literal(c)
+	switch {
+	case next_is(c, '('):
+		group(c)
+	case next_is(c, '['):
+		brackets(c)
+	case next_is(c, '.'):
+		emit(c, .Any)
+	case next_is(c, '^'):
+		emit(c, .Begin)
+	case next_is(c, '$'):
+		emit(c, .End)
+	case next_is(c, '\\'):
+		escape(c)
+	case peek(c) == '*', peek(c) == '+', peek(c) == '?':
+		failed(c, "nothing before a *, + or ?")
+	case:
+		literal(c)
 	}
 	for c.error == "" {
 		least, most, ok := how_often(c)
@@ -149,7 +159,6 @@ repeat_parse :: proc "contextless" (c: ^Source) {
 
 @(private)
 group :: proc "contextless" (c: ^Source) {
-	c.at += 1
 	number := c.p.groups
 	c.p.groups += 1
 	if c.depth == DEPTH_MOST {
@@ -293,11 +302,12 @@ letter_ranges :: proc "contextless" (letter: u8) -> []Range {
 // The character that is meant behind a backslash.
 @(private)
 escaped :: proc "contextless" (c: ^Source) -> rune {
-	byte := peek(c)
-	switch byte {
-	case 't': c.at += 1; return '\t'
-	case 'n': c.at += 1; return '\n'
-	case 'r': c.at += 1; return '\r'
+	switch {
+	case next_is(c, 't'): return '\t'
+	case next_is(c, 'n'): return '\n'
+	case next_is(c, 'r'): return '\r'
+	}
+	switch peek(c) {
 	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', 0:
 		failed(c, "an unknown letter or number after a \\")
 		return 0
@@ -326,7 +336,6 @@ escape :: proc "contextless" (c: ^Source) {
 // POSIX.1-2024, 9.3.5
 @(private)
 brackets :: proc "contextless" (c: ^Source) {
-	c.at += 1
 	other := next_is(c, '^')
 	first := c.p.range_count
 	for start := c.at; c.error == ""; {
@@ -429,14 +438,14 @@ first_find :: proc "contextless" (p: ^Pattern) {
 			continue
 		}
 		seen[at] = true
-		s := p.insts[at]
-		switch s.kind {
+		inst := p.insts[at]
+		switch inst.kind {
 		case .Match:
 			p.anywhere = true
 		case .Character:
-			first_add(p, rune(s.a), rune(s.a))
+			first_add(p, rune(inst.a), rune(inst.a))
 		case .Set:
-			for r in p.ranges[s.a:s.b] {
+			for r in p.ranges[inst.a:inst.b] {
 				first_add(p, r.first, r.last)
 			}
 		case .Any, .Other_Set:
@@ -444,10 +453,10 @@ first_find :: proc "contextless" (p: ^Pattern) {
 				one = true
 			}
 		case .Fork:
-			pending[count], pending[count + 1] = u16(s.b), u16(s.a)
+			pending[count], pending[count + 1] = u16(inst.b), u16(inst.a)
 			count += 2
 		case .Jump:
-			pending[count] = u16(s.a)
+			pending[count] = u16(inst.a)
 			count += 1
 		case .Save, .Begin, .End, .Word_Edge:
 			pending[count] = at + 1
