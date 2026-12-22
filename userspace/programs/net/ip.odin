@@ -15,6 +15,7 @@ V4 :: struct {
 	mask:    [4]u8,
 	router:  [4]u8,
 	dns:     Address,
+	ntp:     Address, // 0: none
 }
 
 g_v4: V4
@@ -187,6 +188,7 @@ transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8,
 		if data, ok := udp_open(from, to, body); ok {
 			header := (^Udp)(raw_data(body))
 			dns_in(from, u16(header.from), u16(header.to), data)
+			sntp_in(from, u16(header.from), u16(header.to), data)
 		}
 	}
 }

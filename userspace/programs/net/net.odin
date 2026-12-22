@@ -54,7 +54,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			}
 		}
 		if g_client == nil {
-			pump(0)
+			pump(sync_tick())
 			continue
 		}
 		request_serve()
@@ -80,6 +80,7 @@ request_serve :: proc "contextless" () {
 	case .Status: status()
 	case .Ping:   problem = ping(text)
 	case .Get:    problem = get(text)
+	case .Sync:   problem = sync(text)
 	case:         problem = "That is no question"
 	}
 	connections_drop()
@@ -281,6 +282,7 @@ status :: proc "contextless" () {
 			put(" ")
 		}
 	}
+	sync_status()
 	put("\n  frames ")
 	put_number(g_received_read)
 	put(" in, ")

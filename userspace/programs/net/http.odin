@@ -182,7 +182,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	}
 	defer tcp_close(r.c)
 	if url.secure {
-		if problem = tls_open(r.c, url.host, proto.g_start.clock.unix_start + i64(now() / SECOND)); problem != "" {
+		if problem = tls_open(r.c, url.host, proto.now_unix()); problem != "" {
 			return
 		}
 	}

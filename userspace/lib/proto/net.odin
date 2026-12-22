@@ -11,6 +11,7 @@ Net_Op :: enum u32 {
 	Get, // the page at the URL in `text`
 	More, // go on after a response
 	Cancel, // no more of it. This gets no response
+	Sync, // set the clock by the time server in `text`, or by the usual one
 }
 
 // What `data` holds. More may follow after a Note or a Body.

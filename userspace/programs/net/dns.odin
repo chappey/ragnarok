@@ -31,7 +31,7 @@ g_dns: struct {
 }
 
 // Finds up to two addresses, the one to try first in front.
-host_find :: proc "contextless" (host: string, to: ^[2]Address) -> string {
+host_find :: proc "contextless" (host: string, to: ^[2]Address, tries := DNS_TRIES) -> string {
 	if address, ok := address_parse(host); ok {
 		to[0] = address
 		return ""
@@ -45,10 +45,10 @@ host_find :: proc "contextless" (host: string, to: ^[2]Address) -> string {
 		}
 		pump(end)
 	}
-	v4, v4_problem := lookup(host, .A)
+	v4, v4_problem := lookup(host, .A, tries)
 	v6: Address
 	if g_v6.address != {} {
-		v6, _ = lookup(host, .Aaaa)
+		v6, _ = lookup(host, .Aaaa, tries)
 	}
 	// https://www.rfc-editor.org/rfc/rfc6724.html#section-5: IPv6 first, if our address reaches as far
 	if v6 != {} && (v4 == {} || g_v6.address[0] & 0xE0 == 0x20) {
@@ -80,10 +80,10 @@ name_ok :: proc "contextless" (name: string) -> bool {
 	return len(name) <= NAME_BYTES_MOST && label > 0
 }
 
-lookup :: proc "contextless" (name: string, type: Dns_Type) -> (found: Address, problem: string) {
+lookup :: proc "contextless" (name: string, type: Dns_Type, tries: int) -> (found: Address, problem: string) {
 	d := &g_dns
 	defer d.result = .Failed // so that late responses are ignored
-	for try in 0 ..< DNS_TRIES {
+	for try in 0 ..< tries {
 		server := g_v4.dns if try % 2 == 0 && g_v4.dns != {} || g_v6.dns == {} else g_v6.dns
 		if problem = route_ready(server); problem != "" {
 			continue

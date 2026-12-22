@@ -30,7 +30,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 4 Network: `userspace/programs/net`
 
-- **4.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP, TLS (10) and HTTP. The kernel only passes frames (Drivers 11).
+- **4.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, SNTP, TCP, TLS (10) and HTTP. The kernel only passes frames (Drivers 11).
 - **4.2** It opens connections and never accepts one. Nothing listens.
 - **4.3** Fixed at the start: 4 connections with 256 KiB to receive and 32 KiB to send, 16 neighbors, one address of each kind.
 - **4.4** It handles one request at a time, for up to 32 clients in turn. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
@@ -38,6 +38,9 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **4.6** A host that sends nothing for 20 seconds while we wait for it has gone silent, and the connection ends.
 - **4.7** A response comes in chunks of up to 64 KiB. The client asks for each, so a page that nobody wants any more stops there.
 - **4.8** A client that leaves a chunk unread for ten seconds gets no more.
+- **4.9** It sets the clock by SNTP (RFC 4330): as soon as there is an address, about every four and a half hours after that, and at `net sync [host]`. It asks the server that DHCP names, or else `time.cloudflare.com`. After a failure it waits for 64 seconds, and twice as long each time. A server that refuses is not asked again. Without an answer the clock is the one of the machine, as read at the boot.
+- **4.10** An answer counts only if it returns the random 64 bits of the question, comes from the right host and port, and is from a server that knows the time (stratum 1 to 15). By itself `net` moves the clock by no more than a day from where it was at its start; `net sync` may go further.
+- **4.11** `net` tells `init` when the machine was started, in seconds since 1970, with the request `Clock`, which `init` takes from nobody else and only between 2026 and 2099. `init` writes it to the `Start` of every program that runs, in one piece, and gives it to those that start later. Nobody has to be told: `now_unix` reads it each time. The clock that counts microseconds never jumps, and all deadlines use that one.
 
 ## 5 Windows: `wm`
 
@@ -114,7 +117,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **10.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
 - **10.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
-- **10.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
+- **10.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time is that of 4.9. If it is wrong, a good certificate can fail.
 - **10.4** A connection that ends before the server says so is an error, unless the page was complete.
 - **10.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
 

@@ -100,7 +100,7 @@ dhcp_send :: proc "contextless" (kind: Dhcp_Kind) {
 	header^ = {operation = 1, hardware = 1, hardware_bytes = 6, id = u32be(d.id), client = g_v4.address, cookie = DHCP_COOKIE}
 	copy(header.client_mac[:], g_card.mac[:])
 	options := data[size_of(Dhcp):]
-	at := copy(options, []u8{53, 1, u8(kind), 55, 3, 1, 3, 6})
+	at := copy(options, []u8{53, 1, u8(kind), 55, 4, 1, 3, 6, 42})
 	if d.state == .Requesting {
 		a, b := d.offered, d.server
 		at += copy(options[at:], []u8{50, 4, a[0], a[1], a[2], a[3], 54, 4, b[0], b[1], b[2], b[3]})
@@ -175,6 +175,7 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 		case 1:  offer.lease.mask = number
 		case 3:  offer.lease.router = number
 		case 6:  offer.lease.dns = mapped(number)
+		case 42: offer.lease.ntp = mapped(number) if number != {} else {} // section 8.3
 		case 51: offer.seconds = time
 		case 53: offer.kind = Dhcp_Kind(number[0])
 		case 54: offer.server = number

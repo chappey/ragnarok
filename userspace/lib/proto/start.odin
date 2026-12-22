@@ -35,6 +35,7 @@ Start :: struct #align (4096) {
 	// By init, for the window manager, also later: `screen`, and what those services have as their status
 	net_status:       Name,
 	audio_status:     Name,
+	unix_start:       i64, // by the network service, for the request Clock
 }
 
 // From init. Pushed and popped only rise.
@@ -99,6 +100,7 @@ Init_Op :: enum u32 {
 	Stop, // end the program `id` that the caller started, or, from the wm, that has window `id`
 	Reboot,
 	Halt,
+	Clock, // from the network service: the machine was started at `unix_start` of its Start
 }
 
 // What the wm can open. init knows what each of them gets.
@@ -176,7 +178,7 @@ now_us :: proc "contextless" () -> u64 {
 
 // Seconds since 1970, UTC
 now_unix :: proc "contextless" () -> i64 {
-	return g_start.clock.unix_start + i64(now_us() / 1_000_000)
+	return intrinsics.atomic_load(&g_start.clock.unix_start) + i64(now_us() / 1_000_000)
 }
 
 // Year, month, day, hour, minute and second

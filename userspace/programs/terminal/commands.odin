@@ -26,7 +26,7 @@ g_commands := [?]Command {
 	{"",        "",                 "and --dir <path> let it use those, --net, --audio, --telemetry", 0, 0, nil},
 	{"",        "",                 "--launch and --clipboard as well: docs/program.md",   0, 0, nil},
 	{"wallpaper", "<path>",         "put a PNG picture behind the windows",    1, 1, command_wallpaper},
-	{"net",     "",                 "describe the network",                    0, 0, command_net},
+	{"net",     "[sync [host]]",    "describe the network, or set the clock",  0, 2, command_net},
 	{"ping",    "<host>",           "ask a host for four answers",             1, 1, command_ping},
 	{"wget",    "<url> [path]",     "get a page, and save it",                 1, 2, command_wget},
 	{"play",    "<path>",           "play a WAV file",                         1, 1, command_play},
@@ -306,8 +306,12 @@ parse_u64 :: proc "contextless" (s: string) -> (value: u64, ok: bool) {
 NET_US :: u64(60_000_000) // our choice: for one response
 WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
-command_net :: proc "contextless" (_: []string) {
-	net_print(.Status, "")
+command_net :: proc "contextless" (args: []string) {
+	switch {
+	case len(args) == 0:    net_print(.Status, "")
+	case args[0] == "sync": net_print(.Sync, args[1] if len(args) == 2 else "")
+	case:                   error_write("Usage: net [sync [host]]\n")
+	}
 }
 
 command_ping :: proc "contextless" (args: []string) {

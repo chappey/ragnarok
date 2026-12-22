@@ -59,6 +59,10 @@ g_next_id: u32
 g_font: sys.Handle
 g_font_bytes: u32
 g_wm, g_net, g_audio, g_serial: int // programs, or -1
+// Our choice: no clock is right outside of 2026 to 2099.
+UNIX_LEAST :: i64(1_767_225_600)
+UNIX_MOST  :: i64(4_102_444_799)
+
 g_began: bool // the services were started
 g_screen: proto.Screen // as the window manager knows it
 
@@ -161,6 +165,21 @@ screen_follow :: proc "contextless" () {
 		p.start.screen = g_screen
 		sys.event_raise(p.wake)
 	}
+}
+
+// For all programs, also those that start later. Each reads it whenever it wants the time.
+clock_set :: proc "contextless" (unix_start: i64) -> proto.Fs_Error {
+	now := unix_start + i64(proto.now_us() / 1_000_000)
+	if unix_start < 0 || now < UNIX_LEAST || now > UNIX_MOST {
+		return .Refused
+	}
+	s.clock.unix_start, proto.g_start.clock.unix_start = unix_start, unix_start
+	for p in g_programs {
+		if p.start != nil {
+			intrinsics.atomic_store(&p.start.clock.unix_start, unix_start)
+		}
+	}
+	return .None
 }
 
 // Stops a window manager that hangs: one that leaves events waiting for three ticks. A good one takes

@@ -58,6 +58,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **5.3** A program can tell how busy the machine is, by a clock if not by telemetry.
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
 - **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
+- **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock by a day, and by more when the user types `net sync`. So a certificate that has just expired can look good (Services 4.10).
 
 ## 6 Where this comes from
 

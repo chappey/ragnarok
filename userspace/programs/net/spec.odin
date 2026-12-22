@@ -116,6 +116,22 @@ Dhcp :: struct #packed {
 }
 #assert(size_of(Dhcp) == 240)
 
+// https://www.rfc-editor.org/rfc/rfc4330.html#section-4. Times are in 1/2^32 seconds since 1900
+Ntp :: struct #packed {
+	leap_version_mode: u8, // 2, 3 and 3 bits
+	stratum:           u8,
+	poll:              u8,
+	precision:         i8,
+	root_delay:        i32be, // this and the next in 1/2^16 seconds
+	root_dispersion:   u32be,
+	reference:         [4]u8,
+	reference_time:    u64be,
+	originate:         u64be, // what the client had in `transmit`
+	receive:           u64be,
+	transmit:          u64be,
+}
+#assert(size_of(Ntp) == 48)
+
 // https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.1
 Dns :: struct #packed {
 	id:          u16be,

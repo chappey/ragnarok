@@ -62,6 +62,11 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 				program_stop(i)
 			}
 		}
+	case .Clock:
+		if p.kind != .Net {
+			return .Refused
+		}
+		return clock_set(intrinsics.volatile_load(&p.start.unix_start))
 	case .Reboot, .Halt: // the user, in a menu or at a prompt
 		if p.kind != .Wm && p.kind != .Terminal {
 			return .Refused
