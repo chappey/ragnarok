@@ -45,7 +45,7 @@ g_palette := [16]u32{
 }
 
 // Takes the mapped framebuffer and clears all of it, also the border no cell covers.
-gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_first: bool) {
+init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_first: bool) {
 	if base == nil || pitch < width {
 		return
 	}
@@ -53,14 +53,14 @@ gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32, red_fir
 	g_scale = max((height + 300) / 600, 1)
 	for y in 0 ..< int(height) {
 		for x in 0 ..< int(width) {
-			base[y * int(pitch) + x] = gfx_color(COL_BLACK)
+			base[y * int(pitch) + x] = color_of(COL_BLACK)
 		}
 	}
 	arch.mfence()
 }
 
 @(private)
-gfx_color :: proc "contextless" (index: u8) -> u32 {
+color_of :: proc "contextless" (index: u8) -> u32 {
 	color := g_palette[index & 15]
 	return color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16 if g_screen.red_first else color
 }
@@ -69,7 +69,7 @@ gfx_color :: proc "contextless" (index: u8) -> u32 {
 @(private)
 cell_draw :: proc "contextless" (cx, cy: int, c, foreground, background: u8) {
 	scale := int(g_scale)
-	fg, bg := gfx_color(foreground), gfx_color(background)
+	fg, bg := color_of(foreground), color_of(background)
 	for row in 0 ..< LINE * scale {
 		bits: u8
 		if row / scale < GLYPH && c >= FONT_8X8_FIRST && c <= FONT_8X8_LAST {

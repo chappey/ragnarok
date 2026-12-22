@@ -82,16 +82,16 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 6 Hardware
 
-- **6.1** The kernel gives `init` six interfaces and nothing else: one region, `System`, whose fields are the handles of all others. Each interface is a region and two events, one that the kernel raises and one that it waits for. The structs are in `userspace/lib/proto/hw.odin`.
+- **6.1** `init` starts with one region, `System`, which holds the handles of six interfaces. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
 
-| Interface | The region holds | Raised by the kernel | Raised by the program |
+| Interface | Region | The kernel raises its event for | The program raises its event for |
 |---|---|---|---|
-| `block` | Eight channels, each a question and 76 KiB of data | It is answered | It is asked |
-| `net` | Two rings of 64 frames, and the address of the card | Frames came, or were sent | Slots are free again, or full |
-| `input` | A ring of keys, buttons, motion and wheel | There are some | |
-| `display` | The pixels, write-combining | A new picture is on the screen | One is ready |
-| `audio` | A ring of 8192 samples for two channels | There is room | There are samples |
-| `system` | Requests, COM1 as two rings, and `Telemetry` | A request is answered, or disks came or went | It is asked |
+| `block` | Eight channels, each one request and 76 KiB of data | A finished request | A new request |
+| `net` | Two rings of 64 frames, and the address of the card | Frames received or sent | Slots given back, or frames to send |
+| `input` | A ring of keys, buttons, motion and wheel | New events | |
+| `display` | The pixels, write-combining | A picture shown | A picture ready |
+| `audio` | A ring of 8192 samples for two channels | Free space | New samples |
+| `system` | Requests, COM1 as two rings, and `Telemetry` | A finished request, or a disk that came or went | A new request |
 
 - **6.2** `block`: `init` binds a channel to one partition, to be read or also written. Blocks count from the start of that partition, and no channel reaches any other. The kernel writes only to partitions of its own type (Drivers 13).
 - **6.3** `display`: the firmware's framebuffer shows every change at once, so its events do nothing yet. A card that flips pictures will use them.

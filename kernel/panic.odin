@@ -42,19 +42,19 @@ g_exc_names := [32]string{
 g_panicking: bool
 
 panic_reg_row :: proc "contextless" (lbl1: string, v1: u64, lbl2: string, v2: u64) {
-	display.out_puts("  ")
+	display.puts("  ")
 	panic_reg(lbl1, v1)
-	display.out_puts("  ")
+	display.puts("  ")
 	panic_reg(lbl2, v2)
-	display.out_putc('\n')
+	display.putc('\n')
 }
 
 panic_reg :: proc "contextless" (label: string, value: u64) {
-	display.con_set_color(display.COL_LTCYAN, display.COL_BLACK)
-	display.out_puts(label)
-	display.out_putc('=')
-	display.con_set_color(display.COL_WHITE, display.COL_BLACK)
-	display.out_put_digits(value, 16)
+	display.color_set(display.COL_LTCYAN, display.COL_BLACK)
+	display.puts(label)
+	display.putc('=')
+	display.color_set(display.COL_WHITE, display.COL_BLACK)
+	display.put_digits(value, 16)
 }
 
 @(export, link_name="exception_handler")
@@ -83,16 +83,16 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	cr2 := arch.read_cr2()
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
 	if arch.g_stop_reason != "" {
-		display.out_puts(arch.g_stop_reason)
-		display.out_putc('\n')
+		display.puts(arch.g_stop_reason)
+		display.putc('\n')
 	}
-	display.out_puts("Exception: ")
-	display.out_puts(name)
-	display.out_puts("  vec=")
-	display.out_put_u64(f.vector)
-	display.out_puts("  err=")
-	display.out_put_hex(f.err_code)
-	display.out_puts("\n\n")
+	display.puts("Exception: ")
+	display.puts(name)
+	display.puts("  vec=")
+	display.put_u64(f.vector)
+	display.puts("  err=")
+	display.put_hex(f.err_code)
+	display.puts("\n\n")
 
 	panic_reg_row("RIP ", f.rip,      "OFF ", rel_rip)
 	panic_reg_row("ERR ", f.err_code, "CR2 ", cr2)
@@ -113,8 +113,8 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 // Ends the machine's work for something that no program can put right.
 panic :: proc "contextless" (why: string) -> ! {
 	panic_begin()
-	display.out_puts(why)
-	display.out_putc('\n')
+	display.puts(why)
+	display.putc('\n')
 	panic_end()
 }
 
@@ -127,15 +127,15 @@ panic_begin :: proc "contextless" () {
 	}
 	arch.apic_stop_others()
 	arch.g_locks_on = false // whoever holds one has stopped
-	display.con_reset()
-	display.con_set_color(display.COL_WHITE, display.COL_RED)
-	display.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
-	display.con_set_color(display.COL_YELLOW, display.COL_BLACK)
+	display.reset()
+	display.color_set(display.COL_WHITE, display.COL_RED)
+	display.puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")
+	display.color_set(display.COL_YELLOW, display.COL_BLACK)
 }
 
 panic_end :: proc "contextless" () -> ! {
-	display.con_set_color(display.COL_LTRED, display.COL_BLACK)
-	display.out_puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
+	display.color_set(display.COL_LTRED, display.COL_BLACK)
+	display.puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
 	for {
 		arch.hlt()
 	}

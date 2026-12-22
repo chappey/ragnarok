@@ -8,11 +8,9 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 - **1.2** In the system: `mkdir /programs`, then `wget http://<host>/hello.exe /programs/hello.exe` and `run /programs/hello.exe`. Programs in `/programs` of any volume are also in the launcher, Super+R.
 - **1.3** A program gets a window and the font. It gets more only if whoever starts it says so, before the name:
 
-A path that is not there is given all the same, and `.Open` says so.
-
 | Option of `run` | The program gets | Where |
 |---|---|---|
-| `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated | `app.g_folders`, in this order |
+| `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated. A path that is not there is given too, and `.Open` says so | `app.g_folders`, in this order |
 | `--net`, `--audio` | The network, a stream of sound | `proto/net.odin`, `proto/audio.odin` |
 | `--telemetry` | What the kernel counts | `proto.telemetry_map()` |
 | `--launch` | It may start programs, and pass on what it has itself | 5.6 |

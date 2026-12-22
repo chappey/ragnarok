@@ -20,16 +20,16 @@ g_x, g_y: int // the cell of the next character
 @(private)
 g_fg, g_bg: u8
 
-con_set_color :: proc "contextless" (fg, bg: u8) {
+color_set :: proc "contextless" (fg, bg: u8) {
 	g_fg, g_bg = fg, bg
 }
 
 // Goes to the top, over whatever is there.
-con_reset :: proc "contextless" () {
+reset :: proc "contextless" () {
 	g_x, g_y = 0, 0
 }
 
-out_putc :: proc "contextless" (c: u8) {
+putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
 		log.serial_putc('\r')
 	}
@@ -52,25 +52,25 @@ out_putc :: proc "contextless" (c: u8) {
 	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
 }
 
-out_puts :: proc "contextless" (s: string) {
+puts :: proc "contextless" (s: string) {
 	for i in 0 ..< len(s) {
-		out_putc(s[i])
+		putc(s[i])
 	}
 }
 
-out_put_u64 :: proc "contextless" (value: u64) {
+put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	out_puts(log.format_u64(&buf, value))
+	puts(log.format_u64(&buf, value))
 }
 
-out_put_hex :: proc "contextless" (value: u64) {
+put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
-	out_puts("0x")
-	out_puts(log.format_hex(&buf, value, 16))
+	puts("0x")
+	puts(log.format_hex(&buf, value, 16))
 }
 
 // `digits` hexadecimal digits without a prefix.
-out_put_digits :: proc "contextless" (value: u64, digits: int) {
+put_digits :: proc "contextless" (value: u64, digits: int) {
 	buf: [16]u8
-	out_puts(log.format_hex(&buf, value, digits))
+	puts(log.format_hex(&buf, value, digits))
 }
