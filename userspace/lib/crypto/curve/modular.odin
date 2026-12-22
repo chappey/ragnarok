@@ -139,15 +139,6 @@ big_less :: proc "contextless" (a, b: []u64) -> bool {
 	return false
 }
 
-big_zero :: proc "contextless" (a: []u64) -> bool {
-	for limb in a {
-		if limb != 0 {
-			return false
-		}
-	}
-	return true
-}
-
 bytes_trim :: proc "contextless" (bytes: []u8) -> []u8 {
 	at := 0
 	for at < len(bytes) && bytes[at] == 0 {
