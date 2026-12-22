@@ -2,6 +2,7 @@ package kernel
 
 import "arch"
 import "base"
+import "screen"
 
 // The exception handler: a breakpoint resumes, anything else ends in the panic screen.
 
@@ -54,11 +55,11 @@ panic_reg_row :: proc "contextless" (y: i32, lbl1: string, v1: u64, lbl2: string
 	base.serial_puts(s2)
 	base.serial_puts("\n")
 
-	if g_fb.base != nil {
-		gfx_text(16, y, lbl1, COL_LTCYAN, COL_BLACK)
-		gfx_text(64, y, s1, COL_WHITE, COL_BLACK)
-		gfx_text(256, y, lbl2, COL_LTCYAN, COL_BLACK)
-		gfx_text(304, y, s2, COL_WHITE, COL_BLACK)
+	if screen.g_fb.base != nil {
+		screen.gfx_text(16, y, lbl1, screen.COL_LTCYAN, screen.COL_BLACK)
+		screen.gfx_text(64, y, s1, screen.COL_WHITE, screen.COL_BLACK)
+		screen.gfx_text(256, y, lbl2, screen.COL_LTCYAN, screen.COL_BLACK)
+		screen.gfx_text(304, y, s2, screen.COL_WHITE, screen.COL_BLACK)
 	}
 }
 
@@ -86,11 +87,11 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	base.serial_put_hex(f.err_code)
 	base.serial_puts("\n")
 
-	if g_fb.base != nil {
-		gfx_clear(COL_BLACK)
-		gfx_rect(0, 0, GFX_WIDTH, 20, COL_RED)
-		gfx_text(16, 6, "=== RAGNAROK KERNEL PANIC ===", COL_WHITE, COL_RED)
-		gfx_text(16, 32, name, COL_YELLOW, COL_BLACK)
+	if screen.g_fb.base != nil {
+		screen.gfx_clear(screen.COL_BLACK)
+		screen.gfx_rect(0, 0, screen.GFX_WIDTH, 20, screen.COL_RED)
+		screen.gfx_text(16, 6, "=== RAGNAROK KERNEL PANIC ===", screen.COL_WHITE, screen.COL_RED)
+		screen.gfx_text(16, 32, name, screen.COL_YELLOW, screen.COL_BLACK)
 	}
 
 	panic_reg_row(56,  "RIP ", f.rip,      "OFF ", rel_rip)
@@ -106,9 +107,9 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row(224, "R13 ", f.r13,      "R14 ", f.r14)
 	panic_reg_row(240, "R15 ", f.r15,      "BASE", g_image_base)
 
-	if g_fb.base != nil {
-		gfx_text(16, 272, "System halted cleanly (attach LLDB or inspect COM1 log).", COL_LTRED, COL_BLACK)
-		gfx_present()
+	if screen.g_fb.base != nil {
+		screen.gfx_text(16, 272, "System halted cleanly (attach LLDB or inspect COM1 log).", screen.COL_LTRED, screen.COL_BLACK)
+		screen.gfx_present()
 	}
 
 	for {

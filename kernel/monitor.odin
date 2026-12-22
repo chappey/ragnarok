@@ -10,6 +10,7 @@ import "acpi"
 import "memory"
 import "pci"
 import "block"
+import "screen"
 
 MONITOR_LINE_MOST :: 64 // with the prompt, one screen row
 MONITOR_ARGS_MOST :: 4
@@ -36,12 +37,12 @@ monitor_commands := [?]Monitor_Command{
 monitor_run :: proc "contextless" () -> ! {
 	line: [MONITOR_LINE_MOST]u8
 	for {
-		con_set_color(COL_LTGREEN, COL_BLACK)
-		out_puts("ragnarok> ")
-		con_set_color(COL_WHITE, COL_BLACK)
-		con_flush()
+		screen.con_set_color(screen.COL_LTGREEN, screen.COL_BLACK)
+		screen.out_puts("ragnarok> ")
+		screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
+		screen.con_flush()
 		n := monitor_read_line(line[:])
-		con_set_color(COL_LTGRAY, COL_BLACK)
+		screen.con_set_color(screen.COL_LTGRAY, screen.COL_BLACK)
 		monitor_execute(string(line[:n]))
 	}
 }
@@ -50,19 +51,19 @@ monitor_read_line :: proc "contextless" (line: []u8) -> (n: int) {
 	for {
 		switch c := input_getc(); c {
 		case '\r', '\n':
-			out_putc('\n')
+			screen.out_putc('\n')
 			return
 		case 0x08, 0x7F:
 			if n == 0 {continue}
 			n -= 1
-			out_puts("\b \b")
+			screen.out_puts("\b \b")
 		case 0x20 ..= 0x7E:
 			if n == len(line) {continue}
 			line[n] = c
 			n += 1
-			out_putc(c)
+			screen.out_putc(c)
 		}
-		con_flush()
+		screen.con_flush()
 	}
 }
 
@@ -73,7 +74,7 @@ monitor_execute :: proc "contextless" (line: string) {
 		if i < len(line) && line[i] != ' ' {continue}
 		if i > start {
 			if count == len(words) {
-				out_puts("Too many arguments\n")
+				screen.out_puts("Too many arguments\n")
 				return
 			}
 			words[count] = line[start:i]
@@ -88,32 +89,32 @@ monitor_execute :: proc "contextless" (line: string) {
 			return
 		}
 	}
-	out_puts("Unknown command: ")
-	out_puts(words[0])
-	out_puts(" (try 'help')\n")
+	screen.out_puts("Unknown command: ")
+	screen.out_puts(words[0])
+	screen.out_puts(" (try 'help')\n")
 }
 
 monitor_help :: proc "contextless" (_: []string) {
 	for command in monitor_commands {
-		out_puts("  ")
-		out_puts(command.name)
-		out_puts(command.usage)
-		out_putc('\n')
+		screen.out_puts("  ")
+		screen.out_puts(command.name)
+		screen.out_puts(command.usage)
+		screen.out_putc('\n')
 	}
 }
 
 monitor_log :: proc "contextless" (_: []string) {
-	base.log_read(out_putc)
+	base.log_read(screen.out_putc)
 }
 
 monitor_mem :: proc "contextless" (_: []string) {
-	out_puts("boot arena: ")
-	out_put_u64(u64(memory.g_boot_arena.used) / 1024)
-	out_puts(" KiB used of ")
-	out_put_u64(u64(len(memory.g_boot_arena.memory)) / 1024)
-	out_puts(" KiB; machine: ")
-	out_put_u64(memory.g_bytes / (1024 * 1024))
-	out_puts(" MiB\n")
+	screen.out_puts("boot arena: ")
+	screen.out_put_u64(u64(memory.g_boot_arena.used) / 1024)
+	screen.out_puts(" KiB used of ")
+	screen.out_put_u64(u64(len(memory.g_boot_arena.memory)) / 1024)
+	screen.out_puts(" KiB; machine: ")
+	screen.out_put_u64(memory.g_bytes / (1024 * 1024))
+	screen.out_puts(" MiB\n")
 }
 
 device_kind :: proc "contextless" (d: ^pci.Device) -> string {
@@ -135,69 +136,69 @@ device_kind :: proc "contextless" (d: ^pci.Device) -> string {
 }
 
 monitor_pci :: proc "contextless" (_: []string) {
-	out_puts("PCI devices (")
-	out_put_u64(u64(pci.g_count))
-	out_puts(" found):\n")
+	screen.out_puts("PCI devices (")
+	screen.out_put_u64(u64(pci.g_count))
+	screen.out_puts(" found):\n")
 	for i := 0; i < pci.g_count; i += 1 {
 		d := &pci.g_devs[i]
-		out_puts("  ")
-		out_put_digits(u64(d.bus), 2)
-		out_putc(':')
-		out_put_digits(u64(d.slot), 2)
-		out_putc('.')
-		out_putc(u8('0' + d.func))
-		out_puts("  ")
-		out_put_digits(u64(d.vendor_id), 4)
-		out_putc(':')
-		out_put_digits(u64(d.device_id), 4)
-		out_puts("  cls=")
-		out_put_digits(u64(d.class), 2)
-		out_putc('/')
-		out_put_digits(u64(d.subclass), 2)
-		out_putc('/')
-		out_put_digits(u64(d.progif), 2)
-		out_puts("  ")
-		out_puts(device_kind(d))
-		out_puts("\n")
+		screen.out_puts("  ")
+		screen.out_put_digits(u64(d.bus), 2)
+		screen.out_putc(':')
+		screen.out_put_digits(u64(d.slot), 2)
+		screen.out_putc('.')
+		screen.out_putc(u8('0' + d.func))
+		screen.out_puts("  ")
+		screen.out_put_digits(u64(d.vendor_id), 4)
+		screen.out_putc(':')
+		screen.out_put_digits(u64(d.device_id), 4)
+		screen.out_puts("  cls=")
+		screen.out_put_digits(u64(d.class), 2)
+		screen.out_putc('/')
+		screen.out_put_digits(u64(d.subclass), 2)
+		screen.out_putc('/')
+		screen.out_put_digits(u64(d.progif), 2)
+		screen.out_puts("  ")
+		screen.out_puts(device_kind(d))
+		screen.out_puts("\n")
 	}
 }
 
 monitor_disks :: proc "contextless" (_: []string) {
-	out_puts("Block devices (")
-	out_put_u64(u64(block.g_count))
-	out_puts(" found):\n")
+	screen.out_puts("Block devices (")
+	screen.out_put_u64(u64(block.g_count))
+	screen.out_puts(" found):\n")
 	for i := 0; i < block.g_count; i += 1 {
 		d := &block.g_devs[i]
 		mib := (d.total_blocks * u64(d.block_size)) / (1024 * 1024)
-		out_puts("  [")
-		out_put_u64(u64(i))
-		out_puts("] ")
-		out_puts(d.name)
-		out_puts("  ")
-		out_put_u64(d.total_blocks)
-		out_puts(" x ")
-		out_put_u64(u64(d.block_size))
-		out_puts("B  (")
-		out_put_u64(mib)
-		out_puts(" MiB)\n")
+		screen.out_puts("  [")
+		screen.out_put_u64(u64(i))
+		screen.out_puts("] ")
+		screen.out_puts(d.name)
+		screen.out_puts("  ")
+		screen.out_put_u64(d.total_blocks)
+		screen.out_puts(" x ")
+		screen.out_put_u64(u64(d.block_size))
+		screen.out_puts("B  (")
+		screen.out_put_u64(mib)
+		screen.out_puts(" MiB)\n")
 	}
 }
 
 monitor_sector :: proc "contextless" (args: []string) {
 	@(static) sector: [4096]u8
 	if len(args) != 2 {
-		out_puts("Usage: sector <disk> <lba>\n")
+		screen.out_puts("Usage: sector <disk> <lba>\n")
 		return
 	}
 	disk, disk_ok := parse_u64(args[0], 10)
 	lba, lba_ok := parse_u64(args[1], 10)
 	if !disk_ok || !lba_ok || disk >= u64(block.g_count) || lba >= block.g_devs[disk].total_blocks {
-		out_puts("No such sector\n")
+		screen.out_puts("No such sector\n")
 		return
 	}
 	dev := &block.g_devs[disk]
 	if !block.read(dev, lba, 1, &sector) {
-		out_puts("Read failed\n")
+		screen.out_puts("Read failed\n")
 		return
 	}
 	print_hex_dump(sector[:dev.block_size], 0)
@@ -209,7 +210,7 @@ monitor_peek :: proc "contextless" (args: []string) {
 	if ok {address, ok = parse_u64(args[0], 16)}
 	if ok && len(args) == 2 {count, ok = parse_u64(args[1], 10)}
 	if !ok || address == 0 || count > PEEK_BYTES_MOST {
-		out_puts("Usage: peek <address> [n], n at most 512\n")
+		screen.out_puts("Usage: peek <address> [n], n at most 512\n")
 		return
 	}
 	print_hex_dump(([^]u8)(uintptr(address))[:count], address)
@@ -220,8 +221,8 @@ monitor_reboot :: proc "contextless" (_: []string) {
 }
 
 monitor_halt :: proc "contextless" (_: []string) {
-	out_puts("Powering off\n")
-	con_flush()
+	screen.out_puts("Powering off\n")
+	screen.con_flush()
 	acpi.poweroff()
 }
 
@@ -248,20 +249,20 @@ parse_u64 :: proc "contextless" (s: string, base: u64) -> (value: u64, ok: bool)
 print_hex_dump :: proc "contextless" (data: []u8, address: u64) {
 	for off := 0; off < len(data); off += 16 {
 		row := data[off:min(off + 16, len(data))]
-		out_put_hex(address + u64(off))
-		out_puts(": ")
+		screen.out_put_hex(address + u64(off))
+		screen.out_puts(": ")
 		for i in 0 ..< 16 {
 			if i < len(row) {
-				out_put_digits(u64(row[i]), 2)
-				out_putc(' ')
+				screen.out_put_digits(u64(row[i]), 2)
+				screen.out_putc(' ')
 			} else {
-				out_puts("   ")
+				screen.out_puts("   ")
 			}
 		}
-		out_putc('|')
+		screen.out_putc('|')
 		for c in row {
-			out_putc(c if c >= 0x20 && c <= 0x7E else '.')
+			screen.out_putc(c if c >= 0x20 && c <= 0x7E else '.')
 		}
-		out_puts("|\n")
+		screen.out_puts("|\n")
 	}
 }

@@ -1,28 +1,43 @@
-package kernel
+/*
+The screen: a text console over a scaled 640x480 canvas. Others print with
+out_*, which also reaches COM1, and show it with con_flush.
+*/
+package screen
 
-import "arch"
-import "base"
+import "../base"
 
 // 80x60 on-screen text console rendered onto the 640x480x16 logical canvas.
 // Row 0 is the fixed status bar; rows 1..59 are the scrolling terminal area.
 
+@(private)
 CON_TOP_PX :: 24                                // 16px padded bar + 8px bottom margin
+@(private)
 CON_COLS   :: GFX_COLS                          // 80
+@(private)
 CON_ROWS   :: (GFX_HEIGHT - CON_TOP_PX) / 8     // 57 scrolling text rows
 
+@(private)
 Console_Cell :: struct {
 	ch: u8,
 	fg: u8,
 	bg: u8,
 }
 
+@(private)
 g_con_cells: [CON_ROWS * CON_COLS]Console_Cell
+@(private)
 g_con_x:     i32
+@(private)
 g_con_y:     i32
+@(private)
 g_con_fg:    u8
+@(private)
 g_con_bg:    u8
+@(private)
+g_con_input: string // where typing comes from, for the status bar
 
-con_init :: proc "contextless" () {
+con_init :: proc "contextless" (input: string) {
+	g_con_input = input
 	g_con_fg = COL_LTGRAY
 	g_con_bg = COL_BLACK
 	con_clear()
@@ -33,6 +48,7 @@ con_set_color :: proc "contextless" (fg, bg: u8) {
 	g_con_bg = bg & 15
 }
 
+@(private)
 con_clear :: proc "contextless" () {
 	for i := 0; i < len(g_con_cells); i += 1 {
 		g_con_cells[i] = Console_Cell{' ', g_con_fg, g_con_bg}
@@ -41,6 +57,7 @@ con_clear :: proc "contextless" () {
 	g_con_y = 0
 }
 
+@(private)
 con_scroll :: proc "contextless" () {
 	for y := 1; y < CON_ROWS; y += 1 {
 		dst := (y - 1) * CON_COLS
@@ -56,6 +73,7 @@ con_scroll :: proc "contextless" () {
 	g_con_y = CON_ROWS - 1
 }
 
+@(private)
 con_putc_raw :: proc "contextless" (c: u8) {
 	if c == '\r' {
 		g_con_x = 0
@@ -94,61 +112,7 @@ con_putc_raw :: proc "contextless" (c: u8) {
 	}
 }
 
-cmos_read_reg :: proc "contextless" (reg: u8) -> u8 {
-	arch.outb(0x70, reg)
-	return arch.inb(0x71)
-}
-
-bcd_to_bin :: proc "contextless" (v: u8) -> u8 {
-	return (v & 0x0F) + ((v >> 4) * 10)
-}
-
-fmt_2d :: proc "contextless" (buf: []u8, off: int, v: u8) {
-	buf[off]     = u8('0' + (v / 10) % 10)
-	buf[off + 1] = u8('0' + v % 10)
-}
-
-// Format CMOS hardware clock as "YYYY-MM-DD HH:MM:SS" (19 bytes)
-rtc_format_utc :: proc "contextless" (buf: []u8) -> int {
-	for (cmos_read_reg(0x0A) & 0x80) != 0 {
-		arch.pause()
-	}
-	sec   := cmos_read_reg(0x00)
-	min   := cmos_read_reg(0x02)
-	hour  := cmos_read_reg(0x04)
-	day   := cmos_read_reg(0x07)
-	month := cmos_read_reg(0x08)
-	year  := cmos_read_reg(0x09)
-	reg_b := cmos_read_reg(0x0B)
-
-	if (reg_b & 0x04) == 0 {
-		sec   = bcd_to_bin(sec)
-		min   = bcd_to_bin(min)
-		hour  = bcd_to_bin(hour & 0x7F) | (hour & 0x80)
-		day   = bcd_to_bin(day)
-		month = bcd_to_bin(month)
-		year  = bcd_to_bin(year)
-	}
-	if (reg_b & 0x02) == 0 && (hour & 0x80) != 0 {
-		hour = ((hour & 0x7F) + 12) % 24
-	}
-
-	buf[0] = '2'
-	buf[1] = '0'
-	fmt_2d(buf, 2, year)
-	buf[4] = '-'
-	fmt_2d(buf, 5, month)
-	buf[7] = '-'
-	fmt_2d(buf, 8, day)
-	buf[10] = ' '
-	fmt_2d(buf, 11, hour)
-	buf[13] = ':'
-	fmt_2d(buf, 14, min)
-	buf[16] = ':'
-	fmt_2d(buf, 17, sec)
-	return 19
-}
-
+@(private)
 con_draw_status_bar :: proc "contextless" () {
 	gfx_rect(0, 0, GFX_WIDTH, 16, COL_BLUE)
 	gfx_hline(0, GFX_WIDTH - 1, 16, COL_DKGRAY)
@@ -160,11 +124,7 @@ con_draw_status_bar :: proc "contextless" () {
 	_ = rtc_format_utc(clk_buf[:])
 	gfx_text((GFX_WIDTH - 19 * 8) / 2, 4, string(clk_buf[:]), COL_WHITE, COL_BLUE)
 
-	if g_xhci.kbd_ready {
-		gfx_text(GFX_WIDTH - 52, 4, "[USB]", COL_LTGREEN, COL_BLUE)
-	} else {
-		gfx_text(GFX_WIDTH - 52, 4, "[SER]", COL_LTRED, COL_BLUE)
-	}
+	gfx_text(GFX_WIDTH - 52, 4, g_con_input, COL_LTGREEN, COL_BLUE)
 }
 
 con_flush :: proc "contextless" () {

@@ -51,7 +51,7 @@ Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware
 
 The kernel is being split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
 
-A package imports only packages above it in this table. `arch`, `base`, `uefi`, `acpi`, `memory`, `pci`, `block` and `nvme` exist; the rest is still in `kernel`.
+A package imports only packages above it in this table. `arch`, `base`, `uefi`, `acpi`, `memory`, `pci`, `block`, `nvme` and `screen` exist; the rest is still in `kernel`.
 
 | Package | Holds | Follows |
 |---|---|---|

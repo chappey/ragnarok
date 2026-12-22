@@ -1,10 +1,12 @@
-package kernel
+package screen
 
 // Logical TempleOS-compatible 640x480 16-color indexed canvas,
 // integer-scaled through a mutable 16-entry LUT onto the physical UEFI GOP framebuffer.
 
 GFX_WIDTH :: 640
+@(private)
 GFX_HEIGHT :: 480
+@(private)
 GFX_COLS :: GFX_WIDTH / 8 // 80 columns
 
 // Standard TempleOS / IBM VGA 16-color palette indices
@@ -27,6 +29,7 @@ COL_WHITE :: u8(15)
 COL_TRANSPARENT :: u8(255)
 
 // Nordic dusk LUT
+@(private)
 PALETTE_NORSE :: [16]u32 {
 	0x000B0E14, // 0  deep night
 	0x001B2B4B, // 1  fjord blue
@@ -46,6 +49,7 @@ PALETTE_NORSE :: [16]u32 {
 	0x00ECEFF4, // 15 snow white
 }
 
+@(private)
 Framebuffer :: struct {
 	base:   [^]u32,
 	width:  u32,
@@ -57,7 +61,9 @@ Framebuffer :: struct {
 }
 
 g_fb: Framebuffer
+@(private)
 g_canvas: [GFX_WIDTH * GFX_HEIGHT]u8
+@(private)
 g_palette: [16]u32
 
 gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32) {
@@ -93,6 +99,7 @@ gfx_init :: proc "contextless" (base: [^]u32, width, height, pitch: u32) {
 	gfx_clear(COL_BLACK)
 }
 
+@(private)
 gfx_reset_palette :: proc "contextless" () {
 	pal := PALETTE_NORSE
 	for i := 0; i < 16; i += 1 {
@@ -161,6 +168,7 @@ gfx_clear :: proc "contextless" (col: u8) {
 	}
 }
 
+@(private)
 gfx_plot :: proc "contextless" (x, y: i32, col: u8) {
 	if x < 0 || x >= GFX_WIDTH || y < 0 || y >= GFX_HEIGHT {
 		return
@@ -168,6 +176,7 @@ gfx_plot :: proc "contextless" (x, y: i32, col: u8) {
 	g_canvas[u32(y) * GFX_WIDTH + u32(x)] = col & 15
 }
 
+@(private)
 gfx_hline :: proc "contextless" (x0, x1, y: i32, col: u8) {
 	if y < 0 || y >= GFX_HEIGHT {
 		return
@@ -214,6 +223,7 @@ gfx_rect :: proc "contextless" (x, y, w, h: i32, col: u8) {
 }
 
 // Draw a single 8x8 ASCII glyph. Pass bg = COL_TRANSPARENT for transparent background.
+@(private)
 gfx_char :: proc "contextless" (x, y: i32, ch: u8, fg, bg: u8) {
 	if ch < FONT_8X8_FIRST || ch > FONT_8X8_LAST {
 		if bg != COL_TRANSPARENT {

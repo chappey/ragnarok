@@ -1,10 +1,13 @@
-package kernel
+package screen
 
 // Classic 8x8 bitmap font for printable ASCII (0x20..0x7E).
 // Each glyph is 8 rows, LSB = leftmost pixel.
+@(private)
 FONT_8X8_FIRST :: 0x20
+@(private)
 FONT_8X8_LAST  :: 0x7E
 
+@(private)
 g_font8x8 := [95][8]u8{
 	// 0x20 ' '
 	{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},

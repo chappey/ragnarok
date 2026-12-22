@@ -8,6 +8,7 @@ import "memory"
 import "pci"
 import "block"
 import "nvme"
+import "screen"
 
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi.Status {
@@ -101,8 +102,8 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		base.log_line("INFO", "xHCI controller not present")
 	}
 
-	gfx_init(framebuffer.pixels, framebuffer.width, framebuffer.height, framebuffer.pitch)
-	con_init()
+	screen.gfx_init(framebuffer.pixels, framebuffer.width, framebuffer.height, framebuffer.pitch)
+	screen.con_init("[USB]" if g_xhci.kbd_ready else "[SER]")
 	kernel_main()
 	return uefi.SUCCESS
 }
@@ -120,7 +121,7 @@ input_getc :: proc "contextless" () -> u8 {
 }
 
 kernel_main :: proc "contextless" () {
-	con_set_color(COL_YELLOW, COL_BLACK)
-	out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
+	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
+	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	monitor_run()
 }
