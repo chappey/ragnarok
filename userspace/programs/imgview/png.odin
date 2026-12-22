@@ -22,16 +22,27 @@ g_target: ^Picture
 g_out: [^]u8 // three bytes per pixel
 g_palette: [256][4]u8
 g_palette_count: int
-g_ground, g_key: [3]u32 // the color behind, and the transparent gray or color of tRNS
+g_ground: [3]u32 // the color behind
+g_key: [3]u32 // the transparent gray or color of tRNS
 g_has_key: bool
-g_pass, g_last_pass, g_pass_width, g_pass_height, g_pass_row: int
-g_row_bytes, g_fill: int // of the row that is coming in, with its filter type
-g_current: int // which of g_rows that is
+g_pass, g_last_pass: int // in PASSES
+g_pass_width, g_pass_height: int
+g_pass_row: int // the one that is coming in
+g_row_bytes: int // it has, with its filter type
+g_fill: int // that are there already
+g_current: int // which of g_rows it is
 g_rows: [2][ROW_BYTES_MOST]u8
 g_crc_table: [256]u32
-// Adam7 (2.6) and, last, no interlace: origin, step, and block, which keeps a broken picture whole (10.9).
+// Which pixels of the picture a pass has, and the block that each fills, so that a broken picture stays
+// whole (10.9).
+Pass :: struct {
+	x, y:                      int,
+	step_x, step_y:            int,
+	block_width, block_height: int,
+}
+// Adam7 (2.6) and, last, no interlace.
 @(rodata)
-PASSES := [8][6]int{
+PASSES := [8]Pass{
 	{0, 0, 8, 8, 8, 8}, {4, 0, 8, 8, 4, 8}, {0, 4, 4, 8, 4, 4}, {2, 0, 4, 4, 2, 4},
 	{0, 2, 2, 4, 2, 2}, {1, 0, 2, 2, 1, 2}, {0, 1, 1, 2, 1, 1}, {0, 0, 1, 1, 1, 1},
 }
@@ -102,9 +113,48 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: strin
 	return {width = int(width), height = int(height), depth = depth, color = color, interlaced = data[28] == 1}, ""
 }
 
+// 4.1.2; for other color types than 3 it is only a suggestion.
+palette_read :: proc "contextless" (body: []u8) -> bool {
+	picture, count := g_target, len(body) / 3
+	if count < 1 || count > 256 || len(body) % 3 != 0 || g_palette_count != 0 {
+		return false
+	}
+	if picture.color != 3 {
+		return true
+	}
+	if count > 1 << uint(picture.depth) {
+		return false
+	}
+	for i in 0 ..< count {
+		g_palette[i] = {body[i * 3], body[i * 3 + 1], body[i * 3 + 2], 255}
+	}
+	g_palette_count = count
+	return true
+}
+
+// 4.2.9; it comes after PLTE. Only for a palette it can be of any length, so there it must be `whole`.
+transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
+	color := g_target.color
+	switch {
+	case color == 3 && whole && len(body) <= g_palette_count:
+		for alpha, i in body {
+			g_palette[i][3] = alpha
+		}
+		return true
+	case color == 0 && len(body) == 2, color == 2 && len(body) == 6:
+		for i in 0 ..< len(body) / 2 {
+			g_key[i] = u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])
+		}
+		g_has_key = true
+		return true
+	}
+	return false
+}
+
 // Walks the chunks and joins the IDAT data at the start of `data` (4.1.3). Damage ends the walk.
 chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
-	picture, joined := g_target, 0
+	picture := g_target
+	joined := 0
 	seen_idat, after_idat, ended: bool
 	for at := HEADER_BYTES; !ended && len(data) - at >= 8; {
 		length := int(number_read(data[at:]))
@@ -130,29 +180,12 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 			}
 			ended = after_idat || !good
 		case "PLTE":
-			// 4.1.2; for other color types it is only a suggestion
-			count := len(body) / 3
-			if count < 1 || count > 256 || len(body) % 3 != 0 || seen_idat || g_palette_count != 0 || picture.color == 3 && count > 1 << uint(picture.depth) {
+			if seen_idat || !palette_read(body) {
 				note(picture, "a bad PLTE chunk")
-			} else if picture.color == 3 {
-				for i in 0 ..< count {
-					g_palette[i] = {body[i * 3], body[i * 3 + 1], body[i * 3 + 2], 255}
-				}
-				g_palette_count = count
 			}
 		case "tRNS":
-			// 4.2.9; it comes after PLTE
-			switch {
-			case !seen_idat && whole && picture.color == 3 && len(body) <= g_palette_count:
-				for alpha, i in body {
-					g_palette[i][3] = alpha
-				}
-			case !seen_idat && (picture.color == 0 && len(body) == 2 || picture.color == 2 && len(body) == 6):
-				for i in 0 ..< len(body) / 2 {
-					g_key[i] = u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])
-				}
-				g_has_key = true
-			case: note(picture, "a bad tRNS chunk")
+			if seen_idat || !transparency_read(body, whole) {
+				note(picture, "a bad tRNS chunk")
 			}
 		case "IEND": ended = whole
 		case:
@@ -180,12 +213,15 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 pass_begin :: proc "contextless" () {
 	for ; g_pass <= g_last_pass; g_pass += 1 {
 		p := PASSES[g_pass]
-		g_pass_width, g_pass_height = (g_target.width - p[0] + p[2] - 1) / p[2], (g_target.height - p[1] + p[3] - 1) / p[3]
+		g_pass_width = (g_target.width - p.x + p.step_x - 1) / p.step_x
+		g_pass_height = (g_target.height - p.y + p.step_y - 1) / p.step_y
 		if g_pass_width > 0 && g_pass_height > 0 {
 			break
 		}
 	}
-	g_pass_row, g_fill, g_row_bytes = 0, 0, (g_pass_width * SAMPLES[g_target.color] * g_target.depth + 7) / 8 + 1
+	g_pass_row = 0
+	g_fill = 0
+	g_row_bytes = (g_pass_width * SAMPLES[g_target.color] * g_target.depth + 7) / 8 + 1
 	// The row before the first one of a pass counts as zeroes (6.1).
 	intrinsics.mem_zero(&g_rows[1 - g_current], ROW_BYTES_MOST)
 }
@@ -220,8 +256,8 @@ row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 // Turns an unfiltered row into pixels. False: a palette index is out of range.
 row_store :: proc "contextless" (row: []u8) -> bool {
 	picture, depth, p := g_target, g_target.depth, PASSES[g_pass]
-	y := p[1] + g_pass_row * p[3]
-	bottom := min(y + p[5], picture.height)
+	y := p.y + g_pass_row * p.step_y
+	bottom := min(y + p.block_height, picture.height)
 	// The rows of a plain RGB picture are already what is kept.
 	if picture.color == 2 && depth == 8 && !g_has_key && !picture.interlaced {
 		intrinsics.mem_copy(&g_out[y * picture.width * 3], raw_data(row), len(row))
@@ -246,7 +282,8 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 				return false
 			}
 			entry := g_palette[raw[0]]
-			rgb, alpha = {u32(entry[0]), u32(entry[1]), u32(entry[2])}, u32(entry[3])
+			rgb = {u32(entry[0]), u32(entry[1]), u32(entry[2])}
+			alpha = u32(entry[3])
 		} else {
 			// The key is compared before the depth is reduced (4.2.9).
 			if g_has_key && raw[0] == g_key[0] && (picture.color == 0 || raw[1] == g_key[1] && raw[2] == g_key[2]) {
@@ -267,9 +304,9 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 		if alpha != 255 {
 			rgb = (rgb * alpha + g_ground * (255 - alpha) + 127) / 255
 		}
-		x := p[0] + i * p[2]
+		x := p.x + i * p.step_x
 		for by in y ..< bottom {
-			for bx in x ..< min(x + p[4], picture.width) {
+			for bx in x ..< min(x + p.block_width, picture.width) {
 				out := g_out[(by * picture.width + bx) * 3:]
 				out[0], out[1], out[2] = u8(rgb[0]), u8(rgb[1]), u8(rgb[2])
 			}
@@ -279,12 +316,13 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 	return true
 }
 
-// Takes the filtered rows as they are inflated, in pieces of any length.
+// Takes the filtered rows as they are inflated, in chunks of any length.
 rows_take :: proc "contextless" (bytes: []u8) -> string {
 	loading_check()
 	for left := bytes; len(left) > 0 && g_pass <= g_last_pass; {
 		n := copy(g_rows[g_current][g_fill:g_row_bytes], left)
-		g_fill, left = g_fill + n, left[n:]
+		g_fill += n
+		left = left[n:]
 		if g_fill < g_row_bytes {
 			break
 		}
@@ -297,7 +335,9 @@ rows_take :: proc "contextless" (bytes: []u8) -> string {
 		if !row_store(row) {
 			return "a palette index out of range"
 		}
-		g_current, g_fill, g_pass_row = 1 - g_current, 0, g_pass_row + 1
+		g_current = 1 - g_current
+		g_fill = 0
+		g_pass_row += 1
 		if g_pass_row == g_pass_height {
 			g_pass += 1
 			pass_begin()
@@ -318,8 +358,10 @@ png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, 
 	if picture.color == 3 && g_palette_count == 0 {
 		return "The palette is missing or bad"
 	}
-	total, first := 0, 0 if picture.interlaced else 7
-	g_pass, g_last_pass = first, 6 if picture.interlaced else 7
+	first := 0 if picture.interlaced else 7
+	g_last_pass = 6 if picture.interlaced else 7
+	total := 0
+	g_pass = first
 	for pass_begin(); g_pass <= g_last_pass; {
 		total += g_row_bytes * g_pass_height
 		g_pass += 1
