@@ -62,7 +62,7 @@ The kernel keeps the low 64 TiB, for itself only. Programs live between there an
 
 ## Packages
 
-The kernel is being split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
+The kernel is split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
 
 A package imports only packages above it in this table, by the name of the collection: `import "kernel:arch"`.
 

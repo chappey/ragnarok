@@ -33,7 +33,7 @@ Older files predate this page. Bring a file into line when you change it for ano
 
 Use the nouns of operating system literature and of the specifications. Never invent slang, and never give one generic word (`Step`, `Place`, `Text`, `Space`, `Kind`) to unrelated things.
 
-New and moved code follows this table. Older code still has the names on the left until it moves.
+What is on the left was used once and does not come back.
 
 | Retire | Canonical Replacement |
 |---|---|
