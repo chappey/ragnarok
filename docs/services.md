@@ -220,3 +220,13 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **18.2** `fill`, `fill_alpha`, `stroke`, `hline`, `vline`, `rounded_rect`, and `blit`, which copies a part of a picture. No lines at an angle, no curves but round corners, no turning or scaling.
 - **18.3** Colors are mixed by their light and not by their sRGB numbers. The corners are worked out once for each radius up to 16, from 64 samples of each pixel.
 - **18.4** A `Rect` is cut up by `split_top`, `split_bottom`, `split_left` and `split_right`, which take a part off and leave the rest. A part is never larger than what there is, so a window that is too small gets empty parts and nothing goes wrong.
+
+## 19 Parts of windows: `userspace/lib/ui`
+
+- **19.1** Immediate mode: a program draws its whole window for each picture, and each call both draws a part and returns what the user did with it. There is no tree of widgets, no callback and nothing to keep in step.
+- **19.2** The program owns the `Context` and whatever lasts, such as which row of a list is picked. Nothing allocates.
+- **19.3** A click counts when the button goes up over the place where it went down, but in a list at once. A program draws after each event of a button, so that two quick clicks are two.
+- **19.4** The `Context` remembers up to 64 places that look different under the pointer. Motion asks for a new picture only when the pointer comes to another of them, or to another row.
+- **19.5** `lib:app` draws these pictures in memory, compares them with what is shown, and copies only rows that differ.
+- **19.6** `terminal` and `edit` use the grid of `lib:font` instead: they are all text, and it draws only cells that changed.
+- **19.7** Left out: focus that moves between parts by Tab, text of different sizes, icons, parts that lie on top of each other.

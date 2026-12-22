@@ -5,6 +5,7 @@ package sysmon
 import "lib:app"
 import "lib:keys"
 import "lib:proto"
+import "lib:ui"
 
 SECOND          :: 1_000_000
 HISTORY_SECONDS :: 300
@@ -49,46 +50,37 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	t := proto.telemetry_map()
 	due: u64
 	for {
+		stale, idle := false, true
 		for event, key in app.next() {
+			idle = false
+			stale |= ui.event(&g_ui, event)
 			switch key {
-			case 'q', keys.ESCAPE:
-				proto.exit()
-			case '\t':
-				g_focus = 1 - g_focus
+			case 'q', keys.ESCAPE: proto.exit()
+			case '\t':             g_focus = .Interrupts if g_focus == .Threads else .Threads
 			case 's':
 				g_order = Order((int(g_order) + 1) % len(Order))
 				threads_sort()
-			case 'j', keys.DOWN:
-				list_scroll(1)
-			case 'k', keys.UP:
-				list_scroll(-1)
-			case keys.DELETE:
-				list_scroll(max(g_page / 2, 1))
-			case keys.CONTROL_U:
-				list_scroll(-max(g_page / 2, 1))
-			case 'g':
-				g_top[g_focus] = 0
-			case 'G':
-				g_top[g_focus] = max(int)
+			case:
+				if event.kind == .Key && event.down {
+					ui.list_key(&g_lists[g_focus], key, event.code)
+				}
 			}
-			if event.kind == .Wheel {
-				list_scroll(-int(event.y))
+			if event.kind == .Button {
+				view_draw(t != nil)
 			}
 		}
 		if t != nil && proto.now_us() >= due {
 			reading_take(t)
+			stale = true
 			// Counted from the last deadline so that the columns do not drift, unless it fell behind.
 			now := proto.now_us()
 			due = due + SECOND if due + SECOND > now else now + SECOND
 		}
-		view_draw(t != nil)
+		if stale || idle { // waking for nothing may mean a new size
+			view_draw(t != nil)
+		}
 		app.wait(due)
 	}
-}
-
-// Drawing clamps the offset, as only that knows how long the list and the window are.
-list_scroll :: proc "contextless" (lines: int) {
-	g_top[g_focus] = max(min(g_top[g_focus], g_top_most[g_focus]) + lines, 0)
 }
 
 reading_take :: proc "contextless" (t: ^proto.Telemetry) {

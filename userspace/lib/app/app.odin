@@ -10,6 +10,7 @@ import "lib:font"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
+import "lib:ui"
 
 FOLDERS_MOST :: 9 // our choice: files and folders that a program was given
 
@@ -30,6 +31,8 @@ g_trouble_count: int
 g_typing: keys.State
 @(private)
 g_new: bool
+@(private)
+g_back: proto.Buffer // a picture before it is shown
 
 // The first thing in program_main. Without a window the program ends here.
 open :: proc "contextless" (start: ^proto.Start, title: string) {
@@ -115,6 +118,42 @@ end :: proc "contextless" () {
 	if g_new {
 		top, end, g_new = 0, g_target.height, false
 	}
+	if end > 0 {
+		proto.window_show(top, end)
+	}
+}
+
+// Begins a picture made of the parts in lib:ui, instead of a grid. False if there is nothing to draw on
+// yet. The whole of it has to be drawn, but nobody sees it before frame_end.
+frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
+	messages_read()
+	width, height, new := proto.window_resize() or_return
+	font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
+	g_new |= new
+	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
+	proto.buffer_fit(&g_back, width * height)
+	back := draw.surface(g_back.pixels, width, width, height)
+	draw.fill(back, back.clip, theme.BG)
+	ui.begin(c, back, &g_grid.renderer)
+	return true
+}
+
+// Shows the rows that are different now.
+frame_end :: proc "contextless" (c: ^ui.Context) {
+	ui.end(c)
+	top, end := g_target.height, 0
+	for y in 0 ..< g_target.height {
+		drawn := g_back.pixels[y * g_target.width:][:g_target.width]
+		shown := g_target.pixels[y * g_target.width:][:g_target.width]
+		for pixel, x in drawn {
+			if pixel != shown[x] || g_new {
+				copy(shown, drawn)
+				top, end = min(top, y), y + 1
+				break
+			}
+		}
+	}
+	g_new = false
 	if end > 0 {
 		proto.window_show(top, end)
 	}

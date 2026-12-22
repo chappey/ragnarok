@@ -240,6 +240,23 @@ memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 	return ([^]u8)(at)
 }
 
+// Pixels of our own that can become more, which loses what was there.
+Buffer :: struct {
+	pixels: [^]u32,
+	pages:  u64,
+}
+
+buffer_fit :: proc "contextless" (b: ^Buffer, count: int) {
+	pages := u64(count * size_of(u32) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+	if pages <= b.pages {
+		return
+	}
+	if b.pages != 0 {
+		sys.region_unmap(b.pixels, b.pages)
+	}
+	b.pixels, b.pages = ([^]u32)(memory_new(int(pages) * sys.PAGE_BYTES)), pages
+}
+
 // The font, if it was granted.
 font_map :: proc "contextless" () -> []u8 {
 	at, error := sys.region_map(g_start.font, {.Read})

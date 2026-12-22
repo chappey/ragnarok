@@ -5,6 +5,7 @@ package files
 import "lib:app"
 import "lib:keys"
 import "lib:proto"
+import "lib:ui"
 
 // What the keys go to: the list, or a line that is being typed or answered.
 Mode :: enum {
@@ -17,6 +18,7 @@ Mode :: enum {
 
 g_mode: Mode
 g_input: Name
+g_ui: ui.Context
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
@@ -27,35 +29,34 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		message_set("Nothing to browse: start it with --dir and a folder")
 	}
 	for {
+		due, idle := false, true
 		for event, key in app.next() {
-			#partial switch event.kind {
-			case .Key:
-				if event.down {
-					key_take(key, int(event.code))
-				}
-			case .Button:
-				if event.down && event.code == 1 && g_mode == .List {
-					_, row := app.cell_at(event)
-					click_take(row)
-				}
-			case .Wheel:
-				if g_mode == .List {
-					list_scroll(-int(event.y))
-				}
+			idle = false
+			if g_mode != .List && (event.kind == .Button || event.kind == .Wheel) {
+				continue // the question is about the entry that is picked now
+			}
+			due |= ui.event(&g_ui, event)
+			if event.kind == .Key && event.down {
+				key_take(key, event.code)
+			}
+			if event.kind == .Button {
+				view_draw()
 			}
 		}
 		if app.g_trouble_count > 0 {
 			message_set(string(app.g_trouble[:app.g_trouble_count]))
 			app.g_trouble_count = 0
+			due = true
 		}
-		draw()
+		if due || idle { // waking for nothing may mean a new size
+			view_draw()
+		}
 		app.wait()
 	}
 }
 
-key_take :: proc "contextless" (key: u8, code: int) {
-	page := max(list_height() / 2, 1)
-	if key == 0 && code != keys.KEY_PAGE_UP && code != keys.KEY_PAGE_DOWN {
+key_take :: proc "contextless" (key, usage: u8) {
+	if key == 0 && usage != keys.KEY_PAGE_UP && usage != keys.KEY_PAGE_DOWN {
 		return
 	}
 	g_message_count = 0
@@ -63,17 +64,10 @@ key_take :: proc "contextless" (key: u8, code: int) {
 		line_key(key)
 		return
 	}
-	switch code {
-	case keys.KEY_PAGE_UP:   list_move(-page)
-	case keys.KEY_PAGE_DOWN: list_move(page)
+	if ui.list_key(&g_list, key, usage) {
+		return
 	}
 	switch key {
-	case 'j', keys.DOWN:                 list_move(1)
-	case 'k', keys.UP:                   list_move(-1)
-	case keys.DELETE:                    list_move(page)
-	case keys.CONTROL_U:                 list_move(-page)
-	case 'g':                            list_move(-ENTRIES_MOST)
-	case 'G':                            list_move(ENTRIES_MOST)
 	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
 	case 'l', keys.RIGHT, '\n':          picked_open()
 	case '/':                            g_mode = .Filter
@@ -84,12 +78,12 @@ key_take :: proc "contextless" (key: u8, code: int) {
 			g_input.count = 0
 		}
 	case 'R':
-		if change_allowed() && g_shown_count > 0 {
+		if change_allowed() && g_list.count > 0 {
 			g_mode = .Rename
 			g_input = picked_entry().name
 		}
 	case 'D':
-		if change_allowed() && g_shown_count > 0 {
+		if change_allowed() && g_list.count > 0 {
 			g_mode = .Remove
 		}
 	case keys.ESCAPE:
@@ -127,36 +121,8 @@ line_key :: proc "contextless" (key: u8) {
 		}
 		g_mode = .List
 		return
-	case keys.BACKSPACE:
-		// A whole character of UTF-8, not only its last byte.
-		for line.count > 0 {
-			line.count -= 1
-			if line.bytes[line.count] & 0xC0 != 0x80 {
-				break
-			}
-		}
-	case ' ' ..= '~':
-		if line.count < len(line.bytes) {
-			line.bytes[line.count] = key
-			line.count += 1
-		}
-	case:
-		return
 	}
-	if g_mode == .Filter {
+	if ui.field_key(line, key) && g_mode == .Filter {
 		filter_apply()
-	}
-}
-
-click_take :: proc "contextless" (row: int) {
-	index := g_top + row - 1
-	if row < 1 || row > list_height() || index >= g_shown_count {
-		return
-	}
-	g_message_count = 0
-	if index == g_picked {
-		picked_open()
-	} else {
-		g_picked = index
 	}
 }

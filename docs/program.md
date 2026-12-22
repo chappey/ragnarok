@@ -13,7 +13,7 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 | `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated. A path that is not there is given too, and `.Open` says so | `app.g_folders`, in this order |
 | `--net`, `--audio` | The network, a stream of sound | `proto/net.odin`, `proto/audio.odin` |
 | `--telemetry` | What the kernel counts | `proto.telemetry_map()` |
-| `--launch` | It may start programs, and pass on what it has itself | 5.6 |
+| `--launch` | It may start programs, and pass on what it has itself | 6.6 |
 | `--clipboard` | It can put text on the clipboard and ask for it | `proto/window.odin` |
 
 - **1.4** Without a window, a program can be a part of a line, such as `cat a.txt | /programs/upper.exe`. It reads and writes the streams in `proto/stream.odin`.
@@ -106,7 +106,81 @@ g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count]
 - **4.4 Text** is UTF-8, one cell for each character, and nothing in it is a command. Numbers are `u64`, set to the right in `width`. A part of a row, such as `cells[10:20]`, is a row too. The font has box drawing and block elements, which can leave a seam between cells; a `ground` does not. The user decides how large the window is, from a few cells up to about 160 by 40, and can change that at any time: the next `begin` has the new size.
 - **4.5 Looks:** colors come from `lib:theme` only: `BG`, `SURFACE` (bars and panels), `SELECTED` and `HOVER` (grounds), `FG`, `FG_HI`, `MUTED`, `MUTED_HI` (text), `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`. Keys follow Helix and Vim: `h j k l`, `g` and `G`, `/`, and `q` or Escape to leave. The last row is a status line on `SURFACE`.
 
-## 5 Files, time and other programs: `lib:proto`
+## 5 Panels, lists and buttons: `lib:ui`
+
+A grid is quick to draw and right for text. For a window made of parts there is `lib:ui`: each picture draws all of them anew, and the call that draws a part also says what the user did with it.
+
+```odin
+// Three rows to pick from. Try: run /programs/pick.exe
+package pick
+
+import "lib:app"
+import "lib:draw"
+import "lib:keys"
+import "lib:proto"
+import "lib:theme"
+import "lib:ui"
+
+@(rodata)
+g_names := [3]string{"Urd", "Verdandi", "Skuld"}
+g_list := ui.List{count = len(g_names)}
+g_chosen := -1
+g_ui: ui.Context
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	app.open(start, "pick")
+	for {
+		stale, idle := false, true
+		for event, key in app.next() {
+			idle = false
+			stale |= ui.event(&g_ui, event)
+			if key == 'q' || key == keys.ESCAPE {
+				proto.exit()
+			} else if key == '\n' {
+				g_chosen = g_list.picked
+			} else if event.kind == .Key && event.down {
+				ui.list_key(&g_list, key, event.code)
+			}
+			if event.kind == .Button {
+				view_draw() // before a second click can replace this one
+			}
+		}
+		if stale || idle { // waking for nothing may mean a new size
+			view_draw()
+		}
+		app.wait()
+	}
+}
+
+view_draw :: proc "contextless" () {
+	if !app.frame_begin(&g_ui) {
+		return
+	}
+	defer app.frame_end(&g_ui)
+	area := draw.inset(g_ui.surface.clip, theme.PADDING)
+	status := ui.status_bar(&g_ui, &area)
+	if ui.button(&g_ui, draw.split_right(&status, ui.columns(&g_ui, 8)), "Choose") {
+		g_chosen = g_list.picked
+	}
+	ui.label(&g_ui, status, g_names[g_chosen] if g_chosen >= 0 else "Nothing yet", theme.MUTED_HI)
+	rows, click := ui.list(&g_ui, ui.panel(&g_ui, area), &g_list)
+	if click == .Again {
+		g_chosen = g_list.picked
+	}
+	for row, index in ui.list_row(&rows) {
+		ui.label(&g_ui, row, g_names[index])
+	}
+}
+```
+
+- **5.1 Places** are a `draw.Rect` in pixels. Begin with `g_ui.surface.clip` and cut parts off its sides: `draw.split_top`, `split_bottom`, `split_left` and `split_right(&area, pixels)` return the part and leave the rest, and `draw.inset(r, pixels)` is smaller at each side. `ui.columns(c, n)` is the width of `n` characters, `ui.line_height(c)` the height of a row, and `ui.line_take(c, &area)` takes one off the top. Everything is cut to its place, and an empty one is allowed.
+- **5.2 Parts:** `panel` and `status_bar` return the area inside. `label` has `.Left`, `.Center`, `.Right` or `.Tail`, which keeps the end of a text that is too long; `label_next` takes its place off the left. `number` is a label too. `button` is true once it was clicked. `meter(c, r, part, whole, color)` is a bar. `text_input(c, r, prompt, &field)` shows a `ui.Field`, which `field_key` types into and `field_text` reads. `clip_push` and `clip_pop` go around what must not leave a place.
+- **5.3 Lists:** set `count`; `picked` is always one of the entries, or 0. `list` follows the wheel and the pointer, and returns `.Picked` for a click on another row and `.Again` for one on the row that was picked already. Then draw the rows that `list_row` gives, which are those in sight. `plain = true` is a list to look at only. `list_key` knows `j k g G`, Control-D and Control-U, the arrows and the page keys; with `letters = false` only the last two, for a window where letters are typed.
+- **5.4 Text** from pieces is a `ui.Phrase`, 128 bytes: `phrase_add(&p, "a", "b")`, `phrase_number(&p, value, digits)`, `phrase_text(&p)`.
+- **5.5** `ui.event` is false for motion that changes nothing, so a program that draws only when it is told to stays idle. `app.frame_end` shows only rows of pixels that are different, so nothing flickers. For other shapes, `lib:draw` has `fill`, `rounded_rect`, `stroke` and `blit`, to be drawn on `g_ui.surface`.
+
+## 6 Files, time and other programs: `lib:proto`
 
 ```
 fs_call (&files, op, path = "", name = "") -> Fs_Error    fs_error_text(error) says it in words
@@ -118,10 +192,10 @@ status_set (parts..)                                      a word for whoever sta
 format_u64 (&buffer, value) -> string                     buffer: [20]u8
 ```
 
-- **5.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.
-- **5.2** `.Open` a file or folder; then `files.channel` has `size` and `is_directory`. `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`; `.Not_Found` is the end, while from `.Open` it means what it says. Errors are `.None`, `.Not_Found`, `.No_Volume`, `.Broken` (the disk or the volume), `.Refused`, `.Exists`, `.Not_Empty`, `.Full` and `.Busy`. A path has at most `PATH_BYTES_MOST` = 1024 bytes with the root, a name `NAME_BYTES_MOST` = 255. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
-- **5.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
-- **5.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.
-- **5.5** An `app.Folder` has `files` (`proto.Files`: `channel`, `volume: u32`, `writable: bool`), and `root: [..]u8` with `root_count: int`, the path on its volume without a slash in front. A name is up to 255 bytes of UTF-8. Volumes find names in any case, and may list them in capitals.
-- **5.6** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_give(&folder.files, "sub/a.txt")`, or with `folder = true` for a folder, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is below that `app.Folder`, and `""` is all of it. The flags in `run_begin` are what else you have and pass on, such as `{.Net}`. `run_give` as the first word starts a program from there. `.Refused` means that you may not. If the program fails later, `app.wait()` returns and `app.g_trouble` says why; set `g_trouble_count` to 0 once it is shown. `run_add` and `run_give` are false if the request is too long. A name without a slash is a program of the system, such as `edit` or `imgview`, and gets no more than such a file.
-- **5.7** Telemetry: `t := proto.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it returns when all of it is new, within a millisecond or so. It has `now_us` (the same clock as `proto.now_us()`), `cores: u32`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` of `proto.Thread_Info` (`name`, `state`, `core: u32`, `ran_us`) and `vectors` of `proto.Vector_Info` (`name`, `count`: interrupts). What has no type here is `u64`. `state` is `.Ready`, `.Running` or `.Waiting`; with `.None` there is no such thread, or not any more. Several can have the same name, and each core has a thread `idle`. `name_text(&entry.name)` is a `proto.Name` as text; an empty one is no entry. Loads are differences between two readings.
+- **6.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.
+- **6.2** `.Open` a file or folder; then `files.channel` has `size` and `is_directory`. `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`; `.Not_Found` is the end, while from `.Open` it means what it says. Errors are `.None`, `.Not_Found`, `.No_Volume`, `.Broken` (the disk or the volume), `.Refused`, `.Exists`, `.Not_Empty`, `.Full` and `.Busy`. A path has at most `PATH_BYTES_MOST` = 1024 bytes with the root, a name `NAME_BYTES_MOST` = 255. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
+- **6.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
+- **6.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.
+- **6.5** An `app.Folder` has `files` (`proto.Files`: `channel`, `volume: u32`, `writable: bool`), and `root: [..]u8` with `root_count: int`, the path on its volume without a slash in front. A name is up to 255 bytes of UTF-8. Volumes find names in any case, and may list them in capitals.
+- **6.6** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_give(&folder.files, "sub/a.txt")`, or with `folder = true` for a folder, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is below that `app.Folder`, and `""` is all of it. The flags in `run_begin` are what else you have and pass on, such as `{.Net}`. `run_give` as the first word starts a program from there. `.Refused` means that you may not. If the program fails later, `app.wait()` returns and `app.g_trouble` says why; set `g_trouble_count` to 0 once it is shown. `run_add` and `run_give` are false if the request is too long. A name without a slash is a program of the system, such as `edit` or `imgview`, and gets no more than such a file.
+- **6.7** Telemetry: `t := proto.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it returns when all of it is new, within a millisecond or so. It has `now_us` (the same clock as `proto.now_us()`), `cores: u32`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` of `proto.Thread_Info` (`name`, `state`, `core: u32`, `ran_us`) and `vectors` of `proto.Vector_Info` (`name`, `count`: interrupts). What has no type here is `u64`. `state` is `.Ready`, `.Running` or `.Waiting`; with `.None` there is no such thread, or not any more. Several can have the same name, and each core has a thread `idle`. `name_text(&entry.name)` is a `proto.Name` as text; an empty one is no entry. Loads are differences between two readings.

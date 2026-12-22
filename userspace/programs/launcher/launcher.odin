@@ -4,15 +4,15 @@
 package launcher
 
 import "lib:app"
-import "lib:font"
+import "lib:draw"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
+import "lib:ui"
 
-QUERY_MOST   :: 60
 NAME_MOST    :: 64
 ITEMS_MOST   :: 512
-VOLUME_WIDTH :: 12
+VOLUME_WIDTH :: 12 // characters
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
 #assert(NAME_MOST + 8 <= proto.STATUS_BYTES_MOST) // "open <name>"
 
@@ -37,14 +37,11 @@ HIDDEN := [?]string{"exfat", "fat", "net", "audio", "wm", "tools", "edit", "imgv
 g_items: [ITEMS_MOST]Item
 g_item_count: int
 g_matches: [ITEMS_MOST]int
-g_match_count: int
-g_query: [QUERY_MOST]u8
-g_query_length: int
+g_query: ui.Field
 g_tab: Tab
-g_picked: int
-g_top: int // the first match in sight
+g_list: ui.List // of the matches
+g_ui: ui.Context
 g_wrong: string // why the last choice did not start
-g_list_rows: int
 g_wallpapers: bool
 
 @(export, link_name="program_main")
@@ -59,17 +56,21 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	apps_read()
 	matches_find()
 	for {
+		due, idle := false, true
 		for event, key in app.next() {
-			if key != 0 {
+			idle = false
+			due |= ui.event(&g_ui, event)
+			if key != 0 || event.kind == .Key && event.down {
 				g_wrong = ""
+				key_handle(key, event.code)
 			}
-			key_handle(key)
-			if event.kind == .Button && event.down && event.code == 1 {
-				_, row := app.cell_at(event)
-				click_handle(row)
+			if event.kind == .Button {
+				view_draw()
 			}
 		}
-		draw()
+		if due || idle { // waking for nothing may mean a new size
+			view_draw()
+		}
 		app.wait()
 	}
 }
@@ -163,67 +164,44 @@ text_find :: proc "contextless" (text, part: string) -> int {
 }
 
 matches_find :: proc "contextless" () {
-	query := string(g_query[:g_query_length])
-	g_match_count = 0
+	query := ui.field_text(&g_query)
+	g_list = {}
 	for begins in ([2]bool{true, false}) {
 		for &item, index in g_items[:g_item_count] {
 			found := text_find(item_name(&item), query)
 			if item.tab == g_tab && found >= 0 && (found == 0) == begins {
-				g_matches[g_match_count] = index
-				g_match_count += 1
+				g_matches[g_list.count] = index
+				g_list.count += 1
 			}
 		}
 	}
-	g_picked = 0
-	g_top = 0
 }
 
-key_handle :: proc "contextless" (key: u8) {
+key_handle :: proc "contextless" (key, usage: u8) {
 	switch key {
-	case keys.ESCAPE:
-		proto.exit()
-	case '\n':
-		choose()
+	case keys.ESCAPE: proto.exit()
+	case '\n':        choose()
 	case '\t':
-		if g_wallpapers {
-			break
+		if !g_wallpapers {
+			tab_show(Tab((int(g_tab) + 1) % len(Tab)))
 		}
-		g_tab = Tab((int(g_tab) + 1) % len(Tab))
-		matches_find()
-	case keys.UP:
-		g_picked = max(g_picked - 1, 0)
-	case keys.DOWN:
-		g_picked = max(min(g_picked + 1, g_match_count - 1), 0)
-	case keys.BACKSPACE:
-		if g_query_length > 0 {
-			g_query_length -= 1
-			matches_find()
-		}
-	case keys.CONTROL_U:
-		g_query_length = 0
-		matches_find()
-	case ' ' ..= '~':
-		if g_query_length < len(g_query) {
-			g_query[g_query_length] = key
-			g_query_length += 1
+	case:
+		if !ui.list_key(&g_list, key, usage, letters = false) && ui.field_key(&g_query, key) {
 			matches_find()
 		}
 	}
 }
 
-click_handle :: proc "contextless" (row: int) {
-	line := row - 1
-	if line >= 0 && line < g_list_rows && g_top + line < g_match_count {
-		g_picked = g_top + line
-		choose()
-	}
+tab_show :: proc "contextless" (tab: Tab) {
+	g_tab = tab
+	matches_find()
 }
 
 choose :: proc "contextless" () {
-	if g_picked >= g_match_count {
+	if g_list.picked >= g_list.count {
 		return
 	}
-	item := &g_items[g_matches[g_picked]]
+	item := &g_items[g_matches[g_list.picked]]
 	name := item_name(item)
 	switch item.tab {
 	case .Apps:
@@ -261,68 +239,72 @@ choose :: proc "contextless" () {
 	proto.exit()
 }
 
-draw :: proc "contextless" () {
-	if !app.begin() {
+view_draw :: proc "contextless" () {
+	if !app.frame_begin(&g_ui) {
 		return
 	}
-	defer app.end()
-	width, height := app.g_grid.columns, app.g_grid.rows
-	g_list_rows = max(height - 2, 0)
-	g_top = clamp(g_top, max(g_picked - g_list_rows + 1, 0), g_picked)
+	area := draw.inset(g_ui.surface.clip, theme.PADDING)
+	input := draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING)
+	ui.text_input(&g_ui, ui.panel(&g_ui, input, theme.SURFACE), "> ", &g_query)
+	draw.split_top(&area, theme.GAP_OUT)
+	status := ui.status_bar(&g_ui, &area)
 
-	prompt := app.row(0)
-	column := app.put(prompt, 1, "> ", theme.ACCENT)
-	// The end of what was typed stays in sight.
-	shown := max(width - column - 1, 0)
-	column = app.put(prompt, column, string(g_query[max(g_query_length - shown, 0):g_query_length]), theme.FG_HI)
-	if column < len(prompt) {
-		prompt[column].cursor = .Bar
+	if g_list.count == 0 {
+		empty := area
+		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
 	}
-
-	if g_match_count == 0 && g_list_rows > 0 {
-		app.put(app.row(1), 3, "No PNG pictures in /wallpapers" if g_wallpapers && g_query_length == 0 else "No matches", theme.MUTED)
+	rows, click := ui.list(&g_ui, area, &g_list)
+	for row, index in ui.list_row(&rows) {
+		item_draw(row, &g_items[g_matches[index]])
 	}
-	for line in 0 ..< min(g_list_rows, g_match_count - g_top) {
-		match := g_top + line
-		cells := app.row(line + 1, theme.SELECTED if match == g_picked else theme.BG)
-		item_draw(cells, &g_items[g_matches[match]])
-	}
-	if height >= 2 {
-		status_draw(app.row(height - 1, theme.SURFACE))
+	tab := status_draw(status)
+	app.frame_end(&g_ui)
+	if tab != g_tab {
+		tab_show(tab)
+		view_draw()
+	} else if click != .None {
+		choose()
 	}
 }
 
-item_draw :: proc "contextless" (cells: []font.Cell, item: ^Item) {
-	// The volume keeps its place, however long the name is.
-	end := len(cells)
-	if item.folder != 0 && end > VOLUME_WIDTH {
-		end -= VOLUME_WIDTH
-		column := app.put(cells, end + 1, "volume ", theme.MUTED)
-		app.put_number(cells, column, u64(app.g_folders[item.folder].volume), 0, theme.MUTED)
+item_draw :: proc "contextless" (row: draw.Rect, item: ^Item) {
+	row := row
+	if item.folder != 0 || g_wallpapers {
+		volume: ui.Phrase
+		ui.phrase_add(&volume, "volume ")
+		ui.phrase_number(&volume, u64(app.g_folders[item.folder].volume))
+		ui.label(&g_ui, draw.split_right(&row, ui.columns(&g_ui, VOLUME_WIDTH)), ui.phrase_text(&volume), theme.MUTED, .Right)
 	}
 	name := item_name(item)
 	text: [NAME_MOST]u8
 	for i in 0 ..< len(name) {
 		text[i] = lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
 	}
-	// Put as a whole, so that characters of more than one byte stay together.
-	app.put(cells[:max(end - 1, 0)], 3, string(text[:len(name)]), theme.FG)
+	ui.label(&g_ui, row, string(text[:len(name)]))
 }
 
-status_draw :: proc "contextless" (cells: []font.Cell) {
-	if wrong := g_wrong if g_wrong != "" else string(app.g_trouble[:app.g_trouble_count]); wrong != "" {
-		app.put(cells, 1, wrong, theme.ERR)
+// Returns the tab that was clicked, or else the one on show.
+status_draw :: proc "contextless" (r: draw.Rect) -> (tab: Tab) {
+	r := r
+	tab = g_tab
+	wrong := g_wrong if g_wrong != "" else string(app.g_trouble[:app.g_trouble_count])
+	if wrong != "" {
+		ui.label(&g_ui, r, wrong, theme.ERR)
 		return
 	}
-	column := 1
-	for title, tab in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
-		if g_wallpapers {
-			column = app.put(cells, 1, "Wallpapers", theme.ACCENT)
-			break
-		}
-		column = app.put(cells, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2
+	count: ui.Phrase
+	ui.phrase_number(&count, u64(g_list.count))
+	ui.phrase_add(&count, " match" if g_list.count == 1 else " matches")
+	ui.label(&g_ui, draw.split_right(&r, ui.columns(&g_ui, 12)), ui.phrase_text(&count), theme.MUTED_HI, .Right)
+	if g_wallpapers {
+		ui.label(&g_ui, r, "Wallpapers", theme.ACCENT)
+		return
 	}
-	column = max(len(cells) - 13, column)
-	column = app.put_number(cells, column, u64(g_match_count), 4, theme.FG)
-	app.put(cells, column, " match" if g_match_count == 1 else " matches", theme.MUTED_HI)
+	for title, i in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
+		place := draw.split_left(&r, ui.columns(&g_ui, len(title) + 2))
+		if ui.button(&g_ui, draw.inset(place, theme.GAP_IN / 2), title, i == g_tab, theme.MUTED_HI) {
+			tab = i
+		}
+	}
+	return
 }

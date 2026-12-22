@@ -20,23 +20,6 @@ g_pixels_most: int
 g_dirty: [proto.PARTS_MOST]Rect // parts of the screen to draw
 g_dirty_count: int
 
-// Pixels of our own that can become more.
-Buffer :: struct {
-	pixels: [^]u32,
-	pages:  u64,
-}
-
-buffer_fit :: proc "contextless" (b: ^Buffer, count: int) {
-	pages := u64(count * size_of(u32) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
-	if pages <= b.pages {
-		return
-	}
-	if b.pages != 0 {
-		sys.region_unmap(b.pixels, b.pages)
-	}
-	b.pixels, b.pages = ([^]u32)(proto.memory_new(int(pages) * sys.PAGE_BYTES)), pages
-}
-
 // Takes on the size that init says. False if it is the one we have.
 screen_follow :: proc "contextless" () -> bool {
 	screen := intrinsics.volatile_load(&proto.g_start.screen)

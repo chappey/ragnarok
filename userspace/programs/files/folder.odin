@@ -2,17 +2,15 @@ package files
 
 import "lib:app"
 import "lib:proto"
+import "lib:ui"
 
 ENTRIES_MOST :: 4096
 PATH_MOST    :: proto.PATH_BYTES_MOST
 NAME_MOST    :: proto.NAME_BYTES_MOST
 TOP          :: -1 // where g_at is when the list is of the folders that were given
 
-// Of an entry, or one that is being typed.
-Name :: struct {
-	bytes: [NAME_MOST]u8,
-	count: int,
-}
+Name :: ui.Field // of an entry, or one that is being typed
+#assert(ui.FIELD_BYTES == NAME_MOST)
 
 Entry :: struct {
 	name:      Name,
@@ -28,9 +26,7 @@ g_count: int
 g_more: bool // there are entries that found no room
 g_order: [ENTRIES_MOST]u16 // the entries in the order of the list
 g_shown: [ENTRIES_MOST]u16 // those of them that pass the filter
-g_shown_count: int
-g_picked: int // in g_shown
-g_top: int // the first in sight
+g_list: ui.List // of g_shown
 g_filter: Name
 g_message: [512]u8
 g_message_count: int
@@ -43,10 +39,6 @@ message_set :: proc "contextless" (parts: ..string) {
 	}
 }
 
-name_string :: proc "contextless" (name: ^Name) -> string {
-	return string(name.bytes[:name.count])
-}
-
 // Cut to the length that a name can have.
 name_of :: proc "contextless" (text: string) -> (name: Name) {
 	name.count = copy(name.bytes[:], text)
@@ -54,7 +46,7 @@ name_of :: proc "contextless" (text: string) -> (name: Name) {
 }
 
 picked_entry :: proc "contextless" () -> ^Entry {
-	return &g_entries[g_shown[g_picked]]
+	return &g_entries[g_shown[g_list.picked]]
 }
 
 path_now :: proc "contextless" () -> string {
@@ -152,14 +144,12 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	if g_at != TOP {
 		order_sort()
 	}
-	g_picked = 0
-	g_top = 0
-	g_shown_count = 0
+	g_list = {}
 	filter_apply()
-	g_picked = clamp(place, 0, max(g_shown_count - 1, 0))
-	for index in 0 ..< g_shown_count {
-		if name_string(&g_entries[g_shown[index]].name) == name_string(&kept) {
-			g_picked = index
+	g_list.picked = clamp(place, 0, max(g_list.count - 1, 0))
+	for index in 0 ..< g_list.count {
+		if ui.field_text(&g_entries[g_shown[index]].name) == ui.field_text(&kept) {
+			g_list.picked = index
 			break
 		}
 	}
@@ -173,10 +163,10 @@ folder_show :: proc "contextless" (pick: string, place := 0) {
 
 folder_reread :: proc "contextless" () {
 	kept: Name
-	if g_shown_count > 0 {
+	if g_list.count > 0 {
 		kept = picked_entry().name
 	}
-	folder_read(name_string(&kept), g_picked)
+	folder_read(ui.field_text(&kept), g_list.picked)
 }
 
 byte_lower :: proc "contextless" (b: u8) -> u8 {
@@ -188,7 +178,7 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 	if a.is_folder != b.is_folder {
 		return a.is_folder
 	}
-	x, y := name_string(&a.name), name_string(&b.name)
+	x, y := ui.field_text(&a.name), ui.field_text(&b.name)
 	for i in 0 ..< min(len(x), len(y)) {
 		if byte_lower(x[i]) != byte_lower(y[i]) {
 			return byte_lower(x[i]) < byte_lower(y[i])
@@ -224,44 +214,33 @@ name_has :: proc "contextless" (name, part: string) -> bool {
 }
 
 filter_apply :: proc "contextless" () {
-	part := name_string(&g_filter)
+	part := ui.field_text(&g_filter)
 	// The picked entry stays picked if it passes.
-	was := int(g_shown[g_picked]) if g_picked < g_shown_count else -1
-	g_shown_count = 0
+	was := int(g_shown[g_list.picked]) if g_list.picked < g_list.count else -1
+	g_list.count = 0
 	for index in g_order[:g_count] {
-		if name_has(name_string(&g_entries[index].name), part) {
+		if name_has(ui.field_text(&g_entries[index].name), part) {
 			if int(index) == was {
-				g_picked = g_shown_count
+				g_list.picked = g_list.count
 			}
-			g_shown[g_shown_count] = index
-			g_shown_count += 1
+			g_shown[g_list.count] = index
+			g_list.count += 1
 		}
 	}
-	g_picked = clamp(g_picked, 0, max(g_shown_count - 1, 0))
-}
-
-list_move :: proc "contextless" (by: int) {
-	g_picked = clamp(g_picked + by, 0, max(g_shown_count - 1, 0))
-}
-
-// Moves the view, and takes the picked row along so that it stays in sight.
-list_scroll :: proc "contextless" (by: int) {
-	height := list_height()
-	g_top = clamp(g_top + by, 0, max(g_shown_count - height, 0))
-	g_picked = clamp(g_picked, g_top, max(min(g_top + height, g_shown_count) - 1, 0))
+	g_list.picked = clamp(g_list.picked, 0, max(g_list.count - 1, 0))
 }
 
 picked_open :: proc "contextless" () {
-	if g_shown_count == 0 {
+	if g_list.count == 0 {
 		return
 	}
 	entry := picked_entry()
 	if g_at == TOP {
-		g_at = int(g_shown[g_picked])
+		g_at = int(g_shown[g_list.picked])
 		folder_show("")
 		return
 	}
-	path, ok := path_join(name_string(&entry.name))
+	path, ok := path_join(ui.field_text(&entry.name))
 	if !ok {
 		return
 	}
@@ -286,7 +265,7 @@ folder_leave :: proc "contextless" () {
 		}
 		left := name_of(path_now()[slash + 1:])
 		g_path_count = max(slash, 0)
-		folder_show(name_string(&left))
+		folder_show(ui.field_text(&left))
 	} else if g_at != TOP && app.g_folder_count > 1 {
 		left := g_at
 		g_at = TOP
@@ -343,22 +322,22 @@ folder_change :: proc "contextless" (op: proto.Fs_Op, entry, name, failed: strin
 }
 
 folder_make :: proc "contextless" () {
-	name := name_string(&g_input)
+	name := ui.field_text(&g_input)
 	if name_usable(name) && folder_change(.Make_Directory, name, "", "Cannot make it: ") {
 		folder_show(name)
 	}
 }
 
 picked_rename :: proc "contextless" () {
-	name := name_string(&g_input)
-	old := name_string(&picked_entry().name)
+	name := ui.field_text(&g_input)
+	old := ui.field_text(&picked_entry().name)
 	if name != old && name_usable(name) && folder_change(.Rename, old, name, "Cannot rename: ") {
 		folder_show(name)
 	}
 }
 
 picked_remove :: proc "contextless" () {
-	if folder_change(.Remove, name_string(&picked_entry().name), "", "Cannot remove: ") {
+	if folder_change(.Remove, ui.field_text(&picked_entry().name), "", "Cannot remove: ") {
 		folder_reread()
 	}
 }

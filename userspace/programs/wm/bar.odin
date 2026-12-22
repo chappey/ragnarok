@@ -12,7 +12,7 @@ import "lib:theme"
 BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
-g_bar_buffer: Buffer
+g_bar_buffer: proto.Buffer
 g_pills: [Pill]Rect // in the bar
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
@@ -63,7 +63,7 @@ notice_show :: proc "contextless" (text: string, failed: bool) {
 bar_fit :: proc "contextless" () {
 	g_bar = {theme.GAP_OUT, 0, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + 2 * theme.GAP_OUT, BAR_ROWS_MOST)}
 	g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
-	buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
+	proto.buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
 }
 
 // Draws it if it has something new to say.

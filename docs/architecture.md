@@ -116,6 +116,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:inflate` | Decompression | RFC 1950, RFC 1951 |
 | `lib:draw` | Rectangles, round corners and pictures in memory | sRGB |
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
+| `lib:ui` | Panels, lists, buttons and other parts of windows | |
 | `lib:app` | What each program with a window does the same way | |
 | `lib:theme` | Every color and distance on the screen | |
 | `lib:line` | Editing a line of text, and its history | |
