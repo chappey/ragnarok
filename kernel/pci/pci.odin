@@ -73,12 +73,16 @@ capability_find :: proc "contextless" (dev: ^Device, id: u8) -> (offset: u64, ok
 	return
 }
 
-// Sends the device's first message to the vector on this core, and keeps the others masked.
+// Sends the device's first message to the vector on this core, and keeps the others masked. A
+// device without MSI-X gets its one message of plain MSI.
 // xHCI 1.2, 5.2.8.2 and 5.2.8.5 (the table); NVMe over PCIe 1.4, 3.8.4 (the registers)
 msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
-	capability, ok := capability_find(dev, 0x11)
-	if !ok || vector == 0 {
+	if vector == 0 {
 		return false
+	}
+	capability, ok := capability_find(dev, 0x11)
+	if !ok {
+		return msi_enable(dev, vector)
 	}
 	control := arch.config_read32(dev.config + capability)
 	place := arch.config_read32(dev.config + capability + 4)
@@ -102,6 +106,26 @@ msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	arch.mmio_write32(table + 8, data)
 	arch.mmio_write32(table + 12, 0)
 	arch.config_write32(dev.config + capability, (control | 1 << 31) &~ (1 << 30))
+	return true
+}
+
+// NVMe over PCIe 1.4, 3.8.3 (the registers). It does not show where the data goes without 64 bit
+// addresses: that is in the PCI Local Bus Specification, which is not public.
+@(private)
+msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
+	capability, ok := capability_find(dev, 0x05)
+	if !ok {
+		return false
+	}
+	control := arch.config_read32(dev.config + capability)
+	wide := control & (1 << 23) != 0
+	address, data := interrupt.message(vector)
+	arch.config_write32(dev.config + capability + 4, u32(address))
+	if wide {
+		arch.config_write32(dev.config + capability + 8, u32(address >> 32))
+	}
+	arch.config_write32(dev.config + capability + (12 if wide else 8), data)
+	arch.config_write32(dev.config + capability, control &~ (7 << 20) | 1 << 16) // one message, on
 	return true
 }
 
