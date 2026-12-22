@@ -6,7 +6,9 @@ package kernel
 
 import "arch"
 import "base"
+import "input"
 import "interrupt"
+import "xhci"
 import "acpi"
 import "memory"
 import "pci"
@@ -27,6 +29,7 @@ monitor_commands := [?]Monitor_Command{
 	{"help",     "                    list the commands",                                   monitor_help},
 	{"log",      "                     print the kernel log",                               monitor_log},
 	{"irq",      "                     count the interrupts",                               monitor_irq},
+	{"events",   "                  print input events until Escape",                       monitor_events},
 	{"mem",      "                     print physical memory use",                          monitor_mem},
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
@@ -122,6 +125,48 @@ monitor_irq :: proc "contextless" (_: []string) {
 		screen.out_puts(vector.name if vector.name != "" else "(nobody's)")
 		screen.out_putc('\n')
 	}
+}
+
+monitor_events :: proc "contextless" (_: []string) {
+	arch.cli()
+	defer arch.sti()
+	for {
+		xhci.poll()
+		for {
+			event := input.pop() or_break
+			switch e in event {
+			case input.Key:
+				screen.out_puts("key ")
+				screen.out_put_digits(u64(e.usage), 2)
+				screen.out_puts(" down\n" if e.down else " up\n")
+				if e.usage == 0x29 && !e.down {
+					return
+				}
+			case input.Button:
+				screen.out_puts("button ")
+				screen.out_put_u64(u64(e.number))
+				screen.out_puts(" down\n" if e.down else " up\n")
+			case input.Motion:
+				screen.out_puts("motion ")
+				put_signed(e.x)
+				screen.out_putc(' ')
+				put_signed(e.y)
+				screen.out_putc('\n')
+			}
+			screen.con_flush()
+		}
+		if ch, ok := base.serial_poll_char(); ok && ch == 0x1B {
+			return
+		}
+		interrupt.wait()
+	}
+}
+
+put_signed :: proc "contextless" (value: i16) {
+	if value < 0 {
+		screen.out_putc('-')
+	}
+	screen.out_put_u64(u64(abs(i32(value))))
 }
 
 monitor_mem :: proc "contextless" (_: []string) {

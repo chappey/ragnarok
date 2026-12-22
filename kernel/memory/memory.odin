@@ -86,6 +86,15 @@ boot_push_pages :: proc "contextless" (count: int) -> u64 {
 	return u64(uintptr(raw_data(pages)))
 }
 
+// Returns zeroed storage that the kernel keeps forever.
+boot_push :: proc "contextless" ($T: typeid, count: int) -> []T {
+	bytes := base.arena_push(&g_boot_arena, count * size_of(T), align_of(T))
+	if bytes == nil {
+		boot_stop("The boot arena is full")
+	}
+	return ([^]T)(raw_data(bytes))[:count]
+}
+
 @(private)
 boot_stop :: proc "contextless" (why: string) -> ! {
 	base.log_line("PANIC", why)

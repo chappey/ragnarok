@@ -1,6 +1,6 @@
 /*
-Finds PCI devices and reads their configuration. Others call init once, then
-find_class, enable_mmio_dma, bar_map and msix_enable.
+Finds PCI devices and reads their configuration. Others call init once, look
+through g_devs, then use enable_mmio_dma, bar_map and msix_enable.
 */
 package pci
 
@@ -168,23 +168,11 @@ scan :: proc "contextless" () {
 
 init :: proc "contextless" () {
 	scan()
-	bytes := g_count * size_of(Device)
-	if bytes == 0 {
+	if g_count == 0 {
 		return
 	}
-	storage := memory.boot_push_pages((bytes + memory.PAGE_SIZE - 1) / memory.PAGE_SIZE)
-	g_devs = ([^]Device)(uintptr(storage))[:g_count]
+	g_devs = memory.boot_push(Device, g_count)
 	g_count = 0
 	scan()
 	g_count = min(g_count, len(g_devs))
-}
-
-find_class :: proc "contextless" (class, subclass, progif: u8) -> ^Device {
-	for i := 0; i < g_count; i += 1 {
-		d := &g_devs[i]
-		if d.class == class && d.subclass == subclass && d.progif == progif {
-			return d
-		}
-	}
-	return nil
 }

@@ -8,8 +8,10 @@ import "acpi"
 import "memory"
 import "pci"
 import "block"
+import "input"
 import "nvme"
 import "screen"
+import "usb"
 import "xhci"
 
 BOOT_STACK_PAGES  :: 16 // our choice; the page below catches an overflow
@@ -112,14 +114,12 @@ kernel_main :: proc "c" () -> ! {
 	base.log_put_u64(u64(block.g_count))
 	base.log_putc('\n')
 
+	input.init()
 	xhci.init()
-	if xhci.g_ctrl.kbd_ready {
-		base.log_line("INFO", "xHCI USB3 + HID Boot keyboard ready")
-	} else if xhci.g_ctrl.present {
-		base.log_line("WARN", "xHCI controller active, no HID keyboard found")
-	} else {
-		base.log_line("INFO", "xHCI controller not present")
-	}
+	base.log_prefix("INFO")
+	base.log_puts("USB keyboards=")
+	base.log_put_u64(u64(usb.g_keyboards))
+	base.log_putc('\n')
 
 	fb := g_framebuffer
 	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
@@ -127,7 +127,7 @@ kernel_main :: proc "c" () -> ! {
 		fb.pixels = nil
 	}
 	screen.gfx_init(fb.pixels, fb.width, fb.height, fb.pitch)
-	screen.con_init("[USB]" if xhci.g_ctrl.kbd_ready else "[SER]")
+	screen.con_init("[USB]" if usb.g_keyboards > 0 else "[SER]")
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
 	monitor_run()
@@ -136,9 +136,14 @@ kernel_main :: proc "c" () -> ! {
 input_getc :: proc "contextless" () -> u8 {
 	arch.cli()
 	defer arch.sti()
+	@(static) state: input.Text_State
 	for {
-		if ch, ok := xhci.poll_char(); ok {
-			return ch
+		xhci.poll()
+		for {
+			event := input.pop() or_break
+			if ch := input.text(&state, event); ch != 0 {
+				return ch
+			}
 		}
 		if ch, ok := base.serial_poll_char(); ok {
 			return ch

@@ -1,18 +1,38 @@
 #+private
 package xhci
 
+HALT_MS    :: u64(16) // xHCI 1.2, 5.4.1.1
+HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
+REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
+RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
+
 // xHCI 1.2, 6.4.6
-TRB_NORMAL          :: u32(1)
-TRB_SETUP_STAGE     :: u32(2)
-TRB_DATA_STAGE      :: u32(3)
-TRB_STATUS_STAGE    :: u32(4)
-TRB_LINK            :: u32(6)
-TRB_ENABLE_SLOT     :: u32(9)
-TRB_ADDRESS_DEVICE  :: u32(11)
-TRB_CONFIGURE_EP    :: u32(12)
-TRB_EVALUATE_CTX    :: u32(13)
-TRB_TRANSFER_EVENT  :: u32(32)
-TRB_CMD_COMPLETION  :: u32(33)
+TRB_NORMAL         :: u32(1) << 10
+TRB_SETUP          :: u32(2) << 10
+TRB_DATA           :: u32(3) << 10
+TRB_STATUS         :: u32(4) << 10
+TRB_LINK           :: u32(6) << 10
+TRB_ENABLE_SLOT    :: u32(9) << 10
+TRB_ADDRESS_DEVICE :: u32(11) << 10
+TRB_CONFIGURE      :: u32(12) << 10
+TRB_EVALUATE       :: u32(13) << 10
+TRB_RESET_ENDPOINT :: u32(14) << 10
+TRB_SET_DEQUEUE    :: u32(16) << 10
+TRB_TRANSFER_EVENT :: u32(32) << 10
+TRB_COMMAND_EVENT  :: u32(33) << 10
+TRB_TYPE           :: u32(0x3F) << 10
+
+// Bits of a TRB's control word. xHCI 1.2, 6.4.1 and 6.4.4.1
+TRB_CYCLE     :: u32(1) << 0
+TRB_TOGGLE    :: u32(1) << 1 // a link that flips the cycle bit
+TRB_SHORT     :: u32(1) << 2 // interrupt on a short packet
+TRB_INTERRUPT :: u32(1) << 5 // interrupt on completion
+TRB_IMMEDIATE :: u32(1) << 6 // the data is in the TRB itself
+TRB_IN        :: u32(1) << 16
+
+// xHCI 1.2, 6.4.5
+DONE       :: u8(1)
+DONE_SHORT :: u8(13)
 
 // xHCI 1.2, 4.11.1
 TRB :: struct #packed {
@@ -30,17 +50,26 @@ ERST_Entry :: struct #packed {
 }
 #assert(size_of(ERST_Entry) == 16)
 
-// HID Usage Tables 1.7, 10: usage IDs 0x00 to 0x38 as US QWERTY ASCII
-g_hid_normal := [64]u8{
-	0,   0,   0,   0,   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
-	'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '1', '2',
-	'3', '4', '5', '6', '7', '8', '9', '0', '\n', 0x1B, 0x08, '\t', ' ', '-', '=', '[',
-	']', '\\', 0,  ';', '\'', '`', ',', '.', '/', 0,   0,   0,   0,   0,   0,   0,
-}
+// Operational registers. xHCI 1.2, 5.4
+USBCMD :: u64(0x00)
+USBSTS :: u64(0x04)
+PAGES  :: u64(0x08)
+CRCR   :: u64(0x18)
+DCBAAP :: u64(0x30)
+CONFIG :: u64(0x38)
+PORTSC :: u64(0x400) // 0x10 for each port, from port 1
 
-g_hid_shift := [64]u8{
-	0,   0,   0,   0,   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
-	'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '!', '@',
-	'#', '$', '%', '^', '&', '*', '(', ')', '\n', 0x1B, 0x08, '\t', ' ', '_', '+', '{',
-	'}', '|', 0,   ':', '"',  '~', '<', '>', '?', 0,   0,   0,   0,   0,   0,   0,
-}
+// xHCI 1.2, 5.4.8
+PORT_CONNECTED :: u32(1) << 0
+PORT_ENABLED   :: u32(1) << 1
+PORT_RESET     :: u32(1) << 4
+PORT_POWER     :: u32(1) << 9
+PORT_KEEP      :: u32(0x0E00_C3E0) // the bits a write must repeat
+PORT_CHANGES   :: u32(0x00FE_0000) // cleared by writing ones
+
+// Registers of interrupter 0. xHCI 1.2, 5.5.2
+IMAN   :: u64(0x20)
+IMOD   :: u64(0x24)
+ERSTSZ :: u64(0x28)
+ERSTBA :: u64(0x30)
+ERDP   :: u64(0x38)

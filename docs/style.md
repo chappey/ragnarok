@@ -38,6 +38,7 @@ Older files predate this page. Bring a file into line when you change it for ano
 ## Correctness
 
 - State what a specification fixes with `#assert`: the size of a structure, the offset of a field.
+- A global may start only with constants. The kernel does not run the code Odin generates for any other initial value, so the global silently stays zero; set it in `init`.
 - There are no test suites or self-test commands here. Try a change as hard as it deserves before committing it, then commit the result and not the scratch work.
 
 ## Commits

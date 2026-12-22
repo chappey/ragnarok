@@ -23,7 +23,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, read only |
-| Input | One USB boot keyboard on the first xHCI controller; COM1 |
+| Input | USB boot keyboards and mice on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 640x480 16-color canvas scaled onto the UEFI framebuffer |
 | Programs | None |
 
@@ -43,7 +43,7 @@ In order. Each step leaves a kernel that boots.
 2. **Interrupts.** Done. ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT and port-based PCI access are gone.
 3. **Cores.** Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Programs in Ring 3 with an address space each, `syscall`, and handles instead of pointers across the boundary.
-5. **Drivers on interrupts.** NVMe with a queue per core; every xHCI controller, with hubs, keyboards, mice and storage.
+5. **Drivers on interrupts.** NVMe with a queue per core; USB devices that come and go, and USB storage.
 6. **Desktop.** The framebuffer at its native resolution, a compositor, a filesystem with writes.
 7. **Beyond.** Ethernet, HD Audio, and IOMMU protection against devices.
 
@@ -59,7 +59,7 @@ The kernel keeps the low 64 TiB, for itself only. Programs will live between the
 
 The kernel is being split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
 
-A package imports only packages above it in this table. `input` and `usb` do not exist yet: `xhci` still holds hubs and the keyboard itself.
+A package imports only packages above it in this table.
 
 | Package | Holds | Follows |
 |---|---|---|
