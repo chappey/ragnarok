@@ -22,10 +22,23 @@ Transform :: struct {
 	xx, xy, yx, yy, dx, dy: i64,
 }
 
+// One part of a composite glyph.
+Part :: struct {
+	flags, glyph: u32,
+	place:        Transform, // within the composite
+}
+
 // Where a reader of a simple glyph's flags is.
 Flags :: struct {
 	at, repeat: int,
 	flag:       u32,
+}
+
+// Where a reader of its points is: flags, x and y each have a place of their own.
+Points :: struct {
+	flags:      Flags,
+	x_at, y_at: int,
+	x, y:       i32, // of the last point, in font units
 }
 
 // https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#simple-glyph-description
@@ -90,59 +103,73 @@ outline :: proc "contextless" (f: ^Font, glyph: u32, size: i32, t: Transform, de
 	}
 	at := 10
 	for {
-		flags := get_u16(data, at)
-		part := get_u16(data, at + 2)
-		at += 4
-		// A part placed by matching two points is refused.
-		if flags & ARGS_ARE_XY == 0 {
-			return false
-		}
-		x, y: i64
-		if flags & ARGS_ARE_WORDS != 0 {
-			x, y = i64(get_i16(data, at)), i64(get_i16(data, at + 2))
-			at += 4
-		} else {
-			x, y = i64(i8(get_u8(data, at))), i64(i8(get_u8(data, at + 1)))
-			at += 2
-		}
-		m: [4]i64 = {1 << 16, 0, 0, 1 << 16} // xx, yx, xy, yy, the order in the file
-		if flags & HAS_SCALE != 0 {
-			m[0] = i64(get_i16(data, at)) << 2
-			m[3] = m[0]
-			at += 2
-		} else if flags & HAS_XY_SCALE != 0 {
-			m[0], m[3] = i64(get_i16(data, at)) << 2, i64(get_i16(data, at + 2)) << 2
-			at += 4
-		} else if flags & HAS_MATRIX != 0 {
-			for &entry, i in m {
-				entry = i64(get_i16(data, at + 2 * i)) << 2
-			}
-			at += 8
-		}
-		if at > len(data) {
-			return false
-		}
-		dx, dy := x << 16, y << 16
-		if flags & (OFFSET_SCALED | OFFSET_UNSCALED) == OFFSET_SCALED {
-			dx, dy = m[0] * x + m[2] * y, m[1] * x + m[3] * y
-		}
-		child := Transform{
-			xx = (t.xx * m[0] + t.xy * m[1]) >> 16,
-			xy = (t.xx * m[2] + t.xy * m[3]) >> 16,
-			yx = (t.yx * m[0] + t.yy * m[1]) >> 16,
-			yy = (t.yx * m[2] + t.yy * m[3]) >> 16,
-			dx = t.dx + ((t.xx * dx + t.xy * dy) >> 16),
-			dy = t.dy + ((t.yx * dx + t.yy * dy) >> 16),
-		}
-		if max(abs(child.xx), abs(child.xy), abs(child.yx), abs(child.yy)) > SCALE_MOST ||
-		   max(abs(child.dx), abs(child.dy)) > SHIFT_MOST {
-			return false
-		}
-		outline(f, part, size, child, depth + 1, scratch) or_return
-		if flags & MORE_PARTS == 0 {
+		part := part_read(data, &at) or_return
+		place := transform_join(t, part.place) or_return
+		outline(f, part.glyph, size, place, depth + 1, scratch) or_return
+		if part.flags & MORE_PARTS == 0 {
 			return true
 		}
 	}
+}
+
+// The next part of a composite, at `at`, which is moved past it.
+// https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#composite-glyph-description
+part_read :: proc "contextless" (data: []u8, at: ^int) -> (part: Part, ok: bool) {
+	part.flags = get_u16(data, at^)
+	part.glyph = get_u16(data, at^ + 2)
+	at^ += 4
+	// A part placed by matching two points is refused.
+	if part.flags & ARGS_ARE_XY == 0 {
+		return
+	}
+	x, y: i64
+	if part.flags & ARGS_ARE_WORDS != 0 {
+		x, y = i64(get_i16(data, at^)), i64(get_i16(data, at^ + 2))
+		at^ += 4
+	} else {
+		x, y = i64(i8(get_u8(data, at^))), i64(i8(get_u8(data, at^ + 1)))
+		at^ += 2
+	}
+	m := Transform{xx = 1 << 16, yy = 1 << 16}
+	if part.flags & HAS_SCALE != 0 {
+		m.xx = scale_next(data, at)
+		m.yy = m.xx
+	} else if part.flags & HAS_XY_SCALE != 0 {
+		m.xx = scale_next(data, at)
+		m.yy = scale_next(data, at)
+	} else if part.flags & HAS_MATRIX != 0 {
+		m.xx = scale_next(data, at)
+		m.yx = scale_next(data, at)
+		m.xy = scale_next(data, at)
+		m.yy = scale_next(data, at)
+	}
+	m.dx, m.dy = x << 16, y << 16
+	if part.flags & (OFFSET_SCALED | OFFSET_UNSCALED) == OFFSET_SCALED {
+		m.dx, m.dy = m.xx * x + m.xy * y, m.yx * x + m.yy * y
+	}
+	part.place = m
+	return part, at^ <= len(data)
+}
+
+// The next entry of a part's matrix, from 2.14 in the file to 16.16.
+scale_next :: proc "contextless" (data: []u8, at: ^int) -> i64 {
+	entry := i64(get_i16(data, at^)) << 2
+	at^ += 2
+	return entry
+}
+
+// First `inner`, then `outer`. False if that is past what a part may be scaled or moved.
+transform_join :: proc "contextless" (outer, inner: Transform) -> (t: Transform, ok: bool) {
+	t = {
+		xx = (outer.xx * inner.xx + outer.xy * inner.yx) >> 16,
+		xy = (outer.xx * inner.xy + outer.xy * inner.yy) >> 16,
+		yx = (outer.yx * inner.xx + outer.yy * inner.yx) >> 16,
+		yy = (outer.yx * inner.xy + outer.yy * inner.yy) >> 16,
+		dx = outer.dx + ((outer.xx * inner.dx + outer.xy * inner.dy) >> 16),
+		dy = outer.dy + ((outer.yx * inner.dx + outer.yy * inner.dy) >> 16),
+	}
+	scale := max(abs(t.xx), abs(t.xy), abs(t.yx), abs(t.yy))
+	return t, scale <= SCALE_MOST && max(abs(t.dx), abs(t.dy)) <= SHIFT_MOST
 }
 
 flag_next :: proc "contextless" (data: []u8, f: ^Flags) -> u32 {
@@ -168,8 +195,8 @@ coordinate_bytes :: proc "contextless" (flag, short, same: u32) -> int {
 coordinate_next :: proc "contextless" (data: []u8, at: ^int, flag, short, same: u32, last: i32) -> i32 {
 	value := last
 	if flag & short != 0 {
-		step := i32(get_u8(data, at^))
-		value += step if flag & same != 0 else -step
+		change := i32(get_u8(data, at^))
+		value += change if flag & same != 0 else -change
 	} else if flag & same == 0 {
 		value += get_i16(data, at^)
 	}
@@ -189,7 +216,7 @@ middle :: proc "contextless" (a, b: Point) -> Point {
 	return {(a.x + b.x) >> 1, (a.y + b.y) >> 1}
 }
 
-// The points are read as they are needed: flags, x and y each have a place of their own.
+// The points are read as they are needed.
 outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transform, scratch: ^Scratch) -> bool {
 	contours := int(get_i16(data, 0))
 	if contours == 0 {
@@ -201,80 +228,85 @@ outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transf
 	if start_of_flags > len(data) {
 		return false
 	}
-	points := int(get_u16(data, ends + 2 * contours - 2)) + 1
-	scratch.points += points
+	count := int(get_u16(data, ends + 2 * contours - 2)) + 1
+	scratch.points += count
 	if scratch.points > POINTS_MOST {
 		return false
 	}
 
 	flags := Flags{at = start_of_flags}
 	x_bytes, y_bytes := 0, 0
-	for _ in 0 ..< points {
+	for _ in 0 ..< count {
 		flag := flag_next(data, &flags)
 		x_bytes += coordinate_bytes(flag, X_SHORT, X_SAME_OR_POSITIVE)
 		y_bytes += coordinate_bytes(flag, Y_SHORT, Y_SAME_OR_POSITIVE)
 	}
-	x_at := flags.at
-	y_at := x_at + x_bytes
-	if y_at + y_bytes > len(data) {
+	points := Points{flags = {at = start_of_flags}, x_at = flags.at, y_at = flags.at + x_bytes}
+	if points.y_at + y_bytes > len(data) {
 		return false
 	}
 
-	flags = {at = start_of_flags}
-	x, y: i32
 	index := 0
 	for contour in 0 ..< contours {
 		last := int(get_u16(data, ends + 2 * contour))
-		if last < index || last >= points {
+		if last < index || last >= count {
 			return false
 		}
-		first, at, control, first_off: Point
-		started, has_control, has_first_off: bool
-		for ; index <= last; index += 1 {
-			flag := flag_next(data, &flags)
-			x = coordinate_next(data, &x_at, flag, X_SHORT, X_SAME_OR_POSITIVE, x)
-			y = coordinate_next(data, &y_at, flag, Y_SHORT, Y_SAME_OR_POSITIVE, y)
-			if x < -32768 || x > 32767 || y < -32768 || y > 32767 {
-				return false
-			}
-			p := point_place(f, size, t, x, y) or_return
-			on := flag & ON_CURVE != 0
-			if !started {
-				// A contour may begin off the curve: then it starts further on.
-				if on {
-					first, at, started = p, p, true
-				} else if !has_first_off {
-					first_off, has_first_off = p, true
-				} else {
-					first = middle(first_off, p)
-					at, control, started, has_control = first, p, true, true
-				}
-			} else if on {
-				curve_add(scratch, at, control if has_control else middle(at, p), p) or_return
-				at, has_control = p, false
-			} else {
-				if has_control {
-					next := middle(control, p)
-					curve_add(scratch, at, control, next) or_return
-					at = next
-				}
-				control, has_control = p, true
-			}
-		}
+		contour_add(f, data, &points, last + 1 - index, size, t, scratch) or_return
+		index = last + 1
+	}
+	return true
+}
+
+// Adds the edges of the next `count` points, which are one closed line.
+contour_add :: proc "contextless" (f: ^Font, data: []u8, points: ^Points, count: int, size: i32, t: Transform, scratch: ^Scratch) -> bool {
+	first, at, control, first_off: Point
+	started, has_control, has_first_off: bool
+	for _ in 0 ..< count {
+		on := point_next(data, points) or_return
+		p := point_place(f, size, t, points.x, points.y) or_return
 		if !started {
-			continue
-		}
-		if has_first_off {
+			// A contour may begin off the curve: then it starts further on.
+			if on {
+				first, at, started = p, p, true
+			} else if !has_first_off {
+				first_off, has_first_off = p, true
+			} else {
+				first = middle(first_off, p)
+				at, control, started, has_control = first, p, true, true
+			}
+		} else if on {
+			curve_add(scratch, at, control if has_control else middle(at, p), p) or_return
+			at, has_control = p, false
+		} else {
 			if has_control {
-				next := middle(control, first_off)
+				next := middle(control, p)
 				curve_add(scratch, at, control, next) or_return
 				at = next
 			}
-			control, has_control = first_off, true
+			control, has_control = p, true
 		}
-		curve_add(scratch, at, control if has_control else middle(at, first), first) or_return
 	}
-	return true
+	if !started {
+		return true
+	}
+	if has_first_off {
+		if has_control {
+			next := middle(control, first_off)
+			curve_add(scratch, at, control, next) or_return
+			at = next
+		}
+		control, has_control = first_off, true
+	}
+	return curve_add(scratch, at, control if has_control else middle(at, first), first)
+}
+
+// Moves to the next point. `on`: it is on the curve, not a control point.
+point_next :: proc "contextless" (data: []u8, p: ^Points) -> (on, ok: bool) {
+	flag := flag_next(data, &p.flags)
+	p.x = coordinate_next(data, &p.x_at, flag, X_SHORT, X_SAME_OR_POSITIVE, p.x)
+	p.y = coordinate_next(data, &p.y_at, flag, Y_SHORT, Y_SAME_OR_POSITIVE, p.y)
+	return flag & ON_CURVE != 0, p.x >= -32768 && p.x <= 32767 && p.y >= -32768 && p.y <= 32767
 }
 
 /*
