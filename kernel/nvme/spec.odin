@@ -1,13 +1,22 @@
 #+private
 package nvme
 
-ADMIN_CREATE_SQ :: u8(0x01)
-ADMIN_CREATE_CQ :: u8(0x05)
-ADMIN_IDENTIFY  :: u8(0x06)
+// NVMe Base 2.4, 5 (Figure 143, the opcodes of admin commands)
+ADMIN_CREATE_SQ    :: u8(0x01)
+ADMIN_CREATE_CQ    :: u8(0x05)
+ADMIN_IDENTIFY     :: u8(0x06)
+ADMIN_SET_FEATURES :: u8(0x09)
 
-IO_READ  :: u8(0x02)
+// NVMe NVM Command Set 1.3, 3.3. No command that writes is named here.
+IO_READ :: u8(0x02)
 
-// NVMe Base 2.4, 4.1
+IDENTIFY_NAMESPACE  :: u32(0x00) // CNS. NVMe Base 2.4, 5.2.14
+IDENTIFY_CONTROLLER :: u32(0x01)
+FEATURE_QUEUES      :: u32(0x07) // NVMe Base 2.4, 5.2.30.1.5
+
+PAGE :: u64(4096) // the memory page size we set in CC.MPS
+
+// NVMe Base 2.4, 4.1.1
 SQE :: struct #packed {
 	opcode: u8,
 	flags:  u8,
@@ -36,3 +45,4 @@ CQE :: struct #packed {
 	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status Code
 }
 #assert(size_of(CQE) == 16)
+#assert(offset_of(CQE, status) == 14)

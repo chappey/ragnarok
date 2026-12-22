@@ -1,11 +1,12 @@
 /*
-The NVMe driver: one queue per controller. Follows NVMe Base 2.4 and
+The NVMe driver: a queue pair with its own interrupt for each core. Follows NVMe Base 2.4 and
 NVM Command Set 1.3. Others call init; the disks then appear in block.
 */
 package nvme
 
 import "../arch"
 import "../base"
+import "../interrupt"
 import "../memory"
 import "../pci"
 import "../thread"
@@ -14,34 +15,25 @@ import "../block"
 @(private)
 MAX_CTRLS :: 4
 @(private)
-Q_DEPTH   :: u16(64) // one 4 KiB page of 64-byte commands
+DEPTH_MOST :: u16(32) // our choice: as many as the kernel has threads; a page holds 64 commands
+@(private)
+PAIRS_MOST :: 64 // our choice: more cores than that share
+@(private)
+VECTORS_KEPT :: 32 // our choice: left for the drivers that start later
+@(private)
+TRANSFER_MOST :: u64(1) << 20 // our choice: bytes in one command; its PRP list fits one page
+#assert(TRANSFER_MOST / PAGE <= PAGE / 8)
 
 @(private)
 COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 
 @(private)
-Queue :: struct {
-	sq_phys: u64,
-	cq_phys: u64,
-	sq_tail: u16,
-	cq_head: u16,
-	phase:   u16,
-	qid:     u16,
-	depth:   u16,
-}
-
-@(private)
 Ctrl :: struct {
-	bar0:       u64,
-	stride:     u64,
-	admin_q:    Queue,
-	io_q:       Queue,
-	dma_phys:   u64, // 4 KiB DMA bounce buffer
-	next_cid:   u16,
-	block_size: u32,
-	ns_blocks:  u64,
-	signal:     thread.Signal, // some command is done
-	mutex:      thread.Mutex, // one command at a time, with its buffer
+	admin:       Queue,
+	pairs:       []Pair,
+	block_size:  u32,
+	ns_blocks:   u64,
+	blocks_most: u64, // in one command
 }
 
 @(private)
@@ -49,85 +41,51 @@ g_ctrls: [MAX_CTRLS]Ctrl
 @(private)
 g_count: int
 
-// NVMe PCIe Transport 1.4, 3.1.2 (doorbells); NVMe Base 2.4, 4.2.4 (phase tag)
+// Runs one admin command. Its completions interrupt through message 0, as pair 0 does.
 @(private)
-submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
-	c.next_cid += 1
-	cmd.cid = c.next_cid
-
-	sq := ([^]SQE)(uintptr(q.sq_phys))
-	sq[q.sq_tail] = cmd^
-	q.sq_tail = (q.sq_tail + 1) % q.depth
-
-	arch.mfence()
-	sq_db := c.bar0 + 0x1000 + u64(2 * q.qid) * c.stride
-	arch.mmio_write32(sq_db, u32(q.sq_tail))
-
-	cq := ([^]CQE)(uintptr(q.cq_phys))
+admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
+	cmd := cmd
+	queue_push(&c.admin, &cmd)
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
-		arch.mfence()
-		cqe := cq[q.cq_head]
-		if (cqe.status & 1) == q.phase {
-			ok := ((cqe.status >> 1) == 0)
-			q.cq_head += 1
-			if q.cq_head == q.depth {
-				q.cq_head = 0
-				q.phase ~= 1
-			}
-			cq_db := c.bar0 + 0x1000 + u64(2 * q.qid + 1) * c.stride
-			arch.mmio_write32(cq_db, u32(q.cq_head))
-			return ok
+		if cqe, done := queue_pop(&c.admin); done {
+			return cqe.dw0, cqe.status >> 1 == 0
 		}
 		if arch.tsc_us() >= end {
-			base.log_line("WARN", "Timeout: NVMe command")
-			return false
+			base.log_line("WARN", "Timeout: NVMe admin command")
+			return
 		}
-		thread.wait(&c.signal, end)
+		thread.wait(&c.pairs[0].irq, end)
 	}
 }
 
-// NVMe NVM Command Set 1.3, 3.3.4
+// Sends one of the device's messages to a signal on a core.
 @(private)
-block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
-	c := (^Ctrl)(dev.driver_data)
-	thread.mutex_lock(&c.mutex)
-	defer thread.mutex_unlock(&c.mutex)
-	bs := c.block_size
-	if bs == 0 || bs > 4096 {
+irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Signal, core: u32) -> bool {
+	vector := thread.vector_claim("NVMe", s)
+	if vector == 0 {
 		return false
 	}
-	max_per_page := 4096 / bs
-	raw := ([^]u8)(buf)
-	rem := count
-	cur_lba := lba
-	off := u32(0)
+	pci.msix_route(table, entry, vector, core)
+	return true
+}
 
-	for rem > 0 {
-		chunk := rem if rem <= max_per_page else max_per_page
-		bytes := chunk * bs
-		dma := ([^]u8)(uintptr(c.dma_phys))
+// NVMe Base 2.4, 5.3.1 and 5.3.2
+@(private)
+pair_create :: proc "contextless" (c: ^Ctrl, i: int, bar0, stride: u64, depth: u16) -> bool {
+	p := &c.pairs[i]
+	qid := u32(i + 1)
+	p.lock.rank = .Queue
+	p.queue = queue_open(bar0, stride, u64(qid), depth)
+	p.slots = memory.boot_push(Slot, int(depth) - 1)
+	p.lists = memory.boot_push_pages(len(p.slots))
+	p.bounce = memory.boot_push_pages(1)
 
-		cmd := SQE{
-			opcode = IO_READ,
-			nsid   = 1,
-			prp1   = c.dma_phys,
-			cdw10  = u32(cur_lba & 0xFFFF_FFFF),
-			cdw11  = u32(cur_lba >> 32),
-			cdw12  = chunk - 1, // 0-based NLB
-		}
-		if !submit_and_wait(c, &c.io_q, &cmd) {
-			return false
-		}
-
-		for i := u32(0); i < bytes; i += 1 {
-			raw[off + i] = dma[i]
-		}
-
-		off += bytes
-		cur_lba += u64(chunk)
-		rem -= chunk
-	}
+	size := u32(depth - 1) << 16 | qid
+	// Interrupts through message i, and the queue is physically contiguous.
+	admin_run(c, {opcode = ADMIN_CREATE_CQ, prp1 = u64(uintptr(p.queue.cq)), cdw10 = size, cdw11 = u32(i) << 16 | 1 << 1 | 1}) or_return
+	// Its completions go to the queue just made.
+	admin_run(c, {opcode = ADMIN_CREATE_SQ, prp1 = u64(uintptr(p.queue.sq)), cdw10 = size, cdw11 = qid << 16 | 1}) or_return
 	return true
 }
 
@@ -144,8 +102,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 	}
 
 	cap := arch.mmio_read64(bar0 + 0x00)
-	dstrd := (cap >> 32) & 0x0F
-	stride := u64(4) << dstrd
+	stride := u64(4) << ((cap >> 32) & 0x0F)
 	// NVMe Base 2.4, 3.1.4 (CAP.TO): the controller states its worst-case time, in 500 ms units.
 	ready_ms := max((cap >> 24) & 0xFF, 1) * 500
 
@@ -154,7 +111,11 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		base.log_line("WARN", "NVMe: no support for 4 KiB pages")
 		return
 	}
-	io_depth := u16(min((cap & 0xFFFF) + 1, u64(Q_DEPTH)))
+	depth := u16(min((cap & 0xFFFF) + 1, u64(DEPTH_MOST)))
+	if depth < 2 {
+		base.log_line("WARN", "NVMe: its queues are too short")
+		return
+	}
 
 	// 1. Disable the controller. An earlier reset may still be running, so wait even if it is off.
 	cc := arch.mmio_read32(bar0 + 0x14)
@@ -165,22 +126,35 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		return
 	}
 
-	if !pci.msix_enable(dev, thread.vector_claim("NVMe", &g_ctrls[g_count].signal)) {
-		base.log_line("WARN", "NVMe: no MSI-X")
+	// The cores a message can reach: those that run, with an APIC ID of 8 bits.
+	targets: [PAIRS_MOST]u32
+	reachable := 0
+	for i in 0 ..< thread.g_running {
+		if interrupt.g_cores[i] <= 0xFF && reachable < len(targets) {
+			targets[reachable] = i
+			reachable += 1
+		}
+	}
+	table, msix := pci.msix_open(dev)
+	want := min(reachable, table.entries, max(interrupt.vectors_free() - VECTORS_KEPT, 1))
+	if !msix || want == 0 {
+		base.log_line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
 		return
 	}
 
-	asq := memory.boot_push_pages(1)
-	acq := memory.boot_push_pages(1)
-	isq := memory.boot_push_pages(1)
-	icq := memory.boot_push_pages(1)
-	dma := memory.boot_push_pages(1)
+	c := &g_ctrls[g_count]
+	c^ = {pairs = memory.boot_push(Pair, want)}
+	if !irq_route(table, 0, &c.pairs[0].irq, targets[0]) {
+		base.log_line("WARN", "NVMe: no interrupt vector left")
+		return
+	}
 
-	// 2. Configure Admin Queues (64 entries each)
-	aqa := (u32(Q_DEPTH - 1) << 16) | u32(Q_DEPTH - 1)
+	// 2. Configure the admin queues
+	c.admin = queue_open(bar0, stride, 0, DEPTH_MOST)
+	aqa := u32(DEPTH_MOST - 1) << 16 | u32(DEPTH_MOST - 1)
 	arch.mmio_write32(bar0 + 0x24, aqa)
-	arch.mmio_write64(bar0 + 0x28, asq)
-	arch.mmio_write64(bar0 + 0x30, acq)
+	arch.mmio_write64(bar0 + 0x28, u64(uintptr(c.admin.sq)))
+	arch.mmio_write64(bar0 + 0x30, u64(uintptr(c.admin.cq)))
 
 	// 3. Enable controller: IOCQES=4 (16B), IOSQES=6 (64B), EN=1
 	arch.mmio_write32(bar0 + 0x14, (u32(4) << 20) | (u32(6) << 16) | 1)
@@ -188,71 +162,77 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		return
 	}
 
-	idx := g_count
-	g_ctrls[idx] = Ctrl{
-		bar0     = bar0,
-		stride   = stride,
-		admin_q  = Queue{sq_phys = asq, cq_phys = acq, phase = 1, qid = 0, depth = Q_DEPTH},
-		io_q     = Queue{sq_phys = isq, cq_phys = icq, phase = 1, qid = 1, depth = io_depth},
-		dma_phys = dma,
-	}
-	c := &g_ctrls[idx]
-
-	// 4. Identify Namespace 1 (CNS = 0)
-	// NVMe Base 2.4, 5.2.14; NVMe NVM Command Set 1.3, 4.1.5.1
-	id_cmd := SQE{
-		opcode = ADMIN_IDENTIFY,
-		nsid   = 1,
-		prp1   = dma,
-		cdw10  = 0,
-	}
-	if !submit_and_wait(c, &c.admin_q, &id_cmd) {
+	// 4. NVMe Base 2.4, 5.2.14.2.1 (MDTS): the largest transfer, as a power of two of the
+	// smallest page; 0 is no limit.
+	dma := memory.boot_push_pages(1)
+	data := ([^]u8)(uintptr(dma))
+	if _, ok := admin_run(c, {opcode = ADMIN_IDENTIFY, prp1 = dma, cdw10 = IDENTIFY_CONTROLLER}); !ok {
 		return
 	}
-	ns_ptr := ([^]u8)(uintptr(dma))
+	mdts := data[77]
+	transfer := TRANSFER_MOST
+	if mdts != 0 && mdts < 32 {
+		transfer = min(transfer, PAGE << mdts)
+	}
+
+	// 5. NVMe NVM Command Set 1.3, 4.1.5.1: namespace 1
+	if _, ok := admin_run(c, {opcode = ADMIN_IDENTIFY, nsid = 1, prp1 = dma, cdw10 = IDENTIFY_NAMESPACE}); !ok {
+		return
+	}
 	nsze := (^u64)(uintptr(dma))^
-	// NVMe NVM Command Set 1.3, 4.1.5.1: the upper index bits count only with more than 16 formats.
-	format := ns_ptr[26] & 0x0F
-	if ns_ptr[25] >= 16 {
-		format |= ((ns_ptr[26] >> 5) & 3) << 4
+	// The upper index bits count only with more than 16 formats.
+	format := data[26] & 0x0F
+	if data[25] >= 16 {
+		format |= ((data[26] >> 5) & 3) << 4
 	}
 	lbaf := (^u32)(uintptr(dma + 128 + u64(format) * 4))^
 	metadata := lbaf & 0xFFFF
 	lbads := (lbaf >> 16) & 0xFF
-	if nsze == 0 || metadata != 0 || lbads < 9 || lbads > 12 {
+	if nsze == 0 || metadata != 0 || lbads < 9 || lbads > 12 || nsze > max(u64) >> lbads {
 		base.log_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
 		return
 	}
-	block_size := u32(1) << lbads
-	c.block_size = block_size
-	c.ns_blocks  = nsze
+	c.block_size = u32(1) << lbads
+	c.ns_blocks = nsze
+	c.blocks_most = transfer >> lbads
 
-	// 5. Create I/O Completion Queue (QID = 1, PC = 1)
-	// NVMe Base 2.4, 5.3.1
-	cq_cmd := SQE{
-		opcode = ADMIN_CREATE_CQ,
-		prp1   = icq,
-		cdw10  = (u32(io_depth - 1) << 16) | 1,
-		cdw11  = 1 << 1 | 1, // interrupts through message 0; physically contiguous
-	}
-	if !submit_and_wait(c, &c.admin_q, &cq_cmd) {
+	// 6. NVMe Base 2.4, 5.2.30.1.5: ask for queues. Both numbers are 0-based.
+	asked := u32(want - 1)
+	granted, ok := admin_run(c, {opcode = ADMIN_SET_FEATURES, cdw10 = FEATURE_QUEUES, cdw11 = asked << 16 | asked})
+	if !ok {
+		base.log_line("WARN", "NVMe: it grants no queues")
 		return
 	}
+	want = min(want, int(min(granted & 0xFFFF, granted >> 16)) + 1)
 
-	// 6. Create I/O Submission Queue (QID = 1, CQID = 1, PC = 1)
-	// NVMe Base 2.4, 5.3.2
-	sq_cmd := SQE{
-		opcode = ADMIN_CREATE_SQ,
-		prp1   = isq,
-		cdw10  = (u32(io_depth - 1) << 16) | 1,
-		cdw11  = (1 << 16) | 1,
+	// 7. Make the I/O queue pairs, each with its message to its core.
+	made := 0
+	for made < want {
+		if made > 0 && !irq_route(table, made, &c.pairs[made].irq, targets[made]) {
+			break
+		}
+		if !pair_create(c, made, bar0, stride, depth) {
+			base.log_line("WARN", "NVMe: cannot make a queue pair")
+			break
+		}
+		made += 1
 	}
-	if !submit_and_wait(c, &c.admin_q, &sq_cmd) {
+	if made == 0 {
 		return
 	}
+	c.pairs = c.pairs[:made]
+
+	base.log_prefix("INFO")
+	base.log_puts("NVMe: queue pairs=")
+	base.log_put_u64(u64(made))
+	base.log_puts(" entries=")
+	base.log_put_u64(u64(depth))
+	base.log_puts(" bytes a command=")
+	base.log_put_u64(transfer)
+	base.log_putc('\n')
 
 	g_count += 1
-	block.register("nvme", rawptr(c), block_size, nsze, block_read)
+	block.register("nvme", rawptr(c), c.block_size, nsze, block_read)
 }
 
 init :: proc "contextless" () {

@@ -125,6 +125,11 @@ vector_claim :: proc "contextless" (name: string, handler: proc "contextless" (a
 	return vector
 }
 
+// How many more vector_claim can hand out.
+vectors_free :: proc "contextless" () -> int {
+	return int(arch.VECTOR_SPURIOUS - g_next)
+}
+
 // Sends one of the 16 lines of the original PC to a vector on this core.
 line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 	// A line has the global number it always had, active high and by edge, unless overridden.

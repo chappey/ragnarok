@@ -23,7 +23,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X or MSI for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
-| Storage | NVMe, one queue, and USB disks plugged in at boot, both read only; GPT partitions listed; FAT32 volumes read |
+| Storage | NVMe with a queue pair for each core, and USB disks plugged in at boot, both read only; GPT partitions listed; FAT32 volumes read |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs, if plugged in at boot; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
