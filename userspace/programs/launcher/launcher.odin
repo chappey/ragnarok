@@ -3,12 +3,14 @@
 package launcher
 
 import "lib:app"
+import "lib:font"
 import "lib:proto"
 import "lib:theme"
 
 QUERY_MOST   :: 60
 NAME_MOST    :: 64
 ITEMS_MOST   :: 512
+VOLUME_WIDTH :: 12
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
 #assert(NAME_MOST + 8 <= proto.STATUS_BYTES_MOST) // "open <name>"
 
@@ -20,9 +22,8 @@ Tab :: enum {
 
 Item :: struct {
 	tab:    Tab,
-	system: bool, // of the first folder, so the window manager opens it
-	folder: int, // of an app, in app.g_folders
-	number: u32, // the volume of an app, or the number of a window
+	folder: int, // of an app, in app.g_folders. The window manager opens those of the first, the system's
+	number: u32, // of a window
 	name:   [NAME_MOST]u8,
 	length: int,
 }
@@ -54,7 +55,9 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	matches_find()
 	for {
 		for event, key in app.next() {
-			g_wrong = "" if key != 0 else g_wrong
+			if key != 0 {
+				g_wrong = ""
+			}
 			key_handle(key)
 			if event.kind == .Button && event.down && event.code == 1 {
 				_, row := app.cell_at(event)
@@ -99,7 +102,7 @@ apps_read :: proc "contextless" () {
 			if len(name) > NAME_MOST || (index == 0 && name_is_hidden(name)) {
 				continue
 			}
-			item_add({tab = .Apps, system = index == 0, folder = index, number = u32(folder.files.volume)}, name)
+			item_add({tab = .Apps, folder = index}, name)
 		}
 	}
 }
@@ -116,11 +119,7 @@ name_is_hidden :: proc "contextless" (name: string) -> bool {
 // Windows come as "<number> <title>". The paths of folders begin with a digit too, but have a colon there.
 args_read :: proc "contextless" () {
 	at := 0
-	for _ in 0 ..< ENTRIES_MOST {
-		arg, ok := proto.arg_next(&at)
-		if !ok {
-			return
-		}
+	for arg in proto.arg_next(&at) {
 		number: u64
 		digits := 0
 		for digits < len(arg) && arg[digits] >= '0' && arg[digits] <= '9' && number <= u64(max(u32)) {
@@ -214,11 +213,9 @@ choose :: proc "contextless" () {
 	}
 	item := &g_items[g_matches[g_picked]]
 	name := item_name(item)
-	digits: [20]u8
-	number := proto.format_u64(&digits, u64(item.number))
 	switch item.tab {
 	case .Apps:
-		if item.system {
+		if item.folder == 0 {
 			// Volumes may list in capitals, but a program of the system is called in lower case.
 			for &character in item.name[:item.length] {
 				character = lower(character)
@@ -237,7 +234,8 @@ choose :: proc "contextless" () {
 			return
 		}
 	case .Windows:
-		proto.status_set("window ", number)
+		digits: [20]u8
+		proto.status_set("window ", proto.format_u64(&digits, u64(item.number)))
 	case .Power:
 		proto.status_set("restart" if name == "Restart" else "poweroff")
 	}
@@ -267,37 +265,41 @@ draw :: proc "contextless" () {
 	}
 	for line in 0 ..< min(g_list_rows, g_match_count - g_top) {
 		match := g_top + line
-		item := &g_items[g_matches[match]]
 		cells := app.row(line + 1, theme.SELECTED if match == g_picked else theme.BG)
-		// The volume keeps its place, however long the name is.
-		end := len(cells)
-		if item.tab == .Apps && !item.system && end > 12 {
-			end -= 12
-			digits: [20]u8
-			app.put(cells, app.put(cells, end + 1, "volume ", theme.MUTED), proto.format_u64(&digits, u64(item.number)), theme.MUTED)
-		}
-		name := item_name(item)
-		text: [NAME_MOST]u8
-		for i in 0 ..< len(name) {
-			text[i] = lower(name[i]) if item.tab == .Apps else name[i]
-		}
-		// Put as a whole, so that characters of more than one byte stay together.
-		app.put(cells[:max(end - 1, 0)], 3, string(text[:len(name)]), theme.FG)
+		item_draw(cells, &g_items[g_matches[match]])
 	}
+	if height >= 2 {
+		status_draw(app.row(height - 1, theme.SURFACE))
+	}
+}
 
-	if height < 2 {
-		return
+item_draw :: proc "contextless" (cells: []font.Cell, item: ^Item) {
+	// The volume keeps its place, however long the name is.
+	end := len(cells)
+	if item.folder != 0 && end > VOLUME_WIDTH {
+		end -= VOLUME_WIDTH
+		column := app.put(cells, end + 1, "volume ", theme.MUTED)
+		app.put_number(cells, column, u64(app.g_folders[item.folder].volume), 0, theme.MUTED)
 	}
-	status := app.row(height - 1, theme.SURFACE)
+	name := item_name(item)
+	text: [NAME_MOST]u8
+	for i in 0 ..< len(name) {
+		text[i] = lower(name[i]) if item.tab == .Apps else name[i]
+	}
+	// Put as a whole, so that characters of more than one byte stay together.
+	app.put(cells[:max(end - 1, 0)], 3, string(text[:len(name)]), theme.FG)
+}
+
+status_draw :: proc "contextless" (cells: []font.Cell) {
 	if g_wrong != "" {
-		app.put(status, 1, g_wrong, theme.ERR)
+		app.put(cells, 1, g_wrong, theme.ERR)
 		return
 	}
-	column = 1
+	column := 1
 	for title, tab in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
-		column = app.put(status, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2
+		column = app.put(cells, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2
 	}
-	column = max(len(status) - 13, column)
-	column = app.put_number(status, column, u64(g_match_count), 4, theme.FG)
-	app.put(status, column, " match" if g_match_count == 1 else " matches", theme.MUTED_HI)
+	column = max(len(cells) - 13, column)
+	column = app.put_number(cells, column, u64(g_match_count), 4, theme.FG)
+	app.put(cells, column, " match" if g_match_count == 1 else " matches", theme.MUTED_HI)
 }
