@@ -14,7 +14,7 @@ import "../memory"
 @(private)
 THREADS_MOST :: 32 // our choice: those of the kernel itself, besides one idle thread a core
 @(private)
-SLICE_US :: u64(10_000) // our choice: how long a thread runs while an equal one waits
+SLICE_US :: 10_000 // our choice: how long a thread runs while an equal one waits
 
 Priority :: enum u8 {
 	Normal,
@@ -37,6 +37,7 @@ Thread :: struct #align (64) {
 	deadline_us:    u64, // 0 is none
 	waits_in:       ^Queue, // or nil
 	core:           u32, // where it runs, or did last
+	left_us:        u32, // of its slice
 	state:          State,
 	priority:       Priority,
 	timed_out:      bool,
@@ -194,7 +195,11 @@ schedule :: proc "contextless" () {
 			return
 		}
 		t.state = .Ready
-		if !is_idle {
+		if !is_idle && now < run.slice_end_us { // it gave way to more urgent work, and is still next
+			t.left_us = u32(run.slice_end_us - now)
+			queue_push_first(&g_ready[t.priority], old)
+		} else if !is_idle {
+			t.left_us = SLICE_US
 			queue_push(&g_ready[t.priority], old)
 		}
 	}
@@ -208,7 +213,7 @@ schedule :: proc "contextless" () {
 		g_idle[index / 64] &~= 1 << (index % 64)
 	}
 	g_details[old].ran_us += now - run.since_us
-	run.current, run.since_us, run.slice_end_us = next, now, now + SLICE_US
+	run.current, run.since_us, run.slice_end_us = next, now, now + u64(g_threads[next].left_us)
 	g_threads[next].state = .Running
 	g_threads[next].core = index
 	timer_set(run, next == index + 1)
@@ -267,7 +272,7 @@ ready :: proc "contextless" (id: u32) {
 		}
 		t.deadline_us = 0
 	}
-	t.state = .Ready
+	t.state, t.left_us = .Ready, SLICE_US
 	queue_push(&g_ready[t.priority], id)
 
 	core, found := core_for(t)
@@ -334,6 +339,17 @@ queue_push :: proc "contextless" (q: ^Queue, id: u32) {
 		q.first = id
 	}
 	q.last = id
+}
+
+@(private)
+queue_push_first :: proc "contextless" (q: ^Queue, id: u32) {
+	g_threads[id].next, g_threads[id].previous = q.first, 0
+	if q.first != 0 {
+		g_threads[q.first].previous = id
+	} else {
+		q.last = id
+	}
+	q.first = id
 }
 
 @(private)
