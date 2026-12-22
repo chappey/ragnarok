@@ -10,7 +10,7 @@ Three rules follow from it.
 
 1. **Modern hardware only.** The baseline is an x86-64 desktop of the Zen 5 generation. Older machines may be supported later, by a port, never by a slower path in the main one.
 2. **Standards before devices.** A driver is written for NVMe, xHCI or HD Audio, not for one vendor's part, wherever a standard exists.
-3. **No borrowed code in the kernel.** It imports `base:runtime` and `base:intrinsics` and nothing else. The host tools in `tools/` may use Odin's `core` library.
+3. **No borrowed code in the kernel.** It imports `base:runtime` and `base:intrinsics` and nothing else. The host program in `meta/` may use Odin's `core` library.
 
 Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, and running on everything.
 
@@ -112,8 +112,8 @@ Rules that keep a package independent:
 
 The kernel uses neither `core` nor `vendor`, so `base` holds the few data structures it needs. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
 
-## Tools
+## The host program
 
-`tools/` is the only harness; there are no scripts. On Windows it assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
+`meta/` is the only harness; there are no scripts. On Windows it assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
 
 What differs between build hosts lives in `host_windows.odin` and `host_linux.odin`. The Linux file compiles but has not been tried on a machine.

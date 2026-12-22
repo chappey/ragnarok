@@ -107,5 +107,5 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
 - **13.2** Only NVMe disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
-- **13.3** `odin run tools -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
+- **13.3** `odin run meta -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
 - **13.4** A line in the monitor saves with `>` (Nuggets 12.8). The file is there once all of it has arrived.

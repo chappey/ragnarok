@@ -77,7 +77,7 @@ Why the change exists or what it trades, wrapped at 72 columns. The diff
 already shows what changed.
 ```
 
-- **Subject:** `Category: Summary`, at most 72 characters, starting with a capitalized imperative verb and with no full stop. The category is `Kernel`, `Nuggets`, `Tools`, `Documentation` or `Meta`, or several joined with `+`.
+- **Subject:** `Category: Summary`, at most 72 characters, starting with a capitalized imperative verb and with no full stop. The category is `Kernel`, `Userspace`, `Documentation` or `Meta`, or several joined with `+`.
 - **Body:** optional, after a blank line, at most 72 columns. No `Signed-off-by:` lines.
 - **No merge commits.** Rebase onto `master` and fast-forward.
 - **No commits that fix your own unpushed ones.** Amend, or use `git commit --fixup` and `git rebase --autosquash`.

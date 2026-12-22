@@ -111,7 +111,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 
 - **9.1** TLS 1.3 only, as a client, for one connection at a time: X25519, with AES-128-GCM or ChaCha20-Poly1305. The processor must have AES, PCLMULQDQ and SSSE3, which the kernel checks at boot.
 - **9.2** Nothing is sent or shown before the server has proven who it is. There is no way to go on in spite of a bad certificate.
-- **9.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run tools -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
+- **9.3** The authorities we trust are in `roots.bin`, made from Mozilla's list by `odin run meta -- roots <bundle>`. The time comes from the machine's clock, so a wrong clock can fail a good certificate.
 - **9.4** A connection that ends before the server says so is an error, unless the page was complete.
 - **9.5** Left out: earlier versions, resuming a session, early data, a second try at the key exchange, and certificates of our own.
 

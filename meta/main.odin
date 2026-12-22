@@ -1,10 +1,10 @@
-package tools
+package meta
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 
-// The one harness: odin run tools -- <command>
+// The one harness: odin run meta -- <command>
 
 EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"

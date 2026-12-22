@@ -1,4 +1,4 @@
-package tools
+package meta
 
 import "core:encoding/base64"
 import "core:fmt"

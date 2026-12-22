@@ -24,9 +24,9 @@ sudo dnf install nasm lld qemu-system-x86 edk2-ovmf
 Everything goes through one program, run from the repository root on either system:
 
 ```
-odin run tools             # build the kernel and a bootable disk image
-odin run tools -- run      # boot it in QEMU
-odin run tools -- help     # list every command
+odin run meta             # build the kernel and a bootable disk image
+odin run meta -- run      # boot it in QEMU
+odin run meta -- help     # list every command
 ```
 
 In the monitor, `help` lists the commands. Files are kept on the disk that `run` makes in `files.img`:
