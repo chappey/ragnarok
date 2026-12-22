@@ -188,6 +188,7 @@ fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty
 now_us () -> u64    now_unix () -> i64    date (unix) -> [6]u32: year, month, day, hour, minute, second
 arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why
+g_start.code = 1                                          a code for whoever started it; 0 without, 2 if it failed without one
 status_set (parts..)                                      a word for whoever started it, up to 160 bytes
 format_u64 (&buffer, value) -> string                     buffer: [20]u8
 ```
