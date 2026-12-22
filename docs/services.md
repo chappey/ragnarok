@@ -61,7 +61,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 - **5.5** The bar at the bottom shows the workspaces, the load of all cores, the memory in use, the title of the window, the address of the machine, the volume and the time in UTC.
 - **5.6** Every row of the screen is put together in memory and then copied, pointer included, so nothing flickers.
-- **5.7** The clipboard belongs to the window manager, which keeps the last eight texts. It takes one only from the window with the keys. It gives one only to that window, and only when the user picks it from the list. A program from `/PROGRAMS/` can also ask for it while it has the keys, as the editor does on Space and `p`. No other program can look at it.
+- **5.7** The clipboard belongs to the window manager, which keeps the last eight texts. It takes one only from the window with the keys, and only one for each key or button that it got. It gives one only to that window, and only when the user picks it from the list. A program from `/PROGRAMS/` can also ask for it while it has the keys, as the editor does on Space and `p`. No other program can look at it.
 - **5.8** What was on which workspace is lost when it starts again.
 - **5.9** Colors and distances are in `userspace/lib/theme`, and nowhere else.
 - **5.10** Left out: animation, transparency, windows that float, settings.

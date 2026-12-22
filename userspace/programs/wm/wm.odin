@@ -20,6 +20,7 @@ Window :: struct {
 	pages:        u64,
 	trusted:      bool,
 	copies, asks: u32, // of these we know
+	touched:      bool, // got a key or a button since its last copy
 }
 
 g_screen: Rect
@@ -159,7 +160,8 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	}
 	if copies := intrinsics.atomic_load(&w.shared.copies); copies != w.copies {
 		w.copies = copies
-		if i == key_window() { // whoever has not got the keys cannot have been asked to copy
+		if i == key_window() && w.touched { // else nobody can have asked it to copy
+			w.touched = false
 			clip_add(&w.shared.copied)
 		}
 	}
@@ -258,6 +260,7 @@ key_window :: proc "contextless" () -> int {
 
 send :: proc "contextless" (w: int, event: proto.Event) {
 	if w >= 0 {
+		g_windows[w].touched |= event.down // of a key or button
 		proto.event_push(&g_windows[w].shared.events, event)
 		sys.event_raise(g_windows[w].peer)
 	}
