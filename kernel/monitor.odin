@@ -35,6 +35,8 @@ monitor_commands := [?]Monitor_Command{
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
 	{"parts",    "                   list partitions",                                     monitor_parts},
+	{"ls",       " <partition> [path]   list a directory on FAT32",                         monitor_ls},
+	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
 	{"reboot",   "                  reset the machine",                                     monitor_reboot},
@@ -298,8 +300,9 @@ monitor_disks :: proc "contextless" (_: []string) {
 }
 
 monitor_parts :: proc "contextless" (_: []string) {
-	for &p in block.g_partitions {
-		screen.out_puts("  disk ")
+	for &p, number in block.g_partitions {
+		screen.out_puts("  ["); screen.out_put_u64(u64(number))
+		screen.out_puts("] disk ")
 		screen.out_put_u64(u64(p.disk))
 		screen.out_puts("  block ")
 		screen.out_put_u64(p.first_block)

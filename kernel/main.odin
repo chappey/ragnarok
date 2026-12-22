@@ -8,6 +8,7 @@ import "acpi"
 import "memory"
 import "pci"
 import "block"
+import "fat"
 import "input"
 import "nvme"
 import "screen"
@@ -134,6 +135,8 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts("GPT partitions=")
 	base.log_put_u64(u64(len(block.g_partitions)))
 	base.log_putc('\n')
+
+	fat.volumes_find()
 
 	fb := g_framebuffer
 	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)

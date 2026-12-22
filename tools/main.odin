@@ -20,7 +20,7 @@ KERNEL_FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nvme,screen,xhci",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,fat,nvme,screen,xhci",
 	"-vet-unused-procedures",
 	"-strict-style",
 }

@@ -79,4 +79,4 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **10.2** Everything in the volume is untrusted. A chain ends at a cluster outside the volume, and after as many clusters as the volume has, so a loop ends too.
 - **10.3** Names are matched without regard to case, long and short. Characters that are not ASCII are shown as `?`.
 - **10.4** A file is read at any offset into a caller's buffer. The last sector of the allocation table is kept, nothing else is cached.
-- **10.5** The monitor commands `ls` and `cat` take a partition number and a path.
+- **10.5** The monitor commands `ls` and `cat` take a partition number and a path. A space in a path is typed as `*`, which no name may hold.
