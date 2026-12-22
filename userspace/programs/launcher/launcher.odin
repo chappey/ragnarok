@@ -1,0 +1,288 @@
+// A chooser for the programs, the open windows and the power actions, filtered by typing.
+// It does nothing itself: its exit status says what was chosen.
+package launcher
+
+import "lib:app"
+import "lib:proto"
+import "lib:theme"
+
+QUERY_MOST   :: 60
+NAME_MOST    :: 64
+ITEMS_MOST   :: 512
+ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
+// The longest status is "run <volume>:/programs/<name>.exe", which has to stay within 160 bytes.
+#assert(NAME_MOST + 40 <= 160)
+
+Tab :: enum {
+	Apps,
+	Windows,
+	Power,
+}
+
+Item :: struct {
+	tab:    Tab,
+	system: bool, // of the first folder, so it is started by its name alone
+	number: u32, // the volume of an app, or the number of a window
+	name:   [NAME_MOST]u8,
+	length: int,
+}
+
+// These make no sense when started by themselves.
+@(rodata)
+HIDDEN := [?]string{"exfat", "fat", "net", "audio", "wm", "tools", "edit", "imgview", "launcher"}
+
+g_items: [ITEMS_MOST]Item
+g_item_count: int
+g_matches: [ITEMS_MOST]int
+g_match_count: int
+g_query: [QUERY_MOST]u8
+g_query_length: int
+g_tab: Tab
+g_picked: int
+g_top: int // the first match in sight
+g_list_rows: int
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	app.open(start, "launcher")
+	args_read()
+	item_add({tab = .Power}, "Restart")
+	item_add({tab = .Power}, "Power off")
+	// Last, so that a flood of programs cannot push out the other lists.
+	apps_read()
+	matches_find()
+	for {
+		for event, key in app.next() {
+			key_handle(key)
+			if event.kind == .Button && event.down && event.code == 1 {
+				_, row := app.cell_at(event)
+				click_handle(row)
+			}
+		}
+		draw()
+		app.wait()
+	}
+}
+
+item_add :: proc "contextless" (item: Item, name: string) {
+	if g_item_count == ITEMS_MOST {
+		return
+	}
+	added := &g_items[g_item_count]
+	added^ = item
+	added.length = copy(added.name[:], name)
+	g_item_count += 1
+}
+
+item_name :: proc "contextless" (item: ^Item) -> string {
+	return string(item.name[:item.length])
+}
+
+apps_read :: proc "contextless" () {
+	for index in 0 ..< app.g_folder_count {
+		folder := &app.g_folders[index]
+		if proto.fs_call(&folder.files, .Open) != .None {
+			continue
+		}
+		for _ in 0 ..< ENTRIES_MOST {
+			if proto.fs_call(&folder.files, .Next) != .None {
+				break
+			}
+			c := folder.channel
+			file := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
+			if c.is_directory || len(file) <= 4 || !text_equal(file[len(file) - 4:], ".exe") {
+				continue
+			}
+			name := file[:len(file) - 4]
+			if len(name) > NAME_MOST || (index == 0 && name_is_hidden(name)) {
+				continue
+			}
+			item_add({tab = .Apps, system = index == 0, number = u32(folder.files.volume)}, name)
+		}
+	}
+}
+
+name_is_hidden :: proc "contextless" (name: string) -> bool {
+	for hidden in HIDDEN {
+		if text_equal(name, hidden) {
+			return true
+		}
+	}
+	return false
+}
+
+// Windows come as "<number> <title>". The paths of folders begin with a digit too, but have a colon there.
+args_read :: proc "contextless" () {
+	at := 0
+	for _ in 0 ..< ENTRIES_MOST {
+		arg, ok := proto.arg_next(&at)
+		if !ok {
+			return
+		}
+		number: u64
+		digits := 0
+		for digits < len(arg) && arg[digits] >= '0' && arg[digits] <= '9' && number <= u64(max(u32)) {
+			number = number * 10 + u64(arg[digits] - '0')
+			digits += 1
+		}
+		if digits > 0 && digits < len(arg) && arg[digits] == ' ' && number <= u64(max(u32)) {
+			item_add({tab = .Windows, number = u32(number)}, arg[digits + 1:])
+		}
+	}
+}
+
+lower :: proc "contextless" (character: u8) -> u8 {
+	return character + 'a' - 'A' if character >= 'A' && character <= 'Z' else character
+}
+
+text_equal :: proc "contextless" (a, b: string) -> bool {
+	return len(a) == len(b) && text_find(a, b) == 0
+}
+
+// Where the part first is in the text, without regard to case, or -1.
+text_find :: proc "contextless" (text, part: string) -> int {
+	outer: for start in 0 ..= len(text) - len(part) {
+		for i in 0 ..< len(part) {
+			if lower(text[start + i]) != lower(part[i]) {
+				continue outer
+			}
+		}
+		return start
+	}
+	return -1
+}
+
+matches_find :: proc "contextless" () {
+	query := string(g_query[:g_query_length])
+	g_match_count = 0
+	for begins in ([2]bool{true, false}) {
+		for &item, index in g_items[:g_item_count] {
+			found := text_find(item_name(&item), query)
+			if item.tab == g_tab && found >= 0 && (found == 0) == begins {
+				g_matches[g_match_count] = index
+				g_match_count += 1
+			}
+		}
+	}
+	g_picked = 0
+	g_top = 0
+}
+
+key_handle :: proc "contextless" (key: u8) {
+	switch key {
+	case 0x1B:
+		proto.exit()
+	case '\n':
+		choose()
+	case '\t':
+		g_tab = Tab((int(g_tab) + 1) % len(Tab))
+		matches_find()
+	case 0x10:
+		g_picked = max(g_picked - 1, 0)
+	case 0x0E:
+		g_picked = max(min(g_picked + 1, g_match_count - 1), 0)
+	case 0x08:
+		if g_query_length > 0 {
+			g_query_length -= 1
+			matches_find()
+		}
+	case 0x15:
+		g_query_length = 0
+		matches_find()
+	case ' ' ..= '~':
+		if g_query_length < len(g_query) {
+			g_query[g_query_length] = key
+			g_query_length += 1
+			matches_find()
+		}
+	}
+}
+
+click_handle :: proc "contextless" (row: int) {
+	line := row - 1
+	if line >= 0 && line < g_list_rows && g_top + line < g_match_count {
+		g_picked = g_top + line
+		choose()
+	}
+}
+
+choose :: proc "contextless" () {
+	if g_picked >= g_match_count {
+		return
+	}
+	item := &g_items[g_matches[g_picked]]
+	name := item_name(item)
+	digits: [20]u8
+	number := proto.format_u64(&digits, u64(item.number))
+	switch item.tab {
+	case .Apps:
+		if item.system {
+			// Volumes may list in capitals, but a program of the system is called in lower case.
+			for &character in item.name[:item.length] {
+				character = lower(character)
+			}
+			proto.status_set("run ", name)
+		} else {
+			proto.status_set("run ", number, ":/programs/", name, ".exe")
+		}
+	case .Windows:
+		proto.status_set("window ", number)
+	case .Power:
+		proto.status_set("restart" if name == "Restart" else "poweroff")
+	}
+	proto.exit()
+}
+
+draw :: proc "contextless" () {
+	if !app.begin() {
+		return
+	}
+	defer app.end()
+	width, height := app.g_grid.columns, app.g_grid.rows
+	g_list_rows = max(height - 2, 0)
+	g_top = clamp(g_top, max(g_picked - g_list_rows + 1, 0), g_picked)
+
+	prompt := app.row(0)
+	column := app.put(prompt, 1, "> ", theme.ACCENT)
+	// The end of what was typed stays in sight.
+	shown := max(width - column - 1, 0)
+	column = app.put(prompt, column, string(g_query[max(g_query_length - shown, 0):g_query_length]), theme.FG_HI)
+	if column < len(prompt) {
+		prompt[column].cursor = .Bar
+	}
+
+	if g_match_count == 0 && g_list_rows > 0 {
+		app.put(app.row(1), 3, "No matches", theme.MUTED)
+	}
+	for line in 0 ..< min(g_list_rows, g_match_count - g_top) {
+		match := g_top + line
+		item := &g_items[g_matches[match]]
+		cells := app.row(line + 1, theme.SELECTED if match == g_picked else theme.BG)
+		// The volume keeps its place, however long the name is.
+		end := len(cells)
+		if item.tab == .Apps && !item.system && end > 12 {
+			end -= 12
+			digits: [20]u8
+			app.put(cells, app.put(cells, end + 1, "volume ", theme.MUTED), proto.format_u64(&digits, u64(item.number)), theme.MUTED)
+		}
+		name := item_name(item)
+		text: [NAME_MOST]u8
+		for i in 0 ..< len(name) {
+			text[i] = lower(name[i]) if item.tab == .Apps else name[i]
+		}
+		// Put as a whole, so that characters of more than one byte stay together.
+		app.put(cells[:max(end - 1, 0)], 3, string(text[:len(name)]), theme.FG)
+	}
+
+	if height < 2 {
+		return
+	}
+	status := app.row(height - 1, theme.SURFACE)
+	column = 1
+	for title, tab in ([Tab]string{.Apps = "Apps", .Windows = "Windows", .Power = "Power"}) {
+		column = app.put(status, column, title, theme.ACCENT if tab == g_tab else theme.MUTED_HI) + 2
+	}
+	column = max(len(status) - 13, column)
+	column = app.put_number(status, column, u64(g_match_count), 4, theme.FG)
+	app.put(status, column, " match" if g_match_count == 1 else " matches", theme.MUTED_HI)
+}

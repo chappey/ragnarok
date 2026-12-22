@@ -4,16 +4,18 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 
 ## 1 Building and running
 
-- **1.1** A program is a folder with Odin files of one package. `odin run meta -- app <folder>`, from the top of the repository, makes `build/<name of the folder>.exe`. The name has at most 16 characters.
+- **1.1** A program is a folder with Odin files of one package. `odin run meta -- app <folder>`, from the top of the repository, makes `build/<name of the folder>.exe`. Its first 16 characters are shown in lists.
 - **1.2** In the system: `mkdir /programs`, then `wget http://<host>/hello.exe /programs/hello.exe` and `run /programs/hello.exe`. Programs in `/programs` of any volume are also in the launcher, Super+R.
 - **1.3** A program gets a window and the font. It gets more only if whoever starts it says so, before the name:
+
+A path that is not there is given all the same, and `.Open` says so.
 
 | Option of `run` | The program gets | Where |
 |---|---|---|
 | `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated | `app.g_folders`, in this order |
 | `--net`, `--audio` | The network, a stream of sound | `proto/net.odin`, `proto/audio.odin` |
 | `--telemetry` | What the kernel counts | `proto.telemetry_map()` |
-| `--launch` | It may start programs, and give them files that it can use | 5 |
+| `--launch` | It may start programs, and give them files that it can use | 5.6 |
 
 - **1.4** Without a window, a program can be a part of a line, such as `cat a.txt | /programs/upper.exe`. It reads and writes the streams in `proto/stream.odin`.
 
@@ -94,14 +96,15 @@ end   ()                                   shows what has changed
 row   (number, ground) -> []font.Cell      a row of app.g_grid, which has .rows and .columns; {} below the end
 put   (cells, column, text, color) -> int  the column behind it. Cuts at the end of the row
 put_number (cells, column, value, width, color) -> int
-cell_at (event) -> (column, row)           where the mouse is
+cell_at (event) -> (column, row)           where the mouse is; perhaps outside the grid
 g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count]
 ```
 
-- **4.1 Keys:** `key` is a character of a US keyboard, or 0. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Control-A to Control-Z are 1 to 26. The arrows are Control-P (up, `0x10`), Control-N (down, `0x0E`), Control-B (left, `0x02`) and Control-F (right, `0x06`); Home is `0x01`, End `0x05`, Delete `0x04`. Page Up and Down are only in `event.code`, as `0x4B` and `0x4E` (HID usages). Super belongs to the window manager.
+- **4.1 Keys:** `key: u8` is a character of a US keyboard, or 0. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Control-A to Control-Z are 1 to 26. The arrows are Control-P (up, `0x10`), Control-N (down, `0x0E`), Control-B (left, `0x02`) and Control-F (right, `0x06`); Home is `0x01`, End `0x05`, Delete `0x04`. Page Up and Down are only in `event.code`, as `0x4B` and `0x4E` (HID usages). Super belongs to the window manager.
 - **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code` 1 to 3, `down`), `.Motion`, `.Wheel` (`y` lines, up is positive), or `.Paste`, for which `proto.clip_pasted()` has the text. `proto.clip_copy(bytes)` offers text to the clipboard after a key or a click.
 - **4.3 Pixels:** a cell has `character`, `color`, `ground` and `cursor` (`.Block`, `.Bar`, `.Underline`). To draw pictures, use `app.g_target` instead of the grid: `pixels[y * pitch + x]` is `0x00RRGGBB`, with `width` and `height`. Do that between `app.begin()` and `proto.window_show(0, height)`, and leave out `app.end()`; draw everything each time, as the grid does not know what it lost. `font.fill(app.g_target, x, y, width, height, color)` fills, and `font.text_put(&app.g_grid.renderer, app.g_target, x, y, character, color, ground)` draws one character of `g_grid.width` by `g_grid.height` pixels.
-- **4.4 Looks:** colors come from `lib:theme` only: `BG`, `SURFACE` (bars and panels), `SELECTED` and `HOVER` (grounds), `FG`, `FG_HI`, `MUTED`, `MUTED_HI` (text), `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`. Keys follow Helix and Vim: `h j k l`, `g` and `G`, `/`, and `q` or Escape to leave. The last row is a status line on `SURFACE`.
+- **4.4 Text** is UTF-8, one cell for each character, and nothing in it is a command. Numbers are `u64`, set to the right in `width`. A part of a row, such as `cells[10:20]`, is a row too. The user decides how large the window is, and can change that at any time.
+- **4.5 Looks:** colors come from `lib:theme` only: `BG`, `SURFACE` (bars and panels), `SELECTED` and `HOVER` (grounds), `FG`, `FG_HI`, `MUTED`, `MUTED_HI` (text), `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`. Keys follow Helix and Vim: `h j k l`, `g` and `G`, `/`, and `q` or Escape to leave. The last row is a status line on `SURFACE`.
 
 ## 5 Files, time and other programs: `lib:proto`
 
@@ -111,11 +114,14 @@ fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty
 now_us () -> u64    now_unix () -> i64    date (unix) -> [6]u32: year, month, day, hour, minute, second
 arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why
+status_set (parts..)                                      a word for whoever started it, up to 160 bytes
+format_u64 (&buffer, value) -> string                     buffer: [20]u8
 ```
 
 - **5.1** `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `..` is refused. A single file is always `""`.
 - **5.2** `.Open` a file or folder; then `files.channel` has `size` and `is_directory`. `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`; `.Not_Found` is the end. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
 - **5.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
-- **5.4** Arguments come in one row with the folders: the argument of a file or folder is its path, such as `1:/notes`.
-- **5.5** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_add("1:/", path, mark = FILE_MARK)`, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is the number of the volume (`files.volume`), `:/`, then `root[:root_count]` of the folder and what is in it, with a slash between. If the program fails later, `app.g_trouble` says why. A name without a slash is a program of the system, and gets no more than such a file.
-- **5.6** Telemetry: `t := proto.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it. It has `cores`, `now_us`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` (`name`, `state`, `core`, `ran_us`), `vectors` (`name`, `count`: interrupts), `disks` and `partitions`; an entry without a name is not there. `name_text(&entry.name)` is a name as text. Loads are differences between two readings.
+- **5.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.
+- **5.5** An `app.Folder` has `files` (`proto.Files`: `channel`, `volume: u32`, `writable: bool`), and `root: [..]u8` with `root_count: int`, the path on its volume without a slash in front. A name is up to 255 bytes of UTF-8. Volumes find names in any case, and may list them in capitals.
+- **5.6** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_add("1:/", path, mark = FILE_MARK)`, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is the number of the volume (`files.volume`), `:/`, then `root[:root_count]` of the folder and what is in it, with a slash between. If the program fails later, `app.g_trouble` says why. A name without a slash is a program of the system, and gets no more than such a file.
+- **5.7** Telemetry: `t := proto.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it. It has `cores`, `now_us`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` (`name`, `state`, `core`, `ran_us`), `vectors` (`name`, `count`: interrupts), `disks` and `partitions`; an entry without a name is not there. `name_text(&entry.name)` is a name as text. Loads are differences between two readings.
