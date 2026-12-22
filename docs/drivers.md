@@ -34,7 +34,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **3.3 Text:** turning keys into characters is a separate step for whoever wants text, and holds the state of the modifiers. It is in `nuggets/keys`, for the monitor and programs alike.
 - **3.4 Reader:** one thread, which passes everything to the desktop (Nuggets 10). Without a screen the monitor reads it.
 
-## 4 Screen
+## 4 Display
 
 - **4.1 Mode:** the one the firmware chose. It is the display's own on any current machine.
 - **4.2 Cells:** the console is a grid of characters with a foreground and a background color. Its size follows from the resolution: glyphs are scaled by the height divided by 600, rounded, and at least by 1. With a desktop the grid is as large as the monitor's window (Nuggets 10.7).
@@ -52,7 +52,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 ## 6 USB storage
 
 - **6.1** Bulk-Only Transport with transparent SCSI commands, one command at a time. A disk goes to `block` like any other.
-- **6.2** The only commands sent are those that ask and those that read. None that writes, formats or ejects is in the source.
+- **6.2** The only commands sent are those that ask, read, write and flush. None that formats or ejects is in the source. A write gets here only through `block.write`, so only on a partition of our own type (13).
 - **6.3** Every answer is checked: signature, tag, residue. A stall that cuts the data short is cleared and the status read; after a bad answer or none, the device gets the reset recovery its specification describes. A command that fails is tried once more.
 - **6.4** A unit that is not ready, such as a card reader without a card, is asked again every second and holds up nothing else.
 
@@ -106,6 +106,6 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 ## 13 Writing to disks
 
 - **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
-- **13.2** Only NVMe disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
+- **13.2** NVMe and USB disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
 - **13.3** `odin run meta -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
 - **13.4** A line in the monitor saves with `>` (Nuggets 12.8). The file is there once all of it has arrived.

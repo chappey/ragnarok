@@ -38,7 +38,8 @@ STATUS_PASSED    :: u8(0)
 STATUS_FAILED    :: u8(1)
 
 // Operation codes. SCSI Commands Reference Manual (Seagate 100293068) J, 3.53, 3.37, 3.6, 3.22,
-// 3.16, 3.18 and 3.23. All of them ask or read. Drivers 6.2
+// 3.16, 3.18, 3.23, 3.60, 3.62 and 3.51. The last three change a disk, and only block.write gets
+// there. Drivers 6.2
 TEST_UNIT_READY  :: u8(0x00)
 REQUEST_SENSE    :: u8(0x03)
 INQUIRY          :: u8(0x12)
@@ -47,12 +48,15 @@ READ_10          :: u8(0x28)
 READ_16          :: u8(0x88)
 SERVICE_ACTION   :: u8(0x9E) // with the next, READ CAPACITY (16)
 READ_CAPACITY_16 :: u8(0x10)
+WRITE_10         :: u8(0x2A)
+WRITE_16         :: u8(0x8A)
+SYNCHRONIZE_CACHE_10 :: u8(0x35)
 
 SENSE_BYTES   :: 18 // fixed format. SCSI Commands Reference Manual J, 2.4.1.2
 INQUIRY_BYTES :: 36 // SCSI Commands Reference Manual J, 3.6.2; the first byte is 0 for a disk
 
-// SCSI Commands Reference Manual J, 3.16
-Read_Command_10 :: struct #packed {
+// SCSI Commands Reference Manual J, 3.16, 3.60 and 3.51
+Block_Command_10 :: struct #packed {
 	code:    u8,
 	flags:   u8,
 	lba:     u32be,
@@ -60,10 +64,10 @@ Read_Command_10 :: struct #packed {
 	blocks:  u16be,
 	control: u8,
 }
-#assert(size_of(Read_Command_10) == 10)
+#assert(size_of(Block_Command_10) == 10)
 
-// SCSI Commands Reference Manual J, 3.18
-Read_Command_16 :: struct #packed {
+// SCSI Commands Reference Manual J, 3.18 and 3.62
+Block_Command_16 :: struct #packed {
 	code:    u8,
 	flags:   u8,
 	lba:     u64be,
@@ -71,7 +75,7 @@ Read_Command_16 :: struct #packed {
 	group:   u8,
 	control: u8,
 }
-#assert(size_of(Read_Command_16) == 16)
+#assert(size_of(Block_Command_16) == 16)
 
 // SCSI Commands Reference Manual J, 3.23.1
 Capacity_Command_16 :: struct #packed {
