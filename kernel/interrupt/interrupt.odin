@@ -171,10 +171,11 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 	return false
 }
 
-// What a device must write, and where, to raise the vector on this core: edge, fixed delivery.
+// What a device must write, and where, to raise the vector on a core: edge, fixed delivery. The
+// core is an index into g_cores, and its APIC ID must fit in 8 bits.
 // Intel SDM vol. 3, 13.11.1 and 13.11.2
-message :: proc "contextless" (vector: u8) -> (address: u64, data: u32) {
-	return 0xFEE0_0000 | u64(arch.apic_id() & 0xFF) << 12, u32(vector)
+message :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data: u32) {
+	return 0xFEE0_0000 | u64(g_cores[core] & 0xFF) << 12, u32(vector)
 }
 
 @(export, link_name="interrupt_handler")

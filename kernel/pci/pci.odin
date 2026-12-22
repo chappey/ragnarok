@@ -1,6 +1,6 @@
 /*
 Finds PCI devices and reads their configuration. Others call init once, look
-through g_devs, then use enable_mmio_dma, bar_map and msix_enable.
+through g_devs, then use enable_mmio_dma, bar_map and msix_enable, or msix_open and msix_route.
 */
 package pci
 
@@ -73,39 +73,60 @@ capability_find :: proc "contextless" (dev: ^Device, id: u8) -> (offset: u64, ok
 	return
 }
 
-// Sends the device's first message to the vector on this core, and keeps the others masked. A
-// device without MSI-X gets its one message of plain MSI.
+// A device's table of messages, with MSI-X turned on.
+Msix :: struct {
+	table:   u64,
+	entries: int,
+}
+
+// Turns MSI-X on with every entry masked.
 // xHCI 1.2, 5.2.8.2 and 5.2.8.5 (the table); NVMe over PCIe 1.4, 3.8.4 (the registers)
-msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
-	if vector == 0 {
-		return false
-	}
-	capability, ok := capability_find(dev, 0x11)
-	if !ok {
-		return msi_enable(dev, vector)
-	}
+msix_open :: proc "contextless" (dev: ^Device) -> (m: Msix, ok: bool) {
+	capability := capability_find(dev, 0x11) or_return
 	control := arch.config_read32(dev.config + capability)
 	place := arch.config_read32(dev.config + capability + 4)
 	registers := bar_map(dev, u8(place & 7)) if place & 7 < 6 else 0
 	if registers == 0 {
-		return false
+		return
 	}
 	table := registers + u64(place &~ 7)
 	entries := u64((control >> 16) & 0x7FF) + 1
 	if !memory.is_mapped(table, entries * 16) {
-		return false
+		return
 	}
 
 	arch.config_write32(dev.config + capability, control | 1 << 31 | 1 << 30) // on, all masked
 	for entry in 0 ..< entries {
 		arch.mmio_write32(table + entry * 16 + 12, 1)
 	}
-	address, data := interrupt.message(vector)
-	arch.mmio_write32(table, u32(address))
-	arch.mmio_write32(table + 4, u32(address >> 32))
-	arch.mmio_write32(table + 8, data)
-	arch.mmio_write32(table + 12, 0)
 	arch.config_write32(dev.config + capability, (control | 1 << 31) &~ (1 << 30))
+	return {table, int(entries)}, true
+}
+
+// Sends the messages of one entry to the vector on a core, by its index in interrupt.g_cores.
+msix_route :: proc "contextless" (m: Msix, entry: int, vector: u8, core: u32) {
+	if entry < 0 || entry >= m.entries {
+		return
+	}
+	address, data := interrupt.message(vector, core)
+	at := m.table + u64(entry) * 16
+	arch.mmio_write32(at, u32(address))
+	arch.mmio_write32(at + 4, u32(address >> 32))
+	arch.mmio_write32(at + 8, data)
+	arch.mmio_write32(at + 12, 0)
+}
+
+// Sends the device's first message to the vector on this core, and keeps the others masked. A
+// device without MSI-X gets its one message of plain MSI.
+msix_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
+	if vector == 0 {
+		return false
+	}
+	if _, ok := capability_find(dev, 0x11); !ok {
+		return msi_enable(dev, vector)
+	}
+	m := msix_open(dev) or_return
+	msix_route(m, 0, vector, arch.core().index)
 	return true
 }
 
@@ -119,7 +140,7 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	}
 	control := arch.config_read32(dev.config + capability)
 	wide := control & (1 << 23) != 0
-	address, data := interrupt.message(vector)
+	address, data := interrupt.message(vector, arch.core().index)
 	arch.config_write32(dev.config + capability + 4, u32(address))
 	if wide {
 		arch.config_write32(dev.config + capability + 8, u32(address >> 32))
