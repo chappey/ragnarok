@@ -51,4 +51,4 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 - [Security](docs/security.md): who is trusted with what, and why it holds
 - [Services](docs/services.md): the programs of the system, and how programs talk to each other
 - [Style](docs/style.md): how code and commits are written
-- Editors: [OLS](docs/editors/ols.md) and [Helix](docs/editors/helix.md)
+- Setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
