@@ -8,25 +8,30 @@ PATH_MOST    :: proto.PATH_BYTES_MOST
 NAME_MOST    :: proto.NAME_BYTES_MOST
 TOP          :: -1 // where g_at is when the list is of the folders that were given
 
-Text :: struct {
+// Of an entry, or one that is being typed.
+Name :: struct {
 	bytes: [NAME_MOST]u8,
 	count: int,
 }
 
 Entry :: struct {
-	name:      Text,
+	name:      Name,
 	size:      u64,
 	is_folder: bool,
 }
 
-g_at: int
-g_path: [PATH_MOST]u8
-g_path_count, g_count, g_shown_count, g_picked, g_top: int
+g_at: int // which of the folders that were given, or TOP
+g_path: [PATH_MOST]u8 // in that folder
+g_path_count: int
 g_entries: [ENTRIES_MOST]Entry
-g_more: bool
-// The entries in the order of the list, and those of them that pass the filter.
-g_order, g_shown: [ENTRIES_MOST]u16
-g_filter: Text
+g_count: int
+g_more: bool // there are entries that found no room
+g_order: [ENTRIES_MOST]u16 // the entries in the order of the list
+g_shown: [ENTRIES_MOST]u16 // those of them that pass the filter
+g_shown_count: int
+g_picked: int // in g_shown
+g_top: int // the first in sight
+g_filter: Name
 g_message: [512]u8
 g_message_count: int
 
@@ -38,13 +43,13 @@ message_set :: proc "contextless" (parts: ..string) {
 	}
 }
 
-text_string :: proc "contextless" (text: ^Text) -> string {
-	return string(text.bytes[:text.count])
+name_string :: proc "contextless" (name: ^Name) -> string {
+	return string(name.bytes[:name.count])
 }
 
 // Cut to the length that a name can have.
-text_of :: proc "contextless" (s: string) -> (text: Text) {
-	text.count = copy(text.bytes[:], s)
+name_of :: proc "contextless" (text: string) -> (name: Name) {
+	name.count = copy(name.bytes[:], text)
 	return
 }
 
@@ -79,7 +84,7 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 	digits: [20]u8
 	count := copy(full[:], proto.format_u64(&digits, u64(folder.files.volume)))
 	count += copy(full[count:], ":/")
-	root := string(folder.root[:min(int(folder.root_count), len(folder.root))])
+	root := string(folder.root[:folder.root_count])
 	count += copy(full[count:], root)
 	if root != "" && path != "" {
 		count += copy(full[count:], "/")
@@ -88,38 +93,58 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 	return string(full[:count])
 }
 
+// The folders that were given are the entries, in their order and with their whole paths.
+given_read :: proc "contextless" () {
+	for at in 0 ..< app.g_folder_count {
+		g_entries[at] = {
+			name      = name_of(path_full(at, "")),
+			is_folder = true,
+		}
+	}
+	g_count = app.g_folder_count
+}
+#assert(app.FOLDERS_MOST <= ENTRIES_MOST)
+
+entries_read :: proc "contextless" () {
+	folder := &app.g_folders[g_at]
+	if error := proto.fs_call(&folder.files, .Open, path_now()); error != .None {
+		message_set("Cannot read the folder: ", proto.fs_error_text(error))
+		return
+	}
+	for {
+		error := proto.fs_call(&folder.files, .Next)
+		if error == .Not_Found { // the end of the listing
+			return
+		}
+		if error != .None {
+			message_set("Cannot read the folder: ", proto.fs_error_text(error))
+			return
+		}
+		if g_count == ENTRIES_MOST {
+			g_more = true
+			return
+		}
+		channel := folder.channel
+		g_entries[g_count] = {
+			name      = name_of(string(channel.name[:min(channel.name_count, NAME_MOST)])),
+			size      = u64(channel.size),
+			is_folder = bool(channel.is_directory),
+		}
+		g_count += 1
+	}
+}
+
 // Reads the folder that g_at and g_path say, and picks the entry of that name,
 // or else the one at that place.
 folder_read :: proc "contextless" (pick: string, place := 0) {
 	// A copy, as it may be of an entry that is about to be overwritten.
-	kept := text_of(pick)
-	g_count, g_more = 0, false
+	kept := name_of(pick)
+	g_count = 0
+	g_more = false
 	if g_at == TOP {
-		for at in 0 ..< min(app.g_folder_count, ENTRIES_MOST) {
-			g_entries[g_count] = {name = text_of(path_full(at, "")), is_folder = true}
-			g_count += 1
-		}
+		given_read()
 	} else {
-		folder := &app.g_folders[g_at]
-		error := proto.fs_call(&folder.files, .Open, path_now())
-		opened := error == .None
-		for error == .None {
-			if error = proto.fs_call(&folder.files, .Next); error != .None {
-				break
-			}
-			if g_count == ENTRIES_MOST {
-				g_more = true
-				break
-			}
-			channel := folder.channel
-			count := clamp(int(channel.name_count), 0, NAME_MOST)
-			g_entries[g_count] = {text_of(string(channel.name[:count])), u64(channel.size), bool(channel.is_directory)}
-			g_count += 1
-		}
-		// .Not_Found ends a listing, but from .Open it says that the folder is gone.
-		if error != .None && (!opened || error != .Not_Found) {
-			message_set("Cannot read the folder: ", proto.fs_error_text(error))
-		}
+		entries_read()
 	}
 	for i in 0 ..< g_count {
 		g_order[i] = u16(i)
@@ -127,23 +152,31 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	if g_at != TOP {
 		order_sort()
 	}
-	g_picked, g_top, g_shown_count = 0, 0, 0
+	g_picked = 0
+	g_top = 0
+	g_shown_count = 0
 	filter_apply()
 	g_picked = clamp(place, 0, max(g_shown_count - 1, 0))
 	for index in 0 ..< g_shown_count {
-		if text_string(&g_entries[g_shown[index]].name) == text_string(&kept) {
+		if name_string(&g_entries[g_shown[index]].name) == name_string(&kept) {
 			g_picked = index
 			break
 		}
 	}
 }
 
+// The same for another folder than before, or one where a filter could hide what is picked.
+folder_show :: proc "contextless" (pick: string, place := 0) {
+	g_filter.count = 0
+	folder_read(pick, place)
+}
+
 folder_reread :: proc "contextless" () {
-	kept: Text
+	kept: Name
 	if g_shown_count > 0 {
 		kept = picked_entry().name
 	}
-	folder_read(text_string(&kept), g_picked)
+	folder_read(name_string(&kept), g_picked)
 }
 
 byte_lower :: proc "contextless" (b: u8) -> u8 {
@@ -155,7 +188,7 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 	if a.is_folder != b.is_folder {
 		return a.is_folder
 	}
-	x, y := text_string(&a.name), text_string(&b.name)
+	x, y := name_string(&a.name), name_string(&b.name)
 	for i in 0 ..< min(len(x), len(y)) {
 		if byte_lower(x[i]) != byte_lower(y[i]) {
 			return byte_lower(x[i]) < byte_lower(y[i])
@@ -191,12 +224,12 @@ name_has :: proc "contextless" (name, part: string) -> bool {
 }
 
 filter_apply :: proc "contextless" () {
-	part := text_string(&g_filter)
+	part := name_string(&g_filter)
 	// The picked entry stays picked if it passes.
 	was := int(g_shown[g_picked]) if g_picked < g_shown_count else -1
 	g_shown_count = 0
 	for index in g_order[:g_count] {
-		if name_has(text_string(&g_entries[index].name), part) {
+		if name_has(name_string(&g_entries[index].name), part) {
 			if int(index) == was {
 				g_picked = g_shown_count
 			}
@@ -225,11 +258,10 @@ picked_open :: proc "contextless" () {
 	entry := picked_entry()
 	if g_at == TOP {
 		g_at = int(g_shown[g_picked])
-		g_filter.count = 0
-		folder_read("")
+		folder_show("")
 		return
 	}
-	path, ok := path_join(text_string(&entry.name))
+	path, ok := path_join(name_string(&entry.name))
 	if !ok {
 		return
 	}
@@ -243,8 +275,7 @@ picked_open :: proc "contextless" () {
 		return
 	}
 	g_path_count = copy(g_path[:], path)
-	g_filter.count = 0
-	folder_read("")
+	folder_show("")
 }
 
 folder_leave :: proc "contextless" () {
@@ -253,15 +284,13 @@ folder_leave :: proc "contextless" () {
 		for slash >= 0 && g_path[slash] != '/' {
 			slash -= 1
 		}
-		left := text_of(path_now()[slash + 1:])
+		left := name_of(path_now()[slash + 1:])
 		g_path_count = max(slash, 0)
-		g_filter.count = 0
-		folder_read(text_string(&left))
+		folder_show(name_string(&left))
 	} else if g_at != TOP && app.g_folder_count > 1 {
 		left := g_at
 		g_at = TOP
-		g_filter.count = 0
-		folder_read("", left)
+		folder_show("", left)
 	}
 }
 
@@ -285,12 +314,13 @@ file_open :: proc "contextless" (path: string) {
 change_allowed :: proc "contextless" () -> bool {
 	if g_at == TOP {
 		message_set("Open a folder first")
-	} else if !app.g_folders[g_at].files.writable {
-		message_set("This folder can only be read")
-	} else {
-		return true
+		return false
 	}
-	return false
+	if !app.g_folders[g_at].files.writable {
+		message_set("This folder can only be read")
+		return false
+	}
+	return true
 }
 
 // False, with the reason in the status line, if that cannot be the name of anything.
@@ -313,24 +343,22 @@ folder_change :: proc "contextless" (op: proto.Fs_Op, entry, name, failed: strin
 }
 
 folder_make :: proc "contextless" () {
-	name := text_string(&g_input)
+	name := name_string(&g_input)
 	if name_usable(name) && folder_change(.Make_Directory, name, "", "Cannot make it: ") {
-		g_filter.count = 0
-		folder_read(name)
+		folder_show(name)
 	}
 }
 
 picked_rename :: proc "contextless" () {
-	name := text_string(&g_input)
-	old := text_string(&picked_entry().name)
+	name := name_string(&g_input)
+	old := name_string(&picked_entry().name)
 	if name != old && name_usable(name) && folder_change(.Rename, old, name, "Cannot rename: ") {
-		g_filter.count = 0
-		folder_read(name)
+		folder_show(name)
 	}
 }
 
 picked_remove :: proc "contextless" () {
-	if folder_change(.Remove, text_string(&picked_entry().name), "", "Cannot remove: ") {
+	if folder_change(.Remove, name_string(&picked_entry().name), "", "Cannot remove: ") {
 		folder_reread()
 	}
 }

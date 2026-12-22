@@ -5,6 +5,10 @@ package files
 import "lib:app"
 import "lib:proto"
 
+// Without a text. HID Usage Tables 1.7, 10
+KEY_PAGE_UP   :: 0x4B
+KEY_PAGE_DOWN :: 0x4E
+
 // What the keys go to: the list, or a line that is being typed or answered.
 Mode :: enum {
 	List,
@@ -15,7 +19,7 @@ Mode :: enum {
 }
 
 g_mode: Mode
-g_input: Text
+g_input: Name
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
@@ -54,7 +58,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 key_take :: proc "contextless" (key: u8, code: int) {
 	page := max(list_height() / 2, 1)
-	if key == 0 && code != 0x4B && code != 0x4E {
+	if key == 0 && code != KEY_PAGE_UP && code != KEY_PAGE_DOWN {
 		return
 	}
 	g_message_count = 0
@@ -63,27 +67,29 @@ key_take :: proc "contextless" (key: u8, code: int) {
 		return
 	}
 	switch code {
-	case 0x4B: list_move(-page)
-	case 0x4E: list_move(page)
+	case KEY_PAGE_UP:   list_move(-page)
+	case KEY_PAGE_DOWN: list_move(page)
 	}
 	switch key {
-	case 'j', 0x0E: list_move(1)
-	case 'k', 0x10: list_move(-1)
-	case 0x04: list_move(page)
-	case 0x15: list_move(-page)
-	case 'g': list_move(-ENTRIES_MOST)
-	case 'G': list_move(ENTRIES_MOST)
+	case 'j', 0x0E:       list_move(1)
+	case 'k', 0x10:       list_move(-1)
+	case 0x04:            list_move(page)
+	case 0x15:            list_move(-page)
+	case 'g':             list_move(-ENTRIES_MOST)
+	case 'G':             list_move(ENTRIES_MOST)
 	case 'h', 0x02, 0x08: folder_leave()
 	case 'l', 0x06, '\n': picked_open()
-	case '/': g_mode = .Filter
-	case 'r': folder_reread()
+	case '/':             g_mode = .Filter
+	case 'r':             folder_reread()
 	case 'n':
 		if change_allowed() {
-			g_mode, g_input.count = .Make, 0
+			g_mode = .Make
+			g_input.count = 0
 		}
 	case 'R':
 		if change_allowed() && g_shown_count > 0 {
-			g_mode, g_input = .Rename, picked_entry().name
+			g_mode = .Rename
+			g_input = picked_entry().name
 		}
 	case 'D':
 		if change_allowed() && g_shown_count > 0 {
@@ -113,7 +119,7 @@ line_key :: proc "contextless" (key: u8) {
 		mode := g_mode
 		g_mode = .List
 		#partial switch mode {
-		case .Make: folder_make()
+		case .Make:   folder_make()
 		case .Rename: picked_rename()
 		}
 		return
