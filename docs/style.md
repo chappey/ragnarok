@@ -7,7 +7,8 @@ Older files predate this page. Bring a file into line when you change it for ano
 ## Memory and data
 
 - **No heap.** The kernel builds with an allocator that panics, so a hidden allocation stops it.
-- **Fixed tables and pools**, each with a named capacity whose comment says where the number comes from. Decide what "full" means at every one of them.
+- **Capacities are computed at boot** from the machine and never change. Say where each number comes from, and decide what "full" means.
+- How memory is grouped and which data structures exist is in [foundations.md](foundations.md).
 - Refer to a pool's rows by index and generation, never by a pointer that can go stale.
 - Zero is a valid start for every struct, and index 0 means none.
 

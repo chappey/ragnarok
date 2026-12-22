@@ -56,7 +56,7 @@ A package imports only packages above it in this table. `arch` and `base` exist;
 | Package | Holds | Follows |
 |---|---|---|
 | `arch` | CPU instructions, descriptor tables, page table entries, interrupt entry, the TSC, the local APIC | AMD64 APM |
-| `base` | The library below, the log, COM1 | PC16550D |
+| `base` | The data structures, the log, COM1 | PC16550D |
 | `uefi` | Boot services, the memory map, the framebuffer handover | UEFI |
 | `acpi` | Table discovery and parsing, power-off | ACPI |
 | `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |
@@ -79,25 +79,7 @@ Rules that keep a package independent:
 
 ## The base library
 
-The kernel uses neither `core` nor `vendor`, so it needs its own library. It stays small, because Odin already has slices, generics, tagged unions, bit fields, bit sets and byte-order types.
-
-**Nothing in it allocates or grows.** The caller supplies the storage or fixes the capacity, and every insertion can report that it is full.
-
-| Type | For |
-|---|---|
-| `Reader` | Bounds-checked reads through bytes we do not trust: ACPI tables, USB descriptors, GPT |
-| `Pool` | Fixed rows named by index and generation: devices, threads, processes, handles |
-| `Ring` | One producer, one consumer: key events, the log, work passed between cores |
-| `Bitmap` | Find and claim free bits: interrupt vectors, controller slots, process IDs |
-| `List` | Links stored in the items: run queues, wait queues, least-recently-used order |
-| `Tree` | An ordered tree, links stored in the items: address ranges, timers by deadline |
-| `Map` | A fixed hash table: the page cache, names |
-| `Lock` | A ranked spinlock that keeps interrupts off while it is held |
-| `print` | Formatting to the log, the screen or a buffer |
-
-NVMe and xHCI queues are not `Ring`s. A phase or cycle bit tells their entries apart, and their specifications fix the details, so each stays with its driver.
-
-A type is added with its first user, never ahead of one.
+The kernel uses neither `core` nor `vendor`, so `base` holds the few data structures it needs. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
 
 ## Tools
 
