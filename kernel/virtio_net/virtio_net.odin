@@ -7,7 +7,7 @@ package virtio_net
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:pci"
 import "kernel:thread"
@@ -52,7 +52,7 @@ open :: proc "contextless" (receive, send: ^[SLOTS]Slot, arrived: ^thread.Event)
 		if dev.vendor_id == VENDOR && (dev.device_id == DEVICE || dev.device_id == DEVICE_TRANSITIONAL) {
 			mac, ok = card_start(&dev, {.Receive = receive, .Send = send}, arrived)
 			if !ok {
-				klib.log_line("WARN", "virtio-net: the card does not start")
+				log.line("WARN", "virtio-net: the card does not start")
 			}
 			return
 		}

@@ -1,4 +1,4 @@
-package klib
+package dsa
 
 import "base:intrinsics"
 

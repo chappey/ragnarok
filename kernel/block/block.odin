@@ -5,7 +5,7 @@ and unregister. Everyone else holds a Disk, which does no harm once its disk has
 package block
 
 import "base:intrinsics"
-import "kernel:klib"
+import "kernel:arch"
 import "kernel:thread"
 import "kernel:uefi"
 
@@ -42,13 +42,13 @@ Row :: struct {
 g_rows: [DISKS_MOST]Row
 g_changed: thread.Event // raised when a disk has come or gone
 @(private)
-g_lock := klib.Lock{rank = .Queue} // for the rows and the partitions
+g_lock := arch.Lock{rank = .Queue} // for the rows and the partitions
 
 // Adds a disk and its partitions. Not ok when there is no room. It reads from the disk.
 register :: proc "contextless" (device: Device) -> (disk: Disk, ok: bool) {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		for &row, i in g_rows {
 			if row.generation & 1 == 0 && row.readers == 0 && row.generation < max(u32) - 1 {
 				row.device = device
@@ -69,8 +69,8 @@ register :: proc "contextless" (device: Device) -> (disk: Disk, ok: bool) {
 unregister :: proc "contextless" (disk: Disk) {
 	row := &g_rows[disk.row]
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		if row.generation != disk.generation {
 			return
 		}
@@ -120,8 +120,8 @@ enter :: proc "contextless" (disk: Disk) -> (row: ^Row, ok: bool) {
 		return
 	}
 	row = &g_rows[disk.row]
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if disk.generation & 1 == 0 || row.generation != disk.generation {
 		return
 	}
@@ -141,8 +141,8 @@ buffer_allow :: proc "contextless" (start, bytes: u64) {
 
 // The disk that is in a row now. Rows are numbered from 0 to DISKS_MOST - 1.
 disk_at :: proc "contextless" (row: u64) -> (disk: Disk, device: Device, ok: bool) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if row >= DISKS_MOST || g_rows[row].generation & 1 == 0 {
 		return
 	}

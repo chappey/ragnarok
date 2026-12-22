@@ -2,7 +2,7 @@ package memory
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
 
 /*
 Every page of RAM that the firmware left us, a bit for each. The boot arena grows up from the bottom of
@@ -20,7 +20,7 @@ g_page_runs:   [RAM_RUNS_MOST]Page_Run
 @(private)
 g_page_count:  int // runs in use
 @(private)
-g_pages_lock := klib.Lock{rank = .Memory} // for the bits, the count and the boot arena
+g_pages_lock := arch.Lock{rank = .Memory} // for the bits, the count and the boot arena
 
 g_pages_free: u64
 g_pages_all:  u64
@@ -67,8 +67,8 @@ pages_init :: proc "contextless" () {
 // Returns zeroed pages that follow one another, or 0 if there are none.
 pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 	{
-		interrupts := klib.lock(&g_pages_lock)
-		defer klib.unlock(&g_pages_lock, interrupts)
+		interrupts := arch.lock(&g_pages_lock)
+		defer arch.unlock(&g_pages_lock, interrupts)
 		if count == 0 || count > g_pages_free {
 			return 0
 		}
@@ -88,8 +88,8 @@ pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 @(private)
 pages_gather :: proc "contextless" (into: []u64) -> bool {
 	{
-		interrupts := klib.lock(&g_pages_lock)
-		defer klib.unlock(&g_pages_lock, interrupts)
+		interrupts := arch.lock(&g_pages_lock)
+		defer arch.unlock(&g_pages_lock, interrupts)
 		if u64(len(into)) > g_pages_free {
 			return false
 		}
@@ -124,8 +124,8 @@ pages_take :: proc "contextless" (start, count: u64) {
 
 // Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.
 pages_free :: proc "contextless" (start, count: u64) {
-	interrupts := klib.lock(&g_pages_lock)
-	defer klib.unlock(&g_pages_lock, interrupts)
+	interrupts := arch.lock(&g_pages_lock)
+	defer arch.unlock(&g_pages_lock, interrupts)
 	pages_mark(start, count, false)
 }
 
@@ -168,9 +168,7 @@ pages_mark :: proc "contextless" (start, count: u64, taken: bool) {
 		}
 		break
 	}
-	klib.g_locks_on = false
-	klib.serial_puts("Memory: a page is taken or freed twice\n")
-	arch.trap()
+	arch.stop("A page is taken or freed twice")
 }
 
 // Returns the address of zeroed pages that follow one another, ready for a device.
@@ -188,11 +186,11 @@ boot_push :: proc "contextless" ($T: typeid, count: int) -> []T {
 boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
 	bytes: []u8
 	{
-		interrupts := klib.lock(&g_pages_lock)
-		defer klib.unlock(&g_pages_lock, interrupts)
+		interrupts := arch.lock(&g_pages_lock)
+		defer arch.unlock(&g_pages_lock, interrupts)
 		a := &g_boot_arena
 		before := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
-		bytes = klib.arena_reserve(a, size, align)
+		bytes = dsa.arena_reserve(a, size, align)
 		after := (a.used + PAGE_SIZE - 1) / PAGE_SIZE
 		if after > before && g_pages_all != 0 {
 			pages_mark(u64(uintptr(raw_data(a.memory))) + u64(before) * PAGE_SIZE, u64(after - before), true)

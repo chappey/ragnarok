@@ -4,8 +4,9 @@ package usb
 // USB disks: Bulk-Only Transport with SCSI commands, each unit a disk of block. A
 // device has one mutex, one command at a time and one buffer for its data. Drivers 6
 
-import "kernel:klib"
 import "kernel:block"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:thread"
 
 BOUNCE_BYTES :: 64 * 1024 // the most one bulk transfer may carry. Drivers 2.3
@@ -59,23 +60,23 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	interface: u8
 	into, out: Bulk_Endpoint
 	last: ^Bulk_Endpoint // the one a companion descriptor would belong to
-	r := klib.Reader{data = configuration}
+	r := dsa.Reader{data = configuration}
 	for r.at < len(r.data) {
 		start := r.at
-		length := int(klib.reader_read(&r, u8))
-		type := klib.reader_read(&r, u8)
-		if length < 2 || !klib.reader_skip(&r, length - 2) {
+		length := int(dsa.reader_read(&r, u8))
+		type := dsa.reader_read(&r, u8)
+		if length < 2 || !dsa.reader_skip(&r, length - 2) {
 			break
 		}
-		body := klib.Reader{data = configuration[start:][:length], at = 2}
+		body := dsa.Reader{data = configuration[start:][:length], at = 2}
 		switch type {
 		case DESCRIPTOR_INTERFACE: // USB 2.0, 9.6.5
-			number := klib.reader_read(&body, u8)
-			alternate := klib.reader_read(&body, u8)
-			klib.reader_skip(&body, 1)
-			class := klib.reader_read(&body, u8)
-			subclass := klib.reader_read(&body, u8)
-			protocol := klib.reader_read(&body, u8)
+			number := dsa.reader_read(&body, u8)
+			alternate := dsa.reader_read(&body, u8)
+			dsa.reader_skip(&body, 1)
+			class := dsa.reader_read(&body, u8)
+			subclass := dsa.reader_read(&body, u8)
+			protocol := dsa.reader_read(&body, u8)
 			inside = !found && !body.failed && alternate == 0 && class == CLASS_MASS_STORAGE &&
 			         subclass == SUBCLASS_SCSI && protocol == PROTOCOL_BULK_ONLY
 			if inside {
@@ -83,9 +84,9 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 			}
 			last = nil
 		case DESCRIPTOR_ENDPOINT: // USB 2.0, 9.6.6
-			address := klib.reader_read(&body, u8)
-			attributes := klib.reader_read(&body, u8)
-			packet := klib.reader_read(&body, u16) & 0x7FF
+			address := dsa.reader_read(&body, u8)
+			attributes := dsa.reader_read(&body, u8)
+			packet := dsa.reader_read(&body, u16) & 0x7FF
 			last = nil
 			if !inside || body.failed || attributes & 3 != 2 || address & 0xF == 0 || packet == 0 || packet > 1024 {
 				continue
@@ -97,7 +98,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 				last = endpoint
 			}
 		case DESCRIPTOR_ENDPOINT_COMPANION: // USB 3.2, 9.6.7
-			burst := klib.reader_read(&body, u8)
+			burst := dsa.reader_read(&body, u8)
 			if last != nil && !body.failed && d.route.speed >= .Super {
 				last.burst = min(burst, 15)
 			}
@@ -118,7 +119,7 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		return
 	}
 
-	s, bounce := device_push(d, Storage), klib.arena_push(&d.memory, BOUNCE_BYTES, BOUNCE_BYTES)
+	s, bounce := device_push(d, Storage), dsa.arena_push(&d.memory, BOUNCE_BYTES, BOUNCE_BYTES)
 	if s == nil || bounce == nil {
 		attach_failed(d.route, "no room for the disk")
 		return
@@ -201,14 +202,14 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	// The size in bytes must fit 64 bits.
 	if !ok || block_size < 512 || block_size > 4096 || block_size & (block_size - 1) != 0 ||
 	   last >= max(u64) / u64(block_size) {
-		klib.log_line("WARN", "USB: a disk has no usable size")
+		log.line("WARN", "USB: a disk has no usable size")
 		return
 	}
 	unit := &s.units[lun]
 	unit.storage, unit.lun = s, lun
 	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, storage_write, nil})
 	if !ok {
-		klib.log_line("WARN", "USB: no room for another disk")
+		log.line("WARN", "USB: no room for another disk")
 	}
 }
 
@@ -272,7 +273,7 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 			ok = storage_command(s, unit.lun, ([^]u8)(&command)[:size_of(command)], bytes, direction)
 		}
 		if !ok {
-			klib.log_line("WARN", "USB: a disk read failed" if direction == .In else "USB: a disk write failed")
+			log.line("WARN", "USB: a disk read failed" if direction == .In else "USB: a disk write failed")
 			return false
 		}
 		if direction == .In {
@@ -353,7 +354,7 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 
 // Reset recovery. USB Mass Storage Class Bulk-Only Transport 1.0, 5.3.4
 storage_recover :: proc "contextless" (s: ^Storage) {
-	klib.log_line("WARN", "USB: resetting a disk")
+	log.line("WARN", "USB: resetting a disk")
 	request(s.device, 0x21, BULK_ONLY_RESET, 0, u16(s.interface))
 	endpoint_unhalt(s.device, s.into)
 	endpoint_unhalt(s.device, s.out)

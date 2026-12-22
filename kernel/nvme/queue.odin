@@ -6,10 +6,10 @@ package nvme
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:block"
+import "kernel:log"
 import "kernel:pci"
 import "kernel:thread"
-import "kernel:block"
 
 // A submission queue and its completion queue.
 @(private)
@@ -42,7 +42,7 @@ Slot :: struct {
 // An I/O queue pair with its interrupt. The lock covers queue, slots, leader and dead.
 @(private)
 Pair :: struct #align (64) {
-	lock:         klib.Lock,
+	lock:         arch.Lock,
 	queue:        Queue,
 	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
 	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
@@ -140,7 +140,7 @@ slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 // Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead.
 @(private)
 pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
-	interrupts := klib.lock(&p.lock)
+	interrupts := arch.lock(&p.lock)
 	dead := p.dead
 	if !dead && p.queued == 0 { // those who wait go first
 		id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
@@ -148,7 +148,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	if !dead && !ok {
 		p.queued += 1
 	}
-	klib.unlock(&p.lock, interrupts)
+	arch.unlock(&p.lock, interrupts)
 	if dead || ok {
 		return
 	}
@@ -157,7 +157,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	thread.mutex_lock(&p.gate)
 	defer thread.mutex_unlock(&p.gate)
 	for {
-		interrupts = klib.lock(&p.lock)
+		interrupts = arch.lock(&p.lock)
 		dead = p.dead
 		if !dead {
 			id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
@@ -165,7 +165,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 		if dead || ok {
 			p.queued -= 1
 		}
-		klib.unlock(&p.lock, interrupts)
+		arch.unlock(&p.lock, interrupts)
 		if dead || ok {
 			return
 		}
@@ -202,13 +202,13 @@ NVMe Base 2.4, 3.1.4 (CC.EN) and 3.7.2. Drivers 8.4
 */
 @(private)
 ctrl_stop :: proc "contextless" (c: ^Ctrl) {
-	klib.log_line("WARN", "Timeout: NVMe command; its disk is out of use")
+	log.line("WARN", "Timeout: NVMe command; its disk is out of use")
 	arch.mmio_write32(c.bar0 + 0x14, arch.mmio_read32(c.bar0 + 0x14) &~ 1)
-	klib.mmio_wait32("NVMe disable", c.bar0 + 0x1C, 1, 0, c.ready_ms)
+	log.mmio_wait32("NVMe disable", c.bar0 + 0x1C, 1, 0, c.ready_ms)
 	pci.dma_forbid(c.device)
 
 	for &p in c.pairs {
-		interrupts := klib.lock(&p.lock)
+		interrupts := arch.lock(&p.lock)
 		p.dead = true
 		for &slot in p.slots {
 			if slot.state == .Pending {
@@ -217,7 +217,7 @@ ctrl_stop :: proc "contextless" (c: ^Ctrl) {
 		}
 		thread.raise(&p.irq)
 		thread.raise(&p.freed)
-		klib.unlock(&p.lock, interrupts)
+		arch.unlock(&p.lock, interrupts)
 	}
 }
 
@@ -232,10 +232,10 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
 	slot := &p.slots[id]
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
-		interrupts := klib.lock(&p.lock)
+		interrupts := arch.lock(&p.lock)
 		pair_reap(p, id)
 		if slot.state == .Pending && !p.dead && arch.tsc_us() >= end {
-			klib.unlock(&p.lock, interrupts)
+			arch.unlock(&p.lock, interrupts)
 			ctrl_stop(c)
 			continue
 		}
@@ -258,14 +258,14 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
 					}
 				}
 			}
-			klib.unlock(&p.lock, interrupts)
+			arch.unlock(&p.lock, interrupts)
 			return
 		}
 		if p.leader == 0 {
 			p.leader = id + 1
 		}
 		lead := p.leader == id + 1
-		klib.unlock(&p.lock, interrupts)
+		arch.unlock(&p.lock, interrupts)
 		thread.wait(&p.irq if lead else &slot.done, end)
 	}
 }

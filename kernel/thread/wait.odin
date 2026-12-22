@@ -1,7 +1,6 @@
 package thread
 
 import "kernel:arch"
-import "kernel:klib"
 import "kernel:interrupt"
 
 // Says that something may have happened. It is remembered until somebody waits, so the order of
@@ -27,8 +26,8 @@ g_waits: []Wait
 
 // Wakes one waiting thread, or the next that comes. Interrupts may call it.
 raise :: proc "contextless" (e: ^Event) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	e.raised = e.forever || e.first == 0
 	for e.first != 0 {
 		id := e.first / WAITS_MOST
@@ -51,8 +50,8 @@ wait :: proc "contextless" (e: ^Event, deadline_us: u64 = 0) -> bool {
 // -1 also after a cancel, for those who allow that.
 wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel := false) -> int {
 	events := list[:min(len(list), WAITS_MOST)]
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	for e, i in events {
 		if e.raised {
 			e.raised = e.forever
@@ -109,8 +108,8 @@ vector_claim :: proc "contextless" (name: string, e: ^Event) -> u8 {
 }
 
 sleep_until :: proc "contextless" (us: u64) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	block(nil, us)
 }
 
@@ -126,8 +125,8 @@ Mutex :: struct {
 }
 
 mutex_lock :: proc "contextless" (m: ^Mutex) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if m.taken {
 		block(&m.waiting, 0)
 		if m.taken { // another was quicker, but not a second time
@@ -139,8 +138,8 @@ mutex_lock :: proc "contextless" (m: ^Mutex) {
 }
 
 mutex_unlock :: proc "contextless" (m: ^Mutex) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	// Handing it over every time would make all wait for the turn of each, and never end.
 	if m.passed_over > 0 {
 		m.passed_over -= 1

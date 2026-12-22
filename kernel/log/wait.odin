@@ -1,4 +1,4 @@
-package klib
+package log
 
 import "kernel:arch"
 
@@ -14,11 +14,11 @@ mmio_wait32 :: proc "contextless" (what: string, addr: u64, mask, want: u32, ms:
 		}
 		arch.pause()
 	}
-	log_prefix("WARN")
-	log_puts("Timeout: ")
-	log_puts(what)
-	log_puts(" after ")
-	log_put_u64(ms)
-	log_puts(" ms\n")
+	prefix("WARN")
+	puts("Timeout: ")
+	puts(what)
+	puts(" after ")
+	put_u64(ms)
+	puts(" ms\n")
 	return false
 }

@@ -1,6 +1,6 @@
 package task
 
-import "kernel:klib"
+import "kernel:arch"
 import "kernel:memory"
 import "kernel:thread"
 
@@ -31,7 +31,7 @@ Handle :: struct {
 
 // Guards all handle tables, all counts of references, and which threads a task has.
 @(private)
-g_lock := klib.Lock{rank = .Objects}
+g_lock := arch.Lock{rank = .Objects}
 @(private)
 g_events: []thread.Event // enough for every handle there can be, so one is always free
 @(private)
@@ -39,8 +39,8 @@ g_event_next: int
 
 @(private)
 event_new :: proc "contextless" () -> ^thread.Event {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	for _ in 0 ..< len(g_events) {
 		e := &g_events[g_event_next]
 		g_event_next = (g_event_next + 1) % len(g_events)
@@ -67,8 +67,8 @@ object_drop :: proc "contextless" (object: Object) {
 	pages: memory.Region
 	unused: ^Task
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		switch o in object {
 		case ^thread.Event:
 			o.refs -= 1
@@ -100,8 +100,8 @@ object_drop :: proc "contextless" (object: Object) {
 // The object behind a handle, if it is of that kind and has the rights, with one more reference.
 @(private)
 object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if handle >= HANDLES_MOST {
 		return nil, .Bad_Handle
 	}
@@ -120,8 +120,8 @@ object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Ri
 // Gives a task a handle, which takes over the caller's reference if there is room, or 0.
 @(private)
 handle_add :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> (handle: u64) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if object == nil || t.over {
 		return 0
 	}
@@ -138,8 +138,8 @@ handle_add :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> (
 handle_close :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 	object: Object
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		if handle >= HANDLES_MOST || t.handles[handle].object == nil {
 			return .Bad_Handle
 		}

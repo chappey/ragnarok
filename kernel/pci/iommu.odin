@@ -3,7 +3,8 @@ package pci
 import "base:intrinsics"
 import "kernel:acpi"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:thread"
 
@@ -100,7 +101,7 @@ commands_finish :: proc "contextless" () {
 	end := arch.tsc_us() + 1_000_000
 	for intrinsics.volatile_load(&m.done) != m.waits {
 		if arch.tsc_us() > end {
-			klib.log_line("WARN", "Timeout: IOMMU command")
+			log.line("WARN", "Timeout: IOMMU command")
 			return
 		}
 		arch.pause()
@@ -116,19 +117,19 @@ iommu_init :: proc "contextless" () {
 	flags: u8
 	registers: u64
 	for !table.failed && registers == 0 {
-		type := klib.reader_read(&table, u8)
-		flags = klib.reader_read(&table, u8)
-		length := int(klib.reader_read(&table, u16))
-		number = klib.reader_read(&table, u16)
-		klib.reader_skip(&table, 2)
-		address := klib.reader_read(&table, u64)
-		klib.reader_skip(&table, length - 16)
+		type := dsa.reader_read(&table, u8)
+		flags = dsa.reader_read(&table, u8)
+		length := int(dsa.reader_read(&table, u16))
+		number = dsa.reader_read(&table, u16)
+		dsa.reader_skip(&table, 2)
+		address := dsa.reader_read(&table, u64)
+		dsa.reader_skip(&table, length - 16)
 		if type == BLOCK_HARDWARE && !table.failed {
 			registers = address
 		}
 	}
 	if registers == 0 || !memory.device_map(registers, IOMMU_BYTES, .Uncached) {
-		klib.log_line("WARN", "No IOMMU: devices can reach all memory")
+		log.line("WARN", "No IOMMU: devices can reach all memory")
 		return
 	}
 	arch.mmio_write64(registers + CONTROL, 0) // the firmware may have used it
@@ -157,7 +158,7 @@ iommu_init :: proc "contextless" () {
 	}
 	commands_finish()
 	thread.start("iommu", events_run)
-	klib.log_line("INFO", "IOMMU on: devices reach only what is theirs")
+	log.line("INFO", "IOMMU on: devices reach only what is theirs")
 }
 
 // Says which device was refused what. At most once a second, so that none can flood the log.
@@ -171,18 +172,18 @@ events_run :: proc "contextless" () -> ! {
 		tail := arch.mmio_read64(m.registers + EVENT_TAIL)
 		if head != tail {
 			event := m.events[head / 16 % 256]
-			klib.log_prefix("WARN")
-			klib.log_puts("IOMMU: ")
+			log.prefix("WARN")
+			log.puts("IOMMU: ")
 			if event[0] >> 60 == EVENT_PAGE_FAULT {
-				klib.log_puts("a device may not touch ")
-				klib.log_put_hex(event[1])
+				log.puts("a device may not touch ")
+				log.put_hex(event[1])
 			} else {
-				klib.log_puts("event ")
-				klib.log_put_u64(event[0] >> 60)
+				log.puts("event ")
+				log.put_u64(event[0] >> 60)
 			}
-			klib.log_puts(", device ")
-			klib.log_put_hex(event[0] & 0xFFFF)
-			klib.log_putc('\n')
+			log.puts(", device ")
+			log.put_hex(event[0] & 0xFFFF)
+			log.putc('\n')
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
 		}
 		thread.sleep_ms(1000)

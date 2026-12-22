@@ -1,7 +1,7 @@
 package memory
 
 import "base:intrinsics"
-import "kernel:klib"
+import "kernel:arch"
 
 // Whole pages that programs map and pass on. `task` counts who still has one. Kernel ABI 3
 
@@ -22,7 +22,7 @@ g_regions:      []Region
 @(private)
 g_region_next:  int // where to look for a free row first
 @(private)
-g_regions_lock := klib.Lock{rank = .Memory}
+g_regions_lock := arch.Lock{rank = .Memory}
 
 // `most` must cover every handle and mapping there can be, so that a row is always left.
 regions_init :: proc "contextless" (most: int) {
@@ -128,8 +128,8 @@ region_copy :: proc "contextless" (to: ^Region, to_at: u64, from: ^Region, from_
 
 // A row for memory that the caller has, with one reference. Nil if all rows are in use.
 region_open :: proc "contextless" (start, pages: u64) -> ^Region {
-	interrupts := klib.lock(&g_regions_lock)
-	defer klib.unlock(&g_regions_lock, interrupts)
+	interrupts := arch.lock(&g_regions_lock)
+	defer arch.unlock(&g_regions_lock, interrupts)
 	for _ in 0 ..< len(g_regions) {
 		r := &g_regions[g_region_next]
 		g_region_next = (g_region_next + 1) % len(g_regions)

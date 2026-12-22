@@ -5,7 +5,8 @@ package usb
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:thread"
 
@@ -41,8 +42,8 @@ Device :: struct {
 	port:       u8, // of that hub or controller
 	number:     u8, // 0 until it has an address
 	route:      Route,
-	memory:     klib.Arena, // of a Device_Memory
-	state:      klib.Arena, // of a Device_State
+	memory:     dsa.Arena, // of a Device_Memory
+	state:      dsa.Arena, // of a Device_State
 	buffer:     []u8, // one page: control data first, then a report for each pipe
 	taken:      int, // bytes of the buffer
 	refused:    bool, // the controller did not do something it should be able to do
@@ -69,7 +70,7 @@ g_settled: thread.Event
 // Adds a controller that runs. Only before start.
 host_add :: proc "contextless" (host: ^Host) {
 	if g_host_count == HOSTS_MOST {
-		klib.log_line("WARN", "USB: no room for another controller")
+		log.line("WARN", "USB: no room for another controller")
 		return
 	}
 	g_hosts[g_host_count] = host
@@ -214,7 +215,7 @@ port_enter :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 		}
 	}
 	if d == nil {
-		klib.log_line("WARN", "USB: no room for another device")
+		log.line("WARN", "USB: no room for another device")
 		return false
 	}
 	// A device that does not start keeps its row, so nobody tries again until it is unplugged.
@@ -269,7 +270,7 @@ device_free :: proc "contextless" (d: ^Device) -> bool {
 			storage_end(d.storage)
 		}
 		if !d.host.release(d.host, d.number) {
-			klib.log_line("WARN", "USB: the controller keeps a device that has left")
+			log.line("WARN", "USB: the controller keeps a device that has left")
 			d^ = {used = true}
 			return false
 		}
@@ -281,7 +282,7 @@ device_free :: proc "contextless" (d: ^Device) -> bool {
 // Zeroed storage that lasts as long as the device, or nil.
 @(private)
 device_push :: proc "contextless" (d: ^Device, $T: typeid) -> ^T {
-	return (^T)(raw_data(klib.arena_push(&d.state, size_of(T), align_of(T))))
+	return (^T)(raw_data(dsa.arena_push(&d.state, size_of(T), align_of(T))))
 }
 
 // Opens an endpoint that sends reports.

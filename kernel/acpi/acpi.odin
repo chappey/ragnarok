@@ -6,7 +6,8 @@ and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs.
 package acpi
 
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:uefi"
 
 // Minimal ACPI RSDP/XSDT/FADT/DSDT parser for clean bare-metal S5 poweroff
@@ -28,9 +29,9 @@ g_ready:    bool
 g_timer_port: u16 // the power management timer, 0 when the machine has none
 
 // The tables' entries, or empty when the machine has none.
-g_mcfg: klib.Reader
-g_madt: klib.Reader
-g_ivrs: klib.Reader // what describes an AMD IOMMU
+g_mcfg: dsa.Reader
+g_madt: dsa.Reader
+g_ivrs: dsa.Reader // what describes an AMD IOMMU
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
 MADT_CORE     :: u8(0)
@@ -39,11 +40,11 @@ MADT_OVERRIDE :: u8(2)
 MADT_CORE_WIDE :: u8(9)
 
 // Takes the next entry off a copy of g_madt. Its reader starts after the type and the length.
-madt_next :: proc "contextless" (r: ^klib.Reader) -> (kind: u8, body: klib.Reader, ok: bool) {
+madt_next :: proc "contextless" (r: ^dsa.Reader) -> (kind: u8, body: dsa.Reader, ok: bool) {
 	start := r.at
-	kind = klib.reader_read(r, u8)
-	length := int(klib.reader_read(r, u8))
-	if length < 2 || !klib.reader_skip(r, length - 2) {
+	kind = dsa.reader_read(r, u8)
+	length := int(dsa.reader_read(r, u8))
+	if length < 2 || !dsa.reader_skip(r, length - 2) {
 		return
 	}
 	return kind, {data = r.data[start:][:length], at = 2}, true
@@ -61,7 +62,7 @@ sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
 // Checks a table's signature, length and checksum. The reader starts after the header.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#system-description-table-header
 @(private)
-table_open :: proc "contextless" (addr: u64, sig: string) -> (table: klib.Reader, ok: bool) {
+table_open :: proc "contextless" (addr: u64, sig: string) -> (table: dsa.Reader, ok: bool) {
 	if addr == 0 {
 		return
 	}
@@ -69,13 +70,13 @@ table_open :: proc "contextless" (addr: u64, sig: string) -> (table: klib.Reader
 	if string(bytes[:4]) != sig {
 		return
 	}
-	header := klib.Reader{data = bytes[:HEADER_BYTES], at = 4}
-	length := klib.reader_read(&header, u32)
+	header := dsa.Reader{data = bytes[:HEADER_BYTES], at = 4}
+	length := dsa.reader_read(&header, u32)
 	if length < HEADER_BYTES || length > TABLE_BYTES_MOST || !sum_is_zero(bytes[:length]) {
-		klib.log_prefix("WARN")
-		klib.log_puts("ACPI: corrupt table ")
-		klib.log_puts(sig)
-		klib.log_putc('\n')
+		log.prefix("WARN")
+		log.puts("ACPI: corrupt table ")
+		log.puts(sig)
+		log.putc('\n')
 		return
 	}
 	return {data = bytes[:length], at = HEADER_BYTES}, true
@@ -83,11 +84,11 @@ table_open :: proc "contextless" (addr: u64, sig: string) -> (table: klib.Reader
 
 // https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#data-objects-encoding
 @(private)
-read_sleep_type :: proc "contextless" (r: ^klib.Reader) -> (value: u16, ok: bool) {
-	switch klib.reader_read(r, u8) {
+read_sleep_type :: proc "contextless" (r: ^dsa.Reader) -> (value: u16, ok: bool) {
+	switch dsa.reader_read(r, u8) {
 	case 0x00: value = 0 // ZeroOp
 	case 0x01: value = 1 // OneOp
-	case 0x0A: value = u16(klib.reader_read(r, u8)) & 7 // BytePrefix
+	case 0x0A: value = u16(dsa.reader_read(r, u8)) & 7 // BytePrefix
 	case:      return
 	}
 	return value, !r.failed
@@ -96,7 +97,7 @@ read_sleep_type :: proc "contextless" (r: ^klib.Reader) -> (value: u16, ok: bool
 // Finds the \_S5 package by its bytes, as we have no AML interpreter.
 // https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html#system-s5-state-soft-off
 @(private)
-parse_s5 :: proc "contextless" (dsdt: klib.Reader) -> (typa, typb: u16, ok: bool) {
+parse_s5 :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool) {
 	aml := dsdt.data
 	for i in dsdt.at ..< len(aml) - 4 {
 		if string(aml[i:][:4]) != "_S5_" {
@@ -106,14 +107,14 @@ parse_s5 :: proc "contextless" (dsdt: klib.Reader) -> (typa, typb: u16, ok: bool
 		if aml[i - 1] != 0x08 && aml[i - 1] != '\\' && aml[i - 1] != '.' {
 			continue
 		}
-		r := klib.Reader{data = aml, at = i + 4}
-		if klib.reader_read(&r, u8) != 0x12 { // PackageOp
+		r := dsa.Reader{data = aml, at = i + 4}
+		if dsa.reader_read(&r, u8) != 0x12 { // PackageOp
 			continue
 		}
 		// PkgLength: the top 2 bits count the extra length bytes. NumElements follows it.
 		// https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#package-length-encoding
-		extra := int(klib.reader_read(&r, u8) >> 6)
-		klib.reader_skip(&r, extra + 1)
+		extra := int(dsa.reader_read(&r, u8) >> 6)
+		dsa.reader_skip(&r, extra + 1)
 		a, a_ok := read_sleep_type(&r)
 		if !a_ok {
 			continue
@@ -127,31 +128,31 @@ parse_s5 :: proc "contextless" (dsdt: klib.Reader) -> (typa, typb: u16, ok: bool
 // Reads a 12-byte Generic Address. The result is 0 unless it holds an I/O port we can use.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#generic-address-structure-gas
 @(private)
-read_port :: proc "contextless" (r: ^klib.Reader) -> u16 {
-	space := klib.reader_read(r, u8)
-	klib.reader_skip(r, 3)
-	address := klib.reader_read(r, u64)
+read_port :: proc "contextless" (r: ^dsa.Reader) -> u16 {
+	space := dsa.reader_read(r, u8)
+	dsa.reader_skip(r, 3)
+	address := dsa.reader_read(r, u64)
 	return u16(address) if space == 1 && address <= 0xFFFF else 0
 }
 
 // The 64-bit fields win over the 32-bit ones. Old tables end before them, so they read as 0.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#fixed-acpi-description-table-fadt
 @(private)
-parse_fadt :: proc "contextless" (table: klib.Reader) {
+parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	r := table
 	r.at = 40
-	dsdt := u64(klib.reader_read(&r, u32)) // DSDT
+	dsdt := u64(dsa.reader_read(&r, u32)) // DSDT
 	r.at = 64
-	pm1a := u16(klib.reader_read(&r, u32)) // PM1a_CNT_BLK
-	pm1b := u16(klib.reader_read(&r, u32)) // PM1b_CNT_BLK
+	pm1a := u16(dsa.reader_read(&r, u32)) // PM1a_CNT_BLK
+	pm1b := u16(dsa.reader_read(&r, u32)) // PM1b_CNT_BLK
 	r.at = 76
-	timer := u16(klib.reader_read(&r, u32)) // PM_TMR_BLK
+	timer := u16(dsa.reader_read(&r, u32)) // PM_TMR_BLK
 	if r.failed {
 		return
 	}
 	g_timer_port = timer
 	r.at = 140
-	if x_dsdt := klib.reader_read(&r, u64); x_dsdt != 0 {
+	if x_dsdt := dsa.reader_read(&r, u64); x_dsdt != 0 {
 		dsdt = x_dsdt
 	}
 	r.at = 172
@@ -178,10 +179,10 @@ parse_fadt :: proc "contextless" (table: klib.Reader) {
 
 // Walks a root table, whose entries are addresses of type T. True once it has found the FADT.
 @(private)
-walk_root :: proc "contextless" (root: klib.Reader, $T: typeid) -> (found: bool) {
+walk_root :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) {
 	r := root
 	for {
-		addr := u64(klib.reader_read(&r, T))
+		addr := u64(dsa.reader_read(&r, T))
 		if r.failed {
 			return
 		}
@@ -191,15 +192,15 @@ walk_root :: proc "contextless" (root: klib.Reader, $T: typeid) -> (found: bool)
 		}
 		if mcfg, ok := table_open(addr, "MCFG"); ok {
 			g_mcfg = mcfg
-			klib.reader_skip(&g_mcfg, 8) // reserved
+			dsa.reader_skip(&g_mcfg, 8) // reserved
 		}
 		if madt, ok := table_open(addr, "APIC"); ok {
 			g_madt = madt
-			klib.reader_skip(&g_madt, 8) // the APIC's address, and flags
+			dsa.reader_skip(&g_madt, 8) // the APIC's address, and flags
 		}
 		if ivrs, ok := table_open(addr, "IVRS"); ok {
 			g_ivrs = ivrs
-			klib.reader_skip(&g_ivrs, 12) // about all IOMMUs, and reserved
+			dsa.reader_skip(&g_ivrs, 12) // about all IOMMUs, and reserved
 		}
 	}
 }
@@ -227,10 +228,10 @@ init :: proc "contextless" (st: ^uefi.System_Table) {
 
 	// Revision 0 ends after 20 bytes; later ones add the XSDT.
 	revision := rsdp[15]
-	r := klib.Reader{data = rsdp[:36 if revision >= 2 else 20], at = 16}
-	rsdt_addr := u64(klib.reader_read(&r, u32))
-	klib.reader_skip(&r, 4) // Length
-	xsdt_addr := klib.reader_read(&r, u64)
+	r := dsa.Reader{data = rsdp[:36 if revision >= 2 else 20], at = 16}
+	rsdt_addr := u64(dsa.reader_read(&r, u32))
+	dsa.reader_skip(&r, 4) // Length
+	xsdt_addr := dsa.reader_read(&r, u64)
 
 	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && walk_root(xsdt, u64) {
 		return

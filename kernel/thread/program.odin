@@ -2,7 +2,6 @@ package thread
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
 import "kernel:interrupt"
 import "kernel:memory"
 
@@ -14,8 +13,8 @@ PROGRAM_THREADS_MOST :: 192 // our choice; each has a stack in the kernel from t
 
 // Starts a thread in a row that is free, under the program's page tables. 0 without room.
 program_start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, vspace: u64, argument: rawptr, begin: [3]u64) -> u32 {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	for id in g_programs_first ..< u32(len(g_threads)) {
 		t := &g_threads[id]
 		if t.state != .None {
@@ -31,20 +30,20 @@ program_start :: proc "contextless" (name: string, entry: proc "contextless" () 
 
 // Where the calling thread is to begin in its program.
 begin :: proc "contextless" () -> [3]u64 {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	return g_details[g_runs[arch.core().index].current].begin
 }
 
 current :: proc "contextless" () -> u32 {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	return g_runs[arch.core().index].current
 }
 
 // Ends the calling thread of a program. Its row is free once another thread has the core.
 end :: proc "contextless" () -> ! {
-	klib.lock(&g_lock)
+	arch.lock(&g_lock)
 	g_threads[g_runs[arch.core().index].current].state = .None
 	schedule()
 	arch.trap()
@@ -53,8 +52,8 @@ end :: proc "contextless" () -> ! {
 // Makes a thread enter the kernel soon if it runs, and return if it waits and may be cancelled, now and
 // from here on.
 cancel :: proc "contextless" (id: u32) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	t, d := &g_threads[id], &g_details[id]
 	d.cancelled = true
 	if t.state == .Waiting && d.can_cancel {
@@ -87,8 +86,8 @@ Tlb_Request :: enum u32 {
 shootdown :: proc "contextless" (vspace: u64, request: Tlb_Request) {
 	{
 		// A core that loads these tables later does so under the lock, and sees what has changed.
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		self := arch.core().index
 		if t := &g_threads[g_runs[self].current]; request == .Leave && t.vspace == vspace {
 			t.vspace = 0

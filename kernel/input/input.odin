@@ -4,7 +4,7 @@ events; one reader takes them with pop. Others call init before any driver start
 */
 package input
 
-import "kernel:klib"
+import "kernel:dsa"
 import "kernel:memory"
 import "kernel:thread"
 
@@ -37,7 +37,7 @@ Event :: union {
 }
 
 @(private)
-g_events: klib.Ring(Event)
+g_events: dsa.Ring(Event)
 
 g_arrived: ^thread.Event // raised for the one reader
 
@@ -47,10 +47,10 @@ init :: proc "contextless" (arrived: ^thread.Event) {
 }
 
 push :: proc "contextless" (event: Event) {
-	klib.ring_push(&g_events, event)
+	dsa.ring_push(&g_events, event)
 	thread.raise(g_arrived)
 }
 
 pop :: proc "contextless" () -> (event: Event, ok: bool) {
-	return klib.ring_pop(&g_events)
+	return dsa.ring_pop(&g_events)
 }

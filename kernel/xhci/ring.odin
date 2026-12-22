@@ -3,9 +3,9 @@ package xhci
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
-import "kernel:thread"
+import "kernel:log"
 import "kernel:memory"
+import "kernel:thread"
 import "kernel:usb"
 
 RING_TRBS :: u32(memory.PAGE_SIZE / size_of(TRB))
@@ -118,7 +118,7 @@ reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
 	if thread.wait(&reply.event, arch.tsc_us() + REPLY_MS * 1000) {
 		return true
 	}
-	klib.log_line("WARN", "Timeout: USB reply")
+	log.line("WARN", "Timeout: USB reply")
 	return false
 }
 
@@ -143,7 +143,7 @@ command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slo
 command_abort :: proc "contextless" (c: ^Controller) -> bool {
 	if arch.mmio_read32(c.operational + CRCR) & COMMAND_RUNNING != 0 {
 		arch.mmio_write64(c.operational + CRCR, u64(COMMAND_ABORT))
-		if !klib.mmio_wait32("USB command ring", c.operational + CRCR, COMMAND_RUNNING, 0, REPLY_MS) {
+		if !log.mmio_wait32("USB command ring", c.operational + CRCR, COMMAND_RUNNING, 0, REPLY_MS) {
 			c.lost = true // only a reset of the controller, with all its devices, would help
 			return false
 		}

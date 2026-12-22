@@ -1,7 +1,6 @@
-package klib
+package arch
 
 import "base:intrinsics"
-import "kernel:arch"
 
 // Keeps other cores, and interrupts on this one, out of a few instructions. Foundations 9
 
@@ -21,25 +20,33 @@ Lock :: struct {
 	rank:    Rank,
 }
 
+// Why this core stopped itself by a trap, for whoever shows that. "" if it did not.
+g_stop_reason: string
+
+// Ends all work after an error of the kernel in the lowest parts, where nothing can be logged.
+stop :: proc "contextless" (why: string) -> ! {
+	g_locks_on = false
+	g_stop_reason = why
+	trap()
+}
+
 // Off until each core knows itself, and again in a panic, when the holder may never let go.
 g_locks_on: bool
 
 // Returns whether interrupts were on, for unlock.
 lock :: proc "contextless" (l: ^Lock) -> (interrupts: bool) {
-	interrupts = arch.interrupts_off()
+	interrupts = interrupts_off()
 	if !g_locks_on {
 		return
 	}
-	c := arch.core()
+	c := core()
 	if c.ranks >> u32(l.rank) != 0 {
-		g_locks_on = false
-		serial_puts("Locks taken out of order\n")
-		arch.trap()
+		stop("Locks are taken out of order")
 	}
 	c.ranks |= 1 << u32(l.rank)
 	ticket := intrinsics.atomic_add_explicit(&l.next, 1, .Relaxed)
 	for intrinsics.atomic_load_explicit(&l.serving, .Acquire) != ticket {
-		arch.pause()
+		pause()
 	}
 	return
 }
@@ -47,9 +54,9 @@ lock :: proc "contextless" (l: ^Lock) -> (interrupts: bool) {
 unlock :: proc "contextless" (l: ^Lock, interrupts: bool) {
 	if g_locks_on {
 		intrinsics.atomic_store_explicit(&l.serving, l.serving + 1, .Release)
-		arch.core().ranks &~= 1 << u32(l.rank)
+		core().ranks &~= 1 << u32(l.rank)
 	}
 	if interrupts {
-		arch.sti()
+		sti()
 	}
 }

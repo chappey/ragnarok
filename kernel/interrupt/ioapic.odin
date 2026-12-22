@@ -2,7 +2,7 @@
 package interrupt
 
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
 import "kernel:memory"
 
 // 82093AA, 3.1 and 3.2
@@ -29,11 +29,11 @@ ioapic_write :: proc "contextless" (io: IOAPIC, register, value: u32) {
 }
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#i-o-apic-structure
-ioapic_open :: proc "contextless" (body: klib.Reader) -> (io: IOAPIC, ok: bool) {
+ioapic_open :: proc "contextless" (body: dsa.Reader) -> (io: IOAPIC, ok: bool) {
 	r := body
-	klib.reader_skip(&r, 2) // its ID, and a reserved byte
-	io.registers = u64(klib.reader_read(&r, u32))
-	io.first = klib.reader_read(&r, u32)
+	dsa.reader_skip(&r, 2) // its ID, and a reserved byte
+	io.registers = u64(dsa.reader_read(&r, u32))
+	io.first = dsa.reader_read(&r, u32)
 	if r.failed || !memory.device_map(io.registers, 0x20, .Uncached) {
 		return
 	}

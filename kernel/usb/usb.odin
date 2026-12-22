@@ -7,7 +7,8 @@ Follows USB 2.0, USB 3.2, HID 1.11 and Bulk-Only Transport 1.0. Drivers 2 and 6
 package usb
 
 import "base:intrinsics"
-import "kernel:klib"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:thread"
 
 DEBOUNCE_MS :: u64(100) // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
@@ -51,7 +52,7 @@ Host :: struct {
 	allow:       proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
 	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None if it fails; without reset only if it must
-	address:     proc "contextless" (host: ^Host, route: Route, memory: ^klib.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
+	address:     proc "contextless" (host: ^Host, route: Route, memory: ^dsa.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
 	leave:       proc "contextless" (host: ^Host, device: u8), // no more reports; every transfer fails, also one that waits
 	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // after that. If it fails, the memory stays in use
 	packet_size: proc "contextless" (host: ^Host, device: u8, bytes: u16) -> bool,
@@ -99,7 +100,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	number := d.number
 	thread.sleep_ms(ADDRESS_MS)
-	d.buffer = klib.arena_push(&d.memory, 4096, 4096)
+	d.buffer = dsa.arena_push(&d.memory, 4096, 4096)
 	if d.buffer == nil {
 		return true
 	}
@@ -174,14 +175,14 @@ pipe_ended :: proc "contextless" (pipe: ^Pipe) {
 
 @(private)
 attach_failed :: proc "contextless" (route: Route, why: string) {
-	klib.log_prefix("WARN")
-	klib.log_puts("USB: port ")
-	klib.log_put_u64(u64(route.port))
-	klib.log_puts(" route ")
-	klib.log_put_hex(u64(route.route_string))
-	klib.log_puts(": ")
-	klib.log_puts(why)
-	klib.log_putc('\n')
+	log.prefix("WARN")
+	log.puts("USB: port ")
+	log.put_u64(u64(route.port))
+	log.puts(" route ")
+	log.put_hex(u64(route.route_string))
+	log.puts(": ")
+	log.puts(why)
+	log.putc('\n')
 }
 
 @(private)

@@ -2,8 +2,8 @@ package kernel
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
 import "kernel:display"
+import "kernel:log"
 import "kernel:task"
 
 // The exception handler: a breakpoint resumes, a task ends, anything else is a panic.
@@ -60,28 +60,32 @@ panic_reg :: proc "contextless" (label: string, value: u64) {
 @(export, link_name="exception_handler")
 exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	if f.vector == 3 { // #BP resumes, for a debugger trap
-		klib.log_prefix("WARN")
-		klib.log_puts("#BP breakpoint hit at RIP=")
-		klib.log_put_hex(f.rip)
-		klib.log_putc('\n')
+		log.prefix("WARN")
+		log.puts("#BP breakpoint hit at RIP=")
+		log.put_hex(f.rip)
+		log.putc('\n')
 		return
 	}
 
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
-		klib.log_prefix("WARN")
-		klib.log_puts(name)
-		klib.log_puts(" at RIP=")
-		klib.log_put_hex(f.rip)
-		klib.log_puts(" CR2=")
-		klib.log_put_hex(arch.read_cr2())
-		klib.log_putc('\n')
+		log.prefix("WARN")
+		log.puts(name)
+		log.puts(" at RIP=")
+		log.put_hex(f.rip)
+		log.puts(" CR2=")
+		log.put_hex(arch.read_cr2())
+		log.putc('\n')
 		task.fault("ended by the processor")
 	}
 
 	panic_begin()
 	cr2 := arch.read_cr2()
 	rel_rip := f.rip - g_image.base if (g_image.base != 0 && f.rip >= g_image.base) else f.rip
+	if arch.g_stop_reason != "" {
+		display.out_puts(arch.g_stop_reason)
+		display.out_putc('\n')
+	}
 	display.out_puts("Exception: ")
 	display.out_puts(name)
 	display.out_puts("  vec=")
@@ -122,7 +126,7 @@ panic_begin :: proc "contextless" () {
 		}
 	}
 	arch.apic_stop_others()
-	klib.g_locks_on = false // whoever holds one has stopped
+	arch.g_locks_on = false // whoever holds one has stopped
 	display.con_reset()
 	display.con_set_color(display.COL_WHITE, display.COL_RED)
 	display.out_puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")

@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/klib`; section 11 is `kernel/thread`, and section 13 is `kernel/task`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader` and `Ring` exist, in `kernel/dsa`; section 9 is `lock.odin` in `kernel/arch`, section 11 is `kernel/thread`, and section 13 is `kernel/task`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -142,7 +142,7 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 | Hash table | Added with the page cache, its first user |
 | Growable array | Section 1.3 |
 
-A structure starts inside its first user and moves to `klib` when a second one needs it. Then it gets a section here.
+A structure starts inside its first user and moves to `kernel/dsa` when a second one needs it. Then it gets a section here.
 
 ## 11 Threads
 

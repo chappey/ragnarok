@@ -5,7 +5,7 @@ to COM1. In between it belongs to the window manager.
 package display
 
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:log"
 
 // Indexes into the palette, named as the VGA colors.
 COL_BLACK  :: u8(0)
@@ -31,9 +31,9 @@ con_reset :: proc "contextless" () {
 
 out_putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
-		klib.serial_putc('\r')
+		log.serial_putc('\r')
 	}
-	klib.serial_putc(c)
+	log.serial_putc(c)
 	if g_screen.base == nil {
 		return
 	}
@@ -60,17 +60,17 @@ out_puts :: proc "contextless" (s: string) {
 
 out_put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	out_puts(klib.format_u64(&buf, value))
+	out_puts(log.format_u64(&buf, value))
 }
 
 out_put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
 	out_puts("0x")
-	out_puts(klib.format_hex(&buf, value, 16))
+	out_puts(log.format_hex(&buf, value, 16))
 }
 
 // `digits` hexadecimal digits without a prefix.
 out_put_digits :: proc "contextless" (value: u64, digits: int) {
 	buf: [16]u8
-	out_puts(klib.format_hex(&buf, value, digits))
+	out_puts(log.format_hex(&buf, value, digits))
 }

@@ -68,11 +68,12 @@ A package imports only packages above it in this table, by the name of the colle
 
 | Package | Holds | Follows |
 |---|---|---|
-| `arch` | CPU instructions, descriptor tables, page table entries, interrupt entry, the TSC, the local APIC | AMD64 APM |
-| `klib` | The data structures, the log, COM1 | PC16550D |
+| `dsa` | Arena, ring and reader, without any hardware | |
+| `arch` | CPU instructions, descriptor tables, page table entries, interrupt entry, the TSC, the local APIC, locks between cores | AMD64 APM |
+| `log` | The log, COM1, numbers as text, and waits that log when they end in vain | PC16550D |
 | `uefi` | Boot services, the memory map, the framebuffer handover | UEFI |
 | `acpi` | Table discovery and parsing, power-off | ACPI |
-| `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |
+| `memory` | Physical pages, address spaces, DMA buffers, the format of programs | AMD64 APM vol. 2, chapter 5; PE |
 | `interrupt` | The list of cores, vector allocation and the IOAPIC | ACPI, 82093AA |
 | `thread` | Starting cores, the scheduler, events and mutexes | AMD64 APM |
 | `pci` | Configuration space, BARs, MSI-X and MSI, the IOMMU | PCI Express, AMD IOMMU |
@@ -124,9 +125,9 @@ Rules that keep a package independent:
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
 - Only `memory` hands out memory, and only `arch` and `userspace/lib/sys` hold assembly.
 
-## The kernel library
+## Data structures
 
-The kernel uses neither `core` nor `vendor`, so `klib` holds the few data structures it needs. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
+The kernel uses neither `core` nor `vendor`, so `dsa` holds the few data structures it needs. It imports only `base:intrinsics`. Their rules, and how the kernel uses memory, are in [foundations.md](foundations.md).
 
 ## The host program
 

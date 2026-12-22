@@ -5,10 +5,11 @@ Memory for a device comes from dma_push, or is allowed with dma_allow.
 */
 package pci
 
-import "kernel:arch"
 import "kernel:acpi"
-import "kernel:klib"
+import "kernel:arch"
+import "kernel:dsa"
 import "kernel:interrupt"
+import "kernel:log"
 import "kernel:memory"
 
 Device :: struct {
@@ -205,16 +206,16 @@ scan_function :: proc "contextless" (bus, slot, func: u8, config: u64) {
 scan :: proc "contextless" () {
 	table := acpi.g_mcfg
 	for {
-		start := klib.reader_read(&table, u64)
-		klib.reader_skip(&table, 2) // segment group
-		first := klib.reader_read(&table, u8)
-		last := klib.reader_read(&table, u8)
-		klib.reader_skip(&table, 4)
+		start := dsa.reader_read(&table, u64)
+		dsa.reader_skip(&table, 2) // segment group
+		first := dsa.reader_read(&table, u8)
+		last := dsa.reader_read(&table, u8)
+		dsa.reader_skip(&table, 4)
 		if table.failed {
 			break
 		}
 		if last < first || !memory.device_map(start + u64(first) << 20, (u64(last - first) + 1) << 20, .Uncached) {
-			klib.log_line("WARN", "PCI: unusable configuration space")
+			log.line("WARN", "PCI: unusable configuration space")
 			continue
 		}
 		for bus in first ..= last {

@@ -1,4 +1,4 @@
-package klib
+package log
 
 import "kernel:arch"
 
@@ -10,11 +10,11 @@ import "kernel:arch"
 @(private) g_log_head:  u64
 @(private) g_log_count: u64
 
-// Held from log_prefix to the end of the line, so that lines of two cores do not mix.
-@(private) g_log_lock := Lock{rank = .Log}
+// Held from prefix to the end of the line, so that lines of two cores do not mix.
+@(private) g_log_lock := arch.Lock{rank = .Log}
 @(private) g_log_interrupts: bool
 
-log_putc :: proc "contextless" (c: u8) {
+putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
 		serial_putc('\r')
 	}
@@ -26,61 +26,61 @@ log_putc :: proc "contextless" (c: u8) {
 		g_log_count += 1
 	}
 	if c == '\n' {
-		unlock(&g_log_lock, g_log_interrupts)
+		arch.unlock(&g_log_lock, g_log_interrupts)
 	}
 }
 
-log_puts :: proc "contextless" (s: string) {
+puts :: proc "contextless" (s: string) {
 	for i := 0; i < len(s); i += 1 {
-		log_putc(s[i])
+		putc(s[i])
 	}
 }
 
 // Starts a line. Everything up to the next newline belongs to it.
-log_prefix :: proc "contextless" (level: string) {
-	interrupts := lock(&g_log_lock)
+prefix :: proc "contextless" (level: string) {
+	interrupts := arch.lock(&g_log_lock)
 	g_log_interrupts = interrupts
 	ms := arch.tsc_ms() if arch.g_tsc_khz > 0 else u64(0)
 	sec := ms / 1000
 	rem := ms % 1000
 
-	log_putc('[')
+	putc('[')
 	if sec < 10 {
-		log_puts("  ")
+		puts("  ")
 	} else if sec < 100 {
-		log_putc(' ')
+		putc(' ')
 	}
-	log_put_u64(sec)
-	log_putc('.')
-	log_putc(u8('0' + (rem / 100) % 10))
-	log_putc(u8('0' + (rem / 10) % 10))
-	log_putc(u8('0' + rem % 10))
-	log_puts("] [")
-	log_puts(level)
-	log_puts("] ")
+	put_u64(sec)
+	putc('.')
+	putc(u8('0' + (rem / 100) % 10))
+	putc(u8('0' + (rem / 10) % 10))
+	putc(u8('0' + rem % 10))
+	puts("] [")
+	puts(level)
+	puts("] ")
 }
 
-log_line :: proc "contextless" (level, msg: string) {
-	log_prefix(level)
-	log_puts(msg)
-	log_putc('\n')
+line :: proc "contextless" (level, msg: string) {
+	prefix(level)
+	puts(msg)
+	putc('\n')
 }
 
 // Passes every byte kept to `put`, oldest first. Lines that arrive meanwhile may garble it.
-log_read :: proc "contextless" (put: proc "contextless" (c: u8)) {
+read :: proc "contextless" (put: proc "contextless" (c: u8)) {
 	start := g_log_head if g_log_count == LOG_CAP else 0
 	for i in 0 ..< g_log_count {
 		put(g_log_buf[(start + i) % LOG_CAP])
 	}
 }
 
-log_put_u64 :: proc "contextless" (value: u64) {
+put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	log_puts(format_u64(&buf, value))
+	puts(format_u64(&buf, value))
 }
 
-log_put_hex :: proc "contextless" (value: u64) {
+put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
-	log_puts("0x")
-	log_puts(format_hex(&buf, value, 16))
+	puts("0x")
+	puts(format_hex(&buf, value, 16))
 }

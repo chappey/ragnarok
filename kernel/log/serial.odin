@@ -1,8 +1,8 @@
 /*
-What every other package may use: the log, COM1, number formatting and bounded
-waits. Imports only arch.
+What the kernel says: the log, COM1, numbers as text, and waits that say so when they take too long.
+Imports only arch. Others call serial_init once, before anything else.
 */
-package klib
+package log
 
 import "kernel:arch"
 
@@ -11,7 +11,7 @@ COM1 :: u16(0x3F8)
 g_serial_present: bool
 
 @(private)
-g_serial_lock := Lock{rank = .Serial}
+g_serial_lock := arch.Lock{rank = .Serial}
 
 // PC16550D, 8.1 to 8.8
 serial_init :: proc "contextless" () {
@@ -44,8 +44,8 @@ serial_putc :: proc "contextless" (c: u8) {
 	if !g_serial_present {
 		return
 	}
-	interrupts := lock(&g_serial_lock)
-	defer unlock(&g_serial_lock, interrupts)
+	interrupts := arch.lock(&g_serial_lock)
+	defer arch.unlock(&g_serial_lock, interrupts)
 	for (arch.inb(COM1 + 5) & 0x20) == 0 {
 		arch.pause()
 	}

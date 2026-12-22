@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "kernel:arch"
 import "kernel:block"
 import "kernel:interrupt"
-import "kernel:klib"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:pci"
 import "kernel:thread"
@@ -73,7 +73,7 @@ telemetry_fill :: proc "contextless" () {
 	}
 	@(static) count: u32
 	count = 0
-	klib.log_read(proc "contextless" (c: u8) {
+	log.read(proc "contextless" (c: u8) {
 		if count < proto.LOG_BYTES {
 			g_telemetry.log[count] = c
 			count += 1

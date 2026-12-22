@@ -6,7 +6,8 @@ package interrupt
 
 import "kernel:acpi"
 import "kernel:arch"
-import "kernel:klib"
+import "kernel:dsa"
+import "kernel:log"
 import "kernel:memory"
 
 @(private)
@@ -45,7 +46,7 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 		}
 		io, ok := ioapic_open(body)
 		if !ok {
-			klib.log_line("WARN", "Interrupts: unusable IOAPIC")
+			log.line("WARN", "Interrupts: unusable IOAPIC")
 			continue
 		}
 		for pin in 0 ..< io.pins {
@@ -58,7 +59,7 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 	cores_find()
 	g_counts = memory.boot_push([256]u64, len(g_cores))
 	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
-		klib.log_line("WARN", "Interrupts: this core is out of reach for devices")
+		log.line("WARN", "Interrupts: this core is out of reach for devices")
 	}
 	arch.sti()
 }
@@ -98,19 +99,19 @@ cores_find :: proc "contextless" () {
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-apic-structure
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#processor-local-x2apic-structure
 @(private)
-core_id :: proc "contextless" (kind: u8, body: klib.Reader) -> (id: u32, ok: bool) {
+core_id :: proc "contextless" (kind: u8, body: dsa.Reader) -> (id: u32, ok: bool) {
 	r := body
 	flags: u32
 	switch kind {
 	case acpi.MADT_CORE:
-		klib.reader_skip(&r, 1)
-		id = u32(klib.reader_read(&r, u8))
-		flags = klib.reader_read(&r, u32)
+		dsa.reader_skip(&r, 1)
+		id = u32(dsa.reader_read(&r, u8))
+		flags = dsa.reader_read(&r, u32)
 		ok = id != 0xFF
 	case acpi.MADT_CORE_WIDE:
-		klib.reader_skip(&r, 2)
-		id = klib.reader_read(&r, u32)
-		flags = klib.reader_read(&r, u32)
+		dsa.reader_skip(&r, 2)
+		id = dsa.reader_read(&r, u32)
+		flags = dsa.reader_read(&r, u32)
 		ok = id > 0xFE && id != max(u32) // the smaller ones have an entry of the other kind
 	}
 	return id, ok && !r.failed && flags & 1 != 0
@@ -143,10 +144,10 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 		if kind != acpi.MADT_OVERRIDE {
 			continue
 		}
-		klib.reader_skip(&body, 1) // the bus, always ISA
-		source := klib.reader_read(&body, u8)
-		target := klib.reader_read(&body, u32)
-		how := klib.reader_read(&body, u16)
+		dsa.reader_skip(&body, 1) // the bus, always ISA
+		source := dsa.reader_read(&body, u8)
+		target := dsa.reader_read(&body, u32)
+		how := dsa.reader_read(&body, u16)
 		if !body.failed && source == line {
 			global, flags = target, how
 		}

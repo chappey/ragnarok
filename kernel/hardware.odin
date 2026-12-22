@@ -7,7 +7,7 @@ import "kernel:audio"
 import "kernel:block"
 import "kernel:display"
 import "kernel:input"
-import "kernel:klib"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:task"
 import "kernel:thread"
@@ -206,7 +206,7 @@ console_run :: proc "contextless" () -> ! {
 		s := g_serial
 		news = false
 		for {
-			byte := klib.serial_poll_char() or_break
+			byte := log.serial_poll_char() or_break
 			if typed - intrinsics.atomic_load(&s.typed_read.count) < proto.SERIAL_BYTES { // or it is lost
 				s.typed_bytes[typed % proto.SERIAL_BYTES] = byte
 				typed += 1
@@ -221,7 +221,7 @@ console_run :: proc "contextless" () -> ! {
 			put += ready // that cannot be: begin anew from there
 		} else {
 			for _ in 0 ..< ready {
-				klib.serial_putc(s.put_bytes[put % proto.SERIAL_BYTES])
+				log.serial_putc(s.put_bytes[put % proto.SERIAL_BYTES])
 				put += 1
 			}
 			if ready > 0 {

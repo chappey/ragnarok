@@ -7,8 +7,8 @@ package thread
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
 import "kernel:interrupt"
+import "kernel:log"
 import "kernel:memory"
 
 @(private)
@@ -77,7 +77,7 @@ Queue :: struct {
 
 // One lock for everything here: simple, and short enough for a desktop's cores.
 @(private)
-g_lock := klib.Lock{rank = .Threads}
+g_lock := arch.Lock{rank = .Threads}
 @(private)
 g_threads: []Thread
 @(private)
@@ -111,10 +111,10 @@ init :: proc "contextless" () {
 		g_details[g_count] = {name = "idle", entry = idle}
 	}
 	g_reschedule_vector = interrupt.vector_claim("reschedule", proc "contextless" (_: rawptr) {
-		interrupts := klib.lock(&g_lock)
+		interrupts := arch.lock(&g_lock)
 		tlb_answer(&g_runs[arch.core().index])
 		schedule()
-		klib.unlock(&g_lock, interrupts)
+		arch.unlock(&g_lock, interrupts)
 	})
 	for &t in g_threads[g_programs_first:] {
 		t.stack_top = memory.stack_push(STACK_PAGES)
@@ -133,12 +133,12 @@ init :: proc "contextless" () {
 // Starts a thread and returns its number, 0 without room. Only the first thread may call it, during boot.
 start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) -> u32 {
 	if g_count + 1 == g_programs_first {
-		klib.log_line("WARN", "Threads: no room for another")
+		log.line("WARN", "Threads: no room for another")
 		return 0
 	}
 	top, stack := stack_new()
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	g_count += 1
 	g_threads[g_count] = {stack = stack, stack_top = top, priority = priority}
 	g_details[g_count] = {name = name, entry = entry}
@@ -154,8 +154,8 @@ stack_new :: proc "contextless" () -> (top, stack: u64) {
 
 // What the calling thread of a program was started with.
 argument :: proc "contextless" () -> rawptr {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	return g_details[g_runs[arch.core().index].current].argument
 }
 
@@ -163,7 +163,7 @@ argument :: proc "contextless" () -> rawptr {
 @(private)
 thread_begin :: proc "c" () -> ! {
 	entry := g_details[g_runs[arch.core().index].current].entry
-	klib.unlock(&g_lock, true)
+	arch.unlock(&g_lock, true)
 	entry()
 }
 
@@ -183,8 +183,8 @@ Info :: struct {
 
 // Describes the threads one by one, from 1, until it is not ok.
 info :: proc "contextless" (number: int) -> (i: Info, ok: bool) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	if number < 1 || number >= len(g_threads) {
 		return
 	}
@@ -273,8 +273,8 @@ timer_set :: proc "contextless" (run: ^Run, is_idle: bool) {
 
 // For interrupt.init.
 timer_fired :: proc "contextless" (_: rawptr) {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	run := &g_runs[arch.core().index]
 	now := arch.tsc_us()
 	for i := u32(0); i < run.sleeping; {
@@ -343,10 +343,8 @@ core_for :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 @(private)
 block :: proc "contextless" (queue: ^Queue, deadline_us: u64, first := false) -> bool {
 	c := arch.core()
-	if c.ranks != 1 << u32(klib.Rank.Threads) {
-		klib.g_locks_on = false
-		klib.serial_puts("A thread waits while it holds a lock\n")
-		arch.trap()
+	if c.ranks != 1 << u32(arch.Rank.Threads) {
+		arch.stop("A thread waits while it holds a lock")
 	}
 	if deadline_us != 0 && arch.tsc_us() >= deadline_us {
 		return false

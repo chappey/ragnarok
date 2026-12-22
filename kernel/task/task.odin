@@ -6,8 +6,8 @@ package task
 
 import "base:intrinsics"
 import "kernel:arch"
-import "kernel:klib"
 import "kernel:interrupt"
+import "kernel:log"
 import "kernel:memory"
 import "kernel:thread"
 
@@ -74,8 +74,8 @@ current :: proc "contextless" () -> ^Task {
 // while this reads it, so every number is read once. Its headers are not mapped.
 create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u64) -> (t: ^Task, error: Error) {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		for &row in g_tasks {
 			if !row.used {
 				generation := row.generation + 1
@@ -111,7 +111,7 @@ LABEL_AT :: 0x28 // in the DOS header, where PE reserves 20 bytes that nobody us
 image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	first, _ := memory.region_run(file, 0, 1)
 	headers := ([^]u8)(uintptr(first))[:memory.PAGE_SIZE]
-	pe, good := klib.pe_open(headers)
+	pe, good := memory.pe_open(headers)
 	if !good || pe.base != IMAGE_AT || pe.imports != 0 || pe.relocations != 0 ||
 	   pe.size == 0 || u64(pe.size) > STACK_AT - IMAGE_AT - memory.PAGE_SIZE ||
 	   pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
@@ -132,7 +132,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	entered := false
 	end := u64(memory.PAGE_SIZE) // the headers
 	for {
-		s := klib.pe_section_next(&pe) or_break
+		s := memory.pe_section_next(&pe) or_break
 		offset, size := u64(s.offset), u64(s.size)
 		if offset % memory.PAGE_SIZE != 0 || offset < end || size == 0 || offset + size > u64(pe.size) ||
 		   u64(s.file_offset) + u64(s.file_size) > file.pages * memory.PAGE_SIZE || (s.executable && s.writable) {
@@ -168,8 +168,8 @@ pages_of :: proc "contextless" (bytes: u64) -> u64 {
 @(private)
 region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region, error: Error) {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		if pages == 0 {
 			return nil, .Bad_Argument
 		}
@@ -189,8 +189,8 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 		r.owner_generation = t.generation
 		return r, .None
 	}
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	t.pages -= memory.region_cost(pages)
 	if r != nil {
 		r.refs = 0
@@ -232,8 +232,8 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u
 	case .Write in rights:           access = .Write
 	}
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		r.refs += 1
 		t.vspace.tables_most = t.pages_most - min(t.pages, t.pages_most)
 	}
@@ -267,8 +267,8 @@ mapping_drop :: proc "contextless" (m: ^Mapping) {
 // Gives a task something of the kernel's own. Returns its handle there, or 0.
 grant :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> u64 {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		object_keep(object)
 	}
 	handle := handle_add(t, object, rights)
@@ -280,8 +280,8 @@ grant :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> u64 {
 
 start :: proc "contextless" (t: ^Task) -> Error {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		if t.started {
 			return .Denied
 		}
@@ -296,8 +296,8 @@ start :: proc "contextless" (t: ^Task) -> Error {
 
 @(private)
 thread_add :: proc "contextless" (t: ^Task, begin: [3]u64) -> bool {
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	for &id in t.threads {
 		if id == 0 && !intrinsics.atomic_load(&t.stopping) {
 			id = thread.program_start(t.name, enter, t.vspace.root, t, begin)
@@ -318,8 +318,8 @@ enter :: proc "contextless" () -> ! {
 stop :: proc "contextless" (t: ^Task) {
 	unused := false
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		intrinsics.atomic_store(&t.stopping, true)
 		for id in t.threads {
 			if id != 0 {
@@ -349,8 +349,8 @@ thread_end :: proc "contextless" () -> ! {
 	arch.sti() // other cores may want something of this one
 	t, self, last := current(), thread.current(), true
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		for &id in t.threads {
 			if id == self {
 				id = 0
@@ -367,12 +367,12 @@ thread_end :: proc "contextless" () -> ! {
 // Ends the task whose thread this is, for something that it may not do.
 fault :: proc "contextless" (why: string) -> ! {
 	t := current()
-	klib.log_prefix("WARN")
-	klib.log_puts("Task ")
-	klib.log_puts(t.name)
-	klib.log_puts(": ")
-	klib.log_puts(why)
-	klib.log_putc('\n')
+	log.prefix("WARN")
+	log.puts("Task ")
+	log.puts(t.name)
+	log.puts(": ")
+	log.puts(why)
+	log.putc('\n')
 	stop(t)
 	thread_end()
 }
@@ -381,8 +381,8 @@ fault :: proc "contextless" (why: string) -> ! {
 @(private)
 teardown :: proc "contextless" (t: ^Task) {
 	{
-		interrupts := klib.lock(&g_lock)
-		defer klib.unlock(&g_lock, interrupts)
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
 		t.over = true // no handle comes in any more
 	}
 	if t.vspace.root != 0 {
@@ -398,8 +398,8 @@ teardown :: proc "contextless" (t: ^Task) {
 		handle_close(t, handle)
 	}
 	// Under one lock, as the row can be used again right after it.
-	interrupts := klib.lock(&g_lock)
-	defer klib.unlock(&g_lock, interrupts)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
 	intrinsics.atomic_store(&t.gone, true)
 	thread.raise(&t.ended)
 	t.used = t.refs != 0

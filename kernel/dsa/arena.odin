@@ -1,4 +1,8 @@
-package klib
+/*
+The data structures that more than one package uses. They know nothing of the kernel or the hardware,
+and import only base:intrinsics. Foundations 3, 5 and 8
+*/
+package dsa
 
 import "base:intrinsics"
 
