@@ -38,6 +38,7 @@ monitor_commands := [?]Monitor_Command{
 	{"parts",    "                   list partitions",                                     monitor_parts},
 	{"ls",       " <partition> [path]   list a directory on FAT32 or exFAT",                monitor_ls},
 	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
+	{"edit",     " <partition> <path>  edit a text file in a window",                      monitor_edit},
 	{"net",      "                     describe the network",                               monitor_net},
 	{"ping",     " <host>             ask a host for four echoes",                         monitor_ping},
 	{"wget",     " <url> [<p> <path>] print a page, or save it to a partition",            monitor_wget},

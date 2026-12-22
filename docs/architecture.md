@@ -29,7 +29,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Screen | A tiling desktop in a nugget, in the firmware's mode. The debug monitor is one of its windows |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
 | Network | A virtio card, and a nugget with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
-| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, one is the network, and one the desktop |
+| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, one is the network, one the desktop, and four are text editors |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
@@ -48,7 +48,7 @@ In order. Each step leaves a kernel that boots.
 3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Done. Programs in Ring 3 with an address space each, two system calls, and handles instead of pointers across the boundary.
 5. **Drivers on interrupts.** Done. NVMe with a queue per core, USB storage, HID reports, and USB devices that come and go.
-6. **Desktop.** A compositor with tiles and a filesystem with writes are done. Left: programs to run on it.
+6. **Desktop.** Done. A compositor with tiles, a text editor, a filesystem with writes.
 7. **Beyond.** HD Audio, the network on a virtio card and the IOMMU are done.
 
 Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware. They are left out on purpose, not forgotten.

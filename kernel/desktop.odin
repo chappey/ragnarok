@@ -57,6 +57,7 @@ desktop_start :: proc "contextless" () {
 	screen.g_drawn = monitor_drawn
 	fb_bytes := int(fb.pitch) * int(fb.height) * size_of(u32)
 	g_desktop_nugget = nugget.start("desktop", image, handles[:], {bytes, .Write}, {([^]u8)(fb.pixels)[:fb_bytes], .Write_Combining})
+	programs_start(bytes[font_at:screen_at], window_bytes)
 	thread.start("desktop input", desktop_run)
 }
 
@@ -87,6 +88,7 @@ desktop_run :: proc "contextless" () -> ! {
 			taken, patience = 0, 0
 		}
 		thread.raise(&g_desktop_wake)
+		thread.raise(&g_programs_asked)
 
 		w := g_windows[0]
 		if width, height := w.width, w.height; width != w.drawn_width || height != w.drawn_height {

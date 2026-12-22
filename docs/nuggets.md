@@ -124,3 +124,14 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **10.6** Everything it must know is in shared memory: which windows are open, and their pictures. If it ends, or takes no event for two seconds, the kernel starts it again. Programs notice nothing. What was on which workspace is lost.
 - **10.7** The debug monitor is window 0, drawn by the kernel. In a panic the kernel takes the whole screen.
 - **10.8** Left out: animation, transparency, floating windows, settings, a clipboard between programs.
+
+## 11 Editor: `nuggets/edit`
+
+- **11.1** `edit <partition> <path>` in the monitor opens a text file of up to 4 MiB. Four can be open. Their memory is set aside at boot, where each waits for a text; closing one starts it anew.
+- **11.2** The text is in memory shared with the kernel, not with the desktop. The kernel keeps the partition and the path itself, so an editor can only ever write the file it was opened for.
+- **11.3** After Helix: select, then act. Normal: `h j k l`, `w b e`, `x` lines, `%` all, `;` one character, `v` select mode, `gg ge gh gl gs`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, Control-U and Control-D.
+- **11.4** `:w`, `:q`, `:q!`, `:wq` and `:<line>`. Closing the window is `:q`, which refuses while there are changes.
+- **11.5** The mouse places the cursor, selects and scrolls.
+- **11.6** The text is one row of bytes, moved on every edit. Edits are kept in one log of 8 MiB; when it is full it starts anew, and what was before cannot be undone.
+- **11.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
+- **11.8** Left out: several cursors, colors for syntax, regular expressions, counts before keys, text that does not come from a US keyboard.

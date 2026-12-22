@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,crypto_hash,cipher,curve,certificate,door,desktop,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,exfat,files_shared,net,net_shared,crypto_hash,cipher,curve,certificate,door,desktop,edit,keys,font,virtio_net,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -104,6 +104,7 @@ build_kernel :: proc(debug := false) {
 	build_nugget("exfat")
 	build_nugget("net")
 	build_nugget("desktop")
+	build_nugget("edit")
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
