@@ -35,6 +35,7 @@ Boot_Sector :: struct #packed {
 FILE_SYSTEM_NAME :: "EXFAT   "
 BOOT_SIGNATURE :: 0xAA55
 FLAGS_ACTIVE_FAT :: 1 // the second table is the one in use
+FLAGS_DIRTY :: 2
 CLUSTERS_MOST :: u32(0xFFFF_FFF5) // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#319-clustercount-field
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
@@ -50,6 +51,7 @@ TYPE_SECONDARY :: u8(0x40)
 TYPE_BENIGN :: u8(0x20)
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#7-directory-entry-definitions
 TYPE_END :: u8(0x00)
+TYPE_BITMAP :: u8(0x81)
 TYPE_UPCASE :: u8(0x82)
 TYPE_LABEL :: u8(0x83) // the last critical primary one of the root
 TYPE_FILE :: u8(0x85)
@@ -63,10 +65,20 @@ File_Entry :: struct #packed {
 	secondary:  u8, // entries that follow and belong to it
 	checksum:   u16,
 	attributes: u16,
-	unused:     [26]u8, // times
+	reserved1:  u16,
+	created:    u32,
+	modified:   u32,
+	accessed:   u32,
+	created_10ms, modified_10ms: u8,
+	created_zone, modified_zone, accessed_zone: u8,
+	reserved2:  [7]u8,
 }
 #assert(offset_of(File_Entry, attributes) == 4)
+#assert(offset_of(File_Entry, accessed_zone) == 24)
 #assert(size_of(File_Entry) == ENTRY_BYTES)
+UTC :: u8(0x80) // a zone that is known and 0
+ATTR_READ_ONLY :: u16(0x01)
+ATTR_ARCHIVE :: u16(0x20)
 ATTR_DIRECTORY :: u16(0x10)
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#76-stream-extension-directory-entry
@@ -85,6 +97,7 @@ Stream_Entry :: struct #packed {
 #assert(offset_of(Stream_Entry, valid_bytes) == 8)
 #assert(offset_of(Stream_Entry, first) == 20)
 #assert(size_of(Stream_Entry) == ENTRY_BYTES)
+FLAG_ALLOCATION :: u8(0x01) // it can have clusters
 FLAG_NO_FAT_CHAIN :: u8(0x02) // the clusters follow one another, and the table says nothing of them
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#77-file-name-directory-entry

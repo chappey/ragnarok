@@ -1,5 +1,5 @@
 /*
-Disks, read only: nothing in the kernel can write to one. Drivers call register
+Disks. Anyone may read them, but write only reaches partitions of our own type. Drivers call register
 and unregister. Everyone else holds a Disk, which does no harm once its disk has left.
 */
 package block
@@ -7,6 +7,7 @@ package block
 import "base:intrinsics"
 import "../base"
 import "../thread"
+import "../uefi"
 
 DISKS_MOST :: 16 // our choice
 
@@ -17,12 +18,16 @@ Disk :: struct {
 
 Read_Proc :: #type proc "contextless" (dev: ^Device, lba: u64, count: u32, buf: rawptr) -> bool
 
+// No blocks at all mean: make what was written permanent.
+Write_Proc :: Read_Proc
+
 Device :: struct {
 	name:         string,
 	driver_data:  rawptr,
 	block_size:   u32,
 	total_blocks: u64,
 	read:         Read_Proc,
+	write:        Write_Proc, // or nil
 	buffer_allow: proc "contextless" (dev: ^Device, start, bytes: u64), // or nil if it copies
 }
 
@@ -30,7 +35,7 @@ Device :: struct {
 Row :: struct {
 	using device: Device,
 	generation:   u32, // odd while the disk is there
-	readers:      u32, // reads that have not returned
+	readers:      u32, // reads and writes that have not returned
 }
 
 @(private)
@@ -76,20 +81,49 @@ unregister :: proc "contextless" (disk: Disk) {
 }
 
 read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bool {
-	if count == 0 || disk.row >= DISKS_MOST {
+	if count == 0 {
 		return false
 	}
-	row := &g_rows[disk.row]
-	{
-		interrupts := base.lock(&g_lock)
-		defer base.unlock(&g_lock, interrupts)
-		if disk.generation & 1 == 0 || row.generation != disk.generation {
-			return false
-		}
-		row.readers += 1
-	}
+	row := enter(disk) or_return
 	defer intrinsics.atomic_sub(&row.readers, 1)
 	return row.read(&row.device, lba, count, buf)
+}
+
+// The type of partition that is ours. This is the only thing that decides what may be written to.
+OUR_TYPE :: uefi.GUID{0x211EF76E, 0x3128, 0x47EE, {0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}}
+
+is_writable :: proc "contextless" (p: Partition) -> bool {
+	_, dev, there := disk_at(u64(p.disk.row))
+	return there && dev.write != nil && uefi.guid_eq(p.type_guid, OUR_TYPE)
+}
+
+// Writes to the partition with that number, if it is still `p` and ours; `first` counts from its start.
+// No blocks at all mean: make what was written permanent. Drivers 13
+write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, buf: rawptr) -> bool {
+	now := partition_at(number) or_return
+	size := now.last_block - now.first_block + 1
+	if now.disk != p.disk || !uefi.guid_eq(now.type_guid, OUR_TYPE) || first > size || u64(count) > size - first {
+		return false
+	}
+	row := enter(now.disk) or_return
+	defer intrinsics.atomic_sub(&row.readers, 1)
+	return row.write != nil && row.write(&row.device, now.first_block + first, count, buf)
+}
+
+// Keeps a disk from leaving until its readers are one fewer again.
+@(private)
+enter :: proc "contextless" (disk: Disk) -> (row: ^Row, ok: bool) {
+	if disk.row >= DISKS_MOST {
+		return
+	}
+	row = &g_rows[disk.row]
+	interrupts := base.lock(&g_lock)
+	defer base.unlock(&g_lock, interrupts)
+	if disk.generation & 1 == 0 || row.generation != disk.generation {
+		return
+	}
+	row.readers += 1
+	return row, true
 }
 
 // Lets the disks there are write straight into whole pages. Any other buffer works too, by way of the

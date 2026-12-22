@@ -61,6 +61,8 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			count, ok := read(&g_dir.file, s.offset, int(min(s.count, shared.FILE_BYTES)))
 			s.count = u32(count)
 			s.error = .None if ok else .Broken
+		case .Create, .Write, .Keep, .Forget:
+			s.error = .Refused
 		}
 		s.step = .Done
 		door.raise(shared.ANSWERED)

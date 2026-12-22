@@ -16,6 +16,9 @@ Entry :: struct {
 	hash:   u16, // of the name in upper case
 	units:  [NAME_UNITS_MOST]u16, // the name, UTF-16
 	length: int,
+	index:      int, // in the directory, of the first entry of its set
+	entries:    int, // in the set
+	attributes: u16,
 }
 
 // How far an entry set has been taken in.
@@ -70,6 +73,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 				d.failed = true
 				continue
 			}
+			e.index, e.entries, e.attributes = d.index - 1, 1 + int(f.secondary), f.attributes
 			set = {left = int(f.secondary), want = f.checksum, attributes = f.attributes}
 			for byte, i in raw {
 				if i != 2 && i != 3 { // the checksum itself
@@ -205,6 +209,7 @@ name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
 open :: proc "contextless" (path: string) -> shared.Error {
 	g_dir = {}
+	g_new.open = false
 	if error := volume_open(); error != .None {
 		return error
 	}

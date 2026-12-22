@@ -13,7 +13,11 @@ Step :: enum u32 {
 	Open, // from the kernel: the file or directory at `path`
 	Next, // the next entry of the open directory
 	Read, // `count` bytes of the open file from `offset` on, into the start of `data`
-	Disk, // from the nugget, any number of times: read these blocks into `data`, then ask again
+	Create, // a file at `path`, in place of one that is there. No other question may come before its end
+	Write, // add the first `count` bytes of `data` to it: FILE_BYTES, or less in the last piece
+	Keep, // its end: from now on it is there. Or
+	Forget, // everything is as it was
+	Disk, // from the nugget, any number of times: read these blocks into `data`, or write them, then ask again
 	Done,
 }
 
@@ -22,6 +26,8 @@ Error :: enum u32 {
 	No_Volume, // the partition holds no volume that the nugget reads
 	Not_Found, // or, after Next, the end of the directory
 	Broken, // the disk failed or the volume is damaged
+	Refused, // no file can be written there or have that name
+	Full,
 }
 
 PATH_BYTES_MOST :: 1024 // our choice
@@ -29,7 +35,7 @@ NAME_BYTES_MOST :: 255 // UTF-8; a longer name is cut at a whole character when 
 
 FILE_BYTES   :: 64 * 1024 // where Read leaves the file
 SECTOR_BYTES :: 4096 // the largest sector there is
-DATA_BYTES   :: FILE_BYTES + 2 * SECTOR_BYTES // and two sectors that the nugget keeps
+DATA_BYTES   :: FILE_BYTES + 3 * SECTOR_BYTES // and three sectors that the nugget keeps
 
 Shared :: struct #align (4096) {
 	step:         Step,
@@ -50,6 +56,8 @@ Shared :: struct #align (4096) {
 	disk_blocks:  u32,
 	disk_into:    u32, // bytes from the start of data
 	disk_ok:      b32,
+	disk_write:   b32, // no blocks then mean: make what was written permanent
+	date:         [6]u32, // for Create, in UTC: year, month, day, hour, minute, second
 
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,

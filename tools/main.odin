@@ -152,6 +152,7 @@ prepare_vm :: proc(debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
 	build_kernel(debug)
 	build_image()
+	files_image_make()
 	return concat({
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
 		"-smp", "4",
@@ -160,6 +161,8 @@ prepare_vm :: proc(debug := false) -> []string {
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
+		"-drive", "if=none,id=files,format=raw,file=" + FILES_IMAGE,
+		"-device", "nvme,serial=RAGNAROK1,drive=files,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",

@@ -26,7 +26,9 @@ Volume_Reader :: struct {
 
 g_readers: [2]Volume_Reader // asked in this order
 g_reader: ^Volume_Reader // the one that has the open file
-g_partition: block.Partition // the only one they can read from now
+g_partition: block.Partition // the only one they can use now
+g_number: u64 // and its number
+g_saved: int // bytes of the file being saved that wait for the next piece
 
 files_start :: proc "contextless" () {
 	@(static, rodata) fat := #load("../build/fat.exe")
@@ -56,7 +58,7 @@ files_ask :: proc "contextless" (r: ^Volume_Reader, step: files.Step) -> bool {
 		}
 		#partial switch intrinsics.atomic_load(&s.step) {
 		case .Done: return true
-		case .Disk: s.disk_ok = b32(files_disk_read(s, s.disk_first, s.disk_blocks, s.disk_into))
+		case .Disk: s.disk_ok = b32(files_disk(s, bool(s.disk_write), s.disk_first, s.disk_blocks, s.disk_into))
 		case:       break asking
 		}
 	}
@@ -70,12 +72,15 @@ files_ask :: proc "contextless" (r: ^Volume_Reader, step: files.Step) -> bool {
 	return false
 }
 
-files_disk_read :: proc "contextless" (s: ^files.Shared, first: u64, blocks, into: u32) -> bool {
+files_disk :: proc "contextless" (s: ^files.Shared, write: bool, first: u64, blocks, into: u32) -> bool {
 	p := g_partition
 	size := p.last_block - p.first_block + 1
 	if first >= size || u64(blocks) > size - first || into % 512 != 0 ||
 	   u64(into) + u64(blocks) * u64(p.block_size) > files.DATA_BYTES {
 		return false
+	}
+	if write {
+		return block.write(g_number, p, first, blocks, &s.data.bytes[into])
 	}
 	return block.read(p.disk, p.first_block + first, blocks, &s.data.bytes[into])
 }
@@ -83,39 +88,92 @@ files_disk_read :: proc "contextless" (s: ^files.Shared, first: u64, blocks, int
 // Opens what `<partition> [path]` names, leaving g_reader at the nugget that knows the volume. A
 // space would split the path, so '*', which no such file name may hold, is typed for it.
 path_open :: proc "contextless" (args: []string) -> bool {
-	number, number_ok := parse_u64(args[0], 10)
+	partition_choose(args[0]) or_return
+	for &r in g_readers {
+		path_set(&r, args[1] if len(args) > 1 else "")
+		if !files_ask(&r, .Open) {
+			return false
+		}
+		if r.shared.error != .No_Volume {
+			break
+		}
+	}
+	return files_good(g_reader.shared.error)
+}
+
+partition_choose :: proc "contextless" (text: string) -> bool {
+	number, number_ok := parse_u64(text, 10)
 	partition, there := block.partition_at(number)
 	if !number_ok || !there {
 		screen.out_puts("No such partition\n")
 		return false
 	}
-	g_partition = partition
-	for &r in g_readers {
-		g_reader = &r
-		s := r.shared
-		s.block_size = partition.block_size
-		s.blocks = partition.last_block - partition.first_block + 1
-		length := copy(s.path[:], args[1]) if len(args) > 1 else 0
-		s.path_count = u32(length)
-		for &c in s.path[:length] {
-			if c == '*' {
-				c = ' '
-			}
-		}
-		if !files_ask(&r, .Open) {
-			return false
-		}
-		if s.error != .No_Volume {
-			break
+	g_partition, g_number = partition, number
+	return true
+}
+
+path_set :: proc "contextless" (r: ^Volume_Reader, path: string) {
+	g_reader = r
+	s := r.shared
+	s.block_size = g_partition.block_size
+	s.blocks = g_partition.last_block - g_partition.first_block + 1
+	length := copy(s.path[:], path)
+	s.path_count = u32(length)
+	for &c in s.path[:length] {
+		if c == '*' {
+			c = ' '
 		}
 	}
-	switch g_reader.shared.error {
+}
+
+// True without an error; otherwise says what it is.
+files_good :: proc "contextless" (error: files.Error) -> bool {
+	switch error {
 	case .None:      return true
+	case .Refused:   screen.out_puts("No file can be written there, or not with that name\n")
+	case .Full:      screen.out_puts("The volume is full\n")
 	case .No_Volume: screen.out_puts("No FAT32 or exFAT volume there\n")
 	case .Not_Found: screen.out_puts("Not found\n")
 	case .Broken:    screen.out_puts("The volume is damaged or the disk failed\n")
 	}
 	return false
+}
+
+// Begins to save a file on a partition of ours. What was there stays until save_end.
+save_begin :: proc "contextless" (partition, path: string) -> bool {
+	partition_choose(partition) or_return
+	if !block.is_writable(g_partition) {
+		screen.out_puts("That partition is not ours to write to, or its disk only reads\n")
+		return false
+	}
+	path_set(&g_readers[1], path) // only exFAT is ever written
+	g_reader.shared.date = screen.clock_date()
+	g_saved = 0
+	return files_ask(g_reader, .Create) && files_good(g_reader.shared.error)
+}
+
+save_add :: proc "contextless" (data: []u8) -> bool {
+	s := g_reader.shared
+	for done := 0; done < len(data); {
+		n := copy(s.data.bytes[g_saved:files.FILE_BYTES], data[done:])
+		done += n
+		g_saved += n
+		if g_saved == files.FILE_BYTES {
+			save_piece() or_return
+		}
+	}
+	return true
+}
+
+save_piece :: proc "contextless" () -> bool {
+	g_reader.shared.count = u32(g_saved)
+	g_saved = 0
+	return files_ask(g_reader, .Write) && files_good(g_reader.shared.error)
+}
+
+save_end :: proc "contextless" (keep: bool) -> bool {
+	kept := keep && save_piece()
+	return files_ask(g_reader, .Keep if kept else .Forget) && files_good(g_reader.shared.error) && kept
 }
 
 monitor_ls :: proc "contextless" (args: []string) {

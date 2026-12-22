@@ -70,9 +70,8 @@ clock_run :: proc "contextless" () -> ! {
 	}
 }
 
-// "YYYY-MM-DD HH:MM:SS"
-@(private)
-clock_format :: proc "contextless" (out: ^[19]u8) {
+// Year, month, day, hour, minute and second, in UTC
+clock_date :: proc "contextless" () -> [6]u32 {
 	seconds := g_clock_start + arch.tsc_us() / 1_000_000
 	days := seconds / 86400
 	year := days / 366 // at most one too few
@@ -83,15 +82,16 @@ clock_format :: proc "contextless" (out: ^[19]u8) {
 	for days_before(year, month) > days {
 		month -= 1
 	}
+	day := days - days_before(year, month) + 1
+	return {2000 + u32(year), u32(month), u32(day), u32(seconds / 3600 % 24), u32(seconds / 60 % 60), u32(seconds % 60)}
+}
+
+// "YYYY-MM-DD HH:MM:SS"
+@(private)
+clock_format :: proc "contextless" (out: ^[19]u8) {
 	copy(out[:], "2000-00-00 00:00:00")
-	digits :: proc "contextless" (out: []u8, value: u64) {
-		out[0] = '0' + u8(value / 10 % 10)
-		out[1] = '0' + u8(value % 10)
+	for value, i in clock_date() {
+		out[2 + 3 * i] = '0' + u8(value / 10 % 10)
+		out[3 + 3 * i] = '0' + u8(value % 10)
 	}
-	digits(out[2:], year)
-	digits(out[5:], month)
-	digits(out[8:], days - days_before(year, month) + 1)
-	digits(out[11:], seconds / 3600 % 24)
-	digits(out[14:], seconds / 60 % 60)
-	digits(out[17:], seconds % 60)
 }

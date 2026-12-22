@@ -39,7 +39,7 @@ write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
 	total := len(img) / SECTOR
 	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
-	write_gpt(img, total, part_end)
+	write_gpt(img, total, part_end, GUID_ESP, LABEL, 1)
 
 	part := img[PART_START * SECTOR:(part_end + 1) * SECTOR]
 	sectors := len(part) / SECTOR
@@ -93,7 +93,7 @@ write_image :: proc(path: string, root: []Node) {
 	}
 }
 
-write_gpt :: proc(img: []u8, total, part_end: int) {
+write_gpt :: proc(img: []u8, total, part_end: int, type: [16]u8, label: string, number: u8) {
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#protective-mbr
 	img[446 + 2] = 0x02
 	img[446 + 4] = 0xEE
@@ -103,18 +103,18 @@ write_gpt :: proc(img: []u8, total, part_end: int) {
 	put(img, 510, u16(0xAA55))
 
 	// Fixed GUIDs keep the image reproducible
-	guid := [16]u8{0 = 1, 7 = 0x40, 8 = 0x80, 15 = 1}
+	guid := [16]u8{0 = number, 7 = 0x40, 8 = 0x80, 15 = 1}
 
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
 	entries := img[2 * SECTOR:][:GPT_ENTRIES_SECTORS * SECTOR]
-	put(entries, 0, GUID_ESP)
+	put(entries, 0, type)
 	put(entries, 16, guid)
 	put(entries, 32, u64(PART_START))
 	put(entries, 40, u64(part_end))
-	for c, i in LABEL {
+	for c, i in label {
 		entries[56 + i * 2] = u8(c)
 	}
-	guid[0] = 2
+	guid[0] = number + 1
 	copy(img[(total - 1 - GPT_ENTRIES_SECTORS) * SECTOR:], entries)
 
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header

@@ -4,7 +4,7 @@ An operating system kernel for modern 64-bit desktops, written from scratch in [
 
 Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and support for legacy devices is being removed rather than added. The kernel uses no libraries beyond the compiler's own runtime.
 
-**Status:** early. The kernel boots, finds its devices, reads NVMe and USB disks, plays sound, takes input from USB or a serial port, and drops into a debug monitor. It runs threads on every core, and its isolated programs read FAT32 and exFAT and fetch pages over HTTPS. See the [roadmap](docs/architecture.md#roadmap).
+**Status:** early. The kernel boots, finds its devices, reads NVMe and USB disks, plays sound, takes input from USB or a serial port, and drops into a debug monitor. It runs threads on every core, and its isolated programs read FAT32 and exFAT, fetch pages over HTTPS and save them to files. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Building
 

@@ -138,11 +138,12 @@ net_ask :: proc "contextless" (step: net_shared.Step) -> bool {
 	return false
 }
 
-// Asks, and prints all that comes back.
-net_print :: proc "contextless" (step: net_shared.Step, text: string) {
+// Asks, and prints all that comes back, or adds the body to the file that is being saved. True if
+// nothing failed.
+net_print :: proc "contextless" (step: net_shared.Step, text: string, save := false) -> bool {
 	if g_net == nil {
 		screen.out_puts("No network card\n")
-		return
+		return false
 	}
 	s := g_net_shared
 	s.text_count = u32(copy(s.text[:], text))
@@ -152,9 +153,13 @@ net_print :: proc "contextless" (step: net_shared.Step, text: string) {
 		step = .More
 		answer := intrinsics.volatile_load(&s.answer)
 		if answer == .End {
-			break
+			return true
 		}
 		data := s.data[:min(intrinsics.volatile_load(&s.data_count), net_shared.DATA_BYTES)]
+		if answer == .Body && save {
+			save_add(data) or_return
+			continue
+		}
 		if answer == .Body {
 			data = data[:min(len(data), WGET_BYTES_MOST - printed)]
 			printed += len(data)
@@ -171,14 +176,15 @@ net_print :: proc "contextless" (step: net_shared.Step, text: string) {
 			screen.out_putc('\n')
 		}
 		if answer == .Failed {
-			break
+			return false
 		}
 		if printed == WGET_BYTES_MOST {
 			screen.out_puts("\n(stopped at 64 KiB)\n")
-			break
+			return true
 		}
 		screen.con_flush()
 	}
+	return false
 }
 
 monitor_net :: proc "contextless" (_: []string) {
@@ -194,9 +200,13 @@ monitor_ping :: proc "contextless" (args: []string) {
 }
 
 monitor_wget :: proc "contextless" (args: []string) {
-	if len(args) != 1 {
-		screen.out_puts("Usage: wget <url>\n")
+	if len(args) != 1 && len(args) != 3 {
+		screen.out_puts("Usage: wget <url> [<partition> <path>], with * for a space\n")
 		return
 	}
-	net_print(.Get, args[0])
+	if len(args) == 1 {
+		net_print(.Get, args[0])
+	} else if save_begin(args[1], args[2]) && save_end(net_print(.Get, args[0], save = true)) {
+		screen.out_puts("Saved\n")
+	}
 }

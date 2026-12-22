@@ -24,7 +24,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X or MSI for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
-| Storage | NVMe with a queue pair for each core, and USB disks, both read only; GPT partitions listed; FAT32 and exFAT read by nuggets |
+| Storage | NVMe with a queue pair for each core, and USB disks, GPT partitions; FAT32 and exFAT read by nuggets, and files written to exFAT on NVMe |
 | Input | USB keyboards and mice, read as their report descriptors say, or else by the boot protocol, on every xHCI controller, through hubs; COM1 |
 | Screen | A 16-color text console drawn straight onto the framebuffer, in the firmware's mode |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
@@ -33,7 +33,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
-**Nothing in the kernel can write to a disk.** That stays true until there is a filesystem we trust, and a way to choose the disk explicitly.
+**The kernel writes only to partitions of its own type** (Drivers 13), which no other system makes.
 
 **Time comes from the TSC, never from counting interrupts.** There is no steady tick: a core with nothing to do sleeps until a device or its own alarm wakes it.
 

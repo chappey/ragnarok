@@ -101,3 +101,10 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **12.4** A disk writes straight into memory that was shared with it by `block.buffer_allow`. Any other buffer is filled by the processor, from a page of the driver's own.
 - **12.5** Without an IOMMU everything works the same, and a device can reach all memory. The log says so.
 - **12.6** Left out: Intel's IOMMU, more than one, devices that speak in another's name, and interrupts, which any device may still send to any vector.
+
+## 13 Writing to disks
+
+- **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
+- **13.2** Only NVMe disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
+- **13.3** `odin run tools -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
+- **13.4** The monitor command `wget` saves to a file if it gets a partition and a path. The file is there once all of it has arrived.

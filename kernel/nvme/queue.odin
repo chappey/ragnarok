@@ -111,37 +111,39 @@ prp_set :: proc "contextless" (cmd: ^SQE, list: [^]u64, address, bytes: u64) {
 	}
 }
 
-// Submits one Read in a free slot, if there is one. Needs the lock.
-// NVMe NVM Command Set 1.3, 3.3.4
+// Submits one command in a free slot, if there is one. Needs the lock.
+// NVMe NVM Command Set 1.3, 3.3.4 and 3.3.6; NVMe Base 2.4, 7.2 (Flush)
 @(private)
-slot_submit :: proc "contextless" (p: ^Pair, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
+slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	for &slot, i in p.slots {
 		if slot.state != .Free {
 			continue
 		}
 		slot.state = .Pending
 		cmd := SQE{
-			opcode = IO_READ,
+			opcode = opcode,
 			cid    = u16(i),
 			nsid   = 1,
-			cdw10  = u32(lba),
-			cdw11  = u32(lba >> 32),
-			cdw12  = u32(blocks - 1), // 0-based
 		}
-		prp_set(&cmd, ([^]u64)(uintptr(p.lists + u64(i) * PAGE)), address, bytes)
+		if opcode != IO_FLUSH {
+			cmd.cdw10 = u32(lba)
+			cmd.cdw11 = u32(lba >> 32)
+			cmd.cdw12 = u32(blocks - 1) // 0-based
+			prp_set(&cmd, ([^]u64)(uintptr(p.lists + u64(i) * PAGE)), address, bytes)
+		}
 		queue_push(&p.queue, &cmd)
 		return i, true
 	}
 	return
 }
 
-// Submits one Read, waiting for a slot if all are taken. Fails only if the pair is dead.
+// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead.
 @(private)
-pair_submit :: proc "contextless" (p: ^Pair, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
+pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	interrupts := base.lock(&p.lock)
 	dead := p.dead
 	if !dead && p.queued == 0 { // those who wait go first
-		id, ok = slot_submit(p, lba, blocks, address, bytes)
+		id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
 	}
 	if !dead && !ok {
 		p.queued += 1
@@ -158,7 +160,7 @@ pair_submit :: proc "contextless" (p: ^Pair, lba, blocks, address, bytes: u64) -
 		interrupts = base.lock(&p.lock)
 		dead = p.dead
 		if !dead {
-			id, ok = slot_submit(p, lba, blocks, address, bytes)
+			id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
 		}
 		if dead || ok {
 			p.queued -= 1
@@ -200,7 +202,7 @@ NVMe Base 2.4, 3.1.4 (CC.EN) and 3.7.2. Drivers 8.4
 */
 @(private)
 ctrl_stop :: proc "contextless" (c: ^Ctrl) {
-	base.log_line("WARN", "Timeout: NVMe read; its disk is out of use")
+	base.log_line("WARN", "Timeout: NVMe command; its disk is out of use")
 	arch.mmio_write32(c.bar0 + 0x14, arch.mmio_read32(c.bar0 + 0x14) &~ 1)
 	base.mmio_wait32("NVMe disable", c.bar0 + 0x1C, 1, 0, c.ready_ms)
 	pci.dma_forbid(c.device)
@@ -269,14 +271,28 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok: bool) {
 }
 
 @(private)
-pair_read :: proc "contextless" (c: ^Ctrl, p: ^Pair, lba, blocks, address, bytes: u64) -> bool {
-	id := pair_submit(p, lba, blocks, address, bytes) or_return
+pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
+	id := pair_submit(p, opcode, lba, blocks, address, bytes) or_return
 	return pair_wait(c, p, id)
+}
+
+block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
+	return transfer(dev, IO_READ, lba, count, buf)
+}
+
+// No blocks at all mean: make what was written permanent.
+@(private)
+block_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
+	c := (^Ctrl)(dev.driver_data)
+	if count == 0 {
+		return pair_run(c, &c.pairs[int(arch.core().index) % len(c.pairs)], IO_FLUSH, 0, 0, 0, 0)
+	}
+	return transfer(dev, IO_WRITE, lba, count, buf)
 }
 
 // Drivers 8.3
 @(private)
-block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
+transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^Ctrl)(dev.driver_data)
 	if lba >= c.ns_blocks || u64(count) > c.ns_blocks - lba {
 		return false
@@ -293,12 +309,18 @@ block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf:
 		p := &c.pairs[int(arch.core().index) % len(c.pairs)]
 		rest := ([^]u8)(buf)[done * bs:]
 		if direct {
-			pair_read(c, p, lba + done, blocks, u64(uintptr(rest)), bytes) or_return
+			pair_run(c, p, opcode, lba + done, blocks, u64(uintptr(rest)), bytes) or_return
 		} else {
 			thread.mutex_lock(&p.bounce_mutex)
 			defer thread.mutex_unlock(&p.bounce_mutex)
-			pair_read(c, p, lba + done, blocks, p.bounce, bytes) or_return
-			copy(rest[:bytes], ([^]u8)(uintptr(p.bounce))[:bytes])
+			bounce := ([^]u8)(uintptr(p.bounce))[:bytes]
+			if opcode == IO_WRITE {
+				copy(bounce, rest[:bytes])
+			}
+			pair_run(c, p, opcode, lba + done, blocks, p.bounce, bytes) or_return
+			if opcode == IO_READ {
+				copy(rest[:bytes], bounce)
+			}
 		}
 		done += blocks
 	}

@@ -1,6 +1,6 @@
 /*
 The exFAT nugget: reads the volume of one partition at a time, after Microsoft's exFAT
-specification, and never writes. It answers the same questions as the FAT32 one. Nuggets 2
+specification, and writes whole files. It answers the same questions as the FAT32 one. Nuggets 2
 */
 package exfat
 
@@ -21,6 +21,8 @@ Volume :: struct {
 	clusters:      u32, // numbered 2 to clusters + 1
 	root:          u32,
 	kept:          u64, // the sector at TABLE_AT; 0, the boot sector, means none
+	kept_dirty:    bool, // it is newer than the disk
+	writable:      bool,
 }
 
 // A file or directory, and the place of a reader in it.
@@ -64,6 +66,12 @@ nugget_main :: proc "c" (memory: ^shared.Shared) -> ! {
 			count, ok := read(&g_dir.file, s.offset, int(min(s.count, shared.FILE_BYTES)))
 			s.count = u32(count)
 			s.error = .None if ok else .Broken
+		case .Create:
+			s.error = create(string(s.path[:min(s.path_count, shared.PATH_BYTES_MOST)]))
+		case .Write:
+			s.error = append_piece(int(s.count))
+		case .Keep, .Forget:
+			s.error = .None if finish(s.step == .Keep) else .Broken
 		}
 		s.step = .Done
 		door.raise(shared.ANSWERED)
@@ -103,7 +111,9 @@ volume_open :: proc "contextless" () -> shared.Error {
 	named := string(main.name[:]) == FILE_SYSTEM_NAME
 	// Only the main sector's flags are current, even if the rest of its region is damaged.
 	second := named && main.flags & FLAGS_ACTIVE_FAT != 0
+	one := main.fats == 1 // with two, only the transactions of another specification may write
 	if named && region_check(0, main.sector_shift, second) {
+		g_volume.writable = one
 		return .None
 	}
 	for shift in u8(9) ..= 12 { // the backup's place depends on the sector size, which is in doubt
@@ -178,18 +188,22 @@ volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, sectors: u64, s
 // The table's entry for `cluster`: the next cluster of its chain, or ENTRY_END.
 // False for anything else: free, bad or outside the volume.
 table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
+	next = (table_entry(cluster) or_return)^
+	return next, next == ENTRY_END || (next >= 2 && u64(next) <= u64(g_volume.clusters) + 1)
+}
+
+// Brings the sector of an entry to TABLE_AT.
+table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 	v := &g_volume
 	per := v.sector_size / 4
 	sector := v.table_start + u64(cluster / per)
 	if v.kept != sector {
+		table_write() or_return
 		v.kept = 0
-		if !sectors_read(sector, 1, TABLE_AT) {
-			return
-		}
+		sectors_read(sector, 1, TABLE_AT) or_return
 		v.kept = sector
 	}
-	next = ([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per]
-	return next, next == ENTRY_END || (next >= 2 && u64(next) <= u64(v.clusters) + 1)
+	return &([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per], true
 }
 
 // The cluster that is number `index` of the file; 0 if its chain ends before that.

@@ -39,7 +39,7 @@ monitor_commands := [?]Monitor_Command{
 	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
 	{"net",      "                     describe the network",                               monitor_net},
 	{"ping",     " <host>              ask a host for four echoes",                         monitor_ping},
-	{"wget",     " <url>               print a page",                                       monitor_wget},
+	{"wget",     " <url> [<p> <path>]  print a page, or save it to a partition",           monitor_wget},
 	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
 	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
 	{"tone",     "                    play a note for a second",                          monitor_tone},

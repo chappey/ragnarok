@@ -201,7 +201,7 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	}
 	unit := &s.units[lun]
 	unit.storage, unit.lun = s, lun
-	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, nil})
+	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, nil, nil})
 	if !ok {
 		base.log_line("WARN", "USB: no room for another disk")
 	}
