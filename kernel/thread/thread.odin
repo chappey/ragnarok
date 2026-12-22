@@ -1,7 +1,7 @@
 /*
 Threads, and what they wait for. Runs the most urgent ready threads on the cores
 and takes turns among equals. Others call init once, after interrupt.init, then
-start, and wait with a Signal, a Mutex or sleep. Foundations 11
+start, and wait with an Event, a Mutex or sleep. Foundations 11
 */
 package thread
 

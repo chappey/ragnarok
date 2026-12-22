@@ -23,7 +23,7 @@ POLL_US     :: u64(100_000) // our choice: how soon Ctrl+C is seen
 Slot :: struct {
 	nugget: ^nugget.Nugget,
 	talk:   ^tools.Talk,
-	wake:   thread.Signal,
+	wake:   thread.Event,
 	tool:   ^tools.Tool, // that it is now
 }
 
@@ -32,7 +32,7 @@ Slot :: struct {
 g_slots: [STAGES_MOST]Slot
 g_pipes: [STAGES_MOST + 1]^tools.Pipe
 g_first: int // slot in use; STAGES_MOST: none is
-g_tools_wake: thread.Signal
+g_tools_wake: thread.Event
 
 // Our own counts, as a tool can write what it likes into its pipes.
 g_file: u32 // that the first one is fed
@@ -58,7 +58,7 @@ pipeline_start :: proc "contextless" () {
 		slot.talk = (^tools.Talk)(raw_data(talk))
 		input := ([^]u8)(g_pipes[i])[:size_of(tools.Pipe)]
 		output := ([^]u8)(g_pipes[i + 1])[:size_of(tools.Pipe)]
-		handles := [3]^thread.Signal{tools.WAKE = &slot.wake, tools.BEFORE = &g_tools_wake, tools.AFTER = &g_tools_wake}
+		handles := [3]^thread.Event{tools.WAKE = &slot.wake, tools.BEFORE = &g_tools_wake, tools.AFTER = &g_tools_wake}
 		slot.nugget = nugget.start("tool", image, handles[:], {talk, .Write}, {input, .Write}, {output, .Write}, {pages(tools.WORK_BYTES), .Write})
 	}
 	g_first = STAGES_MOST

@@ -34,7 +34,7 @@ Slot_State :: enum u8 {
 // One command in flight. Its index is the command identifier.
 @(private)
 Slot :: struct {
-	done:  thread.Signal,
+	done:  thread.Event,
 	state: Slot_State,
 	ok:    bool,
 }
@@ -47,10 +47,10 @@ Pair :: struct #align (64) {
 	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
 	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
 	dead:         bool, // the controller is stopped; nothing is submitted any more
-	irq:          thread.Signal,
+	irq:          thread.Event,
 	queued:       int, // threads that found no slot free, and have not got one yet
 	gate:         thread.Mutex, // lets the first of them wait for freed
-	freed:        thread.Signal,
+	freed:        thread.Event,
 	lists:        u64, // a page of PRP list for each slot
 	bounce:       u64, // one page, for buffers the controller cannot reach
 	bounce_mutex: thread.Mutex,
@@ -223,7 +223,7 @@ ctrl_stop :: proc "contextless" (c: ^Ctrl) {
 
 /*
 Waits for the command in a slot. Of the threads that wait on a pair, one leads and waits for the
-interrupt; the others wait for their slot's signal, which whoever reaps raises. A thread that
+interrupt; the others wait for their slot's event, which whoever reaps raises. A thread that
 leaves no leader behind wakes one that still waits, so the interrupt always finds a thread, and
 every completion is handed out. Drivers 8.2
 */

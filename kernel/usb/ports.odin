@@ -61,9 +61,9 @@ g_host_count: int
 @(private)
 g_devices: []Device
 @(private)
-g_changed: thread.Signal
+g_changed: thread.Event
 @(private)
-g_settled: thread.Signal
+g_settled: thread.Event
 
 // Adds a controller that runs. Only before start.
 host_add :: proc "contextless" (host: ^Host) {

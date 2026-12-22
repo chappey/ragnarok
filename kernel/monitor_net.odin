@@ -20,7 +20,7 @@ WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the scree
 
 g_net: ^nugget.Nugget
 g_net_shared: ^net_shared.Shared
-g_net_work, g_net_card, g_net_answered: thread.Signal
+g_net_work, g_net_card, g_net_answered: thread.Event
 
 // Our side of the two rings. The nugget can write what it likes to the shared counts, so ours are here.
 g_net_lock: thread.Mutex
@@ -47,7 +47,7 @@ net_start :: proc "contextless" () {
 		virtio_net.give(.Receive, slot)
 	}
 	virtio_net.notify(.Receive)
-	handles := [3]^thread.Signal {
+	handles := [3]^thread.Event {
 		net_shared.WORK     = &g_net_work,
 		net_shared.CARD     = &g_net_card,
 		net_shared.ANSWERED = &g_net_answered,

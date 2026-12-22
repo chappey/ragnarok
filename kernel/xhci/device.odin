@@ -81,7 +81,7 @@ device_leave :: proc "contextless" (host: ^usb.Host, device: u8) {
 	intrinsics.atomic_store(&slot.gone, true)
 	intrinsics.atomic_store(&slot.leaving, true)
 	intrinsics.atomic_store(&c.leaving, true)
-	thread.raise(&g_signal)
+	thread.raise(&g_arrived)
 	thread.wait(&slot.left)
 }
 
@@ -109,7 +109,7 @@ transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoi
 	}
 	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | device << 24)
 	endpoint_reset(c, slot, device, endpoint, ring)
-	thread.wait(&slot.reply.signal, 1) // forgets it
+	thread.wait(&slot.reply.event, 1) // forgets it
 	return false
 }
 

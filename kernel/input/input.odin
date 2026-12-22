@@ -39,7 +39,7 @@ Event :: union {
 @(private)
 g_events: base.Ring(Event)
 
-g_arrived: thread.Signal // for the one reader, who may raise it for other sources too
+g_arrived: thread.Event // for the one reader, who may raise it for other sources too
 
 init :: proc "contextless" () {
 	g_events.items = memory.boot_push(Event, EVENTS_MOST)

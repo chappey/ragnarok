@@ -16,9 +16,9 @@ HANG_US :: u64(2_000_000) // our choice
 
 g_desktop: ^window.Desktop // nil without a screen
 g_desktop_nugget: ^nugget.Nugget
-g_desktop_wake: thread.Signal
+g_desktop_wake: thread.Event
 g_windows: [window.WINDOWS]^window.Window
-g_asked: [window.WINDOWS]thread.Signal
+g_asked: [window.WINDOWS]thread.Event
 
 desktop_start :: proc "contextless" () {
 	@(static, rodata) image := #load("../build/desktop.exe")
@@ -44,7 +44,7 @@ desktop_start :: proc "contextless" () {
 	d.width, d.height, d.pitch, d.red_first = fb.width, fb.height, fb.pitch, b32(fb.red_first)
 	d.clock_start, d.clock_khz, d.unix_start = arch.g_tsc_boot, arch.g_tsc_khz, screen.clock_unix_start()
 
-	handles: [window.ASK + window.WINDOWS]^thread.Signal
+	handles: [window.ASK + window.WINDOWS]^thread.Event
 	handles[window.WAKE], handles[window.KERNEL] = &g_desktop_wake, &input.g_arrived
 	for &w, i in g_windows {
 		w = (^window.Window)(raw_data(bytes[windows_at + i * window_bytes:]))
@@ -112,7 +112,7 @@ window_event :: proc "contextless" (event: input.Event, ok := true) -> (window.E
 }
 
 // What the monitor's thread waits for, and the next event for it.
-monitor_signal :: proc "contextless" () -> ^thread.Signal {
+monitor_signal :: proc "contextless" () -> ^thread.Event {
 	return &g_asked[0] if g_desktop != nil else &input.g_arrived
 }
 

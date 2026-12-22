@@ -20,7 +20,7 @@ Program :: struct {
 }
 
 g_programs: [window.WINDOWS - 1]Program // each with the window after its number
-g_programs_asked: thread.Signal
+g_programs_asked: thread.Event
 
 programs_start :: proc "contextless" (font: []u8, window_bytes: int) {
 	@(static, rodata) image := #load("../build/edit.exe")
@@ -32,7 +32,7 @@ programs_start :: proc "contextless" (font: []u8, window_bytes: int) {
 		d.window_at, d.window_bytes = u64(size + len(font)), u64(window_bytes)
 		d.clock_start, d.clock_khz = arch.g_tsc_boot, arch.g_tsc_khz
 		p.document = d
-		handles := [3]^thread.Signal {
+		handles := [3]^thread.Event {
 			window.ASKED       = &g_asked[1 + i],
 			window.CHANGED     = &g_desktop_wake,
 			edit_shared.KERNEL = &g_programs_asked,

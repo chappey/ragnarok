@@ -47,7 +47,7 @@ Queue :: struct {
 g_queues: [Direction]Queue
 
 // Starts the first card there is. `arrived` is raised when a slot of either direction can be taken.
-open :: proc "contextless" (receive, send: ^[SLOTS]Slot, arrived: ^thread.Signal) -> (mac: [6]u8, ok: bool) {
+open :: proc "contextless" (receive, send: ^[SLOTS]Slot, arrived: ^thread.Event) -> (mac: [6]u8, ok: bool) {
 	for &dev in pci.g_devs {
 		if dev.vendor_id == VENDOR && (dev.device_id == DEVICE || dev.device_id == DEVICE_TRANSITIONAL) {
 			mac, ok = card_start(&dev, {.Receive = receive, .Send = send}, arrived)
@@ -82,7 +82,7 @@ structure_find :: proc "contextless" (dev: ^pci.Device, kind: Structure, bytes: 
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1080001 (the order of steps)
 @(private)
-card_start :: proc "contextless" (dev: ^pci.Device, slots: [Direction]^[SLOTS]Slot, arrived: ^thread.Signal) -> (mac: [6]u8, ok: bool) {
+card_start :: proc "contextless" (dev: ^pci.Device, slots: [Direction]^[SLOTS]Slot, arrived: ^thread.Event) -> (mac: [6]u8, ok: bool) {
 	common, _ := structure_find(dev, .Common, COMMON_BYTES)
 	notify, multiplier := structure_find(dev, .Notify, 2)
 	config, _ := structure_find(dev, .Device, 6)

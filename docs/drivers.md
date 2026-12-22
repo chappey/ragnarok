@@ -7,7 +7,7 @@ What the packages that talk to devices owe each other. Code cites this page like
 - **1.1** A driver finds its own devices through `pci` and starts each of them in `init`. A device that fails to start is logged and skipped; the boot goes on.
 - **1.2** It hands what it found to the package that owns the kind of device: disks to `block`, USB devices to `usb`. Nobody asks a driver what it has.
 - **1.3** Storage comes from the boot arena, sized by what the device reports, within a named limit.
-- **1.4** It waits with a `thread.Signal` and a deadline; the interrupt raises it. Foundations 11 Only a wait of microseconds may spin.
+- **1.4** It waits with a `thread.Event` and a deadline; the interrupt raises it. Foundations 11 Only a wait of microseconds may spin.
 
 ## 2 USB
 
@@ -66,7 +66,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 ## 8 NVMe queues
 
 - **8.1** Each core has a pair of queues with its own interrupt vector, sent to that core. With fewer pairs than cores, cores share them.
-- **8.2** Several threads may read at once. Each command has a slot with the signal its thread waits for. The interrupt raises the signal of its pair, where one of the waiting threads listens; whoever finds completions hands them out, and the one that listens passes that on when it leaves.
+- **8.2** Several threads may read at once. Each command has a slot with the event its thread waits for. The interrupt raises the event of its pair, where one of the waiting threads listens; whoever finds completions hands them out, and the one that listens passes that on when it leaves.
 - **8.3** Data goes straight to the caller's buffer if that is aligned for the device, and over a bounce buffer if not. Requests are split at the controller's largest transfer.
 - **8.4** A command that does not finish in time takes its disk out of use. The controller is stopped first, and only then do its readers get their buffers back, as it could still write to them.
 
@@ -91,7 +91,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **11.1** `virtio_net` drives the first virtio network card. It moves whole frames, knows no protocol, and turns on nothing the card offers beyond its MAC address and going through the IOMMU (12).
 - **11.2** The frames lie in memory shared with the network nugget (Nuggets 8), 64 slots for each direction, and the card reads and writes them there. Nothing is copied. The queues themselves are the kernel's, so the nugget cannot point the card anywhere.
 - **11.3** Two rings of slots connect them, one for each direction. The kernel keeps its own counts and its own list of which slots the card has. A count that the nugget wrote is only believed if it lies between them, and a length only if a frame can have it.
-- **11.4** One thread moves frames both ways. The card's interrupt and the nugget raise the same signal.
+- **11.4** One thread moves frames both ways. The card's interrupt and the nugget raise the same event.
 - **11.5** The monitor commands `net`, `ping` and `wget` put a question to the nugget and print its answer, up to 64 KiB of it on the screen.
 
 ## 12 Memory for devices

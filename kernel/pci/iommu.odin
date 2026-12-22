@@ -19,7 +19,7 @@ g_iommu: struct {
 	waits:     u64, // how many COMPLETION_WAITs were sent
 	done:      u64, // and the last that it finished, which it writes itself
 	events:    [^][2]u64,
-	happened:  thread.Signal,
+	happened:  thread.Event,
 }
 
 @(private)

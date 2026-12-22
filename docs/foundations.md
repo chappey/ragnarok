@@ -144,9 +144,9 @@ A structure starts inside its first user and moves to `base` when a second one n
 
 - **11.1 Order:** the most urgent ready thread runs. Equal ones take turns of 10 ms; there is no tick otherwise. One that gives way to more urgent work goes on with its turn afterwards. A thread can lose its core between any two instructions, unless it holds a lock.
 - **11.2 Cores:** a ready thread goes to the core it ran on last if that is idle, then to any idle core, then to one that does less urgent work. One lock guards all of it.
-- **11.3 Signal:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. The waiter looks for itself, waits, and looks again.
+- **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. The waiter looks for itself, waits, and looks again.
 - **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. It is handed over in order.
-- **11.5 Interrupts:** a handler raises a signal and does nothing else. The work is done by a thread.
+- **11.5 Interrupts:** a handler raises an event and does nothing else. The work is done by a thread.
 - **11.6 Lifetime:** threads of the kernel never end. Their stacks come from the boot arena.
 
 ## 12 Sources
@@ -166,9 +166,9 @@ A nugget is one isolated program: Ring 3, one thread, and page tables of its own
 
 - **13.1 Image:** PE, sections only, built into the kernel. No imports, no relocations.
 - **13.2 Memory:** the image, a stack of the size the image asks for, and the pages it shares with whoever uses it. All of it is fixed at the start. The shared parts lie one behind the other, and their address is the argument of `nugget_main`.
-- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for a signal, until the time in `r8` if that is not 0; `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
-- **13.4 Handles:** indexes into a small table of signals that is filled at the start. There is nothing else a nugget can name.
-- **13.5 Talking:** through the shared memory. A signal passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
-- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its signals are raised, so whoever waits for it finds out. There is no call to exit. The kernel can also stop one from outside: a busy one ends at its next interrupt.
+- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for an event, until the time in `r8` if that is not 0; `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
+- **13.4 Handles:** indexes into a small table of events that is filled at the start. There is nothing else a nugget can name.
+- **13.5 Talking:** through the shared memory. An event passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
+- **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its events are raised, so whoever waits for it finds out. There is no call to exit. The kernel can also stop one from outside: a busy one ends at its next interrupt.
 - **13.7 Registers:** the x87 and SSE registers are kept across switches, and no nugget sees those of another. AVX is off.
-- **13.8 Restart:** an ended nugget can start again from the beginning, in the same memory. Whoever uses it decides so, and first clears the signals they share.
+- **13.8 Restart:** an ended nugget can start again from the beginning, in the same memory. Whoever uses it decides so, and first clears the events they share.

@@ -93,12 +93,12 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 
 reply_give :: proc "contextless" (reply: ^Reply, code, slot: u8, left: u32) {
 	reply.code, reply.slot, reply.left = code, slot, left
-	thread.raise(&reply.signal)
+	thread.raise(&reply.event)
 }
 
 // Waits for the one answer that is due.
 reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
-	if thread.wait(&reply.signal, arch.tsc_us() + REPLY_MS * 1000) {
+	if thread.wait(&reply.event, arch.tsc_us() + REPLY_MS * 1000) {
 		return true
 	}
 	base.log_line("WARN", "Timeout: USB reply")

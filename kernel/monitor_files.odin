@@ -21,7 +21,7 @@ Volume_Reader :: struct {
 	name:            string,
 	nugget:          ^nugget.Nugget,
 	shared:          ^files.Shared,
-	asked, answered: thread.Signal,
+	asked, answered: thread.Event,
 	partition:       block.Partition, // the only one it can use now
 	number:          u64, // of that
 }
@@ -48,7 +48,7 @@ reader_start :: proc "contextless" (r: ^Volume_Reader, name: string, image: []u8
 	bytes := ([^]u8)(uintptr(memory.boot_push_pages(size / memory.PAGE_SIZE)))[:size]
 	r.name, r.shared = name, (^files.Shared)(raw_data(bytes))
 	block.buffer_allow(u64(uintptr(&r.shared.data)), size_of(files.Data))
-	handles := [2]^thread.Signal{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
+	handles := [2]^thread.Event{files.ASKED = &r.asked, files.ANSWERED = &r.answered}
 	r.nugget = nugget.start(name, image, handles[:], {bytes, .Write})
 }
 

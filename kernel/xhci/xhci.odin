@@ -38,7 +38,7 @@ Slot :: struct {
 	storage: ^base.Arena, // of the device
 	gone:    bool, // no transfer starts any more
 	leaving: bool, // its pipes are to be let go, and then:
-	left:    thread.Signal,
+	left:    thread.Event,
 	input:   u64, // the context that commands read
 	output:  u64, // the context that the controller keeps
 	last:    u32, // the highest endpoint in use
@@ -51,7 +51,7 @@ Slot :: struct {
 // What came back for something we wait for.
 @(private)
 Reply :: struct {
-	signal: thread.Signal,
+	event:  thread.Event,
 	code:   u8,
 	slot:   u8,
 	left:   u32, // bytes that were not moved
@@ -62,7 +62,7 @@ g_controllers: []Controller
 @(private)
 g_count:       int
 @(private)
-g_signal:      thread.Signal // some controller has reported something
+g_arrived:      thread.Event // some controller has reported something
 
 @(private)
 is_xhci :: proc "contextless" (dev: pci.Device) -> bool {
@@ -108,7 +108,7 @@ run :: proc "contextless" () -> ! {
 				slots_leave(&c)
 			}
 		}
-		thread.wait(&g_signal)
+		thread.wait(&g_arrived)
 	}
 }
 
@@ -217,7 +217,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		base.log_line("WARN", "USB: no support for 4 KiB pages")
 		return false
 	}
-	if !pci.message_enable(dev, thread.vector_claim("USB", &g_signal)) {
+	if !pci.message_enable(dev, thread.vector_claim("USB", &g_arrived)) {
 		base.log_line("WARN", "USB: no MSI-X")
 		return false
 	}

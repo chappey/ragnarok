@@ -25,7 +25,7 @@ SHARED_AT :: u64(2) << 30
 
 Nugget :: struct {
 	name:     string,
-	handles:  [HANDLES_MOST]^thread.Signal, // others may change while it is stopped
+	handles:  [HANDLES_MOST]^thread.Event, // others may change while it is stopped
 	ended:    bool,
 	stopping: bool,
 	thread:   u32, // 0 if it could never be started
@@ -49,9 +49,9 @@ Part :: struct {
 	access: memory.Access,
 }
 
-// Starts a PE image. It finds the parts one behind the other, and may wait for and raise the signals
+// Starts a PE image. It finds the parts one behind the other, and may wait for and raise the events
 // in `handles`, by their index. Only during boot, after all drivers.
-start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Signal, parts: ..Part) -> ^Nugget {
+start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Event, parts: ..Part) -> ^Nugget {
 	n := &memory.boot_push(Nugget, 1)[0]
 	n.name, n.file = name, file
 	interrupt.g_program_interrupted = stopping_check
@@ -75,7 +75,7 @@ start :: proc "contextless" (name: string, file: []u8, handles: []^thread.Signal
 }
 
 // Ends a nugget from outside and returns once it has: at its next interrupt if it is busy, and as
-// its signals are raised if it waits.
+// its events are raised if it waits.
 stop :: proc "contextless" (n: ^Nugget) {
 	if n.thread == 0 {
 		return
@@ -196,9 +196,9 @@ end :: proc "contextless" (why: string) -> ! {
 
 @(private)
 handles_raise :: proc "contextless" (n: ^Nugget) {
-	for signal in n.handles {
-		if signal != nil {
-			thread.raise(signal)
+	for event in n.handles {
+		if event != nil {
+			thread.raise(event)
 		}
 	}
 }

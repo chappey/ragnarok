@@ -62,9 +62,9 @@ admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 	}
 }
 
-// Sends one of the device's messages to a signal on a core.
+// Sends one of the device's messages to an event on a core.
 @(private)
-irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Signal, core: u32) -> bool {
+irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Event, core: u32) -> bool {
 	vector := thread.vector_claim("NVMe", s)
 	if vector == 0 {
 		return false

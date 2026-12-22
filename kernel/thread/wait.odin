@@ -6,13 +6,13 @@ import "../interrupt"
 
 // Says that something may have happened. It is remembered until somebody waits, so the order of
 // looking and waiting does not matter: look, wait, look again. Foundations 11.3
-Signal :: struct {
+Event :: struct {
 	raised:  bool,
 	waiting: Queue,
 }
 
 // Wakes one waiting thread, or the next that comes. Interrupts may call it.
-raise :: proc "contextless" (s: ^Signal) {
+raise :: proc "contextless" (s: ^Event) {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	if s.waiting.first != 0 {
@@ -23,7 +23,7 @@ raise :: proc "contextless" (s: ^Signal) {
 }
 
 // False when tsc_us reached the deadline first; 0 sets none.
-wait :: proc "contextless" (s: ^Signal, deadline_us: u64 = 0) -> bool {
+wait :: proc "contextless" (s: ^Event, deadline_us: u64 = 0) -> bool {
 	interrupts := base.lock(&g_lock)
 	defer base.unlock(&g_lock, interrupts)
 	if s.raised {
@@ -33,10 +33,10 @@ wait :: proc "contextless" (s: ^Signal, deadline_us: u64 = 0) -> bool {
 	return block(&s.waiting, deadline_us)
 }
 
-// Returns a vector that raises the signal, or 0 when they have run out.
-vector_claim :: proc "contextless" (name: string, s: ^Signal) -> u8 {
+// Returns a vector that raises the event, or 0 when they have run out.
+vector_claim :: proc "contextless" (name: string, s: ^Event) -> u8 {
 	return interrupt.vector_claim(name, proc "contextless" (s: rawptr) {
-		raise((^Signal)(s))
+		raise((^Event)(s))
 	}, s)
 }
 

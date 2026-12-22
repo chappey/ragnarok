@@ -21,9 +21,9 @@ g_ring: base.Ring(Frame)
 @(private)
 g_present: bool
 @(private)
-g_room: thread.Signal
+g_room: thread.Event
 @(private)
-g_queued: thread.Signal
+g_queued: thread.Event
 
 // For a driver that has an output, during boot and once.
 open :: proc "contextless" () {

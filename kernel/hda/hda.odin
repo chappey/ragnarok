@@ -58,7 +58,7 @@ Output :: struct {
 }
 
 @(private)
-g_interrupt: thread.Signal // the stream's
+g_interrupt: thread.Event // the stream's
 @(private)
 g_rings: u64 // one page for both rings, of one controller at a time
 @(private)
