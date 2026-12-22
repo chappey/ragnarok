@@ -3,6 +3,7 @@ package kernel
 import "arch"
 import "base"
 import "memory"
+import "pci"
 
 // Polling xHCI (USB 3.0) Host Controller + USB HID Boot Keyboard driver.
 // Targets PCI class 0x0C / subclass 0x03 / progif 0x30.
@@ -566,12 +567,12 @@ xhci_init :: proc "contextless" () {
 	g_xhci.present   = false
 	g_xhci.kbd_ready = false
 
-	dev := pci_find_class(0x0C, 0x03, 0x30)
+	dev := pci.find_class(0x0C, 0x03, 0x30)
 	if dev == nil {
 		return
 	}
-	pci_enable_mmio_dma(dev)
-	bar0 := pci_read_mmio_bar(dev, 0)
+	pci.enable_mmio_dma(dev)
+	bar0 := pci.read_mmio_bar(dev, 0)
 	if bar0 == 0 {
 		return
 	}

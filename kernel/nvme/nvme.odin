@@ -1,54 +1,25 @@
-package kernel
+/*
+The NVMe driver: one queue per controller, polled. Follows NVMe Base 2.4 and
+NVM Command Set 1.3. Others call init; the disks then appear in block.
+*/
+package nvme
 
-import "arch"
-import "base"
-import "memory"
+import "../arch"
+import "../base"
+import "../memory"
+import "../pci"
+import "../block"
 
-// Polling NVMe (NVM Express) SSD driver.
-// Targets PCI class 0x01 / subclass 0x08 / progif 0x02.
+@(private)
+MAX_CTRLS :: 4
+@(private)
+Q_DEPTH   :: u16(64) // one 4 KiB page of 64-byte commands
 
-NVME_MAX_CTRLS :: 4
-NVME_Q_DEPTH   :: u16(64) // one 4 KiB page of 64-byte commands
+@(private)
+COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 
-NVME_COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
-
-NVME_ADMIN_CREATE_SQ :: u8(0x01)
-NVME_ADMIN_CREATE_CQ :: u8(0x05)
-NVME_ADMIN_IDENTIFY  :: u8(0x06)
-
-NVME_IO_READ  :: u8(0x02)
-
-// NVMe Base 2.4, 4.1
-NVMe_SQE :: struct #packed {
-	opcode: u8,
-	flags:  u8,
-	cid:    u16,
-	nsid:   u32,
-	rsvd:   u64,
-	mptr:   u64,
-	prp1:   u64,
-	prp2:   u64,
-	cdw10:  u32,
-	cdw11:  u32,
-	cdw12:  u32,
-	cdw13:  u32,
-	cdw14:  u32,
-	cdw15:  u32,
-}
-#assert(size_of(NVMe_SQE) == 64)
-
-// NVMe Base 2.4, 4.2.1
-NVMe_CQE :: struct #packed {
-	dw0:    u32,
-	dw1:    u32,
-	sq_hd:  u16,
-	sq_id:  u16,
-	cid:    u16,
-	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status Code
-}
-#assert(size_of(NVMe_CQE) == 16)
-
-NVMe_Queue :: struct {
+@(private)
+Queue :: struct {
 	sq_phys: u64,
 	cq_phys: u64,
 	sq_tail: u16,
@@ -58,26 +29,30 @@ NVMe_Queue :: struct {
 	depth:   u16,
 }
 
-NVMe_Ctrl :: struct {
+@(private)
+Ctrl :: struct {
 	bar0:       u64,
 	stride:     u64,
-	admin_q:    NVMe_Queue,
-	io_q:       NVMe_Queue,
+	admin_q:    Queue,
+	io_q:       Queue,
 	dma_phys:   u64, // 4 KiB DMA bounce buffer
 	next_cid:   u16,
 	block_size: u32,
 	ns_blocks:  u64,
 }
 
-g_nvme_ctrls: [NVME_MAX_CTRLS]NVMe_Ctrl
-g_nvme_count: int
+@(private)
+g_ctrls: [MAX_CTRLS]Ctrl
+@(private)
+g_count: int
 
 // NVMe PCIe Transport 1.4, 3.1.2 (doorbells); NVMe Base 2.4, 4.2.4 (phase tag)
-nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: ^NVMe_SQE) -> bool {
+@(private)
+submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 	c.next_cid += 1
 	cmd.cid = c.next_cid
 
-	sq := ([^]NVMe_SQE)(uintptr(q.sq_phys))
+	sq := ([^]SQE)(uintptr(q.sq_phys))
 	sq[q.sq_tail] = cmd^
 	q.sq_tail = (q.sq_tail + 1) % q.depth
 
@@ -85,8 +60,8 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 	sq_db := c.bar0 + 0x1000 + u64(2 * q.qid) * c.stride
 	arch.mmio_write32(sq_db, u32(q.sq_tail))
 
-	cq := ([^]NVMe_CQE)(uintptr(q.cq_phys))
-	end := arch.tsc_us() + NVME_COMMAND_MS * 1000
+	cq := ([^]CQE)(uintptr(q.cq_phys))
+	end := arch.tsc_us() + COMMAND_MS * 1000
 	for arch.tsc_us() < end {
 		arch.mfence()
 		cqe := cq[q.cq_head]
@@ -108,8 +83,9 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 }
 
 // NVMe NVM Command Set 1.3, 3.3.4
-nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32, buf: rawptr) -> bool {
-	c := (^NVMe_Ctrl)(dev.driver_data)
+@(private)
+block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
+	c := (^Ctrl)(dev.driver_data)
 	bs := c.block_size
 	if bs == 0 || bs > 4096 {
 		return false
@@ -125,15 +101,15 @@ nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32,
 		bytes := chunk * bs
 		dma := ([^]u8)(uintptr(c.dma_phys))
 
-		cmd := NVMe_SQE{
-			opcode = NVME_IO_READ,
+		cmd := SQE{
+			opcode = IO_READ,
 			nsid   = 1,
 			prp1   = c.dma_phys,
 			cdw10  = u32(cur_lba & 0xFFFF_FFFF),
 			cdw11  = u32(cur_lba >> 32),
 			cdw12  = chunk - 1, // 0-based NLB
 		}
-		if !nvme_submit_and_wait(c, &c.io_q, &cmd) {
+		if !submit_and_wait(c, &c.io_q, &cmd) {
 			return false
 		}
 
@@ -149,12 +125,13 @@ nvme_block_read :: proc "contextless" (dev: ^Block_Device, lba: u64, count: u32,
 }
 
 // NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
-nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
-	if g_nvme_count >= NVME_MAX_CTRLS {
+@(private)
+init_ctrl :: proc "contextless" (dev: ^pci.Device) {
+	if g_count >= MAX_CTRLS {
 		return
 	}
-	pci_enable_mmio_dma(dev)
-	bar0 := pci_read_mmio_bar(dev, 0)
+	pci.enable_mmio_dma(dev)
+	bar0 := pci.read_mmio_bar(dev, 0)
 	if bar0 == 0 {
 		return
 	}
@@ -170,7 +147,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 		base.log_line("WARN", "NVMe: no support for 4 KiB pages")
 		return
 	}
-	io_depth := u16(min((cap & 0xFFFF) + 1, u64(NVME_Q_DEPTH)))
+	io_depth := u16(min((cap & 0xFFFF) + 1, u64(Q_DEPTH)))
 
 	// 1. Disable the controller. An earlier reset may still be running, so wait even if it is off.
 	cc := arch.mmio_read32(bar0 + 0x14)
@@ -188,7 +165,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	dma := memory.boot_push_pages(1)
 
 	// 2. Configure Admin Queues (64 entries each)
-	aqa := (u32(NVME_Q_DEPTH - 1) << 16) | u32(NVME_Q_DEPTH - 1)
+	aqa := (u32(Q_DEPTH - 1) << 16) | u32(Q_DEPTH - 1)
 	arch.mmio_write32(bar0 + 0x24, aqa)
 	arch.mmio_write64(bar0 + 0x28, asq)
 	arch.mmio_write64(bar0 + 0x30, acq)
@@ -199,25 +176,25 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 		return
 	}
 
-	idx := g_nvme_count
-	g_nvme_ctrls[idx] = NVMe_Ctrl{
+	idx := g_count
+	g_ctrls[idx] = Ctrl{
 		bar0     = bar0,
 		stride   = stride,
-		admin_q  = NVMe_Queue{sq_phys = asq, cq_phys = acq, phase = 1, qid = 0, depth = NVME_Q_DEPTH},
-		io_q     = NVMe_Queue{sq_phys = isq, cq_phys = icq, phase = 1, qid = 1, depth = io_depth},
+		admin_q  = Queue{sq_phys = asq, cq_phys = acq, phase = 1, qid = 0, depth = Q_DEPTH},
+		io_q     = Queue{sq_phys = isq, cq_phys = icq, phase = 1, qid = 1, depth = io_depth},
 		dma_phys = dma,
 	}
-	c := &g_nvme_ctrls[idx]
+	c := &g_ctrls[idx]
 
 	// 4. Identify Namespace 1 (CNS = 0)
 	// NVMe Base 2.4, 5.2.14; NVMe NVM Command Set 1.3, 4.1.5.1
-	id_cmd := NVMe_SQE{
-		opcode = NVME_ADMIN_IDENTIFY,
+	id_cmd := SQE{
+		opcode = ADMIN_IDENTIFY,
 		nsid   = 1,
 		prp1   = dma,
 		cdw10  = 0,
 	}
-	if !nvme_submit_and_wait(c, &c.admin_q, &id_cmd) {
+	if !submit_and_wait(c, &c.admin_q, &id_cmd) {
 		return
 	}
 	ns_ptr := ([^]u8)(uintptr(dma))
@@ -240,38 +217,38 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 
 	// 5. Create I/O Completion Queue (QID = 1, PC = 1)
 	// NVMe Base 2.4, 5.3.1
-	cq_cmd := NVMe_SQE{
-		opcode = NVME_ADMIN_CREATE_CQ,
+	cq_cmd := SQE{
+		opcode = ADMIN_CREATE_CQ,
 		prp1   = icq,
 		cdw10  = (u32(io_depth - 1) << 16) | 1,
 		cdw11  = 1, // Physically Contiguous
 	}
-	if !nvme_submit_and_wait(c, &c.admin_q, &cq_cmd) {
+	if !submit_and_wait(c, &c.admin_q, &cq_cmd) {
 		return
 	}
 
 	// 6. Create I/O Submission Queue (QID = 1, CQID = 1, PC = 1)
 	// NVMe Base 2.4, 5.3.2
-	sq_cmd := NVMe_SQE{
-		opcode = NVME_ADMIN_CREATE_SQ,
+	sq_cmd := SQE{
+		opcode = ADMIN_CREATE_SQ,
 		prp1   = isq,
 		cdw10  = (u32(io_depth - 1) << 16) | 1,
 		cdw11  = (1 << 16) | 1,
 	}
-	if !nvme_submit_and_wait(c, &c.admin_q, &sq_cmd) {
+	if !submit_and_wait(c, &c.admin_q, &sq_cmd) {
 		return
 	}
 
-	g_nvme_count += 1
-	block_register("nvme", rawptr(c), block_size, nsze, nvme_block_read)
+	g_count += 1
+	block.register("nvme", rawptr(c), block_size, nsze, block_read)
 }
 
-nvme_init :: proc "contextless" () {
-	g_nvme_count = 0
-	for i := 0; i < g_pci_count; i += 1 {
-		d := &g_pci_devs[i]
+init :: proc "contextless" () {
+	g_count = 0
+	for i := 0; i < pci.g_count; i += 1 {
+		d := &pci.g_devs[i]
 		if d.class == 0x01 && d.subclass == 0x08 && d.progif == 0x02 {
-			nvme_init_ctrl(d)
+			init_ctrl(d)
 		}
 	}
 }

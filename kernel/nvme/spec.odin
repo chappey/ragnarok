@@ -1,0 +1,38 @@
+#+private
+package nvme
+
+ADMIN_CREATE_SQ :: u8(0x01)
+ADMIN_CREATE_CQ :: u8(0x05)
+ADMIN_IDENTIFY  :: u8(0x06)
+
+IO_READ  :: u8(0x02)
+
+// NVMe Base 2.4, 4.1
+SQE :: struct #packed {
+	opcode: u8,
+	flags:  u8,
+	cid:    u16,
+	nsid:   u32,
+	rsvd:   u64,
+	mptr:   u64,
+	prp1:   u64,
+	prp2:   u64,
+	cdw10:  u32,
+	cdw11:  u32,
+	cdw12:  u32,
+	cdw13:  u32,
+	cdw14:  u32,
+	cdw15:  u32,
+}
+#assert(size_of(SQE) == 64)
+
+// NVMe Base 2.4, 4.2.1
+CQE :: struct #packed {
+	dw0:    u32,
+	dw1:    u32,
+	sq_hd:  u16,
+	sq_id:  u16,
+	cid:    u16,
+	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status Code
+}
+#assert(size_of(CQE) == 16)

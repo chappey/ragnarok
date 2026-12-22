@@ -5,6 +5,9 @@ import "base"
 import "uefi"
 import "acpi"
 import "memory"
+import "pci"
+import "block"
+import "nvme"
 
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi.Status {
@@ -77,16 +80,16 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	base.log_put_u64(u64(len(memory.g_boot_arena.memory)) / (1024 * 1024))
 	base.log_puts(" MiB\n")
 
-	pci_init()
+	pci.init()
 	base.log_prefix("INFO")
 	base.log_puts("PCI enumerated ")
-	base.log_put_u64(u64(g_pci_count))
+	base.log_put_u64(u64(pci.g_count))
 	base.log_puts(" devices\n")
 
-	nvme_init()
+	nvme.init()
 	base.log_prefix("INFO")
 	base.log_puts("Storage block_devs=")
-	base.log_put_u64(u64(g_block_count))
+	base.log_put_u64(u64(block.g_count))
 	base.log_putc('\n')
 
 	xhci_init()

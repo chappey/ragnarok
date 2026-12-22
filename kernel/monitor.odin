@@ -8,6 +8,8 @@ import "arch"
 import "base"
 import "acpi"
 import "memory"
+import "pci"
+import "block"
 
 MONITOR_LINE_MOST :: 64 // with the prompt, one screen row
 MONITOR_ARGS_MOST :: 4
@@ -114,12 +116,71 @@ monitor_mem :: proc "contextless" (_: []string) {
 	out_puts(" MiB\n")
 }
 
+device_kind :: proc "contextless" (d: ^pci.Device) -> string {
+	if d.class == 0x01 && d.subclass == 0x01 { return "IDE Storage" }
+	if d.class == 0x01 && d.subclass == 0x06 && d.progif == 0x01 { return "AHCI SATA" }
+	if d.class == 0x01 && d.subclass == 0x08 && d.progif == 0x02 { return "NVMe SSD" }
+	if d.class == 0x02 && d.subclass == 0x00 { return "Ethernet" }
+	if d.class == 0x03 && d.subclass == 0x00 { return "VGA Display" }
+	if d.class == 0x04 && d.subclass == 0x03 { return "HD Audio" }
+	if d.class == 0x06 && d.subclass == 0x00 { return "Host Bridge" }
+	if d.class == 0x06 && d.subclass == 0x01 { return "ISA Bridge" }
+	if d.class == 0x06 && d.subclass == 0x04 { return "PCI Bridge" }
+	if d.class == 0x06 && d.subclass == 0x80 { return "Bridge" }
+	if d.class == 0x0C && d.subclass == 0x03 && d.progif == 0x30 { return "xHCI USB3" }
+	if d.class == 0x0C && d.subclass == 0x03 && d.progif == 0x20 { return "EHCI USB2" }
+	if d.class == 0x0C && d.subclass == 0x03 && d.progif == 0x00 { return "UHCI USB1" }
+	if d.class == 0x0C && d.subclass == 0x05 { return "SMBus" }
+	return "Device"
+}
+
 monitor_pci :: proc "contextless" (_: []string) {
-	pci_print_devices()
+	out_puts("PCI devices (")
+	out_put_u64(u64(pci.g_count))
+	out_puts(" found):\n")
+	for i := 0; i < pci.g_count; i += 1 {
+		d := &pci.g_devs[i]
+		out_puts("  ")
+		out_put_digits(u64(d.bus), 2)
+		out_putc(':')
+		out_put_digits(u64(d.slot), 2)
+		out_putc('.')
+		out_putc(u8('0' + d.func))
+		out_puts("  ")
+		out_put_digits(u64(d.vendor_id), 4)
+		out_putc(':')
+		out_put_digits(u64(d.device_id), 4)
+		out_puts("  cls=")
+		out_put_digits(u64(d.class), 2)
+		out_putc('/')
+		out_put_digits(u64(d.subclass), 2)
+		out_putc('/')
+		out_put_digits(u64(d.progif), 2)
+		out_puts("  ")
+		out_puts(device_kind(d))
+		out_puts("\n")
+	}
 }
 
 monitor_disks :: proc "contextless" (_: []string) {
-	block_print_devices()
+	out_puts("Block devices (")
+	out_put_u64(u64(block.g_count))
+	out_puts(" found):\n")
+	for i := 0; i < block.g_count; i += 1 {
+		d := &block.g_devs[i]
+		mib := (d.total_blocks * u64(d.block_size)) / (1024 * 1024)
+		out_puts("  [")
+		out_put_u64(u64(i))
+		out_puts("] ")
+		out_puts(d.name)
+		out_puts("  ")
+		out_put_u64(d.total_blocks)
+		out_puts(" x ")
+		out_put_u64(u64(d.block_size))
+		out_puts("B  (")
+		out_put_u64(mib)
+		out_puts(" MiB)\n")
+	}
 }
 
 monitor_sector :: proc "contextless" (args: []string) {
@@ -130,12 +191,12 @@ monitor_sector :: proc "contextless" (args: []string) {
 	}
 	disk, disk_ok := parse_u64(args[0], 10)
 	lba, lba_ok := parse_u64(args[1], 10)
-	if !disk_ok || !lba_ok || disk >= u64(g_block_count) || lba >= g_block_devs[disk].total_blocks {
+	if !disk_ok || !lba_ok || disk >= u64(block.g_count) || lba >= block.g_devs[disk].total_blocks {
 		out_puts("No such sector\n")
 		return
 	}
-	dev := &g_block_devs[disk]
-	if !block_read(dev, lba, 1, &sector) {
+	dev := &block.g_devs[disk]
+	if !block.read(dev, lba, 1, &sector) {
 		out_puts("Read failed\n")
 		return
 	}
