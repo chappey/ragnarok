@@ -82,7 +82,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 6 Hardware
 
-- **6.1** `init` starts with one region, `System`, which holds the handles of six interfaces and the pixels of the screen. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
+- **6.1** `init` starts with one region, `System`, which holds the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
 
 | Interface | Region | The kernel raises its event for | The program raises its event for |
 |---|---|---|---|
@@ -92,8 +92,10 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | `display` | What is new in the picture, and the pointer | A picture shown | A picture ready, or the pointer moved |
 | `audio` | A ring of 8192 samples for two channels | Free space | New samples |
 | `system` | Requests, COM1 as two rings, and `Telemetry` | A finished request, or a disk that came or went | A new request |
+| `host` | Two rings of 64 KiB, one for each direction | Bytes received or sent | Bytes read, or bytes to send |
 
 - **6.2** `block`: `init` binds a channel to one partition, to be read or also written. Blocks count from the start of that partition, and no channel reaches any other. The kernel writes only to partitions of its own type (Drivers 13).
 - **6.3** `display`: the pixels are a region of their own. With a graphics card the program draws there, says how large the picture is and which parts are new, and leaves the pixels alone until the kernel has shown them, so nobody sees half a picture. The pointer is an image of 64 by 64 pixels and a place, and moves without a new picture. When the screen wants another size, `System` has it and the event of `system` says so; the next picture may have it. Without such a card, `direct` is set: the pixels are the firmware's framebuffer, write-combining, every change is seen at once, and there are no pictures to give and no pointer.
 - **6.4** `system`: binding a channel, restarting and powering off are for `init` alone. `Telemetry` is only read: memory, threads, interrupts, devices, disks, partitions and the log, made new when somebody asks.
-- **6.5** The kernel keeps its own counts and lists. What a program writes there can stop its own work and no more.
+- **6.5** `host`: bytes to and from whoever runs the machine, who attaches the device or does not (Drivers 14). Without it the interface has no region, there is no thread for it, and nothing answers.
+- **6.6** The kernel keeps its own counts and lists. What a program writes there can stop its own work and no more.

@@ -11,12 +11,14 @@ import "kernel:log"
 import "kernel:memory"
 import "kernel:task"
 import "kernel:thread"
+import "kernel:virtio_console"
 import "kernel:virtio_net"
 import "lib:proto"
 import "lib:sys"
 
-// The hardware as init sees it: six interfaces, each some memory and events. The drivers know nothing
-// of programs, and nothing that a program writes there is trusted. Kernel ABI 6
+// The hardware as init sees it: six interfaces, and a seventh if whoever runs the machine
+// attached a channel to it. Each is some memory and events. The drivers know nothing of programs, and
+// nothing that a program writes there is trusted. Kernel ABI 6
 
 g_system:         ^proto.System
 g_system_wake:    thread.Event
@@ -79,6 +81,9 @@ hardware_run :: proc "contextless" () -> ! {
 	g_input, g_serial = shared_new(proto.Input), shared_new(proto.Serial)
 	s.input = interface(init, g_input, size_of(proto.Input), &g_input_arrived, &g_console_wake)
 	s.serial = interface(init, g_serial, size_of(proto.Serial), &g_serial_arrived, &g_console_wake)
+	if channel := host_start(); channel != nil {
+		s.host = interface(init, channel, size_of(proto.Host_Channel), &g_host_arrived, &g_host_wake)
+	}
 	screen_start(init, s)
 	thread.start("console", console_run)
 
@@ -332,5 +337,70 @@ frames_move :: proc "contextless" (n: ^proto.Net_Card) -> (news: bool) {
 	}
 	intrinsics.atomic_store_explicit(&n.sent_seen.count, g_sent, .Release)
 	intrinsics.atomic_store_explicit(&n.sent_read.count, g_done, .Release)
+	return
+}
+
+// -- host: bytes in both directions, and no protocol. Drivers 14 --
+
+g_host:         ^proto.Host_Channel
+g_host_wake:    thread.Event // by the device, or the program
+g_host_arrived: thread.Event // for the program
+
+// Our side of the two rings, for the same reason as those of the card.
+g_host_received, g_host_read: u64 // bytes passed on, and how many of those were read
+g_host_sent:                  u64 // bytes the device is done with
+
+host_start :: proc "contextless" () -> ^proto.Host_Channel {
+	if !virtio_console.is_there() {
+		return nil
+	}
+	h := shared_new(proto.Host_Channel)
+	if !virtio_console.open(h.received_data.bytes[:], h.sent_data.bytes[:], &g_host_wake) {
+		return nil
+	}
+	g_host = h
+	bytes_move(h)
+	thread.start("host", host_run)
+	return h
+}
+
+host_run :: proc "contextless" () -> ! {
+	for {
+		thread.wait(&g_host_wake)
+		if bytes_move(g_host) {
+			thread.raise(&g_host_arrived)
+		}
+	}
+}
+
+// Moves what can be moved in both directions. True if there is news for the program.
+bytes_move :: proc "contextless" (h: ^proto.Host_Channel) -> (news: bool) {
+	SIZE :: proto.HOST_BYTES
+
+	// A count that is not between ours is a lie, and changes nothing.
+	read := intrinsics.atomic_load_explicit(&h.received_read.count, .Acquire)
+	if read - g_host_read <= g_host_received - g_host_read {
+		g_host_read = read
+	}
+	for bytes in virtio_console.reap(.Receive) {
+		g_host_received += bytes
+		news = true
+	}
+	intrinsics.atomic_store_explicit(&h.received.count, g_host_received, .Release)
+	if free := SIZE - (g_host_received - g_host_read); free > 0 && !virtio_console.is_lent(.Receive) {
+		at := g_host_received % SIZE
+		virtio_console.submit(.Receive, at, min(free, SIZE - at))
+	}
+
+	for bytes in virtio_console.reap(.Send) {
+		g_host_sent += bytes
+		news = true
+	}
+	intrinsics.atomic_store_explicit(&h.sent_read.count, g_host_sent, .Release)
+	sent := intrinsics.atomic_load_explicit(&h.sent.count, .Acquire)
+	if more := sent - g_host_sent; more > 0 && more <= SIZE && !virtio_console.is_lent(.Send) {
+		at := g_host_sent % SIZE
+		virtio_console.submit(.Send, at, min(more, SIZE - at))
+	}
 	return
 }

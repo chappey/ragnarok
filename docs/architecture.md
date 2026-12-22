@@ -86,6 +86,7 @@ A package imports only packages above it in this table, by the name of the colle
 | `hda` | The HD Audio driver; plays what `audio` queues | HD Audio |
 | `virtio` | What virtio devices share: finding and starting one, and its queues | Virtio 1.2 |
 | `virtio_net` | The virtio network card; moves frames for the network service | Virtio 1.2 |
+| `virtio_console` | The virtio console: a channel of bytes to the host, if it attached one | Virtio 1.2 |
 | `virtio_gpu` | The virtio graphics card: pictures, their size, and the pointer | Virtio 1.2 |
 | `display` | The framebuffer and plain text for a panic, and the clock | |
 | `task` | Isolated programs: their handles, memory and system calls, after [abi.md](abi.md) | AMD64 APM, PE |

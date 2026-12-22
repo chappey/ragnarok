@@ -7,7 +7,7 @@ package proto
 
 import "lib:sys"
 
-// -- The six hardware interfaces, which init gets from the kernel. Kernel ABI 6 --
+// -- The hardware interfaces, which init gets from the kernel: six, and `host` on some machines. Kernel ABI 6 --
 
 // The first thing init sees. Its own events are raised by the kernel, the others by init.
 System :: struct #align (4096) {
@@ -22,6 +22,7 @@ System :: struct #align (4096) {
 	display:           Interface, // a Display
 	audio:             Interface, // an Audio_Ring
 	serial:            Interface, // a Serial
+	host:              Interface, // a Host_Channel, only if whoever runs the machine attached one
 	pixels:            sys.Handle, // of the screen
 	pixels_pages:      u64,
 	screen:            Screen, // `wake` says when it has another size
@@ -178,7 +179,7 @@ Audio_Ring :: struct #align (4096) {
 	frames:  [AUDIO_FRAMES]Frame,
 }
 
-// -- system: COM1, and what the kernel knows of the machine --
+// -- serial: COM1 --
 
 SERIAL_BYTES :: 4096
 
@@ -188,6 +189,27 @@ Serial :: struct #align (4096) {
 	typed_bytes:         [SERIAL_BYTES]u8,
 	put_bytes:           [SERIAL_BYTES]u8,
 }
+
+// -- host: bytes to and from whoever runs the machine --
+
+HOST_BYTES :: 64 * 1024 // our choice, for each direction
+
+// The counts only rise, and a byte is at its count modulo HOST_BYTES.
+Host_Channel :: struct #align (4096) {
+	received:      Count, // by the kernel
+	received_read: Count, // by the program
+	sent:          Count, // by the program
+	sent_read:     Count, // by the kernel, once the device is done with them
+	received_data: Host_Data,
+	sent_data:     Host_Data,
+}
+
+// Aligned, so that the device gets to these bytes and no others.
+Host_Data :: struct #align (4096) {
+	bytes: [HOST_BYTES]u8,
+}
+
+// -- telemetry: what the kernel knows of the machine --
 
 LOG_BYTES       :: 16 * 1024
 THREADS_MOST    :: 256

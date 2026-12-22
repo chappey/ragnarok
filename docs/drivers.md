@@ -112,3 +112,11 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
 - **13.2** NVMe and USB disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
 - **13.3** `odin run meta -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays.
+
+## 14 Channel to the host
+
+- **14.1** `virtio_console` drives the first virtio console, if whoever runs the machine attached one. It moves bytes, knows no protocol, and wants nothing the device offers: one port, no size, no early output. Other ports of the same device stay closed.
+- **14.2** Each direction is a ring of 64 KiB in memory shared with one program, and the device reads and writes it there. Nothing is copied.
+- **14.3** The device has at most one piece of each ring at a time: to receive, all that is free up to the end of the ring; to send, all that is new up to there. So bytes stay in order, and when the program reads nothing, the device gets no room and the host waits.
+- **14.4** The kernel keeps its own counts, as for the network card (11.3). A count that the program wrote is only believed if it lies between them, and one of the device only if it is no more than it was lent.
+- **14.5** QEMU drops what the machine sends while the host does not read and its socket is full. A program that sends much therefore has to wait for the host to say that it is keeping up (Services 24).
