@@ -1,0 +1,246 @@
+/*
+Regular expressions: the extended ones of POSIX.1-2024, 9.4, and \w \d \s \b. All ways to match are
+followed at once, so the time is at most the text times the pattern, whatever either holds.
+*/
+package pattern
+
+import "base:intrinsics"
+
+STEPS_MOST  :: 1024 // our choice
+RANGES_MOST :: 512 // our choice, of all sets in brackets together
+GROUPS_MOST :: 10 // the whole match and \1 to \9
+REPEAT_MOST :: 255 // the least that POSIX.1-2024 lets RE_DUP_MAX be
+
+Kind :: enum u8 {
+	Match,
+	Character, // a
+	Any,
+	Set, // ranges a to b
+	Other_Set, // a character in none of them
+	Fork, // to a, or else to b
+	Jump, // to a
+	Save, // the place, as number a
+	Begin,
+	End,
+	Word_Edge,
+}
+
+Step :: struct {
+	kind: Kind,
+	a, b: u32,
+}
+
+Range :: struct {
+	first, last: rune,
+}
+
+Pattern :: struct {
+	steps:       [STEPS_MOST]Step,
+	ranges:      [RANGES_MOST]Range,
+	count:       int,
+	range_count: int,
+	groups:      int, // with the whole match
+	any_case:    bool, // only of ASCII letters
+	first:       [256]bool, // the bytes a match can start with
+	anywhere:    bool, // it can be empty, so `first` says nothing
+}
+
+// A thread of the search, at one step.
+Thread :: struct {
+	step:   u32,
+	places: Places,
+}
+
+Places :: [GROUPS_MOST * 2]i32 // where each group begins and ends; -1: nowhere
+
+Threads :: struct {
+	items: [STEPS_MOST]Thread,
+	count: int,
+}
+
+// What a search needs. Its contents mean nothing between two.
+Machine :: struct {
+	lists:   [2]Threads,
+	seen:    [STEPS_MOST]u32, // the round in which a step was reached last
+	round:   u32,
+	pending: [STEPS_MOST * 2]Pending,
+}
+
+@(private)
+Pending :: struct {
+	step:  u32,
+	place: i32, // of the Save to undo
+	undo:  bool,
+}
+
+// Finds the leftmost match that begins at `from` or later, and of those the longest.
+find :: proc "contextless" (p: ^Pattern, m: ^Machine, text: []u8, from := 0) -> (found: Places, ok: bool) {
+	now, next := &m.lists[0], &m.lists[1]
+	now.count = 0
+	at := from
+	for {
+		if now.count == 0 {
+			if ok {
+				return
+			}
+			for !p.anywhere && at < len(text) && !p.first[text[at]] {
+				at += 1
+			}
+		}
+		if !ok {
+			none: Places
+			for &place in none {
+				place = -1
+			}
+			if now.count == 0 {
+				round_begin(m)
+			}
+			follow(p, m, now, 0, text, at, none)
+		}
+		c, bytes := character(text, at)
+		round_begin(m)
+		next.count = 0
+		for &thread in now.items[:now.count] {
+			if ok && thread.places[0] > found[0] {
+				break // the rest began later still
+			}
+			step := p.steps[thread.step]
+			if step.kind == .Match {
+				if !ok || at > int(found[1]) {
+					found, ok = thread.places, true
+					found[1] = i32(at)
+				}
+			} else if bytes > 0 && takes(p, step, c) {
+				follow(p, m, next, thread.step + 1, text, at + bytes, thread.places)
+			}
+		}
+		if bytes == 0 {
+			return
+		}
+		at += bytes
+		now, next = next, now
+	}
+}
+
+@(private)
+round_begin :: proc "contextless" (m: ^Machine) {
+	m.round += 1
+	if m.round == 0 { // it wrapped
+		intrinsics.mem_zero(&m.seen, size_of(m.seen))
+		m.round = 1
+	}
+}
+
+// Adds a thread for every step that takes a character, or is the end, and can be reached from one.
+@(private)
+follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, step: u32, text: []u8, at: int, places: Places) {
+	places := places
+	m.pending[0] = {step = step}
+	for count := 1; count > 0; {
+		count -= 1
+		one := m.pending[count]
+		if one.undo {
+			places[one.step] = one.place
+			continue
+		}
+		if m.seen[one.step] == m.round {
+			continue
+		}
+		m.seen[one.step] = m.round
+		s := p.steps[one.step]
+		go := false
+		#partial switch s.kind {
+		case .Jump:
+			m.pending[count] = {step = s.a}
+			count += 1
+		case .Fork: // the last one added is followed first
+			m.pending[count] = {step = s.b}
+			m.pending[count + 1] = {step = s.a}
+			count += 2
+		case .Save:
+			m.pending[count] = {step = s.a, place = places[s.a], undo = true}
+			m.pending[count + 1] = {step = one.step + 1}
+			count += 2
+			places[s.a] = i32(at)
+		case .Begin:     go = at == 0
+		case .End:       go = at == len(text)
+		case .Word_Edge: go = (at > 0 && is_word(text[at - 1])) != (at < len(text) && is_word(text[at]))
+		case:
+			list.items[list.count] = {one.step, places}
+			list.count += 1
+		}
+		if go {
+			m.pending[count] = {step = one.step + 1}
+			count += 1
+		}
+	}
+}
+
+@(private)
+takes :: proc "contextless" (p: ^Pattern, s: Step, c: rune) -> bool {
+	#partial switch s.kind {
+	case .Character: return rune(s.a) == c || (p.any_case && other_case(rune(s.a)) == c)
+	case .Any:       return true
+	case .Set:       return in_ranges(p, s, c) || (p.any_case && in_ranges(p, s, other_case(c)))
+	case .Other_Set: return !in_ranges(p, s, c) && !(p.any_case && in_ranges(p, s, other_case(c)))
+	}
+	return false
+}
+
+@(private)
+in_ranges :: proc "contextless" (p: ^Pattern, s: Step, c: rune) -> bool {
+	for r in p.ranges[s.a:s.b] {
+		if c >= r.first && c <= r.last {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+other_case :: proc "contextless" (c: rune) -> rune {
+	switch c {
+	case 'a' ..= 'z': return c - 32
+	case 'A' ..= 'Z': return c + 32
+	}
+	return c
+}
+
+// Every character that is not ASCII counts as part of a word: most of them are letters.
+@(private)
+is_word :: proc "contextless" (c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80
+}
+
+// The character at a byte of UTF-8; one that is broken counts as BROKEN, a byte long. No bytes at the end.
+@(private)
+character :: proc "contextless" (text: []u8, at: int) -> (c: rune, bytes: int) {
+	if at >= len(text) {
+		return 0, 0
+	}
+	lead := text[at]
+	switch {
+	case lead < 0x80:         return rune(lead), 1
+	case lead & 0xE0 == 0xC0: bytes = 2
+	case lead & 0xF0 == 0xE0: bytes = 3
+	case lead & 0xF8 == 0xF0: bytes = 4
+	}
+	if bytes == 0 || len(text) - at < bytes {
+		return BROKEN, 1
+	}
+	c = rune(lead & (0x7F >> u8(bytes)))
+	for byte in text[at + 1:][:bytes - 1] {
+		if byte & 0xC0 != 0x80 {
+			return BROKEN, 1
+		}
+		c = c << 6 | rune(byte & 0x3F)
+	}
+	least := [5]rune{2 = 0x80, 3 = 0x800, 4 = 0x10000}
+	if c < least[bytes] || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+		return BROKEN, 1
+	}
+	return
+}
+
+@(private)
+BROKEN :: rune(0x110000) // beyond all characters, so only Any and Other_Set take it

@@ -1,0 +1,470 @@
+package pattern
+
+// Turns the text of a pattern into steps. Where POSIX.1-2024, 9.4 leaves a meaning open, or gives a
+// backslash in brackets none, this does what most programs do.
+
+@(private)
+DEPTH_MOST :: 32 // our choice, of groups within groups
+@(private)
+NO_LIMIT :: max(int)
+
+@(private)
+Source :: struct {
+	p:     ^Pattern,
+	text:  []u8,
+	at:    int,
+	depth: int,
+	error: string,
+}
+
+// Prepares a search for `text`, or says what is wrong with it. `plain` text has no special characters.
+compile :: proc "contextless" (p: ^Pattern, text: string, any_case := false, plain := false) -> (error: string) {
+	p.count, p.range_count, p.groups, p.any_case, p.anywhere = 0, 0, 1, any_case, false
+	c := Source{p = p, text = transmute([]u8)text}
+	emit(&c, .Save, 0)
+	for plain && c.at < len(c.text) {
+		literal(&c)
+	}
+	either(&c)
+	if c.at < len(c.text) {
+		failed(&c, "a ) without its (")
+	}
+	emit(&c, .Save, 1)
+	emit(&c, .Match)
+	if c.error == "" {
+		first_find(p)
+	}
+	return c.error
+}
+
+@(private)
+failed :: proc "contextless" (c: ^Source, why: string) {
+	if c.error == "" {
+		c.error = why
+	}
+	c.at = len(c.text)
+}
+
+@(private)
+peek :: proc "contextless" (c: ^Source) -> u8 {
+	return c.text[c.at] if c.at < len(c.text) else 0
+}
+
+@(private)
+next_is :: proc "contextless" (c: ^Source, byte: u8) -> bool {
+	if c.at < len(c.text) && c.text[c.at] == byte {
+		c.at += 1
+		return true
+	}
+	return false
+}
+
+@(private)
+emit :: proc "contextless" (c: ^Source, kind: Kind, a: int = 0, b: int = 0) {
+	if c.p.count == STEPS_MOST {
+		failed(c, "too long a pattern")
+		return
+	}
+	c.p.steps[c.p.count] = {kind, u32(a), u32(b)}
+	c.p.count += 1
+}
+
+// Appends steps again, with what they point to among themselves.
+@(private)
+again :: proc "contextless" (c: ^Source, from, count: int) {
+	by := u32(c.p.count - from)
+	for i in from ..< from + count {
+		s := c.p.steps[i]
+		if s.kind == .Fork || s.kind == .Jump {
+			s.a, s.b = s.a + by, s.b + by
+		}
+		emit(c, s.kind, int(s.a), int(s.b))
+	}
+}
+
+// Makes room for a Fork before the steps from `at` on.
+@(private)
+fork_before :: proc "contextless" (c: ^Source, at: int) {
+	emit(c, .Fork)
+	if c.error != "" {
+		return
+	}
+	for i := c.p.count - 1; i > at; i -= 1 {
+		s := c.p.steps[i - 1]
+		if s.kind == .Fork || s.kind == .Jump {
+			s.a, s.b = s.a + 1, s.b + 1
+		}
+		c.p.steps[i] = s
+	}
+	c.p.steps[at] = {.Fork, u32(at + 1), 0}
+}
+
+@(private)
+either :: proc "contextless" (c: ^Source) {
+	start := c.p.count
+	for c.at < len(c.text) && peek(c) != '|' && peek(c) != ')' {
+		piece(c)
+	}
+	if !next_is(c, '|') {
+		return
+	}
+	fork_before(c, start)
+	jump := c.p.count
+	emit(c, .Jump)
+	if c.depth == DEPTH_MOST {
+		failed(c, "too many choices or groups")
+	}
+	if c.error != "" {
+		return
+	}
+	c.p.steps[start].b = u32(c.p.count)
+	c.depth += 1
+	either(c)
+	c.depth -= 1
+	c.p.steps[jump].a = u32(c.p.count)
+}
+
+// One thing to match, and how often.
+@(private)
+piece :: proc "contextless" (c: ^Source) {
+	start := c.p.count
+	switch peek(c) {
+	case '*', '+', '?': failed(c, "nothing before a *, + or ?")
+	case '(':           group(c)
+	case '[':           brackets(c)
+	case '.':           c.at += 1; emit(c, .Any)
+	case '^':           c.at += 1; emit(c, .Begin)
+	case '$':           c.at += 1; emit(c, .End)
+	case '\\':          c.at += 1; escape(c)
+	case:               literal(c)
+	}
+	for c.error == "" {
+		least, most, ok := how_often(c)
+		if !ok {
+			return
+		}
+		repeat(c, start, least, most)
+	}
+}
+
+@(private)
+group :: proc "contextless" (c: ^Source) {
+	c.at += 1
+	number := c.p.groups
+	c.p.groups += 1
+	if c.depth == DEPTH_MOST {
+		failed(c, "too many choices or groups")
+		return
+	}
+	if number < GROUPS_MOST {
+		emit(c, .Save, number * 2)
+	}
+	c.depth += 1
+	either(c)
+	c.depth -= 1
+	if !next_is(c, ')') {
+		failed(c, "a ( without its )")
+	}
+	if number < GROUPS_MOST {
+		emit(c, .Save, number * 2 + 1)
+	}
+}
+
+@(private)
+literal :: proc "contextless" (c: ^Source) {
+	r, bytes := character(c.text, c.at)
+	if r == BROKEN {
+		failed(c, "not UTF-8")
+		return
+	}
+	c.at += bytes
+	emit(c, .Character, int(r))
+}
+
+// *, +, ?, {2}, {2,} or {2,5}. Any other { is only a character.
+@(private)
+how_often :: proc "contextless" (c: ^Source) -> (least, most: int, ok: bool) {
+	switch {
+	case next_is(c, '*'): return 0, NO_LIMIT, true
+	case next_is(c, '+'): return 1, NO_LIMIT, true
+	case next_is(c, '?'): return 0, 1, true
+	}
+	start := c.at
+	if next_is(c, '{') {
+		digits: int
+		least, digits = number(c)
+		most = least
+		if digits > 0 && next_is(c, ',') {
+			most, digits = number(c)
+			if digits == 0 {
+				most, digits = NO_LIMIT, 1
+			}
+		}
+		if digits > 0 && next_is(c, '}') {
+			if least > most || least > REPEAT_MOST || (most != NO_LIMIT && most > REPEAT_MOST) {
+				failed(c, "a wrong number in { }")
+				return
+			}
+			return least, most, true
+		}
+		c.at = start
+	}
+	return
+}
+
+@(private)
+number :: proc "contextless" (c: ^Source) -> (value, digits: int) {
+	for ; peek(c) >= '0' && peek(c) <= '9'; c.at += 1 {
+		value = min(value * 10 + int(peek(c) - '0'), REPEAT_MOST + 1)
+		digits += 1
+	}
+	return
+}
+
+// Repeats the steps from `start` on.
+@(private)
+repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
+	p := c.p
+	count := p.count - start
+	if most == 0 {
+		p.count = start
+		return
+	}
+	block, last := start, start // the first copy, and the one that is repeated
+	open := 0 // the last Fork that is to go to the end, plus 1; its b has the one before
+	if least == 0 {
+		fork_before(c, start)
+		block, open = start + 1, start + 1
+	}
+	for _ in 1 ..< least {
+		last = p.count
+		again(c, block, count)
+	}
+	if most == NO_LIMIT {
+		if least == 0 {
+			emit(c, .Jump, start)
+		} else {
+			emit(c, .Fork, last, p.count + 1)
+		}
+	} else {
+		for _ in max(least, 1) ..< most {
+			emit(c, .Fork, p.count + 1, open)
+			open = p.count
+			again(c, block, count)
+		}
+	}
+	for open != 0 && c.error == "" {
+		fork := &p.steps[open - 1]
+		open = int(fork.b)
+		fork.b = u32(p.count)
+	}
+}
+
+@(private)
+WORD_RANGES := [?]Range{{'a', 'z'}, {'A', 'Z'}, {'0', '9'}, {'_', '_'}, {0x80, 0x10FFFF}}
+@(private)
+DIGIT_RANGES := [?]Range{{'0', '9'}}
+@(private)
+SPACE_RANGES := [?]Range{{'\t', '\r'}, {' ', ' '}}
+
+@(private)
+range_add :: proc "contextless" (c: ^Source, ranges: ..Range) {
+	for r in ranges {
+		if c.p.range_count == RANGES_MOST {
+			failed(c, "too many characters in [ ]")
+			return
+		}
+		c.p.ranges[c.p.range_count] = r
+		c.p.range_count += 1
+	}
+}
+
+// What \w and the like stand for; nothing for any other letter.
+@(private)
+letter_ranges :: proc "contextless" (letter: u8) -> []Range {
+	switch letter {
+	case 'w', 'W': return WORD_RANGES[:]
+	case 'd', 'D': return DIGIT_RANGES[:]
+	case 's', 'S': return SPACE_RANGES[:]
+	}
+	return nil
+}
+
+// The character that is meant behind a backslash.
+@(private)
+escaped :: proc "contextless" (c: ^Source) -> rune {
+	byte := peek(c)
+	switch byte {
+	case 't': c.at += 1; return '\t'
+	case 'n': c.at += 1; return '\n'
+	case 'r': c.at += 1; return '\r'
+	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', 0:
+		failed(c, "an unknown letter or number after a \\")
+		return 0
+	}
+	r, bytes := character(c.text, c.at)
+	c.at += bytes
+	return r
+}
+
+@(private)
+escape :: proc "contextless" (c: ^Source) {
+	letter := peek(c)
+	if letter == 'b' || letter == '<' || letter == '>' {
+		c.at += 1
+		emit(c, .Word_Edge)
+	} else if ranges := letter_ranges(letter); ranges != nil {
+		c.at += 1
+		first := c.p.range_count
+		range_add(c, ..ranges)
+		emit(c, .Set if letter >= 'a' else .Other_Set, first, c.p.range_count)
+	} else {
+		emit(c, .Character, int(escaped(c)))
+	}
+}
+
+// POSIX.1-2024, 9.3.5
+@(private)
+brackets :: proc "contextless" (c: ^Source) {
+	c.at += 1
+	other := next_is(c, '^')
+	first := c.p.range_count
+	for start := c.at; c.error == ""; {
+		if c.at == len(c.text) {
+			failed(c, "a [ without its ]")
+			return
+		}
+		if c.at > start && next_is(c, ']') {
+			break
+		}
+		if class_add(c) {
+			continue
+		}
+		from := bracket_character(c)
+		if from < 0 {
+			continue // \w or the like
+		}
+		to := from
+		if c.at + 1 < len(c.text) && c.text[c.at] == '-' && c.text[c.at + 1] != ']' {
+			c.at += 1
+			to = bracket_character(c)
+		}
+		if to < from {
+			failed(c, "a range in [ ] that ends before it begins")
+			return
+		}
+		range_add(c, {from, to})
+	}
+	emit(c, .Other_Set if other else .Set, first, c.p.range_count)
+}
+
+// -1 if it stands for several, which are then added.
+@(private)
+bracket_character :: proc "contextless" (c: ^Source) -> rune {
+	if next_is(c, '\\') {
+		letter := peek(c)
+		if ranges := letter_ranges(letter); ranges != nil && letter >= 'a' {
+			c.at += 1
+			range_add(c, ..ranges)
+			return -1
+		}
+		return escaped(c)
+	}
+	r, bytes := character(c.text, c.at)
+	if r == BROKEN {
+		failed(c, "not UTF-8")
+	}
+	c.at += bytes
+	return r
+}
+
+// [:alpha:] and the others of POSIX.1-2024, 7.3.1, for ASCII
+@(private)
+class_add :: proc "contextless" (c: ^Source) -> bool {
+	Class :: struct {
+		name:   string,
+		ranges: [4]Range,
+		count:  int,
+	}
+	@(static, rodata) classes := [?]Class {
+		{"[:alpha:]", {0 = {'a', 'z'}, 1 = {'A', 'Z'}}, 2},
+		{"[:digit:]", {0 = {'0', '9'}}, 1},
+		{"[:alnum:]", {0 = {'a', 'z'}, 1 = {'A', 'Z'}, 2 = {'0', '9'}}, 3},
+		{"[:upper:]", {0 = {'A', 'Z'}}, 1},
+		{"[:lower:]", {0 = {'a', 'z'}}, 1},
+		{"[:space:]", {0 = {'\t', '\r'}, 1 = {' ', ' '}}, 2},
+		{"[:blank:]", {0 = {'\t', '\t'}, 1 = {' ', ' '}}, 2},
+		{"[:punct:]", {{'!', '/'}, {':', '@'}, {'[', '`'}, {'{', '~'}}, 4},
+		{"[:xdigit:]", {0 = {'0', '9'}, 1 = {'a', 'f'}, 2 = {'A', 'F'}}, 3},
+		{"[:cntrl:]", {0 = {0, 0x1F}, 1 = {0x7F, 0x7F}}, 2},
+		{"[:print:]", {0 = {' ', '~'}}, 1},
+		{"[:graph:]", {0 = {'!', '~'}}, 1},
+	}
+	rest := string(c.text[c.at:])
+	if len(rest) < 2 || rest[:2] != "[:" {
+		return false
+	}
+	for &class in classes {
+		if len(rest) >= len(class.name) && rest[:len(class.name)] == class.name {
+			c.at += len(class.name)
+			range_add(c, ..class.ranges[:class.count])
+			return true
+		}
+	}
+	failed(c, "an unknown [: :]")
+	return true
+}
+
+// Which bytes a match can start with, so that a search can skip the others.
+@(private)
+first_find :: proc "contextless" (p: ^Pattern) {
+	p.first = {}
+	@(static) seen: [STEPS_MOST]bool
+	@(static) pending: [STEPS_MOST * 2]u16
+	seen, pending[0] = {}, 0
+	for count := 1; count > 0; {
+		count -= 1
+		at := pending[count]
+		if seen[at] {
+			continue
+		}
+		seen[at] = true
+		s := p.steps[at]
+		switch s.kind {
+		case .Match:
+			p.anywhere = true
+		case .Character:
+			first_add(p, rune(s.a), rune(s.a))
+		case .Set:
+			for r in p.ranges[s.a:s.b] {
+				first_add(p, r.first, r.last)
+			}
+		case .Any, .Other_Set:
+			for &one in p.first {
+				one = true
+			}
+		case .Fork:
+			pending[count], pending[count + 1] = u16(s.b), u16(s.a)
+			count += 2
+		case .Jump:
+			pending[count] = u16(s.a)
+			count += 1
+		case .Save, .Begin, .End, .Word_Edge:
+			pending[count] = at + 1
+			count += 1
+		}
+	}
+}
+
+@(private)
+first_add :: proc "contextless" (p: ^Pattern, first, last: rune) {
+	for c := first; c <= last && c < 0x80; c += 1 {
+		p.first[c] = true
+		p.first[other_case(c)] ||= p.any_case
+	}
+	if last >= 0x80 {
+		for &one in p.first[0x80:] {
+			one = true
+		}
+	}
+}
