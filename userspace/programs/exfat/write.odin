@@ -289,6 +289,7 @@ clusters_free :: proc "contextless" (file: File) -> bool {
 // a power cut in the middle of a change of name leaves both.
 old_free :: proc "contextless" () -> bool {
 	n := &g_new
+	readers_forget(n.old)
 	d := Dir{file = n.parent}
 	for dir_next(&d, &g_entry) {
 		if g_entry.file.first == n.old.first && g_entry.index != n.index {

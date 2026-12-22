@@ -111,22 +111,14 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		if !writes {
 			return .Refused
 		}
-		if !finish(op == .Keep) {
-			return .Broken
-		}
-		readers_forget(g_new.old)
+		return .None if finish(op == .Keep) else .Broken
 	case .Create:
 		error := create(path)
 		if error == .None {
 			g_writer = client
 		}
 		return error
-	case .Remove:
-		error := remove(path)
-		if error == .None {
-			readers_forget(g_new.old)
-		}
-		return error
+	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
 	case .Make_Directory: return make_directory(path)
 	}
