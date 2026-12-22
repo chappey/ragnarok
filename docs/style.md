@@ -29,6 +29,31 @@ Older files predate this page. Bring a file into line when you change it for ano
 - Names are `snake_case` procedures, `Ada_Case` types and `SCREAMING_CASE` constants. A procedure is `subject_verb`: `page_map`, `queue_submit`.
 - The build runs the compiler's vet checks. An unused procedure fails it.
 
+## Naming lexicon
+
+Use the nouns of operating system literature and of the specifications. Never invent slang, and never give one generic word (`Step`, `Place`, `Text`, `Space`, `Kind`) to unrelated things.
+
+New and moved code follows this table. Older code still has the names on the left until it moves.
+
+| Retire | Canonical Replacement |
+|---|---|
+| `nugget` / `nugget_main` / `kernel/nugget` | `program` (on disk / `userspace/programs/`, entry `program_main`) + `Task` (`kernel/task`) |
+| `door` (`door.wait`, `door.raise`) | `sys` (`userspace/lib/sys`: `sys.event_wait`, `sys.event_raise`, `sys.region_*`, `sys.task_*`) |
+| `tools/` (host) | `meta/` (`odin run meta -- ...`) |
+| `kernel/screen` / `nuggets/desktop` / `docs/nuggets.md` | `kernel/display` / `userspace/programs/wm` / `docs/services.md` |
+| `Signal` (handle) / `nugget.Part` | `Event` (`kernel/thread`) / `Region` (`kernel/memory`) |
+| `memory.space_*` | `memory.vspace_*` (reserving `workspace` exclusively for `wm`) |
+| `Step` (RPC opcode / regex opcode) | `Op` (`Fs_Op`, `Net_Op`, `Edit_Op`) / `Inst` (in `pattern`) |
+| `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe_Header` / `Args` |
+| `ask` / `asked` / `piece` / `missing_is_good` / `files_good` | `request`/`notify`/`call` / `chunk` / `allow_missing` / `check_status` |
+| `say` / `complain` / `tool_lied` | `status_set` / `error_write` / `protocol_invalid` |
+| `virtio_net.give` / `take` | `submit` / `reap` |
+| `audio.push` / `take` / `room_wait` / `samples_wait` | `write` / `read` / `wait_writable` / `wait_readable` |
+| `usb.Place` / `exfat.Place` | `usb.Route` / `exfat.Dir_Slot` |
+| `font.Picture` / `Work` / `Text` | `font.Bitmap` / `font.Scratch` / `font.Renderer` |
+| `wm.ours` / `the_window` / `g_space` / `space_show` | `handle_keybind` / `window_get` / `g_workspace` / `workspace_switch` |
+| `tls.Take` / `later_in` | `Reader` / `handle_post_handshake` |
+
 ## Comments
 
 - A file header is at most three lines and states purpose and ownership.
