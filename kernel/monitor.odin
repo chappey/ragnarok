@@ -8,6 +8,7 @@ import "arch"
 import "base"
 import "input"
 import "interrupt"
+import "line"
 import "xhci"
 import "acpi"
 import "memory"
@@ -15,7 +16,6 @@ import "pci"
 import "block"
 import "screen"
 
-MONITOR_LINE_MOST :: 64 // with the prompt, one screen row
 MONITOR_ARGS_MOST :: 4
 PEEK_BYTES_MOST   :: 512
 
@@ -40,34 +40,41 @@ monitor_commands := [?]Monitor_Command{
 	{"halt",     "                    power off",                                           monitor_halt},
 }
 
+g_typing: input.Text_State
+g_line: line.Editor
+
 monitor_run :: proc "contextless" () -> ! {
-	line: [MONITOR_LINE_MOST]u8
 	for {
-		screen.con_set_color(screen.COL_LTGREEN, screen.COL_BLACK)
-		screen.out_puts("ragnarok> ")
-		screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
+		monitor_prompt()
+		line.begin(&g_line)
 		screen.con_flush()
-		n := monitor_read_line(line[:])
+		result := monitor_line()
 		screen.con_set_color(screen.COL_LTGRAY, screen.COL_BLACK)
-		monitor_execute(string(line[:n]))
+		screen.out_puts("\n" if result == .Done else "^C\n")
+		if result == .Done {
+			monitor_execute(line.text(&g_line))
+		}
 	}
 }
 
-monitor_read_line :: proc "contextless" (line: []u8) -> (n: int) {
+monitor_prompt :: proc "contextless" () {
+	screen.con_set_color(screen.COL_LTGREEN, screen.COL_BLACK)
+	screen.out_puts("ragnarok> ")
+	screen.con_set_color(screen.COL_WHITE, screen.COL_BLACK)
+}
+
+monitor_line :: proc "contextless" () -> line.Result {
 	for {
-		switch c := monitor_key(); c {
-		case '\r', '\n':
-			screen.out_putc('\n')
-			return
-		case 0x08, 0x7F:
-			if n == 0 {continue}
-			n -= 1
-			screen.out_puts("\b \b")
-		case 0x20 ..= 0x7E:
-			if n == len(line) {continue}
-			line[n] = c
-			n += 1
-			screen.out_putc(c)
+		result := line.edit(&g_line, monitor_key())
+		if result == .Clear {
+			base.serial_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
+			screen.con_clear()
+			monitor_prompt()
+			line.redraw(&g_line)
+		}
+		line.draw(&g_line, screen.out_putc)
+		if result == .Done || result == .Cancelled {
+			return result
 		}
 		screen.con_flush()
 	}
@@ -77,37 +84,47 @@ monitor_read_line :: proc "contextless" (line: []u8) -> (n: int) {
 monitor_key :: proc "contextless" () -> u8 {
 	arch.cli()
 	defer arch.sti()
-	@(static) state: input.Text_State
+	@(static) terminal: line.Terminal
 	for {
 		xhci.poll()
 		for {
 			event := input.pop() or_break
-			if ch := input.text(&state, event); ch != 0 {
-				return ch
+			if key := input.text(&g_typing, event, arch.tsc_us()); key != 0 {
+				return key
 			}
 		}
-		if ch, ok := base.serial_poll_char(); ok {
-			return ch
+		if key := input.text_repeat(&g_typing, arch.tsc_us()); key != 0 {
+			return key
+		}
+		for {
+			byte := base.serial_poll_char() or_break
+			if key := line.terminal_key(&terminal, byte); key != 0 {
+				return key
+			}
 		}
 		tick := screen.clock_next()
-		interrupt.wait(tick)
+		wake := tick
+		if g_typing.repeat_us != 0 && (wake == 0 || g_typing.repeat_us < wake) {
+			wake = g_typing.repeat_us
+		}
+		interrupt.wait(wake)
 		if tick != 0 && arch.tsc_us() >= tick {
 			screen.con_flush()
 		}
 	}
 }
 
-monitor_execute :: proc "contextless" (line: string) {
+monitor_execute :: proc "contextless" (typed: string) {
 	words: [MONITOR_ARGS_MOST]string
 	count, start := 0, 0
-	for i in 0 ..= len(line) {
-		if i < len(line) && line[i] != ' ' {continue}
+	for i in 0 ..= len(typed) {
+		if i < len(typed) && typed[i] != ' ' {continue}
 		if i > start {
 			if count == len(words) {
 				screen.out_puts("Too many arguments\n")
 				return
 			}
-			words[count] = line[start:i]
+			words[count] = typed[start:i]
 			count += 1
 		}
 		start = i + 1
@@ -159,6 +176,7 @@ monitor_events :: proc "contextless" (_: []string) {
 		xhci.poll()
 		for {
 			event := input.pop() or_break
+			input.text(&g_typing, event, arch.tsc_us()) // so that it misses no release
 			switch e in event {
 			case input.Key:
 				screen.out_puts("key ")

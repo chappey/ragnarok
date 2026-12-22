@@ -94,7 +94,7 @@ con_reset :: proc "contextless" () {
 	}
 }
 
-@(private)
+// Empties the console below the status bar.
 con_clear :: proc "contextless" () {
 	for &cell in g_wanted {
 		cell = {' ', g_fg, g_bg}

@@ -76,6 +76,7 @@ A package imports only packages above it in this table.
 | `usb` | Descriptors, requests, hubs and HID, over any controller | USB 2.0 and 3.2, HID |
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
 | `screen` | The framebuffer, the font, the text console | |
+| `line` | Editing a line of text, and its history | |
 | `kernel` | Boot order, scheduling, system calls, the monitor | |
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md).
