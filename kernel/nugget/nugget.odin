@@ -135,7 +135,7 @@ enter :: proc "contextless" () -> ! {
 
 // A system call. It comes from outside, so any number may be in it. Foundations 13.3
 @(export, link_name="syscall_handler")
-syscall_handler :: proc "c" (call: Call, handle: u64) {
+syscall_handler :: proc "c" (call: Call, handle, until: u64) {
 	n := (^Nugget)(thread.argument())
 	switch call {
 	case .Wait, .Raise:
@@ -143,7 +143,7 @@ syscall_handler :: proc "c" (call: Call, handle: u64) {
 			end("used a handle it does not have")
 		}
 		if call == .Wait {
-			thread.wait(n.handles[handle])
+			thread.wait(n.handles[handle], until)
 		} else {
 			thread.raise(n.handles[handle])
 		}

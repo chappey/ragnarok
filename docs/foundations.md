@@ -83,6 +83,8 @@ One producer handing items to one consumer: an interrupt to a thread, or one cor
 - **5.4 Cost:** constant. It never waits. The other side's line is read only when the ring looks full or empty.
 - **5.5 Full:** `ring_push` returns false, and the new item is lost unless the caller keeps it.
 
+Between the kernel and a nugget, each side's count is in shared memory, but the kernel keeps its own and checks the other's (Drivers 11.3).
+
 Two things that look like this are not. The log overwrites its oldest bytes. NVMe and xHCI queues mark entries with a phase or cycle bit, so they stay with their drivers.
 
 ## 6 Bitmap
@@ -160,7 +162,7 @@ A nugget is one isolated program: Ring 3, one thread, and page tables of its own
 
 - **13.1 Image:** PE, sections only, built into the kernel. No imports, no relocations.
 - **13.2 Memory:** the image, a stack of the size the image asks for, and the pages it shares with whoever uses it. All of it is fixed at the start. The address of the shared pages is the argument of `nugget_main`.
-- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for a signal, `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
+- **13.3 Calls:** two, by `SYSCALL`, with the number in `eax` and a handle in `r10`. `0` waits for a signal, until the time in `r8` if that is not 0; `1` raises one. `rcx`, `r11` and the registers a procedure may change are lost.
 - **13.4 Handles:** indexes into a small table of signals that is filled at the start. There is nothing else a nugget can name.
 - **13.5 Talking:** through the shared memory. A signal passes the turn, and only the side whose turn it is touches the memory. The kernel still checks every value it takes from there, once, and keeps its own state elsewhere.
 - **13.6 End:** whatever the processor refuses ends the nugget, as does a wrong call. Its signals are raised, so whoever waits for it finds out. There is no call to exit. The kernel can also stop one from outside: a busy one ends at its next interrupt.

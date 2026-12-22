@@ -21,7 +21,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,fat_shared,door,nvme,screen,xhci,audio,hda",
+	"-vet-packages:kernel,thread,line,input,usb,interrupt,arch,base,uefi,acpi,memory,pci,block,nugget,fat,fat_shared,net,net_shared,door,virtio_net,nvme,screen,xhci,audio,hda",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -99,6 +99,7 @@ concat :: proc(parts: ..[]string) -> []string {
 build_kernel :: proc(debug := false) {
 	host_check_build()
 	build_nugget("fat")
+	build_nugget("net")
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
@@ -150,6 +151,7 @@ prepare_vm :: proc(debug := false) -> []string {
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
+		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on",
 	})
 }
 

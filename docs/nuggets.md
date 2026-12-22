@@ -87,3 +87,12 @@ advance    :: proc(f: ^Font, glyph: u16, size: i32) -> i32 // 1/64 pixel
 Picture    :: struct {pixels: []u8, stride, width, height: int, left, top: int} // from the pen on the baseline
 draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> (p: Picture, ok: bool)
 ```
+
+## 8 Network: `nuggets/net`
+
+- **8.1** The whole stack from Ethernet frames up, in one thread: ARP, IPv4, IPv6 with Neighbor Discovery, ICMP, UDP, DHCP, DNS, TCP and HTTP. The kernel only passes frames (Drivers 11) and questions.
+- **8.2** It opens connections and never accepts one. Nothing listens.
+- **8.3** Fixed at the start: 4 connections with 256 KiB to receive and 32 KiB to send, 16 neighbors, one address of each kind.
+- **8.4** It answers one question at a time. Whatever waits calls `pump`, which takes frames in and does what is due, so there are no callbacks and no second thread.
+- **8.5** Left out: fragments, SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
+- **8.6** An answer comes in pieces of up to 64 KiB. The kernel asks for each, so a page that nobody wants any more stops there.

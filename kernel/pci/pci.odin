@@ -53,13 +53,13 @@ bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 	return address if memory.device_map(address, ~mask + 1, .Uncached) else 0
 }
 
-// Finds a capability by its ID. NVMe over PCIe 1.4, 3.8 shows the list; PCI Express itself is not public.
-@(private)
-capability_find :: proc "contextless" (dev: ^Device, id: u8) -> (offset: u64, ok: bool) {
+// Finds a capability by its ID, the first or the next one `after` another. NVMe over PCIe 1.4, 3.8
+// shows the list; PCI Express itself is not public.
+capability_find :: proc "contextless" (dev: ^Device, id: u8, after: u64 = 0) -> (offset: u64, ok: bool) {
 	if arch.config_read32(dev.config + 0x04) & (1 << 20) == 0 { // the device has no list
 		return
 	}
-	offset = u64(arch.config_read32(dev.config + 0x34) & 0xFC)
+	offset = u64(arch.config_read32(dev.config + (after if after != 0 else 0x34)) >> (8 if after != 0 else 0) & 0xFC)
 	for _ in 0 ..< 48 { // more would not fit, so the list is a loop
 		if offset < 0x40 {
 			return

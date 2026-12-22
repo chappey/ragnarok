@@ -83,3 +83,11 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 - **10.3** Names are matched without regard to case, long and short. Characters that are not ASCII are shown as `?`.
 - **10.4** One file or directory is open at a time. A file is read at any offset into the shared memory. The last sector of the allocation table is kept, nothing else is cached.
 - **10.5** The monitor commands `ls` and `cat` take a partition number and a path. A space in a path is typed as `*`, which no name may hold.
+
+## 11 Network card
+
+- **11.1** `virtio_net` drives the first virtio network card. It moves whole frames, knows no protocol, and turns on nothing the card offers beyond its MAC address.
+- **11.2** The frames lie in memory shared with the network nugget (Nuggets 8), 64 slots for each direction, and the card reads and writes them there. Nothing is copied. The queues themselves are the kernel's, so the nugget cannot point the card anywhere.
+- **11.3** Two rings of slots connect them, one for each direction. The kernel keeps its own counts and its own list of which slots the card has. A count that the nugget wrote is only believed if it lies between them, and a length only if a frame can have it.
+- **11.4** One thread moves frames both ways. The card's interrupt and the nugget raise the same signal.
+- **11.5** The monitor commands `net`, `ping` and `wget` put a question to the nugget and print its answer, up to 64 KiB of it.

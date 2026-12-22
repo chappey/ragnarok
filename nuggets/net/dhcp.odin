@@ -1,0 +1,172 @@
+package net
+
+import "base:intrinsics"
+
+// Gets an IPv4 address and keeps it. https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4
+
+DHCP_SERVER :: 67
+DHCP_CLIENT :: 68
+DHCP_COOKIE :: 0x6382_5363
+DHCP_BYTES  :: 300 // as BOOTP had it, https://www.rfc-editor.org/rfc/rfc2131.html#section-2 allows no less than 236
+
+// https://www.rfc-editor.org/rfc/rfc2132.html#section-9.6
+Dhcp_Kind :: enum u8 {
+	Discover = 1,
+	Offer    = 2,
+	Request  = 3,
+	Ack      = 5,
+	Nak      = 6,
+}
+
+Dhcp_State :: enum u8 {
+	Selecting,
+	Requesting,
+	Bound,
+	Renewing,
+}
+
+g_dhcp: struct {
+	state:            Dhcp_State,
+	tries:            uint,
+	id:               u32,
+	due:              u64,
+	server, offered:  [4]u8,
+	asked:            u64, // when the lease was asked for, as it counts from there
+	renew, rebind, end: u64,
+}
+
+SECOND :: 1_000_000
+
+dhcp_tick :: proc "contextless" () -> (due: u64) {
+	d := &g_dhcp
+	at := now()
+	if at < d.due {
+		return d.due
+	}
+	switch d.state {
+	case .Requesting:
+		if d.tries == 4 { // our choice
+			d.state = .Selecting
+			d.tries = 0
+		}
+	case .Bound:
+		d.state = .Renewing
+		d.id = u32(random())
+	case .Renewing:
+		if at >= d.end {
+			g_v4 = {}
+			d.state = .Selecting
+			d.tries = 0
+		}
+	case .Selecting:
+	}
+	if d.state == .Selecting {
+		d.id = u32(random())
+	}
+	d.asked = at
+	dhcp_send(.Discover if d.state == .Selecting else .Request)
+	if d.state == .Renewing { // https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5
+		next := d.rebind if at < d.rebind else d.end
+		d.due = min(at + max((next - at) / 2, 60 * SECOND), max(next, at + SECOND))
+	} else { // 4 seconds, doubled up to 64, give or take one. Section 4.1
+		d.due = at + (4 << min(d.tries, 4) - 1) * SECOND + random() % (2 * SECOND)
+		d.tries += 1
+	}
+	return d.due
+}
+
+dhcp_send :: proc "contextless" (kind: Dhcp_Kind) {
+	d := &g_dhcp
+	p: Packet
+	if d.state == .Renewing && now() < d.rebind {
+		if !packet_begin(&p, mapped(d.server), PROTOCOL_UDP) {
+			return
+		}
+	} else if !packet_begin_from(&p, mapped(g_v4.address), mapped(BROADCAST), 255, PROTOCOL_UDP) {
+		return
+	}
+	data := udp_begin(&p, DHCP_CLIENT, DHCP_SERVER)[:DHCP_BYTES]
+	intrinsics.mem_zero(raw_data(data), len(data))
+	header := (^Dhcp)(raw_data(data))
+	header^ = {operation = 1, hardware = 1, hardware_bytes = 6, id = u32be(d.id), client = g_v4.address, cookie = DHCP_COOKIE}
+	copy(header.client_mac[:], s.mac[:])
+	options := data[size_of(Dhcp):]
+	at := copy(options, []u8{53, 1, u8(kind), 55, 3, 1, 3, 6})
+	if d.state == .Requesting {
+		a, b := d.offered, d.server
+		at += copy(options[at:], []u8{50, 4, a[0], a[1], a[2], a[3], 54, 4, b[0], b[1], b[2], b[3]})
+	}
+	options[at] = 255
+	udp_send(&p, len(data))
+}
+
+dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
+	d := &g_dhcp
+	data, ok := udp_open(from, to, datagram)
+	if !ok || len(data) < size_of(Dhcp) {
+		return
+	}
+	header := (^Dhcp)(raw_data(data))
+	if header.operation != 2 || header.id != u32be(d.id) || header.cookie != DHCP_COOKIE || string(header.client_mac[:6]) != string(s.mac[:]) {
+		return
+	}
+	// https://www.rfc-editor.org/rfc/rfc2132.html#section-2
+	kind: Dhcp_Kind
+	lease := V4{address = header.yours}
+	server: [4]u8
+	seconds, renew, rebind: u64
+	options := data[size_of(Dhcp):]
+	for len(options) > 0 && options[0] != 255 {
+		if options[0] == 0 {
+			options = options[1:]
+			continue
+		}
+		if len(options) < 2 || len(options) - 2 < int(options[1]) {
+			return
+		}
+		value := options[2:][:options[1]]
+		number: [4]u8
+		copy(number[:], value)
+		time := u64(transmute(u32be)number) * SECOND
+		switch options[0] {
+		case 1:  lease.mask = number
+		case 3:  lease.router = number
+		case 6:  lease.dns = mapped(number)
+		case 51: seconds = time
+		case 53: kind = Dhcp_Kind(number[0])
+		case 54: server = number
+		case 58: renew = time
+		case 59: rebind = time
+		}
+		options = options[2 + len(value):]
+	}
+
+	#partial switch kind {
+	case .Offer:
+		if d.state == .Selecting && lease.address != {} && server != {} {
+			d.state = .Requesting
+			d.offered, d.server = lease.address, server
+			d.tries, d.due = 0, 0
+		}
+	case .Ack:
+		mask := u32(transmute(u32be)lease.mask)
+		first := lease.address[0]
+		if (d.state != .Requesting && d.state != .Renewing) || seconds == 0 || first == 0 || first == 127 || first >= 224 ||
+		   ~mask & (~mask + 1) != 0 { // the mask has a hole
+			return
+		}
+		g_v4 = lease
+		d.server = server
+		d.state = .Bound
+		d.renew = d.asked + (renew if renew != 0 && renew < seconds else seconds / 2)
+		d.rebind = d.asked + (rebind if rebind != 0 && rebind < seconds else seconds / 8 * 7)
+		d.end = d.asked + seconds
+		d.due = d.renew
+	case .Nak:
+		if d.state == .Requesting || d.state == .Renewing {
+			g_v4 = {}
+			d.state = .Selecting
+			d.tries, d.due = 0, 0
+		}
+	}
+}

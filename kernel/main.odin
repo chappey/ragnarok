@@ -132,6 +132,7 @@ kernel_main :: proc "c" () -> ! {
 	screen.con_init()
 	screen.con_set_color(screen.COL_YELLOW, screen.COL_BLACK)
 	screen.out_puts("Ragnarok -- Twilight of the Gods. Type 'help' to begin.\n\n")
-	fat_start() // last, as nuggets share the page tables the kernel has now
+	net_start()
+	fat_start() // nuggets last, as they share the page tables the kernel has now
 	monitor_run()
 }
