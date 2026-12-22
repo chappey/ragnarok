@@ -1,6 +1,6 @@
 /*
 Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
-Others call init, before the firmware is left, and poweroff.
+Others call init, before the firmware is left, then poweroff, and read g_mcfg.
 */
 package acpi
 
@@ -23,6 +23,8 @@ g_slp_typa: u16
 @(private)
 g_slp_typb: u16
 g_ready:    bool
+
+g_mcfg: base.Reader // the table's entries, or empty when the machine has none
 
 @(private)
 sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
@@ -144,18 +146,22 @@ parse_fadt :: proc "contextless" (table: base.Reader) {
 	}
 }
 
-// Walks a root table, whose entries are addresses of type T.
+// Walks a root table, whose entries are addresses of type T. True once it has found the FADT.
 @(private)
-find_fadt :: proc "contextless" (root: base.Reader, $T: typeid) -> bool {
+walk_root :: proc "contextless" (root: base.Reader, $T: typeid) -> (found: bool) {
 	r := root
 	for {
-		addr := base.reader_read(&r, T)
+		addr := u64(base.reader_read(&r, T))
 		if r.failed {
-			return false
+			return
 		}
-		if fadt, ok := table_open(u64(addr), "FACP"); ok {
+		if fadt, ok := table_open(addr, "FACP"); ok {
 			parse_fadt(fadt)
-			return true
+			found = true
+		}
+		if mcfg, ok := table_open(addr, "MCFG"); ok {
+			g_mcfg = mcfg
+			base.reader_skip(&g_mcfg, 8) // reserved
 		}
 	}
 }
@@ -188,11 +194,11 @@ init :: proc "contextless" (st: ^uefi.System_Table) {
 	base.reader_skip(&r, 4) // Length
 	xsdt_addr := base.reader_read(&r, u64)
 
-	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && find_fadt(xsdt, u64) {
+	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && walk_root(xsdt, u64) {
 		return
 	}
 	if rsdt, ok := table_open(rsdt_addr, "RSDT"); ok {
-		find_fadt(rsdt, u32)
+		walk_root(rsdt, u32)
 	}
 }
 
