@@ -74,10 +74,10 @@ picture_load :: proc "contextless" () -> string {
 	if error := proto.fs_call(files, .Open); error != .None {
 		return proto.fs_error_text(error)
 	}
-	if app.g_folders[0].channel.is_directory {
+	if files.channel.is_directory {
 		return "This is a folder, not a picture"
 	}
-	size := int(app.g_folders[0].channel.size)
+	size := int(files.channel.size)
 	if size < 0 || size > FILE_BYTES_MOST {
 		return "The file is larger than 32 MiB"
 	}
@@ -121,7 +121,8 @@ loading_check :: proc "contextless" () {
 }
 
 key_take :: proc "contextless" (key: u8) {
-	middle_x, middle_y, step_x, step_y := g_view_width / 2, g_view_height / 2, max(g_view_width / 8, 1), max(g_view_height / 8, 1)
+	middle_x, middle_y := g_view_width / 2, g_view_height / 2
+	step_x, step_y := max(g_view_width / 8, 1), max(g_view_height / 8, 1)
 	switch key {
 	case 'q', 0x1B: proto.exit()
 	case '+':       zoom_step(true, middle_x, middle_y)
@@ -138,9 +139,9 @@ key_take :: proc "contextless" (key: u8) {
 zoom_step :: proc "contextless" (up: bool, around_x, around_y: int) {
 	zoom := g_zoom
 	for i in 0 ..< len(ZOOMS) {
-		step := ZOOMS[len(ZOOMS) - 1 - i if up else i]
-		if step != g_zoom && (step > g_zoom) == up {
-			zoom = step
+		candidate := ZOOMS[len(ZOOMS) - 1 - i if up else i]
+		if candidate != g_zoom && (candidate > g_zoom) == up {
+			zoom = candidate
 		}
 	}
 	zoom_set(zoom, around_x, around_y)
@@ -148,13 +149,16 @@ zoom_step :: proc "contextless" (up: bool, around_x, around_y: int) {
 
 // The point of the picture under (around_x, around_y) stays there.
 zoom_set :: proc "contextless" (zoom, around_x, around_y: int) {
-	g_left, g_top = around_x - (around_x - g_left) * zoom / g_zoom, around_y - (around_y - g_top) * zoom / g_zoom
-	g_zoom, g_fitted = zoom, false
+	g_left = around_x - (around_x - g_left) * zoom / g_zoom
+	g_top = around_y - (around_y - g_top) * zoom / g_zoom
+	g_zoom = zoom
+	g_fitted = false
 	view_settle()
 }
 
 view_pan :: proc "contextless" (x, y: int) {
-	g_left, g_top = g_left + x, g_top + y
+	g_left += x
+	g_top += y
 	view_settle()
 }
 
@@ -184,7 +188,8 @@ sample_at :: proc "contextless" (at, i, n, side: int) -> int {
 picture_draw :: proc "contextless" () {
 	target, width := app.g_target, g_picture.width
 	n := clamp((ONE + g_zoom - 1) / g_zoom, 1, SAMPLES_MOST)
-	first_x, end_x := max(g_left, 0), min(g_left + scaled(width), g_view_width, SCREEN_MOST)
+	first_x := max(g_left, 0)
+	end_x := min(g_left + scaled(width), g_view_width, SCREEN_MOST)
 	for x in first_x ..< end_x {
 		for i in 0 ..< n {
 			g_columns[x][i] = i32(sample_at(x - g_left, i, n, width))
@@ -195,7 +200,7 @@ picture_draw :: proc "contextless" () {
 		for j in 0 ..< n {
 			rows[j] = sample_at(y - g_top, j, n, g_picture.height)
 		}
-		line := target.pixels[y * int(target.pitch):]
+		line := target.pixels[y * target.pitch:]
 		for x in first_x ..< end_x {
 			r, g, b, count: u32
 			// Rows that were never decoded stay empty.
@@ -203,7 +208,10 @@ picture_draw :: proc "contextless" () {
 				source := g_pixels[rows[j] * width * 3:]
 				for i in 0 ..< n {
 					pixel := source[int(g_columns[x][i]) * 3:]
-					r, g, b, count = r + u32(pixel[0]), g + u32(pixel[1]), b + u32(pixel[2]), count + 1
+					r += u32(pixel[0])
+					g += u32(pixel[1])
+					b += u32(pixel[2])
+					count += 1
 				}
 			}
 			if count == 1 {
@@ -218,8 +226,8 @@ picture_draw :: proc "contextless" () {
 // The grid cannot show pixels, so its rows are drawn over the picture by hand.
 cells_draw :: proc "contextless" (cells: []font.Cell, left, y: int) {
 	for cell, i in cells {
-		x, fits := left + i * int(app.g_grid.width), left + (i + 1) * int(app.g_grid.width) <= int(app.g_target.width)
-		if fits {
+		x := left + i * app.g_grid.width
+		if x + app.g_grid.width <= app.g_target.width {
 			font.text_put(&app.g_grid.renderer, app.g_target, x, y, cell.character, cell.color, cell.ground)
 		}
 	}
@@ -229,32 +237,41 @@ window_draw :: proc "contextless" () {
 	if !app.begin() {
 		return
 	}
-	target, cell_height := app.g_target, int(app.g_grid.height)
-	width, height := int(target.width), int(target.height)
+	target, cell_height := app.g_target, app.g_grid.height
+	width, height := target.width, target.height
 	g_view_width, g_view_height = width, max(height - cell_height, 0)
 	view_settle()
 	font.fill(target, 0, 0, width, height, theme.BG)
 	if g_refused != "" {
 		cells := app.row(0, theme.BG)
 		app.put(cells, 0, g_refused, theme.WARN)
-		cells_draw(cells[:min(len(g_refused), len(cells))], max(width - len(g_refused) * int(app.g_grid.width), 0) / 2, g_view_height / 2)
+		left := max(width - len(g_refused) * app.g_grid.width, 0) / 2
+		cells_draw(cells[:min(len(g_refused), len(cells))], left, g_view_height / 2)
 	} else {
 		picture_draw()
 	}
 	if height >= cell_height {
 		font.fill(target, 0, g_view_height, width, cell_height, theme.SURFACE)
 		if g_refused == "" {
-			cells := app.row(0, theme.SURFACE)
-			@(static, rodata)
-			KINDS := [7]string{" gray ", "", " RGB ", " palette ", " gray+alpha ", "", " RGBA "}
-			at := app.put_number(cells, 1, u64(g_picture.width), 1, theme.FG)
-			at = app.put_number(cells, app.put(cells, at, " x ", theme.MUTED_HI), u64(g_picture.height), 1, theme.FG)
-			at = app.put_number(cells, app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI), u64(g_picture.depth), 1, theme.FG)
-			at = app.put(cells, at, "-bit interlaced " if g_picture.interlaced else "-bit ", theme.MUTED_HI)
-			at = app.put_number(cells, at + 1, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
-			app.put(cells, app.put(cells, at, "%", theme.MUTED_HI) + 2, g_picture.trouble, theme.WARN)
-			cells_draw(cells, 0, g_view_height)
+			status_draw()
 		}
 	}
 	proto.window_show(0, height)
+}
+
+// The size and kind of the picture, the zoom, and what is wrong with the file.
+status_draw :: proc "contextless" () {
+	@(static, rodata)
+	KINDS := [7]string{" gray ", "", " RGB ", " palette ", " gray+alpha ", "", " RGBA "}
+	cells := app.row(0, theme.SURFACE)
+	at := app.put_number(cells, 1, u64(g_picture.width), 1, theme.FG)
+	at = app.put(cells, at, " x ", theme.MUTED_HI)
+	at = app.put_number(cells, at, u64(g_picture.height), 1, theme.FG)
+	at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
+	at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
+	at = app.put(cells, at, "-bit interlaced " if g_picture.interlaced else "-bit ", theme.MUTED_HI)
+	at = app.put_number(cells, at + 1, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
+	at = app.put(cells, at, "%", theme.MUTED_HI)
+	app.put(cells, at + 2, g_picture.trouble, theme.WARN)
+	cells_draw(cells, 0, g_view_height)
 }
