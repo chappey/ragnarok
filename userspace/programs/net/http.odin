@@ -209,17 +209,9 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 		write(r, part)
 	}
 	if url.port != (443 if url.secure else 80) {
-		digits := [6]u8{0 = ':'}
-		for i, left := 5, url.port; i > 0; i -= 1 {
-			digits[i] = u8(left % 10) + '0'
-			left /= 10
-		}
-		start := 1
-		for digits[start] == '0' {
-			start += 1
-		}
+		digits: [20]u8
 		write(r, ":")
-		write(r, string(digits[start:]))
+		write(r, proto.format_u64(&digits, u64(url.port)))
 	}
 	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nConnection: close\r\n\r\n")
 

@@ -1,22 +1,26 @@
 package net
 
+import "lib:proto"
+
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
 
 put :: proc "contextless" (text: string) {
 	g_channel.data_count += u32(copy(g_channel.data[g_channel.data_count:], text))
 }
 
-put_number :: proc "contextless" (value: u64, base: u64 = 10) {
+put_number :: proc "contextless" (value: u64) {
 	digits: [20]u8
+	put(proto.format_u64(&digits, value))
+}
+
+put_hex :: proc "contextless" (value: u16, digits_least := 1) {
+	digits: [4]u8
 	at, left := len(digits), value
-	for {
+	for left != 0 || len(digits) - at < digits_least {
 		at -= 1
-		digit := u8(left % base)
+		digit := u8(left & 15)
 		digits[at] = digit + ('0' if digit < 10 else 'a' - 10)
-		left /= base
-		if left == 0 {
-			break
-		}
+		left >>= 4
 	}
 	put(string(digits[at:]))
 }
@@ -24,8 +28,7 @@ put_number :: proc "contextless" (value: u64, base: u64 = 10) {
 put_mac :: proc "contextless" (mac: [6]u8) {
 	for b, i in mac {
 		put("" if i == 0 else ":")
-		put_number(u64(b >> 4), 16)
-		put_number(u64(b & 15), 16)
+		put_hex(u16(b), 2)
 	}
 }
 
@@ -57,7 +60,7 @@ put_address :: proc "contextless" (a: Address) {
 			continue
 		}
 		put("" if i == 0 || i == run_at + run else ":")
-		put_number(u64(groups[i]), 16)
+		put_hex(u16(groups[i]))
 	}
 }
 

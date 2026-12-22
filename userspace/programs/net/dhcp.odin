@@ -177,19 +177,14 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 @(private="file")
 address_set :: proc "contextless" (lease: V4) {
 	g_v4 = lease
-	text: [16]u8
-	count := 0
-	for byte, i in lease.address {
-		if i > 0 {
-			text[count] = '.'
-			count += 1
-		}
-		for unit := u8(100); unit > 0; unit /= 10 {
-			if byte >= unit || unit == 1 {
-				text[count] = '0' + byte / unit % 10
-				count += 1
-			}
-		}
+	if lease.address == {} {
+		proto.status_set("")
+		return
 	}
-	proto.status_set(string(text[:count]) if lease.address != {} else "")
+	digits: [4][20]u8
+	numbers: [4]string
+	for byte, i in lease.address {
+		numbers[i] = proto.format_u64(&digits[i], u64(byte))
+	}
+	proto.status_set(numbers[0], ".", numbers[1], ".", numbers[2], ".", numbers[3])
 }

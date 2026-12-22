@@ -4,6 +4,7 @@ import "lib:crypto/certificate"
 import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:proto"
 
 // TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, AES-128-GCM and
 // ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
@@ -328,12 +329,8 @@ alert_in :: proc "contextless" (data: []u8) {
 	}
 	n := copy(text[:], "The server ends TLS with alert ")
 	code := data[1] if len(data) == 2 else 0
-	for place := u8(100); place > 0; place /= 10 {
-		if code >= place || place == 1 {
-			text[n] = '0' + code / place % 10
-			n += 1
-		}
-	}
+	digits: [20]u8
+	n += copy(text[n:], proto.format_u64(&digits, u64(code)))
 	t.problem = string(text[:n])
 	if len(data) == 2 && data[1] == u8(Alert.Old_Version) {
 		t.problem = "The server only knows an older TLS"
