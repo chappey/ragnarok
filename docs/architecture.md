@@ -49,14 +49,14 @@ Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware
 
 ## Packages
 
-The kernel is one package today. It is being split so that one person or agent can take one package and its specification, and finish without reading the rest.
+The kernel is being split into packages, so that one person or agent can take one package and its specification, and finish without reading the rest.
 
-A package imports only packages above it in this table.
+A package imports only packages above it in this table. `arch` and `base` exist; the rest is still in `kernel`.
 
 | Package | Holds | Follows |
 |---|---|---|
-| `base` | The library below, the log, panic | |
 | `arch` | CPU instructions, descriptor tables, page table entries, interrupt entry, the TSC, the local APIC | AMD64 APM |
+| `base` | The library below, the log, COM1 | PC16550D |
 | `uefi` | Boot services, the memory map, the framebuffer handover | UEFI |
 | `acpi` | Table discovery and parsing, power-off | ACPI |
 | `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |

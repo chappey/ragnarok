@@ -1,5 +1,8 @@
 package kernel
 
+import "arch"
+import "base"
+
 // 80x60 on-screen text console rendered onto the 640x480x16 logical canvas.
 // Row 0 is the fixed status bar; rows 1..59 are the scrolling terminal area.
 
@@ -92,8 +95,8 @@ con_putc_raw :: proc "contextless" (c: u8) {
 }
 
 cmos_read_reg :: proc "contextless" (reg: u8) -> u8 {
-	arch_outb(0x70, reg)
-	return arch_inb(0x71)
+	arch.outb(0x70, reg)
+	return arch.inb(0x71)
 }
 
 bcd_to_bin :: proc "contextless" (v: u8) -> u8 {
@@ -108,7 +111,7 @@ fmt_2d :: proc "contextless" (buf: []u8, off: int, v: u8) {
 // Format CMOS hardware clock as "YYYY-MM-DD HH:MM:SS" (19 bytes)
 rtc_format_utc :: proc "contextless" (buf: []u8) -> int {
 	for (cmos_read_reg(0x0A) & 0x80) != 0 {
-		arch_pause()
+		arch.pause()
 	}
 	sec   := cmos_read_reg(0x00)
 	min   := cmos_read_reg(0x02)
@@ -184,14 +187,14 @@ con_flush :: proc "contextless" () {
 // Output to the screen and COM1. The screen changes at the next con_flush.
 out_putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
-		serial_putc('\r')
+		base.serial_putc('\r')
 	}
-	serial_putc(c)
+	base.serial_putc(c)
 	con_putc_raw(c)
 }
 
 out_puts :: proc "contextless" (s: string) {
-	serial_puts(s)
+	base.serial_puts(s)
 	for i := 0; i < len(s); i += 1 {
 		con_putc_raw(s[i])
 	}
@@ -199,17 +202,17 @@ out_puts :: proc "contextless" (s: string) {
 
 out_put_u64 :: proc "contextless" (value: u64) {
 	buf: [20]u8
-	out_puts(format_u64(&buf, value))
+	out_puts(base.format_u64(&buf, value))
 }
 
 out_put_hex :: proc "contextless" (value: u64) {
 	buf: [16]u8
 	out_puts("0x")
-	out_puts(format_hex(&buf, value, 16))
+	out_puts(base.format_hex(&buf, value, 16))
 }
 
 // `digits` hexadecimal digits without a prefix.
 out_put_digits :: proc "contextless" (value: u64, digits: int) {
 	buf: [16]u8
-	out_puts(format_hex(&buf, value, digits))
+	out_puts(base.format_hex(&buf, value, digits))
 }

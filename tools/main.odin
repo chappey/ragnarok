@@ -20,7 +20,7 @@ KERNEL_FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel",
+	"-vet-packages:kernel,arch,base",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -92,7 +92,7 @@ concat :: proc(parts: ..[]string) -> []string {
 build_kernel :: proc(debug := false) {
 	host_check_build()
 	fmt.println("Building kernel...")
-	run({NASM, "-f", "win64", "kernel/arch.asm", "-o", "build/arch.obj"})
+	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, KERNEL_FLAGS, {"-debug"} if debug else {}))
 	run({
 		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",

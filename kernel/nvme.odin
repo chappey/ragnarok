@@ -1,5 +1,8 @@
 package kernel
 
+import "arch"
+import "base"
+
 // Polling NVMe (NVM Express) SSD driver.
 // Targets PCI class 0x01 / subclass 0x08 / progif 0x02.
 
@@ -77,14 +80,14 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 	sq[q.sq_tail] = cmd^
 	q.sq_tail = (q.sq_tail + 1) % q.depth
 
-	arch_mfence()
+	arch.mfence()
 	sq_db := c.bar0 + 0x1000 + u64(2 * q.qid) * c.stride
-	mmio_write32(sq_db, u32(q.sq_tail))
+	arch.mmio_write32(sq_db, u32(q.sq_tail))
 
 	cq := ([^]NVMe_CQE)(uintptr(q.cq_phys))
-	end := tsc_us() + NVME_COMMAND_MS * 1000
-	for tsc_us() < end {
-		arch_mfence()
+	end := arch.tsc_us() + NVME_COMMAND_MS * 1000
+	for arch.tsc_us() < end {
+		arch.mfence()
 		cqe := cq[q.cq_head]
 		if (cqe.status & 1) == q.phase {
 			ok := ((cqe.status >> 1) == 0)
@@ -94,12 +97,12 @@ nvme_submit_and_wait :: proc "contextless" (c: ^NVMe_Ctrl, q: ^NVMe_Queue, cmd: 
 				q.phase ~= 1
 			}
 			cq_db := c.bar0 + 0x1000 + u64(2 * q.qid + 1) * c.stride
-			mmio_write32(cq_db, u32(q.cq_head))
+			arch.mmio_write32(cq_db, u32(q.cq_head))
 			return ok
 		}
-		arch_pause()
+		arch.pause()
 	}
-	klog_line("WARN", "Timeout: NVMe command")
+	base.log_line("WARN", "Timeout: NVMe command")
 	return false
 }
 
@@ -155,7 +158,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 		return
 	}
 
-	cap := mmio_read64(bar0 + 0x00)
+	cap := arch.mmio_read64(bar0 + 0x00)
 	dstrd := (cap >> 32) & 0x0F
 	stride := u64(4) << dstrd
 	// NVMe Base 2.4, 3.1.4 (CAP.TO): the controller states its worst-case time, in 500 ms units.
@@ -163,17 +166,17 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 
 	// NVMe Base 2.4, 3.1.4 (CAP.MPSMIN, CAP.MQES): the smallest page and the longest I/O queue.
 	if ((cap >> 48) & 0xF) != 0 {
-		klog_line("WARN", "NVMe: no support for 4 KiB pages")
+		base.log_line("WARN", "NVMe: no support for 4 KiB pages")
 		return
 	}
 	io_depth := u16(min((cap & 0xFFFF) + 1, u64(NVME_Q_DEPTH)))
 
 	// 1. Disable the controller. An earlier reset may still be running, so wait even if it is off.
-	cc := mmio_read32(bar0 + 0x14)
+	cc := arch.mmio_read32(bar0 + 0x14)
 	if (cc & 1) != 0 {
-		mmio_write32(bar0 + 0x14, cc & ~u32(1))
+		arch.mmio_write32(bar0 + 0x14, cc & ~u32(1))
 	}
-	if !mmio_wait32("NVMe disable", bar0 + 0x1C, 1, 0, ready_ms) {
+	if !base.mmio_wait32("NVMe disable", bar0 + 0x1C, 1, 0, ready_ms) {
 		return
 	}
 
@@ -188,13 +191,13 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 
 	// 2. Configure Admin Queues (64 entries each)
 	aqa := (u32(NVME_Q_DEPTH - 1) << 16) | u32(NVME_Q_DEPTH - 1)
-	mmio_write32(bar0 + 0x24, aqa)
-	mmio_write64(bar0 + 0x28, asq)
-	mmio_write64(bar0 + 0x30, acq)
+	arch.mmio_write32(bar0 + 0x24, aqa)
+	arch.mmio_write64(bar0 + 0x28, asq)
+	arch.mmio_write64(bar0 + 0x30, acq)
 
 	// 3. Enable controller: IOCQES=4 (16B), IOSQES=6 (64B), EN=1
-	mmio_write32(bar0 + 0x14, (u32(4) << 20) | (u32(6) << 16) | 1)
-	if !mmio_wait32("NVMe enable", bar0 + 0x1C, 1, 1, ready_ms) {
+	arch.mmio_write32(bar0 + 0x14, (u32(4) << 20) | (u32(6) << 16) | 1)
+	if !base.mmio_wait32("NVMe enable", bar0 + 0x1C, 1, 1, ready_ms) {
 		return
 	}
 
@@ -230,7 +233,7 @@ nvme_init_ctrl :: proc "contextless" (dev: ^PCI_Device) {
 	metadata := lbaf & 0xFFFF
 	lbads := (lbaf >> 16) & 0xFF
 	if nsze == 0 || metadata != 0 || lbads < 9 || lbads > 12 {
-		klog_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
+		base.log_line("WARN", "NVMe: namespace 1 is missing or has an unsupported format")
 		return
 	}
 	block_size := u32(1) << lbads

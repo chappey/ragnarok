@@ -1,5 +1,8 @@
 package kernel
 
+import "arch"
+import "base"
+
 // Minimal ACPI RSDP/XSDT/FADT/DSDT parser for clean bare-metal S5 poweroff
 // on real UEFI hardware as well as QEMU.
 
@@ -43,10 +46,10 @@ acpi_table_ok :: proc "contextless" (addr: u64, sig: string) -> bool {
 	}
 	length := acpi_read_u32(addr + 4)
 	if length < 36 || length > ACPI_TABLE_BYTES_MOST || !acpi_sum_is_zero(addr, length) {
-		klog_prefix("WARN")
-		klog_puts("ACPI: corrupt table ")
-		klog_puts(sig)
-		klog_putc('\n')
+		base.log_prefix("WARN")
+		base.log_puts("ACPI: corrupt table ")
+		base.log_puts(sig)
+		base.log_putc('\n')
 		return false
 	}
 	return true
@@ -200,17 +203,17 @@ acpi_init :: proc "contextless" (st: ^EFI_System_Table) {
 // Sets the sleep type and SLP_EN, and keeps every other bit.
 // https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#pm1-control-registers-2
 acpi_sleep :: proc "contextless" (port, sleep_type: u16) {
-	arch_outw(port, (arch_inw(port) & ~u16(7 << 10)) | (sleep_type << 10) | (1 << 13))
+	arch.outw(port, (arch.inw(port) & ~u16(7 << 10)) | (sleep_type << 10) | (1 << 13))
 }
 
 // https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
 acpi_poweroff :: proc "contextless" () {
 	if g_acpi_ready && g_acpi_pm1a_cnt != 0 {
-		arch_cli()
+		arch.cli()
 		acpi_sleep(g_acpi_pm1a_cnt, g_acpi_slp_typa)
 		if g_acpi_pm1b_cnt != 0 {
 			acpi_sleep(g_acpi_pm1b_cnt, g_acpi_slp_typb)
 		}
 	}
-	arch_poweroff()
+	arch.poweroff()
 }

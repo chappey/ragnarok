@@ -4,6 +4,9 @@ running kernel. Not a shell: no pipes, variables or programs.
 */
 package kernel
 
+import "arch"
+import "base"
+
 MONITOR_LINE_MOST :: 64 // with the prompt, one screen row
 MONITOR_ARGS_MOST :: 4
 PEEK_BYTES_MOST   :: 512
@@ -96,7 +99,7 @@ monitor_help :: proc "contextless" (_: []string) {
 }
 
 monitor_log :: proc "contextless" (_: []string) {
-	klog_print()
+	base.log_read(out_putc)
 }
 
 monitor_mem :: proc "contextless" (_: []string) {
@@ -150,7 +153,7 @@ monitor_peek :: proc "contextless" (args: []string) {
 }
 
 monitor_reboot :: proc "contextless" (_: []string) {
-	arch_reboot()
+	arch.reboot()
 }
 
 monitor_halt :: proc "contextless" (_: []string) {

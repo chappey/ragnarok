@@ -1,5 +1,8 @@
 package kernel
 
+import "arch"
+import "base"
+
 g_mem_map_buf: [16384]u8
 
 // Pick the cleanest GOP mode for our 640x480 logical canvas:
@@ -47,8 +50,8 @@ select_best_gop_mode :: proc "c" (gop: ^EFI_GOP) {
 
 @(export, link_name="efi_main")
 efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_Status {
-	serial_init()
-	serial_puts("\n=== Ragnarok OS (x86_64 Ring-0, Odin + Direct UEFI) ===\n")
+	base.serial_init()
+	base.serial_puts("\n=== Ragnarok OS (x86_64 Ring-0, Odin + Direct UEFI) ===\n")
 
 	bs := st.boot_services
 
@@ -89,8 +92,8 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 	desc_ver: u32
 	status = bs.get_memory_map(&map_size, &g_mem_map_buf[0], &map_key, &desc_size, &desc_ver)
 	if status != EFI_SUCCESS {
-		serial_puts("ERR: GetMemoryMap failed\n")
-		arch_poweroff()
+		base.serial_puts("ERR: GetMemoryMap failed\n")
+		arch.poweroff()
 	}
 	status = bs.exit_boot_services(image_handle, map_key)
 	if status != EFI_SUCCESS {
@@ -99,70 +102,71 @@ efi_main :: proc "c" (image_handle: EFI_Handle, st: ^EFI_System_Table) -> EFI_St
 		status = bs.exit_boot_services(image_handle, map_key)
 	}
 	if status != EFI_SUCCESS {
-		serial_puts("ERR: ExitBootServices failed\n")
-		arch_poweroff()
+		base.serial_puts("ERR: ExitBootServices failed\n")
+		arch.poweroff()
 	}
 
-	arch_cli()
-	tsc_init()
-	idt_init()
+	arch.cli()
+	arch.tsc_init()
+	arch.interrupts_init()
+	base.log_line("INFO", "Interrupts on, timer at 1000 Hz")
 
 	if g_acpi_ready {
-		klog_prefix("INFO")
-		klog_puts("ACPI PM1a_CNT=")
-		klog_put_hex(u64(g_acpi_pm1a_cnt))
-		klog_puts(" SLP_TYPa=")
-		klog_put_u64(u64(g_acpi_slp_typa))
-		klog_putc('\n')
+		base.log_prefix("INFO")
+		base.log_puts("ACPI PM1a_CNT=")
+		base.log_put_hex(u64(g_acpi_pm1a_cnt))
+		base.log_puts(" SLP_TYPa=")
+		base.log_put_u64(u64(g_acpi_slp_typa))
+		base.log_putc('\n')
 	} else {
-		klog_line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
+		base.log_line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
 	}
 
-	klog_prefix("INFO")
-	klog_puts("ImageBase=")
-	klog_put_hex(g_image_base)
-	klog_puts(" size=")
-	klog_put_u64(g_image_size)
-	klog_puts(" tsc=")
-	klog_put_u64(g_tsc_khz / 1000)
-	klog_puts(" MHz\n")
+	base.log_prefix("INFO")
+	base.log_puts("ImageBase=")
+	base.log_put_hex(g_image_base)
+	base.log_puts(" size=")
+	base.log_put_u64(g_image_size)
+	base.log_puts(" tsc=")
+	base.log_put_u64(arch.g_tsc_khz / 1000)
+	base.log_puts(" MHz\n")
 
-	klog_prefix("INFO")
-	klog_puts("GOP=")
-	klog_put_u64(u64(fb_w))
-	klog_putc('x')
-	klog_put_u64(u64(fb_h))
-	klog_puts(" fb=")
-	klog_put_hex(u64(uintptr(fb_base)))
-	klog_putc('\n')
+	base.log_prefix("INFO")
+	base.log_puts("GOP=")
+	base.log_put_u64(u64(fb_w))
+	base.log_putc('x')
+	base.log_put_u64(u64(fb_h))
+	base.log_puts(" fb=")
+	base.log_put_hex(u64(uintptr(fb_base)))
+	base.log_putc('\n')
 
 	pmm_init(&g_mem_map_buf[0], map_size, desc_size)
-	klog_prefix("INFO")
-	klog_puts("PMM total=")
-	klog_put_u64((g_pmm_total_pages * PAGE_SIZE) / (1024 * 1024))
-	klog_puts(" MiB (")
-	klog_put_u64(g_pmm_total_pages)
-	klog_puts(" pages)\n")
+	base.log_prefix("INFO")
+	base.log_puts("PMM total=")
+	base.log_put_u64((g_pmm_total_pages * PAGE_SIZE) / (1024 * 1024))
+	base.log_puts(" MiB (")
+	base.log_put_u64(g_pmm_total_pages)
+	base.log_puts(" pages)\n")
 
 	pci_init()
-	klog_prefix("INFO")
-	klog_puts("PCI enumerated ")
-	klog_put_u64(u64(g_pci_count))
-	klog_puts(" devices\n")
+	base.log_prefix("INFO")
+	base.log_puts("PCI enumerated ")
+	base.log_put_u64(u64(g_pci_count))
+	base.log_puts(" devices\n")
 
 	nvme_init()
-	klog_prefix("INFO")
-	klog_puts("Storage block_devs=")
-	klog_put_u64(u64(g_block_count))
-	klog_putc('\n')
+	base.log_prefix("INFO")
+	base.log_puts("Storage block_devs=")
+	base.log_put_u64(u64(g_block_count))
+	base.log_putc('\n')
 
 	xhci_init()
 	if g_xhci.kbd_ready {
-		klog_line("INFO", "xHCI USB3 + HID Boot keyboard ready")
+		base.log_line("INFO", "xHCI USB3 + HID Boot keyboard ready")
 	} else if g_xhci.present {
-		klog_line("WARN", "xHCI controller active, no HID keyboard found")
+		base.log_line("WARN", "xHCI controller active, no HID keyboard found")
 	} else {
-		klog_line("INFO", "xHCI controller not present")
+		base.log_line("INFO", "xHCI controller not present")
 	}
 
 	gfx_init(fb_base, fb_w, fb_h, fb_pitch)
@@ -176,10 +180,10 @@ input_getc :: proc "contextless" () -> u8 {
 		if ch, ok := xhci_poll_char(); ok {
 			return ch
 		}
-		if ch, ok := serial_poll_char(); ok {
+		if ch, ok := base.serial_poll_char(); ok {
 			return ch
 		}
-		arch_pause()
+		arch.pause()
 	}
 }
 

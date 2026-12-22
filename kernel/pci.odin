@@ -1,5 +1,7 @@
 package kernel
 
+import "arch"
+
 // PCI Configuration Space scanner (Legacy I/O ports 0xCF8 / 0xCFC).
 // Discovers xHCI (USB 3.0), AHCI (SATA), NVMe, VGA, and chipset bridges.
 
@@ -32,13 +34,13 @@ pci_addr :: proc "contextless" (bus, slot, func, offset: u8) -> u32 {
 }
 
 pci_read32 :: proc "contextless" (bus, slot, func, offset: u8) -> u32 {
-	arch_outl(PCI_CONFIG_ADDR, pci_addr(bus, slot, func, offset))
-	return arch_inl(PCI_CONFIG_DATA)
+	arch.outl(PCI_CONFIG_ADDR, pci_addr(bus, slot, func, offset))
+	return arch.inl(PCI_CONFIG_DATA)
 }
 
 pci_write32 :: proc "contextless" (bus, slot, func, offset: u8, val: u32) {
-	arch_outl(PCI_CONFIG_ADDR, pci_addr(bus, slot, func, offset))
-	arch_outl(PCI_CONFIG_DATA, val)
+	arch.outl(PCI_CONFIG_ADDR, pci_addr(bus, slot, func, offset))
+	arch.outl(PCI_CONFIG_DATA, val)
 }
 
 pci_read16 :: proc "contextless" (bus, slot, func, offset: u8) -> u16 {

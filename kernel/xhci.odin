@@ -1,5 +1,8 @@
 package kernel
 
+import "arch"
+import "base"
+
 // Polling xHCI (USB 3.0) Host Controller + USB HID Boot Keyboard driver.
 // Targets PCI class 0x0C / subclass 0x03 / progif 0x30.
 // Supports 32-byte & 64-byte contexts (CSZ), BIOS->OS handoff (USBLEGSUP),
@@ -126,13 +129,13 @@ xhci_ring_push :: proc "contextless" (r: ^XHCI_Ring, param: u64, status: u32, ct
 
 // xHCI 1.2, 5.6
 xhci_ring_doorbell :: proc "contextless" (slot: u32, target: u32) {
-	arch_mfence()
-	mmio_write32(g_xhci.db_base + u64(slot) * 4, target)
+	arch.mfence()
+	arch.mmio_write32(g_xhci.db_base + u64(slot) * 4, target)
 }
 
 // xHCI 1.2, 4.9.4 and 5.5.2.3.3 (ERDP)
 xhci_evt_pop :: proc "contextless" () -> (XHCI_TRB, bool) {
-	arch_mfence()
+	arch.mfence()
 	trbs := ([^]XHCI_TRB)(uintptr(g_xhci.evt_ring_phys))
 	ev := trbs[g_xhci.evt_deq]
 	if (ev.control & 1) != g_xhci.evt_cycle {
@@ -145,22 +148,22 @@ xhci_evt_pop :: proc "contextless" () -> (XHCI_TRB, bool) {
 	}
 	// Update Interrupter 0 ERDP (clear EHB bit 3 by writing 1 to it)
 	erdp := g_xhci.evt_ring_phys + u64(g_xhci.evt_deq) * 16
-	mmio_write64(g_xhci.rt_base + 0x20 + 0x18, erdp | (1 << 3))
+	arch.mmio_write64(g_xhci.rt_base + 0x20 + 0x18, erdp | (1 << 3))
 	return ev, true
 }
 
 xhci_wait_event :: proc "contextless" (want_type: u32) -> (XHCI_TRB, bool) {
-	end := tsc_us() + XHCI_REPLY_MS * 1000
-	for tsc_us() < end {
+	end := arch.tsc_us() + XHCI_REPLY_MS * 1000
+	for arch.tsc_us() < end {
 		if ev, ok := xhci_evt_pop(); ok {
 			t := (ev.control >> 10) & 0x3F
 			if t == want_type {
 				return ev, true
 			}
 		}
-		arch_pause()
+		arch.pause()
 	}
-	klog_line("WARN", "Timeout: USB reply")
+	base.log_line("WARN", "Timeout: USB reply")
 	return XHCI_TRB{}, false
 }
 
@@ -234,14 +237,14 @@ xhci_bios_handoff :: proc "contextless" (bar0: u64, hcc1: u32) {
 	}
 	off := xecp
 	for guard := 0; guard < 32 && off != 0; guard += 1 {
-		v := mmio_read32(bar0 + off)
+		v := arch.mmio_read32(bar0 + off)
 		cap_id := v & 0xFF
 		if cap_id == 1 { // USBLEGSUP
-			mmio_write32(bar0 + off, v | (1 << 24)) // Set OS Owned
+			arch.mmio_write32(bar0 + off, v | (1 << 24)) // Set OS Owned
 			// Firmware that never answers must not cost us the keyboard, so carry on regardless.
-			_ = mmio_wait32("USB handoff from firmware", bar0 + off, 1 << 16, 0, XHCI_HANDOFF_MS)
+			_ = base.mmio_wait32("USB handoff from firmware", bar0 + off, 1 << 16, 0, XHCI_HANDOFF_MS)
 			// Disable legacy SMIs in USBLEGCTLSTS
-			mmio_write32(bar0 + off + 4, 0)
+			arch.mmio_write32(bar0 + off + 4, 0)
 			return
 		}
 		next := u64((v >> 8) & 0xFF) << 2
@@ -260,9 +263,9 @@ xhci_queue_kbd_transfer :: proc "contextless" () {
 }
 
 xhci_sleep_ms :: proc "contextless" (ms: u32) {
-	end := tsc_us() + u64(ms) * 1000
-	for tsc_us() < end {
-		arch_pause()
+	end := arch.tsc_us() + u64(ms) * 1000
+	for arch.tsc_us() < end {
+		arch.pause()
 	}
 }
 
@@ -541,23 +544,23 @@ xhci_attach_device :: proc "contextless" (
 // xHCI 1.2, 4.3.1 and 5.4.8 (PORTSC)
 xhci_try_port :: proc "contextless" (port: u32) -> bool {
 	portsc_addr := g_xhci.op_base + 0x400 + u64(port - 1) * 0x10
-	sc := mmio_read32(portsc_addr)
+	sc := arch.mmio_read32(portsc_addr)
 	if (sc & 1) == 0 {
 		return false
 	}
 
 	if (sc & 2) == 0 {
-		mmio_write32(portsc_addr, (sc & 0x0E00_C3E0) | (1 << 4))
-		if !mmio_wait32("USB port reset", portsc_addr, (1 << 4) | 2, 2, XHCI_RESET_MS) {
+		arch.mmio_write32(portsc_addr, (sc & 0x0E00_C3E0) | (1 << 4))
+		if !base.mmio_wait32("USB port reset", portsc_addr, (1 << 4) | 2, 2, XHCI_RESET_MS) {
 			return false
 		}
 		xhci_sleep_ms(USB_RECOVERY_MS)
 	}
-	sc = mmio_read32(portsc_addr)
+	sc = arch.mmio_read32(portsc_addr)
 	if (sc & 2) == 0 {
 		return false
 	}
-	mmio_write32(portsc_addr, (sc & 0x0E00_C3E0) | 0x00FE_0000)
+	arch.mmio_write32(portsc_addr, (sc & 0x0E00_C3E0) | 0x00FE_0000)
 
 	speed := (sc >> 10) & 0x0F
 	return xhci_attach_device(port, 0, speed, 0, 0)
@@ -578,12 +581,12 @@ xhci_init :: proc "contextless" () {
 		return
 	}
 
-	caplen := u64(mmio_read8(bar0 + 0x00))
-	hcs1   := mmio_read32(bar0 + 0x04)
-	hcs2   := mmio_read32(bar0 + 0x08)
-	hcc1   := mmio_read32(bar0 + 0x10)
-	dboff  := u64(mmio_read32(bar0 + 0x14) & ~u32(3))
-	rtsoff := u64(mmio_read32(bar0 + 0x18) & ~u32(0x1F))
+	caplen := u64(arch.mmio_read8(bar0 + 0x00))
+	hcs1   := arch.mmio_read32(bar0 + 0x04)
+	hcs2   := arch.mmio_read32(bar0 + 0x08)
+	hcc1   := arch.mmio_read32(bar0 + 0x10)
+	dboff  := u64(arch.mmio_read32(bar0 + 0x14) & ~u32(3))
+	rtsoff := u64(arch.mmio_read32(bar0 + 0x18) & ~u32(0x1F))
 
 	// Claim ownership from the firmware
 	xhci_bios_handoff(bar0, hcc1)
@@ -593,21 +596,21 @@ xhci_init :: proc "contextless" () {
 	db_base := bar0 + dboff
 
 	// xHCI 1.2, 4.2: write no operational register while Controller Not Ready (CNR) is set.
-	if !mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
+	if !base.mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
 		return
 	}
 
 	// Stop controller & wait for HCH
-	cmd := mmio_read32(op_base + 0x00)
-	mmio_write32(op_base + 0x00, cmd & ~u32(1))
-	if !mmio_wait32("USB controller halt", op_base + 0x04, 1, 1, XHCI_HALT_MS) {
+	cmd := arch.mmio_read32(op_base + 0x00)
+	arch.mmio_write32(op_base + 0x00, cmd & ~u32(1))
+	if !base.mmio_wait32("USB controller halt", op_base + 0x04, 1, 1, XHCI_HALT_MS) {
 		return
 	}
 
 	// Reset controller (HCRST) & wait for HCRST==0 and CNR==0
-	mmio_write32(op_base + 0x00, 1 << 1)
-	if !mmio_wait32("USB controller reset", op_base + 0x00, 1 << 1, 0, XHCI_RESET_MS) ||
-	   !mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
+	arch.mmio_write32(op_base + 0x00, 1 << 1)
+	if !base.mmio_wait32("USB controller reset", op_base + 0x00, 1 << 1, 0, XHCI_RESET_MS) ||
+	   !base.mmio_wait32("USB controller ready", op_base + 0x04, 1 << 11, 0, XHCI_RESET_MS) {
 		return
 	}
 
@@ -624,8 +627,8 @@ xhci_init :: proc "contextless" () {
 	}
 
 	// xHCI 1.2, 5.4.3: scratchpad buffers are pages of the controller's own size.
-	if (mmio_read32(op_base + 0x08) & 1) == 0 {
-		klog_line("WARN", "USB: no support for 4 KiB pages")
+	if (arch.mmio_read32(op_base + 0x08) & 1) == 0 {
+		base.log_line("WARN", "USB: no support for 4 KiB pages")
 		return
 	}
 
@@ -665,9 +668,9 @@ xhci_init :: proc "contextless" () {
 	xhci_ring_init(&g_xhci.cmd_ring, cmd_pg)
 
 	// Program CONFIG, DCBAAP, CRCR
-	mmio_write32(op_base + 0x38, max_slots)
-	mmio_write64(op_base + 0x30, dcbaa_pg)
-	mmio_write64(op_base + 0x18, cmd_pg | 1) // RCS = 1
+	arch.mmio_write32(op_base + 0x38, max_slots)
+	arch.mmio_write64(op_base + 0x30, dcbaa_pg)
+	arch.mmio_write64(op_base + 0x18, cmd_pg | 1) // RCS = 1
 
 	// Program Interrupter 0 Event Ring (polling mode)
 	erst := (^XHCI_ERST_Entry)(uintptr(erst_pg))
@@ -676,15 +679,15 @@ xhci_init :: proc "contextless" () {
 	erst.reserved  = 0
 
 	ir0 := rt_base + 0x20
-	mmio_write32(ir0 + 0x08, 1)       // ERSTSZ = 1
-	mmio_write64(ir0 + 0x18, evt_pg)  // ERDP
-	mmio_write64(ir0 + 0x10, erst_pg) // ERSTBA
-	mmio_write32(ir0 + 0x00, 0)       // IMAN (polling)
+	arch.mmio_write32(ir0 + 0x08, 1)       // ERSTSZ = 1
+	arch.mmio_write64(ir0 + 0x18, evt_pg)  // ERDP
+	arch.mmio_write64(ir0 + 0x10, erst_pg) // ERSTBA
+	arch.mmio_write32(ir0 + 0x00, 0)       // IMAN (polling)
 
 	// Start controller (RS = 1)
-	arch_mfence()
-	mmio_write32(op_base + 0x00, 1)
-	if !mmio_wait32("USB controller start", op_base + 0x04, 1, 0, XHCI_RESET_MS) {
+	arch.mfence()
+	arch.mmio_write32(op_base + 0x00, 1)
+	if !base.mmio_wait32("USB controller start", op_base + 0x04, 1, 0, XHCI_RESET_MS) {
 		return
 	}
 
