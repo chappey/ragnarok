@@ -51,7 +51,7 @@ handle :: proc "contextless" (event: proto.Event) {
 		}
 		c := keys.text(&g_typing, event.code, event.down, proto.now_us())
 		if g_menu != .None {
-			menu_key(c)
+			menu_key(c, event.code if event.down else 0)
 			return
 		}
 		g_typing.repeat_us = 0
@@ -59,6 +59,7 @@ handle :: proc "contextless" (event: proto.Event) {
 	case .Motion:
 		pointer_move({g_pointer.x + int(event.x), g_pointer.y + int(event.y)})
 		if g_menu != .None {
+			menu_pointer(event)
 			return
 		}
 		if w := window_at(g_pointer); w >= 0 && w != focused() && g_held == 0 && g_overlay < 0 {
@@ -68,9 +69,7 @@ handle :: proc "contextless" (event: proto.Event) {
 	case .Button:
 		g_held = max(g_held + (1 if event.down else -1), 0)
 		if g_menu != .None {
-			if event.down {
-				menu_close()
-			}
+			menu_pointer(event)
 			return
 		}
 		if event.down {
@@ -80,7 +79,9 @@ handle :: proc "contextless" (event: proto.Event) {
 	case .Wheel:
 		if draw.contains(volume_place(), g_pointer) {
 			volume_wish(g_volume + 5 * int(event.y))
-		} else if g_menu == .None {
+		} else if g_menu != .None {
+			menu_pointer(event)
+		} else {
 			send_pointer(event)
 		}
 	}
@@ -92,7 +93,7 @@ keys_repeat :: proc "contextless" (now: u64) {
 		g_repeat_us = now + 40_000 // our choice
 	}
 	if c := keys.text_repeat(&g_typing, now); c != 0 && g_menu != .None {
-		menu_key(c)
+		menu_key(c, 0)
 	}
 }
 

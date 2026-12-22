@@ -425,17 +425,9 @@ focus_enter :: proc "contextless" () {
 	}
 }
 
-text_width :: proc "contextless" (text: string) -> int {
-	return len(text) * g_text.width
-}
-
-// Draws ASCII and returns the pixel after it.
-text_draw :: proc "contextless" (to: draw.Surface, x, y: int, text: string, color, ground: u32) -> int {
-	x := x
-	draw.fill(to, {x, y, text_width(text), g_text.height}, ground)
-	for c in transmute([]u8)text {
-		font.ink_put(&g_text, to, x, y, rune(c) if c >= ' ' && c < 0x7F else '?', color, ground)
-		x += g_text.width
+// Text of other programs, as we show it. So nobody can have us look for any character of the font.
+ascii_keep :: proc "contextless" (text: []u8) {
+	for &c in text {
+		c = ' ' if c < ' ' else '?' if c > '~' else c
 	}
-	return x
 }

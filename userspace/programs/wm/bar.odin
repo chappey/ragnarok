@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
+import "lib:ui"
 
 // The bar at the bottom: workspaces and the load of the machine, the name of the window, the services
 // and the clock.
@@ -13,6 +14,7 @@ BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
 g_bar_buffer: proto.Buffer
+g_bar_ui: ui.Context
 g_pills: [Pill]Rect // in the bar
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^proto.Telemetry
@@ -80,44 +82,39 @@ bar_draw :: proc "contextless" () -> bool {
 	}
 	g_bar_shown = b
 
-	to := draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h)
-	draw.fill(to, to.clip, theme.SURFACE)
-	y := (to.height - g_text.height) / 2
-	pad := g_text.width
-	g_pills[.Tabs] = pill(0, tabs_draw(to, theme.GAP_IN, y, &b) + theme.GAP_IN)
-	left := pill_end(g_pills[.Tabs]) + theme.GAP_OUT
-	g_pills[.Load] = pill(left, load_draw(to, left + pad, y, &b) + pad)
-	left = pill_end(g_pills[.Load]) + theme.GAP_OUT
+	c := &g_bar_ui
+	ui.begin(c, draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h), &g_text)
+	area := c.surface.clip
+	draw.fill(c.surface, area, theme.SURFACE)
 
-	d := proto.date(b.second)
-	clock := [8]u8{two(d[3], 10), two(d[3], 1), ':', two(d[4], 10), two(d[4], 1), ':', two(d[5], 10), two(d[5], 1)}
-	right := to.width - pad - text_width(string(clock[:]))
-	text_draw(to, right, y, string(clock[:]), theme.FG_HI, theme.SURFACE)
-	g_pills[.Clock] = pill(right - pad, to.width)
+	g_pills[.Tabs] = draw.split_left(&area, WORKSPACES * tab_width() + 2 * theme.GAP_IN)
+	tabs_draw(c, draw.inset(g_pills[.Tabs], theme.GAP_IN), &b)
+	draw.split_left(&area, theme.GAP_OUT)
+	g_pills[.Load] = load_draw(c, &area, &b)
+
+	clock: ui.Phrase
+	date := proto.date(b.second)
+	for part, i in date[3:] {
+		ui.phrase_add(&clock, ":" if i > 0 else "")
+		ui.phrase_number(&clock, u64(part), 2)
+	}
+	g_pills[.Clock] = draw.split_right(&area, ui.columns(c, clock.count + 2))
+	ui.label(c, g_pills[.Clock], ui.phrase_text(&clock), theme.FG_HI, .Center)
+	draw.split_right(&area, theme.GAP_OUT)
 	volume := proto.name_text(&b.audio)
-	g_pills[.Volume] = service_draw(to, g_pills[.Clock].x - theme.GAP_OUT, y, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
-	g_pills[.Net] = service_draw(to, g_pills[.Volume].x - theme.GAP_OUT, y, "NET ", proto.name_text(&b.net), len("off"))
-	right = g_pills[.Net].x - theme.GAP_OUT
+	g_pills[.Volume] = service_draw(c, &area, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
+	g_pills[.Net] = service_draw(c, &area, "NET ", proto.name_text(&b.net), len("off"))
 
 	// In the middle, or else in what is left.
 	title := string(b.title[:b.title_count])
-	title = title[:clamp((right - left - 2 * pad) / g_text.width, 0, len(title))]
-	width := text_width(title) + 2 * pad
-	at := clamp((to.width - width) / 2, left, max(right - width, left))
+	title = title[:clamp(area.w / g_text.width - 2, 0, len(title))]
 	g_pills[.Title] = {}
 	if len(title) > 0 {
-		g_pills[.Title] = pill(at, at + width)
-		text_draw(to, at + pad, y, title, b.color, theme.SURFACE)
+		width := ui.columns(c, len(title) + 2)
+		g_pills[.Title] = {clamp((g_bar.w - width) / 2, area.x, area.x + area.w - width), 0, width, g_bar.h}
+		ui.label(c, g_pills[.Title], title, b.color, .Center)
 	}
 	return true
-}
-
-pill :: proc "contextless" (from, end: int) -> Rect {
-	return {from, 0, end - from, g_bar.h}
-}
-
-pill_end :: proc "contextless" (p: Rect) -> int {
-	return p.x + p.w
 }
 
 // What is behind shows between the parts of the bar and at their corners.
@@ -155,53 +152,60 @@ bar_read :: proc "contextless" () -> Bar {
 	} else if w := key_window(); w >= 0 {
 		b.title = g_windows[w].shared.title
 		b.title_count = int(min(g_windows[w].shared.title_count, len(b.title)))
+		ascii_keep(b.title[:])
 	}
 	return b
 }
 
-// The numbers of the workspaces. Returns the pixel after them.
-tabs_draw :: proc "contextless" (to: draw.Surface, x, y: int, b: ^Bar) -> int {
-	x := x
+tabs_draw :: proc "contextless" (c: ^ui.Context, r: Rect, b: ^Bar) {
+	rest := r
 	for i in 0 ..< WORKSPACES {
-		digit := [1]u8{u8('0' + (i + 1) % 10)}
-		color, ground := theme.FG_HI if b.used[i] else theme.MUTED, theme.SURFACE
+		tab := draw.split_left(&rest, tab_width())
+		color := theme.FG_HI if b.used[i] else theme.MUTED
 		if i == b.workspace {
-			color, ground = theme.WHITE, theme.ACCENT
-			draw.rounded_rect(to, {x, theme.GAP_IN, tab_width(), to.height - 2 * theme.GAP_IN}, theme.RADIUS, ground)
+			color = theme.WHITE
+			draw.rounded_rect(c.surface, tab, theme.RADIUS, theme.ACCENT)
 		}
-		text_draw(to, x + (tab_width() - g_text.width) / 2, y, string(digit[:]), color, ground)
-		x += tab_width()
+		ui.number(c, tab, u64((i + 1) % 10), color, .Center)
 	}
-	return x
 }
 
-// The load of the cores and the memory in use. Returns the pixel after them.
-load_draw :: proc "contextless" (to: draw.Surface, x, y: int, b: ^Bar) -> int {
-	number: [20]u8
-	color := theme.FG if b.percent < 60 else theme.WARN if b.percent < 90 else theme.ERR
-	x := x
-	x = text_draw(to, x, y, "CPU ", theme.MUTED_HI, theme.SURFACE)
-	x = text_draw(to, x, y, proto.format_u64(&number, u64(b.percent)), color, theme.SURFACE)
-	x = text_draw(to, x, y, "%", color, theme.SURFACE)
-	x = text_draw(to, x + g_text.width, y, "RAM ", theme.MUTED_HI, theme.SURFACE)
-	x = text_draw(to, x, y, proto.format_u64(&number, b.mebibytes), theme.FG, theme.SURFACE)
-	return text_draw(to, x, y, " MiB", theme.FG, theme.SURFACE)
+// The load of the cores and the memory in use. Takes its place off the left of `area`.
+load_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) -> Rect {
+	percent, memory: ui.Phrase
+	ui.phrase_number(&percent, u64(b.percent))
+	ui.phrase_add(&percent, "%")
+	ui.phrase_number(&memory, b.mebibytes)
+	ui.phrase_add(&memory, " MiB")
+	rest := area^
+	draw.split_left(&rest, g_text.width)
+	ui.label_next(c, &rest, "CPU ", theme.MUTED_HI)
+	ui.label_next(c, &rest, ui.phrase_text(&percent), theme.FG if b.percent < 60 else theme.WARN if b.percent < 90 else theme.ERR)
+	ui.label_next(c, &rest, " RAM ", theme.MUTED_HI)
+	ui.label_next(c, &rest, ui.phrase_text(&memory))
+	draw.split_left(&rest, g_text.width)
+	pill := draw.split_left(area, rest.x - area.x)
+	draw.split_left(area, theme.GAP_OUT)
+	return pill
 }
 
 tab_width :: proc "contextless" () -> int {
 	return 3 * g_text.width
 }
 
-two :: proc "contextless" (value: u32, unit: u32) -> u8 {
-	return u8('0' + value / unit % 10)
-}
-
-// Ends before `x`, and has room for `least` characters after the name.
-service_draw :: proc "contextless" (to: draw.Surface, x, y: int, name, status: string, least: int) -> Rect {
-	start := x - g_text.width - text_width(name) - max(text_width(status), least * g_text.width)
-	after := text_draw(to, start, y, name, theme.MUTED_HI, theme.SURFACE)
-	text_draw(to, after, y, status if status != "" else "off", theme.FG if status != "" else theme.MUTED, theme.SURFACE)
-	return pill(start - g_text.width, x)
+// Takes its place off the right of `area`, with room for `least` characters after the name. Nothing if it does not fit.
+service_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, name, status: string, least: int) -> Rect {
+	width := ui.columns(c, len(name) + max(len(status), least) + 2)
+	if width > area.w {
+		return {}
+	}
+	pill := draw.split_right(area, width)
+	draw.split_right(area, theme.GAP_OUT)
+	rest := pill
+	draw.split_left(&rest, g_text.width)
+	ui.label_next(c, &rest, name, theme.MUTED_HI)
+	ui.label(c, rest, status if status != "" else "off", theme.FG if status != "" else theme.MUTED)
+	return pill
 }
 
 // Works out how busy the cores were since the last time, and has the numbers made new for the next.
@@ -219,7 +223,9 @@ load_read :: proc "contextless" () {
 }
 
 bar_click :: proc "contextless" (p: [2]int) {
-	x := p.x - g_bar.x - theme.GAP_IN
+	tabs := draw.inset(g_pills[.Tabs], theme.GAP_IN)
+	tabs.x += g_bar.x
+	tabs.y, tabs.h = g_bar.y, g_bar.h
 	if draw.contains(volume_place(), p) {
 		if g_volume > 0 {
 			g_volume_loud = g_volume
@@ -227,8 +233,8 @@ bar_click :: proc "contextless" (p: [2]int) {
 		} else {
 			volume_wish(g_volume_loud)
 		}
-	} else if g_bar.w > 0 && p.y >= g_bar.y && p.y < g_bar.y + g_bar.h && x >= 0 && x < WORKSPACES * tab_width() {
-		workspace_switch(x / tab_width())
+	} else if g_bar.w > 0 && draw.contains(tabs, p) {
+		workspace_switch((p.x - tabs.x) / tab_width())
 	}
 }
 

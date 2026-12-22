@@ -4,6 +4,7 @@ import "lib:draw"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
+import "lib:ui"
 
 // What the window manager shows itself above everything: a list to pick from, or to read.
 
@@ -18,7 +19,8 @@ MENU_COLUMNS :: 64
 MENU_ROWS    :: 24
 
 g_menu: Menu
-g_menu_at: int // the row that Enter picks
+g_menu_list: ui.List
+g_menu_ui: ui.Context
 g_menu_rect: Rect
 g_menu_buffer: proto.Buffer
 
@@ -75,9 +77,11 @@ menu_rows :: proc "contextless" () -> int {
 }
 
 menu_show :: proc "contextless" (menu: Menu) {
-	g_menu, g_menu_at = menu, 0
+	g_menu = menu
+	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds}
 	h := menu_height(max(menu_rows(), 1) + 1)
 	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, 0), menu_width(), min(h, g_screen.h)}
+	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	menu_draw()
 }
 
@@ -88,47 +92,57 @@ menu_close :: proc "contextless" () {
 	}
 }
 
-menu_key :: proc "contextless" (c: u8) {
-	rows := menu_rows()
+menu_key :: proc "contextless" (c, usage: u8) {
 	switch c {
-	case 'j', keys.DOWN, '\t': g_menu_at = min(g_menu_at + 1, max(rows - 1, 0))
-	case 'k', keys.UP:         g_menu_at = max(g_menu_at - 1, 0)
-	case keys.ESCAPE, 'q':
-		menu_close()
-		return
-	case '\n':
-		menu, at := g_menu, g_menu_at
-		menu_close()
-		#partial switch menu {
-		case .Power:     request_add({op = .Reboot if at == 0 else .Halt})
-		case .Clipboard: clip_paste(at)
-		}
-		return
+	case keys.ESCAPE, 'q': menu_close()
+	case '\n':             menu_choose()
 	case:
-		return
+		if ui.list_key(&g_menu_list, keys.DOWN if c == '\t' else c, usage) {
+			menu_draw()
+		}
 	}
-	menu_draw()
 }
 
-menu_draw :: proc "contextless" () {
-	r := g_menu_rect
-	to := draw.surface(g_menu_buffer.pixels, r.w, r.w, r.h)
-	draw.fill(to, to.clip, theme.ACCENT)
-	draw.rounded_rect(to, draw.inset(to.clip, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
-	line := g_text.height + theme.GAP_IN
-	x, y := 2 * theme.PADDING, 2 * theme.PADDING
-	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Keybinds = "Keybinds"}
-	text_draw(to, x, y, titles[g_menu], theme.ACCENT, theme.SURFACE)
-	if g_menu == .Clipboard && g_clip_count == 0 {
-		text_draw(to, x, y + line, "Nothing was copied yet", theme.MUTED_HI, theme.SURFACE)
+// Takes what the mouse did, and closes the menu if that was a click beside it.
+menu_pointer :: proc "contextless" (event: proto.Event) {
+	event := event
+	if event.kind != .Wheel {
+		event.x, event.y = i16(g_pointer.x - g_menu_rect.x), i16(g_pointer.y - g_menu_rect.y)
 	}
-	for i in 0 ..< menu_rows() {
-		y += line
-		ground := theme.SURFACE
-		if i == g_menu_at && g_menu != .Keybinds {
-			ground = theme.SELECTED
-			draw.fill(to, {theme.PADDING, y - theme.GAP_IN / 2, r.w - 2 * theme.PADDING, line}, ground)
-		}
+	if event.kind == .Button && event.down && !draw.contains(g_menu_rect, g_pointer) {
+		menu_close()
+	} else if ui.event(&g_menu_ui, event) && menu_draw() {
+		menu_choose()
+	}
+}
+
+menu_choose :: proc "contextless" () {
+	menu, at := g_menu, g_menu_list.picked
+	menu_close()
+	#partial switch menu {
+	case .Power:     request_add({op = .Reboot if at == 0 else .Halt})
+	case .Clipboard: clip_paste(at)
+	}
+}
+
+// Returns whether a row was clicked that stands for something.
+menu_draw :: proc "contextless" () -> bool {
+	c := &g_menu_ui
+	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
+	defer ui.end(c)
+	area := c.surface.clip
+	draw.fill(c.surface, area, theme.ACCENT)
+	draw.rounded_rect(c.surface, draw.inset(area, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
+	area = draw.inset(area, 2 * theme.PADDING)
+	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Keybinds = "Keybinds"}
+	ui.label(c, ui.line_take(c, &area), titles[g_menu], theme.ACCENT)
+	if g_menu == .Clipboard && g_clip_count == 0 {
+		ui.label(c, area, "Nothing was copied yet", theme.MUTED_HI)
+	}
+	// So that the text in the rows begins below the title.
+	area.x, area.w = area.x - theme.PADDING, area.w + 2 * theme.PADDING
+	rows, click := ui.list(c, area, &g_menu_list)
+	for row, i in ui.list_row(&rows) {
 		text: string
 		switch g_menu {
 		case .None:
@@ -136,17 +150,16 @@ menu_draw :: proc "contextless" () {
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)
 		}
-		text_draw(to, x, y, text[:min(len(text), max((r.w - 2 * x) / g_text.width, 0))], theme.FG_HI, ground)
+		ui.label(c, row, text, theme.FG_HI)
 	}
-	dirty_add(r)
+	dirty_add(g_menu_rect)
+	return click != .None && g_menu != .Keybinds
 }
 
 // The start of a clip in one line.
 clip_line :: proc "contextless" (number: int) -> string {
 	@(static) line: [MENU_COLUMNS]u8
 	count := copy(line[:], g_clips[number].bytes[:g_clips[number].count])
-	for &c in line[:count] {
-		c = ' ' if c < ' ' else c
-	}
+	ascii_keep(line[:count])
 	return string(line[:count])
 }
