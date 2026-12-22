@@ -15,7 +15,8 @@ What each isolated program does and what it promises. Code cites this page like 
 - **2.2** Each asks the kernel for blocks of one partition and gets no others. Drivers 10
 - **2.3** `exfat` also writes: one whole file at a time, in pieces of 64 KiB, in place of a file of that name if there is one. It removes files and empty directories, makes directories, and changes a name within a directory. A directory grows when it has to, by a cluster at a time.
 - **2.4** A power cut leaves a name with all of its old contents or all of the new. The new contents go to free clusters, then the entries change in one sector, then the old clusters are freed, with a flush between. A cut can lose track of free clusters, never of a file. While a name changes, the old and the new are both there for a moment, and a cut can leave both; removing one then keeps what the other has. The exception is a file whose first two entries another system put in different sectors.
-- **2.5** It writes nothing if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables.
+- **2.5** Three run: `fat`, `exfat`, and a second `exfat` that alone may write. So one file can be read while the next is written.
+- **2.6** It writes nothing if the main boot region is damaged, the directory has a damaged entry, or the volume has two allocation tables.
 
 ## 3 Hashes: `nuggets/crypto/hash`
 
@@ -127,7 +128,7 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 
 ## 11 Editor: `nuggets/edit`
 
-- **11.1** `edit <partition> <path>` in the monitor opens a text file of up to 4 MiB. Four can be open. Their memory is set aside at boot, where each waits for a text; closing one starts it anew.
+- **11.1** `edit <path>` in the monitor opens a text file of up to 4 MiB. Four can be open. Their memory is set aside at boot, where each waits for a text; closing one starts it anew.
 - **11.2** The text is in memory shared with the kernel, not with the desktop. The kernel keeps the partition and the path itself, so an editor can only ever write the file it was opened for.
 - **11.3** After Helix: select, then act. Normal: `h j k l`, `w b e`, `x` lines, `%` all, `;` one character, `v` select mode, `gg ge gh gl gs`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, Control-U and Control-D.
 - **11.4** `:w`, `:q`, `:q!`, `:wq` and `:<line>`. Closing the window is `:q`, which refuses while there are changes.
@@ -135,3 +136,27 @@ draw       :: proc(f: ^Font, glyph: u16, size: i32, work: ^Work, into: []u8) -> 
 - **11.6** The text is one row of bytes, moved on every edit. Edits are kept in one log of 8 MiB; when it is full it starts anew, and what was before cannot be undone.
 - **11.7** Any bytes can be opened and are kept as they are. What is no UTF-8 is shown as one sign for each byte.
 - **11.8** Left out: several cursors, colors for syntax, regular expressions, counts before keys, text that does not come from a US keyboard.
+
+## 12 Tools: `nuggets/tools`
+
+- **12.1** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex` and `sha256`, after the Unix ones, with the options that see use. A tool turns bytes into bytes. It has no path, no disk and no other tool; the kernel feeds it the files that a line names.
+- **12.2** All are one image, in four slots that are set aside at boot. Each stage of a line is a nugget of its own, started from the beginning and stopped at the end of the line.
+- **12.3** Two neighbours share one pipe: 64 KiB, a count from each side, and the name of the file that is in it. Files go one after another, so each tool can treat them apart. A reader can leave a file early, or want nothing more at all, and the writer then stops.
+- **12.4** The kernel keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was.
+- **12.5** What differs from Unix: every file has line numbers of its own in `sed`, which also says when an `s` never matched. There is one kind of pattern (13). Text is compared by its bytes.
+- **12.6** Limits: a line of text has at most 1 MiB, and `sort` holds 7 MiB. Both say so when they are reached.
+- **12.7** Left out: `uniq` is `sort -u`, `tr` is `sed`, `find` is `ls -r | grep`. `awk` and `xargs` would be a language, which this is not.
+
+### A line in the monitor
+
+- **12.8** Up to four parts with `|` between them, of which the first can be any command, and `> path` at the end. Quotes of both kinds keep spaces and signs together. There are no variables, conditions or scripts.
+- **12.9** A path is `name`, `folder/name`, `/name` from the top of the partition, or `1:/name` from the top of partition 1. `*` and `?` in its last part stand for names that are there. `cd` changes where the first two begin.
+- **12.10** `cp` and `>` replace a file only once the new one is complete, so `sort a > a` works. `mv` replaces nothing. Into another folder it copies and then removes, as exFAT has no single step for that; it does so for files only.
+- **12.11** `rm` removes files and empty folders, and never a folder with something in it.
+
+## 13 Patterns: `nuggets/pattern`
+
+- **13.1** Extended regular expressions of POSIX.1-2024, and `\w \d \s \b`. The leftmost match counts, and of those the longest.
+- **13.2** All ways to match are followed at once, so the time is at most the text times the pattern. No pattern can hang whoever uses it.
+- **13.3** Text is UTF-8. Case is ignored for ASCII only, and every other character counts as part of a word.
+- **13.4** A pattern has at most 1024 steps after repeats are written out. No reference back to a group within it: that cannot be done in 13.2.

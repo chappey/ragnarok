@@ -23,7 +23,7 @@ SHARED_AT :: u64(2) << 30
 
 Nugget :: struct {
 	name:     string,
-	handles:  [HANDLES_MOST]^thread.Signal,
+	handles:  [HANDLES_MOST]^thread.Signal, // others may change while it is stopped
 	ended:    bool,
 	stopping: bool,
 	thread:   u32, // 0 if it could never be started
@@ -168,7 +168,7 @@ syscall_handler :: proc "c" (call: Call, handle, until: u64) {
 @(private)
 stopping_check :: proc "contextless" () {
 	if n := (^Nugget)(thread.argument()); intrinsics.atomic_load(&n.stopping) {
-		end("was stopped")
+		end("")
 	}
 }
 
@@ -176,15 +176,17 @@ has_ended :: proc "contextless" (n: ^Nugget) -> bool {
 	return intrinsics.atomic_load(&n.ended)
 }
 
-// Ends the nugget whose thread this is, and wakes whoever waits for it.
+// Ends the nugget whose thread this is, and wakes whoever waits for it. `why` is empty if we wanted it.
 end :: proc "contextless" (why: string) -> ! {
 	n := (^Nugget)(thread.argument())
-	base.log_prefix("WARN")
-	base.log_puts("Nugget ")
-	base.log_puts(n.name)
-	base.log_puts(": ")
-	base.log_puts(why)
-	base.log_putc('\n')
+	if why != "" {
+		base.log_prefix("WARN")
+		base.log_puts("Nugget ")
+		base.log_puts(n.name)
+		base.log_puts(": ")
+		base.log_puts(why)
+		base.log_putc('\n')
+	}
 	intrinsics.atomic_store(&n.ended, true)
 	handles_raise(n)
 	thread.end()

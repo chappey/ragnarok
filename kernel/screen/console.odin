@@ -135,7 +135,7 @@ con_set_color :: proc "contextless" (fg, bg: u8) {
 // it was doing.
 con_reset :: proc "contextless" () {
 	g_panicking = true
-	g_fb, g_drawn = g_screen, nil
+	g_fb, g_drawn, g_out = g_screen, nil, nil
 	if len(g_wanted) > 0 {
 		g_cols, g_rows = con_grid()
 	}
@@ -181,7 +181,11 @@ con_putc_raw :: proc "contextless" (c: u8) {
 	case '\n':
 		con_newline()
 	case '\b':
-		g_x = max(g_x - 1, 0)
+		g_x -= 1
+		if g_x < 0 { // to the end of the row above, where a long line came from
+			g_x = 0 if g_y == 0 else g_cols - 1
+			g_y = max(g_y - 1, 0)
+		}
 	case '\t':
 		for _ in 0 ..< 4 - (g_x & 3) {
 			con_putc_raw(' ')
@@ -218,8 +222,14 @@ con_flush :: proc "contextless" () {
 	}
 }
 
-// Output to the screen and COM1. The screen changes at the next con_flush.
+g_out: proc "contextless" (data: []u8) // where the monitor sends output instead, for now
+
+// Output to the screen and COM1, or to g_out. The screen changes at the next con_flush.
 out_putc :: proc "contextless" (c: u8) {
+	if g_out != nil {
+		g_out({c})
+		return
+	}
 	console_enter()
 	if c == '\n' {
 		base.serial_putc('\r')
@@ -229,6 +239,15 @@ out_putc :: proc "contextless" (c: u8) {
 }
 
 out_puts :: proc "contextless" (s: string) {
+	if g_out != nil {
+		g_out(transmute([]u8)s)
+		return
+	}
+	out_direct(s)
+}
+
+// To the screen and COM1 in any case.
+out_direct :: proc "contextless" (s: string) {
 	console_enter()
 	base.serial_puts(s)
 	for i := 0; i < len(s); i += 1 {

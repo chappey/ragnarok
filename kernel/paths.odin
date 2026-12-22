@@ -1,0 +1,296 @@
+package kernel
+
+import "block"
+import "screen"
+import files "../nuggets/fat/shared"
+
+// Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
+// partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.
+
+FOLDERS_DEEP_MOST :: 32 // our choice
+
+Path :: struct {
+	number: u64, // of the partition
+	bytes:  [files.PATH_BYTES_MOST]u8, // from its top, without . and .. and empty parts
+	count:  int,
+}
+
+g_folder: Path // the current one
+
+// Begins at the top of the first partition that is ours, if there is one.
+folder_start :: proc "contextless" () {
+	for number in u64(0) ..< block.PARTITIONS_MOST {
+		if p, there := block.partition_at(number); there && block.is_writable(p) {
+			g_folder.number = number
+			return
+		}
+	}
+}
+
+path_text :: proc "contextless" (p: ^Path) -> string {
+	return string(p.bytes[:p.count])
+}
+
+path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
+	rest := text
+	digits := 0
+	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
+		digits += 1
+	}
+	if digits > 0 && digits < len(text) && text[digits] == ':' {
+		number, _ := parse_u64(text[:digits], 10)
+		p.number, p.count = number, 0
+		rest = text[digits + 1:]
+	} else {
+		p^ = g_folder
+		if rest != "" && rest[0] == '/' {
+			p.count = 0
+		}
+	}
+	for rest != "" {
+		part: string
+		part, rest = cut_at(rest, '/')
+		switch part {
+		case "", ".":
+		case "..":
+			for p.count > 0 {
+				p.count -= 1
+				if p.bytes[p.count] == '/' {
+					break
+				}
+			}
+		case:
+			if !path_add(p, part) {
+				return complain("That path is too long\n")
+			}
+		}
+	}
+	return true
+}
+
+path_add :: proc "contextless" (p: ^Path, part: string) -> bool {
+	if p.count + 1 + len(part) > len(p.bytes) {
+		return false
+	}
+	if p.count > 0 {
+		p.bytes[p.count] = '/'
+		p.count += 1
+	}
+	p.count += copy(p.bytes[p.count:], part)
+	return true
+}
+
+// Where its last part begins.
+path_last :: proc "contextless" (text: string) -> int {
+	at := len(text)
+	for at > 0 && text[at - 1] != '/' && text[at - 1] != ':' {
+		at -= 1
+	}
+	return at
+}
+
+// The folder part of a path, without the / at its end.
+path_above :: proc "contextless" (p: ^Path) -> string {
+	return string(p.bytes[:max(path_last(path_text(p)) - 1, 0)])
+}
+
+cut_at :: proc "contextless" (text: string, mark: u8) -> (before, after: string) {
+	for i in 0 ..< len(text) {
+		if text[i] == mark {
+			return text[:i], text[i + 1:]
+		}
+	}
+	return text, ""
+}
+
+// Whether a name fits a pattern with * and ?. Letters of ASCII match in either case, as names do.
+name_fits :: proc "contextless" (pattern, name: string) -> bool {
+	lower :: proc "contextless" (c: u8) -> u8 {
+		return c + 32 if c >= 'A' && c <= 'Z' else c
+	}
+	p, n := 0, 0
+	star, star_n := -1, 0
+	for n < len(name) {
+		switch {
+		case p < len(pattern) && pattern[p] == '*':
+			star, star_n = p, n
+			p += 1
+			continue
+		case p < len(pattern) && pattern[p] == '?':
+			for n + 1 < len(name) && name[n + 1] & 0xC0 == 0x80 {
+				n += 1
+			}
+		case p < len(pattern) && lower(pattern[p]) == lower(name[n]):
+		case star >= 0:
+			star_n += 1
+			p, n = star + 1, star_n
+			continue
+		case:
+			return false
+		}
+		p += 1
+		n += 1
+	}
+	for p < len(pattern) && pattern[p] == '*' {
+		p += 1
+	}
+	return p == len(pattern)
+}
+
+has_pattern :: proc "contextless" (text: string) -> bool {
+	for i in 0 ..< len(text) {
+		if text[i] == '*' || text[i] == '?' {
+			return true
+		}
+	}
+	return false
+}
+
+// Finds one file or folder after another that some words name.
+Walk :: struct {
+	words:        []string,
+	within:       bool, // go into folders
+	folders:      bool, // report them as well
+	inside:       bool, // of a folder that is named, report what is in it instead
+	// What was found: where it is, its name as typed, and what it is
+	using path:   Path,
+	shown:        [files.PATH_BYTES_MOST + 32]u8,
+	shown_count:  int,
+	is_directory: bool,
+	size:         u64,
+	// The folders on the way
+	levels:       [FOLDERS_DEEP_MOST]struct {
+		count, shown_count: int,
+		at:                 u64, // the next entry
+	},
+	depth:        int,
+	pattern:      string, // for the first of them
+	matched:      bool,
+	is_open:      bool, // the reader still has that folder open; clear it when asking for another
+}
+
+walk_name :: proc "contextless" (w: ^Walk) -> string {
+	return string(w.shown[:w.shown_count])
+}
+
+// False at the end, and after an error, which it tells.
+walk_next :: proc "contextless" (w: ^Walk) -> bool {
+	for !tools_over() {
+		if w.depth == 0 {
+			if len(w.words) == 0 {
+				return false
+			}
+			word := w.words[0]
+			w.words = w.words[1:]
+			w.pattern, w.matched, w.is_open = "", false, false
+			if last := path_last(word); has_pattern(word[last:]) {
+				w.pattern, word = word[last:], word[:last]
+			}
+			if len(word) > len(w.shown) {
+				return complain("That path is too long\n")
+			}
+			path_find(&w.path, word) or_return
+			w.shown_count = copy(w.shown[:], word)
+			path_open(&w.path) or_return
+			w.is_directory, w.size = bool(g_reader.shared.is_directory), g_reader.shared.size
+			if w.is_directory && (w.within || w.inside || w.pattern != "") {
+				walk_into(w) or_return
+				if w.pattern != "" || w.inside || !w.folders {
+					continue
+				}
+			}
+			if w.pattern != "" {
+				return complain("Not a folder: ", word, "\n")
+			}
+			return true
+		}
+
+		level := &w.levels[w.depth - 1]
+		w.count, w.shown_count = level.count, level.shown_count
+		if !w.is_open {
+			path_open(&w.path) or_return
+			w.is_open = true
+		}
+		s := g_reader.shared
+		s.offset = level.at
+		files_ask(g_reader, .Next) or_return
+		if s.error != .None {
+			if s.error != .Not_Found {
+				return files_good(s.error)
+			}
+			w.depth -= 1
+			w.is_open = false
+			if w.depth == 0 && w.pattern != "" && !w.matched {
+				return complain("Nothing is called ", w.pattern, "\n")
+			}
+			continue
+		}
+		level.at = s.offset
+		name := string(s.name[:min(s.name_count, len(s.name))])
+		if w.depth == 1 && w.pattern != "" && !name_fits(w.pattern, name) {
+			continue
+		}
+		w.is_directory, w.size = bool(s.is_directory), s.size
+		w.matched = true
+		if !path_add(&w.path, name) || w.shown_count + 1 + len(name) > len(w.shown) {
+			return complain("A path is too long\n")
+		}
+		if n := w.shown_count; n > 0 && w.shown[n - 1] != '/' && w.shown[n - 1] != ':' {
+			w.shown[n] = '/'
+			w.shown_count += 1
+		}
+		w.shown_count += copy(w.shown[w.shown_count:], name)
+		if w.is_directory && w.within {
+			walk_into(w) or_return
+		}
+		if !w.is_directory || w.folders {
+			return true
+		}
+	}
+	return false
+}
+
+// Opens what was found, to read it.
+walk_open :: proc "contextless" (w: ^Walk) -> bool {
+	w.is_open = false
+	if w.is_directory {
+		return complain("A folder: ", walk_name(w), "\n")
+	}
+	path_open(&w.path) or_return
+	w.size = g_reader.shared.size
+	return true
+}
+
+walk_into :: proc "contextless" (w: ^Walk) -> bool {
+	if w.depth == len(w.levels) {
+		return complain("Folders are more than 32 deep\n")
+	}
+	w.levels[w.depth] = {w.count, w.shown_count, 0}
+	w.depth += 1
+	w.is_open = false
+	return true
+}
+
+// Prints the current folder, or goes to another.
+monitor_cd :: proc "contextless" (args: []string) {
+	@(static) to: Path
+	if len(args) > 1 {
+		complain("Usage: cd [folder]\n")
+		return
+	}
+	if len(args) == 1 {
+		if !path_find(&to, args[0]) || !path_open(&to) {
+			return
+		}
+		if !g_reader.shared.is_directory {
+			complain("Not a folder\n")
+			return
+		}
+		g_folder = to
+		return
+	}
+	screen.out_put_u64(g_folder.number)
+	screen.out_puts(":/")
+	put_text(g_folder.bytes[:g_folder.count])
+	screen.out_putc('\n')
+}

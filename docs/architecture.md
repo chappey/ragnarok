@@ -29,7 +29,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Screen | A tiling desktop in a nugget, in the firmware's mode. The debug monitor is one of its windows |
 | Sound | One HD Audio output, 48 kHz 16-bit stereo, through the best analog pin of all codecs; a test tone |
 | Network | A virtio card, and a nugget with everything from ARP to HTTPS over IPv4 and IPv6, with TLS 1.3. It can open connections and accepts none |
-| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, one is the network, one the desktop, and four are text editors |
+| Programs | Nuggets: isolated programs in Ring 3, started at boot from the kernel's own image. One reads FAT32, one exFAT, one is the network, one the desktop, four are text editors, and four run whichever text tools a line in the monitor names |
 
 The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monitor (`kernel/monitor.odin`).
 
@@ -86,7 +86,7 @@ A package imports only packages above it in this table.
 | `screen` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |
 | `nugget` | Starting and ending isolated programs, and their system calls | AMD64 APM, PE |
-| `kernel` | Boot order, the monitor | |
+| `kernel` | Boot order, the monitor with its files and pipes | |
 
 Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, and nothing but their `shared` package is imported by it.
 
@@ -94,8 +94,10 @@ Nuggets are in `nuggets/`, one folder each. They import nothing of the kernel, a
 |---|---|---|
 | `door` | Not one itself: the two system calls, for all others | |
 | `fat` | Reads FAT32, on one partition at a time | Microsoft FAT |
-| `exfat` | Reads exFAT, on one partition at a time | Microsoft exFAT |
+| `exfat` | Reads and changes exFAT, on one partition at a time | Microsoft exFAT |
 | `net` | The network, from frames to pages | RFCs, cited where they are followed |
+| `tools` | `grep`, `sed`, `sort` and others, from bytes to bytes | POSIX, loosely |
+| `pattern` | Not one itself: regular expressions | POSIX |
 | `crypto` | Not one itself: hashes, ciphers, public keys and certificates, for `net` | FIPS and RFCs |
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md).

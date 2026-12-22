@@ -134,57 +134,47 @@ net_ask :: proc "contextless" (step: net_shared.Step) -> bool {
 	s.step = .None
 	nugget.restart(g_net)
 	thread.mutex_unlock(&g_net_lock)
-	screen.out_puts("The network nugget failed and was started again\n")
-	return false
+	return complain("The network nugget failed and was started again\n")
 }
 
-// Asks, and prints all that comes back, or adds the body to the file that is being saved. True if
-// nothing failed.
-net_print :: proc "contextless" (step: net_shared.Step, text: string, save := false) -> bool {
+// Asks, and prints all that comes back. What is only said about a page is not part of it.
+net_print :: proc "contextless" (step: net_shared.Step, text: string) {
 	if g_net == nil {
-		screen.out_puts("No network card\n")
-		return false
+		complain("No network card\n")
+		return
 	}
 	s := g_net_shared
 	s.text_count = u32(copy(s.text[:], text))
-	step := step
+	next := step
+	out := screen.g_out
+	defer screen.g_out = out
 	printed := 0
-	for net_ask(step) {
-		step = .More
+	for !tools_over() && net_ask(next) {
+		next = .More
 		answer := intrinsics.volatile_load(&s.answer)
-		if answer == .End {
-			return true
-		}
 		data := s.data[:min(intrinsics.volatile_load(&s.data_count), net_shared.DATA_BYTES)]
-		if answer == .Body && save {
-			save_add(data) or_return
-			continue
+		screen.g_out = out if answer == .Body || step != .Get else nil
+		if answer == .End {
+			return
 		}
-		if answer == .Body {
+		if answer == .Body && out == nil {
 			data = data[:min(len(data), WGET_BYTES_MOST - printed)]
 			printed += len(data)
 		}
-		last := u8('\n')
-		for c in data {
-			if c == '\r' {
-				continue
-			}
-			last = c if c == '\n' || c == '\t' || (c >= 0x20 && c <= 0x7E) else '.'
-			screen.out_putc(last)
-		}
-		if answer != .Body && last != '\n' {
+		put_text(data)
+		if answer != .Body && len(data) > 0 && data[len(data) - 1] != '\n' {
 			screen.out_putc('\n')
 		}
 		if answer == .Failed {
-			return false
+			g_failed = true
+			return
 		}
 		if printed == WGET_BYTES_MOST {
 			screen.out_puts("\n(stopped at 64 KiB)\n")
-			return true
+			return
 		}
 		screen.con_flush()
 	}
-	return false
 }
 
 monitor_net :: proc "contextless" (_: []string) {
@@ -192,29 +182,9 @@ monitor_net :: proc "contextless" (_: []string) {
 }
 
 monitor_ping :: proc "contextless" (args: []string) {
-	if len(args) != 1 {
-		screen.out_puts("Usage: ping <host>\n")
-		return
-	}
 	net_print(.Ping, args[0])
 }
 
 monitor_wget :: proc "contextless" (args: []string) {
-	if len(args) != 1 && len(args) != 3 {
-		screen.out_puts("Usage: wget <url> [<partition> <path>], with * for a space\n")
-		return
-	}
-	if len(args) == 1 {
-		net_print(.Get, args[0])
-		return
-	}
-	thread.mutex_lock(&g_files_mutex)
-	defer thread.mutex_unlock(&g_files_mutex)
-	if !partition_choose(args[1]) || !files_good(save_begin(g_partition, g_number, args[2])) {
-		return
-	}
-	got := net_print(.Get, args[0], save = true)
-	if files_good(save_end(got)) && got {
-		screen.out_puts("Saved\n")
-	}
+	net_print(.Get, args[0])
 }

@@ -4,7 +4,6 @@ import "arch"
 import "block"
 import "memory"
 import "nugget"
-import "screen"
 import "thread"
 import edit_shared "../nuggets/edit/shared"
 import files "../nuggets/fat/shared"
@@ -17,9 +16,7 @@ Program :: struct {
 	nugget:    ^nugget.Nugget,
 	document:  ^edit_shared.Document,
 	partition: block.Partition,
-	number:    u64, // of the partition
-	path:      [len(edit_shared.Document{}.path)]u8, // ours, as the program could change its own
-	length:    int,
+	path:      Path, // ours, as the program could change its own
 }
 
 g_programs: [window.WINDOWS - 1]Program // each with the window after its number
@@ -82,10 +79,10 @@ program_reset :: proc "contextless" (p: ^Program, number: int) {
 program_save :: proc "contextless" (p: ^Program) -> files.Error {
 	thread.mutex_lock(&g_files_mutex)
 	defer thread.mutex_unlock(&g_files_mutex)
-	if now, there := block.partition_at(p.number); !there || now != p.partition {
+	if now, there := block.partition_at(p.path.number); !there || now != p.partition {
 		return .Refused
 	}
-	error := save_begin(p.partition, p.number, string(p.path[:p.length]))
+	error := save_begin(&p.path)
 	if error != .None {
 		return error
 	}
@@ -94,17 +91,13 @@ program_save :: proc "contextless" (p: ^Program) -> files.Error {
 }
 
 monitor_edit :: proc "contextless" (args: []string) {
-	if len(args) != 2 {
-		screen.out_puts("Usage: edit <partition> <path>, with * for a space\n")
-		return
-	}
 	if g_desktop == nil {
-		screen.out_puts("There is no desktop\n")
+		complain("There is no desktop\n")
 		return
 	}
 	for &p, i in g_programs {
 		if !g_desktop.open[1 + i] && p.document.step == .Closed && !nugget.has_ended(p.nugget) {
-			if program_open(&p, args) {
+			if program_open(&p, args[0]) {
 				g_desktop.open[1 + i] = true
 				thread.raise(&g_asked[1 + i])
 				thread.raise(&g_desktop_wake)
@@ -112,36 +105,28 @@ monitor_edit :: proc "contextless" (args: []string) {
 			return
 		}
 	}
-	screen.out_puts("Four are open already\n")
+	complain("Four are open already\n")
 }
 
 // Gives the program the file, or an empty text if there is no such file yet.
-program_open :: proc "contextless" (p: ^Program, args: []string) -> bool {
-	thread.mutex_lock(&g_files_mutex)
-	defer thread.mutex_unlock(&g_files_mutex)
+program_open :: proc "contextless" (p: ^Program, text: string) -> bool {
 	d := p.document
 	d.size = 0
-	path_open(args, missing_is_good = true) or_return
+	path_find(&p.path, text) or_return
+	path_open(&p.path, missing_is_good = true) or_return
 	s := g_reader.shared
 	if s.error == .None {
 		size := s.size
 		if s.is_directory || size > edit_shared.TEXT_BYTES_MOST {
-			screen.out_puts("That is a directory, or larger than 4 MiB\n")
-			return false
+			return complain("That is a folder, or larger than 4 MiB\n")
 		}
 		for u64(d.size) < size {
-			s.offset, s.count = u64(d.size), files.FILE_BYTES
-			files_ask(g_reader, .Read) or_return
-			count := min(s.count, files.FILE_BYTES)
-			if s.error != .None || count == 0 {
-				return files_good(.Broken)
-			}
-			d.size += u32(copy(d.text.bytes[d.size:], s.data.bytes[:count]))
+			data := file_piece(u64(d.size), size) or_return
+			d.size += u32(copy(d.text.bytes[d.size:], data))
 		}
 	}
-	p.partition, p.number = g_partition, g_number
-	p.length = copy(p.path[:], args[1])
-	d.path_count = u32(copy(d.path[:], args[1]))
+	p.partition = g_reader.partition
+	d.path_count = u32(copy(d.path[:], path_text(&p.path)))
 	d.step = .Edit
 	return true
 }

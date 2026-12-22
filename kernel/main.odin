@@ -136,5 +136,6 @@ kernel_main :: proc "c" () -> ! {
 	net_start()
 	desktop_start()
 	files_start() // nuggets last, as they share the page tables the kernel has now
+	pipeline_start()
 	monitor_run()
 }

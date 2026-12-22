@@ -1,6 +1,7 @@
 /*
 The debug monitor: a prompt on the screen and COM1 for looking inside the
-running kernel. Not a shell: no pipes, variables or programs.
+running kernel and working with files. | and > join its commands with the tools,
+and that is all: no variables, conditions or scripts.
 */
 package kernel
 
@@ -15,44 +16,53 @@ import "pci"
 import "block"
 import "screen"
 import "../nuggets/keys"
+import tools "../nuggets/tools/shared"
 import "../nuggets/window"
 
-MONITOR_ARGS_MOST :: 4
-PEEK_BYTES_MOST   :: 512
+PEEK_BYTES_MOST :: 512
 
 Monitor_Command :: struct {
-	name:  string,
-	usage: string,
-	run:   proc "contextless" (args: []string),
+	name:        string,
+	args:        string,
+	about:       string,
+	least, most: int, // how many arguments
+	files:       bool, // uses the nuggets that read volumes
+	run:         proc "contextless" (args: []string),
 }
 
-monitor_commands := [?]Monitor_Command{
-	{"help",     "                    list the commands",                                   monitor_help},
-	{"log",      "                     print the kernel log",                               monitor_log},
-	{"irq",      "                     count the interrupts",                               monitor_irq},
-	{"events",   "                  print input events until Escape",                       monitor_events},
-	{"threads",  "                 list the threads",                                    monitor_threads},
-	{"mem",      "                     print physical memory use",                          monitor_mem},
-	{"pci",      "                     list PCI devices",                                   monitor_pci},
-	{"disks",    "                   list block devices",                                   monitor_disks},
-	{"parts",    "                   list partitions",                                     monitor_parts},
-	{"ls",       " <partition> [path]   list a directory on FAT32 or exFAT",                monitor_ls},
-	{"cat",      " <partition> <path>  print a file as text",                               monitor_cat},
-	{"edit",     " <partition> <path>  edit a text file in a window",                      monitor_edit},
-	{"net",      "                     describe the network",                               monitor_net},
-	{"ping",     " <host>             ask a host for four echoes",                         monitor_ping},
-	{"wget",     " <url> [<p> <path>] print a page, or save it to a partition",            monitor_wget},
-	{"sector",   " <disk> <lba>     dump one sector",                                       monitor_sector},
-	{"peek",     " <address> [n]      dump memory, address in hex",                         monitor_peek},
-	{"tone",     "                    play a note for a second",                          monitor_tone},
-	{"reboot",   "                  reset the machine",                                     monitor_reboot},
-	{"halt",     "                    power off",                                           monitor_halt},
+monitor_commands := [?]Monitor_Command {
+	{"help",    "",                 "list commands and tools",                0, 0, false, monitor_help},
+	{"ls",      "[-r] [path...]",   "list folders, -r with all in them",      0, WORDS_MOST, true, monitor_ls},
+	{"cd",      "[folder]",         "go to a folder, or tell the current one", 0, 1, true, monitor_cd},
+	{"cat",     "<path...>",        "print files",                            1, WORDS_MOST, true, monitor_cat},
+	{"cp",      "<path...> <to>",   "copy files",                             2, WORDS_MOST, true, monitor_cp},
+	{"mv",      "<path...> <to>",   "rename or move files",                   2, WORDS_MOST, true, monitor_mv},
+	{"rm",      "<path...>",        "remove files and empty folders",         1, WORDS_MOST, true, monitor_rm},
+	{"mkdir",   "<path...>",        "make folders",                           1, WORDS_MOST, true, monitor_mkdir},
+	{"edit",    "<path>",           "edit a text file in a window",           1, 1, true, monitor_edit},
+	{"net",     "",                 "describe the network",                   0, 0, false, monitor_net},
+	{"ping",    "<host>",           "ask a host for four echoes",             1, 1, false, monitor_ping},
+	{"wget",    "<url>",            "get a page",                             1, 1, false, monitor_wget},
+	{"tone",    "",                 "play a note for a second",               0, 0, false, monitor_tone},
+	{"log",     "",                 "print the kernel log",                   0, 0, false, monitor_log},
+	{"irq",     "",                 "count the interrupts",                   0, 0, false, monitor_irq},
+	{"events",  "",                 "print input events until Escape",        0, 0, false, monitor_events},
+	{"threads", "",                 "list the threads",                       0, 0, false, monitor_threads},
+	{"mem",     "",                 "print physical memory use",              0, 0, false, monitor_mem},
+	{"pci",     "",                 "list PCI devices",                       0, 0, false, monitor_pci},
+	{"disks",   "",                 "list block devices",                     0, 0, false, monitor_disks},
+	{"parts",   "",                 "list partitions",                        0, 0, false, monitor_parts},
+	{"sector",  "<disk> <lba>",     "dump one sector",                        2, 2, false, monitor_sector},
+	{"peek",    "<address> [n]",    "dump memory, address in hex, n to 512",  1, 2, false, monitor_peek},
+	{"reboot",  "",                 "reset the machine",                      0, 0, false, monitor_reboot},
+	{"halt",    "",                 "power off",                              0, 0, false, monitor_halt},
 }
 
 g_typing: keys.State
 g_line: line.Editor
 
 monitor_run :: proc "contextless" () -> ! {
+	folder_start()
 	for {
 		monitor_prompt()
 		line.begin(&g_line)
@@ -90,25 +100,39 @@ monitor_line :: proc "contextless" () -> line.Result {
 }
 
 monitor_key :: proc "contextless" () -> u8 {
-	@(static) terminal: line.Terminal
+	if g_ahead_count > 0 {
+		key := g_ahead[0]
+		g_ahead_count -= 1
+		copy(g_ahead[:], g_ahead[1:])
+		return key
+	}
 	for {
-		for {
-			event := monitor_event() or_break
-			if key := monitor_type(event); key != 0 {
-				return key
-			}
-		}
-		if key := keys.text_repeat(&g_typing, arch.tsc_us()); key != 0 {
+		if key := key_poll(); key != 0 {
 			return key
-		}
-		for {
-			byte := base.serial_poll_char() or_break
-			if key := line.terminal_key(&terminal, byte); key != 0 {
-				return key
-			}
 		}
 		thread.wait(monitor_signal(), g_typing.repeat_us)
 	}
+}
+
+// The next key that was typed, or 0.
+key_poll :: proc "contextless" () -> u8 {
+	@(static) terminal: line.Terminal
+	for {
+		event := monitor_event() or_break
+		if key := monitor_type(event); key != 0 {
+			return key
+		}
+	}
+	if key := keys.text_repeat(&g_typing, arch.tsc_us()); key != 0 {
+		return key
+	}
+	for {
+		byte := base.serial_poll_char() or_break
+		if key := line.terminal_key(&terminal, byte); key != 0 {
+			return key
+		}
+	}
+	return 0
 }
 
 monitor_type :: proc "contextless" (event: window.Event) -> u8 {
@@ -118,39 +142,25 @@ monitor_type :: proc "contextless" (event: window.Event) -> u8 {
 	return keys.text(&g_typing, event.code, event.down, arch.tsc_us()) if event.kind == .Key else 0
 }
 
-monitor_execute :: proc "contextless" (typed: string) {
-	words: [MONITOR_ARGS_MOST]string
-	count, start := 0, 0
-	for i in 0 ..= len(typed) {
-		if i < len(typed) && typed[i] != ' ' {continue}
-		if i > start {
-			if count == len(words) {
-				screen.out_puts("Too many arguments\n")
-				return
-			}
-			words[count] = typed[start:i]
-			count += 1
-		}
-		start = i + 1
-	}
-	if count == 0 {return}
-	for command in monitor_commands {
-		if command.name == words[0] {
-			command.run(words[1:count])
-			return
-		}
-	}
-	screen.out_puts("Unknown command: ")
-	screen.out_puts(words[0])
-	screen.out_puts(" (try 'help')\n")
-}
-
 monitor_help :: proc "contextless" (_: []string) {
-	for command in monitor_commands {
+	row :: proc "contextless" (name, args, about: string) {
 		screen.out_puts("  ")
-		screen.out_puts(command.name)
-		screen.out_puts(command.usage)
+		screen.out_puts(name)
+		screen.out_putc(' ')
+		screen.out_puts(args)
+		for _ in len(name) + len(args) ..< 28 {
+			screen.out_putc(' ')
+		}
+		screen.out_puts("  ")
+		screen.out_puts(about)
 		screen.out_putc('\n')
+	}
+	for command in monitor_commands {
+		row(command.name, command.args, command.about)
+	}
+	screen.out_puts("Tools, for files or behind a command and |. With > and a path, a line saves what it prints:\n")
+	for tool in tools.tools {
+		row(tool.name, tool.args, tool.about)
 	}
 }
 
@@ -333,19 +343,15 @@ monitor_parts :: proc "contextless" (_: []string) {
 
 monitor_sector :: proc "contextless" (args: []string) {
 	@(static) sector: [4096]u8
-	if len(args) != 2 {
-		screen.out_puts("Usage: sector <disk> <lba>\n")
-		return
-	}
 	disk, disk_ok := parse_u64(args[0], 10)
 	lba, lba_ok := parse_u64(args[1], 10)
 	handle, dev, there := block.disk_at(disk)
 	if !disk_ok || !lba_ok || !there || lba >= dev.total_blocks {
-		screen.out_puts("No such sector\n")
+		complain("No such sector\n")
 		return
 	}
 	if !block.read(handle, lba, 1, &sector) {
-		screen.out_puts("Read failed\n")
+		complain("Read failed\n")
 		return
 	}
 	print_hex_dump(sector[:dev.block_size], 0)
@@ -353,15 +359,15 @@ monitor_sector :: proc "contextless" (args: []string) {
 
 monitor_peek :: proc "contextless" (args: []string) {
 	address, count := u64(0), u64(64)
-	ok := len(args) == 1 || len(args) == 2
-	if ok {address, ok = parse_u64(args[0], 16)}
+	ok: bool
+	address, ok = parse_u64(args[0], 16)
 	if ok && len(args) == 2 {count, ok = parse_u64(args[1], 10)}
 	if !ok || address == 0 || count > PEEK_BYTES_MOST {
-		screen.out_puts("Usage: peek <address> [n], n at most 512\n")
+		complain("No such address, or more than 512 bytes\n")
 		return
 	}
 	if !memory.is_mapped(address, count) {
-		screen.out_puts("Nothing is mapped there\n")
+		complain("Nothing is mapped there\n")
 		return
 	}
 	print_hex_dump(([^]u8)(uintptr(address))[:count], address)

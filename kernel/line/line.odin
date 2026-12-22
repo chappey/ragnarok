@@ -8,7 +8,7 @@ same. Nothing here knows where keys come from or where the text is shown.
 */
 package line
 
-BYTES_MOST :: 64 // with a short prompt, one row on the smallest screen
+BYTES_MOST :: 256 // our choice
 @(private)
 LINES_MOST :: 16 // our choice
 

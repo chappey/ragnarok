@@ -12,7 +12,7 @@ TONE_STEP      :: 61_834_542 // 2 sin(pi * 440 / RATE), times 2^30
 
 monitor_tone :: proc "contextless" (_: []string) {
 	if !audio.present() {
-		screen.out_puts("No audio output\n")
+		complain("No audio output\n")
 		return
 	}
 	@(static) chunk: [4096]audio.Frame // 85 ms, so that one push gets well ahead
