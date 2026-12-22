@@ -32,6 +32,11 @@ serial_init :: proc "contextless" () {
 	g_serial_present = true
 }
 
+// Raises line 4 for every byte that arrives. PC16550D, 8.7
+serial_interrupts_on :: proc "contextless" () {
+	arch.outb(COM1 + 1, 0x01)
+}
+
 serial_putc :: proc "contextless" (c: u8) {
 	if !g_serial_present {
 		return

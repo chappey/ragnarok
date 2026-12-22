@@ -6,6 +6,7 @@ package kernel
 
 import "arch"
 import "base"
+import "interrupt"
 import "acpi"
 import "memory"
 import "pci"
@@ -25,6 +26,7 @@ Monitor_Command :: struct {
 monitor_commands := [?]Monitor_Command{
 	{"help",     "                    list the commands",                                   monitor_help},
 	{"log",      "                     print the kernel log",                               monitor_log},
+	{"irq",      "                     count the interrupts",                               monitor_irq},
 	{"mem",      "                     print physical memory use",                          monitor_mem},
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
@@ -105,6 +107,21 @@ monitor_help :: proc "contextless" (_: []string) {
 
 monitor_log :: proc "contextless" (_: []string) {
 	base.log_read(screen.out_putc)
+}
+
+monitor_irq :: proc "contextless" (_: []string) {
+	for vector, number in interrupt.g_vectors {
+		if vector.name == "" && vector.count == 0 {
+			continue
+		}
+		screen.out_puts("  ")
+		screen.out_put_digits(u64(number), 2)
+		screen.out_puts("  ")
+		screen.out_put_u64(vector.count)
+		screen.out_puts("  ")
+		screen.out_puts(vector.name if vector.name != "" else "(nobody's)")
+		screen.out_putc('\n')
+	}
 }
 
 monitor_mem :: proc "contextless" (_: []string) {

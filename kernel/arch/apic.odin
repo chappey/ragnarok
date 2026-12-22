@@ -1,0 +1,69 @@
+package arch
+
+// This core's own interrupt controller, in x2APIC mode: its registers are MSRs.
+// AMD64 APM vol. 2, 16.11.1
+
+@(private) MSR_APIC_BASE    :: u32(0x01B)
+@(private) APIC_ID          :: u32(0x802)
+@(private) APIC_PRIORITY    :: u32(0x808)
+@(private) APIC_END         :: u32(0x80B)
+@(private) APIC_SPURIOUS    :: u32(0x80F)
+@(private) APIC_LVT_TIMER   :: u32(0x832)
+@(private) APIC_LVT_THERMAL :: u32(0x833)
+@(private) APIC_LVT_COUNTER :: u32(0x834)
+@(private) APIC_LVT_LINT0   :: u32(0x835)
+@(private) APIC_LVT_LINT1   :: u32(0x836)
+@(private) APIC_LVT_ERROR   :: u32(0x837)
+@(private) APIC_TIMER_START :: u32(0x838)
+@(private) APIC_TIMER_LEFT  :: u32(0x839)
+@(private) APIC_TIMER_RATE  :: u32(0x83E)
+
+@(private) LVT_MASKED :: u64(1) << 16
+@(private) LVT_NMI    :: u64(4) << 8
+
+VECTOR_SPURIOUS :: u8(0xFF)
+
+@(private)
+g_apic_timer_khz: u64
+
+// Takes over the controller with every local source masked but the NMI.
+// AMD64 APM vol. 2, 16.9.1: the two mode bits are set one after the other.
+apic_init :: proc "contextless" (timer_vector: u8) {
+	mode := rdmsr(MSR_APIC_BASE)
+	if mode & (1 << 10) == 0 {
+		wrmsr(MSR_APIC_BASE, mode | 1 << 11)
+		wrmsr(MSR_APIC_BASE, mode | 1 << 11 | 1 << 10)
+	}
+	for source in ([?]u32{APIC_LVT_TIMER, APIC_LVT_THERMAL, APIC_LVT_COUNTER, APIC_LVT_LINT0, APIC_LVT_ERROR}) {
+		wrmsr(source, LVT_MASKED)
+	}
+	wrmsr(APIC_LVT_LINT1, LVT_NMI)
+	wrmsr(APIC_PRIORITY, 0)
+	wrmsr(APIC_SPURIOUS, 1 << 8 | u64(VECTOR_SPURIOUS)) // bit 8 turns delivery on
+
+	// The timer's rate is not architectural, so measure it. AMD64 APM vol. 2, 16.4.1
+	wrmsr(APIC_TIMER_RATE, 3) // divide by 16
+	start := tsc_us()
+	wrmsr(APIC_TIMER_START, 0xFFFF_FFFF)
+	for tsc_us() - start < 10_000 {
+		pause()
+	}
+	g_apic_timer_khz = max((0xFFFF_FFFF - rdmsr(APIC_TIMER_LEFT)) / 10, 1)
+	wrmsr(APIC_TIMER_START, 0)
+	wrmsr(APIC_LVT_TIMER, u64(timer_vector)) // fires once per start
+}
+
+apic_id :: proc "contextless" () -> u32 {
+	return u32(rdmsr(APIC_ID))
+}
+
+// Tells the controller that the current interrupt has been handled.
+apic_end :: proc "contextless" () {
+	wrmsr(APIC_END, 0)
+}
+
+// Starts the timer over. 0 stops it. A wait too long for the counter ends early.
+apic_timer_start :: proc "contextless" (us: u64) {
+	ticks := min(us, 1 << 32) * g_apic_timer_khz / 1000
+	wrmsr(APIC_TIMER_START, clamp(ticks, 1, 0xFFFF_FFFF) if us > 0 else 0)
+}

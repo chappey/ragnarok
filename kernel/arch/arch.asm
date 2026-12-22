@@ -175,56 +175,20 @@ arch_load_idt:
     lidt [rcx]
     ret
 
-; Vectors without an error code push 0, so every frame has the same shape.
+; One stub per vector. Those without an error code push 0, so every frame has the same shape.
 ; AMD64 APM vol. 2, 8.2 (which vectors have one) and 8.9.3
-%macro ISR_NOERR 1
 align 16
-isr_stub_%1:
+isr_stubs:
+%assign vector 0
+%rep 256
+align 16
+%if vector != 8 && (vector < 10 || vector > 14) && vector != 17 && vector != 21 && vector != 29 && vector != 30
     push qword 0
-    push qword %1
+%endif
+    push qword vector
     jmp isr_common
-%endmacro
-
-%macro ISR_ERR 1
-align 16
-isr_stub_%1:
-    push qword %1
-    jmp isr_common
-%endmacro
-
-align 16
-ISR_NOERR 0
-ISR_NOERR 1
-ISR_NOERR 2
-ISR_NOERR 3
-ISR_NOERR 4
-ISR_NOERR 5
-ISR_NOERR 6
-ISR_NOERR 7
-ISR_ERR   8
-ISR_NOERR 9
-ISR_ERR   10
-ISR_ERR   11
-ISR_ERR   12
-ISR_ERR   13
-ISR_ERR   14
-ISR_NOERR 15
-ISR_NOERR 16
-ISR_ERR   17
-ISR_NOERR 18
-ISR_NOERR 19
-ISR_NOERR 20
-ISR_ERR   21
-ISR_NOERR 22
-ISR_NOERR 23
-ISR_NOERR 24
-ISR_NOERR 25
-ISR_NOERR 26
-ISR_NOERR 27
-ISR_NOERR 28
-ISR_ERR   29
-ISR_ERR   30
-ISR_NOERR 31
+%assign vector vector + 1
+%endrep
 
 isr_common:
     push r15
@@ -247,9 +211,25 @@ isr_common:
     mov rcx, rsp
     mov rbx, rsp
     and rsp, -16
-    sub rsp, 32
+    ; The handlers may use the SSE registers that a call is free to change
+    sub rsp, 32 + 6 * 16
+%assign i 0
+%rep 6
+    movaps [rsp + 32 + i * 16], xmm %+ i
+%assign i i + 1
+%endrep
     extern exception_handler
-    call exception_handler
+    extern interrupt_handler
+    lea rax, [rel exception_handler]
+    lea rdx, [rel interrupt_handler]
+    cmp qword [rbx + 15 * 8], 32 ; the vector
+    cmovae rax, rdx
+    call rax
+%assign i 0
+%rep 6
+    movaps xmm %+ i, [rsp + 32 + i * 16]
+%assign i i + 1
+%endrep
     mov rsp, rbx
 
     pop rax
@@ -272,31 +252,16 @@ isr_common:
 
 global arch_get_isr_stub
 arch_get_isr_stub:
-    lea rax, [rel isr_stub_0]
+    lea rax, [rel isr_stubs]
     shl rcx, 4
     add rax, rcx
     ret
 
-global arch_irq0_stub
-arch_irq0_stub:
-    push rax
-    mov al, 0x20
-    out 0x20, al
-    pop rax
-    iretq
-
-global arch_irq_spurious_stub
-arch_irq_spurious_stub:
-    iretq
-
-global arch_get_irq0_stub
-arch_get_irq0_stub:
-    lea rax, [rel arch_irq0_stub]
-    ret
-
-global arch_get_spurious_stub
-arch_get_spurious_stub:
-    lea rax, [rel arch_irq_spurious_stub]
+; Interrupts stay off until hlt has begun, so none can slip in between and leave us asleep
+global arch_sti_hlt
+arch_sti_hlt:
+    sti
+    hlt
     ret
 
 global arch_hlt

@@ -79,53 +79,16 @@ idt_set_gate :: proc "contextless" (vec: u8, handler: u64) {
 	}
 }
 
-@(private)
-io_wait :: proc "contextless" () {
-	outb(0x80, 0)
-}
-
-@(private)
-pic_remap_and_pit_init :: proc "contextless" () {
-	// ICW1: edge-triggered, cascade, ICW4 needed
-	outb(0x20, 0x11); io_wait()
-	outb(0xA0, 0x11); io_wait()
-	// ICW2: Master offset 32 (0x20), Slave offset 40 (0x28)
-	outb(0x21, 0x20); io_wait()
-	outb(0xA1, 0x28); io_wait()
-	// ICW3: Slave on IRQ2, Cascade identity 2
-	outb(0x21, 0x04); io_wait()
-	outb(0xA1, 0x02); io_wait()
-	// ICW4: 8086/88 mode
-	outb(0x21, 0x01); io_wait()
-	outb(0xA1, 0x01); io_wait()
-
-	// Mask all interrupts except Master IRQ0 (PIT timer)
-	outb(0x21, 0xFE)
-	outb(0xA1, 0xFF)
-
-	// Program PIT Channel 0: Mode 3 square wave @ ~1000 Hz (divisor = 1193 = 0x04A9)
-	outb(0x43, 0x36)
-	outb(0x40, 0xA9)
-	outb(0x40, 0x04)
-}
-
+// Points every vector at its stub. Exceptions end in the kernel's exception_handler, the rest in
+// interrupt_handler.
 interrupts_init :: proc "contextless" () {
 	gdtr := Table_Register{limit = size_of(g_gdt) - 1, base = u64(uintptr(&g_gdt))}
 	load_gdt(&gdtr)
-
-	for i := 0; i < 32; i += 1 {
-		idt_set_gate(u8(i), get_isr_stub(u64(i)))
+	for vector in 0 ..< len(g_idt) {
+		idt_set_gate(u8(vector), get_isr_stub(u64(vector)))
 	}
-	idt_set_gate(32, get_irq0_stub())
-	spurious := get_spurious_stub()
-	for i := 33; i < 256; i += 1 {
-		idt_set_gate(u8(i), spurious)
-	}
-
 	idtr := Table_Register{limit = size_of(g_idt) - 1, base = u64(uintptr(&g_idt))}
 	load_idt(&idtr)
-	pic_remap_and_pit_init()
-	sti()
 }
 
 // Gives each of IST_VECTORS a stack of its own, by the address it starts down from.

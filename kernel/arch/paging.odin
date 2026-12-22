@@ -45,12 +45,14 @@ CR4_SMAP :: u64(1) << 21
 CR4_CET  :: u64(1) << 23
 
 // Names a processor feature we cannot do without that is missing, or returns "".
-// AMD64 APM vol. 3, E.3.6 and E.4.2
+// AMD64 APM vol. 3, E.3.2, E.3.6 and E.4.2
 cpu_missing_feature :: proc "contextless" () -> string {
-	structured, extended: [4]u32
+	standard, structured, extended: [4]u32
+	cpuid(1, 0, &standard)
 	cpuid(7, 0, &structured)
 	cpuid(0x8000_0001, 0, &extended)
 	switch {
+	case standard[2] & (1 << 21) == 0:   return "x2APIC"
 	case structured[1] & (1 << 7) == 0:  return "SMEP"
 	case structured[1] & (1 << 20) == 0: return "SMAP"
 	case structured[2] & (1 << 2) == 0:  return "UMIP"

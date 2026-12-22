@@ -1,6 +1,7 @@
 package kernel
 
 import "arch"
+import "interrupt"
 import "base"
 import "uefi"
 import "acpi"
@@ -50,7 +51,6 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		arch.poweroff()
 	}
 	arch.interrupts_init()
-	base.log_line("INFO", "Interrupts on, timer at 1000 Hz")
 
 	if acpi.g_ready {
 		base.log_prefix("INFO")
@@ -88,6 +88,11 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 // Runs on our own stack and page tables; nothing of the firmware is left.
 kernel_main :: proc "c" () -> ! {
+	interrupt.init()
+	if base.g_serial_present && interrupt.line_route(4, interrupt.vector_claim("COM1")) {
+		base.serial_interrupts_on()
+	}
+
 	base.log_prefix("INFO")
 	base.log_puts("Memory: ")
 	base.log_put_u64(memory.g_bytes / (1024 * 1024))
@@ -129,6 +134,8 @@ kernel_main :: proc "c" () -> ! {
 }
 
 input_getc :: proc "contextless" () -> u8 {
+	arch.cli()
+	defer arch.sti()
 	for {
 		if ch, ok := xhci.poll_char(); ok {
 			return ch
@@ -136,6 +143,6 @@ input_getc :: proc "contextless" () -> u8 {
 		if ch, ok := base.serial_poll_char(); ok {
 			return ch
 		}
-		arch.pause()
+		interrupt.wait(arch.tsc_us() + 5_000) // the keyboard is still polled
 	}
 }

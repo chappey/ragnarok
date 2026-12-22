@@ -20,7 +20,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 |---|---|
 | Boot | A UEFI application that leaves boot services and never returns |
 | Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
-| Interrupts | Exceptions, and a 1000 Hz tick through the 8259 PIC and the PIT |
+| Interrupts | The local APIC in x2APIC mode, its timer as an alarm and not a tick, and the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, polled, read only |
 | Input | One USB boot keyboard on the first xHCI controller, polled; COM1 |
@@ -31,7 +31,9 @@ The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monit
 
 **Nothing in the kernel can write to a disk.** That stays true until there is a filesystem we trust, and a way to choose the disk explicitly.
 
-**Time comes from the TSC, never from counting ticks.** An emulator may deliver a 1000 Hz timer only every 16 ms, and the missing ticks are lost.
+**Time comes from the TSC, never from counting interrupts.** There is no tick: a core with nothing to do sleeps until a device or its own alarm wakes it.
+
+**An interrupt only wakes the kernel.** The code that waits then looks at the device itself, so handlers share no data with it.
 
 ## Roadmap
 

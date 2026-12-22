@@ -32,8 +32,7 @@ foreign {
 	load_gdt          :: proc "c" (gdtr: rawptr) ---
 	load_idt          :: proc "c" (idtr: rawptr) ---
 	get_isr_stub      :: proc "c" (vec: u64) -> u64 ---
-	get_irq0_stub     :: proc "c" () -> u64 ---
-	get_spurious_stub :: proc "c" () -> u64 ---
+	sti_hlt           :: proc "c" () ---
 	hlt               :: proc "c" () ---
 	pause    :: proc "c" () ---
 	mfence   :: proc "c" () ---

@@ -1,7 +1,7 @@
 /*
 Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
 Others call init, before the firmware is left, then poweroff,
-and read g_mcfg and g_timer_port.
+and read g_timer_port, g_mcfg and, with madt_next, g_madt.
 */
 package acpi
 
@@ -27,7 +27,24 @@ g_ready:    bool
 
 g_timer_port: u16 // the power management timer, 0 when the machine has none
 
-g_mcfg: base.Reader // the table's entries, or empty when the machine has none
+// The tables' entries, or empty when the machine has none.
+g_mcfg: base.Reader
+g_madt: base.Reader
+
+// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
+MADT_IOAPIC   :: u8(1)
+MADT_OVERRIDE :: u8(2)
+
+// Takes the next entry off a copy of g_madt. Its reader starts after the type and the length.
+madt_next :: proc "contextless" (r: ^base.Reader) -> (kind: u8, body: base.Reader, ok: bool) {
+	start := r.at
+	kind = base.reader_read(r, u8)
+	length := int(base.reader_read(r, u8))
+	if length < 2 || !base.reader_skip(r, length - 2) {
+		return
+	}
+	return kind, {data = r.data[start:][:length], at = 2}, true
+}
 
 @(private)
 sum_is_zero :: proc "contextless" (bytes: []u8) -> bool {
@@ -172,6 +189,10 @@ walk_root :: proc "contextless" (root: base.Reader, $T: typeid) -> (found: bool)
 		if mcfg, ok := table_open(addr, "MCFG"); ok {
 			g_mcfg = mcfg
 			base.reader_skip(&g_mcfg, 8) // reserved
+		}
+		if madt, ok := table_open(addr, "APIC"); ok {
+			g_madt = madt
+			base.reader_skip(&g_madt, 8) // the APIC's address, and flags
 		}
 	}
 }
