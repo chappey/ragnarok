@@ -42,7 +42,7 @@ syscall_handler :: proc "c" (call: Call, a, b, c: u64) -> i64 {
 	t := current()
 	result: i64
 	switch call {
-	case .Event_New:    result = handle_give(t, event_new(), {.Read, .Write, .Grant})
+	case .Event_New:    result = event_create(t)
 	case .Event_Raise:  result = i64(event_raise(t, a))
 	case .Event_Wait:   result = event_wait(t, a, b, c)
 	case .Region_New:   result = region_new(t, a)
@@ -68,6 +68,12 @@ handle_give :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> 
 	}
 	object_drop(object)
 	return i64(Error.Full)
+}
+
+@(private)
+event_create :: proc "contextless" (t: ^Task) -> i64 {
+	e := event_new()
+	return handle_give(t, e, {.Read, .Write, .Grant}) if e != nil else i64(Error.Full)
 }
 
 @(private)

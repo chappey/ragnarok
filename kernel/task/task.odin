@@ -177,13 +177,18 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 		t.pages += pages
 	}
 	start := memory.pages_alloc(pages)
-	if start == 0 {
+	if start != 0 {
+		r = memory.region_open(start, pages, owned = true)
+	}
+	if r == nil {
+		if start != 0 {
+			memory.pages_free(start, pages)
+		}
 		interrupts := klib.lock(&g_lock)
 		defer klib.unlock(&g_lock, interrupts)
 		t.pages -= pages
-		return nil, .No_Memory
+		return nil, .Full if start != 0 else .No_Memory
 	}
-	r = memory.region_open(start, pages, owned = true)
 	r.owner = u32(intrinsics.ptr_sub(t, &g_tasks[0]))
 	r.owner_generation = t.generation
 	return r, .None
