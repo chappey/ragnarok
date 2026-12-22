@@ -7,7 +7,7 @@ What the packages that talk to devices owe each other. Code cites this page like
 - **1.1** A driver finds its own devices through `pci` and starts each of them in `init`. A device that fails to start is logged and skipped; the boot goes on.
 - **1.2** It hands what it found to the package that owns the kind of device: disks to `block`, USB devices to `usb`. Nobody asks a driver what it has.
 - **1.3** Storage comes from the boot arena, sized by what the device reports, within a named limit.
-- **1.4** It waits with `interrupt.wait` and a deadline. Only a wait of microseconds may spin.
+- **1.4** It waits with a `thread.Signal` and a deadline; the interrupt raises it. Foundations 11 Only a wait of microseconds may spin.
 
 ## 2 USB
 

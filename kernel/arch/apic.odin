@@ -63,6 +63,12 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 	wrmsr(APIC_TIMER_START, 0)
 }
 
+// Raises a vector on one core, which may be this one.
+apic_interrupt :: proc "contextless" (apic: u32, vector: u8) {
+	mfence() // what the other core will look at must be there first
+	wrmsr(APIC_COMMAND, u64(apic) << 32 | u64(vector))
+}
+
 // Sends every other core an NMI, for a panic.
 apic_stop_others :: proc "contextless" () {
 	if g_apic_timer_khz != 0 { // or there is no other core yet

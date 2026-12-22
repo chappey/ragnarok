@@ -3,7 +3,7 @@ package usb
 
 import "../arch"
 import "../base"
-import "../interrupt"
+import "../thread"
 
 // Powers a hub's ports and attaches what is behind them. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
@@ -34,7 +34,7 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	for port in 1 ..= ports {
 		request(d, 0x23, SET_FEATURE, PORT_POWER, u16(port))
 	}
-	interrupt.sleep_ms(power_ms + DEBOUNCE_MS)
+	thread.sleep_ms(power_ms + DEBOUNCE_MS)
 	for port in 1 ..= ports {
 		speed := hub_port_enable(d, port)
 		if speed == .None {
@@ -66,7 +66,7 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8) -> Speed {
 		request(d, 0x23, SET_FEATURE, PORT_RESET, u16(port))
 		end := arch.tsc_us() + HUB_RESET_MS * 1000
 		for {
-			interrupt.sleep_ms(10)
+			thread.sleep_ms(10)
 			status = hub_port_status(d, port)
 			if status & PORT_IN_RESET == 0 && status & PORT_ENABLED != 0 {
 				break
@@ -77,7 +77,7 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8) -> Speed {
 			}
 		}
 		request(d, 0x23, CLEAR_FEATURE, CHANGED_RESET, u16(port))
-		interrupt.sleep_ms(RECOVERY_MS)
+		thread.sleep_ms(RECOVERY_MS)
 	}
 	switch {
 	case d.place.speed >= .Super:       return d.place.speed

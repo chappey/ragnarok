@@ -92,11 +92,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 // Runs on our own stack and page tables; nothing of the firmware is left.
 kernel_main :: proc "c" () -> ! {
-	interrupt.init()
-	if base.g_serial_present && interrupt.line_route(4, interrupt.vector_claim("COM1")) {
-		base.serial_interrupts_on()
-	}
-
+	interrupt.init(thread.timer_fired)
 	base.log_prefix("INFO")
 	base.log_puts("Memory: ")
 	base.log_put_u64(memory.g_bytes / (1024 * 1024))
@@ -105,6 +101,9 @@ kernel_main :: proc "c" () -> ! {
 	base.log_puts(" MiB\n")
 
 	thread.init()
+	if base.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &input.g_arrived)) {
+		base.serial_interrupts_on()
+	}
 	base.log_prefix("INFO")
 	base.log_puts("Cores running=")
 	base.log_put_u64(u64(thread.g_running))

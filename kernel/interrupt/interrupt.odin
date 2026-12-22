@@ -1,6 +1,6 @@
 /*
-Hands out interrupt vectors and routes lines and messages to them. An interrupt
-only wakes the kernel: the code that waits looks at the device itself.
+Finds the cores, hands out interrupt vectors and routes lines and messages to
+them. Drivers claim theirs through thread, which wakes the one that waits.
 */
 package interrupt
 
@@ -13,12 +13,14 @@ import "../memory"
 VECTOR_FIRST :: 32 // those below are exceptions
 
 Vector :: struct {
-	name:  string,
-	count: u64,
+	name:     string,
+	handler:  proc "contextless" (argument: rawptr), // runs with interrupts off
+	argument: rawptr,
 }
 
 g_vectors: [256]Vector // as many as the processor has
 
+g_counts: [][256]u64 // by core, then by vector
 g_cores: []u32 // the APIC ID of every usable core, this one first
 
 @(private)
@@ -27,7 +29,7 @@ g_timer_vector: u8
 g_next := u8(VECTOR_FIRST)
 
 // Replaces the interrupt controllers of the PC with those of the MADT.
-init :: proc "contextless" () {
+init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 	// Both 8259s may still be wired up beside the IOAPIC, so mask all their lines.
 	// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#platforms-with-apic-and-dual-8259-support
 	arch.outb(0x21, 0xFF)
@@ -49,9 +51,10 @@ init :: proc "contextless" () {
 		}
 	}
 	g_vectors[arch.VECTOR_SPURIOUS].name = "spurious"
-	g_timer_vector = vector_claim("timer")
+	g_timer_vector = vector_claim("timer", timer)
 	arch.apic_init(g_timer_vector)
 	cores_find()
+	g_counts = memory.boot_push([256]u64, len(g_cores))
 	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
 		base.log_line("WARN", "Interrupts: this core is out of reach for devices")
 	}
@@ -112,13 +115,13 @@ core_id :: proc "contextless" (kind: u8, body: base.Reader) -> (id: u32, ok: boo
 }
 
 // Returns a vector nobody else has, or 0 when they have run out.
-vector_claim :: proc "contextless" (name: string) -> u8 {
+vector_claim :: proc "contextless" (name: string, handler: proc "contextless" (argument: rawptr), argument: rawptr = nil) -> u8 {
 	if g_next == arch.VECTOR_SPURIOUS {
 		return 0
 	}
 	vector := g_next
 	g_next += 1
-	g_vectors[vector].name = name
+	g_vectors[vector] = {name, handler, argument}
 	return vector
 }
 
@@ -176,33 +179,12 @@ message :: proc "contextless" (vector: u8) -> (address: u64, data: u32) {
 
 @(export, link_name="interrupt_handler")
 interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
-	g_vectors[f.vector].count += 1
-	if f.vector != u64(arch.VECTOR_SPURIOUS) { // AMD64 APM vol. 2, 16.4.7
-		arch.apic_end()
+	g_counts[arch.core().index][f.vector] += 1
+	if f.vector == u64(arch.VECTOR_SPURIOUS) { // AMD64 APM vol. 2, 16.4.7
+		return
 	}
-}
-
-// Sleeps until any interrupt or until tsc_us reaches the deadline; 0 sets none. Call it with
-// interrupts off, after finding nothing to do: one that arrives in between still ends the sleep.
-wait :: proc "contextless" (deadline_us: u64 = 0) {
-	left := u64(0)
-	if deadline_us != 0 {
-		now := arch.tsc_us()
-		if now >= deadline_us {
-			return
-		}
-		left = deadline_us - now
-	}
-	arch.apic_timer_start(left)
-	arch.sti_hlt()
-	arch.cli()
-}
-
-sleep_ms :: proc "contextless" (ms: u64) {
-	arch.cli()
-	defer arch.sti()
-	end := arch.tsc_us() + ms * 1000
-	for arch.tsc_us() < end {
-		wait(end)
+	arch.apic_end() // before the handler, as that may go on with another thread
+	if vector := g_vectors[f.vector]; vector.handler != nil {
+		vector.handler(vector.argument)
 	}
 }

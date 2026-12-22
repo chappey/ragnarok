@@ -20,6 +20,7 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 |---|---|
 | Boot | A UEFI application that leaves boot services and never returns |
 | Memory | Our own page tables over all RAM; no page is both writable and executable, and every stack has a guard page. One boot arena in the longest free run, never freed |
+| Cores | All of them, sharing one queue of ready threads; preemption after 10 ms among equals |
 | Interrupts | The local APIC in x2APIC mode, with its timer as an alarm and not a tick; MSI-X for devices, the IOAPIC for COM1 |
 | Time | The TSC, calibrated once against the ACPI timer |
 | Storage | NVMe, one queue, read only; GPT partitions listed |
@@ -31,9 +32,9 @@ The boot order is in `efi_main` (`kernel/main.odin`) and ends in the debug monit
 
 **Nothing in the kernel can write to a disk.** That stays true until there is a filesystem we trust, and a way to choose the disk explicitly.
 
-**Time comes from the TSC, never from counting interrupts.** There is no tick: a core with nothing to do sleeps until a device or its own alarm wakes it.
+**Time comes from the TSC, never from counting interrupts.** There is no steady tick: a core with nothing to do sleeps until a device or its own alarm wakes it.
 
-**An interrupt only wakes the kernel.** The code that waits then looks at the device itself, so handlers share no data with it.
+**An interrupt only wakes a thread.** The thread then looks at the device itself, so handlers share no data with it.
 
 ## Roadmap
 
@@ -41,7 +42,7 @@ In order. Each step leaves a kernel that boots.
 
 1. **Memory.** Done. Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
 2. **Interrupts.** Done. ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT and port-based PCI access are gone.
-3. **Cores.** Start every core, per-core data, ranked locks, a preemptive scheduler.
+3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
 4. **Isolation.** Programs in Ring 3 with an address space each, `syscall`, and handles instead of pointers across the boundary.
 5. **Drivers on interrupts.** NVMe with a queue per core; USB devices that come and go, and USB storage.
 6. **Desktop.** The framebuffer at its native resolution, a compositor, a filesystem with writes.
@@ -68,7 +69,8 @@ A package imports only packages above it in this table.
 | `uefi` | Boot services, the memory map, the framebuffer handover | UEFI |
 | `acpi` | Table discovery and parsing, power-off | ACPI |
 | `memory` | Physical pages, address spaces, DMA buffers | AMD64 APM vol. 2, chapter 5 |
-| `interrupt` | Vector allocation and the IOAPIC | ACPI, 82093AA |
+| `interrupt` | The list of cores, vector allocation and the IOAPIC | ACPI, 82093AA |
+| `thread` | Starting cores, the scheduler, signals and mutexes | AMD64 APM |
 | `pci` | Configuration space, BARs, MSI-X | PCI Express |
 | `block` | The disk interface that drivers fill in, and GPT | UEFI, chapter 5 |
 | `input` | Key and pointer events | HID Usage Tables |
@@ -77,7 +79,7 @@ A package imports only packages above it in this table.
 | `xhci` | The xHCI driver; carries `usb` transfers | xHCI |
 | `screen` | The framebuffer, the font, the text console | |
 | `line` | Editing a line of text, and its history | |
-| `kernel` | Boot order, scheduling, system calls, the monitor | |
+| `kernel` | Boot order, system calls, the monitor | |
 
 What drivers and the packages above them owe each other is in [drivers.md](drivers.md).
 

@@ -147,6 +147,54 @@ arch_stack_switch:
     call rdx
     ud2
 
+; Saves what a call must keep, stores rsp at rcx, and goes on where the stack in rdx left off
+global arch_stack_exchange
+arch_stack_exchange:
+    push rbx
+    push rbp
+    push rdi
+    push rsi
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 10 * 16 + 8
+%assign i 0
+%assign j 6
+%rep 10
+    movaps [rsp + i * 16], xmm %+ j
+%assign i i + 1
+%assign j j + 1
+%endrep
+    stmxcsr [rsp + 160]
+    mov [rcx], rsp
+    mov rsp, rdx
+    ldmxcsr [rsp + 160]
+%assign i 0
+%assign j 6
+%rep 10
+    movaps xmm %+ j, [rsp + i * 16]
+%assign i i + 1
+%assign j j + 1
+%endrep
+    add rsp, 10 * 16 + 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rsi
+    pop rdi
+    pop rbp
+    pop rbx
+    ret
+
+; Where a new stack goes on first: calls the procedure in rbx
+global arch_stack_begin
+arch_stack_begin:
+    sub rsp, 32
+    call rbx
+    ud2
+
 global arch_load_tr
 arch_load_tr:
     ltr cx

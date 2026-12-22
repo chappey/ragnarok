@@ -7,6 +7,7 @@ package screen
 import "../arch"
 import "../base"
 import "../memory"
+import "../thread"
 
 // Indexes into the palette, named as the VGA colors.
 COL_BLACK :: u8(0)
@@ -57,6 +58,26 @@ g_fg, g_bg: u8
 @(private)
 g_input: string // where typing comes from, for the status bar
 
+// Held while the console changes or is drawn, but not in a panic: whoever has it is stopped.
+@(private)
+g_mutex: thread.Mutex
+@(private)
+g_panicking: bool
+
+@(private, deferred_none=console_leave)
+console_enter :: proc "contextless" () {
+	if !g_panicking {
+		thread.mutex_lock(&g_mutex)
+	}
+}
+
+@(private)
+console_leave :: proc "contextless" () {
+	if !g_panicking {
+		thread.mutex_unlock(&g_mutex)
+	}
+}
+
 // After gfx_init.
 con_init :: proc "contextless" (input: string) {
 	g_input = input
@@ -76,6 +97,7 @@ con_init :: proc "contextless" (input: string) {
 	g_wanted, g_shown = cells[:count], cells[count:]
 	clock_init()
 	con_clear()
+	thread.start("clock", clock_run)
 }
 
 con_set_color :: proc "contextless" (fg, bg: u8) {
@@ -86,6 +108,7 @@ con_set_color :: proc "contextless" (fg, bg: u8) {
 // For the panic screen: an empty console without a status bar, drawn anew in full,
 // whatever it was doing.
 con_reset :: proc "contextless" () {
+	g_panicking = true
 	g_top = 0
 	con_set_color(COL_LTGRAY, COL_BLACK)
 	con_clear()
@@ -96,6 +119,7 @@ con_reset :: proc "contextless" () {
 
 // Empties the console below the status bar.
 con_clear :: proc "contextless" () {
+	console_enter()
 	for &cell in g_wanted {
 		cell = {' ', g_fg, g_bg}
 	}
@@ -166,6 +190,7 @@ con_status_update :: proc "contextless" () {
 
 // Draws the cells that changed, and the cursor.
 con_flush :: proc "contextless" () {
+	console_enter()
 	if len(g_wanted) == 0 {
 		return
 	}
@@ -185,6 +210,7 @@ con_flush :: proc "contextless" () {
 
 // Output to the screen and COM1. The screen changes at the next con_flush.
 out_putc :: proc "contextless" (c: u8) {
+	console_enter()
 	if c == '\n' {
 		base.serial_putc('\r')
 	}
@@ -193,6 +219,7 @@ out_putc :: proc "contextless" (c: u8) {
 }
 
 out_puts :: proc "contextless" (s: string) {
+	console_enter()
 	base.serial_puts(s)
 	for i := 0; i < len(s); i += 1 {
 		con_putc_raw(s[i])

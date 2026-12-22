@@ -9,7 +9,7 @@ import "base"
 import "input"
 import "interrupt"
 import "line"
-import "xhci"
+import "thread"
 import "acpi"
 import "memory"
 import "pci"
@@ -30,6 +30,7 @@ monitor_commands := [?]Monitor_Command{
 	{"log",      "                     print the kernel log",                               monitor_log},
 	{"irq",      "                     count the interrupts",                               monitor_irq},
 	{"events",   "                  print input events until Escape",                       monitor_events},
+	{"threads",  "                 list the threads",                                    monitor_threads},
 	{"mem",      "                     print physical memory use",                          monitor_mem},
 	{"pci",      "                     list PCI devices",                                   monitor_pci},
 	{"disks",    "                   list block devices",                                   monitor_disks},
@@ -80,13 +81,9 @@ monitor_line :: proc "contextless" () -> line.Result {
 	}
 }
 
-// Waits for a key, and keeps the clock on the screen going.
 monitor_key :: proc "contextless" () -> u8 {
-	arch.cli()
-	defer arch.sti()
 	@(static) terminal: line.Terminal
 	for {
-		xhci.poll()
 		for {
 			event := input.pop() or_break
 			if key := input.text(&g_typing, event, arch.tsc_us()); key != 0 {
@@ -102,15 +99,7 @@ monitor_key :: proc "contextless" () -> u8 {
 				return key
 			}
 		}
-		tick := screen.clock_next()
-		wake := tick
-		if g_typing.repeat_us != 0 && (wake == 0 || g_typing.repeat_us < wake) {
-			wake = g_typing.repeat_us
-		}
-		interrupt.wait(wake)
-		if tick != 0 && arch.tsc_us() >= tick {
-			screen.con_flush()
-		}
+		thread.wait(&input.g_arrived, g_typing.repeat_us)
 	}
 }
 
@@ -156,13 +145,17 @@ monitor_log :: proc "contextless" (_: []string) {
 
 monitor_irq :: proc "contextless" (_: []string) {
 	for vector, number in interrupt.g_vectors {
-		if vector.name == "" && vector.count == 0 {
+		count := u64(0)
+		for core in interrupt.g_counts {
+			count += core[number]
+		}
+		if vector.name == "" && count == 0 {
 			continue
 		}
 		screen.out_puts("  ")
 		screen.out_put_digits(u64(number), 2)
 		screen.out_puts("  ")
-		screen.out_put_u64(vector.count)
+		screen.out_put_u64(count)
 		screen.out_puts("  ")
 		screen.out_puts(vector.name if vector.name != "" else "(nobody's)")
 		screen.out_putc('\n')
@@ -170,10 +163,7 @@ monitor_irq :: proc "contextless" (_: []string) {
 }
 
 monitor_events :: proc "contextless" (_: []string) {
-	arch.cli()
-	defer arch.sti()
 	for {
-		xhci.poll()
 		for {
 			event := input.pop() or_break
 			input.text(&g_typing, event, arch.tsc_us()) // so that it misses no release
@@ -201,7 +191,7 @@ monitor_events :: proc "contextless" (_: []string) {
 		if ch, ok := base.serial_poll_char(); ok && ch == 0x1B {
 			return
 		}
-		interrupt.wait()
+		thread.wait(&input.g_arrived)
 	}
 }
 
@@ -210,6 +200,20 @@ put_signed :: proc "contextless" (value: i16) {
 		screen.out_putc('-')
 	}
 	screen.out_put_u64(u64(abs(i32(value))))
+}
+
+monitor_threads :: proc "contextless" (_: []string) {
+	for number := 1; ; number += 1 {
+		t := thread.info(number) or_break
+		screen.out_puts("  core ")
+		screen.out_put_u64(u64(t.core))
+		@(static, rodata) states := [thread.State]string{.None = "  off      ", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
+		screen.out_puts(states[t.state])
+		screen.out_puts(t.name)
+		screen.out_puts("  ")
+		screen.out_put_u64(t.ran_us / 1000)
+		screen.out_puts(" ms\n")
+	}
 }
 
 monitor_mem :: proc "contextless" (_: []string) {

@@ -6,9 +6,9 @@ package nvme
 
 import "../arch"
 import "../base"
-import "../interrupt"
 import "../memory"
 import "../pci"
+import "../thread"
 import "../block"
 
 @(private)
@@ -40,6 +40,8 @@ Ctrl :: struct {
 	next_cid:   u16,
 	block_size: u32,
 	ns_blocks:  u64,
+	signal:     thread.Signal, // some command is done
+	mutex:      thread.Mutex, // one command at a time, with its buffer
 }
 
 @(private)
@@ -62,8 +64,6 @@ submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 	arch.mmio_write32(sq_db, u32(q.sq_tail))
 
 	cq := ([^]CQE)(uintptr(q.cq_phys))
-	arch.cli()
-	defer arch.sti()
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
 		arch.mfence()
@@ -83,7 +83,7 @@ submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 			base.log_line("WARN", "Timeout: NVMe command")
 			return false
 		}
-		interrupt.wait(end)
+		thread.wait(&c.signal, end)
 	}
 }
 
@@ -91,6 +91,8 @@ submit_and_wait :: proc "contextless" (c: ^Ctrl, q: ^Queue, cmd: ^SQE) -> bool {
 @(private)
 block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^Ctrl)(dev.driver_data)
+	thread.mutex_lock(&c.mutex)
+	defer thread.mutex_unlock(&c.mutex)
 	bs := c.block_size
 	if bs == 0 || bs > 4096 {
 		return false
@@ -163,7 +165,7 @@ init_ctrl :: proc "contextless" (dev: ^pci.Device) {
 		return
 	}
 
-	if !pci.msix_enable(dev, interrupt.vector_claim("NVMe")) {
+	if !pci.msix_enable(dev, thread.vector_claim("NVMe", &g_ctrls[g_count].signal)) {
 		base.log_line("WARN", "NVMe: no MSI-X")
 		return
 	}

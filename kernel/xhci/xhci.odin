@@ -1,12 +1,12 @@
 /*
 The xHCI driver: finds every controller, starts it and attaches what is plugged
-in. Follows xHCI 1.2. Others call init, then poll after every interrupt.
+in. Follows xHCI 1.2. Others call init once.
 */
 package xhci
 
 import "../arch"
 import "../base"
-import "../interrupt"
+import "../thread"
 import "../memory"
 import "../pci"
 import "../usb"
@@ -52,6 +52,8 @@ Reply :: struct {
 g_controllers: []Controller
 @(private)
 g_count:       int
+@(private)
+g_signal:      thread.Signal // some controller has reported something
 
 @(private)
 is_xhci :: proc "contextless" (dev: pci.Device) -> bool {
@@ -78,15 +80,23 @@ init :: proc "contextless" () {
 			attach_ports(c)
 		}
 	}
+	if g_count > 0 {
+		thread.start("usb", run, .Urgent)
+	}
 }
 
-// Handles everything the controllers have reported since the last call.
-poll :: proc "contextless" () {
-	for &c in g_controllers[:g_count] {
-		for {
-			event := event_pop(&c) or_break
-			event_handle(&c, event)
+// Handles what the controllers report, once all are started. One thread for all of them, so
+// that input has a single producer.
+@(private)
+run :: proc "contextless" () -> ! {
+	for {
+		for &c in g_controllers[:g_count] {
+			for {
+				event := event_pop(&c) or_break
+				event_handle(&c, event)
+			}
 		}
+		thread.wait(&g_signal)
 	}
 }
 
@@ -162,7 +172,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 		base.log_line("WARN", "USB: no support for 4 KiB pages")
 		return false
 	}
-	if !pci.msix_enable(dev, interrupt.vector_claim("USB")) {
+	if !pci.msix_enable(dev, thread.vector_claim("USB", &g_signal)) {
 		base.log_line("WARN", "USB: no MSI-X")
 		return false
 	}
@@ -220,7 +230,7 @@ attach_ports :: proc "contextless" (c: ^Controller) {
 		}
 	}
 	// The reset dropped every connection; give them time to come back.
-	interrupt.sleep_ms(usb.DEBOUNCE_MS)
+	thread.sleep_ms(usb.DEBOUNCE_MS)
 	for port in 0 ..< c.ports {
 		address := c.operational + PORTSC + port * 0x10
 		status := arch.mmio_read32(address)
@@ -232,7 +242,7 @@ attach_ports :: proc "contextless" (c: ^Controller) {
 			if !base.mmio_wait32("USB port reset", address, PORT_RESET | PORT_ENABLED, PORT_ENABLED, RESET_MS) {
 				continue
 			}
-			interrupt.sleep_ms(usb.RECOVERY_MS)
+			thread.sleep_ms(usb.RECOVERY_MS)
 			status = arch.mmio_read32(address)
 		}
 		arch.mmio_write32(address, status & PORT_KEEP | PORT_CHANGES)

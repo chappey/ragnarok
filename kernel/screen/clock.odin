@@ -1,6 +1,7 @@
 package screen
 
 import "../arch"
+import "../thread"
 
 // The wall clock for the status bar: read from CMOS once, then carried on by the TSC.
 
@@ -55,12 +56,13 @@ clock_init :: proc "contextless" () {
 	g_clock_start = ((days * 24 + fields[2]) * 60 + fields[1]) * 60 + fields[0] - arch.tsc_us() / 1_000_000
 }
 
-// When the shown time is next out of date, for interrupt.wait; 0 without a screen.
-clock_next :: proc "contextless" () -> u64 {
-	if len(g_wanted) == 0 {
-		return 0
+// Shows each second as it begins.
+@(private)
+clock_run :: proc "contextless" () -> ! {
+	for {
+		thread.sleep_until((arch.tsc_us() / 1_000_000 + 1) * 1_000_000)
+		con_flush()
 	}
-	return (arch.tsc_us() / 1_000_000 + 1) * 1_000_000
 }
 
 // "YYYY-MM-DD HH:MM:SS"

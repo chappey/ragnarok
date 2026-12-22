@@ -27,6 +27,28 @@ core_load :: proc "contextless" (c: ^Core) {
 	wrmsr(MSR_GS_BASE, u64(uintptr(c)))
 }
 
+// What stack_exchange leaves on a stack.
+@(private)
+Kept :: struct #packed {
+	xmm:                [10][2]u64,
+	mxcsr:              u64,
+	r15, r14, r13, r12: u64,
+	rsi, rdi, rbp, rbx: u64,
+	next:               rawptr,
+}
+#assert(size_of(Kept) == 30 * 8)
+
+// Makes stack_exchange to the result call `entry` on the new stack that ends at `top`.
+stack_prepare :: proc "contextless" (top: u64, entry: proc "c" () -> !) -> u64 {
+	kept := (^Kept)(uintptr(top - size_of(Kept)))
+	kept^ = {
+		mxcsr = 0x1F80, // every exception masked. AMD64 APM vol. 1, 4.2.2
+		rbx   = u64(uintptr(rawptr(entry))),
+		next  = rawptr(stack_begin),
+	}
+	return u64(uintptr(kept))
+}
+
 // The page after the start code, which reads it by these offsets.
 @(private)
 Start_Data :: struct #packed {

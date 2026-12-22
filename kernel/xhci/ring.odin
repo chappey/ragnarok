@@ -3,7 +3,7 @@ package xhci
 
 import "../arch"
 import "../base"
-import "../interrupt"
+import "../thread"
 import "../memory"
 import "../usb"
 
@@ -94,8 +94,6 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 
 // Handles events until the reply is there.
 reply_wait :: proc "contextless" (c: ^Controller, reply: ^Reply) -> bool {
-	arch.cli()
-	defer arch.sti()
 	end := arch.tsc_us() + REPLY_MS * 1000
 	for {
 		for {
@@ -110,7 +108,7 @@ reply_wait :: proc "contextless" (c: ^Controller, reply: ^Reply) -> bool {
 			reply.waiting = false
 			return false
 		}
-		interrupt.wait(end)
+		thread.wait(&g_signal, end)
 	}
 }
 

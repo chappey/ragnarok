@@ -6,7 +6,7 @@ Follows USB 2.0, USB 3.2 and HID 1.11. Drivers 2
 package usb
 
 import "../base"
-import "../interrupt"
+import "../thread"
 import "../memory"
 
 DEBOUNCE_MS :: u64(100) // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
@@ -90,7 +90,7 @@ attach :: proc "contextless" (host: ^Host, place: Place) {
 		attach_failed(place, "no address")
 		return
 	}
-	interrupt.sleep_ms(ADDRESS_MS)
+	thread.sleep_ms(ADDRESS_MS)
 	page := memory.boot_push_pages(1)
 	d := Device {
 		host   = host,

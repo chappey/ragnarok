@@ -1,7 +1,6 @@
-/*
-The cores of the machine. Others call init once, after interrupt.init.
-*/
 package thread
+
+// Starting the other cores.
 
 import "base:intrinsics"
 import "../arch"
@@ -20,7 +19,8 @@ g_running: u32 = 1 // cores that have started
 @(private)
 g_start_clock: u64 // what a starting core read from its clock
 
-init :: proc "contextless" () {
+@(private)
+cores_start_all :: proc "contextless" () {
 	if len(interrupt.g_cores) > 1 && memory.g_start_pages == 0 {
 		base.log_line("WARN", "Cores: no room below 1 MiB to start the others")
 		return
@@ -65,8 +65,13 @@ core_main :: proc "c" (c: ^arch.Core) -> ! {
 	arch.interrupt_stacks_set({c.tss.ist[0], c.tss.ist[1], c.tss.ist[2]})
 	interrupt.core_enter()
 	g_start_clock = arch.rdtsc()
+
+	interrupts := base.lock(&g_lock)
+	g_runs[c.index].current = c.index + 1
+	g_runs[c.index].since_us = arch.tsc_us()
+	g_threads[c.index + 1] = {state = .Running, core = c.index}
+	schedule() // marks it idle, or finds it something to do
+	base.unlock(&g_lock, interrupts)
 	intrinsics.atomic_store_explicit(&g_running, c.index + 1, .Release)
-	for {
-		arch.sti_hlt()
-	}
+	idle()
 }

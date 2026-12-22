@@ -6,6 +6,7 @@ package input
 
 import "../base"
 import "../memory"
+import "../thread"
 
 @(private)
 EVENTS_MOST :: 256 // our choice: two seconds of a mouse at 125 Hz
@@ -33,12 +34,15 @@ Event :: union {
 @(private)
 g_events: base.Ring(Event)
 
+g_arrived: thread.Signal // for the one reader, who may raise it for other sources too
+
 init :: proc "contextless" () {
 	g_events.items = memory.boot_push(Event, EVENTS_MOST)
 }
 
 push :: proc "contextless" (event: Event) {
 	base.ring_push(&g_events, event)
+	thread.raise(&g_arrived)
 }
 
 pop :: proc "contextless" () -> (event: Event, ok: bool) {

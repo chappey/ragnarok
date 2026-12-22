@@ -33,6 +33,9 @@ foreign {
 	wbinvd            :: proc "c" () ---
 	cpuid             :: proc "c" (leaf, subleaf: u32, out: ^[4]u32) ---
 	stack_switch      :: proc "c" (top: u64, entry: proc "c" () -> !) -> ! ---
+	stack_exchange    :: proc "c" (save: ^u64, stack: u64) ---
+	@(private)
+	stack_begin       :: proc "c" () ---
 	load_tr           :: proc "c" (selector: u16) ---
 	load_gdt          :: proc "c" (gdtr: rawptr) ---
 	load_idt          :: proc "c" (idtr: rawptr) ---

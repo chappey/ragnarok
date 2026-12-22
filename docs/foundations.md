@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader`, `Ring` and `Lock` exist, in `kernel/base`; section 11 is `kernel/thread`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -101,7 +101,7 @@ Rows of a pool waiting in order: ready threads, threads waiting for an event.
 - **7.1 Layout:** a first and a last index. Each row stores the next and previous index in its frequently used array.
 - **7.2 Why links:** a thread must leave the middle of a queue when it is ended or its priority changes, and joining one must never fail.
 - **7.3 One at a time:** a row has one pair of links, so it is in at most one queue.
-- **7.4 Priorities:** the ready threads of a core are one queue per priority, and one word with a bit for each that is not empty.
+- **7.4 Priorities:** the ready threads are one queue per priority, for all cores together.
 - **7.5 Callers:** the owner's lock.
 - **7.6 Cost:** constant.
 
@@ -132,6 +132,15 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 | Reference count | Handles go stale safely. Memory shared between processes will need a count. |
 
 A structure starts inside its first user and moves to `base` when a second one needs it. Then it gets a section here.
+
+## 11 Threads
+
+- **11.1 Order:** the most urgent ready thread runs. Equal ones take turns of 10 ms; there is no tick otherwise. A thread can lose its core between any two instructions, unless it holds a lock.
+- **11.2 Cores:** a ready thread goes to the core it ran on last if that is idle, then to any idle core, then to one that does less urgent work. One lock guards all of it.
+- **11.3 Signal:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. The waiter looks for itself, waits, and looks again.
+- **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. It is handed over in order.
+- **11.5 Interrupts:** a handler raises a signal and does nothing else. The work is done by a thread.
+- **11.6 Lifetime:** threads of the kernel never end. Their stacks come from the boot arena.
 
 ## 11 Sources
 
