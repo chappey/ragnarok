@@ -39,10 +39,13 @@ OF_APP :: " opens a window, so it cannot be a part of a line with | or >\n"
 execute :: proc "contextless" (typed: string) {
 	g_failed, g_cancelled = false, false
 	stages: [proto.STAGES_MOST][]string
-	count, into, ok := line_split(typed, &stages)
-	if !ok || count == 0 {
-		return
+	if count, into, ok := line_split(typed, &stages); ok && count > 0 {
+		line_run(stages[:count], into)
 	}
+}
+
+line_run :: proc "contextless" (stages: [][]string, into: string) {
+	count := len(stages)
 	name, args := stages[0][0], stages[0][1:]
 	if app := tool.app_find(name); app != nil {
 		if count > 1 || into != "" {
@@ -75,7 +78,7 @@ execute :: proc "contextless" (typed: string) {
 				g_out = save_put
 			}
 			command(args)
-			g_out = nil
+			g_out = g_result_put
 			if len(programs) > 0 {
 				file_end()
 			}
@@ -210,12 +213,12 @@ tool_prepare :: proc "contextless" (entry: ^tool.Entry, words: []string, reads_f
 	if !reads_files {
 		return true
 	}
-	if paths == 0 {
+	if paths == 0 && !g_input_given {
 		buffer: [128]u8
 		return error_write("Usage: ", entry.name, " ", tool.usage(entry, buffer[:]), "\n")
 	}
 	g_walk = {words = g_paths[:paths], within = within}
-	g_names = paths > 1 || within || has_pattern(g_paths[0])
+	g_names = paths > 1 || within || (paths == 1 && has_pattern(g_paths[0]))
 	return true
 }
 
@@ -270,7 +273,7 @@ stages_end :: proc "contextless" () {
 		return false
 	}
 	for g_run_id != 0 && running() {
-		if (g_failed || g_cancelled) && !g_stopping {
+		if (g_failed || g_cancelled || g_result_full) && !g_stopping {
 			g_stopping = true
 			proto.g_start.request.id = g_run_id
 			proto.request(.Stop)
@@ -290,11 +293,15 @@ stages_end :: proc "contextless" () {
 // True if whatever feeds the line can stop: it failed, was cancelled, or nobody wants more.
 line_over :: proc "contextless" () -> bool {
 	collect()
-	return g_failed || g_cancelled || (g_run_id != 0 && (g_stages[0].ended || bool(intrinsics.atomic_load(&g_feed.pipe.quit))))
+	return g_failed || g_cancelled || g_result_full || (g_run_id != 0 && (g_stages[0].ended || bool(intrinsics.atomic_load(&g_feed.pipe.quit))))
 }
 
 // Feeds the files of g_walk.
 files_feed :: proc "contextless" () {
+	if len(g_walk.words) == 0 && g_input_given {
+		input_feed()
+		return
+	}
 	for walk_next(&g_walk) {
 		if !walk_open(&g_walk) || !file_begin(walk_name(&g_walk)) {
 			return
@@ -391,6 +398,8 @@ drain :: proc "contextless" () -> (moved: bool) {
 		}
 		if g_saving {
 			save_put(data)
+		} else if g_result_put != nil {
+			g_result_put(data)
 		} else {
 			highlight_show(data)
 		}

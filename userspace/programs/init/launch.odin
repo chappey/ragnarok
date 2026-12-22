@@ -214,8 +214,8 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		path: [proto.PATH_BYTES_MOST]u8
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_at(file.volume, file.path)
-	case name == "terminal": // it has more than anybody else could pass on
-		if g_programs[parent].kind != .Terminal || .Pipes in flags {
+	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
+		if g_programs[parent].kind != .Terminal {
 			return -1, .Refused
 		}
 		kind = .Terminal

@@ -26,7 +26,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **3.4** A program with `Launch` can pass on what it has, or less: its files, or a part of them, and the network, sound, telemetry, the clipboard or `Launch` itself if it was given those. Nothing grows on the way: a file stays read-only, and one file never becomes its folder.
 - **3.5** Rights to a handle can only be taken away (Kernel ABI 2.3). A task cannot be passed on, and the right to stop a program is with whoever started it.
 - **3.6** What fails is refused. If any step of giving a program something goes wrong, it does not start, and a service is tried again later. No error is dropped on the way, and no handle 0 is passed on as if it were one.
-- **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager, and another terminal can start one.
+- **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager, and another terminal can start one. Between pipes the same program is no such terminal: it has what was named for it (Services 9.13).
 - **3.8** The window manager can do five things and no more: set the volume, for which it has a stream to the sound service like any program that plays, open a program from a fixed table in `init` (`terminal`, `files`, `launcher`, `sysmon`, the choice of a wallpaper, `screenshot`), end the program behind one of its windows, restart, and power off. What those get is in the table, not in the request.
 
 | Program | Besides a window |

@@ -65,7 +65,7 @@ command_vol :: proc "contextless" (args: []string) {
 		error_write("From 0 to 100\n")
 		return
 	}
-	if audio_there() {
+	if audio_there() && (g_audio.loud || error_write("Only the user can do that, at a prompt\n")) {
 		g_audio.stream.volume = u32(percent) + 1
 		proto.audio_write(g_audio.stream, g_audio.peer, nil)
 	}

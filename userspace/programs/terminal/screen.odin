@@ -49,6 +49,7 @@ g_drag_from, g_drag_to: u64 // the selection, both within it; none if g_selected
 g_selected: bool
 
 g_out: proc "contextless" (data: []u8) // where commands print instead: into a pipe or a file
+g_result_put: proc "contextless" (data: []u8) // where they do if nothing else is said; nil: to the screen
 
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
@@ -141,6 +142,7 @@ show_putc :: proc "contextless" (c: u8) {
 	if proto.g_window != nil {
 		show_glyph(rune(c))
 	}
+	note_put(c)
 }
 
 serial_put :: proc "contextless" (c: u8) {
@@ -190,6 +192,12 @@ show_glyph :: proc "contextless" (c: rune) {
 show_text :: proc "contextless" (text: []u8) {
 	@(static) partial: rune
 	@(static) more: int
+	if g_result_put != nil { // whoever reads the notes sees to that
+		for c in text {
+			note_put(c)
+		}
+		return
+	}
 	for c in text {
 		switch {
 		case c == '\n' || c == '\t' || (c >= 0x20 && c <= 0x7E): show_putc(c)

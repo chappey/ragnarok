@@ -24,11 +24,11 @@ check_status :: proc "contextless" (error: proto.Fs_Error, name := "") -> bool {
 
 // Opens a file or folder, and returns where to read it.
 path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^proto.Fs_Channel, ok: bool) {
-	f := files_of(p)
+	f, path := files_of(p)
 	if f == nil {
 		return
 	}
-	error := proto.fs_call(f, .Open, path_text(p))
+	error := proto.fs_call(f, .Open, path)
 	if error != .None && !(allow_missing && error == .Not_Found) {
 		return nil, check_status(error, path_text(p))
 	}
@@ -37,14 +37,15 @@ path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^proto
 
 // Changes something by one request.
 change :: proc "contextless" (p: ^Path, op: proto.Fs_Op, name := "") -> proto.Fs_Error {
-	f := files_of(p)
-	return proto.fs_call(f, op, path_text(p), name) if f != nil else .No_Volume
+	f, path := files_of(p)
+	return proto.fs_call(f, op, path, name) if f != nil else .No_Volume
 }
 
 // Begins to save a file. What was there stays until save_end.
 save_begin :: proc "contextless" (p: ^Path) -> proto.Fs_Error {
-	g_saver = files_of(p)
-	error := proto.fs_call(g_saver, .Create, path_text(p)) if g_saver != nil else .No_Volume
+	path: string
+	g_saver, path = files_of(p)
+	error := proto.fs_call(g_saver, .Create, path) if g_saver != nil else .No_Volume
 	if error == .None {
 		g_saving, g_saved, g_saved_bytes, g_save_error = true, 0, 0, .None
 	}
@@ -106,7 +107,7 @@ file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: boo
 	if offset >= w.size {
 		return nil, true
 	}
-	f := files_of(&w.path)
+	f, _ := files_of(&w.path)
 	if f == nil {
 		return
 	}
@@ -148,7 +149,7 @@ command_ls :: proc "contextless" (args: []string) {
 
 command_cat :: proc "contextless" (args: []string) {
 	g_walk = {words = args}
-	to_screen := g_out == nil
+	to_screen := g_out == nil // where nobody reads all of a large file
 	for walk_next(&g_walk) {
 		if !walk_open(&g_walk) {
 			return
@@ -224,7 +225,7 @@ files_copy :: proc "contextless" (args: []string, move: bool) {
 				error_write("A folder can only get another name, not another place: ", walk_name(w), "\n")
 				return
 			}
-			if f := files_of(&w.path); f == nil || (!f.writable && !check_status(.Refused, walk_name(w))) {
+			if f, _ := files_of(&w.path); f == nil || (!f.writable && !check_status(.Refused, walk_name(w))) {
 				return
 			}
 			if c, good := path_open(&g_to, allow_missing = true); !good || (c.error == .None && !check_status(.Exists, to)) {

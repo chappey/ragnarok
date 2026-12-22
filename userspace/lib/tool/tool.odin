@@ -58,6 +58,7 @@ Grant :: enum u8 {
 	Telemetry,
 	Launch,
 	Power,
+	Volume,
 }
 Grants :: bit_set[Grant; u8]
 
@@ -70,6 +71,7 @@ grant_names := [Grant]string {
 	.Telemetry = "telemetry",
 	.Launch    = "starting programs",
 	.Power     = "the power switch",
+	.Volume    = "the volume of all",
 }
 
 Kind :: enum u8 {

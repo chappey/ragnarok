@@ -79,6 +79,64 @@ pipe_take :: proc "contextless" (end: ^Pipe_End, count: int) {
 	sys.event_raise(end.peer)
 }
 
+// Begins another file, once the reader is done with the one before. False if it wants no more.
+pipe_file :: proc "contextless" (end: ^Pipe_End, name: string) -> bool {
+	p := end.pipe
+	for intrinsics.atomic_load(&p.left) < end.file {
+		if intrinsics.atomic_load(&p.quit) {
+			return false
+		}
+		wake_wait()
+	}
+	end.count = intrinsics.atomic_load(&p.read) // what it did not read of that one is dropped
+	p.written = end.count
+	p.name_count = u32(copy(p.name[:], name))
+	end.file += 1
+	intrinsics.atomic_store(&p.file, end.file)
+	sys.event_raise(end.peer)
+	return true
+}
+
+// Adds as much to the file as there is room for. Not ok if nobody wants more of it.
+pipe_put :: proc "contextless" (end: ^Pipe_End, data: []u8) -> (count: int, ok: bool) {
+	p := end.pipe
+	used := end.count - intrinsics.atomic_load(&p.read)
+	if intrinsics.atomic_load(&p.quit) || intrinsics.atomic_load(&p.left) >= end.file || used > PIPE_BYTES {
+		return
+	}
+	for used < PIPE_BYTES && count < len(data) {
+		at := int(end.count % PIPE_BYTES)
+		n := copy(p.data.bytes[at:min(at + int(PIPE_BYTES - used), PIPE_BYTES)], data[count:])
+		count += n
+		used += u64(n)
+		end.count += u64(n)
+	}
+	if count > 0 {
+		intrinsics.atomic_store(&p.written, end.count)
+		sys.event_raise(end.peer)
+	}
+	return count, true
+}
+
+// Adds all of it, and waits for room. False if nobody wants more of the file.
+pipe_write :: proc "contextless" (end: ^Pipe_End, data: []u8) -> bool {
+	for done := 0; done < len(data); {
+		count := pipe_put(end, data[done:]) or_return
+		done += count
+		if count == 0 {
+			wake_wait()
+		}
+	}
+	return true
+}
+
+// The file is complete. `last`: and no other follows.
+pipe_end :: proc "contextless" (end: ^Pipe_End, last := false) {
+	intrinsics.atomic_store(&end.pipe.ended, end.file)
+	intrinsics.atomic_store(&end.pipe.last, b32(last))
+	sys.event_raise(end.peer)
+}
+
 has :: proc "contextless" (letters: string, letter: u8) -> bool {
 	for i in 0 ..< len(letters) {
 		if letters[i] == letter {

@@ -1,6 +1,7 @@
 /*
 The prompt: a line editor, commands for files, the network and the machine, and pipelines of tools.
-Each window is a program of its own; one without a window talks through COM1. Services 9
+Each window is a program of its own; one without a window talks through COM1, or does a single line for
+whoever started it (headless.odin). Services 9
 */
 package terminal
 
@@ -10,11 +11,9 @@ import "lib:line"
 import "lib:proto"
 import "lib:sys"
 
-VOLUMES_MOST :: proto.BLOCK_CHANNELS
-
 g_serial: ^proto.Serial // or a window
 g_serial_notify: sys.Handle
-g_files: [VOLUMES_MOST]proto.Files
+g_files: [FILES_MOST]Reach
 g_net: struct {
 	channel: ^proto.Net_Channel, // nil: there is none
 	peer:    sys.Handle,
@@ -22,6 +21,7 @@ g_net: struct {
 g_audio: struct {
 	stream: ^proto.Audio_Stream,
 	peer:   sys.Handle,
+	loud:   bool, // it can set the volume of all
 }
 g_telemetry: ^proto.Telemetry
 
@@ -48,7 +48,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		screen_open()
 		proto.window_title("terminal")
 	} else if g_serial == nil {
-		proto.exit("It needs a window")
+		headless_run()
 	}
 	folder_start()
 	for {
@@ -116,6 +116,10 @@ key_next :: proc "contextless" () -> u8 {
 
 // Shows what is new, sleeps until anything happens, and takes that in.
 wait :: proc "contextless" (deadline_us: u64 = 0) {
+	if result_flush() { // which may have slept, and through what the caller waits for
+		collect()
+		return
+	}
 	screen_draw()
 	until := deadline_us
 	if again := g_typing.repeat_us; again != 0 && (until == 0 || again < until) {
@@ -173,13 +177,14 @@ message :: proc "contextless" (m: ^proto.Message) {
 		case .Window:
 			proto.window_open(m)
 		case .Net:    g_net = {proto.connect(proto.Net_Channel, m), m.peer}
-		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer}
+		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer, bool(m.writable)}
 		case .Output: proto.pipe_open(&g_feed, m)
 		case .Input:  proto.pipe_open(&g_drain, m)
 		case .Files:
 			for &f in g_files {
 				if f.channel == nil {
-					f = proto.files_open(m)
+					f.files, f.single = proto.files_open(m), bool(m.single)
+					f.root_count = copy(f.root[:], m.text[:min(m.text_count, proto.PATH_BYTES_MOST)])
 					break
 				}
 			}
@@ -187,7 +192,7 @@ message :: proc "contextless" (m: ^proto.Message) {
 	case .Disconnect:
 		for &f in g_files {
 			if f.channel != nil && f.id == m.id {
-				proto.files_close(&f)
+				proto.files_close(&f.files)
 			}
 		}
 	case .Ended:

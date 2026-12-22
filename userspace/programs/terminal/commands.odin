@@ -131,8 +131,8 @@ run_path :: proc "contextless" (word: string, folder := false) -> bool {
 	if !path_find(&p, word) {
 		return false
 	}
-	f := files_of(&p)
-	return f != nil && (proto.run_give(f, path_text(&p), folder) || error_write("That is too long\n"))
+	f, path := files_of(&p)
+	return f != nil && (proto.run_give(f, path, folder) || error_write("That is too long\n"))
 }
 
 run_program :: proc "contextless" (word: string) -> bool {
@@ -140,7 +140,7 @@ run_program :: proc "contextless" (word: string) -> bool {
 }
 
 word_add :: proc "contextless" (word: string) -> bool {
-	return proto.run_add(word) || error_write("A program cannot be given an empty word\n" if word == "" else "That is too long\n")
+	return proto.run_add(word) || error_write("A program cannot be given an empty word\n" if word == "" else "A program cannot be given that: it is too long, or begins with a sign of ours\n")
 }
 
 run_start :: proc "contextless" () {
@@ -213,12 +213,12 @@ command_exit :: proc "contextless" (_: []string) {
 }
 
 command_reboot :: proc "contextless" (_: []string) {
-	proto.request(.Reboot)
+	check_status(proto.request(.Reboot))
 }
 
 command_halt :: proc "contextless" (_: []string) {
 	show_puts("Powering off\n")
-	proto.request(.Halt)
+	check_status(proto.request(.Halt))
 }
 
 // -- What the kernel knows --
@@ -389,7 +389,7 @@ command_wget :: proc "contextless" (args: []string) {
 	}
 	g_out = save_put
 	net_print(.Get, args[0])
-	g_out = nil
+	g_out = g_result_put
 	save_finish(args[1])
 }
 

@@ -223,7 +223,7 @@ tools := [Id]Tool {
 		name   = "vol",
 		about  = "set the volume of everything",
 		args   = {{"percent", .Number, .One}},
-		grants = {.Audio},
+		grants = {.Audio, .Volume},
 	},
 	.Log     = {name = "log", about = "print the kernel log", grants = {.Telemetry}},
 	.Irq     = {name = "irq", about = "count the interrupts", grants = {.Telemetry}},

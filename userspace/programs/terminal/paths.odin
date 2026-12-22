@@ -6,6 +6,15 @@ import "lib:proto"
 // partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.
 
 FOLDERS_DEEP_MOST :: 32 // our choice
+FILES_MOST :: 16 // connections: init gives no program more
+
+// A connection, and what it leads to: a whole volume, or for a line without a window what that was given.
+Reach :: struct {
+	using files: proto.Files,
+	single:      bool, // one file
+	root_count:  int,
+	root:        [proto.PATH_BYTES_MOST]u8,
+}
 
 Path :: struct {
 	volume: u32, // the number of its partition
@@ -25,19 +34,46 @@ folder_start :: proc "contextless" () {
 	}
 }
 
-// The connection to its volume, or nil.
-files_of :: proc "contextless" (p: ^Path) -> ^proto.Files {
-	f := volume_find(p.volume)
-	if f == nil {
-		error_write("No volume with that number, or none that can be read\n")
+// The connection that leads there, or nil, and the path from where it begins.
+files_of :: proc "contextless" (p: ^Path) -> (f: ^proto.Files, below: string) {
+	for &r in g_files {
+		if r.channel != nil && r.volume == p.volume {
+			if path, ok := path_below(&r, path_text(p)); ok {
+				return &r.files, path
+			}
+		}
 	}
-	return f
+	if g_result_put == nil {
+		error_write("No volume with that number, or none that can be read\n")
+	} else {
+		number: [20]u8
+		error_write("That was not given: ", proto.format_u64(&number, u64(p.volume)), ":/", path_text(p), "\n")
+	}
+	return
+}
+
+// What is left of a path behind the root of a connection. Letters of ASCII match in either case, as names
+// do. This is only to find the right one: the service holds each to its root. Security 3.3
+path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok: bool) {
+	n := r.root_count
+	if n == 0 {
+		return path, true
+	}
+	if len(path) < n || (len(path) > n && (r.single || path[n] != '/')) {
+		return
+	}
+	for c, i in r.root[:n] {
+		if lower(c) != lower(path[i]) {
+			return
+		}
+	}
+	return path[min(n + 1, len(path)):], true
 }
 
 volume_find :: proc "contextless" (number: u32) -> ^proto.Files {
 	for &f in g_files {
 		if f.channel != nil && f.volume == number {
-			return &f
+			return &f.files
 		}
 	}
 	return nil
@@ -259,7 +295,7 @@ walk_entry :: proc "contextless" (w: ^Walk) -> (found, ok: bool) {
 		path_open(&w.path) or_return
 		w.is_open = true
 	}
-	f := files_of(&w.path)
+	f, _ := files_of(&w.path)
 	if f == nil {
 		return
 	}
