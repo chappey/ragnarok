@@ -10,7 +10,7 @@ Renderer :: struct {
 	size:          i32,
 	width, height: int, // of a character's cell
 	baseline:      int, // rows below its top
-	scratch:          Scratch,
+	scratch:       Scratch,
 	drawn:         [WIDTH_MOST * 16]u8, // a glyph before it is cut to its cell
 	kept:          [SLOTS_MOST]rune,
 	cells:         [SLOTS_MOST][CELL_BYTES]u8, // coverage
@@ -45,7 +45,7 @@ text_put :: proc "contextless" (t: ^Renderer, to: Target, x, y: int, character: 
 		if p, ok := draw(&t.font, glyph_find(&t.font, character), t.size, &t.scratch, t.drawn[:]); ok {
 			for row in max(0, -t.baseline - p.top) ..< min(p.height, t.height - t.baseline - p.top) {
 				for column in max(0, -p.left) ..< min(p.width, t.width - p.left) {
-					cell[(t.baseline + p.top + row) * t.width + p.left + column] = p.pixels[row * p.stride + column]
+					cell[(t.baseline + p.top + row) * t.width + p.left + column] = p.pixels[row * p.width + column]
 				}
 			}
 		}

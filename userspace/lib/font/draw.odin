@@ -23,18 +23,17 @@ Scratch :: struct {
 }
 #assert(size_of(Scratch) < 128 * 1024)
 
-// Coverage, a byte a pixel. Its first byte belongs `left` pixels right of the pen and `top` pixels
+// Coverage, a byte a pixel, row after row without gaps. Its first byte belongs `left` pixels right of the pen and `top` pixels
 // below the baseline; `top` is negative for what rises above it.
 Bitmap :: struct {
 	pixels:        []u8,
-	stride:        int,
 	width, height: int,
 	left, top:     int,
 }
 
 /*
-Draws `glyph` at `size` pixels for one em into `into`, row after row without gaps. False, with
-nothing promised about `into`, if it is too small, the glyph is broken or it breaks a limit.
+Draws `glyph` at `size` pixels for one em into `into`. False, with nothing
+promised about `into`, if it is too small, the glyph is broken or it breaks a limit.
 */
 draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, into: []u8) -> (p: Bitmap, ok: bool) {
 	if size < 1 || size > SIZE_MOST {
@@ -58,10 +57,9 @@ draw :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^Scratch, 
 	if p.width > WIDTH_MOST || p.height > HEIGHT_MOST || p.width * p.height > len(into) {
 		return {}, false
 	}
-	p.stride = p.width
 	p.pixels = into[:p.width * p.height]
 	for row in 0 ..< p.height {
-		if !row_draw(scratch, i32(p.left) << 8, i32(p.top + row) << 8, p.pixels[row * p.stride:][:p.width]) {
+		if !row_draw(scratch, i32(p.left) << 8, i32(p.top + row) << 8, p.pixels[row * p.width:][:p.width]) {
 			return {}, false
 		}
 	}

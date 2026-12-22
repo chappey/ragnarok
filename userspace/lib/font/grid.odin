@@ -29,11 +29,7 @@ Grid :: struct {
 grid_resize :: proc "contextless" (g: ^Grid, to: Target, ground: u32) {
 	g.columns = max((to.width - 2 * g.padding) / g.width, 1)
 	g.rows = clamp((to.height - 2 * g.padding) / g.height, 1, CELLS_MOST / g.columns)
-	for y in 0 ..< to.height {
-		for &pixel in to.pixels[y * to.pitch:][:to.width] {
-			pixel = ground
-		}
-	}
+	fill(to, 0, 0, to.width, to.height, ground)
 	for &cell in g.shown {
 		cell = {}
 	}
