@@ -69,7 +69,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.Refused   = "Nothing can be changed there, or have that name",
 		.Exists    = "Something has that name already",
 		.Not_Empty = "The folder is not empty",
-		.Full      = "The volume is full",
+		.Full      = "There is no room left",
 		.Busy      = "Another file is being written there",
 	}
 	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
