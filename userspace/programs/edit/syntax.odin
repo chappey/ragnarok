@@ -66,6 +66,11 @@ g_known: [TEXT_MOST / MARK_BYTES + 1]struct { // the first line that starts at t
 	state: State,
 }
 g_known_count := 1 // those that are known; the first is the start of the text
+g_last_lex: struct {
+	valid: bool,
+	at:    int,
+	state: State,
+}
 
 language_set :: proc "contextless" (path: string) {
 	g_language = .Odin if fmt.ends_fold(path, ".odin") else .Markdown if fmt.ends_fold(path, ".md") else .None
@@ -76,11 +81,18 @@ known_forget :: proc "contextless" (from: int) {
 	for g_known_count > 1 && g_known[g_known_count - 1].at > from {
 		g_known_count -= 1
 	}
+	if g_last_lex.at >= from {
+		g_last_lex.valid = false
+	}
 }
 
 // Begins at the start of a line, with all that is known of what is above.
 lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
 	if g_language == .None {
+		return
+	}
+	if g_last_lex.valid && g_last_lex.at == line {
+		l.state = g_last_lex.state
 		return
 	}
 	mark := min(line / MARK_BYTES, g_known_count - 1)
@@ -89,6 +101,9 @@ lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
 	}
 	at := g_known[mark].at
 	l.state = g_known[mark].state
+	if g_last_lex.valid && g_last_lex.at > at && g_last_lex.at < line {
+		at, l.state = g_last_lex.at, g_last_lex.state
+	}
 	for at < line {
 		lexer_line(&l, at)
 		lexer_finish(&l)
@@ -98,6 +113,7 @@ lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
 			g_known_count += 1
 		}
 	}
+	g_last_lex = {true, line, l.state}
 	return
 }
 

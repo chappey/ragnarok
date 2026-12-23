@@ -4,6 +4,7 @@ and can reach nothing else. Services 8
 */
 package edit
 
+import "base:intrinsics"
 import "lib:app"
 import "lib:fmt"
 import "lib:keys"
@@ -35,6 +36,8 @@ g_yanked_count: int
 g_paste_before: bool // the selection, once what was asked for comes from the clipboard
 g_message: string // on the last line until the next key
 g_dragging: bool
+g_dirty := true
+g_last_width, g_last_height, g_last_text: u32
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
@@ -53,7 +56,14 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		if byte := keys.text_repeat(&g_typing, proto.now_us()); byte != 0 {
 			key(byte)
 		}
-		view_draw()
+		w := proto.g_window.width
+		h := proto.g_window.height
+		ts := proto.g_window.text_size
+		msg := proto.g_start.messages.popped != intrinsics.atomic_load(&proto.g_start.messages.pushed)
+		if g_dirty || msg || w != g_last_width || h != g_last_height || ts != g_last_text {
+			g_dirty, g_last_width, g_last_height, g_last_text = false, w, h, ts
+			view_draw()
+		}
 		proto.wake_wait(g_typing.repeat_us)
 	}
 }
@@ -86,6 +96,7 @@ handle :: proc "contextless" (event: proto.Event) {
 		}
 	case .Wheel:
 		view_scroll(-3 * int(event.y))
+		g_dirty = true
 	case .Paste:
 		text := string(proto.clip_pasted())
 		if g_mode == .Insert {
@@ -94,6 +105,7 @@ handle :: proc "contextless" (event: proto.Event) {
 			paste(text, g_paste_before)
 		}
 		g_paste_before = false
+		g_dirty = true
 	}
 }
 
@@ -106,9 +118,11 @@ point :: proc "contextless" (event: proto.Event, extend: bool) {
 		g_anchor = g_head
 	}
 	g_column = column_of(g_head)
+	g_dirty = true
 }
 
 key :: proc "contextless" (byte: u8) {
+	g_dirty = true
 	g_message = ""
 	switch g_mode {
 	case .Insert:           insert_key(byte)

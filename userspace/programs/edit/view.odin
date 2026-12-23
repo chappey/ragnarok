@@ -24,8 +24,12 @@ view_draw :: proc "contextless" () {
 	at, number := g_top, line_number(g_top)
 	here := line_number(g_head)
 	from, to := selected()
-	bracket := g_head if g_mode != .Insert || bracket_find(g_head) >= 0 else g_head - 1
-	other := bracket_find(bracket)
+	other := bracket_find(g_head)
+	bracket := g_head
+	if other < 0 && g_mode == .Insert {
+		bracket = g_head - 1
+		other = bracket_find(bracket)
+	}
 	bracket = bracket if other >= 0 else -1
 	lexer := lexer_open(g_top)
 	end_us := proto.now_us() + MARKING_US
