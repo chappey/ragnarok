@@ -14,7 +14,7 @@ It already boots to a working desktop with a tiling window manager, terminal, te
 
 Right now, Ragnarök is early and has only been run inside QEMU. The drivers are written against standard hardware specs rather than emulator shortcuts, but it has not been booted on real physical hardware yet.
 
-![Ragnarök desktop running terminal, play, and imgview](docs/screenshot.png)
+![Ragnarök desktop running terminal, play, and view](docs/screenshot.png)
 
 ## Building and Running
 
@@ -52,7 +52,7 @@ Inside the terminal, run `help` to see all available tools and apps. Your own fi
 edit notes.txt
 play 0:/music
 play 0:/videos/valhalla.mkv
-imgview 0:/wallpapers/carina.png
+view 0:/wallpapers/carina.png
 wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```

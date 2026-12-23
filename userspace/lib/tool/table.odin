@@ -324,12 +324,6 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
-		name     = "cal",
-		about    = "a calendar with your events",
-		category = .Utilities,
-		alone    = true,
-	},
-	{
 		name     = "calc",
 		about    = "a calculator, also for hex and binary",
 		category = .Utilities,
@@ -337,10 +331,9 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
-		name     = "charmap",
-		about    = "all characters of the font, to copy",
+		name     = "calendar",
+		about    = "a calendar with your events",
 		category = .Utilities,
-		grants   = {.Clipboard},
 		alone    = true,
 	},
 	{
@@ -393,22 +386,29 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "glyphs",
+		about    = "all characters of the font, to copy",
+		category = .Utilities,
+		grants   = {.Clipboard},
+		alone    = true,
+	},
+	{
 		name     = "hexedit",
 		about    = "look at the bytes of a file and change them",
 		category = .Utilities,
 		args     = {{"path", .Path, .One, false}},
 	},
 	{
-		name     = "imgview",
-		about    = "show a PNG or JPEG picture, or all in a folder",
-		category = .Media,
-		args     = {{"path", .Either, .One, false}, {"folder", .Folder, .Optional, false}},
-		grants   = {.Read_Only},
-	},
-	{
 		name     = "mines",
 		about    = "Minesweeper: open every cell without a mine",
 		category = .Games,
+		alone    = true,
+	},
+	{
+		name     = "monitor",
+		about    = "watch processors, memory and threads",
+		category = .System,
+		grants   = {.Telemetry},
 		alone    = true,
 	},
 	{
@@ -455,13 +455,6 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
-		name     = "sysmon",
-		about    = "watch processors, memory and threads",
-		category = .System,
-		grants   = {.Telemetry},
-		alone    = true,
-	},
-	{
 		name     = "terminal",
 		about    = "one more of these",
 		category = .System,
@@ -473,6 +466,13 @@ apps := [?]App {
 		category = .Games,
 		grants   = {.Audio},
 		alone    = true,
+	},
+	{
+		name     = "view",
+		about    = "show a PNG or JPEG picture, or all in a folder",
+		category = .Media,
+		args     = {{"path", .Either, .One, false}, {"folder", .Folder, .Optional, false}},
+		grants   = {.Read_Only},
 	},
 	{
 		name    = "launcher",

@@ -100,19 +100,19 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `wm` | Tiling window manager, bar, clipboard, keyboard/mouse routing | HID Usage Tables |
 | `terminal` | Interactive shell prompt, pipelines, network commands, launching | ECMA-48 |
 | `edit` | Modal text editor | |
-| `launcher`, `files`, `sysmon`, `settings` | App launcher, file browser, system monitor, control center | |
-| `imgview` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
+| `launcher`, `files`, `monitor`, `settings` | App launcher, file browser, system monitor, control center | |
+| `view` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
 | `play` | Media player for FLAC, WAV, and Matroska with MJPEG | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
 | `tetris` | Falling pieces, and the larger example of `lib:game` | Tetris Guideline |
 | `solitaire` | Klondike, the card game | |
 | `chess` | Chess against the computer or for two at one machine | FIDE Laws of Chess |
-| `cal` | Calendar with events in a text file | |
+| `calendar` | Calendar with events in a text file | |
 | `calc` | Calculator, with a mode for programmers | |
 | `clock` | World clocks, stopwatch, timer | IANA tz database (rules of today) |
 | `notes` | Notes and tasks in plain text files | CommonMark, GitHub Flavored Markdown (tasks) |
-| `charmap` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |
+| `glyphs` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |
 | `diffview` | Two texts side by side, with what differs | |
 | `hexedit` | Hex editor with the numbers at the cursor | |
 | `atlas` | Map viewer for tiles on the disk | Web Mercator |
@@ -153,7 +153,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `cal`, `calc`, `clock`, `notes`, `charmap`, `diffview`, `hexedit`, `atlas`, `diskuse`, `read`, `sketch`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `diffview`, `hexedit`, `atlas`, `diskuse`, `read`, `sketch`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

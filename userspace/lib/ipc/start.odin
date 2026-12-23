@@ -120,7 +120,7 @@ App :: enum u32 {
 	Terminal,
 	Files,
 	Launcher,
-	Sysmon,
+	Monitor,
 	Doom,
 	Mines,
 	Tetris,
@@ -129,11 +129,11 @@ App :: enum u32 {
 	Wallpapers, // to choose the picture behind the windows
 	Screenshot, // saves what is on the screen
 	Settings, // the one program that can change them
-	Cal,
+	Calendar,
 	Calc,
 	Clock,
 	Notes,
-	Charmap,
+	Glyphs,
 	Atlas,
 	Diskuse,
 	Sketch,

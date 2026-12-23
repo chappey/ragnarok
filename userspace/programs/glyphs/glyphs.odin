@@ -1,10 +1,10 @@
 /*
 All characters that the system's font has, to look at and to copy. Services 48
 
-  charmap.odin  the window, the keys and the mouse
-  blocks.odin   the characters, their blocks and the filter
+  glyphs.odin  the window, the keys and the mouse
+  blocks.odin  the characters, their blocks and the filter
 */
-package charmap
+package glyphs
 
 import "lib:app"
 import "lib:draw"
@@ -46,7 +46,7 @@ g_hover := -1
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "charmap")
+	app.open(start, "glyphs")
 	if !font.text_open(&g_glyphs, ipc.font_map(), ipc.window_text_size()) {
 		ipc.exit("There is no font")
 	}

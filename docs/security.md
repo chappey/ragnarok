@@ -22,36 +22,36 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 
 ## 3 Capability Model (Authority)
 
-- **3.1 Possession equals permission.** Access depends solely on the handles a task holds in the kernel and the connections `init` gave it, never on its binary name, disk location, or parent (with one narrow exception for the clipboard right of `edit` and `imgview` in 3.9). There is no root or superuser role.
+- **3.1 Possession equals permission.** Access depends solely on the handles a task holds in the kernel and the connections `init` gave it, never on its binary name, disk location, or parent (with one narrow exception for the clipboard right of `edit` and `view` in 3.9). There is no root or superuser role.
 - **3.2 Empty start:** Every new task starts with only its own memory quota, the clock, and its `init` request channel. Everything else must be granted at launch before its first instruction runs (Services 2.3).
 - **3.3 Confined file handles:** Files are addressed as `(connection_id, relative_path)`. Connection IDs are local to the process. Relative paths forbid empty components, `.`, and `..`, and are prefixed with the connection's root inside the filesystem service, eliminating path traversal and path-canonicalization mismatches. The connection both names the subtree and grants access to it.
 - **3.4 Attenuation on `Launch`:** A program holding `Launch` can delegate any subset of what it already holds (files/subfolders, network, audio, telemetry, clipboard, or `Launch` itself), never more. Read-only stays read-only, a single-file handle never widens to its parent folder, and setting `Read_Only` on a launch request downgrades writable folders to read-only for the child and all its descendants.
 - **3.5 Handle attenuation:** `task_grant` can only strip rights (Kernel ABI 2.3). `Task` handles cannot be delegated, so only a program's spawner can stop it.
 - **3.6 Fail closed:** If any grant or setup step fails during launch, the task does not start. Errors are never silently ignored, and handle `0` is never forwarded as valid.
 - **3.7 Terminals:** An interactive terminal holds all volumes, network, sound, telemetry, clipboard, `Launch`, and `Wallpaper` because it is the user's command interface (still held as normal explicit connections). Only `init` (for `wm` or `bridge`, 3.11) and another interactive terminal can spawn one. A headless pipeline terminal (`Services 9.13`) receives only the resources explicitly named for that command line.
-- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `cal`, `calc`, `clock`, `notes`, `charmap`, `atlas`, `diskuse`, `sketch`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
+- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
 
 | Program | Granted beyond a window |
 |---|---|
 | `terminal` | All volumes, network, sound, telemetry, clipboard, `Launch`, `Wallpaper` |
 | `files` | All volumes, sound, `Launch` |
 | `launcher` | `programs/` on each volume, `Launch` |
-| `sysmon` | Telemetry |
+| `monitor` | Telemetry |
 | `settings` | `settings.ini` on one volume, read-only `wallpapers/` on each, sound with the volume of all, telemetry, `Power`, a network connection that only tells its status |
 | `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
 | `edit` (from `files`) | That single file (read/write) + clipboard |
 | `hexedit` (from `files`) | That single file (read/write), without the clipboard |
-| `imgview` (from `files`) | That single file and the folder it is in (both read-only) + clipboard |
+| `view` (from `files`) | That single file and the folder it is in (both read-only) + clipboard |
 | `read` (from `files`) | That single file (read-only) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
 | `tetris` | Audio |
-| `cal` | `calendar/` on one volume |
+| `calendar` | `calendar/` on one volume |
 | `calc` | Clipboard |
 | `clock` | Audio |
 | `notes` | `notes/` on one volume, `Launch` |
-| `charmap` | Clipboard |
+| `glyphs` | Clipboard |
 | `atlas` | `maps/` on one volume |
 | `sketch` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
 | `play` | One read-only file or folder + audio |
@@ -59,7 +59,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `diskuse` | All volumes, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
 
-- **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` and `imgview` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture that takes over `imgview` could thus see what was copied last while the window has the focus, but has nowhere to send it.
+- **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` and `view` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture that takes over `view` could thus see what was copied last while the window has the focus, but has nowhere to send it.
 - **3.10 Isolated wallpaper decoding:** `wm` never parses picture files. A program with `Wallpaper` asks `init` to run `wallpaper` with strictly one read-only file and one screen-sized pixel buffer (no window, network, clipboard, or other rights). A malicious picture can at worst crash `wallpaper` or draw garbage pixels; `wm` validates dimensions and copies pixels (Services 17).
 - **3.11 Host bridge:** `bridge` acts on behalf of whoever owns the QEMU host: it holds all volumes, network, sound, telemetry, and screenshots, but not clipboard, master volume, or power control. It only starts if a virtio console is attached by the host (guests cannot attach one). Tools and apps launched by `bridge` get only what that request or the registry specifies; interactive terminals it opens follow 3.7. No guest program can send requests to `bridge` (Services 24).
 - **3.12 Stream tools:** Pure stream tools receive only pipes, with no paths or filesystem connections. `patch` receives a confined connection to its one target file; `unzip` receives the archive and one destination folder (3.3). A hostile zip can at worst fill that folder up to 1 GiB of new files and cannot overwrite existing files or escape the folder (Services 7.10). `files` reads only the list of files of an archive that is opened, by the same checks (`lib:zip`), and leaves the unpacking to `unzip`.

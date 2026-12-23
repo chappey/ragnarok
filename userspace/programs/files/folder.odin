@@ -239,7 +239,7 @@ folder_leave :: proc "contextless" () {
 file_open :: proc "contextless" (path: string) {
 	switch {
 	case fmt.ends_fold(path, ".png") || fmt.ends_fold(path, ".jpg") || fmt.ends_fold(path, ".jpeg"):
-		program_start("imgview", path)
+		program_start("view", path)
 	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav") || fmt.ends_fold(path, ".mkv"): program_start("play", path)
 	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
 	case fmt.ends_fold(path, ".epub"):                                program_start("read", path)
@@ -293,7 +293,7 @@ picked_edit :: proc "contextless" () {
 }
 
 // Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
-// folder, as `doom` does for saved games and `imgview` for the next picture, gets the one that the file is in.
+// folder, as `doom` does for saved games and `view` for the next picture, gets the one that the file is in.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
 	entry := tool.app_find(program)
 	grants := entry.grants - {.Clipboard} // which we do not have ourselves

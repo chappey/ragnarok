@@ -1,6 +1,6 @@
 // A live monitor of the machine: processor load with a history, memory, time since the start,
-// threads and interrupts. Run it with: run --telemetry sysmon
-package sysmon
+// threads and interrupts. Run it with: run --telemetry monitor
+package monitor
 
 import "lib:app"
 import "lib:dsa"
@@ -47,7 +47,7 @@ g_history_count: int
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "sysmon")
+	app.open(start, "monitor")
 	t := ipc.telemetry_map()
 	due: u64
 	for {

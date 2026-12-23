@@ -107,7 +107,7 @@ APPS := [ipc.App]App {
 	.Terminal   = {name = "terminal", kind = .Terminal},
 	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
-	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
+	.Monitor    = {name = "monitor", kind = .Program, grants = {.Telemetry}},
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {name = "mines", kind = .Program},
 	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}},
@@ -116,11 +116,11 @@ APPS := [ipc.App]App {
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},
-	.Cal        = {name = "cal", kind = .Program, keeps = "calendar"},
+	.Calendar   = {name = "calendar", kind = .Program, keeps = "calendar"},
 	.Calc       = {name = "calc", kind = .Program, grants = {.Clipboard}},
 	.Clock      = {name = "clock", kind = .Program, grants = {.Audio}},
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
-	.Charmap    = {name = "charmap", kind = .Program, grants = {.Clipboard}},
+	.Glyphs     = {name = "glyphs", kind = .Program, grants = {.Clipboard}},
 	.Atlas      = {name = "atlas", kind = .Program, keeps = "maps"},
 	.Diskuse    = {name = "diskuse", kind = .Program, folders = true},
 	.Sketch     = {name = "sketch", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
@@ -296,7 +296,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	case:
 		// The one right that comes with a name: only these two ask for the clipboard by their own keys, and
 		// `files`, which starts them, does not have it.
-		grants += {.Clipboard} if name == "edit" || name == "imgview" else {}
+		grants += {.Clipboard} if name == "edit" || name == "view" else {}
 		image = image_named(name)
 	}
 	if image == 0 {

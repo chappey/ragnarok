@@ -1,5 +1,5 @@
 // A file browser for the folders it was given: looks through them, opens files with
-// edit, read, imgview, play or hexedit, makes and renames folders and files, and removes them.
+// edit, read, view, play or hexedit, makes and renames folders and files, and removes them.
 package files
 
 import "lib:app"

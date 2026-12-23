@@ -1,4 +1,4 @@
-package charmap
+package glyphs
 
 import "lib:fmt"
 

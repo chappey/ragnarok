@@ -1,7 +1,7 @@
 // Shows PNG and JPEG pictures, one file or those in a folder: fitted, zoomed and panned, with a status line that
 // also has the color below the pointer.
-// Try: run --file /a.png imgview
-package imgview
+// Try: run --file /a.png view
+package view
 
 import "lib:app"
 import "lib:draw"
@@ -40,7 +40,7 @@ g_columns: [SCREEN_MOST][SAMPLES_MOST]i32 // the source columns of each screen c
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "imgview")
+	app.open(start, "view")
 	g_refused = "Loading"
 	window_draw()
 	pictures_find()

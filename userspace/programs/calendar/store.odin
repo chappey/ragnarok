@@ -1,4 +1,4 @@
-package cal
+package calendar
 
 import "lib:app"
 import "lib:ipc"

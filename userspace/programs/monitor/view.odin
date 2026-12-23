@@ -1,4 +1,4 @@
-package sysmon
+package monitor
 
 import "lib:app"
 import "lib:draw"
@@ -29,7 +29,7 @@ view_draw :: proc "contextless" (has_telemetry: bool) {
 	defer app.frame_end(&g_ui)
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
 	if !has_telemetry {
-		ui.label(&g_ui, ui.line_take(&g_ui, &area), "Needs run --telemetry sysmon", theme.WARN)
+		ui.label(&g_ui, ui.line_take(&g_ui, &area), "Needs run --telemetry monitor", theme.WARN)
 		ui.label(&g_ui, ui.line_take(&g_ui, &area), "q leaves", theme.MUTED)
 		return
 	}

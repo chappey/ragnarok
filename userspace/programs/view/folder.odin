@@ -1,4 +1,4 @@
-package imgview
+package view
 
 import "lib:app"
 import "lib:dsa"

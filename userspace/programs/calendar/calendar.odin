@@ -1,12 +1,12 @@
 /*
 A calendar: a month, the events of a day beside it, and a text file for them. Services 41
 
-  cal.odin     what is chosen, and the keys
-  events.odin  the lines of the file, and which days they mean
-  store.odin   the file
-  view.odin    the window
+  calendar.odin  what is chosen, and the keys
+  events.odin    the lines of the file, and which days they mean
+  store.odin     the file
+  view.odin      the window
 */
-package cal
+package calendar
 
 import "lib:app"
 import "lib:fmt"
@@ -47,7 +47,7 @@ g_strange_text: ui.Phrase
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "cal")
+	app.open(start, "calendar")
 	g_day = today()
 	events_reload()
 	for {
