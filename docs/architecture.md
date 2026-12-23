@@ -12,6 +12,8 @@ Three rules follow from it.
 2. **Standards before devices.** A driver is written for NVMe, xHCI or HD Audio, not for one vendor's part, wherever a standard exists.
 3. **No borrowed code in the kernel.** It imports `base:runtime` and `base:intrinsics` and nothing else. The host program in `meta/` may use Odin's `core` library.
 
+**QEMU first, real machines later.** While this is a prototype it is built for QEMU and tried nowhere else, and the only network card it can drive is virtio. The goal is to be useful on real hardware. So nothing relies on QEMU where a standard exists, and a driver for a real card can take the place of the virtio one without a change to the programs above it.
+
 Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, and running on everything.
 
 ## Today

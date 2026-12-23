@@ -16,7 +16,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **2.2** The kernel keeps tasks apart and counts handles. It knows no files, windows or names (Kernel ABI 1.2).
 - **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but those for requests and for the signed list, and reads files only through the services. From the volume of the system it takes only what is signed (5.1).
 - **2.4** The services are trusted with what they serve and no more. `exfat` can spoil its volume, `net` can lie about a page, and `wm` sees every key and picture. None of them can reach what the others have.
-- **2.5** The drivers are in the kernel, which is the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
+- **2.5** The drivers are in the kernel, as most are in Linux and Windows. That is simpler and faster than a program for each, and the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
 
 ## 3 Authority
 
