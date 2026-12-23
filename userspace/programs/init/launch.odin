@@ -110,6 +110,7 @@ App :: struct {
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
+	cells:   [2]u16, // enough for its window, in characters. It floats then. Services 5.18
 	keeps:   string, // a folder that it can write to, on one volume
 	screen:  bool, // no window: it gets a picture of the screen
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
@@ -129,12 +130,12 @@ APPS := [ipc.App]App {
 	.Chess      = {name = "chess", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
-	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},
+	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power}, chooses = true},
 	.Calendar   = {name = "calendar", kind = .Program, keeps = "calendar"},
-	.Calc       = {name = "calc", kind = .Program, grants = {.Clipboard}},
-	.Clock      = {name = "clock", kind = .Program, grants = {.Audio}},
+	.Calc       = {name = "calc", kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
+	.Clock      = {name = "clock", kind = .Program, cells = {64, 26}, grants = {.Audio}},
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
-	.Glyphs     = {name = "glyphs", kind = .Program, grants = {.Clipboard}},
+	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}},
 	.Maps       = {name = "maps", kind = .Program, keeps = "maps"},
 	.Storage    = {name = "storage", kind = .Program, folders = true},
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
@@ -191,7 +192,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.records {
 		recorder_connect(number, app.keeps) or_return
 	}
-	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay)
+	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay, app.cells)
 }
 
 // The file with the settings, the pictures for behind the windows, the volume of all, and how the network is.

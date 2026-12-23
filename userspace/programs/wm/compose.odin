@@ -41,6 +41,9 @@ compose_tile_only :: proc "contextless" (r: Rect) -> bool {
 		if g_where[w] != g_workspace || draw.is_empty(wr) || draw.intersect(draw.inset(wr, -BORDER), r) != r {
 			continue
 		}
+		if floats_cover(w, r) {
+			return false
+		}
 		if draw.is_empty(draw.intersect(wr, r)) {
 			draw.fill(draw.surface(g_pixels, int(g_known.pitch), g_screen.w, g_screen.h), r, border_color(w))
 			return true
@@ -71,17 +74,9 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	wallpaper_draw(to)
 	bar_show(to)
 	if g_workspace_under != g_workspace {
-		for _, w in g_rect {
-			if w != g_overlay && g_where[w] == g_workspace_under {
-				window_draw(to, w, 0)
-			}
-		}
+		workspace_draw(to, g_workspace_under)
 	}
-	for _, w in g_rect {
-		if w != g_overlay && g_where[w] == g_workspace {
-			window_draw(to, w, 0)
-		}
-	}
+	workspace_draw(to, g_workspace)
 	if g_overlay >= 0 {
 		window_draw(to, g_overlay, theme.RADIUS)
 	}
@@ -89,6 +84,20 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS)
 	}
 	toasts_draw(to)
+}
+
+workspace_draw :: proc "contextless" (to: draw.Surface, workspace: int) {
+	for _, w in g_rect {
+		if w != g_overlay && !g_floats[w] && g_where[w] == workspace {
+			window_draw(to, w, 0)
+		}
+	}
+	for w in g_stack[:g_stack_count] {
+		if g_where[w] == workspace && !draw.is_empty(g_rect[w]) {
+			shadow_draw(to, draw.inset(g_rect[w], -BORDER))
+			window_draw(to, w, 0)
+		}
+	}
 }
 
 border_color :: proc "contextless" (w: int) -> u32 {
@@ -108,14 +117,9 @@ window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
 	} else {
 		draw.stroke(to, around, BORDER, color)
 	}
-	t := g_windows[w].shared
-	width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
-	height := int(min(intrinsics.volatile_load(&t.drawn_height), u32(g_screen.h)))
-	if width * height > g_windows[w].pixels {
-		width = 0 // that is a lie
-	}
-	if width < r.w || height < r.h { // it has not drawn at this size yet
+	picture := window_picture(w)
+	if picture.clip.w < r.w || picture.clip.h < r.h { // it has not drawn at this size yet
 		draw.rounded_rect(to, r, radius - BORDER, theme.BG)
 	}
-	draw.blit(to, r.x, r.y, draw.surface(ipc.pixels(t), width, width, height), {0, 0, r.w, r.h}, radius - BORDER)
+	draw.blit(to, r.x, r.y, picture, {0, 0, r.w, r.h}, radius - BORDER)
 }

@@ -1,0 +1,265 @@
+package wm
+
+import "base:intrinsics"
+import "lib:draw"
+import "lib:ipc"
+import "lib:sys"
+
+// Windows above the tiles of their workspace, each where the user has put it. Services 5.18
+
+// Our choices, pixels but for the first two
+FLOAT_COLUMNS :: 20 // that a window keeps
+FLOAT_ROWS    :: 6
+FLOAT_IN_SIGHT :: 64 // of each, so that it can be pulled back
+FLOAT_STEP    :: 40 // of a key
+SHADOW        :: 14
+SHADOW_DARK   :: 88 // of 256, right at the border
+
+g_floats: [WINDOWS]bool
+g_place:  [WINDOWS]Rect // of the picture, as wished. It stays while the window is a tile
+g_used:   [WINDOWS]u64 // rises, for who had the keys last
+g_level:  [WINDOWS]u64 // the same, for who is above whom
+g_uses:   u64
+g_stack:  [WINDOWS]int // all that float, the lowest first
+g_stack_count: int
+g_drag: struct {
+	window:     int, // -1: none
+	sides:      [2]int, // that move with the pointer: -1 left or top, 1 right or bottom, 0 none. Both 0: it moves
+	from:       [2]int, // where the button went down
+	place:      Rect, // before
+}
+
+workspace_used :: proc "contextless" (workspace: int) -> bool {
+	if g_root[workspace] != 0 {
+		return true
+	}
+	for w in g_stack[:g_stack_count] {
+		if g_where[w] == workspace {
+			return true
+		}
+	}
+	return false
+}
+
+// Who had the keys last in a workspace, but for one; or -1.
+window_recent :: proc "contextless" (workspace, but: int) -> int {
+	best := -1
+	for w, i in g_windows {
+		if w.shared != nil && i != but && i != g_overlay && g_where[i] == workspace && (best < 0 || g_used[i] > g_used[best]) {
+			best = i
+		}
+	}
+	return best
+}
+
+use_know :: proc "contextless" (w: int) {
+	g_uses += 1
+	g_used[w] = g_uses
+}
+
+stack_make :: proc "contextless" () {
+	g_stack_count = 0
+	for floats, w in g_floats {
+		if !floats || g_windows[w].shared == nil {
+			continue
+		}
+		at := g_stack_count
+		for at > 0 && g_level[g_stack[at - 1]] > g_level[w] {
+			g_stack[at] = g_stack[at - 1]
+			at -= 1
+		}
+		g_stack[at] = w
+		g_stack_count += 1
+	}
+}
+
+// Puts a window above all others that float.
+window_raise :: proc "contextless" (w: int) {
+	if w < 0 || !g_floats[w] || (g_stack_count > 0 && g_stack[g_stack_count - 1] == w) {
+		return
+	}
+	g_uses += 1
+	g_level[w] = g_uses
+	stack_make()
+	dirty_add(float_around(g_rect[w]))
+}
+
+// Moves the keys to a window, and shows all of it.
+focus_go :: proc "contextless" (w: int) {
+	focus(w)
+	window_raise(w)
+}
+
+float_around :: proc "contextless" (r: Rect) -> Rect {
+	return {} if draw.is_empty(r) else draw.inset(r, -BORDER - SHADOW)
+}
+
+// In the middle, a little further each time.
+place_middle :: proc "contextless" (w, h, workspace: int) -> Rect {
+	a := area(workspace)
+	away := (g_stack_count % 6) * 24 // our choice
+	return {a.x + max(a.w - w, 0) / 2 + away, a.y + max(a.h - h, 0) / 2 + away, w, h}
+}
+
+// What a window gets of its wish on this screen.
+place_fit :: proc "contextless" (w: int) -> Rect {
+	r, a := g_place[w], draw.inset(area(g_where[w]), BORDER)
+	r.w = clamp(r.w, min(FLOAT_COLUMNS * g_text.width, a.w), a.w)
+	r.h = clamp(r.h, min(FLOAT_ROWS * g_text.height, a.h), a.h)
+	r.x = clamp(r.x, a.x + FLOAT_IN_SIGHT - r.w, a.x + a.w - FLOAT_IN_SIGHT)
+	r.y = clamp(r.y, a.y, a.y + a.h - FLOAT_IN_SIGHT)
+	return r
+}
+
+// Shows it where it was put.
+float_place :: proc "contextless" (w: int, r: Rect) {
+	g_place[w] = r
+	g_place[w] = place_fit(w)
+	if g_full[g_where[w]] != .None || draw.is_empty(g_rect[w]) || g_rect[w] == g_place[w] {
+		return
+	}
+	dirty_add(float_around(g_rect[w]))
+	g_rect[w] = g_place[w]
+	dirty_add(float_around(g_rect[w]))
+	size_tell(w)
+}
+
+float_toggle :: proc "contextless" (w: int) {
+	if w < 0 {
+		return
+	}
+	workspace := g_where[w]
+	tile_remove(w)
+	g_floats[w] = !g_floats[w]
+	if g_floats[w] && draw.is_empty(g_place[w]) {
+		a := area(workspace)
+		g_place[w] = place_middle(a.w * 3 / 5, a.h * 3 / 5, workspace) // our choice
+	}
+	tile_add(w, workspace)
+	arrange()
+}
+
+// Tells a window its size.
+size_tell :: proc "contextless" (w: int) {
+	t := g_windows[w].shared
+	width, height := u32(g_rect[w].w), u32(g_rect[w].h)
+	if t.width != width || t.height != height || t.text_size != u32(g_text.size) {
+		t.text_size, t.width, t.height = u32(g_text.size), width, height
+		sys.event_raise(g_windows[w].peer)
+	}
+}
+
+// -- With the mouse and Super --
+
+// The left button moves, any other pulls the sides that are nearest.
+drag_begin :: proc "contextless" (w: int, button: u8) {
+	focus_go(w)
+	r := g_rect[w]
+	g_drag = {window = w, from = g_pointer, place = r}
+	if button == 1 {
+		return
+	}
+	at := [2]int{(g_pointer.x - r.x) * 3 / max(r.w, 1), (g_pointer.y - r.y) * 3 / max(r.h, 1)} // thirds
+	g_drag.sides = {clamp(at.x - 1, -1, 1), clamp(at.y - 1, -1, 1)}
+	if g_drag.sides == {} {
+		g_drag.sides = {-1 if g_pointer.x < r.x + r.w / 2 else 1, -1 if g_pointer.y < r.y + r.h / 2 else 1}
+	}
+}
+
+drag_move :: proc "contextless" () {
+	d := &g_drag
+	if g_windows[d.window].shared == nil || !g_floats[d.window] || g_where[d.window] != g_workspace {
+		d.window = -1
+		return
+	}
+	by := g_pointer - d.from
+	r := d.place
+	if d.sides == {} {
+		r.x, r.y = r.x + by.x, r.y + by.y
+	}
+	// The other side stays, also at the least size.
+	least := [2]int{FLOAT_COLUMNS * g_text.width, FLOAT_ROWS * g_text.height}
+	switch d.sides.x {
+	case 1: r.w = max(r.w + by.x, least.x)
+	case -1:
+		r.w = max(r.w - by.x, least.x)
+		r.x = d.place.x + d.place.w - r.w
+	}
+	switch d.sides.y {
+	case 1: r.h = max(r.h + by.y, least.y)
+	case -1:
+		r.h = max(r.h - by.y, least.y)
+		r.y = d.place.y + d.place.h - r.h
+	}
+	float_place(d.window, r)
+}
+
+// -- Without it --
+
+// The nearest window whose middle is in a direction, or -1.
+window_toward :: proc "contextless" (w: int, direction: [2]int) -> int {
+	best, least := -1, max(int)
+	if w < 0 {
+		return best
+	}
+	middle :: proc "contextless" (r: Rect) -> [2]int {
+		return {r.x + r.w / 2, r.y + r.h / 2}
+	}
+	for r, i in g_rect {
+		if i == w || i == g_overlay || g_where[i] != g_where[w] || draw.is_empty(r) {
+			continue
+		}
+		by := middle(r) - middle(g_rect[w])
+		along := by.x * direction.x + by.y * direction.y
+		across := abs(by.x * direction.y) + abs(by.y * direction.x)
+		if along > 0 && along + 2 * across < least {
+			best, least = i, along + 2 * across
+		}
+	}
+	return best
+}
+
+// -- Drawing --
+
+// Whether a window, or its shadow, is above another one in some part of the screen.
+floats_cover :: proc "contextless" (below: int, r: Rect) -> bool {
+	for w in g_stack[:g_stack_count] {
+		if w != below && (!g_floats[below] || g_level[w] > g_level[below]) && !draw.is_empty(draw.intersect(float_around(g_rect[w]), r)) {
+			return true
+		}
+	}
+	return false
+}
+
+shadow_draw :: proc "contextless" (to: draw.Surface, around: Rect) {
+	r := draw.intersect(to.clip, draw.inset(around, -SHADOW))
+	for y in r.y ..< r.y + r.h {
+		down := max(around.y - y, y - around.y - around.h + 1, 0)
+		row := to.pixels[y * to.pitch:]
+		for x := r.x; x < r.x + r.w; x += 1 {
+			away := max(around.x - x, x - around.x - around.w + 1, down)
+			if away <= 0 {
+				x = around.x + around.w - 1 // the window is there
+				continue
+			}
+			if away >= SHADOW {
+				continue
+			}
+			left := u32(SHADOW - away)
+			keep := 256 - SHADOW_DARK * left * left / (SHADOW * SHADOW)
+			pixel := row[x]
+			row[x] = (pixel & 0xFF00FF) * keep >> 8 & 0xFF00FF | (pixel & 0x00FF00) * keep >> 8 & 0x00FF00
+		}
+	}
+}
+
+// The picture of a window, as large as it has drawn it. Empty if what it says of that cannot be.
+window_picture :: proc "contextless" (w: int) -> draw.Surface {
+	t := g_windows[w].shared
+	width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
+	height := int(min(intrinsics.volatile_load(&t.drawn_height), u32(g_screen.h)))
+	if width * height > g_windows[w].pixels {
+		width = 0
+	}
+	return draw.surface(ipc.pixels(t), width, width, height)
+}

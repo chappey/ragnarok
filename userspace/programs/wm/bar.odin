@@ -148,7 +148,7 @@ bar_read :: proc "contextless" () -> Bar {
 		b.recording, b.replaying = bool(intrinsics.volatile_load(&c.status.recording)), bool(intrinsics.volatile_load(&c.status.replaying))
 	}
 	for &used, i in b.used {
-		used = g_root[i] != 0
+		used = workspace_used(i)
 	}
 	if g_telemetry != nil {
 		if b.second != g_bar_shown.second {

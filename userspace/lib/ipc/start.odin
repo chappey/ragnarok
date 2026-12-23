@@ -92,6 +92,7 @@ Message :: struct {
 	using _:    struct #raw_union {
 		volume: u32, // Files: the number of the partition
 		code:   u32, // Ended: the one in its Start, and never 0 if it failed
+		cells:  [2]u16, // Window, to the window manager: characters across and down that are enough. 0: as many as there are
 	},
 	writable:   b32, // Files. Audio, to the service: the client can set the volume of all. Net, to the service: it can do more than ask for Status
 	single:     b32, // Files, to the service: `text` is one file and not a folder

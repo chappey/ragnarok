@@ -29,6 +29,7 @@ Row :: enum {
 	None,
 	Theme,
 	Font,
+	Floating,
 	Wallpaper,
 	Volume,
 	Mute,
@@ -98,7 +99,7 @@ section :: proc "contextless" () -> Section {
 }
 
 rows_of :: proc "contextless" (s: Section) -> []Row {
-	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Wallpaper}
+	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Floating, .Wallpaper}
 	@(static, rodata) audio := [?]Row{.Volume, .Mute, .Chime}
 	@(static, rodata) input := [?]Row{.Repeat_First, .Repeat_Next, .Mouse, .Typing}
 	@(static, rodata) clock := [?]Row{.Offset, .Hours}
@@ -187,6 +188,7 @@ row_change :: proc "contextless" (row: Row, by: int) {
 	case .Mouse:        s.mouse_percent = step(s.mouse_percent, by * MOUSE_STEP, settings.MOUSE_PERCENT)
 	case .Offset:       s.utc_offset_min = step(s.utc_offset_min, by * OFFSET_STEP, settings.UTC_OFFSET)
 	case .Hours:        s.hour_24 = !s.hour_24
+	case .Floating:     s.small_float = !s.small_float
 	case .Volume:       volume_wish(g_volume + by * VOLUME_STEP)
 	case .Mute:         mute_toggle()
 	}
@@ -210,9 +212,9 @@ step :: proc "contextless" (value, by: int, range: [2]int) -> int {
 
 row_press :: proc "contextless" (row: Row) {
 	#partial switch row {
-	case .Theme, .Hours, .Mute: row_change(row, 1)
-	case .Chime:                chime_play()
-	case .Restart, .Power_Off:  g_asks = row
+	case .Theme, .Floating, .Hours, .Mute: row_change(row, 1)
+	case .Chime:                           chime_play()
+	case .Restart, .Power_Off:             g_asks = row
 	}
 }
 

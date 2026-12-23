@@ -50,6 +50,11 @@ handle :: proc "contextless" (event: ipc.Event) {
 			handle_keybind(event.code)
 			return
 		}
+		alt := g_typing.modifiers & ALT != 0
+		if event.down && event.code == KEY_TAB && alt && g_overlay < 0 {
+			switcher_step(g_typing.modifiers & SHIFT != 0)
+			return
+		}
 		key := keys.take(&g_typing, event.code, event.down, ipc.now_us())
 		if g_snip != .Off {
 			if key == keys.ESCAPE {
@@ -61,6 +66,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			g_engaged = -1
 		} else if event.down && g_menu == .None {
 			g_engaged = key_window()
+		}
+		if g_menu == .Switch && alt && g_typing.modifiers & ALT == 0 {
+			switcher_choose()
+			return
 		}
 		if g_menu != .None {
 			menu_key(key)
@@ -79,6 +88,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			snip_move()
 			return
 		}
+		if g_drag.window >= 0 {
+			drag_move()
+			return
+		}
 		if g_menu != .None {
 			menu_pointer(event)
 			return
@@ -93,12 +106,27 @@ handle :: proc "contextless" (event: ipc.Event) {
 			snip_button(event)
 			return
 		}
+		if g_drag.window >= 0 {
+			if g_held == 0 {
+				g_drag.window = -1
+			}
+			return
+		}
 		if toast_button(event) {
 			return
 		}
 		if g_menu != .None {
 			menu_pointer(event)
 			return
+		}
+		if at := window_at(g_pointer); event.down && at >= 0 && g_floats[at] && g_overlay < 0 {
+			if g_typing.modifiers & SUPER != 0 {
+				if g_full[g_workspace] == .None {
+					drag_begin(at, event.code)
+				}
+				return
+			}
+			focus_go(at)
 		}
 		if event.down && captor() < 0 {
 			bar_click(g_pointer, event.code)
@@ -210,7 +238,9 @@ handle_keybind :: proc "contextless" (key: u8) {
 	case KEY_BRACKET_LEFT:  workspace_switch((g_workspace_under + WORKSPACES - 1) % WORKSPACES)
 	case KEY_BRACKET_RIGHT: workspace_switch((g_workspace_under + 1) % WORKSPACES)
 	case KEY_V:
-		if shift && menu != .Clipboard {
+		if !shift {
+			float_toggle(w)
+		} else if menu != .Clipboard {
 			menu_show(.Clipboard)
 		}
 	case KEY_N:
@@ -240,6 +270,14 @@ direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
 	case KEY_K: direction = {0, -1}
 	case KEY_L: direction = {1, 0}
 	}
+	if w >= 0 && g_floats[w] && (control || shift) {
+		r, by := g_place[w], direction * FLOAT_STEP
+		float_place(w, {r.x, r.y, r.w + by.x, r.h + by.y} if control else {r.x + by.x, r.y + by.y, r.w, r.h})
+		if g_repeat_us == 0 {
+			g_repeat_key, g_repeat_us = key, ipc.now_us() + 400_000 // our choice
+		}
+		return
+	}
 	if control {
 		tile_resize(w, direction)
 		if g_repeat_us == 0 {
@@ -247,7 +285,10 @@ direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
 		}
 		return
 	}
-	to := neighbor(w, direction)
+	to := neighbor(w, direction) if w >= 0 && !g_floats[w] else -1
+	if to < 0 && !shift {
+		to = window_toward(w, direction)
+	}
 	if to < 0 {
 		return
 	}
@@ -255,6 +296,6 @@ direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
 		tiles_swap(w, to)
 		arrange()
 	} else {
-		focus(to)
+		focus_go(to)
 	}
 }

@@ -10,6 +10,7 @@ import "lib:ui"
 
 Menu :: enum {
 	None,
+	Switch, // see switcher_step
 	Power,
 	Clipboard,
 	Notes,
@@ -17,7 +18,7 @@ Menu :: enum {
 }
 
 MENU_COLUMNS :: 64
-MENU_ROWS    :: 27
+MENU_ROWS    :: 30
 
 g_menu: Menu
 g_menu_list: ui.List
@@ -43,6 +44,9 @@ g_keybinds := [?]string{
 	"Super+F                full screen",
 	"Super+Shift+F          maximize",
 	"Super+O                turn the split",
+	"Super+V                float, or back to the tiles",
+	"Super+left, right drag move or resize a floating window",
+	"Alt+Tab                switch windows (Shift: back)",
 	"Super+H J K L          move the focus",
 	"Super+Shift+H J K L    swap windows",
 	"Super+Ctrl+H J K L     resize",
@@ -74,7 +78,7 @@ menu_height :: proc "contextless" (rows: int) -> int {
 
 menu_rows :: proc "contextless" () -> int {
 	switch g_menu {
-	case .None:
+	case .None, .Switch:
 	case .Power:     return len(g_power)
 	case .Clipboard: return g_clip_count
 	case .Notes:     return g_told_count
@@ -107,6 +111,15 @@ menu_close :: proc "contextless" () {
 }
 
 menu_key :: proc "contextless" (key: keys.Key) {
+	if g_menu == .Switch {
+		switch key {
+		case keys.ESCAPE, keys.ALT | keys.ESCAPE: menu_close()
+		case '\n':                                switcher_choose()
+		case keys.LEFT, keys.ALT | keys.LEFT:     switcher_step(true)
+		case keys.RIGHT, keys.ALT | keys.RIGHT:   switcher_step(false)
+		}
+		return
+	}
 	switch key {
 	case keys.ESCAPE, 'q': menu_close()
 	case 'c', 'd':
@@ -144,6 +157,10 @@ menu_pointer :: proc "contextless" (event: ipc.Event) {
 }
 
 menu_choose :: proc "contextless" () {
+	if g_menu == .Switch {
+		switcher_choose()
+		return
+	}
 	menu, at := g_menu, g_menu_list.picked
 	menu_close()
 	#partial switch menu {
@@ -158,6 +175,9 @@ menu_choose :: proc "contextless" () {
 
 // Returns whether a row was clicked that stands for something.
 menu_draw :: proc "contextless" () -> bool {
+	if g_menu == .Switch {
+		return switcher_draw()
+	}
 	c := &g_menu_ui
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
 	defer ui.end(c)
@@ -165,7 +185,7 @@ menu_draw :: proc "contextless" () -> bool {
 	draw.fill(c.surface, area, theme.ACCENT)
 	draw.rounded_rect(c.surface, draw.inset(area, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds"}
+	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds"}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
@@ -191,7 +211,7 @@ menu_draw :: proc "contextless" () -> bool {
 		text: string
 		told: ui.Phrase
 		switch g_menu {
-		case .None:
+		case .None, .Switch:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)

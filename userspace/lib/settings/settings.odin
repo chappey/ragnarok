@@ -16,6 +16,7 @@ Settings :: struct {
 	wallpaper:       [512]u8, // such as "0:/WALLPAPERS/CARINA.PNG"; empty: the one of the system
 	wallpaper_count: int,
 	font_percent:    int, // of the size that suits the screen
+	small_float:     bool, // windows that need little room are above the tiles
 	repeat_first_ms: int,
 	repeat_next_ms:  int,
 	mouse_percent:   int, // how far the pointer goes
@@ -35,6 +36,7 @@ Capture :: struct {
 
 DEFAULT :: Settings { // our choice, all of them
 	font_percent    = 100,
+	small_float     = true,
 	repeat_first_ms = 400,
 	repeat_next_ms  = 33,
 	mouse_percent   = 100,
@@ -77,6 +79,10 @@ read :: proc "contextless" (text: string) -> Settings {
 					number_set(&s.font_percent, percent, FONT_PERCENT)
 				}
 			}
+		case "windows":
+			switch key {
+			case "small_float": s.small_float = ini.parse_bool(value) or_else s.small_float
+			}
 		case "input":
 			switch key {
 			case "repeat_delay_ms":   number_read(&s.repeat_first_ms, value, REPEAT_FIRST)
@@ -109,6 +115,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
 	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
 	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
+	ini.put(&w, "windows", "small_float", "true" if s.small_float else "false") or_return
 	ini.put(&w, "input", "repeat_delay_ms", fmt.bprintf(buffer[:], "%i", s.repeat_first_ms)) or_return
 	ini.put(&w, "input", "repeat_rate_ms", fmt.bprintf(buffer[:], "%i", s.repeat_next_ms)) or_return
 	ini.put(&w, "input", "mouse_sensitivity", fmt.bprintf(buffer[:], "%i", s.mouse_percent)) or_return

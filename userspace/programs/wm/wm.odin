@@ -46,6 +46,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("There is no font")
 	}
 	g_telemetry, g_counters = ipc.telemetry_map(), ipc.desktop_map({.Read, .Write})
+	g_drag.window = -1
 	for g_display == nil || g_pixels == nil { // first of all, as windows need places on it
 		m, ok := ipc.message_pop()
 		if !ok {
@@ -190,6 +191,10 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 		} else {
 			workspace := SCRATCH if g_scratch_until_us > ipc.now_us() else g_workspace
 			g_scratch_until_us = 0
+			if m.cells.x > 0 && g_settings.small_float {
+				g_floats[i] = true
+				g_place[i] = place_middle(int(m.cells.x) * g_text.width, int(m.cells.y) * g_text.height, workspace)
+			}
 			tile_add(i, workspace)
 			workspace_switch(workspace)
 		}
@@ -233,6 +238,14 @@ window_remove :: proc "contextless" (i: int) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w^ = {}
+	g_floats[i], g_place[i] = false, {}
+	stack_make()
+	if g_drag.window == i {
+		g_drag.window = -1
+	}
+	if g_menu == .Switch {
+		switcher_draw()
+	}
 	arrange()
 }
 
@@ -359,7 +372,7 @@ app_open :: proc "contextless" (app: ipc.App) {
 
 // Shows the scratchpad, or hides it. An empty one gets a terminal.
 scratch_toggle :: proc "contextless" () {
-	if g_workspace != SCRATCH && g_root[SCRATCH] == 0 {
+	if g_workspace != SCRATCH && !workspace_used(SCRATCH) {
 		g_scratch_until_us = ipc.now_us() + 5_000_000 // our choice
 		app_open(.Terminal)
 	} else {
@@ -440,7 +453,7 @@ window_go :: proc "contextless" (id: u32) {
 	for w, i in g_windows {
 		if w.shared != nil && w.id == id && i != g_overlay {
 			workspace_switch(g_where[i])
-			focus(i)
+			focus_go(i)
 		}
 	}
 }
@@ -523,6 +536,7 @@ focus :: proc "contextless" (w: int) {
 	}
 	focus_leave()
 	g_focus[g_workspace] = w
+	use_know(w)
 	focus_enter()
 	if g_full[g_workspace] == .None {
 		border_dirty(old)

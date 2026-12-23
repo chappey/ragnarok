@@ -70,6 +70,11 @@ appearance_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_number(&text, u64(g_settings.font_percent))
 	ui.phrase_add(&text, "%")
 	slider_draw(c, area, .Font, "Size of text", &g_settings.font_percent, settings.FONT_PERCENT, FONT_STEP, &text)
+	r = row_draw(c, area, .Floating, "Small apps float")
+	if on, chosen := switch_draw(c, &r, g_settings.small_float); chosen {
+		g_settings.small_float = on
+		file_save()
+	}
 	row_draw(c, area, .Wallpaper, "Wallpaper", alone = true)
 	rows, click := ui.list(c, area^, &g_pictures)
 	for place, i in ui.list_row(&rows) {

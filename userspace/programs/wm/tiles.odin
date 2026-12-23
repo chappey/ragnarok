@@ -46,7 +46,7 @@ g_rect:  [WINDOWS]Rect // of its picture on the screen; empty if it is not shown
 
 // The window with the keys, or -1.
 focused :: proc "contextless" () -> int {
-	return g_focus[g_workspace] if g_root[g_workspace] != 0 else -1
+	return g_focus[g_workspace] if workspace_used(g_workspace) else -1
 }
 
 node_new :: proc "contextless" (node: Node) -> int {
@@ -71,16 +71,22 @@ node_replace :: proc "contextless" (from, to, workspace: int) {
 	}
 }
 
-// Splits the tile that has the focus there, and takes it.
+// Splits the tile that has the focus there, and takes it. One that floats only comes up above the others.
 tile_add :: proc "contextless" (w, workspace: int) {
 	if workspace == g_workspace {
 		focus_leave()
 	}
-	leaf := node_new({window = w})
-	if g_root[workspace] == 0 {
+	leaf := 0 if g_floats[w] else node_new({window = w})
+	if leaf == 0 {
+		g_uses += 1
+		g_level[w] = g_uses
+	} else if g_root[workspace] == 0 {
 		g_root[workspace] = leaf
 	} else {
 		old := g_leaf[g_focus[workspace]]
+		if old == 0 { // that one floats
+			old = leaf_first(g_root[workspace])
+		}
 		node_arrange(g_root[workspace], area(workspace)) // it may not be on show
 		r := g_nodes[old].rect
 		above := node_new({stacked = r.w < r.h, share = 500})
@@ -90,7 +96,9 @@ tile_add :: proc "contextless" (w, workspace: int) {
 	}
 	g_leaf[w] = leaf
 	g_where[w] = workspace
+	stack_make()
 	g_focus[workspace] = w
+	use_know(w)
 	g_full[workspace] = .None
 	send(w, {kind = .Blur}) // it may remember keys from before we started again
 	if workspace == g_workspace {
@@ -98,32 +106,43 @@ tile_add :: proc "contextless" (w, workspace: int) {
 	}
 }
 
+leaf_first :: proc "contextless" (node: int) -> int {
+	node := node
+	for g_nodes[node].child[0] != 0 {
+		node = g_nodes[node].child[0]
+	}
+	return node
+}
+
 // Its neighbor in the tree gets the place, and the focus if it had that.
 tile_remove :: proc "contextless" (w: int) {
 	leaf, workspace := g_leaf[w], g_where[w]
-	if leaf == 0 {
-		return // it was above the tiles
+	if leaf == 0 && !g_floats[w] {
+		return // it was the overlay
 	}
 	had := g_focus[workspace] == w
 	if had && workspace == g_workspace {
 		focus_leave()
 	}
-	above := g_nodes[leaf].parent
-	if above == 0 {
+	if had {
+		g_focus[workspace] = window_recent(workspace, w) // -1 if there is none, and then nobody asks
+	}
+	if above := g_nodes[leaf].parent; leaf == 0 {
+		dirty_add(float_around(g_rect[w]))
+	} else if above == 0 {
 		g_root[workspace] = 0
 	} else {
 		child := g_nodes[above].child
 		other := child[1] if child[0] == leaf else child[0]
 		node_replace(above, other, workspace)
 		g_nodes[above] = {}
-		for g_nodes[other].child[0] != 0 {
-			other = g_nodes[other].child[0]
-		}
 		if had {
-			g_focus[workspace] = g_nodes[other].window
+			g_focus[workspace] = g_nodes[leaf_first(other)].window
 		}
 	}
-	g_nodes[leaf] = {}
+	if leaf != 0 {
+		g_nodes[leaf] = {}
+	}
 	g_leaf[w], g_rect[w] = 0, {}
 	if had {
 		g_full[workspace] = .None
@@ -164,7 +183,7 @@ area :: proc "contextless" (workspace: int) -> Rect {
 
 // Works out where everything is, and tells the windows their size.
 arrange :: proc "contextless" () {
-	if g_workspace >= WORKSPACES && g_root[g_workspace] == 0 { // its last window has gone
+	if g_workspace >= WORKSPACES && !workspace_used(g_workspace) { // its last window has gone
 		g_workspace = g_workspace_under
 		focus_enter()
 	}
@@ -184,15 +203,11 @@ arrange :: proc "contextless" () {
 		if t == nil || r.w <= 0 {
 			continue
 		}
-		width, height := u32(r.w), u32(r.h)
 		if wanted := settings.preferences(&g_settings); t.preferences != wanted {
 			t.preferences = wanted
 			sys.event_raise(g_windows[i].peer)
 		}
-		if t.width != width || t.height != height || t.text_size != u32(g_text.size) {
-			t.text_size, t.width, t.height = u32(g_text.size), width, height
-			sys.event_raise(g_windows[i].peer)
-		}
+		size_tell(i)
 	}
 	g_bar_shown = {}
 	dirty_add(g_screen)
@@ -200,12 +215,20 @@ arrange :: proc "contextless" () {
 
 // Gives the windows of one workspace their places.
 workspace_arrange :: proc "contextless" (workspace: int) {
-	if g_root[workspace] == 0 {
+	if !workspace_used(workspace) {
 		return
 	}
 	w := g_focus[workspace]
 	switch g_full[workspace] {
-	case .None: node_arrange(g_root[workspace], area(workspace))
+	case .None:
+		if g_root[workspace] != 0 {
+			node_arrange(g_root[workspace], area(workspace))
+		}
+		for float in g_stack[:g_stack_count] {
+			if g_where[float] == workspace {
+				g_rect[float] = place_fit(float)
+			}
+		}
 	case .Fullscreen:
 		g_rect[w] = g_screen
 		g_bar.w = 0
@@ -249,7 +272,7 @@ workspace_switch :: proc "contextless" (workspace: int) {
 special_toggle :: proc "contextless" (workspace: int) {
 	if g_workspace == workspace {
 		workspace_switch(g_workspace_under)
-	} else if g_root[workspace] != 0 {
+	} else if workspace_used(workspace) {
 		workspace_switch(workspace)
 	}
 }
@@ -271,7 +294,7 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 	}
 	a := g_rect[w]
 	for b, i in g_rect {
-		if i == w || i == g_overlay || g_where[i] != g_where[w] || b.w <= 0 {
+		if i == w || i == g_overlay || g_floats[i] || g_where[i] != g_where[w] || b.w <= 0 {
 			continue
 		}
 		shared, gap: int
@@ -292,6 +315,11 @@ neighbor :: proc "contextless" (w: int, direction: [2]int) -> int {
 window_at :: proc "contextless" (p: [2]int) -> int {
 	if g_overlay >= 0 && draw.contains(g_rect[g_overlay], p) {
 		return g_overlay
+	}
+	#reverse for w in g_stack[:g_stack_count] {
+		if g_where[w] == g_workspace && draw.contains(draw.inset(g_rect[w], -BORDER if g_rect[w].w > 0 else 0), p) {
+			return w
+		}
 	}
 	for r, i in g_rect {
 		if g_where[i] == g_workspace && i != g_overlay && draw.contains(r, p) {

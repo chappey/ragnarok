@@ -65,10 +65,10 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 | `` ` `` | Toggle scratchpad | Move window to scratchpad | |
 | `F` | Fullscreen | Maximize (keep bar) | |
 | `O` | Toggle split orientation | | |
-| `H J K L` | Move focus | Swap windows | Resize split |
+| `V` | Float, or back to the tiles (5.18) | Open clipboard history | |
+| `H J K L` | Move focus | Swap windows, or move a floating one | Resize split, or a floating window |
 | `1`–`9`, `0` | Switch workspace | Move window to workspace | |
 | `Tab`, `[`, `]` | Previous / adjacent workspace | | |
-| `V` | | Open clipboard history | |
 | `N` | Open notification history (5.17) | Do not disturb | |
 | `Escape`, `/` | Power menu, keybinding help | | |
 
@@ -80,11 +80,13 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `maps`, `storage`, `paint`, `view`, `read`, `record`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
-- **5.13 Left out:** Animations, alpha transparency, and floating windows.
+- **5.13 Left out:** Animations and alpha transparency.
 - **5.14 Frame counters:** `wm` publishes frame count, flushed pixels, last/max compose time, and GPU flush wait in read-only telemetry memory, alongside each window's self-reported draw stats (Security 3.15). `perf` prints these alongside kernel CPU/IRQ stats without waking `wm`.
 - **5.15 Mouse capture:** Clients set `captures` in their `Window` struct. `wm` honors it only while the window has focus and after a key/click inside it: hides cursor, locks position, and sends `Motion_Relative`. `Super` or focus loss revokes capture until the next in-window gesture (see [interfaces.md](interfaces.md) 3).
 - **5.16 Choosing a part of the screen:** After `Super+Shift+S` everything outside of what the mouse pulls over is darker, with the size beside the pointer. Letting go saves that part; Escape, another button, a keybind, or a click that does not move ends it with nothing saved. Meanwhile no program gets keys or the mouse. The border and the darkness are drawn on the way to the display and are no part of the desktop, so no picture has them. What was saved is said as for any app that ends (5.17).
 - **5.17 Notifications:** A program calls `window_note` for what its user should know wherever they are: `clock` when a timer is over, `calendar` for the events of today and when one begins, `record` and `files` when a file is ready. A started app that has ended is quoted with its last status, so `screenshot` tells the path. `wm` shows up to 4 toasts at the top right for 5 s each, at most 2 of one window. A click goes to that window, another button only ends the toast. The last 24 are in a list, where Enter goes to the window and `c` clears all. *(Trade-off: any window may say anything, as its title is shown with it. The text is ASCII, and the limits keep one from covering the others. The list and do-not-disturb do not outlive `wm`.)*
+- **5.18 Floating windows:** `Super+V` takes a window out of the tiles and back; its place is remembered meanwhile. With `Super` held, the left button moves a floating window and the right one pulls the sides or the corner that are nearest. A click, the keys, or `Alt+Tab` bring one above the others, the pointer alone does not. They belong to a workspace, keep at least 20 by 6 characters, and 64 pixels of each stay in sight. `calc`, `clock`, `glyphs`, and `settings` float from the start when the launcher opens them, at a size that `init` has for them, unless `small_float` in the settings is off (39).
+- **5.19 `Alt+Tab`** shows small pictures of the windows of the workspace, the last used first, and goes on with each `Tab`, back with `Shift`. Letting go of `Alt` goes there, a click too, and Escape ends it. The pictures are taken when the list is drawn.
 
 ## 6 Sound Mixer: `audio`
 
@@ -618,6 +620,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | `appearance` | `theme` | `dark`, `light`, `contrast` | `dark` |
 | | `wallpaper` | A file in `/wallpapers/` of any volume, such as `0:/WALLPAPERS/CARINA.PNG` | That of the system |
 | | `font_scale` | `1` to `2`, with up to two decimals | `1` |
+| `windows` | `small_float` | `true` or `false`: small apps float (5.18) | `true` |
 | `input` | `repeat_delay_ms` | `100` to `2000` | `400` |
 | | `repeat_rate_ms` | Between two repeats, `10` to `500` | `33` |
 | | `mouse_sensitivity` | Percent, `10` to `500` | `100` |
@@ -666,7 +669,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **41.8 Saving:** The whole file at once (`Create`, `Write`, `Keep`). A file that is too large or cannot be read is not shown and not written, and one that would become too large stays as it was. There is no limit for the number of events but that of the file.
 - **41.9 Time:** Days and times are those of the user's clock: today follows the UTC offset (39.4), and the file has no zone, so events do not move when the offset changes. The program sleeps until there is input or the next midnight.
 - **41.10 Isolation:** Its one folder and a window (Security 3.8). From a prompt it has no folder, and only shows the days, but `run --dir /calendar 0:/programs/calendar.exe` gives it one.
-- **41.11 Left out:** Reminders, changing an event in place (use `edit`), events of every week or month, events over several days, zones, iCalendar files, and a search (use `grep`).
+- **41.11 Left out:** Reminders while it is not open (5.17), changing an event in place (use `edit`), events of every week or month, events over several days, zones, iCalendar files, and a search (use `grep`).
 
 ## 42 Notes: `userspace/programs/notes`
 

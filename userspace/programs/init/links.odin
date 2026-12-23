@@ -25,6 +25,7 @@ Link :: struct {
 	writable:       bool, // Files. Audio: it can set the volume of all. Net: it can do more than ask for Status
 	overlay:        bool, // Window
 	clipboard:      bool, // Window
+	cells:          [2]u16, // Window
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
@@ -119,6 +120,9 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
 	}
+	if link.service == .Window {
+		m.cells = link.cells
+	}
 	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
 	// What all play is the only thing here that nobody can answer.
 	rights := sys.Rights{.Read} if link.service == .Tap && !server else {.Read, .Write}
@@ -160,9 +164,9 @@ volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
 }
 
 // A window has the number of the run of its program, so that whoever started that can tell which it is.
-window_link :: proc "contextless" (client: int, overlay := false) -> bool {
+window_link :: proc "contextless" (client: int, overlay := false, cells := [2]u16{}) -> bool {
 	font_grant(client) or_return
-	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, clipboard = .Clipboard in g_programs[client].grants}) != nil
+	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, cells = cells, clipboard = .Clipboard in g_programs[client].grants}) != nil
 }
 
 // Room for a picture as large as the screen, in steps, so that a screen that grows slowly does not need
