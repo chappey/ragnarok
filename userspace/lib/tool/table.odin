@@ -379,6 +379,12 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "hexedit",
+		about    = "look at the bytes of a file and change them",
+		category = .Utilities,
+		args     = {{"path", .Path, .One, false}},
+	},
+	{
 		name     = "imgview",
 		about    = "show a PNG or JPEG picture, or all in a folder",
 		category = .Media,

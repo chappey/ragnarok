@@ -259,6 +259,18 @@ picked_play :: proc "contextless" () {
 	}
 }
 
+// Shows the bytes of the picked file, whatever it is.
+picked_inspect :: proc "contextless" () {
+	if g_list.count == 0 || g_at == TOP {
+		return
+	}
+	if picked_entry().is_folder {
+		message_set("Only a file can be opened in hexedit")
+	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+		program_start("hexedit", path)
+	}
+}
+
 // Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
 // folder, as `doom` does for saved games and `imgview` for the next picture, gets the one that the file is in.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {

@@ -308,7 +308,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File Browser: `userspace/programs/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, sorted by name, with size and UTC mtime), up to 4096 entries.
-- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
+- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement, and with `x` any file into `hexedit` (46) in the same way; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
 - **23.5 Archives:** Opening a `.zip` lists what is in it, with the packed and the real size (7.10). `x` unpacks it, after a question, into a new folder beside it that has its name, or its name and a number if there is something of that name already. `unzip` does that as a program of its own, which gets the archive and that folder and nothing else, while `files` counts what it has done; Escape stops it. The folder goes away again if nothing came into it.
@@ -651,6 +651,20 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **44.8 Waking:** Both go by `ipc.now_us()` and need no ticks, so they go on behind another tab. The program wakes once a second for the clocks or a timer on show, 30 times a second for a stopwatch that runs on show, and otherwise only for the end of the timer.
 - **44.9 Other keys:** `Tab` goes to the next tab, `w`, `s`, and `t` to a certain one, and `q` or Escape quits.
 - **44.10 Left out:** Choosing cities, zones of the past, daylight saving time for the user's own offset, alarms at a time of day, several timers, breaks after a Pomodoro, and keeping anything after the window is closed.
+
+## 46 Hex Editor: `userspace/programs/hexedit`
+
+- **46.1 Scope:** `hexedit <path>` shows a file of up to 4 MiB as offsets, bytes in hexadecimal, and text, and writes over its bytes. The file keeps its length. A larger one is refused, so none is ever cut.
+- **46.2 Confinement:** Gets that single file and a window, as `edit` does, but no clipboard (Security 3.8). It is started from a terminal or by `x` in `files`. Where a volume can only be read, so can the file.
+- **46.3 Parts:** `bytes.odin` (edits, undo, search) and `inspect.odin` (what the bytes mean) know nothing of a window or of files. `view.odin` draws, `hexedit.odin` takes the input, loads, and saves.
+- **46.4 Moving:** Arrows or `h j k l`, Page Up/Down, `Ctrl+U`/`Ctrl+D`, Home/End or `0`/`$` in the row, `g`/`G` to the start and end, `:496` or `:0x1F0` to an offset. `Tab` changes between the hexadecimal and the text column. A click goes to a byte and its column, and the wheel scrolls.
+- **46.5 Editing:** `i`, Enter, or a second click on the same byte begins it. Then two digits, or one character in the text column, replace each byte. Escape ends it. Bytes that differ from the file have a color of their own.
+- **46.6 Undo:** `u` and `U` go back and forth through a ring of the last 65536 edits. The two digits of a byte are one edit. A byte that is again as in the file does not count as changed.
+- **46.7 Search:** `/` takes text as it is, with its case, or bytes as `/x:4D 5A 90`. `n`/`N` go on to the next and previous one, around the ends. It goes over each byte once (Knuth, Morris, and Pratt), so no pattern makes it slow.
+- **46.8 Saving:** `:w`, `:wq`, or the button. The file on the disk stays whole until the new one is complete. If it is not what was loaded any more, by its size, its time, or its bytes, `:w` refuses, and `:w!` writes over it. `q`, Escape, and closing the window refuse as long as something is not saved; `:q!` drops it.
+- **46.9 Inspector:** The bytes from the cursor on as `u8`, `i8`, `u16`, `u32`, and `i32` in both orders, `u64` and `f32` in little endian, and as a character of UTF-8. An `f32` has the fewest digits that lead back to it, worked out with exact decimal numbers.
+- **46.10 Size:** 16 bytes in a row, or 8 and then 4 in a narrow window. In a low one the title goes first, then the inspector from its end.
+- **46.11 Left out:** Inserting and deleting bytes, since most binary formats have offsets in them that would no longer be right; selecting, copy and paste, and files over 4 MiB.
 
 ## 47 Comparing Files: `userspace/programs/diffview`
 
