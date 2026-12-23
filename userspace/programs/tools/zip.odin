@@ -337,7 +337,7 @@ unzip :: proc "contextless" () {
 	}
 	for at := 0; at < g_list_count; {
 		e := entry_next(&at)
-		folders_check(&e)
+		folders_check(folder, &e)
 		error := proto.fs_call(folder, .Open, e.name)
 		if error == .None && !(e.is_folder && bool(folder.channel.is_directory)) {
 			archive_fail("there is one already: ", e.name)
@@ -376,10 +376,13 @@ name_above :: proc "contextless" (name: string) -> string {
 }
 
 // A file cannot be the folder of another as well.
-folders_check :: proc "contextless" (e: ^Entry) {
+folders_check :: proc "contextless" (folder: ^proto.Files, e: ^Entry) {
 	for above := name_above(e.name); above != ""; above = name_above(above) {
 		if found, is_folder := name_find(above); found && !is_folder {
 			archive_fail("a file in it is also a folder: ", above)
+		}
+		if proto.fs_call(folder, .Open, above) == .None && !folder.channel.is_directory {
+			archive_fail("there is a file instead of a folder: ", above)
 		}
 	}
 }
