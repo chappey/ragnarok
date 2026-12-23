@@ -142,12 +142,12 @@ wrap :: proc "contextless" (x, y: $T) -> T where intrinsics.type_is_float(T) {
 
 // Down, for b above 0: which cell of a grid something is in, on either side of 0
 floor_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
-	return a / b if a >= 0 else -((-a + b - 1) / b)
+	return a / b - (1 if a % b < 0 else 0)
 }
 
 // Up, for b above 0: how many of size b hold a
 ceil_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
-	return (a + b - 1) / b if a > 0 else a / b
+	return a / b + (1 if a % b > 0 else 0)
 }
 
 // The greatest common divisor: Euclid's algorithm

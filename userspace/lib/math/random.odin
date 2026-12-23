@@ -29,7 +29,7 @@ random_int :: proc "contextless" (r: ^Random, low, high: int) -> int {
 	if high <= low {
 		return low
 	}
-	return low + int(u128(random_next(r)) * u128(high - low) >> 64)
+	return low + int(u128(random_next(r)) * u128(u64(high - low)) >> 64)
 }
 
 // From 0 up to 1, but not 1 itself
