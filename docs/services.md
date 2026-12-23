@@ -463,3 +463,23 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **32.8 Save games:** `doom1.sav`–`doom6.sav` dump mutable level state directly as flat pointer-free POD structs, tagged with checksums of the save data, WAD, and struct layout.
 - **32.9 Audio:** 18-voice FM synthesizer (AdLib-style) driven by the WAD's `GENMIDI` instrument bank. Songs repeat, but the one of the title plays once each time the title opens.
 - **32.10 Left out:** DOOM 2 levels, PWADs, demo playback, multiplayer, par times, shrinking viewport, and mouse forward/back movement.
+
+## 33 Matroska: `userspace/lib/mkv`
+
+- **33.1 Coverage:** Files of the `DocType` `matroska` or `webm` (RFC 8794, RFC 9559): `Info`, `Tracks`, `Cues`, `SeekHead`, and clusters of `SimpleBlock` and `BlockGroup` with all three kinds of lacing and with unknown sizes. Knows the codecs `V_MJPEG`, `A_FLAC`, and `A_PCM/INT/LIT`; tracks of any other are listed as `Unknown`, and their packets are passed over.
+- **33.2 Packets:** `next_packet` says where a packet is, how long it is, and when it is due, without reading it. Passing over a picture therefore costs one read of 4 KiB, however large it is.
+- **33.3 Defensive reading:** Caller owns all memory and provides the same `Read` callback as for `lib:flac` (27.2). Checks the width of each number, that each element ends inside of the one around it, and how many elements one call looks at: `next_packet` returns `Again` rather than keep the caller waiting. Calls nest only as deep as the format does.
+- **33.4 Damage:** `Damaged` is told once, and the next call goes on behind the block, or behind the cluster if nobody can tell where the block ends. A file that was cut off plays up to there.
+- **33.5 Seeking:** `seek` goes to the cluster that the time is in, by the cues of the video track, or without cues from one cluster to the next. Packets then come from its start, so the caller passes over those before the time. At most 2048 cues are kept, evenly spread.
+- **33.6 Left out:** Packed or encrypted tracks (`ContentEncodings`), linked segments, chapters, tags, attachments, subtitles, `CodecDelay`, `TrackTimestampScale`, cropping, and seeking by time in a file with neither cues nor sizes of clusters: that begins anew.
+
+```
+Read  :: #type proc(user_ptr: rawptr, offset: u64, into: []u8) -> int
+Error :: enum u8 {None, Not_Matroska, Too_New, Cut_Off, Damaged, No_Tracks}
+Packet :: struct {track: int, kind: Kind, pts_us, file_offset, size: u64, keyframe: bool}
+open        :: proc(d: ^Demuxer, read: Read, user_ptr: rawptr, size: u64) -> Error
+error_text  :: proc(error: Error) -> string
+track_first :: proc(d: ^Demuxer, kind: Kind) -> int
+next_packet :: proc(d: ^Demuxer) -> (pkt: Packet, status: Status)
+seek        :: proc(d: ^Demuxer, target_us: u64) -> bool
+```
