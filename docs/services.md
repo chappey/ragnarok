@@ -246,8 +246,10 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.7 Loading:** `load` tells PNG from JPEG by the first bytes and not by the name. It returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `view` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side. Transparency is blended over a ground color or, for whoever saves the picture again, kept apart in a byte per pixel. The largest files have no room for that, and `blended` says so.
 - **17.8 Frames of a video:** `jpeg_decode_bgra` writes `0x00RRGGBB` right into pixels of the caller, without any memory but its `Jpeg_Decoder` (some 16 KiB).
 - **17.9 `view`:** Shows one picture, or goes through all in a folder with `n`/`p`, in the order of `files` and around the ends. From the launcher that folder is `/pictures/`, where `sketch` saves. Only one picture is in memory at a time. The status line has the place, the color, and a swatch of the pixel below the pointer; `c` copies the color as `#RRGGBB`. The color is that in the file, also where a smaller picture on the screen shows the mean of several pixels. `x` cuts to what the mouse drags over (Enter does it, Esc does not), `r`/`R` turn by a quarter right and left, `H`/`V` mirror (capitals, as `h` pans), and `s` saves a copy beside the picture as `<name>_edit`, `_edit2` and so on, never over a file that is there. Leaving with a change that was not saved does not ask, as the original is safe.
-- **17.10 `Shape`:** Cutting, turning by quarters, and mirroring only change where in the pixels a picture begins and the steps to the next pixel and row. So they need no second picture in memory, which the largest would not have room for, and undoing them loses nothing.
-- **17.11 Left out:** Progressive, extended, lossless and arithmetic JPEG, one scan for each component, RGB and CMYK JPEG, a height that only follows the scan (`DNL`), going on after damage at the next restart marker, and the orientation in EXIF.
+- **17.10 Left out:** Progressive, extended, lossless and arithmetic JPEG, one scan for each component, RGB and CMYK JPEG, a height that only follows the scan (`DNL`), going on after damage at the next restart marker, and the orientation in EXIF.
+- **17.11 JPEG encoder:** Baseline JFIF in YCbCr, at a quality from 1 to 100 that scales the typical tables (T.81, K.1; 50 is those themselves). `Half` (4:2:0) is the default; `Full` (4:4:4) keeps thin colored lines, for files 15 to 25 % larger. The Huffman tables are always the typical ones: one pass and no picture in memory, for files somewhat larger than need be. Its `Jpeg_Encoder` has 1 MiB, for 16 rows of the widest picture.
+- **17.12 Three ways in:** `jpeg_begin`, `jpeg_row` and `jpeg_end` take the same rows as `png_begin` and its two. `jpeg_encode` takes a `Picture`. `jpeg_encode_bgra` takes a frame of `0x00RRGGBB` where it is, copies none of it, and writes into memory of the caller; `ok` is false if it did not fit.
+- **17.13 `Shape`:** Cutting, turning by quarters, and mirroring only change where in the pixels a picture begins and the steps to the next pixel and row. So they need no second picture in memory, which the largest would not have room for, and undoing them loses nothing.
 
 ```
 load             :: proc(files: ^ipc.Files, ground: u32, check: Check, user_ptr: rawptr) -> (picture: Picture, error: Load_Error)
@@ -256,6 +258,11 @@ png_decode       :: proc(d: ^Decoder, picture: ^Picture, data: []u8, ground: u32
 jpeg_header      :: proc(data: []u8) -> (picture: Picture, error: Error)
 jpeg_decode      :: proc(d: ^Jpeg_Decoder, picture: ^Picture, data: []u8, check: Check, user_ptr: rawptr) -> Error
 jpeg_decode_bgra :: proc(dec: ^Jpeg_Decoder, data: []u8, dst: []u32, pitch: int) -> (w, h: int, err: Error)
+jpeg_begin       :: proc(e: ^Jpeg_Encoder, width, height, quality: int, write: inflate.Write, user_ptr: rawptr, sampling: Jpeg_Sampling)
+jpeg_row         :: proc(e: ^Jpeg_Encoder, row: []u32)
+jpeg_end         :: proc(e: ^Jpeg_Encoder) -> bool
+jpeg_encode      :: proc(e: ^Jpeg_Encoder, picture: ^Picture, quality: int, write: inflate.Write, user_ptr: rawptr, sampling: Jpeg_Sampling) -> bool
+jpeg_encode_bgra :: proc(e: ^Jpeg_Encoder, pixels: []u32, pitch, width, height, quality: int, into: []u8, sampling: Jpeg_Sampling) -> (size: int, ok: bool)
 ```
 
 ## 18 2D Drawing: `userspace/lib/draw`

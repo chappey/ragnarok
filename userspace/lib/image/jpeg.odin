@@ -491,7 +491,7 @@ colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 
 // Reads all that is in front of the scan. `d` needs no zeroes.
 @(private)
-jpeg_begin :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
+headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 	if !is_jpeg(data) {
 		return .Not_Jpeg
 	}
@@ -598,7 +598,7 @@ Decodes `data` into `picture`, which has what jpeg_header found and `pixels` for
 found wrong; `picture.rows` are good all the same. `d` needs no zeroes.
 */
 jpeg_decode :: proc "contextless" (d: ^Jpeg_Decoder, picture: ^Picture, data: []u8, check: Check = nil, user_ptr: rawptr = nil) -> (error: Error) {
-	jpeg_begin(d, data) or_return
+	headers_read(d, data) or_return
 	if d.frame.width != picture.width || d.frame.height != picture.height {
 		return .Bad_Header
 	}
@@ -612,7 +612,7 @@ room for it, the error is Too_Large, and `w` and `h` say what it takes. A damage
 is good. `dec` needs no zeroes.
 */
 jpeg_decode_bgra :: proc "contextless" (dec: ^Jpeg_Decoder, data: []u8, dst: []u32, pitch: int) -> (w, h: int, err: Error) {
-	jpeg_begin(dec, data) or_return
+	headers_read(dec, data) or_return
 	w, h = dec.frame.width, dec.frame.height
 	if pitch < w || pitch > max(int) / SIDE_MOST || (h - 1) * pitch + w > len(dst) {
 		return w, h, .Too_Large
