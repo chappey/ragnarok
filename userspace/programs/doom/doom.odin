@@ -65,6 +65,7 @@ player_lives :: proc "contextless" () -> bool {
 }
 
 doom_tick :: proc "contextless" () {
+	defer game.mouse_capture(g_state == .Level && g_page == .Closed)
 	if g_page != .Closed {
 		menu_tick()
 		return
@@ -98,7 +99,7 @@ level_tick :: proc "contextless" () {
 	}
 }
 
-// From the keys. Turning begins slowly, so that one can aim.
+// From the keys, which begin to turn slowly so that one can aim, and the mouse, which turns by as much as it moves.
 @(private="file")
 command_read :: proc "contextless" () -> (c: Command) {
 	if !map_has_arrows() {
@@ -113,6 +114,7 @@ command_read :: proc "contextless" () -> (c: Command) {
 	c.runs = game.is_down(.Shift)
 	g_turn_ticks = g_turn_ticks + 1 if c.turn != 0 else 0
 	c.turn *= math.TAU / 65536 * (320 if g_turn_ticks < 6 else 1280 if c.runs else 640)
+	c.turn -= f32(game.motion().x) * math.radians(f32(g_mouse_speed + 1) / 100) // our choice
 	c.fires = game.is_down(.Control) || game.is_down(game.Button.Left)
 	c.uses = game.was_pressed(.Space) || game.was_pressed(.E)
 	for key in game.Key.One ..= game.Key.Seven {

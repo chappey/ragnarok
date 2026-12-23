@@ -26,6 +26,8 @@ g_episode: int
 @(private="file")
 g_note: string
 
+g_mouse_speed: int = 6 // of 15
+
 @(private="file")
 Item :: struct {
 	lump, text: string, // the text is for a WAD that has no such lump
@@ -38,7 +40,7 @@ g_episodes := []Item{{"M_EPI1", "Episode 1"}, {"M_EPI2", "Episode 2"}, {"M_EPI3"
 @(private="file", rodata)
 g_skills := []Item{{"M_JKILL", "Easiest"}, {"M_ROUGH", "Easy"}, {"M_HURT", "Normal"}, {"M_ULTRA", "Hard"}, {"M_NMARE", "Nightmare"}}
 @(private="file", rodata)
-g_options := []Item{{"M_SFXVOL", "Sound"}, {"M_MUSVOL", "Music"}, {"M_ENDGAM", "End game"}}
+g_options := []Item{{"M_SFXVOL", "Sound"}, {"M_MUSVOL", "Music"}, {"M_MSENS", "Mouse"}, {"M_ENDGAM", "End game"}}
 
 ROW_HEIGHT :: 16
 
@@ -111,11 +113,11 @@ menu_tick :: proc "contextless" () {
 	if g_row != was {
 		sound_everywhere(.PSTOP)
 	}
-	if g_page == .Options && g_row < 2 {
+	if g_page == .Options && g_row < 3 {
 		by := int(game.was_pressed(game.Key.Right)) - int(game.was_pressed(game.Key.Left))
 		if by != 0 {
-			volume := &g_noise_volume if g_row == 0 else &g_music_volume
-			volume^ = clamp(volume^ + by, 0, 15)
+			setting := [?]^int{&g_noise_volume, &g_music_volume, &g_mouse_speed}[g_row]
+			setting^ = clamp(setting^ + by, 0, 15)
 			music_volume_set()
 			sound_everywhere(.STNMOV)
 		}
@@ -151,7 +153,7 @@ row_take :: proc "contextless" () {
 		menu_open(.Closed)
 		game_begin(g_episode, 1, skill)
 	case .Options:
-		if g_row == 2 {
+		if g_row == 3 {
 			title_open()
 			menu_open(.Closed)
 		}
@@ -196,8 +198,8 @@ menu_draw :: proc "contextless" (screen: ^Screen) {
 		for item, i in g_options {
 			y := 50 + i * 2 * ROW_HEIGHT
 			item_draw(screen, 80, y, item)
-			if i < 2 {
-				slider_draw(screen, 80, y + ROW_HEIGHT, g_noise_volume if i == 0 else g_music_volume)
+			if i < 3 {
+				slider_draw(screen, 80, y + ROW_HEIGHT, [?]int{g_noise_volume, g_music_volume, g_mouse_speed}[i])
 			}
 		}
 		skull_draw(screen, 80, 50 + g_row * 2 * ROW_HEIGHT)
@@ -215,7 +217,7 @@ menu_draw :: proc "contextless" (screen: ^Screen) {
 	case .Help:
 		screen^ = {}
 		lines := [?]string {
-			"Arrows  walk and turn", "W A S D  walk and step aside", "Shift  run", "Control or left button  fire", "Space or E  open and press",
+			"Arrows  walk and turn", "Mouse  turn. Super lets go of it", "W A S D  walk and step aside", "Shift  run", "Control or left button  fire", "Space or E  open and press",
 			"1 to 7  weapons", "Tab  map", "Escape  menu",
 		}
 		text_center(screen, 20, "How to play")

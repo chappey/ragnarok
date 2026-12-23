@@ -438,7 +438,7 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **32.4** All is drawn as numbers of colors, 320 by 200, and a palette turns them into light at the end. The window shows that at 4:3, so a pixel is taller than wide.
 - **32.5** It plays all of DOOM 1: the shareware episode, the registered ones, the fourth, and Freedoom Phase 1. It behaves as the Specs describe the game, but not tick for tick as the original.
 - **32.6** Walls are drawn from the BSP tree of the level, near ones first, and floors column by column between them. Whoever moves is checked against every line of the level, without the block map.
-- **32.7** Keys: the arrows and `W A S D` move, Shift runs, Alt with the arrows steps aside, Control or the left button fires, Space or `E` opens and pushes, `1` to `7` pick a weapon, Tab shows the map, and Escape the menu.
+- **32.7** Keys: the arrows and `W A S D` move, Shift runs, Alt with the arrows steps aside, Control or the left button fires, Space or `E` opens and pushes, `1` to `7` pick a weapon, Tab shows the map, and Escape the menu. The mouse turns, by as much as it moves and as fast as the options say. The game holds it (5.15) while a level is played, and lets go of it for the menu.
 - **32.8** A saved game, `doom1.sav` to `doom6.sav`, is what changes in a level as it is in memory, which works because none of it is a pointer. It has a sum of itself, of the WAD and of the shape of the data, and one that does not fit is refused.
 - **32.9** Music is made by 18 voices of frequency modulation, as on an AdLib card, from the instruments in the WAD.
-- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, par times, a smaller view, and turning with the mouse.
+- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, par times, a smaller view, and walking with the mouse.
