@@ -378,6 +378,7 @@ unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: 
 - **27.5 Resampler:** Windowed-sinc (Blackman-Harris, up to 512 taps) to 48 kHz; 48 kHz input passes through bit-exact. Stopband rejection ~110 dB up to 0.8 Nyquist. A rate that shares little with 48000 (such as 44056) uses the nearest of at most 1024 rows of weights, so there the error is only 62-67 dB below the signal in the upper half of the band; above 384 kHz the sine is cut short.
 - **27.6 Downmix:** Mixes up to 8 channels to 24-bit stereo (surround channels at 0.71, LFE omitted, scaled to prevent clipping).
 - **27.7 Left out:** Ogg-FLAC, whole-file MD5 check, embedded artwork, cue sheets, mid-stream rate/channel changes (RFC 9639, 9), and seeking in variable-block files from before July 2007, which do not say that they are such (RFC 9639, B.1): they play, but most seeks in them return `Damaged`, and `play` then goes on from the start of the track.
+- **27.8 Packets:** For a FLAC track in another kind of file (RFC 9639, 10.2), `open_header` reads the metadata from memory, and `decode_packet` decodes one frame, again from memory. A packet is checked like a frame of a file. If it is damaged, only that packet is lost. The file around it does the seeking.
 
 ```
 Read  :: #type proc(user_ptr: rawptr, offset: u64, into: []u8) -> int
@@ -386,6 +387,8 @@ open  :: proc(d: ^Decoder, read: Read, user_ptr: rawptr, size: u64, samples: ^[S
 error_text :: proc(error: Error) -> string
 next :: proc(d: ^Decoder) -> (count: int, status: Status)
 seek :: proc(d: ^Decoder, sample: u64) -> (at, count: int, status: Status)
+open_header   :: proc(d: ^Decoder, header: []u8, samples: ^[SAMPLES_MOST]i64) -> Error
+decode_packet :: proc(d: ^Decoder, packet: []u8) -> (count: int, ok: bool)
 channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 stereo          :: proc(samples: []i64, stride, at, channels, depth: int, to: [][2]i32)
 resample_begin  :: proc(r: ^Resampler, rate: int)

@@ -5,6 +5,7 @@ memory and reads the file, of which nothing is trusted. Whole numbers only. RFC 
 
   flac.odin      what is in front of the frames, going through them, and finding a place
   frame.odin     one frame
+  packet.odin    frames that come one by one out of another kind of file
   input.odin     bits and sums
   resample.odin  two channels at 48 kHz from whatever there is
 */
@@ -45,6 +46,7 @@ Decoder :: struct {
 	seeks:      u64, // where the seek table is, and its points
 	seek_count: u64,
 	lost:       bool, // the last frame was damaged, so the next one has to be found
+	packet:     []u8, // of whoever uses open_header and decode_packet: all that `input` can read
 	input:      Input,
 }
 
