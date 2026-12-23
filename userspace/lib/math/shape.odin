@@ -276,12 +276,28 @@ ray_segment :: proc "contextless" (origin, direction, a, b: Vector2) -> (hit: Hi
 
 // A box that moves until it touches another: a ray against their Minkowski sum. If they overlap already it can
 // leave, and there is no hit.
+// Moved by `by * hit.t`, a box of any speed is outside of what it hits, at most a millionth of the largest coordinate
+// away. An overlap of up to two millionths is a touch: it stops a box that moves on into the other, but not one that
+// slides along it, also from one tile of a floor to the next. Into a gap of just its own size a box may not get.
+// Whoever slides does best to move along each axis on its own. In a move along both, where a corner meets a corner,
+// the normal can be of either side, so the box can stick to a seam of the floor.
 // For a ball and a sphere, it is a ray and a sphere with both radii.
 sweep_box :: proc "contextless" (moving: Box($N), by: [N]f32, still: Box(N)) -> (hit: Hit(N), ok: bool) {
-	half := box_size(moving) / 2
-	hit = ray_box(box_center(moving), by, box_grow(still, half)) or_return
-	leaves := dot(hit.point - box_center(still), hit.normal) < 0
-	return hit, hit.t <= 1 && !leaves
+	half, center := box_size(moving) / 2, box_center(moving)
+	margin: [N]f32 // more than rounding does to a move from here to there
+	for &x, i in margin {
+		x = 5e-7 * (abs(moving.low[i]) + abs(moving.high[i]) + abs(still.low[i]) + abs(still.high[i]))
+	}
+	slack := min_each(margin, half) // the box is that much smaller, so that one that touches is outside
+	enter, leave, axis, _ := box_span(box_grow(still, half - slack), center, by)
+	// Half a margin before it: whoever comes from far has more rounding than there is slack near 0.
+	t := enter - (slack[axis] + margin[axis] / 2) / abs(by[axis])
+	if enter < 0 || enter > leave || !(t <= 1) { // no number if it hardly moves
+		return
+	}
+	normal: [N]f32
+	normal[axis] = 1
+	return hit_at(center, by, max(t, 0), normal)
 }
 
 @(private)

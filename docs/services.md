@@ -399,7 +399,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **29.4 Portability:** Uses only `+`, `-`, `*`, `/`, and `sqrt` so results are bit-identical across CPUs.
 - **29.5 Odin types:** Uses native Odin array vectors, matrices, and quaternions (`a + b`, `a * b` applying `b` then `a`) instead of C-style `Vector2Add` wrappers.
 - **29.6 Coordinate conventions:** Radians, CCW with +Y up (CW on screen with +Y down); cameras look along -Z into `[-1, 1]` NDC (matching classic OpenGL projection conventions).
-- **29.7 Shapes:** Dimension-polymorphic 2D/3D primitives (`Sphere` covers circle, `Box` covers AABB; `draw.Rect` stays separate for integer pixels). Boundary touch counts as intersecting; rays return `t` in units of ray direction length.
+- **29.7 Shapes:** Dimension-polymorphic 2D/3D primitives (`Sphere` covers circle, `Box` covers AABB; `draw.Rect` stays separate for integer pixels). Boundary touch counts as intersecting, but a `sweep_box` can slide along what it touches; rays return `t` in units of ray direction length.
 - **29.8 `Random`:** Deterministic non-cryptographic PRNG for games only.
 - **29.9 Citations:** Named algorithms cite the source actually consulted and note deviations.
 - **29.10 Left out until needed:** Inverse hyperbolic functions, `erf`, `gamma`, and color spaces (`lib:draw`).
