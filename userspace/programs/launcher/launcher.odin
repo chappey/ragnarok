@@ -196,8 +196,9 @@ choose :: proc "contextless" () {
 		}
 		proto.run_give(&app.g_folders[item.folder].files, string(file[:count]))
 		proto.run_end()
-		if error := proto.request(.Run); error != .None {
-			g_wrong = proto.fs_error_text(error)
+		error := proto.request(.Run)
+		g_wrong = proto.fs_error_text(error)
+		if error != .None {
 			return
 		}
 		if g_wallpapers {
