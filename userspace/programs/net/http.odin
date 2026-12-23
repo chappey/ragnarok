@@ -118,10 +118,12 @@ url_parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: string) -> int {
 	parts: [5]string
 	scheme := "https:" if base.secure else "http:"
-	colon := find(leads, ':')
-	slash := find(leads, '/')
+	end := 0 // of the scheme, if there is one
+	for end < len(leads) && find(":/?#", leads[end]) < 0 {
+		end += 1
+	}
 	switch {
-	case colon > 0 && (slash < 0 || colon < slash):
+	case end > 0 && end < len(leads) && leads[end] == ':':
 		parts[0] = leads
 	case len(leads) >= 2 && leads[:2] == "//":
 		parts[0], parts[1] = scheme, leads
@@ -133,7 +135,7 @@ url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: str
 				if c == '?' {
 					break
 				}
-				if c == '/' {
+				if c == '/' || leads[0] == '?' { // a query alone keeps the whole path
 					directory = i + 1
 				}
 			}
