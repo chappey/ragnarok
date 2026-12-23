@@ -182,9 +182,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^proto.Message) {
 		proto.connection_drop(m)
 		return
 	}
-	sys.region_unmap(w.shared, w.pages)
-	sys.handle_close(w.region)
-	sys.handle_close(w.peer)
+	proto.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes = shared.copies, shared.pastes
 	send(i, {kind = .Blur})
@@ -202,9 +200,7 @@ window_remove :: proc "contextless" (i: int) {
 	} else {
 		tile_remove(i)
 	}
-	sys.region_unmap(w.shared, w.pages)
-	sys.handle_close(w.region)
-	sys.handle_close(w.peer)
+	proto.connection_close(w.shared, w.pages, w.region, w.peer)
 	w^ = {}
 	arrange()
 }

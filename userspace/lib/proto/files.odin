@@ -122,9 +122,7 @@ files_open :: proc "contextless" (m: ^Message) -> Files {
 }
 
 files_close :: proc "contextless" (f: ^Files) {
-	sys.region_unmap(f.channel, size_of(Fs_Channel) / sys.PAGE_BYTES)
-	sys.handle_close(f.region)
-	sys.handle_close(f.peer)
+	connection_close(f.channel, size_of(Fs_Channel) / sys.PAGE_BYTES, f.region, f.peer)
 	f^ = {}
 }
 

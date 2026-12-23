@@ -172,9 +172,7 @@ window_open :: proc "contextless" (m: ^Message) {
 			return
 		}
 		new.title, new.title_count = old.title, old.title_count
-		sys.region_unmap(old, g_window_pages)
-		sys.handle_close(g_window_region)
-		sys.handle_close(g_window_peer)
+		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)

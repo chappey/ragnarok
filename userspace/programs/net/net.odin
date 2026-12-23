@@ -141,9 +141,7 @@ client_is_gone :: proc "contextless" () -> bool {
 }
 
 client_close :: proc "contextless" (c: ^Client) {
-	sys.region_unmap(c.channel, size_of(proto.Net_Channel) / sys.PAGE_BYTES)
-	sys.handle_close(c.region)
-	sys.handle_close(c.peer)
+	proto.connection_close(c.channel, size_of(proto.Net_Channel) / sys.PAGE_BYTES, c.region, c.peer)
 	c^ = {}
 }
 

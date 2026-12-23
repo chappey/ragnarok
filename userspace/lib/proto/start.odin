@@ -218,6 +218,13 @@ connection_drop :: proc "contextless" (m: ^Message) {
 	sys.handle_close(m.peer)
 }
 
+// Ends a connection: unmaps what connect returned, and closes both handles.
+connection_close :: proc "contextless" (at: rawptr, pages: u64, region, peer: sys.Handle) {
+	sys.region_unmap(at, pages)
+	sys.handle_close(region)
+	sys.handle_close(peer)
+}
+
 // Whole pages of zeroes, or the end of the program.
 memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)

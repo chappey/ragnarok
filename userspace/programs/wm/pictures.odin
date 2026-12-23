@@ -30,9 +30,7 @@ picture_open :: proc "contextless" (m: ^proto.Message) -> (s: Shared_Picture) {
 
 picture_close :: proc "contextless" (s: ^Shared_Picture) {
 	if s.picture != nil {
-		sys.region_unmap(s.picture, u64(s.pages))
-		sys.handle_close(s.region)
-		sys.handle_close(s.peer)
+		proto.connection_close(s.picture, u64(s.pages), s.region, s.peer)
 	}
 	s^ = {}
 }

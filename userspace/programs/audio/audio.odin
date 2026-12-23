@@ -50,9 +50,7 @@ messages_read :: proc "contextless" () {
 		case .Disconnect:
 			for &s in g_streams {
 				if s.stream != nil && s.id == m.id {
-					sys.region_unmap(s.stream, size_of(proto.Audio_Stream) / sys.PAGE_BYTES)
-					sys.handle_close(s.region)
-					sys.handle_close(s.peer)
+					proto.connection_close(s.stream, size_of(proto.Audio_Stream) / sys.PAGE_BYTES, s.region, s.peer)
 					s = {}
 				}
 			}
