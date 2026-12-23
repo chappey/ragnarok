@@ -34,13 +34,13 @@ g_word: [ipc.ARGS_BYTES_MOST]u8
 
 // What a request names for the programs that it starts.
 Given :: struct {
-	dir, file, net, audio, telemetry: json.Value,
+	dir, file, net, audio, telemetry, record: json.Value,
 }
 
 call :: proc "contextless" (params: []json.Value) -> bool {
 	tools := params[0]
-	given := Given{params[1], params[2], params[3], params[4], params[5]}
-	stdin, save, limit := params[6], params[7], params[8]
+	given := Given{params[1], params[2], params[3], params[4], params[5], params[6]}
+	stdin, save, limit := params[7], params[8], params[9]
 	timeout := u64(TIMEOUT_MS)
 	if limit.kind != .None {
 		ok: bool
@@ -147,7 +147,7 @@ given_flags :: proc "contextless" (g: Given) -> (flags: ipc.Run_Flags, ok: bool)
 		flag:  ipc.Run_Flag,
 		there: bool,
 	}
-	for c in ([?]Choice{{"net", g.net, .Net, g_net}, {"audio", g.audio, .Audio, g_audio}, {"telemetry", g.telemetry, .Telemetry, true}}) {
+	for c in ([?]Choice{{"net", g.net, .Net, g_net}, {"audio", g.audio, .Audio, g_audio}, {"telemetry", g.telemetry, .Telemetry, true}, {"record", g.record, .Record, true}}) {
 		#partial switch c.value.kind {
 		case .None, .False:
 		case .True:

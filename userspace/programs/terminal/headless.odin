@@ -107,6 +107,7 @@ line_allowed :: proc "contextless" (stages: [][]string) -> bool {
 		missing -= {.Net} if g_net.channel != nil else {}
 		missing -= {.Audio} if g_audio.stream != nil else {}
 		missing -= {.Telemetry} if g_telemetry != nil else {}
+		missing -= {.Record} if g_records else {}
 		for text, grant in tool.grant_names {
 			if grant in missing {
 				return error_write(words[0], " needs ", text, ", which was not given or is not there\n")

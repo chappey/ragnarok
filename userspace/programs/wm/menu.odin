@@ -16,7 +16,7 @@ Menu :: enum {
 }
 
 MENU_COLUMNS :: 64
-MENU_ROWS    :: 24
+MENU_ROWS    :: 26
 
 g_menu: Menu
 g_menu_list: ui.List
@@ -33,6 +33,8 @@ g_keybinds := [?]string{
 	"Super+W                wallpaper",
 	"Super+S                save a picture of the screen",
 	"Super+Shift+S          save a picture of a part of it",
+	"Super+Alt+R            record, or stop that",
+	"Super+Shift+R          save the last seconds",
 	"Super+`                scratchpad (Shift: send there)",
 	"Super+M                minimize (Shift: show those)",
 	"Super+C                close the window",

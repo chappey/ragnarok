@@ -32,6 +32,12 @@ g_net: ^ipc.Net_Channel // the same
 g_net_peer: sys.Handle
 g_feed, g_drain: ipc.Pipe_End // of the last program that this one started with Pipes: its input and its output
 g_awaited: u32 // the request that started a program, set by whoever wants to know its end: 0 once that has come
+g_message: proc "contextless" (m: ^ipc.Message) // called for what is not handled here, if set before `open`
+g_closes: enum {
+	At_Once,
+	Later, // the program ends itself, once it has seen that the user wants that
+	Wished,
+}
 g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
@@ -77,6 +83,9 @@ messages_read :: proc "contextless" () {
 			}
 		}
 		if m.kind != .Connect {
+			if g_message != nil {
+				g_message(m)
+			}
 			continue
 		}
 		#partial switch m.service {
@@ -92,12 +101,17 @@ messages_read :: proc "contextless" () {
 				f.root_count = copy(f.root[:], m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
 				g_folder_count += 1
 			}
+		case:
+			if g_message != nil {
+				g_message(m)
+			}
 		}
 	}
 }
 
 // What the user did, until there is no more: an event, and the key if one was pressed. A key that
-// repeats comes as an event of the kind None. The program ends here if the user closes the window.
+// repeats comes as an event of the kind None. The program ends here if the user closes the window, unless g_closes
+// says otherwise.
 next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	settings.follow(&g_typing)
 	event, ok = ipc.event_pop(&ipc.g_window.events)
@@ -108,7 +122,11 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	#partial switch event.kind {
 	case .Key:   key = keys.take(&g_typing, event.code, event.down, ipc.now_us())
 	case .Blur:  keys.release(&g_typing)
-	case .Close: ipc.exit()
+	case .Close:
+		if g_closes == .At_Once {
+			ipc.exit()
+		}
+		g_closes = .Wished
 	}
 	return
 }

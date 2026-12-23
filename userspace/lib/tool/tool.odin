@@ -65,8 +65,9 @@ Grant :: enum u8 {
 	Launch,
 	Power,
 	Volume,
+	Record,
 }
-Grants :: bit_set[Grant; u8]
+Grants :: bit_set[Grant; u16]
 
 @(rodata)
 grant_names := [Grant]string {
@@ -78,6 +79,7 @@ grant_names := [Grant]string {
 	.Launch    = "starting programs",
 	.Power     = "the power switch",
 	.Volume    = "the volume of all",
+	.Record    = "the right to record",
 }
 
 Kind :: enum u8 {

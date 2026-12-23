@@ -34,7 +34,7 @@ Param :: struct {
 	example: string, // JSON, for describe. Without one it is not in the example
 }
 
-PARAMS_MOST :: 9 // what the longest list of them has
+PARAMS_MOST :: 10 // what the longest list of them has
 
 g_methods := [?]Method {
 	{"describe", "all of this", {}, describe},
@@ -45,6 +45,7 @@ g_methods := [?]Method {
 		{"net", `false`},
 		{"audio", `false`},
 		{"telemetry", `false`},
+		{"record", `false`},
 		{"stdin", `"text for the first tool if it names no file"`},
 		{"save", `"1:/notes/out.txt"`},
 		{"timeout_ms", `10000`},
@@ -58,6 +59,7 @@ g_methods := [?]Method {
 		{name = "net"},
 		{name = "audio"},
 		{name = "telemetry"},
+		{name = "record"},
 	}, open},
 	{"stop", "end the program behind a window", {{"id", `7`}}, stop},
 	{"screenshot", "the screen as a PNG picture in base64, or the part at x, y with a width and a height", {

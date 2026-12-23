@@ -50,8 +50,8 @@ Program :: struct {
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
-TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power}
-BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows}
+TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power, .Record}
+BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record}
 WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
 NET_GRANTS      :: ipc.Run_Flags{.Clock}
 NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power} // on to another program. Security 3.14

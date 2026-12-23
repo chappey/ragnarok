@@ -71,6 +71,7 @@ screen_show :: proc "contextless" () {
 	began := ipc.now_us()
 	for r, i in g_dirty[:g_dirty_count] {
 		compose(r)
+		capture_know(r)
 		c.pixels_flushed += u64(r.w * r.h)
 		d.parts[i] = {u32(r.x), u32(r.y), u32(r.w), u32(r.h)}
 	}
@@ -168,6 +169,10 @@ pointer_shape :: proc "contextless" () {
 pointer_move :: proc "contextless" (to: [2]int) {
 	was := g_pointer
 	g_pointer = {clamp(to.x, 0, g_screen.w - 1), clamp(to.y, 0, g_screen.h - 1)}
+	if g_pointer != was {
+		capture_know(pointer_rect(was), pointer = true)
+		capture_know(pointer_rect(g_pointer), pointer = true)
+	}
 	if g_known.direct {
 		dirty_add(pointer_rect(was))
 		dirty_add(pointer_rect(g_pointer))

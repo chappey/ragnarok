@@ -78,6 +78,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			dirty_add(g_bar)
 		}
 		screen_show()
+		capture_look()
+		orders_look(now)
 		desktop_tell()
 		requests_send()
 		until := (now / 1_000_000 + 1) * 1_000_000
@@ -86,6 +88,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_typing.repeat_us != 0 {
 			until = min(until, g_typing.repeat_us)
+		}
+		if g_order.until_us != 0 {
+			until = min(until, g_order.until_us)
 		}
 		if g_settings_wish && g_settings_file.channel != nil && g_settings_step == .Idle {
 			until = min(until, g_settings_next_us)
@@ -120,6 +125,8 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 			g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
 		case .Screenshot: screenshot_coming(m)
+		case .Capture:    capture_coming(m)
+		case .Recorder:   recorder_coming(m)
 		case .Desktop:
 			g_desktop, g_desktop_peer = ipc.connect(ipc.Desktop, m), m.peer
 			g_desktop_told = {}
@@ -128,6 +135,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		wallpaper_left(m.id)
 		screenshot_left(m.id)
 		settings_left(m.id)
+		capture_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)
@@ -409,6 +417,17 @@ launcher_response :: proc "contextless" (text: string) {
 		case "diskuse":  app_open(.Diskuse)
 		case "sketch":   app_open(.Sketch)
 		case "view":     app_open(.View)
+		case "record":
+			if g_capture.shared == nil {
+				app_open(.Record)
+				break
+			}
+			for w, i in g_windows { // a second one would get no pictures
+				if w.shared != nil && w.id == g_capture.shared.window {
+					workspace_switch(g_where[i])
+					focus(i)
+				}
+			}
 		}
 	case "window":
 		for w, i in g_windows {

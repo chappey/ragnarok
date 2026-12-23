@@ -30,6 +30,7 @@ KEY_SLASH         :: 0x38
 KEY_MODIFIERS     :: 0xE0 // control, shift, alt and GUI, first left, then right
 CONTROL :: u8(0x11)
 SHIFT   :: u8(0x22)
+ALT     :: u8(0x44)
 SUPER   :: u8(0x88)
 
 g_events: ^ipc.Events
@@ -137,7 +138,11 @@ handle_keybind :: proc "contextless" (key: u8) {
 	case KEY_Q: app_open(.Terminal)
 	case KEY_E: app_open(.Files)
 	case KEY_R:
-		if g_overlay >= 0 {
+		if shift {
+			record_order(.Save)
+		} else if g_typing.modifiers & ALT != 0 {
+			record_order(.Toggle)
+		} else if g_overlay >= 0 {
 			send(g_overlay, {kind = .Close})
 		} else {
 			app_open(.Launcher)

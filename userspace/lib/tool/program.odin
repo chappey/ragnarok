@@ -18,6 +18,8 @@ FLUSH_BYTES   :: 16 * 1024 // our choice: output that is worth waking somebody f
 
 g_files: [FILES_MOST]ipc.Files // files and folders among the words, in that order
 g_file_count: int
+g_recorder: ^ipc.Recorder // nil: it was not given
+g_recorder_peer: sys.Handle
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
@@ -34,6 +36,7 @@ connect :: proc "contextless" (start: ^ipc.Start) {
 		#partial switch m.service {
 		case .Input:  g_pipes.input, g_pipes.before = ipc.connect(ipc.Pipe, m), m.peer
 		case .Output: g_pipes.output, g_pipes.after = ipc.connect(ipc.Pipe, m), m.peer
+		case .Recorder: g_recorder, g_recorder_peer = ipc.connect(ipc.Recorder, m), m.peer
 		case .Files:
 			if g_file_count < len(g_files) {
 				g_files[g_file_count] = ipc.files_open(m)

@@ -225,6 +225,7 @@ g_window_region: sys.Handle
 g_window_pages: u64
 @(private)
 g_window_pixels: int // that fit
+g_window_id: u32 // as the window manager knows it
 @(private)
 g_window_stale: bool // see window_repaint
 
@@ -241,6 +242,7 @@ window_open :: proc "contextless" (m: ^Message) {
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
+	g_window_id = m.id
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
 }
 

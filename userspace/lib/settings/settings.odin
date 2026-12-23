@@ -21,6 +21,16 @@ Settings :: struct {
 	mouse_percent:   int, // how far the pointer goes
 	utc_offset_min:  int,
 	hour_24:         bool,
+	capture:         Capture,
+}
+
+// How `record` records. Only that program changes it.
+Capture :: struct {
+	fps:       int, // at most
+	rows_most: int,
+	quality:   int, // of each JPEG
+	replay_s:  int, // what is kept in memory
+	pointer:   bool,
 }
 
 DEFAULT :: Settings { // our choice, all of them
@@ -29,6 +39,7 @@ DEFAULT :: Settings { // our choice, all of them
 	repeat_next_ms  = 33,
 	mouse_percent   = 100,
 	hour_24         = true,
+	capture         = {fps = 20, rows_most = 1080, quality = 75, replay_s = 30, pointer = true},
 }
 
 // The least and the most of each number. Our choice, but for the zones from -12:00 to +14:00.
@@ -37,6 +48,10 @@ REPEAT_FIRST  :: [2]int{100, 2000}
 REPEAT_NEXT   :: [2]int{10, 500}
 MOUSE_PERCENT :: [2]int{10, 500}
 UTC_OFFSET    :: [2]int{-12 * 60, 14 * 60}
+FPS           :: [2]int{1, 60}
+ROWS_MOST     :: [2]int{120, 1080}
+QUALITY       :: [2]int{20, 95}
+REPLAY_S      :: [2]int{5, 60}
 
 @(private)
 g_themes := [theme.Name]string{.Dark = "dark", .Light = "light", .Contrast = "contrast"}
@@ -73,6 +88,14 @@ read :: proc "contextless" (text: string) -> Settings {
 			case "utc_offset_min": number_read(&s.utc_offset_min, value, UTC_OFFSET)
 			case "hour_24":        s.hour_24 = ini.parse_bool(value) or_else s.hour_24
 			}
+		case "capture":
+			switch key {
+			case "fps":            number_read(&s.capture.fps, value, FPS)
+			case "max_height":     number_read(&s.capture.rows_most, value, ROWS_MOST)
+			case "jpeg_quality":   number_read(&s.capture.quality, value, QUALITY)
+			case "replay_seconds": number_read(&s.capture.replay_s, value, REPLAY_S)
+			case "pointer":        s.capture.pointer = ini.parse_bool(value) or_else s.capture.pointer
+			}
 		}
 	}
 	return s
@@ -82,7 +105,7 @@ read :: proc "contextless" (text: string) -> Settings {
 write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: ini.Error) {
 	w := ini.Writer{into = into}
 	buffer: [24]u8
-	ini.put_comment(&w, "Written by the program settings, which keeps no other lines. Services 39") or_return
+	ini.put_comment(&w, "Written by settings and record, which keep no other lines. Services 39") or_return
 	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
 	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
 	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
@@ -91,7 +114,44 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "input", "mouse_sensitivity", fmt.bprintf(buffer[:], "%i", s.mouse_percent)) or_return
 	ini.put(&w, "clock", "utc_offset_min", fmt.bprintf(buffer[:], "%i", s.utc_offset_min)) or_return
 	ini.put(&w, "clock", "hour_24", "true" if s.hour_24 else "false") or_return
+	ini.put(&w, "capture", "fps", fmt.bprintf(buffer[:], "%i", s.capture.fps)) or_return
+	ini.put(&w, "capture", "max_height", fmt.bprintf(buffer[:], "%i", s.capture.rows_most)) or_return
+	ini.put(&w, "capture", "jpeg_quality", fmt.bprintf(buffer[:], "%i", s.capture.quality)) or_return
+	ini.put(&w, "capture", "replay_seconds", fmt.bprintf(buffer[:], "%i", s.capture.replay_s)) or_return
+	ini.put(&w, "capture", "pointer", "true" if s.capture.pointer else "false") or_return
 	return w.count, .None
+}
+
+// What the file has, or as without one if it is not there.
+load :: proc "contextless" (file: ^ipc.Files) -> (s: Settings, error: ipc.Fs_Error) {
+	@(static) text: [ini.BYTES_MOST]u8
+	count := 0
+	if error = ipc.fs_call(file, .Open); error == .None {
+		count, error = ipc.fs_load(file, text[:])
+	}
+	return read(string(text[:count])), .None if error == .Not_Found else error
+}
+
+/*
+Puts a new file in place of the old one, all of it or nothing. Two programs write it, each only its `part`: what the
+other has written meanwhile is read again, and nobody can write it between that and the end.
+*/
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture}) -> ipc.Fs_Error {
+	ipc.fs_call(file, .Create) or_return
+	there, error := load(file)
+	if error == .None {
+		if part == .Desktop {
+			s.capture = there.capture
+		} else {
+			there.capture = s.capture
+			s^ = there
+		}
+		count, wrong := write(s, file.channel.data.bytes[:])
+		file.channel.count = u32(count)
+		error = ipc.fs_call(file, .Write) if wrong == .None else .Refused
+	}
+	end := ipc.fs_call(file, .Keep if error == .None else .Forget)
+	return end if error == .None else error
 }
 
 // One that is too long is not taken.

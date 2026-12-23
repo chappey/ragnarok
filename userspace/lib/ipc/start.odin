@@ -76,6 +76,9 @@ Service :: enum u32 {
 	Screenshot, // a Picture, by the window manager
 	Host, // a Host_Channel. `arrived` is raised by the kernel
 	Desktop, // a Desktop, by the window manager
+	Tap, // an Audio_Tap, only to read
+	Capture, // a Capture, by the window manager
+	Recorder, // a Recorder, by the same
 }
 
 Message :: struct {
@@ -145,6 +148,7 @@ App :: enum u32 {
 	Diskuse,
 	Sketch,
 	View,
+	Record,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
@@ -160,6 +164,7 @@ Run_Flag :: enum u32 {
 	Clipboard, // it can put text there, and ask for it, while it has the keys. Services 5.9
 	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
 	Screen, // a picture of all that is on the screen
+	Record, // it can give orders to the program that records. What that writes goes to its own folder
 	Read_Only, // nothing more: it cannot change the files that it is given, even if the caller can
 	// From init to programs of the system, and never in a Run: nobody can pass these on. Security 3.14
 	Stop_Windows, // it can end the program behind any window

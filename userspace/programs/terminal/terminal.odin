@@ -25,6 +25,7 @@ g_audio: struct {
 	loud:   bool, // it can set the volume of all
 }
 g_telemetry: ^ipc.Telemetry
+g_records: bool // it can pass on the right to give orders to `record`
 g_desktop: ^ipc.Desktop // nil: there is no screen, or it was not given
 
 g_typing: keys.State
@@ -191,6 +192,9 @@ message :: proc "contextless" (m: ^ipc.Message) {
 		case .Audio:  g_audio = {ipc.connect(ipc.Audio_Stream, m), m.peer, bool(m.writable)}
 		case .Output: ipc.pipe_open(&g_feed, m)
 		case .Input:  ipc.pipe_open(&g_drain, m)
+		case .Recorder:
+			g_records = true
+			ipc.connection_drop(m)
 		case .Files:
 			for &f in g_files {
 				if f.channel == nil {

@@ -2,7 +2,6 @@ package settings
 
 import "lib:app"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
 import "lib:settings"
 import "lib:ui"
@@ -33,34 +32,20 @@ file_find :: proc "contextless" () -> bool {
 }
 
 file_load :: proc "contextless" () {
-	@(static) text: [ini.BYTES_MOST]u8
-	count := 0
-	error := ipc.fs_call(g_file, .Open)
-	if error == .None {
-		count, error = ipc.fs_load(g_file, text[:])
-	}
-	if error != .None && error != .Not_Found {
+	error: ipc.Fs_Error
+	g_settings, error = settings.load(g_file)
+	if error != .None {
 		g_message = ipc.fs_error_text(error)
 	}
-	g_settings = settings.read(string(text[:count]))
 	g_saved = g_settings
 }
 
-// Puts the new file in place of the old one, all of it or nothing, and says so.
+// Says so to the window manager.
 file_save :: proc "contextless" () {
 	if g_settings == g_saved {
 		return
 	}
-	error := ipc.fs_call(g_file, .Create)
-	if error == .None {
-		count, wrong := settings.write(&g_settings, g_file.channel.data.bytes[:])
-		g_file.channel.count = u32(count)
-		error = ipc.fs_call(g_file, .Write) if wrong == .None else .Refused
-		if end := ipc.fs_call(g_file, .Keep if error == .None else .Forget); error == .None {
-			error = end
-		}
-	}
-	if error != .None {
+	if error := settings.save(g_file, &g_settings, .Desktop); error != .None {
 		g_message = ipc.fs_error_text(error)
 		g_settings = g_saved // so that nothing is shown that is not so
 		return
@@ -68,7 +53,6 @@ file_save :: proc "contextless" () {
 	g_saved = g_settings
 	ipc.settings_saved()
 }
-
 pictures_find :: proc "contextless" () {
 	g_pictures.count = 1
 	for &f in app.g_folders[:app.g_folder_count] {

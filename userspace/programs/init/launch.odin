@@ -112,6 +112,7 @@ App :: struct {
 	overlay: bool, // its window is above the tiles, in the middle
 	keeps:   string, // a folder that it can write to, on one volume
 	screen:  bool, // no window: it gets a picture of the screen
+	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
@@ -138,6 +139,7 @@ APPS := [ipc.App]App {
 	.Diskuse    = {name = "diskuse", kind = .Program, folders = true},
 	.Sketch     = {name = "sketch", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
+	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
@@ -185,6 +187,9 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return
 	}
+	if app.records {
+		recorder_connect(number, app.keeps) or_return
+	}
 	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay)
 }
 
@@ -211,6 +216,22 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 		}
 	}
 	return (g_net < 0 || net_link(number, only_status = true)) && (g_audio < 0 || audio_link(number, loud = true))
+}
+
+// Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
+// files at once. Security 3.18
+recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			if files_link(number, i, ipc.SETTINGS_FILE, single = true, writable = true) == nil {
+				return false
+			}
+			break
+		}
+	}
+	return keeping_connect(number, folder) &&
+	       link_new(number, g_wm, .Capture, ipc.CAPTURE_BYTES) != nil &&
+	       (g_audio < 0 || link_new(number, g_audio, .Tap, size_of(ipc.Audio_Tap)) != nil)
 }
 
 // The folder where an app keeps its files, on the first volume that can be written. It is made if it is not there.
@@ -294,7 +315,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	if !there || name == "" {
 		return -1, .Refused
 	}
-	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard}
+	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard, .Record}
 	image: sys.Handle
 	switch {
 	case name[0] == ipc.FILE_MARK:
@@ -383,6 +404,7 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 	       (.Net not_in flags || net_link(number)) &&
 	       (.Audio not_in flags || audio_link(number)) &&
 	       (.Telemetry not_in flags || telemetry_grant(number)) &&
+	       (.Record not_in flags || recorder_link(number)) &&
 	       (.Screen not_in flags || picture_link(number, .Screenshot))
 }
 

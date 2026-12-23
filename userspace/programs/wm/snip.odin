@@ -7,8 +7,8 @@ import "lib:theme"
 import "lib:ui"
 
 /*
-Choosing a part of the screen with the mouse: Super+Shift+S, then pull. Until that ends all else is darker,
-and the keys and the mouse go nowhere. compose draws this and screen_draw does not know of it, so it is
+Choosing a part of the screen with the mouse, for a picture of it (Super+Shift+S) or to record it. Until that ends all
+else is darker, and the keys and the mouse go nowhere. compose draws this and screen_draw does not know of it, so it is
 never in a picture. Services 5.16
 */
 
@@ -21,20 +21,27 @@ Snip :: enum {
 SNIP_AWAY :: 18 // our choice: pixels from the tip of the pointer to the text beside it
 
 g_snip: Snip
+g_snip_records: bool // it is for the program that records
 g_snip_from: [2]int // where the button went down
 g_snip_rect: Rect // what is chosen, empty before that
 g_snip_label: Rect
 
-snip_begin :: proc "contextless" () {
+snip_begin :: proc "contextless" (records := false) {
+	snip_end()
 	focus_leave()
+	g_snip_records = records
 	g_snip, g_snip_rect = .Ready, {}
 	g_snip_label = snip_label_place()
 	dirty_add(g_screen)
 }
 
-snip_end :: proc "contextless" () {
+snip_end :: proc "contextless" (chosen := Rect{}) {
 	if g_snip != .Off {
 		g_snip = .Off
+		if g_snip_records {
+			g_snip_records = false
+			capture_picked(chosen)
+		}
 		dirty_add(g_screen)
 		focus_enter()
 	}
@@ -67,9 +74,12 @@ snip_button :: proc "contextless" (event: ipc.Event) {
 		g_snip, g_snip_from, g_snip_rect = .Pulled, g_pointer, {g_pointer.x, g_pointer.y, 1, 1}
 		snip_move()
 	case g_snip == .Pulled:
-		chosen := g_snip_rect
-		snip_end()
-		if g_snip_from.x != g_pointer.x && g_snip_from.y != g_pointer.y { // else it was a click
+		chosen, records := g_snip_rect, g_snip_records
+		if g_snip_from.x == g_pointer.x || g_snip_from.y == g_pointer.y { // it was a click
+			chosen = {}
+		}
+		snip_end(chosen)
+		if !records && !draw.is_empty(chosen) {
 			request_add({op = .App, id = u32(ipc.App.Screenshot), part = chosen})
 		}
 	}

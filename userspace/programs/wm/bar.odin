@@ -33,6 +33,7 @@ Pill :: enum {
 	Title,
 	Net,
 	Volume,
+	Record,
 	Clock,
 }
 
@@ -46,6 +47,8 @@ Bar :: struct {
 	color:       u32, // of the title
 	net, audio:  ipc.Name,
 	second:      i64,
+	recording:   bool,
+	replaying:   bool, // the last seconds are kept
 }
 
 // What a program that we started said at its end. It is in the place of the title for a while.
@@ -110,6 +113,14 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Clock] = draw.split_right(&area, ui.columns(c, clock.count + 2))
 	ui.label(c, g_pills[.Clock], ui.phrase_text(&clock), theme.FG_HI, .Center)
 	draw.split_right(&area, theme.GAP_OUT)
+	g_pills[.Record] = {}
+	if b.recording || b.replaying {
+		p := draw.split_right(&area, ui.columns(c, 3))
+		g_pills[.Record] = p
+		draw.split_right(&area, theme.GAP_OUT)
+		radius := g_text.height / 4
+		draw.circle(c.surface, {p.x + p.w / 2, p.y + p.h / 2}, radius, theme.ERR if b.recording else theme.WARN)
+	}
 	volume := ipc.name_text(&b.audio)
 	g_pills[.Volume] = service_draw(c, &area, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
 	g_pills[.Net] = service_draw(c, &area, "NET ", ipc.name_text(&b.net), len("off"))
@@ -143,6 +154,9 @@ bar_read :: proc "contextless" () -> Bar {
 		net       = ipc.g_start.net_status,
 		audio     = ipc.g_start.audio_status,
 		second    = ipc.now_unix(),
+	}
+	if c := g_capture.shared; c != nil {
+		b.recording, b.replaying = bool(intrinsics.volatile_load(&c.status.recording)), bool(intrinsics.volatile_load(&c.status.replaying))
 	}
 	for &used, i in b.used {
 		used = g_root[i] != 0

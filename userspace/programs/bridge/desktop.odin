@@ -58,7 +58,7 @@ window_put :: proc "contextless" (window: ^ipc.Desktop_Window) {
 // Opens an app of the registry as the prompt does, or another program as `run` does.
 open :: proc "contextless" (params: []json.Value) -> bool {
 	title, args := params[0], params[1]
-	given := Given{params[2], params[3], params[4], params[5], params[6]}
+	given := Given{params[2], params[3], params[4], params[5], params[6], params[7]}
 	if args.kind != .None && args.kind != .Array {
 		return refuse("args is a list")
 	}

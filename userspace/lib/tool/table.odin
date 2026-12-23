@@ -30,6 +30,7 @@ Id :: enum u8 {
 	Unzip,
 	Img, // the first in a program of its own
 	Vid,
+	Rec,
 	// The network
 	Net,
 	Ping,
@@ -332,6 +333,20 @@ tools := [Id]Tool {
 			{name = "audio", about = "with the sound of another file", args = {VID_IN, {name = "track", type = .Path, given = true}}, flags = {VID_OUT}},
 		},
 	},
+	.Rec = {
+		name    = "rec",
+		about   = "record the screen and the sound, through the app record",
+		verbs   = {
+			{name = "status", about = "what it is doing"},
+			{name = "start", about = "record to a new file; opens record if need be"},
+			{name = "stop", about = "end that file"},
+			{name = "replay", about = "keep the last seconds in memory, or stop that", args = {{"on|off", .Text, .One, false}}},
+			{name = "save", about = "those to a file in the folder videos", args = {{"name", .Text, .Optional, false}}},
+		},
+		kind    = .Stream,
+		program = "rec",
+		grants  = {.Record},
+	},
 	.Net = {
 		name   = "net",
 		about  = "describe the network, or set the clock by it",
@@ -397,6 +412,7 @@ tools := [Id]Tool {
 			{name = "telemetry", about = "what the kernel counts", grants = {.Telemetry}},
 			{name = "launch", about = "the right to start programs", grants = {.Launch}},
 			{name = "clipboard", about = "the clipboard", grants = {.Clipboard}},
+			{name = "record", about = "the right to give orders to record", grants = {.Record}},
 		},
 		kind   = .Prompt,
 		grants = {.Launch},
@@ -558,6 +574,13 @@ apps := [?]App {
 		category = .Games,
 		grants   = {.Audio},
 		alone    = true,
+	},
+	{
+		name     = "record",
+		about    = "record the screen and the sound",
+		category = .Media,
+		alone    = true,
+		overlay  = true, // it needs what only the window manager can ask for
 	},
 	{
 		name     = "view",

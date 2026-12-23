@@ -195,6 +195,9 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 // Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
 // hear of those that it is fed.
 tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_files: bool) -> bool {
+	if .Record in entry.grants {
+		ipc.g_start.request.flags += {.Record}
+	}
 	ipc.run_add(entry.program if entry.program != "" else "tools")
 	ipc.run_add(entry.name)
 	paths := 0

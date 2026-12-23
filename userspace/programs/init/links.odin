@@ -120,7 +120,9 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		m.volume = g_volumes[link.volume].number
 	}
 	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
-	grant(p, link.region, {.Read, .Write}, &m.region) or_return
+	// What all play is the only thing here that nobody can answer.
+	rights := sys.Rights{.Read} if link.service == .Tap && !server else {.Read, .Write}
+	grant(p, link.region, rights, &m.region) or_return
 	grant(p, g_programs[other].wake if other >= 0 else s.wake, {.Write}, &m.peer) or_return
 	return message_push(to, &m)
 }
@@ -192,6 +194,10 @@ windows_grow :: proc "contextless" () {
 
 net_link :: proc "contextless" (client: int, only_status := false) -> bool {
 	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status}) != nil
+}
+
+recorder_link :: proc "contextless" (client: int) -> bool {
+	return link_new(client, g_wm, .Recorder, size_of(ipc.Recorder)) != nil
 }
 
 KINDS_LOUD :: bit_set[Kind]{.Terminal, .Wm} // they can set the volume of all

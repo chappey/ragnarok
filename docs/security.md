@@ -29,7 +29,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.5 Handle attenuation:** `task_grant` can only strip rights (Kernel ABI 2.3). `Task` handles cannot be delegated, so only a program's spawner can stop it.
 - **3.6 Fail closed:** If any grant or setup step fails during launch, the task does not start. Errors are never silently ignored, and handle `0` is never forwarded as valid.
 - **3.7 Terminals:** An interactive terminal holds all volumes, network, sound, telemetry, clipboard, `Launch`, and `Wallpaper` because it is the user's command interface (still held as normal explicit connections). Only `init` (for `wm` or `bridge`, 3.11) and another interactive terminal can spawn one. A headless pipeline terminal (`Services 9.13`) receives only the resources explicitly named for that command line.
-- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, `view`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
+- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, `view`, `record`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
 
 | Program | Granted beyond a window |
 |---|---|
@@ -55,6 +55,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `atlas` | `maps/` on one volume |
 | `sketch` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
 | `play` | One read-only file or folder + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
+| `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
 | `diffview` | Two read-only files |
 | `diskuse` | All volumes, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
@@ -68,6 +69,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.15 Telemetry scrubbing:** Telemetry exposes window dimensions, positions, and frame-timing counters (Services 5.14), omitting window titles because titles often contain file paths. Only `bridge` sees titles (3.11).
 - **3.16 Uncapturable mouse escape:** Mouse capture requires focus plus an explicit user key/click inside the window, and `Super` (never forwarded to apps) always releases capture (Services 5.15). Capture reveals no extra information beyond normal pointer motion inside the window.
 - **3.17 Fonts for anyone:** Any program can ask `init` for a font of the system (Services 2.8). That needs no right: the three files are public, signed (5.1), chosen by a number and not by a path, and shared as memory that nobody can write. Asking again gives the same memory.
+- **3.18 Recording:** `record` sees the whole screen and hears all sound, so only `wm` can have it started, with keys, the launcher, or for a program that holds the right `Record`. That right lets a program only give orders (Services 54.8): start, stop, and save to `videos/`. Terminals and `bridge` hold it and pass it on to the tool `rec`. The bar shows a dot as long as anything is recorded, and neither `record` nor who gives orders can hide it. `record` has no network. What it writes is as private as `videos/` is.
 
 ## 4 Memory Protections
 

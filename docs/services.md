@@ -59,6 +59,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 | `Q` | Open `terminal` | | |
 | `E`, `R` | Open `files`, `launcher` | | |
 | `W`, `S` | Pick wallpaper, take screenshot | `S`: of a part (5.16) | |
+| `R` with `Shift`, with `Alt` | Save a replay, start or stop recording (section 54) | | |
 | `C` | Close window | Kill owning task | |
 | `M` | Minimize / restore window | Show minimized list | |
 | `` ` `` | Toggle scratchpad | Move window to scratchpad | |
@@ -71,11 +72,11 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 | `Escape`, `/` | Power menu, keybinding help | | |
 
 - **5.5 Special workspaces:** Scratchpad and minimized windows act as unnumbered overlay workspaces (taking focus when visible; an empty scratchpad spawns a terminal; closing the last window dismisses the overlay).
-- **5.6 Status bar:** Bottom bar displays workspaces, CPU load, memory usage, focused window title (briefly replaced for 5 s by exit messages from launched apps), IP address, volume (click to mute, scroll ±5%), and the clock (UTC in 24 hours unless the settings say otherwise, section 39). Narrow widths drop overflowing segments. Clicking outside any menu closes it.
+- **5.6 Status bar:** Bottom bar displays workspaces, CPU load, memory usage, focused window title (briefly replaced for 5 s by exit messages from launched apps), IP address, volume (click to mute, scroll ±5%), a dot while the screen is recorded (red) or the last seconds of it are kept (yellow), and the clock (UTC in 24 hours unless the settings say otherwise, section 39). Narrow widths drop overflowing segments. Clicking outside any menu closes it.
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, `view`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, `view`, `record`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
@@ -89,6 +90,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **6.2 Volume:** One master volume (adjustable only by interactive terminals and `wm`) plus per-stream attenuation (`softer`).
 - **6.3 Latency:** Keeps at most 85 ms buffered ahead of hardware so playback start and volume changes respond quickly.
 - **6.4 Flush on seek/pause:** `audio_take_back` discards unmixed samples and applies a 5 ms fade-out on audio already committed to hardware.
+- **6.5 Listening:** `record` gets a read-only ring with what is sent to the card, after the volume. A sample has its place by when it is due on the kernel's clock, so silence need not be written, and a listener that was late still knows what belongs to which time. Nobody waits for a listener, which can only miss something.
 
 ## 7 Stream Tools: `userspace/programs/tools`
 
@@ -343,7 +345,7 @@ finish     :: proc(code: u32 = 0) -> !
 - **24.2 Wire format:** Line-delimited JSON-RPC (`{"id":1,"method":"call","params":{...}}`), handled sequentially, 1 MiB max line. Unknown or duplicate keys return an error. `meta` compacts multi-line params to one line and rejects unescaped control characters (RFC 8259, 7).
 - **24.3 Flow control:** Host sends an empty-line ACK every 32 KiB of response to prevent QEMU console drops; unexpected input or a 10-second stall aborts the response.
 - **24.4 Self-description:** `describe` returns all methods, parameter schemas, examples, the full `lib:tool` registry, mounted volumes, and version, driven from the same static table that validates requests.
-- **24.5 `call`:** Runs a 1–4 stage tool pipeline via headless `terminal` (9.13) with explicit `dir`, `file`, `net`, `audio`, `telemetry`, `stdin`, `save`, and `timeout_ms` (default 10 s). Returns `ok`, `status` (`done`/`failed`/`timeout`/`refused`), `code`, `stdout` (up to 1 MiB + `truncated`), `stderr`, and `encoding` (`base64` for non-UTF-8).
+- **24.5 `call`:** Runs a 1–4 stage tool pipeline via headless `terminal` (9.13) with explicit `dir`, `file`, `net`, `audio`, `telemetry`, `record`, `stdin`, `save`, and `timeout_ms` (default 10 s). Returns `ok`, `status` (`done`/`failed`/`timeout`/`refused`), `code`, `stdout` (up to 1 MiB + `truncated`), `stderr`, and `encoding` (`base64` for non-UTF-8).
 - **24.6 Desktop control:** `windows` lists open windows from `wm` telemetry; `open` launches an app or binary and waits up to 10 s for a window or exit; `stop` kills a window's task; `screenshot` captures a base64 PNG via `screenshot`, or only the part `rect` `[x, y, width, height]` of it, cut to the screen.
 - **24.7 Privilege boundary:** `bridge` delegates all launching to `init` and parses only JSON; it never parses images, files, or network packets itself.
 - **24.8 `lib:json`:** Zero-allocation RFC 8259 validator/cursor. Validates the full input upfront (strict UTF-8, no lone surrogates, max nesting depth 32), reads values in place, leaves duplicate-key policy to callers, and parses only unsigned whole numbers below $2^{53}$ (the subset `bridge` needs).
@@ -610,8 +612,13 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | | `mouse_sensitivity` | Percent, `10` to `500` | `100` |
 | `clock` | `utc_offset_min` | `-720` to `840` | `0` |
 | | `hour_24` | `true`, `false` | `true` |
+| `capture` | `fps` | Pictures a second at most, `1` to `60` | `20` |
+| | `max_height` | `120` to `1080` | `1080` |
+| | `jpeg_quality` | `20` to `95` | `75` |
+| | `replay_seconds` | `5` to `60` | `30` |
+| | `pointer` | `true`, `false` | `true` |
 
-- **39.2 One reader:** Only `wm` reads the file: when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
+- **39.2 One reader:** Only `wm` reads the file, except for `capture`, which only `record` reads (54.7): when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
 - **39.3 No waiting:** `wm` sends its requests with `fs_begin` and looks at the response when it wakes for it, so a slow disk never stops the desktop.
 - **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
 - **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
@@ -816,3 +823,16 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **53.5 `frame`** writes the picture nearest to a time as a PNG or JPEG, to look at. **`frames`** makes a video of all PNG and JPEG files in a folder, in the order of their names (`2` before `10`), which must have the same size.
 - **53.6 Whole or not at all:** As for `img` (52.2): `<out>` may be `<in>`, and a damaged file is refused. `info` tells what is wrong and ends with code 1.
 - **53.7 Left out:** Several steps at once, other codecs, stretching sound without changing its pitch, mixing sounds, fading, and more than one track of each kind: only the first of each is taken.
+
+## 54 Recording: `userspace/programs/record` and `userspace/programs/rec`
+
+- **54.1 Two ways:** `record` writes what is seen and heard to a file until it is told to stop, or keeps the last seconds in memory, from which a replay can be saved after something has happened. Both can run at once. Nothing of it runs before `record` is open, and it takes the memory for pictures (28 MiB with the sound) only while one of the two is on.
+- **54.2 Pictures from `wm`:** `record` wishes for one, and `wm` writes it into memory that both share as soon as something has changed since the last. So a screen on which nothing moves costs nothing, and the file has pictures of varying length. `wm` never waits. It makes the picture smaller if the screen is higher than `max_height`, taking the mean of what each new pixel covers, and draws the pointer into it if that is wished for.
+- **54.3 Keeping:** Each picture is encoded at once as a JPEG of its own (17.11) into a ring of 16 MiB. Beyond the wished seconds the oldest go, and earlier if the ring is full: large pictures full of movement at a high quality can fill it before. The one that was on the screen when a replay begins stays, however old. A picture that would replace one still to be written is left out and counted as lost.
+- **54.4 Files:** Matroska with MJPEG and 16-bit mono sound at 48 kHz (section 33), copied from the ring without encoding again. They go to `videos/` on the first writable volume, named by the time in UTC: `rec_YYYY-MM-DD_HH-MM-SS.mkv` or `replay_...`. A name that is taken gets a number, or an error if the user has chosen it. A file appears there only once it is whole (3.3). If the disk is full, it keeps what fitted, which `play` can show and `vid trim` can repair. Closing the window ends a recording properly.
+- **54.5 Sound:** It comes from `audio` (6.5) and is 100 ms behind, so the pictures wait for it. Muted, the file has silence. Without a sound card it has only pictures.
+- **54.6 Source:** The whole screen, or a part that is chosen as for a screenshot (5.16). Both can change only while nothing is kept, as all pictures of a file have one size. If the display changes its size, the recording ends there.
+- **54.7 Options** are in `[capture]` of `settings.ini` (39.1). `settings` and `record` each keep the lines of the other.
+- **54.8 Orders:** `rec status`, `start`, `stop`, `replay on|off`, and `save [name]` go to `wm`, which hands them on, one at a time, as it does for `Super+Shift+R` and `Super+Alt+R`. `start` and `replay on` open `record` if it is closed, and `stop` and `save` wait for the file. This needs the right `record` (Security 3.18).
+- **54.9 Speed:** One processor encodes all pictures, so `fps` is what is reached at most. In QEMU without acceleration one of 1280×800 takes about 60 ms.
+- **54.10 Left out:** Microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.

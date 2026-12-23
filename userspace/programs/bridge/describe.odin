@@ -49,7 +49,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 		bool_put("stdin", tool.reads_input(&t))
 		@(static, rodata) names := [tool.Grant]string {
 			.Read = "read", .Write = "write", .Net = "net", .Audio = "audio",
-			.Telemetry = "telemetry", .Launch = "launch", .Power = "power", .Volume = "volume",
+			.Telemetry = "telemetry", .Launch = "launch", .Power = "power", .Volume = "volume", .Record = "record",
 		}
 		json.name(w, "needs")
 		json.array_begin(w)
