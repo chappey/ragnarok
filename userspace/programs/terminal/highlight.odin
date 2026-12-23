@@ -51,7 +51,7 @@ highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool
 			}
 		}
 	}
-	h.on = text != "" && pattern.compile(&h.compiled, text, any_case, plain) == ""
+	h.on = text != "" && pattern.compile(&h.compiled, text, any_case, plain) == .None
 }
 
 // What the last program of a line has put out.

@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package pattern
 
 // Turns the text of a pattern into instructions. Where POSIX.1-2024, 9.4 leaves a meaning open, or gives a
@@ -14,11 +15,49 @@ Source :: struct {
 	text:  []u8,
 	at:    int,
 	depth: int,
-	error: string,
+	error: Error,
+}
+
+// What can be wrong with a pattern
+Error :: enum u8 {
+	None,
+	Paren_Unopened,
+	Paren_Unclosed,
+	Bracket_Unclosed,
+	Nothing_Repeated,
+	Shortest_Match,
+	Wrong_Count,
+	Unknown_Escape,
+	Unknown_Class,
+	Wrong_Range,
+	Not_UTF8,
+	Too_Long,
+	Too_Many_Ranges,
+	Too_Deep,
+}
+
+error_text :: proc "contextless" (error: Error) -> string {
+	@(static, rodata) texts := [Error]string {
+		.None             = "",
+		.Paren_Unopened   = "a ) without its (",
+		.Paren_Unclosed   = "a ( without its )",
+		.Bracket_Unclosed = "a [ without its ]",
+		.Nothing_Repeated = "nothing before a *, + or ?",
+		.Shortest_Match   = "no ? can follow a *, +, ? or { }",
+		.Wrong_Count      = "a wrong number in { }",
+		.Unknown_Escape   = "an unknown letter or number after a \\",
+		.Unknown_Class    = "an unknown [: :], [. .] or [= =]",
+		.Wrong_Range      = "a range in [ ] that ends before it begins",
+		.Not_UTF8         = "not UTF-8",
+		.Too_Long         = "too long a pattern",
+		.Too_Many_Ranges  = "too many characters in [ ]",
+		.Too_Deep         = "too many choices or groups",
+	}
+	return texts[error]
 }
 
 // Prepares a search for `text`, or says what is wrong with it. `plain` text has no special characters.
-compile :: proc "contextless" (p: ^Pattern, text: string, any_case := false, plain := false) -> (error: string) {
+compile :: proc "contextless" (p: ^Pattern, text: string, any_case := false, plain := false) -> (error: Error) {
 	p.count, p.range_count, p.groups, p.any_case, p.anywhere = 0, 0, 1, any_case, false
 	c := Source{p = p, text = transmute([]u8)text}
 	emit(&c, .Save, 0)
@@ -27,20 +66,20 @@ compile :: proc "contextless" (p: ^Pattern, text: string, any_case := false, pla
 	}
 	either(&c)
 	if c.at < len(c.text) {
-		failed(&c, "a ) without its (")
+		failed(&c, .Paren_Unopened)
 	}
 	emit(&c, .Save, 1)
 	emit(&c, .Match)
-	if c.error == "" {
+	if c.error == .None {
 		first_find(p)
 	}
 	return c.error
 }
 
 @(private)
-failed :: proc "contextless" (c: ^Source, why: string) {
-	if c.error == "" {
-		c.error = why
+failed :: proc "contextless" (c: ^Source, error: Error) {
+	if c.error == .None {
+		c.error = error
 	}
 	c.at = len(c.text)
 }
@@ -62,7 +101,7 @@ next_is :: proc "contextless" (c: ^Source, byte: u8) -> bool {
 @(private)
 emit :: proc "contextless" (c: ^Source, kind: Kind, a: int = 0, b: int = 0) {
 	if c.p.count == INSTS_MOST {
-		failed(c, "too long a pattern")
+		failed(c, .Too_Long)
 		return
 	}
 	c.p.insts[c.p.count] = {kind, u32(a), u32(b)}
@@ -92,7 +131,7 @@ inst_moved :: proc "contextless" (inst: Inst, by: int) -> Inst {
 @(private)
 fork_before :: proc "contextless" (c: ^Source, at: int) {
 	emit(c, .Fork)
-	if c.error != "" {
+	if c.error != .None {
 		return
 	}
 	for i := c.p.count - 1; i > at; i -= 1 {
@@ -114,9 +153,9 @@ either :: proc "contextless" (c: ^Source) {
 	jump := c.p.count
 	emit(c, .Jump)
 	if c.depth == DEPTH_MOST {
-		failed(c, "too many choices or groups")
+		failed(c, .Too_Deep)
 	}
-	if c.error != "" {
+	if c.error != .None {
 		return
 	}
 	c.p.insts[start].b = u32(c.p.count)
@@ -144,17 +183,17 @@ repeat_parse :: proc "contextless" (c: ^Source) {
 	case next_is(c, '\\'):
 		escape(c)
 	case peek(c) == '*', peek(c) == '+', peek(c) == '?':
-		failed(c, "nothing before a *, + or ?")
+		failed(c, .Nothing_Repeated)
 	case:
 		literal(c)
 	}
-	for c.error == "" {
+	for c.error == .None {
 		least, most, ok := how_often(c)
 		if !ok {
 			return
 		}
 		if peek(c) == '?' { // POSIX.1-2024, 9.4.6: the shortest match
-			failed(c, "no ? can follow a *, +, ? or { }")
+			failed(c, .Shortest_Match)
 			return
 		}
 		repeat(c, start, least, most)
@@ -166,7 +205,7 @@ group :: proc "contextless" (c: ^Source) {
 	number := c.p.groups
 	c.p.groups += 1
 	if c.depth == DEPTH_MOST {
-		failed(c, "too many choices or groups")
+		failed(c, .Too_Deep)
 		return
 	}
 	if number < GROUPS_MOST {
@@ -176,7 +215,7 @@ group :: proc "contextless" (c: ^Source) {
 	either(c)
 	c.depth -= 1
 	if !next_is(c, ')') {
-		failed(c, "a ( without its )")
+		failed(c, .Paren_Unclosed)
 	}
 	if number < GROUPS_MOST {
 		emit(c, .Save, number * 2 + 1)
@@ -192,7 +231,7 @@ literal :: proc "contextless" (c: ^Source) {
 character_next :: proc "contextless" (c: ^Source) -> rune {
 	r, bytes := character(c.text, c.at)
 	if r == BROKEN {
-		failed(c, "not UTF-8")
+		failed(c, .Not_UTF8)
 		return 0
 	}
 	c.at += bytes
@@ -220,7 +259,7 @@ how_often :: proc "contextless" (c: ^Source) -> (least, most: int, ok: bool) {
 		}
 		if digits > 0 && next_is(c, '}') {
 			if least > most || least > REPEAT_MOST || (most != NO_LIMIT && most > REPEAT_MOST) {
-				failed(c, "a wrong number in { }")
+				failed(c, .Wrong_Count)
 				return
 			}
 			return least, most, true
@@ -252,7 +291,7 @@ repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
 	open := 0 // the last Fork that is to go to the end, plus 1; its b has the one before
 	if least == 0 {
 		fork_before(c, start)
-		if c.error != "" {
+		if c.error != .None {
 			return
 		}
 		block, open = start + 1, start + 1
@@ -274,7 +313,7 @@ repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
 			again(c, block, count)
 		}
 	}
-	for open != 0 && c.error == "" {
+	for open != 0 && c.error == .None {
 		fork := &p.insts[open - 1]
 		open = int(fork.b)
 		fork.b = u32(p.count)
@@ -292,7 +331,7 @@ SPACE_RANGES := [?]Range{{'\t', '\r'}, {' ', ' '}}
 range_add :: proc "contextless" (c: ^Source, ranges: ..Range) {
 	for r in ranges {
 		if c.p.range_count == RANGES_MOST {
-			failed(c, "too many characters in [ ]")
+			failed(c, .Too_Many_Ranges)
 			return
 		}
 		c.p.ranges[c.p.range_count] = r
@@ -321,7 +360,7 @@ escaped :: proc "contextless" (c: ^Source) -> rune {
 	}
 	switch peek(c) {
 	case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', 0:
-		failed(c, "an unknown letter or number after a \\")
+		failed(c, .Unknown_Escape)
 		return 0
 	}
 	return character_next(c)
@@ -348,9 +387,9 @@ escape :: proc "contextless" (c: ^Source) {
 brackets :: proc "contextless" (c: ^Source) {
 	other := next_is(c, '^')
 	first := c.p.range_count
-	for start := c.at; c.error == ""; {
+	for start := c.at; c.error == .None; {
 		if c.at == len(c.text) {
-			failed(c, "a [ without its ]")
+			failed(c, .Bracket_Unclosed)
 			return
 		}
 		if c.at > start && next_is(c, ']') {
@@ -369,7 +408,7 @@ brackets :: proc "contextless" (c: ^Source) {
 			to = bracket_character(c)
 		}
 		if to < from {
-			failed(c, "a range in [ ] that ends before it begins")
+			failed(c, .Wrong_Range)
 			return
 		}
 		range_add(c, {from, to})
@@ -392,7 +431,7 @@ bracket_character :: proc "contextless" (c: ^Source) -> rune {
 	if peek(c) == '[' && c.at + 1 < len(c.text) { // POSIX.1-2024, 9.3.5: these begin something of their own
 		switch c.text[c.at + 1] {
 		case '.', '=', ':':
-			failed(c, "an unknown [: :], [. .] or [= =]")
+			failed(c, .Unknown_Class)
 			return 0
 		}
 	}

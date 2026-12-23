@@ -17,14 +17,14 @@ g_machine: pattern.Machine
 g_marking: bool // g_pattern is good, and what it matches is marked
 
 // Returns what is wrong with the pattern. Without a capital letter in it, all letters are alike.
-pattern_set :: proc "contextless" (text: string) -> (error: string) {
+pattern_set :: proc "contextless" (text: string) -> (error: pattern.Error) {
 	exact, escaped := false, false
 	for i in 0 ..< len(text) {
 		exact ||= !escaped && text[i] >= 'A' && text[i] <= 'Z'
 		escaped = !escaped && text[i] == '\\'
 	}
 	error = pattern.compile(&g_pattern, text, any_case = !exact)
-	g_marking = error == "" && text != ""
+	g_marking = error == .None && text != ""
 	return
 }
 

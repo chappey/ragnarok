@@ -9,6 +9,7 @@ import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:pattern"
 
 Mode :: enum u8 {
 	Normal,
@@ -531,8 +532,8 @@ prompt_key :: proc "contextless" (byte: u8) {
 		if was == .Search {
 			if g_prompt_count == 0 { // the last one again
 				g_marking = false
-			} else if error := pattern_set(string(g_prompt[:g_prompt_count])); error != "" {
-				status_set(error)
+			} else if error := pattern_set(string(g_prompt[:g_prompt_count])); error != .None {
+				status_set(pattern.error_text(error))
 				return
 			} else {
 				g_search_count = copy(g_search[:], g_prompt[:g_prompt_count])

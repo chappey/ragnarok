@@ -5,8 +5,8 @@ import "lib:pattern"
 g_machine: pattern.Machine
 
 pattern_read :: proc "contextless" (p: ^pattern.Pattern, text: string, any_case := false, plain := false) {
-	if error := pattern.compile(p, text, any_case, plain); error != "" {
-		fail(error, " in ", text)
+	if error := pattern.compile(p, text, any_case, plain); error != .None {
+		fail(pattern.error_text(error), " in ", text)
 	}
 }
 
