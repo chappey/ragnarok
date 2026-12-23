@@ -7,7 +7,7 @@ import "core:unicode"
 // The disk that Ragnarok may write to: one partition of its own type, with an empty exFAT volume.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
 
-FILES_IMAGE   :: "files.img" // not in build/, as nothing may delete what was saved
+FILES_IMAGE   :: "build/files.img" // kept by `meta -- clean`, like lms.key
 FILES_SIZE    :: 256 * 1024 * 1024
 CLUSTER_SHIFT :: 3 // 4 KiB
 CLUSTER       :: SECTOR << CLUSTER_SHIFT

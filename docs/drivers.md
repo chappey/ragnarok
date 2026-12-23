@@ -111,7 +111,7 @@ Three packages, each with one job. Reports flow down this list and nothing flows
 
 - **13.1** The kernel writes only to partitions of its own type, 211EF76E-3128-47EE-8C92-6CD72A222131. No other system makes one, so a disk of anybody else's is safe whatever goes wrong. The check is in `block.write`, the only way to a disk's write command, and is made anew for every write.
 - **13.2** NVMe and USB disks can be written to. A write of no blocks is a flush: what was written before it survives a power cut.
-- **13.3** `odin run meta -- run` makes such a disk, `files.img`, with an empty exFAT volume, if there is none. It is never made anew, so what was saved stays. `--files=<path>` takes another disk instead.
+- **13.3** `odin run meta -- run` makes such a disk, `build/files.img`, with an empty exFAT volume, if there is none. It is never made anew (even by `clean`), so what was saved stays. `--files=<path>` takes another disk instead.
 - **13.4** With `--ephemeral` QEMU keeps all that is written in a file of its own, in `build/vm-<process>/`, and the harness deletes that folder when the machine ends. The disk stays as it was, so any number of machines can start from one. Without `--files` that is `build/empty.img`, which is made once. The disk of the system is opened like that always.
 
 ## 14 Channel to the host

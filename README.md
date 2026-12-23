@@ -29,7 +29,7 @@ odin run meta -- run      # boot it in QEMU; with --rpc, programs on the host ca
 odin run meta -- help     # list every command, and how to run many machines at once
 ```
 
-In a terminal, `help` lists the commands. Files are kept on the disk that `run` makes in `files.img`:
+In a terminal, `help` lists the commands. Files are kept on the disk that `run` makes in `build/files.img`:
 
 ```
 edit notes.txt

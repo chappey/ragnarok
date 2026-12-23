@@ -49,7 +49,7 @@ USAGE :: `Commands:
   log        boot headless, tracing interrupts to build/qemu.log
              Behind these three:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port
-    --files=<path>  use that disk instead of files.img, and make it if there is none
+    --files=<path>  use that disk instead of build/files.img, and make it if there is none
              Behind run only:
     --ephemeral     run what was built last, and forget all that is written to the disks;
                     any number of these can run at once, each with a port of its own
@@ -63,7 +63,7 @@ USAGE :: `Commands:
   sym        print the kernel symbol map
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
   roots <f>  remake the list of trusted authorities from a PEM bundle
-  clean      delete all in build/ but the signing key
+  clean      delete all in build/ but the signing key and files.img
 `
 
 main :: proc() {
@@ -421,7 +421,7 @@ sym_dump :: proc() {
 clean :: proc() {
 	files, err := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
+		if err == nil && file.name != KEY_NAME && file.name != "files.img" && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
 			err = os.remove_all(file.fullpath)
 		}
 	}
