@@ -139,7 +139,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:pdf` | PDF reader: pages, text with places, outline, links | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
-| `lib:draw` | Software 2D rasterizer with linear-light blending | sRGB |
+| `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
 | `lib:font` | TrueType outline rasterizer and monospace cell grid | OpenType |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
