@@ -94,7 +94,7 @@ tools := [Id]Tool {
 	},
 	.Wallpaper = {
 		name   = "wallpaper",
-		about  = "put a PNG picture behind the windows",
+		about  = "put a PNG or JPEG picture behind the windows",
 		args   = {{"path", .Path, .One, false}},
 		grants = {.Read, .Launch},
 	},
@@ -337,7 +337,7 @@ apps := [?]App {
 	},
 	{
 		name   = "imgview",
-		about  = "show a PNG picture",
+		about  = "show a PNG or JPEG picture",
 		args   = {{"path", .Path, .One, false}},
 		grants = {.Read_Only},
 	},

@@ -101,7 +101,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `terminal` | Interactive shell prompt, pipelines, network commands, launching | ECMA-48 |
 | `edit` | Modal text editor | |
 | `launcher`, `files`, `sysmon` | App launcher, file browser, system monitor | |
-| `imgview` | PNG image viewer | PNG |
+| `imgview` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
 | `play` | FLAC and WAV audio player | WAVE |
 | `snake` | Simple game and reference user of `lib:game` | |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
@@ -111,7 +111,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
-| `lib:image` | PNG decoder and encoder | PNG |
+| `lib:image` | PNG decoder and encoder, baseline JPEG decoder | PNG, ITU-T T.81, JFIF |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |

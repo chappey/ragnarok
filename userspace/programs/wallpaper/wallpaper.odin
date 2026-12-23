@@ -1,5 +1,5 @@
 /*
-Puts one PNG picture behind the windows, and ends. It has that file, memory for a picture as large as
+Puts one PNG or JPEG picture behind the windows, and ends. It has that file, memory for a picture as large as
 the screen, and nothing else: whatever a bad file does to it stays here. Services 17
 */
 package wallpaper
@@ -25,7 +25,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if files.channel == nil || to == nil {
 		ipc.exit("Start it with: wallpaper <path>")
 	}
-	picture, error := image.png_load(&files, theme.BG)
+	picture, error := image.load(&files, theme.BG)
 	if error != nil {
 		ipc.exit(image.load_error_text(error))
 	}

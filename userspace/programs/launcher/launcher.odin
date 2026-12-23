@@ -14,6 +14,7 @@ import "lib:ui"
 
 NAME_MOST    :: 64
 ITEMS_MOST   :: 512
+ENDING_MOST  :: 5 // of the names of files
 VOLUME_WIDTH :: 12 // characters
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
 #assert(NAME_MOST + 8 <= ipc.STATUS_BYTES_MOST) // "open <name>"
@@ -28,6 +29,7 @@ Item :: struct {
 	tab:    Tab,
 	folder: int, // of an app, in app.g_folders. The window manager opens those of the first, the system's
 	number: u32, // of a window
+	ending: string, // of the name of the file
 	name:   [NAME_MOST]u8,
 	length: int,
 }
@@ -41,6 +43,11 @@ g_list: ui.List // of the matches
 g_ui: ui.Context
 g_wrong: string // why the last choice did not start
 g_wallpapers: bool
+
+@(rodata)
+PROGRAM_ENDINGS := [1]string{".exe"}
+@(rodata)
+PICTURE_ENDINGS := [3]string{".png", ".jpg", ".jpeg"}
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -88,7 +95,7 @@ item_name :: proc "contextless" (item: ^Item) -> string {
 }
 
 apps_read :: proc "contextless" () {
-	ending := ".png" if g_wallpapers else ".exe"
+	endings := PICTURE_ENDINGS[:] if g_wallpapers else PROGRAM_ENDINGS[:]
 	for index in 0 ..< app.g_folder_count {
 		folder := &app.g_folders[index]
 		if ipc.fs_call(&folder.files, .Open) != .None {
@@ -100,14 +107,20 @@ apps_read :: proc "contextless" () {
 			}
 			c := folder.channel
 			file := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-			if c.is_directory || len(file) <= 4 || !fmt.ends_fold(file, ending) {
+			ending := ""
+			for candidate in endings {
+				if fmt.ends_fold(file, candidate) {
+					ending = candidate
+				}
+			}
+			if c.is_directory || ending == "" || len(file) == len(ending) {
 				continue
 			}
-			name := file[:len(file) - 4]
+			name := file[:len(file) - len(ending)]
 			if len(name) > NAME_MOST || (index == 0 && !g_wallpapers && !stands_alone(name)) {
 				continue
 			}
-			item_add({tab = .Apps, folder = index}, name)
+			item_add({tab = .Apps, folder = index, ending = ending}, name)
 		}
 	}
 }
@@ -187,9 +200,9 @@ choose :: proc "contextless" () {
 			ipc.status_set("open ", name)
 			break
 		}
-		file: [NAME_MOST + 4]u8
+		file: [NAME_MOST + ENDING_MOST]u8
 		count := copy(file[:], name)
-		count += copy(file[count:], ".png" if g_wallpapers else ".exe")
+		count += copy(file[count:], item.ending)
 		ipc.run_begin({.Wallpaper} if g_wallpapers else {})
 		if g_wallpapers {
 			ipc.run_add("wallpaper")
@@ -226,7 +239,7 @@ view_draw :: proc "contextless" () {
 
 	if g_list.count == 0 {
 		empty := area
-		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
+		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG or JPEG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
 	}
 	rows, click := ui.list(&g_ui, area, &g_list)
 	for row, index in ui.list_row(&rows) {

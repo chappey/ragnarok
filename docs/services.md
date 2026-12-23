@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `snake`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists `/wallpapers/*.png` and stays open for live preview.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `snake`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`.
 - **5.13 Left out:** Animations, alpha transparency, floating windows, and user config files.
@@ -234,11 +234,24 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 ## 17 Images: `userspace/lib/image`, `wallpaper`, and `screenshot`
 
-- **17.1 PNG decoder:** Supports all standard PNG color types, bit depths, Adam7 interlacing, transparency, and per-chunk CRC checks. A palette index outside the palette is black (PNG 3rd edition, 13.1). `png_load` returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `imgview` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side. Assumes sRGB (ignores gamma/ICC chunks).
+- **17.1 PNG decoder:** Supports all standard PNG color types, bit depths, Adam7 interlacing, transparency, and per-chunk CRC checks. A palette index outside the palette is black (PNG 3rd edition, 13.1). Assumes sRGB (ignores gamma/ICC chunks).
 - **17.2 PNG encoder:** Writes 8-bit RGB, unfiltered, using a single fixed-Huffman DEFLATE block (RFC 1951, 3.2.6) with a simple 3-byte hash match, which is fast and compact on desktop UI screenshots.
 - **17.3 `wallpaper`:** Scales to cover (center-crop), box-averaging on downscale and bilinear-filtering on upscale with dithering to avoid banding, then exits leaving only the shared pixel buffer.
 - **17.4 Default wallpaper:** `init` remembers the active wallpaper path and re-runs `wallpaper` on display resize or `wm` restart. Defaults to `/WALLPAPERS/DEFAULT.PNG` (generated and signed by `meta`).
 - **17.5 `screenshot`:** `Super+S` triggers a cursor-free composited capture saved as UTC-timestamped PNG in `/screenshots` on the first writable volume (or written to stdout pipe when invoked via `bridge`, 24.6).
+- **17.6 JPEG decoder:** Baseline DCT (ITU-T T.81, `SOF0`, 8 bit, one scan) in gray or YCbCr with any whole power-of-two chroma subsampling (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1), and restart intervals. `APPn` and `COM` are skipped. A file without Huffman tables, as MJPEG frames may be, means the typical ones (T.81, K.3.3). Integer IDCT, full-range JFIF colors, and each chroma sample is repeated over the pixels it stands for, not interpolated.
+- **17.7 Loading:** `load` tells PNG from JPEG by the first bytes and not by the name. It returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `imgview` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side.
+- **17.8 Frames of a video:** `jpeg_decode_bgra` writes `0x00RRGGBB` right into pixels of the caller, without any memory but its `Jpeg_Decoder` (some 16 KiB).
+- **17.9 Left out:** Progressive, extended, lossless and arithmetic JPEG, one scan for each component, RGB and CMYK JPEG, a height that only follows the scan (`DNL`), going on after damage at the next restart marker, and the orientation in EXIF.
+
+```
+load             :: proc(files: ^ipc.Files, ground: u32, check: Check, user_ptr: rawptr) -> (picture: Picture, error: Load_Error)
+png_header       :: proc(data: []u8) -> (picture: Picture, error: Error)
+png_decode       :: proc(d: ^Decoder, picture: ^Picture, data: []u8, ground: u32, check: Check, user_ptr: rawptr) -> Error
+jpeg_header      :: proc(data: []u8) -> (picture: Picture, error: Error)
+jpeg_decode      :: proc(d: ^Jpeg_Decoder, picture: ^Picture, data: []u8, check: Check, user_ptr: rawptr) -> Error
+jpeg_decode_bgra :: proc(dec: ^Jpeg_Decoder, data: []u8, dst: []u32, pitch: int) -> (w, h: int, err: Error)
+```
 
 ## 18 2D Drawing: `userspace/lib/draw`
 
@@ -294,7 +307,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File Browser: `userspace/programs/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, sorted by name, with size and UTC mtime), up to 4096 entries.
-- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview`, `play`, or `doom` with single-file confinement.
+- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play`, or `doom` with single-file confinement.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
 - **23.5 Left out:** Copy, move across folders, multi-select (use `cp`/`mv` in `terminal`).

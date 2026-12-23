@@ -1,0 +1,622 @@
+#+vet !unused-procedures
+package image
+
+import "base:intrinsics"
+
+/*
+JPEG pictures: baseline, 8 bits, gray or YCbCr, all in one scan. Section numbers are those of ITU-T T.81;
+the colors are those of JFIF 1.02. Every table and length in the file may be a lie. The rows in front of a
+damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
+tables, and then the typical ones of K.3 are meant.
+*/
+
+@(private)
+MCU_SIDE_MOST :: 32 // samples: four blocks. Table B.2
+@(private)
+FAST_BITS :: 9 // our choice: codes up to this length take one look
+
+@(private)
+Huffman :: struct {
+	there:  bool,
+	fast:   [1 << FAST_BITS]u16, // by the next bits: length << 8 | value, or 0 for a longer code
+	ends:   [17]u32, // of each length, the first code that is too large, with 16 bits
+	first:  [17]i32, // of each length, what to add to a code to get its place in `values`
+	values: [256]u8,
+}
+
+@(private)
+Component :: struct {
+	id:           u8,
+	across, down: int, // blocks in an MCU
+	quantizer:    int, // which one
+	dc, ac:       ^Huffman,
+	prediction:   i32,
+}
+
+@(private)
+Frame :: struct {
+	width, height:         int,
+	count:                 int, // of components: 1 or 3
+	components:            [3]Component,
+	shift_x, shift_y:      uint, // how much smaller Cb and Cr are, as a power of two
+	mcu_width, mcu_height: int,
+}
+
+// What reading one picture takes. Some 16 KiB: a global, or memory of its own.
+Jpeg_Decoder :: struct {
+	frame:        Frame,
+	quantizers:   [4][64]i32, // in zigzag order
+	quantized:    bit_set[0 ..< 4], // those that are there
+	dc, ac:       [4]Huffman,
+	restart:      int, // MCUs between two restart markers, or 0
+	coefficients: [64]i32,
+	samples:      [3][MCU_SIDE_MOST * MCU_SIDE_MOST]u8, // of one MCU
+	// The bits of the scan
+	data:         []u8,
+	at:           int, // the next byte that is not in `word`
+	word:         u64, // the next bits, at its top
+	bits:         int, // of `word` that count
+	padded:       int, // of those, the last ones that are not in the file
+}
+
+@(rodata)
+@(private)
+ZIGZAG := [64]u8{ // Figure A.6
+	 0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
+	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
+	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+}
+
+// The typical tables, for luminance and for chrominance, as a DHT segment has them: how many codes there are
+// of each length, and their values. K.3.3
+@(rodata)
+@(private)
+TYPICAL_DC := [2]string{
+	"\x00\x01\x05\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00" + "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B",
+	"\x00\x03\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00" + "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B",
+}
+@(rodata)
+@(private)
+TYPICAL_AC := [2]string{
+	"\x00\x02\x01\x03\x03\x02\x04\x03\x05\x05\x04\x04\x00\x00\x01\x7D" +
+	"\x01\x02\x03\x00\x04\x11\x05\x12\x21\x31\x41\x06\x13\x51\x61\x07" +
+	"\x22\x71\x14\x32\x81\x91\xA1\x08\x23\x42\xB1\xC1\x15\x52\xD1\xF0" +
+	"\x24\x33\x62\x72\x82\x09\x0A\x16\x17\x18\x19\x1A\x25\x26\x27\x28" +
+	"\x29\x2A\x34\x35\x36\x37\x38\x39\x3A\x43\x44\x45\x46\x47\x48\x49" +
+	"\x4A\x53\x54\x55\x56\x57\x58\x59\x5A\x63\x64\x65\x66\x67\x68\x69" +
+	"\x6A\x73\x74\x75\x76\x77\x78\x79\x7A\x83\x84\x85\x86\x87\x88\x89" +
+	"\x8A\x92\x93\x94\x95\x96\x97\x98\x99\x9A\xA2\xA3\xA4\xA5\xA6\xA7" +
+	"\xA8\xA9\xAA\xB2\xB3\xB4\xB5\xB6\xB7\xB8\xB9\xBA\xC2\xC3\xC4\xC5" +
+	"\xC6\xC7\xC8\xC9\xCA\xD2\xD3\xD4\xD5\xD6\xD7\xD8\xD9\xDA\xE1\xE2" +
+	"\xE3\xE4\xE5\xE6\xE7\xE8\xE9\xEA\xF1\xF2\xF3\xF4\xF5\xF6\xF7\xF8" +
+	"\xF9\xFA",
+	"\x00\x02\x01\x02\x04\x04\x03\x04\x07\x05\x04\x04\x00\x01\x02\x77" +
+	"\x00\x01\x02\x03\x11\x04\x05\x21\x31\x06\x12\x41\x51\x07\x61\x71" +
+	"\x13\x22\x32\x81\x08\x14\x42\x91\xA1\xB1\xC1\x09\x23\x33\x52\xF0" +
+	"\x15\x62\x72\xD1\x0A\x16\x24\x34\xE1\x25\xF1\x17\x18\x19\x1A\x26" +
+	"\x27\x28\x29\x2A\x35\x36\x37\x38\x39\x3A\x43\x44\x45\x46\x47\x48" +
+	"\x49\x4A\x53\x54\x55\x56\x57\x58\x59\x5A\x63\x64\x65\x66\x67\x68" +
+	"\x69\x6A\x73\x74\x75\x76\x77\x78\x79\x7A\x82\x83\x84\x85\x86\x87" +
+	"\x88\x89\x8A\x92\x93\x94\x95\x96\x97\x98\x99\x9A\xA2\xA3\xA4\xA5" +
+	"\xA6\xA7\xA8\xA9\xAA\xB2\xB3\xB4\xB5\xB6\xB7\xB8\xB9\xBA\xC2\xC3" +
+	"\xC4\xC5\xC6\xC7\xC8\xC9\xCA\xD2\xD3\xD4\xD5\xD6\xD7\xD8\xD9\xDA" +
+	"\xE2\xE3\xE4\xE5\xE6\xE7\xE8\xE9\xEA\xF2\xF3\xF4\xF5\xF6\xF7\xF8" +
+	"\xF9\xFA",
+}
+
+is_jpeg :: proc "contextless" (data: []u8) -> bool {
+	return len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8
+}
+
+// The next marker and what belongs to it, from `at` on, which moves behind it. B.1.1.2 and B.1.1.4
+@(private)
+segment_next :: proc "contextless" (data: []u8, at: ^int) -> (marker: u8, body: []u8, error: Error) {
+	for at^ < len(data) && data[at^] != 0xFF { // nothing should be there, but some cameras leave a few bytes
+		at^ += 1
+	}
+	for at^ < len(data) && data[at^] == 0xFF {
+		at^ += 1
+	}
+	if at^ >= len(data) {
+		return 0, nil, .Truncated
+	}
+	marker = data[at^]
+	at^ += 1
+	switch marker {
+	case 0x01, 0xD0 ..= 0xD9: return // these stand alone. Table B.1
+	}
+	if len(data) - at^ < 2 {
+		return 0, nil, .Truncated
+	}
+	length := int(data[at^]) << 8 | int(data[at^ + 1])
+	if length < 2 {
+		return 0, nil, .Bad_Chunk
+	}
+	if length > len(data) - at^ {
+		return 0, nil, .Truncated
+	}
+	body = data[at^ + 2:at^ + length]
+	at^ += length
+	return
+}
+
+// B.2.2. The luminance has to have all samples, and both others the same share of them.
+@(private)
+frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, error: Error) {
+	if marker != 0xC0 {
+		return {}, .Not_Baseline
+	}
+	if len(body) < 6 || len(body) != 6 + 3 * int(body[5]) || body[0] != 8 {
+		return {}, .Bad_Header
+	}
+	f.height, f.width = int(body[1]) << 8 | int(body[2]), int(body[3]) << 8 | int(body[4])
+	f.count = int(body[5])
+	if f.width == 0 || f.height == 0 { // a height that only comes behind the scan (B.2.5) is not supported
+		return {}, .Bad_Header
+	}
+	if f.width > SIDE_MOST || f.height > SIDE_MOST || f.width * f.height > PIXELS_MOST {
+		return {}, .Too_Large
+	}
+	if f.count != 1 && f.count != 3 {
+		return {}, .Unknown_Colors
+	}
+	for &c, i in f.components[:f.count] {
+		spec := body[6 + i * 3:][:3]
+		c.id, c.across, c.down, c.quantizer = spec[0], int(spec[1] >> 4), int(spec[1] & 15), int(spec[2])
+		if c.across < 1 || c.across > 4 || c.down < 1 || c.down > 4 || c.quantizer > 3 {
+			return {}, .Bad_Header
+		}
+	}
+	y, cb, cr := &f.components[0], &f.components[1], &f.components[2]
+	if f.count == 1 {
+		y.across, y.down = 1, 1 // whatever it says. A.2.2
+	} else {
+		if cb.across != cr.across || cb.down != cr.down {
+			return {}, .Unknown_Colors
+		}
+		for cb.across << f.shift_x < y.across {
+			f.shift_x += 1
+		}
+		for cb.down << f.shift_y < y.down {
+			f.shift_y += 1
+		}
+		if cb.across << f.shift_x != y.across || cb.down << f.shift_y != y.down {
+			return {}, .Unknown_Colors
+		}
+	}
+	f.mcu_width, f.mcu_height = y.across * 8, y.down * 8
+	return
+}
+
+// The size and kind of a picture, from the start of the file up to its frame header.
+jpeg_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Error) {
+	if !is_jpeg(data) {
+		return {}, .Not_Jpeg
+	}
+	at := 2
+	for {
+		marker, body := segment_next(data, &at) or_return
+		switch marker {
+		case 0xC0 ..= 0xC3, 0xC5 ..= 0xC7, 0xC9 ..= 0xCB, 0xCD ..= 0xCF:
+			f := frame_header_read(marker, body) or_return
+			return {width = f.width, height = f.height, depth = 8, color = 0 if f.count == 1 else 2}, .None
+		case 0xD8 ..= 0xDA: return {}, .Bad_Chunk // the picture cannot begin or end yet
+		}
+	}
+}
+
+// B.2.4.1
+@(private)
+quantizers_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
+	for left := body; len(left) > 0; left = left[65:] {
+		if len(left) < 65 || left[0] > 3 { // more than 8 bits are not for baseline
+			return .Bad_Chunk
+		}
+		for value, k in left[1:65] {
+			d.quantizers[left[0]][k] = i32(value)
+		}
+		d.quantized += {int(left[0])}
+	}
+	return .None
+}
+
+// B.2.4.2
+@(private)
+huffmans_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
+	for left := body; len(left) > 0; {
+		if left[0] & 0xEF > 3 {
+			return .Bad_Chunk
+		}
+		tables := &d.dc if left[0] < 0x10 else &d.ac
+		used := huffman_make(&tables[left[0] & 3], left[1:])
+		if used == 0 {
+			return .Bad_Chunk
+		}
+		left = left[1 + used:]
+	}
+	return .None
+}
+
+// Makes a table from the number of codes of each length and their values, and returns how many bytes those
+// took, or 0 if they are wrong. C.2 and F.2.2.3, but a table for the short codes takes the place of a search.
+@(private)
+huffman_make :: proc "contextless" (h: ^Huffman, spec: []u8) -> (used: int) {
+	if len(spec) < 16 {
+		return 0
+	}
+	count := 0
+	for n in spec[:16] {
+		count += int(n)
+	}
+	if count > len(h.values) || count > len(spec) - 16 {
+		return 0
+	}
+	h.there = false
+	h.fast = {}
+	copy(h.values[:], spec[16:16 + count])
+	code, place := 0, 0
+	for length in 1 ..= 16 {
+		n := int(spec[length - 1])
+		if code + n > 1 << uint(length) { // more codes than there can be
+			return 0
+		}
+		h.first[length] = i32(place - code)
+		if length <= FAST_BITS {
+			rest := uint(FAST_BITS - length)
+			for i in 0 ..< n {
+				for &entry in h.fast[(code + i) << rest:][:1 << rest] {
+					entry = u16(length << 8) | u16(h.values[place + i])
+				}
+			}
+		}
+		code += n
+		place += n
+		h.ends[length] = u32(code) << uint(16 - length)
+		code <<= 1
+	}
+	h.there = true
+	return 16 + count
+}
+
+// B.2.3. All components have to be in this one scan. A table that the file does not have is a typical one.
+@(private)
+scan_header_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
+	f := &d.frame
+	if len(body) < 1 || len(body) != 4 + 2 * int(body[0]) {
+		return .Bad_Chunk
+	}
+	if int(body[0]) != f.count {
+		return .Not_Baseline if body[0] == 1 else .Bad_Chunk
+	}
+	for &c, i in f.components[:f.count] {
+		id, dc, ac := body[1 + i * 2], int(body[2 + i * 2] >> 4), int(body[2 + i * 2] & 15)
+		if id != c.id || dc > 3 || ac > 3 || c.quantizer not_in d.quantized {
+			return .Bad_Chunk
+		}
+		c.dc, c.ac = &d.dc[dc], &d.ac[ac]
+		if !c.dc.there && (dc > 1 || huffman_make(c.dc, transmute([]u8)TYPICAL_DC[dc]) == 0) ||
+		   !c.ac.there && (ac > 1 || huffman_make(c.ac, transmute([]u8)TYPICAL_AC[ac]) == 0) {
+			return .Bad_Chunk
+		}
+	}
+	return .None
+}
+
+// Makes `word` as full as it can be. A stuffed zero is left out, and at a marker or the end of the file there
+// are only zeroes, which count as `padded`. F.2.2.5
+@(private)
+bits_fill :: proc "contextless" (d: ^Jpeg_Decoder) {
+	if len(d.data) - d.at >= 8 {
+		next := u64(intrinsics.unaligned_load((^u64be)(&d.data[d.at])))
+		// Without a byte of 0xFF all can be taken at once. This tests ~next for a byte of 0.
+		if (~next - 0x0101_0101_0101_0101) & next & 0x8080_8080_8080_8080 == 0 {
+			d.word |= next >> uint(d.bits)
+			whole := (64 - d.bits) / 8
+			d.at += whole
+			d.bits += whole * 8
+			return
+		}
+	}
+	for d.bits <= 56 {
+		if d.at < len(d.data) && (d.data[d.at] != 0xFF || d.at + 1 < len(d.data) && d.data[d.at + 1] == 0) {
+			d.word |= u64(d.data[d.at]) << uint(56 - d.bits)
+			d.at += 2 if d.data[d.at] == 0xFF else 1
+		} else {
+			d.padded += 8
+		}
+		d.bits += 8
+	}
+}
+
+// The value of the next code. Needs 16 bits in `word`. F.2.2.3
+@(private)
+code_take :: #force_inline proc "contextless" (d: ^Jpeg_Decoder, h: ^Huffman) -> (value: u8, ok: bool) {
+	if entry := h.fast[d.word >> (64 - FAST_BITS)]; entry != 0 {
+		d.word <<= entry >> 8
+		d.bits -= int(entry >> 8)
+		return u8(entry), true
+	}
+	next := u32(d.word >> 48)
+	for length in FAST_BITS + 1 ..= 16 {
+		if next < h.ends[length] {
+			d.word <<= uint(length)
+			d.bits -= length
+			return h.values[(i32(next >> uint(16 - length)) + h.first[length]) & 255], true
+		}
+	}
+	return
+}
+
+// The next `count` bits as a number with a sign, for a count of 1 to 15. F.2.2.1 and F.2.2.4
+@(private)
+number_take :: #force_inline proc "contextless" (d: ^Jpeg_Decoder, count: uint) -> i32 {
+	value := i32(d.word >> (64 - count))
+	d.word <<= count
+	d.bits -= int(count)
+	return value if value >> (count - 1) != 0 else value - (1 << count - 1)
+}
+
+// Reads the coefficients of a block, times their quantizers (F.2.2.1, F.2.2.2, F.2.1.4), and makes its samples.
+@(private)
+block_read :: proc "contextless" (d: ^Jpeg_Decoder, c: ^Component, to: [^]u8) -> bool {
+	quantizer := &d.quantizers[c.quantizer]
+	bits_fill(d)
+	size := code_take(d, c.dc) or_return
+	if size > 15 {
+		return false
+	}
+	if size > 0 {
+		c.prediction += number_take(d, uint(size))
+	}
+	block := &d.coefficients
+	block^ = {}
+	block[0] = c.prediction * quantizer[0]
+	flat := true
+	for k := 1; k < 64; k += 1 {
+		if d.bits < 32 { // the longest code and number together have 31
+			bits_fill(d)
+		}
+		value := code_take(d, c.ac) or_return
+		run, bits := int(value >> 4), uint(value & 15)
+		if bits == 0 {
+			if run != 15 {
+				break
+			}
+			k += 15
+			continue
+		}
+		k += run
+		if k > 63 {
+			return false
+		}
+		block[ZIGZAG[k]] = number_take(d, bits) * quantizer[k]
+		flat = false
+	}
+	if d.bits < d.padded { // some of that was not in the file
+		return false
+	}
+	if flat {
+		sample := u8(clamp((block[0] + 4) >> 3 + 128, 0, 255))
+		for y in 0 ..< 8 {
+			for &out in to[y * MCU_SIDE_MOST:][:8] {
+				out = sample
+			}
+		}
+	} else {
+		cosines_undo(block, to)
+	}
+	return true
+}
+
+/*
+The inverse DCT of A.3.3, first of the columns and then of the rows. Of the cosines, those with an even u are the
+same in both halves of a row, and those with an odd u have the other sign, so half of the sums do. Numbers that
+no encoder makes can wrap, which gives a wrong sample and no more. The columns keep three bits of fraction.
+*/
+@(private)
+cosines_undo :: proc "contextless" (block: ^[64]i32, to: [^]u8) {
+	// cos(k * pi / 16) * 2^13
+	C1, C2, C3, C4, C5, C6, C7 :: i32(8035), i32(7568), i32(6811), i32(5793), i32(4551), i32(3135), i32(1598)
+
+	half_sums :: #force_inline proc "contextless" (s0, s1, s2, s3, s4, s5, s6, s7: i32) -> (even, odd: [4]i32) {
+		a, b := (s0 + s4) * C4, (s0 - s4) * C4
+		c, d := s2 * C2 + s6 * C6, s2 * C6 - s6 * C2
+		even = {a + c, b + d, b - d, a - c}
+		odd = {
+			s1 * C1 + s3 * C3 + s5 * C5 + s7 * C7,
+			s1 * C3 - s3 * C7 - s5 * C1 - s7 * C5,
+			s1 * C5 - s3 * C1 + s5 * C7 + s7 * C3,
+			s1 * C7 - s3 * C5 + s5 * C3 - s7 * C1,
+		}
+		return
+	}
+
+	for x in 0 ..< 8 {
+		s := ([^]i32)(&block[x])
+		if s[8] | s[16] | s[24] | s[32] | s[40] | s[48] | s[56] == 0 {
+			value := (s[0] * C4 + 1 << 10) >> 11
+			for y in 0 ..< 8 {
+				s[y * 8] = value
+			}
+			continue
+		}
+		even, odd := half_sums(s[0], s[8], s[16], s[24], s[32], s[40], s[48], s[56])
+		for y in 0 ..< 4 {
+			s[y * 8] = (even[y] + odd[y] + 1 << 10) >> 11
+			s[(7 - y) * 8] = (even[y] - odd[y] + 1 << 10) >> 11
+		}
+	}
+	for y in 0 ..< 8 {
+		s, out := ([^]i32)(&block[y * 8]), to[y * MCU_SIDE_MOST:]
+		even, odd := half_sums(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7])
+		for x in 0 ..< 4 {
+			LEVEL :: 128 << 17 + 1 << 16 // the shift of A.3.1, and a half
+			out[x] = u8(clamp((even[x] + odd[x] + LEVEL) >> 17, 0, 255))
+			out[7 - x] = u8(clamp((even[x] - odd[x] + LEVEL) >> 17, 0, 255))
+		}
+	}
+}
+
+// One row of an MCU as 0x00RRGGBB. The samples of Cb and Cr are repeated. JFIF 1.02, "Conversion to and from RGB"
+@(private)
+colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
+	f := &d.frame
+	light := d.samples[0][y * MCU_SIDE_MOST:][:f.mcu_width]
+	if f.count == 1 {
+		for sample, x in light {
+			to[x] = u32(sample) * 0x01_01_01
+		}
+		return
+	}
+	row := y >> f.shift_y * MCU_SIDE_MOST
+	blues, reds := d.samples[1][row:][:MCU_SIDE_MOST], d.samples[2][row:][:MCU_SIDE_MOST]
+	each := 1 << f.shift_x
+	for x := 0; x < len(light); x += each {
+		cb, cr := i32(blues[x >> f.shift_x]) - 128, i32(reds[x >> f.shift_x]) - 128
+		// Times 2^16, with a half for rounding
+		r := 91881 * cr + 1 << 15
+		g := -22554 * cb - 46802 * cr + 1 << 15
+		b := 116130 * cb + 1 << 15
+		for sample, i in light[x:][:each] {
+			level := i32(sample) << 16
+			red, green, blue := (level + r) >> 16, (level + g) >> 16, (level + b) >> 16
+			if (red | green | blue) & ~i32(255) != 0 {
+				red, green, blue = clamp(red, 0, 255), clamp(green, 0, 255), clamp(blue, 0, 255)
+			}
+			to[x + i] = u32(red) << 16 | u32(green) << 8 | u32(blue)
+		}
+	}
+}
+
+// Reads all that is in front of the scan. `d` needs no zeroes.
+@(private)
+jpeg_begin :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
+	if !is_jpeg(data) {
+		return .Not_Jpeg
+	}
+	d.frame, d.quantized, d.restart = {}, {}, 0
+	for i in 0 ..< 4 {
+		d.dc[i].there, d.ac[i].there = false, false
+	}
+	at := 2
+	for {
+		marker, body := segment_next(data, &at) or_return
+		switch marker {
+		case 0xC0 ..= 0xC3, 0xC5 ..= 0xC7, 0xC9 ..= 0xCB, 0xCD ..= 0xCF:
+			if d.frame.count != 0 {
+				return .Bad_Chunk
+			}
+			d.frame = frame_header_read(marker, body) or_return
+		case 0xC4: huffmans_read(d, body) or_return
+		case 0xDB: quantizers_read(d, body) or_return
+		case 0xDD: // B.2.4.4
+			if len(body) != 2 {
+				return .Bad_Chunk
+			}
+			d.restart = int(body[0]) << 8 | int(body[1])
+		case 0xDA:
+			if d.frame.count == 0 {
+				return .Bad_Chunk
+			}
+			scan_header_read(d, body) or_return
+			d.data, d.at = data, at
+			d.word, d.bits, d.padded = 0, 0, 0
+			return .None
+		case 0xD8, 0xD9: return .Bad_Chunk
+		}
+	}
+}
+
+// Goes behind the marker that ends a restart interval, and starts anew. E.2.4
+@(private)
+restart_take :: proc "contextless" (d: ^Jpeg_Decoder, number: int) -> Error {
+	d.word, d.bits, d.padded = 0, 0, 0
+	for d.at + 1 < len(d.data) && (d.data[d.at] != 0xFF || d.data[d.at + 1] == 0 || d.data[d.at + 1] == 0xFF) {
+		d.at += 1
+	}
+	if d.at + 1 >= len(d.data) {
+		return .Truncated
+	}
+	if d.data[d.at + 1] != 0xD0 | u8(number & 7) {
+		return .Bad_Data
+	}
+	d.at += 2
+	for &c in d.frame.components {
+		c.prediction = 0
+	}
+	return .None
+}
+
+// Reads the scan, and puts the pixels into one of the two. `rows` are whole and good.
+@(private)
+scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, pitch: int, check: Check, user_ptr: rawptr) -> (rows: int, error: Error) {
+	f := &d.frame
+	done := 0 // MCUs
+	for top := 0; top < f.height; top += f.mcu_height {
+		if check != nil {
+			check(user_ptr)
+		}
+		for left := 0; left < f.width; left += f.mcu_width {
+			if d.restart != 0 && done != 0 && done % d.restart == 0 {
+				restart_take(d, done / d.restart - 1) or_return
+			}
+			done += 1
+			for &c, i in f.components[:f.count] {
+				for block in 0 ..< c.across * c.down {
+					to := &d.samples[i][block / c.across * 8 * MCU_SIDE_MOST + block % c.across * 8]
+					if !block_read(d, &c, to) {
+						return rows, .Truncated if d.bits < d.padded && d.at + 1 >= len(d.data) else .Bad_Data
+					}
+				}
+			}
+			count := min(f.mcu_width, f.width - left)
+			for y in 0 ..< min(f.mcu_height, f.height - top) {
+				line: [MCU_SIDE_MOST]u32
+				if words != nil && count == f.mcu_width {
+					colors_make(d, y, words[(top + y) * pitch + left:])
+					continue
+				}
+				colors_make(d, y, &line[0])
+				if words != nil {
+					copy(words[(top + y) * pitch + left:][:count], line[:count])
+					continue
+				}
+				out := bytes[((top + y) * f.width + left) * 3:]
+				for pixel, x in line[:count] {
+					out[x * 3], out[x * 3 + 1], out[x * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+				}
+			}
+		}
+		rows = min(top + f.mcu_height, f.height)
+	}
+	return
+}
+
+/*
+Decodes `data` into `picture`, which has what jpeg_header found and `pixels` for all of it. Returns what was
+found wrong; `picture.rows` are good all the same. `d` needs no zeroes.
+*/
+jpeg_decode :: proc "contextless" (d: ^Jpeg_Decoder, picture: ^Picture, data: []u8, check: Check = nil, user_ptr: rawptr = nil) -> (error: Error) {
+	jpeg_begin(d, data) or_return
+	if d.frame.width != picture.width || d.frame.height != picture.height {
+		return .Bad_Header
+	}
+	picture.rows, error = scan_read(d, picture.pixels, nil, 0, check, user_ptr)
+	return
+}
+
+/*
+Decodes `data` as 0x00RRGGBB right into pixels of the caller, where a row begins every `pitch`. If they have no
+room for it, the error is Too_Large, and `w` and `h` say what it takes. A damaged picture is there as far as it
+is good. `dec` needs no zeroes.
+*/
+jpeg_decode_bgra :: proc "contextless" (dec: ^Jpeg_Decoder, data: []u8, dst: []u32, pitch: int) -> (w, h: int, err: Error) {
+	jpeg_begin(dec, data) or_return
+	w, h = dec.frame.width, dec.frame.height
+	if pitch < w || pitch > max(int) / SIDE_MOST || (h - 1) * pitch + w > len(dst) {
+		return w, h, .Too_Large
+	}
+	_, err = scan_read(dec, nil, raw_data(dst), pitch, nil, nil)
+	return
+}

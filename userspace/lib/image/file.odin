@@ -15,11 +15,12 @@ load_error_text :: proc "contextless" (error: Load_Error) -> string {
 }
 
 /*
-Reads the picture in a file, which the connection leads to by itself, into memory of its own. Without `pixels`
-there is nothing to show, and `error` says why. With both, the file is damaged and only `rows` are good. `check`
-is called now and then meanwhile. Not for meta/, which shares the rest of this package.
+Reads the picture in a file, PNG or JPEG by what is in it, which the connection leads to by itself, into memory
+of its own. Without `pixels` there is nothing to show, and `error` says why. With both, the file is damaged and
+only `rows` are good. `check` is called now and then meanwhile. Not for meta/, which shares the rest of this
+package.
 */
-png_load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, user_ptr: rawptr = nil) -> (picture: Picture, error: Load_Error) {
+load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, user_ptr: rawptr = nil) -> (picture: Picture, error: Load_Error) {
 	ipc.fs_call(files, .Open) or_return
 	if files.channel.is_directory {
 		return {}, .Folder
@@ -29,17 +30,39 @@ png_load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = n
 		return {}, .File_Too_Large
 	}
 	start := ipc.fs_read(files, 0) or_return
-	picture = png_header(start[:min(len(start), size)]) or_return
+	start = start[:min(len(start), size)]
+	png := is_png(start)
+	if png {
+		picture = png_header(start) or_return
+	} else if !is_jpeg(start) {
+		return {}, .Unknown_Kind
+	}
 
+	file := ipc.memory_new(size)
+	defer ipc.memory_free(file, size)
+	count, broken := ipc.fs_load(files, file[:size])
+	if !png { // what a camera has to say can stand in front of the header, and be long
+		found: Error
+		if picture, found = jpeg_header(file[:count]); found != .None {
+			error = found
+			if broken != .None { // which came first
+				error = broken
+			}
+			return {}, error
+		}
+	}
 	// Three bytes per pixel, so that the largest file and picture fit in a task together.
 	pixels_bytes := picture.width * picture.height * 3
 	picture.pixels = ipc.memory_new(pixels_bytes)
-	file, decoder := ipc.memory_new(size), ipc.memory_new(size_of(Decoder))
-	count, broken := ipc.fs_load(files, file[:size])
-	error = png_decode((^Decoder)(decoder), &picture, file[:count], ground, check, user_ptr)
-	ipc.memory_free(decoder, size_of(Decoder))
-	ipc.memory_free(file, size)
-	if broken != .None { // which came first
+	decoder_bytes := size_of(Decoder) if png else size_of(Jpeg_Decoder)
+	decoder := ipc.memory_new(decoder_bytes)
+	if png {
+		error = png_decode((^Decoder)(decoder), &picture, file[:count], ground, check, user_ptr)
+	} else {
+		error = jpeg_decode((^Jpeg_Decoder)(decoder), &picture, file[:count], check, user_ptr)
+	}
+	ipc.memory_free(decoder, decoder_bytes)
+	if broken != .None {
 		error = broken
 	}
 	if picture.rows == 0 {

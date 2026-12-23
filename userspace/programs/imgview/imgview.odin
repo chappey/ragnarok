@@ -1,4 +1,4 @@
-// Shows one PNG picture: fitted, zoomed and panned, with a status line.
+// Shows one PNG or JPEG picture: fitted, zoomed and panned, with a status line.
 // Try: run --file /a.png imgview
 package imgview
 
@@ -72,9 +72,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 // Reads and decodes the file, once. Returns why nothing can be shown, or "".
 picture_load :: proc "contextless" () -> string {
 	if app.g_folder_count == 0 {
-		return "Start it with --file and a PNG picture"
+		return "Start it with --file and a picture"
 	}
-	g_picture, g_error = image.png_load(&app.g_folders[0].files, theme.SURFACE, loading_check)
+	g_picture, g_error = image.load(&app.g_folders[0].files, theme.SURFACE, loading_check)
 	return image.load_error_text(g_error) if g_picture.pixels == nil else ""
 }
 

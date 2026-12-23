@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 /*
-PNG pictures, read in full and written in one form. Section numbers are those of RFC 2083, or of W3C's
+PNG pictures, read in full and written in one form, and JPEG pictures in jpeg.odin. Section numbers are those of RFC 2083, or of W3C's
 third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
 */
 package image
@@ -35,7 +35,11 @@ Error :: enum u8 {
 	Bad_Data,
 	Too_Little_Data,
 	Too_Much_Data, // but all rows are good
-	Folder, // this and the next only from png_load
+	Not_Jpeg,
+	Not_Baseline, // a JPEG of another kind
+	Unknown_Colors, // in a JPEG
+	Unknown_Kind, // this and the next two only from load
+	Folder,
 	File_Too_Large,
 }
 
@@ -53,6 +57,10 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.Bad_Data        = "The file is damaged: bad picture data",
 		.Too_Little_Data = "The file has too little data for the picture",
 		.Too_Much_Data   = "The file has more data than the picture needs",
+		.Not_Jpeg        = "This is not a JPEG file",
+		.Not_Baseline    = "Only baseline JPEG files with one scan can be shown",
+		.Unknown_Colors  = "The file stores its colors in an unknown way",
+		.Unknown_Kind    = "This is neither a PNG nor a JPEG file",
 		.Folder          = "This is a folder, not a picture",
 		.File_Too_Large  = "The file is larger than 32 MiB",
 	}
@@ -126,9 +134,13 @@ note :: proc "contextless" (d: ^Decoder, error: Error) {
 	}
 }
 
+is_png :: proc "contextless" (data: []u8) -> bool {
+	return len(data) >= len(SIGNATURE) && string(data[:len(SIGNATURE)]) == SIGNATURE
+}
+
 // Checks the signature and IHDR (3.1, 4.1.1). `data` is the start of the file.
 png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Error) {
-	if len(data) < 8 || string(data[:8]) != SIGNATURE {
+	if !is_png(data) {
 		return {}, .Not_Png
 	}
 	if len(data) < HEADER_BYTES {
