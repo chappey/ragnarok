@@ -216,7 +216,8 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 // RFC 5280, 4.2.1.3
 key_usage_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	bits := der_read(value, BIT_STRING)
-	if len(bits) < 2 || bits[0] > 7 {
+	// The first byte says how many bits at the end do not count, and none of those may be set. RFC 5280, appendix B
+	if len(bits) < 2 || bits[0] > 7 || bits[len(bits) - 1] & (1 << bits[0] - 1) != 0 {
 		return false
 	}
 	c.usage = bits[1]
