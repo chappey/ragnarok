@@ -198,7 +198,7 @@ search :: proc "contextless" (e: ^Editor, from: int, other := false) {
 	query := e.query.bytes[:e.query.count]
 	e.missing = false
 	if len(query) == 0 {
-		e.line, e.at = e.origin, e.origin.count
+		e.line, e.at, e.looking = e.origin, e.origin.count, e.lines
 		return
 	}
 	for number := from; number >= max(e.lines - LINES_MOST, 0); number -= 1 {
