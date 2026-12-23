@@ -57,6 +57,7 @@ Jpeg_Decoder :: struct {
 	word:         u64, // the next bits, at its top
 	bits:         int, // of `word` that count
 	padded:       int, // of those, the last ones that are not in the file
+	done:         int, // MCUs
 }
 
 @(rodata)
@@ -521,7 +522,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 			}
 			scan_header_read(d, body) or_return
 			d.data, d.at = data, at
-			d.word, d.bits, d.padded = 0, 0, 0
+			d.word, d.bits, d.padded, d.done = 0, 0, 0, 0
 			return .None
 		case 0xD8, 0xD9: return .Bad_Chunk
 		}
@@ -548,47 +549,80 @@ restart_take :: proc "contextless" (d: ^Jpeg_Decoder, number: int) -> Error {
 	return .None
 }
 
-// Reads the scan, and puts the pixels into one of the two. `rows` are whole and good.
+// Reads the next row of MCUs, whose first row of pixels is `top`, and puts it into one of the two from row `at` on.
+@(private)
+band_read :: proc "contextless" (d: ^Jpeg_Decoder, top, at: int, bytes: [^]u8, words: [^]u32, pitch: int) -> Error {
+	f := &d.frame
+	for left := 0; left < f.width; left += f.mcu_width {
+		if d.restart != 0 && d.done != 0 && d.done % d.restart == 0 {
+			restart_take(d, d.done / d.restart - 1) or_return
+		}
+		d.done += 1
+		for &c, i in f.components[:f.count] {
+			for block in 0 ..< c.across * c.down {
+				to := &d.samples[i][block / c.across * 8 * MCU_SIDE_MOST + block % c.across * 8]
+				if !block_read(d, &c, to) {
+					return .Truncated if d.bits < d.padded && d.at + 1 >= len(d.data) else .Bad_Data
+				}
+			}
+		}
+		count := min(f.mcu_width, f.width - left)
+		for y in 0 ..< min(f.mcu_height, f.height - top) {
+			line: [MCU_SIDE_MOST]u32
+			if words != nil && count == f.mcu_width {
+				colors_make(d, y, words[(at + y) * pitch + left:])
+				continue
+			}
+			colors_make(d, y, &line[0])
+			if words != nil {
+				copy(words[(at + y) * pitch + left:][:count], line[:count])
+				continue
+			}
+			out := bytes[((at + y) * f.width + left) * 3:]
+			for pixel, x in line[:count] {
+				out[x * 3], out[x * 3 + 1], out[x * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+			}
+		}
+	}
+	return .None
+}
+
+// Reads the scan. `rows` are whole and good.
 @(private)
 scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, pitch: int, check: Check, user_ptr: rawptr) -> (rows: int, error: Error) {
 	f := &d.frame
-	done := 0 // MCUs
 	for top := 0; top < f.height; top += f.mcu_height {
 		if check != nil {
 			check(user_ptr)
 		}
-		for left := 0; left < f.width; left += f.mcu_width {
-			if d.restart != 0 && done != 0 && done % d.restart == 0 {
-				restart_take(d, done / d.restart - 1) or_return
-			}
-			done += 1
-			for &c, i in f.components[:f.count] {
-				for block in 0 ..< c.across * c.down {
-					to := &d.samples[i][block / c.across * 8 * MCU_SIDE_MOST + block % c.across * 8]
-					if !block_read(d, &c, to) {
-						return rows, .Truncated if d.bits < d.padded && d.at + 1 >= len(d.data) else .Bad_Data
-					}
-				}
-			}
-			count := min(f.mcu_width, f.width - left)
-			for y in 0 ..< min(f.mcu_height, f.height - top) {
-				line: [MCU_SIDE_MOST]u32
-				if words != nil && count == f.mcu_width {
-					colors_make(d, y, words[(top + y) * pitch + left:])
-					continue
-				}
-				colors_make(d, y, &line[0])
-				if words != nil {
-					copy(words[(top + y) * pitch + left:][:count], line[:count])
-					continue
-				}
-				out := bytes[((top + y) * f.width + left) * 3:]
-				for pixel, x in line[:count] {
-					out[x * 3], out[x * 3 + 1], out[x * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
-				}
-			}
-		}
+		band_read(d, top, top, bytes, words, pitch) or_return
 		rows = min(top + f.mcu_height, f.height)
+	}
+	return
+}
+
+JPEG_BAND_ROWS :: MCU_SIDE_MOST
+
+// For a picture that is too large to have as a whole: this first, and then jpeg_band until all rows have come.
+jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> (picture: Picture, error: Error) {
+	headers_read(d, data) or_return
+	return {width = d.frame.width, height = d.frame.height, depth = 8, color = 0 if d.frame.count == 1 else 2, is_jpeg = true}, .None
+}
+
+// The next rows as 0x00RRGGBB, of which `into` has room for JPEG_BAND_ROWS. None at the end, or with an error.
+jpeg_band :: proc "contextless" (d: ^Jpeg_Decoder, into: []u32) -> (rows: int, error: Error) {
+	f := &d.frame
+	across := (f.width + f.mcu_width - 1) / f.mcu_width
+	top := d.done / across * f.mcu_height
+	if top >= f.height {
+		return 0, .None
+	}
+	rows = min(f.mcu_height, f.height - top)
+	if len(into) < rows * f.width {
+		return 0, .Too_Large
+	}
+	if error = band_read(d, top, 0, nil, raw_data(into), f.width); error != .None {
+		rows = 0
 	}
 	return
 }
