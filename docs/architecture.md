@@ -121,6 +121,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:keys` | Keys to text | HID Usage Tables |
 | `lib:fmt` | Numbers and UTF-8 to bytes and back, and names without regard to case | Unicode, chapter 3 |
 | `lib:time` | Seconds since 1970 to a date and back | |
+| `lib:math` | What `math.h` is to C, and vectors | NIST DLMF |
 
 ### Tools and apps
 

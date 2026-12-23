@@ -385,3 +385,38 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **28.6** The place shown is that of the sound that the service has taken, not of what was decoded. The level is the loudest sample of the next 50 ms, over 60 dB.
 - **28.7** One thread does everything. It fills the stream between events, and also between the steps of a picture (`app.g_meanwhile`), as a window of 3840 by 2160 can take a second to get its memory in QEMU.
 - **28.8** Left out: lists that are saved, shuffling and repeating, other formats, and pictures.
+
+## 29 Numbers: `userspace/lib/math`
+
+- **29.1** The place to look first for what everybody expects from a language: what `math.h` has in C, and vectors. It takes and returns `f32` or `f64`, and works in 64 bits. `abs`, `min`, `max` and `clamp` are in Odin itself. A codec that needs a sine of its own, in whole numbers or to the bit, keeps that to itself.
+- **29.2** Compared with 240 bits, `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`, `pow`, `sin`, `cos`, `cbrt`, `hypot` and `sqrt` were less than one unit of the last place off, and the others less than two. Rounding, `mod`, `frexp` and `ldexp` are exact.
+- **29.3** An angle can have any size: `sin(1e300)` has all its bits too. Infinities, numbers that are none, and -0 give what they give in C.
+- **29.4** A vector is an array, such as `[2]f64`, which Odin adds and scales by itself.
+- **29.5** Nothing is asked of the processor but the four operations and the square root, so a result has the same bits everywhere.
+- **29.6** Left out until something needs them: the inverses of the hyperbolic functions, `erf`, `gamma`, matrices, and random numbers.
+
+```
+sin, cos, tan, asin, acos, atan :: proc(x: $T) -> T // in radians
+sincos  :: proc(x: $T) -> (sine, cosine: T)
+atan2   :: proc(y, x: $T) -> T
+exp, exp2, expm1, log, log2, log10, log1p :: proc(x: $T) -> T
+sqrt, cbrt, sinh, cosh, tanh :: proc(x: $T) -> T
+pow, hypot :: proc(x, y: $T) -> T
+trunc, floor, ceil, round :: proc(x: $T) -> T
+mod, wrap :: proc(x, y: $T) -> T // wrap is from 0 up to y, for x below 0 too
+modf    :: proc(x: $T) -> (whole, fraction: T)
+frexp   :: proc(x: $T) -> (fraction: T, exponent: int)
+ldexp   :: proc(x: $T, n: int) -> T
+is_nan, is_inf, sign_bit :: proc(x: $T) -> bool
+copy_sign :: proc(x, sign: $T) -> T
+lerp    :: proc(a, b: $T, t: $E) -> T // for arrays too
+unlerp  :: proc(a, b, x: $T) -> T
+remap   :: proc(x, from_a, from_b, to_a, to_b: $T) -> T
+radians, degrees :: proc(x: $T) -> T
+dot, distance :: proc(a, b: [$N]$T) -> T
+length  :: proc(v: [$N]$T) -> T
+normalize :: proc(v: [$N]$T) -> [N]T
+cross   :: proc(a, b: [2]$T) -> T // or [3]$T, to [3]T
+rotate  :: proc(v: [2]$T, angle: T) -> [2]T
+project :: proc(v, along: [$N]$T) -> [N]T
+```

@@ -1,6 +1,7 @@
 package terminal
 
 import "lib:fmt"
+import "lib:math"
 import "lib:proto"
 
 // A note, through this terminal's own stream. Services 6
@@ -41,9 +42,7 @@ command_tone :: proc "contextless" (args: []string) {
 	if !audio_there() {
 		return
 	}
-	// 2 sin(x) with x = pi * hertz / rate, from the first terms of its series, times 2^30
-	x := 3.14159265358979 * f64(hertz) / proto.AUDIO_RATE
-	turn := i64(2 * (x - x * x * x / 6 + x * x * x * x * x / 120) * (1 << 30))
+	turn := i64(2 * math.sin(math.PI * f64(hertz) / proto.AUDIO_RATE) * (1 << 30))
 	chunk: [1024]proto.Frame
 	// Two numbers that turn around each other draw a circle, so one of them is a sine.
 	sine, cosine := i64(0), i64(TONE_AMPLITUDE) << 16
