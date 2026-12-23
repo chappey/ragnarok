@@ -2,10 +2,12 @@ package meta
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 
 // The one harness: odin run meta -- <command>
 
+SYSTEM_IMAGE :: "build/ragnarok.img"
 EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
@@ -34,17 +36,29 @@ WINDOW :: []string{
 	"-audiodev", "sdl,id=sound,out.frequency=48000", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
 }
 
+// The card is there all the same, so that programs find what they do on other machines.
+HEADLESS :: []string{
+	"-display", "none", "-serial", "stdio", "-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+}
+
 USAGE :: `Commands:
   build      build the kernel and a bootable disk image (the default)
   app <dir>  build the program in a folder, as build/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
-             With --rpc behind them, these three let programs on this computer
-             drive the machine:
-  rpc <method> [json]     send it a request; - reads the JSON from the input,
-             and 'rpc describe' lists all there is
-  rpc screenshot [f.png]  save what is on its screen
+             Behind these three:
+    --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port
+    --files=<path>  use that disk instead of files.img, and make it if there is none
+             Behind run only:
+    --ephemeral     run what was built last, and forget all that is written to the disks;
+                    any number of these can run at once, each with a port of its own
+    --headless      no window and no sound; COM1 is here, where 'halt' powers off
+  rpc [--port=<port>] <method> [json]
+             send it a request; - reads the JSON from the input, and 'rpc describe'
+             lists all there is
+  rpc screenshot [f.png]
+             save what is on its screen
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
@@ -58,9 +72,11 @@ main :: proc() {
 		fail("cannot enter the repository root: %v", err)
 	}
 	os.make_directory_all("build")
+	host_step_aside()
 
 	command := os.args[1] if len(os.args) > 1 else "build"
 	argument := os.args[2] if len(os.args) > 2 else ""
+	rest := os.args[min(len(os.args), 2):]
 	switch command {
 	case "build":
 		key, stays := key_open()
@@ -69,13 +85,22 @@ main :: proc() {
 	case "app":
 		app_build(argument)
 	case "run":
-		vm(vm_options(argument), WINDOW, {"-full-screen", "-serial", "none"})
+		o := options_read(rest)
+		vm(o, HEADLESS if o.headless else concat(WINDOW, {"-full-screen", "-serial", "none"}))
 	case "debug":
-		debug(vm_options(argument))
+		debug(options_read(rest, builds = true))
 	case "log":
-		vm(vm_options(argument), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
+		vm(options_read(rest, builds = true), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
 	case "rpc":
-		rpc(argument, os.args[3] if len(os.args) > 3 else "")
+		port := RPC_PORT
+		if strings.has_prefix(argument, "--") {
+			name, value := option_split(argument)
+			if name != "--port" {
+				fail("unknown option '%s'\n%s", argument, USAGE)
+			}
+			port, rest = port_read(value), rest[1:]
+		}
+		rpc(port, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "")
 	case "asm":
 		asm_dump(argument)
 	case "sym":
@@ -216,11 +241,16 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 	wallpapers := []Node{{name = "DEFAULT.PNG", data = wallpaper_png()}}
 	list := manifest_make(key, stays, {{name = "PROGRAMS", children = programs[:]}, {name = "WALLPAPERS", children = wallpapers}})
 	append(&programs, Node{name = "MANIFEST", data = list})
-	write_image("build/ragnarok.img", {
+	// Under another name first, so that a machine that still runs keeps what it started from.
+	NEW :: SYSTEM_IMAGE + ".new"
+	write_image(NEW, {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
 		{name = "PROGRAMS", children = programs[:]},
 		{name = "WALLPAPERS", children = wallpapers},
 	})
+	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
+		fail("cannot replace %s, perhaps because a machine still runs from it: %v", SYSTEM_IMAGE, err)
+	}
 }
 
 // Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
@@ -230,36 +260,118 @@ iommu_option :: proc(qemu: string) -> string {
 	return "amd-iommu,dma-remap=on" if known else "amd-iommu"
 }
 
-// Builds everything and returns the QEMU command line shared by all VM commands.
-prepare_vm :: proc(debug := false) -> []string {
+// What stands behind a command that starts a machine.
+Options :: struct {
+	rpc:       int, // the port, or 0
+	files:     string,
+	ephemeral: bool,
+	headless:  bool,
+}
+
+options_read :: proc(args: []string, builds := false) -> (o: Options) {
+	for arg in args {
+		name, value := option_split(arg)
+		switch {
+		case name == "--rpc":                                         o.rpc = port_read(value) if value != "" else RPC_PORT
+		case name == "--files" && value != "":                        o.files = value
+		case arg == "--ephemeral" && !builds:                         o.ephemeral = true
+		case arg == "--headless" && !builds:                          o.headless = true
+		case:                                                         fail("unknown option '%s'\n%s", arg, USAGE)
+		}
+	}
+	return
+}
+
+option_split :: proc(arg: string) -> (name, value: string) {
+	at := strings.index_byte(arg, '=')
+	return arg if at < 0 else arg[:at], "" if at < 0 else arg[at + 1:]
+}
+
+port_read :: proc(text: string) -> int {
+	port, ok := strconv.parse_int(text, 10)
+	if !ok || port < 1 || port > 65535 {
+		fail("'%s' is not a port", text)
+	}
+	return port
+}
+
+// Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
+// takes what is there. The disk of the system is never written, so any number of machines can share it.
+prepare_vm :: proc(o: Options, debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
-	key, stays := key_open()
-	build_kernel(debug)
-	build_image(&key, stays)
-	files_image_make()
+	files := o.files if o.files != "" else "build/empty.img" if o.ephemeral else FILES_IMAGE
+	if o.ephemeral {
+		if !os.exists(SYSTEM_IMAGE) {
+			fail("there is no %s yet; 'odin run meta' builds it", SYSTEM_IMAGE)
+		}
+		if o.files != "" && !os.exists(files) {
+			fail("there is no %s", files)
+		}
+	} else {
+		key, stays := key_open()
+		build_kernel(debug)
+		build_image(&key, stays)
+	}
+	files_image_make(files)
+	rpc: []string
+	if o.rpc != 0 {
+		rpc = concat({
+			"-chardev", fmt.tprintf("socket,id=rpc,host=127.0.0.1,port=%d,server=on,wait=off", o.rpc),
+			"-device", "virtio-serial-pci,disable-legacy=on,iommu_platform=on", "-device", "virtconsole,chardev=rpc",
+		})
+	}
 	return concat({
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
 		"-smp", "4",
 		"-device", iommu_option(qemu),
 		"-nodefaults", "-device", "virtio-vga,disable-legacy=on,iommu_platform=on", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
-		"-drive", "if=none,id=disk,format=raw,file=build/ragnarok.img",
+		"-drive", "if=none,id=disk,format=raw,snapshot=on,file=" + SYSTEM_IMAGE,
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
-		"-drive", "if=none,id=files,format=raw,file=" + FILES_IMAGE,
+		"-drive", fmt.tprintf("if=none,id=files,format=raw,snapshot=%s,file=%s", "on" if o.ephemeral else "off", strings.join(strings.split(files, ","), ",,")),
 		"-device", "nvme,serial=RAGNAROK1,drive=files,mqes=31",
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 		"-device", "usb-mouse,bus=xhci.0",
 		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
-	})
+	}, rpc)
 }
 
-vm :: proc(extra: ..[]string) {
-	run(concat(prepare_vm(), concat(..extra)))
+vm :: proc(o: Options, extra: ..[]string) {
+	vm_run(concat(prepare_vm(o), concat(..extra)))
 }
 
-debug :: proc(options: []string) {
-	command := prepare_vm(debug = true)
+// QEMU puts what it is to forget into files, which it leaves behind on Windows. So it gets a folder for them.
+vm_run :: proc(command: []string) {
+	folder := fmt.tprintf("build/vm-%d", os.get_pid())
+	os.make_directory_all(folder)
+	environment, env_err := os.environ(context.allocator)
+	path, path_err := os.get_absolute_path(folder, context.allocator)
+	if env_err != nil || path_err != nil {
+		fail("cannot prepare %s", folder)
+	}
+	kept: [dynamic]string
+	for variable in environment {
+		name, _ := option_split(variable)
+		if !strings.equal_fold(name, "TMP") && !strings.equal_fold(name, "TEMP") && !strings.equal_fold(name, "TMPDIR") {
+			append(&kept, variable)
+		}
+	}
+	append(&kept, fmt.tprintf("TMP=%s", path), fmt.tprintf("TEMP=%s", path), fmt.tprintf("TMPDIR=%s", path))
+	qemu, err := os.process_start({command = command, env = kept[:], stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
+	if err != nil {
+		fail("cannot run '%s': %v", command[0], err)
+	}
+	fmt.printfln("QEMU is process %d", qemu.pid)
+	good := finish(qemu)
+	os.remove_all(folder)
+	if !good {
+		fail("QEMU failed")
+	}
+}
+
+debug :: proc(o: Options) {
+	command := prepare_vm(o, debug = true)
 	fmt.println("QEMU paused at reset vector on gdbserver :1234 (COM1 on stdio).")
 	fmt.println("Attach with LLDB:")
 	fmt.println("  lldb -o 'target create " + EFI + "' -o 'gdb-remote localhost:1234'")
@@ -267,7 +379,7 @@ debug :: proc(options: []string) {
 	fmt.println("  #   target modules load --file " + EFI + " --slide <ImageBase - 0x140000000>")
 	fmt.println("Or GDB:")
 	fmt.println("  gdb -ex 'target remote :1234'")
-	run(concat(command, options, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
+	vm_run(concat(command, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
 }
 
 asm_dump :: proc(symbol: string) {
@@ -312,7 +424,7 @@ sym_dump :: proc() {
 clean :: proc() {
 	files, err := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME {
+		if err == nil && file.name != KEY_NAME && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
 			err = os.remove_all(file.fullpath)
 		}
 	}

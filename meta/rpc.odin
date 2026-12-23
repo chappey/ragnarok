@@ -16,21 +16,8 @@ CREDIT_BYTES :: 32 * 1024 // as in userspace/programs/bridge
 READY_TRIES  :: 60 // a second each, our choice: a machine starts in less
 ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 
-// What a VM gets besides, for the options behind the command.
-vm_options :: proc(option: string) -> []string {
-	switch option {
-	case "": return nil
-	case "--rpc":
-		return concat({
-			"-chardev", fmt.tprintf("socket,id=rpc,host=127.0.0.1,port=%d,server=on,wait=off", RPC_PORT),
-			"-device", "virtio-serial-pci,disable-legacy=on,iommu_platform=on", "-device", "virtconsole,chardev=rpc",
-		})
-	}
-	fail("unknown option '%s'\n%s", option, USAGE)
-}
-
 // Sends one request, and prints its result. With - the params come from the input.
-rpc :: proc(method: string, argument: string) {
+rpc :: proc(port: int, method, argument: string) {
 	params, picture := argument, ""
 	switch {
 	case method == "":
@@ -53,9 +40,9 @@ rpc :: proc(method: string, argument: string) {
 	params, _ = strings.replace_all(params, "\r", " ")
 	params, _ = strings.replace_all(params, "\n", " ") // only between values, where it means nothing
 
-	socket, dial_err := net.dial_tcp(net.IP4_Loopback, RPC_PORT)
+	socket, dial_err := net.dial_tcp(net.IP4_Loopback, port)
 	if dial_err != nil {
-		fail("no machine listens; start one with 'run --rpc' or 'log --rpc'")
+		fail("no machine listens at port %d; start one with 'run --rpc=%d'", port, port)
 	}
 	id := fmt.tprintf("%d-%d", os.get_pid(), time.now()._nsec)
 	rpc_ready(socket, id)

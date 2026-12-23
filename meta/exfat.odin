@@ -1,5 +1,6 @@
 package meta
 
+import "core:fmt"
 import "core:os"
 import "core:unicode"
 
@@ -14,8 +15,9 @@ FAT_OFFSET    :: 24 // sectors
 // block.OUR_TYPE, as it is on the disk
 GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
 
-files_image_make :: proc() {
-	if os.exists(FILES_IMAGE) {
+// Makes an empty disk, unless there is one.
+files_image_make :: proc(path: string) {
+	if os.exists(path) {
 		return
 	}
 	img := make([]u8, FILES_SIZE)
@@ -73,7 +75,15 @@ files_image_make :: proc() {
 		put(b, 11 * SECTOR + i * 4, sum)
 	}
 	copy(part[12 * SECTOR:], b)
-	write_file(FILES_IMAGE, img)
+	// Whole or not at all, as others may be waiting to start from it.
+	new := fmt.tprintf("%s.%d", path, os.get_pid())
+	write_file(new, img)
+	if err := os.rename(new, path); err != nil {
+		os.remove(new)
+		if !os.exists(path) {
+			fail("cannot make %s: %v", path, err)
+		}
+	}
 }
 
 sum_32 :: proc(data: []u8, boot := false) -> (sum: u32) {

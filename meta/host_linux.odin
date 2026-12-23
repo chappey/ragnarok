@@ -16,6 +16,9 @@ FIRMWARE :: []string{
 	"/usr/share/edk2/x64/OVMF_CODE.4m.fd",   // Arch
 }
 
+// There a program that runs can be replaced.
+host_step_aside :: proc() {}
+
 host_check_build :: proc() {
 	for tool in ([]string{"odin", NASM, LLD_LINK}) {
 		if find_on_path(tool) == "" {
