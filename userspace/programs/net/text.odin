@@ -1,5 +1,6 @@
 package net
 
+import "lib:fmt"
 import "lib:proto"
 
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
@@ -82,7 +83,7 @@ address_parse :: proc "contextless" (text: string) -> (a: Address, ok: bool) {
 		}
 		value, digits := u32(0), 0
 		for digits < len(rest) && rest[digits] != ':' {
-			digit := hex_digit(rest[digits])
+			digit := fmt.hex_digit(rest[digits])
 			if digit > 15 || digits == 4 {
 				return
 			}
@@ -145,32 +146,6 @@ v4_parse :: proc "contextless" (text: string) -> (a: [4]u8, ok: bool) {
 		}
 	}
 	return a, part == 4
-}
-
-// More than 15 if it is none
-hex_digit :: proc "contextless" (c: u8) -> u8 {
-	switch c {
-	case '0' ..= '9': return c - '0'
-	case 'a' ..= 'f': return c - 'a' + 10
-	case 'A' ..= 'F': return c - 'A' + 10
-	}
-	return 255
-}
-
-lower :: proc "contextless" (c: u8) -> u8 {
-	return c + 32 if c >= 'A' && c <= 'Z' else c
-}
-
-same :: proc "contextless" (a, b: string) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if lower(a[i]) != lower(b[i]) {
-			return false
-		}
-	}
-	return true
 }
 
 find :: proc "contextless" (text: string, c: u8) -> int {

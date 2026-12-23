@@ -5,6 +5,7 @@ and can reach nothing else. Services 8
 package edit
 
 import "lib:app"
+import "lib:fmt"
 import "lib:keys"
 import "lib:proto"
 
@@ -545,15 +546,12 @@ command :: proc "contextless" (text: string) {
 			quit(discard = false)
 		}
 	case:
-		line := 0
-		for c in transmute([]u8)text {
-			if c < '0' || c > '9' {
-				status_set("There is no such command")
-				return
-			}
-			line = min(line * 10 + int(c - '0'), TEXT_MOST)
+		line, ok := fmt.parse_u64(text)
+		if !ok {
+			status_set("There is no such command")
+			return
 		}
-		move(line_move(0, line - 1))
+		move(line_move(0, int(min(line, TEXT_MOST)) - 1))
 	}
 }
 

@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package json
 
+import "lib:fmt"
+
 // Writes a text, always on one line. The caller opens and closes arrays and objects in the right order, and
 // this sees to commas and to what has to be escaped. RFC 8259, 10
 
@@ -40,7 +42,7 @@ text_put :: proc "contextless" (w: ^Writer, text: string) {
 	begin(w, `"`)
 	start := 0 // of what can go out as it is
 	for at := 0; at < len(bytes); {
-		c, count := utf8_read(bytes[at:])
+		c, count := fmt.utf8_read(bytes[at:])
 		if count > 0 && c >= ' ' && c != '"' && c != '\\' {
 			at += count
 			continue
@@ -65,16 +67,7 @@ text_put :: proc "contextless" (w: ^Writer, text: string) {
 
 number_put :: proc "contextless" (w: ^Writer, value: u64) {
 	digits: [20]u8
-	at, value := len(digits), value
-	for {
-		at -= 1
-		digits[at] = '0' + u8(value % 10)
-		value /= 10
-		if value == 0 {
-			break
-		}
-	}
-	raw_put(w, digits[at:])
+	raw_put(w, transmute([]u8)fmt.format_u64(&digits, value))
 }
 
 bool_put :: proc "contextless" (w: ^Writer, value: bool) {

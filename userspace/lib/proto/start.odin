@@ -2,6 +2,7 @@
 package proto
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:sys"
 
 /*
@@ -427,22 +428,12 @@ exit :: proc "contextless" (parts: ..string) -> ! {
 	sys.thread_exit()
 }
 
+format_u64 :: fmt.format_u64 // the name that docs/program.md gives it
+
 name_text :: proc "contextless" (name: ^Name) -> string {
 	count := 0
 	for count < len(name) && name[count] != 0 {
 		count += 1
 	}
 	return string(name[:count])
-}
-
-format_u64 :: proc "contextless" (buffer: ^[20]u8, value: u64) -> string {
-	value, at := value, len(buffer)
-	for {
-		at -= 1
-		buffer[at] = u8('0' + value % 10)
-		value /= 10
-		if value == 0 {
-			return string(buffer[at:])
-		}
-	}
 }

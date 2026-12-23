@@ -1,6 +1,7 @@
 package init
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:proto"
 import "lib:sys"
 
@@ -312,11 +313,8 @@ nothing in the hands of another program. The path goes behind the root of that c
 part of it can lead up, there is nothing to compare and no name to be mistaken about. Security 3.3
 */
 delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: proto.Fs_Error) {
-	id := u64(0)
-	at := 1
-	for ; at < len(word) && word[at] >= '0' && word[at] <= '9' && id <= u64(max(u32)); at += 1 {
-		id = id * 10 + u64(word[at] - '0')
-	}
+	id, digits := fmt.read_u64(word[1:])
+	at := 1 + digits
 	if at >= len(word) || word[at] != ':' {
 		return {}, .Refused
 	}

@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package diff
 
+import "lib:fmt"
+
 // Unified diffs: "--- old", "+++ new", and for each place "@@ -line,count +line,count @@" and its lines, with
 // ' ', '-' or '+' in front. POSIX.1-2024, diff, "Diff Unified Output Format"
 
@@ -115,16 +117,7 @@ range_write :: proc "contextless" (start, count: int, put: Put) {
 @(private)
 number_write :: proc "contextless" (value: int, put: Put) {
 	digits: [20]u8
-	at := len(digits)
-	for rest := value; true; {
-		at -= 1
-		digits[at] = u8('0' + rest % 10)
-		rest /= 10
-		if rest == 0 {
-			break
-		}
-	}
-	put(digits[at:])
+	string_put(fmt.format_u64(&digits, u64(value)), put)
 }
 
 // -- Applying --
@@ -375,13 +368,9 @@ range_read :: proc "contextless" (text: ^string, mark: u8) -> (before, count: in
 
 @(private)
 number_take :: proc "contextless" (text: ^string) -> (value: int, ok: bool) {
-	digits := 0
-	for digits < len(text) && digits < 10 && text[digits] >= '0' && text[digits] <= '9' {
-		value = value * 10 + int(text[digits] - '0')
-		digits += 1
-	}
+	number, digits := fmt.read_u64(text^)
 	text^ = text[digits:]
-	return value, digits > 0
+	return int(number), digits > 0 && digits <= 10
 }
 
 @(private)

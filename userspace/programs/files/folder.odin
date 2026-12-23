@@ -1,6 +1,7 @@
 package files
 
 import "lib:app"
+import "lib:fmt"
 import "lib:proto"
 import "lib:tool"
 import "lib:ui"
@@ -172,10 +173,6 @@ folder_reread :: proc "contextless" () {
 	folder_read(ui.field_text(&kept), g_list.picked)
 }
 
-byte_lower :: proc "contextless" (b: u8) -> u8 {
-	return b + 32 if b >= 'A' && b <= 'Z' else b
-}
-
 // Folders first, then by name without regard to case (of ASCII letters only).
 entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 	if a.is_folder != b.is_folder {
@@ -183,8 +180,8 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 	}
 	x, y := ui.field_text(&a.name), ui.field_text(&b.name)
 	for i in 0 ..< min(len(x), len(y)) {
-		if byte_lower(x[i]) != byte_lower(y[i]) {
-			return byte_lower(x[i]) < byte_lower(y[i])
+		if fmt.lower(x[i]) != fmt.lower(y[i]) {
+			return fmt.lower(x[i]) < fmt.lower(y[i])
 		}
 	}
 	return len(x) < len(y)
@@ -204,25 +201,13 @@ order_sort :: proc "contextless" () {
 	}
 }
 
-name_has :: proc "contextless" (name, part: string) -> bool {
-	outer: for start in 0 ..= len(name) - len(part) {
-		for i in 0 ..< len(part) {
-			if byte_lower(name[start + i]) != byte_lower(part[i]) {
-				continue outer
-			}
-		}
-		return true
-	}
-	return false
-}
-
 filter_apply :: proc "contextless" () {
 	part := ui.field_text(&g_filter)
 	// The picked entry stays picked if it passes.
 	was := int(g_shown[g_list.picked]) if g_list.picked < g_list.count else -1
 	g_list.count = 0
 	for index in g_order[:g_count] {
-		if name_has(ui.field_text(&g_entries[index].name), part) {
+		if fmt.find_fold(ui.field_text(&g_entries[index].name), part) >= 0 {
 			if int(index) == was {
 				g_list.picked = g_list.count
 			}
@@ -277,13 +262,10 @@ folder_leave :: proc "contextless" () {
 }
 
 file_open :: proc "contextless" (path: string) {
-	ends :: proc "contextless" (path, with: string) -> bool {
-		return len(path) >= len(with) && name_has(path[len(path) - len(with):], with)
-	}
 	switch {
-	case ends(path, ".png"):                        program_start("imgview", path)
-	case ends(path, ".flac") || ends(path, ".wav"): program_start("play", path)
-	case:                                           program_start("edit", path)
+	case fmt.ends_fold(path, ".png"):                                 program_start("imgview", path)
+	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav"): program_start("play", path)
+	case:                                                             program_start("edit", path)
 	}
 }
 
@@ -330,7 +312,7 @@ change_allowed :: proc "contextless" () -> bool {
 
 // False, with the reason in the status line, if that cannot be the name of anything.
 name_usable :: proc "contextless" (name: string) -> bool {
-	if name_has(name, "/") {
+	if proto.has(name, '/') {
 		message_set("A name cannot have a slash")
 		return false
 	}

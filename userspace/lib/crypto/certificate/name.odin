@@ -2,6 +2,8 @@
 // common name. RFC 9525, 6.3: https://www.rfc-editor.org/rfc/rfc9525.html#section-6.3
 package certificate
 
+import "../../fmt"
+
 NAME_BYTES_MOST :: 253 // of a domain name written with dots
 
 // `server` is a domain name in ASCII, with or without the last dot; addresses are not supported.
@@ -25,12 +27,12 @@ server_named :: proc "contextless" (alt_names: []u8, server: string) -> bool {
 			continue
 		}
 		presented := string(body)
-		if same_name(presented, name) {
+		if fmt.equal_fold(presented, name) {
 			return true
 		}
 		// A wildcard is the whole leftmost label and stands for one label. We also ask for two
 		// labels after it, so that "*.com" names nothing.
-		if len(presented) > 2 && presented[:2] == "*." && same_name(presented[1:], name[first_dot:]) {
+		if len(presented) > 2 && presented[:2] == "*." && fmt.equal_fold(presented[1:], name[first_dot:]) {
 			for c in body[2:] {
 				if c == '.' {
 					return true
@@ -64,24 +66,4 @@ name_usable :: proc "contextless" (name: string) -> bool {
 		label += 1
 	}
 	return label > 0 && !digits
-}
-
-// ASCII without regard to case.
-same_name :: proc "contextless" (a, b: string) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		x, y := a[i], b[i]
-		if x >= 'A' && x <= 'Z' {
-			x += 'a' - 'A'
-		}
-		if y >= 'A' && y <= 'Z' {
-			y += 'a' - 'A'
-		}
-		if x != y {
-			return false
-		}
-	}
-	return true
 }

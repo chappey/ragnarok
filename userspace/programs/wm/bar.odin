@@ -2,6 +2,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:fmt"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
@@ -262,11 +263,6 @@ volume_wish :: proc "contextless" (percent: int) {
 
 // From a status such as "80%". Somebody else may have set it.
 volume_told :: proc "contextless" (status: string) {
-	percent := 0
-	for c in transmute([]u8)status {
-		if c >= '0' && c <= '9' {
-			percent = min(percent * 10 + int(c - '0'), 100)
-		}
-	}
-	g_volume = percent
+	percent, _ := fmt.read_u64(status)
+	g_volume = int(min(percent, 100))
 }

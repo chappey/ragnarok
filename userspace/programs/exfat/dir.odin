@@ -1,5 +1,6 @@
 package exfat
 
+import "lib:fmt"
 import "lib:proto"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
@@ -182,17 +183,11 @@ name_utf8 :: proc "contextless" (e: ^Entry, into: []u8) -> (count: int) {
 		} else if c < 0x20 || c == '/' || (c >= 0xD800 && c <= 0xDFFF) {
 			c = '?'
 		}
-		bytes := 1 if c < 0x80 else 2 if c < 0x800 else 3 if c < 0x10000 else 4
-		if count + bytes > len(into) {
+		character, length := fmt.utf8_put(rune(c))
+		if count + length > len(into) {
 			break
 		}
-		lead := [5]u32{0, 0, 0xC0, 0xE0, 0xF0}
-		for k := bytes - 1; k > 0; k -= 1 {
-			into[count + k] = u8(0x80 | c & 0x3F)
-			c >>= 6
-		}
-		into[count] = u8(lead[bytes] | c)
-		count += bytes
+		count += copy(into[count:], character[:length])
 	}
 	return
 }

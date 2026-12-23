@@ -1,6 +1,7 @@
 package play
 
 import "lib:app"
+import "lib:fmt"
 import "lib:proto"
 import "lib:ui"
 
@@ -81,7 +82,7 @@ queue_read :: proc "contextless" () {
 entry_add :: proc "contextless" (folder: ^Place, c: ^proto.Fs_Channel) {
 	name := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
-	if !is_folder && !ends(name, ".flac") && !ends(name, ".wav") {
+	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") {
 		return
 	}
 	count := int(folder.count) + 1 + len(name)
@@ -105,31 +106,8 @@ entry_add :: proc "contextless" (folder: ^Place, c: ^proto.Fs_Channel) {
 	}
 }
 
-lower :: proc "contextless" (b: u8) -> u8 {
-	return b + 32 if b >= 'A' && b <= 'Z' else b
-}
-
-ends :: proc "contextless" (name, with: string) -> bool {
-	if len(name) < len(with) {
-		return false
-	}
-	for i in 0 ..< len(with) {
-		if lower(name[len(name) - len(with) + i]) != with[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // By path, so that a folder stays together, without regard to case, and with 2 in front of 10.
 track_before :: proc "contextless" (a, b: ^Track) -> bool {
-	number :: proc "contextless" (text: string, at: ^int) -> (value: u64) {
-		for at^ < len(text) && text[at^] >= '0' && text[at^] <= '9' {
-			value = value * 10 + u64(text[at^] - '0') // which wraps if it is too long, and still sorts
-			at^ += 1
-		}
-		return
-	}
 	if a.given != b.given {
 		return a.given < b.given
 	}
@@ -137,12 +115,16 @@ track_before :: proc "contextless" (a, b: ^Track) -> bool {
 	i, j := 0, 0
 	for i < len(x) && j < len(y) {
 		if x[i] >= '0' && x[i] <= '9' && y[j] >= '0' && y[j] <= '9' {
-			if v, w := number(x, &i), number(y, &j); v != w {
+			v, v_digits := fmt.read_u64(x[i:])
+			w, w_digits := fmt.read_u64(y[j:])
+			if v != w {
 				return v < w
 			}
+			i += v_digits
+			j += w_digits
 			continue
 		}
-		p, q := lower(x[i]), lower(y[j])
+		p, q := fmt.lower(x[i]), fmt.lower(y[j])
 		if p != q {
 			return p == '/' || (q != '/' && p < q)
 		}

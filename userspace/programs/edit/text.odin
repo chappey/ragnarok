@@ -1,6 +1,7 @@
 package edit
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:proto"
 
 /*
@@ -136,28 +137,7 @@ character :: proc "contextless" (at: int) -> (c: rune, bytes: int) {
 	if at >= g_count {
 		return 0, 0
 	}
-	first := g_text[at]
-	if first < 0x80 {
-		return rune(first), 1
-	}
-	switch {
-	case first & 0xE0 == 0xC0: bytes = 2
-	case first & 0xF0 == 0xE0: bytes = 3
-	case first & 0xF8 == 0xF0: bytes = 4
-	case:                      return 0xFFFD, 1
-	}
-	if at + bytes > g_count {
-		return 0xFFFD, 1
-	}
-	c = rune(first & (0x7F >> u8(bytes)))
-	for byte in g_text[at + 1:][:bytes - 1] {
-		if byte & 0xC0 != 0x80 {
-			return 0xFFFD, 1
-		}
-		c = c << 6 | rune(byte & 0x3F)
-	}
-	@(static, rodata) least := [5]rune{0, 0, 0x80, 0x800, 0x10000}
-	if c < least[bytes] || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) {
+	if c, bytes = fmt.utf8_read(g_text[at:g_count]); bytes == 0 {
 		return 0xFFFD, 1
 	}
 	return

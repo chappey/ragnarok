@@ -1,5 +1,6 @@
 package fat
 
+import "lib:fmt"
 import "lib:proto"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
@@ -160,28 +161,8 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^Dir_Entry, set: Long_Set) {
 	}
 }
 
-// Drivers 10.3
-name_matches :: proc "contextless" (a, b: string) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		x, y := a[i], b[i]
-		if x >= 'a' && x <= 'z' {
-			x -= 'a' - 'A'
-		}
-		if y >= 'a' && y <= 'z' {
-			y -= 'a' - 'A'
-		}
-		if x != y {
-			return false
-		}
-	}
-	return true
-}
-
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
-// A name matches the long or the short one of an entry.
+// A name matches the long or the short one of an entry. Drivers 10.3
 open :: proc "contextless" (path: string) -> proto.Fs_Error {
 	g_dir = {}
 	g_dir.file = {first = g_volume.root, is_directory = true}
@@ -190,7 +171,7 @@ open :: proc "contextless" (path: string) -> proto.Fs_Error {
 		found := false
 		for !found && dir_next(&g_dir, &g_entry) {
 			e := &g_entry
-			found = name_matches(name, entry_name(e)) || name_matches(name, string(e.short_bytes[:e.short_count]))
+			found = fmt.equal_fold(name, entry_name(e)) || fmt.equal_fold(name, string(e.short_bytes[:e.short_count]))
 		}
 		if !found {
 			return .Broken if g_dir.failed else .Not_Found

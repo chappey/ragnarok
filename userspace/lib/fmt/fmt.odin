@@ -1,0 +1,112 @@
+#+vet !unused-procedures
+// Numbers, letters and characters, from text and to text. Nothing is allocated.
+package lib_fmt // core:fmt is in meta/ too, and no two packages can have one name
+
+format_u64 :: proc "contextless" (buffer: ^[20]u8, value: u64) -> string {
+	value, at := value, len(buffer)
+	for {
+		at -= 1
+		buffer[at] = u8('0' + value % 10)
+		value /= 10
+		if value == 0 {
+			return string(buffer[at:])
+		}
+	}
+}
+
+// The number that a text begins with, and how many digits it has. One that is too large is the largest.
+read_u64 :: proc "contextless" (text: string) -> (value: u64, digits: int) {
+	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
+		digit := u64(text[digits] - '0')
+		value = value * 10 + digit if value <= (max(u64) - digit) / 10 else max(u64)
+		digits += 1
+	}
+	return
+}
+
+// A text that is a number and nothing else
+parse_u64 :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
+	digits: int
+	value, digits = read_u64(text)
+	return value, digits > 0 && digits == len(text)
+}
+
+// More than 15 if it is none
+hex_digit :: proc "contextless" (c: u8) -> u8 {
+	switch c {
+	case '0' ..= '9': return c - '0'
+	case 'a' ..= 'f': return c - 'a' + 10
+	case 'A' ..= 'F': return c - 'A' + 10
+	}
+	return 255
+}
+
+// -- Without regard to case, of ASCII letters only --
+
+lower :: proc "contextless" (c: u8) -> u8 {
+	return c + 32 if c >= 'A' && c <= 'Z' else c
+}
+
+equal_fold :: proc "contextless" (a, b: string) -> bool {
+	return len(a) == len(b) && find_fold(a, b) == 0
+}
+
+ends_fold :: proc "contextless" (text, end: string) -> bool {
+	return len(text) >= len(end) && equal_fold(text[len(text) - len(end):], end)
+}
+
+// Where the part first is in the text, or -1
+find_fold :: proc "contextless" (text, part: string) -> int {
+	outer: for start in 0 ..= len(text) - len(part) {
+		for i in 0 ..< len(part) {
+			if lower(text[start + i]) != lower(part[i]) {
+				continue outer
+			}
+		}
+		return start
+	}
+	return -1
+}
+
+// -- UTF-8. RFC 3629, 3 and 4 --
+
+// The first character of some bytes. `count` is 0 if there is none, or it is not in the one form that UTF-8
+// has for it.
+utf8_read :: #force_no_inline proc "contextless" (bytes: []u8) -> (c: rune, count: int) {
+	if len(bytes) == 0 {
+		return
+	}
+	first := bytes[0]
+	least := rune(0)
+	switch {
+	case first < 0x80:         return rune(first), 1
+	case first & 0xE0 == 0xC0: c, count, least = rune(first & 0x1F), 2, 0x80
+	case first & 0xF0 == 0xE0: c, count, least = rune(first & 0x0F), 3, 0x800
+	case first & 0xF8 == 0xF0: c, count, least = rune(first & 0x07), 4, 0x10000
+	}
+	if count == 0 || count > len(bytes) {
+		return 0, 0
+	}
+	for b in bytes[1:count] {
+		if b & 0xC0 != 0x80 {
+			return 0, 0
+		}
+		c = c << 6 | rune(b & 0x3F)
+	}
+	if c < least || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+		return 0, 0
+	}
+	return
+}
+
+utf8_put :: proc "contextless" (c: rune) -> (bytes: [4]u8, count: int) {
+	if c < 0x80 {
+		return {0 = u8(c)}, 1
+	}
+	count = 2 if c < 0x800 else 3 if c < 0x10000 else 4
+	for i in 0 ..< count {
+		bytes[i] = 0x80 | u8(c >> uint(6 * (count - 1 - i))) & 0x3F
+	}
+	bytes[0] = u8(u32(0xF00) >> uint(count)) | u8(c >> uint(6 * (count - 1)))
+	return
+}

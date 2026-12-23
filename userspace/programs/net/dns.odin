@@ -1,5 +1,7 @@
 package net
 
+import "lib:fmt"
+
 // Asks the configured servers for the address of a host. https://www.rfc-editor.org/rfc/rfc1035.html
 
 DNS_PORT :: 53
@@ -136,7 +138,7 @@ dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8
 	names: [2][NAME_BYTES_MOST + 2]u8
 	at := size_of(Dns)
 	question, ok := name_read(data, &at, &names[0])
-	if !ok || !same(question, d.name) || len(data) - at < 4 || (^Dns_Type)(raw_data(data[at:]))^ != d.type {
+	if !ok || !fmt.equal_fold(question, d.name) || len(data) - at < 4 || (^Dns_Type)(raw_data(data[at:]))^ != d.type {
 		return
 	}
 	at += 4
@@ -165,7 +167,7 @@ dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8
 			break
 		}
 		value := data[at:][:length]
-		if same(owner, wanted) {
+		if fmt.equal_fold(owner, wanted) {
 			switch {
 			case type == .A && d.type == .A && length == 4:
 				d.found = mapped({value[0], value[1], value[2], value[3]})

@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:fmt"
 import "lib:pattern"
 import "lib:proto"
 import "lib:tool"
@@ -122,9 +123,6 @@ prefix_bytes :: proc "contextless" (text: string) -> (at: int) {
 // The bytes of "1:" at the start of a path, or 0.
 @(private="file")
 volume_prefix :: proc "contextless" (text: string) -> int {
-	digits := 0
-	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-		digits += 1
-	}
+	_, digits := fmt.read_u64(text)
 	return digits + 1 if digits > 0 && digits < len(text) && text[digits] == ':' else 0
 }

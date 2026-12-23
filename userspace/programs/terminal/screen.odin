@@ -2,6 +2,7 @@ package terminal
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:fmt"
 import "lib:font"
 import "lib:keys"
 import "lib:proto"
@@ -381,21 +382,8 @@ selection_copy :: proc "contextless" () {
 		if count + 4 > len(bytes) {
 			break
 		}
-		count += utf8_put(bytes[count:], g_glyphs[at % HISTORY].character)
+		character, length := fmt.utf8_put(g_glyphs[at % HISTORY].character)
+		count += copy(bytes[count:], character[:length])
 	}
 	proto.clip_copy(bytes[:count])
-}
-
-utf8_put :: proc "contextless" (to: []u8, c: rune) -> int {
-	if c < 0x80 {
-		to[0] = u8(c)
-		return 1
-	}
-	more := 1 if c < 0x800 else 2 if c < 0x10000 else 3
-	for i in 0 ..= more {
-		to[i] = 0x80 | u8(c >> u32(6 * (more - i))) & 0x3F
-	}
-	@(static, rodata) marks := [4]u8{0, 0xC0, 0xE0, 0xF0}
-	to[0] = marks[more] | u8(c >> u32(6 * more))
-	return more + 1
 }

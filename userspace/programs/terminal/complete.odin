@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:fmt"
 import "lib:line"
 import "lib:proto"
 import "lib:tool"
@@ -184,7 +185,7 @@ way_add :: proc "contextless" (word: string, follows: u8, parts: ..string) {
 		return
 	}
 	for c, i in name {
-		if c < ' ' || c > '~' || (i < len(word) && lower(c) != lower(word[i])) {
+		if c < ' ' || c > '~' || (i < len(word) && fmt.lower(c) != fmt.lower(word[i])) {
 			return
 		}
 	}
@@ -192,7 +193,7 @@ way_add :: proc "contextless" (word: string, follows: u8, parts: ..string) {
 		w.common_count = copy(w.common[:], name)
 	}
 	same := 0
-	for same < min(w.common_count, count) && lower(w.common[same]) == lower(name[same]) {
+	for same < min(w.common_count, count) && fmt.lower(w.common[same]) == fmt.lower(name[same]) {
 		same += 1
 	}
 	w.common_count, w.last = same, follows

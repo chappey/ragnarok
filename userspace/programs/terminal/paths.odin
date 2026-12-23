@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:fmt"
 import "lib:proto"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
@@ -62,10 +63,8 @@ path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok
 	if len(path) < n || (len(path) > n && (r.single || path[n] != '/')) {
 		return
 	}
-	for c, i in r.root[:n] {
-		if lower(c) != lower(path[i]) {
-			return
-		}
+	if !fmt.equal_fold(string(r.root[:n]), path[:n]) {
+		return
 	}
 	return path[min(n + 1, len(path)):], true
 }
@@ -89,13 +88,9 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 
 path_read :: proc "contextless" (p: ^Path, text: string) -> bool {
 	rest := text
-	digits := 0
-	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-		digits += 1
-	}
+	number, digits := fmt.read_u64(text)
 	if digits > 0 && digits < len(text) && text[digits] == ':' {
-		number, ok := parse_u64(text[:digits])
-		p.volume = u32(min(number, u64(max(u32)))) if ok else max(u32) // which no volume has
+		p.volume = u32(min(number, u64(max(u32)))) // the largest of which no volume has
 		p.count = 0
 		rest = text[digits + 1:]
 	} else {
@@ -175,10 +170,6 @@ cut_at :: proc "contextless" (text: string, mark: u8) -> (before, after: string)
 	return text, ""
 }
 
-lower :: proc "contextless" (c: u8) -> u8 {
-	return c + 32 if c >= 'A' && c <= 'Z' else c
-}
-
 // Whether a name fits a pattern with * and ?. Letters of ASCII match in either case, as names do.
 name_fits :: proc "contextless" (pattern, name: string) -> bool {
 	p, n := 0, 0
@@ -193,7 +184,7 @@ name_fits :: proc "contextless" (pattern, name: string) -> bool {
 			for n + 1 < len(name) && name[n + 1] & 0xC0 == 0x80 {
 				n += 1
 			}
-		case p < len(pattern) && lower(pattern[p]) == lower(name[n]):
+		case p < len(pattern) && fmt.lower(pattern[p]) == fmt.lower(name[n]):
 		case star >= 0:
 			star_n += 1
 			p, n = star + 1, star_n
@@ -352,4 +343,3 @@ walk_into :: proc "contextless" (w: ^Walk) -> bool {
 	w.is_open = false
 	return true
 }
-

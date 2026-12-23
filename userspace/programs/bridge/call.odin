@@ -1,6 +1,7 @@
 package bridge
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:json"
 import "lib:proto"
 import "lib:sys"
@@ -129,7 +130,7 @@ word_add :: proc "contextless" (mark: string, word: json.Value) -> bool {
 
 is_text :: proc "contextless" (bytes: []u8) -> bool {
 	for rest := bytes; len(rest) > 0; {
-		_, count := json.utf8_read(rest)
+		_, count := fmt.utf8_read(rest)
 		if count == 0 {
 			return false
 		}
@@ -184,11 +185,8 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 	if !ok {
 		return refuse("A path is a string of at most 1 KiB")
 	}
-	volume, at := u32(0), 0
-	for ; at < len(text) && at < 3 && text[at] >= '0' && text[at] <= '9'; at += 1 {
-		volume = volume * 10 + u32(text[at] - '0')
-	}
-	if at == 0 || at >= len(text) || text[at] != ':' {
+	volume, at := fmt.read_u64(text)
+	if at == 0 || at > 3 || at >= len(text) || text[at] != ':' {
 		return refuse("A path begins with the number of its volume, such as 1:/notes, and not like ", text)
 	}
 	below := text[at + 1:]
@@ -202,7 +200,7 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 		return refuse("No part of a path can be empty, . or .., as in ", text)
 	}
 	for &f in g_files {
-		if f.channel != nil && f.volume == volume {
+		if f.channel != nil && u64(f.volume) == volume {
 			folder := type == .Folder
 			if type == .Either {
 				if error := proto.fs_call(&f, .Open, below); error != .None {

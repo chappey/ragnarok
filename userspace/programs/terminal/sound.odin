@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:fmt"
 import "lib:proto"
 
 // A note, through this terminal's own stream. Services 6
@@ -32,7 +33,7 @@ command_tone :: proc "contextless" (args: []string) {
 	hertz := u64(440)
 	if len(args) == 1 {
 		ok: bool
-		if hertz, ok = parse_u64(args[0]); !ok || hertz < 20 || hertz > 4000 {
+		if hertz, ok = fmt.parse_u64(args[0]); !ok || hertz < 20 || hertz > 4000 {
 			error_write("From 20 to 4000 hertz\n")
 			return
 		}
@@ -60,7 +61,7 @@ command_tone :: proc "contextless" (args: []string) {
 }
 
 command_vol :: proc "contextless" (args: []string) {
-	percent, ok := parse_u64(args[0])
+	percent, ok := fmt.parse_u64(args[0])
 	if !ok || percent > 100 {
 		error_write("From 0 to 100\n")
 		return

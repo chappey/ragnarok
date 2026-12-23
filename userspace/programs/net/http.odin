@@ -1,5 +1,6 @@
 package net
 
+import "lib:fmt"
 import "lib:inflate"
 import "lib:proto"
 
@@ -64,9 +65,9 @@ get :: proc "contextless" (text: string) -> string {
 url_parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	rest := text
 	url.port = 80
-	if len(rest) >= 7 && same(rest[:7], "http://") {
+	if len(rest) >= 7 && fmt.equal_fold(rest[:7], "http://") {
 		rest = rest[7:]
-	} else if len(rest) >= 8 && same(rest[:8], "https://") {
+	} else if len(rest) >= 8 && fmt.equal_fold(rest[:8], "https://") {
 		rest = rest[8:]
 		url.secure, url.port = true, 443
 	}
@@ -152,7 +153,7 @@ url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: str
 
 number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, digits: int) {
 	for digits < len(text) {
-		digit := u64(hex_digit(text[digits]))
+		digit := u64(fmt.hex_digit(text[digits]))
 		if digit >= base || value > 1 << 58 {
 			break
 		}
@@ -342,26 +343,26 @@ field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) 
 	}
 	name, value := line[:colon], trim(line[colon + 1:])
 	switch {
-	case same(name, "Content-Length"):
+	case fmt.equal_fold(name, "Content-Length"):
 		number, digits := number_parse(value, 10)
 		if digits == 0 || digits != len(value) || (head.length >= 0 && head.length != i64(number)) {
 			return BROKEN
 		}
 		head.length = i64(number)
-	case same(name, "Transfer-Encoding"):
-		if !same(value, "chunked") {
+	case fmt.equal_fold(name, "Transfer-Encoding"):
+		if !fmt.equal_fold(value, "chunked") {
 			return PACKED
 		}
 		head.chunked = true
-	case same(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
+	case fmt.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
 		switch {
-		case same(value, "identity"):
-		case head.packing == .None && (same(value, "gzip") || same(value, "x-gzip")):
+		case fmt.equal_fold(value, "identity"):
+		case head.packing == .None && (fmt.equal_fold(value, "gzip") || fmt.equal_fold(value, "x-gzip")):
 			head.packing = .Gzip
 		case:
 			head.packing = .Unknown
 		}
-	case same(name, "Location"):
+	case fmt.equal_fold(name, "Location"):
 		if len(value) <= len(location) {
 			head.location = string(location[:copy(location[:], value)])
 		}

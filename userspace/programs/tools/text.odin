@@ -1,5 +1,7 @@
 package tools
 
+import "lib:fmt"
+
 // Where the parts of a line of text begin and end
 
 // Of the characters that are no more than space between words, those that can be within a line
@@ -26,11 +28,8 @@ word_end :: proc "contextless" (text: []u8, at: int) -> int {
 }
 
 digits_end :: proc "contextless" (text: string, at: int) -> int {
-	end := at
-	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
-		end += 1
-	}
-	return end
+	_, digits := fmt.read_u64(text[at:])
+	return at + digits
 }
 
 byte_find :: proc "contextless" (text: string, at: int, byte: u8) -> int {
@@ -51,11 +50,6 @@ character_end :: proc "contextless" (text: []u8, at: int) -> int {
 }
 
 number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
-	for i in 0 ..< len(text) {
-		if text[i] < '0' || text[i] > '9' {
-			return 0, false
-		}
-		value = min(value * 10 + int(text[i] - '0'), 1 << 50)
-	}
-	return value, text != ""
+	number, whole := fmt.parse_u64(text)
+	return int(min(number, 1 << 50)), whole
 }

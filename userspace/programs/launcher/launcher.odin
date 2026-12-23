@@ -5,6 +5,7 @@ package launcher
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:keys"
 import "lib:proto"
 import "lib:theme"
@@ -99,7 +100,7 @@ apps_read :: proc "contextless" () {
 			}
 			c := folder.channel
 			file := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
-			if c.is_directory || len(file) <= 4 || !text_equal(file[len(file) - 4:], ending) {
+			if c.is_directory || len(file) <= 4 || !fmt.ends_fold(file, ending) {
 				continue
 			}
 			name := file[:len(file) - 4]
@@ -114,7 +115,7 @@ apps_read :: proc "contextless" () {
 // Whether a program of the system makes sense when it is started by itself.
 stands_alone :: proc "contextless" (name: string) -> bool {
 	for app in tool.apps {
-		if app.alone && text_equal(name, app.name) {
+		if app.alone && fmt.equal_fold(name, app.name) {
 			return true
 		}
 	}
@@ -128,37 +129,12 @@ args_read :: proc "contextless" () {
 		if arg == "wallpapers" {
 			g_wallpapers = true
 		}
-		number: u64
-		digits := 0
-		for digits < len(arg) && arg[digits] >= '0' && arg[digits] <= '9' && number <= u64(max(u32)) {
-			number = number * 10 + u64(arg[digits] - '0')
-			digits += 1
-		}
+		number, digits := fmt.read_u64(arg)
+
 		if digits > 0 && digits < len(arg) && arg[digits] == ' ' && number <= u64(max(u32)) {
 			item_add({tab = .Windows, number = u32(number)}, arg[digits + 1:])
 		}
 	}
-}
-
-lower :: proc "contextless" (character: u8) -> u8 {
-	return character + 'a' - 'A' if character >= 'A' && character <= 'Z' else character
-}
-
-text_equal :: proc "contextless" (a, b: string) -> bool {
-	return len(a) == len(b) && text_find(a, b) == 0
-}
-
-// Where the part first is in the text, without regard to case, or -1.
-text_find :: proc "contextless" (text, part: string) -> int {
-	outer: for start in 0 ..= len(text) - len(part) {
-		for i in 0 ..< len(part) {
-			if lower(text[start + i]) != lower(part[i]) {
-				continue outer
-			}
-		}
-		return start
-	}
-	return -1
 }
 
 matches_find :: proc "contextless" () {
@@ -166,7 +142,7 @@ matches_find :: proc "contextless" () {
 	g_list = {}
 	for begins in ([2]bool{true, false}) {
 		for &item, index in g_items[:g_item_count] {
-			found := text_find(item_name(&item), query)
+			found := fmt.find_fold(item_name(&item), query)
 			if item.tab == g_tab && found >= 0 && (found == 0) == begins {
 				g_matches[g_list.count] = index
 				g_list.count += 1
@@ -206,7 +182,7 @@ choose :: proc "contextless" () {
 		if item.folder == 0 && !g_wallpapers {
 			// Volumes may list in capitals, but a program of the system is called in lower case.
 			for &character in item.name[:item.length] {
-				character = lower(character)
+				character = fmt.lower(character)
 			}
 			proto.status_set("open ", name)
 			break
@@ -276,7 +252,7 @@ item_draw :: proc "contextless" (row: draw.Rect, item: ^Item) {
 	name := item_name(item)
 	text: [NAME_MOST]u8
 	for i in 0 ..< len(name) {
-		text[i] = lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
+		text[i] = fmt.lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
 	}
 	ui.label(&g_ui, row, string(text[:len(name)]))
 }

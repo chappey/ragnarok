@@ -349,19 +349,6 @@ command_parts :: proc "contextless" (_: []string) {
 	}
 }
 
-parse_u64 :: proc "contextless" (s: string) -> (value: u64, ok: bool) {
-	if len(s) == 0 || len(s) > 18 {
-		return
-	}
-	for c in transmute([]u8)s {
-		if c < '0' || c > '9' {
-			return
-		}
-		value = value * 10 + u64(c - '0')
-	}
-	return value, true
-}
-
 // -- The network. Services 4 --
 
 NET_US :: u64(60_000_000) // our choice: for one response

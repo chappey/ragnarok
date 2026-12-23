@@ -1,5 +1,6 @@
 package edit
 
+import "lib:fmt"
 import "lib:proto"
 import "lib:theme"
 
@@ -67,18 +68,7 @@ g_known: [TEXT_MOST / MARK_BYTES + 1]struct { // the first line that starts at t
 g_known_count := 1 // those that are known; the first is the start of the text
 
 language_set :: proc "contextless" (path: string) {
-	ends :: proc "contextless" (path, ending: string) -> bool {
-		if len(path) < len(ending) {
-			return false
-		}
-		for i in 0 ..< len(ending) {
-			if path[len(path) - len(ending) + i] | 0x20 != ending[i] { // letters of either case
-				return false
-			}
-		}
-		return true
-	}
-	g_language = .Odin if ends(path, ".odin") else .Markdown if ends(path, ".md") else .None
+	g_language = .Odin if fmt.ends_fold(path, ".odin") else .Markdown if fmt.ends_fold(path, ".md") else .None
 }
 
 // The text changes from here on.
@@ -285,12 +275,9 @@ markdown_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end:
 		if starts(text, at, "- ") || starts(text, at, "* ") || starts(text, at, "+ ") {
 			return at + 1, .Keyword
 		}
-		digits := at
-		for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-			digits += 1
-		}
-		if digits > at && (starts(text, digits, ". ") || starts(text, digits, ") ")) {
-			return digits + 1, .Keyword
+		_, digits := fmt.read_u64(string(text[at:]))
+		if digits > 0 && (starts(text, at + digits, ". ") || starts(text, at + digits, ") ")) {
+			return at + digits + 1, .Keyword
 		}
 	}
 	switch text[from] {

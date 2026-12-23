@@ -5,6 +5,7 @@ followed at once, so the time is at most the text times the pattern, whatever ei
 package pattern
 
 import "base:intrinsics"
+import "lib:fmt"
 
 INSTS_MOST  :: 1024 // our choice
 RANGES_MOST :: 512 // our choice, of all sets in brackets together
@@ -218,25 +219,7 @@ character :: proc "contextless" (text: []u8, at: int) -> (c: rune, bytes: int) {
 	if at >= len(text) {
 		return 0, 0
 	}
-	lead := text[at]
-	switch {
-	case lead < 0x80:         return rune(lead), 1
-	case lead & 0xE0 == 0xC0: bytes = 2
-	case lead & 0xF0 == 0xE0: bytes = 3
-	case lead & 0xF8 == 0xF0: bytes = 4
-	}
-	if bytes == 0 || len(text) - at < bytes {
-		return BROKEN, 1
-	}
-	c = rune(lead & (0x7F >> u8(bytes)))
-	for byte in text[at + 1:][:bytes - 1] {
-		if byte & 0xC0 != 0x80 {
-			return BROKEN, 1
-		}
-		c = c << 6 | rune(byte & 0x3F)
-	}
-	least := [5]rune{2 = 0x80, 3 = 0x800, 4 = 0x10000}
-	if c < least[bytes] || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+	if c, bytes = fmt.utf8_read(text[at:]); bytes == 0 {
 		return BROKEN, 1
 	}
 	return

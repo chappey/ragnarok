@@ -5,6 +5,8 @@ piece. Nothing is copied or kept, so nothing needs memory. Follows RFC 8259. Ser
 */
 package json
 
+import "lib:fmt"
+
 DEPTH_MOST :: 32 // our choice: arrays and objects within each other. RFC 8259, 9
 
 Kind :: enum u8 {
@@ -72,7 +74,7 @@ text_read :: proc "contextless" (v: Value, into: []u8) -> (text: string, ok: boo
 	for at := 1; at < len(v.text) - 1; {
 		c: rune
 		c, at = character_read(v.text, at) or_return
-		bytes, n := utf8_put(c)
+		bytes, n := fmt.utf8_put(c)
 		if count + n > len(into) {
 			return
 		}
@@ -90,7 +92,7 @@ text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	for at := 1; at < len(v.text) - 1; {
 		c: rune
 		c, at = character_read(v.text, at) or_return
-		wanted, n := utf8_read(rest)
+		wanted, n := fmt.utf8_read(rest)
 		if n == 0 || c != wanted {
 			return false
 		}
@@ -105,16 +107,8 @@ number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
 	if v.kind != .Number {
 		return
 	}
-	for c in v.text {
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		number = number * 10 + u64(c - '0')
-		if number >= 1 << 53 {
-			return 0, false
-		}
-	}
-	return number, true
+	number, ok = fmt.parse_u64(string(v.text))
+	return number, ok && number < 1 << 53
 }
 
 // -- The grammar. Each returns where what it has read ends --
@@ -250,7 +244,7 @@ character_read :: proc "contextless" (text: []u8, at: int) -> (c: rune, end: int
 	}
 	if text[at] != '\\' {
 		n: int
-		c, n = utf8_read(text[at:])
+		c, n = fmt.utf8_read(text[at:])
 		return c, at + n, n > 0
 	}
 	if at + 1 >= len(text) {
@@ -287,56 +281,11 @@ unit_read :: proc "contextless" (text: []u8, at: int) -> (unit: rune, ok: bool) 
 		return
 	}
 	for c in text[at:][:4] {
-		digit: u8
-		switch c {
-		case '0' ..= '9': digit = c - '0'
-		case 'a' ..= 'f': digit = c - 'a' + 10
-		case 'A' ..= 'F': digit = c - 'A' + 10
-		case:             return 0, false
+		digit := fmt.hex_digit(c)
+		if digit > 15 {
+			return 0, false
 		}
 		unit = unit << 4 | rune(digit)
 	}
 	return unit, true
-}
-
-// The first character of some bytes. `count` is 0 if there is none, or it is not in the one form that
-// UTF-8 has for it. RFC 3629, 3 and 4
-utf8_read :: proc "contextless" (bytes: []u8) -> (c: rune, count: int) {
-	if len(bytes) == 0 {
-		return
-	}
-	first := bytes[0]
-	least := rune(0)
-	switch {
-	case first < 0x80:             return rune(first), 1
-	case first & 0xE0 == 0xC0:     c, count, least = rune(first & 0x1F), 2, 0x80
-	case first & 0xF0 == 0xE0:     c, count, least = rune(first & 0x0F), 3, 0x800
-	case first & 0xF8 == 0xF0:     c, count, least = rune(first & 0x07), 4, 0x10000
-	}
-	if count == 0 || count > len(bytes) {
-		return 0, 0
-	}
-	for b in bytes[1:count] {
-		if b & 0xC0 != 0x80 {
-			return 0, 0
-		}
-		c = c << 6 | rune(b & 0x3F)
-	}
-	if c < least || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
-		return 0, 0
-	}
-	return
-}
-
-@(private)
-utf8_put :: proc "contextless" (c: rune) -> (bytes: [4]u8, count: int) {
-	if c < 0x80 {
-		return {0 = u8(c)}, 1
-	}
-	count = 2 if c < 0x800 else 3 if c < 0x10000 else 4
-	for i in 0 ..< count {
-		bytes[i] = 0x80 | u8(c >> uint(6 * (count - 1 - i))) & 0x3F
-	}
-	bytes[0] = u8(u32(0xF00) >> uint(count)) | u8(c >> uint(6 * (count - 1)))
-	return
 }
