@@ -39,6 +39,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Key && event.down {
 				key_take(key, event.code)
+			} else if key != 0 && g_mode == .List { // it repeats: only moving does
+				ui.list_key(&g_list, key, 0)
 			}
 			if event.kind == .Button {
 				view_draw()

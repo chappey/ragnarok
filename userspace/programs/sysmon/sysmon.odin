@@ -61,7 +61,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 				g_order = Order((int(g_order) + 1) % len(Order))
 				threads_sort()
 			case:
-				if event.kind == .Key && event.down {
+				if key != 0 || event.kind == .Key && event.down {
 					ui.list_key(&g_lists[g_focus], key, event.code)
 				}
 			}

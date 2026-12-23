@@ -42,7 +42,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		for event, key in app.next() {
 			events += 1
 			#partial switch event.kind {
-			case .Key: key_take(key)
+			case .Key, .None: key_take(key) // the second if it repeats
 			case .Button, .Motion:
 				x, y := int(event.x), int(event.y)
 				if event.kind == .Button && event.code == 1 {
