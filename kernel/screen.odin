@@ -71,9 +71,8 @@ screen_run :: proc "contextless" () -> ! {
 		if new := intrinsics.atomic_load(&d.pointer_shapes); new != shapes {
 			busy = true
 			if virtio_gpu.pointer_change(u32(at.x), u32(at.y)) {
-				pointer = at
+				pointer, shapes = at, new
 			}
-			shapes = new
 		} else if at != pointer && virtio_gpu.pointer_move(u32(at.x), u32(at.y)) {
 			pointer = at
 		}

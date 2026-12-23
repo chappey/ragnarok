@@ -204,10 +204,12 @@ transfer :: proc "contextless" (resource: Resource, r: Rect, pitch: u32) {
 
 // -- The pointer: a queue of its own, so that it never waits for a picture --
 
-// Has the card take a new image of the pointer.
+// Has the card take a new image of the pointer. False if too many moves are on their way: try again. A card
+// that is out of use takes anything.
 pointer_change :: proc "contextless" (x, y: u32) -> bool {
 	transfer(.Pointer, {0, 0, POINTER_SIZE, POINTER_SIZE}, POINTER_SIZE)
-	return requests_send() && pointer_send(.Update_Cursor, x, y)
+	requests_send()
+	return pointer_send(.Update_Cursor, x, y) || !g_on
 }
 
 pointer_move :: proc "contextless" (x, y: u32) -> bool {
