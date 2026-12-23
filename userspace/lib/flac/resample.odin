@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package flac
 
+import "lib:math"
+
 /*
 Two channels of 24 bits at 48 kHz, from samples of any rate, depth and number of channels. Each new sample
 is a sum of those around its place, weighed by a sine that dies away. All weights are worked out before, one
@@ -116,13 +118,9 @@ lets it end without a step.
 weights_make :: proc "contextless" (r: ^Resampler) {
 	rate := i64(r.rate)
 	slow := max(rate, RATE_OUT)
-	half := min(int((CROSSINGS * slow + RATE_OUT - 1) / RATE_OUT), TAPS_MOST / 2)
-	a, b := r.rate, RATE_OUT
-	for b != 0 { // their greatest common divisor
-		a, b = b, a % b
-	}
+	half := min(int(math.ceil_div(CROSSINGS * slow, RATE_OUT)), TAPS_MOST / 2)
 	r.taps = 2 * half
-	r.rows = min(RATE_OUT / a, WEIGHTS_MOST / r.taps)
+	r.rows = min(RATE_OUT / math.gcd(r.rate, RATE_OUT), WEIGHTS_MOST / r.taps)
 	for row in 0 ..< r.rows {
 		weights := r.weights[row * r.taps:][:r.taps]
 		exact: [TAPS_MOST]i64

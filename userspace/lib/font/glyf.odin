@@ -1,6 +1,8 @@
 // Turns a glyph into straight edges in pixels, the curves flattened and the composites resolved.
 package font
 
+import "lib:math"
+
 PARTS_MOST :: 128 // glyphs one picture is put together from, itself included
 DEPTH_MOST :: 8 // composites within composites; real fonts have 3
 POINTS_MOST :: 1 << 16 // over all parts
@@ -206,8 +208,8 @@ coordinate_next :: proc "contextless" (data: []u8, at: ^int, flag, short, same: 
 
 point_place :: proc "contextless" (f: ^Font, size: i32, t: Transform, x, y: i32) -> (p: Point, ok: bool) {
 	upem := i64(f.units_per_em) << 8
-	px := floor_div((t.xx * i64(x) + t.xy * i64(y) + t.dx) * i64(size) + upem / 2, upem)
-	py := -floor_div((t.yx * i64(x) + t.yy * i64(y) + t.dy) * i64(size) + upem / 2, upem)
+	px := math.floor_div((t.xx * i64(x) + t.xy * i64(y) + t.dx) * i64(size) + upem / 2, upem)
+	py := -math.floor_div((t.yx * i64(x) + t.yy * i64(y) + t.dy) * i64(size) + upem / 2, upem)
 	return {i32(px), i32(py)}, abs(px) <= REACH_MOST && abs(py) <= REACH_MOST
 }
 
@@ -331,8 +333,8 @@ curve_add :: proc "contextless" (scratch: ^Scratch, a, control, b: Point) -> boo
 	for i in 1 ..= n {
 		u, v, half := n - i, i, n * n / 2
 		to := Point{
-			i32(floor_div(u * u * i64(a.x) + 2 * u * v * i64(control.x) + v * v * i64(b.x) + half, n * n)),
-			i32(floor_div(u * u * i64(a.y) + 2 * u * v * i64(control.y) + v * v * i64(b.y) + half, n * n)),
+			i32(math.floor_div(u * u * i64(a.x) + 2 * u * v * i64(control.x) + v * v * i64(b.x) + half, n * n)),
+			i32(math.floor_div(u * u * i64(a.y) + 2 * u * v * i64(control.y) + v * v * i64(b.y) + half, n * n)),
 		}
 		// A level edge crosses no line of samples.
 		if from.y != to.y {

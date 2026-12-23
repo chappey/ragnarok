@@ -4,6 +4,8 @@ all memory; the file is hostile, and every read of it is checked. Fixed point th
 */
 package font
 
+import "lib:math"
+
 SIZE_MOST :: 256 // pixels for one em
 
 Font :: struct {
@@ -170,17 +172,13 @@ cmap_12 :: proc "contextless" (table: []u8, c: u32) -> u32 {
 	return 0
 }
 
-floor_div :: proc "contextless" (a, b: i64) -> i64 {
-	return a / b if a >= 0 else -((-a + b - 1) / b)
-}
-
 // Font units to 1/64 pixel, to the nearest.
 units_scale :: proc "contextless" (f: ^Font, units, size: i32) -> i32 {
 	if size < 1 || size > SIZE_MOST {
 		return 0
 	}
 	upem := i64(f.units_per_em)
-	return i32(floor_div(i64(units) * i64(size) * 64 + upem / 2, upem))
+	return i32(math.floor_div(i64(units) * i64(size) * 64 + upem / 2, upem))
 }
 
 // All zero for a size that is not 1 to SIZE_MOST.

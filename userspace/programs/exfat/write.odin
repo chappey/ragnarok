@@ -1,5 +1,6 @@
 package exfat
 
+import "lib:math"
 import "lib:proto"
 import "lib:time"
 
@@ -87,7 +88,7 @@ change_end :: proc "contextless" () -> bool {
 
 // How many entries the name of the change takes, and the two before it.
 name_entries :: proc "contextless" () -> int {
-	return 2 + (g_new.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS
+	return 2 + math.ceil_div(g_new.length, NAME_ENTRY_UNITS)
 }
 
 // Begins a file at `path`, which replaces one that is there.
@@ -120,7 +121,7 @@ append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 		return .Refused
 	}
 	sector := int(v.sector_size)
-	bytes_clear(s.data.bytes[count:min((count + sector - 1) / sector * sector, proto.FILE_BYTES)])
+	bytes_clear(s.data.bytes[count:min(math.ceil_div(count, sector) * sector, proto.FILE_BYTES)])
 	for done := 0; done < count; {
 		within := n.size % u64(v.cluster_bytes)
 		if within == 0 {
@@ -138,7 +139,7 @@ append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 		}
 		part := min(count - done, int(u64(v.cluster_bytes) - within))
 		at := cluster_sector(n.last) + within / u64(sector)
-		if !sectors_write(at, u32((part + sector - 1) / sector), done) {
+		if !sectors_write(at, u32(math.ceil_div(part, sector)), done) {
 			return .Broken
 		}
 		done += part

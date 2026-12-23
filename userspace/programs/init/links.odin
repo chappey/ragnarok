@@ -1,6 +1,7 @@
 package init
 
 import "base:intrinsics"
+import "lib:math"
 import "lib:proto"
 import "lib:sys"
 
@@ -141,7 +142,7 @@ window_link :: proc "contextless" (client: int, overlay := false) -> bool {
 window_bytes :: proc "contextless" () -> int {
 	STEP :: 4 * 1024 * 1024 // our choice
 	pixels := int(g_screen.width) * int(g_screen.height) * size_of(u32)
-	return size_of(proto.Window) + (pixels + STEP - 1) / STEP * STEP
+	return size_of(proto.Window) + math.ceil_div(pixels, STEP) * STEP
 }
 
 // Gives larger memory to the windows that need it. Where there is none, the window keeps what it has.

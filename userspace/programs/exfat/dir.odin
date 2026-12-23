@@ -1,6 +1,7 @@
 package exfat
 
 import "lib:fmt"
+import "lib:math"
 import "lib:proto"
 import "lib:time"
 
@@ -147,7 +148,7 @@ set_add :: proc "contextless" (set: ^Set, e: ^Entry, raw: []u8) -> bool {
 			is_directory = directory,
 			modified     = set.modified,
 		}
-		if type != TYPE_STREAM || e.length == 0 || (e.length + NAME_ENTRY_UNITS - 1) / NAME_ENTRY_UNITS > set.left ||
+		if type != TYPE_STREAM || e.length == 0 || math.ceil_div(e.length, NAME_ENTRY_UNITS) > set.left ||
 		   (directory && x.bytes > DIR_BYTES_MOST) {
 			set.left = -1
 			return false

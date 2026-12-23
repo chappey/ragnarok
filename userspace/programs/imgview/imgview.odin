@@ -7,6 +7,7 @@ import "lib:draw"
 import "lib:font"
 import "lib:image"
 import "lib:keys"
+import "lib:math"
 import "lib:proto"
 import "lib:theme"
 
@@ -157,7 +158,7 @@ sample_at :: proc "contextless" (at, i, n, side: int) -> int {
 // Scaling down averages n x n samples of each block, scaling up repeats pixels (n = 1).
 picture_draw :: proc "contextless" () {
 	target, width := app.g_target, g_picture.width
-	n := clamp((ONE + g_zoom - 1) / g_zoom, 1, SAMPLES_MOST)
+	n := clamp(math.ceil_div(ONE, g_zoom), 1, SAMPLES_MOST)
 	first_x := max(g_left, 0)
 	end_x := min(g_left + scaled(width), g_view_width, SCREEN_MOST)
 	for x in first_x ..< end_x {
