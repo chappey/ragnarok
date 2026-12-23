@@ -242,7 +242,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 ## 18 Drawing: `userspace/lib/draw`
 
 - **18.1** A `Surface` is memory with 32-bit pixels, `0x00RRGGBB`, and a clip. Everything takes places in the whole surface and draws only what is in the clip. With a pitch of 0 a surface is one row that stands for any: so the window manager puts the screen together row by row with the same calls.
-- **18.2** `fill`, `stroke`, `hline`, `rounded_rect`, and `blit`, which copies a part of a picture. No lines at an angle, no curves but round corners, no turning or scaling.
+- **18.2** `fill`, `stroke`, `hline`, `rounded_rect`, `line`, `circle` and `triangle`, the last two filled. `blit` copies a part of a picture, `stretch` puts it on a rectangle of any size by the nearest pixel, and `sprite` leaves out one color and can mirror it. Edges are not smooth, except for round corners. No turning, and no other curves.
 - **18.3** Colors are mixed by their light and not by their sRGB numbers. The corners are worked out once for each radius up to 16, from 64 samples of each pixel.
 - **18.4** A `Rect` is cut up by `split_top`, `split_bottom`, `split_left` and `split_right`, which take a part off and leave the rest. A part is never larger than what there is.
 
