@@ -185,13 +185,18 @@ group :: proc "contextless" (c: ^Source) {
 
 @(private)
 literal :: proc "contextless" (c: ^Source) {
+	emit(c, .Character, int(character_next(c)))
+}
+
+@(private)
+character_next :: proc "contextless" (c: ^Source) -> rune {
 	r, bytes := character(c.text, c.at)
 	if r == BROKEN {
 		failed(c, "not UTF-8")
-		return
+		return 0
 	}
 	c.at += bytes
-	emit(c, .Character, int(r))
+	return r
 }
 
 // *, +, ?, {2}, {2,} or {2,5}. Any other { is only a character.
@@ -319,9 +324,7 @@ escaped :: proc "contextless" (c: ^Source) -> rune {
 		failed(c, "an unknown letter or number after a \\")
 		return 0
 	}
-	r, bytes := character(c.text, c.at)
-	c.at += bytes
-	return r
+	return character_next(c)
 }
 
 @(private)
@@ -393,12 +396,7 @@ bracket_character :: proc "contextless" (c: ^Source) -> rune {
 			return 0
 		}
 	}
-	r, bytes := character(c.text, c.at)
-	if r == BROKEN {
-		failed(c, "not UTF-8")
-	}
-	c.at += bytes
-	return r
+	return character_next(c)
 }
 
 // [:alpha:] and the others of POSIX.1-2024, 7.3.1, for ASCII
