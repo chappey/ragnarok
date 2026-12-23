@@ -44,6 +44,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `edit` (from `files`) | That single file (read/write) + clipboard |
 | `hexedit` (from `files`) | That single file (read/write), without the clipboard |
 | `imgview` (from `files`) | That single file and the folder it is in (both read-only) + clipboard |
+| `read` (from `files`) | That single file (read-only) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
 | `tetris` | Audio |
 | `cal` | `calendar/` on one volume |

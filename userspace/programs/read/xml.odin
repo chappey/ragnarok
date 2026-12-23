@@ -1,0 +1,308 @@
+package read
+
+import "lib:fmt"
+
+/*
+Takes XML apart into tags and text, one after another, with no memory of its own. XML 1.0, 2.4 to 2.8 and 3.1:
+https://www.w3.org/TR/xml/#syntax. It does not ask whether a document is well formed. What cannot be a tag is text,
+so nothing is lost, and nothing is looked for twice, so the time is that of the length.
+*/
+
+Token :: struct {
+	kind:       enum u8 {Text, Open, Close},
+	name:       string, // without its prefix
+	attributes: string,
+	text:       string,
+	is_empty:   bool, // <br/>, for which no Close comes
+	is_raw:     bool, // text without references
+}
+
+Scanner :: struct {
+	text: string,
+	at:   int,
+	ends: [enum u8 {Comment, Data, Instruction, Doctype}]bool, // there are no more of these ends
+}
+
+token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
+	for s.at < len(s.text) {
+		rest := s.text[s.at:]
+		if rest[0] != '<' {
+			end := 1
+			for end < len(rest) && rest[end] != '<' {
+				end += 1
+			}
+			s.at += end
+			return {text = rest[:end]}, true
+		}
+		end := 0
+		switch {
+		case begins(rest, "<!--"): end = end_find(rest, 4, "-->", &s.ends[.Comment])
+		case begins(rest, "<?"):   end = end_find(rest, 2, "?>", &s.ends[.Instruction])
+		case begins(rest, "<![CDATA["):
+			if end = end_find(rest, 9, "]]>", &s.ends[.Data]); end > 0 {
+				s.at += end
+				return {text = rest[9:end - 3], is_raw = true}, true
+			}
+		case begins(rest, "<!"):
+			if !s.ends[.Doctype] {
+				end = doctype_end(rest)
+				s.ends[.Doctype] = end == 0
+			}
+		case:
+			if t, end = tag_read(rest); end > 0 {
+				s.at += end
+				return t, true
+			}
+		}
+		if end == 0 { // only a sign
+			s.at += 1
+			return {text = rest[:1]}, true
+		}
+		s.at += end
+	}
+	return
+}
+
+begins :: proc "contextless" (text, start: string) -> bool {
+	return len(text) >= len(start) && text[:len(start)] == start
+}
+
+// The place behind the next `end`, or 0
+end_find :: proc "contextless" (text: string, from: int, end: string, none: ^bool) -> int {
+	if !none^ {
+		for at in from ..= len(text) - len(end) {
+			if text[at] == end[0] && text[at:][:len(end)] == end {
+				return at + len(end)
+			}
+		}
+		none^ = true
+	}
+	return 0
+}
+
+// It can have declarations in brackets, with a > of their own.
+@(private = "file")
+doctype_end :: proc "contextless" (text: string) -> int {
+	inside, quote := false, u8(0)
+	for at in 2 ..< len(text) {
+		c := text[at]
+		switch {
+		case quote != 0:            quote = 0 if c == quote else quote
+		case c == '"' || c == '\'': quote = c
+		case c == '[':              inside = true
+		case c == ']':              inside = false
+		case c == '>' && !inside:   return at + 1
+		}
+	}
+	return 0
+}
+
+is_space :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
+}
+
+// No < can be in a tag, not even in quotes. 3.1, "No < in Attribute Values"
+@(private = "file")
+tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
+	at := 1
+	t.kind = .Open
+	if at < len(text) && text[at] == '/' {
+		t.kind = .Close
+		at += 1
+	}
+	first := at
+	for at < len(text) && !is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
+		at += 1
+		if text[at - 1] == ':' {
+			first = at
+		}
+	}
+	t.name = text[first:at]
+	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || (fmt.lower(t.name[0]) >= 'a' && fmt.lower(t.name[0]) <= 'z')) {
+		return {}, 0
+	}
+	first = at
+	quote := u8(0)
+	for ; at < len(text) && text[at] != '<'; at += 1 {
+		c := text[at]
+		switch {
+		case quote != 0:            quote = 0 if c == quote else quote
+		case c == '"' || c == '\'': quote = c
+		case c == '>':
+			t.attributes = text[first:at]
+			t.is_empty = t.kind == .Open && at > first && text[at - 1] == '/'
+			return t, at + 1
+		}
+	}
+	return {}, 0
+}
+
+// The value as it is written, with its references
+attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok: bool) {
+	at := 0
+	for {
+		for at < len(attributes) && (is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
+			at += 1
+		}
+		first := at
+		for at < len(attributes) && !is_space(attributes[at]) && attributes[at] != '=' {
+			at += 1
+		}
+		if at == first {
+			return
+		}
+		key := attributes[first:at]
+		for at < len(attributes) && is_space(attributes[at]) {
+			at += 1
+		}
+		if at == len(attributes) || attributes[at] != '=' {
+			continue
+		}
+		at += 1
+		for at < len(attributes) && is_space(attributes[at]) {
+			at += 1
+		}
+		if at == len(attributes) {
+			return
+		}
+		quote := attributes[at]
+		quoted := quote == '"' || quote == '\''
+		if quoted {
+			at += 1
+		}
+		first = at
+		for at < len(attributes) && (attributes[at] != quote if quoted else !is_space(attributes[at])) {
+			at += 1
+		}
+		if key == name {
+			return attributes[first:at], true
+		}
+		at += 1 if quoted else 0
+	}
+}
+
+// -- Characters --
+
+// The next one, and moves on. What is no UTF-8 counts as Windows-1252, which old texts have.
+char_next :: proc "contextless" (text: string, at: ^int, has_references := false) -> rune {
+	if has_references && text[at^] == '&' {
+		if c, bytes := reference_read(text[at^:]); bytes > 0 {
+			at^ += bytes
+			return c
+		}
+	}
+	c, bytes := fmt.utf8_read(transmute([]u8)text[at^:])
+	if bytes == 0 {
+		c, bytes = windows_char(rune(text[at^])), 1
+	}
+	at^ += bytes
+	return c
+}
+
+// 0x80 to 0x9F are no characters in Unicode, but were in Windows-1252. 0 for the five that never were any.
+@(private = "file")
+windows_char :: proc "contextless" (c: rune) -> rune {
+	@(static, rodata)
+	CHARS := [32]u16{
+		0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+		0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+	}
+	return rune(CHARS[c - 0x80]) if c >= 0x80 && c < 0xA0 else c
+}
+
+// The names of 0xA0 to 0xFF, in order
+@(private = "file")
+LATIN_NAMES :: "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute " +
+	"micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil " +
+	"Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute " +
+	"Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute " +
+	"icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml "
+
+@(private = "file")
+Name :: struct {
+	name: string,
+	char: rune,
+}
+
+@(private = "file", rodata)
+g_names := [?]Name{
+	{"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''},
+	{"ndash", 0x2013}, {"mdash", 0x2014}, {"hellip", 0x2026}, {"lsquo", 0x2018}, {"rsquo", 0x2019}, {"ldquo", 0x201C},
+	{"rdquo", 0x201D}, {"sbquo", 0x201A}, {"bdquo", 0x201E}, {"lsaquo", 0x2039}, {"rsaquo", 0x203A}, {"bull", 0x2022},
+	{"trade", 0x2122}, {"dagger", 0x2020}, {"Dagger", 0x2021}, {"prime", 0x2032}, {"Prime", 0x2033}, {"euro", 0x20AC},
+	{"minus", 0x2212}, {"larr", 0x2190}, {"uarr", 0x2191}, {"rarr", 0x2192}, {"darr", 0x2193}, {"ensp", 0x2002},
+	{"emsp", 0x2003}, {"thinsp", 0x2009}, {"zwnj", 0x200C}, {"zwj", 0x200D}, {"OElig", 0x152}, {"oelig", 0x153},
+	{"Scaron", 0x160}, {"scaron", 0x161}, {"Yuml", 0x178},
+}
+
+REFERENCE_BYTES :: 32 // our choice
+
+/*
+&#8212; &#x2014; and names: the five of XML, and the common ones that the document types of XHTML define. 4.1 and 4.6:
+https://www.w3.org/TR/xml/#sec-references. No bytes if it is none that is known.
+*/
+reference_read :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
+	end := 1
+	for end < min(len(text), REFERENCE_BYTES) && text[end] != ';' {
+		end += 1
+	}
+	if end >= min(len(text), REFERENCE_BYTES) || end == 1 {
+		return
+	}
+	name := text[1:end]
+	bytes = end + 1
+	if name[0] == '#' {
+		is_hex := len(name) > 1 && fmt.lower(name[1]) == 'x'
+		digits := name[2:] if is_hex else name[1:]
+		value := u32(0)
+		for i in 0 ..< len(digits) {
+			digit := u32(fmt.hex_digit(digits[i]))
+			if digit >= (16 if is_hex else 10) {
+				return 0, 0
+			}
+			value = min(value * (16 if is_hex else 10) + digit, 0x110000)
+		}
+		if digits == "" {
+			return 0, 0
+		}
+		if value == 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) {
+			return 0xFFFD, bytes
+		}
+		return windows_char(rune(value)), bytes
+	}
+	for one in g_names {
+		if one.name == name {
+			return one.char, bytes
+		}
+	}
+	names := LATIN_NAMES
+	c = 0xA0
+	first := 0
+	for at in 0 ..< len(names) {
+		if names[at] == ' ' {
+			if names[first:at] == name {
+				return c, bytes
+			}
+			first = at + 1
+			c += 1
+		}
+	}
+	return 0, 0
+}
+
+// Every end of a line becomes a '\n', in the same memory. XML 1.0, 2.11
+newlines_unify :: proc "contextless" (text: []u8) -> string {
+	count := 0
+	for at := 0; at < len(text); at += 1 {
+		c := text[at]
+		if c == '\r' {
+			c = '\n'
+			if at + 1 < len(text) && text[at + 1] == '\n' {
+				at += 1
+			}
+		}
+		text[count] = c
+		count += 1
+	}
+	return string(text[:count])
+}

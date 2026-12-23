@@ -1,5 +1,5 @@
 // A file browser for the folders it was given: looks through them, opens files with
-// edit, imgview, play or hexedit, makes and renames folders and files, and removes them.
+// edit, read, imgview, play or hexedit, makes and renames folders and files, and removes them.
 package files
 
 import "lib:app"
@@ -90,6 +90,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case '/':                            g_mode = .Filter
 	case 'p':                            picked_play()
 	case 'x':                            picked_inspect()
+	case 'v':                            picked_read()
 	case 'R':                            folder_reread()
 	case 'n', 'N':
 		if change_allowed() {

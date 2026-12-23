@@ -427,6 +427,13 @@ apps := [?]App {
 		grants   = {.Audio, .Read_Only},
 	},
 	{
+		name     = "read",
+		about    = "read a text, a Markdown file or an EPUB book",
+		category = .Media,
+		args     = {{"path", .Path, .One, false}},
+		grants   = {.Read_Only},
+	},
+	{
 		name     = "settings",
 		about    = "change the look, sound, keys and clock",
 		category = .System,

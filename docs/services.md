@@ -308,7 +308,8 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File Browser: `userspace/programs/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, sorted by name, with size and UTC mtime), up to 4096 entries.
-- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement, and with `x` any file into `hexedit` (46) in the same way; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
+- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio, `v` read a file in `read`. Opens files into `edit`, `read` (`.epub`), `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement, and with `x` any file into `hexedit` (46) in the same way; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
+
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
 - **23.5 Archives:** Opening a `.zip` lists what is in it, with the packed and the real size (7.10). `x` unpacks it, after a question, into a new folder beside it that has its name, or its name and a number if there is something of that name already. `unzip` does that as a program of its own, which gets the archive and that folder and nothing else, while `files` counts what it has done; Escape stops it. The folder goes away again if nothing came into it.
@@ -705,6 +706,21 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **48.8 Copying:** Hands the character to `wm` as UTF-8 (5.9). `terminal` takes only ASCII from a paste, `edit` takes all.
 - **48.9 Layout:** The preview is beside the characters, or below them in a narrow window, and left out in a very low one. The buttons go before it does.
 - **48.10 Left out:** Names of single characters, a list of recent ones, copying several at once, and other fonts.
+
+## 50 Reader: `userspace/programs/read`
+
+- **50.1 Files:** `read <file>` shows plain text, Markdown (`.md`, `.markdown`), and EPUB books, which are known by their name or by being an archive. In `files`, an `.epub` opens in it, and `v` reads any file. It gets that one file, read-only, and a window (Security 3.8).
+- **50.2 One model:** `plain.odin`, `markdown.odin`, and `xhtml.odin` all turn a text into the blocks of `book.odin`: a kind, a level, a range of the text, and spans of emphasis, code, and links. Wrapping, search, and the window know only those. None of these files knows of a window.
+- **50.3 Lines:** At most 76 characters wide, in the middle of the window. They are made anew when the window or the size of its text changes, and the place in the text stays. Only every 64th line is remembered, so there is no limit for how many there are. Breaks are at spaces, behind dashes between words, and within words that are longer than a line.
+- **50.4 Keys:** `Space`, Page Down, `l`, or Right goes a page on, Page Up, `h`, or Left one back, `j`/`k` and the wheel by lines, `Ctrl+D`/`Ctrl+U` by half a page, `g`/`G` to the ends, `[`/`]` to the heading before and behind. `t` shows the headings, with `j`/`k` and Enter, or a click, to go to one; `Tab` changes between them and the text. In a narrow window they take the place of the text. The slider goes to any place. `q` or Escape quits.
+- **50.5 Search:** `/`, then `n` and `N`, with `lib:pattern` and smart case as in `edit`. A match lies within one paragraph, however its lines are wrapped. A search gives up after 2 seconds.
+- **50.6 Plain text:** An empty line ends a paragraph. Its lines are joined again if they were wrapped: the longest has 50 to 85 characters, and a line ended only where the next word had no room. Verses, tables, and indented lines so stay as they are. A paragraph of one line such as `Chapter 4` or `PART II` is a heading. Bytes that are no UTF-8 are taken for Windows-1252; UTF-16 and files with a zero byte are refused.
+- **50.7 Markdown:** CommonMark 0.31.2, checked against another reader of it, with the tables of GitHub. Of HTML only known tags and comments are left out, so `List<Item>` stays. A link shows its text and not where it leads, and a picture what it is called.
+- **50.8 EPUB:** `lib:zip` reads the archive, `container.xml` names the package document, and its spine gives the order of the chapters (EPUB 3.3, 4.2.6.3.1 and 5.7.1). Addresses are decoded and followed within the archive only. A chapter without a heading is in the list of headings with its first words. Pictures, styles, and scripts are left out. The rows of a table are lines with `│` between the cells.
+- **50.9 XML:** `xml.odin` hands out tags and text one after another, never recursive, in a time that grows only with the length. What cannot be a tag is text. Lists and quotes move a block in down to 32 levels, and by at most 32 columns.
+- **50.10 Limits:** 8 MiB of text, 262,144 blocks, and as many spans; for a book also 8 MiB for a chapter, 64 MiB unpacked, 4096 parts, and 4 MiB for the list of files. The bar says so if the end is missing for that, and how many chapters are missing or damaged; the rest can be read. Behind the last span the text is plain, and behind 4096 headings none are listed.
+- **50.11 Encryption:** A book is refused if `encryption.xml` names anything but fonts that are only hidden (EPUB 3.3, 4.4.5).
+- **50.12 Left out:** A bookmark, as the program can write no file: the place lasts as long as the window. Also following links, pictures, tables with even columns, footnotes and links of Markdown that are defined elsewhere, UTF-16, a size of text of its own, and copying.
 
 ## 51 Map Viewer: `userspace/programs/atlas`
 

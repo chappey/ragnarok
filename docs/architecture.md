@@ -117,6 +117,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `hexedit` | Hex editor with the numbers at the cursor | |
 | `atlas` | Map viewer for tiles on the disk | Web Mercator |
 | `diskuse` | What takes the space on a disk | |
+| `read` | Reader for text, Markdown, and EPUB books | CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console | RFC 8259 |
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
@@ -151,7 +152,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `cal`, `calc`, `clock`, `notes`, `charmap`, `diffview`, `hexedit`, `atlas`, `diskuse`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `cal`, `calc`, `clock`, `notes`, `charmap`, `diffview`, `hexedit`, `atlas`, `diskuse`, `read`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

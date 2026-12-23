@@ -242,6 +242,7 @@ file_open :: proc "contextless" (path: string) {
 		program_start("imgview", path)
 	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav") || fmt.ends_fold(path, ".mkv"): program_start("play", path)
 	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
+	case fmt.ends_fold(path, ".epub"):                                program_start("read", path)
 	case fmt.ends_fold(path, ".zip"):                                 archive_open(path)
 	case:                                                             program_start("edit", path)
 	}
@@ -268,6 +269,17 @@ picked_inspect :: proc "contextless" () {
 		message_set("Only a file can be opened in hexedit")
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
 		program_start("hexedit", path)
+	}
+}
+
+picked_read :: proc "contextless" () {
+	if g_list.count == 0 || g_at == TOP {
+		return
+	}
+	if picked_entry().is_folder {
+		message_set("Only a file can be read")
+	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+		program_start("read", path)
 	}
 }
 
