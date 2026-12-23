@@ -44,9 +44,9 @@ Call :: enum u32 {
 	Handle_Close,
 }
 
-@(private, link_prefix="sys_")
-foreign {
-	call :: proc "c" (number: Call, a: u64 = 0, b: u64 = 0, c: u64 = 0) -> i64 ---
+@(private)
+call :: proc "contextless" (number: Call, a: u64 = 0, b: u64 = 0, c: u64 = 0) -> i64 {
+	return syscall(u64(number), a, b, c)
 }
 
 @(link_prefix="sys_")
