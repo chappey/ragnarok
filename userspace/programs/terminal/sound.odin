@@ -7,6 +7,7 @@ import "lib:proto"
 
 TONE_FRAMES    :: proto.AUDIO_RATE // a second
 TONE_FADE      :: proto.AUDIO_RATE / 100 // 10 ms in and out, so that it does not click
+TONE_LEAD      :: proto.AUDIO_RATE / 6 // what still plays when the prompt comes back
 TONE_AMPLITUDE :: 4096 // an eighth of full scale
 
 audio_there :: proc "contextless" () -> bool {
@@ -16,7 +17,7 @@ audio_there :: proc "contextless" () -> bool {
 // Plays them, and waits for room as long as it takes. False if it was cancelled.
 play_frames :: proc "contextless" (frames: []proto.Frame) -> bool {
 	for sent := 0; sent < len(frames); {
-		count := proto.audio_write(g_audio.stream, g_audio.peer, frames[sent:])
+		count := proto.audio_write(g_audio.stream, g_audio.peer, frames[sent:], TONE_LEAD)
 		sent += count
 		if g_cancelled {
 			return false

@@ -7,7 +7,7 @@ import "base:intrinsics"
 import "lib:proto"
 import "lib:sys"
 
-LEAD :: 4096 // our choice: frames that wait for the card at most, 85 ms
+LEAD :: proto.MIX_FRAMES // frames that wait for the card at most
 
 Stream :: struct {
 	stream: ^proto.Audio_Stream, // nil: a free row
@@ -112,9 +112,10 @@ mix :: proc "contextless" () {
 			sums[i] = 0
 		}
 		most = max(most, count)
+		gain := 1 << 16 - i32(min(intrinsics.volatile_load(&s.stream.softer), 1 << 16))
 		for i in 0 ..< count {
 			frame := s.stream.frames[(read + u64(i)) % proto.STREAM_FRAMES]
-			sums[i] += {i32(frame.x), i32(frame.y)}
+			sums[i] += {i32(frame.x) * gain >> 16, i32(frame.y) * gain >> 16}
 		}
 		intrinsics.atomic_store(&s.stream.read.count, read + u64(count))
 		sys.event_raise(s.peer)
