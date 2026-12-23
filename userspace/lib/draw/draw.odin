@@ -5,7 +5,7 @@ nothing is drawn outside of the clip of a surface. Services 18
 */
 package draw
 
-import "base:intrinsics"
+import "lib:sys"
 
 Surface :: struct {
 	pixels:        [^]u32,
@@ -58,7 +58,7 @@ blit :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, r
 		for row in r.y ..< r.y + r.h {
 			source := from.pixels[(row - y + part.y) * from.pitch + r.x - x + part.x:]
 			target := to.pixels[row * to.pitch + r.x:]
-			intrinsics.mem_copy_non_overlapping(target, source, r.w * size_of(u32))
+			sys.pixels_copy(target, source, r.w)
 		}
 		return
 	}
@@ -67,7 +67,7 @@ blit :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, r
 		target := to.pixels[row * to.pitch + r.x:]
 		first, end := straight(whole, r, row, radius)
 		if end > first {
-			intrinsics.mem_copy_non_overlapping(&target[first - r.x], &source[first - r.x], (end - first) * size_of(u32))
+			sys.pixels_copy(target[first - r.x:], source[first - r.x:], end - first)
 		}
 		for column in r.x ..< first {
 			pixel := &target[column - r.x]

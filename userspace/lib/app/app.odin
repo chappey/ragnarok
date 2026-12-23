@@ -173,7 +173,7 @@ frame_end :: proc "contextless" (c: ^ui.Context) {
 		shown := g_target.pixels[y * g_target.width:][:g_target.width]
 		for pixel, x in drawn {
 			if pixel != shown[x] || g_new {
-				copy(shown, drawn)
+				sys.pixels_copy(raw_data(shown), raw_data(drawn), len(drawn))
 				top, end = min(top, y), y + 1
 				break
 			}

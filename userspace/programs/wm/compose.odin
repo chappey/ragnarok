@@ -3,6 +3,7 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:proto"
+import "lib:sys"
 import "lib:theme"
 
 // Drawing: any part of the screen, row by row, each finished in memory before the screen gets it.
@@ -29,7 +30,7 @@ compose :: proc "contextless" (part: Rect) {
 				pixel = pixel & 0x00FF00 | pixel >> 16 | (pixel & 0xFF) << 16
 			}
 		}
-		intrinsics.mem_copy_non_overlapping(&g_pixels[y * int(g_known.pitch) + r.x], raw_data(line), r.w * size_of(u32))
+		sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], raw_data(line), r.w)
 	}
 }
 
@@ -50,9 +51,7 @@ compose_window_only :: proc "contextless" (r: Rect) -> bool {
 		}
 		src := proto.pixels(t)
 		for y in r.y ..< r.y + r.h {
-			from := &src[(y - wr.y) * width + r.x - wr.x]
-			to := &g_pixels[y * int(g_known.pitch) + r.x]
-			intrinsics.mem_copy_non_overlapping(to, from, r.w * size_of(u32))
+			sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], src[(y - wr.y) * width + r.x - wr.x:], r.w)
 		}
 		return true
 	}
