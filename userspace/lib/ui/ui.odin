@@ -23,6 +23,7 @@ Context :: struct {
 	using input:        Input,
 	kept:               Input, // for the dialog, while what is behind it is drawn
 	down:               bool, // the left button
+	held:               bool, // it is down on a slider, so every move of the pointer counts
 	// Where the last picture can change with the pointer
 	spots:              [SPOTS_MOST]Spot,
 	spot_count:         int,
@@ -49,7 +50,7 @@ event :: proc "contextless" (c: ^Context, e: proto.Event) -> bool {
 	case .Motion:
 		was := spot_at(c)
 		c.pointer = {int(e.x), int(e.y)}
-		return spot_at(c) != was
+		return spot_at(c) != was || c.held
 	case .Button:
 		if e.code != 1 {
 			return false
@@ -70,7 +71,7 @@ event :: proc "contextless" (c: ^Context, e: proto.Event) -> bool {
 
 begin :: proc "contextless" (c: ^Context, surface: draw.Surface, text: ^font.Renderer) {
 	c.surface, c.text = surface, text
-	c.clip_count, c.spot_count = 0, 0
+	c.clip_count, c.spot_count, c.held = 0, 0, false
 }
 
 end :: proc "contextless" (c: ^Context) {
@@ -168,6 +169,30 @@ meter :: proc "contextless" (c: ^Context, r: draw.Rect, part, whole: u64, color:
 	filled := r
 	filled.w = int(min(part, whole) * u64(max(r.w, 0)) / max(whole, 1))
 	draw.rounded_rect(draw.clipped(c.surface, filled), r, r.h / 2, color)
+}
+
+Slide :: enum {
+	None,
+	Held, // the button is still down
+	Done,
+}
+
+// A meter that the pointer can set, by a click or by pulling. It shows and returns `part`, or where the
+// pointer is meanwhile.
+slider :: proc "contextless" (c: ^Context, r: draw.Rect, part, whole: u64, color := theme.ACCENT) -> (value: u64, slide: Slide) {
+	value = part
+	if (c.pressed || c.down || c.released) && r.w > 0 && draw.contains(r, c.pressed_at) {
+		value = u64(clamp(c.pointer.x - r.x, 0, r.w)) * whole / u64(r.w)
+		slide = .Done if c.released else .Held
+		c.held = c.down
+	}
+	HEIGHT :: theme.GAP_IN
+	bar := draw.Rect{r.x, r.y + (r.h - HEIGHT) / 2, r.w, HEIGHT}
+	meter(c, bar, value, whole, color)
+	KNOB :: 3 * theme.GAP_IN
+	x := int(min(value, whole) * u64(max(r.w - KNOB, 0)) / max(whole, 1))
+	draw.rounded_rect(c.surface, {r.x + x, r.y + (r.h - KNOB) / 2, KNOB, KNOB}, KNOB / 2, theme.FG_HI if slide == .Held else color)
+	return
 }
 
 // A line that is being typed. Its end stays in sight.

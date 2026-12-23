@@ -9,6 +9,7 @@ import "lib:draw"
 import "lib:font"
 import "lib:keys"
 import "lib:proto"
+import "lib:sys"
 import "lib:theme"
 import "lib:ui"
 
@@ -23,6 +24,9 @@ Folder :: struct {
 
 g_folders: [FOLDERS_MOST]Folder
 g_folder_count: int
+g_sound: ^proto.Audio_Stream // nil: this program has none, or the machine
+g_sound_peer: sys.Handle
+g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
 g_trouble: [proto.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
@@ -62,6 +66,7 @@ messages_read :: proc "contextless" () {
 		}
 		#partial switch m.service {
 		case .Window: proto.window_open(m)
+		case .Audio:  g_sound, g_sound_peer = proto.connect(proto.Audio_Stream, m), m.peer
 		case .Files:
 			if g_folder_count < len(g_folders) {
 				f := &g_folders[g_folder_count]
@@ -131,15 +136,26 @@ frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
 	font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
 	g_new |= new
 	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
+	meanwhile()
 	proto.buffer_fit(&g_back, width * height)
+	meanwhile()
 	back := draw.surface(g_back.pixels, width, width, height)
 	draw.fill(back, back.clip, theme.BG)
+	meanwhile()
 	ui.begin(c, back, &g_grid.renderer)
 	return true
 }
 
+@(private)
+meanwhile :: proc "contextless" () {
+	if g_meanwhile != nil {
+		g_meanwhile()
+	}
+}
+
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
+	meanwhile()
 	ui.end(c)
 	top, end := g_target.height, 0
 	for y in 0 ..< g_target.height {
