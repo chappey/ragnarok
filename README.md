@@ -49,6 +49,7 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 
 - [Architecture](docs/architecture.md): what the kernel is and how it is put together
 - [Kernel ABI](docs/abi.md): all that a program can ask of the kernel, on one page
+- [Interfaces](docs/interfaces.md): what other systems offer to programs, and why this one offers less
 - [Foundations](docs/foundations.md): how memory is used, and the data structures underneath
 - [Drivers](docs/drivers.md): what disks, USB, input and the screen owe each other
 - [Writing a program](docs/program.md): all it takes, on one page
