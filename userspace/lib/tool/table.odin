@@ -319,8 +319,9 @@ apps := [?]App {
 	{
 		name   = "doom",
 		about  = "play DOOM with the levels in a WAD file",
-		args   = {{"path", .Path, .One, false}, {"saves", .Folder, .Optional, false}},
+		args   = {{"path", .Either, .Optional, false}, {"saves", .Folder, .Optional, false}},
 		grants = {.Audio},
+		alone  = true,
 	},
 	{
 		name  = "edit",

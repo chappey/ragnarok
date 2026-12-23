@@ -1,5 +1,5 @@
 // DOOM, from its data alone: a WAD, which is not a part of the system. Services 32
-// Try: doom 1:/doom1.wad
+// Try: put doom1.wad in /doom, and choose doom in the launcher
 package doom
 
 import "lib:app"
@@ -22,6 +22,7 @@ State :: enum u8 {
 
 g_state: State
 g_wad: Wad
+g_saves: ^ipc.Files // the folder for saved games, or nil
 g_palettes: []Palette
 g_screen: Screen
 g_title_ticks: int
@@ -222,11 +223,15 @@ wad_load :: proc "contextless" () {
 		ipc.exit("It needs a WAD, such as doom1.wad")
 	}
 	files := &app.g_folders[0].files
+	if app.g_folder_count > 1 {
+		g_saves = &app.g_folders[1].files
+	}
 	if error := ipc.fs_call(files, .Open); error != .None {
 		ipc.exit(ipc.fs_error_text(error))
 	}
 	if files.channel.is_directory {
-		ipc.exit("This is a folder, not a WAD")
+		g_saves = g_saves if g_saves != nil else files
+		wad_find(files)
 	}
 	size := files.channel.size
 	if size > WAD_BYTES {
@@ -250,6 +255,32 @@ wad_load :: proc "contextless" () {
 	lump_need("TITLEPIC")
 	if !level_exists(1, 1) {
 		ipc.exit("The WAD has no E1M1. The levels of DOOM 2 do not work yet")
+	}
+}
+
+// Opens the first WAD by name in the open folder.
+@(private="file")
+wad_find :: proc "contextless" (files: ^ipc.Files) {
+	ENTRIES_MOST :: 4096 // our choice, as a damaged folder may have no end
+	first: [ipc.NAME_BYTES_MOST]u8
+	count := 0
+	for _ in 0 ..< ENTRIES_MOST {
+		if ipc.fs_call(files, .Next) != .None {
+			break
+		}
+		c := files.channel
+		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
+		if !c.is_directory && fmt.ends_fold(name, ".wad") && (count == 0 || name < string(first[:count])) {
+			count = copy(first[:], name)
+		}
+	}
+	if count == 0 {
+		text: [ipc.STATUS_BYTES_MOST]u8
+		folder := &app.g_folders[0]
+		ipc.exit(fmt.bprintf(text[:], "Put a WAD of DOOM, such as doom1.wad, in the folder %i:/%s", folder.volume, string(folder.root[:folder.root_count])))
+	}
+	if error := ipc.fs_call(files, .Open, string(first[:count])); error != .None {
+		ipc.exit(ipc.fs_error_text(error))
 	}
 }
 

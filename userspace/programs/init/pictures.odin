@@ -87,15 +87,3 @@ backdrop_follow :: proc "contextless" () {
 	}
 	program_start(number)
 }
-
-// The folder for what the window manager has saved, on the first volume that can be written. It is made
-// if it is not there.
-saving_connect :: proc "contextless" (number: int, folder: string) -> bool {
-	for v, i in g_volumes {
-		if v.state == .Ready && v.writable {
-			volume_call(i, .Make_Directory, folder)
-			return files_link(number, i, folder, single = false, writable = true) != nil && picture_link(number, .Screenshot)
-		}
-	}
-	return false
-}

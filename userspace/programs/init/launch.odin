@@ -89,7 +89,8 @@ App :: struct {
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
-	saves:   bool, // no window: it can write to `folder` of one volume, and gets a picture of the screen
+	keeps:   string, // a folder that it can write to, on one volume
+	screen:  bool, // no window: it gets a picture of the screen
 }
 
 @(rodata)
@@ -99,8 +100,9 @@ APPS := [ipc.App]App {
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
 	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
 	.Snake      = {name = "snake", kind = .Program},
+	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
-	.Screenshot = {name = "screenshot", kind = .Program, folder = "screenshots", saves = true},
+	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
@@ -142,7 +144,21 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 			}
 		}
 	}
-	return saving_connect(number, app.folder) if app.saves else window_link(number, app.overlay)
+	if app.keeps != "" {
+		keeping_connect(number, app.keeps) or_return
+	}
+	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay)
+}
+
+// The folder where an app keeps its files, on the first volume that can be written. It is made if it is not there.
+keeping_connect :: proc "contextless" (number: int, folder: string) -> bool {
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			volume_call(i, .Make_Directory, folder)
+			return files_link(number, i, folder, single = false, writable = true) != nil
+		}
+	}
+	return false
 }
 
 // -- Programs that others start --

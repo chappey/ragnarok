@@ -1,7 +1,6 @@
 package doom
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:ipc"
 
 /*
@@ -32,7 +31,7 @@ MAGIC :: "RAGDOOM1"
 g_slots: [SLOTS]Save_Header
 
 can_save :: proc "contextless" () -> bool {
-	return app.g_folder_count > 1 && app.g_folders[1].files.writable
+	return g_saves != nil && g_saves.writable
 }
 
 // FNV-1a: http://www.isthe.com/chongo/tech/comp/fnv/
@@ -92,10 +91,10 @@ slot_path :: proc "contextless" (slot: int) -> string {
 // What is in each slot, for the menu
 slots_look :: proc "contextless" () {
 	g_slots = {}
-	if app.g_folder_count < 2 {
+	if g_saves == nil {
 		return
 	}
-	files := &app.g_folders[1].files
+	files := g_saves
 	now := header_now()
 	for &slot, i in g_slots {
 		header: Save_Header
@@ -131,7 +130,7 @@ game_save :: proc "contextless" (slot: int) -> (wrong: string) {
 	header.skill, header.seconds = i32(g_world.skill), i32(g_world.ticks / RATE)
 	copy(g_memory, bytes_of(&header))
 
-	files := &app.g_folders[1].files
+	files := g_saves
 	error := ipc.fs_call(files, .Create, slot_path(slot))
 	if error == .None {
 		for from := 0; error == .None; {
@@ -150,11 +149,11 @@ game_save :: proc "contextless" (slot: int) -> (wrong: string) {
 }
 
 game_load :: proc "contextless" (slot: int) -> (wrong: string) {
-	if app.g_folder_count < 2 {
+	if g_saves == nil {
 		return "There is no folder with games"
 	}
 	save_memory()
-	files := &app.g_folders[1].files
+	files := g_saves
 	if error := ipc.fs_call(files, .Open, slot_path(slot)); error != .None {
 		return ipc.fs_error_text(error)
 	}
