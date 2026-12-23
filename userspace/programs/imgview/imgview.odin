@@ -1,9 +1,11 @@
-// Shows one PNG or JPEG picture: fitted, zoomed and panned, with a status line.
+// Shows PNG and JPEG pictures, one file or those in a folder: fitted, zoomed and panned, with a status line that
+// also has the color below the pointer.
 // Try: run --file /a.png imgview
 package imgview
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:font"
 import "lib:image"
 import "lib:ipc"
@@ -13,6 +15,7 @@ import "lib:theme"
 
 ONE          :: 1 << 16 // zoom 1:1, in 16.16
 SCREEN_MOST  :: 8192
+WIDE_COLUMNS :: 100 // our choice: from here on the status line has the color in decimal as well
 SAMPLES_MOST :: 4 // per side of the block that one screen pixel averages
 
 @(rodata)
@@ -30,6 +33,9 @@ g_pointer_x, g_pointer_y: int
 g_zoom := ONE
 g_fitted := true
 g_dragging: bool
+g_loading: bool // the next one, while the last is still shown
+g_steps: int // to go on through the pictures, once this one is loaded
+g_copied: bool // the color below the pointer, just now
 g_columns: [SCREEN_MOST][SAMPLES_MOST]i32 // the source columns of each screen column
 
 @(export, link_name="program_main")
@@ -37,7 +43,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "imgview")
 	g_refused = "Loading"
 	window_draw()
-	g_refused = picture_load()
+	pictures_find()
+	picture_load()
 	for {
 		events, idle := 0, 0
 		for event, key in app.next() {
@@ -49,6 +56,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				if event.kind == .Button && event.code == 1 {
 					g_dragging = event.down
 				}
+				g_copied = false
 				if event.kind == .Motion && g_dragging {
 					view_pan(x - g_pointer_x, y - g_pointer_y)
 				} else if event.kind == .Motion {
@@ -61,28 +69,65 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 			}
 		}
-		// Nothing changes if the pointer only moved. Waking without an event may mean a new size.
+		if g_steps != 0 {
+			picture_step()
+		}
+		// If the pointer only moved, only the status line changes. Waking without an event may mean a new size.
 		if idle == 0 || events > idle {
 			window_draw()
+		} else {
+			status_show()
 		}
 		app.wait()
 	}
 }
 
-// Reads and decodes the file, once. Returns why nothing can be shown, or "".
-picture_load :: proc "contextless" () -> string {
-	if app.g_folder_count == 0 {
-		return "Start it with --file and a picture"
+// Reads and decodes the picture that is chosen, and leaves in g_refused why nothing can be shown, or "".
+picture_load :: proc "contextless" () {
+	if g_picture.pixels != nil { // first, as two of the largest have no room
+		ipc.memory_free(g_picture.pixels, g_picture.width * g_picture.height * 3)
 	}
-	g_picture, g_error = image.load(&app.g_folders[0].files, theme.SURFACE, loading_check)
-	return image.load_error_text(g_error) if g_picture.pixels == nil else ""
+	g_picture, g_error, g_fitted, g_copied = {}, nil, true, false
+	if g_count == 0 {
+		g_refused = "Start it with --file and a picture" if app.g_folder_count == 0 else "There is no PNG or JPEG picture here"
+		return
+	}
+	if g_folder == nil {
+		g_picture, g_error = image.load(&app.g_folders[0].files, theme.SURFACE, loading_check)
+	} else {
+		g_picture, g_error = image.load(g_folder, theme.SURFACE, loading_check, path = name_now())
+	}
+	g_refused = image.load_error_text(g_error) if g_picture.pixels == nil else ""
+}
+
+// Goes on by g_steps, around the ends. What is asked for while a picture is loaded is added up.
+picture_step :: proc "contextless" () {
+	for g_steps != 0 {
+		steps := g_steps
+		g_steps = 0
+		if g_count < 2 {
+			return
+		}
+		g_now = ((g_now + steps) % g_count + g_count) % g_count
+		// What was shown stays until the next one is there.
+		g_loading = true
+		status_show()
+		g_loading = false
+		picture_load()
+	}
 }
 
 // Called now and then while the picture is decoded, so that the window can be closed meanwhile.
 loading_check :: proc "contextless" (_: rawptr) {
-	for _, key in app.next() {
-		if key == 'q' || key == keys.ESCAPE {
-			ipc.exit()
+	for event, key in app.next() {
+		switch key {
+		case 'q', keys.ESCAPE: ipc.exit()
+		case 'n':              g_steps += 1
+		case 'p':              g_steps -= 1
+		}
+		#partial switch event.kind {
+		case .Button: g_dragging = event.down && event.code == 1
+		case .Motion: g_pointer_x, g_pointer_y = int(event.x), int(event.y)
 		}
 	}
 }
@@ -92,6 +137,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 	step_x, step_y := max(g_view_width / 8, 1), max(g_view_height / 8, 1)
 	switch key {
 	case 'q', keys.ESCAPE: ipc.exit()
+	case 'n':              g_steps += 1
+	case 'p':              g_steps -= 1
+	case 'c':              color_copy()
 	case '+':              zoom_step(true, middle_x, middle_y)
 	case '-':              zoom_step(false, middle_x, middle_y)
 	case '=', '1':         zoom_set(ONE, middle_x, middle_y)
@@ -149,6 +197,39 @@ view_settle :: proc "contextless" () {
 // The source column or row of sample `i` of `n` across the screen pixel `at` of the scaled picture.
 sample_at :: proc "contextless" (at, i, n, side: int) -> int {
 	return min((2 * (at * n + i) + 1) * ONE / (2 * n * g_zoom), side - 1)
+}
+
+// The pixel of the picture below the pointer. Not ok if there is none, or it was never decoded.
+pixel_find :: proc "contextless" () -> (x, y: int, color: u32, ok: bool) {
+	left, top := g_pointer_x - g_left, g_pointer_y - g_top
+	if g_picture.pixels == nil || left < 0 || top < 0 || left >= scaled(g_picture.width) || top >= scaled(g_picture.height) ||
+	   g_pointer_x >= g_view_width || g_pointer_y >= g_view_height {
+		return
+	}
+	x, y = sample_at(left, 0, 1, g_picture.width), sample_at(top, 0, 1, g_picture.height)
+	if y >= g_picture.rows {
+		return
+	}
+	pixel := g_picture.pixels[(y * g_picture.width + x) * 3:]
+	return x, y, u32(pixel[0]) << 16 | u32(pixel[1]) << 8 | u32(pixel[2]), true
+}
+
+color_text :: proc "contextless" (buffer: []u8, color: u32) -> string {
+	@(static, rodata) DIGITS := "0123456789ABCDEF"
+	buffer[0] = '#'
+	for i in 0 ..< 6 {
+		buffer[1 + i] = DIGITS[color >> uint(20 - 4 * i) & 15]
+	}
+	return string(buffer[:7])
+}
+
+// As #RRGGBB, to the clipboard.
+color_copy :: proc "contextless" () {
+	if _, _, color, ok := pixel_find(); ok {
+		text: [7]u8
+		ipc.clip_copy(transmute([]u8)color_text(text[:], color))
+		g_copied = true
+	}
 }
 
 // Scaling down averages n x n samples of each block, scaling up repeats pixels (n = 1).
@@ -217,28 +298,75 @@ window_draw :: proc "contextless" () {
 	} else {
 		picture_draw()
 	}
-	if height >= cell_height {
-		draw.fill(target, {0, g_view_height, width, cell_height}, theme.SURFACE)
-		if g_refused == "" {
-			status_draw()
-		}
-	}
+	status_draw()
 	ipc.window_show(0, height)
 }
 
-// The size and kind of the picture, the zoom, and what is wrong with the file.
+// Draws no more than the status line, if the window is as it was.
+status_show :: proc "contextless" () {
+	if !app.begin() {
+		return
+	}
+	if app.g_target.width != g_view_width || max(app.g_target.height - app.g_grid.height, 0) != g_view_height {
+		window_draw()
+		return
+	}
+	status_draw()
+	ipc.window_show(g_view_height, app.g_target.height)
+}
+
+// At the right the pixel below the pointer. At the left the zoom, the size and kind of the picture, what is wrong
+// with it, and which one it is.
 status_draw :: proc "contextless" () {
 	@(static, rodata)
 	KINDS := [7]string{" gray ", "", " RGB ", " palette ", " gray+alpha ", "", " RGBA "}
+	target, cell := app.g_target, app.g_grid.width
+	if target.height < app.g_grid.height {
+		return
+	}
+	draw.fill(target, {0, g_view_height, target.width, app.g_grid.height}, theme.SURFACE)
 	cells := app.row(0, theme.SURFACE)
-	at := app.put_number(cells, 1, u64(g_picture.width), 1, theme.FG)
-	at = app.put(cells, at, " x ", theme.MUTED_HI)
-	at = app.put_number(cells, at, u64(g_picture.height), 1, theme.FG)
-	at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
-	at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
-	at = app.put(cells, at, "-bit interlaced " if g_picture.interlaced else "-bit ", theme.MUTED_HI)
-	at = app.put_number(cells, at + 1, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
-	at = app.put(cells, at, "%", theme.MUTED_HI)
-	app.put(cells, at + 2, image.load_error_text(g_error), theme.WARN)
+	cells = cells[:min(len(cells), target.width / max(cell, 1))]
+	if x, y, color, ok := pixel_find(); ok && !g_loading {
+		text: [48]u8
+		hex: [7]u8
+		tuple := ""
+		if len(cells) >= WIDE_COLUMNS {
+			tuple = fmt.bprintf(text[:], "  (%i, %i, %i)", int(color >> 16), int(color >> 8 & 255), int(color & 255))
+		}
+		place_text: [24]u8
+		place := fmt.bprintf(place_text[:], "%i, %i", x, y)
+		start := len(cells) - len(place) - len(tuple) - 13 // two around the swatch of two, the color, and one at each end
+		if start >= 0 {
+			at := app.put(cells, start + 1, place, theme.MUTED_HI)
+			draw.fill(target, {(at + 1) * cell, g_view_height + 2, 2 * cell, app.g_grid.height - 4}, color)
+			app.put(cells, at + 4, "Copied " if g_copied else color_text(hex[:], color), theme.OK if g_copied else theme.FG)
+			app.put(cells, at + 11, tuple, theme.MUTED_HI)
+			cells_draw(cells[start:], start * cell, g_view_height)
+			cells = cells[:start]
+		}
+	}
+	at := 1
+	if g_loading {
+		at = app.put(cells, at, "Loading  ", theme.MUTED_HI)
+	} else if g_picture.pixels != nil {
+		at = app.put_number(cells, at, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
+		at = app.put(cells, at, "%  ", theme.MUTED_HI)
+		at = app.put_number(cells, at, u64(g_picture.width), 1, theme.FG)
+		at = app.put(cells, at, " x ", theme.MUTED_HI)
+		at = app.put_number(cells, at, u64(g_picture.height), 1, theme.FG)
+		at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
+		at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
+		at = app.put(cells, at, "-bit interlaced  " if g_picture.interlaced else "-bit  ", theme.MUTED_HI)
+		if g_error != nil {
+			at = app.put(cells, at, image.load_error_text(g_error), theme.WARN) + 2
+		}
+	}
+	if g_count > 1 {
+		at = app.put_number(cells, at, u64(g_now + 1), 1, theme.FG)
+		at = app.put(cells, at, "/", theme.MUTED_HI)
+		at = app.put_number(cells, at, u64(g_count), 1, theme.FG) + 1
+	}
+	app.put(cells, at, name_now(), theme.MUTED_HI)
 	cells_draw(cells, 0, g_view_height)
 }

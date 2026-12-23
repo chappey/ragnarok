@@ -242,7 +242,8 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.6 JPEG decoder:** Baseline DCT (ITU-T T.81, `SOF0`, 8 bit, one scan) in gray or YCbCr with any whole power-of-two chroma subsampling (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1), and restart intervals. `APPn` and `COM` are skipped. A file without Huffman tables, as MJPEG frames may be, means the typical ones (T.81, K.3.3). Integer IDCT, full-range JFIF colors, and each chroma sample is repeated over the pixels it stands for, not interpolated.
 - **17.7 Loading:** `load` tells PNG from JPEG by the first bytes and not by the name. It returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `imgview` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side.
 - **17.8 Frames of a video:** `jpeg_decode_bgra` writes `0x00RRGGBB` right into pixels of the caller, without any memory but its `Jpeg_Decoder` (some 16 KiB).
-- **17.9 Left out:** Progressive, extended, lossless and arithmetic JPEG, one scan for each component, RGB and CMYK JPEG, a height that only follows the scan (`DNL`), going on after damage at the next restart marker, and the orientation in EXIF.
+- **17.9 `imgview`:** Shows one picture, or goes through all in a folder with `n`/`p`, in the order of `files` and around the ends. Only one picture is in memory at a time. The status line has the place, the color, and a swatch of the pixel below the pointer; `c` copies the color as `#RRGGBB`. The color is that in the file, also where a smaller picture on the screen shows the mean of several pixels.
+- **17.10 Left out:** Progressive, extended, lossless and arithmetic JPEG, one scan for each component, RGB and CMYK JPEG, a height that only follows the scan (`DNL`), going on after damage at the next restart marker, and the orientation in EXIF.
 
 ```
 load             :: proc(files: ^ipc.Files, ground: u32, check: Check, user_ptr: rawptr) -> (picture: Picture, error: Load_Error)
@@ -307,7 +308,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File Browser: `userspace/programs/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, sorted by name, with size and UTC mtime), up to 4096 entries.
-- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement.
+- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
 - **23.5 Left out:** Copy, move across folders, multi-select (use `cp`/`mv` in `terminal`).

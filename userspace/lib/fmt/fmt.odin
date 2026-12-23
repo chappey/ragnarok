@@ -55,6 +55,16 @@ ends_fold :: proc "contextless" (text, end: string) -> bool {
 	return len(text) >= len(end) && equal_fold(text[len(text) - len(end):], end)
 }
 
+// The order for lists of names, without regard to the case of ASCII letters.
+before_fold :: proc "contextless" (a, b: string) -> bool {
+	for i in 0 ..< min(len(a), len(b)) {
+		if lower(a[i]) != lower(b[i]) {
+			return lower(a[i]) < lower(b[i])
+		}
+	}
+	return len(a) < len(b)
+}
+
 // Where the part first is in the text, or -1
 find_fold :: proc "contextless" (text, part: string) -> int {
 	outer: for start in 0 ..= len(text) - len(part) {

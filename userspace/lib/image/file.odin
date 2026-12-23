@@ -18,10 +18,10 @@ load_error_text :: proc "contextless" (error: Load_Error) -> string {
 Reads the picture in a file, PNG or JPEG by what is in it, which the connection leads to by itself, into memory
 of its own. Without `pixels` there is nothing to show, and `error` says why. With both, the file is damaged and
 only `rows` are good. `check` is called now and then meanwhile. Not for meta/, which shares the rest of this
-package.
+package. If the connection leads to a folder, `path` is the file in it.
 */
-load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, user_ptr: rawptr = nil) -> (picture: Picture, error: Load_Error) {
-	ipc.fs_call(files, .Open) or_return
+load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, user_ptr: rawptr = nil, path := "") -> (picture: Picture, error: Load_Error) {
+	ipc.fs_call(files, .Open, path) or_return
 	if files.channel.is_directory {
 		return {}, .Folder
 	}

@@ -173,13 +173,7 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 	if a.is_folder != b.is_folder {
 		return a.is_folder
 	}
-	x, y := ui.field_text(&a.name), ui.field_text(&b.name)
-	for i in 0 ..< min(len(x), len(y)) {
-		if fmt.lower(x[i]) != fmt.lower(y[i]) {
-			return fmt.lower(x[i]) < fmt.lower(y[i])
-		}
-	}
-	return len(x) < len(y)
+	return fmt.before_fold(ui.field_text(&a.name), ui.field_text(&b.name))
 }
 
 filter_apply :: proc "contextless" () {
@@ -265,7 +259,7 @@ picked_play :: proc "contextless" () {
 }
 
 // Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
-// folder, as `doom` does for saved games, gets the one that the file is in.
+// folder, as `doom` does for saved games and `imgview` for the next picture, gets the one that the file is in.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
 	entry := tool.app_find(program)
 	ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})

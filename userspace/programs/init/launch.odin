@@ -286,8 +286,9 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		kind = .Terminal
 		image = image_named(name)
 	case:
-		// The one right that comes with a name: only the editor asks for the clipboard by its own keys.
-		grants += {.Clipboard} if name == "edit" else {}
+		// The one right that comes with a name: only these two ask for the clipboard by their own keys, and
+		// `files`, which starts them, does not have it.
+		grants += {.Clipboard} if name == "edit" || name == "imgview" else {}
 		image = image_named(name)
 	}
 	if image == 0 {

@@ -22,7 +22,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 
 ## 3 Capability Model (Authority)
 
-- **3.1 Possession equals permission.** Access depends solely on the handles a task holds in the kernel and the connections `init` gave it, never on its binary name, disk location, or parent (with one narrow exception for `edit`'s clipboard right in 3.9). There is no root or superuser role.
+- **3.1 Possession equals permission.** Access depends solely on the handles a task holds in the kernel and the connections `init` gave it, never on its binary name, disk location, or parent (with one narrow exception for the clipboard right of `edit` and `imgview` in 3.9). There is no root or superuser role.
 - **3.2 Empty start:** Every new task starts with only its own memory quota, the clock, and its `init` request channel. Everything else must be granted at launch before its first instruction runs (Services 2.3).
 - **3.3 Confined file handles:** Files are addressed as `(connection_id, relative_path)`. Connection IDs are local to the process. Relative paths forbid empty components, `.`, and `..`, and are prefixed with the connection's root inside the filesystem service, eliminating path traversal and path-canonicalization mismatches. The connection both names the subtree and grants access to it.
 - **3.4 Attenuation on `Launch`:** A program holding `Launch` can delegate any subset of what it already holds (files/subfolders, network, audio, telemetry, clipboard, or `Launch` itself), never more. Read-only stays read-only, a single-file handle never widens to its parent folder, and setting `Read_Only` on a launch request downgrades writable folders to read-only for the child and all its descendants.
@@ -41,13 +41,14 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
-| `edit`, `imgview` (from `files`) | That single file (`edit`: read/write + clipboard; `imgview`: read-only) |
+| `edit` (from `files`) | That single file (read/write) + clipboard |
+| `imgview` (from `files`) | That single file and the folder it is in (both read-only) + clipboard |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
 | `tetris` | Audio |
 | `play` | One read-only file or folder + audio |
 | Any other | Only what the `run` command explicitly passed |
 
-- **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` always receives `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`).
+- **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` and `imgview` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture that takes over `imgview` could thus see what was copied last while the window has the focus, but has nowhere to send it.
 - **3.10 Isolated wallpaper decoding:** `wm` never parses picture files. A program with `Wallpaper` asks `init` to run `wallpaper` with strictly one read-only file and one screen-sized pixel buffer (no window, network, clipboard, or other rights). A malicious picture can at worst crash `wallpaper` or draw garbage pixels; `wm` validates dimensions and copies pixels (Services 17).
 - **3.11 Host bridge:** `bridge` acts on behalf of whoever owns the QEMU host: it holds all volumes, network, sound, telemetry, and screenshots, but not clipboard, master volume, or power control. It only starts if a virtio console is attached by the host (guests cannot attach one). Tools and apps launched by `bridge` get only what that request or the registry specifies; interactive terminals it opens follow 3.7. No guest program can send requests to `bridge` (Services 24).
 - **3.12 Stream tools:** Pure stream tools receive only pipes, with no paths or filesystem connections. `patch` receives a confined connection to its one target file; `unzip` receives the archive and one destination folder (3.3). A hostile zip can at worst fill that folder up to 1 GiB of new files and cannot overwrite existing files or escape the folder (Services 7.10).

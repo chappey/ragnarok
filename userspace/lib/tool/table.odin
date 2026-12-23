@@ -346,9 +346,9 @@ apps := [?]App {
 	},
 	{
 		name     = "imgview",
-		about    = "show a PNG or JPEG picture",
+		about    = "show a PNG or JPEG picture, or all in a folder",
 		category = .Media,
-		args     = {{"path", .Path, .One, false}},
+		args     = {{"path", .Either, .One, false}, {"folder", .Folder, .Optional, false}},
 		grants   = {.Read_Only},
 	},
 	{
