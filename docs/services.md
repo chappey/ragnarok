@@ -940,7 +940,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **61.1 What it does:** Turns the bytes of a page into a tree, by the algorithm that all browsers share (HTML Living Standard, 13.2), so that forgotten end tags, tags in the wrong order, and text in the wrong place in a table end up where the author saw them. No memory of its own: nodes, attributes and text are three slices of the caller, and what has no room is left out and `cut` says so.
 - **61.2 Text:** All of a page becomes UTF-8. A page can be UTF-8 or windows-1252, as the server, a mark at its start or a `<meta>` says; one that says nothing is UTF-8 if all in it is valid. *(Trade-off: pages in the older encodings for Japanese, Russian and others show the wrong letters.)*
 - **61.3 No scripts:** They are read over, and `<noscript>` counts. There is no way to run one: Security 4.1.
-- **61.4 Forms:** `form_encode` writes what a form sends, as `application/x-www-form-urlencoded`. What the controls hold is asked of the caller, as the tree never changes once it is read.
+- **61.4 Forms:** `form_encode` writes what a form sends, as `application/x-www-form-urlencoded`. What the controls hold is asked of the caller, as the tree does not change once it is read, but for `attr_flip`: it opens and closes a `<details>`.
 - **61.5 Left out:** Comments, shadow trees, and parsing a part of a page. A tree has at most 512 levels; what is deeper stands beside its parent.
 
 ## 62 Looks of pages: `userspace/lib/css`
@@ -960,3 +960,10 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **63.4 Nothing scrolls inside:** A box that would have its own scroll bar is shown in full, and text that would run out of it to the right is broken. Fixed boxes move with the page, and sticky ones stay where they are.
 - **63.5 Limits:** 140 boxes one within the other. What is deeper stands right in the last one, so its text is still there. Sizes of all tables are the caller's, and `cut` says if one was full.
 - **63.6 Left out:** Columns, `order`, text from right to left, justified text, and hyphens at the ends of lines.
+
+## 64 Pages as a whole: `userspace/lib/page`
+
+- **64.1 What it does:** Puts `lib:html`, `lib:css` and `lib:layout` together with fonts, and draws a part of a page onto a surface. It also says what is under the mouse, which link that belongs to, and where a letter of the page is, for selecting and searching.
+- **64.2 Memory:** One region of its caller's holds everything of one page. *(Trade-off: about 46 MiB of addresses, of which a page only uses what it fills.)*
+- **64.3 Questions:** Pictures, what controls hold, and which one has the focus are asked of the caller while the page is laid out and drawn. The library never waits for anything.
+- **64.4 Fonts:** Liberation Sans, Liberation Serif and JetBrains Mono stand in for all others. Bold and slanted letters are made from the upright ones. Signs from the private areas of Unicode, which only a font of the page could show, are not drawn.

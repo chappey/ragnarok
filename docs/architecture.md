@@ -135,6 +135,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:html` | The tree of an HTML page, and what its forms send | HTML Living Standard |
 | `lib:css` | The look of each element of a page | CSS Syntax 3, Selectors 4, Cascade 4 |
 | `lib:layout` | Where everything on a page goes | CSS 2.2, Flexible Box Layout 1 |
+| `lib:page` | Draws a web page, and finds what is where on it | |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |

@@ -81,6 +81,32 @@ attr :: proc "contextless" (d: ^Document, id: Id, name: string) -> (value: strin
 	return
 }
 
+// Sets an attribute without a value, or takes it away: `open` of <details>. False if there is no room.
+attr_flip :: proc "contextless" (d: ^Document, id: Id, name: string) -> bool {
+	n := &d.nodes[id]
+	own := d.attrs[n.attrs:][:n.attr_count]
+	for &a in own {
+		if text_of(d, a.name) == name {
+			a = own[len(own) - 1]
+			n.attr_count -= 1
+			return true
+		}
+	}
+	// One more, so they move to the end together.
+	if d.attr_count + len(own) + 1 > len(d.attrs) || d.used + len(name) > len(d.bytes) {
+		return false
+	}
+	first := d.attr_count
+	copy(d.attrs[first:], own)
+	d.attrs[first + len(own)] = {name = {u32(d.used), u32(len(name))}}
+	copy(d.bytes[d.used:], name)
+	d.used += len(name)
+	d.attr_count += len(own) + 1
+	n.attrs = u32(first)
+	n.attr_count += 1
+	return true
+}
+
 // The next node in the order of the page, within `top`, or 0. `skip`: not the ones in this one.
 following :: proc "contextless" (d: ^Document, id: Id, top := ROOT, skip := false) -> Id {
 	n := &d.nodes[id]

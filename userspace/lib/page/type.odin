@@ -1,0 +1,242 @@
+package page
+
+import "lib:css"
+import "lib:draw"
+import "lib:font"
+
+// Letters in all sizes that a page asks for, each drawn once and then kept.
+
+@(private)
+GLYPHS_MOST :: 4096 // a power of two
+@(private)
+GLYPH_BYTES :: 2 << 20 // our choice: for the pictures of all of them. Once it is full, all are drawn anew
+@(private)
+WIDTHS      :: 0x250 // the letters whose width is looked up only once: those of Europe
+@(private)
+STRONG      :: 40 // our choice: a letter that is drawn twice is wider by its size through this
+@(private)
+FACES_MOST  :: 32 // our choice: fonts at one size
+
+@(private)
+Face :: struct {
+	family:  css.Family,
+	size:    i32,
+	used:    u64,
+	ascent, descent: f32,
+	hints:   [css.Family]font.Hints,
+	hinted:  bit_set[css.Family],
+	widths:  [WIDTHS]u16, // 0xFFFF: not known yet
+}
+
+@(private)
+Glyph :: struct {
+	key:           u64, // 0: a free place
+	at:            u32,
+	left, top:     i16,
+	width, height: u16,
+}
+
+Type :: struct {
+	fonts:       [css.Family]font.Font,
+	faces:       [FACES_MOST]Face,
+	face_count:  int,
+	clock:       u64,
+	last:        int, // the face that was asked for last
+	glyphs:      [GLYPHS_MOST]Glyph,
+	glyph_count: int,
+	ink:         [GLYPH_BYTES]u8,
+	ink_used:    int,
+	scratch:     font.Scratch,
+}
+
+@(private)
+is_strong :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.weight >= 600
+}
+
+@(private)
+face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
+	size := i32(clamp(s.size + 0.5, 4, 200))
+	if last := &t.faces[t.last]; last.size == size && last.family == s.family {
+		return last
+	}
+	t.clock += 1
+	oldest := 0
+	for &f, i in t.faces[:t.face_count] {
+		if f.size == size && f.family == s.family {
+			f.used = t.clock
+			t.last = i
+			return &f
+		}
+		if f.used < t.faces[oldest].used {
+			oldest = i
+		}
+	}
+	if t.face_count < FACES_MOST {
+		oldest = t.face_count
+		t.face_count += 1
+	}
+	f := &t.faces[oldest]
+	f.family, f.size, f.used, f.hinted = s.family, size, t.clock, {}
+	m := font.metrics(&t.fonts[s.family], size)
+	f.ascent, f.descent = f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
+	for &w in f.widths {
+		w = 0xFFFF
+	}
+	t.last = oldest
+	return f
+}
+
+@(private)
+strong_more :: #force_inline proc "contextless" (f: ^Face) -> int {
+	return int(f.size) * 64 / STRONG
+}
+
+// The font that has a letter: that with the fixed width knows more signs.
+@(private)
+glyph_of :: proc "contextless" (t: ^Type, family: css.Family, char: rune) -> (which: css.Family, glyph: u16) {
+	if glyph = font.glyph_find(&t.fonts[family], char); glyph != 0 || family == .Mono {
+		return family, glyph
+	}
+	return .Mono, font.glyph_find(&t.fonts[.Mono], char)
+}
+
+@(private)
+char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
+	if char >= 0 && char < WIDTHS && f.widths[char] != 0xFFFF {
+		return int(f.widths[char])
+	}
+	which, glyph := glyph_of(t, f.family, char)
+	width := font.advance(&t.fonts[which], glyph, f.size)
+	if char >= 0 && char < WIDTHS {
+		f.widths[char] = u16(clamp(width, 0, 0xFFFE))
+	}
+	return int(width)
+}
+
+@(private)
+rune_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
+	first := text[at^]
+	at^ += 1
+	more := 0 if first < 0xC0 else 1 if first < 0xE0 else 2 if first < 0xF0 else 3
+	c = rune(first) if more == 0 else rune(first & (0x3F >> uint(more)))
+	for _ in 0 ..< more {
+		if at^ >= len(text) {
+			return 0xFFFD
+		}
+		c = c << 6 | rune(text[at^] & 0x3F)
+		at^ += 1
+	}
+	return
+}
+
+// How wide a text is, in 1/64 of a pixel
+@(private)
+text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum: int) {
+	f := face_of(t, s)
+	more := strong_more(f) if is_strong(s) else 0
+	for at := 0; at < len(text); {
+		c := rune_next(text, &at)
+		if c == 0x200B {
+			continue
+		}
+		sum += char_width(t, f, c) + more
+	}
+	return
+}
+
+@(private)
+glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
+	key := u64(f.size) << 32 | u64(f.family) << 24 | u64(char) & 0x1F_FFFF | 1 << 40
+	first := u32((key * 0x9E37_79B9_7F4A_7C15) >> 52)
+	place := first
+	for {
+		g := &t.glyphs[place % GLYPHS_MOST]
+		if g.key == key {
+			return g
+		}
+		if g.key == 0 {
+			break
+		}
+		place += 1
+	}
+	which, glyph := glyph_of(t, f.family, char)
+	if which not_in f.hinted {
+		f.hints[which] = font.hints_make(&t.fonts[which], f.size, &t.scratch)
+		f.hinted += {which}
+	}
+	for _ in 0 ..< 2 {
+		// Lines and blocks have to meet those of the next cell, so they stay where they are.
+		hints := &f.hints[which] if char < 0x2500 || char > 0x259F else nil
+		p, ok := font.glyph_draw(&t.fonts[which], glyph, f.size, hints, &t.scratch, t.ink[t.ink_used:])
+		if t.glyph_count > GLYPHS_MOST / 2 || (!ok && t.ink_used > GLYPH_BYTES / 2) {
+			for &g in t.glyphs {
+				g.key = 0
+			}
+			t.glyph_count, t.ink_used = 0, 0
+			place = first
+			continue
+		}
+		g := &t.glyphs[place % GLYPHS_MOST]
+		g^ = {key = key, at = u32(t.ink_used)}
+		if ok {
+			g.left, g.top, g.width, g.height = i16(p.left), i16(p.top), u16(p.width), u16(p.height)
+			t.ink_used += len(p.pixels)
+		}
+		t.glyph_count += 1
+		return g
+	}
+	return nil
+}
+
+// Draws a text whose pen begins at `x`, in 1/64 of a pixel, on the baseline `y`.
+@(private)
+text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y: int, text: string, color: u32) {
+	f := face_of(t, s)
+	strong, leans := is_strong(s), s.word[.Font_Style] != .Normal
+	more := (strong_more(f) if strong else 0) + int(s.length[.Letter_Spacing].px * 64)
+	pen := x
+	for at := 0; at < len(text); {
+		c := rune_next(text, &at)
+		if c == 0x200B {
+			continue
+		}
+		if c > ' ' && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
+			if left := pen >> 6; left > to.clip.x + to.clip.w {
+				return
+			} else if left > to.clip.x - 400 {
+				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
+					glyph_show(t, to, g, (pen + 32) >> 6, y, color, strong, leans)
+				}
+			}
+		}
+		pen += char_width(t, f, c) + more
+	}
+}
+
+@(private)
+glyph_show :: proc "contextless" (t: ^Type, to: draw.Surface, g: ^Glyph, x, y: int, color: u32, strong, leans: bool) {
+	clip := to.clip
+	alpha := color >> 24
+	solid := color & 0xFFFFFF
+	for row in 0 ..< int(g.height) {
+		at := y + int(g.top) + row
+		if at < clip.y || at >= clip.y + clip.h {
+			continue
+		}
+		left := x + int(g.left)
+		if leans { // a fifth of the height above the baseline
+			left += (y - at) / 5
+		}
+		cover := t.ink[int(g.at) + row * int(g.width):][:g.width]
+		for i in 0 ..< (2 if strong else 1) {
+			for column in max(clip.x - left - i, 0) ..< min(int(g.width), clip.x + clip.w - left - i) {
+				if part := u32(cover[column]); part != 0 {
+					pixel := &to.pixels[at * to.pitch + left + i + column]
+					ink := solid if alpha == 255 else draw.blend_plain(pixel^, solid, alpha)
+					pixel^ = ink if part == 255 else draw.blend(pixel^, ink, part)
+				}
+			}
+		}
+	}
+}

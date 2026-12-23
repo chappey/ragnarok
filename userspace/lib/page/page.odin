@@ -1,0 +1,255 @@
+#+vet !unused-procedures
+/*
+One page of the web in a window: its tree (lib:html), looks (lib:css) and places (lib:layout), drawn, and searched.
+It has no network and no files; what it needs from there comes from the program that shows it. Services 64
+*/
+package page
+
+import "lib:css"
+import "lib:font"
+import "lib:html"
+import "lib:layout"
+
+Id :: html.Id
+
+// Our choices: how much a page can have. Some 46 MiB of memory together, most of which only large pages touch
+NODES_MOST     :: 120_000
+ATTRS_MOST     :: 160_000
+TEXT_BYTES     :: 10 << 20
+SHEET_BYTES    :: 3 << 20
+SELECTORS_MOST :: 30_000
+PARTS_MOST     :: 90_000
+DECLS_MOST     :: 60_000
+STYLES_MOST    :: 30_000
+BOXES_MOST     :: 40_000
+ITEMS_MOST     :: 80_000
+FRAGS_MOST     :: 80_000
+OUTS_MOST      :: 80_000
+
+Page :: struct {
+	using memory: Memory,
+	type:     Type,
+	parser:   html.Parser,
+	d:        html.Document,
+	c:        css.Sheets,
+	l:        layout.Layout,
+	pictures: Picture_Of,
+	values:   html.Value, // what the controls hold
+	user_ptr: rawptr,
+	focus:    Id, // the control that has the keyboard
+	marks:    [MARKS_MOST]Mark, // what is selected or found
+	mark_count: int,
+	has_page: bool,
+}
+
+MARKS_MOST :: 2048 // our choice
+
+// A part of the text, by its place in the list of what is drawn
+Mark :: struct {
+	out:      u32,
+	from, to: u32,
+	color:    u32,
+}
+
+@(private)
+Memory :: struct {
+	nodes:     [NODES_MOST]html.Node,
+	attrs:     [ATTRS_MOST]html.Attr,
+	text:      [TEXT_BYTES]u8,
+	sheets:    [SHEET_BYTES]u8,
+	selectors: [SELECTORS_MOST]css.Selector,
+	parts:     [PARTS_MOST]css.Part,
+	decls:     [DECLS_MOST]css.Decl,
+	styles:    [STYLES_MOST]css.Style,
+	scopes:    [2048]css.Scope,
+	customs:   [16_384]css.Custom,
+	boxes:     [BOXES_MOST]layout.Box,
+	items:     [ITEMS_MOST]layout.Item,
+	frags:     [FRAGS_MOST]layout.Frag,
+	outs:      [OUTS_MOST]layout.Out,
+	floats:    [2048]layout.Float,
+	columns:   [layout.COLUMNS_MOST * 7 * 24]f32,
+	waiting:   [4096]u32,
+	clips:     [8192]layout.Rect,
+	shown:     [TEXT_BYTES]u8,
+}
+
+// Memory that is all zero becomes a page.
+open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
+	p.type.fonts[.Mono] = font.open(mono) or_return
+	p.type.fonts[.Sans] = font.open(sans if sans != nil else mono) or_return
+	p.type.fonts[.Serif] = font.open(serif if serif != nil else mono) or_return
+	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
+	c := &p.c
+	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
+	c.styles, c.scopes, c.customs = p.styles[:], p.scopes[:], p.customs[:]
+	l := &p.l
+	l.d, l.c, l.user_ptr = &p.d, &p.c, p
+	l.measure, l.metrics, l.picture_size = measure, metrics, picture_size
+	l.boxes, l.items, l.frags, l.outs, l.floats = p.boxes[:], p.items[:], p.frags[:], p.outs[:], p.floats[:]
+	l.columns, l.waiting, l.clips, l.texts = p.columns[:], p.waiting[:], p.clips[:], p.shown[:]
+	return true
+}
+
+load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown) {
+	p.focus, p.mark_count = 0, 0
+	p.l.out_count = 0
+	html.parse(&p.parser, &p.d, data, charset)
+	p.has_page = true
+}
+
+// The sheets of the page follow, with css.sheet_add, and then `lay`.
+style_begin :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1)) {
+	css.begin(&p.c, &p.d, f32(width), f32(height), zoom)
+	p.l.width, p.l.height = f32(width), f32(height)
+}
+
+lay :: proc "contextless" (p: ^Page, top := Id(0)) {
+	css.styles_make(&p.c)
+	layout.page_lay(&p.l, top)
+	p.mark_count = 0
+}
+
+// Only the places anew, for pictures that have come
+lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
+	layout.page_lay(&p.l, top)
+	p.mark_count = 0
+}
+
+outs :: proc "contextless" (p: ^Page) -> []layout.Out {
+	return p.outs[:p.l.out_count]
+}
+
+@(private)
+measure :: proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) -> f32 {
+	return f32(text_wide(&(^Page)(user_ptr).type, s, text)) / 64
+}
+
+@(private)
+metrics :: proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, descent: f32) {
+	f := face_of(&(^Page)(user_ptr).type, s)
+	return f.ascent, f.descent
+}
+
+@(private)
+picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, ok: bool) {
+	p := (^Page)(user_ptr)
+	if p.pictures == nil {
+		return
+	}
+	s := p.pictures(p.user_ptr, node, "") or_return
+	return f32(s.width) * p.c.zoom, f32(s.height) * p.c.zoom, true
+}
+
+// -- What is where --
+
+// The last thing drawn at a place of the page
+out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
+	list := outs(p)
+	for i := len(list) - 1; i >= 0; i -= 1 {
+		o := &list[i]
+		clip := p.clips[o.clip]
+		if x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h && x >= clip.x && x < clip.x + clip.w && y >= clip.y && y < clip.y + clip.h {
+			if o.node != 0 || o.kind == .Text {
+				return i, true
+			}
+		}
+	}
+	return
+}
+
+// The link around a node, or 0
+link_of :: proc "contextless" (p: ^Page, node: Id) -> Id {
+	for at := node; at != 0; at = p.d.nodes[at].parent {
+		if n := &p.d.nodes[at]; n.kind == .Element && n.tag == .A {
+			if _, ok := html.attr(&p.d, at, "href"); ok {
+				return at
+			}
+		}
+	}
+	return 0
+}
+
+// The byte of a text that is at `x`
+byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
+	o := &p.outs[out]
+	s := &p.styles[o.style]
+	want := int((x - o.x) * 64)
+	pen := 0
+	f := face_of(&p.type, s)
+	more := (strong_more(f) if is_strong(s) else 0) + int(s.length[.Letter_Spacing].px * 64)
+	for at := 0; at < len(o.text); {
+		from := at
+		c := rune_next(o.text, &at)
+		wide := char_width(&p.type, f, c) + more
+		if pen + wide / 2 > want {
+			return from
+		}
+		pen += wide
+	}
+	return len(o.text)
+}
+
+// The text nearest to a place, for selecting
+text_near :: proc "contextless" (p: ^Page, x, y: f32) -> (out, byte: int, ok: bool) {
+	best := f32(1e30)
+	for &o, i in outs(p) {
+		if o.kind != .Text {
+			continue
+		}
+		dx := max(o.x - x, x - o.x - o.w, 0)
+		dy := max(o.y - y, y - o.y - o.h, 0)
+		if away := dx + dy * 20; away < best {
+			best, out, ok = away, i, true
+		}
+	}
+	if ok {
+		byte = byte_at(p, out, x)
+	}
+	return
+}
+
+// Where an element with that name begins. https://html.spec.whatwg.org/multipage/browsing-the-web.html#find-a-potential-indicated-element
+place_of :: proc "contextless" (p: ^Page, name: string) -> (y: f32, ok: bool) {
+	node := html.named(&p.d, name)
+	if node == 0 {
+		for at := html.ROOT; at != 0; at = html.following(&p.d, at) {
+			if p.d.nodes[at].tag == .A {
+				if value, _ := html.attr(&p.d, at, "name"); value == name && name != "" {
+					node = at
+					break
+				}
+			}
+		}
+	}
+	if node == 0 {
+		return
+	}
+	// The first box or text of it, or of what comes after it if it is empty
+	for box in p.boxes[1:p.l.box_count] {
+		if box.node == node {
+			x, top := f32(0), f32(0)
+			_ = x
+			top = box.y
+			for at := box.parent; at != 0; at = p.boxes[at].parent {
+				top += p.boxes[at].y
+			}
+			return top, true
+		}
+	}
+	for &o in outs(p) {
+		for at := o.node; at != 0; at = p.d.nodes[at].parent {
+			if at == node {
+				return o.y, true
+			}
+		}
+	}
+	for at := html.following(&p.d, node); at != 0; at = html.following(&p.d, at) {
+		for &o in outs(p) {
+			if o.node == at {
+				return o.y, true
+			}
+		}
+	}
+	return
+}
