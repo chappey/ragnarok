@@ -89,9 +89,28 @@ Tool :: struct {
 	grants:      Grants, // for Stream: only if it is given files
 }
 
+// Where the launcher lists an app.
+Category :: enum u8 {
+	System,
+	Utilities,
+	Media,
+	Games,
+	Programs, // what is not of the system
+}
+
+@(rodata)
+category_names := [Category]string {
+	.System    = "System",
+	.Utilities = "Utilities",
+	.Media     = "Media",
+	.Games     = "Games",
+	.Programs  = "Programs",
+}
+
 // A program with a window, for a person.
 App :: struct {
 	using entry: Entry,
+	category:    Category,
 	grants:      ipc.Run_Flags, // besides the files among its arguments. .Audio: if whoever starts it has that
 	alone:       bool, // it makes sense without arguments
 	overlay:     bool, // only the window manager opens it

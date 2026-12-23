@@ -12,6 +12,8 @@ import "lib:theme"
 import "lib:tool"
 import "lib:ui"
 
+HEADER       :: ITEMS_MOST
+ABOUT_COLUMN :: 12 // characters
 NAME_MOST    :: 64
 ITEMS_MOST   :: 512
 ENDING_MOST  :: 5 // of the names of files
@@ -26,17 +28,20 @@ Tab :: enum {
 }
 
 Item :: struct {
-	tab:    Tab,
-	folder: int, // of an app, in app.g_folders. The window manager opens those of the first, the system's
-	number: u32, // of a window
-	ending: string, // of the name of the file
-	name:   [NAME_MOST]u8,
-	length: int,
+	tab:      Tab,
+	folder:   int, // of an app, in app.g_folders. The window manager opens those of the first, the system's
+	number:   u32, // of a window
+	ending:   string, // of the name of the file
+	about:    string, // what an app of the system says it does
+	category: tool.Category,
+	name:     [NAME_MOST]u8,
+	length:   int,
 }
 
 g_items: [ITEMS_MOST]Item
 g_item_count: int
-g_matches: [ITEMS_MOST]int
+g_matches: [ITEMS_MOST + len(tool.Category)]int // items, or for the title of a category HEADER and its number
+g_found: int // matches without those titles
 g_query: ui.Field
 g_tab: Tab
 g_list: ui.List // of the matches
@@ -117,22 +122,30 @@ apps_read :: proc "contextless" () {
 				continue
 			}
 			name := file[:len(file) - len(ending)]
-			if len(name) > NAME_MOST || (index == 0 && !g_wallpapers && !stands_alone(name)) {
+			if len(name) > NAME_MOST {
 				continue
 			}
-			item_add({tab = .Apps, folder = index, ending = ending}, name)
+			item := Item{tab = .Apps, folder = index, ending = ending, category = .Programs}
+			if index == 0 && !g_wallpapers {
+				app := app_alone(name)
+				if app == nil {
+					continue
+				}
+				item.about, item.category = app.about, app.category
+			}
+			item_add(item, name)
 		}
 	}
 }
 
-// Whether a program of the system makes sense when it is started by itself.
-stands_alone :: proc "contextless" (name: string) -> bool {
-	for app in tool.apps {
+// The program of the system with that name, if it makes sense when it is started by itself.
+app_alone :: proc "contextless" (name: string) -> ^tool.App {
+	for &app in tool.apps {
 		if app.alone && fmt.equal_fold(name, app.name) {
-			return true
+			return &app
 		}
 	}
-	return false
+	return nil
 }
 
 // Windows come as "<number> <title>". The paths of folders begin with a digit too, but have a colon there.
@@ -152,15 +165,81 @@ args_read :: proc "contextless" () {
 
 matches_find :: proc "contextless" () {
 	query := ui.field_text(&g_query)
-	g_list = {}
-	for begins in ([2]bool{true, false}) {
-		for &item, index in g_items[:g_item_count] {
-			found := fmt.find_fold(item_name(&item), query)
-			if item.tab == g_tab && found >= 0 && (found == 0) == begins {
-				g_matches[g_list.count] = index
-				g_list.count += 1
+	g_list, g_found = {}, 0
+	if has_sections() {
+		for category in tool.Category {
+			titled := false
+			for item, index in g_items[:g_item_count] {
+				if item.tab != .Apps || item.category != category {
+					continue
+				}
+				if !titled {
+					match_add(HEADER + int(category))
+					titled = true
+				}
+				match_add(index)
+				g_found += 1
 			}
 		}
+		header_leave(1)
+		return
+	}
+	for rank in Rank {
+		for &item, index in g_items[:g_item_count] {
+			if item.tab == g_tab && rank != .None && item_rank(&item, query) == rank {
+				match_add(index)
+				g_found += 1
+			}
+		}
+	}
+}
+
+match_add :: proc "contextless" (match: int) {
+	g_matches[g_list.count] = match
+	g_list.count += 1
+}
+
+// How well an item fits what was typed, the best first.
+Rank :: enum {
+	Name_Begins,
+	Other_Begins, // what kind it is, or what it does
+	Name_Has,
+	Other_Has,
+	None,
+}
+
+item_rank :: proc "contextless" (item: ^Item, query: string) -> Rank {
+	name := fmt.find_fold(item_name(item), query)
+	category, about := -1, -1
+	if item.tab == .Apps && !g_wallpapers {
+		category = fmt.find_fold(tool.category_names[item.category], query)
+		about = fmt.find_fold(item.about, query)
+	}
+	switch {
+	case name == 0:                   return .Name_Begins
+	case category == 0 || about == 0: return .Other_Begins
+	case name > 0:                    return .Name_Has
+	case category > 0 || about > 0:   return .Other_Has
+	}
+	return .None
+}
+
+// Whether the list is in categories: as long as nothing is typed.
+has_sections :: proc "contextless" () -> bool {
+	return g_tab == .Apps && !g_wallpapers && g_query.count == 0
+}
+
+is_header :: proc "contextless" (row: int) -> bool {
+	return row < g_list.count && g_matches[row] >= HEADER
+}
+
+// Goes on from the title of a category, which cannot be picked. Below each there is an app.
+header_leave :: proc "contextless" (way: int) {
+	if is_header(g_list.picked) {
+		g_list.picked += -1 if way < 0 && g_list.picked > 0 else 1
+	}
+	if g_list.picked == 1 && is_header(0) {
+		g_list.top = 0 // the first title is in sight again
 	}
 }
 
@@ -173,9 +252,16 @@ key_handle :: proc "contextless" (key: keys.Key) {
 			tab_show(Tab((int(g_tab) + 1) % len(Tab)))
 		}
 	case:
-		if !ui.list_key(&g_list, key, letters = false) && ui.field_key(&g_query, key) {
+		before := g_list.picked
+		switch {
+		case has_sections() && key == 'j': ui.list_move(&g_list, 1)
+		case has_sections() && key == 'k': ui.list_move(&g_list, -1)
+		case ui.list_key(&g_list, key, letters = false):
+		case ui.field_key(&g_query, key):
 			matches_find()
+			return
 		}
+		header_leave(g_list.picked - before)
 	}
 }
 
@@ -185,7 +271,7 @@ tab_show :: proc "contextless" (tab: Tab) {
 }
 
 choose :: proc "contextless" () {
-	if g_list.picked >= g_list.count {
+	if g_list.picked >= g_list.count || is_header(g_list.picked) {
 		return
 	}
 	item := &g_items[g_matches[g_list.picked]]
@@ -241,9 +327,21 @@ view_draw :: proc "contextless" () {
 		empty := area
 		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG or JPEG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
 	}
+	before := g_list.picked
 	rows, click := ui.list(&g_ui, area, &g_list)
+	if is_header(g_list.picked) {
+		if click != .None {
+			g_list.picked, click = before, .None
+		}
+		header_leave(1) // the wheel can lead to one too
+	}
 	for row, index in ui.list_row(&rows) {
-		item_draw(row, &g_items[g_matches[index]])
+		if is_header(index) {
+			draw.fill(g_ui.surface, {area.x, row.y, row.x + row.w - area.x, row.h}, theme.BG) // no light under the pointer
+			ui.label(&g_ui, row, tool.category_names[tool.Category(g_matches[index] - HEADER)], theme.ACCENT)
+		} else {
+			item_draw(row, &g_items[g_matches[index]])
+		}
 	}
 	tab := status_draw(status)
 	app.frame_end(&g_ui)
@@ -268,6 +366,11 @@ item_draw :: proc "contextless" (row: draw.Rect, item: ^Item) {
 	for i in 0 ..< len(name) {
 		text[i] = fmt.lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
 	}
+	if item.about != "" {
+		ui.label(&g_ui, draw.split_left(&row, ui.columns(&g_ui, ABOUT_COLUMN)), string(text[:len(name)]))
+		ui.label(&g_ui, row, item.about, theme.MUTED_HI)
+		return
+	}
 	ui.label(&g_ui, row, string(text[:len(name)]))
 }
 
@@ -281,8 +384,8 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (tab: Tab) {
 		return
 	}
 	count: ui.Phrase
-	ui.phrase_number(&count, u64(g_list.count))
-	ui.phrase_add(&count, " match" if g_list.count == 1 else " matches")
+	ui.phrase_number(&count, u64(g_found))
+	ui.phrase_add(&count, " match" if g_found == 1 else " matches")
 	ui.label(&g_ui, draw.split_right(&r, ui.columns(&g_ui, 12)), ui.phrase_text(&count), theme.MUTED_HI, .Right)
 	if g_wallpapers {
 		ui.label(&g_ui, r, "Wallpapers", theme.ACCENT)

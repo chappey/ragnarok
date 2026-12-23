@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `snake`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `snake`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`.
 - **5.13 Left out:** Animations, alpha transparency, floating windows, and user config files.
@@ -295,7 +295,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 22 Tool & App Registry: `userspace/lib/tool`
 
 - **22.1 Separation:** Tools have no window and emit plain text; apps own a window (Architecture, "Tools vs. Apps").
-- **22.2 Single source of truth:** Each tool/app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities.
+- **22.2 Single source of truth:** Each tool/app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities, and each app a `Category` for the launcher (`System`, `Utilities`, `Media`, `Games`; `Programs` is for those in `/programs` on other volumes).
 - **22.3 Tool kinds:** `Stream` (pipe filter in `tools`), `Builtin` (executed by the terminal/runner), and `Prompt` (interactive terminal state such as `cd`, `help`, `run`, `exit`).
 - **22.4 Metadata, not authority:** Required capability flags tell runners what to request; they never bypass Security 3.1 or 3.14.
 - **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Tools with zero defined options treat leading `-` arguments as plain text.
