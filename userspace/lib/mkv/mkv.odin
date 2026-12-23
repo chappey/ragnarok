@@ -19,6 +19,8 @@ STEPS_PACKET :: 1 << 13 // our choice: elements between two packets
 @(private)
 STEPS_SEEK :: 1 << 13 // our choice: elements that a search without cues looks at
 @(private)
+STEPS_MEASURE :: 1 << 17 // our choice: elements looked at in a file that does not say how long it is: some hours of it
+@(private)
 TIME_MOST :: 1 << 62 // our choice: nanoseconds, some 146 years, and bytes of a file
 @(private)
 TICK_MOST :: 1 << 40 // our choice: nanoseconds, some 18 minutes
@@ -187,8 +189,98 @@ open :: proc "contextless" (d: ^Demuxer, read: Read, user_ptr: rawptr, size: u64
 	if track_first(d, .Other) < 0 {
 		return .No_Tracks
 	}
-	d.at = d.first
+	if d.duration_ns == 0 && d.cue_count == 0 {
+		clusters_measure(d)
+	}
+	d.at, d.in_cluster, d.frame, d.frame_count = d.first, false, 0, 0
 	return .None
+}
+
+/*
+Finds the duration and the cues of a file that has neither, as one that was written while it was recorded, by going
+from cluster to cluster up to the first keyframe in each, and through all of the last one. If a cluster does not say
+where it ends, or if there are too many, the file stays as it is.
+*/
+@(private)
+clusters_measure :: proc "contextless" (d: ^Demuxer) {
+	lead := track_lead(d)
+	spread: Spread
+	left := STEPS_MEASURE
+	last: Element
+	end_us := u64(0)
+	segment_end := d.segment_end
+	defer d.segment_end = segment_end
+
+	w := Walk{at = d.first, end = segment_end}
+	for left > 0 && w.at < segment_end {
+		d.steps = left
+		e, ok := element_next(d, &w)
+		left = d.steps - 1
+		if !ok {
+			break // the file was cut off there
+		}
+		if e.id != CLUSTER {
+			continue
+		}
+		if e.end == UNKNOWN {
+			left = 0
+			break
+		}
+		last = e
+		d.segment_end = e.end // so that the packets end there too
+		cluster_enter(d, e)
+		for d.frame, d.frame_count = 0, 0; left > 0; {
+			p, status := next_packet(d)
+			left -= STEPS_PACKET - d.steps + 1
+			if status == .End {
+				break
+			}
+			if status == .Ok && p.track == lead && p.keyframe {
+				cue := Cue{p.pts_us * 1000, e.start}
+				if spread.count > 0 && cue.time_ns <= d.cues[spread.count - 1].time_ns {
+					break // as in cues_read
+				}
+				if at, room := spread_next(&spread, d.cues[:]); room {
+					d.cues[at] = cue
+				}
+				break
+			}
+		}
+	}
+	if last.id == CLUSTER {
+		d.segment_end = last.end
+		cluster_enter(d, last)
+		for d.frame, d.frame_count = 0, 0; left > 0; {
+			p, status := next_packet(d)
+			left -= STEPS_PACKET - d.steps + 1
+			if status == .End {
+				break
+			}
+			if status == .Ok {
+				end_us = max(end_us, p.pts_us + packet_us(&d.tracks[p.track], p.size))
+			}
+		}
+	}
+	if left > 0 {
+		d.duration_ns = min(end_us, TIME_MOST / 1000) * 1000
+		d.cue_count = spread.count
+	}
+}
+
+// How long a packet takes, or 0 if only its codec knows.
+@(private)
+packet_us :: proc "contextless" (t: ^Track, size: u64) -> u64 {
+	if t.codec == .Pcm && t.depth >= 8 {
+		return min(size, 1 << 40) / u64(t.channels * t.depth / 8) * 1_000_000 / u64(t.rate)
+	}
+	return t.frame_ns / 1000
+}
+
+// The track that cues are for: that of the picture if there is one.
+@(private)
+track_lead :: proc "contextless" (d: ^Demuxer) -> int {
+	lead := track_first(d, .Video)
+	return lead if lead >= 0 else track_first(d, .Other)
 }
 
 // The first track of that kind with a codec that we know, or of any kind for .Other. -1 if there is none.
@@ -359,14 +451,11 @@ audio_read :: proc "contextless" (d: ^Demuxer, head: Element, t: ^Track) -> Erro
 	return w.error
 }
 
-// The places of one track: that of the picture if there is one. They are only a help, so whatever is wrong
+// The places of one track. They are only a help, so whatever is wrong
 // with them ends them. RFC 9559, 5.1.5, 22
 @(private)
 cues_read :: proc "contextless" (d: ^Demuxer, head: Element) {
-	wanted := track_first(d, .Video)
-	if wanted < 0 {
-		wanted = track_first(d, .Other)
-	}
+	wanted := track_lead(d)
 	if wanted < 0 {
 		return
 	}

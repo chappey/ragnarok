@@ -11,7 +11,7 @@ But how long all is, and where the cues are, stands in front. So there are two w
             mux_packet, so nobody has to read the packets yet. The second writes a file with all sizes, the duration
             and cues. For whoever knows the packets beforehand: a copy of a file, or a recording that is in memory.
   as it comes  Only the second pass. The segment has an unknown size (RFC 8794, 6.2), and there is no duration and
-            no cue. For a recording without an end in sight. A search has to go from cluster to cluster.
+            no cue. For a recording without an end in sight. `open` finds both out by going from cluster to cluster.
 
 Clusters always say how long they are, as one is kept in memory of the caller until it is whole. RFC 9559
 */
