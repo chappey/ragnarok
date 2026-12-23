@@ -13,7 +13,7 @@ g_line: [LINE_MOST]u32
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
 	if g_overlay < 0 && g_menu == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
-		if compose_window_only(r) {
+		if compose_tile_only(r) {
 			return
 		}
 	}
@@ -34,11 +34,18 @@ compose :: proc "contextless" (part: Rect) {
 	}
 }
 
-// Fast path when a dirty rect lies entirely inside one opaque tiled window.
-compose_window_only :: proc "contextless" (r: Rect) -> bool {
+// Fast path when a dirty rect lies entirely inside one opaque tiled window, or on the border of one.
+compose_tile_only :: proc "contextless" (r: Rect) -> bool {
 	for wr, w in g_rect {
-		if g_where[w] != g_workspace || draw.intersect(wr, r) != r {
+		if g_where[w] != g_workspace || draw.is_empty(wr) || draw.intersect(draw.inset(wr, -BORDER), r) != r {
 			continue
+		}
+		if draw.is_empty(draw.intersect(wr, r)) {
+			draw.fill(draw.surface(g_pixels, int(g_known.pitch), g_screen.w, g_screen.h), r, border_color(w))
+			return true
+		}
+		if draw.intersect(wr, r) != r {
+			return false
 		}
 		t := g_windows[w].shared
 		if t == nil {
@@ -82,6 +89,10 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	}
 }
 
+border_color :: proc "contextless" (w: int) -> u32 {
+	return theme.ACCENT if w == key_window() else theme.BORDER
+}
+
 // A window and the border around it.
 window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
 	r := g_rect[w]
@@ -89,7 +100,7 @@ window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
 	if draw.is_empty(r) || draw.is_empty(draw.intersect(around, to.clip)) {
 		return
 	}
-	color := theme.ACCENT if w == key_window() else theme.BORDER
+	color := border_color(w)
 	if radius > 0 {
 		draw.rounded_rect(to, around, radius, color)
 	} else {
