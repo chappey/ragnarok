@@ -24,10 +24,12 @@ World :: struct {
 
 g_world: World
 
-// `fresh` is for a new game, and after a death: the player has nothing but a pistol.
+// `fresh` is for a new game, and after a death: the player has nothing but a pistol. So has one who died on the way
+// out of the last level.
 level_open :: proc "contextless" (episode, map_number: int, skill: Skill, seed: u64, fresh: bool) {
+	is_fresh := fresh || !player_lives()
 	health := i32(100)
-	if thing := dsa.pool_get(&g_things, g_player.thing); thing != nil && !fresh {
+	if thing := dsa.pool_get(&g_things, g_player.thing); thing != nil && !is_fresh {
 		health = thing.health
 	}
 	level_load(episode, map_number)
@@ -35,7 +37,7 @@ level_open :: proc "contextless" (episode, map_number: int, skill: Skill, seed: 
 	g_world = {skill = skill, random = {seed}}
 	things_open()
 	specials_open()
-	if fresh {
+	if is_fresh {
 		player_new()
 	} else {
 		player_leave()
