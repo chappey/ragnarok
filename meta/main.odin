@@ -290,7 +290,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		{name = "MUSIC", children = music},
 	})
 	append(&programs, Node{name = "MANIFEST", data = list})
-	// Under another name first, so that a machine that still runs keeps what it started from.
+	// Under another name first, so that nobody ever finds half of one.
 	NEW :: SYSTEM_IMAGE + ".new"
 	write_image(NEW, {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
@@ -299,7 +299,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		{name = "MUSIC", children = music},
 	})
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
-		fail("cannot replace %s, perhaps because a machine still runs from it: %v", SYSTEM_IMAGE, err)
+		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
 	}
 }
 
@@ -346,7 +346,7 @@ port_read :: proc(text: string) -> int {
 }
 
 // Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
-// takes what is there. The disk of the system is never written, so any number of machines can share it.
+// takes what is there.
 prepare_vm :: proc(o: Options, debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
 	files := o.files if o.files != "" else "build/empty.img" if o.ephemeral else FILES_IMAGE
@@ -358,11 +358,19 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 			fail("there is no %s", files)
 		}
 	} else {
+		if host_is_written(files) {
+			fail("another machine writes to %s; add --ephemeral, or --files=<path> for a disk of its own", files)
+		}
 		key, stays := key_open()
 		build_kernel(debug)
 		build_image(&key, stays)
 	}
 	files_image_make(files)
+	// Its own copy, so that the next build can replace the image while this machine runs.
+	system := fmt.tprintf("%s/ragnarok.img", vm_folder())
+	if err := os.copy_file(system, SYSTEM_IMAGE); err != nil {
+		fail("cannot copy %s: %v", SYSTEM_IMAGE, err)
+	}
 	rpc: []string
 	if o.rpc != 0 {
 		rpc = concat({
@@ -376,7 +384,7 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 		"-device", iommu_option(qemu),
 		"-nodefaults", "-device", "virtio-vga,disable-legacy=on,iommu_platform=on", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
-		"-drive", "if=none,id=disk,format=raw,snapshot=on,file=" + SYSTEM_IMAGE,
+		"-drive", fmt.tprintf("if=none,id=disk,format=raw,snapshot=on,file=%s", system),
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
 		"-drive", fmt.tprintf("if=none,id=files,format=raw,snapshot=%s,file=%s", "on" if o.ephemeral else "off", strings.join(strings.split(files, ","), ",,")),
 		"-device", "nvme,serial=RAGNAROK1,drive=files,mqes=31",
@@ -391,10 +399,16 @@ vm :: proc(o: Options, extra: ..[]string) {
 	vm_run(concat(prepare_vm(o), concat(..extra)))
 }
 
-// QEMU puts what it is to forget into files, which it leaves behind on Windows. So it gets a folder for them.
-vm_run :: proc(command: []string) {
+// What the machine of this process needs only while it runs.
+vm_folder :: proc() -> string {
 	folder := fmt.tprintf("build/vm-%d", os.get_pid())
 	os.make_directory_all(folder)
+	return folder
+}
+
+// QEMU puts what it is to forget into files, which it leaves behind on Windows. So they go to our folder.
+vm_run :: proc(command: []string) {
+	folder := vm_folder()
 	environment, env_err := os.environ(context.allocator)
 	path, path_err := os.get_absolute_path(folder, context.allocator)
 	if env_err != nil || path_err != nil {

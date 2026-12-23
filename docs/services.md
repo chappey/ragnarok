@@ -310,7 +310,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.7 Privilege boundary:** `bridge` delegates all launching to `init` and parses only JSON; it never parses images, files, or network packets itself.
 - **24.8 `lib:json`:** Zero-allocation RFC 8259 validator/cursor. Validates the full input upfront (strict UTF-8, no lone surrogates, max nesting depth 32), reads values in place, leaves duplicate-key policy to callers, and parses only unsigned whole numbers below $2^{53}$ (the subset `bridge` needs).
 - **24.9 Left out:** Synthetic key/mouse injection, concurrent requests, unsolicited server events, and delegating `Launch` or `Clipboard`.
-- **24.10 Parallel ephemeral VMs:** Build once (`odin run meta` + `odin build meta -out:build/rk.exe`), then run as many isolated headless instances as needed on separate `--rpc=<port>` ports (Drivers 13.4). Send `halt` over COM1 to shut down. On Windows, stop running VMs before rebuilding the disk image.
+- **24.10 Parallel ephemeral VMs:** Build once (`odin run meta` + `odin build meta -out:build/rk.exe`), then run as many isolated headless instances as needed on separate `--rpc=<port>` ports (Drivers 13.4). Send `halt` over COM1 to shut down. Rebuilding while VMs run is fine: each has its own copy of the system.
 
 ```
 odin run meta

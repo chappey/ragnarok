@@ -19,6 +19,11 @@ FIRMWARE :: []string{
 // There a program that runs can be replaced.
 host_step_aside :: proc() {}
 
+// QEMU locks the disks that it writes to by itself there.
+host_is_written :: proc(path: string) -> bool {
+	return false
+}
+
 host_check_build :: proc() {
 	for tool in ([]string{"odin", NASM, LLD_LINK}) {
 		if find_on_path(tool) == "" {

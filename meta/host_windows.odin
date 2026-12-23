@@ -3,6 +3,7 @@ package meta
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/windows"
 import "core:time"
 
 // Both ship with the compiler
@@ -26,6 +27,16 @@ host_step_aside :: proc() {
 			os.remove_all(file.fullpath)
 		}
 	}
+}
+
+// Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.
+host_is_written :: proc(path: string) -> bool {
+	file := windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, nil)
+	if file == windows.INVALID_HANDLE_VALUE {
+		return windows.GetLastError() == windows.ERROR_SHARING_VIOLATION
+	}
+	windows.CloseHandle(file)
+	return false
 }
 
 // The QEMU installer does not add itself to PATH.
