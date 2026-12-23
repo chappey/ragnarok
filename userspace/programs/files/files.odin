@@ -15,6 +15,7 @@ Mode :: enum {
 	Make_Folder,
 	Rename,
 	Remove,
+	Unpack,
 }
 
 g_mode: Mode
@@ -33,14 +34,14 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		due, idle := false, true
 		for event, key in app.next() {
 			idle = false
-			if g_mode != .List && g_mode != .Remove && (event.kind == .Button || event.kind == .Wheel) {
+			if g_mode != .List && g_mode != .Remove && g_mode != .Unpack && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about the entry that is picked now
 			}
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Key && event.down {
 				key_take(key)
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
-				ui.list_key(&g_list, key)
+				ui.list_key(list_now(), key)
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -54,6 +55,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if due || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
+		if unpack_follow() { // what a drawing may have learned
+			view_draw()
+		}
 		app.wait()
 	}
 }
@@ -62,12 +66,22 @@ key_take :: proc "contextless" (key: keys.Key) {
 	if key == 0 {
 		return
 	}
+	if g_unpacks {
+		if key == keys.ESCAPE || key == 'q' {
+			unpack_stop()
+		}
+		return
+	}
 	g_message_count = 0
 	if g_mode != .List {
 		line_key(key)
 		return
 	}
-	if ui.list_key(&g_list, key) {
+	if ui.list_key(list_now(), key) {
+		return
+	}
+	if g_archive_memory != nil {
+		archive_key(key)
 		return
 	}
 	switch key {
@@ -100,9 +114,13 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 }
 
+list_now :: proc "contextless" () -> ^ui.List {
+	return &g_archive_list if g_archive_memory != nil else &g_list
+}
+
 line_key :: proc "contextless" (key: keys.Key) {
-	if g_mode == .Remove {
-		remove_answer(ui.dialog_key(key))
+	if g_mode == .Remove || g_mode == .Unpack {
+		dialog_answer(ui.dialog_key(key))
 		return
 	}
 	line := &g_filter if g_mode == .Filter else &g_input
@@ -129,11 +147,16 @@ line_key :: proc "contextless" (key: keys.Key) {
 	}
 }
 
-remove_answer :: proc "contextless" (answer: ui.Answer) {
+dialog_answer :: proc "contextless" (answer: ui.Answer) {
+	mode := g_mode
 	if answer != .None {
 		g_mode = .List
 	}
 	if answer == .Yes {
-		picked_remove()
+		if mode == .Unpack {
+			unpack_begin()
+		} else {
+			picked_remove()
+		}
 	}
 }

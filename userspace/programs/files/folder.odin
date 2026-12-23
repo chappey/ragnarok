@@ -242,6 +242,7 @@ file_open :: proc "contextless" (path: string) {
 		program_start("imgview", path)
 	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav") || fmt.ends_fold(path, ".mkv"): program_start("play", path)
 	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
+	case fmt.ends_fold(path, ".zip"):                                 archive_open(path)
 	case:                                                             program_start("edit", path)
 	}
 }

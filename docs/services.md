@@ -311,7 +311,8 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement; `doom` and `imgview` also get the folder that the file is in, to save games and to go on to the next picture.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
-- **23.5 Left out:** Copy, move across folders, multi-select (use `cp`/`mv` in `terminal`).
+- **23.5 Archives:** Opening a `.zip` lists what is in it, with the packed and the real size (7.10). `x` unpacks it, after a question, into a new folder beside it that has its name, or its name and a number if there is something of that name already. `unzip` does that as a program of its own, which gets the archive and that folder and nothing else, while `files` counts what it has done; Escape stops it. The folder goes away again if nothing came into it.
+- **23.6 Left out:** Opening or unpacking single files of an archive, copy, move across folders, multi-select (use `cp`/`mv` in `terminal`).
 
 ## 24 Host Bridge & JSON: `userspace/programs/bridge` and `userspace/lib/json`
 

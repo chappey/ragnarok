@@ -15,20 +15,52 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
-	if g_mode == .Remove {
+	if g_mode == .Remove || g_mode == .Unpack {
 		ui.dialog_begin(&g_ui)
 	}
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
 	title := ui.panel(&g_ui, draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING), theme.SURFACE)
 	if g_at == TOP {
 		ui.label(&g_ui, title, "Folders", theme.MUTED_HI)
+	} else if g_archive_memory != nil {
+		path, _ := path_join(ui.field_text(&g_archive_name))
+		ui.label(&g_ui, title, path_full(g_at, path), theme.ACCENT, .Tail)
 	} else {
 		ui.label(&g_ui, title, path_full(g_at, path_now()), theme.ACCENT, .Tail)
 	}
 	draw.split_top(&area, theme.GAP_OUT)
 	status_draw(ui.status_bar(&g_ui, &area))
-	head := ui.line_take(&g_ui, &area) if g_at != TOP else {}
-	rows, click := ui.list(&g_ui, area, &g_list)
+	click: ui.Click
+	if g_archive_memory != nil {
+		archive_draw(&area)
+	} else {
+		click = folder_draw(&area)
+	}
+	answer: ui.Answer
+	#partial switch g_mode {
+	case .Remove:
+		entry := picked_entry()
+		answer = ui.dialog(&g_ui, "Delete this folder?" if entry.is_folder else "Delete this file for good?", ui.field_text(&entry.name), "Delete (y)")
+	case .Unpack:
+		answer = ui.dialog(&g_ui, "Unpack all into a new folder?", ui.field_text(&g_unpack_name), "Unpack (y)")
+	}
+	app.frame_end(&g_ui)
+	if answer != .None {
+		dialog_answer(answer)
+		view_draw()
+	}
+	if click != .None {
+		g_message_count = 0
+		if click == .Again {
+			picked_open()
+		}
+		view_draw()
+	}
+}
+
+folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
+	head := ui.line_take(&g_ui, area) if g_at != TOP else {}
+	rows, click := ui.list(&g_ui, area^, &g_list)
 	for row, index in ui.list_row(&rows) {
 		entry_draw(row, &g_entries[g_shown[index]])
 	}
@@ -39,23 +71,7 @@ view_draw :: proc "contextless" () {
 		ui.label(&g_ui, size, "Size", theme.MUTED_HI, .Right)
 		ui.label(&g_ui, date, "Changed (UTC)", theme.MUTED_HI, .Right)
 	}
-	answer: ui.Answer
-	if g_mode == .Remove {
-		entry := picked_entry()
-		answer = ui.dialog(&g_ui, "Delete this folder?" if entry.is_folder else "Delete this file for good?", ui.field_text(&entry.name), "Delete (y)")
-	}
-	app.frame_end(&g_ui)
-	if answer != .None {
-		remove_answer(answer)
-		view_draw()
-	}
-	if click != .None {
-		g_message_count = 0
-		if click == .Again {
-			picked_open()
-		}
-		view_draw()
-	}
+	return click
 }
 
 // Takes the columns behind the name off a row, as far as there is room.
@@ -103,7 +119,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove: list_status_draw(r)
+	case .List, .Remove, .Unpack: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g_filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
@@ -115,6 +131,10 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 list_status_draw :: proc "contextless" (r: draw.Rect) {
 	if g_message_count > 0 {
 		ui.label(&g_ui, r, string(g_message[:g_message_count]), theme.ERR)
+		return
+	}
+	if g_archive_memory != nil {
+		archive_status_draw(r)
 		return
 	}
 	rest := r

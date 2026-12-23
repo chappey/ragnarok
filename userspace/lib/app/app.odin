@@ -30,6 +30,8 @@ g_sound: ^ipc.Audio_Stream // nil: this program has none, or the machine
 g_sound_peer: sys.Handle
 g_net: ^ipc.Net_Channel // the same
 g_net_peer: sys.Handle
+g_feed, g_drain: ipc.Pipe_End // of the last program that this one started with Pipes: its input and its output
+g_awaited: u32 // the request that started a program, set by whoever wants to know its end: 0 once that has come
 g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
@@ -66,8 +68,13 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 @(private)
 messages_read :: proc "contextless" () {
 	for m in ipc.message_pop() {
-		if m.kind == .Ended && m.failed {
-			g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
+		if m.kind == .Ended {
+			if m.id == g_awaited {
+				g_awaited = 0
+			}
+			if m.failed {
+				g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
+			}
 		}
 		if m.kind != .Connect {
 			continue
@@ -76,6 +83,8 @@ messages_read :: proc "contextless" () {
 		case .Window: ipc.window_open(m)
 		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Net:    g_net, g_net_peer = ipc.connect(ipc.Net_Channel, m), m.peer
+		case .Output: ipc.pipe_open(&g_feed, m)
+		case .Input:  ipc.pipe_open(&g_drain, m)
 		case .Files:
 			if g_folder_count < len(g_folders) {
 				f := &g_folders[g_folder_count]
