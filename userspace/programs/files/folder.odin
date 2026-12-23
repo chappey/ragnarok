@@ -300,13 +300,22 @@ program_start :: proc "contextless" (program, path: string, folder := false, at 
 	ipc.run_begin(grants if app.g_sound != nil else grants - {.Audio})
 	ipc.run_add(program)
 	files := &app.g_folders[at].files
-	fits := ipc.run_give(files, path, folder)
+	fits := ipc.run_give(files, path, folder, entry.reads)
 	if len(entry.args) > 1 && entry.args[1].type == .Folder {
 		slash := len(path)
 		for slash > 0 && path[slash - 1] != '/' {
 			slash -= 1
 		}
 		fits &&= ipc.run_give(files, path[:max(slash - 1, 0)], true)
+	}
+	if entry.makes != "" {
+		first: ^app.Folder
+		for &f in app.g_folders[:app.g_folder_count] {
+			if f.writable && f.root_count == 0 && (first == nil || f.volume < first.volume) {
+				first = &f
+			}
+		}
+		fits &&= first == nil || ipc.run_give_made(&first.files, entry.makes)
 	}
 	if !fits {
 		message_set("The path is too long")

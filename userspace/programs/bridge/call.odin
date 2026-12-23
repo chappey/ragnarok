@@ -179,7 +179,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 
 // Adds a file or folder to the request to init, by our connection to its volume. The path has to begin at
 // the top of one, and can only lead down from there. Security 3.3
-path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
+path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only := false) -> bool {
 	text, ok := json.text_read(path, g_word[:])
 	if !ok {
 		return refuse("A path is a string of at most 1 KiB")
@@ -207,7 +207,7 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 				}
 				folder = bool(f.channel.is_directory)
 			}
-			return ipc.run_give(&f, below, folder) || refuse(TOO_LONG)
+			return ipc.run_give(&f, below, folder, read_only) || refuse(TOO_LONG)
 		}
 	}
 	return refuse("There is no volume for ", text)

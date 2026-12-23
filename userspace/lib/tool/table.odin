@@ -514,7 +514,9 @@ apps := [?]App {
 		about    = "play a FLAC, WAV or MKV file, or all in a folder",
 		category = .Media,
 		args     = {{"path", .Either, .One, false}},
-		grants   = {.Audio, .Read_Only},
+		grants   = {.Audio},
+		makes    = "videos",
+		reads    = true,
 	},
 	{
 		name     = "read",

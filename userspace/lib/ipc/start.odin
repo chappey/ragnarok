@@ -404,6 +404,12 @@ run_give :: proc "contextless" (f: ^Files, path: string, folder := false, read_o
 }
 #assert(FILE_MARK == 1 && FOLDER_MARK == 2 && FILE_READ_MARK == 3 && FOLDER_READ_MARK == 4)
 
+// The same for a folder at the top of a whole volume, which is made if it is not there.
+run_give_made :: proc "contextless" (f: ^Files, folder: string) -> bool {
+	fs_call(f, .Make_Directory, folder) // if that fails, so does the use of it
+	return run_give(f, folder, folder = true)
+}
+
 @(private)
 run_put :: proc "contextless" (parts: ..string) -> bool {
 	r := &g_start.request

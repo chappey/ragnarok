@@ -77,13 +77,16 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		ipc.run_add(name)
 		for arg in app.args {
 			if _, path, there := json.next(&each); there {
-				path_give(path, arg.type) or_return
+				path_give(path, arg.type, app.reads) or_return
 			} else if arg.count != .Optional || !volume_give() {
 				return refuse(name, " needs a ", arg.name)
 			}
 		}
 		if _, _, more := json.next(&each); more {
 			return refuse("Those are too many args for ", name)
+		}
+		if app.makes != "" && volume_first() != nil && !ipc.run_give_made(volume_first(), app.makes) {
+			return refuse(TOO_LONG)
 		}
 	} else {
 		ipc.run_begin(flags)
@@ -122,13 +125,18 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 
 // An app that wants a folder and was given none gets the first volume that is ours, as from the prompt.
 volume_give :: proc "contextless" () -> bool {
-	first: ^ipc.Files
+	first := volume_first()
+	return first != nil && ipc.run_give(first, "", folder = true)
+}
+
+// The first one that can be written.
+volume_first :: proc "contextless" () -> (first: ^ipc.Files) {
 	for &f in g_files {
 		if f.channel != nil && f.writable && (first == nil || f.volume < first.volume) {
 			first = &f
 		}
 	}
-	return first != nil && ipc.run_give(first, "", folder = true)
+	return
 }
 
 stop :: proc "contextless" (params: []json.Value) -> bool {

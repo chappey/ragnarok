@@ -175,7 +175,19 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	ipc.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
 	ipc.run_add(app.name)
 	for arg, i in app.args {
-		if !(run_path(args[i], arg.type) if i < len(args) else run_path("", .Folder)) {
+		if !(run_path(args[i], arg.type, app.reads) if i < len(args) else run_path("", .Folder)) {
+			return
+		}
+	}
+	if app.makes != "" {
+		first: ^Reach
+		for &r in g_files {
+			if r.channel != nil && r.writable && r.root_count == 0 && (first == nil || r.volume < first.volume) {
+				first = &r
+			}
+		}
+		if first != nil && !ipc.run_give_made(&first.files, app.makes) {
+			error_write("That is too long\n")
 			return
 		}
 	}

@@ -31,8 +31,16 @@ view_draw :: proc "contextless" () {
 		stage_draw(ui.panel(c, draw.split_top(&area, stage), theme.SURFACE))
 		draw.split_top(&area, theme.GAP_OUT)
 	}
-	if g_message != "" {
-		ui.label(c, draw.split_bottom(&area, line), g_message, theme.WARN)
+	if g_clip != nil {
+		p: ui.Phrase
+		cut := &g_clip.cut
+		ui.phrase_add(&p, "Saving ", clip_name(), "  ")
+		ui.phrase_number(&p, (cut.at_us - cut.from_us) * 100 / max(cut.to_us - cut.from_us, 1))
+		ui.phrase_add(&p, "%  Esc stop")
+		ui.label(c, draw.split_bottom(&area, line), ui.phrase_text(&p), theme.ACCENT)
+		draw.split_bottom(&area, theme.GAP_OUT)
+	} else if g_message != "" || g_note.count > 0 {
+		ui.label(c, draw.split_bottom(&area, line), g_message if g_message != "" else ui.phrase_text(&g_note), theme.WARN if g_message != "" else theme.OK)
 		draw.split_bottom(&area, theme.GAP_OUT)
 	}
 	click := ui.Click.None
@@ -156,6 +164,12 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 			place_set(to)
 		}
 	}
+	for mark, side in g_marks { // the part between them stands out
+		if mark.set && end != 0 {
+			x := row.x + int(min(mark.place, end) * u64(row.w) / end)
+			draw.fill(c.surface, {clamp(x, row.x, row.x + row.w - theme.GAP_IN), row.y, theme.GAP_IN, row.h}, theme.OK if side == 0 else theme.ERR)
+		}
+	}
 	time_text(&left, place)
 	if end != 0 {
 		time_text(&right, end)
@@ -185,7 +199,7 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 		}
 		draw.split_right(&r, theme.GAP_OUT)
 	}
-	for hint in ([?]string{" h l 5 s ", " + - volume ", " q quit "}) {
+	for hint in ([?]string{" [ ] part  x save it " if video_shown() else "", " h l 5 s ", " + - volume ", " q quit "}) {
 		if r.w >= ui.columns(c, len(hint)) {
 			ui.label_next(c, &r, hint, theme.MUTED)
 		}

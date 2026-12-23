@@ -37,6 +37,10 @@ path_of :: proc "contextless" (p: ^Path) -> string {
 queue_read :: proc "contextless" () {
 	for given in 0 ..< app.g_folder_count {
 		f := &app.g_folders[given].files
+		if f.writable && given > 0 && given == app.g_folder_count - 1 { // all others are only to read
+			g_clips = f
+			continue
+		}
 		if error := ipc.fs_call(f, .Open); error != .None {
 			g_message = ipc.fs_error_text(error)
 		} else if f.channel.is_directory {

@@ -4,8 +4,8 @@ Plays FLAC, WAV and Matroska files: those it was given, and all in the folders i
   play.odin    keys, and what plays at which place
   queue.odin   finding the files
   source.odin  samples of any file, and the stream to the mixer
-  wave.odin    WAV files
   video.odin   Matroska files, and their pictures
+  clip.odin    a part of a video as a new file
   view.odin    the window
 */
 package play
@@ -61,7 +61,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				view_draw()
 			}
 		}
-		more := sound_feed(PORTION)
+		if g_clip != nil {
+			clip_step()
+			due |= g_clip == nil || ipc.now_us() >= drawn + PICTURE_US
+		}
+		more := sound_feed(PORTION) || g_clip != nil
 		now := ipc.now_us()
 		moving := g_playing && video_shown()
 		if moving && !(more && sound_low()) {
@@ -90,7 +94,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 }
 
 key_take :: proc "contextless" (key: keys.Key) {
-	g_message = ""
+	if g_clip != nil {
+		if key == keys.ESCAPE {
+			clip_drop("Stopped, and nothing was saved")
+		}
+		return
+	}
+	g_message, g_note = "", {}
 	if ui.list_key(&g_list, key) {
 		return
 	}
@@ -103,6 +113,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'l', keys.RIGHT: place_move(1)
 	case '+', '=':        volume_set(g_volume + VOLUME_STEP)
 	case '-':             volume_set(g_volume - VOLUME_STEP)
+	case '[':             mark_set(0)
+	case ']':             mark_set(1)
+	case 'x':             clip_begin()
 	case 'q', keys.ESCAPE:
 		if g_playing {
 			ipc.audio_take_back(app.g_sound)
@@ -211,6 +224,7 @@ track_open :: proc "contextless" (index: int) -> (wrong: string) {
 		g_list.picked = index
 	}
 	g_now, g_place = index, 0
+	g_marks = {}
 	wrong = source_open(&g_tracks[index])
 	g_ready = wrong == ""
 	g_tracks[index].damaged = !g_ready
