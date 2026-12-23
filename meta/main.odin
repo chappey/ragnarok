@@ -203,7 +203,7 @@ build_kernel :: proc(debug := false) {
 	build_programs(PROGRAMS)
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
-	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet_packages()}, {"-debug"} if debug else {}))
+	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet_packages()}, {"-debug"} if debug else {"-o:speed"}))
 	run({
 		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
 		"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
