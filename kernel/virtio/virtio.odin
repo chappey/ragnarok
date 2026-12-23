@@ -45,8 +45,8 @@ Used :: struct {
 Queue :: struct {
 	number:      u16,
 	size:        u16, // descriptors
-	given:       u16, // count of what the device got, as it counts them
-	taken:       u16,
+	submitted:   u16, // count of what the device got, as it counts them
+	reaped:      u16,
 	doorbell:    u64,
 	descriptors: [^]Descriptor,
 	available:   [^]u16, // flags, index, ring
@@ -182,10 +182,10 @@ queue_open :: proc "contextless" (d: ^Device, number, size: u16) -> (q: Queue, o
 }
 
 // Lends the device what a descriptor leads to. It looks at the next notify.
-give :: proc "contextless" (q: ^Queue, head: u16) {
-	q.available[2 + q.given & (q.size - 1)] = head
-	q.given += 1
-	intrinsics.atomic_store_explicit(&q.available[1], q.given, .Release)
+queue_submit :: proc "contextless" (q: ^Queue, head: u16) {
+	q.available[2 + q.submitted & (q.size - 1)] = head
+	q.submitted += 1
+	intrinsics.atomic_store_explicit(&q.available[1], q.submitted, .Release)
 }
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1570002
@@ -194,11 +194,11 @@ notify :: proc "contextless" (q: ^Queue) {
 }
 
 // Something the device is done with. Whether it was lent at all is for the driver to check.
-take :: proc "contextless" (q: ^Queue) -> (head, bytes: u32, ok: bool) {
-	if q.taken == intrinsics.atomic_load_explicit(q.used_index, .Acquire) {
+queue_reap :: proc "contextless" (q: ^Queue) -> (head, bytes: u32, ok: bool) {
+	if q.reaped == intrinsics.atomic_load_explicit(q.used_index, .Acquire) {
 		return
 	}
-	used := intrinsics.volatile_load(&q.used[q.taken & (q.size - 1)])
-	q.taken += 1
+	used := intrinsics.volatile_load(&q.used[q.reaped & (q.size - 1)])
+	q.reaped += 1
 	return used.id, used.length, true
 }

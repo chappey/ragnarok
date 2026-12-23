@@ -95,7 +95,7 @@ submit :: proc "contextless" (direction: Direction, slot: u32, bytes: u32 = 0) {
 	if direction == .Send {
 		q.descriptors[head + 1].length = bytes
 	}
-	virtio.give(q, head)
+	virtio.queue_submit(q, head)
 }
 
 notify :: proc "contextless" (direction: Direction) {
@@ -106,7 +106,7 @@ notify :: proc "contextless" (direction: Direction) {
 reap :: proc "contextless" (direction: Direction) -> (slot: u32, bytes: u32, ok: bool) {
 	q := &g_queues[direction]
 	for {
-		head, length := virtio.take(q) or_return
+		head, length := virtio.queue_reap(q) or_return
 		slot = head / u32(q.stride)
 		if slot >= SLOTS || !q.lent[slot] {
 			continue

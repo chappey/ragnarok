@@ -27,13 +27,13 @@ Rect :: struct {
 
 // What the card reads and writes besides pixels
 @(private)
-Shared :: struct {
+Buffers :: struct {
 	requests:  [REQUESTS_MOST][64]u8,
 	responses: [REQUESTS_MOST]Header,
 	info:      Display_Info,
 	moves:     [MOVES_MOST]Cursor,
 }
-#assert(size_of(Shared) <= 4096)
+#assert(size_of(Buffers) <= 4096)
 #assert(2 * REQUESTS_MOST <= CONTROL_SIZE && MOVES_MOST <= CURSOR_SIZE)
 
 @(private)
@@ -51,7 +51,7 @@ g_control, g_cursor: virtio.Queue
 @(private)
 g_arrived: ^thread.Event
 @(private)
-g_shared: ^Shared
+g_buffers: ^Buffers
 @(private)
 g_requests: int // put together, not sent yet
 @(private)
@@ -97,10 +97,10 @@ card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) 
 	}
 	pci.dma_allow(dev, g_pixels, g_pixels_most * size_of(u32))
 	pci.dma_allow(dev, pointer, POINTER_BYTES)
-	g_shared = (^Shared)(uintptr(pci.dma_push(dev, 1)))
+	g_buffers = (^Buffers)(uintptr(pci.dma_push(dev, 1)))
 	g_control = virtio.queue_open(&g_device, CONTROL, CONTROL_SIZE) or_return
 	g_cursor = virtio.queue_open(&g_device, CURSOR, CURSOR_SIZE) or_return
-	for &move, i in g_shared.moves {
+	for &move, i in g_buffers.moves {
 		g_cursor.descriptors[i] = {u64(uintptr(&move)), size_of(Cursor), 0, 0}
 	}
 	virtio.ready(&g_device)
@@ -131,7 +131,7 @@ is_news :: proc "contextless" () -> bool {
 size :: proc "contextless" () -> (width, height: u32, ok: bool) {
 	request(Header, .Get_Display_Info)
 	requests_send() or_return
-	mode := g_shared.info.modes[0]
+	mode := g_buffers.info.modes[0]
 	if mode.enabled == 0 || mode.r.width == 0 || mode.r.height == 0 {
 		return 1024, 768, true // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3720005
 	}
@@ -156,7 +156,7 @@ show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 	}
 	transfers := g_requests
 	for i in 0 ..< transfers { // all of them are complete before the first is seen
-		r := (^Transfer)(&g_shared.requests[i]).r
+		r := (^Transfer)(&g_buffers.requests[i]).r
 		flush := request(Flush, .Resource_Flush)
 		flush.r, flush.resource = r, u32(g_picture)
 	}
@@ -220,7 +220,7 @@ pointer_move :: proc "contextless" (x, y: u32) -> bool {
 @(private)
 pointer_send :: proc "contextless" (command: Command, x, y: u32) -> bool {
 	for {
-		done, _ := virtio.take(&g_cursor) or_break
+		done, _ := virtio.queue_reap(&g_cursor) or_break
 		if done < MOVES_MOST {
 			g_moving[done] = false
 		}
@@ -230,8 +230,8 @@ pointer_send :: proc "contextless" (command: Command, x, y: u32) -> bool {
 			continue
 		}
 		moving = true
-		g_shared.moves[i] = {header = {type = command}, x = x, y = y, resource = u32(Resource.Pointer)}
-		virtio.give(&g_cursor, u16(i))
+		g_buffers.moves[i] = {header = {type = command}, x = x, y = y, resource = u32(Resource.Pointer)}
+		virtio.queue_submit(&g_cursor, u16(i))
 		virtio.notify(&g_cursor)
 		return true
 	}
@@ -245,17 +245,17 @@ request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
 	#assert(size_of(T) <= 64)
 	i := g_requests
 	g_requests += 1
-	r := (^T)(&g_shared.requests[i])
+	r := (^T)(&g_buffers.requests[i])
 	r^ = {}
 	header := (^Header)(r)
 	header.type, header.flags = type, FLAG_FENCE
-	response := &g_shared.responses[i]
+	response := &g_buffers.responses[i]
 	response^ = {}
 	g_control.descriptors[2 * i] = {u64(uintptr(r)), size_of(T), virtio.DESCRIPTOR_NEXT, u16(2 * i + 1)}
 	g_control.descriptors[2 * i + 1] = {u64(uintptr(response)), size_of(Header), virtio.DESCRIPTOR_WRITE, 0}
 	if type == .Get_Display_Info {
-		g_shared.info = {}
-		g_control.descriptors[2 * i + 1] = {u64(uintptr(&g_shared.info)), size_of(Display_Info), virtio.DESCRIPTOR_WRITE, 0}
+		g_buffers.info = {}
+		g_control.descriptors[2 * i + 1] = {u64(uintptr(&g_buffers.info)), size_of(Display_Info), virtio.DESCRIPTOR_WRITE, 0}
 	}
 	return r
 }
@@ -269,12 +269,12 @@ requests_send :: proc "contextless" () -> bool {
 		return false
 	}
 	for i in 0 ..< count {
-		virtio.give(&g_control, u16(2 * i))
+		virtio.queue_submit(&g_control, u16(2 * i))
 	}
 	virtio.notify(&g_control)
 	end := arch.tsc_us() + RESPONSE_US
 	for done := 0; done < count; {
-		if _, _, ok := virtio.take(&g_control); ok {
+		if _, _, ok := virtio.queue_reap(&g_control); ok {
 			done += 1
 		} else if !thread.wait(g_arrived, end) {
 			log.line("WARN", "virtio-gpu: the card does not respond")
@@ -283,8 +283,8 @@ requests_send :: proc "contextless" () -> bool {
 		}
 	}
 	for i in 0 ..< count {
-		is_info := (^Header)(&g_shared.requests[i]).type == .Get_Display_Info
-		if (is_info && g_shared.info.header.type != .Ok_Display_Info) || (!is_info && g_shared.responses[i].type != .Ok_No_Data) {
+		is_info := (^Header)(&g_buffers.requests[i]).type == .Get_Display_Info
+		if (is_info && g_buffers.info.header.type != .Ok_Display_Info) || (!is_info && g_buffers.responses[i].type != .Ok_No_Data) {
 			return false
 		}
 	}

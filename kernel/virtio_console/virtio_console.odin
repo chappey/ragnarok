@@ -84,7 +84,7 @@ submit :: proc "contextless" (direction: Direction, at, bytes: u64) {
 		length  = q.lent,
 		flags   = virtio.DESCRIPTOR_WRITE if direction == .Receive else 0,
 	}
-	virtio.give(q, 0)
+	virtio.queue_submit(q, 0)
 	virtio.notify(q)
 }
 
@@ -92,7 +92,7 @@ submit :: proc "contextless" (direction: Direction, at, bytes: u64) {
 reap :: proc "contextless" (direction: Direction) -> (bytes: u64, ok: bool) {
 	q := &g_queues[direction]
 	for {
-		head, filled := virtio.take(q) or_return
+		head, filled := virtio.queue_reap(q) or_return
 		if head != 0 || q.lent == 0 {
 			continue
 		}
