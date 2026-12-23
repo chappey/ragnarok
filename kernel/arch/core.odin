@@ -139,15 +139,15 @@ start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, e
 	mfence()
 	target := u64(apic) << 32
 	wrmsr(APIC_COMMAND, target | IPI_INIT)
-	start_pause(10_000)
+	delay(10_000)
 	for _ in 0 ..< 2 { // a core that runs already ignores the second
 		wrmsr(APIC_COMMAND, target | IPI_START | pages >> 12)
-		start_pause(200)
+		delay(200)
 	}
 }
 
 @(private)
-start_pause :: proc "contextless" (us: u64) {
+delay :: proc "contextless" (us: u64) {
 	end := tsc_us() + us
 	for tsc_us() < end {
 		pause()

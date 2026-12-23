@@ -30,11 +30,8 @@ telemetry_fill :: proc "contextless" () {
 	t.cores = u32(thread.g_running)
 	idle := u64(0)
 	for &row, i in t.threads {
-		info, there := thread.info(i + 1)
-		row = {name = name_of(info.name), core = info.core, ran_us = info.ran_us}
-		if there {
-			row.state = proto.Thread_State(info.state)
-		}
+		info := thread.info(i + 1)
+		row = {name_of(info.name), proto.Thread_State(info.state), info.core, info.ran_us}
 		if i < len(interrupt.g_cores) {
 			idle += info.ran_us
 		}

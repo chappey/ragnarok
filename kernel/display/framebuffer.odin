@@ -15,27 +15,6 @@ g_screen: uefi.Framebuffer // the zero one without a usable screen
 @(private)
 g_scale: u32 // pixels per font pixel, each way
 
-// Nordic dusk, in the order of the VGA 16 colors.
-@(private)
-g_palette := [16]u32{
-	0x000B0E14, // 0  deep night
-	0x001B2B4B, // 1  fjord blue
-	0x002B5B3E, // 2  pine green
-	0x002F6F7E, // 3  glacial cyan
-	0x008F1D24, // 4  blood red
-	0x00582A5E, // 5  twilight purple
-	0x009C5221, // 6  ember bronze
-	0x009FA8B8, // 7  ash gray
-	0x003B4252, // 8  slate
-	0x005E81AC, // 9  frost blue
-	0x0076B87A, // 10 serpent green
-	0x0088C0D0, // 11 ice cyan
-	0x00E04F4F, // 12 flame red
-	0x00B48EAD, // 13 aurora violet
-	0x00EBCB8B, // 14 solar gold
-	0x00ECEFF4, // 15 snow white
-}
-
 // Takes the mapped framebuffer and clears all of it, also the border no cell covers.
 init :: proc "contextless" (screen: uefi.Framebuffer) {
 	if screen.pixels == nil || screen.pitch < screen.width {
@@ -52,14 +31,13 @@ init :: proc "contextless" (screen: uefi.Framebuffer) {
 }
 
 @(private)
-color_of :: proc "contextless" (index: u8) -> u32 {
-	color := g_palette[index & 15]
+color_of :: proc "contextless" (color: u32) -> u32 {
 	return color & 0x00FF00 | color >> 16 | (color & 0xFF) << 16 if g_screen.red_first else color
 }
 
 // Draws a character in column `cx` of row `cy`, which the caller keeps inside the screen.
 @(private)
-cell_draw :: proc "contextless" (cx, cy: int, c, foreground, background: u8) {
+cell_draw :: proc "contextless" (cx, cy: int, c: u8, foreground, background: u32) {
 	scale := int(g_scale)
 	fg, bg := color_of(foreground), color_of(background)
 	for row in 0 ..< LINE * scale {

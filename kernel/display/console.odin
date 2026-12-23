@@ -7,20 +7,20 @@ package display
 import "kernel:arch"
 import "kernel:log"
 
-// Indexes into the palette, named as the VGA colors.
-COL_BLACK  :: u8(0)
-COL_RED    :: u8(4)
-COL_LTCYAN :: u8(11)
-COL_LTRED  :: u8(12)
-COL_YELLOW :: u8(14)
-COL_WHITE  :: u8(15)
+// 0x00RRGGBB
+COL_BLACK  :: u32(0x000B0E14)
+COL_RED    :: u32(0x008F1D24)
+COL_LTCYAN :: u32(0x0088C0D0)
+COL_LTRED  :: u32(0x00E04F4F)
+COL_YELLOW :: u32(0x00EBCB8B)
+COL_WHITE  :: u32(0x00ECEFF4)
 
 @(private)
 g_x, g_y: int // the cell of the next character
 @(private)
-g_fg, g_bg: u8
+g_fg, g_bg: u32
 
-color_set :: proc "contextless" (fg, bg: u8) {
+color_set :: proc "contextless" (fg, bg: u32) {
 	g_fg, g_bg = fg, bg
 }
 

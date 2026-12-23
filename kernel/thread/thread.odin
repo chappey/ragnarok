@@ -130,11 +130,11 @@ init :: proc "contextless" () {
 	cores_start_all()
 }
 
-// Starts a thread and returns its number, 0 without room. Only the first thread may call it, during boot.
-start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) -> u32 {
+// Starts a thread, if there is room. Only the first thread may call it, during boot.
+start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) {
 	if g_count + 1 == g_programs_first {
 		log.line("WARN", "Threads: no room for another")
-		return 0
+		return
 	}
 	top, stack := stack_new()
 	interrupts := arch.lock(&g_lock)
@@ -143,7 +143,6 @@ start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, pr
 	g_threads[g_count] = {stack = stack, stack_top = top, priority = priority}
 	g_details[g_count] = {name = name, entry = entry}
 	ready(g_count)
-	return g_count
 }
 
 @(private)
@@ -181,8 +180,8 @@ Info :: struct {
 	ran_us: u64,
 }
 
-// Describes the threads one by one, from 1, until it is not ok.
-info :: proc "contextless" (number: int) -> (i: Info, ok: bool) {
+// Describes the threads one by one, from 1. The zero one for a number without a row.
+info :: proc "contextless" (number: int) -> (i: Info) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	if number < 1 || number >= len(g_threads) {
@@ -193,7 +192,7 @@ info :: proc "contextless" (number: int) -> (i: Info, ok: bool) {
 	if run := g_runs[t.core]; t.state == .Running {
 		i.ran_us += arch.tsc_us() - run.since_us
 	}
-	return i, true
+	return
 }
 
 // Everything below needs g_lock.

@@ -28,7 +28,6 @@ serial_init :: proc "contextless" () {
 	arch.outb(COM1 + 4, 0x1E) // Set loopback mode
 	arch.outb(COM1 + 0, 0xAE) // Send test byte
 	if arch.inb(COM1 + 0) != 0xAE {
-		g_serial_present = false
 		return
 	}
 

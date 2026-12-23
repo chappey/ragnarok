@@ -54,11 +54,8 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 		return
 	}
 	// The timer's rate is not architectural, so measure it. AMD64 APM vol. 2, 16.4.1
-	start := tsc_us()
 	wrmsr(APIC_TIMER_START, 0xFFFF_FFFF)
-	for tsc_us() - start < 10_000 {
-		pause()
-	}
+	delay(10_000)
 	g_apic_timer_khz = max((0xFFFF_FFFF - rdmsr(APIC_TIMER_LEFT)) / 10, 1)
 	wrmsr(APIC_TIMER_START, 0)
 }

@@ -195,7 +195,7 @@ header_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (h: Gpt
 @(private)
 entry_read :: proc "contextless" (bytes: []u8) -> (p: Partition) {
 	r := dsa.Reader{data = bytes}
-	p.type_guid = guid_read(&r)
+	p.type_guid = transmute(uefi.GUID)dsa.reader_read(&r, u128)
 	dsa.reader_skip(&r, 16) // its own GUID
 	p.first_block = dsa.reader_read(&r, u64)
 	p.last_block = dsa.reader_read(&r, u64)
@@ -206,17 +206,6 @@ entry_read :: proc "contextless" (bytes: []u8) -> (p: Partition) {
 			break
 		}
 		c = u8(unit) if unit >= 0x20 && unit <= 0x7E else '?'
-	}
-	return
-}
-
-@(private)
-guid_read :: proc "contextless" (r: ^dsa.Reader) -> (guid: uefi.GUID) {
-	guid.data1 = dsa.reader_read(r, u32)
-	guid.data2 = dsa.reader_read(r, u16)
-	guid.data3 = dsa.reader_read(r, u16)
-	for &b in guid.data4 {
-		b = dsa.reader_read(r, u8)
 	}
 	return
 }
