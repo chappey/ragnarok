@@ -77,8 +77,10 @@ take :: proc "contextless" (state: ^State, usage: u8, down: bool, now_us: u64) -
 		state.caps_lock = !state.caps_lock
 		return 0
 	}
-	state.held, state.repeat_us = usage, now_us + REPEAT_FIRST_US
-	return key_of(state^, usage)
+	key := key_of(state^, usage)
+	// One that stands for nothing would only wake the program
+	state.held, state.repeat_us = usage, now_us + REPEAT_FIRST_US if key != 0 else 0
+	return key
 }
 
 // Takes all keys for up, as when they go to somebody else. Caps Lock stays.
