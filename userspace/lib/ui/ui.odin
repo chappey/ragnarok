@@ -13,14 +13,11 @@ import "lib:keys"
 import "lib:theme"
 
 SPOTS_MOST  :: 64 // our choice: parts that look different with the pointer on them
-CLIPS_MOST  :: 8 // our choice
 FIELD_BYTES :: 255 // as long as the name of a file
 
 Context :: struct {
 	surface:            draw.Surface, // with the clip of now
 	text:               ^font.Renderer,
-	clips:              [CLIPS_MOST]draw.Rect, // those to come back to
-	clip_count:         int,
 	using input:        Input,
 	kept:               Input, // for the dialog, while what is behind it is drawn
 	down:               bool, // the left button
@@ -79,7 +76,7 @@ event :: proc "contextless" (c: ^Context, e: ipc.Event) -> bool {
 
 begin :: proc "contextless" (c: ^Context, surface: draw.Surface, text: ^font.Renderer) {
 	c.surface, c.text = surface, text
-	c.clip_count, c.spot_count, c.held = 0, 0, false
+	c.spot_count, c.held = 0, false
 	c.kept, c.asks = c.input, false
 	press_keep(c, !c.asked)
 }
@@ -101,18 +98,6 @@ press_keep :: proc "contextless" (c: ^Context, same: bool) {
 	if !same || c.pressed_event < c.asked_event {
 		c.pressed, c.released, c.pressed_at = false, false, -1
 	}
-}
-
-// From here on nothing is drawn outside of `r`, until clip_pop. Not more than CLIPS_MOST deep.
-clip_push :: proc "contextless" (c: ^Context, r: draw.Rect) {
-	c.clips[c.clip_count] = c.surface.clip
-	c.clip_count += 1
-	c.surface = draw.clipped(c.surface, r)
-}
-
-clip_pop :: proc "contextless" (c: ^Context) {
-	c.clip_count -= 1
-	c.surface.clip = c.clips[c.clip_count]
 }
 
 @(private)
