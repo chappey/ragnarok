@@ -370,7 +370,11 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 			data = read_file(fmt.tprintf("build/%s.exe", name)),
 		})
 	}
-	append(&programs, Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")})
+	append(&programs,
+		Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")},
+		Node{name = "SANS.TTF", data = read_file("userspace/lib/font/LiberationSans-Regular.ttf")},
+		Node{name = "SERIF.TTF", data = read_file("userspace/lib/font/LiberationSerif-Regular.ttf")},
+	)
 	wallpapers := []Node{
 		{name = "DEFAULT.PNG", data = wallpaper_png()},
 		{name = "CARINA.PNG", data = read_file("meta/samples/carina.png")},

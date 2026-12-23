@@ -20,6 +20,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **2.5 Automatic service restart:** Crashed services restart immediately (or after 500 ms if they crashed right after starting). `init` retains all shared regions and re-attaches them so clients stay connected; any in-flight request on the crashed service fails. A service has at most 28 clients, so that the messages about all of them fit when it starts again. A program that would be one more is not started (`Full`).
 - **2.6 Hang watchdogs:** `init` kills and restarts `wm` if it stops draining input events for several seconds, and kills any filesystem service that fails to answer `init` within 2 minutes.
 - **2.7 Fatal exit:** If `init` exits, the kernel halts the machine.
+- **2.8 Fonts on request:** Every window comes with JetBrains Mono. `ipc.font_request` has `init` hand out that one, Liberation Sans, or Liberation Serif as shared read-only memory, to any program. The two are read from the disk when the first program wants them (0.3 s each in the emulator) and stay in memory from then on, once for all, so they cost nothing until then. A font that cannot be read is not tried again.
 
 ## 3 Filesystems: `fat` and `exfat`
 
@@ -213,6 +214,7 @@ signature_verify :: proc(key: Public_Key, scheme: Scheme, data, signature: []u8)
 - **15.4 Blending:** Blends glyph coverage in linear light (18.3) to preserve stroke weight.
 - **15.5 Safety:** Composite glyphs cap recursion depth and component count.
 - **15.6 Monospace grid:** `Renderer` caches recent glyphs for fixed-width terminals/editors (allowing half-cell overhang); `Grid` diffs cells per frame. Bundled font: JetBrains Mono (SIL Open Font License).
+- **15.7 Proportional fonts:** Liberation Sans and Serif Regular 2.1.5 (SIL Open Font License) are as wide, letter by letter, as Helvetica and Times, for documents that count on those (2.8). They have no bold or italic here. `glyph_draw` without `hints` leaves an outline as it is, for text at fractions of a pixel or as on paper.
 
 ```
 Font :: struct {...} // slices into the font file

@@ -61,8 +61,7 @@ g_telemetry: ^ipc.Telemetry
 g_input: ^ipc.Input
 g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
-g_font: sys.Handle
-g_font_bytes: u32
+g_fonts: [ipc.Font_Name]Font_File
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
 g_wm, g_net, g_audio, g_serial, g_bridge: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
@@ -100,8 +99,6 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 }
 
 services_start :: proc "contextless" () {
-	font, bytes := file_load(g_boot, "PROGRAMS/FONT.TTF")
-	g_font, g_font_bytes = font, u32(bytes)
 	if s.net.region != 0 {
 		g_net = service_new(.Net)
 	}
@@ -320,11 +317,12 @@ grant :: proc "contextless" (p: ^Program, handle: sys.Handle, rights: sys.Rights
 // Without a font it runs too, and says so itself.
 font_grant :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
-	if g_font == 0 {
+	font := font_load(.Mono)
+	if font.region == 0 {
 		return true
 	}
-	p.start.font_bytes = g_font_bytes
-	return grant(p, g_font, {.Read}, &p.start.font)
+	p.start.font_bytes = font.bytes
+	return grant(p, font.region, {.Read}, &p.start.font)
 }
 
 // With what the window manager counts, which only that one can write.

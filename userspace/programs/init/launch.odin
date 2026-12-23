@@ -79,6 +79,19 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		at := 0
 		word, _ := ipc.word_next(path[:copy(path[:], r.text[:min(intrinsics.volatile_load(&r.text_count), len(path))])], &at)
 		return backdrop_choose(word)
+	case .Font: // for anyone: all can read it, and nobody can change it. Security 3.17
+		if id > u32(max(ipc.Font_Name)) {
+			return .Refused
+		}
+		font := font_load(ipc.Font_Name(id))
+		if font.region == 0 {
+			return .Not_Found
+		}
+		there: sys.Handle
+		if !grant(p, font.region, {.Read}, &there) {
+			return .Full
+		}
+		r.id, r.text_count = u32(there), font.bytes
 	case .Reboot, .Halt: // the user, in a menu or at a prompt
 		if .Power not_in p.grants {
 			return .Refused

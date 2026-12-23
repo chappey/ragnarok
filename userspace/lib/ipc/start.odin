@@ -113,6 +113,13 @@ Init_Op :: enum u32 {
 	Halt,
 	Clock, // with Clock: the machine was started at `unix_start` of the caller's Start
 	Backdrop, // from the wm: put the picture in `text`, such as "0:/wallpapers/a.png", behind the windows; empty: the usual one
+	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
+}
+
+Font_Name :: enum u32 {
+	Mono, // the one that each program with a window has anyway
+	Sans, // as wide as Helvetica
+	Serif, // as wide as Times
 }
 
 // What the wm can open. init knows what each of them gets.
@@ -289,6 +296,19 @@ buffer_fit :: proc "contextless" (b: ^Buffer, count: int) {
 font_map :: proc "contextless" () -> []u8 {
 	at, error := sys.region_map(g_start.font, {.Read})
 	return ([^]u8)(at)[:g_start.font_bytes] if error == .None else nil
+}
+
+// Any font of the system, for programs that need more than that one or have no window. Each call takes a
+// mapping, so keep what it returns. Nil if the font is not there.
+font_request :: proc "contextless" (name: Font_Name) -> []u8 {
+	g_start.request.id = u32(name)
+	if request(.Font) != .None {
+		return nil
+	}
+	font, bytes := sys.Handle(g_start.request.id), int(g_start.request.text_count)
+	at, error := sys.region_map(font, {.Read})
+	sys.handle_close(font) // the mapping keeps it
+	return ([^]u8)(at)[:bytes] if error == .None else nil
 }
 
 telemetry_map :: proc "contextless" () -> ^Telemetry {

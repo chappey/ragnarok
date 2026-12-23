@@ -67,6 +67,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.14 Non-delegable system rights:** Three `Run_Flag` bits are granted only by `init` at startup and rejected in any `Run` request even from holders: `Stop_Windows` (`wm` and `bridge`), `Power` (`wm`, `settings`, and interactive terminals), and `Clock` (`net`). Once granted, `init` checks the right bit, not the caller's identity.
 - **3.15 Telemetry scrubbing:** Telemetry exposes window dimensions, positions, and frame-timing counters (Services 5.14), omitting window titles because titles often contain file paths. Only `bridge` sees titles (3.11).
 - **3.16 Uncapturable mouse escape:** Mouse capture requires focus plus an explicit user key/click inside the window, and `Super` (never forwarded to apps) always releases capture (Services 5.15). Capture reveals no extra information beyond normal pointer motion inside the window.
+- **3.17 Fonts for anyone:** Any program can ask `init` for a font of the system (Services 2.8). That needs no right: the three files are public, signed (5.1), chosen by a number and not by a path, and shared as memory that nobody can write. Asking again gives the same memory.
 
 ## 4 Memory Protections
 

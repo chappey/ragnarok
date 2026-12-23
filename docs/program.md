@@ -230,6 +230,7 @@ fs_read (&files, offset, bytes = 65536) -> (data, error)  reads from open file; 
 fs_load (&files, into) -> (count, error)                  reads entire open file into caller buffer
 now_us () -> u64    now_unix () -> i64                    convert with time.date(unix) -> [6]u32
 arg_next (&at) -> (arg, ok)                               start with at := 0
+font_request (.Sans) -> []u8                              also .Serif and .Mono; nil if missing. Keep it (Services 2.8)
 exit (parts..)                                            non-empty parts mark failure and set status message
 g_start.code = 1                                          exit code for caller (0 default, 2 on failure)
 status_set (parts..)                                      up to 160 bytes of status text for caller

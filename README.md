@@ -74,4 +74,4 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 
 ## License
 
-MIT. See [LICENSE](LICENSE). JetBrains Mono is bundled under the SIL Open Font License ([userspace/lib/font/LICENSE](userspace/lib/font/LICENSE)), and sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).
+MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).

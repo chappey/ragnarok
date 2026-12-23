@@ -294,6 +294,23 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 	return 0, nil
 }
 
+// A font of the system, for all who have a use for it. It is read when the first of them does.
+Font_File :: struct {
+	region: sys.Handle, // 0 if it could not be read
+	bytes:  u32,
+	tried:  bool, // once is enough, or a program could have us read a damaged one all day
+}
+
+font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
+	@(static, rodata) paths := [ipc.Font_Name]string{.Mono = "PROGRAMS/FONT.TTF", .Sans = "PROGRAMS/SANS.TTF", .Serif = "PROGRAMS/SERIF.TTF"}
+	font := &g_fonts[name]
+	if !font.tried {
+		region, bytes := file_load(g_boot, paths[name])
+		font^ = {region, u32(bytes), true}
+	}
+	return font^
+}
+
 // -- Images of programs --
 
 // Those from /PROGRAMS/, which nobody can change while we run.
