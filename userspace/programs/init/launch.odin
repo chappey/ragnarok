@@ -99,6 +99,7 @@ App :: struct {
 	overlay: bool, // its window is above the tiles, in the middle
 	keeps:   string, // a folder that it can write to, on one volume
 	screen:  bool, // no window: it gets a picture of the screen
+	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
 @(rodata)
@@ -110,6 +111,7 @@ APPS := [ipc.App]App {
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
+	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
@@ -151,10 +153,38 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 			}
 		}
 	}
+	if app.chooses {
+		chooser_connect(number) or_return
+	}
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return
 	}
 	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay)
+}
+
+// The file with the settings, the pictures for behind the windows, the volume of all, and how the network is.
+// Security 3.8
+chooser_connect :: proc "contextless" (number: int) -> bool {
+	p := &g_programs[number]
+	p.told = true
+	p.start.net_status, p.start.audio_status = status_of(g_net), status_of(g_audio)
+	found := false
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable && !found {
+			if files_link(number, i, ipc.SETTINGS_FILE, single = true, writable = true) == nil {
+				return false
+			}
+			found = true
+		}
+	}
+	for v, i in g_volumes {
+		if v.state == .Ready {
+			if files_link(number, i, "wallpapers", single = false, writable = false) == nil {
+				return false
+			}
+		}
+	}
+	return (g_net < 0 || net_link(number, only_status = true)) && (g_audio < 0 || audio_link(number, loud = true))
 }
 
 // The folder where an app keeps its files, on the first volume that can be written. It is made if it is not there.

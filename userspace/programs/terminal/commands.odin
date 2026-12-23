@@ -160,7 +160,7 @@ run_start :: proc "contextless" () {
 // there is the current folder.
 app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	if app.overlay {
-		error_write("Only the window manager opens that, by its key: ", app.about, "\n")
+		error_write("Only the window manager opens that (Super+R): ", app.about, "\n")
 		return
 	}
 	ipc.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})

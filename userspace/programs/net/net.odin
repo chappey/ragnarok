@@ -17,6 +17,7 @@ Client :: struct {
 	region:  sys.Handle,
 	peer:    sys.Handle,
 	gone:    bool, // but its request is still being served
+	limited: bool, // it can only ask how the network is
 }
 
 g_card: ^ipc.Net_Card
@@ -71,7 +72,11 @@ request_serve :: proc "contextless" () {
 	problem := ""
 	g_dropped = false
 	g_data_count = 0
-	switch intrinsics.volatile_load(&channel.op) {
+	op := intrinsics.volatile_load(&channel.op)
+	if g_client.limited && (op == .Ping || op == .Get || op == .Sync) {
+		op = max(ipc.Net_Op) + ipc.Net_Op(1) // it is none, for this client
+	}
+	switch op {
 	case .None, .Cancel:
 		intrinsics.atomic_store(&channel.turn, .Idle)
 		sys.event_raise(g_client.peer)
@@ -124,7 +129,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		if channel == nil {
 			break
 		}
-		c = {channel = channel, id = m.id, region = m.region, peer = m.peer}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable)}
 		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
 			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 		}

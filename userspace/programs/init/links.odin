@@ -22,7 +22,7 @@ Link :: struct {
 	client, server: int, // programs; a client of -1 is init
 	region:         sys.Handle,
 	pages:          u32,
-	writable:       bool, // Files. Audio: it can set the volume of all
+	writable:       bool, // Files. Audio: it can set the volume of all. Net: it can do more than ask for Status
 	overlay:        bool, // Window
 	clipboard:      bool, // Window
 	// Files: what the client is confined to
@@ -190,14 +190,14 @@ windows_grow :: proc "contextless" () {
 	}
 }
 
-net_link :: proc "contextless" (client: int) -> bool {
-	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel)) != nil
+net_link :: proc "contextless" (client: int, only_status := false) -> bool {
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status}) != nil
 }
 
 KINDS_LOUD :: bit_set[Kind]{.Terminal, .Wm} // they can set the volume of all
 
-audio_link :: proc "contextless" (client: int) -> bool {
-	return link_new(client, g_audio, .Audio, size_of(ipc.Audio_Stream), {writable = g_programs[client].kind in KINDS_LOUD}) != nil
+audio_link :: proc "contextless" (client: int, loud := false) -> bool {
+	return link_new(client, g_audio, .Audio, size_of(ipc.Audio_Stream), {writable = loud || g_programs[client].kind in KINDS_LOUD}) != nil
 }
 
 terminal_links :: proc "contextless" (number: int) -> bool {

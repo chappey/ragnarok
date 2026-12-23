@@ -28,6 +28,8 @@ g_folders: [FOLDERS_MOST]Folder
 g_folder_count: int
 g_sound: ^ipc.Audio_Stream // nil: this program has none, or the machine
 g_sound_peer: sys.Handle
+g_net: ^ipc.Net_Channel // the same
+g_net_peer: sys.Handle
 g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
@@ -73,6 +75,7 @@ messages_read :: proc "contextless" () {
 		#partial switch m.service {
 		case .Window: ipc.window_open(m)
 		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
+		case .Net:    g_net, g_net_peer = ipc.connect(ipc.Net_Channel, m), m.peer
 		case .Files:
 			if g_folder_count < len(g_folders) {
 				f := &g_folders[g_folder_count]

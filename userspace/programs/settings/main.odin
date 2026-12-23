@@ -1,0 +1,230 @@
+/*
+What the user can choose for the whole desktop, each change of which is saved and seen at once. It reaches the one
+file for that, the names of the pictures for behind the windows, and what it shows. Services 40
+
+  main.odin     keys, and what each row does
+  save.odin     the file, and the pictures there are
+  machine.odin  sound, network and telemetry
+  view.odin     the window
+*/
+package settings
+
+import "lib:app"
+import "lib:ipc"
+import "lib:keys"
+import "lib:settings"
+import "lib:ui"
+
+Section :: enum {
+	Appearance,
+	Audio,
+	Input,
+	Clock,
+	Display,
+	System,
+}
+
+// A line that can be changed.
+Row :: enum {
+	None,
+	Theme,
+	Font,
+	Wallpaper,
+	Volume,
+	Mute,
+	Chime,
+	Repeat_First,
+	Repeat_Next,
+	Mouse,
+	Typing,
+	Offset,
+	Hours,
+	Restart,
+	Power_Off,
+}
+
+@(rodata)
+section_names := [Section]string{.Appearance = "Appearance", .Audio = "Audio", .Input = "Input", .Clock = "Clock", .Display = "Display", .System = "System"}
+
+SECOND :: u64(1_000_000)
+
+g_settings: settings.Settings
+g_sections := ui.List{count = len(Section)}
+g_row: Row // that the keys change. None: they go through the sections
+g_typed: ui.Field // to try the keys
+g_asks: Row // Restart or Power_Off, while the user is asked if they mean it
+g_message: string // what is wrong
+g_ui: ui.Context
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.open(start, "settings")
+	if !file_find() {
+		ipc.exit("Open it from the launcher: there it gets the file with the settings")
+	}
+	file_load()
+	pictures_find()
+	machine_open()
+	due := u64(0)
+	for {
+		stale, idle := false, true
+		for event, key in app.next() {
+			idle = false
+			stale |= ui.event(&g_ui, event)
+			if key != 0 {
+				key_take(key)
+				stale = true
+			}
+			if event.kind == .Button {
+				view_draw()
+			}
+		}
+		now := ipc.now_us()
+		stale |= net_look(now)
+		if now >= due { // for the clock, and what the machine does
+			due = (now / SECOND + 1) * SECOND
+			ipc.telemetry_request()
+			stale = true
+		}
+		if stale || idle { // waking for nothing may mean a new size
+			view_draw()
+		}
+		app.wait(due)
+	}
+}
+
+section :: proc "contextless" () -> Section {
+	return Section(g_sections.picked)
+}
+
+rows_of :: proc "contextless" (s: Section) -> []Row {
+	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Wallpaper}
+	@(static, rodata) audio := [?]Row{.Volume, .Mute, .Chime}
+	@(static, rodata) input := [?]Row{.Repeat_First, .Repeat_Next, .Mouse, .Typing}
+	@(static, rodata) clock := [?]Row{.Offset, .Hours}
+	@(static, rodata) system := [?]Row{.Restart, .Power_Off}
+	switch s {
+	case .Appearance: return appearance[:]
+	case .Audio:      return audio[:] if app.g_sound != nil else nil
+	case .Input:      return input[:]
+	case .Clock:      return clock[:]
+	case .Display:
+	case .System:     return system[:]
+	}
+	return nil
+}
+
+key_take :: proc "contextless" (key: keys.Key) {
+	g_message = ""
+	if g_asks != .None {
+		answer_take(ui.dialog_key(key))
+		return
+	}
+	if g_row == .Typing && key != keys.ESCAPE && key != keys.TAB && key != keys.UP && key != keys.DOWN {
+		ui.field_key(&g_typed, key)
+		return
+	}
+	switch key {
+	case keys.TAB:
+		g_sections.picked = (g_sections.picked + 1) % len(Section)
+		g_row = .None
+	case keys.TAB | keys.SHIFT:
+		g_sections.picked = (g_sections.picked + len(Section) - 1) % len(Section)
+		g_row = .None
+	case keys.ESCAPE:
+		if g_row == .None {
+			ipc.exit()
+		}
+		g_row = .None
+	case 'q': ipc.exit()
+	case 'j', keys.DOWN: row_move(1)
+	case 'k', keys.UP:   row_move(-1)
+	case 'h', keys.LEFT: row_change(g_row, -1)
+	case 'l', keys.RIGHT:
+		if g_row != .None {
+			row_change(g_row, 1)
+		} else {
+			row_enter()
+		}
+	case keys.ENTER, ' ':
+		if g_row != .None {
+			row_press(g_row)
+		} else {
+			row_enter()
+		}
+	}
+}
+
+row_enter :: proc "contextless" () {
+	if rows := rows_of(section()); len(rows) > 0 {
+		g_row = rows[0]
+	}
+}
+
+row_move :: proc "contextless" (by: int) {
+	if g_row == .None {
+		ui.list_move(&g_sections, by)
+		return
+	}
+	rows := rows_of(section())
+	for row, i in rows {
+		if row == g_row {
+			g_row = rows[clamp(i + by, 0, len(rows) - 1)]
+			return
+		}
+	}
+}
+
+// One step up or down.
+row_change :: proc "contextless" (row: Row, by: int) {
+	s := &g_settings
+	#partial switch row {
+	case .Theme:        s.theme = type_of(s.theme)((int(s.theme) + by + len(theme_names)) % len(theme_names))
+	case .Font:         s.font_percent = step(s.font_percent, by * FONT_STEP, settings.FONT_PERCENT)
+	case .Wallpaper:    picture_choose(g_pictures.picked + by)
+	case .Repeat_First: s.repeat_first_ms = step(s.repeat_first_ms, by * REPEAT_FIRST_STEP, settings.REPEAT_FIRST)
+	case .Repeat_Next:  s.repeat_next_ms = step(s.repeat_next_ms, by * REPEAT_NEXT_STEP, settings.REPEAT_NEXT)
+	case .Mouse:        s.mouse_percent = step(s.mouse_percent, by * MOUSE_STEP, settings.MOUSE_PERCENT)
+	case .Offset:       s.utc_offset_min = step(s.utc_offset_min, by * OFFSET_STEP, settings.UTC_OFFSET)
+	case .Hours:        s.hour_24 = !s.hour_24
+	case .Volume:       volume_wish(g_volume + by * VOLUME_STEP)
+	case .Mute:         mute_toggle()
+	}
+	file_save()
+}
+
+FONT_STEP         :: 25 // all of these: our choice
+REPEAT_FIRST_STEP :: 50
+REPEAT_NEXT_STEP  :: 5
+MOUSE_STEP        :: 10
+VOLUME_STEP       :: 5
+OFFSET_STEP       :: 15 // minutes: no zone is on anything finer
+
+// To the next multiple of the step that way, if it is in the range.
+step :: proc "contextless" (value, by: int, range: [2]int) -> int {
+	size := abs(by)
+	from := value - range[0]
+	at := (from / size + 1) * size if by > 0 else (from + size - 1) / size * size - size
+	return clamp(range[0] + at, range[0], range[1])
+}
+
+row_press :: proc "contextless" (row: Row) {
+	#partial switch row {
+	case .Theme, .Hours, .Mute: row_change(row, 1)
+	case .Chime:                chime_play()
+	case .Restart, .Power_Off:  g_asks = row
+	}
+}
+
+answer_take :: proc "contextless" (answer: ui.Answer) {
+	asked := g_asks
+	switch answer {
+	case .None: return
+	case .No:
+	case .Yes:
+		if ipc.request(.Reboot if asked == .Restart else .Halt) != .None {
+			g_message = "The machine refuses that"
+		}
+	}
+	g_asks = .None
+}

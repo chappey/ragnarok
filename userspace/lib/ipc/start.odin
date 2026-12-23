@@ -35,7 +35,7 @@ Start :: struct #align (4096) {
 	status:           [STATUS_BYTES_MOST]u8,
 	request:          Request,
 	messages:         Messages,
-	// By init, for the window manager, also later: `screen`, and what those services have as their status
+	// By init, for the window manager, also later: `screen`, and, for the settings too, what those services have as their status
 	net_status:       Name,
 	audio_status:     Name,
 	unix_start:       i64, // by the network service, for the request Clock
@@ -90,7 +90,7 @@ Message :: struct {
 		volume: u32, // Files: the number of the partition
 		code:   u32, // Ended: the one in its Start, and never 0 if it failed
 	},
-	writable:   b32, // Files. Audio, to the service: the client can set the volume of all
+	writable:   b32, // Files. Audio, to the service: the client can set the volume of all. Net, to the service: it can do more than ask for Status
 	single:     b32, // Files, to the service: `text` is one file and not a folder
 	restored:   b32, // to a service: the connection is older than this run of it
 	overlay:    b32, // Window, to the window manager
@@ -124,6 +124,7 @@ App :: enum u32 {
 	Doom,
 	Wallpapers, // to choose the picture behind the windows
 	Screenshot, // saves what is on the screen
+	Settings, // the one program that can change them
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

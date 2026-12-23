@@ -100,7 +100,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `wm` | Tiling window manager, bar, clipboard, keyboard/mouse routing | HID Usage Tables |
 | `terminal` | Interactive shell prompt, pipelines, network commands, launching | ECMA-48 |
 | `edit` | Modal text editor | |
-| `launcher`, `files`, `sysmon` | App launcher, file browser, system monitor | |
+| `launcher`, `files`, `sysmon`, `settings` | App launcher, file browser, system monitor, control center | |
 | `imgview` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
 | `play` | Media player for FLAC, WAV, and Matroska with MJPEG | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
@@ -137,7 +137,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`, `doom`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

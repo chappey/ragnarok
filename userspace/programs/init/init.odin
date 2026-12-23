@@ -43,6 +43,7 @@ Program :: struct {
 	stage:        u32,
 	parent:       int, // -1: nobody wants to know
 	stopped:      bool, // on purpose
+	told:         bool, // it learns the status of the network and of sound
 	piped:        bool, // it works for its parent, between pipes, and ends with it
 	began_us:     u64,
 	grants:       ipc.Run_Flags, // those that lead to no connection, if it was given them
@@ -154,11 +155,11 @@ wait :: proc "contextless" () {
 	volumes_follow()
 	screen_follow()
 	backdrop_follow()
-	if g_wm >= 0 && g_programs[g_wm].start != nil {
-		start := g_programs[g_wm].start
-		if net, audio := status_of(g_net), status_of(g_audio); net != start.net_status || audio != start.audio_status {
-			start.net_status, start.audio_status = net, audio
-			sys.event_raise(g_programs[g_wm].wake)
+	net, audio := status_of(g_net), status_of(g_audio)
+	for p, i in g_programs {
+		if (i == g_wm || p.told) && p.start != nil && (net != p.start.net_status || audio != p.start.audio_status) {
+			p.start.net_status, p.start.audio_status = net, audio
+			sys.event_raise(p.wake)
 		}
 	}
 }

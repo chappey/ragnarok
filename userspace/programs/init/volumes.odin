@@ -297,7 +297,7 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 // -- Images of programs --
 
 // Those from /PROGRAMS/, which nobody can change while we run.
-g_images: [24]struct {
+g_images: [48]struct {
 	name:   [32]u8,
 	count:  int,
 	region: sys.Handle,

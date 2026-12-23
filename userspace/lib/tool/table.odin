@@ -353,6 +353,13 @@ apps := [?]App {
 		grants   = {.Audio, .Read_Only},
 	},
 	{
+		name     = "settings",
+		about    = "change the look, sound, keys and clock",
+		category = .System,
+		alone    = true,
+		overlay  = true,
+	},
+	{
 		name     = "sysmon",
 		about    = "watch processors, memory and threads",
 		category = .System,

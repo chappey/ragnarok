@@ -386,6 +386,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "files":    app_open(.Files)
 		case "sysmon":   app_open(.Sysmon)
 		case "doom":     app_open(.Doom)
+		case "settings": app_open(.Settings)
 		}
 	case "window":
 		for w, i in g_windows {
