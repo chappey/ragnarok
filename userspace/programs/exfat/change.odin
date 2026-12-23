@@ -66,6 +66,42 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 			return .None
 		}
 	}
+	return entry_move(old, old_name_end)
+}
+
+// Puts a file or directory, with all in it, below another one of the volume. For a moment it is in both.
+move :: proc "contextless" (path, target: string) -> ipc.Fs_Error {
+	n := &g_new
+	if draft_there(path) || draft_there(target) {
+		return .Busy
+	}
+	for c, i in transmute([]u8)target {
+		if c == '/' && paths_same(path, target[:i]) { // into itself, where nobody would find it again
+			return .Refused
+		}
+	}
+	if error := change_find(path); error != .None {
+		return error
+	}
+	if !n.exists {
+		return .Not_Found
+	}
+	old, old_name_end := n.slot, name_entries()
+	if n.attributes & ATTR_READ_ONLY != 0 {
+		return .Refused
+	}
+	if error := change_find(target); error != .None {
+		return error
+	}
+	if n.exists {
+		return .Exists
+	}
+	return entry_move(old, old_name_end)
+}
+
+// Writes the set of a file again for the place and name in g_new, and then takes the old one away.
+entry_move :: proc "contextless" (old: Dir_Slot, old_name_end: int) -> ipc.Fs_Error {
+	n, old := &g_new, old
 	// Entries behind the name also belong to it, and move along.
 	n.entries = name_entries() + old.entries - old_name_end
 	if n.entries > SET_ENTRIES_MOST {
@@ -78,7 +114,9 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 		change_end()
 		return error
 	}
-	old.parent = n.parent // it may have grown
+	if old.parent.first == n.parent.first {
+		old.parent = n.parent // it may have grown
+	}
 	set, ok := set_read(old)
 	if !ok || !caches_flush() {
 		return .Broken

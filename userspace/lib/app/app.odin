@@ -131,6 +131,15 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	return
 }
 
+// Whether Control or Shift is down, for a click that comes with it.
+control_held :: proc "contextless" () -> bool {
+	return g_typing.modifiers & keys.CONTROL_BITS != 0
+}
+
+shift_held :: proc "contextless" () -> bool {
+	return g_typing.modifiers & keys.SHIFT_BITS != 0
+}
+
 // Returns when there may be something new, or at the deadline.
 wait :: proc "contextless" (deadline_us: u64 = 0) {
 	until := g_typing.repeat_us

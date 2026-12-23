@@ -113,6 +113,9 @@ entries_read :: proc "contextless" () {
 			return
 		}
 		channel := folder.channel
+		if g_path_count == 0 && folder.root_count == 0 && string(channel.name[:min(channel.name_count, NAME_MOST)]) == TRASH {
+			continue // T shows it
+		}
 		g_entries[g_count] = {
 			name      = name_of(string(channel.name[:min(channel.name_count, NAME_MOST)])),
 			size      = u64(channel.size),
@@ -144,10 +147,16 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 		})
 	}
 	g_list = {}
+	marks_clear()
 	filter_apply()
 	g_list.picked = clamp(place, 0, max(g_list.count - 1, 0))
+	picked_find(ui.field_text(&kept))
+}
+
+// Picks the entry of that name, if it is in the list.
+picked_find :: proc "contextless" (name: string) {
 	for index in 0 ..< g_list.count {
-		if ui.field_text(&g_entries[g_shown[index]].name) == ui.field_text(&kept) {
+		if ui.field_text(&g_entries[g_shown[index]].name) == name {
 			g_list.picked = index
 			break
 		}
@@ -368,11 +377,5 @@ picked_rename :: proc "contextless" () {
 	old := ui.field_text(&picked_entry().name)
 	if name != old && name_usable(name) && folder_change(.Rename, old, name, "Cannot rename: ") {
 		folder_show(name)
-	}
-}
-
-picked_remove :: proc "contextless" () {
-	if folder_change(.Remove, ui.field_text(&picked_entry().name), "", "Cannot remove: ") {
-		folder_reread()
 	}
 }

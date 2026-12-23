@@ -27,6 +27,7 @@ Fs_Op :: enum u32 {
 	Remove, // the file or empty folder at `path`
 	Rename, // what is at `path`, to `name` in the same folder
 	Make_Directory, // an empty one at `path`
+	Move, // what is at `path`, to the path that is the first `count` bytes of `data`, with all in it
 }
 
 Fs_Error :: enum u32 {
@@ -138,6 +139,15 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> 
 	}
 	sys.event_raise(g_start.wake) // whatever else that was for
 	return fs_end(f)
+}
+
+// Gives a file or folder another place on the volume, or in what the client was given of it.
+fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
+	if f.channel == nil || len(to) > PATH_BYTES_MOST {
+		return .Refused
+	}
+	f.channel.count = u32(copy(f.channel.data.bytes[:], to))
+	return fs_call(f, .Move, from)
 }
 
 // The same for whoever cannot wait: fs_begin, and once fs_busy says no, fs_end.
@@ -300,7 +310,7 @@ fs_respond :: proc "contextless" (client: ^Fs_Client, error: Fs_Error) {
 @(private)
 fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Handler) -> Fs_Error {
 	@(static) path: [PATH_BYTES_MOST]u8
-	@(static) name: [NAME_BYTES_MOST]u8
+	@(static) name: [PATH_BYTES_MOST]u8 // for Move, a path as well
 	c := client.channel
 	op := intrinsics.volatile_load(&c.op)
 	#partial switch op {
@@ -327,13 +337,31 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 			return .Refused
 		}
 	}
-	name_count := copy(name[:], c.name[:min(intrinsics.volatile_load(&c.name_count), NAME_BYTES_MOST)])
-	if at == 0 || (at == client.root_count && !client.single) {
-		#partial switch op {
-		case .Create, .Remove, .Rename, .Make_Directory: return .Refused // its root itself
+	name_count := 0
+	#partial switch op {
+	case .Rename: name_count = copy(name[:], c.name[:min(intrinsics.volatile_load(&c.name_count), NAME_BYTES_MOST)])
+	case .Move:
+		count := int(intrinsics.volatile_load(&c.count))
+		name_count = copy(name[:], client.root[:client.root_count])
+		if name_count > 0 && name_count < len(name) {
+			name[name_count] = '/'
+			name_count += 1
+		}
+		if count < 1 || count > len(name) - name_count {
+			return .Refused
+		}
+		first := name_count
+		name_count += copy(name[name_count:], c.data.bytes[:count])
+		if !path_is_below(string(name[first:name_count])) {
+			return .Refused
 		}
 	}
-	if client.single && op == .Rename {
+	if at == 0 || (at == client.root_count && !client.single) {
+		#partial switch op {
+		case .Create, .Remove, .Rename, .Make_Directory, .Move: return .Refused // its root itself
+		}
+	}
+	if client.single && (op == .Rename || op == .Move) {
 		return .Refused
 	}
 	error := handler(number, c, op, string(path[:at]), string(name[:name_count]))
@@ -345,6 +373,9 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 			fs_change_tell(string(client.making[:client.making_count]))
 		case .Remove, .Make_Directory:
 			fs_change_tell(string(path[:at]))
+		case .Move:
+			fs_change_tell(string(path[:at]))
+			fs_change_tell(string(name[:name_count]))
 		case .Rename:
 			fs_change_tell(string(path[:at]))
 			for at > 0 && path[at - 1] != '/' {

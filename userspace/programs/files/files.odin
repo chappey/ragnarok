@@ -1,5 +1,6 @@
 // A file browser for the folders it was given: looks through them, opens files with
-// edit, read, view, play or inspect, makes and renames folders and files, and removes them.
+// edit, read, view, play or inspect, makes, renames, copies, moves and packs them, and keeps what is deleted in a
+// trash. job.odin has what is done with many at once, trash.odin the trash, archive.odin what is in a ZIP archive.
 package files
 
 import "lib:app"
@@ -15,6 +16,7 @@ Mode :: enum {
 	Make_Folder,
 	Rename,
 	Remove,
+	Empty, // the trash
 	Unpack,
 }
 
@@ -34,7 +36,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		due, idle := false, true
 		for event, key in app.next() {
 			idle = false
-			if g_mode != .List && g_mode != .Remove && g_mode != .Unpack && (event.kind == .Button || event.kind == .Wheel) {
+			if g_mode != .List && g_mode != .Remove && g_mode != .Empty && g_mode != .Unpack && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about the entry that is picked now
 			}
 			due |= ui.event(&g_ui, event)
@@ -72,7 +74,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		}
 		return
 	}
-	g_message_count = 0
+	g_message_count, g_told.count = 0, 0
 	if g_mode != .List {
 		line_key(key)
 		return
@@ -98,16 +100,43 @@ key_take :: proc "contextless" (key: keys.Key) {
 			g_mode = .Make_File if key == 'n' else .Make_Folder
 			g_input.count = 0
 		}
+	case ' ':
+		mark_toggle(g_list.picked)
+		ui.list_move(&g_list, 1)
+	case keys.CONTROL | 'a':     marks_all()
+	case keys.CONTROL | 'c':     held_take(cut = false)
+	case keys.CONTROL | 'x':     held_take(cut = true)
+	case keys.CONTROL | 'v':     held_paste()
+	case 'Z':                    picks_pack()
+	case 'T':                    trash_open()
+	case 'E':
+		if trash_shown() {
+			g_mode = .Empty
+		}
 	case 'r':
-		if change_allowed() && g_list.count > 0 {
+		if trash_shown() {
+			picks_restore()
+		} else if change_allowed() && g_list.count > 0 {
 			g_mode = .Rename
 			g_input = picked_entry().name
 		}
-	case 'd':
+	case 'd', keys.DELETE:
+		if change_allowed() && g_list.count > 0 {
+			if trash_there() {
+				picks_trash()
+			} else {
+				g_mode = .Remove
+			}
+		}
+	case 'D', keys.SHIFT | keys.DELETE:
 		if change_allowed() && g_list.count > 0 {
 			g_mode = .Remove
 		}
 	case keys.ESCAPE:
+		if g_mark_count > 0 {
+			marks_clear()
+			return
+		}
 		if g_filter.count == 0 {
 			ipc.exit()
 		}
@@ -122,7 +151,7 @@ list_now :: proc "contextless" () -> ^ui.List {
 }
 
 line_key :: proc "contextless" (key: keys.Key) {
-	if g_mode == .Remove || g_mode == .Unpack {
+	if g_mode == .Remove || g_mode == .Empty || g_mode == .Unpack {
 		dialog_answer(ui.dialog_key(key))
 		return
 	}
@@ -156,10 +185,10 @@ dialog_answer :: proc "contextless" (answer: ui.Answer) {
 		g_mode = .List
 	}
 	if answer == .Yes {
-		if mode == .Unpack {
-			unpack_begin()
-		} else {
-			picked_remove()
+		#partial switch mode {
+		case .Unpack: unpack_begin()
+		case .Empty:  trash_empty()
+		case .Remove: picks_delete()
 		}
 	}
 }

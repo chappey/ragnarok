@@ -15,7 +15,7 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
-	if g_mode == .Remove || g_mode == .Unpack {
+	if g_mode == .Remove || g_mode == .Empty || g_mode == .Unpack {
 		ui.dialog_begin(&g_ui)
 	}
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
@@ -25,12 +25,15 @@ view_draw :: proc "contextless" () {
 	} else if g_archive_memory != nil {
 		path, _ := path_join(ui.field_text(&g_archive_name))
 		ui.label(&g_ui, title, path_full(g_at, path), theme.ACCENT, .Tail)
+	} else if trash_shown() {
+		ui.label(&g_ui, title, "Trash", theme.ACCENT)
 	} else {
 		ui.label(&g_ui, title, path_full(g_at, path_now()), theme.ACCENT, .Tail)
 	}
 	draw.split_top(&area, theme.GAP_OUT)
 	status_draw(ui.status_bar(&g_ui, &area))
 	click: ui.Click
+	before := g_list.picked
 	if g_archive_memory != nil {
 		archive_draw(&area)
 	} else {
@@ -39,8 +42,11 @@ view_draw :: proc "contextless" () {
 	answer: ui.Answer
 	#partial switch g_mode {
 	case .Remove:
-		entry := picked_entry()
-		answer = ui.dialog(&g_ui, "Delete this folder?" if entry.is_folder else "Delete this file for good?", ui.field_text(&entry.name), "Delete (y)")
+		about: ui.Phrase
+		picks_text(&about)
+		answer = ui.dialog(&g_ui, "Delete this folder and all in it for good?" if g_mark_count == 0 && picked_entry().is_folder else "Delete this for good?", ui.phrase_text(&about), "Delete (y)")
+	case .Empty:
+		answer = ui.dialog(&g_ui, "Delete all in the trash for good?", "", "Empty it (y)")
 	case .Unpack:
 		answer = ui.dialog(&g_ui, "Unpack all into a new folder?", ui.field_text(&g_unpack_name), "Unpack (y)")
 	}
@@ -50,9 +56,12 @@ view_draw :: proc "contextless" () {
 		view_draw()
 	}
 	if click != .None {
-		g_message_count = 0
-		if click == .Again {
-			picked_open()
+		g_message_count, g_told.count = 0, 0
+		if !mark_click(before) {
+			if click == .Again && g_mark_count == 0 {
+				picked_open()
+			}
+			marks_clear()
 		}
 		view_draw()
 	}
@@ -62,6 +71,9 @@ folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
 	head := ui.line_take(&g_ui, area) if g_at != TOP else {}
 	rows, click := ui.list(&g_ui, area^, &g_list)
 	for row, index in ui.list_row(&rows) {
+		if g_marks[g_shown[index]] {
+			draw.fill(g_ui.surface, {row.x - theme.PADDING, row.y + 1, theme.GAP_IN, row.h - 2}, theme.WARN)
+		}
 		entry_draw(row, &g_entries[g_shown[index]])
 	}
 	if g_at != TOP { // as wide as the rows, which may have a bar at their side
@@ -119,7 +131,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove, .Unpack: list_status_draw(r)
+	case .List, .Remove, .Empty, .Unpack: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g_filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
@@ -139,6 +151,39 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 	}
 	rest := r
 	place: ui.Phrase
+	if g_job.what != "" {
+		ui.phrase_add(&place, g_job.what, " ... ")
+		ui.phrase_number(&place, g_job.done)
+		ui.label_next(&g_ui, &rest, ui.phrase_text(&place), theme.FG)
+		ui.label(&g_ui, rest, "  Escape stops", theme.MUTED_HI)
+		return
+	}
+	if g_told.count > 0 {
+		ui.label(&g_ui, r, ui.phrase_text(&g_told), theme.OK)
+		return
+	}
+	if g_mark_count > 0 {
+		bytes := u64(0)
+		for entry in g_order[:g_count] {
+			bytes += g_entries[entry].size if g_marks[entry] else 0
+		}
+		ui.phrase_number(&place, u64(g_mark_count))
+		ui.phrase_add(&place, " marked, ")
+		ui.phrase_number(&place, (bytes + 1023) / 1024)
+		ui.phrase_add(&place, " KiB")
+		ui.label_next(&g_ui, &rest, ui.phrase_text(&place), theme.WARN)
+		ui.label(&g_ui, rest, "  r restore  D delete" if trash_shown() else "  ^C copy  ^X cut  Z zip  d trash", theme.MUTED_HI, .Right)
+		return
+	}
+	if trash_shown() && g_list.count > 0 {
+		ui.label(&g_ui, draw.split_right(&rest, ui.columns(&g_ui, 34)), "  r restore  D delete  E empty", theme.MUTED_HI, .Right)
+		if origin := picked_origin(); origin != "" {
+			ui.phrase_add(&place, "from ")
+			ui.label_next(&g_ui, &rest, "from ", theme.MUTED_HI)
+			ui.label(&g_ui, rest, origin, theme.FG, .Tail)
+			return
+		}
+	}
 	ui.phrase_number(&place, u64(g_list.picked + 1 if g_list.count > 0 else 0))
 	ui.phrase_add(&place, "/")
 	ui.phrase_number(&place, u64(g_list.count))

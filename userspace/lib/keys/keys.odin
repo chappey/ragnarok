@@ -29,8 +29,8 @@ LEFT      :: Key(0x106)
 DOWN      :: Key(0x107)
 UP        :: Key(0x108)
 
-@(private) CONTROL_BITS :: 0x11 // both of them in State.modifiers
-@(private) SHIFT_BITS   :: 0x22
+CONTROL_BITS :: 0x11 // both of them in State.modifiers
+SHIFT_BITS   :: 0x22
 @(private) ALT_BITS     :: 0x44
 
 // HID Usage Tables 1.7, 10

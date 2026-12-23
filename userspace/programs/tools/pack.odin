@@ -57,3 +57,9 @@ put_packed :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
 }
 
 #assert(ipc.PIPE_BYTES <= WORK_BYTES - REST_AT)
+
+number_store :: proc "contextless" (at: []u8, value: u32, bytes: uint) {
+	for i in 0 ..< bytes {
+		at[i] = u8(value >> (8 * i))
+	}
+}

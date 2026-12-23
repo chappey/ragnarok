@@ -51,6 +51,10 @@ equal_fold :: proc "contextless" (a, b: string) -> bool {
 	return len(a) == len(b) && find_fold(a, b) == 0
 }
 
+starts_fold :: proc "contextless" (text, start: string) -> bool {
+	return len(text) >= len(start) && equal_fold(text[:len(start)], start)
+}
+
 ends_fold :: proc "contextless" (text, end: string) -> bool {
 	return len(text) >= len(end) && equal_fold(text[len(text) - len(end):], end)
 }

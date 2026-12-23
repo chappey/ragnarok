@@ -117,6 +117,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
 	case .Make_Directory: return make_directory(path)
+	case .Move:           return move(path, name)
 	}
 	return .None
 }

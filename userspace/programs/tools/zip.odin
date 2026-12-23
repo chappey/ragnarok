@@ -6,16 +6,14 @@ import "lib:ipc"
 import "lib:tool"
 import archive "lib:zip"
 
-// ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:zip reads them. Every name
+// ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:zip reads and writes them. Every name
 // is checked before the first file is written, and so is every byte. Services 7.10
 
 LIST_BYTES  :: 4 << 20 // our choice: of the central directory
 NAMES_SLOTS :: 1 << 18 // a power of two, and more than twice the names there can be
 WHOLE_BYTES :: WORK_BYTES - REST_AT // our choice: files of up to this many are packed in memory first
-DATE        :: 1 << 5 | 1 // 4.4.6: 1980-01-01, as nobody tells us the right one
 
 g_list: []u8 // the central directory
-g_list_count: int
 g_names: []u64 // hashes of names, in slots. The lowest bit is set for a folder, and 0 is empty
 
 lists_begin :: proc "contextless" () {
@@ -61,32 +59,28 @@ name_slot :: proc "contextless" (hash: u64) -> ^u64 {
 
 // -- Packing --
 
-g_offset: u64 // where the next file begins in the archive
+g_writer: archive.Writer
 
-zip_put :: proc "contextless" (bytes: []u8) -> bool {
-	put(bytes)
-	g_offset += u64(len(bytes))
-	return true
+zip_check :: proc "contextless" (error: archive.Write_Error) {
+	if error != .None {
+		fail(archive.write_error_text(error))
+	}
 }
 
 zip :: proc "contextless" () {
 	lists_begin()
 	packed := ipc.memory_new(WHOLE_BYTES)[:WHOLE_BYTES]
-	entries := 0
+	archive.write_begin(&g_writer, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+		put(bytes)
+		return true
+	}, nil, g_list)
 	for file_next() {
 		title: [ipc.TITLE_BYTES_MOST]u8
 		name := name_make(file_title(), title[:])
 		if name == "" || !name_add(name) {
 			fail("two files would have the name ", name, " in the archive")
 		}
-		entries += 1
-		if entries > archive.ENTRIES_MOST || g_list_count + archive.CENTRAL_BYTES + len(name) > len(g_list) {
-			fail("too many files for one archive")
-		}
-		start := g_offset
-		e := Entry{name = name, method = archive.STORED}
-
-		// If all of it is in memory, its size is known before its data.
+		// If all of it is in memory, its size is known before its data. Nobody tells us of a date.
 		whole := g.work[REST_AT:]
 		count := 0
 		for count < len(whole) {
@@ -97,58 +91,17 @@ zip :: proc "contextless" () {
 			count += n
 		}
 		if count < len(whole) {
-			data := whole[:count]
-			e.crc, e.size, e.packed_size = inflate.crc_32(data), u64(count), u64(count)
-			if n := pack_into(packed[:count], data); n < count {
-				e.method, e.packed_size, data = archive.DEFLATED, u64(n), packed[:n]
-			}
-			local_put(&e)
-			zip_put(data)
-		} else {
-			e.method, e.flags = archive.DEFLATED, archive.DESCRIBED
-			local_put(&e)
-			data_at := g_offset
-			inflate.encode_begin(&g_encoder, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-				return zip_put(bytes)
-			})
-			for data := whole; len(data) > 0; data, _ = chunk_next() {
-				e.crc = inflate.crc_32(data, e.crc)
-				e.size += u64(len(data))
-				inflate.encode_put(&g_encoder, data)
-			}
-			inflate.encode_end(&g_encoder)
-			e.packed_size = g_offset - data_at
-			if max(e.size, e.packed_size) >= u64(max(u32)) {
-				fail(name, ": a file in an archive has less than 4 GiB")
-			}
-			header: [16]u8
-			number_store(header[0:], archive.DESCRIPTOR, 4)
-			sizes_store(header[4:], &e)
-			zip_put(header[:])
+			zip_check(archive.write_whole(&g_writer, name, 0, whole[:count], packed))
+			continue
 		}
-		if g_offset >= u64(max(u32)) {
-			fail("an archive has less than 4 GiB")
+		zip_check(archive.write_file(&g_writer, name, 0))
+		for data := whole; len(data) > 0; data, _ = chunk_next() {
+			zip_check(archive.write_data(&g_writer, data))
 		}
-
-		row := g_list[g_list_count:]
-		number_store(row[0:], archive.CENTRAL_HEADER, 4)
-		number_store(row[4:], VERSION, 2)
-		common_store(row[6:], &e)
-		number_store(row[42:], u32(start), 4)
-		g_list_count += archive.CENTRAL_BYTES + copy(row[archive.CENTRAL_BYTES:], name)
+		zip_check(archive.write_file_end(&g_writer))
 	}
-	end: [archive.END_BYTES]u8
-	number_store(end[0:], archive.END_OF_CENTRAL, 4)
-	number_store(end[8:], u32(entries), 2)
-	number_store(end[10:], u32(entries), 2)
-	number_store(end[12:], u32(g_list_count), 4)
-	number_store(end[16:], u32(g_offset), 4)
-	put(g_list[:g_list_count])
-	put(end[:])
+	zip_check(archive.write_end(&g_writer))
 }
-
-VERSION :: 20 // needed for DEFLATE and folders. 4.4.3.2
-
 // The path as it was typed, without its volume and anything that would lead up.
 name_make :: proc "contextless" (path: string, into: []u8) -> string {
 	rest := path
@@ -177,53 +130,6 @@ name_make :: proc "contextless" (path: string, into: []u8) -> string {
 		}
 	}
 	return string(into[:count])
-}
-
-// Packs what is in memory. If it does not get smaller the result is as long as `into`, and worth nothing.
-pack_into :: proc "contextless" (into, data: []u8) -> int {
-	Into :: struct {
-		room: []u8,
-		used: int,
-	}
-	to := Into{room = into}
-	inflate.encode_begin(&g_encoder, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
-		to := (^Into)(user_ptr)
-		n := copy(to.room[to.used:], bytes)
-		to.used += n
-		return n == len(bytes)
-	}, rawptr(&to))
-	inflate.encode_put(&g_encoder, data)
-	return to.used if inflate.encode_end(&g_encoder) else len(into)
-}
-
-local_put :: proc "contextless" (e: ^Entry) {
-	header: [archive.LOCAL_BYTES]u8
-	number_store(header[0:], archive.LOCAL_HEADER, 4)
-	common_store(header[4:], e)
-	zip_put(header[:])
-	zip_put(transmute([]u8)e.name)
-}
-
-// What a local header and one in the central directory have in the same order. 4.3.7, 4.3.12
-common_store :: proc "contextless" (at: []u8, e: ^Entry) {
-	number_store(at[0:], VERSION, 2)
-	number_store(at[2:], e.flags | archive.NAME_IS_UTF8, 2)
-	number_store(at[4:], e.method, 2)
-	number_store(at[8:], DATE, 2)
-	sizes_store(at[10:], e)
-	number_store(at[22:], u32(len(e.name)), 2)
-}
-
-sizes_store :: proc "contextless" (at: []u8, e: ^Entry) {
-	number_store(at[0:], e.crc, 4)
-	number_store(at[4:], u32(e.packed_size), 4)
-	number_store(at[8:], u32(e.size), 4)
-}
-
-number_store :: proc "contextless" (at: []u8, value: u32, bytes: uint) {
-	for i in 0 ..< bytes {
-		at[i] = u8(value >> (8 * i))
-	}
 }
 
 // -- Unpacking --
