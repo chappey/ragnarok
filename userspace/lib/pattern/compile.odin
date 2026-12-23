@@ -243,6 +243,9 @@ repeat :: proc "contextless" (c: ^Source, start, least, most: int) {
 	open := 0 // the last Fork that is to go to the end, plus 1; its b has the one before
 	if least == 0 {
 		fork_before(c, start)
+		if c.error != "" {
+			return
+		}
 		block, open = start + 1, start + 1
 	}
 	for _ in 1 ..< least {
