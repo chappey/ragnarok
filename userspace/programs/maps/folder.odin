@@ -1,4 +1,4 @@
-package atlas
+package maps
 
 import "lib:app"
 import "lib:fmt"

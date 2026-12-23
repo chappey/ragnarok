@@ -1,4 +1,4 @@
-package sketch
+package paint
 
 import "lib:app"
 import "lib:draw"
@@ -175,7 +175,7 @@ picture_new :: proc "contextless" () {
 	canvas_close()
 	canvas_open(NEW_WIDTH, NEW_HEIGHT)
 	g_kept = false
-	name_find("sketch", plain = false)
+	name_find("paint", plain = false)
 }
 
 fits :: proc "contextless" (p: image.Picture) -> bool {

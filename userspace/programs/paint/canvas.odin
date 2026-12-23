@@ -1,4 +1,4 @@
-package sketch
+package paint
 
 import "lib:draw"
 import "lib:math"

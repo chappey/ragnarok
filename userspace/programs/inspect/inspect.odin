@@ -2,7 +2,7 @@
 A hex editor. It writes over the bytes of one file, which keeps its length, and can reach nothing else.
 Services 46
 */
-package hexedit
+package inspect
 
 import "base:intrinsics"
 import "lib:app"
@@ -48,7 +48,7 @@ g_message_good: bool
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "hexedit")
+	app.open(start, "inspect")
 	if app.g_folder_count == 0 {
 		ipc.exit("It needs a file")
 	}

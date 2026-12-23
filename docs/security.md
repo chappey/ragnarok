@@ -29,7 +29,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.5 Handle attenuation:** `task_grant` can only strip rights (Kernel ABI 2.3). `Task` handles cannot be delegated, so only a program's spawner can stop it.
 - **3.6 Fail closed:** If any grant or setup step fails during launch, the task does not start. Errors are never silently ignored, and handle `0` is never forwarded as valid.
 - **3.7 Terminals:** An interactive terminal holds all volumes, network, sound, telemetry, clipboard, `Launch`, and `Wallpaper` because it is the user's command interface (still held as normal explicit connections). Only `init` (for `wm` or `bridge`, 3.11) and another interactive terminal can spawn one. A headless pipeline terminal (`Services 9.13`) receives only the resources explicitly named for that command line.
-- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `atlas`, `diskuse`, `sketch`, `view`, `record`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
+- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `monitor`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `maps`, `storage`, `paint`, `view`, `record`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
 
 | Program | Granted beyond a window |
 |---|---|
@@ -42,7 +42,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
 | `edit` (from `files`) | That single file (read/write) + clipboard |
-| `hexedit` (from `files`) | That single file (read/write), without the clipboard |
+| `inspect` (from `files`) | That single file (read/write), without the clipboard |
 | `view` | `pictures/` on one volume + clipboard (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `read` | `documents/` on one volume + clipboard (from `files`: that single file, read-only) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
@@ -52,12 +52,12 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `clock` | Audio |
 | `notes` | `notes/` on one volume, `Launch` |
 | `glyphs` | Clipboard |
-| `atlas` | `maps/` on one volume |
-| `sketch` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
+| `maps` | `maps/` on one volume |
+| `paint` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
 | `play` | One read-only file or folder + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
-| `diffview` | Two read-only files |
-| `diskuse` | All volumes, or the one folder that it is started with |
+| `compare` | Two read-only files |
+| `storage` | All volumes, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
 
 - **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit`, `view`, and `read` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture or a PDF that takes over `view` or `read` could thus see what was copied last while the window has the focus, but has nowhere to send it.

@@ -2,7 +2,7 @@
 A painting program for small pictures. canvas.odin paints and history.odin remembers, both without a window,
 picture.odin has the files and view.odin the window; here is what the user does. Services 49
 */
-package sketch
+package paint
 
 import "lib:app"
 import "lib:draw"
@@ -57,7 +57,7 @@ g_has_clipboard: bool
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "sketch")
+	app.open(start, "paint")
 	for &m in start.messages.items { // lib:app has taken them, but they are still there
 		g_has_clipboard |= m.kind == .Connect && m.service == .Window && bool(m.clipboard)
 	}

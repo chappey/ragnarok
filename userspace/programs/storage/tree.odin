@@ -1,4 +1,4 @@
-package diskuse
+package storage
 
 // The folders that were found, and what is in each of them, all in tables of a fixed size. It knows nothing of a window
 // or a disk: whoever lists a folder tells it what is there. A disk may be damaged, so no number from it is trusted.

@@ -267,9 +267,9 @@ picked_inspect :: proc "contextless" () {
 		return
 	}
 	if picked_entry().is_folder {
-		message_set("Only a file can be opened in hexedit")
+		message_set("Only a file can be opened in inspect")
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
-		program_start("hexedit", path)
+		program_start("inspect", path)
 	}
 }
 
@@ -289,7 +289,7 @@ picked_edit :: proc "contextless" () {
 	if g_list.count == 0 || g_at == TOP || picked_entry().is_folder {
 		message_set("Only a file can be edited")
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
-		program_start("sketch" if fmt.ends_fold(path, ".png") else "edit", path)
+		program_start("paint" if fmt.ends_fold(path, ".png") else "edit", path)
 	}
 }
 

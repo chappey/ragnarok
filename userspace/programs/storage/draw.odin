@@ -1,4 +1,4 @@
-package diskuse
+package storage
 
 import "lib:app"
 import "lib:draw"

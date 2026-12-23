@@ -446,7 +446,7 @@ tools := [Id]Tool {
 @(rodata)
 apps := [?]App {
 	{
-		name     = "atlas",
+		name     = "maps",
 		about    = "a map of the world from tiles on the disk",
 		category = .Utilities,
 		args     = {{"folder", .Folder, .Optional, false}},
@@ -479,14 +479,14 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
-		name     = "diffview",
+		name     = "compare",
 		about    = "show how two text files differ, side by side",
 		category = .Utilities,
 		args     = {{"old", .Path, .One, false}, {"new", .Path, .One, false}},
 		grants   = {.Read_Only},
 	},
 	{
-		name     = "diskuse",
+		name     = "storage",
 		about    = "show what takes the space on a disk",
 		category = .System,
 		args     = {{"folder", .Folder, .Optional, false}},
@@ -522,7 +522,7 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
-		name     = "hexedit",
+		name     = "inspect",
 		about    = "look at the bytes of a file and change them",
 		category = .Utilities,
 		args     = {{"path", .Path, .One, false}},
@@ -573,7 +573,7 @@ apps := [?]App {
 		overlay  = true,
 	},
 	{
-		name     = "sketch",
+		name     = "paint",
 		about    = "paint a picture, or change a PNG",
 		category = .Media,
 		args     = {{"path", .Path, .Optional, false}},

@@ -1,4 +1,4 @@
-package sketch
+package paint
 
 import "lib:app"
 import "lib:draw"
@@ -232,7 +232,7 @@ view_draw :: proc "contextless" () {
 	}
 	app.frame_end(c)
 	title: [64]u8
-	name := ui.field_text(&g_name) if g_canvas.pixels != nil else "sketch"
+	name := ui.field_text(&g_name) if g_canvas.pixels != nil else "paint"
 	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if is_modified() else ""))
 	if answer != .None {
 		answer_take(answer)

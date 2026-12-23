@@ -1,4 +1,4 @@
-package diffview
+package compare
 
 import "lib:diff"
 import "lib:fmt"

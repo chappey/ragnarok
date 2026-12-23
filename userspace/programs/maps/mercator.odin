@@ -1,4 +1,4 @@
-package atlas
+package maps
 
 import "lib:draw"
 import "lib:math"

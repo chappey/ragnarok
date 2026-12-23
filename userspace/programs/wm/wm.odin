@@ -413,9 +413,9 @@ launcher_response :: proc "contextless" (text: string) {
 		case "clock":    app_open(.Clock)
 		case "notes":    app_open(.Notes)
 		case "glyphs":   app_open(.Glyphs)
-		case "atlas":    app_open(.Atlas)
-		case "diskuse":  app_open(.Diskuse)
-		case "sketch":   app_open(.Sketch)
+		case "maps":     app_open(.Maps)
+		case "storage":  app_open(.Storage)
+		case "paint":    app_open(.Paint)
 		case "view":     app_open(.View)
 		case "read":     app_open(.Read)
 		case "record":

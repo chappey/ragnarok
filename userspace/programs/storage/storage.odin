@@ -3,7 +3,7 @@ What takes the space on a disk: every folder with all that is in it, the largest
 
   tree.odin  the table of folders and their sums    scan.odin  fills it from the disk    draw.odin  the window
 */
-package diskuse
+package storage
 
 import "lib:app"
 import "lib:ipc"
@@ -28,7 +28,7 @@ message_set :: proc "contextless" (parts: ..string) {
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "diskuse")
+	app.open(start, "storage")
 	scan_begin()
 	switch app.g_folder_count {
 	case 0: message_set("Nothing to look at: start it with a folder")

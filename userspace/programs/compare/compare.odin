@@ -1,11 +1,11 @@
 /*
 Shows how two texts differ. Services 47
 
-  diffview.odin  the files, the keys and the mouse
-  view.odin      the window
-  rows.odin      what stands in each row
+  compare.odin  the files, the keys and the mouse
+  view.odin     the window
+  rows.odin     what stands in each row
 */
-package diffview
+package compare
 
 import "lib:app"
 import "lib:diff"
@@ -52,7 +52,7 @@ g_columns_most: int // of the longest line, with what may be said behind it
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "diffview")
+	app.open(start, "compare")
 	g_refused = "Comparing..."
 	window_draw()
 	g_refused = files_compare()
@@ -77,7 +77,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 // Returns why there is nothing to show, or "".
 files_compare :: proc "contextless" () -> string {
 	if app.g_folder_count != 2 {
-		return "It needs two files: diffview <old> <new>"
+		return "It needs two files: compare <old> <new>"
 	}
 	for &file, i in g_files {
 		f := &app.g_folders[i]

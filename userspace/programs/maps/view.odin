@@ -1,4 +1,4 @@
-package atlas
+package maps
 
 import "lib:app"
 import "lib:draw"
@@ -315,7 +315,7 @@ guide_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		color: u32,
 	}
 	where_buffer: [ipc.PATH_BYTES_MOST + 32]u8
-	place := "a folder: open atlas from the launcher"
+	place := "a folder: open maps from the launcher"
 	if app.g_folder_count > 0 {
 		f := &app.g_folders[0]
 		place = fmt.bprintf(where_buffer[:], "%i:/%s", f.volume, string(f.root[:f.root_count]))

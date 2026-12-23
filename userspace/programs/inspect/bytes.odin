@@ -1,4 +1,4 @@
-package hexedit
+package inspect
 
 import "lib:fmt"
 

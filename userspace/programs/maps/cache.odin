@@ -1,4 +1,4 @@
-package atlas
+package maps
 
 /*
 Which tile is in which slot of the memory for them. It knows nothing of pixels. The least recently used one goes

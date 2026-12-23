@@ -1,14 +1,14 @@
 /*
 A map from tiles in a folder, as OpenStreetMap and others have them, without any network. Services 51
 
-  atlas.odin     what is on show, and the keys and the mouse
+  maps.odin      what is on show, and the keys and the mouse
   mercator.odin  where places are on the map
   cache.odin     which tiles stay in memory
   pins.odin      the lines of the file with the pins
   folder.odin    the files
   view.odin      the window
 */
-package atlas
+package maps
 
 import "lib:app"
 import "lib:draw"
@@ -44,7 +44,7 @@ g_message_good: bool
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	app.open(start, "atlas")
+	app.open(start, "maps")
 	folder_reload()
 	for {
 		stale, idle := false, true
