@@ -23,7 +23,7 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_console,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,diff,draw,flac,font,hash,image,inflate,json,kem,keys,line,lms,manifest,pattern,proto,sys,theme,tool,ui,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,launcher,sysmon,wallpaper,screenshot,bridge",
+	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_console,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,diff,draw,flac,font,hash,image,inflate,json,kem,keys,line,lms,manifest,pattern,proto,sys,theme,tool,ui,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,play,launcher,sysmon,wallpaper,screenshot,bridge",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -128,7 +128,7 @@ concat :: proc(parts: ..[]string) -> []string {
 
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "sysmon", "wallpaper", "screenshot", "bridge"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "play", "sysmon", "wallpaper", "screenshot", "bridge"}
 
 build_kernel :: proc(debug := false) {
 	host_check_build()

@@ -1,0 +1,227 @@
+/*
+Plays FLAC and WAV files: those it was given, and all in the folders it was given. Services 28
+
+  play.odin    keys, and what plays at which place
+  queue.odin   finding the files
+  source.odin  samples of any file, and the stream to the mixer
+  wave.odin    WAV files
+  view.odin    the window
+*/
+package play
+
+import "base:intrinsics"
+import "lib:app"
+import "lib:keys"
+import "lib:proto"
+import "lib:ui"
+
+STEP_US     :: u64(5_000_000) // what h and l move by
+VOLUME_STEP :: 5
+PICTURE_US  :: u64(100_000) // our choice: between two pictures while it plays
+TRIES_MOST  :: 64 // our choice: damaged places that are left out before a key can come between
+
+g_playing: bool
+g_now: int // the track
+g_ready: bool // it is open
+g_place: u64 // where it stands while it does not play, as all places in frames of ours
+g_begun: u64 // of the stream: the frame that the last seek began with
+g_volume := 100 // percent, of this program alone
+g_ui: ui.Context
+g_message: string // what is wrong, until the next key
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^proto.Start) -> ! {
+	app.open(start, "play")
+	g_message = "Looking for sound"
+	view_draw()
+	g_message = ""
+	queue_read()
+	if g_track_count > 0 {
+		track_start(0, 1, playing = true)
+	} else if g_message == "" {
+		g_message = "There are no FLAC or WAV files here"
+	}
+	app.g_meanwhile = proc "contextless" () { // a picture of a large window takes long
+		sound_feed()
+	}
+	drawn := u64(0)
+	picture_us := PICTURE_US
+	due := true
+	for {
+		idle := true
+		for event, key in app.next() {
+			idle = false
+			due |= ui.event(&g_ui, event)
+			if event.kind == .Key && event.down || key != 0 {
+				key_take(key, event.code)
+				due = true
+			}
+			if event.kind == .Button {
+				view_draw()
+			}
+		}
+		more := sound_feed(PORTION)
+		now := proto.now_us()
+		if g_playing {
+			due |= now >= drawn + picture_us
+		} else {
+			due |= idle // waking for nothing may mean a new size
+		}
+		if due {
+			view_draw()
+			due = false
+			drawn = proto.now_us()
+			picture_us = max(PICTURE_US, (drawn - now) * 4) // most of the time is for the sound
+			more |= sound_feed(PORTION)
+		}
+		if !more {
+			app.wait(drawn + picture_us if g_playing else 0)
+		}
+	}
+}
+
+key_take :: proc "contextless" (key, usage: u8) {
+	if key == 0 && usage != keys.KEY_PAGE_UP && usage != keys.KEY_PAGE_DOWN {
+		return
+	}
+	g_message = ""
+	if ui.list_key(&g_list, key, usage) {
+		return
+	}
+	switch key {
+	case ' ':             play_toggle()
+	case '\n':            track_start(g_list.picked, 1, playing = true)
+	case 'n':             track_start(g_now + 1, 1, g_playing)
+	case 'p':             track_start(g_now - 1, -1, g_playing)
+	case 'h', keys.LEFT:  place_move(-1)
+	case 'l', keys.RIGHT: place_move(1)
+	case '+', '=':        volume_set(g_volume + VOLUME_STEP)
+	case '-':             volume_set(g_volume - VOLUME_STEP)
+	case 'q', keys.ESCAPE:
+		if g_playing {
+			proto.audio_take_back(app.g_sound)
+		}
+		proto.exit()
+	}
+}
+
+volume_set :: proc "contextless" (percent: int) {
+	g_volume = clamp(percent, 0, 100)
+	if app.g_sound != nil { // by the square, which makes even steps to the ear
+		app.g_sound.softer = u32(1 << 16 - g_volume * g_volume * (1 << 16) / 10_000)
+	}
+}
+
+// Where it is now: what the mixer has taken, and not what is only on its way there.
+place_now :: proc "contextless" () -> u64 {
+	if !g_playing {
+		return g_place
+	}
+	taken := intrinsics.atomic_load(&app.g_sound.read.count)
+	place := g_place + (taken - g_begun if taken > g_begun else 0)
+	whole := place_end()
+	return min(place, whole) if whole != 0 else place
+}
+
+// How long the track is, or 0 if nobody knows.
+place_end :: proc "contextless" () -> u64 {
+	return places_of(g_source.total) if g_ready else 0
+}
+
+play_toggle :: proc "contextless" () {
+	if !g_ready {
+		return
+	}
+	if g_playing {
+		g_place = place_now()
+		g_playing = false
+		proto.audio_take_back(app.g_sound)
+	} else if app.g_sound == nil {
+		g_message = NO_SOUND
+	} else {
+		g_playing = true
+		place_set(g_place)
+	}
+}
+
+NO_SOUND :: "There is no sound card"
+
+place_move :: proc "contextless" (way: int) {
+	now, step := place_now(), STEP_US * proto.AUDIO_RATE / 1_000_000
+	place_set(now + step if way > 0 else now - min(step, now))
+}
+
+// Goes on from there. While nothing plays, the file is only searched once it does.
+place_set :: proc "contextless" (place: u64) {
+	if !g_ready {
+		return
+	}
+	g_place = min(place, place_end()) if place_end() != 0 else place
+	if g_playing {
+		proto.audio_take_back(app.g_sound)
+		source_seek(g_place)
+		g_begun = app.g_sound.written.count
+	}
+}
+
+// Opens that track, or the next one that way that can be played. Past either end nothing changes, but for
+// the first, which begins anew.
+track_start :: proc "contextless" (index, way: int, playing: bool) {
+	index := index
+	if index < 0 {
+		index = 0
+	}
+	if index >= g_track_count {
+		return
+	}
+	if g_playing {
+		proto.audio_take_back(app.g_sound)
+	}
+	g_playing = false
+	wrong := track_open(index)
+	for tries := 1; wrong != "" && tries < g_track_count; tries += 1 {
+		if index + way < 0 || index + way >= g_track_count {
+			break
+		}
+		index += way
+		wrong = track_open(index)
+	}
+	if wrong != "" {
+		g_message = wrong
+	} else if playing && app.g_sound == nil {
+		g_message = NO_SOUND
+	} else if playing {
+		g_begun = app.g_sound.written.count
+		g_playing = true
+	}
+}
+
+// Makes it the current one, at its start. What the list shows as picked follows, unless the user went
+// elsewhere.
+track_open :: proc "contextless" (index: int) -> (wrong: string) {
+	if g_list.picked == g_now {
+		g_list.picked = index
+	}
+	g_now, g_place = index, 0
+	wrong = source_open(&g_tracks[index])
+	g_ready = wrong == ""
+	g_tracks[index].damaged = !g_ready
+	proto.window_title(track_title())
+	return
+}
+
+// A track is over: the next one follows without a gap, and after the last one all is as at the start.
+track_ended :: proc "contextless" () {
+	for index in g_now + 1 ..< g_track_count {
+		if track_open(index) == "" {
+			g_begun = app.g_sound.written.count
+			return
+		}
+	}
+	g_playing = false
+	for index in 0 ..< g_track_count {
+		if track_open(index) == "" {
+			return
+		}
+	}
+}

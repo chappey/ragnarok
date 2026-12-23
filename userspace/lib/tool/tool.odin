@@ -14,6 +14,7 @@ Type :: enum u8 {
 	Number,
 	Path, // of a file or folder
 	Folder,
+	Either, // a file, or a folder and all in it, for an app: whoever starts it looks which it is
 	Host,
 	Url,
 	Tool, // the name of a tool or app
@@ -91,7 +92,7 @@ Tool :: struct {
 // A program with a window, for a person.
 App :: struct {
 	using entry: Entry,
-	grants:      proto.Run_Flags, // besides the files among its arguments
+	grants:      proto.Run_Flags, // besides the files among its arguments. .Audio: if whoever starts it has that
 	alone:       bool, // it makes sense without arguments
 	overlay:     bool, // only the window manager opens it
 }

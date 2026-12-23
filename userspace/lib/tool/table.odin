@@ -33,7 +33,6 @@ Id :: enum u8 {
 	Ping,
 	Wget,
 	// Sound
-	Play,
 	Tone,
 	Vol,
 	// The machine
@@ -260,12 +259,6 @@ tools := [Id]Tool {
 		args   = {{"url", .Url, .One, false}, {"path", .Path, .Optional, false}},
 		grants = {.Net, .Write},
 	},
-	.Play = {
-		name   = "play",
-		about  = "play a WAV file",
-		args   = {{"path", .Path, .One, false}},
-		grants = {.Read, .Audio},
-	},
 	.Tone = {
 		name   = "tone",
 		about  = "play a note for a second",
@@ -330,7 +323,7 @@ apps := [?]App {
 		name   = "files",
 		about  = "look through folders and change them",
 		args   = {{"folder", .Folder, .Optional, false}},
-		grants = {.Launch},
+		grants = {.Launch, .Audio},
 		alone  = true,
 	},
 	{
@@ -338,6 +331,12 @@ apps := [?]App {
 		about  = "show a PNG picture",
 		args   = {{"path", .Path, .One, false}},
 		grants = {.Read_Only},
+	},
+	{
+		name   = "play",
+		about  = "play a FLAC or WAV file, or all in a folder",
+		args   = {{"path", .Either, .One, false}},
+		grants = {.Audio, .Read_Only},
 	},
 	{
 		name   = "sysmon",

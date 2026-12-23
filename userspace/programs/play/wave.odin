@@ -1,0 +1,107 @@
+package play
+
+import "base:intrinsics"
+import "lib:flac"
+import "lib:proto"
+
+/*
+WAV files with PCM of up to 32 bits: a RIFF of chunks, each with a name, a size and its bytes. Nothing in it
+is trusted. "Multiple Channel Audio Data and WAVE Files", Microsoft, for WAVEFORMATEXTENSIBLE; the rest is in
+"Multimedia Programming Interface and Data Specifications 1.0"
+*/
+
+CHUNKS_MOST :: 1024 // our choice: looked at before the sound
+WAVE_BLOCK  :: 8192 // our choice: samples of each channel at once
+#assert(WAVE_BLOCK * flac.CHANNELS_MOST <= flac.SAMPLES_MOST)
+
+Wave :: struct {
+	rate, channels: int,
+	depth:          int, // the bits that each sample takes
+	place, total:   u64, // where the sound begins in the file, and samples of each channel
+	next:           u64, // the sample that wave_next begins with
+}
+
+wave_open :: proc "contextless" (w: ^Wave, size: u64) -> (wrong: string) {
+	w^ = {}
+	head: [40]u8
+	if source_read(0, head[:12]) < 12 || string(head[8:12]) != "WAVE" {
+		return "This is not a WAV file"
+	}
+	at := u64(12)
+	for _ in 0 ..< CHUNKS_MOST {
+		if source_read(at, head[:8]) < 8 {
+			break
+		}
+		name, bytes := (^[4]u8)(&head[0])^, u64(intrinsics.unaligned_load((^u32le)(&head[4])))
+		at += 8
+		switch string(name[:]) {
+		case "fmt ":
+			if there := source_read(at, head[:min(bytes, len(head))]); !format_read(w, head[:there]) {
+				return "Only PCM of 8 to 32 bits, with up to eight channels"
+			}
+		case "data":
+			if w.channels == 0 {
+				return "The start of the file is damaged"
+			}
+			w.place = at
+			w.total = min(bytes, size - min(at, size)) / u64(w.channels * w.depth / 8)
+			return "" if w.total > 0 else "There is no sound in the file"
+		}
+		at += bytes + bytes & 1
+	}
+	return "There is no sound in the file"
+}
+
+// The chunk "fmt ": WAVEFORMATEX, or with 40 bytes WAVEFORMATEXTENSIBLE, whose SubFormat begins with the tag.
+format_read :: proc "contextless" (w: ^Wave, f: []u8) -> bool {
+	PCM, EXTENSIBLE :: 1, 0xFFFE
+	word :: proc "contextless" (f: []u8, at: int) -> int {
+		return int(f[at]) | int(f[at + 1]) << 8
+	}
+	if len(f) < 16 {
+		return false
+	}
+	tag := word(f, 0)
+	if tag == EXTENSIBLE && len(f) == 40 {
+		tag = word(f, 24)
+	}
+	channels, frame, bits := word(f, 2), word(f, 12), word(f, 14)
+	rate := int(intrinsics.unaligned_load((^u32le)(&f[4])))
+	if tag != PCM || channels < 1 || channels > flac.CHANNELS_MOST || rate < 1 || rate >= 1 << 20 {
+		return false
+	}
+	// What a sample takes are whole bytes, of which it has the upper bits if it needs fewer.
+	bytes := frame / channels
+	if bytes < 1 || bytes > 4 || frame % channels != 0 || bits < 1 || bits > bytes * 8 {
+		return false
+	}
+	w.rate, w.channels, w.depth = rate, channels, bytes * 8
+	return true
+}
+
+// Puts the next samples where a block of FLAC would be, and returns how many; 0 at the end.
+wave_next :: proc "contextless" (w: ^Wave) -> int {
+	@(static) data: [proto.FILE_BYTES]u8
+	bytes := w.depth / 8
+	frame := bytes * w.channels
+	count := int(min(u64(min(WAVE_BLOCK, len(data) / frame)), w.total - w.next))
+	if count == 0 {
+		return 0
+	}
+	count = source_read(w.place + w.next * u64(frame), data[:count * frame]) / frame
+	for channel in 0 ..< w.channels {
+		to := g_samples[channel * WAVE_BLOCK:][:count]
+		for &sample, i in to {
+			value := u32(0) // with the sample at its top
+			for byte in data[i * frame + channel * bytes:][:bytes] {
+				value = value >> 8 | u32(byte) << 24
+			}
+			if bytes == 1 { // those begin at 0 and not in the middle
+				value ~= 1 << 31
+			}
+			sample = i64(i32(value) >> uint(32 - w.depth))
+		}
+	}
+	w.next += u64(count)
+	return count
+}

@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:json"
 import "lib:proto"
 import "lib:sys"
+import "lib:tool"
 
 /*
 Lines of tools. A terminal without a window does each, and init starts it as it starts anything else that
@@ -170,7 +171,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 		}
 		each := json.each(list)
 		for _, path in json.next(&each) {
-			path_give(path, folder = i == 0) or_return
+			path_give(path, .Folder if i == 0 else .Path) or_return
 		}
 	}
 	return true
@@ -178,7 +179,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 
 // Adds a file or folder to the request to init, by our connection to its volume. The path has to begin at
 // the top of one, and can only lead down from there. Security 3.3
-path_give :: proc "contextless" (path: json.Value, folder: bool) -> bool {
+path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 	text, ok := json.text_read(path, g_word[:])
 	if !ok {
 		return refuse("A path is a string of at most 1 KiB")
@@ -202,6 +203,13 @@ path_give :: proc "contextless" (path: json.Value, folder: bool) -> bool {
 	}
 	for &f in g_files {
 		if f.channel != nil && f.volume == volume {
+			folder := type == .Folder
+			if type == .Either {
+				if error := proto.fs_call(&f, .Open, below); error != .None {
+					return refuse(proto.fs_error_text(error), ": ", text)
+				}
+				folder = bool(f.channel.is_directory)
+			}
 			return proto.run_give(&f, below, folder) || refuse(TOO_LONG)
 		}
 	}

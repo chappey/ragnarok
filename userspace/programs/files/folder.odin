@@ -2,6 +2,7 @@ package files
 
 import "lib:app"
 import "lib:proto"
+import "lib:tool"
 import "lib:ui"
 
 ENTRIES_MOST :: 4096
@@ -276,11 +277,34 @@ folder_leave :: proc "contextless" () {
 }
 
 file_open :: proc "contextless" (path: string) {
-	png := len(path) >= 4 && name_has(path[len(path) - 4:], ".png")
-	program := "imgview" if png else "edit"
-	proto.run_begin({})
+	ends :: proc "contextless" (path, with: string) -> bool {
+		return len(path) >= len(with) && name_has(path[len(path) - len(with):], with)
+	}
+	switch {
+	case ends(path, ".png"):                        program_start("imgview", path)
+	case ends(path, ".flac") || ends(path, ".wav"): program_start("play", path)
+	case:                                           program_start("edit", path)
+	}
+}
+
+// Plays the picked file, or all in the picked folder.
+picked_play :: proc "contextless" () {
+	if g_list.count == 0 {
+		return
+	}
+	if g_at == TOP {
+		program_start("play", "", folder = true, at = int(g_shown[g_list.picked]))
+	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+		program_start("play", path, picked_entry().is_folder)
+	}
+}
+
+// Opens an app with a file or folder in the one that is shown, or in another that was given.
+program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
+	entry := tool.app_find(program)
+	proto.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})
 	proto.run_add(program)
-	if !proto.run_give(&app.g_folders[g_at].files, path) {
+	if !proto.run_give(&app.g_folders[at].files, path, folder) {
 		message_set("The path is too long")
 		return
 	}

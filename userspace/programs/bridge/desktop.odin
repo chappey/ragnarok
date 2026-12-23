@@ -94,12 +94,11 @@ open :: proc "contextless" (params: json.Value) -> bool {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
-		proto.run_begin(app.grants)
+		proto.run_begin(app.grants if g_audio else app.grants - {.Audio})
 		proto.run_add(name)
 		for arg in app.args {
-			folder := arg.type == .Folder
 			if _, path, there := json.next(&each); there {
-				path_give(path, folder) or_return
+				path_give(path, arg.type) or_return
 			} else if arg.count != .Optional || !volume_give() {
 				return refuse(name, " needs a ", arg.name)
 			}
@@ -110,7 +109,7 @@ open :: proc "contextless" (params: json.Value) -> bool {
 	} else {
 		proto.run_begin(flags)
 		if proto.has(name, ':') {
-			path_give(fields[0], folder = false) or_return
+			path_give(fields[0], .Path) or_return
 		} else if !proto.run_add(name) {
 			return refuse("name is an app, or a path to a program")
 		}

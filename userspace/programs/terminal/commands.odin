@@ -18,7 +18,6 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Net       = command_net,
 	.Ping      = command_ping,
 	.Wget      = command_wget,
-	.Play      = command_play,
 	.Tone      = command_tone,
 	.Vol       = command_vol,
 	.Log       = command_log,
@@ -126,10 +125,15 @@ is_program :: proc "contextless" (word: string) -> bool {
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.
-run_path :: proc "contextless" (word: string, folder := false) -> bool {
+run_path :: proc "contextless" (word: string, type := tool.Type.Path) -> bool {
 	@(static) p: Path
 	if !path_find(&p, word) {
 		return false
+	}
+	folder := type == .Folder
+	if type == .Either {
+		c := path_open(&p) or_return
+		folder = bool(c.is_directory)
 	}
 	f, path := files_of(&p)
 	return f != nil && (proto.run_give(f, path, folder) || error_write("That is too long\n"))
@@ -157,10 +161,10 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 		error_write("Only the window manager opens that, by its key: ", app.about, "\n")
 		return
 	}
-	proto.run_begin(app.grants)
+	proto.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
 	proto.run_add(app.name)
 	for arg, i in app.args {
-		if !run_path(args[i] if i < len(args) else "", folder = arg.type == .Folder) {
+		if !run_path(args[i] if i < len(args) else "", arg.type) {
 			return
 		}
 	}
@@ -193,7 +197,7 @@ command_run :: proc "contextless" (args: []string) {
 	}
 	reader = {entry = entry}
 	for arg in args[:at - 1] {
-		if kind, type := tool.word_read(&reader, arg); kind == .Value && !run_path(arg, folder = type == .Folder) {
+		if kind, type := tool.word_read(&reader, arg); kind == .Value && !run_path(arg, type) {
 			return
 		}
 	}

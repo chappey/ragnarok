@@ -129,6 +129,7 @@ g_types := [tool.Type]string {
 	.Number  = "number",
 	.Path    = "path",
 	.Folder  = "folder",
+	.Either  = "file or folder",
 	.Host    = "host",
 	.Url     = "url",
 	.Tool    = "tool",

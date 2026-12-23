@@ -125,7 +125,7 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 	case .Text, .Number, .Host, .Url:
 	case .Literal: way_add(t.word, ' ', arg.name)
 	case .Tool:    names_find(t.word, only_streams = false)
-	case .Path, .Folder:
+	case .Path, .Folder, .Either:
 		// Only the first part of a line is fed files.
 		if !t.behind || (reader.pending == nil && arg.given) {
 			return files_find(t.word, type)

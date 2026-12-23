@@ -1,0 +1,240 @@
+package play
+
+import "base:intrinsics"
+import "lib:app"
+import "lib:flac"
+import "lib:proto"
+
+// From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
+
+CHUNK :: 1024 // our choice: frames at once
+
+Kind :: enum {
+	Flac,
+	Wave,
+}
+
+Source :: struct {
+	kind:                  Kind,
+	rate, channels, depth: int,
+	total:                 u64, // samples of each channel, or 0 if the file does not say
+	track:                 ^Track,
+	size:                  u64, // of the file
+	decoder:               flac.Decoder,
+	wave:                  Wave,
+	// The block that is played, of which `at` are done
+	at, count, stride:     int,
+	rest:                  int, // silence that is still to follow the end
+	ended, done:           bool, // there are no more blocks, and no more frames
+	resampler:             flac.Resampler,
+}
+
+g_source: Source
+g_samples: [flac.SAMPLES_MOST]i64
+
+file_of :: proc "contextless" (t: ^Track) -> ^proto.Files {
+	return &app.g_folders[t.given].files
+}
+
+// What there is of the current file from there on. A service that had to start again has forgotten what was
+// open, so this asks twice.
+source_read :: proc "contextless" (offset: u64, into: []u8) -> int {
+	f := file_of(g_source.track)
+	count := min(len(into), proto.FILE_BYTES)
+	data, error := proto.fs_read(f, offset, count)
+	if error != .None && proto.fs_call(f, .Open, path_of(g_source.track)) == .None {
+		data, error = proto.fs_read(f, offset, count)
+	}
+	if error != .None {
+		g_message = proto.fs_error_text(error)
+	}
+	return copy(into, data)
+}
+
+source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
+	s := &g_source
+	s.track, s.total = t, 0
+	f := file_of(t)
+	if error := proto.fs_call(f, .Open, path_of(t)); error != .None {
+		return proto.fs_error_text(error)
+	}
+	if f.channel.is_directory {
+		return "It is a folder"
+	}
+	s.size = f.channel.size
+	head: [4]u8
+	source_read(0, head[:])
+	if string(head[:]) == "RIFF" {
+		s.kind = .Wave
+		if wrong = wave_open(&s.wave, s.size); wrong != "" {
+			return
+		}
+		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
+		s.stride = WAVE_BLOCK
+	} else {
+		s.kind = .Flac
+		d := &s.decoder
+		if wrong = flac.open(d, source_read, s.size, g_samples[:]); wrong != "" {
+			return
+		}
+		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, d.depth, d.total
+		s.stride = len(flac.channel_samples(d, 0))
+	}
+	source_begin()
+	return ""
+}
+
+@(private)
+source_begin :: proc "contextless" () {
+	s := &g_source
+	flac.resample_begin(&s.resampler, s.rate)
+	s.at, s.count, s.ended, s.done = 0, 0, false, false
+	s.rest = flac.resample_rest(&s.resampler)
+}
+
+// Samples of the file in frames of ours, and the other way around.
+places_of :: proc "contextless" (samples: u64) -> u64 {
+	return samples * proto.AUDIO_RATE / u64(g_source.rate)
+}
+
+source_seek :: proc "contextless" (place: u64) {
+	s := &g_source
+	source_begin()
+	sample := place * u64(s.rate) / proto.AUDIO_RATE
+	switch s.kind {
+	case .Wave: s.wave.next = min(sample, s.total)
+	case .Flac:
+		status: flac.Status
+		s.at, s.count, status = flac.seek(&s.decoder, sample)
+		s.ended = status == .End
+		if status == .Damaged {
+			g_message = DAMAGED
+		}
+	}
+}
+
+DAMAGED :: "The file is damaged, and some of it is left out"
+
+// Gets the next block. False if there was none: the file has ended, or a part of it was damaged.
+block_next :: proc "contextless" () -> bool {
+	s := &g_source
+	s.at = 0
+	if s.kind == .Wave {
+		s.count = wave_next(&s.wave)
+		s.ended = s.count == 0
+		return !s.ended
+	}
+	before := s.decoder.sample
+	status: flac.Status
+	s.count, status = flac.next(&s.decoder)
+	switch status {
+	case .Ok:
+		// If some was left out, the place moves on with it.
+		if start := s.decoder.sample - u64(s.count); start > before {
+			g_place += places_of(start - before)
+		}
+	case .End: s.ended = true
+	case .Damaged:
+		g_message = DAMAGED
+		return false
+	}
+	return !s.ended
+}
+
+// Makes frames of ours, and returns how many: fewer than there is room for only at the end of the file, or
+// if a damaged place takes long.
+frames_make :: proc "contextless" (to: [][2]i32) -> (made: int) {
+	s := &g_source
+	@(static) mixed: [CHUNK][2]i32
+	tries := 0
+	for made < len(to) {
+		from: [][2]i32
+		if s.at < s.count {
+			from = mixed[:min(CHUNK, s.count - s.at)]
+			flac.stereo(g_samples[:], s.stride, s.at, s.channels, s.depth, from)
+		} else if !s.ended {
+			if !block_next() && !s.ended {
+				tries += 1
+				if tries == TRIES_MOST {
+					return
+				}
+			}
+			continue
+		} else if s.rest > 0 {
+			from = mixed[:min(CHUNK, s.rest)]
+			for &frame in from {
+				frame = 0
+			}
+		} else {
+			return
+		}
+		used, count := flac.resample(&s.resampler, from, to[made:])
+		made += count
+		if s.at < s.count {
+			s.at += used
+		} else {
+			s.rest -= used
+		}
+	}
+	return
+}
+
+LAST :: proto.AUDIO_RATE / 6 // frames that still wait when the next track begins
+
+PORTION :: 8 // our choice: chunks between two looks at the keys
+
+// Fills the stream to the mixer, or adds only so many chunks. True if there is more to do right away.
+sound_feed :: proc "contextless" (chunks := int(proto.STREAM_FRAMES / CHUNK)) -> bool {
+	@(static) made: [CHUNK][2]i32
+	@(static) frames: [CHUNK]proto.Frame
+	for _ in 0 ..< chunks {
+		if !g_playing {
+			return false
+		}
+		stream := app.g_sound
+		waiting := stream.written.count - intrinsics.atomic_load(&stream.read.count)
+		if g_source.done {
+			if waiting > LAST {
+				return false
+			}
+			track_ended()
+			continue
+		}
+		if waiting + CHUNK > proto.STREAM_FRAMES {
+			return false
+		}
+		count := frames_make(made[:])
+		for frame, i in made[:count] {
+			for sample, side in frame {
+				frames[i][side] = i16(clamp((sample + 128) >> 8, -0x8000, 0x7FFF)) // from 24 bits
+			}
+		}
+		proto.audio_write(stream, app.g_sound_peer, frames[:count])
+		if count < CHUNK {
+			if !g_source.ended {
+				return true
+			}
+			g_source.done = true
+		}
+	}
+	return true
+}
+#assert(flac.DEPTH_OUT == 24 && flac.RATE_OUT == proto.AUDIO_RATE)
+
+// The loudest of what is heard in the next 50 ms, left and right, of 32768.
+level_now :: proc "contextless" () -> (level: [2]int) {
+	stream := app.g_sound
+	if stream == nil || !g_playing {
+		return
+	}
+	read, written := intrinsics.atomic_load(&stream.read.count), stream.written.count
+	for at := read; at < min(written, read + proto.AUDIO_RATE / 20); at += 1 {
+		for sample, side in stream.frames[at % proto.STREAM_FRAMES] {
+			level[side] = max(level[side], abs(int(sample)))
+		}
+	}
+	for &side in level {
+		side = side * (1 << 16 - int(stream.softer)) >> 16
+	}
+	return
+}

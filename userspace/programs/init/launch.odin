@@ -84,7 +84,7 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 App :: struct {
 	name:    string,
 	kind:    Kind,
-	grants:  proto.Run_Flags,
+	grants:  proto.Run_Flags, // .Audio: if the machine has a sound card
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
@@ -94,7 +94,7 @@ App :: struct {
 @(rodata)
 APPS := [proto.App]App {
 	.Terminal   = {name = "terminal", kind = .Terminal},
-	.Files      = {name = "files", kind = .Program, grants = {.Launch}, folders = true},
+	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
 	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
@@ -123,11 +123,14 @@ app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (
 }
 
 app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
-	g_programs[number].grants = app.grants
+	g_programs[number].grants = app.grants - {.Audio} // the connection stands for that
 	if app.kind == .Terminal {
 		terminal_links(number) or_return
 	} else if .Telemetry in app.grants {
 		telemetry_grant(number) or_return
+	}
+	if .Audio in app.grants && g_audio >= 0 {
+		audio_link(number) or_return
 	}
 	if app.folders {
 		for i in -1 ..< len(g_volumes) {
