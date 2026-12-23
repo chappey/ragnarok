@@ -1,6 +1,7 @@
 package exfat
 
 import "lib:proto"
+import "lib:time"
 
 /*
 Writes one whole file at a time. Its contents go to free clusters first, then its directory entries
@@ -535,7 +536,7 @@ file_name :: proc "contextless" () -> bool {
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
 date :: proc "contextless" () -> u32 {
-	d := proto.date(proto.now_unix())
+	d := time.date(proto.now_unix())
 	return (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
 }
 

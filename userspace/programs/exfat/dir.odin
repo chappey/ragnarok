@@ -2,6 +2,7 @@ package exfat
 
 import "lib:fmt"
 import "lib:proto"
+import "lib:time"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {
@@ -118,7 +119,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#7410-utcoffset-fields
 @(private="file")
 modified_at :: proc "contextless" (f: ^File_Entry) -> i64 {
-	local := proto.date_packed(f.modified)
+	local := time.from_packed(f.modified)
 	quarters := i64(i8(f.modified_zone << 1) >> 1) if f.modified_zone & UTC != 0 else 0 // 7 bits with a sign
 	return max(local - quarters * 15 * 60, 0) if local != 0 else 0
 }

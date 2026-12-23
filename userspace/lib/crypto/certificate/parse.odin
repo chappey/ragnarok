@@ -2,6 +2,8 @@
 // slice of the certificate. RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
 package certificate
 
+import "../../fmt"
+import "../../time"
 import "../curve"
 
 // Object identifiers, as the bytes inside their element.
@@ -262,34 +264,18 @@ time_read :: proc "contextless" (d: ^Der) -> (seconds: i64, ok: bool) {
 	if (tag != UTC_TIME && tag != GENERALIZED_TIME) || len(text) != year_digits + 11 || text[len(text) - 1] != 'Z' {
 		return
 	}
-	for c in text[:len(text) - 1] {
-		if c < '0' || c > '9' {
-			return
-		}
-	}
-	number :: proc "contextless" (digits: []u8) -> (n: int) {
-		for c in digits {
-			n = n * 10 + int(c - '0')
-		}
+	year, year_count := fmt.read_u64(string(text[:year_digits]))
+	rest, rest_count := fmt.read_u64(string(text[year_digits:]))
+	if year_count != year_digits || rest_count != 10 {
 		return
 	}
-	year := number(text[:year_digits])
 	if tag == UTC_TIME {
 		year += 1900 if year >= 50 else 2000
 	}
-	rest := text[year_digits:]
-	month, day := number(rest[0:2]), number(rest[2:4])
-	hour, minute, second := number(rest[4:6]), number(rest[6:8]), number(rest[8:10])
-	leap := year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-	// Months of 31 days are the odd ones up to July and the even ones from August.
-	days := (29 if leap else 28) if month == 2 else 30 + (month + month / 8) % 2
-	if year < 1 || month < 1 || month > 12 || day < 1 || day > days || hour > 23 || minute > 59 || second > 59 {
-		return
+	date := [6]u32{0 = u32(year)}
+	for i := 5; i > 0; i -= 1 { // two digits each
+		date[i] = u32(rest % 100)
+		rest /= 100
 	}
-	// Days since 1970, counting years from March so that the leap day is the last one. 719468 is
-	// the number of days from 1 March of year 0 to 1970.
-	y := year - 1 if month <= 2 else year
-	in_year := (153 * ((month + 9) % 12) + 2) / 5 + day - 1
-	since := i64(y) * 365 + i64(y / 4 - y / 100 + y / 400) + i64(in_year) - 719468
-	return since * 86400 + i64(hour * 3600 + minute * 60 + second), true
+	return time.from_date(date)
 }

@@ -2,8 +2,8 @@ package files
 
 import "lib:app"
 import "lib:draw"
-import "lib:proto"
 import "lib:theme"
+import "lib:time"
 import "lib:ui"
 
 // Characters
@@ -75,7 +75,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 	if g_at != TOP {
 		size, date := columns_split(&row)
 		if entry.modified != 0 {
-			d := proto.date(entry.modified)
+			d := time.date(entry.modified)
 			text: ui.Phrase
 			@(static, rodata) signs := [5]string{"", "-", "-", " ", ":"}
 			for sign, i in signs {

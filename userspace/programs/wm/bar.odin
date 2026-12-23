@@ -6,6 +6,7 @@ import "lib:fmt"
 import "lib:proto"
 import "lib:sys"
 import "lib:theme"
+import "lib:time"
 import "lib:ui"
 
 // The bar at the bottom: workspaces and the load of the machine, the name of the window, the services
@@ -94,7 +95,7 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Load] = load_draw(c, &area, &b)
 
 	clock: ui.Phrase
-	date := proto.date(b.second)
+	date := time.date(b.second)
 	for part, i in date[3:] {
 		ui.phrase_add(&clock, ":" if i > 0 else "")
 		ui.phrase_number(&clock, u64(part), 2)

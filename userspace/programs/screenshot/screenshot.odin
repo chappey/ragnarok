@@ -8,6 +8,7 @@ package screenshot
 import "base:intrinsics"
 import "lib:image"
 import "lib:proto"
+import "lib:time"
 
 WAIT_US :: u64(10_000_000) // our choice: for the picture
 
@@ -71,7 +72,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 // A name that is still free: the time in UTC, and a letter for more in the same second.
 file_create :: proc "contextless" () -> proto.Fs_Error {
 	@(static) name := [?]u8{'0', '0', '0', '0', '-', '0', '0', '-', '0', '0', '_', '0', '0', '-', '0', '0', '-', '0', '0', '.', 'p', 'n', 'g'}
-	d := proto.date(proto.now_unix())
+	d := time.date(proto.now_unix())
 	ends := [6]int{3, 6, 9, 12, 15, 18} // of each number
 	for value, i in d {
 		value := value
