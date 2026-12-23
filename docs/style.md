@@ -58,6 +58,7 @@ What is on the left was used once and does not come back.
 - A file header is at most three lines and states purpose and ownership. A list of the files of a package may follow in the first of them.
 - Say why, not what. Put an invariant in one line where the code relies on it.
 - Use `/* ... */` for three lines or more.
+- Call an algorithm or data structure by its name in the literature, say where to read about it, and what we do otherwise. The rule for citations is the same as for hardware: open it first. What has no name needs none.
 
 ## Correctness
 
