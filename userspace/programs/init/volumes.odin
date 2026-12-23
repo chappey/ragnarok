@@ -25,6 +25,7 @@ Volume :: struct {
 g_volumes: [proto.BLOCK_CHANNELS]Volume // each on the channel with its number
 
 READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
+CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
 
 // Finds partitions that came or went since the last time.
 volumes_follow :: proc "contextless" () {
@@ -178,7 +179,8 @@ volume_end :: proc "contextless" (number: int) {
 	}
 }
 
-// As proto.fs_call, but if the service ends meanwhile this starts it again, as nobody else would.
+// As proto.fs_call, but if the service ends meanwhile this starts it again, as nobody else would. One that
+// does not respond is ended, so that it cannot stop everything here. Security 1.2
 volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> proto.Fs_Error {
 	v := &g_volumes[number]
 	c := v.files.channel
@@ -195,9 +197,16 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 	c.op, c.path_count = op, u32(copy(c.path[:], path))
 	intrinsics.atomic_store(&c.turn, .Requested)
 	sys.event_raise(p.wake)
+	end := proto.now_us() + CALL_US
 	for intrinsics.atomic_load(&c.turn) != .Responded {
 		list := [2]sys.Handle{s.wake, p.task}
-		if index, _ := sys.event_wait_any(list[:]); index == 1 {
+		index, error := sys.event_wait_any(list[:], end)
+		if error == .Timeout {
+			sys.task_stop(p.task)
+			c.turn = .Idle
+			return .Broken
+		}
+		if index == 1 {
 			program_ended(v.program)
 			p.again_us = 0
 			if !service_start(v.program) {
@@ -208,6 +217,7 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 			request_end(p, p.start.request.error)
 		}
 	}
+	sys.event_raise(s.wake) // whatever else that was for
 	c.turn = .Idle
 	return c.error
 }

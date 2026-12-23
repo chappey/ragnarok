@@ -347,6 +347,7 @@ system_call :: proc "contextless" (op: proto.System_Op) -> bool {
 	for intrinsics.atomic_load(&s.turn) != .Responded {
 		sys.event_wait(s.wake)
 	}
+	sys.event_raise(s.wake) // whatever else that was for
 	s.turn = .Idle
 	return bool(s.ok)
 }
