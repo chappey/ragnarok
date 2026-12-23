@@ -11,6 +11,7 @@ import "lib:ui"
 SIDE_COLUMNS  :: 16 // our choice, as are all of these
 NAME_COLUMNS  :: 18
 VALUE_COLUMNS :: 12
+ROW_COLUMNS   :: 46 // with less, what changes a setting is below its name
 
 @(rodata)
 theme_names := [theme.Name]string{.Dark = "Dark", .Light = "Light", .Contrast = "High contrast"}
@@ -61,9 +62,6 @@ view_draw :: proc "contextless" () {
 
 appearance_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := row_draw(c, area, .Theme, "Theme")
-	if r.w < ui.columns(c, 32) { // no room beside the name
-		r = draw.inset(draw.split_top(area, row_height(c)), theme.GAP_IN)
-	}
 	if name, chosen := choice_draw(c, &r, theme_names, g_settings.theme); chosen {
 		g_settings.theme = name
 		file_save()
@@ -72,7 +70,7 @@ appearance_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_number(&text, u64(g_settings.font_percent))
 	ui.phrase_add(&text, "%")
 	slider_draw(c, area, .Font, "Size of text", &g_settings.font_percent, settings.FONT_PERCENT, FONT_STEP, &text)
-	row_draw(c, area, .Wallpaper, "Wallpaper")
+	row_draw(c, area, .Wallpaper, "Wallpaper", alone = true)
 	rows, click := ui.list(c, area^, &g_pictures)
 	for place, i in ui.list_row(&rows) {
 		p := &g_picture[i]
@@ -198,7 +196,7 @@ display_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 }
 
 system_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
-	buttons := draw.split_bottom(area, 2 * row_height(c))
+	buttons := draw.split_bottom(area, (4 if is_narrow(c, area.w) else 2) * row_height(c))
 	for row in rows_of(.System) {
 		r := row_draw(c, &buttons, row, "Restart" if row == .Restart else "Power off")
 		if button_draw(c, &r, "Restart.." if row == .Restart else "Power off..") {
@@ -245,14 +243,24 @@ row_height :: proc "contextless" (c: ^ui.Context) -> int {
 	return ui.line_height(c) + theme.GAP_OUT
 }
 
-// The place for what changes a setting, right of its name.
-row_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, row: Row, name: string) -> draw.Rect {
-	r := draw.split_top(area, row_height(c))
+is_narrow :: proc "contextless" (c: ^ui.Context, width: int) -> bool {
+	return width < ui.columns(c, ROW_COLUMNS)
+}
+
+// The place for what changes a setting, right of its name or below it. `alone`: there is nothing.
+row_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, row: Row, name: string, alone := false) -> draw.Rect {
+	below := is_narrow(c, area.w) && !alone
+	r := draw.split_top(area, row_height(c) * (2 if below else 1))
 	if row == g_row {
 		draw.rounded_rect(c.surface, {r.x - theme.GAP_IN, r.y, r.w + 2 * theme.GAP_IN, r.h}, theme.GAP_IN, theme.HOVER)
 	}
 	r = {r.x, r.y + theme.GAP_IN, r.w, r.h - 2 * theme.GAP_IN}
-	ui.label(c, draw.split_left(&r, min(ui.columns(c, NAME_COLUMNS), r.w)), name, theme.FG_HI if row == g_row else theme.FG)
+	color := theme.FG_HI if row == g_row else theme.FG
+	if below {
+		ui.label(c, draw.split_top(&r, r.h / 2), name, color)
+		return r
+	}
+	ui.label(c, draw.split_left(&r, min(ui.columns(c, NAME_COLUMNS), r.w)), name, color)
 	return r
 }
 
@@ -301,6 +309,14 @@ title_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, text: string
 
 fact_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name, text: string) {
 	r := ui.line_take(c, area)
+	if is_narrow(c, r.w) {
+		ui.label(c, r, name, theme.MUTED_HI)
+		if name != "" && ui.text_columns(name) + 2 + ui.text_columns(text) > r.w / c.text.width { // no room beside it
+			r = ui.line_take(c, area)
+		}
+		ui.label(c, r, text, align = .Right)
+		return
+	}
 	ui.label(c, draw.split_left(&r, min(ui.columns(c, NAME_COLUMNS), r.w)), name, theme.MUTED_HI)
 	ui.label(c, r, text)
 }
