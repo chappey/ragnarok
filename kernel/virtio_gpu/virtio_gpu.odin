@@ -57,6 +57,8 @@ g_requests: int // put together, not sent yet
 @(private)
 g_moving: [MOVES_MOST]bool // the card has that one
 @(private)
+g_pointer: Resource // its image, or None while it is hidden
+@(private)
 g_on: bool
 @(private)
 g_pixels, g_pixels_most: u64 // where the picture is, and how many can be there
@@ -205,10 +207,15 @@ transfer :: proc "contextless" (resource: Resource, r: Rect, pitch: u32) {
 // -- The pointer: a queue of its own in the card --
 
 // Has the card take a new image of the pointer. False if too many moves are on their way: try again. A card
-// that is out of use takes anything.
-pointer_change :: proc "contextless" (x, y: u32) -> bool {
-	transfer(.Pointer, {0, 0, POINTER_SIZE, POINTER_SIZE}, POINTER_SIZE)
-	requests_send()
+// that is out of use takes anything. A hidden one has no image, as in Linux; the specification does not say how.
+// An image that is all transparent would not do: QEMU then ties the mouse of the host to a pointer that stands still,
+// and its motion ends at the edge of the screen.
+pointer_change :: proc "contextless" (x, y: u32, hidden: bool) -> bool {
+	g_pointer = .None if hidden else .Pointer
+	if !hidden {
+		transfer(.Pointer, {0, 0, POINTER_SIZE, POINTER_SIZE}, POINTER_SIZE)
+		requests_send()
+	}
 	return pointer_send(.Update_Cursor, x, y) || !g_on
 }
 
@@ -230,7 +237,7 @@ pointer_send :: proc "contextless" (command: Command, x, y: u32) -> bool {
 			continue
 		}
 		moving = true
-		g_buffers.moves[i] = {header = {type = command}, x = x, y = y, resource = u32(Resource.Pointer)}
+		g_buffers.moves[i] = {header = {type = command}, x = x, y = y, resource = u32(g_pointer)}
 		virtio.queue_submit(&g_cursor, u16(i))
 		virtio.notify(&g_cursor)
 		return true

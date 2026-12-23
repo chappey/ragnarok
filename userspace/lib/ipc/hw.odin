@@ -89,7 +89,8 @@ Display :: struct #align (4096) {
 	part_count:     u32,
 	parts:          [PARTS_MOST]Part, // what is new in it
 	pointer:        [2]u16, // where the pointer is, written as one
-	pointer_shapes: u32, // rises when its image is another one
+	pointer_shapes: u32, // rises when its image is another one, or it is hidden or shown
+	pointer_hidden: b32,
 	pointer_image:  Pointer_Image,
 }
 

@@ -139,7 +139,7 @@ pointer_look :: proc "contextless" () {
 pointer_pixel :: proc "contextless" (x, y: int) -> (color: u32, there: bool) {
 	row := y / pointer_scale()
 	column := x / pointer_scale()
-	if g_pointer_hidden || row >= len(g_arrow) || column >= len(g_arrow[row]) || g_arrow[row][column] == ' ' {
+	if row >= len(g_arrow) || column >= len(g_arrow[row]) || g_arrow[row][column] == ' ' {
 		return
 	}
 	return theme.WHITE if g_arrow[row][column] == '.' else 0, true
@@ -156,6 +156,7 @@ pointer_shape :: proc "contextless" () {
 		pixel = color | 0xFF00_0000 if there else 0
 	}
 	pointer_move(g_pointer)
+	intrinsics.volatile_store(&d.pointer_hidden, b32(g_pointer_hidden))
 	intrinsics.atomic_add(&d.pointer_shapes, 1)
 	sys.event_raise(g_display_peer)
 }
@@ -173,6 +174,9 @@ pointer_move :: proc "contextless" (to: [2]int) {
 }
 
 pointer_draw :: proc "contextless" (to: draw.Surface) {
+	if g_pointer_hidden {
+		return
+	}
 	r := draw.intersect(to.clip, pointer_rect(g_pointer))
 	for y in r.y ..< r.y + r.h {
 		for x in r.x ..< r.x + r.w {
