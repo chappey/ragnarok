@@ -134,9 +134,11 @@ ending_add :: proc "contextless" (e: ^Ending, i: ^Input, p: mkv.Packet) {
 
 ending_us :: proc "contextless" (e: ^Ending, i: ^Input) -> (end: u64) {
 	if e.pictures > 0 {
-		stays := i.demuxer.tracks[i.picture].frame_ns / 1000
-		if stays == 0 {
-			stays = e.gap_us if e.gap_us > 0 else 1_000_000 / 24
+		stays, known := i.demuxer.tracks[i.picture].frame_ns / 1000, min(i.demuxer.duration_ns / 1000, MS_MOST * 1000)
+		switch {
+		case stays > 0:
+		case known > e.picture_us: stays = known - e.picture_us
+		case:                      stays = e.gap_us if e.gap_us > 0 else 1_000_000 / 24
 		}
 		end = e.picture_us + stays
 	}
