@@ -53,7 +53,7 @@ g_wallpapers: bool
 @(rodata)
 PROGRAM_ENDINGS := [1]string{".exe"}
 @(rodata)
-PICTURE_ENDINGS := [3]string{".png", ".jpg", ".jpeg"}
+PICTURE_ENDINGS := [4]string{".png", ".jpg", ".jpeg", ".gif"}
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {

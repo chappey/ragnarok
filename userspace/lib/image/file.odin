@@ -18,7 +18,7 @@ load_error_text :: proc "contextless" (error: Load_Error) -> string {
 }
 
 /*
-Reads the picture in a file, PNG or JPEG by what is in it, which the connection leads to by itself, into memory
+Reads the picture in a file, PNG, JPEG or GIF by what is in it, which the connection leads to by itself, into memory
 of its own. Without `pixels` there is nothing to show, and `error` says why. With both, the file is damaged and
 only `rows` are good. `check` is called now and then meanwhile. Not for meta/, which shares the rest of this
 package. If the connection leads to a folder, `path` is the file in it. With `alpha` the transparency is kept, if
@@ -34,45 +34,62 @@ load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, 
 		return {}, .File_Too_Large
 	}
 	start := ipc.fs_read(files, 0) or_return
-	start = start[:min(len(start), size)]
-	png := is_png(start)
-	if png {
-		picture = png_header(start) or_return
-	} else if !is_jpeg(start) {
+	if kind_of(start[:min(len(start), size)]) == .Unknown {
 		return {}, .Unknown_Kind
 	}
-
 	file := ipc.memory_new(size)
 	defer ipc.memory_free(file, size)
 	count, broken := ipc.fs_load(files, file[:size])
-	if !png { // what a camera has to say can stand in front of the header, and be long
-		found: Error
-		if picture, found = jpeg_header(file[:count]); found != .None {
-			error = found
-			if broken != .None { // which came first
-				error = broken
-			}
-			return {}, error
-		}
+	found: Error
+	picture, found = load_bytes(file[:count], ground, check, user_ptr, alpha)
+	error = found
+	if broken != .None { // which came first
+		error = broken
+	}
+	return
+}
+
+@(private)
+Kind :: enum u8 {
+	Unknown,
+	Png,
+	Jpeg,
+	Gif,
+}
+
+@(private)
+kind_of :: proc "contextless" (data: []u8) -> Kind {
+	return .Png if is_png(data) else .Jpeg if is_jpeg(data) else .Gif if is_gif(data) else .Unknown
+}
+
+// The same for a file that is in memory already.
+load_bytes :: proc "contextless" (file: []u8, ground: u32, check: Check = nil, user_ptr: rawptr = nil, alpha := false) -> (picture: Picture, error: Error) {
+	kind := kind_of(file)
+	switch kind {
+	case .Unknown: return {}, .Unknown_Kind
+	case .Png:  picture = png_header(file) or_return
+	case .Jpeg: picture = jpeg_header(file) or_return
+	case .Gif:  picture = gif_header(file) or_return
 	}
 	// Three bytes per pixel, so that the largest file and picture fit in a task together.
 	pixels_bytes := picture.width * picture.height * 3
 	picture.pixels = ipc.memory_new(pixels_bytes)
 	alpha_bytes := picture.width * picture.height
-	if alpha && png && pixels_bytes + alpha_bytes + size <= TOGETHER_MOST && png_is_clear(file[:count]) {
+	if alpha && pixels_bytes + alpha_bytes + len(file) <= TOGETHER_MOST && (kind == .Gif || (kind == .Png && png_is_clear(file))) {
 		picture.alpha = ipc.memory_new(alpha_bytes)
 	}
-	decoder_bytes := size_of(Decoder) if png else size_of(Jpeg_Decoder)
-	decoder := ipc.memory_new(decoder_bytes)
-	if png {
-		error = png_decode((^Decoder)(decoder), &picture, file[:count], ground, check, user_ptr)
-	} else {
-		error = jpeg_decode((^Jpeg_Decoder)(decoder), &picture, file[:count], check, user_ptr)
+	Any_Decoder :: struct #raw_union {
+		png:  Decoder,
+		jpeg: Jpeg_Decoder,
+		gif:  Gif_Decoder,
 	}
-	ipc.memory_free(decoder, decoder_bytes)
-	if broken != .None {
-		error = broken
+	d := (^Any_Decoder)(ipc.memory_new(size_of(Any_Decoder)))
+	#partial switch kind {
+	case .Png:  error = png_decode(&d.png, &picture, file, ground, check, user_ptr)
+	case .Jpeg: error = jpeg_decode(&d.jpeg, &picture, file, check, user_ptr)
+	case .Gif:  error = gif_decode(&d.gif, &picture, file, ground, check, user_ptr)
 	}
+	ipc.memory_free(([^]u8)(d), size_of(Any_Decoder))
 	if picture.rows == 0 {
 		drop(&picture)
 	}

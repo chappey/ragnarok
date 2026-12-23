@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 /*
-PNG pictures, read in full and written in one form, and JPEG pictures in jpeg.odin. Section numbers are those of RFC 2083, or of W3C's
+PNG pictures, read in full and written in one form. jpeg.odin has JPEG pictures, and gif.odin GIF ones. Section numbers are those of RFC 2083, or of W3C's
 third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
 */
 package image
@@ -60,7 +60,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.Not_Jpeg        = "This is not a JPEG file",
 		.Not_Baseline    = "Only baseline JPEG files with one scan can be shown",
 		.Unknown_Colors  = "The file stores its colors in an unknown way",
-		.Unknown_Kind    = "This is neither a PNG nor a JPEG file",
+		.Unknown_Kind    = "This is no PNG, JPEG or GIF file",
 		.Folder          = "This is a folder, not a picture",
 		.File_Too_Large  = "The file is larger than 32 MiB",
 	}

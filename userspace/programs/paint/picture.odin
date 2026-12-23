@@ -96,7 +96,7 @@ folder_read :: proc "contextless" () {
 		}
 		c := g_files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg")) {
+		if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif")) {
 			continue
 		}
 		if g_entry_count < PICTURES_MOST && g_names_count + len(name) <= NAMES_BYTES {

@@ -101,7 +101,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `terminal` | Interactive shell prompt, pipelines, network commands, launching | ECMA-48 |
 | `edit` | Modal text editor | |
 | `launcher`, `files`, `monitor`, `settings` | App launcher, file browser, system monitor, control center | |
-| `view` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
+| `view` | PNG, JPEG and GIF image viewer | PNG, ITU-T T.81, GIF89a |
 | `play` | Media player for FLAC, WAV, and Matroska with MJPEG | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
@@ -138,7 +138,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
-| `lib:image` | PNG and baseline JPEG, decoders and encoders | PNG, ITU-T T.81, JFIF |
+| `lib:image` | PNG and baseline JPEG, decoders and encoders, and a GIF decoder | PNG, ITU-T T.81, JFIF, GIF89a |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:wave` | WAV reader | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
