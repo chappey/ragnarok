@@ -2,6 +2,7 @@ package meta
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -12,7 +13,7 @@ EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
 
-// For the kernel and the programs
+// For the kernel and the programs, with vet_packages
 FLAGS :: []string{
 	"-collection:kernel=kernel",
 	"-collection:lib=userspace/lib",
@@ -25,7 +26,6 @@ FLAGS :: []string{
 	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
-	"-vet-packages:kernel,acpi,arch,audio,block,display,dsa,hda,input,interrupt,log,memory,nvme,pci,task,thread,uefi,usb,virtio,virtio_console,virtio_gpu,virtio_net,xhci,app,certificate,cipher,curve,diff,draw,flac,font,crypto_hash,image,inflate,json,kem,keys,lib_fmt,lib_time,line,lms,manifest,pattern,proto,sys,theme,tool,ui,edit,exfat,fat,init,net,terminal,tools,wm,files,imgview,play,launcher,sysmon,wallpaper,screenshot,bridge",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
@@ -151,6 +151,45 @@ concat :: proc(parts: ..[]string) -> []string {
 	return all[:]
 }
 
+// Says which packages -vet looks at: all in kernel/ and userspace/, as their files name them, so that none
+// is left out because nobody thought of it.
+vet_packages :: proc() -> string {
+	names: [dynamic]string
+	packages_find("kernel", &names)
+	packages_find("userspace", &names)
+	slice.sort(names[:])
+	return strings.concatenate({"-vet-packages:", strings.join(slice.unique(names[:]), ",")})
+}
+
+packages_find :: proc(folder: string, names: ^[dynamic]string) {
+	files, err := os.read_all_directory_by_path(folder, context.allocator)
+	if err != nil {
+		fail("cannot read %s: %v", folder, err)
+	}
+	for file in files {
+		if file.type == .Directory {
+			packages_find(file.fullpath, names)
+		} else if strings.has_suffix(file.name, ".odin") {
+			append(names, package_name(file.fullpath))
+		}
+	}
+}
+
+// The name in the first line that is no comment and no #+ tag.
+package_name :: proc(path: string) -> string {
+	text := string(read_file(path))
+	within := false // a comment of several lines, which has its marks at the start and the end of lines here
+	for line in strings.split_lines_iterator(&text) {
+		if within || strings.has_prefix(line, "/*") {
+			within = !strings.contains(line, "*/")
+		} else if strings.has_prefix(line, "package ") {
+			return strings.fields(line)[1]
+		} else if line != "" && !strings.has_prefix(line, "//") && !strings.has_prefix(line, "#+") {
+			break
+		}
+	}
+	fail("%s does not begin with the name of its package", path)
+}
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "play", "sysmon", "wallpaper", "screenshot", "bridge"}
@@ -164,7 +203,7 @@ build_kernel :: proc(debug := false) {
 	build_programs(PROGRAMS)
 	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
-	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {"-debug"} if debug else {}))
+	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet_packages()}, {"-debug"} if debug else {}))
 	run({
 		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
 		"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
@@ -176,9 +215,10 @@ build_kernel :: proc(debug := false) {
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
 build_programs :: proc(names: []string, folder := "userspace/programs") {
 	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
+	vet := vet_packages()
 	compilers := make([]os.Process, len(names))
 	for name, i in names {
-		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS, {"-o:speed"}))
+		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS, {vet, "-o:speed"}))
 	}
 	good := true
 	for p in compilers {

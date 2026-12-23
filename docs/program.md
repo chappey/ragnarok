@@ -25,7 +25,7 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 - **2.3** A global begins with zeroes or a constant; other initial values are silently lost. For constant tables use `@(rodata)`.
 - **2.4** An index out of range, a bad address or a failed `x.(T)` ends the program, and no other. Whoever started it is told.
 - **2.5** All that comes from files or other programs can be wrong. Check a size before using it, add only what cannot overflow, and give each loop an end. Say what is wrong in the window and go on.
-- **2.6** Use tabs. The build runs with `-strict-style`, which refuses such things as a semicolon that is not needed. `-vet` looks only at the packages that `meta` names, so nobody tells you of unused names in your own.
+- **2.6** Use tabs. The build runs with `-strict-style`, which refuses such things as a semicolon that is not needed. `-vet` looks only at the packages in `kernel/` and `userspace/` of the repository, so nobody tells you of unused names in your own.
 - **2.7** Never spin. Draw when something has changed, then `app.wait()`.
 
 ## 3 A whole program
