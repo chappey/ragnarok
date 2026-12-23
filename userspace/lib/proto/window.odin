@@ -261,13 +261,39 @@ window_drawn :: proc "contextless" (began_us: u64, rows: int) {
 window_title :: proc "contextless" (text: string) {
 	w := g_window
 	count := 0
-	for character in text { // the window manager shows no others
+	for character in text { // the window manager shows ASCII only
 		if count < len(w.title) {
-			w.title[count] = u8(character) if character >= ' ' && character <= '~' else '?'
+			w.title[count] = ascii_fold(character)
 			count += 1
 		}
 	}
 	w.title_count = u32(count)
+}
+
+@(private)
+ascii_fold :: proc "contextless" (r: rune) -> u8 {
+	if r >= ' ' && r <= '~' {
+		return u8(r)
+	}
+	switch r {
+	case 'À' ..= 'Å': return 'A'
+	case 'à' ..= 'å': return 'a'
+	case 'Ç':         return 'C'
+	case 'ç':         return 'c'
+	case 'È' ..= 'Ë': return 'E'
+	case 'è' ..= 'ë': return 'e'
+	case 'Ì' ..= 'Ï': return 'I'
+	case 'ì' ..= 'ï': return 'i'
+	case 'Ñ':         return 'N'
+	case 'ñ':         return 'n'
+	case 'Ò' ..= 'Ö': return 'O'
+	case 'ò' ..= 'ö': return 'o'
+	case 'Ù' ..= 'Ü': return 'U'
+	case 'ù' ..= 'ü': return 'u'
+	case 'Ý':         return 'Y'
+	case 'ý', 'ÿ':    return 'y'
+	}
+	return '?'
 }
 
 // Offers text to the clipboard.
