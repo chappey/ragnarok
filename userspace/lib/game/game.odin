@@ -79,6 +79,9 @@ next :: proc "contextless" () -> bool {
 			g_passed = passed
 			deadline = g_from_us + math.ceil_div((passed + 1) * 1_000_000, rate)
 		}
+		if sound_fill() {
+			deadline = min(deadline, ipc.now_us() + LEAD_US / 2)
+		}
 		if g_left > 0 || g_due && g_has_window {
 			return true
 		}

@@ -220,6 +220,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 - **6.2 Input:** `is_down`, `was_pressed` and `was_released` take a `game.Key` or a `game.Button`. `pointer()` is in pixels of the canvas, and `wheel()` in lines. They mean something only inside of `tick`.
 - **6.3 Text:** `text_draw(canvas, x, y, size, text, color)`, and `text_size(size, text)` for how much room it takes. Stay with one size.
 - **6.4** `is_paused()` is true for one picture while the keys are elsewhere, so that it can say so.
+- **6.5 Sound,** given `--audio`: `sound_play(sound, volume, pan, speed, loops)` plays samples of any rate, and `music_play` takes a procedure that makes frames (Services 31.6). Without sound both do nothing.
 
 ## 7 Files, time and other programs: `lib:ipc`
 

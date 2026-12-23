@@ -425,7 +425,8 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **31.3** The canvas has the size that the game wants. Without an `aspect` each of its pixels becomes a square of whole pixels, as large as fits; with one the picture fills the window in that shape. What is left stays black. Only rows of the canvas that changed are drawn again.
 - **31.4** What the keys and the mouse did is taken in at the start of a tick and stays the same during it. A press is seen by exactly one tick, and the key is down for that one at least, even if it went up before.
 - **31.5** The game pauses while another window or a menu has the keys (5.2), unless `runs_unseen` is set. No key is down after that, and the time does not count.
-- **31.6** Left out so far: sound, holding on to the mouse, gamepads.
+- **31.6** `sound_play` mixes up to 16 sounds, each with a volume, a place between left and right, and a speed; for a 17th the oldest one stops. `music_play` takes a procedure that makes frames when they are needed. `next` mixes 100 ms ahead, and wakes up for that by itself. While the game pauses it is silent.
+- **31.7** Left out so far: holding on to the mouse, gamepads.
 
 ## 32 DOOM: `userspace/programs/doom`
 
