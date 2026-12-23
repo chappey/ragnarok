@@ -112,8 +112,9 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 	messages_read()
 	width, height, new := ipc.window_resize() or_return
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
-	if new || g_grid.columns == 0 {
-		font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
+	size := g_grid.renderer.size
+	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
+	if new || g_grid.columns == 0 || g_grid.renderer.size != size {
 		font.grid_resize(&g_grid, g_target, ground)
 		g_new = true
 	}
