@@ -85,6 +85,9 @@ screen_show :: proc "contextless" () {
 		sys.event_raise(g_display_peer)
 	}
 	g_dirty_count = 0
+	if g_menu != .None {
+		g_menu_shown = min(g_menu_shown, intrinsics.atomic_load(&g_events.pushed))
+	}
 }
 
 // Counts how long the card took, once it is done.

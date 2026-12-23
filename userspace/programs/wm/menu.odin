@@ -21,6 +21,7 @@ MENU_ROWS    :: 24
 g_menu: Menu
 g_menu_list: ui.List
 g_menu_ui: ui.Context
+g_menu_shown: u64 // the first event in g_events after it was on the screen
 g_menu_rect: Rect
 g_menu_buffer: ipc.Buffer
 
@@ -78,7 +79,7 @@ menu_rows :: proc "contextless" () -> int {
 
 menu_show :: proc "contextless" (menu: Menu) {
 	focus_leave()
-	g_menu = menu
+	g_menu, g_menu_shown = menu, max(u64)
 	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds}
 	h := menu_height(max(menu_rows(), 1) + 1)
 	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, 0), menu_width(), min(h, g_screen.h)}
@@ -107,6 +108,9 @@ menu_key :: proc "contextless" (key: keys.Key) {
 
 // Takes what the mouse did, and closes the menu if that was a click beside it.
 menu_pointer :: proc "contextless" (event: ipc.Event) {
+	if event.kind == .Button && g_events.popped <= g_menu_shown {
+		return // it was made before anybody saw the menu
+	}
 	event := event
 	if event.kind != .Wheel {
 		event.x, event.y = i16(g_pointer.x - g_menu_rect.x), i16(g_pointer.y - g_menu_rect.y)
