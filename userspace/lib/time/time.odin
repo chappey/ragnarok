@@ -4,10 +4,13 @@ package lib_time // core:time is in meta/ too, and no two packages can have one 
 
 DAY    :: 86400
 OTHERS :: 337 // days of all months but February
+LAST   :: 253402300799 // the end of 9999
 
-// Year, month, day, hour, minute and second, of a time that is not before 1970
+// Year, month, day, hour, minute and second. Before 1970 it is the first second of that, and after 9999 its last:
+// a time may come from outside, and the years are counted one by one.
 date :: proc "contextless" (seconds: i64) -> (d: [6]u32) {
-	days, rest := seconds / DAY, u32(seconds % DAY)
+	at := clamp(seconds, 0, LAST)
+	days, rest := at / DAY, u32(at % DAY)
 	year, month := u32(1970), u32(1)
 	for days >= OTHERS + month_days(year, 2) {
 		days -= OTHERS + month_days(year, 2)
