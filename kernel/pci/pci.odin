@@ -164,9 +164,8 @@ no_snoop_forbid :: proc "contextless" (dev: ^Device) {
 
 // Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register
 enable_mmio_dma :: proc "contextless" (dev: ^Device) {
-	cmd := arch.config_read32(dev.config + 0x04)
-	cmd |= (1 << 1) | (1 << 2)
-	arch.config_write32(dev.config + 0x04, cmd)
+	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
+	arch.config_write32(dev.config + 0x04, cmd | 1 << 2 | 1 << 1)
 }
 
 // Clears Bus Master, so that nothing the device still wants to write reaches memory. The read
