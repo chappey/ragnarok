@@ -64,8 +64,6 @@ g_host_count: int
 g_devices: []Device
 @(private)
 g_changed: thread.Event
-@(private)
-g_settled: thread.Event
 
 // Adds a controller that runs. Only before start.
 host_add :: proc "contextless" (host: ^Host) {
@@ -77,7 +75,7 @@ host_add :: proc "contextless" (host: ^Host) {
 	g_host_count += 1
 }
 
-// Starts what is plugged in, and returns when it runs, though not later than it should take.
+// Starts what is plugged in, and does not wait for it.
 start :: proc "contextless" () {
 	if g_host_count == 0 {
 		return
@@ -92,7 +90,6 @@ start :: proc "contextless" () {
 		host.allow(host, u64(uintptr(raw_data(pages))), DEVICES_MOST * size_of(Device_Memory))
 	}
 	thread.start("usb ports", run)
-	thread.wait(&g_settled, arch.tsc_us() + 10_000_000)
 }
 
 // Says that a port of a controller may have changed.
@@ -103,13 +100,8 @@ ports_changed :: proc "contextless" () {
 @(private)
 run :: proc "contextless" () -> ! {
 	thread.sleep_ms(DEBOUNCE_MS) // the reset of the controllers dropped every connection
-	settled := false
 	for {
 		for ports_look() {}
-		if !settled {
-			settled = true
-			thread.raise(&g_settled)
-		}
 		waiting := false
 		for &d in g_devices {
 			if !d.used {
