@@ -153,6 +153,10 @@ repeat_parse :: proc "contextless" (c: ^Source) {
 		if !ok {
 			return
 		}
+		if peek(c) == '?' { // POSIX.1-2024, 9.4.6: the shortest match
+			failed(c, "no ? can follow a *, +, ? or { }")
+			return
+		}
 		repeat(c, start, least, most)
 	}
 }

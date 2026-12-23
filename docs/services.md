@@ -230,7 +230,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **16.1 Syntax:** POSIX.1-2024 Extended Regular Expressions plus `\w`, `\d`, `\s`, `\b`. Leftmost-longest match semantics.
 - **16.2 Linear-time NFA:** Thompson-style lockstep simulation guarantees $O(\text{text} \times \text{pattern})$ worst-case time, avoiding catastrophic backtracking.
 - **16.3 UTF-8:** Decodes UTF-8 code points; ASCII-only case folding; all non-ASCII bytes count as word characters for `\b`/`\w`.
-- **16.4 Limits:** Up to 1024 compiled instructions after expanding bounded repeats; backreferences are omitted because they break linear-time guarantees.
+- **16.4 Limits:** Up to 1024 compiled instructions after expanding bounded repeats; backreferences are omitted because they break linear-time guarantees. Shortest matches (`*?`) are refused.
 
 ## 17 Images: `userspace/lib/image`, `wallpaper`, and `screenshot`
 
