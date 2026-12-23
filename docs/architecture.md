@@ -8,7 +8,7 @@ A kernel solid enough to run a serious desktop: isolated programs, every core in
 
 Three rules follow from it.
 
-1. **Modern hardware only.** The baseline is an x86-64 desktop of the Zen 5 generation. Older machines may be supported later, by a port, never by a slower path in the main one.
+1. **Modern hardware only.** The baseline is a modern x86-64 desktop. Older machines may be supported later, by a port, never by a slower path in the main one.
 2. **Standards before devices.** A driver is written for NVMe, xHCI or HD Audio, not for one vendor's part, wherever a standard exists.
 3. **No borrowed code in the kernel.** It imports `base:runtime` and `base:intrinsics` and nothing else. The host program in `meta/` may use Odin's `core` library.
 

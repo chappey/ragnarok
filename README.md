@@ -6,6 +6,8 @@ Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, 
 
 **Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs, of which all but the first two come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a launcher, a file browser, a picture viewer, a player for FLAC and WAV, a system monitor, a text editor and tools for text. Each reaches only what it was given. See [what works today](docs/architecture.md#today).
 
+![Ragnarök desktop running terminal, play, and imgview](docs/screenshot.png)
+
 ## Building
 
 Build on Windows or Linux. Install the [Odin compiler](https://odin-lang.org/docs/install/), then:
@@ -41,7 +43,7 @@ grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 
 Super+Q opens another terminal, Super+R the launcher and Super+E the files. Super+W chooses a PNG picture from `/wallpapers` for the background, and Super+S saves one of the screen. Super+/ lists the other keys.
 
-By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed.
+By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed. Building on Linux type-checks cleanly, though `meta/` has not yet been run on a Linux machine.
 
 ## Documentation
 
@@ -54,3 +56,7 @@ By default QEMU runs in software emulation, so no hypervisor or optional Windows
 - [Services](docs/services.md): the programs of the system, and how programs talk to each other
 - [Style](docs/style.md): how code and commits are written
 - Setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE). JetBrains Mono is licensed under the SIL Open Font License ([userspace/lib/font/LICENSE](userspace/lib/font/LICENSE)), and the bundled sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).
