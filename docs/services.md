@@ -202,7 +202,12 @@ x25519_public :: proc(scalar: [32]u8) -> [32]u8
 Curve :: enum u8 {P256, P384}
 ecdsa_verify  :: proc(curve: Curve, public, digest, r, s: []u8) -> bool // uncompressed 0x04-prefixed point
 rsa_verify    :: proc(modulus, exponent: []u8, digest: hash.Kind, value, signature: []u8, pss: bool) -> bool
+ed25519_public :: proc(secret: [32]u8) -> [32]u8
+ed25519_sign   :: proc(secret: [32]u8, message: ..[]u8) -> [64]u8
+ed25519_verify :: proc(public: [32]u8, signature: [64]u8, message: ..[]u8) -> bool
 ```
+
+- **13.4 Ed25519:** RFC 8032, 5.1, for the keys of `ssh`. Signing does the same steps whatever the secret is. Points and numbers that are written in more than one way are refused, so a signature has one form.
 
 ## 14 X.509 Certificates: `userspace/lib/crypto/certificate`
 

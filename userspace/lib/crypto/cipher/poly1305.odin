@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 // Poly1305 as the AEAD of ChaCha20 uses it. Sums and products take the same time for all values.
 // RFC 8439, sections 2.5 to 2.8
 package cipher
@@ -47,16 +48,35 @@ poly_end :: proc "contextless" (p: ^Poly, s: u128) -> u128 {
 	return (p.h &~ over | g & over) + s
 }
 
-// RFC 8439, sections 2.6 and 2.8: block 0 of the key stream is the key of this one message.
-poly_tag :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
+// RFC 8439, section 2.6: block 0 of the key stream is the key of this one message, and `s` its second half.
+poly_begin :: proc "contextless" (key: ^[8]u32, nonce: [12]u8) -> (p: Poly, s: u128) {
 	stream := chacha_blocks(key, 0, nonce)
 	once := intrinsics.unaligned_load((^[2]u128)(&stream))
-	p := Poly {
+	p = {
 		r0 = u64(once[0]) & 0x0FFF_FFFC_0FFF_FFFF, // the clamp of section 2.5
 		r1 = u64(once[0] >> 64) & 0x0FFF_FFFC_0FFF_FFFC,
 	}
+	return p, once[1]
+}
+
+// RFC 8439, section 2.8
+poly_tag :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
+	p, s := poly_begin(key, nonce)
 	poly_padded(&p, extra)
 	poly_padded(&p, data)
 	poly_add(&p, u128(len(extra)) | u128(len(data)) << 64, 1)
-	return transmute([16]u8)poly_end(&p, once[1])
+	return transmute([16]u8)poly_end(&p, s)
+}
+
+// Over the data alone, as SSH has it: neither lengths nor zeroes behind it. RFC 8439, section 2.5
+poly_tag_plain :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, data: []u8) -> [16]u8 {
+	p, s := poly_begin(key, nonce)
+	whole := len(data) &~ 15
+	poly_padded(&p, data[:whole])
+	if whole < len(data) {
+		block: [16]u8
+		block[copy(block[:], data[whole:])] = 1
+		poly_add(&p, transmute(u128)block, 0)
+	}
+	return transmute([16]u8)poly_end(&p, s)
 }

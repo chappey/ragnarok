@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// SHA-256 and SHA-384, fed chunk by chunk. The caller owns the state, which may be copied.
+// SHA-256, SHA-384, and SHA-512, fed chunk by chunk. The caller owns the state, which may be copied.
 // Services 11.1
 package crypto_hash
 
@@ -14,6 +14,7 @@ Sha2 :: struct($Word: typeid) {
 
 Sha256 :: Sha2(u32)
 Sha384 :: Sha2(u64)
+Sha512 :: Sha2(u64)
 
 sha256_begin :: proc "contextless" (h: ^Sha256) {
 	// FIPS 180-4, 5.3.3
@@ -31,6 +32,14 @@ sha384_begin :: proc "contextless" (h: ^Sha384) {
 	}}
 }
 
+sha512_begin :: proc "contextless" (h: ^Sha512) {
+	// FIPS 180-4, 5.3.5
+	h^ = {state = {
+		0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+		0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+	}}
+}
+
 sha256_add :: proc "contextless" (h: ^Sha256, data: []u8) {
 	sha2_add(h, data)
 }
@@ -41,6 +50,11 @@ sha384_add :: proc "contextless" (h: ^Sha384, data: []u8) {
 
 // The hash is spent afterwards: begin again, or end a copy to go on with this one.
 sha256_end :: proc "contextless" (h: ^Sha256) -> (digest: [32]u8) {
+	sha2_end(h, digest[:])
+	return
+}
+
+sha512_end :: proc "contextless" (h: ^Sha512) -> (digest: [64]u8) {
 	sha2_end(h, digest[:])
 	return
 }
