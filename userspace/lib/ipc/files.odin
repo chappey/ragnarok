@@ -21,6 +21,7 @@ Fs_Op :: enum u32 {
 	Read, // `count` bytes of the open file from `offset` on
 	Create, // a file at `path`, in place of one that is there
 	Write, // add the first `count` bytes of `data` to it: FILE_BYTES, or less in the last chunk
+	Patch, // write the first `count` bytes of `data` over what was written to it, from `offset` on
 	Keep, // its end: from now on it is there. Or
 	Forget, // everything is as it was
 	Remove, // the file or empty folder at `path`
@@ -37,7 +38,7 @@ Fs_Error :: enum u32 {
 	Exists, // something has that name already
 	Not_Empty,
 	Full,
-	Busy, // somebody else is writing a file there
+	Busy, // that file is being written, or the client already writes one, or too many are being written there
 }
 
 Fs_Channel :: struct #align (4096) {
@@ -73,7 +74,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.Exists    = "Something has that name already",
 		.Not_Empty = "The folder is not empty",
 		.Full      = "There is no room left",
-		.Busy      = "Another file is being written there",
+		.Busy      = "Another program is writing that, or too many files at once",
 	}
 	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
 }
@@ -226,14 +227,12 @@ Fs_Client :: struct {
 	single:      bool,
 	root_count:  int,
 	root:        [PATH_BYTES_MOST]u8, // what the client is confined to
+	making:      [PATH_BYTES_MOST]u8, // the path of its last Create, which a Keep does not say again
+	making_count: int,
 }
 
 @(private)
 g_clients: [CLIENTS_MOST]Fs_Client
-@(private)
-g_making: [PATH_BYTES_MOST]u8 // the path of the last Create, which a Keep does not say again
-@(private)
-g_making_count: int
 
 // Handles one request: with `path` from the top of the volume, and data in the channel.
 Fs_Handler :: #type proc "contextless" (client: int, c: ^Fs_Channel, op: Fs_Op, path, name: string) -> Fs_Error
@@ -341,9 +340,9 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	if error == .None {
 		#partial switch op {
 		case .Create:
-			g_making_count = copy(g_making[:], path[:at])
+			client.making_count = copy(client.making[:], path[:at])
 		case .Keep:
-			fs_change_tell(string(g_making[:g_making_count]))
+			fs_change_tell(string(client.making[:client.making_count]))
 		case .Remove, .Make_Directory:
 			fs_change_tell(string(path[:at]))
 		case .Rename:

@@ -7,6 +7,9 @@ import "lib:ipc"
 // Removes a file or an empty directory.
 remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
+	if draft_there(path) {
+		return .Busy
+	}
 	if error := change_find(path); error != .None {
 		return error
 	}
@@ -28,6 +31,16 @@ remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 // Gives a file or directory another name in the same directory. For a moment it has both.
 rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 	n := &g_new
+	@(static) target: [ipc.PATH_BYTES_MOST + ipc.NAME_BYTES_MOST]u8
+	above := len(path)
+	for above > 0 && path[above - 1] != '/' {
+		above -= 1
+	}
+	count := copy(target[:], path[:above])
+	count += copy(target[count:], name)
+	if draft_there(path) || draft_there(string(target[:count])) {
+		return .Busy
+	}
 	if error := change_find(path); error != .None {
 		return error
 	}
@@ -78,6 +91,9 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 
 make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
+	if draft_there(path) {
+		return .Busy
+	}
 	if error := change_find(path); error != .None {
 		return error
 	}

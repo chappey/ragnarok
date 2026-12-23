@@ -45,7 +45,7 @@ Even counting both together, the surface is much smaller, mostly because of one 
 ### 2.4 Opening and writing a file
 
 - POSIX `open` takes 20+ flags [8]; Windows `CreateFileW` takes 7 parameters [15] covering sharing modes, creation dispositions, caching hints, symlink behavior, and inheritance.
-- **Ragnarök:** a program holds a connection confined to one file or folder and passes a relative path beneath it. Reads take an explicit offset. Writes create a whole new file and swap it into place atomically (`Create` -> `Write` -> `Keep`). Locks, symlinks, append mode, and exclusive-create flags are absent. That keeps the surface small, at the cost of not yet supporting in-place partial edits (section 6.2).
+- **Ragnarök:** a program holds a connection confined to one file or folder and passes a relative path beneath it. Reads take an explicit offset. Writes create a whole new file and swap it into place atomically (`Create` -> `Write` -> `Keep`). Locks, symlinks, append mode, and exclusive-create flags are absent. That keeps the surface small, at the cost of not supporting partial edits of a file that has its name already (section 6.2).
 
 ## 3 Case Study: Mouse Capture (Pointer Lock)
 
@@ -98,7 +98,7 @@ Nothing at the moment. The last cut was `thread_new`: Call 9 used to start a thr
 | Need | Likely home | Notes |
 |---|---|---|
 | Multiple simultaneous network connections | `net` (one channel per connection) | Current `net` handles one request at a time |
-| Partial / in-place file updates | `exfat` (additional `Fs_Op`) | Whole-file rewrite does not scale to databases or large saves |
+| Partial updates of a file that has its name already | `exfat` (additional `Fs_Op`) | `Patch` only reaches a file that is still being written. Whole-file rewrite does not scale to databases or large saves |
 | Cross-window drag and drop | `wm` (`Paste` with target coordinates) | |
 | Gamepads | Kernel `input` (new event kind) | |
 | Multiple monitors | `display` (one interface per output) | |

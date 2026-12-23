@@ -5,41 +5,53 @@ import "lib:math"
 import "lib:time"
 
 /*
-Writes one whole file at a time. Its contents go to free clusters first, then its directory entries
-change to them, and only then are the clusters of an older file of that name freed. Whatever stops
-us in between, the name has all of the old contents or all of the new. Services 3.4
+Writes whole files, several at once. The contents of each go to free clusters as they come. Only when it is
+complete does its name change to them, in one step, and only then are the clusters of an older file of that name
+freed. Whatever stops us in between, the name has all of the old contents or all of the new. Services 3.4
 */
 
 BITMAP_AT :: ipc.FILE_BYTES + 2 * ipc.SECTOR_BYTES_MOST
 SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
+DRAFTS_MOST :: 4 // our choice: files that are being written
 
-g_new: struct {
-	open:         bool,
-	above:        Dir_Slot, // the entry set of the parent directory itself
-	using slot:   Dir_Slot, // the entry set that the change is about, or the room for one
-	exists:       bool, // it was there before
-	old:          File,
-	attributes:   u16,
-	name:         [NAME_UNITS_MOST]u16,
-	length:       int,
-	hash:         u16,
-	first, last:  u32, // clusters
-	size:         u64,
-	bitmap:       File,
-	bitmap_kept:  u64, // the sector at BITMAP_AT; 0 means none
-	bitmap_dirty: bool,
-	next:         u32, // the cluster to try first
-	was_dirty:    bool,
+// A file that has no name yet.
+Draft :: struct {
+	open:       bool,
+	client:     int,
+	file:       File, // its clusters and size so far
+	last:       u32, // cluster
+	path:       [ipc.PATH_BYTES_MOST]u8,
+	path_count: int,
 }
 
+g_drafts: [DRAFTS_MOST]Draft
+
+// Which clusters are taken, and what it means for the volume that some change is not complete.
+g_taken: struct {
+	bitmap:    File,
+	kept:      u64, // the sector at BITMAP_AT; 0 means none
+	dirty:     bool, // it is newer than the disk
+	next:      u32, // the cluster to try first
+	changes:   int, // begun and not ended, each draft among them
+	was_dirty: bool, // the volume, before the first of those
+}
+
+// The change to a directory that is going on. There is one at a time, from its first step to its last.
+g_new: struct {
+	above:      Dir_Slot, // the entry set of the parent directory itself
+	using slot: Dir_Slot, // the entry set that the change is about, or the room for one
+	exists:     bool, // it was there before
+	old:        File,
+	attributes: u16,
+	name:       [NAME_UNITS_MOST]u16,
+	length:     int,
+	hash:       u16,
+}
 // Finds what a change is about: the directory, and what `path` names in it if that is there. Every
-// change begins here, and there is one at a time.
+// change begins here.
 change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
-	if n.open {
-		return .Busy
-	}
-	n^ = {next = 2}
+	n^ = {}
 	slash := len(path)
 	for slash > 0 && path[slash - 1] != '/' {
 		slash -= 1
@@ -79,11 +91,19 @@ change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 }
 
 change_begin :: proc "contextless" () -> bool {
-	return bitmap_find() && dirty_set(true)
+	if g_taken.changes == 0 {
+		g_taken = {next = 2}
+		bitmap_find() or_return
+		dirty_set(true) or_return
+	}
+	g_taken.changes += 1
+	return true
 }
 
 change_end :: proc "contextless" () -> bool {
-	return caches_write() && dirty_set(false)
+	g_taken.changes -= 1
+	caches_write() or_return
+	return g_taken.changes > 0 || dirty_set(false)
 }
 
 // How many entries the name of the change takes, and the two before it.
@@ -91,78 +111,154 @@ name_entries :: proc "contextless" () -> int {
 	return 2 + math.ceil_div(g_new.length, NAME_ENTRY_UNITS)
 }
 
-// Begins a file at `path`, which replaces one that is there.
-create :: proc "contextless" (path: string) -> ipc.Fs_Error {
-	n := &g_new
+draft_of :: proc "contextless" (client: int) -> ^Draft {
+	for &d in g_drafts {
+		if d.open && d.client == client {
+			return &d
+		}
+	}
+	return nil
+}
+
+// Whether somebody writes a file of that name, which nobody else may change then: whoever has one open can look at
+// the old one and be sure that it stays the same until the new one takes its place.
+draft_there :: proc "contextless" (path: string) -> bool {
+	for &d in g_drafts {
+		if d.open && paths_same(string(d.path[:d.path_count]), path) {
+			return true
+		}
+	}
+	return false
+}
+
+paths_same :: proc "contextless" (a, b: string) -> bool {
+	a, b := a, b
+	for {
+		x, more_x := ipc.path_next(&a)
+		y, more_y := ipc.path_next(&b)
+		if !more_x || !more_y {
+			return more_x == more_y
+		}
+		one, other: [NAME_UNITS_MOST]u16
+		count, _ := name_utf16(x, &one)
+		length, _ := name_utf16(y, &other)
+		if count != length || name_upper(one[:count]) != name_upper(other[:length]) || one != other {
+			return false
+		}
+	}
+}
+
+// Whether there can be a file of that name, new or in place of one. Leaves what is there in g_new.
+file_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if error := change_find(path); error != .None {
 		return error
 	}
-	if n.exists && (n.old.is_directory || n.attributes & ATTR_READ_ONLY != 0) {
-		return .Refused
+	return .Refused if g_new.exists && (g_new.old.is_directory || g_new.attributes & ATTR_READ_ONLY != 0) else .None
+}
+
+// Begins a file for a client, which has no other one open.
+create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
+	if draft_of(client) != nil || draft_there(path) {
+		return .Busy
 	}
-	if !change_begin() {
-		return .Broken
-	}
-	if !n.exists {
-		n.entries = name_entries()
-		if error := room_find(); error != .None {
-			change_end()
+	for &d in g_drafts {
+		if d.open {
+			continue
+		}
+		if error := file_find(path); error != .None {
 			return error
 		}
+		if !change_begin() {
+			return .Broken
+		}
+		d = {open = true, client = client}
+		d.path_count = copy(d.path[:], path)
+		return .None
 	}
-	n.open = true
-	return .None
+	return .Busy
 }
 
 // Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
-append_chunk :: proc "contextless" (count: int) -> ipc.Fs_Error {
-	n, v := &g_new, &g_volume
-	if !n.open || count > ipc.FILE_BYTES || n.size % ipc.FILE_BYTES != 0 {
+append_chunk :: proc "contextless" (d: ^Draft, count: int) -> ipc.Fs_Error {
+	v, f := &g_volume, &d.file
+	if count > ipc.FILE_BYTES || f.size % ipc.FILE_BYTES != 0 {
 		return .Refused
 	}
 	sector := int(v.sector_size)
 	bytes_clear(s.data.bytes[count:min(math.ceil_div(count, sector) * sector, ipc.FILE_BYTES)])
 	for done := 0; done < count; {
-		within := n.size % u64(v.cluster_bytes)
+		within := f.size % u64(v.cluster_bytes)
 		if within == 0 {
 			cluster, error := cluster_take()
 			if error != .None {
 				return error
 			}
-			if !table_set(cluster, ENTRY_END) || (n.last != 0 && !table_set(n.last, cluster)) {
+			if !table_set(cluster, ENTRY_END) || (d.last != 0 && !table_set(d.last, cluster)) {
 				return .Broken
 			}
-			if n.first == 0 {
-				n.first = cluster
+			if f.first == 0 {
+				f.first = cluster
 			}
-			n.last = cluster
+			d.last = cluster
 		}
 		part := min(count - done, int(u64(v.cluster_bytes) - within))
-		at := cluster_sector(n.last) + within / u64(sector)
+		at := cluster_sector(d.last) + within / u64(sector)
 		if !sectors_write(at, u32(math.ceil_div(part, sector)), done) {
 			return .Broken
 		}
 		done += part
-		n.size += u64(part)
+		f.size += u64(part)
 	}
 	return .None
 }
 
-// Ends the file: gives it its name, or forgets it.
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
-finish :: proc "contextless" (keep: bool) -> bool {
-	n := &g_new
-	n.open = false
-	if keep {
-		caches_flush() or_return
-		file_name() or_return
-		if n.exists {
-			old_free() or_return
-		}
-	} else if n.first != 0 {
-		clusters_free({first = n.first, size = n.size}) or_return
+// Writes over `bytes` of a draft from `offset` on, which must all be there already.
+patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> ipc.Fs_Error {
+	if offset > d.file.size || u64(len(bytes)) > d.file.size - offset {
+		return .Refused
 	}
-	return change_end()
+	size := u64(g_volume.sector_size)
+	for done := 0; done < len(bytes); {
+		at := offset + u64(done)
+		sector, ok := sector_find(&d.file, at)
+		if !ok || !sectors_read(sector, 1, SECTOR_AT) {
+			return .Broken
+		}
+		done += copy(s.data.bytes[SECTOR_AT:][at % size:size], bytes[done:])
+		if !sectors_write(sector, 1, SECTOR_AT) {
+			return .Broken
+		}
+	}
+	return .None
+}
+
+// Ends a file: gives it its name, or forgets it.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
+finish :: proc "contextless" (d: ^Draft, keep: bool) -> ipc.Fs_Error {
+	d.open = false
+	error := draft_name(d) if keep else .None
+	if error != .None || !keep { // no name leads to it. If the disk failed, one might, so its clusters stay taken
+		if error != .Broken && d.file.first != 0 && !clusters_free(d.file) {
+			error = .Broken
+		}
+	}
+	return error if change_end() else .Broken
+}
+
+// The directory is looked at anew, as other changes may have come between.
+draft_name :: proc "contextless" (d: ^Draft) -> ipc.Fs_Error {
+	n := &g_new
+	if error := file_find(string(d.path[:d.path_count])); error != .None {
+		return error
+	}
+	if !n.exists {
+		n.entries = name_entries()
+		if error := room_find(); error != .None {
+			return error
+		}
+	}
+	// What the name leads to must be there before it, and so must the room for it.
+	return .None if caches_flush() && file_name(d.file) && (!n.exists || old_free()) else .Broken
 }
 
 // -- The disk --
@@ -185,10 +281,10 @@ dirty_set :: proc "contextless" (dirty: bool) -> bool {
 	sectors_read(0, 1, SECTOR_AT) or_return
 	b := (^Boot_Sector)(&s.data.bytes[SECTOR_AT])
 	if dirty {
-		g_new.was_dirty = b.flags & FLAGS_DIRTY != 0
+		g_taken.was_dirty = b.flags & FLAGS_DIRTY != 0
 		b.flags |= FLAGS_DIRTY
 		b.percent_in_use = 0xFF // not known
-	} else if !g_new.was_dirty {
+	} else if !g_taken.was_dirty {
 		b.flags &~= FLAGS_DIRTY
 	}
 	sectors_write(0, 1, SECTOR_AT) or_return
@@ -197,9 +293,9 @@ dirty_set :: proc "contextless" (dirty: bool) -> bool {
 
 caches_write :: proc "contextless" () -> bool {
 	table_write() or_return
-	if g_new.bitmap_dirty {
-		sectors_write(g_new.bitmap_kept, 1, BITMAP_AT) or_return
-		g_new.bitmap_dirty = false
+	if g_taken.dirty {
+		sectors_write(g_taken.kept, 1, BITMAP_AT) or_return
+		g_taken.dirty = false
 	}
 	return true
 }
@@ -232,7 +328,7 @@ bitmap_find :: proc "contextless" () -> bool {
 	if entry == nil || entry.bytes < (u64(g_volume.clusters) + 7) / 8 {
 		return false
 	}
-	g_new.bitmap = {first = entry.first, size = entry.bytes}
+	g_taken.bitmap = {first = entry.first, size = entry.bytes}
 	return true
 }
 
@@ -240,18 +336,18 @@ bitmap_find :: proc "contextless" () -> bool {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#715-allocation-bitmap
 bitmap_byte :: proc "contextless" (cluster: u32) -> (byte: ^u8, ok: bool) {
 	offset := u64(cluster - 2) / 8
-	sector := sector_find(&g_new.bitmap, offset) or_return
-	if sector != g_new.bitmap_kept {
+	sector := sector_find(&g_taken.bitmap, offset) or_return
+	if sector != g_taken.kept {
 		caches_write() or_return
-		g_new.bitmap_kept = 0
+		g_taken.kept = 0
 		sectors_read(sector, 1, BITMAP_AT) or_return
-		g_new.bitmap_kept = sector
+		g_taken.kept = sector
 	}
 	return &s.data.bytes[BITMAP_AT + int(offset % u64(g_volume.sector_size))], true
 }
 
 cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
-	n, v := &g_new, &g_volume
+	n, v := &g_taken, &g_volume
 	for tried := u32(0); tried < v.clusters; {
 		cluster = n.next
 		byte, ok := bitmap_byte(cluster)
@@ -264,7 +360,7 @@ cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 		n.next = cluster + step if cluster + step < v.clusters + 2 else 2
 		if free {
 			byte^ |= 1 << bit
-			n.bitmap_dirty = true
+			n.dirty = true
 			return cluster, .None
 		}
 		tried += step
@@ -282,7 +378,7 @@ clusters_free :: proc "contextless" (file: File) -> bool {
 		}
 		byte := bitmap_byte(cluster) or_return
 		byte^ &~= 1 << ((cluster - 2) % 8)
-		g_new.bitmap_dirty = true
+		g_taken.dirty = true
 	}
 	return true
 }
@@ -519,7 +615,7 @@ set_remove :: proc "contextless" (p: Dir_Slot) -> bool {
 }
 
 // Gives the new file its name.
-file_name :: proc "contextless" () -> bool {
+file_name :: proc "contextless" (contents: File) -> bool {
 	n := &g_new
 	set: []u8
 	if n.exists { // its name, and what else belongs to it, stay
@@ -531,7 +627,7 @@ file_name :: proc "contextless" () -> bool {
 	file.attributes |= ATTR_ARCHIVE
 	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
 	file.accessed, file.accessed_zone = file.modified, UTC
-	set_contents(set, n.first, n.size)
+	set_contents(set, contents.first, contents.size)
 	return set_write(n.slot, set)
 }
 

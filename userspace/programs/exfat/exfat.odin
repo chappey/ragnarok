@@ -45,7 +45,6 @@ g_dir: Dir // what was opened last: its file, and the place in it if that is a d
 g_entry: Entry
 g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
 g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
-g_writer: int // the client that writes a file while g_new.open
 g_above: Dir_Slot // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
@@ -66,8 +65,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit()
 	}
 	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
-		if g_new.open && g_writer == client {
-			finish(keep = false)
+		if draft := draft_of(client); draft != nil {
+			finish(draft, keep = false)
 		}
 		g_dirs[client] = {}
 	})
@@ -79,7 +78,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	if op != .Next {
 		g_looking = -1
 	}
-	writes := g_new.open && g_writer == client
+	draft := draft_of(client)
 	switch op {
 	case .None:
 	case .Open:
@@ -109,18 +108,12 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Write:
 		count := int(min(c.count, ipc.FILE_BYTES))
 		copy(s.data.bytes[:], c.data.bytes[:count])
-		return append_chunk(count) if writes else .Refused
+		return append_chunk(draft, count) if draft != nil else .Refused
+	case .Patch:
+		return patch_chunk(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Refused
 	case .Keep, .Forget:
-		if !writes {
-			return .Refused
-		}
-		return .None if finish(op == .Keep) else .Broken
-	case .Create:
-		error := create(path)
-		if error == .None {
-			g_writer = client
-		}
-		return error
+		return finish(draft, op == .Keep) if draft != nil else .Refused
+	case .Create:         return create(client, path)
 	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
 	case .Make_Directory: return make_directory(path)
