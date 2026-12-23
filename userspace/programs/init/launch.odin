@@ -185,6 +185,7 @@ App :: struct {
 	keeps:   string, // a folder that it can write to, on one volume
 	screen:  bool, // no window: it gets a picture of the screen
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
+	browses: bool, // it gets the network, and what it keeps of the web
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
@@ -212,6 +213,7 @@ APPS := [ipc.App]App {
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents"},
+	.Browse     = {name = "browse", kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
 	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 }
 
@@ -257,6 +259,9 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.chooses {
 		chooser_connect(number) or_return
 	}
+	if app.browses {
+		browser_connect(number) or_return
+	}
 	if app.finds {
 		for v, i in g_volumes {
 			if v.state == .Ready && v.writable {
@@ -297,6 +302,22 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 		}
 	}
 	return (g_net < 0 || net_link(number, only_status = true) != nil) && (g_audio < 0 || audio_link(number, loud = true))
+}
+
+// The network, and two files of its own: the bookmarks, and the cookies, which nobody else that is started by name
+// gets to see. Security 3.22
+browser_connect :: proc "contextless" (number: int) -> bool {
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			for name in ([2]string{"bookmarks.ini", "cookies.ini"}) {
+				if files_link(number, i, name, single = true, writable = true) == nil {
+					return false
+				}
+			}
+			break
+		}
+	}
+	return g_net < 0 || net_link(number) != nil
 }
 
 // Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
@@ -412,7 +433,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	case:
 		// The one right that comes with a name: only these ask for the clipboard by their own keys, and
 		// `files`, which starts them, does not have it.
-		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" else {}
+		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" else {}
 		image = image_named(name)
 	}
 	if image == 0 {

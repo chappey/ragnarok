@@ -73,10 +73,28 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
-		ipc.run_begin(app.grants if g_audio else app.grants - {.Audio})
+		grants := app.grants
+		if !g_audio {
+			grants -= {.Audio}
+		}
+		if !g_net {
+			grants -= {.Net}
+		}
+		ipc.run_begin(grants)
 		ipc.run_add(name)
 		for arg in app.args {
-			if _, path, there := json.next(&each); there {
+			_, path, there := json.next(&each)
+			if arg.type == .Page { // an address is only a word
+				word: [ipc.PATH_BYTES_MOST]u8
+				text, is_text := json.text_read(path, word[:])
+				if !there || is_text && tool.is_address(text) {
+					if there {
+						word_add("", path) or_return
+					}
+					continue
+				}
+			}
+			if there {
 				path_give(path, arg.type, app.reads) or_return
 			} else if arg.count != .Optional || !volume_give() {
 				return refuse(name, " needs a ", arg.name)

@@ -20,6 +20,7 @@ Type :: enum u8 {
 	Output_Folder, // the same for all in a folder
 	Far_Path, // a Path that is given, or a file on another machine, which is only a word. See is_far
 	Far_Output, // the same with an Output
+	Page, // a Path that is given, or the address of a page, which is only a word. See is_address
 	Host,
 	Url,
 	Tool, // the name of a tool or app
@@ -210,9 +211,15 @@ arg_for :: proc "contextless" (e: ^Entry, place: int, word: string) -> (arg: Arg
 	arg = at^
 	#partial switch arg.type {
 	case .Far_Path:   arg.type, arg.given = .Text if is_far(word) else .Path, true
+	case .Page:       arg.type, arg.given = .Url if is_address(word) else .Path, true
 	case .Far_Output: arg.type = .Text if is_far(word) else .Output
 	}
 	return arg, true
+}
+
+// True for "https://host/path" and the like, which no path can be.
+is_address :: proc "contextless" (word: string) -> bool {
+	return fmt.find_fold(word, "://") > 0
 }
 
 // Whether it is user@host:path. A path here has its : before any @.

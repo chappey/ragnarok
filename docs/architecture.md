@@ -117,6 +117,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `inspect` | Hex editor with the numbers at the cursor | |
 | `maps` | Map viewer for tiles on the disk | Web Mercator |
 | `storage` | What takes the space on a disk | |
+| `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `paint` | Painting program for PNG pictures | PNG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
@@ -136,6 +137,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:css` | The look of each element of a page | CSS Syntax 3, Selectors 4, Cascade 4 |
 | `lib:layout` | Where everything on a page goes | CSS 2.2, Flexible Box Layout 1 |
 | `lib:page` | Draws a web page, and finds what is where on it | |
+| `lib:cookie` | Which cookies a server set, and which it gets back | RFC 6265 |
+| `lib:feed` | Turns a feed into a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |
@@ -172,7 +175,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `compare`, `inspect`, `maps`, `storage`, `read`, `paint`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

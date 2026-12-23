@@ -1,0 +1,359 @@
+package browse
+
+import "base:intrinsics"
+import "lib:app"
+import "lib:cookie"
+import "lib:fmt"
+import "lib:ipc"
+import "lib:url"
+
+/*
+Asking servers, several at once. The network service speaks HTTP; what a browser adds to that is here: cookies, where a
+page came from, and following a page that moved, as a cookie can come with that.
+*/
+
+CONNECTIONS_MOST :: 6 // our choice, as browsers have for one host. The network service has 16 for all programs
+MOVES_MOST       :: 10 // our choice
+WAIT_US          :: u64(60_000_000) // our choice: for one part of an answer
+POST_BYTES       :: 256 * 1024 // our choice: what a form can send
+AGENT            :: "Mozilla/5.0 (compatible; Ragnarok browse)" // our choice: some sites refuse names that they do not know
+
+Connection :: struct {
+	net:      ipc.Net,
+	key:      Key,
+	busy:     bool,
+	leaving:  bool, // what it did is not wanted any more, and the service has yet to hear of it
+	method:   ipc.Http_Method,
+	moves:    int,
+	sent:     int, // of the body
+	since_us: u64,
+	from:     url.Url, // what was asked, in `address`
+	address:  Address,
+	saves:    bool,
+}
+
+g_connections: [CONNECTIONS_MOST]Connection
+g_connection_count: int
+g_post: [^]u8 // what the last form sent
+g_post_count: int
+g_post_key: Key // who it is for
+@(private = "file")
+g_fields: [ipc.NET_HEAD_BYTES_MOST]u8
+@(private = "file")
+g_field_count: int
+g_jar: ^cookie.Jar
+
+connections_open :: proc "contextless" () {
+	g_post = ipc.memory_new(POST_BYTES)
+	g_jar = (^cookie.Jar)(ipc.memory_new(size_of(cookie.Jar)))
+	if app.g_net == nil {
+		return
+	}
+	g_connections[0].net = {channel = app.g_net, peer = app.g_net_peer}
+	g_connection_count = 1
+	for g_connection_count < CONNECTIONS_MOST {
+		app.g_net = nil
+		if ipc.request(.Net) != .None {
+			break
+		}
+		for app.g_net == nil { // it is on its way
+			app.messages_read()
+			if app.g_net == nil {
+				ipc.wake_wait()
+			}
+		}
+		g_connections[g_connection_count].net = {channel = app.g_net, peer = app.g_net_peer}
+		g_connection_count += 1
+	}
+}
+
+// How many are asked for or on their way.
+loading_count :: proc "contextless" () -> (count: int) {
+	for i in 1 ..< RESOURCES_MOST {
+		if s := g_resources[i].state; s == .Waiting || s == .Asking || s == .Body {
+			count += 1
+		}
+	}
+	return
+}
+
+// Takes what came, and asks for what waits. True if something is there that was not before.
+fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
+	for &c in g_connections[:g_connection_count] {
+		if c.leaving {
+			if intrinsics.atomic_load(&c.net.channel.turn) != .Requested {
+				c.leaving, c.busy = false, false
+			}
+			continue
+		}
+		if !c.busy {
+			continue
+		}
+		if resource_of(c.key) == nil {
+			connection_leave(&c)
+			continue
+		}
+		for _ in 0 ..< 4 { // and then others get a turn
+			if !c.busy || c.leaving || !ipc.net_answered(&c.net) {
+				break
+			}
+			c.since_us = now
+			news |= answer_take(&c)
+		}
+		if c.busy && !c.leaving && now > c.since_us + WAIT_US {
+			failed(&c, "The server does not answer")
+			news = true
+		}
+	}
+	for &c in g_connections[:g_connection_count] {
+		if c.busy {
+			continue
+		}
+		next := waiting_next()
+		if next == 0 {
+			break
+		}
+		r := &g_resources[next]
+		r.state = .Asking
+		c.key, c.busy, c.moves, c.sent, c.saves = {next, r.serial}, true, 0, 0, false
+		c.method = .Post if r.post else .Get
+		c.since_us = now
+		address_set(&c.address, address_text(&r.url))
+		ask(&c)
+	}
+	if g_connection_count == 0 {
+		for next := waiting_next(); next != 0; next = waiting_next() {
+			resource_fail(&g_resources[next], "This window has no network")
+			arrived(next)
+			news = true
+		}
+	}
+	return
+}
+
+// Pages first, and then in the order they were asked for.
+@(private = "file")
+waiting_next :: proc "contextless" () -> (best: int) {
+	for i in 1 ..< RESOURCES_MOST {
+		r := &g_resources[i]
+		if r.state != .Waiting {
+			continue
+		}
+		if best == 0 || r.part != g_resources[best].part && !r.part || r.part == g_resources[best].part && r.serial < g_resources[best].serial {
+			best = i
+		}
+	}
+	return
+}
+
+connection_leave :: proc "contextless" (c: ^Connection) {
+	if c.saves {
+		save_end("It was stopped")
+		c.saves = false
+	}
+	ipc.net_ask(&c.net, .Cancel)
+	c.leaving = true
+}
+
+// Gives up what is not there yet.
+resource_stop :: proc "contextless" (index: int) {
+	for &c in g_connections[:g_connection_count] {
+		if c.busy && !c.leaving && c.key.index == index {
+			connection_leave(&c)
+		}
+	}
+	resource_drop(index)
+}
+
+@(private = "file")
+failed :: proc "contextless" (c: ^Connection, why: string) {
+	if c.saves {
+		save_end(why)
+		c.saves = false
+	}
+	if r := resource_of(c.key); r != nil {
+		resource_fail(r, why)
+		arrived(c.key.index)
+	}
+	connection_leave(c)
+}
+
+@(private = "file")
+field_add :: proc "contextless" (parts: ..string) {
+	count := 0
+	for part in parts {
+		count += len(part)
+	}
+	if g_field_count + count + 2 > len(g_fields) {
+		return
+	}
+	for part in parts {
+		g_field_count += copy(g_fields[g_field_count:], part)
+	}
+	g_field_count += copy(g_fields[g_field_count:], "\r\n")
+}
+
+@(private = "file")
+ask :: proc "contextless" (c: ^Connection) {
+	r := resource_of(c.key)
+	address := address_text(&c.address)
+	ok: bool
+	c.from, ok = url.parse(address)
+	if !ok {
+		failed(c, "That is no address of a page")
+		return
+	}
+	page, _ := url.parse(page_address())
+	came_from := page_address() if r.part else tab_referer(c.key)
+	source, has_source := url.parse(came_from)
+	g_field_count = 0
+	field_add("User-Agent: ", AGENT)
+	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "image/png,image/jpeg,image/gif,*/*;q=0.1")
+	field_add("Accept-Language: en")
+	// Who asked is told to the same server only. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3
+	if has_source && url.same_origin(source, c.from) {
+		field_add("Referer: ", without_fragment(came_from))
+	}
+	if c.method == .Post {
+		field_add("Content-Type: application/x-www-form-urlencoded")
+		if has_source { // https://fetch.spec.whatwg.org/#origin-header
+			field_add("Origin: ", "https://" if source.secure else "http://", source.authority)
+		}
+	}
+	if !r.part || cookie.same_site(page.host, c.from.host) { // what other sites put into a page gets none
+		asked := cookie.Asked.Same_Site
+		if !r.part && has_source && !cookie.same_site(source.host, c.from.host) {
+			asked = .Other if c.method == .Post else .Link
+		}
+		cookies: [8192]u8
+		if text := cookie.header(g_jar, c.from, asked, ipc.now_unix(), cookies[:]); text != "" {
+			field_add("Cookie: ", text)
+		}
+	}
+	body := g_post[:g_post_count] if c.method == .Post && g_post_key == c.key else nil
+	if c.method == .Post && g_post_key != c.key {
+		failed(c, "What the form sent is not there any more")
+		return
+	}
+	c.sent, ok = ipc.http_ask(&c.net, c.method, without_fragment(address), string(g_fields[:g_field_count]), body, u64(len(body)))
+	if !ok {
+		failed(c, "That address is too long")
+	}
+}
+
+@(private = "file")
+answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
+	r := resource_of(c.key)
+	data := ipc.net_data(&c.net)
+	#partial switch c.net.channel.response {
+	case .Head:
+		if head_take(c, r, string(data), c.net.channel.status) {
+			return true
+		}
+	case .Body:
+		if c.saves {
+			if !save_put(data) {
+				failed(c, "It cannot be saved")
+				return true
+			}
+			news = true
+		} else if !resource_add(r, data) {
+			failed(c, "That is more than fits here")
+			return true
+		}
+	case .Want:
+		count := copy(c.net.channel.data[:], g_post[c.sent:g_post_count]) if g_post_key == c.key else 0
+		c.net.channel.data_count = u32(count)
+		c.sent += count
+	case .End:
+		c.busy = false
+		if c.saves {
+			c.saves = false
+			save_end("")
+			resource_drop(c.key.index)
+		} else {
+			r.state = .Done
+			arrived(c.key.index)
+		}
+		return true
+	case .Failed:
+		c.busy = false
+		text: [96]u8
+		count := copy(text[:], data)
+		if c.saves {
+			c.saves = false
+			save_end(string(text[:count]))
+		}
+		resource_fail(r, string(text[:count]))
+		arrived(c.key.index)
+		return true
+	}
+	ipc.net_ask(&c.net, .More)
+	return
+}
+
+// True if this connection does something else now.
+@(private = "file")
+head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, status: u32) -> bool {
+	page, _ := url.parse(page_address())
+	if !r.part || cookie.same_site(page.host, c.from.host) {
+		at := 0
+		for value in ipc.http_field(head, "Set-Cookie", &at) {
+			cookie.take(g_jar, c.from, value, ipc.now_unix())
+		}
+	}
+	at := 0
+	switch status { // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+	case 301, 302, 303, 307, 308:
+		leads, there := ipc.http_field(head, "Location", &at)
+		if !there {
+			break
+		}
+		next: Address
+		text, fits := url.resolve(next.bytes[:], address_text(&c.address), leads)
+		next.count = len(text)
+		c.moves += 1
+		to, good := url.parse(text)
+		if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || r.part && c.from.secure && !to.secure {
+			failed(c, "The page keeps moving" if c.moves > MOVES_MOST else "The page moved to where we cannot go")
+			return true
+		}
+		if status == 303 || status < 303 && c.method == .Post {
+			c.method = .Get
+			r.post = false // the answer has an address of its own
+		}
+		c.address = next
+		address_set(&r.url, without_fragment(text))
+		ask(c) // which ends the answer to the last one
+		return true
+	}
+	at = 0
+	value, _ := ipc.http_field(head, "Content-Type", &at)
+	r.type, r.charset = type_read(value)
+	at = 0
+	size, _ := ipc.http_field(head, "Content-Length", &at)
+	bytes, _ := fmt.parse_u64(size)
+	r.expected = int(min(bytes, 1 << 40))
+	r.state = .Body
+	if r.part {
+		if status != 200 {
+			failed(c, "Not there")
+			return true
+		}
+		return false
+	}
+	at = 0
+	how, _ := ipc.http_field(head, "Content-Disposition", &at) // https://www.rfc-editor.org/rfc/rfc6266.html#section-4.2
+	if fmt.starts_fold(how, "attachment") || r.type == .Other && status == 200 {
+		if why := save_begin(c.key, how, address_text(&r.url), r.expected); why != "" {
+			failed(c, why)
+			return true
+		}
+		c.saves = true
+	}
+	return false
+}
+
+is_web :: proc "contextless" (address: string) -> bool {
+	return fmt.starts_fold(address, "http://") || fmt.starts_fold(address, "https://")
+}

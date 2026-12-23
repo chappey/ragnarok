@@ -1,0 +1,531 @@
+package browse
+
+import "lib:fmt"
+import "lib:html"
+import "lib:ipc"
+import "lib:layout"
+import "lib:page"
+import "lib:url"
+
+// The page in front: from its entry to a tree, its places on the window, and what is found or selected in it.
+
+RELAY_US :: u64(200_000) // our choice: between two times that all is laid out, for what comes meanwhile
+FRESH_US :: u64(400_000) // our choice: how long a new page waits for its sheets, so that it is not seen without them
+
+Due :: enum u8 {
+	None,
+	Places,
+	Looks,
+}
+
+g_page: ^page.Page
+g_base: Address // what the references in the page are relative to
+g_due: Due
+@(private = "file")
+g_due_us: u64
+@(private = "file")
+g_fresh: bool // it was not laid out yet
+g_view_due: bool
+g_zoom := 100
+g_scroll: [2]int
+g_top: html.Id // all that is shown, for reading, or 0
+
+page_due :: proc "contextless" (what: Due) {
+	g_due = max(g_due, what)
+}
+
+view_due :: proc "contextless" () {
+	g_view_due = true
+}
+
+page_wait_us :: proc "contextless" () -> u64 {
+	return g_due_us if g_due != .None else 0
+}
+
+scroll_keep :: proc "contextless" () {
+	if e := entry(); e != nil && !g_fresh {
+		e.scroll = g_scroll
+	}
+}
+
+page_leave :: proc "contextless" () {
+	if g_tab_count == 0 {
+		return
+	}
+	scroll_keep()
+	focus_set(0)
+	forms_forget()
+	parts_stop()
+}
+
+page_show :: proc "contextless" () {
+	t := tab()
+	e := entry()
+	if e == nil {
+		navigate(g_tab, START, "")
+		return
+	}
+	if resource_of(e.key) == nil && !e.post && is_web(address_text(&e.address)) && t.wrong_count == 0 && resource_of(t.pending) == nil {
+		whole := e.address
+		navigate(g_tab, address_text(&whole), "", to = t.at) // it had to make room
+	}
+	g_sheet_count = 0
+	pictures_forget()
+	found_clear()
+	selection_clear()
+	page.load(g_page, page_bytes(e))
+	d := &g_page.d
+
+	address_set(&g_base, page_address())
+	// https://html.spec.whatwg.org/multipage/semantics.html#the-base-element
+	title := html.Id(0)
+	has_base := false
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		if d.nodes[id].space != .None {
+			continue
+		}
+		#partial switch d.nodes[id].tag {
+		case .Title: title = id if title == 0 else title
+		case .Base:
+			if href, ok := html.attr(d, id, "href"); ok && !has_base && resource_of(e.key) != nil {
+				a: Address
+				if address_from(&a, href) {
+					g_base, has_base = a, true
+				}
+			}
+		}
+	}
+	text: [512]u8
+	count := html.text_collect(d, title, text[:]) if title != 0 else copy(text[:], address_text(&e.address))
+	t.title_count = copy(t.title[:], text[:count])
+	for t.title_count > 0 && t.title_count == len(t.title) && t.title[t.title_count - 1] & 0xC0 == 0x80 { // no part of a character
+		t.title_count -= 1
+	}
+	ipc.window_title(string(t.title[:t.title_count]))
+	sheets_find()
+	g_fresh = true
+	g_due, g_due_us = .Looks, ipc.now_us() + (FRESH_US if sheets_waiting() else 0)
+	g_scroll = e.scroll
+	g_view_due = true
+}
+
+// Lays the page out again if there is something new for it, now and then. True if it did.
+page_step :: proc "contextless" (now: u64) -> bool {
+	if g_due == .None || g_view.w <= 0 {
+		return false
+	}
+	if now < g_due_us && (g_fresh || loading_count() > 0) && !(g_fresh && !sheets_waiting()) {
+		return false
+	}
+	kept := anchor_take() if !g_fresh else Anchor{}
+	if g_due == .Looks {
+		sheets_give()
+		g_top = reader_top() if tab().reader else 0
+		page.lay(g_page, g_top)
+	} else {
+		page.lay_again(g_page, g_top)
+	}
+	end := ipc.now_us()
+	g_due, g_due_us = .None, end + max(RELAY_US, 4 * (end - now))
+	selection_clear()
+	if g_find.count > 0 {
+		find_all()
+	}
+	if g_fresh {
+		g_fresh = false
+		if g_scroll == {} {
+			fragment_go()
+		}
+	} else {
+		anchor_put(kept)
+	}
+	scroll_to(g_scroll)
+	g_view_due = true
+	return true
+}
+
+// Lays it out at once, for something that the user did.
+page_now :: proc "contextless" (what: Due) {
+	page_due(what)
+	g_due_us = 0
+	g_view_due = true
+}
+
+// What there is to read: the only <article>, or else <main>, or else all.
+@(private = "file")
+reader_top :: proc "contextless" () -> (top: html.Id) {
+	d := &g_page.d
+	articles := 0
+	article, main: html.Id
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		role := ""
+		if d.nodes[id].kind == .Element {
+			role, _ = html.attr(d, id, "role")
+		}
+		#partial switch d.nodes[id].tag {
+		case .Article:
+			articles += 1
+			article = id
+		case .Main: main = id if main == 0 else main
+		case: main = id if main == 0 && role == "main" else main
+		}
+	}
+	return article if articles == 1 else main if main != 0 else d.body
+}
+
+// -- Where it is --
+
+scroll_to :: proc "contextless" (to: [2]int) {
+	most := [2]int{max(int(g_page.l.page_width) - g_view.w, 0), max(int(g_page.l.page_height) - g_view.h, 0)}
+	was := g_scroll
+	g_scroll = {clamp(to.x, 0, most.x), clamp(to.y, 0, most.y)}
+	g_view_due |= was != g_scroll
+}
+
+// The first text in sight, which stays where it is when something above it changes
+Anchor :: struct {
+	node:   html.Id,
+	number: int, // of the pieces of that text
+	above:  int,
+}
+
+@(private = "file")
+anchor_take :: proc "contextless" () -> (a: Anchor) {
+	if g_scroll.y == 0 {
+		return
+	}
+	for &o in page.outs(g_page) {
+		if o.kind != .Text || o.node == 0 {
+			continue
+		}
+		if o.node != a.node {
+			a.node, a.number = o.node, 0
+		} else {
+			a.number += 1
+		}
+		if int(o.y) >= g_scroll.y {
+			a.above = int(o.y) - g_scroll.y
+			return
+		}
+	}
+	return {}
+}
+
+@(private = "file")
+anchor_put :: proc "contextless" (a: Anchor) {
+	if a.node == 0 {
+		return
+	}
+	number := 0
+	for &o in page.outs(g_page) {
+		if o.kind == .Text && o.node == a.node {
+			if number == a.number {
+				g_scroll.y = int(o.y) - a.above
+				return
+			}
+			number += 1
+		}
+	}
+}
+
+// Goes to the place that the address names, if it does. https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-to-the-fragment-identifier
+fragment_go :: proc "contextless" () {
+	e := entry()
+	if e == nil {
+		return
+	}
+	whole := address_text(&e.address)
+	rest := whole[len(without_fragment(whole)):]
+	if len(rest) < 2 {
+		if rest != "" {
+			scroll_to({})
+		}
+		return
+	}
+	name: [256]u8
+	count := 0
+	for i := 1; i < len(rest) && count < len(name); i += 1 {
+		c := rest[i]
+		if c == '%' && i + 2 < len(rest) {
+			if high, low := fmt.hex_digit(rest[i + 1]), fmt.hex_digit(rest[i + 2]); high < 16 && low < 16 {
+				c = high << 4 | low
+				i += 2
+			}
+		}
+		name[count] = c
+		count += 1
+	}
+	y, ok := page.place_of(g_page, string(name[:count]))
+	if !ok {
+		y, ok = page.place_of(g_page, rest[1:])
+	}
+	if ok {
+		scroll_to({0, int(y)})
+	} else if rest == "#top" {
+		scroll_to({})
+	}
+}
+
+// Brings a part of the page into sight.
+reveal :: proc "contextless" (y, h: int) {
+	if y < g_scroll.y || y + h > g_scroll.y + g_view.h {
+		scroll_to({g_scroll.x, y - g_view.h / 3})
+	}
+}
+
+focus_reveal :: proc "contextless" () {
+	if o := out_of(g_page.focus); o != nil {
+		reveal(int(o.y), int(o.h))
+	}
+	g_view_due = true
+}
+
+out_of :: proc "contextless" (node: html.Id) -> ^layout.Out {
+	if node != 0 {
+		for &o in page.outs(g_page) {
+			if o.node == node && (o.kind == .Control || o.kind == .Picture) {
+				return &o
+			}
+		}
+	}
+	return nil
+}
+
+// -- Links --
+
+// For lib:css
+link_visited :: proc "contextless" (_: rawptr, node: html.Id) -> bool {
+	href, _ := html.attr(&g_page.d, node, "href")
+	a: Address
+	return address_from(&a, href) && is_visited(address_text(&a))
+}
+
+// Where a link leads, or "".
+link_address :: proc "contextless" (link: html.Id, a: ^Address) -> string {
+	href, _ := html.attr(&g_page.d, link, "href")
+	if href != "" && href[0] == '#' && g_base == {} {
+		address_set(a, address_text(&entry().address), href)
+		return address_text(a)
+	}
+	if !address_from(a, href) {
+		address_set(a, href)
+	}
+	return address_text(a)
+}
+
+link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
+	a, from: Address
+	target := link_address(link, &a)
+	href, _ := html.attr(&g_page.d, link, "href")
+	if href != "" && href[0] == '#' && !new_tab && resource_of(entry().key) == nil {
+		return
+	}
+	if _, ok := url.parse(target); !ok || !is_web(target) {
+		if address_text(&entry().address) == LOCAL && href != "" && href[0] == '#' {
+			if y, there := page.place_of(g_page, href[1:]); there {
+				scroll_to({0, int(y)})
+			}
+			return
+		}
+		note_set("That link does not work here: ", target)
+		return
+	}
+	address_set(&from, page_address() if is_web(page_address()) else "")
+	if new_tab {
+		if number, ok := tab_new(front = false); ok {
+			g_tabs[number].title_count = copy(g_tabs[number].title[:], target)
+			navigate(number, target, address_text(&from))
+		}
+		return
+	}
+	navigate(g_tab, target, address_text(&from))
+}
+
+// -- Finding --
+
+FOUND_MOST :: 1024 // our choice
+
+Found :: struct {
+	out, from, to: u32,
+	number:        u32, // one that goes over two pieces has the same in both
+}
+
+g_find: Typing
+@(private = "file")
+g_find_bytes: [128]u8
+g_found: [FOUND_MOST]Found
+g_found_count: int
+g_found_total: u32
+g_found_at: u32
+
+find_open :: proc "contextless" () {
+	g_find.bytes = g_find_bytes[:]
+}
+
+found_clear :: proc "contextless" () {
+	g_found_count, g_found_total, g_found_at = 0, 0, 0
+}
+
+// Looks for the words in all of the page. Its text is put together in g_flat, with where each piece begins behind it.
+find_all :: proc "contextless" () {
+	found_clear()
+	what := typing_text(&g_find)
+	outs := page.outs(g_page)
+	if what == "" {
+		return
+	}
+	PLACES :: page.OUTS_MOST * 4
+	starts := ([^]u32)(&g_flat[FLAT_BYTES - PLACES])
+	all := g_flat[:FLAT_BYTES - PLACES]
+	count := 0
+	last: ^layout.Out
+	for &o, i in outs {
+		starts[i] = u32(count)
+		if o.kind != .Text || count + len(o.text) + 1 > len(all) {
+			continue
+		}
+		if last != nil && count > 0 && all[count - 1] != ' ' && (o.y > last.y + last.h / 2 || o.x > last.x + last.w + 2 || o.x < last.x) {
+			all[count] = ' '
+			count += 1
+			starts[i] = u32(count)
+		}
+		count += copy(all[count:], o.text)
+		last = &o
+	}
+	text := string(all[:count])
+	out := 0
+	for at := 0; at + len(what) <= count; {
+		if fmt.lower(text[at]) != fmt.lower(what[0]) || !fmt.equal_fold(text[at:][:len(what)], what) {
+			at += 1
+			continue
+		}
+		g_found_total += 1
+		end := at + len(what)
+		for out + 1 < len(outs) && int(starts[out + 1]) <= at {
+			out += 1
+		}
+		for piece := out; piece < len(outs) && int(starts[piece]) < end && g_found_count < FOUND_MOST; piece += 1 {
+			if outs[piece].kind != .Text {
+				continue
+			}
+			start := int(starts[piece])
+			from, to := max(at - start, 0), min(end - start, len(outs[piece].text))
+			if from < to {
+				g_found[g_found_count] = {u32(piece), u32(from), u32(to), g_found_total}
+				g_found_count += 1
+			}
+		}
+		at = end
+	}
+}
+
+// Shows the next one, or with `from_here` the first from what is in sight on.
+find_go :: proc "contextless" (by: int, from_here := false) {
+	if g_found_count == 0 {
+		return
+	}
+	most := int(g_found[g_found_count - 1].number)
+	to := (int(g_found_at) - 1 + by + most) % most + 1
+	if from_here || g_found_at == 0 {
+		to = 1
+		for f in g_found[:g_found_count] {
+			if int(g_page.outs[f.out].y) >= g_scroll.y {
+				to = int(f.number)
+				break
+			}
+		}
+	}
+	g_found_at = u32(to)
+	for f in g_found[:g_found_count] {
+		if int(f.number) == to {
+			o := &g_page.outs[f.out]
+			reveal(int(o.y), int(o.h))
+			break
+		}
+	}
+	g_view_due = true
+}
+
+// -- Selecting --
+
+Caret :: struct {
+	out, byte: int,
+}
+
+g_select_from, g_select_to: Caret
+g_has_selection: bool
+
+selection_clear :: proc "contextless" () {
+	g_has_selection = false
+}
+
+selection_ordered :: proc "contextless" () -> (from, to: Caret) {
+	from, to = g_select_from, g_select_to
+	if to.out < from.out || to.out == from.out && to.byte < from.byte {
+		from, to = to, from
+	}
+	return
+}
+
+selection_copy :: proc "contextless" () {
+	if !g_has_selection {
+		return
+	}
+	from, to := selection_ordered()
+	w := Text_Writer{into = g_flat[:ipc.CLIP_BYTES_MOST]}
+	last: ^layout.Out
+	outs := page.outs(g_page)
+	for i in from.out ..= min(to.out, len(outs) - 1) {
+		o := &outs[i]
+		if o.kind != .Text {
+			continue
+		}
+		if last != nil {
+			if o.y > last.y + last.h / 2 || o.y + o.h / 2 < last.y {
+				put(&w, "\n\n" if o.y > last.y + 2.2 * last.h else "\n")
+			} else if o.x > last.x + last.w + 2 && w.count > 0 && w.into[w.count - 1] != ' ' {
+				put(&w, " ")
+			}
+		}
+		first, end := from.byte if i == from.out else 0, to.byte if i == to.out else len(o.text)
+		put(&w, o.text[min(first, len(o.text)):max(min(end, len(o.text)), min(first, len(o.text)))])
+		last = o
+	}
+	if w.count > 0 {
+		ipc.clip_copy(w.into[:w.count])
+		note_set("Copied")
+	}
+}
+
+// Tells lib:page what to mark, of what is in sight.
+marks_make :: proc "contextless" () {
+	p := g_page
+	p.mark_count = 0
+	from, to := selection_ordered()
+	found := 0
+	for &o, i in page.outs(p) {
+		if o.kind != .Text || int(o.y + o.h) < g_scroll.y || int(o.y) > g_scroll.y + g_view.h {
+			continue
+		}
+		if g_has_selection && i >= from.out && i <= to.out && p.mark_count < page.MARKS_MOST {
+			first := min(from.byte, len(o.text)) if i == from.out else 0
+			end := min(to.byte, len(o.text)) if i == to.out else len(o.text)
+			if first < end {
+				p.marks[p.mark_count] = {u32(i), u32(first), u32(end), SELECTED_COLOR}
+				p.mark_count += 1
+			}
+		}
+		for found < g_found_count && int(g_found[found].out) < i {
+			found += 1
+		}
+		for ; found < g_found_count && int(g_found[found].out) == i && p.mark_count < page.MARKS_MOST; found += 1 {
+			f := g_found[found]
+			p.marks[p.mark_count] = {f.out, f.from, f.to, AT_COLOR if f.number == g_found_at else FOUND_COLOR}
+			p.mark_count += 1
+		}
+	}
+}
+
+SELECTED_COLOR :: u32(0xB3D4FC) // our choices, as pages are light
+FOUND_COLOR    :: u32(0xFFE98A)
+AT_COLOR       :: u32(0xFFA94D)

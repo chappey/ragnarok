@@ -129,11 +129,11 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 		return
 	}
 	type := reader.pending.type if reader.pending != nil else arg.type
-	if type == .Far_Path || type == .Far_Output {
+	if type == .Far_Path || type == .Far_Output || type == .Page {
 		return files_find(t.word, .Path)
 	}
 	switch type {
-	case .Text, .Number, .Host, .Url, .Far_Path, .Far_Output:
+	case .Text, .Number, .Host, .Url, .Page, .Far_Path, .Far_Output:
 	case .Literal: way_add(t.word, ' ', arg.name)
 	case .Tool:    names_find(t.word, only_streams = false)
 	case .Path, .Folder, .Either, .Output, .Output_Folder:

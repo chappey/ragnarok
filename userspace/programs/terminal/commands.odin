@@ -174,9 +174,22 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 		error_write("Only the window manager opens that (Super+R): ", app.about, "\n")
 		return
 	}
-	ipc.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
+	grants := app.grants
+	if g_audio.stream == nil {
+		grants -= {.Audio}
+	}
+	if g_net.channel == nil {
+		grants -= {.Net}
+	}
+	ipc.run_begin(grants)
 	ipc.run_add(app.name)
 	for arg, i in app.args {
+		if arg.type == .Page && (i >= len(args) || tool.is_address(args[i])) {
+			if i < len(args) && !word_add(args[i]) {
+				return
+			}
+			continue
+		}
 		if !(run_path(args[i], arg.type, app.reads) if i < len(args) else run_path("", .Folder)) {
 			return
 		}

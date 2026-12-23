@@ -31,6 +31,7 @@ app_for :: proc "contextless" (path: string) -> string {
 		{".png", "view"}, {".jpg", "view"}, {".jpeg", "view"}, {".gif", "view"},
 		{".flac", "play"}, {".wav", "play"}, {".mkv", "play"}, {".m3u", "play"}, {".m3u8", "play"},
 		{".pdf", "read"}, {".epub", "read"}, {".md", "read"}, {".txt", "read"},
+		{".html", "browse"}, {".htm", "browse"},
 		{".wad", "doom"},
 		{".zip", "files"},
 	}
@@ -57,7 +58,13 @@ folder_of :: proc "contextless" (path: string) -> string {
 start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, folder := false, word := "") -> string {
 	entry := tool.app_find(program)
 	grants := entry.grants - {.Clipboard} // which we do not have ourselves
-	ipc.run_begin(grants if app.g_sound != nil else grants - {.Audio})
+	if app.g_sound == nil {
+		grants -= {.Audio}
+	}
+	if app.g_net == nil { // a page that is opened from `files` is only looked at
+		grants -= {.Net}
+	}
+	ipc.run_begin(grants)
 	ipc.run_add(program)
 	fits := tool.app_give(files, path, folder, entry.reads)
 	if len(entry.args) > 1 && entry.args[1].type == .Folder {

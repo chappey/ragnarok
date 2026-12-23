@@ -1,0 +1,263 @@
+package browse
+
+import "base:intrinsics"
+import "lib:fmt"
+import "lib:html"
+import "lib:ipc"
+import "lib:url"
+
+/*
+What came from servers, as long as there is room: pages, sheets and pictures. The bytes of each are a chain of blocks,
+as nobody knows at first how many there will be. What was not used for the longest goes first.
+*/
+
+RESOURCES_MOST :: 384 // our choice
+BLOCK_BYTES    :: 16 * 1024 // our choice
+BLOCKS_MOST    :: 1024 // our choice: 16 MiB
+FLAT_BYTES     :: 6 << 20 // our choice: the most that one can have
+
+Address :: struct {
+	bytes: [url.BYTES_MOST]u8,
+	count: int,
+}
+
+State :: enum u8 {
+	Free,
+	Waiting, // for a connection
+	Asking,
+	Body, // it is coming
+	Done,
+	Failed,
+}
+
+Type :: enum u8 {
+	Unknown,
+	Html,
+	Xml, // it may be a feed
+	Text,
+	Css,
+	Picture,
+	Other,
+}
+
+Resource :: struct {
+	url:         Address, // without a fragment; where it was in the end
+	asked:       Address, // the same when it was asked for
+	state:       State,
+	type:        Type,
+	charset:     html.Charset,
+	part:        bool, // of a page, and no page
+	post:        bool, // the answer to a form
+	stale:       bool, // the user wants a new one
+	serial:      u32, // no two have the same
+	stamp:       u64, // when it was used
+	first, last: u16, // blocks, 0 for none
+	count:       int, // bytes
+	expected:    int, // or 0
+	wrong:       [96]u8,
+	wrong_count: int,
+	// A picture
+	whole:       [2]int, // its size, once it is known
+	tried:       bool, // its bytes were looked at
+	broken:      bool,
+	at:          int, // its pixels in g_pixels
+	size:        [2]int, // of those, or 0
+}
+
+// Another one could be in its place by now, so the serial tells.
+Key :: struct {
+	index:  int,
+	serial: u32,
+}
+
+g_resources: [^]Resource // 0 is none
+g_blocks: [^][BLOCK_BYTES]u8
+g_block_next: [BLOCKS_MOST]u16
+g_block_free: u16
+g_flat: []u8 // one of them as a whole, for whoever reads it next
+g_serial: u32
+g_stamp: u64
+
+address_set :: proc "contextless" (a: ^Address, parts: ..string) -> bool {
+	a.count = 0
+	fits := true
+	for part in parts {
+		fits &&= a.count + len(part) <= len(a.bytes)
+		a.count += copy(a.bytes[a.count:], part)
+	}
+	return fits
+}
+
+address_text :: proc "contextless" (a: ^Address) -> string {
+	return string(a.bytes[:a.count])
+}
+
+without_fragment :: proc "contextless" (address: string) -> string {
+	for i in 0 ..< len(address) {
+		if address[i] == '#' {
+			return address[:i]
+		}
+	}
+	return address
+}
+
+resources_open :: proc "contextless" () {
+	g_resources = ([^]Resource)(ipc.memory_new(RESOURCES_MOST * size_of(Resource)))
+	g_blocks = ([^][BLOCK_BYTES]u8)(ipc.memory_new(BLOCKS_MOST * BLOCK_BYTES))
+	g_flat = ipc.memory_new(FLAT_BYTES)[:FLAT_BYTES]
+	for i in 1 ..< BLOCKS_MOST {
+		g_block_next[i] = u16(i + 1) if i + 1 < BLOCKS_MOST else 0
+	}
+	g_block_free = 1
+}
+
+resource_of :: proc "contextless" (k: Key) -> ^Resource {
+	if k.index <= 0 || k.index >= RESOURCES_MOST {
+		return nil
+	}
+	r := &g_resources[k.index]
+	return r if r.serial == k.serial && r.state != .Free else nil
+}
+
+// A new one, in place of the one that was not used for the longest. Not ok if all are in use.
+resource_new :: proc "contextless" (address: string, part: bool) -> (k: Key, ok: bool) {
+	best := 0
+	for i in 1 ..< RESOURCES_MOST {
+		if g_resources[i].state == .Free {
+			best = i
+			break
+		}
+		if can_go(i) && (best == 0 || g_resources[i].stamp < g_resources[best].stamp) {
+			best = i
+		}
+	}
+	if best == 0 {
+		return
+	}
+	resource_drop(best)
+	r := &g_resources[best]
+	intrinsics.mem_zero(r, size_of(Resource))
+	plain := without_fragment(address)
+	address_set(&r.url, plain)
+	address_set(&r.asked, plain)
+	g_serial += 1
+	g_stamp += 1
+	r.serial, r.stamp, r.state, r.part = g_serial, g_stamp, .Waiting, part
+	return {best, g_serial}, true
+}
+
+can_go :: proc "contextless" (index: int) -> bool {
+	r := &g_resources[index]
+	return (r.state == .Done || r.state == .Failed) && !is_shown(index)
+}
+
+resource_drop :: proc "contextless" (index: int) {
+	r := &g_resources[index]
+	blocks_drop(r)
+	r.state, r.size = .Free, {}
+}
+
+blocks_drop :: proc "contextless" (r: ^Resource) {
+	if r.first != 0 {
+		g_block_next[r.last] = g_block_free
+		g_block_free = r.first
+	}
+	r.first, r.last, r.count = 0, 0, 0
+}
+
+// The newest one from that address, if there is one that will do.
+resource_find :: proc "contextless" (address: string) -> (k: Key, ok: bool) {
+	plain := without_fragment(address)
+	for i in 1 ..< RESOURCES_MOST {
+		r := &g_resources[i]
+		if r.state != .Free && !r.stale && !r.post && r.serial > k.serial && (address_text(&r.asked) == plain || address_text(&r.url) == plain) {
+			k, ok = {i, r.serial}, true
+		}
+	}
+	return
+}
+
+resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
+	if r.count + len(data) > FLAT_BYTES {
+		return false
+	}
+	for done := 0; done < len(data); {
+		used := r.count % BLOCK_BYTES
+		if r.first == 0 || used == 0 {
+			block := block_new() or_return
+			if r.first == 0 {
+				r.first = block
+			} else {
+				g_block_next[r.last] = block
+			}
+			r.last = block
+		}
+		n := copy(g_blocks[r.last][used:], data[done:])
+		done += n
+		r.count += n
+	}
+	return true
+}
+
+@(private = "file")
+block_new :: proc "contextless" () -> (block: u16, ok: bool) {
+	for g_block_free == 0 {
+		oldest := 0
+		for i in 1 ..< RESOURCES_MOST {
+			if g_resources[i].first != 0 && can_go(i) && (oldest == 0 || g_resources[i].stamp < g_resources[oldest].stamp) {
+				oldest = i
+			}
+		}
+		if oldest == 0 {
+			return
+		}
+		resource_drop(oldest)
+	}
+	block = g_block_free
+	g_block_free = g_block_next[block]
+	g_block_next[block] = 0
+	return block, true
+}
+
+// All of its bytes in a row, in g_flat from `at` on, until that is used for something else.
+resource_bytes :: proc "contextless" (r: ^Resource, at := 0) -> []u8 {
+	count := at
+	left := r.count
+	for block := r.first; block != 0 && left > 0; block = g_block_next[block] {
+		n := copy(g_flat[count:], g_blocks[block][:min(left, BLOCK_BYTES)])
+		count += n
+		left -= n
+	}
+	g_stamp += 1
+	r.stamp = g_stamp
+	return g_flat[at:count]
+}
+
+resource_fail :: proc "contextless" (r: ^Resource, why: string) {
+	blocks_drop(r)
+	r.state = .Failed
+	r.wrong_count = copy(r.wrong[:], why)
+}
+
+// What the server says it is. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
+type_read :: proc "contextless" (value: string) -> (type: Type, charset: html.Charset) {
+	kind := value
+	for i in 0 ..< len(value) {
+		if value[i] == ';' || value[i] == ' ' {
+			kind = value[:i]
+			break
+		}
+	}
+	charset = html.charset_in(value)
+	switch {
+	case value == "": type = .Unknown
+	case fmt.equal_fold(kind, "text/html"), fmt.equal_fold(kind, "application/xhtml+xml"): type = .Html
+	case fmt.equal_fold(kind, "text/css"): type = .Css
+	case fmt.equal_fold(kind, "image/svg+xml"): type = .Text
+	case fmt.starts_fold(kind, "image/"): type = .Picture
+	case fmt.ends_fold(kind, "xml"): type = .Xml
+	case fmt.starts_fold(kind, "text/"), fmt.equal_fold(kind, "application/json"), fmt.ends_fold(kind, "javascript"): type = .Text
+	case: type = .Other
+	}
+	return
+}

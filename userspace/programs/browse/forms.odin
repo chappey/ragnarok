@@ -1,0 +1,641 @@
+package browse
+
+import "base:intrinsics"
+import "lib:html"
+import "lib:ipc"
+import "lib:keys"
+import "lib:url"
+
+/*
+What the user does to the controls of a page. The tree stays as it came: what is different from it stands here, and
+outlives the tree, so that a text is still there after a look at another tab.
+*/
+
+CHANGES_MOST :: 256 // our choice
+KEPT_BYTES   :: 256 * 1024 // our choice: of all texts together
+TYPED_BYTES  :: 64 * 1024 // our choice: of the one with the keyboard
+
+// A line, or more of them, that is being typed
+Typing :: struct {
+	bytes: []u8,
+	count: int,
+	caret: int,
+	all:   bool, // all of it is picked: the next character takes its place
+}
+
+@(private = "file")
+Change :: struct {
+	entry:     u32, // the serial of the page
+	node:      html.Id, // 0: it is free
+	on:        bool, // of a checkbox or radio button
+	choice:    html.Id, // of a <select>
+	at, count: int, // the text, in g_kept
+}
+
+@(private = "file")
+g_changes: [CHANGES_MOST]Change
+@(private = "file")
+g_change_next: int
+@(private = "file")
+g_kept: [^]u8
+@(private = "file")
+g_kept_count: int
+g_typed: Typing // of the control with the keyboard
+g_choosing: html.Id // the <select> whose list is open
+
+forms_open :: proc "contextless" () {
+	g_kept = ipc.memory_new(KEPT_BYTES)
+	g_typed.bytes = ipc.memory_new(TYPED_BYTES)[:TYPED_BYTES]
+}
+
+typing_text :: proc "contextless" (t: ^Typing) -> string {
+	return string(t.bytes[:t.count])
+}
+
+typing_set :: proc "contextless" (t: ^Typing, text: string, all := false) {
+	t.count = copy(t.bytes, text)
+	t.caret = t.count
+	t.all = all && t.count > 0
+}
+
+typing_add :: proc "contextless" (t: ^Typing, text: string, lines: bool) {
+	if t.all {
+		t.count, t.caret, t.all = 0, 0, false
+	}
+	for c in transmute([]u8)text {
+		c := c
+		if t.count == len(t.bytes) {
+			return
+		}
+		if c < ' ' && c != '\n' || c == 0x7F {
+			if c != '\t' {
+				continue
+			}
+			c = ' '
+		}
+		if c == '\n' && !lines {
+			c = ' '
+		}
+		copy(t.bytes[t.caret + 1:], t.bytes[t.caret:t.count])
+		t.bytes[t.caret] = c
+		t.caret += 1
+		t.count += 1
+	}
+}
+
+// False if the key does nothing there.
+typing_key :: proc "contextless" (t: ^Typing, key: keys.Key, lines := false) -> bool {
+	was := t.all
+	t.all = false
+	back :: proc "contextless" (t: ^Typing, from: int) -> int { // a whole character of UTF-8
+		at := max(from - 1, 0)
+		for at > 0 && t.bytes[at] & 0xC0 == 0x80 {
+			at -= 1
+		}
+		return at
+	}
+	on :: proc "contextless" (t: ^Typing, from: int) -> int {
+		at := min(from + 1, t.count)
+		for at < t.count && t.bytes[at] & 0xC0 == 0x80 {
+			at += 1
+		}
+		return at
+	}
+	remove :: proc "contextless" (t: ^Typing, from, to: int) {
+		copy(t.bytes[from:], t.bytes[to:t.count])
+		t.count -= to - from
+		t.caret = from
+	}
+	start, end := t.caret, t.caret // of the line
+	for start > 0 && t.bytes[start - 1] != '\n' {
+		start -= 1
+	}
+	for end < t.count && t.bytes[end] != '\n' {
+		end += 1
+	}
+	switch key {
+	case keys.LEFT:  t.caret = back(t, t.caret)
+	case keys.RIGHT: t.caret = on(t, t.caret)
+	case keys.HOME:  t.caret = start
+	case keys.END:   t.caret = end
+	case keys.CONTROL | 'a':
+		t.all = t.count > 0
+		t.caret = t.count
+	case keys.BACKSPACE:
+		if was {
+			t.count, t.caret = 0, 0
+		} else {
+			remove(t, back(t, t.caret), t.caret)
+		}
+	case keys.DELETE:
+		if was {
+			t.count, t.caret = 0, 0
+		} else {
+			remove(t, t.caret, on(t, t.caret))
+		}
+	case keys.CONTROL | 'u': remove(t, start, t.caret)
+	case keys.CONTROL | keys.BACKSPACE:
+		from := t.caret
+		for from > start && t.bytes[from - 1] == ' ' {
+			from -= 1
+		}
+		for from > start && t.bytes[from - 1] != ' ' {
+			from -= 1
+		}
+		remove(t, from, t.caret)
+	case keys.UP:
+		if !lines || start == 0 {
+			return false
+		}
+		column := t.caret - start
+		above := start - 1
+		for above > 0 && t.bytes[above - 1] != '\n' {
+			above -= 1
+		}
+		t.caret = min(above + column, start - 1)
+	case keys.DOWN:
+		if !lines || end == t.count {
+			return false
+		}
+		column := t.caret - start
+		below := end + 1
+		stop := below
+		for stop < t.count && t.bytes[stop] != '\n' {
+			stop += 1
+		}
+		t.caret = min(below + column, stop)
+	case keys.ENTER:
+		if !lines {
+			return false
+		}
+		t.all = was
+		typing_add(t, "\n", true)
+	case ' ' ..= '~':
+		t.all = was
+		c := [1]u8{u8(key)}
+		typing_add(t, string(c[:]), lines)
+	case: return false
+	}
+	for t.caret < t.count && t.bytes[t.caret] & 0xC0 == 0x80 { // a line up or down can end in a character
+		t.caret += 1
+	}
+	return true
+}
+
+// -- What controls hold --
+
+@(private = "file")
+change_of :: proc "contextless" (node: html.Id) -> ^Change {
+	e := entry()
+	if e == nil {
+		return nil
+	}
+	for &c in g_changes {
+		if c.node == node && c.entry == e.serial {
+			return &c
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+change_make :: proc "contextless" (node: html.Id) -> ^Change {
+	if c := change_of(node); c != nil {
+		return c
+	}
+	c := &g_changes[g_change_next % CHANGES_MOST] // the oldest one goes
+	g_change_next += 1
+	e := entry()
+	c^ = {entry = e.serial if e != nil else 0, node = node}
+	return c
+}
+
+@(private = "file")
+text_keep :: proc "contextless" (c: ^Change, text: string) {
+	c.count = 0
+	if g_kept_count + len(text) > KEPT_BYTES { // all move to the start, in their order
+		to := 0
+		from := 0
+		for {
+			next: ^Change
+			for &other in g_changes {
+				if other.count > 0 && other.at >= from && (next == nil || other.at < next.at) {
+					next = &other
+				}
+			}
+			if next == nil {
+				break
+			}
+			from = next.at + next.count
+			copy(g_kept[to:KEPT_BYTES], g_kept[next.at:from])
+			next.at = to
+			to += next.count
+		}
+		g_kept_count = to
+	}
+	c.at = g_kept_count
+	c.count = copy(g_kept[g_kept_count:KEPT_BYTES], text)
+	g_kept_count += c.count
+}
+
+has_text :: proc "contextless" (node: html.Id) -> bool {
+	#partial switch html.control_of(&g_page.d, node) {
+	case .Text, .Password, .Area: return true
+	}
+	return false
+}
+
+// For lib:page: what a control shows.
+control_shows :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, ok: bool) {
+	d := &g_page.d
+	if html.control_of(d, node) == .Select {
+		option := choice_of(node)
+		if option == 0 {
+			return "", true
+		}
+		return label_of(option), true
+	}
+	return control_sends(nil, node)
+}
+
+// For lib:html: what it sends.
+control_sends :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, ok: bool) {
+	d := &g_page.d
+	kind := html.control_of(d, node)
+	c := change_of(node)
+	#partial switch kind {
+	case .Text, .Password, .Area:
+		if node == g_page.focus {
+			return typing_text(&g_typed), true
+		}
+		if c != nil {
+			return string(g_kept[c.at:][:c.count]), true
+		}
+		if kind == .Area {
+			text := d.nodes[node].first
+			return html.text_of(d, d.nodes[text].text) if text != 0 else "", true
+		}
+		value, _ = html.attr(d, node, "value")
+		return value, true
+	case .Checkbox, .Radio:
+		named: bool
+		value, named = html.attr(d, node, "value")
+		if !named {
+			value = "on"
+		}
+		if c != nil {
+			return value, c.on
+		}
+		_, ok = html.attr(d, node, "checked")
+		return
+	case .Select:
+		option := choice_of(node)
+		if option == 0 {
+			return
+		}
+		named: bool
+		value, named = html.attr(d, option, "value")
+		return value if named else label_of(option), true
+	}
+	value, _ = html.attr(d, node, "value")
+	return value, true
+}
+
+// The text of an <option>, which is one piece in all but the strangest pages
+@(private = "file")
+label_of :: proc "contextless" (option: html.Id) -> string {
+	d := &g_page.d
+	if label, ok := html.attr(d, option, "label"); ok && label != "" {
+		return label
+	}
+	text := d.nodes[option].first
+	if text == 0 || d.nodes[text].kind != .Text {
+		return ""
+	}
+	label := html.text_of(d, d.nodes[text].text)
+	for label != "" && html.is_space(label[0]) {
+		label = label[1:]
+	}
+	for label != "" && html.is_space(label[len(label) - 1]) {
+		label = label[:len(label) - 1]
+	}
+	return label
+}
+
+// The option that counts, or 0. https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm
+@(private = "file")
+choice_of :: proc "contextless" (node: html.Id) -> (option: html.Id) {
+	if c := change_of(node); c != nil {
+		return c.choice
+	}
+	d := &g_page.d
+	first := html.Id(0)
+	for i in 0 ..< max(int) {
+		at := option_at(node, i)
+		if at == 0 {
+			break
+		}
+		if _, picked := html.attr(d, at, "selected"); picked {
+			option = at
+		}
+		if _, off := html.attr(d, at, "disabled"); !off && first == 0 {
+			first = at
+		}
+	}
+	return option if option != 0 else first
+}
+
+// The option with that number, or 0
+option_at :: proc "contextless" (node: html.Id, number: int) -> html.Id {
+	d := &g_page.d
+	i := 0
+	for at := html.following(d, node, node); at != 0; at = html.following(d, at, node) {
+		if d.nodes[at].tag == .Option {
+			if i == number {
+				return at
+			}
+			i += 1
+		}
+	}
+	return 0
+}
+
+options_open :: proc "contextless" (node: html.Id) {
+	g_choosing = node
+	g_options = {}
+	for option_at(node, g_options.count) != 0 {
+		if option_at(node, g_options.count) == choice_of(node) {
+			g_options.picked = g_options.count
+		}
+		g_options.count += 1
+		if g_options.count == 2000 { // our choice
+			break
+		}
+	}
+}
+
+option_label :: proc "contextless" (number: int) -> string {
+	return label_of(option_at(g_choosing, number))
+}
+
+option_take :: proc "contextless" () {
+	option := option_at(g_choosing, g_options.picked)
+	if _, off := html.attr(&g_page.d, option, "disabled"); option != 0 && !off {
+		change_make(g_choosing).choice = option
+	}
+	g_choosing = 0
+}
+
+// -- The keyboard --
+
+// Gives the keyboard to a control, or with 0 to the page.
+focus_set :: proc "contextless" (node: html.Id) {
+	old := g_page.focus
+	if old == node {
+		return
+	}
+	if old != 0 && has_text(old) {
+		before, _ := html.attr(&g_page.d, old, "value")
+		if c := change_of(old); c != nil || typing_text(&g_typed) != before {
+			text_keep(change_make(old), typing_text(&g_typed))
+		}
+	}
+	g_page.focus = 0
+	if node != 0 && has_text(node) {
+		text, _ := control_sends(nil, node)
+		typing_set(&g_typed, text)
+		g_page.caret = g_typed.caret
+	}
+	g_page.focus = node
+}
+
+// The next control that takes the keyboard, or the one before.
+focus_next :: proc "contextless" (back: bool) {
+	d := &g_page.d
+	before, first, last: html.Id
+	passed := g_page.focus == 0
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		if d.nodes[id].user == 0 || !takes_keys(id) {
+			continue
+		}
+		if first == 0 {
+			first = id
+		}
+		if id == g_page.focus {
+			if back && before != 0 {
+				focus_set(before)
+				focus_reveal()
+				return
+			}
+			passed = true
+		} else if passed && !back {
+			focus_set(id)
+			focus_reveal()
+			return
+		}
+		before, last = id, id
+	}
+	focus_set(last if back else first)
+	focus_reveal()
+}
+
+@(private = "file")
+takes_keys :: proc "contextless" (id: html.Id) -> bool {
+	#partial switch html.control_of(&g_page.d, id) {
+	case .None, .Hidden, .File, .Button: return false
+	}
+	return !html.is_disabled(&g_page.d, id)
+}
+
+// A key for the control that has the keyboard. False if it does nothing there.
+control_key :: proc "contextless" (key: keys.Key) -> bool {
+	node := g_page.focus
+	d := &g_page.d
+	kind := html.control_of(d, node)
+	#partial switch kind {
+	case .Text, .Password, .Area:
+		if _, fixed := html.attr(d, node, "readonly"); fixed {
+			return false
+		}
+		if key == keys.ENTER && kind != .Area {
+			form_enter(node)
+			return true
+		}
+		used := typing_key(&g_typed, key, kind == .Area)
+		g_page.caret = g_typed.caret
+		return used
+	case .Checkbox, .Radio:
+		if key == ' ' {
+			control_press(node)
+			return true
+		}
+		if key == keys.ENTER {
+			form_enter(node)
+			return true
+		}
+	case .Select:
+		if key == ' ' || key == keys.ENTER || key == keys.DOWN || key == keys.UP {
+			options_open(node)
+			return true
+		}
+	case .Submit, .Image, .Reset:
+		if key == ' ' || key == keys.ENTER {
+			control_press(node)
+			return true
+		}
+	}
+	return false
+}
+
+// A click on a control, or what does the same.
+control_press :: proc "contextless" (node: html.Id) {
+	d := &g_page.d
+	if html.is_disabled(d, node) {
+		return
+	}
+	kind := html.control_of(d, node)
+	#partial switch kind {
+	case .Text, .Password, .Area: focus_set(node)
+	case .Checkbox:
+		_, on := control_sends(nil, node)
+		change_make(node).on = !on
+		focus_set(node)
+	case .Radio: // https://html.spec.whatwg.org/multipage/input.html#radio-button-group
+		name, _ := html.attr(d, node, "name")
+		form := html.form_of(d, node)
+		for id := html.ROOT; id != 0; id = html.following(d, id) {
+			if d.nodes[id].tag != .Input || html.control_of(d, id) != .Radio || id == node {
+				continue
+			}
+			other, _ := html.attr(d, id, "name")
+			if _, on := control_sends(nil, id); on && other == name && name != "" && html.form_of(d, id) == form {
+				change_make(id).on = false
+			}
+		}
+		change_make(node).on = true
+		focus_set(node)
+	case .Select:
+		focus_set(node)
+		options_open(node)
+	case .Submit, .Image: form_send(html.form_of(d, node), node)
+	case .Reset:
+		focus_set(0)
+		form := html.form_of(d, node)
+		e := entry()
+		for &c in g_changes {
+			if c.node != 0 && e != nil && c.entry == e.serial && html.form_of(d, c.node) == form {
+				c = {}
+			}
+		}
+	case .Button: note_set("That button only works with scripts, which there are none of here")
+	case .File:   note_set("Files cannot be sent from here")
+	}
+}
+
+// Enter in a field presses the first button that sends the form.
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission
+@(private = "file")
+form_enter :: proc "contextless" (node: html.Id) {
+	d := &g_page.d
+	form := html.form_of(d, node)
+	if form == 0 {
+		return
+	}
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		#partial switch html.control_of(d, id) {
+		case .Submit, .Image:
+			if html.form_of(d, id) == form {
+				if !html.is_disabled(d, id) {
+					form_send(form, id)
+				}
+				return
+			}
+		}
+	}
+	form_send(form, 0)
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
+@(private = "file")
+form_send :: proc "contextless" (form, by: html.Id) {
+	if form == 0 {
+		return
+	}
+	d := &g_page.d
+	action, _ := html.attr(d, form, "action")
+	method, _ := html.attr(d, form, "method")
+	if by != 0 {
+		if own, ok := html.attr(d, by, "formaction"); ok {
+			action = own
+		}
+		if own, ok := html.attr(d, by, "formmethod"); ok {
+			method = own
+		}
+	}
+	if html.same(method, "dialog") {
+		return
+	}
+	address: Address
+	base := address_text(&g_base) if action != "" else page_address()
+	text, ok := url.resolve(address.bytes[:], base, action)
+	address.count = len(without_fragment(text))
+	if !ok || !is_web(text) {
+		note_set("This form leads nowhere")
+		return
+	}
+	referer: Address
+	address_set(&referer, page_address())
+	if html.same(method, "post") {
+		if resource_of(g_post_key) != nil {
+			if s := resource_of(g_post_key).state; s == .Waiting || s == .Asking {
+				note_set("Another form is still being sent")
+				return
+			}
+		}
+		count, fits := html.form_encode(d, form, by, control_sends, nil, g_post[:POST_BYTES])
+		if !fits {
+			note_set("That is more than a form can send")
+			return
+		}
+		g_post_count = count
+		navigate(g_tab, address_text(&address), address_text(&referer), post = true)
+		return
+	}
+	// The query of the address goes: https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#submit-mutate-action
+	for i in 0 ..< address.count {
+		if address.bytes[i] == '?' {
+			address.count = i
+			break
+		}
+	}
+	if address.count < len(address.bytes) {
+		address.bytes[address.count] = '?'
+		address.count += 1
+	}
+	count, fits := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:])
+	address.count += count
+	if !fits {
+		note_set("That is too long for an address")
+		return
+	}
+	navigate(g_tab, address_text(&address), address_text(&referer))
+}
+
+// The control that a <label> is for, or 0. https://html.spec.whatwg.org/multipage/forms.html#labeled-control
+labeled :: proc "contextless" (label: html.Id) -> html.Id {
+	d := &g_page.d
+	if name, ok := html.attr(d, label, "for"); ok {
+		return html.named(d, name)
+	}
+	for at := html.following(d, label, label); at != 0; at = html.following(d, at, label) {
+		if kind := html.control_of(d, at); kind != .None && kind != .Hidden {
+			return at
+		}
+	}
+	return 0
+}
+
+forms_forget :: proc "contextless" () {
+	g_choosing = 0
+	intrinsics.mem_zero(&g_options, size_of(g_options))
+}

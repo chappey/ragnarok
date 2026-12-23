@@ -158,6 +158,7 @@ App :: enum u32 {
 	View,
 	Record,
 	Read,
+	Browse,
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

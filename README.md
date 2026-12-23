@@ -54,6 +54,7 @@ play 0:/music
 play 0:/videos/valhalla.mkv
 view 0:/wallpapers/carina.png
 wget https://example.com > page.html
+browse https://news.ycombinator.com
 http -i -d "name=value" https://example.com/form
 ssh user@host
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt

@@ -636,6 +636,15 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "browse",
+		about    = "read pages of the web, or an HTML file",
+		category = .Utilities,
+		args     = {{"page", .Page, .Optional, false}},
+		grants   = {.Net},
+		alone    = true,
+		reads    = true,
+	},
+	{
 		name     = "settings",
 		about    = "change the look, sound, keys and clock",
 		category = .System,

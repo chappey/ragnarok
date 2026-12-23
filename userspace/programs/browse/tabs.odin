@@ -1,0 +1,447 @@
+package browse
+
+import "base:intrinsics"
+import "lib:feed"
+import "lib:fmt"
+import "lib:html"
+import "lib:ipc"
+import "lib:url"
+
+/*
+Tabs, and where each has been. Only the tab in front has its page as a tree; the others only know what they showed, and
+it is read again from memory when they come to the front.
+*/
+
+TABS_MOST    :: 12 // our choice
+ENTRIES_MOST :: 24 // our choice: pages that one can go back to
+TITLE_BYTES  :: 96
+
+// One page of a tab
+Entry :: struct {
+	address: Address, // with a fragment
+	key:     Key, // what came from there
+	scroll:  [2]int,
+	post:    bool, // the answer to a form: it has no address of its own
+	serial:  u32, // no two have the same
+}
+
+Tab :: struct {
+	entries:     [ENTRIES_MOST]Entry,
+	count, at:   int,
+	title:       [TITLE_BYTES]u8,
+	title_count: int,
+	pending:     Key, // what is on its way
+	pending_to:  int, // the entry that it is for, or -1 for a new one
+	address:     Address, // of that
+	referer:     Address,
+	reader:      bool,
+	wrong:       [160]u8,
+	wrong_count: int,
+}
+
+g_tabs: [^]Tab
+g_tab_count: int
+g_tab: int // the one in front
+@(private = "file")
+g_entry_serial: u32
+
+tabs_open :: proc "contextless" () {
+	g_tabs = ([^]Tab)(ipc.memory_new(TABS_MOST * size_of(Tab)))
+}
+
+tab :: #force_inline proc "contextless" () -> ^Tab {
+	return &g_tabs[g_tab]
+}
+
+entry :: proc "contextless" () -> ^Entry { // nil: the tab is empty yet
+	t := tab()
+	return &t.entries[t.at] if t.count > 0 else nil
+}
+
+// Where the page came from that is shown
+page_address :: proc "contextless" () -> string {
+	e := entry()
+	if e == nil {
+		return ""
+	}
+	if r := resource_of(e.key); r != nil {
+		return address_text(&r.url)
+	}
+	return without_fragment(address_text(&e.address))
+}
+
+is_shown :: proc "contextless" (index: int) -> bool {
+	if e := entry(); e != nil && e.key.index == index && e.key.serial == g_resources[index].serial {
+		return true
+	}
+	return sheet_uses(index)
+}
+
+tab_referer :: proc "contextless" (k: Key) -> string {
+	for &t in g_tabs[:g_tab_count] {
+		if t.pending == k {
+			return address_text(&t.referer)
+		}
+	}
+	return ""
+}
+
+tab_wrong :: proc "contextless" (t: ^Tab, parts: ..string) {
+	t.wrong_count = 0
+	for part in parts {
+		t.wrong_count += copy(t.wrong[t.wrong_count:], part)
+	}
+}
+
+// Opens another tab behind this one, and goes there if `front`.
+tab_new :: proc "contextless" (front := true) -> (number: int, ok: bool) {
+	if g_tab_count == TABS_MOST {
+		note_set("There are 12 tabs already")
+		return
+	}
+	number = min(g_tab + 1, g_tab_count)
+	page_leave()
+	intrinsics.mem_copy(&g_tabs[number + 1], &g_tabs[number], (g_tab_count - number) * size_of(Tab))
+	intrinsics.mem_zero(&g_tabs[number], size_of(Tab))
+	g_tab_count += 1
+	if front {
+		g_tab = number
+		page_show()
+	}
+	return number, true
+}
+
+tab_close :: proc "contextless" (number: int) {
+	page_leave()
+	if k := g_tabs[number].pending; resource_of(k) != nil {
+		resource_stop(k.index)
+	}
+	g_tab_count -= 1
+	intrinsics.mem_copy(&g_tabs[number], &g_tabs[number + 1], (g_tab_count - number) * size_of(Tab))
+	if g_tab_count == 0 {
+		leave()
+	}
+	if number < g_tab || g_tab == g_tab_count {
+		g_tab -= 1
+	}
+	page_show()
+}
+
+tab_show :: proc "contextless" (number: int) {
+	if number != g_tab {
+		page_leave()
+		g_tab = number
+		page_show()
+	}
+}
+
+@(private = "file")
+entry_add :: proc "contextless" (t: ^Tab, address: string, k: Key, post := false) {
+	if t.count > 0 {
+		t.at += 1
+	}
+	if t.at == ENTRIES_MOST {
+		intrinsics.mem_copy(&t.entries[0], &t.entries[1], (ENTRIES_MOST - 1) * size_of(Entry))
+		t.at -= 1
+	}
+	t.count = t.at + 1
+	e := &t.entries[t.at]
+	g_entry_serial += 1
+	e.key, e.scroll, e.post, e.serial = k, {}, post, g_entry_serial
+	address_set(&e.address, address)
+}
+
+// Shows the file that this program was started with.
+local_open :: proc "contextless" () {
+	page_leave()
+	entry_add(tab(), LOCAL, {})
+	local_load(entry())
+	page_show()
+}
+
+// What a person types: an address, or words to look for.
+address_typed :: proc "contextless" (typed: string) {
+	text := typed
+	for text != "" && text[0] == ' ' {
+		text = text[1:]
+	}
+	for text != "" && text[len(text) - 1] == ' ' {
+		text = text[:len(text) - 1]
+	}
+	if text == "" {
+		return
+	}
+	a: Address
+	switch {
+	case is_web(text), fmt.starts_fold(text, "about:"): address_set(&a, text)
+	case text[0] == '?' || ipc.has(text, ' '):
+		// The only site that this program knows by itself, and only for what is plainly not an address
+		address_set(&a, "https://html.duckduckgo.com/html/?q=")
+		hex := "0123456789ABCDEF"
+		for c in transmute([]u8)(text[1:] if text[0] == '?' else text) {
+			part: [3]u8 = {'%', hex[c >> 4], hex[c & 15]}
+			a.count += copy(a.bytes[a.count:], part[:] if c != ' ' else transmute([]u8)string("+"))
+		}
+	case:
+		secure := true
+		if at, ok := url.parse(text); ok { // a machine nearby seldom has a certificate
+			secure = at.port == 80 && !is_number(at.host) && !fmt.equal_fold(at.host, "localhost")
+		}
+		address_set(&a, "https://" if secure else "http://", text)
+	}
+	navigate(g_tab, address_text(&a), "")
+}
+
+@(private = "file")
+is_number :: proc "contextless" (host: string) -> bool {
+	for c in transmute([]u8)host {
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// Sends a tab somewhere. `referer` is the page that it was asked from, or "" for the user. `to`: an entry that is there
+// already, or -1.
+navigate :: proc "contextless" (number: int, address, referer: string, post := false, to := -1) {
+	t := &g_tabs[number]
+	t.wrong_count = 0
+	if resource_of(t.pending) != nil {
+		resource_stop(t.pending.index)
+	}
+	t.pending = {}
+	a: Address
+	if !address_set(&a, address) {
+		tab_wrong(t, "That address is too long")
+		return
+	}
+	target := address_text(&a)
+	if fmt.starts_fold(target, "about:") { // only from us, see link_go
+		if to < 0 {
+			page_leave()
+			entry_add(t, target, {})
+		}
+		if number == g_tab {
+			page_show()
+		}
+		return
+	}
+	if !is_web(target) {
+		tab_wrong(t, "That kind of address does not work here: ", target)
+		return
+	}
+	if !post && to < 0 && t.count > 0 && len(without_fragment(target)) < len(target) { // a place on the same page
+		e := &t.entries[t.at]
+		r := resource_of(e.key)
+		if without_fragment(target) == without_fragment(address_text(&e.address)) || r != nil && without_fragment(target) == address_text(&r.url) {
+			scroll_keep()
+			entry_add(t, target, e.key)
+			if number == g_tab {
+				fragment_go()
+			}
+			return
+		}
+	}
+	k, ok := resource_new(target, part = false)
+	if !ok {
+		tab_wrong(t, "There is no room for it")
+		return
+	}
+	g_resources[k.index].post = post
+	if post {
+		g_post_key = k
+	}
+	t.pending, t.pending_to = k, to
+	t.address = a
+	address_set(&t.referer, referer)
+}
+
+// A new one from the same place.
+reload :: proc "contextless" () {
+	e := entry()
+	if e == nil {
+		return
+	}
+	if e.post {
+		note_set("This page is the answer to a form. Send that again instead")
+		return
+	}
+	if address_text(&e.address) == LOCAL {
+		scroll_keep()
+		local_load(e)
+		page_show()
+		return
+	}
+	parts_forget()
+	navigate(g_tab, address_text(&e.address), "", to = tab().at)
+}
+
+// Back or on, by so many pages.
+history_go :: proc "contextless" (by: int) {
+	t := tab()
+	to := t.at + by
+	if t.count == 0 || to < 0 || to >= t.count {
+		return
+	}
+	page_leave()
+	if resource_of(t.pending) != nil {
+		resource_stop(t.pending.index)
+	}
+	t.pending = {}
+	t.at = to
+	page_show()
+}
+
+// Something that was asked for is there, or never will be.
+arrived :: proc "contextless" (index: int) {
+	r := &g_resources[index]
+	k := Key{index, r.serial}
+	if r.part {
+		part_arrived(k)
+		return
+	}
+	for &t, number in g_tabs[:g_tab_count] {
+		if t.pending != k {
+			continue
+		}
+		t.pending = {}
+		if r.state == .Failed {
+			tab_wrong(&t, string(r.wrong[:r.wrong_count]))
+			if t.count == 0 { // so that it can be tried again
+				entry_add(&t, address_text(&t.address), {}, r.post)
+				if number == g_tab {
+					page_show()
+				}
+			}
+			return
+		}
+		if number == g_tab {
+			page_leave()
+		}
+		// The fragment of what was asked for stays. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.2
+		whole: Address
+		asked := address_text(&t.address)
+		address_set(&whole, address_text(&r.url), asked[len(without_fragment(asked)):])
+		if t.pending_to >= 0 && t.pending_to < t.count {
+			e := &t.entries[t.pending_to]
+			e.key, e.address = k, whole
+		} else {
+			entry_add(&t, address_text(&whole), k, r.post)
+		}
+		visited_add(address_text(&r.asked))
+		visited_add(address_text(&r.url))
+		title_guess(&t, r)
+		if number == g_tab {
+			page_show()
+		}
+		return
+	}
+}
+
+// For a tab behind the others: its title without a tree of the page.
+@(private = "file")
+title_guess :: proc "contextless" (t: ^Tab, r: ^Resource) {
+	t.title_count = copy(t.title[:], address_text(&r.url))
+	data := string(resource_bytes(r))
+	data = data[:min(len(data), 32 * 1024)]
+	from := fmt.find_fold(data, "<title>")
+	if from < 0 {
+		return
+	}
+	rest := data[from + 7:]
+	end := fmt.find_fold(rest, "</title>")
+	if end > 0 {
+		t.title_count = 0
+		for c in transmute([]u8)rest[:end] {
+			if t.title_count < len(t.title) && (c > ' ' || t.title_count > 0 && t.title[t.title_count - 1] != ' ') {
+				t.title[t.title_count] = max(c, ' ')
+				t.title_count += 1
+			}
+		}
+	}
+}
+
+// -- Where the user was, for the color of links --
+
+VISITED_MOST :: 4096 // our choice
+@(private = "file")
+g_visited: [VISITED_MOST]u64
+@(private = "file")
+g_visited_count: int
+
+address_hash :: proc "contextless" (text: string, start := u64(0xCBF2_9CE4_8422_2325)) -> (h: u64) { // FNV-1a
+	h = start
+	for c in transmute([]u8)text {
+		h = (h ~ u64(c)) * 0x100_0000_01B3
+	}
+	return max(h, 1)
+}
+
+visited_add :: proc "contextless" (address: string) {
+	if !is_visited(address) {
+		g_visited[g_visited_count % VISITED_MOST] = address_hash(without_fragment(address))
+		g_visited_count += 1
+	}
+}
+
+is_visited :: proc "contextless" (address: string) -> bool {
+	h := address_hash(without_fragment(address))
+	for other in g_visited[:min(g_visited_count, VISITED_MOST)] {
+		if other == h {
+			return true
+		}
+	}
+	return false
+}
+
+// -- From what came to what is shown --
+
+// The bytes of a page as HTML, whatever it is. They are in g_flat.
+page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Charset) {
+	r := resource_of(e.key)
+	if r == nil {
+		w := Text_Writer{into = g_flat}
+		own_page(&w, address_text(&e.address), e.post)
+		return g_flat[:w.count], .Utf8
+	}
+	type := r.type
+	if type == .Unknown || type == .Xml || type == .Css {
+		start := resource_bytes(r)
+		start = start[:min(len(start), 4096)]
+		if feed.is_feed(start) {
+			type = .Xml
+		} else {
+			type = .Html if type != .Css && (fmt.find_fold(string(start), "<html") >= 0 || fmt.find_fold(string(start), "<!doctype html") >= 0) else .Text
+		}
+	}
+	w := Text_Writer{into = g_flat}
+	#partial switch type {
+	case .Xml: // the feed at the end, and the page in front of it
+		from := FLAT_BYTES - r.count
+		if from < r.count {
+			from = FLAT_BYTES / 2 // the rest of it is left out
+		}
+		source := resource_bytes(r, from) if FLAT_BYTES - from >= r.count else nil
+		count, _ := feed.page_make(source, g_flat[:from])
+		return g_flat[:count], r.charset
+	case .Picture:
+		put(&w, "<!DOCTYPE html><title>")
+		put_html(&w, address_text(&r.url))
+		put(&w, "</title><body style=\"margin:0\"><img src=\"")
+		put_html(&w, address_text(&r.url))
+		put(&w, "\">")
+		return g_flat[:w.count], .Utf8
+	case .Text, .Css, .Other:
+		// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody: nothing ends a <plaintext>
+		put(&w, "<!DOCTYPE html><title>")
+		put_html(&w, address_text(&r.url))
+		put(&w, "</title><style>plaintext{white-space:pre-wrap;margin:0}</style><plaintext>")
+		if w.count + r.count > FLAT_BYTES {
+			return g_flat[:w.count], .Utf8
+		}
+		all := resource_bytes(r, w.count)
+		return g_flat[:w.count + len(all)], r.charset
+	}
+	return resource_bytes(r), r.charset
+}
