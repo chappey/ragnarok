@@ -1,0 +1,279 @@
+#+vet !unused-procedures
+/*
+Addresses on the web. RFC 3986 (January 2005): the five parts (3 and Appendix B), and where a reference leads (5.2).
+Left out: names of users in an authority, which no address of http may have (RFC 9110, 4.2.4), and all schemes for
+`parse` but http and https. Services 57
+https://www.rfc-editor.org/rfc/rfc3986.html
+*/
+package url
+
+import "lib:fmt"
+
+BYTES_MOST :: 2048 // our choice
+
+// A page on the web, ready to be asked for.
+Url :: struct {
+	secure:    bool,
+	authority: string, // host and port as they were written
+	host:      string, // without the brackets of an IPv6 address
+	port:      u16,
+	path:      string, // with the query
+}
+
+// Without a scheme it is http, as a person writes it.
+parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
+	rest := text
+	url.port = 80
+	if fmt.starts_fold(rest, "http://") {
+		rest = rest[7:]
+	} else if fmt.starts_fold(rest, "https://") {
+		rest = rest[8:]
+		url.secure, url.port = true, 443
+	}
+	for c, i in transmute([]u8)rest {
+		if c <= ' ' || c > '~' {
+			return
+		}
+		if c == '#' {
+			rest = rest[:i]
+			break
+		}
+	}
+	end := 0
+	for end < len(rest) && rest[end] != '/' && rest[end] != '?' {
+		end += 1
+	}
+	url.authority, url.path = rest[:end], rest[end:]
+	url.host = url.authority
+	if len(url.host) > 0 && url.host[0] == '[' { // an IPv6 address, 3.2.2
+		close := find(url.host, "]")
+		if close < 0 {
+			return
+		}
+		rest = url.authority[close + 1:]
+		url.host = url.authority[1:close]
+	} else {
+		rest = ""
+		if colon := find(url.host, ":"); colon >= 0 {
+			rest = url.authority[colon:]
+			url.host = url.authority[:colon]
+		}
+	}
+	if len(rest) > 1 {
+		port, digits := fmt.read_u64(rest[1:])
+		if rest[0] != ':' || digits != len(rest) - 1 || port == 0 || port > 65535 {
+			return
+		}
+		url.port = u16(port)
+	} else if rest != "" && rest != ":" {
+		return
+	}
+	return url, url.host != "" && find(url.host, "@") < 0
+}
+
+// If both have the same scheme, host and port: what one of them gets, the other may have as well.
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-4.3.1
+same_origin :: proc "contextless" (a, b: Url) -> bool {
+	return a.secure == b.secure && a.port == b.port && fmt.equal_fold(a.host, b.host)
+}
+
+// Appendix B. A part that is not there differs from one that is empty.
+Parts :: struct {
+	scheme, authority, path, query, fragment: string,
+	has_scheme, has_authority, has_query, has_fragment: bool,
+}
+
+split :: proc "contextless" (text: string) -> (p: Parts) {
+	rest := text
+	if at := find(rest, "#"); at >= 0 {
+		p.fragment, p.has_fragment = rest[at + 1:], true
+		rest = rest[:at]
+	}
+	if at := find(rest, "?"); at >= 0 {
+		p.query, p.has_query = rest[at + 1:], true
+		rest = rest[:at]
+	}
+	if at := find(rest, ":/"); at > 0 && rest[at] == ':' && is_scheme(rest[:at]) {
+		p.scheme, p.has_scheme = rest[:at], true
+		rest = rest[at + 1:]
+	}
+	if len(rest) >= 2 && rest[:2] == "//" {
+		rest = rest[2:]
+		end := find(rest, "/")
+		end = end if end >= 0 else len(rest)
+		p.authority, p.has_authority = rest[:end], true
+		rest = rest[end:]
+	}
+	p.path = rest
+	return
+}
+
+/*
+Where a reference in the page at `base` leads, 5.2.2, with its fragment. False if it does not fit. Characters that no
+address has are written as % and two digits, as pages have them anyway:
+https://url.spec.whatwg.org/#percent-encoded-bytes
+*/
+resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: string, ok: bool) {
+	b, r := split(base), split(trim(reference))
+	t := r
+	if !r.has_scheme {
+		t.scheme, t.has_scheme = b.scheme, b.has_scheme
+		if !r.has_authority {
+			t.authority, t.has_authority = b.authority, b.has_authority
+			if r.path == "" {
+				t.path = b.path
+				if !r.has_query {
+					t.query, t.has_query = b.query, b.has_query
+				}
+			}
+		}
+	}
+	// The path, 5.2.3: a relative one goes behind the last / of the one in the base.
+	before := ""
+	if !r.has_scheme && !r.has_authority && r.path != "" && r.path[0] != '/' {
+		for i := len(b.path); i > 0; i -= 1 {
+			if b.path[i - 1] == '/' {
+				before = b.path[:i]
+				break
+			}
+		}
+		if before == "" && b.has_authority {
+			before = "/"
+		}
+	}
+	// 5.3
+	w := Writer{into = into}
+	if t.has_scheme {
+		write(&w, t.scheme)
+		write(&w, ":")
+	}
+	if t.has_authority {
+		write(&w, "//")
+		write(&w, t.authority)
+	}
+	start := w.count
+	write(&w, before)
+	write(&w, t.path)
+	if !w.full {
+		w.count = start + dots_remove(into[start:w.count])
+	}
+	if t.has_query {
+		write(&w, "?")
+		write(&w, t.query)
+	}
+	if t.has_fragment {
+		write(&w, "#")
+		write(&w, t.fragment)
+	}
+	return string(into[:w.count]), !w.full
+}
+
+// Takes out the segments . and .. in place, 5.2.4, and returns how much is left. A path of its own keeps them, as
+// it leads nowhere without a base.
+dots_remove :: proc "contextless" (path: []u8) -> (count: int) {
+	if len(path) == 0 || path[0] != '/' {
+		return len(path)
+	}
+	for at := 0; at < len(path); {
+		end := at + 1
+		for end < len(path) && path[end] != '/' {
+			end += 1
+		}
+		last := end == len(path)
+		switch string(path[at + 1:end]) {
+		case ".":
+			if last {
+				path[count] = '/'
+				count += 1
+			}
+		case "..":
+			for count > 0 {
+				count -= 1
+				if path[count] == '/' {
+					break
+				}
+			}
+			if last {
+				path[count] = '/'
+				count += 1
+			}
+		case:
+			count += copy(path[count:], path[at:end])
+		}
+		at = end
+	}
+	return
+}
+
+// -- Helpers --
+
+@(private)
+Writer :: struct {
+	into:  []u8,
+	count: int,
+	full:  bool,
+}
+
+@(private)
+write :: proc "contextless" (w: ^Writer, text: string) {
+	digits := "0123456789ABCDEF"
+	for c in transmute([]u8)text {
+		if c == '\t' || c == '\n' || c == '\r' { // https://url.spec.whatwg.org/#concept-basic-url-parser, 3
+			continue
+		}
+		strange := c <= ' ' || c > '~' || c == '"' || c == '<' || c == '>'
+		if w.count + (3 if strange else 1) > len(w.into) {
+			w.full = true
+			return
+		}
+		if strange {
+			w.into[w.count], w.into[w.count + 1], w.into[w.count + 2] = '%', digits[c >> 4], digits[c & 15]
+			w.count += 3
+		} else {
+			w.into[w.count] = c
+			w.count += 1
+		}
+	}
+}
+
+// 3.1
+@(private)
+is_scheme :: proc "contextless" (text: string) -> bool {
+	for c, i in transmute([]u8)text {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z':
+		case '0' ..= '9', '+', '-', '.':
+			if i == 0 {
+				return false
+			}
+		case:
+			return false
+		}
+	}
+	return text != ""
+}
+
+// The first of any of these characters, or -1
+@(private)
+find :: proc "contextless" (text, any_of: string) -> int {
+	for c, i in transmute([]u8)text {
+		for wanted in transmute([]u8)any_of {
+			if c == wanted {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+@(private)
+trim :: proc "contextless" (text: string) -> string {
+	first, end := 0, len(text)
+	for first < end && text[first] <= ' ' {
+		first += 1
+	}
+	for end > first && text[end - 1] <= ' ' {
+		end -= 1
+	}
+	return text[first:end]
+}

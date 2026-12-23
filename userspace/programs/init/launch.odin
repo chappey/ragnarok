@@ -78,9 +78,25 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			}
 		}
 		return .None if link_new(number, g_wm, .Image, size_of(ipc.Picture) + int(id)) != nil else .Full
+	case .Net: // it does not get more this way than it has
+		have, raw := 0, false
+		for link in g_links {
+			if link.id != 0 && link.client == number && link.service == .Net && link.writable {
+				have += 1
+				raw ||= link.raw
+			}
+		}
+		if have == 0 {
+			return .Refused
+		}
+		link := net_link(number, raw = raw) if have < ipc.NETS_MOST else nil
+		if link == nil {
+			return .Full
+		}
+		r.id = link.id
 	case .Close:
 		for &link in g_links {
-			if link.id == id && id != 0 && link.client == number && (link.service == .Files || link.service == .Image) {
+			if link.id == id && id != 0 && link.client == number && (link.service == .Files || link.service == .Image || link.service == .Net) {
 				link_end(&link)
 				return .None
 			}
@@ -280,7 +296,7 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 			}
 		}
 	}
-	return (g_net < 0 || net_link(number, only_status = true)) && (g_audio < 0 || audio_link(number, loud = true))
+	return (g_net < 0 || net_link(number, only_status = true) != nil) && (g_audio < 0 || audio_link(number, loud = true))
 }
 
 // Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
@@ -318,7 +334,7 @@ flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
 			#partial switch link.service {
-			case .Net:   held += {.Net}
+			case .Net:   held += {.Net, .Tcp} if link.raw else {.Net}
 			case .Audio: held += {.Audio}
 			}
 		}
@@ -466,7 +482,7 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 		}
 	}
 	return (.Pipes in flags || window_link(number)) &&
-	       (.Net not_in flags || net_link(number)) &&
+	       (flags & {.Net, .Tcp} == {} || net_link(number, raw = .Tcp in flags) != nil) &&
 	       (.Audio not_in flags || audio_link(number)) &&
 	       (.Telemetry not_in flags || telemetry_grant(number)) &&
 	       (.Record not_in flags || recorder_link(number)) &&

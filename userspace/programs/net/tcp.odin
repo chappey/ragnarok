@@ -1,17 +1,20 @@
 package net
 
 import "base:intrinsics"
+import "lib:sys"
 
 // TCP, for connections that we open. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10
 
-CONNECTIONS :: 4 // our choice
+CONNECTIONS :: 32 // our choice: more than can be in use, as those that are over stay for a while
 IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its way to us
 OUT_BYTES   :: 32 * 1024
+BLOCK       :: 4 // our choice: connections that get their memory together
 IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
 RANGES      :: 8 // our choice: separate chunks that came too early
 TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
 SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes
+HELD_US     :: 1000 // our choice: until the card is asked again
 LINGER_US   :: 60 * SECOND // our choice: for the other side to finish too, and for old segments to die out
 
 Connection_State :: enum u8 {
@@ -24,12 +27,14 @@ Connection_State :: enum u8 {
 
 Connection :: struct {
 	state:         Connection_State,
+	job:           ^Job, // that opened it, unless it is finished or somebody's for longer
 	finished:      bool, // we have nothing more to say
 	finish_acked:  bool,
 	peer_finished: bool, // all it had to say is in `in_bytes`
 	peer_end:      u32, // where it finishes, if peer_ends
 	peer_ends:     bool,
 	ack_due:       bool,
+	held:          bool, // there is more to send, but the card is behind
 	problem:       string,
 	from, to:      Address,
 	port, peer:    u16,
@@ -57,8 +62,12 @@ Connection :: struct {
 	in_edge:       u32, // where the window that we last told ends
 	in_first, in_count: u32,
 	early:         [RANGES]Range, // empty if both ends are equal
-	in_bytes:      [IN_BYTES]u8,
-	out_bytes:     [OUT_BYTES]u8,
+	using buffers: ^Buffers, // last, and it stays
+}
+
+Buffers :: struct {
+	in_bytes:  [IN_BYTES]u8,
+	out_bytes: [OUT_BYTES]u8,
 }
 
 Range :: struct {
@@ -67,17 +76,11 @@ Range :: struct {
 
 g_connections: [CONNECTIONS]Connection
 
-// Whether a comes after b. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4
-after :: proc "contextless" (a, b: u32) -> bool {
-	return i32(a - b) > 0
-}
-
-tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, problem: string) {
-	if problem = route_ready(to); problem != "" {
-		return
-	}
+// The best row for a new one, with memory: a free one, or the one that is over for the longest.
+@(private="file")
+connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 	for &other in g_connections {
-		if other.state == .Free || other.state == .Failed {
+		if other.state == .Free {
 			c = &other
 			break
 		}
@@ -88,10 +91,71 @@ tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, p
 	if c == nil {
 		return nil, "Too many connections"
 	}
+	if c.buffers == nil {
+		region, error := sys.region_new(BLOCK * size_of(Buffers) / sys.PAGE_BYTES)
+		if error != .None {
+			return nil, "Not enough memory"
+		}
+		defer sys.handle_close(region) // the mapping keeps it
+		at, wrong := sys.region_map(region, {.Read, .Write})
+		if wrong != .None {
+			return nil, "Not enough memory"
+		}
+		first := (intrinsics.ptr_sub(c, &g_connections[0])) / BLOCK * BLOCK
+		for i in 0 ..< BLOCK {
+			g_connections[first + i].buffers = &([^]Buffers)(at)[i]
+		}
+	}
+	buffers := c.buffers
+	c^ = {buffers = buffers}
+	return
+}
+#assert(size_of(Buffers) % sys.PAGE_BYTES == 0 && CONNECTIONS % BLOCK == 0)
+
+// Finds a host, and connects to the first of its addresses that answers.
+host_connect :: proc "contextless" (host: string, port: u16) -> (c: ^Connection, problem: string) {
+	to: [2]Address
+	if problem = host_find(host, &to); problem != "" {
+		return
+	}
+	for address in to {
+		if address != {} {
+			c, problem = tcp_connect(address, port)
+			if problem == "" {
+				break
+			}
+		}
+	}
+	return
+}
+
+// Whether a comes after b. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4
+after :: proc "contextless" (a, b: u32) -> bool {
+	return i32(a - b) > 0
+}
+
+// Hard to guess, but not used again soon, since the other side can still have an old connection there and would
+// not answer for seconds. https://www.rfc-editor.org/rfc/rfc6056.html#section-3.3.5
+port_next :: proc "contextless" () -> u16 {
+	PORTS_FROM :: 1024
+	STEP_MOST  :: 64 // our choice: about 2,000 connections until it comes around
+	@(static) at: u32
+	if at == 0 {
+		at = u32(random() % (65536 - PORTS_FROM))
+	}
+	at = (at + 1 + u32(random() % STEP_MOST)) % (65536 - PORTS_FROM)
+	return u16(PORTS_FROM + at)
+}
+tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, problem: string) {
+	if problem = route_ready(to); problem != "" {
+		return
+	}
+	if c, problem = connection_new(); problem != "" {
+		return
+	}
 	from, _, _ := route(to)
-	intrinsics.mem_zero(c, int(offset_of(Connection, in_bytes)))
-	c.from, c.to, c.peer = from, to, peer
-	c.port = u16(49152 + random() % 16384)
+	c.from, c.to, c.peer, c.job = from, to, peer, g_job
+	c.port = port_next()
 	// https://www.rfc-editor.org/rfc/rfc6528.html#section-3 wants what nobody can guess. This is that.
 	c.una = u32(random())
 	c.next, c.high = c.una, c.una
@@ -112,16 +176,31 @@ tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, p
 tcp_write :: proc "contextless" (c: ^Connection, data: []u8) -> bool {
 	rest := data
 	for c.state == .Open && len(rest) > 0 {
-		at := (c.out_first + c.out_count) % OUT_BYTES
-		n := copy(c.out_bytes[at:][:min(OUT_BYTES - at, OUT_BYTES - c.out_count)], rest)
-		c.out_count += u32(n)
+		n := tcp_queue(c, rest)
 		rest = rest[n:]
-		tcp_output(c)
 		if n == 0 {
 			pump(0)
+			if client_is_gone() {
+				c.problem = GONE
+				tcp_abort(c)
+			}
 		}
 	}
 	return len(rest) == 0
+}
+
+// Takes as much as there is room for.
+tcp_queue :: proc "contextless" (c: ^Connection, data: []u8) -> (taken: int) {
+	for taken < len(data) && c.out_count < OUT_BYTES {
+		at := (c.out_first + c.out_count) % OUT_BYTES
+		n := copy(c.out_bytes[at:][:min(OUT_BYTES - at, OUT_BYTES - c.out_count)], data[taken:])
+		c.out_count += u32(n)
+		taken += n
+	}
+	if taken > 0 {
+		tcp_output(c)
+	}
+	return
 }
 
 // Waits for data, and returns how much there was: 0 when there will be no more. Then state says why.
@@ -135,6 +214,11 @@ tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 		}
 		pump(end)
 	}
+	return tcp_take(c, into)
+}
+
+// What there is already, in one piece.
+tcp_take :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	n := copy(into, c.in_bytes[c.in_first:][:min(c.in_count, IN_BYTES - c.in_first)])
 	c.in_first = (c.in_first + u32(n)) % IN_BYTES
 	c.in_count -= u32(n)
@@ -147,6 +231,10 @@ tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 
 // Says that we are done. If there is more to come, that is nobody's any more, and the other side hears it.
 tcp_close :: proc "contextless" (c: ^Connection) {
+	c.job = nil
+	if c.state == .Failed {
+		c.state = .Free
+	}
 	if c.state != .Open {
 		return
 	}
@@ -166,17 +254,19 @@ tcp_abort :: proc "contextless" (c: ^Connection) {
 	c.state = .Free
 }
 
-connections_drop :: proc "contextless" () {
+// Ends all that a job has left behind.
+connections_drop :: proc "contextless" (job: ^Job) {
 	for &c in g_connections {
-		if c.state == .Opening || c.state == .Failed || (c.state == .Open && !c.finished) {
+		if c.job == job {
 			tcp_abort(&c)
+			c.job = nil
 		}
 	}
 }
 
 tcp_fail :: proc "contextless" (c: ^Connection, problem: string) {
 	c.problem = problem
-	g_failed = true
+	g_again = true
 	c.state = .Free if c.finished else .Failed
 }
 
@@ -201,6 +291,12 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 			c.next, c.due, c.timing, c.repeats = c.una, 0, false, 0
 			tcp_output(&c, true)
 		}
+		if c.held {
+			tcp_output(&c)
+			if c.held {
+				due = sooner(due, at + HELD_US)
+			}
+		}
 		if c.state == .Free || c.state == .Failed {
 			continue
 		}
@@ -215,7 +311,12 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 
 // Sends what the windows allow; with `force`, at least one byte into a window that is closed.
 tcp_output :: proc "contextless" (c: ^Connection, force := false) {
+	c.held = false
 	for {
+		if frame_begin() == nil {
+			c.held = true
+			return
+		}
 		sent := c.next - c.una
 		flags := u8(ACK)
 		length := u32(0)

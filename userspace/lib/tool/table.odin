@@ -444,7 +444,8 @@ tools := [Id]Tool {
 		flags  = {
 			{name = "file", about = "this file", value = "path", type = .Path},
 			{name = "dir", about = "all in this folder", value = "path", type = .Folder},
-			{name = "net", about = "the network", grants = {.Net}},
+			{name = "net", about = "the network, for pages", grants = {.Net}},
+			{name = "tcp", about = "the network, for any kind of connection", grants = {.Tcp}},
 			{name = "audio", about = "sound", grants = {.Audio}},
 			{name = "telemetry", about = "what the kernel counts", grants = {.Telemetry}},
 			{name = "launch", about = "the right to start programs", grants = {.Launch}},

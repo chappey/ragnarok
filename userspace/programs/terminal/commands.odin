@@ -479,7 +479,7 @@ net_print :: proc "contextless" (op: ipc.Net_Op, text: string) {
 			wait(end)
 		}
 		data := c.data[:min(c.data_count, ipc.NET_DATA_BYTES)]
-		switch c.response {
+		#partial switch c.response {
 		case .End:
 			c.turn = .Idle
 			return

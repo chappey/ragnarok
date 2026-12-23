@@ -24,6 +24,7 @@ g_sync: struct {
 	asked:    u64, // when, or 0
 	waiting:  bool,
 	by_user:  bool,
+	busy:     bool, // a job asks
 	problem:  string, // of the last try
 	due:      u64, // when to ask by ourselves
 	tries:    uint, // that failed, since one did not
@@ -36,31 +37,34 @@ g_sync: struct {
 	step:     i64, // seconds that the clock was moved by
 }
 
-// Asks again when it is time to, but does not wait for the answer. For whenever nobody wants anything else.
+// Begins a job that asks again when it is time to.
 sync_tick :: proc "contextless" () -> (due: u64) {
 	y := &g_sync
-	if y.waiting {
-		if now() < y.asked + SYNC_US {
-			return y.asked + SYNC_US
-		}
-		sync_end("The time server does not answer")
-	}
-	if g_v4.address == {} && g_v6.address == {} {
+	if y.busy || g_v4.address == {} && g_v6.address == {} {
 		return 0
 	}
-	if now() >= y.due {
-		if problem := sync_begin("", false); problem != "" {
-			sync_end(problem)
-		}
+	if now() < y.due {
+		return y.due
 	}
-	return y.asked + SYNC_US if y.waiting else y.due
+	job_start(nil, .Sync) // if there is no room, whoever has it wakes us
+	return 0
 }
 
-// For `net sync`: asks this server, or else the usual one, and waits.
-sync :: proc "contextless" (host: string) -> string {
+// Asks this server, or else the usual one, and waits.
+sync :: proc "contextless" (host: string, by_user: bool) -> string {
 	y := &g_sync
-	y.waiting = false // what we asked by ourselves
-	if problem := sync_begin(host, true); problem != "" {
+	for y.busy {
+		pump(0)
+		if client_is_gone() {
+			return GONE
+		}
+	}
+	y.busy = true
+	defer y.busy = false
+	if problem := sync_begin(host, by_user); problem != "" {
+		if !by_user {
+			sync_end(problem)
+		}
 		return problem
 	}
 	for end := y.asked + SYNC_US; y.waiting && now() < end; {
@@ -69,7 +73,7 @@ sync :: proc "contextless" (host: string) -> string {
 	if y.waiting {
 		sync_end("The time server does not answer")
 	}
-	if y.problem != "" {
+	if y.problem != "" || !by_user {
 		return y.problem
 	}
 	put_address(y.source)

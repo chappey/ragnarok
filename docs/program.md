@@ -12,6 +12,7 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 |---|---|---|
 | `--file <path>`, `--dir <path>` | One file or directory subtree (repeatable; missing paths are still opened so `.Open` reports status; `lib:app` stores up to 9) | `app.g_folders` (in argument order) |
 | `--net`, `--audio` | Network service, audio playback stream | `ipc/net.odin`, `ipc/audio.odin` |
+| `--tcp` | The same, with connections of any kind as well (Services 4.14) | `ipc/net.odin` |
 | `--telemetry` | Kernel telemetry and `wm` frame counters | `ipc.telemetry_map()`, `ipc.desktop_map()` |
 | `--launch` | Spawning child programs with a subset of your rights | Section 7.6 |
 | `--clipboard` | Reading/writing the clipboard while focused | `ipc/window.odin` |

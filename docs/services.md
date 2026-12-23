@@ -36,16 +36,20 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 - **4.1 Scope:** Single-threaded full stack from raw Ethernet frames up: ARP, IPv4, IPv6 + NDP, ICMP, UDP, DHCP, DNS, SNTP, TCP, TLS 1.3 (section 10), and HTTP. The kernel only passes Ethernet frames (Drivers 11).
 - **4.2 Client only:** Outbound connections only; no listening sockets.
-- **4.3 Static capacities:** 4 TCP connections (256 KiB RX, 32 KiB TX each), 16 neighbor entries, one IPv4 and one IPv6 address.
-- **4.4 Cooperative loop:** Serves up to 28 clients (2.5) one request at a time. Blocking loops call `pump()` to process incoming frames and timers directly, with no callbacks and no threads.
+- **4.3 Capacities:** 32 TCP connections, of which up to 16 serve requests and the rest are streams (4.14) or stay for a minute after their end. Their buffers (256 KiB RX, 32 KiB TX each) come four at a time when they are first needed. 16 neighbor entries, one IPv4 and one IPv6 address.
+- **4.4 Sixteen jobs at once:** Each request runs as a job with a stack of 64 KiB and all of its state (0.5 MiB, also only made when needed), in one thread. The code of a request reads from top to bottom as if it were alone; where it waits, `pump` changes to the next job, and nowhere else, so there are no locks. The main loop waits for the card, the timers of all, and new requests. *(Trade-off: a state machine for each protocol would need no stacks, but TLS and HTTP would be cut into dozens of steps. The work of one handshake, some milliseconds, does hold up the others.)* What comes when all are busy waits for its turn. A page that is never mapped lies in front of each stack, so running over it ends the program and no other job is changed.
 - **4.5 Left out:** IP fragmentation, TCP SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
 - **4.6 Idle timeout:** Connections abort after 20 seconds of silence while waiting for peer data.
-- **4.7 Streaming responses:** HTTP bodies stream in chunks up to 64 KiB pulled by the client, so abandoning a transfer stops reading immediately.
+- **4.7 Streaming responses:** HTTP bodies stream in chunks up to 64 KiB pulled by the client, so abandoning a transfer stops reading immediately. A long body for the server goes the other way in the same manner: the service says `Want` for each part.
 - **4.8 Client stall timeout:** A client that leaves a response chunk unread for 10 seconds has its transfer terminated.
 - **4.9 SNTP clock sync:** Queries DHCP's NTP server (or `time.cloudflare.com`) on link-up, roughly every 4.5 hours thereafter, and on `net sync [host]` (RFC 4330). Failures back off exponentially from 64 s; refused servers are not retried. Falls back to boot RTC time if unreachable.
 - **4.10 SNTP validation:** Checks 64-bit nonce match, source IP/port, and stratum 1–15. Automatic sync clamps clock adjustments to ±1 day from boot; explicit `net sync` allows larger jumps.
 - **4.11 System clock updates:** `net` sends `Clock` to `init` with boot Unix time (accepted only from `Clock` holders between 2026 and 2099; Security 3.14). `init` writes `unix_start` atomically into every task's `Start` page so `now_unix()` sees updates without notifications. Monotonic `now_us()` never jumps and backs all deadlines.
 - **4.12 Transparent gzip:** Requests `Accept-Encoding: gzip` and decompresses transparently up to a 1 GiB unpacked cap (preventing gzip bombs). Truncation, bad CRC-32, wrong length, or unsupported/stacked encodings fail the request.
+- **4.13 `Http`:** For programs: a method (GET, HEAD, POST, PUT), fields for the header, and a body. The first answer is a `Head` with the status, all fields as the server sent them, and the URL. A page that has moved is only followed if the client says so, since whoever keeps cookies has to see each step. Following turns POST into GET on 301, 302, and 303, and keeps `Authorization`, `Cookie`, `Referer`, and `Origin` from another origin (RFC 9110, 15.4). Fields that say how a message is put together, such as `Host` and `Content-Length`, are refused, so no client can smuggle a second request into one.
+- **4.14 `Tcp_Open`:** One connection of any kind for each channel, for clients that were given that (Security 3.20). `Tcp_Send` takes what there is room for and `Tcp_Recv` gives what is there, both at once; `news` rises, with a wake, when a client that got nothing should ask again. So a client can wait for the network and the keyboard at the same time.
+- **4.15 More channels:** A channel does one thing at a time. A program that has one can ask `init` for up to 7 more (`Init_Op.Net`), with the same rights and no others.
+- **4.16 When the card is behind:** Connections keep what does not fit into the 64 slots and try again after 1 ms. It once counted as sent, which cost a second each time.
 
 ## 5 Window Manager: `wm`
 
@@ -145,7 +149,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 
-- **10.1 Suites:** TLS 1.3 client only, one connection at a time. Key exchange: X25519MLKEM768 (25.2) with fallback to X25519. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, and SSSE3 (verified at boot).
+- **10.1 Suites:** TLS 1.3 client only, one connection for each job (4.4). Key exchange: X25519MLKEM768 (25.2) with fallback to X25519. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, and SSSE3 (verified at boot).
 - **10.2 Strict verification:** Never transmits application data or ignores bad certificates.
 - **10.3 Root store:** `roots.bin`, generated from a Mozilla PEM bundle via `odin run meta -- roots <pem>`. Certificate validity uses the SNTP-synced clock (4.9).
 - **10.4 Truncation:** Unexpected TCP close before `close_notify` fails unless the HTTP payload already reached its known end.
@@ -890,3 +894,9 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **56.3 `lib:walk`** goes through folders near to deep, without recursion: folders that wait stand in a ring, and each is read as a whole before its names are handed out, so its user can open files between two of them on the same connection. The memory is the caller's. What has no room, and more than 1,048,576 entries, is left out and said to be missing.
 - **56.4 Isolation:** `find` gets the one folder, read-only, and two pipes.
 - **56.5 Left out:** Conditions on size and time, `-exec` (a pipe does most of it), and lines longer than 64 KiB, which are cut there.
+
+## 57 Addresses: `userspace/lib/url`
+
+- **57.1 `parse`:** Takes an `http` or `https` URL apart into host, port, and path. Without a scheme it is `http`. Names of users in it are refused, as RFC 9110, 4.2.4 wants.
+- **57.2 `resolve`:** Where a reference leads from a base (RFC 3986, 5.2), without `.` and `..`. Characters that no URL has, such as spaces, are written as `%20`, as many servers send them.
+- **57.3 `same_origin`:** Whether two share scheme, host, and port, for whatever has to stay with the server it was for.

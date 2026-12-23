@@ -22,7 +22,8 @@ Dns_Result :: enum u8 {
 	Failed, // the server could not say
 }
 
-g_dns: struct {
+// One question
+Dns_Query :: struct {
 	server: Address,
 	port:   u16,
 	id:     u16be,
@@ -83,7 +84,7 @@ name_ok :: proc "contextless" (name: string) -> bool {
 }
 
 lookup :: proc "contextless" (name: string, type: Dns_Type, tries: int) -> (found: Address, problem: string) {
-	d := &g_dns
+	d := &g_job.dns
 	defer d.result = .Failed // so that late responses are ignored
 	for try in 0 ..< tries {
 		server := g_v4.dns if try % 2 == 0 && g_v4.dns != {} || g_v6.dns == {} else g_v6.dns
@@ -92,7 +93,7 @@ lookup :: proc "contextless" (name: string, type: Dns_Type, tries: int) -> (foun
 		}
 		// Both are hard to guess for whoever would like to respond in the server's place.
 		d^ = {server = server, port = u16(49152 + random() % 16384), id = u16be(random()), name = name, type = type}
-		dns_send()
+		dns_send(d)
 		for end := now() + DNS_US; d.result == .Waiting && now() < end; {
 			pump(end)
 		}
@@ -105,29 +106,37 @@ lookup :: proc "contextless" (name: string, type: Dns_Type, tries: int) -> (foun
 	return
 }
 
-dns_send :: proc "contextless" () {
+dns_send :: proc "contextless" (d: ^Dns_Query) {
 	p: Packet
-	if !packet_begin(&p, g_dns.server, PROTOCOL_UDP) {
+	if !packet_begin(&p, d.server, PROTOCOL_UDP) {
 		return
 	}
-	data := udp_begin(&p, g_dns.port, DNS_PORT)
-	(^Dns)(raw_data(data))^ = {id = g_dns.id, flags = 0x0100, questions = 1} // recursion desired
+	data := udp_begin(&p, d.port, DNS_PORT)
+	(^Dns)(raw_data(data))^ = {id = d.id, flags = 0x0100, questions = 1} // recursion desired
 	at := size_of(Dns)
 	start := 0
-	for i in 0 ..= len(g_dns.name) {
-		if i == len(g_dns.name) || g_dns.name[i] == '.' {
+	for i in 0 ..= len(d.name) {
+		if i == len(d.name) || d.name[i] == '.' {
 			data[at] = u8(i - start)
-			at += 1 + copy(data[at + 1:], g_dns.name[start:i])
+			at += 1 + copy(data[at + 1:], d.name[start:i])
 			start = i + 1
 		}
 	}
-	type := transmute([2]u8)g_dns.type
+	type := transmute([2]u8)d.type
 	at += copy(data[at:], []u8{0, type[0], type[1], 0, 1})
 	udp_send(&p, at)
 }
 
 dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8) {
-	d := &g_dns
+	for j in g_jobs {
+		if j != nil && j.sp != 0 {
+			answer_in(&j.dns, from, port_from, port_to, data)
+		}
+	}
+}
+
+@(private="file")
+answer_in :: proc "contextless" (d: ^Dns_Query, from: Address, port_from, port_to: u16, data: []u8) {
 	if d.result != .Waiting || from != d.server || port_from != DNS_PORT || port_to != d.port || len(data) < size_of(Dns) {
 		return
 	}

@@ -104,7 +104,7 @@ line_allowed :: proc "contextless" (stages: [][]string) -> bool {
 			return error_write(words[0], " only makes sense at a prompt\n")
 		}
 		missing := t.grants - {.Read, .Write} // init holds it to that as well: this only tells why
-		missing -= {.Net} if g_net.channel != nil else {}
+		missing -= {.Net, .Tcp} if g_net.channel != nil else {}
 		missing -= {.Audio} if g_audio.stream != nil else {}
 		missing -= {.Telemetry} if g_telemetry != nil else {}
 		missing -= {.Record} if g_records else {}

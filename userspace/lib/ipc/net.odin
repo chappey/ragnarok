@@ -1,29 +1,52 @@
+#+vet !unused-procedures
 package ipc
 
+import "base:intrinsics"
+import "lib:fmt"
+import "lib:sys"
+
 /*
-The network: the response to a request comes in chunks, each of which the client asks for. Services 4
+The network: the response to a request comes in chunks, each of which the client asks for. One channel does one thing
+at a time, and a program that wants several at once asks init for more channels. Services 4
 */
 
 Net_Op :: enum u32 {
 	None,
 	Status, // describe the network
 	Ping, // the host in `text`
-	Get, // the page at the URL in `text`
+	Get, // the page at the URL in `text`, for a person: all but the page itself is a Note or a failure
 	More, // go on after a response
 	Cancel, // no more of it. This gets no response
 	Sync, // set the clock by the time server in `text`, or by the usual one
+	Http, // the same as Get for a program: see `method`. First comes a Head, whatever the status is
+	// One connection, which lasts until Tcp_Close or another Tcp_Open. The last three never wait.
+	Tcp_Open, // to `port` of the host in `text`
+	Tcp_Send, // `data`. The response is an End, with how much of it was `taken`
+	Tcp_Recv, // the response is a Body, with nothing in it if there is nothing now, or an End if there never will be
+	Tcp_Close,
 }
 
-// What `data` holds. More may follow after a Note or a Body.
+// What `data` holds. More may follow after a Note, a Head, a Body or a Want.
 Response :: enum u32 {
 	End, // nothing: that was all
 	Note, // a line for whoever reads along
 	Body, // a part of the page
 	Failed, // a line saying why. Nothing follows
+	Head, // the fields of the header, as lines. `status` is the number of the server, and `text` where the page was
+	Want, // nothing: put the next part of the body into `data`, and say More
+}
+
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3
+Http_Method :: enum u32 {
+	Get,
+	Head,
+	Post,
+	Put,
 }
 
 NET_TEXT_BYTES_MOST :: 2048 // our choice
 NET_DATA_BYTES      :: 64 * 1024
+NET_HEAD_BYTES_MOST :: 16 * 1024 // our choice: the fields of a request
 
 Net_Channel :: struct #align (4096) {
 	turn:       Turn,
@@ -31,6 +54,104 @@ Net_Channel :: struct #align (4096) {
 	response:   Response,
 	text_count: u32,
 	data_count: u32,
+	// Http, from the client: `data` begins with fields for the header, each a line with \r\n behind it, and then has the
+	// first part of a body
+	method:     Http_Method,
+	follow:     b32, // go to where the page has moved
+	head_count: u32, // bytes of the fields
+	body_bytes: u64, // of the whole body
+	// To the client
+	status:     u32,
+	taken:      u32,
+	news:       u32, // rises when a Tcp_Recv that found nothing would find something, or there is room after a Tcp_Send that had too little
+	port:       u32, // from the client
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,
+}
+
+// A client's end of one
+Net :: struct {
+	channel: ^Net_Channel,
+	id:      u32,
+	region:  sys.Handle,
+	peer:    sys.Handle,
+}
+
+net_open :: proc "contextless" (m: ^Message) -> Net {
+	return {connect(Net_Channel, m), m.id, m.region, m.peer}
+}
+
+// Lets go of one that init was asked for.
+net_leave :: proc "contextless" (n: ^Net) {
+	id := n.id
+	connection_close(n.channel, size_of(Net_Channel) / sys.PAGE_BYTES, n.region, n.peer)
+	n^ = {}
+	g_start.request.id = id
+	request(.Close)
+}
+
+// Sends a request that is in the channel. The response is there once net_answered says so.
+net_ask :: proc "contextless" (n: ^Net, op: Net_Op, text := "") -> bool {
+	c := n.channel
+	if op != .More {
+		if len(text) > NET_TEXT_BYTES_MOST {
+			return false
+		}
+		c.text_count = u32(copy(c.text[:], text))
+	}
+	c.op = op
+	intrinsics.atomic_store(&c.turn, .Requested)
+	sys.event_raise(n.peer)
+	return true
+}
+
+net_answered :: proc "contextless" (n: ^Net) -> bool {
+	return intrinsics.atomic_load(&n.channel.turn) == .Responded
+}
+
+net_wait :: proc "contextless" (n: ^Net) {
+	for !net_answered(n) {
+		wake_wait()
+	}
+}
+
+net_data :: proc "contextless" (n: ^Net) -> []u8 {
+	return n.channel.data[:min(n.channel.data_count, NET_DATA_BYTES)]
+}
+
+// Asks for a page. `body` is as much of it as fits, and the service then wants the rest. Returns how much that was.
+http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, follow := false) -> (taken: int, ok: bool) {
+	c := n.channel
+	if len(fields) > NET_HEAD_BYTES_MOST {
+		return
+	}
+	c.method, c.follow = method, b32(follow)
+	c.head_count = u32(copy(c.data[:], fields))
+	taken = copy(c.data[c.head_count:], body)
+	c.data_count = c.head_count + u32(taken)
+	c.body_bytes = max(body_bytes, u64(len(body)))
+	return taken, net_ask(n, .Http, url)
+}
+
+// The next value of a field in a Head, from `at` on.
+http_field :: proc "contextless" (head, name: string, at: ^int) -> (value: string, ok: bool) {
+	for at^ < len(head) {
+		end := at^
+		for end < len(head) && head[end] != '\n' {
+			end += 1
+		}
+		line := head[at^:end]
+		at^ = end + 1
+		if len(line) > len(name) && line[len(name)] == ':' && fmt.equal_fold(line[:len(name)], name) {
+			value = line[len(name) + 1:]
+			for value != "" && value[0] <= ' ' {
+				value = value[1:]
+			}
+			for value != "" && value[len(value) - 1] <= ' ' {
+				value = value[:len(value) - 1]
+			}
+			return value, true
+		}
+	}
+	return
 }

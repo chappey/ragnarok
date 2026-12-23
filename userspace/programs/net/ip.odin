@@ -218,7 +218,8 @@ Icmp_Types :: struct {
 	request, reply, unreachable: u8,
 }
 
-g_echo: struct {
+// A ping
+Echo :: struct {
 	id, sequence: u16, // of the last request
 	replied:      u64, // when, or 0
 }
@@ -235,8 +236,10 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types,
 			packet_send(&p, len(body))
 		}
 	case types.reply:
-		if u16(header.id) == g_echo.id && u16(header.sequence) == g_echo.sequence && g_echo.replied == 0 {
-			g_echo.replied = now()
+		for j in g_jobs {
+			if j != nil && j.sp != 0 && j.op == .Ping && u16(header.id) == j.echo.id && u16(header.sequence) == j.echo.sequence && j.echo.replied == 0 {
+				j.echo.replied = now()
+			}
 		}
 	case types.unreachable:
 		// It holds the start of the packet that did not arrive.
@@ -265,7 +268,8 @@ ping :: proc "contextless" (host: string) -> string {
 	if problem := host_find(host, &to); problem != "" {
 		return problem
 	}
-	g_echo.id = u16(random())
+	echo := &g_job.echo
+	echo.id = u16(random())
 	for i in 0 ..< 4 {
 		next := now() + PING_US
 		if problem := route_ready(to[0]); problem != "" {
@@ -273,27 +277,27 @@ ping :: proc "contextless" (host: string) -> string {
 		}
 		p: Packet
 		sent := now()
-		g_echo.replied = 0
-		g_echo.sequence += 1
+		echo.replied = 0
+		echo.sequence += 1
 		if packet_begin(&p, to[0], PROTOCOL_ICMP if is_v4(to[0]) else PROTOCOL_ICMPV6) {
 			(^Icmp)(raw_data(p.body))^ = {
 				type     = 8 if is_v4(to[0]) else 128,
-				id       = u16be(g_echo.id),
-				sequence = u16be(g_echo.sequence),
+				id       = u16be(echo.id),
+				sequence = u16be(echo.sequence),
 			}
 			intrinsics.mem_zero(raw_data(p.body[size_of(Icmp):]), 32)
 			packet_send(&p, size_of(Icmp) + 32)
 		}
-		for g_echo.replied == 0 && now() < next {
+		for echo.replied == 0 && now() < next {
 			pump(next)
 		}
 		put_address(to[0])
-		if g_echo.replied == 0 {
-			put(": no answer")
+		if echo.replied == 0 {
+			put(": no answer\n")
 		} else {
 			put(": ")
-			put_number(g_echo.replied - sent)
-			put(" us")
+			put_number(echo.replied - sent)
+			put(" us\n")
 		}
 		if !chunk_send(.Note) {
 			break

@@ -5,7 +5,7 @@ import "lib:fmt"
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
 
 put :: proc "contextless" (text: string) {
-	g_data_count += copy(g_client.channel.data[g_data_count:], text)
+	g_job.data_count += copy(g_job.client.channel.data[g_job.data_count:], text)
 }
 
 put_number :: proc "contextless" (value: u64) {

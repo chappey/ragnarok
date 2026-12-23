@@ -101,6 +101,7 @@ Message :: struct {
 	overlay:    b32, // Window, to the window manager
 	clipboard:  b32, // the same: the program can use the clipboard by its own keys
 	failed:     b32, // Ended
+	raw:        b32, // Net, to the service: it can open connections of any kind
 	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name
@@ -121,7 +122,8 @@ Init_Op :: enum u32 {
 	Backdrop, // from the wm: put the picture in `text`, such as "0:/wallpapers/a.png", behind the windows; empty: the usual one
 	Drop, // from the wm: give the files in `text`, which the program with window `id` can use, to the one with window `stages`. With Read_Only only to read. The response is how many in `id`
 	Image, // with Clipboard: a picture of up to `id` bytes, to share with the window manager. It comes as an Image
-	Close, // the Files or Image connection `id` of the caller is not needed any more
+	Net, // another connection to the network, for a program that has one. Up to NETS_MOST in all. The response is its `id`
+	Close, // the Files, Image or Net connection `id` of the caller is not needed any more
 	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
 }
 
@@ -158,13 +160,15 @@ App :: enum u32 {
 	Read,
 }
 
+NETS_MOST   :: 8 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
 // What the program gets besides a window and files. Whoever asks must have it too, except for
 // Pipes and Read_Only.
 Run_Flag :: enum u32 {
 	Pipes, // no window: the caller writes the input of the first and reads the output of the last
-	Net,
+	Net, // pages, and whatever else it takes to get them
+	Tcp, // connections to any port of a host, and pages
 	Audio,
 	Telemetry,
 	Launch, // it can start programs itself, and pass on to them what it has

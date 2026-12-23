@@ -1,7 +1,7 @@
 /*
-The network service: everything from Ethernet frames up to a page on the web, in one thread. It
-serves one request at a time, and while a response waits for the network, `pump` keeps the rest
-going. It never lets a program in from outside, so nothing listens. Services 4
+The network service: everything from Ethernet frames up to a page on the web, in one thread. It serves up to 16
+requests at once (job.odin), and `main` waits for all of them and the card. It never lets a program in from outside,
+so nothing listens. Services 4
 */
 package net
 
@@ -18,18 +18,19 @@ Client :: struct {
 	peer:    sys.Handle,
 	gone:    bool, // but its request is still being served
 	limited: bool, // it can only ask how the network is
+	raw:     bool, // it can open connections that are not for pages
+	job:     ^Job, // that serves its request, or nil
+	stream:  ^Connection, // from Tcp_Open, or nil
+	starved: bool, // its last Tcp_Recv found nothing
+	stuffed: bool, // its last Tcp_Send had not enough room
 }
 
 g_card: ^ipc.Net_Card
 g_card_notify: sys.Handle
 g_clients: [ipc.CLIENTS_MOST]Client
-g_client: ^Client // whose request it is, or nil
-g_data_count: int // what we have put in its `data`; ours, as the client can write to the channel
 g_received_read: u64
 g_sent: u64
 g_sending: bool // the card has not been told yet
-g_failed: bool // a connection broke, which somebody may be waiting for
-g_dropped: bool // nobody wants the rest of the response
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -43,59 +44,84 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	intrinsics.atomic_store(&g_card.sent.count, g_sent)
 	intrinsics.atomic_store(&g_card.received_read.count, g_received_read)
 	sys.event_raise(g_card_notify)
-	next := 0
+	first := 0
 	for {
-		g_client = nil
-		for _ in 0 ..< len(g_clients) {
-			c := &g_clients[next]
-			next = (next + 1) % len(g_clients)
-			if c.channel != nil && intrinsics.atomic_load(&c.channel.turn) == .Requested {
-				g_client = c
-				break
+		g_again = false
+		for i in 0 ..< len(g_clients) { // not always the same first
+			c := &g_clients[(first + i) % len(g_clients)]
+			if c.channel != nil && c.job == nil && intrinsics.atomic_load(&c.channel.turn) == .Requested {
+				request_begin(c)
 			}
 		}
-		if g_client == nil {
-			pump(sync_tick())
-			continue
+		first = (first + 1) % len(g_clients)
+		due := sync_tick()
+		due = sooner(due, jobs_run())
+		for at in ([3]u64{dhcp_tick(), router_tick(), tcp_tick()}) {
+			due = sooner(due, at)
 		}
-		request_serve()
-		if g_client.gone {
-			client_close(g_client)
+		streams_tell()
+		frames_flush()
+		if !g_again && intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
+			ipc.wake_wait(due)
+			messages_read()
 		}
+		frames_take()
 	}
 }
 
-request_serve :: proc "contextless" () {
-	@(static) bytes: [ipc.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
-	channel := g_client.channel
-	text := string(bytes[:copy(bytes[:], channel.text[:min(channel.text_count, ipc.NET_TEXT_BYTES_MOST)])])
-	problem := ""
-	g_dropped = false
-	g_data_count = 0
+// Answers what takes no time, and begins a job for the rest. If there is no room for one, the request stays.
+request_begin :: proc "contextless" (c: ^Client) {
+	channel := c.channel
 	op := intrinsics.volatile_load(&channel.op)
-	if g_client.limited && (op == .Ping || op == .Get || op == .Sync) {
-		op = max(ipc.Net_Op) + ipc.Net_Op(1) // it is none, for this client
+	if c.limited && op != .None && op != .Cancel && op != .More && op != .Status {
+		op = NOTHING
 	}
-	switch op {
+	if !c.raw && op >= .Tcp_Open && op <= .Tcp_Close {
+		op = NOTHING
+	}
+	#partial switch op {
 	case .None, .Cancel:
 		intrinsics.atomic_store(&channel.turn, .Idle)
-		sys.event_raise(g_client.peer)
-		return
-	case .More:   problem = "The answer took too long to read"
-	case .Status: status()
-	case .Ping:   problem = ping(text)
-	case .Get:    problem = get(text)
-	case .Sync:   problem = sync(text)
-	case:         problem = "That is no question"
-	}
-	connections_drop()
-	if !g_dropped {
-		g_data_count = 0 // a part of a page that did not become whole
-		put(problem)
-		respond(g_client, .Failed if problem != "" else .End, g_data_count)
+		sys.event_raise(c.peer)
+	case .Tcp_Send:  stream_send(c)
+	case .Tcp_Recv:  stream_receive(c)
+	case .Tcp_Close:
+		stream_close(c)
+		respond(c, .End, 0)
+	case:
+		if !job_start(c, op) && !jobs_busy() {
+			respond(c, .Failed, copy(channel.data[:], "Not enough memory"))
+		}
 	}
 }
 
+NOTHING :: max(ipc.Net_Op) + ipc.Net_Op(1) // no request at all, or none for this client
+
+// In a job of its own
+request_serve :: proc "contextless" () {
+	j := g_job
+	text := string(j.text[:j.text_count])
+	problem := ""
+	#partial switch j.op {
+	case .More:     problem = "The answer took too long to read"
+	case .Status:   status()
+	case .Ping:     problem = ping(text)
+	case .Get:      problem = get(text)
+	case .Http:     problem = http(text)
+	case .Sync:
+		problem = sync(text, by_user = j.client != nil)
+		if j.client == nil {
+			return
+		}
+	case .Tcp_Open: problem = stream_open(j.client, text)
+	case:           problem = "That is no question"
+	}
+	if !j.dropped {
+		j.data_count = 0 // a part of a page that did not become whole
+		put(problem)
+		respond(j.client, .Failed if problem != "" else .End, j.data_count)
+	}
+}
 messages_read :: proc "contextless" () {
 	for m in ipc.message_pop() {
 		#partial switch m.kind {
@@ -111,7 +137,7 @@ messages_read :: proc "contextless" () {
 			for &c in g_clients {
 				if c.channel != nil && c.id == m.id {
 					c.gone = true
-					if &c != g_client {
+					if c.job == nil {
 						client_close(&c)
 					}
 				}
@@ -129,7 +155,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		if channel == nil {
 			break
 		}
-		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable)}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw)}
 		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
 			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 		}
@@ -142,27 +168,28 @@ GONE :: "Nobody waits for that any more"
 
 // Whoever asked has ended meanwhile, and others may be waiting for their turn.
 client_is_gone :: proc "contextless" () -> bool {
-	return g_client != nil && g_client.gone
+	return g_job.client != nil && g_job.client.gone
 }
 
 client_close :: proc "contextless" (c: ^Client) {
+	stream_close(c)
 	ipc.connection_close(c.channel, size_of(ipc.Net_Channel) / sys.PAGE_BYTES, c.region, c.peer)
 	c^ = {}
 }
 
 // Hands over what is in `data`, which is empty then. False if the client does not want the rest.
 chunk_send :: proc "contextless" (kind: ipc.Response) -> bool {
-	respond(g_client, kind, g_data_count)
-	g_data_count = 0
-	channel := g_client.channel
+	j := g_job
+	c := j.client
+	respond(c, kind, j.data_count)
+	j.data_count = 0
 	end := now() + PATIENCE_US
-	for intrinsics.atomic_load(&channel.turn) != .Requested && !g_client.gone && now() < end {
+	for intrinsics.atomic_load(&c.channel.turn) != .Requested && !c.gone && now() < end {
 		pump(end)
 	}
-	g_dropped = g_client.gone || intrinsics.atomic_load(&channel.turn) != .Requested || channel.op != .More
-	return !g_dropped
+	j.dropped = c.gone || intrinsics.atomic_load(&c.channel.turn) != .Requested || c.channel.op != .More
+	return !j.dropped
 }
-
 respond :: proc "contextless" (c: ^Client, kind: ipc.Response, data_count: int) {
 	c.channel.response = kind
 	c.channel.data_count = u32(data_count)
@@ -195,21 +222,8 @@ rdrand :: proc "contextless" () -> (u64, u32) {
 	return rdrand_64()
 }
 
-// Does what is due, then waits for frames, a timer, a request or `until`, whichever is first, and
-// takes the frames in.
-pump :: proc "contextless" (until: u64) {
-	due := until
-	for at in ([3]u64{dhcp_tick(), router_tick(), tcp_tick()}) {
-		if at != 0 && (due == 0 || at < due) {
-			due = at
-		}
-	}
-	frames_flush()
-	if !g_failed && intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
-		ipc.wake_wait(due)
-		messages_read()
-	}
-	g_failed = false
+// Takes in the frames that have arrived.
+frames_take :: proc "contextless" () {
 	for _ in 0 ..< ipc.SLOTS {
 		if intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
 			break
@@ -225,7 +239,6 @@ pump :: proc "contextless" (until: u64) {
 	tcp_acks_send()
 	frames_flush()
 }
-
 frames_flush :: proc "contextless" () {
 	if g_sending {
 		g_sending = false
@@ -293,7 +306,7 @@ status :: proc "contextless" () {
 		}
 	}
 	sync_status()
-	if last := g_tls.last; last.group != nil {
+	if last := g_tls_last; last.group != nil {
 		put("\n  tls    ")
 		put(last.group.name)
 		put(", ")

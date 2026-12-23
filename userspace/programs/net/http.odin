@@ -1,23 +1,37 @@
 package net
 
+import "base:intrinsics"
 import "lib:fmt"
 import "lib:inflate"
 import "lib:ipc"
+import "lib:url"
 
-// Fetches a page. https://www.rfc-editor.org/rfc/rfc9112.html
+/*
+HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. One request goes
+over each connection. Left out: pipelining and connections that stay (9.3), trailers (7.1.2), all codings but chunked
+and gzip, and proxies. Cookies and what was asked before are the client's business. Services 4.13
+https://www.rfc-editor.org/rfc/rfc9112.html
+*/
 
-URL_BYTES_MOST    :: 2048 // our choice
 HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of a response's header
+LINE_BYTES_MOST   :: 8 * 1024 // our choice: more than the 8000 bytes that RFC 9112, 3 asks for
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
+#assert(HEADER_BYTES_MOST < ipc.NET_DATA_BYTES)
+#assert(url.BYTES_MOST == ipc.NET_TEXT_BYTES_MOST)
 
-Url :: struct {
-	secure:    bool,
-	authority: string, // host and port as they were written
-	host:      string, // without the brackets of an IPv6 address
-	port:      u16,
-	path:      string, // with the query
+// What the client asked for
+Request :: struct {
+	method:      ipc.Http_Method,
+	follow:      bool,
+	field_count: int,
+	fields:      [ipc.NET_HEAD_BYTES_MOST]u8,
+	part_count:  int, // of the body, what came with the request
+	part:        [ipc.NET_DATA_BYTES]u8,
+	body_bytes:  u64,
+	sent_more:   bool, // the client was asked for more of it, and cannot be asked again
+	url:         [2][url.BYTES_MOST]u8, // the one in use, and room for where it leads
 }
 
 Response :: struct {
@@ -26,132 +40,162 @@ Response :: struct {
 	at, count:   int,
 	header_left: int,
 	bytes:       [16 * 1024]u8,
+	line:        [LINE_BYTES_MOST]u8,
+	out:         [24 * 1024]u8, // the header of the request
+	head:        [HEADER_BYTES_MOST]u8, // the fields as they came
+	head_count:  int,
+	location:    [url.BYTES_MOST]u8,
 }
 
-g_url:    [2][URL_BYTES_MOST]u8 // the one in use, and room for where it leads
-g_response: Response
-g_problem: [128]u8
-g_decoder: inflate.Decoder // of the page
-
-get :: proc "contextless" (text: string) -> string {
-	if len(text) > URL_BYTES_MOST {
-		return "The URL is too long"
+// Takes over what the channel says, before the client can change it.
+request_take :: proc "contextless" (j: ^Job, c: ^ipc.Net_Channel) {
+	r := &j.request
+	r.method, r.follow, r.sent_more = .Get, true, false
+	r.field_count, r.part_count, r.body_bytes = 0, 0, 0
+	if j.op != .Http {
+		return
 	}
+	r.method, r.follow = intrinsics.volatile_load(&c.method), bool(intrinsics.volatile_load(&c.follow))
+	fields := min(int(intrinsics.volatile_load(&c.head_count)), len(r.fields))
+	all := min(int(intrinsics.volatile_load(&c.data_count)), len(c.data))
+	r.field_count = copy(r.fields[:], c.data[:min(fields, all)])
+	r.part_count = copy(r.part[:], c.data[r.field_count:all])
+	r.body_bytes = intrinsics.volatile_load(&c.body_bytes)
+}
+
+// For a person: only the page itself is worth having.
+get :: proc "contextless" (text: string) -> string {
+	return pages_get(text, notes = true)
+}
+
+// For a program, which hears all that the server says.
+http :: proc "contextless" (text: string) -> string {
+	r := &g_job.request
+	if r.method > max(ipc.Http_Method) {
+		return "That is no method we know"
+	}
+	if r.body_bytes < u64(r.part_count) || (r.body_bytes > 0 && (r.method == .Get || r.method == .Head)) {
+		return "The body does not fit the request"
+	}
+	if !fields_check(string(r.fields[:r.field_count])) {
+		return "A field of the header is not allowed, or makes no sense"
+	}
+	return pages_get(text, notes = false)
+}
+
+pages_get :: proc "contextless" (text: string, notes: bool) -> string {
+	r := &g_job.request
 	which := 0
-	count := copy(g_url[0][:], text)
+	count := copy(r.url[0][:], text)
 	for _ in 0 ..= REDIRECTS_MOST {
-		url, ok := url_parse(string(g_url[which][:count]))
+		from, ok := url.parse(string(r.url[which][:count]))
 		if !ok {
 			return "That is not a URL"
 		}
-		problem, leads := fetch(url)
-		if problem != "" || leads == "" {
+		problem, leads, status := fetch(from, string(r.url[which][:count]), notes)
+		if problem != "" || leads == "" || g_job.dropped {
 			return problem
 		}
-		count = url_join(&g_url[which ~ 1], url, leads)
-		which ~= 1
-		if count == 0 {
+		// A base needs its scheme, which a person can leave out.
+		base := r.url[which][:count]
+		whole: [url.BYTES_MOST]u8
+		if !fmt.starts_fold(string(base), "http://") && !fmt.starts_fold(string(base), "https://") {
+			base = whole[:copy(whole[:], "http://")]
+			base = whole[:len(base) + copy(whole[len(base):], r.url[which][:count])]
+		}
+		next, fits := url.resolve(r.url[which ~ 1][:], string(base), leads)
+		if !fits {
 			return "The page moved to a URL that is too long"
 		}
-		put("Moved to ")
-		put(string(g_url[which][:count]))
-		if !chunk_send(.Note) {
-			return ""
+		to, good := url.parse(next)
+		if !good || !(fmt.starts_fold(next, "http://") || fmt.starts_fold(next, "https://")) {
+			return "The page moved to where we cannot go"
+		}
+		if problem = redirect_prepare(status, url.same_origin(from, to)); problem != "" {
+			return problem
+		}
+		which ~= 1
+		count = len(next)
+		if notes {
+			put("Moved to ")
+			put(next)
+			put("\n")
+			put("\n")
+			if !chunk_send(.Note) {
+				return ""
+			}
 		}
 	}
 	return "The page keeps moving"
 }
 
-// https://www.rfc-editor.org/rfc/rfc3986.html#section-3. Without a scheme it is http.
-url_parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
-	rest := text
-	url.port = 80
-	if len(rest) >= 7 && fmt.equal_fold(rest[:7], "http://") {
-		rest = rest[7:]
-	} else if len(rest) >= 8 && fmt.equal_fold(rest[:8], "https://") {
-		rest = rest[8:]
-		url.secure, url.port = true, 443
+/*
+Changes the request for the page that the last one led to. Only 307 and 308 keep the method, as nobody means the rest
+to: https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4. What tells who the client is stays with the server
+that it was for, as the list in https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4 has it.
+*/
+redirect_prepare :: proc "contextless" (status: u64, same: bool) -> (problem: string) {
+	r := &g_job.request
+	drop_body := (status == 303 && r.method != .Head) || (status < 303 && r.method == .Post)
+	if drop_body {
+		r.method, r.part_count, r.body_bytes = .Get, 0, 0
+	} else if r.sent_more {
+		return "The page moved after the body was sent"
 	}
-	for c, i in transmute([]u8)rest {
-		if c <= ' ' || c > '~' {
-			return
+	kept := 0
+	rest := string(r.fields[:r.field_count])
+	for line in line_next(&rest) {
+		name := line[:max(find(line, ':'), 0)]
+		if drop_body && fmt.starts_fold(name, "Content-") ||
+		   !same && (fmt.equal_fold(name, "Authorization") || fmt.equal_fold(name, "Cookie") || fmt.equal_fold(name, "Referer") || fmt.equal_fold(name, "Origin")) {
+			continue
 		}
-		if c == '#' {
-			rest = rest[:i]
-			break
-		}
+		kept += copy(r.fields[kept:], line)
+		kept += copy(r.fields[kept:], "\r\n")
 	}
-	end := 0
-	for end < len(rest) && rest[end] != '/' && rest[end] != '?' {
-		end += 1
-	}
-	url.authority, url.path = rest[:end], rest[end:]
-	url.host = url.authority
-	if len(url.host) > 0 && url.host[0] == '[' { // an IPv6 address
-		close := find(url.host, ']')
-		if close < 0 {
-			return
-		}
-		rest = url.authority[close + 1:]
-		url.host = url.authority[1:close]
-	} else {
-		colon := find(url.host, ':')
-		rest = ""
-		if colon >= 0 {
-			rest = url.authority[colon:]
-			url.host = url.authority[:colon]
-		}
-	}
-	if len(rest) > 1 {
-		port, digits := number_parse(rest[1:], 10)
-		if rest[0] != ':' || digits != len(rest) - 1 || port == 0 || port > 65535 {
-			return
-		}
-		url.port = u16(port)
-	} else if rest != "" && rest != ":" {
-		return
-	}
-	return url, url.host != ""
+	r.field_count = kept
+	return ""
 }
 
-// Where a Location leads, https://www.rfc-editor.org/rfc/rfc3986.html#section-5.2, without tidying up
-// dots, which servers do too. Returns its length, or 0 if it does not fit.
-url_join :: proc "contextless" (into: ^[URL_BYTES_MOST]u8, base: Url, leads: string) -> int {
-	parts: [5]string
-	scheme := "https:" if base.secure else "http:"
-	end := 0 // of the scheme, if there is one
-	for end < len(leads) && find(":/?#", leads[end]) < 0 {
-		end += 1
+// Takes a line with \r\n behind it off the front.
+line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
+	for i in 0 ..< len(rest) - 1 {
+		if rest[i] == '\r' && rest[i + 1] == '\n' {
+			line, rest^ = rest[:i], rest[i + 2:]
+			return line, true
+		}
 	}
-	switch {
-	case end > 0 && end < len(leads) && leads[end] == ':':
-		parts[0] = leads
-	case len(leads) >= 2 && leads[:2] == "//":
-		parts[0], parts[1] = scheme, leads
-	case:
-		parts[0], parts[1], parts[2] = scheme, "//", base.authority
-		if leads != "" && leads[0] != '/' {
-			directory := 0
-			for c, i in transmute([]u8)base.path {
-				if c == '?' {
-					break
-				}
-				if c == '/' || leads[0] == '?' { // a query alone keeps the whole path
-					directory = i + 1
-				}
+	return
+}
+
+// Whether these can go into a header without changing where it ends or what the rest of it means. The names that say
+// how the message is put together are ours alone. https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5
+fields_check :: proc "contextless" (fields: string) -> bool {
+	rest := fields
+	for line in line_next(&rest) {
+		colon := find(line, ':')
+		if colon <= 0 {
+			return false
+		}
+		for c in transmute([]u8)line[:colon] { // https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2
+			switch c {
+			case '0' ..= '9', 'a' ..= 'z', 'A' ..= 'Z', '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			case:
+				return false
 			}
-			parts[3] = base.path[:directory] if directory > 0 else "/"
 		}
-		parts[4] = leads
-	}
-	count := 0
-	for part in parts {
-		if count + len(part) > len(into) {
-			return 0
+		for c in transmute([]u8)line[colon:] {
+			if c < ' ' && c != '\t' || c == 0x7F {
+				return false
+			}
 		}
-		count += copy(into[count:], part)
+		for ours in ([?]string{"Host", "Connection", "Content-Length", "Transfer-Encoding", "TE", "Trailer", "Upgrade", "Expect", "Accept-Encoding", "Keep-Alive", "Proxy-Connection"}) {
+			if fmt.equal_fold(line[:colon], ours) {
+				return false
+			}
+		}
 	}
-	return count
+	return rest == ""
 }
 
 number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, digits: int) {
@@ -167,54 +211,90 @@ number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, dig
 }
 
 // Gets one page and hands it over, or says where it moved.
-fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
-	to: [2]Address
-	if problem = host_find(url.host, &to); problem != "" {
-		return
-	}
-	r := &g_response
+fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
+	r := &g_job.response
 	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
-	r.secure = url.secure
-	for address in to {
-		if address != {} {
-			r.c, problem = tcp_connect(address, url.port)
-			if problem == "" {
-				break
-			}
-		}
-	}
-	if problem != "" {
+	r.secure = from.secure
+	if r.c, problem = host_connect(from.host, from.port); problem != "" {
 		return
 	}
 	defer tcp_close(r.c)
-	if url.secure {
-		if problem = tls_open(r.c, url.host, ipc.now_unix()); problem != "" {
+	if from.secure {
+		if problem = tls_open(r.c, from.host, ipc.now_unix()); problem != "" {
 			return
 		}
 	}
-	defer if url.secure {
+	defer if from.secure {
 		tls_close()
 	}
 
-	request_send(r, url)
-	return response_read(r)
+	request_send(r, from)
+	if problem = body_send(r); problem != "" || g_job.dropped {
+		return
+	}
+	return response_read(r, address, notes)
 }
 
-request_send :: proc "contextless" (r: ^Response, url: Url) {
+// All in one piece, as each piece would go out by itself.
+request_send :: proc "contextless" (r: ^Response, to: url.Url) {
+	@(static, rodata) METHODS := [ipc.Http_Method]string{.Get = "GET ", .Head = "HEAD ", .Post = "POST ", .Put = "PUT "}
+	#assert(ipc.NET_HEAD_BYTES_MOST + 2 * url.BYTES_MOST + 512 < size_of(Response{}.out))
+	q := &g_job.request
+	count := 0
+	add :: proc "contextless" (r: ^Response, count: ^int, text: string) {
+		count^ += copy(r.out[count^:], text)
+	}
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2: the host with its port, unless that is the usual one
-	bracket := find(url.host, ':') >= 0
+	bracket := find(to.host, ':') >= 0
 	request := [?]string {
-		"GET ", "/" if url.path == "" || url.path[0] != '/' else "", url.path, " HTTP/1.1\r\nHost: ",
-		"[" if bracket else "", url.host, "]" if bracket else "",
+		METHODS[q.method], "/" if to.path == "" || to.path[0] != '/' else "", to.path, " HTTP/1.1\r\nHost: ",
+		"[" if bracket else "", to.host, "]" if bracket else "",
 	}
 	for part in request {
-		write(r, part)
+		add(r, &count, part)
 	}
-	if url.port != (443 if url.secure else 80) {
-		port: [8]u8
-		write(r, fmt.bprintf(port[:], ":%i", url.port))
+	number: [40]u8
+	if to.port != (443 if to.secure else 80) {
+		add(r, &count, fmt.bprintf(number[:], ":%i", to.port))
 	}
-	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n")
+	fields := string(q.fields[:q.field_count])
+	add(r, &count, "\r\n")
+	add(r, &count, fields)
+	at := 0
+	if _, named := ipc.http_field(fields, "User-Agent", &at); !named {
+		add(r, &count, "User-Agent: wget\r\n")
+	}
+	at = 0
+	if _, wished := ipc.http_field(fields, "Accept", &at); !wished {
+		add(r, &count, "Accept: */*\r\n")
+	}
+	if q.method == .Post || q.method == .Put { // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
+		add(r, &count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
+	}
+	add(r, &count, "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n")
+	write(r, string(r.out[:count]))
+}
+// Sends the body, for all of which the client has to be asked if it is long.
+body_send :: proc "contextless" (r: ^Response) -> string {
+	q := &g_job.request
+	left := q.body_bytes
+	write(r, string(q.part[:q.part_count]))
+	left -= u64(q.part_count)
+	for left > 0 && r.c.state == .Open && r.c.in_count == 0 { // a server that answers now has had enough
+		q.sent_more = true
+		if !chunk_send(.Want) {
+			return ""
+		}
+		channel := g_job.client.channel
+		count := min(int(intrinsics.volatile_load(&channel.data_count)), len(channel.data))
+		if count == 0 || u64(count) > left {
+			return "The body has another length than was said"
+		}
+		q.part_count = copy(q.part[:], channel.data[:count])
+		write(r, string(q.part[:q.part_count]))
+		left -= u64(count)
+	}
+	return ""
 }
 
 write :: proc "contextless" (r: ^Response, text: string) {
@@ -228,7 +308,7 @@ write :: proc "contextless" (r: ^Response, text: string) {
 
 // Why there was nothing more to read; empty if the server was done.
 ended_why :: proc "contextless" (r: ^Response) -> string {
-	return g_tls.problem if r.secure else r.c.problem
+	return g_job.tls.problem if r.secure else r.c.problem
 }
 
 // False at the end of what the server sends.
@@ -240,7 +320,6 @@ fill :: proc "contextless" (r: ^Response) -> bool {
 
 // A line without its end. It stays until the next one is read.
 line_read :: proc "contextless" (r: ^Response) -> (line: string, ok: bool) {
-	@(static) bytes: [8 * 1024]u8
 	count := 0
 	for {
 		if r.at == r.count && !fill(r) {
@@ -252,16 +331,16 @@ line_read :: proc "contextless" (r: ^Response) -> (line: string, ok: bool) {
 		if c == '\n' {
 			break
 		}
-		if count == len(bytes) || r.header_left < 0 {
+		if count == len(r.line) || r.header_left < 0 {
 			return
 		}
-		bytes[count] = c
+		r.line[count] = c
 		count += 1
 	}
-	if count > 0 && bytes[count - 1] == '\r' {
+	if count > 0 && r.line[count - 1] == '\r' {
 		count -= 1
 	}
-	return string(bytes[:count]), true
+	return string(r.line[:count]), true
 }
 
 cut_why :: proc "contextless" (r: ^Response) -> string {
@@ -283,26 +362,39 @@ Head :: struct {
 	packing:  enum u8 {None, Gzip, Unknown}, // of the page itself
 }
 
-response_read :: proc "contextless" (r: ^Response) -> (problem, leads: string) {
+response_read :: proc "contextless" (r: ^Response, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	head: Head
 	head, problem = head_read(r)
+	status = head.status
 	if problem != "" {
 		return
 	}
-	switch head.status {
-	case 200 ..= 299:
-		return body_read(r, &head), ""
-	case 301, 302, 303, 307, 308:
-		if head.location != "" {
-			return "", head.location
+	switch status {
+	case 301, 302, 303, 307, 308: // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+		if head.location != "" && g_job.request.follow {
+			return "", head.location, status
 		}
 	}
-	return head.reason, ""
+	if notes {
+		return body_read(r, &head) if status / 100 == 2 else head.reason, "", status
+	}
+	channel := g_job.client.channel
+	channel.status = u32(status)
+	channel.text_count = u32(copy(channel.text[:], address))
+	g_job.data_count = copy(channel.data[:], r.head[:r.head_count])
+	if !chunk_send(.Head) {
+		return
+	}
+	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3, 1
+	if g_job.request.method == .Head || status == 204 || status == 304 {
+		return
+	}
+	return body_read(r, &head), "", status
 }
 
 head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
-	head.length = -1
 	for head.status < 200 { // 1xx only announce another. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
+		head, r.head_count = {length = -1}, 0
 		line, ok := line_read(r)
 		if !ok {
 			why := ended_why(r)
@@ -313,12 +405,13 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		}
 		digits: int
 		head.status, digits = number_parse(line[9:12], 10)
-		if digits != 3 || head.status < 100 {
+		if digits != 3 || head.status < 100 || head.status == 101 { // which we never ask for
 			return head, BROKEN
 		}
-		count := copy(g_problem[:], "The server says ")
-		count += copy(g_problem[count:], line[9:])
-		head.reason = string(g_problem[:count])
+		reason := &g_job.problem
+		count := copy(reason[:], "The server says ")
+		count += copy(reason[count:], line[9:])
+		head.reason = string(reason[:count])
 		for {
 			line, ok = line_read(r)
 			if !ok {
@@ -327,7 +420,9 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 			if line == "" {
 				break
 			}
-			problem = field_in(&head, line)
+			r.head_count += copy(r.head[r.head_count:], line)
+			r.head_count += copy(r.head[r.head_count:], "\n")
+			problem = field_in(r, &head, line)
 			if problem != "" {
 				return
 			}
@@ -337,8 +432,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 }
 
 // Takes what we need from one line of the header.
-field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) {
-	@(static) location: [URL_BYTES_MOST]u8
+field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (problem: string) {
 	colon := find(line, ':')
 	if colon <= 0 {
 		return BROKEN
@@ -365,15 +459,15 @@ field_in :: proc "contextless" (head: ^Head, line: string) -> (problem: string) 
 			head.packing = .Unknown
 		}
 	case fmt.equal_fold(name, "Location"):
-		if len(value) <= len(location) {
-			head.location = string(location[:copy(location[:], value)])
+		if len(value) <= len(r.location) {
+			head.location = string(r.location[:copy(r.location[:], value)])
 		}
 	}
 	return ""
 }
 
 // The page as it comes in
-g_body: struct {
+Body :: struct {
 	chunked: bool,
 	to_end:  bool, // of the connection
 	begun:   bool, // the first chunk was
@@ -383,10 +477,10 @@ g_body: struct {
 	problem: string, // if it ended too early
 }
 
-// Hands the page over. Nobody hears of a problem once g_dropped is set.
+// Hands the page over. Nobody hears of a problem once the job is dropped.
 // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
 body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
-	b := &g_body
+	b := &g_job.body
 	b^ = {chunked = head.chunked, to_end = !head.chunked && head.length < 0, room = PAGE_BYTES_MOST}
 	switch {
 	case head.packing == .Unknown:       return PACKED
@@ -399,13 +493,14 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	first := body_next()
 	trouble := inflate.Error.None
 	if head.packing == .Gzip && len(first) > 0 { // some servers also say so when there is nothing
-		inflate.decode_begin(&g_decoder, .Gzip, first, PAGE_BYTES_MOST, body_next)
-		for chunk in inflate.decode_next(&g_decoder) {
+		decoder := &g_job.decoder
+		inflate.decode_begin(decoder, .Gzip, first, PAGE_BYTES_MOST, body_next)
+		for chunk in inflate.decode_next(decoder) {
 			if !page_put(chunk) {
 				return ""
 			}
 		}
-		trouble = g_decoder.error
+		trouble = decoder.error
 	} else {
 		for part := first; len(part) > 0 && page_put(part); part = body_next() {}
 	}
@@ -413,19 +508,19 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 		return b.problem
 	}
 	if trouble != .None {
-		count := copy(g_problem[:], "The page does not unpack: ")
-		count += copy(g_problem[count:], inflate.error_text(trouble))
-		return string(g_problem[:count])
+		text := &g_job.problem
+		count := copy(text[:], "The page does not unpack: ")
+		count += copy(text[count:], inflate.error_text(trouble))
+		return string(text[:count])
 	}
-	if g_data_count > 0 {
+	if g_job.data_count > 0 && !g_job.dropped {
 		chunk_send(.Body)
 	}
 	return ""
 }
-
 // The next part of the page as it comes in, which stays until the next call. Empty at its end.
 body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
-	r, b := &g_response, &g_body
+	r, b := &g_job.response, &g_job.body
 	if !b.ended && b.left == 0 {
 		b.problem = body_chunk_begin(r) if b.chunked else TOO_LARGE if b.to_end else ""
 		b.ended = b.problem != "" || b.left == 0
@@ -447,7 +542,7 @@ body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
 // Sets how long the next chunk is, which is 0 behind the last one.
 // https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1
 body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
-	b := &g_body
+	b := &g_job.body
 	r.header_left = HEADER_BYTES_MOST
 	if b.begun {
 		if line, ok := line_read(r); !ok || line != "" {
@@ -468,20 +563,20 @@ body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	return ""
 }
 
-// Passes on a part of the page. What does not fill a chunk stays in `data`. False if nobody wants more,
-// which sets g_dropped.
+// Passes on a part of the page. What does not fill a chunk stays in `data`. False if nobody wants
+// more, which drops the job.
 page_put :: proc "contextless" (bytes: []u8) -> bool {
+	j := g_job
 	for rest := bytes; len(rest) > 0; {
-		n := copy(g_client.channel.data[g_data_count:], rest)
+		n := copy(j.client.channel.data[j.data_count:], rest)
 		rest = rest[n:]
-		g_data_count += n
-		if g_data_count == ipc.NET_DATA_BYTES && !chunk_send(.Body) {
+		j.data_count += n
+		if j.data_count == ipc.NET_DATA_BYTES && !chunk_send(.Body) {
 			return false
 		}
 	}
 	return true
 }
-
 trim :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && (text[first] == ' ' || text[first] == '\t') {

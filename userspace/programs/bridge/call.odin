@@ -155,6 +155,7 @@ given_flags :: proc "contextless" (g: Given) -> (flags: ipc.Run_Flags, ok: bool)
 				return {}, refuse("This machine has no ", c.name)
 			}
 			flags += {c.flag}
+			flags += {.Tcp} if c.flag == .Net else {}
 		case: return {}, refuse(c.name, " is true or false")
 		}
 	}

@@ -27,6 +27,7 @@ Link :: struct {
 	clipboard:      bool, // Window
 	cells:          [2]u16, // Window
 	dropped:        bool, // Files
+	raw:            bool, // Net: it can open connections of any kind
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
@@ -117,6 +118,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
 		overlay = b32(link.overlay), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
+		raw = b32(link.raw),
 	}
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
@@ -200,8 +202,8 @@ windows_grow :: proc "contextless" () {
 	}
 }
 
-net_link :: proc "contextless" (client: int, only_status := false) -> bool {
-	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status}) != nil
+net_link :: proc "contextless" (client: int, only_status := false, raw := false) -> ^Link {
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw})
 }
 
 recorder_link :: proc "contextless" (client: int) -> bool {
@@ -227,7 +229,7 @@ user_links :: proc "contextless" (number: int, grants: ipc.Run_Flags) -> bool {
 			volume_link(number, i) or_return
 		}
 	}
-	return (g_net < 0 || net_link(number)) && (g_audio < 0 || audio_link(number))
+	return (g_net < 0 || net_link(number, raw = true) != nil) && (g_audio < 0 || audio_link(number))
 }
 
 // Between each two of them a pipe, and one at either end for the parent.

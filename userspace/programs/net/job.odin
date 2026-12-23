@@ -1,0 +1,131 @@
+package net
+
+import "base:intrinsics"
+import "lib:inflate"
+import "lib:ipc"
+import "lib:sys"
+
+/*
+What a request needs while it is served, and a stack of its own. So each is written from top to bottom as if it were
+the only one, and where it has to wait, `pump` goes on with the others. They change only there, so nothing is locked.
+Services 4.4
+*/
+
+JOBS        :: 16 // our choice: requests at the same time. More wait for their turn
+STACK_BYTES :: 64 * 1024 // our choice: over three times the 18 KiB that TLS with large sites was seen to take
+
+Job :: struct {
+	stack:      [STACK_BYTES]u8, // first, as the page in front of it is never mapped
+	sp:         u64, // where it goes on; 0: free
+	until:      u64, // when it goes on in any case, or 0
+	client:     ^Client, // nil: a question of our own
+	op:         ipc.Net_Op,
+	data_count: int, // what we have put in its `data`; ours, as the client can write to the channel
+	dropped:    bool, // nobody wants the rest of the response
+	text:       [ipc.NET_TEXT_BYTES_MOST]u8, // our copy, as the client can still write there
+	text_count: int,
+	dns:        Dns_Query,
+	echo:       Echo,
+	request:    Request,
+	response:   Response,
+	body:       Body,
+	problem:    [128]u8,
+	decoder:    inflate.Decoder, // of the page
+	tls:        Tls,
+}
+
+g_jobs: [JOBS]^Job // nil: not needed so far
+g_job: ^Job // the one that runs
+g_sp: u64 // of the loop that runs them
+g_again: bool // something changed that a job may be waiting for
+
+// Begins one, or not if there is no room now.
+job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
+	for &j in g_jobs {
+		if j != nil && j.sp != 0 {
+			continue
+		}
+		if j == nil {
+			region, error := sys.region_new((size_of(Job) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
+			if error != .None {
+				return false
+			}
+			defer sys.handle_close(region) // the mapping keeps it
+			at, wrong := sys.region_map(region, {.Read, .Write})
+			if wrong != .None {
+				return false
+			}
+			j = (^Job)(at)
+		}
+		j.client, j.op, j.until, j.data_count, j.dropped = client, op, 0, 0, false
+		j.dns.result, j.echo = .Failed, {}
+		j.text_count = 0
+		if client != nil {
+			client.job = j
+			c := client.channel
+			j.text_count = copy(j.text[:], c.text[:min(intrinsics.volatile_load(&c.text_count), ipc.NET_TEXT_BYTES_MOST)])
+			request_take(j, c)
+		}
+		// As after a call: 8 bytes off a multiple of 16, and 32 of the caller above that. Microsoft x64
+		top := uintptr(&j.stack) + STACK_BYTES - 64
+		(^proc "c" () -> !)(top)^ = job_main
+		j.sp = u64(top)
+		return true
+	}
+	return false
+}
+
+jobs_busy :: proc "contextless" () -> bool {
+	for j in g_jobs {
+		if j != nil && j.sp != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+job_main :: proc "c" () -> ! {
+	for {
+		request_serve()
+		connections_drop(g_job)
+		if c := g_job.client; c != nil {
+			c.job = nil
+			if c.gone {
+				client_close(c)
+			}
+		}
+		g_again = true // somebody may want the place, or what it held
+		j := g_job
+		j.sp = 0
+		left: u64
+		sys.stack_switch(&left, g_sp) // and never back
+	}
+}
+
+// Goes on with each until it waits again. Returns when the first of them wants to go on in any case.
+jobs_run :: proc "contextless" () -> (due: u64) {
+	for j in g_jobs {
+		if j == nil || j.sp == 0 {
+			continue
+		}
+		g_job = j
+		sys.stack_switch(&g_sp, j.sp)
+		g_job = nil
+		if j.sp != 0 {
+			due = sooner(due, j.until)
+		}
+	}
+	return
+}
+
+// Lets the others go on until something has happened, or it is `until`. Look at everything after it.
+pump :: proc "contextless" (until: u64) {
+	j := g_job
+	j.until = until
+	sys.stack_switch(&j.sp, g_sp)
+}
+
+// The earlier of two times, of which 0 is never.
+sooner :: proc "contextless" (a, b: u64) -> u64 {
+	return a if b == 0 || (a != 0 && a < b) else b
+}
