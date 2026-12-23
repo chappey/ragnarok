@@ -263,12 +263,22 @@ picked_play :: proc "contextless" () {
 	}
 }
 
-// Opens an app with a file or folder in the one that is shown, or in another that was given.
+// Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
+// folder, as `doom` does for saved games, gets the one that the file is in.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
 	entry := tool.app_find(program)
 	ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})
 	ipc.run_add(program)
-	if !ipc.run_give(&app.g_folders[at].files, path, folder) {
+	files := &app.g_folders[at].files
+	fits := ipc.run_give(files, path, folder)
+	if len(entry.args) > 1 && entry.args[1].type == .Folder {
+		slash := len(path)
+		for slash > 0 && path[slash - 1] != '/' {
+			slash -= 1
+		}
+		fits &&= ipc.run_give(files, path[:max(slash - 1, 0)], true)
+	}
+	if !fits {
 		message_set("The path is too long")
 		return
 	}

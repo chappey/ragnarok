@@ -3,34 +3,217 @@
 package doom
 
 import "lib:app"
+import "lib:draw"
+import "lib:dsa"
 import "lib:fmt"
 import "lib:game"
 import "lib:ipc"
+import "lib:math"
 
 RATE      :: 35 // ticks in a second
 WAD_BYTES :: 32 * 1024 * 1024 // our choice
 
+State :: enum u8 {
+	Title,
+	Level,
+	Tally, // of a level that is done
+	Finale, // of an episode
+}
+
+g_state: State
 g_wad: Wad
 g_palettes: []Palette
-g_title: Picture
 g_screen: Screen
+g_title_ticks: int
+g_turn_ticks: int // for how long the player has been turning
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	game.open(start, "doom", {width = WIDTH, height = HEIGHT, rate = RATE, aspect = 4.0 / 3})
 	wad_load()
+	textures_open()
+	sprites_open()
+	sounds_open()
+	music_open()
+	title_open()
 	for game.next() {
 		for game.tick() {
-			if game.was_pressed(.Escape) {
-				game.quit()
-			}
+			doom_tick()
 		}
 		if canvas, ok := game.draw_begin(); ok {
-			picture_draw(&g_screen, 0, 0, &g_title)
-			screen_show(&g_screen, &g_palettes[0], canvas)
+			doom_draw(canvas)
 		}
 	}
 	ipc.exit()
+}
+
+title_open :: proc "contextless" () {
+	g_state, g_title_ticks = .Title, 0
+	music_start("D_INTRO")
+}
+
+game_begin :: proc "contextless" (episode, map_number: int, skill: Skill) {
+	level_open(episode, map_number, skill, ipc.now_us(), true)
+	g_state = .Level
+}
+
+player_lives :: proc "contextless" () -> bool {
+	thing := dsa.pool_get(&g_things, g_player.thing)
+	return thing != nil && thing.health > 0
+}
+
+doom_tick :: proc "contextless" () {
+	if g_page != .Closed {
+		menu_tick()
+		return
+	}
+	if game.was_pressed(.Escape) {
+		menu_open(.Main)
+		return
+	}
+	switch g_state {
+	case .Title:
+		g_title_ticks += 1
+		if key_goes_on() {
+			menu_open(.Main)
+		}
+	case .Level:  level_tick()
+	case .Tally:  tally_tick()
+	case .Finale: finale_tick()
+	}
+}
+
+@(private="file")
+level_tick :: proc "contextless" () {
+	map_tick()
+	cheat_look()
+	command := command_read()
+	world_tick(&command)
+	switch g_world.next {
+	case .Here:
+	case .Again:              level_open(g_level.episode, g_level.map_number, g_world.skill, ipc.now_us(), true)
+	case .Exit, .Exit_Secret: tally_open()
+	}
+}
+
+// From the keys. Turning begins slowly, so that one can aim.
+@(private="file")
+command_read :: proc "contextless" () -> (c: Command) {
+	if !map_has_arrows() {
+		c.forward = game.axis(.Down, .Up)
+		c.turn = game.axis(.Right, .Left)
+	}
+	c.forward = clamp(c.forward + game.axis(.S, .W), -1, 1)
+	c.side = game.axis(.A, .D)
+	if game.is_down(.Alt) { // the arrows step aside, as in 1993
+		c.side, c.turn = clamp(c.side - c.turn, -1, 1), 0
+	}
+	c.runs = game.is_down(.Shift)
+	g_turn_ticks = g_turn_ticks + 1 if c.turn != 0 else 0
+	c.turn *= math.TAU / 65536 * (320 if g_turn_ticks < 6 else 1280 if c.runs else 640)
+	c.fires = game.is_down(.Control) || game.is_down(game.Button.Left)
+	c.uses = game.was_pressed(.Space) || game.was_pressed(.E)
+	for key in game.Key.One ..= game.Key.Seven {
+		if game.was_pressed(key) {
+			c.weapon = int(key) - int(game.Key.One) + 1
+		}
+	}
+	return
+}
+
+@(private="file")
+doom_draw :: proc "contextless" (canvas: draw.Surface) {
+	screen := &g_screen
+	shows_map := g_state == .Level && g_map_is_open && g_page == .Closed
+	switch g_state {
+	case .Title:
+		if g_title_ticks / (11 * RATE) % 2 == 0 || !lump_draw(screen, 0, 0, "CREDIT") {
+			lump_draw(screen, 0, 0, "TITLEPIC")
+		}
+	case .Level:
+		if shows_map {
+			for &color in screen[:WIDTH * VIEW_HEIGHT] {
+				color = 0 // black. The map itself comes last, in colors of its own
+			}
+		} else {
+			world_draw(screen)
+		}
+		hud_draw(screen)
+		message_draw(screen)
+	case .Tally:  tally_draw(screen)
+	case .Finale: finale_draw(screen)
+	}
+	menu_draw(screen)
+	if game.is_paused() {
+		lump_draw(screen, (WIDTH - lump_width("M_PAUSE")) / 2, 4, "M_PAUSE")
+	}
+	screen_show(screen, palette_now(), canvas)
+	if shows_map {
+		map_draw(canvas)
+	}
+}
+
+// The words that everybody knew
+@(private="file")
+cheat_look :: proc "contextless" () {
+	@(static) typed: [16]u8
+	any := false
+	for key in game.Key.A ..= game.Key.Zero {
+		if !game.was_pressed(key) {
+			continue
+		}
+		c := u8(key) - u8(game.Key.A) + 'a'
+		if key >= .One {
+			c = '0' if key == .Zero else u8(key) - u8(game.Key.One) + '1'
+		}
+		copy(typed[:], typed[1:])
+		typed[len(typed) - 1] = c
+		any = true
+	}
+	thing := dsa.pool_get(&g_things, g_player.thing)
+	if !any || thing == nil || thing.health <= 0 {
+		return
+	}
+	p, text := &g_player, string(typed[:])
+	switch {
+	case fmt.ends_fold(text, "iddqd"):
+		p.god = !p.god
+		thing.health = 100
+		message_show("Nothing hurts you" if p.god else "You can be hurt again")
+	case fmt.ends_fold(text, "idkfa"), fmt.ends_fold(text, "idfa"):
+		p.weapons = ~{}
+		for &count, ammo in p.ammo {
+			count = p.ammo_most[ammo]
+		}
+		p.armor, p.armor_kind = 200, 2
+		if fmt.ends_fold(text, "idkfa") {
+			p.keys = {.Blue_Card, .Yellow_Card, .Red_Card}
+		}
+		message_show("You have everything")
+	case fmt.ends_fold(text, "idspispopd"):
+		thing.flags ~= {.Ghost}
+		message_show("Walls do not stop you" if .Ghost in thing.flags else "Walls stop you again")
+	case fmt.ends_fold(text, "iddt"):
+		p.powers[.Map] = RATE
+		message_show("You see the whole map")
+	case fmt.ends_fold(text[:len(text) - 2], "idclev"):
+		episode, map_number := int(typed[14]) - '0', int(typed[15]) - '0'
+		if level_exists(episode, map_number) {
+			typed = {}
+			game_begin(episode, map_number, g_world.skill)
+		}
+	case: return
+	}
+	typed = {}
+}
+
+level_song :: proc "contextless" (buffer: []u8) -> string {
+	episode, map_number := g_level.episode, g_level.map_number
+	if episode == 4 { // it has none of its own
+		from := [10][2]int{{1, 1}, {3, 4}, {3, 2}, {3, 3}, {1, 5}, {2, 7}, {2, 4}, {2, 6}, {2, 5}, {1, 9}}
+		episode, map_number = expand_values(from[clamp(map_number, 0, 9)])
+	}
+	return fmt.bprintf(buffer, "D_E%iM%i", episode, map_number)
 }
 
 // Without a good one the program ends here and says why.
@@ -60,9 +243,13 @@ wad_load :: proc "contextless" () {
 	if len(g_palettes) == 0 {
 		lump_refuse("PLAYPAL")
 	}
-	ok: bool
-	if g_title, ok = picture_open(lump_need("TITLEPIC")); !ok {
-		lump_refuse("TITLEPIC")
+	g_colormaps = lump_table(lump_need("COLORMAP"), [256]u8)
+	if len(g_colormaps) <= COLORMAP_INVERSE {
+		lump_refuse("COLORMAP")
+	}
+	lump_need("TITLEPIC")
+	if !level_exists(1, 1) {
+		ipc.exit("The WAD has no E1M1. The levels of DOOM 2 do not work yet")
 	}
 }
 

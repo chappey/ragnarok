@@ -32,9 +32,8 @@ picture_open :: proc "contextless" (lump: ^Lump) -> (picture: Picture, ok: bool)
 // Whatever of it is on the screen. A column ends where it is damaged.
 picture_draw :: proc "contextless" (to: ^Screen, x, y: int, picture: ^Picture) {
 	left, top := x - picture.left, y - picture.top
-	places := ([^][4]u8)(raw_data(picture.bytes[size_of(Picture_Header):]))[:picture.width]
 	for column in max(0, -left) ..< min(picture.width, WIDTH - left) {
-		at := int(transmute(u32le)places[column])
+		at := column_start(picture, column)
 		for _ in 0 ..< POSTS_MOST {
 			row, pixels := post_next(picture, &at) or_break
 			first := top + row
@@ -43,6 +42,11 @@ picture_draw :: proc "contextless" (to: ^Screen, x, y: int, picture: ^Picture) {
 			}
 		}
 	}
+}
+
+// Where the first post of a column is
+column_start :: proc "contextless" (picture: ^Picture, column: int) -> int {
+	return int(transmute(u32le)(^[4]u8)(raw_data(picture.bytes[size_of(Picture_Header) + column * size_of(u32le):]))^)
 }
 
 // The next post of a column: the row where it begins, and its pixels. One byte before and one behind them mean

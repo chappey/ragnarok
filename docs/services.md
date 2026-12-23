@@ -430,8 +430,13 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 
 ## 32 DOOM: `userspace/programs/doom`
 
-- **32.1** `doom <file>` takes the WAD of the game, which is not a part of the system. The formats are those of the Unofficial DOOM Specs 1.666 by Matt Fell, https://www.gamers.org/dEngine/doom/spec/uds.1666.txt; the program is written from them, and not from the source of the original.
+- **32.1** `doom <file> [folder]` takes the WAD of the game, which is not a part of the system, and a folder for saved games, or else the one that the terminal is in. The formats are those of the Unofficial DOOM Specs 1.666 by Matt Fell, https://www.gamers.org/dEngine/doom/spec/uds.1666.txt; the program is written from them, and not from the source of the original.
 - **32.2** The whole file is in memory, at most 32 MiB of it, and a lump is a part of that. The directory is checked once, when it is opened, and a WAD that is damaged there ends the program with a reason. What a lump says of itself is checked where it is used: a damaged picture lacks some of its columns.
 - **32.3** If two lumps have the same name, the last one counts. The lumps of a level are found by their place behind its name instead, as every level has the same ones.
 - **32.4** All is drawn as numbers of colors, 320 by 200, and a palette turns them into light at the end. The window shows that at 4:3, so a pixel is taller than wide.
-- **32.5** So far there is only the title picture, and Escape ends the program. WADs that change another one (`PWAD`) are refused.
+- **32.5** It plays all of DOOM 1: the shareware episode, the registered ones, the fourth, and Freedoom Phase 1. It behaves as the Specs describe the game, but not tick for tick as the original.
+- **32.6** Walls are drawn from the BSP tree of the level, near ones first, and floors column by column between them. Whoever moves is checked against every line of the level, without the block map.
+- **32.7** Keys: the arrows and `W A S D` move, Shift runs, Alt with the arrows steps aside, Control or the left button fires, Space or `E` opens and pushes, `1` to `7` pick a weapon, Tab shows the map, and Escape the menu.
+- **32.8** A saved game, `doom1.sav` to `doom6.sav`, is what changes in a level as it is in memory, which works because none of it is a pointer. It has a sum of itself, of the WAD and of the shape of the data, and one that does not fit is refused.
+- **32.9** Music is made by 18 voices of frequency modulation, as on an AdLib card, from the instruments in the WAD.
+- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, and turning with the mouse, for which a window would have to hold on to it.
