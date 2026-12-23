@@ -82,7 +82,7 @@ queue_read :: proc "contextless" () {
 entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) {
 	name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
-	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") {
+	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") && !fmt.ends_fold(name, ".mkv") {
 		return
 	}
 	count := int(folder.count) + 1 + len(name)

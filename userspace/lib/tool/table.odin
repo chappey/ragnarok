@@ -343,7 +343,7 @@ apps := [?]App {
 	},
 	{
 		name   = "play",
-		about  = "play a FLAC or WAV file, or all in a folder",
+		about  = "play a FLAC, WAV or MKV file, or all in a folder",
 		args   = {{"path", .Either, .One, false}},
 		grants = {.Audio, .Read_Only},
 	},

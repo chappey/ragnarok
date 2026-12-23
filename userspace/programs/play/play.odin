@@ -1,10 +1,11 @@
 /*
-Plays FLAC and WAV files: those it was given, and all in the folders it was given. Services 28
+Plays FLAC, WAV and Matroska files: those it was given, and all in the folders it was given. Services 28
 
   play.odin    keys, and what plays at which place
   queue.odin   finding the files
   source.odin  samples of any file, and the stream to the mixer
   wave.odin    WAV files
+  video.odin   Matroska files, and their pictures
   view.odin    the window
 */
 package play
@@ -38,7 +39,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if g_track_count > 0 {
 		track_start(0, 1, playing = true)
 	} else if g_message == "" {
-		g_message = "There are no FLAC or WAV files here"
+		g_message = "There are no FLAC, WAV or MKV files here"
 	}
 	app.g_meanwhile = proc "contextless" () { // a picture of a large window takes long
 		sound_feed()
@@ -62,6 +63,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		more := sound_feed(PORTION)
 		now := ipc.now_us()
+		moving := g_playing && video_shown()
+		if moving && !(more && sound_low()) {
+			due |= video_step(place_us())
+		}
 		if g_playing {
 			due |= now >= drawn + picture_us
 		} else {
@@ -75,7 +80,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			more |= sound_feed(PORTION)
 		}
 		if !more {
-			app.wait(drawn + picture_us if g_playing else 0)
+			until := drawn + picture_us if g_playing else 0
+			if moving {
+				until = min(until, ipc.now_us() + video_wait_us())
+			}
+			app.wait(until)
 		}
 	}
 }
@@ -148,7 +157,7 @@ place_move :: proc "contextless" (way: int) {
 	place_set(now + step if way > 0 else now - min(step, now))
 }
 
-// Goes on from there. While nothing plays, the file is only searched once it does.
+// Goes on from there. While nothing plays, sound is only searched for once it does.
 place_set :: proc "contextless" (place: u64) {
 	if !g_ready {
 		return
@@ -158,6 +167,8 @@ place_set :: proc "contextless" (place: u64) {
 		ipc.audio_take_back(app.g_sound)
 		source_seek(g_place)
 		g_begun = app.g_sound.written.count
+	} else {
+		video_land(g_place)
 	}
 }
 

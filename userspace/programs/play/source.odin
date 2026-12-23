@@ -12,6 +12,7 @@ CHUNK :: 1024 // our choice: frames at once
 Format :: enum {
 	Flac,
 	Wave,
+	Matroska,
 }
 
 Source :: struct {
@@ -25,6 +26,7 @@ Source :: struct {
 	at, count, stride:     int,
 	rest:                  int, // silence that is still to follow the end
 	ended, done:           bool, // there are no more blocks, and no more frames
+	held:                  bool, // enough pictures wait, so there is nothing to do before the next is shown
 	skipped:               bool, // a damaged place was left out since the last look at the keys
 	resampler:             flac.Resampler,
 }
@@ -54,6 +56,7 @@ source_read :: proc "contextless" (track: rawptr, offset: u64, into: []u8) -> in
 
 source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	s := &g_source
+	matroska_close()
 	s.track, s.total = t, 0
 	f := file_of(t)
 	if error := ipc.fs_call(f, .Open, path_of(t)); error != .None {
@@ -65,7 +68,12 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	size := f.channel.size
 	head: [4]u8
 	source_read(t, 0, head[:])
-	if string(head[:]) == "RIFF" {
+	if head == {0x1A, 0x45, 0xDF, 0xA3} { // RFC 8794, 11.2.1
+		s.format = .Matroska
+		if wrong = matroska_open(t, size); wrong != "" {
+			return
+		}
+	} else if string(head[:]) == "RIFF" {
 		s.format = .Wave
 		if wrong = wave_open(&s.wave, t, size); wrong != "" {
 			return
@@ -103,7 +111,8 @@ source_seek :: proc "contextless" (place: u64) {
 	source_begin()
 	sample := place * u64(s.rate) / ipc.AUDIO_RATE
 	switch s.format {
-	case .Wave: s.wave.next = min(sample, s.total)
+	case .Matroska: matroska_seek(sample)
+	case .Wave:     s.wave.next = min(sample, s.total)
 	case .Flac:
 		status: flac.Status
 		s.at, s.count, status = flac.seek(&s.decoder, sample)
@@ -120,7 +129,10 @@ DAMAGED :: "The file is damaged, and some of it is left out"
 // Gets the next block. False if there was none: the file has ended, or a part of it was damaged.
 block_next :: proc "contextless" () -> bool {
 	s := &g_source
-	s.at = 0
+	s.at, s.held = 0, false
+	if s.format == .Matroska {
+		return matroska_next()
+	}
 	if s.format == .Wave {
 		s.count = wave_next(&s.wave, s.track)
 		s.ended = s.count == 0
@@ -196,7 +208,7 @@ sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> b
 		stream := app.g_sound
 		waiting := stream.written.count - intrinsics.atomic_load(&stream.read.count)
 		if g_source.done {
-			if waiting > LAST {
+			if waiting > (0 if video_shown() else LAST) { // the last pictures are still to come
 				return false
 			}
 			track_ended()
@@ -214,7 +226,7 @@ sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> b
 		ipc.audio_write(stream, app.g_sound_peer, frames[:count])
 		if count < CHUNK {
 			if !g_source.ended {
-				return true
+				return !g_source.held
 			}
 			g_source.done = true
 		}
@@ -222,6 +234,12 @@ sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> b
 	return true
 }
 #assert(flac.DEPTH_OUT == 24 && flac.RATE_OUT == ipc.AUDIO_RATE)
+
+// If a picture has to wait, as there would soon be no sound.
+sound_low :: proc "contextless" () -> bool {
+	stream := app.g_sound
+	return stream.written.count - intrinsics.atomic_load(&stream.read.count) < ipc.AUDIO_RATE / 4
+}
 
 // The loudest of what is heard in the next 50 ms, left and right, of 32768.
 level_now :: proc "contextless" () -> (level: [2]int) {

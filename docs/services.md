@@ -307,7 +307,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File Browser: `userspace/programs/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, sorted by name, with size and UTC mtime), up to 4096 entries.
-- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play`, or `doom` with single-file confinement.
+- **23.2 Navigation:** `j k g G`, arrows, Page Up/Down, `l`/Enter to open, `h` parent directory, `R` refresh, `q` quit, `p` play audio. Opens files into `edit`, `imgview` (`.png`, `.jpg`, `.jpeg`), `play` (`.flac`, `.wav`, `.mkv`), or `doom` with single-file confinement.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` delete empty folder or file (with modal confirmation, 19.7); never overwrites existing entries.
 - **23.5 Left out:** Copy, move across folders, multi-select (use `cp`/`mv` in `terminal`).
@@ -396,16 +396,18 @@ resample        :: proc(r: ^Resampler, from, to: [][2]i32) -> (used, made: int)
 resample_rest   :: proc(r: ^Resampler) -> int
 ```
 
-## 28 Audio Player: `userspace/programs/play`
+## 28 Media Player: `userspace/programs/play`
 
-- **28.1 Input:** `play <file|folder>` plays one file or recursively collects `.flac` and `.wav` (8–32 bit PCM, up to 8 channels) sorted naturally (`2` before `10`). Also launched from `files` (23.2).
+- **28.1 Input:** `play <file|folder>` plays one file or recursively collects `.flac`, `.wav` (8–32 bit PCM, up to 8 channels) and `.mkv` (MJPEG pictures with FLAC or PCM sound, 33) sorted naturally (`2` before `10`). Also launched from `files` (23.2).
 - **28.2 Isolation:** Read-only file/folder access plus its own audio stream (Security 3.13). Opens and displays status even without a sound card.
-- **28.3 Layout:** Stage area (metadata, format, peak meter; sized so video could later live there), track queue, and transport bar (seek slider, buttons, volume).
+- **28.3 Layout:** Stage area (metadata, format, peak meter), track queue, and transport bar (seek slider, buttons, volume). A video takes the stage and the room of the queue, as large as fits in the shape the file asks for; of the queue three lines at most stay, and none if there is only one file.
 - **28.4 Keys:** `Space` play/pause, `n`/`p` next/prev, `h`/`l` seek ±5 s, `+`/`-` app volume, `j k g G` + Enter for queue, `q` quit.
 - **28.5 Gapless playback:** Advances seamlessly across tracks, stops at queue wrap, flags undecodable files in red, and skips corrupt mid-track frames. Looks at the keys after each damaged place, so a hostile file delays them by seconds at most, and not for all of its length.
 - **28.6 Metering:** Displayed playback position tracks samples actually consumed by `audio` (not decoded ahead); level meter tracks peak over the next 50 ms (60 dB range).
 - **28.7 Single thread:** Refills audio between events and via `app.g_meanwhile` during slow QEMU redraws (e.g., 4K windows).
-- **28.8 Left out:** Saved playlists, shuffle/repeat, other codecs, video.
+- **28.8 Left out:** Saved playlists, shuffle/repeat, other codecs, subtitles, choosing between tracks of one file, and moving pictures on a machine without a sound card, where only the first one of a place is shown.
+- **28.9 Video:** The sound is the clock (28.6). Reading ahead for the mixer only notes where each picture is, in a ring of 64, so a picture whose time has passed is never read or decoded. The one that is due is decoded into one buffer that lasts as long as the track. Where a file has no sound there is silence, so its pictures move all the same.
+- **28.10 Seeking in a video:** While it is paused, the picture of the new place is shown at once. Packets come from the start of the cluster (33.5), and what is before the place is passed over.
 
 ## 29 Math Library: `userspace/lib/math`
 

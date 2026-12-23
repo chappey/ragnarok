@@ -9,7 +9,7 @@ import "lib:ui"
 
 /*
 The window from the top: the stage, which has what the track is about; the queue; and the bar to control it.
-The stage is only a place that stage_draw fills, so a track with pictures could show those there.
+If the track has pictures, the stage has those, and all the room but for a few lines of the queue.
 */
 
 STAGE_LINES :: 5
@@ -26,7 +26,8 @@ view_draw :: proc "contextless" () {
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	bar := ui.panel(c, draw.split_bottom(&area, BAR_LINES * line + 2 * theme.PADDING), theme.SURFACE)
 	draw.split_bottom(&area, theme.GAP_OUT)
-	if stage := STAGE_LINES * line + 2 * theme.PADDING; area.h >= stage + theme.GAP_OUT + QUEUE_LEAST * line {
+	moving := video_shown()
+	if stage := STAGE_LINES * line + 2 * theme.PADDING; !moving && area.h >= stage + theme.GAP_OUT + QUEUE_LEAST * line {
 		stage_draw(ui.panel(c, draw.split_top(&area, stage), theme.SURFACE))
 		draw.split_top(&area, theme.GAP_OUT)
 	}
@@ -34,7 +35,16 @@ view_draw :: proc "contextless" () {
 		ui.label(c, draw.split_bottom(&area, line), g_message, theme.WARN)
 		draw.split_bottom(&area, theme.GAP_OUT)
 	}
-	click := queue_draw(area)
+	click := ui.Click.None
+	if !moving {
+		click = queue_draw(area)
+	} else {
+		if queue := min(g_track_count, QUEUE_LEAST) * line; g_track_count > 1 && area.h >= 3 * queue {
+			click = queue_draw(draw.split_bottom(&area, queue))
+			draw.split_bottom(&area, theme.GAP_OUT)
+		}
+		video_draw(area)
+	}
 	action := bar_draw(bar)
 	app.frame_end(c)
 	if click == .Again {
@@ -60,7 +70,7 @@ stage_draw :: proc "contextless" (r: draw.Rect) {
 			ui.phrase_add(&about, " - " if d.artist.count > 0 && d.album.count > 0 else "")
 			ui.phrase_add(&about, string(d.album.bytes[:d.album.count]))
 		}
-		ui.phrase_add(&format, "FLAC, " if s.format == .Flac else "WAV, ")
+		ui.phrase_add(&format, "FLAC, " if s.format == .Flac else "Matroska, " if s.format == .Matroska else "WAV, ")
 		ui.phrase_number(&format, u64(s.depth))
 		ui.phrase_add(&format, " bits, ")
 		ui.phrase_number(&format, u64(s.rate / 1000))

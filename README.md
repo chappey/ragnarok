@@ -10,7 +10,7 @@ A small, single-user 64-bit desktop operating system written from scratch in [Od
 
 Ragnarök is built for modern 64-bit desktops without carrying decades of legacy baggage. The kernel stays small and hands almost everything else (filesystems, networking, sound, and the window manager) to isolated programs. Every program starts with nothing and can only touch the files, devices, or windows it was explicitly given.
 
-It already boots to a working desktop with a tiling window manager, terminal, text editor, file browser, image viewer, FLAC/WAV music player, HTTPS networking, DOOM, and Unix-style text and archive tools. See [what works today](docs/architecture.md#today) for the full breakdown.
+It already boots to a working desktop with a tiling window manager, terminal, text editor, file browser, image viewer, music and video player (FLAC, WAV, MKV with MJPEG), HTTPS networking, DOOM, and Unix-style text and archive tools. See [what works today](docs/architecture.md#today) for the full breakdown.
 
 Right now, Ragnarök is early and has only been run inside QEMU. The drivers are written against standard hardware specs rather than emulator shortcuts, but it has not been booted on real physical hardware yet.
 

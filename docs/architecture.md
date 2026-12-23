@@ -102,7 +102,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `edit` | Modal text editor | |
 | `launcher`, `files`, `sysmon` | App launcher, file browser, system monitor | |
 | `imgview` | PNG and JPEG image viewer | PNG, ITU-T T.81 |
-| `play` | FLAC and WAV audio player | WAVE |
+| `play` | Media player for FLAC, WAV, and Matroska with MJPEG | WAVE, RFC 9559 |
 | `snake` | Simple game and reference user of `lib:game` | |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |

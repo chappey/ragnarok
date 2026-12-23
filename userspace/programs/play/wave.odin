@@ -89,7 +89,16 @@ wave_next :: proc "contextless" (w: ^Wave, t: ^Track) -> int {
 		return 0
 	}
 	count = source_read(t, w.place + w.next * u64(frame), data[:count * frame]) / frame
-	for channel in 0 ..< w.channels {
+	samples_unpack(data[:], w.channels, w.depth, count)
+	w.next += u64(count)
+	return count
+}
+
+// Takes PCM apart: of each channel `count` samples, the low byte first, at most WAVE_BLOCK of them.
+samples_unpack :: proc "contextless" (data: []u8, channels, depth, count: int) {
+	bytes := depth / 8
+	frame := bytes * channels
+	for channel in 0 ..< channels {
 		to := g_samples[channel * WAVE_BLOCK:][:count]
 		for &sample, i in to {
 			value := u32(0) // with the sample at its top
@@ -99,9 +108,7 @@ wave_next :: proc "contextless" (w: ^Wave, t: ^Track) -> int {
 			if bytes == 1 { // those begin at 0 and not in the middle
 				value ~= 1 << 31
 			}
-			sample = i64(i32(value) >> uint(32 - w.depth))
+			sample = i64(i32(value) >> uint(32 - depth))
 		}
 	}
-	w.next += u64(count)
-	return count
 }
