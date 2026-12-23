@@ -317,6 +317,12 @@ tools := [Id]Tool {
 @(rodata)
 apps := [?]App {
 	{
+		name     = "chess",
+		about    = "play chess with the computer or a friend",
+		category = .Games,
+		alone    = true,
+	},
+	{
 		name     = "doom",
 		about    = "play DOOM with the levels in a WAD file",
 		category = .Games,

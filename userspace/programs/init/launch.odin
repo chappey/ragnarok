@@ -112,6 +112,7 @@ APPS := [ipc.App]App {
 	.Mines      = {name = "mines", kind = .Program},
 	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}},
 	.Solitaire  = {name = "solitaire", kind = .Program},
+	.Chess      = {name = "chess", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},
