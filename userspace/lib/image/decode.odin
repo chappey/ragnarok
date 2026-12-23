@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-PNG pictures, read in full and written in one form. RFC 2083 is the specification, and W3C's third
-edition (https://www.w3.org/TR/png-3/) changes nothing in what is here. The caller has all the memory.
+PNG pictures, read in full and written in one form. Section numbers are those of RFC 2083, or of W3C's
+third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
 */
 package image
 
@@ -160,7 +160,8 @@ transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
 		return true
 	case color == 0 && len(body) == 2, color == 2 && len(body) == 6:
 		for i in 0 ..< len(body) / 2 {
-			g_key[i] = u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])
+			// The bits above the depth do not count. Third edition, 11.3.1.1
+			g_key[i] = (u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])) & (1 << uint(g_target.depth) - 1)
 		}
 		g_has_key = true
 		return true
