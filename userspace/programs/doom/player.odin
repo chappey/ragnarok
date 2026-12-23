@@ -63,7 +63,8 @@ Player :: struct {
 	dip:                       f32, // the speed of the eyes after a jump down
 	view_height:               f32,
 	red, gold:                 i32, // how much the screen shines so
-	face, face_left:           i32,
+	hurt_side, hurt_left:      i32, // where the last wound came from: 1 left, -1 right, 0 neither. Ticks that the face shows it
+	secret_done:               b32, // the secret level of this episode
 	grins:                     i32,
 	killer:                    dsa.Handle,
 	message:                   [64]u8,
@@ -83,9 +84,9 @@ Command :: struct {
 }
 
 player_new :: proc "contextless" () {
-	thing := g_player.thing
 	g_player = {
-		thing       = thing,
+		thing       = g_player.thing,
+		secret_done = g_player.secret_done,
 		ammo        = {.Bullets = 50, .Shells = 0, .Rockets = 0, .Cells = 0, .None = 0},
 		ammo_most   = {.Bullets = 200, .Shells = 50, .Rockets = 50, .Cells = 300, .None = 0},
 		weapons     = {.Fist, .Pistol},
@@ -115,7 +116,7 @@ player_tick :: proc "contextless" (command: ^Command) {
 	}
 	p.message_left = max(p.message_left - 1, 0)
 	p.red, p.gold = max(p.red - 1, 0), max(p.gold - 1, 0)
-	p.grins = max(p.grins - 1, 0)
+	p.grins, p.hurt_left = max(p.grins - 1, 0), max(p.hurt_left - 1, 0)
 	if thing.health <= 0 {
 		player_lie(thing, command)
 		return
@@ -275,7 +276,11 @@ player_hurt :: proc "contextless" (damage: i32, by: dsa.Handle) -> i32 {
 		left -= saved
 	}
 	p.red = min(p.red + damage, 100)
-	p.killer = by
+	p.killer, p.hurt_side, p.hurt_left = by, 0, RATE
+	if me, other := dsa.pool_get(&g_things, p.thing), dsa.pool_get(&g_things, by); me != nil && other != nil && other != me {
+		off := math.angle_difference(me.angle, math.angle_of(other.at - me.at))
+		p.hurt_side = 1 if off > math.PI / 4 else -1 if off < -math.PI / 4 else 0
+	}
 	return left
 }
 

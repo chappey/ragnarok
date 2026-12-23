@@ -126,7 +126,9 @@ face_draw :: proc "contextless" (screen: ^Screen, thing: ^Thing) {
 	case bool(p.god) || p.powers[.Invulnerability] > 0: face = "STFGOD0"
 	case p.grins > 0:                                  face = fmt.bprintf(name[:], "STFEVL%i", pain)
 	case p.red > 20:                                   face = fmt.bprintf(name[:], "STFOUCH%i", pain)
-	case p.red > 0 || p.shots > 10:                    face = fmt.bprintf(name[:], "STFKILL%i", pain)
+	case p.hurt_left > 0 && p.hurt_side > 0:           face = fmt.bprintf(name[:], "STFTL%i0", pain)
+	case p.hurt_left > 0 && p.hurt_side < 0:           face = fmt.bprintf(name[:], "STFTR%i0", pain)
+	case p.hurt_left > 0 || p.shots > 10:              face = fmt.bprintf(name[:], "STFKILL%i", pain)
 	case:
 		// It looks around, half a second each way.
 		looks := [8]int{1, 0, 1, 2, 1, 1, 2, 0}

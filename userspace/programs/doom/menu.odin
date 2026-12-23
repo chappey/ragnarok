@@ -38,7 +38,7 @@ g_episodes := []Item{{"M_EPI1", "Episode 1"}, {"M_EPI2", "Episode 2"}, {"M_EPI3"
 @(private="file", rodata)
 g_skills := []Item{{"M_JKILL", "Easiest"}, {"M_ROUGH", "Easy"}, {"M_HURT", "Normal"}, {"M_ULTRA", "Hard"}, {"M_NMARE", "Nightmare"}}
 @(private="file", rodata)
-g_options := []Item{{"M_SFXVOL", "Sound"}, {"M_MUSVOL", "Music"}}
+g_options := []Item{{"M_SFXVOL", "Sound"}, {"M_MUSVOL", "Music"}, {"M_ENDGAM", "End game"}}
 
 ROW_HEIGHT :: 16
 
@@ -111,7 +111,7 @@ menu_tick :: proc "contextless" () {
 	if g_row != was {
 		sound_everywhere(.PSTOP)
 	}
-	if g_page == .Options {
+	if g_page == .Options && g_row < 2 {
 		by := int(game.was_pressed(game.Key.Right)) - int(game.was_pressed(game.Key.Left))
 		if by != 0 {
 			volume := &g_noise_volume if g_row == 0 else &g_music_volume
@@ -150,6 +150,11 @@ row_take :: proc "contextless" () {
 		skill := Skill(g_row)
 		menu_open(.Closed)
 		game_begin(g_episode, 1, skill)
+	case .Options:
+		if g_row == 2 {
+			title_open()
+			menu_open(.Closed)
+		}
 	case .Load:
 		if g_slots[g_row].count == 0 {
 			sound_everywhere(.OOF)
@@ -191,7 +196,9 @@ menu_draw :: proc "contextless" (screen: ^Screen) {
 		for item, i in g_options {
 			y := 50 + i * 2 * ROW_HEIGHT
 			item_draw(screen, 80, y, item)
-			slider_draw(screen, 80, y + ROW_HEIGHT, g_noise_volume if i == 0 else g_music_volume)
+			if i < 2 {
+				slider_draw(screen, 80, y + ROW_HEIGHT, g_noise_volume if i == 0 else g_music_volume)
+			}
 		}
 		skull_draw(screen, 80, 50 + g_row * 2 * ROW_HEIGHT)
 	case .Load, .Save:

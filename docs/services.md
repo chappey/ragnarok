@@ -439,4 +439,4 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **32.7** Keys: the arrows and `W A S D` move, Shift runs, Alt with the arrows steps aside, Control or the left button fires, Space or `E` opens and pushes, `1` to `7` pick a weapon, Tab shows the map, and Escape the menu.
 - **32.8** A saved game, `doom1.sav` to `doom6.sav`, is what changes in a level as it is in memory, which works because none of it is a pointer. It has a sum of itself, of the WAD and of the shape of the data, and one that does not fit is refused.
 - **32.9** Music is made by 18 voices of frequency modulation, as on an AdLib card, from the instruments in the WAD.
-- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, and turning with the mouse, for which a window would have to hold on to it.
+- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, par times, a smaller view, and turning with the mouse, for which a window would have to hold on to it.

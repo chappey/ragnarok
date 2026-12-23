@@ -54,6 +54,7 @@ title_open :: proc "contextless" () {
 }
 
 game_begin :: proc "contextless" (episode, map_number: int, skill: Skill) {
+	g_player.secret_done = false
 	level_open(episode, map_number, skill, ipc.now_us(), true)
 	g_state = .Level
 }
