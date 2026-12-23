@@ -41,7 +41,7 @@ g_dhcp: struct {
 	due:              u64,
 	server, offered:  [4]u8,
 	requested:        u64, // when the lease was requested, as it counts from there
-	renew, rebind, end: u64,
+	rebind, end:      u64,
 }
 
 SECOND :: 1_000_000
@@ -143,10 +143,9 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		address_set(lease)
 		d.server = offer.server
 		d.state = .Bound
-		d.renew = d.requested + (offer.renew if offer.renew != 0 && offer.renew < seconds else seconds / 2)
+		d.due = d.requested + (offer.renew if offer.renew != 0 && offer.renew < seconds else seconds / 2)
 		d.rebind = d.requested + (offer.rebind if offer.rebind != 0 && offer.rebind < seconds else seconds / 8 * 7)
 		d.end = d.requested + seconds
-		d.due = d.renew
 	case .Nak:
 		if d.state == .Requesting || d.state == .Renewing {
 			address_set({})

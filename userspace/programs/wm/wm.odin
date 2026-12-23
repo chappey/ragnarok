@@ -28,8 +28,7 @@ g_text: font.Renderer
 g_windows: [WINDOWS]Window
 g_overlay := -1 // the window above the tiles, if there is one
 
-g_modifiers: u8 // a bit for each key from KEY_MODIFIERS on that is down
-g_typing: keys.State // for menus
+g_typing: keys.State // which modifiers are down, and text for menus
 g_pointer: [2]int
 g_held: int // mouse buttons that are down
 
@@ -419,7 +418,7 @@ focus_leave :: proc "contextless" () {
 
 focus_enter :: proc "contextless" () {
 	for i in u8(0) ..< 8 {
-		if g_modifiers & (1 << i) != 0 {
+		if g_typing.modifiers & (1 << i) != 0 {
 			send(key_window(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})
 		}
 	}

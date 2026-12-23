@@ -61,7 +61,6 @@ view_draw :: proc "contextless" () {
 // Moves what is on show so that the cursor is.
 view_follow :: proc "contextless" () {
 	rows := view_rows()
-	g_top = min(g_top, line_start(g_count))
 	g_top = line_start(g_top)
 	line, top := line_number(g_head), line_number(g_top)
 	if line < top || line >= top + 2 * rows {

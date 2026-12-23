@@ -6,12 +6,8 @@ import "../../fmt"
 
 NAME_BYTES_MOST :: 253 // of a domain name written with dots
 
-// `server` is a domain name in ASCII, with or without the last dot; addresses are not supported.
-server_named :: proc "contextless" (alt_names: []u8, server: string) -> bool {
-	name := server
-	if len(name) > 0 && name[len(name) - 1] == '.' {
-		name = name[:len(name) - 1]
-	}
+// `name` is a domain name in ASCII without a dot at the end; addresses are not supported.
+server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 	if !name_usable(name) {
 		return false
 	}

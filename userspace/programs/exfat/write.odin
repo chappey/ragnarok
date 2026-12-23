@@ -151,9 +151,6 @@ append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
 finish :: proc "contextless" (keep: bool) -> bool {
 	n := &g_new
-	if !n.open {
-		return false
-	}
 	n.open = false
 	if keep {
 		caches_flush() or_return

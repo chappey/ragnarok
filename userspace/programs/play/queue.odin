@@ -12,25 +12,25 @@ FOLDERS_MOST :: 512
 ENTRIES_MOST :: 1 << 16 // that are looked at, in all folders together
 NAMES_BYTES  :: 512 * 1024
 
-Place :: struct {
+Path :: struct {
 	at, count: u32, // its path, in g_names
 	given:     u32, // below which of those that the program was given
 }
 
 Track :: struct {
-	using place: Place, // without a path: the file itself was given
+	using place: Path, // without a path: the file itself was given
 	damaged:     bool, // it was tried in vain
 }
 
 g_tracks: [TRACKS_MOST]Track
 g_track_count: int
-g_folders: [FOLDERS_MOST]Place
+g_folders: [FOLDERS_MOST]Path
 g_folder_count: int
 g_names: [NAMES_BYTES]u8
 g_names_count: int
 g_list: ui.List
 
-path_of :: proc "contextless" (p: ^Place) -> string {
+path_of :: proc "contextless" (p: ^Path) -> string {
 	return string(g_names[p.at:][:p.count])
 }
 
@@ -79,7 +79,7 @@ queue_read :: proc "contextless" () {
 	g_list.count = g_track_count
 }
 
-entry_add :: proc "contextless" (folder: ^Place, c: ^proto.Fs_Channel) {
+entry_add :: proc "contextless" (folder: ^Path, c: ^proto.Fs_Channel) {
 	name := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
 	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") {
@@ -89,7 +89,7 @@ entry_add :: proc "contextless" (folder: ^Place, c: ^proto.Fs_Channel) {
 	if count > proto.PATH_BYTES_MOST || g_names_count + count > len(g_names) {
 		return
 	}
-	place := Place{at = u32(g_names_count), given = folder.given}
+	place := Path{at = u32(g_names_count), given = folder.given}
 	if folder.count > 0 {
 		g_names_count += copy(g_names[g_names_count:], path_of(folder))
 		g_names[g_names_count] = '/'
@@ -150,7 +150,7 @@ track_name :: proc "contextless" (t: ^Track) -> string {
 
 // What the file says it is, or else its name.
 track_title :: proc "contextless" () -> string {
-	if t := &g_source.decoder.title; g_ready && g_source.kind == .Flac && t.count > 0 {
+	if t := &g_source.decoder.title; g_ready && g_source.format == .Flac && t.count > 0 {
 		return string(t.bytes[:t.count])
 	}
 	return track_name(&g_tracks[g_now]) if g_track_count > 0 else "play"

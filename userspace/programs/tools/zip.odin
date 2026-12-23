@@ -1,5 +1,6 @@
 package tools
 
+import "lib:fmt"
 import "lib:inflate"
 import "lib:proto"
 
@@ -47,7 +48,7 @@ lists_begin :: proc "contextless" () {
 name_hash :: proc "contextless" (name: string) -> u64 {
 	hash := u64(0xCBF29CE484222325) // FNV-1a
 	for c in transmute([]u8)name {
-		hash = (hash ~ u64(c | 0x20 if c >= 'A' && c <= 'Z' else c)) * 0x100000001B3
+		hash = (hash ~ u64(fmt.lower(c))) * 0x100000001B3
 	}
 	return max(hash &~ 1, 2)
 }

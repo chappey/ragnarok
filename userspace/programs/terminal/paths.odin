@@ -99,9 +99,7 @@ path_read :: proc "contextless" (p: ^Path, text: string) -> bool {
 			p.count = 0
 		}
 	}
-	for rest != "" {
-		part: string
-		part, rest = cut_at(rest, '/')
+	for part in proto.path_next(&rest) {
 		switch part {
 		case "", ".":
 		case "..":
@@ -159,15 +157,6 @@ path_shorten :: proc "contextless" (path: string, room: int) -> string {
 		at += 1
 	}
 	return path[at:]
-}
-
-cut_at :: proc "contextless" (text: string, mark: u8) -> (before, after: string) {
-	for i in 0 ..< len(text) {
-		if text[i] == mark {
-			return text[:i], text[i + 1:]
-		}
-	}
-	return text, ""
 }
 
 // Whether a name fits a pattern with * and ?. Letters of ASCII match in either case, as names do.

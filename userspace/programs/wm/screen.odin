@@ -20,11 +20,11 @@ g_pixels_most: int
 g_dirty: [proto.PARTS_MOST]Rect // parts of the screen to draw
 g_dirty_count: int
 
-// Takes on the size that init says. False if it is the one we have.
-screen_follow :: proc "contextless" () -> bool {
+// Takes on the size that init says, if it is another one.
+screen_follow :: proc "contextless" () {
 	screen := intrinsics.volatile_load(&proto.g_start.screen)
 	if screen == g_known {
-		return false
+		return
 	}
 	g_known = screen
 	g_screen = {0, 0, int(screen.width), int(screen.height)}
@@ -39,7 +39,6 @@ screen_follow :: proc "contextless" () -> bool {
 	bar_fit()
 	menu_fit()
 	arrange()
-	return true
 }
 
 dirty_add :: proc "contextless" (part: Rect) {

@@ -343,7 +343,8 @@ command_parts :: proc "contextless" (_: []string) {
 		out_puts("  ")
 		out_u64(p.blocks * u64(p.block_size) / (1024 * 1024))
 		out_puts(" MiB  ", "writable  " if p.writable else "read only  ")
-		name, _ := cut_at(string(p.name[:]), 0)
+		at := 0
+		name, _ := proto.word_next(p.name[:], &at)
 		out_text(transmute([]u8)name)
 		out_putc('\n')
 	}

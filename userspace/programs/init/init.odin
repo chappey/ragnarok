@@ -9,8 +9,6 @@ all its clients back. Together with the kernel it is all that security rests on.
   pictures.odin what is behind the windows, and what is saved of the screen
   volumes.odin  volumes, and what is loaded from them
   system.odin   which volume the system is on
-
-Every step that gives a program something can fail, and then the program does not start. Security 3.6
 */
 package init
 
@@ -418,10 +416,8 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Bridge:
 		hardware_connect(number, .Host, s.host) or_return
 		user_links(number, BRIDGE_GRANTS) or_return
-		if g_wm >= 0 {
-			if link_new(number, g_wm, .Desktop, size_of(proto.Desktop)) == nil {
-				return false
-			}
+		if g_wm >= 0 && link_new(number, g_wm, .Desktop, size_of(proto.Desktop)) == nil {
+			return false
 		}
 	}
 	for &link in g_links {

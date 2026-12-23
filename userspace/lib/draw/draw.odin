@@ -34,22 +34,8 @@ fill :: proc "contextless" (to: Surface, r: Rect, color: u32) {
 	}
 }
 
-// With `alpha` of 255 parts of the color, and the rest of what is there.
-fill_alpha :: proc "contextless" (to: Surface, r: Rect, color, alpha: u32) {
-	part := intersect(r, to.clip)
-	for y in part.y ..< part.y + part.h {
-		for &pixel in to.pixels[y * to.pitch + part.x:][:part.w] {
-			pixel = blend(pixel, color, alpha)
-		}
-	}
-}
-
 hline :: proc "contextless" (to: Surface, x, y, width: int, color: u32) {
 	fill(to, {x, y, width, 1}, color)
-}
-
-vline :: proc "contextless" (to: Surface, x, y, height: int, color: u32) {
-	fill(to, {x, y, 1, height}, color)
 }
 
 // The border of a rectangle, on its inside.

@@ -53,13 +53,13 @@ stage_draw :: proc "contextless" (r: draw.Rect) {
 	about, format: ui.Phrase
 	if g_ready {
 		s := &g_source
-		if s.kind == .Flac {
+		if s.format == .Flac {
 			d := &s.decoder
 			ui.phrase_add(&about, string(d.artist.bytes[:d.artist.count]))
 			ui.phrase_add(&about, " - " if d.artist.count > 0 && d.album.count > 0 else "")
 			ui.phrase_add(&about, string(d.album.bytes[:d.album.count]))
 		}
-		ui.phrase_add(&format, "FLAC, " if s.kind == .Flac else "WAV, ")
+		ui.phrase_add(&format, "FLAC, " if s.format == .Flac else "WAV, ")
 		ui.phrase_number(&format, u64(s.depth))
 		ui.phrase_add(&format, " bits, ")
 		ui.phrase_number(&format, u64(s.rate / 1000))

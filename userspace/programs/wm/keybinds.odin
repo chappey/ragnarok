@@ -40,12 +40,10 @@ handle :: proc "contextless" (event: proto.Event) {
 	#partial switch event.kind {
 	case .Key:
 		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
-			bit := u8(1) << (event.code - KEY_MODIFIERS)
-			g_modifiers = g_modifiers | bit if event.down else g_modifiers &~ bit
 			g_repeat_us = 0
 		} else if !event.down && event.code == g_repeat_key {
 			g_repeat_us = 0
-		} else if event.down && g_modifiers & SUPER != 0 {
+		} else if event.down && g_typing.modifiers & SUPER != 0 {
 			handle_keybind(event.code)
 			return
 		}
@@ -99,7 +97,7 @@ keys_repeat :: proc "contextless" (now: u64) {
 
 // Does what a key with Super stands for.
 handle_keybind :: proc "contextless" (key: u8) {
-	shift, control := g_modifiers & SHIFT != 0, g_modifiers & CONTROL != 0
+	shift, control := g_typing.modifiers & SHIFT != 0, g_typing.modifiers & CONTROL != 0
 	w := focused()
 	menu := g_menu
 	menu_close()

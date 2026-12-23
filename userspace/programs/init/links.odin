@@ -71,7 +71,7 @@ link_new :: proc "contextless" (client, server: int, service: proto.Service, byt
 		if link.id != 0 {
 			continue
 		}
-		pages := u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+		pages := pages_of(u64(bytes))
 		region, error := sys.region_new(pages)
 		if error != .None {
 			return nil
@@ -146,7 +146,7 @@ window_bytes :: proc "contextless" () -> int {
 
 // Gives larger memory to the windows that need it. Where there is none, the window keeps what it has.
 windows_grow :: proc "contextless" () {
-	pages := u64(window_bytes() + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+	pages := pages_of(u64(window_bytes()))
 	for &link in g_links {
 		if link.id == 0 || link.service != .Window || u64(link.pages) >= pages {
 			continue

@@ -43,7 +43,6 @@ Alert :: enum u8 {
 	Close             = 0,
 	Unexpected        = 10,
 	Bad_Record        = 20,
-	Handshake_Failure = 40,
 	Bad_Certificate   = 42,
 	Expired           = 45,
 	Illegal           = 47,
@@ -436,11 +435,7 @@ tls_open :: proc "contextless" (c: ^Connection, host: string, now: i64) -> strin
 	t.in_, t.out = {}, {}
 	t.at, t.count, t.message_count, t.message_used = 0, 0, 0, 0
 	transcript_begin()
-	name := host
-	if name[len(name) - 1] == '.' {
-		name = name[:len(name) - 1]
-	}
-	if !handshake(name, now) && t.problem == "" {
+	if !handshake(host, now) && t.problem == "" {
 		t.problem = t.c.problem if t.c.problem != "" else "The server ends TLS"
 	}
 	return t.problem

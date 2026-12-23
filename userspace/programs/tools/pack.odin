@@ -10,8 +10,10 @@ gzip :: proc "contextless" () {
 		header := inflate.GZIP_HEADER
 		put(header[:])
 		crc, count := pack_next()
-		put_little(crc, 4)
-		put_little(u32(count), 4) // only its low bits. RFC 1952, 2.3.1
+		end: [8]u8
+		number_store(end[0:], crc, 4)
+		number_store(end[4:], u32(count), 4) // only its low bits. RFC 1952, 2.3.1
+		put(end[:])
 	}
 }
 
@@ -54,9 +56,4 @@ put_packed :: proc "contextless" (bytes: []u8) -> bool {
 	return true
 }
 
-put_little :: proc "contextless" (value: u32, bytes: uint) {
-	for i in 0 ..< bytes {
-		put({u8(value >> (8 * i))})
-	}
-}
 #assert(proto.PIPE_BYTES <= WORK_BYTES - REST_AT)

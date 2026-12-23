@@ -9,17 +9,16 @@ import "lib:proto"
 
 CHUNK :: 1024 // our choice: frames at once
 
-Kind :: enum {
+Format :: enum {
 	Flac,
 	Wave,
 }
 
 Source :: struct {
-	kind:                  Kind,
+	format:                Format,
 	rate, channels, depth: int,
 	total:                 u64, // samples of each channel, or 0 if the file does not say
 	track:                 ^Track,
-	size:                  u64, // of the file
 	decoder:               flac.Decoder,
 	wave:                  Wave,
 	// The block that is played, of which `at` are done
@@ -61,20 +60,20 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	if f.channel.is_directory {
 		return "It is a folder"
 	}
-	s.size = f.channel.size
+	size := f.channel.size
 	head: [4]u8
 	source_read(0, head[:])
 	if string(head[:]) == "RIFF" {
-		s.kind = .Wave
-		if wrong = wave_open(&s.wave, s.size); wrong != "" {
+		s.format = .Wave
+		if wrong = wave_open(&s.wave, size); wrong != "" {
 			return
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
 		s.stride = WAVE_BLOCK
 	} else {
-		s.kind = .Flac
+		s.format = .Flac
 		d := &s.decoder
-		if wrong = flac.open(d, source_read, s.size, g_samples[:]); wrong != "" {
+		if wrong = flac.open(d, source_read, size, g_samples[:]); wrong != "" {
 			return
 		}
 		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, d.depth, d.total
@@ -101,7 +100,7 @@ source_seek :: proc "contextless" (place: u64) {
 	s := &g_source
 	source_begin()
 	sample := place * u64(s.rate) / proto.AUDIO_RATE
-	switch s.kind {
+	switch s.format {
 	case .Wave: s.wave.next = min(sample, s.total)
 	case .Flac:
 		status: flac.Status
@@ -119,7 +118,7 @@ DAMAGED :: "The file is damaged, and some of it is left out"
 block_next :: proc "contextless" () -> bool {
 	s := &g_source
 	s.at = 0
-	if s.kind == .Wave {
+	if s.format == .Wave {
 		s.count = wave_next(&s.wave)
 		s.ended = s.count == 0
 		return !s.ended
