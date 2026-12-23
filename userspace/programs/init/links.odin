@@ -10,6 +10,10 @@ import "lib:sys"
 // Services 2.2, Security 3
 
 LINKS_MOST :: 128 // our choice
+// Our choice: of one service. When it starts again it finds a message for each of them, and up to 4 more:
+// the window manager gets the screen, its pixels, the keyboard and sound.
+CLIENTS_MOST :: 28
+#assert(CLIENTS_MOST < ipc.CLIENTS_MOST && CLIENTS_MOST + 4 <= ipc.MESSAGES_MOST)
 
 // A connection. It outlives a server that ends, and not a client.
 Link :: struct {
@@ -66,6 +70,13 @@ pixels_connect :: proc "contextless" (number: int) -> bool {
 // nothing has changed for the client, if it is not possible.
 link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes: int, want := Link{}, root := "") -> ^Link {
 	if server < 0 || len(root) > ipc.PATH_BYTES_MOST {
+		return nil
+	}
+	clients := 0
+	for &link in g_links {
+		clients += 1 if link.id != 0 && link.server == server else 0
+	}
+	if clients >= CLIENTS_MOST {
 		return nil
 	}
 	for &link in g_links {

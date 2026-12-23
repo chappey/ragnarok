@@ -17,13 +17,13 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **2.2 `Start` page:** Every task receives one `Start` region containing its wake event, startup arguments, clock parameters, an incoming message queue from `init` (`Connect`, `Disconnect`, `Ended`), and one outgoing request slot. `Ended` reports failure status, status text, and exit code (`0` on normal exit unless set in `Start`, non-zero on failure).
 - **2.3 Default isolation:** A program starts with only a window + font (or two pipes). Files, directories, network, audio, telemetry, clipboard, `Launch`, and wallpaper access must be requested in `Run` by a caller with `Launch` that already holds those rights (Security 3). Interactive terminals hold all of them; `wm` holds none and launches built-in apps via a fixed `App` enum table in `init`.
 - **2.4 Volume services:** Each discovered partition gets its own `fat` or `exfat` service instance; hotplugged disks start and stop services dynamically.
-- **2.5 Automatic service restart:** Crashed services restart immediately (or after 500 ms if they crashed right after starting). `init` retains all shared regions and re-attaches them so clients stay connected; any in-flight request on the crashed service fails.
+- **2.5 Automatic service restart:** Crashed services restart immediately (or after 500 ms if they crashed right after starting). `init` retains all shared regions and re-attaches them so clients stay connected; any in-flight request on the crashed service fails. A service has at most 28 clients, so that the messages about all of them fit when it starts again. A program that would be one more is not started (`Full`).
 - **2.6 Hang watchdogs:** `init` kills and restarts `wm` if it stops draining input events for several seconds, and kills any filesystem service that fails to answer `init` within 2 minutes.
 - **2.7 Fatal exit:** If `init` exits, the kernel halts the machine.
 
 ## 3 Filesystems: `fat` and `exfat`
 
-- **3.1 Client model:** Both services handle requests serially for up to 32 clients: open, directory listing, and read (plus create, write, remove, rename, and mkdir in `exfat`). Each client keeps one file or directory open at a time.
+- **3.1 Client model:** Both services handle requests serially for up to 28 clients (2.5): open, directory listing, and read (plus create, write, remove, rename, and mkdir in `exfat`). Each client keeps one file or directory open at a time.
 - **3.2 Subtree confinement:** `init` passes each client's root prefix (volume, folder, or single file) on `Connect`. The service prepends that root to every request path and rejects `..`.
 - **3.3 Atomic writes:** One file write runs at a time, written whole in 64 KiB chunks. `Keep` atomically swaps the new file into place (invalidating open readers of any replaced file).
 - **3.4 Crash consistency:** Data clusters are written and flushed before directory entries update in a single sector, followed by another flush before old clusters are freed. A power cut can leak free clusters (reclaimable) but never leaves a half-written file. During a rename, both names briefly exist; deleting one preserves the other. *(Edge case: files whose first two directory entries were placed in different sectors by another OS do not get single-sector atomicity.)*
@@ -35,7 +35,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **4.1 Scope:** Single-threaded full stack from raw Ethernet frames up: ARP, IPv4, IPv6 + NDP, ICMP, UDP, DHCP, DNS, SNTP, TCP, TLS 1.3 (section 10), and HTTP. The kernel only passes Ethernet frames (Drivers 11).
 - **4.2 Client only:** Outbound connections only; no listening sockets.
 - **4.3 Static capacities:** 4 TCP connections (256 KiB RX, 32 KiB TX each), 16 neighbor entries, one IPv4 and one IPv6 address.
-- **4.4 Cooperative loop:** Serves up to 32 clients one request at a time. Blocking loops call `pump()` to process incoming frames and timers directly, with no callbacks and no threads.
+- **4.4 Cooperative loop:** Serves up to 28 clients (2.5) one request at a time. Blocking loops call `pump()` to process incoming frames and timers directly, with no callbacks and no threads.
 - **4.5 Left out:** IP fragmentation, TCP SACK, TCP timestamps, multicast groups, DHCPv6, and DNS over TCP.
 - **4.6 Idle timeout:** Connections abort after 20 seconds of silence while waiting for peer data.
 - **4.7 Streaming responses:** HTTP bodies stream in chunks up to 64 KiB pulled by the client, so abandoning a transfer stops reading immediately.
