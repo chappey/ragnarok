@@ -4,14 +4,17 @@ package mkv
 import "base:intrinsics"
 
 /*
-Writes Matroska files from front to back and never goes back, as a new file of this system cannot (Services 3.3).
-But how long all is, and where the cues are, stands in front. So there are two ways:
+Writes Matroska files from front to back. But how long all is, and where the cues are, stands in front. So there are
+three ways:
 
   measured  All calls are made twice. In the first pass mux_begin has no `write`, and mux_measure takes the place of
             mux_packet, so nobody has to read the packets yet. The second writes a file with all sizes, the duration
             and cues. For whoever knows the packets beforehand: a copy of a file, or a recording that is in memory.
-  as it comes  Only the second pass. The segment has an unknown size (RFC 8794, 6.2), and there is no duration and
-            no cue. For a recording without an end in sight. `open` finds both out by going from cluster to cluster.
+  patched   Only the second pass, with a `patch` that can write over what is already in the file. The front keeps room,
+            and mux_end fills it in, so the file has all that a measured one has. For a recording to a disk.
+  as it comes  Only the second pass, without a `patch`. The segment has an unknown size (RFC 8794, 6.2), and there is
+            no duration and no cue. For whoever cannot go back. `open` finds both out by going from cluster to
+            cluster. A patched file that never came to mux_end is like this too.
 
 Clusters always say how long they are, as one is kept in memory of the caller until it is whole. RFC 9559
 */
@@ -30,6 +33,11 @@ MUX_PACKET_MOST :: 1 << 27 // our choice: a cluster has 4 bytes for its size
 
 // Takes the next bytes of the file, valid until it returns. False ends the writing.
 Write :: #type proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool
+
+// Writes over bytes that `write` took before, `offset` from the start of the file. It is only called in mux_end, and no
+// `write` comes after it: whoever collects bytes into chunks sends the last one off first. The bytes are few, and all in
+// the first 4 KiB. False ends the writing.
+Patch :: #type proc "contextless" (user_ptr: rawptr, offset: u64, bytes: []u8) -> bool
 
 Mux_Error :: enum u8 {
 	None,
@@ -81,6 +89,7 @@ Muxer :: struct {
 	error:         Mux_Error, // the first. All calls after it do nothing
 	// The rest is ours.
 	write:         Write, // nil: this pass only measures
+	patch:         Patch, // nil: nobody can go back, or nobody has to
 	user_ptr:      rawptr,
 	buffer:        []u8,
 	fill:          int, // of it
@@ -143,8 +152,9 @@ mux_track_add :: proc "contextless" (m: ^Muxer, t: Track, private: []u8 = nil) -
 	return
 }
 
-// Begins a pass: one that measures without a `write`, or else one that writes.
-mux_begin :: proc "contextless" (m: ^Muxer, write: Write = nil, user_ptr: rawptr = nil) {
+// Begins a pass: one that measures without a `write`, or else one that writes. `patch` gets the same `user_ptr`, and is
+// not needed after a pass that measured.
+mux_begin :: proc "contextless" (m: ^Muxer, write: Write = nil, user_ptr: rawptr = nil, patch: Patch = nil) {
 	m.write, m.user_ptr = write, user_ptr
 	if m.error != .None {
 		return
@@ -156,9 +166,12 @@ mux_begin :: proc "contextless" (m: ^Muxer, write: Write = nil, user_ptr: rawptr
 	if write == nil {
 		m.is_measured = false
 	}
+	m.patch = patch if write != nil && !m.is_measured else nil
 	m.at, m.fill, m.in_cluster = 0, 0, false
 	m.now, m.cues = {}, {}
 	front_put(m)
+	tracks_put(m)
+	buffer_flush(m)
 }
 
 /*
@@ -180,7 +193,7 @@ mux_measure :: proc "contextless" (m: ^Muxer, track: int, time_ms: u64, size: in
 }
 
 // Ends a pass. `end_ms` is when the last packet is over, which only its codec knows; it is the duration of a file that
-// was measured. After the pass that writes, the file is whole if there is no error.
+// was measured or is patched. After the pass that writes, the file is whole if there is no error.
 mux_end :: proc "contextless" (m: ^Muxer, end_ms: u64) -> Mux_Error {
 	if m.error != .None {
 		return m.error
@@ -192,7 +205,7 @@ mux_end :: proc "contextless" (m: ^Muxer, end_ms: u64) -> Mux_Error {
 	cluster_flush(m)
 	m.now.end_ms = max(m.now.end_ms, min(end_ms, TIME_MOST / 1_000_000))
 	m.now.cues_at, m.now.cue_count = m.at - m.segment, m.cues.count
-	if m.write == nil || m.is_measured {
+	if m.write == nil || m.is_measured || m.patch != nil {
 		cues_put(m)
 	}
 	m.now.end = m.at - m.segment
@@ -200,6 +213,14 @@ mux_end :: proc "contextless" (m: ^Muxer, end_ms: u64) -> Mux_Error {
 		m.measured, m.is_measured = m.now, m.error == .None
 	} else if m.is_measured && m.error == .None && m.now != m.measured {
 		m.error = .Not_As_Measured
+	} else if m.patch != nil && m.error == .None {
+		// The same front again, now with all that was not known.
+		m.measured, m.is_measured = m.now, true
+		front_put(m)
+		if !m.patch(m.user_ptr, 0, m.buffer[:m.fill]) {
+			m.error = .Write_Failed
+		}
+		m.fill, m.is_measured = 0, false
 	}
 	return m.error
 }
@@ -240,7 +261,7 @@ LANGUAGE             :: 0x22B59C
 @(private)
 CUE_RELATIVE         :: 0xF0
 
-// All in front of the clusters. It takes the same room whatever was measured.
+// All in front of the tracks. It takes the same room before and after it was measured.
 @(private)
 front_put :: proc "contextless" (m: ^Muxer) {
 	head := master_begin(m, EBML)
@@ -253,20 +274,17 @@ front_put :: proc "contextless" (m: ^Muxer) {
 	uint_put(m, DOC_TYPE_READ, 2)
 	master_end(m, head)
 
-	is_sized := m.write == nil || m.is_measured
+	has_room := m.write == nil || m.is_measured || m.patch != nil
 	id_put(m, SEGMENT)
-	number_put(m, m.measured.end if is_sized else 1 << 56 - 1, 8) // with all bits set it is unknown
+	number_put(m, m.measured.end if m.is_measured else 1 << 56 - 1, 8) // with all bits set it is unknown
 	m.segment = u64(m.fill)
 
 	places: [2]int // in the buffer, of the positions in SeekHead
-	if is_sized {
+	if has_room {
 		seek_head := master_begin(m, SEEK_HEAD)
 		for id, i in ([3]u32{INFO, TRACKS, CUES}) {
-			if id == CUES && m.is_measured && m.measured.cue_count == 0 {
-				number_put(m, VOID | 1 << 7, 1) // of the same size
-				number_put(m, 19, 1)
-				zeroes: [19]u8
-				m.fill += copy(m.buffer[m.fill:], zeroes[:])
+			if id == CUES && (!m.is_measured || m.measured.cue_count == 0) {
+				void_put(m, (2 + 1) + (2 + 1 + 4) + (2 + 1 + 8))
 				break
 			}
 			seek := master_begin(m, SEEK, 1)
@@ -284,22 +302,18 @@ front_put :: proc "contextless" (m: ^Muxer) {
 	}
 	info := master_begin(m, INFO)
 	uint_put(m, TIMESTAMP_SCALE, 1_000_000)
-	if is_sized {
+	if m.is_measured {
 		uint_put(m, DURATION, transmute(u64)f64(m.measured.end_ms), 8)
+	} else if has_room {
+		void_put(m, 2 + 1 + 8)
 	}
 	bytes_put(m, MUXING_APP, "Ragnarok lib:mkv 1")
 	bytes_put(m, WRITING_APP, "Ragnarok lib:mkv 1")
 	master_end(m, info)
 
-	if is_sized {
+	if has_room {
 		place_put(m, places[1])
 	}
-	tracks := master_begin(m, TRACKS)
-	for &t, i in m.tracks[:m.track_count] {
-		track_put(m, &t, u64(i) + 1)
-	}
-	master_end(m, tracks)
-	buffer_flush(m)
 
 	// The next element is the one that this SeekPosition says.
 	place_put :: proc "contextless" (m: ^Muxer, place: int) {
@@ -308,6 +322,15 @@ front_put :: proc "contextless" (m: ^Muxer) {
 		uint_put(m, SEEK_POSITION, u64(end) - m.segment, 8)
 		m.fill = end
 	}
+}
+
+@(private)
+tracks_put :: proc "contextless" (m: ^Muxer) {
+	tracks := master_begin(m, TRACKS)
+	for &t, i in m.tracks[:m.track_count] {
+		track_put(m, &t, u64(i) + 1)
+	}
+	master_end(m, tracks)
 }
 
 @(private)
@@ -496,6 +519,15 @@ bytes_put :: proc "contextless" (m: ^Muxer, id: u32, bytes: string) {
 	id_put(m, id)
 	number_put(m, u64(len(bytes)), number_width_for(u64(len(bytes))))
 	m.fill += copy(m.buffer[m.fill:], bytes)
+}
+
+// Keeps room for another element of `size` bytes, its name and size included: 2 to 128. RFC 8794, 11.3.2
+@(private)
+void_put :: proc "contextless" (m: ^Muxer, size: int) {
+	id_put(m, VOID)
+	number_put(m, u64(size) - 2, 1)
+	intrinsics.mem_zero(raw_data(m.buffer[m.fill:]), size - 2)
+	m.fill += size - 2
 }
 
 // An element with others in it: what comes until master_end, which has to be told the same width of its size.
