@@ -64,6 +64,7 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 				g_words[words] = word
 				words += 1
 			}
+		case .Verb: // none here has any
 		}
 	}
 	if reader.pending != nil {

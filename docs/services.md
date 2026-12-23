@@ -298,14 +298,24 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 22 Tool & App Registry: `userspace/lib/tool`
 
 - **22.1 Separation:** Tools have no window and emit plain text; apps own a window (Architecture, "Tools vs. Apps").
-- **22.2 Single source of truth:** Each tool/app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities, and each app a `Category` for the launcher (`System`, `Utilities`, `Media`, `Games`; `Programs` is for those in `/programs` on other volumes).
-- **22.3 Tool kinds:** `Stream` (pipe filter in `tools`), `Builtin` (executed by the terminal/runner), and `Prompt` (interactive terminal state such as `cd`, `help`, `run`, `exit`).
+- **22.2 Single source of truth:** Each tool/app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities, or, for a tool that does several things, `verbs`: an `Entry` for each first word. Each app has a `Category` for the launcher (`System`, `Utilities`, `Media`, `Games`; `Programs` is for those in `/programs` on other volumes).
+- **22.3 Tool kinds:** `Stream` (between two pipes, in `tools` or in the `program` that the entry names), `Builtin` (executed by the terminal/runner), and `Prompt` (interactive terminal state such as `cd`, `help`, `run`, `exit`).
 - **22.4 Metadata, not authority:** Required capability flags tell runners what to request; they never bypass Security 3.1 or 3.14.
-- **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Tools with zero defined options treat leading `-` arguments as plain text.
+- **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`, but a path is always a word of its own), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Tools with zero defined options treat leading `-` arguments as plain text.
 - **22.6 Exhaustiveness:** Terminal dispatch maps the tool enum exhaustively so unregistered tools cannot compile and dead entries are caught at build time.
 - **22.7 Plain text output:** Tools never emit ANSI/color codes; presentation belongs to the terminal window (9.12).
-- **22.8 Fed vs. given arguments:** Registry marks whether a stream tool's file arguments are fed through stdin (`grep`, `sed`) or granted as confined filesystem connections (`patch`, `unzip`).
+- **22.8 Fed vs. given arguments:** Registry marks whether a stream tool's file arguments are fed through stdin (`grep`, `sed`) or granted as confined filesystem connections: `given` ones to read only, and those of the types `Output` and `Output_Folder` to write as well. A path behind an option, such as `-o <file>`, is always granted.
 - **22.9 File-or-folder apps:** Apps accepting either (like `play`) get an exact single-file or directory connection depending on what the path resolves to.
+- **22.10 Tools in programs of their own:** What only one tool needs, such as a decoder, stays out of `tools`. Such a tool has a line in `Id`, an entry with `program`, `nil` in `g_runners`, and its folder in `PROGRAMS`. `tool.open` checks its words against the entry and pairs each path with its connection; what it puts out, how it fails, and how it saves a file is the same code as in `tools`.
+
+```
+open       :: proc(start: ^ipc.Start) -> (id: Id, verb: string, operands: []Word)
+option     :: proc(name: string) -> (value: Word, given: bool)
+put        :: proc {put_bytes, put_string}
+save_begin :: proc(f: ^ipc.Files, path, name: string)
+fail       :: proc(parts: ..string) -> !
+finish     :: proc(code: u32 = 0) -> !
+```
 
 ## 23 File Browser: `userspace/programs/files`
 

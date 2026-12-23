@@ -1,7 +1,7 @@
 package tool
 
 // The registry itself. A new tool gets a line in Id and one here, and what runs it (`g_runners` in the
-// terminal, or `program_main` in tools) does not compile or run without it.
+// terminal, `program_main` in tools, or a program of its own) does not compile or run without it.
 
 Id :: enum u8 {
 	// Files
@@ -205,7 +205,7 @@ tools := [Id]Tool {
 	.Patch = {
 		name   = "patch",
 		about  = "change a file as a patch says",
-		args   = {{name = "file", type = .Path, given = true}, {name = "patch", type = .Path, count = .Optional}},
+		args   = {{name = "file", type = .Output}, {name = "patch", type = .Path, count = .Optional}},
 		kind   = .Stream,
 		grants = {.Read, .Write},
 	},
@@ -236,7 +236,7 @@ tools := [Id]Tool {
 		about  = "unpack a ZIP file into a folder",
 		args   = {
 			{name = "file", type = .Path, given = true},
-			{name = "folder", type = .Folder, count = .Optional, given = true},
+			{name = "folder", type = .Output_Folder, count = .Optional},
 		},
 		flags  = {{name = "l", about = "only list what is in it"}},
 		kind   = .Stream,

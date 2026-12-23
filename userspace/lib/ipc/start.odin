@@ -173,12 +173,14 @@ Request :: struct {
 	// a name in /PROGRAMS/. Or else it, and any argument, is a file that the caller can use: FILE_MARK,
 	// the number of its connection to a folder or that file, a colon, and the path from there. The
 	// program gets a connection to that file, and as the argument its whole path. The same with
-	// FOLDER_MARK for a folder. Security 3.3
+	// FOLDER_MARK for a folder, and with the other two for one that it can only read. Security 3.3
 	text:       [ARGS_BYTES_MOST]u8,
 }
 
-FILE_MARK   :: 1
-FOLDER_MARK :: 2
+FILE_MARK        :: 1
+FOLDER_MARK      :: 2
+FILE_READ_MARK   :: 3
+FOLDER_READ_MARK :: 4
 
 g_start: ^Start
 @(private)
@@ -370,16 +372,17 @@ run_begin :: proc "contextless" (flags: Run_Flags) {
 // Adds a word. False if there is no room, or if it could be taken for something else: an empty one ends a
 // program, a 0 ends a word, and a mark in front gives a file away.
 run_add :: proc "contextless" (parts: ..string) -> bool {
-	return len(parts) > 0 && parts[0] != "" && parts[0][0] > FOLDER_MARK && run_put(..parts)
+	return len(parts) > 0 && parts[0] != "" && parts[0][0] > FOLDER_READ_MARK && run_put(..parts)
 }
 
 // Adds a file, or a folder, that this program can use itself: a path below what it was given. The program
 // that starts can use it too, or is loaded from it if this is the first word.
-run_give :: proc "contextless" (f: ^Files, path: string, folder := false) -> bool {
+run_give :: proc "contextless" (f: ^Files, path: string, folder := false, read_only := false) -> bool {
 	number: [20]u8
-	return run_put("\x02" if folder else "\x01", fmt.format_u64(&number, u64(f.id)), ":", path)
+	mark := ("\x04" if folder else "\x03") if read_only else ("\x02" if folder else "\x01")
+	return run_put(mark, fmt.format_u64(&number, u64(f.id)), ":", path)
 }
-#assert(FILE_MARK == 1 && FOLDER_MARK == 2)
+#assert(FILE_MARK == 1 && FOLDER_MARK == 2 && FILE_READ_MARK == 3 && FOLDER_READ_MARK == 4)
 
 @(private)
 run_put :: proc "contextless" (parts: ..string) -> bool {

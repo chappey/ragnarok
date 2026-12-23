@@ -330,7 +330,7 @@ args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, 
 		if word == "" {
 			break
 		}
-		if word[0] == ipc.FILE_MARK || word[0] == ipc.FOLDER_MARK {
+		if word[0] >= ipc.FILE_MARK && word[0] <= ipc.FOLDER_READ_MARK {
 			if count == len(delegations) {
 				return 0, 0, .Refused
 			}
@@ -384,7 +384,8 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 	if at >= len(word) || word[at] != ':' {
 		return {}, .Refused
 	}
-	below, single := word[at + 1:], word[0] == ipc.FILE_MARK
+	below, single := word[at + 1:], word[0] == ipc.FILE_MARK || word[0] == ipc.FILE_READ_MARK
+	writable := word[0] == ipc.FILE_MARK || word[0] == ipc.FOLDER_MARK
 	for &link in g_links {
 		if link.id == 0 || u64(link.id) != id || link.client != caller || link.service != .Files {
 			continue
@@ -400,7 +401,7 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 			return {}, .Refused
 		}
 		count += copy(into[count:], below)
-		return {link.volume, single, link.writable, string(into[:count])}, .None
+		return {link.volume, single, link.writable && writable, string(into[:count])}, .None
 	}
 	return {}, .Refused
 }

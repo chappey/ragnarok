@@ -130,18 +130,30 @@ entry_put :: proc "contextless" (e: ^tool.Entry) {
 		json.object_end(w)
 	}
 	json.array_end(w)
+	if len(e.verbs) > 0 {
+		json.name(w, "verbs")
+		json.array_begin(w)
+		for &v in e.verbs {
+			json.object_begin(w)
+			entry_put(&v)
+			json.object_end(w)
+		}
+		json.array_end(w)
+	}
 }
 
 @(rodata)
 g_types := [tool.Type]string {
-	.Text    = "text",
-	.Literal = "this word",
-	.Number  = "number",
-	.Path    = "path",
-	.Folder  = "folder",
-	.Either  = "file or folder",
-	.Host    = "host",
-	.Url     = "url",
-	.Tool    = "tool",
-	.Program = "program",
+	.Text          = "text",
+	.Literal       = "this word",
+	.Number        = "number",
+	.Path          = "path",
+	.Folder        = "folder",
+	.Either        = "file or folder",
+	.Output        = "path of a file to write",
+	.Output_Folder = "folder to write to",
+	.Host          = "host",
+	.Url           = "url",
+	.Tool          = "tool",
+	.Program       = "program",
 }

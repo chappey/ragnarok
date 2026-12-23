@@ -112,7 +112,7 @@ unpack_begin :: proc "contextless" () {
 	ipc.run_add("tools")
 	ipc.run_add("unzip")
 	path, ok := path_join(ui.field_text(&g_archive_name))
-	ok = ok && ipc.run_give(f, path)
+	ok = ok && ipc.run_give(f, path, read_only = true)
 	if ok {
 		path, ok = path_join(ui.field_text(&g_unpack_name))
 		ok = ok && ipc.run_give(f, path, folder = true)

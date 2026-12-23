@@ -47,6 +47,131 @@ connect :: proc "contextless" (start: ^ipc.Start) {
 	g_pipes.output.file = 1
 }
 
+// -- The words, for a program of its own --
+
+Word :: struct {
+	text:  string,
+	files: ^ipc.Files, // of a file or folder: a connection to only that, where its path is ""
+}
+
+@(private)
+g_operands: [OPERANDS_MOST]Word
+@(private)
+g_options: [OPTIONS_MOST]struct {
+	using word: Word, // its value
+	given:      bool,
+}
+@(private)
+g_entry: ^Entry // of the verb, if there are any
+@(private)
+g_name: string // of the tool
+@(private)
+g_usage: [128]u8
+
+/*
+Instead of `connect`: reads all words as the registry has them, and ends the program if they do not fit. The
+operands come in their order, without the verb. A file or folder that is missing is only found out by
+.Open, and one that is no .Output cannot be written.
+*/
+open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operands: []Word) {
+	connect(start)
+	at := 0
+	name, _ := ipc.arg_next(&at)
+	known: bool
+	if id, known = tool_find(name); !known {
+		fail("no such tool")
+	}
+	g_entry, g_name = &tools[id], name
+	reader := Reader{entry = g_entry}
+	option: ^Word
+	files, count := 0, 0
+	for text in ipc.arg_next(&at) {
+		kind, type := word_read(&reader, text)
+		word := Word{text = text}
+		arg := arg_at(reader.entry, reader.operands - 1) if kind == .Operand else nil
+		if (kind == .Value && is_file(type)) || (arg != nil && is_given(arg^)) {
+			if files == g_file_count {
+				fail("a file is missing: ", text)
+			}
+			word.files = &g_files[files]
+			files += 1
+		}
+		switch kind {
+		case .Verb:    g_entry, verb = reader.entry, text
+		case .Unknown: usage_fail("does not know ", text)
+		case .Value:   option^ = word
+		case .Option:  option = option_take(text)
+		case .Operand:
+			if arg == nil || count == len(g_operands) {
+				usage_fail("does not need ", text)
+			}
+			g_operands[count] = word
+			count += 1
+		}
+	}
+	if reader.pending != nil {
+		usage_fail("needs a value behind ", reader.pending.name)
+	}
+	if len(g_entry.verbs) > 0 || count < args_least(g_entry) {
+		usage_fail("needs more words", "")
+	}
+	for f, i in g_entry.flags {
+		if f.needed && !g_options[i].given {
+			usage_fail("needs the option ", f.name)
+		}
+	}
+	return id, verb, g_operands[:count]
+}
+
+// What was given for an option, by its name without dashes.
+option :: proc "contextless" (name: string) -> (value: Word, given: bool) {
+	for f, i in g_entry.flags {
+		if f.name == name && i < len(g_options) {
+			return g_options[i].word, g_options[i].given
+		}
+	}
+	return
+}
+
+// Marks the options of a word, and returns where a value in the next word goes.
+@(private)
+option_take :: proc "contextless" (word: string) -> (value: ^Word) {
+	for f, i in g_entry.flags[:min(len(g_entry.flags), len(g_options))] {
+		o := &g_options[i]
+		if len(f.name) > 1 {
+			if word[2:] == f.name && word[1] == '-' {
+				o.given, value = true, &o.word
+			}
+			continue
+		}
+		if word[1] == '-' {
+			continue
+		}
+		if f.name == "n" && is_count(g_entry, word) {
+			o.given, o.text = true, word[1:]
+			return
+		}
+		for j in 1 ..< len(word) {
+			if word[j:j + 1] == f.name {
+				o.given = true
+				if f.value != "" {
+					o.text, value = word[j + 1:], &o.word
+				}
+				break
+			}
+			if other := flag_find(g_entry, word[j:j + 1]); other != nil && other.value != "" {
+				break // the rest is its value
+			}
+		}
+	}
+	return
+}
+
+// Ends the program with how it is used.
+usage_fail :: proc "contextless" (problem, about: string) -> ! {
+	fail(problem, about, ". Use: ", g_name, " " if g_entry.name != g_name else "", g_entry.name if g_entry.name != g_name else "", " ", usage(g_entry, g_usage[:]))
+}
+
 // -- Output --
 
 put :: proc {

@@ -195,7 +195,7 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 // Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
 // hear of those that it is fed.
 tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_files: bool) -> bool {
-	ipc.run_add("tools")
+	ipc.run_add(entry.program if entry.program != "" else "tools")
 	ipc.run_add(entry.name)
 	paths := 0
 	reader := tool.Reader{entry = entry}
@@ -203,16 +203,20 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 	for word in words[1:] {
 		kind, type := tool.word_read(&reader, word)
 		arg: tool.Arg
+		if kind == .Unknown && len(reader.entry.verbs) > 0 {
+			known = false
+			break
+		}
 		if kind == .Operand {
-			at := tool.arg_at(entry, reader.operands - 1)
+			at := tool.arg_at(reader.entry, reader.operands - 1)
 			if at == nil {
 				known = false
 				break
 			}
 			arg = at^
 		}
-		if arg.given {
-			run_path(word, type) or_return
+		if tool.is_given(arg) || (kind == .Value && tool.is_file(type)) {
+			run_path(word, type, read_only = type != .Output && type != .Output_Folder) or_return
 			continue
 		}
 		if kind != .Operand || type != .Path {
@@ -226,14 +230,15 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		g_paths[paths] = word
 		paths += 1
 	}
-	if next := tool.arg_at(entry, reader.operands); next != nil && next.given && next.type == .Folder && !g_folder_missing {
-		run_path("", .Folder) or_return // the current one
+	verb := reader.entry
+	if next := tool.arg_at(verb, reader.operands); next != nil && next.type == .Output_Folder && !g_folder_missing {
+		run_path("", .Output_Folder) or_return // the current one
 	}
 	// Whoever is fed nothing by name can still read the pipe, if there is one.
 	waits := paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given
-	if !known || reader.operands < tool.args_least(entry) || waits {
+	if !known || len(verb.verbs) > 0 || reader.operands < tool.args_least(verb) || waits {
 		buffer: [128]u8
-		return error_write("Usage: ", entry.name, " ", tool.usage(entry, buffer[:]), "\n")
+		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", tool.usage(verb, buffer[:]), "\n")
 	}
 	if !reads_files {
 		return true

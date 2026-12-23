@@ -78,11 +78,12 @@ command_help :: proc "contextless" (args: []string) {
 	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more.\n")
 }
 
-help_row :: proc "contextless" (entry: ^tool.Entry) {
+help_row :: proc "contextless" (entry: ^tool.Entry, before := "") {
 	buffer: [128]u8
 	usage := tool.usage(entry, buffer[:])
-	out_puts("  ", entry.name, " ", usage)
-	for _ in len(entry.name) + len(usage) ..< 36 {
+	space := " " if before != "" else ""
+	out_puts("  ", before, space, entry.name, " ", usage)
+	for _ in len(before) + len(space) + len(entry.name) + len(usage) ..< 36 {
 		out_putc(' ')
 	}
 	out_puts("  ", entry.about, "\n")
@@ -101,13 +102,10 @@ help_entry :: proc "contextless" (name: string) {
 		return
 	}
 	help_row(entry)
-	for flag in entry.flags {
-		start := "      -" if len(flag.name) == 1 else "      --"
-		out_puts(start, flag.name, " ", flag.value)
-		for _ in len(start) + len(flag.name) + len(flag.value) ..< 36 {
-			out_putc(' ')
-		}
-		out_puts("   ", flag.about, "\n")
+	flags_help(entry)
+	for &verb in entry.verbs {
+		help_row(&verb, entry.name)
+		flags_help(&verb)
 	}
 	separator := "  It needs "
 	for text, grant in tool.grant_names {
@@ -119,6 +117,17 @@ help_entry :: proc "contextless" (name: string) {
 	out_puts("\n" if grants != {} else "")
 }
 
+flags_help :: proc "contextless" (entry: ^tool.Entry) {
+	for flag in entry.flags {
+		start := "      -" if len(flag.name) == 1 else "      --"
+		out_puts(start, flag.name, " ", flag.value)
+		for _ in len(start) + len(flag.name) + len(flag.value) ..< 36 {
+			out_putc(' ')
+		}
+		out_puts("   ", flag.about, "\n")
+	}
+}
+
 // -- Programs --
 
 // A path, and not a word that was meant as a command.
@@ -127,18 +136,18 @@ is_program :: proc "contextless" (word: string) -> bool {
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.
-run_path :: proc "contextless" (word: string, type := tool.Type.Path) -> bool {
+run_path :: proc "contextless" (word: string, type := tool.Type.Path, read_only := false) -> bool {
 	@(static) p: Path
 	if !path_find(&p, word) {
 		return false
 	}
-	folder := type == .Folder
+	folder := tool.is_folder(type)
 	if type == .Either {
 		c := path_open(&p) or_return
 		folder = bool(c.is_directory)
 	}
 	f, path := files_of(&p)
-	return f != nil && (ipc.run_give(f, path, folder) || error_write("That is too long\n"))
+	return f != nil && (ipc.run_give(f, path, folder, read_only) || error_write("That is too long\n"))
 }
 
 run_program :: proc "contextless" (word: string) -> bool {

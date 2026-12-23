@@ -110,10 +110,17 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 	for word in t.words[1:] {
 		tool.word_read(&reader, word)
 	}
+	entry = reader.entry
 	if reader.pending == nil && !reader.plain && len(t.word) > 0 && t.word[0] == '-' && len(entry.flags) > 0 {
 		for flag in entry.flags {
 			dashes := "-" if len(flag.name) == 1 else "--"
 			way_add(t.word, ' ', dashes, flag.name)
+		}
+		return
+	}
+	if reader.pending == nil && len(entry.verbs) > 0 {
+		for verb in entry.verbs {
+			way_add(t.word, ' ', verb.name)
 		}
 		return
 	}
@@ -126,9 +133,9 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 	case .Text, .Number, .Host, .Url:
 	case .Literal: way_add(t.word, ' ', arg.name)
 	case .Tool:    names_find(t.word, only_streams = false)
-	case .Path, .Folder, .Either:
+	case .Path, .Folder, .Either, .Output, .Output_Folder:
 		// Only the first part of a line is fed files.
-		if !t.behind || (reader.pending == nil && arg.given) {
+		if !t.behind || reader.pending != nil || tool.is_given(arg^) {
 			return files_find(t.word, type)
 		}
 	case .Program: return files_find(t.word, type)
@@ -165,7 +172,7 @@ files_find :: proc "contextless" (word: string, type: tool.Type) -> (split: int)
 		}
 		c := f.channel
 		is_folder := bool(c.is_directory)
-		if type != .Folder || is_folder {
+		if !tool.is_folder(type) || is_folder {
 			way_add(word[split:], '/' if is_folder else ' ', string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]))
 		}
 	}
