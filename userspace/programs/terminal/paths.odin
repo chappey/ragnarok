@@ -48,7 +48,7 @@ files_of :: proc "contextless" (p: ^Path) -> (f: ^ipc.Files, below: string) {
 		error_write("No volume with that number, or none that can be read\n")
 	} else {
 		number: [20]u8
-		error_write("That was not given: ", ipc.format_u64(&number, u64(p.volume)), ":/", path_text(p), "\n")
+		error_write("That was not given: ", fmt.format_u64(&number, u64(p.volume)), ":/", path_text(p), "\n")
 	}
 	return
 }

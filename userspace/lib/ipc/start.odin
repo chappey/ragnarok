@@ -355,7 +355,7 @@ run_add :: proc "contextless" (parts: ..string) -> bool {
 // that starts can use it too, or is loaded from it if this is the first word.
 run_give :: proc "contextless" (f: ^Files, path: string, folder := false) -> bool {
 	number: [20]u8
-	return run_put("\x02" if folder else "\x01", format_u64(&number, u64(f.id)), ":", path)
+	return run_put("\x02" if folder else "\x01", fmt.format_u64(&number, u64(f.id)), ":", path)
 }
 #assert(FILE_MARK == 1 && FOLDER_MARK == 2)
 
@@ -406,8 +406,6 @@ exit :: proc "contextless" (parts: ..string) -> ! {
 	g_start.done = true
 	sys.thread_exit()
 }
-
-format_u64 :: fmt.format_u64 // the name that docs/program.md gives it
 
 name_text :: proc "contextless" (name: ^Name) -> string {
 	count := 0

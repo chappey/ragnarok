@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:tool"
 
@@ -93,7 +94,7 @@ save_finish :: proc "contextless" (name: string) {
 	keep := !g_failed && !g_cancelled
 	if check_status(save_end(keep), name) && keep {
 		buffer: [20]u8
-		show_puts("Saved ", ipc.format_u64(&buffer, g_saved_bytes), " bytes\n")
+		show_puts("Saved ", fmt.format_u64(&buffer, g_saved_bytes), " bytes\n")
 	} else {
 		show_puts("Nothing was saved\n")
 	}
@@ -134,7 +135,7 @@ command_ls :: proc "contextless" (args: []string) {
 	g_walk = {words = words[:max(count, 1)], within = within, folders = true, inside = true}
 	for walk_next(&g_walk) {
 		buffer: [20]u8
-		size := "dir" if g_walk.is_directory else ipc.format_u64(&buffer, g_walk.size)
+		size := "dir" if g_walk.is_directory else fmt.format_u64(&buffer, g_walk.size)
 		for _ in len(size) ..< 12 {
 			out_putc(' ')
 		}

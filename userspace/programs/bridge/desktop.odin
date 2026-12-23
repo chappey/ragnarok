@@ -1,5 +1,6 @@
 package bridge
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:json"
 import "lib:tool"
@@ -38,7 +39,7 @@ windows :: proc "contextless" (_: []json.Value) -> bool {
 
 window_put :: proc "contextless" (window: ^ipc.Desktop_Window) {
 	number: [20]u8
-	place := ipc.format_u64(&number, u64(window.workspace) + 1)
+	place := fmt.format_u64(&number, u64(window.workspace) + 1)
 	#partial switch window.workspace {
 	case .Scratchpad: place = "scratchpad"
 	case .Minimized:  place = "minimized"

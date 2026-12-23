@@ -4,6 +4,7 @@ The mixer: it has the sound card's ring to itself, and adds up what all programs
 package audio
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
@@ -76,7 +77,7 @@ stream_add :: proc "contextless" (m: ^ipc.Message) {
 volume_set :: proc "contextless" (percent: int) {
 	g_volume = min(percent, 100)
 	number: [20]u8
-	ipc.status_set(ipc.format_u64(&number, u64(g_volume)), "%")
+	ipc.status_set(fmt.format_u64(&number, u64(g_volume)), "%")
 }
 
 // Fills the ring as far as it should be, if anybody plays.

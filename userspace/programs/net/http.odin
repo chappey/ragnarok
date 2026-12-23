@@ -212,7 +212,7 @@ request_send :: proc "contextless" (r: ^Response, url: Url) {
 	if url.port != (443 if url.secure else 80) {
 		digits: [20]u8
 		write(r, ":")
-		write(r, ipc.format_u64(&digits, u64(url.port)))
+		write(r, fmt.format_u64(&digits, u64(url.port)))
 	}
 	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n")
 }

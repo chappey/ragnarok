@@ -1,7 +1,6 @@
 package net
 
 import "lib:fmt"
-import "lib:ipc"
 
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
 
@@ -11,7 +10,7 @@ put :: proc "contextless" (text: string) {
 
 put_number :: proc "contextless" (value: u64) {
 	digits: [20]u8
-	put(ipc.format_u64(&digits, value))
+	put(fmt.format_u64(&digits, value))
 }
 
 put_hex :: proc "contextless" (value: u16, digits_least := 1) {

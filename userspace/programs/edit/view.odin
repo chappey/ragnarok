@@ -1,6 +1,7 @@
 package edit
 
 import "lib:app"
+import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:theme"
@@ -146,7 +147,7 @@ line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, lexer:
 // So that it ends before the last column of the gutter. Only its last digits if there are more.
 put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
 	buffer: [20]u8
-	digits := ipc.format_u64(&buffer, u64(number))
+	digits := fmt.format_u64(&buffer, u64(number))
 	digits = digits[max(len(digits) - GUTTER + 1, 0):]
 	app.put(line, GUTTER - 1 - len(digits), digits, color)
 }
@@ -167,15 +168,15 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 	}
 	// On the right: the keys that wait for more, and where the cursor is. The rest has what is left.
 	buffers: [3][20]u8
-	number := ipc.format_u64(&buffers[0], u64(line_number(g_head) + 1))
-	column := ipc.format_u64(&buffers[1], u64(column_of(g_head) + 1))
+	number := fmt.format_u64(&buffers[0], u64(line_number(g_head) + 1))
+	column := fmt.format_u64(&buffers[1], u64(column_of(g_head) + 1))
 	place := len(line) - len(number) - len(column) - 2
 	if place <= x + 12 {
 		return
 	}
 	app.put(line, app.put(line, app.put(line, place, number, theme.FG), ":", theme.MUTED_HI), column, theme.FG)
 	place -= 10
-	waiting := app.put(line, place, ipc.format_u64(&buffers[2], u64(g_times)), theme.WARN) if g_times > 0 else place
+	waiting := app.put(line, place, fmt.format_u64(&buffers[2], u64(g_times)), theme.WARN) if g_times > 0 else place
 	if g_pending > ' ' {
 		app.put(line, waiting, string(([^]u8)(&g_pending)[:1]), theme.WARN)
 	}

@@ -1,5 +1,6 @@
 package bridge
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:json"
 import "lib:tool"
@@ -86,7 +87,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 		}
 		number: [20]u8
 		path: [24]u8
-		n := copy(path[:], ipc.format_u64(&number, u64(f.volume)))
+		n := copy(path[:], fmt.format_u64(&number, u64(f.volume)))
 		n += copy(path[n:], ":/")
 		json.object_begin(w)
 		text_put("path", string(path[:n]))

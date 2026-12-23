@@ -268,7 +268,7 @@ args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, 
 			}
 			d := delegation_find(parent, word, path[:]) or_return
 			digits: [20]u8
-			used += copy(args[used:], ipc.format_u64(&digits, u64(g_volumes[d.volume].number)))
+			used += copy(args[used:], fmt.format_u64(&digits, u64(g_volumes[d.volume].number)))
 			used += copy(args[used:], ":/")
 			start := used
 			used += copy(args[used:], d.path)

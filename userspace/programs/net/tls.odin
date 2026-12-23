@@ -6,7 +6,7 @@ import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
 import "lib:crypto/kem"
-import "lib:ipc"
+import "lib:fmt"
 
 // TLS 1.3 for a client that talks to one server at a time. RFC 8446, with X25519, alone and with
 // ML-KEM-768 (RFC 10024), AES-GCM and ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
@@ -416,7 +416,7 @@ alert_in :: proc "contextless" (data: []u8) {
 	n := copy(text[:], "The server ends TLS with alert ")
 	code := data[1] if len(data) == 2 else 0
 	digits: [20]u8
-	n += copy(text[n:], ipc.format_u64(&digits, u64(code)))
+	n += copy(text[n:], fmt.format_u64(&digits, u64(code)))
 	t.problem = string(text[:n])
 	if len(data) == 2 && data[1] == u8(Alert.Old_Version) {
 		t.problem = "The server only knows an older TLS"

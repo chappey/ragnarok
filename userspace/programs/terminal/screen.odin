@@ -108,7 +108,7 @@ out_text :: proc "contextless" (text: []u8) {
 
 out_u64 :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	text := ipc.format_u64(&buffer, value)
+	text := fmt.format_u64(&buffer, value)
 	for _ in len(text) ..< width {
 		out_putc(' ')
 	}

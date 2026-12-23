@@ -1,5 +1,6 @@
 package net
 
+import "lib:fmt"
 import "lib:ipc"
 
 import "base:intrinsics"
@@ -197,7 +198,7 @@ address_set :: proc "contextless" (lease: V4) {
 	digits: [4][20]u8
 	numbers: [4]string
 	for byte, i in lease.address {
-		numbers[i] = ipc.format_u64(&digits[i], u64(byte))
+		numbers[i] = fmt.format_u64(&digits[i], u64(byte))
 	}
 	ipc.status_set(numbers[0], ".", numbers[1], ".", numbers[2], ".", numbers[3])
 }

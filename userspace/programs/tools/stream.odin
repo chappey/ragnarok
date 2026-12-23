@@ -1,6 +1,7 @@
 package tools
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
@@ -188,7 +189,7 @@ put_line :: proc "contextless" (text: []u8, whole := true) {
 
 put_number :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	digits := ipc.format_u64(&buffer, value)
+	digits := fmt.format_u64(&buffer, value)
 	for _ in len(digits) ..< width {
 		put(" ")
 	}

@@ -78,7 +78,7 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 	@(static) full: [2 * PATH_MOST + 32]u8
 	folder := &app.g_folders[at]
 	digits: [20]u8
-	count := copy(full[:], ipc.format_u64(&digits, u64(folder.files.volume)))
+	count := copy(full[:], fmt.format_u64(&digits, u64(folder.files.volume)))
 	count += copy(full[count:], ":/")
 	root := string(folder.root[:folder.root_count])
 	count += copy(full[count:], root)

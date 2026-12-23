@@ -207,7 +207,7 @@ choose :: proc "contextless" () {
 		}
 	case .Windows:
 		digits: [20]u8
-		ipc.status_set("window ", ipc.format_u64(&digits, u64(item.number)))
+		ipc.status_set("window ", fmt.format_u64(&digits, u64(item.number)))
 	case .Power:
 		ipc.status_set("restart" if name == "Restart" else "poweroff")
 	}

@@ -191,7 +191,7 @@ arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why
 g_start.code = 1                                          a code for whoever started it; 0 without, 2 if it failed without one
 status_set (parts..)                                      a word for whoever started it, up to 160 bytes
-format_u64 (&buffer, value) -> string                     buffer: [20]u8
+fmt.format_u64 (&buffer, value) -> string                 buffer: [20]u8, from lib:fmt
 ```
 
 - **6.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.

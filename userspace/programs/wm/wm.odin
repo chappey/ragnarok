@@ -6,6 +6,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:keys"
@@ -334,7 +335,7 @@ windows_add :: proc "contextless" () {
 			c = c if c >= ' ' && c <= '~' else '?'
 		}
 		number: [20]u8
-		ipc.run_add(ipc.format_u64(&number, u64(w.id)), " ", string(title[:count]))
+		ipc.run_add(fmt.format_u64(&number, u64(w.id)), " ", string(title[:count]))
 	}
 }
 
@@ -365,7 +366,7 @@ launcher_response :: proc "contextless" (text: string) {
 	case "window":
 		for w, i in g_windows {
 			number: [20]u8
-			if w.shared != nil && i != g_overlay && ipc.format_u64(&number, u64(w.id)) == rest {
+			if w.shared != nil && i != g_overlay && fmt.format_u64(&number, u64(w.id)) == rest {
 				workspace_switch(g_where[i])
 				focus(i)
 			}

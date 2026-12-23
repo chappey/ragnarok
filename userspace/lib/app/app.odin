@@ -6,6 +6,7 @@ as text, and shows a grid of characters. It keeps the state of the one window. d
 package app
 
 import "lib:draw"
+import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:keys"
@@ -200,7 +201,7 @@ put :: proc "contextless" (cells: []font.Cell, column: int, text: string, color 
 
 put_number :: proc "contextless" (cells: []font.Cell, column: int, value: u64, width := 0, color := theme.FG) -> int {
 	buffer: [20]u8
-	digits := ipc.format_u64(&buffer, value)
+	digits := fmt.format_u64(&buffer, value)
 	return font.grid_put(cells, column + max(width - len(digits), 0), digits, color)
 }
 
