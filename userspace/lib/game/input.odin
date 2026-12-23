@@ -32,6 +32,7 @@ Button :: enum u8 {
 g_input: struct {
 	down, pressed, released: [256]bool,
 	pointer:                 [2]int, // in the window
+	motion:                  [2]int,
 	wheel:                   int,
 }
 
@@ -40,6 +41,7 @@ g_input: struct {
 g_coming: struct {
 	down, pressed: [256]bool,
 	pointer:       [2]int,
+	motion:        [2]int,
 	wheel:         int,
 }
 
@@ -99,6 +101,19 @@ pointer :: proc "contextless" () -> math.Vector2 {
 	return at * {f32(g_canvas.width) / f32(place.w), f32(g_canvas.height) / f32(place.h)}
 }
 
+// Asks to hold the mouse, for a game that looks around with it, or lets go of it. Call it as often as you like. The
+// user can always take the mouse back with Super, and gives it by a key or a click in the window (Services 5.15).
+mouse_capture :: proc "contextless" (wish: bool) {
+	if ipc.g_window != nil {
+		ipc.mouse_capture(wish)
+	}
+}
+
+// How far the mouse moved in this tick, right and down, in its own steps. Only while the window holds it.
+motion :: proc "contextless" () -> [2]int {
+	return g_input.motion
+}
+
 // Lines in this tick, up is positive
 wheel :: proc "contextless" () -> int {
 	return g_input.wheel
@@ -119,8 +134,9 @@ events_take :: proc "contextless" () {
 				input_set(BUTTONS_AT + event.code, event.down)
 			}
 			g_coming.pointer = {int(event.x), int(event.y)}
-		case .Motion: g_coming.pointer = {int(event.x), int(event.y)}
-		case .Wheel:  g_coming.wheel += int(event.y)
+		case .Motion:          g_coming.pointer = {int(event.x), int(event.y)}
+		case .Motion_Relative: g_coming.motion += {int(event.x), int(event.y)}
+		case .Wheel:           g_coming.wheel += int(event.y)
 		case .Focus:
 			if is_paused() { // the time meanwhile does not count
 				g_from_us, g_passed = ipc.now_us(), 0
@@ -150,6 +166,6 @@ input_take :: proc "contextless" () {
 		g_input.pressed[code] = g_coming.pressed[code]
 		g_input.released[code] = was && !down
 	}
-	g_input.pointer, g_input.wheel = g_coming.pointer, g_coming.wheel
-	g_coming.pressed, g_coming.wheel = {}, 0
+	g_input.pointer, g_input.motion, g_input.wheel = g_coming.pointer, g_coming.motion, g_coming.wheel
+	g_coming.pressed, g_coming.motion, g_coming.wheel = {}, {}, 0
 }

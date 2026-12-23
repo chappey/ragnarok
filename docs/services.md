@@ -78,6 +78,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **5.12** Colors and distances are in `userspace/lib/theme`, and nowhere else.
 - **5.13** Left out: animation, transparency, windows that float, settings.
 - **5.14** It counts what its work costs: the frames, their pixels, how long it took to put the last one together and the longest one, and how long the card took. Each program counts its own pictures in its `Window`, in the same way for all as `lib:app` does it, and that is the word of the program. `perf` prints all of this, with the time the cores were idle and the interrupts, as plain rows for people and scripts alike. What a key costs is the difference between two of these, if `frames` rose by one in between: the clock in the bar draws one each second. The counters are memory that whoever has the telemetry can read (Security 3.15). They wake nobody, so looking does not change what is seen.
+- **5.15** A program can ask to hold the mouse, by `captures` in its `Window`. That is a wish and not a request: it stays until the program takes it back, and gets no response. While it holds, no pointer is seen, its place stays as it was, and motion comes as `Motion_Relative`, by how much and not where to, also past the edges of the screen. It holds only in the window with the keys, and only once the user has pressed a key or a button there, so that a pointer on its way elsewhere is not caught. Super ends it, and so does all that takes the keys away. Then the next key or click in the window begins it again.
 
 ## 6 Sound: `audio`
 
@@ -426,7 +427,8 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **31.4** What the keys and the mouse did is taken in at the start of a tick and stays the same during it. A press is seen by exactly one tick, and the key is down for that one at least, even if it went up before.
 - **31.5** The game pauses while another window or a menu has the keys (5.2), unless `runs_unseen` is set. No key is down after that, and the time does not count.
 - **31.6** `sound_play` mixes up to 16 sounds, each with a volume, a place between left and right, and a speed; for a 17th the oldest one stops. `music_play` takes a procedure that makes frames when they are needed. `next` mixes 100 ms ahead, and wakes up for that by itself. While the game pauses it is silent.
-- **31.7** Left out so far: holding on to the mouse, gamepads.
+- **31.7** `mouse_capture` asks to hold the mouse (5.15), and `motion` is how far it moved in a tick. Call it with what is wanted now, in every tick if that is easiest: only a change is told.
+- **31.8** Left out so far: gamepads.
 
 ## 32 DOOM: `userspace/programs/doom`
 
@@ -439,4 +441,4 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **32.7** Keys: the arrows and `W A S D` move, Shift runs, Alt with the arrows steps aside, Control or the left button fires, Space or `E` opens and pushes, `1` to `7` pick a weapon, Tab shows the map, and Escape the menu.
 - **32.8** A saved game, `doom1.sav` to `doom6.sav`, is what changes in a level as it is in memory, which works because none of it is a pointer. It has a sum of itself, of the WAD and of the shape of the data, and one that does not fit is refused.
 - **32.9** Music is made by 18 voices of frequency modulation, as on an AdLib card, from the instruments in the WAD.
-- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, par times, a smaller view, and turning with the mouse, for which a window would have to hold on to it.
+- **32.10** Left out: the levels of DOOM 2, WADs that change another one (`PWAD`), demos, playing together, par times, a smaller view, and turning with the mouse.

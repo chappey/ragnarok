@@ -32,6 +32,7 @@ g_overlay := -1 // the window above the tiles, if there is one
 g_typing: keys.State // which modifiers are down, and text for menus
 g_pointer: [2]int
 g_held: int // mouse buttons that are down
+g_engaged := -1 // the window with the keys, once the user has pressed one or clicked in it. Super ends that
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -65,6 +66,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				window_look(&w, i)
 			}
 		}
+		pointer_look()
 		if bar_draw() {
 			dirty_add(g_bar)
 		}
@@ -195,6 +197,9 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 
 window_remove :: proc "contextless" (i: int) {
 	w := &g_windows[i]
+	if i == g_engaged {
+		g_engaged = -1
+	}
 	if i == g_overlay {
 		g_overlay = -1
 		focus_enter()
@@ -383,6 +388,14 @@ key_window :: proc "contextless" () -> int {
 	return g_overlay if g_overlay >= 0 else focused()
 }
 
+// The window that holds the mouse, or -1. It asks for that, and the user has turned to it: a pointer that only comes
+// by is not caught. Services 5.15
+captor :: proc "contextless" () -> int {
+	w := key_window()
+	holds := w >= 0 && w == g_engaged && g_menu == .None && bool(intrinsics.volatile_load(&g_windows[w].shared.captures))
+	return w if holds else -1
+}
+
 send :: proc "contextless" (w: int, event: ipc.Event) {
 	if w >= 0 {
 		g_windows[w].touched |= event.down // of a key or button
@@ -395,7 +408,7 @@ send :: proc "contextless" (w: int, event: ipc.Event) {
 send_pointer :: proc "contextless" (event: ipc.Event) {
 	event := event
 	w := key_window()
-	if w < 0 || (g_held == 0 && event.kind != .Button && window_at(g_pointer) != w) {
+	if w < 0 || (g_held == 0 && event.kind != .Button && window_at(g_pointer) != w && captor() != w) {
 		return
 	}
 	if event.kind != .Wheel {
@@ -433,6 +446,7 @@ focus :: proc "contextless" (w: int) {
 }
 
 focus_leave :: proc "contextless" () {
+	g_engaged = -1
 	send(key_window(), {kind = .Blur})
 }
 

@@ -48,6 +48,11 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		c := keys.text(&g_typing, event.code, event.down, ipc.now_us())
+		if g_typing.modifiers & SUPER != 0 {
+			g_engaged = -1
+		} else if event.down && g_menu == .None {
+			g_engaged = key_window()
+		}
 		if g_menu != .None {
 			menu_key(c, event.code if event.down else 0)
 			return
@@ -55,6 +60,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		g_typing.repeat_us = 0
 		send(key_window(), event)
 	case .Motion:
+		if w := captor(); w >= 0 {
+			send(w, {kind = .Motion_Relative, x = event.x, y = event.y})
+			return
+		}
 		pointer_move({g_pointer.x + int(event.x), g_pointer.y + int(event.y)})
 		if g_menu != .None {
 			menu_pointer(event)
@@ -70,12 +79,15 @@ handle :: proc "contextless" (event: ipc.Event) {
 			menu_pointer(event)
 			return
 		}
-		if event.down {
+		if event.down && captor() < 0 {
 			bar_click(g_pointer)
+			if w := key_window(); w >= 0 && w == window_at(g_pointer) && g_typing.modifiers & SUPER == 0 {
+				g_engaged = w
+			}
 		}
 		send_pointer(event)
 	case .Wheel:
-		if draw.contains(volume_place(), g_pointer) {
+		if captor() < 0 && draw.contains(volume_place(), g_pointer) {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu != .None {
 			menu_pointer(event)

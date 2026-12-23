@@ -14,6 +14,7 @@ Event_Kind :: enum u8 {
 	Key, // `code` is a HID usage
 	Button, // `code` is its number, x and y where the pointer is
 	Motion, // to where the pointer is now
+	Motion_Relative, // by that much, while the window holds the mouse, see mouse_capture
 	Wheel, // y lines up
 	Focus, // the keys come here from now on
 	Blur, // the keys go elsewhere now, so none is down any more
@@ -58,6 +59,7 @@ Window :: struct #align (4096) {
 	copies:        u32, // rises when `copied` has something new for the clipboard
 	copied:        Clip,
 	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
+	captures:      b32, // it would like to hold the mouse, see mouse_capture
 	using cost:    Cost, // see window_drawn
 }
 
@@ -207,7 +209,8 @@ g_window_pages: u64
 @(private)
 g_window_pixels: int // that fit
 
-// Takes the window, or more memory for the same one: then only its title stays, and all is drawn anew.
+// Takes the window, or more memory for the same one: then only its title and its wish for the mouse stay, and all is
+// drawn anew.
 window_open :: proc "contextless" (m: ^Message) {
 	new := connect(Window, m)
 	if old := g_window; old != nil {
@@ -215,7 +218,7 @@ window_open :: proc "contextless" (m: ^Message) {
 			connection_drop(m)
 			return
 		}
-		new.title, new.title_count = old.title, old.title_count
+		new.title, new.title_count, new.captures = old.title, old.title_count, old.captures
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
@@ -295,6 +298,16 @@ ascii_fold :: proc "contextless" (r: rune) -> u8 {
 	case 'ý', 'ÿ':    return 'y'
 	}
 	return '?'
+}
+
+// Asks to hold the mouse, or lets go of it: no pointer is seen then, and the mouse tells by how much it moved instead
+// of where it is. That is a wish, which stays. It holds from a key or a click in the window until the user presses
+// Super or the keys go elsewhere, and there is nothing to be told: a Motion_Relative only comes while it holds.
+mouse_capture :: proc "contextless" (wish: bool) {
+	if bool(g_window.captures) != wish {
+		intrinsics.volatile_store(&g_window.captures, b32(wish))
+		sys.event_raise(g_window_peer)
+	}
 }
 
 // Offers text to the clipboard.

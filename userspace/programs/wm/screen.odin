@@ -97,6 +97,8 @@ flush_look :: proc "contextless" () {
 
 // -- The pointer: the card draws it above everything, or else we do --
 
+g_pointer_hidden: bool // a window holds the mouse
+
 @(rodata)
 g_arrow := [?]string{
 	"#",
@@ -124,11 +126,20 @@ pointer_rect :: proc "contextless" (at: [2]int) -> Rect {
 	return {at.x, at.y, ARROW_WIDTH * pointer_scale(), len(g_arrow) * pointer_scale()}
 }
 
+// Hides the pointer as a window begins to hold the mouse, and shows it again in the same place.
+pointer_look :: proc "contextless" () {
+	if hidden := captor() >= 0; hidden != g_pointer_hidden {
+		g_pointer_hidden = hidden
+		dirty_add(pointer_rect(g_pointer)) // for where we draw it
+		pointer_shape()
+	}
+}
+
 // A pixel of the pointer, from its top left.
 pointer_pixel :: proc "contextless" (x, y: int) -> (color: u32, there: bool) {
 	row := y / pointer_scale()
 	column := x / pointer_scale()
-	if row >= len(g_arrow) || column >= len(g_arrow[row]) || g_arrow[row][column] == ' ' {
+	if g_pointer_hidden || row >= len(g_arrow) || column >= len(g_arrow[row]) || g_arrow[row][column] == ' ' {
 		return
 	}
 	return theme.WHITE if g_arrow[row][column] == '.' else 0, true
