@@ -50,7 +50,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 
 title_open :: proc "contextless" () {
 	g_state, g_title_ticks = .Title, 0
-	music_start("D_INTRO")
+	music_start("D_INTRO", repeats = false)
 }
 
 game_begin :: proc "contextless" (episode, map_number: int, skill: Skill) {

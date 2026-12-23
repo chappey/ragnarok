@@ -66,6 +66,8 @@ Note :: struct {
 @(private="file")
 g_song: []u8
 @(private="file")
+g_song_repeats: bool
+@(private="file")
 g_song_at: int
 @(private="file")
 g_wait: int // clocks until the next event
@@ -89,8 +91,8 @@ music_open :: proc "contextless" () {
 	}
 }
 
-// From its beginning, again and again. One that is not there is silence.
-music_start :: proc "contextless" (name: string) {
+// From its beginning, and again and again if it repeats. One that is not there is silence.
+music_start :: proc "contextless" (name: string, repeats := true) {
 	g_song = nil
 	chip_reset()
 	for &note in g_notes {
@@ -110,7 +112,7 @@ music_start :: proc "contextless" (name: string) {
 		game.music_play(nil)
 		return
 	}
-	g_song = lump.bytes[start:]
+	g_song, g_song_repeats = lump.bytes[start:], repeats
 	g_song_at, g_wait, g_frames_left, g_clock_rest = 0, 0, 0, 0
 	music_volume_set()
 }
@@ -146,15 +148,30 @@ song_byte :: proc "contextless" () -> u8 {
 	return g_song[g_song_at - 1]
 }
 
+// What still sounds of one that does not repeat fades away.
+@(private="file")
+song_end :: proc "contextless" () {
+	g_song_at = 0
+	if !g_song_repeats {
+		g_song = nil
+		for number in 0 ..< i32(len(g_channels)) {
+			channel_silence(number)
+		}
+	}
+}
+
 @(private="file")
 clock_tick :: proc "contextless" () {
+	if len(g_song) == 0 {
+		return // it is over
+	}
 	if g_wait > 0 {
 		g_wait -= 1
 		return
 	}
 	for _ in 0 ..< 1000 { // more at once is not music
 		if g_song_at >= len(g_song) {
-			g_song_at = 0
+			song_end()
 			return
 		}
 		event := song_byte()
@@ -196,7 +213,7 @@ clock_tick :: proc "contextless" () {
 				}
 			}
 		case 6:
-			g_song_at = 0
+			song_end()
 			return
 		case 7: song_byte()
 		}

@@ -445,5 +445,5 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **32.6 Geometry:** Front-to-back BSP wall traversal with column-by-column floor/ceiling spans; movement tests against level linedefs directly without using the blockmap.
 - **32.7 Controls:** Arrows / `WASD` move, `Shift` run, `Alt`+arrows strafe, `Ctrl` / LMB fire, `Space` / `E` use, `1`–`7` weapons, `Tab` automap, `Escape` menu. Captures mouse for turning during gameplay and releases it in menus (5.15).
 - **32.8 Save games:** `doom1.sav`–`doom6.sav` dump mutable level state directly as flat pointer-free POD structs, tagged with checksums of the save data, WAD, and struct layout.
-- **32.9 Audio:** 18-voice FM synthesizer (AdLib-style) driven by the WAD's `GENMIDI` instrument bank.
+- **32.9 Audio:** 18-voice FM synthesizer (AdLib-style) driven by the WAD's `GENMIDI` instrument bank. Songs repeat, but the one of the title plays once each time the title opens.
 - **32.10 Left out:** DOOM 2 levels, PWADs, demo playback, multiplayer, par times, shrinking viewport, and mouse forward/back movement.
