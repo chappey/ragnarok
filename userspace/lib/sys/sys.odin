@@ -49,12 +49,6 @@ call :: proc "contextless" (number: Call, a: u64 = 0, b: u64 = 0, c: u64 = 0) ->
 	return syscall(u64(number), a, b, c)
 }
 
-@(link_prefix="sys_")
-foreign {
-	// Copies a row of pixels to where it does not overlap. Many times faster than what `copy` becomes here.
-	pixels_copy :: proc "c" (to, from: [^]u32, count: int) ---
-}
-
 @(private)
 handle_or_error :: proc "contextless" (result: i64) -> (Handle, Error) {
 	if result < 0 {
