@@ -308,6 +308,8 @@ decode :: proc "contextless" (data: []u8, bits: uint, f: ^Poly) {
 			at += 1
 		}
 		value := held & (1 << bits - 1)
+		// Else the compiler sees that a number of one bit is 0 or 1 and jumps on it, and those are the secret message.
+		value = intrinsics.volatile_load(&value)
 		held >>= bits
 		count -= bits
 		c = u16((value * Q + 1 << (bits - 1)) >> bits) if bits < 12 else reduce_once(u16(value))
