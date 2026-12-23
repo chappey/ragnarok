@@ -350,10 +350,10 @@ tools := [Id]Tool {
 	},
 	.Pdf = {
 		name    = "pdf",
-		about   = "read what is in a PDF",
+		about   = "read what is in a PDF, and draw its pages",
 		program = "pdf",
 		kind    = .Stream,
-		grants  = {.Read},
+		grants  = {.Read, .Write},
 		verbs   = {
 			{name = "info", about = "title, pages, and their size", args = {{name = "file", type = .Path, given = true}}},
 			{name = "toc", about = "the table of contents, with the number of each page", args = {{name = "file", type = .Path, given = true}}},
@@ -361,6 +361,12 @@ tools := [Id]Tool {
 				name  = "text",
 				about = "the text of all pages, or of some, such as 3 or 2-5",
 				args  = {{name = "file", type = .Path, given = true}, {name = "pages", type = .Text, count = .Optional}},
+			},
+			{
+				name  = "render",
+				about = "a page as a PNG picture",
+				args  = {{name = "file", type = .Path, given = true}, {name = "page", type = .Number}},
+				flags = {{name = "dpi", about = "pixels per inch, 150 if not given", value = "number", type = .Number}, IMG_OUT},
 			},
 		},
 	},

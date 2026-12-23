@@ -1,7 +1,9 @@
 // What is in a PDF, for the prompt, a pipe, and the bridge. Services 55
 package pdf
 
+import "lib:draw"
 import "lib:fmt"
+import "lib:image"
 import "lib:ipc"
 import "lib:pdf"
 import "lib:tool"
@@ -9,7 +11,12 @@ import "lib:tool"
 FILE_BYTES_MOST :: 72 << 20 // our choice. The rest of our 128 MiB is for the tables of such a file, and the text
 CHARS_MOST      :: 1 << 18 // our choice, of one page
 
+BAND_BYTES      :: 12 << 20 // our choice, of a picture. A4 at 150 dpi is less
+DPI             :: 150
+DPI_MOST        :: 1200
+
 g_document: pdf.Document
+g_file_bytes: int
 g_name: string
 g_buffer: [4096]u8 // for one line
 
@@ -21,6 +28,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case "info": info_put()
 	case "toc":  outline_put()
 	case "text": text_put(words[1].text if len(words) > 1 else "")
+	case "render": page_save(words[1].text)
 	}
 	tool.finish()
 }
@@ -35,6 +43,7 @@ file_open :: proc "contextless" (word: tool.Word) {
 		tool.fail(g_name, ": ", pdf.error_text(.Too_Large))
 	}
 	bytes := ipc.memory_new(max(int(size), 1))[:size]
+	g_file_bytes = int(size)
 	count, error := ipc.fs_load(word.files, bytes)
 	if error != .None {
 		tool.fail(g_name, ": ", ipc.fs_error_text(error))
@@ -173,6 +182,63 @@ text_put :: proc "contextless" (range: string) {
 			tool.fail(g_name, ": page ", fmt.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
 		}
 	}
+}
+
+// -- render --
+
+// A page of any size, in bands that are drawn one after the other, so that the picture is never in memory as a whole.
+page_save :: proc "contextless" (word: string) {
+	out, _ := tool.option("o")
+	if !fmt.ends_fold(out.text, ".png") {
+		tool.fail(out.text, ": the name has to end in .png")
+	}
+	dpi := u64(DPI)
+	if value, given := tool.option("dpi"); given {
+		digits: int
+		dpi, digits = fmt.read_u64(value.text)
+		if digits != len(value.text) || dpi < 1 || dpi > DPI_MOST {
+			tool.fail("--dpi goes from 1 to 1200, not to ", value.text)
+		}
+	}
+	_, digits := fmt.read_u64(word)
+	if digits != len(word) {
+		tool.fail("no page: ", word)
+	}
+	page, _ := pages_read(word)
+
+	scale := f32(dpi) / 72
+	size := pdf.page_size(&g_document, page) * scale
+	if size.x > image.SIDE_MOST || size.y > image.SIDE_MOST {
+		tool.fail(g_name, ": the picture would be too large, so take a lower --dpi")
+	}
+	width, height := max(int(size.x + 0.5), 1), max(int(size.y + 0.5), 1)
+	rows := min(BAND_BYTES / (width * size_of(u32)), height)
+	pixels := ([^]u32)(ipc.memory_new(rows * width * size_of(u32)))
+	bytes := pdf.RENDER_BYTES_GOOD if g_file_bytes < FILE_BYTES_MOST / 2 else pdf.RENDER_BYTES_LEAST
+	memory := ipc.memory_new(bytes)[:bytes]
+	encoder := (^image.Encoder)(ipc.memory_new(size_of(image.Encoder)))
+	fonts := pdf.Fonts{ipc.font_request(.Sans), ipc.font_request(.Serif), ipc.font_request(.Mono)}
+	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+		tool.save_put(bytes) // which ends the program if it fails
+		return true
+	}
+	tool.save_begin(out.files, "", out.text)
+	image.png_begin(encoder, width, height, put)
+	for from := 0; from < height; from += rows {
+		count := min(rows, height - from)
+		if error := pdf.page_render(&g_document, page, draw.surface(pixels, width, width, count), {0, -from}, scale, &fonts, memory); error != .None {
+			tool.save_forget()
+			tool.fail(g_name, ": page ", word, ": ", pdf.error_text(error))
+		}
+		for y in 0 ..< count {
+			image.png_row(encoder, pixels[y * width:][:width])
+		}
+	}
+	if !image.png_end(encoder) {
+		tool.save_forget()
+		tool.fail(out.text, ": it could not be written")
+	}
+	tool.save_keep()
 }
 
 // "3", "2-5", "7-" or nothing for all, from 1 on.
