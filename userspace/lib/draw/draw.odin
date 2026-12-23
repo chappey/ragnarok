@@ -54,6 +54,14 @@ blit :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, r
 	there.x += x - part.x
 	there.y += y - part.y
 	r := intersect(intersect(whole, there), to.clip)
+	if radius <= 0 {
+		for row in r.y ..< r.y + r.h {
+			source := from.pixels[(row - y + part.y) * from.pitch + r.x - x + part.x:]
+			target := to.pixels[row * to.pitch + r.x:]
+			intrinsics.mem_copy_non_overlapping(target, source, r.w * size_of(u32))
+		}
+		return
+	}
 	for row in r.y ..< r.y + r.h {
 		source := from.pixels[(row - y + part.y) * from.pitch + r.x - x + part.x:]
 		target := to.pixels[row * to.pitch + r.x:]
@@ -61,11 +69,13 @@ blit :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, r
 		if end > first {
 			intrinsics.mem_copy_non_overlapping(&target[first - r.x], &source[first - r.x], (end - first) * size_of(u32))
 		}
-		for column in r.x ..< r.x + r.w {
-			if column < first || column >= end {
-				pixel := &target[column - r.x]
-				pixel^ = blend(pixel^, source[column - r.x], cover(whole, column, row, radius))
-			}
+		for column in r.x ..< first {
+			pixel := &target[column - r.x]
+			pixel^ = blend(pixel^, source[column - r.x], cover(whole, column, row, radius))
+		}
+		for column in end ..< r.x + r.w {
+			pixel := &target[column - r.x]
+			pixel^ = blend(pixel^, source[column - r.x], cover(whole, column, row, radius))
 		}
 	}
 }
@@ -76,8 +86,14 @@ rounded_rect :: proc "contextless" (to: Surface, r: Rect, radius: int, color: u3
 	for y in part.y ..< part.y + part.h {
 		row := to.pixels[y * to.pitch:]
 		first, end := straight(r, part, y, radius)
-		for x in part.x ..< part.x + part.w {
-			row[x] = color if x >= first && x < end else blend(row[x], color, cover(r, x, y, radius))
+		for x in part.x ..< first {
+			row[x] = blend(row[x], color, cover(r, x, y, radius))
+		}
+		for &pixel in row[first:end] {
+			pixel = color
+		}
+		for x in end ..< part.x + part.w {
+			row[x] = blend(row[x], color, cover(r, x, y, radius))
 		}
 	}
 }

@@ -7,7 +7,7 @@ import "lib:draw"
 
 SLOTS_MOST :: 512 // characters kept
 SLOT_BYTES :: 4096 // enough for 48 pixels for one em
-RAMPS_MOST :: 16 // our choice: pairs of colors kept
+RAMPS_MOST :: 64 // our choice: pairs of colors kept
 
 // All mixtures of two colors
 @(private)
@@ -102,6 +102,9 @@ text_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, chara
 // Draws only the character, also where it reaches out of its cell. Most of what is there is `ground`.
 // To keep all of a text, fill the ground of the whole of it first.
 ink_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, character: rune, color, ground: u32) {
+	if character == ' ' || character == 0 {
+		return
+	}
 	slot, ramp := slot_get(t, character), ramp_get(t, color, ground)
 	left, pitch := x - t.margin, t.width + 2 * t.margin
 	r := draw.intersect({left, y, pitch, t.height}, to.clip)
