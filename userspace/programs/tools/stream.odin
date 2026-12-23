@@ -1,29 +1,25 @@
 package tools
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
+import "lib:tool"
 
-// Input and output in chunks, and lines of text. Services 7.3
+// Input in chunks, and lines of text. Services 7.3
 
 LINE_BYTES_MOST :: 1 << 20 // our choice
 LINE_AT :: 0 // where lines are put together in the work memory
 REST_AT :: LINE_AT + LINE_BYTES_MOST // the rest is for whichever tool runs
-FLUSH_BYTES :: 16 * 1024 // our choice: output that is worth waking somebody for
 
 g: struct {
-	input, output: ^ipc.Pipe,
-	before, after: sys.Handle, // raised for whoever writes the one and reads the other
-	work:          []u8,
+	input:  ^ipc.Pipe,
+	before: sys.Handle, // raised for whoever writes it
+	work:   []u8,
 }
 g_file: u32 // of the input
 g_read: u64
-g_written: u64 // of the output, and how much of that the next one knows of
-g_told: u64
 g_from, g_to: int // what is left of the lines at LINE_AT
 g_ended: bool // the file has no more than that
-g_open_line: bool // the output so far ends in a line without its end
 
 // Goes on to the next file, whatever is left of this one.
 file_next :: proc "contextless" () -> bool {
@@ -135,86 +131,15 @@ at_end :: proc "contextless" () -> bool {
 	return g_from == g_to
 }
 
-put :: proc {
-	put_bytes,
-	put_string,
-}
-
-put_string :: proc "contextless" (text: string) {
-	put_bytes(transmute([]u8)text)
-}
-
-put_bytes :: proc "contextless" (data: []u8) {
-	out := g.output
-	if g_open_line && len(data) > 0 { // a file ended like that, and more follows
-		g_open_line = false
-		put_bytes({'\n'})
-	}
-	for done := 0; done < len(data); {
-		room := ipc.PIPE_BYTES - (g_written - intrinsics.atomic_load(&out.read))
-		if intrinsics.atomic_load(&out.quit) || intrinsics.atomic_load(&out.left) != 0 { // no more of our only file
-			finish()
-		}
-		if room == 0 {
-			flush()
-			ipc.wake_wait()
-			continue
-		}
-		at := int(g_written % ipc.PIPE_BYTES)
-		count := copy(out.data.bytes[at:min(at + int(min(room, ipc.PIPE_BYTES)), ipc.PIPE_BYTES)], data[done:])
-		done += count
-		g_written += u64(count)
-		if g_written - g_told >= FLUSH_BYTES {
-			flush()
-		}
-	}
-}
-
-flush :: proc "contextless" () {
-	if g_told != g_written {
-		g_told = g_written
-		intrinsics.atomic_store(&g.output.written, g_told)
-		sys.event_raise(g.after)
-	}
-}
-
-put_line :: proc "contextless" (text: []u8, whole := true) {
-	put(text)
-	if whole {
-		put("\n")
-	} else {
-		g_open_line = true
-	}
-}
-
-put_number :: proc "contextless" (value: u64, width := 0) {
-	buffer: [20]u8
-	digits := fmt.format_u64(&buffer, value)
-	for _ in len(digits) ..< width {
-		put(" ")
-	}
-	put(digits)
-}
-
-// The end of the tool, with a word on what went wrong. The output does not count as complete, so the next one
-// does not take a part of it for all, and is stopped with the line.
-fail :: proc "contextless" (parts: ..string) -> ! {
-	leave()
-	ipc.exit(..parts)
-}
-
-finish :: proc "contextless" (code: u32 = 0) -> ! {
-	flush()
-	intrinsics.atomic_store(&g.output.ended, 1)
-	intrinsics.atomic_store(&g.output.last, true)
-	leave()
-	ipc.g_start.code = code
-	ipc.exit()
-}
-
-leave :: proc "contextless" () {
-	flush()
-	intrinsics.atomic_store(&g.input.quit, true)
-	sys.event_raise(g.after)
-	sys.event_raise(g.before)
-}
+// The rest is in lib:tool, for tools in programs of their own as well.
+put         :: tool.put
+put_bytes   :: tool.put_bytes
+put_line    :: tool.put_line
+put_number  :: tool.put_number
+flush       :: tool.flush
+fail        :: tool.fail
+finish      :: tool.finish
+save_begin  :: tool.save_begin
+save_put    :: tool.save_put
+save_keep   :: tool.save_keep
+save_forget :: tool.save_forget

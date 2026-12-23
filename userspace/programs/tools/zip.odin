@@ -3,6 +3,7 @@ package tools
 import "lib:fmt"
 import "lib:inflate"
 import "lib:ipc"
+import "lib:tool"
 import archive "lib:zip"
 
 // ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:zip reads them. Every name
@@ -238,7 +239,7 @@ g_piece: struct {
 }
 
 archive_fail :: proc "contextless" (parts: ..string) -> ! {
-	if g_save.files != nil {
+	if tool.g_save.files != nil {
 		save_forget()
 	}
 	all: [6]string
@@ -293,7 +294,7 @@ unzip :: proc "contextless" () {
 	if g_flags['l'] {
 		return
 	}
-	folder := &g_given[1]
+	folder := &tool.g_files[1]
 	if folder.channel == nil {
 		archive_fail("it needs a folder to unpack to")
 	}
@@ -363,7 +364,7 @@ folders_make :: proc "contextless" (f: ^ipc.Files, path: string) {
 }
 
 archive_open :: proc "contextless" () {
-	f := &g_given[0]
+	f := &tool.g_files[0]
 	if error := ipc.fs_call(f, .Open); error != .None {
 		archive_fail(ipc.fs_error_text(error))
 	}
@@ -380,7 +381,7 @@ archive_read :: proc "contextless" (_: rawptr, at: u64, into: []u8) -> bool {
 	for done := 0; done < len(into); {
 		from := at + u64(done)
 		if from < r.at || from >= r.at + u64(r.count) {
-			data, error := ipc.fs_read(&g_given[0], from)
+			data, error := ipc.fs_read(&tool.g_files[0], from)
 			if error != .None || len(data) == 0 {
 				r.error = error if error != .None else .Broken
 				return false

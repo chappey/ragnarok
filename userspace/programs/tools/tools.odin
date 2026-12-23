@@ -13,29 +13,13 @@ WORK_BYTES :: 8 * 1024 * 1024 // our choice
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
-g_given: [2]ipc.Files // files and folders among the words, in that order
 g_usage: [128]u8
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	ipc.start_open(start)
-	given := 0
-	for m in ipc.message_pop() {
-		#partial switch m.service {
-		case .Input:  g.input, g.before = ipc.connect(ipc.Pipe, m), m.peer
-		case .Output: g.output, g.after = ipc.connect(ipc.Pipe, m), m.peer
-		case .Files:
-			if given < len(g_given) {
-				g_given[given] = ipc.files_open(m)
-				given += 1
-			}
-		}
-	}
-	if g.input == nil || g.output == nil {
-		ipc.exit("It works between two pipes")
-	}
+	tool.connect(start)
+	g.input, g.before = tool.g_pipes.input, tool.g_pipes.before
 	g.work = ipc.memory_new(WORK_BYTES)[:WORK_BYTES]
-	g.output.file = 1
 	#partial switch args_read() {
 	case .Grep:   grep()
 	case .Sed:    sed()
@@ -58,7 +42,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 }
 
 // The files that we are fed are not among the words, so every operand is a pattern, a script or the like, or
-// the path of something in g_given.
+// the path of something in tool.g_files.
 args_read :: proc "contextless" () -> (id: tool.Id) {
 	at := 0
 	name, _ := ipc.arg_next(&at)
@@ -183,7 +167,9 @@ tail :: proc "contextless" () {
 		}
 		if count > 0 {
 			put(kept[from:to])
-			g_open_line = to > from && kept[to - 1] != '\n'
+			if to > from && kept[to - 1] != '\n' {
+				tool.open_line()
+			}
 		}
 	}
 }
