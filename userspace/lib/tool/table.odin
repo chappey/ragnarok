@@ -366,6 +366,12 @@ apps := [?]App {
 		overlay  = true,
 	},
 	{
+		name     = "solitaire",
+		about    = "the card game Klondike",
+		category = .Games,
+		alone    = true,
+	},
+	{
 		name     = "sysmon",
 		about    = "watch processors, memory and threads",
 		category = .System,

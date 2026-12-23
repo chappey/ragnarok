@@ -106,6 +106,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
 | `tetris` | Falling pieces, and the larger example of `lib:game` | Tetris Guideline |
+| `solitaire` | Klondike, the card game | |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console | RFC 8259 |
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
@@ -139,7 +140,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`, `mines`, `tetris`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `sysmon`, `settings`, `imgview`, `play`, `doom`, `mines`, `tetris`, `solitaire`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

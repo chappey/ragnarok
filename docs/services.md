@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
@@ -509,6 +509,17 @@ seek        :: proc(d: ^Demuxer, target_us: u64) -> bool
 - **35.6 Drawing:** The canvas is as large as the window, and all is measured in cells of the board, so text and blocks are sharp at any size.
 - **35.7 Sound:** Worked out at the start from a table of notes, and played with `sound_play` (31.6). Without audio the game is silent and otherwise the same.
 - **35.8 Left out:** Music, T-spins, combos, back-to-back bonus, saved high scores, choosing a level, and changing the keys.
+
+## 36 Solitaire: `userspace/programs/solitaire`
+
+- **36.1 Game:** Klondike with one deck. A window and nothing else (Security 3.8): nothing is saved, and every deal is random, so not each can be won. A card can come back from its foundation. The stock can be gone through without limit.
+- **36.2 Mouse:** Cards are dragged, one or a run, and go to the pile that would take them and that they cover most of; without one they go back. Or a click chooses and a second one places. A double click sends a card home, that is, to its foundation. A click on the stock deals, and on the empty stock turns the waste over.
+- **36.3 Keys:** `Space` deals, `h j k l` or arrows move a cursor (`k` also goes up a run), Enter does what a click does, `f` sends the card there home, `a` all that can go, `u` or `Ctrl+Z` undo, `d` switches between one and three cards, `r` deals anew, `q` quits.
+- **36.4 One or three cards:** `d` counts from the next time the stock deals, since a new game for it would cost the one that is being played. It is a setting and no move, so undo leaves it alone.
+- **36.5 Undo:** A ring of the last 512 tables, each whole (528 bytes). Nothing is reversed, so turning a card over or the waste back needs no case of its own. `a` is one step. A new deal empties the ring.
+- **36.6 Look:** All measures come from the width of a card, which is a seventh of the table or less, so that a card takes a fifth of the height at most. In a long column the cards face down move together first, then those face up, and it always ends inside the window. The suits are shapes, sampled once for each size; the font only has the ranks.
+- **36.7 The end:** With all 52 cards home they jump off one after another and leave trails. These are drawn right into the window over the last picture, around the banner, 40 times a second; then the program sleeps again. A new size of the window wipes the trails.
+- **36.8 Left out:** Points, a clock, hints, telling when a game is lost, saved games, and other kinds of solitaire.
 
 ## 38 INI Files: `userspace/lib/ini`
 

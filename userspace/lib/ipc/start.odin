@@ -124,6 +124,7 @@ App :: enum u32 {
 	Doom,
 	Mines,
 	Tetris,
+	Solitaire,
 	Wallpapers, // to choose the picture behind the windows
 	Screenshot, // saves what is on the screen
 	Settings, // the one program that can change them
