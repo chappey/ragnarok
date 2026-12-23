@@ -268,55 +268,43 @@ leave :: proc "contextless" () {
 
 // -- A file that it writes --
 
-// It takes its place once it is complete: save_begin, save_put, then save_keep or save_forget. Services 3.3
-g_save: struct {
-	files: ^ipc.Files,
-	name:  string, // for what goes wrong
-	count: int, // bytes in g_save_chunk
-}
+// As in lib:ipc, but any error ends the program with a word on it.
+g_save: ipc.Save
 @(private)
-g_save_chunk: [ipc.FILE_BYTES]u8 // ours, as the file that is read can be in the same channel
+g_save_name: string
 
 // Writes one file to a folder that we were given, or, without a path, that one file.
 save_begin :: proc "contextless" (f: ^ipc.Files, path, name: string) {
-	g_save = {files = f, name = name}
-	if error := ipc.fs_call(f, .Create, path); error != .None {
+	g_save_name = name
+	if error := ipc.save_begin(&g_save, f, path); error != .None {
 		fail(name, ": ", ipc.fs_error_text(error))
 	}
 }
 
 save_put :: proc "contextless" (data: []u8) {
-	for done := 0; done < len(data); {
-		n := copy(g_save_chunk[g_save.count:], data[done:])
-		done += n
-		g_save.count += n
-		if g_save.count == len(g_save_chunk) {
-			save_flush()
-		}
-	}
+	ipc.save_put(&g_save, data)
+	save_check()
 }
 
-@(private)
-save_flush :: proc "contextless" () {
-	c := g_save.files.channel
-	c.count = u32(copy(c.data.bytes[:], g_save_chunk[:g_save.count]))
-	g_save.count = 0
-	save_check(ipc.fs_call(g_save.files, .Write))
+// Writes over what was put before, once nothing more is put.
+save_patch :: proc "contextless" (offset: u64, data: []u8) {
+	ipc.save_patch(&g_save, offset, data)
+	save_check()
 }
 
 save_keep :: proc "contextless" () {
-	save_flush()
-	save_check(ipc.fs_call(g_save.files, .Keep))
+	ipc.save_keep(&g_save)
+	save_check()
 }
 
 save_forget :: proc "contextless" () {
-	ipc.fs_call(g_save.files, .Forget)
+	ipc.save_forget(&g_save)
 }
 
 @(private)
-save_check :: proc "contextless" (error: ipc.Fs_Error) {
-	if error != .None {
+save_check :: proc "contextless" () {
+	if g_save.error != .None {
 		save_forget()
-		fail(g_save.name, ": ", ipc.fs_error_text(error))
+		fail(g_save_name, ": ", ipc.fs_error_text(g_save.error))
 	}
 }
