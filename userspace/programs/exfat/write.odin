@@ -49,6 +49,9 @@ change_find :: proc "contextless" (path: string) -> proto.Fs_Error {
 	if !g_volume.writable || !g_dir.file.is_directory {
 		return .Refused
 	}
+	if g_dir.file.size % u64(g_volume.cluster_bytes) != 0 { // a damaged folder, whose entries we would lose
+		return .Broken
+	}
 	n.parent, n.above = g_dir.file, g_above
 	return change_name(path[slash:])
 }
