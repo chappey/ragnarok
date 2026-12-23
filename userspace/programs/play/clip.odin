@@ -42,7 +42,7 @@ mark_set :: proc "contextless" (side: int) {
 		g_message = "Only a part of a video can be saved"
 		return
 	}
-	g_marks[side] = {place_now(), true}
+	g_marks[side] = {place_heard(), true}
 	other := &g_marks[1 - side]
 	if other.set && g_marks[0].place >= g_marks[1].place {
 		other.set = false

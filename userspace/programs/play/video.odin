@@ -281,7 +281,7 @@ frame_put :: proc "contextless" (f: Frame) -> bool {
 }
 
 place_us :: proc "contextless" () -> u64 {
-	return place_now() * 1_000_000 / ipc.AUDIO_RATE
+	return place_heard() * 1_000_000 / ipc.AUDIO_RATE
 }
 
 // Decodes the picture whose time it is, and leaves out those before it. False if that is still the old one.

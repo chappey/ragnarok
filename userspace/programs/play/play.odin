@@ -142,6 +142,12 @@ place_now :: proc "contextless" () -> u64 {
 	return min(place, whole) if whole != 0 else place
 }
 
+// What is heard now, which is what the mixer has taken without all that still waits for the card.
+place_heard :: proc "contextless" () -> u64 {
+	place := place_now()
+	return max(place - min(place, ipc.MIX_FRAMES), g_place) if g_playing else place
+}
+
 // How long the track is, or 0 if nobody knows.
 place_end :: proc "contextless" () -> u64 {
 	return places_of(g_source.total) if g_ready else 0
