@@ -916,6 +916,16 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **58.3 Isolation:** It gets the network for pages, two pipes, and the files of `-o` and `--data-file`. All parsing of what servers send is done in `net`.
 - **58.4 Left out:** Cookies between calls, other methods, forms with files, and names with passwords in a URL.
 
+## 59 Other machines: `userspace/lib/ssh`, `userspace/programs/ssh`
+
+- **59.1 `ssh`:** `ssh [-p port] [-i key] [-t] user@host [command]`. Without a command it is a shell with a screen of xterm (9.14). With one, its output goes through the pipe like that of any tool, its exit code is the code of the line, and what comes in front of it is its input. `-t` gives a command a screen too.
+- **59.2 Protocol:** SSH 2 (RFC 4251 to 4254), with one key exchange (Curve25519 with SHA-256), three ciphers (ChaCha20-Poly1305, AES-256-GCM, AES-128-GCM), host keys of three kinds (Ed25519, ECDSA P-256, RSA with SHA-256), the strict key exchange that stops the Terrapin attack, and new keys after each GiB. `lib:ssh` does no input or output: it takes bytes and returns events and bytes, so all of what a server sends is parsed in a program that has one connection and one folder.
+- **59.3 Who is it:** The first time a host is seen, its fingerprint is shown and a person has to say yes; where nobody can, only `--accept` goes on. The key is then kept in `1:/.ssh/known_hosts`. A host that shows another key than before is refused, and there is no option against that: its line has to be taken out by hand.
+- **59.4 Logging in:** With the Ed25519 key of `-i` or `1:/.ssh/id_ed25519`, or else with a password, which is asked for up to 3 times and never shown. There is no option for one, as lines are kept in the history.
+- **59.5 `scp`:** One file, there or back: `scp file user@host:path`, or the other way around. It speaks to the `scp` there; a server with only SFTP is of no use to it. No folders, times or rights. A copy that breaks off leaves the old file here as it was, but not at the other end.
+- **59.6 `ssh-keygen`:** Makes `id_ed25519` and `id_ed25519.pub` in the format of OpenSSH, and shows the line for `authorized_keys`. It never writes over a key.
+- **59.7 Left out:** Forwarding of ports, agents and windows; certificates; compression; keyboard-interactive; keys with a passphrase; names in `known_hosts` that are hashed; and everything with SHA-1.
+
 ## 60 Screens of terminals: `userspace/lib/vt`
 
 - **60.1 What it does:** Takes bytes, and keeps the grid of cells that a terminal would show: ECMA-48 as far as programs use it, and what they expect of an `xterm-256color` beyond that, such as the second screen of editors, rows that scroll, line drawing, 256 colors and direct ones. No memory of its own, and no drawing.

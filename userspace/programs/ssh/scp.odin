@@ -1,0 +1,270 @@
+package ssh
+
+import "lib:fmt"
+import "lib:ipc"
+import ssh "lib:ssh"
+import "lib:tool"
+
+/*
+One file there or back. The program `scp` at the other end does its half, and is told so by -t (to) or -f (from), as
+the scp of BSD did over rsh. Nobody ever wrote that down as a standard: one line with C, the rights, the size and the
+name, then the file, and a zero byte from each side when it is content. Newer programs use SFTP instead, but every
+server that has scp knows this too. Services 59.5
+*/
+
+PIECE :: ssh.DATA_MOST
+
+g_got: [4 * PIECE]u8 // what came and is not used yet
+g_got_from, g_got_to: int
+g_gone: bool // nothing more comes
+
+copy_run :: proc "contextless" (from, to: tool.Word) -> ! {
+	far_from, far_to := tool.is_far(from.text), tool.is_far(to.text)
+	if far_from == far_to {
+		stop("one of the two is a file here, and the other is user@host:path")
+	}
+	far := from.text if far_from else to.text
+	colon := 0
+	inside := false // of [ ], as in an address of IPv6
+	for i in 0 ..< len(far) {
+		inside = far[i] == '[' || (inside && far[i] != ']')
+		if far[i] == ':' && !inside {
+			colon = i
+			break
+		}
+	}
+	command: [ipc.ARGS_BYTES_MOST + 16]u8
+	path, ok := path_quoted(far[colon + 1:], command[len("scp -t "):])
+	if !ok {
+		stop("that path cannot be sent")
+	}
+	copy(command[:], "scp -f " if far_from else "scp -t ")
+	if far_to {
+		if error := ipc.fs_call(from.files, .Open); error != .None {
+			stop(from.text, ": ", ipc.fs_error_text(error))
+		}
+		if from.files.channel.is_directory {
+			stop(from.text, " is a folder, and only files are copied")
+		}
+	}
+	connect(far[:colon])
+	screen_set(false)
+	ssh.run(g_client, string(command[:len("scp -t ") + path]))
+	for {
+		e := event_next()
+		if e.kind == .Started {
+			break
+		}
+		got_keep(e)
+	}
+	size := receive(to) if far_from else send(from)
+	ssh.end(g_client)
+	for !g_gone { // until it has seen to its end of the file
+		got_keep(event_next())
+	}
+	tool.put_number(size)
+	tool.put(" bytes\n")
+	tool.finish()
+}
+
+// For the shell there. Quotes only where they are needed, since not every shell knows them.
+path_quoted :: proc "contextless" (path: string, into: []u8) -> (count: int, ok: bool) {
+	plain := true
+	for i in 0 ..< len(path) {
+		switch path[i] {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '/', '.', '_', '-', '~', '+', ',', ':', '@', '%', '=', 0x80 ..= 0xFF:
+		case 0 ..= 0x1F, 0x7F: return
+		case: plain = false
+		}
+	}
+	if len(path) * 4 + 8 > len(into) {
+		return
+	}
+	if path == "" {
+		return copy(into, "."), true
+	}
+	if path[0] == '-' {
+		count += copy(into, "./") // so that it is no option
+	}
+	if plain {
+		return count + copy(into[count:], path), true
+	}
+	into[count] = '\''
+	count += 1
+	for i in 0 ..< len(path) {
+		if path[i] == '\'' {
+			count += copy(into[count:], "'\\''")
+		} else {
+			into[count] = path[i]
+			count += 1
+		}
+	}
+	into[count] = '\''
+	return count + 1, true
+}
+
+send :: proc "contextless" (from: tool.Word) -> (size: u64) {
+	size = from.files.channel.size
+	name := from.text
+	for i in 0 ..< len(from.text) {
+		if from.text[i] == '/' || from.text[i] == ':' {
+			name = from.text[i + 1:]
+		}
+	}
+	answer_take()
+	line: [ipc.PATH_BYTES_MOST + 64]u8
+	put_all(transmute([]u8)fmt.bprintf(line[:], "C0644 %i %s\n", size, name))
+	answer_take()
+	for at := u64(0); at < size; {
+		data, error := ipc.fs_read(from.files, at)
+		if error != .None || len(data) == 0 {
+			stop(from.text, ": ", ipc.fs_error_text(error) if error != .None else "it has become shorter")
+		}
+		data = data[:min(u64(len(data)), size - at)]
+		put_all(data)
+		at += u64(len(data))
+	}
+	put_all({0})
+	answer_take()
+	return
+}
+
+receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
+	put_all({0})
+	line: [1024]u8
+	text: string
+	for {
+		text = line_take(line[:])
+		if text != "" && text[0] == 'T' { // times, only if they are asked for
+			put_all({0})
+			continue
+		}
+		break
+	}
+	// C0644 1234 name
+	space := 0
+	for space < len(text) && text[space] != ' ' {
+		space += 1
+	}
+	digits := text[min(space + 1, len(text)):]
+	end := 0
+	for end < len(digits) && digits[end] != ' ' {
+		end += 1
+	}
+	ok: bool
+	size, ok = fmt.parse_u64(digits[:end])
+	if text == "" || text[0] != 'C' || !ok {
+		stop("that is no file" if text != "" && text[0] == 'D' else "the scp there makes no sense")
+	}
+	tool.save_begin(to.files, "", to.text)
+	put_all({0})
+	for left := size; left > 0; {
+		for g_got_from == g_got_to {
+			got_more()
+		}
+		data := g_got[g_got_from:g_got_to]
+		data = data[:min(u64(len(data)), left)]
+		tool.save_put(data)
+		g_got_from += len(data)
+		left -= u64(len(data))
+	}
+	if byte := byte_take(); byte != 0 {
+		tool.save_forget()
+		fault(byte)
+	}
+	tool.save_keep()
+	put_all({0})
+	return
+}
+
+// -- What comes from there --
+
+got_keep :: proc "contextless" (e: ssh.Event) {
+	#partial switch e.kind {
+	case .Data:
+		if g_got_to + len(e.data) > len(g_got) {
+			g_got_to = copy(g_got[:], g_got[g_got_from:g_got_to])
+			g_got_from = 0
+		}
+		if g_got_to + len(e.data) > len(g_got) {
+			stop("the scp there says too much")
+		}
+		g_got_to += copy(g_got[g_got_to:], e.data)
+	case .Error_Data: errors_keep(e.data)
+	case .Exit:
+		if e.code != 0 && g_got_from == g_got_to {
+			stop("the scp there failed: ", string(g_errors[:g_error_count]))
+		}
+	case .Closed: g_gone = true
+	}
+}
+
+got_more :: proc "contextless" () {
+	if g_gone {
+		stop("the scp there ended early. ", string(g_errors[:g_error_count]))
+	}
+	got_keep(event_next())
+}
+
+byte_take :: proc "contextless" () -> u8 {
+	for g_got_from == g_got_to {
+		got_more()
+	}
+	g_got_from += 1
+	return g_got[g_got_from - 1]
+}
+
+line_take :: proc "contextless" (into: []u8) -> string {
+	count := 0
+	for {
+		c := byte_take()
+		if count == 0 && (c == 1 || c == 2) {
+			fault(c)
+		}
+		if c == '\n' {
+			return string(into[:count])
+		}
+		if count < len(into) {
+			into[count] = c
+			count += 1
+		}
+	}
+}
+
+// A zero, or a line on what is wrong.
+answer_take :: proc "contextless" () {
+	if byte := byte_take(); byte != 0 {
+		fault(byte)
+	}
+}
+
+fault :: proc "contextless" (byte: u8) -> ! {
+	if byte > 2 {
+		stop("the scp there makes no sense")
+	}
+	text: [200]u8
+	count := 0
+	for c := byte_take(); c != '\n' && count < len(text); c = byte_take() {
+		text[count] = c if c >= ' ' && c <= '~' else '?'
+		count += 1
+	}
+	stop(string(text[:count]))
+}
+
+put_all :: proc "contextless" (data: []u8) {
+	for done := 0; done < len(data); {
+		if e := event_next(idle = true); e.kind != .None {
+			got_keep(e)
+			if g_gone {
+				stop("the scp there ended early. ", string(g_errors[:g_error_count]))
+			}
+			continue
+		}
+		// Only now, as room that the server gives is no event, and nothing would wake us again.
+		taken := ssh.put(g_client, data[done:])
+		done += taken
+		if taken == 0 {
+			sleep()
+		}
+	}
+}

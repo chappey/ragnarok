@@ -129,6 +129,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `find` | Files below a folder by name, content, or kind | |
 | `http` | Asks a server for a page, with a method, fields, and a body | RFC 9110 |
 | `lib:vt` | The screen of a terminal, from the bytes that a program sends | ECMA-48, xterm |
+| `ssh` | Works on other machines: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
+| `lib:ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
 | `lib:url` | Takes URLs apart, and resolves references | RFC 3986 |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |

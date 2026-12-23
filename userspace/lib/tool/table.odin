@@ -38,6 +38,9 @@ Id :: enum u8 {
 	Ping,
 	Wget,
 	Http,
+	Ssh,
+	Scp,
+	Ssh_Keygen,
 	// Sound
 	Tone,
 	Vol,
@@ -59,6 +62,9 @@ Id :: enum u8 {
 	Exit,
 }
 
+SSH_PORT    :: Flag{name = "p", about = "the port there, and not 22", value = "port", type = .Number}
+SSH_KEY     :: Flag{name = "i", about = "a private key, and not 1:/.ssh/id_ed25519", value = "file", type = .Path}
+SSH_ACCEPT  :: Flag{name = "accept", about = "remember the key of a host that is new, without asking"}
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
 VID_IN      :: Arg{name = "in", type = .Path, given = true}
@@ -419,6 +425,37 @@ tools := [Id]Tool {
 		kind    = .Stream,
 		program = "http",
 		grants  = {.Net},
+	},
+	.Ssh = {
+		name    = "ssh",
+		about   = "work on another machine, or run a command there",
+		args    = {{"user@host", .Host, .One, false}, {"command", .Program, .Any, false}},
+		flags   = {SSH_PORT, SSH_KEY, SSH_ACCEPT, {name = "t", about = "with a screen, also for a command"}},
+		kind    = .Stream,
+		program = "ssh",
+		grants  = {.Tcp},
+		makes   = ".ssh",
+		talks   = true,
+	},
+	.Scp = {
+		name    = "scp",
+		about   = "copy a file to or from another machine",
+		args    = {{"from", .Far_Path, .One, false}, {"to", .Far_Output, .One, false}},
+		flags   = {SSH_PORT, SSH_KEY, SSH_ACCEPT},
+		kind    = .Stream,
+		program = "ssh",
+		grants  = {.Tcp},
+		makes   = ".ssh",
+		talks   = true,
+	},
+	.Ssh_Keygen = {
+		name    = "ssh-keygen",
+		about   = "make the key that lets you in on other machines",
+		flags   = {{name = "C", about = "what to call it", value = "comment", type = .Text}},
+		kind    = .Stream,
+		program = "ssh",
+		makes   = ".ssh",
+		talks   = true,
 	},
 	.Tone = {
 		name   = "tone",

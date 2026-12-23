@@ -1,0 +1,33 @@
+package ssh
+
+import "base:intrinsics"
+import "lib:ipc"
+import ssh "lib:ssh"
+import "lib:tool"
+
+// Makes the one key of this machine, in the format of OpenSSH and without a passphrase: whoever can read the file has
+// it, so no program but these gets the folder that it is in. Services 59.6
+key_make :: proc "contextless" () -> ! {
+	if tool.g_made == nil {
+		stop("there is no volume to write the key to")
+	}
+	if ipc.fs_call(tool.g_made, .Open, KEY) == .None {
+		stop("there is a key already, 1:/.ssh/" + KEY + ". Without it you may not get in where it is known, so delete it by hand if you mean it")
+	}
+	comment, given := tool.option("C")
+	secret: [32]u8
+	random_fill(nil, secret[:])
+	key := ssh.key_new(secret)
+	bytes: [2048]u8
+	tool.save_begin(tool.g_made, KEY, KEY)
+	tool.save_put(ssh.key_write(key, comment.text if given else "ragnarok", u32(random()), bytes[:]))
+	tool.save_keep()
+	line := ssh.key_line(key, comment.text if given else "ragnarok", bytes[:])
+	tool.save_begin(tool.g_made, KEY + ".pub", KEY + ".pub")
+	tool.save_put(line)
+	tool.save_keep()
+	intrinsics.mem_zero_volatile(&secret, size_of(secret))
+	tool.put("This line goes into ~/.ssh/authorized_keys wherever you want in. It is in 1:/.ssh/" + KEY + ".pub too.\n")
+	tool.put(line)
+	tool.finish()
+}
