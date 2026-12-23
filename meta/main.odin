@@ -238,8 +238,18 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		})
 	}
 	append(&programs, Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")})
-	wallpapers := []Node{{name = "DEFAULT.PNG", data = wallpaper_png()}}
-	list := manifest_make(key, stays, {{name = "PROGRAMS", children = programs[:]}, {name = "WALLPAPERS", children = wallpapers}})
+	wallpapers := []Node{
+		{name = "DEFAULT.PNG", data = wallpaper_png()},
+		{name = "CARINA.PNG", data = read_file("meta/samples/carina.png")},
+	}
+	music := []Node{
+		{name = "SATIE.FLAC", data = read_file("meta/samples/satie.flac")},
+	}
+	list := manifest_make(key, stays, {
+		{name = "PROGRAMS", children = programs[:]},
+		{name = "WALLPAPERS", children = wallpapers},
+		{name = "MUSIC", children = music},
+	})
 	append(&programs, Node{name = "MANIFEST", data = list})
 	// Under another name first, so that a machine that still runs keeps what it started from.
 	NEW :: SYSTEM_IMAGE + ".new"
@@ -247,6 +257,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
 		{name = "PROGRAMS", children = programs[:]},
 		{name = "WALLPAPERS", children = wallpapers},
+		{name = "MUSIC", children = music},
 	})
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
 		fail("cannot replace %s, perhaps because a machine still runs from it: %v", SYSTEM_IMAGE, err)

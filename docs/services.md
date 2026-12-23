@@ -269,7 +269,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 ## 21 The signed system: `userspace/lib/manifest`
 
-- **21.1** `/PROGRAMS/MANIFEST` is one signature, and behind it an entry of 96 bytes for each file of the system: its SHA-256, and its path from the top of the volume. `meta` writes it for all files in `/PROGRAMS/` and the picture in `/WALLPAPERS/`. The key that it is checked with is in `init`, and so in the kernel's image.
+- **21.1** `/PROGRAMS/MANIFEST` is one signature, and behind it an entry of 96 bytes for each file of the system: its SHA-256, and its path from the top of the volume. `meta` writes it for all files in `/PROGRAMS/`, `/WALLPAPERS/` and `/MUSIC/`. The key that it is checked with is in `init`, and so in the kernel's image.
 - **21.2** `init` looks at the FAT32 volumes one after another until it finds one whose list is signed for this kernel, and lets go of the others meanwhile. On COM1 it names each one whose list is not signed for this kernel. If no volume is good, it waits for a disk.
 - **21.3** From that volume it loads only what is in the list, and only if the hash is right. It checks its own copy in memory, so a disk that answers differently the second time gains nothing. What was refused is named on COM1 as long as no terminal is there, and after that the terminal says it.
 - **21.4** The picture is checked in the same way, but `wallpaper` reads it once more through its own connection. A disk that changes it in between can do no more than any other picture (Security 3.10).

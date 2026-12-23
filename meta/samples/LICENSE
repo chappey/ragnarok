@@ -1,0 +1,16 @@
+Sample media bundled in the default system image (build/ragnarok.img) so
+imgview, Super+W wallpapers, and play can be tried out of the box.
+
+carina.png
+  James Webb Space Telescope NIRCam Image of the "Cosmic Cliffs" in the
+  Carina Nebula (NGC 3324), scaled to 1280x741 PNG.
+  Credit: NASA, ESA, CSA, and STScI
+  Source: https://images-api.nasa.gov/search?nasa_id=carina_nebula
+  License: Public Domain (NASA Image and Media Usage Guidelines)
+
+satie.flac
+  Erik Satie - Gymnopedie No. 1 (30-second excerpt, faded in/out,
+  22.05 kHz 16-bit stereo FLAC).
+  Performer: Teknopazzo
+  Source: https://commons.wikimedia.org/wiki/File:Gymnopedie_No._1..ogg
+  License: CC0 1.0 Universal (Public Domain Dedication)
