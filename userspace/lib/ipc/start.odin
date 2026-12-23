@@ -193,7 +193,8 @@ wake_wait :: proc "contextless" (deadline_us: u64 = 0) {
 
 // Microseconds of the kernel's clock
 now_us :: proc "contextless" () -> u64 {
-	return (u64(intrinsics.read_cycle_counter()) - g_start.clock.start) * 1000 / g_start.clock.khz
+	cycles, khz := u64(intrinsics.read_cycle_counter()) - g_start.clock.start, g_start.clock.khz
+	return cycles / khz * 1000 + cycles % khz * 1000 / khz // as the kernel does
 }
 
 // Seconds since 1970, UTC

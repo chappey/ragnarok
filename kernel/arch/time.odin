@@ -39,7 +39,8 @@ tsc_calibrate :: proc "contextless" (pm_timer_port: u16) -> bool {
 }
 
 tsc_us :: proc "contextless" () -> u64 {
-	return ((rdtsc() - g_tsc_boot) * 1000) / g_tsc_khz
+	cycles := rdtsc() - g_tsc_boot
+	return cycles / g_tsc_khz * 1000 + cycles % g_tsc_khz * 1000 / g_tsc_khz // cycles * 1000 would overflow after weeks
 }
 
 tsc_ms :: proc "contextless" () -> u64 {
