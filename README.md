@@ -1,5 +1,11 @@
 # Ragnarök
 
+> [!NOTE]
+> Most of the code and documentation in this repository is written by AI coding
+> agents under my direction. I set the design constraints, steer the architecture,
+> and verify changes in QEMU, but I have not hand-written or line-by-line audited
+> every file. Treat this as a personal experiment, not production software.
+
 A small, single-user 64-bit desktop operating system written from scratch in [Odin](https://odin-lang.org).
 
 Ragnarök is built for modern 64-bit desktops without carrying decades of legacy baggage. The kernel stays small and hands almost everything else (filesystems, networking, sound, and the window manager) to isolated programs. Every program starts with nothing and can only touch the files, devices, or windows it was explicitly given.
