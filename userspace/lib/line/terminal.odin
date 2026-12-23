@@ -23,7 +23,7 @@ terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> keys.Key {
 			t.state = .Escape
 			return 0
 		}
-		return byte_key(byte & 0x7F)
+		return byte_key(byte)
 	case .Escape:
 		if byte == '[' || byte == 'O' {
 			t^ = {state = .Sequence}
@@ -63,7 +63,8 @@ terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> keys.Key {
 	return 0
 }
 
-// A terminal has one byte for Control and a letter, and for some keys the same.
+// A terminal has one byte for Control and a letter, and for some keys the same. There is no key for the bytes
+// from 0x80 on, which are parts of characters that are not ASCII.
 @(private)
 byte_key :: proc "contextless" (byte: u8) -> keys.Key {
 	switch byte {
