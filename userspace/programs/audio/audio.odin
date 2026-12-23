@@ -92,11 +92,8 @@ mix :: proc "contextless" () {
 		if s.stream == nil {
 			continue
 		}
-		if wish := intrinsics.volatile_load(&s.stream.volume); wish != 0 {
-			s.stream.volume = 0
-			if s.loud {
-				volume_set(int(min(wish, 101)) - 1)
-			}
+		if wish := intrinsics.atomic_exchange(&s.stream.volume, 0); wish != 0 && s.loud {
+			volume_set(int(min(wish, 101)) - 1)
 		}
 		read := s.stream.read.count
 		ready := intrinsics.atomic_load(&s.stream.written.count) - read
