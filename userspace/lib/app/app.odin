@@ -50,6 +50,7 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 	}
 	for ipc.g_window.text_size == 0 { // until it has a place on the screen
 		ipc.wake_wait()
+		messages_read() // the place may be told in larger memory
 	}
 	g_grid.padding = theme.PADDING
 	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
