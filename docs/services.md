@@ -934,3 +934,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **60.1 What it does:** Takes bytes, and keeps the grid of cells that a terminal would show: ECMA-48 as far as programs use it, and what they expect of an `xterm-256color` beyond that, such as the second screen of editors, rows that scroll, line drawing, 256 colors and direct ones. No memory of its own, and no drawing.
 - **60.2 Answers:** A program can only ask where the cursor is and what kind of terminal it is. Nothing that it prints comes back as if it was typed, which titles and some settings allow elsewhere.
 - **60.3 Left out:** The mouse, titles, pictures, italics, blinking, margins at the sides, and signs that stand on other characters: each cell has one character. How wide a character is comes from a short list of ranges.
+
+## 61 Reading HTML: `userspace/lib/html`
+
+- **61.1 What it does:** Turns the bytes of a page into a tree, by the algorithm that all browsers share (HTML Living Standard, 13.2), so that forgotten end tags, tags in the wrong order, and text in the wrong place in a table end up where the author saw them. No memory of its own: nodes, attributes and text are three slices of the caller, and what has no room is left out and `cut` says so.
+- **61.2 Text:** All of a page becomes UTF-8. A page can be UTF-8 or windows-1252, as the server, a mark at its start or a `<meta>` says; one that says nothing is UTF-8 if all in it is valid. *(Trade-off: pages in the older encodings for Japanese, Russian and others show the wrong letters.)*
+- **61.3 No scripts:** They are read over, and `<noscript>` counts. There is no way to run one: Security 4.1.
+- **61.4 Forms:** `form_encode` writes what a form sends, as `application/x-www-form-urlencoded`. What the controls hold is asked of the caller, as the tree never changes once it is read.
+- **61.5 Left out:** Comments, shadow trees, and parsing a part of a page. A tree has at most 512 levels; what is deeper stands beside its parent.

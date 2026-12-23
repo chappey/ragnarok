@@ -1,0 +1,537 @@
+package html
+
+// Takes the text of a page apart. https://html.spec.whatwg.org/multipage/parsing.html#tokenization
+// The states there are places in the procedures here, and are named where they begin.
+
+@(private)
+Token_Kind :: enum u8 {
+	Text,
+	Start,
+	End,
+	Doctype,
+	Finish,
+}
+
+@(private)
+Token :: struct {
+	kind:    Token_Kind,
+	tag:     Tag,
+	name:    Span, // of a tag or a doctype
+	attrs:   u32,
+	attr_count: u16,
+	closes:  bool, // it ends in />
+	text:    Span,
+	public, system: Span,
+	has_public, has_system, forced: bool,
+}
+
+// What the text up to an end tag is.
+@(private)
+Raw :: enum u8 {
+	None,
+	References, // RCDATA: text with character references
+	Plain, // RAWTEXT
+	Script,
+	Rest, // PLAINTEXT: all of it, to the end
+}
+
+@(private)
+Tokens :: struct {
+	d:      ^Document,
+	end:    int, // of the page in d.bytes
+	at:     int,
+	raw:    Raw,
+	raw_name: string, // that ends it
+	cdata:  bool, // <![CDATA[ is text here
+	token:  Token,
+	names:  [NAMES_COUNT]u16, // where each is in NAMES
+}
+
+@(private)
+byte_at :: proc "contextless" (t: ^Tokens, at: int) -> u8 {
+	return t.d.bytes[at] if at < t.end else 0
+}
+
+@(private)
+span :: proc "contextless" (from, to: int) -> Span {
+	return {u32(from), u32(to - from)}
+}
+
+@(private)
+text_token :: proc "contextless" (t: ^Tokens, from, to: int, references: bool) -> bool {
+	t.token = {kind = .Text, text = decoded(t, from, to, references, false)}
+	t.at = to
+	return to > from
+}
+
+@(private)
+token_next :: proc "contextless" (t: ^Tokens) {
+	for {
+		from := t.at
+		if from >= t.end {
+			t.token = {kind = .Finish}
+			return
+		}
+		if t.raw != .None {
+			to := raw_end(t)
+			references := t.raw == .References
+			if to == from || t.raw == .Rest {
+				t.raw = .None
+			}
+			if to > from {
+				text_token(t, from, to, references)
+				return
+			}
+			continue
+		}
+		// #data-state
+		to := from
+		for to < t.end {
+			if t.d.bytes[to] == '<' {
+				// #tag-open-state
+				c := byte_at(t, to + 1)
+				if is_letter(c) || c == '!' || c == '?' || (c == '/' && to + 2 < t.end) {
+					break
+				}
+			}
+			to += 1
+		}
+		if to > from {
+			text_token(t, from, to, true)
+			return
+		}
+		t.at += 2
+		switch byte_at(t, from + 1) {
+		case '!':
+			if markup_take(t) {
+				return
+			}
+		case '?': bogus_skip(t) // #processing-instruction-open-state. Nobody here would do anything with it
+		case '/': // #end-tag-open-state
+			c := byte_at(t, t.at)
+			if is_letter(c) {
+				if tag_take(t, .End) {
+					return
+				}
+			} else if c == '>' {
+				t.at += 1
+			} else {
+				bogus_skip(t)
+			}
+		case:
+			t.at -= 1
+			if tag_take(t, .Start) {
+				return
+			}
+		}
+	}
+}
+
+// #bogus-comment-state
+@(private)
+bogus_skip :: proc "contextless" (t: ^Tokens) {
+	for t.at < t.end && t.d.bytes[t.at] != '>' {
+		t.at += 1
+	}
+	t.at = min(t.at + 1, t.end)
+}
+
+@(private)
+starts :: proc "contextless" (t: ^Tokens, at: int, with: string) -> bool {
+	return at + len(with) <= t.end && string(t.d.bytes[at:][:len(with)]) == with
+}
+
+@(private)
+starts_fold :: proc "contextless" (t: ^Tokens, at: int, with: string) -> bool {
+	return at + len(with) <= t.end && same(string(t.d.bytes[at:][:len(with)]), with)
+}
+
+// #markup-declaration-open-state. True if there is a token.
+@(private)
+markup_take :: proc "contextless" (t: ^Tokens) -> bool {
+	switch {
+	case starts(t, t.at, "--"): // #comment-start-state
+		t.at += 2
+		if starts(t, t.at, ">") {
+			t.at += 1
+			return false
+		}
+		if starts(t, t.at, "->") {
+			t.at += 2
+			return false
+		}
+		for t.at < t.end {
+			if starts(t, t.at, "-->") {
+				t.at += 3
+				return false
+			}
+			if starts(t, t.at, "--!>") { // #comment-end-bang-state
+				t.at += 4
+				return false
+			}
+			t.at += 1
+		}
+		return false
+	case starts_fold(t, t.at, "doctype"):
+		t.at += 7
+		doctype_take(t)
+		return true
+	case t.cdata && starts(t, t.at, "[CDATA["): // #cdata-section-state
+		from := t.at + 7
+		to := from
+		for to < t.end && !starts(t, to, "]]>") {
+			to += 1
+		}
+		some := text_token(t, min(from, t.end), to, false)
+		t.at = min(to + 3, t.end)
+		return some
+	}
+	bogus_skip(t)
+	return false
+}
+
+// #doctype-state
+@(private)
+doctype_take :: proc "contextless" (t: ^Tokens) {
+	t.token = {kind = .Doctype}
+	token := &t.token
+	space_skip(t)
+	from := t.at
+	for t.at < t.end && t.d.bytes[t.at] != '>' && !is_space(t.d.bytes[t.at]) {
+		t.d.bytes[t.at] = lower(t.d.bytes[t.at])
+		t.at += 1
+	}
+	token.name = span(from, t.at)
+	space_skip(t)
+	is_public := starts_fold(t, t.at, "public")
+	if is_public || starts_fold(t, t.at, "system") {
+		t.at += 6
+		space_skip(t)
+		if is_public {
+			token.public, token.has_public = quoted_take(t)
+			token.forced = !token.has_public
+			space_skip(t)
+		}
+		if c := byte_at(t, t.at); c == '"' || c == '\'' {
+			token.system, token.has_system = quoted_take(t)
+		}
+		token.forced |= !is_public && !token.has_system
+	} else {
+		token.forced = byte_at(t, t.at) != '>'
+	}
+	token.forced |= t.at >= t.end
+	bogus_skip(t)
+}
+
+@(private)
+quoted_take :: proc "contextless" (t: ^Tokens) -> (s: Span, ok: bool) {
+	quote := byte_at(t, t.at)
+	if quote != '"' && quote != '\'' {
+		return
+	}
+	t.at += 1
+	from := t.at
+	for t.at < t.end && t.d.bytes[t.at] != quote && t.d.bytes[t.at] != '>' {
+		t.at += 1
+	}
+	s = span(from, t.at)
+	ok = byte_at(t, t.at) == quote
+	t.at += 1 if ok else 0
+	return
+}
+
+@(private)
+space_skip :: proc "contextless" (t: ^Tokens) {
+	for t.at < t.end && is_space(t.d.bytes[t.at]) {
+		t.at += 1
+	}
+}
+
+// #tag-name-state. False if the page ends in it, and then there is no such tag.
+@(private)
+tag_take :: proc "contextless" (t: ^Tokens, kind: Token_Kind) -> bool {
+	b := t.d.bytes
+	from := t.at
+	for t.at < t.end && !is_space(b[t.at]) && b[t.at] != '/' && b[t.at] != '>' {
+		b[t.at] = lower(b[t.at])
+		t.at += 1
+	}
+	t.token = {kind = kind, name = span(from, t.at), tag = tag_find(string(b[from:t.at])), attrs = u32(t.d.attr_count)}
+	for {
+		// #before-attribute-name-state
+		space_skip(t)
+		if t.at >= t.end {
+			t.d.attr_count = int(t.token.attrs)
+			return false
+		}
+		if b[t.at] == '>' {
+			t.at += 1
+			return true
+		}
+		if b[t.at] == '/' { // #self-closing-start-tag-state
+			t.at += 1
+			if byte_at(t, t.at) == '>' {
+				t.at += 1
+				t.token.closes = true
+				return true
+			}
+			continue
+		}
+		// #attribute-name-state
+		name_at := t.at
+		for t.at < t.end && !is_space(b[t.at]) && b[t.at] != '/' && b[t.at] != '>' && (b[t.at] != '=' || t.at == name_at) {
+			b[t.at] = lower(b[t.at])
+			t.at += 1
+		}
+		a := Attr{name = span(name_at, t.at)}
+		space_skip(t) // #after-attribute-name-state
+		if byte_at(t, t.at) == '=' && t.at < t.end { // #before-attribute-value-state
+			t.at += 1
+			space_skip(t)
+			quote := byte_at(t, t.at)
+			value_at := t.at
+			if quote == '"' || quote == '\'' {
+				t.at += 1
+				value_at = t.at
+				for t.at < t.end && b[t.at] != quote {
+					t.at += 1
+				}
+				a.value = decoded(t, value_at, t.at, true, true)
+				t.at += 1
+			} else {
+				for t.at < t.end && !is_space(b[t.at]) && b[t.at] != '>' {
+					t.at += 1
+				}
+				a.value = decoded(t, value_at, t.at, true, true)
+			}
+		}
+		if t.at >= t.end {
+			t.d.attr_count = int(t.token.attrs)
+			return false
+		}
+		if kind == .Start {
+			attr_add(t.d, &t.token, a)
+		}
+	}
+}
+
+// Unless there is one of that name already.
+@(private)
+attr_add :: proc "contextless" (d: ^Document, token: ^Token, a: Attr) {
+	for other in d.attrs[token.attrs:][:token.attr_count] {
+		if text_of(d, other.name) == text_of(d, a.name) {
+			return
+		}
+	}
+	if d.attr_count == len(d.attrs) {
+		d.cut = true
+		return
+	}
+	if token.attr_count < 256 { // our choice: nobody means more
+		d.attrs[d.attr_count] = a
+		d.attr_count += 1
+		token.attr_count += 1
+	}
+}
+
+// Where the end tag is that ends this kind of text, or the end of the page.
+@(private)
+raw_end :: proc "contextless" (t: ^Tokens) -> int {
+	if t.raw == .Rest {
+		return t.end
+	}
+	b := t.d.bytes
+	escaped, double := false, false // only for scripts
+	for at := t.at; at < t.end; at += 1 {
+		if t.raw == .Script && escaped && starts(t, at, "-->") {
+			escaped, double = false, false
+		}
+		if b[at] != '<' {
+			continue
+		}
+		if t.raw == .Script {
+			if starts(t, at, "<!--") && !escaped { // #script-data-escape-start-state
+				escaped = true
+				if starts(t, at + 4, ">") || starts(t, at + 4, "->") {
+					escaped = false
+				}
+				continue
+			}
+			if escaped && !double && name_ends(t, at + 1, "script") { // #script-data-double-escape-start-state
+				double = true
+				continue
+			}
+		}
+		if byte_at(t, at + 1) == '/' && name_ends(t, at + 2, t.raw_name) {
+			if !double {
+				return at
+			}
+			double = false // #script-data-double-escape-end-state
+		}
+	}
+	return t.end
+}
+
+@(private)
+name_ends :: proc "contextless" (t: ^Tokens, at: int, name: string) -> bool {
+	if !starts_fold(t, at, name) {
+		return false
+	}
+	c := byte_at(t, at + len(name))
+	return is_space(c) || c == '/' || c == '>'
+}
+
+// -- Character references --
+
+@(private)
+names_index :: proc "contextless" (t: ^Tokens) {
+	names := NAMES
+	count, begins := 0, true
+	for i in 0 ..< len(names) {
+		if names[i] == ' ' || names[i] == '\n' {
+			begins = true
+		} else if begins {
+			t.names[count] = u16(i)
+			count += 1
+			begins = false
+		}
+	}
+}
+#assert(len(NAMES) < 65536)
+
+// A part of the page with its character references replaced. If it has any, it is a copy behind all others.
+// #character-reference-state
+@(private)
+decoded :: proc "contextless" (t: ^Tokens, from, to: int, references, in_attribute: bool) -> Span {
+	b := t.d.bytes
+	first := from
+	for first < to && b[first] != 0 && (b[first] != '&' || !references) {
+		first += 1
+	}
+	if first == to {
+		return span(from, to)
+	}
+	start := t.d.used
+	bytes_add(t.d, b[from:first])
+	for at := first; at < to; {
+		run := at
+		for at < to && b[at] != 0 && (b[at] != '&' || !references) {
+			at += 1
+		}
+		bytes_add(t.d, b[run:at])
+		if at == to {
+			break
+		}
+		if b[at] == 0 {
+			if in_attribute || t.raw != .None || t.cdata { // elsewhere the tree has no place for it
+				rune_add(t.d, 0xFFFD)
+			}
+			at += 1
+			continue
+		}
+		used := reference_take(t, b[at + 1:to], in_attribute)
+		if used == 0 {
+			bytes_add(t.d, {'&'})
+		}
+		at += 1 + used
+	}
+	return span(start, t.d.used)
+}
+
+// Adds what is meant by the text behind an &, and returns how much of it that was; 0 if it is no reference.
+@(private)
+reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool) -> int {
+	if len(text) == 0 {
+		return 0
+	}
+	if text[0] == '#' { // #numeric-character-reference-state
+		at := 1
+		hex := at < len(text) && lower(text[at]) == 'x'
+		at += 1 if hex else 0
+		first := at
+		value := u32(0)
+		for at < len(text) {
+			c := lower(text[at])
+			digit := u32(16)
+			if c >= '0' && c <= '9' {
+				digit = u32(c - '0')
+			} else if hex && c >= 'a' && c <= 'f' {
+				digit = u32(c - 'a' + 10)
+			}
+			if digit == 16 {
+				break
+			}
+			value = min(value * (16 if hex else 10) + digit, 0x110000)
+			at += 1
+		}
+		if at == first {
+			return 0
+		}
+		if at < len(text) && text[at] == ';' {
+			at += 1
+		}
+		// #numeric-character-reference-end-state
+		switch value {
+		case 0, 0xD800 ..= 0xDFFF, 0x110000: value = 0xFFFD
+		case 0x80 ..= 0x9F: value = u32(WINDOWS_1252[value - 0x80])
+		}
+		rune_add(t.d, rune(value))
+		return at
+	}
+	// #named-character-reference-state: the longest name that fits
+	names := NAMES
+	most := 0
+	for most < min(len(text), 32) && (is_letter(text[most]) || (text[most] >= '0' && text[most] <= '9')) {
+		most += 1
+	}
+	if most < min(len(text), 32) && text[most] == ';' {
+		most += 1
+	}
+	for length := most; length >= 2; length -= 1 {
+		name := string(text[:length])
+		from, until := 0, NAMES_COUNT
+		for from < until {
+			middle := (from + until) / 2
+			if name_at(t, middle) < name {
+				from = middle + 1
+			} else {
+				until = middle
+			}
+		}
+		if from == NAMES_COUNT || name_at(t, from) != name {
+			continue
+		}
+		if in_attribute && name[length - 1] != ';' && length < len(text) {
+			next := text[length]
+			if next == '=' || is_letter(next) || (next >= '0' && next <= '9') {
+				return 0 // as in ?a=1&copy=2
+			}
+		}
+		value := rune(0)
+		for i := int(t.names[from]) + length + 1; ; i += 1 {
+			c := names[i] if i < len(names) else ' '
+			switch c {
+			case '0' ..= '9': value = value << 4 | rune(c - '0')
+			case 'A' ..= 'F': value = value << 4 | rune(c - 'A' + 10)
+			case:
+				rune_add(t.d, value)
+				value = 0
+				if c != ',' {
+					return length
+				}
+			}
+		}
+	}
+	return 0
+}
+
+@(private)
+name_at :: proc "contextless" (t: ^Tokens, number: int) -> string {
+	names := NAMES
+	from := int(t.names[number])
+	to := from
+	for names[to] != '=' {
+		to += 1
+	}
+	return names[from:to]
+}

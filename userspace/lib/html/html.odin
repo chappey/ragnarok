@@ -1,0 +1,149 @@
+#+vet !unused-procedures
+/*
+HTML as the browsers read it, mistakes and all: from the bytes of a page to a tree. Services 61
+
+HTML Living Standard, of December 2026
+https://html.spec.whatwg.org/multipage/parsing.html
+https://html.spec.whatwg.org/multipage/named-characters.html
+
+This is the whole algorithm for a page without scripts. Left out: scripts, so <noscript> counts, shadow trees, parsing
+a part of a page, comments and processing instructions, which are dropped, and all encodings but UTF-8 and
+windows-1252. A <template> is an element with children that nobody shows.
+*/
+package html
+
+Id :: distinct u32 // of a node. 0 is none
+
+// Bytes of Document.bytes
+Span :: struct {
+	at, count: u32,
+}
+
+Kind :: enum u8 {
+	Document,
+	Element,
+	Text,
+}
+
+Node :: struct {
+	kind:        Kind,
+	tag:         Tag,
+	space:       Space,   // it is part of a drawing or a formula
+	parent, first, last, before, next: Id,
+	text:        Span, // of a Text, or the name of an element that is Unknown
+	attrs:       u32, // the first of them
+	attr_count:  u16,
+	user:        u32, // of whoever reads the tree
+}
+
+// The namespace of an element. https://infra.spec.whatwg.org/#namespaces
+Space :: enum u8 {
+	None,
+	Svg,
+	Math,
+}
+
+Attr :: struct {
+	name, value: Span,
+}
+
+Document :: struct {
+	nodes:      []Node,
+	node_count: int, // with 0, which is none
+	attrs:      []Attr,
+	attr_count: int,
+	bytes:      []u8,
+	used:       int,
+	quirks:     bool, // https://dom.spec.whatwg.org/#concept-document-quirks
+	cut:        bool, // there was no room for all of it
+	html, head, body: Id,
+}
+
+ROOT :: Id(1) // the Document itself
+
+text_of :: proc "contextless" (d: ^Document, s: Span) -> string {
+	return string(d.bytes[s.at:][:s.count])
+}
+
+// How an element is called.
+name_of :: proc "contextless" (d: ^Document, id: Id) -> string {
+	n := &d.nodes[id]
+	return tag_names[n.tag] if n.tag != .Unknown else text_of(d, n.text)
+}
+
+attr :: proc "contextless" (d: ^Document, id: Id, name: string) -> (value: string, ok: bool) {
+	n := &d.nodes[id]
+	for a in d.attrs[n.attrs:][:n.attr_count] {
+		if text_of(d, a.name) == name {
+			return text_of(d, a.value), true
+		}
+	}
+	return
+}
+
+// The next node in the order of the page, within `top`, or 0. `skip`: not the ones in this one.
+following :: proc "contextless" (d: ^Document, id: Id, top := ROOT, skip := false) -> Id {
+	n := &d.nodes[id]
+	if n.first != 0 && !skip {
+		return n.first
+	}
+	for id := id; id != top && id != 0; id = d.nodes[id].parent {
+		if next := d.nodes[id].next; next != 0 {
+			return next
+		}
+	}
+	return 0
+}
+
+// All text in a node, with one space for each run of white space. Returns how much of `into` it takes.
+text_collect :: proc "contextless" (d: ^Document, top: Id, into: []u8) -> (count: int) {
+	space := false
+	for id := top; id != 0; id = following(d, id, top) {
+		if d.nodes[id].kind != .Text {
+			continue
+		}
+		for c in transmute([]u8)text_of(d, d.nodes[id].text) {
+			if is_space(c) {
+				space = count > 0
+				continue
+			}
+			if space && count < len(into) {
+				into[count] = ' '
+				count += 1
+			}
+			space = false
+			if count == len(into) {
+				return
+			}
+			into[count] = c
+			count += 1
+		}
+	}
+	return
+}
+
+// https://infra.spec.whatwg.org/#ascii-whitespace
+is_space :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c == '\n' || c == '\t' || c == '\f' || c == '\r'
+}
+
+lower :: proc "contextless" (c: u8) -> u8 {
+	return c + 32 if c >= 'A' && c <= 'Z' else c
+}
+
+is_letter :: proc "contextless" (c: u8) -> bool {
+	return lower(c) >= 'a' && lower(c) <= 'z'
+}
+
+// Whether two are the same but for capitals.
+same :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
+}

@@ -132,6 +132,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `ssh` | Works on other machines: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
 | `lib:ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
 | `lib:url` | Takes URLs apart, and resolves references | RFC 3986 |
+| `lib:html` | The tree of an HTML page, and what its forms send | HTML Living Standard |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |
