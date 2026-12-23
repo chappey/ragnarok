@@ -14,12 +14,13 @@ CELL    :: 10 // pixels
 TEXT    :: 12
 LENGTH  :: 3 // at the start
 
-Direction :: [2]int
+Cell      :: [2]int // column and row
+Direction :: [2]int // to the next cell
 
-g_body: [COLUMNS * ROWS]Direction // the head first
+g_body: [COLUMNS * ROWS]Cell // the head first
 g_length: int
 g_way, g_turn: Direction // where it goes, and where it will go
-g_food: Direction
+g_food: Cell
 g_over: bool
 g_random: math.Random
 
@@ -83,9 +84,9 @@ step :: proc "contextless" () {
 	}
 }
 
-is_snake :: proc "contextless" (place: Direction) -> bool {
+is_snake :: proc "contextless" (cell: Cell) -> bool {
 	for part in g_body[:g_length] {
-		if part == place {
+		if part == cell {
 			return true
 		}
 	}
@@ -123,6 +124,6 @@ message_draw :: proc "contextless" (canvas: draw.Surface, text: string) {
 	game.text_draw(canvas, (canvas.width - width) / 2, (canvas.height - height) / 2, TEXT, text, theme.FG_HI)
 }
 
-cell_draw :: proc "contextless" (canvas: draw.Surface, place: Direction, color: u32) {
-	draw.fill(canvas, {place.x * CELL + 1, place.y * CELL + 1, CELL - 2, CELL - 2}, color)
+cell_draw :: proc "contextless" (canvas: draw.Surface, cell: Cell, color: u32) {
+	draw.fill(canvas, {cell.x * CELL + 1, cell.y * CELL + 1, CELL - 2, CELL - 2}, color)
 }
