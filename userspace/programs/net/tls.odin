@@ -172,10 +172,14 @@ nonce_next :: proc "contextless" (t: ^Traffic) -> (nonce: [12]u8) {
 }
 
 exact_read :: proc "contextless" (into: []u8) -> bool {
+	t := &g_tls
 	rest := into
 	for len(rest) > 0 {
-		n := tcp_read(g_tls.c, rest)
+		n := tcp_read(t.c, rest)
 		if n == 0 {
+			if t.problem == "" { // whoever cut it off need not be the server
+				t.problem = t.c.problem if t.c.problem != "" else "The connection ended before the server said so"
+			}
 			return false
 		}
 		rest = rest[n:]
@@ -188,12 +192,7 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 	t := &g_tls
 	for {
 		header: [5]u8
-		if !exact_read(header[:]) {
-			if t.problem == "" { // whoever cut it off need not be the server
-				t.problem = t.c.problem if t.c.problem != "" else "The connection ended before the server said so"
-			}
-			return
-		}
+		exact_read(header[:]) or_return
 		length := int(header[3]) << 8 | int(header[4])
 		content = Content(header[0])
 		if length > (SEALED_BYTES_MOST if t.in_.on else RECORD_BYTES_MOST) || header[1] != 3 {
@@ -201,10 +200,7 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 			return
 		}
 		data = t.record[:length]
-		if !exact_read(data) {
-			t.problem = "The connection ended before the server said so"
-			return
-		}
+		exact_read(data) or_return
 		// https://www.rfc-editor.org/rfc/rfc8446.html#appendix-D.4
 		if content == .Change && length == 1 && data[0] == 1 && !t.out.on {
 			continue
