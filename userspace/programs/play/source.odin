@@ -108,6 +108,7 @@ source_seek :: proc "contextless" (place: u64) {
 		s.ended = status == .End
 		if status == .Damaged {
 			g_message = DAMAGED
+			g_place = places_of(s.decoder.sample) // it goes on from there, and not from where we asked
 		}
 	}
 }

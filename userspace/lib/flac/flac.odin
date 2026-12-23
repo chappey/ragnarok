@@ -268,6 +268,9 @@ seek :: proc "contextless" (d: ^Decoder, sample: u64) -> (at, count: int, status
 			first := d.sample - u64(count)
 			return int(sample - min(first, sample)), count, .Ok
 		}
+		if place := input_place(&d.input); place >= high && place < d.size {
+			return 0, 0, .Damaged // the sample has to begin before `high`, so the numbers are false
+		}
 	}
 }
 
