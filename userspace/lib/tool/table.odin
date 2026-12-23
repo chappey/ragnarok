@@ -378,6 +378,14 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "notes",
+		about    = "write notes, and tick off tasks in them",
+		category = .Utilities,
+		args     = {{"folder", .Folder, .Optional, false}},
+		grants   = {.Launch},
+		alone    = true,
+	},
+	{
 		name     = "play",
 		about    = "play a FLAC, WAV or MKV file, or all in a folder",
 		category = .Media,

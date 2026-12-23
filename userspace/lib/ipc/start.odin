@@ -132,6 +132,7 @@ App :: enum u32 {
 	Cal,
 	Calc,
 	Clock,
+	Notes,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

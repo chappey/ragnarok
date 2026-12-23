@@ -119,6 +119,7 @@ APPS := [ipc.App]App {
 	.Cal        = {name = "cal", kind = .Program, keeps = "calendar"},
 	.Calc       = {name = "calc", kind = .Program, grants = {.Clipboard}},
 	.Clock      = {name = "clock", kind = .Program, grants = {.Audio}},
+	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
