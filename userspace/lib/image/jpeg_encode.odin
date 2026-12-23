@@ -24,8 +24,6 @@ FRACTION :: 4 // bits of the samples behind the point, for the cosines
 
 @(private)
 Lane :: #simd[8]i32
-@(private)
-Reals :: #simd[8]f32
 
 // What writing one picture takes. Some 1 MiB, nearly all of it for MCUs of the widest
 // pictures that are not whole yet: memory of its own, and never on the stack.
@@ -34,7 +32,9 @@ Jpeg_Encoder :: struct {
 	user_ptr:    rawptr,
 	failed:      bool,
 	quantizers:  [2][64]u8, // for luminance and chrominance, in zigzag order
-	steps:       [2][8]Reals, // what makes a sum of cosines_do a quantized coefficient, in the order that those are in
+	// For what cosines_do makes, in its order: the least that is not 0 when quantized, and 2^32 / the quantizer
+	least:       [2][8]Lane,
+	inverses:    [2][64]u32,
 	codes:       [2][2][256]u32, // of DC and AC values for each of the two: code << 8 | length
 	predictions: [3]i32,
 	width, height, side: int, // the last one of an MCU
@@ -43,7 +43,6 @@ Jpeg_Encoder :: struct {
 	tile:        [16 * 16]u32, // an MCU at the edge
 	samples:     [8]Lane, // of the block that is next
 	reds:        [8]Lane, // of the one after that, if both come from the same pixels
-	rows:        [8]Lane, // quantized coefficients of a block
 	// The scan
 	word:        u64, // the last bits, at its bottom
 	bits:        int, // of `word` that are not in `bytes`, less than 32
@@ -78,7 +77,7 @@ TYPICAL_QUANTIZERS := [2][64]u8{
 	},
 }
 
-// Where in the zigzag order the coefficients of `rows` are, which has across what Figure A.6 has down.
+// Where in the zigzag order the coefficients in block_put are, which has across what Figure A.6 has down.
 @(rodata)
 @(private)
 ZIGZAG_PLACES := [64]u8{
@@ -95,7 +94,7 @@ ZIGZAG_PLACES := [64]u8{
 // How much larger cosines_do makes each coefficient in one direction: 1, and cos(k * pi / 16) * sqrt(2)
 @(rodata)
 @(private)
-COSINE_SCALES := [8]f32{1, 1.387039845, 1.306562965, 1.175875602, 1, 0.785694958, 0.541196100, 0.275899379}
+COSINE_SCALES := [8]f64{1, 1.387039845, 1.306562965, 1.175875602, 1, 0.785694958, 0.541196100, 0.275899379}
 
 /*
 Writes a picture row by row, as png_begin does. The quality goes from 1 to 100. No side can have more than SIDE_MOST
@@ -251,12 +250,14 @@ bytes_put :: proc "contextless" (e: ^Jpeg_Encoder, bytes: ..u8) {
 quantizers_make :: proc "contextless" (e: ^Jpeg_Encoder, quality: int) {
 	percent := 5000 / quality if quality < 50 else 200 - 2 * quality
 	for &table, i in e.quantizers {
-		steps := (^[64]f32)(&e.steps[i])
+		least := (^[64]i32)(&e.least[i])
 		for place, n in ZIGZAG_PLACES {
 			down, across := n % 8, n / 8
 			q := clamp((int(TYPICAL_QUANTIZERS[i][down * 8 + across]) * percent + 50) / 100, 1, 255)
 			table[place] = u8(q)
-			steps[n] = 1 / (f32(q << (3 + FRACTION)) * COSINE_SCALES[down] * COSINE_SCALES[across])
+			divisor := f64(q << (3 + FRACTION)) * COSINE_SCALES[down] * COSINE_SCALES[across]
+			inverse := u32((1 << 32) / divisor + 0.5)
+			e.inverses[i][n], least[n] = inverse, i32((1 << 31 + inverse - 1) / inverse)
 		}
 	}
 }
@@ -420,26 +421,39 @@ transpose :: #force_inline proc "contextless" (s: ^[8]Lane) {
 @(private)
 block_put :: proc "contextless" (e: ^Jpeg_Encoder, block: ^[8]Lane, component: int) {
 	s := block^
-	cosines_do(&s)
-	transpose(&s)
-	cosines_do(&s)
+	first := intrinsics.simd_extract(s[0], 0)
+	differences: Lane
+	for row in s {
+		differences |= row ~ Lane(first)
+	}
+	if intrinsics.simd_extract_msbs(intrinsics.simd_lanes_ne(differences, Lane(0))) == {} { // as most of a desktop
+		s = {}
+		s[0] = intrinsics.simd_replace(s[0], 0, first * 64)
+	} else {
+		cosines_do(&s)
+		transpose(&s)
+		cosines_do(&s)
+	}
 
-	// To the nearest whole number (A.3.4). A bit of `there` for each that is not 0, in zigzag order
+	// A bit for each coefficient that is not 0 when quantized, in zigzag order. Most are, so only these get divided.
 	table := min(component, 1)
 	there := u64(0)
-	for &row, i in s {
-		x := (Reals)(row) * e.steps[table][i]
-		half := transmute(Reals)(transmute(Shift)x & Shift(0x8000_0000) | Shift(0x3F00_0000)) // 0.5 with the sign of x
-		e.rows[i] = (Lane)(x + half)
-		some := transmute(u8)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_ne(e.rows[i], Lane(0)))
+	for row, i in s {
+		sign := intrinsics.simd_shr(row, Shift(31))
+		size := row ~ sign - sign
+		some := transmute(u8)intrinsics.simd_extract_msbs(intrinsics.simd_lanes_ge(size, e.least[table][i]))
 		for some != 0 {
-			place := ZIGZAG_PLACES[i * 8 + int(intrinsics.count_trailing_zeros(some))]
-			there |= 1 << place
+			there |= 1 << ZIGZAG_PLACES[i * 8 + int(intrinsics.count_trailing_zeros(some))]
 			some &= some - 1
 		}
 	}
-	values := ([^]i32)(&e.rows)
 
+	// To the nearest whole number. A.3.4
+	quantized :: #force_inline proc "contextless" (x: i32, inverse: u32) -> i32 {
+		value := i32((u64(abs(x)) * u64(inverse) + 1 << 31) >> 32)
+		return -value if x < 0 else value
+	}
+	sums, inverses := ([^]i32)(&s), ([^]u32)(&e.inverses[table])
 	word, bits, to := e.word, e.bits, ([^]u8)(&e.bytes[e.count])
 	put :: #force_inline proc "contextless" (word: ^u64, bits: ^int, to: ^[^]u8, code: u32, value: i32, size: uint) {
 		// A negative number is one less, in the bits that it has. F.1.2.1.1
@@ -472,8 +486,9 @@ block_put :: proc "contextless" (e: ^Jpeg_Encoder, block: ^[8]Lane, component: i
 		return uint(32 - intrinsics.count_leading_zeros(u32(abs(value))))
 	}
 
-	change := values[0] - e.predictions[component]
-	e.predictions[component] = values[0]
+	level := quantized(sums[0], inverses[0])
+	change := level - e.predictions[component]
+	e.predictions[component] = level
 	size := size_of_value(change)
 	put(&word, &bits, &to, e.codes[table][0][size], change, size)
 
@@ -487,7 +502,8 @@ block_put :: proc "contextless" (e: ^Jpeg_Encoder, block: ^[8]Lane, component: i
 			put(&word, &bits, &to, codes[0xF0], 0, 0)
 		}
 		n := ZIGZAG[place]
-		value := values[n % 8 * 8 + n / 8]
+		n = n % 8 * 8 + n / 8
+		value := quantized(sums[n], inverses[n])
 		size = size_of_value(value)
 		put(&word, &bits, &to, codes[uint(run) << 4 | size], value, size)
 	}
