@@ -21,13 +21,15 @@ g_chunk: [DATA_BYTES + 12]u8 // length, name, data and CRC. RFC 2083, 3.2
 @(private)
 g_chunk_count: int // of the data
 @(private)
-g_adler: [2]u32
+g_adler: u32
+@(private)
+g_encoder: inflate.Encoder
 @(private)
 g_width: int
 
 png_begin :: proc "contextless" (width, height: int, put: Put) {
 	g_put, g_failed, g_width = put, false, width
-	g_chunk_count, g_adler = 0, {1, 0}
+	g_chunk_count, g_adler = 0, 1
 	send(transmute([]u8)string(SIGNATURE))
 	number_put(u32(width)) // RFC 2083, 4.1.1
 	number_put(u32(height))
@@ -37,7 +39,7 @@ png_begin :: proc "contextless" (width, height: int, put: Put) {
 	chunk_send("IHDR")
 	byte_put(0x78) // RFC 1950, 2.2: deflate with a window of 32 KiB
 	byte_put(0x01)
-	inflate.deflate_begin(proc "contextless" (bytes: []u8) -> bool {
+	inflate.encode_begin(&g_encoder, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
 		for b in bytes {
 			byte_put(b)
 		}
@@ -47,25 +49,29 @@ png_begin :: proc "contextless" (width, height: int, put: Put) {
 
 // `row` has a pixel in each word, as 0x00RRGGBB.
 png_row :: proc "contextless" (row: []u32) {
-	plain_put({0}) // no filter. RFC 2083, 6.1
+	plain: [3 * 1024 + 1]u8 // its first byte is for no filter. RFC 2083, 6.1
+	count := 1
 	for pixel in row[:g_width] {
-		plain_put({u8(pixel >> 16), u8(pixel >> 8), u8(pixel)})
+		if count + 3 > len(plain) {
+			plain_put(plain[:count])
+			count = 0
+		}
+		plain[count], plain[count + 1], plain[count + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+		count += 3
 	}
+	plain_put(plain[:count])
 }
 
 @(private)
 plain_put :: proc "contextless" (bytes: []u8) {
-	for b in bytes {
-		g_adler[0] = (g_adler[0] + u32(b)) % 65521
-		g_adler[1] = (g_adler[1] + g_adler[0]) % 65521
-	}
-	inflate.deflate_put(bytes)
+	g_adler = inflate.adler_32(bytes, g_adler)
+	inflate.encode_put(&g_encoder, bytes)
 }
 
 // False if any of it could not be written.
 png_end :: proc "contextless" () -> bool {
-	inflate.deflate_end()
-	number_put(g_adler[1] << 16 | g_adler[0])
+	inflate.encode_end(&g_encoder)
+	number_put(g_adler)
 	if g_chunk_count > 0 {
 		chunk_send("IDAT")
 	}

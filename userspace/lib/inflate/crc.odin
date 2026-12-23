@@ -19,3 +19,14 @@ crc_32 :: proc "contextless" (bytes: []u8, before: u32 = 0) -> u32 {
 	}
 	return ~c
 }
+
+// The Adler-32 of zlib: RFC 1950, 2.2. `before` is that of the bytes in front. 64 bits hold the sums of up to
+// 256 MiB, so one modulo for all of `bytes` is enough.
+adler_32 :: proc "contextless" (bytes: []u8, before: u32 = 1) -> u32 {
+	a, b := u64(before & 0xFFFF), u64(before >> 16)
+	for x in bytes {
+		a += u64(x)
+		b += a
+	}
+	return u32(b % 65521) << 16 | u32(a % 65521)
+}

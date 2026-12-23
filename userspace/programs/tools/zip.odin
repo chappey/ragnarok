@@ -153,13 +153,15 @@ zip :: proc "contextless" () {
 			e.method, e.flags = DEFLATED, DESCRIBED
 			local_put(&e)
 			data_at := g_offset
-			inflate.deflate_begin(zip_put)
+			inflate.encode_begin(&g_encoder, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+				return zip_put(bytes)
+			})
 			for data := whole; len(data) > 0; data, _ = chunk_next() {
 				e.crc = inflate.crc_32(data, e.crc)
 				e.size += u64(len(data))
-				inflate.deflate_put(data)
+				inflate.encode_put(&g_encoder, data)
 			}
-			inflate.deflate_end()
+			inflate.encode_end(&g_encoder)
 			e.packed_size = g_offset - data_at
 			if max(e.size, e.packed_size) >= u64(max(u32)) {
 				fail(name, ": a file in an archive has less than 4 GiB")
@@ -224,16 +226,19 @@ name_make :: proc "contextless" (path: string, into: []u8) -> string {
 
 // Packs what is in memory. If it does not get smaller the result is as long as `into`, and worth nothing.
 pack_into :: proc "contextless" (into, data: []u8) -> int {
-	@(static) room: []u8
-	@(static) used: int
-	room, used = into, 0
-	inflate.deflate_begin(proc "contextless" (bytes: []u8) -> bool {
-		n := copy(room[used:], bytes)
-		used += n
+	Into :: struct {
+		room: []u8,
+		used: int,
+	}
+	to := Into{room = into}
+	inflate.encode_begin(&g_encoder, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
+		to := (^Into)(user_ptr)
+		n := copy(to.room[to.used:], bytes)
+		to.used += n
 		return n == len(bytes)
-	})
-	inflate.deflate_put(data)
-	return used if inflate.deflate_end() else len(into)
+	}, rawptr(&to))
+	inflate.encode_put(&g_encoder, data)
+	return to.used if inflate.encode_end(&g_encoder) else len(into)
 }
 
 local_put :: proc "contextless" (e: ^Entry) {
@@ -347,7 +352,7 @@ unzip :: proc "contextless" () {
 			archive_fail(e.name, ": ", ipc.fs_error_text(error))
 		}
 		if !e.is_folder {
-			entry_unpack(&e, proc "contextless" (_: []u8) {})
+			entry_unpack(&e, save = false)
 		}
 	}
 
@@ -359,7 +364,7 @@ unzip :: proc "contextless" () {
 				archive_fail("there is one already: ", e.name)
 			}
 			save_begin(folder, e.name, e.name)
-			entry_unpack(&e, save_put)
+			entry_unpack(&e, save = true)
 			save_keep()
 		}
 		put(e.name)
@@ -510,8 +515,8 @@ entry_next :: proc "contextless" (at: ^int) -> (e: Entry) {
 	return
 }
 
-// Unpacks one file, and checks that both headers and the data agree. 4.3.7
-entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []u8)) {
+// Unpacks one file, and checks that both headers and the data agree. Without `save` it only checks. 4.3.7
+entry_unpack :: proc "contextless" (e: ^Entry, save: bool) {
 	a := &g_archive
 	header: [LOCAL_BYTES]u8
 	name: [ipc.PATH_BYTES_MOST]u8
@@ -533,21 +538,23 @@ entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []
 		archive_fail("it breaks off, or is no ZIP file")
 	}
 
-	@(static) target: proc "contextless" (bytes: []u8)
-	target = to
 	crc, trouble := u32(0), ""
 	if e.method == STORED {
 		for data := data_more(); len(data) > 0; data = data_more() {
 			crc = inflate.crc_32(data, crc)
-			to(data)
+			if save {
+				save_put(data)
+			}
 		}
 	} else {
-		written, taken: int
-		crc, written, taken, trouble = inflate.raw_inflate(data_more, int(e.size), proc "contextless" (chunk: []u8) -> string {
-			target(chunk)
-			return ""
-		})
-		if trouble == "" && (u64(written) != e.size || u64(taken) != e.packed_size) {
+		inflate.decode_begin(&g_decoder, .Raw, nil, int(e.size), data_more)
+		for chunk in inflate.decode_next(&g_decoder) {
+			if save {
+				save_put(chunk)
+			}
+		}
+		crc, trouble = g_decoder.checksum, inflate.error_text(g_decoder.error)
+		if trouble == "" && (u64(g_decoder.written) != e.size || u64(g_decoder.taken) != e.packed_size) {
 			trouble = "a wrong length"
 		}
 	}
@@ -560,7 +567,7 @@ entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []
 }
 
 // The next chunk of the data of a file
-data_more :: proc "contextless" () -> []u8 {
+data_more :: proc "contextless" (_: rawptr = nil) -> []u8 {
 	@(static) chunk: [ipc.PIPE_BYTES / 4]u8
 	a := &g_archive
 	data := chunk[:min(a.end - a.at, len(chunk))]

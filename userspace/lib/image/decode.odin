@@ -28,9 +28,9 @@ Picture :: struct {
 }
 
 @(private)
-g_target: ^Picture
+g_decoder: inflate.Decoder
 @(private)
-g_check: proc "contextless" () // called now and then
+g_target: ^Picture
 @(private)
 g_out: [^]u8 // three bytes per pixel
 @(private)
@@ -338,9 +338,6 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 // Takes the filtered rows as they are inflated, in chunks of any length.
 @(private)
 rows_take :: proc "contextless" (bytes: []u8) -> string {
-	if g_check != nil {
-		g_check()
-	}
 	for left := bytes; len(left) > 0 && g_pass <= g_last_pass; {
 		n := copy(g_rows[g_current][g_fill:g_row_bytes], left)
 		g_fill += n
@@ -371,7 +368,7 @@ rows_take :: proc "contextless" (bytes: []u8) -> string {
 // Decodes `data`, which is overwritten, into width * height * 3 bytes. Returns why nothing can be shown.
 // `check` is called now and then meanwhile.
 png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, ground: u32, check: proc "contextless" () = nil) -> string {
-	g_target, g_out, g_check = picture, pixels, check
+	g_target, g_out = picture, pixels
 	g_ground = {ground >> 16 & 255, ground >> 8 & 255, ground & 255}
 	g_palette_count, g_has_key, g_current = 0, false, 0
 	idat, refused := chunks_read(data)
@@ -392,6 +389,24 @@ png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, 
 	}
 	g_pass = first
 	pass_begin()
-	note(picture, inflate.zlib_inflate(idat, total, rows_take) if len(idat) > 0 else "no picture data")
+	if len(idat) == 0 {
+		note(picture, "no picture data")
+		return ""
+	}
+	inflate.decode_begin(&g_decoder, .Zlib, idat, total)
+	for chunk in inflate.decode_next(&g_decoder) {
+		if check != nil {
+			check()
+		}
+		if wrong := rows_take(chunk); wrong != "" {
+			note(picture, wrong)
+			return ""
+		}
+	}
+	switch {
+	case g_decoder.error == .Too_Long: note(picture, "more data than the picture needs")
+	case g_decoder.error != .None:     note(picture, inflate.error_text(g_decoder.error))
+	case g_decoder.written < total:    note(picture, "too little data for the picture")
+	}
 	return ""
 }

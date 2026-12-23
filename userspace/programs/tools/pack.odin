@@ -5,10 +5,13 @@ import "lib:ipc"
 
 // gzip: one file after another becomes a member of its own. Services 7.9
 
+// Also for zip and unzip, as a task runs one tool
+g_decoder: inflate.Decoder
+g_encoder: inflate.Encoder
+
 gzip :: proc "contextless" () {
 	for file_next() {
-		header := inflate.GZIP_HEADER
-		put(header[:])
+		put(inflate.GZIP_HEADER[:])
 		crc, count := pack_next()
 		end: [8]u8
 		number_store(end[0:], crc, 4)
@@ -20,38 +23,35 @@ gzip :: proc "contextless" () {
 gunzip :: proc "contextless" () {
 	left := inflate.UNPACKED_BYTES_MOST
 	for file_next() {
-		@(static) count: int
-		count = 0
-		trouble := inflate.gzip_inflate(more, left, proc "contextless" (chunk: []u8) -> string {
+		inflate.decode_begin(&g_decoder, .Gzip, nil, left, more)
+		for chunk in inflate.decode_next(&g_decoder) {
 			put(chunk)
-			count += len(chunk)
-			return ""
-		})
-		if trouble != "" {
-			fail(file_title(), ": ", trouble)
 		}
-		left -= count
+		if g_decoder.error != .None {
+			fail(file_title(), ": ", inflate.error_text(g_decoder.error))
+		}
+		left -= g_decoder.written
 	}
 }
 
-more :: proc "contextless" () -> []u8 {
+more :: proc "contextless" (_: rawptr) -> []u8 {
 	data, _ := chunk_next()
 	return data
 }
 
 // Puts out the rest of the file, packed.
 pack_next :: proc "contextless" () -> (crc: u32, count: int) {
-	inflate.deflate_begin(put_packed)
+	inflate.encode_begin(&g_encoder, put_packed)
 	for data in chunk_next() {
 		crc = inflate.crc_32(data, crc)
 		count += len(data)
-		inflate.deflate_put(data)
+		inflate.encode_put(&g_encoder, data)
 	}
-	inflate.deflate_end()
+	inflate.encode_end(&g_encoder)
 	return
 }
 
-put_packed :: proc "contextless" (bytes: []u8) -> bool {
+put_packed :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
 	put(bytes)
 	return true
 }

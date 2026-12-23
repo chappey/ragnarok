@@ -31,6 +31,7 @@ Response :: struct {
 g_url:    [2][URL_BYTES_MOST]u8 // the one in use, and room for where it leads
 g_response: Response
 g_problem: [128]u8
+g_decoder: inflate.Decoder // of the page
 
 get :: proc "contextless" (text: string) -> string {
 	if len(text) > URL_BYTES_MOST {
@@ -378,7 +379,6 @@ g_body: struct {
 	begun:   bool, // the first chunk was
 	left:    i64, // of the chunk, or of the page
 	room:    i64, // for more chunks
-	ahead:   []u8, // was read already
 	ended:   bool,
 	problem: string, // if it ended too early
 }
@@ -396,19 +396,25 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	if b.left > PAGE_BYTES_MOST {
 		return TOO_LARGE
 	}
-	b.ahead = body_next()
-	trouble := ""
-	if head.packing == .Gzip && len(b.ahead) > 0 { // some servers also say so when there is nothing
-		trouble = inflate.gzip_inflate(body_next, PAGE_BYTES_MOST, page_put)
+	first := body_next()
+	trouble := inflate.Error.None
+	if head.packing == .Gzip && len(first) > 0 { // some servers also say so when there is nothing
+		inflate.decode_begin(&g_decoder, .Gzip, first, PAGE_BYTES_MOST, body_next)
+		for chunk in inflate.decode_next(&g_decoder) {
+			if !page_put(chunk) {
+				return ""
+			}
+		}
+		trouble = g_decoder.error
 	} else {
-		for part := body_next(); len(part) > 0 && page_put(part) == ""; part = body_next() {}
+		for part := first; len(part) > 0 && page_put(part); part = body_next() {}
 	}
 	if b.problem != "" {
 		return b.problem
 	}
-	if trouble != "" {
+	if trouble != .None {
 		count := copy(g_problem[:], "The page does not unpack: ")
-		count += copy(g_problem[count:], trouble)
+		count += copy(g_problem[count:], inflate.error_text(trouble))
 		return string(g_problem[:count])
 	}
 	if g_data_count > 0 {
@@ -418,13 +424,8 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 }
 
 // The next part of the page as it comes in, which stays until the next call. Empty at its end.
-body_next :: proc "contextless" () -> []u8 {
+body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
 	r, b := &g_response, &g_body
-	if len(b.ahead) > 0 {
-		ahead := b.ahead
-		b.ahead = nil
-		return ahead
-	}
 	if !b.ended && b.left == 0 {
 		b.problem = body_chunk_begin(r) if b.chunked else TOO_LARGE if b.to_end else ""
 		b.ended = b.problem != "" || b.left == 0
@@ -467,18 +468,18 @@ body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	return ""
 }
 
-// Passes on a part of the page. What does not fill a chunk stays in `data`. A text if nobody wants more,
+// Passes on a part of the page. What does not fill a chunk stays in `data`. False if nobody wants more,
 // which sets g_dropped.
-page_put :: proc "contextless" (bytes: []u8) -> string {
+page_put :: proc "contextless" (bytes: []u8) -> bool {
 	for rest := bytes; len(rest) > 0; {
 		n := copy(g_client.channel.data[g_data_count:], rest)
 		rest = rest[n:]
 		g_data_count += n
 		if g_data_count == ipc.NET_DATA_BYTES && !chunk_send(.Body) {
-			return "nobody wants it"
+			return false
 		}
 	}
-	return ""
+	return true
 }
 
 trim :: proc "contextless" (text: string) -> string {
