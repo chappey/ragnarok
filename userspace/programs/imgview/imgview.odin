@@ -22,7 +22,7 @@ ZOOMS := [17]int{
 }
 
 g_picture: image.Picture
-g_pixels: [^]u8
+g_error: image.Load_Error // what is wrong with it
 g_refused: string // why nothing is shown
 g_left, g_top: int // of the picture, in the window
 g_view_width, g_view_height: int
@@ -74,16 +74,12 @@ picture_load :: proc "contextless" () -> string {
 	if app.g_folder_count == 0 {
 		return "Start it with --file and a PNG picture"
 	}
-	pixels, wrong := image.png_load(&app.g_folders[0].files, &g_picture, theme.SURFACE, loading_check)
-	g_pixels = pixels
-	if wrong != "" {
-		g_picture = {}
-	}
-	return wrong
+	g_picture, g_error = image.png_load(&app.g_folders[0].files, theme.SURFACE, loading_check)
+	return image.load_error_text(g_error) if g_picture.pixels == nil else ""
 }
 
 // Called now and then while the picture is decoded, so that the window can be closed meanwhile.
-loading_check :: proc "contextless" () {
+loading_check :: proc "contextless" (_: rawptr) {
 	for _, key in app.next() {
 		if key == 'q' || key == keys.ESCAPE {
 			ipc.exit()
@@ -176,7 +172,7 @@ picture_draw :: proc "contextless" () {
 			r, g, b, count: u32
 			// Rows that were never decoded stay empty.
 			for j := 0; j < n && rows[j] < g_picture.rows; j += 1 {
-				source := g_pixels[rows[j] * width * 3:]
+				source := g_picture.pixels[rows[j] * width * 3:]
 				for i in 0 ..< n {
 					pixel := source[int(g_columns[x][i]) * 3:]
 					r += u32(pixel[0])
@@ -243,6 +239,6 @@ status_draw :: proc "contextless" () {
 	at = app.put(cells, at, "-bit interlaced " if g_picture.interlaced else "-bit ", theme.MUTED_HI)
 	at = app.put_number(cells, at + 1, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
 	at = app.put(cells, at, "%", theme.MUTED_HI)
-	app.put(cells, at + 2, g_picture.trouble, theme.WARN)
+	app.put(cells, at + 2, image.load_error_text(g_error), theme.WARN)
 	cells_draw(cells, 0, g_view_height)
 }

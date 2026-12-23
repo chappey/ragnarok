@@ -25,16 +25,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if files.channel == nil || to == nil {
 		ipc.exit("Start it with: wallpaper <path>")
 	}
-	picture: image.Picture
-	pixels, wrong := image.png_load(&files, &picture, theme.BG)
-	if wrong != "" {
-		ipc.exit(wrong)
-	}
-	if picture.trouble != "" {
-		ipc.exit("The picture is damaged: ", picture.trouble)
+	picture, error := image.png_load(&files, theme.BG)
+	if error != nil {
+		ipc.exit(image.load_error_text(error))
 	}
 	to.width, to.height = start.screen.width, start.screen.height
-	fill(ipc.picture_pixels(to), int(to.width), int(to.height), pixels, picture.width, picture.height)
+	fill(ipc.picture_pixels(to), int(to.width), int(to.height), picture.pixels, picture.width, picture.height)
 	intrinsics.atomic_store(&to.ready, true)
 	sys.event_raise(peer)
 	ipc.exit()

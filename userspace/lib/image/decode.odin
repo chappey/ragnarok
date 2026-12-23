@@ -8,8 +8,8 @@ package image
 import "base:intrinsics"
 import "../inflate"
 
-// Reads one picture at a time into three bytes per pixel, blended over a ground color, and keeps the rows
-// that were good if the file is damaged.
+// Reads a picture into three bytes per pixel, blended over a ground color, and keeps the rows that were
+// good if the file is damaged.
 
 FILE_BYTES_MOST :: 32 << 20
 SIDE_MOST       :: 16384
@@ -22,43 +22,75 @@ ROW_BYTES_MOST  :: SIDE_MOST * 8 + 1 // 16-bit RGBA and the filter type
 @(private)
 INPUT_BYTES     :: 65536 // our choice: read between two checks
 
+Error :: enum u8 {
+	None,
+	Not_Png,
+	Bad_Header,
+	Too_Large,
+	Unknown_Chunk,
+	Bad_Palette,
+	Truncated,
+	Bad_Checksum,
+	Bad_Chunk,
+	Bad_Data,
+	Too_Little_Data,
+	Too_Much_Data, // but all rows are good
+	Folder, // this and the next only from png_load
+	File_Too_Large,
+}
+
+error_text :: proc "contextless" (error: Error) -> string {
+	@(static, rodata) texts := [Error]string {
+		.None            = "",
+		.Not_Png         = "This is not a PNG file",
+		.Bad_Header      = "The header is damaged or unknown",
+		.Too_Large       = "The picture is too large",
+		.Unknown_Chunk   = "The file has a critical chunk that is unknown or misplaced",
+		.Bad_Palette     = "The palette is missing or bad",
+		.Truncated       = "The file breaks off",
+		.Bad_Checksum    = "The file is damaged: a wrong checksum",
+		.Bad_Chunk       = "The file is damaged: a bad chunk",
+		.Bad_Data        = "The file is damaged: bad picture data",
+		.Too_Little_Data = "The file has too little data for the picture",
+		.Too_Much_Data   = "The file has more data than the picture needs",
+		.Folder          = "This is a folder, not a picture",
+		.File_Too_Large  = "The file is larger than 32 MiB",
+	}
+	return texts[error]
+}
+
 Picture :: struct {
 	width, height, depth, color: int,
 	interlaced:                  bool,
-	rows:                        int,    // from the top, that can be shown
-	trouble:                     string, // what is wrong with the file, or ""
+	rows:                        int, // from the top, that can be shown
+	pixels:                      [^]u8, // three bytes each: red, green and blue
 }
 
-@(private)
-g_decoder: inflate.Decoder
-@(private)
-g_target: ^Picture
-@(private)
-g_out: [^]u8 // three bytes per pixel
-@(private)
-g_palette: [256][4]u8
-@(private)
-g_palette_count: int
-@(private)
-g_ground: [3]u32 // the color behind
-@(private)
-g_key: [3]u32 // the transparent gray or color of tRNS
-@(private)
-g_has_key: bool
-@(private)
-g_pass, g_last_pass: int // in PASSES
-@(private)
-g_pass_width, g_pass_height: int
-@(private)
-g_pass_row: int // the one that is coming in
-@(private)
-g_row_bytes: int // it has, with its filter type
-@(private)
-g_fill: int // that are there already
-@(private)
-g_current: int // which of g_rows it is
-@(private)
-g_rows: [2][ROW_BYTES_MOST]u8
+// So that a program can do something else during a long decode
+Check :: proc "contextless" (user_ptr: rawptr)
+
+// What reading one picture takes. Some 330 KiB: memory of its own, and never on the stack.
+Decoder :: struct {
+	picture:                 ^Picture,
+	error:                   Error, // the first
+	palette:                 [256][4]u8,
+	palette_count:           int,
+	ground:                  [3]u32, // the color behind
+	key:                     [3]u32, // the transparent gray or color of tRNS
+	has_key:                 bool,
+	pass, last_pass:         int, // in PASSES
+	pass_width, pass_height: int,
+	pass_row:                int, // the one that is coming in
+	row_bytes:               int, // it has, with its filter type
+	fill:                    int, // that are there already
+	current:                 int, // which of `rows` it is
+	rows:                    [2][ROW_BYTES_MOST]u8,
+	input:                   []u8, // the compressed data that `stream` has not read
+	check:                   Check,
+	user_ptr:                rawptr, // for `check`
+	stream:                  inflate.Decoder,
+}
+
 // Which pixels of the picture a pass has, and the block that each fills, so that a broken picture stays
 // whole (10.9).
 @(private)
@@ -88,51 +120,40 @@ number_read :: proc "contextless" (b: []u8) -> u32 {
 
 // Only the first thing found wrong is kept, as the rest tends to follow from it.
 @(private)
-note :: proc "contextless" (picture: ^Picture, what: string) {
-	if picture.trouble == "" {
-		picture.trouble = what
+note :: proc "contextless" (d: ^Decoder, error: Error) {
+	if d.error == .None {
+		d.error = error
 	}
 }
 
 // Checks the signature and IHDR (3.1, 4.1.1). `data` is the start of the file.
-png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: string) {
-	if len(data) == 0 {
-		return picture, "The file is empty"
-	}
+png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Error) {
 	if len(data) < 8 || string(data[:8]) != SIGNATURE {
-		return picture, "This is not a PNG file"
+		return {}, .Not_Png
 	}
 	if len(data) < HEADER_BYTES {
-		return picture, "The file breaks off in its header"
+		return {}, .Truncated
 	}
-	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" {
-		return picture, "The first chunk is not a header"
-	}
-	if inflate.crc_32(data[12:29]) != number_read(data[29:]) {
-		return picture, "The header has a wrong CRC"
+	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" || inflate.crc_32(data[12:29]) != number_read(data[29:]) {
+		return {}, .Bad_Header
 	}
 	width, height := number_read(data[16:]), number_read(data[20:])
-	if width == 0 || height == 0 {
-		return picture, "The picture has no pixels"
+	depth, color := int(data[24]), int(data[25])
+	if width == 0 || height == 0 || color > 6 || depth & (depth - 1) != 0 || depth & DEPTHS[color] == 0 ||
+	   data[26] != 0 || data[27] != 0 || data[28] > 1 {
+		return {}, .Bad_Header
 	}
 	if width > SIDE_MOST || height > SIDE_MOST || u64(width) * u64(height) > PIXELS_MOST {
-		return picture, "The picture is too large"
+		return {}, .Too_Large
 	}
-	depth, color := int(data[24]), int(data[25])
-	if color > 6 || depth & (depth - 1) != 0 || depth & DEPTHS[color] == 0 {
-		return picture, "Unknown color type or bit depth"
-	}
-	if data[26] != 0 || data[27] != 0 || data[28] > 1 {
-		return picture, "Unknown compression, filter or interlace method"
-	}
-	return {width = int(width), height = int(height), depth = depth, color = color, interlaced = data[28] == 1}, ""
+	return {width = int(width), height = int(height), depth = depth, color = color, interlaced = data[28] == 1}, .None
 }
 
 // 4.1.2; for other color types than 3 it is only a suggestion.
 @(private)
-palette_read :: proc "contextless" (body: []u8) -> bool {
-	picture, count := g_target, len(body) / 3
-	if count < 1 || count > 256 || len(body) % 3 != 0 || g_palette_count != 0 {
+palette_read :: proc "contextless" (d: ^Decoder, body: []u8) -> bool {
+	picture, count := d.picture, len(body) / 3
+	if count < 1 || count > 256 || len(body) % 3 != 0 || d.palette_count != 0 {
 		return false
 	}
 	if picture.color != 3 {
@@ -141,30 +162,30 @@ palette_read :: proc "contextless" (body: []u8) -> bool {
 	if count > 1 << uint(picture.depth) {
 		return false
 	}
-	g_palette = {0 ..< 256 = {3 = 255}} // black for an index out of range. Third edition, 13.1
+	d.palette = {0 ..< 256 = {3 = 255}} // black for an index out of range. Third edition, 13.1
 	for i in 0 ..< count {
-		g_palette[i] = {body[i * 3], body[i * 3 + 1], body[i * 3 + 2], 255}
+		d.palette[i] = {body[i * 3], body[i * 3 + 1], body[i * 3 + 2], 255}
 	}
-	g_palette_count = count
+	d.palette_count = count
 	return true
 }
 
 // 4.2.9; it comes after PLTE. Only for a palette it can be of any length, so there it must be `whole`.
 @(private)
-transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
-	color := g_target.color
+transparency_read :: proc "contextless" (d: ^Decoder, body: []u8, whole: bool) -> bool {
+	color := d.picture.color
 	switch {
-	case color == 3 && whole && len(body) <= g_palette_count:
+	case color == 3 && whole && len(body) <= d.palette_count:
 		for alpha, i in body {
-			g_palette[i][3] = alpha
+			d.palette[i][3] = alpha
 		}
 		return true
 	case color == 0 && len(body) == 2, color == 2 && len(body) == 6:
 		for i in 0 ..< len(body) / 2 {
 			// The bits above the depth do not count. Third edition, 11.3.1.1
-			g_key[i] = (u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])) & (1 << uint(g_target.depth) - 1)
+			d.key[i] = (u32(body[i * 2]) << 8 | u32(body[i * 2 + 1])) & (1 << uint(d.picture.depth) - 1)
 		}
-		g_has_key = true
+		d.has_key = true
 		return true
 	}
 	return false
@@ -172,8 +193,7 @@ transparency_read :: proc "contextless" (body: []u8, whole: bool) -> bool {
 
 // Walks the chunks and joins the IDAT data at the start of `data` (4.1.3). Damage ends the walk.
 @(private)
-chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
-	picture := g_target
+chunks_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (idat: []u8, error: Error) {
 	joined := 0
 	seen_idat, after_idat, ended: bool
 	for at := HEADER_BYTES; !ended && len(data) - at >= 8; {
@@ -185,15 +205,15 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 		good := whole && inflate.crc_32(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
 		critical := data[at + 4] & 32 == 0 // 3.3
 		if !whole {
-			note(picture, "the file breaks off")
+			note(d, .Truncated)
 		} else if !good {
-			note(picture, "wrong CRC in the picture data" if name == "IDAT" else "wrong CRC in a chunk")
+			note(d, .Bad_Checksum)
 		}
 		after_idat |= seen_idat && name != "IDAT"
 		switch name {
 		case "IDAT":
 			if after_idat {
-				note(picture, "IDAT chunks are apart")
+				note(d, .Bad_Chunk)
 			} else {
 				seen_idat = true
 				// This writes over earlier chunks, and may write over `name`.
@@ -202,21 +222,21 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 			}
 			ended = after_idat || !good
 		case "PLTE":
-			if seen_idat || !palette_read(body) {
-				note(picture, "a bad PLTE chunk")
+			if seen_idat || !palette_read(d, body) {
+				note(d, .Bad_Chunk)
 			}
 		case "tRNS":
-			if seen_idat || !transparency_read(body, whole) {
-				note(picture, "a bad tRNS chunk")
+			if seen_idat || !transparency_read(d, body, whole) {
+				note(d, .Bad_Chunk)
 			}
 		case "IEND": ended = whole
 		case:
 			// An unknown critical chunk with a wrong CRC is damage, not an extension.
 			if critical && good {
-				return nil, "The file needs an unknown critical chunk"
+				return nil, .Unknown_Chunk
 			}
 			if critical {
-				note(picture, "a damaged chunk")
+				note(d, .Bad_Chunk)
 			}
 			ended = critical
 		}
@@ -226,27 +246,27 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 		at += 12 + length
 	}
 	if !ended {
-		note(picture, "the file breaks off")
+		note(d, .Truncated)
 	}
-	return data[:joined], ""
+	return data[:joined], .None
 }
 
 // Passes without pixels are skipped (2.6).
 @(private)
-pass_begin :: proc "contextless" () {
-	for ; g_pass <= g_last_pass; g_pass += 1 {
-		p := PASSES[g_pass]
-		g_pass_width = (g_target.width - p.x + p.step_x - 1) / p.step_x
-		g_pass_height = (g_target.height - p.y + p.step_y - 1) / p.step_y
-		if g_pass_width > 0 && g_pass_height > 0 {
+pass_begin :: proc "contextless" (d: ^Decoder) {
+	for ; d.pass <= d.last_pass; d.pass += 1 {
+		p := PASSES[d.pass]
+		d.pass_width = (d.picture.width - p.x + p.step_x - 1) / p.step_x
+		d.pass_height = (d.picture.height - p.y + p.step_y - 1) / p.step_y
+		if d.pass_width > 0 && d.pass_height > 0 {
 			break
 		}
 	}
-	g_pass_row = 0
-	g_fill = 0
-	g_row_bytes = (g_pass_width * SAMPLES[g_target.color] * g_target.depth + 7) / 8 + 1
+	d.pass_row = 0
+	d.fill = 0
+	d.row_bytes = (d.pass_width * SAMPLES[d.picture.color] * d.picture.depth + 7) / 8 + 1
 	// The row before the first one of a pass counts as zeroes (6.1).
-	intrinsics.mem_zero(&g_rows[1 - g_current], ROW_BYTES_MOST)
+	intrinsics.mem_zero(&d.rows[1 - d.current], ROW_BYTES_MOST)
 }
 
 // 6.2 to 6.6, a loop for each type as it runs for every byte. `step` leads to the pixel before.
@@ -279,18 +299,18 @@ row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 
 // Turns an unfiltered row into pixels.
 @(private)
-row_store :: proc "contextless" (row: []u8) {
-	picture, depth, p := g_target, g_target.depth, PASSES[g_pass]
-	y := p.y + g_pass_row * p.step_y
+row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
+	picture, depth, p := d.picture, d.picture.depth, PASSES[d.pass]
+	y := p.y + d.pass_row * p.step_y
 	bottom := min(y + p.block_height, picture.height)
 	// The rows of a plain RGB picture are already what is kept.
-	if picture.color == 2 && depth == 8 && !g_has_key && !picture.interlaced {
-		intrinsics.mem_copy(&g_out[y * picture.width * 3], raw_data(row), len(row))
+	if picture.color == 2 && depth == 8 && !d.has_key && !picture.interlaced {
+		intrinsics.mem_copy(&picture.pixels[y * picture.width * 3], raw_data(row), len(row))
 		picture.rows = bottom
 		return
 	}
 	samples, most := SAMPLES[picture.color], u32(1) << uint(depth) - 1
-	for i in 0 ..< g_pass_width {
+	for i in 0 ..< d.pass_width {
 		raw: [4]u32
 		for n in 0 ..< samples {
 			// 2.3: below 8 bits the leftmost pixel is in the high bits.
@@ -303,12 +323,12 @@ row_store :: proc "contextless" (row: []u8) {
 		}
 		rgb, alpha := [3]u32{}, u32(255)
 		if picture.color == 3 {
-			entry := g_palette[raw[0]]
+			entry := d.palette[raw[0]]
 			rgb = {u32(entry[0]), u32(entry[1]), u32(entry[2])}
 			alpha = u32(entry[3])
 		} else {
 			// The key is compared before the depth is reduced (4.2.9).
-			if g_has_key && raw[0] == g_key[0] && (picture.color == 0 || raw[1] == g_key[1] && raw[2] == g_key[2]) {
+			if d.has_key && raw[0] == d.key[0] && (picture.color == 0 || raw[1] == d.key[1] && raw[2] == d.key[2]) {
 				alpha = 0
 			}
 			// Linear scaling to 8 bits (10.4)
@@ -324,12 +344,12 @@ row_store :: proc "contextless" (row: []u8) {
 		}
 		// 10.8
 		if alpha != 255 {
-			rgb = (rgb * alpha + g_ground * (255 - alpha) + 127) / 255
+			rgb = (rgb * alpha + d.ground * (255 - alpha) + 127) / 255
 		}
 		x := p.x + i * p.step_x
 		for by in y ..< bottom {
 			for bx in x ..< min(x + p.block_width, picture.width) {
-				out := g_out[(by * picture.width + bx) * 3:]
+				out := picture.pixels[(by * picture.width + bx) * 3:]
 				out[0], out[1], out[2] = u8(rgb[0]), u8(rgb[1]), u8(rgb[2])
 			}
 		}
@@ -337,90 +357,92 @@ row_store :: proc "contextless" (row: []u8) {
 	picture.rows = max(picture.rows, bottom)
 }
 
-// Takes the filtered rows as they are inflated, in chunks of any length.
+// Takes the filtered rows as they are inflated, in chunks of any length. False: an unknown filter type.
 @(private)
-rows_take :: proc "contextless" (bytes: []u8) -> string {
-	for left := bytes; len(left) > 0 && g_pass <= g_last_pass; {
-		n := copy(g_rows[g_current][g_fill:g_row_bytes], left)
-		g_fill += n
+rows_take :: proc "contextless" (d: ^Decoder, bytes: []u8) -> bool {
+	for left := bytes; len(left) > 0 && d.pass <= d.last_pass; {
+		n := copy(d.rows[d.current][d.fill:d.row_bytes], left)
+		d.fill += n
 		left = left[n:]
-		if g_fill < g_row_bytes {
+		if d.fill < d.row_bytes {
 			break
 		}
-		filter := g_rows[g_current][0]
+		filter := d.rows[d.current][0]
 		if filter > 4 {
-			return "an unknown filter type"
+			return false
 		}
-		row := g_rows[g_current][1:g_row_bytes]
-		row_unfilter(row, g_rows[1 - g_current][1:g_row_bytes], filter, max(1, SAMPLES[g_target.color] * g_target.depth / 8))
-		row_store(row)
-		g_current = 1 - g_current
-		g_fill = 0
-		g_pass_row += 1
-		if g_pass_row == g_pass_height {
-			g_pass += 1
-			pass_begin()
+		row := d.rows[d.current][1:d.row_bytes]
+		row_unfilter(row, d.rows[1 - d.current][1:d.row_bytes], filter, max(1, SAMPLES[d.picture.color] * d.picture.depth / 8))
+		row_store(d, row)
+		d.current = 1 - d.current
+		d.fill = 0
+		d.pass_row += 1
+		if d.pass_row == d.pass_height {
+			d.pass += 1
+			pass_begin(d)
 		}
 	}
-	return ""
+	return true
 }
 
-// Decodes `data`, which is overwritten, into width * height * 3 bytes. Returns why nothing can be shown.
-// `check` is called now and then meanwhile.
-png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, ground: u32, check: proc "contextless" () = nil) -> string {
-	g_target, g_out = picture, pixels
-	g_ground = {ground >> 16 & 255, ground >> 8 & 255, ground & 255}
-	g_palette_count, g_has_key, g_current = 0, false, 0
-	idat, refused := chunks_read(data)
-	if refused != "" {
-		return refused
+// In pieces, as a file can have millions of blocks and no output, and `check` has to be called meanwhile.
+@(private)
+input_read :: proc "contextless" (user_ptr: rawptr) -> []u8 {
+	d := (^Decoder)(user_ptr)
+	if d.check != nil {
+		d.check(d.user_ptr)
 	}
-	if picture.color == 3 && g_palette_count == 0 {
-		return "The palette is missing or bad"
+	piece := d.input[:min(len(d.input), INPUT_BYTES)]
+	d.input = d.input[len(piece):]
+	return piece
+}
+
+/*
+Decodes `data`, which is overwritten, into `picture`, which has what png_header found and `pixels` for all of it.
+Returns the first thing found wrong; `picture.rows` are good all the same. `d` needs no zeroes.
+*/
+png_decode :: proc "contextless" (d: ^Decoder, picture: ^Picture, data: []u8, ground: u32, check: Check = nil, user_ptr: rawptr = nil) -> Error {
+	d.picture, d.error = picture, .None
+	d.ground = {ground >> 16 & 255, ground >> 8 & 255, ground & 255}
+	d.palette_count, d.has_key, d.current = 0, false, 0
+	idat := chunks_read(d, data) or_return
+	if picture.color == 3 && d.palette_count == 0 {
+		return .Bad_Palette
 	}
 	first := 0 if picture.interlaced else 7
-	g_last_pass = 6 if picture.interlaced else 7
+	d.last_pass = 6 if picture.interlaced else 7
 	total := 0
-	g_pass = first
-	for pass_begin(); g_pass <= g_last_pass; {
-		total += g_row_bytes * g_pass_height
-		g_pass += 1
-		pass_begin()
+	d.pass = first
+	for pass_begin(d); d.pass <= d.last_pass; {
+		total += d.row_bytes * d.pass_height
+		d.pass += 1
+		pass_begin(d)
 	}
-	g_pass = first
-	pass_begin()
+	d.pass = first
+	pass_begin(d)
 	if len(idat) == 0 {
-		note(picture, "no picture data")
-		return ""
+		note(d, .Too_Little_Data)
+		return d.error
 	}
-	// In pieces, as a file can have millions of blocks and no output, and `check` has to be called meanwhile.
-	Input :: struct {
-		left:  []u8,
-		check: proc "contextless" (),
-	}
-	input := Input{idat, check}
-	inflate.decode_begin(&g_decoder, .Zlib, nil, total, proc "contextless" (user_ptr: rawptr) -> []u8 {
-		input := (^Input)(user_ptr)
-		if input.check != nil {
-			input.check()
-		}
-		piece := input.left[:min(len(input.left), INPUT_BYTES)]
-		input.left = input.left[len(piece):]
-		return piece
-	}, rawptr(&input))
-	for chunk in inflate.decode_next(&g_decoder) {
+	d.input, d.check, d.user_ptr = idat, check, user_ptr
+	inflate.decode_begin(&d.stream, .Zlib, nil, total, input_read, d)
+	for chunk in inflate.decode_next(&d.stream) {
 		if check != nil {
-			check()
+			check(user_ptr)
 		}
-		if wrong := rows_take(chunk); wrong != "" {
-			note(picture, wrong)
-			return ""
+		if !rows_take(d, chunk) {
+			note(d, .Bad_Data)
+			return d.error
 		}
 	}
-	switch {
-	case g_decoder.error == .Too_Long: note(picture, "more data than the picture needs")
-	case g_decoder.error != .None:     note(picture, inflate.error_text(g_decoder.error))
-	case g_decoder.written < total:    note(picture, "too little data for the picture")
+	#partial switch d.stream.error {
+	case .None, .Truncated:
+		if d.stream.written < total || d.stream.error != .None {
+			note(d, .Too_Little_Data)
+		}
+	case .Too_Long:     note(d, .Too_Much_Data)
+	case .Bad_Checksum: note(d, .Bad_Checksum)
+	case:               note(d, .Bad_Data)
 	}
-	return ""
+	return d.error
 }
