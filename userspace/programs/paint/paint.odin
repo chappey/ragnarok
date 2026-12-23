@@ -211,6 +211,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		}
 		switch key {
 		case '\n', 'l', keys.RIGHT: entry_open()
+		case keys.CONTROL | 'v':    picture_paste(alone = true)
 		case 'q', keys.ESCAPE:      leave(.Quit)
 		}
 	case .Paint:
@@ -254,6 +255,8 @@ paint_key :: proc "contextless" (key: keys.Key) {
 	case ',':                                        color_step(-1)
 	case '.':                                        color_step(1)
 	case 'c':                                        color_copy()
+	case keys.CONTROL | 'c':                         picture_copy()
+	case keys.CONTROL | 'v':                         picture_paste(alone = false)
 	case 'o':                                        leave(.Leave)
 	case 'q', keys.ESCAPE:                           leave(.Quit)
 	case 'u', keys.CONTROL | 'z':

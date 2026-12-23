@@ -76,6 +76,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		g_typing.repeat_us = 0
+		if g_carry.from != 0 && event.down && key == keys.ESCAPE {
+			carry_end(false)
+			return
+		}
 		send(key_window(), event)
 	case .Motion:
 		event.x, event.y = mouse_scale(event.x, event.y)
@@ -90,6 +94,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		if g_drag.window >= 0 {
 			drag_move()
+			return
+		}
+		if g_carry.from != 0 {
+			carry_move()
 			return
 		}
 		if g_menu != .None {
@@ -109,6 +117,18 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if g_drag.window >= 0 {
 			if g_held == 0 {
 				g_drag.window = -1
+			}
+			return
+		}
+		if g_carry.from != 0 {
+			for &w, i in g_windows { // where the button went down
+				if w.shared != nil && w.id == g_carry.from {
+					event.x, event.y = -1, -1
+					send(i, event)
+				}
+			}
+			if g_held == 0 {
+				carry_end(true)
 			}
 			return
 		}

@@ -307,7 +307,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	ui.label(c, r, text, theme.FG, .Right)
 	draw.split_right(&r, ui.columns(c, 25)) // with room for the largest, so that nothing else moves
 	ui.label(c, r, fitting(c, r.w,
-		"1-8 tools  [ ] size  f filled  , . color  # any color  +/- zoom  u undo  Ctrl+S save  S save as  o list  q quit" if has_folder() else "",
+		"1-8 tools  [ ] size  f filled  , . color  # any color  +/- zoom  u undo  Ctrl+S save  S save as  ^C ^V picture  o list  q quit" if has_folder() else "",
 		"1-8 tools  [ ] size  f filled  , . color  # any color  +/- zoom  u undo  U redo  Ctrl+S save  q quit",
 		"1-8 tools  [ ] size  , . color  +/- zoom  u undo  Ctrl+S save  q quit",
 		"1-8 tools  u undo  Ctrl+S save  q quit", "Ctrl+S save  q quit"), theme.MUTED_HI)

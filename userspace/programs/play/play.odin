@@ -32,15 +32,11 @@ g_message: string // what is wrong, until the next key
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "play")
+	ipc.drop_accept(.Reads)
 	g_message = "Looking for sound"
 	view_draw()
 	g_message = ""
-	queue_read()
-	if g_track_count > 0 {
-		track_start(0, 1, playing = true)
-	} else if g_message == "" {
-		g_message = "There are no FLAC, WAV or MKV files here"
-	}
+	queue_begin()
 	app.g_meanwhile = proc "contextless" () { // a picture of a large window takes long
 		sound_feed()
 	}
@@ -56,6 +52,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			if key != 0 {
 				key_take(key)
 				due = true
+			}
+			if event.kind == .Drop {
+				queue_drop()
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -91,6 +90,33 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			app.wait(until)
 		}
 	}
+}
+
+queue_begin :: proc "contextless" () {
+	queue_read()
+	if g_track_count > 0 {
+		track_start(0, 1, playing = true)
+	} else if g_message == "" {
+		g_message = "There are no FLAC, WAV or MKV files here"
+	}
+}
+
+// What was dropped takes the place of all there was.
+queue_drop :: proc "contextless" () {
+	if g_clip != nil {
+		app.dropped_forget()
+		return
+	}
+	if g_playing {
+		ipc.audio_take_back(app.g_sound)
+	}
+	g_playing, g_ready, g_message, g_note = false, false, "", {}
+	matroska_close()
+	app.dropped_take(keep_last = g_clips != nil)
+	g_clips, g_track_count, g_folder_count, g_names_count = nil, 0, 0, 0
+	g_now, g_place, g_marks, g_list = 0, 0, {}, {}
+	ipc.window_title("play")
+	queue_begin()
 }
 
 key_take :: proc "contextless" (key: keys.Key) {

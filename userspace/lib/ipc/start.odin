@@ -79,6 +79,7 @@ Service :: enum u32 {
 	Tap, // an Audio_Tap, only to read
 	Capture, // a Capture, by the window manager
 	Recorder, // a Recorder, by the same
+	Image, // a Picture of 0xAARRGGBB for the clipboard or from it. To the window manager `code` is the window
 }
 
 Message :: struct {
@@ -100,6 +101,7 @@ Message :: struct {
 	overlay:    b32, // Window, to the window manager
 	clipboard:  b32, // the same: the program can use the clipboard by its own keys
 	failed:     b32, // Ended
+	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name
 	text:       [TEXT_BYTES_MOST]u8,
@@ -117,6 +119,9 @@ Init_Op :: enum u32 {
 	Halt,
 	Clock, // with Clock: the machine was started at `unix_start` of the caller's Start
 	Backdrop, // from the wm: put the picture in `text`, such as "0:/wallpapers/a.png", behind the windows; empty: the usual one
+	Drop, // from the wm: give the files in `text`, which the program with window `id` can use, to the one with window `stages`. With Read_Only only to read. The response is how many in `id`
+	Image, // with Clipboard: a picture of up to `id` bytes, to share with the window manager. It comes as an Image
+	Close, // the Files or Image connection `id` of the caller is not needed any more
 	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
 }
 

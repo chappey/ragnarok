@@ -26,6 +26,7 @@ Link :: struct {
 	overlay:        bool, // Window
 	clipboard:      bool, // Window
 	cells:          [2]u16, // Window
+	dropped:        bool, // Files
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
@@ -115,13 +116,16 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	m := ipc.Message{
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
-		overlay = b32(link.overlay), clipboard = b32(link.clipboard),
+		overlay = b32(link.overlay), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
 	}
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
 	}
 	if link.service == .Window {
 		m.cells = link.cells
+	}
+	if link.service == .Image && server {
+		m.code = g_programs[link.client].run
 	}
 	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
 	// What all play is the only thing here that nobody can answer.

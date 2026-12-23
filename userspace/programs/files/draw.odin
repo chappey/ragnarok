@@ -58,10 +58,11 @@ view_draw :: proc "contextless" () {
 	if click != .None {
 		g_message_count, g_told.count = 0, 0
 		if !mark_click(before) {
-			if click == .Again && g_mark_count == 0 {
-				picked_open()
+			marked := g_marks[g_shown[g_list.picked]]
+			press_begin(opens = click == .Again && g_mark_count == 0, unmarks = marked)
+			if !marked {
+				marks_clear()
 			}
-			marks_clear()
 		}
 		view_draw()
 	}

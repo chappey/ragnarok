@@ -26,6 +26,8 @@ Folder :: struct {
 
 g_folders: [FOLDERS_MOST]Folder
 g_folder_count: int
+g_dropped: [ipc.DROPS_MOST]Folder // what the user has let go over the window: a Drop event says when it is whole
+g_dropped_count: int
 g_sound: ^ipc.Audio_Stream // nil: this program has none, or the machine
 g_sound_peer: sys.Handle
 g_net: ^ipc.Net_Channel // the same
@@ -71,7 +73,7 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 	ipc.window_title(title)
 }
 
-@(private)
+// Takes in what init has to say. The rest of this library does so by itself.
 messages_read :: proc "contextless" () {
 	for m in ipc.message_pop() {
 		if m.kind == .Ended {
@@ -92,15 +94,24 @@ messages_read :: proc "contextless" () {
 		case .Window: ipc.window_open(m)
 		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Net:    g_net, g_net_peer = ipc.connect(ipc.Net_Channel, m), m.peer
+		case .Image:  g_image = {ipc.connect(ipc.Picture, m), m.id, m.region, m.peer, m.pages}
 		case .Output: ipc.pipe_open(&g_feed, m)
 		case .Input:  ipc.pipe_open(&g_drain, m)
 		case .Files:
-			if g_folder_count < len(g_folders) {
-				f := &g_folders[g_folder_count]
-				f.files = ipc.files_open(m)
-				f.root_count = copy(f.root[:], m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
+			f: ^Folder
+			if m.dropped && g_dropped_count < len(g_dropped) {
+				f = &g_dropped[g_dropped_count]
+				g_dropped_count += 1
+			} else if !m.dropped && g_folder_count < len(g_folders) {
+				f = &g_folders[g_folder_count]
 				g_folder_count += 1
+			} else {
+				unwanted := ipc.files_open(m)
+				ipc.files_leave(&unwanted)
+				continue
 			}
+			f.files = ipc.files_open(m)
+			f.root_count = copy(f.root[:], m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
 		case:
 			if g_message != nil {
 				g_message(m)
@@ -127,8 +138,41 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 			ipc.exit()
 		}
 		g_closes = .Wished
+	case .Drop: messages_read() // it is there by now
 	}
 	return
+}
+
+// Puts what was dropped in the place of g_folders, all of them or all but the last, and gives those back.
+dropped_take :: proc "contextless" (keep_last := false) {
+	last: Folder
+	if keep_last && g_folder_count > 0 {
+		g_folder_count -= 1
+		last = g_folders[g_folder_count]
+	}
+	for &f in g_folders[:g_folder_count] {
+		ipc.files_leave(&f)
+	}
+	#assert(FOLDERS_MOST > ipc.DROPS_MOST)
+	g_folder_count = copy(g_folders[:], g_dropped[:g_dropped_count])
+	g_dropped_count = 0
+	if last.channel != nil {
+		g_folders[g_folder_count] = last
+		g_folder_count += 1
+	}
+}
+
+// Gives back what was dropped.
+dropped_forget :: proc "contextless" () {
+	for &f in g_dropped[:g_dropped_count] {
+		ipc.files_leave(&f)
+	}
+	g_dropped_count = 0
+}
+
+// Where it is, as other programs name it, such as 1:/notes/a.txt.
+folder_path :: proc "contextless" (f: ^Folder, into: []u8) -> string {
+	return fmt.bprintf(into, "%i:/%s", f.volume, string(f.root[:f.root_count]))
 }
 
 // Whether Control or Shift is down, for a click that comes with it.

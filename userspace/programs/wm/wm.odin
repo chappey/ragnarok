@@ -23,7 +23,7 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes, saves, notes: u32, // of these we know
+	copies, pastes, saves, notes, drags: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 }
@@ -62,6 +62,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		screen_follow()
 		wallpaper_look()
 		screenshots_look()
+		images_look()
 		if g_events != nil {
 			for event in ipc.event_pop(g_events) {
 				handle(event)
@@ -84,6 +85,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		capture_look()
 		orders_look(now)
 		desktop_tell()
+		drop_know()
+		if g_carry.from != 0 && carry_target() != g_carry.over { // the windows have moved, and not the pointer
+			carry_move()
+		}
 		requests_send()
 		until := min((now / 1_000_000 + 1) * 1_000_000, g_toast_next_us)
 		if g_repeat_us != 0 {
@@ -129,6 +134,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		case .Wallpaper:  wallpaper_coming(m)
 		case .Screenshot: screenshot_coming(m)
 		case .Capture:    capture_coming(m)
+		case .Image:      image_coming(m)
 		case .Recorder:   recorder_coming(m)
 		case .Desktop:
 			g_desktop, g_desktop_peer = ipc.connect(ipc.Desktop, m), m.peer
@@ -138,6 +144,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		wallpaper_left(m.id)
 		screenshot_left(m.id)
 		settings_left(m.id)
+		image_left(m.id)
 		capture_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
@@ -182,6 +189,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			pastes    = shared.pastes,
 			saves     = shared.saves,
 			notes     = shared.notes,
+			drags     = shared.drags,
 		}
 		if m.overlay {
 			overlay_close()
@@ -217,7 +225,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
-	w.copies, w.pastes, w.saves, w.notes = shared.copies, shared.pastes, shared.saves, shared.notes
+	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
 	send(i, {kind = .Blur})
 	if i == key_window() {
 		focus_enter()
@@ -227,6 +235,9 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 
 window_remove :: proc "contextless" (i: int) {
 	w := &g_windows[i]
+	if g_carry.from != 0 && (g_carry.from == w.id || g_carry.over == i) {
+		carry_end(false)
+	}
 	if i == g_engaged {
 		g_engaged = -1
 	}
@@ -280,6 +291,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 		w.saves, g_settings_wish = saves, true
 	}
 	notes_look(w)
+	carry_look(w, i)
 }
 
 // -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --
@@ -338,7 +350,13 @@ requests_send :: proc "contextless" () {
 	g_request_count -= 1
 	copy(g_requests[:], g_requests[1:])
 	launcher_know()
+	drop_know()
 	ipc.g_start.request.id = r.id
+	if r.op == .Drop {
+		drop_ask()
+		ipc.request_begin(.Drop)
+		return
+	}
 	ipc.run_begin({})
 	if r.op == .App && ipc.App(r.id) == .Launcher {
 		windows_add()

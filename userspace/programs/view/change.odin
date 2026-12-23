@@ -16,6 +16,7 @@ g_shape: image.Shape // how g_picture is seen
 g_cutting: bool
 g_cut: draw.Rect // of the shape: what stays. Empty until the mouse has chosen
 g_cut_from: [2]int
+g_pasted: bool // it came from the clipboard, and is no file yet
 g_note: [160]u8 // about the last save, until something else is done
 g_note_text: string
 g_note_wrong: bool
@@ -96,6 +97,52 @@ cut_draw :: proc "contextless" () {
 	if !draw.is_empty(g_cut) {
 		draw.stroke(draw.clipped(target, view), draw.inset(stays, -1), 1, theme.ACCENT)
 	}
+}
+
+// What is shown goes to the clipboard, as it was cut, turned and mirrored.
+picture_copy :: proc "contextless" () {
+	if g_picture.pixels == nil {
+		return
+	}
+	pixels := app.image_begin(g_shape.width, g_shape.height)
+	if pixels == nil {
+		note_set(true, "Not copied: it has more than two million pixels")
+		return
+	}
+	for y in 0 ..< g_shape.height {
+		image.shape_row(&g_picture, g_shape, y, pixels[y * g_shape.width:][:g_shape.width])
+	}
+	app.image_copy()
+	note_set(false, "Copied the picture")
+}
+
+// Shows the picture on the clipboard. The next one of the folder is as far away as before.
+picture_paste :: proc "contextless" () {
+	pixels, width, height := app.image_paste()
+	if pixels == nil {
+		note_set(true, "There is no picture on the clipboard")
+		return
+	}
+	defer app.image_close()
+	count := width * height
+	image.drop(&g_picture)
+	clear := false
+	for pixel in pixels[:count] {
+		clear ||= pixel >> 24 != 255
+	}
+	p := &g_picture
+	p^ = {width = width, height = height, rows = height, depth = 8, color = 6 if clear else 2, pixels = ipc.memory_new(count * 3)}
+	if clear {
+		p.alpha = ipc.memory_new(count)
+	}
+	for pixel, i in pixels[:count] {
+		p.pixels[3 * i], p.pixels[3 * i + 1], p.pixels[3 * i + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+		if clear {
+			p.alpha[i] = u8(pixel >> 24)
+		}
+	}
+	g_error, g_refused, g_fitted, g_copied, g_cutting, g_pasted = nil, "", true, false, false, true
+	g_shape = image.shape_whole(p)
 }
 
 // Under the next free name like it, never its own.

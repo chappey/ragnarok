@@ -22,6 +22,7 @@ Mode :: enum u8 {
 
 g_file: ipc.Files
 g_path: string
+g_path_bytes: [ipc.PATH_BYTES_MOST + 16]u8 // of one that was dropped
 g_mode: Mode
 g_typing: keys.State
 
@@ -44,6 +45,7 @@ g_last_width, g_last_height, g_last_text: u32
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "edit")
+	ipc.drop_accept(.Writes)
 	if app.g_folder_count == 0 {
 		ipc.exit("It needs a file")
 	}
@@ -100,6 +102,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 	case .Wheel:
 		view_scroll(-3 * int(event.y))
 		g_dirty = true
+	case .Drop: file_drop()
 	case .Paste:
 		text := string(ipc.clip_pasted())
 		if g_mode == .Insert {
@@ -570,6 +573,42 @@ command :: proc "contextless" (text: string) {
 		}
 		move(line_move(0, int(min(line, TEXT_MOST)) - 1))
 	}
+}
+
+// Edits what was dropped instead, if nothing is lost by that.
+file_drop :: proc "contextless" () {
+	app.messages_read()
+	defer app.dropped_forget()
+	g_dirty = true
+	if app.g_dropped_count == 0 {
+		return
+	}
+	if g_modified {
+		status_set("There are changes: ':w' saves them, then drop it again")
+		return
+	}
+	f := &app.g_dropped[0]
+	if error := ipc.fs_call(&f.files, .Open); error != .None {
+		status_set(ipc.fs_error_text(error))
+		return
+	}
+	if f.channel.is_directory || f.channel.size > TEXT_MOST {
+		status_set("That is a folder" if f.channel.is_directory else "The file is larger than 4 MiB")
+		return
+	}
+	for &other in app.g_dropped[1:app.g_dropped_count] {
+		ipc.files_leave(&other)
+	}
+	app.g_dropped_count = 1
+	app.dropped_take()
+	g_file = app.g_folders[0].files
+	g_path = app.folder_path(&app.g_folders[0], g_path_bytes[:])
+	known_forget(0)
+	g_count, g_head, g_anchor, g_column, g_top = 0, 0, 0, 0, 0
+	g_mode, g_pending, g_times, g_dragging, g_line = .Normal, 0, 0, false, {}
+	g_undo_end, g_undo_next = 0, 0
+	g_message = ""
+	file_load()
 }
 
 file_load :: proc "contextless" () {

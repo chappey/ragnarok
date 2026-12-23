@@ -184,6 +184,9 @@ job_breathe :: proc "contextless" () -> bool {
 			if event.kind == .Key && key == keys.ESCAPE {
 				g_job.stopped = true
 			}
+			if event.kind == .Drop {
+				app.dropped_forget()
+			}
 		}
 		if now >= g_job.began_us + JOB_SHOWN_US {
 			view_draw()
@@ -333,7 +336,7 @@ tree_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	@(static) path: Path_Text
 	for entry in walk.next(&g_walk) {
 		job_breathe() or_return
-		path_make(&path, target, entry.path[len(source) + 1:]) or_return
+		path_make(&path, target, entry.path[len(source) + (1 if source != "" else 0):]) or_return
 		if !entry.is_folder {
 			file_copy(from, entry.path, to, path_text(&path)) or_return
 			continue

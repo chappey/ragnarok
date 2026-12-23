@@ -178,6 +178,77 @@ picture_new :: proc "contextless" () {
 	name_find("paint", plain = false)
 }
 
+// -- The clipboard --
+
+picture_copy :: proc "contextless" () {
+	pixels: [^]u32
+	if g_has_clipboard {
+		pixels = app.image_begin(g_canvas.width, g_canvas.height)
+	}
+	if pixels == nil {
+		note_set(true, "Not copied: it has more than two million pixels" if g_has_clipboard else "There is no clipboard here")
+		return
+	}
+	for y in 0 ..< g_canvas.height {
+		for pixel, x in g_canvas.pixels[y * g_canvas.pitch:][:g_canvas.width] {
+			pixels[y * g_canvas.width + x] = pixel | 0xFF00_0000
+		}
+	}
+	app.image_copy()
+	note_set(false, "Copied the picture")
+}
+
+// Paints the picture from the clipboard over what is there, with the middle where the pointer is, or as a new picture
+// of its size.
+picture_paste :: proc "contextless" (alone: bool) {
+	pixels: [^]u32
+	width, height: int
+	if g_has_clipboard {
+		pixels, width, height = app.image_paste()
+	}
+	if pixels == nil {
+		note_set(true, "There is no picture on the clipboard" if g_has_clipboard else "There is no clipboard here")
+		return
+	}
+	defer app.image_close()
+	if alone {
+		if width > SIDE_MOST || height > SIDE_MOST {
+			note_set(true, TOO_LARGE)
+			return
+		}
+		canvas_close()
+		canvas_open(width, height)
+		g_kept = false
+		name_find("paint", plain = false)
+	}
+	at := [2]int{0, 0}
+	if !alone && draw.contains(g_view, g_pointer) {
+		at = canvas_at(g_pointer) - {width / 2, height / 2}
+		// All of it, if there is room
+		at.x = clamp(at.x, min(0, g_canvas.width - width), max(0, g_canvas.width - width))
+		at.y = clamp(at.y, min(0, g_canvas.height - height), max(0, g_canvas.height - height))
+	}
+	change_begin()
+	r := draw.intersect({at.x, at.y, width, height}, g_canvas.clip)
+	for y in r.y ..< r.y + r.h {
+		history_save({r.x, y, r.w, 1})
+		for &pixel, i in g_canvas.pixels[y * g_canvas.pitch + r.x:][:r.w] {
+			new := pixels[(y - at.y) * width + r.x + i - at.x]
+			alpha := new >> 24
+			if alpha == 255 {
+				pixel = new & 0xFF_FFFF
+				continue
+			}
+			mixed := u32(0)
+			for shift in ([3]u32{0, 8, 16}) {
+				mixed |= ((new >> shift & 255) * alpha + (pixel >> shift & 255) * (255 - alpha) + 127) / 255 << shift
+			}
+			pixel = mixed
+		}
+	}
+	note_set(false, "Pasted a part: the rest is outside" if r.w * r.h < width * height else "Pasted")
+}
+
 fits :: proc "contextless" (p: image.Picture) -> bool {
 	return p.width <= SIDE_MOST && p.height <= SIDE_MOST && p.width * p.height <= PIXELS_MOST
 }

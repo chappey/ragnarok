@@ -41,6 +41,7 @@ g_columns: [SCREEN_MOST][SAMPLES_MOST]i32 // the source columns of each screen c
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "view")
+	ipc.drop_accept(.Reads)
 	g_refused = "Loading"
 	window_draw()
 	pictures_find()
@@ -51,6 +52,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			events += 1
 			#partial switch event.kind {
 			case .Key, .None: key_take(key) // the second if it repeats
+			case .Drop:
+				app.dropped_take()
+				g_steps, g_dragging, g_now = 0, false, 0
+				g_beside, g_beside_path = nil, ""
+				g_folder, g_count, g_names_count = nil, 0, 0
+				pictures_find()
+				picture_load()
 			case .Button, .Motion:
 				x, y := int(event.x), int(event.y)
 				if event.kind == .Button && event.code == 1 {
@@ -86,7 +94,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 // Reads and decodes the picture that is chosen, and leaves in g_refused why nothing can be shown, or "".
 picture_load :: proc "contextless" () {
 	image.drop(&g_picture) // first, as two of the largest have no room
-	g_error, g_fitted, g_copied, g_cutting, g_note_text = nil, true, false, false, ""
+	g_error, g_fitted, g_copied, g_cutting, g_note_text, g_pasted = nil, true, false, false, "", false
 	if g_count == 0 {
 		g_refused = "Start it with --file and a picture" if app.g_folder_count == 0 else "There is no PNG or JPEG picture here"
 		return
@@ -157,6 +165,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'H':              mirror(across = true)
 	case 'V':              mirror(across = false)
 	case 's':              copy_save()
+	case keys.CONTROL | 'c': picture_copy()
+	case keys.CONTROL | 'v': picture_paste()
 	case '+':              zoom_step(true, middle_x, middle_y)
 	case '-':              zoom_step(false, middle_x, middle_y)
 	case '=', '1':         zoom_set(ONE, middle_x, middle_y)

@@ -72,6 +72,7 @@ g_drawn_us: u64
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "read")
+	ipc.drop_accept(.Reads)
 	g_found.unit = -1
 	if app.g_folder_count == 0 {
 		wrong_set("Start it with a file: read <file>")
@@ -309,6 +310,15 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 		case 0xE1, 0xE5: g_shift = event.down
 		}
 	case .Blur: g_control, g_shift, g_selecting = false, false, false
+	case .Drop:
+		if app.g_dropped_count > 0 {
+			document_drop(document())
+			places_forget()
+			app.dropped_take()
+			g_name, g_picks, g_reload_us = "", false, 0
+			begin()
+		}
+		return true
 	}
 	due = ui.event(&g_ui, event)
 	at := [2]int{int(event.x), int(event.y)}

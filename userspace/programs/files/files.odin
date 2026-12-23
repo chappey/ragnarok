@@ -27,6 +27,7 @@ g_ui: ui.Context
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
+	ipc.drop_accept(.Reads)
 	g_at = 0 if app.g_folder_count == 1 else TOP
 	folder_read("")
 	if app.g_folder_count == 0 {
@@ -40,12 +41,19 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				continue // what is typed is about the entry that is picked now
 			}
 			due |= ui.event(&g_ui, event)
+			if event.kind == .Drop {
+				drop_take()
+				due = true
+			}
 			if event.kind == .Key && event.down {
 				key_take(key)
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
 				ui.list_key(list_now(), key)
 			}
 			if event.kind == .Button {
+				view_draw()
+			}
+			if press_event(event) {
 				view_draw()
 			}
 		}

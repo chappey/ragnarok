@@ -66,6 +66,26 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			}
 		}
 		return .None if found else .Not_Found
+	case .Drop:
+		return drop(p, r) if p.kind == .Wm else .Refused
+	case .Image:
+		if .Clipboard not_in p.grants || g_wm < 0 || id == 0 || id > ipc.IMAGE_BYTES {
+			return .Refused
+		}
+		for &link in g_links { // one at a time
+			if link.id != 0 && link.client == number && link.service == .Image {
+				link_end(&link)
+			}
+		}
+		return .None if link_new(number, g_wm, .Image, size_of(ipc.Picture) + int(id)) != nil else .Full
+	case .Close:
+		for &link in g_links {
+			if link.id == id && id != 0 && link.client == number && (link.service == .Files || link.service == .Image) {
+				link_end(&link)
+				return .None
+			}
+		}
+		return .Not_Found
 	case .Clock:
 		if .Clock not_in p.grants {
 			return .Refused
@@ -101,6 +121,40 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 	return .None
 }
 
+// The user has dragged files from one window to another. What they are is what the first program said, and it can
+// only name what it has itself; that it was the user, and to where, is what the window manager says. Security 3.19
+drop :: proc "contextless" (wm: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
+	from, to := -1, -1
+	for link in g_links {
+		if link.id != 0 && link.service == .Window {
+			from = link.client if link.id == intrinsics.volatile_load(&r.id) else from
+			to = link.client if link.id == u32(intrinsics.volatile_load(&r.stages)) else to
+		}
+	}
+	if from < 0 || to < 0 || from == to {
+		return .Not_Found
+	}
+	@(static) text: [ipc.DRAG_BYTES]u8 // our copy, as the caller can still write there
+	path: [ipc.PATH_BYTES_MOST]u8
+	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.DRAG_BYTES)])
+	reads := .Read_Only in intrinsics.volatile_load(&r.flags)
+	given := u32(0)
+	defer r.id = given
+	for at := 0; at < count && given < ipc.DROPS_MOST; {
+		word, there := ipc.word_next(text[:count], &at)
+		if !there || word == "" || word[0] != ipc.FILE_MARK && word[0] != ipc.FOLDER_MARK {
+			return .Refused
+		}
+		d := delegation_find(from, word, path[:]) or_return
+		want := Link{volume = d.volume, single = d.single, writable = d.writable && !reads, dropped = true}
+		if link_new(to, g_volumes[d.volume].program, .Files, size_of(ipc.Fs_Channel), want, d.path) == nil {
+			return .Full
+		}
+		given += 1
+	}
+	return .None
+}
+
 // -- Programs of the system that the window manager opens. This table is all it can ask for --
 
 App :: struct {
@@ -130,7 +184,7 @@ APPS := [ipc.App]App {
 	.Solitaire  = {name = "solitaire", kind = .Program},
 	.Chess      = {name = "chess", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
-	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
+	.Screenshot = {name = "screenshot", kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power}, chooses = true},
 	.Calendar   = {name = "calendar", kind = .Program, keeps = "calendar"},
 	.Calc       = {name = "calc", kind = .Program, cells = {56, 26}, grants = {.Clipboard}},

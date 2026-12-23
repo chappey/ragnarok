@@ -28,6 +28,9 @@ name_text :: proc "contextless" (n: ^Name) -> string {
 }
 
 name_now :: proc "contextless" () -> string {
+	if g_pasted {
+		return "pasted"
+	}
 	return name_text(&g_pictures[g_now]) if g_now < g_count else ""
 }
 

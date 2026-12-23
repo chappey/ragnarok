@@ -23,7 +23,7 @@ g_backdrop_screen: ipc.Screen // that it was drawn for
 
 picture_link :: proc "contextless" (client: int, service: ipc.Service) -> bool {
 	bytes := size_of(ipc.Picture) + int(g_screen.width) * int(g_screen.height) * size_of(u32)
-	return link_new(client, g_wm, service, bytes) != nil
+	return link_new(client, g_wm, service, bytes, {clipboard = .Clipboard in g_programs[client].grants}) != nil
 }
 
 // Gives a program the one file, only to be read, and the way to put a picture behind the windows.

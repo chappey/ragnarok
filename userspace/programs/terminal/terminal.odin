@@ -6,6 +6,7 @@ whoever started it (headless.odin). Services 9
 package terminal
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:line"
@@ -33,6 +34,8 @@ g_line: line.Editor
 g_decoder: line.Terminal
 g_keys: [4096]keys.Key // typed and not used yet
 g_key_count: int
+g_dropped: [2048]u8 // paths to type
+g_dropped_count: int
 g_busy: bool // a line runs, so Ctrl+C ends it
 g_failed, g_cancelled: bool // the line, so nothing more of it should happen
 g_notice: [256]u8 // on a program that ended, for before the next prompt
@@ -50,6 +53,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		screen_open()
 		ipc.window_title("terminal")
+		ipc.drop_accept(.Reads)
 	} else if g_serial == nil {
 		headless_run()
 	}
@@ -196,6 +200,10 @@ message :: proc "contextless" (m: ^ipc.Message) {
 			g_records = true
 			ipc.connection_drop(m)
 		case .Files:
+			if m.dropped {
+				path_drop(m)
+				return
+			}
 			for &f in g_files {
 				if f.channel == nil {
 					f.files, f.single = ipc.files_open(m), bool(m.single)
@@ -229,6 +237,14 @@ handle :: proc "contextless" (event: ipc.Event) {
 		keys.release(&g_typing)
 		screen_drag(event, false)
 	case .Close: ipc.exit()
+	case .Drop:
+		for m in ipc.message_pop() {
+			message(m)
+		}
+		for r in string(g_dropped[:g_dropped_count]) {
+			key_add(keys.Key(r))
+		}
+		g_dropped_count = 0
 	case .Paste:
 		for c in ipc.clip_pasted() {
 			key_add(keys.Key(c) if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
@@ -240,6 +256,24 @@ handle :: proc "contextless" (event: ipc.Event) {
 	case .Motion: screen_drag(event, g_dragging)
 	case .Wheel:  screen_scroll(3 * int(event.y))
 	}
+}
+
+// Only the path of what was dropped is wanted here, and a space behind it. In quotes if it needs any.
+path_drop :: proc "contextless" (m: ^ipc.Message) {
+	name := string(m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
+	quote := ""
+	for c in name {
+		if c == ' ' || c == '|' || c == '>' || c == '\'' {
+			quote = "\"" // which no name has in it
+		}
+	}
+	text: [ipc.PATH_BYTES_MOST + 32]u8
+	path := fmt.bprintf(text[:], "%s%i:/%s%s ", quote, m.volume, name, quote)
+	if g_dropped_count + len(path) <= len(g_dropped) {
+		g_dropped_count += copy(g_dropped[g_dropped_count:], path)
+	}
+	f := ipc.files_open(m)
+	ipc.files_leave(&f)
 }
 
 // Tells the person that the line failed, wherever its output goes. Always false.

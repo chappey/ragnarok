@@ -2,6 +2,7 @@
 package ipc
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:sys"
 
 /*
@@ -20,6 +21,7 @@ Event_Kind :: enum u8 {
 	Blur, // the keys go elsewhere now, so none is down any more
 	Close, // the user asks for the end
 	Paste, // the user gives the text in `clip`
+	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
 }
 
 Event :: struct {
@@ -59,6 +61,24 @@ Preferences :: struct {
 NOTES      :: 4 // our choice: that can wait for it
 NOTE_BYTES :: 160 // our choice
 
+// Files that the user takes to another window. Services 5.21
+DRAG_BYTES :: 2048 // our choice
+DROPS_MOST :: 8 // our choice: files and folders at once
+
+Drag :: struct {
+	text_count:  u32,
+	text:        [DRAG_BYTES]u8, // as in a Run: a mark, the number of our connection, a path below it, and a 0
+	label_count: u32,
+	label:       [48]u8, // ASCII, for beside the pointer
+}
+
+// What a window does with files that are let go over it
+Accepts :: enum u32 {
+	None,
+	Reads,
+	Writes, // it can change them as well, as far as whoever they come from can
+}
+
 Note :: struct {
 	count:  u32,
 	failed: b32,
@@ -85,6 +105,9 @@ Window :: struct #align (4096) {
 	saves:         u32, // rises when it has changed the file with the settings. That is read again then, and no more
 	notes:         u32, // rises with each in `note`, which go around
 	note:          [NOTES]Note,
+	drags:         u32, // rises when the user begins to drag what is in `drag`
+	drag:          Drag,
+	accepts:       Accepts,
 	using cost:    Cost, // see window_drawn
 }
 
@@ -110,6 +133,8 @@ Picture :: struct #align (4096) {
 picture_pixels :: proc "contextless" (p: ^Picture) -> [^]u32 {
 	return ([^]u32)(uintptr(p) + size_of(Picture))
 }
+
+IMAGE_BYTES :: 8 << 20 // our choice: the largest picture on the clipboard, 1920 x 1080 and a little more
 
 // Whether a picture of that size, which the other side has told, is all in the memory that it has.
 picture_fits :: proc "contextless" (width, height: int, pages: u32) -> bool {
@@ -250,7 +275,7 @@ window_open :: proc "contextless" (m: ^Message) {
 			connection_drop(m)
 			return
 		}
-		new.title, new.title_count, new.captures = old.title, old.title_count, old.captures
+		new.title, new.title_count, new.captures, new.accepts = old.title, old.title_count, old.captures, old.accepts
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
@@ -378,6 +403,43 @@ mouse_capture :: proc "contextless" (wish: bool) {
 		intrinsics.volatile_store(&g_window.captures, b32(wish))
 		sys.event_raise(g_window_peer)
 	}
+}
+
+// Says which files can be let go here.
+drop_accept :: proc "contextless" (accepts: Accepts) {
+	intrinsics.volatile_store(&g_window.accepts, accepts)
+}
+
+// Puts together what the user drags out of the window: drag_begin, drag_give for each, and drag_show, all while the
+// button is down. Whoever gets it in the end gets connections to just these, by way of init.
+drag_begin :: proc "contextless" (label: string) {
+	d := &g_window.drag
+	d.text_count, d.label_count = 0, 0
+	for character in label {
+		if d.label_count < len(d.label) {
+			d.label[d.label_count] = ascii_fold(character)
+			d.label_count += 1
+		}
+	}
+}
+
+// False if there is no room for it.
+drag_give :: proc "contextless" (f: ^Files, path: string, folder: bool) -> bool {
+	d := &g_window.drag
+	number: [20]u8
+	digits := fmt.format_u64(&number, u64(f.id))
+	if int(d.text_count) + len(digits) + len(path) + 3 > len(d.text) {
+		return false
+	}
+	for part in ([5]string{"\x02" if folder else "\x01", digits, ":", path, "\x00"}) {
+		d.text_count += u32(copy(d.text[d.text_count:], part))
+	}
+	return true
+}
+
+drag_show :: proc "contextless" () {
+	intrinsics.atomic_add(&g_window.drags, 1)
+	sys.event_raise(g_window_peer)
 }
 
 // Offers text to the clipboard.

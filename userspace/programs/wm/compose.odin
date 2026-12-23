@@ -12,7 +12,7 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
-	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && g_carry.from == 0 && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
 		if compose_tile_only(r) {
 			return
 		}
@@ -84,6 +84,7 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS)
 	}
 	toasts_draw(to)
+	carry_draw(to)
 }
 
 workspace_draw :: proc "contextless" (to: draw.Surface, workspace: int) {

@@ -30,6 +30,7 @@ View :: enum u8 {
 File :: struct {
 	using text: diff.Text,
 	measure:    Measure,
+	room:       []diff.Line, // of the lines
 	refused:    string, // why it cannot be shown
 	name_bytes: [ipc.PATH_BYTES_MOST + 24]u8,
 	name:       string,
@@ -53,6 +54,7 @@ g_columns_most: int // of the longest line, with what may be said behind it
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "compare")
+	ipc.drop_accept(.Reads)
 	g_refused = "Comparing..."
 	window_draw()
 	g_refused = files_compare()
@@ -63,6 +65,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			idle = false
 			stale |= ui.event(&g_ui, event) || key != 0
 			key_take(key)
+			if event.kind == .Drop {
+				files_drop(int(event.x))
+				stale = true
+			}
 			if event.kind == .Button {
 				window_draw()
 			}
@@ -72,6 +78,38 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		app.wait()
 	}
+}
+
+// Two files take the place of both, and one that of the one on whose side it was dropped.
+files_drop :: proc "contextless" (x: int) {
+	if app.g_dropped_count == 0 {
+		return
+	}
+	for &file in g_files {
+		if file.bytes != nil {
+			ipc.memory_free(raw_data(file.bytes), max(len(file.bytes), 1))
+		}
+		if file.room != nil {
+			ipc.memory_free(([^]u8)(raw_data(file.room)), len(file.room) * size_of(diff.Line))
+		}
+		file = {}
+	}
+	if g_rows != nil {
+		ipc.memory_free(([^]u8)(raw_data(g_rows)), len(g_rows) * size_of(Row))
+	}
+	g_rows, g_count, g_hunks, g_hunk, g_changed = nil, 0, 0, 0, {}
+	g_top, g_left, g_columns_most = 0, 0, 0
+	if app.g_dropped_count == 1 && app.g_folder_count == 2 {
+		side := 0 if x < int(ipc.g_window.width) / 2 else 1
+		ipc.files_leave(&app.g_folders[side])
+		app.g_folders[side] = app.g_dropped[0]
+		app.g_dropped_count = 0
+	} else {
+		app.dropped_take()
+	}
+	g_refused = "Comparing..."
+	window_draw()
+	g_refused = files_compare()
 }
 
 // Returns why there is nothing to show, or "".
@@ -98,6 +136,7 @@ files_compare :: proc "contextless" () -> string {
 	for &file in g_files {
 		count := file.measure.lines
 		room := ([^]diff.Line)(ipc.memory_new(max(count, 1) * size_of(diff.Line)))
+		file.room = room[:max(count, 1)]
 		file.text, _ = diff.text_split(file.bytes, room[:count])
 	}
 	work := diff.work_count(old, new)

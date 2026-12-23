@@ -34,7 +34,9 @@ g_group: int
 
 // Begins with an empty text.
 text_open :: proc "contextless" () {
-	g_text = ipc.memory_new(TEXT_MOST)
+	if g_text == nil {
+		g_text = ipc.memory_new(TEXT_MOST)
+	}
 	g_undo_last = -1
 }
 

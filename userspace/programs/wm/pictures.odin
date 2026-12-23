@@ -15,6 +15,7 @@ Shared_Picture :: struct {
 	region, peer:  sys.Handle,
 	pages:         u32,
 	width, height: int, // once it is ready
+	clipboard:     bool, // a screenshot that the user has asked for goes there too
 }
 
 g_wallpaper, g_wallpaper_next: Shared_Picture // on show, and still being drawn
@@ -25,7 +26,7 @@ picture_open :: proc "contextless" (m: ^ipc.Message) -> (s: Shared_Picture) {
 		ipc.connection_drop(m)
 		return
 	}
-	return {picture = picture, id = m.id, region = m.region, peer = m.peer, pages = m.pages}
+	return {picture = picture, id = m.id, region = m.region, peer = m.peer, pages = m.pages, clipboard = bool(m.clipboard)}
 }
 
 picture_close :: proc "contextless" (s: ^Shared_Picture) {
@@ -115,6 +116,9 @@ screenshots_look :: proc "contextless" () {
 			pixels := ipc.picture_pixels(s.picture)[-(part.y * part.w + part.x):]
 			screen_draw({pixels, part.w, g_screen.w, g_screen.h, part})
 			s.picture.width, s.picture.height = u32(part.w), u32(part.h)
+			if s.clipboard {
+				image_keep(ipc.picture_pixels(s.picture), part.w, part.h, opaque = true)
+			}
 		} else {
 			s.picture.width, s.picture.height = 0, 0
 		}

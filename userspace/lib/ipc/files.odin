@@ -131,6 +131,15 @@ files_close :: proc "contextless" (f: ^Files) {
 	f^ = {}
 }
 
+// Gives a connection back for good, so that there is room for others.
+files_leave :: proc "contextless" (f: ^Files) {
+	if f.channel != nil {
+		g_start.request.id = f.id
+		request(.Close)
+		files_close(f)
+	}
+}
+
 // One request and its response. A service that ends meanwhile is started again, and responds Broken.
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
 	fs_begin(f, op, path, name) or_return
