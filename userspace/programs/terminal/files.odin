@@ -93,8 +93,8 @@ save_put :: proc "contextless" (data: []u8) {
 save_finish :: proc "contextless" (name: string) {
 	keep := !g_failed && !g_cancelled
 	if check_status(save_end(keep), name) && keep {
-		buffer: [20]u8
-		show_puts("Saved ", fmt.format_u64(&buffer, g_saved_bytes), " bytes\n")
+		text: [40]u8
+		show_puts(fmt.bprintf(text[:], "Saved %i bytes\n", g_saved_bytes))
 	} else {
 		show_puts("Nothing was saved\n")
 	}

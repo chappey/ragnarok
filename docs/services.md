@@ -9,7 +9,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **1.3** A program has one event of its own and waits for nothing else, except for hardware. So whenever it wakes, it looks at everything.
 - **1.4** Where two sides take turns, a `Turn` says whose it is. Where one side writes and the other reads, each has a count that only rises, and an item lies at its count modulo the size.
 - **1.5** Every global is zero or constant at the start, and a service gets its memory again when it starts again. It goes on from the counts that it finds there.
-- **1.6** What several programs work out alike is in a library as well: `lib:fmt` turns numbers and UTF-8 into bytes and back and compares names without regard to case, and `lib:time` turns seconds since 1970 into a date and back.
+- **1.6** What several programs work out alike is in a library as well: `lib:fmt` puts text together from a pattern and values (`bprintf`, after Micro-fmt), turns numbers and UTF-8 into bytes and back and compares names without regard to case, and `lib:time` turns seconds since 1970 into a date and back.
 
 ## 2 The first program: `init`
 

@@ -77,16 +77,8 @@ path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
 path_full :: proc "contextless" (at: int, path: string) -> string {
 	@(static) full: [2 * PATH_MOST + 32]u8
 	folder := &app.g_folders[at]
-	digits: [20]u8
-	count := copy(full[:], fmt.format_u64(&digits, u64(folder.files.volume)))
-	count += copy(full[count:], ":/")
 	root := string(folder.root[:folder.root_count])
-	count += copy(full[count:], root)
-	if root != "" && path != "" {
-		count += copy(full[count:], "/")
-	}
-	count += copy(full[count:], path)
-	return string(full[:count])
+	return fmt.bprintf(full[:], "%i:/%s%s%s", folder.files.volume, root, "/" if root != "" && path != "" else "", path)
 }
 
 // The folders that were given are the entries, in their order and with their whole paths.

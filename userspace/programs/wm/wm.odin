@@ -334,8 +334,8 @@ windows_add :: proc "contextless" () {
 		for &c in title[:count] {
 			c = c if c >= ' ' && c <= '~' else '?'
 		}
-		number: [20]u8
-		ipc.run_add(fmt.format_u64(&number, u64(w.id)), " ", string(title[:count]))
+		word: [len(title) + 12]u8
+		ipc.run_add(fmt.bprintf(word[:], "%i %s", w.id, string(title[:count])))
 	}
 }
 

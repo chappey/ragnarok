@@ -413,11 +413,7 @@ alert_in :: proc "contextless" (data: []u8) {
 		t.over = true
 		return
 	}
-	n := copy(text[:], "The server ends TLS with alert ")
-	code := data[1] if len(data) == 2 else 0
-	digits: [20]u8
-	n += copy(text[n:], fmt.format_u64(&digits, u64(code)))
-	t.problem = string(text[:n])
+	t.problem = fmt.bprintf(text[:], "The server ends TLS with alert %i", data[1] if len(data) == 2 else 0)
 	if len(data) == 2 && data[1] == u8(Alert.Old_Version) {
 		t.problem = "The server only knows an older TLS"
 	}

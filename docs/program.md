@@ -20,7 +20,7 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 
 ## 2 Rules
 
-- **2.1** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap, no `context` and no `fmt`: every procedure is `proc "contextless"`, except `program_main`.
+- **2.1** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap and no `context`: every procedure is `proc "contextless"`, except `program_main`.
 - **2.2** The stack has 32 KiB. Anything above 4 KiB is a global, a `@(static)` local, or comes from `ipc.memory_new(bytes) -> [^]u8`: zeroes, or the end of the program if there is no more. It cannot be given back. A task has at most 128 MiB.
 - **2.3** A global begins with zeroes or a constant; other initial values are silently lost. For constant tables use `@(rodata)`.
 - **2.4** An index out of range, a bad address or a failed `x.(T)` ends the program, and no other. Whoever started it is told.
@@ -231,7 +231,7 @@ arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why
 g_start.code = 1                                          a code for whoever started it; 0 without, 2 if it failed without one
 status_set (parts..)                                      a word for whoever started it, up to 160 bytes
-fmt.format_u64 (&buffer, value) -> string                 buffer: [20]u8, from lib:fmt
+fmt.bprintf (buffer[:], "%s: %i", name, n) -> string      from lib:fmt. Also %x, %f and %v; cut if there is no room
 ```
 
 - **7.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.

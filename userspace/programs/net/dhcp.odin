@@ -195,10 +195,7 @@ address_set :: proc "contextless" (lease: V4) {
 		ipc.status_set("")
 		return
 	}
-	digits: [4][20]u8
-	numbers: [4]string
-	for byte, i in lease.address {
-		numbers[i] = fmt.format_u64(&digits[i], u64(byte))
-	}
-	ipc.status_set(numbers[0], ".", numbers[1], ".", numbers[2], ".", numbers[3])
+	text: [16]u8
+	a := lease.address
+	ipc.status_set(fmt.bprintf(text[:], "%i.%i.%i.%i", a[0], a[1], a[2], a[3]))
 }

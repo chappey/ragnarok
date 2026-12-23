@@ -76,8 +76,8 @@ stream_add :: proc "contextless" (m: ^ipc.Message) {
 
 volume_set :: proc "contextless" (percent: int) {
 	g_volume = min(percent, 100)
-	number: [20]u8
-	ipc.status_set(fmt.format_u64(&number, u64(g_volume)), "%")
+	text: [8]u8
+	ipc.status_set(fmt.bprintf(text[:], "%i%%", g_volume))
 }
 
 // Fills the ring as far as it should be, if anybody plays.

@@ -85,12 +85,9 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 		for count < len(p.name) && p.name[count] != 0 {
 			count += 1
 		}
-		number: [20]u8
 		path: [24]u8
-		n := copy(path[:], fmt.format_u64(&number, u64(f.volume)))
-		n += copy(path[n:], ":/")
 		json.object_begin(w)
-		text_put("path", string(path[:n]))
+		text_put("path", fmt.bprintf(path[:], "%i:/", f.volume))
 		text_put("name", string(p.name[:count]))
 		number_put("bytes", p.blocks * u64(p.block_size))
 		bool_put("writable", f.writable)

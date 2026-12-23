@@ -79,9 +79,9 @@ patch :: proc "contextless" () {
 	report := diff.unified_apply(old_line, line, save_put)
 	if report.problem != "" {
 		save_forget()
-		digits: [2][20]u8
-		fail(name, ": ", report.problem if g_old.problem == "" else g_old.problem, ", at line ", fmt.format_u64(&digits[0], u64(report.patch_line)),
-		     " of the patch and ", fmt.format_u64(&digits[1], u64(report.line)), " of the text. Nothing was changed")
+		place: [120]u8
+		fail(name, ": ", report.problem if g_old.problem == "" else g_old.problem,
+		     fmt.bprintf(place[:], ", at line %i of the patch and %i of the text. Nothing was changed", report.patch_line, report.line))
 	}
 	if report.places == 0 {
 		save_forget()
