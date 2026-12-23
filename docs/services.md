@@ -9,7 +9,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **1.3 Single wake event:** Each program has one wake event (aside from hardware interfaces). On wakeup, it inspects all its active channels.
 - **1.4 Coordination primitives:** Request/response channels alternate ownership with a `Turn` field. Streaming rings use monotonic producer/consumer counters indexed modulo ring capacity.
 - **1.5 Restart resilience:** Globals start zero or constant; when a crashed service restarts, `init` re-attaches its existing shared regions and the new instance resumes from the counters already in memory.
-- **1.6 Core helpers:** `lib:fmt` provides non-allocating `bprintf` (adapted from Micro-fmt), integer/UTF-8 conversion, and case-insensitive name matching; `lib:time` converts Unix timestamps to calendar dates.
+- **1.6 Core helpers:** `lib:fmt` provides non-allocating `bprintf` (adapted from Micro-fmt), integer/UTF-8 conversion, and case-insensitive name matching; `lib:time` converts Unix timestamps to calendar dates and back, also at an offset from UTC, and knows weekdays and the lengths of months.
 
 ## 2 Process Manager: `init`
 

@@ -163,10 +163,10 @@ clock_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		file_save()
 	}
 	title_draw(c, area, "Now")
-	time_add(&now, ipc.now_unix() + i64(s.utc_offset_min) * 60, s.hour_24)
+	time_add(&now, s.utc_offset_min, s.hour_24)
 	fact_draw(c, area, "Here", ui.phrase_text(&now))
 	now = {}
-	time_add(&now, ipc.now_unix(), true)
+	time_add(&now, 0, true)
 	fact_draw(c, area, "UTC", ui.phrase_text(&now))
 	at, shown := 0, false
 	for title, text in net_line(&at) { // what follows without a title belongs to the clock as well
@@ -312,8 +312,8 @@ count_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name: string
 	fact_draw(c, area, name, ui.phrase_text(&text))
 }
 
-time_add :: proc "contextless" (p: ^ui.Phrase, seconds: i64, hour_24: bool) {
-	d := time.date(seconds)
+time_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int, hour_24: bool) {
+	d := time.date_with_offset(ipc.now_unix(), offset_min)
 	hour := d[3]
 	d[3] = hour if hour_24 else (hour + 11) % 12 + 1
 	@(static, rodata) before := [6]string{"", "-", "-", " ", ":", ":"}

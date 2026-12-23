@@ -95,7 +95,7 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Load] = load_draw(c, &area, &b)
 
 	clock: ui.Phrase
-	date := time.date(b.second + i64(g_settings.utc_offset_min) * 60)
+	date := time.date_with_offset(b.second, g_settings.utc_offset_min)
 	hour := date[3]
 	if !g_settings.hour_24 {
 		date[3] = (hour + 11) % 12 + 1
