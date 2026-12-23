@@ -246,7 +246,8 @@ sector_feel :: proc "contextless" (thing: ^Thing) {
 		message_show("A secret place!")
 		sound_everywhere(.ITMBK)
 		return
-	case 11:
+	case 11: // the end of E1M8, and no cheat stops it. DOOM Specs 4-3-2, note 11
+		g_player.god = false
 		if g_world.ticks % 32 == 0 {
 			hurt(thing, g_player.thing, 20, {})
 			if thing.health <= 10 {
