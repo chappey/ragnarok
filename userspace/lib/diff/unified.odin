@@ -4,7 +4,8 @@ package diff
 import "lib:fmt"
 
 // Unified diffs: "--- old", "+++ new", and for each place "@@ -line,count +line,count @@" and its lines, with
-// ' ', '-' or '+' in front. POSIX.1-2024, diff, "Diff Unified Output Format"
+// ' ', '-' or '+' in front. POSIX.1-2024, diff, "Diff -u or -U Output Format". What is said of a last line without
+// a newline is not in there: it is what GNU diff writes.
 
 CONTEXT :: 3 // equal lines around what differs
 @(private)
@@ -267,7 +268,10 @@ place_apply :: proc "contextless" (s: ^Apply, header: string) -> bool {
 		if !ok {
 			return problem_note(s, CUT_OFF)
 		}
-		kind := line[0] if line != "" else 0
+		if line == "" { // an empty line of both may be written like that
+			line = " "
+		}
+		kind := line[0]
 		line_settle(s, newline = kind != '\\') or_return
 		if kind == '\\' {
 			continue
