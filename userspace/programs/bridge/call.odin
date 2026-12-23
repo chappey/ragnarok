@@ -37,15 +37,14 @@ Given :: struct {
 	dir, file, net, audio, telemetry: json.Value,
 }
 
-call :: proc "contextless" (params: json.Value) -> bool {
-	fields: [9]json.Value
-	members(params, {"tools", "dir", "file", "net", "audio", "telemetry", "stdin", "save", "timeout_ms"}, fields[:]) or_return
-	given := Given{fields[1], fields[2], fields[3], fields[4], fields[5]}
-	stdin, save := fields[6], fields[7]
+call :: proc "contextless" (params: []json.Value) -> bool {
+	tools := params[0]
+	given := Given{params[1], params[2], params[3], params[4], params[5]}
+	stdin, save, limit := params[6], params[7], params[8]
 	timeout := u64(TIMEOUT_MS)
-	if fields[8].kind != .None {
+	if limit.kind != .None {
 		ok: bool
-		if timeout, ok = json.number_read(fields[8]); !ok || timeout == 0 || timeout > TIMEOUT_MS_MOST {
+		if timeout, ok = json.number_read(limit); !ok || timeout == 0 || timeout > TIMEOUT_MS_MOST {
 			return refuse("timeout_ms goes from 1 to 600000")
 		}
 	}
@@ -61,11 +60,11 @@ call :: proc "contextless" (params: json.Value) -> bool {
 	proto.run_begin(flags + {.Pipes, .Launch}) // the last for the tools in its line
 	proto.run_add("terminal")
 	given_add(given) or_return
-	if fields[0].kind != .Array {
+	if tools.kind != .Array {
 		return refuse("tools is a list of lists, each a name and its arguments")
 	}
 	first := true
-	each := json.each(fields[0])
+	each := json.each(tools)
 	for _, words in json.next(&each) {
 		if !first && !proto.run_add("|") {
 			return refuse(TOO_LONG)

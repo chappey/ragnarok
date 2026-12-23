@@ -7,8 +7,7 @@ import "lib:tool"
 // All that somebody needs to know who has never seen this system. It comes from the registry, so it is
 // always what the prompt has as well. Services 22, 24.4
 
-describe :: proc "contextless" (params: json.Value) -> bool {
-	members(params, {}, {}) or_return
+describe :: proc "contextless" (_: []json.Value) -> bool {
 	proto.telemetry_refresh(g_telemetry)
 	w := &g_out
 	result_begin()
@@ -21,8 +20,21 @@ describe :: proc "contextless" (params: json.Value) -> bool {
 		json.object_begin(w)
 		text_put("name", m.name)
 		text_put("summary", m.about)
+		json.name(w, "params")
+		json.array_begin(w)
+		for p in m.params {
+			json.text_put(w, p.name)
+		}
+		json.array_end(w)
 		json.name(w, "example")
-		json.raw_put(w, transmute([]u8)m.example)
+		json.object_begin(w)
+		for p in m.params {
+			if p.example != "" {
+				json.name(w, p.name)
+				json.raw_put(w, transmute([]u8)p.example)
+			}
+		}
+		json.object_end(w)
 		json.object_end(w)
 	}
 	json.array_end(w)

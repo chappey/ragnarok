@@ -38,8 +38,7 @@ window_find :: proc "contextless" (id: u32) -> ^proto.Desktop_Window {
 	return nil
 }
 
-windows :: proc "contextless" (params: json.Value) -> bool {
-	members(params, {}, {}) or_return
+windows :: proc "contextless" (_: []json.Value) -> bool {
 	state := desktop_read()
 	w := &g_out
 	result_begin()
@@ -75,16 +74,14 @@ window_put :: proc "contextless" (window: ^proto.Desktop_Window) {
 }
 
 // Opens an app of the registry as the prompt does, or another program as `run` does.
-open :: proc "contextless" (params: json.Value) -> bool {
-	fields: [7]json.Value
-	members(params, {"name", "args", "dir", "file", "net", "audio", "telemetry"}, fields[:]) or_return
-	given := Given{fields[2], fields[3], fields[4], fields[5], fields[6]}
-	args := fields[1]
+open :: proc "contextless" (params: []json.Value) -> bool {
+	title, args := params[0], params[1]
+	given := Given{params[2], params[3], params[4], params[5], params[6]}
 	if args.kind != .None && args.kind != .Array {
 		return refuse("args is a list")
 	}
 	buffer: [proto.PATH_BYTES_MOST]u8
-	name, ok := json.text_read(fields[0], buffer[:])
+	name, ok := json.text_read(title, buffer[:])
 	if !ok {
 		return refuse("name is an app, or a path to a program")
 	}
@@ -109,7 +106,7 @@ open :: proc "contextless" (params: json.Value) -> bool {
 	} else {
 		proto.run_begin(flags)
 		if proto.has(name, ':') {
-			path_give(fields[0], .Path) or_return
+			path_give(title, .Path) or_return
 		} else if !proto.run_add(name) {
 			return refuse("name is an app, or a path to a program")
 		}
@@ -152,10 +149,8 @@ volume_give :: proc "contextless" () -> bool {
 	return first != nil && proto.run_give(first, "", folder = true)
 }
 
-stop :: proc "contextless" (params: json.Value) -> bool {
-	fields: [1]json.Value
-	members(params, {"id"}, fields[:]) or_return
-	id, ok := json.number_read(fields[0])
+stop :: proc "contextless" (params: []json.Value) -> bool {
+	id, ok := json.number_read(params[0])
 	if !ok || id == 0 || id > u64(max(u32)) {
 		return refuse("id is the number of a window")
 	}
@@ -171,8 +166,7 @@ stop :: proc "contextless" (params: json.Value) -> bool {
 }
 
 // The picture goes out while it is drawn, so it needs no room here, and what became of it follows.
-screenshot :: proc "contextless" (params: json.Value) -> bool {
-	members(params, {}, {}) or_return
+screenshot :: proc "contextless" (_: []json.Value) -> bool {
 	if g_desktop == nil {
 		return refuse("There is no screen")
 	}

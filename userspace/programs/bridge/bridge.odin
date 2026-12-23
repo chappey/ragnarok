@@ -24,17 +24,43 @@ TOLD_BYTES       :: 4096 // our choice: output that is worth waking the kernel f
 
 Method :: struct {
 	name, about: string,
-	example:     string, // of its params
-	handle:      proc "contextless" (params: json.Value) -> bool, // false: it was refused, and nothing written
+	params:      []Param, // all that it takes. What checks a request and what describes it both read this
+	handle:      proc "contextless" (params: []json.Value) -> bool, // in that order. False: it was refused, and nothing written
 }
 
+// A member of an object.
+Param :: struct {
+	name:    string,
+	example: string, // JSON, for describe. Without one it is not in the example
+}
+
+PARAMS_MOST :: 9 // what the longest list of them has
+
 g_methods := [?]Method {
-	{"describe", "all of this", `{}`, describe},
-	{"call", "run a tool, or up to 4 in a row, with nothing but what is named here", `{"tools":[["grep","-rn","TODO","1:/notes"],["sort"]],"dir":["1:/notes"],"file":["1:/a.txt"],"net":false,"audio":false,"telemetry":false,"stdin":"text for the first tool if it names no file","save":"1:/notes/out.txt","timeout_ms":10000}`, call},
-	{"windows", "list the windows, and the size of the screen", `{}`, windows},
-	{"open", "open an app with its files, or a program with what is named here", `{"name":"edit","args":["1:/a.txt"]}`, open},
-	{"stop", "end the program behind a window", `{"id":7}`, stop},
-	{"screenshot", "the screen as a PNG picture in base64", `{}`, screenshot},
+	{"describe", "all of this", {}, describe},
+	{"call", "run a tool, or up to 4 in a row, with nothing but what is named here", {
+		{"tools", `[["grep","-rn","TODO","1:/notes"],["sort"]]`},
+		{"dir", `["1:/notes"]`},
+		{"file", `["1:/a.txt"]`},
+		{"net", `false`},
+		{"audio", `false`},
+		{"telemetry", `false`},
+		{"stdin", `"text for the first tool if it names no file"`},
+		{"save", `"1:/notes/out.txt"`},
+		{"timeout_ms", `10000`},
+	}, call},
+	{"windows", "list the windows, and the size of the screen", {}, windows},
+	{"open", "open an app with its files, or a program with what is named here", {
+		{"name", `"edit"`},
+		{"args", `["1:/a.txt"]`},
+		{name = "dir"},
+		{name = "file"},
+		{name = "net"},
+		{name = "audio"},
+		{name = "telemetry"},
+	}, open},
+	{"stop", "end the program behind a window", {{"id", `7`}}, stop},
+	{"screenshot", "the screen as a PNG picture in base64", {}, screenshot},
 }
 
 g_host: ^proto.Host_Channel
@@ -206,11 +232,12 @@ host_tell :: proc "contextless" () {
 request_handle :: proc "contextless" (frame: []u8) {
 	g_id = {}
 	fields: [3]json.Value
+	params: [PARAMS_MOST]json.Value
 	v, ok := json.parse(frame)
 	if !ok {
 		refuse("That is not JSON, or its strings are not UTF-8, or it nests more than 32 levels")
 	} else {
-		ok = members(v, {"id", "method", "params"}, fields[:])
+		ok = members(v, {{name = "id"}, {name = "method"}, {name = "params"}}, fields[:])
 		if fields[0].kind == .Number || fields[0].kind == .Text {
 			g_id = fields[0]
 		}
@@ -218,7 +245,7 @@ request_handle :: proc "contextless" (frame: []u8) {
 			refuse("There is no such method. describe lists them")
 			for m in g_methods {
 				if json.text_is(fields[1], m.name) {
-					if m.handle(fields[2]) {
+					if members(fields[2], m.params, params[:]) && m.handle(params[:]) {
 						response_end()
 						return
 					}
@@ -230,9 +257,10 @@ request_handle :: proc "contextless" (frame: []u8) {
 	error_respond()
 }
 
-// Finds the members of an object by their names. False if there is one that nobody knows, or one twice, so
-// that nothing that was asked for is ever left out without a word. No object at all is an empty one.
-members :: proc "contextless" (v: json.Value, names: []string, into: []json.Value) -> bool {
+// Finds the members of an object by their names, and puts each where its name is in the list. False if there
+// is one that nobody knows, or one twice, so that nothing that was asked for is ever left out without a word.
+// No object at all is an empty one.
+members :: proc "contextless" (v: json.Value, params: []Param, into: []json.Value) -> bool {
 	if v.kind == .None {
 		return true
 	}
@@ -241,10 +269,10 @@ members :: proc "contextless" (v: json.Value, names: []string, into: []json.Valu
 	}
 	each := json.each(v)
 	next: for name, value in json.next(&each) {
-		for known, i in names {
-			if json.text_is(name, known) {
+		for known, i in params {
+			if json.text_is(name, known.name) {
 				if into[i].kind != .None {
-					return refuse(known, " is there twice")
+					return refuse(known.name, " is there twice")
 				}
 				into[i] = value
 				continue next
