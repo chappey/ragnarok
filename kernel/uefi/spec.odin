@@ -152,6 +152,13 @@ Boot_Services :: struct {
 #assert(offset_of(Boot_Services, exit_boot_services) == 232)
 #assert(offset_of(Boot_Services, locate_protocol) == 320)
 
+// https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-simple-text-output-protocol
+Text_Output :: struct {
+	_:            [6]rawptr, // text, modes and colors
+	clear_screen: proc "c" (this: ^Text_Output) -> Status,
+}
+#assert(offset_of(Text_Output, clear_screen) == 48)
+
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-system-table-1
 System_Table :: struct {
 	hdr:                   Table_Header,
@@ -161,7 +168,7 @@ System_Table :: struct {
 	console_in_handle:     Handle,
 	con_in:                rawptr,
 	console_out_handle:    Handle,
-	con_out:               rawptr,
+	con_out:               ^Text_Output,
 	standard_error_handle: Handle,
 	std_err:               rawptr,
 	runtime_services:        rawptr,

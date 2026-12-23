@@ -26,6 +26,9 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	log.serial_init()
 	log.serial_puts("\n=== Ragnarok ===\n")
 
+	if st.con_out != nil {
+		st.con_out->clear_screen() // of what the firmware says about starting us
+	}
 	bs := st.boot_services
 
 	if missing := arch.cpu_missing_feature(); missing != "" {

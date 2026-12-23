@@ -36,7 +36,7 @@ Three working rules guide the kernel right now:
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
 | Programs | Isolated Ring 3 tasks loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
-Boot sequence: `efi_main` -> `kernel_main` (`kernel/main.odin`) -> start `init` and service its hardware requests (`kernel/hardware.odin`).
+Boot sequence: `efi_main` (first clears what the firmware wrote on the screen) -> `kernel_main` (`kernel/main.odin`) -> start `init` and service its hardware requests (`kernel/hardware.odin`).
 
 Three operational notes worth keeping in mind:
 
