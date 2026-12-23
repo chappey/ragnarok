@@ -198,7 +198,6 @@ next :: proc "contextless" (d: ^Decoder) -> (count: int, status: Status) {
 			input_seek(f, place)
 			return 0, .End if place < end else .Damaged
 		}
-		d.sample = max(d.sample, h.sample - min(d.number, h.sample))
 	} else {
 		input_seek(f, place)
 		bytes := input_look(f, HEADER_BYTES_MOST)
@@ -212,7 +211,10 @@ next :: proc "contextless" (d: ^Decoder) -> (count: int, status: Status) {
 		d.lost = true
 		return 0, .Damaged
 	}
-	d.lost = false
+	if d.lost { // only now is its number worth something
+		d.sample = max(d.sample, h.sample - min(d.number, h.sample))
+		d.lost = false
+	}
 	count = h.size
 	if d.total != 0 {
 		count = int(min(u64(count), d.total - min(d.sample, d.total)))
