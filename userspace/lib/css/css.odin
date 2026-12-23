@@ -164,12 +164,15 @@ Sheets :: struct {
 	custom_count: int,
 	imports:      [IMPORTS_MOST]Import,
 	import_count: int,
+	sheet_ends:   [SHEETS_MOST]Sheet_End, // where the text of each ends in `bytes`
+	sheet_count:  int,
 	cut:          bool, // there was no room for all of it
 	width, height: f32, // of the window
 	zoom:         f32, // how large a pixel of a sheet is
 	origin:       Origin, // of what is being read
 	buckets:      [BUCKETS]u32,
 	d:            ^html.Document,
+	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
 	user_ptr:     rawptr,
 	root_size:    f32,
@@ -182,8 +185,14 @@ Sheets :: struct {
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
 
 IMPORTS_MOST :: 32 // our choice
+SHEETS_MOST  :: 128 // our choice: whose pictures are found. There can be more
 @(private)
 BUCKETS      :: 1024
+
+@(private)
+Sheet_End :: struct {
+	end, number: u32,
+}
 
 // A sheet that has to come before the one that asked for it
 Import :: struct {
@@ -231,7 +240,7 @@ keep :: proc "contextless" (c: ^Sheets, text: string) -> Span {
 begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, zoom := f32(1)) {
 	c.zoom = zoom
 	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
-	c.scope_count, c.custom_count, c.import_count = 1, 0, 0
+	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
 	c.cut = false
 	c.buckets = {}
 	c.width, c.height = width, height
@@ -244,7 +253,35 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.origin = .Author
 }
 
-// Adds a sheet of the page, behind the others. `number` is only for its imports.
+// Adds a sheet of the page, behind the others. `number` is only for its imports and pictures.
 sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0) {
+	if c.sheet_count == 0 {
+		c.sheet_ends[0] = {u32(c.used), 0} // our own
+		c.sheet_count = 1
+	}
 	sheet_read(c, text, u32(number))
+	if c.sheet_count < SHEETS_MOST {
+		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}
+		c.sheet_count += 1
+	}
+}
+
+// The number of the sheet that a text stands in, as its URLs are relative to that. 0 for what is not from a sheet,
+// and for what came together from variables.
+sheet_of :: proc "contextless" (c: ^Sheets, s: Span) -> int {
+	for sheet in c.sheet_ends[:c.sheet_count] {
+		if s.at < sheet.end {
+			return int(sheet.number)
+		}
+	}
+	return 0
+}
+
+// Whether a list of media queries, as an attribute has it, fits this window.
+media_matches :: proc "contextless" (c: ^Sheets, text: string) -> bool {
+	at := c.used
+	keep(c, text)
+	fits := media_fits(c, at, c.used)
+	c.used = at
+	return fits
 }

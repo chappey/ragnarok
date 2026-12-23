@@ -211,7 +211,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	// Custom properties of this element come first: others need them.
 	inline_first, inline_count := 0, 0
 	hint_first, hint_count := 0, 0
-	if id != 0 {
+	if id != 0 && !c.plain {
 		hint_first = c.decl_count
 		hints_add(c, id)
 		hint_count = c.decl_count - hint_first

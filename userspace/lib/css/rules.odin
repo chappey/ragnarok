@@ -173,14 +173,6 @@ to_is_blank :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	return true
 }
 
-// For a media query in an attribute
-media_is :: proc "contextless" (c: ^Sheets, text: string) -> bool {
-	used := c.used
-	s := keep(c, text)
-	defer c.used = used
-	return text == "" || media_fits(c, int(s.at), int(s.at + s.count))
-}
-
 // What is in one pair of ( ), as in (max-width: 640px) or (400px <= width).
 // https://www.w3.org/TR/mediaqueries-4/#mq-features
 @(private)

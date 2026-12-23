@@ -25,6 +25,8 @@ dir dir, dir menu, dir ul, menu dir, menu menu, menu ul, ol dir, ol menu, ol ul,
 dl dl, dl ol, dl ul, ol dl, ul dl { margin-top: 0; margin-bottom: 0 }
 li { display: list-item }
 summary { display: block }
+details > summary::before { content: "\25B8 " }
+details[open] > summary::before { content: "\25BE " }
 ol { list-style-type: decimal }
 dir, menu, ul { list-style-type: disc }
 ol ul, ul ul, menu ul { list-style-type: circle }

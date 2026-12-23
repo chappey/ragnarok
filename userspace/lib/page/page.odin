@@ -37,6 +37,7 @@ Page :: struct {
 	values:   html.Value, // what the controls hold
 	user_ptr: rawptr,
 	focus:    Id, // the control that has the keyboard
+	caret:    int, // where one types in what it holds
 	marks:    [MARKS_MOST]Mark, // what is selected or found
 	mark_count: int,
 	has_page: bool,
@@ -137,8 +138,8 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, o
 	if p.pictures == nil {
 		return
 	}
-	s := p.pictures(p.user_ptr, node, "") or_return
-	return f32(s.width) * p.c.zoom, f32(s.height) * p.c.zoom, true
+	s := p.pictures(p.user_ptr, node, "", 0) or_return
+	return f32(s.whole.x) * p.c.zoom, f32(s.whole.y) * p.c.zoom, s.whole.x > 0 && s.whole.y > 0
 }
 
 // -- What is where --

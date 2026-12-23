@@ -188,6 +188,9 @@ page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
 	children_build(l, root, top)
 	lay_alone(l, root, l.width)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
+	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
+		l.boxes[root].x = max((l.width - l.boxes[root].w) / 2, 0) // https://www.w3.org/TR/CSS22/visudet.html#blockwidth
+	}
 	l.boxes[root].y = l.boxes[root].margin[.Top]
 	for i := 0; i < l.waiting_count; i += 1 {
 		waiting_lay(l, l.waiting[i])

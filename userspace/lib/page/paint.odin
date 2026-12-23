@@ -5,8 +5,16 @@ import "lib:draw"
 import "lib:html"
 import "lib:layout"
 
-// The picture that an element shows, or the one behind it if `url` says which. False if there is none (yet).
-Picture_Of :: #type proc "contextless" (user_ptr: rawptr, node: Id, url: string) -> (picture: draw.Surface, ok: bool)
+// What there is of a picture. Its pixels have 0xAARRGGBB, and can be fewer than it has itself; none: only its size is
+// known.
+Picture :: struct {
+	using surface: draw.Surface,
+	whole:         [2]int, // width and height
+}
+
+// The picture that an element shows, or the one behind it if `url` says which, of the sheet with that number. False if
+// there is none (yet).
+Picture_Of :: #type proc "contextless" (user_ptr: rawptr, node: Id, url: string, sheet: int) -> (picture: Picture, ok: bool)
 
 FOCUS :: u32(0x3584E4) // our choice: around what has the keyboard
 
@@ -210,8 +218,8 @@ ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, 
 	if s.picture.count == 0 || p.pictures == nil {
 		return
 	}
-	from, ok := p.pictures(p.user_ptr, 0, css.text_of(&p.c, s.picture))
-	if !ok || from.width <= 0 || from.height <= 0 {
+	from, ok := p.pictures(p.user_ptr, 0, css.text_of(&p.c, s.picture), css.sheet_of(&p.c, s.picture))
+	if !ok || from.pixels == nil || from.width <= 0 || from.height <= 0 {
 		return
 	}
 	at := r
@@ -266,11 +274,12 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
-	from: draw.Surface
+	from: Picture
 	ok := false
 	if p.pictures != nil {
-		from, ok = p.pictures(p.user_ptr, node, "")
+		from, ok = p.pictures(p.user_ptr, node, "", 0)
 	}
+	ok &&= from.pixels != nil
 	if ok && from.width == r.w && from.height == r.h {
 		clear_blit(to, r.x, r.y, from)
 		return
@@ -341,6 +350,29 @@ marker_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s:
 
 // -- Controls --
 
+// Where a row of a text box ends, and the next one begins: at the end of a line, or behind the last space that fits.
+// Beyond the end of the text there is no next one.
+row_end :: proc "contextless" (p: ^Page, s: ^css.Style, text: string, from, room: int) -> (end, next: int) {
+	f := face_of(&p.type, s)
+	wide, space := 0, -1
+	for at := from; at < len(text); {
+		if text[at] == '\n' {
+			return at, at + 1
+		}
+		before := at
+		c := rune_next(text, &at)
+		wide += char_width(&p.type, f, c)
+		if wide > room * 64 && before > from {
+			end = space if space > from else before
+			return end, end
+		}
+		if c == ' ' {
+			space = at
+		}
+	}
+	return len(text), len(text) + 1
+}
+
 @(private)
 control_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, node: Id) {
 	kind := html.control_of(&p.d, node)
@@ -385,26 +417,31 @@ control_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		x, y := r.x + r.w - 8, r.y + r.h / 2
 		draw.triangle(to, {x - 4, y - 2}, {x + 4, y - 2}, {x, y + 3}, ink)
 	case .Area:
-		// Its lines, as they were typed
 		y := r.y + int(f.ascent)
-		rows := 0
-		for c in transmute([]u8)value {
-			rows += 1 if c == '\n' else 0
-		}
-		if focused {
-			y -= max((rows + 1) * line - r.h, 0) // the end is where one types
-		}
-		from := 0
-		for i in 0 ..= len(value) {
-			if i == len(value) || value[i] == '\n' {
-				text_draw(&p.type, inside, s, (r.x + 2) * 64, y, value[from:i], color)
-				if i == len(value) && focused {
-					x := r.x + 2 + text_wide(&p.type, s, value[from:i]) / 64
-					draw.fill(inside, {x, y - int(f.ascent), 1, line}, ink)
+		if focused { // the row where one types is in sight
+			rows, at := 0, 0
+			for {
+				_, next := row_end(p, s, value, at, r.w - 6)
+				if next > len(value) || p.caret < next {
+					break
 				}
-				y += line
-				from = i + 1
+				at = next
+				rows += 1
 			}
+			y -= max((rows + 1) * line - r.h, 0)
+		}
+		for at := 0; y < r.y + r.h + line; {
+			end, next := row_end(p, s, value, at, r.w - 6)
+			text_draw(&p.type, inside, s, (r.x + 2) * 64, y, value[at:end], color)
+			if focused && p.caret >= at && p.caret < next {
+				x := r.x + 2 + text_wide(&p.type, s, value[at:min(p.caret, end)]) / 64
+				draw.fill(inside, {x, y - int(f.ascent), 1, line}, ink)
+			}
+			if next > len(value) {
+				break
+			}
+			at = next
+			y += line
 		}
 	case .Text, .Password:
 		shown := value
@@ -416,7 +453,7 @@ control_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 			shown = string(dots[:min(len(value), len(dots))])
 		}
 		pen := (r.x + 2) * 64
-		wide := text_wide(&p.type, s, shown)
+		wide := text_wide(&p.type, s, shown[:clamp(p.caret, 0, len(shown))]) if focused else 0
 		if focused && wide > (r.w - 6) * 64 {
 			pen -= wide - (r.w - 6) * 64
 		}
