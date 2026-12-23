@@ -583,13 +583,8 @@ file_load :: proc "contextless" () {
 		if size > TEXT_MOST {
 			ipc.exit("The file is larger than 4 MiB")
 		}
-		for g_count < size {
-			data: []u8
-			data, error = ipc.fs_read(&g_file, u64(g_count))
-			if error != .None || len(data) == 0 {
-				ipc.exit(ipc.fs_error_text(.Broken))
-			}
-			g_count += copy(g_text[g_count:TEXT_MOST], data)
+		if g_count, _ = ipc.fs_load(&g_file, g_text[:size]); g_count < size {
+			ipc.exit(ipc.fs_error_text(.Broken))
 		}
 	case:
 		ipc.exit(ipc.fs_error_text(error))

@@ -226,6 +226,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 ```
 fs_call (&files, op, path = "", name = "") -> Fs_Error    fs_error_text(error) says it in words
 fs_read (&files, offset, bytes = 65536) -> (data, error)  of what is open; empty at the end
+fs_load (&files, into) -> (count, error)                  all that is open, as far as it has room
 now_us () -> u64    now_unix () -> i64                    lib:time makes a date of it: time.date(unix) -> [6]u32
 arg_next (&at) -> (arg, ok)                               begin with at := 0
 exit (parts..)                                            with parts: it failed, and they say why

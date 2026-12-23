@@ -164,6 +164,19 @@ fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (
 	return c.data.bytes[:min(c.count, FILE_BYTES)] if error == .None else nil, error
 }
 
+// Reads the file that is open from its start, until `into` is full or the file ends. If there is an error, what
+// came before it is there.
+fs_load :: proc "contextless" (f: ^Files, into: []u8) -> (count: int, error: Fs_Error) {
+	for count < len(into) {
+		data := fs_read(f, u64(count), min(len(into) - count, FILE_BYTES)) or_return
+		if len(data) == 0 {
+			break
+		}
+		count += copy(into[count:], data)
+	}
+	return
+}
+
 // -- The service --
 
 CLIENTS_MOST :: 32 // our choice
