@@ -100,7 +100,7 @@ music_play :: proc "contextless" (fill: proc "contextless" (frames: []ipc.Frame)
 @(private)
 loud_of :: proc "contextless" (volume, pan: f32) -> [2]i32 {
 	loud := clamp(volume, 0, 1) * (1 << 16)
-	return {i32(loud * min(1 - pan, 1)), i32(loud * min(1 + pan, 1))}
+	return {i32(loud * clamp(1 - pan, 0, 1)), i32(loud * clamp(1 + pan, 0, 1))}
 }
 
 // Mixes as much as is missing of LEAD. True if there will be more.
