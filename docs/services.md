@@ -178,7 +178,7 @@ open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
 ## 13 Public Key Crypto: `userspace/lib/crypto/curve`
 
 - **13.1 Key agreement:** Constant-time X25519; rejects all-zero shared secrets.
-- **13.2 Signature verification:** ECDSA (P-256, P-384) and RSA (PKCS #1 v1.5 and PSS, 2048–4096 bits, PSS salt length equal to digest length). Verification operates solely on public inputs.
+- **13.2 Signature verification:** ECDSA (P-256, P-384) and RSA (PKCS #1 v1.5 and PSS, 2048–4096 bits, PSS salt length equal to digest length, odd public exponents from 3 to 2^32 - 1). Verification operates solely on public inputs.
 
 ```
 x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
@@ -244,7 +244,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 - **18.1 `Surface`:** `0x00RRGGBB` 32-bit pixel buffer plus clip rectangle. Setting `pitch == 0` represents a single reusable scanline so `wm` composes row-by-row with the same primitives.
 - **18.2 Primitives:** `fill`, `stroke`, `hline`, `rounded_rect`, `line`, filled `circle`, filled `triangle`, `blit`, nearest-neighbor `stretch`, and color-keyed/mirrored `sprite`. Only rounded corners are antialiased (no rotation or arbitrary curves).
-- **18.3 Linear-light blending:** Alpha blends convert through linear light rather than sRGB. Rounded-corner coverage tables (radius up to 16) are precomputed at 64 sub-samples per pixel.
+- **18.3 Linear-light blending:** Alpha blends convert through linear light rather than sRGB. Rounded-corner coverage tables (radius up to 16) are made at 64 sub-samples per pixel when a radius is first used.
 - **18.4 Layout slicing:** `split_top`, `split_bottom`, `split_left`, and `split_right` carve clamped sub-rects from a `Rect`.
 
 ## 19 Immediate-Mode Widgets: `userspace/lib/ui`
@@ -273,7 +273,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 - **21.1 Format:** `/PROGRAMS/MANIFEST` contains an LMS signature followed by 96-byte `(sha256, path)` records covering `/PROGRAMS/`, `/WALLPAPERS/`, and `/MUSIC/`. `init` embeds the matching public key.
 - **21.2 Boot volume selection:** `init` scans FAT32 volumes until it finds one with a manifest matching its embedded key, logging rejected volumes on COM1 and waiting for a disk if none matches.
-- **21.3 Verification:** `init` hashes its own RAM copy of each loaded system binary against the manifest so a hostile disk cannot swap data between check and load.
+- **21.3 Verification:** `init` hashes its own RAM copy of each loaded system binary against the manifest so a hostile disk cannot swap data between check and load. Music and pictures are listed too, but `play` and `wallpaper` read them unchecked.
 - **21.4 Wallpaper caveat:** `wallpaper` reads its image independently; a disk swapping bytes between check and read can only affect the isolated `wallpaper` process (Security 3.10).
 - **21.5 Third-party volumes:** Programs on other volumes are unsigned and run under normal explicit capability grants (Security 3).
 - **21.6 Ephemeral build keys:** By default, each build generates a one-shot key (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), signs once, and discards the private key.

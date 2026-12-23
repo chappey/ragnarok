@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-Shapes and pictures in memory of 32-bit pixels, 0x00RRGGBB. Nothing here has state or allocates, and
-nothing is drawn outside of the clip of a surface. Services 18
+Shapes and pictures in memory of 32-bit pixels, 0x00RRGGBB. Nothing here allocates or has state but a
+table of corners, and nothing is drawn outside of the clip of a surface. Services 18
 */
 package draw
 

@@ -110,7 +110,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
-| `lib:manifest` | Signed manifest verification for system binaries and media | |
+| `lib:manifest` | Signed manifest verification for what `init` loads | |
 | `lib:image` | PNG decoder and encoder | PNG |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
