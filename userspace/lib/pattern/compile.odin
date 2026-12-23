@@ -386,6 +386,13 @@ bracket_character :: proc "contextless" (c: ^Source) -> rune {
 		}
 		return escaped(c)
 	}
+	if peek(c) == '[' && c.at + 1 < len(c.text) { // POSIX.1-2024, 9.3.5: these begin something of their own
+		switch c.text[c.at + 1] {
+		case '.', '=', ':':
+			failed(c, "an unknown [: :], [. .] or [= =]")
+			return 0
+		}
+	}
 	r, bytes := character(c.text, c.at)
 	if r == BROKEN {
 		failed(c, "not UTF-8")
@@ -427,8 +434,7 @@ class_add :: proc "contextless" (c: ^Source) -> bool {
 			return true
 		}
 	}
-	failed(c, "an unknown [: :]")
-	return true
+	return false
 }
 
 // Which bytes a match can start with, so that a search can skip the others.
