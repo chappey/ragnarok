@@ -190,6 +190,6 @@ stereo :: proc "contextless" (samples: []i64, stride, at, channels, depth: int, 
 			sample := samples[channel * stride + at + i]
 			sum += {sample * gains[channel][0], sample * gains[channel][1]}
 		}
-		frame = {i32(sum[0] / whole[0] << up >> down), i32(sum[1] / whole[1] << up >> down)}
+		frame = {i32((sum[0] << up) / whole[0] >> down), i32((sum[1] << up) / whole[1] >> down)}
 	}
 }
