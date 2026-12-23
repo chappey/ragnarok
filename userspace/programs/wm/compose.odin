@@ -11,6 +11,11 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
+	if g_overlay < 0 && g_menu == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+		if compose_window_only(r) {
+			return
+		}
+	}
 	row := draw.Surface{&g_line[0], 0, g_screen.w, g_screen.h, r} // whichever row is asked for
 	line := g_line[r.x:][:r.w]
 	for y in r.y ..< r.y + r.h {
@@ -28,15 +33,46 @@ compose :: proc "contextless" (part: Rect) {
 	}
 }
 
+// Fast path when a dirty rect lies entirely inside one opaque tiled window.
+compose_window_only :: proc "contextless" (r: Rect) -> bool {
+	for wr, w in g_rect {
+		if g_where[w] != g_workspace || draw.intersect(wr, r) != r {
+			continue
+		}
+		t := g_windows[w].shared
+		if t == nil {
+			continue
+		}
+		width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
+		height := int(min(intrinsics.volatile_load(&t.drawn_height), u32(g_screen.h)))
+		if width * height > g_windows[w].pixels || width < r.x - wr.x + r.w || height < r.y - wr.y + r.h {
+			return false
+		}
+		src := proto.pixels(t)
+		for y in r.y ..< r.y + r.h {
+			from := &src[(y - wr.y) * width + r.x - wr.x]
+			to := &g_pixels[y * int(g_known.pitch) + r.x]
+			intrinsics.mem_copy_non_overlapping(to, from, r.w * size_of(u32))
+		}
+		return true
+	}
+	return false
+}
+
 // Draws what is in the clip of a surface as large as the screen, all but the pointer.
 screen_draw :: proc "contextless" (to: draw.Surface) {
 	wallpaper_draw(to)
 	bar_show(to)
-	for workspace in ([2]int{g_workspace_under, g_workspace}) {
+	if g_workspace_under != g_workspace {
 		for _, w in g_rect {
-			if w != g_overlay && g_where[w] == workspace {
+			if w != g_overlay && g_where[w] == g_workspace_under {
 				window_draw(to, w, 0)
 			}
+		}
+	}
+	for _, w in g_rect {
+		if w != g_overlay && g_where[w] == g_workspace {
+			window_draw(to, w, 0)
 		}
 	}
 	if g_overlay >= 0 {

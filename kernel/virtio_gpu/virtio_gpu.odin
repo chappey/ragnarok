@@ -11,7 +11,7 @@ import "kernel:pci"
 import "kernel:thread"
 import "kernel:virtio"
 
-PARTS_MOST :: 8 // our choice
+PARTS_MOST :: 12 // our choice
 POINTER_SIZE :: 64 // pixels each way. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3790006
 
 @(private)

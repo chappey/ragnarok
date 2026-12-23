@@ -74,7 +74,7 @@ Screen :: struct {
 
 // -- display: the program changes the pixels, says which, and leaves them alone until they are shown --
 
-PARTS_MOST   :: 8
+PARTS_MOST   :: 12
 POINTER_SIZE :: 64
 
 Part :: struct {

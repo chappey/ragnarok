@@ -400,13 +400,29 @@ send_pointer :: proc "contextless" (event: proto.Event) {
 	send(w, event)
 }
 
+border_dirty :: proc "contextless" (w: int) {
+	if w < 0 || g_rect[w].w <= 0 || g_rect[w].h <= 0 {
+		return
+	}
+	around := draw.inset(g_rect[w], -BORDER)
+	dirty_add({around.x, around.y, around.w, BORDER})
+	dirty_add({around.x, around.y + around.h - BORDER, around.w, BORDER})
+	dirty_add({around.x, around.y + BORDER, BORDER, max(around.h - 2 * BORDER, 0)})
+	dirty_add({around.x + around.w - BORDER, around.y + BORDER, BORDER, max(around.h - 2 * BORDER, 0)})
+}
+
 // Moves the keys to another tile, which gets those modifiers that are down.
 focus :: proc "contextless" (w: int) {
+	old := key_window()
+	if old == w && g_focus[g_workspace] == w {
+		return
+	}
 	focus_leave()
 	g_focus[g_workspace] = w
 	focus_enter()
 	if g_full[g_workspace] == .None {
-		dirty_add(g_screen) // only the borders
+		border_dirty(old)
+		border_dirty(w)
 	} else {
 		arrange()
 	}
