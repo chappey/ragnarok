@@ -1,5 +1,7 @@
 package tools
 
+import "lib:dsa"
+
 // Tools that take lines apart: cut and sort.
 
 FIELD_RANGES_MOST :: 32 // our choice
@@ -108,7 +110,7 @@ g_key: int // the field to sort by; 0: the whole line
 
 /*
 Holds all lines at once: the text from the start of the memory, and a list of its lines from the end.
-A heap sort needs no more than that, and lines that are alike keep their order as their places decide.
+dsa.sort needs no more than that, and lines that are alike keep their order as their places decide.
 */
 sort :: proc "contextless" () {
 	if k := g_values['k']; k != "" {
@@ -133,13 +135,7 @@ sort :: proc "contextless" () {
 		}
 	}
 	lines := all[room - count:room]
-	for i := count / 2 - 1; i >= 0; i -= 1 {
-		sink(lines, i)
-	}
-	for end := count - 1; end > 0; end -= 1 {
-		lines[0], lines[end] = lines[end], lines[0]
-		sink(lines[:end], 0)
-	}
+	dsa.sort(lines, before)
 	for l, i in lines {
 		if i > 0 && g_flags['u'] && compare(lines[i - 1], l) == 0 {
 			continue
@@ -148,26 +144,8 @@ sort :: proc "contextless" () {
 	}
 }
 
-sink :: proc "contextless" (lines: []Line, from: int) {
-	at := from
-	for {
-		child := at * 2 + 1
-		if child >= len(lines) {
-			return
-		}
-		if child + 1 < len(lines) && before(lines[child], lines[child + 1]) {
-			child += 1
-		}
-		if !before(lines[at], lines[child]) {
-			return
-		}
-		lines[at], lines[child] = lines[child], lines[at]
-		at = child
-	}
-}
-
-before :: proc "contextless" (a, b: Line) -> bool {
-	order := compare(a, b)
+before :: proc "contextless" (a, b: ^Line) -> bool {
+	order := compare(a^, b^)
 	if g_flags['r'] {
 		order = -order
 	}

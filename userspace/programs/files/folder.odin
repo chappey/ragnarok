@@ -1,6 +1,7 @@
 package files
 
 import "lib:app"
+import "lib:dsa"
 import "lib:fmt"
 import "lib:proto"
 import "lib:tool"
@@ -146,7 +147,9 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 		g_order[i] = u16(i)
 	}
 	if g_at != TOP {
-		order_sort()
+		dsa.sort(g_order[:g_count], proc "contextless" (a, b: ^u16) -> bool {
+			return entry_before(&g_entries[a^], &g_entries[b^])
+		})
 	}
 	g_list = {}
 	filter_apply()
@@ -185,20 +188,6 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 		}
 	}
 	return len(x) < len(y)
-}
-
-// Shell's sort: there is no library, and 4096 entries need better than one by one.
-order_sort :: proc "contextless" () {
-	for gap := g_count / 2; gap > 0; gap /= 2 {
-		for i in gap ..< g_count {
-			moved := g_order[i]
-			j := i
-			for ; j >= gap && entry_before(&g_entries[moved], &g_entries[g_order[j - gap]]); j -= gap {
-				g_order[j] = g_order[j - gap]
-			}
-			g_order[j] = moved
-		}
-	}
 }
 
 filter_apply :: proc "contextless" () {

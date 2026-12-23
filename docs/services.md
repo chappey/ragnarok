@@ -410,3 +410,10 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 | `curve.odin` | `bezier` `hermite` `catmull_rom` `b_spline` `ease_in` `ease_out` `ease_in_out` |
 | `shape.odin` | `box_around` `box_center` `box_size` `box_grow` `box_union` `box_intersection`, `nearest_in_box` `nearest_on_segment` `nearest_in_triangle` `nearest_of_segments` `barycentric` `plane_through` `plane_distance` `line_side`, `box_contains` `sphere_contains` `triangle_contains` `polygon_contains`, `box_touches_box` `box_touches_sphere` `box_touches_segment` `sphere_touches_sphere` `sphere_touches_segment` `sphere_touches_triangle` `lines_cross` `segments_cross`, `ray_plane` `ray_sphere` `ray_box` `ray_triangle` `ray_segment` `sweep_box`, `frustum_planes` `frustum_touches_box` `frustum_touches_sphere` |
 | `random.odin` | `random_next` `random_int` `random_unit` `random_float` `random_chance` `random_normal` `random_direction_2` `random_direction_3` `random_pick` `random_shuffle` `noise` |
+
+## 30 Data structures and algorithms: `userspace/lib/dsa`
+
+- **30.1** What programs of any sort need, written once. Nothing in it allocates or knows what it is used for. The kernel has its own in `kernel/dsa` (Foundations 3, 5 and 8), as it imports nothing from here.
+- **30.2** `sort` is a heapsort: no memory, and never slow. Those that are alike can change places, unless `before` decides by something else as well. `sort_few` is an insertion sort, which keeps their order, for a hundred or so.
+- **30.3** `Pool` holds at most N things that come and go, in memory of its own. `pool_add` gives a `Handle`, and `pool_get` the item, or nil if it is gone, even if its slot has something new by now. An item does not move while it lives.
+- **30.4** What only one program needs stays in that program until a second one needs it.

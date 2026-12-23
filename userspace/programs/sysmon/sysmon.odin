@@ -3,6 +3,7 @@
 package sysmon
 
 import "lib:app"
+import "lib:dsa"
 import "lib:keys"
 import "lib:proto"
 import "lib:ui"
@@ -141,14 +142,7 @@ thread_comes_first :: proc "contextless" (a, b: ^Entry) -> bool {
 	return false
 }
 
-// By insertion: there are few threads, and equal ones keep their places.
+// Equal ones keep their places.
 threads_sort :: proc "contextless" () {
-	for i in 1 ..< g_thread_count {
-		entry := g_threads[i]
-		at := i
-		for ; at > 0 && thread_comes_first(&entry, &g_threads[at - 1]); at -= 1 {
-			g_threads[at] = g_threads[at - 1]
-		}
-		g_threads[at] = entry
-	}
+	dsa.sort_few(g_threads[:g_thread_count], thread_comes_first)
 }
