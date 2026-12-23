@@ -134,6 +134,7 @@ App :: enum u32 {
 	Clock,
 	Notes,
 	Charmap,
+	Atlas,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

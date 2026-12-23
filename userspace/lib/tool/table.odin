@@ -317,6 +317,13 @@ tools := [Id]Tool {
 @(rodata)
 apps := [?]App {
 	{
+		name     = "atlas",
+		about    = "a map of the world from tiles on the disk",
+		category = .Utilities,
+		args     = {{"folder", .Folder, .Optional, false}},
+		alone    = true,
+	},
+	{
 		name     = "cal",
 		about    = "a calendar with your events",
 		category = .Utilities,
