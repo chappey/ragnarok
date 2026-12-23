@@ -397,6 +397,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "notes":    app_open(.Notes)
 		case "charmap":  app_open(.Charmap)
 		case "atlas":    app_open(.Atlas)
+		case "diskuse":  app_open(.Diskuse)
 		}
 	case "window":
 		for w, i in g_windows {

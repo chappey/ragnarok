@@ -122,6 +122,7 @@ APPS := [ipc.App]App {
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
 	.Charmap    = {name = "charmap", kind = .Program, grants = {.Clipboard}},
 	.Atlas      = {name = "atlas", kind = .Program, keeps = "maps"},
+	.Diskuse    = {name = "diskuse", kind = .Program, folders = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {

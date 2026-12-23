@@ -364,6 +364,13 @@ apps := [?]App {
 		grants   = {.Read_Only},
 	},
 	{
+		name     = "diskuse",
+		about    = "show what takes the space on a disk",
+		category = .System,
+		args     = {{"folder", .Folder, .Optional, false}},
+		alone    = true,
+	},
+	{
 		name     = "doom",
 		about    = "play DOOM with the levels in a WAD file",
 		category = .Games,

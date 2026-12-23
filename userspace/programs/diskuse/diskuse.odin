@@ -1,0 +1,102 @@
+/*
+What takes the space on a disk: every folder with all that is in it, the largest first. Services 45
+
+  tree.odin  the table of folders and their sums    scan.odin  fills it from the disk    draw.odin  the window
+*/
+package diskuse
+
+import "lib:app"
+import "lib:ipc"
+import "lib:keys"
+import "lib:ui"
+
+WORK_US :: 15_000 // our choice: between two looks at what the user does
+SHOW_US :: 250_000 // our choice: between two pictures while it reads
+
+g_ui: ui.Context
+g_asks: bool // if the picked row may be deleted
+g_message: [160]u8
+g_message_count: int
+
+// Says in the status line what went wrong, until the next key or click.
+message_set :: proc "contextless" (parts: ..string) {
+	g_message_count = 0
+	for part in parts {
+		g_message_count += copy(g_message[g_message_count:], part)
+	}
+}
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.open(start, "diskuse")
+	scan_begin()
+	switch app.g_folder_count {
+	case 0: message_set("Nothing to look at: start it with a folder")
+	case 1: folder_show(0)
+	}
+	show_us: u64 // when the next picture is due while it reads
+	for {
+		due, idle := false, true
+		for event, key in app.next() {
+			idle = false
+			due |= ui.event(&g_ui, event)
+			if key != 0 {
+				due = true
+				key_take(key, repeats = event.kind != .Key)
+			}
+			if event.kind == .Button {
+				view_draw()
+			}
+		}
+		if work_is_left() {
+			idle = false
+			shown := work(ipc.now_us() + WORK_US)
+			if now := ipc.now_us(); shown || now >= show_us || !work_is_left() {
+				if !g_asks {
+					rows_build()
+				}
+				due, show_us = true, now + SHOW_US
+			}
+		}
+		if due || idle { // waking for nothing may mean a new size
+			view_draw()
+		}
+		if !work_is_left() {
+			app.wait()
+		}
+	}
+}
+
+key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
+	if g_asks {
+		if !repeats {
+			answer_take(ui.dialog_key(key))
+		}
+		return
+	}
+	if ui.list_key(&g_list, key) {
+		row_follow()
+		g_message_count = 0
+		return
+	}
+	if repeats { // only moving does
+		return
+	}
+	g_message_count = 0
+	switch key {
+	case 'l', keys.RIGHT, keys.ENTER:    row_open()
+	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
+	case 'R':                            scan_begin()
+	case 'd', keys.DELETE:               g_asks = row_removable()
+	case 'q', keys.ESCAPE:               ipc.exit()
+	}
+}
+
+answer_take :: proc "contextless" (answer: ui.Answer) {
+	if answer != .None {
+		g_asks = false
+	}
+	if answer == .Yes {
+		row_remove()
+	}
+}
