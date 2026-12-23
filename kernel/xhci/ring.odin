@@ -51,11 +51,12 @@ doorbell :: proc "contextless" (c: ^Controller, slot, endpoint: u32) {
 
 // xHCI 1.2, 4.9.4 and 5.5.2.3.3
 event_pop :: proc "contextless" (c: ^Controller) -> (event: TRB, ok: bool) {
-	arch.mfence()
-	event = c.events[c.event_at]
-	if event.control & TRB_CYCLE != c.event_cycle {
-		return {}, false
+	entry := &c.events[c.event_at]
+	// The cycle bit is written last, so the rest is read after it.
+	if intrinsics.atomic_load_explicit((^u32)(uintptr(entry) + offset_of(TRB, control)), .Acquire) & TRB_CYCLE != c.event_cycle {
+		return
 	}
+	event = entry^
 	c.event_at += 1
 	if c.event_at == RING_TRBS {
 		c.event_at = 0
