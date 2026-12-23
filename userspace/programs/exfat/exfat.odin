@@ -4,12 +4,12 @@ writes one whole file at a time. Services 3
 */
 package exfat
 
-import "lib:proto"
+import "lib:ipc"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
-TABLE_AT  :: proto.FILE_BYTES
-SECTOR_AT :: proto.FILE_BYTES + proto.SECTOR_BYTES_MOST
-#assert(BOOT_REGION_SECTORS * proto.SECTOR_BYTES_MOST <= proto.FILE_BYTES)
+TABLE_AT  :: ipc.FILE_BYTES
+SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
+#assert(BOOT_REGION_SECTORS * ipc.SECTOR_BYTES_MOST <= ipc.FILE_BYTES)
 
 // Sector numbers count from the start of the volume, in the volume's sectors.
 Volume :: struct {
@@ -32,40 +32,40 @@ File :: struct {
 	contiguous:   bool, // NoFatChain
 	is_directory: bool,
 	is_root:      bool,
-	modified:     i64, // as in proto.Fs_Channel
+	modified:     i64, // as in ipc.Fs_Channel
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
 	at_cluster:   u32, // 0: none
 	mark:         u32, // a cluster passed earlier: meeting it again is a loop
 }
 
-s: ^proto.Block_Channel // the disk, and the memory that everything is read into
+s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
 g_volume: Volume
 g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
 g_entry: Entry
-g_dirs: [proto.CLIENTS_MOST]Dir // what each client has open
+g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
 g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
 g_writer: int // the client that writes a file while g_new.open
 g_above: Dir_Slot // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	error := proto.Fs_Error.No_Volume
-	if proto.block_open() {
-		s = proto.g_block
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	error := ipc.Fs_Error.No_Volume
+	if ipc.block_open() {
+		s = ipc.g_block
 		error = volume_open()
 		if error == .None && !upcase_open() {
 			error = .Broken
 		}
 	}
 	start.request.error = error
-	proto.request(.Ready)
+	ipc.request(.Ready)
 	if error != .None {
-		proto.exit()
+		ipc.exit()
 	}
-	proto.fs_serve(request_handle, proc "contextless" (client: int) {
+	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
 		if g_new.open && g_writer == client {
 			finish(keep = false)
 		}
@@ -73,8 +73,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	})
 }
 
-// A proto.Fs_Handler.
-request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
+// A ipc.Fs_Handler.
+request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	if op != .Next {
 		g_looking = -1
@@ -103,11 +103,11 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		c.name_count = u32(name_utf8(&g_entry, c.name[:]))
 		c.offset = u64(d.index)
 	case .Read:
-		count, ok := read(&d.file, c.offset, int(min(c.count, proto.FILE_BYTES)))
+		count, ok := read(&d.file, c.offset, int(min(c.count, ipc.FILE_BYTES)))
 		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))
 		return .None if ok else .Broken
 	case .Write:
-		count := int(min(c.count, proto.FILE_BYTES))
+		count := int(min(c.count, ipc.FILE_BYTES))
 		copy(s.data.bytes[:], c.data.bytes[:count])
 		return append_chunk(count) if writes else .Refused
 	case .Keep, .Forget:
@@ -147,16 +147,16 @@ file_size :: proc "contextless" (f: ^File) -> u64 {
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return proto.block_move(.Read, first * u64(per), count * per, into)
+	return ipc.block_move(.Read, first * u64(per), count * per, into)
 }
 
 // Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
-volume_open :: proc "contextless" () -> proto.Fs_Error {
-	if s.block_size < 512 || s.block_size > proto.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
+volume_open :: proc "contextless" () -> ipc.Fs_Error {
+	if s.block_size < 512 || s.block_size > ipc.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
 		return .No_Volume
 	}
-	if !proto.block_move(.Read, 0, 1, 0) {
+	if !ipc.block_move(.Read, 0, 1, 0) {
 		return .Broken
 	}
 	main := (^Boot_Sector)(&s.data.bytes[0])
@@ -188,7 +188,7 @@ region_check :: proc "contextless" (first: u64, shift: u8, second: bool) -> bool
 	}
 	per := u64(sector / s.block_size)
 	if (first + BOOT_REGION_SECTORS) * per > s.blocks ||
-	   !proto.block_move(.Read, first * per, u32(BOOT_REGION_SECTORS * per), 0) {
+	   !ipc.block_move(.Read, first * per, u32(BOOT_REGION_SECTORS * per), 0) {
 		return false
 	}
 	// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#34-main-and-backup-boot-checksum-sub-regions
@@ -363,8 +363,8 @@ upcase_open :: proc "contextless" () -> bool {
 	sum := u32(0)
 	at := 0 // the character that the next mapping is for
 	run := false
-	for offset := u64(0); offset < bytes; offset += proto.FILE_BYTES {
-		part := int(min(bytes - offset, proto.FILE_BYTES))
+	for offset := u64(0); offset < bytes; offset += ipc.FILE_BYTES {
+		part := int(min(bytes - offset, ipc.FILE_BYTES))
 		count := chain_read(&table, offset, 0, part) or_return
 		if count != part {
 			return false

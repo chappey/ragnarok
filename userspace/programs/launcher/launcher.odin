@@ -6,8 +6,8 @@ package launcher
 import "lib:app"
 import "lib:draw"
 import "lib:fmt"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:theme"
 import "lib:tool"
 import "lib:ui"
@@ -16,7 +16,7 @@ NAME_MOST    :: 64
 ITEMS_MOST   :: 512
 VOLUME_WIDTH :: 12 // characters
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
-#assert(NAME_MOST + 8 <= proto.STATUS_BYTES_MOST) // "open <name>"
+#assert(NAME_MOST + 8 <= ipc.STATUS_BYTES_MOST) // "open <name>"
 
 Tab :: enum {
 	Apps,
@@ -43,7 +43,7 @@ g_wrong: string // why the last choice did not start
 g_wallpapers: bool
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "launcher")
 	args_read()
 	if !g_wallpapers {
@@ -91,15 +91,15 @@ apps_read :: proc "contextless" () {
 	ending := ".png" if g_wallpapers else ".exe"
 	for index in 0 ..< app.g_folder_count {
 		folder := &app.g_folders[index]
-		if proto.fs_call(&folder.files, .Open) != .None {
+		if ipc.fs_call(&folder.files, .Open) != .None {
 			continue
 		}
 		for _ in 0 ..< ENTRIES_MOST {
-			if proto.fs_call(&folder.files, .Next) != .None {
+			if ipc.fs_call(&folder.files, .Next) != .None {
 				break
 			}
 			c := folder.channel
-			file := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
+			file := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 			if c.is_directory || len(file) <= 4 || !fmt.ends_fold(file, ending) {
 				continue
 			}
@@ -125,7 +125,7 @@ stands_alone :: proc "contextless" (name: string) -> bool {
 // Windows come as "<number> <title>". The paths of folders begin with a digit too, but have a colon there.
 args_read :: proc "contextless" () {
 	at := 0
-	for arg in proto.arg_next(&at) {
+	for arg in ipc.arg_next(&at) {
 		if arg == "wallpapers" {
 			g_wallpapers = true
 		}
@@ -153,7 +153,7 @@ matches_find :: proc "contextless" () {
 
 key_handle :: proc "contextless" (key, usage: u8) {
 	switch key {
-	case keys.ESCAPE: proto.exit()
+	case keys.ESCAPE: ipc.exit()
 	case '\n':        choose()
 	case '\t':
 		if !g_wallpapers {
@@ -184,20 +184,20 @@ choose :: proc "contextless" () {
 			for &character in item.name[:item.length] {
 				character = fmt.lower(character)
 			}
-			proto.status_set("open ", name)
+			ipc.status_set("open ", name)
 			break
 		}
 		file: [NAME_MOST + 4]u8
 		count := copy(file[:], name)
 		count += copy(file[count:], ".png" if g_wallpapers else ".exe")
-		proto.run_begin({.Wallpaper} if g_wallpapers else {})
+		ipc.run_begin({.Wallpaper} if g_wallpapers else {})
 		if g_wallpapers {
-			proto.run_add("wallpaper")
+			ipc.run_add("wallpaper")
 		}
-		proto.run_give(&app.g_folders[item.folder].files, string(file[:count]))
-		proto.run_end()
-		error := proto.request(.Run)
-		g_wrong = proto.fs_error_text(error)
+		ipc.run_give(&app.g_folders[item.folder].files, string(file[:count]))
+		ipc.run_end()
+		error := ipc.request(.Run)
+		g_wrong = ipc.fs_error_text(error)
 		if error != .None {
 			return
 		}
@@ -207,11 +207,11 @@ choose :: proc "contextless" () {
 		}
 	case .Windows:
 		digits: [20]u8
-		proto.status_set("window ", proto.format_u64(&digits, u64(item.number)))
+		ipc.status_set("window ", ipc.format_u64(&digits, u64(item.number)))
 	case .Power:
-		proto.status_set("restart" if name == "Restart" else "poweroff")
+		ipc.status_set("restart" if name == "Restart" else "poweroff")
 	}
-	proto.exit()
+	ipc.exit()
 }
 
 view_draw :: proc "contextless" () {

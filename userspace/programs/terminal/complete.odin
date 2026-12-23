@@ -1,8 +1,8 @@
 package terminal
 
 import "lib:fmt"
+import "lib:ipc"
 import "lib:line"
-import "lib:proto"
 import "lib:tool"
 
 /*
@@ -29,7 +29,7 @@ g_ways: struct {
 	names:        [NAMES_BYTES]u8, // each with '/' or a space, which is what follows, and a 0
 	used:         int,
 	longest:      int,
-	common:       [proto.NAME_BYTES_MOST]u8, // how all of them begin
+	common:       [ipc.NAME_BYTES_MOST]u8, // how all of them begin
 	common_count: int,
 	last:         u8, // what follows the last one
 }
@@ -156,17 +156,17 @@ files_find :: proc "contextless" (word: string, type: tool.Type) -> (split: int)
 		return
 	}
 	f := volume_find(p.volume)
-	if f == nil || proto.fs_call(f, .Open, path_text(&p)) != .None || !f.channel.is_directory {
+	if f == nil || ipc.fs_call(f, .Open, path_text(&p)) != .None || !f.channel.is_directory {
 		return
 	}
 	for _ in 0 ..< ENTRIES_MOST {
-		if proto.fs_call(f, .Next) != .None {
+		if ipc.fs_call(f, .Next) != .None {
 			break
 		}
 		c := f.channel
 		is_folder := bool(c.is_directory)
 		if type != .Folder || is_folder {
-			way_add(word[split:], '/' if is_folder else ' ', string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)]))
+			way_add(word[split:], '/' if is_folder else ' ', string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]))
 		}
 	}
 	return
@@ -175,7 +175,7 @@ files_find :: proc "contextless" (word: string, type: tool.Type) -> (split: int)
 // Adds a name that begins with `word`, in either case. One that cannot be typed is no way to go on.
 way_add :: proc "contextless" (word: string, follows: u8, parts: ..string) {
 	w := &g_ways
-	joined: [proto.NAME_BYTES_MOST]u8
+	joined: [ipc.NAME_BYTES_MOST]u8
 	count := 0
 	for part in parts {
 		count += copy(joined[count:], part)
@@ -249,9 +249,9 @@ ways_list :: proc "contextless" () {
 	out_color(.Plain)
 	out_putc('\n')
 	width := w.longest + 3
-	columns := max((g_grid.columns if proto.g_window != nil else 80) / width, 1)
+	columns := max((g_grid.columns if ipc.g_window != nil else 80) / width, 1)
 	at, shown := 0, 0
-	for name in proto.word_next(w.names[:w.used], &at) {
+	for name in ipc.word_next(w.names[:w.used], &at) {
 		is_folder := name[len(name) - 1] == '/'
 		out_color(.Folder if is_folder else .Plain)
 		out_puts(name)

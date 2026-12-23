@@ -6,38 +6,38 @@ package wallpaper
 
 import "base:intrinsics"
 import "lib:image"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 import "lib:theme"
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	files: proto.Files
-	to: ^proto.Picture
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	files: ipc.Files
+	to: ^ipc.Picture
 	peer: sys.Handle
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		#partial switch m.service {
-		case .Files:     files = proto.files_open(m)
-		case .Wallpaper: to, peer = proto.connect(proto.Picture, m), m.peer
+		case .Files:     files = ipc.files_open(m)
+		case .Wallpaper: to, peer = ipc.connect(ipc.Picture, m), m.peer
 		}
 	}
 	if files.channel == nil || to == nil {
-		proto.exit("Start it with: wallpaper <path>")
+		ipc.exit("Start it with: wallpaper <path>")
 	}
 	picture: image.Picture
 	pixels, wrong := image.png_load(&files, &picture, theme.BG)
 	if wrong != "" {
-		proto.exit(wrong)
+		ipc.exit(wrong)
 	}
 	if picture.trouble != "" {
-		proto.exit("The picture is damaged: ", picture.trouble)
+		ipc.exit("The picture is damaged: ", picture.trouble)
 	}
 	to.width, to.height = start.screen.width, start.screen.height
-	fill(proto.picture_pixels(to), int(to.width), int(to.height), pixels, picture.width, picture.height)
+	fill(ipc.picture_pixels(to), int(to.width), int(to.height), pixels, picture.width, picture.height)
 	intrinsics.atomic_store(&to.ready, true)
 	sys.event_raise(peer)
-	proto.exit()
+	ipc.exit()
 }
 
 // Scales a picture so that it covers all of another, and cuts off what is left over at two sides.

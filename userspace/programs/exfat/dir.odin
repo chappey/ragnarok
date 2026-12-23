@@ -1,8 +1,8 @@
 package exfat
 
 import "lib:fmt"
+import "lib:ipc"
 import "lib:math"
-import "lib:proto"
 import "lib:time"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
@@ -247,11 +247,11 @@ dir_find :: proc "contextless" (d: ^Dir, units: []u16, hash: u16) -> bool {
 }
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
-open :: proc "contextless" (path: string) -> proto.Fs_Error {
+open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	g_dir, g_above = {}, {}
 	g_dir.file = root_file()
 	path := path
-	for name in proto.path_next(&path) {
+	for name in ipc.path_next(&path) {
 		units: [NAME_UNITS_MOST]u16
 		length, ok := name_utf16(name, &units)
 		hash := name_upper(units[:length])

@@ -5,7 +5,7 @@ was typed and the options of a tool all come from here, so no other list of them
 */
 package tool
 
-import "lib:proto"
+import "lib:ipc"
 
 // What a word means.
 Type :: enum u8 {
@@ -41,7 +41,7 @@ Flag :: struct {
 	value:  string, // the name of what has to follow, if anything
 	type:   Type, // of that
 	feeder: bool, // for whoever feeds the tool: it says which files, and not what to do with them
-	grants: proto.Run_Flags, // what it gives to a program that is started
+	grants: ipc.Run_Flags, // what it gives to a program that is started
 }
 
 Entry :: struct {
@@ -92,7 +92,7 @@ Tool :: struct {
 // A program with a window, for a person.
 App :: struct {
 	using entry: Entry,
-	grants:      proto.Run_Flags, // besides the files among its arguments. .Audio: if whoever starts it has that
+	grants:      ipc.Run_Flags, // besides the files among its arguments. .Audio: if whoever starts it has that
 	alone:       bool, // it makes sense without arguments
 	overlay:     bool, // only the window manager opens it
 }

@@ -1,7 +1,7 @@
 package edit
 
+import "lib:ipc"
 import "lib:pattern"
-import "lib:proto"
 
 // Finding things: a pattern in the whole text, a character in the line, the other one of two brackets.
 
@@ -40,9 +40,9 @@ search :: proc "contextless" (forward: bool) {
 	}
 	from, _ := selected()
 	from = min(from, g_count)
-	first, end_us := line_start(from), proto.now_us() + SEARCH_US
+	first, end_us := line_start(from), ipc.now_us() + SEARCH_US
 	line, wrapped := first, false
-	for proto.now_us() < end_us {
+	for ipc.now_us() < end_us {
 		end := line_end(line)
 		at, to: int
 		ok: bool
@@ -51,7 +51,7 @@ search :: proc "contextless" (forward: bool) {
 		} else {
 			at, to, ok = match_last(line, end, from if line == first && !wrapped else g_count + 1, end_us)
 		}
-		if proto.now_us() >= end_us {
+		if ipc.now_us() >= end_us {
 			break
 		}
 		if ok {
@@ -84,7 +84,7 @@ match_next :: proc "contextless" (line, end, from: int) -> (at, to: int, ok: boo
 
 // The last one that begins before `limit`.
 match_last :: proc "contextless" (line, end, limit: int, end_us: u64) -> (at, to: int, ok: bool) {
-	for from := line; proto.now_us() < end_us; {
+	for from := line; ipc.now_us() < end_us; {
 		a, b := match_next(line, end, from) or_break
 		if a >= limit {
 			break
@@ -112,7 +112,7 @@ is_marked :: proc "contextless" (m: ^Marks, at: int) -> bool {
 	for at >= m.to {
 		ok: bool
 		m.at, m.to, ok = match_next(m.line, m.end, at)
-		if !ok || proto.now_us() > m.end_us {
+		if !ok || ipc.now_us() > m.end_us {
 			m.at, m.to = max(int), max(int)
 		} else if m.to == m.at { // empty: it marks nothing, but one may begin behind it
 			m.at += 1

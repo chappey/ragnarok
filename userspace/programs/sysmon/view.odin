@@ -2,7 +2,7 @@ package sysmon
 
 import "lib:app"
 import "lib:draw"
-import "lib:proto"
+import "lib:ipc"
 import "lib:theme"
 import "lib:ui"
 
@@ -172,11 +172,11 @@ threads_draw :: proc "contextless" (r: draw.Rect) {
 	ui.label(&g_ui, c.time, "time", theme.MUTED_HI, .Right)
 	ui.label(&g_ui, c.load, "load", theme.MUTED_HI, .Right)
 
-	@(static, rodata) states := [proto.Thread_State]string{.None = "", .Ready = "ready", .Running = "running", .Waiting = "waiting"}
+	@(static, rodata) states := [ipc.Thread_State]string{.None = "", .Ready = "ready", .Running = "running", .Waiting = "waiting"}
 	for row, index in ui.list_row(&rows) {
 		thread := &g_threads[index]
 		c = thread_columns(row)
-		ui.label(&g_ui, c.name, proto.name_text(&thread.name))
+		ui.label(&g_ui, c.name, ipc.name_text(&thread.name))
 		ui.number(&g_ui, c.core, u64(thread.core), theme.MUTED_HI)
 		ui.label(&g_ui, c.state, states[thread.state], theme.MUTED_HI)
 		// Minutes, seconds and tenths.
@@ -205,7 +205,7 @@ interrupts_draw :: proc "contextless" (r: draw.Rect) {
 	for row, index in ui.list_row(&rows) {
 		vector, name := &g_vectors[index], row
 		rate, total = column_take(&name, 9), column_take(&name, 13)
-		ui.label(&g_ui, name, proto.name_text(&vector.name))
+		ui.label(&g_ui, name, ipc.name_text(&vector.name))
 		ui.number(&g_ui, total, vector.total, theme.MUTED_HI)
 		ui.number(&g_ui, rate, vector.rate, theme.MUTED if vector.rate == 0 else theme.ACCENT)
 	}

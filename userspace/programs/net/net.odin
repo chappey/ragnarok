@@ -6,22 +6,22 @@ going. It never lets a program in from outside, so nothing listens. Services 4
 package net
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:sys"
-import "lib:proto"
 
 PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave a response unread
 
 Client :: struct {
-	channel: ^proto.Net_Channel, // nil: a free row
+	channel: ^ipc.Net_Channel, // nil: a free row
 	id:      u32,
 	region:  sys.Handle,
 	peer:    sys.Handle,
 	gone:    bool, // but its request is still being served
 }
 
-g_card: ^proto.Net_Card
+g_card: ^ipc.Net_Card
 g_card_notify: sys.Handle
-g_clients: [proto.CLIENTS_MOST]Client
+g_clients: [ipc.CLIENTS_MOST]Client
 g_client: ^Client // whose request it is, or nil
 g_data_count: int // what we have put in its `data`; ours, as the client can write to the channel
 g_received_read: u64
@@ -31,11 +31,11 @@ g_failed: bool // a connection broke, which somebody may be waiting for
 g_dropped: bool // nobody wants the rest of the response
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
 	messages_read()
 	if g_card == nil {
-		proto.exit("There is no network card")
+		ipc.exit("There is no network card")
 	}
 	// We may not be the first: go on where the kernel is.
 	g_received_read, g_sent = g_card.received.count, g_card.sent_seen.count
@@ -65,9 +65,9 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 }
 
 request_serve :: proc "contextless" () {
-	@(static) bytes: [proto.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
+	@(static) bytes: [ipc.NET_TEXT_BYTES_MOST]u8 // our copy, as the client can still write there
 	channel := g_client.channel
-	text := string(bytes[:copy(bytes[:], channel.text[:min(channel.text_count, proto.NET_TEXT_BYTES_MOST)])])
+	text := string(bytes[:copy(bytes[:], channel.text[:min(channel.text_count, ipc.NET_TEXT_BYTES_MOST)])])
 	problem := ""
 	g_dropped = false
 	g_data_count = 0
@@ -92,13 +92,13 @@ request_serve :: proc "contextless" () {
 }
 
 messages_read :: proc "contextless" () {
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		#partial switch m.kind {
 		case .Connect:
 			#partial switch m.service {
 			case .Card:
-				g_card, g_card_notify = proto.connect(proto.Net_Card, m), m.peer
-				proto.wake_add(m.arrived)
+				g_card, g_card_notify = ipc.connect(ipc.Net_Card, m), m.peer
+				ipc.wake_add(m.arrived)
 			case .Net:
 				client_add(m)
 			}
@@ -115,12 +115,12 @@ messages_read :: proc "contextless" () {
 	}
 }
 
-client_add :: proc "contextless" (m: ^proto.Message) {
+client_add :: proc "contextless" (m: ^ipc.Message) {
 	for &c in g_clients {
 		if c.channel != nil {
 			continue
 		}
-		channel := proto.connect(proto.Net_Channel, m)
+		channel := ipc.connect(ipc.Net_Channel, m)
 		if channel == nil {
 			break
 		}
@@ -130,7 +130,7 @@ client_add :: proc "contextless" (m: ^proto.Message) {
 		}
 		return
 	}
-	proto.connection_drop(m)
+	ipc.connection_drop(m)
 }
 
 GONE :: "Nobody waits for that any more"
@@ -141,12 +141,12 @@ client_is_gone :: proc "contextless" () -> bool {
 }
 
 client_close :: proc "contextless" (c: ^Client) {
-	proto.connection_close(c.channel, size_of(proto.Net_Channel) / sys.PAGE_BYTES, c.region, c.peer)
+	ipc.connection_close(c.channel, size_of(ipc.Net_Channel) / sys.PAGE_BYTES, c.region, c.peer)
 	c^ = {}
 }
 
 // Hands over what is in `data`, which is empty then. False if the client does not want the rest.
-chunk_send :: proc "contextless" (kind: proto.Response) -> bool {
+chunk_send :: proc "contextless" (kind: ipc.Response) -> bool {
 	respond(g_client, kind, g_data_count)
 	g_data_count = 0
 	channel := g_client.channel
@@ -158,7 +158,7 @@ chunk_send :: proc "contextless" (kind: proto.Response) -> bool {
 	return !g_dropped
 }
 
-respond :: proc "contextless" (c: ^Client, kind: proto.Response, data_count: int) {
+respond :: proc "contextless" (c: ^Client, kind: ipc.Response, data_count: int) {
 	c.channel.response = kind
 	c.channel.data_count = u32(data_count)
 	intrinsics.atomic_store(&c.channel.turn, .Responded)
@@ -167,7 +167,7 @@ respond :: proc "contextless" (c: ^Client, kind: proto.Response, data_count: int
 
 // Microseconds, on the kernel's clock
 now :: proc "contextless" () -> u64 {
-	return proto.now_us()
+	return ipc.now_us()
 }
 
 // The generator of the processor. AMD64 APM vol. 3, RDRAND
@@ -201,17 +201,17 @@ pump :: proc "contextless" (until: u64) {
 	}
 	frames_flush()
 	if !g_failed && intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
-		proto.wake_wait(due)
+		ipc.wake_wait(due)
 		messages_read()
 	}
 	g_failed = false
-	for _ in 0 ..< proto.SLOTS {
+	for _ in 0 ..< ipc.SLOTS {
 		if intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
 			break
 		}
-		item := g_card.received_list[g_received_read % proto.SLOTS]
-		if item.slot < proto.SLOTS && item.length <= proto.FRAME_BYTES_MOST {
-			frame_in(g_card.received_data.slots[item.slot][proto.FRAME_AT:][:item.length])
+		item := g_card.received_list[g_received_read % ipc.SLOTS]
+		if item.slot < ipc.SLOTS && item.length <= ipc.FRAME_BYTES_MOST {
+			frame_in(g_card.received_data.slots[item.slot][ipc.FRAME_AT:][:item.length])
 		}
 		g_received_read += 1
 		intrinsics.atomic_store_explicit(&g_card.received_read.count, g_received_read, .Release)
@@ -230,14 +230,14 @@ frames_flush :: proc "contextless" () {
 
 // Where the next frame goes; nil if the card is behind.
 frame_begin :: proc "contextless" () -> []u8 {
-	if g_sent - intrinsics.atomic_load_explicit(&g_card.sent_read.count, .Acquire) >= proto.SLOTS {
+	if g_sent - intrinsics.atomic_load_explicit(&g_card.sent_read.count, .Acquire) >= ipc.SLOTS {
 		return nil
 	}
-	return g_card.sent_data.slots[g_sent % proto.SLOTS][proto.FRAME_AT:][:proto.FRAME_BYTES_MOST]
+	return g_card.sent_data.slots[g_sent % ipc.SLOTS][ipc.FRAME_AT:][:ipc.FRAME_BYTES_MOST]
 }
 
 frame_send :: proc "contextless" (length: int) {
-	g_card.sent_lengths[g_sent % proto.SLOTS] = u32(length)
+	g_card.sent_lengths[g_sent % ipc.SLOTS] = u32(length)
 	g_sent += 1
 	intrinsics.atomic_store_explicit(&g_card.sent.count, g_sent, .Release)
 	g_sending = true

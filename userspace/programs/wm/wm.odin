@@ -7,14 +7,14 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:font"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:sys"
 
 WINDOWS :: 32 // our choice
 
 Window :: struct {
-	shared:       ^proto.Window, // nil: a free row
+	shared:       ^ipc.Window, // nil: a free row
 	id:           u32,
 	region, peer: sys.Handle,
 	pages:        u64,
@@ -33,16 +33,16 @@ g_pointer: [2]int
 g_held: int // mouse buttons that are down
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	if !font.text_open(&g_text, proto.font_map(), 14) {
-		proto.exit("There is no font")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	if !font.text_open(&g_text, ipc.font_map(), 14) {
+		ipc.exit("There is no font")
 	}
-	g_telemetry, g_counters = proto.telemetry_map(), proto.desktop_map({.Read, .Write})
+	g_telemetry, g_counters = ipc.telemetry_map(), ipc.desktop_map({.Read, .Write})
 	for g_display == nil || g_pixels == nil { // first of all, as windows need places on it
-		m, ok := proto.message_pop()
+		m, ok := ipc.message_pop()
 		if !ok {
-			proto.exit("There is no screen")
+			ipc.exit("There is no screen")
 		}
 		message_handle(m)
 	}
@@ -53,11 +53,11 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		screen_follow()
 		wallpaper_look()
 		if g_events != nil {
-			for event in proto.event_pop(g_events) {
+			for event in ipc.event_pop(g_events) {
 				handle(event)
 			}
 		}
-		now := proto.now_us()
+		now := ipc.now_us()
 		keys_repeat(now)
 		for &w, i in g_windows {
 			if w.shared != nil {
@@ -77,37 +77,37 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		if g_typing.repeat_us != 0 {
 			until = min(until, g_typing.repeat_us)
 		}
-		proto.wake_wait(until)
+		ipc.wake_wait(until)
 	}
 }
 
 messages_read :: proc "contextless" () {
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		message_handle(m)
 	}
 }
 
-message_handle :: proc "contextless" (m: ^proto.Message) {
+message_handle :: proc "contextless" (m: ^ipc.Message) {
 	#partial switch m.kind {
 	case .Connect:
 		#partial switch m.service {
 		case .Keyboard:
-			g_events = &proto.connect(proto.Input, m).events
-			proto.wake_add(m.arrived)
+			g_events = &ipc.connect(ipc.Input, m).events
+			ipc.wake_add(m.arrived)
 		case .Display:
-			g_display, g_display_peer = proto.connect(proto.Display, m), m.peer
-			proto.wake_add(m.arrived)
+			g_display, g_display_peer = ipc.connect(ipc.Display, m), m.peer
+			ipc.wake_add(m.arrived)
 		case .Pixels:
-			direct := proto.g_start.screen.direct
+			direct := ipc.g_start.screen.direct
 			at, _ := sys.region_map(m.region, {.Write_Combining} if direct else {.Read, .Write})
 			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
 		case .Window:     window_add(m)
 		case .Audio:
-			g_sound, g_sound_peer = proto.connect(proto.Audio_Stream, m), m.peer
+			g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
 		case .Screenshot: screenshot_give(m)
 		case .Desktop:
-			g_desktop, g_desktop_peer = proto.connect(proto.Desktop, m), m.peer
+			g_desktop, g_desktop_peer = ipc.connect(ipc.Desktop, m), m.peer
 			g_desktop_told = {}
 		}
 	case .Disconnect:
@@ -120,15 +120,15 @@ message_handle :: proc "contextless" (m: ^proto.Message) {
 	case .Ended:
 		launcher_know()
 		if m.id == g_launcher && !m.failed {
-			launcher_response(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]))
+			launcher_response(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]))
 		} else if m.id != g_launcher && m.text_count > 0 {
-			notice_show(string(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)]), bool(m.failed))
+			notice_show(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
 		}
 	}
 }
 
 // A window, or larger memory for one that is there.
-window_add :: proc "contextless" (m: ^proto.Message) {
+window_add :: proc "contextless" (m: ^ipc.Message) {
 	for &w, i in g_windows {
 		if w.shared != nil && w.id == m.id {
 			window_grow(&w, i, m)
@@ -139,7 +139,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		if w.shared != nil {
 			continue
 		}
-		shared := proto.connect(proto.Window, m)
+		shared := ipc.connect(ipc.Window, m)
 		if shared == nil {
 			break
 		}
@@ -160,7 +160,7 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 			g_overlay = i
 			focus_enter()
 		} else {
-			workspace := SCRATCH if g_scratch_until_us > proto.now_us() else g_workspace
+			workspace := SCRATCH if g_scratch_until_us > ipc.now_us() else g_workspace
 			g_scratch_until_us = 0
 			tile_add(i, workspace)
 			workspace_switch(workspace)
@@ -168,21 +168,21 @@ window_add :: proc "contextless" (m: ^proto.Message) {
 		arrange()
 		return
 	}
-	proto.connection_drop(m)
+	ipc.connection_drop(m)
 }
 
-window_pixels :: proc "contextless" (m: ^proto.Message) -> int {
-	return (int(m.pages) * sys.PAGE_BYTES - size_of(proto.Window)) / size_of(u32)
+window_pixels :: proc "contextless" (m: ^ipc.Message) -> int {
+	return (int(m.pages) * sys.PAGE_BYTES - size_of(ipc.Window)) / size_of(u32)
 }
 
 // The program moves there as well, and may miss keys that are on their way in the old one.
-window_grow :: proc "contextless" (w: ^Window, i: int, m: ^proto.Message) {
-	shared := proto.connect(proto.Window, m)
+window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
+	shared := ipc.connect(ipc.Window, m)
 	if shared == nil {
-		proto.connection_drop(m)
+		ipc.connection_drop(m)
 		return
 	}
-	proto.connection_close(w.shared, w.pages, w.region, w.peer)
+	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes = shared.copies, shared.pastes
 	send(i, {kind = .Blur})
@@ -200,7 +200,7 @@ window_remove :: proc "contextless" (i: int) {
 	} else {
 		tile_remove(i)
 	}
-	proto.connection_close(w.shared, w.pages, w.region, w.peer)
+	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w^ = {}
 	arrange()
 }
@@ -216,7 +216,7 @@ overlay_close :: proc "contextless" () {
 // Takes what a program has done since the last time: drawn, copied or asked for a paste.
 window_look :: proc "contextless" (w: ^Window, i: int) {
 	if r := g_rect[i]; r.w > 0 {
-		top, end := proto.window_change_take(w.shared)
+		top, end := ipc.window_change_take(w.shared)
 		dirty_add(draw.intersect(r, {r.x, r.y + top, r.w, end - top}))
 	}
 	if copies := intrinsics.atomic_load(&w.shared.copies); copies != w.copies {
@@ -238,11 +238,11 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 
 CLIPS :: 8 // our choice
 
-g_clips: [CLIPS]proto.Clip // the newest first
+g_clips: [CLIPS]ipc.Clip // the newest first
 g_clip_count: int
 
-clip_add :: proc "contextless" (from: ^proto.Clip) {
-	count := min(intrinsics.volatile_load(&from.count), proto.CLIP_BYTES_MOST)
+clip_add :: proc "contextless" (from: ^ipc.Clip) {
+	count := min(intrinsics.volatile_load(&from.count), ipc.CLIP_BYTES_MOST)
 	if count == 0 {
 		return
 	}
@@ -253,7 +253,7 @@ clip_add :: proc "contextless" (from: ^proto.Clip) {
 	g_clips[0].count = u32(copy(g_clips[0].bytes[:], from.bytes[:count]))
 }
 
-clip_copy :: proc "contextless" (to, from: ^proto.Clip) {
+clip_copy :: proc "contextless" (to, from: ^ipc.Clip) {
 	to.count = u32(copy(to.bytes[:], from.bytes[:from.count]))
 }
 
@@ -267,7 +267,7 @@ clip_paste :: proc "contextless" (number: int) {
 // -- Requests to init, which go out one after another while everything here goes on --
 
 Request :: struct {
-	op: proto.Init_Op,
+	op: ipc.Init_Op,
 	id: u32, // Stop: a window. App: which
 }
 
@@ -282,23 +282,23 @@ request_add :: proc "contextless" (r: Request) {
 }
 
 requests_send :: proc "contextless" () {
-	if g_request_count == 0 || proto.request_busy() {
+	if g_request_count == 0 || ipc.request_busy() {
 		return
 	}
 	r := g_requests[0]
 	g_request_count -= 1
 	copy(g_requests[:], g_requests[1:])
 	launcher_know()
-	proto.g_start.request.id = r.id
-	proto.run_begin({})
-	if r.op == .App && proto.App(r.id) == .Launcher {
+	ipc.g_start.request.id = r.id
+	ipc.run_begin({})
+	if r.op == .App && ipc.App(r.id) == .Launcher {
 		windows_add()
 		g_launching = true
 	}
-	if r.op == .App && proto.App(r.id) == .Wallpapers {
-		proto.run_add("wallpapers")
+	if r.op == .App && ipc.App(r.id) == .Wallpapers {
+		ipc.run_add("wallpapers")
 	}
-	proto.request_begin(r.op)
+	ipc.request_begin(r.op)
 }
 
 // -- Programs, and the launcher: it sees what there is and says what the user chose. Services 5 --
@@ -308,14 +308,14 @@ g_launching: bool // the last request started a launcher
 g_launcher: u32 // the number of its run
 
 // What it gets is up to init. Security 3.8
-app_open :: proc "contextless" (app: proto.App) {
+app_open :: proc "contextless" (app: ipc.App) {
 	request_add({op = .App, id = u32(app)})
 }
 
 // Shows the scratchpad, or hides it. An empty one gets a terminal.
 scratch_toggle :: proc "contextless" () {
 	if g_workspace != SCRATCH && g_root[SCRATCH] == 0 {
-		g_scratch_until_us = proto.now_us() + 5_000_000 // our choice
+		g_scratch_until_us = ipc.now_us() + 5_000_000 // our choice
 		app_open(.Terminal)
 	} else {
 		special_toggle(SCRATCH)
@@ -334,14 +334,14 @@ windows_add :: proc "contextless" () {
 			c = c if c >= ' ' && c <= '~' else '?'
 		}
 		number: [20]u8
-		proto.run_add(proto.format_u64(&number, u64(w.id)), " ", string(title[:count]))
+		ipc.run_add(ipc.format_u64(&number, u64(w.id)), " ", string(title[:count]))
 	}
 }
 
 // Its number is in the response to the request, which the next one takes away.
 launcher_know :: proc "contextless" () {
-	if g_launching && !proto.request_busy() {
-		g_launcher, g_launching = proto.g_start.request.id, false
+	if g_launching && !ipc.request_busy() {
+		g_launcher, g_launching = ipc.g_start.request.id, false
 	}
 }
 
@@ -365,7 +365,7 @@ launcher_response :: proc "contextless" (text: string) {
 	case "window":
 		for w, i in g_windows {
 			number: [20]u8
-			if w.shared != nil && i != g_overlay && proto.format_u64(&number, u64(w.id)) == rest {
+			if w.shared != nil && i != g_overlay && ipc.format_u64(&number, u64(w.id)) == rest {
 				workspace_switch(g_where[i])
 				focus(i)
 			}
@@ -380,16 +380,16 @@ key_window :: proc "contextless" () -> int {
 	return g_overlay if g_overlay >= 0 else focused()
 }
 
-send :: proc "contextless" (w: int, event: proto.Event) {
+send :: proc "contextless" (w: int, event: ipc.Event) {
 	if w >= 0 {
 		g_windows[w].touched |= event.down // of a key or button
-		proto.event_push(&g_windows[w].shared.events, event)
+		ipc.event_push(&g_windows[w].shared.events, event)
 		sys.event_raise(g_windows[w].peer)
 	}
 }
 
 // Mouse events go to the window with the keys if the pointer is in it, or was when a button went down.
-send_pointer :: proc "contextless" (event: proto.Event) {
+send_pointer :: proc "contextless" (event: ipc.Event) {
 	event := event
 	w := key_window()
 	if w < 0 || (g_held == 0 && event.kind != .Button && window_at(g_pointer) != w) {

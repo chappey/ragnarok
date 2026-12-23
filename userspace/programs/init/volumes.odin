@@ -1,8 +1,8 @@
 package init
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:manifest"
-import "lib:proto"
 import "lib:sys"
 
 // Volumes: each partition gets the service that can read it, and what we load ourselves comes through
@@ -19,10 +19,10 @@ Volume :: struct {
 	writable:  bool,
 	is_fat:    bool,
 	program:   int,
-	files:     proto.Files, // our own connection
+	files:     ipc.Files, // our own connection
 }
 
-g_volumes: [proto.BLOCK_CHANNELS]Volume // each on the channel with its number
+g_volumes: [ipc.BLOCK_CHANNELS]Volume // each on the channel with its number
 
 READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
 CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
@@ -39,7 +39,7 @@ volumes_follow :: proc "contextless" () {
 	}
 	// FAT32 first, as the program for all others is on such a volume. Until the system is found we let go of
 	// each other one, so that they cannot take all channels.
-	for number in u32(0) ..< proto.PARTITIONS_MOST {
+	for number in u32(0) ..< ipc.PARTITIONS_MOST {
 		p := intrinsics.volatile_load(&g_telemetry.partitions[number])
 		if p.block_size == 0 || volume_is_known(number) || (!g_began && g_boot < 0 && g_looked_at[number] == p.serial) {
 			continue
@@ -113,8 +113,8 @@ volume_start :: proc "contextless" (number: int) {
 	}
 	v.state, v.program = .Ready, program
 	if link := files_link(-1, number, "", single = false, writable = v.writable); link != nil { // without it we load nothing from there
-		m := proto.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = p.wake, region = link.region}
-		v.files = proto.files_open(&m)
+		m := ipc.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = p.wake, region = link.region}
+		v.files = ipc.files_open(&m)
 	}
 	request_end(p, .None)
 	if g_boot < 0 && v.is_fat && system_open(number) {
@@ -131,7 +131,7 @@ volume_start :: proc "contextless" (number: int) {
 // Waits until the service says whether it can read its volume.
 volume_is_ready :: proc "contextless" (p: ^Program) -> bool {
 	r := &p.start.request
-	end := proto.now_us() + READY_US
+	end := ipc.now_us() + READY_US
 	list := [2]sys.Handle{s.wake, p.task}
 	for intrinsics.atomic_load(&r.turn) != .Requested {
 		if index, error := sys.event_wait_any(list[:], end); index != 0 || error != .None {
@@ -152,7 +152,7 @@ volume_end :: proc "contextless" (number: int) {
 		return
 	}
 	if was.files.channel != nil {
-		sys.region_unmap(was.files.channel, size_of(proto.Fs_Channel) / sys.PAGE_BYTES)
+		sys.region_unmap(was.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
 	}
 	p := &g_programs[was.program]
 	for &link in g_links {
@@ -160,11 +160,11 @@ volume_end :: proc "contextless" (number: int) {
 			continue
 		}
 		if link.client >= 0 {
-			m := proto.Message{kind = .Disconnect, id = link.id}
+			m := ipc.Message{kind = .Disconnect, id = link.id}
 			message_push(link.client, &m)
 			// It may be waiting for a response, or ask before it has read that.
 			if at, error := sys.region_map(link.region, {.Read, .Write}); error == .None {
-				intrinsics.atomic_store(&(^proto.Fs_Channel)(at).turn, .Closed)
+				intrinsics.atomic_store(&(^ipc.Fs_Channel)(at).turn, .Closed)
 				sys.region_unmap(at, u64(link.pages))
 				sys.event_raise(g_programs[link.client].wake)
 			}
@@ -179,12 +179,12 @@ volume_end :: proc "contextless" (number: int) {
 	}
 }
 
-// As proto.fs_call, but if the service ends meanwhile this starts it again, as nobody else would. One that
+// As ipc.fs_call, but if the service ends meanwhile this starts it again, as nobody else would. One that
 // does not respond is ended, so that it cannot stop everything here. Security 1.2
-volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> proto.Fs_Error {
+volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ipc.Fs_Error {
 	v := &g_volumes[number]
 	c := v.files.channel
-	if v.state != .Ready || c == nil || len(path) > proto.PATH_BYTES_MOST {
+	if v.state != .Ready || c == nil || len(path) > ipc.PATH_BYTES_MOST {
 		return .Not_Found
 	}
 	p := &g_programs[v.program]
@@ -197,7 +197,7 @@ volume_call :: proc "contextless" (number: int, op: proto.Fs_Op, path := "") -> 
 	c.op, c.path_count = op, u32(copy(c.path[:], path))
 	intrinsics.atomic_store(&c.turn, .Requested)
 	sys.event_raise(p.wake)
-	end := proto.now_us() + CALL_US
+	end := ipc.now_us() + CALL_US
 	for intrinsics.atomic_load(&c.turn) != .Responded {
 		list := [2]sys.Handle{s.wake, p.task}
 		index, error := sys.event_wait_any(list[:], end)
@@ -276,11 +276,11 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 		bytes = ([^]u8)(at)[:size]
 		done := u64(0)
 		for done < size {
-			c.offset, c.count = done, proto.FILE_BYTES
+			c.offset, c.count = done, ipc.FILE_BYTES
 			if volume_call(volume, .Read) != .None || c.count == 0 {
 				break
 			}
-			done += u64(copy(bytes[done:], c.data.bytes[:min(c.count, proto.FILE_BYTES)]))
+			done += u64(copy(bytes[done:], c.data.bytes[:min(c.count, ipc.FILE_BYTES)]))
 		}
 		if done == size {
 			return

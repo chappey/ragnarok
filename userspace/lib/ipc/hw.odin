@@ -3,7 +3,7 @@ What two sides of shared memory tell each other: types, limits and the few proce
 sides honest. Either side may write anything there at any time, so each value is read once and
 checked. Services 1
 */
-package proto
+package ipc
 
 import "lib:sys"
 

@@ -1,7 +1,7 @@
 package tools
 
 import "lib:inflate"
-import "lib:proto"
+import "lib:ipc"
 
 // gzip: one file after another becomes a member of its own. Services 7.9
 
@@ -56,4 +56,4 @@ put_packed :: proc "contextless" (bytes: []u8) -> bool {
 	return true
 }
 
-#assert(proto.PIPE_BYTES <= WORK_BYTES - REST_AT)
+#assert(ipc.PIPE_BYTES <= WORK_BYTES - REST_AT)

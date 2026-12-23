@@ -2,7 +2,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 import "lib:theme"
 
@@ -56,7 +56,7 @@ compose_tile_only :: proc "contextless" (r: Rect) -> bool {
 		if width * height > g_windows[w].pixels || width < r.x - wr.x + r.w || height < r.y - wr.y + r.h {
 			return false
 		}
-		src := proto.pixels(t)
+		src := ipc.pixels(t)
 		for y in r.y ..< r.y + r.h {
 			sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], src[(y - wr.y) * width + r.x - wr.x:], r.w)
 		}
@@ -115,5 +115,5 @@ window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
 	if width < r.w || height < r.h { // it has not drawn at this size yet
 		draw.rounded_rect(to, r, radius - BORDER, theme.BG)
 	}
-	draw.blit(to, r.x, r.y, draw.surface(proto.pixels(t), width, width, height), {0, 0, r.w, r.h}, radius - BORDER)
+	draw.blit(to, r.x, r.y, draw.surface(ipc.pixels(t), width, width, height), {0, 0, r.w, r.h}, radius - BORDER)
 }

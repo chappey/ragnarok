@@ -1,8 +1,8 @@
 package wm
 
 import "lib:draw"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 
 // Keys and the mouse. HID Usage Tables 1.7, 10
 
@@ -32,11 +32,11 @@ CONTROL :: u8(0x11)
 SHIFT   :: u8(0x22)
 SUPER   :: u8(0x88)
 
-g_events: ^proto.Events
+g_events: ^ipc.Events
 g_repeat_key: u8 // a keybind that is held down
 g_repeat_us: u64 // when it works again; 0: never
 
-handle :: proc "contextless" (event: proto.Event) {
+handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
 		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
@@ -47,7 +47,7 @@ handle :: proc "contextless" (event: proto.Event) {
 			handle_keybind(event.code)
 			return
 		}
-		c := keys.text(&g_typing, event.code, event.down, proto.now_us())
+		c := keys.text(&g_typing, event.code, event.down, ipc.now_us())
 		if g_menu != .None {
 			menu_key(c, event.code if event.down else 0)
 			return
@@ -188,7 +188,7 @@ direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
 	if control {
 		tile_resize(w, direction)
 		if g_repeat_us == 0 {
-			g_repeat_key, g_repeat_us = key, proto.now_us() + 400_000 // our choice
+			g_repeat_key, g_repeat_us = key, ipc.now_us() + 400_000 // our choice
 		}
 		return
 	}

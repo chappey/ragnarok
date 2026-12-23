@@ -2,7 +2,7 @@ package tools
 
 import "lib:fmt"
 import "lib:inflate"
-import "lib:proto"
+import "lib:ipc"
 
 /*
 ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. No encryption, no Zip64,
@@ -38,8 +38,8 @@ g_list_count: int
 g_names: []u64 // hashes of names, in slots. The lowest bit is set for a folder, and 0 is empty
 
 lists_begin :: proc "contextless" () {
-	g_list = proto.memory_new(LIST_BYTES)[:LIST_BYTES]
-	g_names = ([^]u64)(proto.memory_new(NAMES_SLOTS * size_of(u64)))[:NAMES_SLOTS]
+	g_list = ipc.memory_new(LIST_BYTES)[:LIST_BYTES]
+	g_names = ([^]u64)(ipc.memory_new(NAMES_SLOTS * size_of(u64)))[:NAMES_SLOTS]
 }
 
 // -- Names --
@@ -84,7 +84,7 @@ to: no part is empty, "." or "..", so it does not begin with a slash either. A b
 more on other systems, and the rest is what no volume of ours can have. 4.4.17.1, Security 3.12
 */
 name_trouble :: proc "contextless" (name: string) -> string {
-	if name == "" || !proto.path_is_below(name) {
+	if name == "" || !ipc.path_is_below(name) {
 		return "a name in it leads out of the folder"
 	}
 	units := 0 // of UTF-16, of which a name has at most 255
@@ -116,10 +116,10 @@ zip_put :: proc "contextless" (bytes: []u8) -> bool {
 
 zip :: proc "contextless" () {
 	lists_begin()
-	packed := proto.memory_new(WHOLE_BYTES)[:WHOLE_BYTES]
+	packed := ipc.memory_new(WHOLE_BYTES)[:WHOLE_BYTES]
 	entries := 0
 	for file_next() {
-		title: [proto.TITLE_BYTES_MOST]u8
+		title: [ipc.TITLE_BYTES_MOST]u8
 		name := name_make(file_title(), title[:])
 		if name == "" || !name_add(name) {
 			fail("two files would have the name ", name, " in the archive")
@@ -201,7 +201,7 @@ name_make :: proc "contextless" (path: string, into: []u8) -> string {
 		}
 	}
 	count := 0
-	for part in proto.path_next(&rest) {
+	for part in ipc.path_next(&rest) {
 		switch part {
 		case "", ".":
 		case "..":
@@ -286,10 +286,10 @@ Entry :: struct {
 }
 
 g_archive: struct {
-	files:      ^proto.Files,
+	files:      ^ipc.Files,
 	name:       string,
 	size:       u64,
-	chunk:      [proto.FILE_BYTES]u8, // what was read last
+	chunk:      [ipc.FILE_BYTES]u8, // what was read last
 	chunk_at:   u64,
 	chunk_size: int,
 	list_at:    u64,
@@ -339,12 +339,12 @@ unzip :: proc "contextless" () {
 	for at := 0; at < g_list_count; {
 		e := entry_next(&at)
 		folders_check(folder, &e)
-		error := proto.fs_call(folder, .Open, e.name)
+		error := ipc.fs_call(folder, .Open, e.name)
 		if error == .None && !(e.is_folder && bool(folder.channel.is_directory)) {
 			archive_fail("there is one already: ", e.name)
 		}
 		if error != .None && error != .Not_Found {
-			archive_fail(e.name, ": ", proto.fs_error_text(error))
+			archive_fail(e.name, ": ", ipc.fs_error_text(error))
 		}
 		if !e.is_folder {
 			entry_unpack(&e, proc "contextless" (_: []u8) {})
@@ -355,7 +355,7 @@ unzip :: proc "contextless" () {
 		e := entry_next(&at)
 		folders_make(folder, e.name if e.is_folder else name_above(e.name))
 		if !e.is_folder {
-			if proto.fs_call(folder, .Open, e.name) != .Not_Found { // the volume knows more letters that are the same
+			if ipc.fs_call(folder, .Open, e.name) != .Not_Found { // the volume knows more letters that are the same
 				archive_fail("there is one already: ", e.name)
 			}
 			save_begin(folder, e.name, e.name)
@@ -377,22 +377,22 @@ name_above :: proc "contextless" (name: string) -> string {
 }
 
 // A file cannot be the folder of another as well.
-folders_check :: proc "contextless" (folder: ^proto.Files, e: ^Entry) {
+folders_check :: proc "contextless" (folder: ^ipc.Files, e: ^Entry) {
 	for above := name_above(e.name); above != ""; above = name_above(above) {
 		if found, is_folder := name_find(above); found && !is_folder {
 			archive_fail("a file in it is also a folder: ", above)
 		}
-		if proto.fs_call(folder, .Open, above) == .None && !folder.channel.is_directory {
+		if ipc.fs_call(folder, .Open, above) == .None && !folder.channel.is_directory {
 			archive_fail("there is a file instead of a folder: ", above)
 		}
 	}
 }
 
-folders_make :: proc "contextless" (f: ^proto.Files, path: string) {
+folders_make :: proc "contextless" (f: ^ipc.Files, path: string) {
 	for end in 1 ..= len(path) {
 		if end == len(path) || path[end] == '/' {
-			if error := proto.fs_call(f, .Make_Directory, path[:end]); error != .None && error != .Exists {
-				archive_fail(path[:end], ": ", proto.fs_error_text(error))
+			if error := ipc.fs_call(f, .Make_Directory, path[:end]); error != .None && error != .Exists {
+				archive_fail(path[:end], ": ", ipc.fs_error_text(error))
 			}
 		}
 	}
@@ -407,9 +407,9 @@ archive_read :: proc "contextless" (at: u64, into: []u8) {
 	for done := 0; done < len(into); {
 		from := at + u64(done)
 		if from < a.chunk_at || from >= a.chunk_at + u64(a.chunk_size) {
-			data, error := proto.fs_read(a.files, from)
+			data, error := ipc.fs_read(a.files, from)
 			if error != .None || len(data) == 0 {
-				archive_fail(proto.fs_error_text(error if error != .None else .Broken))
+				archive_fail(ipc.fs_error_text(error if error != .None else .Broken))
 			}
 			a.chunk_at, a.chunk_size = from, copy(a.chunk[:], data)
 		}
@@ -420,8 +420,8 @@ archive_read :: proc "contextless" (at: u64, into: []u8) {
 // Finds the end of the central directory, 4.3.16, and brings that into memory.
 archive_open :: proc "contextless" () {
 	a := &g_archive
-	if error := proto.fs_call(a.files, .Open); error != .None {
-		archive_fail(proto.fs_error_text(error))
+	if error := ipc.fs_call(a.files, .Open); error != .None {
+		archive_fail(ipc.fs_error_text(error))
 	}
 	if a.files.channel.is_directory {
 		archive_fail("a folder")
@@ -514,7 +514,7 @@ entry_next :: proc "contextless" (at: ^int) -> (e: Entry) {
 entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []u8)) {
 	a := &g_archive
 	header: [LOCAL_BYTES]u8
-	name: [proto.PATH_BYTES_MOST]u8
+	name: [ipc.PATH_BYTES_MOST]u8
 	archive_read(e.header_at, header[:])
 	name_size := int(number_load(header[26:], 2))
 	if len(e.name) != name_size || name_size > len(name) {
@@ -561,7 +561,7 @@ entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []
 
 // The next chunk of the data of a file
 data_more :: proc "contextless" () -> []u8 {
-	@(static) chunk: [proto.PIPE_BYTES / 4]u8
+	@(static) chunk: [ipc.PIPE_BYTES / 4]u8
 	a := &g_archive
 	data := chunk[:min(a.end - a.at, len(chunk))]
 	archive_read(a.at, data)

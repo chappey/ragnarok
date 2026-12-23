@@ -1,6 +1,6 @@
 package tools
 
-import "lib:proto"
+import "lib:ipc"
 import "lib:pattern"
 
 /*
@@ -195,7 +195,7 @@ sed :: proc "contextless" () {
 	}
 	for &c in g_commands[:g_command_count] {
 		if c.letter == 's' && !c.changed {
-			proto.status_set("nothing matched for an s in ", g_script)
+			ipc.status_set("nothing matched for an s in ", g_script)
 		}
 	}
 }

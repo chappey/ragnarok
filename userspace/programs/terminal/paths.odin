@@ -1,7 +1,7 @@
 package terminal
 
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
 // partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.
@@ -11,15 +11,15 @@ FILES_MOST :: 16 // connections: init gives no program more
 
 // A connection, and what it leads to: a whole volume, or for a line without a window what that was given.
 Reach :: struct {
-	using files: proto.Files,
+	using files: ipc.Files,
 	single:      bool, // one file
 	root_count:  int,
-	root:        [proto.PATH_BYTES_MOST]u8,
+	root:        [ipc.PATH_BYTES_MOST]u8,
 }
 
 Path :: struct {
 	volume: u32, // the number of its partition
-	bytes:  [proto.PATH_BYTES_MOST]u8, // from its top, without . and .. and empty parts
+	bytes:  [ipc.PATH_BYTES_MOST]u8, // from its top, without . and .. and empty parts
 	count:  int,
 }
 
@@ -36,7 +36,7 @@ folder_start :: proc "contextless" () {
 }
 
 // The connection that leads there, or nil, and the path from where it begins.
-files_of :: proc "contextless" (p: ^Path) -> (f: ^proto.Files, below: string) {
+files_of :: proc "contextless" (p: ^Path) -> (f: ^ipc.Files, below: string) {
 	for &r in g_files {
 		if r.channel != nil && r.volume == p.volume {
 			if path, ok := path_below(&r, path_text(p)); ok {
@@ -48,7 +48,7 @@ files_of :: proc "contextless" (p: ^Path) -> (f: ^proto.Files, below: string) {
 		error_write("No volume with that number, or none that can be read\n")
 	} else {
 		number: [20]u8
-		error_write("That was not given: ", proto.format_u64(&number, u64(p.volume)), ":/", path_text(p), "\n")
+		error_write("That was not given: ", ipc.format_u64(&number, u64(p.volume)), ":/", path_text(p), "\n")
 	}
 	return
 }
@@ -69,7 +69,7 @@ path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok
 	return path[min(n + 1, len(path)):], true
 }
 
-volume_find :: proc "contextless" (number: u32) -> ^proto.Files {
+volume_find :: proc "contextless" (number: u32) -> ^ipc.Files {
 	for &f in g_files {
 		if f.channel != nil && f.volume == number {
 			return &f.files
@@ -99,7 +99,7 @@ path_read :: proc "contextless" (p: ^Path, text: string) -> bool {
 			p.count = 0
 		}
 	}
-	for part in proto.path_next(&rest) {
+	for part in ipc.path_next(&rest) {
 		switch part {
 		case "", ".":
 		case "..":
@@ -191,7 +191,7 @@ name_fits :: proc "contextless" (pattern, name: string) -> bool {
 }
 
 has_pattern :: proc "contextless" (text: string) -> bool {
-	return proto.has(text, '*') || proto.has(text, '?')
+	return ipc.has(text, '*') || ipc.has(text, '?')
 }
 
 // Finds one file or folder after another that some words name.
@@ -202,7 +202,7 @@ Walk :: struct {
 	inside:       bool, // of a folder that is named, report what is in it instead
 	// What was found: where it is, its name as typed, and what it is
 	using path:   Path,
-	shown:        [proto.PATH_BYTES_MOST + 32]u8,
+	shown:        [ipc.PATH_BYTES_MOST + 32]u8,
 	shown_count:  int,
 	is_directory: bool,
 	size:         u64,
@@ -281,7 +281,7 @@ walk_entry :: proc "contextless" (w: ^Walk) -> (found, ok: bool) {
 	}
 	c := f.channel
 	c.offset = level.at
-	error := proto.fs_call(f, .Next)
+	error := ipc.fs_call(f, .Next)
 	if error == .Not_Found {
 		w.depth -= 1
 		w.is_open = false

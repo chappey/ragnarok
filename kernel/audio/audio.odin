@@ -7,12 +7,12 @@ package audio
 import "base:intrinsics"
 import "kernel:memory"
 import "kernel:thread"
-import "lib:proto"
+import "lib:ipc"
 
-Frame :: proto.Frame // Drivers 9.1
+Frame :: ipc.Frame // Drivers 9.1
 
 @(private)
-g_ring: ^proto.Audio_Ring // nil until there is an output
+g_ring: ^ipc.Audio_Ring // nil until there is an output
 @(private)
 g_read: u64 // our count, as a program can write what it likes to the shared one
 
@@ -21,8 +21,8 @@ g_queued:   thread.Event // raised by whoever has written to it
 
 // For a driver that has an output, during boot and once.
 open :: proc "contextless" () {
-	#assert(size_of(proto.Audio_Ring) % memory.PAGE_SIZE == 0)
-	g_ring = (^proto.Audio_Ring)(uintptr(memory.boot_push_pages(size_of(proto.Audio_Ring) / memory.PAGE_SIZE)))
+	#assert(size_of(ipc.Audio_Ring) % memory.PAGE_SIZE == 0)
+	g_ring = (^ipc.Audio_Ring)(uintptr(memory.boot_push_pages(size_of(ipc.Audio_Ring) / memory.PAGE_SIZE)))
 }
 
 // For the driver whose device stopped working: from now on everything is taken and nothing heard.
@@ -35,7 +35,7 @@ close :: proc "contextless" () -> ! {
 }
 
 // The memory of the ring, or nil without an output.
-ring :: proc "contextless" () -> ^proto.Audio_Ring {
+ring :: proc "contextless" () -> ^ipc.Audio_Ring {
 	return g_ring
 }
 
@@ -50,12 +50,12 @@ wait_readable :: proc "contextless" () {
 // For the driver: fills the start of `into` and returns how far.
 read :: proc "contextless" (into: []Frame) -> (count: int) {
 	ready := intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) - g_read
-	if ready > proto.AUDIO_FRAMES { // that cannot be: begin anew from there
+	if ready > ipc.AUDIO_FRAMES { // that cannot be: begin anew from there
 		g_read += ready
 		ready = 0
 	}
 	for count < min(len(into), int(ready)) {
-		into[count] = g_ring.frames[g_read % proto.AUDIO_FRAMES]
+		into[count] = g_ring.frames[g_read % ipc.AUDIO_FRAMES]
 		g_read += 1
 		count += 1
 	}

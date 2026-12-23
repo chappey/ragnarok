@@ -7,8 +7,8 @@ package ui
 
 import "lib:draw"
 import "lib:font"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:theme"
 
 SPOTS_MOST  :: 64 // our choice: parts that look different with the pointer on them
@@ -45,7 +45,7 @@ Spot :: struct {
 
 // Takes in an event. True if a new picture could look different. Draw after each Button, or a second
 // click could replace the first.
-event :: proc "contextless" (c: ^Context, e: proto.Event) -> bool {
+event :: proc "contextless" (c: ^Context, e: ipc.Event) -> bool {
 	#partial switch e.kind {
 	case .Motion:
 		was := spot_at(c)

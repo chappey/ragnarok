@@ -1,7 +1,7 @@
 package bridge
 
+import "lib:ipc"
 import "lib:json"
-import "lib:proto"
 import "lib:tool"
 
 // Windows, and the programs behind them. Services 24.6
@@ -9,8 +9,8 @@ import "lib:tool"
 WINDOW_US     :: u64(10_000_000) // our choice: for a new program to have a window, or a stopped one to lose it
 SCREENSHOT_US :: u64(60_000_000) // our choice
 
-window_find :: proc "contextless" (id: u32) -> ^proto.Desktop_Window {
-	state := proto.desktop_read(g_desktop)
+window_find :: proc "contextless" (id: u32) -> ^ipc.Desktop_Window {
+	state := ipc.desktop_read(g_desktop)
 	for &w in state.windows[:state.count] {
 		if w.id == id {
 			return &w
@@ -20,7 +20,7 @@ window_find :: proc "contextless" (id: u32) -> ^proto.Desktop_Window {
 }
 
 windows :: proc "contextless" (_: []json.Value) -> bool {
-	state := proto.desktop_read(g_desktop)
+	state := ipc.desktop_read(g_desktop)
 	w := &g_out
 	result_begin()
 	number_put("width", u64(state.width))
@@ -36,9 +36,9 @@ windows :: proc "contextless" (_: []json.Value) -> bool {
 	return true
 }
 
-window_put :: proc "contextless" (window: ^proto.Desktop_Window) {
+window_put :: proc "contextless" (window: ^ipc.Desktop_Window) {
 	number: [20]u8
-	place := proto.format_u64(&number, u64(window.workspace) + 1)
+	place := ipc.format_u64(&number, u64(window.workspace) + 1)
 	#partial switch window.workspace {
 	case .Scratchpad: place = "scratchpad"
 	case .Minimized:  place = "minimized"
@@ -61,7 +61,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 	if args.kind != .None && args.kind != .Array {
 		return refuse("args is a list")
 	}
-	buffer: [proto.PATH_BYTES_MOST]u8
+	buffer: [ipc.PATH_BYTES_MOST]u8
 	name, ok := json.text_read(title, buffer[:])
 	if !ok {
 		return refuse("name is an app, or a path to a program")
@@ -72,8 +72,8 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
-		proto.run_begin(app.grants if g_audio else app.grants - {.Audio})
-		proto.run_add(name)
+		ipc.run_begin(app.grants if g_audio else app.grants - {.Audio})
+		ipc.run_add(name)
 		for arg in app.args {
 			if _, path, there := json.next(&each); there {
 				path_give(path, arg.type) or_return
@@ -85,10 +85,10 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 			return refuse("Those are too many args for ", name)
 		}
 	} else {
-		proto.run_begin(flags)
-		if proto.has(name, ':') {
+		ipc.run_begin(flags)
+		if ipc.has(name, ':') {
 			path_give(title, .Path) or_return
-		} else if !proto.run_add(name) {
+		} else if !ipc.run_add(name) {
 			return refuse("name is an app, or a path to a program")
 		}
 		given_add(given) or_return
@@ -98,8 +98,8 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 	}
 
 	error := run_begin()
-	window: ^proto.Desktop_Window
-	for end := proto.now_us() + WINDOW_US; error == .None && !g_run.ended && proto.now_us() < end; {
+	window: ^ipc.Desktop_Window
+	for end := ipc.now_us() + WINDOW_US; error == .None && !g_run.ended && ipc.now_us() < end; {
 		if window = window_find(g_run.id); window != nil {
 			break
 		}
@@ -110,7 +110,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 	if window != nil {
 		window_put(window)
 	} else if error != .None {
-		text_put("stderr", proto.fs_error_text(error))
+		text_put("stderr", ipc.fs_error_text(error))
 	} else {
 		number_put("id", u64(g_run.id))
 		text_put("stderr", string(g_run.text[:g_run.text_count]) if g_run.ended else "It has no window yet")
@@ -121,13 +121,13 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 
 // An app that wants a folder and was given none gets the first volume that is ours, as from the prompt.
 volume_give :: proc "contextless" () -> bool {
-	first: ^proto.Files
+	first: ^ipc.Files
 	for &f in g_files {
 		if f.channel != nil && f.writable && (first == nil || f.volume < first.volume) {
 			first = &f
 		}
 	}
-	return first != nil && proto.run_give(first, "", folder = true)
+	return first != nil && ipc.run_give(first, "", folder = true)
 }
 
 stop :: proc "contextless" (params: []json.Value) -> bool {
@@ -135,9 +135,9 @@ stop :: proc "contextless" (params: []json.Value) -> bool {
 	if !ok || id == 0 || id > u64(max(u32)) {
 		return refuse("id is the number of a window")
 	}
-	proto.g_start.request.id = u32(id)
-	error := proto.request(.Stop)
-	for end := proto.now_us() + WINDOW_US; error == .None && window_find(u32(id)) != nil && proto.now_us() < end; {
+	ipc.g_start.request.id = u32(id)
+	error := ipc.request(.Stop)
+	for end := ipc.now_us() + WINDOW_US; error == .None && window_find(u32(id)) != nil && ipc.now_us() < end; {
 		wait(end)
 	}
 	result_begin()
@@ -151,28 +151,28 @@ screenshot :: proc "contextless" (_: []json.Value) -> bool {
 	if g_desktop == nil {
 		return refuse("There is no screen")
 	}
-	proto.run_begin({.Pipes, .Screen})
-	proto.run_add("screenshot")
+	ipc.run_begin({.Pipes, .Screen})
+	ipc.run_add("screenshot")
 	if error := run_begin(); error != .None {
-		return refuse("It cannot be started: ", proto.fs_error_text(error))
+		return refuse("It cannot be started: ", ipc.fs_error_text(error))
 	}
 	result_begin()
 	json.name(&g_out, "png")
 	json.base64_begin(&g_out)
 	stopped := g_from.pipe == nil
-	for end := proto.now_us() + SCREENSHOT_US; !stopped; {
+	for end := ipc.now_us() + SCREENSHOT_US; !stopped; {
 		collect()
 		ended := g_run.ended
 		data, ok := output_look()
 		if len(data) > 0 {
 			json.base64_add(&g_out, data)
-			proto.pipe_take(&g_from, len(data))
+			ipc.pipe_take(&g_from, len(data))
 		} else if ended {
 			break
 		} else {
 			wait(end)
 		}
-		stopped = !ok || g_lost || proto.now_us() >= end
+		stopped = !ok || g_lost || ipc.now_us() >= end
 	}
 	json.base64_end(&g_out)
 	if stopped {

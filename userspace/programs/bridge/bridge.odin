@@ -13,8 +13,8 @@ Services 24, Security 3.11
 package bridge
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:json"
-import "lib:proto"
 import "lib:sys"
 
 FRAME_BYTES_MOST :: 1 << 20 // our choice: one request
@@ -63,12 +63,12 @@ g_methods := [?]Method {
 	{"screenshot", "the screen as a PNG picture in base64", {}, screenshot},
 }
 
-g_host: ^proto.Host_Channel
+g_host: ^ipc.Host_Channel
 g_host_peer: sys.Handle
-g_files: [proto.BLOCK_CHANNELS]proto.Files
+g_files: [ipc.BLOCK_CHANNELS]ipc.Files
 g_net, g_audio: bool // there is such a thing to pass on
-g_desktop: ^proto.Desktop // nil: there is no window manager
-g_telemetry: ^proto.Telemetry
+g_desktop: ^ipc.Desktop // nil: there is no window manager
+g_telemetry: ^ipc.Telemetry
 
 g_frame: [FRAME_BYTES_MOST]u8
 g_read: u64 // bytes from the host
@@ -81,12 +81,12 @@ g_error: [256]u8
 g_error_count: int
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	g_telemetry = proto.telemetry_map()
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	g_telemetry = ipc.telemetry_map()
 	collect()
 	if g_host == nil {
-		proto.exit("There is no channel to a host")
+		ipc.exit("There is no channel to a host")
 	}
 	g_read, g_sent = g_host.received_read.count, g_host.sent.count
 	g_told = g_sent
@@ -102,36 +102,36 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 // Takes in messages from init.
 collect :: proc "contextless" () {
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		#partial switch m.kind {
 		case .Connect:
 			#partial switch m.service {
 			case .Host:
-				g_host, g_host_peer = proto.connect(proto.Host_Channel, m), m.peer
-				proto.wake_add(m.arrived)
+				g_host, g_host_peer = ipc.connect(ipc.Host_Channel, m), m.peer
+				ipc.wake_add(m.arrived)
 			case .Files:
 				for &f in g_files {
 					if f.channel == nil {
-						f = proto.files_open(m)
+						f = ipc.files_open(m)
 						break
 					}
 				}
-			case .Desktop: g_desktop = proto.connect(proto.Desktop, m)
+			case .Desktop: g_desktop = ipc.connect(ipc.Desktop, m)
 			case .Net:     g_net = true // it is only passed on
 			case .Audio:   g_audio = true
-			case .Output:  proto.pipe_open(&g_to, m)
-			case .Input:   proto.pipe_open(&g_from, m)
+			case .Output:  ipc.pipe_open(&g_to, m)
+			case .Input:   ipc.pipe_open(&g_from, m)
 			}
 		case .Disconnect:
 			for &f in g_files {
 				if f.channel != nil && f.id == m.id {
-					proto.files_close(&f)
+					ipc.files_close(&f)
 				}
 			}
 		case .Ended:
 			if m.id == g_run.id {
 				g_run.ended, g_run.failed, g_run.code = true, bool(m.failed), m.code
-				g_run.text_count = copy(g_run.text[:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+				g_run.text_count = copy(g_run.text[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
 			}
 		}
 	}
@@ -139,7 +139,7 @@ collect :: proc "contextless" () {
 
 wait :: proc "contextless" (deadline_us: u64 = 0) {
 	host_tell()
-	proto.wake_wait(deadline_us)
+	ipc.wake_wait(deadline_us)
 	collect()
 }
 
@@ -148,12 +148,12 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 // The next byte from the host. Not ok at the deadline.
 host_byte :: proc "contextless" (deadline_us: u64 = 0) -> (c: u8, ok: bool) {
 	for intrinsics.atomic_load(&g_host.received.count) == g_read {
-		if deadline_us != 0 && proto.now_us() >= deadline_us {
+		if deadline_us != 0 && ipc.now_us() >= deadline_us {
 			return
 		}
 		wait(deadline_us)
 	}
-	return g_host.received_data.bytes[g_read % proto.HOST_BYTES], true
+	return g_host.received_data.bytes[g_read % ipc.HOST_BYTES], true
 }
 
 host_byte_take :: proc "contextless" () {
@@ -194,7 +194,7 @@ frame_read :: proc "contextless" () -> []u8 {
 host_put :: proc "contextless" (bytes: []u8) {
 	for done := 0; done < len(bytes) && !g_lost; {
 		if g_unpaid == CREDIT_BYTES {
-			c, ok := host_byte(proto.now_us() + CREDIT_US)
+			c, ok := host_byte(ipc.now_us() + CREDIT_US)
 			if !ok || c != '\n' {
 				g_lost = true
 				return
@@ -202,12 +202,12 @@ host_put :: proc "contextless" (bytes: []u8) {
 			host_byte_take()
 			g_unpaid = 0
 		}
-		room := proto.HOST_BYTES - int(g_sent - intrinsics.atomic_load(&g_host.sent_read.count))
+		room := ipc.HOST_BYTES - int(g_sent - intrinsics.atomic_load(&g_host.sent_read.count))
 		if room <= 0 {
 			wait()
 			continue
 		}
-		at := int(g_sent % proto.HOST_BYTES)
+		at := int(g_sent % ipc.HOST_BYTES)
 		most := min(len(bytes) - done, room, CREDIT_BYTES - g_unpaid)
 		n := copy(g_host.sent_data.bytes[at:], bytes[done:][:most])
 		done += n

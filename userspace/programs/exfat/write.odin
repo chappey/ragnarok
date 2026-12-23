@@ -1,7 +1,7 @@
 package exfat
 
+import "lib:ipc"
 import "lib:math"
-import "lib:proto"
 import "lib:time"
 
 /*
@@ -10,7 +10,7 @@ change to them, and only then are the clusters of an older file of that name fre
 us in between, the name has all of the old contents or all of the new. Services 3.4
 */
 
-BITMAP_AT :: proto.FILE_BYTES + 2 * proto.SECTOR_BYTES_MOST
+BITMAP_AT :: ipc.FILE_BYTES + 2 * ipc.SECTOR_BYTES_MOST
 SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
 
 g_new: struct {
@@ -34,7 +34,7 @@ g_new: struct {
 
 // Finds what a change is about: the directory, and what `path` names in it if that is there. Every
 // change begins here, and there is one at a time.
-change_find :: proc "contextless" (path: string) -> proto.Fs_Error {
+change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
 	if n.open {
 		return .Busy
@@ -58,7 +58,7 @@ change_find :: proc "contextless" (path: string) -> proto.Fs_Error {
 }
 
 // Looks for a name in the directory of the change.
-change_name :: proc "contextless" (name: string) -> proto.Fs_Error {
+change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 	n := &g_new
 	n.exists = false
 	ok: bool
@@ -92,7 +92,7 @@ name_entries :: proc "contextless" () -> int {
 }
 
 // Begins a file at `path`, which replaces one that is there.
-create :: proc "contextless" (path: string) -> proto.Fs_Error {
+create :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -115,13 +115,13 @@ create :: proc "contextless" (path: string) -> proto.Fs_Error {
 }
 
 // Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
-append_chunk :: proc "contextless" (count: int) -> proto.Fs_Error {
+append_chunk :: proc "contextless" (count: int) -> ipc.Fs_Error {
 	n, v := &g_new, &g_volume
-	if !n.open || count > proto.FILE_BYTES || n.size % proto.FILE_BYTES != 0 {
+	if !n.open || count > ipc.FILE_BYTES || n.size % ipc.FILE_BYTES != 0 {
 		return .Refused
 	}
 	sector := int(v.sector_size)
-	bytes_clear(s.data.bytes[count:min(math.ceil_div(count, sector) * sector, proto.FILE_BYTES)])
+	bytes_clear(s.data.bytes[count:min(math.ceil_div(count, sector) * sector, ipc.FILE_BYTES)])
 	for done := 0; done < count; {
 		within := n.size % u64(v.cluster_bytes)
 		if within == 0 {
@@ -170,7 +170,7 @@ finish :: proc "contextless" (keep: bool) -> bool {
 // Asks for whole sectors to be written from `from` in the memory it shares with the disk.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return proto.block_move(.Write, first * u64(per), count * per, from)
+	return ipc.block_move(.Write, first * u64(per), count * per, from)
 }
 
 // Returns once what was written so far would survive a power cut.
@@ -250,7 +250,7 @@ bitmap_byte :: proc "contextless" (cluster: u32) -> (byte: ^u8, ok: bool) {
 	return &s.data.bytes[BITMAP_AT + int(offset % u64(g_volume.sector_size))], true
 }
 
-cluster_take :: proc "contextless" () -> (cluster: u32, error: proto.Fs_Error) {
+cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 	n, v := &g_new, &g_volume
 	for tried := u32(0); tried < v.clusters; {
 		cluster = n.next
@@ -314,7 +314,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 }
 
 // Finds unused entries in a row for a new set. The directory grows if it has to.
-room_find :: proc "contextless" () -> proto.Fs_Error {
+room_find :: proc "contextless" () -> ipc.Fs_Error {
 	n, v := &g_new, &g_volume
 	run := 0
 	ended := false
@@ -368,7 +368,7 @@ end_move :: proc "contextless" (offset: u64) -> bool {
 
 // Adds a cluster of zeroes to the directory, `end` bytes long until now, and leaves the first sector
 // of it at SECTOR_AT. All but the root have their length in their own entry set, which changes last.
-parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
+parent_grow :: proc "contextless" (end: u64) -> ipc.Fs_Error {
 	n, v := &g_new, &g_volume
 	p := &n.parent
 	if end >= DIR_BYTES_MOST {
@@ -407,7 +407,7 @@ parent_grow :: proc "contextless" (end: u64) -> proto.Fs_Error {
 		if !set_write(n.above, set) {
 			return .Broken
 		}
-		bytes_clear(s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST])
+		bytes_clear(s.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
 	}
 	return .None
 }
@@ -422,7 +422,7 @@ chain_make :: proc "contextless" (f: ^File, clusters: u32) -> bool {
 }
 
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
-	bytes_clear(s.data.bytes[SECTOR_AT:][:proto.SECTOR_BYTES_MOST])
+	bytes_clear(s.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
 	for i in 0 ..< u64(g_volume.cluster_bytes / g_volume.sector_size) {
 		sectors_write(cluster_sector(cluster) + i, 1, SECTOR_AT) or_return
 	}
@@ -537,7 +537,7 @@ file_name :: proc "contextless" () -> bool {
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
 date :: proc "contextless" () -> u32 {
-	d := time.date(proto.now_unix())
+	d := time.date(ipc.now_unix())
 	return (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
 }
 

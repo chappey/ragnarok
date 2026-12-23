@@ -1,7 +1,7 @@
 package tools
 
 import "lib:diff"
-import "lib:proto"
+import "lib:ipc"
 
 // Differences between texts, and what applies them. Services 7.8, 26
 
@@ -11,7 +11,7 @@ TEXT_LINES_MOST  :: 1 << 20 // our choice: the same
 STEPS_MOST       :: 1 << 29 // our choice: about two seconds
 
 diff_texts :: proc "contextless" () {
-	@(static) names: [2][proto.TITLE_BYTES_MOST]u8
+	@(static) names: [2][ipc.TITLE_BYTES_MOST]u8
 	bytes := g.work[REST_AT:] // enough for most
 	bytes_all, lines_all := 0, 0
 	texts: [2]diff.Text
@@ -24,7 +24,7 @@ diff_texts :: proc "contextless" () {
 		count := 0
 		for {
 			if count == len(bytes) {
-				more := proto.memory_new(TEXTS_BYTES_MOST + 1)[:TEXTS_BYTES_MOST + 1] // so that a byte too many is seen
+				more := ipc.memory_new(TEXTS_BYTES_MOST + 1)[:TEXTS_BYTES_MOST + 1] // so that a byte too many is seen
 				copy(more, bytes)
 				bytes = more
 			}
@@ -51,10 +51,10 @@ diff_texts :: proc "contextless" () {
 		if lines_all += count; lines_all > TEXT_LINES_MOST {
 			fail("both texts together have more than a million lines")
 		}
-		text, _ = diff.text_split(text.bytes, ([^]diff.Line)(proto.memory_new(count * size_of(diff.Line)))[:count])
+		text, _ = diff.text_split(text.bytes, ([^]diff.Line)(ipc.memory_new(count * size_of(diff.Line)))[:count])
 	}
 	count := diff.work_count(old, new)
-	work := ([^]i32)(proto.memory_new(count * size_of(i32)))[:count]
+	work := ([^]i32)(ipc.memory_new(count * size_of(i32)))[:count]
 	diff.compare(old, new, work, STEPS_MOST)
 	diff.unified_write(old, new, titles[0], titles[1], put_bytes)
 	finish(code = 1)
@@ -66,9 +66,9 @@ patch :: proc "contextless" () {
 	if !file_next() {
 		fail("there is no patch")
 	}
-	error := proto.fs_call(f, .Open)
+	error := ipc.fs_call(f, .Open)
 	if error != .None && error != .Not_Found {
-		fail(name, ": ", proto.fs_error_text(error))
+		fail(name, ": ", ipc.fs_error_text(error))
 	}
 	if error == .None && bool(f.channel.is_directory) {
 		fail("a folder: ", name)
@@ -79,8 +79,8 @@ patch :: proc "contextless" () {
 	if report.problem != "" {
 		save_forget()
 		digits: [2][20]u8
-		fail(name, ": ", report.problem if g_old.problem == "" else g_old.problem, ", at line ", proto.format_u64(&digits[0], u64(report.patch_line)),
-		     " of the patch and ", proto.format_u64(&digits[1], u64(report.line)), " of the text. Nothing was changed")
+		fail(name, ": ", report.problem if g_old.problem == "" else g_old.problem, ", at line ", ipc.format_u64(&digits[0], u64(report.patch_line)),
+		     " of the patch and ", ipc.format_u64(&digits[1], u64(report.line)), " of the text. Nothing was changed")
 	}
 	if report.places == 0 {
 		save_forget()
@@ -129,9 +129,9 @@ old_line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
 			o.problem = "a line is longer than 1 MiB"
 			return
 		}
-		data, error := proto.fs_read(&g_given[0], o.offset, min(len(o.bytes) - o.to, proto.FILE_BYTES))
+		data, error := ipc.fs_read(&g_given[0], o.offset, min(len(o.bytes) - o.to, ipc.FILE_BYTES))
 		if error != .None || len(data) == 0 {
-			o.problem = proto.fs_error_text(error if error != .None else .Broken)
+			o.problem = ipc.fs_error_text(error if error != .None else .Broken)
 			return
 		}
 		o.to += copy(o.bytes[o.to:], data)

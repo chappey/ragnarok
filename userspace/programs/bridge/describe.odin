@@ -1,18 +1,18 @@
 package bridge
 
+import "lib:ipc"
 import "lib:json"
-import "lib:proto"
 import "lib:tool"
 
 // All that somebody needs to know who has never seen this system. It comes from the registry, so it is
 // always what the prompt has as well. Services 22, 24.4
 
 describe :: proc "contextless" (_: []json.Value) -> bool {
-	proto.telemetry_refresh(g_telemetry)
+	ipc.telemetry_refresh(g_telemetry)
 	w := &g_out
 	result_begin()
 	text_put("os", "Ragnarok")
-	text_put("version", proto.VERSION)
+	text_put("version", ipc.VERSION)
 
 	json.name(w, "methods")
 	json.array_begin(w)
@@ -76,7 +76,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 	json.name(w, "volumes")
 	json.array_begin(w)
 	for f in g_files {
-		if f.channel == nil || f.volume >= proto.PARTITIONS_MOST {
+		if f.channel == nil || f.volume >= ipc.PARTITIONS_MOST {
 			continue
 		}
 		p := g_telemetry.partitions[f.volume]
@@ -86,7 +86,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 		}
 		number: [20]u8
 		path: [24]u8
-		n := copy(path[:], proto.format_u64(&number, u64(f.volume)))
+		n := copy(path[:], ipc.format_u64(&number, u64(f.volume)))
 		n += copy(path[n:], ":/")
 		json.object_begin(w)
 		text_put("path", string(path[:n]))

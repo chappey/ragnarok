@@ -6,9 +6,9 @@ import "lib:app"
 import "lib:draw"
 import "lib:font"
 import "lib:image"
+import "lib:ipc"
 import "lib:keys"
 import "lib:math"
-import "lib:proto"
 import "lib:theme"
 
 ONE          :: 1 << 16 // zoom 1:1, in 16.16
@@ -33,7 +33,7 @@ g_dragging: bool
 g_columns: [SCREEN_MOST][SAMPLES_MOST]i32 // the source columns of each screen column
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "imgview")
 	g_refused = "Loading"
 	window_draw()
@@ -86,7 +86,7 @@ picture_load :: proc "contextless" () -> string {
 loading_check :: proc "contextless" () {
 	for _, key in app.next() {
 		if key == 'q' || key == keys.ESCAPE {
-			proto.exit()
+			ipc.exit()
 		}
 	}
 }
@@ -95,7 +95,7 @@ key_take :: proc "contextless" (key: u8) {
 	middle_x, middle_y := g_view_width / 2, g_view_height / 2
 	step_x, step_y := max(g_view_width / 8, 1), max(g_view_height / 8, 1)
 	switch key {
-	case 'q', keys.ESCAPE: proto.exit()
+	case 'q', keys.ESCAPE: ipc.exit()
 	case '+':              zoom_step(true, middle_x, middle_y)
 	case '-':              zoom_step(false, middle_x, middle_y)
 	case '=', '1':         zoom_set(ONE, middle_x, middle_y)
@@ -227,7 +227,7 @@ window_draw :: proc "contextless" () {
 			status_draw()
 		}
 	}
-	proto.window_show(0, height)
+	ipc.window_show(0, height)
 }
 
 // The size and kind of the picture, the zoom, and what is wrong with the file.

@@ -7,8 +7,8 @@ package app
 
 import "lib:draw"
 import "lib:font"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:sys"
 import "lib:theme"
 import "lib:ui"
@@ -17,63 +17,63 @@ FOLDERS_MOST :: 9 // our choice: files and folders that a program was given
 
 // A file or folder that this program was given, in the order of its arguments.
 Folder :: struct {
-	using files: proto.Files,
-	root:        [proto.PATH_BYTES_MOST]u8, // where it is on its volume, without a slash in front
+	using files: ipc.Files,
+	root:        [ipc.PATH_BYTES_MOST]u8, // where it is on its volume, without a slash in front
 	root_count:  int,
 }
 
 g_folders: [FOLDERS_MOST]Folder
 g_folder_count: int
-g_sound: ^proto.Audio_Stream // nil: this program has none, or the machine
+g_sound: ^ipc.Audio_Stream // nil: this program has none, or the machine
 g_sound_peer: sys.Handle
 g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
-g_trouble: [proto.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
+g_trouble: [ipc.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
 g_trouble_count: int
 @(private)
 g_typing: keys.State
 @(private)
 g_new: bool
 @(private)
-g_back: proto.Buffer // a picture before it is shown
+g_back: ipc.Buffer // a picture before it is shown
 @(private)
 g_began_us: u64 // the picture
 
 // The first thing in program_main. Without a window the program ends here.
-open :: proc "contextless" (start: ^proto.Start, title: string) {
-	proto.start_open(start)
+open :: proc "contextless" (start: ^ipc.Start, title: string) {
+	ipc.start_open(start)
 	messages_read()
-	if proto.g_window == nil {
-		proto.exit("It needs a window")
+	if ipc.g_window == nil {
+		ipc.exit("It needs a window")
 	}
-	for proto.g_window.text_size == 0 { // until it has a place on the screen
-		proto.wake_wait()
+	for ipc.g_window.text_size == 0 { // until it has a place on the screen
+		ipc.wake_wait()
 	}
 	g_grid.padding = theme.PADDING
-	if !font.text_open(&g_grid.renderer, proto.font_map(), proto.window_text_size()) {
-		proto.exit("There is no font")
+	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
+		ipc.exit("There is no font")
 	}
-	proto.window_title(title)
+	ipc.window_title(title)
 }
 
 @(private)
 messages_read :: proc "contextless" () {
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		if m.kind == .Ended && m.failed {
-			g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+			g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
 		}
 		if m.kind != .Connect {
 			continue
 		}
 		#partial switch m.service {
-		case .Window: proto.window_open(m)
-		case .Audio:  g_sound, g_sound_peer = proto.connect(proto.Audio_Stream, m), m.peer
+		case .Window: ipc.window_open(m)
+		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Files:
 			if g_folder_count < len(g_folders) {
 				f := &g_folders[g_folder_count]
-				f.files = proto.files_open(m)
-				f.root_count = copy(f.root[:], m.text[:min(m.text_count, proto.PATH_BYTES_MOST)])
+				f.files = ipc.files_open(m)
+				f.root_count = copy(f.root[:], m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
 				g_folder_count += 1
 			}
 		}
@@ -82,16 +82,16 @@ messages_read :: proc "contextless" () {
 
 // What the user did, until there is no more: an event, and the text of the key if it was one. A key that
 // repeats comes as an event of the kind None. The program ends here if the user closes the window.
-next :: proc "contextless" () -> (event: proto.Event, key: u8, ok: bool) {
-	event, ok = proto.event_pop(&proto.g_window.events)
+next :: proc "contextless" () -> (event: ipc.Event, key: u8, ok: bool) {
+	event, ok = ipc.event_pop(&ipc.g_window.events)
 	if !ok {
-		key = keys.text_repeat(&g_typing, proto.now_us())
+		key = keys.text_repeat(&g_typing, ipc.now_us())
 		return event, key, key != 0
 	}
 	#partial switch event.kind {
-	case .Key:   key = keys.text(&g_typing, event.code, event.down, proto.now_us())
+	case .Key:   key = keys.text(&g_typing, event.code, event.down, ipc.now_us())
 	case .Blur:  keys.release(&g_typing)
-	case .Close: proto.exit()
+	case .Close: ipc.exit()
 	}
 	return
 }
@@ -102,17 +102,17 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 	if deadline_us != 0 && (until == 0 || deadline_us < until) {
 		until = deadline_us
 	}
-	proto.wake_wait(until)
+	ipc.wake_wait(until)
 }
 
 // Begins a picture with an empty grid. False if there is nothing to draw on yet: wait.
 begin :: proc "contextless" (ground := theme.BG) -> bool {
-	g_began_us = proto.now_us()
+	g_began_us = ipc.now_us()
 	messages_read()
-	width, height, new := proto.window_resize() or_return
-	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
+	width, height, new := ipc.window_resize() or_return
+	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
 	if new || g_grid.columns == 0 {
-		font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
+		font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
 		font.grid_resize(&g_grid, g_target, ground)
 		g_new = true
 	}
@@ -132,22 +132,22 @@ end :: proc "contextless" () {
 @(private)
 show :: proc "contextless" (top, end: int) {
 	if end > 0 {
-		proto.window_drawn(g_began_us, end - top)
-		proto.window_show(top, end)
+		ipc.window_drawn(g_began_us, end - top)
+		ipc.window_show(top, end)
 	}
 }
 
 // Begins a picture made of the parts in lib:ui, instead of a grid. False if there is nothing to draw on
 // yet. The whole of it has to be drawn, but nobody sees it before frame_end.
 frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
-	g_began_us = proto.now_us()
+	g_began_us = ipc.now_us()
 	messages_read()
-	width, height, new := proto.window_resize() or_return
-	font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
+	width, height, new := ipc.window_resize() or_return
+	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
 	g_new |= new
-	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
+	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
 	meanwhile()
-	proto.buffer_fit(&g_back, width * height)
+	ipc.buffer_fit(&g_back, width * height)
 	meanwhile()
 	back := draw.surface(g_back.pixels, width, width, height)
 	draw.fill(back, back.clip, theme.BG)
@@ -200,11 +200,11 @@ put :: proc "contextless" (cells: []font.Cell, column: int, text: string, color 
 
 put_number :: proc "contextless" (cells: []font.Cell, column: int, value: u64, width := 0, color := theme.FG) -> int {
 	buffer: [20]u8
-	digits := proto.format_u64(&buffer, value)
+	digits := ipc.format_u64(&buffer, value)
 	return font.grid_put(cells, column + max(width - len(digits), 0), digits, color)
 }
 
 // The cell of the grid at a place in the window, as an event has it.
-cell_at :: proc "contextless" (event: proto.Event) -> (column, row: int) {
+cell_at :: proc "contextless" (event: ipc.Event) -> (column, row: int) {
 	return (int(event.x) - g_grid.padding) / max(g_grid.width, 1), (int(event.y) - g_grid.padding) / max(g_grid.height, 1)
 }

@@ -2,8 +2,8 @@ package init
 
 import "base:intrinsics"
 import "lib:crypto/lms"
+import "lib:ipc"
 import "lib:manifest"
-import "lib:proto"
 import "lib:sys"
 
 // The volume that the system is on. It is the one with a list of files that whoever built this kernel has
@@ -15,8 +15,8 @@ g_key := #load("../../../build/lms.pub")
 
 g_boot: int // the volume of the system, or -1
 g_signed: []manifest.Entry // in memory of its own
-g_load_error: proto.Fs_Error // why the last file_load or image_named has failed
-g_looked_at: [proto.PARTITIONS_MOST]u32 // the serial of each partition that was no use while we had no system
+g_load_error: ipc.Fs_Error // why the last file_load or image_named has failed
+g_looked_at: [ipc.PARTITIONS_MOST]u32 // the serial of each partition that was no use while we had no system
 
 // Whether the system is on this volume. Before anything is loaded from there.
 system_open :: proc "contextless" (volume: int) -> bool {
@@ -53,12 +53,12 @@ serial_write :: proc "contextless" (parts: ..string) {
 	if error != .None {
 		return
 	}
-	serial := (^proto.Serial)(at)
+	serial := (^ipc.Serial)(at)
 	count := serial.put.count
-	put :: proc "contextless" (serial: ^proto.Serial, count: ^u64, text: string) {
+	put :: proc "contextless" (serial: ^ipc.Serial, count: ^u64, text: string) {
 		for c in transmute([]u8)text {
-			if count^ - intrinsics.atomic_load(&serial.put_read.count) < proto.SERIAL_BYTES { // or it is lost
-				serial.put_bytes[count^ % proto.SERIAL_BYTES] = c
+			if count^ - intrinsics.atomic_load(&serial.put_read.count) < ipc.SERIAL_BYTES { // or it is lost
+				serial.put_bytes[count^ % ipc.SERIAL_BYTES] = c
 				count^ += 1
 			}
 		}
@@ -68,6 +68,6 @@ serial_write :: proc "contextless" (parts: ..string) {
 	}
 	put(serial, &count, "\r\n")
 	intrinsics.atomic_store(&serial.put.count, count)
-	sys.region_unmap(at, size_of(proto.Serial) / sys.PAGE_BYTES)
+	sys.region_unmap(at, size_of(ipc.Serial) / sys.PAGE_BYTES)
 	sys.event_raise(s.serial.notify)
 }

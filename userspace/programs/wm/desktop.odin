@@ -1,25 +1,25 @@
 package wm
 
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 
 // Tells whoever drives the desktop from outside what windows there are, and wakes them. There is nobody unless
 // the machine has a channel to its host (Services 24.6). What the pictures cost is told to whoever has the
 // telemetry, and wakes nobody: the telling should not change what is measured. Services 5.14
 
-g_desktop: ^proto.Desktop // nil: nobody wants to know
+g_desktop: ^ipc.Desktop // nil: nobody wants to know
 g_desktop_peer: sys.Handle
-g_desktop_told: proto.Desktop_State
-g_counters: ^proto.Desktop // nil: there was no memory for it
-g_counted: proto.Desktop_State // but for the windows, which are made anew
+g_desktop_told: ipc.Desktop_State
+g_counters: ^ipc.Desktop // nil: there was no memory for it
+g_counted: ipc.Desktop_State // but for the windows, which are made anew
 g_counters_new: bool
 
 desktop_tell :: proc "contextless" () {
 	if g_desktop == nil && !g_counters_new {
 		return
 	}
-	#assert(proto.DESKTOP_WINDOWS == WINDOWS && u32(proto.Workspace.Scratchpad) == SCRATCH && u32(proto.Workspace.Minimized) == MINIMIZED)
-	@(static) now: proto.Desktop_State
+	#assert(ipc.DESKTOP_WINDOWS == WINDOWS && u32(ipc.Workspace.Scratchpad) == SCRATCH && u32(ipc.Workspace.Minimized) == MINIMIZED)
+	@(static) now: ipc.Desktop_State
 	now = {width = u32(g_screen.w), height = u32(g_screen.h)}
 	for w, i in g_windows {
 		if w.shared == nil {
@@ -30,7 +30,7 @@ desktop_tell :: proc "contextless" () {
 		now.count += 1
 		to^ = {
 			id        = w.id,
-			workspace = .Overlay if i == g_overlay else proto.Workspace(g_where[i]),
+			workspace = .Overlay if i == g_overlay else ipc.Workspace(g_where[i]),
 			focused   = i == key_window(),
 			x         = i32(r.x),
 			y         = i32(r.y),
@@ -46,7 +46,7 @@ desktop_tell :: proc "contextless" () {
 	}
 	if g_desktop != nil && now != g_desktop_told {
 		g_desktop_told = now
-		proto.desktop_write(g_desktop, &now)
+		ipc.desktop_write(g_desktop, &now)
 		sys.event_raise(g_desktop_peer)
 	}
 	if g_counters != nil && g_counters_new {
@@ -62,6 +62,6 @@ desktop_tell :: proc "contextless" () {
 				at += 1
 			}
 		}
-		proto.desktop_write(g_counters, c)
+		ipc.desktop_write(g_counters, c)
 	}
 }

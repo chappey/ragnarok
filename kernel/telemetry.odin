@@ -8,15 +8,15 @@ import "kernel:log"
 import "kernel:memory"
 import "kernel:pci"
 import "kernel:thread"
-import "lib:proto"
+import "lib:ipc"
 
 // What the kernel knows of the machine, written down whenever somebody asks for it. Only to be read.
 
-g_telemetry:        ^proto.Telemetry
+g_telemetry:        ^ipc.Telemetry
 g_telemetry_notify: thread.Event
 
-telemetry_start :: proc "contextless" () -> ^proto.Telemetry {
-	g_telemetry = shared_new(proto.Telemetry)
+telemetry_start :: proc "contextless" () -> ^ipc.Telemetry {
+	g_telemetry = shared_new(ipc.Telemetry)
 	telemetry_fill()
 	return g_telemetry
 }
@@ -31,7 +31,7 @@ telemetry_fill :: proc "contextless" () {
 	idle := u64(0)
 	for &row, i in t.threads {
 		info := thread.info(i + 1)
-		row = {name_of(info.name), proto.Thread_State(info.state), info.core, info.ran_us}
+		row = {name_of(info.name), ipc.Thread_State(info.state), info.core, info.ran_us}
 		if i < len(interrupt.g_cores) {
 			idle += info.ran_us
 		}
@@ -82,8 +82,8 @@ telemetry_fill :: proc "contextless" () {
 	intrinsics.atomic_add(&t.version, 1)
 }
 
-name_of :: proc "contextless" (text: string) -> (name: proto.Name) {
+name_of :: proc "contextless" (text: string) -> (name: ipc.Name) {
 	copy(name[:len(name) - 1], text)
 	return
 }
-#assert(int(max(thread.State)) == int(max(proto.Thread_State)) && proto.DISKS_MOST == block.DISKS_MOST)
+#assert(int(max(thread.State)) == int(max(ipc.Thread_State)) && ipc.DISKS_MOST == block.DISKS_MOST)

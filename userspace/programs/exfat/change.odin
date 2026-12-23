@@ -1,11 +1,11 @@
 package exfat
 
-import "lib:proto"
+import "lib:ipc"
 
 // Changes to directories. As with files, a power cut never loses what was not to go. Services 3.4
 
 // Removes a file or an empty directory.
-remove :: proc "contextless" (path: string) -> proto.Fs_Error {
+remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -26,7 +26,7 @@ remove :: proc "contextless" (path: string) -> proto.Fs_Error {
 }
 
 // Gives a file or directory another name in the same directory. For a moment it has both.
-rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
+rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error
@@ -76,7 +76,7 @@ rename :: proc "contextless" (path, name: string) -> proto.Fs_Error {
 	return .None if set_write(n.slot, set) && set_remove(old) && change_end() else .Broken
 }
 
-make_directory :: proc "contextless" (path: string) -> proto.Fs_Error {
+make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
 	if error := change_find(path); error != .None {
 		return error

@@ -1,8 +1,8 @@
 package terminal
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:line"
-import "lib:proto"
 import "lib:sys"
 import "lib:tool"
 
@@ -20,11 +20,11 @@ Stage :: struct {
 	ended: bool,
 }
 
-g_stages: [proto.STAGES_MOST]Stage // those that are programs
+g_stages: [ipc.STAGES_MOST]Stage // those that are programs
 g_stage_count: int
 g_run_id: u32
 g_code: u32 // that the last of them left
-g_feed, g_drain: proto.Pipe_End // to the first and from the last of them
+g_feed, g_drain: ipc.Pipe_End // to the first and from the last of them
 
 // Our own counts, as a program can write what it likes into its pipes.
 g_file: u32 // that the first one is fed
@@ -39,7 +39,7 @@ OF_APP :: " opens a window, so it cannot be a part of a line with | or >\n"
 
 execute :: proc "contextless" (typed: string) {
 	g_failed, g_cancelled = false, false
-	stages: [proto.STAGES_MOST][]string
+	stages: [ipc.STAGES_MOST][]string
 	if count, into, ok := line_split(typed, &stages); ok && count > 0 {
 		line_run(stages[:count], into)
 	}
@@ -95,7 +95,7 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 }
 
 // Takes a line apart into words, without the quotes around some of them, and those into stages.
-line_split :: proc "contextless" (typed: string, stages: ^[proto.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
+line_split :: proc "contextless" (typed: string, stages: ^[ipc.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
 	@(static) bytes: [line.BYTES_MOST]u8
 	used, start, words, first := 0, 0, 0, 0
 	quote := u8(0)
@@ -158,7 +158,7 @@ line_split :: proc "contextless" (typed: string, stages: ^[proto.STAGES_MOST][]s
 stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -> bool {
 	g_stage_count, g_code = 0, 0
 	g_names = false
-	proto.run_begin({.Pipes})
+	ipc.run_begin({.Pipes})
 	for words, number in programs {
 		id, known := tool.tool_find(words[0])
 		if known && g_runners[id] == nil && (number == 0 && reads_files || tool.reads_input(&tool.tools[id])) {
@@ -184,19 +184,19 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 		if number == len(programs) - 1 {
 			highlight_begin(id if known else .Help, words, g_names && number == 0)
 		}
-		proto.run_end()
+		ipc.run_end()
 		g_stages[number] = {words = words}
 		g_stage_count += 1
 	}
 	return true
 }
-#assert(line.BYTES_MOST + WORDS_MOST + 8 * proto.STAGES_MOST <= proto.ARGS_BYTES_MOST)
+#assert(line.BYTES_MOST + WORDS_MOST + 8 * ipc.STAGES_MOST <= ipc.ARGS_BYTES_MOST)
 
 // Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
 // hear of those that it is fed.
 tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_files: bool) -> bool {
-	proto.run_add("tools")
-	proto.run_add(entry.name)
+	ipc.run_add("tools")
+	ipc.run_add(entry.name)
 	paths := 0
 	reader := tool.Reader{entry = entry}
 	within, known := false, true
@@ -246,12 +246,12 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 // Starts them, each between its neighbors.
 stages_begin :: proc "contextless" () -> bool {
 	g_file, g_fed, g_told = 0, 0, 0
-	error := proto.request(.Run)
+	error := ipc.request(.Run)
 	if error != .None {
 		g_stage_count = 0
-		return error_write("It cannot be started: ", proto.fs_error_text(error), "\n")
+		return error_write("It cannot be started: ", ipc.fs_error_text(error), "\n")
 	}
-	g_run_id = proto.g_start.request.id
+	g_run_id = ipc.g_start.request.id
 	collect()
 	if g_feed.pipe == nil || g_drain.pipe == nil {
 		return error_write("There is no room for the pipes\n")
@@ -260,7 +260,7 @@ stages_begin :: proc "contextless" () -> bool {
 	return true
 }
 
-stage_ended :: proc "contextless" (m: ^proto.Message) {
+stage_ended :: proc "contextless" (m: ^ipc.Message) {
 	if int(m.stage) >= g_stage_count {
 		return
 	}
@@ -271,7 +271,7 @@ stage_ended :: proc "contextless" (m: ^proto.Message) {
 	}
 	if m.text_count > 0 && !g_cancelled && !g_stopping {
 		show_puts(stage.words[0], ": ")
-		show_text(m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+		show_text(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
 		show_puts("\n")
 	}
 	g_failed |= bool(m.failed)
@@ -299,8 +299,8 @@ stages_end :: proc "contextless" () {
 	for g_run_id != 0 && running() {
 		if (g_failed || g_cancelled || g_result_full) && !g_stopping {
 			g_stopping = true
-			proto.g_start.request.id = g_run_id
-			proto.request(.Stop)
+			ipc.g_start.request.id = g_run_id
+			ipc.request(.Stop)
 		}
 		if !drain() {
 			wait()
@@ -310,8 +310,8 @@ stages_end :: proc "contextless" () {
 	highlight_end()
 	g_stopping = false
 	g_stage_count, g_run_id = 0, 0
-	proto.pipe_close(&g_feed)
-	proto.pipe_close(&g_drain)
+	ipc.pipe_close(&g_feed)
+	ipc.pipe_close(&g_drain)
 }
 
 // True if whatever feeds the line can stop: it failed, was cancelled, or nobody wants more.
@@ -354,7 +354,7 @@ file_begin :: proc "contextless" (name: string) -> bool {
 	}
 	// What it did not read of that one is dropped.
 	read := intrinsics.atomic_load(&p.read)
-	if g_fed - read > proto.PIPE_BYTES {
+	if g_fed - read > ipc.PIPE_BYTES {
 		return protocol_invalid(0)
 	}
 	g_fed, g_told = read, read
@@ -390,11 +390,11 @@ feed :: proc "contextless" (data: []u8) -> bool {
 			return false
 		}
 		used := g_fed - intrinsics.atomic_load(&p.read)
-		if used > proto.PIPE_BYTES {
+		if used > ipc.PIPE_BYTES {
 			return protocol_invalid(0)
 		}
-		at := int(g_fed % proto.PIPE_BYTES)
-		count := copy(p.data.bytes[at:min(at + proto.PIPE_BYTES - int(used), proto.PIPE_BYTES)], data[done:])
+		at := int(g_fed % ipc.PIPE_BYTES)
+		count := copy(p.data.bytes[at:min(at + ipc.PIPE_BYTES - int(used), ipc.PIPE_BYTES)], data[done:])
 		done += count
 		g_fed += u64(count)
 		if g_fed - g_told >= FEED_BYTES || (count == 0 && g_fed != g_told) {
@@ -417,7 +417,7 @@ drain :: proc "contextless" () -> (moved: bool) {
 		if g_drain.pipe == nil || g_cancelled {
 			break
 		}
-		data, ok := proto.pipe_look(&g_drain)
+		data, ok := ipc.pipe_look(&g_drain)
 		if !ok {
 			return protocol_invalid(g_stage_count - 1)
 		}
@@ -431,7 +431,7 @@ drain :: proc "contextless" () -> (moved: bool) {
 		} else {
 			highlight_show(data)
 		}
-		proto.pipe_take(&g_drain, len(data))
+		ipc.pipe_take(&g_drain, len(data))
 		collect()
 		moved = true
 	}

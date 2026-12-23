@@ -2,7 +2,7 @@ package edit
 
 import "base:intrinsics"
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 
 /*
 The text: bytes in a row, moved on every edit. That is one short copy even for the largest text, and
@@ -34,7 +34,7 @@ g_group: int
 
 // Begins with an empty text.
 text_open :: proc "contextless" () {
-	g_text = proto.memory_new(TEXT_MOST)
+	g_text = ipc.memory_new(TEXT_MOST)
 	g_undo_last = -1
 }
 

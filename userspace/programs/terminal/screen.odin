@@ -4,8 +4,8 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:fmt"
 import "lib:font"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:sys"
 import "lib:theme"
 
@@ -54,14 +54,14 @@ g_result_put: proc "contextless" (data: []u8) // where they do if nothing else i
 
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
-	if !font.text_open(&g_grid.renderer, proto.font_map(), proto.window_text_size()) {
-		proto.exit("There is no font")
+	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
+		ipc.exit("There is no font")
 	}
 	g_line_count = 1
 }
 
 screen_clear :: proc "contextless" () {
-	if proto.g_window == nil {
+	if ipc.g_window == nil {
 		show_puts("\x1B[2J\x1B[H") // ECMA-48, 8.3.39 and 8.3.21
 		return
 	}
@@ -108,7 +108,7 @@ out_text :: proc "contextless" (text: []u8) {
 
 out_u64 :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	text := proto.format_u64(&buffer, value)
+	text := ipc.format_u64(&buffer, value)
 	for _ in len(text) ..< width {
 		out_putc(' ')
 	}
@@ -140,7 +140,7 @@ show_putc :: proc "contextless" (c: u8) {
 		serial_put(c)
 		sys.event_raise(g_serial_notify)
 	}
-	if proto.g_window != nil {
+	if ipc.g_window != nil {
 		show_glyph(rune(c))
 	}
 	note_put(c)
@@ -148,11 +148,11 @@ show_putc :: proc "contextless" (c: u8) {
 
 serial_put :: proc "contextless" (c: u8) {
 	s := g_serial
-	for s.put.count - intrinsics.atomic_load(&s.put_read.count) >= proto.SERIAL_BYTES {
+	for s.put.count - intrinsics.atomic_load(&s.put_read.count) >= ipc.SERIAL_BYTES {
 		sys.event_raise(g_serial_notify)
-		proto.wake_wait()
+		ipc.wake_wait()
 	}
-	s.put_bytes[s.put.count % proto.SERIAL_BYTES] = c
+	s.put_bytes[s.put.count % ipc.SERIAL_BYTES] = c
 	intrinsics.atomic_store(&s.put.count, s.put.count + 1)
 }
 
@@ -206,14 +206,14 @@ show_text :: proc "contextless" (text: []u8) {
 		case c & 0xC0 == 0x80:
 			partial = partial << 6 | rune(c & 0x3F)
 			more -= 1
-			if more == 0 && proto.g_window != nil {
+			if more == 0 && ipc.g_window != nil {
 				show_glyph(partial if partial >= 0xA0 && partial <= 0x10FFFF else 0xFFFD)
 			}
 			continue
 		case c >= 0xC0:
 			more = 1 if c < 0xE0 else 2 if c < 0xF0 else 3
 			partial = rune(c & (0x3F >> u8(more)))
-			if proto.g_window == nil {
+			if ipc.g_window == nil {
 				show_putc('?')
 			}
 			continue
@@ -254,18 +254,18 @@ page_key :: proc "contextless" (code: u8) {
 }
 
 screen_draw :: proc "contextless" () {
-	if proto.g_window == nil {
+	if ipc.g_window == nil {
 		return
 	}
-	width, height, new, ok := proto.window_resize()
+	width, height, new, ok := ipc.window_resize()
 	if !ok || (!new && !g_changed && g_grid.columns != 0) {
 		return
 	}
 	g_changed = false
-	began := proto.now_us()
-	target := draw.surface(proto.pixels(proto.g_window), width, width, height)
+	began := ipc.now_us()
+	target := draw.surface(ipc.pixels(ipc.g_window), width, width, height)
 	if new || g_grid.columns == 0 {
-		if !font.text_resize(&g_grid.renderer, proto.window_text_size()) {
+		if !font.text_resize(&g_grid.renderer, ipc.window_text_size()) {
 			return
 		}
 		font.grid_resize(&g_grid, target, theme.BG)
@@ -277,8 +277,8 @@ screen_draw :: proc "contextless" () {
 		top, bottom = 0, height
 	}
 	if bottom > 0 {
-		proto.window_drawn(began, bottom - top)
-		proto.window_show(top, bottom)
+		ipc.window_drawn(began, bottom - top)
+		ipc.window_show(top, bottom)
 	}
 }
 
@@ -345,7 +345,7 @@ selection :: proc "contextless" () -> (from, to: u64) {
 }
 
 // Selects with the left button, and copies that once it is let go.
-screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
+screen_drag :: proc "contextless" (event: ipc.Event, down: bool) {
 	if g_grid.columns == 0 { // nothing is on show yet
 		return
 	}
@@ -376,7 +376,7 @@ screen_drag :: proc "contextless" (event: proto.Event, down: bool) {
 
 // Offers what is selected to the clipboard, as far as it is still remembered and has room.
 selection_copy :: proc "contextless" () {
-	@(static) bytes: [proto.CLIP_BYTES_MOST]u8
+	@(static) bytes: [ipc.CLIP_BYTES_MOST]u8
 	count := 0
 	from, to := selection()
 	oldest := g_end - min(g_end, HISTORY)
@@ -387,5 +387,5 @@ selection_copy :: proc "contextless" () {
 		character, length := fmt.utf8_put(g_glyphs[at % HISTORY].character)
 		count += copy(bytes[count:], character[:length])
 	}
-	proto.clip_copy(bytes[:count])
+	ipc.clip_copy(bytes[:count])
 }

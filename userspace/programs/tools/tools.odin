@@ -5,7 +5,7 @@ and each that runs is a program of its own, from bytes to bytes. Services 7
 package tools
 
 import "lib:crypto/hash"
-import "lib:proto"
+import "lib:ipc"
 import "lib:tool"
 
 WORK_BYTES :: 8 * 1024 * 1024 // our choice
@@ -13,28 +13,28 @@ WORK_BYTES :: 8 * 1024 * 1024 // our choice
 g_flags: [128]bool
 g_values: [128]string
 g_words: [2]string
-g_given: [2]proto.Files // files and folders among the words, in that order
+g_given: [2]ipc.Files // files and folders among the words, in that order
 g_usage: [128]u8
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
 	given := 0
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		#partial switch m.service {
-		case .Input:  g.input, g.before = proto.connect(proto.Pipe, m), m.peer
-		case .Output: g.output, g.after = proto.connect(proto.Pipe, m), m.peer
+		case .Input:  g.input, g.before = ipc.connect(ipc.Pipe, m), m.peer
+		case .Output: g.output, g.after = ipc.connect(ipc.Pipe, m), m.peer
 		case .Files:
 			if given < len(g_given) {
-				g_given[given] = proto.files_open(m)
+				g_given[given] = ipc.files_open(m)
 				given += 1
 			}
 		}
 	}
 	if g.input == nil || g.output == nil {
-		proto.exit("It works between two pipes")
+		ipc.exit("It works between two pipes")
 	}
-	g.work = proto.memory_new(WORK_BYTES)[:WORK_BYTES]
+	g.work = ipc.memory_new(WORK_BYTES)[:WORK_BYTES]
 	g.output.file = 1
 	#partial switch args_read() {
 	case .Grep:   grep()
@@ -61,7 +61,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 // the path of something in g_given.
 args_read :: proc "contextless" () -> (id: tool.Id) {
 	at := 0
-	name, _ := proto.arg_next(&at)
+	name, _ := ipc.arg_next(&at)
 	known: bool
 	if id, known = tool.tool_find(name); !known {
 		fail("no such tool")
@@ -70,7 +70,7 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	reader := tool.Reader{entry = entry}
 	option := u8(0)
 	words := 0
-	for word in proto.arg_next(&at) {
+	for word in ipc.arg_next(&at) {
 		kind, _ := tool.word_read(&reader, word)
 		switch kind {
 		case .Value:            g_values[option] = word

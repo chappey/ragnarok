@@ -4,13 +4,13 @@ It has no way to a disk but to ask for blocks of its one partition. Drivers 10
 */
 package fat
 
-import "lib:proto"
+import "lib:ipc"
 
 CLUSTER_BYTES_MOST :: 64 * 1024 // that any system allows. Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
-TABLE_AT  :: proto.FILE_BYTES
-SECTOR_AT :: proto.FILE_BYTES + proto.SECTOR_BYTES_MOST
+TABLE_AT  :: ipc.FILE_BYTES
+SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
 
 // Sector numbers count from the start of the volume, in the volume's sectors.
 Volume :: struct {
@@ -28,37 +28,37 @@ File :: struct {
 	first:        u32, // cluster
 	size:         u32, // bytes; 0 for a directory
 	is_directory: bool,
-	modified:     i64, // as in proto.Fs_Channel; its zone is not on the disk, so it is taken as UTC
+	modified:     i64, // as in ipc.Fs_Channel; its zone is not on the disk, so it is taken as UTC
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
 	at_cluster:   u32, // 0: none
 }
 
-s: ^proto.Block_Channel // the disk, and the memory that everything is read into
+s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
 g_volume: Volume
 g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
 g_entry: Entry
-g_dirs: [proto.CLIENTS_MOST]Dir // what each client has open
+g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
 g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	good := proto.block_open()
-	s = proto.g_block
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	good := ipc.block_open()
+	s = ipc.g_block
 	good = good && volume_open()
 	start.request.error = .None if good else .No_Volume
-	proto.request(.Ready)
+	ipc.request(.Ready)
 	if !good {
-		proto.exit()
+		ipc.exit()
 	}
-	proto.fs_serve(request_handle, proc "contextless" (client: int) {
+	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
 		g_dirs[client] = {}
 	})
 }
 
-// A proto.Fs_Handler.
-request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: proto.Fs_Op, path, name: string) -> proto.Fs_Error {
+// A ipc.Fs_Handler.
+request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	#partial switch op {
 	case .Open:
@@ -84,7 +84,7 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 		c.offset = u64(d.index)
 	case .Read:
 		g_looking = -1
-		count, ok := read(&d.file, c.offset, int(min(c.count, proto.FILE_BYTES)))
+		count, ok := read(&d.file, c.offset, int(min(c.count, ipc.FILE_BYTES)))
 		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))
 		return .None if ok else .Broken
 	case:
@@ -96,11 +96,11 @@ request_handle :: proc "contextless" (client: int, c: ^proto.Fs_Channel, op: pro
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return proto.block_move(.Read, u64(first) * u64(per), count * per, into)
+	return ipc.block_move(.Read, u64(first) * u64(per), count * per, into)
 }
 
 volume_open :: proc "contextless" () -> bool {
-	return s.blocks > 0 && proto.block_move(.Read, 0, 1, SECTOR_AT) && volume_check(&g_volume, (^Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
+	return s.blocks > 0 && ipc.block_move(.Read, 0, 1, SECTOR_AT) && volume_check(&g_volume, (^Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
 }
 
 // Fills in the layout of `v` if every number of the boot sector makes sense.
@@ -114,7 +114,7 @@ volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, block_size: u32
 	total := u64(b.total_sectors_32)
 	fat_sectors := u64(b.fat_sectors_32)
 	data_start := u64(b.reserved_sectors) + u64(b.fats) * fat_sectors
-	ok := sector >= 512 && sector <= proto.SECTOR_BYTES_MOST && sector & (sector - 1) == 0 &&
+	ok := sector >= 512 && sector <= ipc.SECTOR_BYTES_MOST && sector & (sector - 1) == 0 &&
 	      sector >= block_size && sector % block_size == 0 &&
 	      spc != 0 && spc & (spc - 1) == 0 && spc <= CLUSTER_BYTES_MOST / sector &&
 	      b.reserved_sectors != 0 && b.total_sectors_16 == 0 &&

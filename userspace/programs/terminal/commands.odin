@@ -1,7 +1,7 @@
 package terminal
 
 import "base:intrinsics"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 import "lib:tool"
 
@@ -123,7 +123,7 @@ help_entry :: proc "contextless" (name: string) {
 
 // A path, and not a word that was meant as a command.
 is_program :: proc "contextless" (word: string) -> bool {
-	return proto.has(word, '/') || proto.has(word, '.') || proto.has(word, ':')
+	return ipc.has(word, '/') || ipc.has(word, '.') || ipc.has(word, ':')
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.
@@ -138,7 +138,7 @@ run_path :: proc "contextless" (word: string, type := tool.Type.Path) -> bool {
 		folder = bool(c.is_directory)
 	}
 	f, path := files_of(&p)
-	return f != nil && (proto.run_give(f, path, folder) || error_write("That is too long\n"))
+	return f != nil && (ipc.run_give(f, path, folder) || error_write("That is too long\n"))
 }
 
 run_program :: proc "contextless" (word: string) -> bool {
@@ -146,13 +146,13 @@ run_program :: proc "contextless" (word: string) -> bool {
 }
 
 word_add :: proc "contextless" (word: string) -> bool {
-	return proto.run_add(word) || error_write("A program cannot be given an empty word\n" if word == "" else "A program cannot be given that: it is too long, or begins with a sign of ours\n")
+	return ipc.run_add(word) || error_write("A program cannot be given an empty word\n" if word == "" else "A program cannot be given that: it is too long, or begins with a sign of ours\n")
 }
 
 run_start :: proc "contextless" () {
-	proto.run_end()
-	if error := proto.request(.Run); error != .None {
-		error_write("It cannot be started: ", proto.fs_error_text(error), "\n")
+	ipc.run_end()
+	if error := ipc.request(.Run); error != .None {
+		error_write("It cannot be started: ", ipc.fs_error_text(error), "\n")
 	}
 }
 
@@ -163,8 +163,8 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 		error_write("Only the window manager opens that, by its key: ", app.about, "\n")
 		return
 	}
-	proto.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
-	proto.run_add(app.name)
+	ipc.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
+	ipc.run_add(app.name)
 	for arg, i in app.args {
 		if !run_path(args[i] if i < len(args) else "", arg.type) {
 			return
@@ -174,8 +174,8 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 }
 
 command_wallpaper :: proc "contextless" (args: []string) {
-	proto.run_begin({.Wallpaper})
-	proto.run_add("wallpaper")
+	ipc.run_begin({.Wallpaper})
+	ipc.run_add("wallpaper")
 	if run_path(args[0]) {
 		run_start()
 	}
@@ -184,7 +184,7 @@ command_wallpaper :: proc "contextless" (args: []string) {
 // Starts a program with a window. It gets what the options name, and nothing else.
 command_run :: proc "contextless" (args: []string) {
 	entry := &tool.tools[.Run]
-	flags: proto.Run_Flags
+	flags: ipc.Run_Flags
 	reader := tool.Reader{entry = entry}
 	at := 0 // behind the program
 	for ; reader.operands == 0; at += 1 {
@@ -194,7 +194,7 @@ command_run :: proc "contextless" (args: []string) {
 			}
 		}
 	}
-	proto.run_begin(flags)
+	ipc.run_begin(flags)
 	if !run_program(args[at - 1]) {
 		return
 	}
@@ -213,33 +213,33 @@ command_run :: proc "contextless" (args: []string) {
 }
 
 command_exit :: proc "contextless" (_: []string) {
-	if proto.g_window == nil {
+	if ipc.g_window == nil {
 		error_write("This is the only terminal at COM1\n")
 		return
 	}
-	proto.exit()
+	ipc.exit()
 }
 
 command_reboot :: proc "contextless" (_: []string) {
-	check_status(proto.request(.Reboot))
+	check_status(ipc.request(.Reboot))
 }
 
 command_halt :: proc "contextless" (_: []string) {
 	show_puts("Powering off\n")
-	check_status(proto.request(.Halt))
+	check_status(ipc.request(.Halt))
 }
 
 // -- What the kernel knows --
 
-telemetry :: proc "contextless" () -> ^proto.Telemetry {
-	proto.telemetry_refresh(g_telemetry)
+telemetry :: proc "contextless" () -> ^ipc.Telemetry {
+	ipc.telemetry_refresh(g_telemetry)
 	return g_telemetry
 }
 
 command_log :: proc "contextless" (_: []string) {
-	@(static) log: [proto.LOG_BYTES]u8 // our copy, as it can change while a tool reads slowly
+	@(static) log: [ipc.LOG_BYTES]u8 // our copy, as it can change while a tool reads slowly
 	t := telemetry()
-	out_text(log[:copy(log[:], t.log[:min(t.log_count, proto.LOG_BYTES)])])
+	out_text(log[:copy(log[:], t.log[:min(t.log_count, ipc.LOG_BYTES)])])
 }
 
 command_irq :: proc "contextless" (_: []string) {
@@ -250,7 +250,7 @@ command_irq :: proc "contextless" (_: []string) {
 		out_puts("  ")
 		out_hex(u64(number), 2)
 		out_u64(v.count, 10)
-		out_puts("  ", proto.name_text(&v.name) if v.name[0] != 0 else "(nobody's)", "\n")
+		out_puts("  ", ipc.name_text(&v.name) if v.name[0] != 0 else "(nobody's)", "\n")
 	}
 }
 
@@ -268,10 +268,10 @@ command_perf :: proc "contextless" (_: []string) {
 			out_u64(u64(number))
 			out_puts(" count ")
 			out_u64(v.count)
-			out_puts(" name ", proto.name_text(&v.name) if v.name[0] != 0 else "-", "\n")
+			out_puts(" name ", ipc.name_text(&v.name) if v.name[0] != 0 else "-", "\n")
 		}
 	}
-	d := proto.desktop_read(g_desktop)
+	d := ipc.desktop_read(g_desktop)
 	if d.frames == 0 { // there is no screen
 		return
 	}
@@ -304,8 +304,8 @@ command_threads :: proc "contextless" (_: []string) {
 		}
 		out_puts("  core ")
 		out_u64(u64(t.core))
-		@(static, rodata) states := [proto.Thread_State]string{.None = "", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
-		out_puts(states[t.state], proto.name_text(&t.name), "  ")
+		@(static, rodata) states := [ipc.Thread_State]string{.None = "", .Ready = "  ready    ", .Running = "  running  ", .Waiting = "  waiting  "}
+		out_puts(states[t.state], ipc.name_text(&t.name), "  ")
 		out_u64(t.ran_us / 1000)
 		out_puts(" ms\n")
 	}
@@ -370,7 +370,7 @@ command_disks :: proc "contextless" (_: []string) {
 		}
 		out_puts("  [")
 		out_u64(u64(i))
-		out_puts("] ", proto.name_text(&d.name), "  ")
+		out_puts("] ", ipc.name_text(&d.name), "  ")
 		out_u64(d.blocks * u64(d.block_size) / (1024 * 1024))
 		out_puts(" MiB in blocks of ")
 		out_u64(u64(d.block_size))
@@ -391,7 +391,7 @@ command_parts :: proc "contextless" (_: []string) {
 		out_u64(p.blocks * u64(p.block_size) / (1024 * 1024))
 		out_puts(" MiB  ", "writable  " if p.writable else "read only  ")
 		at := 0
-		name, _ := proto.word_next(p.name[:], &at)
+		name, _ := ipc.word_next(p.name[:], &at)
 		out_text(transmute([]u8)name)
 		out_putc('\n')
 	}
@@ -433,7 +433,7 @@ command_wget :: proc "contextless" (args: []string) {
 }
 
 // Sends a request, and prints all that comes back. A note about a page is not part of the page.
-net_print :: proc "contextless" (op: proto.Net_Op, text: string) {
+net_print :: proc "contextless" (op: ipc.Net_Op, text: string) {
 	c := g_net.channel
 	if c == nil {
 		error_write("There is no network card\n")
@@ -445,9 +445,9 @@ net_print :: proc "contextless" (op: proto.Net_Op, text: string) {
 	for {
 		intrinsics.atomic_store(&c.turn, .Requested)
 		sys.event_raise(g_net.peer)
-		end := proto.now_us() + NET_US
+		end := ipc.now_us() + NET_US
 		for intrinsics.atomic_load(&c.turn) != .Responded {
-			if g_cancelled || proto.now_us() >= end {
+			if g_cancelled || ipc.now_us() >= end {
 				net_cancel()
 				if !g_cancelled {
 					error_write("The network does not answer\n")
@@ -456,7 +456,7 @@ net_print :: proc "contextless" (op: proto.Net_Op, text: string) {
 			}
 			wait(end)
 		}
-		data := c.data[:min(c.data_count, proto.NET_DATA_BYTES)]
+		data := c.data[:min(c.data_count, ipc.NET_DATA_BYTES)]
 		switch c.response {
 		case .End:
 			c.turn = .Idle

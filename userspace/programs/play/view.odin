@@ -2,7 +2,7 @@ package play
 
 import "lib:app"
 import "lib:draw"
-import "lib:proto"
+import "lib:ipc"
 import "lib:theme"
 import "lib:ui"
 
@@ -120,7 +120,7 @@ queue_draw :: proc "contextless" (r: draw.Rect) -> ui.Click {
 }
 
 time_text :: proc "contextless" (p: ^ui.Phrase, place: u64) {
-	seconds := place / proto.AUDIO_RATE
+	seconds := place / ipc.AUDIO_RATE
 	if seconds >= 3600 {
 		ui.phrase_number(p, seconds / 3600)
 		ui.phrase_add(p, ":")

@@ -1,8 +1,8 @@
 package terminal
 
 import "lib:fmt"
+import "lib:ipc"
 import "lib:pattern"
-import "lib:proto"
 import "lib:tool"
 
 /*
@@ -27,7 +27,7 @@ g_highlight: struct {
 highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool) {
 	h := &g_highlight
 	h.on, h.count, h.within = false, 0, false
-	if id != .Grep || proto.g_window == nil {
+	if id != .Grep || ipc.g_window == nil {
 		return
 	}
 	h.names, h.numbers, h.volumes = names, false, false

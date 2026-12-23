@@ -2,7 +2,7 @@ package net
 
 import "lib:fmt"
 import "lib:inflate"
-import "lib:proto"
+import "lib:ipc"
 
 // Fetches a page. https://www.rfc-editor.org/rfc/rfc9112.html
 
@@ -187,7 +187,7 @@ fetch :: proc "contextless" (url: Url) -> (problem, leads: string) {
 	}
 	defer tcp_close(r.c)
 	if url.secure {
-		if problem = tls_open(r.c, url.host, proto.now_unix()); problem != "" {
+		if problem = tls_open(r.c, url.host, ipc.now_unix()); problem != "" {
 			return
 		}
 	}
@@ -212,7 +212,7 @@ request_send :: proc "contextless" (r: ^Response, url: Url) {
 	if url.port != (443 if url.secure else 80) {
 		digits: [20]u8
 		write(r, ":")
-		write(r, proto.format_u64(&digits, u64(url.port)))
+		write(r, ipc.format_u64(&digits, u64(url.port)))
 	}
 	write(r, "\r\nUser-Agent: wget\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n")
 }
@@ -475,7 +475,7 @@ page_put :: proc "contextless" (bytes: []u8) -> string {
 		n := copy(g_client.channel.data[g_data_count:], rest)
 		rest = rest[n:]
 		g_data_count += n
-		if g_data_count == proto.NET_DATA_BYTES && !chunk_send(.Body) {
+		if g_data_count == ipc.NET_DATA_BYTES && !chunk_send(.Body) {
 			return "nobody wants it"
 		}
 	}

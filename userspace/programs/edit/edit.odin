@@ -7,8 +7,8 @@ package edit
 import "base:intrinsics"
 import "lib:app"
 import "lib:fmt"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 
 Mode :: enum u8 {
 	Normal,
@@ -18,7 +18,7 @@ Mode :: enum u8 {
 	Search, // typing after '/'
 }
 
-g_file: proto.Files
+g_file: ipc.Files
 g_path: string
 g_mode: Mode
 g_typing: keys.State
@@ -40,31 +40,31 @@ g_dirty := true
 g_last_width, g_last_height, g_last_text: u32
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "edit")
 	if app.g_folder_count == 0 {
-		proto.exit("It needs a file")
+		ipc.exit("It needs a file")
 	}
 	at := 0
-	g_path, _ = proto.arg_next(&at)
+	g_path, _ = ipc.arg_next(&at)
 	g_file = app.g_folders[0].files
 	file_load()
 	for {
-		for event in proto.event_pop(&proto.g_window.events) {
+		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}
-		if byte := keys.text_repeat(&g_typing, proto.now_us()); byte != 0 {
+		if byte := keys.text_repeat(&g_typing, ipc.now_us()); byte != 0 {
 			key(byte)
 		}
-		w := proto.g_window.width
-		h := proto.g_window.height
-		ts := proto.g_window.text_size
-		msg := proto.g_start.messages.popped != intrinsics.atomic_load(&proto.g_start.messages.pushed)
+		w := ipc.g_window.width
+		h := ipc.g_window.height
+		ts := ipc.g_window.text_size
+		msg := ipc.g_start.messages.popped != intrinsics.atomic_load(&ipc.g_start.messages.pushed)
 		if g_dirty || msg || w != g_last_width || h != g_last_height || ts != g_last_text {
 			g_dirty, g_last_width, g_last_height, g_last_text = false, w, h, ts
 			view_draw()
 		}
-		proto.wake_wait(g_typing.repeat_us)
+		ipc.wake_wait(g_typing.repeat_us)
 	}
 }
 
@@ -72,10 +72,10 @@ status_set :: proc "contextless" (message: string) {
 	g_message = message
 }
 
-handle :: proc "contextless" (event: proto.Event) {
+handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
-		if byte := keys.text(&g_typing, event.code, event.down, proto.now_us()); byte != 0 {
+		if byte := keys.text(&g_typing, event.code, event.down, ipc.now_us()); byte != 0 {
 			key(byte)
 		}
 	case .Blur:
@@ -98,7 +98,7 @@ handle :: proc "contextless" (event: proto.Event) {
 		view_scroll(-3 * int(event.y))
 		g_dirty = true
 	case .Paste:
-		text := string(proto.clip_pasted())
+		text := string(ipc.clip_pasted())
 		if g_mode == .Insert {
 			insert(text)
 		} else {
@@ -109,7 +109,7 @@ handle :: proc "contextless" (event: proto.Event) {
 	}
 }
 
-point :: proc "contextless" (event: proto.Event, extend: bool) {
+point :: proc "contextless" (event: ipc.Event, extend: bool) {
 	if g_mode == .Command || g_mode == .Search {
 		g_mode = .Normal
 	}
@@ -154,11 +154,11 @@ normal_keys :: proc "contextless" (byte: u8) {
 	case 'h', 'l', 'w', 'e', 'b', 'x', 'n', 'N', 'u', 'U', keys.LEFT, keys.RIGHT, keys.DELETE, keys.CONTROL_U:
 		times = max(g_times, 1)
 	}
-	end_us := proto.now_us() + SEARCH_US
+	end_us := ipc.now_us() + SEARCH_US
 	for _ in 0 ..< times {
 		was := [?]int{g_anchor, g_head, g_count, g_undo_last}
 		normal_key(byte)
-		if was == {g_anchor, g_head, g_count, g_undo_last} || proto.now_us() > end_us {
+		if was == {g_anchor, g_head, g_count, g_undo_last} || ipc.now_us() > end_us {
 			break
 		}
 	}
@@ -375,12 +375,12 @@ space_key :: proc "contextless" (byte: u8) {
 	switch byte {
 	case 'y':
 		from, to := selected()
-		proto.clip_copy(g_text[from:to])
+		ipc.clip_copy(g_text[from:to])
 		status_set("Copied")
 		g_mode = .Normal
 	case 'p', 'P':
 		g_paste_before = byte == 'P'
-		proto.clip_request()
+		ipc.clip_request()
 	}
 }
 
@@ -439,7 +439,7 @@ line_open :: proc "contextless" (at, like: int) {
 	for last > start && class(last) == .Space {
 		last -= 1
 	}
-	opened := last >= start && proto.has("([{", g_text[last]) && (at == g_count || !proto.has(")]}", g_text[at]))
+	opened := last >= start && ipc.has("([{", g_text[last]) && (at == g_count || !ipc.has(")]}", g_text[at]))
 	if replace(at, at, "\n") {
 		g_mode = .Insert
 		indent_copy(at + 1, start, indent)
@@ -572,49 +572,49 @@ command :: proc "contextless" (text: string) {
 file_load :: proc "contextless" () {
 	text_open()
 	language_set(g_path)
-	error := proto.fs_call(&g_file, .Open)
+	error := ipc.fs_call(&g_file, .Open)
 	size := int(min(g_file.channel.size, TEXT_MOST + 1))
 	#partial switch error {
 	case .Not_Found: status_set("A new file")
 	case .None:
 		if g_file.channel.is_directory {
-			proto.exit("That is a folder")
+			ipc.exit("That is a folder")
 		}
 		if size > TEXT_MOST {
-			proto.exit("The file is larger than 4 MiB")
+			ipc.exit("The file is larger than 4 MiB")
 		}
 		for g_count < size {
 			data: []u8
-			data, error = proto.fs_read(&g_file, u64(g_count))
+			data, error = ipc.fs_read(&g_file, u64(g_count))
 			if error != .None || len(data) == 0 {
-				proto.exit(proto.fs_error_text(.Broken))
+				ipc.exit(ipc.fs_error_text(.Broken))
 			}
 			g_count += copy(g_text[g_count:TEXT_MOST], data)
 		}
 	case:
-		proto.exit(proto.fs_error_text(error))
+		ipc.exit(ipc.fs_error_text(error))
 	}
 }
 
 // The file on the disk stays as it was until the new one is complete.
 save :: proc "contextless" () -> bool {
-	error := proto.fs_call(&g_file, .Create)
+	error := ipc.fs_call(&g_file, .Create)
 	if error == .None {
 		for at := 0; error == .None; {
 			c := g_file.channel
 			count := copy(c.data.bytes[:], g_text[at:g_count])
 			c.count = u32(count)
-			error = proto.fs_call(&g_file, .Write)
+			error = ipc.fs_call(&g_file, .Write)
 			at += count
-			if count < proto.FILE_BYTES {
+			if count < ipc.FILE_BYTES {
 				break
 			}
 		}
-		end := proto.fs_call(&g_file, .Keep if error == .None else .Forget)
+		end := ipc.fs_call(&g_file, .Keep if error == .None else .Forget)
 		error = end if error == .None else error
 	}
 	if error != .None {
-		status_set(proto.fs_error_text(error))
+		status_set(ipc.fs_error_text(error))
 		return false
 	}
 	status_set("Saved")
@@ -627,5 +627,5 @@ quit :: proc "contextless" (discard: bool) {
 		status_set("There are changes: ':w' saves them, ':q!' drops them")
 		return
 	}
-	proto.exit()
+	ipc.exit()
 }

@@ -13,23 +13,23 @@ import "kernel:task"
 import "kernel:thread"
 import "kernel:virtio_console"
 import "kernel:virtio_net"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 
 // The hardware as init sees it: six interfaces, and a seventh if whoever runs the machine
 // attached a channel to it. Each is some memory and events. The drivers know nothing of programs, and
 // nothing that a program writes there is trusted. Kernel ABI 6
 
-g_system:         ^proto.System
+g_system:         ^ipc.System
 g_system_wake:    thread.Event
 g_system_notify:  thread.Event
 g_console_wake:   thread.Event // a key, the mouse, COM1, or a program that wants something put there
 
-g_channels: [proto.BLOCK_CHANNELS]Channel
+g_channels: [ipc.BLOCK_CHANNELS]Channel
 
 Channel :: struct {
 	mutex:           thread.Mutex, // held while the disk moves something
-	memory:          ^proto.Block_Channel,
+	memory:          ^ipc.Block_Channel,
 	arrived, notify: thread.Event,
 	number:          u64,
 	partition:       block.Partition, // the zero one while it is not bound
@@ -46,11 +46,11 @@ hardware_run :: proc "contextless" () -> ! {
 	@(static, rodata) init_image := #load("../build/init.exe")
 	@(static, rodata) fat_image := #load("../build/fat.exe")
 
-	s := shared_new(proto.System)
+	s := shared_new(ipc.System)
 	g_system = s
 	init, error := task.create("init", image_region(init_image), memory.g_pages_all)
 	if error == .None {
-		error = task.share(init, memory.region_open(u64(uintptr(s)), size_of(proto.System) / memory.PAGE_SIZE), {.Read, .Write})
+		error = task.share(init, memory.region_open(u64(uintptr(s)), size_of(ipc.System) / memory.PAGE_SIZE), {.Read, .Write})
 	}
 	if error != .None {
 		panic("init cannot be started")
@@ -60,29 +60,29 @@ hardware_run :: proc "contextless" () -> ! {
 	RAISE :: task.Rights{.Write, .Grant}
 	s.wake = auto_cast task.grant(init, &g_system_wake, {.Read, .Write, .Grant}) // its programs raise it too
 	s.notify = auto_cast task.grant(init, &g_system_notify, RAISE)
-	s.telemetry = region_grant(init, telemetry_start(), size_of(proto.Telemetry), {.Read, .Grant})
+	s.telemetry = region_grant(init, telemetry_start(), size_of(ipc.Telemetry), {.Read, .Grant})
 	s.telemetry_notify = auto_cast task.grant(init, &g_telemetry_notify, RAISE)
 	s.clock = {arch.g_tsc_boot, arch.g_tsc_khz, display.clock_unix_start()}
 
 	s.fat = auto_cast task.grant(init, image_region(fat_image), {.Read})
 
 	for &c, i in g_channels {
-		c.memory = shared_new(proto.Block_Channel)
-		block.buffer_allow(u64(uintptr(&c.memory.data)), size_of(proto.Block_Data))
-		s.block[i] = interface(init, c.memory, size_of(proto.Block_Channel), &c.arrived, &c.notify)
+		c.memory = shared_new(ipc.Block_Channel)
+		block.buffer_allow(u64(uintptr(&c.memory.data)), size_of(ipc.Block_Data))
+		s.block[i] = interface(init, c.memory, size_of(ipc.Block_Channel), &c.arrived, &c.notify)
 		thread.start("block", block_run)
 	}
 	if card := card_start(); card != nil {
-		s.net = interface(init, card, size_of(proto.Net_Card), &g_card_arrived, &g_card_wake)
+		s.net = interface(init, card, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
 	}
 	if ring := audio.ring(); ring != nil {
-		s.audio = interface(init, ring, size_of(proto.Audio_Ring), &audio.g_writable, &audio.g_queued)
+		s.audio = interface(init, ring, size_of(ipc.Audio_Ring), &audio.g_writable, &audio.g_queued)
 	}
-	g_input, g_serial = shared_new(proto.Input), shared_new(proto.Serial)
-	s.input = interface(init, g_input, size_of(proto.Input), &g_input_arrived, &g_console_wake)
-	s.serial = interface(init, g_serial, size_of(proto.Serial), &g_serial_arrived, &g_console_wake)
+	g_input, g_serial = shared_new(ipc.Input), shared_new(ipc.Serial)
+	s.input = interface(init, g_input, size_of(ipc.Input), &g_input_arrived, &g_console_wake)
+	s.serial = interface(init, g_serial, size_of(ipc.Serial), &g_serial_arrived, &g_console_wake)
 	if channel := host_start(); channel != nil {
-		s.host = interface(init, channel, size_of(proto.Host_Channel), &g_host_arrived, &g_host_wake)
+		s.host = interface(init, channel, size_of(ipc.Host_Channel), &g_host_arrived, &g_host_wake)
 	}
 	screen_start(init, s)
 	thread.start("console", console_run)
@@ -116,7 +116,7 @@ region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int,
 	return auto_cast task.grant(init, r, rights)
 }
 
-interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event) -> proto.Interface {
+interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event) -> ipc.Interface {
 	return {
 		region  = region_grant(init, start, bytes, {.Read, .Write, .Grant}),
 		arrived = auto_cast task.grant(init, arrived, {.Read, .Grant}),
@@ -125,7 +125,7 @@ interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, ar
 	}
 }
 
-system_request_handle :: proc "contextless" (s: ^proto.System) {
+system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	if intrinsics.atomic_load(&s.turn) != .Requested {
 		return
 	}
@@ -136,7 +136,7 @@ system_request_handle :: proc "contextless" (s: ^proto.System) {
 	case .Halt:   acpi.poweroff()
 	case .Bind:
 		channel := intrinsics.volatile_load(&s.channel)
-		if channel < proto.BLOCK_CHANNELS {
+		if channel < ipc.BLOCK_CHANNELS {
 			s.ok = b32(channel_bind(&g_channels[channel], u64(intrinsics.volatile_load(&s.partition)), bool(s.writable)))
 		}
 	}
@@ -177,7 +177,7 @@ block_run :: proc "contextless" () -> ! {
 		size := p.last_block - p.first_block + 1
 		ok := false
 		if p.disk != {} && first < size && u64(count) <= size - first && at % 512 == 0 &&
-		   u64(at) + u64(count) * u64(p.block_size) <= proto.BLOCK_BYTES {
+		   u64(at) + u64(count) * u64(p.block_size) <= ipc.BLOCK_BYTES {
 			to := &([^]u8)(&m.data)[at]
 			switch op {
 			case .Read:  ok = block.read(p.disk, p.first_block + first, count, to)
@@ -193,8 +193,8 @@ block_run :: proc "contextless" () -> ! {
 
 // -- input, and COM1 --
 
-g_input:          ^proto.Input
-g_serial:         ^proto.Serial
+g_input:          ^ipc.Input
+g_serial:         ^ipc.Serial
 g_input_arrived:  thread.Event
 g_serial_arrived: thread.Event
 
@@ -204,7 +204,7 @@ console_run :: proc "contextless" () -> ! {
 		thread.wait(&g_console_wake)
 		news := false
 		for event in input.pop() {
-			proto.event_push(&g_input.events, input_event(event))
+			ipc.event_push(&g_input.events, input_event(event))
 			news = true
 		}
 		if news {
@@ -215,8 +215,8 @@ console_run :: proc "contextless" () -> ! {
 		news = false
 		for {
 			byte := log.serial_poll_char() or_break
-			if typed - intrinsics.atomic_load(&s.typed_read.count) < proto.SERIAL_BYTES { // or it is lost
-				s.typed_bytes[typed % proto.SERIAL_BYTES] = byte
+			if typed - intrinsics.atomic_load(&s.typed_read.count) < ipc.SERIAL_BYTES { // or it is lost
+				s.typed_bytes[typed % ipc.SERIAL_BYTES] = byte
 				typed += 1
 				news = true
 			}
@@ -225,11 +225,11 @@ console_run :: proc "contextless" () -> ! {
 			intrinsics.atomic_store(&s.typed.count, typed)
 			thread.raise(&g_serial_arrived)
 		}
-		if ready := intrinsics.atomic_load(&s.put.count) - put; ready > proto.SERIAL_BYTES {
+		if ready := intrinsics.atomic_load(&s.put.count) - put; ready > ipc.SERIAL_BYTES {
 			put += ready // that cannot be: begin anew from there
 		} else {
 			for _ in 0 ..< ready {
-				log.serial_putc(s.put_bytes[put % proto.SERIAL_BYTES])
+				log.serial_putc(s.put_bytes[put % ipc.SERIAL_BYTES])
 				put += 1
 			}
 			if ready > 0 {
@@ -240,7 +240,7 @@ console_run :: proc "contextless" () -> ! {
 	}
 }
 
-input_event :: proc "contextless" (event: input.Event) -> proto.Event {
+input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 	switch e in event {
 	case input.Key:    return {kind = .Key, code = e.usage, down = e.down}
 	case input.Button: return {kind = .Button, code = e.number, down = e.down}
@@ -252,27 +252,27 @@ input_event :: proc "contextless" (event: input.Event) -> proto.Event {
 
 // -- net: frames in both directions, and no protocol. Drivers 11 --
 
-#assert(proto.SLOTS == virtio_net.SLOTS && proto.SLOT_BYTES == virtio_net.SLOT_BYTES)
-#assert(proto.FRAME_AT == virtio_net.HEADER_BYTES)
+#assert(ipc.SLOTS == virtio_net.SLOTS && ipc.SLOT_BYTES == virtio_net.SLOT_BYTES)
+#assert(ipc.FRAME_AT == virtio_net.HEADER_BYTES)
 
-g_card:         ^proto.Net_Card
+g_card:         ^ipc.Net_Card
 g_card_wake:    thread.Event // by the card, or the service
 g_card_arrived: thread.Event // for the service
 
 // Our side of the two rings. The service can write what it likes to the shared counts, so ours are here.
 g_received, g_given: u64 // frames passed on, and how many of those slots the card has again
 g_sent, g_done:      u64 // frames the card got, and the first it may still be sending
-g_card_slots:        [proto.SLOTS]u32 // of the frames passed on, at their count
-g_finished:          [proto.SLOTS]bool // sent, but one before it is not
+g_card_slots:        [ipc.SLOTS]u32 // of the frames passed on, at their count
+g_finished:          [ipc.SLOTS]bool // sent, but one before it is not
 
-card_start :: proc "contextless" () -> ^proto.Net_Card {
-	n := shared_new(proto.Net_Card)
+card_start :: proc "contextless" () -> ^ipc.Net_Card {
+	n := shared_new(ipc.Net_Card)
 	mac, ok := virtio_net.open((^[virtio_net.SLOTS]virtio_net.Slot)(&n.received_data.slots), (^[virtio_net.SLOTS]virtio_net.Slot)(&n.sent_data.slots), &g_card_wake)
 	if !ok {
 		return nil
 	}
 	n.mac = mac
-	for slot in u32(0) ..< proto.SLOTS {
+	for slot in u32(0) ..< ipc.SLOTS {
 		virtio_net.submit(.Receive, slot)
 	}
 	virtio_net.notify(.Receive)
@@ -291,8 +291,8 @@ card_run :: proc "contextless" () -> ! {
 }
 
 // Moves what can be moved in both directions. True if there is news for the service.
-frames_move :: proc "contextless" (n: ^proto.Net_Card) -> (news: bool) {
-	MASK :: proto.SLOTS - 1
+frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
+	MASK :: ipc.SLOTS - 1
 
 	// A count that is not between ours is a lie, and changes nothing.
 	read := intrinsics.atomic_load_explicit(&n.received_read.count, .Acquire)
@@ -317,7 +317,7 @@ frames_move :: proc "contextless" (n: ^proto.Net_Card) -> (news: bool) {
 		g_finished[slot] = true
 	}
 	sent := intrinsics.atomic_load_explicit(&n.sent.count, .Acquire)
-	if more := sent - g_sent; more != 0 && more <= proto.SLOTS - (g_sent - g_done) {
+	if more := sent - g_sent; more != 0 && more <= ipc.SLOTS - (g_sent - g_done) {
 		for _ in 0 ..< more {
 			slot := g_sent & MASK
 			length := intrinsics.volatile_load(&n.sent_lengths[slot])
@@ -342,7 +342,7 @@ frames_move :: proc "contextless" (n: ^proto.Net_Card) -> (news: bool) {
 
 // -- host: bytes in both directions, and no protocol. Drivers 14 --
 
-g_host:         ^proto.Host_Channel
+g_host:         ^ipc.Host_Channel
 g_host_wake:    thread.Event // by the device, or the program
 g_host_arrived: thread.Event // for the program
 
@@ -350,11 +350,11 @@ g_host_arrived: thread.Event // for the program
 g_host_received, g_host_read: u64 // bytes passed on, and how many of those were read
 g_host_sent:                  u64 // bytes the device is done with
 
-host_start :: proc "contextless" () -> ^proto.Host_Channel {
+host_start :: proc "contextless" () -> ^ipc.Host_Channel {
 	if !virtio_console.is_there() {
 		return nil
 	}
-	h := shared_new(proto.Host_Channel)
+	h := shared_new(ipc.Host_Channel)
 	if !virtio_console.open(h.received_data.bytes[:], h.sent_data.bytes[:], &g_host_wake) {
 		return nil
 	}
@@ -374,8 +374,8 @@ host_run :: proc "contextless" () -> ! {
 }
 
 // Moves what can be moved in both directions. True if there is news for the program.
-bytes_move :: proc "contextless" (h: ^proto.Host_Channel) -> (news: bool) {
-	SIZE :: proto.HOST_BYTES
+bytes_move :: proc "contextless" (h: ^ipc.Host_Channel) -> (news: bool) {
+	SIZE :: ipc.HOST_BYTES
 
 	// A count that is not between ours is a lie, and changes nothing.
 	read := intrinsics.atomic_load_explicit(&h.received_read.count, .Acquire)

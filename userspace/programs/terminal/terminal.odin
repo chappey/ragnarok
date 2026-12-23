@@ -6,25 +6,25 @@ whoever started it (headless.odin). Services 9
 package terminal
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:keys"
 import "lib:line"
-import "lib:proto"
 import "lib:sys"
 
-g_serial: ^proto.Serial // or a window
+g_serial: ^ipc.Serial // or a window
 g_serial_notify: sys.Handle
 g_files: [FILES_MOST]Reach
 g_net: struct {
-	channel: ^proto.Net_Channel, // nil: there is none
+	channel: ^ipc.Net_Channel, // nil: there is none
 	peer:    sys.Handle,
 }
 g_audio: struct {
-	stream: ^proto.Audio_Stream,
+	stream: ^ipc.Audio_Stream,
 	peer:   sys.Handle,
 	loud:   bool, // it can set the volume of all
 }
-g_telemetry: ^proto.Telemetry
-g_desktop: ^proto.Desktop // nil: there is no screen, or it was not given
+g_telemetry: ^ipc.Telemetry
+g_desktop: ^ipc.Desktop // nil: there is no screen, or it was not given
 
 g_typing: keys.State
 g_line: line.Editor
@@ -37,17 +37,17 @@ g_notice: [256]u8 // on a program that ended, for before the next prompt
 g_notice_count: int
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
-	proto.start_open(start)
-	g_telemetry, g_desktop = proto.telemetry_map(), proto.desktop_map()
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	ipc.start_open(start)
+	g_telemetry, g_desktop = ipc.telemetry_map(), ipc.desktop_map()
 	collect()
-	if proto.g_window != nil {
-		for proto.g_window.text_size == 0 { // until it has a tile
-			proto.wake_wait()
+	if ipc.g_window != nil {
+		for ipc.g_window.text_size == 0 { // until it has a tile
+			ipc.wake_wait()
 			collect()
 		}
 		screen_open()
-		proto.window_title("terminal")
+		ipc.window_title("terminal")
 	} else if g_serial == nil {
 		headless_run()
 	}
@@ -73,7 +73,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 
 // Where we are, such as "1:/notes> ". The end of a deep path is enough, so that there is room to type.
 prompt :: proc "contextless" () {
-	room := max((g_grid.columns if proto.g_window != nil else 80) / 2 - len("0:/../> "), 8)
+	room := max((g_grid.columns if ipc.g_window != nil else 80) / 2 - len("0:/../> "), 8)
 	path := path_text(&g_folder)
 	cut := path_shorten(path, room)
 	out_color(.Prompt)
@@ -126,28 +126,28 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 	if again := g_typing.repeat_us; again != 0 && (until == 0 || again < until) {
 		until = again
 	}
-	proto.wake_wait(until)
+	ipc.wake_wait(until)
 	collect()
 }
 
 // Takes in messages, keys and the mouse.
 collect :: proc "contextless" () {
-	for m in proto.message_pop() {
+	for m in ipc.message_pop() {
 		message(m)
 	}
-	if proto.g_window != nil {
-		for event in proto.event_pop(&proto.g_window.events) {
+	if ipc.g_window != nil {
+		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}
-		if again := g_typing.repeat_us; again != 0 && proto.now_us() >= again {
+		if again := g_typing.repeat_us; again != 0 && ipc.now_us() >= again {
 			page_key(g_typing.held)
-			key_add(keys.text_repeat(&g_typing, proto.now_us()))
+			key_add(keys.text_repeat(&g_typing, ipc.now_us()))
 		}
 	}
 	if s := g_serial; s != nil {
 		read := s.typed_read.count
 		for read != intrinsics.atomic_load(&s.typed.count) && g_key_count < len(g_keys) {
-			byte := s.typed_bytes[read % proto.SERIAL_BYTES]
+			byte := s.typed_bytes[read % ipc.SERIAL_BYTES]
 			read += 1
 			key_add(line.terminal_key(&g_decoder, byte))
 		}
@@ -168,24 +168,24 @@ key_add :: proc "contextless" (key: u8) {
 	}
 }
 
-message :: proc "contextless" (m: ^proto.Message) {
+message :: proc "contextless" (m: ^ipc.Message) {
 	#partial switch m.kind {
 	case .Connect:
 		#partial switch m.service {
 		case .Serial:
-			g_serial, g_serial_notify = proto.connect(proto.Serial, m), m.peer
-			proto.wake_add(m.arrived)
+			g_serial, g_serial_notify = ipc.connect(ipc.Serial, m), m.peer
+			ipc.wake_add(m.arrived)
 		case .Window:
-			proto.window_open(m)
-		case .Net:    g_net = {proto.connect(proto.Net_Channel, m), m.peer}
-		case .Audio:  g_audio = {proto.connect(proto.Audio_Stream, m), m.peer, bool(m.writable)}
-		case .Output: proto.pipe_open(&g_feed, m)
-		case .Input:  proto.pipe_open(&g_drain, m)
+			ipc.window_open(m)
+		case .Net:    g_net = {ipc.connect(ipc.Net_Channel, m), m.peer}
+		case .Audio:  g_audio = {ipc.connect(ipc.Audio_Stream, m), m.peer, bool(m.writable)}
+		case .Output: ipc.pipe_open(&g_feed, m)
+		case .Input:  ipc.pipe_open(&g_drain, m)
 		case .Files:
 			for &f in g_files {
 				if f.channel == nil {
-					f.files, f.single = proto.files_open(m), bool(m.single)
-					f.root_count = copy(f.root[:], m.text[:min(m.text_count, proto.PATH_BYTES_MOST)])
+					f.files, f.single = ipc.files_open(m), bool(m.single)
+					f.root_count = copy(f.root[:], m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
 					break
 				}
 			}
@@ -193,7 +193,7 @@ message :: proc "contextless" (m: ^proto.Message) {
 	case .Disconnect:
 		for &f in g_files {
 			if f.channel != nil && f.id == m.id {
-				proto.files_close(&f.files)
+				ipc.files_close(&f.files)
 			}
 		}
 	case .Ended:
@@ -201,25 +201,25 @@ message :: proc "contextless" (m: ^proto.Message) {
 			stage_ended(m)
 		} else if m.failed {
 			g_notice_count = copy(g_notice[:], "A program ended: ")
-			g_notice_count += copy(g_notice[g_notice_count:], m.text[:min(m.text_count, proto.STATUS_BYTES_MOST)])
+			g_notice_count += copy(g_notice[g_notice_count:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
 			g_notice_count += copy(g_notice[g_notice_count:], "\n")
 		}
 	}
 }
 
-handle :: proc "contextless" (event: proto.Event) {
+handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
-		key_add(keys.text(&g_typing, event.code, event.down, proto.now_us()))
+		key_add(keys.text(&g_typing, event.code, event.down, ipc.now_us()))
 		if event.down {
 			page_key(event.code)
 		}
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)
-	case .Close: proto.exit()
+	case .Close: ipc.exit()
 	case .Paste:
-		for c in proto.clip_pasted() {
+		for c in ipc.clip_pasted() {
 			key_add(c if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
 		}
 	case .Button:

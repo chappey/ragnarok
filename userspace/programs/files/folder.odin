@@ -3,13 +3,13 @@ package files
 import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 import "lib:tool"
 import "lib:ui"
 
 ENTRIES_MOST :: 4096
-PATH_MOST    :: proto.PATH_BYTES_MOST
-NAME_MOST    :: proto.NAME_BYTES_MOST
+PATH_MOST    :: ipc.PATH_BYTES_MOST
+NAME_MOST    :: ipc.NAME_BYTES_MOST
 TOP          :: -1 // where g_at is when the list is of the folders that were given
 
 Name :: ui.Field // of an entry, or one that is being typed
@@ -18,7 +18,7 @@ Name :: ui.Field // of an entry, or one that is being typed
 Entry :: struct {
 	name:      Name,
 	size:      u64,
-	modified:  i64, // as in proto.Fs_Channel
+	modified:  i64, // as in ipc.Fs_Channel
 	is_folder: bool,
 }
 
@@ -78,7 +78,7 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 	@(static) full: [2 * PATH_MOST + 32]u8
 	folder := &app.g_folders[at]
 	digits: [20]u8
-	count := copy(full[:], proto.format_u64(&digits, u64(folder.files.volume)))
+	count := copy(full[:], ipc.format_u64(&digits, u64(folder.files.volume)))
 	count += copy(full[count:], ":/")
 	root := string(folder.root[:folder.root_count])
 	count += copy(full[count:], root)
@@ -103,17 +103,17 @@ given_read :: proc "contextless" () {
 
 entries_read :: proc "contextless" () {
 	folder := &app.g_folders[g_at]
-	if error := proto.fs_call(&folder.files, .Open, path_now()); error != .None {
-		message_set("Cannot read the folder: ", proto.fs_error_text(error))
+	if error := ipc.fs_call(&folder.files, .Open, path_now()); error != .None {
+		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 		return
 	}
 	for {
-		error := proto.fs_call(&folder.files, .Next)
+		error := ipc.fs_call(&folder.files, .Next)
 		if error == .Not_Found { // the end of the listing
 			return
 		}
 		if error != .None {
-			message_set("Cannot read the folder: ", proto.fs_error_text(error))
+			message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 			return
 		}
 		if g_count == ENTRIES_MOST {
@@ -226,8 +226,8 @@ picked_open :: proc "contextless" () {
 		return
 	}
 	// Stay here if it cannot be opened.
-	if error := proto.fs_call(&app.g_folders[g_at].files, .Open, path); error != .None {
-		message_set("Cannot open: ", proto.fs_error_text(error))
+	if error := ipc.fs_call(&app.g_folders[g_at].files, .Open, path); error != .None {
+		message_set("Cannot open: ", ipc.fs_error_text(error))
 		return
 	}
 	g_path_count = copy(g_path[:], path)
@@ -273,16 +273,16 @@ picked_play :: proc "contextless" () {
 // Opens an app with a file or folder in the one that is shown, or in another that was given.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
 	entry := tool.app_find(program)
-	proto.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})
-	proto.run_add(program)
-	if !proto.run_give(&app.g_folders[at].files, path, folder) {
+	ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})
+	ipc.run_add(program)
+	if !ipc.run_give(&app.g_folders[at].files, path, folder) {
 		message_set("The path is too long")
 		return
 	}
-	proto.run_end()
-	if error := proto.request(.Run); error != .None {
+	ipc.run_end()
+	if error := ipc.request(.Run); error != .None {
 		// The general words for .Refused are about files.
-		why := "not allowed to start programs (run --launch)" if error == .Refused else proto.fs_error_text(error)
+		why := "not allowed to start programs (run --launch)" if error == .Refused else ipc.fs_error_text(error)
 		message_set("Cannot start ", program, ": ", why)
 	}
 }
@@ -301,7 +301,7 @@ change_allowed :: proc "contextless" () -> bool {
 
 // False, with the reason in the status line, if that cannot be the name of anything.
 name_usable :: proc "contextless" (name: string) -> bool {
-	if proto.has(name, '/') {
+	if ipc.has(name, '/') {
 		message_set("A name cannot have a slash")
 		return false
 	}
@@ -309,11 +309,11 @@ name_usable :: proc "contextless" (name: string) -> bool {
 }
 
 // Does one of the three changes to what is in the folder shown. False, and why, if it cannot.
-folder_change :: proc "contextless" (op: proto.Fs_Op, entry, name, failed: string) -> bool {
+folder_change :: proc "contextless" (op: ipc.Fs_Op, entry, name, failed: string) -> bool {
 	path := path_join(entry) or_return
-	error := proto.fs_call(&app.g_folders[g_at].files, op, path, name)
+	error := ipc.fs_call(&app.g_folders[g_at].files, op, path, name)
 	if error != .None {
-		message_set(failed, proto.fs_error_text(error))
+		message_set(failed, ipc.fs_error_text(error))
 	}
 	return error == .None
 }
@@ -336,20 +336,20 @@ file_make :: proc "contextless" () {
 		return
 	}
 	files := &app.g_folders[g_at].files
-	error := proto.fs_call(files, .Open, path)
+	error := ipc.fs_call(files, .Open, path)
 	if error == .None {
 		error = .Exists
 	} else if error == .Not_Found {
-		error = proto.fs_call(files, .Create, path)
+		error = ipc.fs_call(files, .Create, path)
 		if error == .None {
 			files.channel.count = 0
-			error = proto.fs_call(files, .Write)
-			end := proto.fs_call(files, .Keep if error == .None else .Forget)
+			error = ipc.fs_call(files, .Write)
+			end := ipc.fs_call(files, .Keep if error == .None else .Forget)
 			error = end if error == .None else error
 		}
 	}
 	if error != .None {
-		message_set("Cannot make it: ", proto.fs_error_text(error))
+		message_set("Cannot make it: ", ipc.fs_error_text(error))
 		return
 	}
 	folder_show(name)

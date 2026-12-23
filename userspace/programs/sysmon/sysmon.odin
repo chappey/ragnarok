@@ -4,14 +4,14 @@ package sysmon
 
 import "lib:app"
 import "lib:dsa"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:ui"
 
 SECOND          :: 1_000_000
 HISTORY_SECONDS :: 300
 PAGES_PER_MIB   :: 256
-ENTRIES_MOST    :: max(proto.THREADS_MOST, proto.VECTORS_MOST)
+ENTRIES_MOST    :: max(ipc.THREADS_MOST, ipc.VECTORS_MOST)
 
 Order :: enum {
 	Load,
@@ -21,8 +21,8 @@ Order :: enum {
 
 // A thread or an interrupt, copied so that keys can sort and draw between two readings.
 Entry :: struct {
-	name:  proto.Name,
-	state: proto.Thread_State,
+	name:  ipc.Name,
+	state: ipc.Thread_State,
 	core:  u32,
 	total: u64, // microseconds of processor time, or interrupts
 	rate:  u64, // how much that grew in the last second
@@ -46,9 +46,9 @@ g_history_next: int
 g_history_count: int
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "sysmon")
-	t := proto.telemetry_map()
+	t := ipc.telemetry_map()
 	due: u64
 	for {
 		stale, idle := false, true
@@ -56,7 +56,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			idle = false
 			stale |= ui.event(&g_ui, event)
 			switch key {
-			case 'q', keys.ESCAPE: proto.exit()
+			case 'q', keys.ESCAPE: ipc.exit()
 			case '\t':             g_focus = .Interrupts if g_focus == .Threads else .Threads
 			case 's':
 				g_order = Order((int(g_order) + 1) % len(Order))
@@ -70,11 +70,11 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 				view_draw(t != nil)
 			}
 		}
-		if t != nil && proto.now_us() >= due {
+		if t != nil && ipc.now_us() >= due {
 			reading_take(t)
 			stale = true
 			// Counted from the last deadline so that the columns do not drift, unless it fell behind.
-			now := proto.now_us()
+			now := ipc.now_us()
 			due = due + SECOND if due + SECOND > now else now + SECOND
 		}
 		if stale || idle { // waking for nothing may mean a new size
@@ -84,8 +84,8 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	}
 }
 
-reading_take :: proc "contextless" (t: ^proto.Telemetry) {
-	proto.telemetry_refresh(t)
+reading_take :: proc "contextless" (t: ^ipc.Telemetry) {
+	ipc.telemetry_refresh(t)
 	span := t.now_us - g_now_us if g_now_us != 0 && t.now_us > g_now_us else 0
 	if span > 0 {
 		all := span * u64(max(t.cores, 1))
@@ -104,7 +104,7 @@ reading_take :: proc "contextless" (t: ^proto.Telemetry) {
 	for &thread, i in t.threads {
 		entry := Entry{name = thread.name, state = thread.state, core = thread.core, total = thread.ran_us}
 		// One that has ended keeps its name, and the idle ones only run when nobody else does.
-		listed := thread.state != .None && proto.name_text(&entry.name) != "idle"
+		listed := thread.state != .None && ipc.name_text(&entry.name) != "idle"
 		entry_keep(entry, &g_thread_slots[i], span, g_threads[:], &g_thread_count, listed)
 	}
 	threads_sort()
@@ -137,7 +137,7 @@ thread_comes_first :: proc "contextless" (a, b: ^Entry) -> bool {
 	case .Time:
 		return a.total > b.total
 	case .Name:
-		return proto.name_text(&a.name) < proto.name_text(&b.name)
+		return ipc.name_text(&a.name) < ipc.name_text(&b.name)
 	}
 	return false
 }

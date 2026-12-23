@@ -1,8 +1,8 @@
 package wm
 
 import "lib:draw"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:theme"
 import "lib:ui"
 
@@ -22,7 +22,7 @@ g_menu: Menu
 g_menu_list: ui.List
 g_menu_ui: ui.Context
 g_menu_rect: Rect
-g_menu_buffer: proto.Buffer
+g_menu_buffer: ipc.Buffer
 
 @(rodata)
 g_keybinds := [?]string{
@@ -55,7 +55,7 @@ g_power := [2]string{"Restart", "Power off"}
 
 menu_fit :: proc "contextless" () {
 	menu_close()
-	proto.buffer_fit(&g_menu_buffer, menu_width() * menu_height(MENU_ROWS))
+	ipc.buffer_fit(&g_menu_buffer, menu_width() * menu_height(MENU_ROWS))
 }
 
 menu_width :: proc "contextless" () -> int {
@@ -106,7 +106,7 @@ menu_key :: proc "contextless" (c, usage: u8) {
 }
 
 // Takes what the mouse did, and closes the menu if that was a click beside it.
-menu_pointer :: proc "contextless" (event: proto.Event) {
+menu_pointer :: proc "contextless" (event: ipc.Event) {
 	event := event
 	if event.kind != .Wheel {
 		event.x, event.y = i16(g_pointer.x - g_menu_rect.x), i16(g_pointer.y - g_menu_rect.y)

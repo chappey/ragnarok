@@ -1,7 +1,7 @@
 package fat
 
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 import "lib:time"
 
 // The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
@@ -15,7 +15,7 @@ Dir :: struct {
 // What dir_next found. Characters that are not ASCII are '?'. Drivers 10.3
 Entry :: struct {
 	file:        File,
-	name_bytes:  [proto.NAME_BYTES_MOST]u8, // the long name, or else the short one
+	name_bytes:  [ipc.NAME_BYTES_MOST]u8, // the long name, or else the short one
 	name_count:  int,
 	short_bytes: [12]u8, // 8.3
 	short_count: int,
@@ -110,7 +110,7 @@ long_add :: proc "contextless" (set: ^Long_Set, l: ^Long_Entry, e: ^Entry) {
 		if unit == 0 && last { // the name ends here, and 0xFFFF fills the rest
 			break
 		}
-		if unit == 0 || unit == 0xFFFF || start + used >= proto.NAME_BYTES_MOST {
+		if unit == 0 || unit == 0xFFFF || start + used >= ipc.NAME_BYTES_MOST {
 			set^ = {}
 			return
 		}
@@ -164,11 +164,11 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^Dir_Entry, set: Long_Set) {
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
 // A name matches the long or the short one of an entry. Drivers 10.3
-open :: proc "contextless" (path: string) -> proto.Fs_Error {
+open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	g_dir = {}
 	g_dir.file = {first = g_volume.root, is_directory = true}
 	path := path
-	for name in proto.path_next(&path) {
+	for name in ipc.path_next(&path) {
 		found := false
 		for !found && dir_next(&g_dir, &g_entry) {
 			e := &g_entry

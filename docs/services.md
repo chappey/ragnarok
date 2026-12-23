@@ -2,9 +2,9 @@
 
 What the programs of the system do, and how programs talk to each other. Code cites this page like a specification: `// Services 3.2`. What a program can ask of the kernel is in [abi.md](abi.md).
 
-## 1 Shared memory: `userspace/lib/proto`
+## 1 Shared memory: `userspace/lib/ipc`
 
-- **1.1** Two programs that work together share one region, and each has the event that wakes the other. What lies in the region is a struct in `proto`, with types, limits and the few procedures that keep both sides honest.
+- **1.1** Two programs that work together share one region, and each has the event that wakes the other. What lies in the region is a struct in `ipc`, with types, limits and the few procedures that keep both sides honest.
 - **1.2** Everything from outside is hostile: the other side, disks, packets, certificates, fonts. A value in shared memory is read once and checked, every offset, count and length before its use. No loop runs without a limit, and wrong input ends in an error, never in a fault.
 - **1.3** A program has one event of its own and waits for nothing else, except for hardware. So whenever it wakes, it looks at everything.
 - **1.4** Where two sides take turns, a `Turn` says whose it is. Where one side writes and the other reads, each has a count that only rises, and an item lies at its count modulo the size.

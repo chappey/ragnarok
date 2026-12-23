@@ -3,7 +3,7 @@ package ui
 
 import "lib:draw"
 import "lib:font"
-import "lib:proto"
+import "lib:ipc"
 import "lib:theme"
 
 // Text in one line, in the middle of the height that it is given, and never outside of that.
@@ -56,7 +56,7 @@ label_next :: proc "contextless" (c: ^Context, r: ^draw.Rect, text: string, colo
 
 number :: proc "contextless" (c: ^Context, r: draw.Rect, value: u64, color := theme.FG, align := Align.Right) -> int {
 	digits: [20]u8
-	return label(c, r, proto.format_u64(&digits, value), color, align)
+	return label(c, r, ipc.format_u64(&digits, value), color, align)
 }
 
 @(private)
@@ -89,7 +89,7 @@ phrase_add :: proc "contextless" (p: ^Phrase, parts: ..string) {
 // With zeroes in front if it has fewer digits than `least`.
 phrase_number :: proc "contextless" (p: ^Phrase, value: u64, least := 1) {
 	buffer: [20]u8
-	digits := proto.format_u64(&buffer, value)
+	digits := ipc.format_u64(&buffer, value)
 	for _ in len(digits) ..< least {
 		phrase_add(p, "0")
 	}

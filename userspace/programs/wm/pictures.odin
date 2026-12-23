@@ -2,7 +2,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 import "lib:theme"
 
@@ -10,7 +10,7 @@ import "lib:theme"
 // Services 17
 
 Shared_Picture :: struct {
-	picture:       ^proto.Picture, // nil: none
+	picture:       ^ipc.Picture, // nil: none
 	id:            u32,
 	region, peer:  sys.Handle,
 	pages:         u32,
@@ -19,10 +19,10 @@ Shared_Picture :: struct {
 
 g_wallpaper, g_wallpaper_next: Shared_Picture // on show, and still being drawn
 
-picture_open :: proc "contextless" (m: ^proto.Message) -> (s: Shared_Picture) {
-	picture := proto.connect(proto.Picture, m)
+picture_open :: proc "contextless" (m: ^ipc.Message) -> (s: Shared_Picture) {
+	picture := ipc.connect(ipc.Picture, m)
 	if picture == nil {
-		proto.connection_drop(m)
+		ipc.connection_drop(m)
 		return
 	}
 	return {picture = picture, id = m.id, region = m.region, peer = m.peer, pages = m.pages}
@@ -30,12 +30,12 @@ picture_open :: proc "contextless" (m: ^proto.Message) -> (s: Shared_Picture) {
 
 picture_close :: proc "contextless" (s: ^Shared_Picture) {
 	if s.picture != nil {
-		proto.connection_close(s.picture, u64(s.pages), s.region, s.peer)
+		ipc.connection_close(s.picture, u64(s.pages), s.region, s.peer)
 	}
 	s^ = {}
 }
 
-wallpaper_coming :: proc "contextless" (m: ^proto.Message) {
+wallpaper_coming :: proc "contextless" (m: ^ipc.Message) {
 	picture_close(&g_wallpaper_next)
 	g_wallpaper_next = picture_open(m)
 }
@@ -47,7 +47,7 @@ wallpaper_look :: proc "contextless" () {
 		return
 	}
 	next.width, next.height = int(intrinsics.volatile_load(&next.picture.width)), int(intrinsics.volatile_load(&next.picture.height))
-	if !proto.picture_fits(next.width, next.height, next.pages) {
+	if !ipc.picture_fits(next.width, next.height, next.pages) {
 		picture_close(next)
 		return
 	}
@@ -73,18 +73,18 @@ wallpaper_draw :: proc "contextless" (to: draw.Surface) {
 		draw.fill(to, to.clip, theme.BG)
 	}
 	if w.picture != nil {
-		draw.blit(to, 0, 0, draw.surface(proto.picture_pixels(w.picture), w.width, w.width, w.height), {0, 0, w.width, w.height})
+		draw.blit(to, 0, 0, draw.surface(ipc.picture_pixels(w.picture), w.width, w.width, w.height), {0, 0, w.width, w.height})
 	}
 }
 
 // Draws the whole screen, without the pointer, for the program that saves it.
-screenshot_give :: proc "contextless" (m: ^proto.Message) {
+screenshot_give :: proc "contextless" (m: ^ipc.Message) {
 	s := picture_open(m)
 	if s.picture == nil {
 		return
 	}
-	if proto.picture_fits(g_screen.w, g_screen.h, s.pages) {
-		screen_draw(draw.surface(proto.picture_pixels(s.picture), g_screen.w, g_screen.w, g_screen.h))
+	if ipc.picture_fits(g_screen.w, g_screen.h, s.pages) {
+		screen_draw(draw.surface(ipc.picture_pixels(s.picture), g_screen.w, g_screen.w, g_screen.h))
 		s.picture.width, s.picture.height = u32(g_screen.w), u32(g_screen.h)
 		intrinsics.atomic_store(&s.picture.ready, true)
 		sys.event_raise(s.peer)

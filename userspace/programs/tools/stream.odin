@@ -1,8 +1,8 @@
 package tools
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:sys"
-import "lib:proto"
 
 // Input and output in chunks, and lines of text. Services 7.3
 
@@ -12,7 +12,7 @@ REST_AT :: LINE_AT + LINE_BYTES_MOST // the rest is for whichever tool runs
 FLUSH_BYTES :: 16 * 1024 // our choice: output that is worth waking somebody for
 
 g: struct {
-	input, output: ^proto.Pipe,
+	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
 	work:          []u8,
 }
@@ -43,14 +43,14 @@ file_next :: proc "contextless" () -> bool {
 }
 
 file_title :: proc "contextless" () -> string {
-	name := string(g.input.name[:min(g.input.name_count, proto.TITLE_BYTES_MOST)])
+	name := string(g.input.name[:min(g.input.name_count, ipc.TITLE_BYTES_MOST)])
 	return name if name != "" else "-" // from a pipe
 }
 
 // Puts out what there is before it waits, as somebody may watch.
 input_wait :: proc "contextless" () {
 	flush()
-	proto.wake_wait()
+	ipc.wake_wait()
 }
 
 // Takes some bytes of the file, at least one; 0 at its end.
@@ -59,8 +59,8 @@ take :: proc "contextless" (into: []u8) -> int {
 	for {
 		ended := intrinsics.atomic_load(&in_.ended) == g_file
 		if ready := intrinsics.atomic_load(&in_.written) - g_read; ready > 0 {
-			at := int(g_read % proto.PIPE_BYTES)
-			count := copy(into, in_.data.bytes[at:min(at + int(min(ready, proto.PIPE_BYTES)), proto.PIPE_BYTES)])
+			at := int(g_read % ipc.PIPE_BYTES)
+			count := copy(into, in_.data.bytes[at:min(at + int(min(ready, ipc.PIPE_BYTES)), ipc.PIPE_BYTES)])
 			g_read += u64(count)
 			intrinsics.atomic_store(&in_.read, g_read)
 			sys.event_raise(g.before)
@@ -75,7 +75,7 @@ take :: proc "contextless" (into: []u8) -> int {
 
 // The next bytes of the file, for a tool that needs no lines. They stay until the next call.
 chunk_next :: proc "contextless" () -> (data: []u8, ok: bool) {
-	data = g.work[REST_AT:][:proto.PIPE_BYTES]
+	data = g.work[REST_AT:][:ipc.PIPE_BYTES]
 	data = data[:take(data)]
 	return data, len(data) > 0
 }
@@ -150,17 +150,17 @@ put_bytes :: proc "contextless" (data: []u8) {
 		put_bytes({'\n'})
 	}
 	for done := 0; done < len(data); {
-		room := proto.PIPE_BYTES - (g_written - intrinsics.atomic_load(&out.read))
+		room := ipc.PIPE_BYTES - (g_written - intrinsics.atomic_load(&out.read))
 		if intrinsics.atomic_load(&out.quit) || intrinsics.atomic_load(&out.left) != 0 { // no more of our only file
 			finish()
 		}
 		if room == 0 {
 			flush()
-			proto.wake_wait()
+			ipc.wake_wait()
 			continue
 		}
-		at := int(g_written % proto.PIPE_BYTES)
-		count := copy(out.data.bytes[at:min(at + int(min(room, proto.PIPE_BYTES)), proto.PIPE_BYTES)], data[done:])
+		at := int(g_written % ipc.PIPE_BYTES)
+		count := copy(out.data.bytes[at:min(at + int(min(room, ipc.PIPE_BYTES)), ipc.PIPE_BYTES)], data[done:])
 		done += count
 		g_written += u64(count)
 		if g_written - g_told >= FLUSH_BYTES {
@@ -188,7 +188,7 @@ put_line :: proc "contextless" (text: []u8, whole := true) {
 
 put_number :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	digits := proto.format_u64(&buffer, value)
+	digits := ipc.format_u64(&buffer, value)
 	for _ in len(digits) ..< width {
 		put(" ")
 	}
@@ -199,7 +199,7 @@ put_number :: proc "contextless" (value: u64, width := 0) {
 // does not take a part of it for all, and is stopped with the line.
 fail :: proc "contextless" (parts: ..string) -> ! {
 	leave()
-	proto.exit(..parts)
+	ipc.exit(..parts)
 }
 
 finish :: proc "contextless" (code: u32 = 0) -> ! {
@@ -207,8 +207,8 @@ finish :: proc "contextless" (code: u32 = 0) -> ! {
 	intrinsics.atomic_store(&g.output.ended, 1)
 	intrinsics.atomic_store(&g.output.last, true)
 	leave()
-	proto.g_start.code = code
-	proto.exit()
+	ipc.g_start.code = code
+	ipc.exit()
 }
 
 leave :: proc "contextless" () {

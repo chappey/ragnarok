@@ -11,8 +11,8 @@ package play
 
 import "base:intrinsics"
 import "lib:app"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:ui"
 
 STEP_US     :: u64(5_000_000) // what h and l move by
@@ -30,7 +30,7 @@ g_ui: ui.Context
 g_message: string // what is wrong, until the next key
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "play")
 	g_message = "Looking for sound"
 	view_draw()
@@ -61,7 +61,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 			}
 		}
 		more := sound_feed(PORTION)
-		now := proto.now_us()
+		now := ipc.now_us()
 		if g_playing {
 			due |= now >= drawn + picture_us
 		} else {
@@ -70,7 +70,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 		if due {
 			view_draw()
 			due = false
-			drawn = proto.now_us()
+			drawn = ipc.now_us()
 			picture_us = max(PICTURE_US, (drawn - now) * 4) // most of the time is for the sound
 			more |= sound_feed(PORTION)
 		}
@@ -99,9 +99,9 @@ key_take :: proc "contextless" (key, usage: u8) {
 	case '-':             volume_set(g_volume - VOLUME_STEP)
 	case 'q', keys.ESCAPE:
 		if g_playing {
-			proto.audio_take_back(app.g_sound)
+			ipc.audio_take_back(app.g_sound)
 		}
-		proto.exit()
+		ipc.exit()
 	}
 }
 
@@ -135,7 +135,7 @@ play_toggle :: proc "contextless" () {
 	if g_playing {
 		g_place = place_now()
 		g_playing = false
-		proto.audio_take_back(app.g_sound)
+		ipc.audio_take_back(app.g_sound)
 	} else if app.g_sound == nil {
 		g_message = NO_SOUND
 	} else {
@@ -147,7 +147,7 @@ play_toggle :: proc "contextless" () {
 NO_SOUND :: "There is no sound card"
 
 place_move :: proc "contextless" (way: int) {
-	now, step := place_now(), STEP_US * proto.AUDIO_RATE / 1_000_000
+	now, step := place_now(), STEP_US * ipc.AUDIO_RATE / 1_000_000
 	place_set(now + step if way > 0 else now - min(step, now))
 }
 
@@ -158,7 +158,7 @@ place_set :: proc "contextless" (place: u64) {
 	}
 	g_place = min(place, place_end()) if place_end() != 0 else place
 	if g_playing {
-		proto.audio_take_back(app.g_sound)
+		ipc.audio_take_back(app.g_sound)
 		source_seek(g_place)
 		g_begun = app.g_sound.written.count
 	}
@@ -175,7 +175,7 @@ track_start :: proc "contextless" (index, way: int, playing: bool) {
 		return
 	}
 	if g_playing {
-		proto.audio_take_back(app.g_sound)
+		ipc.audio_take_back(app.g_sound)
 	}
 	g_playing = false
 	wrong := track_open(index)
@@ -206,7 +206,7 @@ track_open :: proc "contextless" (index: int) -> (wrong: string) {
 	wrong = source_open(&g_tracks[index])
 	g_ready = wrong == ""
 	g_tracks[index].damaged = !g_ready
-	proto.window_title(track_title())
+	ipc.window_title(track_title())
 	return
 }
 

@@ -3,7 +3,7 @@ package play
 import "base:intrinsics"
 import "lib:app"
 import "lib:flac"
-import "lib:proto"
+import "lib:ipc"
 
 // From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
 
@@ -31,7 +31,7 @@ Source :: struct {
 g_source: Source
 g_samples: [flac.SAMPLES_MOST]i64
 
-file_of :: proc "contextless" (t: ^Track) -> ^proto.Files {
+file_of :: proc "contextless" (t: ^Track) -> ^ipc.Files {
 	return &app.g_folders[t.given].files
 }
 
@@ -39,13 +39,13 @@ file_of :: proc "contextless" (t: ^Track) -> ^proto.Files {
 // open, so this asks twice.
 source_read :: proc "contextless" (offset: u64, into: []u8) -> int {
 	f := file_of(g_source.track)
-	count := min(len(into), proto.FILE_BYTES)
-	data, error := proto.fs_read(f, offset, count)
-	if error != .None && proto.fs_call(f, .Open, path_of(g_source.track)) == .None {
-		data, error = proto.fs_read(f, offset, count)
+	count := min(len(into), ipc.FILE_BYTES)
+	data, error := ipc.fs_read(f, offset, count)
+	if error != .None && ipc.fs_call(f, .Open, path_of(g_source.track)) == .None {
+		data, error = ipc.fs_read(f, offset, count)
 	}
 	if error != .None {
-		g_message = proto.fs_error_text(error)
+		g_message = ipc.fs_error_text(error)
 	}
 	return copy(into, data)
 }
@@ -54,8 +54,8 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	s := &g_source
 	s.track, s.total = t, 0
 	f := file_of(t)
-	if error := proto.fs_call(f, .Open, path_of(t)); error != .None {
-		return proto.fs_error_text(error)
+	if error := ipc.fs_call(f, .Open, path_of(t)); error != .None {
+		return ipc.fs_error_text(error)
 	}
 	if f.channel.is_directory {
 		return "It is a folder"
@@ -93,13 +93,13 @@ source_begin :: proc "contextless" () {
 
 // Samples of the file in frames of ours, and the other way around.
 places_of :: proc "contextless" (samples: u64) -> u64 {
-	return samples * proto.AUDIO_RATE / u64(g_source.rate)
+	return samples * ipc.AUDIO_RATE / u64(g_source.rate)
 }
 
 source_seek :: proc "contextless" (place: u64) {
 	s := &g_source
 	source_begin()
-	sample := place * u64(s.rate) / proto.AUDIO_RATE
+	sample := place * u64(s.rate) / ipc.AUDIO_RATE
 	switch s.format {
 	case .Wave: s.wave.next = min(sample, s.total)
 	case .Flac:
@@ -178,14 +178,14 @@ frames_make :: proc "contextless" (to: [][2]i32) -> (made: int) {
 	return
 }
 
-LAST :: proto.AUDIO_RATE / 6 // frames that still wait when the next track begins
+LAST :: ipc.AUDIO_RATE / 6 // frames that still wait when the next track begins
 
 PORTION :: 8 // our choice: chunks between two looks at the keys
 
 // Fills the stream to the mixer, or adds only so many chunks. True if there is more to do right away.
-sound_feed :: proc "contextless" (chunks := int(proto.STREAM_FRAMES / CHUNK)) -> bool {
+sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> bool {
 	@(static) made: [CHUNK][2]i32
-	@(static) frames: [CHUNK]proto.Frame
+	@(static) frames: [CHUNK]ipc.Frame
 	for _ in 0 ..< chunks {
 		if !g_playing {
 			return false
@@ -199,7 +199,7 @@ sound_feed :: proc "contextless" (chunks := int(proto.STREAM_FRAMES / CHUNK)) ->
 			track_ended()
 			continue
 		}
-		if waiting + CHUNK > proto.STREAM_FRAMES {
+		if waiting + CHUNK > ipc.STREAM_FRAMES {
 			return false
 		}
 		count := frames_make(made[:])
@@ -208,7 +208,7 @@ sound_feed :: proc "contextless" (chunks := int(proto.STREAM_FRAMES / CHUNK)) ->
 				frames[i][side] = i16(clamp((sample + 128) >> 8, -0x8000, 0x7FFF)) // from 24 bits
 			}
 		}
-		proto.audio_write(stream, app.g_sound_peer, frames[:count])
+		ipc.audio_write(stream, app.g_sound_peer, frames[:count])
 		if count < CHUNK {
 			if !g_source.ended {
 				return true
@@ -218,7 +218,7 @@ sound_feed :: proc "contextless" (chunks := int(proto.STREAM_FRAMES / CHUNK)) ->
 	}
 	return true
 }
-#assert(flac.DEPTH_OUT == 24 && flac.RATE_OUT == proto.AUDIO_RATE)
+#assert(flac.DEPTH_OUT == 24 && flac.RATE_OUT == ipc.AUDIO_RATE)
 
 // The loudest of what is heard in the next 50 ms, left and right, of 32768.
 level_now :: proc "contextless" () -> (level: [2]int) {
@@ -227,8 +227,8 @@ level_now :: proc "contextless" () -> (level: [2]int) {
 		return
 	}
 	read, written := intrinsics.atomic_load(&stream.read.count), stream.written.count
-	for at := read; at < min(written, read + proto.AUDIO_RATE / 20); at += 1 {
-		for sample, side in stream.frames[at % proto.STREAM_FRAMES] {
+	for at := read; at < min(written, read + ipc.AUDIO_RATE / 20); at += 1 {
+		for sample, side in stream.frames[at % ipc.STREAM_FRAMES] {
 			level[side] = max(level[side], abs(int(sample)))
 		}
 	}

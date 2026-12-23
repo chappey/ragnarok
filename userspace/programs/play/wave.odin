@@ -2,7 +2,7 @@ package play
 
 import "base:intrinsics"
 import "lib:flac"
-import "lib:proto"
+import "lib:ipc"
 
 /*
 WAV files with PCM of up to 32 bits: a RIFF of chunks, each with a name, a size and its bytes. Nothing in it
@@ -81,7 +81,7 @@ format_read :: proc "contextless" (w: ^Wave, f: []u8) -> bool {
 
 // Puts the next samples where a block of FLAC would be, and returns how many; 0 at the end.
 wave_next :: proc "contextless" (w: ^Wave) -> int {
-	@(static) data: [proto.FILE_BYTES]u8
+	@(static) data: [ipc.FILE_BYTES]u8
 	bytes := w.depth / 8
 	frame := bytes * w.channels
 	count := int(min(u64(min(WAVE_BLOCK, len(data) / frame)), w.total - w.next))

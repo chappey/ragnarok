@@ -3,7 +3,7 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 import "lib:theme"
 import "lib:time"
@@ -15,11 +15,11 @@ import "lib:ui"
 BAR_ROWS_MOST :: 96
 
 g_bar: Rect // no width while a window fills the screen
-g_bar_buffer: proto.Buffer
+g_bar_buffer: ipc.Buffer
 g_bar_ui: ui.Context
 g_pills: [Pill]Rect // in the bar
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
-g_telemetry: ^proto.Telemetry
+g_telemetry: ^ipc.Telemetry
 g_notice: Notice
 g_load: struct {
 	version:         u64,
@@ -44,7 +44,7 @@ Bar :: struct {
 	title:       [64]u8,
 	title_count: int,
 	color:       u32, // of the title
-	net, audio:  proto.Name,
+	net, audio:  ipc.Name,
 	second:      i64,
 }
 
@@ -59,7 +59,7 @@ Notice :: struct {
 NOTICE_US :: u64(5_000_000) // our choice
 
 notice_show :: proc "contextless" (text: string, failed: bool) {
-	g_notice = {failed = failed, until_us = proto.now_us() + NOTICE_US}
+	g_notice = {failed = failed, until_us = ipc.now_us() + NOTICE_US}
 	g_notice.count = copy(g_notice.text[:], text)
 }
 
@@ -67,7 +67,7 @@ notice_show :: proc "contextless" (text: string, failed: bool) {
 bar_fit :: proc "contextless" () {
 	g_bar = {theme.GAP_OUT, 0, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + 2 * theme.GAP_OUT, BAR_ROWS_MOST)}
 	g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
-	proto.buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
+	ipc.buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
 }
 
 // Draws it if it has something new to say.
@@ -80,7 +80,7 @@ bar_draw :: proc "contextless" () -> bool {
 		return false
 	}
 	if b.audio != g_bar_shown.audio {
-		volume_told(proto.name_text(&b.audio))
+		volume_told(ipc.name_text(&b.audio))
 	}
 	g_bar_shown = b
 
@@ -103,9 +103,9 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Clock] = draw.split_right(&area, ui.columns(c, clock.count + 2))
 	ui.label(c, g_pills[.Clock], ui.phrase_text(&clock), theme.FG_HI, .Center)
 	draw.split_right(&area, theme.GAP_OUT)
-	volume := proto.name_text(&b.audio)
+	volume := ipc.name_text(&b.audio)
 	g_pills[.Volume] = service_draw(c, &area, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
-	g_pills[.Net] = service_draw(c, &area, "NET ", proto.name_text(&b.net), len("off"))
+	g_pills[.Net] = service_draw(c, &area, "NET ", ipc.name_text(&b.net), len("off"))
 
 	// In the middle, or else in what is left.
 	title := string(b.title[:b.title_count])
@@ -133,9 +133,9 @@ bar_show :: proc "contextless" (to: draw.Surface) {
 bar_read :: proc "contextless" () -> Bar {
 	b := Bar{
 		workspace = g_workspace_under,
-		net       = proto.g_start.net_status,
-		audio     = proto.g_start.audio_status,
-		second    = proto.now_unix(),
+		net       = ipc.g_start.net_status,
+		audio     = ipc.g_start.audio_status,
+		second    = ipc.now_unix(),
 	}
 	for &used, i in b.used {
 		used = g_root[i] != 0
@@ -148,7 +148,7 @@ bar_read :: proc "contextless" () -> Bar {
 		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
 	}
 	b.color = theme.FG
-	if proto.now_us() < g_notice.until_us {
+	if ipc.now_us() < g_notice.until_us {
 		b.title, b.title_count = g_notice.text, g_notice.count
 		b.color = theme.ERR if g_notice.failed else theme.OK
 	} else if w := key_window(); w >= 0 {
@@ -221,7 +221,7 @@ load_read :: proc "contextless" () {
 		}
 		g_load.version, g_load.now_us, g_load.idle_us = version, t.now_us, t.idle_us
 	}
-	proto.telemetry_request()
+	ipc.telemetry_request()
 }
 
 bar_click :: proc "contextless" (p: [2]int) {
@@ -242,7 +242,7 @@ bar_click :: proc "contextless" (p: [2]int) {
 
 // -- The volume: the sound service has it, and tells what it is in its status --
 
-g_sound: ^proto.Audio_Stream // nil: there is none. We play nothing in it
+g_sound: ^ipc.Audio_Stream // nil: there is none. We play nothing in it
 g_sound_peer: sys.Handle
 g_volume: int // percent, as wished or as last told
 g_volume_loud := 100 // before it was muted

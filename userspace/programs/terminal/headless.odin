@@ -1,7 +1,7 @@
 package terminal
 
 import "base:intrinsics"
-import "lib:proto"
+import "lib:ipc"
 import "lib:tool"
 
 /*
@@ -12,7 +12,7 @@ file of the pipe, and what a person would be told as the second. Services 9.13
 
 NOTE_BYTES :: 4096 // our choice: more is not worth reading
 
-g_result, g_input: proto.Pipe_End // to and from whoever started it
+g_result, g_input: ipc.Pipe_End // to and from whoever started it
 g_input_given: bool // it has something for the first tool
 g_folder_missing: bool // no folder was given, so none is the current one
 g_result_full: bool // nobody wants more
@@ -23,28 +23,28 @@ g_note_count: int
 
 headless_run :: proc "contextless" () -> ! {
 	if g_feed.pipe == nil || g_drain.pipe == nil {
-		proto.exit("It needs a window")
+		ipc.exit("It needs a window")
 	}
 	g_result, g_input = g_feed, g_drain // the messages of the line's own programs come later
 	g_feed, g_drain = {}, {}
 	g_result_put, g_out = result_put, result_put
 	headless_folder()
-	proto.pipe_file(&g_result, "")
+	ipc.pipe_file(&g_result, "")
 
-	stages: [proto.STAGES_MOST][]string
+	stages: [ipc.STAGES_MOST][]string
 	if count, into, ok := words_read(&stages); ok && line_allowed(stages[:count]) {
 		line_run(stages[:count], into)
 	}
 	result_flush()
-	proto.pipe_end(&g_result)
-	proto.pipe_file(&g_result, "notes")
-	proto.pipe_write(&g_result, g_notes[:g_note_count])
-	proto.pipe_end(&g_result, last = true)
+	ipc.pipe_end(&g_result)
+	ipc.pipe_file(&g_result, "notes")
+	ipc.pipe_write(&g_result, g_notes[:g_note_count])
+	ipc.pipe_end(&g_result, last = true)
 	if g_failed {
-		proto.exit("The line failed")
+		ipc.exit("The line failed")
 	}
-	proto.g_start.code = g_code
-	proto.exit()
+	ipc.g_start.code = g_code
+	ipc.exit()
 }
 
 // A path without a volume begins in the first folder that was given.
@@ -61,10 +61,10 @@ headless_folder :: proc "contextless" () {
 
 // The line as arguments: "=" in front of each word, "|" between programs, ">" in front of a path to save
 // to, and "<" if there is input. Those with a digit in front are what was given.
-words_read :: proc "contextless" (stages: ^[proto.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
+words_read :: proc "contextless" (stages: ^[ipc.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
 	at, words, first := 0, 0, 0
 	for {
-		arg, more := proto.arg_next(&at)
+		arg, more := ipc.arg_next(&at)
 		mark := arg[0] if arg != "" else 0
 		switch {
 		case !more || mark == '|':
@@ -132,7 +132,7 @@ result_flush :: proc "contextless" () -> bool {
 	if g_result_count == 0 {
 		return false
 	}
-	g_result_full ||= !proto.pipe_write(&g_result, g_result_bytes[:g_result_count])
+	g_result_full ||= !ipc.pipe_write(&g_result, g_result_bytes[:g_result_count])
 	g_result_count = 0
 	return true
 }
@@ -151,7 +151,7 @@ input_feed :: proc "contextless" () {
 	}
 	for !line_over() {
 		ended := intrinsics.atomic_load(&g_input.pipe.ended) > 0
-		data := proto.pipe_look(&g_input) or_break
+		data := ipc.pipe_look(&g_input) or_break
 		if len(data) == 0 {
 			if ended {
 				break
@@ -164,7 +164,7 @@ input_feed :: proc "contextless" () {
 		if !feed(data) {
 			break
 		}
-		proto.pipe_take(&g_input, len(data))
+		ipc.pipe_take(&g_input, len(data))
 	}
 	file_end()
 }

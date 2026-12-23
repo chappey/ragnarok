@@ -1,8 +1,8 @@
 package init
 
 import "base:intrinsics"
+import "lib:ipc"
 import "lib:math"
-import "lib:proto"
 import "lib:sys"
 
 // Connections. Each is memory that two programs share, and the event that wakes the other one. A row here
@@ -14,7 +14,7 @@ LINKS_MOST :: 128 // our choice
 // A connection. It outlives a server that ends, and not a client.
 Link :: struct {
 	id:             u32, // 0: a free row
-	service:        proto.Service,
+	service:        ipc.Service,
 	client, server: int, // programs; a client of -1 is init
 	region:         sys.Handle,
 	pages:          u32,
@@ -25,31 +25,31 @@ Link :: struct {
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
 	root_count:     int,
-	root:           [proto.PATH_BYTES_MOST]u8,
+	root:           [ipc.PATH_BYTES_MOST]u8,
 }
 
 g_links: [LINKS_MOST]Link
 
 // Puts a message into a program's queue. One that has not started again yet needs none: it is told then.
-message_push :: proc "contextless" (to: int, m: ^proto.Message) -> bool {
+message_push :: proc "contextless" (to: int, m: ^ipc.Message) -> bool {
 	p := &g_programs[to]
 	if p.start == nil {
 		return true
 	}
 	q := &p.start.messages
 	at := q.pushed
-	if at - intrinsics.atomic_load(&q.popped) >= proto.MESSAGES_MOST {
+	if at - intrinsics.atomic_load(&q.popped) >= ipc.MESSAGES_MOST {
 		sys.task_stop(p.task) // it does not listen
 		return false
 	}
-	q.items[at % proto.MESSAGES_MOST] = m^
+	q.items[at % ipc.MESSAGES_MOST] = m^
 	intrinsics.atomic_store(&q.pushed, at + 1)
 	return sys.event_raise(p.wake) == .None
 }
 
-hardware_connect :: proc "contextless" (number: int, service: proto.Service, hardware: proto.Interface) -> bool {
+hardware_connect :: proc "contextless" (number: int, service: ipc.Service, hardware: ipc.Interface) -> bool {
 	p := &g_programs[number]
-	m := proto.Message{kind = .Connect, service = service, pages = u32(hardware.pages)}
+	m := ipc.Message{kind = .Connect, service = service, pages = u32(hardware.pages)}
 	grant(p, hardware.region, {.Read, .Write}, &m.region) or_return
 	grant(p, hardware.arrived, {.Read}, &m.arrived) or_return
 	grant(p, hardware.notify, {.Write}, &m.peer) or_return
@@ -57,15 +57,15 @@ hardware_connect :: proc "contextless" (number: int, service: proto.Service, har
 }
 
 pixels_connect :: proc "contextless" (number: int) -> bool {
-	m := proto.Message{kind = .Connect, service = .Pixels, pages = u32(s.pixels_pages)}
+	m := ipc.Message{kind = .Connect, service = .Pixels, pages = u32(s.pixels_pages)}
 	grant(&g_programs[number], s.pixels, {.Write_Combining} if s.screen.direct else {.Read, .Write}, &m.region) or_return
 	return message_push(number, &m)
 }
 
 // Connects a client to a service by new memory. `want` has what only some services need. Nil, and
 // nothing has changed for the client, if it is not possible.
-link_new :: proc "contextless" (client, server: int, service: proto.Service, bytes: int, want := Link{}, root := "") -> ^Link {
-	if server < 0 || len(root) > proto.PATH_BYTES_MOST {
+link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes: int, want := Link{}, root := "") -> ^Link {
+	if server < 0 || len(root) > ipc.PATH_BYTES_MOST {
 		return nil
 	}
 	for &link in g_links {
@@ -100,7 +100,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		return true // that is init itself, or it is told when it starts again
 	}
 	p := &g_programs[to]
-	m := proto.Message{
+	m := ipc.Message{
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
 		overlay = b32(link.overlay), clipboard = b32(link.clipboard),
@@ -115,7 +115,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 }
 
 link_end :: proc "contextless" (link: ^Link) {
-	m := proto.Message{kind = .Disconnect, id = link.id}
+	m := ipc.Message{kind = .Disconnect, id = link.id}
 	message_push(link.server, &m)
 	sys.handle_close(link.region)
 	link^ = {}
@@ -124,7 +124,7 @@ link_end :: proc "contextless" (link: ^Link) {
 // -- What each service needs to know --
 
 files_link :: proc "contextless" (client, volume: int, root: string, single, writable: bool) -> ^Link {
-	return link_new(client, g_volumes[volume].program, .Files, size_of(proto.Fs_Channel), {volume = volume, single = single, writable = writable}, root)
+	return link_new(client, g_volumes[volume].program, .Files, size_of(ipc.Fs_Channel), {volume = volume, single = single, writable = writable}, root)
 }
 
 volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
@@ -142,7 +142,7 @@ window_link :: proc "contextless" (client: int, overlay := false) -> bool {
 window_bytes :: proc "contextless" () -> int {
 	STEP :: 4 * 1024 * 1024 // our choice
 	pixels := int(g_screen.width) * int(g_screen.height) * size_of(u32)
-	return size_of(proto.Window) + math.ceil_div(pixels, STEP) * STEP
+	return size_of(ipc.Window) + math.ceil_div(pixels, STEP) * STEP
 }
 
 // Gives larger memory to the windows that need it. Where there is none, the window keeps what it has.
@@ -165,13 +165,13 @@ windows_grow :: proc "contextless" () {
 }
 
 net_link :: proc "contextless" (client: int) -> bool {
-	return link_new(client, g_net, .Net, size_of(proto.Net_Channel)) != nil
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel)) != nil
 }
 
 KINDS_LOUD :: bit_set[Kind]{.Terminal, .Wm} // they can set the volume of all
 
 audio_link :: proc "contextless" (client: int) -> bool {
-	return link_new(client, g_audio, .Audio, size_of(proto.Audio_Stream), {writable = g_programs[client].kind in KINDS_LOUD}) != nil
+	return link_new(client, g_audio, .Audio, size_of(ipc.Audio_Stream), {writable = g_programs[client].kind in KINDS_LOUD}) != nil
 }
 
 terminal_links :: proc "contextless" (number: int) -> bool {
@@ -179,7 +179,7 @@ terminal_links :: proc "contextless" (number: int) -> bool {
 }
 
 // All volumes, the network and sound. A machine without a card has no such service, which is no error.
-user_links :: proc "contextless" (number: int, grants: proto.Run_Flags) -> bool {
+user_links :: proc "contextless" (number: int, grants: ipc.Run_Flags) -> bool {
 	g_programs[number].grants = grants
 	telemetry_grant(number) or_return
 	for v, i in g_volumes {
@@ -192,7 +192,7 @@ user_links :: proc "contextless" (number: int, grants: proto.Run_Flags) -> bool 
 
 // Between each two of them a pipe, and one at either end for the parent.
 pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> bool {
-	PAGES :: size_of(proto.Pipe) / sys.PAGE_BYTES
+	PAGES :: size_of(ipc.Pipe) / sys.PAGE_BYTES
 	for stage in stages {
 		g_programs[stage].piped = true
 	}
@@ -206,7 +206,7 @@ pipes_connect :: proc "contextless" (parent: int, id: u32, stages: []int) -> boo
 		defer sys.handle_close(region) // those two have it now
 		for to, side in ([2]int{writer, reader}) {
 			p := &g_programs[to]
-			m := proto.Message{kind = .Connect, service = .Output if side == 0 else .Input, id = id, pages = PAGES}
+			m := ipc.Message{kind = .Connect, service = .Output if side == 0 else .Input, id = id, pages = PAGES}
 			grant(p, region, {.Read, .Write}, &m.region) or_return
 			grant(p, g_programs[reader if side == 0 else writer].wake, {.Write}, &m.peer) or_return
 			message_push(to, &m) or_return

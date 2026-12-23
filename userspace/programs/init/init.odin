@@ -13,13 +13,13 @@ all its clients back. Together with the kernel it is all that security rests on.
 package init
 
 import "base:intrinsics"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 
 PROGRAMS_MOST :: 40 // our choice
 PAGES_MOST    :: 32 * 1024 // our choice: 128 MiB for any one program
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
-START_PAGES   :: size_of(proto.Start) / sys.PAGE_BYTES
+START_PAGES   :: size_of(ipc.Start) / sys.PAGE_BYTES
 
 Kind :: enum {
 	None,
@@ -37,7 +37,7 @@ Program :: struct {
 	task:         sys.Handle, // 0 while it does not run
 	wake:         sys.Handle, // stays when a service starts again
 	start_region: sys.Handle,
-	start:        ^proto.Start,
+	start:        ^ipc.Start,
 	volume:       int, // of a Volume
 	run:          u32, // the number of its row, for the parent
 	stage:        u32,
@@ -45,19 +45,19 @@ Program :: struct {
 	stopped:      bool, // on purpose
 	piped:        bool, // it works for its parent, between pipes, and ends with it
 	began_us:     u64,
-	grants:       proto.Run_Flags, // those that lead to no connection, if it was given them
+	grants:       ipc.Run_Flags, // those that lead to no connection, if it was given them
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
-TERMINAL_GRANTS :: proto.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power}
-BRIDGE_GRANTS   :: proto.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows}
-WM_GRANTS       :: proto.Run_Flags{.Stop_Windows, .Power}
-NET_GRANTS      :: proto.Run_Flags{.Clock}
-NEVER_PASSED    :: proto.Run_Flags{.Stop_Windows, .Clock, .Power} // on to another program. Security 3.14
+TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power}
+BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows}
+WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
+NET_GRANTS      :: ipc.Run_Flags{.Clock}
+NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power} // on to another program. Security 3.14
 
-s: ^proto.System
-g_telemetry: ^proto.Telemetry
-g_input: ^proto.Input
+s: ^ipc.System
+g_telemetry: ^ipc.Telemetry
+g_input: ^ipc.Input
 g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_font: sys.Handle
@@ -69,20 +69,20 @@ UNIX_LEAST :: i64(1_767_225_600)
 UNIX_MOST  :: i64(4_102_444_799)
 
 g_began: bool // the services were started
-g_screen: proto.Screen // as the window manager knows it
+g_screen: ipc.Screen // as the window manager knows it
 
 @(export, link_name="program_main")
-program_main :: proc "c" (memory: ^proto.System) -> ! {
+program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	s = memory
-	@(static) own: proto.Start // what the procedures of proto expect
+	@(static) own: ipc.Start // what the procedures of ipc expect
 	own.wake, own.clock = s.wake, s.clock
-	proto.start_open(&own)
+	ipc.start_open(&own)
 	telemetry, no_telemetry := sys.region_map(s.telemetry, {.Read})
 	input, no_input := sys.region_map(s.input.region, {.Read, .Write})
 	if no_telemetry != .None || no_input != .None {
 		sys.thread_exit() // the kernel says so and stops. Services 2.7
 	}
-	g_telemetry, g_input = (^proto.Telemetry)(telemetry), (^proto.Input)(input)
+	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
 	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1
 
 	volumes_follow()
@@ -109,7 +109,7 @@ services_start :: proc "contextless" () {
 	}
 	g_screen = s.screen
 	if s.display.region != 0 {
-		g_desktop, _ = sys.region_new(size_of(proto.Desktop) / sys.PAGE_BYTES) // without it, nobody can read that
+		g_desktop, _ = sys.region_new(size_of(ipc.Desktop) / sys.PAGE_BYTES) // without it, nobody can read that
 		g_wm = service_new(.Wm)
 	}
 	if s.serial.region != 0 {
@@ -136,11 +136,11 @@ wait :: proc "contextless" () {
 		}
 	}
 	@(static) tick: u64
-	index, error := sys.event_wait_any(list[:count], proto.now_us() + TICK_US)
+	index, error := sys.event_wait_any(list[:count], ipc.now_us() + TICK_US)
 	if index > 0 {
 		program_ended(whose[index])
 	}
-	now := proto.now_us()
+	now := ipc.now_us()
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
 		wm_watch()
@@ -177,12 +177,12 @@ screen_follow :: proc "contextless" () {
 }
 
 // For all programs, also those that start later. Each reads it whenever it wants the time.
-clock_set :: proc "contextless" (unix_start: i64) -> proto.Fs_Error {
-	now := unix_start + i64(proto.now_us() / 1_000_000)
+clock_set :: proc "contextless" (unix_start: i64) -> ipc.Fs_Error {
+	now := unix_start + i64(ipc.now_us() / 1_000_000)
 	if unix_start < 0 || now < UNIX_LEAST || now > UNIX_MOST {
 		return .Refused
 	}
-	s.clock.unix_start, proto.g_start.clock.unix_start = unix_start, unix_start
+	s.clock.unix_start, ipc.g_start.clock.unix_start = unix_start, unix_start
 	for p in g_programs {
 		if p.start != nil {
 			intrinsics.atomic_store(&p.start.clock.unix_start, unix_start)
@@ -204,10 +204,10 @@ wm_watch :: proc "contextless" () {
 	}
 }
 
-status_of :: proc "contextless" (service: int) -> (status: proto.Name) {
+status_of :: proc "contextless" (service: int) -> (status: ipc.Name) {
 	if service >= 0 && g_programs[service].start != nil {
 		start := g_programs[service].start
-		copy(status[:len(status) - 1], start.status[:min(start.status_count, proto.STATUS_BYTES_MOST)])
+		copy(status[:len(status) - 1], start.status[:min(start.status_count, ipc.STATUS_BYTES_MOST)])
 	}
 	return
 }
@@ -257,7 +257,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 		sys.handle_close(region)
 		return false
 	}
-	p.start_region, p.start, p.stopped = region, (^proto.Start)(at), false
+	p.start_region, p.start, p.stopped = region, (^ipc.Start)(at), false
 	if p.task, error = sys.task_new(image, region, PAGES_MOST); error != .None {
 		p.task = 0
 		program_unmake(number)
@@ -299,7 +299,7 @@ program_discard :: proc "contextless" (number: int) {
 // If the kernel cannot start it, it counts as ended, and wait sees that.
 program_start :: proc "contextless" (number: int) {
 	p := &g_programs[number]
-	p.began_us = proto.now_us()
+	p.began_us = ipc.now_us()
 	sys.task_start(p.task)
 }
 
@@ -342,9 +342,9 @@ program_ended :: proc "contextless" (number: int) {
 	p := &g_programs[number]
 	start := p.start
 	if p.parent >= 0 && g_programs[p.parent].task != 0 {
-		m := proto.Message{kind = .Ended, id = p.run, stage = p.stage, failed = start.failed || (!start.done && !b32(p.stopped))}
+		m := ipc.Message{kind = .Ended, id = p.run, stage = p.stage, failed = start.failed || (!start.done && !b32(p.stopped))}
 		m.code = start.code if start.code != 0 || !m.failed else CODE_FAILED
-		m.text_count = u32(copy(m.text[:], start.status[:min(start.status_count, proto.STATUS_BYTES_MOST)]))
+		m.text_count = u32(copy(m.text[:], start.status[:min(start.status_count, ipc.STATUS_BYTES_MOST)]))
 		if m.failed && m.text_count == 0 {
 			m.text_count = u32(copy(m.text[:], "ended by the processor"))
 		}
@@ -361,7 +361,7 @@ program_ended :: proc "contextless" (number: int) {
 		}
 	}
 	if is_service(number) {
-		now := proto.now_us()
+		now := ipc.now_us()
 		// At once, but not over and over.
 		p.again_us = now if now - p.began_us > 5_000_000 else now + 500_000
 		return
@@ -395,7 +395,7 @@ service_start :: proc "contextless" (number: int) -> bool {
 		good = false
 	}
 	if !good {
-		p.again_us = proto.now_us() + 1_000_000
+		p.again_us = ipc.now_us() + 1_000_000
 		return false
 	}
 	program_start(number)
@@ -428,7 +428,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Bridge:
 		hardware_connect(number, .Host, s.host) or_return
 		user_links(number, BRIDGE_GRANTS) or_return
-		if g_wm >= 0 && link_new(number, g_wm, .Desktop, size_of(proto.Desktop)) == nil {
+		if g_wm >= 0 && link_new(number, g_wm, .Desktop, size_of(ipc.Desktop)) == nil {
 			return false
 		}
 	}

@@ -1,6 +1,6 @@
 package net
 
-import "lib:proto"
+import "lib:ipc"
 
 /*
 Asks a time server what time it is: https://www.rfc-editor.org/rfc/rfc4330.html, 4 and 5. Whoever is on
@@ -180,14 +180,14 @@ answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 	start := (sent + delay / 2 - i64(arrived) + SECOND / 2) / SECOND // to the nearest second
 	@(static) first: i64 // the clock of the machine, so that many small steps do not add up
 	if first == 0 {
-		first = proto.g_start.clock.unix_start
+		first = ipc.g_start.clock.unix_start
 	}
 	if !y.by_user && abs(start - first) > STEP_MOST {
 		return "The time server and the clock are more than a day apart. If the server is right: net sync"
 	}
-	step := start - proto.g_start.clock.unix_start
-	proto.g_start.unix_start = start
-	if proto.request(.Clock) != .None {
+	step := start - ipc.g_start.clock.unix_start
+	ipc.g_start.unix_start = start
+	if ipc.request(.Clock) != .None {
 		return "That is no time that can be"
 	}
 	if y.by_user {

@@ -1,4 +1,4 @@
-package proto
+package ipc
 
 /*
 The network: the response to a request comes in chunks, each of which the client asks for. Services 4

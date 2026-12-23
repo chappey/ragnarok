@@ -1,6 +1,6 @@
 package net
 
-import "lib:proto"
+import "lib:ipc"
 
 import "base:intrinsics"
 
@@ -191,13 +191,13 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 address_set :: proc "contextless" (lease: V4) {
 	g_v4 = lease
 	if lease.address == {} {
-		proto.status_set("")
+		ipc.status_set("")
 		return
 	}
 	digits: [4][20]u8
 	numbers: [4]string
 	for byte, i in lease.address {
-		numbers[i] = proto.format_u64(&digits[i], u64(byte))
+		numbers[i] = ipc.format_u64(&digits[i], u64(byte))
 	}
-	proto.status_set(numbers[0], ".", numbers[1], ".", numbers[2], ".", numbers[3])
+	ipc.status_set(numbers[0], ".", numbers[1], ".", numbers[2], ".", numbers[3])
 }

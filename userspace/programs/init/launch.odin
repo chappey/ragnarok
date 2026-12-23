@@ -2,7 +2,7 @@ package init
 
 import "base:intrinsics"
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 
 // What programs ask for. Nobody is trusted for what it is or where it came from: a program can pass on
@@ -26,13 +26,13 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 }
 
 // Lets a program go on that waits for what it has asked for.
-request_end :: proc "contextless" (p: ^Program, error: proto.Fs_Error) {
+request_end :: proc "contextless" (p: ^Program, error: ipc.Fs_Error) {
 	p.start.request.error = error
 	intrinsics.atomic_store(&p.start.request.turn, .Responded)
 	sys.event_raise(p.wake)
 }
 
-request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.Fs_Error {
+request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Error {
 	p := &g_programs[number]
 	id := intrinsics.volatile_load(&r.id)
 	op := intrinsics.volatile_load(&r.op)
@@ -43,12 +43,12 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 	case .Run:
 		return run(number, r) if .Launch in p.grants else .Refused
 	case .App: // Security 3.8
-		if p.kind != .Wm || id > u32(max(proto.App)) {
+		if p.kind != .Wm || id > u32(max(ipc.App)) {
 			return .Refused
 		}
-		@(static) args: [proto.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
-		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
-		r.id = app_start(proto.App(id), number, args[:count]) or_return
+		@(static) args: [ipc.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
+		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.ARGS_BYTES_MOST)])
+		r.id = app_start(ipc.App(id), number, args[:count]) or_return
 	case .Stop:
 		found := false
 		for child, i in g_programs { // what the caller has started
@@ -85,7 +85,7 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 App :: struct {
 	name:    string,
 	kind:    Kind,
-	grants:  proto.Run_Flags, // .Audio: if the machine has a sound card
+	grants:  ipc.Run_Flags, // .Audio: if the machine has a sound card
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
@@ -93,7 +93,7 @@ App :: struct {
 }
 
 @(rodata)
-APPS := [proto.App]App {
+APPS := [ipc.App]App {
 	.Terminal   = {name = "terminal", kind = .Terminal},
 	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
@@ -102,7 +102,7 @@ APPS := [proto.App]App {
 	.Screenshot = {name = "screenshot", kind = .Program, folder = "screenshots", saves = true},
 }
 
-app_start :: proc "contextless" (which: proto.App, parent: int, args: []u8) -> (id: u32, error: proto.Fs_Error) {
+app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
 	app := &APPS[which]
 	image := image_named(app.name)
 	if image == 0 {
@@ -147,7 +147,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 // -- Programs that others start --
 
 // What a program can pass on. Security 3.4
-flags_held :: proc "contextless" (number: int) -> proto.Run_Flags {
+flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
 	held := g_programs[number].grants - NEVER_PASSED + {.Pipes, .Read_Only} // those only lead to whoever asks, or take away
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
@@ -161,11 +161,11 @@ flags_held :: proc "contextless" (number: int) -> proto.Run_Flags {
 }
 
 // Starts up to STAGES_MOST programs in a row, or none of them.
-run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
-	@(static) text: [proto.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
-	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), proto.ARGS_BYTES_MOST)])
+run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
+	@(static) text: [ipc.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
+	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.ARGS_BYTES_MOST)])
 	stages, flags := intrinsics.volatile_load(&r.stages), intrinsics.volatile_load(&r.flags)
-	if stages < 1 || stages > proto.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || flags - flags_held(parent) != {} {
+	if stages < 1 || stages > ipc.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || flags - flags_held(parent) != {} {
 		return .Refused
 	}
 	if .Wallpaper in flags && (flags != {.Wallpaper} || stages != 1) { // whoever draws that has nothing else
@@ -173,9 +173,9 @@ run :: proc "contextless" (parent: int, r: ^proto.Request) -> proto.Fs_Error {
 	}
 	g_next_id += 1
 	id := g_next_id
-	made: [proto.STAGES_MOST]int
+	made: [ipc.STAGES_MOST]int
 	have := 0
-	error := proto.Fs_Error.None
+	error := ipc.Fs_Error.None
 	at := 0
 	for stage in 0 ..< stages {
 		number: int
@@ -208,17 +208,17 @@ Delegation :: struct {
 }
 
 // Makes the next program of a request, up to its first instruction, with all that it is given.
-stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, flags: proto.Run_Flags) -> (number: int, error: proto.Fs_Error) {
-	@(static) args: [proto.ARGS_BYTES_MOST]u8
-	name, there := proto.word_next(text, at)
+stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, flags: ipc.Run_Flags) -> (number: int, error: ipc.Fs_Error) {
+	@(static) args: [ipc.ARGS_BYTES_MOST]u8
+	name, there := ipc.word_next(text, at)
 	if !there || name == "" {
 		return -1, .Refused
 	}
 	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard}
 	image: sys.Handle
 	switch {
-	case name[0] == proto.FILE_MARK:
-		path: [proto.PATH_BYTES_MOST]u8
+	case name[0] == ipc.FILE_MARK:
+		path: [ipc.PATH_BYTES_MOST]u8
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_at(file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
@@ -255,20 +255,20 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 
 // Reads the arguments of one program, up to an empty word or the end of the request. What the caller
 // names by a connection is written as a whole path for people, and collected in `delegations`.
-args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, delegations: ^[FILES_MOST]Delegation) -> (used, count: int, error: proto.Fs_Error) {
-	path: [proto.PATH_BYTES_MOST]u8
+args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, delegations: ^[FILES_MOST]Delegation) -> (used, count: int, error: ipc.Fs_Error) {
+	path: [ipc.PATH_BYTES_MOST]u8
 	for {
-		word := proto.word_next(text, at) or_break
+		word := ipc.word_next(text, at) or_break
 		if word == "" {
 			break
 		}
-		if word[0] == proto.FILE_MARK || word[0] == proto.FOLDER_MARK {
+		if word[0] == ipc.FILE_MARK || word[0] == ipc.FOLDER_MARK {
 			if count == len(delegations) {
 				return 0, 0, .Refused
 			}
 			d := delegation_find(parent, word, path[:]) or_return
 			digits: [20]u8
-			used += copy(args[used:], proto.format_u64(&digits, u64(g_volumes[d.volume].number)))
+			used += copy(args[used:], ipc.format_u64(&digits, u64(g_volumes[d.volume].number)))
 			used += copy(args[used:], ":/")
 			start := used
 			used += copy(args[used:], d.path)
@@ -287,7 +287,7 @@ args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, 
 	return
 }
 
-stage_connect :: proc "contextless" (number: int, delegations: []Delegation, flags: proto.Run_Flags) -> bool {
+stage_connect :: proc "contextless" (number: int, delegations: []Delegation, flags: ipc.Run_Flags) -> bool {
 	if g_programs[number].kind == .Terminal {
 		terminal_links(number) or_return
 		return window_link(number)
@@ -312,18 +312,18 @@ Finds what a caller means by "<mark><number of its connection>:<path below it>".
 nothing in the hands of another program. The path goes behind the root of that connection, and as no
 part of it can lead up, there is nothing to compare and no name to be mistaken about. Security 3.3
 */
-delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: proto.Fs_Error) {
+delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: ipc.Fs_Error) {
 	id, digits := fmt.read_u64(word[1:])
 	at := 1 + digits
 	if at >= len(word) || word[at] != ':' {
 		return {}, .Refused
 	}
-	below, single := word[at + 1:], word[0] == proto.FILE_MARK
+	below, single := word[at + 1:], word[0] == ipc.FILE_MARK
 	for &link in g_links {
 		if link.id == 0 || u64(link.id) != id || link.client != caller || link.service != .Files {
 			continue
 		}
-		if !proto.path_is_below(below) || (link.single && (below != "" || !single)) {
+		if !ipc.path_is_below(below) || (link.single && (below != "" || !single)) {
 			return {}, .Refused
 		}
 		count := copy(into, link.root[:link.root_count])
@@ -340,7 +340,7 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 }
 
 // Asks the kernel. Kernel ABI 6.4
-system_call :: proc "contextless" (op: proto.System_Op) -> bool {
+system_call :: proc "contextless" (op: ipc.System_Op) -> bool {
 	s.op = op
 	intrinsics.atomic_store(&s.turn, .Requested)
 	sys.event_raise(s.notify)

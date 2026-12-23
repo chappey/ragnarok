@@ -1,6 +1,6 @@
 package init
 
-import "lib:proto"
+import "lib:ipc"
 import "lib:sys"
 
 // Pictures between the window manager and programs that live for one of them. The window manager never sees
@@ -10,7 +10,7 @@ import "lib:sys"
 // named, for when the screen gets another size.
 Backdrop :: struct {
 	count:  int, // of the path; 0: none
-	path:   [proto.PATH_BYTES_MOST]u8,
+	path:   [ipc.PATH_BYTES_MOST]u8,
 	volume: int,
 	serial: u32, // of its partition
 	system: bool, // it is a file of the system, and nobody has looked yet if it is as it was signed
@@ -18,10 +18,10 @@ Backdrop :: struct {
 
 g_backdrop, g_backdrop_next: Backdrop // the one on show, and the one that is being drawn
 g_backdrop_program: int // that draws it, or -1
-g_backdrop_screen: proto.Screen // that it was drawn for
+g_backdrop_screen: ipc.Screen // that it was drawn for
 
-picture_link :: proc "contextless" (client: int, service: proto.Service) -> bool {
-	bytes := size_of(proto.Picture) + int(g_screen.width) * int(g_screen.height) * size_of(u32)
+picture_link :: proc "contextless" (client: int, service: ipc.Service) -> bool {
+	bytes := size_of(ipc.Picture) + int(g_screen.width) * int(g_screen.height) * size_of(u32)
 	return link_new(client, g_wm, service, bytes) != nil
 }
 

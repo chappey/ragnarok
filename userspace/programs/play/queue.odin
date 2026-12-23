@@ -2,7 +2,7 @@ package play
 
 import "lib:app"
 import "lib:fmt"
-import "lib:proto"
+import "lib:ipc"
 import "lib:ui"
 
 // All files that can be played, in the order of their paths. The folders were given only to read.
@@ -37,8 +37,8 @@ path_of :: proc "contextless" (p: ^Path) -> string {
 queue_read :: proc "contextless" () {
 	for given in 0 ..< app.g_folder_count {
 		f := &app.g_folders[given].files
-		if error := proto.fs_call(f, .Open); error != .None {
-			g_message = proto.fs_error_text(error)
+		if error := ipc.fs_call(f, .Open); error != .None {
+			g_message = ipc.fs_error_text(error)
 		} else if f.channel.is_directory {
 			g_folders[g_folder_count] = {given = u32(given)}
 			g_folder_count += 1
@@ -54,11 +54,11 @@ queue_read :: proc "contextless" () {
 	for at := 0; at < g_folder_count; at += 1 {
 		folder := g_folders[at]
 		f := &app.g_folders[folder.given].files
-		if error := proto.fs_call(f, .Open, path_of(&folder)); error != .None {
-			g_message = proto.fs_error_text(error)
+		if error := ipc.fs_call(f, .Open, path_of(&folder)); error != .None {
+			g_message = ipc.fs_error_text(error)
 			continue
 		}
-		for ; left > 0 && proto.fs_call(f, .Next) == .None; left -= 1 {
+		for ; left > 0 && ipc.fs_call(f, .Next) == .None; left -= 1 {
 			entry_add(&folder, f.channel)
 		}
 	}
@@ -79,14 +79,14 @@ queue_read :: proc "contextless" () {
 	g_list.count = g_track_count
 }
 
-entry_add :: proc "contextless" (folder: ^Path, c: ^proto.Fs_Channel) {
-	name := string(c.name[:min(c.name_count, proto.NAME_BYTES_MOST)])
+entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) {
+	name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
 	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") {
 		return
 	}
 	count := int(folder.count) + 1 + len(name)
-	if count > proto.PATH_BYTES_MOST || g_names_count + count > len(g_names) {
+	if count > ipc.PATH_BYTES_MOST || g_names_count + count > len(g_names) {
 		return
 	}
 	place := Path{at = u32(g_names_count), given = folder.given}

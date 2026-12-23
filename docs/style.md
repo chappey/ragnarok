@@ -37,6 +37,7 @@ What is on the left was used once and does not come back.
 | `door` (`door.wait`, `door.raise`) | `sys` (`userspace/lib/sys`: `sys.event_wait`, `sys.event_raise`, `sys.region_*`, `sys.task_*`) |
 | `kernel/base`, `kernel/klib` | `kernel/dsa` for data structures and `kernel/log` for output. A package is named for what it does, not for being shared |
 | Relative imports (`../arch`, `../../lib/sys`) | The collections `kernel:` and `lib:` (`kernel:arch`, `lib:sys`), except in `meta/` and in the libraries that it shares, as it is built without them |
+| `lib:proto` | `lib:ipc`: what programs share to talk to each other |
 | `tools/` (host) | `meta/` (`odin run meta -- ...`) |
 | `kernel/screen` / `nuggets/desktop` / `docs/nuggets.md` | `kernel/display` / `userspace/programs/wm` / `docs/services.md` |
 | `Signal` (handle) / `nugget.Part` | `Event` (`kernel/thread`) / `Region` (`kernel/memory`) |

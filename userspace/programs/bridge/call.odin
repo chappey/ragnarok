@@ -2,8 +2,8 @@ package bridge
 
 import "base:intrinsics"
 import "lib:fmt"
+import "lib:ipc"
 import "lib:json"
-import "lib:proto"
 import "lib:sys"
 import "lib:tool"
 
@@ -21,16 +21,16 @@ Run :: struct {
 	id:            u32, // 0: nothing runs
 	ended, failed: bool,
 	code:          u32,
-	text:          [proto.STATUS_BYTES_MOST]u8, // its last word
+	text:          [ipc.STATUS_BYTES_MOST]u8, // its last word
 	text_count:    int,
 }
 
 g_run: Run
-g_to, g_from: proto.Pipe_End // to and from it
+g_to, g_from: ipc.Pipe_End // to and from it
 g_file: u32 // of what comes from it: first the output, and then what a person would be told
 g_input, g_output: [OUTPUT_BYTES_MOST]u8
 g_notes: [8192]u8
-g_word: [proto.ARGS_BYTES_MOST]u8
+g_word: [ipc.ARGS_BYTES_MOST]u8
 
 // What a request names for the programs that it starts.
 Given :: struct {
@@ -57,8 +57,8 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	}
 
 	flags := given_flags(given) or_return
-	proto.run_begin(flags + {.Pipes, .Launch}) // the last for the tools in its line
-	proto.run_add("terminal")
+	ipc.run_begin(flags + {.Pipes, .Launch}) // the last for the tools in its line
+	ipc.run_add("terminal")
 	given_add(given) or_return
 	if tools.kind != .Array {
 		return refuse("tools is a list of lists, each a name and its arguments")
@@ -66,7 +66,7 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	first := true
 	each := json.each(tools)
 	for _, words in json.next(&each) {
-		if !first && !proto.run_add("|") {
+		if !first && !ipc.run_add("|") {
 			return refuse(TOO_LONG)
 		}
 		first = false
@@ -81,7 +81,7 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	if save.kind != .None {
 		word_add(">", save) or_return
 	}
-	if stdin.kind != .None && !proto.run_add("<") {
+	if stdin.kind != .None && !ipc.run_add("<") {
 		return refuse(TOO_LONG)
 	}
 
@@ -90,9 +90,9 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	truncated := false
 	if error := run_begin(); error != .None {
 		notes = copy(g_notes[:], "It cannot be started: ")
-		notes += copy(g_notes[notes:], proto.fs_error_text(error))
+		notes += copy(g_notes[notes:], ipc.fs_error_text(error))
 	} else {
-		output, notes, truncated, status = run_watch(transmute([]u8)input, proto.now_us() + timeout * 1000)
+		output, notes, truncated, status = run_watch(transmute([]u8)input, ipc.now_us() + timeout * 1000)
 	}
 	result_begin()
 	bool_put("ok", status == "done")
@@ -121,7 +121,7 @@ word_add :: proc "contextless" (mark: string, word: json.Value) -> bool {
 	if word.kind != .Text {
 		return refuse("A word is a string")
 	}
-	if !ok || !(proto.run_add(mark, text) if mark != "" else proto.run_add(text)) {
+	if !ok || !(ipc.run_add(mark, text) if mark != "" else ipc.run_add(text)) {
 		return refuse(TOO_LONG if !ok || text != "" else "An empty word cannot be given")
 	}
 	return true
@@ -140,11 +140,11 @@ is_text :: proc "contextless" (bytes: []u8) -> bool {
 
 // -- What is given --
 
-given_flags :: proc "contextless" (g: Given) -> (flags: proto.Run_Flags, ok: bool) {
+given_flags :: proc "contextless" (g: Given) -> (flags: ipc.Run_Flags, ok: bool) {
 	Choice :: struct {
 		name:  string,
 		value: json.Value,
-		flag:  proto.Run_Flag,
+		flag:  ipc.Run_Flag,
 		there: bool,
 	}
 	for c in ([?]Choice{{"net", g.net, .Net, g_net}, {"audio", g.audio, .Audio, g_audio}, {"telemetry", g.telemetry, .Telemetry, true}}) {
@@ -195,19 +195,19 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 	if below != "" && below[len(below) - 1] == '/' {
 		below = below[:len(below) - 1]
 	}
-	if !proto.path_is_below(below) {
+	if !ipc.path_is_below(below) {
 		return refuse("No part of a path can be empty, . or .., as in ", text)
 	}
 	for &f in g_files {
 		if f.channel != nil && u64(f.volume) == volume {
 			folder := type == .Folder
 			if type == .Either {
-				if error := proto.fs_call(&f, .Open, below); error != .None {
-					return refuse(proto.fs_error_text(error), ": ", text)
+				if error := ipc.fs_call(&f, .Open, below); error != .None {
+					return refuse(ipc.fs_error_text(error), ": ", text)
 				}
 				folder = bool(f.channel.is_directory)
 			}
-			return proto.run_give(&f, below, folder) || refuse(TOO_LONG)
+			return ipc.run_give(&f, below, folder) || refuse(TOO_LONG)
 		}
 	}
 	return refuse("There is no volume for ", text)
@@ -215,25 +215,25 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type) -> bool {
 
 // -- What runs --
 
-run_begin :: proc "contextless" () -> proto.Fs_Error {
-	proto.run_end()
+run_begin :: proc "contextless" () -> ipc.Fs_Error {
+	ipc.run_end()
 	g_run = {}
-	proto.request(.Run) or_return
-	g_run.id = proto.g_start.request.id
+	ipc.request(.Run) or_return
+	g_run.id = ipc.g_start.request.id
 	g_file = 1
 	collect()
 	return .None
 }
 
 run_end :: proc "contextless" () {
-	proto.pipe_close(&g_to)
-	proto.pipe_close(&g_from)
+	ipc.pipe_close(&g_to)
+	ipc.pipe_close(&g_from)
 	g_run.id = 0
 }
 
 run_stop :: proc "contextless" () {
-	proto.g_start.request.id = g_run.id
-	proto.request(.Stop)
+	ipc.g_start.request.id = g_run.id
+	ipc.request(.Stop)
 }
 
 // Feeds a line, and collects what comes out of it until it ends or is out of time.
@@ -244,17 +244,17 @@ run_watch :: proc "contextless" (input: []u8, deadline_us: u64) -> (output, note
 		return 0, copy(g_notes[:], "There is no room for the pipes"), false, "refused"
 	}
 	fed := 0
-	feeding, stopped := proto.pipe_file(&g_to, ""), false
+	feeding, stopped := ipc.pipe_file(&g_to, ""), false
 	for {
 		collect()
 		ended := g_run.ended // before the last look at what it wrote
 		moved := false
 		if feeding {
-			count, wanted := proto.pipe_put(&g_to, input[fed:])
+			count, wanted := ipc.pipe_put(&g_to, input[fed:])
 			fed += count
 			moved = count > 0
 			if !wanted || fed == len(input) {
-				proto.pipe_end(&g_to, last = true)
+				ipc.pipe_end(&g_to, last = true)
 				feeding = false
 			}
 		}
@@ -271,12 +271,12 @@ run_watch :: proc "contextless" (input: []u8, deadline_us: u64) -> (output, note
 			} else {
 				output += n
 			}
-			proto.pipe_take(&g_from, len(data))
+			ipc.pipe_take(&g_from, len(data))
 		}
 		if ended && !moved {
 			break
 		}
-		if !stopped && (!ok || proto.now_us() >= deadline_us) {
+		if !stopped && (!ok || ipc.now_us() >= deadline_us) {
 			stopped = true
 			run_stop()
 		}
@@ -301,7 +301,7 @@ output_look :: proc "contextless" () -> (data: []u8, ok: bool) {
 			return nil, true
 		}
 		complete := intrinsics.atomic_load(&p.ended) >= g_file
-		data = proto.pipe_look(&g_from) or_return
+		data = ipc.pipe_look(&g_from) or_return
 		if len(data) > 0 || !complete {
 			return data, true
 		}

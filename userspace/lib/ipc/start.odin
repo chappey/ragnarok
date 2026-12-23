@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package proto
+package ipc
 
 import "base:intrinsics"
 import "lib:fmt"

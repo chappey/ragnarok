@@ -1,6 +1,6 @@
 package terminal
 
-import "lib:proto"
+import "lib:ipc"
 import "lib:tool"
 
 // Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
@@ -8,27 +8,27 @@ import "lib:tool"
 CAT_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
 g_saving: bool // a file is being written
-g_saver: ^proto.Files // to there
+g_saver: ^ipc.Files // to there
 g_saved: int // bytes of it that wait for the next chunk
 g_saved_bytes: u64 // and all it has
-g_save_error: proto.Fs_Error // the first one of this file
-g_save_chunk: [proto.FILE_BYTES]u8
+g_save_error: ipc.Fs_Error // the first one of this file
+g_save_chunk: [ipc.FILE_BYTES]u8
 
 g_walk: Walk
 g_to: Path
 
 // True without an error; otherwise writes what it is.
-check_status :: proc "contextless" (error: proto.Fs_Error, name := "") -> bool {
-	return error == .None || error_write(proto.fs_error_text(error), ": " if name != "" else "", name, "\n")
+check_status :: proc "contextless" (error: ipc.Fs_Error, name := "") -> bool {
+	return error == .None || error_write(ipc.fs_error_text(error), ": " if name != "" else "", name, "\n")
 }
 
 // Opens a file or folder, and returns where to read it.
-path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^proto.Fs_Channel, ok: bool) {
+path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^ipc.Fs_Channel, ok: bool) {
 	f, path := files_of(p)
 	if f == nil {
 		return
 	}
-	error := proto.fs_call(f, .Open, path)
+	error := ipc.fs_call(f, .Open, path)
 	if error != .None && !(allow_missing && error == .Not_Found) {
 		return nil, check_status(error, path_text(p))
 	}
@@ -36,16 +36,16 @@ path_open :: proc "contextless" (p: ^Path, allow_missing := false) -> (c: ^proto
 }
 
 // Changes something by one request.
-change :: proc "contextless" (p: ^Path, op: proto.Fs_Op, name := "") -> proto.Fs_Error {
+change :: proc "contextless" (p: ^Path, op: ipc.Fs_Op, name := "") -> ipc.Fs_Error {
 	f, path := files_of(p)
-	return proto.fs_call(f, op, path, name) if f != nil else .No_Volume
+	return ipc.fs_call(f, op, path, name) if f != nil else .No_Volume
 }
 
 // Begins to save a file. What was there stays until save_end.
-save_begin :: proc "contextless" (p: ^Path) -> proto.Fs_Error {
+save_begin :: proc "contextless" (p: ^Path) -> ipc.Fs_Error {
 	path: string
 	g_saver, path = files_of(p)
-	error := proto.fs_call(g_saver, .Create, path) if g_saver != nil else .No_Volume
+	error := ipc.fs_call(g_saver, .Create, path) if g_saver != nil else .No_Volume
 	if error == .None {
 		g_saving, g_saved, g_saved_bytes, g_save_error = true, 0, 0, .None
 	}
@@ -71,15 +71,15 @@ save_flush :: proc "contextless" () {
 		c.count = u32(copy(c.data.bytes[:], g_save_chunk[:g_saved]))
 	}
 	g_saved = 0
-	g_save_error = proto.fs_call(g_saver, .Write)
+	g_save_error = ipc.fs_call(g_saver, .Write)
 }
 
 // Puts the file in its place, or forgets it if it is not to be kept or could not be written.
-save_end :: proc "contextless" (keep: bool) -> proto.Fs_Error {
+save_end :: proc "contextless" (keep: bool) -> ipc.Fs_Error {
 	if keep && g_save_error == .None {
 		save_flush()
 	}
-	error := proto.fs_call(g_saver, .Keep if keep && g_save_error == .None else .Forget)
+	error := ipc.fs_call(g_saver, .Keep if keep && g_save_error == .None else .Forget)
 	g_saving = false
 	return g_save_error if g_save_error != .None else error
 }
@@ -93,7 +93,7 @@ save_finish :: proc "contextless" (name: string) {
 	keep := !g_failed && !g_cancelled
 	if check_status(save_end(keep), name) && keep {
 		buffer: [20]u8
-		show_puts("Saved ", proto.format_u64(&buffer, g_saved_bytes), " bytes\n")
+		show_puts("Saved ", ipc.format_u64(&buffer, g_saved_bytes), " bytes\n")
 	} else {
 		show_puts("Nothing was saved\n")
 	}
@@ -103,7 +103,7 @@ save_finish :: proc "contextless" (name: string) {
 // the next call. It is our copy, as a file that is saved meanwhile can use the same channel, and the
 // volume can go away.
 file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: bool) {
-	@(static) chunk: [proto.FILE_BYTES]u8
+	@(static) chunk: [ipc.FILE_BYTES]u8
 	if offset >= w.size {
 		return nil, true
 	}
@@ -111,7 +111,7 @@ file_chunk :: proc "contextless" (w: ^Walk, offset: u64) -> (data: []u8, ok: boo
 	if f == nil {
 		return
 	}
-	read, error := proto.fs_read(f, offset)
+	read, error := ipc.fs_read(f, offset)
 	if error == .None && len(read) == 0 {
 		error = .Broken
 	}
@@ -134,7 +134,7 @@ command_ls :: proc "contextless" (args: []string) {
 	g_walk = {words = words[:max(count, 1)], within = within, folders = true, inside = true}
 	for walk_next(&g_walk) {
 		buffer: [20]u8
-		size := "dir" if g_walk.is_directory else proto.format_u64(&buffer, g_walk.size)
+		size := "dir" if g_walk.is_directory else ipc.format_u64(&buffer, g_walk.size)
 		for _ in len(size) ..< 12 {
 			out_putc(' ')
 		}

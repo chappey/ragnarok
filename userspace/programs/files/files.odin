@@ -3,8 +3,8 @@
 package files
 
 import "lib:app"
+import "lib:ipc"
 import "lib:keys"
-import "lib:proto"
 import "lib:ui"
 
 // What the keys go to: the list, or a line that is being typed or answered.
@@ -22,7 +22,7 @@ g_input: Name
 g_ui: ui.Context
 
 @(export, link_name="program_main")
-program_main :: proc "c" (start: ^proto.Start) -> ! {
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
 	g_at = 0 if app.g_folder_count == 1 else TOP
 	folder_read("")
@@ -92,11 +92,11 @@ key_take :: proc "contextless" (key, usage: u8) {
 		}
 	case keys.ESCAPE:
 		if g_filter.count == 0 {
-			proto.exit()
+			ipc.exit()
 		}
 		g_filter.count = 0
 		filter_apply()
-	case 'q': proto.exit()
+	case 'q': ipc.exit()
 	}
 }
 

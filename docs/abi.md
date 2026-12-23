@@ -82,7 +82,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 6 Hardware
 
-- **6.1** `init` starts with one region, `System`, which holds the image of `fat`, the telemetry, the clock, and the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
+- **6.1** `init` starts with one region, `System`, which holds the image of `fat`, the telemetry, the clock, and the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/ipc/hw.odin`.
 
 | Interface | Region | The kernel raises its event for | The program raises its event for |
 |---|---|---|---|
