@@ -178,7 +178,6 @@ meanwhile :: proc "contextless" () {
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
 	meanwhile()
-	ui.end(c)
 	top, end := g_target.height, 0
 	for y in 0 ..< g_target.height {
 		drawn := g_back.pixels[y * g_target.width:][:g_target.width]
@@ -193,6 +192,7 @@ frame_end :: proc "contextless" (c: ^ui.Context) {
 	}
 	g_new = false
 	picture_show(top, end)
+	ui.end(c)
 }
 
 // A row of the grid, with a ground of its own if one is given. It is empty below the last row.

@@ -5,7 +5,10 @@ import "lib:draw"
 import "lib:keys"
 import "lib:theme"
 
-// A list of any length, of which one row is picked. The caller has the entries, and draws those in sight.
+/*
+A list of any length, of which one row is picked. The caller has the entries, and draws those in sight. Other
+entries need a new List, or a click on one of the old ones could take one that nobody has seen yet.
+*/
 
 List :: struct {
 	count:  int, // the caller sets it
@@ -13,6 +16,13 @@ List :: struct {
 	top:    int, // the first in sight
 	rows:   int, // in sight, as of the last picture
 	plain:  bool, // nothing is picked, one only looks
+	shown:  [2]Shown, // the last picture, and the last one that was different
+}
+
+@(private)
+Shown :: struct {
+	top, rows: int,
+	event:     u64, // the first one after it was shown
 }
 
 Click :: enum {
@@ -65,29 +75,43 @@ Rows :: struct {
 // Follows the wheel and the pointer. Then draw the rows that list_row gives, one after another.
 list :: proc "contextless" (c: ^Context, r: draw.Rect, l: ^List) -> (rows: Rows, click: Click) {
 	area, height := r, line_height(c)
+	if l.top != l.shown[0].top || l.rows != l.shown[0].rows {
+		l.shown = {{l.top, l.rows, c.shown_event}, l.shown[0]}
+	}
+	for &old in l.shown {
+		old.event = min(old.event, c.shown_event) // more memory for the window counts from 0 again
+	}
 	l.rows = max(r.h / height, 0)
 	last := max(l.count - l.rows, 0) // the highest that `top` can be
+	bar := draw.split_right(&area, theme.GAP_OUT) if last > 0 && l.rows > 0 else {}
+
+	pressed := -1
+	if c.pressed && draw.contains(area, c.pressed_at) { // before anything moves
+		row := (c.pressed_at.y - area.y) / height
+		for old in l.shown {
+			if c.pressed_event < old.event {
+				continue
+			}
+			if row < old.rows && old.top + row < l.count {
+				pressed = old.top + row
+				click = .Again if pressed == l.picked else .Picked
+			}
+			break
+		}
+	}
 	if c.wheel != 0 && draw.contains(r, c.pointer) {
 		l.top = clamp(l.top - c.wheel, 0, last)
 		l.picked = clamp(l.picked, l.top, max(l.top + l.rows - 1, l.top)) // it stays in sight
 	}
-	l.picked = clamp(l.picked, 0, max(l.count - 1, 0))
+	l.picked = clamp(pressed if click != .None else l.picked, 0, max(l.count - 1, 0))
 	if !l.plain {
 		l.top = clamp(l.top, l.picked - max(l.rows, 1) + 1, l.picked)
 	}
 	l.top = clamp(l.top, 0, last)
 
 	if last > 0 && l.rows > 0 {
-		bar := draw.split_right(&area, theme.GAP_OUT)
 		length := max(r.h * l.rows / l.count, height)
 		draw.rounded_rect(c.surface, {bar.x + bar.w - theme.GAP_IN, r.y + (r.h - length) * l.top / last, theme.GAP_IN, length}, theme.GAP_IN / 2, theme.MUTED)
-	}
-	if c.pressed && draw.contains(area, c.pressed_at) {
-		row := (c.pressed_at.y - area.y) / height
-		if index := l.top + row; row < l.rows && index < l.count {
-			click = .Again if index == l.picked else .Picked
-			l.picked = index
-		}
 	}
 	spot_add(c, area, height)
 	return {c, l, area, height, 0}, click

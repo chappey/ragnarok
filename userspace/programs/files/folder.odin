@@ -186,7 +186,7 @@ filter_apply :: proc "contextless" () {
 	part := ui.field_text(&g_filter)
 	// The picked entry stays picked if it passes.
 	was := int(g_shown[g_list.picked]) if g_list.picked < g_list.count else -1
-	g_list.count = 0
+	g_list = {picked = g_list.picked}
 	for index in g_order[:g_count] {
 		if fmt.find_fold(ui.field_text(&g_entries[index].name), part) >= 0 {
 			if int(index) == was {

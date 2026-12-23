@@ -18,13 +18,14 @@ DIALOG_COLUMNS :: 56 // our choice
 
 // What is drawn from here on is behind the dialog: no click, no wheel and no pointer gets there.
 dialog_begin :: proc "contextless" (c: ^Context) {
-	c.kept, c.input = c.input, {pointer = -1, pressed_at = -1}
+	c.input = {pointer = -1, pressed_at = -1}
 }
 
 // Asks, in the middle of the window. `about` is what it is about, of which the end matters; `yes` is on the
 // button that does it.
 dialog :: proc "contextless" (c: ^Context, question, about, yes: string) -> (answer: Answer) {
-	c.input, c.spot_count = c.kept, 0
+	c.input, c.spot_count, c.asks = c.kept, 0, true
+	press_keep(c, c.asked)
 	r, line := c.surface.clip, line_height(c)
 	w := min(columns(c, DIALOG_COLUMNS), r.w - 2 * theme.GAP_OUT)
 	h := min(3 * line + 6 * theme.PADDING, r.h)

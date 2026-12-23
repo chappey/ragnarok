@@ -5,6 +5,7 @@ with it. The caller owns the Context and all state, and nothing allocates. Servi
 */
 package ui
 
+import "base:intrinsics"
 import "lib:draw"
 import "lib:font"
 import "lib:ipc"
@@ -24,6 +25,12 @@ Context :: struct {
 	kept:               Input, // for the dialog, while what is behind it is drawn
 	down:               bool, // the left button
 	held:               bool, // it is down on a slider, so every move of the pointer counts
+	// A press is for what the window showed when it was made. Events are counted as in ipc.Events
+	pressed_event:      u64,
+	shown_event:        u64, // the first one after the last picture was shown
+	asks:               bool, // there is a dialog in this picture
+	asked:              bool, // and in the last one
+	asked_event:        u64, // the first one after that began or ended
 	// Where the last picture can change with the pointer
 	spots:              [SPOTS_MOST]Spot,
 	spot_count:         int,
@@ -58,6 +65,7 @@ event :: proc "contextless" (c: ^Context, e: ipc.Event) -> bool {
 		c.pointer = {int(e.x), int(e.y)}
 		if e.down {
 			c.pressed, c.pressed_at = true, c.pointer
+			c.pressed_event = ipc.g_window.events.popped - 1 if ipc.g_window != nil else 0
 		} else {
 			c.released = c.down
 		}
@@ -72,10 +80,27 @@ event :: proc "contextless" (c: ^Context, e: ipc.Event) -> bool {
 begin :: proc "contextless" (c: ^Context, surface: draw.Surface, text: ^font.Renderer) {
 	c.surface, c.text = surface, text
 	c.clip_count, c.spot_count, c.held = 0, 0, false
+	c.kept, c.asks = c.input, false
+	press_keep(c, !c.asked)
 }
 
+// Call it once the picture is shown: the window may get clicks until then, and they are for the one before.
 end :: proc "contextless" (c: ^Context) {
 	c.pressed, c.released, c.wheel = false, false, 0
+	if ipc.g_window != nil { // the window manager has none
+		c.shown_event = intrinsics.atomic_load(&ipc.g_window.events.pushed)
+	}
+	// More memory for the window counts from 0 again.
+	c.asked_event = c.shown_event if c.asks != c.asked else min(c.asked_event, c.shown_event)
+	c.asked = c.asks
+}
+
+// Forgets the press if it was for something else: for the list, say, and now there is a dialog on top of it.
+@(private)
+press_keep :: proc "contextless" (c: ^Context, same: bool) {
+	if !same || c.pressed_event < c.asked_event {
+		c.pressed, c.released, c.pressed_at = false, false, -1
+	}
 }
 
 // From here on nothing is drawn outside of `r`, until clip_pop. Not more than CLIPS_MOST deep.

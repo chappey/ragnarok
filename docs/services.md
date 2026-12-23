@@ -251,11 +251,11 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 - **19.1 Immediate mode:** Redraws widgets from scratch each frame; each widget call renders and returns interaction state, with no retained widget tree or callbacks to synchronize.
 - **19.2 Caller-owned state:** The app owns `ui.Context` and persistent widget state (`ui.List`, `ui.Field`); zero allocation.
-- **19.3 Click handling:** Buttons fire on release inside the pressed rect; list items respond immediately on press. Apps draw on every button event so rapid clicks are never merged.
+- **19.3 Click handling:** Buttons fire on release inside the pressed rect; list items respond immediately on press. Apps draw on every button event so rapid clicks are never merged. A press counts for what the window showed when it was made: a list takes the entry that was there, and a button or dialog that came later does not answer.
 - **19.4 Hover caching:** `Context` tracks up to 64 hover-sensitive hit rects so pointer motion only triggers redraws when entering/leaving a hot region.
 - **19.5 Dirty-row diffing:** `lib:app` diffs the rendered pixel buffer against the previous frame and flushes only changed rows.
 - **19.6 Text apps:** `terminal` and `edit` bypass `lib:ui` and draw via `lib:font`'s dirty-cell grid directly.
-- **19.7 Modal dialogs:** Block clicks/scroll behind them and accept only `y`, `n`, Escape, or button clicks (ignoring Enter to prevent accidental type-ahead confirmation).
+- **19.7 Modal dialogs:** Block clicks/scroll behind them and accept only `y`, `n`, Escape, or button clicks. Enter is ignored to prevent accidental type-ahead confirmation, and so is a press from before the dialog was shown.
 - **19.8 Sliders:** Interactive click/drag bars returning `(value, .None | .Held | .Done)`.
 - **19.9 Left out (current gaps):** Keyboard Tab-focus traversal between controls, multiple font sizes, icons, and dropdown menus.
 
