@@ -2,6 +2,7 @@
 package certificate
 
 import "../curve"
+import "../hash"
 
 // What is in the AlgorithmIdentifiers we take. RFC 8017, A.2.4 (RSA, with NULL parameters, which
 // some leave out) and RFC 5480, appendix A (ECDSA, without parameters).
@@ -16,7 +17,7 @@ OID_SHA384        :: "\x60\x86\x48\x01\x65\x03\x04\x02\x02"
 
 Scheme :: struct {
 	rsa, pss: bool,
-	digest:   curve.Digest,
+	digest:   hash.Kind,
 }
 
 scheme_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
@@ -34,7 +35,7 @@ scheme_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
 }
 
 // The hash an AlgorithmIdentifier names; its parameters are NULL or left out.
-digest_read :: proc "contextless" (d: ^Der) -> (digest: curve.Digest, ok: bool) {
+digest_read :: proc "contextless" (d: ^Der) -> (digest: hash.Kind, ok: bool) {
 	inner := Der{data = der_read(d, SEQUENCE)}
 	id := der_read(&inner, OID)
 	if der_is(&inner, NULL) && len(der_read(&inner, NULL)) != 0 {
@@ -66,7 +67,7 @@ pss_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
 	if !whole || string(id) != OID_PSS || string(generator) != OID_MGF1 || !digest_ok || !mask_ok {
 		return
 	}
-	if mask_digest != digest || len(salt) != 1 || int(salt[0]) != curve.DIGEST_BYTES[digest] {
+	if mask_digest != digest || len(salt) != 1 || int(salt[0]) != hash.digest_bytes(digest) {
 		return
 	}
 	return {rsa = true, pss = true, digest = digest}, true
@@ -87,9 +88,8 @@ signature_verify :: proc "contextless" (key: Public_Key, scheme: Scheme, data, s
 		return false
 	}
 
-	buffer: [48]u8
-	digest := buffer[:curve.DIGEST_BYTES[scheme.digest]]
-	curve.hash_parts(scheme.digest, {data, nil, nil}, digest)
+	sum := hash.digest_of(scheme.digest, data)
+	digest := sum[:hash.digest_bytes(scheme.digest)]
 	if scheme.rsa {
 		return curve.rsa_verify(key.modulus, key.exponent, scheme.digest, digest, signature, scheme.pss)
 	}

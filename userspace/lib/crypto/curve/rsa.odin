@@ -7,11 +7,6 @@ package curve
 import "base:intrinsics"
 import "../hash"
 
-Digest :: enum u8 {Sha256, Sha384}
-
-@(rodata)
-DIGEST_BYTES := [Digest]int{.Sha256 = 32, .Sha384 = 48}
-
 RSA_BITS_LEAST :: 2048
 RSA_BITS_MOST  :: 4096
 RSA_BYTES_MOST :: RSA_BITS_MOST / 8
@@ -31,10 +26,10 @@ Whether `signature` signs the digest `value` under the public key. Modulus and e
 big-endian, with or without leading zeroes. PSS is as TLS 1.3 has it: MGF1 over the same hash and
 a salt as long as the digest. RFC 8017, 8.1.2 and 8.2.2
 */
-rsa_verify :: proc "contextless" (modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool {
+rsa_verify :: proc "contextless" (modulus, exponent: []u8, digest: hash.Kind, value, signature: []u8, pss: bool) -> bool {
 	digits, power := bytes_trim(modulus), bytes_trim(exponent)
 	k := len(digits)
-	if len(value) != DIGEST_BYTES[digest] || k == 0 || k > RSA_BYTES_MOST || len(signature) != k || len(power) > 4 {
+	if len(value) != hash.digest_bytes(digest) || k == 0 || k > RSA_BYTES_MOST || len(signature) != k || len(power) > 4 {
 		return false
 	}
 	bits := 8 * k - int(intrinsics.count_leading_zeros(digits[0]))
@@ -76,7 +71,7 @@ rsa_public :: proc "contextless" (em, modulus: []u8, e: []u64, signature: []u8) 
 Builds the one block a good signature can give and compares all of it: the padding of the signature
 is never parsed. RFC 8017, 8.2.2 and 9.2
 */
-pkcs1_check :: proc "contextless" (em: []u8, digest: Digest, value: []u8) -> bool {
+pkcs1_check :: proc "contextless" (em: []u8, digest: hash.Kind, value: []u8) -> bool {
 	info := SHA256_INFO[:] if digest == .Sha256 else SHA384_INFO[:]
 	// 00 01 FF .. FF 00, then the DigestInfo
 	want: [RSA_BYTES_MOST]u8
@@ -91,7 +86,7 @@ pkcs1_check :: proc "contextless" (em: []u8, digest: Digest, value: []u8) -> boo
 }
 
 // EMSA-PSS-VERIFY with a salt as long as the digest. Unmasks `em` in place. RFC 8017, 9.1.2
-pss_check :: proc "contextless" (em: []u8, bits: int, digest: Digest, value: []u8) -> bool {
+pss_check :: proc "contextless" (em: []u8, bits: int, digest: hash.Kind, value: []u8) -> bool {
 	em := em
 	// The encoded message has `bits` bits, one byte less than the modulus if that is 8i + 1 bits.
 	if len(em) > (bits + 7) / 8 {
@@ -112,11 +107,10 @@ pss_check :: proc "contextless" (em: []u8, bits: int, digest: Digest, value: []u
 	}
 
 	// MGF1, RFC 8017, B.2.1: db ^= Hash(h || 0) || Hash(h || 1) || ...
-	block: [48]u8
 	for at := 0; at < len(db); at += size {
 		counter := u32(at / size)
 		c := [4]u8{u8(counter >> 24), u8(counter >> 16), u8(counter >> 8), u8(counter)}
-		hash_parts(digest, {h, c[:], nil}, block[:])
+		block := hash.digest_of(digest, h, c[:])
 		for i in 0 ..< min(size, len(db) - at) {
 			db[at + i] ~= block[i]
 		}
@@ -134,28 +128,6 @@ pss_check :: proc "contextless" (em: []u8, bits: int, digest: Digest, value: []u
 		return false
 	}
 	eight: [8]u8
-	hash_parts(digest, {eight[:], value, db[zeroes + 1:]}, block[:])
-	return string(h) == string(block[:size])
-}
-
-// The hash of the parts one after another, at the start of `out`
-hash_parts :: proc "contextless" (digest: Digest, parts: [3][]u8, out: []u8) {
-	switch digest {
-	case .Sha256:
-		h: hash.Sha256
-		hash.sha256_begin(&h)
-		for part in parts {
-			hash.sha256_add(&h, part)
-		}
-		sum := hash.sha256_end(&h)
-		copy(out, sum[:])
-	case .Sha384:
-		h: hash.Sha384
-		hash.sha384_begin(&h)
-		for part in parts {
-			hash.sha384_add(&h, part)
-		}
-		sum := hash.sha384_end(&h)
-		copy(out, sum[:])
-	}
+	again := hash.digest_of(digest, eight[:], value, db[zeroes + 1:])
+	return string(h) == string(again[:size])
 }

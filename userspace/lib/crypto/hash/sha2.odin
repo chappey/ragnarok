@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 // SHA-256 and SHA-384, fed chunk by chunk. The caller owns the state, which may be copied.
 // Services 11.1
 package crypto_hash

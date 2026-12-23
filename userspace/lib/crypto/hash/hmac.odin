@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 // HMAC and HKDF over SHA-256 and SHA-384. Services 11.2
 package crypto_hash
 
@@ -7,6 +8,23 @@ DIGEST_BYTES_MOST :: 48
 
 digest_bytes :: proc "contextless" (kind: Kind) -> int {
 	return 32 if kind == .Sha256 else 48
+}
+
+// The hash of the parts one after another. Only the first digest_bytes of it count, here and below.
+digest_of :: proc "contextless" (kind: Kind, parts: ..[]u8) -> (digest: [DIGEST_BYTES_MOST]u8) {
+	one :: proc "contextless" ($Word: typeid, parts: [][]u8, digest: ^[DIGEST_BYTES_MOST]u8) {
+		h: Sha2(Word)
+		sha2_begin(&h)
+		for part in parts {
+			sha2_add(&h, part)
+		}
+		sha2_end(&h, digest[:sha2_bytes(&h)])
+	}
+	switch kind {
+	case .Sha256: one(u32, parts, &digest)
+	case .Sha384: one(u64, parts, &digest)
+	}
+	return
 }
 
 // The two hashes of one key, ready for the text. A copy starts another text under the same key.
@@ -62,7 +80,6 @@ hmac_end :: proc "contextless" (m: ^Hmac($Word), digest: ^[DIGEST_BYTES_MOST]u8)
 	sha2_end(&m.outer, digest[:bytes])
 }
 
-// Only the first digest_bytes of the result count, here and below.
 hmac :: proc "contextless" (kind: Kind, key, data: []u8) -> (digest: [DIGEST_BYTES_MOST]u8) {
 	one :: proc "contextless" ($Word: typeid, key, data: []u8, digest: ^[DIGEST_BYTES_MOST]u8) {
 		m: Hmac(Word)

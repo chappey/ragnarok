@@ -1,4 +1,3 @@
-#+vet !unused-procedures
 // SHA-3 and SHAKE. FIPS 202. The caller owns the state. Services 25.1
 package kem
 
