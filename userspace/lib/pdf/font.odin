@@ -3,6 +3,7 @@ package lib_pdf
 
 import "base:intrinsics"
 import "lib:dsa"
+import "lib:font"
 
 /*
 What a font says about its text, 9.5 to 9.10: which codes a string has, how wide each is, and which letters it
@@ -190,14 +191,29 @@ simple_load :: proc "contextless" (d: ^Document, f: ^Font, dict, descriptor: Val
 		copy(f.letters, WIN_LETTERS[:]) // it is in the font, and this is what most mean
 	case:
 		copy(f.letters, STANDARD_LETTERS[:])
-		program_encoding(d, f, get(d, descriptor, "FontFile"))
+		if program := get(d, descriptor, "FontFile3"); program.kind == .Stream {
+			program_letters(d, f, program)
+		} else {
+			program_encoding(d, f, get(d, descriptor, "FontFile"))
+		}
+	}
+	signs: [256]u8 // which sign of the last two a code is
+	for &sign, i in signs {
+		sign = u8(i)
 	}
 	at, code := 0, 0
 	differences := get(d, encoding, "Differences") // 9.6.6.1
 	for v in item_get(d, differences, &at) {
 		if v.kind == .Name {
 			if code >= 0 && code < 256 {
-				f.letters[code] = glyph_letter(name_text(v, buffer[:]), code)
+				name := name_text(v, buffer[:])
+				f.letters[code] = glyph_letter(name, code)
+				if standard >= .Symbol {
+					if sign, ok := sign_find(standard, name, f.letters[code]); ok {
+						signs[code] = sign
+						f.letters[code] = DINGBAT_LETTERS[sign] if standard == .Dingbats else SYMBOL_LETTERS[sign]
+					}
+				}
 			}
 			code += 1
 		} else {
@@ -216,7 +232,7 @@ simple_load :: proc "contextless" (d: ^Document, f: ^Font, dict, descriptor: Val
 	widths := get(d, dict, "Widths")
 	if widths.kind != .Array {
 		for letter, i in f.letters {
-			f.widths[i] = f32(SIGN_WIDTHS[int(standard) - int(Standard_Font.Symbol)][i]) / 1000 if standard >= .Symbol else standard_width(standard, letter)
+			f.widths[i] = f32(SIGN_WIDTHS[int(standard) - int(Standard_Font.Symbol)][signs[i]]) / 1000 if standard >= .Symbol else standard_width(standard, letter)
 		}
 		return
 	}
@@ -278,6 +294,61 @@ standard_width :: proc "contextless" (font: Standard_Font, letter: u16) -> f32 {
 		}
 	}
 	return f32(WIDTHS[font][low]) / 1000 if low < len(WIDTH_LETTERS) && WIDTH_LETTERS[low] == letter else 0
+}
+
+// The place that a glyph has in Symbol or ZapfDingbats.
+@(private)
+sign_find :: proc "contextless" (standard: Standard_Font, name: string, letter: u16) -> (sign: u8, ok: bool) {
+	if standard == .Symbol {
+		for other, i in SYMBOL_LETTERS {
+			if letter != 0 && other == letter {
+				return u8(i), true
+			}
+		}
+		return
+	}
+	number := 0
+	for i in 1 ..< len(name) {
+		if !is_digit(name[i]) || i > 3 {
+			return
+		}
+		number = number * 10 + int(name[i] - '0')
+	}
+	if number > 0 && name[0] == 'a' {
+		for other, i in DINGBAT_NAMES {
+			if int(other) == number {
+				return u8(i), true
+			}
+		}
+	}
+	return
+}
+
+// The letters of a font in the compact format, whose codes only it knows. 9.6.6.2
+@(private)
+program_letters :: proc "contextless" (d: ^Document, f: ^Font, program: Value) {
+	temp := dsa.arena_temp_begin(&d.arena)
+	defer dsa.arena_temp_end(temp)
+	stream, ok := stream_open(d, program)
+	if !ok || stream.codec != .None {
+		return
+	}
+	bytes := dsa.arena_reserve(&d.arena, (len(d.arena.memory) - d.arena.used) / 2, 16)
+	count, whole := stream_load(d, &stream, bytes)
+	if !whole {
+		return
+	}
+	face, error := font.face_open(bytes[:count])
+	if error != .None || face.kind != .Cff || face.cff.is_cid {
+		return
+	}
+	charge(d, 1 << 16)
+	for &letter, code in f.letters {
+		letter = 0
+		if glyph := font.cff_code_glyph(&face.cff, u8(code)); glyph != 0 {
+			letter = glyph_letter(font.cff_glyph_name(&face.cff, glyph), code)
+		}
+	}
 }
 
 // The encoding that a Type 1 font has itself, which it says in clear text: "dup 65 /A put", again and again. 9.6.6.2

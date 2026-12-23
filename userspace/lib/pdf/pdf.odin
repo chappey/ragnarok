@@ -5,6 +5,7 @@ bytes of the file, which stay as they are, and one block of memory for all else.
 */
 package lib_pdf
 
+import "lib:draw"
 import "lib:dsa"
 
 BYTES_MOST        :: 1 << 32 - 1 // our choice: offsets have 32 bits
@@ -22,6 +23,7 @@ Error :: enum u8 {
 	No_Pages,
 	No_Page, // with that number
 	Too_Complex, // more work than anybody would wait for. What was done until then is there
+	Stopped, // by whoever asked for it
 	Full, // what the caller has room for. The same
 }
 
@@ -35,6 +37,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .No_Pages:    return "there are no pages in it"
 	case .No_Page:     return "there is no such page"
 	case .Too_Complex: return "it takes too much work"
+	case .Stopped:     return "it was stopped"
 	case .Full:        return "it is too long"
 	}
 	return "an unknown error"
@@ -60,9 +63,7 @@ Document :: struct {
 	is_building: bool,
 }
 
-Matrix :: struct {
-	a, b, c, d, e, f: f64, // x' = a x + c y + e, y' = b x + d y + f. 8.3.3
-}
+Matrix :: draw.Mat2D // x' = a x + c y + e, y' = b x + d y + f. 8.3.3
 
 MATRIX_ONE :: Matrix{1, 0, 0, 1, 0, 0}
 

@@ -40,7 +40,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
 
 The widths of the standard 14 fonts (WIDTHS, SIGN_WIDTHS)
 
-The Core 14 AFM files, of which only the widths are left, in another format.
+The Core 14 AFM files, of which only the widths and the names of the dingbats are left, in another format.
 
 Copyright (c) 1985, 1987, 1988, 1989, 1997 Adobe Systems Incorporated.
 Copyright (c) 1985, 1987, 1989, 1990, 1993, 1997 Adobe Systems Incorporated.

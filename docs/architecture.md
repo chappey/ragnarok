@@ -137,7 +137,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
-| `lib:pdf` | PDF reader: pages, text with places, outline, links | ISO 32000-1 |
+| `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
 | `lib:font` | TrueType outline rasterizer, monospace cell grid, and TrueType, CFF, and Type 1 outlines as paths | OpenType, Adobe #5176, #5177, Adobe Type 1 Font Format |
