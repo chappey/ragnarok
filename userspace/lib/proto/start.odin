@@ -41,6 +41,7 @@ Start :: struct #align (4096) {
 	unix_start:       i64, // by the network service, for the request Clock
 	// By the program, with `done`: what else it has to say than that it failed. `diff` says 1 for a difference
 	code:             u32,
+	desktop:          sys.Handle, // with `telemetry`: a Desktop. 0 without a screen
 }
 
 // From init. Pushed and popped only rise.
@@ -269,6 +270,12 @@ font_map :: proc "contextless" () -> []u8 {
 telemetry_map :: proc "contextless" () -> ^Telemetry {
 	at, _ := sys.region_map(g_start.telemetry, {.Read})
 	return (^Telemetry)(at)
+}
+
+// What the window manager counts, for whoever has the telemetry. Nil without a screen.
+desktop_map :: proc "contextless" (rights := sys.Rights{.Read}) -> ^Desktop {
+	at, _ := sys.region_map(g_start.desktop, rights)
+	return (^Desktop)(at)
 }
 
 // Has all of it made new, which is soon.

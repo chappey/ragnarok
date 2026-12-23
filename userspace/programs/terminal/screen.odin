@@ -262,6 +262,7 @@ screen_draw :: proc "contextless" () {
 		return
 	}
 	g_changed = false
+	began := proto.now_us()
 	target := draw.surface(proto.pixels(proto.g_window), width, width, height)
 	if new || g_grid.columns == 0 {
 		if !font.text_resize(&g_grid.renderer, proto.window_text_size()) {
@@ -276,6 +277,7 @@ screen_draw :: proc "contextless" () {
 		top, bottom = 0, height
 	}
 	if bottom > 0 {
+		proto.window_drawn(began, bottom - top)
 		proto.window_show(top, bottom)
 	}
 }

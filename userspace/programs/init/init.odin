@@ -62,6 +62,7 @@ g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_font: sys.Handle
 g_font_bytes: u32
+g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
 g_wm, g_net, g_audio, g_serial, g_bridge: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
 UNIX_LEAST :: i64(1_767_225_600)
@@ -108,6 +109,7 @@ services_start :: proc "contextless" () {
 	}
 	g_screen = s.screen
 	if s.display.region != 0 {
+		g_desktop, _ = sys.region_new(size_of(proto.Desktop) / sys.PAGE_BYTES) // without it, nobody can read that
 		g_wm = service_new(.Wm)
 	}
 	if s.serial.region != 0 {
@@ -324,8 +326,12 @@ font_grant :: proc "contextless" (number: int) -> bool {
 	return grant(p, g_font, {.Read}, &p.start.font)
 }
 
-telemetry_grant :: proc "contextless" (number: int) -> bool {
+// With what the window manager counts, which only that one can write.
+telemetry_grant :: proc "contextless" (number: int, desktop := sys.Rights{.Read}) -> bool {
 	p := &g_programs[number]
+	if g_desktop != 0 {
+		grant(p, g_desktop, desktop, &p.start.desktop) or_return
+	}
 	return grant(p, s.telemetry, {.Read}, &p.start.telemetry) && grant(p, s.telemetry_notify, {.Write}, &p.start.telemetry_notify)
 }
 
@@ -407,7 +413,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Wm:
 		p.grants = WM_GRANTS
 		font_grant(number) or_return
-		telemetry_grant(number) or_return
+		telemetry_grant(number, desktop = {.Read, .Write}) or_return
 		hardware_connect(number, .Display, s.display) or_return
 		pixels_connect(number) or_return
 		hardware_connect(number, .Keyboard, s.input) or_return

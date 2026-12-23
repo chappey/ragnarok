@@ -48,6 +48,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **3.12** A stream tool sees bytes and no path. `patch` also holds the one file that it changes, and `unzip` the archive and the one folder it unpacks to, by the rule of 3.3. A bad archive can at worst fill that folder and the volume with new files, up to 1 GiB, and can replace none: `unzip` checks each name, and so does the volume (Services 7.10).
 - **3.13** `play` reads files that may come from anywhere, so it holds nothing worth taking: the file or folder it was started with, only to be read, and a stream of sound of its own. It has no network, no clipboard, no `Launch`, and cannot set the volume of everything. `files` holds a stream of sound for no other reason than to pass it on. A bad file can at worst end `play`, make a noise, or have it search that file for as long as the window is open (Services 27.2 and 27.3).
 - **3.14** Three rights are for programs of the system alone: `Stop_Windows`, to end the program behind any window, which the window manager and the bridge have; `Power`, to restart and power off, which the window manager and the terminals of 3.7 have; and `Clock`, to say what time it is, which `net` has. `init` gives them with the rest when it starts one of those, and then asks for the right and not for who it is. Nobody can pass them on: a `Run` that names one is refused, even from a program that holds it.
+- **3.15** With the telemetry come the counters of the window manager (Services 5.14), only to be read: how large each window is, its place, and what its pictures cost. The titles are left out there, as one can name a file. Only the bridge gets those (3.11).
 
 ## 4 Memory
 
@@ -60,7 +61,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 
 - **5.1** The files of the system are signed, and `init` uses none that was changed or that comes from another disk (Services 21). But the chain starts at `/EFI/BOOT/BOOTX64.EFI`, which holds the key and is checked by nobody: there is no Secure Boot. Whoever can write to the boot disk can replace it. With a key that stays, an older system that was signed with it is still good.
 - **5.2** Files are not encrypted, and all data on a volume is open to whoever has the volume.
-- **5.3** A program can tell how busy the machine is, by a clock if not by telemetry.
+- **5.3** A program can tell how busy the machine is, by a clock if not by telemetry. With the telemetry it can also tell when another window draws, and so when somebody types there, though not what.
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
 - **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
 - **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock, within limits. So a certificate that has just expired can look good (Services 4.10).

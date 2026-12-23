@@ -22,6 +22,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Vol       = command_vol,
 	.Log       = command_log,
 	.Irq       = command_irq,
+	.Perf      = command_perf,
 	.Threads   = command_threads,
 	.Mem       = command_mem,
 	.Pci       = command_pci,
@@ -251,6 +252,49 @@ command_irq :: proc "contextless" (_: []string) {
 		out_u64(v.count, 10)
 		out_puts("  ", proto.name_text(&v.name) if v.name[0] != 0 else "(nobody's)", "\n")
 	}
+}
+
+// For scripts: each number stands behind its name, and each interrupt and window has a row. What is counted
+// only rises, so what something costs is the difference between two of these. Services 5.14
+command_perf :: proc "contextless" (_: []string) {
+	t := telemetry()
+	count_put("now_us", t.now_us)
+	count_put("cores", u64(t.cores))
+	count_put("idle_us", t.idle_us)
+	count_put("total_us", t.now_us * u64(t.cores))
+	for &v, number in t.vectors {
+		if v.count != 0 {
+			out_puts("irq ")
+			out_u64(u64(number))
+			out_puts(" count ")
+			out_u64(v.count)
+			out_puts(" name ", proto.name_text(&v.name) if v.name[0] != 0 else "-", "\n")
+		}
+	}
+	d := proto.desktop_read(g_desktop)
+	if d.frames == 0 { // there is no screen
+		return
+	}
+	count_put("frames", d.frames)
+	count_put("pixels_flushed", d.pixels_flushed)
+	count_put("compose_last_us", u64(d.compose_last_us))
+	count_put("compose_max_us", u64(d.compose_max_us))
+	count_put("flush_wait_last_us", u64(d.flush_wait_last_us))
+	for w in d.windows[:d.count] {
+		count_put("window", u64(w.id), " ")
+		count_put("width", u64(w.width), " ")
+		count_put("height", u64(w.height), " ")
+		count_put("draws", w.draws, " ")
+		count_put("last_us", u64(w.last_us), " ")
+		count_put("max_us", u64(w.max_us), " ")
+		count_put("rows_last", u64(w.rows_last))
+	}
+}
+
+count_put :: proc "contextless" (name: string, value: u64, end := "\n") {
+	out_puts(name, " ")
+	out_u64(value)
+	out_puts(end)
 }
 
 command_threads :: proc "contextless" (_: []string) {

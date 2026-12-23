@@ -38,7 +38,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	if !font.text_open(&g_text, proto.font_map(), 14) {
 		proto.exit("There is no font")
 	}
-	g_telemetry = proto.telemetry_map()
+	g_telemetry, g_counters = proto.telemetry_map(), proto.desktop_map({.Read, .Write})
 	for g_display == nil || g_pixels == nil { // first of all, as windows need places on it
 		m, ok := proto.message_pop()
 		if !ok {
@@ -48,6 +48,7 @@ program_main :: proc "c" (start: ^proto.Start) -> ! {
 	}
 	g_pointer = {int(start.screen.width / 2), int(start.screen.height / 2)}
 	for {
+		flush_look()
 		messages_read()
 		screen_follow()
 		wallpaper_look()

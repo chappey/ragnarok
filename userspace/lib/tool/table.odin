@@ -38,6 +38,7 @@ Id :: enum u8 {
 	// The machine
 	Log,
 	Irq,
+	Perf,
 	Threads,
 	Mem,
 	Pci,
@@ -273,6 +274,7 @@ tools := [Id]Tool {
 	},
 	.Log     = {name = "log", about = "print the kernel log", grants = {.Telemetry}},
 	.Irq     = {name = "irq", about = "count the interrupts", grants = {.Telemetry}},
+	.Perf    = {name = "perf", about = "count what the picture and its windows cost", grants = {.Telemetry}},
 	.Threads = {name = "threads", about = "list the threads", grants = {.Telemetry}},
 	.Mem     = {name = "mem", about = "print physical memory use", grants = {.Telemetry}},
 	.Pci     = {name = "pci", about = "list PCI devices", grants = {.Telemetry}},

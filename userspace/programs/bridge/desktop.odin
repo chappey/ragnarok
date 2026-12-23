@@ -1,6 +1,5 @@
 package bridge
 
-import "base:intrinsics"
 import "lib:json"
 import "lib:proto"
 import "lib:tool"
@@ -10,26 +9,8 @@ import "lib:tool"
 WINDOW_US     :: u64(10_000_000) // our choice: for a new program to have a window, or a stopped one to lose it
 SCREENSHOT_US :: u64(60_000_000) // our choice
 
-// The windows as the window manager last told. It may be writing there.
-desktop_read :: proc "contextless" () -> ^proto.Desktop_State {
-	@(static) state: proto.Desktop_State
-	state = {}
-	for _ in 0 ..< 1000 {
-		if g_desktop == nil {
-			break
-		}
-		version := intrinsics.atomic_load(&g_desktop.version)
-		state = g_desktop.now
-		if version & 1 == 0 && intrinsics.atomic_load(&g_desktop.version) == version {
-			break
-		}
-	}
-	state.count = min(state.count, len(state.windows))
-	return &state
-}
-
 window_find :: proc "contextless" (id: u32) -> ^proto.Desktop_Window {
-	state := desktop_read()
+	state := proto.desktop_read(g_desktop)
 	for &w in state.windows[:state.count] {
 		if w.id == id {
 			return &w
@@ -39,7 +20,7 @@ window_find :: proc "contextless" (id: u32) -> ^proto.Desktop_Window {
 }
 
 windows :: proc "contextless" (_: []json.Value) -> bool {
-	state := desktop_read()
+	state := proto.desktop_read(g_desktop)
 	w := &g_out
 	result_begin()
 	number_put("width", u64(state.width))

@@ -57,6 +57,15 @@ Window :: struct #align (4096) {
 	copies:        u32, // rises when `copied` has something new for the clipboard
 	copied:        Clip,
 	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
+	using cost:    Cost, // see window_drawn
+}
+
+// What the pictures of a program cost it, as it says itself.
+Cost :: struct {
+	draws:     u64, // pictures that had something new
+	last_us:   u32, // the last one, from its beginning until it was shown
+	max_us:    u32,
+	rows_last: u32, // of pixels, that it said are new
 }
 
 // All of the screen as one picture: from a program that draws what is behind the windows, or for one that
@@ -122,7 +131,8 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 	return int(rows >> 32), int(rows & 0xFFFF_FFFF)
 }
 
-// What windows there are, for whoever drives the desktop from outside. Only the window manager writes it.
+// What windows there are, for whoever drives the desktop from outside, and what it costs to show them, for
+// whoever has the telemetry. Only the window manager writes either. Services 5.14
 DESKTOP_WINDOWS :: 32
 
 Desktop :: struct #align (4096) {
@@ -134,6 +144,12 @@ Desktop_State :: struct {
 	width, height: u32, // of the screen
 	count:         u32,
 	windows:       [DESKTOP_WINDOWS]Desktop_Window,
+	// These, and the cost of each window: only with the telemetry, which has no titles instead
+	frames:             u64,
+	pixels_flushed:     u64, // of all frames together
+	compose_last_us:    u32,
+	compose_max_us:     u32,
+	flush_wait_last_us: u32, // until the card was done with the last one that it is done with
 }
 
 Desktop_Window :: struct {
@@ -144,12 +160,39 @@ Desktop_Window :: struct {
 	width, height: u32, // 0 if it is not to be seen
 	title_count:   u32,
 	title:         [64]u8, // ASCII
+	using cost:    Cost,
 }
+#assert(size_of(Desktop) == sys.PAGE_BYTES)
 
 Workspace :: enum u32 { // below these: its number, from 0
 	Scratchpad = 10,
 	Minimized,
 	Overlay, // above all of them
+}
+
+// What the window manager last told, whole, though it may be writing there. All 0 if there is none.
+desktop_read :: proc "contextless" (d: ^Desktop) -> ^Desktop_State {
+	@(static) state: Desktop_State
+	state = {}
+	for _ in 0 ..< 1000 {
+		if d == nil {
+			break
+		}
+		version := intrinsics.atomic_load(&d.version)
+		state = d.now
+		if version & 1 == 0 && intrinsics.atomic_load(&d.version) == version {
+			break
+		}
+	}
+	state.count = min(state.count, len(state.windows))
+	return &state
+}
+
+desktop_write :: proc "contextless" (d: ^Desktop, state: ^Desktop_State) {
+	version := intrinsics.atomic_load(&d.version) | 1
+	intrinsics.atomic_store(&d.version, version)
+	d.now = state^
+	intrinsics.atomic_store(&d.version, version + 1)
 }
 
 // -- The program's side --
@@ -204,6 +247,15 @@ window_text_size :: proc "contextless" () -> int {
 window_show :: proc "contextless" (top, end: int) {
 	window_change(g_window, top, end)
 	sys.event_raise(g_window_peer)
+}
+
+// Counts a picture that was begun then. Before window_show, so that the window manager sees it with that.
+window_drawn :: proc "contextless" (began_us: u64, rows: int) {
+	w := g_window
+	w.last_us = u32(now_us() - began_us)
+	w.max_us = max(w.max_us, w.last_us)
+	w.rows_last = u32(rows)
+	w.draws += 1
 }
 
 window_title :: proc "contextless" (text: string) {

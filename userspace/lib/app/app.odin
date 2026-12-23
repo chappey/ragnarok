@@ -37,6 +37,8 @@ g_typing: keys.State
 g_new: bool
 @(private)
 g_back: proto.Buffer // a picture before it is shown
+@(private)
+g_began_us: u64 // the picture
 
 // The first thing in program_main. Without a window the program ends here.
 open :: proc "contextless" (start: ^proto.Start, title: string) {
@@ -105,6 +107,7 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 
 // Begins a picture with an empty grid. False if there is nothing to draw on yet: wait.
 begin :: proc "contextless" (ground := theme.BG) -> bool {
+	g_began_us = proto.now_us()
 	messages_read()
 	width, height, new := proto.window_resize() or_return
 	g_target = draw.surface(proto.pixels(proto.g_window), width, width, height)
@@ -123,7 +126,13 @@ end :: proc "contextless" () {
 	if g_new {
 		top, end, g_new = 0, g_target.height, false
 	}
+	show(top, end)
+}
+
+@(private)
+show :: proc "contextless" (top, end: int) {
 	if end > 0 {
+		proto.window_drawn(g_began_us, end - top)
 		proto.window_show(top, end)
 	}
 }
@@ -131,6 +140,7 @@ end :: proc "contextless" () {
 // Begins a picture made of the parts in lib:ui, instead of a grid. False if there is nothing to draw on
 // yet. The whole of it has to be drawn, but nobody sees it before frame_end.
 frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
+	g_began_us = proto.now_us()
 	messages_read()
 	width, height, new := proto.window_resize() or_return
 	font.text_resize(&g_grid.renderer, proto.window_text_size()) or_return
@@ -170,9 +180,7 @@ frame_end :: proc "contextless" (c: ^ui.Context) {
 		}
 	}
 	g_new = false
-	if end > 0 {
-		proto.window_show(top, end)
-	}
+	show(top, end)
 }
 
 // A row of the grid, with a ground of its own if one is given. It is empty below the last row.

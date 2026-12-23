@@ -77,6 +77,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **5.11** What was on which workspace is lost when it starts again.
 - **5.12** Colors and distances are in `userspace/lib/theme`, and nowhere else.
 - **5.13** Left out: animation, transparency, windows that float, settings.
+- **5.14** It counts what its work costs: the frames, their pixels, how long it took to put the last one together and the longest one, and how long the card took. Each program counts its own pictures in its `Window`, in the same way for all as `lib:app` does it, and that is the word of the program. `perf` prints all of this, with the time the cores were idle and the interrupts, as plain rows for people and scripts alike. What a key costs is the difference between two of these, if `frames` rose by one in between: the clock in the bar draws one each second. The counters are memory that whoever has the telemetry can read (Security 3.15). They wake nobody, so looking does not change what is seen.
 
 ## 6 Sound: `audio`
 

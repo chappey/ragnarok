@@ -19,6 +19,7 @@ g_pixels: [^]u32 // of the screen
 g_pixels_most: int
 g_dirty: [proto.PARTS_MOST]Rect // parts of the screen to draw
 g_dirty_count: int
+g_given_us: u64 // when the card got a picture that it is not done with; 0: there is none
 
 // Takes on the size that init says, if it is another one.
 screen_follow :: proc "contextless" () {
@@ -62,19 +63,36 @@ dirty_add :: proc "contextless" (part: Rect) {
 // Draws what is new, unless the last picture is still on its way: then it waits for the next.
 screen_show :: proc "contextless" () {
 	d := g_display
+	c := &g_counted
 	if g_dirty_count == 0 || (!g_known.direct && intrinsics.atomic_load(&d.shown.count) != d.given.count) {
 		return
 	}
+	began := proto.now_us()
 	for r, i in g_dirty[:g_dirty_count] {
 		compose(r)
+		c.pixels_flushed += u64(r.w * r.h)
 		d.parts[i] = {u32(r.x), u32(r.y), u32(r.w), u32(r.h)}
 	}
+	now := proto.now_us()
+	c.frames += 1
+	c.compose_last_us = u32(now - began)
+	c.compose_max_us = max(c.compose_max_us, c.compose_last_us)
+	g_counters_new = true
 	if !g_known.direct {
+		g_given_us = now
 		d.width, d.height, d.part_count = u32(g_screen.w), u32(g_screen.h), u32(g_dirty_count)
 		intrinsics.atomic_store(&d.given.count, d.given.count + 1)
 		sys.event_raise(g_display_peer)
 	}
 	g_dirty_count = 0
+}
+
+// Counts how long the card took, once it is done.
+flush_look :: proc "contextless" () {
+	if g_given_us != 0 && intrinsics.atomic_load(&g_display.shown.count) == g_display.given.count {
+		g_counted.flush_wait_last_us = u32(proto.now_us() - g_given_us)
+		g_given_us, g_counters_new = 0, true
+	}
 }
 
 // -- The pointer: the card draws it above everything, or else we do --

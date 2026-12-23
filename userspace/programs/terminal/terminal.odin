@@ -24,6 +24,7 @@ g_audio: struct {
 	loud:   bool, // it can set the volume of all
 }
 g_telemetry: ^proto.Telemetry
+g_desktop: ^proto.Desktop // nil: there is no screen, or it was not given
 
 g_typing: keys.State
 g_line: line.Editor
@@ -38,7 +39,7 @@ g_notice_count: int
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^proto.Start) -> ! {
 	proto.start_open(start)
-	g_telemetry = proto.telemetry_map()
+	g_telemetry, g_desktop = proto.telemetry_map(), proto.desktop_map()
 	collect()
 	if proto.g_window != nil {
 		for proto.g_window.text_size == 0 { // until it has a tile

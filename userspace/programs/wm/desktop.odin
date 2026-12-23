@@ -1,18 +1,21 @@
 package wm
 
-import "base:intrinsics"
 import "lib:proto"
 import "lib:sys"
 
-// Tells whoever drives the desktop from outside what windows there are. There is nobody unless the machine
-// has a channel to its host. Services 24.6
+// Tells whoever drives the desktop from outside what windows there are, and wakes them. There is nobody unless
+// the machine has a channel to its host (Services 24.6). What the pictures cost is told to whoever has the
+// telemetry, and wakes nobody: the telling should not change what is measured. Services 5.14
 
 g_desktop: ^proto.Desktop // nil: nobody wants to know
 g_desktop_peer: sys.Handle
 g_desktop_told: proto.Desktop_State
+g_counters: ^proto.Desktop // nil: there was no memory for it
+g_counted: proto.Desktop_State // but for the windows, which are made anew
+g_counters_new: bool
 
 desktop_tell :: proc "contextless" () {
-	if g_desktop == nil {
+	if g_desktop == nil && !g_counters_new {
 		return
 	}
 	#assert(proto.DESKTOP_WINDOWS == WINDOWS && u32(proto.Workspace.Scratchpad) == SCRATCH && u32(proto.Workspace.Minimized) == MINIMIZED)
@@ -41,13 +44,24 @@ desktop_tell :: proc "contextless" () {
 		}
 		ascii_keep(to.title[:to.title_count])
 	}
-	if now == g_desktop_told {
-		return
+	if g_desktop != nil && now != g_desktop_told {
+		g_desktop_told = now
+		proto.desktop_write(g_desktop, &now)
+		sys.event_raise(g_desktop_peer)
 	}
-	g_desktop_told = now
-	version := intrinsics.atomic_load(&g_desktop.version) | 1
-	intrinsics.atomic_store(&g_desktop.version, version)
-	g_desktop.now = now
-	intrinsics.atomic_store(&g_desktop.version, version + 1)
-	sys.event_raise(g_desktop_peer)
+	if g_counters != nil && g_counters_new {
+		g_counters_new = false
+		c := &g_counted
+		c.width, c.height, c.count, c.windows = now.width, now.height, now.count, now.windows
+		at := 0
+		for w in g_windows {
+			if w.shared != nil {
+				to := &c.windows[at]
+				to.title, to.title_count = {}, 0 // a title can name a file, which is not for them
+				to.cost = w.shared.cost
+				at += 1
+			}
+		}
+		proto.desktop_write(g_counters, c)
+	}
 }
