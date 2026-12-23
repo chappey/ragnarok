@@ -3,7 +3,6 @@ Looks at PNG and JPEG pictures and changes them, one step for each start. Servic
 
   img.odin     the verbs
   source.odin  the rows that each of them makes
-  scale.odin   other sizes
 
 A picture is loaded whole. What comes out is made row by row and written as it is made, so that the largest one
 needs no second place in memory. The new file only takes its place once it is complete.
@@ -22,6 +21,7 @@ OFFSET_MOST :: 1 << 20 // our choice: how far outside something may lie
 
 g_picture, g_top: image.Picture
 g_shape: image.Shape
+g_scaler: image.Scaler
 g_words: []tool.Word
 
 @(export, link_name="program_main")
@@ -119,8 +119,13 @@ resize :: proc "contextless" () {
 		}
 	}
 	size_check(width, height)
-	scale_begin(width, height)
-	save(width, height, scale_source)
+	from, to := [2]int{g_shape.width, g_shape.height}, [2]int{width, height}
+	image.scale_begin(&g_scaler, from, to, ipc.memory_new(image.scale_bytes(from, to)), proc "contextless" (_: rawptr, y: int, into: []u32) {
+		shape_source(y, into)
+	})
+	save(width, height, proc "contextless" (y: int, into: []u32) {
+		image.scale_row(&g_scaler, y, into)
+	})
 }
 
 pad :: proc "contextless" () {

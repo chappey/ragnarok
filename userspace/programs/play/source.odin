@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:app"
 import "lib:flac"
 import "lib:ipc"
+import "lib:wave"
 
 // From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
 
@@ -21,7 +22,7 @@ Source :: struct {
 	total:                 u64, // samples of each channel, or 0 if the file does not say
 	track:                 ^Track,
 	decoder:               flac.Decoder,
-	wave:                  Wave,
+	wave:                  wave.Wave,
 	// The block that is played, of which `at` are done
 	at, count, stride:     int,
 	rest:                  int, // silence that is still to follow the end
@@ -75,11 +76,11 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 		}
 	} else if string(head[:]) == "RIFF" {
 		s.format = .Wave
-		if wrong = wave_open(&s.wave, t, size); wrong != "" {
+		if wrong = wave.open(&s.wave, source_read, t, size, &g_samples); wrong != "" {
 			return
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
-		s.stride = WAVE_BLOCK
+		s.stride = wave.BLOCK
 	} else {
 		s.format = .Flac
 		d := &s.decoder
@@ -112,7 +113,7 @@ source_seek :: proc "contextless" (place: u64) {
 	sample := place * u64(s.rate) / ipc.AUDIO_RATE
 	switch s.format {
 	case .Matroska: matroska_seek(sample)
-	case .Wave:     s.wave.next = min(sample, s.total)
+	case .Wave:     s.wave.at = min(sample, s.total)
 	case .Flac:
 		status: flac.Status
 		s.at, s.count, status = flac.seek(&s.decoder, sample)
@@ -134,7 +135,7 @@ block_next :: proc "contextless" () -> bool {
 		return matroska_next()
 	}
 	if s.format == .Wave {
-		s.count = wave_next(&s.wave, s.track)
+		s.count = wave.next(&s.wave)
 		s.ended = s.count == 0
 		return !s.ended
 	}

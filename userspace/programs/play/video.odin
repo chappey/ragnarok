@@ -7,6 +7,7 @@ import "lib:flac"
 import "lib:image"
 import "lib:ipc"
 import "lib:mkv"
+import "lib:wave"
 
 /*
 Matroska files. The sound sets the pace: to keep the mixer supplied the file is read well ahead, and of each
@@ -81,7 +82,7 @@ matroska_open :: proc "contextless" (t: ^Track, size: u64) -> (wrong: string) {
 	v.packet = v.memory[:PACKET_BYTES]
 	v.pixels = ([^]u32)(v.memory[PACKET_BYTES:])[:count]
 
-	s.rate, s.channels, s.depth, s.stride = ipc.AUDIO_RATE, 1, 16, WAVE_BLOCK // silence
+	s.rate, s.channels, s.depth, s.stride = ipc.AUDIO_RATE, 1, 16, wave.BLOCK // silence
 	if v.sound >= 0 {
 		if wrong = track_sound_open(&d.tracks[v.sound]); wrong != "" {
 			if v.picture < 0 {
@@ -233,14 +234,14 @@ packet_decode :: proc "contextless" (due: u64) -> bool {
 		}
 	} else {
 		frame := s.channels * s.depth / 8
-		count = min(int(min(p.size, PACKET_BYTES)) / frame, WAVE_BLOCK)
+		count = min(int(min(p.size, PACKET_BYTES)) / frame, wave.BLOCK)
 		bytes := u64(count * frame)
 		count = len(packet_read(p.file_offset, bytes)) / frame
 		if count == 0 {
 			v.is_pending = false
 			return false
 		}
-		samples_unpack(v.packet, s.channels, s.depth, count)
+		wave.unpack(v.packet, s.channels, s.depth, count, g_samples[:])
 		p.file_offset += bytes
 		p.size -= bytes
 		p.pts_us += u64(count) * 1_000_000 / u64(s.rate)

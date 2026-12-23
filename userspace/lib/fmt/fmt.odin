@@ -65,6 +65,29 @@ before_fold :: proc "contextless" (a, b: string) -> bool {
 	return len(a) < len(b)
 }
 
+// The order of names for people: without regard to case, and with 2 in front of 10. Of paths, a folder stays together.
+before_natural :: proc "contextless" (a, b: string) -> bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i] >= '0' && a[i] <= '9' && b[j] >= '0' && b[j] <= '9' {
+			v, v_digits := read_u64(a[i:])
+			w, w_digits := read_u64(b[j:])
+			if v != w {
+				return v < w
+			}
+			i += v_digits
+			j += w_digits
+			continue
+		}
+		p, q := lower(a[i]), lower(b[j])
+		if p != q {
+			return p == '/' || (q != '/' && p < q)
+		}
+		i += 1
+		j += 1
+	}
+	return len(a) - i < len(b) - j
+}
 // Where the part first is in the text, or -1
 find_fold :: proc "contextless" (text, part: string) -> int {
 	outer: for start in 0 ..= len(text) - len(part) {

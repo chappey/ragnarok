@@ -111,27 +111,7 @@ track_before :: proc "contextless" (a, b: ^Track) -> bool {
 	if a.given != b.given {
 		return a.given < b.given
 	}
-	x, y := path_of(a), path_of(b)
-	i, j := 0, 0
-	for i < len(x) && j < len(y) {
-		if x[i] >= '0' && x[i] <= '9' && y[j] >= '0' && y[j] <= '9' {
-			v, v_digits := fmt.read_u64(x[i:])
-			w, w_digits := fmt.read_u64(y[j:])
-			if v != w {
-				return v < w
-			}
-			i += v_digits
-			j += w_digits
-			continue
-		}
-		p, q := fmt.lower(x[i]), fmt.lower(y[j])
-		if p != q {
-			return p == '/' || (q != '/' && p < q)
-		}
-		i += 1
-		j += 1
-	}
-	return len(x) - i < len(y) - j
+	return fmt.before_natural(path_of(a), path_of(b))
 }
 
 // The name of the file, without the folders.

@@ -1,4 +1,5 @@
-package play
+#+vet !unused-procedures
+package wave
 
 import "base:intrinsics"
 import "lib:flac"
@@ -10,33 +11,41 @@ is trusted. "Multiple Channel Audio Data and WAVE Files", Microsoft, for WAVEFOR
 "Multimedia Programming Interface and Data Specifications 1.0"
 */
 
+@(private)
 CHUNKS_MOST :: 1024 // our choice: looked at before the sound
-WAVE_BLOCK  :: 8192 // our choice: samples of each channel at once
-#assert(WAVE_BLOCK * flac.CHANNELS_MOST <= flac.SAMPLES_MOST)
+
+BLOCK :: 8192 // our choice: samples of each channel at once
+#assert(BLOCK * flac.CHANNELS_MOST <= flac.SAMPLES_MOST)
 
 Wave :: struct {
 	rate, channels: int,
 	depth:          int, // the bits that each sample takes
 	place, total:   u64, // where the sound begins in the file, and samples of each channel
-	next:           u64, // the sample that wave_next begins with
+	read:           Read,
+	user_ptr:       rawptr,
+	samples:        []i64, // by the caller: BLOCK for each channel, one after another
+	at:             u64, // the sample that `next` begins with
 }
 
-wave_open :: proc "contextless" (w: ^Wave, t: ^Track, size: u64) -> (wrong: string) {
-	w^ = {}
+// Copies the file from `offset` on, and returns how much of it there was.
+Read :: #type proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> int
+
+open :: proc "contextless" (w: ^Wave, read: Read, user_ptr: rawptr, size: u64, samples: ^[flac.SAMPLES_MOST]i64) -> (wrong: string) {
+	w^ = {read = read, user_ptr = user_ptr, samples = samples[:]}
 	head: [40]u8
-	if source_read(t, 0, head[:12]) < 12 || string(head[8:12]) != "WAVE" {
+	if read(user_ptr, 0, head[:12]) < 12 || string(head[8:12]) != "WAVE" {
 		return "This is not a WAV file"
 	}
 	at := u64(12)
 	for _ in 0 ..< CHUNKS_MOST {
-		if source_read(t, at, head[:8]) < 8 {
+		if read(user_ptr, at, head[:8]) < 8 {
 			break
 		}
 		name, bytes := (^[4]u8)(&head[0])^, u64(intrinsics.unaligned_load((^u32le)(&head[4])))
 		at += 8
 		switch string(name[:]) {
 		case "fmt ":
-			if there := source_read(t, at, head[:min(bytes, len(head))]); !format_read(w, head[:there]) {
+			if there := read(user_ptr, at, head[:min(bytes, len(head))]); !format_read(w, head[:there]) {
 				return "Only PCM of 8 to 32 bits, with up to eight channels"
 			}
 		case "data":
@@ -53,6 +62,7 @@ wave_open :: proc "contextless" (w: ^Wave, t: ^Track, size: u64) -> (wrong: stri
 }
 
 // The chunk "fmt ": WAVEFORMATEX, or with 40 bytes WAVEFORMATEXTENSIBLE, whose SubFormat begins with the tag.
+@(private)
 format_read :: proc "contextless" (w: ^Wave, f: []u8) -> bool {
 	PCM, EXTENSIBLE :: 1, 0xFFFE
 	word :: proc "contextless" (f: []u8, at: int) -> int {
@@ -79,27 +89,27 @@ format_read :: proc "contextless" (w: ^Wave, f: []u8) -> bool {
 	return true
 }
 
-// Puts the next samples where a block of FLAC would be, and returns how many; 0 at the end.
-wave_next :: proc "contextless" (w: ^Wave, t: ^Track) -> int {
+// Unpacks the next samples, and returns how many; 0 at the end.
+next :: proc "contextless" (w: ^Wave) -> int {
 	@(static) data: [ipc.FILE_BYTES]u8
 	bytes := w.depth / 8
 	frame := bytes * w.channels
-	count := int(min(u64(min(WAVE_BLOCK, len(data) / frame)), w.total - w.next))
+	count := int(min(u64(min(BLOCK, len(data) / frame)), w.total - w.at))
 	if count == 0 {
 		return 0
 	}
-	count = source_read(t, w.place + w.next * u64(frame), data[:count * frame]) / frame
-	samples_unpack(data[:], w.channels, w.depth, count)
-	w.next += u64(count)
+	count = w.read(w.user_ptr, w.place + w.at * u64(frame), data[:count * frame]) / frame
+	unpack(data[:], w.channels, w.depth, count, w.samples)
+	w.at += u64(count)
 	return count
 }
 
-// Takes PCM apart: of each channel `count` samples, the low byte first, at most WAVE_BLOCK of them.
-samples_unpack :: proc "contextless" (data: []u8, channels, depth, count: int) {
+// Takes PCM apart: of each channel `count` samples, the low byte first, at most BLOCK of them.
+unpack :: proc "contextless" (data: []u8, channels, depth, count: int, samples: []i64) {
 	bytes := depth / 8
 	frame := bytes * channels
 	for channel in 0 ..< channels {
-		to := g_samples[channel * WAVE_BLOCK:][:count]
+		to := samples[channel * BLOCK:][:count]
 		for &sample, i in to {
 			value := u32(0) // with the sample at its top
 			for byte in data[i * frame + channel * bytes:][:bytes] {
