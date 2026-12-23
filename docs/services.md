@@ -56,7 +56,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 |---|---|---|---|
 | `Q` | Open `terminal` | | |
 | `E`, `R` | Open `files`, `launcher` | | |
-| `W`, `S` | Pick wallpaper, take screenshot | | |
+| `W`, `S` | Pick wallpaper, take screenshot | `S`: of a part (5.16) | |
 | `C` | Close window | Kill owning task | |
 | `M` | Minimize / restore window | Show minimized list | |
 | `` ` `` | Toggle scratchpad | Move window to scratchpad | |
@@ -79,6 +79,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
 - **5.14 Frame counters:** `wm` publishes frame count, flushed pixels, last/max compose time, and GPU flush wait in read-only telemetry memory, alongside each window's self-reported draw stats (Security 3.15). `perf` prints these alongside kernel CPU/IRQ stats without waking `wm`.
 - **5.15 Mouse capture:** Clients set `captures` in their `Window` struct. `wm` honors it only while the window has focus and after a key/click inside it: hides cursor, locks position, and sends `Motion_Relative`. `Super` or focus loss revokes capture until the next in-window gesture (see [interfaces.md](interfaces.md) 3).
+- **5.16 Choosing a part of the screen:** After `Super+Shift+S` everything outside of what the mouse pulls over is darker, with the size beside the pointer. Letting go saves that part; Escape, another button, a keybind, or a click that does not move ends it with nothing saved. Meanwhile no program gets keys or the mouse. The border and the darkness are drawn on the way to the display and are no part of the desktop, so no picture has them. What was saved is said in the bar, as for any app that ends (5.6).
 
 ## 6 Sound Mixer: `audio`
 
@@ -238,7 +239,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.2 PNG encoder:** Writes 8-bit RGB, unfiltered, using a single fixed-Huffman DEFLATE block (RFC 1951, 3.2.6) with a simple 3-byte hash match, which is fast and compact on desktop UI screenshots.
 - **17.3 `wallpaper`:** Scales to cover (center-crop), box-averaging on downscale and bilinear-filtering on upscale with dithering to avoid banding, then exits leaving only the shared pixel buffer.
 - **17.4 Default wallpaper:** `init` remembers the active wallpaper path and re-runs `wallpaper` on display resize or `wm` restart. Defaults to `/WALLPAPERS/DEFAULT.PNG` (generated and signed by `meta`), also when the chosen one cannot be shown. One chosen in the settings is there again after a restart (39.5); one from `Super+W` is not.
-- **17.5 `screenshot`:** `Super+S` triggers a cursor-free composited capture saved as UTC-timestamped PNG in `/screenshots` on the first writable volume (or written to stdout pipe when invoked via `bridge`, 24.6).
+- **17.5 `screenshot`:** `Super+S` triggers a cursor-free composited capture saved as UTC-timestamped PNG in `/screenshots` on the first writable volume (or written to stdout pipe when invoked via `bridge`, 24.6). It writes the part it wants into the shared `Picture`, and `wm` cuts that to the screen and draws only it, so the program never has the rest.
 - **17.6 JPEG decoder:** Baseline DCT (ITU-T T.81, `SOF0`, 8 bit, one scan) in gray or YCbCr with any whole power-of-two chroma subsampling (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1), and restart intervals. `APPn` and `COM` are skipped. A file without Huffman tables, as MJPEG frames may be, means the typical ones (T.81, K.3.3). Integer IDCT, full-range JFIF colors, and each chroma sample is repeated over the pixels it stands for, not interpolated.
 - **17.7 Loading:** `load` tells PNG from JPEG by the first bytes and not by the name. It returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `view` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side.
 - **17.8 Frames of a video:** `jpeg_decode_bgra` writes `0x00RRGGBB` right into pixels of the caller, without any memory but its `Jpeg_Decoder` (some 16 KiB).
@@ -321,7 +322,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.3 Flow control:** Host sends an empty-line ACK every 32 KiB of response to prevent QEMU console drops; unexpected input or a 10-second stall aborts the response.
 - **24.4 Self-description:** `describe` returns all methods, parameter schemas, examples, the full `lib:tool` registry, mounted volumes, and version, driven from the same static table that validates requests.
 - **24.5 `call`:** Runs a 1–4 stage tool pipeline via headless `terminal` (9.13) with explicit `dir`, `file`, `net`, `audio`, `telemetry`, `stdin`, `save`, and `timeout_ms` (default 10 s). Returns `ok`, `status` (`done`/`failed`/`timeout`/`refused`), `code`, `stdout` (up to 1 MiB + `truncated`), `stderr`, and `encoding` (`base64` for non-UTF-8).
-- **24.6 Desktop control:** `windows` lists open windows from `wm` telemetry; `open` launches an app or binary and waits up to 10 s for a window or exit; `stop` kills a window's task; `screenshot` captures a base64 PNG via `screenshot`.
+- **24.6 Desktop control:** `windows` lists open windows from `wm` telemetry; `open` launches an app or binary and waits up to 10 s for a window or exit; `stop` kills a window's task; `screenshot` captures a base64 PNG via `screenshot`, or only the part `rect` `[x, y, width, height]` of it, cut to the screen.
 - **24.7 Privilege boundary:** `bridge` delegates all launching to `init` and parses only JSON; it never parses images, files, or network packets itself.
 - **24.8 `lib:json`:** Zero-allocation RFC 8259 validator/cursor. Validates the full input upfront (strict UTF-8, no lone surrogates, max nesting depth 32), reads values in place, leaves duplicate-key policy to callers, and parses only unsigned whole numbers below $2^{53}$ (the subset `bridge` needs).
 - **24.9 Left out:** Synthetic key/mouse injection, concurrent requests, unsolicited server events, and delegating `Launch` or `Clipboard`.

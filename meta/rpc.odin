@@ -17,7 +17,7 @@ READY_TRIES  :: 60 // a second each, our choice: a machine starts in less
 ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 
 // Sends one request, and prints its result. With - the params come from the input.
-rpc :: proc(port: int, method, argument: string) {
+rpc :: proc(port: int, method, argument, part: string) {
 	params, picture := argument, ""
 	switch {
 	case method == "":
@@ -29,7 +29,7 @@ rpc :: proc(port: int, method, argument: string) {
 		}
 		params = string(input)
 	case method == "screenshot" && argument != "" && argument[0] != '{':
-		params, picture = "", argument
+		params, picture = fmt.tprintf("{{\"rect\":[%s]}}", part) if part != "" else "", argument
 	}
 	if strings.trim_space(params) == "" {
 		params = "{}"

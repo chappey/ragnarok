@@ -148,12 +148,31 @@ stop :: proc "contextless" (params: []json.Value) -> bool {
 }
 
 // The picture goes out while it is drawn, so it needs no room here, and what became of it follows.
-screenshot :: proc "contextless" (_: []json.Value) -> bool {
+screenshot :: proc "contextless" (params: []json.Value) -> bool {
 	if g_desktop == nil {
 		return refuse("There is no screen")
 	}
 	ipc.run_begin({.Pipes, .Screen})
 	ipc.run_add("screenshot")
+	if rect := params[0]; rect.kind != .None {
+		RECT :: "rect is [x, y, width, height]"
+		if rect.kind != .Array {
+			return refuse(RECT)
+		}
+		each, count := json.each(rect), 0
+		for _, side in json.next(&each) {
+			value, ok := json.number_read(side)
+			if !ok || count == 4 {
+				return refuse(RECT)
+			}
+			number: [20]u8
+			ipc.run_add(fmt.format_u64(&number, value))
+			count += 1
+		}
+		if count != 4 {
+			return refuse(RECT)
+		}
+	}
 	if error := run_begin(); error != .None {
 		return refuse("It cannot be started: ", ipc.fs_error_text(error))
 	}

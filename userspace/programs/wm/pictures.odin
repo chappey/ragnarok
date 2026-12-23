@@ -77,17 +77,49 @@ wallpaper_draw :: proc "contextless" (to: draw.Surface) {
 	}
 }
 
-// Draws the whole screen, without the pointer, for the program that saves it.
-screenshot_give :: proc "contextless" (m: ^ipc.Message) {
-	s := picture_open(m)
-	if s.picture == nil {
-		return
+SCREENSHOTS :: 4 // our choice: programs that want a picture of the screen at the same time
+
+g_screenshots: [SCREENSHOTS]Shared_Picture
+
+screenshot_coming :: proc "contextless" (m: ^ipc.Message) {
+	for &s in g_screenshots {
+		if s.picture == nil {
+			s = picture_open(m)
+			return
+		}
 	}
-	if ipc.picture_fits(g_screen.w, g_screen.h, s.pages) {
-		screen_draw(draw.surface(ipc.picture_pixels(s.picture), g_screen.w, g_screen.w, g_screen.h))
-		s.picture.width, s.picture.height = u32(g_screen.w), u32(g_screen.h)
+	ipc.connection_drop(m)
+}
+
+screenshot_left :: proc "contextless" (id: u32) {
+	for &s in g_screenshots {
+		if s.picture != nil && s.id == id {
+			picture_close(&s)
+		}
+	}
+}
+
+// Draws the part of the screen that each of them has asked for, without the pointer, and is done with it.
+screenshots_look :: proc "contextless" () {
+	for &s in g_screenshots {
+		if s.picture == nil || !intrinsics.atomic_load(&s.picture.wished) {
+			continue
+		}
+		wish := intrinsics.volatile_load(&s.picture.part)
+		part := g_screen
+		if wish != {} {
+			part = draw.intersect(g_screen, {int(wish[0]), int(wish[1]), int(min(wish[2], LINE_MOST)), int(min(wish[3], LINE_MOST))})
+		}
+		if !draw.is_empty(part) && ipc.picture_fits(part.w, part.h, s.pages) {
+			// As if the memory began at the top left of the screen: only what is in the clip is ever touched.
+			pixels := ipc.picture_pixels(s.picture)[-(part.y * part.w + part.x):]
+			screen_draw({pixels, part.w, g_screen.w, g_screen.h, part})
+			s.picture.width, s.picture.height = u32(part.w), u32(part.h)
+		} else {
+			s.picture.width, s.picture.height = 0, 0
+		}
 		intrinsics.atomic_store(&s.picture.ready, true)
 		sys.event_raise(s.peer)
+		picture_close(&s)
 	}
-	picture_close(&s)
 }

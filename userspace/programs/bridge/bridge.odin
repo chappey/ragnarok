@@ -60,7 +60,9 @@ g_methods := [?]Method {
 		{name = "telemetry"},
 	}, open},
 	{"stop", "end the program behind a window", {{"id", `7`}}, stop},
-	{"screenshot", "the screen as a PNG picture in base64", {}, screenshot},
+	{"screenshot", "the screen as a PNG picture in base64, or the part at x, y with a width and a height", {
+		{"rect", `[0,0,640,400]`},
+	}, screenshot},
 }
 
 g_host: ^ipc.Host_Channel

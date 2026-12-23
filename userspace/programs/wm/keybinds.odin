@@ -49,6 +49,12 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		key := keys.take(&g_typing, event.code, event.down, ipc.now_us())
+		if g_snip != .Off {
+			if key == keys.ESCAPE {
+				snip_end()
+			}
+			return
+		}
 		if g_typing.modifiers & SUPER != 0 {
 			g_engaged = -1
 		} else if event.down && g_menu == .None {
@@ -67,6 +73,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		pointer_move({g_pointer.x + int(event.x), g_pointer.y + int(event.y)})
+		if g_snip != .Off {
+			snip_move()
+			return
+		}
 		if g_menu != .None {
 			menu_pointer(event)
 			return
@@ -77,6 +87,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		send_pointer(event)
 	case .Button:
 		g_held = max(g_held + (1 if event.down else -1), 0)
+		if g_snip != .Off {
+			snip_button(event)
+			return
+		}
 		if g_menu != .None {
 			menu_pointer(event)
 			return
@@ -89,6 +103,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		send_pointer(event)
 	case .Wheel:
+		if g_snip != .Off {
+			return
+		}
 		if captor() < 0 && draw.contains(volume_place(), g_pointer) {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu != .None {
@@ -113,8 +130,9 @@ keys_repeat :: proc "contextless" (now: u64) {
 handle_keybind :: proc "contextless" (key: u8) {
 	shift, control := g_typing.modifiers & SHIFT != 0, g_typing.modifiers & CONTROL != 0
 	w := focused()
-	menu := g_menu
+	menu, snip := g_menu, g_snip
 	menu_close()
+	snip_end()
 	switch key {
 	case KEY_Q: app_open(.Terminal)
 	case KEY_E: app_open(.Files)
@@ -124,7 +142,12 @@ handle_keybind :: proc "contextless" (key: u8) {
 		} else {
 			app_open(.Launcher)
 		}
-	case KEY_S: app_open(.Screenshot)
+	case KEY_S:
+		if !shift {
+			app_open(.Screenshot)
+		} else if snip == .Off {
+			snip_begin()
+		}
 	case KEY_W:
 		if g_overlay >= 0 {
 			send(g_overlay, {kind = .Close})

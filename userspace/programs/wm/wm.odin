@@ -59,6 +59,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		settings_look(ipc.now_us())
 		screen_follow()
 		wallpaper_look()
+		screenshots_look()
 		if g_events != nil {
 			for event in ipc.event_pop(g_events) {
 				handle(event)
@@ -118,13 +119,14 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		case .Audio:
 			g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
-		case .Screenshot: screenshot_give(m)
+		case .Screenshot: screenshot_coming(m)
 		case .Desktop:
 			g_desktop, g_desktop_peer = ipc.connect(ipc.Desktop, m), m.peer
 			g_desktop_told = {}
 		}
 	case .Disconnect:
 		wallpaper_left(m.id)
+		screenshot_left(m.id)
 		settings_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
@@ -288,8 +290,9 @@ clip_paste :: proc "contextless" (number: int) {
 // -- Requests to init, which go out one after another while everything here goes on --
 
 Request :: struct {
-	op: ipc.Init_Op,
-	id: u32, // Stop: a window. App: which
+	op:   ipc.Init_Op,
+	id:   u32, // Stop: a window. App: which
+	part: Rect, // of the screen, for a Screenshot. Empty: all
 }
 
 g_requests: [8]Request
@@ -318,6 +321,12 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Wallpapers {
 		ipc.run_add("wallpapers")
+	}
+	if !draw.is_empty(r.part) {
+		for side in ([4]int{r.part.x, r.part.y, r.part.w, r.part.h}) {
+			number: [20]u8
+			ipc.run_add(fmt.format_u64(&number, u64(side)))
+		}
 	}
 	if r.op == .Backdrop {
 		ipc.run_add(settings.wallpaper_text(&g_settings)) // which adds nothing if it is empty
@@ -505,7 +514,7 @@ focus_leave :: proc "contextless" () {
 }
 
 focus_enter :: proc "contextless" () {
-	if g_menu != .None { // it has the keys until it closes
+	if g_menu != .None || g_snip != .Off { // that has the keys until it ends
 		return
 	}
 	send(key_window(), {kind = .Focus})

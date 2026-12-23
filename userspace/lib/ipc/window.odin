@@ -85,10 +85,14 @@ Cost :: struct {
 }
 
 // All of the screen as one picture: from a program that draws what is behind the windows, or for one that
-// saves what is to be seen. Its pixels follow it, as with a Window. Services 17
+// saves what is to be seen, or a part of it. Its pixels follow it, as with a Window. Services 17
 Picture :: struct #align (4096) {
-	width, height: u32, // by whoever draws it, like all here
+	// By whoever draws it
+	width, height: u32,
 	ready:         b32,
+	// By whoever wants to have a picture of the screen
+	part:          [4]i32, // x, y, width and height. Zeroes: all of it
+	wished:        b32, // that is there
 }
 
 picture_pixels :: proc "contextless" (p: ^Picture) -> [^]u32 {

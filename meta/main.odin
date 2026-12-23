@@ -58,8 +58,8 @@ USAGE :: `Commands:
   rpc [--port=<port>] <method> [json]
              send it a request; - reads the JSON from the input, and 'rpc describe'
              lists all there is
-  rpc screenshot [f.png]
-             save what is on its screen
+  rpc screenshot [f.png [x,y,w,h]]
+             save what is on its screen, or a part of it
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
@@ -101,7 +101,7 @@ main :: proc() {
 			}
 			port, rest = port_read(value), rest[1:]
 		}
-		rpc(port, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "")
+		rpc(port, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
 	case "asm":
 		asm_dump(argument)
 	case "sym":

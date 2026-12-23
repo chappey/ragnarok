@@ -1,13 +1,15 @@
 /*
-Saves what is on the screen as a PNG picture named after the time, and ends. It has the folder for those
-and a picture that the window manager draws, and sees nothing else of the screen. With a pipe instead of
-the folder, the picture goes there. Services 17
+Saves what is on the screen as a PNG picture named after the time, and ends. With four numbers it is only
+that part: x, y, width and height. It has the folder for those and a picture that the window manager draws,
+and sees nothing else of the screen. With a pipe instead of the folder, the picture goes there. Services 17
 */
 package screenshot
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:image"
 import "lib:ipc"
+import "lib:sys"
 import "lib:time"
 
 WAIT_US :: u64(10_000_000) // our choice: for the picture
@@ -23,16 +25,20 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
 	from: ^ipc.Picture
 	pages: u32
+	peer: sys.Handle
 	for m in ipc.message_pop() {
 		#partial switch m.service {
 		case .Files:      g_files = ipc.files_open(m)
 		case .Output:     ipc.pipe_open(&g_pipe, m)
-		case .Screenshot: from, pages = ipc.connect(ipc.Picture, m), m.pages
+		case .Screenshot: from, pages, peer = ipc.connect(ipc.Picture, m), m.pages, m.peer
 		}
 	}
 	if (g_files.channel == nil && g_pipe.pipe == nil) || from == nil {
 		ipc.exit("Only the window manager can start it")
 	}
+	from.part = part_read()
+	intrinsics.atomic_store(&from.wished, true)
+	sys.event_raise(peer)
 	for end := ipc.now_us() + WAIT_US; !intrinsics.atomic_load(&from.ready); {
 		if ipc.now_us() > end {
 			ipc.exit("There is no picture")
@@ -40,6 +46,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.wake_wait(end)
 	}
 	width, height := int(intrinsics.volatile_load(&from.width)), int(intrinsics.volatile_load(&from.height))
+	if width == 0 {
+		ipc.exit("That part is not on the screen")
+	}
 	if !ipc.picture_fits(width, height, pages) {
 		ipc.exit("The picture makes no sense")
 	}
@@ -68,6 +77,26 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	ipc.status_set("Saved /screenshots/", g_name)
 	ipc.exit()
+}
+
+// The part of the screen that was asked for, or zeroes for all of it.
+part_read :: proc "contextless" () -> (part: [4]i32) {
+	at := 0
+	for &side, i in part {
+		word, there := ipc.arg_next(&at)
+		if !there && i == 0 {
+			return
+		}
+		value, ok := fmt.parse_u64(word)
+		if !ok || value > 1 << 15 {
+			ipc.exit("A part is x, y, width and height")
+		}
+		side = i32(value)
+	}
+	if part[2] == 0 || part[3] == 0 {
+		ipc.exit("A part has a width and a height")
+	}
+	return
 }
 
 // A name that is still free: the time in UTC, and a letter for more in the same second.

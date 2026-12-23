@@ -12,7 +12,7 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
-	if g_overlay < 0 && g_menu == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+	if g_overlay < 0 && g_menu == .None && g_snip == .Off && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
 		if compose_tile_only(r) {
 			return
 		}
@@ -22,6 +22,7 @@ compose :: proc "contextless" (part: Rect) {
 	for y in r.y ..< r.y + r.h {
 		row.clip = {r.x, y, r.w, 1}
 		screen_draw(row)
+		snip_draw(row)
 		if g_known.direct {
 			pointer_draw(row)
 		}
