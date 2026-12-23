@@ -14,6 +14,7 @@ WAIT_US :: u64(10_000_000) // our choice: for the picture
 
 g_files: ipc.Files
 g_pipe: ipc.Pipe_End // instead of them
+g_encoder: image.Encoder
 g_name: string // of the file
 g_count: int // bytes that wait in the channel
 
@@ -49,11 +50,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit(ipc.fs_error_text(error))
 	}
 	pixels := ipc.picture_pixels(from)
-	image.png_begin(width, height, file_put if g_pipe.pipe == nil else pipe_put)
+	image.png_begin(&g_encoder, width, height, file_put if g_pipe.pipe == nil else pipe_put)
 	for y in 0 ..< height {
-		image.png_row(pixels[y * width:][:width])
+		image.png_row(&g_encoder, pixels[y * width:][:width])
 	}
-	good := image.png_end()
+	good := image.png_end(&g_encoder)
 	if g_pipe.pipe != nil {
 		if !good {
 			ipc.exit("Nobody wants the picture")
@@ -96,7 +97,7 @@ file_create :: proc "contextless" () -> ipc.Fs_Error {
 	return ipc.fs_call(&g_files, .Create, path)
 }
 
-file_put :: proc "contextless" (bytes: []u8) -> bool {
+file_put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
 	for left := bytes; len(left) > 0; {
 		n := copy(g_files.channel.data.bytes[g_count:], left)
 		g_count += n
@@ -108,7 +109,7 @@ file_put :: proc "contextless" (bytes: []u8) -> bool {
 	return true
 }
 
-pipe_put :: proc "contextless" (bytes: []u8) -> bool {
+pipe_put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
 	return ipc.pipe_write(&g_pipe, bytes)
 }
 

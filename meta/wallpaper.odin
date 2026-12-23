@@ -30,15 +30,15 @@ WAVES := [?]Wave{ // the farthest first
 	{0.85, 0.045, 1.10, 0.80, {0x24, 0x2D, 0x42}, {0x1C, 0x1D, 0x20}},
 }
 
-g_picture: [dynamic]u8
-
 wallpaper_png :: proc() -> []u8 {
-	g_picture = make([dynamic]u8)
-	image.png_begin(WALLPAPER_WIDTH, WALLPAPER_HEIGHT, proc "contextless" (bytes: []u8) -> bool {
+	picture: [dynamic]u8
+	encoder := new(image.Encoder)
+	defer free(encoder)
+	image.png_begin(encoder, WALLPAPER_WIDTH, WALLPAPER_HEIGHT, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
 		context = runtime.default_context()
-		_, err := append(&g_picture, ..bytes)
+		_, err := append((^[dynamic]u8)(user_ptr), ..bytes)
 		return err == nil
-	})
+	}, rawptr(&picture))
 	row: [WALLPAPER_WIDTH]u32
 	for y in 0 ..< WALLPAPER_HEIGHT {
 		for &pixel, x in row {
@@ -49,12 +49,12 @@ wallpaper_png :: proc() -> []u8 {
 				pixel = pixel << 8 | u32(clamp(part + noise(x, y, i), 0, 255))
 			}
 		}
-		image.png_row(row[:])
+		image.png_row(encoder, row[:])
 	}
-	if !image.png_end() {
+	if !image.png_end(encoder) {
 		fail("cannot draw the wallpaper")
 	}
-	return g_picture[:]
+	return picture[:]
 }
 // `x` and `y` are from 0 to 1.
 wallpaper_color :: proc(x, y: f32) -> Color {
