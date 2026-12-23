@@ -81,16 +81,16 @@ messages_read :: proc "contextless" () {
 	}
 }
 
-// What the user did, until there is no more: an event, and the text of the key if it was one. A key that
+// What the user did, until there is no more: an event, and the key if one was pressed. A key that
 // repeats comes as an event of the kind None. The program ends here if the user closes the window.
-next :: proc "contextless" () -> (event: ipc.Event, key: u8, ok: bool) {
+next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	event, ok = ipc.event_pop(&ipc.g_window.events)
 	if !ok {
-		key = keys.text_repeat(&g_typing, ipc.now_us())
+		key = keys.take_repeat(&g_typing, ipc.now_us())
 		return event, key, key != 0
 	}
 	#partial switch event.kind {
-	case .Key:   key = keys.text(&g_typing, event.code, event.down, ipc.now_us())
+	case .Key:   key = keys.take(&g_typing, event.code, event.down, ipc.now_us())
 	case .Blur:  keys.release(&g_typing)
 	case .Close: ipc.exit()
 	}

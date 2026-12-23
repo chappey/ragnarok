@@ -3,6 +3,7 @@ package play
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
+import "lib:keys"
 import "lib:theme"
 import "lib:ui"
 
@@ -40,7 +41,7 @@ view_draw :: proc "contextless" () {
 		action = '\n'
 	}
 	if action != 0 {
-		key_take(action, 0)
+		key_take(action)
 	}
 	if click != .None || action != 0 {
 		view_draw()
@@ -132,7 +133,7 @@ time_text :: proc "contextless" (p: ^ui.Phrase, place: u64) {
 
 // The place in the track and the volume, both to pull, and what the keys do. Returns the key of a button
 // that was clicked.
-bar_draw :: proc "contextless" (r: draw.Rect) -> (action: u8) {
+bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 	c, r := &g_ui, r
 	row := ui.line_take(c, &r)
 	place, end := place_now(), place_end()
@@ -154,7 +155,7 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: u8) {
 
 	Button :: struct {
 		text: string,
-		key:  u8,
+		key:  keys.Key,
 	}
 	for b in ([?]Button{{"p prev", 'p'}, {"Space pause" if g_playing else "Space play ", ' '}, {"n next", 'n'}}) {
 		if ui.button(c, draw.split_left(&r, ui.columns(c, len(b.text) + 2)), b.text) {

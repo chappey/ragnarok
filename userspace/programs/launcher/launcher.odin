@@ -58,9 +58,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for event, key in app.next() {
 			idle = false
 			due |= ui.event(&g_ui, event)
-			if key != 0 || event.kind == .Key && event.down {
+			if key != 0 {
 				g_wrong = ""
-				key_handle(key, event.code)
+				key_handle(key)
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -151,7 +151,7 @@ matches_find :: proc "contextless" () {
 	}
 }
 
-key_handle :: proc "contextless" (key, usage: u8) {
+key_handle :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case keys.ESCAPE: ipc.exit()
 	case '\n':        choose()
@@ -160,7 +160,7 @@ key_handle :: proc "contextless" (key, usage: u8) {
 			tab_show(Tab((int(g_tab) + 1) % len(Tab)))
 		}
 	case:
-		if !ui.list_key(&g_list, key, usage, letters = false) && ui.field_key(&g_query, key) {
+		if !ui.list_key(&g_list, key, letters = false) && ui.field_key(&g_query, key) {
 			matches_find()
 		}
 	}

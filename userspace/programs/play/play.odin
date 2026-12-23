@@ -52,8 +52,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for event, key in app.next() {
 			idle = false
 			due |= ui.event(&g_ui, event)
-			if event.kind == .Key && event.down || key != 0 {
-				key_take(key, event.code)
+			if key != 0 {
+				key_take(key)
 				due = true
 			}
 			if event.kind == .Button {
@@ -80,12 +80,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
-key_take :: proc "contextless" (key, usage: u8) {
-	if key == 0 && usage != keys.KEY_PAGE_UP && usage != keys.KEY_PAGE_DOWN {
-		return
-	}
+key_take :: proc "contextless" (key: keys.Key) {
 	g_message = ""
-	if ui.list_key(&g_list, key, usage) {
+	if ui.list_key(&g_list, key) {
 		return
 	}
 	switch key {

@@ -30,28 +30,25 @@ list_move :: proc "contextless" (l: ^List, by: int) {
 }
 
 // Moves by the keys of Vim, unless `letters` go elsewhere, and by the others. False if it is none of them.
-list_key :: proc "contextless" (l: ^List, key, usage: u8, letters := true) -> bool {
+list_key :: proc "contextless" (l: ^List, key: keys.Key, letters := true) -> bool {
 	half := max(l.rows / 2, 1)
-	switch usage {
-	case keys.KEY_PAGE_UP:   list_move(l, -half)
-	case keys.KEY_PAGE_DOWN: list_move(l, half)
+	switch key {
+	case keys.DOWN, keys.CONTROL | 'n': list_move(l, 1)
+	case keys.UP, keys.CONTROL | 'p':   list_move(l, -1)
+	case keys.PAGE_DOWN:                list_move(l, half)
+	case keys.PAGE_UP:                  list_move(l, -half)
 	case:
+		if !letters {
+			return false
+		}
 		switch key {
-		case keys.DOWN: list_move(l, 1)
-		case keys.UP:   list_move(l, -1)
-		case:
-			if !letters {
-				return false
-			}
-			switch key {
-			case 'j':            list_move(l, 1)
-			case 'k':            list_move(l, -1)
-			case keys.DELETE:    list_move(l, half) // Control-D
-			case keys.CONTROL_U: list_move(l, -half)
-			case 'g':            list_move(l, -l.count)
-			case 'G':            list_move(l, l.count)
-			case:                return false
-			}
+		case 'j':                list_move(l, 1)
+		case 'k':                list_move(l, -1)
+		case keys.CONTROL | 'd': list_move(l, half)
+		case keys.CONTROL | 'u': list_move(l, -half)
+		case 'g':                list_move(l, -l.count)
+		case 'G':                list_move(l, l.count)
+		case:                    return false
 		}
 	}
 	return true

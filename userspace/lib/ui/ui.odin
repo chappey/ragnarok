@@ -214,7 +214,7 @@ field_text :: proc "contextless" (f: ^Field) -> string {
 }
 
 // Types into it. False if the key does nothing there.
-field_key :: proc "contextless" (f: ^Field, key: u8) -> bool {
+field_key :: proc "contextless" (f: ^Field, key: keys.Key) -> bool {
 	switch key {
 	case keys.BACKSPACE:
 		for f.count > 0 { // a whole character of UTF-8, not only its last byte
@@ -223,10 +223,10 @@ field_key :: proc "contextless" (f: ^Field, key: u8) -> bool {
 				break
 			}
 		}
-	case keys.CONTROL_U: f.count = 0
+	case keys.CONTROL | 'u': f.count = 0
 	case ' ' ..= '~':
 		if f.count < len(f.bytes) {
-			f.bytes[f.count] = key
+			f.bytes[f.count] = u8(key)
 			f.count += 1
 		}
 	case: return false

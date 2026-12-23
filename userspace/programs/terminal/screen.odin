@@ -5,7 +5,6 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
-import "lib:keys"
 import "lib:sys"
 import "lib:theme"
 
@@ -241,16 +240,6 @@ line_first :: proc "contextless" () -> u64 {
 screen_scroll :: proc "contextless" (rows: int) {
 	g_above = max(g_above + rows, 0)
 	g_changed = true
-}
-
-// The page keys with Shift look back, and all but one row further each time.
-page_key :: proc "contextless" (code: u8) {
-	if g_typing.modifiers & keys.SHIFT != 0 {
-		switch code {
-		case keys.KEY_PAGE_UP:   screen_scroll(g_grid.rows - 1)
-		case keys.KEY_PAGE_DOWN: screen_scroll(1 - g_grid.rows)
-		}
-	}
 }
 
 screen_draw :: proc "contextless" () {

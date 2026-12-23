@@ -46,7 +46,7 @@ dialog :: proc "contextless" (c: ^Context, question, about, yes: string) -> (ans
 }
 
 // No key but these answers it, so nothing that was typed ahead does.
-dialog_key :: proc "contextless" (key: u8) -> Answer {
+dialog_key :: proc "contextless" (key: keys.Key) -> Answer {
 	switch key {
 	case 'y':              return .Yes
 	case 'n', keys.ESCAPE: return .No

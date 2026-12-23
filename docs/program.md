@@ -101,7 +101,7 @@ cell_at    (event) -> (column, row)             converts mouse pixel coordinates
 Globals:   g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count], g_sound, g_sound_peer, g_meanwhile
 ```
 
-- **4.1 Keys (and current quirk):** `key: u8` carries US-keyboard ASCII characters, or `0` on key-up / non-text keys. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Ctrl+A..Z are `1..26`. **Current quirk:** navigation keys are currently mapped onto Emacs control codes (`UP = 0x10 / Ctrl+P`, `DOWN = 0x0E / Ctrl+N`, `LEFT = 0x02 / Ctrl+B`, `RIGHT = 0x06 / Ctrl+F`, `HOME = 0x01 / Ctrl+A`, `END = 0x05 / Ctrl+E`, `DELETE = 0x04 / Ctrl+D`), so `DELETE` collides with `Ctrl+D`. Page Up (`0x4B`) and Page Down (`0x4E`) are only distinguishable via `event.code` (raw HID usage). Constants live in `lib:keys`. `Super` is reserved for `wm`.
+- **4.1 Keys:** `key: keys.Key` is the key that was pressed or repeats, or `0`. Characters of a US keyboard are their ASCII codes, and Enter, Tab, Backspace and Escape too (`\n`, `\t`, `0x08`, `0x1B`, also as `keys.ENTER`, `TAB`, `BACKSPACE`, `ESCAPE`). `UP`, `DOWN`, `LEFT`, `RIGHT`, `HOME`, `END`, `PAGE_UP`, `PAGE_DOWN` and `DELETE` are above `0xFF`, so they are no character and no Control key. Modifiers are bits on top: `case keys.CONTROL | 'd':` (always with the small letter), `keys.ALT | 'b'`. `SHIFT` is only set on the keys that move and `DELETE`, as characters show it already. A `case` matches exactly, so `keys.LEFT` is the arrow without modifiers. `u8(key)` is the character once `key` is known to be in `' ' ..= '~'`. The raw HID usage is in `event.code`. `Super` is reserved for `wm`.
 - **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code == 1` is left button, `down`), `.Motion`, `.Wheel` (`y` lines, positive = up), `.Focus`, `.Blur`, `.Paste` (payload in `ipc.clip_pasted()`), or `.Motion_Relative`. `ipc.clip_copy(bytes)` and `ipc.clip_request()` require `--clipboard`; user-triggered `Super+Shift+V` paste always works. `.Button` and `.Motion` coordinates are window-relative pixels. Calling `ipc.mouse_capture(true)` requests pointer lock starting after the next key/click in the window, delivering `.Motion_Relative`; `Super` or `ipc.mouse_capture(false)` ends it. During long work, pump `app.next()` periodically so window close remains responsive.
 - **4.3 Direct pixel drawing:** Each `font.Cell` holds `character`, `color`, `ground`, and `cursor` (`.Block`, `.Bar`, `.Underline`). For raw pixel rendering, write `0x00RRGGBB` values into `app.g_target.pixels[y * pitch + x]` between `app.begin()` and `ipc.window_show(0, height)` (skipping `app.end()`, and redrawing completely since the cell grid does not track raw pixel dirty state). `lib:draw` and `font.text_put` draw directly onto `app.g_target`.
 - **4.4 Text and resizing:** UTF-8, one cell per code point, no terminal escape codes. `put_number` right-aligns a `u64` in `width` cells. Window dimensions can change at any time (roughly a few cells up to ~160x40); check `g_grid.rows`/`columns` after each `begin()`.
@@ -140,8 +140,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				ipc.exit()
 			} else if key == '\n' {
 				g_chosen = g_list.picked
-			} else if key != 0 || event.kind == .Key && event.down {
-				ui.list_key(&g_list, key, event.code)
+			} else {
+				ui.list_key(&g_list, key)
 			}
 			if event.kind == .Button {
 				view_draw() // process click before a second button event overwrites it

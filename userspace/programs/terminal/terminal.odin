@@ -29,7 +29,7 @@ g_desktop: ^ipc.Desktop // nil: there is no screen, or it was not given
 g_typing: keys.State
 g_line: line.Editor
 g_decoder: line.Terminal
-g_keys: [4096]u8 // typed and not used yet
+g_keys: [4096]keys.Key // typed and not used yet
 g_key_count: int
 g_busy: bool // a line runs, so Ctrl+C ends it
 g_failed, g_cancelled: bool // the line, so nothing more of it should happen
@@ -104,7 +104,7 @@ line_read :: proc "contextless" () -> line.Result {
 	}
 }
 
-key_next :: proc "contextless" () -> u8 {
+key_next :: proc "contextless" () -> keys.Key {
 	collect()
 	for g_key_count == 0 {
 		wait()
@@ -140,8 +140,7 @@ collect :: proc "contextless" () {
 			handle(event)
 		}
 		if again := g_typing.repeat_us; again != 0 && ipc.now_us() >= again {
-			page_key(g_typing.held)
-			key_add(keys.text_repeat(&g_typing, ipc.now_us()))
+			key_add(keys.take_repeat(&g_typing, ipc.now_us()))
 		}
 	}
 	if s := g_serial; s != nil {
@@ -155,11 +154,20 @@ collect :: proc "contextless" () {
 	}
 }
 
-key_add :: proc "contextless" (key: u8) {
+key_add :: proc "contextless" (key: keys.Key) {
+	switch key {
+	case keys.PAGE_UP, keys.PAGE_DOWN: return // nothing to do on one line
+	case keys.SHIFT | keys.PAGE_UP: // back, and all but one row further each time
+		screen_scroll(g_grid.rows - 1)
+		return
+	case keys.SHIFT | keys.PAGE_DOWN:
+		screen_scroll(1 - g_grid.rows)
+		return
+	}
 	if key != 0 && g_above > 0 {
 		screen_scroll(-g_above) // back to where typing shows
 	}
-	if key == 'C' & 0x1F && g_busy {
+	if key == keys.CONTROL | 'c' && g_busy {
 		g_cancelled = true
 		g_key_count = 0
 	} else if key != 0 && g_key_count < len(g_keys) {
@@ -210,17 +218,14 @@ message :: proc "contextless" (m: ^ipc.Message) {
 handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
-		key_add(keys.text(&g_typing, event.code, event.down, ipc.now_us()))
-		if event.down {
-			page_key(event.code)
-		}
+		key_add(keys.take(&g_typing, event.code, event.down, ipc.now_us()))
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)
 	case .Close: ipc.exit()
 	case .Paste:
 		for c in ipc.clip_pasted() {
-			key_add(c if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
+			key_add(keys.Key(c) if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
 		}
 	case .Button:
 		if event.code == 1 {

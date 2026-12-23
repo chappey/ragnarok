@@ -5,17 +5,11 @@ or where the text is shown.
 */
 package line
 
+import "lib:keys"
+
 BYTES_MOST :: 256 // our choice
 @(private)
 LINES_MOST :: 256 // our choice
-
-// A key is one byte: a character, a control code as readline names it, or a character plus ALT. Arrows
-// and the like arrive as the control code that does the same.
-ALT :: u8(0x80)
-@(private)
-CONTROL :: u8(0x1F) // what a letter keeps of itself together with Control
-@(private)
-ESCAPE :: u8(0x1B)
 
 Result :: enum u8 {
 	None,
@@ -71,49 +65,49 @@ redraw :: proc "contextless" (e: ^Editor) {
 	e.shown.count, e.shown_at = 0, 0
 }
 
-edit :: proc "contextless" (e: ^Editor, key: u8) -> Result {
+edit :: proc "contextless" (e: ^Editor, key: keys.Key) -> Result {
 	if e.searching && search_key(e, key) {
 		return .None
 	}
 	switch key {
-	case '\r', '\n':
+	case keys.ENTER, keys.CONTROL | 'j', keys.CONTROL | 'm':
 		e.at = e.count
 		remember(e)
 		return .Done
-	case CONTROL & 'C': return .Cancelled
-	case CONTROL & 'L': return .Clear
-	case CONTROL & 'A': e.at = 0
-	case CONTROL & 'E': e.at = e.count
-	case CONTROL & 'B': e.at = max(e.at - 1, 0)
-	case CONTROL & 'F': e.at = min(e.at + 1, e.count)
-	case ALT | 'b':    e.at = word_start(e)
-	case ALT | 'f':    e.at = word_end(e)
-	case CONTROL & 'H', 0x7F:
+	case keys.CONTROL | 'c':                        return .Cancelled
+	case keys.CONTROL | 'l':                        return .Clear
+	case keys.CONTROL | 'a', keys.HOME:             e.at = 0
+	case keys.CONTROL | 'e', keys.END:              e.at = e.count
+	case keys.CONTROL | 'b', keys.LEFT:             e.at = max(e.at - 1, 0)
+	case keys.CONTROL | 'f', keys.RIGHT:            e.at = min(e.at + 1, e.count)
+	case keys.ALT | 'b', keys.CONTROL | keys.LEFT:  e.at = word_start(e)
+	case keys.ALT | 'f', keys.CONTROL | keys.RIGHT: e.at = word_end(e)
+	case keys.BACKSPACE, keys.CONTROL | 'h':
 		if e.at > 0 {
 			remove(e, e.at - 1, e.at)
 		}
-	case CONTROL & 'D':
+	case keys.DELETE, keys.CONTROL | 'd':
 		if e.at < e.count {
 			remove(e, e.at, e.at + 1)
 		}
-	case CONTROL & 'K': kill(e, e.at, e.count)
-	case CONTROL & 'U': kill(e, 0, e.at)
-	case CONTROL & 'W', ALT | (CONTROL & 'H'), ALT | 0x7F:
+	case keys.CONTROL | 'k': kill(e, e.at, e.count)
+	case keys.CONTROL | 'u': kill(e, 0, e.at)
+	case keys.CONTROL | 'w', keys.ALT | keys.BACKSPACE, keys.CONTROL | keys.BACKSPACE:
 		kill(e, word_start(e), e.at)
-	case ALT | 'd':    kill(e, e.at, word_end(e))
-	case CONTROL & 'Y':
+	case keys.ALT | 'd': kill(e, e.at, word_end(e))
+	case keys.CONTROL | 'y':
 		for c in e.killed.bytes[:e.killed.count] {
 			insert(e, c)
 		}
-	case CONTROL & 'T':
+	case keys.CONTROL | 't':
 		if e.at > 0 && e.count > 1 {
 			e.at = min(e.at + 1, e.count)
 			e.bytes[e.at - 1], e.bytes[e.at - 2] = e.bytes[e.at - 2], e.bytes[e.at - 1]
 		}
-	case CONTROL & 'P': look(e, e.looking - 1)
-	case CONTROL & 'N': look(e, e.looking + 1)
-	case CONTROL & 'R': search_begin(e)
-	case ' ' ..= '~':  insert(e, key)
+	case keys.CONTROL | 'p', keys.UP:   look(e, e.looking - 1)
+	case keys.CONTROL | 'n', keys.DOWN: look(e, e.looking + 1)
+	case keys.CONTROL | 'r':            search_begin(e)
+	case ' ' ..= '~':                   insert(e, u8(key))
 	}
 	return .None
 }
@@ -169,20 +163,20 @@ search_begin :: proc "contextless" (e: ^Editor) {
 
 // False if the key ends the search and does what it always does, with the line that was found.
 @(private)
-search_key :: proc "contextless" (e: ^Editor, key: u8) -> bool {
+search_key :: proc "contextless" (e: ^Editor, key: keys.Key) -> bool {
 	switch key {
-	case CONTROL & 'R':
+	case keys.CONTROL | 'r':
 		search(e, e.found - 1, other = true)
-	case CONTROL & 'H', 0x7F: // looks from the newest again
+	case keys.BACKSPACE, keys.CONTROL | 'h': // looks from the newest again
 		e.query.count = max(e.query.count - 1, 0)
 		search(e, e.lines - 1)
 	case ' ' ..= '~':
 		if e.query.count < len(e.query.bytes) {
-			e.query.bytes[e.query.count] = key
+			e.query.bytes[e.query.count] = u8(key)
 			e.query.count += 1
 		}
 		search(e, e.found)
-	case CONTROL & 'G', ESCAPE:
+	case keys.CONTROL | 'g', keys.ESCAPE:
 		e.line, e.at, e.looking = e.origin, e.origin.count, e.lines
 		e.searching = false
 	case:

@@ -94,12 +94,12 @@ menu_close :: proc "contextless" () {
 	}
 }
 
-menu_key :: proc "contextless" (c, usage: u8) {
-	switch c {
+menu_key :: proc "contextless" (key: keys.Key) {
+	switch key {
 	case keys.ESCAPE, 'q': menu_close()
 	case '\n':             menu_choose()
 	case:
-		if ui.list_key(&g_menu_list, keys.DOWN if c == '\t' else c, usage) {
+		if ui.list_key(&g_menu_list, keys.DOWN if key == '\t' else key) {
 			menu_draw()
 		}
 	}

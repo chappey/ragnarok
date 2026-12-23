@@ -61,10 +61,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			case 's':
 				g_order = Order((int(g_order) + 1) % len(Order))
 				threads_sort()
-			case:
-				if key != 0 || event.kind == .Key && event.down {
-					ui.list_key(&g_lists[g_focus], key, event.code)
-				}
+			case: ui.list_key(&g_lists[g_focus], key)
 			}
 			if event.kind == .Button {
 				view_draw(t != nil)

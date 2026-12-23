@@ -27,7 +27,7 @@ g_typing: keys.State
 // The selection is from the one to the other, with both characters. The cursor is on g_head.
 g_anchor, g_head: int
 g_column: int // where moving up and down wants to be
-g_pending: u8 // such as 'g', if the next key completes it
+g_pending: keys.Key // such as 'g', if the next key completes it
 g_times: int // the number that was typed before a key, or 0
 
 g_prompt: [256]u8 // after ':' or '/'
@@ -54,8 +54,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}
-		if byte := keys.text_repeat(&g_typing, ipc.now_us()); byte != 0 {
-			key(byte)
+		if pressed := keys.take_repeat(&g_typing, ipc.now_us()); pressed != 0 {
+			key(pressed)
 		}
 		w := ipc.g_window.width
 		h := ipc.g_window.height
@@ -76,8 +76,8 @@ status_set :: proc "contextless" (message: string) {
 handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
-		if byte := keys.text(&g_typing, event.code, event.down, ipc.now_us()); byte != 0 {
-			key(byte)
+		if pressed := keys.take(&g_typing, event.code, event.down, ipc.now_us()); pressed != 0 {
+			key(pressed)
 		}
 	case .Blur:
 		keys.release(&g_typing)
@@ -122,25 +122,25 @@ point :: proc "contextless" (event: ipc.Event, extend: bool) {
 	g_dirty = true
 }
 
-key :: proc "contextless" (byte: u8) {
+key :: proc "contextless" (pressed: keys.Key) {
 	g_dirty = true
 	g_message = ""
 	switch g_mode {
-	case .Insert:           insert_key(byte)
-	case .Command, .Search: prompt_key(byte)
+	case .Insert:           insert_key(pressed)
+	case .Command, .Search: prompt_key(pressed)
 	case .Normal, .Select:
 		pending := g_pending
 		g_pending = 0
-		if pending == 0 && (byte >= '1' && byte <= '9' || byte == '0' && g_times > 0) {
-			g_times = min(g_times * 10 + int(byte - '0'), TEXT_MOST)
+		if pending == 0 && (pressed >= '1' && pressed <= '9' || pressed == '0' && g_times > 0) {
+			g_times = min(g_times * 10 + int(pressed - '0'), TEXT_MOST)
 			return
 		}
 		switch pending {
-		case 'g':                goto_key(byte)
-		case 'Z':                close_key(byte)
-		case ' ':                space_key(byte)
-		case 'f', 't', 'F', 'T': character_select(pending, byte, g_times)
-		case:                    normal_keys(byte)
+		case 'g':                goto_key(pressed)
+		case 'Z':                close_key(pressed)
+		case ' ':                space_key(pressed)
+		case 'f', 't', 'F', 'T': character_select(pending, pressed, g_times)
+		case:                    normal_keys(pressed)
 		}
 		if g_pending == 0 {
 			g_times = 0
@@ -149,16 +149,16 @@ key :: proc "contextless" (byte: u8) {
 }
 
 // A key as often as the number before it says, or until it changes nothing, or takes too long.
-normal_keys :: proc "contextless" (byte: u8) {
+normal_keys :: proc "contextless" (pressed: keys.Key) {
 	times := 1
-	switch byte {
-	case 'h', 'l', 'w', 'e', 'b', 'x', 'n', 'N', 'u', 'U', keys.LEFT, keys.RIGHT, keys.DELETE, keys.CONTROL_U:
+	switch pressed {
+	case 'h', 'l', 'w', 'e', 'b', 'x', 'n', 'N', 'u', 'U', keys.LEFT, keys.RIGHT, keys.CONTROL | 'd', keys.CONTROL | 'u':
 		times = max(g_times, 1)
 	}
 	end_us := ipc.now_us() + SEARCH_US
 	for _ in 0 ..< times {
 		was := [?]int{g_anchor, g_head, g_count, g_undo_last}
-		normal_key(byte)
+		normal_key(pressed)
 		if was == {g_anchor, g_head, g_count, g_undo_last} || ipc.now_us() > end_us {
 			break
 		}
@@ -270,25 +270,25 @@ select_lines :: proc "contextless" () {
 
 // -- Keys in normal and select mode --
 
-normal_key :: proc "contextless" (byte: u8) {
+normal_key :: proc "contextless" (pressed: keys.Key) {
 	from, to := selected()
-	switch byte {
-	case 'h', keys.LEFT:  move(previous(g_head))
-	case 'l', keys.RIGHT: move(next(g_head))
-	case 'j', keys.DOWN:  move_lines(max(g_times, 1))
-	case 'k', keys.UP:    move_lines(-max(g_times, 1))
-	case keys.DELETE:     move_lines(view_rows() / 2)
-	case keys.CONTROL_U:  move_lines(-view_rows() / 2)
-	case keys.HOME:       move(line_start(g_head))
-	case keys.END:        move(line_last(g_head))
-	case 'w':             word_next(to_end = false)
-	case 'e':             word_next(to_end = true)
-	case 'b':             word_previous()
-	case 'x':             select_lines()
-	case '%':             select(0, g_count)
-	case ';':             g_anchor = g_head
+	switch pressed {
+	case 'h', keys.LEFT:     move(previous(g_head))
+	case 'l', keys.RIGHT:    move(next(g_head))
+	case 'j', keys.DOWN:     move_lines(max(g_times, 1))
+	case 'k', keys.UP:       move_lines(-max(g_times, 1))
+	case keys.CONTROL | 'd': move_lines(view_rows() / 2)
+	case keys.CONTROL | 'u': move_lines(-view_rows() / 2)
+	case keys.HOME:          move(line_start(g_head))
+	case keys.END:           move(line_last(g_head))
+	case 'w':                word_next(to_end = false)
+	case 'e':                word_next(to_end = true)
+	case 'b':                word_previous()
+	case 'x':                select_lines()
+	case '%':                select(0, g_count)
+	case ';':                g_anchor = g_head
 	case 'g', 'Z', ' ', 'f', 't', 'F', 'T':
-		g_pending = byte
+		g_pending = pressed
 	case 'G':
 		if g_times > 0 {
 			goto_key('g')
@@ -332,13 +332,13 @@ normal_key :: proc "contextless" (byte: u8) {
 		g_mode = .Insert
 		move(from)
 	case 'p', 'P':
-		paste(string(g_yanked[:g_yanked_count]), byte == 'P')
+		paste(string(g_yanked[:g_yanked_count]), pressed == 'P')
 	case 'u': changed(undo())
 	case 'U': changed(redo())
 	case 'n': search(forward = true)
 	case 'N': search(forward = false)
 	case '/', ':':
-		g_mode = .Search if byte == '/' else .Command
+		g_mode = .Search if pressed == '/' else .Command
 		g_prompt_count = 0
 	}
 }
@@ -361,8 +361,8 @@ paste :: proc "contextless" (text: string, before: bool) {
 	}
 }
 
-close_key :: proc "contextless" (byte: u8) {
-	switch byte {
+close_key :: proc "contextless" (pressed: keys.Key) {
+	switch pressed {
 	case 'Z':
 		if save() {
 			quit(discard = false)
@@ -372,21 +372,21 @@ close_key :: proc "contextless" (byte: u8) {
 }
 
 // The clipboard that all programs share.
-space_key :: proc "contextless" (byte: u8) {
-	switch byte {
+space_key :: proc "contextless" (pressed: keys.Key) {
+	switch pressed {
 	case 'y':
 		from, to := selected()
 		ipc.clip_copy(g_text[from:to])
 		status_set("Copied")
 		g_mode = .Normal
 	case 'p', 'P':
-		g_paste_before = byte == 'P'
+		g_paste_before = pressed == 'P'
 		ipc.clip_request()
 	}
 }
 
-goto_key :: proc "contextless" (byte: u8) {
-	switch byte {
+goto_key :: proc "contextless" (pressed: keys.Key) {
+	switch pressed {
 	case 'g': move(line_move(0, g_times - 1))
 	case 'e': move(line_start(max(g_count - 1, 0)))
 	case 'h': move(line_start(g_head))
@@ -481,10 +481,9 @@ insert :: proc "contextless" (text: string) {
 	}
 }
 
-insert_key :: proc "contextless" (byte: u8) {
-	byte := byte
+insert_key :: proc "contextless" (pressed: keys.Key) {
 	g_anchor = g_head // the mouse may have selected something
-	switch byte {
+	switch pressed {
 	case keys.ESCAPE:
 		g_mode = .Normal
 		return
@@ -494,7 +493,7 @@ insert_key :: proc "contextless" (byte: u8) {
 	case keys.END:   insert_at(line_end(g_head))
 	case keys.DOWN, keys.UP:
 		g_group += 1
-		move_lines(1 if byte == keys.DOWN else -1)
+		move_lines(1 if pressed == keys.DOWN else -1)
 	case keys.BACKSPACE:
 		before := previous(g_head)
 		replace(before, g_head, "")
@@ -505,8 +504,9 @@ insert_key :: proc "contextless" (byte: u8) {
 	case '\n':
 		line_open(g_head, g_head)
 	case '\t', ' ' ..= '~':
-		insert(string(([^]u8)(&byte)[:1]))
-		if byte == ')' || byte == ']' || byte == '}' {
+		character := u8(pressed)
+		insert(string(([^]u8)(&character)[:1]))
+		if pressed == ')' || pressed == ']' || pressed == '}' {
 			bracket_align()
 		}
 	}
@@ -514,11 +514,11 @@ insert_key :: proc "contextless" (byte: u8) {
 
 // -- The last line: commands and what to search for --
 
-prompt_key :: proc "contextless" (byte: u8) {
+prompt_key :: proc "contextless" (pressed: keys.Key) {
 	defer if g_mode == .Search { // what it matches so far is marked at once
 		pattern_set(string(g_prompt[:g_prompt_count]))
 	}
-	switch byte {
+	switch pressed {
 	case keys.ESCAPE:
 		g_mode, g_marking = .Normal, false
 	case keys.BACKSPACE:
@@ -544,7 +544,7 @@ prompt_key :: proc "contextless" (byte: u8) {
 		}
 	case ' ' ..= '~':
 		if g_prompt_count < len(g_prompt) {
-			g_prompt[g_prompt_count] = byte
+			g_prompt[g_prompt_count] = u8(pressed)
 			g_prompt_count += 1
 		}
 	}

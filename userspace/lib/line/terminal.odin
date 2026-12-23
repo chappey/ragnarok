@@ -1,5 +1,7 @@
 package line
 
+import "lib:keys"
+
 // Keys from a terminal, which sends the special ones as sequences. ECMA-48, 5.4
 
 Terminal :: struct {
@@ -14,21 +16,22 @@ Terminal :: struct {
 }
 
 // Takes the next byte and returns the key it completes, or 0.
-terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> u8 {
+terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> keys.Key {
 	switch t.state {
 	case .Plain:
 		if byte == 0x1B {
 			t.state = .Escape
 			return 0
 		}
-		return byte & 0x7F
+		return byte_key(byte & 0x7F)
 	case .Escape:
 		if byte == '[' || byte == 'O' {
 			t^ = {state = .Sequence}
 			return 0
 		}
 		t.state = .Plain
-		return ALT | byte if byte != 0x1B else 0
+		key := byte_key(byte)
+		return keys.ALT | key if key != 0 else 0
 	case .Sequence:
 		switch byte {
 		case '0' ..= '9':
@@ -41,20 +44,34 @@ terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> u8 {
 			return 0
 		}
 		t.state = .Plain
+		control := keys.CONTROL if t.modifier == 5 else 0 // xterm's number for it
 		switch byte {
-		case 'A': return CONTROL & 'P'
-		case 'B': return CONTROL & 'N'
-		case 'C': return ALT | 'f' if t.modifier == 5 else CONTROL & 'F' // 5 is Control
-		case 'D': return ALT | 'b' if t.modifier == 5 else CONTROL & 'B'
-		case 'H': return CONTROL & 'A'
-		case 'F': return CONTROL & 'E'
+		case 'A': return control | keys.UP
+		case 'B': return control | keys.DOWN
+		case 'C': return control | keys.RIGHT
+		case 'D': return control | keys.LEFT
+		case 'H': return control | keys.HOME
+		case 'F': return control | keys.END
 		case '~':
 			switch t.number {
-			case 1, 7: return CONTROL & 'A'
-			case 3:    return CONTROL & 'D'
-			case 4, 8: return CONTROL & 'E'
+			case 1, 7: return control | keys.HOME
+			case 3:    return control | keys.DELETE
+			case 4, 8: return control | keys.END
 			}
 		}
+	}
+	return 0
+}
+
+// A terminal has one byte for Control and a letter, and for some keys the same.
+@(private)
+byte_key :: proc "contextless" (byte: u8) -> keys.Key {
+	switch byte {
+	case '\r', '\n':  return keys.ENTER
+	case '\b', 0x7F:  return keys.BACKSPACE
+	case '\t':        return keys.TAB
+	case 1 ..= 26:    return keys.CONTROL | keys.Key('a' + byte - 1)
+	case ' ' ..= '~': return keys.Key(byte)
 	}
 	return 0
 }

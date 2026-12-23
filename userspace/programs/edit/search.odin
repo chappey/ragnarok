@@ -1,6 +1,7 @@
 package edit
 
 import "lib:ipc"
+import "lib:keys"
 import "lib:pattern"
 
 // Finding things: a pattern in the whole text, a character in the line, the other one of two brackets.
@@ -122,10 +123,11 @@ is_marked :: proc "contextless" (m: ^Marks, at: int) -> bool {
 
 // Selects from the cursor to a character further on in the line (f), or to just before it (t), or back
 // (F and T).
-character_select :: proc "contextless" (how, wanted: u8, times: int) {
-	if wanted != '\t' && (wanted < ' ' || wanted > '~') {
+character_select :: proc "contextless" (how, key: keys.Key, times: int) {
+	if key != '\t' && (key < ' ' || key > '~') {
 		return
 	}
+	wanted := u8(key)
 	start, end := line_start(g_head), line_end(g_head)
 	till := how == 't' || how == 'T'
 	left := max(times, 1)

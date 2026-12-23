@@ -91,7 +91,7 @@ loading_check :: proc "contextless" () {
 	}
 }
 
-key_take :: proc "contextless" (key: u8) {
+key_take :: proc "contextless" (key: keys.Key) {
 	middle_x, middle_y := g_view_width / 2, g_view_height / 2
 	step_x, step_y := max(g_view_width / 8, 1), max(g_view_height / 8, 1)
 	switch key {

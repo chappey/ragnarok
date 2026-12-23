@@ -38,9 +38,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Key && event.down {
-				key_take(key, event.code)
+				key_take(key)
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
-				ui.list_key(&g_list, key, 0)
+				ui.list_key(&g_list, key)
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -58,8 +58,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
-key_take :: proc "contextless" (key, usage: u8) {
-	if key == 0 && usage != keys.KEY_PAGE_UP && usage != keys.KEY_PAGE_DOWN {
+key_take :: proc "contextless" (key: keys.Key) {
+	if key == 0 {
 		return
 	}
 	g_message_count = 0
@@ -67,7 +67,7 @@ key_take :: proc "contextless" (key, usage: u8) {
 		line_key(key)
 		return
 	}
-	if ui.list_key(&g_list, key, usage) {
+	if ui.list_key(&g_list, key) {
 		return
 	}
 	switch key {
@@ -100,7 +100,7 @@ key_take :: proc "contextless" (key, usage: u8) {
 	}
 }
 
-line_key :: proc "contextless" (key: u8) {
+line_key :: proc "contextless" (key: keys.Key) {
 	if g_mode == .Remove {
 		remove_answer(ui.dialog_key(key))
 		return

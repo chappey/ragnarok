@@ -47,14 +47,14 @@ handle :: proc "contextless" (event: ipc.Event) {
 			handle_keybind(event.code)
 			return
 		}
-		c := keys.text(&g_typing, event.code, event.down, ipc.now_us())
+		key := keys.take(&g_typing, event.code, event.down, ipc.now_us())
 		if g_typing.modifiers & SUPER != 0 {
 			g_engaged = -1
 		} else if event.down && g_menu == .None {
 			g_engaged = key_window()
 		}
 		if g_menu != .None {
-			menu_key(c, event.code if event.down else 0)
+			menu_key(key)
 			return
 		}
 		g_typing.repeat_us = 0
@@ -102,8 +102,8 @@ keys_repeat :: proc "contextless" (now: u64) {
 		handle_keybind(g_repeat_key)
 		g_repeat_us = now + 40_000 // our choice
 	}
-	if c := keys.text_repeat(&g_typing, now); c != 0 && g_menu != .None {
-		menu_key(c, 0)
+	if key := keys.take_repeat(&g_typing, now); key != 0 && g_menu != .None {
+		menu_key(key)
 	}
 }
 
