@@ -140,7 +140,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:pdf` | PDF reader: pages, text with places, outline, links | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
-| `lib:font` | TrueType outline rasterizer and monospace cell grid | OpenType |
+| `lib:font` | TrueType outline rasterizer, monospace cell grid, and TrueType and CFF outlines as paths | OpenType, Adobe #5176, #5177 |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
 | `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |

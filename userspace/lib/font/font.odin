@@ -45,7 +45,8 @@ get_u32 :: proc "contextless" (data: []u8, at: int) -> u32 {
 	return get_u16(data, at) << 16 | get_u16(data, at + 2)
 }
 
-// The table named `tag`, or nothing if it is missing or does not lie within the file.
+// The table named `tag`, or nothing if it is missing. One that the end of the file cuts off is as long as it can be:
+// embedded fonts are sometimes short of their last glyphs.
 // https://learn.microsoft.com/en-us/typography/opentype/spec/otff#table-directory
 table_find :: proc "contextless" (file: []u8, tag: string) -> []u8 {
 	want := u32(tag[0]) << 24 | u32(tag[1]) << 16 | u32(tag[2]) << 8 | u32(tag[3])
@@ -56,16 +57,28 @@ table_find :: proc "contextless" (file: []u8, tag: string) -> []u8 {
 		}
 		if get_u32(file, record) == want {
 			at, size := int(get_u32(file, record + 8)), int(get_u32(file, record + 12))
-			return file[at:][:size] if at <= len(file) && size <= len(file) - at else nil
+			return file[at:][:min(size, len(file) - at)] if at <= len(file) else nil
 		}
 	}
 	return nil
 }
 
-// False for anything but one font with TrueType outlines and a character map we read.
 // https://learn.microsoft.com/en-us/typography/opentype/spec/otff#organization-of-an-opentype-font
+// "true" is what older fonts for one system have.
+is_open_type :: proc "contextless" (file: []u8) -> bool {
+	magic := get_u32(file, 0)
+	return magic == 0x0001_0000 || magic == 0x4F54_544F /* OTTO */ || magic == 0x7472_7565 /* true */
+}
+
+// False for anything but one font with TrueType outlines, widths, and a character map we read.
 open :: proc "contextless" (file: []u8) -> (f: Font, ok: bool) {
-	if get_u32(file, 0) != 0x0001_0000 {
+	f = tables_open(file) or_return
+	return f, f.long_metrics > 0 && cmap_choose(&f, table_find(file, "cmap"))
+}
+
+// The rest works without widths and a character map, which documents leave out.
+tables_open :: proc "contextless" (file: []u8) -> (f: Font, ok: bool) {
+	if !is_open_type(file) {
 		return
 	}
 	// https://learn.microsoft.com/en-us/typography/opentype/spec/head#head--font-header-table
@@ -80,9 +93,11 @@ open :: proc "contextless" (file: []u8) -> (f: Font, ok: bool) {
 	f.glyphs = get_u16(maxp, 4)
 	f.long_metrics = get_u16(hhea, 34)
 	if len(head) < 54 || get_u32(head, 12) != 0x5F0F_3CF5 || f.units_per_em < 16 ||
-	   f.units_per_em > 16384 || f.glyphs == 0 || len(hhea) < 36 || f.long_metrics == 0 ||
-	   len(f.hmtx) < 4 * int(f.long_metrics) || f.loca == nil || f.glyf == nil {
+	   f.units_per_em > 16384 || f.glyphs == 0 || f.loca == nil || f.glyf == nil {
 		return
+	}
+	if len(hhea) < 36 || len(f.hmtx) < 4 * int(f.long_metrics) {
+		f.long_metrics = 0
 	}
 	f.ascent, f.descent, f.line_gap = get_i16(hhea, 4), -get_i16(hhea, 6), get_i16(hhea, 8)
 	// A font may say that its OS/2 numbers are the ones for spacing lines.
@@ -91,7 +106,7 @@ open :: proc "contextless" (file: []u8) -> (f: Font, ok: bool) {
 	if len(os2) >= 78 && get_u16(os2, 62) & 0x80 != 0 {
 		f.ascent, f.descent, f.line_gap = get_i16(os2, 68), -get_i16(os2, 70), get_i16(os2, 72)
 	}
-	return f, cmap_choose(&f, table_find(file, "cmap"))
+	return f, true
 }
 
 // Takes a full Unicode map over one of the first 65536 characters, and that over a symbol font's.
@@ -189,7 +204,7 @@ metrics :: proc "contextless" (f: ^Font, size: i32) -> Metrics {
 // How far the pen moves, in 1/64 pixel. Glyphs past the last entry share its advance.
 // https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx#hmtx--horizontal-metrics-table
 advance :: proc "contextless" (f: ^Font, glyph: u16, size: i32) -> i32 {
-	if u32(glyph) >= f.glyphs {
+	if u32(glyph) >= f.glyphs || f.long_metrics == 0 {
 		return 0
 	}
 	at := 4 * int(min(u32(glyph), f.long_metrics - 1))

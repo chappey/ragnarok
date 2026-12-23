@@ -218,24 +218,14 @@ middle :: proc "contextless" (a, b: Point) -> Point {
 	return {(a.x + b.x) >> 1, (a.y + b.y) >> 1}
 }
 
-// The points are read as they are needed.
-outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transform, scratch: ^Scratch) -> bool {
-	contours := int(get_i16(data, 0))
-	if contours == 0 {
-		return true
-	}
-	ends := 10
-	start_of_flags := ends + 2 * contours + 2
+// Finds the points of a simple glyph with at least one contour. They are read as they are needed.
+points_open :: proc "contextless" (data: []u8, contours: int) -> (points: Points, count: int, ok: bool) {
+	start_of_flags := CONTOUR_ENDS + 2 * contours + 2
 	start_of_flags += int(get_u16(data, start_of_flags - 2)) // the instructions, which we skip
 	if start_of_flags > len(data) {
-		return false
+		return
 	}
-	count := int(get_u16(data, ends + 2 * contours - 2)) + 1
-	scratch.points += count
-	if scratch.points > POINTS_MOST {
-		return false
-	}
-
+	count = int(get_u16(data, CONTOUR_ENDS + 2 * contours - 2)) + 1
 	flags := Flags{at = start_of_flags}
 	x_bytes, y_bytes := 0, 0
 	for _ in 0 ..< count {
@@ -243,14 +233,25 @@ outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transf
 		x_bytes += coordinate_bytes(flag, X_SHORT, X_SAME_OR_POSITIVE)
 		y_bytes += coordinate_bytes(flag, Y_SHORT, Y_SAME_OR_POSITIVE)
 	}
-	points := Points{flags = {at = start_of_flags}, x_at = flags.at, y_at = flags.at + x_bytes}
-	if points.y_at + y_bytes > len(data) {
+	points = {flags = {at = start_of_flags}, x_at = flags.at, y_at = flags.at + x_bytes}
+	return points, count, points.y_at + y_bytes <= len(data)
+}
+
+CONTOUR_ENDS :: 10 // where a simple glyph has the number of the last point of each contour
+
+outline_simple :: proc "contextless" (f: ^Font, data: []u8, size: i32, t: Transform, scratch: ^Scratch) -> bool {
+	contours := int(get_i16(data, 0))
+	if contours == 0 {
+		return true
+	}
+	points, count := points_open(data, contours) or_return
+	scratch.points += count
+	if scratch.points > POINTS_MOST {
 		return false
 	}
-
 	index := 0
 	for contour in 0 ..< contours {
-		last := int(get_u16(data, ends + 2 * contour))
+		last := int(get_u16(data, CONTOUR_ENDS + 2 * contour))
 		if last < index || last >= count {
 			return false
 		}
