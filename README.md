@@ -51,6 +51,7 @@ Inside the terminal, run `help` to see all available tools and apps. Your own fi
 ```
 edit notes.txt
 play 0:/music
+play 0:/videos/valhalla.mkv
 imgview 0:/wallpapers/carina.png
 wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt

@@ -378,10 +378,14 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 	music := []Node{
 		{name = "SATIE.FLAC", data = read_file("meta/samples/satie.flac")},
 	}
+	videos := []Node{
+		{name = "VALHALLA.MKV", data = read_file("meta/samples/valhalla.mkv")},
+	}
 	list := manifest_make(key, stays, {
 		{name = "PROGRAMS", children = programs[:]},
 		{name = "WALLPAPERS", children = wallpapers},
 		{name = "MUSIC", children = music},
+		{name = "VIDEOS", children = videos},
 	})
 	append(&programs, Node{name = "MANIFEST", data = list})
 	// Under another name first, so that nobody ever finds half of one.
@@ -391,6 +395,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		{name = "PROGRAMS", children = programs[:]},
 		{name = "WALLPAPERS", children = wallpapers},
 		{name = "MUSIC", children = music},
+		{name = "VIDEOS", children = videos},
 	})
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
 		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
