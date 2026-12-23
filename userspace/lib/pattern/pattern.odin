@@ -78,6 +78,9 @@ Pending :: struct {
 
 // Finds the leftmost match that begins at `from` or later, and of those the longest.
 find :: proc "contextless" (p: ^Pattern, m: ^Machine, text: []u8, from := 0) -> (found: Places, ok: bool) {
+	if from > len(text) {
+		return
+	}
 	now, next := &m.lists[0], &m.lists[1]
 	now.count = 0
 	at := from
@@ -123,6 +126,17 @@ find :: proc "contextless" (p: ^Pattern, m: ^Machine, text: []u8, from := 0) -> 
 		at += bytes
 		now, next = next, now
 	}
+}
+
+// Where to look on after a match: behind it, or a character further if it was empty. That can be one
+// beyond the text, where find finds nothing.
+after :: proc "contextless" (text: []u8, match: Places) -> int {
+	end := int(match[1])
+	if match[1] > match[0] {
+		return end
+	}
+	_, bytes := character(text, end)
+	return end + max(bytes, 1)
 }
 
 @(private)

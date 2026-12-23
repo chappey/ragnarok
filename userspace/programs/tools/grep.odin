@@ -10,12 +10,6 @@ pattern_read :: proc "contextless" (p: ^pattern.Pattern, text: string, any_case 
 	}
 }
 
-// Where to look on after a match: behind it, or a character further if it was empty.
-match_after :: proc "contextless" (text: []u8, m: pattern.Places) -> int {
-	at := int(m[1])
-	return at if m[1] > m[0] else character_end(text, at)
-}
-
 grep :: proc "contextless" () {
 	@(static) p: pattern.Pattern
 	pattern_read(&p, g_words[0], g_flags['i'], g_flags['F'])
@@ -71,11 +65,7 @@ matches_put :: proc "contextless" (p: ^pattern.Pattern, text: []u8, match: patte
 			line_prefix(number)
 			put_line(text[match[0]:match[1]])
 		}
-		at := match_after(text, match)
-		if at > len(text) {
-			return
-		}
-		match = pattern.find(p, &g_machine, text, at) or_break
+		match = pattern.find(p, &g_machine, text, pattern.after(text, match)) or_break
 	}
 }
 

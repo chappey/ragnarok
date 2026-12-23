@@ -233,14 +233,14 @@ change :: proc "contextless" (c: ^Command, text, into: []u8) -> (count: int, cha
 	for at := 0; at <= len(text); {
 		m := pattern.find(&c.pattern, &g_machine, text, at) or_break
 		if changed && m[0] == m[1] && int(m[0]) == done { // nothing, right behind a match
-			at = match_after(text, m)
+			at = pattern.after(text, m)
 			continue
 		}
 		changed = true
 		text_add(into, &count, text[done:m[0]])
 		new_add(into, &count, transmute([]u8)c.new, text, m)
 		done = int(m[1])
-		at = match_after(text, m)
+		at = pattern.after(text, m)
 		if !c.every {
 			break
 		}

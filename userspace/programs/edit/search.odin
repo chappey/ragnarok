@@ -75,22 +75,20 @@ search :: proc "contextless" (forward: bool) {
 
 // The first match in a line that begins at `from` or later.
 match_next :: proc "contextless" (line, end, from: int) -> (at, to: int, ok: bool) {
-	if from > end {
-		return
-	}
 	found := pattern.find(&g_pattern, &g_machine, g_text[line:end], from - line) or_return
 	return line + int(found[0]), line + int(found[1]), true
 }
 
 // The last one that begins before `limit`.
 match_last :: proc "contextless" (line, end, limit: int, end_us: u64) -> (at, to: int, ok: bool) {
-	for from := line; ipc.now_us() < end_us; {
-		a, b := match_next(line, end, from) or_break
-		if a >= limit {
+	text := g_text[line:end]
+	for from := 0; ipc.now_us() < end_us; {
+		match := pattern.find(&g_pattern, &g_machine, text, from) or_break
+		if line + int(match[0]) >= limit {
 			break
 		}
-		at, to, ok = a, b, true
-		from = b if b > a else b + 1
+		at, to, ok = line + int(match[0]), line + int(match[1]), true
+		from = pattern.after(text, match)
 	}
 	return
 }

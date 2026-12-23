@@ -96,7 +96,7 @@ highlight_end :: proc "contextless" () {
 		show_text(text[start:end])
 		out_color(.Plain)
 		shown = end
-		from = end if end > start else end + 1
+		from = pattern.after(text, match)
 	}
 	show_text(text[shown:])
 	show_text(ending)
