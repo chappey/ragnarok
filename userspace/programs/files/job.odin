@@ -9,7 +9,7 @@ import "lib:walk"
 import "lib:zip"
 
 // What is done with several files and folders at once, or with all that is in a folder. It is done in one go, and
-// job_breathe looks at the window now and then, so that the user can stop it. Services 23.9
+// job_breathe looks at the window now and then, so that the user can stop it. Services 23.7
 
 // Our choices
 JOB_BYTES     :: 2 << 20 // for the names of what it is done with

@@ -13,6 +13,7 @@ import "lib:ui"
 // and the clock.
 
 BAR_ROWS_MOST :: 96
+PLAYING_MOST  :: 24 // our choice: characters
 
 g_bar: Rect // no width while a window fills the screen
 g_bar_buffer: ipc.Buffer
@@ -30,6 +31,7 @@ Pill :: enum {
 	Tabs,
 	Load,
 	Title,
+	Playing,
 	Net,
 	Volume,
 	Quiet,
@@ -44,6 +46,9 @@ Bar :: struct {
 	mebibytes:   u64,
 	title:       [64]u8,
 	title_count: int,
+	playing:     [PLAYING_MOST]u8, // what another window plays
+	playing_count: int,
+	player:      u32, // its number
 	net, audio:  ipc.Name,
 	second:      i64,
 	recording:   bool,
@@ -113,6 +118,16 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Volume] = service_draw(c, &area, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
 	g_pills[.Net] = service_draw(c, &area, "NET ", ipc.name_text(&b.net), len("off"))
 
+	g_pills[.Playing] = {}
+	if width := ui.columns(c, b.playing_count + 4); b.playing_count > 0 && area.w >= 2 * width {
+		p := draw.split_left(&area, width)
+		g_pills[.Playing] = p
+		draw.split_left(&area, theme.GAP_OUT)
+		draw.split_left(&p, g_text.width)
+		ui.label_next(c, &p, "> ", theme.OK)
+		ui.label(c, p, string(b.playing[:b.playing_count]), theme.FG)
+	}
+
 	// In the middle, or else in what is left.
 	title := string(b.title[:b.title_count])
 	title = title[:clamp(area.w / g_text.width - 2, 0, len(title))]
@@ -156,6 +171,15 @@ bar_read :: proc "contextless" () -> Bar {
 		}
 		b.percent = g_load.percent
 		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
+	}
+	for &w, i in g_windows {
+		if w.shared != nil && i != key_window() && bool(intrinsics.volatile_load(&w.shared.plays)) {
+			title := w.shared.title
+			b.playing_count = copy(b.playing[:], title[:min(w.shared.title_count, len(title))])
+			ascii_keep(b.playing[:])
+			b.player = w.id
+			break
+		}
 	}
 	if w := key_window(); w >= 0 {
 		b.title = g_windows[w].shared.title
@@ -247,6 +271,8 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 		} else {
 			menu_show(.Notes)
 		}
+	} else if at := g_pills[.Playing]; g_bar.w > 0 && draw.contains({g_bar.x + at.x, g_bar.y, at.w, at.h}, p) {
+		window_go(g_bar_shown.player)
 	} else if g_bar.w > 0 && draw.contains(tabs, p) {
 		workspace_switch((p.x - tabs.x) / tab_width())
 	}

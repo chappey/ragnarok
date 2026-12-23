@@ -5,6 +5,7 @@ was typed and the options of a tool all come from here, so no other list of them
 */
 package tool
 
+import "lib:fmt"
 import "lib:ipc"
 
 // What a word means.
@@ -123,6 +124,23 @@ App :: struct {
 	overlay:     bool, // only the window manager opens it
 	makes:       string, // a folder that it writes to, on the first volume that whoever starts it can write to
 	reads:       bool, // it is only given its arguments to read
+}
+
+// Gives an app what it opens. A playlist is given as the folder that it is in, behind which comes its name, as the
+// files that it names are of no use without that. For the caller of ipc.run_begin.
+app_give :: proc "contextless" (f: ^ipc.Files, path: string, folder, reads: bool) -> bool {
+	if folder || !is_playlist(path) {
+		return ipc.run_give(f, path, folder, reads)
+	}
+	slash := len(path)
+	for slash > 0 && path[slash - 1] != '/' {
+		slash -= 1
+	}
+	return ipc.run_give(f, path[:max(slash - 1, 0)], true, reads) && ipc.run_add(path[slash:])
+}
+
+is_playlist :: proc "contextless" (path: string) -> bool {
+	return fmt.ends_fold(path, ".m3u") || fmt.ends_fold(path, ".m3u8")
 }
 
 // -- Looking things up --

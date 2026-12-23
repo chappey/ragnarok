@@ -54,7 +54,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `glyphs` | Clipboard |
 | `maps` | `maps/` on one volume |
 | `paint` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
-| `play` | One read-only file or folder + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
+| `play` | One read-only file or folder (for a playlist, the folder it is in) + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
 | `compare` | Two read-only files |
 | `storage` | All volumes, or the one folder that it is started with |

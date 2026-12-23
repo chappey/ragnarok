@@ -147,7 +147,8 @@ run_path :: proc "contextless" (word: string, type := tool.Type.Path, read_only 
 		folder = bool(c.is_directory)
 	}
 	f, path := files_of(&p)
-	return f != nil && (ipc.run_give(f, path, folder, read_only) || error_write("That is too long\n"))
+	fits := f != nil && (tool.app_give(f, path, folder, read_only) if type == .Either else ipc.run_give(f, path, folder, read_only))
+	return fits || (f != nil && error_write("That is too long\n"))
 }
 
 run_program :: proc "contextless" (word: string) -> bool {

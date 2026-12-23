@@ -29,7 +29,7 @@ app_for :: proc "contextless" (path: string) -> string {
 	}
 	@(static, rodata) ENDINGS := [?]Ending {
 		{".png", "view"}, {".jpg", "view"}, {".jpeg", "view"},
-		{".flac", "play"}, {".wav", "play"}, {".mkv", "play"},
+		{".flac", "play"}, {".wav", "play"}, {".mkv", "play"}, {".m3u", "play"}, {".m3u8", "play"},
 		{".pdf", "read"}, {".epub", "read"}, {".md", "read"}, {".txt", "read"},
 		{".wad", "doom"},
 		{".zip", "files"},
@@ -59,7 +59,7 @@ start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, f
 	grants := entry.grants - {.Clipboard} // which we do not have ourselves
 	ipc.run_begin(grants if app.g_sound != nil else grants - {.Audio})
 	ipc.run_add(program)
-	fits := ipc.run_give(files, path, folder, entry.reads)
+	fits := tool.app_give(files, path, folder, entry.reads)
 	if len(entry.args) > 1 && entry.args[1].type == .Folder {
 		fits &&= ipc.run_give(files, folder_of(path), true)
 	}

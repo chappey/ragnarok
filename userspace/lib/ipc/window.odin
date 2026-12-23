@@ -108,6 +108,7 @@ Window :: struct #align (4096) {
 	drags:         u32, // rises when the user begins to drag what is in `drag`
 	drag:          Drag,
 	accepts:       Accepts,
+	plays:         b32, // there is sound from it, and the title says what
 	using cost:    Cost, // see window_drawn
 }
 
@@ -276,6 +277,7 @@ window_open :: proc "contextless" (m: ^Message) {
 			return
 		}
 		new.title, new.title_count, new.captures, new.accepts = old.title, old.title_count, old.captures, old.accepts
+		new.plays = old.plays
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
@@ -401,6 +403,14 @@ ascii_fold :: proc "contextless" (r: rune) -> u8 {
 mouse_capture :: proc "contextless" (wish: bool) {
 	if bool(g_window.captures) != wish {
 		intrinsics.volatile_store(&g_window.captures, b32(wish))
+		sys.event_raise(g_window_peer)
+	}
+}
+
+// Says whether it plays what the title says.
+window_playing :: proc "contextless" (plays: bool) {
+	if bool(g_window.plays) != plays {
+		intrinsics.volatile_store(&g_window.plays, b32(plays))
 		sys.event_raise(g_window_peer)
 	}
 }

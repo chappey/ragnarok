@@ -82,6 +82,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			picture_us = max(PICTURE_US, (drawn - now) * 4) // most of the time is for the sound
 			more |= sound_feed(PORTION)
 		}
+		ipc.window_playing(g_playing)
 		if !more {
 			until := drawn + picture_us if g_playing else 0
 			if moving {
@@ -95,7 +96,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 queue_begin :: proc "contextless" () {
 	queue_read()
 	if g_track_count > 0 {
-		track_start(0, 1, playing = true)
+		track_start(int(g_order[0]), 1, playing = true)
 	} else if g_message == "" {
 		g_message = "There are no FLAC, WAV or MKV files here"
 	}
@@ -110,7 +111,7 @@ queue_drop :: proc "contextless" () {
 	if g_playing {
 		ipc.audio_take_back(app.g_sound)
 	}
-	g_playing, g_ready, g_message, g_note = false, false, "", {}
+	g_playing, g_ready, g_message, g_note, g_replaced = false, false, "", {}, true
 	matroska_close()
 	app.dropped_take(keep_last = g_clips != nil)
 	g_clips, g_track_count, g_folder_count, g_names_count = nil, 0, 0, 0
@@ -133,10 +134,21 @@ key_take :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case ' ':             play_toggle()
 	case '\n':            track_start(g_list.picked, 1, playing = true)
-	case 'n':             track_start(g_now + 1, 1, g_playing)
-	case 'p':             track_start(g_now - 1, -1, g_playing)
-	case 'h', keys.LEFT:  place_move(-1)
-	case 'l', keys.RIGHT: place_move(1)
+	case 'n':
+		if next, ok := order_step(g_now, 1); ok {
+			track_start(next, 1, g_playing)
+		}
+	case 'p': // the first begins anew
+		if next, ok := order_step(g_now, -1); ok {
+			track_start(next, -1, g_playing)
+		} else {
+			track_start(g_now, -1, g_playing)
+		}
+	case 'z':             shuffle_toggle()
+	case 'l':             repeat_step()
+	case keys.TAB:        g_queue_hidden = !g_queue_hidden
+	case keys.LEFT, ',':  place_move(-1)
+	case keys.RIGHT, '.': place_move(1)
 	case '+', '=':        volume_set(g_volume + VOLUME_STEP)
 	case '-':             volume_set(g_volume - VOLUME_STEP)
 	case '[':             mark_set(0)
@@ -217,26 +229,20 @@ place_set :: proc "contextless" (place: u64) {
 	}
 }
 
-// Opens that track, or the next one that way that can be played. Past either end nothing changes, but for
-// the first, which begins anew.
+// Opens that track, or the next one that way that can be played.
 track_start :: proc "contextless" (index, way: int, playing: bool) {
 	index := index
-	if index < 0 {
-		index = 0
-	}
-	if index >= g_track_count {
+	if index < 0 || index >= g_track_count {
 		return
 	}
+	g_empties = 0
 	if g_playing {
 		ipc.audio_take_back(app.g_sound)
 	}
 	g_playing = false
 	wrong := track_open(index)
 	for tries := 1; wrong != "" && tries < g_track_count; tries += 1 {
-		if index + way < 0 || index + way >= g_track_count {
-			break
-		}
-		index += way
+		index = order_step(index, way) or_break
 		wrong = track_open(index)
 	}
 	if wrong != "" {
@@ -266,15 +272,26 @@ track_open :: proc "contextless" (index: int) -> (wrong: string) {
 
 // A track is over: the next one follows without a gap, and after the last one all is as at the start.
 track_ended :: proc "contextless" () {
-	for index in g_now + 1 ..< g_track_count {
-		if track_open(index) == "" {
+	// Repeating what has no sound would never end.
+	g_empties = g_empties + 1 if app.g_sound.written.count == g_begun else 0
+	if g_repeat == .One && g_empties < 2 && track_open(g_now) == "" {
+		g_begun = app.g_sound.written.count
+		return
+	}
+	index, more := g_now, g_empties <= g_track_count
+	for _ in 0 ..< g_track_count {
+		if !more {
+			break
+		}
+		index, more = order_step(index, 1)
+		if more && track_open(index) == "" {
 			g_begun = app.g_sound.written.count
 			return
 		}
 	}
 	g_playing = false
-	for index in 0 ..< g_track_count {
-		if track_open(index) == "" {
+	for track in g_order[:g_track_count] {
+		if track_open(int(track)) == "" {
 			return
 		}
 	}

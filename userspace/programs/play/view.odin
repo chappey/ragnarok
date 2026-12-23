@@ -16,6 +16,10 @@ STAGE_LINES :: 5
 BAR_LINES   :: 2
 QUEUE_LEAST :: 3 // lines: the stage gives way to them, but not the bar
 TIME_WIDTH  :: 8 // characters
+SIDE_WIDTH  :: 36 // characters: the queue beside a video, if there is room
+WIDE        :: 120 // characters: such as there is
+
+g_queue_hidden: bool
 
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
@@ -44,10 +48,13 @@ view_draw :: proc "contextless" () {
 		draw.split_bottom(&area, theme.GAP_OUT)
 	}
 	click := ui.Click.None
-	if !moving {
+	if !moving && !g_queue_hidden {
 		click = queue_draw(area)
-	} else {
-		if queue := min(g_track_count, QUEUE_LEAST) * line; g_track_count > 1 && area.h >= 3 * queue {
+	} else if moving {
+		if g_track_count > 1 && !g_queue_hidden && area.w >= ui.columns(c, WIDE) {
+			click = queue_draw(draw.split_right(&area, ui.columns(c, SIDE_WIDTH)))
+			draw.split_right(&area, theme.GAP_OUT)
+		} else if queue := min(g_track_count, QUEUE_LEAST) * line; g_track_count > 1 && !g_queue_hidden && area.h >= 3 * queue {
 			click = queue_draw(draw.split_bottom(&area, queue))
 			draw.split_bottom(&area, theme.GAP_OUT)
 		}
@@ -133,6 +140,10 @@ queue_draw :: proc "contextless" (r: draw.Rect) -> ui.Click {
 		if path := path_of(t); len(path) > len(name) {
 			ui.label_next(c, &row, path[:len(path) - len(name)], theme.MUTED)
 		}
+		if t.title.count > 0 {
+			ui.label(c, row, path_of(&t.title), color)
+			continue
+		}
 		ui.label(c, row, name, color)
 	}
 	return click
@@ -177,11 +188,15 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 	ui.label(c, before, ui.phrase_text(&left))
 	ui.label(c, behind, ui.phrase_text(&right), theme.MUTED_HI, .Right)
 
+	@(static, rodata) REPEATS := [Repeat]string{.Off = "l repeat off", .All = "l repeat all", .One = "l repeat one"}
 	Button :: struct {
 		text: string,
 		key:  keys.Key,
 	}
-	for b in ([?]Button{{"p prev", 'p'}, {"Space pause" if g_playing else "Space play ", ' '}, {"n next", 'n'}}) {
+	for b in ([?]Button{{"p prev", 'p'}, {"Space pause" if g_playing else "Space play ", ' '}, {"n next", 'n'}, {"z shuffled" if g_shuffled else "z in order", 'z'}, {REPEATS[g_repeat], 'l'}}) {
+		if r.w < ui.columns(c, len(b.text) + 2) {
+			continue
+		}
 		if ui.button(c, draw.split_left(&r, ui.columns(c, len(b.text) + 2)), b.text) {
 			action = b.key
 		}
@@ -199,7 +214,7 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 		}
 		draw.split_right(&r, theme.GAP_OUT)
 	}
-	for hint in ([?]string{" [ ] part  x save it " if video_shown() else "", " h l 5 s ", " + - volume ", " q quit "}) {
+	for hint in ([?]string{" [ ] part  x save it " if video_shown() else "", " Left Right 5 s ", " + - volume ", " Tab queue " if g_track_count > 1 else "", " q quit "}) {
 		if r.w >= ui.columns(c, len(hint)) {
 			ui.label_next(c, &r, hint, theme.MUTED)
 		}

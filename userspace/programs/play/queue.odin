@@ -19,6 +19,7 @@ Path :: struct {
 
 Track :: struct {
 	using place: Path, // without a path: the file itself was given
+	title:       Path, // that a playlist gives it
 	damaged:     bool, // it was tried in vain
 }
 
@@ -29,12 +30,21 @@ g_folder_count: int
 g_names: [NAMES_BYTES]u8
 g_names_count: int
 g_list: ui.List
+g_replaced: bool // by what was dropped, so the arguments do not count any more
 
 path_of :: proc "contextless" (p: ^Path) -> string {
 	return string(g_names[p.at:][:p.count])
 }
 
 queue_read :: proc "contextless" () {
+	defer order_make()
+	if name := playlist_name(); name != "" && !g_replaced && app.g_folder_count > 0 {
+		if last := &app.g_folders[app.g_folder_count - 1].files; last.writable && app.g_folder_count > 1 {
+			g_clips = last
+		}
+		playlist_read(name)
+		return
+	}
 	for given in 0 ..< app.g_folder_count {
 		f := &app.g_folders[given].files
 		if f.writable && given > 0 && given == app.g_folder_count - 1 { // all others are only to read
@@ -132,8 +142,11 @@ track_name :: proc "contextless" (t: ^Track) -> string {
 	return path[at:]
 }
 
-// What the file says it is, or else its name.
+// What the file says it is, or the playlist, or else its name.
 track_title :: proc "contextless" () -> string {
+	if g_track_count > 0 && g_tracks[g_now].title.count > 0 {
+		return path_of(&g_tracks[g_now].title)
+	}
 	if t := &g_source.decoder.title; g_ready && g_source.format == .Flac && t.count > 0 {
 		return string(t.bytes[:t.count])
 	}
