@@ -79,9 +79,10 @@ What the programs of the system do, and how programs talk to each other. Code ci
 
 ## 6 Sound: `audio`
 
-- **6.1** Every program that plays has a stream of its own: 48 kHz, 16 bit, two channels, 170 ms of room. The service adds them up into the ring of the sound card (Drivers 9) and cuts what is too loud.
-- **6.2** One volume for everything, which only terminals and the window manager can set.
-- **6.3** It stays at most 85 ms ahead of the card, so a new sound starts soon.
+- **6.1** Every program that plays has a stream of its own: 48 kHz, 16 bit, two channels, 1.4 s of room, so that a program can meanwhile draw a large window. The service adds them up into the ring of the sound card (Drivers 9) and cuts what is too loud.
+- **6.2** One volume for everything, which only terminals and the window manager can set. Each stream also says how much softer it wants to be itself.
+- **6.3** It stays at most 85 ms ahead of the card, so a new sound starts soon, and a change of a volume is heard as soon.
+- **6.4** A program can take back what the service has not taken yet (`audio_take_back`). What may be on its way at that moment fades away within 5 ms, and what is written next follows after 85 ms. So a pause or another place in a track does not wait until the stream is empty.
 
 ## 7 Tools: `userspace/programs/tools`
 
@@ -252,7 +253,8 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **19.5** `lib:app` draws these pictures in memory, compares them with what is shown, and copies only rows that differ.
 - **19.6** `terminal` and `edit` use the grid of `lib:font` instead: they are all text, and it draws only cells that changed.
 - **19.7** A dialog lies on top of the window and asks one question with two answers. Until it has one, no click and no wheel gets to what is behind it. It answers to `y`, `n` and Escape and to its buttons, and to nothing else: Enter could have been typed ahead.
-- **19.8** Left out: focus that moves between parts by Tab, text of different sizes, icons, menus.
+- **19.8** A slider is a meter that the pointer sets, by a click or by pulling. While it is held, every motion asks for a new picture, and the program sees whether it still moves or was let go.
+- **19.9** Left out: focus that moves between parts by Tab, text of different sizes, icons, menus.
 
 ## 20 Signatures: `userspace/lib/crypto/lms`
 
@@ -276,7 +278,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 ## 22 Tools and apps: `userspace/lib/tool`
 
-- **22.1** A tool has no window and asks nothing. It gets words, and files or bytes, and gives bytes and a word on how it went. An app has a window and a user (Architecture, "Tools and apps").
+- **22.1** A tool has no window and asks nothing. It gets words, and files or bytes, and gives bytes and a word on how it went. An app has a window and a user (Architecture, "Tools and apps"). `tone` and `vol` are tools, for instance, and `play` is an app.
 - **22.2** Each has one entry in the registry: its name, one line on what it does, its arguments with their types and how many there may be, its options with their values, and what whoever runs it has to hold. All of it is constant data, so a program can read it without running anything.
 - **22.3** A tool is one of three kinds. `Stream` is a program between two pipes (7), which works on whatever it is fed. `Builtin` is done by whoever runs the line, with the files, the network and the rest that it holds. `Prompt` changes the terminal it is typed in (`cd`, `help`, `run`, `exit`), and is no use to anybody else.
 - **22.4** What a tool needs is a fact for whoever grants, and not a grant: the registry gives nobody anything. A line can only do what its terminal, or whoever else runs it, holds itself (Security 3.1). The volume of everything and the power switch come with no connection, so only a terminal of the user can do those.
@@ -284,18 +286,19 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
 - **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it (9.12), and never get into a pipe, a file or COM1.
 - **22.8** An argument of a stream tool is either fed or given. If it is fed, the tool sees the bytes and not the path. If it is given, the tool gets the path and a connection confined to that one file or folder, as an app does, and nothing else of the volume. The registry says which it is, and the terminal passes on the connection.
+- **22.9** An app can take either a file or a folder, as `play` does. Whoever starts it looks which it is, and gives a connection to that one file or to all in that folder.
 
 ## 23 File browser: `userspace/programs/files`
 
 - **23.1** It shows one folder at a time: folders first, then by name, with the size and when each was changed, in UTC. In a narrow window the time goes first, then the size. It holds up to 4096 entries and says if there are more.
-- **23.2** Keys: `j k g G` and the page keys move, `l` or Enter opens, `h` goes up, `R` reads the folder again, `q` ends. A file opens in `edit`, a `.png` in `imgview`, and either gets that one file only.
+- **23.2** Keys: `j k g G` and the page keys move, `l` or Enter opens, `h` goes up, `R` reads the folder again, `q` ends. `p` plays the file, or all in the folder. A file opens in `edit`, a `.png` in `imgview`, a `.flac` or `.wav` in `play`, and each gets that one file only; the last two can only read it.
 - **23.3** `/` filters the list while one types, without regard to case. Enter keeps the filter, Escape drops it.
 - **23.4** `n` makes an empty file and `N` a folder, `r` renames and `d` deletes. Nothing that exists is replaced. `d` asks first (19.7), as there is no way back, and a folder must be empty.
 - **23.5** Left out: copying, moving to another folder, choosing several, and other orders. The terminal has `cp` and `mv`.
 
 ## 24 Bridge: `userspace/programs/bridge` and `userspace/lib/json`
 
-- **24.1** Programs on the host drive the machine through it: scripts, tests and agents. `init` starts it if whoever runs the machine attached a virtio console (Drivers 14), and never otherwise. `odin run meta -- run --rpc` attaches one, at port 47110 of the host itself, and `odin run meta -- rpc describe` asks. QEMU listens before the machine has started, and what arrives before the bridge runs is lost: whoever connects asks for something harmless, such as `windows`, until there is an answer, as `meta` does.
+- **24.1** Programs on the host drive the machine through it: scripts, tests and agents. `init` starts it if whoever runs the machine attached a virtio console (Drivers 14), and never otherwise. `odin run meta -- run --rpc` attaches one, at port 47110 of the host itself, and `odin run meta -- rpc describe` asks. `--rpc=<port>` and `rpc --port=<port>` take another port, for more than one machine (24.10). QEMU listens before the machine has started, and what arrives before the bridge runs is lost: whoever connects asks for something harmless, such as `windows`, until there is an answer, as `meta` does.
 - **24.2** A request is one line of JSON, `{"id":1,"method":"call","params":{...}}`, and gets one line back, with `result` or with `error` and the same `id`. An `id` is a number or a string and comes back as it was written. Requests are done one after another. A line has at most 1 MiB. A member that nobody knows, or that is there twice, is an error, so nothing that was asked for is ever left out without a word. Empty lines mean nothing between requests.
 - **24.3** For each 32 KiB of a response the host sends an empty line, as QEMU drops what it cannot get rid of. If anything else comes instead, or nothing for ten seconds, the rest of that response is dropped, and its line ends there.
 - **24.4** `describe` tells all of this: the methods with an example of each, every tool and app of the registry (22) with its options, arguments and needs, the volumes, and the version.
@@ -304,6 +307,14 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.7** Each program it starts is one that `init` starts for it, by the same requests as from a terminal. The bridge itself reads no file, no picture and no packet: it parses JSON and moves bytes.
 - **24.8** `lib:json` follows RFC 8259. A text is checked as a whole before anything is read from it: strict UTF-8, no half of a surrogate pair, at most 32 levels. Values are read where they lie, and names that repeat are left to the caller. Numbers are only read if they are whole and below 2^53, which every implementation agrees on.
 - **24.9** Left out: keys and the mouse, several requests at once, news without a request, and starting programs with `Launch` or the clipboard.
+- **24.10** Any number of machines can run side by side: `odin run meta -- run --ephemeral --headless --rpc=<port>`, each with a port of its own. An ephemeral machine runs what `odin run meta` built last and never builds. All of them read one `build/ragnarok.img`, which no machine writes to. Each sees the same files at its start, an empty disk or that of `--files=<path>`, and what it writes is gone when it ends (Drivers 13.4). `--headless` has no window and no sound, and COM1 at its own input and output, where the line `halt` ends it. While a machine runs, Windows lets nobody replace the image that it runs from, so build before, or after.
+
+```
+odin run meta
+odin build meta -out:build/rk.exe                                      # so that many can start at once
+build/rk.exe run --ephemeral --headless --rpc=47201
+build/rk.exe rpc --port=47201 call '{"tools":[["ls","1:/"]],"dir":["1:/"]}'
+```
 
 ## 25 Secrets against quantum computers: `userspace/lib/crypto/kem`
 
@@ -339,3 +350,36 @@ compare       :: proc(a, b: ^Text, work: []i32, steps: int) // marks the lines t
 unified_write :: proc(a, b: ^Text, name_a, name_b: string, put: proc(bytes: []u8))
 unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: proc(bytes: []u8)) -> Report // problem is "" if all went well
 ```
+
+## 27 FLAC: `userspace/lib/flac`
+
+- **27.1** All of RFC 9639 that a file can have: 4 to 32 bits, one to eight channels, any rate, blocks of fixed or changing size, every kind of subframe and residual, and both sums of a frame. Of what is in front of the frames it reads the stream info, the seek table and the first title, artist and album; the rest is skipped. Whole numbers only.
+- **27.2** The caller owns all memory and gives a procedure that reads the file. Nothing in the file is trusted. Every sample is checked against the size that it may have, every count against the block, and a run of zeroes against what fits in 32 bits (RFC 9639, 11).
+- **27.3** A frame that is wrong anywhere is left out as a whole, and the next call looks for one behind it. A header only counts if its sum fits and it has the rate, depth and channels from the start of the file. Each call reads 16 MiB at most, so a program can always end one.
+- **27.4** `seek` finds the block with a sample. A point of the seek table counts only if a frame with that number begins there. From it on, or without a table, the numbers in the headers lead there, by halving what is left.
+- **27.5** `resample` makes 48 kHz of any rate, by sums of up to 512 samples around each new one, weighed by a sine under a Blackman-Harris window. The weights are worked out once for each rate. What has 48 kHz already comes out as it was, to the bit. Up to 0.8 of the highest note that the lower of both rates can hold, noise is 110 dB below a tone. Beyond 0.9 it lets a little through on the other side, above 20 kHz for music.
+- **27.6** `stereo` mixes up to eight channels to two, at 24 bits. All but the two in front count for 0.71, the channel for the lowest notes is left out, and the whole is made smaller so that it always fits.
+- **27.7** Left out: FLAC in Ogg, checking the MD5 of the whole file, pictures, cue sheets, and changes of rate or channels within a file, which RFC 9639 allows but advises against (8.2).
+
+```
+Read :: #type proc(offset: u64, into: []u8) -> int
+open :: proc(d: ^Decoder, read: Read, size: u64, samples: []i64) -> (wrong: string) // samples: SAMPLES_MOST is enough
+next :: proc(d: ^Decoder) -> (count: int, status: Status) // the next block
+seek :: proc(d: ^Decoder, sample: u64) -> (at, count: int, status: Status) // the block with that sample
+channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
+stereo          :: proc(samples: []i64, stride, at, channels, depth: int, to: [][2]i32)
+resample_begin  :: proc(r: ^Resampler, rate: int)
+resample        :: proc(r: ^Resampler, from, to: [][2]i32) -> (used, made: int)
+resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to follow the last one
+```
+
+## 28 Player: `userspace/programs/play`
+
+- **28.1** `play <file|folder>` plays one file, or all `.flac` and `.wav` files in a folder and the folders in it, in the order of their paths, where 2 comes before 10. `files` opens it too (23.2). WAV files have PCM of 8 to 32 bits and up to eight channels.
+- **28.2** It holds that file or folder, only to be read, and a stream to the sound service, and nothing else (Security 3.13). Without a sound card it still opens, and says so.
+- **28.3** From the top: the stage with title, artist, album, format and level; the queue; and a bar with the place in the track, the buttons and the volume. The stage is a place that one procedure fills, which is where pictures of a video could go.
+- **28.4** Keys: Space plays and pauses, `n` and `p` go to the next and the previous track, `h` and `l` move by five seconds, `+` and `-` change the volume of this program alone, `q` ends. `j k g G` move in the queue and Enter plays what is picked. A click on a row picks it and another one plays it. Both sliders can be clicked or pulled.
+- **28.5** One track follows another without a gap. At the end of the queue it stops at the first one. A file that cannot be played is shown in red and passed over. What is damaged within a track is left out, and the bar says where it goes on.
+- **28.6** The place shown is that of the sound that the service has taken, not of what was decoded. The level is the loudest sample of the next 50 ms, over 60 dB.
+- **28.7** One thread does everything. It fills the stream between events, and also between the steps of a picture (`app.g_meanwhile`), as a window of 3840 by 2160 can take a second to get its memory in QEMU.
+- **28.8** Left out: lists that are saved, shuffling and repeating, other formats, and pictures.

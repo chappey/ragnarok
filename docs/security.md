@@ -23,7 +23,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **3.1** To hold is to be allowed. A program has handles in the kernel and connections in `init`, and no other fact about it counts: not its name, its place on the disk, or who started it. There is no class of programs that may do everything.
 - **3.2** A program starts with nothing but its own memory, a clock and the way to ask `init`. All else is named when it is started, and is there before its first instruction (Services 2.3).
 - **3.3** A file is named by a connection that the caller has, and a path below it. The number means nothing in the hands of another program. The path has only names in it, none of them empty, `.` or `..`, and is put behind the root of the connection. So it leads down or nowhere, and there are no two spellings of a path to be compared. The name says which file, and is the right to use it, in one.
-- **3.4** A program with `Launch` can pass on what it has, or less: its files, or a part of them, and the network, sound, telemetry, the clipboard or `Launch` itself if it was given those. Nothing grows on the way: a file stays read-only, and one file never becomes its folder.
+- **3.4** A program with `Launch` can pass on what it has, or less: its files, or a part of them, and the network, sound, telemetry, the clipboard or `Launch` itself if it was given those. Nothing grows on the way: a file stays read-only, and one file never becomes its folder. With `Read_Only` in a request, files that the caller can change can only be read by the program that starts, and by whoever that one passes them on to.
 - **3.5** Rights to a handle can only be taken away (Kernel ABI 2.3). A task cannot be passed on, and the right to stop a program is with whoever started it.
 - **3.6** What fails is refused. If any step of giving a program something goes wrong, it does not start, and a service is tried again later. No error is dropped on the way, and no handle 0 is passed on as if it were one.
 - **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager or the bridge (3.11), and another terminal can start one. Between pipes the same program is no such terminal: it has what was named for it (Services 9.13).
@@ -32,19 +32,21 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 | Program | Besides a window |
 |---|---|
 | `terminal` | All volumes, the network, sound, telemetry, the clipboard, `Launch` |
-| `files` | All volumes, `Launch` |
+| `files` | All volumes, sound, `Launch` |
 | `launcher` | The folder `programs` of each volume, `Launch` |
 | `sysmon` | Telemetry |
 | `launcher` for wallpapers | The folder `wallpapers` of each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window. The folder `screenshots` of one volume, one picture of the screen |
 | `wallpaper` | No window. The one file, one picture to fill |
-| `edit`, `imgview` from `files` | The one file, and for `edit` the clipboard |
+| `edit`, `imgview` from `files` | The one file: `edit` to change it, with the clipboard, `imgview` only to read it |
+| `play` | The one file or folder, only to be read, and sound |
 | Any other | What was named with `run` |
 
 - **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.9). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
 - **3.10** The window manager reads no picture file. A program with the right to `Wallpaper` can have another one started that gets exactly one file, only to be read, and memory for a picture as large as the screen, and no window, network, clipboard or further right: `init` refuses anything more. A bad file can at worst end that program or make it draw something wrong. The window manager checks the size it is told against the memory it has, and copies pixels (Services 17).
 - **3.11** The bridge answers to whoever runs the machine, and holds what the user holds: all volumes, the network, sound, telemetry and pictures of the screen, but not the clipboard, the volume of everything or the power switch. It runs only if the machine has a virtio console, which nobody within the machine can add. A program that it starts gets what that one request names, by the rules of 3.3 and 3.4, so a tool that goes wrong can reach that and no more. Nobody else can ask the bridge for anything (Services 24).
 - **3.12** A stream tool sees bytes and no path. `patch` also holds the one file that it changes, and `unzip` the archive and the one folder it unpacks to, by the rule of 3.3. A name from an archive that leads out of the folder is refused by `unzip` before it writes anything, and would be refused by the volume as well. So a bad archive can at worst fill that folder and the volume with new files, up to 1 GiB, and can replace none (Services 7.10).
+- **3.13** `play` reads files that may come from anywhere, so it holds nothing worth taking: the file or folder it was started with, only to be read, and a stream of sound of its own. It has no network, no clipboard, no `Launch`, and cannot set the volume of everything. `files` holds a stream of sound for no other reason than to pass it on. A bad file can at worst end `play`, make a noise, or have it search that file for as long as the window is open (Services 27.2 and 27.3).
 
 ## 4 Memory
 
@@ -61,7 +63,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
 - **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
 - **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock by a day, and by more when the user types `net sync`. So a certificate that has just expired can look good (Services 4.10).
-- **5.7** With `--rpc`, any program on the host that can open a connection to its own port 47110 has what the bridge has. There is no password, as whoever can start QEMU there has the disks anyway. Other computers cannot reach that port. Leave the option out when nobody needs it.
+- **5.7** With `--rpc`, any program on the host that can open a connection to its own port 47110, or the one that was named, has what the bridge has. There is no password, as whoever can start QEMU there has the disks anyway. Other computers cannot reach that port. Leave the option out when nobody needs it.
 - **5.8** What is sent over TLS today stays secret from a quantum computer of tomorrow if the server has X25519MLKEM768, as then both ML-KEM-768 and X25519 have to fail. Servers without it get X25519 alone, and `net` tells which it was (Services 10.6). Servers still prove who they are with ECDSA or RSA. So whoever has such a computer at the time of a connection could pose as one.
 
 ## 6 Where this comes from

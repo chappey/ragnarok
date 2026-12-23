@@ -110,6 +110,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `edit` | A text editor | |
 | `launcher`, `files`, `sysmon` | Starting programs, browsing volumes, watching the machine | |
 | `imgview` | Shows pictures | PNG |
+| `play` | Plays FLAC and WAV files | WAVE |
 | `wallpaper`, `screenshot` | One picture behind the windows, or of the screen | |
 | `bridge` | Drives the machine for its host, if there is a channel to it | RFC 8259 |
 | `tools` | `grep`, `sed`, `diff`, `gzip`, `zip` and others, from bytes to bytes | POSIX, loosely |
@@ -117,6 +118,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:crypto` | Hashes, ciphers, public keys, ML-KEM and certificates, for `net`; signatures, for `init` | FIPS and RFCs |
 | `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
+| `lib:flac` | FLAC, and sound of any rate to that of the card | RFC 9639 |
 | `lib:json` | JSON, read where it lies and written piece by piece | RFC 8259 |
 | `lib:inflate` | Decompression and compression | RFC 1950, RFC 1951, RFC 1952 |
 | `lib:diff` | Differences between texts, written and applied | Myers 1986, POSIX |
@@ -134,7 +136,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 What a user can start is one of two things, and never something in between.
 
 - **A tool** does one job and ends: `ls`, `grep`, `wget`, `mem`. It has no window and asks no questions, and what it prints is plain text without any control codes, so the same words give the same result to a person, to the next tool in a line, and to a program that drives the system from outside.
-- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`.
+- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`.
 
 Both are described in one place, `lib:tool`: name, summary, arguments, options, and what each has to be given. Help, completion, the check of what was typed and the launcher read that table, and so does whatever describes the system to others. A tool without an entry does not exist, and an entry without a tool does not compile. The rules are in [services.md](services.md), section 22.
 

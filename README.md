@@ -4,7 +4,7 @@ An operating system for modern 64-bit desktops, written from scratch in [Odin](h
 
 Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and support for legacy devices is being removed rather than added. The kernel uses no libraries beyond the compiler's own runtime.
 
-**Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs that come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a launcher, a file browser, a picture viewer, a system monitor, a text editor and tools for text. Each reaches only what it was given. See the [roadmap](docs/architecture.md#roadmap).
+**Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs that come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a launcher, a file browser, a picture viewer, a player for FLAC and WAV, a system monitor, a text editor and tools for text. Each reaches only what it was given. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Building
 
@@ -26,13 +26,14 @@ Everything goes through one program, run from the repository root on either syst
 ```
 odin run meta             # build the kernel and a bootable disk image
 odin run meta -- run      # boot it in QEMU; with --rpc, programs on the host can drive it
-odin run meta -- help     # list every command
+odin run meta -- help     # list every command, and how to run many machines at once
 ```
 
 In a terminal, `help` lists the commands. Files are kept on the disk that `run` makes in `files.img`:
 
 ```
 edit notes.txt
+play music
 wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```
