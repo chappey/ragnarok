@@ -3,35 +3,15 @@ package tools
 import "lib:fmt"
 import "lib:inflate"
 import "lib:ipc"
+import archive "lib:zip"
 
-/*
-ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. No encryption, no Zip64,
-one file. An archive comes from anywhere, so nothing in it is believed: every name is checked before the
-first file is written, and so is every byte. Services 7.10
-*/
+// ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:zip reads them. Every name
+// is checked before the first file is written, and so is every byte. Services 7.10
 
-LOCAL_HEADER   :: 0x04034B50 // 4.3.7
-DESCRIPTOR     :: 0x08074B50 // 4.3.9
-CENTRAL_HEADER :: 0x02014B50 // 4.3.12
-END_OF_CENTRAL :: 0x06054B50 // 4.3.16
-LOCAL_BYTES    :: 30
-CENTRAL_BYTES  :: 46
-END_BYTES      :: 22
-
-// 4.4.4
-ENCRYPTED    :: 1 << 0
-DESCRIBED    :: 1 << 3 // CRC and sizes come behind the data
-MASKED       :: 1 << 13
-NAME_IS_UTF8 :: 1 << 11
-
-DEFLATED :: 8 // the method. 4.4.5
-STORED   :: 0
-
-ENTRIES_MOST :: 65534 // 4.4.21: 65535 means that Zip64 has the number
-LIST_BYTES   :: 4 << 20 // our choice: of the central directory
-NAMES_SLOTS  :: 1 << 18 // a power of two, and more than twice the names there can be
-WHOLE_BYTES  :: WORK_BYTES - REST_AT // our choice: files of up to this many are packed in memory first
-DATE         :: 1 << 5 | 1 // 4.4.6: 1980-01-01, as nobody tells us the right one
+LIST_BYTES  :: 4 << 20 // our choice: of the central directory
+NAMES_SLOTS :: 1 << 18 // a power of two, and more than twice the names there can be
+WHOLE_BYTES :: WORK_BYTES - REST_AT // our choice: files of up to this many are packed in memory first
+DATE        :: 1 << 5 | 1 // 4.4.6: 1980-01-01, as nobody tells us the right one
 
 g_list: []u8 // the central directory
 g_list_count: int
@@ -78,32 +58,6 @@ name_slot :: proc "contextless" (hash: u64) -> ^u64 {
 	return &g_names[at % NAMES_SLOTS]
 }
 
-/*
-What is wrong with the name of a file in an archive, or "". It has to lead down from the folder that we unpack
-to: no part is empty, "." or "..", so it does not begin with a slash either. A backslash or a colon would mean
-more on other systems, and the rest is what no volume of ours can have. 4.4.17.1, Security 3.12
-*/
-name_trouble :: proc "contextless" (name: string) -> string {
-	if name == "" || !ipc.path_is_below(name) {
-		return "a name in it leads out of the folder"
-	}
-	units := 0 // of UTF-16, of which a name has at most 255
-	for r in name {
-		switch r {
-		case '/':
-			units = 0
-			continue
-		case 0 ..< ' ', 0x7F, '\\', ':', '*', '?', '"', '<', '>', '|', 0xFFFD: // the last for what is no UTF-8
-			return "a name in it has a sign that cannot be in one"
-		}
-		units += 1 if r < 0x10000 else 2
-		if units > 255 {
-			return "a name in it is too long"
-		}
-	}
-	return ""
-}
-
 // -- Packing --
 
 g_offset: u64 // where the next file begins in the archive
@@ -125,11 +79,11 @@ zip :: proc "contextless" () {
 			fail("two files would have the name ", name, " in the archive")
 		}
 		entries += 1
-		if entries > ENTRIES_MOST || g_list_count + CENTRAL_BYTES + len(name) > len(g_list) {
+		if entries > archive.ENTRIES_MOST || g_list_count + archive.CENTRAL_BYTES + len(name) > len(g_list) {
 			fail("too many files for one archive")
 		}
 		start := g_offset
-		e := Entry{name = name, method = STORED}
+		e := Entry{name = name, method = archive.STORED}
 
 		// If all of it is in memory, its size is known before its data.
 		whole := g.work[REST_AT:]
@@ -145,12 +99,12 @@ zip :: proc "contextless" () {
 			data := whole[:count]
 			e.crc, e.size, e.packed_size = inflate.crc_32(data), u64(count), u64(count)
 			if n := pack_into(packed[:count], data); n < count {
-				e.method, e.packed_size, data = DEFLATED, u64(n), packed[:n]
+				e.method, e.packed_size, data = archive.DEFLATED, u64(n), packed[:n]
 			}
 			local_put(&e)
 			zip_put(data)
 		} else {
-			e.method, e.flags = DEFLATED, DESCRIBED
+			e.method, e.flags = archive.DEFLATED, archive.DESCRIBED
 			local_put(&e)
 			data_at := g_offset
 			inflate.encode_begin(&g_encoder, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
@@ -167,7 +121,7 @@ zip :: proc "contextless" () {
 				fail(name, ": a file in an archive has less than 4 GiB")
 			}
 			header: [16]u8
-			number_store(header[0:], DESCRIPTOR, 4)
+			number_store(header[0:], archive.DESCRIPTOR, 4)
 			sizes_store(header[4:], &e)
 			zip_put(header[:])
 		}
@@ -176,14 +130,14 @@ zip :: proc "contextless" () {
 		}
 
 		row := g_list[g_list_count:]
-		number_store(row[0:], CENTRAL_HEADER, 4)
+		number_store(row[0:], archive.CENTRAL_HEADER, 4)
 		number_store(row[4:], VERSION, 2)
 		common_store(row[6:], &e)
 		number_store(row[42:], u32(start), 4)
-		g_list_count += CENTRAL_BYTES + copy(row[CENTRAL_BYTES:], name)
+		g_list_count += archive.CENTRAL_BYTES + copy(row[archive.CENTRAL_BYTES:], name)
 	}
-	end: [END_BYTES]u8
-	number_store(end[0:], END_OF_CENTRAL, 4)
+	end: [archive.END_BYTES]u8
+	number_store(end[0:], archive.END_OF_CENTRAL, 4)
 	number_store(end[8:], u32(entries), 2)
 	number_store(end[10:], u32(entries), 2)
 	number_store(end[12:], u32(g_list_count), 4)
@@ -242,8 +196,8 @@ pack_into :: proc "contextless" (into, data: []u8) -> int {
 }
 
 local_put :: proc "contextless" (e: ^Entry) {
-	header: [LOCAL_BYTES]u8
-	number_store(header[0:], LOCAL_HEADER, 4)
+	header: [archive.LOCAL_BYTES]u8
+	number_store(header[0:], archive.LOCAL_HEADER, 4)
 	common_store(header[4:], e)
 	zip_put(header[:])
 	zip_put(transmute([]u8)e.name)
@@ -252,7 +206,7 @@ local_put :: proc "contextless" (e: ^Entry) {
 // What a local header and one in the central directory have in the same order. 4.3.7, 4.3.12
 common_store :: proc "contextless" (at: []u8, e: ^Entry) {
 	number_store(at[0:], VERSION, 2)
-	number_store(at[2:], e.flags | NAME_IS_UTF8, 2)
+	number_store(at[2:], e.flags | archive.NAME_IS_UTF8, 2)
 	number_store(at[4:], e.method, 2)
 	number_store(at[8:], DATE, 2)
 	sizes_store(at[10:], e)
@@ -271,34 +225,16 @@ number_store :: proc "contextless" (at: []u8, value: u32, bytes: uint) {
 	}
 }
 
-number_load :: proc "contextless" (at: []u8, bytes: uint) -> (value: u32) {
-	for i in 0 ..< bytes {
-		value |= u32(at[i]) << (8 * i)
-	}
-	return
-}
-
 // -- Unpacking --
 
-Entry :: struct {
-	name:              string,
-	flags, method:     u32,
-	crc:               u32,
-	packed_size, size: u64,
-	header_at:         u64, // the local one
-	data_at:           u64,
-	is_folder:         bool,
-}
+Entry :: archive.Entry
 
-g_archive: struct {
-	files:      ^ipc.Files,
-	name:       string,
-	size:       u64,
-	chunk:      [ipc.FILE_BYTES]u8, // what was read last
-	chunk_at:   u64,
-	chunk_size: int,
-	list_at:    u64,
-	at, end:    u64, // of the data that is being unpacked
+g_archive: archive.Archive
+g_piece: struct {
+	chunk: [ipc.FILE_BYTES]u8, // what was read last
+	at:    u64,
+	count: int,
+	error: ipc.Fs_Error,
 }
 
 archive_fail :: proc "contextless" (parts: ..string) -> ! {
@@ -306,20 +242,40 @@ archive_fail :: proc "contextless" (parts: ..string) -> ! {
 		save_forget()
 	}
 	all: [6]string
-	all[0], all[1] = g_archive.name, ": "
+	all[0], all[1] = g_words[0], ": "
 	copy(all[2:], parts)
 	fail(..all[:])
 }
 
+// For what the library has found wrong, with one entry if `name` is not empty
+archive_check :: proc "contextless" (error: archive.Error, name := "") {
+	if error == .None {
+		return
+	}
+	text := archive.error_text(error)
+	#partial switch error {
+	case .Read_Failed:  archive_fail(ipc.fs_error_text(g_piece.error))
+	case .Data_Damaged: text = inflate.error_text(g_decoder.error)
+	}
+	if name == "" {
+		archive_fail(text)
+	}
+	archive_fail(text, ": ", name)
+}
+
+entry_next :: proc "contextless" (at: ^int) -> Entry {
+	e, error := archive.entry_next(&g_archive, at)
+	archive_check(error, e.name)
+	return e
+}
+
 unzip :: proc "contextless" () {
-	a := &g_archive
-	a.files, a.name = &g_given[0], g_words[0]
 	lists_begin()
 	archive_open()
 
 	// First everything is looked at, and nothing written.
 	total := u64(0)
-	for at := 0; at < g_list_count; {
+	for at := 0; at < len(g_archive.list); {
 		e := entry_next(&at)
 		if !name_add(e.name, e.is_folder) {
 			archive_fail("a name is there twice: ", e.name)
@@ -341,7 +297,7 @@ unzip :: proc "contextless" () {
 	if folder.channel == nil {
 		archive_fail("it needs a folder to unpack to")
 	}
-	for at := 0; at < g_list_count; {
+	for at := 0; at < len(g_archive.list); {
 		e := entry_next(&at)
 		folders_check(folder, &e)
 		error := ipc.fs_call(folder, .Open, e.name)
@@ -352,11 +308,11 @@ unzip :: proc "contextless" () {
 			archive_fail(e.name, ": ", ipc.fs_error_text(error))
 		}
 		if !e.is_folder {
-			entry_unpack(&e, save = false)
+			archive_check(archive.entry_unpack(&g_archive, &e, &g_decoder), e.name)
 		}
 	}
 
-	for at := 0; at < g_list_count; {
+	for at := 0; at < len(g_archive.list); {
 		e := entry_next(&at)
 		folders_make(folder, e.name if e.is_folder else name_above(e.name))
 		if !e.is_folder {
@@ -364,7 +320,10 @@ unzip :: proc "contextless" () {
 				archive_fail("there is one already: ", e.name)
 			}
 			save_begin(folder, e.name, e.name)
-			entry_unpack(&e, save = true)
+			archive_check(archive.entry_unpack(&g_archive, &e, &g_decoder, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+				save_put(bytes)
+				return true
+			}), e.name)
 			save_keep()
 		}
 		put(e.name)
@@ -403,175 +362,32 @@ folders_make :: proc "contextless" (f: ^ipc.Files, path: string) {
 	}
 }
 
-// Reads from anywhere in the archive.
-archive_read :: proc "contextless" (at: u64, into: []u8) {
-	a := &g_archive
-	if at > a.size || u64(len(into)) > a.size - at {
-		archive_fail("it breaks off, or is no ZIP file")
-	}
-	for done := 0; done < len(into); {
-		from := at + u64(done)
-		if from < a.chunk_at || from >= a.chunk_at + u64(a.chunk_size) {
-			data, error := ipc.fs_read(a.files, from)
-			if error != .None || len(data) == 0 {
-				archive_fail(ipc.fs_error_text(error if error != .None else .Broken))
-			}
-			a.chunk_at, a.chunk_size = from, copy(a.chunk[:], data)
-		}
-		done += copy(into[done:], a.chunk[from - a.chunk_at:a.chunk_size])
-	}
-}
-
-// Finds the end of the central directory, 4.3.16, and brings that into memory.
 archive_open :: proc "contextless" () {
-	a := &g_archive
-	if error := ipc.fs_call(a.files, .Open); error != .None {
+	f := &g_given[0]
+	if error := ipc.fs_call(f, .Open); error != .None {
 		archive_fail(ipc.fs_error_text(error))
 	}
-	if a.files.channel.is_directory {
+	if f.channel.is_directory {
 		archive_fail("a folder")
 	}
-	a.size = a.files.channel.size
-	// A comment of up to 64 KiB can be behind it, and only that. In front is the directory, so that nothing in a
-	// comment that looks like the end is taken for it.
-	tail := g.work[REST_AT:][:min(a.size, END_BYTES + 65535)]
-	archive_read(a.size - u64(len(tail)), tail)
-	at := len(tail) - END_BYTES
-	for ; at >= 0; at -= 1 {
-		if number_load(tail[at:], 4) != END_OF_CENTRAL || int(number_load(tail[at + 20:], 2)) != len(tail) - END_BYTES - at {
-			continue
-		}
-		bytes, list_at := number_load(tail[at + 12:], 4), number_load(tail[at + 16:], 4)
-		if list_at == max(u32) || u64(list_at) + u64(bytes) == a.size - u64(len(tail) - at) {
-			break
-		}
-	}
-	if at < 0 {
-		archive_fail("it breaks off, or is no ZIP file")
-	}
-	end := tail[at:]
-	entries := number_load(end[10:], 2)
-	bytes, list_at := number_load(end[12:], 4), number_load(end[16:], 4)
-	if entries > ENTRIES_MOST || bytes == max(u32) || list_at == max(u32) {
-		archive_fail("it is a Zip64 archive, which is not known here")
-	}
-	if number_load(end[4:], 4) != 0 || number_load(end[8:], 2) != entries {
-		archive_fail("it is one part of several")
-	}
-	if int(bytes) > len(g_list) {
-		archive_fail("its list of files is too long")
-	}
-	a.list_at = u64(list_at)
-	g_list_count = int(bytes)
-	archive_read(a.list_at, g_list[:g_list_count])
-	count := u32(0)
-	for next := 0; next < g_list_count; count += 1 {
-		entry_next(&next)
-	}
-	if count != entries {
-		archive_fail("its list of files is damaged")
-	}
+	about, error := archive.open(&g_archive, f.channel.size, archive_read, nil, g_list)
+	archive_check(error, about)
 }
 
-// Takes the next one from the central directory. 4.3.12
-entry_next :: proc "contextless" (at: ^int) -> (e: Entry) {
-	row := g_list[at^:g_list_count]
-	if len(row) < CENTRAL_BYTES || number_load(row, 4) != CENTRAL_HEADER {
-		archive_fail("its list of files is damaged")
-	}
-	name_size := int(number_load(row[28:], 2))
-	size := CENTRAL_BYTES + name_size + int(number_load(row[30:], 2)) + int(number_load(row[32:], 2))
-	if size > len(row) {
-		archive_fail("its list of files is damaged")
-	}
-	at^ += size
-	e = {
-		name        = string(row[CENTRAL_BYTES:][:name_size]),
-		flags       = number_load(row[8:], 2),
-		method      = number_load(row[10:], 2),
-		crc         = number_load(row[16:], 4),
-		packed_size = u64(number_load(row[20:], 4)),
-		size        = u64(number_load(row[24:], 4)),
-		header_at   = u64(number_load(row[42:], 4)),
-	}
-	if e.is_folder = name_size > 0 && e.name[name_size - 1] == '/'; e.is_folder {
-		e.name = e.name[:name_size - 1]
-	}
-	if trouble := name_trouble(e.name); trouble != "" {
-		archive_fail(trouble, ": ", e.name)
-	}
-	if e.flags & (ENCRYPTED | MASKED) != 0 {
-		archive_fail("it is encrypted: ", e.name)
-	}
-	if e.method != STORED && e.method != DEFLATED {
-		archive_fail("packed in a way that is not known here: ", e.name)
-	}
-	if max(e.size, e.packed_size, e.header_at) == u64(max(u32)) {
-		archive_fail("it is a Zip64 archive, which is not known here")
-	}
-	if (e.is_folder && e.size != 0) || (e.method == STORED && e.size != e.packed_size) {
-		archive_fail("its list of files is damaged")
-	}
-	return
-}
-
-// Unpacks one file, and checks that both headers and the data agree. Without `save` it only checks. 4.3.7
-entry_unpack :: proc "contextless" (e: ^Entry, save: bool) {
-	a := &g_archive
-	header: [LOCAL_BYTES]u8
-	name: [ipc.PATH_BYTES_MOST]u8
-	archive_read(e.header_at, header[:])
-	name_size := int(number_load(header[26:], 2))
-	if len(e.name) != name_size || name_size > len(name) {
-		archive_fail("its two lists of files differ: ", e.name)
-	}
-	archive_read(e.header_at + LOCAL_BYTES, name[:name_size])
-	flags := number_load(header[6:], 2)
-	if number_load(header[0:], 4) != LOCAL_HEADER || string(name[:name_size]) != e.name || number_load(header[8:], 2) != e.method ||
-	   flags & (ENCRYPTED | MASKED) != 0 ||
-	   (flags & DESCRIBED == 0 && (number_load(header[14:], 4) != e.crc || u64(number_load(header[18:], 4)) != e.packed_size || u64(number_load(header[22:], 4)) != e.size)) {
-		archive_fail("its two lists of files differ: ", e.name)
-	}
-	a.at = e.header_at + LOCAL_BYTES + u64(name_size) + u64(number_load(header[28:], 2))
-	a.end = a.at + e.packed_size
-	if a.end > a.list_at {
-		archive_fail("it breaks off, or is no ZIP file")
-	}
-
-	crc, trouble := u32(0), ""
-	if e.method == STORED {
-		for data := data_more(); len(data) > 0; data = data_more() {
-			crc = inflate.crc_32(data, crc)
-			if save {
-				save_put(data)
+// Reads from anywhere in the archive.
+archive_read :: proc "contextless" (_: rawptr, at: u64, into: []u8) -> bool {
+	r := &g_piece
+	for done := 0; done < len(into); {
+		from := at + u64(done)
+		if from < r.at || from >= r.at + u64(r.count) {
+			data, error := ipc.fs_read(&g_given[0], from)
+			if error != .None || len(data) == 0 {
+				r.error = error if error != .None else .Broken
+				return false
 			}
+			r.at, r.count = from, copy(r.chunk[:], data)
 		}
-	} else {
-		inflate.decode_begin(&g_decoder, .Raw, nil, int(e.size), data_more)
-		for chunk in inflate.decode_next(&g_decoder) {
-			if save {
-				save_put(chunk)
-			}
-		}
-		crc, trouble = g_decoder.checksum, inflate.error_text(g_decoder.error)
-		if trouble == "" && (u64(g_decoder.written) != e.size || u64(g_decoder.taken) != e.packed_size) {
-			trouble = "a wrong length"
-		}
+		done += copy(into[done:], r.chunk[from - r.at:r.count])
 	}
-	if trouble == "" && crc != e.crc {
-		trouble = "a wrong CRC-32"
-	}
-	if trouble != "" {
-		archive_fail(e.name, ": ", trouble)
-	}
-}
-
-// The next chunk of the data of a file
-data_more :: proc "contextless" (_: rawptr = nil) -> []u8 {
-	@(static) chunk: [ipc.PIPE_BYTES / 4]u8
-	a := &g_archive
-	data := chunk[:min(a.end - a.at, len(chunk))]
-	archive_read(a.at, data)
-	a.at += u64(len(data))
-	return data
+	return true
 }
