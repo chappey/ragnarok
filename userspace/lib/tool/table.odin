@@ -330,6 +330,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "charmap",
+		about    = "all characters of the font, to copy",
+		category = .Utilities,
+		grants   = {.Clipboard},
+		alone    = true,
+	},
+	{
 		name     = "chess",
 		about    = "play chess with the computer or a friend",
 		category = .Games,

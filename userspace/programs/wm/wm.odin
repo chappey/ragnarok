@@ -395,6 +395,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "calc":     app_open(.Calc)
 		case "clock":    app_open(.Clock)
 		case "notes":    app_open(.Notes)
+		case "charmap":  app_open(.Charmap)
 		}
 	case "window":
 		for w, i in g_windows {
