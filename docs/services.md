@@ -417,3 +417,12 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **30.2** `sort` is a heapsort: no memory, and never slow. Those that are alike can change places, unless `before` decides by something else as well. `sort_few` is an insertion sort, which keeps their order, for a hundred or so.
 - **30.3** `Pool` holds at most N things that come and go, in memory of its own. `pool_add` gives a `Handle`, and `pool_get` the item, or nil if it is gone, even if its slot has something new by now. An item does not move while it lives.
 - **30.4** What only one program needs stays in that program until a second one needs it.
+
+## 31 Games: `userspace/lib/game`
+
+- **31.1** On top of `lib:app`, for what draws all the time and wants to know which keys are down. The program owns its loop: `next` sleeps, `tick` is true once for each tick that is due, and `draw_begin` gives the canvas if there is something to draw.
+- **31.2** Ticks come at a fixed rate and are counted from a clock, so they do not drift. A machine that is too slow makes up for four at most, and then the game is slow. There is no picture between two ticks.
+- **31.3** The canvas has the size that the game wants. Without an `aspect` each of its pixels becomes a square of whole pixels, as large as fits; with one the picture fills the window in that shape. What is left stays black. Only rows of the canvas that changed are drawn again.
+- **31.4** What the keys and the mouse did is taken in at the start of a tick and stays the same during it. A press is seen by exactly one tick, and the key is down for that one at least, even if it went up before.
+- **31.5** The game pauses while another window or a menu has the keys (5.2), unless `runs_unseen` is set. No key is down after that, and the time does not count.
+- **31.6** Left out so far: sound, holding on to the mouse, gamepads.

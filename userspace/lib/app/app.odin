@@ -127,11 +127,22 @@ end :: proc "contextless" () {
 	if g_new {
 		top, end, g_new = 0, g_target.height, false
 	}
-	show(top, end)
+	picture_show(top, end)
 }
 
-@(private)
-show :: proc "contextless" (top, end: int) {
+// Begins a picture of any pixels, drawn in g_target. The old ones are still there, unless it is `new`: then it has
+// another size. Not ok if there is nothing to draw on yet.
+picture_begin :: proc "contextless" () -> (new, ok: bool) {
+	g_began_us = ipc.now_us()
+	messages_read()
+	width, height: int
+	width, height, new = ipc.window_resize() or_return
+	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
+	return new, true
+}
+
+// Shows these rows of pixels of g_target.
+picture_show :: proc "contextless" (top, end: int) {
 	if end > 0 {
 		ipc.window_drawn(g_began_us, end - top)
 		ipc.window_show(top, end)
@@ -181,7 +192,7 @@ frame_end :: proc "contextless" (c: ^ui.Context) {
 		}
 	}
 	g_new = false
-	show(top, end)
+	picture_show(top, end)
 }
 
 // A row of the grid, with a ground of its own if one is given. It is empty below the last row.

@@ -115,6 +115,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:font` | TrueType outlines to pixels, and a grid of characters | OpenType |
 | `lib:ui` | Panels, lists, buttons and other parts of windows | |
 | `lib:app` | What each program with a window does the same way | |
+| `lib:game` | What games do the same way: ticks, a canvas of a fixed size, keys that are down | Fix Your Timestep |
 | `lib:theme` | Every color and distance on the screen | |
 | `lib:tool` | The registry of all tools and apps | |
 | `lib:line` | Editing a line of text, and its history | |

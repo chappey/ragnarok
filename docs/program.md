@@ -13,7 +13,7 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 | `--file <path>`, `--dir <path>` | That file, or all in that folder. Can be repeated. A path that is not there is given too, and `.Open` says so. `lib:app` keeps the first nine | `app.g_folders`, in this order |
 | `--net`, `--audio` | The network, a stream of sound | `ipc/net.odin`, `ipc/audio.odin` |
 | `--telemetry` | What the kernel counts, and the window manager | `ipc.telemetry_map()`, `ipc.desktop_map()` |
-| `--launch` | It may start programs, and pass on what it has itself | 6.6 |
+| `--launch` | It may start programs, and pass on what it has itself | 7.6 |
 | `--clipboard` | It can put text on the clipboard and ask for it | `ipc/window.odin` |
 
 - **1.4** Without a window, a program can be a part of a line, such as `cat a.txt | /programs/upper.exe`. It reads and writes the streams in `ipc/stream.odin`.
@@ -98,7 +98,7 @@ row   (number, ground) -> []font.Cell      a row of app.g_grid, which has .rows 
 put   (cells, column, text, color) -> int  the column behind it, as if the row had no end; what is outside is cut
 put_number (cells, column, value, width, color) -> int
 cell_at (event) -> (column, row)           where the mouse is; perhaps outside the grid
-g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count], g_sound and g_sound_peer (6.7), g_meanwhile
+g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_count], g_sound and g_sound_peer (7.7), g_meanwhile
 ```
 
 - **4.1 Keys:** `key: u8` is a character of a US keyboard, or 0, which it also is when a key goes up. Enter is `\n`, Escape `0x1B`, Backspace `0x08`, Tab `\t`, Control-A to Control-Z are 1 to 26. The arrows are Control-P (up, `0x10`), Control-N (down, `0x0E`), Control-B (left, `0x02`) and Control-F (right, `0x06`); Home is `0x01`, End `0x05`, Delete `0x04`, which is also Control-D. Page Up and Down are only in `event.code`, as `0x4B` and `0x4E` (HID usages). `lib:keys` has names for all of these, such as `keys.UP`. Super belongs to the window manager.
@@ -181,7 +181,47 @@ view_draw :: proc "contextless" () {
 - **5.4 Text** from pieces is a `ui.Phrase`, 128 bytes: `phrase_add(&p, "a", "b")`, `phrase_number(&p, value, digits)`, `phrase_text(&p)`.
 - **5.5** `ui.event` is false for motion that changes nothing, so a program that draws only when it is told to stays idle. `app.frame_end` shows only rows of pixels that are different, so nothing flickers. A picture of a large window takes long: if `app.g_meanwhile` is set, it is called between the steps. For other shapes, `lib:draw` has `fill`, `rounded_rect`, `stroke`, `line`, `circle`, `triangle`, `blit`, `stretch` and `sprite`, to be drawn on `g_ui.surface`.
 
-## 6 Files, time and other programs: `lib:ipc`
+## 6 Games: `lib:game`
+
+What draws all the time uses `lib:game` instead of `lib:app` (Services 31). `userspace/programs/snake` is a whole one. This moves a dot:
+
+```odin
+// Arrows move it. Try: run /programs/dot.exe
+package dot
+
+import "lib:draw"
+import "lib:game"
+import "lib:ipc"
+import "lib:math"
+import "lib:theme"
+
+g_place := math.Vector2{160, 100}
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	game.open(start, "dot", {width = 320, height = 200, rate = 60})
+	for game.next() {
+		for game.tick() {
+			g_place += {game.axis(.Left, .Right), game.axis(.Up, .Down)}
+			if game.was_pressed(.Escape) {
+				game.quit()
+			}
+		}
+		if canvas, ok := game.draw_begin(); ok {
+			draw.fill(canvas, canvas.clip, theme.BG)
+			draw.circle(canvas, {int(g_place.x), int(g_place.y)}, 8, theme.ACCENT)
+		}
+	}
+	ipc.exit()
+}
+```
+
+- **6.1 The loop** has these three parts in this order. All that changes the game belongs in `tick`, which is always the same span of time, and nothing of it in the drawing.
+- **6.2 Input:** `is_down`, `was_pressed` and `was_released` take a `game.Key` or a `game.Button`. `pointer()` is in pixels of the canvas, and `wheel()` in lines. They mean something only inside of `tick`.
+- **6.3 Text:** `text_draw(canvas, x, y, size, text, color)`, and `text_size(size, text)` for how much room it takes. Stay with one size.
+- **6.4** `is_paused()` is true for one picture while the keys are elsewhere, so that it can say so.
+
+## 7 Files, time and other programs: `lib:ipc`
 
 ```
 fs_call (&files, op, path = "", name = "") -> Fs_Error    fs_error_text(error) says it in words
@@ -194,11 +234,11 @@ status_set (parts..)                                      a word for whoever sta
 fmt.format_u64 (&buffer, value) -> string                 buffer: [20]u8, from lib:fmt
 ```
 
-- **6.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.
-- **6.2** `.Open` a file or folder; then `files.channel` has `size`, `is_directory` and `modified` (Unix time, for `time.date`, which gives year, month, day, hour, minute and second; 0: not known). `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`, `modified`; `.Not_Found` is the end, while from `.Open` it means what it says. Errors are `.None`, `.Not_Found`, `.No_Volume`, `.Broken` (the disk or the volume), `.Refused`, `.Exists`, `.Not_Empty`, `.Full` and `.Busy`. A path has at most `PATH_BYTES_MOST` = 1024 bytes with the root, a name `NAME_BYTES_MOST` = 255. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
-- **6.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
-- **6.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.
-- **6.5** An `app.Folder` has `files` (`ipc.Files`: `channel`, `volume: u32`, `writable: bool`), and `root: [..]u8` with `root_count: int`, the path on its volume without a slash in front. A name is up to 255 bytes of UTF-8. Volumes find names in any case, and may list them in capitals.
-- **6.6** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_give(&folder.files, "sub/a.txt")`, or with `folder = true` for a folder, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is below that `app.Folder`, and `""` is all of it. The flags in `run_begin` are what else you have and pass on, such as `{.Net}`; with `.Read_Only` it cannot change the files. `run_give` as the first word starts a program from there. `.Refused` means that you may not. If the program fails later, `app.wait()` returns, and after the next `app.begin()` or `app.frame_begin()` `app.g_trouble` says why; set `g_trouble_count` to 0 once it is shown. `run_add` and `run_give` are false if the request is too long. A name without a slash is a program of the system, such as `edit` or `imgview`, and gets no more than such a file.
-- **6.7** Sound, given `--audio`: `app.g_sound` is a stream, or nil without a card. `ipc.audio_write(app.g_sound, app.g_sound_peer, frames) -> int` adds `ipc.Frame`s, which are `[2]i16`, left and right, at 48 kHz, and returns how many found room; then `app.wait()` until there is more. `audio_take_back` drops what still waits. `softer` in the stream, up to `1 << 16`, makes it quieter.
-- **6.8** Telemetry: `t := ipc.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it returns when all of it is new, within a millisecond or so. It has `now_us` (the same clock as `ipc.now_us()`), `cores: u32`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` of `ipc.Thread_Info` (`name`, `state`, `core: u32`, `ran_us`) and `vectors` of `ipc.Vector_Info` (`name`, `count`: interrupts). What has no type here is `u64`. `state` is `.Ready`, `.Running` or `.Waiting`; with `.None` there is no such thread, or not any more. Several can have the same name, and each core has a thread `idle`. `name_text(&entry.name)` is a `ipc.Name` as text; an empty one is no entry. Loads are differences between two readings. `d := ipc.desktop_map()` has what the pictures cost, nil without a screen; `ipc.desktop_read(d)` is a copy that is whole, with `frames`, `pixels_flushed`, `compose_last_us`, `compose_max_us`, `flush_wait_last_us` and `windows[:count]`, each with `width`, `height`, `draws`, `last_us`, `max_us` and `rows_last` (Services 5.14).
+- **7.1** `fs_read` may give less than was asked for; only nothing at all is the end. The data is valid until the next call. `path` is inside the folder that was given: `""` is the folder itself, `a/b.txt` something in it. `.`, `..`, and a slash too many are refused. A single file is always `""`.
+- **7.2** `.Open` a file or folder; then `files.channel` has `size`, `is_directory` and `modified` (Unix time, for `time.date`, which gives year, month, day, hour, minute and second; 0: not known). `.Next` gives the entries of an open folder one by one: `name`, `name_count`, `size`, `is_directory`, `modified`; `.Not_Found` is the end, while from `.Open` it means what it says. Errors are `.None`, `.Not_Found`, `.No_Volume`, `.Broken` (the disk or the volume), `.Refused`, `.Exists`, `.Not_Empty`, `.Full` and `.Busy`. A path has at most `PATH_BYTES_MOST` = 1024 bytes with the root, a name `NAME_BYTES_MOST` = 255. Opening something ends the listing before, so finish that first. Only one thing is open at a time.
+- **7.3** To write, where `files.writable`: `.Create`, then for each chunk set `channel.count`, fill `channel.data.bytes` and call `.Write` (all but the last with 65536 bytes), then `.Keep`. Or `.Forget`. Also `.Remove`, `.Rename` with a `name`, `.Make_Directory`.
+- **7.4** Files and folders that were given are arguments too, in their place among the others and as a whole path, such as `1:/notes`: the number of the volume, then the way from its top. Of `run`, they come first. An argument stays valid.
+- **7.5** An `app.Folder` has `files` (`ipc.Files`: `channel`, `volume: u32`, `writable: bool`), and `root: [..]u8` with `root_count: int`, the path on its volume without a slash in front. A name is up to 255 bytes of UTF-8. Volumes find names in any case, and may list them in capitals.
+- **7.6** To start a program, given `--launch`: `run_begin({})`, `run_add("edit")`, then for a file `run_give(&folder.files, "sub/a.txt")`, or with `folder = true` for a folder, then `run_end()`, and `request(.Run) -> Fs_Error`. The path is below that `app.Folder`, and `""` is all of it. The flags in `run_begin` are what else you have and pass on, such as `{.Net}`; with `.Read_Only` it cannot change the files. `run_give` as the first word starts a program from there. `.Refused` means that you may not. If the program fails later, `app.wait()` returns, and after the next `app.begin()` or `app.frame_begin()` `app.g_trouble` says why; set `g_trouble_count` to 0 once it is shown. `run_add` and `run_give` are false if the request is too long. A name without a slash is a program of the system, such as `edit` or `imgview`, and gets no more than such a file.
+- **7.7** Sound, given `--audio`: `app.g_sound` is a stream, or nil without a card. `ipc.audio_write(app.g_sound, app.g_sound_peer, frames) -> int` adds `ipc.Frame`s, which are `[2]i16`, left and right, at 48 kHz, and returns how many found room; then `app.wait()` until there is more. `audio_take_back` drops what still waits. `softer` in the stream, up to `1 << 16`, makes it quieter.
+- **7.8** Telemetry: `t := ipc.telemetry_map()`, nil if it was not given. `telemetry_refresh(t)` before reading it returns when all of it is new, within a millisecond or so. It has `now_us` (the same clock as `ipc.now_us()`), `cores: u32`, `idle_us` (of all cores together), `pages_free` and `pages_all` of 4 KiB, and the arrays `threads` of `ipc.Thread_Info` (`name`, `state`, `core: u32`, `ran_us`) and `vectors` of `ipc.Vector_Info` (`name`, `count`: interrupts). What has no type here is `u64`. `state` is `.Ready`, `.Running` or `.Waiting`; with `.None` there is no such thread, or not any more. Several can have the same name, and each core has a thread `idle`. `name_text(&entry.name)` is a `ipc.Name` as text; an empty one is no entry. Loads are differences between two readings. `d := ipc.desktop_map()` has what the pictures cost, nil without a screen; `ipc.desktop_read(d)` is a copy that is whole, with `frames`, `pixels_flushed`, `compose_last_us`, `compose_max_us`, `flush_wait_last_us` and `windows[:count]`, each with `width`, `height`, `draws`, `last_us`, `max_us` and `rows_last` (Services 5.14).

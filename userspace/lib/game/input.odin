@@ -1,0 +1,155 @@
+#+vet !unused-procedures
+package game
+
+import "lib:app"
+import "lib:ipc"
+import "lib:math"
+
+// Places on a US keyboard, not letters. HID Usage Tables, Keyboard/Keypad Page
+Key :: enum u8 {
+	A = 0x04, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+	One = 0x1E, Two, Three, Four, Five, Six, Seven, Eight, Nine, Zero,
+	Enter = 0x28, Escape, Backspace, Tab, Space, Minus, Equals, Bracket_Left, Bracket_Right,
+	Comma = 0x36, Period, Slash,
+	F1 = 0x3A, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+	Right = 0x4F, Left, Down, Up,
+	Control = 0xE0, Shift, Alt, // the left one. The right one is RIGHT further, and counts as the same
+}
+
+@(private)
+RIGHT :: 4
+@(private)
+BUTTONS_AT :: 0xF0 // among the keys, where that page has none
+
+Button :: enum u8 {
+	Left = 1, // the numbers of ipc.Event
+	Right,
+	Middle,
+}
+
+// What the last tick took
+@(private)
+g_input: struct {
+	down, pressed, released: [256]bool,
+	pointer:                 [2]int, // in the window
+	wheel:                   int,
+}
+
+// What has come since then
+@(private)
+g_coming: struct {
+	down, pressed: [256]bool,
+	pointer:       [2]int,
+	wheel:         int,
+}
+
+// All of these stay the same during a tick. A press is seen by exactly one, however short it was, and the key is
+// then down for that tick at least.
+is_down :: proc {
+	key_is_down,
+	button_is_down,
+}
+
+was_pressed :: proc {
+	key_was_pressed,
+	button_was_pressed,
+}
+
+was_released :: proc {
+	key_was_released,
+	button_was_released,
+}
+
+key_is_down :: proc "contextless" (key: Key) -> bool {
+	return has(&g_input.down, key)
+}
+
+key_was_pressed :: proc "contextless" (key: Key) -> bool {
+	return has(&g_input.pressed, key)
+}
+
+key_was_released :: proc "contextless" (key: Key) -> bool {
+	return has(&g_input.released, key)
+}
+
+button_is_down :: proc "contextless" (button: Button) -> bool {
+	return g_input.down[BUTTONS_AT + u8(button)]
+}
+
+button_was_pressed :: proc "contextless" (button: Button) -> bool {
+	return g_input.pressed[BUTTONS_AT + u8(button)]
+}
+
+button_was_released :: proc "contextless" (button: Button) -> bool {
+	return g_input.released[BUTTONS_AT + u8(button)]
+}
+
+// -1, 0 or 1: `walk := game.axis(.S, .W)`
+axis :: proc "contextless" (less, more: Key) -> f32 {
+	return f32(int(key_is_down(more)) - int(key_is_down(less)))
+}
+
+// On the canvas, in its pixels. Outside of it when the mouse is beside the picture.
+pointer :: proc "contextless" () -> math.Vector2 {
+	if g_canvas.pixels == nil {
+		return {}
+	}
+	place := canvas_place()
+	at := math.Vector2{f32(g_input.pointer.x - place.x) + 0.5, f32(g_input.pointer.y - place.y) + 0.5}
+	return at * {f32(g_canvas.width) / f32(place.w), f32(g_canvas.height) / f32(place.h)}
+}
+
+// Lines in this tick, up is positive
+wheel :: proc "contextless" () -> int {
+	return g_input.wheel
+}
+
+@(private)
+has :: proc "contextless" (keys: ^[256]bool, key: Key) -> bool {
+	return keys[key] || key >= .Control && keys[u8(key) + RIGHT]
+}
+
+@(private)
+events_take :: proc "contextless" () {
+	for event in app.next() {
+		#partial switch event.kind {
+		case .Key: input_set(event.code, event.down)
+		case .Button:
+			if event.code < 256 - BUTTONS_AT {
+				input_set(BUTTONS_AT + event.code, event.down)
+			}
+			g_coming.pointer = {int(event.x), int(event.y)}
+		case .Motion: g_coming.pointer = {int(event.x), int(event.y)}
+		case .Wheel:  g_coming.wheel += int(event.y)
+		case .Focus:
+			if is_paused() { // the time meanwhile does not count
+				g_from_us, g_passed = ipc.now_us(), 0
+			}
+			g_focused, g_due = true, true
+		case .Blur:
+			g_coming = {pointer = g_coming.pointer}
+			g_focused, g_due = false, true
+			if is_paused() {
+				g_left = 0
+			}
+		}
+	}
+}
+
+@(private)
+input_set :: proc "contextless" (code: u8, down: bool) {
+	g_coming.pressed[code] |= down
+	g_coming.down[code] = down
+}
+
+@(private)
+input_take :: proc "contextless" () {
+	for &down, code in g_input.down {
+		was := down
+		down = g_coming.down[code] || g_coming.pressed[code]
+		g_input.pressed[code] = g_coming.pressed[code]
+		g_input.released[code] = was && !down
+	}
+	g_input.pointer, g_input.wheel = g_coming.pointer, g_coming.wheel
+	g_coming.pressed, g_coming.wheel = {}, 0
+}
