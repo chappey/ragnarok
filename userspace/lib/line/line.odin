@@ -38,7 +38,8 @@ Editor :: struct {
 	missing:    bool, // no line further back has it
 	query:      Text,
 	found:      int, // number of the line on show, or where to look from
-	origin:     Text, // what was typed before
+	origin:     Text, // the line on show before
+	began:      int, // number of that line
 }
 
 // In front of what is looked for, and SEARCH_CLOSE behind it
@@ -166,7 +167,8 @@ search_begin :: proc "contextless" (e: ^Editor) {
 		e.draft = e.line
 	}
 	e.searching, e.missing = true, false
-	e.origin, e.query.count, e.found = e.line, 0, e.lines - 1
+	e.origin, e.began = e.line, e.looking
+	e.query.count, e.found = 0, e.lines - 1
 }
 
 // False if the key ends the search and does what it always does, with the line that was found.
@@ -185,7 +187,7 @@ search_key :: proc "contextless" (e: ^Editor, key: keys.Key) -> bool {
 		}
 		search(e, e.found)
 	case keys.CONTROL | 'g', keys.ESCAPE:
-		e.line, e.at, e.looking = e.origin, e.origin.count, e.lines
+		e.line, e.at, e.looking = e.origin, e.origin.count, e.began
 		e.searching = false
 	case:
 		e.searching = false
@@ -201,7 +203,7 @@ search :: proc "contextless" (e: ^Editor, from: int, other := false) {
 	e.missing = false
 	if len(query) == 0 {
 		e.found = e.lines - 1
-		e.line, e.at, e.looking = e.origin, e.origin.count, e.lines
+		e.line, e.at, e.looking = e.origin, e.origin.count, e.began
 		return
 	}
 	for number := from; number >= max(e.lines - LINES_MOST, 0); number -= 1 {
