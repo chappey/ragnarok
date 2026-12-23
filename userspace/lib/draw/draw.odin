@@ -142,7 +142,8 @@ straight :: proc "contextless" (r, part: Rect, row, radius: int) -> (first, end:
 	size := radius_of(r, radius)
 	first, end = part.x, part.x + part.w
 	if min(row - r.y, r.y + r.h - 1 - row) < size {
-		first, end = max(first, r.x + size), min(end, r.x + r.w - size)
+		first = clamp(r.x + size, first, end) // a narrow part can lie all in one corner
+		end = clamp(r.x + r.w - size, first, end)
 	}
 	return
 }
