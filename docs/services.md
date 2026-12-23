@@ -285,7 +285,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.2 Single source of truth:** Each tool/app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities.
 - **22.3 Tool kinds:** `Stream` (pipe filter in `tools`), `Builtin` (executed by the terminal/runner), and `Prompt` (interactive terminal state such as `cd`, `help`, `run`, `exit`).
 - **22.4 Metadata, not authority:** Required capability flags tell runners what to request; they never bypass Security 3.1 or 3.14.
-- **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`), long flags (`--flag`), and `--` option terminator. Tools with zero defined options treat leading `-` arguments as plain text.
+- **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Tools with zero defined options treat leading `-` arguments as plain text.
 - **22.6 Exhaustiveness:** Terminal dispatch maps the tool enum exhaustively so unregistered tools cannot compile and dead entries are caught at build time.
 - **22.7 Plain text output:** Tools never emit ANSI/color codes; presentation belongs to the terminal window (9.12).
 - **22.8 Fed vs. given arguments:** Registry marks whether a stream tool's file arguments are fed through stdin (`grep`, `sed`) or granted as confined filesystem connections (`patch`, `unzip`).
