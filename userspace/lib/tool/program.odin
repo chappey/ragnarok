@@ -14,12 +14,14 @@ and its files, puts out text, may write a file, and ends. Services 22.10
 FILES_MOST    :: 16 // init gives no program more
 OPERANDS_MOST :: 32 // no line has more words
 OPTIONS_MOST  :: 16 // our choice: of one tool
+REPEATS_MOST  :: 16 // our choice: values of options that came once more
 FLUSH_BYTES   :: 16 * 1024 // our choice: output that is worth waking somebody for
 
 g_files: [FILES_MOST]ipc.Files // files and folders among the words, in that order
 g_file_count: int
 g_recorder: ^ipc.Recorder // nil: it was not given
 g_recorder_peer: sys.Handle
+g_net: ipc.Net // without a channel: it was not given
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
@@ -37,6 +39,7 @@ connect :: proc "contextless" (start: ^ipc.Start) {
 		case .Input:  g_pipes.input, g_pipes.before = ipc.connect(ipc.Pipe, m), m.peer
 		case .Output: g_pipes.output, g_pipes.after = ipc.connect(ipc.Pipe, m), m.peer
 		case .Recorder: g_recorder, g_recorder_peer = ipc.connect(ipc.Recorder, m), m.peer
+		case .Net:      g_net = ipc.net_open(m)
 		case .Files:
 			if g_file_count < len(g_files) {
 				g_files[g_file_count] = ipc.files_open(m)
@@ -64,6 +67,13 @@ g_options: [OPTIONS_MOST]struct {
 	using word: Word, // its value
 	given:      bool,
 }
+@(private)
+g_repeats: [REPEATS_MOST]struct {
+	flag: int,
+	word: Word,
+}
+@(private)
+g_repeat_count: int
 @(private)
 g_entry: ^Entry // of the verb, if there are any
 @(private)
@@ -136,6 +146,22 @@ option :: proc "contextless" (name: string) -> (value: Word, given: bool) {
 	return
 }
 
+// The same for one that can come many times: the next of its values, but not in their order.
+option_next :: proc "contextless" (name: string, at: ^int) -> (value: Word, ok: bool) {
+	for at^ < g_repeat_count {
+		r := &g_repeats[at^]
+		at^ += 1
+		if g_entry.flags[r.flag].name == name {
+			return r.word, true
+		}
+	}
+	if at^ == g_repeat_count {
+		at^ += 1
+		return option(name)
+	}
+	return
+}
+
 // Marks the options of a word, and returns where a value in the next word goes.
 @(private)
 option_take :: proc "contextless" (word: string) -> (value: ^Word) {
@@ -157,6 +183,13 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 		}
 		for j in 1 ..< len(word) {
 			if word[j:j + 1] == f.name {
+				if o.given && f.many {
+					if g_repeat_count == len(g_repeats) {
+						fail("too many of -", f.name)
+					}
+					g_repeats[g_repeat_count] = {i, o.word}
+					g_repeat_count += 1
+				}
 				o.given = true
 				if f.value != "" {
 					o.text, value = word[j + 1:], &o.word

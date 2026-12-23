@@ -900,3 +900,10 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **57.1 `parse`:** Takes an `http` or `https` URL apart into host, port, and path. Without a scheme it is `http`. Names of users in it are refused, as RFC 9110, 4.2.4 wants.
 - **57.2 `resolve`:** Where a reference leads from a base (RFC 3986, 5.2), without `.` and `..`. Characters that no URL has, such as spaces, are written as `%20`, as many servers send them.
 - **57.3 `same_origin`:** Whether two share scheme, host, and port, for whatever has to stay with the server it was for.
+
+## 58 Asking servers: `userspace/programs/http`
+
+- **58.1 `http`:** `http [-X method] [-H field] [-d text | --data-file file] [-i] [-L] [-o file] <url>`. The words are those of `curl`. A body makes it a POST of the type `application/x-www-form-urlencoded`, unless `-X` or a `-H` says otherwise. `-H` can come many times.
+- **58.2 Codes:** An answer such as 404 is an answer: it is printed, and `-i` shows the status. Only a request without an answer fails, or one whose answer is cut short, and then `-o` leaves no file.
+- **58.3 Isolation:** It gets the network for pages, two pipes, and the files of `-o` and `--data-file`. All parsing of what servers send is done in `net`.
+- **58.4 Left out:** Cookies between calls, other methods, forms with files, and names with passwords in a URL.

@@ -37,6 +37,7 @@ Id :: enum u8 {
 	Net,
 	Ping,
 	Wget,
+	Http,
 	// Sound
 	Tone,
 	Vol,
@@ -401,6 +402,23 @@ tools := [Id]Tool {
 		about  = "get a page, and save it if there is a path",
 		args   = {{"url", .Url, .One, false}, {"path", .Path, .Optional, false}},
 		grants = {.Net, .Write},
+	},
+	.Http = {
+		name    = "http",
+		about   = "ask a server for a page, with a body or fields if need be",
+		args    = {{"url", .Url, .One, false}},
+		flags   = {
+			{name = "X", about = "GET, POST, HEAD or PUT", value = "method", type = .Text},
+			{name = "H", about = "a field for the header, such as Accept: text/html", value = "field", type = .Text, many = true},
+			{name = "d", about = "a body, and POST unless there is an -X", value = "text", type = .Text},
+			{name = "data-file", about = "the same from a file", value = "file", type = .Path},
+			{name = "i", about = "with the status and the header of the answer"},
+			{name = "L", about = "go to where the page has moved"},
+			{name = "o", about = "write to this file and not to the screen", value = "file", type = .Output},
+		},
+		kind    = .Stream,
+		program = "http",
+		grants  = {.Net},
 	},
 	.Tone = {
 		name   = "tone",

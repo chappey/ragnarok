@@ -198,6 +198,11 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 	if .Record in entry.grants {
 		ipc.g_start.request.flags += {.Record}
 	}
+	if .Tcp in entry.grants {
+		ipc.g_start.request.flags += {.Tcp}
+	} else if .Net in entry.grants {
+		ipc.g_start.request.flags += {.Net}
+	}
 	ipc.run_add(entry.program if entry.program != "" else "tools")
 	ipc.run_add(entry.name)
 	paths := 0

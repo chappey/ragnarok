@@ -44,6 +44,7 @@ Flag :: struct {
 	value:  string, // the name of what has to follow, if anything
 	type:   Type, // of that. A stream tool is given every file that it names
 	needed: bool, // the program does nothing without it
+	many:   bool, // it can come more than once, and each counts. See option_next
 	feeder: bool, // for whoever feeds the tool: it says which files, and not what to do with them
 	grants: ipc.Run_Flags, // what it gives to a program that is started
 }

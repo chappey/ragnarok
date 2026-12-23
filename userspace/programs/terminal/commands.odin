@@ -18,6 +18,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Net       = command_net,
 	.Ping      = command_ping,
 	.Wget      = command_wget,
+	.Http      = nil,
 	.Tone      = command_tone,
 	.Vol       = command_vol,
 	.Log       = command_log,
