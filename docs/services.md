@@ -503,6 +503,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **33.9 Patched:** A recording that goes straight to a disk has one pass and a `patch`. The front keeps room, and `mux_end` writes the cues behind the last cluster and then the front once more, now with the length, the duration and the place of the cues. The file is byte for byte the one that two passes make. All calls of `write` come before the only one of `patch`, so a caller that collects chunks sends off the last one first.
 - **33.10 As it comes:** Without the first pass and without a `patch` the segment has an unknown size (RFC 8794, 6.2), no duration and no cues, but every cluster still says its size. A patched file that never came to `mux_end` is the same. `open` then goes from cluster to cluster to find both, one or two reads of 4 KiB for each second, and gives up after some hours of video. Other players may not show how long it is; copying it in two passes afterwards makes a file like any other.
 - **33.11 Not written:** Lacing, checksums, chapters and tags, `BlockDuration`, and times finer than a millisecond.
+- **33.12 Cutting:** `cut_begin` and `cut_next` copy a part of a file as it is, one packet a call, so a program with a window can look at its keys in between. The picture that is there at the start stays, however long ago it came. Sound begins with the first whole packet, so up to one packet in front of it is silent.
 
 ```
 Read  :: #type proc(user_ptr: rawptr, offset: u64, into: []u8) -> int
@@ -803,3 +804,13 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **52.5 Transparency** stays in a PNG, and counts in `resize` and `overlay`. A JPEG has none, so white is put behind it.
 - **52.6 Numbers below zero** look like options: `img overlay a.png b.png -o c.png -- -20 -10`.
 - **52.7 Left out:** Several steps at once (each writes a file for the next), turning by other angles, reading from a pipe, and copying JPEG blocks without decoding them, so each step on a JPEG loses a little.
+
+## 53 Changing videos: `userspace/programs/vid`
+
+- **53.1 One step for each start:** `vid <verb> <in> ... -o <out.mkv>`, a program of its own like `img` (52.1), for files that `lib:mkv` reads (33.1): `info`, `trim`, `concat`, `frame`, `frames`, `crop`, `resize`, `speed`, `mute`, and `audio`. Times are in milliseconds.
+- **53.2 Without loss:** `trim`, `concat`, `mute`, and `audio` copy the pictures as they are, and so does `speed`, which only changes when they are due. `trim` starts and ends at any picture, as each of MJPEG stands for itself (33.12). `crop` and `resize` decode and encode each picture anew (`--quality`, 85 unless given).
+- **53.3 Sound:** `trim`, `concat`, and `mute` never decode it. `speed` and `audio` write it as 16-bit PCM with 48 kHz, which every player knows and costs no time. `speed` changes the pitch with it, as a tape does.
+- **53.4 `concat`** takes files whose pictures have the same size and whose sound is of the same kind, and says which one differs. Where the sound of one is shorter than its pictures, the next still begins with its pictures.
+- **53.5 `frame`** writes the picture nearest to a time as a PNG or JPEG, to look at. **`frames`** makes a video of all PNG and JPEG files in a folder, in the order of their names (`2` before `10`), which must have the same size.
+- **53.6 Whole or not at all:** As for `img` (52.2): `<out>` may be `<in>`, and a damaged file is refused. `info` tells what is wrong and ends with code 1.
+- **53.7 Left out:** Several steps at once, other codecs, stretching sound without changing its pitch, mixing sounds, fading, and more than one track of each kind: only the first of each is taken.

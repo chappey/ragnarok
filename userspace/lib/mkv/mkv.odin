@@ -6,6 +6,7 @@ memory and reads the file, of which nothing is trusted. RFC 8794, RFC 9559, Serv
   mkv.odin   what is in front of the packets, going through them, and finding a time
   ebml.odin  the elements that all of it is made of
   mux.odin   writing such a file
+  cut.odin   a part of one as a file of its own
 */
 package mkv
 

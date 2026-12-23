@@ -29,6 +29,7 @@ Id :: enum u8 {
 	Zip,
 	Unzip,
 	Img, // the first in a program of its own
+	Vid,
 	// The network
 	Net,
 	Ping,
@@ -56,6 +57,8 @@ Id :: enum u8 {
 
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
+VID_IN      :: Arg{name = "in", type = .Path, given = true}
+VID_OUT     :: Flag{name = "o", about = "the new video", value = "file", type = .Output, needed = true}
 
 @(rodata)
 tools := [Id]Tool {
@@ -293,6 +296,40 @@ tools := [Id]Tool {
 				flags = {{name = "brightness", about = "-100 to 100", value = "percent", type = .Number}, {name = "contrast", about = "-100 to 100", value = "percent", type = .Number}, {name = "gray", about = "no colors"}, IMG_QUALITY, IMG_OUT},
 			},
 			{name = "convert", about = "of the kind that the new name says", args = {{name = "in", type = .Path, given = true}}, flags = {IMG_QUALITY, IMG_OUT}},
+		},
+	},
+	.Vid = {
+		name    = "vid",
+		about   = "look at Matroska videos, and change them",
+		program = "vid",
+		kind    = .Stream,
+		grants  = {.Read, .Write},
+		verbs   = {
+			{name = "info", about = "how long and large it is, and what is in it", args = {{name = "file", type = .Path, given = true}}},
+			{name = "trim", about = "only a part of it, as it is", args = {VID_IN, {name = "start_ms", type = .Number}, {name = "end_ms", type = .Number}}, flags = {VID_OUT}},
+			{name = "concat", about = "one behind the other, as they are", args = {{name = "in", type = .Path, count = .Some, given = true}}, flags = {VID_OUT}},
+			{
+				name  = "frame",
+				about = "the picture nearest to a time",
+				args  = {VID_IN, {name = "time_ms", type = .Number}},
+				flags = {{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}},
+			},
+			{
+				name  = "frames",
+				about = "a video of all PNG and JPEG files in a folder, by their names",
+				args  = {{name = "folder", type = .Folder, given = true}},
+				flags = {{name = "fps", about = "pictures a second", value = "number", type = .Number, needed = true}, {name = "audio", about = "its sound", value = "file", type = .Path}, IMG_QUALITY, VID_OUT},
+			},
+			{
+				name  = "crop",
+				about = "only a part of the picture",
+				args  = {VID_IN, {name = "x", type = .Number}, {name = "y", type = .Number}, {name = "width", type = .Number}, {name = "height", type = .Number}},
+				flags = {IMG_QUALITY, VID_OUT},
+			},
+			{name = "resize", about = "another size", args = {VID_IN, {name = "width", type = .Number}, {name = "height", type = .Number}}, flags = {IMG_QUALITY, VID_OUT}},
+			{name = "speed", about = "faster, or slower below 1", args = {VID_IN, {name = "factor", type = .Number}}, flags = {VID_OUT}},
+			{name = "mute", about = "without its sound", args = {VID_IN}, flags = {VID_OUT}},
+			{name = "audio", about = "with the sound of another file", args = {VID_IN, {name = "track", type = .Path, given = true}}, flags = {VID_OUT}},
 		},
 	},
 	.Net = {
