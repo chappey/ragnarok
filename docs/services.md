@@ -293,7 +293,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 23 File browser: `userspace/programs/files`
 
 - **23.1** It shows one folder at a time: folders first, then by name, with the size and when each was changed, in UTC. In a narrow window the time goes first, then the size. It holds up to 4096 entries and says if there are more.
-- **23.2** Keys: `j k g G` and the page keys move, `l` or Enter opens, `h` goes up, `R` reads the folder again, `q` ends. `p` plays the file, or all in the folder. A file opens in `edit`, a `.png` in `imgview`, a `.flac` or `.wav` in `play`, and each gets that one file only; the last two can only read it.
+- **23.2** Keys: `j k g G` and the page keys move, `l` or Enter opens, `h` goes up, `R` reads the folder again, `q` ends. `p` plays the file, or all in the folder. A file opens in `edit`, a `.png` in `imgview`, a `.flac` or `.wav` in `play`, a `.wad` in `doom`, and each gets that one file only; only `edit` can change it.
 - **23.3** `/` filters the list while one types, without regard to case. Enter keeps the filter, Escape drops it.
 - **23.4** `n` makes an empty file and `N` a folder, `r` renames and `d` deletes. Nothing that exists is replaced. `d` asks first (19.7), as there is no way back, and a folder must be empty.
 - **23.5** Left out: copying, moving to another folder, choosing several, and other orders. The terminal has `cp` and `mv`.
@@ -426,3 +426,11 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **31.4** What the keys and the mouse did is taken in at the start of a tick and stays the same during it. A press is seen by exactly one tick, and the key is down for that one at least, even if it went up before.
 - **31.5** The game pauses while another window or a menu has the keys (5.2), unless `runs_unseen` is set. No key is down after that, and the time does not count.
 - **31.6** Left out so far: sound, holding on to the mouse, gamepads.
+
+## 32 DOOM: `userspace/programs/doom`
+
+- **32.1** `doom <file>` takes the WAD of the game, which is not a part of the system. The formats are those of the Unofficial DOOM Specs 1.666 by Matt Fell, https://www.gamers.org/dEngine/doom/spec/uds.1666.txt; the program is written from them, and not from the source of the original.
+- **32.2** The whole file is in memory, at most 32 MiB of it, and a lump is a part of that. The directory is checked once, when it is opened, and a WAD that is damaged there ends the program with a reason. What a lump says of itself is checked where it is used: a damaged picture lacks some of its columns.
+- **32.3** If two lumps have the same name, the last one counts. The lumps of a level are found by their place behind its name instead, as every level has the same ones.
+- **32.4** All is drawn as numbers of colors, 320 by 200, and a palette turns them into light at the end. The window shows that at 4:3, so a pixel is taller than wide.
+- **32.5** So far there is only the title picture, and Escape ends the program. WADs that change another one (`PWAD`) are refused.

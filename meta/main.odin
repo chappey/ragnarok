@@ -192,7 +192,7 @@ package_name :: proc(path: string) -> string {
 }
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "play", "sysmon", "snake", "wallpaper", "screenshot", "bridge"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "play", "sysmon", "snake", "doom", "wallpaper", "screenshot", "bridge"}
 
 build_kernel :: proc(debug := false) {
 	host_check_build()

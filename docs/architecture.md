@@ -101,6 +101,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `imgview` | Shows pictures | PNG |
 | `play` | Plays FLAC and WAV files | WAVE |
 | `snake` | A game, and the example of `lib:game` | |
+| `doom` | Plays DOOM from the data in a WAD | DOOM Specs |
 | `wallpaper`, `screenshot` | One picture behind the windows, or of the screen | |
 | `bridge` | Drives the machine for its host, if there is a channel to it | RFC 8259 |
 | `tools` | `grep`, `sed`, `diff`, `gzip`, `zip` and others, from bytes to bytes | POSIX, loosely |
@@ -131,7 +132,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 What a user can start is one of two things, and never something in between.
 
 - **A tool** does one job and ends: `ls`, `grep`, `wget`, `mem`. It has no window and asks no questions, and what it prints is plain text without any control codes, so the same words give the same result to a person, to the next tool in a line, and to a program that drives the system from outside.
-- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`, `snake`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`, except for `launcher`, which belongs to the window manager.
+- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`, `snake`, `doom`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`, except for `launcher`, which belongs to the window manager.
 
 Both are described in one place, `lib:tool`: name, summary, arguments, options, and what each has to be given. Help, completion, the check of what was typed and the launcher read that table, and so does whatever describes the system to others. A tool without an entry does not exist, and an entry without a tool does not compile. The rules are in [services.md](services.md), section 22.
 

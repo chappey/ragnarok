@@ -317,6 +317,12 @@ tools := [Id]Tool {
 @(rodata)
 apps := [?]App {
 	{
+		name   = "doom",
+		about  = "play DOOM with the levels in a WAD file",
+		args   = {{"path", .Path, .One, false}},
+		grants = {.Read_Only},
+	},
+	{
 		name  = "edit",
 		about = "a text editor",
 		args  = {{"path", .Path, .One, false}},

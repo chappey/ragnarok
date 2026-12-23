@@ -246,6 +246,7 @@ file_open :: proc "contextless" (path: string) {
 	switch {
 	case fmt.ends_fold(path, ".png"):                                 program_start("imgview", path)
 	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav"): program_start("play", path)
+	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
 	case:                                                             program_start("edit", path)
 	}
 }

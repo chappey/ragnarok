@@ -38,7 +38,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 | `launcher` for wallpapers | The folder `wallpapers` of each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window. The folder `screenshots` of one volume, one picture of the screen |
 | `wallpaper` | No window. The one file, one picture to fill |
-| `edit`, `imgview` from `files` | The one file: `edit` to change it, with the clipboard, `imgview` only to read it |
+| `edit`, `imgview`, `doom` from `files` | The one file: `edit` to change it, with the clipboard, the others only to read it |
 | `play` | The one file or folder, only to be read, and sound |
 | Any other | What was named with `run` |
 
