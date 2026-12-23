@@ -13,16 +13,17 @@ Terminal :: struct {
 	number:   u8, // the first one in the sequence
 	modifier: u8, // the last one, if there are several
 	several:  bool,
+	unknown:  bool, // it has a byte that is in none of ours
 }
 
 // Takes the next byte and returns the key it completes, or 0.
 terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> keys.Key {
+	if byte == 0x1B { // begins anew, also in the middle of another one
+		t.state = .Escape
+		return 0
+	}
 	switch t.state {
 	case .Plain:
-		if byte == 0x1B {
-			t.state = .Escape
-			return 0
-		}
 		return byte_key(byte)
 	case .Escape:
 		if byte == '[' || byte == 'O' {
@@ -36,15 +37,25 @@ terminal_key :: proc "contextless" (t: ^Terminal, byte: u8) -> keys.Key {
 		switch byte {
 		case '0' ..= '9':
 			value := &t.modifier if t.several else &t.number
-			value^ = value^ * 10 + (byte - '0')
+			value^ = u8(min(int(value^) * 10 + int(byte - '0'), 255)) // more than any that we know
 			return 0
 		case ';':
 			t.several = true
 			t.modifier = 0
 			return 0
+		case ' ' ..= '/', ':', '<' ..= '?':
+			t.unknown = true
+			return 0
 		}
 		t.state = .Plain
-		control := keys.CONTROL if t.modifier == 5 else 0 // xterm's number for it
+		if byte < '@' || byte > '~' { // none that ends a sequence, so this one was cut off
+			return byte_key(byte)
+		}
+		if t.unknown {
+			return 0
+		}
+		// 5 is xterm's number for Control. Shift and Alt are left out, so with them an arrow is just the arrow.
+		control := keys.CONTROL if t.modifier == 5 else 0
 		switch byte {
 		case 'A': return control | keys.UP
 		case 'B': return control | keys.DOWN

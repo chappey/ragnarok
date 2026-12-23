@@ -126,7 +126,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.7 Mouse selection and paste:** Releasing a drag copies selection to clipboard; pasted text strips line breaks so pasting cannot auto-execute commands.
 - **9.8 Prompt:** Shows `<vol>:/<cwd>> `, truncating leading segments with `../` if wider than half the window.
 - **9.9 Tab completion:** Completes commands, options, and paths from the registry (22), restricting post-`|` completions to stream tools. Quotes paths containing spaces; skips names untypable on a US keyboard.
-- **9.10 Line editing:** Readline-style editing, 256-line in-memory history, `Ctrl+R` reverse search (`Ctrl+G`/Escape cancels), `Ctrl+L` clear.
+- **9.10 Line editing:** Readline-style editing, 256-line in-memory history, `Ctrl+R` reverse search (`Ctrl+G` cancels, in a window also Escape), `Ctrl+L` clear. Input from COM1 is ASCII with the ECMA-48 sequences (5.4) of the keys above; other characters and sequences do nothing.
 - **9.11 Scrollback:** At least 2000 lines (`Shift+PgUp`/`PgDn` or mouse wheel); stays anchored while scrolling back and snaps to bottom on typing.
 - **9.12 Visual coloring:** Directory names and `grep` matches are colored client-side during redraw (re-running `grep`'s pattern on visible lines) so piped output, files, and COM1 stay pure plain text.
 - **9.13 Headless pipeline execution:** A program with `Launch` can run `terminal` between two pipes to execute a single command line (`=` words, `|`, `>`, `<`) with explicitly granted files/folders, returning stdout as stream 1 and stderr as stream 2 (`Prompt` tools and GUI apps are refused).
