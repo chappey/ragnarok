@@ -48,7 +48,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 ## 5 Window Manager: `wm`
 
 - **5.1 Userspace compositor:** Runs as a normal Ring 3 service holding the display and input interfaces; the kernel knows nothing about windows or focus.
-- **5.2 Window channels:** Each windowed app shares a `Window` struct and pixel buffer with `wm`, drawing at the assigned size, reporting dirty row ranges, and waking `wm`. `wm` delivers `Focus`/`Blur` on focus changes (including menus), clears held keys on `Blur`, and resends active modifiers on `Focus`.
+- **5.2 Window channels:** Each windowed app shares a `Window` struct and pixel buffer with `wm`, drawing at the assigned size, reporting dirty row ranges, and waking `wm`. `wm` delivers `Focus`/`Blur` on focus changes (including menus), clears held keys on `Blur`, and resends active modifiers on `Focus`. Steps of the mouse that a busy program has not read are merged and leave half of its queue of 256 events to keys, buttons and focus.
 - **5.3 Layout:** Binary-tree tiling inspired by Hyprland. New windows split the focused tile along its longer axis and remember split orientation until toggled. Ten workspaces, focus follows mouse.
 - **5.4 Keybindings (`Super` + key):**
 

@@ -23,6 +23,7 @@ Window :: struct {
 	clipboard:    bool, // it can use it by its own keys
 	copies, pastes: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
+	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 }
 
 g_text: font.Renderer
@@ -63,6 +64,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		keys_repeat(now)
 		for &w, i in g_windows {
 			if w.shared != nil {
+				motion_send(&w, MOTION_KEEP)
 				window_look(&w, i)
 			}
 		}
@@ -396,11 +398,34 @@ captor :: proc "contextless" () -> int {
 	return w if holds else -1
 }
 
+MOTION_KEEP :: ipc.EVENTS_MOST / 2 // our choice: places that the mouse leaves to keys, buttons and the focus
+
 send :: proc "contextless" (w: int, event: ipc.Event) {
-	if w >= 0 {
-		g_windows[w].touched |= event.down // of a key or button
-		ipc.event_push(&g_windows[w].shared.events, event)
-		sys.event_raise(g_windows[w].peer)
+	if w < 0 {
+		return
+	}
+	to := &g_windows[w]
+	if event.kind == .Motion || event.kind == .Motion_Relative {
+		before := to.motion
+		to.motion = event
+		if event.kind == .Motion_Relative && before.kind == .Motion_Relative {
+			to.motion.x = intrinsics.saturating_add(before.x, event.x)
+			to.motion.y = intrinsics.saturating_add(before.y, event.y)
+		}
+		return
+	}
+	motion_send(to, 1) // it came first, but does not take the last place
+	to.touched |= event.down // of a key or button
+	ipc.event_push(&to.shared.events, event)
+	sys.event_raise(to.peer)
+}
+
+// Steps of the mouse are one event until there is room for it, so that a program that does not read for a while finds
+// the key that went up, and how far the mouse has moved in all.
+motion_send :: proc "contextless" (w: ^Window, keep: u64) {
+	if w.motion.kind != .None && ipc.event_push(&w.shared.events, w.motion, keep) {
+		w.motion = {}
+		sys.event_raise(w.peer)
 	}
 }
 

@@ -92,10 +92,10 @@ pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB
 	return ([^]u32)(uintptr(w) + size_of(Window))
 }
 
-// False if the other side is far behind.
-event_push :: proc "contextless" (e: ^Events, event: Event) -> bool {
+// False if the other side is so far behind that no more than `keep` places are free.
+event_push :: proc "contextless" (e: ^Events, event: Event, keep: u64 = 0) -> bool {
 	at := e.pushed
-	if at - intrinsics.atomic_load(&e.popped) >= EVENTS_MOST {
+	if at - intrinsics.atomic_load(&e.popped) >= EVENTS_MOST - keep {
 		return false
 	}
 	e.items[at % EVENTS_MOST] = event
