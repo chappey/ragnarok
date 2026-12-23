@@ -32,6 +32,7 @@ Id :: enum u8 {
 	Vid,
 	Rec,
 	Pdf,
+	Find,
 	// The network
 	Net,
 	Ping,
@@ -369,6 +370,19 @@ tools := [Id]Tool {
 				flags = {{name = "dpi", about = "pixels per inch, 150 if not given", value = "number", type = .Number}, IMG_OUT},
 			},
 		},
+	},
+	.Find = {
+		name    = "find",
+		about   = "files and folders below a folder, by name or by what is in them",
+		args    = {{name = "dir", type = .Folder, count = .Optional, given = true}},
+		flags   = {
+			{name = "name", about = "only those with such a name: * is anything, ? one character", value = "glob"},
+			{name = "grep", about = "only files with a line that matches", value = "pattern"},
+			{name = "type", about = "only files, or only folders", value = "f|d"},
+		},
+		program = "find",
+		kind    = .Stream,
+		grants  = {.Read},
 	},
 	.Net = {
 		name   = "net",

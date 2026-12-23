@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Regular expressions: the extended ones of POSIX.1-2024, 9.4, and \w \d \s \b \< \>. All ways to match
 are followed at once, so the time is at most the text times the pattern, whatever either holds.

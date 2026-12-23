@@ -60,7 +60,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("It needs a folder: open it from the launcher, or give it one")
 	}
 	g_messages_seen = start.messages.popped
-	list_read("")
+	at, begin := 0, ""
+	for word in ipc.arg_next(&at) {
+		begin = word // behind the folder there can be the name of a note, as from the launcher
+	}
+	list_read(begin)
 	has_focus := true
 	look_us: u64
 	for {

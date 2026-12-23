@@ -4,7 +4,7 @@ import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:opener"
 import "lib:ui"
 
 ENTRIES_MOST :: 4096
@@ -237,15 +237,10 @@ folder_leave :: proc "contextless" () {
 }
 
 file_open :: proc "contextless" (path: string) {
-	switch {
-	case fmt.ends_fold(path, ".png") || fmt.ends_fold(path, ".jpg") || fmt.ends_fold(path, ".jpeg"):
-		program_start("view", path)
-	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav") || fmt.ends_fold(path, ".mkv"): program_start("play", path)
-	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
-	case fmt.ends_fold(path, ".pdf") || fmt.ends_fold(path, ".epub"), fmt.ends_fold(path, ".md") || fmt.ends_fold(path, ".txt"):
-		program_start("read", path)
-	case fmt.ends_fold(path, ".zip"):                                 archive_open(path)
-	case:                                                             program_start("edit", path)
+	if fmt.ends_fold(path, ".zip") {
+		archive_open(path)
+	} else {
+		program_start(opener.app_for(path), path)
 	}
 }
 
@@ -293,40 +288,10 @@ picked_edit :: proc "contextless" () {
 	}
 }
 
-// Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
-// folder, as `doom` does for saved games and `view` for the next picture, gets the one that the file is in.
+// Opens an app with a file or folder in the one that is shown, or in another that was given.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
-	entry := tool.app_find(program)
-	grants := entry.grants - {.Clipboard} // which we do not have ourselves
-	ipc.run_begin(grants if app.g_sound != nil else grants - {.Audio})
-	ipc.run_add(program)
-	files := &app.g_folders[at].files
-	fits := ipc.run_give(files, path, folder, entry.reads)
-	if len(entry.args) > 1 && entry.args[1].type == .Folder {
-		slash := len(path)
-		for slash > 0 && path[slash - 1] != '/' {
-			slash -= 1
-		}
-		fits &&= ipc.run_give(files, path[:max(slash - 1, 0)], true)
-	}
-	if entry.makes != "" {
-		first: ^app.Folder
-		for &f in app.g_folders[:app.g_folder_count] {
-			if f.writable && f.root_count == 0 && (first == nil || f.volume < first.volume) {
-				first = &f
-			}
-		}
-		fits &&= first == nil || ipc.run_give_made(&first.files, entry.makes)
-	}
-	if !fits {
-		message_set("The path is too long")
-		return
-	}
-	ipc.run_end()
-	if error := ipc.request(.Run); error != .None {
-		// The general words for .Refused are about files.
-		why := "not allowed to start programs (run --launch)" if error == .Refused else ipc.fs_error_text(error)
-		message_set("Cannot start ", program, ": ", why)
+	if wrong := opener.start(program, &app.g_folders[at].files, path, folder); wrong != "" {
+		message_set(wrong)
 	}
 }
 

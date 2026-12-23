@@ -442,6 +442,11 @@ launcher_response :: proc "contextless" (text: string) {
 			}
 			window_go(g_capture.shared.window) // a second one would get no pictures
 		}
+	case "copy": // a result
+		@(static) clip: ipc.Clip
+		clip.count = u32(copy(clip.bytes[:], rest))
+		clip_add(&clip)
+		tell("Copied", rest, false)
 	case "window":
 		id, _ := fmt.read_u64(rest)
 		window_go(u32(id))

@@ -234,8 +234,8 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		paths += 1
 	}
 	verb := reader.entry
-	if next := tool.arg_at(verb, reader.operands); next != nil && next.type == .Output_Folder && !g_folder_missing {
-		run_path("", .Output_Folder) or_return // the current one
+	if next := tool.arg_at(verb, reader.operands); next != nil && next.count == .Optional && tool.is_folder(next.type) && tool.is_given(next^) && !g_folder_missing {
+		run_path("", next.type, read_only = next.type == .Folder) or_return // the current one
 	}
 	// Whoever is fed nothing by name can still read the pipe, if there is one.
 	waits := paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given

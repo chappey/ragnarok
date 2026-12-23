@@ -111,6 +111,7 @@ App :: struct {
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
 	cells:   [2]u16, // enough for its window, in characters. It floats then. Services 5.18
+	finds:   bool, // the first volume that can be written as well, for what the user looks for there
 	keeps:   string, // a folder that it can write to, on one volume
 	screen:  bool, // no window: it gets a picture of the screen
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
@@ -121,7 +122,7 @@ App :: struct {
 APPS := [ipc.App]App {
 	.Terminal   = {name = "terminal", kind = .Terminal},
 	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
-	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
+	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch, .Audio}, folders = true, folder = "programs", overlay = true, finds = true},
 	.Monitor    = {name = "monitor", kind = .Program, grants = {.Telemetry}},
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {name = "mines", kind = .Program},
@@ -185,6 +186,14 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	}
 	if app.chooses {
 		chooser_connect(number) or_return
+	}
+	if app.finds {
+		for v, i in g_volumes {
+			if v.state == .Ready && v.writable {
+				volume_link(number, i) or_return
+				break
+			}
+		}
 	}
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return

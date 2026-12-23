@@ -139,15 +139,16 @@ option :: proc "contextless" (name: string) -> (value: Word, given: bool) {
 // Marks the options of a word, and returns where a value in the next word goes.
 @(private)
 option_take :: proc "contextless" (word: string) -> (value: ^Word) {
+	is_long := word[1] == '-' || (len(word) > 2 && flag_find(g_entry, word[1:]) != nil)
 	for f, i in g_entry.flags[:min(len(g_entry.flags), len(g_options))] {
 		o := &g_options[i]
 		if len(f.name) > 1 {
-			if word[2:] == f.name && word[1] == '-' {
+			if is_long && word[2 if word[1] == '-' else 1:] == f.name {
 				o.given, value = true, &o.word
 			}
 			continue
 		}
-		if word[1] == '-' {
+		if is_long {
 			continue
 		}
 		if f.name == "n" && is_count(g_entry, word) {

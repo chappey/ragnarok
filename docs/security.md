@@ -35,7 +35,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 |---|---|
 | `terminal` | All volumes, network, sound, telemetry, clipboard, `Launch`, `Wallpaper` |
 | `files` | All volumes, sound, `Launch` |
-| `launcher` | `programs/` on each volume, `Launch` |
+| `launcher` | `programs/` on each volume, the first writable volume to look for files and pass them on, audio to pass on, `Launch` |
 | `monitor` | Telemetry |
 | `settings` | `settings.ini` on one volume, read-only `wallpapers/` on each, sound with the volume of all, telemetry, `Power`, a network connection that only tells its status |
 | `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |

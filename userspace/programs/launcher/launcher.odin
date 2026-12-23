@@ -1,4 +1,5 @@
 // A chooser for the programs, the open windows and the power actions, filtered by typing.
+// What begins with = is a sum, with / a file, and with @ a note: search.odin.
 // It starts what is in the folders it was given. For all else its exit status says what was chosen.
 // With the argument "wallpapers" those folders have pictures instead, and one of them goes behind the windows.
 package launcher
@@ -78,10 +79,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				view_draw()
 			}
 		}
-		if due || idle { // waking for nothing may mean a new size
+		due |= files_step()
+		looks := g_walking && search() == .Files
+		if due || (idle && !looks) { // waking for nothing may mean a new size
 			view_draw()
 		}
-		app.wait()
+		app.wait(ipc.now_us() if looks else 0)
 	}
 }
 
@@ -103,6 +106,9 @@ apps_read :: proc "contextless" () {
 	endings := PICTURE_ENDINGS[:] if g_wallpapers else PROGRAM_ENDINGS[:]
 	for index in 0 ..< app.g_folder_count {
 		folder := &app.g_folders[index]
+		if folder.root_count == 0 { // the one that is looked through for files
+			continue
+		}
 		if ipc.fs_call(&folder.files, .Open) != .None {
 			continue
 		}
@@ -166,6 +172,10 @@ args_read :: proc "contextless" () {
 matches_find :: proc "contextless" () {
 	query := ui.field_text(&g_query)
 	g_list, g_found = {}, 0
+	if search() != .None {
+		search_find()
+		return
+	}
 	if has_sections() {
 		for category in tool.Category {
 			titled := false
@@ -205,6 +215,7 @@ Rank :: enum {
 	Other_Begins, // what kind it is, or what it does
 	Name_Has,
 	Other_Has,
+	Name_Spread, // its letters are in the name, in that order
 	None,
 }
 
@@ -221,6 +232,15 @@ item_rank :: proc "contextless" (item: ^Item, query: string) -> Rank {
 	case name > 0:                    return .Name_Has
 	case category > 0 || about > 0:   return .Other_Has
 	}
+	at := 0
+	for c in transmute([]u8)item_name(item) {
+		if at < len(query) && fmt.lower(c) == fmt.lower(query[at]) {
+			at += 1
+		}
+	}
+	if at == len(query) && item.tab == .Apps {
+		return .Name_Spread
+	}
 	return .None
 }
 
@@ -230,7 +250,7 @@ has_sections :: proc "contextless" () -> bool {
 }
 
 is_header :: proc "contextless" (row: int) -> bool {
-	return row < g_list.count && g_matches[row] >= HEADER
+	return search() == .None && row < g_list.count && g_matches[row] >= HEADER
 }
 
 // Goes on from the title of a category, which cannot be picked. Below each there is an app.
@@ -271,6 +291,12 @@ tab_show :: proc "contextless" (tab: Tab) {
 }
 
 choose :: proc "contextless" () {
+	if search() != .None {
+		if search_choose() {
+			ipc.exit()
+		}
+		return
+	}
 	if g_list.picked >= g_list.count || is_header(g_list.picked) {
 		return
 	}
@@ -323,7 +349,9 @@ view_draw :: proc "contextless" () {
 	draw.split_top(&area, theme.GAP_OUT)
 	status := ui.status_bar(&g_ui, &area)
 
-	if g_list.count == 0 {
+	if g_list.count == 0 && search() != .None {
+		search_empty(area)
+	} else if g_list.count == 0 {
 		empty := area
 		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG or JPEG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
 	}
@@ -336,7 +364,9 @@ view_draw :: proc "contextless" () {
 		header_leave(1) // the wheel can lead to one too
 	}
 	for row, index in ui.list_row(&rows) {
-		if is_header(index) {
+		if search() != .None {
+			search_draw(row, index)
+		} else if is_header(index) {
 			draw.fill(g_ui.surface, {area.x, row.y, row.x + row.w - area.x, row.h}, theme.BG) // no light under the pointer
 			ui.label(&g_ui, row, tool.category_names[tool.Category(g_matches[index] - HEADER)], theme.ACCENT)
 		} else {
@@ -381,6 +411,10 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (tab: Tab) {
 	wrong := g_wrong if g_wrong != "" else string(app.g_trouble[:app.g_trouble_count])
 	if wrong != "" {
 		ui.label(&g_ui, r, wrong, theme.ERR)
+		return
+	}
+	if search() != .None {
+		search_status(r)
 		return
 	}
 	count: ui.Phrase

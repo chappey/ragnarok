@@ -1,4 +1,5 @@
-package calc
+#+vet !unused-procedures
+package lib_calc
 
 import "lib:fmt"
 import "lib:math"
@@ -404,4 +405,23 @@ decimal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 		}
 	}
 	return number_check(p, number_from_decimal(digits, exponent), at)
+}
+
+error_text :: proc "contextless" (error: Error) -> string {
+	switch error {
+	case .None:           return ""
+	case .Too_Long:       return "Too long"
+	case .Too_Deep:       return "Too many inside of each other"
+	case .Unfinished:     return "Something is missing here"
+	case .Unexpected:     return "This cannot stand here"
+	case .Unclosed:       return "This is never closed"
+	case .Unknown_Name:   return "Unknown name"
+	case .No_Argument:    return "A ( has to follow"
+	case .Fraction:       return "Only whole numbers here"
+	case .Too_Large:      return "Too large"
+	case .Zero_Division:  return "Division by zero"
+	case .Not_Real:       return "No real number"
+	case .Negative_Shift: return "Shift by less than 0"
+	}
+	return ""
 }

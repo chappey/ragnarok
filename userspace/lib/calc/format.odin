@@ -1,4 +1,5 @@
-package calc
+#+vet !unused-procedures
+package lib_calc
 
 import "base:intrinsics"
 import "lib:fmt"

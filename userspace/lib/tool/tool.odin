@@ -38,7 +38,7 @@ Arg :: struct {
 }
 
 Flag :: struct {
-	name:   string, // behind one dash if it is a letter, else behind two
+	name:   string, // behind one dash if it is a letter, else behind two, or one
 	about:  string,
 	value:  string, // the name of what has to follow, if anything
 	type:   Type, // of that. A stream tool is given every file that it names
@@ -266,8 +266,8 @@ word_read :: proc "contextless" (r: ^Reader, word: string) -> (kind: Word_Kind, 
 
 @(private)
 option_read :: proc "contextless" (r: ^Reader, word: string) -> Word_Kind {
-	if word[1] == '-' {
-		flag := flag_find(r.entry, word[2:])
+	if name := word[2 if word[1] == '-' else 1:]; word[1] == '-' || (len(name) > 1 && flag_find(r.entry, name) != nil) {
+		flag := flag_find(r.entry, name)
 		if flag == nil || len(flag.name) == 1 {
 			return .Unknown
 		}
