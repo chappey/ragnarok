@@ -21,22 +21,22 @@ Wave :: struct {
 	next:           u64, // the sample that wave_next begins with
 }
 
-wave_open :: proc "contextless" (w: ^Wave, size: u64) -> (wrong: string) {
+wave_open :: proc "contextless" (w: ^Wave, t: ^Track, size: u64) -> (wrong: string) {
 	w^ = {}
 	head: [40]u8
-	if source_read(0, head[:12]) < 12 || string(head[8:12]) != "WAVE" {
+	if source_read(t, 0, head[:12]) < 12 || string(head[8:12]) != "WAVE" {
 		return "This is not a WAV file"
 	}
 	at := u64(12)
 	for _ in 0 ..< CHUNKS_MOST {
-		if source_read(at, head[:8]) < 8 {
+		if source_read(t, at, head[:8]) < 8 {
 			break
 		}
 		name, bytes := (^[4]u8)(&head[0])^, u64(intrinsics.unaligned_load((^u32le)(&head[4])))
 		at += 8
 		switch string(name[:]) {
 		case "fmt ":
-			if there := source_read(at, head[:min(bytes, len(head))]); !format_read(w, head[:there]) {
+			if there := source_read(t, at, head[:min(bytes, len(head))]); !format_read(w, head[:there]) {
 				return "Only PCM of 8 to 32 bits, with up to eight channels"
 			}
 		case "data":
@@ -80,7 +80,7 @@ format_read :: proc "contextless" (w: ^Wave, f: []u8) -> bool {
 }
 
 // Puts the next samples where a block of FLAC would be, and returns how many; 0 at the end.
-wave_next :: proc "contextless" (w: ^Wave) -> int {
+wave_next :: proc "contextless" (w: ^Wave, t: ^Track) -> int {
 	@(static) data: [ipc.FILE_BYTES]u8
 	bytes := w.depth / 8
 	frame := bytes * w.channels
@@ -88,7 +88,7 @@ wave_next :: proc "contextless" (w: ^Wave) -> int {
 	if count == 0 {
 		return 0
 	}
-	count = source_read(w.place + w.next * u64(frame), data[:count * frame]) / frame
+	count = source_read(t, w.place + w.next * u64(frame), data[:count * frame]) / frame
 	for channel in 0 ..< w.channels {
 		to := g_samples[channel * WAVE_BLOCK:][:count]
 		for &sample, i in to {

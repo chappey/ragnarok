@@ -8,21 +8,22 @@ INPUT_BYTES :: 128 * 1024 // our choice: two chunks of a file
 
 // Fills `into` with what is in the file from `offset` on, and returns how much that was: less than there is
 // room for if it likes, and nothing only at the end or if the file cannot be read.
-Read :: #type proc "contextless" (offset: u64, into: []u8) -> int
+Read :: #type proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> int
 
 @(private)
 Input :: struct {
-	read:   Read,
-	base:   u64, // where `bytes` begins in the file
-	count:  int, // of them
-	at:     int, // the next one that is not in `word`
-	word:   u64, // the next bits, at its top. Below those that count, it may have some that follow them
-	bits:   uint, // of `word` that count
-	summed: int, // `crc` has the bytes of the frame up to here
-	crc:    u16,
-	over:   bool, // something was taken that is not there
-	end:    u64, // nothing is read behind this, so that a damaged frame does not take forever
-	bytes:  [INPUT_BYTES]u8,
+	read:     Read,
+	user_ptr: rawptr,
+	base:     u64, // where `bytes` begins in the file
+	count:    int, // of them
+	at:       int, // the next one that is not in `word`
+	word:     u64, // the next bits, at its top. Below those that count, it may have some that follow them
+	bits:     uint, // of `word` that count
+	summed:   int, // `crc` has the bytes of the frame up to here
+	crc:      u16,
+	over:     bool, // something was taken that is not there
+	end:      u64, // nothing is read behind this, so that a damaged frame does not take forever
+	bytes:    [INPUT_BYTES]u8,
 }
 
 // CRC-8 with x^8 + x^2 + x + 1, and CRC-16 with x^16 + x^15 + x^2 + 1. RFC 9639, 9.1.8 and 9.3
@@ -78,7 +79,7 @@ input_more :: proc "contextless" (f: ^Input, from: int) -> bool {
 	f.count -= from
 	f.at -= from
 	f.summed -= from
-	count := clamp(f.read(f.base + u64(f.count), f.bytes[f.count:]), 0, len(f.bytes) - f.count)
+	count := clamp(f.read(f.user_ptr, f.base + u64(f.count), f.bytes[f.count:]), 0, len(f.bytes) - f.count)
 	f.count += count
 	return count > 0
 }

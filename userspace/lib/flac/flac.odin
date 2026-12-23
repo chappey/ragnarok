@@ -59,41 +59,55 @@ channel_samples :: proc "contextless" (d: ^Decoder, channel: int) -> []i64 {
 	return d.samples[channel * d.block_most:][:d.block_most]
 }
 
-// Reads all that is in front of the frames. `wrong` says why the file is of no use. RFC 9639, 8
-open :: proc "contextless" (d: ^Decoder, read: Read, size: u64, samples: []i64) -> (wrong: string) {
+Error :: enum u8 {
+	None,
+	Not_Flac,
+	Cut_Off,
+	Damaged, // what is in front of the sound
+}
+
+error_text :: proc "contextless" (error: Error) -> string {
+	@(static, rodata) texts := [Error]string {
+		.None     = "",
+		.Not_Flac = "This is not a FLAC file",
+		.Cut_Off  = "The file ends before any sound",
+		.Damaged  = "The start of the file is damaged",
+	}
+	return texts[error]
+}
+
+// Reads all that is in front of the frames. RFC 9639, 8
+open :: proc "contextless" (d: ^Decoder, read: Read, user_ptr: rawptr, size: u64, samples: ^[SAMPLES_MOST]i64) -> Error {
 	crc_begin()
 	// Field by field, as the input is large.
 	f := &d.input
-	f.read, f.base, f.count = read, 0, 0
+	f.read, f.user_ptr, f.base, f.count = read, user_ptr, 0, 0
 	d.rate, d.channels, d.depth, d.total = 0, 0, 0, 0
 	d.title.count, d.artist.count, d.album.count = 0, 0, 0
-	d.samples, d.sample, d.size, d.lost = samples, 0, size, false
+	d.samples, d.sample, d.size, d.lost = samples[:], 0, size, false
 	d.seeks, d.seek_count, d.number = 0, 0, 0
 
 	input_seek(f, 0)
 	if string(input_look(f, 4)) != "fLaC" {
-		return "This is not a FLAC file"
+		return .Not_Flac
 	}
 	place := u64(4)
 	for block := 0; ; block += 1 {
 		input_seek(f, place)
 		head := input_look(f, 4)
 		if len(head) < 4 || block == METADATA_MOST {
-			return "The file ends before any sound"
+			return .Cut_Off
 		}
 		type, last := head[0] & 0x7F, head[0] & 0x80 != 0
 		bytes := u64(head[1]) << 16 | u64(head[2]) << 8 | u64(head[3])
 		place += 4
 		if (type == 0) != (block == 0) || type == 127 {
-			return "The start of the file is damaged"
+			return .Damaged
 		}
 		switch type {
 		case 0:
 			if bytes < 34 || !streaminfo_read(d, place) {
-				return "The start of the file is damaged"
-			}
-			if len(samples) < d.channels * d.block_most {
-				return "The blocks of the file are too large"
+				return .Damaged
 			}
 		case 3: d.seeks, d.seek_count = place, bytes / SEEK_POINT_BYTES
 		case 4: comments_read(d, place, place + bytes)
@@ -109,7 +123,7 @@ open :: proc "contextless" (d: ^Decoder, read: Read, size: u64, samples: []i64) 
 		d.number = first.sample
 	}
 	input_seek(f, place)
-	return ""
+	return .None
 }
 
 // RFC 9639, 8.2

@@ -38,11 +38,12 @@ file_of :: proc "contextless" (t: ^Track) -> ^ipc.Files {
 
 // What there is of the current file from there on. A service that had to start again has forgotten what was
 // open, so this asks twice.
-source_read :: proc "contextless" (offset: u64, into: []u8) -> int {
-	f := file_of(g_source.track)
+source_read :: proc "contextless" (track: rawptr, offset: u64, into: []u8) -> int {
+	t := (^Track)(track)
+	f := file_of(t)
 	count := min(len(into), ipc.FILE_BYTES)
 	data, error := ipc.fs_read(f, offset, count)
-	if error != .None && ipc.fs_call(f, .Open, path_of(g_source.track)) == .None {
+	if error != .None && ipc.fs_call(f, .Open, path_of(t)) == .None {
 		data, error = ipc.fs_read(f, offset, count)
 	}
 	if error != .None {
@@ -63,10 +64,10 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	}
 	size := f.channel.size
 	head: [4]u8
-	source_read(0, head[:])
+	source_read(t, 0, head[:])
 	if string(head[:]) == "RIFF" {
 		s.format = .Wave
-		if wrong = wave_open(&s.wave, size); wrong != "" {
+		if wrong = wave_open(&s.wave, t, size); wrong != "" {
 			return
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
@@ -74,8 +75,8 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	} else {
 		s.format = .Flac
 		d := &s.decoder
-		if wrong = flac.open(d, source_read, size, g_samples[:]); wrong != "" {
-			return
+		if error := flac.open(d, source_read, t, size, &g_samples); error != .None {
+			return flac.error_text(error)
 		}
 		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, d.depth, d.total
 		s.stride = len(flac.channel_samples(d, 0))
@@ -121,7 +122,7 @@ block_next :: proc "contextless" () -> bool {
 	s := &g_source
 	s.at = 0
 	if s.format == .Wave {
-		s.count = wave_next(&s.wave)
+		s.count = wave_next(&s.wave, s.track)
 		s.ended = s.count == 0
 		return !s.ended
 	}
