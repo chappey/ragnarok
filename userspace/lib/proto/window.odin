@@ -15,6 +15,7 @@ Event_Kind :: enum u8 {
 	Button, // `code` is its number, x and y where the pointer is
 	Motion, // to where the pointer is now
 	Wheel, // y lines up
+	Focus, // the keys come here from now on
 	Blur, // the keys go elsewhere now, so none is down any more
 	Close, // the user asks for the end
 	Paste, // the user gives the text in `clip`

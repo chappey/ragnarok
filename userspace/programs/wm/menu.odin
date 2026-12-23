@@ -77,6 +77,7 @@ menu_rows :: proc "contextless" () -> int {
 }
 
 menu_show :: proc "contextless" (menu: Menu) {
+	focus_leave()
 	g_menu = menu
 	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds}
 	h := menu_height(max(menu_rows(), 1) + 1)
@@ -89,6 +90,7 @@ menu_close :: proc "contextless" () {
 	if g_menu != .None {
 		g_menu = .None
 		dirty_add(g_menu_rect)
+		focus_enter()
 	}
 }
 

@@ -434,6 +434,10 @@ focus_leave :: proc "contextless" () {
 }
 
 focus_enter :: proc "contextless" () {
+	if g_menu != .None { // it has the keys until it closes
+		return
+	}
+	send(key_window(), {kind = .Focus})
 	for i in u8(0) ..< 8 {
 		if g_typing.modifiers & (1 << i) != 0 {
 			send(key_window(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})

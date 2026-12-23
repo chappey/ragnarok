@@ -48,7 +48,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 ## 5 Windows: `wm`
 
 - **5.1** A program like any other that has the screen and all keys and mouse events. The kernel knows nothing of tiles or focus.
-- **5.2** Each program shares a `Window` with it, with a picture behind. The program draws at the size it was told, says which rows are new and wakes it. The window manager writes events into it. Sizes are cut to what there is.
+- **5.2** Each program shares a `Window` with it, with a picture behind. The program draws at the size it was told, says which rows are new and wakes it. The window manager writes events into it. Sizes are cut to what there is. `Focus` and `Blur` say when the keys come and go, also while a menu has them. After a `Blur` no key is down, and after a `Focus` come the modifiers that are.
 - **5.3** Tiles after Hyprland. A new window takes half of the focused one, split along its longer side; the split stays as it is until it is turned. Ten workspaces, each a tree. The focus follows the mouse.
 - **5.4** All keys are with Super:
 
