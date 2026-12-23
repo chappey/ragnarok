@@ -209,7 +209,15 @@ window_show :: proc "contextless" (top, end: int) {
 }
 
 window_title :: proc "contextless" (text: string) {
-	g_window.title_count = u32(copy(g_window.title[:], text))
+	w := g_window
+	count := 0
+	for character in text { // the window manager shows no others
+		if count < len(w.title) {
+			w.title[count] = u8(character) if character >= ' ' && character <= '~' else '?'
+			count += 1
+		}
+	}
+	w.title_count = u32(count)
 }
 
 // Offers text to the clipboard.
