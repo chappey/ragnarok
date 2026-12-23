@@ -57,7 +57,7 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 				found = true
 			}
 		}
-		if p.kind == .Wm || p.kind == .Bridge { // or the program behind a window
+		if .Stop_Windows in p.grants { // or the program behind a window
 			for &link in g_links {
 				if link.id == id && link.service == .Window {
 					program_stop(link.client)
@@ -67,12 +67,12 @@ request_handle :: proc "contextless" (number: int, r: ^proto.Request) -> proto.F
 		}
 		return .None if found else .Not_Found
 	case .Clock:
-		if p.kind != .Net {
+		if .Clock not_in p.grants {
 			return .Refused
 		}
 		return clock_set(intrinsics.volatile_load(&p.start.unix_start))
 	case .Reboot, .Halt: // the user, in a menu or at a prompt
-		if p.kind != .Wm && p.kind != .Terminal {
+		if .Power not_in p.grants {
 			return .Refused
 		}
 		system_call(.Reboot if op == .Reboot else .Halt)
@@ -148,7 +148,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 
 // What a program can pass on. Security 3.4
 flags_held :: proc "contextless" (number: int) -> proto.Run_Flags {
-	held := g_programs[number].grants + {.Pipes, .Read_Only} // those only lead to whoever asks, or take away
+	held := g_programs[number].grants - NEVER_PASSED + {.Pipes, .Read_Only} // those only lead to whoever asks, or take away
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
 			#partial switch link.service {

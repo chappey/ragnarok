@@ -107,10 +107,10 @@ Init_Op :: enum u32 {
 	Ready, // from a service that has looked at its volume: `error` says if it can serve it
 	Run, // start the programs in `text`, up to STAGES_MOST. The response is `id`
 	App, // from the wm: open the App `id`, with the arguments in `text`. The response is `id`
-	Stop, // end the program `id` that the caller started, or, from the wm or bridge, that has window `id`
-	Reboot,
+	Stop, // end the program `id` that the caller started, or, with Stop_Windows, that has window `id`
+	Reboot, // with Power, and so is Halt
 	Halt,
-	Clock, // from the network service: the machine was started at `unix_start` of its Start
+	Clock, // with Clock: the machine was started at `unix_start` of the caller's Start
 }
 
 // What the wm can open. init knows what each of them gets.
@@ -137,6 +137,10 @@ Run_Flag :: enum u32 {
 	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
 	Screen, // a picture of all that is on the screen
 	Read_Only, // nothing more: it cannot change the files that it is given, even if the caller can
+	// From init to programs of the system, and never in a Run: nobody can pass these on. Security 3.14
+	Stop_Windows, // it can end the program behind any window
+	Clock, // it says what time it is
+	Power, // it can restart the machine and power it off
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 

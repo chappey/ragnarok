@@ -49,8 +49,11 @@ Program :: struct {
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
-TERMINAL_GRANTS :: proto.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper}
-BRIDGE_GRANTS   :: proto.Run_Flags{.Telemetry, .Launch, .Screen}
+TERMINAL_GRANTS :: proto.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power}
+BRIDGE_GRANTS   :: proto.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows}
+WM_GRANTS       :: proto.Run_Flags{.Stop_Windows, .Power}
+NET_GRANTS      :: proto.Run_Flags{.Clock}
+NEVER_PASSED    :: proto.Run_Flags{.Stop_Windows, .Clock, .Power} // on to another program. Security 3.14
 
 s: ^proto.System
 g_telemetry: ^proto.Telemetry
@@ -397,9 +400,12 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
 	#partial switch p.kind {
 	case .Volume: hardware_connect(number, .Block, s.block[p.volume]) or_return
-	case .Net:    hardware_connect(number, .Card, s.net) or_return
+	case .Net:
+		p.grants = NET_GRANTS
+		hardware_connect(number, .Card, s.net) or_return
 	case .Audio:  hardware_connect(number, .Speaker, s.audio) or_return
 	case .Wm:
+		p.grants = WM_GRANTS
 		font_grant(number) or_return
 		telemetry_grant(number) or_return
 		hardware_connect(number, .Display, s.display) or_return
