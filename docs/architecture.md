@@ -32,26 +32,13 @@ Not goals: POSIX compatibility, a scripting language, BIOS boot, 32-bit code, an
 | Host | Whoever runs the machine can attach a channel and drive it with lines of JSON: tools, windows, pictures of the screen. Without it nothing listens |
 | Programs | Isolated, in Ring 3, loaded from `/PROGRAMS/` on the boot volume by `init`, which is in the kernel's image with the FAT32 reader. A service that crashes starts again and keeps its clients |
 
-The boot order is in `efi_main` (`kernel/main.odin`) and ends by starting `init` and handling its requests (`kernel/hardware.odin`).
+The boot order is in `efi_main` and `kernel_main` (`kernel/main.odin`) and ends by starting `init` and handling its requests (`kernel/hardware.odin`).
 
 **The kernel writes only to partitions of its own type** (Drivers 13), which no other system makes.
 
 **Time comes from the TSC, never from counting interrupts.** There is no steady tick: a core with nothing to do sleeps until a device or its own alarm wakes it.
 
-**An interrupt only wakes a thread.** The thread then looks at the device itself, so handlers share no data with it.
-
-## Roadmap
-
-In order. Each step leaves a kernel that boots.
-
-1. **Memory.** Done. Our own page tables: all of physical memory, no-execute and read-only mappings, write-combining for the framebuffer, a guard page under every stack. SMEP, SMAP and UMIP on.
-2. **Interrupts.** Done. ACPI MADT and MCFG, x2APIC, IOAPIC, MSI-X, and PCI Express configuration space. The PIC, the PIT and port-based PCI access are gone.
-3. **Cores.** Done. Start every core, per-core data, ranked locks, a preemptive scheduler.
-4. **Isolation.** Done. Programs in Ring 3 with an address space each, eleven system calls, and handles instead of pointers across the boundary.
-5. **Drivers on interrupts.** Done. NVMe with a queue per core, USB storage, HID reports, and USB devices that come and go.
-6. **Desktop.** Done. A compositor with tiles, a text editor, a filesystem with writes.
-7. **Beyond.** HD Audio, the network on a virtio card and the IOMMU are done.
-8. **Living userspace.** Done. Everything but hardware runs in Ring 3 and comes from the disk.
+**An interrupt of a device only wakes a thread.** The thread then looks at the device itself, so handlers share no data with it.
 
 Accelerated graphics and Wi-Fi each need a very large driver and vendor firmware. They are left out on purpose, not forgotten.
 
@@ -96,7 +83,7 @@ A package imports only packages above it in this table, by the name of the colle
 Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 
 - `userspace/programs/` holds one program in each folder.
-- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other. The kernel imports the types and limits of these two and nothing else from here.
+- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other. The kernel imports the types and limits of these two and one procedure, `proto.event_push`, and nothing else from here.
 
 | Program or library | Does | Follows |
 |---|---|---|
@@ -115,7 +102,7 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `bridge` | Drives the machine for its host, if there is a channel to it | RFC 8259 |
 | `tools` | `grep`, `sed`, `diff`, `gzip`, `zip` and others, from bytes to bytes | POSIX, loosely |
 | `lib:pattern` | Regular expressions | POSIX |
-| `lib:crypto` | Hashes, ciphers, public keys, ML-KEM and certificates, for `net`; signatures, for `init` | FIPS and RFCs |
+| `lib:crypto` | Hashes, ciphers, public keys, ML-KEM and certificates, most of them for `net`; signatures, for `init` | FIPS and RFCs |
 | `lib:manifest` | The signed list of the files of the system | |
 | `lib:image` | Pictures, read and written | PNG |
 | `lib:flac` | FLAC, and sound of any rate to that of the card | RFC 9639 |
@@ -130,13 +117,15 @@ Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 | `lib:tool` | The registry of all tools and apps | |
 | `lib:line` | Editing a line of text, and its history | |
 | `lib:keys` | Keys to text | HID Usage Tables |
+| `lib:fmt` | Numbers and UTF-8 to bytes and back, and names without regard to case | Unicode, chapter 3 |
+| `lib:time` | Seconds since 1970 to a date and back | |
 
 ### Tools and apps
 
 What a user can start is one of two things, and never something in between.
 
 - **A tool** does one job and ends: `ls`, `grep`, `wget`, `mem`. It has no window and asks no questions, and what it prints is plain text without any control codes, so the same words give the same result to a person, to the next tool in a line, and to a program that drives the system from outside.
-- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`.
+- **An app** has a window and a person in front of it: `terminal`, `edit`, `files`, `launcher`, `sysmon`, `imgview`, `play`. Many are driven by keys and look like text, but they are never part of a line with `|` or `>`. A terminal opens one by its name, as in `edit notes.txt`, except for `launcher`, which belongs to the window manager.
 
 Both are described in one place, `lib:tool`: name, summary, arguments, options, and what each has to be given. Help, completion, the check of what was typed and the launcher read that table, and so does whatever describes the system to others. A tool without an entry does not exist, and an entry without a tool does not compile. The rules are in [services.md](services.md), section 22.
 
@@ -144,7 +133,7 @@ What drivers and the packages above them owe each other is in [drivers.md](drive
 
 Rules that keep a package independent:
 
-- Drivers never import each other. They meet in `block`, `input`, `usb` or `audio`, which own the shared types.
+- Drivers never import each other. They meet in `block`, `input`, `usb` or `audio`, which own the shared types, or `kernel` joins them.
 - The first file of a package states its specification, what it owns, and the procedures others may call. Everything else is `@(private)`.
 - Structures and registers that a specification lays out go in `spec.odin`, with their citations and `#assert`s and no logic.
 - Only `memory` hands out memory, and only `arch` and `lib:sys` hold assembly. The exceptions are single instructions: AES and its multiplication in `lib:crypto/cipher`, and RDRAND in `net`.
@@ -155,6 +144,6 @@ The kernel uses neither `core` nor `vendor`, so `dsa` holds the few data structu
 
 ## The host program
 
-`meta/` is the only harness; there are no scripts. On Windows it assembles and links with the NASM and LLD that ship with Odin, writes the GPT and FAT32 image itself, and drives QEMU.
+`meta/` is the only harness; there are no build scripts. On Windows it assembles and links with the NASM and LLD that ship with Odin. It signs the files of the system, writes the GPT, FAT32 and exFAT images itself, drives QEMU, and talks to the bridge.
 
 What differs between build hosts lives in `host_windows.odin` and `host_linux.odin`. The Linux file compiles but has not been tried on a machine.

@@ -9,15 +9,16 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **1.3** A program has one event of its own and waits for nothing else, except for hardware. So whenever it wakes, it looks at everything.
 - **1.4** Where two sides take turns, a `Turn` says whose it is. Where one side writes and the other reads, each has a count that only rises, and an item lies at its count modulo the size.
 - **1.5** Every global is zero or constant at the start, and a service gets its memory again when it starts again. It goes on from the counts that it finds there.
+- **1.6** What several programs work out alike is in a library as well: `lib:fmt` turns numbers and UTF-8 into bytes and back and compares names without regard to case, and `lib:time` turns seconds since 1970 into a date and back.
 
 ## 2 The first program: `init`
 
-- **2.1** It is in the kernel's image, together with `fat`, and starts all others from `/PROGRAMS/` on the volume that is signed for this kernel (section 21). It is the only program that can.
+- **2.1** It is in the kernel's image, together with `fat`, and starts all other programs of the system from `/PROGRAMS/` on the volume that is signed for this kernel (section 21). It is the only program that can.
 - **2.2** The first region of every program is its `Start`: its own event, its arguments, the clock, a queue of messages from `init`, and one request to it. `Connect` brings a region and the event of the other side, `Disconnect` takes that back, and `Ended` tells the fate of a program that this one has started: whether it failed, its last word, and a code. That is 0 unless the program left another one in its `Start`, and never 0 if it failed.
-- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry, the clipboard and what is behind the windows have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal in a window has all of that. The window manager has none of it: it asks `init` for an `App`, one of a few programs that get what a table says.
+- **2.3** A program can reach what it was started with and nothing else: a window and the font, or two pipes. A file, a folder, the network, sound, telemetry, the clipboard, `Launch` and what is behind the windows have to be named in `Run`. Only a program that was given `Launch` can ask for `Run`, and it can pass on only what it has itself (Security 3). A terminal in a window has all of that. The window manager has none of it: it asks `init` for an `App`, one of a few programs that get what a table says.
 - **2.4** Each partition gets a service of its own, `fat` or else `exfat`. Disks can come and go.
 - **2.5** A service that ends starts again, at once or half a second later if it had only just begun. `init` made all connections and still has them, so the new one gets them all and its clients notice nothing. A request that was open fails, as it may have been the reason.
-- **2.6** The window manager is also ended if it takes no event for some seconds.
+- **2.6** The window manager is also ended if it takes no event for some seconds, and a file system if it does not respond to `init` for two minutes.
 - **2.7** If `init` ends, the kernel stops: nobody else could start a program.
 
 ## 3 Files: `fat` and `exfat`
@@ -90,8 +91,8 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **7.2** All are one image. Each stage of a line is a program of its own, started for that line.
 - **7.3** Two neighbours share one pipe: 64 KiB, a count from each side, and the name of the file that is in it. Files go one after another, so each tool can treat them apart. A reader can leave a file early, or want nothing more at all, and the writer then stops.
 - **7.4** The terminal keeps its own counts for the first and the last pipe. A tool that miscounts, crashes or never ends costs its line and nothing else: Control-C stops it, and the file behind `>` stays as it was. A stream only counts as complete if whoever writes it says so, and one that failed or was cut off never does. The next tool then waits for the rest until it is stopped with the line, so `patch` never takes a part of a patch for all of it.
-- **7.5** What differs from Unix: every file has line numbers of its own in `sed`, which also says when an `s` never matched. There is one kind of pattern (16). Text is compared by its bytes.
-- **7.6** Limits: a line of text has at most 1 MiB, and `sort` holds 7 MiB. Both say so when they are reached. `diff` takes 32 MiB and a million lines in both files together, and what one `gunzip` or `unzip` puts out is at most 1 GiB.
+- **7.5** What differs from Unix: every file has line numbers of its own in `sed`, which also says when an `s` never matched. As in GNU `sed`, an empty match right behind another one does not count. There is one kind of pattern (16). Text is compared by its bytes.
+- **7.6** Limits: a line of text has at most 1 MiB, and `sort` and `tail` hold 7 MiB. All say so when they are reached. `diff` takes 32 MiB and a million lines in both files together, and what one `gunzip` or `unzip` puts out is at most 1 GiB.
 - **7.7** Left out: `uniq` is `sort -u`, `tr` is `sed`, `find` is `ls -r | grep`. `awk` and `xargs` would be a language, which this is not.
 - **7.8** `diff <old> <new>` prints a unified diff (26), or nothing if the files are the same. Its code is 1 if they differ and 0 if not, and a difference is no failure, so `diff a b > p` and `diff a b | patch c` work. `patch <file> [patch]` changes one file by one diff. Every place has to be where the diff says and just as it says. If one is not, the message has the line of both, and the file stays as it was. It also stays if the patch breaks off, has something else behind it, or is for several files. The names in the patch mean nothing: the file is the one that was named, and a new one if it is not there and the patch begins with nothing.
 - **7.9** `gzip` and `gunzip` go from bytes to bytes, so the result needs a `>`. Several files become the members of one, which `gunzip` puts together again. The CRC-32 and the length of each are checked. What was printed before an error is no good, and nothing behind `>` is saved then.
@@ -123,7 +124,7 @@ What the programs of the system do, and how programs talk to each other. Code ci
 - **9.7** A selection with the mouse goes to the clipboard once the button is let go. Text that is pasted never ends a line, so nothing runs by itself.
 - **9.8** The prompt is the volume and the current folder, such as `1:/notes> `. Of a path that would take more than half a row only the last folders are shown, behind `../`.
 - **9.9** Tab finishes the word before the cursor, or lists what it could become: a tool or app, an option, or a file or folder of any volume, whichever the registry says can stand there (22). Behind `|` those are the stream tools that read from it, and the files that such a tool is given. A name with a space gets quotes. Names that a US keyboard cannot type are left out.
-- **9.10** The keys in a line are those of readline. The last 256 lines are kept until the terminal closes. Control-R looks back through them for what is typed then, and once more goes further back; Enter runs what was found, Control-G gives up, and any other key edits it. Control-L clears the screen.
+- **9.10** The keys in a line are those of readline. The last 256 lines are kept until the terminal closes. Control-R looks back through them for what is typed then, and once more goes further back; Enter runs what was found, Control-G or Escape gives up, Backspace takes back a character, and any other key edits it. Control-L clears the screen.
 - **9.11** At least 2000 lines can be looked at again, with Shift and Page Up or Page Down and with the wheel, also those from before Control-L. The view stays where it is while more is printed, and any key that types goes back to the end.
 - **9.12** In a window, folders and what `grep` found have a color of their own. The terminal adds it as it draws, by looking for the pattern of the line once more, so no tool knows of it and nothing but plain text gets into a pipe, a file or COM1.
 - **9.13** A program with `Launch` can start `terminal` between two pipes. It then holds what was named for it like any other program, and does one line without a prompt. Its arguments are the files and folders that it was given, `=` in front of each word of the line, `|` between tools, `>` in front of a path to save to, and `<` if the first tool may read what comes through the pipe. What the line prints comes back as the first file of the other pipe, and what a person would be told as the second. A path without a volume begins in the first folder that was given. Tools of the kind `Prompt` and apps are refused.
@@ -151,6 +152,7 @@ sha256_end   :: proc(h: ^Sha256) -> [32]u8
 Sha384, sha384_begin, sha384_add, sha384_end -> [48]u8
 Kind :: enum u8 {Sha256, Sha384}
 digest_bytes :: proc(kind: Kind) -> int
+digest_of    :: proc(kind: Kind, parts: ..[]u8) -> [48]u8 // of all parts, one after another
 hmac         :: proc(kind: Kind, key, data: []u8) -> [48]u8
 hkdf_extract :: proc(kind: Kind, salt, secret: []u8) -> [48]u8
 hkdf_expand  :: proc(kind: Kind, key, info, out: []u8) -> bool
@@ -181,8 +183,7 @@ x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
 x25519_public :: proc(scalar: [32]u8) -> [32]u8
 Curve :: enum u8 {P256, P384}
 ecdsa_verify  :: proc(curve: Curve, public, digest, r, s: []u8) -> bool // public: the point uncompressed, 0x04 first
-Digest :: enum u8 {Sha256, Sha384}
-rsa_verify    :: proc(modulus, exponent: []u8, digest: Digest, value, signature: []u8, pss: bool) -> bool
+rsa_verify    :: proc(modulus, exponent: []u8, digest: hash.Kind, value, signature: []u8, pss: bool) -> bool
 ```
 
 ## 14 Certificates: `userspace/lib/crypto/certificate`
@@ -240,9 +241,9 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 ## 18 Drawing: `userspace/lib/draw`
 
 - **18.1** A `Surface` is memory with 32-bit pixels, `0x00RRGGBB`, and a clip. Everything takes places in the whole surface and draws only what is in the clip. With a pitch of 0 a surface is one row that stands for any: so the window manager puts the screen together row by row with the same calls.
-- **18.2** `fill`, `fill_alpha`, `stroke`, `hline`, `vline`, `rounded_rect`, and `blit`, which copies a part of a picture. No lines at an angle, no curves but round corners, no turning or scaling.
+- **18.2** `fill`, `stroke`, `hline`, `rounded_rect`, and `blit`, which copies a part of a picture. No lines at an angle, no curves but round corners, no turning or scaling.
 - **18.3** Colors are mixed by their light and not by their sRGB numbers. The corners are worked out once for each radius up to 16, from 64 samples of each pixel.
-- **18.4** A `Rect` is cut up by `split_top`, `split_bottom`, `split_left` and `split_right`, which take a part off and leave the rest. A part is never larger than what there is, so a window that is too small gets empty parts and nothing goes wrong.
+- **18.4** A `Rect` is cut up by `split_top`, `split_bottom`, `split_left` and `split_right`, which take a part off and leave the rest. A part is never larger than what there is.
 
 ## 19 Parts of windows: `userspace/lib/ui`
 
@@ -269,7 +270,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 21 The signed system: `userspace/lib/manifest`
 
 - **21.1** `/PROGRAMS/MANIFEST` is one signature, and behind it an entry of 96 bytes for each file of the system: its SHA-256, and its path from the top of the volume. `meta` writes it for all files in `/PROGRAMS/` and the picture in `/WALLPAPERS/`. The key that it is checked with is in `init`, and so in the kernel's image.
-- **21.2** `init` looks at the FAT32 volumes one after another until it finds one whose list is signed for this kernel, and lets go of the others meanwhile. If there is none it says so on COM1 and waits for a disk.
+- **21.2** `init` looks at the FAT32 volumes one after another until it finds one whose list is signed for this kernel, and lets go of the others meanwhile. On COM1 it names each one whose list is not signed for this kernel. If no volume is good, it waits for a disk.
 - **21.3** From that volume it loads only what is in the list, and only if the hash is right. It checks its own copy in memory, so a disk that answers differently the second time gains nothing. What was refused is named on COM1 as long as no terminal is there, and after that the terminal says it.
 - **21.4** The picture is checked in the same way, but `wallpaper` reads it once more through its own connection. A disk that changes it in between can do no more than any other picture (Security 3.10).
 - **21.5** Programs on other volumes are not signed. They get only what they were started with, like all others (Security 3).
@@ -281,7 +282,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.1** A tool has no window and asks nothing. It gets words, and files or bytes, and gives bytes and a word on how it went. An app has a window and a user (Architecture, "Tools and apps"). `tone` and `vol` are tools, for instance, and `play` is an app.
 - **22.2** Each has one entry in the registry: its name, one line on what it does, its arguments with their types and how many there may be, its options with their values, and what whoever runs it has to hold. All of it is constant data, so a program can read it without running anything.
 - **22.3** A tool is one of three kinds. `Stream` is a program between two pipes (7), which works on whatever it is fed. `Builtin` is done by whoever runs the line, with the files, the network and the rest that it holds. `Prompt` changes the terminal it is typed in (`cd`, `help`, `run`, `exit`), and is no use to anybody else.
-- **22.4** What a tool needs is a fact for whoever grants, and not a grant: the registry gives nobody anything. A line can only do what its terminal, or whoever else runs it, holds itself (Security 3.1). The volume of everything and the power switch come with no connection, so only a terminal of the user can do those.
+- **22.4** What a tool needs is a fact for whoever grants, and not a grant: the registry gives nobody anything. A line can only do what its terminal, or whoever else runs it, holds itself (Security 3.1). The volume of everything and the power switch cannot be passed on, so only a terminal of the user can do those.
 - **22.5** An option is one letter behind `-`, of which several can stand together, or a word behind `--`. A value follows as the next word, or joined to its letter. `--` ends the options. If a tool has none, a word with `-` in front is an argument.
 - **22.6** Nothing else keeps a list of names. The terminal has a table from tools to procedures, which the compiler wants complete, and the launcher shows the apps that make sense by themselves.
 - **22.7** What a tool prints is text and nothing else. Colors are the business of the window that shows it (9.12), and never get into a pipe, a file or COM1.
@@ -303,11 +304,11 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **24.3** For each 32 KiB of a response the host sends an empty line, as QEMU drops what it cannot get rid of. If anything else comes instead, or nothing for ten seconds, the rest of that response is dropped, and its line ends there.
 - **24.4** `describe` tells all of this: the methods with an example of each, every tool and app of the registry (22) with its options, arguments and needs, the volumes, and the version.
 - **24.5** `call` runs a line of one to four tools, as lists of words that nobody takes apart. It names what the line is given: `dir` and `file` with whole paths, `net`, `audio` and `telemetry`. A terminal without a window does the line (9.13), so all else is as at the prompt. `stdin` is for a first tool that names no file, and `save` is what `>` is. The result has `ok`, `status` (`done`, `failed`, `timeout` or `refused`), `code` (that of the last tool, such as 1 if `diff` found a difference, and 2 if the line is not `done`), `stdout` with at most 1 MiB, `truncated` if there was more, `stderr`, and `encoding`, which is `base64` if the output is not UTF-8. After `timeout_ms`, or else ten seconds, all programs of the line are stopped.
-- **24.6** `windows` lists what the window manager tells of its windows, in memory that it only writes. `open` starts an app with its arguments, or a program with what is named as for `call`, and returns once it has a window. `stop` ends the program behind a window. `screenshot` is the whole screen as a PNG in base64, from the program behind Super+S.
+- **24.6** `windows` lists what the window manager tells of its windows, in memory that it only writes. `open` starts an app with its arguments, or a program with what is named as for `call`, and returns once it has a window or has ended, or after ten seconds. `stop` ends the program behind a window. `screenshot` is the whole screen as a PNG in base64, from the program behind Super+S.
 - **24.7** Each program it starts is one that `init` starts for it, by the same requests as from a terminal. The bridge itself reads no file, no picture and no packet: it parses JSON and moves bytes.
 - **24.8** `lib:json` follows RFC 8259. A text is checked as a whole before anything is read from it: strict UTF-8, no half of a surrogate pair, at most 32 levels. Values are read where they lie, and names that repeat are left to the caller. Numbers are only read if they are whole and below 2^53, which every implementation agrees on.
-- **24.9** Left out: keys and the mouse, several requests at once, news without a request, and starting programs with `Launch` or the clipboard.
-- **24.10** Any number of machines can run side by side: `odin run meta -- run --ephemeral --headless --rpc=<port>`, each with a port of its own. An ephemeral machine runs what `odin run meta` built last and never builds. All of them read one `build/ragnarok.img`, which no machine writes to. Each sees the same files at its start, an empty disk or that of `--files=<path>`, and what it writes is gone when it ends (Drivers 13.4). `--headless` has no window and no sound, and COM1 at its own input and output, where the line `halt` ends it. While a machine runs, Windows lets nobody replace the image that it runs from, so build before, or after.
+- **24.9** Left out: keys and the mouse, several requests at once, news without a request, and naming `Launch` or the clipboard for a program.
+- **24.10** Any number of machines can run side by side: `odin run meta -- run --ephemeral --headless --rpc=<port>`, each with a port of its own. An ephemeral machine runs what `odin run meta` built last and never builds. What it writes is gone when it ends (Drivers 13.4). `--headless` has no window and no sound, and COM1 at its own input and output, where the line `halt` ends it. While a machine runs, Windows lets nobody replace the image that it runs from, so build before, or after.
 
 ```
 odin run meta
@@ -355,11 +356,11 @@ unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: 
 
 - **27.1** All of RFC 9639 that a file can have: 4 to 32 bits, one to eight channels, any rate, blocks of fixed or changing size, every kind of subframe and residual, and both sums of a frame. Of what is in front of the frames it reads the stream info, the seek table and the first title, artist and album; the rest is skipped. Whole numbers only.
 - **27.2** The caller owns all memory and gives a procedure that reads the file. Nothing in the file is trusted. Every sample is checked against the size that it may have, every count against the block, and a run of zeroes against what fits in 32 bits (RFC 9639, 11).
-- **27.3** A frame that is wrong anywhere is left out as a whole, and the next call looks for one behind it. A header only counts if its sum fits and it has the rate, depth and channels from the start of the file. Each call reads 16 MiB at most, so a program can always end one.
+- **27.3** A frame that is wrong anywhere is left out as a whole, and the next call looks for one behind it. A header only counts if its sum fits and it has the rate, depth and channels from the start of the file. `next` looks through 16 MiB at most and reads as much for the frame, so a program can always end one.
 - **27.4** `seek` finds the block with a sample. A point of the seek table counts only if a frame with that number begins there. From it on, or without a table, the numbers in the headers lead there, by halving what is left.
 - **27.5** `resample` makes 48 kHz of any rate, by sums of up to 512 samples around each new one, weighed by a sine under a Blackman-Harris window. The weights are worked out once for each rate. What has 48 kHz already comes out as it was, to the bit. Up to 0.8 of the highest note that the lower of both rates can hold, noise is 110 dB below a tone. Beyond 0.9 it lets a little through on the other side, above 20 kHz for music.
 - **27.6** `stereo` mixes up to eight channels to two, at 24 bits. All but the two in front count for 0.71, the channel for the lowest notes is left out, and the whole is made smaller so that it always fits.
-- **27.7** Left out: FLAC in Ogg, checking the MD5 of the whole file, pictures, cue sheets, and changes of rate or channels within a file, which RFC 9639 allows but advises against (8.2).
+- **27.7** Left out: FLAC in Ogg, checking the MD5 of the whole file, pictures, cue sheets, and changes of rate or channels within a file, which RFC 9639 allows but advises against (9).
 
 ```
 Read :: #type proc(offset: u64, into: []u8) -> int
@@ -376,7 +377,7 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 ## 28 Player: `userspace/programs/play`
 
 - **28.1** `play <file|folder>` plays one file, or all `.flac` and `.wav` files in a folder and the folders in it, in the order of their paths, where 2 comes before 10. `files` opens it too (23.2). WAV files have PCM of 8 to 32 bits and up to eight channels.
-- **28.2** It holds that file or folder, only to be read, and a stream to the sound service, and nothing else (Security 3.13). Without a sound card it still opens, and says so.
+- **28.2** What it holds is in Security 3.13. Without a sound card it still opens, and says so.
 - **28.3** From the top: the stage with title, artist, album, format and level; the queue; and a bar with the place in the track, the buttons and the volume. The stage is a place that one procedure fills, which is where pictures of a video could go.
 - **28.4** Keys: Space plays and pauses, `n` and `p` go to the next and the previous track, `h` and `l` move by five seconds, `+` and `-` change the volume of this program alone, `q` ends. `j k g G` move in the queue and Enter plays what is picked. A click on a row picks it and another one plays it. Both sliders can be clicked or pulled.
 - **28.5** One track follows another without a gap. At the end of the queue it stops at the first one. A file that cannot be played is shown in red and passed over. What is damaged within a track is left out, and the bar says where it goes on.

@@ -5,10 +5,8 @@ How code and commits are written here. The shape of the kernel is in [architectu
 ## Memory and data
 
 - **No heap.** The kernel builds with an allocator that panics, so a hidden allocation stops it.
-- **Capacities are computed at boot** from the machine and never change. Say where each number comes from, and decide what "full" means.
+- **Capacities are set at boot** and never change (Foundations 1.3). Say where each number comes from, and decide what "full" means.
 - How memory is grouped and which data structures exist is in [foundations.md](foundations.md).
-- Refer to a pool's rows by index and generation, never by a pointer that can go stale.
-- Zero is a valid start for every struct, and index 0 means none.
 
 ## Hardware
 
@@ -24,8 +22,8 @@ How code and commits are written here. The shape of the kernel is in [architectu
 ## Procedures
 
 - Kernel procedures are `proc "contextless"`; interrupt and firmware entry points are `proc "c"`.
-- Names are `snake_case` procedures, `Ada_Case` types and `SCREAMING_CASE` constants. A procedure is `subject_verb`: `page_map`, `queue_submit`.
-- The build runs the compiler's vet checks. An unused procedure fails it.
+- Names are `snake_case` procedures, `Ada_Case` types and `SCREAMING_CASE` constants. A procedure is `subject_verb`: `region_map`, `queue_submit`.
+- The build runs the compiler's vet checks. An unused procedure fails it, except in a library, which says `#+vet !unused-procedures` in its first line.
 
 ## Naming lexicon
 
@@ -38,26 +36,26 @@ What is on the left was used once and does not come back.
 | `nugget` / `nugget_main` / `kernel/nugget` | `program` (on disk / `userspace/programs/`, entry `program_main`) + `Task` (`kernel/task`) |
 | `door` (`door.wait`, `door.raise`) | `sys` (`userspace/lib/sys`: `sys.event_wait`, `sys.event_raise`, `sys.region_*`, `sys.task_*`) |
 | `kernel/base`, `kernel/klib` | `kernel/dsa` for data structures and `kernel/log` for output. A package is named for what it does, not for being shared |
-| Relative imports (`../arch`, `../../lib/sys`) | The collections `kernel:` and `lib:` (`kernel:arch`, `lib:sys`) |
+| Relative imports (`../arch`, `../../lib/sys`) | The collections `kernel:` and `lib:` (`kernel:arch`, `lib:sys`), except in `meta/` and in the libraries that it shares, as it is built without them |
 | `tools/` (host) | `meta/` (`odin run meta -- ...`) |
 | `kernel/screen` / `nuggets/desktop` / `docs/nuggets.md` | `kernel/display` / `userspace/programs/wm` / `docs/services.md` |
 | `Signal` (handle) / `nugget.Part` | `Event` (`kernel/thread`) / `Region` (`kernel/memory`) |
 | `memory.space_*` | `memory.vspace_*` (reserving `workspace` exclusively for `wm`) |
-| `Step` (RPC opcode / regex opcode) | `Op` (`Fs_Op`, `Net_Op`, `Edit_Op`) / `Inst` (in `pattern`) |
-| `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe_Header` / `Args` |
+| `Step` (RPC opcode / regex opcode) | `Op` (`Fs_Op`, `Net_Op`) / `Inst` (in `pattern`) |
+| `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe` / the arguments in `Start` |
 | `ask` / `asked` / `piece` / `missing_is_good` / `files_good` | `request`/`notify`/`call` / `chunk` / `allow_missing` / `check_status` |
 | `say` / `complain` / `tool_lied` | `status_set` / `error_write` / `protocol_invalid` |
 | `answer`, for a message between programs | `response`; a request is `handled`, and a turn is `Responded` |
-| `virtio_net.give` / `take` | `submit` / `reap` |
-| `audio.push` / `take` / `room_wait` / `samples_wait` | `write` / `read` / `wait_writable` / `wait_readable` |
+| `virtio.give` / `take`, `virtio_net.give` / `take` | `queue_submit` / `queue_reap`, `submit` / `reap` |
+| `audio.push` / `take` / `room_wait` / `samples_wait` | `audio_write` (programs) / `read` / `wait_readable` |
 | `usb.Place` / `exfat.Place` | `usb.Route` / `exfat.Dir_Slot` |
 | `font.Picture` / `Work` / `Text` | `font.Bitmap` / `font.Scratch` / `font.Renderer` |
-| `wm.ours` / `the_window` / `g_space` / `space_show` | `handle_keybind` / `window_get` / `g_workspace` / `workspace_switch` |
+| `wm.ours` / `the_window` / `g_space` / `space_show` | `handle_keybind` / `window_at` / `g_workspace` / `workspace_switch` |
 | `tls.Take` / `later_in` | `Reader` / `handle_post_handshake` |
 
 ## Comments
 
-- A file header is at most three lines and states purpose and ownership.
+- A file header is at most three lines and states purpose and ownership. A list of the files of a package may follow in the first of them.
 - Say why, not what. Put an invariant in one line where the code relies on it.
 - Use `/* ... */` for three lines or more.
 
@@ -83,7 +81,7 @@ already shows what changed.
 - **No merge commits.** Rebase onto `master` and fast-forward.
 - **No commits that fix your own unpushed ones.** Amend, or use `git commit --fixup` and `git rebase --autosquash`.
 
-A hook checks the message. Enable it once per clone:
+A hook checks the form of the message, but not whether the category is one of the four. Enable it once per clone:
 
 ```
 git config core.hooksPath .githooks

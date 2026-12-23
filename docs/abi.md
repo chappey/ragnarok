@@ -27,14 +27,14 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 ## 3 Objects
 
 - **3.1 Event:** says that something may have happened. It stays raised until one waiter takes it, so the order of looking and waiting does not matter: look, wait, look again.
-- **3.2 Region:** whole pages of 4 KiB, zeroed at first, up to 1 GiB. They follow one another where they are mapped, but not in RAM, so any free pages will do and it does not matter how RAM is cut up. They count against the task that made the region until the last reference is gone, and so does the list of where they are: one page for each 512, and one more above 512. Only memory that a device uses (6) follows one another in RAM as well.
-- **3.3** What a program has written can never run. The only code is in the sections of an image that `task_new` has checked (5.1), and no handle leads there: `region_new` gives `Read`, `Write` and `Grant`, and asking for `Execute` is `Denied`.
+- **3.2 Region:** whole pages of 4 KiB, zeroed at first, up to 1 GiB. They follow one another where they are mapped, but not in RAM, so any free pages will do and it does not matter how RAM is cut up. They count against the task that made the region until the last reference is gone, and so does the list of where they are: none for a single page, else one page for each 512, and one more above 512. Only memory that a device uses (6) follows one another in RAM as well.
+- **3.3** What a program has written can never run. The only code is in the sections of an image that `task_new` has checked (5.1), and no handle leads there: `region_new` gives `Read`, `Write` and `Grant`, and asking for `Execute` is refused.
 - **3.4 Task:** counts as raised, for everybody and for good, once it has ended.
 
 ## 4 Calls
 
 - **4.1** By `SYSCALL`: the number in `eax`, arguments in `r10`, `rdx` and `r8`, the result in `rax`. `rcx`, `r11` and the registers that a procedure may change are lost.
-- **4.2** A result below 0 is an error, and then nothing has changed. No argument can hurt the kernel or end the task.
+- **4.2** A result below 0 is an error, and then nothing has changed, except that a task which could not be started has ended. No argument can hurt the kernel or end the task.
 
 | # | Call | Does |
 |---|---|---|
@@ -43,7 +43,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | 2 | `event_wait(list, count, deadline) -> index` | Waits until any of up to 64 events or tasks is raised, or until the deadline in microseconds, if that is not 0 |
 | 3 | `region_new(pages) -> handle` | Takes zeroed pages from the task's limit, to read, write and grant |
 | 4 | `region_map(region, address, rights) -> address` | Maps all of it; at 0 the kernel chooses |
-| 5 | `region_unmap(address, pages)` | Takes one whole mapping away, on every core, before it returns |
+| 5 | `region_unmap(address, pages)` | Takes one whole mapping away |
 | 6 | `task_new(image, region, limit) -> handle` | Makes a task from a program (5), with the region mapped and its address as the argument. The limit is in pages |
 | 7 | `task_grant(task, handle, rights) -> handle` | Gives a task an event or a region, before it starts or while it runs. The result is its number there |
 | 8 | `task_run(task, run)` | 1 starts it, once. 0 stops all of its threads and returns at once |
@@ -59,7 +59,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 | `Bad_Handle` | -1 | It is free, or stands for something else |
 | `Denied` | -2 | The handle lacks a right, or 1.2 forbids it |
 | `Bad_Argument` | -3 | An address, a count or a number that makes no sense |
-| `No_Memory` | -4 | The task's limit or the machine's memory is reached |
+| `No_Memory` | -4 | The task's limit or the machine's memory is reached, or no task, or no first thread for one, is left |
 | `Full` | -5 | No handle, mapping or thread is left |
 | `Timeout` | -6 | The deadline came first |
 | `Bad_Image` | -7 | The program breaks a rule in 5 |
@@ -82,7 +82,7 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 
 ## 6 Hardware
 
-- **6.1** `init` starts with one region, `System`, which holds the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
+- **6.1** `init` starts with one region, `System`, which holds the image of `fat`, the telemetry, the clock, and the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/proto/hw.odin`.
 
 | Interface | Region | The kernel raises its event for | The program raises its event for |
 |---|---|---|---|
@@ -98,4 +98,4 @@ All that a program can ask of the kernel: three kinds of handle and eleven calls
 - **6.3** `display`: the pixels are a region of their own. With a graphics card the program draws there, says how large the picture is and which parts are new, and leaves the pixels alone until the kernel has shown them, so nobody sees half a picture. The pointer is an image of 64 by 64 pixels and a place, and moves without a new picture. When the screen wants another size, `System` has it and the event of `system` says so; the next picture may have it. Without such a card, `direct` is set: the pixels are the firmware's framebuffer, write-combining, every change is seen at once, and there are no pictures to give and no pointer.
 - **6.4** `system`: binding a channel, restarting and powering off are for `init` alone. `Telemetry` is only read: memory, threads, interrupts, devices, disks, partitions and the log, made new when somebody asks.
 - **6.5** `host`: bytes to and from whoever runs the machine, who attaches the device or does not (Drivers 14). Without it the interface has no region, there is no thread for it, and nothing answers.
-- **6.6** The kernel keeps its own counts and lists. What a program writes there can stop its own work and no more.
+- **6.6** The kernel keeps its own counts and lists. Only the events of `input` have both counts in shared memory, where a wrong one loses events. What a program writes there can stop its own work and no more.

@@ -5,7 +5,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 ## 1 What we defend against
 
 - **1.1** Any program may be hostile, or be taken over by what it reads: a page, a picture, a font, a disk, a packet. We assume that this happens. What counts is what such a program can reach then.
-- **1.2** It must not read or change files, the clipboard, keys, the network, sound, the screen or the memory of others, unless somebody who had that gave it to it. It must not stop other programs, the services or the machine.
+- **1.2** It must not read or change files, the clipboard, keys, the network, sound, the screen or the memory of others, unless somebody who had that gave it to it. It must not stop other programs, the services or the machine. A service that never responds is one more way to do that, so `init` ends a file system that has left it waiting for two minutes.
 - **1.3** Devices are hostile too, as far as they send data. What they can write to memory is limited by an IOMMU where there is one (Drivers 12).
 - **1.4** Not defended against: whoever can change the kernel on the boot disk, or open the case; the firmware; flaws and timing of the processor; and a program that uses up what it was given, such as processor time.
 - **1.5** There is one user, and so no accounts, no owners of files and no passwords. The question is never who runs a program, but what it was given.
@@ -14,7 +14,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 
 - **2.1** The kernel and `init`. A flaw in either breaks every rule here, so both stay small enough to read: the kernel has eleven calls, and `init` only starts programs and connects them.
 - **2.2** The kernel keeps tasks apart and counts handles. It knows no files, windows or names (Kernel ABI 1.2).
-- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but the one for requests, and reads files only through the services. From the volume of the system it takes only what is signed (5.1).
+- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but those for requests and for the signed list, and reads files only through the services. From the volume of the system it takes only what is signed (5.1).
 - **2.4** The services are trusted with what they serve and no more. `exfat` can spoil its volume, `net` can lie about a page, and `wm` sees every key and picture. None of them can reach what the others have.
 - **2.5** The drivers are in the kernel, which is the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
 
@@ -31,7 +31,7 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 
 | Program | Besides a window |
 |---|---|
-| `terminal` | All volumes, the network, sound, telemetry, the clipboard, `Launch` |
+| `terminal` | All volumes, the network, sound, telemetry, the clipboard, `Launch`, `Wallpaper` |
 | `files` | All volumes, sound, `Launch` |
 | `launcher` | The folder `programs` of each volume, `Launch` |
 | `sysmon` | Telemetry |
@@ -42,10 +42,10 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 | `play` | The one file or folder, only to be read, and sound |
 | Any other | What was named with `run` |
 
-- **3.9** Text gets to the clipboard, and back without the user picking it, only for a program that was given `Clipboard`, has the keys, and got a key or a button since the last time (Services 5.9). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
+- **3.9** Only a program that was given `Clipboard` can reach the clipboard by itself, and only while it has the keys (Services 5.9). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
 - **3.10** The window manager reads no picture file. A program with the right to `Wallpaper` can have another one started that gets exactly one file, only to be read, and memory for a picture as large as the screen, and no window, network, clipboard or further right: `init` refuses anything more. A bad file can at worst end that program or make it draw something wrong. The window manager checks the size it is told against the memory it has, and copies pixels (Services 17).
-- **3.11** The bridge answers to whoever runs the machine, and holds what the user holds: all volumes, the network, sound, telemetry and pictures of the screen, but not the clipboard, the volume of everything or the power switch. It runs only if the machine has a virtio console, which nobody within the machine can add. A program that it starts gets what that one request names, by the rules of 3.3 and 3.4, so a tool that goes wrong can reach that and no more. Nobody else can ask the bridge for anything (Services 24).
-- **3.12** A stream tool sees bytes and no path. `patch` also holds the one file that it changes, and `unzip` the archive and the one folder it unpacks to, by the rule of 3.3. A name from an archive that leads out of the folder is refused by `unzip` before it writes anything, and would be refused by the volume as well. So a bad archive can at worst fill that folder and the volume with new files, up to 1 GiB, and can replace none (Services 7.10).
+- **3.11** The bridge answers to whoever runs the machine, and holds what the user holds: all volumes, the network, sound, telemetry and pictures of the screen, but not the clipboard, the volume of everything or the power switch. It runs only if the machine has a virtio console, which nobody within the machine can add. A tool or a program that it starts gets what that one request names, by the rules of 3.3 and 3.4, so one that goes wrong can reach that and no more. An app that it opens gets what the registry says it needs, and `files` the first volume that can be written if none was named. A `terminal` that it opens is one like any other (3.7). Nobody else can ask the bridge for anything (Services 24).
+- **3.12** A stream tool sees bytes and no path. `patch` also holds the one file that it changes, and `unzip` the archive and the one folder it unpacks to, by the rule of 3.3. A bad archive can at worst fill that folder and the volume with new files, up to 1 GiB, and can replace none: `unzip` checks each name, and so does the volume (Services 7.10).
 - **3.13** `play` reads files that may come from anywhere, so it holds nothing worth taking: the file or folder it was started with, only to be read, and a stream of sound of its own. It has no network, no clipboard, no `Launch`, and cannot set the volume of everything. `files` holds a stream of sound for no other reason than to pass it on. A bad file can at worst end `play`, make a noise, or have it search that file for as long as the window is open (Services 27.2 and 27.3).
 
 ## 4 Memory
@@ -62,9 +62,9 @@ Who is trusted with what, and why it holds. Code cites this page like a specific
 - **5.3** A program can tell how busy the machine is, by a clock if not by telemetry.
 - **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
 - **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
-- **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock by a day, and by more when the user types `net sync`. So a certificate that has just expired can look good (Services 4.10).
+- **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock, within limits. So a certificate that has just expired can look good (Services 4.10).
 - **5.7** With `--rpc`, any program on the host that can open a connection to its own port 47110, or the one that was named, has what the bridge has. There is no password, as whoever can start QEMU there has the disks anyway. Other computers cannot reach that port. Leave the option out when nobody needs it.
-- **5.8** What is sent over TLS today stays secret from a quantum computer of tomorrow if the server has X25519MLKEM768, as then both ML-KEM-768 and X25519 have to fail. Servers without it get X25519 alone, and `net` tells which it was (Services 10.6). Servers still prove who they are with ECDSA or RSA. So whoever has such a computer at the time of a connection could pose as one.
+- **5.8** What is sent over TLS today stays secret from a quantum computer of tomorrow only if the server has X25519MLKEM768, and `net` tells whether it did (Services 10.6 and 10.7). Servers still prove who they are with ECDSA or RSA. So whoever has such a computer at the time of a connection could pose as one.
 
 ## 6 Where this comes from
 

@@ -2,7 +2,7 @@
 
 How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
 
-**Status:** `Arena`, `Reader` and `Ring` exist, in `kernel/dsa`; section 9 is `lock.odin` in `kernel/arch`, section 11 is `kernel/thread`, and section 13 is `kernel/task`. The one pool is in `kernel/block`, and the bitmap of pages in `kernel/memory`. The rest is a design. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Status:** `Arena`, `Reader` and `Ring` are in `kernel/dsa`, the pool (4) in `kernel/block`, the bitmap (6) in `kernel/memory`, the queue (7) and threads (11) in `kernel/thread`, locks (9) in `kernel/arch`, and tasks (13) in `kernel/task`. A section number never changes meaning; a change to a rule here comes before the code that needs it.
 
 ## 1 Memory
 
@@ -13,8 +13,7 @@ There is no general-purpose allocator. Memory is grouped by when it dies, and ea
 | Lifetime | Arena | Holds |
 |---|---|---|
 | Forever | Boot | Device queues, tables, the storage of every pool |
-| One system call or interrupt | Scratch, one per core, rewound on exit | Copied paths, temporary lists |
-| One USB device | Device, one a row, empty again when it is unplugged | Its rings, buffers and drivers |
+| One USB device | Two, empty again when it is unplugged | Its rings and buffers, and apart from them its drivers |
 | One task (section 13) | None: pages up to its limit, all given back when it ends | Its image, its stack, its page tables, its regions |
 
 Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
@@ -34,13 +33,7 @@ Pages are freed only once nothing can reach them: no page table, no device, and 
 
 ### 1.3 Capacity
 
-Capacities are set once at boot and never change. Boot runs in this order:
-
-1. Discover the RAM, cores and devices.
-2. Compute every capacity from what was found.
-3. Carve the storage from the boot arena.
-
-A capacity guessed in the source is wrong on the next machine. A table that grows needs a heap, and moves rows that others point to.
+Capacities are set once at boot and never change. What follows the machine, such as cores, PCI devices and the slots of a controller, is counted before its storage is carved from the boot arena, as a number guessed in the source is wrong on the next machine. The rest are limits of our own, each a named constant. A table that grows needs a heap, and moves rows that others point to.
 
 ### 1.4 Full
 
@@ -54,7 +47,7 @@ A program is a task (section 13). It can ask for whole regions up to its limit a
 
 These hold for every structure below.
 
-- **2.1** Refer to a row by a 32-bit index, not a pointer. It is half the size, survives a copy, and can be checked. Index 0 means none.
+- **2.1** Refer to a row by a 32-bit index, not a pointer, unless the row stays while somebody refers to it (13.1). It is half the size, survives a copy, and can be checked. Index 0 means none.
 - **2.2** All bytes zero is a valid, empty structure.
 - **2.3** Split a row by how often it is used. What the scheduler reads for every thread is one array; saved registers are another.
 - **2.4** Two cores never write to the same 64-byte cache line. `#assert` it where it matters.
@@ -64,14 +57,14 @@ These hold for every structure below.
 ## 3 Arena
 
 - **3.1 Layout:** a base, a size and an offset.
-- **3.2 Operations:** `arena_push` returns zeroed, aligned memory. `arena_mark` and `arena_rewind`, which free everything pushed after the mark, come with the scratch arena.
-- **3.3 Callers:** one owner. It takes no lock, and an arena is never shared between cores.
+- **3.2 Operations:** `arena_push` returns zeroed, aligned memory, and `arena_reserve` the same without zeroing it.
+- **3.3 Callers:** one owner. It takes no lock. Only the boot arena is shared between cores, under the lock of the pages.
 - **3.4 Cost:** constant, plus zeroing.
 - **3.5 Full:** returns nil. During boot that is a panic.
 
 ## 4 Pool
 
-Rows that come and go one at a time. Disks are the only ones so far, in `kernel/block`, few enough that a free row is found by looking at each. Everything below is for the second user.
+Rows that come and go one at a time. Disks are the only ones so far that others name by a number with a generation. They are few enough that a free row is found by looking at each, so 4.5 is for the second user.
 
 - **4.1 Handle:** a 32-bit index and a 32-bit generation. Anything that outlives a procedure, or crosses into a program, is a handle and not a bare index.
 - **4.2 Generation:** odd while the row is in use, even while it is free. Adding and removing each raise it by one. Zero is therefore free, and the zero handle is invalid.
@@ -98,20 +91,20 @@ Two things that look like this are not. The log overwrites its oldest bytes. NVM
 
 ## 6 Bitmap
 
-Claiming numbers from a fixed range: pages, interrupt vectors, controller slots.
+Claiming numbers from a fixed range: pages.
 
-- **6.1 Layout:** 64-bit words, one bit per number, set when taken. Large ones add a summary with one bit per full word.
+- **6.1 Layout:** 64-bit words, one bit per number, set when taken.
 - **6.2 Operations:** claim any, claim many from anywhere, claim a contiguous run, release.
 - **6.3 Callers:** the owner's lock.
-- **6.4 Cost:** one word scanned per 64 numbers, or per 4,096 with a summary.
+- **6.4 Cost:** one word scanned per 64 numbers.
 - **6.5 Full:** the claim fails.
 
 ## 7 Queue
 
-Rows of a pool waiting in order: ready threads, threads waiting for an event.
+Rows waiting in order: ready threads, and threads that wait for a mutex. The waits for an event are linked in the same way, in rows of their own, as one thread can have 64.
 
 - **7.1 Layout:** a first and a last index. Each row stores the next and previous index in its frequently used array.
-- **7.2 Why links:** a thread must leave the middle of a queue when it is ended or its priority changes, and joining one must never fail.
+- **7.2 Why links:** a thread must leave the middle of a queue when it is ended, when its time is up, or when another of its events came first, and joining one must never fail.
 - **7.3 One at a time:** a row has one pair of links, so it is in at most one queue.
 - **7.4 Priorities:** the ready threads are one queue per priority, for all cores together.
 - **7.5 Callers:** the owner's lock.
@@ -139,7 +132,6 @@ Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
 |---|---|
 | Balanced tree | Not needed: a task has at most 64 mappings, few enough to look at each. |
 | Timer heap | A short list of the threads that sleep, for each core |
-| Hash table | Added with the page cache, its first user |
 | Growable array | Section 1.3 |
 
 A structure starts inside its first user and moves to `kernel/dsa` when a second one needs it. Then it gets a section here.
@@ -150,7 +142,7 @@ A structure starts inside its first user and moves to `kernel/dsa` when a second
 - **11.2 Cores:** a ready thread goes to the core it ran on last if that is idle, then to any idle core, then to one that does less urgent work. One lock guards all of it.
 - **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. A thread can wait for up to 64 at once, and learns which one it was. The waiter looks for itself, waits, and looks again.
 - **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. Unlocking wakes the first that waits, and whoever comes first gets it. A thread that was woken and came too late is handed it next, so nobody waits for ever.
-- **11.5 Interrupts:** a handler raises an event and does nothing else. The work is done by a thread.
+- **11.5 Interrupts:** the handler of a device raises an event and does nothing else. The work is done by a thread.
 - **11.6 Lifetime:** threads of the kernel never end. Those of programs come and go in rows of their own. Every stack in the kernel comes from the boot arena, so its page tables never change after the boot.
 - **11.7 TLB:** whoever takes a mapping away asks each core that has those page tables loaded to load them again, and waits until it has. No lock is held meanwhile and interrupts are on, as two cores may ask each other. Page tables are freed only after every core has left them.
 
@@ -169,8 +161,8 @@ We write our own, but others got here first:
 
 What a program can do is in [abi.md](abi.md). This is how the kernel keeps it.
 
-- **13.1 Objects:** events, regions and tasks have a row each, with a count of the handles, mappings and waits that hold it. There are as many rows as every task together could hold, so only a task's own table can be full.
+- **13.1 Objects:** events, regions and tasks have a row each, with a count of the handles, mappings and waits that hold it. Of events and regions there are as many rows as every task together could hold, so only a task's own table can be full; there are 64 tasks. Handles point at the rows, which are not used again while somebody holds them.
 - **13.2 Locks:** one lock guards all handle tables and counts, and is held for a few instructions. Mappings have a mutex in each task, as changing them waits for other cores.
 - **13.3 Values from outside:** the kernel copies what a call points to before it looks at it, and reads it by its physical address, so SMAP stays on throughout. A program's image is read once, front to back, while someone may be changing it.
 - **13.4 Ending:** a stopped thread ends when it is about to go back to its program, never inside the kernel. A wait that a program asked for is cut short for this; the kernel's own waits are not. The last thread leaves the page tables, frees them, lets go of everything, and only then does the row say that the task is gone.
-- **13.5 Memory shared with the kernel:** the kernel checks every value it takes from there, once, and keeps its own state elsewhere.
+- **13.5 Memory shared with the kernel:** Drivers 11.3 and 12.3, and Kernel ABI 6.6.
