@@ -473,6 +473,7 @@ apps := [?]App {
 		category = .Media,
 		args     = {{"path", .Either, .One, false}, {"folder", .Folder, .Optional, false}},
 		grants   = {.Read_Only},
+		alone    = true,
 	},
 	{
 		name    = "launcher",

@@ -137,6 +137,7 @@ App :: enum u32 {
 	Atlas,
 	Diskuse,
 	Sketch,
+	View,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
