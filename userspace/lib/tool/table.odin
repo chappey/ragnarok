@@ -350,6 +350,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "diffview",
+		about    = "show how two text files differ, side by side",
+		category = .Utilities,
+		args     = {{"old", .Path, .One, false}, {"new", .Path, .One, false}},
+		grants   = {.Read_Only},
+	},
+	{
 		name     = "doom",
 		about    = "play DOOM with the levels in a WAD file",
 		category = .Games,

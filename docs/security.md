@@ -51,6 +51,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `notes` | `notes/` on one volume, `Launch` |
 | `charmap` | Clipboard |
 | `play` | One read-only file or folder + audio |
+| `diffview` | Two read-only files |
 | Any other | Only what the `run` command explicitly passed |
 
 - **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` and `imgview` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture that takes over `imgview` could thus see what was copied last while the window has the focus, but has nowhere to send it.

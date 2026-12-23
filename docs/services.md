@@ -652,6 +652,20 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **44.9 Other keys:** `Tab` goes to the next tab, `w`, `s`, and `t` to a certain one, and `q` or Escape quits.
 - **44.10 Left out:** Choosing cities, zones of the past, daylight saving time for the user's own offset, alarms at a time of day, several timers, breaks after a Pomodoro, and keeping anything after the window is closed.
 
+## 47 Comparing Files: `userspace/programs/diffview`
+
+- **47.1 Start:** `diffview <old> <new>` from a terminal. It needs two files, so the launcher does not list it. It begins at the first change.
+- **47.2 Rows:** `rows.odin` makes them from what `lib:diff` marked (26), and knows nothing of a window. In a change the first removed line stands opposite the first added one, and so on; the side with fewer lines stays blank. Both sides share one row number and one column, so they cannot get out of step.
+- **47.3 Views:** Side by side from 88 columns on, or else unified, where the added lines of a change stand below the removed ones. `w` switches, and stays at the same lines. With fewer than 72 columns there is only the unified view, until the window is larger again.
+- **47.4 What differs in a line:** What is left of two lines that stand opposite each other once their common start and end are cut off has a stronger ground. If only blanks are common, all of both lines differs, and nothing is marked.
+- **47.5 Ends of lines:** `LF`, `CRLF`, or `no newline` stands behind two lines that differ in it, as nothing else would show why they are not equal.
+- **47.6 Keys:** `j`/`k`, `Ctrl+d`/`Ctrl+u`, Page Up/Down, `g`/`G` scroll, `h`/`l` and `0` go sideways, `n`/`p` go to the next and previous change, `q` quits. `p` first goes back to the start of a change that begins above the window.
+- **47.7 Mouse:** The wheel, the buttons at the bottom, a slider there if a line is too long, and the map at the right: all rows, with removed ones at its left half and added ones at its right. A click or a pull takes the window there.
+- **47.8 Limits:** 16 MiB for each file, and a million lines for both. A file with a zero byte, or one that is not UTF-8, is refused; `diff` (7.8) takes these as well. The comparison may take 2^26 steps, about one to three seconds; after that the rest counts as changed (26.2).
+- **47.9 Colors:** Grounds are mixed from the theme's background and its colors for errors and success, and the signs `-` and `+` say the same without color.
+- **47.10 Isolation:** Two read-only connections, each to one file, and a window (Security 3.8).
+- **47.11 Left out:** Marking several parts of one line, finding text, merging, editing, comparing folders, and following a file that changes.
+
 ## 48 Character Map: `userspace/programs/charmap`
 
 - **48.1 Parts:** `blocks.odin` (the blocks, the filter, and how characters lie in lines of cells) knows nothing of a window. `charmap.odin` draws and takes the input.
