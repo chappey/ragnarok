@@ -268,12 +268,16 @@ telemetry_request :: proc "contextless" () {
 // Has all of it made new, and waits for that a moment.
 telemetry_refresh :: proc "contextless" (t: ^Telemetry) {
 	before, end := intrinsics.atomic_load(&t.version), now_us() + 1_000_000
+	woken := false
+	defer if woken {
+		sys.event_raise(g_start.wake) // whatever else that was for
+	}
 	telemetry_request()
 	for now_us() < end {
 		if now := intrinsics.atomic_load(&t.version); now & 1 == 0 && now > before {
 			return
 		}
-		sys.event_wait(g_start.wake, now_us() + 1000)
+		woken |= sys.event_wait(g_start.wake, now_us() + 1000) == .None
 	}
 }
 
