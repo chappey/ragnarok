@@ -5,6 +5,7 @@ memory and reads the file, of which nothing is trusted. RFC 8794, RFC 9559, Serv
 
   mkv.odin   what is in front of the packets, going through them, and finding a time
   ebml.odin  the elements that all of it is made of
+  mux.odin   writing such a file
 */
 package mkv
 
@@ -369,7 +370,7 @@ cues_read :: proc "contextless" (d: ^Demuxer, head: Element) {
 	if wanted < 0 {
 		return
 	}
-	every, seen := 1, 0
+	spread: Spread
 	w := inside(head)
 	for point in element_next(d, &w) {
 		if point.id != CUE_POINT {
@@ -403,20 +404,38 @@ cues_read :: proc "contextless" (d: ^Demuxer, head: Element) {
 		if d.cue_count > 0 && cue.time_ns <= d.cues[d.cue_count - 1].time_ns {
 			continue // they have to be in order for the search
 		}
-		seen += 1
-		if (seen - 1) % every != 0 {
-			continue
+		if at, ok := spread_next(&spread, d.cues[:]); ok {
+			d.cues[at] = cue
 		}
-		if d.cue_count == CUES_MOST {
-			for i in 0 ..< CUES_MOST / 2 {
-				d.cues[i] = d.cues[2 * i]
-			}
-			d.cue_count /= 2
-			every *= 2
-		}
-		d.cues[d.cue_count] = cue
-		d.cue_count += 1
+		d.cue_count = spread.count
 	}
+}
+
+// Which of a row of items are in a table that is too small for all. Zero is none so far.
+@(private)
+Spread :: struct {
+	count:   int, // in the table
+	seen:    int,
+	doubled: uint, // how often the table was full. Every `1 << doubled`th item is in it
+}
+
+// Where in the table the next item goes, or false if it is left out.
+@(private)
+spread_next :: proc "contextless" (s: ^Spread, table: []$T) -> (at: int, ok: bool) {
+	s.seen += 1
+	if (s.seen - 1) & (1 << s.doubled - 1) != 0 {
+		return
+	}
+	#assert(CUES_MOST % 2 == 0)
+	if s.count == len(table) {
+		s.count /= 2
+		for i in 0 ..< s.count {
+			table[i] = table[2 * i]
+		}
+		s.doubled += 1
+	}
+	s.count += 1
+	return s.count - 1, true
 }
 
 // Says what the next packet is, and where, without reading it.

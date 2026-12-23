@@ -498,6 +498,10 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **33.4 Damage:** `Damaged` is told once, and the next call goes on behind the block, or behind the cluster if nobody can tell where the block ends. A file that was cut off plays up to there.
 - **33.5 Seeking:** `seek` goes to the cluster that the time is in, by the cues of the video track, or without cues from one cluster to the next. Packets then come from its start, so the caller passes over those before the time. At most 2048 cues are kept, evenly spread.
 - **33.6 Left out:** Packed or encrypted tracks (`ContentEncodings`), linked segments, chapters, tags, attachments, subtitles, `CodecDelay`, `TrackTimestampScale`, cropping, and seeking by time in a file with neither cues nor sizes of clusters: that begins anew.
+- **33.7 Muxer:** Tracks of the same three codecs, whole packets as they are, times in milliseconds, and any time between two pictures. So copying a part of a file loses nothing but fractions of a millisecond, and those do not add up. A cluster ends at the first keyframe after a second, or if the caller's buffer is full, and has a cue for its first keyframe.
+- **33.8 No way back:** A new file is written from front to back (3.3), but its length, its duration and the place of the cues stand in front. Instead of patching them in afterwards, all calls are made twice: a pass without a `write` measures, with the sizes of the packets only, and the next one writes the same with all of that known. This suits copies, and recordings that are still in memory, and costs one more walk over the list of packets. A second pass that differs ends with `Not_As_Measured`.
+- **33.9 As it comes:** Without the first pass the segment has an unknown size (RFC 8794, 6.2), no duration and no cues, but every cluster still says its size. That is for a recording that goes straight to a disk; copying it in two passes afterwards makes a file like any other.
+- **33.10 Not written:** Lacing, checksums, chapters and tags, `BlockDuration`, and times finer than a millisecond.
 
 ```
 Read  :: #type proc(user_ptr: rawptr, offset: u64, into: []u8) -> int
@@ -508,6 +512,15 @@ error_text  :: proc(error: Error) -> string
 track_first :: proc(d: ^Demuxer, kind: Kind) -> int
 next_packet :: proc(d: ^Demuxer) -> (pkt: Packet, status: Status)
 seek        :: proc(d: ^Demuxer, target_us: u64) -> bool
+
+Write :: #type proc(user_ptr: rawptr, bytes: []u8) -> bool
+Mux_Error :: enum u8 {None, Write_Failed, Too_Little_Memory, Bad_Track, Bad_Packet, Bad_Time, No_Packets, Not_As_Measured}
+mux_open      :: proc(m: ^Muxer, buffer: []u8)
+mux_track_add :: proc(m: ^Muxer, t: Track, private: []u8) -> (index: int, error: Mux_Error)
+mux_begin     :: proc(m: ^Muxer, write: Write, user_ptr: rawptr)
+mux_measure   :: proc(m: ^Muxer, track: int, time_ms: u64, size: int, keyframe: bool) -> Mux_Error
+mux_packet    :: proc(m: ^Muxer, track: int, time_ms: u64, bytes: []u8, keyframe: bool) -> Mux_Error
+mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 ```
 
 ## 34 Minesweeper: `userspace/programs/mines`
