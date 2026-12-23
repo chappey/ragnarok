@@ -92,15 +92,18 @@ drop :: proc "contextless" (p: ^Picture) {
 
 /*
 Writes what `shape` shows of a picture as a new file, in place of one that is there once it is complete. If there is
-transparency, a PNG keeps it.
+transparency, a PNG keeps it. With a `quality` it is a JPEG.
 */
-save :: proc "contextless" (files: ^ipc.Files, path: string, p: ^Picture, shape: Shape) -> ipc.Fs_Error {
+save :: proc "contextless" (files: ^ipc.Files, path: string, p: ^Picture, shape: Shape, quality := 0) -> ipc.Fs_Error {
 	Work :: struct {
-		using encoder: Encoder,
-		files:         ^ipc.Files,
-		count:         int, // in its channel
-		error:         ipc.Fs_Error,
-		row:           [SIDE_MOST]u32,
+		encoder: struct #raw_union {
+			png:  Encoder,
+			jpeg: Jpeg_Encoder,
+		},
+		files:   ^ipc.Files,
+		count:   int, // in its channel
+		error:   ipc.Fs_Error,
+		row:     [SIDE_MOST]u32,
 	}
 	flush :: proc "contextless" (w: ^Work) -> bool {
 		w.files.channel.count = u32(w.count)
@@ -124,12 +127,21 @@ save :: proc "contextless" (files: ^ipc.Files, path: string, p: ^Picture, shape:
 	w := (^Work)(ipc.memory_new(size_of(Work)))
 	defer ipc.memory_free(([^]u8)(w), size_of(Work))
 	w.files = files
-	png_begin(w, shape.width, shape.height, put, w, alpha = p.alpha != nil)
+	if quality > 0 {
+		jpeg_begin(&w.encoder.jpeg, shape.width, shape.height, quality, put, w)
+	} else {
+		png_begin(&w.encoder.png, shape.width, shape.height, put, w, alpha = p.alpha != nil)
+	}
 	for y in 0 ..< shape.height {
 		shape_row(p, shape, y, w.row[:])
-		png_row(w, w.row[:shape.width])
+		if quality > 0 {
+			jpeg_row(&w.encoder.jpeg, w.row[:shape.width])
+		} else {
+			png_row(&w.encoder.png, w.row[:shape.width])
+		}
 	}
-	good := png_end(w) && (w.count == 0 || flush(w))
+	good := jpeg_end(&w.encoder.jpeg) if quality > 0 else png_end(&w.encoder.png)
+	good = good && (w.count == 0 || flush(w))
 	end := ipc.fs_call(files, .Keep if good else .Forget)
 	return end if w.error == .None else w.error
 }

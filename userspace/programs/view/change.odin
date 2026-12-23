@@ -10,6 +10,7 @@ import "lib:theme"
 // Cutting, turning and mirroring what is shown, and saving that beside the original, which stays as it is.
 
 COPIES_MOST :: 999 // our choice: numbers that are tried for the name of a copy
+QUALITY     :: 92 // our choice, of the copy of a JPEG: what is lost once more is hard to see
 
 g_shape: image.Shape // how g_picture is seen
 g_cutting: bool
@@ -117,7 +118,7 @@ copy_save :: proc "contextless" () {
 	for number in 1 ..= COPIES_MOST {
 		digits: [20]u8
 		count := 0
-		for part in ([5]string{g_beside_path, name[:stem], "_edit", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".png"}) {
+		for part in ([5]string{g_beside_path, name[:stem], "_edit", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".jpg" if g_picture.is_jpeg else ".png"}) {
 			if count + len(part) > len(path) {
 				note_set(true, "Not saved: the name is too long")
 				return
@@ -130,7 +131,7 @@ copy_save :: proc "contextless" () {
 			continue
 		}
 		if error == .Not_Found {
-			error = image.save(g_beside, whole, &g_picture, g_shape)
+			error = image.save(g_beside, whole, &g_picture, g_shape, QUALITY if g_picture.is_jpeg else 0)
 		}
 		if error != .None {
 			note_set(true, "Not saved: ", ipc.fs_error_text(error))
