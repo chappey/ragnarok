@@ -153,9 +153,11 @@ sphere_contains :: proc "contextless" (center: [$N]f32, radius: f32, p: [N]f32) 
 	return distance_squared(center, p) <= radius * radius
 }
 
+// One without an area contains nothing.
 triangle_contains :: proc "contextless" (a, b, c, p: Vector2) -> bool {
 	x, y, z := line_side(p, a, b), line_side(p, b, c), line_side(p, c, a)
-	return x >= 0 && y >= 0 && z >= 0 || x <= 0 && y <= 0 && z <= 0
+	flat := x == 0 && y == 0 && z == 0
+	return !flat && (x >= 0 && y >= 0 && z >= 0 || x <= 0 && y <= 0 && z <= 0)
 }
 
 // Of any shape. A line from p to the right leaves it as often as it enters it, or once more. PNPOLY by Franklin,
@@ -250,7 +252,7 @@ ray_sphere :: proc "contextless" (origin, direction, center: [$N]f32, radius: f3
 // From inside it is where the ray leaves. By slabs: PBR 6.1.2, https://pbr-book.org/4ed
 ray_box :: proc "contextless" (origin, direction: [$N]f32, box: Box(N)) -> (hit: Hit(N), ok: bool) {
 	enter, leave, enter_axis, leave_axis := box_span(box, origin, direction)
-	if enter > leave || leave < 0 {
+	if enter > leave || leave < 0 || direction == 0 {
 		return
 	}
 	normal: [N]f32

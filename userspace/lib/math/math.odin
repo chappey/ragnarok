@@ -226,7 +226,7 @@ is_close :: proc {
 }
 
 is_close_number :: proc "contextless" (a, b: $T, tolerance: T = 1e-6) -> bool where intrinsics.type_is_float(T) {
-	return a == b || abs(a - b) <= tolerance * max(1, abs(a), abs(b))
+	return a == b || abs(a - b) < tolerance * max(1, abs(a), abs(b)) // with <= an infinity would be close to all
 }
 
 // 1, 0 or -1

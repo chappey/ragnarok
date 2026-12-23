@@ -88,14 +88,15 @@ quaternion_to_euler :: proc "contextless" (q: Quaternion) -> Vector3 {
 	}
 }
 
-// The shortest turn from one direction to another, of any lengths
+// The shortest turn from one direction to another, of any lengths. Without a direction there is no turn.
 quaternion_between :: proc "contextless" (from, to: Vector3) -> Quaternion {
-	along, sizes := dot(from, to), sqrt(length_squared(from) * length_squared(to))
-	if along + sizes <= 1e-6 * sizes { // opposite: half a turn about any axis between them
-		return quaternion_from_axis(perpendicular_3(from), PI)
+	a, b := normalize_vector(from), normalize_vector(to)
+	w := 1 + dot(a, b)
+	if w <= 1e-6 { // opposite: half a turn about any axis between them
+		return quaternion_from_axis(perpendicular_3(a), PI)
 	}
-	v := cross_3(from, to)
-	return normalize_quaternion(quaternion(w = along + sizes, x = v.x, y = v.y, z = v.z))
+	v := cross_3(a, b)
+	return normalize_quaternion(quaternion(w = w, x = v.x, y = v.y, z = v.z))
 }
 
 // The turn in a matrix that does nothing else
