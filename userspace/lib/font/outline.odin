@@ -4,8 +4,8 @@ package font
 import "lib:draw"
 
 /*
-Outlines as paths, for text at any size, angle and color. One interface for the two kinds there are: the
-quadratic curves of TrueType, and the cubic ones of CFF. Services 15.8
+Outlines as paths, for text at any size, angle and color. One interface for the kinds there are: the
+quadratic curves of TrueType, and the cubic ones of CFF and Type 1. Services 15.8
 */
 
 Outline_Error :: enum u8 {
@@ -33,14 +33,16 @@ Face_Kind :: enum u8 {
 	None,
 	True_Type,
 	Cff,
+	Type1, // only from type1_open, as that needs more memory
 }
 
-// A font of either kind. The file has to stay where it is.
+// A font of any kind. The file has to stay where it is.
 Face :: struct {
 	kind:      Face_Kind,
 	glyphs:    u32,
 	true_type: Font, // cmap_open and advance work with it, but glyph_find only if `open` takes the file too
 	cff:       Cff,
+	type1:     Type1,
 }
 
 // Takes OpenType files, and CFF without one around it, as documents embed them. No character map is needed.
@@ -62,6 +64,9 @@ face_matrix :: proc "contextless" (f: ^Face, glyph: u32) -> draw.Mat2D {
 	if f.kind == .Cff {
 		return cff_glyph_matrix(&f.cff, glyph)
 	}
+	if f.kind == .Type1 {
+		return f.type1.matrix_
+	}
 	unit := 1 / f64(max(f.true_type.units_per_em, 1))
 	return {unit, 0, 0, unit, 0, 0}
 }
@@ -74,6 +79,8 @@ face_path :: proc "contextless" (f: ^Face, glyph: u32, path: ^draw.Path) -> (wid
 		return 0, .Not_A_Font
 	case .Cff:
 		return cff_path(&f.cff, glyph, path)
+	case .Type1:
+		return type1_path(&f.type1, glyph, path)
 	case .True_Type:
 		if f.true_type.long_metrics > 0 {
 			width = f64(get_u16(f.true_type.hmtx, 4 * int(min(glyph, f.true_type.long_metrics - 1))))
