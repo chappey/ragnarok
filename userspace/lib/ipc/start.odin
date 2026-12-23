@@ -131,6 +131,7 @@ App :: enum u32 {
 	Settings, // the one program that can change them
 	Cal,
 	Calc,
+	Clock,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

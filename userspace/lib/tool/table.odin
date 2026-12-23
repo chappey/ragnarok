@@ -336,6 +336,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "clock",
+		about    = "world clocks, a stopwatch and a timer",
+		category = .Utilities,
+		grants   = {.Audio},
+		alone    = true,
+	},
+	{
 		name     = "doom",
 		about    = "play DOOM with the levels in a WAD file",
 		category = .Games,
