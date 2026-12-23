@@ -80,7 +80,7 @@ patch :: proc "contextless" () {
 	if report.problem != "" {
 		save_forget()
 		place: [120]u8
-		fail(name, ": ", report.problem if g_old.problem == "" else g_old.problem,
+		fail(name, ": ", report.problem,
 		     fmt.bprintf(place[:], ", at line %i of the patch and %i of the text. Nothing was changed", report.patch_line, report.line))
 	}
 	if report.places == 0 {
@@ -104,7 +104,6 @@ g_old: struct {
 	size, offset: u64,
 	bytes:        []u8,
 	from, to:     int, // what is left of them
-	problem:      string,
 }
 
 old_line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
@@ -127,15 +126,19 @@ old_line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
 		o.from, o.to = 0, o.to - o.from
 		scan = o.to
 		if o.to == len(o.bytes) {
-			o.problem = "a line is longer than 1 MiB"
-			return
+			old_fail("a line is longer than 1 MiB")
 		}
 		data, error := ipc.fs_read(&g_given[0], o.offset, min(len(o.bytes) - o.to, ipc.FILE_BYTES))
 		if error != .None || len(data) == 0 {
-			o.problem = ipc.fs_error_text(error if error != .None else .Broken)
-			return
+			old_fail(ipc.fs_error_text(error if error != .None else .Broken))
 		}
 		o.to += copy(o.bytes[o.to:], data)
 		o.offset += u64(len(data))
 	}
+}
+
+// The library would take a text that cannot be read any further for one that ends there.
+old_fail :: proc "contextless" (problem: string) -> ! {
+	save_forget()
+	fail(g_words[0], ": ", problem, ". Nothing was changed")
 }

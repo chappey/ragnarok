@@ -122,7 +122,8 @@ number_write :: proc "contextless" (value: int, put: Put) {
 
 // -- Applying --
 
-// The next line without its newline, which stays until the next call; `whole` if there was one.
+// The next line without its newline, which stays until the next call; `whole` if there was one. Not ok is the
+// end of the text and nothing else: a reader that fails must not return.
 Read :: proc "contextless" () -> (line: []u8, whole, ok: bool)
 
 Report :: struct {

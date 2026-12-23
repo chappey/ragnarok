@@ -96,7 +96,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **7.5 POSIX differences:** `sed` resets line numbers per input file, warns when an `s` command matches nothing, and skips zero-length matches immediately following a previous match (matching GNU `sed`). One regex flavor everywhere (`lib:pattern`, 16). Byte-wise collation.
 - **7.6 Fixed limits:** 1 MiB max line length; 7 MiB memory cap for `sort` and `tail`; 32 MiB and 1M combined lines for `diff`; 1 GiB unpacked output cap for `gunzip`/`unzip`. All fail cleanly with a message when exceeded.
 - **7.7 Left out:** `uniq` (`sort -u`), `tr` (`sed`), `find` (`ls -r | grep`), and scripting languages like `awk`/`xargs`.
-- **7.8 `diff` and `patch`:** `diff <old> <new>` emits unified diffs (section 26) and exits `0` (equal) or `1` (different, not treated as pipeline failure). `patch <file> [patch]` requires exact line matches with zero fuzz; any mismatch, truncation, trailing garbage, or multi-file patch aborts leaving `<file>` unchanged. Target file comes strictly from the command line, ignoring patch headers.
+- **7.8 `diff` and `patch`:** `diff <old> <new>` emits unified diffs (section 26) and exits `0` (equal) or `1` (different, not treated as pipeline failure). `patch <file> [patch]` requires exact line matches with zero fuzz; any mismatch, malformed or half-finished hunk, trailing garbage, or multi-file patch aborts leaving `<file>` unchanged, and so does a file that cannot be read to its end. (A patch cut off exactly between two hunks looks complete: what is there applies.) Target file comes strictly from the command line, ignoring patch headers.
 - **7.9 `gzip` and `gunzip`:** Pure stdin/stdout filters (use `>` to save). Multiple input files become concatenated gzip members, verified for CRC-32 and ISIZE; errors discard output before committing `>`.
 - **7.10 `zip` and `unzip`:** `zip [-r] <path...>` strips volume prefixes, falls back to Store if DEFLATE expands a file, and stamps `1980-01-01`. `unzip <file> [folder]` runs a full pre-flight validation pass (path safety, no duplicates, no overwriting existing files, local/central header agreement, sizes, CRC-32s) before writing any file atomically. `-l` lists entries without needing a destination folder.
 - **7.11 Archive omissions:** Encryption, Zip64 (>4 GiB), multi-disk archives, non-DEFLATE methods, timestamps, permissions, and symlinks.
@@ -341,7 +341,7 @@ decapsulate :: proc(private: ^[2400]u8, ciphertext: []u8) -> (shared: [32]u8, ok
 - **26.1 Algorithm:** Line-based linear-space Myers diff (Myers 1986, section 4b), including trailing newlines as part of line identity.
 - **26.2 Step budget:** Worst-case runtime is $O(D^2)$, so callers supply a `steps` budget; if exhausted, the remaining open box is emitted as changed (valid diff, just non-minimal).
 - **26.3 Unified format:** 3 lines of context; filenames containing spaces get a trailing tab.
-- **26.4 Streaming apply:** `unified_apply` streams both input and patch line-by-line (no full-file buffering), skipping preamble lines before `---`, refusing patches missing a final newline, and requiring exact matches.
+- **26.4 Streaming apply:** `unified_apply` streams both input and patch line-by-line (no full-file buffering), skipping preamble lines before `---`, refusing patches missing a final newline, and requiring exact matches. A `Read` that is not `ok` means the end of the text; one that fails has to end the program instead.
 - **26.5 Memory:** All buffers come from the caller.
 
 ```
