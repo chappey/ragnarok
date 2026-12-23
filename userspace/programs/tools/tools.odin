@@ -150,7 +150,7 @@ head :: proc "contextless" () {
 tail :: proc "contextless" () {
 	wanted := g_values['n']
 	if wanted != "" && wanted[0] == '+' {
-		tail_from(lines_wanted(wanted[1:]))
+		tail_from(lines_wanted(wanted[1:] if len(wanted) > 1 else wanted))
 		return
 	}
 	count := lines_wanted(wanted)
