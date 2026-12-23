@@ -30,6 +30,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **3.4 Crash consistency:** Data clusters are written and flushed before directory entries update in a single sector, followed by another flush before old clusters are freed. A power cut can leak free clusters (reclaimable) but never leaves a half-written file. During a rename, both names briefly exist; deleting one preserves the other. *(Edge case: files whose first two directory entries were placed in different sectors by another OS do not get single-sector atomicity.)*
 - **3.5 Write safety:** `exfat` refuses writes if the main boot region is corrupt, a directory has a corrupt entry, or the volume uses two FATs. `fat` is strictly read-only.
 - **3.6 Timestamps:** File/directory mtimes are reported as Unix seconds UTC (`0` if missing or invalid). FAT timestamps have no timezone and are interpreted as UTC.
+- **3.7 Watching:** `generation` in the channel rises after each `Keep`, `Remove`, `Rename`, and `Make_Directory` at or below a client's root, or above it. A client that called `fs_watch` is also woken by the event it already waits on, so there is no syscall for this and nothing to poll. It learns that something changed, not what: it opens the file again and looks. Changes elsewhere on the volume are not told, since the client could not see them either (Security 3.3). A change of the same size within the same second is still told, which size and mtime alone would miss.
 
 ## 4 Network Stack: `userspace/programs/net`
 

@@ -2,6 +2,7 @@
 package ipc
 
 import "base:intrinsics"
+import "lib:fmt"
 import "lib:sys"
 
 /*
@@ -52,6 +53,8 @@ Fs_Channel :: struct #align (4096) {
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,
 	modified:     i64, // in the response to Open and Next: seconds since 1970 in UTC, or 0 if it is not known
+	generation:   u64, // rises when something at or below what the client was given has changed, see fs_watch
+	watches:      b32, // by the client: it wants to be woken then
 	data:         File_Data,
 }
 #assert(offset_of(Fs_Channel, data) == 4096)
@@ -192,6 +195,27 @@ fs_load :: proc "contextless" (f: ^Files, into: []u8) -> (count: int, error: Fs_
 	return
 }
 
+// Has the service wake this program when the file changes, or something in the folder. `seen` is for fs_changed.
+fs_watch :: proc "contextless" (f: ^Files) -> (seen: u64) {
+	if f.channel == nil {
+		return 0
+	}
+	intrinsics.atomic_store(&f.channel.watches, true)
+	return intrinsics.atomic_load(&f.channel.generation)
+}
+
+// Whether something has changed since the last time that this said so. What was open may be another file by now, or
+// gone: a Read of that has nothing, so Open it again.
+fs_changed :: proc "contextless" (f: ^Files, seen: ^u64) -> bool {
+	if f.channel == nil {
+		return false
+	}
+	now := intrinsics.atomic_load(&f.channel.generation)
+	changed := now != seen^
+	seen^ = now
+	return changed
+}
+
 // -- The service --
 
 CLIENTS_MOST :: 32 // our choice
@@ -206,6 +230,10 @@ Fs_Client :: struct {
 
 @(private)
 g_clients: [CLIENTS_MOST]Fs_Client
+@(private)
+g_making: [PATH_BYTES_MOST]u8 // the path of the last Create, which a Keep does not say again
+@(private)
+g_making_count: int
 
 // Handles one request: with `path` from the top of the volume, and data in the channel.
 Fs_Handler :: #type proc "contextless" (client: int, c: ^Fs_Channel, op: Fs_Op, path, name: string) -> Fs_Error
@@ -252,8 +280,11 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		client = {files = files, single = bool(m.single)}
 		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
 		// A request to the one before us: what it knew of this client is gone.
-		if m.restored && intrinsics.atomic_load(&client.channel.turn) == .Requested {
-			fs_respond(&client, .Broken)
+		if m.restored {
+			fs_tell(&client) // it may have ended between a change and telling of it
+			if intrinsics.atomic_load(&client.channel.turn) == .Requested {
+				fs_respond(&client, .Broken)
+			}
 		}
 		return
 	}
@@ -306,7 +337,64 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	if client.single && op == .Rename {
 		return .Refused
 	}
-	return handler(number, c, op, string(path[:at]), string(name[:name_count]))
+	error := handler(number, c, op, string(path[:at]), string(name[:name_count]))
+	if error == .None {
+		#partial switch op {
+		case .Create:
+			g_making_count = copy(g_making[:], path[:at])
+		case .Keep:
+			fs_change_tell(string(g_making[:g_making_count]))
+		case .Remove, .Make_Directory:
+			fs_change_tell(string(path[:at]))
+		case .Rename:
+			fs_change_tell(string(path[:at]))
+			for at > 0 && path[at - 1] != '/' {
+				at -= 1
+			}
+			if at + name_count <= len(path) {
+				fs_change_tell(string(path[:at + copy(path[at:], name[:name_count])]))
+			}
+		}
+	}
+	return error
+}
+
+// Tells of a change to all clients that could see it anyway, and to nobody else: that something happens elsewhere
+// on the volume is not theirs to know. Security 3.3
+@(private)
+fs_change_tell :: proc "contextless" (path: string) {
+	for &client in g_clients {
+		root := string(client.root[:client.root_count])
+		if client.channel != nil && (path_covers(root, path) || path_covers(path, root)) {
+			fs_tell(&client)
+		}
+	}
+}
+
+@(private)
+fs_tell :: proc "contextless" (client: ^Fs_Client) {
+	intrinsics.atomic_add(&client.channel.generation, 1)
+	if intrinsics.atomic_load(&client.channel.watches) {
+		sys.event_raise(client.peer)
+	}
+}
+
+// Whether `path` is `above` or below it. The case of letters makes no difference on these volumes; of those that are
+// not ASCII only the length is compared, so a client may be told of too much, but never of too little.
+@(private)
+path_covers :: proc "contextless" (above, path: string) -> bool {
+	if above == "" {
+		return true
+	}
+	if len(path) < len(above) || (len(path) > len(above) && path[len(above)] != '/') {
+		return false
+	}
+	for i in 0 ..< len(above) {
+		if above[i] < 0x80 && path[i] < 0x80 && fmt.lower(above[i]) != fmt.lower(path[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // -- The disk below a service --

@@ -99,7 +99,6 @@ Nothing at the moment. The last cut was `thread_new`: Call 9 used to start a thr
 |---|---|---|
 | Multiple simultaneous network connections | `net` (one channel per connection) | Current `net` handles one request at a time |
 | Partial / in-place file updates | `exfat` (additional `Fs_Op`) | Whole-file rewrite does not scale to databases or large saves |
-| File change notifications | Counter + event in `Fs_Channel` | Useful for `edit`, `files`, and live tooling |
 | Cross-window drag and drop | `wm` (`Paste` with target coordinates) | |
 | Gamepads | Kernel `input` (new event kind) | |
 | Multiple monitors | `display` (one interface per output) | |
