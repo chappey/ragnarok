@@ -27,7 +27,8 @@ determinant :: proc "contextless" (m: matrix[$N, N]$T) -> T where intrinsics.typ
 	return T(d)
 }
 
-// What takes back a matrix or a quaternion. A matrix that flattens everything has none, and is not ok.
+// What takes back a matrix or a quaternion. A matrix that flattens everything has none: with a scale of 0 it is not
+// ok, but one that is flat only up to rounding can pass.
 inverse :: proc {
 	inverse_matrix,
 	inverse_quaternion,
@@ -178,7 +179,8 @@ compose :: proc "contextless" (position: Vector3, turn: Quaternion, scale: Vecto
 	return translation_3(position) * rotation_quaternion(turn) * scaling_3(scale)
 }
 
-// The way back, for a matrix that compose could have made. A mirrored one has a scale below 0 on all axes.
+// The way back, for a matrix that compose could have made without a scale of 0. A mirrored one has a scale below 0
+// on all axes.
 // Gram-Schmidt: Primer 6.3.3
 decompose :: proc "contextless" (m: Matrix4) -> (position: Vector3, turn: Quaternion, scale: Vector3) {
 	position = m[3].xyz
@@ -217,6 +219,7 @@ transform_3 :: proc "contextless" (m: matrix[4, 4]$T, p: [3]T) -> [3]T where int
 // -- Cameras. What is seen ends up between -1 and 1 on every axis, as in OpenGL. --
 
 // From the world to what a camera at `eye` sees. PBR 3.9.9 has the inverse of it: https://pbr-book.org/4ed
+// `up` must not be along the way it looks: straight down, y is no up, and nothing is seen.
 look_at :: proc "contextless" (eye, target, up: [3]$T) -> matrix[4, 4]T where intrinsics.type_is_float(T) {
 	z := normalize_vector(eye - target)
 	x := normalize_vector(cross_3(up, z))

@@ -77,7 +77,7 @@ random_shuffle :: proc "contextless" (r: ^Random, items: []$T) {
 	}
 }
 
-// -- Noise: smooth, from -1 to 1, and always the same at the same point. It is 0 at whole numbers. --
+// -- Noise: smooth, from about -1 to 1, and always the same at the same point. It is 0 at whole numbers. --
 
 noise :: proc {
 	noise_2,

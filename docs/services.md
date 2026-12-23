@@ -394,12 +394,12 @@ resample_rest   :: proc(r: ^Resampler) -> int
 ## 29 Math Library: `userspace/lib/math`
 
 - **29.1 Scope:** Drop-in freestanding coverage for standard `math.h`, raymath-style 2D/3D linear algebra, geometric intersections, easing, PRNG, and noise (`abs`, `min`, `max`, `clamp` are Odin built-ins). Codecs needing bit-exact integer trig keep their own.
-- **29.2 Accuracy:** Verified against 240-bit reference values: core transcendentals (`exp*`, `log*`, `pow`, `sin`, `cos`, `cbrt`, `hypot`, `sqrt`) within <1 ULP for `f64`, others <2 ULP; rounding, `mod`, `frexp`, and `ldexp` are exact.
+- **29.2 Accuracy:** Verified against 240-bit reference values: core transcendentals (`exp`, `exp2`, `log*`, `pow`, `sin`, `cos`, `cbrt`, `hypot`, `sqrt`) within <1 ULP for `f64`, others within 2.5 ULP; rounding, `mod`, `frexp`, and `ldexp` are exact.
 - **29.3 Edge cases:** Full Payne-Hanek range reduction (`sin(1e300)` stays accurate); C-compatible NaN, infinity, and `-0` behavior.
 - **29.4 Portability:** Uses only `+`, `-`, `*`, `/`, and `sqrt` so results are bit-identical across CPUs.
 - **29.5 Odin types:** Uses native Odin array vectors, matrices, and quaternions (`a + b`, `a * b` applying `b` then `a`) instead of C-style `Vector2Add` wrappers.
 - **29.6 Coordinate conventions:** Radians, CCW with +Y up (CW on screen with +Y down); cameras look along -Z into `[-1, 1]` NDC (matching classic OpenGL projection conventions).
-- **29.7 Shapes:** Dimension-polymorphic 2D/3D primitives (`Sphere` covers circle, `Box` covers AABB; `draw.Rect` stays separate for integer pixels). Boundary touch counts as intersecting, but a `sweep_box` can slide along what it touches; rays return `t` in units of ray direction length.
+- **29.7 Shapes:** Dimension-polymorphic 2D/3D primitives (a sphere is a center and a radius, and a circle in the plane; `Box` covers AABB; `draw.Rect` stays separate for integer pixels). Boundary touch counts as intersecting, except along the high edges of `polygon_contains`, and for a `sweep_box` that slides; rays return `t` in units of ray direction length.
 - **29.8 `Random`:** Deterministic non-cryptographic PRNG for games only.
 - **29.9 Citations:** Named algorithms cite the source actually consulted and note deviations.
 - **29.10 Left out until needed:** Inverse hyperbolic functions, `erf`, `gamma`, and color spaces (`lib:draw`).
