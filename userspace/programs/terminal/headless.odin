@@ -5,10 +5,9 @@ import "lib:proto"
 import "lib:tool"
 
 /*
-One line without a person. Whoever starts the terminal between two pipes, instead of with a window, gives
-it a line as words, and it holds nothing but the files and folders in front of them, and what the request
-allowed. It does that line as at a prompt, and ends. What the line prints comes back as the first file of
-the pipe, and what a person would be told as the second. Services 9.13
+One line without a person, for whoever starts the terminal between two pipes instead of with a window. It
+holds only what came with the line, does it as at a prompt, and ends. What it prints comes back as the first
+file of the pipe, and what a person would be told as the second. Services 9.13
 */
 
 NOTE_BYTES :: 4096 // our choice: more is not worth reading

@@ -133,7 +133,7 @@ Run_Flag :: enum u32 {
 	Audio,
 	Telemetry,
 	Launch, // it can start programs itself, and pass on to them what it has
-	Clipboard, // it can put text there, and ask for it, by a key that the user presses in its window
+	Clipboard, // it can put text there, and ask for it, while it has the keys. Services 5.9
 	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
 	Screen, // a picture of all that is on the screen
 	Read_Only, // nothing more: it cannot change the files that it is given, even if the caller can

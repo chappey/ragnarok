@@ -32,7 +32,7 @@ system_open :: proc "contextless" (volume: int) -> bool {
 	}
 	if !ok {
 		sys.region_unmap(raw_data(bytes), pages_of(u64(len(bytes))))
-		say("A volume is not used for the system: its " + manifest.PATH + " is not signed for this kernel")
+		serial_write("A volume is not used for the system: its " + manifest.PATH + " is not signed for this kernel")
 		return false
 	}
 	if g_signed != nil { // of the same volume, before it was gone for a while
@@ -45,7 +45,7 @@ system_open :: proc "contextless" (volume: int) -> bool {
 
 // Tells whoever is at COM1. There may be no window manager to show it, and once a terminal is there, that
 // one tells why something did not start.
-say :: proc "contextless" (parts: ..string) {
+serial_write :: proc "contextless" (parts: ..string) {
 	if s.serial.region == 0 || (g_serial >= 0 && g_programs[g_serial].task != 0) {
 		return
 	}

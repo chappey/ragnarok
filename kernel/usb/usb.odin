@@ -1,7 +1,6 @@
 /*
 USB devices, over any controller: descriptors, hubs, keyboards, mice and disks.
-Controller drivers fill in a Host and call host_add; then main calls start. From there on they
-call ports_changed, report_arrived, report_failed and pipe_ended.
+Controller drivers fill in a Host and call host_add; then main calls start.
 Follows USB 2.0, USB 3.2, HID 1.11 and Bulk-Only Transport 1.0. Drivers 2 and 6
 */
 package usb

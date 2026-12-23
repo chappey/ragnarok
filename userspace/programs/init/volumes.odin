@@ -240,7 +240,7 @@ file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 	if !good {
 		sys.handle_close(region)
 		g_load_error = .Broken
-		say(path, " is not as it was signed, and is not used")
+		serial_write(path, " is not as it was signed, and is not used")
 		return 0, 0
 	}
 	return region, u64(len(bytes))

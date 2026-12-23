@@ -15,7 +15,7 @@ import "kernel:thread"
 @(private)
 MAX_CTRLS :: 4
 @(private)
-DEPTH_MOST :: u16(32) // our choice: as many as the kernel has threads; a page holds 64 commands
+DEPTH_MOST :: u16(32) // our choice: more wait for a free slot; a page holds 64 commands
 @(private)
 PAIRS_MOST :: 64 // our choice: more cores than that share
 @(private)

@@ -1,5 +1,5 @@
 /*
-The queues and the reads that go through them. A pair belongs to the threads that hold its lock, and
+The queues and the commands that go through them. A pair belongs to the threads that hold its lock, and
 the admin queue to the boot thread, and later to whoever resets the controller. recovery.odin does that.
 */
 package nvme
@@ -259,7 +259,7 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok, ended: boo
 	}
 }
 
-// Runs one command. One that a reset has ended runs once more, on the new queues. Drivers 8.4
+// Runs one command. One that a reset has ended runs once more, on the new queues. Drivers 8.5
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
 	for runs := 0; runs < 2; {

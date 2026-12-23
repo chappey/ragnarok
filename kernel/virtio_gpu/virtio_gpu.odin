@@ -202,7 +202,7 @@ transfer :: proc "contextless" (resource: Resource, r: Rect, pitch: u32) {
 	t.offset = (u64(r.y) * u64(pitch) + u64(r.x)) * size_of(u32)
 }
 
-// -- The pointer: a queue of its own, so that it never waits for a picture --
+// -- The pointer: a queue of its own in the card --
 
 // Has the card take a new image of the pointer. False if too many moves are on their way: try again. A card
 // that is out of use takes anything.

@@ -8,7 +8,7 @@ import "kernel:interrupt"
 Event :: struct {
 	raised:      bool,
 	forever:     bool, // once raised it stays so, for everybody
-	refs:        u32, // handles and waits of programs. Kernel ABI 3
+	refs:        u32, // handles and waits of programs. Kernel ABI 2.2
 	first, last: u32, // the waits for it, in g_waits; 0 is none
 }
 

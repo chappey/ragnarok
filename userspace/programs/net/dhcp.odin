@@ -9,7 +9,7 @@ import "base:intrinsics"
 DHCP_SERVER :: 67
 DHCP_CLIENT :: 68
 DHCP_COOKIE :: 0x6382_5363
-DHCP_BYTES  :: 300 // as BOOTP had it, https://www.rfc-editor.org/rfc/rfc2131.html#section-2 allows no less than 236
+DHCP_BYTES  :: 300 // as BOOTP had it. The fixed fields of https://www.rfc-editor.org/rfc/rfc2131.html#section-2 take 236
 
 // https://www.rfc-editor.org/rfc/rfc2132.html#section-9.6
 Dhcp_Kind :: enum u8 {

@@ -1,8 +1,7 @@
 /*
 The virtio console: a channel of bytes to whoever runs the machine, if they attach one. It moves them
-between the device and memory whose owner decides what they mean. It wants only the first port, and
-nothing the device offers beyond that. Follows Virtio 1.2. One thread calls open and then, for each
-direction, submit and reap. Drivers 14
+between the device and memory whose owner decides what they mean. One thread calls open and then, for
+each direction, submit and reap. Follows Virtio 1.2. Drivers 14
 */
 package virtio_console
 

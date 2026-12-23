@@ -3,7 +3,7 @@ package memory
 import "base:intrinsics"
 import "kernel:arch"
 
-// Whole pages that programs map and pass on. `task` counts who still has one. Kernel ABI 3
+// Whole pages that programs map and pass on. `task` counts who still has one. Kernel ABI 3.2
 
 // The pages of a program lie wherever one was free, so that no hole in RAM is too small to be used.
 // Those of the kernel and of devices follow one another. Foundations 1.2

@@ -559,11 +559,11 @@ entry_unpack :: proc "contextless" (e: ^Entry, to: proc "contextless" (bytes: []
 	}
 }
 
-// The next piece of the data of a file
+// The next chunk of the data of a file
 data_more :: proc "contextless" () -> []u8 {
-	@(static) piece: [proto.PIPE_BYTES / 4]u8
+	@(static) chunk: [proto.PIPE_BYTES / 4]u8
 	a := &g_archive
-	data := piece[:min(a.end - a.at, len(piece))]
+	data := chunk[:min(a.end - a.at, len(chunk))]
 	archive_read(a.at, data)
 	a.at += u64(len(data))
 	return data

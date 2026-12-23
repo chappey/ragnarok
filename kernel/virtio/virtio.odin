@@ -1,6 +1,6 @@
 /*
 What all virtio devices share: how one is found and started, and its queues. Follows Virtio 1.2. A
-driver says what it wants, fills the descriptors and has the memory they lead to. Drivers 11
+driver says what it wants, fills the descriptors and has the memory they lead to. Drivers 4, 11 and 14
 */
 package virtio
 

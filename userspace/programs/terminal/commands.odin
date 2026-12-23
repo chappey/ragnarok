@@ -117,6 +117,7 @@ help_entry :: proc "contextless" (name: string) {
 	}
 	out_puts("\n" if grants != {} else "")
 }
+
 // -- Programs --
 
 // A path, and not a word that was meant as a command.
@@ -170,6 +171,7 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	}
 	run_start()
 }
+
 command_wallpaper :: proc "contextless" (args: []string) {
 	proto.run_begin({.Wallpaper})
 	proto.run_add("wallpaper")
@@ -208,6 +210,7 @@ command_run :: proc "contextless" (args: []string) {
 	}
 	run_start()
 }
+
 command_exit :: proc "contextless" (_: []string) {
 	if proto.g_window == nil {
 		error_write("This is the only terminal at COM1\n")

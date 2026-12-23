@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
 What every program with a window and a keyboard does the same way: takes what it was given, reads keys
-as text, and shows a grid of characters. It keeps the state of the one window. docs/program.md 3
+as text, and shows a grid of characters. It keeps the state of the one window. docs/program.md 4
 */
 package app
 

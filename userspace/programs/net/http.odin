@@ -402,7 +402,7 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	if head.packing == .Gzip && len(b.ahead) > 0 { // some servers also say so when there is nothing
 		trouble = inflate.gzip_inflate(body_next, PAGE_BYTES_MOST, page_put)
 	} else {
-		for piece := body_next(); len(piece) > 0 && page_put(piece) == ""; piece = body_next() {}
+		for part := body_next(); len(part) > 0 && page_put(part) == ""; part = body_next() {}
 	}
 	if b.problem != "" {
 		return b.problem
@@ -418,7 +418,7 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	return ""
 }
 
-// The next piece of the page as it comes in, which stays until the next call. Empty at its end.
+// The next part of the page as it comes in, which stays until the next call. Empty at its end.
 body_next :: proc "contextless" () -> []u8 {
 	r, b := &g_response, &g_body
 	if len(b.ahead) > 0 {
@@ -438,10 +438,10 @@ body_next :: proc "contextless" () -> []u8 {
 		b.problem = ended_why(r) if b.to_end else cut_why(r)
 		return nil
 	}
-	piece := r.bytes[r.at:][:min(i64(r.count - r.at), b.left)]
-	r.at += len(piece)
-	b.left -= i64(len(piece))
-	return piece
+	part := r.bytes[r.at:][:min(i64(r.count - r.at), b.left)]
+	r.at += len(part)
+	b.left -= i64(len(part))
+	return part
 }
 
 // Sets how long the next chunk is, which is 0 behind the last one.

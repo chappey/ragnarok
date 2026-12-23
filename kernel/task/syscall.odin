@@ -60,7 +60,7 @@ event_raise :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 	return .None
 }
 
-// The list may hold tasks too: those count as raised once they have ended. Kernel ABI 4.5
+// The list may hold tasks too: those count as raised once they have ended. Kernel ABI 3.4
 @(private)
 event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i64 {
 	if count > thread.WAITS_MOST || (count == 0 && deadline_us == 0) || list % size_of(u32) != 0 {

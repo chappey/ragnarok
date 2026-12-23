@@ -2,7 +2,7 @@
 /*
 Keys as US QWERTY text, for whoever wants that: one byte for each press. Alt sets the top bit. Keys
 that move through text give the control code that does the same in readline, as an arrow to the left
-gives Control-B. The kernel and programs use it alike. Drivers 3.3
+gives Control-B. Drivers 3.3
 */
 package keys
 

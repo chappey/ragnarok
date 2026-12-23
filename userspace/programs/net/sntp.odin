@@ -11,7 +11,7 @@ have to guess 64 bits and a port. The time goes to init, which tells all program
 NTP_PORT      :: 123
 NTP_HOST      :: "time.cloudflare.com" // our choice: it is there for everybody
 SYNC_US       :: 2 * SECOND // our choice, for one answer
-SYNC_NEXT_US  :: 16384 * SECOND // our choice, after an answer, and at most after none. Section 10 wants 64 s or more
+SYNC_NEXT_US  :: 16384 * SECOND // our choice, after an answer, and at most after none. Section 10 wants 15 s or more
 SYNC_RETRY_US :: 64 * SECOND // after the first failure, and then twice as long each time
 SYNC_LEAST_US :: 15 * SECOND // https://www.rfc-editor.org/rfc/rfc4330.html#section-10: never more often
 DELAY_US_MOST :: i64(SECOND) // our choice, on the way there and back; the clock counts in seconds
