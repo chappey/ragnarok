@@ -303,8 +303,7 @@ pass_begin :: proc "contextless" (d: ^Decoder) {
 	intrinsics.mem_zero(&d.rows[1 - d.current], ROW_BYTES_MOST)
 }
 
-// 6.2 to 6.6, a loop for each type as it runs for every byte. `step` leads to the pixel before.
-@(private)
+// 6.2 to 6.6, a loop for each type as it runs for every byte. `step` leads to the pixel before. PDF has the same.
 row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 	switch filter {
 	case 1:
