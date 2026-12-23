@@ -241,7 +241,7 @@ memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 		at, error = sys.region_map(r, {.Read, .Write})
 	}
 	if error != .None {
-		exit("Not enough memory")
+		exit("Too many pieces of memory" if error == .Full else "Not enough memory")
 	}
 	sys.handle_close(r) // the mapping keeps it
 	return ([^]u8)(at)
