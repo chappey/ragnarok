@@ -399,14 +399,14 @@ status_set :: proc "contextless" (parts: ..string) {
 	sys.event_raise(s.init) // it shows those of the services
 }
 
-// Ends the calling thread, which should be the last one. With parts to say, the program has failed.
+// Ends the program. With parts to say, the program has failed.
 exit :: proc "contextless" (parts: ..string) -> ! {
 	if len(parts) > 0 {
 		status_set(..parts)
 		g_start.failed = true
 	}
 	g_start.done = true
-	sys.thread_exit()
+	sys.task_exit()
 }
 
 name_text :: proc "contextless" (name: ^Name) -> string {

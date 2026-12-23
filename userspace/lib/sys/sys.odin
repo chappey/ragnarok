@@ -40,7 +40,7 @@ Call :: enum u32 {
 	Task_New,
 	Task_Grant,
 	Task_Run,
-	Thread_New,
+	Task_Exit,
 	Handle_Close,
 }
 
@@ -117,13 +117,9 @@ task_stop :: proc "contextless" (task: Handle) -> Error {
 	return Error(call(.Task_Run, u64(task), 0))
 }
 
-thread_new :: proc "contextless" (entry: proc "c" (argument: u64) -> !, stack_top: u64, argument: u64 = 0) -> Error {
-	return Error(call(.Thread_New, u64(uintptr(rawptr(entry))), stack_top, argument))
-}
-
-// The task ends with its last thread.
-thread_exit :: proc "contextless" () -> ! {
-	call(.Thread_New)
+// Ends the calling task, with all that it has.
+task_exit :: proc "contextless" () -> ! {
+	call(.Task_Exit)
 	for {}
 }
 

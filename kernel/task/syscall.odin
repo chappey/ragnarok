@@ -27,7 +27,7 @@ syscall_handler :: proc "c" (call: sys.Call, a, b, c: u64) -> i64 {
 	case .Task_New:     result = task_new(t, a, b, c)
 	case .Task_Grant:   result = task_grant(t, a, b, c)
 	case .Task_Run:     result = i64(task_run(t, a, b))
-	case .Thread_New:   result = i64(thread_new(t, a, b, c))
+	case .Task_Exit:    exit()
 	case .Handle_Close: result = i64(handle_close(t, a))
 	case:               result = i64(Error.Bad_Argument)
 	}
@@ -73,16 +73,11 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 		object_drop(object)
 	}
 	for i in 0 ..< count {
-		handle: u64
-		{ // so that no other thread of the task takes the page away meanwhile
-			thread.mutex_lock(&t.mutex)
-			defer thread.mutex_unlock(&t.mutex)
-			at, ok := memory.vspace_find(&t.vspace, list + i * size_of(u32))
-			if !ok {
-				return i64(Error.Bad_Argument)
-			}
-			handle = u64((^u32)(uintptr(at))^)
+		at, ok := memory.vspace_find(&t.vspace, list + i * size_of(u32))
+		if !ok {
+			return i64(Error.Bad_Argument)
 		}
+		handle := u64((^u32)(uintptr(at))^)
 		if e, wrong := object_find(thread.Event, t, handle, {.Read}); wrong == .None {
 			events[i], objects[i] = e, e
 		} else if o, also := object_find(Task, t, handle, {.Read}); also == .None {
@@ -116,8 +111,6 @@ region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64
 		return i64(error)
 	}
 	defer object_drop(r)
-	thread.mutex_lock(&t.mutex)
-	defer thread.mutex_unlock(&t.mutex)
 	at := address
 	if at == 0 {
 		at = room_find(t, r.pages)
@@ -148,8 +141,6 @@ room_find :: proc "contextless" (t: ^Task, pages: u64) -> u64 {
 // Only all that one region_map made, so that a region is mapped whole or not at all.
 @(private)
 region_unmap :: proc "contextless" (t: ^Task, address, pages: u64) -> Error {
-	thread.mutex_lock(&t.mutex)
-	defer thread.mutex_unlock(&t.mutex)
 	for &m in t.mappings {
 		if m.region != nil && m.start == address && m.pages == pages {
 			unmap(t, &m)
@@ -227,16 +218,3 @@ task_run :: proc "contextless" (t: ^Task, handle, run: u64) -> Error {
 	return .None
 }
 
-// Without an entry it ends the calling thread. The stack is the caller's to choose, and 16 bytes aligned.
-@(private)
-thread_new :: proc "contextless" (t: ^Task, entry, stack, argument: u64) -> Error {
-	if entry == 0 {
-		thread_end()
-	}
-	// The processor would fault in the kernel for an address that no program can have.
-	if entry < memory.VSPACE_START || entry >= memory.VSPACE_END || stack % 16 != 0 ||
-	   stack <= memory.VSPACE_START + memory.PAGE_SIZE || stack >= memory.VSPACE_END {
-		return .Bad_Argument
-	}
-	return .None if thread_add(t, {entry, stack, argument}) else .Full
-}

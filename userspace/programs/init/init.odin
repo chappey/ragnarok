@@ -80,7 +80,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	telemetry, no_telemetry := sys.region_map(s.telemetry, {.Read})
 	input, no_input := sys.region_map(s.input.region, {.Read, .Write})
 	if no_telemetry != .None || no_input != .None {
-		sys.thread_exit() // the kernel says so and stops. Services 2.7
+		sys.task_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
 	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1
@@ -235,7 +235,7 @@ program_forget :: proc "contextless" (number: int) {
 	g_programs[number] = {}
 }
 
-// A program with nothing but its Start, before its first thread. -1 if that is not possible. `args` have
+// A program with nothing but its Start, before it runs. -1 if that is not possible. `args` have
 // a 0 behind each.
 program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int) -> int {
 	number := program_row(kind, parent)

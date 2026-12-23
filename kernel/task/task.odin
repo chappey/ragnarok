@@ -1,6 +1,6 @@
 /*
 Tasks: programs in Ring 3, each with a vspace, handles and a limit on its memory, and all of that gone
-once its last thread has ended. main calls init; the exception handler calls fault. Kernel ABI
+once its thread has ended. main calls init; the exception handler calls fault. Kernel ABI
 */
 package task
 
@@ -12,8 +12,8 @@ import "kernel:memory"
 import "kernel:thread"
 
 TASKS_MOST :: 64 // our choice
-THREADS_MOST :: 8 // our choice, for each task
 MAPPINGS_MOST :: 64 // our choice, for each task
+#assert(thread.PROGRAM_THREADS_MOST == TASKS_MOST)
 
 // Where a task finds its memory. What lies between is not mapped, so running over an end faults.
 IMAGE_AT  :: u64(0x4000_0000_0000) // what every program is linked for
@@ -43,16 +43,15 @@ Task :: struct {
 	gone:       bool, // nothing of it is left but this row
 	pages:      u64, // that count against its limit, without page tables
 	pages_most: u64,
-	threads:    [THREADS_MOST]u32, // 0 where there is none
+	thread_id:  u32, // 0 before it starts and once it ends
 	handles:    [HANDLES_MOST]Handle,
 
 	stopping:   bool, // atomic
 	ended:      thread.Event, // raised for good once it is gone
-	// Guarded by mutex, which only its own threads take once it runs
-	mutex:      thread.Mutex,
+	// Only its own thread touches these once it runs
 	vspace:     memory.Vspace,
 	mappings:   [MAPPINGS_MOST]Mapping,
-	begin:      [3]u64, // of its first thread
+	begin:      [3]u64, // the entry, the stack and the argument
 }
 
 @(private)
@@ -194,7 +193,7 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 }
 
 // Lets a task that does not run yet reach a region at SHARED_AT or behind what is there, and tells it
-// where: that is the argument of its first thread.
+// where: that is the argument of its entry.
 share :: proc "contextless" (t: ^Task, r: ^memory.Region, rights: Rights) -> Error {
 	at := SHARED_AT
 	for m in t.mappings {
@@ -206,7 +205,7 @@ share :: proc "contextless" (t: ^Task, r: ^memory.Region, rights: Rights) -> Err
 	return map_part(t, r, 0, r.pages, at, rights)
 }
 
-// Maps part of a region, which gets a reference for it. Needs the task's mutex once it runs.
+// Maps part of a region, which gets a reference for it.
 @(private)
 map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u64, rights: Rights) -> Error {
 	mapping: ^Mapping
@@ -281,25 +280,13 @@ start :: proc "contextless" (t: ^Task) -> Error {
 			return .Denied
 		}
 		t.started = true
-	}
-	if thread_add(t, t.begin) {
-		return .None
+		t.thread_id = thread.program_start(t.name, enter, t.vspace.root, t, t.begin)
+		if t.thread_id != 0 {
+			return .None
+		}
 	}
 	teardown(t) // nobody could ever start it again
 	return .No_Memory
-}
-
-@(private)
-thread_add :: proc "contextless" (t: ^Task, begin: [3]u64) -> bool {
-	interrupts := arch.lock(&g_lock)
-	defer arch.unlock(&g_lock, interrupts)
-	for &id in t.threads {
-		if id == 0 && !intrinsics.atomic_load(&t.stopping) {
-			id = thread.program_start(t.name, enter, t.vspace.root, t, begin)
-			return id != 0
-		}
-	}
-	return false
 }
 
 @(private)
@@ -309,17 +296,15 @@ enter :: proc "contextless" () -> ! {
 	arch.program_enter(b[0], b[1] - 40, b[2])
 }
 
-// Tells all threads of a task to end, and returns at once. `ended` is raised when they have.
+// Tells a task to end, and returns at once. `ended` is raised when it has.
 stop :: proc "contextless" (t: ^Task) {
 	unused := false
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
 		intrinsics.atomic_store(&t.stopping, true)
-		for id in t.threads {
-			if id != 0 {
-				thread.cancel(id)
-			}
+		if t.thread_id != 0 {
+			thread.cancel(t.thread_id)
 		}
 		if !t.started {
 			t.started, unused = true, true
@@ -330,32 +315,25 @@ stop :: proc "contextless" (t: ^Task) {
 	}
 }
 
-// Ends the calling thread if its task is to stop.
+// Ends the calling task if it is to stop.
 @(private)
 stopping_check :: proc "contextless" () {
 	if intrinsics.atomic_load(&current().stopping) {
-		thread_end()
+		exit()
 	}
 }
 
-// Ends the calling thread, and with the last one its task.
+// Ends the calling task, and its thread with it.
 @(private)
-thread_end :: proc "contextless" () -> ! {
+exit :: proc "contextless" () -> ! {
 	arch.sti() // other cores may want something of this one
-	t, self, last := current(), thread.current(), true
+	t := current()
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		for &id in t.threads {
-			if id == self {
-				id = 0
-			}
-			last &= id == 0
-		}
+		t.thread_id = 0 // its row can be another task's soon, which stop must not cancel
 	}
-	if last {
-		teardown(t)
-	}
+	teardown(t)
 	thread.end()
 }
 
@@ -363,11 +341,10 @@ thread_end :: proc "contextless" () -> ! {
 fault :: proc "contextless" (why: string) -> ! {
 	t := current()
 	log.line("WARN", "Task ", t.name, ": ", why)
-	stop(t)
-	thread_end()
+	exit()
 }
 
-// Gives back all that a task without threads has, and says that it is over.
+// Gives back all that a task without a thread has, and says that it is over.
 @(private)
 teardown :: proc "contextless" (t: ^Task) {
 	{

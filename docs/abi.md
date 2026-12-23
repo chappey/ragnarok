@@ -6,10 +6,10 @@ This interface is small because the kernel delegates almost everything to usersp
 
 ## 1 Tasks
 
-- **1.1** A task is one isolated Ring 3 address space (`64 TiB` to `128 TiB`), a handle table (255 slots), a hard page limit, and up to 8 threads sharing all three. *(Note: no program in the repository currently spawns a second thread; see [interfaces.md](interfaces.md) 6.1.)*
+- **1.1** A task is one isolated Ring 3 address space (`64 TiB` to `128 TiB`), a handle table (255 slots), a hard page limit, and exactly one thread. Work that needs a second core goes into a second task sharing a `Region` ([interfaces.md](interfaces.md) 6.1).
 - **1.2** `init` is the first task and the only one permitted to call `task_new`. Every capability another task receives is explicitly granted through `init`. There are no ambient namespaces, paths, PIDs, or global permission tables in the kernel.
 - **1.3** Tasks communicate through shared `Region`s and wake each other with `Event`s. The kernel does not copy or interpret IPC messages. Both sides treat shared memory as untrusted: read each field once into a local and validate it before use.
-- **1.4** A task ends when its last thread exits, when it faults, or when stopped via `task_stop`. All of its handles, mappings, and owned pages are reclaimed immediately without relying on userspace cleanup.
+- **1.4** A task ends when it calls `task_exit`, when it faults, or when stopped via `task_stop`. All of its handles, mappings, and owned pages are reclaimed immediately without relying on userspace cleanup.
 
 ## 2 Handles
 
@@ -48,11 +48,11 @@ This interface is small because the kernel delegates almost everything to usersp
 | 5 | `region_unmap(address, pages)` | Unmaps one exact previous `region_map` mapping |
 | 6 | `task_new(image, region, limit) -> handle` | Creates a stopped task from a validated PE `image` (5), mapping `region` at `SHARED_AT` as its startup argument; `limit` is in 4 KiB pages |
 | 7 | `task_grant(task, handle, rights) -> handle` | Grants an `Event` or `Region` into `task` (before start or while running); returns the new handle number in `task` |
-| 8 | `task_run(task, run)` | `1` starts the task (once); `0` signals all of its threads to stop and returns immediately |
-| 9 | `thread_new(entry, stack, argument)` | Starts a thread on a caller-provided 16-byte-aligned stack; if `entry == 0`, terminates the calling thread |
+| 8 | `task_run(task, run)` | `1` starts the task (once); `0` tells it to stop and returns immediately |
+| 9 | `task_exit()` | Ends the calling task; does not return |
 | 10 | `handle_close(handle)` | Releases the handle slot |
 
-- **4.3** `lib:sys` exposes call 8 as `task_start` / `task_stop`, and call 9 as `thread_new` / `thread_exit`.
+- **4.3** `lib:sys` exposes call 8 as `task_start` / `task_stop`, and call 2 as `event_wait_any`, with `event_wait` for a single handle.
 - **4.4** `region_unmap` does not return until every core has flushed those pages from its TLB.
 - **4.5** If multiple handles in `event_wait` are already raised, the lowest index in `list` is consumed and returned; the others remain raised.
 
@@ -61,8 +61,8 @@ This interface is small because the kernel delegates almost everything to usersp
 | `Bad_Handle` | -1 | Free slot or wrong object type |
 | `Denied` | -2 | Missing right, or caller is not `init` (1.2) |
 | `Bad_Argument` | -3 | Invalid address, alignment, count, or flag combination |
-| `No_Memory` | -4 | Task page limit reached, RAM exhausted, or no free task/initial thread slot |
-| `Full` | -5 | Handle table, mapping table, or task thread slots full |
+| `No_Memory` | -4 | Task page limit reached, RAM exhausted, or no free task slot |
+| `Full` | -5 | Handle table or mapping table full |
 | `Timeout` | -6 | Deadline expired before any handle became ready |
 | `Bad_Image` | -7 | PE binary violates section 5 |
 

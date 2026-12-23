@@ -91,7 +91,7 @@ These are working heuristics, not dogma. If a real program breaks one of them fo
 
 ### 6.1 Candidates to cut
 
-- **`thread_new` (Call 9):** No program in the repository spawns a second thread; Call 9 is only ever invoked with `entry == 0` to exit. Keeping unused multi-threaded task machinery in `kernel/task` means carrying untested concurrency paths (`t.mutex` on syscalls, `THREADS_MOST :: 8`, 192 pre-allocated program kernel stacks instead of 64). Unless a real workload demonstrates by measurement that it needs shared-address-space threads, `thread_new` should go and Call 9 should become plain `task_exit()`.
+Nothing at the moment. The last cut was `thread_new`: Call 9 used to start a thread inside the calling task, but no program ever did, and the machinery for it (a mutex around every mapping call, 8 thread slots per task, 192 kernel stacks instead of 64) was concurrency nobody tested. Call 9 is now `task_exit()`. Bring threads back only when a real workload shows by measurement that two tasks sharing a `Region` are not enough.
 
 ### 6.2 Real gaps we expect to hit
 

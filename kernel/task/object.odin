@@ -23,7 +23,7 @@ Handle :: struct {
 	rights: Rights,
 }
 
-// Guards all handle tables, all counts of references, and which threads a task has.
+// Guards all handle tables, all counts of references, and which thread a task has.
 @(private)
 g_lock := arch.Lock{rank = .Objects}
 @(private)

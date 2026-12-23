@@ -8,8 +8,7 @@ import "kernel:memory"
 // What only threads of programs need: they come and go, can be told to stop waiting, and share page
 // tables that change under them.
 
-@(private)
-PROGRAM_THREADS_MOST :: 192 // our choice; each has a stack in the kernel from the boot on
+PROGRAM_THREADS_MOST :: 64 // one for each task; each has a stack in the kernel from the boot on
 
 // Starts a thread in a row that is free, under the program's page tables. 0 without room.
 program_start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, vspace: u64, argument: rawptr, begin: [3]u64) -> u32 {
@@ -33,12 +32,6 @@ begin :: proc "contextless" () -> [3]u64 {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	return g_details[g_runs[arch.core().index].current].begin
-}
-
-current :: proc "contextless" () -> u32 {
-	interrupts := arch.lock(&g_lock)
-	defer arch.unlock(&g_lock, interrupts)
-	return g_runs[arch.core().index].current
 }
 
 // Ends the calling thread of a program. Its row is free once another thread has the core.
