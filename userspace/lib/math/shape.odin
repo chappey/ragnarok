@@ -96,13 +96,13 @@ nearest_in_triangle :: proc "contextless" (p, a, b, c: [$N]f32) -> [N]f32 {
 // Eberly 2018, Robust computation of distance between line segments, has the formula for t. Instead of his search
 // through nine cases, the nearest point is looked up on b, and from there on a.
 nearest_of_segments :: proc "contextless" (a0, a1, b0, b1: [$N]f32) -> (on_a, on_b: [N]f32) {
-	a, b, between := a1 - a0, b1 - b0, a0 - b0
+	a, b, between := widen(a1) - widen(a0), widen(b1) - widen(b0), widen(a0) - widen(b0)
 	aa, bb, ab := dot(a, a), dot(b, b), dot(a, b)
 	t: f32
-	if across := aa * bb - ab * ab; across > 1e-6 * aa * bb { // not parallel
-		t = clamp((ab * dot(b, between) - bb * dot(a, between)) / across, 0, 1)
+	if across := aa * bb - ab * ab; across > 1e-13 * aa * bb { // not parallel
+		t = f32(clamp((ab * dot(b, between) - bb * dot(a, between)) / across, 0, 1))
 	}
-	on_b, _ = nearest_on_segment(a0 + a * t, b0, b1)
+	on_b, _ = nearest_on_segment(a0 + (a1 - a0) * t, b0, b1)
 	on_a, _ = nearest_on_segment(on_b, a0, a1)
 	return
 }
@@ -110,12 +110,21 @@ nearest_of_segments :: proc "contextless" (a0, a1, b0, b1: [$N]f32) -> (on_a, on
 // Barycentric coordinates: how much of each corner is in p, which is their sum with these weights. In the
 // triangle none is below 0. Primer 9.6.4, but by dot products as in raymath, so that it is the same for any N.
 barycentric :: proc "contextless" (p, a, b, c: [$N]f32) -> Vector3 {
-	ab, ac, ap := b - a, c - a, p - a
+	ab, ac, ap := widen(b) - widen(a), widen(c) - widen(a), widen(p) - widen(a)
 	bb, bc, cc := dot(ab, ab), dot(ab, ac), dot(ac, ac)
 	pb, pc := dot(ap, ab), dot(ap, ac)
 	area := bb * cc - bc * bc
 	v, w := (cc * pb - bc * pc) / area, (bb * pc - bc * pb) / area
-	return {1 - v - w, v, w}
+	return {f32(1 - v - w), f32(v), f32(w)}
+}
+
+// In 64 bits, for products of products: the area of a thin triangle is all rounding in 32.
+@(private)
+widen :: proc "contextless" (v: [$N]f32) -> (wide: [N]f64) {
+	for x, i in v {
+		wide[i] = f64(x)
+	}
+	return
 }
 
 // Above 0 on the side of the normal. Primer 9.5.4
