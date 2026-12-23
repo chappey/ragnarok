@@ -110,7 +110,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **8.5 Mouse:** Click to place cursor, drag to select, wheel to scroll.
 - **8.6 Internals:** Relative line numbers; block/bar/underline cursor by mode. Plain flat byte buffer moved on edit, with an 8 MiB ring undo log (wraps on overflow, dropping oldest history). Status row shows mode, path, `[+]`, messages, pending keys, and line/column.
 - **8.7 Binary safety:** Opens arbitrary byte sequences losslessly, displaying invalid UTF-8 bytes as individual placeholders.
-- **8.8 Search:** `/` runs `lib:pattern` smart-case (case-insensitive unless uppercase appears), highlighting matches live per line, with a 1-second timeout.
+- **8.8 Search:** `/` runs `lib:pattern` smart-case (case-insensitive unless uppercase appears), highlighting matches live per line. A search gives up after 1 second, checked between matches and lines.
 - **8.9 Brackets and indentation:** Highlights matching bracket; auto-indents after opening brackets and dedents leading closing brackets (purely lexical, unaware of strings/comments).
 - **8.10 Syntax highlighting:** `.odin` and `.md` only, checkpointing lexer state every 4 KiB into a fixed table (scanning up to 4 KiB per line).
 - **8.11 Left out:** Multiple cursors, additional language grammars, and non-US keyboard input.
@@ -227,10 +227,10 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 ## 16 Regular Expressions: `userspace/lib/pattern`
 
-- **16.1 Syntax:** POSIX.1-2024 Extended Regular Expressions plus `\w`, `\d`, `\s`, `\b`, `\<` and `\>` (start and end of a word). Leftmost-longest match semantics.
-- **16.2 Linear-time NFA:** Thompson-style lockstep simulation guarantees $O(\text{text} \times \text{pattern})$ worst-case time, avoiding catastrophic backtracking.
+- **16.1 Syntax:** POSIX.1-2024 Extended Regular Expressions plus `\w`, `\d`, `\s`, `\b`, `\<` and `\>` (start and end of a word). Leftmost-longest match semantics. `\` escapes inside brackets too, unlike POSIX. Groups follow the first alternative that gives the longest match, not the POSIX rule for submatches.
+- **16.2 Linear-time NFA:** Thompson-style lockstep simulation guarantees $O(\text{text} \times \text{pattern})$ worst-case time, avoiding catastrophic backtracking. The bound is for one search: finding all matches of a line can take the square of its length.
 - **16.3 UTF-8:** Decodes UTF-8 code points; ASCII-only case folding; all non-ASCII bytes count as word characters for `\b`/`\w`.
-- **16.4 Limits:** Up to 1024 compiled instructions after expanding bounded repeats; backreferences are omitted because they break linear-time guarantees. Shortest matches (`*?`), collating symbols (`[.a.]`) and equivalence classes (`[=a=]`) are refused.
+- **16.4 Limits:** Up to 1024 compiled instructions after expanding bounded repeats, 512 character ranges in all sets together, 255 repeats in `{ }`, groups `\1` to `\9` (more are matched but not kept), and 32 groups or choices within each other; backreferences are omitted because they break linear-time guarantees. Shortest matches (`*?`), collating symbols (`[.a.]`) and equivalence classes (`[=a=]`) are refused.
 
 ## 17 Images: `userspace/lib/image`, `wallpaper`, and `screenshot`
 
