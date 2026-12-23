@@ -438,7 +438,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 ## 32 DOOM: `userspace/programs/doom`
 
 - **32.1 Clean-room implementation:** Built from Matt Fell's Unofficial DOOM Specs 1.666 (`https://www.gamers.org/dEngine/doom/spec/uds.1666.txt`), not from id Software's GPL source. WAD files are not bundled. From the launcher, reads the first WAD in `/doom` on the first writable volume (creating `/doom` if absent); from the terminal, `doom [wad_or_dir] [save_dir]`.
-- **32.2 Loading:** Loads the entire WAD into memory (up to 32 MiB), validates directory bounds on open, and validates individual lump structures on use.
+- **32.2 Loading:** Loads the entire WAD into memory (up to 32 MiB), validates directory bounds on open, and validates individual lump structures on use. All wall textures share one arena, sized from the WAD so that each fits once: they are composed when first drawn and stay. Entering a level therefore never needs more memory than the first one did.
 - **32.3 Lump lookup:** Last lump wins globally; level lumps resolve sequentially immediately after the map marker.
 - **32.4 Rendering:** 320x200 indexed-color software renderer converted via palette to 4:3 window output.
 - **32.5 Compatibility:** Plays DOOM 1 (shareware, registered, Ultimate DOOM episode 4, and Freedoom Phase 1) per the Specs; it is not demo-compatible tick-for-tick with vanilla DOS DOOM.

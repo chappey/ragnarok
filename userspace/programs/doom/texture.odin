@@ -1,5 +1,6 @@
 package doom
 
+import "lib:dsa"
 import "lib:ipc"
 
 /*
@@ -11,7 +12,7 @@ Texture :: struct {
 	name:          Name,
 	width, height: int,
 	pixels:        []u8, // column by column. Empty until it is needed
-	solid:         []u8, // 0 where there is a hole. Empty if there is none
+	solid:         []u8, // a bit for each pixel, 0 where there is a hole. Empty if there is none
 	patches:       []Wad_Patch,
 }
 
@@ -54,7 +55,7 @@ Wad_Texture :: struct #packed {
 @(private="file")
 g_patch_names: []Name
 @(private="file")
-g_scratch: []u8 // which pixels of a texture have something
+g_texture_arena: dsa.Arena // with room for all of them, as each is put together once and stays
 
 @(private="file")
 Cycle :: struct {
@@ -74,6 +75,7 @@ g_flat_cycles := [?]Cycle {
 	{"RROCK08", "RROCK05"}, {"SLIME04", "SLIME01"}, {"SLIME08", "SLIME05"}, {"SLIME12", "SLIME09"},
 }
 
+// Each of these takes one of the few mappings that a program has, so it is for tables and not for what is in them.
 @(private="file")
 new_forever :: proc "contextless" ($T: typeid, count: int) -> []T {
 	return ([^]T)(ipc.memory_new(max(count * size_of(T), 1)))[:count]
@@ -91,18 +93,22 @@ textures_open :: proc "contextless" () {
 		}
 	}
 	g_textures = new_forever(Texture, count)
-	g_scratch = new_forever(u8, TEXTURE_MOST)
 	count = 1
+	room := 0
 	for name in ([]string{"TEXTURE1", "TEXTURE2"}) {
 		lump, ok := lump_find(&g_wad, name)
 		if !ok {
 			continue
 		}
 		for offset in texture_offsets(lump) {
-			g_textures[count] = texture_read(lump, int(offset.at))
+			texture := texture_read(lump, int(offset.at))
+			g_textures[count] = texture
+			room += texture.width * texture.height + solid_bytes(texture)
 			count += 1
 		}
 	}
+
+	g_texture_arena.memory = new_forever(u8, room)
 
 	first, end := marks_find("F_START", "F_END")
 	flats := 0
@@ -202,12 +208,15 @@ texture_get :: proc "contextless" (index: i32) -> ^Texture {
 }
 
 @(private="file")
+solid_bytes :: proc "contextless" (t: Texture) -> int {
+	return (t.width * t.height + 7) / 8
+}
+
+@(private="file")
 texture_compose :: proc "contextless" (t: ^Texture) {
-	t.pixels = new_forever(u8, t.width * t.height)
-	solid := g_scratch[:t.width * t.height]
-	for &there in solid {
-		there = 0
-	}
+	t.pixels = dsa.arena_push(&g_texture_arena, t.width * t.height, 1)
+	temp := dsa.arena_temp_begin(&g_texture_arena)
+	solid := dsa.arena_push(&g_texture_arena, solid_bytes(t^), 1)
 	for patch in t.patches {
 		if patch.picture < 0 || int(patch.picture) >= len(g_patch_names) {
 			continue
@@ -223,18 +232,19 @@ texture_compose :: proc "contextless" (t: ^Texture) {
 				first := top + row
 				for i in max(0, -first) ..< min(len(pixels), t.height - first) {
 					to := (left + x) * t.height + first + i
-					t.pixels[to], solid[to] = pixels[i], 1
+					t.pixels[to] = pixels[i]
+					solid[to / 8] |= 1 << uint(to % 8)
 				}
 			}
 		}
 	}
-	for there in solid {
-		if there == 0 {
-			t.solid = new_forever(u8, len(solid))
-			copy(t.solid, solid)
+	for i in 0 ..< len(t.pixels) {
+		if solid[i / 8] & (1 << uint(i % 8)) == 0 {
+			t.solid = solid
 			return
 		}
 	}
+	dsa.arena_temp_end(temp)
 }
 
 // Every 8 ticks the next one of each cycle has its turn. DOOM Specs 8-4-1

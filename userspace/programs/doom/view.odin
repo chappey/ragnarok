@@ -654,7 +654,8 @@ holes_draw :: proc "contextless" (screen: ^Screen, wall: ^Wall, from: int) {
 		v := i32((wall.texture_top - (f32(MIDDLE_Y) - f32(top) - 0.5) * far / FOCUS) * 65536)
 		for y in top ..< end {
 			row := clamp(int(v >> 16), 0, t.height - 1)
-			if len(t.solid) == 0 || t.solid[column * t.height + row] != 0 {
+			at := column * t.height + row
+			if len(t.solid) == 0 || t.solid[at / 8] & (1 << uint(at % 8)) != 0 {
 				screen[int(y) * WIDTH + x] = shade[pixels[row]]
 			}
 			v += step
