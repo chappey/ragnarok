@@ -174,6 +174,10 @@ key_add :: proc "contextless" (key: keys.Key) {
 	if key != 0 && g_above > 0 {
 		screen_scroll(-g_above) // back to where typing shows
 	}
+	if g_lent.on {
+		lent_key(key)
+		return
+	}
 	if key == keys.CONTROL | 'c' && g_busy {
 		g_cancelled = true
 		g_key_count = 0
@@ -246,6 +250,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		g_dropped_count = 0
 	case .Paste:
+		if g_lent.on {
+			lent_paste(ipc.clip_pasted())
+			return
+		}
 		for c in ipc.clip_pasted() {
 			key_add(keys.Key(c) if c >= ' ' && c < 0x7F else ' ' if c == '\n' || c == '\t' else 0) // so that nothing runs by itself
 		}
@@ -254,7 +262,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			screen_drag(event, event.down)
 		}
 	case .Motion: screen_drag(event, g_dragging)
-	case .Wheel:  screen_scroll(3 * int(event.y))
+	case .Wheel:
+		if !lent_wheel(int(event.y)) {
+			screen_scroll(3 * int(event.y))
+		}
 	}
 }
 

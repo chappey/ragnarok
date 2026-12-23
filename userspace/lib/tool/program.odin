@@ -22,6 +22,7 @@ g_file_count: int
 g_recorder: ^ipc.Recorder // nil: it was not given
 g_recorder_peer: sys.Handle
 g_net: ipc.Net // without a channel: it was not given
+g_made: ^ipc.Files // the folder that the tool `makes`, or nil
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
@@ -90,8 +91,8 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 	connect(start)
 	at := 0
 	name, _ := ipc.arg_next(&at)
-	known: bool
-	if id, known = tool_find(name); !known {
+	found: bool
+	if id, found = tool_find(name); !found {
 		fail("no such tool")
 	}
 	g_entry, g_name = &tools[id], name
@@ -99,10 +100,20 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 	option: ^Word
 	files, count := 0, 0
 	for text in ipc.arg_next(&at) {
+		if rest := at; files + 1 == g_file_count && is_made(text, tools[id].makes) {
+			if _, more := ipc.arg_next(&rest); !more { // it always comes last
+				g_made = &g_files[files]
+				break
+			}
+		}
 		kind, type := word_read(&reader, text)
 		word := Word{text = text}
-		arg := arg_at(reader.entry, reader.operands - 1) if kind == .Operand else nil
-		if (kind == .Value && is_file(type)) || (arg != nil && is_given(arg^)) {
+		arg: Arg
+		known := false
+		if kind == .Operand {
+			arg, known = arg_for(reader.entry, reader.operands - 1, text)
+		}
+		if (kind == .Value && is_file(type)) || (known && is_given(arg)) {
 			if files == g_file_count {
 				fail("a file is missing: ", text)
 			}
@@ -115,7 +126,7 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 		case .Value:   option^ = word
 		case .Option:  option = option_take(text)
 		case .Operand:
-			if arg == nil || count == len(g_operands) {
+			if !known || count == len(g_operands) {
 				usage_fail("does not need ", text)
 			}
 			g_operands[count] = word
@@ -134,6 +145,13 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 		}
 	}
 	return id, verb, g_operands[:count]
+}
+
+// Whether a word is how the folder that a tool `makes` is called, such as 1:/.ssh.
+@(private)
+is_made :: proc "contextless" (text, makes: string) -> bool {
+	at := len(text) - len(makes)
+	return makes != "" && at >= 2 && text[at:] == makes && text[at - 2:at] == ":/"
 }
 
 // What was given for an option, by its name without dashes.
@@ -275,6 +293,33 @@ put_number :: proc "contextless" (value: u64, width := 0) {
 		put(" ")
 	}
 	put(digits)
+}
+
+// -- The screen of a terminal --
+
+// How large the screen is that could be ours, or 0 if there is none: nobody is at the other end, or only a file is.
+screen_size :: proc "contextless" () -> (columns, rows: int) {
+	input, out := g_pipes.input, g_pipes.output
+	for intrinsics.atomic_load(&input.file) == 0 && !intrinsics.atomic_load(&input.last) { // it says so before it begins one
+		ipc.wake_wait()
+	}
+	columns, rows = int(intrinsics.atomic_load(&out.columns)), int(intrinsics.atomic_load(&out.rows))
+	if columns < 2 || columns > 4096 || rows < 1 || rows > 4096 {
+		return 0, 0
+	}
+	return
+}
+
+// Takes that screen, or gives it back. While we have it, what is put out moves a cursor about as lib:vt has it, and
+// every key comes through the input as a terminal sends it, Ctrl+C too.
+screen_take :: proc "contextless" (on: bool) {
+	flush()
+	out := g_pipes.output
+	for intrinsics.atomic_load(&out.read) != g_written && !intrinsics.atomic_load(&out.quit) {
+		ipc.wake_wait()
+	}
+	intrinsics.atomic_store(&out.raw, b32(on))
+	sys.event_raise(g_pipes.after)
 }
 
 // -- The end --

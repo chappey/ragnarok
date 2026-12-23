@@ -69,7 +69,9 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 		return
 	}
 	if len(programs) == 0 || stages_begin() {
-		if command == nil {
+		if command == nil && len(programs) == 1 && into == "" && lent_allowed(id, known) {
+			lent_feed(name)
+		} else if command == nil {
 			files_feed()
 		} else {
 			if len(programs) > 0 {
@@ -216,12 +218,11 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 			break
 		}
 		if kind == .Operand {
-			at := tool.arg_at(reader.entry, reader.operands - 1)
-			if at == nil {
+			ok: bool
+			if arg, ok = tool.arg_for(reader.entry, reader.operands - 1, word); !ok {
 				known = false
 				break
 			}
-			arg = at^
 		}
 		if tool.is_given(arg) || (kind == .Value && tool.is_file(type)) {
 			run_path(word, type, read_only = type != .Output && type != .Output_Folder) or_return
@@ -243,10 +244,13 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		run_path("", next.type, read_only = next.type == .Folder) or_return // the current one
 	}
 	// Whoever is fed nothing by name can still read the pipe, if there is one.
-	waits := paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given
+	waits := !entry.talks && paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given
 	if !known || len(verb.verbs) > 0 || reader.operands < tool.args_least(verb) || waits {
 		buffer: [128]u8
 		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", tool.usage(verb, buffer[:]), "\n")
+	}
+	if entry.makes != "" {
+		run_made(entry.makes) or_return
 	}
 	if !reads_files {
 		return true
@@ -277,6 +281,7 @@ stage_ended :: proc "contextless" (m: ^ipc.Message) {
 	if int(m.stage) >= g_stage_count {
 		return
 	}
+	lent_follow() // so that its last word comes behind what its screen had
 	stage := &g_stages[m.stage]
 	stage.ended = true
 	if int(m.stage) == g_stage_count - 1 {
@@ -320,6 +325,7 @@ stages_end :: proc "contextless" () {
 		}
 	}
 	drain()
+	lent_end()
 	highlight_end()
 	g_stopping = false
 	g_stage_count, g_run_id = 0, 0
@@ -437,7 +443,10 @@ drain :: proc "contextless" () -> (moved: bool) {
 		if len(data) == 0 {
 			break
 		}
-		if g_saving {
+		lent_follow()
+		if g_lent.on {
+			lent_show(data)
+		} else if g_saving {
 			save_put(data)
 		} else if g_result_put != nil {
 			g_result_put(data)

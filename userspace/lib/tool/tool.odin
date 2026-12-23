@@ -18,6 +18,8 @@ Type :: enum u8 {
 	Either, // a file, or a folder and all in it, for an app: whoever starts it looks which it is
 	Output, // a file that a stream tool makes or changes
 	Output_Folder, // the same for all in a folder
+	Far_Path, // a Path that is given, or a file on another machine, which is only a word. See is_far
+	Far_Output, // the same with an Output
 	Host,
 	Url,
 	Tool, // the name of a tool or app
@@ -98,6 +100,8 @@ Tool :: struct {
 	kind:        Kind,
 	grants:      Grants, // for Stream: only if it is given files
 	program:     string, // for Stream: the one that it is alone in, or "" if it is in `tools`
+	makes:       string, // as for an App: it gets this folder behind the files among its words
+	talks:       bool, // it reads whatever comes in front of it, and at a prompt it may ask for the screen and the keys
 }
 
 // Where the launcher lists an app.
@@ -197,6 +201,33 @@ arg_at :: proc "contextless" (e: ^Entry, place: int) -> ^Arg {
 	return nil
 }
 
+// The same for a word, with what the word itself decides.
+arg_for :: proc "contextless" (e: ^Entry, place: int, word: string) -> (arg: Arg, ok: bool) {
+	at := arg_at(e, place)
+	if at == nil {
+		return
+	}
+	arg = at^
+	#partial switch arg.type {
+	case .Far_Path:   arg.type, arg.given = .Text if is_far(word) else .Path, true
+	case .Far_Output: arg.type = .Text if is_far(word) else .Output
+	}
+	return arg, true
+}
+
+// Whether it is user@host:path. A path here has its : before any @.
+is_far :: proc "contextless" (word: string) -> bool {
+	at := false
+	for i in 0 ..< len(word) {
+		if word[i] == '@' {
+			at = true
+		} else if word[i] == ':' {
+			return at
+		}
+	}
+	return false
+}
+
 is_file :: proc "contextless" (type: Type) -> bool {
 	return type == .Path || type == .Folder || type == .Either || type == .Output || type == .Output_Folder
 }
@@ -217,6 +248,9 @@ is_fed :: proc "contextless" (a: Arg) -> bool {
 
 // Whether a tool can work on what comes through a pipe, instead of on files that are named.
 reads_input :: proc "contextless" (t: ^Tool) -> bool {
+	if t.talks {
+		return true
+	}
 	fed := false
 	for a in t.args {
 		if t.kind == .Stream && is_fed(a) {
@@ -276,9 +310,9 @@ word_read :: proc "contextless" (r: ^Reader, word: string) -> (kind: Word_Kind, 
 		}
 		return .Unknown, .Text
 	}
-	arg := arg_at(r.entry, r.operands)
+	arg, ok := arg_for(r.entry, r.operands, word)
 	r.operands += 1
-	if arg == nil {
+	if !ok {
 		return .Operand, .Path
 	}
 	r.plain |= arg.type == .Program

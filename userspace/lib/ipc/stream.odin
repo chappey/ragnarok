@@ -26,10 +26,12 @@ Pipe :: struct #align (4096) {
 	name_count: u32,
 	names:      b32, // there can be several files, so output says which
 	name:       [TITLE_BYTES_MOST]u8,
+	raw:        b32, // what is written is for a screen of `columns` and `rows` that it has for itself. See tool.screen_take
 	// By the reader
 	read:       u64,
 	left:       u32, // number of the last file it is done with, complete or not
 	quit:       b32, // it wants nothing more
+	columns, rows: u32, // of the screen that it could lend, or 0
 	data:       Pipe_Data,
 }
 #assert(offset_of(Pipe, data) == 4096)

@@ -260,7 +260,14 @@ screen_draw :: proc "contextless" () {
 		font.grid_resize(&g_grid, target, theme.BG)
 	}
 	font.grid_clear(&g_grid, theme.FG, theme.BG)
-	lines_draw()
+	for &place in g_places[:g_grid.columns * g_grid.rows] {
+		place = g_end
+	}
+	if g_lent.on {
+		lent_draw()
+	} else {
+		g_above, _ = lines_draw(g_grid.rows, g_above)
+	}
 	top, bottom := font.grid_show(&g_grid, target)
 	if new {
 		top, bottom = 0, height
@@ -271,25 +278,22 @@ screen_draw :: proc "contextless" () {
 	}
 }
 
-// Goes up from the end until the rows are full. The first rows of that line may be above the view, and
-// `row` is negative then.
-view_start :: proc "contextless" () -> (number: u64, row: int) {
+// Shows lines in the first rows of the window, `above` rows up from the end if there are so many. Returns how many
+// it is, and how many rows there were to show.
+lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int) {
+	// Goes up from the end until the rows are full. The first rows of that line may be above the view, and `row` is
+	// negative then.
 	oldest := line_first()
-	least := oldest if g_above > 0 else max(oldest, g_top_line)
-	number = g_line_count - 1
-	rows := rows_of(number)
-	for rows < g_grid.rows + g_above && number > least {
+	least := oldest if above > 0 || g_lent.on else max(oldest, g_top_line)
+	number := g_line_count - 1
+	count = rows_of(number)
+	for count < rows + above && number > least {
 		number -= 1
-		rows += rows_of(number)
+		count += rows_of(number)
 	}
-	g_above = min(g_above, max(rows - g_grid.rows, 0))
-	return number, min(g_grid.rows + g_above - rows, 0)
-}
+	least_above = min(above, max(count - rows, 0))
+	row := min(rows + least_above - count, 0)
 
-lines_draw :: proc "contextless" () {
-	for &place in g_places[:g_grid.columns * g_grid.rows] {
-		place = g_end
-	}
 	from, to := selection()
 	colors := [Ink]u32 {
 		.Plain  = theme.FG,
@@ -301,13 +305,12 @@ lines_draw :: proc "contextless" () {
 		.Match  = theme.WARN,
 		.Quiet  = theme.MUTED_HI,
 	}
-	number, row := view_start()
-	for ; number < g_line_count && row < g_grid.rows; number += 1 {
+	for ; number < g_line_count && row < rows; number += 1 {
 		start := g_lines[number % LINES]
 		end := g_lines[(number + 1) % LINES] if number + 1 < g_line_count else g_end + 1
 		for at in start ..< end {
 			y, x := row + int(at - start) / g_grid.columns, int(at - start) % g_grid.columns
-			if y < 0 || y >= g_grid.rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count) {
+			if y < 0 || y >= rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count) {
 				continue
 			}
 			i := y * g_grid.columns + x
@@ -327,6 +330,7 @@ lines_draw :: proc "contextless" () {
 		}
 		row += rows_of(number)
 	}
+	return
 }
 
 selection :: proc "contextless" () -> (from, to: u64) {
@@ -376,5 +380,6 @@ selection_copy :: proc "contextless" () {
 		character, length := fmt.utf8_put(g_glyphs[at % HISTORY].character)
 		count += copy(bytes[count:], character[:length])
 	}
+	count = lent_copy(from, to, bytes[:], count)
 	ipc.clip_copy(bytes[:count])
 }

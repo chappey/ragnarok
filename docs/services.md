@@ -146,6 +146,8 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.11 Scrollback:** At least 2000 lines (`Shift+PgUp`/`PgDn` or mouse wheel); stays anchored while scrolling back and snaps to bottom on typing.
 - **9.12 Visual coloring:** Directory names and `grep` matches are colored client-side during redraw (re-running `grep`'s pattern on visible lines) so piped output, files, and COM1 stay pure plain text.
 - **9.13 Headless pipeline execution:** A program with `Launch` can run `terminal` between two pipes to execute a single command line (`=` words, `|`, `>`, `<`) with explicitly granted files/folders, returning stdout as stream 1 and stderr as stream 2 (`Prompt` tools and GUI apps are refused).
+- **9.14 Lending the screen:** A tool that `talks` (22.12), such as `ssh`, can have the whole screen and every key, Ctrl+C included, if it stands alone at a prompt in a window. It says so with `raw` in its output pipe, and the terminal then takes what comes as sequences of ECMA-48 (60) and sends keys as xterm does. The title shows the tool, as it could draw a prompt like ours. Rows that leave the screen, and what is on it at the end, go behind the terminal's own lines as plain text, so scrolling and selecting work as ever.
+- **9.15 Pasting into it:** Ends of lines are only sent if the program asks for marks around pasted text; otherwise they become spaces, so nothing runs by itself. Control characters never are.
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 
@@ -345,6 +347,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.9 File-or-folder apps:** Apps accepting either (like `play`) get an exact single-file or directory connection depending on what the path resolves to.
 - **22.10 Tools in programs of their own:** What only one tool needs, such as a decoder, stays out of `tools`. Such a tool has a line in `Id`, an entry with `program`, `nil` in `g_runners`, and its folder in `PROGRAMS`. `tool.open` checks its words against the entry and pairs each path with its connection; what it puts out, how it fails, and how it saves a file is the same code as in `tools`.
 - **22.11 A folder to write to:** An entry can name one (`makes`), and whoever starts the app then gives it that folder on the first volume it can write to as a whole, as the last one, and makes it if need be. With `reads` the arguments themselves are given only to read.
+- **22.12 Tools that talk:** `talks` marks a tool that reads whatever comes in front of it, and at a prompt may ask for the screen and the keys (`tool.screen_size`, `tool.screen_take`). `makes` names a folder that it gets on the first volume that can be written, made if it is missing, as for apps. An argument of the type `Far_Path` or `Far_Output` is a file that the tool is given, unless it is `user@host:path`, which is only a word.
 
 ```
 open       :: proc(start: ^ipc.Start) -> (id: Id, verb: string, operands: []Word)
@@ -912,3 +915,9 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **58.2 Codes:** An answer such as 404 is an answer: it is printed, and `-i` shows the status. Only a request without an answer fails, or one whose answer is cut short, and then `-o` leaves no file.
 - **58.3 Isolation:** It gets the network for pages, two pipes, and the files of `-o` and `--data-file`. All parsing of what servers send is done in `net`.
 - **58.4 Left out:** Cookies between calls, other methods, forms with files, and names with passwords in a URL.
+
+## 60 Screens of terminals: `userspace/lib/vt`
+
+- **60.1 What it does:** Takes bytes, and keeps the grid of cells that a terminal would show: ECMA-48 as far as programs use it, and what they expect of an `xterm-256color` beyond that, such as the second screen of editors, rows that scroll, line drawing, 256 colors and direct ones. No memory of its own, and no drawing.
+- **60.2 Answers:** A program can only ask where the cursor is and what kind of terminal it is. Nothing that it prints comes back as if it was typed, which titles and some settings allow elsewhere.
+- **60.3 Left out:** The mouse, titles, pictures, italics, blinking, margins at the sides, and signs that stand on other characters: each cell has one character. How wide a character is comes from a short list of ranges.

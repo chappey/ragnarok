@@ -182,18 +182,22 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 		}
 	}
 	if app.makes != "" {
-		first: ^Reach
-		for &r in g_files {
-			if r.channel != nil && r.writable && r.root_count == 0 && (first == nil || r.volume < first.volume) {
-				first = &r
-			}
-		}
-		if first != nil && !ipc.run_give_made(&first.files, app.makes) {
-			error_write("That is too long\n")
+		if !run_made(app.makes) {
 			return
 		}
 	}
 	run_start()
+}
+
+// Gives it a folder of its own on the first volume that can be written, if there is one.
+run_made :: proc "contextless" (folder: string) -> bool {
+	first: ^Reach
+	for &r in g_files {
+		if r.channel != nil && r.writable && r.root_count == 0 && (first == nil || r.volume < first.volume) {
+			first = &r
+		}
+	}
+	return first == nil || ipc.run_give_made(&first.files, folder) || error_write("That is too long\n")
 }
 
 command_wallpaper :: proc "contextless" (args: []string) {
