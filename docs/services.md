@@ -234,7 +234,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 
 ## 17 Images: `userspace/lib/image`, `wallpaper`, and `screenshot`
 
-- **17.1 PNG decoder:** Supports all standard PNG color types, bit depths, Adam7 interlacing, transparency, and per-chunk CRC checks. Limits: 32 MiB file, 24M pixels, 16384 px per side. Assumes sRGB (ignores gamma/ICC chunks).
+- **17.1 PNG decoder:** Supports all standard PNG color types, bit depths, Adam7 interlacing, transparency, and per-chunk CRC checks. A palette index outside the palette is black (PNG 3rd edition, 13.1). Limits: 32 MiB file, 24M pixels, 16384 px per side. Assumes sRGB (ignores gamma/ICC chunks).
 - **17.2 PNG encoder:** Writes 8-bit RGB, unfiltered, using a single fixed-Huffman DEFLATE block (RFC 1951, 3.2.6) with a simple 3-byte hash match, which is fast and compact on desktop UI screenshots.
 - **17.3 `wallpaper`:** Scales to cover (center-crop), box-averaging on downscale and bilinear-filtering on upscale with dithering to avoid banding, then exits leaving only the shared pixel buffer.
 - **17.4 Default wallpaper:** `init` remembers the active wallpaper path and re-runs `wallpaper` on display resize or `wm` restart. Defaults to `/WALLPAPERS/DEFAULT.PNG` (generated and signed by `meta`).

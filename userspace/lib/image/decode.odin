@@ -141,6 +141,7 @@ palette_read :: proc "contextless" (body: []u8) -> bool {
 	if count > 1 << uint(picture.depth) {
 		return false
 	}
+	g_palette = {0 ..< 256 = {3 = 255}} // black for an index out of range. Third edition, 13.1
 	for i in 0 ..< count {
 		g_palette[i] = {body[i * 3], body[i * 3 + 1], body[i * 3 + 2], 255}
 	}
@@ -276,9 +277,9 @@ row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
 	}
 }
 
-// Turns an unfiltered row into pixels. False: a palette index is out of range.
+// Turns an unfiltered row into pixels.
 @(private)
-row_store :: proc "contextless" (row: []u8) -> bool {
+row_store :: proc "contextless" (row: []u8) {
 	picture, depth, p := g_target, g_target.depth, PASSES[g_pass]
 	y := p.y + g_pass_row * p.step_y
 	bottom := min(y + p.block_height, picture.height)
@@ -286,7 +287,7 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 	if picture.color == 2 && depth == 8 && !g_has_key && !picture.interlaced {
 		intrinsics.mem_copy(&g_out[y * picture.width * 3], raw_data(row), len(row))
 		picture.rows = bottom
-		return true
+		return
 	}
 	samples, most := SAMPLES[picture.color], u32(1) << uint(depth) - 1
 	for i in 0 ..< g_pass_width {
@@ -302,9 +303,6 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 		}
 		rgb, alpha := [3]u32{}, u32(255)
 		if picture.color == 3 {
-			if int(raw[0]) >= g_palette_count {
-				return false
-			}
 			entry := g_palette[raw[0]]
 			rgb = {u32(entry[0]), u32(entry[1]), u32(entry[2])}
 			alpha = u32(entry[3])
@@ -337,7 +335,6 @@ row_store :: proc "contextless" (row: []u8) -> bool {
 		}
 	}
 	picture.rows = max(picture.rows, bottom)
-	return true
 }
 
 // Takes the filtered rows as they are inflated, in chunks of any length.
@@ -356,9 +353,7 @@ rows_take :: proc "contextless" (bytes: []u8) -> string {
 		}
 		row := g_rows[g_current][1:g_row_bytes]
 		row_unfilter(row, g_rows[1 - g_current][1:g_row_bytes], filter, max(1, SAMPLES[g_target.color] * g_target.depth / 8))
-		if !row_store(row) {
-			return "a palette index out of range"
-		}
+		row_store(row)
 		g_current = 1 - g_current
 		g_fill = 0
 		g_pass_row += 1
