@@ -1,101 +1,103 @@
 # Kernel ABI
 
-All that a program can ask of the kernel: three kinds of handle and eleven calls. It fits on this page and is meant to stay there: whatever else a program needs, another program gives it. Code cites this page like a specification: `// Kernel ABI 4.3`. The calls as procedures are in `userspace/lib/sys`.
+The entire interface between a Ring 3 program and the kernel: three object types (`Event`, `Region`, `Task`) and eleven syscalls. Everything else (filesystems, networking, audio mixing, windows) lives in userspace programs. Source comments cite sections here directly (`// Kernel ABI 4.3`). The Odin wrappers live in `userspace/lib/sys`.
+
+This interface is small because the kernel delegates almost everything to userspace services. Eleven is not a magic number: if a real workload later shows that a twelfth call (or splitting `Region` into reserve/commit/decommit) solves a real problem cleaner than working around it in userspace, the ABI should change.
 
 ## 1 Tasks
 
-- **1.1** A task is one isolated program in Ring 3: a `vspace` of its own from 64 to 128 TiB, a table of handles, a limit on its memory, and up to 8 threads that share all three.
-- **1.2** `init` is the first task and the only one that may make others. It decides what each can reach, by what it grants. Nothing else is reachable: there are no names, no paths and no permissions to ask for.
-- **1.3** Two tasks talk through a `Region` that both have mapped, and pass the turn with `Event`s. The kernel has no part in it and keeps no messages. Neither side believes what the other writes: each value is read once and checked.
-- **1.4** A task ends with its last thread, when it does what the processor refuses, or when it is stopped. All it had goes back at once, in one piece. Nobody has to clean up after it.
+- **1.1** A task is one isolated Ring 3 address space (`64 TiB` to `128 TiB`), a handle table (255 slots), a hard page limit, and up to 8 threads sharing all three. *(Note: no program in the repository currently spawns a second thread; see [interfaces.md](interfaces.md) 6.1.)*
+- **1.2** `init` is the first task and the only one permitted to call `task_new`. Every capability another task receives is explicitly granted through `init`. There are no ambient namespaces, paths, PIDs, or global permission tables in the kernel.
+- **1.3** Tasks communicate through shared `Region`s and wake each other with `Event`s. The kernel does not copy or interpret IPC messages. Both sides treat shared memory as untrusted: read each field once into a local and validate it before use.
+- **1.4** A task ends when its last thread exits, when it faults, or when stopped via `task_stop`. All of its handles, mappings, and owned pages are reclaimed immediately without relying on userspace cleanup.
 
 ## 2 Handles
 
-- **2.1** A handle is a number from 1 to 255 in the task's own table. 0 is none. A new one gets the lowest free number.
-- **2.2** It stands for an `Event`, a `Region` or a `Task`, with rights. What it stands for lives until the last handle, mapping and wait is gone.
+- **2.1** A handle is a `u32` from `1` to `255` local to the task's handle table. `0` is invalid/none. Allocation always picks the lowest free slot.
+- **2.2** Each handle references an `Event`, `Region`, or `Task` with a `Rights` bitmask. The underlying kernel object lives until every handle, mapping, and active wait referencing it is gone.
 
-| Right | Bit | Event | Region | Task |
+| Right | Bit | `Event` | `Region` | `Task` |
 |---|---|---|---|---|
-| `Read` | 1 | wait for | map to read | wait for its end |
-| `Write` | 2 | raise | map to write | start, stop, grant to |
-| `Execute` | 4 | | none has it (3.3) | |
-| `Write_Combining` | 8 | | map to write, for a framebuffer | |
-| `Grant` | 16 | pass on | pass on | |
+| `Read` | 1 | wait on | map read-only | wait for exit |
+| `Write` | 2 | raise | map writable | start, stop, grant to |
+| `Execute` | 4 | | never granted to userspace (3.3) | |
+| `Write_Combining` | 8 | | map write-combining (framebuffer) | |
+| `Grant` | 16 | delegate via `task_grant` | delegate via `task_grant` | |
 
-- **2.3** A grant can only take rights away, never add one. A `Task` cannot be passed on.
+- **2.3** `task_grant` can only attenuate rights, never amplify them. `Task` handles cannot be granted to another task.
 
 ## 3 Objects
 
-- **3.1 Event:** says that something may have happened. It stays raised until one waiter takes it, so the order of looking and waiting does not matter: look, wait, look again.
-- **3.2 Region:** whole pages of 4 KiB, zeroed at first, up to 1 GiB. They follow one another where they are mapped, but not in RAM, so any free pages will do and it does not matter how RAM is cut up. They count against the task that made the region until the last reference is gone, and so does the list of where they are: none for a single page, else one page for each 512, and one more above 512. Only memory that a device uses (6) follows one another in RAM as well.
-- **3.3** What a program has written can never run. The only code is in the sections of an image that `task_new` has checked (5.1), and no handle leads there: `region_new` gives `Read`, `Write` and `Grant`, and asking for `Execute` is refused.
-- **3.4 Task:** counts as raised, for everybody and for good, once it has ended.
+- **3.1 Event:** a sticky binary flag. Once raised, it stays raised until one waiter consumes it in `event_wait`. Because it is sticky, polling state before waiting never misses a wakeup: inspect shared memory, wait, inspect again.
+- **3.2 Region:** an immutable-size collection of zeroed 4 KiB pages, up to 1 GiB. Pages are contiguous in virtual memory wherever mapped, but allocated individually from anywhere in physical RAM (except contiguous device buffers in section 6). Both the data pages and the page-list index pages (0 for a 1-page region, 1 per 512 pages, plus 1 root above 512) charge against the creating task's page limit until the last reference drops.
+- **3.3 Code immutability (W^X):** writable memory can never become executable. Executable mappings come only from PE sections validated by `task_new` (5.1). `region_new` grants `{.Read, .Write, .Grant}` and refuses `.Execute`.
+- **3.4 Task:** acts as a permanently raised wait object once the task has finished tearing down.
 
 ## 4 Calls
 
-- **4.1** By `SYSCALL`: the number in `eax`, arguments in `r10`, `rdx` and `r8`, the result in `rax`. `rcx`, `r11` and the registers that a procedure may change are lost.
-- **4.2** A result below 0 is an error, and then nothing has changed, except that a task which could not be started has ended. No argument can hurt the kernel or end the task.
+- **4.1 Calling convention:** invoked via x86-64 `SYSCALL`. Call number in `eax`, up to three arguments in `r10`, `rdx`, `r8`, return value in `rax`. `rcx`, `r11`, and caller-saved registers are clobbered.
+- **4.2 Error contract:** negative return values are errors; on error, kernel state is unchanged (except that a task whose `task_start` fails is torn down). Invalid arguments return an error and never crash the kernel or kill the calling task.
 
-| # | Call | Does |
+| # | Call | Behavior |
 |---|---|---|
-| 0 | `event_new() -> handle` | Makes an event with every right that fits it |
-| 1 | `event_raise(event)` | Raises it and wakes one waiter |
-| 2 | `event_wait(list, count, deadline) -> index` | Waits until any of up to 64 events or tasks is raised, or until the deadline in microseconds, if that is not 0 |
-| 3 | `region_new(pages) -> handle` | Takes zeroed pages from the task's limit, to read, write and grant |
-| 4 | `region_map(region, address, rights) -> address` | Maps all of it; at 0 the kernel chooses |
-| 5 | `region_unmap(address, pages)` | Takes one whole mapping away |
-| 6 | `task_new(image, region, limit) -> handle` | Makes a task from a program (5), with the region mapped and its address as the argument. The limit is in pages |
-| 7 | `task_grant(task, handle, rights) -> handle` | Gives a task an event or a region, before it starts or while it runs. The result is its number there |
-| 8 | `task_run(task, run)` | 1 starts it, once. 0 stops all of its threads and returns at once |
-| 9 | `thread_new(entry, stack, argument)` | Starts a thread on a stack that the task has set aside, aligned to 16 bytes. Without an entry, the calling thread ends |
-| 10 | `handle_close(handle)` | Lets go of it |
+| 0 | `event_new() -> handle` | Creates an `Event` with `{.Read, .Write, .Grant}` |
+| 1 | `event_raise(event)` | Raises the event and wakes one waiter, if any |
+| 2 | `event_wait(list, count, deadline) -> index` | Waits until any of up to 64 `Event`/`Task` handles is raised, or until `deadline` (microseconds, `0` = no deadline) |
+| 3 | `region_new(pages) -> handle` | Allocates `pages` zeroed 4 KiB frames against the task's limit, with `{.Read, .Write, .Grant}` |
+| 4 | `region_map(region, address, rights) -> address` | Maps the entire region; `address == 0` lets the kernel pick a free range with guard pages |
+| 5 | `region_unmap(address, pages)` | Unmaps one exact previous `region_map` mapping |
+| 6 | `task_new(image, region, limit) -> handle` | Creates a stopped task from a validated PE `image` (5), mapping `region` at `SHARED_AT` as its startup argument; `limit` is in 4 KiB pages |
+| 7 | `task_grant(task, handle, rights) -> handle` | Grants an `Event` or `Region` into `task` (before start or while running); returns the new handle number in `task` |
+| 8 | `task_run(task, run)` | `1` starts the task (once); `0` signals all of its threads to stop and returns immediately |
+| 9 | `thread_new(entry, stack, argument)` | Starts a thread on a caller-provided 16-byte-aligned stack; if `entry == 0`, terminates the calling thread |
+| 10 | `handle_close(handle)` | Releases the handle slot |
 
-- **4.3** A program sees 8 as `task_start` and `task_stop`, and 9 as `thread_new` and `thread_exit`.
-- **4.4** `region_unmap` returns only once no core can reach the pages through its TLB.
-- **4.5** Of several raised events, the first in the list is taken and the others stay raised.
+- **4.3** `lib:sys` exposes call 8 as `task_start` / `task_stop`, and call 9 as `thread_new` / `thread_exit`.
+- **4.4** `region_unmap` does not return until every core has flushed those pages from its TLB.
+- **4.5** If multiple handles in `event_wait` are already raised, the lowest index in `list` is consumed and returned; the others remain raised.
 
-| Error | | |
+| Error | Value | Meaning |
 |---|---|---|
-| `Bad_Handle` | -1 | It is free, or stands for something else |
-| `Denied` | -2 | The handle lacks a right, or 1.2 forbids it |
-| `Bad_Argument` | -3 | An address, a count or a number that makes no sense |
-| `No_Memory` | -4 | The task's limit or the machine's memory is reached, or no task, or no first thread for one, is left |
-| `Full` | -5 | No handle, mapping or thread is left |
-| `Timeout` | -6 | The deadline came first |
-| `Bad_Image` | -7 | The program breaks a rule in 5 |
+| `Bad_Handle` | -1 | Free slot or wrong object type |
+| `Denied` | -2 | Missing right, or caller is not `init` (1.2) |
+| `Bad_Argument` | -3 | Invalid address, alignment, count, or flag combination |
+| `No_Memory` | -4 | Task page limit reached, RAM exhausted, or no free task/initial thread slot |
+| `Full` | -5 | Handle table, mapping table, or task thread slots full |
+| `Timeout` | -6 | Deadline expired before any handle became ready |
+| `Bad_Image` | -7 | PE binary violates section 5 |
 
-## 5 Programs
+## 5 Program Image Format
 
-- **5.1** A PE image with sections only, linked for `0x400000000000`, with all headers in its first 4 KiB: no imports, no relocations, and no section that is writable and executable. Sections lie in rising order and do not overlap.
-- **5.2** It begins at its entry, `program_main`, with one argument: the address of the region from `task_new`, or 0. Everything else a program knows at its start is in that region.
+- **5.1** Static PE32+ executable linked at fixed base `0x4000_0000_0000`, all headers within the first 4 KiB: no imports, no relocations, no section marked both writable and executable. Sections must be page-aligned, strictly ascending, and non-overlapping.
+- **5.2** Entry point `program_main` receives one argument: the address of the initial shared `Region` from `task_new` (or `0`). Everything else a program knows at startup comes from that region.
 
-| Address | Holds |
+| Virtual address | Contents |
 |---|---|
-| `0x400000000000` | The image. Its headers are not mapped |
-| 1 GiB behind it | The stack, as large as the image asks for |
-| 2 GiB behind it | The region from `task_new` |
-| from 4 GiB behind it | What `region_map` places by itself |
+| `0x4000_0000_0000` | Mapped PE sections (PE headers page left unmapped) |
+| `+ 1 GiB` | Initial stack (size from PE header, currently 32 KiB) |
+| `+ 2 GiB` | Startup `Region` from `task_new` |
+| `+ 4 GiB` onward | Kernel-chosen `region_map` placements |
 
-- **5.3** What lies between is not mapped, so running over an end faults.
-- **5.4** The 16 bytes at `0x28` of the file, which PE leaves unused, are its name for people, in lists and in the log.
-- **5.5** The x87 and SSE registers are kept across switches, and no program sees those of another. AVX is off.
+- **5.3** Gaps between mappings stay unmapped, so stack or buffer overruns fault immediately.
+- **5.4** The 16 bytes at file offset `0x28` (unused in the DOS header) hold the human-readable program name for telemetry and logs.
+- **5.5** x87 and SSE state are saved/restored across context switches and isolated between tasks. AVX is disabled.
 
-## 6 Hardware
+## 6 Hardware Interfaces
 
-- **6.1** `init` starts with one region, `System`, which holds the image of `fat`, the telemetry, the clock, and the handles of six interfaces and the pixels of the screen, and of a seventh, `host`, only on a machine with a virtio console. An interface is a region and two events: the kernel raises the first and waits for the second. The structs are in `userspace/lib/ipc/hw.odin`.
+- **6.1** `init` boots with one `System` region containing the embedded `fat` image, kernel telemetry, clock parameters, the framebuffer region, and six hardware interfaces (plus a seventh, `host`, only when QEMU attaches a virtio console). Each interface consists of a shared `Region` and two `Event`s (kernel-to-user and user-to-kernel). Layouts live in `userspace/lib/ipc/hw.odin`.
 
-| Interface | Region | The kernel raises its event for | The program raises its event for |
+| Interface | Shared region contents | Kernel raises event on | Program raises event on |
 |---|---|---|---|
-| `block` | Eight channels, each one request and 76 KiB of data | A finished request | A new request |
-| `net` | Two rings of 64 frames, and the address of the card | Frames received or sent | Slots given back, or frames to send |
-| `input` | A ring of keys, buttons, motion and wheel | New events | |
-| `display` | What is new in the picture, and the pointer | A picture shown | A picture ready, or the pointer moved |
-| `audio` | A ring of 8192 samples for two channels | Free space | New samples |
-| `system` | Requests, COM1 as two rings, and `Telemetry` | A finished request, or a disk that came or went | A new request |
-| `host` | Two rings of 64 KiB, one for each direction | Bytes received or sent | Bytes read, or bytes to send |
+| `block` | 8 channels, each 1 request header + 76 KiB data buffer | Request complete | New request |
+| `net` | RX/TX rings of 64 frames + card MAC address | Frames received or transmitted | RX slots returned or TX frames queued |
+| `input` | Ring of key, button, mouse motion, and wheel events | New input events | |
+| `display` | Dirty rectangle metadata and hardware cursor state | Frame presented | Frame ready or cursor moved |
+| `audio` | Ring of 8192 stereo 16-bit samples (48 kHz) | Space available | New samples written |
+| `system` | Privileged control requests, COM1 TX/RX rings, and `Telemetry` | Request finished, hotplug, or resize | New request |
+| `host` | Two 64 KiB byte rings (RX and TX) | Bytes received or sent | Bytes consumed or queued |
 
-- **6.2** `block`: `init` binds a channel to one partition, to be read or also written. Blocks count from the start of that partition, and no channel reaches any other. The kernel writes only to partitions of its own type (Drivers 13).
-- **6.3** `display`: the pixels are a region of their own. With a graphics card the program draws there, says how large the picture is and which parts are new, and leaves the pixels alone until the kernel has shown them, so nobody sees half a picture. The pointer is an image of 64 by 64 pixels and a place, and moves without a new picture. It can be hidden, which is not the same as an empty image (Drivers 4.4). When the screen wants another size, `System` has it and the event of `system` says so; the next picture may have it. Without such a card, `direct` is set: the pixels are the firmware's framebuffer, write-combining, every change is seen at once, and there are no pictures to give and no pointer.
-- **6.4** `system`: binding a channel, restarting and powering off are for `init` alone. `Telemetry` is only read: memory, threads, interrupts, devices, disks, partitions and the log, made new when somebody asks.
-- **6.5** `host`: bytes to and from whoever runs the machine, who attaches the device or does not (Drivers 14). Without it the interface has no region, there is no thread for it, and nothing answers.
-- **6.6** The kernel keeps its own counts and lists. Only the events of `input` have both counts in shared memory, where a wrong one loses events. What a program writes there can stop its own work and no more.
+- **6.2 `block`:** `init` binds each channel to one GPT partition (read-only, or read/write on Ragnarök's partition type). Block offsets are relative to that partition; a channel cannot address outside it (Drivers 13).
+- **6.3 `display`:** Pixel memory is a separate `Region`. With `virtio_gpu`, the program renders into it, publishes dimensions and dirty rectangles, and does not touch pixels again until the kernel signals completion (preventing tearing). The 64x64 hardware cursor updates independently without a full frame flip, and can be hidden explicitly rather than by uploading a transparent bitmap (Drivers 4.4). On resize, `System` updates the new target dimensions and raises `system`'s event. Without a GPU driver, `direct` is set: pixels point straight at the write-combining UEFI framebuffer, writes appear immediately, and there is no cursor or flip handshake.
+- **6.4 `system`:** Binding block channels, reboot, and power-off are restricted to `init`. `Telemetry` is read-only and refreshed on demand (memory, threads, interrupts, devices, disks, partitions, kernel log).
+- **6.5 `host`:** Byte stream to the host runner when a virtio console is attached (Drivers 14). Absent on bare metal or without `--rpc`: no region, no kernel thread, nothing listening.
+- **6.6 Trust boundary:** The kernel maintains private shadow counters and queues for every hardware interface except `input` (where a misbehaving consumer can only drop its own input events). Malformed shared-memory writes can break the offending program, never the kernel or another task.

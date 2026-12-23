@@ -1,85 +1,87 @@
 # Security
 
-Who is trusted with what, and why it holds. Code cites this page like a specification: `// Security 3.3`. The calls behind it are in [abi.md](abi.md), the programs in [services.md](services.md).
+What is trusted, what is isolated, and where the gaps still are. Code cites sections directly (`// Security 3.3`). Syscalls are in [abi.md](abi.md); services are in [services.md](services.md).
 
-## 1 What we defend against
+Security is a set of concrete boundaries and trade-offs, not a perfection claim. Section 5 lists what this model explicitly does not protect against.
 
-- **1.1** Any program may be hostile, or be taken over by what it reads: a page, a picture, a font, a disk, a packet. We assume that this happens. What counts is what such a program can reach then.
-- **1.2** It must not read or change files, the clipboard, keys, the network, sound, the screen or the memory of others, unless somebody who had that gave it to it. It must not stop other programs, the services or the machine. A service that never responds is one more way to do that, so `init` ends a file system that has left it waiting for two minutes.
-- **1.3** Devices are hostile too, as far as they send data. What they can write to memory is limited by an IOMMU where there is one (Drivers 12).
-- **1.4** Not defended against: whoever can change the kernel on the boot disk, or open the case; the firmware; flaws and timing of the processor; and a program that uses up what it was given, such as processor time.
-- **1.5** There is one user, and so no accounts, no owners of files and no passwords. The question is never who runs a program, but what it was given.
+## 1 Threat Model
 
-## 2 What everything rests on
+- **1.1 Assume programs get compromised.** Any program parsing untrusted input (web pages, PNGs, fonts, disk structures, network packets) can be taken over. The goal is limiting what that compromised program can reach afterward.
+- **1.2 Containment:** A program cannot read or modify files, clipboard data, keyboard/mouse input, network, audio, display, or another task's memory unless explicitly granted a handle or connection to it. It cannot kill other programs, services, or the machine. To keep a wedged filesystem from hanging `init`, `init` kills any filesystem service that fails to reply within 2 minutes.
+- **1.3 Untrusted devices:** Device data is treated as hostile. Where an AMD IOMMU is present, DMA is restricted to each device's allowed buffers (Drivers 12).
+- **1.4 Out of scope:** Physical attackers or anyone who can modify the boot disk; firmware/UEFI bugs; CPU microarchitectural side channels and timing attacks; and a program burning CPU time or memory within the quota it was already given.
+- **1.5 Single user:** There are no user accounts, file owners, or passwords. Authority is determined strictly by which handles and connections a program holds.
 
-- **2.1** The kernel and `init`. A flaw in either breaks every rule here, so both stay small enough to read: the kernel has eleven calls, and `init` only starts programs and connects them.
-- **2.2** The kernel keeps tasks apart and counts handles. It knows no files, windows or names (Kernel ABI 1.2).
-- **2.3** `init` alone can make tasks, so everything that a program can reach came through it. It has no window, no network and no parser but those for requests and for the signed list, and reads files only through the services. From the volume of the system it takes only what is signed (5.1).
-- **2.4** The services are trusted with what they serve and no more. `exfat` can spoil its volume, `net` can lie about a page, and `wm` sees every key and picture. None of them can reach what the others have.
-- **2.5** The drivers are in the kernel, as most are in Linux and Windows. That is simpler and faster than a program for each, and the largest risk that we take. Each number from a device is checked (Drivers), but a flaw there is one in the kernel.
+## 2 Trusted Computing Base (TCB)
 
-## 3 Authority
+- **2.1 Kernel and `init`:** A bug in either breaks isolation across the machine, so keeping both small and readable matters. The kernel currently exposes 11 syscalls; `init` only spawns tasks and wires up connections.
+- **2.2 Kernel scope:** The kernel isolates tasks, enforces memory quotas, and checks handle rights. It knows nothing about files, windows, or names (Kernel ABI 1.2).
+- **2.3 `init` scope:** Only `init` may call `task_new`. It has no window, no network access, and parses only IPC requests and the signed system manifest. It reads files strictly through filesystem services, and only loads signed binaries from the system volume (5.1).
+- **2.4 Service isolation:** Each service holds only the resources it manages: `exfat` can corrupt its own volume, `net` can spoof network responses, and `wm` sees all window pixels and input. None of them can reach the others' resources.
+- **2.5 In-kernel drivers (explicit trade-off):** Device drivers run in Ring 0, as in Linux and Windows. This is simpler and faster than userspace driver IPC, and it is also the biggest hole in our TCB: every driver validates hardware inputs (Drivers), but a memory bug in a driver owns the kernel.
 
-- **3.1** To hold is to be allowed. A program has handles in the kernel and connections in `init`, and no other fact about it counts: not its name, its place on the disk, or who started it. There is no class of programs that may do everything.
-- **3.2** A program starts with nothing but its own memory, a clock and the way to ask `init`. All else is named when it is started, and is there before its first instruction (Services 2.3).
-- **3.3** A file is named by a connection that the caller has, and a path below it. The number means nothing in the hands of another program. The path has only names in it, none of them empty, `.` or `..`, and is put behind the root of the connection. So it leads down or nowhere, and there are no two spellings of a path to be compared. The name says which file, and is the right to use it, in one.
-- **3.4** A program with `Launch` can pass on what it has, or less: its files, or a part of them, and the network, sound, telemetry, the clipboard or `Launch` itself if it was given those. Nothing grows on the way: a file stays read-only, and one file never becomes its folder. With `Read_Only` in a request, files that the caller can change can only be read by the program that starts, and by whoever that one passes them on to.
-- **3.5** Rights to a handle can only be taken away (Kernel ABI 2.3). A task cannot be passed on, and the right to stop a program is with whoever started it.
-- **3.6** What fails is refused. If any step of giving a program something goes wrong, it does not start, and a service is tried again later. No error is dropped on the way, and no handle 0 is passed on as if it were one.
-- **3.7** A terminal has all volumes, the network and sound, because it is how the user says what to do. It holds these like anybody else, connection by connection. Only `init`, for the window manager or the bridge (3.11), and another terminal can start one. Between pipes the same program is no such terminal: it has what was named for it (Services 9.13).
-- **3.8** The window manager can do five things and no more: set the volume, for which it has a stream to the sound service like any program that plays, open a program from a fixed table in `init` (`terminal`, `files`, `launcher`, `sysmon`, `snake`, `doom`, the choice of a wallpaper, `screenshot`), end the program behind one of its windows, restart, and power off. What those get is in the table, not in the request.
+## 3 Capability Model (Authority)
 
-| Program | Besides a window |
+- **3.1 Possession equals permission.** Access depends solely on the handles a task holds in the kernel and the connections `init` gave it, never on its binary name, disk location, or parent (with one narrow exception for `edit`'s clipboard right in 3.9). There is no root or superuser role.
+- **3.2 Empty start:** Every new task starts with only its own memory quota, the clock, and its `init` request channel. Everything else must be granted at launch before its first instruction runs (Services 2.3).
+- **3.3 Confined file handles:** Files are addressed as `(connection_id, relative_path)`. Connection IDs are local to the process. Relative paths forbid empty components, `.`, and `..`, and are prefixed with the connection's root inside the filesystem service, eliminating path traversal and path-canonicalization mismatches. The connection both names the subtree and grants access to it.
+- **3.4 Attenuation on `Launch`:** A program holding `Launch` can delegate any subset of what it already holds (files/subfolders, network, audio, telemetry, clipboard, or `Launch` itself), never more. Read-only stays read-only, a single-file handle never widens to its parent folder, and setting `Read_Only` on a launch request downgrades writable folders to read-only for the child and all its descendants.
+- **3.5 Handle attenuation:** `task_grant` can only strip rights (Kernel ABI 2.3). `Task` handles cannot be delegated, so only a program's spawner can stop it.
+- **3.6 Fail closed:** If any grant or setup step fails during launch, the task does not start. Errors are never silently ignored, and handle `0` is never forwarded as valid.
+- **3.7 Terminals:** An interactive terminal holds all volumes, network, sound, telemetry, clipboard, `Launch`, and `Wallpaper` because it is the user's command interface (still held as normal explicit connections). Only `init` (for `wm` or `bridge`, 3.11) and another interactive terminal can spawn one. A headless pipeline terminal (`Services 9.13`) receives only the resources explicitly named for that command line.
+- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `sysmon`, `snake`, `doom`, wallpaper picker, `screenshot`), kill the program owning a window, reboot, or power off. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
+
+| Program | Granted beyond a window |
 |---|---|
-| `terminal` | All volumes, the network, sound, telemetry, the clipboard, `Launch`, `Wallpaper` |
+| `terminal` | All volumes, network, sound, telemetry, clipboard, `Launch`, `Wallpaper` |
 | `files` | All volumes, sound, `Launch` |
-| `launcher` | The folder `programs` of each volume, `Launch` |
+| `launcher` | `programs/` on each volume, `Launch` |
 | `sysmon` | Telemetry |
-| `launcher` for wallpapers | The folder `wallpapers` of each volume, `Launch`, `Wallpaper` |
-| `screenshot` | No window. The folder `screenshots` of one volume, one picture of the screen |
-| `wallpaper` | No window. The one file, one picture to fill |
-| `edit`, `imgview` from `files` | The one file: `edit` to change it, with the clipboard, `imgview` only to read it |
-| `doom` | The WAD, one folder for saved games, and sound. From the launcher that is the folder `doom` of one volume, which has both; from `files` it is the folder of the WAD |
-| `play` | The one file or folder, only to be read, and sound |
-| Any other | What was named with `run` |
+| `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |
+| `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
+| `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
+| `edit`, `imgview` (from `files`) | That single file (`edit`: read/write + clipboard; `imgview`: read-only) |
+| `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
+| `play` | One read-only file or folder + audio |
+| Any other | Only what the `run` command explicitly passed |
 
-- **3.9** Only a program that was given `Clipboard` can reach the clipboard by itself, and only while it has the keys (Services 5.9). `edit` always has it, which is the only right that comes with a name in `/PROGRAMS/`.
-- **3.10** The window manager reads no picture file. A program with the right to `Wallpaper` can have another one started that gets exactly one file, only to be read, and memory for a picture as large as the screen, and no window, network, clipboard or further right: `init` refuses anything more. A bad file can at worst end that program or make it draw something wrong. The window manager checks the size it is told against the memory it has, and copies pixels (Services 17).
-- **3.11** The bridge answers to whoever runs the machine, and holds what the user holds: all volumes, the network, sound, telemetry and pictures of the screen, but not the clipboard, the volume of everything or the power switch. It runs only if the machine has a virtio console, which nobody within the machine can add. A tool or a program that it starts gets what that one request names, by the rules of 3.3 and 3.4, so one that goes wrong can reach that and no more. An app that it opens gets what the registry says it needs, and `files` the first volume that can be written if none was named. A `terminal` that it opens is one like any other (3.7). Nobody else can ask the bridge for anything (Services 24).
-- **3.12** A stream tool sees bytes and no path. `patch` also holds the one file that it changes, and `unzip` the archive and the one folder it unpacks to, by the rule of 3.3. A bad archive can at worst fill that folder and the volume with new files, up to 1 GiB, and can replace none: `unzip` checks each name, and so does the volume (Services 7.10).
-- **3.13** `play` reads files that may come from anywhere, so it holds nothing worth taking: the file or folder it was started with, only to be read, and a stream of sound of its own. It has no network, no clipboard, no `Launch`, and cannot set the volume of everything. `files` holds a stream of sound for no other reason than to pass it on. A bad file can at worst end `play`, make a noise, or have it search that file for as long as the window is open (Services 27.2 and 27.3).
-- **3.14** Three rights are for programs of the system alone: `Stop_Windows`, to end the program behind any window, which the window manager and the bridge have; `Power`, to restart and power off, which the window manager and the terminals of 3.7 have; and `Clock`, to say what time it is, which `net` has. `init` gives them with the rest when it starts one of those, and then asks for the right and not for who it is. Nobody can pass them on: a `Run` that names one is refused, even from a program that holds it.
-- **3.15** With the telemetry come the counters of the window manager (Services 5.14), only to be read: how large each window is, its place, and what its pictures cost. The titles are left out there, as one can name a file. Only the bridge gets those (3.11).
-- **3.16** No program can keep the mouse from the user. It can wish to hold it, but the window manager decides: only for the window with the keys, and only after a key or a click there. Super, which no program sees, always ends that (Services 5.15). A program that holds it learns nothing that it would not have learned with the pointer in its window.
+- **3.9 Clipboard:** Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit` always receives `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`).
+- **3.10 Isolated wallpaper decoding:** `wm` never parses PNG files. A program with `Wallpaper` asks `init` to run `wallpaper` with strictly one read-only file and one screen-sized pixel buffer (no window, network, clipboard, or other rights). A malicious PNG can at worst crash `wallpaper` or draw garbage pixels; `wm` validates dimensions and copies pixels (Services 17).
+- **3.11 Host bridge:** `bridge` acts on behalf of whoever owns the QEMU host: it holds all volumes, network, sound, telemetry, and screenshots, but not clipboard, master volume, or power control. It only starts if a virtio console is attached by the host (guests cannot attach one). Tools and apps launched by `bridge` get only what that request or the registry specifies; interactive terminals it opens follow 3.7. No guest program can send requests to `bridge` (Services 24).
+- **3.12 Stream tools:** Pure stream tools receive only pipes, with no paths or filesystem connections. `patch` receives a confined connection to its one target file; `unzip` receives the archive and one destination folder (3.3). A hostile zip can at worst fill that folder up to 1 GiB of new files and cannot overwrite existing files or escape the folder (Services 7.10).
+- **3.13 Media playback:** `play` parses arbitrary untrusted audio files, so it gets only its target file/folder (read-only) and its own audio stream (no network, clipboard, `Launch`, or master volume). `files` holds an audio stream solely to pass it to `play`. A bad audio file can at worst crash `play`, play noise, or spin scanning the file while the window stays open (Services 27.2–27.3).
+- **3.14 Non-delegable system rights:** Three `Run_Flag` bits are granted only by `init` at startup and rejected in any `Run` request even from holders: `Stop_Windows` (`wm` and `bridge`), `Power` (`wm` and interactive terminals), and `Clock` (`net`). Once granted, `init` checks the right bit, not the caller's identity.
+- **3.15 Telemetry scrubbing:** Telemetry exposes window dimensions, positions, and frame-timing counters (Services 5.14), omitting window titles because titles often contain file paths. Only `bridge` sees titles (3.11).
+- **3.16 Uncapturable mouse escape:** Mouse capture requires focus plus an explicit user key/click inside the window, and `Super` (never forwarded to apps) always releases capture (Services 5.15). Capture reveals no extra information beyond normal pointer motion inside the window.
 
-## 4 Memory
+## 4 Memory Protections
 
-- **4.1** What was written never runs. The only code is in the image of a program, whose sections are checked before anything is mapped, and no handle leads there (Kernel ABI 3.3). There is no way to ask for an exception, so no program can make code at run time.
-- **4.2** Memory from outside is read once and checked before use (Services 1.2). Whoever shares it can still write there.
-- **4.3** Pages are zeroed before anybody gets them, and taken from every core's TLB before anybody else does.
-- **4.4** Each task has a limit on its memory, set when it is made. All it had comes back when it ends.
+- **4.1 Strict W^X:** Writable memory can never execute. Executable code comes exclusively from validated PE sections mapped by `task_new`, with no handle pointing to code pages (Kernel ABI 3.3). There is no opt-out for JIT compilers.
+- **4.2 TOCTOU defense:** Shared memory is read once into a private local and validated before use (Services 1.2), assuming the peer can mutate it concurrently.
+- **4.3 Zeroing and TLB hygiene:** Every page is zeroed before handover and shot down from all cores' TLBs before reuse.
+- **4.4 Quotas and bulk reclaim:** Every task runs under an explicit page limit; all memory returns to the kernel automatically when the task exits.
 
-## 5 Known limits
+## 5 Known Limits and Gaps
 
-- **5.1** The files of the system are signed, and `init` uses none that was changed or that comes from another disk (Services 21). But the chain starts at `/EFI/BOOT/BOOTX64.EFI`, which holds the key and is checked by nobody: there is no Secure Boot. Whoever can write to the boot disk can replace it. With a key that stays, an older system that was signed with it is still good.
-- **5.2** Files are not encrypted, and all data on a volume is open to whoever has the volume.
-- **5.3** A program can tell how busy the machine is, by a clock if not by telemetry. With the telemetry it can also tell when another window draws, and so when somebody types there, though not what.
-- **5.4** A program with a window can draw what it likes there, also something that looks like another program. The title in the bar is its own as well.
-- **5.5** A program that has both a file and the network can send that file away. Give it one of the two.
-- **5.6** The time from the network is not signed. Whoever is on the way to the time server can move the clock, within limits. So a certificate that has just expired can look good (Services 4.10).
-- **5.7** With `--rpc`, any program on the host that can open a connection to its own port 47110, or the one that was named, has what the bridge has. There is no password, as whoever can start QEMU there has the disks anyway. Other computers cannot reach that port. Leave the option out when nobody needs it.
-- **5.8** What is sent over TLS today stays secret from a quantum computer of tomorrow only if the server has X25519MLKEM768, and `net` tells whether it did (Services 10.6 and 10.7). Servers still prove who they are with ECDSA or RSA. So whoever has such a computer at the time of a connection could pose as one.
+- **5.1 No Secure Boot:** System files are LMS-signed and verified by `init` using a public key embedded in the kernel (Services 21), but nothing verifies `/EFI/BOOT/BOOTX64.EFI` itself. Anyone who can write the boot partition can swap the kernel and key. With a persistent signing key (`build/lms.key`), older signed system images remain valid (no rollback protection).
+- **5.2 Unencrypted storage:** Disk volumes are plaintext; holding a volume connection grants full access to its contents.
+- **5.3 Timing side channels:** Any program can observe CPU load via the clock or telemetry, and telemetry reveals when other windows redraw (indicating activity/typing cadence, though not key values).
+- **5.4 UI spoofing:** Any windowed program can draw arbitrary pixels inside its tile and choose its own title bar text.
+- **5.5 Exfiltration:** A program granted both a file and `--net` can send that file over the network. The model prevents accidental combined grants, not intentional ones.
+- **5.6 Unauthenticated SNTP:** Network time is plain SNTP without cryptographic authentication. An on-path attacker can shift the clock within `net`'s 1-day bound, potentially making a recently expired TLS certificate appear valid (Services 4.10).
+- **5.7 Localhost `--rpc`:** When QEMU runs with `--rpc`, any local process on the host can connect to `127.0.0.1:<port>` with full `bridge` capabilities (no auth, since anyone on the host already owns the disk images). Never expose that port externally, and omit `--rpc` when unneeded.
+- **5.8 Post-quantum TLS gap:** Key exchange uses X25519MLKEM768 when supported (protecting confidentiality against store-now-decrypt-later), but server authentication still relies on classical ECDSA or RSA (Services 10.6–10.7).
 
-## 6 Where this comes from
+## 6 Lineage
 
-The design principles are those of Saltzer and Schroeder, *The Protection of Information in Computer Systems* (1975), I.A.3, and most rules above are one of them applied.
+The security architecture applies Saltzer and Schroeder's *The Protection of Information in Computer Systems* (1975) alongside several later systems:
 
-| Source | We took | We left out |
+| Source | Adopted | Left out |
 |---|---|---|
-| Saltzer and Schroeder 1975 | A small mechanism (2.1), refusing by default (3.2, 3.6), checking every access (3.3), least privilege (3.8), little that is shared (2.4) | Lists of who may do what, levels of secrecy |
-| Hardy, *The Confused Deputy* (1988) | One thing that both names a file and gives the right to it (3.3). `init` acts for others and never uses its own right to a file for them | |
-| Watson and others, *Capsicum* (2010), 2.1 and 2.2 | A path counts from a folder that one holds, and `..` is refused everywhere, not only at the top (3.3) | Two modes: here nothing runs outside |
-| OpenBSD, `pledge(2)` and `unveil(2)` | Programs are expected to fail (1.1), written memory never runs (4.1) | A program that gives up rights by itself: it never had them |
-| seL4 manual 17.0.0, 3.1.4 | Handles with rights that only shrink (3.5), and what may be asked for hangs on a right (3.14) | Taking back what was passed on, memory as a right |
-| Liedtke, *On Micro-Kernel Construction* (1995), 2 | Only what cannot be outside is in the kernel (2.2) | Drivers as programs (2.5), messages through the kernel |
-| Pike and others, *Plan 9 from Bell Labs* | Each program sees a world of its own, put together by whoever started it (3.2) | Everything as a file, one protocol for all |
+| Saltzer & Schroeder (1975) | Small TCB (2.1), fail-safe defaults (3.2, 3.6), complete mediation (3.3), least privilege (3.8), least common mechanism (2.4) | ACLs, multilevel security labels |
+| Hardy, *The Confused Deputy* (1988) | Designation and authority bound into one connection (3.3); `init` never acts with ambient privilege | |
+| Watson et al., *Capsicum* (2010), 2.1–2.2 | Capability-relative paths with `..` rejected everywhere (3.3) | Dual ambient/capability modes (nothing runs in ambient mode here) |
+| OpenBSD `pledge(2)` / `unveil(2)` | Assume compromise (1.1), strict W^X (4.1) | Self-sandboxing after startup (tasks start empty instead) |
+| seL4 manual 17.0.0, 3.1.4 | Monotonic right attenuation (3.5), capability-gated operations (3.14) | Capability revocation trees, untyped-memory capabilities |
+| Liedtke, *On Micro-Kernel Construction* (1995), 2 | Minimal kernel abstractions (2.2) | Userspace drivers (2.5), synchronous kernel-copied IPC |
+| Plan 9 from Bell Labs | Per-process private resource view assembled by launcher (3.2) | Everything-is-a-file, single universal protocol (9P) |

@@ -1,8 +1,8 @@
 # Helix
 
-[Helix](https://helix-editor.com) knows Odin and starts `ols` by itself if it is on the `PATH`. Give `ols` its collections as in [ols.md](ols.md), and nothing else is needed.
+[Helix](https://helix-editor.com) ships with Odin support and launches `ols` automatically when `ols` is on your `PATH`. If you already set up `ols.json` ([ols.md](ols.md)), nothing else is needed.
 
-To keep the settings with the editor instead, put them in `.helix/languages.toml` at the root of the repository. Git ignores that folder.
+To configure `ols` inside Helix instead, add `.helix/languages.toml` at the repository root (already git-ignored):
 
 ```toml
 [language-server.ols.config]
@@ -13,4 +13,4 @@ collections = [
 ]
 ```
 
-`hx --health odin` says whether the server was found.
+Run `hx --health odin` to confirm Helix picked up the server.

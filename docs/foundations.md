@@ -1,168 +1,179 @@
 # Foundations
 
-How the kernel uses memory, and the few data structures everything else is built from. Code cites this page as it cites a hardware specification: `// Foundations 4.2`.
+How the kernel manages memory and the small set of data structures it builds on. Source comments cite sections here directly (`// Foundations 4.2`). Section numbers stay fixed; if a rule changes, update this document before changing the code.
 
-**Status:** `Arena`, `Reader` and `Ring` are in `kernel/dsa`, the pool (4) in `kernel/block`, the bitmap (6) in `kernel/memory`, the queue (7) and threads (11) in `kernel/thread`, locks (9) in `kernel/arch`, and tasks (13) in `kernel/task`. A section number never changes meaning; a change to a rule here comes before the code that needs it.
+**Where things live:** `Arena`, `Reader`, and `Ring` are in `kernel/dsa`; the pool (4) is in `kernel/block`; the page bitmap (6) is in `kernel/memory`; queues (7) and threads (11) are in `kernel/thread`; locks (9) are in `kernel/arch`; tasks (13) are in `kernel/task`.
 
 ## 1 Memory
 
 ### 1.1 Lifetimes
 
-There is no general-purpose allocator. Memory is grouped by when it dies, and each group is one linear arena:
+The kernel has no general-purpose heap (`malloc`/`free`). Instead of managing millions of individual object lifetimes, memory is grouped by when the whole group dies, with one linear arena per lifetime:
 
-| Lifetime | Arena | Holds |
+| Lifetime | Backing | Holds |
 |---|---|---|
-| Forever | Boot | Device queues, tables, the storage of every pool |
-| One USB device | Two, empty again when it is unplugged | Its rings and buffers, and apart from them its drivers |
-| One task (section 13) | None: pages up to its limit, all given back when it ends | Its image, its stack, its page tables, its regions |
+| Boot to power-off | Boot arena | Device queues, kernel tables, storage for all fixed pools |
+| One USB device | Two arenas, reset on unplug | DMA rings/buffers (device-writable) and driver state (separate) |
+| One task (section 13) | Page quota | PE image, stack, page tables, and mapped `Region`s (all reclaimed together on exit) |
 
-Something whose death cannot be predicted gets a row in a pool (section 4), and the pool's storage comes from an arena.
+Objects whose individual lifetimes cannot be predicted (disks, tasks, handles) get slots in a fixed-capacity pool (section 4) whose backing array comes from the boot arena.
+
+*Trade-off:* Grouping lifetimes eliminates fragmentation, leaks, and use-after-free across the kernel. The cost is that every pool needs an explicit capacity bound decided up front, and any subsystem that genuinely needs arbitrary-size dynamic allocations later would need a dedicated allocator rather than pretending an arena fits.
 
 ### 1.2 Pages
 
-Every page of RAM that the firmware leaves is tracked by a bit (section 6), in one bitmap for each run of memory. `pages_free` takes them back.
+All usable physical RAM reported by UEFI is tracked by a page bitmap (section 6), one bitmap per contiguous RAM run. `pages_free` returns pages to the bitmap.
 
-- **For devices and tables**, `pages_alloc` and `boot_push_pages` return pages that follow one another.
-- **For programs**, `region_fill` takes single pages from wherever they are, and keeps a list of them. So a program never fails for want of a large hole, however long the machine has run.
+- **Device and kernel tables:** `pages_alloc` and `boot_push_pages` allocate physically contiguous runs.
+- **User tasks:** `region_fill` allocates individual 4 KiB pages from anywhere in RAM and records them in a page list, so user memory never fails due to physical fragmentation.
 
-All of them are zeroed. Taking or freeing a page twice is an error of the kernel and stops it.
+Every allocated page is zeroed before handover. Double allocation or double free halts the kernel immediately.
 
-The boot arena grows up from the bottom of the longest run, and other pages are handed out from the top down. Neither has a size of its own: they share what is there until they meet.
+In the largest free RAM run, the boot arena grows upward from the bottom while the page allocator hands out pages downward from the top; they share the region without needing a hardcoded split.
 
-Pages are freed only once nothing can reach them: no page table, no device, and no core's TLB.
+A page is never returned to the free bitmap until nothing can touch it: no page table entry, no active DMA transfer, and no core's TLB.
 
 ### 1.3 Capacity
 
-Capacities are set once at boot and never change. What follows the machine, such as cores, PCI devices and the slots of a controller, is counted before its storage is carved from the boot arena, as a number guessed in the source is wrong on the next machine. The rest are limits of our own, each a named constant. A table that grows needs a heap, and moves rows that others point to.
+All kernel capacities are fixed at boot and never reallocated at runtime.
 
-### 1.4 Full
+- Hardware-dependent sizes (core count, PCI devices, controller slots) are read from the machine before carving space from the boot arena, rather than guessing constants in source.
+- Policy limits (`TASKS_MOST`, `HANDLES_MOST`, etc.) are explicit named constants.
 
-Every insertion can fail, and reports it to its caller. The kernel never ends one task to make room for another, and a task cannot make the kernel spend memory beyond its own limit.
+Fixed arrays avoid hidden reallocations and pointer invalidation when tables grow. The downside is hard ceilings: pick limits generously enough that normal workloads do not trip them, and treat exhaustion as a normal error path everywhere.
+
+### 1.4 Handling Full
+
+Every insertion into a fixed structure can fail and reports failure to its caller. Exhaustion on a user request returns an error (`No_Memory` or `Full`). The kernel never panics on user OOM and never kills one task to make room for another. A task cannot force the kernel to spend memory beyond that task's page limit.
 
 ### 1.5 Programs
 
-A program is a task (section 13). It can ask for whole regions up to its limit and uses each linearly. There is no `malloc`.
+A user program is a task (section 13). It allocates whole 4 KiB pages through `region_new` up to its page limit. There is no kernel-supplied heap, and today userspace mostly uses static globals or bump-mapped regions via `ipc.memory_new` (which currently cannot return memory until exit, a known limitation worth revisiting with proper userspace arenas or lazy commit later).
 
-## 2 Layout
+## 2 Data Structure Conventions
 
-These hold for every structure below.
+Every structure in this document follows six rules:
 
-- **2.1** Refer to a row by a 32-bit index, not a pointer, unless the row stays while somebody refers to it (13.1). It is half the size, survives a copy, and can be checked. Index 0 means none.
-- **2.2** All bytes zero is a valid, empty structure.
-- **2.3** Split a row by how often it is used. What the scheduler reads for every thread is one array; saved registers are another.
-- **2.4** Two cores never write to the same 64-byte cache line. `#assert` it where it matters.
-- **2.5** Capacities of rings are powers of two, so wrapping is a mask.
-- **2.6** A structure does not own its storage. It takes a slice, so the same code serves the boot arena and that of a device.
+- **2.1 Indices over pointers.** Reference pool rows by 32-bit index rather than raw pointer, except where a row is guaranteed pinned for the lifetime of the reference (13.1). Indices are half the size, survive copies, and can be bounds-checked. Index `0` means none.
+- **2.2 Make the zero value useful.** All-bytes-zero is a valid, empty instance whenever practical. Because fresh pages and boot-arena allocations are already zeroed, initialization is often free.
+- **2.3 Split hot and cold data.** Keep scheduler-hot thread fields in one dense array and cold saved register contexts in a separate array.
+- **2.4 Avoid false sharing.** Two cores never write to the same 64-byte cache line. Enforce alignment with `#assert` where it matters.
+- **2.5 Power-of-two rings.** Ring capacities are powers of two so index wrapping is a bitmask.
+- **2.6 Caller-owned storage.** Data structures take a backing slice instead of allocating their own memory, so the same code works on the boot arena, a device arena, or static arrays.
 
 ## 3 Arena
 
-- **3.1 Layout:** a base, a size and an offset.
-- **3.2 Operations:** `arena_push` returns zeroed, aligned memory, and `arena_reserve` the same without zeroing it.
-- **3.3 Callers:** one owner. It takes no lock. Only the boot arena is shared between cores, under the lock of the pages.
-- **3.4 Cost:** constant, plus zeroing.
-- **3.5 Full:** returns nil. During boot that is a panic.
+Linear bump allocator for grouped lifetimes.
+
+- **3.1 Layout:** base pointer/slice, capacity, current offset.
+- **3.2 Operations:** `arena_push` returns zeroed aligned bytes; `arena_reserve` skips zeroing when the caller overwrites immediately.
+- **3.3 Concurrency:** single-owner, lock-free. Only the global boot arena is shared across cores, protected by the page-allocator lock.
+- **3.4 Cost:** O(1) bump plus zeroing.
+- **3.5 Full:** returns `nil`. Exhausting the boot arena during boot panics.
 
 ## 4 Pool
 
-Rows that come and go one at a time. Disks are the only ones so far that others name by a number with a generation. They are few enough that a free row is found by looking at each, so 4.5 is for the second user.
+Fixed-capacity slot table for objects that appear and disappear in arbitrary order. Currently used for disks (`kernel/block`); with few entries it scans linearly for a free slot, deferring the free-list optimization (4.5) until a second, larger caller needs it.
 
-- **4.1 Handle:** a 32-bit index and a 32-bit generation. Anything that outlives a procedure, or crosses into a program, is a handle and not a bare index.
-- **4.2 Generation:** odd while the row is in use, even while it is free. Adding and removing each raise it by one. Zero is therefore free, and the zero handle is invalid.
-- **4.3 Lookup:** succeeds only if the index is in range, the generation matches, and it is odd. Handles come from programs, so all three are checked for every operation, removal included.
-- **4.4 Wrap:** a row whose generation would wrap is never used again.
-- **4.5 Layout:** generations sit in an array of their own, apart from the rows. A free row's place in the free list is stored there too.
-- **4.6 Callers:** the owner's lock covers adding and removing.
-- **4.7 Cost:** constant. A lookup reads one generation and one row.
+- **4.1 Handle:** 32-bit slot index + 32-bit generation. Anything that outlives a call or crosses into userspace uses a generational handle, never a bare index.
+- **4.2 Generation:** odd when occupied, even when free. Both insert and remove increment by 1, so zero is always free and the zero handle is always invalid.
+- **4.3 Validation:** every lookup (including removal) verifies bounds, odd generation, and exact generation match.
+- **4.4 Wrap:** if a slot's generation would wrap around `u32`, that slot is retired permanently.
+- **4.5 Layout:** generations live in a parallel array separate from the payload rows; free-list indices can reuse the same array once needed.
+- **4.6 Concurrency:** guarded by the owning subsystem's lock.
+- **4.7 Cost:** O(1) lookup (one generation check, one row load).
 - **4.8 Full:** returns the zero handle.
 
 ## 5 Ring
 
-One producer handing items to one consumer: an interrupt to a thread, or one core to another.
+Lock-free single-producer, single-consumer queue (ISR to thread, or core to core).
 
-- **5.1 Layout:** the producer's counter and the consumer's counter on separate cache lines. Each side also keeps, on its own line, the last value it saw of the other's.
-- **5.2 Counters:** 64-bit, and they only rise. The slot is `counter & mask`.
-- **5.3 Callers:** exactly one producer and one consumer. Several producers get a ring each.
-- **5.4 Cost:** constant. It never waits. The other side's line is read only when the ring looks full or empty.
-- **5.5 Full:** `ring_push` returns false, and the new item is lost unless the caller keeps it.
+- **5.1 Layout:** producer counter and consumer counter sit on separate 64-byte cache lines. Each side caches the last value it observed from the other side on its own cache line.
+- **5.2 Counters:** monotonic 64-bit counters that never wrap back to 0 in practice; slot index is `counter & mask`.
+- **5.3 Concurrency:** strictly one producer and one consumer. Multiple producers use one ring each.
+- **5.4 Cost:** O(1), wait-free. Cross-core cache lines are only read when the cached count says the ring might be full or empty.
+- **5.5 Full:** `ring_push` returns `false`; the caller decides whether to drop or retain the item.
 
-Between the kernel and a program, each side's count is in shared memory, but the kernel keeps its own and checks the other's (Drivers 11.3).
+Across the kernel/userspace boundary, counters live in shared memory, but the kernel keeps private shadow copies and validates untrusted user counters against them (Drivers 11.3).
 
-Two things that look like this are not. The log overwrites its oldest bytes. NVMe and xHCI queues mark entries with a phase or cycle bit, so they stay with their drivers.
+Two structures look similar and stay separate on purpose: the kernel log ring overwrites oldest bytes on wrap, and NVMe/xHCI hardware rings use device-defined phase/cycle bits.
 
 ## 6 Bitmap
 
-Claiming numbers from a fixed range: pages.
+Dense bitset for tracking free physical page frames.
 
-- **6.1 Layout:** 64-bit words, one bit per number, set when taken.
-- **6.2 Operations:** claim any, claim many from anywhere, claim a contiguous run, release.
-- **6.3 Callers:** the owner's lock.
-- **6.4 Cost:** one word scanned per 64 numbers.
-- **6.5 Full:** the claim fails.
+- **6.1 Layout:** array of `u64` words, one bit per page (`1` = allocated).
+- **6.2 Operations:** allocate one page, allocate many non-contiguous pages, allocate a contiguous run, free.
+- **6.3 Concurrency:** guarded by the page-allocator lock.
+- **6.4 Cost:** scans 64 pages per word.
+- **6.5 Full:** returns failure; never panics on user allocation paths.
 
 ## 7 Queue
 
-Rows waiting in order: ready threads, and threads that wait for a mutex. The waits for an event are linked in the same way, in rows of their own, as one thread can have 64.
+Intrusive doubly-linked list over pool indices: used for ready threads, mutex wait queues, and event wait entries (wait entries live in their own pool since one thread can wait on up to 64 events simultaneously).
 
-- **7.1 Layout:** a first and a last index. Each row stores the next and previous index in its frequently used array.
-- **7.2 Why links:** a thread must leave the middle of a queue when it is ended, when its time is up, or when another of its events came first, and joining one must never fail.
-- **7.3 One at a time:** a row has one pair of links, so it is in at most one queue.
-- **7.4 Priorities:** the ready threads are one queue per priority, for all cores together.
-- **7.5 Callers:** the owner's lock.
-- **7.6 Cost:** constant.
+- **7.1 Layout:** head and tail indices; each row stores `next`/`prev` indices in its hot array.
+- **7.2 Why intrusive links:** a thread must be removable from the middle of a wait queue in O(1) on cancellation, timeout, or another event firing first, and enqueuing must never fail or allocate.
+- **7.3 Membership:** one link pair per row, so a row belongs to at most one queue at a time.
+- **7.4 Priorities:** ready threads use one queue per priority level, shared across all cores.
+- **7.5 Concurrency:** guarded by the owning subsystem's lock.
+- **7.6 Cost:** O(1) push, pop, and middle-unlink.
 
 ## 8 Reader
 
-Bytes the kernel did not write: ACPI tables, USB descriptors, partition tables.
+Bounds-checked binary cursor for parsing untrusted external bytes (ACPI tables, USB descriptors, GPT headers).
 
-- **8.1 Layout:** a slice, an offset and a failed flag.
-- **8.2 Operations:** read a little-endian integer, or skip. To move elsewhere, set the offset; the next read checks it.
-- **8.3 Failure sticks:** a read past the end returns zero and sets the flag. A parser reads a whole structure, then checks once.
-- **8.4 Cost:** one comparison per read.
+- **8.1 Layout:** byte slice, current offset, sticky `failed` flag.
+- **8.2 Operations:** read little-endian integers or advance offset; seeking sets the offset and defers bounds checking to the next read.
+- **8.3 Sticky failure:** reading past the end returns `0` and latches `failed = true`. Parsers read an entire struct and check `failed` once at the end instead of branching after every field.
+- **8.4 Cost:** one bounds check per read.
 
 ## 9 Lock
 
-- **9.1 Kind:** a ticket spinlock, so waiting cores are served in order.
-- **9.2 Interrupts:** off while it is held.
-- **9.3 Rank:** every lock has a number, and a core takes them only in rising order. Breaking the order is a panic.
-- **9.4 Length:** never held across a wait for a device.
+Short-duration mutual exclusion between CPU cores.
 
-## 10 Not included
+- **9.1 Kind:** fair FIFO ticket spinlock so waiting cores acquire in arrival order.
+- **9.2 Interrupts:** local interrupts are disabled for the entire time a spinlock is held, preventing ISR deadlock on the same core.
+- **9.3 Lock ranking:** every spinlock has a static rank and must be acquired in strictly ascending order. Out-of-order acquisition panics immediately.
+- **9.4 Scope:** never held across a blocking wait or device I/O.
 
-| Structure | Instead |
+## 10 What Is Left Out (For Now)
+
+| Structure | Why it is not here yet |
 |---|---|
-| Balanced tree | Not needed: a task has at most 64 mappings, few enough to look at each. |
-| Timer heap | A short list of the threads that sleep, for each core |
-| Growable array | Section 1.3 |
+| Balanced tree / maple tree | A task has at most 64 mappings; a linear scan over 64 entries is faster and simpler than a tree. |
+| Timer heap | Each core keeps a short list of sleeping threads; `N` is small. |
+| Growable dynamic array | Fixed boot capacities (1.3). |
 
-A structure starts inside its first user and moves to `kernel/dsa` when a second one needs it. Then it gets a section here.
+A data structure starts private inside its first consumer and moves to `kernel/dsa` only when a second package actually needs it.
 
 ## 11 Threads
 
-- **11.1 Order:** the most urgent ready thread runs. Equal ones take turns of 10 ms; there is no tick otherwise. One that gives way to more urgent work goes on with its turn afterwards. A thread can lose its core between any two instructions, unless it holds a lock.
-- **11.2 Cores:** a ready thread goes to the core it ran on last if that is idle, then to any idle core, then to one that does less urgent work. One lock guards all of it.
-- **11.3 Event:** says that something may have happened, and is remembered until somebody waits. One waiter wakes for each. A thread can wait for up to 64 at once, and learns which one it was. The waiter looks for itself, waits, and looks again.
-- **11.4 Mutex:** keeps other threads out across a wait for a device, where a lock (section 9) may not be held. Unlocking wakes the first that waits, and whoever comes first gets it. A thread that was woken and came too late is handed it next, so nobody waits for ever.
-- **11.5 Interrupts:** the handler of a device raises an event and does nothing else. The work is done by a thread.
-- **11.6 Lifetime:** threads of the kernel never end. Those of programs come and go in rows of their own. Every stack in the kernel comes from the boot arena, so its page tables never change after the boot.
-- **11.7 TLB:** whoever takes a mapping away asks each core that has those page tables loaded to load them again, and waits until it has. No lock is held meanwhile and interrupts are on, as two cores may ask each other. Page tables are freed only after every core has left them.
+- **11.1 Scheduling:** highest-priority ready thread runs. Equal-priority threads share time in 10 ms slices; there is no periodic tick otherwise. A thread preempted by higher-priority work resumes with its remaining slice. Preemption can occur between any two instructions unless a spinlock is held.
+- **11.2 Core placement:** a woken thread prefers its previous core if idle, then any idle core, then preempting lower-priority work. One scheduler lock guards the ready queues.
+- **11.3 Event:** sticky binary signal. It stays raised until one waiter consumes it, waking one waiter. A thread can wait on up to 64 events at once and gets back the index of the first raised one. Pattern: check state, wait, check again.
+- **11.4 Mutex:** blocking lock for critical sections that may sleep on device I/O (where spinlocks are forbidden). Unlock wakes the first waiter; if a latecomer races and loses, it stays at the head so no thread starves.
+- **11.5 Interrupts:** device ISRs raise an `Event` and return. All device handling runs in threads.
+- **11.6 Lifetimes:** kernel threads run forever; program threads come and go in a dedicated table. Every kernel stack is carved from the boot arena so kernel page tables never change after boot.
+- **11.7 TLB shootdown:** unmapping a region interrupts every core that currently has that `vspace` loaded in `CR3`, waiting for acknowledgement with interrupts enabled and no spinlock held (so simultaneous shootdowns between cores cannot deadlock). Page tables are freed only after every core has switched off them (`vspace_leave`).
 
-## 12 Sources
+## 12 Influences
 
-We write our own, but others got here first:
+All code here is written from scratch, drawing ideas from:
 
-- [sds](https://github.com/jakubtomsu/sds): fixed-capacity structures in Odin, and the shape of the pool and the ring
-- [core:container/handle_map](https://pkg.odin-lang.org/core/container/handle_map/): checking that a row is in use as well as its generation
-- [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md): all memory set aside at startup, and a limit on everything
-- [seL4](https://github.com/seL4/seL4): a process pays for its kernel objects, from memory used linearly
-- [Tina](https://github.com/pmbanugo/tina): one core, one owner, and rings between them
-- [Linux's maple tree](https://docs.kernel.org/core-api/maple_tree.html): wide nodes for address ranges
+- [sds](https://github.com/jakubtomsu/sds): fixed-capacity Odin structures and pool/ring layout
+- [core:container/handle_map](https://pkg.odin-lang.org/core/container/handle_map/): occupied-bit + generation validation
+- [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md): static upfront allocation and explicit bounds on every loop/table
+- [seL4](https://sel4.systems): per-task accounting for kernel memory
+- [Tina](https://github.com/pmbanugo/tina): single-owner cores connected by SPSC rings
+- [Linux maple tree](https://docs.kernel.org/core-api/maple_tree.html): reference for when/if mapping counts ever outgrow linear scans
 
 ## 13 Tasks
 
-What a program can do is in [abi.md](abi.md). This is how the kernel keeps it.
+The external interface is in [abi.md](abi.md). Internally:
 
-- **13.1 Objects:** events, regions and tasks have a row each, with a count of the handles, mappings and waits that hold it. Of events and regions there are as many rows as every task together could hold, so only a task's own table can be full; there are 64 tasks. Handles point at the rows, which are not used again while somebody holds them.
-- **13.2 Locks:** one lock guards all handle tables and counts, and is held for a few instructions. Mappings have a mutex in each task, as changing them waits for other cores.
-- **13.3 Values from outside:** the kernel copies what a call points to before it looks at it, and reads it by its physical address, so SMAP stays on throughout. A program's image is read once, front to back, while someone may be changing it.
-- **13.4 Ending:** a stopped thread ends when it is about to go back to its program, never inside the kernel. A wait that a program asked for is cut short for this; the kernel's own waits are not. The last thread leaves the page tables, frees them, lets go of everything, and only then does the row say that the task is gone.
-- **13.5 Memory shared with the kernel:** Drivers 11.3 and 12.3, and Kernel ABI 6.6.
+- **13.1 Objects:** events, regions, and tasks live in fixed kernel tables with reference counts tracking handles, mappings, and active waits. Event and region pools are sized to cover the worst-case sum of all task handle tables (64 tasks total), so global exhaustion cannot happen before a task's own table fills. Handles point directly at rows, which stay pinned until their reference count reaches zero.
+- **13.2 Locking:** one global spinlock guards handle tables and refcounts for a few instructions at a time. Per-task mappings use a per-task mutex because unmapping waits on cross-core TLB shootdowns.
+- **13.3 Untrusted user pointers:** syscalls copy arguments via physical addresses looked up through the task's page tables so SMAP stays active throughout. PE images are read single-pass from start to finish in case another mapping mutates the file concurrently.
+- **13.4 Termination:** a stopped thread exits on return to userspace, never mid-syscall inside the kernel. User-initiated `event_wait` calls are cancellable; internal kernel waits are not. When the task's last thread exits, it leaves the `vspace`, frees page tables, drops all mappings and handles, marks the task gone, and raises `ended`.
+- **13.5 Kernel/userspace shared memory:** see Drivers 11.3, Drivers 12.3, and Kernel ABI 6.6.

@@ -1,52 +1,57 @@
 # Style
 
-How code and commits are written here. The shape of the kernel is in [architecture.md](architecture.md).
+Practical conventions for code and commits in this repository. For system layout, see [architecture.md](architecture.md); for memory and data structures, see [foundations.md](foundations.md).
 
-## Memory and data
+Optimize for scannability and coherence over mechanical consistency. Most of the time you are skimming code to find what matters, not reading token by token.
 
-- **No heap.** The kernel builds with an allocator that panics, so a hidden allocation stops it.
-- **Capacities are set at boot** and never change (Foundations 1.3). Say where each number comes from, and decide what "full" means.
-- How memory is grouped and which data structures exist is in [foundations.md](foundations.md).
+## Memory and Data
+
+- **No hidden heap allocations.** The kernel and userspace build with `-default-to-panic-allocator`, so any accidental dynamic allocation fails loudly instead of sneaking in.
+- **Make the zero value useful.** Design structs so all-bytes-zero is a valid empty state wherever practical; fresh pages and arena allocations are already zeroed.
+- **Explicit bounds.** Capacities are fixed at boot (Foundations 1.3). Document where each constant comes from and define what happens when a structure fills up.
+- **Distinct types at dangerous seams.** Use `distinct` types where mixing integers causes silent bugs (handles, physical vs. virtual addresses, sectors). Prefer signed `int`/`i64` for counts, sizes, and offsets so intermediate subtractions do not silently underflow; keep unsigned types for bitmasks, hardware registers, and modular ring counters.
 
 ## Hardware
 
-- Every wait on a device has a bound in time, not in loop turns, and says so in the log when it passes it.
-- Device registers go through the `mmio_*` procedures. Name a register or bit when it is used more than once.
-- Trust nothing a device or the firmware reports: check lengths, counts and indexes before use.
-- Cite the specification for every register block, structure and procedure that follows one, in one line above it. Do not cite each bit.
-  - Link to the section where the text is on the web: `// https://uefi.org/specs/UEFI/2.11/...#efi-table-header`.
-  - Otherwise give the name, version and section: `// NVMe Base 2.4, 3.5.1`.
-  - Say why in the same comment when the code would look odd without it.
-  - Open the text before citing it. If it is not public, say so instead of guessing a number.
+- Every device wait uses a real time bound (TSC/microseconds), never an arbitrary loop count, and logs when it times out.
+- Access device registers through `mmio_*` helpers. Name any register or bitmask used more than once.
+- Validate every length, count, and index arriving from firmware, disks, or hardware before using it.
+- Cite the specification once above each register block, wire struct, or spec-driven procedure, not on every bitfield:
+  - Public web spec: link the exact anchor (`// https://uefi.org/specs/UEFI/2.11/...#efi-table-header`).
+  - Document spec: name, version, and section (`// NVMe Base 2.4, 3.5.1`).
+  - Actually open and read the spec before citing it. Never guess section numbers; if a spec isn't public, say so.
 
-## Procedures
+## Procedures, Visibility, and Naming
 
-- Kernel procedures are `proc "contextless"`; interrupt and firmware entry points are `proc "c"`.
-- Names are `snake_case` procedures, `Ada_Case` types and `SCREAMING_CASE` constants. A procedure is `subject_verb`: `region_map`, `queue_submit`.
-- The build runs the compiler's vet checks. An unused procedure fails it, except in a library, which says `#+vet !unused-procedures` in its first line.
+- Kernel procedures are `proc "contextless"`; interrupt and UEFI entry points are `proc "c"`.
+- Naming: `snake_case` procedures (`subject_verb`, e.g., `region_map`, `queue_submit`), `Ada_Case` types, `SCREAMING_CASE` constants.
+- **Internal is not private.** Use a leading `_` for internal helpers that are not part of a package's advertised interface. Reserve `@(private)` / `#+private` for code that protects real invariants (hardware/page-table safety, unsafe internals) or platform backends. *(Existing packages currently use `@(private)` heavily; don't churn them unnecessarily, just stop treating privacy as a reflex.)*
+- **Typed errors over strings.** Prefer small package-local error enums (`Error :: enum u8`) over free-form error strings, so callers can `switch` exhaustively and handle errors locally instead of blindly propagating them across package boundaries.
+- **Callbacks.** Avoid callbacks when a pull iterator (`next(&it) -> (val, ok)`) or caller buffer works cleanly. When a callback is genuinely needed in `"contextless"` code, take a `user_ptr: rawptr` instead of forcing callers into globals.
+- The build runs `-vet` and `-vet-unused-procedures` across `kernel/` and `userspace/`. Libraries opt out of unused-procedure checks with `#+vet !unused-procedures` on line 1.
 
-## Naming lexicon
+## Naming Lexicon
 
-Use the nouns of operating system literature and of the specifications. Never invent slang, and never give one generic word (`Step`, `Place`, `Text`, `Space`, `Kind`) to unrelated things.
+Use the standard terms from OS literature and hardware specifications. Don't invent cute slang, and don't overload vague words (`Step`, `Place`, `Text`, `Space`, `Kind`) for unrelated concepts.
 
-What is on the left was used once and does not come back.
+Retired names on the left should not creep back in:
 
-| Retire | Canonical Replacement |
+| Retired | Use instead |
 |---|---|
-| `nugget` / `nugget_main` / `kernel/nugget` | `program` (on disk / `userspace/programs/`, entry `program_main`) + `Task` (`kernel/task`) |
+| `nugget` / `nugget_main` / `kernel/nugget` | `program` (`userspace/programs/`, entry `program_main`) and `Task` (`kernel/task`) |
 | `door` (`door.wait`, `door.raise`) | `sys` (`userspace/lib/sys`: `sys.event_wait`, `sys.event_raise`, `sys.region_*`, `sys.task_*`) |
-| `kernel/base`, `kernel/klib` | `kernel/dsa` for data structures and `kernel/log` for output. A package is named for what it does, not for being shared |
-| Relative imports (`../arch`, `../../lib/sys`) | The collections `kernel:` and `lib:` (`kernel:arch`, `lib:sys`), except in `meta/` and in the libraries that it shares, as it is built without them |
-| `lib:proto` | `lib:ipc`: what programs share to talk to each other |
+| `kernel/base`, `kernel/klib` | `kernel/dsa` for data structures, `kernel/log` for logging (name packages for what they do) |
+| Relative imports (`../arch`, `../../lib/sys`) | `kernel:` and `lib:` collections (except in `meta/` and libraries shared with it) |
+| `lib:proto` | `lib:ipc` |
 | `tools/` (host) | `meta/` (`odin run meta -- ...`) |
 | `kernel/screen` / `nuggets/desktop` / `docs/nuggets.md` | `kernel/display` / `userspace/programs/wm` / `docs/services.md` |
 | `Signal` (handle) / `nugget.Part` | `Event` (`kernel/thread`) / `Region` (`kernel/memory`) |
-| `memory.space_*` | `memory.vspace_*` (reserving `workspace` exclusively for `wm`) |
-| `Step` (RPC opcode / regex opcode) | `Op` (`Fs_Op`, `Net_Op`) / `Inst` (in `pattern`) |
-| `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe` / the arguments in `Start` |
+| `memory.space_*` | `memory.vspace_*` (`workspace` belongs to `wm`) |
+| `Step` (RPC / regex opcode) | `Op` (`Fs_Op`, `Net_Op`) / `Inst` (`pattern`) |
+| `Shared` / `Answer` / `Talk` / `Words` | `Fs_Channel`/`Net_Channel` / `Response` / `Pipe` / `Start` arguments |
 | `ask` / `asked` / `piece` / `missing_is_good` / `files_good` | `request`/`notify`/`call` / `chunk` / `allow_missing` / `check_status` |
 | `say` / `complain` / `tool_lied` | `status_set` / `error_write` / `protocol_invalid` |
-| `answer`, for a message between programs | `response`; a request is `handled`, and a turn is `Responded` |
+| `answer` (IPC) | `response`; requests are `handled`, turns are `Responded` |
 | `virtio.give` / `take`, `virtio_net.give` / `take` | `queue_submit` / `queue_reap`, `submit` / `reap` |
 | `audio.push` / `take` / `room_wait` / `samples_wait` | `audio_write` (programs) / `read` / `wait_readable` |
 | `usb.Place` / `exfat.Place` | `usb.Route` / `exfat.Dir_Slot` |
@@ -56,34 +61,34 @@ What is on the left was used once and does not come back.
 
 ## Comments
 
-- A file header is at most three lines and states purpose and ownership. A list of the files of a package may follow in the first of them.
-- Say why, not what. Put an invariant in one line where the code relies on it.
-- Use `/* ... */` for three lines or more.
-- Call an algorithm or data structure by its name in the literature, say where to read about it, and what we do otherwise. The rule for citations is the same as for hardware: open it first. What has no name needs none.
+- Keep file headers to three lines at most: what the file owns and how it fits in the package.
+- Explain **why** and document **usage** and **invariants**; never restate what a procedure signature already says.
+- Use `/* ... */` for comments of three lines or more.
+- Name standard algorithms and data structures, cite a source you actually read, and note any intentional deviations.
 
-## Correctness
+## Correctness and Verification
 
-- State what a specification fixes with `#assert`: the size of a structure, the offset of a field.
-- A global may start only with constants. The kernel does not run the code Odin generates for any other initial value, so the global silently stays zero; set it in `init`.
-- There are no test suites or self-test commands here. Try a change as hard as it deserves before committing it, then commit the result and not the scratch work.
+- Encode every spec-mandated struct size and field offset with `#assert`.
+- Globals may only initialize with constants; freestanding builds do not run Odin's runtime init procedures, so non-constant global initializers silently stay zero. Initialize runtime state explicitly in `init`.
+- **Verification:** The OS image itself ships no self-test commands. Before committing a change, test it as hard as the change warrants: host differential/fuzz harnesses against known-good oracles for pure libraries (`lib:json`, `lib:inflate`, `lib:pattern`, `lib:diff`, `lib:crypto`), plus booting and exercising real callers in ephemeral QEMU VMs. Don't commit throwaway scratch harnesses into the OS tree. *(Trade-off: keeping zero committed test suites keeps the repo lean, at the cost of having no automatic regression tripwire when refactoring shared libraries like `lib:ipc` or `lib:fmt`. Revisit this if regressions start costing real time.)*
 
 ## Commits
 
-The history is linear, and every commit builds, boots and makes one logical change.
+Keep history linear: every commit builds cleanly, boots, and makes one logical change.
 
 ```text
 Kernel: Map every page of RAM
 
-Why the change exists or what it trades, wrapped at 72 columns. The diff
-already shows what changed.
+Explain why the change exists and what trade-off it makes, wrapped at
+72 columns. The diff already shows what changed.
 ```
 
-- **Subject:** `Category: Summary`, at most 72 characters, starting with a capitalized imperative verb and with no full stop. The category is `Kernel`, `Userspace`, `Documentation` or `Meta`, or several joined with `+`.
-- **Body:** optional, after a blank line, at most 72 columns. No `Signed-off-by:` lines.
+- **Subject:** `Category: Summary`, max 72 characters, capitalized imperative verb, no trailing period. Categories: `Kernel`, `Userspace`, `Documentation`, `Meta` (or joined with `+`).
+- **Body:** optional, after a blank line, wrapped at 72 columns. No `Signed-off-by:` trailers.
 - **No merge commits.** Rebase onto `master` and fast-forward.
-- **No commits that fix your own unpushed ones.** Amend, or use `git commit --fixup` and `git rebase --autosquash`.
+- **No fixup noise.** Amend unpushed commits or squash with `git commit --fixup` + `git rebase --autosquash`.
 
-A hook checks the form of the message, but not whether the category is one of the four. Enable it once per clone:
+Enable the commit-message hook once per clone:
 
 ```
 git config core.hooksPath .githooks

@@ -1,131 +1,141 @@
 # Interfaces
 
-What a processor or a disk expects is fixed by a specification, and we follow it. What a system offers to programs is not: it is convention, and most of it is as it is because something older was so. This page compares what others chose, asks why, and says what we take. The idea of comparing them task by task is from [Virtual Memory](https://www.gingerbill.org/article/2026/12/11/memory-allocation-strategies-007/), which does it for one of these areas.
+Hardware specs tell you what a CPU or NVMe controller expects; there is no choice there. An OS interface to user programs is mostly convention accumulated from older systems. This document compares how major systems handle a few concrete tasks, notes why their APIs grew to the size they are, and states which trade-offs Ragnarök makes today.
 
-## 1 How large they are
+The side-by-side task comparison format is borrowed from Ginger Bill's [Virtual Memory](https://www.gingerbill.org/article/2026/12/11/memory-allocation-strategies-007/), which does the same for reserve/commit/decommit across Windows, Linux, and macOS.
+
+## 1 Syscall Counts (And Why the Number Alone Means Little)
 
 | System | What was counted | Count |
 |---|---|---|
-| Windows 11 25H2 | System calls of the kernel [1] | 489 |
-| | and those for windows and drawing [1] | 1485 |
-| macOS | BSD system calls [2] | 455 |
-| | and Mach traps [2] | 62 |
-| Linux | System calls for 64-bit programs on x86 [3] | 370 |
-| OpenBSD | System calls [4] | 220 |
-| Fuchsia | System calls that are documented [5] | 174 |
-| Plan 9 | Numbers of system calls, some of them retired [6] | 52 |
-| Ragnarök | Calls ([abi.md](abi.md), 4) | 11 |
+| Windows 11 25H2 | Kernel syscalls (`nt.csv`) [1] | 489 |
+| | plus windowing/graphics (`win32k.csv`) [1] | 1485 |
+| macOS | BSD syscalls [2] | 455 |
+| | plus Mach traps [2] | 62 |
+| Linux | x86-64 syscalls [3] | 370 |
+| OpenBSD | Standard syscalls [4] | 220 |
+| Fuchsia | Documented Zircon syscalls [5] | 174 |
+| Plan 9 | Syscall table entries (some retired) [6] | 52 |
+| Ragnarök | Kernel syscalls ([abi.md](abi.md), 4) | 11 |
 
-These do not count the same thing, and a small number alone proves nothing. Ours has no files or windows in it, as other programs do that. What those take is 10 operations on files, 6 on the network and 7 for `init`, and a window has 9 kinds of event and 7 things that its program tells: 39 names more. Sound, the clock and the counters have no operations, only memory to look at. All of it is in `lib:ipc`.
+A low syscall count proves nothing on its own, and these rows do not measure the same surface. Ragnarök moves filesystems, networking, audio mixing, and windowing into userspace programs, so those operations live in `lib:ipc` instead: 10 filesystem operations, 6 network operations, 7 `init` requests, 9 window event kinds, and 7 window state fields (39 IPC names on top of the 11 syscalls). Sound, clocks, and telemetry have no request opcodes at all, only shared memory structures.
 
-## 2 The same tasks elsewhere
+Even counting both together, the surface is much smaller, mostly because of one architectural choice (section 4) and because we have zero backwards-compatibility debt yet.
 
-### 2.1 Start a program and give it one file
+## 2 Four Concrete Tasks, Side by Side
 
-- **POSIX** copies the program that runs (`fork`) and replaces the copy (`execve`). The copy has every open file, and they stay open across `execve` unless each was marked not to [7]. So a program gets by accident what nobody wanted to give it. The mark is `O_CLOEXEC`, which had to become a flag of `open` because setting it afterwards is a race with other threads [8]. `posix_spawn` does both at once, with two more objects to describe the changes.
-- **Windows** has `CreateProcess` with ten parameters [9]. One of them says whether all handles that can be inherited are.
-- **Here** `init` starts a program and grants each thing by itself (Kernel ABI 1.2). A new program has nothing, so there is nothing to mark, close or forget.
+### 2.1 Spawning a program with access to one file
 
-### 2.2 Wait for whatever comes first
+- **POSIX** splits process creation into `fork` and `execve`. Every open descriptor is inherited by default unless marked `O_CLOEXEC`, which had to become an `open` flag because setting it afterward races with other threads [7, 8]. `posix_spawn` combines both steps at the cost of two auxiliary action/attribute structs.
+- **Windows** uses `CreateProcessW` (10 parameters), including a global boolean for inheriting all inheritable handles [9].
+- **Ragnarök:** `init` creates a task with an empty handle table and explicitly grants only the regions and events that program should hold (Kernel ABI 1.2). Because nothing is inherited by default, there is no cloexec race and nothing to remember to close.
 
-- **Linux** has `select`, `poll` and `epoll`, and what is not a file was made into one so that it fits: `signalfd`, `timerfd`, `eventfd` and `pidfd_open` are all calls of their own [3]. With `epoll`, a file that was closed can still be reported if a copy of it is open elsewhere [10].
-- **BSD** has `kqueue`, one queue with a filter for each sort of thing: OpenBSD has nine [11].
-- **Windows** has `WaitForMultipleObjects`, for objects of many types. If several are ready it returns the first in the list [12], as we do.
-- **Here** there is one call, for events and for the end of a task, with a deadline that makes timers needless. What happened is in shared memory, and the event only says to look. So nothing has to be made to look like something else.
+### 2.2 Waiting on multiple event sources
 
-### 2.3 Share memory
+- **Linux** accumulated `select`, `poll`, and `epoll`, then had to wrap non-file events as file descriptors (`signalfd`, `timerfd`, `eventfd`, `pidfd_open`) so `epoll` could wait on them [3]. `epoll` still carries edge cases where closing an fd leaves notifications alive if another copy exists [10].
+- **OpenBSD** unifies waits in `kqueue` using nine typed event filters [11].
+- **Windows** uses `WaitForMultipleObjects` across heterogeneous kernel objects, returning the lowest ready index [12].
+- **Ragnarök:** one call (`event_wait`) waits on up to 64 `Event` or `Task` handles with an optional microsecond deadline (eliminating timer objects). Payloads live in shared memory; events only signal "look now."
 
-- **Linux** has a file without a name, `memfd_create`, whose size is set and which is then mapped, with seals against a change of size by the other side [13]. **Windows** has a mapping of a file, with an invalid handle in place of the file [14]. In both, memory is a special case of a file.
-- **Here** it is the other way round. A `Region` is the basic thing, its size never changes, so there is nothing to seal, and files are reached through one.
+### 2.3 Shared memory
 
-### 2.4 Open a file
+- **Linux** (`memfd_create` + `mmap` + `F_ADD_SEALS`) [13] and **Windows** (`CreateFileMapping` with `INVALID_HANDLE_VALUE`) [14] both model anonymous shared memory as a special case of a file.
+- **Ragnarök** inverts that: `Region` is the primitive (fixed size, so nothing needs sealing), and file I/O travels over regions. *(Trade-off: fixed-size eagerly committed regions are simple to account for, but lack reserve/commit/decommit for growing virtual arenas; see section 6.2.)*
 
-- `open` has more than twenty flags [8], and `CreateFile` seven parameters [15]. They set who else may open it, whether it is created, how it is cached, what happens at a link, and whether it is inherited.
-- **Here** a program was given a file or a folder, and says which path below that. It reads at any offset. It writes a new file from beginning to end, and either all of that is there afterwards or nothing has changed. Locks, links, append and exclusive creation are left out, and with them most flags.
+### 2.4 Opening and writing a file
 
-## 3 Holding the mouse
+- POSIX `open` takes 20+ flags [8]; Windows `CreateFileW` takes 7 parameters [15] covering sharing modes, creation dispositions, caching hints, symlink behavior, and inheritance.
+- **Ragnarök:** a program holds a connection confined to one file or folder and passes a relative path beneath it. Reads take an explicit offset. Writes create a whole new file and swap it into place atomically (`Create` -> `Write` -> `Keep`). Locks, symlinks, append mode, and exclusive-create flags are absent. That keeps the surface small, at the cost of not yet supporting in-place partial edits (section 6.2).
 
-A game that looks around needs three things: the pointer hidden, motion that does not stop at the edge of the screen, and a way back for the user.
+## 3 Case Study: Mouse Capture (Pointer Lock)
 
-| | Hide the pointer | Motion without an edge | Who lets go |
+A 3D game needs three things: hide the cursor, receive unbounded relative motion past screen edges, and guarantee the user can always take the mouse back.
+
+| System | Hide cursor | Unbounded relative motion | Who releases it |
 |---|---|---|---|
-| Windows | `ShowCursor`, which counts: hidden twice, it has to be shown twice [16] | `RegisterRawInputDevices`, then `WM_INPUT` [17]. `ClipCursor` keeps the pointer inside [18] | The program. It must release the pointer before it gives up control [18] |
-| X11 | The grab says which image is shown [19] | XInput 2 raw motion | The program that has the grab, by `XUngrabPointer` [19] |
-| macOS | `[NSCursor hide]` | `CGAssociateMouseAndMouseCursorPosition` stops the pointer, and events say by how much it moved [20] | The program |
-| Wayland | `set_cursor` with no surface [21] | Two protocols: one locks the pointer, the other tells the motion [22] | The compositor. The lock is a request that it may never grant |
-| Web pages | Done with the lock | `movementX` and `movementY` | The browser. A page needs an act of the user first, and there must always be a way out [23] |
-| Here | Done with it | One wish, `captures`, and one event, `Motion_Relative` | The window manager. Super always ends it (Services 5.15) |
+| Windows | `ShowCursor` (reference-counted: hide twice, show twice) [16] | `RegisterRawInputDevices` + `WM_INPUT` [17], plus `ClipCursor` [18] | The application [18] |
+| X11 | Grab specifies blank cursor [19] | XInput 2 raw motion | The grabbing client via `XUngrabPointer` [19] |
+| macOS | `[NSCursor hide]` | `CGAssociateMouseAndMouseCursorPosition` [20] | The application |
+| Wayland | `set_cursor(nil)` [21] | Two separate protocols: `pointer-constraints` + `relative-pointer` [22] | The compositor (lock is a request, not a guarantee) |
+| Web (Pointer Lock) | Implied by lock | `movementX` / `movementY` | The browser; requires user gesture and permanent escape key [23] |
+| Ragnarök | Implied by capture | One field (`captures`) + one event (`Motion_Relative`) | The window manager; `Super` always ends it (Services 5.15) |
 
-**The older three have no call for this.** They have a pointer, and ways to hide it, stop it and look behind it. Programs put those together, and libraries hide the seams: SDL moves the pointer on Windows three times in a row, as the system "will occasionally inexplicably ignore" one call [24]. Wayland and the browsers saw that it is one thing, and that whoever owns the screen has to decide.
+The older three OSes never had a primitive for this, so applications glued three stateful calls together and libraries papered over the cracks. SDL literally calls `SetCursorPos` three times on Windows because the OS "will occasionally inexplicably ignore" a single call [24]. Wayland and browsers recognized it as one interaction owned by the compositor, not the client.
 
-**What we take.** From the browsers, that the user acts first and always has a way out. From Wayland, that it is a wish which holds when it can. What we leave out:
+**What we took:** from browsers, requiring a user gesture in the window first and keeping an uninterceptable escape key (`Super`); from Wayland, treating capture as a client wish the compositor grants and revokes at will.
 
-- **Being told.** Wayland has events for locked and unlocked. Here `Motion_Relative` only comes while the wish holds, so it says so itself.
-- **Two lifetimes.** Wayland has `oneshot` and `persistent`. A wish that stays covers both, as a program can take it back.
-- **A pointer kept inside a window, or put somewhere.** Nothing here has needed either yet. A drag already goes on outside of the window while a button is down.
+**What we skipped (absence, not necessarily permanent):** explicit locked/unlocked notification events (receiving `Motion_Relative` already tells the app capture is active), separate `oneshot` vs. `persistent` modes (clearing the field covers both), and pointer confinement/warping (nothing here needs either yet; mouse drags already track outside a window while a button is held).
 
-## 4 Why they are large
+## 4 Why Mainstream OS Interfaces Are Large
 
-Most of the difference comes down to one policy: **what a program has without being given it.** On the others that is nearly everything the user has: all files by name, all processes by number, the pointer, the screen. Each thing that can be reached by name needs a way to find it, a check whether one may, a flag for who else may meanwhile, and a way to be left out of what is inherited. Here a program has what was granted, and most of those questions do not come up.
+Most of the size difference comes from one policy: **ambient authority**. On Windows, Linux, and macOS, a program can name almost everything the user owns by default: files by global path, processes by PID, the screen, the clipboard. Once everything is reachable by name, every call needs lookup rules, access checks, sharing/locking flags, and inheritance opt-outs. Removing ambient authority removes most of those questions upfront.
 
-Three smaller causes add to it:
+Three secondary factors compound it:
 
-- **Nothing goes away.** Linux has five calls that tell about a file, `stat`, `fstat`, `lstat`, `newfstatat` and `statx` [3], and still runs all of them. We have no old programs, and that is worth more than any design. It ends with the first program that somebody else depends on.
-- **A call for each case.** What waits, what is shared and what is read were built one by one, and joined later.
-- **State set by calls.** What is switched on by one call and off by another can be left on, as with `ShowCursor` and `ClipCursor`. A value in shared memory has no such order, and ends with the program.
+- **Compatibility forever.** Linux still carries `stat`, `fstat`, `lstat`, `newfstatat`, and `statx` [3] because existing binaries depend on all five. Right now Ragnarök has no external users depending on a frozen ABI, which is a huge advantage that disappears the day outside binaries depend on it.
+- **Accretion by case.** Waiting, shared memory, and file queries grew piecemeal over decades and got unified late.
+- **Toggle-call state.** APIs switched on by one call and off by another (`ShowCursor`, `ClipCursor`) leak state when a program crashes or forgets. Putting desired state in shared memory removes ordering bugs and ties its lifetime automatically to the task.
 
-## 5 Rules for what is added
+## 5 Rules of Thumb for Growing the Interface
 
-1. **Not in the kernel if a program can do it.** Holding the mouse took no call and no change to the kernel.
-2. **A state is a value, not two calls.** What a program wants for longer is a field that it sets, and whoever owns the thing looks at it.
-3. **Whoever owns the thing decides, and can take it back** without asking the program.
-4. **It ends with the program,** by itself.
-5. **No flag to correct a default.** If most callers need the flag, the default is wrong.
-6. **Something has to need it.** A program in this repository, now.
+These are working heuristics, not dogma. If a real program breaks one of them for a good reason, fix the rule instead of making the program ugly.
 
-## 6 What is too much here, and what is missing
+1. **Keep it out of the kernel if userspace can do it cleanly.** Mouse capture needed zero kernel changes.
+2. **Prefer state fields over paired enable/disable calls.** Let the owning service inspect the field; when the task dies, the state disappears with it.
+3. **The resource owner stays in control.** `wm` can revoke mouse capture or close a window without asking permission from a hung client.
+4. **Everything cleans up when the task exits.** No orphaned kernel state.
+5. **Don't add flags to fix bad defaults.** If nearly every caller passes a flag, change the default.
+6. **Build for a real caller in this repo, not a hypothetical one.** Solving problems you don't have creates complexity you definitely do.
 
-- **6.1 Too much:** no program starts a second thread. Call 9 is used only for its other half, to end. The kernel could do without `thread_new` and the threads of a task beyond the first, until a program shows by measurement that it needs them.
-- **6.2 Missing, and wanted by a real program sooner or later:**
+## 6 What to Cut, What's Missing, and What's Deliberately Out
 
-| Need | Where it would go |
-|---|---|
-| Two connections at once | `net`, a channel for each |
-| Changing part of a file | `exfat`, as one more `Fs_Op` |
-| Knowing that a file has changed | A count in `Fs_Channel` and its event |
-| Dragging between windows | `wm`, as a `Paste` that comes with a place |
-| Gamepads | The kernel's `input`, as another kind of event |
-| Several screens | `display`, one interface for each |
+### 6.1 Candidates to cut
 
-None of these needs a twelfth call.
+- **`thread_new` (Call 9):** No program in the repository spawns a second thread; Call 9 is only ever invoked with `entry == 0` to exit. Keeping unused multi-threaded task machinery in `kernel/task` means carrying untested concurrency paths (`t.mutex` on syscalls, `THREADS_MOST :: 8`, 192 pre-allocated program kernel stacks instead of 64). Unless a real workload demonstrates by measurement that it needs shared-address-space threads, `thread_new` should go and Call 9 should become plain `task_exit()`.
 
-- **6.3 Left out for good:** signals, inheritance, permissions on files by user, a registry, ambient names, `ioctl`, and code made while a program runs (Security 4.1).
+### 6.2 Real gaps we expect to hit
+
+| Need | Likely home | Notes |
+|---|---|---|
+| Multiple simultaneous network connections | `net` (one channel per connection) | Current `net` handles one request at a time |
+| Partial / in-place file updates | `exfat` (additional `Fs_Op`) | Whole-file rewrite does not scale to databases or large saves |
+| File change notifications | Counter + event in `Fs_Channel` | Useful for `edit`, `files`, and live tooling |
+| Cross-window drag and drop | `wm` (`Paste` with target coordinates) | |
+| Gamepads | Kernel `input` (new event kind) | |
+| Multiple monitors | `display` (one interface per output) | |
+| Growing virtual arenas (reserve/commit/decommit) | Kernel `Region` / ABI | `ipc.memory_new` currently leaks mappings and commits all pages eagerly; worth a real ABI extension if userspace arenas hit the wall |
+
+None of the first six requires a new syscall; the seventh might, and if it genuinely makes userspace memory management cleaner, adding a syscall is far better than contorting the ABI to preserve the number 11.
+
+### 6.3 Deliberately left out
+
+Signals, handle inheritance, per-user file permissions, a system registry, ambient path/PID namespaces, `ioctl`, and runtime JIT/code generation (Security 4.1).
 
 ## 7 Sources
 
-All were read in December 2026. The counts are of the versions of that day.
+All sources were checked in December 2026 against the versions live at that time.
 
-1. [Tables of Windows system calls](https://github.com/j00ru/windows-syscalls), `nt.csv` and `win32k.csv`
-2. [XNU](https://github.com/apple-oss-distributions/xnu), `bsd/kern/syscalls.master` without `nosys` and `enosys`, and `osfmk/kern/syscall_sw.c` without `kern_invalid`
-3. [Linux](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl), `syscall_64.tbl`, entries `common` and `64` that have a function
-4. [OpenBSD](https://github.com/openbsd/src/blob/master/sys/kern/syscalls.master), `syscalls.master`, entries `STD`
-5. [Zircon system calls](https://fuchsia.dev/fuchsia-src/reference/syscalls)
+1. [Windows syscall tables](https://github.com/j00ru/windows-syscalls), `nt.csv` and `win32k.csv`
+2. [XNU](https://github.com/apple-oss-distributions/xnu), `bsd/kern/syscalls.master` (excluding `nosys`/`enosys`) and `osfmk/kern/syscall_sw.c` (excluding `kern_invalid`)
+3. [Linux](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl), `syscall_64.tbl` (`common` and `64` entries with an implementation)
+4. [OpenBSD](https://github.com/openbsd/src/blob/master/sys/kern/syscalls.master), `syscalls.master` (`STD` entries)
+5. [Zircon syscalls](https://fuchsia.dev/fuchsia-src/reference/syscalls)
 6. [Plan 9](https://github.com/plan9foundation/plan9/blob/main/sys/src/libc/9syscall/sys.h), `sys.h`
 7. [fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) and [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 8. [open(2)](https://man7.org/linux/man-pages/man2/open.2.html)
-9. [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)
-10. [epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html), questions and answers
+9. [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-win32-processthreadsapi-createprocessw)
+10. [epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html), Questions and Answers
 11. [kqueue(2)](https://man.openbsd.org/kqueue.2)
 12. [WaitForMultipleObjects](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects)
 13. [memfd_create(2)](https://man7.org/linux/man-pages/man2/memfd_create.2.html)
 14. [CreateFileMapping](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createfilemappinga)
 15. [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
 16. [ShowCursor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showcursor)
-17. [Raw input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input)
+17. [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input)
 18. [ClipCursor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clipcursor)
-19. [XGrabPointer(3)](https://www.x.org/releases/current/doc/man/man3/XGrabPointer.3.xhtml). Raw motion: SDL, `SDL_x11xinput2.c`
-20. [CGAssociateMouseAndMouseCursorPosition](https://developer.apple.com/documentation/coregraphics/cgassociatemouseandmousecursorposition(_:)). Hiding: SDL, `SDL_cocoamouse.m`
+19. [XGrabPointer(3)](https://www.x.org/releases/current/doc/man/man3/XGrabPointer.3.xhtml); raw motion in SDL `SDL_x11xinput2.c`
+20. [CGAssociateMouseAndMouseCursorPosition](https://developer.apple.com/documentation/coregraphics/cgassociatemouseandmousecursorposition(_:)); cursor hiding in SDL `SDL_cocoamouse.m`
 21. [wayland.xml](https://gitlab.freedesktop.org/wayland/wayland/-/blob/main/protocol/wayland.xml), `wl_pointer.set_cursor`
-22. [Pointer constraints and relative pointer](https://gitlab.freedesktop.org/wayland/wayland-protocols), both `unstable-v1`
-23. [Pointer Lock 2.0](https://www.w3.org/TR/pointerlock-2/), 8
+22. [Wayland pointer-constraints and relative-pointer protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) (`unstable-v1`)
+23. [Pointer Lock 2.0](https://www.w3.org/TR/pointerlock-2/), section 8
 24. [SDL](https://github.com/libsdl-org/SDL/blob/main/src/video/windows/SDL_windowsmouse.c), `WIN_SetCursorPos`

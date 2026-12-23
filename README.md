@@ -1,37 +1,46 @@
 # Ragnarök
 
-An operating system for modern 64-bit desktops, written from scratch in [Odin](https://odin-lang.org).
+A small, single-user 64-bit desktop operating system written from scratch in [Odin](https://odin-lang.org).
 
-Ragnarök targets current hardware through current standards: UEFI, ACPI, APIC, NVMe, xHCI and PCI Express. It has no legacy boot path, and of the old PC only COM1 and the clock in CMOS are left. The kernel uses no libraries beyond the compiler's own runtime.
+Ragnarök is built for modern 64-bit desktops without carrying decades of legacy baggage. The kernel stays small and hands almost everything else (filesystems, networking, sound, and the window manager) to isolated programs. Every program starts with nothing and can only touch the files, devices, or windows it was explicitly given.
 
-**Status:** early. The kernel boots, finds its devices, and runs threads on every core. All else is done by isolated programs, of which all but the first two come from the disk: file systems, the network up to HTTPS, sound, a tiling window manager, terminals, a launcher, a file browser, a picture viewer, a player for FLAC and WAV, a system monitor, a text editor and tools for text. Each reaches only what it was given. See [what works today](docs/architecture.md#today).
+It already boots to a working desktop with a tiling window manager, terminal, text editor, file browser, image viewer, FLAC/WAV music player, HTTPS networking, DOOM, and Unix-style text and archive tools. See [what works today](docs/architecture.md#today) for the full breakdown.
+
+Right now, Ragnarök is early and has only been run inside QEMU. The drivers are written against standard hardware specs rather than emulator shortcuts, but it has not been booted on real physical hardware yet.
 
 ![Ragnarök desktop running terminal, play, and imgview](docs/screenshot.png)
 
-## Building
+## Building and Running
 
-Build on Windows or Linux. Install the [Odin compiler](https://odin-lang.org/docs/install/), then:
+You can build and run Ragnarök on Windows or Linux. Everything is tested inside a virtual machine so you can try it without touching a real disk.
+
+1. **Install [Odin](https://odin-lang.org/docs/install/).** The OS and its build tool are both written in Odin. On Windows, Odin already ships with the assembler (`nasm`) and linker (`lld`) you need.
+2. **Install QEMU** to boot the finished disk image in a virtual machine (plus `nasm`, `lld`, and `ovmf` UEFI firmware on Linux):
 
 ```
 # Windows
 winget install SoftwareFreedomConservancy.QEMU
 
-# Debian
+# Debian / Ubuntu
 sudo apt install nasm lld qemu-system-x86 ovmf
 
 # Fedora
 sudo dnf install nasm lld qemu-system-x86 edk2-ovmf
 ```
 
-Everything goes through one program, run from the repository root on either system:
+Instead of Makefiles or shell scripts, the repository includes a small Odin harness in `meta/`. Run it from the repository root to compile the kernel and userspace programs, pack and sign a bootable disk image, and start QEMU:
 
 ```
-odin run meta             # build the kernel and a bootable disk image
-odin run meta -- run      # boot it in QEMU; with --rpc, programs on the host can drive it
-odin run meta -- help     # list every command, and how to run many machines at once
+odin run meta             # compile everything and build the bootable disk image
+odin run meta -- run      # build if needed and boot the desktop in QEMU
+odin run meta -- help     # see all commands (debugging, headless VMs, host RPC)
 ```
 
-In a terminal, `help` lists the commands. Files are kept on the disk that `run` makes in `build/files.img`, and sample media lives on `0:/`:
+QEMU uses software emulation by default, so you do not need to enable Hyper-V, KVM, or any other hypervisor first. *(The Linux host path in `meta/` compiles cleanly, though it has not been tested on a Linux machine yet.)*
+
+## Trying It Out
+
+Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), and bundled sample media lives on `0:/`:
 
 ```
 edit notes.txt
@@ -41,23 +50,21 @@ wget https://example.com > page.html
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```
 
-Super+Q opens another terminal, Super+R the launcher and Super+E the files. Super+W chooses a PNG picture from `/wallpapers` for the background, and Super+S saves one of the screen. Super+/ lists the other keys.
-
-By default QEMU runs in software emulation, so no hypervisor or optional Windows feature is needed. Building on Linux type-checks cleanly, though `meta/` has not yet been run on a Linux machine.
+Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` opens the launcher, `Super+E` opens the file browser, `Super+W` picks a wallpaper from `/wallpapers`, `Super+S` saves a screenshot, and `Super+/` lists every shortcut.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): what the kernel is and how it is put together
-- [Kernel ABI](docs/abi.md): all that a program can ask of the kernel, on one page
-- [Interfaces](docs/interfaces.md): what other systems offer to programs, and why this one offers less
-- [Foundations](docs/foundations.md): how memory is used, and the data structures underneath
-- [Drivers](docs/drivers.md): what disks, USB, input and the screen owe each other
-- [Writing a program](docs/program.md): all it takes, on one page
-- [Security](docs/security.md): who is trusted with what, and why it holds
-- [Services](docs/services.md): the programs of the system, and how programs talk to each other
-- [Style](docs/style.md): how code and commits are written
-- Setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
+- [Architecture](docs/architecture.md): system layout, package boundaries, and what works today
+- [Kernel ABI](docs/abi.md): kernel objects, syscalls, executable format, and hardware interfaces
+- [Interfaces](docs/interfaces.md): how Ragnarök's interface compares to Windows, macOS, Linux, OpenBSD, and Wayland
+- [Foundations](docs/foundations.md): memory lifetimes, fixed-capacity data structures, and scheduling
+- [Drivers](docs/drivers.md): contracts between device drivers and kernel subsystems
+- [Writing a program](docs/program.md): guide to building apps and tools for Ragnarök
+- [Security](docs/security.md): threat model, capability grants, and known gaps
+- [Services](docs/services.md): specifications for every userspace service, library, and built-in program
+- [Style](docs/style.md): coding, naming, verification, and commit conventions
+- Editor setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
 
 ## License
 
-MIT — see [LICENSE](LICENSE). JetBrains Mono is licensed under the SIL Open Font License ([userspace/lib/font/LICENSE](userspace/lib/font/LICENSE)), and the bundled sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).
+MIT. See [LICENSE](LICENSE). JetBrains Mono is bundled under the SIL Open Font License ([userspace/lib/font/LICENSE](userspace/lib/font/LICENSE)), and sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).

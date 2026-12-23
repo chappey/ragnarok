@@ -1,8 +1,8 @@
 # OLS
 
-[OLS](https://github.com/DanielGavin/ols) is the language server for Odin. It has to know the two collections that `meta/` passes to the compiler, or it finds none of our packages.
+[OLS](https://github.com/DanielGavin/ols) is the Odin language server. Because `meta/` passes custom `-collection:` flags to the compiler, OLS needs those same two collections configured or none of our imports will resolve.
 
-Put this in `ols.json` at the root of the repository, with your own path. Git ignores the file, as the path differs for everyone.
+Create `ols.json` at the repository root with your local path (git ignores it because paths differ per machine):
 
 ```json
 {
@@ -15,4 +15,4 @@ Put this in `ols.json` at the root of the repository, with your own path. Git ig
 }
 ```
 
-`odin run meta` has the last word: it checks more than the editor does.
+Treat `odin run meta` as the source of truth; the full build runs stricter checks than OLS.
