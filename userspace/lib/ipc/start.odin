@@ -232,7 +232,7 @@ connection_close :: proc "contextless" (at: rawptr, pages: u64, region, peer: sy
 	sys.handle_close(peer)
 }
 
-// Whole pages of zeroes, or the end of the program.
+// Whole pages of zeroes, or the end of the program. Each call takes one of the 64 mappings a task can have.
 memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
 	at: rawptr
@@ -244,6 +244,11 @@ memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
 	}
 	sys.handle_close(r) // the mapping keeps it
 	return ([^]u8)(at)
+}
+
+// Gives back all that one memory_new returned, for the same number of bytes. Nothing may point there any more.
+memory_free :: proc "contextless" (at: [^]u8, bytes: int) {
+	sys.region_unmap(at, u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
 }
 
 // Pixels of our own that can become more, which loses what was there.

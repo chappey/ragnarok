@@ -230,7 +230,7 @@ build_programs :: proc(names: []string, folder := "userspace/programs") {
 		path := fmt.tprintf("build/%s.exe", name)
 		run({
 			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-			"/base:0x400000000000", "/stack:0x8000",
+			"/base:0x400000000000", "/stack:0x40000",
 			fmt.tprintf("/out:%s", path), fmt.tprintf("build/%s.obj", name),
 		})
 		// Its name goes where the kernel looks for one. docs/abi.md, 5

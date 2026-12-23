@@ -128,7 +128,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |
 | `lib:time` | Unix timestamp to calendar date conversion | |
 | `lib:math` | Transcendentals, vectors, matrices, quaternions, shapes, PRNG, noise | NIST DLMF, 3D Math Primer |
-| `lib:dsa` | Shared userspace heapsort, insertion sort, and generational `Pool` | NIST DADS |
+| `lib:dsa` | Shared userspace heapsort, insertion sort, `Arena`, and generational `Pool` | NIST DADS |
 
 ### Tools vs. Apps
 

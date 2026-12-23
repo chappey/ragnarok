@@ -1,5 +1,6 @@
 package doom
 
+import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
@@ -87,8 +88,7 @@ Level :: struct {
 }
 
 g_level: Level
-g_level_memory: []u8
-g_level_used: int
+g_level_arena: dsa.Arena // for all that lasts as long as a level
 
 Wad_Thing :: struct #packed {
 	x, y, angle, type, options: i16le,
@@ -139,16 +139,14 @@ Wad_Sector :: struct #packed {
 
 // Memory that lasts until the next level, all 0
 level_new :: proc "contextless" ($T: typeid, count: int) -> []T {
-	bytes := math.ceil_div(count * size_of(T), 16) * 16
-	if bytes > len(g_level_memory) - g_level_used {
+	if count == 0 {
+		return nil
+	}
+	bytes := dsa.arena_push(&g_level_arena, count * size_of(T), align_of(T))
+	if bytes == nil {
 		ipc.exit("The level is too large")
 	}
-	at := raw_data(g_level_memory[g_level_used:])
-	g_level_used += bytes
-	for i in 0 ..< bytes {
-		at[i] = 0
-	}
-	return ([^]T)(at)[:count]
+	return ([^]T)(raw_data(bytes))[:count]
 }
 
 level_name :: proc "contextless" (buffer: []u8, episode, map_number: int) -> string {
@@ -162,10 +160,10 @@ level_exists :: proc "contextless" (episode, map_number: int) -> bool {
 }
 
 level_load :: proc "contextless" (episode, map_number: int) {
-	if g_level_memory == nil {
-		g_level_memory = ipc.memory_new(LEVEL_BYTES)[:LEVEL_BYTES]
+	if g_level_arena.memory == nil {
+		g_level_arena.memory = ipc.memory_new(LEVEL_BYTES)[:LEVEL_BYTES]
 	}
-	g_level_used = 0
+	g_level_arena.used = 0
 	l := &g_level
 	l^ = {episode = episode, map_number = map_number}
 	text: [16]u8

@@ -29,7 +29,9 @@ png_load :: proc "contextless" (files: ^ipc.Files, picture: ^Picture, ground: u3
 	}
 	// Three bytes per pixel, so that the largest file and picture fit in a task together.
 	file := ipc.memory_new(size)
-	pixels = ipc.memory_new(picture.width * picture.height * 3)
+	defer ipc.memory_free(file, size)
+	pixels_bytes := picture.width * picture.height * 3
+	pixels = ipc.memory_new(pixels_bytes)
 	count: int
 	count, error = ipc.fs_load(files, file[:size])
 	if error != .None {
@@ -38,6 +40,10 @@ png_load :: proc "contextless" (files: ^ipc.Files, picture: ^Picture, ground: u3
 	wrong = png_decode(picture, file[:count], pixels, ground, check)
 	if wrong == "" && picture.rows == 0 {
 		wrong = picture.trouble
+	}
+	if wrong != "" {
+		ipc.memory_free(pixels, pixels_bytes)
+		pixels = nil
 	}
 	return
 }

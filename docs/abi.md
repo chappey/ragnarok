@@ -74,7 +74,7 @@ This interface is small because the kernel delegates almost everything to usersp
 | Virtual address | Contents |
 |---|---|
 | `0x4000_0000_0000` | Mapped PE sections (PE headers page left unmapped) |
-| `+ 1 GiB` | Initial stack (size from PE header, currently 32 KiB) |
+| `+ 1 GiB` | Initial stack (size from PE header, currently 256 KiB) |
 | `+ 2 GiB` | Startup `Region` from `task_new` |
 | `+ 4 GiB` onward | Kernel-chosen `region_map` placements |
 

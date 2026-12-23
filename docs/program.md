@@ -21,13 +21,13 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 ## 2 Runtime Rules and Current Limitations
 
 - **2.1 Freestanding Odin:** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap allocator, and today all procedures are `proc "contextless"` (except `program_main`, which is `proc "c"`).
-- **2.2 Stack and memory (current constraints):** The user stack is currently **32 KiB** (`/stack:0x8000`). Keep anything over ~4 KiB off the stack: put it in a global, a `@(static)` local, or allocate pages via `ipc.memory_new(bytes) -> [^]u8`. `ipc.memory_new` returns zeroed pages or terminates the task on OOM, and currently **does not free** (each call also consumes one of a task's 64 mapping slots; prefer allocating one larger buffer and slicing into it rather than calling `memory_new` in a loop). Default task memory quota is 128 MiB.
+- **2.2 Stack and memory:** The user stack is **256 KiB**, all of it committed from the start, with unmapped space below. Buffers of a few KiB are fine as locals; put anything of tens of KiB in a global, a `@(static)` local, or pages from `ipc.memory_new(bytes) -> [^]u8`. `ipc.memory_new` returns zeroed pages or ends the program when there are none; `ipc.memory_free(at, bytes)` gives them back. Each live allocation takes one of a task's 64 mappings, so for many small things take one large buffer and hand it out with a `dsa.Arena` (Services 30.4). Default task memory quota is 128 MiB.
 - **2.3 Global initialization:** Globals may only use zero or constant initializers; freestanding builds skip Odin's runtime init, so dynamic global initializers silently stay zero. Mark constant lookup tables `@(rodata)`.
 - **2.4 Faults:** Bounds failures, bad pointers, and failed type assertions kill only your task and report failure to whoever launched it.
 - **2.5 Untrusted input:** Treat all file contents and IPC inputs as hostile. Validate sizes, guard arithmetic against overflow, bound all loops, and surface errors cleanly in the UI instead of crashing.
 - **2.6 Formatting and vet:** Use tabs; the build enforces `-strict-style`. Note that `-vet` only checks packages under `kernel/` and `userspace/`, so external app folders are not vet-checked for unused declarations.
 - **2.7 Event-driven drawing:** Never spin in a busy loop. Redraw when state or input changes, then sleep in `app.wait()`.
-- **2.8 Reuse existing libraries:** Check `lib:math` (Services 29) for math/geometry/PRNG/noise and `lib:dsa` (Services 30) for sorting and generational `Pool`s before writing your own.
+- **2.8 Reuse existing libraries:** Check `lib:math` (Services 29) for math/geometry/PRNG/noise and `lib:dsa` (Services 30) for sorting, `Arena`s and generational `Pool`s before writing your own.
 
 ## 3 Minimal Windowed Example
 

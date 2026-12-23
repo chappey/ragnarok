@@ -2,7 +2,7 @@
 
 How the kernel manages memory and the small set of data structures it builds on. Source comments cite sections here directly (`// Foundations 4.2`). Section numbers stay fixed; if a rule changes, update this document before changing the code.
 
-**Where things live:** `Arena`, `Reader`, and `Ring` are in `kernel/dsa`; the pool (4) is in `kernel/block`; the page bitmap (6) is in `kernel/memory`; queues (7) and threads (11) are in `kernel/thread`; locks (9) are in `kernel/arch`; tasks (13) are in `kernel/task`.
+**Where things live:** `Arena`, `Reader`, and `Ring` are in `kernel/dsa` (programs have the same `Arena` in `lib:dsa`); the pool (4) is in `kernel/block`; the page bitmap (6) is in `kernel/memory`; queues (7) and threads (11) are in `kernel/thread`; locks (9) are in `kernel/arch`; tasks (13) are in `kernel/task`.
 
 ## 1 Memory
 
@@ -48,7 +48,7 @@ Every insertion into a fixed structure can fail and reports failure to its calle
 
 ### 1.5 Programs
 
-A user program is a task (section 13). It allocates whole 4 KiB pages through `region_new` up to its page limit. There is no kernel-supplied heap, and today userspace mostly uses static globals or bump-mapped regions via `ipc.memory_new` (which currently cannot return memory until exit, a known limitation worth revisiting with proper userspace arenas or lazy commit later).
+A user program is a task (section 13). It allocates whole 4 KiB pages through `region_new` up to its page limit. There is no kernel-supplied heap. Userspace mostly uses static globals, and whole regions through `ipc.memory_new` and `ipc.memory_free`. Things that die together share one region behind an `Arena` (section 3; `lib:dsa` has its own copy). Every page is committed when it is asked for; reserving address space first would need a change to the ABI ([interfaces.md](interfaces.md) 6.2).
 
 ## 2 Data Structure Conventions
 
