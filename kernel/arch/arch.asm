@@ -424,10 +424,6 @@ arch_poweroff:
     hlt
     jmp .hang
 
-global __chkstk
-__chkstk:
-    ret
-
 ; Returns the core that runs this. Only sure to be right while interrupts are off
 global arch_core
 arch_core:
@@ -501,7 +497,3 @@ arch_start_code:
     ret
 align 4
 .labels: dd 0, start_32 - start_16, start_64 - start_16, start_end - start_16
-
-section .data
-global _fltused
-_fltused: dd 0

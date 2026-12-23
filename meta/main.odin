@@ -214,7 +214,6 @@ build_kernel :: proc(debug := false) {
 
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
 build_programs :: proc(names: []string, folder := "userspace/programs") {
-	run({NASM, "-f", "win64", "userspace/lib/sys/sys.asm", "-o", "build/sys.obj"})
 	vet := vet_packages()
 	compilers := make([]os.Process, len(names))
 	for name, i in names {
@@ -232,7 +231,7 @@ build_programs :: proc(names: []string, folder := "userspace/programs") {
 		run({
 			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
 			"/base:0x400000000000", "/stack:0x8000",
-			fmt.tprintf("/out:%s", path), fmt.tprintf("build/%s.obj", name), "build/sys.obj",
+			fmt.tprintf("/out:%s", path), fmt.tprintf("build/%s.obj", name),
 		})
 		// Its name goes where the kernel looks for one. docs/abi.md, 5
 		image := read_file(path)
