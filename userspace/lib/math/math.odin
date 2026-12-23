@@ -145,9 +145,9 @@ floor_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer
 	return a / b if a >= 0 else -((-a + b - 1) / b)
 }
 
-// Up, for a not below 0 and b above 0: how many of size b hold a
+// Up, for b above 0: how many of size b hold a
 ceil_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
-	return (a + b - 1) / b
+	return (a + b - 1) / b if a > 0 else a / b
 }
 
 // The greatest common divisor: Euclid's algorithm
