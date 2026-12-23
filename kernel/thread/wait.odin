@@ -30,7 +30,7 @@ raise :: proc "contextless" (e: ^Event) {
 	defer arch.unlock(&g_lock, interrupts)
 	e.raised = e.forever || e.first == 0
 	for e.first != 0 {
-		id := e.first / WAITS_MOST
+		id := Id(e.first / WAITS_MOST)
 		g_details[id].woken = int(e.first % WAITS_MOST)
 		ready(id)
 		if !e.forever {
@@ -64,7 +64,7 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 		return -1
 	}
 	for e, i in events {
-		number := id * WAITS_MOST + u32(i)
+		number := u32(id) * WAITS_MOST + u32(i)
 		g_waits[number] = {event = e, previous = e.last}
 		if e.last != 0 {
 			g_waits[e.last].next = number
@@ -84,8 +84,8 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 
 // Takes a thread away from every event that it waits for.
 @(private)
-waits_end :: proc "contextless" (id: u32) {
-	for &w in g_waits[id * WAITS_MOST:][:g_details[id].waits] {
+waits_end :: proc "contextless" (id: Id) {
+	for &w in g_waits[u32(id) * WAITS_MOST:][:g_details[id].waits] {
 		if w.previous != 0 {
 			g_waits[w.previous].next = w.next
 		} else {

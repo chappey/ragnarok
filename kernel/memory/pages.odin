@@ -58,15 +58,15 @@ pages_init :: proc "contextless" () {
 		all += pages
 	}
 	g_pages_all, g_pages_free = all, all // from here on the arena marks what it takes
-	pages_mark(u64(uintptr(raw_data(g_boot_arena.memory))), pages_of(u64(g_boot_arena.used)), true)
+	pages_mark(Phys_Addr(uintptr(raw_data(g_boot_arena.memory))), pages_of(u64(g_boot_arena.used)), true)
 	if g_start_pages != 0 {
-		pages_mark(g_start_pages, arch.START_PAGES, true)
+		pages_mark(Phys_Addr(g_start_pages), arch.START_PAGES, true)
 	}
 }
 
 // Returns zeroed pages that follow one another, or 0 if there are none.
 @(private)
-pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
+pages_alloc :: proc "contextless" (count: u64) -> (start: Phys_Addr) {
 	{
 		interrupts := arch.lock(&g_pages_lock)
 		defer arch.unlock(&g_pages_lock, interrupts)
@@ -87,7 +87,7 @@ pages_alloc :: proc "contextless" (count: u64) -> (start: u64) {
 
 // Writes the addresses of zeroed pages from anywhere to `into`, or none if there are too few.
 @(private)
-pages_gather :: proc "contextless" (into: []u64) -> bool {
+pages_gather :: proc "contextless" (into: []Phys_Addr) -> bool {
 	{
 		interrupts := arch.lock(&g_pages_lock)
 		defer arch.unlock(&g_pages_lock, interrupts)
@@ -102,7 +102,7 @@ pages_gather :: proc "contextless" (into: []u64) -> bool {
 					bit := 63 - intrinsics.count_leading_zeros(free)
 					free &~= 1 << bit
 					left -= 1
-					into[left] = r.start + (u64(word) * 64 + bit) * PAGE_SIZE
+					into[left] = Phys_Addr(r.start + (u64(word) * 64 + bit) * PAGE_SIZE)
 					pages_take(into[left], 1)
 				}
 			}
@@ -116,16 +116,16 @@ pages_gather :: proc "contextless" (into: []u64) -> bool {
 
 // Marks free pages as taken, and keeps the arena from growing into them. Needs the lock.
 @(private)
-pages_take :: proc "contextless" (start, count: u64) {
+pages_take :: proc "contextless" (start: Phys_Addr, count: u64) {
 	pages_mark(start, count, true)
-	if arena := u64(uintptr(raw_data(g_boot_arena.memory))); start >= arena && start < arena + u64(len(g_boot_arena.memory)) {
+	if arena := Phys_Addr(uintptr(raw_data(g_boot_arena.memory))); start >= arena && start < arena + Phys_Addr(len(g_boot_arena.memory)) {
 		g_boot_arena.memory = g_boot_arena.memory[:start - arena]
 	}
 }
 
 // Takes pages back that nothing can reach any more: no page table, no device, no other core's TLB.
 @(private)
-pages_free :: proc "contextless" (start, count: u64) {
+pages_free :: proc "contextless" (start: Phys_Addr, count: u64) {
 	interrupts := arch.lock(&g_pages_lock)
 	defer arch.unlock(&g_pages_lock, interrupts)
 	pages_mark(start, count, false)
@@ -133,7 +133,7 @@ pages_free :: proc "contextless" (start, count: u64) {
 
 // The highest pages in a run that are free together, or 0.
 @(private)
-run_find :: proc "contextless" (r: ^Page_Run, count: u64) -> u64 {
+run_find :: proc "contextless" (r: ^Page_Run, count: u64) -> Phys_Addr {
 	found := u64(0)
 	for i := (r.end - r.start) / PAGE_SIZE; i > 0; {
 		if i % 64 == 0 && r.taken[i / 64 - 1] == ~u64(0) {
@@ -143,7 +143,7 @@ run_find :: proc "contextless" (r: ^Page_Run, count: u64) -> u64 {
 		i -= 1
 		found = found + 1 if r.taken[i / 64] & (1 << (i % 64)) == 0 else 0
 		if found == count {
-			return r.start + i * PAGE_SIZE
+			return Phys_Addr(r.start + i * PAGE_SIZE)
 		}
 	}
 	return 0
@@ -151,7 +151,8 @@ run_find :: proc "contextless" (r: ^Page_Run, count: u64) -> u64 {
 
 // Sets or clears bits that must all be the other way now: anything else is an error of ours.
 @(private)
-pages_mark :: proc "contextless" (start, count: u64, taken: bool) {
+pages_mark :: proc "contextless" (first_page: Phys_Addr, count: u64, taken: bool) {
+	start := u64(first_page)
 	for &r in g_page_runs[:g_page_count] {
 		if start < r.start || start >= r.end || count > (r.end - start) / PAGE_SIZE {
 			continue
@@ -195,7 +196,7 @@ boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
 		bytes = dsa.arena_reserve(a, size, align)
 		after := pages_of(u64(a.used))
 		if after > before && g_pages_all != 0 {
-			pages_mark(u64(uintptr(raw_data(a.memory))) + before * PAGE_SIZE, after - before, true)
+			pages_mark(Phys_Addr(uintptr(raw_data(a.memory))) + Phys_Addr(before * PAGE_SIZE), after - before, true)
 		}
 	}
 	if bytes == nil {

@@ -11,6 +11,11 @@ import "kernel:uefi"
 
 PAGE_SIZE :: 4096
 
+// The kernel maps every page to itself, so for it the two are one number. In a program's vspace they are
+// not, and whatever handles both says which it means.
+Phys_Addr :: distinct u64
+Virt_Addr :: distinct u64
+
 // How many pages hold that many bytes.
 pages_of :: proc "contextless" (bytes: u64) -> u64 {
 	return (bytes + PAGE_SIZE - 1) / PAGE_SIZE

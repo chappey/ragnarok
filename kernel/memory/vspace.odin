@@ -5,8 +5,8 @@ import "kernel:arch"
 // The page tables of programs. Each has its own upper half and shares the kernel's lower one, which
 // it cannot use, so entering the kernel switches nothing.
 
-VSPACE_START :: u64(1) << 46 // below this everything is the kernel's
-VSPACE_END   :: u64(1) << 47
+VSPACE_START :: Virt_Addr(1) << 46 // below this everything is the kernel's
+VSPACE_END   :: Virt_Addr(1) << 47
 
 Access :: enum u8 {
 	Read,
@@ -16,7 +16,7 @@ Access :: enum u8 {
 }
 
 Vspace :: struct {
-	root:        u64, // 0 if there is none
+	root:        Phys_Addr, // 0 if there is none
 	tables:      u64, // pages it has taken for its page tables
 	tables_most: u64,
 }
@@ -36,18 +36,19 @@ vspace_create :: proc "contextless" (tables_most: u64) -> (v: Vspace, ok: bool) 
 			pages_free(v.root, 1)
 			return {}, false
 		}
-		to[0] = child | arch.PAGE_PRESENT | arch.PAGE_WRITE | arch.PAGE_PROGRAM
+		to[0] = u64(child) | arch.PAGE_PRESENT | arch.PAGE_WRITE | arch.PAGE_PROGRAM
 		from, to = ([^]u64)(uintptr(from[0] & arch.PAGE_ADDRESS)), ([^]u64)(uintptr(child))
 	}
-	copy(to[:VSPACE_START / entry_span(3)], from[:VSPACE_START / entry_span(3)])
+	kernel := u64(VSPACE_START) / entry_span(3)
+	copy(to[:kernel], from[:kernel])
 	return v, true
 }
 
 // A zeroed page for a table: the kernel's own come from the boot arena. 0 if there is none.
 @(private)
-table_new :: proc "contextless" (v: ^Vspace) -> (table: u64) {
+table_new :: proc "contextless" (v: ^Vspace) -> (table: Phys_Addr) {
 	if v == nil {
-		return boot_push_pages(1)
+		return Phys_Addr(boot_push_pages(1))
 	}
 	if v.tables < v.tables_most {
 		table = pages_alloc(1)
@@ -60,8 +61,8 @@ table_new :: proc "contextless" (v: ^Vspace) -> (table: u64) {
 
 // Lets a program reach whole pages at an address of its own. Refuses one outside its half, and stops
 // halfway if there is no memory for the tables.
-vspace_map :: proc "contextless" (v: ^Vspace, address, physical, size: u64, access: Access) -> bool {
-	if address < VSPACE_START || address > VSPACE_END - PAGE_SIZE || size > VSPACE_END - PAGE_SIZE - address || (address | physical) % PAGE_SIZE != 0 {
+vspace_map :: proc "contextless" (v: ^Vspace, address: Virt_Addr, physical: Phys_Addr, size: u64, access: Access) -> bool {
+	if address < VSPACE_START || address > VSPACE_END - PAGE_SIZE || size > u64(VSPACE_END - PAGE_SIZE - address) || (u64(address) | u64(physical)) % PAGE_SIZE != 0 {
 		return false
 	}
 	flags := arch.PAGE_PRESENT | arch.PAGE_PROGRAM
@@ -75,7 +76,7 @@ vspace_map :: proc "contextless" (v: ^Vspace, address, physical, size: u64, acce
 }
 
 // Takes whole pages away from a program. What cores still have in their TLB is the caller's to flush.
-vspace_unmap :: proc "contextless" (v: ^Vspace, address, size: u64) {
+vspace_unmap :: proc "contextless" (v: ^Vspace, address: Virt_Addr, size: u64) {
 	map_to(v, address, 0, size, 0)
 }
 
@@ -83,20 +84,20 @@ vspace_unmap :: proc "contextless" (v: ^Vspace, address, size: u64) {
 vspace_destroy :: proc "contextless" (v: ^Vspace) {
 	top := v.root
 	if g_levels == 5 {
-		top = ([^]u64)(uintptr(v.root))[0] & arch.PAGE_ADDRESS
+		top = Phys_Addr(([^]u64)(uintptr(v.root))[0] & arch.PAGE_ADDRESS)
 		pages_free(v.root, 1)
 	}
-	table_free(top, 3, int(VSPACE_START / entry_span(3)), int(VSPACE_END / entry_span(3)))
+	table_free(top, 3, int(u64(VSPACE_START) / entry_span(3)), int(u64(VSPACE_END) / entry_span(3)))
 	v^ = {}
 }
 
 // At most four deep, one for each level.
 @(private)
-table_free :: proc "contextless" (table: u64, level, first, end: int) {
+table_free :: proc "contextless" (table: Phys_Addr, level, first, end: int) {
 	if level > 0 {
 		for entry in ([^]u64)(uintptr(table))[first:end] {
 			if entry & arch.PAGE_PRESENT != 0 {
-				table_free(entry & arch.PAGE_ADDRESS, level - 1, 0, 512)
+				table_free(Phys_Addr(entry & arch.PAGE_ADDRESS), level - 1, 0, 512)
 			}
 		}
 	}
@@ -104,10 +105,10 @@ table_free :: proc "contextless" (table: u64, level, first, end: int) {
 }
 
 // Where in physical memory something is that a program can read, or not ok.
-vspace_find :: proc "contextless" (v: ^Vspace, address: u64) -> (physical: u64, ok: bool) {
+vspace_find :: proc "contextless" (v: ^Vspace, address: Virt_Addr) -> (physical: Phys_Addr, ok: bool) {
 	if address < VSPACE_START || address >= VSPACE_END {
 		return
 	}
 	entry := entry_find(([^]u64)(uintptr(v.root)), address)
-	return entry & arch.PAGE_ADDRESS | address % PAGE_SIZE, entry != 0
+	return Phys_Addr(entry & arch.PAGE_ADDRESS | u64(address) % PAGE_SIZE), entry != 0
 }

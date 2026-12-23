@@ -50,7 +50,7 @@ hardware_run :: proc "contextless" () -> ! {
 	g_system = s
 	init, error := task.create("init", image_region(init_image), memory.g_pages_all)
 	if error == .None {
-		error = task.share(init, memory.region_open(u64(uintptr(s)), size_of(ipc.System) / memory.PAGE_SIZE), {.Read, .Write})
+		error = task.share(init, memory.region_open(memory.Phys_Addr(uintptr(s)), size_of(ipc.System) / memory.PAGE_SIZE), {.Read, .Write})
 	}
 	if error != .None {
 		panic("init cannot be started")
@@ -108,11 +108,11 @@ image_region :: proc "contextless" (image: []u8) -> ^memory.Region {
 	pages := memory.pages_of(u64(len(image)))
 	start := memory.boot_push_pages(int(pages))
 	copy(([^]u8)(uintptr(start))[:len(image)], image)
-	return memory.region_open(start, pages)
+	return memory.region_open(memory.Phys_Addr(start), pages)
 }
 
 region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, rights: task.Rights) -> sys.Handle {
-	r := memory.region_open(u64(uintptr(start)), memory.pages_of(u64(bytes)))
+	r := memory.region_open(memory.Phys_Addr(uintptr(start)), memory.pages_of(u64(bytes)))
 	return auto_cast task.grant(init, r, rights)
 }
 

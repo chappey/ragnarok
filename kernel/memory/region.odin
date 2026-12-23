@@ -8,8 +8,8 @@ import "kernel:arch"
 // The pages of a program lie wherever one was free, so that no hole in RAM is too small to be used.
 // Those of the kernel and of devices follow one another. Foundations 1.2
 Region :: struct {
-	start:           u64, // of the first page, if they follow one another
-	index:           u64, // else a page of their addresses, or above LEAF_PAGES a page of the addresses of those
+	start:           Phys_Addr, // of the first page, if they follow one another
+	index:           Phys_Addr, // else a page of their addresses, or above LEAF_PAGES a page of the addresses of those
 	pages:           u64,
 	refs:            u32, // handles and mappings; 0 is a free row
 	owned:           bool, // its pages came from pages_alloc and go back there
@@ -60,9 +60,9 @@ region_fill :: proc "contextless" (r: ^Region, pages: u64) -> bool {
 		leaf := r.index
 		if pages > LEAF_PAGES {
 			leaf = pages_alloc(1)
-			([^]u64)(uintptr(r.index))[at / LEAF_PAGES] = leaf
+			([^]Phys_Addr)(uintptr(r.index))[at / LEAF_PAGES] = leaf
 		}
-		if leaf == 0 || !pages_gather(([^]u64)(uintptr(leaf))[:min(LEAF_PAGES, pages - at)]) {
+		if leaf == 0 || !pages_gather(([^]Phys_Addr)(uintptr(leaf))[:min(LEAF_PAGES, pages - at)]) {
 			region_empty(r)
 			return false
 		}
@@ -81,7 +81,7 @@ region_empty :: proc "contextless" (r: ^Region) {
 	}
 	if r.index != 0 {
 		if r.pages > LEAF_PAGES {
-			for leaf in ([^]u64)(uintptr(r.index))[:(r.pages + LEAF_PAGES - 1) / LEAF_PAGES] {
+			for leaf in ([^]Phys_Addr)(uintptr(r.index))[:(r.pages + LEAF_PAGES - 1) / LEAF_PAGES] {
 				if leaf != 0 {
 					pages_free(leaf, 1)
 				}
@@ -94,21 +94,21 @@ region_empty :: proc "contextless" (r: ^Region) {
 
 // Where a page of a region is, and how many of the `want` from there follow it in RAM. 0 for pages that a
 // region does not have, which only region_empty can meet.
-region_run :: proc "contextless" (r: ^Region, page, want: u64) -> (start, count: u64) {
+region_run :: proc "contextless" (r: ^Region, page, want: u64) -> (start: Phys_Addr, count: u64) {
 	if r.index == 0 {
-		return r.start + page * PAGE_SIZE, want
+		return r.start + Phys_Addr(page * PAGE_SIZE), want
 	}
 	leaf, at := r.index, page % LEAF_PAGES
 	most := min(want, LEAF_PAGES - at)
 	if r.pages > LEAF_PAGES {
-		leaf = ([^]u64)(uintptr(r.index))[page / LEAF_PAGES]
+		leaf = ([^]Phys_Addr)(uintptr(r.index))[page / LEAF_PAGES]
 		if leaf == 0 {
 			return 0, most
 		}
 	}
-	list := ([^]u64)(uintptr(leaf))[at:][:most]
+	list := ([^]Phys_Addr)(uintptr(leaf))[at:][:most]
 	start, count = list[0], 1
-	for count < most && list[count] == (start + count * PAGE_SIZE if start != 0 else 0) {
+	for count < most && list[count] == (start + Phys_Addr(count * PAGE_SIZE) if start != 0 else 0) {
 		count += 1
 	}
 	return
@@ -121,13 +121,13 @@ region_copy :: proc "contextless" (to: ^Region, to_at: u64, from: ^Region, from_
 		part := min(size - done, PAGE_SIZE - a % PAGE_SIZE, PAGE_SIZE - b % PAGE_SIZE)
 		target, _ := region_run(to, a / PAGE_SIZE, 1)
 		source, _ := region_run(from, b / PAGE_SIZE, 1)
-		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(target + a % PAGE_SIZE)), rawptr(uintptr(source + b % PAGE_SIZE)), int(part))
+		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(u64(target) + a % PAGE_SIZE)), rawptr(uintptr(u64(source) + b % PAGE_SIZE)), int(part))
 		done += part
 	}
 }
 
 // A row for memory that the caller has, with one reference. Nil if all rows are in use.
-region_open :: proc "contextless" (start, pages: u64) -> ^Region {
+region_open :: proc "contextless" (start: Phys_Addr, pages: u64) -> ^Region {
 	interrupts := arch.lock(&g_regions_lock)
 	defer arch.unlock(&g_regions_lock, interrupts)
 	for _ in 0 ..< len(g_regions) {

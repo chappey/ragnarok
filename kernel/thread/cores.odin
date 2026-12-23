@@ -67,7 +67,7 @@ core_main :: proc "c" (c: ^arch.Core) -> ! {
 	g_start_clock = arch.rdtsc()
 
 	interrupts := arch.lock(&g_lock)
-	g_runs[c.index].current = c.index + 1
+	g_runs[c.index].current = Id(c.index + 1)
 	g_runs[c.index].since_us = arch.tsc_us()
 	g_threads[c.index + 1] = {state = .Running, core = c.index}
 	schedule() // marks it idle, or finds it something to do

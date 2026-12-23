@@ -73,7 +73,7 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 		object_drop(object)
 	}
 	for i in 0 ..< count {
-		at, ok := memory.vspace_find(&t.vspace, list + i * size_of(u32))
+		at, ok := memory.vspace_find(&t.vspace, memory.Virt_Addr(list + i * size_of(u32)))
 		if !ok {
 			return i64(Error.Bad_Argument)
 		}
@@ -111,12 +111,12 @@ region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64
 		return i64(error)
 	}
 	defer object_drop(r)
-	at := address
+	at := memory.Virt_Addr(address)
 	if at == 0 {
 		at = room_find(t, r.pages)
 	}
 	// Before any sum, so that none can wrap.
-	if at < memory.VSPACE_START || at > memory.VSPACE_END || r.pages > (memory.VSPACE_END - at) / memory.PAGE_SIZE {
+	if at < memory.VSPACE_START || at > memory.VSPACE_END || r.pages > u64(memory.VSPACE_END - at) / memory.PAGE_SIZE {
 		return i64(Error.Bad_Argument)
 	}
 	error = map_part(t, r, 0, r.pages, at, wanted)
@@ -125,12 +125,12 @@ region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64
 
 // The first room for that many pages from FREE_AT on, with a page free on both sides.
 @(private)
-room_find :: proc "contextless" (t: ^Task, pages: u64) -> u64 {
+room_find :: proc "contextless" (t: ^Task, pages: u64) -> memory.Virt_Addr {
 	at := FREE_AT
 	for moved := true; moved; {
 		moved = false
 		for m in t.mappings {
-			if end := m.start + m.pages * memory.PAGE_SIZE; m.region != nil && at <= end && m.start <= at + pages * memory.PAGE_SIZE {
+			if end := mapping_end(m); m.region != nil && at <= end && m.start <= at + memory.Virt_Addr(pages * memory.PAGE_SIZE) {
 				at, moved = end + memory.PAGE_SIZE, true
 			}
 		}
@@ -142,7 +142,7 @@ room_find :: proc "contextless" (t: ^Task, pages: u64) -> u64 {
 @(private)
 region_unmap :: proc "contextless" (t: ^Task, address, pages: u64) -> Error {
 	for &m in t.mappings {
-		if m.region != nil && m.start == address && m.pages == pages {
+		if m.region != nil && m.start == memory.Virt_Addr(address) && m.pages == pages {
 			unmap(t, &m)
 			return .None
 		}

@@ -16,7 +16,7 @@ MAPPINGS_MOST :: 64 // our choice, for each task
 #assert(thread.PROGRAM_THREADS_MOST == TASKS_MOST)
 
 // Where a task finds its memory. What lies between is not mapped, so running over an end faults.
-IMAGE_AT  :: u64(0x4000_0000_0000) // what every program is linked for
+IMAGE_AT  :: memory.Virt_Addr(0x4000_0000_0000) // what every program is linked for
 @(private)
 STACK_AT  :: IMAGE_AT + 1 << 30
 SHARED_AT :: IMAGE_AT + 2 << 30
@@ -26,7 +26,7 @@ FREE_AT   :: IMAGE_AT + 4 << 30 // where region_map looks for room
 @(private)
 Mapping :: struct {
 	region: ^memory.Region, // nil if it is free
-	start:  u64,
+	start:  memory.Virt_Addr,
 	pages:  u64,
 	rights: Rights,
 }
@@ -43,7 +43,7 @@ Task :: struct {
 	gone:       bool, // nothing of it is left but this row
 	pages:      u64, // that count against its limit, without page tables
 	pages_most: u64,
-	thread_id:  u32, // 0 before it starts and once it ends
+	thread_id:  thread.Id, // 0 before it starts and once it ends
 	handles:    [HANDLES_MOST]Handle,
 
 	stopping:   bool, // atomic
@@ -111,9 +111,9 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	first, _ := memory.region_run(file, 0, 1)
 	headers := ([^]u8)(uintptr(first))[:memory.PAGE_SIZE]
 	pe, good := memory.pe_open(headers)
-	if !good || pe.base != IMAGE_AT || pe.imports != 0 || pe.relocations != 0 ||
-	   pe.size == 0 || u64(pe.size) > STACK_AT - IMAGE_AT - memory.PAGE_SIZE ||
-	   pe.stack == 0 || pe.stack > SHARED_AT - STACK_AT - memory.PAGE_SIZE {
+	if !good || pe.base != u64(IMAGE_AT) || pe.imports != 0 || pe.relocations != 0 ||
+	   pe.size == 0 || u64(pe.size) > u64(STACK_AT - IMAGE_AT - memory.PAGE_SIZE) ||
+	   pe.stack == 0 || pe.stack > u64(SHARED_AT - STACK_AT - memory.PAGE_SIZE) {
 		return .Bad_Image
 	}
 	if t.name == "" { // Kernel ABI 5
@@ -146,7 +146,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		} else if s.writable {
 			rights += {.Write}
 		}
-		map_part(t, image, offset / memory.PAGE_SIZE, memory.pages_of(size), IMAGE_AT + offset, rights) or_return
+		map_part(t, image, offset / memory.PAGE_SIZE, memory.pages_of(size), IMAGE_AT + memory.Virt_Addr(offset), rights) or_return
 	}
 	if pe.sections.failed || !entered {
 		return .Bad_Image
@@ -154,7 +154,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	stack := region_create(t, memory.pages_of(pe.stack)) or_return
 	defer object_drop(stack)
 	map_part(t, stack, 0, stack.pages, STACK_AT, {.Read, .Write}) or_return
-	t.begin = {IMAGE_AT + u64(pe.entry), STACK_AT + stack.pages * memory.PAGE_SIZE, 0}
+	t.begin = {u64(IMAGE_AT) + u64(pe.entry), u64(STACK_AT) + stack.pages * memory.PAGE_SIZE, 0}
 	return .None
 }
 
@@ -198,21 +198,21 @@ share :: proc "contextless" (t: ^Task, r: ^memory.Region, rights: Rights) -> Err
 	at := SHARED_AT
 	for m in t.mappings {
 		if m.region != nil {
-			at = max(at, m.start + m.pages * memory.PAGE_SIZE)
+			at = max(at, mapping_end(m))
 		}
 	}
-	t.begin[2] = SHARED_AT
+	t.begin[2] = u64(SHARED_AT)
 	return map_part(t, r, 0, r.pages, at, rights)
 }
 
 // Maps part of a region, which gets a reference for it.
 @(private)
-map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u64, rights: Rights) -> Error {
+map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages: u64, at: memory.Virt_Addr, rights: Rights) -> Error {
 	mapping: ^Mapping
 	for &m in t.mappings {
 		if m.region == nil {
 			mapping = &m
-		} else if at < m.start + m.pages * memory.PAGE_SIZE && m.start < at + pages * memory.PAGE_SIZE {
+		} else if at < mapping_end(m) && m.start < at + memory.Virt_Addr(pages * memory.PAGE_SIZE) {
 			return .Bad_Argument // something is there
 		}
 	}
@@ -234,13 +234,18 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages, at: u
 	mapping^ = {r, at, pages, rights}
 	for done := u64(0); done < pages; {
 		start, count := memory.region_run(r, first + done, pages - done)
-		if !memory.vspace_map(&t.vspace, at + done * memory.PAGE_SIZE, start, count * memory.PAGE_SIZE, access) {
+		if !memory.vspace_map(&t.vspace, at + memory.Virt_Addr(done * memory.PAGE_SIZE), start, count * memory.PAGE_SIZE, access) {
 			unmap(t, mapping)
 			return .No_Memory
 		}
 		done += count
 	}
 	return .None
+}
+
+@(private)
+mapping_end :: proc "contextless" (m: Mapping) -> memory.Virt_Addr {
+	return m.start + memory.Virt_Addr(m.pages * memory.PAGE_SIZE)
 }
 
 // Takes a mapping away, on all cores, and then its reference.

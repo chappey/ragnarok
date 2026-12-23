@@ -31,24 +31,23 @@ entry_span :: proc "contextless" (level: int) -> u64 {
 }
 
 @(private)
-entry_at :: proc "contextless" (table: [^]u64, address: u64, level: int) -> ^u64 {
-	return &table[address / entry_span(level) & 511]
+entry_at :: proc "contextless" (table: [^]u64, address: Virt_Addr, level: int) -> ^u64 {
+	return &table[u64(address) / entry_span(level) & 511]
 }
 
 @(private)
 map_range :: proc "contextless" (start, size, flags: u64) {
-	map_to(nil, start, start, size, flags)
+	map_to(nil, Virt_Addr(start), Phys_Addr(start), size, flags)
 }
 
 // Maps whole pages with the largest entries that fit, replacing what was there; no flags unmaps.
 // A large page that is only partly replaced is split first. Those of a program are all small, so that
 // taking one away never needs memory; without it for a table, false. AMD64 APM vol. 2, 5.3.3 to 5.3.5
 @(private)
-map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> bool {
+map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr, size, flags: u64) -> bool {
 	root := g_root if v == nil else ([^]u64)(uintptr(v.root))
-	end := start + size
-	for address := start; address < end; {
-		target := physical + (address - start)
+	for done := u64(0); done < size; {
+		address, target := start + Virt_Addr(done), physical + Phys_Addr(done)
 		table := root
 		for level := g_levels - 1; ; level -= 1 {
 			entry := entry_at(table, address, level)
@@ -56,13 +55,13 @@ map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> 
 			old := entry^
 			is_table := level > 0 && old & arch.PAGE_PRESENT != 0 && old & arch.PAGE_LARGE == 0
 
-			if level == 0 || (v == nil && level <= 2 && !is_table && (address | target) % span == 0 && end - address >= span) {
+			if level == 0 || (v == nil && level <= 2 && !is_table && (u64(address) | u64(target)) % span == 0 && size - done >= span) {
 				large := arch.PAGE_LARGE if level > 0 else 0
-				entry^ = target | flags | large if flags != 0 else 0
+				entry^ = u64(target) | flags | large if flags != 0 else 0
 				if old & arch.PAGE_PRESENT != 0 {
-					arch.invlpg(address)
+					arch.invlpg(u64(address))
 				}
-				address += span
+				done += span
 				break
 			}
 			if !is_table {
@@ -76,7 +75,7 @@ map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> 
 						([^]u64)(uintptr(child))[i] = part + i * entry_span(level - 1)
 					}
 				}
-				entry^ = child | arch.PAGE_PRESENT | arch.PAGE_WRITE | flags & arch.PAGE_PROGRAM
+				entry^ = u64(child) | arch.PAGE_PRESENT | arch.PAGE_WRITE | flags & arch.PAGE_PROGRAM
 			}
 			table = ([^]u64)(uintptr(entry^ & arch.PAGE_ADDRESS))
 		}
@@ -86,7 +85,7 @@ map_to :: proc "contextless" (v: ^Vspace, start, physical, size, flags: u64) -> 
 
 // Returns the entry that maps the address, or 0.
 @(private)
-entry_find :: proc "contextless" (root: [^]u64, address: u64) -> u64 {
+entry_find :: proc "contextless" (root: [^]u64, address: Virt_Addr) -> u64 {
 	table := root
 	for level := g_levels - 1; ; level -= 1 {
 		entry := entry_at(table, address, level)^
@@ -105,7 +104,7 @@ is_mapped :: proc "contextless" (start, size: u64) -> bool {
 		return false
 	}
 	for page := start / PAGE_SIZE; page <= (start + size - 1) / PAGE_SIZE; page += 1 {
-		if entry_find(g_root, page * PAGE_SIZE) == 0 {
+		if entry_find(g_root, Virt_Addr(page * PAGE_SIZE)) == 0 {
 			return false
 		}
 	}
@@ -147,8 +146,8 @@ start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 }
 
 // The kernel's own page tables, which hold no program.
-root :: proc "contextless" () -> u64 {
-	return u64(uintptr(g_root))
+root :: proc "contextless" () -> Phys_Addr {
+	return Phys_Addr(uintptr(g_root))
 }
 
 // Switches a core that has just started to the kernel's page tables.

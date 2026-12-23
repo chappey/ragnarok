@@ -11,10 +11,10 @@ import "kernel:memory"
 PROGRAM_THREADS_MOST :: 64 // one for each task; each has a stack in the kernel from the boot on
 
 // Starts a thread in a row that is free, under the program's page tables. 0 without room.
-program_start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, vspace: u64, argument: rawptr, begin: [3]u64) -> u32 {
+program_start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, vspace: memory.Phys_Addr, argument: rawptr, begin: [3]u64) -> Id {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	for id in g_programs_first ..< u32(len(g_threads)) {
+	for id in g_programs_first ..< Id(len(g_threads)) {
 		t := &g_threads[id]
 		if t.state != .None {
 			continue
@@ -44,7 +44,7 @@ end :: proc "contextless" () -> ! {
 
 // Makes a thread enter the kernel soon if it runs, and return if it waits and may be cancelled, now and
 // from here on.
-cancel :: proc "contextless" (id: u32) {
+cancel :: proc "contextless" (id: Id) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	t, d := &g_threads[id], &g_details[id]
@@ -59,12 +59,12 @@ cancel :: proc "contextless" (id: u32) {
 
 // Returns once no core has anything in its TLB that these page tables no longer say. The caller holds no
 // lock, and interrupts are on, as another core may want the same of this one. AMD64 APM vol. 2, 5.5.3
-tlb_shootdown :: proc "contextless" (vspace: u64) {
+tlb_shootdown :: proc "contextless" (vspace: memory.Phys_Addr) {
 	shootdown(vspace, .Flush)
 }
 
 // Moves every core off page tables that are about to go, and the calling thread for good if it used them.
-vspace_leave :: proc "contextless" (vspace: u64) {
+vspace_leave :: proc "contextless" (vspace: memory.Phys_Addr) {
 	shootdown(vspace, .Leave)
 }
 
@@ -76,7 +76,7 @@ Tlb_Request :: enum u32 {
 }
 
 @(private)
-shootdown :: proc "contextless" (vspace: u64, request: Tlb_Request) {
+shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request) {
 	{
 		// A core that loads these tables later does so under the lock, and sees what has changed.
 		interrupts := arch.lock(&g_lock)
@@ -109,9 +109,9 @@ shootdown :: proc "contextless" (vspace: u64, request: Tlb_Request) {
 tlb_request_handle :: proc "contextless" (run: ^Run) {
 	switch run.request {
 	case .None:  return
-	case .Flush: arch.write_cr3(run.vspace)
+	case .Flush: arch.write_cr3(u64(run.vspace))
 	case .Leave:
-		arch.write_cr3(memory.root())
+		arch.write_cr3(u64(memory.root()))
 		run.vspace = 0
 	}
 	intrinsics.atomic_store_explicit(&run.request, .None, .Release)
