@@ -120,6 +120,7 @@ App :: enum u32 {
 	Files,
 	Launcher,
 	Sysmon,
+	Snake,
 	Wallpapers, // to choose the picture behind the windows
 	Screenshot, // saves what is on the screen
 }

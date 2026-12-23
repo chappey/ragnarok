@@ -98,6 +98,7 @@ APPS := [ipc.App]App {
 	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
 	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
+	.Snake      = {name = "snake", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, folder = "screenshots", saves = true},
 }

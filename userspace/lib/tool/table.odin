@@ -341,6 +341,11 @@ apps := [?]App {
 		grants = {.Audio, .Read_Only},
 	},
 	{
+		name  = "snake",
+		about = "eat, grow, and do not bite yourself",
+		alone = true,
+	},
+	{
 		name   = "sysmon",
 		about  = "watch processors, memory and threads",
 		grants = {.Telemetry},

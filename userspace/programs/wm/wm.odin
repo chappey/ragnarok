@@ -362,6 +362,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "terminal": app_open(.Terminal)
 		case "files":    app_open(.Files)
 		case "sysmon":   app_open(.Sysmon)
+		case "snake":    app_open(.Snake)
 		}
 	case "window":
 		for w, i in g_windows {
