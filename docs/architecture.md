@@ -113,6 +113,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:image` | PNG decoder and encoder, baseline JPEG decoder | PNG, ITU-T T.81, JFIF |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:mkv` | Streaming Matroska demuxer | RFC 8794, RFC 9559 |
+| `lib:ini` | Settings as text: strict reader and writer | |
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
