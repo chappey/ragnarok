@@ -166,7 +166,7 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	ipc.run_begin(app.grants if g_audio.stream != nil else app.grants - {.Audio})
 	ipc.run_add(app.name)
 	for arg, i in app.args {
-		if !run_path(args[i] if i < len(args) else "", arg.type) {
+		if !(run_path(args[i], arg.type) if i < len(args) else run_path("", .Folder)) {
 			return
 		}
 	}

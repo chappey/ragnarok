@@ -91,6 +91,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'p':                            picked_play()
 	case 'x':                            picked_inspect()
 	case 'v':                            picked_read()
+	case 'e':                            picked_edit()
 	case 'R':                            folder_reread()
 	case 'n', 'N':
 		if change_allowed() {

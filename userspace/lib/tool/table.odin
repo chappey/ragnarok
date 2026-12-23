@@ -441,6 +441,14 @@ apps := [?]App {
 		overlay  = true,
 	},
 	{
+		name     = "sketch",
+		about    = "paint a picture, or change a PNG",
+		category = .Media,
+		args     = {{"path", .Path, .Optional, false}},
+		grants   = {.Clipboard},
+		alone    = true,
+	},
+	{
 		name     = "solitaire",
 		about    = "the card game Klondike",
 		category = .Games,

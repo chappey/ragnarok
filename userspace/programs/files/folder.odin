@@ -283,11 +283,21 @@ picked_read :: proc "contextless" () {
 	}
 }
 
+// Opens the picked file to change it, whatever Enter does with it.
+picked_edit :: proc "contextless" () {
+	if g_list.count == 0 || g_at == TOP || picked_entry().is_folder {
+		message_set("Only a file can be edited")
+	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+		program_start("sketch" if fmt.ends_fold(path, ".png") else "edit", path)
+	}
+}
+
 // Opens an app with a file or folder in the one that is shown, or in another that was given. An app that also wants a
 // folder, as `doom` does for saved games and `imgview` for the next picture, gets the one that the file is in.
 program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
 	entry := tool.app_find(program)
-	ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio})
+	grants := entry.grants - {.Clipboard} // which we do not have ourselves
+	ipc.run_begin(grants if app.g_sound != nil else grants - {.Audio})
 	ipc.run_add(program)
 	files := &app.g_folders[at].files
 	fits := ipc.run_give(files, path, folder)
