@@ -9,6 +9,7 @@ import "base:intrinsics"
 import "lib:ipc"
 import "lib:keys"
 import "lib:line"
+import "lib:settings"
 import "lib:sys"
 
 g_serial: ^ipc.Serial // or a window
@@ -136,6 +137,7 @@ collect :: proc "contextless" () {
 		message(m)
 	}
 	if ipc.g_window != nil {
+		settings.follow(&g_typing)
 		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}

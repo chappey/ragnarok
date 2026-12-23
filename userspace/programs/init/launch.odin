@@ -71,6 +71,14 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			return .Refused
 		}
 		return clock_set(intrinsics.volatile_load(&p.start.unix_start))
+	case .Backdrop:
+		if p.kind != .Wm {
+			return .Refused
+		}
+		@(static) path: [ipc.PATH_BYTES_MOST]u8 // our copy, as above
+		at := 0
+		word, _ := ipc.word_next(path[:copy(path[:], r.text[:min(intrinsics.volatile_load(&r.text_count), len(path))])], &at)
+		return backdrop_choose(word)
 	case .Reboot, .Halt: // the user, in a menu or at a prompt
 		if .Power not_in p.grants {
 			return .Refused

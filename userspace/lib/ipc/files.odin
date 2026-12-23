@@ -128,6 +128,16 @@ files_close :: proc "contextless" (f: ^Files) {
 
 // One request and its response. A service that ends meanwhile is started again, and responds Broken.
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
+	fs_begin(f, op, path, name) or_return
+	for fs_busy(f) {
+		sys.event_wait(g_start.wake)
+	}
+	sys.event_raise(g_start.wake) // whatever else that was for
+	return fs_end(f)
+}
+
+// The same for whoever cannot wait: fs_begin, and once fs_busy says no, fs_end.
+fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
 	c := f.channel
 	if c == nil {
 		return .Broken
@@ -144,10 +154,15 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> 
 		return .Broken
 	}
 	sys.event_raise(f.peer)
-	for intrinsics.atomic_load(&c.turn) == .Requested {
-		sys.event_wait(g_start.wake)
-	}
-	sys.event_raise(g_start.wake) // whatever else that was for
+	return .None
+}
+
+fs_busy :: proc "contextless" (f: ^Files) -> bool {
+	return intrinsics.atomic_load(&f.channel.turn) == .Requested
+}
+
+fs_end :: proc "contextless" (f: ^Files) -> Fs_Error {
+	c := f.channel
 	error := c.error
 	_, responded := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Responded, Turn.Idle)
 	return error if responded else .Broken

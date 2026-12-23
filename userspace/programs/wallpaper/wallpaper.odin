@@ -25,6 +25,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if files.channel == nil || to == nil {
 		ipc.exit("Start it with: wallpaper <path>")
 	}
+	theme.set(.Dark) // what shows through a picture is as in the usual one
 	picture, error := image.load(&files, theme.BG)
 	if error != nil {
 		ipc.exit(image.load_error_text(error))

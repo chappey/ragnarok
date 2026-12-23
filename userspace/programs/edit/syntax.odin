@@ -31,17 +31,19 @@ Token :: enum u8 {
 	Strong,
 }
 
-@(rodata)
-g_colors := [Token]u32 {
-	.Plain     = theme.FG,
-	.Keyword   = theme.CODE_KEYWORD,
-	.String    = theme.CODE_STRING,
-	.Number    = theme.CODE_NUMBER,
-	.Comment   = theme.MUTED_HI,
-	.Name      = theme.CODE_NAME,
-	.Constant  = theme.CODE_CONSTANT,
-	.Directive = theme.CODE_DIRECTIVE,
-	.Strong    = theme.FG_HI,
+token_color :: proc "contextless" (token: Token) -> u32 {
+	switch token {
+	case .Plain:
+	case .Keyword:   return theme.CODE_KEYWORD
+	case .String:    return theme.CODE_STRING
+	case .Number:    return theme.CODE_NUMBER
+	case .Comment:   return theme.MUTED_HI
+	case .Name:      return theme.CODE_NAME
+	case .Constant:  return theme.CODE_CONSTANT
+	case .Directive: return theme.CODE_DIRECTIVE
+	case .Strong:    return theme.FG_HI
+	}
+	return theme.FG
 }
 
 // What a line begins in.
@@ -137,7 +139,7 @@ lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
 	for at >= l.at {
 		token_next(l)
 	}
-	return g_colors[l.token]
+	return token_color(l.token)
 }
 
 @(private="file")

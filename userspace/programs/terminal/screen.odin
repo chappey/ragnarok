@@ -291,7 +291,7 @@ lines_draw :: proc "contextless" () {
 		place = g_end
 	}
 	from, to := selection()
-	@(static, rodata) colors := [Ink]u32 {
+	colors := [Ink]u32 {
 		.Plain  = theme.FG,
 		.Typed  = theme.FG_HI,
 		.Prompt = theme.ACCENT,

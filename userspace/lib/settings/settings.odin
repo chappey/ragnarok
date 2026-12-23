@@ -1,0 +1,172 @@
+#+vet !unused-procedures
+/*
+What the user can choose for the whole desktop, as it is in 1:/settings.ini. Only the window manager reads that
+file. It hands what a program needs to its window, where `follow` takes it from. Services 39
+*/
+package lib_settings // the program settings is there too, and no two packages can have one name
+
+import "lib:fmt"
+import "lib:ini"
+import "lib:ipc"
+import "lib:keys"
+import "lib:theme"
+
+Settings :: struct {
+	theme:           theme.Name,
+	wallpaper:       [512]u8, // such as "0:/WALLPAPERS/CARINA.PNG"; empty: the one of the system
+	wallpaper_count: int,
+	font_percent:    int, // of the size that suits the screen
+	repeat_first_ms: int,
+	repeat_next_ms:  int,
+	mouse_percent:   int, // how far the pointer goes
+	utc_offset_min:  int,
+	hour_24:         bool,
+}
+
+DEFAULT :: Settings { // our choice, all of them
+	font_percent    = 100,
+	repeat_first_ms = 400,
+	repeat_next_ms  = 33,
+	mouse_percent   = 100,
+	hour_24         = true,
+}
+
+// The least and the most of each number. Our choice, but for the zones from -12:00 to +14:00.
+FONT_PERCENT  :: [2]int{100, 200}
+REPEAT_FIRST  :: [2]int{100, 2000}
+REPEAT_NEXT   :: [2]int{10, 500}
+MOUSE_PERCENT :: [2]int{10, 500}
+UTC_OFFSET    :: [2]int{-12 * 60, 14 * 60}
+
+@(private)
+g_themes := [theme.Name]string{.Dark = "dark", .Light = "light", .Contrast = "contrast"}
+
+// Whatever is missing, out of its range or not understood stays as it is without a file.
+read :: proc "contextless" (text: string) -> Settings {
+	s := DEFAULT
+	r := ini.reader(text)
+	for {
+		section, key, value := ini.next(&r) or_break
+		switch section {
+		case "appearance":
+			switch key {
+			case "theme":
+				for name, i in g_themes {
+					if name == value {
+						s.theme = i
+					}
+				}
+			case "wallpaper": wallpaper_set(&s, value)
+			case "font_scale":
+				if percent, ok := scale_parse(value); ok {
+					number_set(&s.font_percent, percent, FONT_PERCENT)
+				}
+			}
+		case "input":
+			switch key {
+			case "repeat_delay_ms":   number_read(&s.repeat_first_ms, value, REPEAT_FIRST)
+			case "repeat_rate_ms":    number_read(&s.repeat_next_ms, value, REPEAT_NEXT)
+			case "mouse_sensitivity": number_read(&s.mouse_percent, value, MOUSE_PERCENT)
+			}
+		case "clock":
+			switch key {
+			case "utc_offset_min": number_read(&s.utc_offset_min, value, UTC_OFFSET)
+			case "hour_24":        s.hour_24 = ini.parse_bool(value) or_else s.hour_24
+			}
+		}
+	}
+	return s
+}
+
+// The whole file, with all that can be in it.
+write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: ini.Error) {
+	w := ini.Writer{into = into}
+	buffer: [24]u8
+	ini.put_comment(&w, "Written by the program settings, which keeps no other lines. Services 39") or_return
+	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
+	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
+	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
+	ini.put(&w, "input", "repeat_delay_ms", fmt.bprintf(buffer[:], "%i", s.repeat_first_ms)) or_return
+	ini.put(&w, "input", "repeat_rate_ms", fmt.bprintf(buffer[:], "%i", s.repeat_next_ms)) or_return
+	ini.put(&w, "input", "mouse_sensitivity", fmt.bprintf(buffer[:], "%i", s.mouse_percent)) or_return
+	ini.put(&w, "clock", "utc_offset_min", fmt.bprintf(buffer[:], "%i", s.utc_offset_min)) or_return
+	ini.put(&w, "clock", "hour_24", "true" if s.hour_24 else "false") or_return
+	return w.count, .None
+}
+
+// One that is too long is not taken.
+wallpaper_set :: proc "contextless" (s: ^Settings, path: string) {
+	if len(path) <= len(s.wallpaper) {
+		s.wallpaper = {}
+		s.wallpaper_count = copy(s.wallpaper[:], path)
+	}
+}
+
+wallpaper_text :: proc "contextless" (s: ^Settings) -> string {
+	return string(s.wallpaper[:s.wallpaper_count])
+}
+
+@(private)
+number_read :: proc "contextless" (to: ^int, text: string, range: [2]int) {
+	if value, ok := ini.parse_i64(text); ok {
+		number_set(to, int(value), range)
+	}
+}
+
+@(private)
+number_set :: proc "contextless" (to: ^int, value: int, range: [2]int) {
+	if value >= range[0] && value <= range[1] {
+		to^ = value
+	}
+}
+
+// "1", "1.5" or "1.25" in percent
+@(private)
+scale_parse :: proc "contextless" (text: string) -> (percent: int, ok: bool) {
+	whole, digits := fmt.read_u64(text)
+	rest := text[digits:]
+	if digits == 0 || digits > 3 || (rest != "" && (rest[0] != '.' || len(rest) < 2 || len(rest) > 3)) {
+		return
+	}
+	part := u64(0)
+	if rest != "" {
+		part = fmt.parse_u64(rest[1:]) or_return
+		part *= 10 if len(rest) == 2 else 1
+	}
+	return int(whole * 100 + part), true
+}
+
+@(private)
+scale_text :: proc "contextless" (buffer: []u8, percent: int) -> string {
+	if percent % 100 == 0 {
+		return fmt.bprintf(buffer, "%i", percent / 100)
+	}
+	tenths, rest := percent % 100 / 10, percent % 10
+	return fmt.bprintf(buffer, "%i.%i", percent / 100, tenths) if rest == 0 else fmt.bprintf(buffer, "%i.%i%i", percent / 100, tenths, rest)
+}
+
+// What a program needs to know of them.
+preferences :: proc "contextless" (s: ^Settings) -> ipc.Preferences {
+	return {
+		theme           = u32(s.theme),
+		repeat_first_ms = u32(s.repeat_first_ms),
+		repeat_next_ms  = u32(s.repeat_next_ms),
+		utc_offset_min  = i32(s.utc_offset_min),
+		hour_24         = b32(s.hour_24),
+	}
+}
+
+// Takes over what the window manager told this window, which can change at any time. True if all has to be drawn
+// again. lib:app does this for its programs.
+follow :: proc "contextless" (typing: ^keys.State) -> bool {
+	p := ipc.window_preferences()
+	typing.repeat_first_us = u64(clamp(p.repeat_first_ms, 0, 10_000)) * 1000
+	typing.repeat_next_us = u64(clamp(p.repeat_next_ms, 0, 10_000)) * 1000
+	name := theme.Name(p.theme) if p.theme <= u32(max(theme.Name)) else .Dark
+	if name == theme.g_name && theme.FG != theme.BG { // both 0: none was set
+		return false
+	}
+	theme.set(name)
+	ipc.window_repaint()
+	return true
+}

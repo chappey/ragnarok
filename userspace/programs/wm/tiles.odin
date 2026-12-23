@@ -1,6 +1,7 @@
 package wm
 
 import "lib:draw"
+import "lib:settings"
 import "lib:sys"
 import "lib:theme"
 
@@ -184,6 +185,10 @@ arrange :: proc "contextless" () {
 			continue
 		}
 		width, height := u32(r.w), u32(r.h)
+		if wanted := settings.preferences(&g_settings); t.preferences != wanted {
+			t.preferences = wanted
+			sys.event_raise(g_windows[i].peer)
+		}
 		if t.width != width || t.height != height || t.text_size != u32(g_text.size) {
 			t.text_size, t.width, t.height = u32(g_text.size), width, height
 			sys.event_raise(g_windows[i].peer)

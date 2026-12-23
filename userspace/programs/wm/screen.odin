@@ -32,7 +32,7 @@ screen_follow :: proc "contextless" () {
 	if g_screen.w > LINE_MOST || g_screen.w * g_screen.h > g_pixels_most {
 		ipc.exit("The screen is too large")
 	}
-	if !font.text_resize(&g_text, clamp(g_screen.h / 54, 14, 48)) {
+	if !font.text_resize(&g_text, clamp(clamp(g_screen.h / 54, 14, 48) * g_settings.font_percent / 100, 14, 48)) {
 		ipc.exit("The font has no such size")
 	}
 	g_pointer = {clamp(g_pointer.x, 0, g_screen.w - 1), clamp(g_pointer.y, 0, g_screen.h - 1)}

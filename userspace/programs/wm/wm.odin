@@ -10,7 +10,9 @@ import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:keys"
+import "lib:settings"
 import "lib:sys"
+import "lib:theme"
 
 WINDOWS :: 32 // our choice
 
@@ -21,7 +23,7 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes: u32, // of these we know
+	copies, pastes, saves: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 }
@@ -38,6 +40,7 @@ g_engaged := -1 // the window with the keys, once the user has pressed one or cl
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
+	theme.set(g_settings.theme)
 	if !font.text_open(&g_text, ipc.font_map(), 14) {
 		ipc.exit("There is no font")
 	}
@@ -53,6 +56,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	for {
 		flush_look()
 		messages_read()
+		settings_look(ipc.now_us())
 		screen_follow()
 		wallpaper_look()
 		if g_events != nil {
@@ -82,6 +86,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_typing.repeat_us != 0 {
 			until = min(until, g_typing.repeat_us)
 		}
+		if g_settings_wish && g_settings_file.channel != nil && g_settings_step == .Idle {
+			until = min(until, g_settings_next_us)
+		}
 		ipc.wake_wait(until)
 	}
 }
@@ -107,6 +114,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 			at, _ := sys.region_map(m.region, {.Write_Combining} if direct else {.Read, .Write})
 			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
 		case .Window:     window_add(m)
+		case .Files:      settings_open(m)
 		case .Audio:
 			g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)
@@ -117,6 +125,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		}
 	case .Disconnect:
 		wallpaper_left(m.id)
+		settings_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)
@@ -158,6 +167,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			clipboard = bool(m.clipboard),
 			copies    = shared.copies,
 			pastes    = shared.pastes,
+			saves     = shared.saves,
 		}
 		if m.overlay {
 			overlay_close()
@@ -189,7 +199,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
-	w.copies, w.pastes = shared.copies, shared.pastes
+	w.copies, w.pastes, w.saves = shared.copies, shared.pastes, shared.saves
 	send(i, {kind = .Blur})
 	if i == key_window() {
 		focus_enter()
@@ -239,6 +249,9 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 		if i == key_window() && w.clipboard {
 			clip_paste(0)
 		}
+	}
+	if saves := intrinsics.atomic_load(&w.shared.saves); saves != w.saves {
+		w.saves, g_settings_wish = saves, true
 	}
 }
 
@@ -305,6 +318,9 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Wallpapers {
 		ipc.run_add("wallpapers")
+	}
+	if r.op == .Backdrop {
+		ipc.run_add(settings.wallpaper_text(&g_settings)) // which adds nothing if it is empty
 	}
 	ipc.request_begin(r.op)
 }

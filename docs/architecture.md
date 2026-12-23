@@ -122,7 +122,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
 | `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
-| `lib:theme` | Shared UI palette and spacing constants | |
+| `lib:theme` | Shared UI palettes and spacing constants | |
+| `lib:settings` | What the user has chosen, from `1:/settings.ini` | |
 | `lib:tool` | Static registry of all tools and apps | |
 | `lib:line` | Line editor and command history | |
 | `lib:keys` | HID usage codes to characters/modifiers | HID Usage Tables |

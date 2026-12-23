@@ -10,6 +10,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:pattern"
+import "lib:settings"
 
 Mode :: enum u8 {
 	Normal,
@@ -51,6 +52,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_file = app.g_folders[0].files
 	file_load()
 	for {
+		g_dirty |= settings.follow(&g_typing)
 		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}

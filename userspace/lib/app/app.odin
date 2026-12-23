@@ -10,6 +10,7 @@ import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:keys"
+import "lib:settings"
 import "lib:sys"
 import "lib:theme"
 import "lib:ui"
@@ -52,6 +53,7 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 		ipc.wake_wait()
 		messages_read() // the place may be told in larger memory
 	}
+	settings.follow(&g_typing)
 	g_grid.padding = theme.PADDING
 	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
 		ipc.exit("There is no font")
@@ -85,6 +87,7 @@ messages_read :: proc "contextless" () {
 // What the user did, until there is no more: an event, and the key if one was pressed. A key that
 // repeats comes as an event of the kind None. The program ends here if the user closes the window.
 next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
+	settings.follow(&g_typing)
 	event, ok = ipc.event_pop(&ipc.g_window.events)
 	if !ok {
 		key = keys.take_repeat(&g_typing, ipc.now_us())

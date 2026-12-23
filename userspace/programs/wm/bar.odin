@@ -95,10 +95,17 @@ bar_draw :: proc "contextless" () -> bool {
 	g_pills[.Load] = load_draw(c, &area, &b)
 
 	clock: ui.Phrase
-	date := time.date(b.second)
+	date := time.date(b.second + i64(g_settings.utc_offset_min) * 60)
+	hour := date[3]
+	if !g_settings.hour_24 {
+		date[3] = (hour + 11) % 12 + 1
+	}
 	for part, i in date[3:] {
 		ui.phrase_add(&clock, ":" if i > 0 else "")
 		ui.phrase_number(&clock, u64(part), 2)
+	}
+	if !g_settings.hour_24 {
+		ui.phrase_add(&clock, " AM" if hour < 12 else " PM")
 	}
 	g_pills[.Clock] = draw.split_right(&area, ui.columns(c, clock.count + 2))
 	ui.label(c, g_pills[.Clock], ui.phrase_text(&clock), theme.FG_HI, .Center)

@@ -138,6 +138,21 @@ files_link :: proc "contextless" (client, volume: int, root: string, single, wri
 	return link_new(client, g_volumes[volume].program, .Files, size_of(ipc.Fs_Channel), {volume = volume, single = single, writable = writable}, root)
 }
 
+// The one file that the window manager can read, on the first volume that can be written. It need not be there.
+settings_link :: proc "contextless" (wm: int) {
+	for &link in g_links {
+		if link.id != 0 && link.client == wm && link.service == .Files {
+			return
+		}
+	}
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			files_link(wm, i, ipc.SETTINGS_FILE, single = true, writable = false) // a desktop without it is better than none
+			return
+		}
+	}
+}
+
 volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
 	return files_link(client, volume, root, single = false, writable = g_volumes[volume].writable) != nil
 }

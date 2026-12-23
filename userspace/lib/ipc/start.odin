@@ -112,6 +112,7 @@ Init_Op :: enum u32 {
 	Reboot, // with Power, and so is Halt
 	Halt,
 	Clock, // with Clock: the machine was started at `unix_start` of the caller's Start
+	Backdrop, // from the wm: put the picture in `text`, such as "0:/wallpapers/a.png", behind the windows; empty: the usual one
 }
 
 // What the wm can open. init knows what each of them gets.

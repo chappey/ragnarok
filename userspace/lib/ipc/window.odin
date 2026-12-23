@@ -44,9 +44,21 @@ Clip :: struct {
 	bytes: [CLIP_BYTES_MOST]u8,
 }
 
+SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
+
+// What the user has chosen, as far as programs need it. See lib:settings, which keeps it
+Preferences :: struct {
+	theme:           u32, // a theme.Name
+	repeat_first_ms: u32, // until a key that is held repeats, and between two of them. 0: as usual
+	repeat_next_ms:  u32,
+	utc_offset_min:  i32, // for times that are shown to the user
+	hour_24:         b32,
+}
+
 Window :: struct #align (4096) {
 	// By the window manager
 	events:        Events,
+	preferences:   Preferences, // before the first size
 	width, height: u32, // the size it should have
 	text_size:     u32, // pixels for one em
 	pasted:        Clip,
@@ -60,6 +72,7 @@ Window :: struct #align (4096) {
 	copied:        Clip,
 	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
 	captures:      b32, // it would like to hold the mouse, see mouse_capture
+	saves:         u32, // rises when it has changed the file with the settings. That is read again then, and no more
 	using cost:    Cost, // see window_drawn
 }
 
@@ -208,6 +221,8 @@ g_window_region: sys.Handle
 g_window_pages: u64
 @(private)
 g_window_pixels: int // that fit
+@(private)
+g_window_stale: bool // see window_repaint
 
 // Takes the window, or more memory for the same one: then only its title and its wish for the mouse stay, and all is
 // drawn anew.
@@ -233,7 +248,8 @@ window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
 	if width <= 0 || height <= 0 || width > 1 << 15 || height > 1 << 15 || width * height > g_window_pixels {
 		return
 	}
-	new = width != int(w.drawn_width) || height != int(w.drawn_height)
+	new = width != int(w.drawn_width) || height != int(w.drawn_height) || g_window_stale
+	g_window_stale = false
 	if new {
 		intrinsics.volatile_store(&w.drawn_width, 0) // so that no row is read at the wrong width
 		w.drawn_height = u32(height)
@@ -245,6 +261,21 @@ window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
 // Pixels for one em. It can change with the size.
 window_text_size :: proc "contextless" () -> int {
 	return int(clamp(intrinsics.volatile_load(&g_window.text_size), 8, 48))
+}
+
+window_preferences :: proc "contextless" () -> Preferences {
+	return intrinsics.volatile_load(&g_window.preferences)
+}
+
+// The next picture is a new one, as if it had another size.
+window_repaint :: proc "contextless" () {
+	g_window_stale = true
+}
+
+// Tells the window manager that the file with the settings is another one.
+settings_saved :: proc "contextless" () {
+	intrinsics.atomic_add(&g_window.saves, 1)
+	sys.event_raise(g_window_peer)
 }
 
 // Shows what was drawn since the last time.

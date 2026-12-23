@@ -69,14 +69,14 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 | `Escape`, `/` | Power menu, keybinding help | | |
 
 - **5.5 Special workspaces:** Scratchpad and minimized windows act as unnumbered overlay workspaces (taking focus when visible; an empty scratchpad spawns a terminal; closing the last window dismisses the overlay).
-- **5.6 Status bar:** Bottom bar displays workspaces, CPU load, memory usage, focused window title (briefly replaced for 5 s by exit messages from launched apps), IP address, volume (click to mute, scroll ±5%), and UTC clock. Narrow widths drop overflowing segments. Clicking outside any menu closes it.
+- **5.6 Status bar:** Bottom bar displays workspaces, CPU load, memory usage, focused window title (briefly replaced for 5 s by exit messages from launched apps), IP address, volume (click to mute, scroll ±5%), and the clock (UTC in 24 hours unless the settings say otherwise, section 39). Narrow widths drop overflowing segments. Clicking outside any menu closes it.
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
 - **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
-- **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`.
-- **5.13 Left out:** Animations, alpha transparency, floating windows, and user config files.
+- **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
+- **5.13 Left out:** Animations, alpha transparency, and floating windows.
 - **5.14 Frame counters:** `wm` publishes frame count, flushed pixels, last/max compose time, and GPU flush wait in read-only telemetry memory, alongside each window's self-reported draw stats (Security 3.15). `perf` prints these alongside kernel CPU/IRQ stats without waking `wm`.
 - **5.15 Mouse capture:** Clients set `captures` in their `Window` struct. `wm` honors it only while the window has focus and after a key/click inside it: hides cursor, locks position, and sends `Motion_Relative`. `Super` or focus loss revokes capture until the next in-window gesture (see [interfaces.md](interfaces.md) 3).
 
@@ -237,7 +237,7 @@ glyph_draw :: proc(f: ^Font, glyph: u16, size: i32, hints: ^Hints, scratch: ^Scr
 - **17.1 PNG decoder:** Supports all standard PNG color types, bit depths, Adam7 interlacing, transparency, and per-chunk CRC checks. A palette index outside the palette is black (PNG 3rd edition, 13.1). Assumes sRGB (ignores gamma/ICC chunks).
 - **17.2 PNG encoder:** Writes 8-bit RGB, unfiltered, using a single fixed-Huffman DEFLATE block (RFC 1951, 3.2.6) with a simple 3-byte hash match, which is fast and compact on desktop UI screenshots.
 - **17.3 `wallpaper`:** Scales to cover (center-crop), box-averaging on downscale and bilinear-filtering on upscale with dithering to avoid banding, then exits leaving only the shared pixel buffer.
-- **17.4 Default wallpaper:** `init` remembers the active wallpaper path and re-runs `wallpaper` on display resize or `wm` restart. Defaults to `/WALLPAPERS/DEFAULT.PNG` (generated and signed by `meta`).
+- **17.4 Default wallpaper:** `init` remembers the active wallpaper path and re-runs `wallpaper` on display resize or `wm` restart. Defaults to `/WALLPAPERS/DEFAULT.PNG` (generated and signed by `meta`), also when the chosen one cannot be shown. One chosen in the settings is there again after a restart (39.5); one from `Super+W` is not.
 - **17.5 `screenshot`:** `Super+S` triggers a cursor-free composited capture saved as UTC-timestamped PNG in `/screenshots` on the first writable volume (or written to stdout pipe when invoked via `bridge`, 24.6).
 - **17.6 JPEG decoder:** Baseline DCT (ITU-T T.81, `SOF0`, 8 bit, one scan) in gray or YCbCr with any whole power-of-two chroma subsampling (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1), and restart intervals. `APPn` and `COM` are skipped. A file without Huffman tables, as MJPEG frames may be, means the typical ones (T.81, K.3.3). Integer IDCT, full-range JFIF colors, and each chroma sample is repeated over the pixels it stands for, not interpolated.
 - **17.7 Loading:** `load` tells PNG from JPEG by the first bytes and not by the name. It returns the first thing found wrong as a typed error, and the rows before the damage if there are any: `imgview` shows both, `wallpaper` refuses such a file. Limits: 32 MiB file, 24M pixels, 16384 px per side.
@@ -505,3 +505,24 @@ Writer      :: struct {into: []u8, count: int, ..}
 put         :: proc(w: ^Writer, section, key, value: string) -> Error
 put_comment :: proc(w: ^Writer, text: string) -> Error
 ```
+
+## 39 Settings: `1:/settings.ini` and `userspace/lib/settings`
+
+- **39.1 File:** `settings.ini` at the top of the first writable volume, as in section 38. Without it, or without any of its lines, everything is as in the table. A value out of its range counts as missing.
+
+| Section | Key | Values | Without it |
+|---|---|---|---|
+| `appearance` | `theme` | `dark`, `light`, `contrast` | `dark` |
+| | `wallpaper` | A file in `/wallpapers/` of any volume, such as `0:/WALLPAPERS/CARINA.PNG` | That of the system |
+| | `font_scale` | `1` to `2`, with up to two decimals | `1` |
+| `input` | `repeat_delay_ms` | `100` to `2000` | `400` |
+| | `repeat_rate_ms` | Between two repeats, `10` to `500` | `33` |
+| | `mouse_sensitivity` | Percent, `10` to `500` | `100` |
+| `clock` | `utc_offset_min` | `-720` to `840` | `0` |
+| | `hour_24` | `true`, `false` | `true` |
+
+- **39.2 One reader:** Only `wm` reads the file: when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
+- **39.3 No waiting:** `wm` sends its requests with `fs_begin` and looks at the response when it wakes for it, so a slow disk never stops the desktop.
+- **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
+- **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
+- **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC. There is no daylight saving time.

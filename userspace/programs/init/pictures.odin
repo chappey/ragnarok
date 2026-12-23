@@ -1,5 +1,6 @@
 package init
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
@@ -32,6 +33,7 @@ backdrop_connect :: proc "contextless" (number: int, d: Delegation) -> bool {
 		return false
 	}
 	b := &g_backdrop_next
+	b^ = {}
 	b.count, b.volume, b.serial = copy(b.path[:], d.path), d.volume, g_volumes[d.volume].serial
 	g_backdrop_program, g_backdrop_screen = number, g_screen
 	return true
@@ -42,15 +44,50 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 		g_backdrop_program = -1
 		if good {
 			g_backdrop = g_backdrop_next
+		} else if g_backdrop == g_backdrop_next && string(g_backdrop.path[:g_backdrop.count]) != BACKDROP_DEFAULT {
+			g_backdrop, g_backdrop_screen = {}, {} // it cannot be shown any more, or never could
+			backdrop_default()
 		}
 	}
+}
+
+BACKDROP_DEFAULT :: "WALLPAPERS/DEFAULT.PNG"
+
+// What the window manager read in the settings: a picture in the folder for them on any volume, or nothing for the
+// usual one. The window manager gets to see no more than what `wallpaper` makes of it. Services 39
+backdrop_choose :: proc "contextless" (text: string) -> ipc.Fs_Error {
+	FOLDER :: "wallpapers/"
+	b: Backdrop
+	if text != "" {
+		number, digits := fmt.read_u64(text)
+		rest := text[digits:]
+		if digits == 0 || len(rest) < 2 || rest[:2] != ":/" {
+			return .Refused
+		}
+		path := rest[2:]
+		if len(path) > len(b.path) || len(path) < len(FOLDER) || !fmt.equal_fold(path[:len(FOLDER)], FOLDER) || !ipc.path_is_below(path) {
+			return .Refused
+		}
+		for v, i in g_volumes {
+			if v.state == .Ready && u64(v.number) == number {
+				b.count, b.volume, b.serial, b.system = copy(b.path[:], path), i, v.serial, i == g_boot
+			}
+		}
+		if b.count == 0 {
+			return .Not_Found
+		}
+	}
+	g_backdrop, g_backdrop_screen = b, {}
+	g_backdrop_program = -1 // whatever is being drawn now does not count any more
+	backdrop_default()
+	return .None
 }
 
 // The picture for as long as nobody has chosen another: it is on the volume with /PROGRAMS/.
 backdrop_default :: proc "contextless" () {
 	b := &g_backdrop
-	if b.count == 0 {
-		b.count, b.volume, b.serial, b.system = copy(b.path[:], "WALLPAPERS/DEFAULT.PNG"), g_boot, g_volumes[g_boot].serial, true
+	if b.count == 0 && g_boot >= 0 {
+		b.count, b.volume, b.serial, b.system = copy(b.path[:], BACKDROP_DEFAULT), g_boot, g_volumes[g_boot].serial, true
 	}
 }
 

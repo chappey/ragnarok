@@ -49,7 +49,7 @@ SHIFTED :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\x1B\x08\t _+{}|\x00:\"~<>?"
 #assert(len(PLAIN) == 0x38 - 0x04 + 1 && len(SHIFTED) == len(PLAIN))
 
 @(private)
-REPEAT_FIRST_US :: u64(400_000) // our choice
+REPEAT_FIRST_US :: u64(400_000) // our choice, if the State has no other
 @(private)
 REPEAT_NEXT_US  :: u64(33_000) // our choice
 
@@ -58,6 +58,7 @@ State :: struct {
 	caps_lock: bool,
 	held:      u8, // the key that repeats, or 0
 	repeat_us: u64, // when it does so next; 0 is never
+	repeat_first_us, repeat_next_us: u64, // by the caller, if not 0: until it repeats, and between two of them
 }
 
 // Follows the keys, by their HID usage, and returns the one that a press stands for, or 0. Give it all.
@@ -79,7 +80,7 @@ take :: proc "contextless" (state: ^State, usage: u8, down: bool, now_us: u64) -
 	}
 	key := key_of(state^, usage)
 	// One that stands for nothing would only wake the program
-	state.held, state.repeat_us = usage, now_us + REPEAT_FIRST_US if key != 0 else 0
+	state.held, state.repeat_us = usage, now_us + (state.repeat_first_us if state.repeat_first_us != 0 else REPEAT_FIRST_US) if key != 0 else 0
 	return key
 }
 
@@ -93,7 +94,7 @@ take_repeat :: proc "contextless" (state: ^State, now_us: u64) -> Key {
 	if state.repeat_us == 0 || now_us < state.repeat_us {
 		return 0
 	}
-	state.repeat_us = now_us + REPEAT_NEXT_US
+	state.repeat_us = now_us + (state.repeat_next_us if state.repeat_next_us != 0 else REPEAT_NEXT_US)
 	return key_of(state^, state.held)
 }
 

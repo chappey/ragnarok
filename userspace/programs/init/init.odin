@@ -420,6 +420,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		if g_audio >= 0 {
 			audio_link(number) or_return
 		}
+		settings_link(number)
 		g_input.events.popped = g_input.events.pushed
 		g_backdrop_screen = {} // it has to be drawn for this one again
 	case .Terminal:

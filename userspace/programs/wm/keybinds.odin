@@ -37,6 +37,7 @@ g_repeat_key: u8 // a keybind that is held down
 g_repeat_us: u64 // when it works again; 0: never
 
 handle :: proc "contextless" (event: ipc.Event) {
+	event := event
 	#partial switch event.kind {
 	case .Key:
 		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
@@ -60,6 +61,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		g_typing.repeat_us = 0
 		send(key_window(), event)
 	case .Motion:
+		event.x, event.y = mouse_scale(event.x, event.y)
 		if w := captor(); w >= 0 {
 			send(w, {kind = .Motion_Relative, x = event.x, y = event.y})
 			return
