@@ -124,8 +124,8 @@ fail :: proc(format: string, args: ..any) -> ! {
 	os.exit(1)
 }
 
-start :: proc(command: []string) -> os.Process {
-	p, err := os.process_start({command = command, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
+start :: proc(command: []string, environment: []string = nil) -> os.Process {
+	p, err := os.process_start({command = command, env = environment, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
 	if err != nil {
 		fail("cannot run '%s': %v", command[0], err)
 	}
@@ -358,10 +358,7 @@ vm_run :: proc(command: []string) {
 		}
 	}
 	append(&kept, fmt.tprintf("TMP=%s", path), fmt.tprintf("TEMP=%s", path), fmt.tprintf("TMPDIR=%s", path))
-	qemu, err := os.process_start({command = command, env = kept[:], stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
-	if err != nil {
-		fail("cannot run '%s': %v", command[0], err)
-	}
+	qemu := start(command, kept[:])
 	fmt.printfln("QEMU is process %d", qemu.pid)
 	good := finish(qemu)
 	os.remove_all(folder)
