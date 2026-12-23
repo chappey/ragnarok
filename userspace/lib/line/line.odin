@@ -41,10 +41,18 @@ Editor :: struct {
 	origin:     Text, // what was typed before
 }
 
+// In front of what is looked for, and SEARCH_CLOSE behind it
+@(private)
+SEARCH_OPEN    :: "(search: "
+@(private)
+SEARCH_MISSING :: "(nothing older: "
+@(private)
+SEARCH_CLOSE   :: ") "
+
 // A line, and in front of it what is looked for.
 @(private)
 View :: struct {
-	bytes: [2 * BYTES_MOST + 16]u8,
+	bytes: [max(len(SEARCH_OPEN), len(SEARCH_MISSING)) + BYTES_MOST + len(SEARCH_CLOSE) + BYTES_MOST]u8,
 	count: int,
 }
 
@@ -116,9 +124,9 @@ edit :: proc "contextless" (e: ^Editor, key: keys.Key) -> Result {
 draw :: proc "contextless" (e: ^Editor, put: proc "contextless" (c: u8)) {
 	v: View
 	if e.searching {
-		v.count = copy(v.bytes[:], "(nothing older: " if e.missing else "(search: ")
+		v.count = copy(v.bytes[:], SEARCH_MISSING if e.missing else SEARCH_OPEN)
 		v.count += copy(v.bytes[v.count:], e.query.bytes[:e.query.count])
-		v.count += copy(v.bytes[v.count:], ") ")
+		v.count += copy(v.bytes[v.count:], SEARCH_CLOSE)
 	}
 	at := v.count + e.at
 	v.count += copy(v.bytes[v.count:], e.bytes[:e.count])
