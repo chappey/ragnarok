@@ -1,13 +1,25 @@
 #+vet !unused-procedures
 /*
-What math.h is to C: the functions that everybody expects, for numbers of 32 and 64 bits. All of it is
-worked out in 64 bits, and nothing depends on the machine. abs, min, max and clamp are in the language.
+What math.h is to C, and what games need besides. The functions of numbers are worked out in 64 bits, and
+nothing depends on the machine. abs, min, max and clamp are in the language. Services 29
 
   math.odin          rounding, and the parts of a number
   trigonometry.odin  sin, atan2 and their relatives
   exponent.odin      exp, log, pow, roots and the hyperbolic ones
   vector.odin        dot, length and others, for arrays of numbers
+  matrix.odin        moving, turning, scaling, and cameras
+  quaternion.odin    turns in space
+  curve.odin         splines, and easing
+  shape.odin         boxes, spheres, segments, triangles and rays: what touches, and where
+  random.odin        random numbers and noise
   pair.odin          sums and products that keep what rounding loses
+
+What has a name in the literature is called that in its comment, with where to read about it, and with what
+is different here. Two sources come up again and again:
+
+  Primer  Dunn and Parberry, 3D Math Primer for Graphics and Game Development, https://gamemath.com/book/
+          Its vectors are rows and its z points the other way, so its matrices are transposed here.
+  GLSL    The OpenGL Shading Language 4.60
 */
 package lib_math // core:math is in meta/ too, and no two packages can have one name
 
@@ -40,31 +52,59 @@ copy_sign :: proc "contextless" (x, sign: $T) -> T where intrinsics.type_is_floa
 	return -abs(x) if sign_bit(sign) else abs(x)
 }
 
-// -- Rounding --
+// -- Rounding: of a number, or of each in an array --
 
 // Towards 0
-trunc :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
-	if !(abs(f64(x)) < 1 << MANTISSA_BITS) { // no fraction fits into such a number, or it is none
-		return x
+trunc :: proc "contextless" (x: $T) -> (whole: T) where intrinsics.type_is_float(intrinsics.type_elem_type(T)) {
+	when intrinsics.type_is_array(T) {
+		for number, i in x {
+			whole[i] = trunc(number)
+		}
+		return
+	} else {
+		if !(abs(f64(x)) < 1 << MANTISSA_BITS) { // no fraction fits into such a number, or it is none
+			return x
+		}
+		return copy_sign(T(i64(x)), x)
 	}
-	return copy_sign(T(i64(x)), x)
 }
 
 // Down
-floor :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
-	whole := trunc(x)
-	return whole - 1 if whole > x else whole
+floor :: proc "contextless" (x: $T) -> (whole: T) where intrinsics.type_is_float(intrinsics.type_elem_type(T)) {
+	when intrinsics.type_is_array(T) {
+		for number, i in x {
+			whole[i] = floor(number)
+		}
+		return
+	} else {
+		whole = trunc(x)
+		return whole - 1 if whole > x else whole
+	}
 }
 
 // Up
-ceil :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
-	return -floor(-x)
+ceil :: proc "contextless" (x: $T) -> (whole: T) where intrinsics.type_is_float(intrinsics.type_elem_type(T)) {
+	when intrinsics.type_is_array(T) {
+		for number, i in x {
+			whole[i] = ceil(number)
+		}
+		return
+	} else {
+		return -floor(-x)
+	}
 }
 
 // To the nearest, and away from 0 from the middle
-round :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
-	whole := trunc(x)
-	return whole + copy_sign(T(1), x) if abs(x - whole) >= 0.5 else whole
+round :: proc "contextless" (x: $T) -> (whole: T) where intrinsics.type_is_float(intrinsics.type_elem_type(T)) {
+	when intrinsics.type_is_array(T) {
+		for number, i in x {
+			whole[i] = round(number)
+		}
+		return
+	} else {
+		whole = trunc(x)
+		return whole + copy_sign(T(1), x) if abs(x - whole) >= 0.5 else whole
+	}
 }
 
 // The part in front of the point and the one behind it, both with the sign of x
@@ -96,6 +136,27 @@ wrap :: proc "contextless" (x, y: $T) -> T where intrinsics.type_is_float(T) {
 		return rest if rest != y else 0 // it was too close to it for its bits
 	}
 	return rest
+}
+
+// -- Division of whole numbers, which the language rounds towards 0. For the rest it has %%. --
+
+// Down, for b above 0: which cell of a grid something is in, on either side of 0
+floor_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
+	return a / b if a >= 0 else -((-a + b - 1) / b)
+}
+
+// Up, for a not below 0 and b above 0: how many of size b hold a
+ceil_div :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
+	return (a + b - 1) / b
+}
+
+// The greatest common divisor: Euclid's algorithm
+gcd :: proc "contextless" (a, b: $T) -> T where intrinsics.type_is_integer(T) {
+	x, y := a, b
+	for y != 0 {
+		x, y = y, x % y
+	}
+	return x
 }
 
 // -- The parts of a number --
@@ -155,4 +216,61 @@ radians :: proc "contextless" (degrees: $T) -> T where intrinsics.type_is_float(
 
 degrees :: proc "contextless" (radians: $T) -> T where intrinsics.type_is_float(T) {
 	return T(f64(radians) * (180 / PI))
+}
+
+// Whether two are the same but for what rounding does to 32 bits
+is_close :: proc {
+	is_close_number,
+	is_close_array,
+	is_close_quaternion,
+}
+
+is_close_number :: proc "contextless" (a, b: $T, tolerance: T = 1e-6) -> bool where intrinsics.type_is_float(T) {
+	return a == b || abs(a - b) <= tolerance * max(1, abs(a), abs(b))
+}
+
+// 1, 0 or -1
+sign :: proc "contextless" (x: $T) -> T where intrinsics.type_is_numeric(T) {
+	return T(int(x > 0) - int(x < 0))
+}
+
+// What is behind the point, counted upwards: 0.75 for -0.25
+fract :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
+	return x - floor(x)
+}
+
+// The nearest multiple of `size`, as on a grid
+snap :: proc "contextless" (x, size: $T) -> T where intrinsics.type_is_float(T) {
+	return round(x / size) * size
+}
+
+// As wrap, but from `low` up to `high`
+wrap_between :: proc "contextless" (x, low, high: $T) -> T where intrinsics.type_is_float(T) {
+	return low + wrap(x - low, high - low)
+}
+
+// Up from 0 to `size` and back down again, for an x that goes on
+ping_pong :: proc "contextless" (x, size: $T) -> T where intrinsics.type_is_float(T) {
+	return size - abs(wrap(x, 2 * size) - size)
+}
+
+// From 0 to 1 while x goes from `low` to `high`, without a corner at either end. GLSL 8.3
+smoothstep :: proc "contextless" (low, high, x: $T) -> T where intrinsics.type_is_float(T) {
+	t := clamp(unlerp(low, high, x), 0, 1)
+	return t * t * (3 - 2 * t)
+}
+
+// Closer to b by the same share in the same time, however long the frames are. With a rate of 1, a second
+// leaves 1/e of the way. Also for arrays of numbers.
+damp :: proc "contextless" (a, b: $T, rate, seconds: $E) -> T where intrinsics.type_is_float(E) {
+	return lerp(a, b, -expm1(-rate * seconds))
+}
+
+// The shorter way round from one angle to another, from -PI up to PI
+angle_difference :: proc "contextless" (from, to: $T) -> T where intrinsics.type_is_float(T) {
+	return wrap(to - from + PI, TAU) - PI
+}
+
+lerp_angle :: proc "contextless" (from, to, t: $T) -> T where intrinsics.type_is_float(T) {
+	return from + angle_difference(from, to) * t
 }

@@ -386,37 +386,27 @@ resample_rest   :: proc(r: ^Resampler) -> int // frames of silence that have to 
 - **28.7** One thread does everything. It fills the stream between events, and also between the steps of a picture (`app.g_meanwhile`), as a window of 3840 by 2160 can take a second to get its memory in QEMU.
 - **28.8** Left out: lists that are saved, shuffling and repeating, other formats, and pictures.
 
-## 29 Numbers: `userspace/lib/math`
+## 29 Numbers and shapes: `userspace/lib/math`
 
-- **29.1** The place to look first for what everybody expects from a language: what `math.h` has in C, and vectors. It takes and returns `f32` or `f64`, and works in 64 bits. `abs`, `min`, `max` and `clamp` are in Odin itself. A codec that needs a sine of its own, in whole numbers or to the bit, keeps that to itself.
-- **29.2** Compared with 240 bits, `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`, `pow`, `sin`, `cos`, `cbrt`, `hypot` and `sqrt` were less than one unit of the last place off, and the others less than two. Rounding, `mod`, `frexp` and `ldexp` are exact.
+- **29.1** The place to look first for what everybody expects from a language and what games need: what `math.h` has in C, all that raymath has, and shapes, easing, random numbers and noise. `abs`, `min`, `max` and `clamp` are in Odin itself. A codec that needs a sine of its own, in whole numbers or to the bit, keeps that to itself.
+- **29.2** Compared with 240 bits, `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`, `pow`, `sin`, `cos`, `cbrt`, `hypot` and `sqrt` were less than one unit of the last place off for `f64`, and the others less than two. Rounding, `mod`, `frexp` and `ldexp` are exact.
 - **29.3** An angle can have any size: `sin(1e300)` has all its bits too. Infinities, numbers that are none, and -0 give what they give in C.
-- **29.4** A vector is an array, such as `[2]f64`, which Odin adds and scales by itself.
-- **29.5** Nothing is asked of the processor but the four operations and the square root, so a result has the same bits everywhere.
-- **29.6** Left out until something needs them: the inverses of the hyperbolic functions, `erf`, `gamma`, matrices, and random numbers.
+- **29.4** Nothing is asked of the processor but the four operations and the square root, so a result has the same bits everywhere.
+- **29.5** Vectors, matrices and quaternions are types of the language, which adds, scales and multiplies them. So there is no `Vector2Add`: it is `a + b`. In `a * b` it is b that happens first, for matrices and quaternions.
+- **29.6** Angles are in radians and counterclockwise, with y up. On a screen, where y is down, the same numbers turn clockwise. A camera looks along -z, and sees from -1 to 1 on every axis, as in OpenGL.
+- **29.7** Shapes are written once for the plane and for space, so a circle is a sphere and a rectangle a `Box`. `draw.Rect` is something else: whole pixels. What only touches from outside counts as touching. A ray tells its `t` in lengths of its direction, so with a move for a direction, `t <= 1` is within the move.
+- **29.8** `Random` is for games and not for secrets. The same seed gives the same game everywhere.
+- **29.9** An algorithm with a name has it in its comment, with a source that we have read, and with what we do otherwise.
+- **29.10** Left out until something needs them: the inverses of the hyperbolic functions, `erf`, `gamma`, and colors, which belong to `lib:draw`.
 
-```
-sin, cos, tan, asin, acos, atan :: proc(x: $T) -> T // in radians
-sincos  :: proc(x: $T) -> (sine, cosine: T)
-atan2   :: proc(y, x: $T) -> T
-exp, exp2, expm1, log, log2, log10, log1p :: proc(x: $T) -> T
-sqrt, cbrt, sinh, cosh, tanh :: proc(x: $T) -> T
-pow, hypot :: proc(x, y: $T) -> T
-trunc, floor, ceil, round :: proc(x: $T) -> T
-mod, wrap :: proc(x, y: $T) -> T // wrap is from 0 up to y, for x below 0 too
-modf    :: proc(x: $T) -> (whole, fraction: T)
-frexp   :: proc(x: $T) -> (fraction: T, exponent: int)
-ldexp   :: proc(x: $T, n: int) -> T
-is_nan, is_inf, sign_bit :: proc(x: $T) -> bool
-copy_sign :: proc(x, sign: $T) -> T
-lerp    :: proc(a, b: $T, t: $E) -> T // for arrays too
-unlerp  :: proc(a, b, x: $T) -> T
-remap   :: proc(x, from_a, from_b, to_a, to_b: $T) -> T
-radians, degrees :: proc(x: $T) -> T
-dot, distance :: proc(a, b: [$N]$T) -> T
-length  :: proc(v: [$N]$T) -> T
-normalize :: proc(v: [$N]$T) -> [N]T
-cross   :: proc(a, b: [2]$T) -> T // or [3]$T, to [3]T
-rotate  :: proc(v: [2]$T, angle: T) -> [2]T
-project :: proc(v, along: [$N]$T) -> [N]T
-```
+| File | Has |
+|---|---|
+| `math.odin` | `trunc` `floor` `ceil` `round` (of arrays too) `modf` `mod` `wrap` `wrap_between` `frexp` `ldexp` `floor_div` `ceil_div` `gcd` `is_nan` `is_inf` `is_close` `sign` `sign_bit` `copy_sign` `fract` `snap` `lerp` `unlerp` `remap` `smoothstep` `damp` `ping_pong` `radians` `degrees` `angle_difference` `lerp_angle` |
+| `trigonometry.odin` | `sin` `cos` `tan` `sincos` `asin` `acos` `atan` `atan2` |
+| `exponent.odin` | `sqrt` `cbrt` `hypot` `exp` `exp2` `expm1` `log` `log2` `log10` `log1p` `pow` `sinh` `cosh` `tanh` |
+| `vector.odin` | `dot` `cross` `length` `length_squared` `distance` `distance_squared` `normalize` `clamp_length` `min_each` `max_each` `clamp_each` `abs_each` `rotate` `angle_of` `from_angle` `angle_between` `perpendicular` `project` `reject` `reflect` `refract` `orthonormalize` `move_towards` |
+| `matrix.odin` | `transpose` `trace` `determinant` `inverse` `translation` `scaling` `rotation` `rotation_x` `rotation_y` `rotation_z` `compose` `decompose` `transform` `look_at` `frustum` `perspective` `orthographic` `project_point` `unproject_point` |
+| `quaternion.odin` | `quaternion_from_axis` `quaternion_to_axis` `quaternion_from_euler` `quaternion_to_euler` `quaternion_from_matrix` `quaternion_from_axes` `quaternion_between` `nlerp` `slerp` |
+| `curve.odin` | `bezier` `hermite` `catmull_rom` `b_spline` `ease_in` `ease_out` `ease_in_out` |
+| `shape.odin` | `box_around` `box_center` `box_size` `box_grow` `box_union` `box_intersection`, `nearest_in_box` `nearest_on_segment` `nearest_in_triangle` `nearest_of_segments` `barycentric` `plane_through` `plane_distance` `line_side`, `box_contains` `sphere_contains` `triangle_contains` `polygon_contains`, `box_touches_box` `box_touches_sphere` `box_touches_segment` `sphere_touches_sphere` `sphere_touches_segment` `sphere_touches_triangle` `lines_cross` `segments_cross`, `ray_plane` `ray_sphere` `ray_box` `ray_triangle` `ray_segment` `sweep_box`, `frustum_planes` `frustum_touches_box` `frustum_touches_sphere` |
+| `random.odin` | `random_next` `random_int` `random_unit` `random_float` `random_chance` `random_normal` `random_direction_2` `random_direction_3` `random_pick` `random_shuffle` `noise` |

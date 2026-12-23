@@ -27,7 +27,7 @@ All it takes to write a program for Ragnarök, on one page. Together with [abi.m
 - **2.5** All that comes from files or other programs can be wrong. Check a size before using it, add only what cannot overflow, and give each loop an end. Say what is wrong in the window and go on.
 - **2.6** Use tabs. The build runs with `-strict-style`, which refuses such things as a semicolon that is not needed. `-vet` looks only at the packages in `kernel/` and `userspace/` of the repository, so nobody tells you of unused names in your own.
 - **2.7** Never spin. Draw when something has changed, then `app.wait()`.
-- **2.8** Look for a function in `lib:math` first (Services 29): `sin`, `atan2`, `sqrt`, `pow`, `floor`, `lerp`, `length` and the others that every language has.
+- **2.8** Look for a function in `lib:math` first (Services 29): `sin`, `atan2`, `sqrt`, `pow`, `floor`, `lerp`, `length`, boxes that touch, easing, random numbers and most else that a game needs.
 
 ## 3 A whole program
 
