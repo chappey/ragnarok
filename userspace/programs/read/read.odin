@@ -1,420 +1,543 @@
-// Shows a text, a Markdown file or an EPUB book to read: wrapped at a comfortable width, page by page, with its
-// headings at the side and a search. It has that one file, which it cannot change.
-// Try: run --file /a.epub read
+/*
+Shows a PDF, a Markdown file, a plain text or an EPUB book to read. It follows the file: a new version takes the place
+of the old one at the same place, so it can stand beside whatever writes it. It cannot change anything. Services 50
+Try: run --file /a.pdf read
+
+  read.odin      the keys, the mouse, and following the file
+  move.odin      where in the document the window is
+  view.odin      the window
+  picker.odin    the files of a folder
+  document.odin  what is shown, and loading it
+  pages.odin     pages of a PDF
+  flow.odin      lines of all others, made of the blocks of book.odin
+  type.odin      their letters
+  search.odin    the search, and what is selected
+*/
 package read
 
 import "lib:app"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
-import "lib:pattern"
 import "lib:ui"
 
-// Our choices. A long novel has 3 MiB
-TEXT_BYTES   :: 8 << 20
-BLOCKS_MOST  :: 256 * 1024
-SPANS_MOST   :: 256 * 1024
-OUTLINE_MOST :: 4096
-WHEEL_LINES  :: 3
-SEARCH_US    :: u64(2_000_000)
-
-INDEX_MOST :: (TEXT_BYTES + (int(GAP_CHAPTER) + 1) * BLOCKS_MOST) / INDEX_LINES + 2 // for all lines there can be
+// Our choices
+LINE_PIXELS :: 60 // of a key, or a step of the wheel
+FRAME_US    :: u64(16_000)
+SETTLE_US   :: u64(40_000) // after a change of the file, for more of them
+AGAIN_US    :: u64(500_000) // until a file that is not there, or not whole, is looked for again
+AGAIN_MOST  :: 20
+NOTE_US     :: u64(1_500_000)
+CLICK_REACH :: 3 // pixels that the mouse may move in a click
 
 Focus :: enum u8 {
 	Text,
 	Outline,
 	Search, // it is being typed
+	Number,
 }
 
-g_book: Book
-g_name: string // of the file
-g_refused: ui.Phrase // why nothing is shown
-g_unread: bool // the disk failed before the end of the file
-
-g_outline: [OUTLINE_MOST]u32 // blocks
-g_outline_list: ui.List
-g_outline_open: bool
-g_focus: Focus
-
-g_index: [INDEX_MOST]Walk
-g_lines: int // of the whole book
-g_width: int // the columns that it is wrapped at; 0: not yet
-g_rows := 1 // that a page has
-g_top: int // the line at the top
-g_place: Walk // where the reader is: this stays when the lines change
-
-g_field: ui.Field
-g_message: string // until the next key
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
-g_marking: bool // what the pattern matches is marked
-g_found: [2]int // the match that was gone to
-
-g_epub: Epub
-g_markdown: Markdown
 g_ui: ui.Context
+g_name: string // of the file
+g_path: [ipc.PATH_BYTES_MOST]u8 // in what we were given
+g_path_count: int
+g_focus: Focus
+g_outline_open: bool
+g_outline_list: ui.List
+g_field: ui.Field
+g_search_from: Place // where it was begun
+g_message: string // until the next key
+g_note: string // for a moment
+g_note_until: u64
+g_failed: bool // the newest version of the file cannot be shown
+g_dark: bool // turned from light to dark
+g_control, g_shift: bool
+
+g_seen: u64 // of the changes of the file
+g_reload_us: u64 // when to look at it again; 0: no need
+g_tries: int
+
+g_press: struct {
+	at:       [2]int,
+	is_click: bool, // it has not moved yet
+}
+
+// Events that came while a page was drawn, and that have to wait for its end
+g_waiting: [32]struct {
+	event: ipc.Event,
+	key:   keys.Key,
+}
+g_waiting_count: int
+g_drawn_us: u64
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "read")
-	ui.phrase_add(&g_refused, "Loading")
-	view_draw()
-	book_load()
+	g_found.unit = -1
+	if app.g_folder_count == 0 {
+		wrong_set("Start it with a file: read <file>")
+	} else {
+		note_set("")
+		wrong_set("Loading")
+		view_draw()
+		begin()
+	}
+	due := true
 	for {
-		stale, idle := false, true
+		idle := true
+		for _ in 0 ..< g_waiting_count { // it can only get less here
+			w := g_waiting[0]
+			copy(g_waiting[:], g_waiting[1:g_waiting_count])
+			g_waiting_count -= 1
+			due |= event_take(w.event, w.key)
+		}
 		for event, key in app.next() {
 			idle = false
-			stale |= ui.event(&g_ui, event)
-			if key != 0 {
-				stale = true
-				key_take(key)
-			}
-			if event.kind == .Button {
-				view_draw()
-			}
+			due |= event_take(event, key)
 		}
-		if stale || idle { // waking for nothing may mean a new size
+		now := ipc.now_us()
+		due |= reload_look(now) | glide_step(now) | search_step()
+		if g_note != "" && now >= g_note_until {
+			g_note, due = "", true
+		}
+		if due || idle { // waking for nothing may mean a new size
 			view_draw()
+			due = false
 		}
-		app.wait()
+		if !g_seeking.is_on && g_glide_us == 0 {
+			if tiles_step() || sheets_step() {
+				due = true
+				continue
+			}
+		} else {
+			due = true
+			if g_seeking.is_on {
+				continue
+			}
+		}
+		until := max(u64)
+		if g_glide_us != 0 {
+			until = now + FRAME_US
+		}
+		if g_reload_us != 0 {
+			until = min(until, g_reload_us)
+		}
+		if g_note != "" {
+			until = min(until, g_note_until)
+		}
+		app.wait(until if until != max(u64) else 0)
 	}
 }
 
-// -- Loading --
-
-refuse :: proc "contextless" (parts: ..string) {
-	g_refused.count = 0
-	ui.phrase_add(&g_refused, ..parts)
-}
-
-book_load :: proc "contextless" () {
-	if app.g_folder_count == 0 {
-		refuse("Start it with a file: read <file>")
+// Opens what we were given: a file, or the list of a folder.
+@(private = "file")
+begin :: proc "contextless" () {
+	folder := &app.g_folders[0]
+	if error := ipc.fs_call(&folder.files, .Open); error != .None {
+		wrong_set(ipc.fs_error_text(error))
 		return
 	}
-	file := &app.g_folders[0]
-	g_name = string(file.root[:file.root_count])
-	for i := len(g_name) - 1; i >= 0; i -= 1 {
-		if g_name[i] == '/' {
-			g_name = g_name[i + 1:]
-			break
+	if folder.channel.is_directory {
+		g_picks = true
+		picker_read()
+		return
+	}
+	g_name = name_of(string(folder.root[:folder.root_count]))
+	file_open("")
+}
+
+name_of :: proc "contextless" (path: string) -> string {
+	for i := len(path) - 1; i >= 0; i -= 1 {
+		if path[i] == '/' {
+			return path[i + 1:]
 		}
+	}
+	return path
+}
+
+// Shows another file, from its start.
+file_open :: proc "contextless" (path: string) {
+	g_path_count = copy(g_path[:], path)
+	if path != "" {
+		g_name = name_of(string(g_path[:g_path_count]))
 	}
 	ipc.window_title(g_name)
-	if error := ipc.fs_call(&file.files, .Open); error != .None {
-		refuse(ipc.fs_error_text(error))
+	document_drop(document())
+	places_forget()
+	g_failed, g_outline_open, g_focus = false, false, .Text
+	files := &app.g_folders[0].files
+	g_seen = ipc.fs_watch(files)
+	g_reload_us = 0
+	d := document()
+	if !document_load(d, files, string(g_path[:g_path_count]), g_name) {
+		text := g_wrong
+		document_drop(d)
+		g_wrong = text
 		return
 	}
-	if file.channel.is_directory {
-		refuse("This is a folder, and not a file")
-		return
-	}
-	size := file.channel.size
-	b := &g_book
-	b.text = ipc.memory_new(TEXT_BYTES)[:TEXT_BYTES]
-	b.blocks = ([^]Block)(ipc.memory_new(BLOCKS_MOST * size_of(Block)))[:BLOCKS_MOST]
-	b.spans = ([^]Span)(ipc.memory_new(SPANS_MOST * size_of(Span)))[:SPANS_MOST]
-
-	start, _ := ipc.fs_read(&file.files, 0, 4)
-	if fmt.ends_fold(g_name, ".epub") || begins(string(start), "PK\x03\x04") {
-		memory := ipc.memory_new(EPUB_BYTES)
-		error := epub_read(&g_epub, b, size, file_read, &file.files, memory[:EPUB_BYTES], loading_check)
-		ipc.memory_free(memory, EPUB_BYTES)
-		if error != nil {
-			refuse("Cannot open the book: ", error_text(error))
-			return
-		}
-		if b.title_count > 0 {
-			ipc.window_title(string(b.title[:b.title_count]))
-		}
-	} else if !text_load(&file.files, size) {
-		return
-	}
-	if b.block_count == 0 {
-		refuse("There is no text in it" if b.missing + b.damaged == 0 else "Nothing in this book can be read")
-		return
-	}
-	g_refused.count = 0
-	for block, i in b.blocks[:b.block_count] {
-		if (block.kind == .Heading || block.opens_chapter) && g_outline_list.count < OUTLINE_MOST {
-			g_outline[g_outline_list.count] = u32(i)
-			g_outline_list.count += 1
-		}
+	g_outline_list = {count = d.outline_count}
+	if title := string(d.flow.title[:d.flow.title_count]); title != "" {
+		ipc.window_title(title)
 	}
 }
 
-// Plain text or Markdown. One byte more than has room shows whether there is more.
-text_load :: proc "contextless" (files: ^ipc.Files, size: u64) -> bool {
-	bytes := int(min(size, TEXT_BYTES)) + 1
-	memory := ipc.memory_new(bytes)
-	defer ipc.memory_free(memory, bytes)
-	count, error := ipc.fs_load(files, memory[:bytes])
-	if error != .None && count == 0 {
-		refuse(ipc.fs_error_text(error))
+// -- Following the file --
+
+// Loads the new version into the other document. What is shown stays until that is ready, and if it cannot be read.
+@(private = "file")
+reload_look :: proc "contextless" (now: u64) -> (shows: bool) {
+	if g_name == "" {
+		if g_picks && ipc.fs_changed(&app.g_folders[0].files, &g_seen) {
+			picker_read()
+			return true
+		}
 		return false
 	}
-	g_unread = error != .None
-	text := string(memory[:min(count, TEXT_BYTES)])
-	switch {
-	case begins(text, "\xFE\xFF"), begins(text, "\xFF\xFE"):
-		refuse("This text is in UTF-16, which is not known here")
-		return false
-	case ipc.has(text, 0):
-		refuse("This is no text")
+	files := &app.g_folders[0].files
+	if ipc.fs_changed(files, &g_seen) {
+		g_reload_us, g_tries = now + SETTLE_US, 0
+	}
+	if g_reload_us == 0 || now < g_reload_us {
 		return false
 	}
-	text = newlines_unify(memory[:len(text)])
-	if fmt.ends_fold(g_name, ".md") || fmt.ends_fold(g_name, ".markdown") {
-		markdown_read(&g_markdown, &g_book, text)
-	} else {
-		plain_read(&g_book, text)
+	g_reload_us = 0
+	return reload(false)
+}
+
+reload :: proc "contextless" (wished: bool) -> bool {
+	old := document()
+	if old.form == .None {
+		file_open(string(g_path[:g_path_count]))
+		return true
 	}
-	g_book.is_cut ||= count > TEXT_BYTES
+	new := &g_documents[1 - g_shown]
+	text := g_wrong
+	ok := document_load(new, &app.g_folders[0].files, string(g_path[:g_path_count]), g_name)
+	if !ok || new.is_cut && !old.is_cut {
+		document_drop(new)
+		g_wrong = text
+		// Whoever writes it may not be done
+		if g_tries < AGAIN_MOST {
+			g_tries += 1
+			g_reload_us = ipc.now_us() + AGAIN_US
+		}
+		was := g_failed
+		g_failed = true
+		return !was || wished
+	}
+	was := g_failed
+	g_failed = false
+	if new.mark == old.mark {
+		document_drop(new)
+		if wished {
+			note_set("nothing new")
+		}
+		return was || wished
+	}
+	new_place := place_moved(old, new, g_place) if new.form == old.form else Place{}
+	for &p in g_past[:g_past_count] {
+		p = place_moved(old, new, p) if new.form == old.form else Place{}
+	}
+	g_shown = 1 - g_shown
+	document_drop(old)
+	selection_clear()
+	g_seeking.is_on = false
+	g_found.unit = -1
+	g_outline_list.count = new.outline_count
+	if new.outline_count == 0 {
+		g_outline_open = false
+		g_focus = .Text if g_focus == .Outline else g_focus
+	}
+	place_keep(new_place)
+	note_set("reloaded")
 	return true
 }
 
-file_read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool {
-	for done := 0; done < len(into); {
-		data, error := ipc.fs_read((^ipc.Files)(user_ptr), offset + u64(done), min(len(into) - done, ipc.FILE_BYTES))
-		if error != .None || len(data) == 0 {
-			return false
-		}
-		done += copy(into[done:], data)
-	}
-	return true
+note_set :: proc "contextless" (text: string) {
+	g_note, g_note_until = text, ipc.now_us() + NOTE_US
 }
 
-// Between two chapters, so that the window can be closed meanwhile.
+// -- While something takes long --
+
+// Between two chapters of a book, so that the window can be closed meanwhile.
 loading_check :: proc "contextless" () {
-	for _, key in app.next() {
-		if key == 'q' || key == keys.ESCAPE {
+	for event, key in app.next() {
+		if key == 'q' {
 			ipc.exit()
 		}
+		waiting_add(event, key)
 	}
 }
 
-// -- Moving --
-
-// Wraps the text anew if it has another width now. The line where the reader is stays at the top.
-lines_settle :: proc "contextless" (width, rows: int) {
-	g_rows = max(rows, 1)
-	if width != g_width {
-		g_width = width
-		g_lines = lines_count(&g_book, width, g_index[:])
-	} else if g_top <= top_most() && line_walk(&g_book, g_width, g_index[:], g_top) == g_place {
-		return
-	}
-	g_top = clamp(line_find(&g_book, g_width, g_index[:], g_lines, g_place), 0, top_most())
-}
-
-top_most :: proc "contextless" () -> int {
-	return max(g_lines - g_rows, 0)
-}
-
-top_set :: proc "contextless" (line: int) {
-	if g_width > 0 && g_lines > 0 {
-		g_top = clamp(line, 0, top_most())
-		g_place = line_walk(&g_book, g_width, g_index[:], g_top)
+@(private = "file")
+waiting_add :: proc "contextless" (event: ipc.Event, key: keys.Key) {
+	if g_waiting_count < len(g_waiting) {
+		g_waiting[g_waiting_count] = {event, key}
+		g_waiting_count += 1
 	}
 }
 
-// Shows a place in the text: at the top, or somewhere in sight.
-place_show :: proc "contextless" (block, at: int, on_top: bool) {
-	if g_width == 0 {
-		return
-	}
-	line := line_find(&g_book, g_width, g_index[:], g_lines, {u32(block), u32(g_book.blocks[block].gap), u32(at)})
-	if on_top {
-		top_set(line)
-	} else if line < g_top || line >= g_top + g_rows {
-		top_set(line - g_rows / 3)
-	}
-}
-
-// The last heading that is not below the first line with text, or -1
-outline_now :: proc "contextless" () -> int {
-	block := g_place.block
-	low, high := 0, g_outline_list.count
-	for low < high {
-		middle := (low + high) / 2
-		if g_outline[middle] <= block {
-			low = middle + 1
+// While a page is drawn the window can still be moved over what is there. All that needs the PDF has to wait, and
+// ends the drawing. True for that.
+meanwhile :: proc "contextless" (user_ptr: rawptr) -> bool {
+	now := ipc.now_us()
+	due := false
+	for event, key in app.next() {
+		is_move := key != 0 && g_focus == .Text && key_moves(key)
+		if g_waiting_count == 0 && (is_move || event.kind == .Wheel && !g_control || event.kind == .Motion && !g_selecting) {
+			due |= event_take(event, key)
 		} else {
-			high = middle
+			waiting_add(event, key)
 		}
 	}
-	return low - 1
-}
-
-outline_go :: proc "contextless" (index: int) {
-	if index >= 0 && index < g_outline_list.count {
-		block := int(g_outline[index])
-		place_show(block, int(g_book.blocks[block].first), on_top = true)
+	if now >= g_drawn_us + FRAME_US {
+		due |= glide_step(now)
+		if due {
+			view_draw()
+			g_drawn_us = ipc.now_us()
+		}
 	}
+	return g_waiting_count > 0 || !drawing_is_wanted()
 }
 
-// The headings go away if they stand in the place of the text.
-heading_choose :: proc "contextless" () {
-	outline_go(g_outline_list.picked)
-	g_focus = .Text
-	g_outline_open &&= outline_is_beside()
+// -- Keys and the mouse --
+
+event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool) {
+	#partial switch event.kind {
+	case .Key:
+		switch event.code {
+		case 0xE0, 0xE4: g_control = event.down // HID Usage Tables, 10
+		case 0xE1, 0xE5: g_shift = event.down
+		}
+	case .Blur: g_control, g_shift, g_selecting = false, false, false
+	}
+	due = ui.event(&g_ui, event)
+	at := [2]int{int(event.x), int(event.y)}
+	is_shown := document().form != .None && !is_picking()
+	#partial switch event.kind {
+	case .Button:
+		if is_shown {
+			mouse_take(event.code, event.down, at)
+		}
+		view_draw() // or a second click could take the place of the first
+	case .Motion:
+		if !is_shown {
+			break
+		}
+		if g_press.is_click && max(abs(at.x - g_press.at.x), abs(at.y - g_press.at.y)) > CLICK_REACH {
+			g_press.is_click = false
+			g_selecting = true
+		}
+		if g_selecting {
+			g_caret = caret_at(at)
+			due = true
+		} else {
+			due |= hover_look(at)
+		}
+	case .Wheel:
+		if is_shown && draw_contains_area(g_ui.pointer) {
+			if g_control {
+				zoom_step(1 if event.y > 0 else -1, g_ui.pointer.y - g_area.y)
+			} else {
+				scroll(-int(event.y) * LINE_PIXELS)
+			}
+			g_ui.wheel = 0
+		}
+	}
+	if key != 0 {
+		key_take(key)
+		due = true
+	}
+	return
 }
 
-outline_toggle :: proc "contextless" () {
-	if g_outline_list.count == 0 {
-		g_message = "There are no headings"
+@(private = "file")
+mouse_take :: proc "contextless" (button: u8, down: bool, at: [2]int) {
+	if button != 1 {
 		return
 	}
-	g_outline_open = !g_outline_open
-	g_focus = .Outline if g_outline_open else .Text
-	g_outline_list.picked = max(outline_now(), 0)
+	if down {
+		if draw_contains_area(at) {
+			g_message = ""
+			g_focus = .Text
+			g_press.at, g_press.is_click = at, true
+			g_anchor = caret_at(at)
+			g_caret = g_anchor
+		}
+		return
+	}
+	if g_press.is_click {
+		if target, uri, ok := link_at(at); ok {
+			#partial switch target.kind {
+			case .Page: jump(target_place(target))
+			case .Uri:
+				g_link_count = copy(g_link[:], uri)
+				g_message = string(g_link[:g_link_count])
+			case:       g_message = "That link leads out of the file"
+			}
+		}
+	}
+	g_press.is_click, g_selecting = false, false
 }
 
-// -- Keys --
+// Those that only move, and so can be taken at any time.
+key_moves :: proc "contextless" (key: keys.Key) -> bool {
+	page := max(g_area.h - LINE_PIXELS / 2, LINE_PIXELS)
+	switch key {
+	case 'j', keys.DOWN:                   scroll(LINE_PIXELS)
+	case 'k', keys.UP:                     scroll(-LINE_PIXELS)
+	case 'h', keys.LEFT:                   pan(-LINE_PIXELS)
+	case 'l', keys.RIGHT:                  pan(LINE_PIXELS)
+	case ' ':                              scroll(-page if g_shift else page)
+	case keys.PAGE_DOWN:                   scroll(page)
+	case keys.PAGE_UP, keys.SHIFT | ' ':   scroll(-page)
+	case keys.CONTROL | 'd':               scroll(page / 2)
+	case keys.CONTROL | 'u':               scroll(-page / 2)
+	case:                                  return false
+	}
+	return true
+}
 
 key_take :: proc "contextless" (key: keys.Key) {
 	g_message = ""
-	switch g_focus {
-	case .Search:
+	if is_picking() {
+		picker_key(key)
+		return
+	}
+	if document().form == .None {
 		switch key {
-		case '\n':
-			g_focus = .Text
-			search_begin()
-		case keys.ESCAPE: g_focus = .Text
-		case:             ui.field_key(&g_field, key)
+		case 'q', keys.ESCAPE: ipc.exit()
+		case 'r':              reload(true)
+		case 'o':              picker_show()
 		}
+		return
+	}
+	switch g_focus {
+	case .Search, .Number:
+		prompt_key(key)
 		return
 	case .Outline:
 		if ui.list_key(&g_outline_list, key) {
 			return
 		}
 		switch key {
-		case '\n', 'l', keys.RIGHT:
-			heading_choose()
+		case '\n':
+			outline_choose()
 			return
-		case keys.ESCAPE, 'h', keys.LEFT:
+		case keys.ESCAPE:
 			outline_toggle()
 			return
 		}
 	case .Text:
 	}
+	if g_outline_open && !outline_is_beside() && key != keys.TAB && key != 'q' {
+		g_outline_open, g_focus = false, .Text // it hides what the key is about
+	}
+	if key_moves(key) {
+		return
+	}
 	switch key {
-	case 'q', keys.ESCAPE: ipc.exit()
-	case 't':              outline_toggle()
-	case keys.TAB:
-		if g_outline_open && outline_is_beside() {
-			g_focus = .Text if g_focus == .Outline else .Outline
-		}
-	case 'j', keys.DOWN:                                      top_set(g_top + 1)
-	case 'k', keys.UP:                                        top_set(g_top - 1)
-	case ' ', 'l', keys.RIGHT, keys.PAGE_DOWN:                top_set(g_top + g_rows)
-	case 'h', keys.LEFT, keys.PAGE_UP, keys.BACKSPACE:        top_set(g_top - g_rows)
-	case keys.CONTROL | 'd':                                  top_set(g_top + max(g_rows / 2, 1))
-	case keys.CONTROL | 'u':                                  top_set(g_top - max(g_rows / 2, 1))
-	case 'g', keys.HOME:                                      top_set(0)
-	case 'G', keys.END:                                       top_set(top_most())
-	case ']':                                                 outline_go(outline_now() + 1)
-	case '[':
-		now := outline_now()
-		if now >= 0 && g_place.block == g_outline[now] {
-			now -= 1
-		}
-		outline_go(max(now, 0))
+	case 'g', keys.HOME:                             jump({})
+	case 'G', keys.END:                              jump(place_last())
+	case '+', '=':                                   zoom_step(1, 0)
+	case '-':                                        zoom_step(-1, 0)
+	case '0':                                        zoom_set(.None, 100, 0)
+	case 's':                                        zoom_set(.Width, 100, 0)
+	case 'a':                                        zoom_set(.Page, 100, 0)
+	case 'i':                                        g_dark = !g_dark
+	case 'r':                                        reload(true)
+	case 'o':                                        picker_show()
+	case 'n':                                        search(true, g_place)
+	case 'N':                                        search(false, g_place)
+	case keys.TAB:                                   outline_toggle()
+	case '[', keys.BACKSPACE, keys.ALT | keys.LEFT:  past_go(-1)
+	case ']', keys.ALT | keys.RIGHT:                 past_go(1)
+	case keys.CONTROL | 'c':                         selection_copy()
 	case '/':
-		g_focus = .Search
-		g_field.count = 0
-	case 'n': search(true)
-	case 'N': search(false)
+		g_focus, g_field.count, g_search_from = .Search, 0, g_place
+	case ':':
+		g_focus, g_field.count = .Number, 0
+	case keys.ESCAPE:
+		switch {
+		case g_marking:
+			g_marking, g_seeking.is_on = false, false
+		case g_anchor != g_caret: selection_clear()
+		case:                     quit()
+		}
+	case 'q': quit()
 	}
 }
 
-// -- The search --
-
-// Without a capital letter in it, all letters are alike.
-search_begin :: proc "contextless" () {
-	text := ui.field_text(&g_field)
-	g_marking = false
-	if text == "" {
+@(private = "file")
+quit :: proc "contextless" () {
+	if g_picks {
+		picker_show()
 		return
 	}
-	exact, escaped := false, false
-	for i in 0 ..< len(text) {
-		exact ||= !escaped && text[i] >= 'A' && text[i] <= 'Z'
-		escaped = !escaped && text[i] == '\\'
-	}
-	if error := pattern.compile(&g_pattern, text, any_case = !exact); error != .None {
-		g_message = pattern.error_text(error)
-		return
-	}
-	g_marking, g_found = true, -1
-	search(true)
+	ipc.exit()
 }
 
-// Goes to the next match behind the last one, if that is in sight, or else from the top of the page. Then on from the
-// other end. A match is never in two blocks.
-search :: proc "contextless" (forward: bool) {
-	if !g_marking {
-		g_message = "There is nothing to look for: / begins a search"
-		return
-	}
-	b := &g_book
-	if g_width == 0 || b.block_count == 0 {
-		return
-	}
-	block, from := int(g_place.block), max(int(g_place.at), int(b.blocks[g_place.block].first))
-	if found := block_of(g_found[0]); g_found[0] >= 0 {
-		line := line_find(b, g_width, g_index[:], g_lines, {u32(found), u32(b.blocks[found].gap), u32(g_found[0])})
-		if line >= g_top && line < g_top + g_rows {
-			block, from = found, max(g_found[1], g_found[0] + 1) if forward else g_found[0]
-		}
-	}
-	until := ipc.now_us() + SEARCH_US
-	for step in 0 ..= b.block_count { // the first block twice: for what is on its other side
-		if ipc.now_us() > until {
-			g_message = "That takes too long"
-			return
-		}
-		at := (block + step if forward else block - step + b.block_count) % b.block_count
-		first, end := int(b.blocks[at].first), int(b.blocks[at].end)
-		low, high := first, end // where a match may begin
-		if step == 0 && forward {
-			low = clamp(from, first, end)
-		} else if step == 0 {
-			high = from - 1
-		}
-		text := b.text[first:end]
-		found: [2]int = -1
-		for next := low - first; ipc.now_us() <= until; {
-			match := pattern.find(&g_pattern, &g_machine, text, next) or_break
-			if first + int(match[0]) > high {
-				break
+@(private = "file")
+prompt_key :: proc "contextless" (key: keys.Key) {
+	switch key {
+	case '\n':
+		if g_focus == .Number {
+			if number, ok := number_read(ui.field_text(&g_field)); ok && number > 0 {
+				jump(place_of_page(number - 1))
+			} else {
+				g_message = "That is not the number of a page"
 			}
-			next = pattern.after(text, match)
-			if match[1] > match[0] { // an empty one shows nothing
-				found = {first + int(match[0]), first + int(match[1])}
-				if forward {
-					break
-				}
-			}
-		}
-		if found[0] >= 0 {
-			g_found = found
-			place_show(at, found[0], on_top = false)
-			return
-		}
-	}
-	g_message = "Not found"
-}
-
-block_of :: proc "contextless" (at: int) -> int {
-	low, high := 0, max(g_book.block_count - 1, 0)
-	for low < high {
-		middle := (low + high + 1) / 2
-		if int(g_book.blocks[middle].first) > at {
-			high = middle - 1
 		} else {
-			low = middle
+			past_add(g_search_from)
+		}
+		g_focus = .Text
+	case keys.ESCAPE:
+		if g_focus == .Search {
+			g_marking, g_seeking.is_on = false, false
+			place_show(g_search_from)
+		}
+		g_focus = .Text
+	case:
+		if ui.field_key(&g_field, key) && g_focus == .Search {
+			place := g_search_from
+			if !search_begin(place) {
+				place_show(place)
+			}
 		}
 	}
-	return low
+}
+
+@(private = "file")
+number_read :: proc "contextless" (text: string) -> (number: int, ok: bool) {
+	for i in 0 ..< len(text) {
+		digit := int(text[i]) - '0'
+		if digit < 0 || digit > 9 || number > 1 << 30 {
+			return 0, false
+		}
+		number = number * 10 + digit
+	}
+	return number, len(text) > 0
+}
+
+outline_toggle :: proc "contextless" () {
+	d := document()
+	if d.outline_count == 0 {
+		g_message = "There is no table of contents"
+		return
+	}
+	g_outline_open = !g_outline_open
+	g_focus = .Outline if g_outline_open else .Text
+	g_outline_list.picked = max(outline_at(d, g_place), 0)
+}
+
+// The contents go away if they stand in the place of the text.
+outline_choose :: proc "contextless" () {
+	d := document()
+	if e := d.outline[g_outline_list.picked]; e.place.unit >= 0 {
+		if !outline_is_beside() {
+			g_outline_open, g_focus = false, .Text
+		}
+		jump(e.place)
+	} else {
+		g_message = "That leads to no page"
+	}
 }

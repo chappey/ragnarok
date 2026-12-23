@@ -417,6 +417,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "diskuse":  app_open(.Diskuse)
 		case "sketch":   app_open(.Sketch)
 		case "view":     app_open(.View)
+		case "read":     app_open(.Read)
 		case "record":
 			if g_capture.shared == nil {
 				app_open(.Record)

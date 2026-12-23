@@ -113,7 +113,7 @@ break_put :: proc "contextless" (b: ^Book) {
 
 // Takes the next character of a block, and begins that with the first one that can be seen. Any run of spaces is one,
 // unless they are kept.
-char_put :: proc "contextless" (b: ^Book, c: rune, style: Style = {}) {
+letter_put :: proc "contextless" (b: ^Book, c: rune, style: Style = {}) {
 	c := c
 	switch c {
 	case '\n':
@@ -142,9 +142,9 @@ char_put :: proc "contextless" (b: ^Book, c: rune, style: Style = {}) {
 	if cells := b.cells; cells > 0 && !b.is_cut {
 		b.cells = 0
 		for _ in 0 ..< cells {
-			char_put(b, ' ')
-			char_put(b, CELL_SIGN)
-			char_put(b, ' ')
+			letter_put(b, ' ')
+			letter_put(b, CELL_SIGN)
+			letter_put(b, ' ')
 		}
 	}
 	breaks := b.breaks if b.keeps_spaces else min(b.breaks, 2)
@@ -193,173 +193,6 @@ title_put :: proc "contextless" (b: ^Book, c: rune) {
 	}
 }
 
-// -- Lines --
-
-INDEX_LINES :: 64 // our choice: from one place that is remembered to the next
-
-// Where a line begins. In the order of the lines, each is above the one before it: by block, then gap, then at.
-Walk :: struct {
-	block, gap, at: u32,
-}
-
-Line :: struct {
-	block:      int,
-	first, end: int, // of the text
-	kind:       enum u8 {Text, Gap, Rule},
-	is_first:   bool, // of its block
-}
-
-walk_is_after :: proc "contextless" (a, b: Walk) -> bool {
-	if a.block != b.block {
-		return a.block > b.block
-	}
-	return a.gap > b.gap if a.gap != b.gap else a.at > b.at
-}
-
-// The columns in front of a block. In a very narrow window they give way to the text.
-left_of :: proc "contextless" (block: ^Block, width: int) -> int {
-	return min(int(block.left), width / 3)
-}
-
-// The columns that every line of a block but the first is moved in further
-hang_of :: proc "contextless" (block: ^Block, width: int) -> int {
-	return 2 if block.kind == .Row && width >= 16 else 0
-}
-
-// Takes the next line for a text of that width, and moves on to the one behind it. False at the end of the book.
-line_next :: proc "contextless" (b: ^Book, w: ^Walk, width: int) -> (line: Line, ok: bool) {
-	if int(w.block) >= b.block_count {
-		return
-	}
-	block := &b.blocks[w.block]
-	line = {block = int(w.block), kind = .Gap}
-	if w.gap < u32(block.gap) {
-		w.gap += 1
-		w.at = block.first
-		return line, true
-	}
-	w.at = max(w.at, block.first)
-	line.first, line.end, line.is_first = int(w.at), int(w.at), w.at == block.first
-	next := int(block.end)
-	if line.kind = .Rule; block.kind != .Rule {
-		line.kind = .Text
-		room := width - left_of(block, width) - (0 if line.is_first else hang_of(block, width))
-		line.end, next = line_wrap(b.text[:block.end], int(w.at), max(room, 1), whole_words = block.kind != .Code)
-	}
-	w.at = u32(next)
-	if next >= int(block.end) {
-		w^ = {block = w.block + 1}
-	}
-	return line, true
-}
-
-// Ends a line behind the last word that has room, and says where the next begins. Only spaces and a '\n' are ever
-// between the two. A word that is longer than the line is broken.
-line_wrap :: proc "contextless" (text: []u8, from, room: int, whole_words: bool) -> (end, next: int) {
-	columns := 0
-	seen := false // something but spaces
-	fit_end, fit_next := -1, -1
-	for at := from; at < len(text); {
-		c := text[at]
-		if c == '\n' {
-			return at, at + 1
-		}
-		if c == ' ' && whole_words {
-			first := at
-			for at < len(text) && text[at] == ' ' {
-				at += 1
-				columns += 1
-			}
-			if seen {
-				fit_end, fit_next = first, at
-				if at < len(text) && text[at] == '\n' {
-					return first, at + 1
-				}
-			}
-			if columns > room {
-				return first, at
-			}
-			continue
-		}
-		if columns >= room {
-			if fit_end > from {
-				return fit_end, fit_next
-			}
-			return at, at
-		}
-		first := at
-		at += 1
-		for at < len(text) && text[at] & 0xC0 == 0x80 {
-			at += 1
-		}
-		columns += 1
-		seen = true
-		// Behind a dash between two words
-		if whole_words && first > from && at < len(text) && dash_ends(text[from:at]) && text[at] != ' ' && text[at] != '\n' {
-			fit_end, fit_next = at, at
-		}
-	}
-	return len(text), len(text)
-}
-
-@(private = "file")
-dash_ends :: proc "contextless" (text: []u8) -> bool {
-	n := len(text)
-	if text[n - 1] == '-' {
-		before := fmt.lower(text[n - 2])
-		return (before >= 'a' && before <= 'z') || before >= 0x80
-	}
-	return n > 3 && text[n - 3] == 0xE2 && text[n - 2] == 0x80 && (text[n - 1] == 0x93 || text[n - 1] == 0x94) // – and —
-}
-
-// Goes through all lines, and leaves in `index` where every INDEX_LINES-th begins.
-lines_count :: proc "contextless" (b: ^Book, width: int, index: []Walk) -> (count: int) {
-	w: Walk
-	for {
-		if count % INDEX_LINES == 0 {
-			if count / INDEX_LINES == len(index) {
-				return
-			}
-			index[count / INDEX_LINES] = w
-		}
-		if _, ok := line_next(b, &w, width); !ok {
-			return
-		}
-		count += 1
-	}
-}
-
-line_walk :: proc "contextless" (b: ^Book, width: int, index: []Walk, line: int) -> Walk {
-	w := index[line / INDEX_LINES]
-	for _ in 0 ..< line % INDEX_LINES {
-		line_next(b, &w, width)
-	}
-	return w
-}
-
-// The line that a place is in, also if it was the start of one with another width.
-line_find :: proc "contextless" (b: ^Book, width: int, index: []Walk, count: int, place: Walk) -> int {
-	low, high := 0, max((count - 1) / INDEX_LINES, 0) // the last one that is not behind the place
-	for low < high {
-		middle := (low + high + 1) / 2
-		if walk_is_after(index[middle], place) {
-			high = middle - 1
-		} else {
-			low = middle
-		}
-	}
-	w := index[low]
-	line := low * INDEX_LINES
-	for line + 1 < count {
-		line_next(b, &w, width)
-		if walk_is_after(w, place) {
-			break
-		}
-		line += 1
-	}
-	return line
-}
-
 // The first span that ends behind a place
 span_find :: proc "contextless" (b: ^Book, at: int) -> int {
 	low, high := 0, b.span_count
@@ -369,6 +202,19 @@ span_find :: proc "contextless" (b: ^Book, at: int) -> int {
 			low = middle + 1
 		} else {
 			high = middle
+		}
+	}
+	return low
+}
+
+block_of :: proc "contextless" (b: ^Book, at: int) -> int {
+	low, high := 0, max(b.block_count - 1, 0)
+	for low < high {
+		middle := (low + high + 1) / 2
+		if int(b.blocks[middle].first) > at {
+			high = middle - 1
+		} else {
+			low = middle
 		}
 	}
 	return low

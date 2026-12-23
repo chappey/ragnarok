@@ -559,10 +559,11 @@ apps := [?]App {
 	},
 	{
 		name     = "read",
-		about    = "read a text, a Markdown file or an EPUB book",
+		about    = "read a PDF, Markdown, a text or an EPUB book",
 		category = .Media,
-		args     = {{"path", .Path, .One, false}},
+		args     = {{"path", .Either, .One, false}},
 		grants   = {.Read_Only},
+		alone    = true,
 	},
 	{
 		name     = "settings",

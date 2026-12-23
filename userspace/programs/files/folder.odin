@@ -242,7 +242,8 @@ file_open :: proc "contextless" (path: string) {
 		program_start("view", path)
 	case fmt.ends_fold(path, ".flac") || fmt.ends_fold(path, ".wav") || fmt.ends_fold(path, ".mkv"): program_start("play", path)
 	case fmt.ends_fold(path, ".wad"):                                 program_start("doom", path)
-	case fmt.ends_fold(path, ".epub"):                                program_start("read", path)
+	case fmt.ends_fold(path, ".pdf") || fmt.ends_fold(path, ".epub"), fmt.ends_fold(path, ".md") || fmt.ends_fold(path, ".txt"):
+		program_start("read", path)
 	case fmt.ends_fold(path, ".zip"):                                 archive_open(path)
 	case:                                                             program_start("edit", path)
 	}

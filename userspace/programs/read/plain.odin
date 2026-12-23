@@ -52,7 +52,7 @@ paragraph_read :: proc "contextless" (b: ^Book, text: string, widest: int) {
 		end := line_end(text, at)
 		line := text[at:end]
 		for i := 0; i < len(line); {
-			char_put(b, char_next(line, &i))
+			letter_put(b, char_next(line, &i))
 		}
 		at = min(end + 1, len(text))
 		word := at
@@ -60,7 +60,7 @@ paragraph_read :: proc "contextless" (b: ^Book, text: string, widest: int) {
 			word += 1
 		}
 		if widest > 0 && word > at && columns_of(line) + 1 + columns_of(text[at:word]) > widest {
-			char_put(b, ' ')
+			letter_put(b, ' ')
 		} else {
 			break_put(b)
 		}

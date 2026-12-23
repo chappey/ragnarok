@@ -139,6 +139,7 @@ APPS := [ipc.App]App {
 	.Diskuse    = {name = "diskuse", kind = .Program, folders = true},
 	.Sketch     = {name = "sketch", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
+	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents"},
 	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 }
 
@@ -329,9 +330,9 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		kind = .Terminal
 		image = image_named(name)
 	case:
-		// The one right that comes with a name: only these two ask for the clipboard by their own keys, and
+		// The one right that comes with a name: only these ask for the clipboard by their own keys, and
 		// `files`, which starts them, does not have it.
-		grants += {.Clipboard} if name == "edit" || name == "view" else {}
+		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" else {}
 		image = image_named(name)
 	}
 	if image == 0 {

@@ -237,7 +237,7 @@ line_read :: proc "contextless" (m: ^Markdown) {
 	rest := rest_of(&c)
 	if rest == "" {
 		if m.is_indented {
-			char_put(b, '\n')
+			letter_put(b, '\n')
 			return
 		}
 		if m.count > 0 || m.is_table {
@@ -335,12 +335,12 @@ containers_cut :: proc "contextless" (m: ^Markdown, depth: int) {
 @(private = "file")
 code_put :: proc "contextless" (b: ^Book, c: ^Cursor) {
 	for _ in 0 ..< c.spare {
-		char_put(b, ' ')
+		letter_put(b, ' ')
 	}
 	for at := c.at; at < len(c.line); {
-		char_put(b, char_next(c.line, &at))
+		letter_put(b, char_next(c.line, &at))
 	}
-	char_put(b, '\n')
+	letter_put(b, '\n')
 }
 
 @(private = "file")
@@ -593,7 +593,7 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 		style += {.Emphasis} if emphasis > 0 else {}
 		style += {.Link} if links > 0 else {}
 		style += {.Code} if .Code in marks else {}
-		char_put(m.b, char_next(text, &at, .As_Is not_in marks), style)
+		letter_put(m.b, char_next(text, &at, .As_Is not_in marks), style)
 	}
 }
 

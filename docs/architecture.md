@@ -117,7 +117,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `hexedit` | Hex editor with the numbers at the cursor | |
 | `atlas` | Map viewer for tiles on the disk | Web Mercator |
 | `diskuse` | What takes the space on a disk | |
-| `read` | Reader for text, Markdown, and EPUB books | CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
+| `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `sketch` | Painting program for PNG pictures | PNG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console | RFC 8259 |

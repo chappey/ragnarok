@@ -115,7 +115,7 @@ xhtml_read :: proc "contextless" (b: ^Book, text: string) {
 			style += {.Code} if r.open[.Code] > 0 else {}
 			style += {.Link} if r.open[.Link] > 0 else {}
 			for at := 0; at < len(t.text); {
-				char_put(b, char_next(t.text, &at, !t.is_raw), style)
+				letter_put(b, char_next(t.text, &at, !t.is_raw), style)
 			}
 			continue
 		}

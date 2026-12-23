@@ -149,6 +149,7 @@ App :: enum u32 {
 	Sketch,
 	View,
 	Record,
+	Read,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
