@@ -1,6 +1,6 @@
 /*
-Regular expressions: the extended ones of POSIX.1-2024, 9.4, and \w \d \s \b. All ways to match are
-followed at once, so the time is at most the text times the pattern, whatever either holds.
+Regular expressions: the extended ones of POSIX.1-2024, 9.4, and \w \d \s \b \< \>. All ways to match
+are followed at once, so the time is at most the text times the pattern, whatever either holds.
 */
 package pattern
 
@@ -24,6 +24,8 @@ Kind :: enum u8 {
 	Begin,
 	End,
 	Word_Edge,
+	Word_Begin,
+	Word_End,
 }
 
 Inst :: struct {
@@ -163,9 +165,11 @@ follow :: proc "contextless" (p: ^Pattern, m: ^Machine, list: ^Threads, start: u
 			m.pending[count + 1] = {inst = one.inst + 1}
 			count += 2
 			places[inst.a] = i32(at)
-		case .Begin:     go = at == 0
-		case .End:       go = at == len(text)
-		case .Word_Edge: go = (at > 0 && is_word(text[at - 1])) != (at < len(text) && is_word(text[at]))
+		case .Begin:      go = at == 0
+		case .End:        go = at == len(text)
+		case .Word_Edge:  go = is_word(text, at - 1) != is_word(text, at)
+		case .Word_Begin: go = !is_word(text, at - 1) && is_word(text, at)
+		case .Word_End:   go = is_word(text, at - 1) && !is_word(text, at)
 		case:
 			list.items[list.count] = {one.inst, places}
 			list.count += 1
@@ -207,9 +211,14 @@ other_case :: proc "contextless" (c: rune) -> rune {
 	return c
 }
 
-// Every character that is not ASCII counts as part of a word: most of them are letters.
+// Every character that is not ASCII counts as part of a word: most of them are letters. No word
+// goes beyond the text.
 @(private)
-is_word :: proc "contextless" (c: u8) -> bool {
+is_word :: proc "contextless" (text: []u8, at: int) -> bool {
+	if at < 0 || at >= len(text) {
+		return false
+	}
+	c := text[at]
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80
 }
 

@@ -329,7 +329,7 @@ escape :: proc "contextless" (c: ^Source) {
 	letter := peek(c)
 	if letter == 'b' || letter == '<' || letter == '>' {
 		c.at += 1
-		emit(c, .Word_Edge)
+		emit(c, .Word_Edge if letter == 'b' else .Word_Begin if letter == '<' else .Word_End)
 	} else if ranges := letter_ranges(letter); ranges != nil {
 		c.at += 1
 		first := c.p.range_count
@@ -471,7 +471,7 @@ first_find :: proc "contextless" (p: ^Pattern) {
 		case .Jump:
 			pending[count] = u16(inst.a)
 			count += 1
-		case .Save, .Begin, .End, .Word_Edge:
+		case .Save, .Begin, .End, .Word_Edge, .Word_Begin, .Word_End:
 			pending[count] = at + 1
 			count += 1
 		}
