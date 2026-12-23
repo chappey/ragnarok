@@ -34,11 +34,7 @@ rpc :: proc(port: int, method, argument: string) {
 	if strings.trim_space(params) == "" {
 		params = "{}"
 	}
-	if !json.is_valid(transmute([]u8)params) {
-		fail("the params are not JSON: %s", params)
-	}
-	params, _ = strings.replace_all(params, "\r", " ")
-	params, _ = strings.replace_all(params, "\n", " ") // only between values, where it means nothing
+	params = params_line(params)
 
 	socket, dial_err := net.dial_tcp(net.IP4_Loopback, port)
 	if dial_err != nil {
@@ -48,7 +44,7 @@ rpc :: proc(port: int, method, argument: string) {
 	rpc_ready(socket, id)
 	rpc_wait(socket, ANSWER_LIMIT)
 	rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
-	response, in_time := rpc_receive(socket, fmt.tprintf("{{\"id\":\"%s\",", id))
+	response, in_time := rpc_receive(socket, id)
 	net.close(socket)
 	if !in_time {
 		fail("the machine does not answer any more")
@@ -80,13 +76,41 @@ rpc :: proc(port: int, method, argument: string) {
 	}
 }
 
+// The params as one line, which is what ends a request. A line break between two values means nothing and is
+// left out. In a string it has to be written as \n, as RFC 8259, 7 has it for all control characters.
+params_line :: proc(params: string) -> string {
+	line := strings.builder_make()
+	quoted, escaped := false, false
+	for i in 0 ..< len(params) {
+		c := params[i]
+		if quoted && c < ' ' {
+			fail("the params have a control character in a string, at byte %d: write it as \\u%04x", i, c)
+		}
+		if escaped {
+			escaped = false
+		} else if quoted && c == '\\' {
+			escaped = true
+		} else if c == '"' {
+			quoted = !quoted
+		}
+		if c != '\r' && c != '\n' {
+			strings.write_byte(&line, c)
+		}
+	}
+	// Of the original. Without .JSON this would take JSON5, where a line break can end a comment.
+	if !json.is_valid(transmute([]u8)params, .JSON) {
+		fail("the params are not JSON: %s", params)
+	}
+	return strings.to_string(line)
+}
+
 // QEMU listens before the machine has started, and what arrives before the bridge runs is lost. So this asks
 // for something that changes nothing until there is an answer; only then is the request sent, and only once.
 rpc_ready :: proc(socket: net.TCP_Socket, id: string) {
 	rpc_wait(socket, time.Second)
 	for _ in 0 ..< READY_TRIES {
 		rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
-		if _, in_time := rpc_receive(socket, fmt.tprintf("{{\"id\":\"%s-ready\",", id)); in_time {
+		if _, in_time := rpc_receive(socket, id, "-ready"); in_time {
 			return
 		}
 	}
@@ -114,9 +138,12 @@ rpc_send :: proc(socket: net.TCP_Socket, text: string) {
 	}
 }
 
-// Waits for the line that begins like that, and returns the rest of it without its last bracket. Others are
-// responses that somebody before us did not wait for. False if nothing came for as long as the socket waits.
-rpc_receive :: proc(socket: net.TCP_Socket, start: string) -> (string, bool) {
+// Waits for the response to `id` with `kind` behind it, and returns the rest of it without its last bracket.
+// False if nothing came for as long as the socket waits. Any other line is told of, and dropped: somebody
+// before us did not wait for it.
+rpc_receive :: proc(socket: net.TCP_Socket, id: string, kind := "") -> (string, bool) {
+	start := fmt.tprintf("{{\"id\":\"%s%s\",", id, kind)
+	ours := fmt.tprintf("{{\"id\":\"%s", id) // also what comes late to a second question of rpc_ready
 	line := strings.builder_make()
 	chunk := make([]u8, CREDIT_BYTES)
 	paid := 0
@@ -143,6 +170,12 @@ rpc_receive :: proc(socket: net.TCP_Socket, start: string) -> (string, bool) {
 			}
 			if strings.contains(text, "The bridge has started again") {
 				fail("the bridge failed, and has started again")
+			}
+			if kind == "" && strings.has_prefix(text, "{\"id\":null,") { // it could not even read who asks
+				fail("the machine refused the request: %s", text)
+			}
+			if text != "" && !strings.has_prefix(text, ours) {
+				fmt.eprintfln("Warning: dropped a response that nobody waited for: %s", text[:min(len(text), 200)])
 			}
 			strings.builder_reset(&line)
 			paid = 0
