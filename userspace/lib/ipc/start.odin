@@ -130,6 +130,7 @@ App :: enum u32 {
 	Screenshot, // saves what is on the screen
 	Settings, // the one program that can change them
 	Cal,
+	Calc,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

@@ -323,6 +323,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "calc",
+		about    = "a calculator, also for hex and binary",
+		category = .Utilities,
+		grants   = {.Clipboard},
+		alone    = true,
+	},
+	{
 		name     = "chess",
 		about    = "play chess with the computer or a friend",
 		category = .Games,
