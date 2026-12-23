@@ -34,7 +34,8 @@ Poly :: [256]u16 // each below Q
 @(private)
 Vector :: [K]Poly
 
-// Too large for the stack of a program
+// In one place, so that one call wipes it. Seeds, messages and hash states on the stack are not wiped, though
+// FIPS 203, 3.3 asks for it: `net` keeps the secrets that come of them for as long as the connection.
 @(private)
 g_work: struct {
 	s, e, t: Vector,

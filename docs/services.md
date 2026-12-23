@@ -164,7 +164,7 @@ hkdf_expand  :: proc(kind: Kind, key, info, out: []u8) -> bool
 
 - **12.1 Algorithms:** In-place AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305 with 16-byte authentication tags.
 - **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1.
-- **12.3 Atomic verification:** `open` compares tags in constant time and leaves plaintext unmodified on failure.
+- **12.3 Atomic verification:** `open` compares tags in constant time and leaves the data as it was, still encrypted, on failure.
 
 ```
 Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
@@ -323,7 +323,7 @@ build/rk.exe rpc --port=47201 call '{"tools":[["ls","1:/"]],"dir":["1:/"]}'
 
 - **25.1 SHA-3 / SHAKE:** Byte-oriented streaming SHA3-256, SHA3-512, SHAKE128, and SHAKE256 (FIPS 202).
 - **25.2 ML-KEM-768:** Key generation, encapsulation, and decapsulation (FIPS 203), taking all randomness explicitly from the caller.
-- **25.3 Side-channel discipline:** Constant-time (no secret-dependent branches, indexing, or divisions). Uses a single scratch block wiped before return (non-reentrant).
+- **25.3 Side-channel discipline:** Constant-time (no secret-dependent branches, indexing, or divisions). Uses a single scratch block wiped before return (non-reentrant). Seeds, messages, and hash states on the stack are not wiped, although FIPS 203, 3.3 asks for it: `net` holds the connection's own traffic secrets for longer than that.
 - **25.4 Validation:** `encapsulate` rejects out-of-range public key coefficients ($\ge 3329$); `decapsulate` checks ciphertext length and key integrity, implementing implicit rejection on tampered ciphertexts.
 
 ```
