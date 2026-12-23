@@ -373,10 +373,10 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		tcp_abort(c) // nobody will read it. Section 3.6.1
 		return
 	}
-	text_in(c, sequence, data, flags & FIN != 0)
 	if length > 0 {
 		c.ack_due = true
 	}
+	text_in(c, sequence, data, flags & FIN != 0)
 	if c.finish_acked && c.peer_finished {
 		c.state = .Waiting
 		c.until = now() + LINGER_US
@@ -450,7 +450,6 @@ text_in :: proc "contextless" (c: ^Connection, sequence: u32, data: []u8, last: 
 	if c.peer_ends && c.in_next == c.peer_end && !c.peer_finished {
 		c.in_next += 1
 		c.peer_finished = true
-		c.ack_due = true
 	}
 }
 
@@ -556,7 +555,6 @@ data_in :: proc "contextless" (c: ^Connection, at: u32, data: []u8) {
 	copy(c.in_bytes[:], data[n:])
 	new := Range{c.in_next + at, c.in_next + at + u32(len(data))}
 	if at > 0 {
-		c.ack_due = true
 		tcp_acks_send() // at once, as the other side counts them. RFC 5681, 4.2
 		room: ^Range
 		for &r in c.early {
