@@ -951,3 +951,12 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
 - **62.5 Limits:** Sizes of all tables are the caller's. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
 - **62.6 Left out:** Grids (they become blocks), animations, transforms, shadows, gradients, filters, counters, `@supports`, `@layer`, fonts from the network, and all that changes under the pointer. *(Trade-off: sites that put their layout in grids stand in one long column.)*
+
+## 63 Places on pages: `userspace/lib/layout`
+
+- **63.1 What it does:** Turns a tree and its styles into a flat list of what to draw, from back to front, each with its place on the page. The same list serves drawing, finding what is under the mouse, selecting and searching. It asks its caller how wide a text is and how large a picture is.
+- **63.2 Modes:** Blocks whose margins collapse, floats, lines, tables, flex containers, and positioned boxes, after CSS 2.2 and Flexible Box Layout 1.
+- **63.3 All at once:** The whole page is laid out in one go, each time. *(Trade-off: a picture that arrives without a known size costs a new layout of all, some milliseconds for a page of 10,000 pixels; there is nothing to keep in step.)*
+- **63.4 Nothing scrolls inside:** A box that would have its own scroll bar is shown in full, and text that would run out of it to the right is broken. Fixed boxes move with the page, and sticky ones stay where they are.
+- **63.5 Limits:** 140 boxes one within the other. What is deeper stands right in the last one, so its text is still there. Sizes of all tables are the caller's, and `cut` says if one was full.
+- **63.6 Left out:** Columns, `order`, text from right to left, justified text, and hyphens at the ends of lines.

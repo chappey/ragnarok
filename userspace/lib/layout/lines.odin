@@ -1,0 +1,681 @@
+package layout
+
+import "lib:css"
+import "lib:html"
+
+// Text and what stands in it, in lines. https://www.w3.org/TR/CSS22/visuren.html#inline-formatting
+
+@(private)
+attr_of :: proc "contextless" (l: ^Layout, id: Id, name: string) -> (string, bool) {
+	return html.attr(l.d, id, name)
+}
+
+// The edges of an inline element that take room in the line
+@(private)
+inline_edges :: proc "contextless" (s: ^css.Style, around: f32) -> (left, right, margin_left, margin_right: f32) {
+	left = length(s.length[.Padding_Left], around) + s.length[.Border_Left_Width].px
+	right = length(s.length[.Padding_Right], around) + s.length[.Border_Right_Width].px
+	return left, right, length(s.length[.Margin_Left], around), length(s.length[.Margin_Right], around)
+}
+
+@(private)
+Wrap :: struct {
+	wraps:  bool, // at spaces
+	breaks: bool, // in a word that is too long
+	all:    bool, // between any two letters
+	lines:  bool, // at \n
+	keeps:  bool, // spaces
+}
+
+@(private)
+wrap_of :: proc "contextless" (s: ^css.Style) -> (w: Wrap) {
+	white := s.word[.White_Space]
+	w.wraps = white != .Pre && white != .Nowrap
+	w.lines = white != .Normal && white != .Nowrap
+	w.keeps = white == .Pre || white == .Pre_Wrap || white == .Break_Spaces
+	w.breaks = s.word[.Overflow_Wrap] != .Normal || s.word[.Word_Break] == .Break_Word
+	w.all = s.word[.Word_Break] == .Break_All
+	if white == .Pre && (s.word[.Overflow_X] == .Auto || s.word[.Overflow_X] == .Scroll) {
+		w.wraps, w.breaks = true, true // it would scroll elsewhere
+	}
+	return
+}
+
+// The next piece of a text that is not broken: a word with the spaces behind it.
+// https://www.w3.org/TR/css-text-3/#line-breaking
+@(private)
+word_next :: proc "contextless" (text: string, at: int, w: Wrap) -> (solid, end: int, breaks, line: bool) {
+	i := at
+	for i < len(text) {
+		c := text[i]
+		if c == ' ' || (c == '\n' && w.lines) {
+			break
+		}
+		size := 1 if c < 0x80 else 2 if c < 0xE0 else 3 if c < 0xF0 else 4
+		// Behind a hyphen in a word, behind U+200B, and around the signs of East Asia
+		if c == '-' && i > at && i + 1 < len(text) && html.is_letter(text[i + 1]) {
+			return i + 1, i + 1, w.wraps, false
+		}
+		if c >= 0xE2 && i + size <= len(text) {
+			if c == 0xE2 && text[i + 1] == 0x80 && text[i + 2] == 0x8B {
+				return i, i + 3, w.wraps, false
+			}
+			if (c >= 0xE3 && c <= 0xED) || c >= 0xF0 {
+				if i > at {
+					return i, i, w.wraps, false
+				}
+				return min(i + size, len(text)), min(i + size, len(text)), w.wraps, false
+			}
+		}
+		i += size
+	}
+	i = min(i, len(text))
+	solid = i
+	for i < len(text) && text[i] == ' ' {
+		i += 1
+	}
+	if i < len(text) && text[i] == '\n' && w.lines {
+		return solid, i + 1, false, true
+	}
+	return solid, i, i > solid && w.wraps, false
+}
+
+// https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes, of the content of a Lines
+@(private)
+lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) {
+	word, line, spaces, floated: f32
+	number := l.boxes[box].item
+	for ; number != 0; number = l.items[number].next {
+		item := &l.items[number]
+		s := &l.c.styles[item.style]
+		switch item.kind {
+		case .Text:
+			w := wrap_of(s)
+			spacing := s.length[.Letter_Spacing].px
+			for at := 0; at < len(item.text); {
+				solid, end, breaks, ends := word_next(item.text, at, w)
+				wide := l.measure(l.user_ptr, s, item.text[at:solid])
+				if spacing != 0 {
+					wide += spacing * f32(solid - at)
+				}
+				if w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere) {
+					least = max(least, l.measure(l.user_ptr, s, "M"))
+				} else {
+					word += wide
+				}
+				line += (spaces if solid > at else 0) + wide
+				if solid > at {
+					spaces = 0
+				}
+				if end > solid && !ends {
+					spaces += l.measure(l.user_ptr, s, item.text[solid:end])
+				}
+				if breaks || ends {
+					least = max(least, word)
+					word = 0
+				} else if end > solid {
+					word += spaces
+				}
+				if ends {
+					most = max(most, line)
+					line, spaces = 0, 0
+				}
+				at = end
+			}
+		case .Open, .Close:
+			left, right, margin_left, margin_right := inline_edges(s, 0)
+			edge := left + margin_left if item.kind == .Open else right + margin_right
+			word += edge
+			line += edge
+		case .Atom:
+			widths_find(l, item.box)
+			b := &l.boxes[item.box]
+			extra := across(b.margin)
+			above := style(l, box)
+			line += spaces + b.most + extra
+			spaces = 0
+			if white := above.word[.White_Space]; white == .Nowrap || white == .Pre {
+				word += b.least + extra
+			} else {
+				least = max(least, word, b.least + extra)
+				word = 0
+			}
+		case .Float:
+			widths_find(l, item.box)
+			b := &l.boxes[item.box]
+			least = max(least, b.least + across(b.margin))
+			floated += b.most + across(b.margin)
+		case .Break:
+			least = max(least, word)
+			most = max(most, line)
+			word, line, spaces = 0, 0, 0
+		case .Chance:
+			least = max(least, word)
+			word = 0
+		case .Out:
+		}
+	}
+	if indent := length(style(l, box).length[.Text_Indent], 0); indent > 0 {
+		most += indent
+	}
+	return max(least, word), max(most, line) + floated
+}
+
+@(private)
+Line :: struct {
+	x:       f32, // the pen, from the left edge of the line
+	spaces:  f32, // of it, at the end
+	left, right: f32, // the free space, from the corner of the Lines
+	y:       f32, // from the same
+	first:   int, // of the frags
+	filled:  bool, // there is something in it
+	ascent, descent: f32,
+}
+
+// Where the line could have been broken last
+@(private)
+Mark :: struct {
+	item:   u32, // 0: nowhere
+	at:     int,
+	above:  u32,
+	frags:  int,
+	x, spaces: f32,
+	text:   int, // how long the last frag was
+	floats: int,
+	w:      f32,
+}
+
+@(private)
+frag_add :: proc "contextless" (l: ^Layout, frag: Frag) -> u32 {
+	if l.frag_count == len(l.frags) {
+		l.cut = true
+		return 0
+	}
+	l.frags[l.frag_count] = frag
+	l.frag_count += 1
+	return u32(l.frag_count - 1)
+}
+
+// How far up something stands because of the elements around it, from the baseline of the line.
+// https://www.w3.org/TR/CSS22/visudet.html#propdef-vertical-align
+@(private)
+raised :: proc "contextless" (l: ^Layout, box, above: u32) -> (up: f32, ends: bit_set[End; u8]) {
+	for at := above; at != 0; at = l.items[at].above {
+		s := &l.c.styles[l.items[at].style]
+		outer := &l.c.styles[l.items[l.items[at].above].style] if l.items[at].above != 0 else style(l, box)
+		#partial switch s.word[.Vertical_Align] {
+		case .Sub:   up -= outer.size / 5
+		case .Super: up += outer.size / 3
+		case .Baseline:
+			v := s.length[.Vertical_Shift]
+			up += v.px + f32(v.part) * css.line_of(s) / 10000
+		case .Middle: up += (outer.size - s.size) / 4
+		case .Text_Top:    up += outer.size * 0.9 - s.size * 0.9
+		case .Text_Bottom: up += s.size * 0.2 - outer.size * 0.2
+		case .Top:    return up, {.To_Top}
+		case .Bottom: return up, {.To_Bottom}
+		}
+	}
+	return
+}
+
+// The box of an inline element is only drawn if there is something to see.
+@(private)
+is_seen :: proc "contextless" (s: ^css.Style) -> bool {
+	if s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 {
+		return true
+	}
+	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0
+}
+
+@(private)
+open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, around: f32, begins: bool) {
+	item := &l.items[number]
+	s := &l.c.styles[item.style]
+	item.frag = 0
+	if !is_seen(s) {
+		return
+	}
+	ascent, descent := l.metrics(l.user_ptr, s)
+	up, ends := raised(l, box, number)
+	top := length(s.length[.Padding_Top], around) + s.length[.Border_Top_Width].px
+	bottom := length(s.length[.Padding_Bottom], around) + s.length[.Border_Bottom_Width].px
+	item.frag = frag_add(l, {
+		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
+		h = ascent + descent + top + bottom, ends = ends + ({.Left} if begins else {}),
+	})
+}
+
+// Draws the inline elements around again that go on in the next line.
+@(private)
+chain_draw :: proc "contextless" (l: ^Layout, box, above: u32, line: ^Line, around: f32) {
+	chain: [32]u32
+	count := 0
+	for at := above; at != 0 && count < len(chain); at = l.items[at].above {
+		chain[count] = at
+		count += 1
+	}
+	for i := count - 1; i >= 0; i -= 1 {
+		open_draw(l, box, chain[i], line, around, false)
+	}
+}
+
+@(private)
+STEPS_MOST :: 4_000_000 // our choice: words and more in one box
+
+// Lays out the lines of a box, whose corner is at `x` and f.y in the flow.
+@(private)
+lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, height_around: f32) {
+	b := &l.boxes[box]
+	b.w = around
+	b.baseline, b.last_line = -1, -1
+	own := style(l, box)
+	top := f.y + (0 if b.solid else f.more + f.less)
+	// What is in the lines comes first, so that the frags of this box stay together.
+	for number := b.item; number != 0; number = l.items[number].next {
+		item := &l.items[number]
+		if item.kind == .Atom || item.kind == .Float {
+			lay_alone(l, item.box, around, height_around = height_around)
+		}
+	}
+	b.frag_first = u32(l.frag_count)
+	strut_up, strut_down := half_leading(l, own)
+	least_height := max(strut_up + strut_down, 1)
+	line := Line{first = l.frag_count}
+	line_begin(l, f, &line, x, around, top, least_height)
+	line.x = length(own.length[.Text_Indent], around)
+	mark := Mark{}
+	above := u32(0)
+	number := b.item
+	at := 0
+	budget := 0
+	finish :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, line: ^Line, x, around, top, least: f32, above: u32, forced: bool) {
+		line_end(l, box, line, forced, above)
+		line.first = l.frag_count
+		line_begin(l, f, line, x, around, top, least)
+		line.x, line.spaces, line.filled = 0, 0, false
+		line.ascent, line.descent = 0, 0
+		chain_draw(l, box, above, line, around)
+	}
+	loop: for number != 0 {
+		budget += 1
+		if budget > STEPS_MOST {
+			l.cut = true
+			break
+		}
+		item := &l.items[number]
+		s := &l.c.styles[item.style]
+		room := line.right - line.left
+		switch item.kind {
+		case .Open:
+			left, _, margin_left, _ := inline_edges(s, around)
+			if line.x == 0 && !line.filled {
+				line.spaces = 0
+			}
+			line.x += margin_left
+			open_draw(l, box, number, &line, around, true)
+			line.x += left
+			line.filled |= left > 0
+			above = number
+		case .Close:
+			_, right, _, margin_right := inline_edges(s, around)
+			line.x += right
+			if open := &l.items[above]; open.frag != 0 && open.frag >= u32(line.first) {
+				frag := &l.frags[open.frag]
+				frag.w = line.x - frag.x
+				frag.ends += {.Right}
+			}
+			line.x += margin_right
+			above = item.above
+		case .Text:
+			wrap := wrap_of(s)
+			ascent, descent := l.metrics(l.user_ptr, s)
+			up, ends := raised(l, box, item.above)
+			spacing := s.length[.Letter_Spacing].px
+			frag := u32(0)
+			for at < len(item.text) {
+				budget += 1
+				if budget > STEPS_MOST {
+					l.cut = true
+					break loop
+				}
+				if !line.filled && !wrap.keeps && item.text[at] == ' ' { // at the start of a line
+					at += 1
+					frag = 0
+					continue
+				}
+				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
+				wide := l.measure(l.user_ptr, s, item.text[at:solid]) + spacing * f32(solid - at)
+				room = line.right - line.left
+				if line.x + wide > room + 0.01 && solid > at && (line.filled || room < around) {
+					if mark.item != 0 && wrap.wraps || (mark.item != 0 && mark.item != number) {
+						// Back to where it could be broken
+						number, at, above = mark.item, mark.at, mark.above
+						l.frag_count, l.float_count = mark.frags, mark.floats
+						line.x, line.spaces = mark.x, mark.spaces
+						if mark.text >= 0 && l.frag_count > line.first {
+							last := &l.frags[l.frag_count - 1]
+							if last.kind == .Text {
+								last.text = last.text[:mark.text]
+								last.w = mark.w
+							}
+						}
+						finish(l, box, f, &line, x, around, top, least_height, above, false)
+						mark = {}
+						continue loop
+					}
+					if !line.filled && room < around { // below the floats there is more room
+						_, _, until := beside(l, f, top + line.y, top + line.y + least_height, x, x + around)
+						if until > top + line.y {
+							line.y = until - top if until - top > line.y else line.y + 1 // it can round to nothing
+							kept := line.x
+							line_begin(l, f, &line, x, around, top, least_height)
+							line.x = kept
+							continue
+						}
+					}
+				}
+				if (wrap.breaks || wrap.all) && wrap.wraps && line.x + wide > room + 0.01 && solid > at + 1 {
+					// As many letters as fit
+					if line.filled && !wrap.all && mark.item == 0 && line.x > 0 && wide <= room && above == 0 {
+						// a whole line is enough for it
+						finish(l, box, f, &line, x, around, top, least_height, above, false)
+						continue
+					}
+					cut, cut_wide := at, f32(0)
+					for cut < solid {
+						c := item.text[cut]
+						size := 1 if c < 0x80 else 2 if c < 0xE0 else 3 if c < 0xF0 else 4
+						to := min(cut + size, solid)
+						more := l.measure(l.user_ptr, s, item.text[at:to]) + spacing * f32(to - at)
+						if line.x + more > room && (cut > at || line.filled) {
+							break
+						}
+						cut, cut_wide = to, more
+					}
+					if cut > at {
+						text_put(l, &line, &frag, item, at, cut, cut_wide, ascent, descent, up, ends, s)
+					}
+					if cut < solid {
+						at = cut
+						finish(l, box, f, &line, x, around, top, least_height, above, false)
+						mark = {}
+						frag = 0
+						continue
+					}
+					at = solid
+				} else if solid > at {
+					text_put(l, &line, &frag, item, at, solid, wide, ascent, descent, up, ends, s)
+				}
+				if solid > at || at == solid {
+					at = solid
+				}
+				if ends_line {
+					line_grow(&line, s, ascent, descent, up, ends)
+					line.filled = true
+					at = end
+					finish(l, box, f, &line, x, around, top, least_height, above, true)
+					mark = {}
+					frag = 0
+					continue
+				}
+				if end > at {
+					blank := l.measure(l.user_ptr, s, item.text[at:end]) + spacing * f32(end - at)
+					if wrap.keeps && line.x + blank <= room || !wrap.keeps {
+						line.spaces = blank
+						line.x += blank
+					}
+					if wrap.keeps {
+						line.filled = true
+					}
+					at = end
+					if breaks {
+						mark = {number, at, above, l.frag_count, line.x, line.spaces, -1, l.float_count, 0}
+						if frag != 0 {
+							mark.text, mark.w = len(l.frags[frag].text), l.frags[frag].w
+						}
+					}
+				} else if breaks {
+					mark = {number, at, above, l.frag_count, line.x, line.spaces, -1, l.float_count, 0}
+					if frag != 0 {
+						mark.text, mark.w = len(l.frags[frag].text), l.frags[frag].w
+					}
+				}
+				at = max(at, end)
+			}
+			at = 0
+		case .Atom:
+			k := &l.boxes[item.box]
+			wide := k.w + across(k.margin)
+			outer := &l.c.styles[l.items[item.above].style] if item.above != 0 else own
+			wraps := wrap_of(outer).wraps
+			if line.filled && line.x + wide > room + 0.01 && wraps {
+				// It can be broken in front of a box.
+				finish(l, box, f, &line, x, around, top, least_height, above, false)
+				room = line.right - line.left
+			}
+			for !line.filled && wide > room + 0.01 && room < around {
+				_, _, until := beside(l, f, top + line.y, top + line.y + least_height, x, x + around)
+				if until <= top + line.y {
+					break
+				}
+				line.y = until - top if until - top > line.y else line.y + 1 // it can round to nothing
+				kept := line.x
+				line_begin(l, f, &line, x, around, top, least_height)
+				line.x = kept
+				room = line.right - line.left
+			}
+			atom_put(l, box, &line, number, wide, outer)
+			line.x += wide
+			line.spaces = 0
+			line.filled = true
+			mark = {number, 0, above, l.frag_count, line.x, 0, -1, l.float_count, 0} if wraps else mark
+			if wraps {
+				mark.item = item.next
+				if mark.item == 0 {
+					mark = {}
+				}
+			}
+		case .Float:
+			k := &l.boxes[item.box]
+			y := top + line.y
+			if line.filled && line.x - line.spaces + k.w + across(k.margin) > room {
+				y += max(line.ascent + line.descent, least_height)
+			}
+			float_place(l, item.box, f, x, around, y)
+			k.x -= x
+			k.y -= top
+			if line.y == 0 || !line.filled || k.y - k.margin[.Top] < line.y + 0.01 { // the line gets shorter
+				line_begin(l, f, &line, x, around, top, least_height)
+			}
+		case .Out:
+			k := &l.boxes[item.box]
+			k.x, k.y = line.left + line.x, line.y
+			if l.c.styles[k.style].word[.Display] == .Block && line.filled { // it would have begun a line
+				k.x, k.y = line.left, line.y + max(line.ascent + line.descent, least_height)
+			}
+			wait(l, item.box)
+		case .Break:
+			line.filled = true
+			ascent, descent := l.metrics(l.user_ptr, s)
+			line_grow(&line, s, ascent, descent, 0, {})
+			finish(l, box, f, &line, x, around, top, least_height, above, true)
+			mark = {}
+			if clear := s.word[.Clear]; clear != .None {
+				inner := Flow{y = top + line.y, floats = f.floats}
+				clear_pass(l, &inner, clear)
+				line.y = inner.y - top
+				line_begin(l, f, &line, x, around, top, least_height)
+			}
+		case .Chance:
+			mark = {number, 0, above, l.frag_count, line.x, line.spaces, -1, l.float_count, 0}
+			mark.item = item.next
+		}
+		number = l.items[number].next
+		at = 0
+	}
+	if line.filled {
+		line_end(l, box, &line, true, above)
+	} else {
+		l.frag_count = max(line.first, int(b.frag_first)) // boxes of nothing
+	}
+	b.h = line.y
+	b.frag_count = u32(l.frag_count) - b.frag_first
+}
+
+@(private)
+half_leading :: proc "contextless" (l: ^Layout, s: ^css.Style) -> (up, down: f32) {
+	ascent, descent := l.metrics(l.user_ptr, s)
+	return leading(s, ascent, descent)
+}
+
+// How far a text reaches from its baseline, with the height of its line. https://www.w3.org/TR/CSS22/visudet.html#leading
+@(private)
+leading :: proc "contextless" (s: ^css.Style, ascent, descent: f32) -> (up, down: f32) {
+	if s.line == 0 && s.line_factor == 0 {
+		return ascent, descent + (0 if s.family == .Mono else s.size * 0.033) // the gap that Liberation asks for
+	}
+	spare := css.line_of(s) - ascent - descent
+	return ascent + spare / 2, descent + spare / 2
+}
+
+@(private)
+line_grow :: proc "contextless" (line: ^Line, s: ^css.Style, ascent, descent, up: f32, ends: bit_set[End; u8]) {
+	above, below := leading(s, ascent, descent)
+	if .To_Top in ends || .To_Bottom in ends {
+		return
+	}
+	if line.ascent == 0 && line.descent == 0 {
+		line.ascent, line.descent = above + up, below - up
+	} else {
+		line.ascent = max(line.ascent, above + up)
+		line.descent = max(line.descent, below - up)
+	}
+}
+
+@(private)
+text_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item, from, to: int, wide, ascent, descent, up: f32, ends: bit_set[End; u8], s: ^css.Style) {
+	line_grow(line, s, ascent, descent, up, ends)
+	if frag^ != 0 && frag^ == u32(l.frag_count - 1) {
+		last := &l.frags[frag^]
+		offset := int(uintptr(raw_data(last.text)) - uintptr(raw_data(item.text)))
+		last.text = item.text[offset:to]
+		last.w = line.x + wide - last.x
+	} else {
+		frag^ = frag_add(l, {
+			kind = .Text, node = item.node, style = item.style, x = line.x, y = up + ascent, w = wide, h = ascent + descent,
+			ascent = ascent, text = item.text[from:to], ends = ends,
+		})
+	}
+	line.x += wide
+	line.spaces = 0
+	line.filled = true
+}
+
+@(private)
+atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, wide: f32, outer: ^css.Style) {
+	item := &l.items[number]
+	k := &l.boxes[item.box]
+	s := &l.c.styles[k.style]
+	h := k.h + upright(k.margin)
+	up, ends := raised(l, box, item.above)
+	// Its bottom is on the baseline, or that of its last line is.
+	below := f32(0)
+	ascent, descent := l.metrics(l.user_ptr, outer)
+	if k.kind == .Control {
+		own_up, own_down := l.metrics(l.user_ptr, s)
+		if kind := html.control_of(l.d, k.node); kind == .Checkbox || kind == .Radio {
+			below = k.margin[.Bottom] + 2
+		} else if kind != .Area {
+			below = k.margin[.Bottom] + k.pad[.Bottom] + max((k.h - upright(k.pad) - own_up - own_down) / 2, 0) + own_down
+		}
+	} else if k.last_line >= 0 && s.word[.Overflow_X] == .Visible {
+		below = k.h - k.last_line + k.margin[.Bottom]
+		if k.kind == .Table {
+			below = k.h - k.baseline + k.margin[.Bottom]
+		}
+	}
+	#partial switch s.word[.Vertical_Align] {
+	case .Middle:   below = h / 2 - outer.size / 4
+	case .Top:      ends = {.To_Top}
+	case .Bottom:   ends = {.To_Bottom}
+	case .Text_Top: below = h - ascent
+	case .Text_Bottom: below = descent
+	case .Sub:      below += outer.size / 5
+	case .Super:    below -= outer.size / 3
+	case .Baseline:
+		v := s.length[.Vertical_Shift]
+		below -= v.px + f32(v.part) * css.line_of(s) / 10000
+	}
+	below -= up
+	if ends == {} {
+		if line.ascent == 0 && line.descent == 0 {
+			line.ascent, line.descent = h - below, below
+		} else {
+			line.ascent, line.descent = max(line.ascent, h - below), max(line.descent, below)
+		}
+	}
+	frag_add(l, {kind = .Picture, box = item.box, x = line.x, y = h - below, w = wide, h = h, ends = ends})
+}
+
+// The free space of a new line
+@(private)
+line_begin :: proc "contextless" (l: ^Layout, f: ^Flow, line: ^Line, x, around, top, least: f32) {
+	left, right, _ := beside(l, f, top + line.y, top + line.y + least, x, x + around)
+	line.left, line.right = left - x, right - x
+}
+
+// Puts the frags of a line into their places. https://www.w3.org/TR/CSS22/visudet.html#line-height
+@(private)
+line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool, above: u32) {
+	own := style(l, box)
+	frags := l.frags[line.first:l.frag_count]
+	if !line.filled && len(frags) == 0 && !forced {
+		return
+	}
+	for at := above; at != 0; at = l.items[at].above { // they go on in the next line
+		if frag := l.items[at].frag; frag != 0 && int(frag) >= line.first && int(frag) < l.frag_count {
+			l.frags[frag].w = line.x - line.spaces - l.frags[frag].x
+		}
+	}
+	up, down := half_leading(l, own)
+	if !l.d.quirks || (line.ascent == 0 && line.descent == 0) { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
+		line.ascent, line.descent = max(line.ascent, up), max(line.descent, down)
+	}
+	height := line.ascent + line.descent
+	for frag in frags {
+		if .To_Top in frag.ends || .To_Bottom in frag.ends {
+			height = max(height, frag.h)
+		}
+	}
+	spare := line.right - line.left - (line.x - line.spaces)
+	shift := line.left
+	#partial switch own.word[.Text_Align] {
+	case .Center: shift += max(spare, 0) / 2
+	case .Right, .End: shift += max(spare, 0)
+	}
+	baseline := line.y + line.ascent
+	for &frag in frags {
+		frag.x += shift
+		if .To_Top in frag.ends {
+			frag.y = line.y
+		} else if .To_Bottom in frag.ends {
+			frag.y = line.y + height - frag.h
+		} else {
+			frag.y = baseline - frag.y
+		}
+		if frag.w < 0 {
+			frag.w = max(line.left + line.x - line.spaces - frag.x + shift - line.left, 0)
+		}
+		if frag.box != 0 {
+			k := &l.boxes[frag.box]
+			k.x, k.y = frag.x + k.margin[.Left], frag.y + k.margin[.Top]
+		}
+	}
+	b := &l.boxes[box]
+	if b.baseline < 0 {
+		b.baseline = baseline
+	}
+	b.last_line = baseline
+	line.y += height
+}
