@@ -16,8 +16,10 @@ IOMMU_STATUS   :: 0x2020
 IOMMU_BYTES    :: u64(0x4000)
 LENGTH_256     :: u64(8) << 56 // for the command buffer and the event log: 256 entries in a page
 CONTROL_ON     :: u64(1) << 12 | 1 << 3 | 1 << 2 | 1 << 0 // commands, event interrupt, event log, all
+CONTROL_LOG    :: u64(1) << 2 // the event log alone
 FEATURE_ALL    :: u64(1) << 6 // IASup: knows INVALIDATE_ALL
-STATUS_EVENTS  :: u64(1) << 1 | 1 << 0 // EventLogInt and EventOverflow; cleared by ones
+STATUS_FULL    :: u64(1) << 0 // EventOverflow
+STATUS_EVENTS  :: u64(1) << 1 | STATUS_FULL // EventLogInt as well; both cleared by ones
 
 // 2.2.2.1. Entries are indexed by bus, slot and function in 16 bits.
 Device_Entry :: struct #align (32) {

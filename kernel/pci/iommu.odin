@@ -167,6 +167,7 @@ events_run :: proc "contextless" () -> ! {
 	m := &g_iommu
 	for {
 		thread.wait(&m.happened)
+		status := arch.mmio_read64(m.registers + IOMMU_STATUS)
 		arch.mmio_write64(m.registers + IOMMU_STATUS, STATUS_EVENTS)
 		head := arch.mmio_read64(m.registers + EVENT_HEAD)
 		tail := arch.mmio_read64(m.registers + EVENT_TAIL)
@@ -179,6 +180,12 @@ events_run :: proc "contextless" () -> ! {
 				log.line("WARN", "IOMMU: event ", event[0] >> 60, ", device ", device)
 			}
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
+		}
+		if status & STATUS_FULL != 0 { // a full log stays off until it is started again. 2.5.1
+			control := arch.mmio_read64(m.registers + CONTROL)
+			arch.mmio_write64(m.registers + CONTROL, control &~ CONTROL_LOG)
+			arch.mmio_write64(m.registers + IOMMU_STATUS, STATUS_FULL)
+			arch.mmio_write64(m.registers + CONTROL, control)
 		}
 		thread.sleep_ms(1000)
 	}
