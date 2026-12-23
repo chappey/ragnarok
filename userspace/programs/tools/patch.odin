@@ -24,7 +24,7 @@ diff_texts :: proc "contextless" () {
 		count := 0
 		for {
 			if count == len(bytes) {
-				more := proto.memory_new(TEXTS_BYTES_MOST)[:TEXTS_BYTES_MOST]
+				more := proto.memory_new(TEXTS_BYTES_MOST + 1)[:TEXTS_BYTES_MOST + 1] // so that a byte too many is seen
 				copy(more, bytes)
 				bytes = more
 			}
