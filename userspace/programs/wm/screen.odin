@@ -39,6 +39,7 @@ screen_follow :: proc "contextless" () {
 	pointer_shape()
 	bar_fit()
 	menu_fit()
+	toasts_fit()
 	snip_end()
 	arrange()
 }

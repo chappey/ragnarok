@@ -247,7 +247,7 @@ g_order_key: struct {
 // By a key.
 record_order :: proc "contextless" (op: ipc.Record_Op) {
 	if g_capture.shared == nil {
-		notice_show("record is not open", failed = true)
+		tell("", "record is not open", failed = true)
 		return
 	}
 	g_order_key = {op, true}
@@ -307,7 +307,7 @@ order_end :: proc "contextless" (answer: string, status: ^ipc.Record_Status) {
 		intrinsics.atomic_store(&r.shared.turn, .Responded)
 		sys.event_raise(r.peer)
 	} else if answer != "" {
-		notice_show(answer, failed = true)
+		tell("record", answer, failed = true)
 	}
 	o^ = {recorder = -1}
 }

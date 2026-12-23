@@ -211,10 +211,12 @@ writer_end :: proc "contextless" (w: ^Writer) {
 	}
 	if w.wrong != "" {
 		g_message = w.wrong
+		ipc.window_note(w.wrong, failed = true)
 	} else {
 		g_note = {}
 		ui.phrase_add(&g_note, "Saved ", name_text(&w.name))
 		g_capture.status.last = w.name
+		ipc.window_note("Saved videos/", name_text(&w.name))
 	}
 	ipc.memory_free(([^]u8)(w.work), size_of(Work))
 	w.active = false

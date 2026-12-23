@@ -20,7 +20,6 @@ g_bar_ui: ui.Context
 g_pills: [Pill]Rect // in the bar
 g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
 g_telemetry: ^ipc.Telemetry
-g_notice: Notice
 g_load: struct {
 	version:         u64,
 	now_us, idle_us: u64,
@@ -33,6 +32,7 @@ Pill :: enum {
 	Title,
 	Net,
 	Volume,
+	Quiet,
 	Record,
 	Clock,
 }
@@ -44,26 +44,11 @@ Bar :: struct {
 	mebibytes:   u64,
 	title:       [64]u8,
 	title_count: int,
-	color:       u32, // of the title
 	net, audio:  ipc.Name,
 	second:      i64,
 	recording:   bool,
 	replaying:   bool, // the last seconds are kept
-}
-
-// What a program that we started said at its end. It is in the place of the title for a while.
-Notice :: struct {
-	text:     [64]u8,
-	count:    int,
-	failed:   bool,
-	until_us: u64,
-}
-
-NOTICE_US :: u64(5_000_000) // our choice
-
-notice_show :: proc "contextless" (text: string, failed: bool) {
-	g_notice = {failed = failed, until_us = ipc.now_us() + NOTICE_US}
-	g_notice.count = copy(g_notice.text[:], text)
+	quiet:       bool, // no toasts
 }
 
 // Gives it the place that suits the screen.
@@ -121,6 +106,9 @@ bar_draw :: proc "contextless" () -> bool {
 		radius := g_text.height / 4
 		draw.circle(c.surface, {p.x + p.w / 2, p.y + p.h / 2}, radius, theme.ERR if b.recording else theme.WARN)
 	}
+	g_pills[.Quiet] = draw.split_right(&area, ui.columns(c, 5))
+	draw.split_right(&area, theme.GAP_OUT)
+	ui.label(c, g_pills[.Quiet], "DND", theme.WARN if b.quiet else theme.MUTED, .Center)
 	volume := ipc.name_text(&b.audio)
 	g_pills[.Volume] = service_draw(c, &area, "VOL ", "muted" if volume == "0%" else volume, len("muted"))
 	g_pills[.Net] = service_draw(c, &area, "NET ", ipc.name_text(&b.net), len("off"))
@@ -132,7 +120,7 @@ bar_draw :: proc "contextless" () -> bool {
 	if len(title) > 0 {
 		width := ui.columns(c, len(title) + 2)
 		g_pills[.Title] = {clamp((g_bar.w - width) / 2, area.x, area.x + area.w - width), 0, width, g_bar.h}
-		ui.label(c, g_pills[.Title], title, b.color, .Center)
+		ui.label(c, g_pills[.Title], title, theme.FG, .Center)
 	}
 	return true
 }
@@ -154,6 +142,7 @@ bar_read :: proc "contextless" () -> Bar {
 		net       = ipc.g_start.net_status,
 		audio     = ipc.g_start.audio_status,
 		second    = ipc.now_unix(),
+		quiet     = g_quiet,
 	}
 	if c := g_capture.shared; c != nil {
 		b.recording, b.replaying = bool(intrinsics.volatile_load(&c.status.recording)), bool(intrinsics.volatile_load(&c.status.replaying))
@@ -168,11 +157,7 @@ bar_read :: proc "contextless" () -> Bar {
 		b.percent = g_load.percent
 		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
 	}
-	b.color = theme.FG
-	if ipc.now_us() < g_notice.until_us {
-		b.title, b.title_count = g_notice.text, g_notice.count
-		b.color = theme.ERR if g_notice.failed else theme.OK
-	} else if w := key_window(); w >= 0 {
+	if w := key_window(); w >= 0 {
 		b.title = g_windows[w].shared.title
 		b.title_count = int(min(g_windows[w].shared.title_count, len(b.title)))
 		ascii_keep(b.title[:])
@@ -245,7 +230,7 @@ load_read :: proc "contextless" () {
 	ipc.telemetry_request()
 }
 
-bar_click :: proc "contextless" (p: [2]int) {
+bar_click :: proc "contextless" (p: [2]int, button: u8) {
 	tabs := draw.inset(g_pills[.Tabs], theme.GAP_IN)
 	tabs.x += g_bar.x
 	tabs.y, tabs.h = g_bar.y, g_bar.h
@@ -255,6 +240,12 @@ bar_click :: proc "contextless" (p: [2]int) {
 			volume_wish(0)
 		} else {
 			volume_wish(g_volume_loud)
+		}
+	} else if q := g_pills[.Quiet]; g_bar.w > 0 && draw.contains({g_bar.x + q.x, g_bar.y, q.w, q.h}, p) {
+		if button == 1 {
+			quiet_toggle()
+		} else {
+			menu_show(.Notes)
 		}
 	} else if g_bar.w > 0 && draw.contains(tabs, p) {
 		workspace_switch((p.x - tabs.x) / tab_width())

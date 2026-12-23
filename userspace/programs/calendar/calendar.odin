@@ -75,7 +75,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || idle { // waking for nothing may mean another day or a new size
 			window_draw()
 		}
-		app.wait(ipc.now_us() + u64(time.DAY - local_now() % time.DAY) * SECOND_US)
+		app.wait(ipc.now_us() + u64(reminders_look()) * SECOND_US)
 	}
 }
 

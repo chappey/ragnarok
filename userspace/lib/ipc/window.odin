@@ -55,6 +55,16 @@ Preferences :: struct {
 	hour_24:         b32,
 }
 
+// Something for a user who may look elsewhere. The window manager shows it for a while. Services 5.17
+NOTES      :: 4 // our choice: that can wait for it
+NOTE_BYTES :: 160 // our choice
+
+Note :: struct {
+	count:  u32,
+	failed: b32,
+	text:   [NOTE_BYTES]u8, // ASCII
+}
+
 Window :: struct #align (4096) {
 	// By the window manager
 	events:        Events,
@@ -73,6 +83,8 @@ Window :: struct #align (4096) {
 	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
 	captures:      b32, // it would like to hold the mouse, see mouse_capture
 	saves:         u32, // rises when it has changed the file with the settings. That is read again then, and no more
+	notes:         u32, // rises with each in `note`, which go around
+	note:          [NOTES]Note,
 	using cost:    Cost, // see window_drawn
 }
 
@@ -297,6 +309,27 @@ window_drawn :: proc "contextless" (began_us: u64, rows: int) {
 	w.max_us = max(w.max_us, w.last_us)
 	w.rows_last = u32(rows)
 	w.draws += 1
+}
+
+// Says something that the user should see, wherever they are. Not for what the window shows anyway.
+window_note :: proc "contextless" (parts: ..string, failed := false) {
+	w := g_window
+	if w == nil {
+		return
+	}
+	note := &w.note[w.notes % NOTES]
+	count := 0
+	for part in parts {
+		for character in part {
+			if count < len(note.text) {
+				note.text[count] = ascii_fold(character)
+				count += 1
+			}
+		}
+	}
+	note.count, note.failed = u32(count), b32(failed)
+	intrinsics.atomic_store(&w.notes, w.notes + 1)
+	sys.event_raise(g_window_peer)
 }
 
 window_title :: proc "contextless" (text: string) {

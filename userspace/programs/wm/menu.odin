@@ -12,11 +12,12 @@ Menu :: enum {
 	None,
 	Power,
 	Clipboard,
+	Notes,
 	Keybinds,
 }
 
 MENU_COLUMNS :: 64
-MENU_ROWS    :: 26
+MENU_ROWS    :: 27
 
 g_menu: Menu
 g_menu_list: ui.List
@@ -50,6 +51,7 @@ g_keybinds := [?]string{
 	"Super+Tab              the workspace before",
 	"Super+[ ]              the next one to a side",
 	"Super+Shift+V          clipboard",
+	"Super+N                what was said (Shift: do not disturb)",
 	"Super+Escape           power",
 	"Super+/                this list",
 }
@@ -75,6 +77,7 @@ menu_rows :: proc "contextless" () -> int {
 	case .None:
 	case .Power:     return len(g_power)
 	case .Clipboard: return g_clip_count
+	case .Notes:     return g_told_count
 	case .Keybinds:  return len(g_keybinds)
 	}
 	return 0
@@ -86,6 +89,11 @@ menu_show :: proc "contextless" (menu: Menu) {
 	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds}
 	h := menu_height(max(menu_rows(), 1) + 1)
 	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, 0), menu_width(), min(h, g_screen.h)}
+	if menu == .Notes { // at the side, from top to bottom, and in place of the toasts
+		toasts_clear()
+		h = min(menu_height(MENU_ROWS), area(0).h)
+		g_menu_rect = {g_screen.w - theme.GAP_OUT - menu_width(), theme.GAP_OUT, menu_width(), h}
+	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	menu_draw()
 }
@@ -101,6 +109,16 @@ menu_close :: proc "contextless" () {
 menu_key :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case keys.ESCAPE, 'q': menu_close()
+	case 'c', 'd':
+		if g_menu == .Notes {
+			if key == 'c' {
+				told_clear()
+				g_menu_list = {}
+			} else {
+				quiet_toggle()
+			}
+			menu_draw()
+		}
 	case '\n':             menu_choose()
 	case:
 		if ui.list_key(&g_menu_list, keys.DOWN if key == '\t' else key) {
@@ -131,6 +149,10 @@ menu_choose :: proc "contextless" () {
 	#partial switch menu {
 	case .Power:     request_add({op = .Reboot if at == 0 else .Halt})
 	case .Clipboard: clip_paste(at)
+	case .Notes:
+		if at < g_told_count {
+			window_go(g_told[at].window)
+		}
 	}
 }
 
@@ -143,8 +165,22 @@ menu_draw :: proc "contextless" () -> bool {
 	draw.fill(c.surface, area, theme.ACCENT)
 	draw.rounded_rect(c.surface, draw.inset(area, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Keybinds = "Keybinds"}
-	ui.label(c, ui.line_take(c, &area), titles[g_menu], theme.ACCENT)
+	@(static, rodata) titles := [Menu]string{.None = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds"}
+	head := ui.line_take(c, &area)
+	if g_menu == .Notes {
+		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
+			told_clear()
+			g_menu_list = {}
+		}
+		draw.split_right(&head, theme.GAP_IN)
+		if ui.button(c, draw.split_right(&head, ui.columns(c, 7)), "DND d", on = g_quiet) {
+			quiet_toggle()
+		}
+	}
+	ui.label(c, head, titles[g_menu], theme.ACCENT)
+	if g_menu == .Notes && g_told_count == 0 {
+		ui.label(c, area, "Nobody has said anything", theme.MUTED_HI)
+	}
 	if g_menu == .Clipboard && g_clip_count == 0 {
 		ui.label(c, area, "Nothing was copied yet", theme.MUTED_HI)
 	}
@@ -153,13 +189,17 @@ menu_draw :: proc "contextless" () -> bool {
 	rows, click := ui.list(c, area, &g_menu_list)
 	for row, i in ui.list_row(&rows) {
 		text: string
+		told: ui.Phrase
 		switch g_menu {
 		case .None:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)
+		case .Notes:
+			told_line(i, &told)
+			text = ui.phrase_text(&told)
 		}
-		ui.label(c, row, text, theme.FG_HI)
+		ui.label(c, row, text, theme.ERR if g_menu == .Notes && g_told[i].failed else theme.FG_HI)
 	}
 	dirty_add(g_menu_rect)
 	return click != .None && g_menu != .Keybinds

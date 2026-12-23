@@ -120,6 +120,7 @@ ring_changed :: proc "contextless" () {
 	g_rung_unix = ipc.now_unix()
 	g_tab_before, g_tab = g_tab, .Timer
 	ipc.window_title("clock: time is up")
+	ipc.window_note("The time is up")
 	chime_start()
 }
 

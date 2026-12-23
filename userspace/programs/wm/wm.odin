@@ -23,7 +23,7 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes, saves: u32, // of these we know
+	copies, pastes, saves, notes: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 }
@@ -34,6 +34,7 @@ g_overlay := -1 // the window above the tiles, if there is one
 
 g_typing: keys.State // which modifiers are down, and text for menus
 g_pointer: [2]int
+g_toast_next_us: u64 // when one of them ends
 g_held: int // mouse buttons that are down
 g_engaged := -1 // the window with the keys, once the user has pressed one or clicked in it. Super ends that
 
@@ -73,6 +74,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				window_look(&w, i)
 			}
 		}
+		g_toast_next_us = toasts_look(now)
 		pointer_look()
 		if bar_draw() {
 			dirty_add(g_bar)
@@ -82,7 +84,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		orders_look(now)
 		desktop_tell()
 		requests_send()
-		until := (now / 1_000_000 + 1) * 1_000_000
+		until := min((now / 1_000_000 + 1) * 1_000_000, g_toast_next_us)
 		if g_repeat_us != 0 {
 			until = min(until, g_repeat_us)
 		}
@@ -146,7 +148,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		if m.id == g_launcher && !m.failed {
 			launcher_response(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]))
 		} else if m.id != g_launcher && m.text_count > 0 {
-			notice_show(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
+			tell("", string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
 		}
 	}
 }
@@ -178,6 +180,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			copies    = shared.copies,
 			pastes    = shared.pastes,
 			saves     = shared.saves,
+			notes     = shared.notes,
 		}
 		if m.overlay {
 			overlay_close()
@@ -209,7 +212,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
-	w.copies, w.pastes, w.saves = shared.copies, shared.pastes, shared.saves
+	w.copies, w.pastes, w.saves, w.notes = shared.copies, shared.pastes, shared.saves, shared.notes
 	send(i, {kind = .Blur})
 	if i == key_window() {
 		focus_enter()
@@ -263,6 +266,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	if saves := intrinsics.atomic_load(&w.shared.saves); saves != w.saves {
 		w.saves, g_settings_wish = saves, true
 	}
+	notes_look(w)
 }
 
 // -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --
@@ -423,20 +427,20 @@ launcher_response :: proc "contextless" (text: string) {
 				app_open(.Record)
 				break
 			}
-			for w, i in g_windows { // a second one would get no pictures
-				if w.shared != nil && w.id == g_capture.shared.window {
-					workspace_switch(g_where[i])
-					focus(i)
-				}
-			}
+			window_go(g_capture.shared.window) // a second one would get no pictures
 		}
 	case "window":
-		for w, i in g_windows {
-			number: [20]u8
-			if w.shared != nil && i != g_overlay && fmt.format_u64(&number, u64(w.id)) == rest {
-				workspace_switch(g_where[i])
-				focus(i)
-			}
+		id, _ := fmt.read_u64(rest)
+		window_go(u32(id))
+	}
+}
+
+// Shows the window with that number, if there still is one.
+window_go :: proc "contextless" (id: u32) {
+	for w, i in g_windows {
+		if w.shared != nil && w.id == id && i != g_overlay {
+			workspace_switch(g_where[i])
+			focus(i)
 		}
 	}
 }

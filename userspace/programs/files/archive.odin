@@ -175,6 +175,7 @@ unpack_follow :: proc "contextless" () -> (new: bool) {
 		folder_reread()
 		return true
 	}
+	ipc.window_note("Unpacked into ", ui.field_text(&name))
 	archive_leave()
 	folder_show(ui.field_text(&name))
 	return true

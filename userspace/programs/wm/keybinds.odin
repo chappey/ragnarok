@@ -17,6 +17,7 @@ KEY_O             :: 0x12
 KEY_Q             :: 0x14
 KEY_R             :: 0x15
 KEY_M             :: 0x10
+KEY_N             :: 0x11
 KEY_S             :: 0x16
 KEY_V             :: 0x19
 KEY_W             :: 0x1A
@@ -92,12 +93,18 @@ handle :: proc "contextless" (event: ipc.Event) {
 			snip_button(event)
 			return
 		}
+		if toast_button(event) {
+			return
+		}
 		if g_menu != .None {
 			menu_pointer(event)
 			return
 		}
 		if event.down && captor() < 0 {
-			bar_click(g_pointer)
+			bar_click(g_pointer, event.code)
+			if g_menu != .None { // it was for that
+				return
+			}
 			if w := key_window(); w >= 0 && w == window_at(g_pointer) && g_typing.modifiers & SUPER == 0 {
 				g_engaged = w
 			}
@@ -205,6 +212,12 @@ handle_keybind :: proc "contextless" (key: u8) {
 	case KEY_V:
 		if shift && menu != .Clipboard {
 			menu_show(.Clipboard)
+		}
+	case KEY_N:
+		if shift {
+			quiet_toggle()
+		} else if menu != .Notes {
+			menu_show(.Notes)
 		}
 	case KEY_ESCAPE:
 		if menu != .Power {
