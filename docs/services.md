@@ -350,6 +350,8 @@ Text :: struct {bytes: []u8, lines: []Line, count: int}
 text_split    :: proc(bytes: []u8, lines: []Line) -> (text: Text, ok: bool)
 work_count    :: proc(a, b: ^Text) -> int
 compare       :: proc(a, b: ^Text, work: []i32, steps: int)
+Error         :: enum u8 {None, Not_A_Diff, Malformed, Cut_Off, Several_Files, Mismatch}
+error_text    :: proc(error: Error) -> string
 unified_write :: proc(a, b: ^Text, name_a, name_b: string, put: proc(bytes: []u8))
 unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: proc(bytes: []u8)) -> Report
 ```

@@ -127,8 +127,29 @@ number_write :: proc "contextless" (value: int, put: Put) {
 // end of the text and nothing else: a reader that fails must not return.
 Read :: proc "contextless" () -> (line: []u8, whole, ok: bool)
 
+Error :: enum u8 {
+	None,
+	Not_A_Diff,
+	Malformed,
+	Cut_Off,
+	Several_Files,
+	Mismatch, // with the text
+}
+
+error_text :: proc "contextless" (error: Error) -> string {
+	@(static, rodata) texts := [Error]string {
+		.None          = "",
+		.Not_A_Diff    = "that is no unified diff",
+		.Malformed     = "the patch is malformed",
+		.Cut_Off       = "the patch breaks off",
+		.Several_Files = "the patch is for more than one file",
+		.Mismatch      = "the text is not what the patch was made for",
+	}
+	return texts[error]
+}
+
 Report :: struct {
-	problem:        string, // "" if all went well. If not, what was written is worth nothing
+	error:          Error, // if there is one, what was written is worth nothing
 	patch_line:     int, // where that was: this line of the patch,
 	line:           int, // and this one of the text
 	places:         int, // that were changed
@@ -147,13 +168,6 @@ Apply :: struct {
 	old_whole:    bool, // the line of the text that it matched
 }
 
-@(private)
-MALFORMED :: "the patch is malformed"
-@(private)
-CUT_OFF :: "the patch breaks off"
-@(private)
-MISMATCH :: "the text is not what the patch was made for"
-
 /*
 Applies a unified diff to a text that is read once from start to end, and puts the new one. Every place has to
 be exactly where the diff says and exactly as it says: nothing is searched for and nothing left out. A diff
@@ -169,9 +183,9 @@ unified_apply :: proc "contextless" (old, patch: Read, put: Put) -> Report {
 
 // Only the first thing found wrong is kept, as the rest tends to follow from it.
 @(private)
-problem_note :: proc "contextless" (s: ^Apply, problem: string) -> bool {
-	if s.problem == "" {
-		s.problem = problem
+error_note :: proc "contextless" (s: ^Apply, error: Error) -> bool {
+	if s.error == .None {
+		s.error = error
 	}
 	return false
 }
@@ -184,7 +198,7 @@ patch_next :: proc "contextless" (s: ^Apply) -> (line: string, ok: bool) {
 	}
 	s.patch_line += 1
 	if !whole { // so nobody can tell whether it is all of it
-		s.problem = CUT_OFF
+		s.error = .Cut_Off
 	}
 	return string(bytes), whole
 }
@@ -193,31 +207,31 @@ patch_next :: proc "contextless" (s: ^Apply) -> (line: string, ok: bool) {
 patch_read :: proc "contextless" (s: ^Apply) -> bool {
 	line, ok := patch_next(s)
 	if !ok {
-		return s.problem == "" && rest_copy(s)
+		return s.error == .None && rest_copy(s)
 	}
 	for ok && !begins(line, "--- ") { // what other programs write in front, such as "index"
 		if begins(line, "@@ ") {
-			return problem_note(s, MALFORMED)
+			return error_note(s, .Malformed)
 		}
 		line, ok = patch_next(s)
 	}
 	if !ok {
-		return problem_note(s, "that is no unified diff")
+		return error_note(s, .Not_A_Diff)
 	}
 	line, ok = patch_next(s)
 	if !ok {
-		return problem_note(s, CUT_OFF)
+		return error_note(s, .Cut_Off)
 	}
 	if !begins(line, "+++ ") {
-		return problem_note(s, MALFORMED)
+		return error_note(s, .Malformed)
 	}
 	line, ok = patch_next(s)
 	if !ok {
-		return problem_note(s, CUT_OFF)
+		return error_note(s, .Cut_Off)
 	}
 	for ok {
 		if !begins(line, "@@ ") {
-			return problem_note(s, "the patch is for more than one file" if begins(line, "--- ") || begins(line, "diff ") else MALFORMED)
+			return error_note(s, .Several_Files if begins(line, "--- ") || begins(line, "diff ") else .Malformed)
 		}
 		place_apply(s, line) or_return
 		line, ok = patch_next(s)
@@ -228,7 +242,7 @@ patch_read :: proc "contextless" (s: ^Apply) -> bool {
 			line_settle(s, newline = true) or_return
 		}
 	}
-	return s.problem == "" && rest_copy(s)
+	return s.error == .None && rest_copy(s)
 }
 
 // What is behind the last place
@@ -248,25 +262,25 @@ place_apply :: proc "contextless" (s: ^Apply, header: string) -> bool {
 	old_start, old_left, old_good := range_read(&rest, '-')
 	new_start, new_left, new_good := range_read(&rest, '+')
 	if !old_good || !new_good || !begins(rest, "@@") || (old_left == 0 && new_left == 0) {
-		return problem_note(s, MALFORMED)
+		return error_note(s, .Malformed)
 	}
 	if old_start < s.line { // places come in order
-		return problem_note(s, MALFORMED)
+		return error_note(s, .Malformed)
 	}
 	for s.line < old_start {
 		more := old_copy(s) or_return
 		if !more {
-			return problem_note(s, MISMATCH)
+			return error_note(s, .Mismatch)
 		}
 	}
 	if new_start != s.written {
-		return problem_note(s, MALFORMED)
+		return error_note(s, .Malformed)
 	}
 	s.places += 1
 	for old_left > 0 || new_left > 0 {
 		line, ok := patch_next(s)
 		if !ok {
-			return problem_note(s, CUT_OFF)
+			return error_note(s, .Cut_Off)
 		}
 		if line == "" { // an empty line of both may be written like that
 			line = " "
@@ -278,17 +292,17 @@ place_apply :: proc "contextless" (s: ^Apply, header: string) -> bool {
 		}
 		in_old, in_new := kind == ' ' || kind == '-', kind == ' ' || kind == '+'
 		if (!in_old && !in_new) || (in_old && old_left == 0) || (in_new && new_left == 0) {
-			return problem_note(s, MALFORMED)
+			return error_note(s, .Malformed)
 		}
 		s.kind = kind
 		if in_old {
 			text, whole, more := s.old()
 			if !more {
-				return problem_note(s, MISMATCH)
+				return error_note(s, .Mismatch)
 			}
 			s.line += 1
 			if string(text) != line[1:] {
-				return problem_note(s, MISMATCH)
+				return error_note(s, .Mismatch)
 			}
 			s.old_whole = whole
 			old_left -= 1
@@ -309,10 +323,10 @@ line_settle :: proc "contextless" (s: ^Apply, newline: bool) -> bool {
 	kind := s.kind
 	s.kind = 0
 	if kind == 0 {
-		return newline || problem_note(s, MALFORMED)
+		return newline || error_note(s, .Malformed)
 	}
 	if kind != '+' && s.old_whole != newline {
-		return problem_note(s, MISMATCH)
+		return error_note(s, .Mismatch)
 	}
 	if kind != '-' {
 		if newline {
@@ -327,7 +341,7 @@ line_settle :: proc "contextless" (s: ^Apply, newline: bool) -> bool {
 @(private)
 line_put :: proc "contextless" (s: ^Apply, line: []u8) -> bool {
 	if s.over {
-		return problem_note(s, MISMATCH)
+		return error_note(s, .Mismatch)
 	}
 	s.put(line)
 	s.written += 1

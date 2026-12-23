@@ -77,10 +77,10 @@ patch :: proc "contextless" () {
 	g_old = {size = f.channel.size if error == .None else 0, bytes = g.work[REST_AT:][:LINE_BYTES_MOST]}
 	save_begin(f, "", name)
 	report := diff.unified_apply(old_line, line, save_put)
-	if report.problem != "" {
+	if report.error != .None {
 		save_forget()
 		place: [120]u8
-		fail(name, ": ", report.problem,
+		fail(name, ": ", diff.error_text(report.error),
 		     fmt.bprintf(place[:], ", at line %i of the patch and %i of the text. Nothing was changed", report.patch_line, report.line))
 	}
 	if report.places == 0 {
