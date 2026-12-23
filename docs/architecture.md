@@ -139,6 +139,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:page` | Draws a web page, and finds what is where on it | |
 | `lib:cookie` | Which cookies a server set, and which it gets back | RFC 6265 |
 | `lib:feed` | Turns a feed into a page | RSS 2.0, Atom (RFC 4287) |
+| `lib:wasm` | Checks and runs WebAssembly modules | WebAssembly Core 2.0 |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |

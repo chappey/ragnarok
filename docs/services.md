@@ -981,3 +981,17 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out, and `Ctrl+B` lists them. Both only work if the window was opened with `Super+R`.
 - **65.10 Files:** `browse <file>` shows an HTML file. From a terminal it has the network as well, and pictures with whole addresses come; those beside the file do not, as it is given only that one.
 - **65.11 Left out:** Scripts, frames, video and sound, SVG, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
+
+## 66 WebAssembly: `userspace/lib/wasm`
+
+- **66.1 Shape:** The WebAssembly Core Specification, Release 2.0, without the vector instructions, which are refused. `open(m, bytes, memory)` checks a whole module, `instantiate` gives it what it asks for, and `call` runs one of its functions. The bytes and all memory are the caller's, and the library knows no file, no clock and no `ipc`.
+- **66.2 An interpreter:** No machine code is ever made from a module, as nothing here may write what it runs (Security 4.1). *(Trade-off: several times slower than what a compiler makes, but no compiler that has to be trusted, and no page that is written and then run.)*
+- **66.3 Slots in the place of a stack:** `open` turns each function into instructions of our own while it checks it. The module speaks of a stack; ours name their operands by number, locals first, so `a = b + c` is one instruction and not four, and a comparison is one with its branch. They take about eight times the bytes of the code.
+- **66.4 No loop and no switch:** Each instruction is a procedure that jumps to the next one, which `#must_tail` makes sure of. The processor can guess each jump for itself, and what is always needed stays in registers. A module cannot use up the stack of the program: its calls take a `Frame` each from memory of the caller, and end with a trap when there are no more.
+- **66.5 What is checked when:** Types, indices, and where branches go, once, by `open`. Addresses, divisors, tables, and the depth of calls, each time. An address is worked out in 64 bits and compared with the size, so nothing relies on pages that fault.
+- **66.6 Fuel:** Each branch that is taken and each call costs one, and large copies more, so whoever runs a module can say how long. There is no other way to stop it than that, a trap, or a function from outside that says so.
+- **66.7 Memory:** What a module may ever grow to is there from the start, as pages here are not handed out by faults. `memory.grow` beyond it is -1. A table that grows moves within the memory of the module, and where it was is lost until the end.
+- **66.8 Numbers:** As the specification has them to the last bit. Where it leaves open which NaN comes out, it is the one of the processor.
+- **66.9 Traps:** The reason, in the words of the official tests, and `trace_next` for the functions that were running, with their names if the module has kept them.
+- **66.10 Limits:** 65,535 locals and operands for a function, 1,000 parameters or results, and 16,384 blocks within blocks.
+- **66.11 Left out:** Vectors, threads, exceptions, tail calls, garbage collection, several memories, memories of 64 bits, components, and the text format.
