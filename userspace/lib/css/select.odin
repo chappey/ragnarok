@@ -1,0 +1,653 @@
+package css
+
+import "lib:html"
+
+// Selectors. https://www.w3.org/TR/selectors-4/
+
+@(private)
+Part_Kind :: enum u8 {
+	Universal,
+	Tag,
+	Class,
+	Named, // #id
+	Attr, // [name], and the rest with a value
+	Attr_Is,
+	Attr_Word,
+	Attr_Dash,
+	Attr_Starts,
+	Attr_Ends,
+	Attr_Has,
+	Link,
+	Visited,
+	Root,
+	Empty,
+	Checked,
+	Enabled,
+	Disabled,
+	Nth, // child, by `step` and `offset`
+	Nth_Last,
+	Nth_Type,
+	Nth_Last_Type,
+	Lang,
+	Any, // :is() and :where(), of the selectors from `list` on
+	Not,
+	Never, // what only the pointer or the keyboard brings about
+	// What joins two compounds. They are read from right to left, so the next one is the one before.
+	Descendant,
+	Child,
+	Next,
+	Later,
+}
+
+Part :: struct {
+	kind:   Part_Kind,
+	folds:  bool, // the value of an attribute in any case
+	tag:    html.Tag,
+	name:   Span,
+	value:  Span,
+	step, offset: i16,
+	list:   u32, // the first selector of a list in ( )
+}
+
+@(private)
+Pseudo :: enum u8 {
+	None,
+	Before,
+	After,
+	Other, // one that is not drawn here
+}
+
+Selector :: struct {
+	first:       u32, // of its parts, the rightmost compound first
+	count:       u16,
+	pseudo:      Pseudo,
+	top:         bool, // it is not in another one
+	origin:      Origin,
+	specificity: u32,
+	decl_first, decl_count: u32,
+	next:        u32, // in its bucket, or in the list of :is()
+}
+
+@(private)
+PARTS_MOST :: 48 // our choice: in one selector
+@(private)
+NEST_MOST  :: 4 // our choice: lists in lists
+
+// A list, for a rule. False if one of them is not valid. https://www.w3.org/TR/selectors-4/#invalid
+@(private)
+selectors_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	for {
+		number, end, ok := selector_read(&r, 0)
+		if !ok || number == 0 {
+			return false
+		}
+		c.selectors[number].top = true
+		if end.kind == .End {
+			return true
+		}
+	}
+}
+
+// One selector, up to a comma, a ) or the end
+@(private)
+selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end: Token, ok: bool) {
+	c := r.c
+	compounds: [PARTS_MOST]Part // in the order of the text
+	count := 0
+	s := Selector{origin = c.origin}
+	starts: [PARTS_MOST]u8 // where each compound begins
+	compound_count := 0
+	joint := Part_Kind.Universal // Universal: there is none
+	fresh := true // no part of this compound yet
+	loop: for {
+		t := next(r)
+		p := Part{}
+		#partial switch t.kind {
+		case .End, .Comma:
+			end = t
+			break loop
+		case .Close:
+			end = t
+			break loop
+		case .Space:
+			if !fresh && joint == .Universal {
+				joint = .Descendant
+			}
+			continue
+		case .Ident:
+			name := text_of(c, t.text)
+			p.kind = .Tag
+			p.name = t.text
+			p.tag = html.tag_find(name)
+			if p.tag == .Unknown { // a name in capitals
+				folded: [24]u8
+				if len(name) <= len(folded) {
+					for i in 0 ..< len(name) {
+						folded[i] = html.lower(name[i])
+					}
+					p.tag = html.tag_find(string(folded[:len(name)]))
+				}
+			}
+			s.specificity += 1
+			if !fresh && joint == .Universal {
+				return
+			}
+		case .Hash:
+			p.kind, p.name = .Named, t.text
+			s.specificity += 1 << 20
+		case .Colon:
+			part_ok: bool
+			p, part_ok = pseudo_read(r, &s, nest)
+			if !part_ok {
+				return
+			}
+		case .Open:
+			if t.char != '[' {
+				return
+			}
+			p = attr_read(r) or_return
+			s.specificity += 1 << 10
+		case .Delim:
+			switch t.char {
+			case '*': p.kind = .Universal
+			case '.':
+				t = next(r)
+				if t.kind != .Ident {
+					return
+				}
+				p.kind, p.name = .Class, t.text
+				s.specificity += 1 << 10
+			case '>', '+', '~':
+				if fresh || (joint != .Universal && joint != .Descendant) {
+					return
+				}
+				joint = .Child if t.char == '>' else .Next if t.char == '+' else .Later
+				continue
+			case: return
+			}
+		case: return
+		}
+		if fresh || joint != .Universal {
+			if count + 1 >= PARTS_MOST {
+				return
+			}
+			if !fresh {
+				compounds[count] = {kind = joint}
+				count += 1
+			}
+			starts[compound_count] = u8(count)
+			compound_count += 1
+			joint, fresh = .Universal, false
+		}
+		if count == PARTS_MOST {
+			return
+		}
+		compounds[count] = p
+		count += 1
+	}
+	if fresh || (joint != .Universal && joint != .Descendant) {
+		return
+	}
+	if c.selector_count == len(c.selectors) || c.part_count + count > len(c.parts) {
+		c.cut = true
+		return
+	}
+	s.first = u32(c.part_count)
+	s.count = u16(count)
+	last := count
+	for i := compound_count - 1; i >= 0; i -= 1 {
+		begin_ := int(starts[i])
+		for p in compounds[begin_:last] {
+			c.parts[c.part_count] = p
+			c.part_count += 1
+		}
+		if i > 0 { // the joint in front of it
+			c.parts[c.part_count] = compounds[begin_ - 1]
+			c.part_count += 1
+			last = begin_ - 1
+		}
+	}
+	number = u32(c.selector_count)
+	c.selectors[number] = s
+	c.selector_count += 1
+	return number, end, true
+}
+
+// https://www.w3.org/TR/selectors-4/#attribute-selectors
+@(private)
+attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
+	t := next_solid(r)
+	if t.kind != .Ident {
+		return
+	}
+	p.kind, p.name = .Attr, t.text
+	for &c in r.c.bytes[t.text.at:][:t.text.count] {
+		c = html.lower(c)
+	}
+	t = next_solid(r)
+	if t.kind == .Close {
+		return p, true
+	}
+	if t.kind != .Delim {
+		return
+	}
+	sign := t.char
+	if sign != '=' {
+		t = next(r)
+		if t.kind != .Delim || t.char != '=' {
+			return
+		}
+	}
+	switch sign {
+	case '=': p.kind = .Attr_Is
+	case '~': p.kind = .Attr_Word
+	case '|': p.kind = .Attr_Dash
+	case '^': p.kind = .Attr_Starts
+	case '$': p.kind = .Attr_Ends
+	case '*': p.kind = .Attr_Has
+	case: return
+	}
+	t = next_solid(r)
+	if t.kind != .Ident && t.kind != .String {
+		return
+	}
+	p.value = t.text
+	name := text_of(r.c, p.name)
+	p.folds = name == "type" || name == "align" || name == "method" // https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+	t = next_solid(r)
+	if t.kind == .Ident {
+		p.folds = html.same(text_of(r.c, t.text), "i")
+		t = next_solid(r)
+	}
+	return p, t.kind == .Close
+}
+
+// Behind a colon
+@(private)
+pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: Part, ok: bool) {
+	c := r.c
+	t := next(r)
+	element := false
+	if t.kind == .Colon {
+		element = true
+		t = next(r)
+	}
+	name := text_of(c, t.text)
+	is_before, is_after := html.same(name, "before"), html.same(name, "after")
+	if element || (t.kind == .Ident && (is_before || is_after || html.same(name, "first-line") || html.same(name, "first-letter"))) {
+		if t.kind == .Function {
+			block_skip(r)
+		} else if t.kind != .Ident {
+			return
+		}
+		s.specificity += 1
+		s.pseudo = .Before if is_before else .After if is_after else .Other
+		return {}, true
+	}
+	if t.kind == .Ident {
+		s.specificity += 1 << 10
+		switch {
+		case html.same(name, "link"):        p.kind = .Link
+		case html.same(name, "any-link"):    p.kind = .Any // see part_fits
+		case html.same(name, "visited"):     p.kind = .Visited
+		case html.same(name, "root"):        p.kind = .Root
+		case html.same(name, "empty"):       p.kind = .Empty
+		case html.same(name, "checked"):     p.kind = .Checked
+		case html.same(name, "enabled"):     p.kind = .Enabled
+		case html.same(name, "disabled"):    p.kind = .Disabled
+		case html.same(name, "first-child"): p.kind, p.offset = .Nth, 1
+		case html.same(name, "last-child"):  p.kind, p.offset = .Nth_Last, 1
+		case html.same(name, "first-of-type"): p.kind, p.offset = .Nth_Type, 1
+		case html.same(name, "last-of-type"):  p.kind, p.offset = .Nth_Last_Type, 1
+		case html.same(name, "only-child"):  p.kind, p.value = .Nth, {1, 1} // see part_fits
+			p.offset = 1
+		case html.same(name, "only-of-type"): p.kind, p.value = .Nth_Type, {1, 1}
+			p.offset = 1
+		case html.same(name, "hover"), html.same(name, "active"), html.same(name, "focus"), html.same(name, "focus-within"),
+		     html.same(name, "focus-visible"), html.same(name, "target"), html.same(name, "placeholder-shown"),
+		     html.same(name, "indeterminate"), html.same(name, "invalid"), html.same(name, "autofill"),
+		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
+		case html.same(name, "scope"): p.kind = .Root
+		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
+		     html.same(name, "read-only"), html.same(name, "default"), html.same(name, "defined"): p.kind = .Never
+		case: return
+		}
+		return p, true
+	}
+	if t.kind != .Function {
+		return
+	}
+	nth := html.same(name, "nth-child") ? Part_Kind.Nth : html.same(name, "nth-last-child") ? .Nth_Last : .Universal
+	nth = html.same(name, "nth-of-type") ? .Nth_Type : html.same(name, "nth-last-of-type") ? .Nth_Last_Type : nth
+	if nth != .Universal {
+		s.specificity += 1 << 10
+		from := r.at
+		block_skip(r)
+		p.kind = nth
+		p.step, p.offset, ok = nth_read(string(c.bytes[from:max(r.at - 1, from)]))
+		return p, ok
+	}
+	if html.same(name, "lang") {
+		s.specificity += 1 << 10
+		t = next_solid(r)
+		p.kind, p.value = .Lang, t.text
+		block_skip(r)
+		return p, t.kind == .Ident || t.kind == .String
+	}
+	is_not, is_where := html.same(name, "not"), html.same(name, "where")
+	if !is_not && !is_where && !html.same(name, "is") && !html.same(name, "matches") || nest == NEST_MOST {
+		return
+	}
+	p.kind = .Not if is_not else .Any
+	last, most := u32(0), u32(0)
+	for {
+		number, end, fine := selector_read(r, nest + 1)
+		if !fine {
+			return
+		}
+		if last == 0 {
+			p.list = number
+		} else {
+			c.selectors[last].next = number
+		}
+		last = number
+		most = max(most, c.selectors[number].specificity)
+		if end.kind == .Close {
+			break
+		}
+		if end.kind != .Comma {
+			return
+		}
+	}
+	if !is_where {
+		s.specificity += most
+	}
+	return p, true
+}
+
+// https://www.w3.org/TR/css-syntax-3/#anb-syntax
+@(private)
+nth_read :: proc "contextless" (text: string) -> (step, offset: i16, ok: bool) {
+	small: [24]u8
+	n := 0
+	for i in 0 ..< len(text) {
+		if html.is_space(text[i]) {
+			continue
+		}
+		if n == len(small) {
+			return
+		}
+		small[n] = html.lower(text[i])
+		n += 1
+	}
+	s := string(small[:n])
+	switch s {
+	case "odd":  return 2, 1, true
+	case "even": return 2, 0, true
+	}
+	at := 0
+	number :: proc "contextless" (s: string, at: ^int) -> (value: int, digits: int) {
+		sign := 1
+		if at^ < len(s) && (s[at^] == '-' || s[at^] == '+') {
+			sign = -1 if s[at^] == '-' else 1
+			at^ += 1
+		}
+		for at^ < len(s) && is_digit(s[at^]) {
+			value = min(value * 10 + int(s[at^] - '0'), 30000)
+			digits += 1
+			at^ += 1
+		}
+		value *= sign
+		if digits == 0 {
+			value = sign
+		}
+		return
+	}
+	a, digits := number(s, &at)
+	if at < len(s) && s[at] == 'n' {
+		at += 1
+		step = i16(a)
+		if at == len(s) {
+			return step, 0, true
+		}
+		b, more := number(s, &at)
+		return step, i16(b), more > 0 && at == len(s)
+	}
+	return 0, i16(a), digits > 0 && at == len(s)
+}
+
+// -- Finding the rules of an element --
+
+@(private)
+hash :: proc "contextless" (kind: Part_Kind, text: string) -> u32 {
+	h := 0x811C_9DC5 ~ u32(kind)
+	for c in transmute([]u8)text {
+		h = (h ~ u32(c)) * 0x0100_0193
+	}
+	return (h ~ h >> 15) % BUCKETS
+}
+
+// By what is rarest in its last compound: an id, a class, or the name of the element
+@(private)
+bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
+	s := &c.selectors[number]
+	best := Part{}
+	for p in c.parts[s.first:][:s.count] {
+		if p.kind >= .Descendant {
+			break
+		}
+		if p.kind == .Named || (p.kind == .Class && best.kind != .Named) || (p.kind == .Tag && best.kind == .Universal) {
+			best = p
+		}
+	}
+	at := hash(.Universal, "")
+	#partial switch best.kind {
+	case .Named, .Class: at = hash(best.kind, text_of(c, best.name))
+	case .Tag: at = hash(.Tag, html.tag_names[best.tag]) if best.tag != .Unknown else at
+	}
+	s.next = c.buckets[at]
+	c.buckets[at] = number
+}
+
+@(private)
+STEPS_MOST :: 4000 // our choice: of matching one element, so that no sheet can hold up everything
+
+@(private)
+element_before :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
+	at := d.nodes[id].before
+	for at != 0 && d.nodes[at].kind != .Element {
+		at = d.nodes[at].before
+	}
+	return at
+}
+
+@(private)
+element_after :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
+	at := d.nodes[id].next
+	for at != 0 && d.nodes[at].kind != .Element {
+		at = d.nodes[at].next
+	}
+	return at
+}
+
+// https://www.w3.org/TR/selectors-4/#match-against-element
+@(private)
+fits :: proc "contextless" (c: ^Sheets, number: u32, id: Id) -> bool {
+	s := &c.selectors[number]
+	return parts_fit(c, c.parts[s.first:][:s.count], id)
+}
+
+@(private)
+parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
+	d := c.d
+	c.steps += 1
+	if c.steps > STEPS_MOST {
+		return false
+	}
+	for &p, i in parts {
+		if p.kind < .Descendant {
+			part_fits(c, &p, id) or_return
+			continue
+		}
+		rest := parts[i + 1:]
+		#partial switch p.kind {
+		case .Child:
+			up := d.nodes[id].parent
+			return d.nodes[up].kind == .Element && parts_fit(c, rest, up)
+		case .Next:
+			before := element_before(d, id)
+			return before != 0 && parts_fit(c, rest, before)
+		case .Later:
+			for at := element_before(d, id); at != 0; at = element_before(d, at) {
+				if parts_fit(c, rest, at) {
+					return true
+				}
+			}
+			return false
+		}
+		for up := d.nodes[id].parent; d.nodes[up].kind == .Element; up = d.nodes[up].parent {
+			if parts_fit(c, rest, up) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+@(private)
+part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
+	d := c.d
+	n := &d.nodes[id]
+	is_link :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
+		if t := d.nodes[id].tag; t != .A && t != .Area {
+			return false
+		}
+		_, ok := html.attr(d, id, "href")
+		return ok
+	}
+	switch p.kind {
+	case .Universal: return true
+	case .Tag: return n.tag == p.tag if p.tag != .Unknown else n.tag == .Unknown && html.same(text_of(c, p.name), html.name_of(d, id))
+	case .Class:
+		value, _ := html.attr(d, id, "class")
+		return word_in(value, text_of(c, p.name), d.quirks)
+	case .Named:
+		value, ok := html.attr(d, id, "id")
+		return ok && value == text_of(c, p.name)
+	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
+		have, ok := html.attr(d, id, text_of(c, p.name))
+		if !ok {
+			return false
+		}
+		want := text_of(c, p.value)
+		#partial switch p.kind {
+		case .Attr_Is:   return have == want || (p.folds && html.same(have, want))
+		case .Attr_Word: return word_in(have, want, p.folds)
+		case .Attr_Dash: return have == want || (len(have) > len(want) && have[:len(want)] == want && have[len(want)] == '-')
+		case .Attr_Starts: return want != "" && len(have) >= len(want) && part_same(have[:len(want)], want, p.folds)
+		case .Attr_Ends: return want != "" && len(have) >= len(want) && part_same(have[len(have) - len(want):], want, p.folds)
+		case .Attr_Has:
+			for i := 0; want != "" && i + len(want) <= len(have); i += 1 {
+				if part_same(have[i:][:len(want)], want, p.folds) {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	case .Link:    return is_link(d, id) && (c.is_visited == nil || !c.is_visited(c.user_ptr, id))
+	case .Visited: return is_link(d, id) && c.is_visited != nil && c.is_visited(c.user_ptr, id)
+	case .Root:    return id == d.html
+	case .Empty:
+		for at := n.first; at != 0; at = d.nodes[at].next {
+			if d.nodes[at].kind == .Element || d.nodes[at].text.count > 0 {
+				return false
+			}
+		}
+		return true
+	case .Checked:
+		_, checked := html.attr(d, id, "checked")
+		_, selected := html.attr(d, id, "selected")
+		return checked && n.tag == .Input || selected && n.tag == .Option
+	case .Enabled, .Disabled:
+		if html.control_of(d, id) == .None && n.tag != .Option && n.tag != .Fieldset {
+			return false
+		}
+		return html.is_disabled(d, id) == (p.kind == .Disabled)
+	case .Nth, .Nth_Last, .Nth_Type, .Nth_Last_Type:
+		of_type := p.kind == .Nth_Type || p.kind == .Nth_Last_Type
+		backwards := p.kind == .Nth_Last || p.kind == .Nth_Last_Type
+		step := element_after if backwards else element_before
+		if p.step == 0 && p.offset == 1 { // the first or the last, without counting
+			for at := step(d, id); at != 0; at = step(d, at) {
+				if !of_type || d.nodes[at].tag == n.tag {
+					return false
+				}
+			}
+			if p.value.count == 1 { // the only one
+				for at := element_after(d, id); at != 0; at = element_after(d, at) {
+					if !of_type || d.nodes[at].tag == n.tag {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		place := 1
+		for at := step(d, id); at != 0; at = step(d, at) {
+			if !of_type || d.nodes[at].tag == n.tag {
+				place += 1
+			}
+		}
+		more := place - int(p.offset)
+		return more == 0 if p.step == 0 else more % int(p.step) == 0 && more / int(p.step) >= 0
+	case .Lang:
+		want := text_of(c, p.value)
+		for at := id; at != 0; at = d.nodes[at].parent {
+			if d.nodes[at].kind != .Element {
+				break
+			}
+			if have, ok := html.attr(d, at, "lang"); ok {
+				return len(have) >= len(want) && html.same(have[:len(want)], want) && (len(have) == len(want) || have[len(want)] == '-')
+			}
+		}
+		return false
+	case .Any, .Not:
+		if p.list == 0 { // :any-link
+			return is_link(d, id)
+		}
+		for number := p.list; number != 0; number = c.selectors[number].next {
+			if fits(c, number, id) {
+				return p.kind == .Any
+			}
+		}
+		return p.kind == .Not
+	case .Never, .Descendant, .Child, .Next, .Later:
+	}
+	return false
+}
+
+@(private)
+part_same :: proc "contextless" (a, b: string, folds: bool) -> bool {
+	return a == b || (folds && html.same(a, b))
+}
+
+// Whether a word is in a list with spaces between
+@(private)
+word_in :: proc "contextless" (list, word: string, folds: bool) -> bool {
+	for at := 0; at < len(list); {
+		for at < len(list) && html.is_space(list[at]) {
+			at += 1
+		}
+		from := at
+		for at < len(list) && !html.is_space(list[at]) {
+			at += 1
+		}
+		if at > from && part_same(list[from:at], word, folds) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,638 @@
+package css
+
+import "lib:html"
+
+// Which declarations count for an element, and what comes out. https://www.w3.org/TR/css-cascade-4/#cascading
+
+@(private)
+MATCHES_MOST :: 256 // our choice: rules of one element
+
+@(private)
+Match :: struct {
+	order:  u64, // by origin, specificity and place
+	number: u32,
+}
+
+INITIAL :: proc "contextless" () -> (s: Style) {
+	for &l, p in s.length {
+		#partial switch p {
+		case .Width, .Height, .Min_Width, .Min_Height, .Top, .Right, .Bottom, .Left, .Flex_Basis: l.kind = .Auto
+		case .Max_Width, .Max_Height: l.kind = .None
+		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: l.px = 3
+		}
+	}
+	for &w, p in s.word {
+		w = word_initial(p)
+	}
+	s.color[.Color] = 0xFF_000000
+	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
+		s.color[p] = 0xFF_000000
+	}
+	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
+	return
+}
+
+@(private)
+word_initial :: proc "contextless" (p: Words) -> Word {
+	switch p {
+	case .Display: return .Inline
+	case .Position: return .Static
+	case .Float, .Clear, .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style, .Text_Transform: return .None
+	case .Overflow_X, .Overflow_Y, .Visibility: return .Visible
+	case .Box_Sizing: return .Content_Box
+	case .Flex_Direction: return .Row
+	case .Flex_Wrap: return .Nowrap
+	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break: return .Normal
+	case .Align_Self, .Table_Layout: return .Auto
+	case .Vertical_Align: return .Baseline
+	case .Background_Repeat: return .Repeat
+	case .Text_Align: return .Start
+	case .List_Style_Type: return .Disc
+	case .List_Style_Position: return .Outside
+	case .Border_Collapse: return .Separate
+	case .Caption_Side: return .Top
+	}
+	return .None
+}
+
+// Works out the style of every element. `user` of an element is then its place in `styles`, or 0 if there is no room.
+// The styles of what is not shown are left out.
+styles_make :: proc "contextless" (c: ^Sheets) {
+	d := c.d
+	c.styles[0] = INITIAL()
+	c.styles[0].size *= c.zoom
+	c.style_count = 1
+	c.root_size = 16 * c.zoom
+	c.scopes[0] = {}
+	for id := html.ROOT; id != 0; {
+		n := &d.nodes[id]
+		hidden := false
+		if n.kind == .Element {
+			n.user = style_make(c, id)
+			hidden = n.user == 0 || c.styles[n.user].word[.Display] == .None
+			if id == d.html && n.user != 0 {
+				c.root_size = c.styles[n.user].size
+			}
+		} else {
+			n.user = 0
+		}
+		id = html.following(d, id, skip = hidden)
+	}
+}
+
+style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
+	return &c.styles[c.d.nodes[id].user]
+}
+
+@(private)
+style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
+	d := c.d
+	matches: [MATCHES_MOST]Match
+	count := 0
+	c.steps = 0
+	n := &d.nodes[id]
+	has_pseudo := false
+	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, has_pseudo: ^bool) {
+		for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
+			s := &c.selectors[number]
+			if s.pseudo == .Other || !fits(c, number, id) || count^ == MATCHES_MOST {
+				continue
+			}
+			has_pseudo^ |= s.pseudo != .None
+			order := u64(s.origin) << 60 | u64(s.specificity) << 28 | u64(number)
+			at := count^
+			for at > 0 && matches[at - 1].order > order {
+				matches[at] = matches[at - 1]
+				at -= 1
+			}
+			matches[at] = {order, number}
+			count^ += 1
+		}
+	}
+	add(c, id, hash(.Universal, ""), &matches, &count, &has_pseudo)
+	if n.tag != .Unknown {
+		add(c, id, hash(.Tag, html.tag_names[n.tag]), &matches, &count, &has_pseudo)
+	}
+	if name, ok := html.attr(d, id, "id"); ok {
+		add(c, id, hash(.Named, name), &matches, &count, &has_pseudo)
+	}
+	if list, ok := html.attr(d, id, "class"); ok {
+		seen: [32]u32 // two classes of one bucket would find its rules twice
+		seen_count := 0
+		loop: for at := 0; at < len(list); {
+			for at < len(list) && html.is_space(list[at]) {
+				at += 1
+			}
+			from := at
+			for at < len(list) && !html.is_space(list[at]) {
+				at += 1
+			}
+			if at == from {
+				break
+			}
+			bucket := hash(.Class, list[from:at])
+			for other in seen[:seen_count] {
+				if other == bucket {
+					continue loop
+				}
+			}
+			if seen_count < len(seen) {
+				seen[seen_count] = bucket
+				seen_count += 1
+			}
+			add(c, id, bucket, &matches, &count, &has_pseudo)
+		}
+	}
+	parent := d.nodes[id].parent
+	above := d.nodes[parent].user
+	made := style_add(c, above) or_else 0
+	if made == 0 {
+		return 0
+	}
+	matched := matches[:count]
+	decl_kept := c.decl_count
+	declarations_gather(c, id, matched, .None, made)
+	style_finish(c, made, above, id)
+	c.decl_count = decl_kept
+	if has_pseudo && c.styles[made].word[.Display] != .None {
+		for pseudo in ([2]Pseudo{.Before, .After}) {
+			one := style_add(c, made) or_else 0
+			if one == 0 {
+				break
+			}
+			declarations_gather(c, 0, matched, pseudo, one)
+			style_finish(c, one, made, 0)
+			c.decl_count = decl_kept
+			s := &c.styles[one]
+			if s.content == NONE || s.word[.Display] == .None {
+				c.style_count -= 1
+				continue
+			}
+			if pseudo == .Before {
+				c.styles[made].before = one
+			} else {
+				c.styles[made].after = one
+			}
+		}
+	}
+	return made
+}
+
+// A style with all that is inherited. https://www.w3.org/TR/css-cascade-4/#inheriting
+@(private)
+style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bool) {
+	if c.style_count == len(c.styles) {
+		c.cut = true
+		return
+	}
+	from := &c.styles[above]
+	s := &c.styles[c.style_count]
+	s^ = INITIAL()
+	for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
+		s.length[p].px *= c.zoom
+	}
+	for p in LENGTHS_INHERITED {
+		s.length[p] = from.length[p]
+	}
+	for p in WORDS_INHERITED {
+		s.word[p] = from.word[p]
+	}
+	s.color[.Color] = from.color[.Color]
+	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
+	c.style_count += 1
+	return u32(c.style_count - 1), true
+}
+
+// Finds the declaration that wins for each property.
+@(private)
+declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made: u32) {
+	c.winners = {}
+	c.expanded = nil
+	// Custom properties of this element come first: others need them.
+	inline_first, inline_count := 0, 0
+	hint_first, hint_count := 0, 0
+	if id != 0 {
+		hint_first = c.decl_count
+		hints_add(c, id)
+		hint_count = c.decl_count - hint_first
+		if text, ok := html.attr(c.d, id, "style"); ok {
+			inline_first = c.decl_count
+			at := c.used
+			if keep(c, text).count > 0 {
+				r := Reader{c, at, c.used}
+				declarations_read(&r)
+			}
+			inline_count = c.decl_count - inline_first
+		}
+	}
+	scope := Scope{parent = c.styles[made].scope, first = u32(c.custom_count)}
+	hinted := false
+	for important in ([2]bool{false, true}) {
+		for m in matches {
+			s := &c.selectors[m.number]
+			if s.pseudo != pseudo {
+				continue
+			}
+			if !hinted && s.origin == .Author { // https://www.w3.org/TR/css-cascade-4/#preshint
+				winners_take(c, c.decls[hint_first:][:hint_count], false)
+				hinted = true
+			}
+			winners_take(c, c.decls[s.decl_first:][:s.decl_count], important)
+		}
+		if !hinted {
+			winners_take(c, c.decls[hint_first:][:hint_count], false)
+			hinted = true
+		}
+		winners_take(c, c.decls[inline_first:][:inline_count], important)
+	}
+	scope.count = u32(c.custom_count) - scope.first
+	if scope.count > 0 && c.scope_count < len(c.scopes) {
+		c.scopes[c.scope_count] = scope
+		c.styles[made].scope = u32(c.scope_count)
+		c.scope_count += 1
+	}
+}
+
+@(private)
+winners_take :: proc "contextless" (c: ^Sheets, decls: []Decl, important: bool) {
+	for &d in decls {
+		if d.important != important {
+			continue
+		}
+		if d.kind == .Custom {
+			if c.custom_count == len(c.customs) {
+				c.cut = true
+				continue
+			}
+			c.customs[c.custom_count] = {d.span, d.more}
+			c.custom_count += 1
+		} else if d.kind == .Raw && d.short != .None {
+			for p in 0 ..< PROPERTIES {
+				if covers(d.short, Property(p)) {
+					c.winners[p] = &d
+				}
+			}
+		} else {
+			c.winners[d.property] = &d
+		}
+	}
+}
+
+// Turns the winners into a style.
+@(private)
+style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
+	s := &c.styles[made]
+	from := &c.styles[above]
+	// The size of the font first: other lengths can depend on it.
+	sizes := Sizes{from.size, c.root_size, line_of(from)}
+	if id != 0 && id == c.d.html {
+		sizes.root = 16 * c.zoom
+	}
+	size_at := int(of_other(.Font_Size))
+	line_at := int(of_other(.Line_Height))
+	color_at := int(of_color(.Color))
+	apply(c, s, from, size_at, &sizes)
+	sizes.font = s.size
+	if id != 0 && id == c.d.html {
+		sizes.root = s.size
+	}
+	apply(c, s, from, line_at, &sizes)
+	sizes.line = line_of(s)
+	apply(c, s, from, color_at, &sizes)
+	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
+		s.color[p] = s.color[.Color]
+	}
+	for i in 0 ..< PROPERTIES {
+		if c.winners[i] != nil && i != size_at && i != line_at && i != color_at {
+			apply(c, s, from, i, &sizes)
+		}
+	}
+	for side in Side { // https://www.w3.org/TR/css-backgrounds-3/#border-width
+		style := s.word[Words(int(Words.Border_Top_Style) + int(side))]
+		if style == .None || style == .Hidden {
+			s.length[Lengths(int(Lengths.Border_Top_Width) + int(side))] = {}
+		}
+	}
+	// https://www.w3.org/TR/css-display-3/#transformations
+	if s.word[.Float] != .None || s.word[.Position] == .Absolute || s.word[.Position] == .Fixed || (id != 0 && id == c.d.html) {
+		if s.word[.Position] == .Absolute || s.word[.Position] == .Fixed {
+			s.word[.Float] = .None
+		}
+		blockify(s)
+	}
+	#partial switch from.word[.Display] {
+	case .Flex, .Inline_Flex:
+		blockify(s)
+		s.word[.Float] = .None
+	}
+	// A line under a text goes under all that is in it. https://www.w3.org/TR/css-text-decor-3/#line-decoration
+	if s.word[.Float] == .None && s.word[.Position] != .Absolute && s.word[.Display] != .Inline_Block && s.word[.Display] != .Inline_Table {
+		s.decoration += from.decoration
+	}
+	s.opacity = clamp(s.opacity, 0, 1)
+}
+
+@(private)
+blockify :: proc "contextless" (s: ^Style) {
+	#partial switch s.word[.Display] {
+	case .Inline, .Inline_Block, .Table_Cell, .Table_Row, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
+	     .Table_Caption, .Table_Column, .Table_Column_Group: s.word[.Display] = .Block
+	case .Inline_Flex:  s.word[.Display] = .Flex
+	case .Inline_Table: s.word[.Display] = .Table
+	}
+}
+
+// The height of a line, as far as a length needs it
+line_of :: proc "contextless" (s: ^Style) -> f32 {
+	return s.line if s.line > 0 else s.line_factor * s.size if s.line_factor > 0 else s.size * 1.15
+}
+
+@(private)
+apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes) {
+	d := c.winners[at]
+	if d == nil {
+		return
+	}
+	if d.kind == .Raw {
+		d = expand(c, d, Property(at), sizes)
+	}
+	kind := d.kind if d != nil else .Unset // https://www.w3.org/TR/css-variables-1/#invalid-variables
+	inherited := false
+	switch {
+	case at < P_WORDS:  inherited = Lengths(at) in LENGTHS_INHERITED
+	case at < P_COLORS: inherited = Words(at - P_WORDS) in WORDS_INHERITED
+	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
+	case:
+		#partial switch Others(at - P_OTHERS) {
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height: inherited = true
+		}
+	}
+	if kind == .Unset {
+		kind = .Inherit if inherited else .Initial
+	}
+	if kind == .Inherit || kind == .Initial {
+		source := from if kind == .Inherit else &c.styles[0]
+		switch {
+		case at < P_WORDS:  s.length[Lengths(at)] = source.length[Lengths(at)]
+		case at < P_COLORS: s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
+		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
+		case: other_copy(s, source, Others(at - P_OTHERS))
+		}
+		return
+	}
+	switch {
+	case at < P_WORDS:
+		l := &s.length[Lengths(at)]
+		if d.kind == .Word {
+			#partial switch d.word {
+			case .Min_Content: l^ = {kind = .Min_Content}
+			case .Max_Content: l^ = {kind = .Max_Content}
+			case .Fit_Content: l^ = {kind = .Fit_Content}
+			case .None:        l^ = {kind = .None}
+			case:              l^ = {kind = .Auto}
+			}
+		} else {
+			l^ = length_make(c, d, sizes)
+		}
+	case at < P_COLORS: s.word[Words(at - P_WORDS)] = d.word
+	case at < P_OTHERS:
+		color := Colors(at - P_COLORS)
+		s.color[color] = d.color if d.kind == .Color else (from if color == .Color else s).color[.Color]
+	case:
+		other_apply(c, s, from, Others(at - P_OTHERS), d, sizes)
+	}
+}
+
+@(private)
+length_make :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> Len {
+	if d.kind == .Percent {
+		return {px = transmute(f32)d.color, part = i16(clamp(d.number * 100, -32000, 32000))}
+	}
+	return {px = in_pixels(c, d.number, d.unit, sizes)}
+}
+
+@(private)
+other_copy :: proc "contextless" (s, from: ^Style, p: Others) {
+	switch p {
+	case .Font_Size:   s.size = from.size
+	case .Font_Weight: s.weight = from.weight
+	case .Font_Family: s.family = from.family
+	case .Line_Height: s.line, s.line_factor = from.line, from.line_factor
+	case .Flex_Grow:   s.grow = from.grow
+	case .Flex_Shrink: s.shrink = from.shrink
+	case .Order:       s.order = from.order
+	case .Opacity:     s.opacity = from.opacity
+	case .Z_Index:     s.z, s.z_auto = from.z, from.z_auto
+	case .Decoration:  s.decoration = from.decoration
+	case .Background_Image: s.picture = from.picture
+	case .Mask:        s.masked = from.masked
+	case .Content:     s.content = from.content
+	}
+}
+
+@(private)
+other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^Decl, sizes: ^Sizes) {
+	switch p {
+	case .Font_Size: // https://www.w3.org/TR/css-fonts-4/#font-size-prop
+		#partial switch d.kind {
+		case .Word:
+			#partial switch d.word {
+			case .Smaller:   s.size = from.size / 1.2
+			case .Larger:    s.size = from.size * 1.2
+			case .Xx_Small:  s.size = 9 * c.zoom
+			case .X_Small:   s.size = 10 * c.zoom
+			case .Small:     s.size = 13 * c.zoom
+			case .Medium:    s.size = 16 * c.zoom
+			case .Large:     s.size = 18 * c.zoom
+			case .X_Large:   s.size = 24 * c.zoom
+			case .Xx_Large:  s.size = 32 * c.zoom
+			case .Xxx_Large: s.size = 48 * c.zoom
+			}
+		case .Percent: s.size = from.size * d.number / 100 + transmute(f32)d.color
+		case .Length:  s.size = in_pixels(c, d.number, d.unit, sizes)
+		}
+		s.size = clamp(s.size, 0, 400) // our choice
+	case .Font_Weight: // https://www.w3.org/TR/css-fonts-4/#relative-weights
+		if d.kind == .Word {
+			w := from.weight
+			if d.word == .Bolder {
+				s.weight = 400 if w < 350 else 700 if w < 550 else 900
+			} else {
+				s.weight = 100 if w < 550 else 400 if w < 750 else 700
+			}
+		} else {
+			s.weight = u16(d.number)
+		}
+	case .Font_Family: s.family = Family(clamp(int(d.number), 0, len(Family) - 1))
+	case .Line_Height:
+		s.line, s.line_factor = 0, 0
+		#partial switch d.kind {
+		case .Number:  s.line_factor = d.number
+		case .Percent: s.line = s.size * d.number / 100 + transmute(f32)d.color
+		case .Length:  s.line = in_pixels(c, d.number, d.unit, sizes)
+		}
+	case .Flex_Grow:   s.grow = d.number
+	case .Flex_Shrink: s.shrink = d.number
+	case .Order:       s.order = i16(clamp(d.number, -32000, 32000))
+	case .Opacity:     s.opacity = d.number
+	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
+	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
+	case .Background_Image: s.picture = d.span
+	case .Mask:        s.masked = d.number != 0
+	case .Content:
+		s.content = d.span
+		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {
+			s.content = NONE
+		}
+	}
+}
+
+// -- Variables: https://www.w3.org/TR/css-variables-1/#using-variables --
+
+@(private)
+VARS_MOST :: 24 // our choice: variables in variables
+@(private)
+TEXT_MOST :: 4096 // our choice: what a value can become through them
+
+// Reads a value that needed the element. Returns nil if it is not valid then.
+@(private)
+expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) -> ^Decl {
+	if c.expanded != d {
+		c.expanded = d
+		c.expanded_at, c.expanded_count = c.decl_count, 0
+		at := c.used
+		scope := c.styles[c.style_count - 1].scope
+		if replaced(c, d.span, scope, 0, at + TEXT_MOST) && c.used > at {
+			from, to := at, c.used
+			for from < to && html.is_space(c.bytes[from]) {
+				from += 1
+			}
+			for to > from && html.is_space(c.bytes[to - 1]) {
+				to -= 1
+			}
+			if value_read(c, d.property, d.short, from, to, sizes) {
+				c.expanded_count = c.decl_count - c.expanded_at
+			}
+			keeps := false
+			for one in c.decls[c.expanded_at:][:c.expanded_count] {
+				keeps |= one.kind == .Text && one.span.count > 0
+			}
+			if !keeps {
+				c.used = at
+			}
+		} else {
+			c.used = at
+		}
+	}
+	for &one in c.decls[c.expanded_at:][:c.expanded_count] {
+		if one.property == p {
+			return &one
+		}
+	}
+	return nil
+}
+
+// Adds a text with its variables replaced.
+@(private)
+replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: int) -> bool {
+	if depth > VARS_MOST {
+		return false
+	}
+	r := Reader{c, int(s.at), int(s.at + s.count)}
+	from := r.at
+	for {
+		t := next(&r)
+		if t.kind == .End {
+			break
+		}
+		if t.kind != .Function || !html.same(text_of(c, t.text), "var") {
+			continue
+		}
+		piece_add(c, from, int(t.at), most) or_return
+		name := next_solid(&r)
+		comma := next_solid(&r)
+		fall_from, fall_to := r.at, r.at
+		if comma.kind == .Comma {
+			block_skip(&r)
+			fall_to = max(r.at - 1, fall_from)
+		} else if comma.kind != .Close && comma.kind != .End {
+			return false
+		}
+		from = r.at
+		before := c.used
+		if value, ok := custom_find(c, text_of(c, name.text), scope); ok && replaced(c, value, scope, depth + 1, most) {
+			continue
+		}
+		c.used = before
+		if comma.kind != .Comma {
+			return false
+		}
+		replaced(c, span(fall_from, fall_to), scope, depth + 1, most) or_return
+	}
+	return piece_add(c, from, r.end, most)
+}
+
+@(private)
+piece_add :: proc "contextless" (c: ^Sheets, from, to, most: int) -> bool {
+	if c.used + to - from + 1 > min(most, len(c.bytes)) {
+		return false
+	}
+	c.used += copy(c.bytes[c.used:], c.bytes[from:to])
+	return true
+}
+
+@(private)
+custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32) -> (value: Span, ok: bool) {
+	for at := scope; at != 0; at = c.scopes[at].parent {
+		s := c.scopes[at]
+		for i := int(s.first + s.count) - 1; i >= int(s.first); i -= 1 {
+			if text_of(c, c.customs[i].name) == name {
+				value = c.customs[i].value
+				text := text_of(c, value)
+				if html.same(text, "initial") {
+					return {}, false
+				}
+				return value, true
+			}
+		}
+	}
+	return
+}
+
+// A style for a box that no element made. https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level
+style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) -> u32 {
+	made := style_add(c, above) or_else 0
+	if made != 0 {
+		c.styles[made].word[.Display] = display
+		c.styles[made].decoration = c.styles[above].decoration
+		for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
+			c.styles[made].length[p] = {}
+		}
+	}
+	return made
+}
+
+// The text of ::before or ::after: its strings, without counters and pictures.
+// https://www.w3.org/TR/css-lists-3/#content-property
+content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8) -> (count: int) {
+	r := Reader{c, int(s.content.at), int(s.content.at + s.content.count)}
+	used := c.used
+	for {
+		t := next(&r)
+		#partial switch t.kind {
+		case .End:
+			c.used = used
+			return
+		case .String: count += copy(into[count:], text_of(c, t.text))
+		case .Function: block_skip(&r)
+		case .Delim:
+			if t.char == '/' { // what follows is only for reading aloud
+				r.at = r.end
+			}
+		case .Ident:
+			if word := word_find(text_of(c, t.text)); word == .Open_Quote || word == .Close_Quote {
+				count += copy(into[count:], "\u201C" if word == .Open_Quote else "\u201D")
+			}
+		}
+	}
+}

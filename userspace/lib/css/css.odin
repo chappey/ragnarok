@@ -1,0 +1,250 @@
+#+vet !unused-procedures
+/*
+Style sheets: which look each element of a page has. Services 62
+
+CSS Syntax 3, of December 2021     https://www.w3.org/TR/css-syntax-3/
+Selectors 4, of November 2022      https://www.w3.org/TR/selectors-4/
+Cascading and Inheritance 4        https://www.w3.org/TR/css-cascade-4/
+Values and Units 4                 https://www.w3.org/TR/css-values-4/
+Custom Properties 1                https://www.w3.org/TR/css-variables-1/
+Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
+
+The parts that pages made of text need. Left out: grids, animations, transforms, shadows, filters, masks, counters,
+columns, fonts from the network, @supports, @layer, @container, nested rules, :has(), and whatever changes under the
+pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
+it counts.
+*/
+package css
+
+import "lib:html"
+
+Span :: html.Span // of Sheets.bytes
+Id   :: html.Id
+
+// A length, or a word in its place
+Len :: struct {
+	px:   f32,
+	part: i16, // in 1/100 of a percent of something that only the layout knows
+	kind: Len_Kind,
+}
+#assert(size_of(Len) == 8)
+
+Len_Kind :: enum u8 {
+	Length,
+	Auto,
+	None, // no limit
+	Min_Content,
+	Max_Content,
+	Fit_Content,
+}
+
+Side :: enum u8 {
+	Top,
+	Right,
+	Bottom,
+	Left,
+}
+
+// Properties are one of these four kinds, and those of the fourth have fields of their own.
+Lengths :: enum u8 {
+	Width, Height, Min_Width, Min_Height, Max_Width, Max_Height,
+	Top, Right, Bottom, Left,
+	Margin_Top, Margin_Right, Margin_Bottom, Margin_Left,
+	Padding_Top, Padding_Right, Padding_Bottom, Padding_Left,
+	Border_Top_Width, Border_Right_Width, Border_Bottom_Width, Border_Left_Width,
+	Radius_Top_Left, Radius_Top_Right, Radius_Bottom_Right, Radius_Bottom_Left,
+	Flex_Basis, Row_Gap, Column_Gap,
+	Background_X, Background_Y,
+	Vertical_Shift, // with the word baseline
+	Text_Indent, Letter_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
+}
+LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Spacing_X, .Spacing_Y}
+
+Words :: enum u8 {
+	Display, Position, Float, Clear, Overflow_X, Overflow_Y, Box_Sizing,
+	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
+	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
+	Table_Layout, Vertical_Align, Background_Repeat,
+	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
+	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side,
+}
+WORDS_INHERITED :: bit_set[Words; u32] {
+	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
+	.List_Style_Position, .Border_Collapse, .Caption_Side,
+}
+
+Colors :: enum u8 {
+	Border_Top_Color, Border_Right_Color, Border_Bottom_Color, Border_Left_Color, Background_Color, Color,
+}
+
+Others :: enum u8 {
+	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
+	Background_Image, Mask, Content,
+}
+
+// All of them in one row
+@(private)
+Property :: distinct u8
+@(private)
+P_WORDS  :: len(Lengths)
+@(private)
+P_COLORS :: P_WORDS + len(Words)
+@(private)
+P_OTHERS :: P_COLORS + len(Colors)
+@(private)
+PROPERTIES :: P_OTHERS + len(Others)
+
+@(private)
+of_length :: #force_inline proc "contextless" (p: Lengths) -> Property {
+	return Property(p)
+}
+@(private)
+of_word :: #force_inline proc "contextless" (p: Words) -> Property {
+	return Property(P_WORDS + int(p))
+}
+@(private)
+of_color :: #force_inline proc "contextless" (p: Colors) -> Property {
+	return Property(P_COLORS + int(p))
+}
+@(private)
+of_other :: #force_inline proc "contextless" (p: Others) -> Property {
+	return Property(P_OTHERS + int(p))
+}
+
+Family :: enum u8 {
+	Sans,
+	Serif,
+	Mono,
+}
+
+Decoration :: enum u8 {
+	Underline,
+	Overline,
+	Through,
+}
+
+// How one element looks
+Style :: struct {
+	length:      [Lengths]Len,
+	color:       [Colors]u32, // 0xAARRGGBB
+	word:        [Words]Word,
+	size:        f32, // of the font, in pixels
+	line:        f32, // the height of a line, in pixels, or 0 for what the font wants
+	line_factor: f32, // if it is given as that many times the size
+	weight:      u16,
+	family:      Family,
+	decoration:  bit_set[Decoration; u8],
+	grow, shrink, opacity: f32,
+	order, z:    i16,
+	z_auto:      bool,
+	picture:     Span, // the URL of the background
+	masked:      bool, // the background is only to be seen through a picture, which nothing here can do
+	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
+	before, after: u32, // the styles of those two, or 0
+	scope:       u32, // of custom properties
+}
+
+NONE :: Span{} // `content: none`, and no picture
+
+// Memory of the caller for all style sheets of a page and the styles of its elements
+Sheets :: struct {
+	bytes:        []u8,
+	used:         int,
+	selectors:    []Selector,
+	selector_count: int,
+	parts:        []Part,
+	part_count:   int,
+	decls:        []Decl,
+	decl_count:   int,
+	styles:       []Style, // 0 is what the root inherits
+	style_count:  int,
+	scopes:       []Scope,
+	scope_count:  int,
+	customs:      []Custom,
+	custom_count: int,
+	imports:      [IMPORTS_MOST]Import,
+	import_count: int,
+	cut:          bool, // there was no room for all of it
+	width, height: f32, // of the window
+	zoom:         f32, // how large a pixel of a sheet is
+	origin:       Origin, // of what is being read
+	buckets:      [BUCKETS]u32,
+	d:            ^html.Document,
+	is_visited:   Visited,
+	user_ptr:     rawptr,
+	root_size:    f32,
+	steps:        int,
+	winners:      [PROPERTIES]^Decl,
+	expanded:     ^Decl, // whose longhands are at the end of `decls`
+	expanded_at, expanded_count: int,
+}
+
+Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
+
+IMPORTS_MOST :: 32 // our choice
+@(private)
+BUCKETS      :: 1024
+
+// A sheet that has to come before the one that asked for it
+Import :: struct {
+	url:   Span,
+	sheet: u32, // the number that the caller gave the sheet
+}
+
+@(private)
+Origin :: enum u8 {
+	Browser,
+	Author,
+}
+
+Scope :: struct {
+	parent, first, count: u32,
+}
+
+Custom :: struct {
+	name, value: Span,
+}
+
+text_of :: proc "contextless" (c: ^Sheets, s: Span) -> string {
+	return string(c.bytes[s.at:][:s.count])
+}
+
+@(private)
+span :: proc "contextless" (from, to: int) -> Span {
+	return {u32(from), u32(to - from)}
+}
+
+// Adds text behind all other.
+@(private)
+keep :: proc "contextless" (c: ^Sheets, text: string) -> Span {
+	if c.used + len(text) > len(c.bytes) {
+		c.cut = true
+		return {}
+	}
+	at := c.used
+	copy(c.bytes[at:], text)
+	c.used += len(text)
+	return span(at, c.used)
+}
+
+// Begins anew, for a window of that size.
+begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, zoom := f32(1)) {
+	c.zoom = zoom
+	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
+	c.scope_count, c.custom_count, c.import_count = 1, 0, 0
+	c.cut = false
+	c.buckets = {}
+	c.width, c.height = width, height
+	c.d = d
+	c.origin = .Browser
+	sheet_read(c, DEFAULTS, 0)
+	if d.quirks {
+		sheet_read(c, DEFAULTS_QUIRKS, 0)
+	}
+	c.origin = .Author
+}
+
+// Adds a sheet of the page, behind the others. `number` is only for its imports.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0) {
+	sheet_read(c, text, u32(number))
+}

@@ -1,0 +1,261 @@
+package css
+
+import "lib:html"
+
+// Properties that set several others
+@(private)
+Short :: enum u8 {
+	None,
+	Margin, Margin_Block, Margin_Inline, Padding, Padding_Block, Padding_Inline, Inset,
+	Border, Border_Top, Border_Right, Border_Bottom, Border_Left, Border_Width, Border_Style, Border_Color, Border_Radius,
+	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
+	Vertical_Align, Place_Content, All,
+}
+
+@(private)
+Known :: struct {
+	name:     string,
+	property: Property,
+	short:    Short,
+}
+
+// In the order of their names. Text runs from left to right here, so start is left.
+// https://www.w3.org/TR/css-logical-1/#box
+@(private, rodata)
+KNOWN := [?]Known {
+	{"-webkit-mask", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"-webkit-mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"align-content", Property(P_WORDS + int(Words.Align_Content)), .None},
+	{"align-items", Property(P_WORDS + int(Words.Align_Items)), .None},
+	{"align-self", Property(P_WORDS + int(Words.Align_Self)), .None},
+	{"all", 0, .All},
+	{"background", 0, .Background},
+	{"background-color", Property(P_COLORS + int(Colors.Background_Color)), .None},
+	{"background-image", Property(P_OTHERS + int(Others.Background_Image)), .None},
+	{"background-position", 0, .Background_Position},
+	{"background-repeat", Property(P_WORDS + int(Words.Background_Repeat)), .None},
+	{"block-size", Property(Lengths.Height), .None},
+	{"border", 0, .Border},
+	{"border-block-end", 0, .Border_Bottom},
+	{"border-block-start", 0, .Border_Top},
+	{"border-bottom", 0, .Border_Bottom},
+	{"border-bottom-color", Property(P_COLORS + int(Colors.Border_Bottom_Color)), .None},
+	{"border-bottom-left-radius", Property(Lengths.Radius_Bottom_Left), .None},
+	{"border-bottom-right-radius", Property(Lengths.Radius_Bottom_Right), .None},
+	{"border-bottom-style", Property(P_WORDS + int(Words.Border_Bottom_Style)), .None},
+	{"border-bottom-width", Property(Lengths.Border_Bottom_Width), .None},
+	{"border-collapse", Property(P_WORDS + int(Words.Border_Collapse)), .None},
+	{"border-color", 0, .Border_Color},
+	{"border-inline-end", 0, .Border_Right},
+	{"border-inline-start", 0, .Border_Left},
+	{"border-left", 0, .Border_Left},
+	{"border-left-color", Property(P_COLORS + int(Colors.Border_Left_Color)), .None},
+	{"border-left-style", Property(P_WORDS + int(Words.Border_Left_Style)), .None},
+	{"border-left-width", Property(Lengths.Border_Left_Width), .None},
+	{"border-radius", 0, .Border_Radius},
+	{"border-right", 0, .Border_Right},
+	{"border-right-color", Property(P_COLORS + int(Colors.Border_Right_Color)), .None},
+	{"border-right-style", Property(P_WORDS + int(Words.Border_Right_Style)), .None},
+	{"border-right-width", Property(Lengths.Border_Right_Width), .None},
+	{"border-spacing", 0, .Border_Spacing},
+	{"border-style", 0, .Border_Style},
+	{"border-top", 0, .Border_Top},
+	{"border-top-color", Property(P_COLORS + int(Colors.Border_Top_Color)), .None},
+	{"border-top-left-radius", Property(Lengths.Radius_Top_Left), .None},
+	{"border-top-right-radius", Property(Lengths.Radius_Top_Right), .None},
+	{"border-top-style", Property(P_WORDS + int(Words.Border_Top_Style)), .None},
+	{"border-top-width", Property(Lengths.Border_Top_Width), .None},
+	{"border-width", 0, .Border_Width},
+	{"bottom", Property(Lengths.Bottom), .None},
+	{"box-sizing", Property(P_WORDS + int(Words.Box_Sizing)), .None},
+	{"caption-side", Property(P_WORDS + int(Words.Caption_Side)), .None},
+	{"clear", Property(P_WORDS + int(Words.Clear)), .None},
+	{"color", Property(P_COLORS + int(Colors.Color)), .None},
+	{"column-gap", Property(Lengths.Column_Gap), .None},
+	{"content", Property(P_OTHERS + int(Others.Content)), .None},
+	{"display", Property(P_WORDS + int(Words.Display)), .None},
+	{"flex", 0, .Flex},
+	{"flex-basis", Property(Lengths.Flex_Basis), .None},
+	{"flex-direction", Property(P_WORDS + int(Words.Flex_Direction)), .None},
+	{"flex-flow", 0, .Flex_Flow},
+	{"flex-grow", Property(P_OTHERS + int(Others.Flex_Grow)), .None},
+	{"flex-shrink", Property(P_OTHERS + int(Others.Flex_Shrink)), .None},
+	{"flex-wrap", Property(P_WORDS + int(Words.Flex_Wrap)), .None},
+	{"float", Property(P_WORDS + int(Words.Float)), .None},
+	{"font", 0, .Font},
+	{"font-family", Property(P_OTHERS + int(Others.Font_Family)), .None},
+	{"font-size", Property(P_OTHERS + int(Others.Font_Size)), .None},
+	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
+	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
+	{"gap", 0, .Gap},
+	{"grid-column-gap", Property(Lengths.Column_Gap), .None},
+	{"grid-gap", 0, .Gap},
+	{"grid-row-gap", Property(Lengths.Row_Gap), .None},
+	{"height", Property(Lengths.Height), .None},
+	{"inline-size", Property(Lengths.Width), .None},
+	{"inset", 0, .Inset},
+	{"inset-block-end", Property(Lengths.Bottom), .None},
+	{"inset-block-start", Property(Lengths.Top), .None},
+	{"inset-inline-end", Property(Lengths.Right), .None},
+	{"inset-inline-start", Property(Lengths.Left), .None},
+	{"justify-content", Property(P_WORDS + int(Words.Justify_Content)), .None},
+	{"left", Property(Lengths.Left), .None},
+	{"letter-spacing", Property(Lengths.Letter_Spacing), .None},
+	{"line-height", Property(P_OTHERS + int(Others.Line_Height)), .None},
+	{"list-style", 0, .List_Style},
+	{"list-style-position", Property(P_WORDS + int(Words.List_Style_Position)), .None},
+	{"list-style-type", Property(P_WORDS + int(Words.List_Style_Type)), .None},
+	{"margin", 0, .Margin},
+	{"margin-block", 0, .Margin_Block},
+	{"margin-block-end", Property(Lengths.Margin_Bottom), .None},
+	{"margin-block-start", Property(Lengths.Margin_Top), .None},
+	{"margin-bottom", Property(Lengths.Margin_Bottom), .None},
+	{"margin-inline", 0, .Margin_Inline},
+	{"margin-inline-end", Property(Lengths.Margin_Right), .None},
+	{"margin-inline-start", Property(Lengths.Margin_Left), .None},
+	{"margin-left", Property(Lengths.Margin_Left), .None},
+	{"margin-right", Property(Lengths.Margin_Right), .None},
+	{"margin-top", Property(Lengths.Margin_Top), .None},
+	{"mask", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"max-height", Property(Lengths.Max_Height), .None},
+	{"max-inline-size", Property(Lengths.Max_Width), .None},
+	{"max-width", Property(Lengths.Max_Width), .None},
+	{"min-height", Property(Lengths.Min_Height), .None},
+	{"min-inline-size", Property(Lengths.Min_Width), .None},
+	{"min-width", Property(Lengths.Min_Width), .None},
+	{"opacity", Property(P_OTHERS + int(Others.Opacity)), .None},
+	{"order", Property(P_OTHERS + int(Others.Order)), .None},
+	{"overflow", 0, .Overflow},
+	{"overflow-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
+	{"overflow-x", Property(P_WORDS + int(Words.Overflow_X)), .None},
+	{"overflow-y", Property(P_WORDS + int(Words.Overflow_Y)), .None},
+	{"padding", 0, .Padding},
+	{"padding-block", 0, .Padding_Block},
+	{"padding-block-end", Property(Lengths.Padding_Bottom), .None},
+	{"padding-block-start", Property(Lengths.Padding_Top), .None},
+	{"padding-bottom", Property(Lengths.Padding_Bottom), .None},
+	{"padding-inline", 0, .Padding_Inline},
+	{"padding-inline-end", Property(Lengths.Padding_Right), .None},
+	{"padding-inline-start", Property(Lengths.Padding_Left), .None},
+	{"padding-left", Property(Lengths.Padding_Left), .None},
+	{"padding-right", Property(Lengths.Padding_Right), .None},
+	{"padding-top", Property(Lengths.Padding_Top), .None},
+	{"place-content", 0, .Place_Content},
+	{"position", Property(P_WORDS + int(Words.Position)), .None},
+	{"right", Property(Lengths.Right), .None},
+	{"row-gap", Property(Lengths.Row_Gap), .None},
+	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
+	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
+	{"text-decoration", 0, .Text_Decoration},
+	{"text-decoration-line", Property(P_OTHERS + int(Others.Decoration)), .None},
+	{"text-indent", Property(Lengths.Text_Indent), .None},
+	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
+	{"top", Property(Lengths.Top), .None},
+	{"vertical-align", 0, .Vertical_Align},
+	{"visibility", Property(P_WORDS + int(Words.Visibility)), .None},
+	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
+	{"width", Property(Lengths.Width), .None},
+	{"word-break", Property(P_WORDS + int(Words.Word_Break)), .None},
+	{"word-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
+	{"z-index", Property(P_OTHERS + int(Others.Z_Index)), .None},
+}
+
+@(private)
+property_find :: proc "contextless" (name: string) -> (property: Property, short: Short, ok: bool) {
+	folded: [32]u8
+	if len(name) > len(folded) {
+		return
+	}
+	for i in 0 ..< len(name) {
+		folded[i] = html.lower(name[i])
+	}
+	key := string(folded[:len(name)])
+	from, to := 0, len(KNOWN)
+	for from < to {
+		middle := (from + to) / 2
+		if KNOWN[middle].name < key {
+			from = middle + 1
+		} else {
+			to = middle
+		}
+	}
+	if from == len(KNOWN) || KNOWN[from].name != key {
+		return
+	}
+	return KNOWN[from].property, KNOWN[from].short, true
+}
+
+@(private)
+word_find :: proc "contextless" (name: string) -> Word {
+	folded: [32]u8
+	if len(name) > len(folded) {
+		return .None_Such
+	}
+	for i in 0 ..< len(name) {
+		folded[i] = html.lower(name[i])
+	}
+	key := string(folded[:len(name)])
+	from, to := 1, len(word_names)
+	for from < to {
+		middle := (from + to) / 2
+		if word_names[Word(middle)] < key {
+			from = middle + 1
+		} else {
+			to = middle
+		}
+	}
+	return Word(from) if from < len(word_names) && word_names[Word(from)] == key else .None_Such
+}
+
+// The words that a property can have
+@(private)
+word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
+	switch p {
+	case .Display:
+		#partial switch w {
+		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
+		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
+		     .Contents, .Flow_Root: return true
+		}
+	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
+	case .Float:     return w == .None || w == .Left || w == .Right
+	case .Clear:     return w == .None || w == .Left || w == .Right || w == .Both
+	case .Overflow_X, .Overflow_Y: return w == .Visible || w == .Hidden || w == .Clip || w == .Scroll || w == .Auto
+	case .Box_Sizing: return w == .Content_Box || w == .Border_Box
+	case .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style:
+		#partial switch w {
+		case .None, .Hidden, .Dotted, .Dashed, .Solid, .Double, .Groove, .Ridge, .Inset, .Outset: return true
+		}
+	case .Flex_Direction: return w == .Row || w == .Row_Reverse || w == .Column || w == .Column_Reverse
+	case .Flex_Wrap: return w == .Nowrap || w == .Wrap || w == .Wrap_Reverse
+	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content:
+		#partial switch w {
+		case .Normal, .Stretch, .Start, .End, .Flex_Start, .Flex_End, .Center, .Left, .Right, .Baseline, .Space_Between,
+		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End: return true
+		case .Auto: return p == .Align_Self
+		}
+	case .Table_Layout: return w == .Auto || w == .Fixed
+	case .Vertical_Align:
+		#partial switch w {
+		case .Baseline, .Sub, .Super, .Top, .Text_Top, .Middle, .Bottom, .Text_Bottom: return true
+		}
+	case .Background_Repeat: return w == .Repeat || w == .Repeat_X || w == .Repeat_Y || w == .No_Repeat || w == .Space || w == .Round
+	case .Visibility: return w == .Visible || w == .Hidden || w == .Collapse
+	case .Font_Style: return w == .Normal || w == .Italic || w == .Oblique
+	case .Text_Align: return w == .Left || w == .Right || w == .Center || w == .Justify || w == .Start || w == .End
+	case .Text_Transform: return w == .None || w == .Capitalize || w == .Uppercase || w == .Lowercase
+	case .White_Space: return w == .Normal || w == .Pre || w == .Nowrap || w == .Pre_Wrap || w == .Pre_Line || w == .Break_Spaces
+	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
+	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
+	case .List_Style_Type:
+		#partial switch w {
+		case .None, .Disc, .Circle, .Square, .Decimal, .Decimal_Leading_Zero, .Lower_Roman, .Upper_Roman, .Lower_Alpha,
+		     .Upper_Alpha, .Lower_Latin, .Upper_Latin, .Lower_Greek: return true
+		}
+	case .List_Style_Position: return w == .Inside || w == .Outside
+	case .Border_Collapse: return w == .Collapse || w == .Separate
+	case .Caption_Side: return w == .Top || w == .Bottom
+	}
+	return false
+}

@@ -942,3 +942,12 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **61.3 No scripts:** They are read over, and `<noscript>` counts. There is no way to run one: Security 4.1.
 - **61.4 Forms:** `form_encode` writes what a form sends, as `application/x-www-form-urlencoded`. What the controls hold is asked of the caller, as the tree never changes once it is read.
 - **61.5 Left out:** Comments, shadow trees, and parsing a part of a page. A tree has at most 512 levels; what is deeper stands beside its parent.
+
+## 62 Looks of pages: `userspace/lib/css`
+
+- **62.1 What it does:** Gives each element of a page its style, from the sheets of the page, its `style` attributes, its old attributes such as `bgcolor`, and what an element looks like by itself, in the order of the cascade. No memory of its own.
+- **62.2 What it knows:** The boxes, colors, fonts, floats, tables, flex containers, positions and lists that pages made of text use; selectors but for `:has()`; variables, `calc()`, `min()`, `max()` and `clamp()`; `@media` and `@import`. What it does not know is passed over, and the rule before it counts, as the syntax wants it.
+- **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
+- **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
+- **62.5 Limits:** Sizes of all tables are the caller's. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
+- **62.6 Left out:** Grids (they become blocks), animations, transforms, shadows, gradients, filters, counters, `@supports`, `@layer`, fonts from the network, and all that changes under the pointer. *(Trade-off: sites that put their layout in grids stand in one long column.)*
