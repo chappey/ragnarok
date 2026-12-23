@@ -5,6 +5,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 
 // The one harness: odin run meta -- <command>
 
@@ -193,51 +194,143 @@ package_name :: proc(path: string) -> string {
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "launcher", "files", "imgview", "play", "sysmon", "snake", "doom", "wallpaper", "screenshot", "bridge"}
+EMBEDDED :: 2
+
+// Something to compile and then link. What the tools say goes to a file, so that no two speak at once.
+Job :: struct {
+	name:    string,
+	compile: []string,
+	link:    []string,
+	to:      string, // what comes out
+	program: bool,
+	after:   int, // so many jobs from the front have to be done first
+	stage:   enum {Waits, Compiles, Links, Done, Failed},
+	process: os.Process,
+	began:   time.Tick,
+	said:    string,
+}
 
 build_kernel :: proc(debug := false) {
 	host_check_build()
 	if !os.exists(PUBLIC_FILE) {
 		key_open()
 	}
-	fmt.println("Building programs...")
-	build_programs(PROGRAMS)
-	fmt.println("Building kernel...")
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
-	run(concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet_packages()}, {"-debug"} if debug else {"-o:speed"}))
-	run({
-		LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
-		"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
-		"/out:" + EFI, KERNEL_OBJ, "build/arch.obj",
+	vet := vet_packages()
+	jobs: [dynamic]Job
+	for name in PROGRAMS {
+		append(&jobs, program_job(name, "userspace/programs", vet))
+	}
+	append(&jobs, Job{
+		name    = "kernel",
+		compile = concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet}, {"-debug"} if debug else {"-o:speed"}),
+		link    = concat({
+			LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
+			"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
+			"/out:" + EFI, KERNEL_OBJ, "build/arch.obj",
+		}),
+		to      = EFI,
+		after   = EMBEDDED,
 	})
-	fmt.println("Built", EFI)
+	fmt.printfln("Building %d programs and the kernel", len(PROGRAMS))
+	jobs_run(jobs[:])
 }
 
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
-build_programs :: proc(names: []string, folder := "userspace/programs") {
-	vet := vet_packages()
-	compilers := make([]os.Process, len(names))
-	for name, i in names {
-		compilers[i] = start(concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:build/%s.obj", name)}, FLAGS, {vet, "-o:speed"}))
-	}
-	good := true
-	for p in compilers {
-		good = finish(p) && good
-	}
-	if !good {
-		fail("a program does not build")
-	}
-	for name in names {
-		path := fmt.tprintf("build/%s.exe", name)
-		run({
+program_job :: proc(name, folder, vet: string) -> Job {
+	object, path := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
+	return {
+		name    = name,
+		compile = concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:%s", object)}, FLAGS, {vet, "-o:speed"}),
+		link    = concat({
 			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-			"/base:0x400000000000", "/stack:0x40000",
-			fmt.tprintf("/out:%s", path), fmt.tprintf("build/%s.obj", name),
-		})
-		// Its name goes where the kernel looks for one. docs/abi.md, 5
-		image := read_file(path)
-		copy(image[0x28:][:16], name)
-		write_file(path, image)
+			"/base:0x400000000000", "/stack:0x40000", fmt.tprintf("/out:%s", path), object,
+		}),
+		to      = path,
+		program = true,
 	}
+}
+
+// Runs all jobs at once, and says of each when it is done, how long it took and how large it is.
+jobs_run :: proc(jobs: []Job) {
+	done, failed := 0, 0
+	for busy := true; busy; {
+		busy = false
+		for &j in jobs {
+			switch j.stage {
+			case .Done, .Failed:
+			case .Waits:
+				ready := failed == 0 // or it would only add to the errors
+				for other in jobs[:j.after] {
+					ready &&= other.stage == .Done
+				}
+				if ready {
+					j.stage, j.began = .Compiles, time.tick_now()
+					job_start(&j, j.compile)
+				}
+				busy ||= failed == 0
+			case .Compiles, .Links:
+				busy = true
+				state, err := os.process_wait(j.process, 0)
+				if err == .Timeout {
+					continue
+				}
+				said := job_said(j)
+				j.said = strings.concatenate({j.said, string(read_file(said))})
+				os.remove(said)
+				if err != nil || state.exit_code != 0 {
+					j.stage = .Failed
+					failed += 1
+				} else if j.stage == .Compiles {
+					j.stage = .Links
+					job_start(&j, j.link)
+				} else {
+					j.stage = .Done
+					done += 1
+					image := read_file(j.to)
+					if j.program { // its name goes where the kernel looks for one. docs/abi.md, 5
+						copy(image[0x28:][:16], j.name)
+						write_file(j.to, image)
+					}
+					seconds := time.duration_seconds(time.tick_since(j.began))
+					fmt.printfln("  [%2d/%d] %-10s %5.1f s %5d KiB", done, len(jobs), j.name, seconds, (len(image) + 1023) / 1024)
+				}
+			}
+		}
+		time.sleep(2 * time.Millisecond)
+	}
+	names: [dynamic]string
+	for j, i in jobs {
+		if j.stage == .Failed {
+			append(&names, j.name)
+		}
+		fresh := j.said != ""
+		for other in jobs[:i] {
+			fresh &&= other.said != j.said // an error in a library comes from all that use it
+		}
+		if fresh {
+			fmt.eprint(j.said)
+		}
+	}
+	if failed > 0 {
+		fail("%d of %d did not build: %s", failed, len(jobs), strings.join(names[:], ", "))
+	}
+}
+
+job_start :: proc(j: ^Job, command: []string) {
+	path := job_said(j^)
+	said, err := os.open(path, {.Write, .Create, .Trunc, .Inheritable})
+	if err != nil {
+		fail("cannot write %s: %v", path, err)
+	}
+	defer os.close(said)
+	if j.process, err = os.process_start({command = command, stdin = os.stdin, stdout = said, stderr = said}); err != nil {
+		fail("cannot run '%s': %v", command[0], err)
+	}
+}
+
+job_said :: proc(j: Job) -> string {
+	return fmt.tprintf("build/%s.txt", j.name)
 }
 
 // A program of its own, to be taken into the system by disk or network. docs/program.md
@@ -246,7 +339,7 @@ app_build :: proc(folder: string) {
 	at := strings.last_index_any(path, "/\\")
 	if name := path[at + 1:]; name != "" && os.is_dir(path) {
 		host_check_build()
-		build_programs({name}, path[:at] if at > 0 else "/" if at == 0 else ".")
+		jobs_run({program_job(name, path[:at] if at > 0 else "/" if at == 0 else ".", vet_packages())})
 		fmt.printfln("Built build/%s.exe", name)
 	} else {
 		fail("app needs the folder of a program")
@@ -268,9 +361,10 @@ write_file :: proc(path: string, data: []u8) {
 }
 
 build_image :: proc(key: ^Signing_Key, stays: bool) {
+	began := time.tick_now()
 	programs: [dynamic]Node
 	names := PROGRAMS
-	for name in names[2:] {
+	for name in names[EMBEDDED:] {
 		append(&programs, Node{
 			name = fmt.tprintf("%s.EXE", strings.to_upper(name)),
 			data = read_file(fmt.tprintf("build/%s.exe", name)),
@@ -301,6 +395,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
 		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
 	}
+	fmt.printfln("Signed and packed %s in %.1f s", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
 }
 
 // Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
