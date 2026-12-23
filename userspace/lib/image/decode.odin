@@ -182,7 +182,9 @@ chunks_read :: proc "contextless" (data: []u8) -> (idat: []u8, error: string) {
 		body := data[at + 8:at + 8 + min(length, rest)]
 		good := whole && inflate.crc_32(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
 		critical := data[at + 4] & 32 == 0 // 3.3
-		if whole && !good {
+		if !whole {
+			note(picture, "the file breaks off")
+		} else if !good {
 			note(picture, "wrong CRC in the picture data" if name == "IDAT" else "wrong CRC in a chunk")
 		}
 		after_idat |= seen_idat && name != "IDAT"
