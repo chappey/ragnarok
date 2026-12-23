@@ -83,7 +83,7 @@ A package imports only packages above it in this table, by the name of the colle
 Everything in Ring 3 is in `userspace/`, and imports nothing of the kernel:
 
 - `userspace/programs/` holds one program in each folder.
-- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other. The kernel imports the types and limits of these two and one procedure, `proto.event_push`, and nothing else from here.
+- `userspace/lib/` holds what programs share, imported by the collection `lib:`. `sys` is the system calls, and `proto` is what two sides of shared memory tell each other. The kernel imports the types and limits of these two, one procedure, `proto.event_push`, and what the compiler expects of every image (`sys/compiler.odin`), and nothing else from here.
 
 | Program or library | Does | Follows |
 |---|---|---|
