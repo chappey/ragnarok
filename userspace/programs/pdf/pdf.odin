@@ -1,0 +1,204 @@
+// What is in a PDF, for the prompt, a pipe, and the bridge. Services 55
+package pdf
+
+import "lib:fmt"
+import "lib:ipc"
+import "lib:pdf"
+import "lib:tool"
+
+FILE_BYTES_MOST :: 72 << 20 // our choice. The rest of our 128 MiB is for the tables of such a file, and the text
+CHARS_MOST      :: 1 << 18 // our choice, of one page
+
+g_document: pdf.Document
+g_name: string
+g_buffer: [4096]u8 // for one line
+
+@(export, link_name = "program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	_, verb, words := tool.open(start)
+	file_open(words[0])
+	switch verb {
+	case "info": info_put()
+	case "toc":  outline_put()
+	case "text": text_put(words[1].text if len(words) > 1 else "")
+	}
+	tool.finish()
+}
+
+file_open :: proc "contextless" (word: tool.Word) {
+	g_name = word.text
+	if error := ipc.fs_call(word.files, .Open); error != .None {
+		tool.fail(g_name, ": ", ipc.fs_error_text(error))
+	}
+	size := word.files.channel.size
+	if size > FILE_BYTES_MOST {
+		tool.fail(g_name, ": ", pdf.error_text(.Too_Large))
+	}
+	bytes := ipc.memory_new(max(int(size), 1))[:size]
+	count, error := ipc.fs_load(word.files, bytes)
+	if error != .None {
+		tool.fail(g_name, ": ", ipc.fs_error_text(error))
+	}
+	memory := ipc.memory_new(pdf.MEMORY_BYTES_GOOD)[:pdf.MEMORY_BYTES_GOOD]
+	if error := pdf.open(&g_document, bytes[:count], memory); error != .None {
+		tool.fail(g_name, ": ", pdf.error_text(error))
+	}
+}
+
+// -- info --
+
+@(rodata)
+INFO_NAMES := [pdf.Info]string {
+	.Title             = "title",
+	.Author            = "author",
+	.Subject           = "subject",
+	.Keywords          = "keywords",
+	.Creator           = "made with",
+	.Producer          = "written by",
+	.Creation_Date     = "created",
+	.Modification_Date = "changed",
+}
+
+COLUMN :: 12
+
+line_put :: proc "contextless" (name, text: string) {
+	tool.put(name)
+	for _ in len(name) ..< COLUMN {
+		tool.put(" ")
+	}
+	tidy_put(text)
+	tool.put("\n")
+}
+
+// Some titles are laid out with many blanks. One is enough.
+tidy_put :: proc "contextless" (text: string) {
+	from := 0
+	for i in 0 ..< len(text) {
+		if text[i] == ' ' && (i == 0 || text[i - 1] == ' ') {
+			tool.put(text[from:i])
+			from = i + 1
+		}
+	}
+	tool.put(text[from:])
+}
+
+info_put :: proc "contextless" () {
+	for name, which in INFO_NAMES {
+		text := pdf.info(&g_document, which, g_buffer[:])
+		if text == "" {
+			continue
+		}
+		date: [32]u8
+		line_put(name, date_text(text, &date) if which >= .Creation_Date else text)
+	}
+	version: [3]u8
+	line_put("version", pdf.version_text(&g_document, &version))
+	digits: [20]u8
+	line_put("pages", fmt.format_u64(&digits, u64(pdf.page_count(&g_document))))
+	// The size of the first, as nearly all have the same
+	first := pdf.page_size(&g_document, 0)
+	others := 0
+	for i in 1 ..< pdf.page_count(&g_document) {
+		size := pdf.page_size(&g_document, i)
+		others += int(abs(size.x - first.x) > 1 || abs(size.y - first.y) > 1)
+	}
+	MM :: 25.4 / 72
+	line_put("page size", fmt.bprintf(g_buffer[:], "%i x %i mm (%i x %i points)", int(first.x * MM + 0.5), int(first.y * MM + 0.5), int(first.x + 0.5), int(first.y + 0.5)))
+	if others > 0 {
+		line_put("", fmt.bprintf(g_buffer[:], "%i %s of another size", others, "page is" if others == 1 else "pages are"))
+	}
+}
+
+// "D:20081231235959+01'00'" as people write it, or whatever else is there as it is. ISO 32000-1, 7.9.4
+date_text :: proc "contextless" (text: string, buffer: ^[32]u8) -> string {
+	digits := text[2:] if len(text) > 2 && text[:2] == "D:" else text
+	count := 0
+	for count < len(digits) && digits[count] >= '0' && digits[count] <= '9' {
+		count += 1
+	}
+	if count != 14 && count != 12 && count != 8 {
+		return text
+	}
+	at := 0
+	for i in 0 ..< min(count, 12) {
+		switch i {
+		case 4, 6: buffer[at] = '-'; at += 1
+		case 8:    buffer[at] = ' '; at += 1
+		case 10:   buffer[at] = ':'; at += 1
+		}
+		buffer[at] = digits[i]
+		at += 1
+	}
+	return string(buffer[:at])
+}
+
+// -- toc --
+
+// The page comes first, so that the rest of a line can be of any length.
+outline_put :: proc "contextless" () {
+	outline := pdf.outline_begin(&g_document)
+	for entry in pdf.outline_next(&g_document, &outline, g_buffer[:]) {
+		if entry.target.kind == .Page {
+			tool.put_number(u64(entry.target.page + 1), 5)
+		} else {
+			tool.put("    -")
+		}
+		for _ in 0 ..< entry.level + 1 {
+			tool.put("  ")
+		}
+		tidy_put(entry.title)
+		tool.put("\n")
+	}
+}
+
+// -- text --
+
+text_put :: proc "contextless" (range: string) {
+	first, last := pages_read(range)
+	chars := ([^]pdf.Char)(ipc.memory_new(CHARS_MOST * size_of(pdf.Char)))[:CHARS_MOST]
+	digits: [20]u8
+	for page in first ..= last {
+		count, error := pdf.page_text(&g_document, page, chars)
+		if page > first {
+			tool.put("\n")
+		}
+		for c in chars[:count] {
+			bytes, length := fmt.utf8_put(c.letter)
+			tool.put(bytes[:length])
+		}
+		if count > 0 && chars[count - 1].letter != '\n' {
+			tool.put("\n")
+		}
+		if error != .None {
+			tool.fail(g_name, ": page ", fmt.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
+		}
+	}
+}
+
+// "3", "2-5", "7-" or nothing for all, from 1 on.
+pages_read :: proc "contextless" (range: string) -> (first, last: int) {
+	count := pdf.page_count(&g_document)
+	if range == "" {
+		return 0, count - 1
+	}
+	from, to := range, range
+	for i in 0 ..< len(range) {
+		if range[i] == '-' {
+			from, to = range[:i], range[i + 1:]
+			break
+		}
+	}
+	a, a_digits := fmt.read_u64(from)
+	b, b_digits := fmt.read_u64(to)
+	if len(to) == 0 && len(from) < len(range) {
+		b = u64(count)
+	}
+	if a_digits != len(from) || b_digits != len(to) || a == 0 || (b < a && a <= u64(count)) {
+		tool.fail("no range of pages: ", range)
+	}
+	if a > u64(count) {
+		digits: [20]u8
+		tool.fail(g_name, ": it only has ", fmt.format_u64(&digits, u64(count)), " page" if count == 1 else " pages")
+	}
+	return int(a) - 1, int(min(b, u64(count))) - 1
+}

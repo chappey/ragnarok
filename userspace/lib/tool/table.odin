@@ -31,6 +31,7 @@ Id :: enum u8 {
 	Img, // the first in a program of its own
 	Vid,
 	Rec,
+	Pdf,
 	// The network
 	Net,
 	Ping,
@@ -346,6 +347,22 @@ tools := [Id]Tool {
 		kind    = .Stream,
 		program = "rec",
 		grants  = {.Record},
+	},
+	.Pdf = {
+		name    = "pdf",
+		about   = "read what is in a PDF",
+		program = "pdf",
+		kind    = .Stream,
+		grants  = {.Read},
+		verbs   = {
+			{name = "info", about = "title, pages, and their size", args = {{name = "file", type = .Path, given = true}}},
+			{name = "toc", about = "the table of contents, with the number of each page", args = {{name = "file", type = .Path, given = true}}},
+			{
+				name  = "text",
+				about = "the text of all pages, or of some, such as 3 or 2-5",
+				args  = {{name = "file", type = .Path, given = true}, {name = "pages", type = .Text, count = .Optional}},
+			},
+		},
 	},
 	.Net = {
 		name   = "net",

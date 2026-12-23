@@ -125,6 +125,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `record`, `rec` | Records the screen and its sound, and gives orders for that | RFC 9559, ITU-T T.81 |
 | `vid` | Cut, join, resize, and assemble Matroska videos | RFC 9559 |
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
+| `pdf` | Prints the text, contents, and properties of a PDF | ISO 32000-1 |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
