@@ -379,6 +379,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "tetris",
+		about    = "fill rows with falling pieces",
+		category = .Games,
+		grants   = {.Audio},
+		alone    = true,
+	},
+	{
 		name    = "launcher",
 		about   = "choose a program or window: Super+R",
 		overlay = true,

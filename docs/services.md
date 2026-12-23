@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
@@ -498,6 +498,17 @@ seek        :: proc(d: ^Demuxer, target_us: u64) -> bool
 - **34.8 Clock:** Runs from the first opened cell to the end, up to 999 seconds. Only then does the program wake once a second; otherwise it sleeps until there is input.
 - **34.9 Isolation:** Gets a window and nothing else (Security 3.8).
 - **34.10 Left out:** Question marks, own sizes, best times, sound, and boards that can always be solved without a guess.
+
+## 35 Tetris: `userspace/programs/tetris`
+
+- **35.1 Parts:** `rules.odin` is the game without a window, keys, or sound: `game_step` takes what the player wants in one tick and returns what happened as a set of `Effect`s. Each effect has a sound (`sound.odin`), and a tick without any needs no new picture (`view.odin`). `tetris.odin` has the loop and the keys.
+- **35.2 Rules:** Those of the Tetris Guideline as `https://tetris.wiki/Tetris_Guideline` tells them. 10 by 20 cells with 4 hidden rows above, and pieces in bags of seven with the next three shown. A piece stays 0.5 s after it has landed; moving or turning it begins that time anew, but 15 times at most until it gets lower. The game is over when a new piece has no room, or when one stays entirely above what is shown.
+- **35.3 Turning:** Super Rotation System with its wall kicks, worked out from the published offsets of each turn rather than from the table of all eight turns.
+- **35.4 Speed and score:** One level per 10 lines; a row takes `(0.8 - (level - 1) * 0.007) ^ (level - 1)` seconds, and from level 20 on it gets no faster. 100, 300, 500, or 800 points for one to four lines, times the level, 1 per row of a soft drop and 2 of a hard one.
+- **35.5 Keys:** Left/Right move and repeat after 10 ticks every 2, Up/`x` turn clockwise, `z` the other way, Down soft drop, Space hard drop, `c` hold (once per piece), `p` pause, `r` new game, `q`/Escape quit. The pause lists them.
+- **35.6 Drawing:** The canvas is as large as the window, and all is measured in cells of the board, so text and blocks are sharp at any size.
+- **35.7 Sound:** Worked out at the start from a table of notes, and played with `sound_play` (31.6). Without audio the game is silent and otherwise the same.
+- **35.8 Left out:** Music, T-spins, combos, back-to-back bonus, saved high scores, choosing a level, and changing the keys.
 
 ## 38 INI Files: `userspace/lib/ini`
 

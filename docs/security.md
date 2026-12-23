@@ -29,7 +29,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.5 Handle attenuation:** `task_grant` can only strip rights (Kernel ABI 2.3). `Task` handles cannot be delegated, so only a program's spawner can stop it.
 - **3.6 Fail closed:** If any grant or setup step fails during launch, the task does not start. Errors are never silently ignored, and handle `0` is never forwarded as valid.
 - **3.7 Terminals:** An interactive terminal holds all volumes, network, sound, telemetry, clipboard, `Launch`, and `Wallpaper` because it is the user's command interface (still held as normal explicit connections). Only `init` (for `wm` or `bridge`, 3.11) and another interactive terminal can spawn one. A headless pipeline terminal (`Services 9.13`) receives only the resources explicitly named for that command line.
-- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `sysmon`, `settings`, `doom`, `mines`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
+- **3.8 Window manager privileges:** `wm` has no ambient rights. It can only adjust master volume (via its audio connection), ask `init` to launch an entry from a fixed table (`terminal`, `files`, `launcher`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, wallpaper picker, `screenshot`), have a picture from a `/wallpapers/` folder put behind the windows, kill the program owning a window, reboot, or power off. It reads one file, `settings.ini` on the first writable volume, and cannot write it (Services 39). A file with hostile contents can at worst choose other settings within their ranges. What each launched app receives is hardcoded in `init`'s table, not chosen by `wm`:
 
 | Program | Granted beyond a window |
 |---|---|
@@ -43,6 +43,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
 | `edit`, `imgview` (from `files`) | That single file (`edit`: read/write + clipboard; `imgview`: read-only) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
+| `tetris` | Audio |
 | `play` | One read-only file or folder + audio |
 | Any other | Only what the `run` command explicitly passed |
 

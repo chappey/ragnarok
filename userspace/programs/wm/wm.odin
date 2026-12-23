@@ -388,6 +388,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "doom":     app_open(.Doom)
 		case "settings": app_open(.Settings)
 		case "mines":    app_open(.Mines)
+		case "tetris":   app_open(.Tetris)
 		}
 	case "window":
 		for w, i in g_windows {
