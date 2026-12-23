@@ -109,6 +109,7 @@ APPS := [ipc.App]App {
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch}, folders = true, folder = "programs", overlay = true},
 	.Sysmon     = {name = "sysmon", kind = .Program, grants = {.Telemetry}},
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
+	.Mines      = {name = "mines", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},

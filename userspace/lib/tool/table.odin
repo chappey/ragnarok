@@ -346,6 +346,12 @@ apps := [?]App {
 		grants   = {.Read_Only},
 	},
 	{
+		name     = "mines",
+		about    = "Minesweeper: open every cell without a mine",
+		category = .Games,
+		alone    = true,
+	},
+	{
 		name     = "play",
 		about    = "play a FLAC, WAV or MKV file, or all in a folder",
 		category = .Media,

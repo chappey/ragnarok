@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
@@ -485,6 +485,19 @@ track_first :: proc(d: ^Demuxer, kind: Kind) -> int
 next_packet :: proc(d: ^Demuxer) -> (pkt: Packet, status: Status)
 seek        :: proc(d: ^Demuxer, target_us: u64) -> bool
 ```
+
+## 34 Minesweeper: `userspace/programs/mines`
+
+- **34.1 Levels:** Beginner (9x9, 10 mines), Intermediate (16x16, 40), and Expert (30x16, 99), by `1`–`3` or the buttons at the bottom. `r` or the button at the top begins anew.
+- **34.2 First cell:** The mines are laid when the first cell is opened, and never in that cell or around it, so every game begins with an area and not with a guess. Every other choice of cells is as likely (Knuth's Algorithm S, with `lib:math`'s `Random`).
+- **34.3 Opening:** A cell that touches no mine opens all around it, by a list with room for the board instead of recursion. Flags are never opened, neither by that nor by a click.
+- **34.4 Chord:** On an open number with as many flags around it as it says, opens all its other cells. One wrong flag loses.
+- **34.5 Mouse:** Left opens as it goes up, right flags as it goes down. Middle, or left and right together, is a chord.
+- **34.6 Keys:** Arrows or `h j k l` move the cursor, `Space` or Enter opens, `f` flags, `c` is a chord, `q` quits. The pointer takes the cursor along, so the keys also act on the cell below it.
+- **34.7 End:** Won when all cells without a mine are open; the mines get their flags. After a loss all mines are shown, and wrong flags are crossed out.
+- **34.8 Clock:** Runs from the first opened cell to the end, up to 999 seconds. Only then does the program wake once a second; otherwise it sleeps until there is input.
+- **34.9 Isolation:** Gets a window and nothing else (Security 3.8).
+- **34.10 Left out:** Question marks, own sizes, best times, sound, and boards that can always be solved without a guess.
 
 ## 38 INI Files: `userspace/lib/ini`
 
