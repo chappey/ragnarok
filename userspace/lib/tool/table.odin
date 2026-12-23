@@ -28,6 +28,7 @@ Id :: enum u8 {
 	Gunzip,
 	Zip,
 	Unzip,
+	Img, // the first in a program of its own
 	// The network
 	Net,
 	Ping,
@@ -52,6 +53,9 @@ Id :: enum u8 {
 	Run,
 	Exit,
 }
+
+IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
+IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
 
 @(rodata)
 tools := [Id]Tool {
@@ -241,6 +245,55 @@ tools := [Id]Tool {
 		flags  = {{name = "l", about = "only list what is in it"}},
 		kind   = .Stream,
 		grants = {.Read, .Write},
+	},
+	.Img = {
+		name    = "img",
+		about   = "look at PNG and JPEG pictures, and change them",
+		program = "img",
+		kind    = .Stream,
+		grants  = {.Read, .Write},
+		verbs   = {
+			{name = "info", about = "its kind, size and colors", args = {{name = "file", type = .Path, given = true}}},
+			{
+				name  = "crop",
+				about = "only a part of it",
+				args  = {{name = "in", type = .Path, given = true}, {name = "x", type = .Number}, {name = "y", type = .Number}, {name = "width", type = .Number}, {name = "height", type = .Number}},
+				flags = {IMG_QUALITY, IMG_OUT},
+			},
+			{
+				name  = "resize",
+				about = "another size",
+				args  = {{name = "in", type = .Path, given = true}, {name = "width", type = .Number}, {name = "height", type = .Number}},
+				flags = {{name = "fit", about = "keep its proportions, and be no larger"}, IMG_QUALITY, IMG_OUT},
+			},
+			{name = "rotate", about = "turned clockwise", args = {{name = "in", type = .Path, given = true}, {name = "90|180|270", type = .Number}}, flags = {IMG_QUALITY, IMG_OUT}},
+			{name = "flip", about = "mirrored: h left and right, v top and bottom", args = {{name = "in", type = .Path, given = true}, {name = "h|v", type = .Text}}, flags = {IMG_QUALITY, IMG_OUT}},
+			{
+				name  = "pad",
+				about = "in the middle of a larger one",
+				args  = {{name = "in", type = .Path, given = true}, {name = "width", type = .Number}, {name = "height", type = .Number}},
+				flags = {{name = "bg", about = "what is around it, like #FF8000", value = "color", type = .Text}, IMG_QUALITY, IMG_OUT},
+			},
+			{
+				name  = "overlay",
+				about = "another one on top, at a place",
+				args  = {{name = "base", type = .Path, given = true}, {name = "top", type = .Path, given = true}, {name = "x", type = .Number}, {name = "y", type = .Number}},
+				flags = {IMG_QUALITY, IMG_OUT},
+			},
+			{
+				name  = "annotate",
+				about = "draw rect x y w h color, line x1 y1 x2 y2 color, or text x y color words",
+				args  = {{name = "in", type = .Path, given = true}, {name = "rect|line|text", type = .Text}, {name = "words", type = .Text, count = .Some}},
+				flags = {{name = "width", about = "of the lines, in pixels", value = "pixels", type = .Number}, {name = "size", about = "of the text", value = "pixels", type = .Number}, IMG_QUALITY, IMG_OUT},
+			},
+			{
+				name  = "adjust",
+				about = "lighter, darker, harder, softer or without color",
+				args  = {{name = "in", type = .Path, given = true}},
+				flags = {{name = "brightness", about = "-100 to 100", value = "percent", type = .Number}, {name = "contrast", about = "-100 to 100", value = "percent", type = .Number}, {name = "gray", about = "no colors"}, IMG_QUALITY, IMG_OUT},
+			},
+			{name = "convert", about = "of the kind that the new name says", args = {{name = "in", type = .Path, given = true}}, flags = {IMG_QUALITY, IMG_OUT}},
+		},
 	},
 	.Net = {
 		name   = "net",

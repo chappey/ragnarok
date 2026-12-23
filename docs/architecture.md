@@ -121,6 +121,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `sketch` | Painting program for PNG pictures | PNG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console | RFC 8259 |
+| `img` | Crop, resize, turn, annotate, and convert pictures | PNG, ITU-T T.81 |
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |

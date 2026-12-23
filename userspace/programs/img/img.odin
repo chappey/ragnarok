@@ -1,0 +1,334 @@
+/*
+Looks at PNG and JPEG pictures and changes them, one step for each start. Services 52
+
+  img.odin     the verbs
+  source.odin  the rows that each of them makes
+  scale.odin   other sizes
+
+A picture is loaded whole. What comes out is made row by row and written as it is made, so that the largest one
+needs no second place in memory. The new file only takes its place once it is complete.
+*/
+package img
+
+import "lib:fmt"
+import "lib:image"
+import "lib:ini"
+import "lib:ipc"
+import "lib:tool"
+
+QUALITY    :: 85 // our choice, of a JPEG
+PAPER      :: u32(0xFFFFFF) // our choice: behind what is transparent, in a JPEG
+OFFSET_MOST :: 1 << 20 // our choice: how far outside something may lie
+
+g_picture, g_top: image.Picture
+g_shape: image.Shape
+g_words: []tool.Word
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	verb: string
+	_, verb, g_words = tool.open(start)
+	switch verb {
+	case "info":     info()
+	case "crop":     crop()
+	case "resize":   resize()
+	case "rotate":   rotate()
+	case "flip":     flip()
+	case "pad":      pad()
+	case "overlay":  overlay()
+	case "annotate": annotate()
+	case "adjust":   adjust()
+	case "convert":
+		picture_open()
+		save(g_shape.width, g_shape.height, shape_source)
+	}
+	tool.finish()
+}
+
+info :: proc "contextless" () {
+	word := g_words[0]
+	picture, error := image.load(word.files, 0)
+	if picture.pixels == nil {
+		tool.fail(word.text, ": ", image.load_error_text(error))
+	}
+	@(static, rodata)
+	COLORS := [7]string{"gray", "", "rgb", "palette", "gray and alpha", "", "rgba"}
+	tool.put("format  ")
+	tool.put("jpeg" if picture.is_jpeg else "png")
+	tool.put("\nwidth   ")
+	tool.put_number(u64(picture.width))
+	tool.put("\nheight  ")
+	tool.put_number(u64(picture.height))
+	tool.put("\ncolor   ")
+	tool.put(COLORS[picture.color])
+	tool.put("\ndepth   ")
+	tool.put_number(u64(picture.depth))
+	tool.put("\nbytes   ")
+	tool.put_number(word.files.channel.size)
+	tool.put("\n")
+	if error != nil {
+		tool.put("damaged ")
+		tool.put(image.load_error_text(error))
+		tool.put("\n")
+		tool.finish(code = 1)
+	}
+}
+
+crop :: proc "contextless" () {
+	picture_open()
+	if !image.shape_cut(&g_shape, number(1), number(2), number(3), number(4)) {
+		tool.fail("that part is not all in the picture, or it is empty")
+	}
+	save(g_shape.width, g_shape.height, shape_source)
+}
+
+rotate :: proc "contextless" () {
+	turns: int
+	switch g_words[1].text {
+	case "90":  turns = 1
+	case "180": turns = 2
+	case "270": turns = 3
+	case:       tool.fail("it turns by 90, 180 or 270, clockwise")
+	}
+	picture_open()
+	for _ in 0 ..< turns {
+		image.shape_turn(&g_shape)
+	}
+	save(g_shape.width, g_shape.height, shape_source)
+}
+
+flip :: proc "contextless" () {
+	way := g_words[1].text
+	if way != "h" && way != "v" {
+		tool.fail("it flips h, left and right, or v, top and bottom")
+	}
+	picture_open()
+	image.shape_flip(&g_shape, across = way == "h")
+	save(g_shape.width, g_shape.height, shape_source)
+}
+
+resize :: proc "contextless" () {
+	width, height := side(1), side(2)
+	picture_open()
+	if _, fit := tool.option("fit"); fit { // the largest with the same proportions
+		w, h := g_shape.width, g_shape.height
+		if width * h <= height * w {
+			height = max((width * h + w / 2) / w, 1)
+		} else {
+			width = max((height * w + h / 2) / h, 1)
+		}
+	}
+	size_check(width, height)
+	scale_begin(width, height)
+	save(width, height, scale_source)
+}
+
+pad :: proc "contextless" () {
+	width, height := side(1), side(2)
+	picture_open()
+	if width < g_shape.width || height < g_shape.height {
+		tool.fail("the picture is larger than that")
+	}
+	g_pad = {ground = 0, x = (width - g_shape.width) / 2, y = (height - g_shape.height) / 2, width = width}
+	if g_picture.alpha == nil {
+		g_pad.ground = 0xFF000000
+	}
+	if bg, given := tool.option("bg"); given {
+		g_pad.ground = 0xFF000000 | color(bg.text)
+	}
+	size_check(width, height)
+	save(width, height, pad_source)
+}
+
+overlay :: proc "contextless" () {
+	at := [2]int{number(2), number(3)}
+	picture_open()
+	g_top = load(g_words[1])
+	g_overlay_at = at
+	save(g_shape.width, g_shape.height, overlay_source)
+}
+
+annotate :: proc "contextless" () {
+	kind, words := g_words[1].text, g_words[2:]
+	need: int
+	switch kind {
+	case "rect": need = 5
+	case "line": need = 5
+	case "text": need = 4
+	case:        tool.fail("it draws rect x y w h color, line x1 y1 x2 y2 color, or text x y color words")
+	}
+	if len(words) != need {
+		tool.fail("use: annotate <in> ", "text x y color words -o <out>" if kind == "text" else "rect x y w h color -o <out>" if kind == "rect" else "line x1 y1 x2 y2 color -o <out>")
+	}
+	m := &g_mark
+	m.thick, m.size = 3, 24 // our choice
+	if value, given := tool.option("width"); given {
+		m.thick = option_number("width", value.text, 1, 256)
+	}
+	if value, given := tool.option("size"); given {
+		m.size = option_number("size", value.text, 6, 128)
+	}
+	m.a = {number(2), number(3)}
+	if kind == "text" {
+		m.color, m.text = color(words[2].text), words[3].text
+		mark_text_open()
+	} else {
+		m.is_line = kind == "line"
+		m.b = {number(4), number(5)}
+		m.color = color(words[4].text)
+		if !m.is_line && (m.b.x < 1 || m.b.y < 1) {
+			tool.fail("a rectangle has a width and a height")
+		}
+	}
+	picture_open()
+	mark_begin()
+	save(g_shape.width, g_shape.height, mark_source)
+}
+
+adjust :: proc "contextless" () {
+	brightness, contrast := 0, 0
+	if value, given := tool.option("brightness"); given {
+		brightness = option_number("brightness", value.text, -100, 100)
+	}
+	if value, given := tool.option("contrast"); given {
+		contrast = option_number("contrast", value.text, -100, 100)
+	}
+	_, g_adjust.gray = tool.option("gray")
+	// Contrast goes from none at -100 to twice as much at 100, around the middle; brightness to black and white.
+	for &to, from in g_adjust.levels {
+		value := (from - 128) * (100 + contrast) / 100 + 128 + brightness * 255 / 100
+		to = u8(clamp(value, 0, 255))
+	}
+	picture_open()
+	save(g_shape.width, g_shape.height, adjust_source)
+}
+
+// -- Words --
+
+// A whole number, which may be below zero. Services 22.10 has how to write one that is.
+number :: proc "contextless" (index: int) -> int {
+	value, ok := number_read(g_words[index].text)
+	if !ok {
+		tool.fail(g_words[index].text, " is not a number that fits here")
+	}
+	return value
+}
+
+number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
+	below := len(text) > 0 && text[0] == '-'
+	amount := fmt.parse_u64(text[1:] if below else text) or_return
+	return -int(amount) if below else int(amount), amount <= OFFSET_MOST
+}
+
+option_number :: proc "contextless" (name, text: string, least, most: int) -> int {
+	value, ok := number_read(text)
+	if !ok || value < least || value > most {
+		tool.fail("--", name, " does not go to ", text)
+	}
+	return value
+}
+
+side :: proc "contextless" (index: int) -> int {
+	value := number(index)
+	if value < 1 || value > image.SIDE_MOST {
+		tool.fail("a side has 1 to 16384 pixels")
+	}
+	return value
+}
+
+size_check :: proc "contextless" (width, height: int) {
+	if width * height > image.PIXELS_MOST {
+		tool.fail("a picture has at most 24 million pixels")
+	}
+}
+
+color :: proc "contextless" (text: string) -> u32 {
+	value, ok := ini.parse_color(text)
+	if !ok {
+		tool.fail(text, " is not a color like #FF8000")
+	}
+	return value
+}
+
+// -- Files --
+
+picture_open :: proc "contextless" () {
+	g_picture = load(g_words[0])
+	g_shape = image.shape_whole(&g_picture)
+}
+
+// Nothing is made of a damaged picture, as nobody would see it in what comes out.
+load :: proc "contextless" (word: tool.Word) -> image.Picture {
+	picture, error := image.load(word.files, 0, alpha = true)
+	if error != nil {
+		tool.fail(word.text, ": ", image.load_error_text(error))
+	}
+	if picture.blended {
+		tool.fail(word.text, ": the picture is too large to keep its transparency")
+	}
+	return picture
+}
+
+// Makes row `y` of what comes out, as 0xAARRGGBB
+Source :: #type proc "contextless" (y: int, into: []u32)
+
+// Writes the file behind -o, of the kind that its name says.
+save :: proc "contextless" (width, height: int, source: Source) {
+	out, _ := tool.option("o")
+	jpeg := fmt.ends_fold(out.text, ".jpg") || fmt.ends_fold(out.text, ".jpeg")
+	if !jpeg && !fmt.ends_fold(out.text, ".png") {
+		tool.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
+	}
+	quality := QUALITY
+	if value, given := tool.option("quality"); given {
+		quality = option_number("quality", value.text, 1, 100)
+	}
+	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+		tool.save_put(bytes) // which ends the program if it fails
+		return true
+	}
+	row := ([^]u32)(ipc.memory_new(width * size_of(u32)))[:width]
+	encoder := ipc.memory_new(max(size_of(image.Encoder), size_of(image.Jpeg_Encoder)))
+	png, jpg := (^image.Encoder)(encoder), (^image.Jpeg_Encoder)(encoder)
+	tool.save_begin(out.files, "", out.text)
+	if jpeg {
+		image.jpeg_begin(jpg, width, height, quality, put)
+	} else {
+		image.png_begin(png, width, height, put, alpha = g_picture.alpha != nil)
+	}
+	for y in 0 ..< height {
+		source(y, row)
+		if jpeg {
+			for &pixel in row {
+				pixel = over(pixel, 0xFF000000 | PAPER)
+			}
+			image.jpeg_row(jpg, row)
+		} else {
+			image.png_row(png, row)
+		}
+	}
+	if !(image.jpeg_end(jpg) if jpeg else image.png_end(png)) {
+		tool.save_forget()
+		tool.fail(out.text, ": it could not be written")
+	}
+	tool.save_keep()
+}
+
+// One color over another, neither multiplied with its alpha. PNG 3rd edition, 13.16
+over :: proc "contextless" (top, below: u32) -> u32 {
+	a := top >> 24
+	if a == 255 || below >> 24 == 0 {
+		return top
+	}
+	if a == 0 {
+		return below
+	}
+	rest := (255 - a) * (below >> 24) // in 255 parts of 255
+	whole := a * 255 + rest
+	mixed := (whole + 127) / 255 << 24
+	for shift := uint(0); shift < 24; shift += 8 {
+		t, b := top >> shift & 255, below >> shift & 255
+		mixed |= (t * a * 255 + b * rest + whole / 2) / whole << shift
+	}
+	return mixed
+}
