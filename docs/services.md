@@ -73,7 +73,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **5.7 Compositing:** Composes row-by-row into a scanline buffer before copying to display memory (no flicker). Updates arriving during an active GPU flush coalesce into the next frame. Cursor is composited into scanlines on direct-framebuffer displays and handled by the GPU queue on `virtio_gpu`.
 - **5.8 Live resize:** On display resize, `init` reallocates larger window regions as needed (`Connect` with the same ID) and notifies `wm`, which recomputes tiles, bar, and font scale. Windows whose resize allocation fails leave the extra region blank.
 - **5.9 Clipboard:** `wm` keeps the last 8 entries. Users can paste any entry to the focused window via `Super+Shift+V`. Only focused apps with `Clipboard` may push an entry (at most one per input event) or request the newest entry programmatically (e.g., `edit`).
-- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
+- **5.10 Launcher integration:** `launcher` runs `/programs/*` directly with a bare window; for built-in actions (`open terminal`, `files`, `sysmon`, `settings`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `cal`, `window <n>`, `restart`, `poweroff`), it exits with that status string and `wm` dispatches it. `launcher wallpapers` lists the PNG and JPEG files in `/wallpapers` and stays open for live preview. While nothing is typed, apps stand below the title of their category (22.2), which the keys pass over, and `j`/`k` move as the arrows do. Typing searches the name, the category, and the summary: first what begins with the text, then what has it anywhere.
 - **5.11 Restart state:** Workspace assignments reset if `wm` restarts.
 - **5.12 Theme:** All colors and spacing live exclusively in `userspace/lib/theme`, in three palettes: dark, light, and high contrast. `wm` writes the chosen one into each `Window` (39.4), and `lib:app` draws all again when it changes. Colors are variables, so no table that lasts may hold them.
 - **5.13 Left out:** Animations, alpha transparency, and floating windows.
@@ -586,3 +586,26 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **40.5 What it shows:** Its own `Start` has the status of sound; the frame counters and all about the machine come from the telemetry (5.14). It asks the network service every 5 s while the section Clock or System is open. That connection only takes `Status`: `net` refuses every other request on it.
 - **40.6 Started by `wm` only:** Nobody else can give it the file, so it ends with a word about that when it is started from a prompt.
 - **40.7 Left out:** Changing the size of the screen, choosing one of several sound cards, names of zones, and daylight saving time.
+
+## 41 Calendar: `userspace/programs/cal`
+
+- **41.1 Window:** The month with its weeks from Sunday to Saturday, and the chosen day with its events beside it, or below it in a narrow window. The day is left out if there is no room for it. In large cells the events of a day have their titles, in small ones a dot each, up to three. Those of every year have another color.
+- **41.2 Keys:** Arrows or `h j k l` move the day, `[` and `]` (or Page Up and Page Down) the month, `{` and `}` the year, `g` and `G` go to the ends of the month, and `t` to today. `Tab` picks the next event of the day, `a` or Enter adds one, `d` deletes the picked one after a question, `q` quits. The wheel goes through the months. The years are 1 to 9999.
+- **41.3 File:** `events.txt` in `/calendar/` on the first writable volume, UTF-8 of at most 256 KiB, a line for each event:
+
+```
+2026-12-24 14:30 45 Dentist     a time, how many minutes, and the title
+2026-12-24 14:30 Dentist        nobody said how long
+2026-12-25 Office closed        no time: all day
+*-03-14 Birthday of Ann         every year, all day
+*-12-31 23:00 60 Fireworks      every year, with a time
+```
+
+- **41.4 Details of a line:** The date begins it, and spaces or tabs follow. A first word with digits and a `:` has to be a time, and a number behind that is always the minutes, up to 1440: `14:30 0 7 dwarfs` keeps a title that begins with a number. A line has at most 512 bytes and no control characters. An event is on the day where it begins, even if it goes on past midnight.
+- **41.5 29 February:** `*-02-29` is on 28 February in years without that day, so it stays in its month and is never missing.
+- **41.6 Adding:** What is typed is such a line without its date, for the chosen day, with a `*` in front for every year: `14:30 45 Dentist`, `* Birthday of Ann`. What it will be stands below it, or an error after Enter, and then nothing that was typed is lost. Another day can be clicked meanwhile. Characters that the keyboard does not have can be pasted.
+- **41.7 Nothing is lost:** Comments (`#`) and lines that are not understood stay byte for byte, and so do the ends of lines. A new event goes behind the last line, and deleting takes out one line. Before each change the file is read again, so what was written in `edit` meanwhile stays too; it is also read when the window gets the keys. The bar says which line is not understood.
+- **41.8 Saving:** The whole file at once (`Create`, `Write`, `Keep`). A file that is too large or cannot be read is not shown and not written, and one that would become too large stays as it was. There is no limit for the number of events but that of the file.
+- **41.9 Time:** Days and times are those of the user's clock: today follows the UTC offset (39.4), and the file has no zone, so events do not move when the offset changes. The program sleeps until there is input or the next midnight.
+- **41.10 Isolation:** Its one folder and a window (Security 3.8). From a prompt it has no folder, and only shows the days, but `run --dir /calendar 0:/programs/cal.exe` gives it one.
+- **41.11 Left out:** Reminders, changing an event in place (use `edit`), events of every week or month, events over several days, zones, iCalendar files, and a search (use `grep`).

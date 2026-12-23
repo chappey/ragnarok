@@ -317,6 +317,12 @@ tools := [Id]Tool {
 @(rodata)
 apps := [?]App {
 	{
+		name     = "cal",
+		about    = "a calendar with your events",
+		category = .Utilities,
+		alone    = true,
+	},
+	{
 		name     = "chess",
 		about    = "play chess with the computer or a friend",
 		category = .Games,

@@ -129,6 +129,7 @@ App :: enum u32 {
 	Wallpapers, // to choose the picture behind the windows
 	Screenshot, // saves what is on the screen
 	Settings, // the one program that can change them
+	Cal,
 }
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

@@ -116,6 +116,7 @@ APPS := [ipc.App]App {
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, grants = {.Telemetry, .Power}, chooses = true},
+	.Cal        = {name = "cal", kind = .Program, keeps = "calendar"},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
