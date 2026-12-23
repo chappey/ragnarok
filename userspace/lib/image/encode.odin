@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package image
 
-import "lib:inflate"
+import "../inflate"
 
 // Writes a PNG picture: 8 bit RGB, no filter, no interlace. It is compressed as a zlib stream,
 // RFC 1950. The picture is given row by row, so it need not be in memory twice.

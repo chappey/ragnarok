@@ -1,10 +1,12 @@
+#+build freestanding
 #+vet !unused-procedures
 package image
 
 import "lib:proto"
 
 // Reads the picture in a file, which the connection leads to by itself, into memory of its own. `wrong`
-// says why there is nothing to show. A damaged picture has only its good rows, and `trouble`.
+// says why there is nothing to show. A damaged picture has only its good rows, and `trouble`. Not for meta/,
+// which shares the rest of this package.
 png_load :: proc "contextless" (files: ^proto.Files, picture: ^Picture, ground: u32, check: proc "contextless" () = nil) -> (pixels: [^]u8, wrong: string) {
 	picture^ = {}
 	if error := proto.fs_call(files, .Open); error != .None {

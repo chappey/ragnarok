@@ -6,7 +6,7 @@ edition (https://www.w3.org/TR/png-3/) changes nothing in what is here. The call
 package image
 
 import "base:intrinsics"
-import "lib:inflate"
+import "../inflate"
 
 // Reads one picture at a time into three bytes per pixel, blended over a ground color, and keeps the rows
 // that were good if the file is damaged.

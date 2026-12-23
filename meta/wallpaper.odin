@@ -1,11 +1,12 @@
 package meta
 
-import "core:hash"
+import "base:runtime"
 import "core:math"
 import "core:math/linalg"
+import "../userspace/lib/image"
 
 // Draws the picture that is behind the windows after a start, so that no binary of it is in the repository:
-// waves in the colors of userspace/lib/theme. It is a PNG of 8 bit RGB, stored and not compressed.
+// waves in the colors of userspace/lib/theme. userspace/lib/image writes the PNG.
 
 WALLPAPER_WIDTH  :: 1920
 WALLPAPER_HEIGHT :: 1080
@@ -29,53 +30,32 @@ WAVES := [?]Wave{ // the farthest first
 	{0.85, 0.045, 1.10, 0.80, {0x24, 0x2D, 0x42}, {0x1C, 0x1D, 0x20}},
 }
 
+g_picture: [dynamic]u8
+
 wallpaper_png :: proc() -> []u8 {
-	row_bytes := 1 + 3 * WALLPAPER_WIDTH // the filter type, which is 0, and the pixels
-	rows := make([]u8, row_bytes * WALLPAPER_HEIGHT)
+	g_picture = make([dynamic]u8)
+	image.png_begin(WALLPAPER_WIDTH, WALLPAPER_HEIGHT, proc "contextless" (bytes: []u8) -> bool {
+		context = runtime.default_context()
+		_, err := append(&g_picture, ..bytes)
+		return err == nil
+	})
+	row: [WALLPAPER_WIDTH]u32
 	for y in 0 ..< WALLPAPER_HEIGHT {
-		for x in 0 ..< WALLPAPER_WIDTH {
+		for &pixel, x in row {
 			color := wallpaper_color(f32(x) / WALLPAPER_WIDTH, f32(y) / WALLPAPER_HEIGHT)
+			pixel = 0
 			for part, i in color {
 				// Noise of one step hides the edges between steps of a slow gradient.
-				rows[y * row_bytes + 1 + 3 * x + i] = u8(clamp(part + noise(x, y, i), 0, 255))
+				pixel = pixel << 8 | u32(clamp(part + noise(x, y, i), 0, 255))
 			}
 		}
+		image.png_row(row[:])
 	}
-
-	png: [dynamic]u8
-	append(&png, "\x89PNG\r\n\x1a\n")
-	header := [13]u8{8 = 8, 9 = 2} // RFC 2083, 4.1.1
-	put(header[:], 0, u32be(WALLPAPER_WIDTH))
-	put(header[:], 4, u32be(WALLPAPER_HEIGHT))
-	chunk_add(&png, "IHDR", header[:])
-	data: [dynamic]u8
-	append(&data, 0x78, 0x01) // RFC 1950, 2.2
-	for rest := rows; len(rest) > 0; { // RFC 1951, 3.2.4
-		count := min(len(rest), 65535)
-		block := [5]u8{1 if count == len(rest) else 0, u8(count), u8(count >> 8), ~u8(count), ~u8(count >> 8)}
-		append(&data, ..block[:])
-		append(&data, ..rest[:count])
-		rest = rest[count:]
+	if !image.png_end() {
+		fail("cannot draw the wallpaper")
 	}
-	end: [4]u8
-	put(end[:], 0, u32be(hash.adler32(rows)))
-	append(&data, ..end[:])
-	chunk_add(&png, "IDAT", data[:])
-	chunk_add(&png, "IEND", nil)
-	return png[:]
+	return g_picture[:]
 }
-
-chunk_add :: proc(png: ^[dynamic]u8, name: string, data: []u8) {
-	number: [4]u8
-	put(number[:], 0, u32be(len(data)))
-	append(png, ..number[:])
-	start := len(png)
-	append(png, name)
-	append(png, ..data)
-	put(number[:], 0, u32be(hash.crc32(png[start:])))
-	append(png, ..number[:])
-}
-
 // `x` and `y` are from 0 to 1.
 wallpaper_color :: proc(x, y: f32) -> Color {
 	away := math.sqrt((x - 0.72) * (x - 0.72) + (y - 0.40) * (y - 0.40) * 1.6)
