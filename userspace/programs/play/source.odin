@@ -25,6 +25,7 @@ Source :: struct {
 	at, count, stride:     int,
 	rest:                  int, // silence that is still to follow the end
 	ended, done:           bool, // there are no more blocks, and no more frames
+	skipped:               bool, // a damaged place was left out since the last look at the keys
 	resampler:             flac.Resampler,
 }
 
@@ -136,17 +137,17 @@ block_next :: proc "contextless" () -> bool {
 	case .End: s.ended = true
 	case .Damaged:
 		g_message = DAMAGED
+		s.skipped = true
 		return false
 	}
 	return !s.ended
 }
 
 // Makes frames of ours, and returns how many: fewer than there is room for only at the end of the file, or
-// if a damaged place takes long.
+// after a damaged place.
 frames_make :: proc "contextless" (to: [][2]i32) -> (made: int) {
 	s := &g_source
 	@(static) mixed: [CHUNK][2]i32
-	tries := 0
 	for made < len(to) {
 		from: [][2]i32
 		if s.at < s.count {
@@ -154,10 +155,7 @@ frames_make :: proc "contextless" (to: [][2]i32) -> (made: int) {
 			flac.stereo(g_samples[:], s.stride, s.at, s.channels, s.depth, from)
 		} else if !s.ended {
 			if !block_next() && !s.ended {
-				tries += 1
-				if tries == TRIES_MOST {
-					return
-				}
+				return // a damaged place can take long, and a key may be waiting
 			}
 			continue
 		} else if s.rest > 0 {
@@ -187,6 +185,9 @@ PORTION :: 8 // our choice: chunks between two looks at the keys
 sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> bool {
 	@(static) made: [CHUNK][2]i32
 	@(static) frames: [CHUNK]ipc.Frame
+	if g_source.skipped { // the next place could take as long, and a picture calls this several times
+		return true
+	}
 	for _ in 0 ..< chunks {
 		if !g_playing {
 			return false

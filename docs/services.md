@@ -384,7 +384,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **28.2 Isolation:** Read-only file/folder access plus its own audio stream (Security 3.13). Opens and displays status even without a sound card.
 - **28.3 Layout:** Stage area (metadata, format, peak meter; sized so video could later live there), track queue, and transport bar (seek slider, buttons, volume).
 - **28.4 Keys:** `Space` play/pause, `n`/`p` next/prev, `h`/`l` seek ±5 s, `+`/`-` app volume, `j k g G` + Enter for queue, `q` quit.
-- **28.5 Gapless playback:** Advances seamlessly across tracks, stops at queue wrap, flags undecodable files in red, and skips corrupt mid-track frames.
+- **28.5 Gapless playback:** Advances seamlessly across tracks, stops at queue wrap, flags undecodable files in red, and skips corrupt mid-track frames. Looks at the keys after each damaged place, so a hostile file delays them by seconds at most, and not for all of its length.
 - **28.6 Metering:** Displayed playback position tracks samples actually consumed by `audio` (not decoded ahead); level meter tracks peak over the next 50 ms (60 dB range).
 - **28.7 Single thread:** Refills audio between events and via `app.g_meanwhile` during slow QEMU redraws (e.g., 4K windows).
 - **28.8 Left out:** Saved playlists, shuffle/repeat, other codecs, video.

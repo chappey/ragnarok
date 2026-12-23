@@ -18,7 +18,6 @@ import "lib:ui"
 STEP_US     :: u64(5_000_000) // what h and l move by
 VOLUME_STEP :: 5
 PICTURE_US  :: u64(100_000) // our choice: between two pictures while it plays
-TRIES_MOST  :: 64 // our choice: damaged places that are left out before a key can come between
 
 g_playing: bool
 g_now: int // the track
@@ -49,6 +48,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	due := true
 	for {
 		idle := true
+		g_source.skipped = false
 		for event, key in app.next() {
 			idle = false
 			due |= ui.event(&g_ui, event)
