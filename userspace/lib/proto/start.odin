@@ -124,7 +124,8 @@ App :: enum u32 {
 
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
-// What the program gets besides a window and files. Whoever asks must have it too, except for Pipes.
+// What the program gets besides a window and files. Whoever asks must have it too, except for
+// Pipes and Read_Only.
 Run_Flag :: enum u32 {
 	Pipes, // no window: the caller writes the input of the first and reads the output of the last
 	Net,
@@ -134,6 +135,7 @@ Run_Flag :: enum u32 {
 	Clipboard, // it can put text there, and ask for it, by a key that the user presses in its window
 	Wallpaper, // no window: it gets one file, and its Picture goes behind all windows
 	Screen, // a picture of all that is on the screen
+	Read_Only, // nothing more: it cannot change the files that it is given, even if the caller can
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 

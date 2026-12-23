@@ -144,7 +144,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 
 // What a program can pass on. Security 3.4
 flags_held :: proc "contextless" (number: int) -> proto.Run_Flags {
-	held := g_programs[number].grants + {.Pipes} // those only lead to whoever asks
+	held := g_programs[number].grants + {.Pipes, .Read_Only} // those only lead to whoever asks, or take away
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
 			#partial switch link.service {
@@ -292,7 +292,7 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 		return backdrop_connect(number, delegations[0])
 	}
 	for d in delegations {
-		if files_link(number, d.volume, d.path, d.single, d.writable) == nil {
+		if files_link(number, d.volume, d.path, d.single, d.writable && .Read_Only not_in flags) == nil {
 			return false
 		}
 	}

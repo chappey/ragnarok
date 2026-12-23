@@ -334,9 +334,10 @@ apps := [?]App {
 		alone  = true,
 	},
 	{
-		name  = "imgview",
-		about = "show a PNG picture",
-		args  = {{"path", .Path, .One, false}},
+		name   = "imgview",
+		about  = "show a PNG picture",
+		args   = {{"path", .Path, .One, false}},
+		grants = {.Read_Only},
 	},
 	{
 		name   = "sysmon",
