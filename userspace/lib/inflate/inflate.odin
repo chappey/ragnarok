@@ -10,7 +10,6 @@ import "base:intrinsics"
 RING_BYTES  :: 65536
 CHUNK_BYTES :: RING_BYTES / 2 // of the output at a time, and as far back as a distance reaches
 FAST_BITS   :: 9
-TABLES_MOST :: 100_000 // our choice: each costs time, and a file could have millions of empty blocks
 UNPACKED_BYTES_MOST :: 1 << 30 // our choice, for callers who do not know how much it will be: a small file can hold far more
 
 Error :: enum u8 {
@@ -23,21 +22,19 @@ Error :: enum u8 {
 	Bad_Checksum,
 	Bad_Length,
 	Trailing_Data,
-	Too_Many_Blocks,
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
 	switch error {
-	case .None:            return ""
-	case .Not_Gzip:        return "not a gzip file"
-	case .Bad_Header:      return "a bad or unknown header"
-	case .Bad_Data:        return "the compressed data is damaged"
-	case .Truncated:       return "the compressed data breaks off"
-	case .Too_Long:        return "it unpacks to too much"
-	case .Bad_Checksum:    return "a wrong checksum"
-	case .Bad_Length:      return "a wrong length"
-	case .Trailing_Data:   return "something else behind the end of the gzip file"
-	case .Too_Many_Blocks: return "too many blocks"
+	case .None:          return ""
+	case .Not_Gzip:      return "not a gzip file"
+	case .Bad_Header:    return "a bad or unknown header"
+	case .Bad_Data:      return "the compressed data is damaged"
+	case .Truncated:     return "the compressed data breaks off"
+	case .Too_Long:      return "it unpacks to too much"
+	case .Bad_Checksum:  return "a wrong checksum"
+	case .Bad_Length:    return "a wrong length"
+	case .Trailing_Data: return "something else behind the end of the gzip file"
 	}
 	return "an unknown error"
 }
@@ -71,7 +68,6 @@ Decoder :: struct {
 	summed:              int, // bytes of the output that are in `checksum`
 	left:                int, // bytes to come of a stored block, or of a match
 	distance:            int, // of that match
-	tables:              int, // read so far
 	input:               []u8, // the piece that is being read
 	at:                  int, // in it
 	read:                Read, // for the next one, or nil if that was all
@@ -95,7 +91,7 @@ Unpacks `input`, and then what `read` gives, to at most `limit` bytes. Whatever 
 decode_begin :: proc "contextless" (d: ^Decoder, format: Format, input: []u8, limit: int, read: Read = nil, user_ptr: rawptr = nil) {
 	// Field by field, as a literal of the whole would be built on the stack.
 	d.error, d.stage, d.format, d.is_last = .None, .Header, format, false
-	d.written, d.taken, d.start, d.summed, d.left, d.tables, d.limit = 0, 0, 0, 0, 0, 0, limit
+	d.written, d.taken, d.start, d.summed, d.left, d.limit = 0, 0, 0, 0, 0, limit
 	d.input, d.at, d.read, d.user_ptr = input, 0, read, user_ptr
 	d.bits, d.bit_count = 0, 0
 }
@@ -318,10 +314,6 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 		fixed_codes_build()
 		d.stage, d.is_fixed = .Coded, true
 	case 2:
-		d.tables += 1
-		if d.tables > TABLES_MOST {
-			note(d, .Too_Many_Blocks)
-		}
 		codes_read(d)
 		d.stage, d.is_fixed = .Coded, false
 	case:

@@ -19,6 +19,8 @@ HEADER_BYTES    :: 33 // signature and IHDR
 SIGNATURE :: "\x89PNG\r\n\x1a\n"
 @(private)
 ROW_BYTES_MOST  :: SIDE_MOST * 8 + 1 // 16-bit RGBA and the filter type
+@(private)
+INPUT_BYTES     :: 65536 // our choice: read between two checks
 
 Picture :: struct {
 	width, height, depth, color: int,
@@ -393,7 +395,21 @@ png_decode :: proc "contextless" (picture: ^Picture, data: []u8, pixels: [^]u8, 
 		note(picture, "no picture data")
 		return ""
 	}
-	inflate.decode_begin(&g_decoder, .Zlib, idat, total)
+	// In pieces, as a file can have millions of blocks and no output, and `check` has to be called meanwhile.
+	Input :: struct {
+		left:  []u8,
+		check: proc "contextless" (),
+	}
+	input := Input{idat, check}
+	inflate.decode_begin(&g_decoder, .Zlib, nil, total, proc "contextless" (user_ptr: rawptr) -> []u8 {
+		input := (^Input)(user_ptr)
+		if input.check != nil {
+			input.check()
+		}
+		piece := input.left[:min(len(input.left), INPUT_BYTES)]
+		input.left = input.left[len(piece):]
+		return piece
+	}, rawptr(&input))
 	for chunk in inflate.decode_next(&g_decoder) {
 		if check != nil {
 			check()
