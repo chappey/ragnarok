@@ -43,7 +43,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
 | `edit` (from `files`) | That single file (read/write) + clipboard |
 | `hexedit` (from `files`) | That single file (read/write), without the clipboard |
-| `view` | `pictures/` on one volume + clipboard (from `files`: that single file and the folder it is in, both read-only) |
+| `view` | `pictures/` on one volume + clipboard (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `read` (from `files`) | That single file (read-only) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
 | `tetris` | Audio |

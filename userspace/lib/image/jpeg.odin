@@ -200,7 +200,7 @@ jpeg_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Erro
 		switch marker {
 		case 0xC0 ..= 0xC3, 0xC5 ..= 0xC7, 0xC9 ..= 0xCB, 0xCD ..= 0xCF:
 			f := frame_header_read(marker, body) or_return
-			return {width = f.width, height = f.height, depth = 8, color = 0 if f.count == 1 else 2}, .None
+			return {width = f.width, height = f.height, depth = 8, color = 0 if f.count == 1 else 2, is_jpeg = true}, .None
 		case 0xD8 ..= 0xDA: return {}, .Bad_Chunk // the picture cannot begin or end yet
 		}
 	}

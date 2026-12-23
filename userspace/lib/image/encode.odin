@@ -15,6 +15,7 @@ Encoder :: struct {
 	user_ptr:    rawptr,
 	failed:      bool,
 	width:       int,
+	alpha:       bool,
 	adler:       u32,
 	chunk_count: int, // of the data
 	chunk:       [DATA_BYTES + 12]u8, // length, name, data and CRC. RFC 2083, 3.2
@@ -22,13 +23,13 @@ Encoder :: struct {
 }
 
 // `e` needs no zeroes, and whatever it was used for before is forgotten.
-png_begin :: proc "contextless" (e: ^Encoder, width, height: int, write: inflate.Write, user_ptr: rawptr = nil) {
+png_begin :: proc "contextless" (e: ^Encoder, width, height: int, write: inflate.Write, user_ptr: rawptr = nil, alpha := false) {
 	e.write, e.user_ptr, e.failed = write, user_ptr, false
-	e.width, e.adler, e.chunk_count = width, 1, 0
+	e.width, e.alpha, e.adler, e.chunk_count = width, alpha, 1, 0
 	send(e, transmute([]u8)string(SIGNATURE))
 	number_put(e, u32(width)) // RFC 2083, 4.1.1
 	number_put(e, u32(height))
-	for b in ([5]u8{8, 2, 0, 0, 0}) {
+	for b in ([5]u8{8, 6 if alpha else 2, 0, 0, 0}) {
 		byte_put(e, b)
 	}
 	chunk_send(e, "IHDR")
@@ -46,17 +47,21 @@ packed_put :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
 	return !e.failed
 }
 
-// `row` has a pixel in each word, as 0x00RRGGBB.
+// `row` has a pixel in each word, as 0xAARRGGBB. Without `alpha` its first byte does not count.
 png_row :: proc "contextless" (e: ^Encoder, row: []u32) {
-	plain: [3 * 1024 + 1]u8 // its first byte is for no filter. RFC 2083, 6.1
+	plain: [4 * 1024 + 1]u8 // its first byte is for no filter. RFC 2083, 6.1
 	count := 1
 	for pixel in row[:e.width] {
-		if count + 3 > len(plain) {
+		if count + 4 > len(plain) {
 			plain_put(e, plain[:count])
 			count = 0
 		}
 		plain[count], plain[count + 1], plain[count + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
 		count += 3
+		if e.alpha {
+			plain[count] = u8(pixel >> 24)
+			count += 1
+		}
 	}
 	plain_put(e, plain[:count])
 }

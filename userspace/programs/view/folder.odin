@@ -6,7 +6,7 @@ import "lib:fmt"
 import "lib:ipc"
 
 // The pictures to go through: one file, or those in a folder in the order that `files` shows them. The folder is
-// given only to read.
+// also where copies are saved.
 
 PICTURES_MOST :: 4096 // our choice, as the others
 ENTRIES_MOST  :: 1 << 16 // that are looked at
@@ -47,6 +47,7 @@ pictures_find :: proc "contextless" () {
 	first := &app.g_folders[0]
 	if error := ipc.fs_call(&first.files, .Open); error == .None && first.channel.is_directory {
 		folder_read(&first.files)
+		g_beside = &first.files
 		return
 	}
 	path := string(first.root[:first.root_count])
@@ -56,6 +57,13 @@ pictures_find :: proc "contextless" () {
 	}
 	name, above := path[start:], path[:max(start - 1, 0)]
 	second := &app.g_folders[1]
+	if app.g_folder_count > 1 && second.volume == first.volume {
+		if root := second.root_count; root == 0 {
+			g_beside, g_beside_path = &second.files, path[:start]
+		} else if start > root && fmt.equal_fold(string(second.root[:root]), path[:root]) && path[root] == '/' {
+			g_beside, g_beside_path = &second.files, path[root + 1:start]
+		}
+	}
 	// A terminal gives the folder that it is in, wherever the picture is.
 	if app.g_folder_count > 1 && second.volume == first.volume && fmt.equal_fold(string(second.root[:second.root_count]), above) {
 		folder_read(&second.files)

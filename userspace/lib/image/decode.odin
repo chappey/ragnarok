@@ -8,8 +8,8 @@ package image
 import "base:intrinsics"
 import "../inflate"
 
-// Reads a picture into three bytes per pixel, blended over a ground color, and keeps the rows that were
-// good if the file is damaged.
+// Reads a picture into three bytes per pixel, with its transparency apart or blended over a ground color, and
+// keeps the rows that were good if the file is damaged.
 
 FILE_BYTES_MOST :: 32 << 20
 SIDE_MOST       :: 16384
@@ -72,6 +72,9 @@ Picture :: struct {
 	interlaced:                  bool,
 	rows:                        int, // from the top, that can be shown
 	pixels:                      [^]u8, // three bytes each: red, green and blue
+	alpha:                       [^]u8, // one each, 255 for opaque. nil: all are, or were blended over a ground
+	blended:                     bool, // it has transparency that is not in `alpha`
+	is_jpeg:                     bool,
 }
 
 // So that a program can do something else during a long decode
@@ -263,6 +266,25 @@ chunks_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (idat: []u8, erro
 	return data[:joined], .None
 }
 
+// Whether some of the picture may be transparent: by its color type, or a tRNS before its data (4.2.9).
+png_is_clear :: proc "contextless" (data: []u8) -> bool {
+	if len(data) < HEADER_BYTES || data[25] >= 4 {
+		return len(data) >= HEADER_BYTES
+	}
+	for at := HEADER_BYTES; len(data) - at >= 8; {
+		length := int(number_read(data[at:]))
+		switch string(data[at + 4:at + 8]) {
+		case "tRNS":         return true
+		case "IDAT", "IEND": return false
+		}
+		if length > len(data) - at - 12 {
+			return false
+		}
+		at += 12 + length
+	}
+	return false
+}
+
 // Passes without pixels are skipped (2.6).
 @(private)
 pass_begin :: proc "contextless" (d: ^Decoder) {
@@ -318,6 +340,11 @@ row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
 	// The rows of a plain RGB picture are already what is kept.
 	if picture.color == 2 && depth == 8 && !d.has_key && !picture.interlaced {
 		intrinsics.mem_copy(&picture.pixels[y * picture.width * 3], raw_data(row), len(row))
+		if picture.alpha != nil {
+			for &alpha in picture.alpha[y * picture.width:][:picture.width] {
+				alpha = 255
+			}
+		}
 		picture.rows = bottom
 		return
 	}
@@ -355,7 +382,8 @@ row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
 			}
 		}
 		// 10.8
-		if alpha != 255 {
+		if alpha != 255 && picture.alpha == nil {
+			picture.blended = true
 			rgb = (rgb * alpha + d.ground * (255 - alpha) + 127) / 255
 		}
 		x := p.x + i * p.step_x
@@ -363,6 +391,9 @@ row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
 			for bx in x ..< min(x + p.block_width, picture.width) {
 				out := picture.pixels[(by * picture.width + bx) * 3:]
 				out[0], out[1], out[2] = u8(rgb[0]), u8(rgb[1]), u8(rgb[2])
+				if picture.alpha != nil {
+					picture.alpha[by * picture.width + bx] = u8(alpha)
+				}
 			}
 		}
 	}
@@ -411,6 +442,7 @@ input_read :: proc "contextless" (user_ptr: rawptr) -> []u8 {
 
 /*
 Decodes `data`, which is overwritten, into `picture`, which has what png_header found and `pixels` for all of it.
+With `alpha` too, the transparency goes there and `ground` is not used.
 Returns the first thing found wrong; `picture.rows` are good all the same. `d` needs no zeroes.
 */
 png_decode :: proc "contextless" (d: ^Decoder, picture: ^Picture, data: []u8, ground: u32, check: Check = nil, user_ptr: rawptr = nil) -> Error {
