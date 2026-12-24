@@ -97,10 +97,7 @@ look_load :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, f: ^Font, look
 			look.in_shared = true
 		}
 		if f.is_unicode && look.face.kind == .True_Type {
-			ok: bool
-			if look.by_letter, ok = font.cmap_open(look.file, 3, 1); !ok {
-				look.by_letter, _ = font.cmap_open(look.file, 0, 3)
-			}
+			look.by_letter, _ = letters_open(look.file)
 		}
 		return
 	}
@@ -168,14 +165,22 @@ program_open :: proc "contextless" (r: ^Render, s: ^State, v: Value, look: ^Look
 	return true
 }
 
+// The map from letters, whichever version of Unicode it says it is for
+@(private)
+letters_open :: proc "contextless" (file: []u8) -> (c: font.Cmap, ok: bool) {
+	for id in ([6][2]u32{{3, 1}, {0, 3}, {0, 4}, {0, 1}, {0, 0}, {0, 2}}) {
+		if c, ok = font.cmap_open(file, id[0], id[1]); ok {
+			return
+		}
+	}
+	return
+}
+
 // 9.6.6.4
 @(private)
 glyphs_by_map :: proc "contextless" (d: ^Document, f: ^Font, look: ^Look, dict, descriptor: Value) {
 	file := look.file
-	letters, has_letters := font.cmap_open(file, 3, 1)
-	if !has_letters {
-		letters, has_letters = font.cmap_open(file, 0, 3)
-	}
+	letters, has_letters := letters_open(file)
 	symbols, has_symbols := font.cmap_open(file, 3, 0)
 	mac, has_mac := font.cmap_open(file, 1, 0)
 	by_name := get(d, dict, "Encoding").kind != .None && !(has_symbols && integer(get(d, descriptor, "Flags")) & 4 != 0)
@@ -209,6 +214,9 @@ glyphs_by_map :: proc "contextless" (d: ^Document, f: ^Font, look: ^Look, dict, 
 			glyph = font.cmap_glyph(&letters, letter)
 			if glyph == 0 {
 				glyph = font.cmap_glyph(&letters, 0xF000 + u32(code))
+			}
+			if glyph == 0 && !has_symbols && !has_mac {
+				glyph = font.cmap_glyph(&letters, u32(code)) // some makers put their codes where letters belong
 			}
 		}
 		if glyph == 0 && !has_letters && !has_symbols && !has_mac {
