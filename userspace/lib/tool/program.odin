@@ -164,7 +164,7 @@ option :: proc "contextless" (name: string) -> (value: Word, given: bool) {
 	return
 }
 
-// The same for one that can come many times: the next of its values, but not in their order.
+// The same for one that can come many times: the next of its values, in the order that they were given.
 option_next :: proc "contextless" (name: string, at: ^int) -> (value: Word, ok: bool) {
 	for at^ < g_repeat_count {
 		r := &g_repeats[at^]
@@ -188,6 +188,7 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 		o := &g_options[i]
 		if len(f.name) > 1 {
 			if is_long && word[2 if word[1] == '-' else 1:] == f.name {
+				option_repeat(i)
 				o.given, value = true, &o.word
 			}
 			continue
@@ -201,13 +202,7 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 		}
 		for j in 1 ..< len(word) {
 			if word[j:j + 1] == f.name {
-				if o.given && f.many {
-					if g_repeat_count == len(g_repeats) {
-						fail("too many of -", f.name)
-					}
-					g_repeats[g_repeat_count] = {i, o.word}
-					g_repeat_count += 1
-				}
+				option_repeat(i)
 				o.given = true
 				if f.value != "" {
 					o.text, value = word[j + 1:], &o.word
@@ -220,6 +215,20 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 		}
 	}
 	return
+}
+
+// Keeps what an option had so far, if it is one that counts each time.
+@(private)
+option_repeat :: proc "contextless" (index: int) {
+	f, o := &g_entry.flags[index], &g_options[index]
+	if !o.given || !f.many {
+		return
+	}
+	if g_repeat_count == len(g_repeats) {
+		fail("too many of ", f.name)
+	}
+	g_repeats[g_repeat_count] = {index, o.word}
+	g_repeat_count += 1
 }
 
 // Ends the program with how it is used.
