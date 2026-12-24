@@ -4,9 +4,12 @@ Plays FLAC, WAV and Matroska files: those it was given, and all in the folders i
   play.odin    keys, and what plays at which place
   queue.odin   finding the files
   source.odin  samples of any file, and the stream to the mixer
+  stretch.odin other speeds at the same pitch
+  clock.odin   which place each part of the stream has
   video.odin   Matroska files, and their pictures
-  clip.odin    a part of a video as a new file
+  clip.odin    the marks, the loop between them, and a part of a video as a new file
   view.odin    the window
+  spectrum.odin, fourier.odin  the notes that are heard
 */
 package play
 
@@ -16,7 +19,7 @@ import "lib:ipc"
 import "lib:keys"
 import "lib:ui"
 
-STEP_US     :: u64(5_000_000) // what h and l move by
+STEP_US     :: u64(5_000_000) // what Left and Right move by
 VOLUME_STEP :: 5
 PICTURE_US  :: u64(100_000) // our choice: between two pictures while it plays
 
@@ -24,7 +27,7 @@ g_playing: bool
 g_now: int // the track
 g_ready: bool // it is open
 g_place: u64 // where it stands while it does not play, as all places in frames of ours
-g_begun: u64 // of the stream: the frame that the last seek began with
+g_begun: u64 // of the stream: the frame that the track or the last seek began with
 g_volume := 100 // percent, of this program alone
 g_ui: ui.Context
 g_message: string // what is wrong, until the next key
@@ -41,7 +44,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		sound_feed()
 	}
 	drawn := u64(0)
-	picture_us := PICTURE_US
+	picture_us := u64(0)
 	due := true
 	for {
 		idle := true
@@ -68,25 +71,32 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		now := ipc.now_us()
 		moving := g_playing && video_shown()
 		if moving && !(more && sound_low()) {
-			due |= video_step(place_us())
+			due |= video_step()
 		}
 		if g_playing {
 			due |= now >= drawn + picture_us
 		} else {
 			due |= idle // waking for nothing may mean a new size
 		}
+		if g_shown != .Nothing && now >= g_shown_until {
+			g_shown = .Nothing
+			due = true
+		}
 		if due {
 			view_draw()
 			due = false
 			drawn = ipc.now_us()
-			picture_us = max(PICTURE_US, (drawn - now) * 4) // most of the time is for the sound
+			picture_us = max(SPECTRUM_US if g_spectrum_seen else PICTURE_US, (drawn - now) * 4) // most of the time is for the sound
 			more |= sound_feed(PORTION)
 		}
 		ipc.window_playing(g_playing)
 		if !more {
-			until := drawn + picture_us if g_playing else 0
+			until := drawn + picture_us if g_playing || spectrum_falls() else 0
 			if moving {
 				until = min(until, ipc.now_us() + video_wait_us())
+			}
+			if g_shown != .Nothing {
+				until = min(until, g_shown_until) if until != 0 else g_shown_until
 			}
 			app.wait(until)
 		}
@@ -115,7 +125,7 @@ queue_drop :: proc "contextless" () {
 	matroska_close()
 	app.dropped_take(keep_last = g_clips != nil)
 	g_clips, g_track_count, g_folder_count, g_names_count = nil, 0, 0, 0
-	g_now, g_place, g_marks, g_list = 0, 0, {}, {}
+	g_now, g_place, g_marks, g_looping, g_list = 0, 0, {}, false, {}
 	ipc.window_title("play")
 	queue_begin()
 }
@@ -146,11 +156,22 @@ key_take :: proc "contextless" (key: keys.Key) {
 		}
 	case 'z':             shuffle_toggle()
 	case 'l':             repeat_step()
-	case keys.TAB:        g_queue_hidden = !g_queue_hidden
-	case keys.LEFT, ',':  place_move(-1)
-	case keys.RIGHT, '.': place_move(1)
-	case '+', '=':        volume_set(g_volume + VOLUME_STEP)
-	case '-':             volume_set(g_volume - VOLUME_STEP)
+	case keys.TAB:        g_queue_shown = Queue_Shown((int(g_queue_shown) + 1) % len(Queue_Shown))
+	case 'v':             g_spectrum_hidden = !g_spectrum_hidden
+	case keys.LEFT:       place_move(-1)
+	case keys.RIGHT:      place_move(1)
+	case ',':             picture_move(-1)
+	case '.':             picture_move(1)
+	case '+', '=':
+		volume_set(g_volume + VOLUME_STEP)
+		overlay_show(.Volume)
+	case '-':
+		volume_set(g_volume - VOLUME_STEP)
+		overlay_show(.Volume)
+	case '<':             speed_set(g_speed - 1)
+	case '>':             speed_set(g_speed + 1)
+	case keys.BACKSPACE:  speed_set(SPEED_NORMAL)
+	case 'b':             loop_toggle()
 	case '[':             mark_set(0)
 	case ']':             mark_set(1)
 	case 'x':             clip_begin()
@@ -175,15 +196,21 @@ place_now :: proc "contextless" () -> u64 {
 		return g_place
 	}
 	taken := intrinsics.atomic_load(&app.g_sound.read.count)
-	place := g_place + (taken - g_begun if taken > g_begun else 0)
+	place := clock_place(&g_clock, taken)
 	whole := place_end()
 	return min(place, whole) if whole != 0 else place
 }
 
 // What is heard now, which is what the mixer has taken without all that still waits for the card.
 place_heard :: proc "contextless" () -> u64 {
-	place := place_now()
-	return max(place - min(place, ipc.MIX_FRAMES), g_place) if g_playing else place
+	place := clock_place(&g_clock, count_heard()) if g_playing else g_place
+	whole := place_end()
+	return min(place, whole) if whole != 0 else place
+}
+
+// The frame of the stream that is heard now, or the first one of this track.
+count_heard :: proc "contextless" () -> u64 {
+	return max(sound_heard(), g_begun)
 }
 
 // How long the track is, or 0 if nobody knows.
@@ -212,6 +239,35 @@ NO_SOUND :: "There is no sound card"
 place_move :: proc "contextless" (way: int) {
 	now, step := place_now(), STEP_US * ipc.AUDIO_RATE / 1_000_000
 	place_set(now + step if way > 0 else now - min(step, now))
+	overlay_show(.Place)
+}
+
+// To the next picture or the one before, which stops playing. Without pictures it moves by seconds instead.
+picture_move :: proc "contextless" (way: int) {
+	if !video_shown() {
+		place_move(way)
+		return
+	}
+	if g_playing {
+		play_toggle()
+	}
+	if video_single(way) {
+		overlay_show(.Picture)
+	} else {
+		g_message = "There is no picture behind this one" if way > 0 else "This is the first picture"
+	}
+}
+
+speed_set :: proc "contextless" (quarters: int) {
+	speed := clamp(quarters, SPEED_LEAST, SPEED_MOST)
+	if speed != g_speed {
+		place := place_now()
+		g_speed = speed
+		if g_playing { // what waits has the old one
+			place_set(place)
+		}
+	}
+	overlay_show(.Speed)
 }
 
 // Goes on from there. While nothing plays, sound is only searched for once it does.
@@ -222,8 +278,8 @@ place_set :: proc "contextless" (place: u64) {
 	g_place = min(place, place_end()) if place_end() != 0 else place
 	if g_playing {
 		ipc.audio_take_back(app.g_sound)
-		source_seek(g_place)
-		g_begun = app.g_sound.written.count
+		g_place = source_seek(g_place)
+		feed_begin(g_place)
 	} else {
 		video_land(g_place)
 	}
@@ -250,7 +306,7 @@ track_start :: proc "contextless" (index, way: int, playing: bool) {
 	} else if playing && app.g_sound == nil {
 		g_message = NO_SOUND
 	} else if playing {
-		g_begun = app.g_sound.written.count
+		feed_begin(0)
 		g_playing = true
 	}
 }
@@ -262,7 +318,7 @@ track_open :: proc "contextless" (index: int) -> (wrong: string) {
 		g_list.picked = index
 	}
 	g_now, g_place = index, 0
-	g_marks = {}
+	g_marks, g_looping = {}, false
 	wrong = source_open(&g_tracks[index])
 	g_ready = wrong == ""
 	g_tracks[index].damaged = !g_ready
@@ -273,9 +329,9 @@ track_open :: proc "contextless" (index: int) -> (wrong: string) {
 // A track is over: the next one follows without a gap, and after the last one all is as at the start.
 track_ended :: proc "contextless" () {
 	// Repeating what has no sound would never end.
-	g_empties = g_empties + 1 if app.g_sound.written.count == g_begun else 0
+	g_empties = g_empties + 1 if g_feed_place == g_feed_from else 0
 	if g_repeat == .One && g_empties < 2 && track_open(g_now) == "" {
-		g_begun = app.g_sound.written.count
+		feed_from(0)
 		return
 	}
 	index, more := g_now, g_empties <= g_track_count
@@ -285,10 +341,11 @@ track_ended :: proc "contextless" () {
 		}
 		index, more = order_step(index, 1)
 		if more && track_open(index) == "" {
-			g_begun = app.g_sound.written.count
+			feed_from(0)
 			return
 		}
 	}
+	sound_finish()
 	g_playing = false
 	for track in g_order[:g_track_count] {
 		if track_open(int(track)) == "" {

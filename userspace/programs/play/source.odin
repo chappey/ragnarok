@@ -29,6 +29,7 @@ Source :: struct {
 	ended, done:           bool, // there are no more blocks, and no more frames
 	held:                  bool, // enough pictures wait, so there is nothing to do before the next is shown
 	skipped:               bool, // a damaged place was left out since the last look at the keys
+	passed:                u64, // how long the damaged places were that a block came after, in frames of ours
 	resampler:             flac.Resampler,
 }
 
@@ -98,7 +99,7 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 source_begin :: proc "contextless" () {
 	s := &g_source
 	flac.resample_begin(&s.resampler, s.rate)
-	s.at, s.count, s.ended, s.done = 0, 0, false, false
+	s.at, s.count, s.ended, s.done, s.passed = 0, 0, false, false, 0
 	s.rest = flac.resample_rest(&s.resampler)
 }
 
@@ -107,12 +108,13 @@ places_of :: proc "contextless" (samples: u64) -> u64 {
 	return samples * ipc.AUDIO_RATE / u64(g_source.rate)
 }
 
-source_seek :: proc "contextless" (place: u64) {
+// Goes on from there, and returns where that is, as damage can be in the way. With `again` the pictures that wait stay.
+source_seek :: proc "contextless" (place: u64, again := false) -> u64 {
 	s := &g_source
 	source_begin()
 	sample := place * u64(s.rate) / ipc.AUDIO_RATE
 	switch s.format {
-	case .Matroska: matroska_seek(sample)
+	case .Matroska: matroska_seek(sample, again)
 	case .Wave:     s.wave.at = min(sample, s.total)
 	case .Flac:
 		status: flac.Status
@@ -120,9 +122,10 @@ source_seek :: proc "contextless" (place: u64) {
 		s.ended = status == .End
 		if status == .Damaged {
 			g_message = DAMAGED
-			g_place = places_of(s.decoder.sample) // it goes on from there, and not from where we asked
+			return places_of(s.decoder.sample)
 		}
 	}
+	return place
 }
 
 DAMAGED :: "The file is damaged, and some of it is left out"
@@ -146,7 +149,7 @@ block_next :: proc "contextless" () -> bool {
 	case .Ok:
 		// If some was left out, the place moves on with it.
 		if start := s.decoder.sample - u64(s.count); start > before {
-			g_place += places_of(start - before)
+			s.passed += places_of(start - before)
 		}
 	case .End: s.ended = true
 	case .Damaged:
@@ -195,51 +198,159 @@ LAST :: ipc.AUDIO_RATE / 6 // frames that still wait when the next track begins
 
 PORTION :: 8 // our choice: chunks between two looks at the keys
 
+// Frames that wait at most. The rest of the stream keeps what is heard just now, for the spectrum, and has the room
+// for the end of a stretched track.
+STREAM_MOST :: ipc.STREAM_FRAMES - 8192
+#assert(8192 >= ipc.MIX_FRAMES + FFT_SIZE / 2 + CHUNK && HOP <= CHUNK)
+
+g_clock: Clock
+g_stretch: Stretch
+g_speed := SPEED_NORMAL // in quarters
+g_feed_place: u64 // of the next frame that frames_make gives
+g_feed_from: u64 // where that began, in this track
+g_since_jump: u64 // frames since a loop went back, or at least FADE
+
+// What is written from now on is this track, from that place on.
+feed_begin :: proc "contextless" (place: u64) {
+	stretch_begin(&g_stretch, app.g_sound.written.count, g_speed)
+	feed_from(place)
+}
+
+// The same behind all that has come in already, so without a gap.
+feed_from :: proc "contextless" (place: u64) {
+	g_begun = stretch_count(&g_stretch)
+	clock_begin(&g_clock, g_begun, place, u64(g_speed))
+	g_feed_place, g_feed_from, g_since_jump = place, place, FADE
+}
+
 // Fills the stream to the mixer, or adds only so many chunks. True if there is more to do right away.
 sound_feed :: proc "contextless" (chunks := int(ipc.STREAM_FRAMES / CHUNK)) -> bool {
 	@(static) made: [CHUNK][2]i32
-	@(static) frames: [CHUNK]ipc.Frame
-	if g_source.skipped { // the next place could take as long, and a picture calls this several times
+	s := &g_source
+	if s.skipped { // the next place could take as long, and a picture calls this several times
 		return true
 	}
 	for _ in 0 ..< chunks {
 		if !g_playing {
 			return false
 		}
-		stream := app.g_sound
-		waiting := stream.written.count - intrinsics.atomic_load(&stream.read.count)
-		if g_source.done {
+		waiting := sound_waiting()
+		if waiting + CHUNK > STREAM_MOST {
+			return false
+		}
+		if g_speed != SPEED_NORMAL && stretch_next(&g_stretch, made[:]) {
+			frames_write(made[:HOP])
+			continue
+		}
+		if s.done {
 			if waiting > (0 if video_shown() else LAST) { // the last pictures are still to come
 				return false
 			}
 			track_ended()
 			continue
 		}
-		if waiting + CHUNK > ipc.STREAM_FRAMES {
-			return false
-		}
-		count := frames_make(made[:])
-		for frame, i in made[:count] {
-			for sample, side in frame {
-				frames[i][side] = i16(clamp((sample + 128) >> 8, -0x8000, 0x7FFF)) // from 24 bits
+		start, end := loop_part()
+		loops := g_looping && g_feed_place < end
+		left := end - g_feed_place if loops else max(u64)
+		most := int(min(left, CHUNK))
+		count := frames_make(made[:most])
+		for &frame, i in made[:count] {
+			if gain := loop_gain(g_since_jump + u64(i), left - u64(i)); gain < FADE {
+				frame = {i32(i64(frame[0]) * gain / FADE), i32(i64(frame[1]) * gain / FADE)}
 			}
 		}
-		ipc.audio_write(stream, app.g_sound_peer, frames[:count])
-		if count < CHUNK {
-			if !g_source.ended {
-				return !g_source.held
+		if g_speed == SPEED_NORMAL {
+			frames_write(made[:count])
+			g_stretch.fed += u64(count)
+		} else {
+			stretch_feed(&g_stretch, made[:count])
+		}
+		g_feed_place += u64(count)
+		g_since_jump += u64(count)
+		if s.passed > 0 {
+			g_feed_place += s.passed
+			s.passed = 0
+			clock_jump(&g_clock, stretch_count(&g_stretch), g_feed_place)
+		}
+		if loops && g_feed_place >= end {
+			loop_back(start)
+			continue
+		}
+		if count < most {
+			if !s.ended {
+				return !s.held
 			}
-			g_source.done = true
+			if loops && g_feed_place >= start + LOOP_LEAST { // what is as good as empty would go round for ever
+				loop_back(start)
+				continue
+			}
+			s.done = true
+			if video_shown() {
+				sound_finish()
+			}
 		}
 	}
 	return true
 }
 #assert(flac.DEPTH_OUT == 24 && flac.RATE_OUT == ipc.AUDIO_RATE)
 
+// Goes on from the start of the loop, which is heard once all is that waits now.
+@(private)
+loop_back :: proc "contextless" (start: u64) {
+	count := stretch_count(&g_stretch)
+	if g_source.format == .Matroska {
+		frames_forget(count)
+	}
+	g_feed_place = source_seek(start, again = true)
+	clock_jump(&g_clock, count, g_feed_place)
+	g_since_jump = 0
+}
+
+@(private)
+frames_write :: proc "contextless" (made: [][2]i32) {
+	@(static) frames: [CHUNK]ipc.Frame
+	for frame, i in made {
+		for sample, side in frame {
+			frames[i][side] = i16(clamp((sample + 128) >> 8, -0x8000, 0x7FFF)) // from 24 bits
+		}
+	}
+	ipc.audio_write(app.g_sound, app.g_sound_peer, frames[:len(made)])
+}
+
+// Writes what is still held back to stretch it, as nothing follows.
+sound_finish :: proc "contextless" () {
+	@(static) made: [CHUNK][2]i32
+	@(static, rodata) silence: [CHUNK][2]i32
+	if g_speed == SPEED_NORMAL {
+		return
+	}
+	s := &g_stretch
+	for left := int(stretch_count(s) - s.base) - int(s.hops * HOP); left > 0; {
+		if stretch_next(s, made[:]) {
+			frames_write(made[:min(left, HOP)])
+			left -= HOP
+		} else {
+			stretch_feed(s, silence[:])
+		}
+	}
+	stretch_begin(s, app.g_sound.written.count, g_speed)
+}
+
+// Frames that the mixer has not taken yet.
+sound_waiting :: proc "contextless" () -> int {
+	stream := app.g_sound
+	return int(stream.written.count - intrinsics.atomic_load(&stream.read.count))
+}
+
 // If a picture has to wait, as there would soon be no sound.
 sound_low :: proc "contextless" () -> bool {
-	stream := app.g_sound
-	return stream.written.count - intrinsics.atomic_load(&stream.read.count) < ipc.AUDIO_RATE / 4
+	return sound_waiting() < ipc.AUDIO_RATE / 4
+}
+
+// The frame of the stream that is heard now, as the mixer is ahead of the card.
+sound_heard :: proc "contextless" () -> u64 {
+	read := intrinsics.atomic_load(&app.g_sound.read.count)
+	return read - min(read, ipc.MIX_FRAMES)
 }
 
 // The loudest of what is heard in the next 50 ms, left and right, of 32768.
@@ -248,8 +359,8 @@ level_now :: proc "contextless" () -> (level: [2]int) {
 	if stream == nil || !g_playing {
 		return
 	}
-	read, written := intrinsics.atomic_load(&stream.read.count), stream.written.count
-	for at := read; at < min(written, read + ipc.AUDIO_RATE / 20); at += 1 {
+	heard, written := sound_heard(), stream.written.count
+	for at := heard; at < min(written, heard + ipc.AUDIO_RATE / 20); at += 1 {
 		for sample, side in stream.frames[at % ipc.STREAM_FRAMES] {
 			level[side] = max(level[side], abs(int(sample)))
 		}

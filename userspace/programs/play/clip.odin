@@ -6,13 +6,15 @@ import "lib:mkv"
 import "lib:ui"
 
 /*
-A part of a video as a file of its own, in the folder for that which whoever started the program has given. Its
-packets are copied as they are, a few between two looks at the keys. Nothing plays meanwhile. Services 28.9
+Two marks in a track. What is between them can be played over and over, and for a video it can be saved: as a file of
+its own, in the folder for that which whoever started the program has given. Its packets are copied as they are, a few
+between two looks at the keys. Nothing plays meanwhile. Services 28.11
 */
 
 MUX_BYTES   :: 1 << 20 // our choice
 CLIP_US     :: u64(20_000) // our choice: copied between two looks at the keys
 CLIPS_MOST  :: 1000 // our choice: names that are tried
+LOOP_LEAST  :: ipc.AUDIO_RATE / 4 // our choice: each time around is another seek
 
 g_clips: ^ipc.Files // the folder, or nil
 
@@ -22,6 +24,7 @@ Mark :: struct {
 }
 
 g_marks: [2]Mark // the start and the end
+g_looping: bool // what is between them, as soon as it plays there
 
 // While one is made
 Clip :: struct {
@@ -38,8 +41,7 @@ g_clip_name: struct {
 g_note: ui.Phrase // that it is there
 
 mark_set :: proc "contextless" (side: int) {
-	if !video_shown() {
-		g_message = "Only a part of a video can be saved"
+	if !g_ready {
 		return
 	}
 	g_marks[side] = {place_heard(), true}
@@ -47,6 +49,51 @@ mark_set :: proc "contextless" (side: int) {
 	if other.set && g_marks[0].place >= g_marks[1].place {
 		other.set = false
 	}
+	if g_looping {
+		loop_apply()
+	}
+}
+
+// From where to where. Without a mark for the end that is wherever the track ends.
+loop_part :: proc "contextless" () -> (start, end: u64) {
+	return g_marks[0].place if g_marks[0].set else 0, g_marks[1].place if g_marks[1].set else max(u64)
+}
+
+loop_toggle :: proc "contextless" () {
+	if !g_ready {
+		return
+	}
+	if !g_looping && !g_marks[0].set && !g_marks[1].set {
+		g_message = "Set where the loop starts with [ and where it ends with ]"
+		return
+	}
+	g_looping = !g_looping
+	if !g_looping && g_playing {
+		place_set(place_now()) // the next times around may wait in the stream already
+	}
+	if !g_looping || loop_apply() {
+		overlay_show(.Loop)
+	}
+}
+
+// Brings what plays, and what waits to be heard, in line with the marks.
+@(private="file")
+loop_apply :: proc "contextless" () -> bool {
+	start, end := loop_part()
+	if whole := place_end(); whole != 0 {
+		end = min(end, whole)
+	}
+	if end < start + LOOP_LEAST {
+		g_looping = false
+		g_message = "The loop is too short"
+	}
+	place := place_now()
+	if g_looping && (place < start || place >= end) {
+		place_set(start)
+	} else if g_playing {
+		place_set(place)
+	}
+	return g_looping
 }
 
 clip_begin :: proc "contextless" () {

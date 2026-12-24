@@ -131,9 +131,9 @@ g_tips := [?]Tips {
 		{"Space", "pause, or go on"},
 		{"n, p", "the next one, or the one before"},
 		{"+, -", "louder, or softer"},
-		{"z, l", "shuffle, or repeat"},
-		{"[, ]", "the start and end of a clip"},
-		{"x", "save that clip"},
+		{"<, >", "slower, or faster, at the same pitch"},
+		{"[, ]", "mark a part. b repeats it, x saves it"},
+		{"v", "the spectrum"},
 	}},
 	{"record", {
 		{"r", "record, or stop"},

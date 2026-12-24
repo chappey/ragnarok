@@ -1,7 +1,5 @@
 package play
 
-import "base:intrinsics"
-import "lib:app"
 import "lib:draw"
 import "lib:flac"
 import "lib:image"
@@ -25,8 +23,9 @@ TIME_US_MOST :: 1 << 40 // our choice: 12 days
 
 Frame :: struct {
 	file_offset, size, pts_us: u64,
+	due:                       u64, // the frame of the stream that it comes with
 }
-#assert(size_of(Frame) == 24)
+#assert(size_of(Frame) == 32)
 
 Video :: struct {
 	demuxer:       mkv.Demuxer,
@@ -46,6 +45,7 @@ Video :: struct {
 	packet:        []u8,
 	pixels:        []u32,
 	width, height: int, // of the picture in `pixels`, or 0
+	shown_us:      u64, // when that begins
 	decoder:       image.Jpeg_Decoder,
 }
 
@@ -60,7 +60,7 @@ matroska_close :: proc "contextless" () {
 	if v.memory != nil {
 		ipc.memory_free(v.memory, v.memory_bytes)
 	}
-	v.memory, v.packet, v.pixels, v.width, v.height = nil, nil, nil, 0, 0
+	v.memory, v.packet, v.pixels, v.width, v.height, v.shown_us = nil, nil, nil, 0, 0, 0
 }
 
 matroska_open :: proc "contextless" (t: ^Track, size: u64) -> (wrong: string) {
@@ -140,9 +140,13 @@ packet_read :: proc "contextless" (offset, size: u64) -> []u8 {
 	return v.packet[:count]
 }
 
-matroska_seek :: proc "contextless" (sample: u64) {
+// With `again`, the pictures that wait are still to be shown before.
+matroska_seek :: proc "contextless" (sample: u64, again := false) {
 	v := &g_video
-	v.first, v.count, v.end_us = 0, 0, 0
+	if !again {
+		v.first, v.count = 0, 0
+	}
+	v.end_us = 0
 	v.is_pending, v.over, v.landing = false, false, true
 	v.sound_at, v.from_us = sample, sample * 1_000_000 / u64(g_source.rate)
 	mkv.seek(&v.demuxer, v.from_us)
@@ -180,7 +184,7 @@ matroska_next :: proc "contextless" () -> bool {
 			if due > v.sound_at + ahead {
 				return silence_make(due - ahead)
 			}
-			if !frame_put({p.file_offset, p.size, min(p.pts_us, TIME_US_MOST)}) {
+			if !frame_put({file_offset = p.file_offset, size = p.size, pts_us = min(p.pts_us, TIME_US_MOST)}) {
 				s.held = true
 				return false
 			}
@@ -262,12 +266,13 @@ packet_decode :: proc "contextless" (due: u64) -> bool {
 // Lets a picture wait for its time. False if there is no room for now.
 @(private)
 frame_put :: proc "contextless" (f: Frame) -> bool {
-	v := &g_video
+	v, f := &g_video, f
+	f.due = clock_count(&g_clock, place_of_us(f.pts_us))
 	if f.pts_us <= v.from_us { // so those before it are never seen
-		v.count = 0
+		frames_forget(f.due)
 	}
 	if v.count == RING_MOST {
-		if app.g_sound.written.count - intrinsics.atomic_load(&app.g_sound.read.count) > LAST {
+		if sound_waiting() > LAST {
 			return false
 		}
 		v.first += 1 // the sound is so far behind in the file that it would never come
@@ -280,17 +285,26 @@ frame_put :: proc "contextless" (f: Frame) -> bool {
 	return true
 }
 
-place_us :: proc "contextless" () -> u64 {
-	return place_heard() * 1_000_000 / ipc.AUDIO_RATE
+// Pictures that would only come with that frame or later do not come any more.
+frames_forget :: proc "contextless" (count: u64) {
+	v := &g_video
+	for v.count > 0 && v.ring[(v.first + v.count - 1) % RING_MOST].due >= count {
+		v.count -= 1
+	}
+}
+
+// The first frame of ours that is not before that time.
+place_of_us :: proc "contextless" (us: u64) -> u64 {
+	return (min(us, TIME_US_MOST) * ipc.AUDIO_RATE + 999_999) / 1_000_000
 }
 
 // Decodes the picture whose time it is, and leaves out those before it. False if that is still the old one.
-video_step :: proc "contextless" (now_us: u64) -> bool {
-	v := &g_video
-	if v.count == 0 || v.ring[v.first % RING_MOST].pts_us > now_us {
+video_step :: proc "contextless" () -> bool {
+	v, now := &g_video, count_heard()
+	if v.count == 0 || v.ring[v.first % RING_MOST].due > now {
 		return false
 	}
-	for v.count > 1 && v.ring[(v.first + 1) % RING_MOST].pts_us <= now_us {
+	for v.count > 1 && v.ring[(v.first + 1) % RING_MOST].due <= now {
 		v.first += 1
 		v.count -= 1
 	}
@@ -307,8 +321,8 @@ video_wait_us :: proc "contextless" () -> u64 {
 	if v.count == 0 {
 		return PICTURE_US
 	}
-	now, next := place_us(), v.ring[v.first % RING_MOST].pts_us
-	return next - now if next > now else 0
+	now, next := count_heard(), v.ring[v.first % RING_MOST].due
+	return (next - now) * 1_000_000 / ipc.AUDIO_RATE if next > now else 0
 }
 
 @(private)
@@ -321,6 +335,7 @@ frame_decode :: proc "contextless" (f: Frame) {
 	if error != .Too_Large && width > 0 && height > 0 {
 		v.width, v.height = width, height
 	}
+	v.shown_us = f.pts_us
 }
 
 // Shows the picture of a place while nothing plays. Wherever the file was read before is lost.
@@ -346,8 +361,46 @@ video_land :: proc "contextless" (place: u64) {
 		found = p
 	}
 	if found.size != 0 {
-		frame_decode({found.file_offset, found.size, found.pts_us})
+		frame_decode({file_offset = found.file_offset, size = found.size, pts_us = found.pts_us})
 	}
+}
+
+/*
+Shows the picture behind the one that is shown, or the one before it. Packets only come from the start of a cluster on,
+so a step back looks at the cluster of the time before, and further back if that has none of an earlier time. False if
+there is none.
+*/
+video_single :: proc "contextless" (way: int) -> bool {
+	v := &g_video
+	at := v.shown_us
+	back := u64(1)
+	for _ in 0 ..< 4 {
+		mkv.seek(&v.demuxer, at if way > 0 else at - min(at, back))
+		found: mkv.Packet
+		for _ in 0 ..< LAND_MOST {
+			p, status := mkv.next_packet(&v.demuxer)
+			if status == .End || status == .Ok && p.track == v.picture && p.pts_us >= at && way < 0 {
+				break
+			}
+			if status != .Ok || p.track != v.picture || way > 0 && p.pts_us <= at {
+				continue
+			}
+			found = p
+			if way > 0 {
+				break
+			}
+		}
+		if found.size != 0 {
+			frame_decode({file_offset = found.file_offset, size = found.size, pts_us = min(found.pts_us, TIME_US_MOST)})
+			g_place = place_of_us(found.pts_us)
+			return true
+		}
+		if way > 0 || back >= at {
+			break
+		}
+		back = 1_000_000 if back == 1 else back * 4
+	}
+	return false
 }
 
 // As large as there is room for, in the middle, in the shape that the file asks for.
