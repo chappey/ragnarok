@@ -65,7 +65,12 @@ vectors_begin :: proc "contextless" () {
 room_take :: proc "contextless" () -> (d: ^svg.Drawing, rest: []u8) {
 	if g_room == nil {
 		bytes := min(ROOM_MOST, unpack_room())
-		g_room = ipc.memory_new(bytes)[:bytes]
+		at := memory_try(bytes)
+		if at == nil {
+			memory_note()
+			return
+		}
+		g_room = at[:bytes]
 	}
 	head := (size_of(svg.Drawing) + 15) / 16 * 16
 	return (^svg.Drawing)(raw_data(g_room)), g_room[head:]
@@ -74,6 +79,10 @@ room_take :: proc "contextless" () -> (d: ^svg.Drawing, rest: []u8) {
 // Only its size is read.
 vector_open :: proc "contextless" (r: ^Resource, data: []u8) {
 	d, _ := room_take()
+	if d == nil {
+		r.broken = true
+		return
+	}
 	defer vector_room_drop()
 	r.broken = svg.open(d, string(data)) != .None
 	if !r.broken {
@@ -88,6 +97,9 @@ vector_picture :: proc "contextless" (k: Key, size: [2]int) -> (s: draw.Surface,
 		return
 	}
 	d, rest := room_take()
+	if d == nil {
+		return
+	}
 	if g_spent_us > PAINT_US {
 		view_due()
 		return
@@ -113,6 +125,9 @@ inline_picture :: proc "contextless" (ask: page.Picture_Ask) -> (s: draw.Surface
 		return
 	}
 	d, rest := room_take()
+	if d == nil {
+		return
+	}
 	text := page.svg_text(g_page, ask.node, ask.size, rest[:min(TEXT_MOST, len(rest))]) or_return
 	name := address_hash(text)
 	known^ = {ask.node, ask.color, ask.size, name}

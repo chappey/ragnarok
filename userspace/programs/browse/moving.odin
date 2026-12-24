@@ -120,7 +120,12 @@ open :: proc "contextless" (k: Key) {
 	}
 	need += saved
 	m := free
-	m.memory = ipc.memory_new(need)[:need]
+	at := memory_try(need)
+	if at == nil { // it stands still
+		r.moves = false
+		return
+	}
+	m.memory = at[:need]
 	g_held_bytes += need
 	m.d = (^image.Gif_Decoder)(raw_data(m.memory))
 	m.data = m.memory[decoder:][:len(data)]

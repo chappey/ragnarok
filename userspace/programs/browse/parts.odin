@@ -485,7 +485,10 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 		if error == .None && pixels * 4 + head.work > unpack_room() {
 			moving_drop_all()
 		}
-		if room := unpack_room(); error == .None && pixels * 3 + head.work <= room {
+		room := unpack_room()
+		if error == .None && !memory_is_there(min(pixels * 4 + head.work, room) + 1 << 20) {
+			memory_note()
+		} else if error == .None && pixels * 3 + head.work <= room {
 			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 + head.work <= room, side = side)
 			if p.pixels != nil {
 				if shrink_begin(r, p.width, p.height) {
@@ -515,19 +518,27 @@ g_factor: int
 @(private = "file")
 jpeg_shrink :: proc "contextless" (r: ^Resource, data: []u8) {
 	r.broken = true
-	d := (^image.Jpeg_Decoder)(ipc.memory_new(size_of(image.Jpeg_Decoder)))
+	d := (^image.Jpeg_Decoder)(memory_try(size_of(image.Jpeg_Decoder)))
+	if d == nil {
+		memory_note()
+		return
+	}
 	defer ipc.memory_free(([^]u8)(d), size_of(image.Jpeg_Decoder))
 	p, error := image.jpeg_open(d, data)
 	if error != .None {
 		return
 	}
+	pixels := p.width * image.JPEG_BAND_ROWS
+	band := ([^]u32)(memory_try(pixels * 4))
+	if band == nil {
+		memory_note()
+		return
+	}
+	defer ipc.memory_free(([^]u8)(band), pixels * 4)
 	if !shrink_begin(r, p.width, p.height) {
 		r.broken = is_seen(r) // or there may be room for it once it is in sight
 		return
 	}
-	pixels := p.width * image.JPEG_BAND_ROWS
-	band := ([^]u32)(ipc.memory_new(pixels * 4))
-	defer ipc.memory_free(([^]u8)(band), pixels * 4)
 	for y := 0; y < p.height; {
 		rows, _ := image.jpeg_band(d, band[:pixels])
 		if rows == 0 { // what is missing stays clear

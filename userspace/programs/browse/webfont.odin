@@ -162,13 +162,20 @@ font_arrived :: proc "contextless" (k: Key) -> bool {
 font_take :: proc "contextless" (s: ^Slot, r: ^Resource, near: int) {
 	data := resource_bytes(r)
 	if s.bytes == nil {
-		s.bytes = ipc.memory_new(FONT_BYTES)[:FONT_BYTES]
+		at := memory_try(FONT_BYTES)
+		if at == nil { // the page has the font of the system
+			return
+		}
+		s.bytes = at[:FONT_BYTES]
 	}
 	fonts_put(near, without = s) // its bytes go now
 	s.name = 0
 	file: []u8
 	if len(data) > 4 && string(data[:4]) == "wOF2" {
 		vector_room_drop() // both do not fit
+		if !memory_is_there(size_of(brotli.Decoder) + ROOM_BYTES) {
+			return
+		}
 		d := (^brotli.Decoder)(ipc.memory_new(size_of(brotli.Decoder)))
 		room := ipc.memory_new(ROOM_BYTES)
 		error: font.Woff_Error

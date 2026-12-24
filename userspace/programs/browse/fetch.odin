@@ -90,7 +90,11 @@ post_begin :: proc "contextless" (file_bytes: int) -> bool {
 		return false
 	}
 	moving_drop_all()
-	g_post = ipc.memory_new(bytes)[:bytes]
+	at := memory_try(bytes)
+	if at == nil {
+		return false
+	}
+	g_post = at[:bytes]
 	g_held_bytes += bytes
 	return true
 }
