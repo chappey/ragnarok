@@ -128,7 +128,7 @@ request_serve :: proc "contextless" () {
 			return
 		}
 	case .Tcp_Open: problem = stream_open(j.client, text)
-	case:           problem = "That is no question"
+	case:           problem = "Unknown request"
 	}
 	if !j.dropped {
 		j.data_count = 0 // a part of a page that did not become whole
@@ -183,7 +183,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 	ipc.connection_drop(m)
 }
 
-GONE :: "Nobody waits for that any more"
+GONE :: "The program that asked has ended"
 
 // Whoever asked has ended meanwhile, and others may be waiting for their turn.
 client_is_gone :: proc "contextless" () -> bool {
