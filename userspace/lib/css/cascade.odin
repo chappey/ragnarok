@@ -791,9 +791,9 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 	return made
 }
 
-// The text of ::before or ::after: its strings and counters, without pictures.
+// The text of ::before or ::after of an element: its strings, counters and attributes, without pictures.
 // https://www.w3.org/TR/css-lists-3/#content-property
-content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters: ^Counters = nil) -> (count: int) {
+content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters: ^Counters = nil, owner := Id(0)) -> (count: int) {
 	r := Reader{c, int(s.content.at), int(s.content.at + s.content.count)}
 	used := c.used
 	for {
@@ -806,6 +806,8 @@ content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters:
 		case .Function:
 			if name := text_of(c, t.text); counter_function_is(name) {
 				count += counter_show(c, counters, &r, len(name) == len("counters"), into[count:])
+			} else if html.same(name, "attr") && owner != 0 {
+				count += attr_show(c, owner, &r, into[count:])
 			} else {
 				block_skip(&r)
 			}
@@ -817,6 +819,40 @@ content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters:
 			if word := word_find(text_of(c, t.text)); word == .Open_Quote || word == .Close_Quote {
 				count += copy(into[count:], "\u201C" if word == .Open_Quote else "\u201D")
 			}
+		}
+	}
+}
+
+// Behind the ( of attr(): the value of an attribute, or else what stands behind the comma.
+// https://www.w3.org/TR/css-values-5/#attr-notation
+@(private)
+attr_show :: proc "contextless" (c: ^Sheets, owner: Id, r: ^Reader, into: []u8) -> int {
+	from := r.at
+	block_skip(r)
+	inner := Reader{c, from, max(r.at - 1, from)}
+	name := next_solid(&inner)
+	if name.kind != .Ident {
+		return 0
+	}
+	folded: [64]u8
+	text := text_of(c, name.text)
+	if len(text) > len(folded) {
+		return 0
+	}
+	for i in 0 ..< len(text) {
+		folded[i] = html.lower(text[i])
+	}
+	if value, ok := html.attr(c.d, owner, string(folded[:len(text)])); ok {
+		return copy(into, value)
+	}
+	for {
+		t := next_solid(&inner)
+		if t.kind == .End {
+			return 0
+		}
+		if t.kind == .Comma {
+			t = next_solid(&inner)
+			return copy(into, text_of(c, t.text)) if t.kind == .String else 0
 		}
 	}
 }

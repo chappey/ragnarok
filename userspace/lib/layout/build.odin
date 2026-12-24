@@ -444,18 +444,20 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	css.counters_enter(l.c, &l.counters, s, css.GENERATED, id)
 	defer css.counters_leave(l.c, &l.counters, css.GENERATED)
 	text: [256]u8
-	shown := string(text[:css.content_read(l.c, s, text[:], &l.counters)])
+	shown := string(text[:css.content_read(l.c, s, text[:], &l.counters, id)])
 	display := s.word[.Display]
 	out := s.word[.Position] == .Absolute || s.word[.Position] == .Fixed
 	if display == .Inline && s.word[.Float] == .None && !out {
-		if shown != "" {
+		edges := length(s.length[.Padding_Left], 0) + length(s.length[.Padding_Right], 0)
+		edges += length(s.length[.Border_Left_Width], 0) + length(s.length[.Border_Right_Width], 0)
+		if shown != "" || edges > 0 {
 			item_add(l, b, {kind = .Open, style = number})
 			if b.last == 0 {
 				return
 			}
 			kept := b.above
 			b.above = b.last
-			text_add(l, b, 0, shown, s, number)
+			text_add(l, b, id, shown, s, number) // so that a click on it is one on the element
 			item_add(l, b, {kind = .Close, style = number, above = kept})
 			b.above = kept
 		}
@@ -481,7 +483,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	}
 	if shown != "" {
 		inner := Builder{box = made}
-		text_add(l, &inner, 0, shown, s, number)
+		text_add(l, &inner, id, shown, s, number)
 		l.spaced = true
 	}
 }
