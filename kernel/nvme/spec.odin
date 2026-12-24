@@ -26,6 +26,11 @@ ACQ  :: u64(0x30)
 
 CSTS_FATAL :: u32(1 << 1) // CFS
 
+CC_SHUTDOWN        :: u32(3 << 14) // SHN
+CC_SHUTDOWN_NORMAL :: u32(1 << 14)
+CSTS_SHUTDOWN      :: u32(3 << 2) // SHST
+CSTS_SHUTDOWN_DONE :: u32(2 << 2)
+
 DOORBELLS :: u64(0x1000) // NVMe PCIe Transport 1.4, 3.1.2
 
 PAGE :: u64(4096) // the memory page size we set in CC.MPS

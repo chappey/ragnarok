@@ -96,10 +96,10 @@ ctrl_restart :: proc "contextless" (c: ^Ctrl) -> bool {
 	return true
 }
 
-// Waits until a reset is over, if there is one.
+// Waits until a reset is over, if there is one. False if no command will run any more.
 @(private)
 ctrl_is_back :: proc "contextless" (c: ^Ctrl) -> bool {
 	thread.mutex_lock(&c.recovery)
 	defer thread.mutex_unlock(&c.recovery)
-	return !c.lost
+	return !c.lost && !intrinsics.atomic_load(&c.stopping)
 }

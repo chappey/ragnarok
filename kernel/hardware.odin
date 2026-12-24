@@ -12,6 +12,7 @@ import "kernel:input"
 import "kernel:iwm"
 import "kernel:log"
 import "kernel:memory"
+import "kernel:nvme"
 import "kernel:task"
 import "kernel:thread"
 import "kernel:virtio_console"
@@ -140,8 +141,12 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	s.ok = false
 	switch intrinsics.volatile_load(&s.op) {
 	case .None:
-	case .Reboot: arch.reboot()
-	case .Halt:   acpi.poweroff()
+	case .Reboot:
+		nvme.stop()
+		arch.reboot()
+	case .Halt:
+		nvme.stop()
+		acpi.poweroff()
 	case .Firmware:
 		bytes := u64(intrinsics.volatile_load(&s.firmware_bytes))
 		if g_card_firmware != 0 && bytes <= g_card_firmware_pages * memory.PAGE_SIZE {

@@ -39,7 +39,7 @@ Slot :: struct {
 	ended: bool, // by a reset, and not by the controller
 }
 
-// An I/O queue pair with its interrupt. The lock covers queue, slots, leader and dead.
+// An I/O queue pair with its interrupt. The lock covers queue, slots, leader, dead and closed.
 @(private)
 Pair :: struct #align (64) {
 	lock:         arch.Lock,
@@ -47,6 +47,7 @@ Pair :: struct #align (64) {
 	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
 	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
 	dead:         bool, // the controller is being reset, or is lost: the queue is not touched
+	closed:       bool, // no command begins any more, and those that did still end
 	irq:          thread.Event,
 	queued:       int, // threads that found no slot free, and have not got one yet
 	gate:         thread.Mutex, // lets the first of them wait for freed
@@ -151,11 +152,11 @@ slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	return
 }
 
-// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead, and has not begun then.
+// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead or closed, and has not begun then.
 @(private)
 pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	interrupts := arch.lock(&p.lock)
-	dead := p.dead
+	dead := p.dead || p.closed
 	if !dead && p.queued == 0 { // those who wait go first
 		id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
 	}
@@ -172,7 +173,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	defer thread.mutex_unlock(&p.gate)
 	for {
 		interrupts = arch.lock(&p.lock)
-		dead = p.dead
+		dead = p.dead || p.closed
 		if !dead {
 			id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
 		}

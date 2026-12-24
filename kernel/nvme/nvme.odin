@@ -40,6 +40,8 @@ Ctrl :: struct {
 	blocks_most: u64, // in one command
 	recovery:    thread.Mutex, // held while it is being reset. Covers the next one and lost
 	restarting:  bool,
+	stopping:    bool, // the machine is about to lose its power
+	stop_ms:     u64, // what a normal shutdown may take
 	lost:        bool, // it is out of use for good
 	resets:      int, // since a command last succeeded
 }
@@ -161,6 +163,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	if mdts := data[77]; mdts != 0 && mdts < 32 {
 		transfer = min(transfer, PAGE << mdts)
 	}
+	c.stop_ms = clamp(u64((^u32)(uintptr(page + 88))^) / 1000, STOP_MS_LEAST, STOP_MS_MOST) // RTD3E, in us
 
 	// NVMe NVM Command Set 1.3, 4.1.5.1
 	admin_run(c, {opcode = ADMIN_IDENTIFY, nsid = 1, prp1 = page, cdw10 = IDENTIFY_NAMESPACE}) or_return
