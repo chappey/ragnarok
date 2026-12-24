@@ -43,6 +43,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case .Gunzip: gunzip()
 	case .Zip:    zip()
 	case .Unzip:  unzip()
+	case .Json:   json_pick()
+	case .Csv:    csv()
 	case:         fail("no such tool")
 	}
 	finish()

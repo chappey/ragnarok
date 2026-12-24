@@ -81,6 +81,34 @@ chunk_next :: proc "contextless" () -> (data: []u8, ok: bool) {
 	return data, len(data) > 0
 }
 
+ALL_BYTES_MOST :: 32 << 20 // our choice
+#assert(WORK_BYTES - REST_AT < ALL_BYTES_MOST)
+
+// All of the file, for a tool that has to see it as a whole, without the mark that some programs put in front of
+// UTF-8. It stays until the next call.
+file_whole :: proc "contextless" () -> []u8 {
+	@(static) large: []u8
+	bytes := large if large != nil else g.work[REST_AT:]
+	count := 0
+	for {
+		if count == len(bytes) {
+			if large != nil {
+				fail(file_title(), " has more than 32 MiB")
+			}
+			large = ipc.memory_new(ALL_BYTES_MOST + 1)[:ALL_BYTES_MOST + 1] // so that a byte too many is seen
+			copy(large, bytes)
+			bytes = large
+		}
+		n := take(bytes[count:])
+		if n == 0 {
+			break
+		}
+		count += n
+	}
+	mark := "\uFEFF"
+	return bytes[len(mark) if count >= len(mark) && string(bytes[:len(mark)]) == mark else 0:count]
+}
+
 // The next line of the file, without its end; `whole` if it had one. It stays until the next call.
 line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
 	lines := g.work[LINE_AT:][:LINE_BYTES_MOST]

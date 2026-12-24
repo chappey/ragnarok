@@ -28,6 +28,8 @@ Id :: enum u8 {
 	Gunzip,
 	Zip,
 	Unzip,
+	Json,
+	Csv,
 	Img, // the first in a program of its own
 	Vid,
 	Rec,
@@ -270,6 +272,34 @@ tools := [Id]Tool {
 		flags  = {{name = "l", about = "only list what is in it"}},
 		kind   = .Stream,
 		grants = {.Read, .Write},
+	},
+	.Json = {
+		name   = "json",
+		about  = "pick values out of JSON, such as .users[0].name or .[]",
+		args   = {{"filter", .Text, .Optional, false}, {"path", .Path, .Optional, false}},
+		flags  = {
+			{name = "r", about = "texts as they are, without quotes"},
+			{name = "pretty", about = "each value on a line of its own, as without any option"},
+			{name = "compact", about = "all in one line"},
+			{name = "keys", about = "only the names in an object, or the places in an array"},
+			{name = "len", about = "only how many there are in it"},
+		},
+		kind   = .Stream,
+		grants = {.Read},
+	},
+	.Csv = {
+		name   = "csv",
+		about  = "pick, sort and show the columns of a CSV file",
+		args   = {{"path", .Path, .Optional, false}},
+		flags  = {
+			{name = "table", about = "as a table with lines around it"},
+			{name = "header", about = "the first line has the names of the columns, and stays on top"},
+			{name = "cols", about = "which columns, by number or name, such as 1,3", value = "columns"},
+			{name = "sort", about = "by this column, or backwards with a - in front", value = "column"},
+			{name = "filter", about = "only lines where a column matches a pattern", value = "column=pattern"},
+		},
+		kind   = .Stream,
+		grants = {.Read},
 	},
 	.Img = {
 		name    = "img",
