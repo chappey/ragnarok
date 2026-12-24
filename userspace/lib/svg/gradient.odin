@@ -252,7 +252,7 @@ shade_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_St
 	m := s.m
 	view := r.view
 	if !all.is_user { // https://www.w3.org/TR/SVG2/coords.html#ObjectBoundingBoxUnits
-		box := path_box(&r.path)
+		box := shape_box(r)
 		if box[2] <= 0 || box[3] <= 0 {
 			return .Nothing
 		}

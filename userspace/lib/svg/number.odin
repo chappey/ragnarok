@@ -14,6 +14,7 @@ FAR :: 1e9 // our choice: no coordinate is further out
 Reader :: struct {
 	text: string,
 	at:   int,
+	em:   f64, // how large the letters are, or 0 for 16 pixels
 }
 
 @(private)
@@ -140,7 +141,7 @@ number_next :: proc "contextless" (r: ^Reader) -> (value: f64, ok: bool) {
 	return -value if negative else value, true
 }
 
-// https://www.w3.org/TR/css-values-3/#absolute-lengths. Letters are taken to be 16 pixels high.
+// https://www.w3.org/TR/css-values-3/#absolute-lengths
 @(private)
 length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 	v.number = number_next(r) or_return
@@ -158,8 +159,9 @@ length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 	case same(unit, "cm"):  v.number *= 96 / 2.54
 	case same(unit, "mm"):  v.number *= 96 / 25.4
 	case same(unit, "q"):   v.number *= 96 / 101.6
-	case same(unit, "em"), same(unit, "rem"): v.number *= 16
-	case same(unit, "ex"), same(unit, "ch"):  v.number *= 8
+	case same(unit, "rem"): v.number *= 16
+	case same(unit, "em"):  v.number *= r.em if r.em > 0 else 16
+	case same(unit, "ex"), same(unit, "ch"): v.number *= (r.em if r.em > 0 else 16) / 2
 	case: return v, false
 	}
 	return v, true
@@ -167,8 +169,8 @@ length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 
 // Nothing may follow it.
 @(private)
-length_read :: proc "contextless" (text: string) -> (v: Length, ok: bool) {
-	r := Reader{text = text}
+length_read :: proc "contextless" (text: string, em := f64(0)) -> (v: Length, ok: bool) {
+	r := Reader{text = text, em = em}
 	v = length_next(&r) or_return
 	return v, trimmed(text[r.at:]) == ""
 }

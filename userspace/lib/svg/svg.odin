@@ -7,9 +7,9 @@ CSS Transforms 1, for the attribute transform https://www.w3.org/TR/css-transfor
 
 Masking 1, for clips                          https://www.w3.org/TR/css-masking-1/#ClipPathElement
 
-The shapes, groups, gradients, <use>, <symbol>, clips and simple text, with fill, stroke and opacity, as attributes, in
-style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, patterns, markers, masks of several shapes, filters,
-text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
+The shapes, groups, gradients, <use>, <symbol>, clips and text, with fill, stroke and opacity, as attributes, in
+style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, patterns, markers, masks of several shapes,
+filters, text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
 */
 package svg
 
@@ -123,7 +123,11 @@ State :: struct {
 	letter:                       f64, // the size of the font
 	family:                       Family,
 	anchor:                       f64, // the part of a text that is in front of its place
-	is_middle:                    bool, // the place is in the middle of its height
+	drop:                         f64, // how far below its place a text stands, as a part of `letter`
+	lift:                         f64, // and how far above that
+	gap:                          f64, // between two letters
+	is_bold, leans:               bool,
+	lists:                        int, // the last of Text.lists that counts
 	spread:                       f64, // how wide a text has to be, or 0
 }
 
@@ -141,8 +145,8 @@ Render :: struct {
 	raster:   draw.Raster,
 	path:     draw.Path,
 	outline:  draw.Path, // of a clip
-	pen:      [2]f64, // where the next letter goes
-	spaced:   bool, // the text so far ends in a space
+	masks:    []u8, // for clips
+	text:     Text,
 	view:     [2]f64, // what 100 % is
 	shade:    Shade,
 	states:   [LEVELS_MOST]State,
@@ -223,8 +227,48 @@ work_most :: proc "contextless" (width, height: int) -> int {
 
 // The memory that `render` takes for a surface of this size
 render_bytes :: proc "contextless" (d: ^Drawing, width, height: int) -> int {
-	return size_of(Render) + (POINTS_MOST + CLIP_POINTS) * (size_of([2]f64) + size_of(draw.Path_Op)) +
-	       draw.raster_bytes(width, height, EDGES_MOST) + clip_bytes(d, width, height) + 8 * 16
+	return room_bytes(width, height, POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height))
+}
+
+@(private)
+room_bytes :: proc "contextless" (width, height, points, edges, masks: int) -> int {
+	return size_of(Render) + (points + CLIP_POINTS) * (size_of([2]f64) + size_of(draw.Path_Op)) + draw.raster_bytes(width, height, edges) + masks + 8 * 16
+}
+
+// What it takes to draw something of this size, or nil if there is not enough memory
+@(private)
+room_open :: proc "contextless" (a: ^dsa.Arena, d: ^Drawing, width, height, points, edges, masks: int) -> ^Render {
+	r := (^Render)(raw_data(dsa.arena_push(a, size_of(Render), 16)))
+	place := dsa.arena_reserve(a, points * size_of([2]f64), 16)
+	ops := dsa.arena_reserve(a, points * size_of(draw.Path_Op), 16)
+	room := dsa.arena_reserve(a, draw.raster_bytes(width, height, edges), 16)
+	corners := dsa.arena_reserve(a, CLIP_POINTS * size_of([2]f64), 16)
+	steps := dsa.arena_reserve(a, CLIP_POINTS * size_of(draw.Path_Op), 16)
+	if r == nil || place == nil || ops == nil || room == nil || corners == nil || steps == nil || !draw.raster_open(&r.raster, room, width, height, edges) {
+		return nil
+	}
+	r.masks = dsa.arena_reserve(a, masks, 1)
+	r.path = draw.path_open(([^]draw.Path_Op)(raw_data(ops))[:points], ([^][2]f64)(raw_data(place))[:points])
+	r.outline = draw.path_open(([^]draw.Path_Op)(raw_data(steps))[:CLIP_POINTS], ([^][2]f64)(raw_data(corners))[:CLIP_POINTS])
+	r.d = d
+	return r
+}
+
+// What counts as long as no element says something else
+@(private)
+state_first :: proc "contextless" (d: ^Drawing, m: draw.Mat2D, area: draw.Rect, masks: []u8) -> State {
+	return {
+		m = m,
+		clip = draw.clip_open(area, masks),
+		fill = {kind = .Color, color = 0xFF000000},
+		color = d.color,
+		fill_opacity = 1,
+		stroke_opacity = 1,
+		opacity = 1,
+		line = {width = 1, miter = 4},
+		letter = 16,
+		family = .Serif,
+	}
 }
 
 /*
@@ -240,6 +284,13 @@ render_through :: proc "contextless" (d: ^Drawing, black, white: []u32, width, h
 			error = found
 		}
 	}
+	through_join(black, white)
+	return
+}
+
+// Leaves in `black` what was drawn on both.
+@(private)
+through_join :: proc "contextless" (black, white: []u32) {
 	for &pixel, i in black {
 		// The largest of three, as each of them is rounded
 		alpha := 255
@@ -252,7 +303,6 @@ render_through :: proc "contextless" (d: ^Drawing, black, white: []u32, width, h
 		}
 		pixel = mixed
 	}
-	return
 }
 
 @(private = "file")
@@ -271,22 +321,11 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 		return .None
 	}
 	a := dsa.Arena{memory = memory}
-	r := (^Render)(raw_data(dsa.arena_push(&a, size_of(Render), 16)))
-	points := dsa.arena_reserve(&a, POINTS_MOST * size_of([2]f64), 16)
-	ops := dsa.arena_reserve(&a, POINTS_MOST * size_of(draw.Path_Op), 16)
-	room := dsa.arena_reserve(&a, draw.raster_bytes(to.width, to.height, EDGES_MOST), 16)
-	if r == nil || points == nil || ops == nil || room == nil || !draw.raster_open(&r.raster, room, to.width, to.height, EDGES_MOST) {
+	r := room_open(&a, d, to.width, to.height, POINTS_MOST, EDGES_MOST, clip_bytes(d, to.width, to.height))
+	if r == nil {
 		return .No_Memory
 	}
-	corner := dsa.arena_reserve(&a, CLIP_POINTS * size_of([2]f64), 16)
-	steps := dsa.arena_reserve(&a, CLIP_POINTS * size_of(draw.Path_Op), 16)
-	masks := dsa.arena_reserve(&a, clip_bytes(d, to.width, to.height), 1)
-	if corner == nil || steps == nil {
-		return .No_Memory
-	}
-	r.path = draw.path_open(([^]draw.Path_Op)(raw_data(ops))[:POINTS_MOST], ([^][2]f64)(raw_data(points))[:POINTS_MOST])
-	r.outline = draw.path_open(([^]draw.Path_Op)(raw_data(steps))[:CLIP_POINTS], ([^][2]f64)(raw_data(corner))[:CLIP_POINTS])
-	r.d, r.to, r.check, r.user_ptr = d, to, check, user_ptr
+	r.to, r.check, r.user_ptr = to, check, user_ptr
 	r.work = work^ if work != nil else work_most(width, height)
 	r.asked = r.work - WORK_CHECK
 	defer if work != nil {
@@ -296,30 +335,20 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 	if cover {
 		fit.slice, fit.stretch = true, false
 	}
-	r.states[0] = {
-		m = draw.mat2d_concat(fit_matrix(d.box, f64(width), f64(height), fit), draw.mat2d_translate(0, -f64(top))),
-		clip = draw.clip_open(to.clip, masks),
-		fill = {kind = .Color, color = 0xFF000000},
-		color = d.color,
-		fill_opacity = 1,
-		stroke_opacity = 1,
-		opacity = 1,
-		line = {width = 1, miter = 4},
-		letter = 16,
-		family = .Serif,
-	}
+	r.states[0] = state_first(d, draw.mat2d_concat(fit_matrix(d.box, f64(width), f64(height), fit), draw.mat2d_translate(0, -f64(top))), to.clip, r.masks)
 	r.view = d.box.zw
 	tree_draw(r, 0, 1, 0, nil)
 	return .Too_Complex if r.is_cut || r.work <= 0 else .None
 }
 
 // Draws the element that begins at `at`, as a child of that whose state is one level up.
-@(private = "file")
+@(private)
 tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 	s := xml.Scanner{text = r.d.text, at = at}
 	level := base
-	for t in xml.token_next(&s) {
-		t := t
+	for {
+		first := s.at
+		t := xml.token_next(&s) or_break
 		switch t.kind {
 		case .Text:
 			if level > base && level <= LEVELS_MOST && r.states[level - 1].in_text {
@@ -340,6 +369,9 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 		if level >= LEVELS_MOST {
 			r.is_cut = true
 		} else {
+			if t.name == "text" && !r.text.is_measuring && !r.states[level - 1].in_text && !r.states[level - 1].is_out {
+				text_measure(r, first, level, uses)
+			}
 			r.states[level] = r.states[level - 1]
 			element_draw(r, level, &t, used if level == base else nil, uses)
 		}
@@ -393,14 +425,15 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	case "g", "a", "switch":     is_group = true
 	case "svg":                  is_view = true
 	case "symbol":               is_view = used != nil // https://www.w3.org/TR/SVG2/struct.html#SymbolElement
-	case "text":                 is_text = true
+	case "text":                 is_text = !s.in_text
 	case "tspan":                is_text = s.in_text
 	case "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
 	case: // <defs> and all that is not known. https://www.w3.org/TR/SVG2/struct.html#DefsElement
 		s.is_out = true
 		return
 	}
-	if (t.name == "symbol" && !is_view) || (t.name == "tspan" && !is_text) {
+	known := is_group || is_view || is_text
+	if !known && (s.in_text || t.name == "symbol" || t.name == "text" || t.name == "tspan") {
 		s.is_out = true
 		return
 	}
@@ -411,6 +444,10 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	}
 	a, p := t.attributes, &r.path
 	switch {
+	case r.text.is_measuring:
+		if is_text {
+			text_begin(r, s, t)
+		}
 	case is_group: clip_apply(r, s, nil)
 	case is_view:
 		clip_apply(r, s, nil)
@@ -468,6 +505,10 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 	if used != nil {
 		width = used.width if used.has_width else width
 		height = used.height if used.has_height else height
+	}
+	if !(width > 0 && height > 0) {
+		s.is_out = true
+		return
 	}
 	inner := draw.mat2d_translate(x, y)
 	if box, ok := box_read(a); ok {
@@ -655,17 +696,25 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 	case "clip-path": s.clip_id = url_id(value)
 	case "mask": s.clip_id = url_id(value) if s.clip_id == "" else s.clip_id
 	case "font-size":
-		if v, ok := length_read(value); ok && v.number >= 0 {
+		if v, ok := length_read(value, s.letter); ok && v.number >= 0 {
 			s.letter = v.number / 100 * s.letter if v.is_part else v.number
 		}
 	case "font-family": s.family = family_find(value)
+	case "font":        font_read(s, value)
+	case "font-weight": s.is_bold = is_bold(value) || value == "inherit" && s.is_bold
+	case "font-style":  s.leans = value == "italic" || value == "oblique" || value == "inherit" && s.leans
+	case "letter-spacing":
+		if v, ok := length_read(value, s.letter); ok && !v.is_part || value == "normal" {
+			s.gap = v.number
+		}
+	case "baseline-shift": baseline_shift(s, value)
 	case "text-anchor": // https://www.w3.org/TR/SVG2/text.html#TextAnchoringProperties
 		switch value {
 		case "start":  s.anchor = 0
 		case "middle": s.anchor = 0.5
 		case "end":    s.anchor = 1
 		}
-	case "dominant-baseline", "alignment-baseline": s.is_middle = value == "middle" || value == "central"
+	case "dominant-baseline", "alignment-baseline": s.drop = baseline_find(value)
 	case "display":   s.is_out ||= value == "none"
 	case "transform": s.m = draw.mat2d_concat(transform_read(value), s.m)
 	}
