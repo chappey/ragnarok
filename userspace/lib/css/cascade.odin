@@ -505,6 +505,16 @@ rare_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, text: Span) {
 }
 
 @(private)
+ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) {
+	if ratio == 0 && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.ratio, r.ratio_auto = ratio, b32(auto)
+	}
+}
+
+@(private)
 other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	switch p {
 	case .Font_Size:   s.size = from.size
@@ -519,6 +529,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
+	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
 		rare_put(c, s, p, rare_of(c, from).shadow)
@@ -580,6 +591,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
+	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0
 		rare_put(c, s, p, d.span)

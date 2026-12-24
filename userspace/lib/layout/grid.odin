@@ -578,6 +578,11 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if h >= 0 {
 		known, is_known = h, true
 	}
+	gives := false
+	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
+		known, is_known = height_by(l, box, ratio, b.w), true
+		gives = height_gives(l, box)
+	}
 	room := b.w - across(b.pad)
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
 	p := plan_open(l, box, room, inside) or_return
@@ -620,6 +625,9 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			y = max(spare, 0) / (2 if top && down else 1) if top else 0
 		} else {
 			align := align_of(l, box, item)
+			if align == .Normal && ratio_of(l, item) > 0 { // https://www.w3.org/TR/css-grid-1/#grid-item-sizing
+				align = .Start
+			}
 			#partial switch align {
 			case .Center: y = spare / 2
 			case .End, .Flex_End, .Self_End: y = spare
@@ -645,6 +653,9 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		baseline_take(b, k)
 	}
 	b.h = known if is_known else bottom + upright(b.pad)
+	if gives {
+		b.h = max(b.h, tracks_sum(rows, rows.tracks[:rows.count]) + upright(b.pad))
+	}
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
@@ -699,6 +710,9 @@ grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32)
 		ks := style(l, item)
 		ok: bool
 		w, ok = width_from(l, item, .Width, room)
+		if !ok {
+			w, ok = width_ratio(l, item, -1, high, room)
+		}
 		if !ok {
 			word := justify_of(l, p.box, item)
 			if (word == .Normal || word == .Stretch) && ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {

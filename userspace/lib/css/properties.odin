@@ -34,6 +34,7 @@ KNOWN := [?]Known {
 	{"align-items", Property(P_WORDS + int(Words.Align_Items)), .None},
 	{"align-self", Property(P_WORDS + int(Words.Align_Self)), .None},
 	{"all", 0, .All},
+	{"aspect-ratio", Property(P_OTHERS + int(Others.Aspect_Ratio)), .None},
 	{"background", 0, .Background},
 	{"background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"background-color", Property(P_COLORS + int(Colors.Background_Color)), .None},

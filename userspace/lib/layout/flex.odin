@@ -15,6 +15,11 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 	if h >= 0 {
 		known, is_known = h, true
 	}
+	gives := false
+	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
+		known, is_known = height_by(l, box, ratio, b.w), true
+		gives = height_gives(l, box)
+	}
 	least_known, has_least := height_from(l, box, .Min_Height, height_around)
 	room_w := b.w - across(b.pad)
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
@@ -30,6 +35,9 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 	}
 	b.baseline, b.last_line = -1, -1
 	b.h = known if is_known else bottom + upright(b.pad)
+	if gives {
+		b.h = max(b.h, bottom + upright(b.pad))
+	}
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
@@ -56,7 +64,7 @@ item_next :: proc "contextless" (l: ^Layout, child: u32) -> u32 {
 
 // The width that an item begins with. https://www.w3.org/TR/css-flexbox-1/#flex-basis-property
 @(private)
-flex_base :: proc "contextless" (l: ^Layout, child: u32, room: f32) -> (base, least: f32) {
+flex_base :: proc "contextless" (l: ^Layout, box, child: u32, room, inside: f32) -> (base, least: f32) {
 	k := &l.boxes[child]
 	widths_find(l, child)
 	content := k.inner
@@ -71,6 +79,8 @@ flex_base :: proc "contextless" (l: ^Layout, child: u32, room: f32) -> (base, le
 		base = w
 	} else if w, ok := width_from(l, child, .Width, room); ok {
 		base = w
+	} else if by_height, has := width_ratio(l, child, cross_known(l, box, child, inside), inside, room); has {
+		base = by_height
 	} else if k.kind == .Picture || k.kind == .Control {
 		base, _ = picture_measure(l, child, room, -1)
 	} else {
@@ -87,6 +97,17 @@ flex_base :: proc "contextless" (l: ^Layout, child: u32, room: f32) -> (base, le
 	return
 }
 
+// The height that an item is stretched to, if that is known before it is laid out, or -1.
+// https://www.w3.org/TR/css-flexbox-1/#definite-sizes
+@(private)
+cross_known :: proc "contextless" (l: ^Layout, box, item: u32, inside: f32) -> f32 {
+	align := align_of(l, box, item)
+	if inside < 0 || style(l, box).word[.Flex_Wrap] != .Nowrap || style(l, item).length[.Height].kind != .Auto || align != .Normal && align != .Stretch {
+		return -1
+	}
+	return height_limit(l, item, max(inside - upright(l.boxes[item].margin), 0), inside)
+}
+
 @(private)
 flex_rows :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, backwards: bool) -> f32 {
 	b := &l.boxes[box]
@@ -101,7 +122,7 @@ flex_rows :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, backwa
 		used: f32
 		autos := 0
 		for child != 0 {
-			base, least := flex_base(l, child, room)
+			base, least := flex_base(l, box, child, room, inside)
 			k := &l.boxes[child]
 			start := max(base, 0 if wraps else least)
 			if k.kind != .Lines {

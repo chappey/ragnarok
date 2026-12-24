@@ -803,6 +803,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		} else if d.kind != .Text {
 			return false
 		}
+	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
@@ -810,6 +811,36 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	}
 	put(c, of_other(p), d)
 	return true
+}
+
+RATIO_MOST :: 1e5 // our choice
+
+// auto || <ratio>, in which auto is a word beside the number. https://www.w3.org/TR/css-sizing-4/#aspect-ratio
+@(private)
+ratio_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	d := Decl{kind = .Number}
+	numbers := 0
+	for piece, i in pieces {
+		#partial switch piece.d.kind {
+		case .Word:
+			if piece.d.word != .Auto || d.word == .Auto || numbers > 0 && i != len(pieces) - 1 {
+				return false
+			}
+			d.word = .Auto
+		case .Number:
+			n := piece.d.number
+			if n < 0 || piece.slash != (numbers == 1) || numbers == 2 || numbers == 1 && pieces[i - 1].d.kind != .Number {
+				return false
+			}
+			// One with a 0 is as auto. https://www.w3.org/TR/css-values-4/#ratios
+			d.number = n if numbers == 0 else d.number / n if n > 0 else 0
+			numbers += 1
+		case: return false
+		}
+	}
+	d.number = 0 if d.number == 0 else clamp(d.number, 1 / f32(RATIO_MOST), RATIO_MOST)
+	put(c, of_other(.Aspect_Ratio), d)
+	return numbers > 0 || d.word == .Auto
 }
 
 // The first of the names that says which of the three fonts comes near. https://www.w3.org/TR/css-fonts-4/#font-family-prop

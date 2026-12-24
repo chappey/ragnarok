@@ -7,6 +7,7 @@ Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://
 Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
+Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
 Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
@@ -363,6 +364,72 @@ width_limit :: proc "contextless" (l: ^Layout, box: u32, w, around: f32) -> f32 
 	return max(w, across(l.boxes[box].pad))
 }
 
+// -- A width for a height: https://www.w3.org/TR/css-sizing-4/#aspect-ratio --
+
+// How wide a box is for its height, or 0 if nobody says so. Pictures are for picture_measure, and what is in a table
+// has the size that the table gives it.
+@(private)
+ratio_of :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
+	#partial switch l.boxes[box].kind {
+	case .Block, .Flex, .Grid: return css.rare_of(l.c, style(l, box)).ratio
+	}
+	return 0
+}
+
+// Whether the ratio is that of the border box and not of what is in it
+@(private)
+ratio_outside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return s.word[.Box_Sizing] == .Border_Box && !css.rare_of(l.c, s).ratio_auto
+}
+
+@(private)
+width_by :: proc "contextless" (l: ^Layout, box: u32, ratio, h: f32) -> f32 {
+	b := &l.boxes[box]
+	if ratio_outside(l, box) {
+		return max(h * ratio, across(b.pad))
+	}
+	return max(h - upright(b.pad), 0) * ratio + across(b.pad)
+}
+
+@(private)
+height_by :: proc "contextless" (l: ^Layout, box: u32, ratio, w: f32) -> f32 {
+	b := &l.boxes[box]
+	if ratio_outside(l, box) {
+		return max(w / ratio, upright(b.pad))
+	}
+	return max(w - across(b.pad), 0) / ratio + upright(b.pad)
+}
+
+// The width that follows from a height that is known, `h` or that of the style. What is in the box still fits.
+// https://www.w3.org/TR/css-sizing-4/#aspect-ratio-minimum
+@(private)
+width_ratio :: proc "contextless" (l: ^Layout, box: u32, h, height_around, around: f32) -> (w: f32, ok: bool) {
+	ratio := ratio_of(l, box)
+	if ratio == 0 {
+		return
+	}
+	h := h
+	if h < 0 {
+		h = height_from(l, box, .Height, height_around) or_return
+		h = height_limit(l, box, h, height_around)
+	}
+	w = width_by(l, box, ratio, h)
+	if s := style(l, box); s.length[.Min_Width].kind == .Auto && s.word[.Overflow_X] == .Visible {
+		widths_find(l, box)
+		edges_make(l, box, around)
+		w = max(w, l.boxes[box].inner)
+	}
+	return w, true
+}
+
+// Whether a height that comes from the ratio gives way to what is in the box
+@(private)
+height_gives :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return s.length[.Min_Height].kind == .Auto && s.word[.Overflow_Y] == .Visible
+}
+
 // The same for the height. `around` is -1 if that is not known.
 @(private)
 height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (h: f32, ok: bool) {
@@ -471,6 +538,16 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		}
 		most = w
 	}
+	if v := s.length[.Height]; b.kind != .Lines && s.length[.Width].kind == .Auto && v.kind == .Length && v.part == 0 {
+		if ratio := ratio_of(l, box); ratio > 0 {
+			h, _ := height_from(l, box, .Height, -1)
+			w := width_by(l, box, ratio, height_limit(l, box, h, -1))
+			if s.length[.Min_Width].kind == .Auto && s.word[.Overflow_X] == .Visible {
+				w = max(w, least)
+			}
+			least, most = w, w
+		}
+	}
 	if b.kind != .Lines {
 		if v := s.length[.Max_Width]; v.kind == .Length && v.part == 0 {
 			w, _ := width_from(l, box, .Max_Width, 0)
@@ -522,6 +599,12 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 		}
 	}
 	ratio &= own_w > 0 && own_h > 0
+	if rare := css.rare_of(l.c, s); b.kind == .Picture && rare.ratio > 0 && !(ratio && rare.ratio_auto) {
+		if own_w == 0 {
+			own_w = own_h * rare.ratio if own_h > 0 else 300 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+		}
+		own_h, ratio = own_w / rare.ratio, true
+	}
 	is_w, is_h: bool
 	w, is_w = width_from(l, box, .Width, around)
 	h, is_h = height_from(l, box, .Height, height_around)

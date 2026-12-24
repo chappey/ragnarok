@@ -56,6 +56,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		ok: bool
 		w, ok = width_from(l, box, .Width, around)
 		if !ok {
+			w, ok = width_ratio(l, box, h, height_around, around)
+		}
+		if !ok {
 			w = around - across(b.margin)
 			if b.floats || b.out || b.line_wide || b.kind == .Table {
 				w = shrink(l, box, w)
@@ -87,6 +90,11 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if h >= 0 {
 		known, is_known = h, true
 	}
+	gives := false
+	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
+		known, is_known = height_by(l, box, ratio, w), true
+		gives = height_gives(l, box)
+	}
 	if b.has_legend { // https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
 		legend := b.first
 		k := &l.boxes[legend]
@@ -111,6 +119,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	}
 	l.float_count = f.floats
 	b.h = known if is_known else bottom + upright(b.pad)
+	if gives {
+		b.h = max(b.h, bottom + upright(b.pad))
+	}
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
@@ -188,6 +199,9 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	apart := is_apart(l, box)
 	w, sized := width_from(l, box, .Width, around)
+	if !sized {
+		w, sized = width_ratio(l, box, -1, height_around, around)
+	}
 	place_x, room := x, around
 	if apart { // it stands beside floats. https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
 		y := commit(f)
@@ -248,8 +262,16 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		f.y += b.pad[.Top]
 	}
 	known, is_known := height_from(l, box, .Height, height_around)
+	gives := false
+	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
+		known, is_known = height_by(l, box, ratio, w), true
+		gives = height_gives(l, box)
+	}
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
 	children_lay(l, box, f, b.x + b.pad[.Left], w - across(b.pad), inside)
+	if gives && f.committed {
+		known = max(known, f.y + b.pad[.Bottom] - f.at)
+	}
 	least_height := height_limit(l, box, upright(b.pad), height_around)
 	if is_known || b.pad[.Bottom] > 0 {
 		commit(f)
@@ -436,8 +458,14 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	if is_auto(s.length[.Width]) && !is_auto(left) && !is_auto(right) && b.kind != .Picture && b.kind != .Control {
 		w = width_limit(l, box, max(area.w - length(left, area.w) - length(right, area.w) - across(b.margin), 0), area.w)
 	}
+	ratio := ratio_of(l, box)
+	if _, ok := height_from(l, box, .Height, area.h); ok && ratio > 0 {
+		w = -1 // it follows from the height
+	}
 	if is_auto(s.length[.Height]) && !is_auto(top) && !is_auto(bottom) && b.kind != .Picture && b.kind != .Control {
-		h = max(area.h - length(top, area.h) - length(bottom, area.h) - upright(b.margin), 0)
+		if ratio == 0 || w < 0 && is_auto(s.length[.Width]) { // else it follows from the width
+			h = max(area.h - length(top, area.h) - length(bottom, area.h) - upright(b.margin), 0)
+		}
 	}
 	lay_alone(l, box, area.w, w, h, area.h)
 	if !is_auto(left) {
