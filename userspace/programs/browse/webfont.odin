@@ -82,8 +82,8 @@ fonts_find :: proc "contextless" () {
 			for text := d.nodes[s.node].first; text != 0; text = d.nodes[text].next {
 				sheet_scan(html.text_of(d, d.nodes[text].text), i + 1)
 			}
-		} else if r := resource_of(s.key); r != nil && r.state == .Done {
-			sheet_scan(string(resource_bytes(r)), i + 1)
+		} else if text, ok := sheet_text(s); ok {
+			sheet_scan(text, i + 1)
 		}
 	}
 	if g_rule_count == 0 {
