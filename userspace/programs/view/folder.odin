@@ -90,7 +90,7 @@ folder_read :: proc "contextless" (f: ^ipc.Files) {
 	for left := ENTRIES_MOST; left > 0 && ipc.fs_call(f, .Next) == .None; left -= 1 {
 		c := f.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if !c.is_directory && (fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".svg")) {
+		if !c.is_directory && (fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp") || fmt.ends_fold(name, ".ico") || fmt.ends_fold(name, ".svg")) {
 			name_add(name)
 		}
 	}

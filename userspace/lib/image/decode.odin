@@ -60,7 +60,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.Not_Jpeg        = "This is not a JPEG file",
 		.Not_Baseline    = "Only baseline JPEG files with one scan can be shown",
 		.Unknown_Colors  = "The file stores its colors in an unknown way",
-		.Unknown_Kind    = "This is no PNG, JPEG or GIF file",
+		.Unknown_Kind    = "This is no PNG, JPEG, GIF, WebP or ICO file",
 		.Folder          = "This is a folder, not a picture",
 		.File_Too_Large  = "The file is larger than 32 MiB",
 	}
@@ -75,6 +75,7 @@ Picture :: struct {
 	alpha:                       [^]u8, // one each, 255 for opaque. nil: all are, or were blended over a ground
 	blended:                     bool, // it has transparency that is not in `alpha`
 	is_jpeg:                     bool,
+	work:                        int, // bytes that its decoder wants besides, for a WebP
 }
 
 // So that a program can do something else during a long decode
