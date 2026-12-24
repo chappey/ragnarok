@@ -128,7 +128,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
-| `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key | RFC 8259, 7748, 8439, 5869 |
+| `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key; this machine's part in a mesh | RFC 8259, 7748, 8439, 5869 |
 | `update` | Puts a signed system in place of the running one | Microsoft FAT |
 | `img` | Crop, resize, turn, annotate, and convert pictures | PNG, ITU-T T.81 |
 | `record`, `rec` | Records the screen and its sound, and gives orders for that | RFC 9559, ITU-T T.81 |
@@ -158,6 +158,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:fat` | FAT32 structures, and replacing whole folders of such a volume at once | Microsoft FAT |
+| `lib:mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
 | `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
 | `lib:machine` | The report on the hardware that `hw` prints | |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
