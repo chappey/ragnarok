@@ -62,7 +62,9 @@ deploy :: proc(args: []string) {
 		time.sleep(3 * time.Second) // more than the old one goes on for
 		wire = rpc_try(to, 5)
 		if wire.broken == "" {
-			rpc_ask(&wire, "windows", "{}")
+			if to.host != "" { // on this computer it was asked already
+				rpc_ask(&wire, "windows", "{}")
+			}
 			net.close(wire.socket)
 			fmt.println("It is back")
 			return
