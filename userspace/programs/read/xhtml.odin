@@ -1,6 +1,7 @@
 package read
 
 import "lib:fmt"
+import "lib:xml"
 
 // The text of an XHTML document. Whatever has no line here is only looked through for what is in it.
 
@@ -87,13 +88,13 @@ Reader :: struct {
 
 xhtml_read :: proc "contextless" (b: ^Book, text: string) {
 	r := Reader{b = b}
-	s := Scanner{text = text}
+	s := xml.Scanner{text = text}
 	b.next, b.keeps_spaces = {}, false
 	hidden: string // the element whose text does not count
 	hidden_at, hidden_depth := 0, 0
 	never_hidden := false
 	for !b.is_cut {
-		t, ok := token_next(&s)
+		t, ok := xml.token_next(&s)
 		if !ok {
 			if hidden == "" {
 				break
@@ -115,7 +116,7 @@ xhtml_read :: proc "contextless" (b: ^Book, text: string) {
 			style += {.Code} if r.open[.Code] > 0 else {}
 			style += {.Link} if r.open[.Link] > 0 else {}
 			for at := 0; at < len(t.text); {
-				letter_put(b, char_next(t.text, &at, !t.is_raw), style)
+				letter_put(b, xml.char_next(t.text, &at, !t.is_raw), style)
 			}
 			continue
 		}
@@ -176,7 +177,7 @@ frame_pop :: proc "contextless" (r: ^Reader, element: Element) {
 }
 
 @(private = "file")
-element_open :: proc "contextless" (r: ^Reader, element: Element, t: Token) {
+element_open :: proc "contextless" (r: ^Reader, element: Element, t: xml.Token) {
 	b := r.b
 	shape := &b.next
 	switch element {
@@ -193,7 +194,7 @@ element_open :: proc "contextless" (r: ^Reader, element: Element, t: Token) {
 		boundary(r, 1 if list_top(r) == nil else 0)
 		frame_push(r, element)
 		if element == .Numbers && r.too_deep == 0 {
-			if start, ok := attribute(t.attributes, "start"); ok {
+			if start, ok := xml.attribute(t.attributes, "start"); ok {
 				value, _ := fmt.read_u64(start)
 				r.frames[r.depth - 1].number = u32(clamp(value, 1, 1 << 30) - 1)
 			}

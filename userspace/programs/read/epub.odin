@@ -3,6 +3,7 @@ package read
 import "lib:fmt"
 import "lib:inflate"
 import "lib:zip"
+import "lib:xml"
 
 /*
 The text of an EPUB book, which is a ZIP archive with a list of its parts and their order. EPUB 3.3, 4.2.6.3.1 and 5.7:
@@ -95,10 +96,10 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 	case .Damaged, .Cut: return .Package_Damaged
 	}
 	path := ""
-	s := Scanner{text = container}
-	for t in token_next(&s) {
+	s := xml.Scanner{text = container}
+	for t in xml.token_next(&s) {
 		if path == "" && t.kind == .Open && t.name == "rootfile" {
-			href, _ := attribute(t.attributes, "full-path")
+			href, _ := xml.attribute(t.attributes, "full-path")
 			path, _ = path_resolve(path_memory[:], "", href)
 		}
 	}
@@ -119,14 +120,14 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 	e.item_count, e.unpacked = 0, 0
 	seen_spine, in_title := false, false
 	s = {text = package_text}
-	for t in token_next(&s) {
+	for t in xml.token_next(&s) {
 		if b.is_cut {
 			break
 		}
 		if t.kind != .Open {
 			if t.kind == .Text && in_title {
 				for i := 0; i < len(t.text); {
-					title_put(b, char_next(t.text, &i, !t.is_raw))
+					title_put(b, xml.char_next(t.text, &i, !t.is_raw))
 				}
 			}
 			in_title &&= t.kind == .Text
@@ -140,14 +141,14 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 			}
 			item := &e.items[e.item_count]
 			item^ = {}
-			item.id, _ = attribute(t.attributes, "id")
-			item.href, _ = attribute(t.attributes, "href")
-			item.type, _ = attribute(t.attributes, "media-type")
+			item.id, _ = xml.attribute(t.attributes, "id")
+			item.href, _ = xml.attribute(t.attributes, "href")
+			item.type, _ = xml.attribute(t.attributes, "media-type")
 			item.hash = name_hash(item.id)
 			e.item_count += 1
 		case "spine": seen_spine = true
 		case "itemref":
-			id, _ := attribute(t.attributes, "idref")
+			id, _ := xml.attribute(t.attributes, "idref")
 			if item := item_find(e, id); item == nil {
 				b.missing += 1
 			} else if !item.is_used {
@@ -179,7 +180,7 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 	path, _ := path_resolve(path_memory[:], base, item.href)
 	text, state := part_load(e, path, room)
 	e.unpacked += len(text)
-	if state == .Missing || begins(text, "\xFE\xFF") || begins(text, "\xFF\xFE") { // UTF-16 is allowed, but rare
+	if state == .Missing || xml.begins(text, "\xFE\xFF") || xml.begins(text, "\xFF\xFE") { // UTF-16 is allowed, but rare
 		b.missing += 1
 		return
 	}
@@ -225,15 +226,15 @@ encryption_check :: proc "contextless" (e: ^Epub, room: []u8) -> Error {
 	case .Damaged, .Cut: return .Encryption_Unknown
 	}
 	parts, fonts := 0, 0
-	s := Scanner{text = text}
-	for t in token_next(&s) {
+	s := xml.Scanner{text = text}
+	for t in xml.token_next(&s) {
 		if t.kind != .Open {
 			continue
 		}
 		switch t.name {
 		case "EncryptedData": parts += 1
 		case "EncryptionMethod":
-			way, _ := attribute(t.attributes, "Algorithm")
+			way, _ := xml.attribute(t.attributes, "Algorithm")
 			fonts += 1 if way == "http://www.idpf.org/2008/embedding" || way == "http://ns.adobe.com/pdf/enc#RC" else 0
 		}
 	}
@@ -278,7 +279,7 @@ part_load :: proc "contextless" (e: ^Epub, path: string, room: []u8) -> (text: s
 		case .Stopped: state = .Cut
 		case:          state = .Damaged
 		}
-		return newlines_unify(room[:sink.count]), state
+		return xml.newlines_unify(room[:sink.count]), state
 	}
 	return "", .Missing
 }
@@ -339,7 +340,7 @@ path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: st
 		count^ += 1
 		return true
 	}
-	if !begins(href, "/") {
+	if !xml.begins(href, "/") {
 		for i in 0 ..< len(base) {
 			add(into, &count, &name, base[i]) or_return
 		}
@@ -356,7 +357,7 @@ path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: st
 				continue
 			}
 		}
-		bytes, size := fmt.utf8_put(char_next(href, &at, true))
+		bytes, size := fmt.utf8_put(xml.char_next(href, &at, true))
 		for c in bytes[:size] {
 			add(into, &count, &name, c) or_return
 		}

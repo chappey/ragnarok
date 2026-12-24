@@ -4,6 +4,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
+import "lib:xml"
 
 /*
 What is shown: a book of lines or a file of pages. There are two of them, one on show and one that a new version of
@@ -123,7 +124,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 	switch {
 	case fmt.ends_fold(name, ".pdf") || head_has(head, "%PDF-"):
 		return paged_load(d, files, size)
-	case fmt.ends_fold(name, ".epub") || begins(head, "PK\x03\x04"):
+	case fmt.ends_fold(name, ".epub") || xml.begins(head, "PK\x03\x04"):
 		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
 		if !book_take(d, TEXT_BYTES) {
 			return false
@@ -199,10 +200,10 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, nam
 	d.mark = bytes_mark(memory[:count])
 	text := string(memory[:min(count, TEXT_BYTES)])
 	switch {
-	case begins(text, "\xFE\xFF"), begins(text, "\xFF\xFE"): return wrong_set("This text is in UTF-16, which is not known here")
+	case xml.begins(text, "\xFE\xFF"), xml.begins(text, "\xFF\xFE"): return wrong_set("This text is in UTF-16, which is not known here")
 	case ipc.has(text, 0):                                   return wrong_set("This is no text")
 	}
-	text = newlines_unify(memory[:len(text)])
+	text = xml.newlines_unify(memory[:len(text)])
 	if fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown") {
 		markdown_read(&g_markdown, &d.flow, text)
 	} else {

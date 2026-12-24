@@ -3,6 +3,7 @@ package read
 import "lib:draw"
 import "lib:fmt"
 import "lib:theme"
+import "lib:xml"
 
 /*
 The lines of a book: its blocks, wrapped to a width in pixels, each kind in a type of its own. They are made anew when
@@ -94,7 +95,7 @@ pen_next :: proc "contextless" (p: ^Pen, at: ^int) -> (char: rune, name: Type_Na
 	if char < 0x80 {
 		at^ += 1
 	} else {
-		char = char_next(string(f.text[:p.block.end]), at)
+		char = xml.char_next(string(f.text[:p.block.end]), at)
 	}
 	name = .Code if .Code in p.style && p.base == .Body else p.base
 	return char, name, char_width(name, char, .Strong in p.style || p.block.kind == .Heading)
@@ -382,11 +383,11 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 		width += char_width(.Body, '.', false)
 	}
 	for at := 0; at < len(text); {
-		width += char_width(.Body, char_next(text, &at), false)
+		width += char_width(.Body, xml.char_next(text, &at), false)
 	}
 	pen := x * 64 - width
 	for at := 0; at < len(text); {
-		char := char_next(text, &at)
+		char := xml.char_next(text, &at)
 		char_put(to, .Body, pen >> 6, y, char, theme.ACCENT, theme.BG, false, false)
 		pen += char_width(.Body, char, false)
 	}

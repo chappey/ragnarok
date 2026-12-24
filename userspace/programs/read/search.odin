@@ -4,6 +4,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:pattern"
 import "lib:ui"
+import "lib:xml"
 
 /*
 The search, and what is selected. Pages are looked through one at a time between two looks at the keys, as a long PDF
@@ -308,7 +309,7 @@ selection_copy :: proc "contextless" () {
 			}
 			for at := from; at < until && !is_cut; {
 				start := at
-				char_next(string(b.text[:until]), &at)
+				xml.char_next(string(b.text[:until]), &at)
 				put(&count, &is_cut, b.text[start:at])
 			}
 		}

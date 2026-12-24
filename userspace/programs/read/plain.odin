@@ -1,6 +1,7 @@
 package read
 
 import "lib:fmt"
+import "lib:xml"
 
 // Plain text. An empty line ends a paragraph, and there is no more to know, so the rest are guesses.
 
@@ -52,11 +53,11 @@ paragraph_read :: proc "contextless" (b: ^Book, text: string, widest: int) {
 		end := line_end(text, at)
 		line := text[at:end]
 		for i := 0; i < len(line); {
-			letter_put(b, char_next(line, &i))
+			letter_put(b, xml.char_next(line, &i))
 		}
 		at = min(end + 1, len(text))
 		word := at
-		for word < len(text) && !is_space(text[word]) {
+		for word < len(text) && !xml.is_space(text[word]) {
 			word += 1
 		}
 		if widest > 0 && word > at && columns_of(line) + 1 + columns_of(text[at:word]) > widest {
@@ -77,7 +78,7 @@ line_end :: proc "contextless" (text: string, from: int) -> int {
 
 is_blank :: proc "contextless" (text: string) -> bool {
 	for i in 0 ..< len(text) {
-		if !is_space(text[i]) {
+		if !xml.is_space(text[i]) {
 			return false
 		}
 	}
@@ -100,7 +101,7 @@ columns_seen :: proc "contextless" (line: string) -> bool {
 		if line[i] == '\t' || line[i] == '|' {
 			return seen || line[i] == '|'
 		}
-		if !is_space(line[i]) {
+		if !xml.is_space(line[i]) {
 			if seen && run >= 3 {
 				return true
 			}
@@ -117,7 +118,7 @@ columns_seen :: proc "contextless" (line: string) -> bool {
 is_chapter :: proc "contextless" (line: string) -> bool {
 	@(static, rodata) WORDS := [?]string{"chapter ", "part ", "book ", "act "}
 	first := 0
-	for first < len(line) && is_space(line[first]) {
+	for first < len(line) && xml.is_space(line[first]) {
 		first += 1
 	}
 	line := line
@@ -134,7 +135,7 @@ is_chapter :: proc "contextless" (line: string) -> bool {
 			switch line[at] {
 			case '0' ..= '9':                       digits += 1
 			case 'I', 'V', 'X', 'L', 'C', 'D', 'M': romans += 1
-			case:                                   return (digits > 0) != (romans > 0) && (is_space(line[at]) || line[at] == '.' || line[at] == ':')
+			case:                                   return (digits > 0) != (romans > 0) && (xml.is_space(line[at]) || line[at] == '.' || line[at] == ':')
 			}
 		}
 		return (digits > 0) != (romans > 0)

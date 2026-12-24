@@ -1,12 +1,12 @@
-package read
-
-import "lib:fmt"
-
+#+vet !unused-procedures
 /*
 Takes XML apart into tags and text, one after another, with no memory of its own. XML 1.0, 2.4 to 2.8 and 3.1:
 https://www.w3.org/TR/xml/#syntax. It does not ask whether a document is well formed. What cannot be a tag is text,
 so nothing is lost, and nothing is looked for twice, so the time is that of the length.
 */
+package xml
+
+import "lib:fmt"
 
 Token :: struct {
 	kind:       enum u8 {Text, Open, Close},
@@ -140,6 +140,18 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 // The value as it is written, with its references
 attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok: bool) {
 	at := 0
+	for key, one in attribute_next(attributes, &at) {
+		if key == name {
+			return one, true
+		}
+	}
+	return
+}
+
+// One after another, from `at` 0 on. What has no value is passed over.
+attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, value: string, ok: bool) {
+	at := at_^
+	defer at_^ = at
 	for {
 		for at < len(attributes) && (is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
 			at += 1
@@ -151,7 +163,7 @@ attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok
 		if at == first {
 			return
 		}
-		key := attributes[first:at]
+		key = attributes[first:at]
 		for at < len(attributes) && is_space(attributes[at]) {
 			at += 1
 		}
@@ -174,10 +186,9 @@ attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok
 		for at < len(attributes) && (attributes[at] != quote if quoted else !is_space(attributes[at])) {
 			at += 1
 		}
-		if key == name {
-			return attributes[first:at], true
-		}
+		value = attributes[first:at]
 		at += 1 if quoted else 0
+		return key, value, true
 	}
 }
 

@@ -1,6 +1,7 @@
 package read
 
 import "lib:fmt"
+import "lib:xml"
 
 /*
 Markdown as in CommonMark 0.31.2, by its appendix "A parsing strategy": first the lines become blocks, then the text of
@@ -119,7 +120,7 @@ indent_take :: proc "contextless" (c: ^Cursor, columns: int) {
 @(private = "file")
 rest_of :: proc "contextless" (c: ^Cursor) -> string {
 	at := c.at
-	for at < len(c.line) && is_space(c.line[at]) {
+	for at < len(c.line) && xml.is_space(c.line[at]) {
 		at += 1
 	}
 	return c.line[at:]
@@ -176,7 +177,7 @@ line_read :: proc "contextless" (m: ^Markdown) {
 		one := &m.stack[matched]
 		indent := indent_of(&c)
 		if one.is_quote {
-			if indent >= 4 || !begins(rest_of(&c), ">") {
+			if indent >= 4 || !xml.begins(rest_of(&c), ">") {
 				break
 			}
 			sign_take(&c, 1)
@@ -306,7 +307,7 @@ line_read :: proc "contextless" (m: ^Markdown) {
 		b.next.kind, b.keeps_spaces = .Code, true
 	case: // a comment
 		from := end - len(rest)
-		if behind := end_find(m.text[from:], 4, "-->", &m.no_comment); behind > 0 {
+		if behind := xml.end_find(m.text[from:], 4, "-->", &m.no_comment); behind > 0 {
 			m.at = from + behind
 		} else {
 			paragraph_add(m, rest)
@@ -338,7 +339,7 @@ code_put :: proc "contextless" (b: ^Book, c: ^Cursor) {
 		letter_put(b, ' ')
 	}
 	for at := c.at; at < len(c.line); {
-		letter_put(b, char_next(c.line, &at))
+		letter_put(b, xml.char_next(c.line, &at))
 	}
 	letter_put(b, '\n')
 }
@@ -363,7 +364,7 @@ fence_read :: proc "contextless" (m: ^Markdown, c: ^Cursor) {
 // Whether a line begins a block of its own, even right behind a paragraph
 @(private = "file")
 leaf_starts :: proc "contextless" (rest: string) -> bool {
-	return heading_level(rest) > 0 || is_thematic(rest) || fence_length(rest) > 0 || begins(rest, "<!--")
+	return heading_level(rest) > 0 || is_thematic(rest) || fence_length(rest) > 0 || xml.begins(rest, "<!--")
 }
 
 @(private = "file")
@@ -372,21 +373,21 @@ heading_level :: proc "contextless" (rest: string) -> int {
 	for level < len(rest) && rest[level] == '#' {
 		level += 1
 	}
-	return level if level <= 6 && (level == len(rest) || is_space(rest[level])) else 0
+	return level if level <= 6 && (level == len(rest) || xml.is_space(rest[level])) else 0
 }
 
 // Without the # that can close it. 4.2
 @(private = "file")
 heading_text :: proc "contextless" (text: string) -> string {
 	end := len(text)
-	for end > 0 && is_space(text[end - 1]) {
+	for end > 0 && xml.is_space(text[end - 1]) {
 		end -= 1
 	}
 	signs := end
 	for signs > 0 && text[signs - 1] == '#' {
 		signs -= 1
 	}
-	return text[:signs] if signs == 0 || is_space(text[signs - 1]) else text[:end]
+	return text[:signs] if signs == 0 || xml.is_space(text[signs - 1]) else text[:end]
 }
 
 @(private = "file")
@@ -407,7 +408,7 @@ is_thematic :: proc "contextless" (rest: string) -> bool {
 	for i in 0 ..< len(rest) {
 		if rest[i] == rest[0] {
 			count += 1
-		} else if !is_space(rest[i]) {
+		} else if !xml.is_space(rest[i]) {
 			return false
 		}
 	}
@@ -452,7 +453,7 @@ marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, numbe
 		number = BULLET
 	case: return 0, 0, 0
 	}
-	if digits + 1 < len(rest) && !is_space(rest[digits + 1]) {
+	if digits + 1 < len(rest) && !xml.is_space(rest[digits + 1]) {
 		return 0, 0, 0
 	}
 	return sign, digits + 1, number
@@ -491,10 +492,10 @@ table_starts :: proc "contextless" (m: ^Markdown, rest: string) -> bool {
 @(private = "file")
 row_read :: proc "contextless" (m: ^Markdown, line: string, style: Style) {
 	line := line
-	for len(line) > 0 && is_space(line[len(line) - 1]) {
+	for len(line) > 0 && xml.is_space(line[len(line) - 1]) {
 		line = line[:len(line) - 1]
 	}
-	if begins(line, "|") {
+	if xml.begins(line, "|") {
 		line = line[1:]
 	}
 	if len(line) > 0 && line[len(line) - 1] == '|' && !(len(line) > 1 && line[len(line) - 2] == '\\') {
@@ -528,7 +529,7 @@ row_read :: proc "contextless" (m: ^Markdown, line: string, style: Style) {
 @(private = "file")
 paragraph_add :: proc "contextless" (m: ^Markdown, line: string) {
 	end := len(line)
-	for end > 0 && is_space(line[end - 1]) {
+	for end > 0 && xml.is_space(line[end - 1]) {
 		end -= 1
 	}
 	if m.count > 0 {
@@ -593,7 +594,7 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 		style += {.Emphasis} if emphasis > 0 else {}
 		style += {.Link} if links > 0 else {}
 		style += {.Code} if .Code in marks else {}
-		letter_put(m.b, char_next(text, &at, .As_Is not_in marks), style)
+		letter_put(m.b, xml.char_next(text, &at, .As_Is not_in marks), style)
 	}
 }
 
@@ -647,8 +648,8 @@ inline_mark :: proc "contextless" (m: ^Markdown, text: string) {
 				}
 			}
 		case '<':
-			if begins(rest, "<!--") {
-				if end := end_find(rest, 4, "-->", &no_comment); end > 0 {
+			if xml.begins(rest, "<!--") {
+				if end := xml.end_find(rest, 4, "-->", &no_comment); end > 0 {
 					hide(m, at, at + end)
 					length = end
 				}
@@ -666,7 +667,7 @@ inline_mark :: proc "contextless" (m: ^Markdown, text: string) {
 			}
 		case '[', '!':
 			is_image := rest[0] == '!'
-			if is_image && !begins(rest, "![") {
+			if is_image && !xml.begins(rest, "![") {
 				break
 			}
 			length = 2 if is_image else 1
@@ -737,7 +738,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 		if text[end] == '<' {
 			return 0, false
 		}
-		spaces ||= is_space(text[end])
+		spaces ||= xml.is_space(text[end])
 	}
 	if end == min(len(text), TARGET_BYTES) || end < 2 {
 		return 0, false
@@ -745,13 +746,13 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	inside := text[1:end]
 	first := 1 if inside[0] == '/' else 0
 	name := first
-	for name < len(inside) && (is_sign(inside[name]) == false) && !is_space(inside[name]) {
+	for name < len(inside) && (is_sign(inside[name]) == false) && !xml.is_space(inside[name]) {
 		name += 1
 	}
 	if name < len(inside) && inside[name] == ':' && name >= 2 && !spaces {
 		return end + 1, true
 	}
-	if name == len(inside) || is_space(inside[name]) || inside[name] == '/' {
+	if name == len(inside) || xml.is_space(inside[name]) || inside[name] == '/' {
 		if _, known := element_find(inside[first:name]); known {
 			return end + 1, false
 		}
@@ -764,12 +765,12 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 target_find :: proc "contextless" (text: string) -> int {
 	text := text
 	text = text[:min(len(text), TARGET_BYTES)]
-	if !begins(text, "(") {
+	if !xml.begins(text, "(") {
 		return 0
 	}
 	spaces_skip :: proc "contextless" (text: string, from: int) -> int {
 		at := from
-		for at < len(text) && is_space(text[at]) {
+		for at < len(text) && xml.is_space(text[at]) {
 			at += 1
 		}
 		return at
@@ -782,7 +783,7 @@ target_find :: proc "contextless" (text: string) -> int {
 		at += 1
 	} else {
 		depth := 0
-		loop: for ; at < len(text) && !is_space(text[at]); at += 1 {
+		loop: for ; at < len(text) && !xml.is_space(text[at]); at += 1 {
 			switch text[at] {
 			case '\\': at += 1
 			case '(':  depth += 1
@@ -831,10 +832,10 @@ run_make :: proc "contextless" (text: string, at, length: int) -> Run {
 		for first > 0 && text[first] & 0xC0 == 0x80 {
 			first -= 1
 		}
-		before = side_of(char_next(text, &first))
+		before = side_of(xml.char_next(text, &first))
 	}
 	if end := at + length; end < len(text) {
-		behind = side_of(char_next(text, &end))
+		behind = side_of(xml.char_next(text, &end))
 	}
 	left := behind != .Space && (behind == .Letter || before != .Letter)
 	right := before != .Space && (before == .Letter || behind != .Letter)
