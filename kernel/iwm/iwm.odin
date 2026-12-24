@@ -145,9 +145,27 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		g.calibration = memory.boot_push(u8, CALIBRATION_BYTES)
 		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_take = firmware_take, ask = ask}
 		POLL_US :: 1_000_000 // our choice: to see that nothing hangs, whose limits are 5 s and more
-		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, hear = hear, radio = &g.radio}, true
+		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, hear = hear, close = close, reopen = reopen, radio = &g.radio}, true
 	}
 	return
+}
+
+// For another card to take over. If it has its firmware, it starts anew when it is heard the next time.
+@(private)
+close :: proc "contextless" () {
+	#partial switch intrinsics.atomic_load(&g.radio.state) {
+	case .Starting, .Ready, .Blocked:
+		halt()
+		g.interrupts = 0
+		write(INT_MASK, 0)
+		intrinsics.atomic_store(&g.radio.state, .Starting)
+	}
+}
+
+@(private)
+reopen :: proc "contextless" () -> bool {
+	g.empty, g.filled, g.sent = {}, {}, {}
+	return true
 }
 
 // Another thread calls it, once.

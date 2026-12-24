@@ -49,6 +49,12 @@ g_rings: [card.Direction]Ring
 g_link: bool
 @(private)
 g_dev: ^pci.Device
+@(private)
+g_kind: Kind
+@(private)
+g_mac: [2]u32 // as the card has it
+@(private)
+g_vector: u8 // 0: it is looked at instead
 
 @(private)
 kind_of :: proc "contextless" (dev: pci.Device) -> (kind: Kind, ok: bool) {
@@ -107,24 +113,48 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 		log.line("WARN", "e1000e: the card has no address")
 		return
 	}
-	register_write(RAL0, low)
-	register_write(RAH0, high & 0xFFFF | RAH_VALID)
-	for i in u64(0) ..< 128 {
-		register_write(MTA + i * 4, 0)
-	}
-
-	if kind == .Own {
-		register_write(GCR, register_read(GCR) | GCR_BIT_22)
-	}
-	register_write(CTRL, register_read(CTRL) &~ CTRL_FORCE | CTRL_LINK_UP) // the PHY says how fast. 82574, 4.6.3.2
-	phy_wake(kind)
-
+	g_dev, g_kind, g_mac = dev, kind, {low, high & 0xFFFF | RAH_VALID}
 	for &ring, direction in g_rings {
 		pci.dma_allow(dev, u64(uintptr(slots[direction])), size_of(card.Slots))
 		base := pci.dma_push(dev, 1)
 		#assert(ENTRIES * size_of(Descriptor) <= memory.PAGE_SIZE)
 		registers := u64(RDBAL) if direction == .Receive else TDBAL
 		ring = {descriptors = ([^]Descriptor)(uintptr(base)), slots = slots[direction], tail = registers + (RDT - RDBAL)}
+	}
+
+	c.link = &g_link
+	c.submit, c.notify, c.reap, c.hear, c.close, c.reopen = submit, notify, reap, hear, close, reopen
+	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
+	if kind != .Old {
+		g_vector = thread.vector_claim("e1000e", arrived)
+		if g_vector != 0 && !pci.msi_enable(dev, g_vector) {
+			g_vector = 0
+		}
+	}
+	if g_vector == 0 {
+		c.poll_us = POLL_US
+	}
+	registers_set()
+	return c, true
+}
+
+// All that a reset has undone. The rings are empty.
+@(private)
+registers_set :: proc "contextless" () {
+	register_write(RAL0, g_mac[0])
+	register_write(RAH0, g_mac[1])
+	for i in u64(0) ..< 128 {
+		register_write(MTA + i * 4, 0)
+	}
+
+	if g_kind == .Own {
+		register_write(GCR, register_read(GCR) | GCR_BIT_22)
+	}
+	register_write(CTRL, register_read(CTRL) &~ CTRL_FORCE | CTRL_LINK_UP) // the PHY says how fast. 82574, 4.6.3.2
+	phy_wake(g_kind)
+
+	for ring in g_rings {
+		registers, base := ring.tail - (RDT - RDBAL), u64(uintptr(ring.descriptors))
 		register_write(registers, u32(base))
 		register_write(registers + (RDBAH - RDBAL), u32(base >> 32))
 		register_write(registers + (RDLEN - RDBAL), ENTRIES * size_of(Descriptor))
@@ -133,20 +163,11 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 
 	// Gaps between frames, the first for full duplex. 82574, 4.6.6; I217, 11.1.2.4.2
-	register_write(TIPG, 10 | 10 << 10 | 10 << 20 if kind == .Old else 8 | 8 << 10 | 7 << 20)
+	register_write(TIPG, 10 | 10 << 10 | 10 << 20 if g_kind == .Old else 8 | 8 << 10 | 7 << 20)
 	register_write(TCTL, TCTL_ON | TCTL_PAD | TCTL_COLLISIONS)
 	register_write(RCTL, RCTL_ON | RCTL_MULTICAST | RCTL_BROADCAST | RCTL_STRIP_CRC)
-
-	c.link = &g_link
-	c.submit, c.notify, c.reap, c.hear = submit, notify, reap, hear
-	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
-	if kind == .Old || !pci.msi_enable(dev, thread.vector_claim("e1000e", arrived)) {
-		c.poll_us = POLL_US
-	}
 	register_write(ITR, INTERVAL)
 	register_write(IMS, CAUSE_SENT | CAUSE_LINK | CAUSE_FEW | CAUSE_OVERRUN | CAUSE_RECEIVED)
-	c.close, g_dev = close, dev
-	return c, true
 }
 
 // Mask, stop both ways, and take what was still told: the vector and the slots are for another card from here on.
@@ -159,6 +180,23 @@ close :: proc "contextless" () {
 	register_read(ICR) // which also waits for the writes above
 	pci.dma_forbid(g_dev)
 	g_link = false
+}
+
+// Its interrupt is off until registers_set, and it may only use memory again after the reset has made it forget the
+// slots of before.
+@(private)
+reopen :: proc "contextless" () -> bool {
+	reset(g_kind) or_return
+	pci.enable_mmio_dma(g_dev, "e1000e")
+	for &ring in g_rings {
+		ring.lent, ring.first, ring.next = {}, 0, 0
+		intrinsics.mem_zero_volatile(ring.descriptors, ENTRIES * size_of(Descriptor))
+	}
+	if g_vector != 0 {
+		pci.msi_enable(g_dev, g_vector)
+	}
+	registers_set()
+	return true
 }
 
 // Stops what the firmware left running, and resets all but the PHY. 82574, 4.6.1 and 4.6.2; I217, 11.1.2.2.1

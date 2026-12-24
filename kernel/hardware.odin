@@ -279,9 +279,11 @@ input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 #assert(ipc.SLOTS == card.SLOTS && ipc.SLOT_BYTES == card.SLOT_BYTES && ipc.FRAME_AT == card.HEADER_BYTES)
 
 g_card:         ^ipc.Net_Card
-g_card_driver:  card.Card
-g_card_radio:   card.Card // if there is one without a cable
-g_card_is_chosen: bool // between that and another
+g_card_driver:  card.Card // the one in use
+g_card_wired:   card.Card // if there is one with a cable
+g_card_radio:   card.Card // and one without
+g_card_is_chosen: bool // between the two
+g_card_change_us: u64 // since when the other one would be the better one; 0: it is not
 g_card_firmware: memory.Phys_Addr // where init puts that of the radio, which stays there for each new start; or 0
 g_card_firmware_pages: u64
 g_card_wake:    thread.Event // by the card, or the service
@@ -297,9 +299,9 @@ card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	n := shared_new(ipc.Net_Card)
 	receive, send := (^card.Slots)(&n.received_data.slots), (^card.Slots)(&n.sent_data.slots)
 	wired, radio: bool
-	g_card_driver, wired = virtio_net.open(receive, send, &g_card_wake)
+	g_card_wired, wired = virtio_net.open(receive, send, &g_card_wake)
 	if !wired {
-		g_card_driver, wired = e1000e.open(receive, send, &g_card_wake)
+		g_card_wired, wired = e1000e.open(receive, send, &g_card_wake)
 	}
 	g_card_radio, radio = iwm.open(receive, send, &g_card_wake)
 	if !wired && !radio {
@@ -311,53 +313,133 @@ card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	}
 	g_card = n
 	if !radio || !wired { // or the thread finds out which it will be
-		card_choose(radio)
+		card_begin(g_card_radio if radio else g_card_wired)
 	}
 	thread.start("card", card_run)
 	return n
 }
 
-// Only one of two is used, for as long as the machine runs.
-card_choose :: proc "contextless" (radio: bool) {
-	if radio {
-		if g_card_driver.close != nil { // or it would go on to wake us, and to look for slots
-			g_card_driver.close()
+// Only one of two is in use at a time. It gets all slots but those that the service still has.
+card_begin :: proc "contextless" (c: card.Card) {
+	g_card_driver = c
+	n := g_card
+	if c.radio != nil {
+		intrinsics.atomic_store(&n.radio.state, ipc.Radio_State(intrinsics.atomic_load(&c.radio.state)))
+	} else {
+		n.mac = c.mac
+	}
+	intrinsics.atomic_store(&n.is_radio, b32(c.radio != nil))
+	held: [ipc.SLOTS]bool
+	for i in g_given ..< g_received {
+		held[g_card_slots[i % ipc.SLOTS]] = true
+	}
+	for is_held, slot in held {
+		if !is_held {
+			c.submit(.Receive, u32(slot))
 		}
-		g_card_driver = g_card_radio
-	}
-	c := &g_card_driver
-	g_card.is_radio = b32(radio)
-	if !radio {
-		g_card.mac = c.mac
-	}
-	for slot in u32(0) ..< ipc.SLOTS {
-		c.submit(.Receive, slot)
 	}
 	c.notify(.Receive)
-	intrinsics.atomic_store(&g_card.is_ready, b32(!radio))
-	g_card_is_chosen = true
+	intrinsics.atomic_store(&n.is_ready, b32(c.radio == nil))
+	g_card_is_chosen, g_card_change_us = true, 0
+}
+
+// Whether the other one of two should take over: the cable has been gone for a while, or is there again. Drivers 16.6
+card_is_wrong :: proc "contextless" () -> bool {
+	GONE_US  :: 3_000_000 // our choice, as is the next: a cable that is loose for a moment is no reason
+	THERE_US :: 1_000_000
+	has_cable := g_card_wired.link^
+	if has_cable == (g_card_driver.radio == nil) {
+		g_card_change_us = 0
+		return false
+	}
+	now := arch.tsc_us()
+	if g_card_change_us == 0 {
+		g_card_change_us = now
+	}
+	return now - g_card_change_us > (THERE_US if has_cable else GONE_US)
+}
+
+// Changes to the other card. The service must neither take a frame of one for one of the other nor send one there, so
+// it first says that it is done with what it has.
+card_switch :: proc "contextless" () {
+	SERVICE_US :: 1_000_000 // our choice: one that is not there, or hangs, does not hold us up
+	n, to_radio := g_card, g_card_driver.radio == nil
+	frames_move(n)
+	g_card_driver.close()
+	intrinsics.atomic_store(&n.is_ready, false)
+	intrinsics.atomic_store(&n.radio.state, .Starting)
+	switches := intrinsics.atomic_load(&n.switches) + 1
+	intrinsics.atomic_store(&n.switches, switches)
+	thread.raise(&g_card_arrived)
+	for end := arch.tsc_us() + SERVICE_US; arch.tsc_us() < end; {
+		if intrinsics.atomic_load(&n.switches_seen) == switches && intrinsics.atomic_load(&n.received_read.count) == g_received {
+			break
+		}
+		thread.wait(&g_card_wake, end)
+	}
+	if read := intrinsics.atomic_load(&n.received_read.count); read - g_given <= g_received - g_given {
+		g_given = read
+	}
+	// Nobody sends what the card before had not sent yet, and nobody does what was asked of it.
+	if sent := intrinsics.atomic_load(&n.sent.count); sent - g_sent <= ipc.SLOTS - (g_sent - g_done) {
+		g_sent = sent
+	}
+	g_done, g_finished = g_sent, {}
+	intrinsics.atomic_store(&n.sent_seen.count, g_sent)
+	intrinsics.atomic_store(&n.sent_read.count, g_done)
+	n.radio.ok = false
+	intrinsics.atomic_store(&n.radio.answered, intrinsics.atomic_load(&n.asked))
+
+	to := g_card_radio if to_radio else g_card_wired
+	if !to.reopen() { // only one with a cable says so
+		log.line("WARN", "Network: the card with the cable does not start again")
+		g_card_wired = {}
+		to = g_card_radio
+		to.reopen()
+	}
+	log.line("INFO", "Network: using the wireless card" if to.radio != nil else "Network: using the cable")
+	card_begin(to)
+	thread.raise(&g_card_arrived)
+	thread.raise(&g_card_wake) // it has to be heard, or a radio does not start
 }
 
 card_run :: proc "contextless" () -> ! {
 	CABLE_US :: 4_000_000 // our choice: a link takes up to three seconds to come up
 	if !g_card_is_chosen {
 		end := arch.tsc_us() + CABLE_US
-		has_cable := g_card_driver.link == nil || g_card_driver.link^
+		has_cable := g_card_wired.link == nil || g_card_wired.link^
 		for !has_cable && arch.tsc_us() < end {
 			thread.wait(&g_card_wake, arch.tsc_us() + 100_000)
-			if g_card_driver.hear != nil {
-				g_card_driver.hear()
+			if g_card_wired.hear != nil {
+				g_card_wired.hear()
 			}
-			has_cable = g_card_driver.link^
+			has_cable = g_card_wired.link^
 		}
-		card_choose(!has_cable)
+		if !has_cable && g_card_wired.close != nil { // or it would go on to wake us, and to look for slots
+			g_card_wired.close()
+		}
+		card_begin(g_card_wired if has_cable else g_card_radio)
 		thread.raise(&g_card_arrived)
 	}
-	poll_us := g_card_driver.poll_us
+	CABLE_LOOK_US :: 500_000 // our choice: a card that is stopped cannot tell us that it has a cable again
 	for {
+		has_both := g_card_radio.radio != nil && g_card_wired.reopen != nil
+		poll_us := g_card_driver.poll_us
+		if has_both && (g_card_driver.radio != nil || g_card_change_us != 0) {
+			poll_us = min(poll_us, CABLE_LOOK_US) if poll_us != 0 else CABLE_LOOK_US
+		}
 		thread.wait(&g_card_wake, arch.tsc_us() + poll_us if poll_us != 0 else 0)
 		if g_card_driver.hear != nil {
 			g_card_driver.hear()
+		}
+		if has_both {
+			if g_card_driver.radio != nil {
+				g_card_wired.hear()
+			}
+			if card_is_wrong() {
+				card_switch()
+				continue
+			}
 		}
 		news := frames_move(g_card) // first, so that a radio says its last words before it leaves
 		if g_card_driver.radio != nil && radio_tell(g_card, g_card_driver.radio) {

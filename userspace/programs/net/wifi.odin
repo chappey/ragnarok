@@ -63,6 +63,13 @@ g_wifi: struct {
 // What a card with a cable needs of all this: nothing.
 wifi_tick :: proc "contextless" () -> (due: u64) {
 	w, r := &g_wifi, &g_card.radio
+	if switches := intrinsics.atomic_load(&g_card.switches); switches != g_card.switches_seen { // it waits for us
+		link_down()
+		g_station = {}
+		w.air, w.on_air, w.asking, w.scanning, w.scanned, w.tries, w.retry_us = .Quiet, false, .None, 0, 0, 0, 0
+		intrinsics.atomic_store(&g_card.switches_seen, switches)
+		g_sending = true
+	}
 	if !g_card.is_radio {
 		g_up = bool(intrinsics.atomic_load(&g_card.is_ready))
 		return

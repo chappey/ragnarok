@@ -33,8 +33,12 @@ Card :: struct {
 	// Before looking for slots: hears the card out, so that it interrupts again. Or nil.
 	hear:    proc "contextless" (),
 
-	// Stops it for good, so that it writes nothing and interrupts nobody any more. Or nil.
+	// Stops it, so that it writes nothing and interrupts nobody any more. Or nil. One with a cable can still be
+	// heard after that, and tells whether it is connected.
 	close:   proc "contextless" (),
+
+	// Starts it again, without any slots. False if it does not work any more. Or nil.
+	reopen:  proc "contextless" () -> bool,
 
 	radio:   ^Radio, // or nil: the card has a cable
 }

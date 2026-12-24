@@ -174,6 +174,8 @@ Net_Card :: struct #align (4096) {
 	radio:         Radio,
 	asked:         u32, // by the service: rises with each request
 	request:       Radio_Request,
+	switches:      u32, // by the kernel: rises when another card is about to take over
+	switches_seen: u32, // by the service, which has sent its last frame to the one before
 	received_data: Slots,
 	sent_data:     Slots,
 }
