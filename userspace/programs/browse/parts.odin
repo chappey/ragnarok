@@ -267,8 +267,9 @@ parts_forget :: proc "contextless" (all: bool) {
 // Which picture an element, or a sheet, means: found once and then remembered.
 @(private = "file")
 Named :: struct {
-	name: u64,
-	key:  Key,
+	name:    u64,
+	key:     Key,
+	density: f32, // pixels of it for one of the page, or 0 if the page has just this one
 }
 @(private = "file")
 g_named: [1024]Named
@@ -288,13 +289,22 @@ pictures_forget :: proc "contextless" () {
 	inlines_forget()
 }
 
+// The window or the size of the page has changed, so another one of several can fit better.
+sources_forget :: proc "contextless" () {
+	for &slot in g_named {
+		if slot.density != 0 {
+			slot = {}
+		}
+	}
+}
+
 // For lib:page. Asks for what is painted and not there.
 picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.Picture, ok: bool) {
 	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Svg {
 		p.surface, ok = inline_picture(ask)
 		return
 	}
-	k := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
+	k, density := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
 	if r == nil || r.whole.x == 0 {
 		return
@@ -314,17 +324,21 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 		p.surface = draw.surface(g_pixels[r.at:], r.size.x, r.size.x, r.size.y)
 	}
 	p.whole, p.loose = r.whole, r.loose
+	if density != 1 {
+		p.whole = {max(int(f32(r.whole.x) / density + 0.5), 1), max(int(f32(r.whole.y) / density + 0.5), 1)}
+	}
 	return p, true
 }
 
-picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, asks: bool) -> (k: Key, ok: bool) {
+picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, asks: bool) -> (k: Key, density: f32, ok: bool) {
+	density = 1
 	name := u64(node)
 	if node == 0 {
 		name = address_hash(address, u64(sheet) * 0x9E37_79B9_7F4A_7C15 + 1) | 1 << 63
 	}
 	slot := &g_named[(name ~ name >> 20) % len(g_named)]
 	if slot.name == name && resource_of(slot.key) != nil {
-		return slot.key, true
+		return slot.key, slot.density if slot.density != 0 else 1, true
 	}
 	reference, base := address, sheet_address(sheet)
 	if node != 0 {
@@ -332,18 +346,24 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 		if tag != .Img && tag != .Input {
 			return
 		}
-		reference = html.attr(&g_page.d, node, "src") or_return
+		reference, density = source_find(node) or_return
+	}
+	kept := f32(0)
+	if node != 0 {
+		if _, several := html.attr(&g_page.d, node, "srcset"); several || g_page.d.nodes[g_page.d.nodes[node].parent].tag == .Picture {
+			kept = density
+		}
 	}
 	if reference == "" {
 		return
 	}
 	if fmt.starts_fold(reference, "data:") {
 		k = data_picture(reference) or_return
-		slot^ = {name, k}
+		slot^ = {name, k, kept}
 		if r := resource_of(k); !r.tried {
 			picture_decode(r)
 		}
-		return k, true
+		return k, density, true
 	}
 	a: Address
 	text, fits := url.resolve(a.bytes[:], base, reference)
@@ -357,7 +377,7 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 		ok = resource_of(k) != nil
 	}
 	if ok {
-		slot^ = {name, k}
+		slot^ = {name, k, kept}
 		if r := resource_of(k); r.state == .Done && !r.tried {
 			picture_decode(r) // it was a page of its own before
 		}

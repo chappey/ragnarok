@@ -181,6 +181,7 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	if g_due == .Looks {
 		sheets_give()
 		inlines_forget()
+		sources_forget()
 		g_top = reader_top() if tab().reader else 0
 		page.lay(g_page, g_top)
 	} else {
