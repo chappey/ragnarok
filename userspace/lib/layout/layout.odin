@@ -716,14 +716,20 @@ control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 	return attr(l, b.node, "size", 20) * letter + 4, line
 }
 
+// The name of the file that was chosen, which no page can set, as no name of an attribute in HTML has a / in it.
+FILE_ATTR :: "/file"
+
 button_label :: proc "contextless" (d: ^html.Document, node: Id) -> string {
+	if html.control_of(d, node) == .File { // https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type=file)
+		name, _ := html.attr(d, node, FILE_ATTR)
+		return name if name != "" else "Choose a file"
+	}
 	if value, ok := html.attr(d, node, "value"); ok {
 		return value
 	}
 	#partial switch html.control_of(d, node) {
 	case .Submit: return "Submit"
 	case .Reset:  return "Reset"
-	case .File:   return "No files here"
 	case .Image:
 		alt, _ := html.attr(d, node, "alt")
 		return alt

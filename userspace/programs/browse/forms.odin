@@ -1,10 +1,13 @@
 package browse
 
 import "base:intrinsics"
+import "lib:crypto/random"
 import "lib:css"
+import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
+import "lib:layout"
 import "lib:page"
 import "lib:url"
 
@@ -298,6 +301,7 @@ control_sends :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string
 		named: bool
 		value, named = html.attr(d, option, "value")
 		return value if named else label_of(option), true
+	case .File: return string(g_kept[c.at:][:c.count]) if c != nil else "", true
 	}
 	value, _ = html.attr(d, node, "value")
 	return value, true
@@ -363,8 +367,12 @@ option_at :: proc "contextless" (node: html.Id, number: int) -> html.Id {
 }
 
 options_open :: proc "contextless" (node: html.Id) {
-	g_choosing = node
 	g_options = {}
+	if html.control_of(&g_page.d, node) == .File {
+		files_open(node)
+		return
+	}
+	g_choosing = node
 	for option_at(node, g_options.count) != 0 {
 		if option_at(node, g_options.count) == choice_of(node) {
 			g_options.picked = g_options.count
@@ -376,11 +384,103 @@ options_open :: proc "contextless" (node: html.Id) {
 	}
 }
 
+// The files that one can be chosen of: those in downloads/, as this program can read no others. Security 3.22
+@(private = "file")
+files_open :: proc "contextless" (node: html.Id) {
+	if g_saves == nil {
+		note_set("Sending files needs browse to be opened with Super+R")
+		return
+	}
+	if _, error := saves_list(); error != .None && error != .Not_Found {
+		note_set("The files cannot be listed: ", ipc.fs_error_text(error))
+		return
+	}
+	if g_listed_count == 0 {
+		note_set("Only a file in downloads/ can be sent, and there is none")
+		return
+	}
+	g_choosing = node
+	g_options.count = 1 + g_listed_count
+	name, _ := control_sends(nil, node)
+	for &f, i in g_listed[:g_listed_count] {
+		if string(f.name[:f.name_count]) == name {
+			g_options.picked = 1 + i
+		}
+	}
+}
+
+// Writes the names of the files that were chosen into the tree of a page that was read again.
+files_show :: proc "contextless" () {
+	e := entry()
+	for &c in g_changes {
+		if e != nil && c.node != 0 && c.entry == e.serial && html.control_of(&g_page.d, c.node) == .File {
+			html.attr_set(&g_page.d, c.node, layout.FILE_ATTR, string(g_kept[c.at:][:c.count]))
+		}
+	}
+}
+
+// For lib:html: what a control for files sends.
+@(private = "file")
+file_sends :: proc "contextless" (_: rawptr, node: html.Id, into: []u8) -> (name, type: string, count: int, ok: bool) {
+	name, _ = control_sends(nil, node)
+	types := [?][2]string {
+		{".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".gif", "image/gif"}, {".webp", "image/webp"}, {".svg", "image/svg+xml"},
+		{".pdf", "application/pdf"}, {".txt", "text/plain"}, {".html", "text/html"}, {".json", "application/json"}, {".zip", "application/zip"},
+	}
+	for known in types {
+		type = known[1] if fmt.ends_fold(name, known[0]) else type
+	}
+	if name == "" || into == nil {
+		return name, type, 0, true
+	}
+	error := ipc.fs_call(&g_saves.files, .Open, name)
+	size := g_saves.files.channel.size
+	if error == .None {
+		count, error = ipc.fs_load(&g_saves.files, into)
+	}
+	return name, type, count, error == .None && u64(count) == size
+}
+
+// How many bytes the files of a form have. Not ok if one cannot be read.
+@(private = "file")
+files_size :: proc "contextless" (form: html.Id) -> (bytes: int, ok: bool) {
+	d := &g_page.d
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		if d.nodes[id].tag != .Input || html.control_of(d, id) != .File || html.form_of(d, id) != form {
+			continue
+		}
+		name, _ := control_sends(nil, id)
+		if name == "" {
+			continue
+		}
+		if error := ipc.fs_call(&g_saves.files, .Open, name); error != .None {
+			note_set(name, " cannot be sent: ", ipc.fs_error_text(error))
+			return
+		}
+		bytes += int(min(g_saves.files.channel.size, 1 << 30))
+	}
+	return bytes, true
+}
+
 option_label :: proc "contextless" (number: int) -> string {
+	if html.control_of(&g_page.d, g_choosing) == .File {
+		if number < 1 || number > g_listed_count {
+			return "No file"
+		}
+		return string(g_listed[number - 1].name[:g_listed[number - 1].name_count])
+	}
 	return label_of(option_at(g_choosing, number))
 }
 
 option_take :: proc "contextless" () {
+	if html.control_of(&g_page.d, g_choosing) == .File {
+		name := option_label(g_options.picked) if g_options.picked > 0 else ""
+		text_keep(change_make(g_choosing), name)
+		html.attr_set(&g_page.d, g_choosing, layout.FILE_ATTR, name)
+		g_choosing = 0
+		page_now(.Places)
+		return
+	}
 	option := option_at(g_choosing, g_options.picked)
 	if _, off := html.attr(&g_page.d, option, "disabled"); option != 0 && !off {
 		change_make(g_choosing).choice = option
@@ -451,7 +551,7 @@ focus_next :: proc "contextless" (back: bool) {
 @(private = "file")
 takes_keys :: proc "contextless" (id: html.Id) -> bool {
 	#partial switch html.control_of(&g_page.d, id) {
-	case .None, .Hidden, .File, .Button: return false
+	case .None, .Hidden, .Button: return false
 	}
 	return !html.is_disabled(&g_page.d, id)
 }
@@ -483,7 +583,7 @@ control_key :: proc "contextless" (key: keys.Key) -> bool {
 			form_enter(node)
 			return true
 		}
-	case .Select:
+	case .Select, .File:
 		if key == ' ' || key == keys.ENTER || key == keys.DOWN || key == keys.UP {
 			options_open(node)
 			return true
@@ -527,7 +627,7 @@ control_press :: proc "contextless" (node: html.Id) {
 		change_make(node).on = true
 		value_changed(node)
 		focus_set(node)
-	case .Select:
+	case .Select, .File:
 		focus_set(node)
 		options_open(node)
 	case .Submit, .Image: form_send(html.form_of(d, node), node)
@@ -538,11 +638,14 @@ control_press :: proc "contextless" (node: html.Id) {
 		e := entry()
 		for &c in g_changes {
 			if c.node != 0 && e != nil && c.entry == e.serial && html.form_of(d, c.node) == form {
+				if html.control_of(d, c.node) == .File {
+					html.attr_set(d, c.node, layout.FILE_ATTR, "")
+					page_due(.Places)
+				}
 				c = {}
 			}
 		}
 	case .Button: note_set("That button only works with scripts, which there are none of here")
-	case .File:   note_set("Files cannot be sent from here")
 	}
 }
 
@@ -578,12 +681,16 @@ form_send :: proc "contextless" (form, by: html.Id) {
 	d := &g_page.d
 	action, _ := html.attr(d, form, "action")
 	method, _ := html.attr(d, form, "method")
+	coding, _ := html.attr(d, form, "enctype")
 	if by != 0 {
 		if own, ok := html.attr(d, by, "formaction"); ok {
 			action = own
 		}
 		if own, ok := html.attr(d, by, "formmethod"); ok {
 			method = own
+		}
+		if own, ok := html.attr(d, by, "formenctype"); ok {
+			coding = own
 		}
 	}
 	if html.same(method, "dialog") {
@@ -600,16 +707,45 @@ form_send :: proc "contextless" (form, by: html.Id) {
 	referer: Address
 	address_set(&referer, page_address())
 	if html.same(method, "post") {
-		if resource_of(g_post_key) != nil {
-			if s := resource_of(g_post_key).state; s == .Waiting || s == .Asking {
-				note_set("Another form is still being sent")
+		if post_waits() {
+			note_set("Another form is still being sent")
+			return
+		}
+		TYPE :: "multipart/form-data"
+		boundary: [16 + 32]u8
+		length := 0
+		file_bytes := 0
+		if html.same(coding, TYPE) { // https://www.rfc-editor.org/rfc/rfc7578.html#section-4.1
+			dice: [16]u8
+			if !random.fill(dice[:]) {
+				note_set("There are no random numbers to send this form with")
+				return
+			}
+			length = copy(boundary[:], "----RagnarokForm")
+			hex := "0123456789abcdef"
+			for c in dice {
+				boundary[length], boundary[length + 1] = hex[c >> 4], hex[c & 15]
+				length += 2
+			}
+			sized: bool
+			if file_bytes, sized = files_size(form); !sized {
 				return
 			}
 		}
-		count, fits := html.form_encode(d, form, by, control_sends, nil, g_post[:POST_BYTES])
-		if !fits {
-			note_set("That is more than a form can send")
+		if !post_begin(file_bytes) {
+			note_set("These files are more than a form can send from here")
 			return
+		}
+		count, fits := html.form_encode(d, form, by, control_sends, nil, g_post, string(boundary[:length]), file_sends)
+		if !fits {
+			post_drop()
+			note_set("A file cannot be read, or that is more than a form can send")
+			return
+		}
+		g_post_type_count = copy(g_post_type[:], TYPE if length > 0 else "application/x-www-form-urlencoded")
+		if length > 0 {
+			g_post_type_count += copy(g_post_type[g_post_type_count:], "; boundary=")
+			g_post_type_count += copy(g_post_type[g_post_type_count:], boundary[:length])
 		}
 		g_post_count = count
 		navigate(g_tab, address_text(&address), address_text(&referer), post = true)
@@ -626,7 +762,7 @@ form_send :: proc "contextless" (form, by: html.Id) {
 		address.bytes[address.count] = '?'
 		address.count += 1
 	}
-	count, fits := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:])
+	count, fits := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:], file = file_sends)
 	address.count += count
 	if !fits {
 		note_set("That is too long for an address")

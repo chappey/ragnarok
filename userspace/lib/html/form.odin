@@ -2,7 +2,7 @@
 package html
 
 // What a form sends. https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set
-// Left out: files, multipart/form-data, names with _charset_, and dirname.
+// Left out: several files of one control, names with _charset_, and dirname.
 
 Control :: enum u8 {
 	None,
@@ -86,9 +86,13 @@ named :: proc "contextless" (d: ^Document, name: string) -> Id {
 // What a control holds now. For a checkbox or a radio button `ok` says whether it is on.
 Value :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bool)
 
-// Writes what a form sends, as application/x-www-form-urlencoded. `by` is the button that was pressed, or 0.
-form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8) -> (count: int, ok: bool) {
-	w := Encoder{into = into, ok = true}
+// The file that a control has, with what is in it if there is an `into` for that. No name: none was chosen.
+File :: #type proc "contextless" (user_ptr: rawptr, id: Id, into: []u8) -> (name, type: string, count: int, ok: bool)
+
+// Writes what a form sends, as application/x-www-form-urlencoded, or with a `boundary` as multipart/form-data. That must
+// not be in anything that is sent, so it is to be random. `by` is the button that was pressed, or 0.
+form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8, boundary := "", file: File = nil) -> (count: int, ok: bool) {
+	w := Encoder{into = into, ok = true, boundary = boundary}
 	own, _ := attr(d, form, "id")
 	for id := html_next(d, ROOT); id != 0; id = html_next(d, id) {
 		kind := control_of(d, id)
@@ -100,7 +104,12 @@ form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, use
 		}
 		name, _ := attr(d, id, "name")
 		switch kind {
-		case .None, .Reset, .Button, .File: continue
+		case .None, .Reset, .Button: continue
+		case .File:
+			if name != "" && file != nil {
+				file_encode(&w, name, id, file, user_ptr)
+			}
+			continue
 		case .Submit:
 			if id != by {
 				continue
@@ -108,12 +117,7 @@ form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, use
 		case .Image: // the place in it that was pressed
 			if id == by {
 				for part in ([2]string{"x", "y"}) {
-					encode_and(&w)
-					encode(&w, name)
-					encode(&w, "." if name != "" else "")
-					encode(&w, part)
-					encode_byte(&w, '=')
-					encode_byte(&w, '0')
+					pair_encode(&w, "0", name, "." if name != "" else "", part)
 				}
 			}
 			continue
@@ -123,10 +127,10 @@ form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, use
 		if name == "" || !on {
 			continue
 		}
-		encode_and(&w)
-		encode(&w, name)
-		encode_byte(&w, '=')
-		encode(&w, content)
+		pair_encode(&w, content, name)
+	}
+	if boundary != "" {
+		plain(&w, "--", boundary, "--\r\n")
 	}
 	return w.count, w.ok
 }
@@ -153,9 +157,83 @@ is_disabled :: proc "contextless" (d: ^Document, id: Id) -> bool {
 
 @(private)
 Encoder :: struct {
-	into:  []u8,
-	count: int,
-	ok:    bool,
+	into:     []u8,
+	count:    int,
+	ok:       bool,
+	boundary: string,
+}
+
+@(private)
+pair_encode :: proc "contextless" (w: ^Encoder, content: string, name: ..string) {
+	if w.boundary == "" {
+		encode_and(w)
+		for part in name {
+			encode(w, part)
+		}
+		encode_byte(w, '=')
+		encode(w, content)
+		return
+	}
+	part_begin(w, ..name)
+	plain(w, "\r\n\r\n")
+	for i in 0 ..< len(content) {
+		if content[i] == '\n' && (i == 0 || content[i - 1] != '\r') {
+			encode_byte(w, '\r')
+		}
+		encode_byte(w, content[i])
+	}
+	plain(w, "\r\n")
+}
+
+// https://www.rfc-editor.org/rfc/rfc7578.html#section-4.2
+@(private)
+part_begin :: proc "contextless" (w: ^Encoder, name: ..string) {
+	plain(w, "--", w.boundary, "\r\nContent-Disposition: form-data; name=\"")
+	for part in name {
+		quoted(w, part)
+	}
+	plain(w, "\"")
+}
+
+// Without multipart only its name is sent. https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#converting-an-entry-list-to-a-list-of-name-value-pairs
+@(private)
+file_encode :: proc "contextless" (w: ^Encoder, name: string, id: Id, file: File, user_ptr: rawptr) {
+	called, type, _, _ := file(user_ptr, id, nil)
+	if w.boundary == "" {
+		pair_encode(w, called, name)
+		return
+	}
+	part_begin(w, name)
+	plain(w, "; filename=\"")
+	quoted(w, called)
+	plain(w, "\"\r\nContent-Type: ", type if type != "" else "application/octet-stream", "\r\n\r\n")
+	if called != "" && w.ok {
+		_, _, count, ok := file(user_ptr, id, w.into[w.count:])
+		w.count += count
+		w.ok &= ok
+	}
+	plain(w, "\r\n")
+}
+
+@(private)
+plain :: proc "contextless" (w: ^Encoder, parts: ..string) {
+	for part in parts {
+		w.ok &= w.count + len(part) <= len(w.into)
+		w.count += copy(w.into[w.count:], part)
+	}
+}
+
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
+@(private)
+quoted :: proc "contextless" (w: ^Encoder, text: string) {
+	for i in 0 ..< len(text) {
+		switch text[i] {
+		case '"': plain(w, "%22")
+		case '\r': plain(w, "%0D")
+		case '\n': plain(w, "%0A" if i > 0 && text[i - 1] == '\r' else "%0D%0A")
+		case: encode_byte(w, text[i])
+		}
+	}
 }
 
 @(private)

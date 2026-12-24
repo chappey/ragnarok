@@ -65,7 +65,7 @@ img, video, canvas, svg, object, embed, iframe, math { display: inline-block }
 input, select, button, textarea { display: inline-block; font-size: 13px; color: black; text-indent: 0; line-height: normal;
 text-align: start; font-weight: normal; font-style: normal; margin: 0 1px }
 input, select, textarea { background: white; border: 1px solid #767676; padding: 2px 3px }
-input[type=submit i], input[type=reset i], input[type=button i], button { background: #efefef; border: 1px solid #767676;
+input[type=submit i], input[type=reset i], input[type=button i], input[type=file i], button { background: #efefef; border: 1px solid #767676;
 padding: 2px 8px; text-align: center; border-radius: 3px }
 input[type=checkbox i], input[type=radio i] { margin: 3px 4px; padding: 0; box-sizing: border-box; width: 13px; height: 13px }
 input[type=radio i] { border-radius: 7px }

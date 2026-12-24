@@ -103,6 +103,7 @@ page_show :: proc "contextless" () {
 	found_clear()
 	selection_clear()
 	page.load(g_page, page_bytes(e))
+	files_show()
 	d := &g_page.d
 
 	address_set(&g_base, page_address())

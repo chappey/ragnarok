@@ -107,6 +107,23 @@ attr_flip :: proc "contextless" (d: ^Document, id: Id, name: string) -> bool {
 	return true
 }
 
+// Gives an attribute another value, or one that was not there. False if there is no room.
+attr_set :: proc "contextless" (d: ^Document, id: Id, name, value: string) -> bool {
+	if _, has := attr(d, id, name); !has {
+		attr_flip(d, id, name) or_return
+	}
+	if d.used + len(value) > len(d.bytes) {
+		return false
+	}
+	for &a in d.attrs[d.nodes[id].attrs:][:d.nodes[id].attr_count] {
+		if text_of(d, a.name) == name {
+			a.value = {u32(d.used), u32(len(value))}
+		}
+	}
+	d.used += copy(d.bytes[d.used:], value)
+	return true
+}
+
 // The next node in the order of the page, within `top`, or 0. `skip`: not the ones in this one.
 following :: proc "contextless" (d: ^Document, id: Id, top := ROOT, skip := false) -> Id {
 	n := &d.nodes[id]

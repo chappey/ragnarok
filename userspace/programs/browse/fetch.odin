@@ -15,7 +15,7 @@ page came from, and following a page that moved, as a cookie can come with that.
 CONNECTIONS_MOST :: 6 // our choice, as browsers have for one host. The network service has 16 for all programs
 MOVES_MOST       :: 10 // our choice
 WAIT_US          :: u64(60_000_000) // our choice: for one part of an answer
-POST_BYTES       :: 256 * 1024 // our choice: what a form can send
+POST_BYTES       :: 256 * 1024 // our choice: what a form can send without its files
 AGENT            :: "Mozilla/5.0 (compatible; Ragnarok browse)" // our choice: some sites refuse names that they do not know
 
 Connection :: struct {
@@ -35,9 +35,13 @@ Connection :: struct {
 
 g_connections: [CONNECTIONS_MOST]Connection
 g_connection_count: int
-g_post: [^]u8 // what the last form sent
+g_post: []u8 // what the last form sent
 g_post_count: int
 g_post_key: Key // who it is for
+g_post_type: [128]u8 // of that. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
+g_post_type_count: int
+@(private = "file")
+g_post_own: []u8 // for forms without files
 @(private = "file")
 g_fields: [ipc.NET_HEAD_BYTES_MOST]u8
 @(private = "file")
@@ -45,7 +49,8 @@ g_field_count: int
 g_jar: ^cookie.Jar
 
 connections_open :: proc "contextless" () {
-	g_post = ipc.memory_new(POST_BYTES)
+	g_post_own = ipc.memory_new(POST_BYTES)[:POST_BYTES]
+	g_post = g_post_own
 	g_jar = (^cookie.Jar)(ipc.memory_new(size_of(cookie.Jar)))
 	if app.g_net == nil {
 		return
@@ -68,6 +73,37 @@ connections_open :: proc "contextless" () {
 	}
 }
 
+// Whether the last form is not at its server yet.
+post_waits :: proc "contextless" () -> bool {
+	r := resource_of(g_post_key)
+	return r != nil && (r.state == .Waiting || r.state == .Asking)
+}
+
+// Memory for what a form sends, with that many bytes of files. False if that is more than there is.
+post_begin :: proc "contextless" (file_bytes: int) -> bool {
+	post_drop()
+	if file_bytes == 0 {
+		return true
+	}
+	bytes := file_bytes + POST_BYTES
+	if bytes > g_unpack_most / 2 {
+		return false
+	}
+	moving_drop_all()
+	g_post = ipc.memory_new(bytes)[:bytes]
+	g_held_bytes += bytes
+	return true
+}
+
+post_drop :: proc "contextless" () {
+	g_post_count, g_post_key = 0, {}
+	if raw_data(g_post) != raw_data(g_post_own) {
+		g_held_bytes -= len(g_post)
+		ipc.memory_free(raw_data(g_post), len(g_post))
+		g_post = g_post_own
+	}
+}
+
 // How many are asked for or on their way.
 loading_count :: proc "contextless" () -> (count: int) {
 	for i in 1 ..< RESOURCES_MOST {
@@ -80,6 +116,9 @@ loading_count :: proc "contextless" () -> (count: int) {
 
 // Takes what came, and asks for what waits. True if something is there that was not before.
 fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
+	if g_post_key != {} && !post_waits() {
+		post_drop()
+	}
 	for &c in g_connections[:g_connection_count] {
 		if c.leaving {
 			if intrinsics.atomic_load(&c.net.channel.turn) != .Requested {
@@ -216,7 +255,7 @@ ask :: proc "contextless" (c: ^Connection) {
 		field_add("Referer: ", without_fragment(came_from))
 	}
 	if c.method == .Post {
-		field_add("Content-Type: application/x-www-form-urlencoded")
+		field_add("Content-Type: ", string(g_post_type[:g_post_type_count]))
 		if c.strayed || !has_source { // https://fetch.spec.whatwg.org/#origin-header
 			field_add("Origin: null")
 		} else {
