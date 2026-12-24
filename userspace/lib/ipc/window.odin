@@ -287,8 +287,8 @@ window_open :: proc "contextless" (m: ^Message) {
 }
 
 // Takes on the size that the window manager wants. `new`: the picture is another one, all of it to draw.
-// Not ok while there is no size.
-window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
+// Not ok while there is no size. If it is drawn elsewhere first, `later`, then window_resized has to follow.
+window_resize :: proc "contextless" (later := false) -> (width, height: int, new, ok: bool) {
 	w := g_window
 	width, height = int(intrinsics.volatile_load(&w.width)), int(intrinsics.volatile_load(&w.height))
 	if width <= 0 || height <= 0 || width > 1 << 15 || height > 1 << 15 || width * height > g_window_pixels {
@@ -296,12 +296,21 @@ window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
 	}
 	new = width != int(w.drawn_width) || height != int(w.drawn_height) || g_window_stale
 	g_window_stale = false
-	if new {
-		intrinsics.volatile_store(&w.drawn_width, 0) // so that no row is read at the wrong width
-		w.drawn_height = u32(height)
-		intrinsics.volatile_store(&w.drawn_width, u32(width))
+	if new && !later {
+		window_blank()
+		window_resized(width, height)
 	}
 	return width, height, new, true
+}
+
+// No row is read from here on, so that none is at the wrong width.
+window_blank :: proc "contextless" () {
+	intrinsics.volatile_store(&g_window.drawn_width, 0)
+}
+
+window_resized :: proc "contextless" (width, height: int) {
+	g_window.drawn_height = u32(height)
+	intrinsics.volatile_store(&g_window.drawn_width, u32(width))
 }
 
 // How many pixels the window can ever have: those of the screen.

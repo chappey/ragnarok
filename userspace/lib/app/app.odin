@@ -242,7 +242,7 @@ picture_show :: proc "contextless" (top, end: int) {
 frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
 	g_began_us = ipc.now_us()
 	messages_read()
-	width, height, new := ipc.window_resize() or_return
+	width, height, new := ipc.window_resize(later = true) or_return
 	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
 	g_new |= new
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
@@ -266,6 +266,9 @@ meanwhile :: proc "contextless" () {
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
 	meanwhile()
+	if g_new { // until here the old picture was there to see
+		ipc.window_blank()
+	}
 	top, end := g_target.height, 0
 	for y in 0 ..< g_target.height {
 		drawn := g_back.pixels[y * g_target.width:][:g_target.width]
@@ -277,6 +280,9 @@ frame_end :: proc "contextless" (c: ^ui.Context) {
 				break
 			}
 		}
+	}
+	if g_new {
+		ipc.window_resized(g_target.width, g_target.height)
 	}
 	g_new = false
 	picture_show(top, end)
