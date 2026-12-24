@@ -5,6 +5,7 @@ as text, and shows a grid of characters. It keeps the state of the one window. d
 */
 package app
 
+import "base:intrinsics"
 import "lib:draw"
 import "lib:fmt"
 import "lib:font"
@@ -53,6 +54,12 @@ g_new: bool
 g_back: ipc.Buffer // a picture before it is shown
 @(private)
 g_began_us: u64 // the picture
+@(private)
+g_untaken_us: u64 // when the first of the rows was shown that the window manager may not have taken yet
+@(private)
+g_waits: bool // the program waits by `wait`, which brings back a picture that was left out
+@(private)
+g_left_out: bool // one was: the window is out of sight
 
 // The first thing in program_main. Without a window the program ends here.
 open :: proc "contextless" (start: ^ipc.Start, title: string) {
@@ -121,14 +128,20 @@ messages_read :: proc "contextless" () {
 }
 
 // What the user did, until there is no more: an event, and the key if one was pressed. A key that
-// repeats comes as an event of the kind None. The program ends here if the user closes the window, unless g_closes
-// says otherwise.
+// repeats comes as an event of the kind None. Of steps of the mouse with nothing between them only the last one comes, as
+// only that is where the pointer is. The program ends here if the user closes the window, unless g_closes says otherwise.
 next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	settings.follow(&g_typing)
 	event, ok = ipc.event_pop(&ipc.g_window.events)
 	if !ok {
 		key = keys.take_repeat(&g_typing, ipc.now_us())
 		return event, key, key != 0
+	}
+	for e := &ipc.g_window.events; event.kind == .Motion && e.popped != intrinsics.atomic_load(&e.pushed); {
+		if e.items[e.popped % ipc.EVENTS_MOST].kind != .Motion {
+			break
+		}
+		event, _ = ipc.event_pop(e)
 	}
 	#partial switch event.kind {
 	case .Key:   key = keys.take(&g_typing, event.code, event.down, ipc.now_us())
@@ -186,11 +199,39 @@ shift_held :: proc "contextless" () -> bool {
 
 // Returns when there may be something new, or at the deadline.
 wait :: proc "contextless" (deadline_us: u64 = 0) {
+	g_waits = true
 	until := g_typing.repeat_us
 	if deadline_us != 0 && (until == 0 || deadline_us < until) {
 		until = deadline_us
 	}
+	for g_left_out {
+		if !is_out_of_sight() {
+			g_left_out = false
+			return // as if woken for nothing, after which every program draws
+		}
+		look_us := ipc.now_us() + LOOK_US
+		if until != 0 && until <= look_us {
+			break
+		}
+		ipc.wake_wait(look_us)
+		if ipc.now_us() < look_us { // something else woke it
+			return
+		}
+	}
 	ipc.wake_wait(until)
+}
+
+OUT_OF_SIGHT_US :: u64(500_000) // our choice: longer than the window manager takes for its slowest picture
+LOOK_US         :: u64(50_000) // our choice
+
+/*
+Whether the window is minimized or on a workspace that is not on show. Nobody tells a program, but the window manager only
+takes the rows that are new from a window that can be seen, and then at once. So rows that stay mean that nobody looks, and
+once they are gone somebody does again.
+*/
+@(private)
+is_out_of_sight :: proc "contextless" () -> bool {
+	return intrinsics.atomic_load(&ipc.g_window.changed) != 0 && ipc.now_us() - g_untaken_us > OUT_OF_SIGHT_US
 }
 
 // Begins a picture with an empty grid. False if there is nothing to draw on yet: wait.
@@ -232,16 +273,24 @@ picture_begin :: proc "contextless" () -> (new, ok: bool) {
 // Shows these rows of pixels of g_target.
 picture_show :: proc "contextless" (top, end: int) {
 	if end > 0 {
+		if intrinsics.atomic_load(&ipc.g_window.changed) == 0 {
+			g_untaken_us = ipc.now_us()
+		}
 		ipc.window_drawn(g_began_us, end - top)
 		ipc.window_show(top, end)
 	}
 }
 
 // Begins a picture made of the parts in lib:ui, instead of a grid. False if there is nothing to draw on
-// yet. The whole of it has to be drawn, but nobody sees it before frame_end.
+// yet, or while nobody could see it: `wait` returns once somebody can. The whole of it has to be drawn, but nobody sees it
+// before frame_end.
 frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
 	g_began_us = ipc.now_us()
 	messages_read()
+	g_left_out = g_waits && is_out_of_sight()
+	if g_left_out {
+		return false
+	}
 	width, height, new := ipc.window_resize(later = true) or_return
 	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
 	g_new |= new
@@ -266,29 +315,48 @@ meanwhile :: proc "contextless" () {
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
 	meanwhile()
-	if g_new { // until here the old picture was there to see
+	width, height := g_target.width, g_target.height
+	top, end := height, 0
+	if g_new { // until here the old picture was there to see, so all of the new one comes in one go
 		ipc.window_blank()
-	}
-	top, end := g_target.height, 0
-	for y in 0 ..< g_target.height {
-		drawn := g_back.pixels[y * g_target.width:][:g_target.width]
-		shown := g_target.pixels[y * g_target.width:][:g_target.width]
-		for pixel, x in drawn {
-			if pixel != shown[x] || g_new {
-				sys.pixels_copy(raw_data(shown), raw_data(drawn), len(drawn))
+		sys.pixels_copy(g_target.pixels, g_back.pixels, width * height)
+		ipc.window_resized(width, height)
+		top, end = 0, height
+	} else {
+		for y in 0 ..< height {
+			drawn, shown := g_back.pixels[y * width:], g_target.pixels[y * width:]
+			if !is_same(drawn, shown, width) {
+				sys.pixels_copy(shown, drawn, width)
 				top, end = min(top, y), y + 1
-				break
 			}
 		}
-	}
-	if g_new {
-		ipc.window_resized(g_target.width, g_target.height)
 	}
 	g_new = false
 	picture_show(top, end)
 	ui.end(c)
 }
 
+// Whether two rows of pixels are, 16 at a time.
+@(private)
+is_same :: proc "contextless" (a, b: [^]u32, count: int) -> bool {
+	Four :: #simd[4]u32
+	i := 0
+	for ; i + 16 <= count; i += 16 {
+		differ: Four
+		for at := i; at < i + 16; at += 4 {
+			differ |= intrinsics.unaligned_load((^Four)(a[at:])) ~ intrinsics.unaligned_load((^Four)(b[at:]))
+		}
+		if intrinsics.simd_reduce_or(differ) != 0 {
+			return false
+		}
+	}
+	for ; i < count; i += 1 {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 // A row of the grid, with a ground of its own if one is given. It is empty below the last row.
 row :: proc "contextless" (number: int, ground := theme.BG) -> []font.Cell {
 	cells := font.grid_row(&g_grid, number)
