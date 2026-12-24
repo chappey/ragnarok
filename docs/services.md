@@ -255,6 +255,9 @@ open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
 ccm_seal   :: proc(k: ^Key, nonce: [13]u8, extra, data: []u8) -> (tag: [8]u8)
 ccm_open   :: proc(k: ^Key, nonce: [13]u8, extra, data: []u8, tag: [8]u8) -> bool
 key_unwrap :: proc(k: ^Key, data: []u8) -> (key: []u8, ok: bool)
+cbc_begin  :: proc(c: ^Cbc, secret_key, first: []u8)
+cbc_open   :: proc(c: ^Cbc, from, into: []u8)
+random.fill :: proc(into: []u8) -> bool
 ```
 
 ## 13 Public Key Crypto: `userspace/lib/crypto/curve`

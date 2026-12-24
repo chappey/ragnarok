@@ -1,6 +1,6 @@
 # Interfaces
 
-Hardware specs tell you what a CPU or NVMe controller expects; there is no choice there. An OS interface to user programs is mostly convention accumulated from older systems. This document compares how major systems handle a few concrete tasks, notes why their APIs grew to the size they are, and states which trade-offs Ragnarök makes today.
+This document compares how major systems handle a few concrete tasks, notes why their APIs grew to the size they are, and states which trade-offs Ragnarök makes today.
 
 The side-by-side task comparison format is borrowed from Ginger Bill's [Virtual Memory](https://www.gingerbill.org/article/2026/12/11/memory-allocation-strategies-007/), which does the same for reserve/commit/decommit across Windows, Linux, and macOS.
 
@@ -18,9 +18,9 @@ The side-by-side task comparison format is borrowed from Ginger Bill's [Virtual 
 | Plan 9 | Syscall table entries (some retired) [6] | 52 |
 | Ragnarök | Kernel syscalls ([abi.md](abi.md), 4) | 11 |
 
-A low syscall count proves nothing on its own, and these rows do not measure the same surface. Ragnarök moves filesystems, networking, audio mixing, and windowing into userspace programs, so those operations live in `lib:ipc` instead: 14 filesystem operations, 17 network operations, 14 `init` requests, and 13 window event kinds (58 IPC names on top of the 11 syscalls), besides the fields that a window sets to say what it wants. When this was first counted there were 32 of these. The syscalls did not grow with them, which is what the split is for, but the sum did. Sound, clocks, and telemetry have no request opcodes at all, only shared memory structures.
+A low syscall count proves nothing on its own, and these rows do not measure the same surface. Ragnarök moves filesystems, networking, audio mixing, and windowing into userspace programs, so those operations live in `lib:ipc` instead: 14 filesystem operations, 17 network operations, 14 `init` requests, and 13 window event kinds (58 IPC names on top of the 11 syscalls), besides the fields that a window sets to say what it wants. The first count found 32 IPC names. Since then the number of syscalls has stayed the same, but the total has not. Sound, clocks, and telemetry have no request opcodes at all, only shared memory structures.
 
-Even counting both together, the surface is much smaller, mostly because of one architectural choice (section 4) and because we have zero backwards-compatibility debt yet.
+Counted together, the interface is still smaller than most of these. Part of that is one design choice (section 4). The rest is that Ragnarök is new: it has no old programs to stay compatible with, and it does much less than the other systems in the table.
 
 ## 2 Four Concrete Tasks, Side by Side
 

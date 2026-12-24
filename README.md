@@ -6,13 +6,15 @@
 > and verify changes in QEMU, but I have not hand-written or line-by-line audited
 > every file. Treat this as a personal experiment, not production software.
 
-A small, single-user 64-bit desktop operating system written from scratch in [Odin](https://odin-lang.org).
+A single-user x86-64 desktop operating system written from scratch in [Odin](https://odin-lang.org).
 
-Ragnarök is built for modern 64-bit desktops without carrying decades of legacy baggage. The kernel stays small and hands almost everything else (filesystems, networking, sound, and the window manager) to isolated programs. Every program starts with nothing and can only touch the files, devices, or windows it was explicitly given.
+The kernel has 11 syscalls and about 14,000 lines of code, including its device drivers, which run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
 
-It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, zero-JS web browser, screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
+The kernel interface is small; the project is not. As of December 2026 the repository has about 180,000 lines of Odin, most of it in 47 programs and the libraries they share. The web browser and its HTML, CSS, and layout libraries alone are larger than the kernel.
 
-Right now, Ragnarök is early and has only been run inside QEMU. The drivers are written against standard hardware specs rather than emulator shortcuts, but it has not been booted on real physical hardware yet.
+It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser without JavaScript, screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
+
+Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. There is no automated test suite in the repository either: changes are tested by hand and with throwaway harnesses.
 
 ![Ragnarök desktop: a bar of small pills above Hacker News in browse, DOOM, a PDF in read, and a picture in view, around three woven triangles](docs/screenshot.png)
 
@@ -20,7 +22,7 @@ Right now, Ragnarök is early and has only been run inside QEMU. The drivers are
 
 You can build and run Ragnarök on Windows or Linux. Everything is tested inside a virtual machine so you can try it without touching a real disk.
 
-1. **Install [Odin](https://odin-lang.org/docs/install/).** The OS and its build tool are both written in Odin. On Windows, Odin already ships with the assembler (`nasm`) and linker (`lld`) you need.
+1. **Install [Odin](https://odin-lang.org/docs/install/).** The OS and its build tool are both written in Odin. The build also needs the assembler `nasm` and the linker `lld`, which Odin ships with on Windows.
 2. **Install QEMU** to boot the finished disk image in a virtual machine (plus `nasm`, `lld`, and `ovmf` UEFI firmware on Linux):
 
 ```
@@ -34,7 +36,7 @@ sudo apt install nasm lld qemu-system-x86 ovmf
 sudo dnf install nasm lld qemu-system-x86 edk2-ovmf
 ```
 
-Instead of Makefiles or shell scripts, the repository includes a small Odin harness in `meta/`. Run it from the repository root to compile the kernel and userspace programs, pack and sign a bootable disk image, and start QEMU:
+The build tool is an Odin program in `meta/`. Run it from the repository root to compile the kernel and userspace programs, pack and sign a bootable disk image, and start QEMU. It compiles all programs at the same time, so expect high CPU and memory use for the duration of a build:
 
 ```
 odin run meta             # compile everything and build the bootable disk image
@@ -46,7 +48,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. New samples come to your disk with each build, and nothing of yours is changed. `odin run meta -- --reset-files` starts over with a fresh disk, and deletes all that was on the old one.
+Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. Each build adds new samples to that disk and leaves your own files alone. `odin run meta -- --reset-files` replaces it with a fresh disk, deleting everything on the old one.
 
 ```
 splash
@@ -85,4 +87,4 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 
 ## License
 
-MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE).
+MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/samples/LICENSE](meta/samples/LICENSE). `lib:pdf` contains glyph names and font metrics from Adobe ([notice](userspace/lib/pdf/NOTICE.txt)), `lib:brotli` the dictionary of RFC 7932, and `net` a list of certificate authorities derived from Mozilla's (MPL 2.0).

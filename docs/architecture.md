@@ -1,6 +1,6 @@
 # Architecture
 
-This document records the current shape of Ragnarök and the trade-offs behind it. If the structure of the system changes, update this file first so the map stays honest.
+This document records the current shape of Ragnarök and the trade-offs behind it. If the structure of the system changes, update this file first.
 
 ## What We Are Trying to Build
 
@@ -23,6 +23,7 @@ Three working rules guide the kernel right now:
 | Area | Current state |
 |---|---|
 | Boot | UEFI application; exits boot services and takes over the machine |
+| Size | About 180,000 lines of Odin (December 2026): 14,000 in the kernel with its drivers, the rest in userspace and `meta/` |
 | Memory | Custom x86-64 page tables covering RAM; W^X enforced, guard pages on stacks, one boot arena carved from the largest free memory run (never freed) |
 | Devices | AMD IOMMU isolates DMA per device where present; Intel IOMMU not yet implemented |
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
@@ -122,7 +123,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `compare` | Two texts side by side, with what differs, to merge them; or two folders | |
 | `inspect` | Hex editor with the numbers at the cursor and the parts of known formats | |
 | `maps` | Map of the world, from OpenStreetMap or from tiles on the disk | Web Mercator, OSM tile usage policy |
-| `storage` | What takes the space on a disk, as a list or a map | |
+| `storage` | Disk usage as a list or a treemap | |
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
@@ -135,25 +136,25 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
 | `pdf` | Prints the text, contents, and properties of a PDF, and draws its pages | ISO 32000-1 |
 | `find` | Files below a folder by name, content, or kind | |
-| `http` | Asks a server for a page, with a method, fields, and a body | RFC 9110 |
-| `lib:vt` | The screen of a terminal, from the bytes that a program sends | ECMA-48, xterm |
-| `ssh` | Works on other machines: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
+| `http` | HTTP client with method, headers, and body | RFC 9110 |
+| `lib:vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
+| `ssh` | SSH client: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
 | `lib:ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
-| `lib:url` | Takes URLs apart, and resolves references | RFC 3986 |
-| `lib:xml` | Takes XML apart into tags and text | XML 1.0 |
-| `lib:html` | The tree of an HTML page, and what its forms send | HTML Living Standard |
-| `lib:css` | The look of each element of a page | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
-| `lib:layout` | Where everything on a page goes | CSS 2.2, Flexible Box Layout 1 |
-| `lib:page` | Draws a web page, and finds what is where on it | |
-| `lib:cookie` | Which cookies a server set, and which it gets back | RFC 6265 |
-| `lib:feed` | Turns a feed into a page | RSS 2.0, Atom (RFC 4287) |
-| `lib:wasm` | Checks and runs WebAssembly modules | WebAssembly Core 2.0 |
-| `lib:wasm/wasi` | What such a module finds around it: files, clocks, arguments | WASI preview 1 |
+| `lib:url` | URL parsing and reference resolution | RFC 3986 |
+| `lib:xml` | XML tokenizer | XML 1.0 |
+| `lib:html` | HTML parser, DOM tree, and form submission | HTML Living Standard |
+| `lib:css` | CSS parser, selector matching, and cascade | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
+| `lib:layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |
+| `lib:page` | Web page rendering and hit testing | |
+| `lib:cookie` | Cookie storage and matching | RFC 6265 |
+| `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
+| `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |
+| `lib:wasm/wasi` | WASI host functions: files, clocks, arguments | WASI preview 1 |
 | `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
-| `splash` | This machine and how it does, beside an emblem | |
-| `lib:walk` | Goes through a folder and all below it | |
-| `lib:calc` | Works out sums, and numbers as text | |
-| `lib:opener` | Which app a file is for, and starting it | |
+| `splash` | System information next to a logo | |
+| `lib:walk` | Recursive directory traversal | |
+| `lib:calc` | Expression evaluation and number formatting | |
+| `lib:opener` | File type associations and launching | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:fat` | FAT32 structures, and replacing whole folders of such a volume at once | Microsoft FAT |
@@ -178,9 +179,9 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
 | `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
 | `lib:theme` | Shared UI palettes and spacing constants | |
-| `lib:settings` | What the user has chosen, from `1:/settings.ini` | |
+| `lib:settings` | User preferences, from `1:/settings.ini` | |
 | `lib:tool` | Static registry of all tools and apps | |
-| `lib:shell` | The language of the prompt and of scripts | |
+| `lib:shell` | Shell language, for the prompt and scripts | |
 | `lib:line` | Line editor and command history | |
 | `lib:keys` | HID usage codes to characters/modifiers | HID Usage Tables |
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |

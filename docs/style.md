@@ -32,7 +32,7 @@ Optimize for scannability and coherence over mechanical consistency. Most of the
 
 ## Naming Lexicon
 
-Use the standard terms from OS literature and hardware specifications. Don't invent cute slang, and don't overload vague words (`Step`, `Place`, `Text`, `Space`, `Kind`) for unrelated concepts.
+Use the standard terms from OS literature and hardware specifications: URL, buffer, cache, error, directory, socket. This goes for comments, documentation, and messages to the user as much as for names. `Invalid URL` is better than `That is no address of a page`. Don't invent cute slang, and don't overload vague words (`Step`, `Place`, `Text`, `Space`, `Kind`) for unrelated concepts.
 
 Retired names on the left should not creep back in:
 
@@ -70,7 +70,7 @@ Retired names on the left should not creep back in:
 
 - Encode every spec-mandated struct size and field offset with `#assert`.
 - Globals may only initialize with constants; freestanding builds do not run Odin's runtime init procedures, so non-constant global initializers silently stay zero. Initialize runtime state explicitly in `init`.
-- **Verification:** The OS image itself ships no self-test commands. Before committing a change, test it as hard as the change warrants: host differential/fuzz harnesses against known-good oracles for pure libraries (`lib:json`, `lib:inflate`, `lib:pattern`, `lib:diff`, `lib:crypto`), plus booting and exercising real callers in ephemeral QEMU VMs. Don't commit throwaway scratch harnesses into the OS tree. *(Trade-off: keeping zero committed test suites keeps the repo lean, at the cost of having no automatic regression tripwire when refactoring shared libraries like `lib:ipc` or `lib:fmt`. Revisit this if regressions start costing real time.)*
+- **Verification:** The OS image itself ships no self-test commands. Before committing a change, test it as hard as the change warrants: host differential/fuzz harnesses against known-good oracles for pure libraries (`lib:json`, `lib:inflate`, `lib:pattern`, `lib:diff`, `lib:crypto`), plus booting and exercising real callers in ephemeral QEMU VMs. Don't commit throwaway scratch harnesses into the OS tree. *(Trade-off: with no committed tests, nothing catches a regression in shared libraries like `lib:ipc` or `lib:fmt` automatically, and nobody else can repeat the checks behind a commit. Revisit this if regressions start costing real time.)*
 
 ## Commits
 
