@@ -379,17 +379,29 @@ frame_paint :: proc "contextless" (d: ^Gif_Decoder, p: ^Picture, data: []u8, f: 
 		}
 		before = code
 
-		for i := count; i >= 0 && done < all; i -= 1 {
-			index := d.stack[i] if i < count else first
-			if int(index) != f.transparent && f.left + x < p.width && f.top + y < p.height {
+		d.stack[count] = first
+		for rest := count + 1; rest > 0 && done < all; { // as many at once as the row has room for
+			run := min(rest, f.width - x)
+			shown := min(run, p.width - f.left - x) if f.top + y < p.height else 0
+			if shown > 0 {
 				to := (f.top + y) * p.width + f.left + x
-				copy(p.pixels[to * 3:][:3], d.palette[index][:])
-				if p.alpha != nil {
-					p.alpha[to] = 255
+				pixels := p.pixels[to * 3:][:shown * 3]
+				indexes := d.stack[rest - shown:rest]
+				for i in 0 ..< shown {
+					index := indexes[shown - 1 - i]
+					if int(index) == f.transparent {
+						continue
+					}
+					color := d.palette[index]
+					pixels[i * 3], pixels[i * 3 + 1], pixels[i * 3 + 2] = color[0], color[1], color[2]
+					if p.alpha != nil {
+						p.alpha[to + i] = 255
+					}
 				}
 			}
-			done += 1
-			x += 1
+			rest -= run
+			done += run
+			x += run
 			if x == f.width {
 				x = 0
 				if check != nil && y & 63 == 0 {
