@@ -121,10 +121,10 @@ g_tips := [?]Tips {
 	}},
 	{"view", {
 		{"n, p", "the next picture, or the one before"},
-		{"+, -", "larger, or smaller"},
-		{"f", "all of it in the window"},
-		{"r", "turn it"},
-		{"x", "cut out a part"},
+		{"Space", "a slideshow"},
+		{"i", "all about it, with a histogram"},
+		{"[, ]", "darker, or lighter"},
+		{"x, r", "cut out a part, or turn it"},
 		{"s", "save a copy"},
 	}},
 	{"play", {

@@ -31,37 +31,50 @@ note_set :: proc "contextless" (wrong: bool, parts: ..string) {
 	g_note_text, g_note_wrong = string(g_note[:count]), wrong
 }
 
-is_changed :: proc "contextless" () -> bool {
+// Cut, turned or mirrored
+is_shaped :: proc "contextless" () -> bool {
 	return g_picture.pixels != nil && g_shape != image.shape_whole(&g_picture)
 }
 
-turn :: proc "contextless" (times: int) {
+is_changed :: proc "contextless" () -> bool {
+	return is_shaped() || g_picture.pixels != nil && g_tone != {}
+}
+
+@(private = "file")
+shape_begin :: proc "contextless" () -> bool {
 	drawing_fix()
-	if g_picture.pixels != nil {
+	glide_stop()
+	slides_stop()
+	return g_picture.pixels != nil
+}
+
+turn :: proc "contextless" (times: int) {
+	if shape_begin() {
 		for _ in 0 ..< times {
 			image.shape_turn(&g_shape)
 		}
 		g_cut = {}
+		state_add(.Shape)
 	}
 }
 
 mirror :: proc "contextless" (across: bool) {
-	drawing_fix()
-	if g_picture.pixels != nil {
+	if shape_begin() {
 		image.shape_flip(&g_shape, across)
 		g_cut = {}
+		state_add(.Shape)
 	}
 }
 
 cut_begin :: proc "contextless" () {
-	drawing_fix()
-	g_cutting, g_cut = g_picture.pixels != nil, {}
+	g_cutting, g_cut = shape_begin(), {}
 }
 
 cut_apply :: proc "contextless" () {
 	if !draw.is_empty(g_cut) {
 		image.shape_cut(&g_shape, g_cut.x, g_cut.y, g_cut.w, g_cut.h)
 		g_fitted = true
+		state_add(.Shape)
 	}
 	g_cutting, g_cut = false, {}
 }
@@ -80,41 +93,58 @@ cut_drag :: proc "contextless" (first: bool) {
 	g_cut = {min(a.x, b.x), min(a.y, b.y), abs(a.x - b.x) + 1, abs(a.y - b.y) + 1}
 }
 
-// Darkens what would go.
-cut_draw :: proc "contextless" () {
+// Darkens what would go, in this row.
+cut_draw :: proc "contextless" (row: draw.Surface, y: int) {
 	if !g_cutting {
 		return
 	}
-	target := app.g_target
 	view := draw.Rect{0, 0, g_view_width, g_view_height}
 	left, top := g_left + g_cut.x * g_zoom / ONE, g_top + g_cut.y * g_zoom / ONE
 	stays := draw.Rect{left, top, g_left + (g_cut.x + g_cut.w) * g_zoom / ONE - left, g_top + (g_cut.y + g_cut.h) * g_zoom / ONE - top}
 	shown := draw.intersect(view, {g_left, g_top, scaled(g_shape.width), scaled(g_shape.height)})
-	for y in shown.y ..< shown.y + shown.h {
-		for &pixel, i in target.pixels[y * target.pitch + shown.x:][:shown.w] {
-			if draw.is_empty(g_cut) || !draw.contains(stays, {shown.x + i, y}) {
-				pixel = pixel >> 1 & 0x7F7F7F
-			}
+	for &pixel, i in row.pixels[shown.x:][:shown.w] {
+		if draw.is_empty(g_cut) || !draw.contains(stays, {shown.x + i, y}) {
+			pixel = pixel >> 1 & 0x7F7F7F
 		}
 	}
 	if !draw.is_empty(g_cut) {
-		draw.stroke(draw.clipped(target, view), draw.inset(stays, -1), 1, theme.ACCENT)
+		draw.stroke(row, draw.inset(stays, -1), 1, theme.ACCENT)
 	}
 }
 
-// What is shown goes to the clipboard, as it was cut, turned and mirrored.
+// A row of what is to be copied or saved, as 0xAARRGGBB.
+@(private = "file")
+row_make :: proc "contextless" (y: int, into: []u32) {
+	image.shape_row(&g_picture, g_shape, y, into)
+	if g_tone == {} {
+		return
+	}
+	for &pixel in into[:g_shape.width] {
+		pixel = pixel & 0xFF000000 | u32(g_levels[pixel >> 16 & 255]) << 16 | u32(g_levels[pixel >> 8 & 255]) << 8 | u32(g_levels[pixel & 255])
+	}
+}
+
+// What is copied or saved has its colors as they were set, also if the user is just looking at the others.
+@(private = "file")
+colors_set :: proc "contextless" () {
+	g_plain = false
+	levels_make()
+}
+
+// What is shown goes to the clipboard, as it was cut, turned and mirrored, and in its colors.
 picture_copy :: proc "contextless" () {
 	drawing_fix()
 	if g_picture.pixels == nil {
 		return
 	}
+	colors_set()
 	pixels := app.image_begin(g_shape.width, g_shape.height)
 	if pixels == nil {
 		note_set(true, "Not copied: it has more than two million pixels")
 		return
 	}
 	for y in 0 ..< g_shape.height {
-		image.shape_row(&g_picture, g_shape, y, pixels[y * g_shape.width:][:g_shape.width])
+		row_make(y, pixels[y * g_shape.width:][:g_shape.width])
 	}
 	app.image_copy()
 	note_set(false, "Copied the picture")
@@ -148,6 +178,9 @@ picture_paste :: proc "contextless" () {
 	}
 	g_error, g_refused, g_fitted, g_copied, g_cutting, g_pasted = nil, "", true, false, false, true
 	g_shape = image.shape_whole(p)
+	g_glide, g_slides = {}, false
+	states_begin()
+	info_forget()
 }
 
 // Under the next free name like it, never its own.
@@ -184,7 +217,7 @@ copy_save :: proc "contextless" () {
 			continue
 		}
 		if error == .Not_Found {
-			error = image.save(g_beside, whole, &g_picture, g_shape, QUALITY if g_picture.is_jpeg else 0)
+			error = picture_save(g_beside, whole)
 		}
 		if error != .None {
 			note_set(true, "Not saved: ", ipc.fs_error_text(error))
@@ -194,4 +227,43 @@ copy_save :: proc "contextless" () {
 		return
 	}
 	note_set(true, "Not saved: there are too many copies")
+}
+
+// As image.save, but in the colors that were set.
+@(private = "file")
+picture_save :: proc "contextless" (files: ^ipc.Files, path: string) -> ipc.Fs_Error {
+	Work :: struct {
+		encoder: struct #raw_union {
+			png:  image.Encoder,
+			jpeg: image.Jpeg_Encoder,
+		},
+		save:    ipc.Save,
+		row:     [image.SIDE_MOST]u32,
+	}
+	put :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
+		return ipc.save_put((^ipc.Save)(user_ptr), bytes)
+	}
+	colors_set()
+	w := (^Work)(ipc.memory_new(size_of(Work)))
+	defer ipc.memory_free(([^]u8)(w), size_of(Work))
+	ipc.save_begin(&w.save, files, path) or_return
+	png, jpeg := &w.encoder.png, &w.encoder.jpeg
+	if g_picture.is_jpeg {
+		image.jpeg_begin(jpeg, g_shape.width, g_shape.height, QUALITY, put, &w.save)
+	} else {
+		image.png_begin(png, g_shape.width, g_shape.height, put, &w.save, alpha = g_picture.alpha != nil)
+	}
+	for y in 0 ..< g_shape.height {
+		row_make(y, w.row[:])
+		if g_picture.is_jpeg {
+			image.jpeg_row(jpeg, w.row[:g_shape.width])
+		} else {
+			image.png_row(png, w.row[:g_shape.width])
+		}
+	}
+	if !(image.jpeg_end(jpeg) if g_picture.is_jpeg else image.png_end(png)) {
+		ipc.save_forget(&w.save)
+		return w.save.error if w.save.error != .None else .Broken
+	}
+	return ipc.save_keep(&w.save)
 }

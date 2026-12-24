@@ -48,6 +48,7 @@ drawing_make :: proc "contextless" (size: [2]int) {
 		image.drop(&g_picture)
 		g_picture, g_drawing_error = svg.picture(g_drawing, size.x, size.y, loading_check)
 		g_shape = image.shape_whole(&g_picture)
+		info_forget()
 		if g_picture.pixels == nil {
 			g_refused = svg.error_text(g_drawing_error)
 		}
@@ -68,7 +69,7 @@ drawing_fix :: proc "contextless" () {
 
 // Draws it if it is not there in the size that it has to have now.
 drawing_follow :: proc "contextless" () {
-	if g_fixed && !g_cutting && !is_changed() { // as it was
+	if g_fixed && !g_cutting && !is_shaped() { // as it was
 		g_scale *= f64(g_zoom) / ONE
 		g_fixed = false
 	}
