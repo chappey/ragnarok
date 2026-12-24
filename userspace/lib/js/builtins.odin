@@ -134,6 +134,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	array_setup(vm) or_return
 	string_setup(vm) or_return
 	number_setup(vm) or_return
+	map_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
 	vm.temps_count = 0
 	return true
