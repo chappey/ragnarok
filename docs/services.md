@@ -1090,3 +1090,10 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **70.11 How it runs:** The text itself is what runs: there is no tree, a loop reads its lines again on each turn, and the first check is the same code with nothing happening. *(Trade-off: a long loop costs more than with a tree. What it starts costs far more.)*
 - **70.12 Limits:** 128 KiB of scripts at a time, 256 KiB each for all values, for words, and for what `$(...)` takes, 256 variables, 64 procedures, and 120 levels within each other, which is about 24 procedures that call each other.
 - **70.13 Left out:** Jobs in the background, wildcards for the words of `for` (use `$(find ...)`), arrays, fractions, and signals.
+
+## 71 A System on a USB Stick: `meta -- usb`
+
+- **71.1 What it makes:** `build/usb.img`, one disk with both volumes: 64 MiB of FAT32 that the firmware starts from, signed like any other (21), and 256 MiB of exFAT for files, with the samples. It is written to a stick as it is.
+- **71.2 On the volume for files:** `.ragnarok/puppet.key`, 32 random bytes that `meta` keeps as `build/puppet.key`, and `wifi.ini` if a wireless network was given. *(Trade-off: whoever has the stick has both. The key is made once, not for each stick, so that one computer can drive all of its machines.)*
+- **71.3 Firmware:** What a wireless card needs is copied from `build/firmware/` to `FIRMWARE/IWL8265.UCODE` on the first volume and signed with the rest. It is not ours, so it is never in the repository.
+- **71.4 The disks inside:** They are left alone (Drivers 8.7).

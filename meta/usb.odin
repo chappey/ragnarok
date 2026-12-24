@@ -1,0 +1,104 @@
+package meta
+
+import "core:crypto"
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:strings"
+
+// An image for a USB stick, with both volumes on one disk. What is secret goes to the volume for files: the key that
+// lets this computer drive the machine over the network, and how to get into a wireless network.
+// Services 71
+
+USB_IMAGE   :: "build/usb.img"
+PUPPET_NAME :: "puppet.key" // kept by `meta -- clean`
+PUPPET_FILE :: "build/" + PUPPET_NAME
+PUPPET_BYTES :: 32
+FIRMWARE_FILE :: "build/firmware/iwlwifi-8265-36.ucode"
+
+usb_image_make :: proc(args: []string) {
+	ssid, pass, firmware: string
+	for arg in args {
+		name, value := option_split(arg)
+		switch name {
+		case "--wifi-ssid": ssid = value
+		case "--wifi-pass": pass = value
+		case "--firmware":  firmware = value
+		case:               fail("unknown option '%s'\n%s", name, USAGE)
+		}
+	}
+	if pass != "" && ssid == "" {
+		fail("--wifi-pass needs --wifi-ssid")
+	}
+
+	drivers: []Node
+	if path := firmware if firmware != "" else FIRMWARE_FILE; firmware != "" || os.exists(path) {
+		drivers = slice.clone([]Node{{name = "IWL8265.UCODE", data = read_file(path)}})
+	}
+
+	hidden: [dynamic]Node
+	append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
+	files: [dynamic]Node
+	append(&files, ..samples_tree())
+	append(&files, Node{name = ".ragnarok", children = hidden[:]})
+	if ssid != "" {
+		append(&files, Node{name = "wifi.ini", data = wifi_settings(ssid, pass)})
+	}
+
+	key, stays := key_open()
+	build_kernel()
+	img := make([]u8, USB_SIZE)
+	system: Partition = {type = GUID_ESP, label = LABEL, number = 5, size = IMAGE_SIZE}
+	own: Partition = {type = GUID_OURS, label = "FILES", number = 6}
+	write_gpt(img, {&system, &own}, 6)
+	fat_volume_make(system, system_tree(&key, stays, drivers))
+	exfat_volume_make(own, files[:])
+	write_file(USB_IMAGE, img)
+
+	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick", USB_IMAGE)
+	if drivers == nil {
+		fmt.println("There is no firmware for a wireless card in it")
+	}
+	if ssid != "" {
+		fmt.println("The passphrase of the network is in it, readable for whoever has the stick")
+	}
+}
+
+// The secret that a machine and this computer share.
+puppet_key :: proc(make := false, path := PUPPET_FILE) -> []u8 {
+	if make && !os.exists(path) {
+		key: [PUPPET_BYTES]u8
+		crypto.rand_bytes(key[:])
+		f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
+		if err != nil {
+			fail("cannot make %s: %v", path, err)
+		}
+		n, write_err := os.write(f, key[:])
+		os.close(f)
+		if write_err != nil || n != len(key) {
+			fail("cannot write %s: %v", path, write_err)
+		}
+	}
+	key := read_file(path)
+	if len(key) != PUPPET_BYTES {
+		fail("%s is not a key", path)
+	}
+	return key
+}
+
+// As lib:ini reads it: one line each, and spaces around a value do not count.
+@(private = "file")
+wifi_settings :: proc(ssid, pass: string) -> []u8 {
+	for value in ([]string{ssid, pass}) {
+		if strings.trim_space(value) != value || strings.contains_any(value, "\r\n") {
+			fail("a name or a passphrase with spaces around it, or line breaks, cannot be used")
+		}
+	}
+	if len(ssid) > 32 { // IEEE Std 802.11-2020, 9.4.2.2
+		fail("the name of a wireless network has at most 32 bytes")
+	}
+	if pass != "" && (len(pass) < 8 || len(pass) > 63) { // IEEE Std 802.11-2020, Annex J
+		fail("a passphrase has 8 to 63 characters")
+	}
+	return transmute([]u8)fmt.tprintf("# The wireless network that the machine connects to when it starts\n[network]\nssid = %s\npassphrase = %s\n", ssid, pass)
+}

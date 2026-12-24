@@ -4,9 +4,10 @@ import "core:fmt"
 import "core:hash"
 import "core:strings"
 
-// Writes a GPT disk image holding one FAT32 partition, entirely in memory.
+// Writes GPT disk images and FAT32 volumes, entirely in memory.
 
 IMAGE_SIZE :: 64 * 1024 * 1024 // FAT32 needs at least 65,525 clusters
+USB_SIZE   :: 1024 * 1024 + IMAGE_SIZE + FILES_SIZE + 1024 * 1024 // both volumes, with room for the tables
 LABEL      :: "RAGNAROK"
 SECTOR     :: 512
 PART_START :: 2048 // 1 MiB alignment
@@ -36,7 +37,14 @@ put :: proc(b: []u8, off: int, v: $T) {
 // Microsoft FAT 1.03, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
 write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
-	part := write_gpt(img, GUID_ESP, LABEL, 1)
+	system: Partition = {type = GUID_ESP, label = LABEL, number = 1}
+	write_gpt(img, {&system}, 1)
+	fat_volume_make(system, root)
+	write_file(path, img)
+}
+
+fat_volume_make :: proc(p: Partition, root: []Node) {
+	part := p.bytes
 	sectors := len(part) / SECTOR
 	fat_sectors := (sectors - RESERVED) / 128 + 1 // one-sector clusters, 4 bytes each
 	data_start := RESERVED + 2 * fat_sectors
@@ -62,7 +70,7 @@ write_image :: proc(path: string, root: []Node) {
 	bs[21] = 0xF8
 	put(bs, 24, u16(63))
 	put(bs, 26, u16(255))
-	put(bs, 28, u32(PART_START))
+	put(bs, 28, u32(p.start))
 	put(bs, 32, u32(sectors))
 	put(bs, 36, u32(fat_sectors))
 	put(bs, 44, u32(2)) // root cluster
@@ -82,13 +90,20 @@ write_image :: proc(path: string, root: []Node) {
 	put(info, 492, vol.next_cluster)
 	put(info, 508, u32(0xAA55_0000))
 	copy(part[6 * SECTOR:], part[:2 * SECTOR])
-
-	write_file(path, img)
 }
 
-// Makes one partition of all there is between the two tables, and returns its bytes. `number` makes its
-// GUIDs differ from those of other disks.
-write_gpt :: proc(img: []u8, type: [16]u8, label: string, number: u8) -> (part: []u8) {
+Partition :: struct {
+	type:   [16]u8,
+	label:  string,
+	number: u8, // makes its GUID differ from those of others
+	size:   int, // in bytes; 0 for all that is left
+	// By write_gpt
+	start:  int, // sectors
+	bytes:  []u8,
+}
+
+// Puts partitions one after the other between the two tables, and says where. `number` is of the disk.
+write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
 	total := len(img) / SECTOR
 	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
 
@@ -105,12 +120,23 @@ write_gpt :: proc(img: []u8, type: [16]u8, label: string, number: u8) -> (part: 
 
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
 	entries := img[2 * SECTOR:][:GPT_ENTRIES_SECTORS * SECTOR]
-	put(entries, 0, type)
-	put(entries, 16, guid)
-	put(entries, 32, u64(PART_START))
-	put(entries, 40, u64(part_end))
-	for c, i in label {
-		entries[56 + i * 2] = u8(c)
+	at := PART_START
+	for p, row in partitions {
+		last := at + p.size / SECTOR - 1 if p.size != 0 else part_end
+		if last > part_end {
+			fail("the partitions are larger than the disk")
+		}
+		entry := entries[row * 128:][:128]
+		guid[0] = p.number
+		put(entry, 0, p.type)
+		put(entry, 16, guid)
+		put(entry, 32, u64(at))
+		put(entry, 40, u64(last))
+		for c, i in p.label {
+			entry[56 + i * 2] = u8(c)
+		}
+		p.start, p.bytes = at, img[at * SECTOR:(last + 1) * SECTOR]
+		at = last + 1
 	}
 	guid[0] = number + 1
 	copy(img[(total - 1 - GPT_ENTRIES_SECTORS) * SECTOR:], entries)
@@ -134,7 +160,6 @@ write_gpt :: proc(img: []u8, type: [16]u8, label: string, number: u8) -> (part: 
 	}
 	header(img, 1, total - 1, 2, part_end, guid, entries)
 	header(img, total - 1, 1, total - 1 - GPT_ENTRIES_SECTORS, part_end, guid, entries)
-	return img[PART_START * SECTOR:(part_end + 1) * SECTOR]
 }
 
 // Reserves a cluster chain and returns its first cluster and contents.

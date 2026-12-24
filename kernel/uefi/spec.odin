@@ -29,6 +29,27 @@ LOADED_IMAGE_PROTOCOL_GUID :: GUID{
 	{0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B},
 }
 
+// https://uefi.org/specs/UEFI/2.11/10_Protocols_Device_Path_Protocol.html#efi-device-path-protocol
+DEVICE_PATH_PROTOCOL_GUID :: GUID{
+	0x09576E91, 0x6D3F, 0x11D2,
+	{0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B},
+}
+
+// One step on the way to a device; its data follows.
+// https://uefi.org/specs/UEFI/2.11/10_Protocols_Device_Path_Protocol.html#generic-device-path-node-structure
+Path_Node :: struct {
+	type, subtype: u8,
+	length:        [2]u8, // of all of it, low byte first
+}
+#assert(size_of(Path_Node) == 4)
+
+PATH_END       :: u8(0x7F)
+PATH_MESSAGING :: u8(3)
+// https://uefi.org/specs/UEFI/2.11/10_Protocols_Device_Path_Protocol.html#usb-device-paths and the two after it
+PATH_USB       :: u8(5)
+PATH_USB_CLASS :: u8(15)
+PATH_USB_WWID  :: u8(16)
+
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#industry-standard-configuration-tables
 ACPI_20_TABLE_GUID :: GUID{
 	0x8868E871, 0xE4F1, 0x11D3,

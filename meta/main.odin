@@ -44,6 +44,12 @@ HEADLESS :: []string{
 
 USAGE :: `Commands:
   build      build the kernel and a bootable disk image (the default)
+  usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
+             disk for files, and a machine that starts from it leaves its own disks alone
+    --wifi-ssid=<name> --wifi-pass=<passphrase>
+                    the wireless network to connect to
+    --firmware=<path>
+                    of the wireless card, if it is not at build/firmware/iwlwifi-8265-36.ucode
   app <dir>  build the program in a folder, as build/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
@@ -64,7 +70,7 @@ USAGE :: `Commands:
   sym        print the kernel symbol map
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
   roots <f>  remake the list of trusted authorities from a PEM bundle
-  clean      delete all in build/ but the signing key and files.img
+  clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
 `
@@ -90,6 +96,8 @@ main :: proc() {
 		}
 	case "--reset-files":
 		files_image_reset()
+	case "usb":
+		usb_image_make(rest)
 	case "app":
 		app_build(argument)
 	case "run":
@@ -369,6 +377,18 @@ write_file :: proc(path: string, data: []u8) {
 
 build_image :: proc(key: ^Signing_Key, stays: bool) {
 	began := time.tick_now()
+	// Under another name first, so that nobody ever finds half of one.
+	NEW :: SYSTEM_IMAGE + ".new"
+	write_image(NEW, system_tree(key, stays, nil))
+	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
+		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
+	}
+	fmt.printfln("Signed and packed %s in %.1f s", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
+}
+
+// All files of the volume that the machine starts from, with their signed list. `firmware` is for devices that
+// have none of their own, or nil.
+system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node {
 	programs: [dynamic]Node
 	names := PROGRAMS
 	for name in names[EMBEDDED:] {
@@ -396,26 +416,21 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 	videos := []Node{
 		{name = "VALHALLA.MKV", data = read_file("meta/samples/valhalla.mkv")},
 	}
-	list := manifest_make(key, stays, {
-		{name = "PROGRAMS", children = programs[:]},
-		{name = "WALLPAPERS", children = wallpapers},
-		{name = "MUSIC", children = music},
-		{name = "VIDEOS", children = videos},
-	})
-	append(&programs, Node{name = "MANIFEST", data = list})
-	// Under another name first, so that nobody ever finds half of one.
-	NEW :: SYSTEM_IMAGE + ".new"
-	write_image(NEW, {
-		{name = "EFI", children = {{name = "BOOT", children = {{name = "BOOTX64.EFI", data = read_file(EFI)}}}}},
-		{name = "PROGRAMS", children = programs[:]},
-		{name = "WALLPAPERS", children = wallpapers},
-		{name = "MUSIC", children = music},
-		{name = "VIDEOS", children = videos},
-	})
-	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
-		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
+	tree: [dynamic]Node
+	append(&tree,
+		Node{name = "PROGRAMS", children = programs[:]},
+		Node{name = "WALLPAPERS", children = slice.clone(wallpapers)},
+		Node{name = "MUSIC", children = slice.clone(music)},
+		Node{name = "VIDEOS", children = slice.clone(videos)},
+	)
+	if firmware != nil {
+		append(&tree, Node{name = "FIRMWARE", children = firmware})
 	}
-	fmt.printfln("Signed and packed %s in %.1f s", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
+	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, stays, tree[:])})
+	tree[0].children = programs[:]
+	boot := slice.clone([]Node{{name = "BOOTX64.EFI", data = read_file(EFI)}})
+	append(&tree, Node{name = "EFI", children = slice.clone([]Node{{name = "BOOT", children = boot}})})
+	return tree[:]
 }
 
 // Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
@@ -604,7 +619,7 @@ sym_dump :: proc() {
 clean :: proc() {
 	files, err := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
+		if err == nil && file.name != KEY_NAME && file.name != PUPPET_NAME && file.name != "firmware" && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
 			err = os.remove_all(file.fullpath)
 		}
 	}

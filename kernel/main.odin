@@ -111,7 +111,13 @@ kernel_main :: proc "c" () -> ! {
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
 
-	nvme.init()
+	// A system on a stick is a guest: the disks inside belong to another one, so their controller is not even
+	// started. Drivers 8.7
+	if g_image.medium == .Other {
+		nvme.init()
+	} else {
+		log.line("INFO", "NVMe: left alone, as the machine did not start from a disk of its own")
+	}
 	input.init(&g_console_wake)
 	xhci.init()
 	usb.start()

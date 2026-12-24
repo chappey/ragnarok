@@ -90,7 +90,22 @@ files_image_make :: proc(path: string) {
 		return
 	}
 	img := make([]u8, FILES_SIZE)
-	part := write_gpt(img, GUID_OURS, "FILES", 3)
+	files: Partition = {type = GUID_OURS, label = "FILES", number = 3}
+	write_gpt(img, {&files}, 3)
+	exfat_volume_make(files, samples_tree())
+	// Whole or not at all, as others may be waiting to start from it.
+	new := fmt.tprintf("%s.%d", path, os.get_pid())
+	write_file(new, img)
+	if err := os.rename(new, path); err != nil {
+		os.remove(new)
+		if !os.exists(path) {
+			fail("cannot make %s: %v", path, err)
+		}
+	}
+}
+
+exfat_volume_make :: proc(p: Partition, nodes: []Node) {
+	part := p.bytes
 	sectors := len(part) / SECTOR
 	fat_sectors := sectors >> CLUSTER_SHIFT / 128 + 1
 	heap := (FAT_OFFSET + fat_sectors + 7) &~ 7
@@ -122,11 +137,11 @@ files_image_make :: proc(path: string) {
 	put(root, 32 + 24, u64(len(upcase)))
 
 	v := Files_Volume{bitmap = part[heap * SECTOR:][:bitmap_bytes], heap = part[heap * SECTOR:], next = used, clusters = clusters}
-	entries_put(&v, root[2 * 32:CLUSTER], samples_tree())
+	entries_put(&v, root[2 * 32:CLUSTER], nodes)
 
 	b := part[:12 * SECTOR]
 	copy(b, "\xEB\x76\x90EXFAT   ")
-	put(b, 64, u64(PART_START))
+	put(b, 64, u64(p.start))
 	put(b, 72, u64(sectors))
 	put(b, 80, u32(FAT_OFFSET))
 	put(b, 84, u32(fat_sectors))
@@ -147,15 +162,6 @@ files_image_make :: proc(path: string) {
 		put(b, 11 * SECTOR + i * 4, sum)
 	}
 	copy(part[12 * SECTOR:], b)
-	// Whole or not at all, as others may be waiting to start from it.
-	new := fmt.tprintf("%s.%d", path, os.get_pid())
-	write_file(new, img)
-	if err := os.rename(new, path); err != nil {
-		os.remove(new)
-		if !os.exists(path) {
-			fail("cannot make %s: %v", path, err)
-		}
-	}
 }
 
 Files_Volume :: struct {
