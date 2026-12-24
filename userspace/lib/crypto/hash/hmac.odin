@@ -2,9 +2,15 @@
 // HMAC and HKDF over SHA-256 and SHA-384. Services 11.2
 package lib_crypto_hash
 
+import "../secret"
+
 Kind :: enum u8 {Sha256, Sha384}
 
 DIGEST_BYTES_MOST :: 48
+
+// What `stack_wipe` has to reach below what is done with a key: the hashes of the key, and the words of the last block
+@(private)
+STACK_BYTES :: 4096
 
 digest_bytes :: proc "contextless" (kind: Kind) -> int {
 	return 32 if kind == .Sha256 else 48
@@ -52,6 +58,7 @@ sha2_bytes :: proc "contextless" (h: ^Sha2($Word)) -> int {
 @(private)
 hmac_begin :: proc "contextless" (m: ^Hmac($Word), key: []u8) {
 	pad: [16 * size_of(Word)]u8
+	defer secret.wipe(&pad)
 	if len(key) > len(pad) {
 		h: Sha2(Word)
 		sha2_begin(&h)
@@ -81,7 +88,7 @@ hmac_end :: proc "contextless" (m: ^Hmac($Word), digest: ^[DIGEST_BYTES_MOST]u8)
 }
 
 hmac :: proc "contextless" (kind: Kind, key, data: []u8) -> (digest: [DIGEST_BYTES_MOST]u8) {
-	one :: proc "contextless" ($Word: typeid, key, data: []u8, digest: ^[DIGEST_BYTES_MOST]u8) {
+	one :: #force_no_inline proc "contextless" ($Word: typeid, key, data: []u8, digest: ^[DIGEST_BYTES_MOST]u8) {
 		m: Hmac(Word)
 		hmac_begin(&m, key)
 		sha2_add(&m.inner, data)
@@ -91,6 +98,7 @@ hmac :: proc "contextless" (kind: Kind, key, data: []u8) -> (digest: [DIGEST_BYT
 	case .Sha256: one(u32, key, data, &digest)
 	case .Sha384: one(u64, key, data, &digest)
 	}
+	secret.stack_wipe(STACK_BYTES)
 	return
 }
 
@@ -101,7 +109,7 @@ hkdf_extract :: proc "contextless" (kind: Kind, salt, secret: []u8) -> [DIGEST_B
 
 // RFC 5869, section 2.3. False if `out` is longer than 255 hashes, the most there is.
 hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
-	expand :: proc "contextless" ($Word: typeid, key, info, out: []u8) {
+	expand :: #force_no_inline proc "contextless" ($Word: typeid, key, info, out: []u8) {
 		keyed: Hmac(Word)
 		hmac_begin(&keyed, key)
 		bytes := sha2_bytes(&keyed.inner)
@@ -125,5 +133,6 @@ hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
 	case .Sha256: expand(u32, key, info, out)
 	case .Sha384: expand(u64, key, info, out)
 	}
+	secret.stack_wipe(STACK_BYTES)
 	return true
 }

@@ -2,6 +2,7 @@
 package cipher
 
 import "base:intrinsics"
+import "../secret"
 
 Lanes :: #simd[4]u32
 
@@ -56,9 +57,14 @@ chacha_blocks :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8) 
 
 // RFC 8439, section 2.4
 chacha_xor :: proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8, data: []u8) {
-	data := data
-	for counter := counter; len(data) > 0; counter += 4 {
-		stream := chacha_blocks(key, counter, nonce)
-		data = stream_xor(data, ([^]u8)(&stream)[:size_of(stream)])
+	xor(key, counter, nonce, data)
+	secret.stack_wipe(STACK_BYTES)
+
+	xor :: #force_no_inline proc "contextless" (key: ^[8]u32, counter: u32, nonce: [12]u8, data: []u8) {
+		data := data
+		for counter := counter; len(data) > 0; counter += 4 {
+			stream := chacha_blocks(key, counter, nonce)
+			data = stream_xor(data, ([^]u8)(&stream)[:size_of(stream)])
+		}
 	}
 }

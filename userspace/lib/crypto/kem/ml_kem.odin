@@ -7,6 +7,7 @@ nothing there. Services 25
 package kem
 
 import "base:intrinsics"
+import "../secret"
 
 // FIPS 203, 8, table 2
 @(private)
@@ -34,8 +35,7 @@ Poly :: [256]u16 // each below Q
 @(private)
 Vector :: [K]Poly
 
-// In one place, so that one call wipes it. Seeds, messages and hash states on the stack are not wiped, though
-// FIPS 203, 3.3 asks for it: `net` keeps the secrets that come of them for as long as the connection.
+// In one place, so that one call wipes it.
 @(private)
 g_work: struct {
 	s, e, t: Vector,
@@ -43,16 +43,27 @@ g_work: struct {
 	again:   Ciphertext,
 }
 
+// What `stack_wipe` has to reach below the three operations: seeds, messages, and the states of hashes
 @(private)
-work_wipe :: proc "contextless" () {
-	intrinsics.mem_zero_volatile(&g_work, size_of(g_work))
+STACK_BYTES :: 4096
+
+// FIPS 203, 3.3: of what was worked out on the way nothing may stay.
+@(private)
+traces_wipe :: proc "contextless" () {
+	secret.wipe(&g_work)
+	secret.stack_wipe(STACK_BYTES)
 }
 
 // -- The three operations --
 
 // Makes a pair of keys. The caller brings the random bytes. FIPS 203, algorithms 16 and 19
 key_make :: proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Private_Key) {
-	defer work_wipe()
+	key_make_from(d, z, public, private)
+	traces_wipe()
+}
+
+@(private)
+key_make_from :: #force_no_inline proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Private_Key) {
 	d, z, w := d, z, &g_work
 	seeds := hash_512(d[:], {K}) // for the matrix, and for the secrets. Algorithm 13
 	rho, sigma := seeds[:32], seeds[32:]
@@ -81,16 +92,22 @@ key_make :: proc "contextless" (d, z: [32]u8, public: ^Public_Key, private: ^Pri
 // Makes a secret, and what tells it to the holder of the private key. The caller brings the random bytes.
 // Not ok if that is no public key. FIPS 203, 7.2 and algorithm 17
 encapsulate :: proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphertext) -> (shared: [32]u8, ok: bool) {
-	defer work_wipe()
+	ok = encapsulate_to(public, m, ciphertext, &shared)
+	traces_wipe()
+	return
+}
+
+@(private)
+encapsulate_to :: #force_no_inline proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphertext, shared: ^[32]u8) -> bool {
 	if len(public) != PUBLIC_KEY_BYTES {
-		return
+		return false
 	}
 	for i in 0 ..< K { // each number has to be below Q, so that there is one way to write it
 		same: [384]u8
 		decode(public[384 * i:][:384], 12, &g_work.one)
 		encode(&g_work.one, 12, same[:])
 		if string(same[:]) != string(public[384 * i:][:384]) {
-			return
+			return false
 		}
 	}
 	m := m
@@ -98,7 +115,7 @@ encapsulate :: proc "contextless" (public: []u8, m: [32]u8, ciphertext: ^Ciphert
 	keys := hash_512(m[:], digest[:])
 	encrypt(public, m[:], keys[32:], ciphertext)
 	copy(shared[:], keys[:32])
-	return shared, true
+	return true
 }
 
 /*
@@ -107,14 +124,20 @@ damaged. One that was made up is no error: it gives a secret that nobody else kn
 learns nothing. FIPS 203, 7.3 and algorithm 18
 */
 decapsulate :: proc "contextless" (private: ^Private_Key, ciphertext: []u8) -> (shared: [32]u8, ok: bool) {
-	defer work_wipe()
+	ok = decapsulate_to(private, ciphertext, &shared)
+	traces_wipe()
+	return
+}
+
+@(private)
+decapsulate_to :: #force_no_inline proc "contextless" (private: ^Private_Key, ciphertext: []u8, shared: ^[32]u8) -> bool {
 	if len(ciphertext) != CIPHERTEXT_BYTES {
-		return
+		return false
 	}
 	public := private[384 * K:][:PUBLIC_KEY_BYTES]
 	digest, z := private[768 * K + 32:][:32], private[768 * K + 64:][:32]
-	if sum := hash_256(public); string(sum[:]) != string(digest) {
-		return
+	if sum := hash_256(public); string(sum[:]) != string(digest) { // both are public
+		return false
 	}
 	m := decrypt(private[:384 * K], ciphertext)
 	keys := hash_512(m[:], digest)
@@ -134,7 +157,7 @@ decapsulate :: proc "contextless" (private: ^Private_Key, ciphertext: []u8) -> (
 	for &b, i in shared {
 		b = rejected[i] ~ (good & (keys[i] ~ rejected[i]))
 	}
-	return shared, true
+	return true
 }
 
 // -- Encryption below them. FIPS 203, 5 --

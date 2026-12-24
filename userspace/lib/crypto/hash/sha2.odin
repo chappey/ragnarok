@@ -4,6 +4,7 @@
 package lib_crypto_hash
 
 import "base:intrinsics"
+import "../secret"
 
 // SHA-256 works on words of 32 bits, SHA-384 on words of 64. All else is shared.
 Sha2 :: struct($Word: typeid) {
@@ -48,7 +49,7 @@ sha384_add :: proc "contextless" (h: ^Sha384, data: []u8) {
 	sha2_add(h, data)
 }
 
-// The hash is spent afterwards: begin again, or end a copy to go on with this one.
+// The hash is spent afterwards, and nothing is left in it: begin again, or end a copy to go on with this one.
 sha256_end :: proc "contextless" (h: ^Sha256) -> (digest: [32]u8) {
 	sha2_end(h, digest[:])
 	return
@@ -103,6 +104,7 @@ sha2_end :: proc "contextless" (h: ^Sha2($Word), digest: []u8) {
 	for i in 0 ..< len(digest) / size_of(Word) {
 		intrinsics.unaligned_store((^Word)(&digest[i * size_of(Word)]), intrinsics.byte_swap(h.state[i]))
 	}
+	secret.wipe(h)
 }
 
 rotate_right :: #force_inline proc "contextless" (x: $Word, count: uint) -> Word {

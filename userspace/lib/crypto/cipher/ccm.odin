@@ -4,6 +4,7 @@
 package cipher
 
 import "base:intrinsics"
+import "../secret"
 
 // Intel SDM Vol. 1, 12.13 "Intel AES-NI Overview"
 @(private = "file", default_calling_convention = "none")
@@ -36,7 +37,7 @@ ccm_open :: proc "contextless" (k: ^Key, nonce: [13]u8, extra, data: []u8, tag: 
 	}
 	tag := tag
 	ccm_xor(k, nonce, data, &tag)
-	return transmute(u64)ccm_tag(k, nonce, extra, data) ~ transmute(u64)tag == 0
+	return secret.equal(ccm_tag(k, nonce, extra, data), tag)
 }
 
 // The CBC-MAC of the plaintext. SP 800-38C, 6.1 and A.2
@@ -48,6 +49,7 @@ ccm_tag :: proc "contextless" (k: ^Key, nonce: [13]u8, extra, data: []u8) -> [8]
 	copy(first[1:], nonce[:])
 	first[14], first[15] = u8(len(data) >> 8), u8(len(data))
 	x := [1]Block{transmute(Block)first}
+	defer secret.wipe(&x)
 	aes_encrypt(k, &x)
 	if len(extra) > 0 {
 		padded: [48]u8
@@ -82,6 +84,7 @@ ccm_xor :: proc "contextless" (k: ^Key, nonce: [13]u8, data: []u8, tag: ^[8]u8) 
 	copy(counter[1:], nonce[:])
 	number := 0
 	blocks: [4]Block
+	defer secret.wipe(&blocks)
 	next :: proc "contextless" (k: ^Key, counter: ^[16]u8, number: ^int, blocks: ^[4]Block) {
 		for &block in blocks {
 			counter[14], counter[15] = u8(number^ >> 8), u8(number^)
@@ -107,7 +110,9 @@ key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) 
 	if len(data) % 8 != 0 || n < 2 {
 		return
 	}
-	inverse := key_inverse(k)
+	inverse: [ROUND_KEYS_MOST]Block
+	defer secret.wipe(&inverse)
+	key_inverse(k, &inverse)
 	a := intrinsics.unaligned_load((^u64)(&data[0]))
 	for j := 5; j >= 0; j -= 1 {
 		for i := n; i >= 1; i -= 1 {
@@ -127,12 +132,11 @@ key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) 
 
 // The round keys of the equivalent inverse cipher. FIPS 197, 5.3.5
 @(private = "file", enable_target_feature = "aes")
-key_inverse :: proc "contextless" (k: ^Key) -> (rounds: [ROUND_KEYS_MOST]Block) {
+key_inverse :: proc "contextless" (k: ^Key, rounds: ^[ROUND_KEYS_MOST]Block) {
 	rounds[0], rounds[k.last] = k.rounds[k.last], k.rounds[0]
 	for i in 1 ..< k.last {
 		rounds[i] = aesimc(k.rounds[k.last - i])
 	}
-	return
 }
 
 @(private = "file", enable_target_feature = "aes")

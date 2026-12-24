@@ -4,6 +4,12 @@ value of the field. Services 13.1
 */
 package curve
 
+import "../secret"
+
+// What `stack_wipe` has to reach below what is done with a secret number: the ladder, or signing
+@(private)
+STACK_BYTES :: 4096
+
 // A number modulo p = 2^255 - 19 is five limbs of 51 bits. A limb may run a little over until the
 // number is stored, and fe_mul takes limbs below 2^53.
 Fe :: [5]u64
@@ -14,6 +20,7 @@ A24 :: 121665 // RFC 7748, 5
 // RFC 7748, 5 and 6.1: false if the result is all zeroes, as for a point of small order.
 x25519 :: proc "contextless" (scalar, point: [32]u8) -> (shared: [32]u8, ok: bool) {
 	shared = x25519_ladder(scalar, point)
+	secret.stack_wipe(STACK_BYTES)
 	folded: u8
 	for b in shared {
 		folded |= b
@@ -23,12 +30,14 @@ x25519 :: proc "contextless" (scalar, point: [32]u8) -> (shared: [32]u8, ok: boo
 
 // RFC 7748, 6.1
 x25519_public :: proc "contextless" (scalar: [32]u8) -> [32]u8 {
+	defer secret.stack_wipe(STACK_BYTES)
 	return x25519_ladder(scalar, {0 = 9})
 }
 
 // RFC 7748, 5
-x25519_ladder :: proc "contextless" (scalar, point: [32]u8) -> [32]u8 {
+x25519_ladder :: #force_no_inline proc "contextless" (scalar, point: [32]u8) -> [32]u8 {
 	k := scalar
+	defer secret.wipe(&k)
 	k[0] &= 248
 	k[31] = k[31] & 127 | 64
 	x1 := fe_load(point)

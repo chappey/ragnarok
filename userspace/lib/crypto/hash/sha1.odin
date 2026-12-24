@@ -4,6 +4,7 @@
 package lib_crypto_hash
 
 import "base:intrinsics"
+import "../secret"
 
 SHA1_BYTES :: 20
 
@@ -36,7 +37,7 @@ sha1_add :: proc "contextless" (h: ^Sha1, data: []u8) {
 	copy(h.block[:], data)
 }
 
-// The hash is spent afterwards.
+// The hash is spent afterwards, and nothing is left in it.
 sha1_end :: proc "contextless" (h: ^Sha1) -> (digest: [SHA1_BYTES]u8) {
 	// FIPS 180-4, 5.1.1: a one, zeroes, and the length in bits at the end of a block
 	bits := h.length * 8
@@ -54,6 +55,7 @@ sha1_end :: proc "contextless" (h: ^Sha1) -> (digest: [SHA1_BYTES]u8) {
 	for word, i in h.state {
 		(^[4]u8)(&digest[i * 4])^ = transmute([4]u8)u32be(word)
 	}
+	secret.wipe(h)
 	return
 }
 
@@ -98,12 +100,14 @@ Hmac_Sha1 :: struct {
 // RFC 2104, section 2: a key longer than a block is hashed first.
 hmac_sha1_begin :: proc "contextless" (m: ^Hmac_Sha1, key: []u8) {
 	pad: [64]u8
+	defer secret.wipe(&pad)
 	if len(key) > len(pad) {
 		h: Sha1
 		sha1_begin(&h)
 		sha1_add(&h, key)
 		digest := sha1_end(&h)
 		copy(pad[:], digest[:])
+		secret.wipe(&digest)
 	} else {
 		copy(pad[:], key)
 	}
@@ -126,46 +130,61 @@ hmac_sha1_end :: proc "contextless" (m: ^Hmac_Sha1) -> [SHA1_BYTES]u8 {
 }
 
 hmac_sha1 :: proc "contextless" (key, data: []u8) -> [SHA1_BYTES]u8 {
-	m: Hmac_Sha1
-	hmac_sha1_begin(&m, key)
-	sha1_add(&m.inner, data)
-	return hmac_sha1_end(&m)
+	defer secret.stack_wipe(STACK_BYTES)
+	return one(key, data)
+
+	one :: #force_no_inline proc "contextless" (key, data: []u8) -> [SHA1_BYTES]u8 {
+		m: Hmac_Sha1
+		hmac_sha1_begin(&m, key)
+		sha1_add(&m.inner, data)
+		return hmac_sha1_end(&m)
+	}
 }
 
 // PBKDF2 with HMAC-SHA1: a key of the size of `out`. RFC 8018, section 5.2
 pbkdf2_sha1 :: proc "contextless" (password, salt: []u8, iterations: int, out: []u8) {
-	keyed: Hmac_Sha1
-	hmac_sha1_begin(&keyed, password)
-	for i := 0; i * SHA1_BYTES < len(out); i += 1 {
-		m := keyed
-		sha1_add(&m.inner, salt)
-		number := transmute([4]u8)u32be(i + 1)
-		sha1_add(&m.inner, number[:])
-		u := hmac_sha1_end(&m)
-		sum := u
-		for _ in 1 ..< iterations {
-			m = keyed
-			sha1_add(&m.inner, u[:])
-			u = hmac_sha1_end(&m)
-			sum ~= u
+	derive(password, salt, iterations, out)
+	secret.stack_wipe(STACK_BYTES)
+
+	derive :: #force_no_inline proc "contextless" (password, salt: []u8, iterations: int, out: []u8) {
+		keyed: Hmac_Sha1
+		hmac_sha1_begin(&keyed, password)
+		for i := 0; i * SHA1_BYTES < len(out); i += 1 {
+			m := keyed
+			sha1_add(&m.inner, salt)
+			number := transmute([4]u8)u32be(i + 1)
+			sha1_add(&m.inner, number[:])
+			u := hmac_sha1_end(&m)
+			sum := u
+			for _ in 1 ..< iterations {
+				m = keyed
+				sha1_add(&m.inner, u[:])
+				u = hmac_sha1_end(&m)
+				sum ~= u
+			}
+			copy(out[i * SHA1_BYTES:], sum[:])
 		}
-		copy(out[i * SHA1_BYTES:], sum[:])
 	}
 }
 
 // IEEE 802.11-2020, 12.7.1.2 "PRF": as many bytes as `out` has, from HMAC-SHA1(key, label || 0 || data || counter)
 prf_sha1 :: proc "contextless" (key: []u8, label: string, data, out: []u8) {
-	keyed: Hmac_Sha1
-	hmac_sha1_begin(&keyed, key)
-	sha1_add(&keyed.inner, transmute([]u8)label)
-	zero := [1]u8{}
-	sha1_add(&keyed.inner, zero[:])
-	sha1_add(&keyed.inner, data)
-	for i := 0; i * SHA1_BYTES < len(out); i += 1 {
-		m := keyed
-		counter := [1]u8{u8(i)}
-		sha1_add(&m.inner, counter[:])
-		digest := hmac_sha1_end(&m)
-		copy(out[i * SHA1_BYTES:], digest[:])
+	derive(key, label, data, out)
+	secret.stack_wipe(STACK_BYTES)
+
+	derive :: #force_no_inline proc "contextless" (key: []u8, label: string, data, out: []u8) {
+		keyed: Hmac_Sha1
+		hmac_sha1_begin(&keyed, key)
+		sha1_add(&keyed.inner, transmute([]u8)label)
+		zero := [1]u8{}
+		sha1_add(&keyed.inner, zero[:])
+		sha1_add(&keyed.inner, data)
+		for i := 0; i * SHA1_BYTES < len(out); i += 1 {
+			m := keyed
+			counter := [1]u8{u8(i)}
+			sha1_add(&m.inner, counter[:])
+			digest := hmac_sha1_end(&m)
+			copy(out[i * SHA1_BYTES:], digest[:])
+		}
 	}
 }

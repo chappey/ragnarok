@@ -3,6 +3,7 @@
 package cipher
 
 import "base:intrinsics"
+import "../secret"
 
 Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
 
@@ -14,6 +15,10 @@ Key :: struct {
 	powers: [4]Block, // of the GHASH key, the first power first
 	chacha: [8]u32,
 }
+
+// What `stack_wipe` has to reach below ChaCha20 and Poly1305: the key, and the stream it makes
+@(private)
+STACK_BYTES :: 2048
 
 // SP 800-38D, 5.2.1.1: the block counter of GCM allows no more. ChaCha20 allows more than this.
 DATA_MOST :: (1 << 32 - 2) * 16
@@ -52,8 +57,7 @@ open :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]
 	if len(data) > DATA_MOST {
 		return false
 	}
-	// One comparison of all 128 bits, so that the time does not tell where they differ.
-	if transmute(u128)tag_make(k, nonce, extra, data) ~ transmute(u128)tag != 0 {
+	if !secret.equal(tag_make(k, nonce, extra, data), tag) {
 		return false
 	}
 	data_xor(k, nonce, data)

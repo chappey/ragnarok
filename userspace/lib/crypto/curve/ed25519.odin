@@ -8,6 +8,7 @@ package curve
 
 import "base:intrinsics"
 import "../hash"
+import "../secret"
 
 // A point (x/z, y/z) with t = xy/z. https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.4
 Edwards :: struct {x, y, z, t: Fe}
@@ -31,24 +32,41 @@ ORDER := [4]u64{0x5812631A5CF5D3ED, 0x14DEF9DEA2F79CD6, 0, 0x1000000000000000} /
 
 // The public key of a secret one, which is 32 random bytes.
 // https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.5
-ed25519_public :: proc "contextless" (secret: [32]u8) -> [32]u8 {
-	scalar, _ := secret_expand(secret)
-	return edwards_store(edwards_multiply(BASE, scalar))
+ed25519_public :: proc "contextless" (seed: [32]u8) -> [32]u8 {
+	defer secret.stack_wipe(STACK_BYTES)
+	return public(seed)
+
+	public :: #force_no_inline proc "contextless" (seed: [32]u8) -> [32]u8 {
+		scalar, prefix := seed_expand(seed)
+		defer secret.wipe(&scalar)
+		defer secret.wipe(&prefix)
+		return edwards_store(edwards_multiply(BASE, scalar))
+	}
 }
 
 // Signs the parts one after another. https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.6
-ed25519_sign :: proc "contextless" (secret: [32]u8, parts: ..[]u8) -> (signature: [64]u8) {
-	scalar, prefix := secret_expand(secret)
+ed25519_sign :: proc "contextless" (seed: [32]u8, parts: ..[]u8) -> [64]u8 {
+	defer secret.stack_wipe(STACK_BYTES)
+	return sign(seed, parts)
+}
+
+@(private="file")
+sign :: #force_no_inline proc "contextless" (seed: [32]u8, parts: [][]u8) -> (signature: [64]u8) {
+	scalar, prefix := seed_expand(seed)
+	defer secret.wipe(&scalar)
+	defer secret.wipe(&prefix)
 	public := edwards_store(edwards_multiply(BASE, scalar))
 	h: hash.Sha512
 	hash.sha512_begin(&h)
 	hash.sha2_add(&h, prefix[:])
 	r := scalar_hash(&h, parts)
+	defer secret.wipe(&r) // with it and the signature anybody can work out the scalar
 	first := edwards_store(edwards_multiply(BASE, r))
 	k := scalar_of(&first, &public, parts)
 
 	// r + k * s, below 2^512
 	wide: [8]u64
+	defer secret.wipe(&wide)
 	for i in 0 ..< 4 {
 		wide[i] = r[i]
 	}
@@ -86,12 +104,14 @@ ed25519_verify :: proc "contextless" (public: [32]u8, signature: [64]u8, parts: 
 // -- Scalars --
 
 @(private="file")
-secret_expand :: proc "contextless" (secret: [32]u8) -> (scalar: [4]u64, prefix: [32]u8) {
-	secret := secret
+seed_expand :: proc "contextless" (seed: [32]u8) -> (scalar: [4]u64, prefix: [32]u8) {
+	seed := seed
+	defer secret.wipe(&seed)
 	h: hash.Sha512
 	hash.sha512_begin(&h)
-	hash.sha2_add(&h, secret[:])
+	hash.sha2_add(&h, seed[:])
 	halves := transmute([2][32]u8)hash.sha512_end(&h)
+	defer secret.wipe(&halves)
 	halves[0][0] &= 248
 	halves[0][31] = halves[0][31] & 127 | 64
 	return transmute([4]u64)halves[0], halves[1]

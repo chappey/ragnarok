@@ -4,6 +4,7 @@
 package cipher
 
 import "base:intrinsics"
+import "../secret"
 
 // The accumulator is top * 2^128 + h, kept below 2^131. It counts modulo 2^130 - 5.
 Poly :: struct {
@@ -61,22 +62,32 @@ poly_begin :: proc "contextless" (key: ^[8]u32, nonce: [12]u8) -> (p: Poly, s: u
 
 // RFC 8439, section 2.8
 poly_tag :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
-	p, s := poly_begin(key, nonce)
-	poly_padded(&p, extra)
-	poly_padded(&p, data)
-	poly_add(&p, u128(len(extra)) | u128(len(data)) << 64, 1)
-	return transmute([16]u8)poly_end(&p, s)
+	defer secret.stack_wipe(STACK_BYTES)
+	return tag(key, nonce, extra, data)
+
+	tag :: #force_no_inline proc "contextless" (key: ^[8]u32, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
+		p, s := poly_begin(key, nonce)
+		poly_padded(&p, extra)
+		poly_padded(&p, data)
+		poly_add(&p, u128(len(extra)) | u128(len(data)) << 64, 1)
+		return transmute([16]u8)poly_end(&p, s)
+	}
 }
 
 // Over the data alone, as SSH has it: neither lengths nor zeroes behind it. RFC 8439, section 2.5
 poly_tag_plain :: proc "contextless" (key: ^[8]u32, nonce: [12]u8, data: []u8) -> [16]u8 {
-	p, s := poly_begin(key, nonce)
-	whole := len(data) &~ 15
-	poly_padded(&p, data[:whole])
-	if whole < len(data) {
-		block: [16]u8
-		block[copy(block[:], data[whole:])] = 1
-		poly_add(&p, transmute(u128)block, 0)
+	defer secret.stack_wipe(STACK_BYTES)
+	return tag(key, nonce, data)
+
+	tag :: #force_no_inline proc "contextless" (key: ^[8]u32, nonce: [12]u8, data: []u8) -> [16]u8 {
+		p, s := poly_begin(key, nonce)
+		whole := len(data) &~ 15
+		poly_padded(&p, data[:whole])
+		if whole < len(data) {
+			block: [16]u8
+			block[copy(block[:], data[whole:])] = 1
+			poly_add(&p, transmute(u128)block, 0)
+		}
+		return transmute([16]u8)poly_end(&p, s)
 	}
-	return transmute([16]u8)poly_end(&p, s)
 }
