@@ -9,6 +9,7 @@ KEY_C             :: 0x06
 KEY_E             :: 0x08
 KEY_F             :: 0x09
 KEY_H             :: 0x0B
+KEY_I             :: 0x0C
 KEY_J             :: 0x0D
 KEY_K             :: 0x0E
 KEY_L             :: 0x0F
@@ -319,6 +320,10 @@ handle_keybind :: proc "contextless" (key: u8) {
 			quiet_toggle()
 		} else if menu != .Notes {
 			menu_show(.Notes)
+		}
+	case KEY_I:
+		if menu != .Wifi {
+			network_show()
 		}
 	case KEY_ESCAPE:
 		if menu != .Power {

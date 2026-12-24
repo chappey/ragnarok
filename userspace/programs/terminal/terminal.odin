@@ -132,8 +132,8 @@ line_read :: proc "contextless" () -> line.Result {
 		replaced := g_line.history[place]
 		result := line.edit(&g_line, key)
 		if result == .Done {
-			// A line that begins with a space is not kept, and neither is what goes on from there.
-			g_private = (g_line.count > 0 && g_line.bytes[0] == ' ') || (g_pending_count > 0 && g_private)
+			// A line that begins with a space or has a passphrase is not kept, and neither is what goes on from there.
+			g_private = (g_line.count > 0 && g_line.bytes[0] == ' ') || has_passphrase(line.text(&g_line)) || (g_pending_count > 0 && g_private)
 			if g_private {
 				g_line.history[place], g_line.lines = replaced, lines
 			}

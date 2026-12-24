@@ -3,7 +3,9 @@ package terminal
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
+import "lib:keys"
 import "lib:ui"
+import "lib:wifi/typed"
 
 // `wifi`: the network service does all of it, and this asks and waits. Services 4.18
 
@@ -40,13 +42,31 @@ command_wifi :: proc "contextless" (args: []string) {
 			network_print(&n, is_ours = w.state == .Connected && n.name == w.current.name)
 		}
 	case "connect":
-		text: [32 + 1 + 64]u8
-		pass := args[2] if len(args) > 2 else ""
-		if len(args[1]) > 32 || len(pass) > 64 {
-			error_write("The name has at most 32 bytes, and the passphrase 63\n")
+		text: [typed.NAME_MOST + 1 + typed.PASSPHRASE_MOST]u8
+		secret: [typed.PASSPHRASE_MOST]u8
+		defer {
+			intrinsics.mem_zero_volatile(&text, size_of(text))
+			intrinsics.mem_zero_volatile(&secret, size_of(secret))
+		}
+		name, pass := args[1], args[2] if len(args) > 2 else ""
+		if name == "" || len(name) > typed.NAME_MOST {
+			error_write("The name of a network has 1 to 32 bytes\n")
 			return
 		}
-		count := copy(text[:], args[1])
+		if len(args) < 3 && passphrase_is_needed(&w, name) {
+			if g_headless {
+				error_write("That network needs its passphrase behind the name\n")
+				return
+			}
+			if pass, ok = passphrase_ask(secret[:]); !ok {
+				return
+			}
+		}
+		if pass != "" && !typed.passphrase_is_good(pass) {
+			error_write(typed.PASSPHRASE_RULE, "\n")
+			return
+		}
+		count := copy(text[:], name)
 		count += 1 + copy(text[count + 1:], pass)
 		if !wifi_send(.Wifi_Join, string(text[:count])) {
 			return
@@ -62,6 +82,9 @@ command_wifi :: proc "contextless" (args: []string) {
 			}
 			if w.state == .Connected {
 				wifi_print(&w)
+				if !typed.is_kept(name, pass) {
+					out_text(transmute([]u8)string(typed.NOT_KEPT + "\n"))
+				}
 				return
 			}
 			if w.state == .Idle {
@@ -71,6 +94,56 @@ command_wifi :: proc "contextless" (args: []string) {
 		}
 	case "disconnect":
 		wifi_send(.Wifi_Leave, "")
+	}
+}
+
+// Not for one that is open, nor for the one that the service knows it of: where we are, or wanted to be. One that was
+// not heard may be either, and an empty answer is right for one that is open.
+@(private = "file")
+passphrase_is_needed :: proc "contextless" (w: ^ipc.Wifi, name: string) -> bool {
+	if string(w.current.name[:min(w.current.name_count, 32)]) == name && w.problem_count == 0 {
+		return false
+	}
+	for &n in w.networks[:min(w.count, ipc.WIFI_NETWORKS_MOST)] {
+		if string(n.name[:min(n.name_count, 32)]) == name {
+			return n.security != .Open
+		}
+	}
+	return true
+}
+
+// Asks for it with a * for each character, so that it is neither on the screen nor in the lines from before. False if
+// the user has thought better of it.
+@(private = "file")
+passphrase_ask :: proc "contextless" (into: []u8) -> (pass: string, ok: bool) {
+	show_puts("Passphrase: ")
+	count := 0
+	for {
+		for g_key_count == 0 {
+			if g_cancelled { // Ctrl+C, and the prompt says so
+				return
+			}
+			wait()
+		}
+		switch key := key_next(); key {
+		case '\n':
+			show_puts("\n")
+			return string(into[:count]), true
+		case keys.ESCAPE:
+			show_puts("\n")
+			return
+		case keys.BACKSPACE, keys.CONTROL | 'h':
+			if count > 0 {
+				count -= 1
+				show_puts("\b \b")
+			}
+		case ' ' ..= '~':
+			if count < len(into) {
+				into[count] = u8(key)
+				count += 1
+				show_puts("*")
+			}
+		}
 	}
 }
 

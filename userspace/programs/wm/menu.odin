@@ -63,6 +63,7 @@ g_keybinds := [?]string{
 	"Super+[ ]              the next one to a side",
 	"Super+Shift+V          clipboard",
 	"Super+N                notices (Shift: do not disturb)",
+	"Super+I                wireless networks, or the network",
 	"Super+Alt+L            lock the screen",
 	"Super+Escape           lock, restart or switch off",
 	"Super+/                this list",

@@ -376,6 +376,7 @@ Request :: struct {
 	op:   ipc.Init_Op,
 	id:   u32, // Stop: a window. App: which
 	part: Rect, // of the screen, for a Screenshot. Empty: all
+	about: string, // an argument for an App, or ""
 }
 
 g_requests: [8]Request
@@ -417,6 +418,9 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Wallpapers {
 		ipc.run_add("wallpapers")
+	}
+	if r.about != "" {
+		ipc.run_add(r.about)
 	}
 	if r.op == .Font {
 		font_sent()
@@ -492,6 +496,8 @@ launcher_response :: proc "contextless" (text: string) {
 	case "screenshot": app_open(.Screenshot)
 	case "snip":       snip_begin()
 	case "wallpaper":  app_open(.Wallpapers)
+	case "wifi":       network_show()
+	case "setup":      setup_show()
 	case "open":
 		switch rest {
 		case "terminal": app_open(.Terminal)

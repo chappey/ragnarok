@@ -7,6 +7,7 @@ import "lib:keys"
 import "lib:sys"
 import "lib:theme"
 import "lib:ui"
+import "lib:wifi/typed"
 
 /*
 The wireless networks, below the icon for the network: which there are, and joining one. The network service does all of
@@ -16,7 +17,6 @@ it. We only ask what is, and pass on what the user wants. Services 4.18, 5.25
 WIFI_ROWS       :: 10 // our choice
 WIFI_OPEN_US    :: u64(500_000) // our choice: how often to ask how it is, while somebody looks,
 WIFI_CLOSED_US  :: u64(5_000_000) // and otherwise
-PASSPHRASE_MOST :: 64
 
 g_air: struct {
 	channel: ^ipc.Net_Channel, // nil: there is no network card
@@ -25,12 +25,16 @@ g_air: struct {
 	next_us: u64,
 	asking:  ipc.Net_Op,
 	wish:    ipc.Net_Op, // to ask next
-	text:    [32 + 1 + PASSPHRASE_MOST]u8, // for it
+	text:    [typed.NAME_MOST + 1 + typed.PASSPHRASE_MOST]u8, // for it
 	count:   int,
-	// The network whose passphrase is being typed; no name: none
+	known:   ipc.Wifi_Network, // whose passphrase the service has
+	// What is being typed: the name of a network, or the passphrase of the chosen one
+	typing:  enum {Nothing, Name, Passphrase},
 	chosen:  ipc.Wifi_Network,
+	is_new:  bool, // nobody has heard of the chosen one, so it may be open
 	field:   ui.Field,
 	reads:   bool, // the user wants to see it
+	wrong:   string, // with what was typed
 }
 
 wifi_connect :: proc "contextless" (m: ^ipc.Message) {
@@ -58,11 +62,16 @@ wifi_look :: proc "contextless" (now: u64) {
 			info.problem_count = min(info.problem_count, len(info.problem))
 			is_new := info != a.info
 			a.info = info
+			if info.current.name_count > 0 {
+				a.known = info.current
+			}
 			if is_new && g_menu == .Wifi {
 				g_menu_list.count = int(info.count)
 				g_menu_list.picked = clamp(g_menu_list.picked, 0, max(int(info.count) - 1, 0))
 				menu_draw()
 			}
+		} else if a.asking == .Wifi_Join && c.response == .Failed {
+			tell("Wi-Fi", string(c.data[:min(c.data_count, len(a.info.problem))]), true)
 		}
 		c.turn, a.asking = .Idle, .None
 	}
@@ -86,7 +95,7 @@ wifi_look :: proc "contextless" (now: u64) {
 wifi_wish :: proc "contextless" (op: ipc.Net_Op, name := "", passphrase := "") {
 	a := &g_air
 	a.wish = op
-	a.count = copy(a.text[:32], name)
+	a.count = copy(a.text[:typed.NAME_MOST], name)
 	a.text[a.count] = 0
 	a.count += 1
 	a.count += copy(a.text[a.count:], passphrase)
@@ -115,20 +124,39 @@ wifi_icon_draw :: proc "contextless" (to: draw.Surface, x, y, size, arcs: int, c
 }
 
 wifi_show :: proc "contextless" () {
+	typing_end()
 	menu_show(.Wifi)
-	g_air.chosen = {}
-	g_air.field = {}
 	wifi_wish(.Wifi_Scan)
+}
+
+// The networks, or what there is to know about a cable.
+network_show :: proc "contextless" () {
+	if g_air.info.state == .None {
+		request_add({op = .App, id = u32(ipc.App.Settings), about = ipc.SETTINGS_NETWORK})
+	} else {
+		wifi_show()
+	}
+}
+
+// All that it takes for this machine to be driven by another one. Services 40.8
+setup_show :: proc "contextless" () {
+	request_add({op = .App, id = u32(ipc.App.Settings), about = ipc.SETTINGS_NETWORK})
+	if g_air.info.state != .None && g_air.info.state != .Connected {
+		wifi_show()
+	}
 }
 
 wifi_key :: proc "contextless" (key: keys.Key) {
 	a := &g_air
-	if a.chosen.name_count > 0 {
+	if a.typing != .Nothing {
 		switch key {
-		case keys.ESCAPE: passphrase_forget()
-		case '\n':        passphrase_give()
+		case keys.ESCAPE: typing_end()
+		case '\n':        typed_give()
 		case '\t':        a.reads = !a.reads
-		case:             ui.field_key(&a.field, key)
+		case:
+			if ui.field_key(&a.field, key) {
+				a.wrong = ""
+			}
 		}
 		menu_draw()
 		return
@@ -137,41 +165,89 @@ wifi_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE, 'q':
 		menu_close()
 		return
-	case '\n': network_choose(g_menu_list.picked)
+	case '\n': network_picked()
 	case 'r':  wifi_wish(.Wifi_Scan)
 	case 'd':  wifi_wish(.Wifi_Leave)
+	case 'n':  a.typing = .Name if a.info.state >= .Idle else .Nothing
 	case:      ui.list_key(&g_menu_list, key)
 	}
 	menu_draw()
 }
 
 @(private = "file")
-passphrase_forget :: proc "contextless" () {
-	intrinsics.mem_zero_volatile(&g_air.field, size_of(ui.Field))
-	g_air.chosen, g_air.reads = {}, false
+typing_end :: proc "contextless" () {
+	a := &g_air
+	intrinsics.mem_zero_volatile(&a.field, size_of(ui.Field))
+	a.typing, a.chosen, a.is_new, a.reads, a.wrong = .Nothing, {}, false, false, ""
+}
+
+// Whether the service has the passphrase of the chosen one, so that nothing has to be typed.
+@(private = "file")
+is_known :: proc "contextless" (n: ^ipc.Wifi_Network) -> bool {
+	return n.name_count > 0 && n.name == g_air.known.name && n.name_count == g_air.known.name_count
 }
 
 @(private = "file")
-passphrase_give :: proc "contextless" () {
+typed_give :: proc "contextless" () {
 	a := &g_air
-	if a.field.count < 8 || a.field.count > PASSPHRASE_MOST { // IEEE Std 802.11-2020, Annex J.4
+	text := ui.field_text(&a.field)
+	if a.typing == .Name {
+		if text == "" || len(text) > typed.NAME_MOST {
+			a.wrong = "The name of a network has 1 to 32 bytes"
+			return
+		}
+		n := ipc.Wifi_Network{name_count = u8(len(text))}
+		copy(n.name[:], text)
+		typing_end()
+		for &near in a.info.networks[:a.info.count] {
+			if near.name == n.name && near.name_count == n.name_count {
+				network_choose(&near)
+				return
+			}
+		}
+		a.typing, a.chosen, a.is_new = .Passphrase, n, true
 		return
 	}
-	wifi_wish(.Wifi_Join, string(a.chosen.name[:a.chosen.name_count]), ui.field_text(&a.field))
-	passphrase_forget()
+	if text == "" ? !a.is_new && !is_known(&a.chosen) : !typed.passphrase_is_good(text) {
+		a.wrong = typed.PASSPHRASE_RULE
+		return
+	}
+	network_join(&a.chosen, text)
+	typing_end()
 }
 
 @(private = "file")
-network_choose :: proc "contextless" (index: int) {
-	a := &g_air
-	if index < 0 || index >= int(a.info.count) {
-		return
+network_join :: proc "contextless" (n: ^ipc.Wifi_Network, passphrase: string) {
+	name := string(n.name[:n.name_count])
+	wifi_wish(.Wifi_Join, name, passphrase)
+	if !typed.is_kept(name, passphrase) {
+		tell("Wi-Fi", typed.NOT_KEPT, true)
+	} else if g_settings_file.channel == nil {
+		tell("Wi-Fi", "There is no disk to keep it on, so it is forgotten at a restart", true)
 	}
-	n := &a.info.networks[index]
+}
+
+@(private = "file")
+network_choose :: proc "contextless" (n: ^ipc.Wifi_Network) {
+	a := &g_air
 	switch n.security {
-	case .Open:  wifi_wish(.Wifi_Join, string(n.name[:n.name_count]))
-	case .Wpa2:  a.chosen = n^
+	case .Open: network_join(n, "")
+	case .Wpa2:
+		if is_known(n) && a.info.problem_count == 0 { // or it may be the passphrase that is wrong
+			if a.info.state == .Idle {
+				network_join(n, "")
+			}
+			return
+		}
+		a.typing, a.chosen = .Passphrase, n^
 	case .Other:
+	}
+}
+
+@(private = "file")
+network_picked :: proc "contextless" () {
+	if at := g_menu_list.picked; at >= 0 && at < int(g_air.info.count) {
+		network_choose(&g_air.info.networks[at])
 	}
 }
 
@@ -184,7 +260,7 @@ wifi_draw :: proc "contextless" () {
 	area = draw.inset(area, 2 * theme.PADDING)
 	head := ui.line_take(c, &area)
 	is_ready := a.info.state >= .Idle
-	if is_ready && a.chosen.name_count == 0 {
+	if is_ready && a.typing == .Nothing {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 8)), "Look r", on = bool(a.info.is_scanning)) {
 			wifi_wish(.Wifi_Scan)
 		}
@@ -219,24 +295,34 @@ wifi_draw :: proc "contextless" () {
 		ui.label(c, ui.line_take(c, &area), string(a.info.problem[:a.info.problem_count]), theme.ERR)
 	}
 	draw.split_top(&area, theme.GAP_OUT)
-	if a.chosen.name_count > 0 {
-		passphrase_draw(c, &area)
+	if a.typing != .Nothing {
+		typing_draw(c, &area)
 	} else if is_ready {
+		foot := draw.split_bottom(&area, ui.line_height(c))
+		if ui.button(c, draw.split_left(&foot, ui.columns(c, 16)), "Another name n") {
+			a.typing = .Name
+		}
+		draw.split_bottom(&area, theme.GAP_IN)
 		networks_draw(c, area)
 	}
 	card_dirty(g_menu_rect)
 }
 
 @(private = "file")
-passphrase_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect) {
+typing_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect) {
 	a := &g_air
 	text: ui.Phrase
 	name := a.chosen
 	ascii_keep(name.name[:name.name_count])
-	ui.phrase_add(&text, "Passphrase of ", string(name.name[:name.name_count]))
+	is_name := a.typing == .Name
+	if is_name {
+		ui.phrase_add(&text, "Name of the network, just as it is written")
+	} else {
+		ui.phrase_add(&text, "Passphrase of ", string(name.name[:name.name_count]))
+	}
 	ui.label(c, ui.line_take(c, area), ui.phrase_text(&text), theme.FG_HI)
 	shown := a.field
-	if !a.reads {
+	if !a.reads && !is_name {
 		for &b in shown.bytes[:shown.count] {
 			b = '*'
 		}
@@ -246,17 +332,20 @@ passphrase_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect) {
 	ui.text_input(c, {line.x + theme.PADDING, line.y, line.w - 2 * theme.PADDING, line.h}, "", &shown)
 	draw.split_top(area, theme.GAP_OUT)
 	row := ui.line_take(c, area)
-	if ui.button(c, draw.split_left(&row, ui.columns(c, 11)), "Connect", on = a.field.count >= 8 && a.field.count <= PASSPHRASE_MOST) {
-		passphrase_give()
+	if ui.button(c, draw.split_left(&row, ui.columns(c, 11)), "Next" if is_name else "Connect", on = a.field.count > 0) {
+		typed_give()
 	}
 	draw.split_left(&row, theme.GAP_IN)
 	if ui.button(c, draw.split_left(&row, ui.columns(c, 10)), "Cancel") {
-		passphrase_forget()
+		typing_end()
 	}
 	draw.split_left(&row, theme.GAP_IN)
-	if ui.button(c, draw.split_left(&row, ui.columns(c, 10)), "Show", on = a.reads) {
+	if !is_name && ui.button(c, draw.split_left(&row, ui.columns(c, 10)), "Show", on = a.reads) {
 		a.reads = !a.reads
 	}
+	draw.split_top(area, theme.GAP_IN)
+	hint := "Leave it empty if the network is open" if a.is_new else "Leave it empty to try the one from before" if !is_name && is_known(&a.chosen) else ""
+	ui.label(c, ui.line_take(c, area), a.wrong if a.wrong != "" else hint, theme.ERR if a.wrong != "" else theme.MUTED_HI)
 }
 
 @(private = "file")
@@ -288,6 +377,6 @@ networks_draw :: proc "contextless" (c: ^ui.Context, area: Rect) {
 		ui.label(c, r, string(n.name[:n.name_count]), color)
 	}
 	if click != .None {
-		network_choose(g_menu_list.picked)
+		network_picked()
 	}
 }

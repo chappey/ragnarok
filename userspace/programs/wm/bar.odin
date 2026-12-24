@@ -502,11 +502,7 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 	case .Load:    app_open(.Monitor)
 	case .Playing: window_go(g_strips[g_monitor].shown.player)
 	case .Net:
-		if g_air.info.state == .None {
-			app_open(.Settings)
-		} else {
-			wifi_show()
-		}
+		network_show()
 	case .Record:
 		if g_capture.shared != nil {
 			window_go(g_capture.shared.window)
