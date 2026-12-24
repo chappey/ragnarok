@@ -1,0 +1,1623 @@
+package js
+
+import "lib:math"
+
+// The interpreter: a loop over the instructions of compiler.odin. No machine code is made: Security 4.1.
+
+@(private)
+Frame :: struct {
+	function:   ^Function,
+	pc:         int,
+	base:       int, // of its slots on the stack. In front of them are the function and `this`
+	new_target: Value,
+	constructs: bool,
+}
+
+// -- Calls --
+
+// Calls a function from a native. What is thrown goes on when that returns false.
+call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (result: Value, ok: bool) {
+	return call_with(vm, f, this, args, UNDEFINED)
+}
+
+@(private)
+construct :: proc "contextless" (vm: ^VM, f: Value, args: []Value, new_target: Value) -> (result: Value, ok: bool) {
+	return call_with(vm, f, UNDEFINED, args, new_target)
+}
+
+@(private="file")
+call_with :: proc "contextless" (vm: ^VM, f, this: Value, args: []Value, new_target: Value) -> (result: Value, ok: bool) {
+	top, temps := vm.top, vm.temps_count
+	stack_check(vm) or_return
+	if top + len(args) + 2 > vm.stack_size {
+		return UNDEFINED, abort(vm, .Stack_Overflow)
+	}
+	vm.stack[top], vm.stack[top + 1] = f, this
+	copy(vm.stack[top + 2:vm.stack_size], args)
+	vm.top = top + 2 + len(args)
+	vm.depth += 1
+	pushed: bool
+	if new_target == UNDEFINED {
+		pushed, ok = begin_call(vm, len(args))
+	} else {
+		pushed, ok = begin_construct(vm, len(args), new_target)
+	}
+	if pushed && ok {
+		ok = run(vm)
+	}
+	vm.depth -= 1
+	if ok {
+		result = vm.stack[top]
+	}
+	vm.top = top
+	vm.temps_count = temps
+	return keep(vm, result), ok
+}
+
+// Takes a function, `this` and arguments from the stack. A native is done when it returns, with its result in their
+// place; for another one there is a new frame.
+@(private="file")
+begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: bool) {
+	at := vm.top - count - 2
+	v := vm.stack[at]
+	if !is_callable(v) {
+		buffer: [64]u8
+		return false, throw_type(vm, "%s is not a function", value_text(v, buffer[:]))
+	}
+	f := (^Function)(as_object(v))
+	if f.code == nil {
+		return false, native_call(vm, f, at, UNDEFINED)
+	}
+	if f.is_class {
+		buffer: [64]u8
+		return false, throw_type(vm, "Class constructor %s cannot be invoked without 'new'", key_text(f.name, buffer[:]))
+	}
+	if this := vm.stack[at + 1]; !is_object(this) && f.code.traits & {.Strict, .Arrow} == {} { // 9.2.1.2
+		if is_nullish(this) {
+			vm.stack[at + 1] = object_value(vm.global)
+		} else {
+			o := to_object(vm, this) or_return
+			vm.stack[at + 1] = object_value(o)
+		}
+	}
+	new_target := f.data[0] if .Arrow in f.code.traits else UNDEFINED
+	return true, frame_push(vm, f, count, new_target, false)
+}
+
+// The same for `new`: 9.2.2
+@(private="file")
+begin_construct :: proc "contextless" (vm: ^VM, count: int, new_target: Value) -> (pushed: bool, ok: bool) {
+	at := vm.top - count - 2
+	v := vm.stack[at]
+	if !is_constructor(v) {
+		buffer: [64]u8
+		return false, throw_type(vm, "%s is not a constructor", value_text(v, buffer[:]))
+	}
+	f := (^Function)(as_object(v))
+	if f.code == nil {
+		return false, native_call(vm, f, at, new_target)
+	}
+	if .Derived in f.code.traits {
+		vm.stack[at + 1] = HOLE
+	} else {
+		proto := proto_for(vm, new_target, .Object) or_return
+		o := object_new(vm, Object, .Object, proto)
+		if o == nil {
+			return
+		}
+		vm.stack[at + 1] = object_value(o)
+	}
+	return true, frame_push(vm, f, count, new_target, true)
+}
+
+@(private)
+is_constructor :: proc "contextless" (v: Value) -> bool {
+	return is_callable(v) && (^Function)(as_object(v)).is_maker
+}
+
+// What a constructor gives to what it makes: 9.1.14
+@(private)
+proto_for :: proc "contextless" (vm: ^VM, new_target: Value, usual: Proto) -> (proto: ^Object, ok: bool) {
+	if !is_object(new_target) {
+		return vm.protos[usual], true
+	}
+	v := get_name(vm, new_target, .Prototype) or_return
+	return as_object(v) if is_object(v) else vm.protos[usual], true
+}
+
+@(private="file")
+native_call :: proc "contextless" (vm: ^VM, f: ^Function, at: int, new_target: Value) -> bool {
+	burn(vm, 1) or_return
+	callee, target := vm.callee, vm.new_target // which the stack keeps, as they run
+	vm.callee, vm.new_target = f, new_target
+	args := vm.stack[at + 2:vm.top]
+	result, ok := f.native(vm, vm.stack[at + 1], args)
+	vm.callee, vm.new_target = callee, target
+	if !ok || vm.error != .None {
+		return false
+	}
+	vm.stack[at] = result
+	vm.top = at + 1
+	return true
+}
+
+@(private="file")
+frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target: Value, constructs: bool) -> bool {
+	code := f.code
+	base := vm.top - count
+	if vm.frame_count >= vm.frames_most || base + int(code.slots + code.stack) > vm.stack_size {
+		return abort(vm, .Stack_Overflow)
+	}
+	burn(vm, 1) or_return
+	params := int(code.params)
+	rest, all: ^Array
+	if .Has_Rest in code.traits {
+		rest = array_of(vm, ..vm.stack[base + min(params, count):base + count])
+		(rest != nil) or_return
+	}
+	if .Has_Arguments in code.traits { // 9.4.4, but never tied to the parameters
+		all = array_of(vm, ..vm.stack[base:base + count])
+		(all != nil) or_return
+		all.kind = .Arguments
+		all.proto = vm.protos[.Object]
+		(entry_add(vm, all, vm.names[.Iterator], vm.names[.Array_Values], HIDDEN) != nil) or_return
+	}
+	for i in base + min(count, params) ..< base + int(code.slots) {
+		vm.stack[i] = UNDEFINED
+	}
+	if rest != nil {
+		vm.stack[base + int(code.rest_slot)] = object_value(rest)
+	}
+	if all != nil {
+		vm.stack[base + int(code.arguments_slot)] = object_value(all)
+	}
+	vm.top = base + int(code.slots)
+	vm.frames[vm.frame_count] = {f, 0, base, new_target, constructs}
+	vm.frame_count += 1
+	return true
+}
+
+// -- Cells --
+
+@(private="file")
+cell_for :: proc "contextless" (vm: ^VM, at: ^Value) -> ^Cell {
+	before: ^Cell
+	open := vm.open_cells
+	for open != nil && uintptr(open.at) > uintptr(at) {
+		before, open = open, open.next
+	}
+	if open != nil && open.at == at {
+		return open
+	}
+	cell := (^Cell)(block_new(vm, .Cell, size_of(Cell)))
+	if cell == nil {
+		return nil
+	}
+	cell.at, cell.next = at, open
+	if before == nil {
+		vm.open_cells = cell
+	} else {
+		before.next = cell
+	}
+	return cell
+}
+
+// Variables from there on are about to go, so their cells take the values.
+@(private="file")
+cells_close :: proc "contextless" (vm: ^VM, from: int) {
+	least := uintptr(&vm.stack[from])
+	for vm.open_cells != nil && uintptr(vm.open_cells.at) >= least {
+		cell := vm.open_cells
+		vm.open_cells = cell.next
+		cell.next = nil
+		cell.closed = cell.at^
+		cell.at = &cell.closed
+	}
+}
+
+@(private)
+closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Function {
+	f := object_new(vm, Function, .Function, vm.protos[.Function])
+	if f == nil {
+		return nil
+	}
+	f.name, f.arity = code.name, code.arity
+	f.is_class = .Class in code.traits
+	f.is_maker = code.traits & {.Arrow, .Method} == {}
+	if frame != nil && .Arrow in code.traits {
+		f.home = frame.function.home
+		f.data[0] = frame.new_target
+	}
+	if code.capture_count > 0 {
+		cells := raw_new(vm, ^Cell, int(code.capture_count))
+		if cells == nil {
+			return nil
+		}
+		for i in 0 ..< code.capture_count {
+			c := code.captures[i]
+			if c.is_local {
+				cells[i] = cell_for(vm, &vm.stack[frame.base + int(c.index)])
+				if cells[i] == nil {
+					return nil
+				}
+			} else {
+				cells[i] = frame.function.cells[c.index]
+			}
+		}
+		f.cells = cells
+	}
+	f.code = code
+	return f
+}
+
+// 14.6.13. The superclass is on the stack, if there is one, and the class and its prototype take its place.
+@(private="file")
+class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super: bool) -> bool {
+	parent, parent_proto := vm.protos[.Function], vm.protos[.Object]
+	if has_super {
+		super := vm.stack[vm.top - 1]
+		if super == NULL {
+			parent_proto = nil
+		} else {
+			if !is_constructor(super) {
+				return throw_type(vm, "Class extends value is not a constructor or null")
+			}
+			v := get_name(vm, super, .Prototype) or_return
+			if !is_object(v) && v != NULL {
+				return throw_type(vm, "Class extends value does not have a valid prototype property")
+			}
+			parent, parent_proto = as_object(super), as_object(v) if is_object(v) else nil
+		}
+	}
+	class := closure_new(vm, code, frame)
+	(class != nil) or_return
+	proto := object_new(vm, Object, .Object, parent_proto)
+	(proto != nil) or_return
+	class.proto, class.home = parent, proto
+	(entry_add(vm, class, vm.names[.Prototype], object_value(proto), {}) != nil) or_return
+	(entry_add(vm, proto, vm.names[.Constructor], object_value(class), HIDDEN) != nil) or_return
+	at := vm.top - int(has_super)
+	vm.stack[at], vm.stack[at + 1] = object_value(class), object_value(proto)
+	return true
+}
+
+// -- Errors --
+
+@(private="file")
+line_of :: proc "contextless" (code: ^Code, pc: int) -> (line: u32) {
+	for i in 0 ..< code.line_count {
+		if int(code.lines[i].inst) > pc {
+			break
+		}
+		line = code.lines[i].line
+	}
+	return
+}
+
+// Finds what catches the error in the frames from `first` on, and leaves those that do not. 13.15
+@(private="file")
+unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
+	for vm.frame_count >= first {
+		frame := &vm.frames[vm.frame_count - 1]
+		code := frame.function.code
+		at := frame.pc - 1
+		if vm.error_line == 0 {
+			vm.error_line = line_of(code, at)
+		}
+		if vm.error == .Thrown {
+			for i in 0 ..< code.handler_count {
+				h := code.handlers[i]
+				if at >= int(h.from) && at < int(h.to) {
+					cells_close(vm, frame.base + int(h.slot))
+					vm.top = frame.base + int(code.slots)
+					vm.stack[vm.top] = vm.exception
+					vm.top += 1
+					vm.exception, vm.error = UNDEFINED, .None
+					frame.pc = int(h.target)
+					return true
+				}
+			}
+		}
+		cells_close(vm, frame.base - 1)
+		vm.top = frame.base - 2
+		vm.frame_count -= 1
+	}
+	return false
+}
+
+// -- Operators that are not for two numbers --
+
+// The upper two values, of any types: 12.5 to 12.12
+@(private="file")
+binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (result: Value, ok: bool) {
+	a, b := first, second
+	#partial switch op {
+	case .Add: // 12.8.3
+		if is_object(a) || is_object(b) {
+			a = to_primitive(vm, a, .Default) or_return
+			b = to_primitive(vm, b, .Default) or_return
+		}
+		if is_string(a) || is_string(b) {
+			x := to_string(vm, a) or_return
+			y := to_string(vm, b) or_return
+			s := string_join(vm, x, y)
+			return string_value(s), s != nil
+		}
+	case .Less, .Greater, .Less_Equal, .Greater_Equal: // 7.2.14
+		a = to_primitive(vm, a, .Number) or_return
+		b = to_primitive(vm, b, .Number) or_return
+		if is_string(a) && is_string(b) {
+			order := string_compare(as_string(a), as_string(b))
+			#partial switch op {
+			case .Less:       return bool_value(order < 0), true
+			case .Greater:    return bool_value(order > 0), true
+			case .Less_Equal: return bool_value(order <= 0), true
+			}
+			return bool_value(order >= 0), true
+		}
+	case .Equal, .Not_Equal:
+		equal := loose_equal(vm, a, b) or_return
+		return bool_value(equal == (op == .Equal)), true
+	case .Strict_Equal:     return bool_value(strict_equal(a, b)), true
+	case .Strict_Not_Equal: return bool_value(!strict_equal(a, b)), true
+	case .In: // 12.10.3
+		if !is_object(b) {
+			return UNDEFINED, throw_type(vm, "Cannot use 'in' operator to search in a primitive value")
+		}
+		key := to_key(vm, a) or_return
+		has := has_key(vm, as_object(b), key)
+		return bool_value(has), vm.error == .None
+	case .Instance_Of:
+		is := instance_of(vm, a, b) or_return
+		return bool_value(is), true
+	}
+	x := to_number(vm, a) or_return
+	y := to_number(vm, b) or_return
+	#partial switch op {
+	case .Add:       return number_value(x + y), true
+	case .Subtract:  return number_value(x - y), true
+	case .Multiply:  return number_value(x * y), true
+	case .Divide:    return number_value(x / y), true
+	case .Remainder: return number_value(remainder(x, y)), true
+	case .Power:     return number_value(power(x, y)), true
+	case .Less:          return bool_value(x < y), true
+	case .Greater:       return bool_value(x > y), true
+	case .Less_Equal:    return bool_value(x <= y), true
+	case .Greater_Equal: return bool_value(x >= y), true
+	}
+	return bits_operate(op, wrap_i32(x), wrap_i32(y)), true
+}
+
+@(private="file")
+bits_operate :: #force_inline proc "contextless" (op: Op, x, y: i32) -> Value {
+	shift := u32(y) & 31
+	#partial switch op {
+	case .Shift_Left:  return int_value(i32(u32(x) << shift))
+	case .Shift_Right: return int_value(x >> shift)
+	case .Shift_Right_Zero: return count_value(int(u32(x) >> shift))
+	case .Bit_And:     return int_value(x & y)
+	case .Bit_Or:      return int_value(x | y)
+	}
+	return int_value(x ~ y)
+}
+
+// 6.1.6.1.6: with the sign of x
+@(private)
+remainder :: proc "contextless" (x, y: f64) -> f64 {
+	if x != x || y != y || abs(x) == math.INF || y == 0 {
+		return math.NAN
+	}
+	if abs(y) == math.INF || x == 0 {
+		return x
+	}
+	return math.copy_sign(abs(math.mod(x, y)), x)
+}
+
+// 6.1.6.1.3: unlike in C, 1 to the power of NaN or infinity is no number.
+@(private)
+power :: proc "contextless" (x, y: f64) -> f64 {
+	if y != y || abs(x) == 1 && abs(y) == math.INF {
+		return math.NAN
+	}
+	if y == 0.5 && x > 0 {
+		return math.sqrt(x) // is exact
+	}
+	return math.pow(x, y)
+}
+
+// For a message
+@(private)
+value_text :: proc "contextless" (v: Value, buffer: []u8) -> string {
+	switch {
+	case is_callable(v):
+		name := (^Function)(as_object(v)).name
+		return key_text(name, buffer) if is_string(name) && as_string(name).length > 0 else "function"
+	case is_object(v): return "object"
+	case is_string(v): return "string"
+	case is_symbol(v): return "symbol"
+	case is_int(v):    return integer_text(buffer, i64(as_int(v)))
+	case is_number(v): return "number"
+	}
+	switch v {
+	case NULL:  return "null"
+	case TRUE:  return "true"
+	case FALSE: return "false"
+	}
+	return "undefined"
+}
+
+// -- Properties of the global object, and variables outside of functions: 8.1.1.4 --
+
+LEXICAL_HINT :: 1 << 31
+
+@(private="file")
+global_get :: proc "contextless" (vm: ^VM, name: Value, hint: ^u32, maybe: bool) -> (value: Value, ok: bool) {
+	buffer: [64]u8
+	if entry := table_find(&vm.lexicals, name); entry != nil {
+		if entry.value == HOLE {
+			return UNDEFINED, throw_error(vm, .Reference_Error, "Cannot access '%s' before initialization", key_text(name, buffer[:]))
+		}
+		hint^ = LEXICAL_HINT | u32((uintptr(entry) - uintptr(vm.lexicals.entries)) / size_of(Entry))
+		return entry.value, true
+	}
+	if entry := table_find(&vm.global.table, name); entry != nil && .Accessor not_in entry.flags {
+		hint^ = u32((uintptr(entry) - uintptr(vm.global.table.entries)) / size_of(Entry))
+		return entry.value, true
+	}
+	if !maybe && !has_key(vm, vm.global, name) {
+		return UNDEFINED, throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
+	}
+	return get_from(vm, vm.global, name, object_value(vm.global))
+}
+
+@(private="file")
+global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> bool {
+	buffer: [64]u8
+	if entry := table_find(&vm.lexicals, name); entry != nil {
+		if entry.value == HOLE {
+			return throw_error(vm, .Reference_Error, "Cannot access '%s' before initialization", key_text(name, buffer[:]))
+		}
+		if .Writable not_in entry.flags {
+			return throw_type(vm, "Assignment to constant variable '%s'", key_text(name, buffer[:]))
+		}
+		entry.value = value
+		return true
+	}
+	if strict && !has_key(vm, vm.global, name) {
+		return throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
+	}
+	return set_from(vm, vm.global, object_value(vm.global), name, value, strict)
+}
+
+// 15.1.11
+@(private="file")
+global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value) -> bool {
+	buffer: [64]u8
+	lexical := table_find(&vm.lexicals, name)
+	own := table_find(&vm.global.table, name)
+	if op == .Define_Lexical || op == .Define_Constant {
+		if lexical != nil || own != nil && .Configurable not_in own.flags {
+			return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
+		}
+		entry := table_add(vm, &vm.lexicals, name, HOLE)
+		(entry != nil) or_return
+		entry.flags = {.Writable} if op == .Define_Lexical else {}
+		vm.lexical_version += 1
+		return true
+	}
+	if lexical != nil {
+		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
+	}
+	if own == nil {
+		return entry_add(vm, vm.global, name, value, {.Writable, .Enumerable}) != nil
+	}
+	if op == .Define_Function {
+		return set_from(vm, vm.global, object_value(vm.global), name, value, true)
+	}
+	return true
+}
+
+// -- Parts of objects and arrays --
+
+@(private="file")
+method_define :: proc "contextless" (vm: ^VM, object, key_from, function: Value, flags: bit_set[Method_Flag; u8]) -> bool {
+	key := to_key(vm, key_from) or_return
+	f := (^Function)(as_object(function))
+	f.home = as_object(object)
+	if f.name == UNDEFINED && !is_symbol(key) {
+		f.name = number_string(vm, key) or_return if is_int(key) else key
+	}
+	enumerable := Property_Flags{.Enumerable} if .Enumerable in flags else {}
+	if flags & {.Getter, .Setter} != {} {
+		getter := function if .Getter in flags else UNDEFINED
+		setter := function if .Setter in flags else UNDEFINED
+		return define_accessor(vm, as_object(object), key, getter, setter, HIDDEN + enumerable)
+	}
+	return define(vm, as_object(object), key, function, HIDDEN + enumerable)
+}
+
+@(private)
+array_spread :: proc "contextless" (vm: ^VM, into: ^Array, from: Value) -> bool {
+	iterator, next := iterator_open(vm, from) or_return
+	mark := vm.temps_count
+	for {
+		vm.temps_count = mark
+		value, done := iterator_next(vm, iterator, next) or_return
+		if done {
+			return true
+		}
+		array_push(vm, into, value) or_return
+	}
+}
+
+@(private="file")
+template_join :: proc "contextless" (vm: ^VM, values: []Value) -> (result: Value, ok: bool) {
+	b := builder(vm)
+	for v in values {
+		s := to_string(vm, v) or_return
+		put_string(&b, s)
+	}
+	return builder_done(&b)
+}
+
+@(private="file")
+for_in_open :: proc "contextless" (vm: ^VM, from: Value) -> (list: Value, ok: bool) {
+	keys := array_of(vm, UNDEFINED) // first the object, then its keys: 13.7.5.15
+	(keys != nil) or_return
+	if is_nullish(from) {
+		return object_value(keys), true
+	}
+	first := to_object(vm, from) or_return
+	keys.items[0] = object_value(first)
+	mark := vm.temps_count
+	for o := first; o != nil; o = o.proto {
+		vm.temps_count = mark
+		more := own_keys(vm, o, .Strings, true) or_return
+		before := keys.count
+		next: for key in more.items[:more.count] {
+			if o != first {
+				burn(vm, int(before >> 2)) or_return
+				for known in keys.items[1:before] {
+					if known == key {
+						continue next
+					}
+				}
+			}
+			array_push(vm, keys, key) or_return
+		}
+		burn(vm, int(more.count)) or_return
+	}
+	return object_value(keys), true
+}
+
+@(private="file")
+for_in_next :: proc "contextless" (vm: ^VM, list: Value, at: ^Value) -> (key: Value, done: bool, ok: bool) {
+	keys := (^Array)(as_object(list))
+	for {
+		index := as_int(at^) + 1
+		at^ = int_value(index)
+		if index >= i32(keys.count) {
+			return UNDEFINED, true, true
+		}
+		key = keys.items[index]
+		if has_key(vm, as_object(keys.items[0]), key) { // it may be gone by now
+			if is_int(key) {
+				key = number_string(vm, key) or_return
+			}
+			return key, false, true
+		}
+		if vm.error != .None {
+			return
+		}
+	}
+}
+
+@(private="file")
+object_rest :: proc "contextless" (vm: ^VM, source, keys: Value) -> (rest: Value, ok: bool) {
+	except := (^Array)(as_object(keys))
+	for i in 0 ..< except.count {
+		except.items[i] = to_key(vm, except.items[i]) or_return
+	}
+	o := object_new(vm, Object, .Object, vm.protos[.Object])
+	(o != nil) or_return
+	copy_properties(vm, o, source, except, false) or_return
+	return object_value(o), true
+}
+
+@(private="file")
+super_class :: proc "contextless" (vm: ^VM, frame: ^Frame) -> (class: Value, ok: bool) {
+	f := frame.function
+	if .Arrow in f.code.traits { // it is in a constructor, whose prototype it has as its home
+		v := get(vm, object_value(f.home), vm.names[.Constructor]) or_return
+		if !is_callable(v) {
+			return UNDEFINED, throw_type(vm, "Super constructor is not a constructor")
+		}
+		f = (^Function)(as_object(v))
+	}
+	if f.proto == nil || !is_constructor(object_value(f.proto)) {
+		return UNDEFINED, throw_type(vm, "Super constructor is not a constructor")
+	}
+	return object_value(f.proto), true
+}
+
+@(private="file")
+hole_throw :: proc "contextless" (vm: ^VM, name: Value) -> bool {
+	if name == vm.names[.This] {
+		return throw_error(vm, .Reference_Error, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor")
+	}
+	buffer: [64]u8
+	return throw_error(vm, .Reference_Error, "Cannot access '%s' before initialization", key_text(name, buffer[:]))
+}
+
+// -- The loop --
+
+/*
+Runs the frame on top until it returns, with its result on the stack then. `sp` is behind the uppermost operand. Before
+anything that may collect, throw or call, `vm.top` is set to it, so that all operands are seen.
+*/
+@(private)
+run :: proc "contextless" (vm: ^VM) -> bool {
+	first := vm.frame_count
+	temps := vm.temps_count
+	frames: for {
+		frame := &vm.frames[vm.frame_count - 1]
+		code := frame.function.code
+		insts := code.insts
+		constants := code.constants
+		slots := ([^]Value)(&vm.stack[frame.base])
+		sp := ([^]Value)(&vm.stack[vm.top])
+		pc := frame.pc
+		stack := vm.stack
+
+		failed: {
+			for {
+				inst := insts[pc]
+				operand := int(i32(inst) >> 8)
+				pc += 1
+				op := Op(inst & 0xFF)
+				switch op {
+				case .Constant:
+					sp[0] = constants[operand]
+					sp = sp[1:]
+				case .Int:
+					sp[0] = int_value(i32(operand))
+					sp = sp[1:]
+				case .Undefined:
+					sp[0] = UNDEFINED
+					sp = sp[1:]
+				case .Null:
+					sp[0] = NULL
+					sp = sp[1:]
+				case .True:
+					sp[0] = TRUE
+					sp = sp[1:]
+				case .False:
+					sp[0] = FALSE
+					sp = sp[1:]
+				case .Pop:
+					sp = below(sp, 1)
+				case .Dup:
+					sp[0] = below(sp, 1)[0]
+					sp = sp[1:]
+				case .Dup_2:
+					from := below(sp, 2)
+					sp[0], sp[1] = from[0], from[1]
+					sp = sp[2:]
+				case .Roll:
+					from := below(sp, operand + 1)
+					v := from[0]
+					for i in 0 ..< operand {
+						from[i] = from[i + 1]
+					}
+					from[operand] = v
+				case .Insert:
+					to := below(sp, operand + 1)
+					v := below(sp, 1)[0]
+					for i := operand + 1; i > 0; i -= 1 {
+						to[i] = to[i - 1]
+					}
+					to[0] = v
+					sp = sp[1:]
+				case .Nip:
+					v := below(sp, 1)[0]
+					sp = below(sp, operand)
+					below(sp, 1)[0] = v
+
+				case .Get_Local:
+					sp[0] = slots[operand]
+					sp = sp[1:]
+				case .Get_Local_Checked:
+					sp[0] = slots[operand]
+					pc += 1
+					if sp[0] == HOLE {
+						vm.top = top_of(stack, sp)
+						hole_throw(vm, constants[insts[pc - 1]])
+						break failed
+					}
+					sp = sp[1:]
+				case .Set_Local:
+					slots[operand] = below(sp, 1)[0]
+				case .Set_Local_Checked:
+					pc += 1
+					if slots[operand] == HOLE {
+						vm.top = top_of(stack, sp)
+						hole_throw(vm, constants[insts[pc - 1]])
+						break failed
+					}
+					slots[operand] = below(sp, 1)[0]
+				case .Put_Local:
+					sp = below(sp, 1)
+					slots[operand] = sp[0]
+				case .Holes:
+					for i in 0 ..< int(insts[pc]) {
+						slots[operand + i] = HOLE
+					}
+					pc += 1
+				case .Get_Cell:
+					sp[0] = frame.function.cells[operand].at^
+					sp = sp[1:]
+				case .Get_Cell_Checked:
+					sp[0] = frame.function.cells[operand].at^
+					pc += 1
+					if sp[0] == HOLE {
+						vm.top = top_of(stack, sp)
+						hole_throw(vm, constants[insts[pc - 1]])
+						break failed
+					}
+					sp = sp[1:]
+				case .Set_Cell:
+					frame.function.cells[operand].at^ = below(sp, 1)[0]
+				case .Set_Cell_Checked:
+					pc += 1
+					if frame.function.cells[operand].at^ == HOLE {
+						vm.top = top_of(stack, sp)
+						hole_throw(vm, constants[insts[pc - 1]])
+						break failed
+					}
+					frame.function.cells[operand].at^ = below(sp, 1)[0]
+				case .Close:
+					if vm.open_cells != nil {
+						cells_close(vm, frame.base + operand)
+					}
+
+				case .Get_Global, .Get_Global_Maybe:
+					name := constants[operand]
+					hint, version := insts[pc], insts[pc + 1]
+					pc += 2
+					if hint & LEXICAL_HINT != 0 {
+						sp[0] = vm.lexicals.entries[hint & (LEXICAL_HINT - 1)].value // only there once it has a value
+						sp = sp[1:]
+						continue
+					}
+					if t := &vm.global.table; version == vm.lexical_version && hint < t.count {
+						if entry := &t.entries[hint]; entry.key == name && .Accessor not_in entry.flags {
+							sp[0] = entry.value
+							sp = sp[1:]
+							continue
+						}
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					insts[pc - 1] = vm.lexical_version
+					v, ok := global_get(vm, name, &insts[pc - 2], op == .Get_Global_Maybe)
+					if !ok {
+						break failed
+					}
+					sp[0] = v
+					sp = sp[1:]
+				case .Set_Global:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !global_set(vm, constants[operand], below(sp, 1)[0], .Strict in code.traits) {
+						break failed
+					}
+				case .Define_Lexical, .Define_Constant, .Define_Var:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					if !global_define(vm, op, constants[operand], UNDEFINED) {
+						break failed
+					}
+				case .Define_Function:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					if !global_define(vm, op, constants[operand], below(sp, 1)[0]) {
+						break failed
+					}
+					sp = below(sp, 1)
+				case .Put_Lexical:
+					sp = below(sp, 1)
+					if entry := table_find(&vm.lexicals, constants[operand]); entry != nil {
+						entry.value = sp[0]
+					}
+				case .Throw_Constant:
+					vm.top = top_of(stack, sp)
+					buffer: [64]u8
+					throw_type(vm, "Assignment to constant variable '%s'", key_text(constants[operand], buffer[:]))
+					break failed
+
+				case .Get_Property, .Get_Method:
+					at := below(sp, 1)
+					from, key, value := at[0], constants[operand], UNDEFINED
+					found := false
+					if is_object(from) {
+						t := &as_object(from).table
+						hint := insts[pc]
+						if hint >= t.count || t.entries[hint].key != key {
+							if entry := table_find(t, key); entry != nil {
+								hint = u32((uintptr(entry) - uintptr(t.entries)) / size_of(Entry))
+								insts[pc] = hint
+							} else {
+								hint = max(u32)
+							}
+						}
+						if hint != max(u32) && .Accessor not_in t.entries[hint].flags {
+							value, found = t.entries[hint].value, true
+						}
+					}
+					pc += 1
+					if !found {
+						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+						v, ok := get(vm, from, key)
+						if !ok || vm.error != .None {
+							break failed
+						}
+						value = v
+					}
+					at[0] = value
+					if op == .Get_Method {
+						sp[0] = from
+						sp = sp[1:]
+					}
+				case .Set_Property:
+					at := below(sp, 2)
+					value := at[1]
+					found := false
+					if is_object(at[0]) {
+						t := &as_object(at[0]).table
+						if hint := insts[pc]; hint < t.count && t.entries[hint].key == constants[operand] && t.entries[hint].flags & {.Writable, .Accessor} == {.Writable} {
+							t.entries[hint].value = value
+							found = true
+						}
+					}
+					pc += 1
+					if !found {
+						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+						if !set(vm, at[0], constants[operand], value, .Strict in code.traits) {
+							break failed
+						}
+						if is_object(at[0]) {
+							t := &as_object(at[0]).table
+							if entry := table_find(t, constants[operand]); entry != nil {
+								insts[pc - 1] = u32((uintptr(entry) - uintptr(t.entries)) / size_of(Entry))
+							}
+						}
+					}
+					at[0] = value
+					sp = at[1:]
+				case .Get_Index, .Get_Index_Method:
+					at := below(sp, 2)
+					from, value := at[0], HOLE
+					if is_int(at[1]) && is_object(from) && as_object(from).kind == .Array {
+						if a := (^Array)(as_object(from)); u32(as_int(at[1])) < a.count {
+							value = a.items[as_int(at[1])]
+						}
+					}
+					if value == HOLE {
+						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+						if is_nullish(from) && is_object(at[1]) {
+							throw_type(vm, "Cannot read properties of %s", "null" if from == NULL else "undefined")
+							break failed
+						}
+						key, key_ok := to_key(vm, at[1])
+						if !key_ok {
+							break failed
+						}
+						v, ok := get(vm, from, key)
+						if !ok || vm.error != .None {
+							break failed
+						}
+						value = v
+					}
+					at[0] = value
+					if op == .Get_Index_Method {
+						at[1] = from
+					} else {
+						sp = at[1:]
+					}
+				case .Set_Index:
+					at := below(sp, 3)
+					value := at[2]
+					found := false
+					if is_int(at[1]) && is_object(at[0]) && as_object(at[0]).kind == .Array {
+						a := (^Array)(as_object(at[0]))
+						if index := u32(as_int(at[1])); index < a.count && a.items[index] != HOLE && .Frozen not_in a.flags {
+							a.items[index] = value
+							found = true
+						}
+					}
+					if !found {
+						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+						key, ok := to_key(vm, at[1])
+						if !ok || !set(vm, at[0], key, value, .Strict in code.traits) {
+							break failed
+						}
+					}
+					at[0] = value
+					sp = at[1:]
+				case .Delete_Property, .Delete_Index:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 1 if op == .Delete_Property else 2)
+					o, ok := to_object(vm, at[0])
+					if !ok {
+						break failed
+					}
+					key := constants[operand] if op == .Delete_Property else UNDEFINED
+					if op == .Delete_Index {
+						key, ok = to_key(vm, at[1])
+						if !ok {
+							break failed
+						}
+					}
+					deleted: bool
+					deleted, ok = delete_key(vm, o, key, .Strict in code.traits)
+					if !ok {
+						break failed
+					}
+					at[0] = bool_value(deleted)
+					sp = at[1:]
+				case .Get_Super:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 2)
+					key, ok := to_key(vm, at[1])
+					if !ok {
+						break failed
+					}
+					home := frame.function.home
+					at[0], ok = get_from(vm, home.proto if home != nil else nil, key, at[0])
+					if !ok || vm.error != .None {
+						break failed
+					}
+					sp = at[1:]
+				case .Set_Super:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 3)
+					key, ok := to_key(vm, at[1])
+					if !ok {
+						break failed
+					}
+					home := frame.function.home
+					from := home.proto if home != nil && home.proto != nil else vm.protos[.Object]
+					if !set_from(vm, from, at[0], key, at[2], true) {
+						break failed
+					}
+					at[0] = at[2]
+					sp = at[1:]
+
+				case .New_Object:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					o := object_new(vm, Object, .Object, vm.protos[.Object])
+					if o == nil {
+						break failed
+					}
+					sp[0] = object_value(o)
+					sp = sp[1:]
+				case .New_Array:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					at := below(sp, operand)
+					a := array_of(vm, ..at[:operand])
+					if a == nil {
+						break failed
+					}
+					at[0] = object_value(a)
+					sp = at[1:]
+				case .Array_Push:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					if !array_push(vm, (^Array)(as_object(below(sp, 2)[0])), below(sp, 1)[0]) {
+						break failed
+					}
+					sp = below(sp, 1)
+				case .Array_Hole:
+					(^Array)(as_object(below(sp, 1)[0])).length += 1
+				case .Array_Spread:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !array_spread(vm, (^Array)(as_object(below(sp, 2)[0])), below(sp, 1)[0]) {
+						break failed
+					}
+					sp = below(sp, 1)
+				case .Define_Field:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					if !define(vm, as_object(below(sp, 2)[0]), constants[operand], below(sp, 1)[0]) {
+						break failed
+					}
+					sp = below(sp, 1)
+				case .Define_Index:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 3)
+					key, ok := to_key(vm, at[1])
+					if !ok || !define(vm, as_object(at[0]), key, at[2]) {
+						break failed
+					}
+					sp = at[1:]
+				case .Define_Method:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 3)
+					if !method_define(vm, at[0], at[1], at[2], transmute(bit_set[Method_Flag; u8])u8(operand)) {
+						break failed
+					}
+					sp = at[1:]
+				case .Set_Proto:
+					sp = below(sp, 1)
+					if o := as_object(below(sp, 1)[0]); is_object(sp[0]) || sp[0] == NULL {
+						o.proto = as_object(sp[0]) if is_object(sp[0]) else nil // nothing can lead to it yet
+					}
+				case .Copy_Properties:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !copy_properties(vm, as_object(below(sp, 2)[0]), below(sp, 1)[0], nil, false) {
+						break failed
+					}
+					sp = below(sp, 1)
+				case .Object_Rest:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 2)
+					v, ok := object_rest(vm, at[0], at[1])
+					if !ok {
+						break failed
+					}
+					at[0] = v
+					sp = at[1:]
+				case .Closure:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					f := closure_new(vm, (^Code)(as_pointer(constants[operand])), frame)
+					if f == nil {
+						break failed
+					}
+					sp[0] = object_value(f)
+					sp = sp[1:]
+				case .New_Class:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc + 1
+					has_super := insts[pc] != 0
+					pc += 1
+					if !class_new(vm, (^Code)(as_pointer(constants[operand])), frame, has_super) {
+						break failed
+					}
+					sp = sp[1 if has_super else 2:]
+
+				case .Call:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					pushed, ok := begin_call(vm, operand)
+					if !ok {
+						break failed
+					}
+					if pushed {
+						continue frames
+					}
+					sp = below(sp, operand + 1)
+				case .Call_Spread, .New_Spread, .Super_Call_Spread:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					list := (^Array)(as_object(below(sp, 1)[0]))
+					count := int(list.count)
+					vm.top -= 1
+					if vm.top + count > vm.stack_size {
+						abort(vm, .Stack_Overflow)
+						break failed
+					}
+					for i in 0 ..< count {
+						stack[vm.top + i] = UNDEFINED if list.items[i] == HOLE else list.items[i]
+					}
+					vm.top += count
+					at := vm.top - count - 2
+					pushed, ok: bool
+					#partial switch op {
+					case .Call_Spread: pushed, ok = begin_call(vm, count)
+					case .New_Spread:  pushed, ok = begin_construct(vm, count, stack[at])
+					case:              pushed, ok = begin_construct(vm, count, frame.new_target)
+					}
+					if !ok {
+						break failed
+					}
+					if pushed {
+						continue frames
+					}
+					sp = ([^]Value)(&stack[at + 1])
+				case .New, .Super_Call:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, operand + 2)
+					pushed, ok := begin_construct(vm, operand, at[0] if op == .New else frame.new_target)
+					if !ok {
+						break failed
+					}
+					if pushed {
+						continue frames
+					}
+					sp = at[1:]
+				case .Super_Class:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					class, ok := super_class(vm, frame)
+					if !ok {
+						break failed
+					}
+					sp[0], sp[1] = class, UNDEFINED
+					sp = sp[2:]
+				case .Set_This, .Set_This_Cell:
+					at := &slots[operand] if op == .Set_This else frame.function.cells[operand].at
+					if at^ != HOLE {
+						vm.top = top_of(stack, sp)
+						throw_error(vm, .Reference_Error, "Super constructor may only be called once")
+						break failed
+					}
+					at^ = below(sp, 1)[0]
+				case .New_Target:
+					sp[0] = frame.new_target
+					sp = sp[1:]
+				case .Callee:
+					sp[0] = object_value(frame.function)
+					sp = sp[1:]
+				case .Return:
+					result := below(sp, 1)[0]
+					if frame.constructs && !is_object(result) {
+						if .Derived in code.traits && result != UNDEFINED { // 9.2.2, 13
+							vm.top = top_of(stack, sp)
+							throw_type(vm, "Derived constructors may only return object or undefined")
+							break failed
+						}
+						result = slots_this(slots)
+						if result == HOLE {
+							vm.top = top_of(stack, sp)
+							hole_throw(vm, vm.names[.This])
+							break failed
+						}
+					}
+					if vm.open_cells != nil {
+						cells_close(vm, frame.base - 1)
+					}
+					vm.top = frame.base - 1
+					stack[vm.top - 1] = result
+					vm.frame_count -= 1
+					if vm.frame_count < first {
+						return true
+					}
+					continue frames
+
+				case .Add:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) {
+						at[0] = count_value(int(as_int(a)) + int(as_int(b)))
+						continue
+					}
+					if is_number(a) && is_number(b) {
+						at[0] = float_value(as_number(a) + as_number(b))
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					if is_string(a) && is_string(b) {
+						s := string_join(vm, as_string(a), as_string(b))
+						if s == nil {
+							break failed
+						}
+						at[0] = string_value(s)
+						continue
+					}
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Subtract:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) {
+						at[0] = count_value(int(as_int(a)) - int(as_int(b)))
+						continue
+					}
+					if is_number(a) && is_number(b) {
+						at[0] = float_value(as_number(a) - as_number(b))
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Multiply:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) {
+						// 0 times a number below 0 is -0, which is no Int, and beyond 2^53 only an f64 is right.
+						if product := int(as_int(a)) * int(as_int(b)); product != 0 && product < 1 << 53 && product > -(1 << 53) {
+							at[0] = count_value(product)
+							continue
+						}
+					}
+					if is_number(a) && is_number(b) {
+						at[0] = number_value(as_number(a) * as_number(b))
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Remainder:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) && as_int(a) >= 0 && as_int(b) > 0 {
+						at[0] = int_value(as_int(a) % as_int(b))
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Shift_Left, .Shift_Right, .Shift_Right_Zero, .Bit_And, .Bit_Or, .Bit_Xor:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) {
+						at[0] = bits_operate(op, as_int(a), as_int(b))
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Less, .Greater, .Less_Equal, .Greater_Equal:
+					at := below(sp, 2)
+					a, b := at[0], at[1]
+					sp = at[1:]
+					if is_int(a) && is_int(b) {
+						x, y := as_int(a), as_int(b)
+						at[0] = bool_value(x < y if op == .Less else x > y if op == .Greater else x <= y if op == .Less_Equal else x >= y)
+						continue
+					}
+					if is_number(a) && is_number(b) {
+						x, y := as_number(a), as_number(b)
+						at[0] = bool_value(x < y if op == .Less else x > y if op == .Greater else x <= y if op == .Less_Equal else x >= y)
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp) + 1, temps, pc
+					v, ok := binary_slow(vm, op, a, b)
+					if !ok {
+						break failed
+					}
+					at[0] = v
+				case .Strict_Equal, .Strict_Not_Equal:
+					at := below(sp, 2)
+					at[0] = bool_value(strict_equal(at[0], at[1]) == (op == .Strict_Equal))
+					sp = at[1:]
+				case .Divide, .Power, .Equal, .Not_Equal, .In, .Instance_Of:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 2)
+					v, ok := binary_slow(vm, op, at[0], at[1])
+					if !ok {
+						break failed
+					}
+					at[0] = v
+					sp = at[1:]
+
+				case .Increment, .Decrement, .Negate, .To_Number:
+					at := below(sp, 1)
+					by := i32(1) if op == .Increment else -1
+					if is_int(at[0]) {
+						number := as_int(at[0])
+						#partial switch op {
+						case .Increment, .Decrement:
+							at[0] = count_value(int(number) + int(by))
+							continue
+						case .To_Number:
+							continue
+						}
+						if number != 0 && number != min(i32) {
+							at[0] = int_value(-number)
+							continue
+						}
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					number, ok := to_number(vm, at[0])
+					if !ok {
+						break failed
+					}
+					#partial switch op {
+					case .Increment, .Decrement: number += f64(by)
+					case .Negate: number = -number
+					}
+					at[0] = number_value(number)
+				case .Increment_Local, .Decrement_Local:
+					by := 1 if op == .Increment_Local else -1
+					if is_int(slots[operand]) {
+						slots[operand] = count_value(int(as_int(slots[operand])) + by)
+						continue
+					}
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					number, ok := to_number(vm, slots[operand])
+					if !ok {
+						break failed
+					}
+					slots[operand] = number_value(number + f64(by))
+				case .Not:
+					below(sp, 1)[0] = bool_value(!to_boolean(below(sp, 1)[0]))
+				case .Bit_Not:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					number, ok := to_int32(vm, below(sp, 1)[0])
+					if !ok {
+						break failed
+					}
+					below(sp, 1)[0] = int_value(~number)
+				case .Typeof:
+					below(sp, 1)[0] = vm.names[type_name(below(sp, 1)[0])]
+				case .Template:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, operand)
+					v, ok := template_join(vm, at[:operand])
+					if !ok {
+						break failed
+					}
+					at[0] = v
+					sp = at[1:]
+				case .Regexp:
+					vm.top, frame.pc = top_of(stack, sp), pc
+					throw_error(vm, .Syntax_Error, "Regular expressions are not supported")
+					break failed
+				case .Check_Object:
+					if v := below(sp, 1)[0]; is_nullish(v) {
+						vm.top = top_of(stack, sp)
+						throw_type(vm, "Cannot destructure '%s' as it is %s", "null" if v == NULL else "undefined", "null" if v == NULL else "undefined")
+						break failed
+					}
+
+				case .Jump:
+					pc = operand
+				case .Loop:
+					vm.fuel -= 1
+					if vm.fuel <= 0 {
+						abort(vm, .Timeout)
+						break failed
+					}
+					pc = operand
+				case .Jump_If_False:
+					sp = below(sp, 1)
+					if v := sp[0]; v == FALSE || v != TRUE && !to_boolean(v) {
+						pc = operand
+					}
+				case .Jump_If_True:
+					sp = below(sp, 1)
+					if v := sp[0]; v == TRUE || v != FALSE && to_boolean(v) {
+						pc = operand
+					}
+				case .Loop_If_True:
+					sp = below(sp, 1)
+					if v := sp[0]; v == TRUE || v != FALSE && to_boolean(v) {
+						vm.fuel -= 1
+						if vm.fuel <= 0 {
+							vm.top = top_of(stack, sp)
+							abort(vm, .Timeout)
+							break failed
+						}
+						pc = operand
+					}
+				case .Jump_If_False_Keep:
+					if !to_boolean(below(sp, 1)[0]) {
+						pc = operand
+					} else {
+						sp = below(sp, 1)
+					}
+				case .Jump_If_True_Keep:
+					if to_boolean(below(sp, 1)[0]) {
+						pc = operand
+					} else {
+						sp = below(sp, 1)
+					}
+				case .Jump_If_Value_Keep:
+					if !is_nullish(below(sp, 1)[0]) {
+						pc = operand
+					} else {
+						sp = below(sp, 1)
+					}
+				case .Jump_If_Defined_Keep:
+					if below(sp, 1)[0] != UNDEFINED {
+						pc = operand
+					} else {
+						sp = below(sp, 1)
+					}
+				case .Jump_If_Value:
+					pc += 1
+					if !is_nullish(below(sp, 1 + int(insts[pc - 1]))[0]) {
+						pc = operand
+					}
+
+				case .Iter_Open:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					iterator, next, ok := iterator_open(vm, below(sp, 1)[0])
+					if !ok {
+						break failed
+					}
+					slots[operand], slots[operand + 1] = iterator, next
+					sp = below(sp, 1)
+				case .Iter_Next, .Iter_Step:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					value, done := UNDEFINED, true
+					if slots[operand] != UNDEFINED {
+						ok: bool
+						value, done, ok = iterator_next(vm, slots[operand], slots[operand + 1])
+						if !ok {
+							slots[operand] = UNDEFINED // it is not closed when it was its own fault: 7.4.6
+							break failed
+						}
+					}
+					if done {
+						slots[operand] = UNDEFINED
+						if op == .Iter_Next {
+							pc = int(insts[pc])
+							continue
+						}
+						value = UNDEFINED
+					}
+					pc += int(op == .Iter_Next)
+					sp[0] = value
+					sp = sp[1:]
+				case .Iter_Rest:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					list := array_new(vm)
+					if list == nil {
+						break failed
+					}
+					sp[0] = object_value(list)
+					sp = sp[1:]
+					vm.top += 1
+					for slots[operand] != UNDEFINED {
+						vm.temps_count = temps
+						value, done, ok := iterator_next(vm, slots[operand], slots[operand + 1])
+						if !ok || done {
+							slots[operand] = UNDEFINED
+							if !ok {
+								break failed
+							}
+						} else if !array_push(vm, list, value) {
+							break failed
+						}
+					}
+				case .Iter_Close, .Iter_Abandon:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					iterator := slots[operand]
+					slots[operand] = UNDEFINED
+					if iterator != UNDEFINED && slots[operand + 1] != UNDEFINED {
+						if !iterator_close(vm, iterator, op == .Iter_Abandon) {
+							break failed
+						}
+					}
+				case .For_In_Open:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					list, ok := for_in_open(vm, below(sp, 1)[0])
+					if !ok {
+						break failed
+					}
+					slots[operand], slots[operand + 1] = list, int_value(0)
+					sp = below(sp, 1)
+				case .For_In_Next:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					key, done, ok := for_in_next(vm, slots[operand], &slots[operand + 1])
+					if !ok {
+						break failed
+					}
+					if done {
+						pc = int(insts[pc])
+						continue
+					}
+					pc += 1
+					sp[0] = key
+					sp = sp[1:]
+				case .Throw, .Rethrow:
+					line := vm.error_line
+					vm.top = top_of(stack, sp)
+					throw(vm, below(sp, 1)[0])
+					if op == .Rethrow {
+						vm.error_line = line
+					}
+					break failed
+				}
+			}
+		}
+		// Every way out of the block above leads here, with something thrown or the script ended.
+		frame.pc = pc
+		vm.temps_count = temps
+		if !unwind(vm, first) {
+			return false
+		}
+	}
+}
+
+@(private="file")
+below :: #force_inline proc "contextless" (sp: [^]Value, count: int) -> [^]Value {
+	return ([^]Value)(uintptr(sp) - uintptr(count * size_of(Value)))
+}
+
+@(private="file")
+slots_this :: #force_inline proc "contextless" (slots: [^]Value) -> Value {
+	return below(slots, 1)[0]
+}
+
+@(private="file")
+top_of :: #force_inline proc "contextless" (stack, sp: [^]Value) -> int {
+	return int(uintptr(sp) - uintptr(stack)) / size_of(Value)
+}
+
+// -- Iterators: 7.4 --
+
+// `next` is undefined for one of our own, which needs no call and no object for each value.
+@(private)
+iterator_open :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: Value, ok: bool) {
+	if is_nullish(from) {
+		throw_type(vm, "%s is not iterable", "null" if from == NULL else "undefined")
+		return
+	}
+	method := get(vm, from, vm.names[.Iterator]) or_return
+	if !is_callable(method) {
+		buffer: [64]u8
+		throw_type(vm, "%s is not iterable", value_text(from, buffer[:]))
+		return
+	}
+	iterator = call(vm, method, from) or_return
+	if !is_object(iterator) {
+		throw_type(vm, "Result of the Symbol.iterator method is not an object")
+		return
+	}
+	next = get_name(vm, iterator, .Next) or_return
+	if next == vm.names[.Iterator_Next] && as_object(iterator).kind == .Iterator {
+		next = UNDEFINED
+	} else if next == UNDEFINED {
+		throw_type(vm, "The iterator does not provide a 'next' method")
+		return
+	}
+	return iterator, next, true
+}
+
+@(private)
+iterator_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (value: Value, done: bool, ok: bool) {
+	if next == UNDEFINED {
+		return iterator_step(vm, (^Iterator)(as_object(iterator)))
+	}
+	result := call(vm, next, iterator) or_return
+	if !is_object(result) {
+		throw_type(vm, "Iterator result is not an object")
+		return
+	}
+	is_done := get_name(vm, result, .Done) or_return
+	if to_boolean(is_done) {
+		return UNDEFINED, true, true
+	}
+	value = get_name(vm, result, .Value) or_return
+	return value, false, true
+}
+
+// Tells it that nobody wants more. If something was thrown already, that counts and not what `return` throws: 7.4.6
+@(private)
+iterator_close :: proc "contextless" (vm: ^VM, iterator: Value, after_throw := false) -> bool {
+	exception, error, line := vm.exception, vm.error, vm.error_line
+	if error > .Thrown {
+		return false
+	}
+	keep(vm, exception)
+	vm.exception, vm.error = UNDEFINED, .None
+	method, ok := get_name(vm, iterator, .Return)
+	if ok && !is_nullish(method) {
+		result: Value
+		result, ok = call(vm, method, iterator)
+		if ok && !after_throw && error == .None && !is_object(result) {
+			ok = throw_type(vm, "Iterator result is not an object")
+		}
+	}
+	if vm.error > .Thrown {
+		return false
+	}
+	if after_throw || error != .None {
+		vm.exception, vm.error, vm.error_line = exception, error, line
+		return true
+	}
+	return ok
+}

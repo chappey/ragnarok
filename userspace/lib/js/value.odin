@@ -1,0 +1,421 @@
+#+vet !unused-procedures
+package js
+
+import "base:intrinsics"
+
+/*
+A value of the language in 64 bits. A number is an f64 with all its bits inverted. No operation of the processor makes a
+NaN whose upper 16 bits are 0xFFF9 or more, so inverted, all that is below 7 << 48 is free: 16 bits of tag, and 48 of a
+pointer or a small number. This way the zero value is `undefined`.
+
+A whole number that fits in an i32 can be in either form, Int or f64: arithmetic on the first is a lot faster where
+floats are emulated.
+*/
+Value :: distinct u64
+
+Tag :: enum u64 {
+	Special, // the constants below
+	Object,
+	String,
+	Symbol,
+	Internal, // Cell, Accessor or Code: never seen by a script
+	Int,
+}
+
+TAG_SHIFT    :: 48
+NUMBER_LEAST :: Value(7 << TAG_SHIFT)
+POINTER_MASK :: 1 << TAG_SHIFT - 1
+
+UNDEFINED :: Value(0)
+NULL      :: Value(1)
+FALSE     :: Value(2)
+TRUE      :: Value(3)
+HOLE      :: Value(4) // nothing at all: a variable before its declaration, an item an array lacks, a deleted key
+
+tag_of :: #force_inline proc "contextless" (v: Value) -> u64 {
+	return u64(v) >> TAG_SHIFT
+}
+
+is_object :: #force_inline proc "contextless" (v: Value) -> bool {
+	return tag_of(v) == u64(Tag.Object)
+}
+
+is_string :: #force_inline proc "contextless" (v: Value) -> bool {
+	return tag_of(v) == u64(Tag.String)
+}
+
+is_symbol :: #force_inline proc "contextless" (v: Value) -> bool {
+	return tag_of(v) == u64(Tag.Symbol)
+}
+
+is_int :: #force_inline proc "contextless" (v: Value) -> bool {
+	return tag_of(v) == u64(Tag.Int)
+}
+
+is_number :: #force_inline proc "contextless" (v: Value) -> bool {
+	return v >= Value(u64(Tag.Int) << TAG_SHIFT)
+}
+
+is_bool :: #force_inline proc "contextless" (v: Value) -> bool {
+	return v == TRUE || v == FALSE
+}
+
+is_nullish :: #force_inline proc "contextless" (v: Value) -> bool {
+	return v <= NULL
+}
+
+is_callable :: proc "contextless" (v: Value) -> bool {
+	return is_object(v) && as_object(v).kind == .Function
+}
+
+// Not checked: the caller knows the tag.
+as_pointer :: #force_inline proc "contextless" (v: Value) -> rawptr {
+	return rawptr(uintptr(u64(v) & POINTER_MASK))
+}
+
+as_object :: #force_inline proc "contextless" (v: Value) -> ^Object {
+	return (^Object)(as_pointer(v))
+}
+
+as_string :: #force_inline proc "contextless" (v: Value) -> ^String {
+	return (^String)(as_pointer(v))
+}
+
+as_int :: #force_inline proc "contextless" (v: Value) -> i32 {
+	return i32(u32(v))
+}
+
+// Of anything that is_number
+as_number :: #force_inline proc "contextless" (v: Value) -> f64 {
+	return f64(as_int(v)) if is_int(v) else transmute(f64)~u64(v)
+}
+
+pointer_value :: #force_inline proc "contextless" (tag: Tag, pointer: rawptr) -> Value {
+	return Value(u64(tag) << TAG_SHIFT | u64(uintptr(pointer)))
+}
+
+object_value :: #force_inline proc "contextless" (o: ^Object) -> Value {
+	return pointer_value(.Object, o)
+}
+
+string_value :: #force_inline proc "contextless" (s: ^String) -> Value {
+	return pointer_value(.String, s)
+}
+
+bool_value :: #force_inline proc "contextless" (b: bool) -> Value {
+	return TRUE if b else FALSE
+}
+
+int_value :: #force_inline proc "contextless" (i: i32) -> Value {
+	return Value(u64(Tag.Int) << TAG_SHIFT | u64(u32(i)))
+}
+
+// For the result of an operation on numbers, whose NaN is one of the processor's
+float_value :: #force_inline proc "contextless" (f: f64) -> Value {
+	return Value(~transmute(u64)f)
+}
+
+// Any f64 at all, in the shorter form if there is one
+number_value :: proc "contextless" (f: f64) -> Value {
+	if f != f {
+		return float_value(transmute(f64)u64(0x7FF8 << TAG_SHIFT))
+	}
+	if whole, ok := whole_i32(f); ok {
+		return int_value(whole)
+	}
+	return float_value(f)
+}
+
+count_value :: #force_inline proc "contextless" (count: int) -> Value {
+	return int_value(i32(count)) if count >= -1 << 31 && count < 1 << 31 else float_value(f64(count))
+}
+
+// False for -0, which an i32 does not have
+whole_i32 :: #force_inline proc "contextless" (f: f64) -> (whole: i32, ok: bool) {
+	if !(f >= -(1 << 31) && f <= 1 << 31 - 1) {
+		return
+	}
+	whole = i32(f)
+	return whole, f64(whole) == f && (whole != 0 || transmute(u64)f == 0)
+}
+
+// -- What is on the heap --
+
+Kind :: enum u8 {
+	Free,
+	Raw, // items, characters or code that belong to one of the others, which marks what is in them
+	String,
+	Symbol,
+	Cell,
+	Accessor,
+	Code,
+	// From here on it is an Object.
+	Object,
+	Array,
+	Arguments,
+	Function,
+	Error,
+	Wrapper,
+	Map,
+	Set,
+	Regexp,
+	Promise,
+	Iterator,
+	Host,
+	Url,
+	Url_Params,
+}
+
+Flag :: enum u16 {
+	Marked,
+	Wide, // String: of UTF-16 units, not of ASCII
+	Read_Only, // Cell: a const
+	Closed, // Object: takes no new properties
+	Frozen, // Array: its items cannot change either
+	Has_Fields, // Function: name, length and prototype are among its properties
+}
+
+// In front of each block of the heap
+Header :: struct {
+	size:  u32, // in granules, with this
+	link:  u32, // the next gray block while collecting, the next free one if it is free
+	kind:  Kind,
+	flags: bit_set[Flag; u16],
+	extra: u32, // String: which keyword it is. Raw: the bytes that strings use of it
+}
+
+#assert(size_of(Header) == GRANULE)
+
+/*
+Characters, which never change. Those in ASCII take a byte each and are an Odin string as they are, others are UTF-16 as
+in the specification (ES2020, 6.1.4). They follow the String itself, or are part of what `owner` holds: a slice does not
+copy, and something put behind a string that ends where the used part of its owner ends does not either.
+*/
+String :: struct {
+	using header: Header,
+	data:         rawptr,
+	owner:        ^Header, // or nil
+	atom:         ^String, // the one string with this text that is a key, or nil if not known yet
+	length:       u32, // in characters
+	hash:         u32, // or 0 if not known yet
+}
+
+Symbol :: struct {
+	using header: Header,
+	description:  Value,
+}
+
+// A variable that a closure has: on the stack while its function runs, and in the cell afterwards
+Cell :: struct {
+	using header: Header,
+	at:           ^Value,
+	closed:       Value,
+	next:         ^Cell, // of those still on the stack, from the top down
+}
+
+Accessor :: struct {
+	using header: Header,
+	get, set:     Value,
+}
+
+Property_Flag :: enum u32 {
+	Writable,
+	Enumerable,
+	Configurable,
+	Accessor, // the value is an Accessor
+}
+
+Property_Flags :: bit_set[Property_Flag; u32]
+
+PLAIN  :: Property_Flags{.Writable, .Enumerable, .Configurable}
+HIDDEN :: Property_Flags{.Writable, .Configurable} // as built-in methods are
+
+Entry :: struct {
+	key:   Value, // HOLE once deleted
+	value: Value,
+	next:  u32, // in the same bucket, + 1
+	using _: struct #raw_union {
+		flags: Property_Flags, // of a property
+		order: u32, // of an entry in a Map or Set
+	},
+}
+
+// Keys in the order in which they came, with buckets once there are more than a few
+Table :: struct {
+	entries:  [^]Entry, // and behind them `capacity` buckets
+	count:    u32, // with the deleted ones
+	live:     u32,
+	capacity: u32,
+	order:    u32, // of the next entry
+}
+
+Object :: struct {
+	using header: Header,
+	proto:        ^Object,
+	table:        Table,
+}
+
+// Arguments is one too. Items from `count` up to `length` are not there.
+Array :: struct {
+	using object: Object,
+	items:        [^]Value,
+	count:        u32,
+	capacity:     u32,
+	length:       u32,
+}
+
+/*
+A procedure of the host. `args` has as many values as were given; `arg` reads one that may be missing. When it returns
+false, it has called one of the throw_* procedures, or something that it called returned false.
+*/
+Native_Proc :: #type proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool)
+
+Function :: struct {
+	using object: Object,
+	code:         ^Code, // or nil if it is native
+	cells:        [^]^Cell,
+	native:       Native_Proc,
+	is_class:     bool, // can only be called with new
+	is_maker:     bool, // can be called with new
+	arity:        u16,
+	name:         Value,
+	home:         ^Object, // where `super` begins to look
+	data:         [2]Value, // of a native one: whatever it needs. Of an arrow function, [0] is new.target
+	user_ptr:     rawptr,
+}
+
+Wrapper :: struct {
+	using object: Object,
+	primitive:    Value,
+}
+
+Map :: struct { // and Set
+	using object: Object,
+	content:      Table,
+}
+
+Promise_State :: enum u8 {
+	Pending,
+	Fulfilled,
+	Rejected,
+}
+
+Promise :: struct {
+	using object: Object,
+	state:        Promise_State,
+	value:        Value,
+	reactions:    ^Array,
+}
+
+Iterator_Kind :: enum u8 {
+	Values,
+	Keys,
+	Entries,
+}
+
+Iterator :: struct {
+	using object: Object,
+	target:       Value, // UNDEFINED once it is done
+	index:        u32,
+	order:        u32, // of the entry before, in a Map or Set
+	what:         Iterator_Kind,
+}
+
+// Something of the host, such as an element of a page
+Host :: struct {
+	using object: Object,
+	user_data:    rawptr,
+	tag:          u32,
+}
+
+Url :: struct {
+	using object: Object,
+	href:         Value, // in ASCII
+	parts:        Url_Parts,
+	params:       ^Url_Params, // or nil
+}
+
+// Where the parts of an address end or begin in it. One that is not there begins where the next one does.
+Url_Parts :: struct {
+	scheme_end:            u32, // at the colon
+	user, password:        u32, // where they begin: behind the slashes, and at the colon in between
+	host, port, path:      u32, // where they begin. In front of the host there may be an @, and the port has its colon
+	query, fragment:       u32, // where they begin, with ? and #
+}
+
+Url_Params :: struct {
+	using object: Object,
+	list:         ^Array, // names and values in turn
+	url:          ^Url, // or nil
+}
+
+Code_Flag :: enum u8 {
+	Arrow,
+	Strict,
+	Has_Rest,
+	Has_Arguments,
+	Class, // a constructor of a class
+	Derived, // of one that extends another
+	Method, // cannot be called with new
+	Program,
+}
+
+Code :: struct {
+	using header: Header,
+	insts:        [^]u32,
+	constants:    [^]Value,
+	captures:     [^]Capture,
+	handlers:     [^]Handler,
+	lines:        [^]Line,
+	name:         Value,
+	inst_count:   u32,
+	constant_count, capture_count, handler_count, line_count: u32,
+	params:       u32, // without the rest
+	slots:        u32, // parameters and all other variables
+	stack:        u32, // on top of those
+	rest_slot, arguments_slot: u32,
+	arity:        u16,
+	traits:       bit_set[Code_Flag; u8],
+}
+
+Capture :: struct {
+	index:    i32, // a slot of the function around it, or one of its captures
+	is_local: bool,
+}
+
+// What goes on at `target` if something is thrown between `from` and `to`. Inner ones come first.
+Handler :: struct {
+	from, to, target: u32,
+	slot:             u32, // cells of variables from here on are closed
+}
+
+Line :: struct {
+	inst, line: u32,
+}
+
+// The block of something that `raw_new` made
+header_of :: #force_inline proc "contextless" (raw: rawptr) -> ^Header {
+	return (^Header)(uintptr(raw) - size_of(Header))
+}
+
+header_value :: #force_inline proc "contextless" (v: Value) -> ^Header {
+	return (^Header)(as_pointer(v))
+}
+
+is_array :: #force_inline proc "contextless" (v: Value) -> bool {
+	return is_object(v) && as_object(v).kind == .Array
+}
+
+arg :: #force_inline proc "contextless" (args: []Value, index: int) -> Value {
+	return args[index] if index < len(args) else UNDEFINED
+}
+
+@(private)
+hash_mix :: #force_inline proc "contextless" (x: u64) -> u32 {
+	return u32(x * 0x9E37_79B9_7F4A_7C15 >> 32)
+}
+
+@(private)
+bits_for :: #force_inline proc "contextless" (n: u32) -> u32 {
+	return 32 - intrinsics.count_leading_zeros(n)
+}

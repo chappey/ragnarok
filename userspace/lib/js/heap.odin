@@ -1,0 +1,375 @@
+package js
+
+import "base:intrinsics"
+
+/*
+The heap: blocks of whole granules one after the other in the memory of the caller, each with a Header. Free ones are in
+lists by size. Nothing ever moves. When there is no room, `collect` marks what can be reached and frees the rest.
+
+What counts as reached is precise, and natives need not do anything for it: each block that is made, and each value that
+`get` or `call` returns, is noted in `vm.temps` until the native returns. A native with a loop sets `vm.temps_count` back
+in each round, once it has put what it made into something that is kept.
+*/
+
+GRANULE    :: 16
+SMALL_MOST :: 64 // granules: smaller blocks have a list for each size, larger ones one for each power of two
+BINS       :: SMALL_MOST + 26
+TEMPS_MOST :: 256 // our choice. With more than that nothing is collected until there are less again
+TRIES_MOST :: 32 // our choice: blocks looked at in a list of large ones before the next one is taken
+
+@(private)
+block_at :: #force_inline proc "contextless" (vm: ^VM, at: u32) -> ^Header {
+	return (^Header)(vm.heap[int(at) * GRANULE:])
+}
+
+@(private)
+block_index :: #force_inline proc "contextless" (vm: ^VM, h: ^Header) -> u32 {
+	return u32((uintptr(h) - uintptr(vm.heap)) / GRANULE)
+}
+
+@(private="file")
+bin_of :: proc "contextless" (granules: u32) -> u32 {
+	return granules if granules < SMALL_MOST else SMALL_MOST + bits_for(granules) - 7
+}
+
+@(private="file")
+bin_push :: proc "contextless" (vm: ^VM, at, granules: u32) {
+	h := block_at(vm, at)
+	bin := bin_of(granules)
+	h^ = {size = granules, kind = .Free, link = vm.bins[bin]}
+	vm.bins[bin] = at
+	if bin < SMALL_MOST {
+		vm.bins_used |= 1 << bin
+	}
+}
+
+@(private="file")
+block_split :: proc "contextless" (vm: ^VM, at, granules: u32) -> ^Header {
+	h := block_at(vm, at)
+	if h.size > granules {
+		bin_push(vm, at + granules, h.size - granules)
+		h.size = granules
+	}
+	return h
+}
+
+@(private="file")
+block_take :: proc "contextless" (vm: ^VM, granules: u32, end: u32, thorough: bool) -> ^Header {
+	if granules < SMALL_MOST && vm.bins[granules] != 0 {
+		h := block_at(vm, vm.bins[granules])
+		vm.bins[granules] = h.link
+		if h.link == 0 {
+			vm.bins_used &~= 1 << granules
+		}
+		return h
+	}
+	if granules < SMALL_MOST { // Holes come first, so that what is behind the frontier is left for large blocks.
+		if fitting := vm.bins_used >> granules; fitting != 0 {
+			bin := granules + u32(intrinsics.count_trailing_zeros(fitting))
+			at := vm.bins[bin]
+			vm.bins[bin] = block_at(vm, at).link
+			if vm.bins[bin] == 0 {
+				vm.bins_used &~= 1 << bin
+			}
+			return block_split(vm, at, granules)
+		}
+	}
+	for bin in max(bin_of(granules), SMALL_MOST) ..< BINS {
+		before: ^Header
+		tries := 0
+		for at := vm.bins[bin]; at != 0 && (thorough || tries < TRIES_MOST); tries += 1 {
+			h := block_at(vm, at)
+			if h.size >= granules {
+				if before == nil {
+					vm.bins[bin] = h.link
+				} else {
+					before.link = h.link
+				}
+				return block_split(vm, at, granules)
+			}
+			before, at = h, h.link
+		}
+	}
+	if end >= vm.frontier && end - vm.frontier >= granules {
+		h := block_at(vm, vm.frontier)
+		h.size = granules
+		vm.frontier += granules
+		return h
+	}
+	return nil
+}
+
+// All zero behind the header. Nil when the memory is full, which ends the script.
+@(private)
+block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
+	if bytes > int(vm.granules) * GRANULE {
+		abort(vm, .Out_Of_Memory)
+		return nil
+	}
+	granules := u32((bytes + GRANULE - 1) / GRANULE)
+	h := block_take(vm, granules, vm.limit, false)
+	if h == nil {
+		if vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+			collect(vm)
+		}
+		h = block_take(vm, granules, vm.granules, true)
+	}
+	if h == nil {
+		abort(vm, .Out_Of_Memory)
+		return nil
+	}
+	h^ = {size = granules, kind = kind}
+	intrinsics.mem_zero(rawptr(uintptr(h) + GRANULE), int(granules - 1) * GRANULE)
+	vm.fuel -= i64(granules >> 4)
+	keep_block(vm, h)
+	return h
+}
+
+@(private)
+keep_block :: #force_inline proc "contextless" (vm: ^VM, h: ^Header) {
+	if vm.temps_count < TEMPS_MOST {
+		vm.temps[vm.temps_count] = h
+	}
+	vm.temps_count += 1
+}
+
+// Keeps a value alive until the native that runs returns.
+keep :: proc "contextless" (vm: ^VM, v: Value) -> Value {
+	if tag := tag_of(v); tag >= u64(Tag.Object) && tag <= u64(Tag.Internal) {
+		keep_block(vm, header_value(v))
+	}
+	return v
+}
+
+// Room for `count` items that belong to some other block
+@(private)
+raw_new :: proc "contextless" (vm: ^VM, $T: typeid, count: int) -> [^]T {
+	h := block_new(vm, .Raw, size_of(Header) + count * size_of(T))
+	return nil if h == nil else ([^]T)(uintptr(h) + size_of(Header))
+}
+
+// For what has one owner, which does not need it any more
+@(private)
+raw_free :: proc "contextless" (vm: ^VM, raw: rawptr) {
+	if raw == nil {
+		return
+	}
+	h := header_of(raw)
+	at := block_index(vm, h)
+	for i in 0 ..< min(vm.temps_count, TEMPS_MOST) {
+		if vm.temps[i] == h {
+			vm.temps[i] = nil
+		}
+	}
+	if at + h.size == vm.frontier {
+		vm.frontier = at
+	} else {
+		bin_push(vm, at, h.size)
+	}
+}
+
+@(private)
+object_new :: proc "contextless" (vm: ^VM, $T: typeid, kind: Kind, proto: ^Object) -> ^T {
+	o := (^T)(block_new(vm, kind, size_of(T)))
+	if o != nil {
+		o.proto = proto
+	}
+	return o
+}
+
+// -- Collecting --
+
+@(private="file")
+mark_raw :: #force_inline proc "contextless" (raw: rawptr) {
+	if raw != nil {
+		header_of(raw).flags += {.Marked}
+	}
+}
+
+@(private="file")
+mark_block :: proc "contextless" (vm: ^VM, h: ^Header) {
+	if h == nil || .Marked in h.flags {
+		return
+	}
+	h.flags += {.Marked}
+	if h.kind != .Raw && h.kind != .Free {
+		h.link = vm.gray
+		vm.gray = block_index(vm, h)
+	}
+}
+
+@(private="file")
+mark :: #force_inline proc "contextless" (vm: ^VM, v: Value) {
+	if tag := tag_of(v); tag >= u64(Tag.Object) && tag <= u64(Tag.Internal) {
+		mark_block(vm, header_value(v))
+	}
+}
+
+@(private="file")
+mark_values :: proc "contextless" (vm: ^VM, values: [^]Value, #any_int count: int) {
+	mark_raw(values)
+	for i in 0 ..< count {
+		mark(vm, values[i])
+	}
+}
+
+@(private="file")
+mark_table :: proc "contextless" (vm: ^VM, t: ^Table) {
+	mark_raw(t.entries)
+	for i in 0 ..< t.count {
+		mark(vm, t.entries[i].key)
+		mark(vm, t.entries[i].value)
+	}
+}
+
+// What a block refers to
+@(private="file")
+mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
+	#partial switch h.kind {
+	case .String:
+		s := (^String)(h)
+		mark_block(vm, s.owner)
+		mark_block(vm, s.atom)
+		return
+	case .Symbol:
+		mark(vm, (^Symbol)(h).description)
+		return
+	case .Cell:
+		c := (^Cell)(h)
+		mark(vm, c.at^)
+		return
+	case .Accessor:
+		a := (^Accessor)(h)
+		mark(vm, a.get)
+		mark(vm, a.set)
+		return
+	case .Code:
+		c := (^Code)(h)
+		mark_raw(c.insts)
+		mark_raw(c.captures)
+		mark_raw(c.handlers)
+		mark_raw(c.lines)
+		mark_values(vm, c.constants, c.constant_count)
+		mark(vm, c.name)
+		return
+	}
+	o := (^Object)(h)
+	mark_block(vm, o.proto)
+	mark_table(vm, &o.table)
+	#partial switch h.kind {
+	case .Array, .Arguments:
+		a := (^Array)(h)
+		mark_values(vm, a.items, a.count)
+	case .Function:
+		f := (^Function)(h)
+		mark_block(vm, f.code)
+		mark_block(vm, f.home)
+		mark(vm, f.name)
+		mark(vm, f.data[0])
+		mark(vm, f.data[1])
+		if f.cells != nil {
+			mark_raw(f.cells)
+			for i in 0 ..< f.code.capture_count {
+				mark_block(vm, f.cells[i])
+			}
+		}
+	case .Wrapper:
+		mark(vm, (^Wrapper)(h).primitive)
+	case .Map, .Set:
+		mark_table(vm, &(^Map)(h).content)
+	case .Promise:
+		p := (^Promise)(h)
+		mark(vm, p.value)
+		mark_block(vm, p.reactions)
+	case .Iterator:
+		mark(vm, (^Iterator)(h).target)
+	case .Url:
+		u := (^Url)(h)
+		mark(vm, u.href)
+		mark_block(vm, u.params)
+	case .Url_Params:
+		p := (^Url_Params)(h)
+		mark_block(vm, p.list)
+		mark_block(vm, p.url)
+	}
+}
+
+// Mark and sweep. McCarthy, Recursive Functions of Symbolic Expressions (1960), with a list through the headers in
+// place of a stack, so that no structure is too deep for it.
+@(private)
+collect :: proc "contextless" (vm: ^VM) {
+	for i in 0 ..< vm.top {
+		mark(vm, vm.stack[i])
+	}
+	for f in vm.frames[:vm.frame_count] {
+		mark_block(vm, f.function)
+		mark(vm, f.new_target)
+	}
+	for i in 0 ..< min(vm.temps_count, TEMPS_MOST) {
+		mark_block(vm, vm.temps[i])
+	}
+	for c := vm.open_cells; c != nil; c = c.next {
+		mark_block(vm, c)
+	}
+	for o in vm.protos {
+		mark_block(vm, o)
+	}
+	for name in vm.names {
+		mark(vm, name)
+	}
+	for c in vm.characters {
+		mark_block(vm, c)
+	}
+	mark_block(vm, vm.global)
+	mark_table(vm, &vm.lexicals)
+	mark_block(vm, vm.callee)
+	mark(vm, vm.new_target)
+	mark(vm, vm.exception)
+	mark_block(vm, vm.jobs)
+	mark_block(vm, vm.retained)
+	mark_raw(vm.atoms)
+	for vm.gray != 0 {
+		h := block_at(vm, vm.gray)
+		vm.gray = h.link
+		h.link = 0
+		mark_inside(vm, h)
+	}
+	// A key that nothing has any more is forgotten.
+	for i in 0 ..< vm.atom_capacity {
+		if s := vm.atoms[i]; uintptr(s) > ATOM_DELETED && .Marked not_in s.flags {
+			vm.atoms[i] = (^String)(uintptr(ATOM_DELETED))
+		}
+	}
+	sweep(vm)
+	// The next one is due when there is about as much again. If it came only when the memory is full, what is in use
+	// would be all over it, with no room for anything large in between.
+	vm.limit = min(max(vm.used * 2 + vm.granules / 8, vm.frontier + vm.granules / 32), vm.granules)
+	vm.collections += 1
+}
+
+@(private="file")
+sweep :: proc "contextless" (vm: ^VM) {
+	vm.bins, vm.bins_used = {}, 0
+	free_from, blocks: u32 // 0: the block before is in use
+	vm.used = 0
+	for at := u32(1); at < vm.frontier; blocks += 1 {
+		h := block_at(vm, at)
+		size := h.size
+		if .Marked in h.flags {
+			h.flags -= {.Marked}
+			vm.used += size
+			if free_from != 0 {
+				bin_push(vm, free_from, at - free_from)
+				free_from = 0
+			}
+		} else if free_from == 0 {
+			free_from = at
+		}
+		at += size
+	}
+	if free_from != 0 {
+		vm.frontier = free_from
+	}
+	// With little left, there is one collection after the other. They have to end as well.
+	vm.fuel -= i64(blocks >> 3)
+}

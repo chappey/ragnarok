@@ -1,0 +1,1965 @@
+package js
+
+/*
+From the tree to instructions for a stack machine. An instruction is a u32: its Op, and above that a signed operand of
+24 bits. A few have more words behind them.
+
+Each function has its variables in slots of a frame, and its operands on top of them. All that a statement needs for
+longer than an expression, such as the iterator of a loop, has a slot too. So between statements there are no operands,
+and a jump out of a statement has nothing to take away.
+*/
+
+Op :: enum u8 {
+	// In the order of Token, from Add on
+	Add, Subtract, Multiply, Divide, Remainder, Power, Shift_Left, Shift_Right, Shift_Right_Zero, Bit_And, Bit_Or, Bit_Xor,
+	Less, Greater, Less_Equal, Greater_Equal, Equal, Not_Equal, Strict_Equal, Strict_Not_Equal, In, Instance_Of,
+	Constant, // index
+	Int, // the number
+	Undefined, Null, True, False,
+	Pop, Dup,
+	Dup_2, // the upper two
+	Roll, // n: takes the one below n others to the top
+	Insert, // n: puts a copy of the top below n others
+	Nip, // n: drops n from below the top
+	Get_Local, Get_Local_Checked, Set_Local, Set_Local_Checked, Put_Local, // slot. Put takes the value away, Set does not. Checked ones have the name in a word
+	Holes, // slot, and a word: how many
+	Get_Cell, Get_Cell_Checked, Set_Cell, Set_Cell_Checked, // index
+	Close, // slot: the cells of variables from here on
+	Get_Global, Get_Global_Maybe, // name, and two words for a hint. Maybe: no error, for typeof
+	Set_Global, // name
+	Define_Lexical, Define_Constant, Put_Lexical, Define_Var, Define_Function, // name
+	Throw_Constant, // name
+	Get_Property, Get_Method, Set_Property, // name, and a word for a hint. Method: object -> function object
+	Get_Index, Get_Index_Method, Set_Index,
+	Delete_Property, // name
+	Delete_Index,
+	Get_Super, // this key -> value
+	Set_Super, // this key value -> value
+	New_Object,
+	New_Array, // how many values are on the stack
+	Array_Push, Array_Hole, Array_Spread, // array ... -> array
+	Define_Field, // name: object value -> object
+	Define_Index, // object key value -> object
+	Define_Method, // Method_Flags: object key function -> object
+	Set_Proto, // object value -> object
+	Copy_Properties, // object source -> object
+	Object_Rest, // source keys -> object
+	Closure, // index
+	New_Class, // index, and a word: 1 if there is a superclass on the stack -> constructor prototype
+	Call, New, // how many arguments: function this arguments -> result
+	Call_Spread, New_Spread, // function this array -> result
+	Super_Class, // -> constructor undefined
+	Super_Call, Super_Call_Spread,
+	Set_This, // slot of this, checked to be empty
+	Set_This_Cell,
+	New_Target, Callee,
+	Return,
+	Negate, To_Number, Not, Bit_Not, Increment, Decrement, Typeof,
+	Increment_Local, Decrement_Local, // slot
+	Template, // how many: strings and values -> string
+	Regexp, // index of the pattern, and two words: of the flags, and of the last object that it made
+	Check_Object, // for a pattern: nothing has no properties
+	Jump, Loop, // target
+	Jump_If_False, Jump_If_True, Loop_If_True, // these take the value away
+	Jump_If_False_Keep, Jump_If_True_Keep, Jump_If_Value_Keep, Jump_If_Defined_Keep, // these only if they do not jump
+	Jump_If_Value, // looks at the value `word` places below the top, and leaves all as it is
+	Iter_Open, // slot: iterable ->
+	Iter_Next, // slot, and a word: target when it is done. -> value
+	Iter_Step, // slot -> value, or undefined
+	Iter_Rest, // slot -> array
+	Iter_Close, // slot
+	Iter_Abandon, // slot: the same, but something was thrown already
+	For_In_Open, // slot: object ->
+	For_In_Next, // slot, and a word: target when it is done. -> key
+	Throw,
+	Rethrow, // the same, but it counts as thrown where it was before
+}
+
+// What an Op does to the number of operands. Those with 100 differ, and say it themselves.
+@(private="file", rodata)
+EFFECT := [Op]i8 {
+	.Add ..= .Instance_Of = -1,
+	.Constant ..= .False = 1,
+	.Pop = -1, .Dup = 1, .Dup_2 = 2, .Roll = 0, .Insert = 1, .Nip = 100,
+	.Get_Local = 1, .Get_Local_Checked = 1, .Set_Local = 0, .Set_Local_Checked = 0, .Put_Local = -1, .Holes = 0,
+	.Get_Cell = 1, .Get_Cell_Checked = 1, .Set_Cell = 0, .Set_Cell_Checked = 0, .Close = 0,
+	.Get_Global = 1, .Get_Global_Maybe = 1, .Set_Global = 0, .Define_Lexical = 0, .Define_Constant = 0, .Put_Lexical = -1,
+	.Define_Var = 0, .Define_Function = -1, .Throw_Constant = 0,
+	.Get_Property = 0, .Get_Method = 1, .Set_Property = -1, .Get_Index = -1, .Get_Index_Method = 0, .Set_Index = -2,
+	.Delete_Property = 0, .Delete_Index = -1, .Get_Super = -1, .Set_Super = -2,
+	.New_Object = 1, .New_Array = 100, .Array_Push = -1, .Array_Hole = 0, .Array_Spread = -1,
+	.Define_Field = -1, .Define_Index = -2, .Define_Method = -2, .Set_Proto = -1, .Copy_Properties = -1, .Object_Rest = -1,
+	.Closure = 1, .New_Class = 100, .Call = 100, .New = 100, .Call_Spread = -2, .New_Spread = -2,
+	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
+	.New_Target = 1, .Callee = 1, .Return = -1,
+	.Negate ..= .Typeof = 0, .Increment_Local = 0, .Decrement_Local = 0,
+	.Template = 100, .Regexp = 1, .Check_Object = 0,
+	.Jump = 0, .Loop = 0, .Jump_If_False = -1, .Jump_If_True = -1, .Loop_If_True = -1,
+	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
+	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
+	.For_In_Open = -1, .For_In_Next = 1, .Throw = -1, .Rethrow = -1,
+}
+
+@(private)
+Method_Flag :: enum u8 {
+	Getter,
+	Setter,
+	Enumerable,
+}
+
+OPERAND_MOST :: 1 << 23 - 1
+
+@(private="file")
+Buffer :: struct($T: typeid) {
+	items:           [^]T,
+	count, capacity: int,
+}
+
+@(private="file")
+Local_Kind :: enum u8 {
+	Var,
+	Let,
+	Const,
+	Function_Name, // that of a function expression, in itself. Writing to it does nothing.
+}
+
+@(private="file")
+Local :: struct {
+	name:      Value,
+	slot:      i32, // -1 is `this`
+	kind:      Local_Kind,
+	ready:     bool, // whatever comes from here on runs after its declaration
+	in_switch: bool, // which can jump over a declaration
+	in_block:  bool, // a function of a block
+}
+
+@(private="file")
+Control_Kind :: enum u8 {
+	Block,
+	Loop,
+	Switch,
+	Finally,
+}
+
+// Something that a jump can lead out of
+@(private="file")
+Control :: struct {
+	before:    ^Control,
+	kind:      Control_Kind,
+	iterates:  bool, // there is an iterator at `slot`, which has to be closed
+	labels:    ^Node,
+	slot:      int, // of a Finally: first the value that is thrown or returned, and then which exit it is
+	breaks:    int, // the last of the jumps to its end, or -1. Each has the one before as its operand
+	continues: int, // to its next round, or to the finally block
+}
+
+// A way through a finally block to somewhere else
+@(private="file")
+Exit :: struct {
+	owner:  ^Control,
+	kind:   Node_Kind,
+	target: ^Control,
+}
+
+@(private="file")
+FIRST_EXIT :: 2 // 0: nothing happened, 1: something was thrown
+
+@(private="file")
+Scope :: struct {
+	locals:   int,
+	slot:     int,
+	captures: int,
+}
+
+// A function while it is compiled
+@(private="file")
+Unit :: struct {
+	c:          ^Compiler,
+	parent:     ^Unit,
+	node:       ^Node,
+	insts:      Buffer(u32),
+	constants:  Buffer(Value),
+	captures:   Buffer(Capture),
+	handlers:   Buffer(Handler),
+	lines:      Buffer(Line),
+	exits:      Buffer(Exit),
+	locals:     int, // where its own begin
+	slot, slots: int,
+	depth, stack: int,
+	captured:   int, // how often an inner function took a variable of this one
+	control:    ^Control,
+	labels:     ^Node, // in front of the statement that comes next
+	result:     int, // slot of the value of a script
+	is_global:  bool, // what is declared now is outside of all functions and blocks
+}
+
+Compiler :: struct {
+	vm:     ^VM,
+	p:      ^Parser,
+	locals: Buffer(Local), // of all functions that are open
+}
+
+@(private="file")
+fail :: proc "contextless" (u: ^Unit, why: string, name := UNDEFINED) {
+	lexer_fail(u.c.p, why, name)
+}
+
+@(private="file")
+add :: proc "contextless" (u: ^Unit, b: ^Buffer($T), item: T) {
+	if b.count == b.capacity {
+		capacity := max(b.capacity * 2, 16)
+		items := raw_new(u.c.vm, T, capacity)
+		if items == nil {
+			fail(u, "")
+			b.count = 0 // what is there is not used any more
+			if b.capacity == 0 {
+				return
+			}
+		} else {
+			copy(items[:b.count], b.items[:b.count])
+			raw_free(u.c.vm, b.items)
+			b.items, b.capacity = items, capacity
+		}
+	}
+	b.items[b.count] = item
+	b.count += 1
+}
+
+// The same items in a block that is not larger than they need
+@(private="file")
+finish :: proc "contextless" (u: ^Unit, b: ^Buffer($T)) -> [^]T {
+	items := raw_new(u.c.vm, T, max(b.count, 1))
+	if items == nil {
+		fail(u, "")
+	} else {
+		copy(items[:b.count], b.items[:b.count])
+	}
+	raw_free(u.c.vm, b.items)
+	return items
+}
+
+@(private="file")
+word :: proc "contextless" (u: ^Unit, value: int) {
+	add(u, &u.insts, u32(value))
+}
+
+@(private="file")
+grow :: proc "contextless" (u: ^Unit, by: int) {
+	u.depth += by
+	u.stack = max(u.stack, u.depth)
+}
+
+@(private="file")
+emit :: proc "contextless" (u: ^Unit, op: Op, operand := 0) {
+	if operand > OPERAND_MOST || operand < -OPERAND_MOST {
+		fail(u, "Script is too large")
+	}
+	word(u, int(u32(op) | u32(i32(operand)) << 8))
+	if effect := int(EFFECT[op]); effect != 100 {
+		grow(u, effect)
+	}
+}
+
+@(private="file")
+emit_effect :: proc "contextless" (u: ^Unit, op: Op, operand, effect: int) {
+	emit(u, op, operand)
+	grow(u, effect)
+}
+
+@(private="file")
+constant :: proc "contextless" (u: ^Unit, value: Value) -> int {
+	for i in max(u.constants.count - 256, 0) ..< u.constants.count {
+		if u.constants.items[i] == value {
+			return i
+		}
+	}
+	add(u, &u.constants, value)
+	return u.constants.count - 1
+}
+
+@(private="file")
+emit_value :: proc "contextless" (u: ^Unit, value: Value) {
+	if is_int(value) && abs(int(as_int(value))) <= OPERAND_MOST {
+		emit(u, .Int, int(as_int(value)))
+	} else {
+		emit(u, .Constant, constant(u, value))
+	}
+}
+
+@(private="file")
+emit_name :: proc "contextless" (u: ^Unit, op: Op, name: Value) {
+	emit(u, op, constant(u, name))
+	#partial switch op {
+	case .Get_Property, .Get_Method, .Set_Property:
+		word(u, 0)
+	case .Get_Global, .Get_Global_Maybe:
+		word(u, 0)
+		word(u, 0)
+	}
+}
+
+@(private="file")
+line_set :: proc "contextless" (u: ^Unit, line: u32) {
+	if u.lines.count == 0 || u.lines.items[u.lines.count - 1].line != line {
+		add(u, &u.lines, Line{u32(u.insts.count), line})
+	}
+}
+
+// -- Jumps --
+
+// To somewhere that `land` says later. Those that lead to the same place are a chain.
+@(private="file")
+jump :: proc "contextless" (u: ^Unit, op: Op, chain: ^int) {
+	at := u.insts.count
+	emit(u, op, chain^)
+	chain^ = at
+}
+
+@(private="file")
+land :: proc "contextless" (u: ^Unit, chain: int) {
+	for at := chain; at >= 0 && at < u.insts.count; {
+		before := int(i32(u.insts.items[at]) >> 8)
+		u.insts.items[at] = u.insts.items[at] & 0xFF | u32(u.insts.count) << 8
+		at = before
+	}
+}
+
+@(private="file")
+control_begin :: proc "contextless" (u: ^Unit, c: ^Control, kind: Control_Kind) {
+	c^ = {before = u.control, kind = kind, labels = u.labels, breaks = -1, continues = -1}
+	u.labels = nil
+	u.control = c
+}
+
+@(private="file")
+control_end :: proc "contextless" (u: ^Unit) {
+	c := u.control
+	u.control = c.before
+	land(u, c.breaks)
+}
+
+// Leads out of all statements up to the target, or out of the function if that is nil. Then the value that is returned
+// is on the stack.
+@(private="file")
+leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
+	depth := u.depth
+	defer u.depth = depth - (1 if kind == .Return else 0)
+	for c := u.control; c != target; c = c.before {
+		if c.iterates {
+			emit(u, .Iter_Close, c.slot)
+		}
+		if c.kind == .Finally {
+			add(u, &u.exits, Exit{c, kind, target})
+			if kind == .Return {
+				emit(u, .Put_Local, c.slot)
+			}
+			emit(u, .Int, u.exits.count - 1 + FIRST_EXIT)
+			emit(u, .Put_Local, c.slot + 1)
+			jump(u, .Jump, &c.continues)
+			return
+		}
+	}
+	if kind == .Return {
+		emit(u, .Return)
+	} else {
+		jump(u, .Jump, &target.breaks if kind == .Break else &target.continues)
+	}
+}
+
+// -- Variables --
+
+@(private="file")
+slot_new :: proc "contextless" (u: ^Unit, count := 1) -> int {
+	slot := u.slot
+	u.slot += count
+	u.slots = max(u.slots, u.slot)
+	return slot
+}
+
+@(private="file")
+scope_begin :: proc "contextless" (u: ^Unit) -> Scope {
+	return {u.c.locals.count, u.slot, u.captured}
+}
+
+@(private="file")
+close_captured :: proc "contextless" (u: ^Unit, s: Scope) {
+	if u.captured != s.captures {
+		emit(u, .Close, s.slot)
+	}
+}
+
+@(private="file")
+scope_end :: proc "contextless" (u: ^Unit, s: Scope) {
+	close_captured(u, s)
+	u.c.locals.count = min(s.locals, u.c.locals.count)
+	u.slot = s.slot
+}
+
+@(private="file")
+local_find :: proc "contextless" (u: ^Unit, name: Value, from: int, to: int) -> ^Local {
+	for i := to - 1; i >= from; i -= 1 {
+		if l := &u.c.locals.items[i]; l.name == name {
+			return l
+		}
+	}
+	return nil
+}
+
+@(private="file")
+declare :: proc "contextless" (u: ^Unit, s: Scope, name: Value, kind: Local_Kind) -> ^Local {
+	if found := local_find(u, name, s.locals, u.c.locals.count); found != nil {
+		if found.kind == .Var && kind == .Var {
+			return found
+		}
+		fail(u, "Identifier has already been declared: '", name)
+	}
+	add(u, &u.c.locals, Local{name = name, slot = i32(slot_new(u)), kind = kind, ready = kind == .Var})
+	if u.c.p.failed {
+		@(static) nobody: Local
+		return &nobody
+	}
+	return &u.c.locals.items[u.c.locals.count - 1]
+}
+
+// All names in a target
+@(private="file")
+declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Local_Kind, in_switch: bool) {
+	if target == nil || u.c.p.failed {
+		return
+	}
+	#partial switch target.kind {
+	case .Name:
+		if u.is_global {
+			emit_name(u, .Define_Constant if kind == .Const else .Define_Lexical, target.value)
+		} else {
+			declare(u, s, target.value, kind).in_switch = in_switch
+		}
+	case .Default, .Rest: declare_names(u, s, target.a, kind, in_switch)
+	case .Property: declare_names(u, s, target.b, kind, in_switch)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil; item = item.next {
+			declare_names(u, s, item, kind, in_switch)
+		}
+	}
+}
+
+// Let, const, class and the functions of a block: 13.2.14. All of them are there from its beginning.
+@(private="file")
+declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_switch := false) {
+	first := u.slot
+	for n := statements; n != nil; n = n.next {
+		if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				declare_names(u, s, d.a, .Const if n.token == .Const else .Let, in_switch)
+			}
+		} else if n.kind == .Class && .Statement in n.flags {
+			name := Node{kind = .Name, value = n.value}
+			declare_names(u, s, &name, .Let, in_switch)
+		}
+	}
+	if u.slot > first {
+		emit(u, .Holes, first)
+		word(u, u.slot - first)
+	}
+	for n := statements; n != nil; n = n.next {
+		if n.kind == .Function && .Statement in n.flags && !u.is_global {
+			declare(u, s, n.value, .Var).in_block = .Hoisted in n.flags
+		}
+	}
+	for n := statements; n != nil; n = n.next {
+		if n.kind == .Function && .Statement in n.flags {
+			function_emit(u, n, n.value)
+			if u.is_global {
+				emit_name(u, .Define_Function, n.value)
+			} else {
+				store(u, n.value, false, true)
+			}
+		}
+	}
+}
+
+@(private="file")
+Found_In :: enum u8 {
+	Global, // or nowhere
+	Local,
+	Cell,
+}
+
+@(private="file")
+Place :: struct {
+	found:   Found_In,
+	index:   int,
+	checked: bool, // it may be before its declaration
+	kind:    Local_Kind,
+}
+
+@(private="file")
+resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
+	if l := local_find(u, name, u.locals, u.c.locals.count); l != nil {
+		return {.Local, int(l.slot), !l.ready || l.in_switch, l.kind}
+	}
+	index, l := capture(u, name, u.locals)
+	if l == nil {
+		return
+	}
+	return {.Cell, index, !l.ready || l.in_switch, l.kind}
+}
+
+// A variable of a function around this one, whose locals end where those of this one begin
+@(private="file")
+capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, l: ^Local) {
+	if u.parent == nil {
+		return
+	}
+	l = local_find(u, name, u.parent.locals, end)
+	c := Capture{is_local = true}
+	if l != nil {
+		c.index = l.slot
+		u.parent.captured += 1
+	} else {
+		index, l = capture(u.parent, name, u.parent.locals)
+		if l == nil {
+			return
+		}
+		c = {i32(index), false}
+	}
+	for i in 0 ..< u.captures.count {
+		if u.captures.items[i] == c {
+			return i, l
+		}
+	}
+	add(u, &u.captures, c)
+	return u.captures.count - 1, l
+}
+
+@(private="file")
+load :: proc "contextless" (u: ^Unit, name: Value, maybe := false) {
+	place := resolve(u, name)
+	switch place.found {
+	case .Global: emit_name(u, .Get_Global_Maybe if maybe else .Get_Global, name)
+	case .Local:  emit_checked(u, .Get_Local, .Get_Local_Checked, place, name)
+	case .Cell:   emit_checked(u, .Get_Cell, .Get_Cell_Checked, place, name)
+	}
+}
+
+@(private="file")
+emit_checked :: proc "contextless" (u: ^Unit, plain, checked: Op, place: Place, name: Value) {
+	emit(u, checked if place.checked else plain, place.index)
+	if place.checked {
+		word(u, constant(u, name))
+	}
+}
+
+// Puts what is on the stack into a variable. `begins`: this is its declaration.
+@(private="file")
+store :: proc "contextless" (u: ^Unit, name: Value, begins, pops: bool) {
+	place := resolve(u, name)
+	if place.found == .Local && begins {
+		if l := local_find(u, name, u.locals, u.c.locals.count); l != nil {
+			l.ready = true
+		}
+		place.checked = false
+	}
+	if !begins && place.found != .Global {
+		if place.kind == .Const || place.kind == .Function_Name && .Strict in u.node.traits {
+			emit_name(u, .Throw_Constant, name)
+		}
+		if place.kind == .Const || place.kind == .Function_Name {
+			if pops {
+				emit(u, .Pop)
+			}
+			return
+		}
+	}
+	switch place.found {
+	case .Global:
+		if begins && pops {
+			emit_name(u, .Put_Lexical, name)
+			return
+		}
+		emit_name(u, .Set_Global, name)
+	case .Local:
+		if pops && !place.checked {
+			emit(u, .Put_Local, place.index)
+			return
+		}
+		emit_checked(u, .Set_Local, .Set_Local_Checked, place, name)
+	case .Cell:
+		emit_checked(u, .Set_Cell, .Set_Cell_Checked, place, name)
+	}
+	if pops {
+		emit(u, .Pop)
+	}
+}
+
+// -- Functions --
+
+// Compiles a function and puts it on the stack.
+@(private="file")
+function_emit :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) {
+	if code := function_compile(u.c, u, node, name); code != nil {
+		emit(u, .Closure, constant(u, pointer_value(.Internal, code)))
+	} else {
+		emit(u, .Undefined)
+	}
+}
+
+@(private="file")
+function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node, name: Value) -> ^Code {
+	if c.p.failed || !nested(c.p) {
+		return nil
+	}
+	code := (^Code)(block_new(c.vm, .Code, size_of(Code)))
+	if code == nil {
+		lexer_fail(c.p, "")
+		return nil
+	}
+	u := Unit{c = c, parent = parent, node = node, locals = c.locals.count}
+	code.name = name
+	code.traits = node.traits
+	if .Arrow in node.traits {
+		code.traits -= {.Has_Arguments}
+	}
+	line_set(&u, node.line)
+	if .Arrow not_in node.traits {
+		add(&u, &c.locals, Local{name = c.vm.names[.This], slot = -1, kind = .Const, ready = .Derived not_in node.traits})
+	}
+	if .Program in node.traits {
+		program_body(&u, code)
+	} else {
+		function_body(&u, code)
+	}
+	c.locals.count = min(u.locals, c.locals.count)
+
+	code.inst_count, code.constant_count = u32(u.insts.count), u32(u.constants.count)
+	code.capture_count, code.handler_count, code.line_count = u32(u.captures.count), u32(u.handlers.count), u32(u.lines.count)
+	code.insts = finish(&u, &u.insts)
+	code.constants = finish(&u, &u.constants)
+	code.captures = finish(&u, &u.captures)
+	code.handlers = finish(&u, &u.handlers)
+	code.lines = finish(&u, &u.lines)
+	raw_free(c.vm, u.exits.items)
+	code.slots, code.stack = u32(u.slots), u32(u.stack)
+	return nil if c.p.failed else code
+}
+
+@(private="file")
+program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
+	u.result = slot_new(u)
+	for name := u.node.c; name != nil; name = name.next {
+		if .Hoisted not_in name.flags || is_free(u, name.value) {
+			emit_name(u, .Define_Var, name.value)
+		}
+	}
+	u.is_global = true
+	declare_block(u, scope_begin(u), u.node.b)
+	u.is_global = false
+	statements(u, u.node.b)
+	emit(u, .Get_Local, u.result)
+	emit(u, .Return)
+}
+
+@(private="file")
+function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
+	node := u.node
+	names := &u.c.vm.names
+	// The parameters come first, as the caller puts them there: 9.2.10
+	has_defaults := false
+	for param := node.a; param != nil; param = param.next {
+		if param.kind == .Rest {
+			code.traits += {.Has_Rest}
+			break
+		}
+		code.params += 1
+		has_defaults |= param.kind == .Default
+		code.arity += 0 if has_defaults else 1
+	}
+	slot_new(u, int(code.params))
+	if .Has_Rest in code.traits {
+		code.rest_slot = u32(slot_new(u))
+	}
+	if node.value != UNDEFINED && .Statement not_in node.flags && node.traits & {.Arrow, .Method, .Class} == {} {
+		add(u, &u.c.locals, Local{name = node.value, slot = i32(slot_new(u)), kind = .Function_Name, ready = true})
+		emit(u, .Callee)
+		emit(u, .Put_Local, u.slot - 1)
+	}
+	body := scope_begin(u)
+	index := 0
+	for param := node.a; param != nil; param = param.next {
+		if target := param_target(param); target.kind == .Name {
+			add(u, &u.c.locals, Local{name = target.value, slot = i32(index), ready = true})
+		}
+		index += 1
+	}
+	if .Has_Arguments in code.traits && is_free(u, names[.Arguments]) {
+		code.arguments_slot = u32(slot_new(u))
+		add(u, &u.c.locals, Local{name = names[.Arguments], slot = i32(code.arguments_slot), ready = true})
+	} else {
+		code.traits -= {.Has_Arguments}
+	}
+	for param := node.a; param != nil; param = param.next {
+		if target := param_target(param); target.kind != .Name {
+			declare_names(u, body, target, .Var, false)
+		}
+	}
+	index = 0
+	for param := node.a; param != nil; param = param.next {
+		target := param.a if param.kind == .Rest else param
+		if target.kind != .Name {
+			emit(u, .Get_Local, index)
+			if target.kind == .Default && target.a.kind == .Name {
+				default_emit(u, target)
+				emit(u, .Put_Local, index)
+			} else {
+				pattern(u, target, true)
+			}
+		}
+		index += 1
+	}
+	if .Lone_Expression in node.flags {
+		expression(u, node.b)
+		emit(u, .Return)
+		return
+	}
+	for name := node.c; name != nil; name = name.next {
+		if .Hoisted not_in name.flags || is_free(u, name.value) {
+			declare(u, body, name.value, .Var)
+		}
+	}
+	declare_block(u, body, node.b)
+	statements(u, node.b)
+	emit(u, .Undefined)
+	emit(u, .Return)
+}
+
+// No parameter, let, const or class of the whole function has this name, so a function of a block can be a variable too:
+// B.3.3.1
+@(private="file")
+is_free :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	has :: proc "contextless" (target: ^Node, name: Value) -> bool {
+		#partial switch target.kind {
+		case .Name: return target.value == name
+		case .Default, .Rest: return has(target.a, name)
+		case .Property: return has(target.b, name)
+		case .Object_Pattern, .Array_Pattern:
+			for item := target.a; item != nil; item = item.next {
+				if has(item, name) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for param := u.node.a; param != nil; param = param.next {
+		if has(param, name) {
+			return false
+		}
+	}
+	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
+		if n.kind == .Class && n.value == name {
+			return false
+		}
+		if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				if has(d.a, name) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// Gives the function of a block to the variable of the whole function, where its declaration stands.
+@(private="file")
+hoisted_emit :: proc "contextless" (u: ^Unit, name: Value) {
+	if !is_free(u, name) {
+		return
+	}
+	for i := u.c.locals.count - 1; i >= u.locals; i -= 1 {
+		l := u.c.locals.items[i]
+		if l.name != name || l.in_block {
+			continue
+		}
+		if l.kind == .Var {
+			load(u, name)
+			emit(u, .Put_Local, int(l.slot))
+		}
+		return
+	}
+	if .Program in u.node.traits {
+		load(u, name)
+		emit_name(u, .Set_Global, name)
+		emit(u, .Pop)
+	}
+}
+
+// The name or pattern of a parameter
+@(private="file")
+param_target :: proc "contextless" (param: ^Node) -> ^Node {
+	target := param
+	for target.kind == .Default || target.kind == .Rest {
+		target = target.a
+	}
+	return target
+}
+
+// -- Statements --
+
+@(private="file")
+statements :: proc "contextless" (u: ^Unit, first: ^Node) {
+	for n := first; n != nil && !u.c.p.failed; n = n.next {
+		statement(u, n)
+	}
+}
+
+@(private="file")
+block :: proc "contextless" (u: ^Unit, first: ^Node) {
+	scope := scope_begin(u)
+	declare_block(u, scope, first)
+	statements(u, first)
+	scope_end(u, scope)
+}
+
+@(private="file")
+statement :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if !nested(u.c.p) {
+		return
+	}
+	line_set(u, n.line)
+	if n.kind != .Labelled && n.kind != .For && n.kind != .For_In && n.kind != .For_Of && n.kind != .While && n.kind != .Do && u.labels != nil {
+		// Only `break` can name the label of anything but a loop: 13.13
+		c: Control
+		control_begin(u, &c, .Block)
+		scope := scope_begin(u)
+		statement(u, n)
+		control_end(u)
+		close_captured(u, scope)
+		return
+	}
+	#partial switch n.kind {
+	case .Empty:
+	case .Expression:
+		if .Program not_in u.node.traits {
+			discard(u, n.a)
+		} else {
+			expression(u, n.a)
+			emit(u, .Put_Local, u.result)
+		}
+	case .Declare:
+		for d := n.a; d != nil; d = d.next {
+			line_set(u, d.line)
+			if d.b == nil {
+				if n.token == .Var {
+					continue
+				}
+				emit(u, .Undefined)
+			} else {
+				expression(u, d.b, d.a.value if d.a.kind == .Name else UNDEFINED)
+			}
+			if n.token != .Var {
+				pattern(u, d.a, true)
+			} else if d.a.kind == .Name {
+				store(u, d.a.value, false, true)
+			} else {
+				pattern(u, d.a, false)
+			}
+		}
+	case .Function: // is there from the beginning of the block
+		if .Hoisted in n.flags {
+			hoisted_emit(u, n.value)
+		}
+	case .Class:
+		class_emit(u, n, n.value)
+		store(u, n.value, true, true)
+	case .Block:
+		block(u, n.a)
+	case .If:
+		if_emit(u, n)
+	case .For:
+		for_emit(u, n)
+	case .For_In, .For_Of:
+		for_each_emit(u, n)
+	case .While, .Do:
+		c: Control
+		control_begin(u, &c, .Loop)
+		scope := scope_begin(u)
+		start := -1
+		if n.kind == .While {
+			jump(u, .Jump, &start)
+		}
+		top := u.insts.count
+		statement(u, n.d)
+		land(u, c.continues)
+		close_captured(u, scope)
+		land(u, start)
+		line_set(u, n.a.line)
+		expression(u, n.a)
+		emit(u, .Loop_If_True, top)
+		control_end(u)
+		close_captured(u, scope)
+	case .Return:
+		if n.a == nil {
+			emit(u, .Undefined)
+		} else {
+			expression(u, n.a)
+		}
+		leave(u, .Return, nil)
+	case .Throw:
+		expression(u, n.a)
+		emit(u, .Throw)
+	case .Break, .Continue:
+		target := u.control
+		for ; target != nil; target = target.before {
+			if target.kind == .Finally || n.kind == .Continue && target.kind != .Loop {
+				continue
+			}
+			if n.value == HOLE {
+				if target.kind != .Block {
+					break
+				}
+				continue
+			}
+			label := target.labels
+			for label != nil && label.value != n.value {
+				label = label.b
+			}
+			if label != nil {
+				break
+			}
+		}
+		if target == nil {
+			if n.value != HOLE {
+				fail(u, "Undefined label '", n.value)
+			} else {
+				fail(u, "Illegal break statement" if n.kind == .Break else "Illegal continue statement: no surrounding iteration statement")
+			}
+			return
+		}
+		leave(u, n.kind, target)
+	case .Labelled:
+		n.b = u.labels
+		u.labels = n
+		statement(u, n.a)
+		u.labels = nil
+	case .Try:
+		try_emit(u, n)
+	case .Switch:
+		switch_emit(u, n)
+	}
+	if u.depth != 0 && !u.c.p.failed { // a mistake of ours, which must not get to the interpreter
+		fail(u, "Internal error: operands are left")
+	}
+}
+
+@(private="file")
+if_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
+	end := -1
+	for n := first; n != nil; n = n.c {
+		if n.kind != .If {
+			statement(u, n)
+			break
+		}
+		line_set(u, n.line)
+		other := -1
+		expression(u, n.a)
+		jump(u, .Jump_If_False, &other)
+		statement(u, n.b)
+		if n.c != nil {
+			jump(u, .Jump, &end)
+		}
+		land(u, other)
+	}
+	land(u, end)
+}
+
+// The condition is at the end, so that there is one jump in each round. 13.7.4
+@(private="file")
+for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	labels := u.labels // of the loop, not of what is in front of it
+	u.labels = nil
+	scope := scope_begin(u)
+	is_lexical := false
+	if n.a != nil && n.a.kind == .Declare {
+		if n.a.token != .Var {
+			is_lexical = true
+			first := u.slot
+			for d := n.a.a; d != nil; d = d.next {
+				declare_names(u, scope, d.a, .Const if n.a.token == .Const else .Let, false)
+			}
+			emit(u, .Holes, first)
+			word(u, u.slot - first)
+		}
+		statement(u, n.a)
+	} else if n.a != nil {
+		discard(u, n.a)
+	}
+	u.labels = labels
+	c: Control
+	control_begin(u, &c, .Loop)
+	start := -1
+	if n.b != nil {
+		jump(u, .Jump, &start)
+	}
+	top := u.insts.count
+	statement(u, n.d)
+	land(u, c.continues)
+	// Each round has its own variables (13.7.4.9): closures keep those that they have.
+	if is_lexical && .Closures in n.flags {
+		emit(u, .Close, scope.slot)
+	} else {
+		close_captured(u, scope)
+	}
+	if n.c != nil {
+		line_set(u, n.c.line)
+		discard(u, n.c)
+	}
+	land(u, start)
+	if n.b != nil {
+		line_set(u, n.b.line)
+		expression(u, n.b)
+		emit(u, .Loop_If_True, top)
+	} else {
+		emit(u, .Loop, top)
+	}
+	control_end(u)
+	scope_end(u, scope)
+}
+
+// 13.7.5
+@(private="file")
+for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	labels := u.labels
+	u.labels = nil
+	scope := scope_begin(u)
+	is_lexical := n.a.kind == .Declare && n.a.token != .Var
+	target := n.a.a.a if n.a.kind == .Declare else n.a
+	kind := Local_Kind.Const if n.a.token == .Const else .Let
+	if is_lexical { // the names are there while the object is found, but without a value
+		first := u.slot
+		declare_names(u, scope, target, kind, false)
+		emit(u, .Holes, first)
+		word(u, u.slot - first)
+	}
+	expression(u, n.b)
+	if is_lexical {
+		scope_end(u, scope)
+	}
+	is_of := n.kind == .For_Of
+	slot := slot_new(u, 2)
+	emit(u, .Iter_Open if is_of else .For_In_Open, slot)
+	u.labels = labels
+	c: Control
+	control_begin(u, &c, .Loop)
+	c.slot = slot
+	round := scope_begin(u)
+	top := u.insts.count
+	emit(u, .Iter_Next if is_of else .For_In_Next, slot)
+	done := u.insts.count
+	word(u, 0)
+	from := u.insts.count
+	if is_lexical {
+		first := u.slot
+		declare_names(u, round, target, kind, false)
+		if target.kind != .Name && u.slot > first {
+			emit(u, .Holes, first)
+			word(u, u.slot - first)
+		}
+	}
+	c.iterates = is_of // only the body can leave it while it runs
+	pattern(u, target, is_lexical)
+	statement(u, n.d)
+	land(u, c.continues)
+	scope_end(u, round)
+	emit(u, .Loop, top)
+	to := u.insts.count
+	c.iterates = false
+	if is_of {
+		if c.breaks >= 0 {
+			control_end(u)
+			close_captured(u, round)
+			emit(u, .Iter_Close, slot)
+			c.breaks = -1
+			jump(u, .Jump, &c.breaks)
+		} else {
+			u.control = c.before
+		}
+		handler(u, from, to, u.insts.count, round.slot)
+		grow(u, 1)
+		emit(u, .Iter_Abandon, slot)
+		emit(u, .Rethrow)
+		land(u, c.breaks)
+	} else {
+		control_end(u)
+		close_captured(u, round)
+	}
+	if done < u.insts.count {
+		u.insts.items[done] = u32(u.insts.count)
+	}
+	scope_end(u, scope)
+}
+
+@(private="file")
+handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
+	if to > from {
+		add(u, &u.handlers, Handler{u32(from), u32(to), u32(target), u32(slot)})
+	}
+}
+
+// 13.15
+@(private="file")
+try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	scope := scope_begin(u)
+	c: Control
+	if n.d != nil {
+		control_begin(u, &c, .Finally)
+		c.slot = slot_new(u, 2)
+	}
+	level := u.slot
+	first := u.insts.count
+	block(u, n.a)
+	if n.c != nil {
+		after := -1
+		to := u.insts.count
+		jump(u, .Jump, &after)
+		handler(u, first, to, u.insts.count, level)
+		grow(u, 1)
+		inner := scope_begin(u)
+		if n.b != nil {
+			declare_names(u, inner, n.b, .Let, false)
+			pattern(u, n.b, true)
+		} else {
+			emit(u, .Pop)
+		}
+		block(u, n.c.a)
+		scope_end(u, inner)
+		land(u, after)
+	}
+	if n.d != nil {
+		to := u.insts.count
+		u.control = c.before
+		emit(u, .Int, 0)
+		emit(u, .Put_Local, c.slot + 1)
+		jump(u, .Jump, &c.continues)
+		handler(u, first, to, u.insts.count, level)
+		grow(u, 1)
+		emit(u, .Put_Local, c.slot)
+		emit(u, .Int, 1)
+		emit(u, .Put_Local, c.slot + 1)
+		land(u, c.continues)
+		if u.captured != scope.captures {
+			emit(u, .Close, level)
+		}
+		block(u, n.d)
+		// Goes on with what was to happen before.
+		is_exit :: proc "contextless" (u: ^Unit, slot, exit: int) -> int {
+			other := -1
+			emit(u, .Get_Local, slot)
+			emit(u, .Int, exit)
+			emit(u, .Strict_Equal)
+			jump(u, .Jump_If_False, &other)
+			return other
+		}
+		for i := 0; i < u.exits.count; i += 1 {
+			exit := u.exits.items[i]
+			if exit.owner != &c {
+				continue
+			}
+			u.exits.items[i].owner = nil // another statement may have its Control at the same address
+			other := is_exit(u, c.slot + 1, i + FIRST_EXIT)
+			if exit.kind == .Return {
+				emit(u, .Get_Local, c.slot)
+			}
+			leave(u, exit.kind, exit.target)
+			land(u, other)
+		}
+		other := is_exit(u, c.slot + 1, 1)
+		emit(u, .Get_Local, c.slot)
+		emit(u, .Rethrow)
+		land(u, other)
+	}
+	scope_end(u, scope)
+}
+
+// 13.12
+@(private="file")
+switch_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	scope := scope_begin(u)
+	slot := slot_new(u)
+	expression(u, n.a)
+	emit(u, .Put_Local, slot)
+	c: Control
+	control_begin(u, &c, .Switch)
+	inner := scope_begin(u)
+	// All clauses are one block, whose functions may be in any of them.
+	for clause := n.b; clause != nil; clause = clause.next {
+		declare_block(u, inner, clause.b, true)
+	}
+	for clause := n.b; clause != nil; clause = clause.next {
+		if clause.a != nil {
+			chain := -1
+			line_set(u, clause.line)
+			emit(u, .Get_Local, slot)
+			expression(u, clause.a)
+			emit(u, .Strict_Equal)
+			jump(u, .Jump_If_True, &chain)
+			clause.value = int_value(i32(chain))
+		}
+	}
+	other := -1
+	jump(u, .Jump, &other)
+	has_default := false
+	for clause := n.b; clause != nil; clause = clause.next {
+		if clause.a != nil {
+			land(u, int(as_int(clause.value)))
+		} else {
+			land(u, other)
+			has_default = true
+		}
+		statements(u, clause.b)
+	}
+	if !has_default {
+		land(u, other)
+	}
+	control_end(u)
+	scope_end(u, scope)
+}
+
+// -- Patterns --
+
+// What is on the stack, or another value if that is undefined
+@(private="file")
+default_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	end := -1
+	jump(u, .Jump_If_Defined_Keep, &end)
+	expression(u, n.b, n.a.value if n.a.kind == .Name else UNDEFINED)
+	land(u, end)
+}
+
+// Takes the value from the stack and puts it, or parts of it, where the target says: 12.15.5 and 13.3.3
+@(private="file")
+pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
+	if !nested(u.c.p) {
+		return
+	}
+	#partial switch target.kind {
+	case .Name:
+		store(u, target.value, begins, true)
+	case .Default:
+		default_emit(u, target)
+		pattern(u, target.a, begins)
+	case .Member:
+		expression(u, target.a)
+		emit(u, .Roll, 1)
+		emit_name(u, .Set_Property, target.value)
+		emit(u, .Pop)
+	case .Index:
+		expression(u, target.a)
+		expression(u, target.b)
+		emit(u, .Roll, 2)
+		emit(u, .Set_Index)
+		emit(u, .Pop)
+	case .Super_Member, .Super_Index:
+		super_place(u, target)
+		emit(u, .Roll, 2)
+		emit(u, .Set_Super)
+		emit(u, .Pop)
+	case .Object_Pattern:
+		object_pattern(u, target, begins)
+	case .Array_Pattern:
+		slot := slot_new(u, 2)
+		emit(u, .Iter_Open, slot)
+		from := u.insts.count
+		for item := target.a; item != nil; item = item.next {
+			#partial switch item.kind {
+			case .Hole:
+				emit(u, .Iter_Step, slot)
+				emit(u, .Pop)
+			case .Rest:
+				emit(u, .Iter_Rest, slot)
+				pattern(u, item.a, begins)
+			case:
+				emit(u, .Iter_Step, slot)
+				pattern(u, item, begins)
+			}
+		}
+		to := u.insts.count
+		emit(u, .Iter_Close, slot)
+		end := -1
+		jump(u, .Jump, &end)
+		// What throws in between leaves the statement, so nothing else has to be on the stack.
+		depth := u.depth
+		handler(u, from, to, u.insts.count, u.slot)
+		u.depth = 0
+		grow(u, 1)
+		emit(u, .Iter_Abandon, slot)
+		emit(u, .Rethrow)
+		u.depth = depth
+		land(u, end)
+	}
+}
+
+@(private="file")
+object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
+	emit(u, .Check_Object)
+	// The rest needs to know which keys were taken. A slot has those that are computed.
+	has_rest := false
+	for item := target.a; item != nil; item = item.next {
+		has_rest |= item.kind == .Rest
+	}
+	first := u.slot
+	for item := target.a; item != nil; item = item.next {
+		if item.kind == .Rest {
+			at := first
+			count := 0
+			for taken := target.a; taken != item; taken = taken.next {
+				if .Computed in taken.flags {
+					emit(u, .Get_Local, at)
+					at += 1
+				} else {
+					emit_value(u, taken.a.value)
+				}
+				count += 1
+			}
+			emit_effect(u, .New_Array, count, 1 - count)
+			emit(u, .Object_Rest)
+			pattern(u, item.a, begins)
+			return
+		}
+		emit(u, .Dup)
+		if .Computed in item.flags {
+			expression(u, item.a)
+			if has_rest {
+				emit(u, .Set_Local, slot_new(u))
+			}
+			emit(u, .Get_Index)
+		} else {
+			key_get(u, item.a)
+		}
+		pattern(u, item.b, begins)
+	}
+	emit(u, .Pop)
+}
+
+@(private="file")
+key_get :: proc "contextless" (u: ^Unit, key: ^Node) {
+	if name, ok := key_static(u, key); ok {
+		emit_name(u, .Get_Property, name)
+	}
+}
+
+// A key that is written out
+@(private="file")
+key_static :: proc "contextless" (u: ^Unit, key: ^Node) -> (name: Value, ok: bool) {
+	name, ok = to_key(u.c.vm, key.value)
+	if !ok {
+		fail(u, "")
+	}
+	return
+}
+
+// -- Expressions --
+
+// Puts its value on the stack. A function without a name gets the one that is given.
+@(private="file")
+expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
+	if !nested(u.c.p) {
+		return
+	}
+	#partial switch n.kind {
+	case .Number, .String: emit_value(u, n.value)
+	case .Name:
+		if n.value == u.c.vm.names[.Undefined] {
+			if resolve(u, n.value).found == .Global {
+				emit(u, .Undefined)
+				return
+			}
+		}
+		load(u, n.value)
+	case .This:  load(u, u.c.vm.names[.This])
+	case .Null:  emit(u, .Null)
+	case .True:  emit(u, .True)
+	case .False: emit(u, .False)
+	case .New_Target: emit(u, .New_Target)
+	case .Template:
+		count := 0
+		for part := n.a; part != nil; part = part.next {
+			expression(u, part)
+			count += 1
+		}
+		if count == 1 {
+			return
+		}
+		emit_effect(u, .Template, count, 1 - count)
+	case .Regexp:
+		emit(u, .Regexp, constant(u, n.value))
+		word(u, constant(u, n.b.value))
+		add(u, &u.constants, HOLE) // for what it is compiled to
+		word(u, u.constants.count - 1)
+	case .Function:
+		function_emit(u, n, n.value if n.value != UNDEFINED else name)
+	case .Class:
+		class_emit(u, n, n.value if n.value != UNDEFINED else name)
+	case .Array:  array_emit(u, n)
+	case .Object: object_emit(u, n)
+	case .Unary:  unary_emit(u, n)
+	case .Update: update_emit(u, n)
+	case .Assign: assign_emit(u, n, false)
+	case .Logical:
+		// a || b || c || ... leans to the left and can be long.
+		links := chain_begin(u, n, .Logical)
+		expression(u, links.a)
+		for at := links;; at = at.next {
+			end := -1
+			jump(u, .Jump_If_True_Keep if at.token == .Or else .Jump_If_False_Keep if at.token == .And else .Jump_If_Value_Keep, &end)
+			expression(u, at.b)
+			land(u, end)
+			if at == n {
+				break
+			}
+		}
+	case .Conditional:
+		// So does a ? b : c ? d : ..., to the right.
+		end := -1
+		at := n
+		for at.kind == .Conditional {
+			other := -1
+			expression(u, at.a)
+			jump(u, .Jump_If_False, &other)
+			expression(u, at.b, name)
+			jump(u, .Jump, &end)
+			grow(u, -1)
+			land(u, other)
+			at = at.c
+		}
+		expression(u, at, name)
+		land(u, end)
+	case .Sequence:
+		for item := n.a; item != nil; item = item.next {
+			if item.next != nil {
+				discard(u, item)
+			} else {
+				expression(u, item)
+			}
+		}
+	case .Super_Member, .Super_Index:
+		super_place(u, n)
+		emit(u, .Get_Super)
+	case .Binary, .Member, .Index, .Call:
+		chain_emit(u, n)
+	case .New:
+		expression(u, n.a)
+		emit(u, .Undefined)
+		call_emit(u, n.b, .New, .New_Spread)
+	case .Super_Call:
+		super_call(u, n)
+	case .Optional_Chain:
+		optional_emit(u, n.a)
+	case:
+		fail(u, "Unexpected token")
+		grow(u, 1)
+	}
+}
+
+// For its effect only
+@(private="file")
+discard :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if n.kind == .Update && n.a.kind == .Name {
+		if place := resolve(u, n.a.value); place.found == .Local && !place.checked && (place.kind == .Var || place.kind == .Let) {
+			emit(u, .Increment_Local if n.token == .Plus_Plus else .Decrement_Local, place.index)
+			return
+		}
+		prefix := n^
+		prefix.flags += {.Prefix}
+		update_emit(u, &prefix)
+		emit(u, .Pop)
+		return
+	}
+	if n.kind == .Assign {
+		assign_emit(u, n, true)
+		return
+	}
+	expression(u, n)
+	emit(u, .Pop)
+}
+
+/*
+a + b + c, or a.b().c().d: these lean to the left, and there can be thousands of links. So they are not followed by
+recursion, but down to the innermost with a link back in `next`, which nodes that are no items do not use, and up again.
+*/
+@(private="file")
+chain_begin :: proc "contextless" (u: ^Unit, n: ^Node, only := Node_Kind.None) -> ^Node {
+	at := n
+	for {
+		inner := at.a
+		if only != .None && inner.kind != only {
+			return at
+		}
+		if only == .None && inner.kind != .Binary && inner.kind != .Member && inner.kind != .Index && inner.kind != .Call {
+			return at
+		}
+		inner.next = at
+		at = inner
+	}
+}
+
+@(private="file")
+chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_called := false) {
+	at := chain_begin(u, n)
+	is_method := at.kind == .Call && base_emit(u, at.a)
+	if at.kind != .Call {
+		expression(u, at.a)
+	}
+	for !u.c.p.failed {
+		if .Optional in at.flags && short != nil {
+			short_emit(u, 2 if is_method else 1, short)
+		}
+		called := at.next.kind == .Call if at != n else last_called
+		#partial switch at.kind {
+		case .Binary:
+			expression(u, at.b)
+			line_set(u, at.line)
+			emit(u, Op(int(at.token) - int(Token.Add)))
+		case .Member:
+			line_set(u, at.line)
+			emit_name(u, .Get_Method if called else .Get_Property, at.value)
+		case .Index:
+			expression(u, at.b)
+			line_set(u, at.line)
+			emit(u, .Get_Index_Method if called else .Get_Index)
+		case .Call:
+			if !is_method {
+				emit(u, .Undefined)
+			}
+			line_set(u, at.line)
+			call_emit(u, at.b, .Call, .Call_Spread)
+		}
+		if at == n {
+			return
+		}
+		is_method = called && (at.kind == .Member || at.kind == .Index)
+		at = at.next
+	}
+}
+
+// What is called, if it is not a link itself. True if `this` is there too.
+@(private="file")
+base_emit :: proc "contextless" (u: ^Unit, n: ^Node) -> bool {
+	if n.kind == .Super_Member || n.kind == .Super_Index {
+		expression(u, n)
+		load(u, u.c.vm.names[.This])
+		return true
+	}
+	if n.kind == .Optional_Chain && (n.a.kind == .Member || n.a.kind == .Index) { // (a?.b)() has the a too
+		optional_emit(u, n.a, true)
+		return true
+	}
+	expression(u, n)
+	return false
+}
+
+// a?.b.c: when a is nothing, all of it is undefined (12.3.9).
+@(private="file")
+optional_emit :: proc "contextless" (u: ^Unit, chain: ^Node, is_called := false) {
+	short, end := -1, -1
+	depth := u.depth
+	chain_emit(u, chain, &short, is_called)
+	jump(u, .Jump, &end)
+	land(u, short)
+	u.depth = depth
+	emit(u, .Undefined)
+	if is_called {
+		emit(u, .Undefined)
+	}
+	land(u, end)
+}
+
+// Goes to the end of the chain, without what it has on the stack, if the lowest of its `count` values is nothing
+@(private="file")
+short_emit :: proc "contextless" (u: ^Unit, count: int, short: ^int) {
+	go_on := -1
+	jump(u, .Jump_If_Value, &go_on)
+	word(u, count - 1)
+	for _ in 0 ..< count {
+		emit(u, .Pop)
+	}
+	jump(u, .Jump, short)
+	grow(u, count)
+	land(u, go_on)
+}
+
+// The arguments, behind a function and its `this`, and the call. With `...` in them they go into an array first.
+@(private="file")
+call_emit :: proc "contextless" (u: ^Unit, first: ^Node, plain, spread: Op) {
+	count := 0
+	has_spread := false
+	for a := first; a != nil; a = a.next {
+		has_spread |= a.kind == .Spread
+		count += 1
+	}
+	if has_spread {
+		items_emit(u, first)
+		emit(u, spread)
+		return
+	}
+	for a := first; a != nil; a = a.next {
+		expression(u, a)
+	}
+	emit_effect(u, plain, count, -1 - count)
+}
+
+@(private="file")
+array_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	items_emit(u, n.a)
+}
+
+@(private="file")
+items_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
+	AT_ONCE :: 32 // our choice: values on the stack
+	count := 0
+	item := first
+	for item != nil && count < AT_ONCE && item.kind != .Hole && item.kind != .Spread {
+		expression(u, item)
+		item = item.next
+		count += 1
+	}
+	emit_effect(u, .New_Array, count, 1 - count)
+	for ; item != nil; item = item.next {
+		#partial switch item.kind {
+		case .Hole:
+			emit(u, .Array_Hole)
+		case .Spread:
+			expression(u, item.a)
+			emit(u, .Array_Spread)
+		case:
+			expression(u, item)
+			emit(u, .Array_Push)
+		}
+	}
+}
+
+// 12.2.6
+@(private="file")
+object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	emit(u, .New_Object)
+	for item := n.a; item != nil && !u.c.p.failed; item = item.next {
+		line_set(u, item.line)
+		if item.kind == .Spread {
+			expression(u, item.a)
+			emit(u, .Copy_Properties)
+			continue
+		}
+		if item.flags & {.Getter, .Setter, .Method} != {} {
+			method_emit(u, item, {.Enumerable})
+			continue
+		}
+		if .Computed in item.flags {
+			expression(u, item.a)
+			expression(u, item.b)
+			emit(u, .Define_Index)
+			continue
+		}
+		name, _ := key_static(u, item.a)
+		expression(u, item.b, name if is_string(name) else UNDEFINED)
+		if name == u.c.vm.names[.Proto] && .Short not_in item.flags {
+			emit(u, .Set_Proto) // B.3.1
+		} else {
+			emit_name(u, .Define_Field, name)
+		}
+	}
+}
+
+@(private="file")
+method_emit :: proc "contextless" (u: ^Unit, item: ^Node, flags: bit_set[Method_Flag; u8]) {
+	name := UNDEFINED
+	if .Computed in item.flags {
+		expression(u, item.a)
+	} else {
+		name, _ = key_static(u, item.a)
+		emit_value(u, name)
+	}
+	function_emit(u, item.b, name if is_string(name) else UNDEFINED)
+	all := flags
+	if .Getter in item.flags {
+		all += {.Getter}
+	}
+	if .Setter in item.flags {
+		all += {.Setter}
+	}
+	emit(u, .Define_Method, int(transmute(u8)all))
+}
+
+// 14.6.13
+@(private="file")
+class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
+	scope := scope_begin(u)
+	if n.value != UNDEFINED {
+		l := declare(u, scope, n.value, .Const)
+		emit(u, .Holes, int(l.slot))
+		word(u, 1)
+	}
+	if n.a != nil {
+		expression(u, n.a)
+	}
+	code := function_compile(u.c, u, n.b, name)
+	if code == nil {
+		return
+	}
+	emit_effect(u, .New_Class, constant(u, pointer_value(.Internal, code)), 1 if n.a != nil else 2)
+	word(u, 1 if n.a != nil else 0)
+	for member := n.c; member != nil && !u.c.p.failed; member = member.next {
+		line_set(u, member.line)
+		if .Static in member.flags {
+			emit(u, .Roll, 1)
+			method_emit(u, member, {})
+			emit(u, .Roll, 1)
+		} else {
+			method_emit(u, member, {})
+		}
+	}
+	emit(u, .Pop)
+	if n.value != UNDEFINED {
+		slot := int(local_slot(u, n.value))
+		emit(u, .Set_Local, slot)
+	}
+	scope_end(u, scope)
+}
+
+@(private="file")
+local_slot :: proc "contextless" (u: ^Unit, name: Value) -> i32 {
+	l := local_find(u, name, u.locals, u.c.locals.count)
+	return l.slot if l != nil else 0
+}
+
+// this key
+@(private="file")
+super_place :: proc "contextless" (u: ^Unit, n: ^Node) {
+	load(u, u.c.vm.names[.This])
+	if n.kind == .Super_Member {
+		emit_value(u, n.value)
+	} else {
+		expression(u, n.b)
+	}
+}
+
+// 12.3.7.1
+@(private="file")
+super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
+	around := u
+	for around.parent != nil && (.Arrow in around.node.traits) {
+		around = around.parent
+	}
+	if .Derived not_in around.node.traits {
+		fail(u, "'super' keyword unexpected here")
+		return
+	}
+	emit(u, .Super_Class)
+	call_emit(u, n.b, .Super_Call, .Super_Call_Spread)
+	place := resolve(u, u.c.vm.names[.This])
+	emit(u, .Set_This if place.found == .Local else .Set_This_Cell, place.index)
+}
+
+@(private="file")
+unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	#partial switch n.token {
+	case .Typeof:
+		if n.a.kind == .Name {
+			load(u, n.a.value, true)
+		} else {
+			expression(u, n.a)
+		}
+		emit(u, .Typeof)
+		return
+	case .Delete:
+		target := n.a
+		if target.kind == .Optional_Chain && (target.a.kind == .Member || target.a.kind == .Index) {
+			target = target.a
+			if .Optional in target.flags && target.a.kind != .Member && target.a.kind != .Index && target.a.kind != .Call { // delete a?.b
+				short, end := -1, -1
+				expression(u, target.a)
+				short_emit(u, 1, &short)
+				delete_emit(u, target)
+				jump(u, .Jump, &end)
+				land(u, short)
+				grow(u, -1)
+				emit(u, .True)
+				land(u, end)
+				return
+			}
+			fail(u, "This form of delete is not supported")
+			return
+		}
+		if target.kind == .Member || target.kind == .Index {
+			expression(u, target.a)
+			delete_emit(u, target)
+			return
+		}
+		if target.kind == .Name { // only a property of the global object can go
+			emit(u, .False)
+			return
+		}
+		expression(u, target)
+		emit(u, .Pop)
+		emit(u, .True)
+		return
+	case .Subtract:
+		if n.a.kind == .Number {
+			emit_value(u, number_value(-as_number(n.a.value)))
+			return
+		}
+	}
+	expression(u, n.a)
+	#partial switch n.token {
+	case .Not:      emit(u, .Not)
+	case .Bit_Not:  emit(u, .Bit_Not)
+	case .Add:      emit(u, .To_Number)
+	case .Subtract: emit(u, .Negate)
+	case .Void:
+		emit(u, .Pop)
+		emit(u, .Undefined)
+	}
+}
+
+@(private="file")
+delete_emit :: proc "contextless" (u: ^Unit, target: ^Node) {
+	if target.kind == .Member {
+		emit_name(u, .Delete_Property, target.value)
+	} else {
+		expression(u, target.b)
+		emit(u, .Delete_Index)
+	}
+}
+
+// Reads a member for something that writes it afterwards. What says where it is stays below its value.
+@(private="file")
+place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
+	#partial switch n.kind {
+	case .Name:
+		load(u, n.value)
+		return 0
+	case .Member:
+		expression(u, n.a)
+		emit(u, .Dup)
+		emit_name(u, .Get_Property, n.value)
+		return 1
+	case .Index:
+		expression(u, n.a)
+		expression(u, n.b)
+		emit(u, .Dup_2)
+		emit(u, .Get_Index)
+		return 2
+	case .Super_Member, .Super_Index:
+		super_place(u, n)
+		emit(u, .Dup_2)
+		emit(u, .Get_Super)
+		return 2
+	}
+	fail(u, "Invalid left-hand side in assignment")
+	return 0
+}
+
+// Leaves the value there and takes away what says where it is.
+@(private="file")
+place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
+	#partial switch n.kind {
+	case .Name:   store(u, n.value, false, false)
+	case .Member: emit_name(u, .Set_Property, n.value)
+	case .Index:  emit(u, .Set_Index)
+	case .Super_Member, .Super_Index: emit(u, .Set_Super)
+	}
+}
+
+// 12.4
+@(private="file")
+update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	op := Op.Increment if n.token == .Plus_Plus else .Decrement
+	below := place_load(u, n.a)
+	if .Prefix in n.flags {
+		emit(u, op)
+		place_store(u, n.a)
+		return
+	}
+	emit(u, .To_Number)
+	emit(u, .Insert, below)
+	emit(u, op)
+	place_store(u, n.a)
+	emit(u, .Pop)
+}
+
+// 12.15
+@(private="file")
+assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
+	target := n.a
+	name := target.value if target.kind == .Name else UNDEFINED
+	switch {
+	case n.token == .Assign:
+		#partial switch target.kind {
+		case .Name:
+			expression(u, n.b, name)
+			line_set(u, n.line)
+			store(u, name, false, pops)
+			return
+		case .Member:
+			expression(u, target.a)
+			expression(u, n.b)
+		case .Index:
+			expression(u, target.a)
+			expression(u, target.b)
+			expression(u, n.b)
+		case .Super_Member, .Super_Index:
+			super_place(u, target)
+			expression(u, n.b)
+		case: // a pattern
+			expression(u, n.b)
+			if !pops {
+				emit(u, .Dup)
+			}
+			slot := u.slot
+			pattern(u, target, false)
+			u.slot = slot
+			return
+		}
+		line_set(u, n.line)
+		place_store(u, target)
+	case n.token >= .And_Assign:
+		below := place_load(u, target)
+		end, done := -1, -1
+		jump(u, .Jump_If_True_Keep if n.token == .Or_Assign else .Jump_If_False_Keep if n.token == .And_Assign else .Jump_If_Value_Keep, &end)
+		expression(u, n.b, name)
+		place_store(u, target)
+		if below == 0 {
+			land(u, end)
+			break
+		}
+		jump(u, .Jump, &done)
+		land(u, end)
+		grow(u, below)
+		emit_effect(u, .Nip, below, -below)
+		land(u, done)
+	case:
+		place_load(u, target)
+		expression(u, n.b)
+		line_set(u, n.line)
+		emit(u, Op(int(n.token) - int(Token.Add_Assign)))
+		place_store(u, target)
+	}
+	if pops {
+		emit(u, .Pop)
+	}
+}
+
+// The code of a script, or nil. What is wrong is in the parser then.
+@(private)
+compile :: proc "contextless" (vm: ^VM, p: ^Parser) -> ^Code {
+	vm.compiling += 1
+	defer vm.compiling -= 1
+	program := parse_program(p)
+	c := Compiler{vm = vm, p = p}
+	code: ^Code
+	if !p.failed {
+		code = function_compile(&c, nil, program, vm.names[.Empty])
+	}
+	raw_free(vm, c.locals.items)
+	parser_free(p)
+	return code
+}
