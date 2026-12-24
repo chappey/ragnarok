@@ -20,6 +20,8 @@ package arch
 @(private) APIC_TIMER_RATE  :: u32(0x83E)
 
 @(private) LVT_MASKED :: u64(1) << 16
+@(private) LVT_MODE   :: u64(7) << 8 // Intel SDM vol. 3, 13.5.1
+@(private) LVT_FIXED  :: u64(0) << 8
 @(private) LVT_NMI    :: u64(4) << 8
 
 // AMD64 APM vol. 2, 16.5
@@ -33,7 +35,10 @@ VECTOR_SPURIOUS :: u8(0xFF)
 @(private)
 g_apic_timer_khz: u64
 
-// Takes over the controller with every local source masked but the NMI.
+@(private)
+g_apic_thermal := LVT_MASKED // what every core does when it gets hot
+
+// Takes over the controller with every local source masked but the NMI and what the firmware does about heat.
 // AMD64 APM vol. 2, 16.9.1: the two mode bits are set one after the other.
 apic_init :: proc "contextless" (timer_vector: u8) {
 	mode := rdmsr(MSR_APIC_BASE)
@@ -41,7 +46,13 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 		wrmsr(MSR_APIC_BASE, mode | 1 << 11)
 		wrmsr(MSR_APIC_BASE, mode | 1 << 11 | 1 << 10)
 	}
-	for source in ([?]u32{APIC_LVT_TIMER, APIC_LVT_THERMAL, APIC_LVT_COUNTER, APIC_LVT_LINT0, APIC_LVT_ERROR}) {
+	// If the firmware has this interrupt sent to itself, to cool the machine, it stays so. Only the first core has it.
+	// https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/intel/therm_throt.c#L732-L744
+	if thermal := rdmsr(APIC_LVT_THERMAL); g_apic_timer_khz == 0 && thermal & LVT_MODE != LVT_FIXED {
+		g_apic_thermal = thermal
+	}
+	wrmsr(APIC_LVT_THERMAL, g_apic_thermal)
+	for source in ([?]u32{APIC_LVT_TIMER, APIC_LVT_COUNTER, APIC_LVT_LINT0, APIC_LVT_ERROR}) {
 		wrmsr(source, LVT_MASKED)
 	}
 	wrmsr(APIC_LVT_LINT1, LVT_NMI)
