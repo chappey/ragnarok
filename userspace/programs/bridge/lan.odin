@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:crypto/secret"
 import "lib:ipc"
 
 /*
@@ -31,10 +32,12 @@ LAN_PORT     :: 47110 // our choice
 MAGIC        :: "ragnarok puppet1"
 RECORD_MOST  :: 16 * 1024 // our choice: of text
 TAG_BYTES    :: 16
-GREETING_US  :: u64(5_000_000) // our choice: for both to prove who they are, as nobody else is served meanwhile
+GREETING_US  :: u64(2_000_000) // our choice: for both to prove who they are. Nobody else is served meanwhile, and they are on the same link
 SILENCE_US   :: u64(60_000_000) // our choice: until somebody who asks nothing has to go
 RECORD_US    :: u64(20_000_000) // our choice: for the rest of a record, and for room to send
 LISTEN_US    :: u64(5_000_000) // our choice: until it is asked again, in case the network service has started again
+
+STACK_BYTES  :: 16 * 1024 // what the wipe after a greeting reaches: more than X25519 and HKDF take
 
 Direction :: struct {
 	key:   cipher.Key,
@@ -73,6 +76,7 @@ lan_byte :: proc "contextless" () -> (c: u8, fresh: bool) {
 // Waits for somebody who has the key.
 lan_accept :: proc "contextless" () {
 	key: [32]u8
+	defer secret.wipe(&key)
 	for {
 		if !key_read(&key) { // it is read each time, so without it nobody gets in
 			g_listening = false
@@ -87,7 +91,9 @@ lan_accept :: proc "contextless" () {
 		answer := lan_ask(.Tcp_Accept) if g_listening else .Failed
 		if answer == .End {
 			g_stash_at, g_stash_count = 0, 0
-			if greet(&key) {
+			greeted := greet(&key)
+			secret.stack_wipe(STACK_BYTES)
+			if greeted {
 				g_session = true
 				g_record_at, g_record_count, g_sending_count = 0, 0, 0
 				return
@@ -104,7 +110,10 @@ lan_accept :: proc "contextless" () {
 
 lan_close :: proc "contextless" () {
 	g_session, g_lost = false, true
-	g_from_them, g_to_them = {}, {}
+	secret.wipe(&g_from_them)
+	secret.wipe(&g_to_them)
+	secret.wipe(&g_record)
+	secret.wipe(&g_sending)
 	lan_ask(.Tcp_Close)
 	down_release()
 }
@@ -118,7 +127,7 @@ key_read :: proc "contextless" (key: ^[32]u8) -> bool {
 	return error == .None && copy(key[:], data) == size_of(key^)
 }
 
-greet :: proc "contextless" (key: ^[32]u8) -> bool {
+greet :: #force_no_inline proc "contextless" (key: ^[32]u8) -> bool {
 	end := ipc.now_us() + GREETING_US
 	said: [len(MAGIC) + 64]u8 // what both have seen
 	bytes_read(said[:len(MAGIC) + 32], end) or_return
@@ -126,28 +135,29 @@ greet :: proc "contextless" (key: ^[32]u8) -> bool {
 		return false
 	}
 	theirs, scalar: [32]u8
+	defer secret.wipe(&scalar)
 	copy(theirs[:], said[len(MAGIC):])
 	for &part in (^[4]u64)(&scalar) {
 		part = random()
 	}
 	ours := curve.x25519_public(scalar)
 	copy(said[len(MAGIC) + 32:], ours[:])
-	shared := curve.x25519(scalar, theirs) or_return
+	mixing: [64]u8
+	defer secret.wipe(&mixing)
+	(^[32]u8)(&mixing)^ = curve.x25519(scalar, theirs) or_return
 	bytes_send(ours[:]) or_return
 
 	proof: [32]u8
 	bytes_read(proof[:], end) or_return
-	expected := prove(key, "client", said[:])
-	a, b := transmute([2]u128)proof, transmute([2]u128)expected
-	if (a[0] ~ b[0]) | (a[1] ~ b[1]) != 0 { // all of it at once, so that the time does not tell where they differ
+	if !secret.equal(proof, prove(key, "client", said[:])) {
 		return false
 	}
-	secret: [64]u8
-	copy(secret[:], shared[:])
-	copy(secret[32:], key[:])
-	mixed := hash.hkdf_extract(.Sha256, said[:], secret[:])
+	copy(mixing[32:], key[:])
+	mixed := hash.hkdf_extract(.Sha256, said[:], mixing[:])
+	defer secret.wipe(&mixed)
 	for d, i in ([2]^Direction{&g_from_them, &g_to_them}) {
 		bytes: [32]u8
+		defer secret.wipe(&bytes)
 		hash.hkdf_expand(.Sha256, mixed[:32], transmute([]u8)string("client" if i == 0 else "server"), bytes[:]) or_return
 		d.count = 0
 		cipher.key_set(&d.key, .Chacha20_Poly1305, bytes[:]) or_return
