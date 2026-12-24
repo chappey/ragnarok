@@ -68,7 +68,7 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 	ipc.start_open(start)
 	messages_read()
 	if ipc.g_window == nil {
-		ipc.exit("It needs a window")
+		ipc.exit("This program needs a window")
 	}
 	for ipc.g_window.text_size == 0 { // until it has a place on the screen
 		ipc.wake_wait()
@@ -261,6 +261,10 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 	g_began_us = ipc.now_us()
 	messages_read()
 	width, height, new := ipc.window_resize() or_return
+	if g_grid.wanted == nil { // only programs that show a grid pay for its cells
+		cells := ([^]font.Cell)(ipc.memory_new(2 * font.CELLS_MOST * size_of(font.Cell)))
+		font.grid_open(&g_grid, cells[:2 * font.CELLS_MOST])
+	}
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
 	size := g_grid.renderer.size
 	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return

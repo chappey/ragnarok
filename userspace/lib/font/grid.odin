@@ -24,13 +24,19 @@ Grid :: struct {
 	using renderer: Renderer,
 	columns, rows:  int,
 	padding:        int, // pixels around it
-	wanted, shown:  [CELLS_MOST]Cell,
+	wanted, shown:  []Cell, // see grid_open
+}
+
+// Gives the grid its memory, half for `wanted` and half for `shown`. 2 * CELLS_MOST are enough for any screen.
+grid_open :: proc "contextless" (g: ^Grid, cells: []Cell) {
+	half := len(cells) / 2
+	g.wanted, g.shown = cells[:half], cells[half:][:half]
 }
 
 // For a new picture, which is cleared.
 grid_resize :: proc "contextless" (g: ^Grid, to: draw.Surface, ground: u32) {
 	g.columns = max((to.width - 2 * g.padding) / g.width, 1)
-	g.rows = clamp((to.height - 2 * g.padding) / g.height, 1, CELLS_MOST / g.columns)
+	g.rows = clamp((to.height - 2 * g.padding) / g.height, 1, len(g.wanted) / g.columns)
 	draw.fill(to, to.clip, ground)
 	for &cell in g.shown {
 		cell = {}

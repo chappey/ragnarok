@@ -5,8 +5,10 @@ import "lib:draw"
 
 // Text in a font whose characters all have the same width, drawn into a picture of 32-bit pixels.
 
-SLOTS_MOST :: 512 // characters kept
-SLOT_BYTES :: 4096 // enough for 48 pixels for one em
+SLOTS_MOST  :: 512 // characters kept
+SLOTS_BYTES :: 512 * 1024 // of their coverage. Large text has fewer slots, not larger ones
+SLOT_BYTES  :: 4096 // the largest: enough for 48 pixels for one em
+#assert(SLOTS_BYTES / SLOT_BYTES >= 128) // so that no two characters of ASCII ever share a slot
 RAMPS_MOST :: 64 // our choice: pairs of colors kept
 
 // All mixtures of two colors
@@ -27,7 +29,8 @@ Renderer :: struct {
 	scratch:       Scratch,
 	drawn:         [WIDTH_MOST * 16]u8, // a glyph before it is cut to its slot
 	kept:          [SLOTS_MOST]rune,
-	slots:         [SLOTS_MOST][SLOT_BYTES]u8, // coverage of the cell and its margins
+	slots:         [SLOTS_BYTES]u8, // coverage of each cell and its margins, without gaps
+	slot_count:    int, // that fit at this size
 	ramps:         [RAMPS_MOST]Ramp,
 }
 
@@ -50,6 +53,7 @@ text_resize :: proc "contextless" (t: ^Renderer, size: int) -> bool {
 		return false
 	}
 	t.size, t.width, t.height, t.baseline, t.margin = i32(size), width, height, baseline, width / 2
+	t.slot_count = min(SLOTS_MOST, SLOTS_BYTES / ((width + 2 * t.margin) * height))
 	t.hints = hints_make(&t.font, t.size, &t.scratch)
 	for &character in t.kept {
 		character = 0
@@ -60,9 +64,10 @@ text_resize :: proc "contextless" (t: ^Renderer, size: int) -> bool {
 @(private)
 slot_get :: proc "contextless" (t: ^Renderer, character: rune) -> []u8 {
 	character := character if character > 0 else ' '
-	number := int(character) % SLOTS_MOST
+	number := int(character) % max(t.slot_count, 1)
 	pitch := t.width + 2 * t.margin
-	slot := t.slots[number][:pitch * t.height]
+	bytes := pitch * t.height
+	slot := t.slots[number * bytes:][:bytes]
 	if t.kept[number] == character {
 		return slot
 	}

@@ -35,6 +35,7 @@ Glyph :: bit_field u32 {
 }
 
 g_grid: font.Grid
+g_cells: [2 * font.CELLS_MOST]font.Cell // of g_grid
 g_glyphs: [HISTORY]Glyph // at their number modulo that
 g_lines: [LINES]u64 // where each begins
 g_top_line: u64 // after a clear, lines above it are only seen by scrolling
@@ -51,6 +52,7 @@ g_result_put: proc "contextless" (data: []u8) // where they do if nothing else i
 
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
+	font.grid_open(&g_grid, g_cells[:])
 	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
 		ipc.exit("There is no font")
 	}
