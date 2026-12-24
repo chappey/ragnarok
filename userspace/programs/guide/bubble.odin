@@ -16,7 +16,7 @@ import "lib:ui"
 // Our choices, pixels
 COLUMNS     :: 54 // of text in the tour
 COLUMNS_LEAST :: 34
-COLUMNS_TIPS :: 50 // so that all buttons fit
+COLUMNS_TIPS :: 52 // so that all buttons fit
 MARGIN      :: 14 // from the edge of the bubble to its text
 SHADOW      :: 14
 SHADOW_DARK :: 88 // of 255, right at the edge
@@ -272,6 +272,7 @@ card_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> (action: Ac
 		}
 		action = .Shortcuts if pill(c, &buttons, "Back" if g_desktop else "Shortcuts", main = true) else action
 		action = .Start if pill(c, &buttons, "Replay Tour" if g_settings.guide.tour_done else "Start Tour") else action
+		action = .Settings if pill(c, &buttons, "Open Settings") else action
 		action = .Hide if pill(c, &buttons, "Hide") else action
 	}
 	return

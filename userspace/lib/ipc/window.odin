@@ -115,6 +115,7 @@ Deed :: enum u32 {
 	Browse,
 	Read, // a document is on show
 	Picture, // of the screen
+	Settings, // only a wish: nothing waits for it
 }
 
 // Between the window manager and the one program in the corner of the screen

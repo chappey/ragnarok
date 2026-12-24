@@ -187,7 +187,7 @@ corner_tell :: proc "contextless" () {
 	}
 }
 
-// Does for the user what they have clicked on there, which is one of a few things that a key does as well.
+// Does for the user what they have clicked on there, which is one of a few things that they can do without it as well.
 @(private = "file")
 corner_grant :: proc "contextless" (wish: ipc.Deed) {
 	switch wish {
@@ -197,6 +197,7 @@ corner_grant :: proc "contextless" (wish: ipc.Deed) {
 	case .Browse:   app_open(.Browse)
 	case .Read:     app_open(.Sample)
 	case .Picture:  app_open(.Screenshot)
+	case .Settings: app_open(.Settings)
 	case .Float:
 		if w := focused(); w >= 0 {
 			float_toggle(w)

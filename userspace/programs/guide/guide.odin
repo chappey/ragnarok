@@ -33,6 +33,7 @@ Action :: enum {
 	Back,
 	Skip,
 	Shortcuts, // those of the desktop, or back to those of the program
+	Settings,
 	Hide,
 }
 
@@ -181,11 +182,8 @@ act :: proc "contextless" (action: Action) {
 		g_bubble = .Tour
 		step_go(0)
 	case .Not_Now: g_bubble = .None // it asks again at the next start
-	case .Try:
-		c := &ipc.g_window.corner
-		c.wish = g_steps[g_step].deed
-		intrinsics.atomic_add(&c.wishes, 1)
-		sys.event_raise(ipc.g_window_peer)
+	case .Try:       wish(g_steps[g_step].deed)
+	case .Settings:  wish(.Settings)
 	case .Back: step_go(g_step - 1)
 	case .Next:
 		if g_step + 1 < len(g_steps) {
@@ -198,6 +196,14 @@ act :: proc "contextless" (action: Action) {
 	case .Shortcuts: g_desktop = !g_desktop
 	case .Hide:      hide()
 	}
+}
+
+// Asks the window manager to do it for the user, who has just clicked for that.
+wish :: proc "contextless" (deed: ipc.Deed) {
+	c := &ipc.g_window.corner
+	c.wish = deed
+	intrinsics.atomic_add(&c.wishes, 1)
+	sys.event_raise(ipc.g_window_peer)
 }
 
 step_go :: proc "contextless" (step: int) {
