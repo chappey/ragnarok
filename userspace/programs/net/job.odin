@@ -1,6 +1,7 @@
 package net
 
 import "base:intrinsics"
+import "lib:brotli"
 import "lib:inflate"
 import "lib:ipc"
 import "lib:sys"
@@ -32,6 +33,9 @@ Job :: struct {
 	body:       Body,
 	problem:    [128]u8,
 	decoder:    inflate.Decoder, // of the page
+	unpacker:   brotli.Decoder, // or this one
+	ring:       [brotli.RING_LEAST]u8, // for it, as long as that is enough
+	more:       []u8, // and then this
 	tls:        Tls,
 }
 

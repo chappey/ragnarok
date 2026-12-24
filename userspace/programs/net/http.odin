@@ -1,15 +1,17 @@
 package net
 
 import "base:intrinsics"
+import "lib:brotli"
 import "lib:fmt"
 import "lib:inflate"
 import "lib:ipc"
+import "lib:sys"
 import "lib:url"
 
 /*
 HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used
-again if it can be: keep.odin. Left out: pipelining (9.3.2), what trailers say (7.1.2), all codings but chunked and
-gzip, and proxies. Cookies and what was asked before are the client's business. Services 4.13
+again if it can be: keep.odin. Left out: pipelining (9.3.2), what trailers say (7.1.2), all codings but chunked, gzip and
+Brotli, and proxies. Cookies and what was asked before are the client's business. Services 4.13
 https://www.rfc-editor.org/rfc/rfc9112.html
 */
 
@@ -18,6 +20,7 @@ LINE_BYTES_MOST   :: 8 * 1024 // our choice: more than the 8000 bytes that RFC 9
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
+RINGS_BYTES_MOST  :: 48 << 20 // our choice: for all jobs together, as one that unpacks Brotli can want 16 MiB
 SKIP_BYTES_MOST   :: 32 * 1024 // our choice: what is read only to keep a connection
 SKIP_US           :: SECOND / 4 // our choice: and how long that may take
 #assert(HEADER_BYTES_MOST < ipc.NET_DATA_BYTES)
@@ -316,7 +319,7 @@ request_send :: proc "contextless" (r: ^Response, to: url.Url) {
 	if q.method == .Post || q.method == .Put { // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
 		add(r, &count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
-	add(r, &count, "Accept-Encoding: gzip\r\n\r\n")
+	add(r, &count, "Accept-Encoding: gzip, br\r\n\r\n")
 	write(r, string(r.out[:count]))
 }
 
@@ -407,7 +410,7 @@ Head :: struct {
 	location: string, // empty if there is none
 	length:   i64, // -1 if there is none
 	chunked:  bool,
-	packing:  enum u8 {None, Gzip, Unknown}, // of the page itself
+	packing:  enum u8 {None, Gzip, Brotli, Unknown}, // of the page itself
 }
 
 response_read :: proc "contextless" (r: ^Response, address: string, notes: bool) -> (problem, leads: string, status: u64) {
@@ -513,6 +516,8 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 		case fmt.equal_fold(value, "identity"):
 		case head.packing == .None && (fmt.equal_fold(value, "gzip") || fmt.equal_fold(value, "x-gzip")):
 			head.packing = .Gzip
+		case head.packing == .None && fmt.equal_fold(value, "br"): // https://www.rfc-editor.org/rfc/rfc7932.html#section-13
+			head.packing = .Brotli
 		case:
 			head.packing = .Unknown
 		}
@@ -550,7 +555,12 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	}
 	first := body_next()
 	trouble := ""
-	if head.packing == .Gzip && len(first) > 0 { // some servers also say so when there is nothing
+	if head.packing == .Brotli && len(first) > 0 {
+		trouble = brotli_read(first)
+		if g_job.dropped {
+			return ""
+		}
+	} else if head.packing == .Gzip && len(first) > 0 { // some servers also say so when there is nothing
 		decoder := &g_job.decoder
 		inflate.decode_begin(decoder, .Gzip, first, PAGE_BYTES_MOST, body_next)
 		for chunk in inflate.decode_next(decoder) {
@@ -602,6 +612,60 @@ body_skip :: proc "contextless" (r: ^Response, head: ^Head) {
 		g_job.body = {chunked = head.chunked, room = SKIP_BYTES_MOST, left = 0 if head.chunked else head.length}
 		body_finish(r)
 	}
+}
+
+// Unpacks a page and hands it over. Returns why that did not work.
+brotli_read :: proc "contextless" (first: []u8) -> string {
+	j := g_job
+	d := &j.unpacker
+	defer if j.more != nil {
+		ring_free(j.more)
+		j.more = nil
+	}
+	brotli.decode_begin(d, first, j.ring[:], PAGE_BYTES_MOST, body_next, ring_grow)
+	for chunk in brotli.decode_next(d) {
+		if !page_put(chunk) {
+			break
+		}
+	}
+	return brotli.error_text(d.error)
+}
+
+g_rings_bytes: int // of all jobs
+
+// What is mapped is larger than what is asked for, as most pages want it only once then.
+ring_grow :: proc "contextless" (_: rawptr, ring: []u8, bytes: int) -> []u8 {
+	RING_FIRST :: 1 << 20 // our choice
+	j := g_job
+	if len(j.more) >= bytes {
+		return j.more[:bytes]
+	}
+	size := max(4 * len(j.more), RING_FIRST)
+	if size < bytes || g_rings_bytes + size > RINGS_BYTES_MOST {
+		return nil
+	}
+	region, error := sys.region_new(u64(size / sys.PAGE_BYTES))
+	if error != .None {
+		return nil
+	}
+	defer sys.handle_close(region) // the mapping keeps it
+	at, wrong := sys.region_map(region, {.Read, .Write})
+	if wrong != .None {
+		return nil
+	}
+	more := ([^]u8)(at)[:size]
+	g_rings_bytes += size
+	copy(more, ring)
+	if j.more != nil {
+		ring_free(j.more)
+	}
+	j.more = more
+	return more[:bytes]
+}
+
+ring_free :: proc "contextless" (ring: []u8) {
+	sys.region_unmap(raw_data(ring), u64(len(ring) / sys.PAGE_BYTES))
+	g_rings_bytes -= len(ring)
 }
 
 // The next part of the page as it comes in, which stays until the next call. Empty at its end.
