@@ -33,6 +33,11 @@ USAGE :: `Commands:
     --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
     --rebuild       build all of it anew, or --force
+  check      have the compiler look at everything, also at this program for Windows and Linux, without building
+  test [<part of a name>]
+             run the tests of the libraries in tests/ on this computer, or only some
+  test --vm [--rpc=<port>]
+             build the system, start it without a window, see whether it works, and turn it off again
   addr <hex> [--base=<hex>]
              say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP
   doctor     look whether this computer has all that the other commands need
@@ -50,7 +55,7 @@ USAGE :: `Commands:
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
              Behind these three:
-    --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port
+    --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port; auto finds a free one
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
     --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
              Behind run only:
@@ -137,6 +142,10 @@ main :: proc() {
 		mesh_command(rest)
 	case "deploy":
 		deploy(rest)
+	case "check":
+		check(rest)
+	case "test":
+		test(rest)
 	case "doctor":
 		doctor()
 	case "addr":
@@ -184,13 +193,18 @@ build :: proc(args: []string) {
 }
 
 fail :: proc(format: string, args: ..any) -> ! {
+	if g_vm.pid != 0 { // nobody would ever end it
+		_ = os.process_kill(g_vm)
+		_, _ = os.process_wait(g_vm)
+		os.remove_all(vm_folder())
+	}
 	fmt.eprint("Error: ")
 	fmt.eprintfln(format, ..args)
 	os.exit(1)
 }
 
-start :: proc(command: []string, environment: []string = nil) -> os.Process {
-	p, err := os.process_start({command = command, env = environment, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
+start :: proc(command: []string) -> os.Process {
+	p, err := os.process_start({command = command, stdin = os.stdin, stdout = os.stdout, stderr = os.stderr})
 	if err != nil {
 		fail("cannot run '%s': %v", command[0], err)
 	}
@@ -264,6 +278,9 @@ options_read :: proc(args: []string, builds := false, profile := Profile.Release
 	for arg in rest {
 		name, value := option_split(arg)
 		switch {
+		case arg == "--rpc=auto":
+			o.rpc = port_free()
+			fmt.printfln("The machine is at port %d: 'rpc --port=%d'", o.rpc, o.rpc)
 		case name == "--rpc":                                         o.rpc = port_read(value) if value != "" else RPC_PORT
 		case name == "--files" && value != "":                        o.files = value
 		case name == "--forward":                                     o.forward = port_read(value)
@@ -359,8 +376,21 @@ vm_folder :: proc() -> string {
 	return folder
 }
 
-// QEMU puts what it is to forget into files, which it leaves behind on Windows. So they go to our folder.
+g_vm: os.Process // the machine that runs, if `fail` has to end it
+
 vm_run :: proc(command: []string) {
+	vm_start(command, os.stdin, os.stdout)
+	fmt.printfln("QEMU is process %d", g_vm.pid)
+	good := finish(g_vm)
+	g_vm = {}
+	os.remove_all(vm_folder())
+	if !good {
+		fail("QEMU failed")
+	}
+}
+
+// QEMU puts what it is to forget into files, which it leaves behind on Windows. So they go to our folder.
+vm_start :: proc(command: []string, keys, screen: ^os.File) {
 	folder := vm_folder()
 	environment, env_err := os.environ(context.allocator)
 	path, path_err := os.get_absolute_path(folder, context.allocator)
@@ -375,12 +405,9 @@ vm_run :: proc(command: []string) {
 		}
 	}
 	append(&kept, fmt.tprintf("TMP=%s", path), fmt.tprintf("TEMP=%s", path), fmt.tprintf("TMPDIR=%s", path))
-	qemu := start(command, kept[:])
-	fmt.printfln("QEMU is process %d", qemu.pid)
-	good := finish(qemu)
-	os.remove_all(folder)
-	if !good {
-		fail("QEMU failed")
+	err: os.Error
+	if g_vm, err = os.process_start({command = command, env = kept[:], stdin = keys, stdout = screen, stderr = os.stderr}); err != nil {
+		fail("cannot run '%s': %v", command[0], err)
 	}
 }
 

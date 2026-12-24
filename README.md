@@ -14,7 +14,7 @@ The kernel interface is small; the project is not. As of December 2026 the repos
 
 It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser without JavaScript, screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
 
-Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. There is no automated test suite in the repository either: changes are tested by hand and with throwaway harnesses.
+Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. Some of the libraries have automated tests, and one more starts the system in QEMU and runs a few tools in it. The kernel, the drivers and most programs have none, and are tested by hand.
 
 ![Ragnarök desktop: splash in terminal on the left, Hacker News in browse top-right, and live OpenStreetMap tiles in maps bottom-right](docs/screenshot.png)
 
@@ -36,11 +36,13 @@ sudo apt install nasm lld qemu-system-x86 ovmf
 sudo dnf install nasm lld qemu-system-x86 edk2-ovmf
 ```
 
-The build tool is an Odin program in `meta/`. Run it from the repository root to compile the kernel and userspace programs, pack and sign a bootable disk image, and start QEMU. It compiles all programs at the same time, so expect high CPU and memory use for the duration of a build:
+The build tool is an Odin program in `meta/`. Run it from the repository root to compile the kernel and userspace programs, pack and sign a bootable disk image, and start QEMU. The first build takes about 20 seconds on a fast computer, with up to 8 compilers at once. After that only what has changed is built:
 
 ```
 odin run meta             # compile everything and build the bootable disk image
 odin run meta -- run      # build if needed and boot the desktop in QEMU
+odin run meta -- test     # run the tests of the libraries; with --vm, start the system and try it
+odin run meta -- doctor   # see whether anything is missing on this computer
 odin run meta -- help     # see all commands (debugging, headless VMs, host RPC)
 ```
 

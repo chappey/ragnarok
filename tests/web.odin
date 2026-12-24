@@ -1,0 +1,263 @@
+package tests
+
+import "core:slice"
+import "core:strings"
+import "core:testing"
+import "lib:css"
+import "lib:html"
+
+// Pages and their styles
+
+html_read :: proc(text: string) -> ^html.Document {
+	d := new(html.Document, context.temp_allocator)
+	d.nodes = make([]html.Node, 512, context.temp_allocator)
+	d.attrs = make([]html.Attr, 512, context.temp_allocator)
+	d.bytes = make([]u8, 1 << 14, context.temp_allocator)
+	html.parse(new(html.Parser, context.temp_allocator), d, transmute([]u8)text)
+	return d
+}
+
+// What is in a node, such as p("text" b("bold"))
+html_tree :: proc(d: ^html.Document, top: html.Id) -> string {
+	add :: proc(b: ^strings.Builder, d: ^html.Document, id: html.Id) {
+		n := &d.nodes[id]
+		if n.kind == .Text {
+			strings.write_byte(b, '"')
+			strings.write_string(b, html.text_of(d, n.text))
+			strings.write_byte(b, '"')
+			return
+		}
+		strings.write_string(b, html.name_of(d, id))
+		if n.first == 0 {
+			return
+		}
+		strings.write_byte(b, '(')
+		for child := n.first; child != 0; child = d.nodes[child].next {
+			if child != n.first {
+				strings.write_byte(b, ' ')
+			}
+			add(b, d, child)
+		}
+		strings.write_byte(b, ')')
+	}
+	b := strings.builder_make(context.temp_allocator)
+	add(&b, d, top)
+	return strings.to_string(b)
+}
+
+// https://html.spec.whatwg.org/multipage/parsing.html
+@(test)
+html_builds_the_tree :: proc(t: ^testing.T) {
+	for c in ([][2]string{
+		{"<p>a<p>b", `body(p("a") p("b"))`},
+		{"<ul><li>a<li>b</ul>c", `body(ul(li("a") li("b")) "c")`},
+		{"<b><i>x</b>y</i>", `body(b(i("x")) i("y"))`}, // the adoption agency
+		{"<table>x<tr><td>y</table>", `body("x" table(tbody(tr(td("y")))))`}, // foster parents
+		{"<p>&lt;b&gt; &eacute;&#x41;&#66;&amp", "body(p(\"<b> \u00E9AB&\"))"},
+		{"a<!-- <b>no</b> -->b", `body("ab")`},
+		{"<textarea><p>&amp;</textarea>", `body(textarea("<p>&"))`},
+		{"<div></p><br></br>", `body(div(p br br))`},
+	}) {
+		d := html_read(c[0])
+		testing.expectf(t, html_tree(d, d.body) == c[1], "%q: %s", c[0], html_tree(d, d.body))
+	}
+	testing.expect(t, html_read("<p>").quirks)
+	testing.expect(t, !html_read("<!DOCTYPE html><p>").quirks)
+}
+
+@(test)
+html_reads_attributes :: proc(t: ^testing.T) {
+	d := html_read(`<p ID=one title="a &amp; b" title=second class='x y' hidden>`)
+	p := d.nodes[d.body].first
+	for c in ([][2]string{{"id", "one"}, {"title", "a & b"}, {"class", "x y"}, {"hidden", ""}}) {
+		value, ok := html.attr(d, p, c[0])
+		testing.expectf(t, ok && value == c[1], "%s: %q", c[0], value)
+	}
+	_, ok := html.attr(d, p, "none")
+	testing.expect(t, !ok)
+}
+
+// All nodes hang together, whatever the page is.
+@(test)
+html_survives_damage :: proc(t: ^testing.T) {
+	PAGE :: `<!DOCTYPE html><html><head><title>t</title><style>p{}</style></head><body><p class="a">x<b>y<i>z</b></i><table><tr><td>1<td>2` +
+	        `</table><svg><path d="M0"/><foreignObject><p>q</svg><select><option>o</select><template><td>u</template><!--c-->&amp;&#x1F600;</body>`
+	dice: Dice
+	for round in 0 ..< 3000 {
+		bytes := slice.clone(transmute([]u8)string(PAGE), context.temp_allocator)
+		if round < len(PAGE) {
+			bytes = bytes[:round]
+		} else {
+			damage(&dice, bytes)
+		}
+		d := html_read(string(bytes))
+		seen := 0
+		for id := html.ROOT; id != 0; id = html.following(d, id) {
+			seen += 1
+			for child := d.nodes[id].first; child != 0; child = d.nodes[child].next {
+				testing.expect(t, d.nodes[child].parent == id)
+			}
+		}
+		testing.expect(t, seen <= d.node_count && d.html != 0 && d.body != 0)
+		free_all(context.temp_allocator)
+	}
+	deep := strings.repeat("<div>", 5000, context.temp_allocator)
+	testing.expect(t, html_read(deep).node_count <= 512)
+}
+
+css_read :: proc(page, sheet: string) -> ^css.Sheets {
+	c := new(css.Sheets, context.temp_allocator)
+	c.bytes = make([]u8, 1 << 14, context.temp_allocator)
+	c.selectors = make([]css.Selector, 256, context.temp_allocator)
+	c.parts = make([]css.Part, 1024, context.temp_allocator)
+	c.decls = make([]css.Decl, 1024, context.temp_allocator)
+	c.styles = make([]css.Style, 256, context.temp_allocator)
+	c.rares = make([]css.Rare, 64, context.temp_allocator)
+	c.scopes = make([]css.Scope, 64, context.temp_allocator)
+	c.customs = make([]css.Custom, 64, context.temp_allocator)
+	css.begin(c, html_read(page), 800, 600)
+	css.sheet_add(c, sheet)
+	css.styles_make(c)
+	return c
+}
+
+css_style :: proc(c: ^css.Sheets, id: string) -> ^css.Style {
+	for node := html.ROOT; node != 0; node = html.following(c.d, node) {
+		if value, ok := html.attr(c.d, node, "id"); ok && value == id {
+			return css.style_of(c, node)
+		}
+	}
+	return nil
+}
+
+CSS_PAGE :: `<!DOCTYPE html><div id=box class="outer wide"><p id=one title=abc>1</p><p id=two class=x>2</p><span id=three>3</span></div><p id=four>4</p>`
+
+// https://www.w3.org/TR/selectors-4/
+@(test)
+css_selects :: proc(t: ^testing.T) {
+	all := []string{"box", "one", "two", "three", "four"}
+	for c in ([][2]string{
+		{"p", "one two four"}, {"#two", "two"}, {".outer.wide", "box"}, {".outer.none", ""}, {"div p", "one two"}, {"body > p", "four"},
+		{"p + p", "two"}, {"p ~ span", "three"}, {"p:not(.x)", "one four"}, {"div > :nth-child(2)", "two"}, {"div > :nth-child(odd)", "one three"},
+		{"div > :last-child", "three"}, {"[title^=ab]", "one"}, {"[title=ab]", ""}, {":is(span, .x)", "two three"}, {"div:has(> span)", "box"},
+		{"p, span", "one two three four"}, {"p:first-of-type", "one four"}, {"p >", ""}, {"p, ..x", ""},
+	}) {
+		sheet := strings.concatenate({c[0], "{color:#010203}"}, context.temp_allocator)
+		page := css_read(CSS_PAGE, sheet)
+		found := strings.builder_make(context.temp_allocator)
+		for id in all {
+			if css_style(page, id).color[.Color] == 0xFF010203 && id != "" {
+				if parent := id == "box"; parent || css_own(page, id) {
+					strings.write_string(&found, " " if strings.builder_len(found) > 0 else "")
+					strings.write_string(&found, id)
+				}
+			}
+		}
+		testing.expectf(t, strings.to_string(found) == c[1], "%s: %s", c[0], strings.to_string(found))
+	}
+}
+
+// Not only because its parent has that color
+css_own :: proc(c: ^css.Sheets, id: string) -> bool {
+	return id == "four" || css_style(c, "box").color[.Color] != 0xFF010203
+}
+
+// https://www.w3.org/TR/css-cascade-5/#cascade-sort
+@(test)
+css_cascades :: proc(t: ^testing.T) {
+	for c in ([]struct{sheet: string, color: u32}{
+		{"p{color:#111111} p{color:#222222}", 0xFF222222},
+		{".x{color:#111111} p{color:#222222}", 0xFF111111},
+		{"#two{color:#111111} p.x{color:#222222}", 0xFF111111},
+		{"p{color:#111111!important} #two{color:#222222}", 0xFF111111},
+		{"div{color:#111111}", 0xFF111111}, // inherited
+		{"@layer a{#two{color:#111111}} p{color:#222222}", 0xFF222222},
+		{"@media (min-width:900px){p{color:#111111}} @media (min-width:700px){p{color:#222222}}", 0xFF222222},
+		{":root{--c:#123456} p{color:var(--c)}", 0xFF123456},
+		{"p{color:var(--none,#654321)}", 0xFF654321},
+		{"p{color:#111111;color:nonsense}", 0xFF111111},
+		{"p{color:#111111} x{y:z;;}} @bad; {} p{color:#222222}", 0xFF222222},
+	}) {
+		color := css_style(css_read(CSS_PAGE, c.sheet), "two").color[.Color]
+		testing.expectf(t, color == c.color, "%s: 0x%x", c.sheet, color)
+	}
+}
+
+// https://www.w3.org/TR/css-values-4/#calc-notation
+@(test)
+css_calculates :: proc(t: ^testing.T) {
+	for c in ([]struct{text: string, px: f32, part: i16}{
+		{"10px", 10, 0}, {"2em", 32, 0}, {"50%", 0, 5000}, {"calc(50% - 2*10px)", -20, 5000}, {"calc(1em + 2rem)", 48, 0},
+		{"calc((1px + 2px) * 3)", 9, 0}, {"calc(100px / 4)", 25, 0}, {"calc(10vw - 1vh)", 74, 0}, {"min(10px, 5px)", 5, 0},
+		{"max(1em, 5px)", 16, 0}, {"clamp(10px, 5px, 20px)", 10, 0}, {"calc(-1 * (2px + 3px))", -5, 0},
+	}) {
+		sheet := strings.concatenate({"#two{margin-left:", c.text, "}"}, context.temp_allocator)
+		got := css_style(css_read(CSS_PAGE, sheet), "two").length[.Margin_Left]
+		testing.expectf(t, got == css.Len{px = c.px, part = c.part}, "%s: %v", c.text, got)
+	}
+	for text in ([]string{"calc(1px +2px)", "calc(1px * 2px)", "calc(1px / 0px)", "calc(1px", "5", "calc()"}) {
+		if text == "calc(1px" {
+			continue // the end of the sheet closes it
+		}
+		sheet := strings.concatenate({"#two{margin-left:7px;margin-left:", text, "}"}, context.temp_allocator)
+		got := css_style(css_read(CSS_PAGE, sheet), "two").length[.Margin_Left]
+		testing.expectf(t, got == css.Len{px = 7}, "%s: %v", text, got)
+	}
+}
+
+// https://www.w3.org/TR/css-grid-1/#track-sizing
+@(test)
+css_reads_tracks :: proc(t: ^testing.T) {
+	for c in ([]struct{text: string, count: int}{
+		{"100px 1fr", 2}, {"repeat(3, 1fr)", 3}, {"repeat(2, 10px 20px) 5px", 5}, {"repeat(auto-fill, 100px)", 3},
+		{"50px repeat(auto-fill, 100px)", 3}, {"[a] 10px [b] minmax(10px, 2fr) [c]", 2},
+	}) {
+		page := css_read(CSS_PAGE, strings.concatenate({"#box{display:grid;grid-template-columns:", c.text, "}"}, context.temp_allocator))
+		s := css_style(page, "box")
+		tracks: [16]css.Track
+		count, _ := css.tracks_read(page, s, css.rare_of(page, s).columns, 350, 10, tracks[:])
+		testing.expectf(t, count == c.count, "%s: %d", c.text, count)
+	}
+	page := css_read(CSS_PAGE, "#box{display:grid;grid-template-columns:100px minmax(10px, 2fr)}")
+	s := css_style(page, "box")
+	tracks: [4]css.Track
+	css.tracks_read(page, s, css.rare_of(page, s).columns, 350, 10, tracks[:])
+	testing.expect(t, tracks[0].least.len.px == 100 && tracks[1].least.len.px == 10 && tracks[1].most.fr == 2)
+}
+
+// https://www.w3.org/TR/css-color-4/
+@(test)
+css_reads_colors :: proc(t: ^testing.T) {
+	for c in ([]struct{text: string, color: u32}{
+		{"#abc", 0xFFAABBCC}, {"#01020380", 0x80010203}, {"red", 0xFFFF0000}, {"RED", 0xFFFF0000}, {"rgb(1, 2, 3)", 0xFF010203},
+		{"rgb(1 2 3 / 0)", 0x00010203}, {"hsl(120 100% 50%)", 0xFF00FF00}, {"transparent", 0},
+	}) {
+		color, ok := css.color_parse(c.text)
+		testing.expectf(t, ok && color == c.color, "%s: 0x%x", c.text, color)
+	}
+	for text in ([]string{"", "#", "#12", "#12345", "#xyz", "rgb(1,2", "nocolor"}) {
+		_, ok := css.color_parse(text)
+		testing.expectf(t, !ok, "%q", text)
+	}
+}
+
+@(test)
+css_survives_damage :: proc(t: ^testing.T) {
+	SHEET :: `@media (min-width:1px){.x,p:not(#a):nth-child(2n+1){margin:calc(1px + 2%) auto;color:rgb(1 2 3)}} @layer a{div:has(>p){--v:1px;width:var(--v)}} ` +
+	         `#box{display:grid;grid-template-columns:repeat(auto-fill,minmax(10px,1fr)) [a];background:url(x) linear-gradient(red,blue)} p::before{content:"\41"}`
+	dice: Dice
+	for round in 0 ..< 1000 {
+		bytes := slice.clone(transmute([]u8)string(SHEET), context.temp_allocator)
+		if round < len(SHEET) {
+			bytes = bytes[:round]
+		} else {
+			damage(&dice, bytes)
+		}
+		c := css_read(CSS_PAGE, string(bytes))
+		s := css_style(c, "box")
+		tracks: [16]css.Track
+		count, _ := css.tracks_read(c, s, css.rare_of(c, s).columns, 350, 10, tracks[:])
+		testing.expect(t, count <= len(tracks) && c.style_count <= len(c.styles))
+		free_all(context.temp_allocator)
+	}
+}

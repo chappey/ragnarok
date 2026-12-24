@@ -213,5 +213,6 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 - **Only what changed is built** (`meta/deps.odin`). A target has a stamp, `build/<name>.stamp`: a SHA-256 of every file it is made from, found by following `import` and `#load`, of the flags, and of the compiler and linker. File times do not count for sources. An import or `#load` that cannot be followed stops the build instead of being passed over. *(Trade-off: a file counts for a target even if a `when` or `#+build` leaves it out there, so sometimes one is built for nothing.)*
 - **A few at a time:** at most 8 compilers run at once (`-j<n>`), those that took longest the last time first.
 - **Three profiles:** `--release` (`-o:speed`) is the default and what `usb` and `deploy` make. `--fast` (`-o:minimal`) takes a few seconds for everything, but its programs are slower and their stack frames somewhat larger. `--debug` is for a debugger. The release kernel has no line numbers, as the compiler makes other code with `-debug`; `addr` then names the procedure only.
+- **Checks:** `check`, `test` and `test --vm` ([Style](style.md#correctness-and-verification)); `doctor` says what a computer lacks.
 
 Host-specific code is isolated to `meta/host_windows.odin` and `meta/host_linux.odin`. The Linux file type-checks, though it has not yet been run on a real Linux host.
