@@ -32,12 +32,14 @@ Action :: enum {
 	Next,
 	Back,
 	Skip,
+	Shortcuts, // those of the desktop, or back to those of the program
 	Hide,
 }
 
 // Our choices
 FRAME_US     :: u64(33_000) // while something moves
-BLINK_US     :: u64(150_000)
+BLINK_US     :: u64(230_000)
+BLINK_AGAIN  :: u64(140_000) // from one to a second one, which it sometimes has
 BLINK_LEAST  :: u64(4_000_000) // from one to the next
 BLINK_SPREAD :: u64(2_000_000)
 PLEASED_US   :: u64(1_500_000)
@@ -46,6 +48,7 @@ RUFFLES      :: 3 // of the wing in that time
 g_ui: ui.Context
 g_bubble: Bubble
 g_step: int // of the tour
+g_desktop: bool // the tips are those of the desktop, whatever has the keys
 g_begun: bool // the tour was, and has not come to its end
 g_done: bit_set[0 ..< len(g_steps)] // steps that the user did
 g_deeds: [ipc.Deed]u32 // as they were when the step began
@@ -53,7 +56,8 @@ g_focus: ipc.Name // of the program with the keys
 g_head: f64 // degrees, on the way to where it should be
 g_blink_us, g_pleased_us: u64 // when the next one begins, and when this one ends
 g_file: ^ipc.Files // the settings. nil: there is no disk to keep them
-g_settings := settings.DEFAULT
+g_file_seen: u64 // of its changes
+g_settings := settings.DEFAULT // as in the file
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -64,6 +68,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if app.g_folder_count > 0 {
 		g_file = &app.g_folders[0].files
+		g_file_seen = ipc.fs_watch(g_file)
 		if there, error := settings.load(g_file); error == .None {
 			g_settings = there
 		}
@@ -89,6 +94,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			hide()
 		}
 		stale |= desktop_look()
+		stale |= file_look()
 		now := ipc.now_us()
 		due := next_us()
 		if stale || window_changed() || (due != 0 && now >= due) {
@@ -110,10 +116,9 @@ next_us :: proc "contextless" () -> u64 {
 	now := ipc.now_us()
 	switch {
 	case intrinsics.volatile_load(&ipc.g_window.width) == 0: return 0
-	case g_head != head_wanted() || now < g_pleased_us + FRAME_US: return g_shown_us + FRAME_US
-	case g_shown_us < g_blink_us: return g_blink_us
+	case g_head != head_wanted() || g_shown_us < g_pleased_us || now >= g_blink_us: return g_shown_us + FRAME_US
 	}
-	return g_blink_us + BLINK_US
+	return g_blink_us
 }
 
 event_take :: proc "contextless" (event: ipc.Event) -> bool {
@@ -122,7 +127,7 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 		switch {
 		case g_bubble != .None: g_bubble = .None
 		case g_begun:           g_bubble = .Tour
-		case:                   g_bubble = .Tips
+		case:                   g_bubble, g_desktop = .Tips, false
 		}
 		return true
 	}
@@ -133,7 +138,7 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 desktop_look :: proc "contextless" () -> (stale: bool) {
 	if focus := focus_read(); focus != g_focus {
 		g_focus = focus
-		stale = g_bubble == .Tips
+		stale, g_desktop = g_bubble == .Tips, false
 	}
 	if g_begun && g_step not_in g_done {
 		deed := g_steps[g_step].deed
@@ -144,6 +149,24 @@ desktop_look :: proc "contextless" () -> (stale: bool) {
 		}
 	}
 	return
+}
+
+// The launcher asks for the tour by writing that it is not done, also if the file says so already: then it is the same
+// one once more, which nobody else has a reason for. True if that is so.
+file_look :: proc "contextless" () -> bool {
+	if g_file == nil || !ipc.fs_changed(g_file, &g_file_seen) {
+		return false
+	}
+	there, error := settings.load(g_file)
+	if error != .None {
+		return false
+	}
+	asks := !there.guide.tour_done && (g_settings.guide.tour_done || there == g_settings)
+	g_settings = there
+	if asks {
+		act(.Start)
+	}
+	return asks
 }
 
 focus_read :: proc "contextless" () -> ipc.Name {
@@ -171,8 +194,9 @@ act :: proc "contextless" (action: Action) {
 			tour_end()
 			please()
 		}
-	case .Skip: tour_end()
-	case .Hide: hide()
+	case .Skip:      tour_end()
+	case .Shortcuts: g_desktop = !g_desktop
+	case .Hide:      hide()
 	}
 }
 
@@ -209,6 +233,7 @@ keep :: proc "contextless" () -> ipc.Fs_Error {
 	wanted := g_settings.guide
 	error := settings.save(g_file, &g_settings, .Guide)
 	g_settings.guide = wanted
+	ipc.fs_changed(g_file, &g_file_seen) // that was ours
 	return error
 }
 
@@ -216,12 +241,27 @@ keep :: proc "contextless" () -> ipc.Fs_Error {
 
 blink_plan :: proc "contextless" (now: u64) {
 	@(static) state: u64
+	@(static) again: bool
 	state = (state ~ now) * 6364136223846793005 + 1442695040888963407 // any numbers do, as long as it is not regular
-	g_blink_us = now + BLINK_LEAST + (state >> 32) % BLINK_SPREAD
+	again = !again && state >> 61 == 0 // one of eight
+	g_blink_us = now + (BLINK_AGAIN if again else BLINK_LEAST + (state >> 32) % BLINK_SPREAD)
+}
+
+// Shut fast, for a moment, and open again more slowly.
+@(private = "file")
+lid_now :: proc "contextless" (now: u64) -> f64 {
+	if now < g_blink_us || now >= g_blink_us + BLINK_US {
+		return 0
+	}
+	part := f64(now - g_blink_us) / f64(BLINK_US)
+	return math.smoothstep(0, 0.3, part) * (1 - math.smoothstep(0.45, 1, part))
 }
 
 head_wanted :: proc "contextless" () -> f64 {
-	return TILT if g_bubble != .None else 0
+	if g_bubble != .None {
+		return TILT
+	}
+	return TILT_HOVER if g_ui.pointer.x >= 0 && raven_hit(g_ui.pointer.x, g_ui.pointer.y) else 0
 }
 
 head_move :: proc "contextless" () {
@@ -234,9 +274,9 @@ pose_now :: proc "contextless" (now: u64) -> (pose: Pose) {
 	if now < g_pleased_us {
 		left := f64(g_pleased_us - now) / f64(PLEASED_US)
 		pose.wing = LIFT * left * abs(math.sin(left * RUFFLES * math.PI))
-		pose.eye = .Bright
-	} else if now >= g_blink_us && now < g_blink_us + BLINK_US {
-		pose.eye = .Shut
+		pose.glint = math.sin(left * math.PI)
+	} else {
+		pose.lid = lid_now(now)
 	}
 	return
 }

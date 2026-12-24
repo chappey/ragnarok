@@ -16,6 +16,7 @@ import "lib:ui"
 // Our choices, pixels
 COLUMNS     :: 54 // of text in the tour
 COLUMNS_LEAST :: 34
+COLUMNS_TIPS :: 50 // so that all buttons fit
 MARGIN      :: 14 // from the edge of the bubble to its text
 SHADOW      :: 14
 SHADOW_DARK :: 88 // of 255, right at the edge
@@ -145,7 +146,7 @@ card_height :: proc "contextless" (text: ^font.Renderer) -> int {
 	case .None:
 	case .Welcome: lines = 1
 	case .Tour:    lines = len(g_steps[0].lines)
-	case .Tips:    lines = tips_count(tips_find(ipc.name_text(&g_focus)))
+	case .Tips:    lines = tips_count(tips_now())
 	}
 	return 2 * MARGIN + (1 + lines) * line + 2 * theme.GAP_OUT + theme.GAP_IN + button_height(text)
 }
@@ -155,12 +156,12 @@ card_columns :: proc "contextless" () -> int {
 	#partial switch g_bubble {
 	case .Tour: return COLUMNS
 	case .Tips:
-		t := tips_find(ipc.name_text(&g_focus))
+		t := tips_now()
 		longest := 0
 		for tip in t.tips {
 			longest = max(longest, len(tip.does))
 		}
-		return max(tips_keys(t) + longest, COLUMNS_LEAST)
+		return max(tips_keys(t) + longest, COLUMNS_TIPS)
 	}
 	return COLUMNS_LEAST
 }
@@ -262,14 +263,15 @@ card_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> (action: Ac
 			action = .Skip if pill(c, &skip, "Skip") else action
 		}
 	case .Tips:
-		t := tips_find(ipc.name_text(&g_focus))
+		t := tips_now()
 		ui.label(c, head, t.program, theme.FG_HI)
 		for tip in t.tips[:tips_count(t)] {
 			line := ui.line_take(c, &area)
 			ui.label(c, draw.split_left(&line, ui.columns(c, tips_keys(t))), tip.keys, theme.ACCENT)
 			ui.label(c, line, tip.does)
 		}
-		action = .Start if pill(c, &buttons, "Replay Tour" if g_settings.guide.tour_done else "Start Tour", main = true) else action
+		action = .Shortcuts if pill(c, &buttons, "Back" if g_desktop else "Shortcuts", main = true) else action
+		action = .Start if pill(c, &buttons, "Replay Tour" if g_settings.guide.tour_done else "Start Tour") else action
 		action = .Hide if pill(c, &buttons, "Hide") else action
 	}
 	return

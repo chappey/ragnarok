@@ -7,19 +7,16 @@ import "lib:svg"
 // The raven: one drawing of flat areas and lines, whose head and wing turn. That makes all of its poses, at any size.
 
 Pose :: struct {
-	head: f64, // degrees that it is turned up
-	wing: f64, // degrees that it is lifted
-	eye:  Eye,
+	head:  f64, // degrees that it is turned up
+	wing:  f64, // degrees that it is lifted
+	lid:   f64, // how far the eye is shut, up to 1
+	glint: f64, // how much the eye shines, up to 1
 }
 
-Eye :: enum u8 {
-	Open,
-	Shut,
-	Bright,
-}
-
-TILT    :: 13.0 // our choice: of the head while it waits for the user
-LIFT    :: 16.0 // our choice: of the wing at most, while it is pleased
+// Our choices, degrees
+TILT       :: 13.0 // of the head while it waits for the user
+TILT_HOVER :: 8.0 // and while the pointer is on it
+LIFT       :: 16.0 // of the wing at most, while it is pleased
 
 @(private = "file")
 SQUARE :: 96 // units of the paths
@@ -36,7 +33,7 @@ NIGHT :: 0x161920
 @(private = "file")
 Part :: struct {
 	turns: enum u8 {None, Head, Wing},
-	eye:   bit_set[Eye], // only with these. None: always
+	eye:   enum u8 {Always, Open, Shut}, // only while it is that
 	path:  string, // as the attribute `d`. https://www.w3.org/TR/SVG2/paths.html#PathData
 	color: u32,
 	width: f64, // of a line. 0: an area
@@ -67,12 +64,28 @@ g_parts := [?]Part {
 	{turns = .Head, path = "M42 12L54 13L62 21L66 36", color = ICE, width = 1.7},
 	{turns = .Head, path = "M33 42L35 50L40 45L45 51L48 44", color = EMBERS, width = 1.6},
 	// The eye
-	{turns = .Head, eye = {.Open}, path = "M35 25L41 20.5L48 24L42 29.5Z", color = FIRE},
-	{turns = .Head, eye = {.Bright}, path = "M34 25L41 19L49.5 24L42 31Z", color = FIRE},
-	{turns = .Head, eye = {.Open, .Bright}, path = "M41.5 22.6V27.4", color = NIGHT, width = 2.4},
-	{turns = .Head, eye = {.Shut}, path = "M35.5 25.5L41.5 27.5L47.5 24.5", color = FIRE, width = 1.8},
-	{turns = .Head, eye = {.Bright}, path = "M29 11V3M25 7H33", color = FIRE, width = 1.8},
+	{turns = .Head, eye = .Open, path = "M34.5 25L41 19.8L48.8 24L42 30.2Z", color = NIGHT},
+	{turns = .Head, eye = .Open, path = "M35.5 25L41 20.8L47.6 24L42 29.2Z", color = FIRE},
+	{turns = .Head, eye = .Open, path = "M41.5 22.6V27.4", color = NIGHT, width = 2.4},
+	{turns = .Head, eye = .Shut, path = "M35.5 25.5L41.5 27.5L47.5 24.5", color = FIRE, width = 1.8},
 }
+
+@(private = "file")
+EYE :: [2]f64{41.5, 25} // its middle
+@(private = "file")
+SHUT :: 0.8 // our choice: from this lid on it is a line
+
+// Around the middle, 7 to each side
+@(private = "file")
+STAR :: "M0 -7C0.6 -1.6 1.6 -0.6 7 0C1.6 0.6 0.6 1.6 0 7C-0.6 1.6 -1.6 0.6 -7 0C-1.6 -0.6 -0.6 -1.6 0 -7Z"
+
+// Its outline is drawn below all, so that it stands out from dark windows and dark pictures too.
+@(private = "file", rodata)
+g_outline := [?]int{4, 7, 10}
+@(private = "file")
+RIM :: 0x9AA8C2
+@(private = "file")
+RIM_ALPHA :: 150
 
 // Draws it into a square whose top left is at (x, y).
 raven_draw :: proc "contextless" (to: draw.Surface, x, y, side: int, pose: Pose) {
@@ -83,8 +96,26 @@ raven_draw :: proc "contextless" (to: draw.Surface, x, y, side: int, pose: Pose)
 		draw.mat2d_concat(turn_around({50, 34}, pose.head), place),
 		draw.mat2d_concat(turn_around({58, 38}, -pose.wing), place),
 	}
+	for i in g_outline {
+		path := path_new(g_parts[i].path)
+		layer_stroke(to, &path, turned[g_parts[i].turns], 2.4, RIM, RIM_ALPHA)
+	}
+	head := turned[1]
+	wide := 1 + 0.18 * pose.glint
+	eye := draw.mat2d_concat(stretch_around(EYE, wide, wide * (1 - pose.lid)), head)
 	for part in g_parts {
-		if part.eye != {} && pose.eye not_in part.eye {
+		if part.eye == .Open {
+			if pose.lid < SHUT {
+				path := path_new(part.path)
+				if part.width == 0 {
+					layer_fill(to, &path, eye, part.color)
+				} else {
+					layer_stroke(to, &path, eye, part.width, part.color)
+				}
+			}
+			continue
+		}
+		if part.eye == .Shut && pose.lid < SHUT {
 			continue
 		}
 		path := path_new(part.path)
@@ -95,6 +126,20 @@ raven_draw :: proc "contextless" (to: draw.Surface, x, y, side: int, pose: Pose)
 			layer_stroke(to, &path, turned[part.turns], part.width, part.color, alpha)
 		}
 	}
+	if pose.glint > 0.05 {
+		for star in ([2]struct {at: [2]f64, size: f64, color: u32}{{{46.5, 20.5}, 0.75, 0xFFF3D0}, {{27, 9}, 1, FIRE}}) {
+			path := path_new(STAR)
+			size := star.size * pose.glint
+			spot := draw.mat2d_concat(draw.mat2d_scale(size, size), draw.mat2d_translate(star.at.x, star.at.y))
+			layer_fill(to, &path, draw.mat2d_concat(spot, head), star.color)
+		}
+	}
+}
+
+@(private = "file")
+stretch_around :: proc "contextless" (middle: [2]f64, x, y: f64) -> draw.Mat2D {
+	there := draw.mat2d_translate(-middle.x, -middle.y)
+	return draw.mat2d_concat(draw.mat2d_concat(there, draw.mat2d_scale(x, y)), draw.mat2d_translate(middle.x, middle.y))
 }
 
 @(private = "file")
