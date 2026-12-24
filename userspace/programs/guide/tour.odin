@@ -23,9 +23,9 @@ g_steps := [?]Step {
 		"orders, `> theme light`. That last one is for owls.",
 	}, .Launcher},
 	{"Tiles that float", {
-		"Windows tile by themselves. `Super+V` floats one, to",
-		"drag with `Super` held. `Super+H J K L` moves the focus.",
-		"`Super+Shift+F` makes it big, `Super+M` puts it away.",
+		"Windows tile by themselves. `Super+V` floats one; pull",
+		"its edges, or `Super+Ctrl+H J K L`, to resize any.",
+		"`Super+drag` moves it. `Super+Shift+F` makes it big.",
 	}, .Float},
 	{"The terminal", {
 		"`Super+Q`, and you are in. `splash` is for the show,",
@@ -68,7 +68,7 @@ g_tips := [?]Tips {
 		1 = {"Super+Q, E", "a terminal, or your files"},
 		2 = {"Super+C", "close the window"},
 		3 = {"Alt+Tab", "switch windows"},
-		4 = {"Super+V, F", "float it, or give it the whole screen"},
+		4 = {"Super+V, F", "float (drag edge to size), or fill"},
 		5 = {"Super+S", "save a picture. With Shift, of a part"},
 		6 = {"Super+/", "all of these keys"},
 	}},
@@ -283,7 +283,7 @@ g_tips := [?]Tips {
 @(rodata)
 g_shortcuts := Tips{"Windows and desktops", {
 	0 = {"Super+1 to 0", "a desktop. With Shift, take the window"},
-	1 = {"Super+H J K L", "the window beside. With Shift, swap"},
+	1 = {"Super+H J K L", "focus. Shift swaps, Ctrl resizes"},
 	2 = {"Super+Shift+F", "as large as can be, below the bar"},
 	3 = {"Super+M", "put it away. With Shift, see those"},
 	4 = {"Super+`", "the scratchpad"},
