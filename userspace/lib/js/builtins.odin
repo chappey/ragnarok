@@ -501,6 +501,9 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 	}
 	for i in 0 ..< o.table.count {
 		entry := &o.table.entries[i]
+		if is_private(entry.key) {
+			continue
+		}
 		entry.flags -= {.Configurable}
 		if frozen {
 			entry.flags -= {.Writable}
@@ -534,7 +537,7 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	}
 	for i in 0 ..< o.table.count {
 		entry := &o.table.entries[i]
-		if entry.key != HOLE && (.Configurable in entry.flags || frozen && .Accessor not_in entry.flags && .Writable in entry.flags) {
+		if entry.key != HOLE && !is_private(entry.key) && (.Configurable in entry.flags || frozen && .Accessor not_in entry.flags && .Writable in entry.flags) {
 			return false
 		}
 	}

@@ -174,6 +174,7 @@ Flag :: enum u16 {
 	Closed, // Object: takes no new properties
 	Frozen, // Array: its items cannot change either
 	Has_Fields, // Function: name, length and prototype are among its properties
+	Private, // Symbol: a #name, which only code in its class can use as a key
 }
 
 // In front of each block of the heap
@@ -370,6 +371,7 @@ Code_Flag :: enum u8 {
 	Derived, // of one that extends another
 	Method, // cannot be called with new
 	Program,
+	Has_Initializer, // a constructor of a class with fields, which runs that for each new object
 }
 
 Code :: struct {
@@ -387,7 +389,7 @@ Code :: struct {
 	stack:        u32, // on top of those
 	rest_slot, arguments_slot: u32,
 	arity:        u16,
-	traits:       bit_set[Code_Flag; u8],
+	traits:       bit_set[Code_Flag; u16],
 }
 
 Capture :: struct {
@@ -412,6 +414,12 @@ header_of :: #force_inline proc "contextless" (raw: rawptr) -> ^Header {
 
 header_value :: #force_inline proc "contextless" (v: Value) -> ^Header {
 	return (^Header)(as_pointer(v))
+}
+
+// A key that no script can get hold of
+@(private)
+is_private :: proc "contextless" (key: Value) -> bool {
+	return is_symbol(key) && .Private in header_value(key).flags
 }
 
 is_array :: #force_inline proc "contextless" (v: Value) -> bool {

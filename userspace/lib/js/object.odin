@@ -517,7 +517,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 	}
 	if what == .Symbols || what == .Everything {
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_symbol(entry.key) && (what == .Symbols || .Enumerable in entry.flags) {
+			if entry := &o.table.entries[i]; is_symbol(entry.key) && !is_private(entry.key) && (what == .Symbols || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}

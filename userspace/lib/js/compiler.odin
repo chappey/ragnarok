@@ -42,6 +42,13 @@ Op :: enum u8 {
 	Define_Index, // object key value -> object
 	Define_Method, // Method_Flags: object key function -> object
 	Set_Proto, // object value -> object
+	To_Key, // value -> key
+	Set_Home, // n: the function on top belongs to the object below n others
+	New_Private, // description -> name
+	Get_Private, Get_Private_Method, // object name -> value, and a word for a hint. Method: -> function object
+	Set_Private, // object name value -> value
+	Define_Private, // Method_Flags: object name value -> object
+	Has_Private, // name object -> whether it is there
 	Copy_Properties, // object source -> object
 	Object_Rest, // source keys -> object
 	Closure, // index
@@ -88,7 +95,10 @@ EFFECT := [Op]i8 {
 	.Get_Property = 0, .Get_Method = 1, .Set_Property = -1, .Get_Index = -1, .Get_Index_Method = 0, .Set_Index = -2,
 	.Delete_Property = 0, .Delete_Index = -1, .Get_Super = -1, .Set_Super = -2,
 	.New_Object = 1, .New_Array = 100, .Array_Push = -1, .Array_Hole = 0, .Array_Spread = -1,
-	.Define_Field = -1, .Define_Index = -2, .Define_Method = -2, .Set_Proto = -1, .Copy_Properties = -1, .Object_Rest = -1,
+	.Define_Field = -1, .Define_Index = -2, .Define_Method = -2, .Set_Proto = -1,
+	.To_Key = 0, .Set_Home = 0, .New_Private = 1, .Get_Private = -1, .Get_Private_Method = 0, .Set_Private = -2,
+	.Define_Private = -2, .Has_Private = -1,
+	.Copy_Properties = -1, .Object_Rest = -1,
 	.Closure = 1, .New_Class = 100, .Call = 100, .New = 100, .Call_Spread = -2, .New_Spread = -2,
 	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
 	.New_Target = 1, .Callee = 1, .Return = -1,
@@ -105,6 +115,7 @@ Method_Flag :: enum u8 {
 	Getter,
 	Setter,
 	Enumerable,
+	Fixed, // a private method, which cannot be replaced
 }
 
 OPERAND_MOST :: 1 << 23 - 1
@@ -160,6 +171,10 @@ Exit :: struct {
 	kind:   Node_Kind,
 	target: ^Control,
 }
+
+// The hidden variable of a class that has the function for its fields
+@(private="file")
+INITIALIZER :: Value(u64(Tag.Int) << TAG_SHIFT)
 
 @(private="file")
 FIRST_EXIT :: 2 // 0: nothing happened, 1: something was thrown
@@ -296,6 +311,23 @@ emit_name :: proc "contextless" (u: ^Unit, op: Op, name: Value) {
 		word(u, 0)
 		word(u, 0)
 	}
+}
+
+// For a[b], or a.#b
+@(private="file")
+emit_index :: proc "contextless" (u: ^Unit, n: ^Node, op: Op) {
+	if !has_private_name(n) {
+		emit(u, op)
+		return
+	}
+	#partial switch op {
+	case .Set_Index:
+		emit(u, .Set_Private)
+		return
+	case .Get_Index_Method: emit(u, .Get_Private_Method)
+	case: emit(u, .Get_Private)
+	}
+	word(u, 0)
 }
 
 @(private="file")
@@ -663,6 +695,9 @@ program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	node := u.node
 	names := &u.c.vm.names
+	if node.traits & {.Has_Initializer, .Derived} == {.Has_Initializer} {
+		initializer_emit(u)
+	}
 	// The parameters come first, as the caller puts them there: 9.2.10
 	has_defaults := false
 	for param := node.a; param != nil; param = param.next {
@@ -946,6 +981,8 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		try_emit(u, n)
 	case .Switch:
 		switch_emit(u, n)
+	case .Field:
+		field_emit(u, n)
 	}
 	if u.depth != 0 && !u.c.p.failed { // a mistake of ours, which must not get to the interpreter
 		fail(u, "Internal error: operands are left")
@@ -1257,7 +1294,7 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 		expression(u, target.a)
 		expression(u, target.b)
 		emit(u, .Roll, 2)
-		emit(u, .Set_Index)
+		emit_index(u, target, .Set_Index)
 		emit(u, .Pop)
 	case .Super_Member, .Super_Index:
 		super_place(u, target)
@@ -1453,6 +1490,11 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 		call_emit(u, n.b, .New, .New_Spread)
 	case .Super_Call:
 		super_call(u, n)
+	case .Private_Name:
+		if resolve(u, n.value).found == .Global {
+			fail(u, "Private field must be declared in an enclosing class: '", n.value)
+		}
+		load(u, n.value)
 	case .Optional_Chain:
 		optional_emit(u, n.a)
 	case:
@@ -1519,14 +1561,14 @@ chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_ca
 		case .Binary:
 			expression(u, at.b)
 			line_set(u, at.line)
-			emit(u, Op(int(at.token) - int(Token.Add)))
+			emit(u, .Has_Private if at.a.kind == .Private_Name else Op(int(at.token) - int(Token.Add)))
 		case .Member:
 			line_set(u, at.line)
 			emit_name(u, .Get_Method if called else .Get_Property, at.value)
 		case .Index:
 			expression(u, at.b)
 			line_set(u, at.line)
-			emit(u, .Get_Index_Method if called else .Get_Index)
+			emit_index(u, at, .Get_Index_Method if called else .Get_Index)
 		case .Call:
 			if !is_method {
 				emit(u, .Undefined)
@@ -1689,7 +1731,7 @@ method_emit :: proc "contextless" (u: ^Unit, item: ^Node, flags: bit_set[Method_
 	emit(u, .Define_Method, int(transmute(u8)all))
 }
 
-// 14.6.13
+// https://262.ecma-international.org/13.0/#sec-runtime-semantics-classdefinitionevaluation
 @(private="file")
 class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	scope := scope_begin(u)
@@ -1701,6 +1743,13 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	if n.a != nil {
 		expression(u, n.a)
 	}
+	for private := n.d.c if n.d != nil else nil; private != nil && !u.c.p.failed; private = private.next {
+		emit_name(u, .New_Private, private.value)
+		emit(u, .Put_Local, int(declare(u, scope, private.value, .Var).slot))
+	}
+	if .Has_Initializer in n.b.traits {
+		declare(u, scope, INITIALIZER, .Var)
+	}
 	code := function_compile(u.c, u, n.b, name)
 	if code == nil {
 		return
@@ -1709,7 +1758,16 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	word(u, 1 if n.a != nil else 0)
 	for member := n.c; member != nil && !u.c.p.failed; member = member.next {
 		line_set(u, member.line)
-		if .Static in member.flags {
+		if member.value != UNDEFINED { // it waits in a variable
+			if member.b == nil {
+				expression(u, member.a)
+				emit(u, .To_Key)
+			} else {
+				function_emit(u, member.b, member.a.value)
+				emit(u, .Set_Home, 1 if .Static in member.flags else 0)
+			}
+			emit(u, .Put_Local, int(declare(u, scope, member.value, .Var).slot))
+		} else if .Static in member.flags {
 			emit(u, .Roll, 1)
 			method_emit(u, member, {})
 			emit(u, .Roll, 1)
@@ -1717,12 +1775,74 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 			method_emit(u, member, {})
 		}
 	}
+	if .Has_Initializer in n.b.traits {
+		function_emit(u, n.d.a, n.d.a.value)
+		emit(u, .Set_Home)
+		emit(u, .Put_Local, int(local_slot(u, INITIALIZER)))
+	}
 	emit(u, .Pop)
 	if n.value != UNDEFINED {
 		slot := int(local_slot(u, n.value))
 		emit(u, .Set_Local, slot)
 	}
+	if n.d != nil && n.d.b != nil {
+		emit(u, .Dup)
+		function_emit(u, n.d.b, n.d.b.value)
+		emit(u, .Set_Home)
+		emit(u, .Roll, 1)
+		emit_effect(u, .Call, 0, -1)
+		emit(u, .Pop)
+	}
 	scope_end(u, scope)
+}
+
+// Gives a new object its fields: https://262.ecma-international.org/13.0/#sec-initializeinstanceelements
+@(private="file")
+initializer_emit :: proc "contextless" (u: ^Unit) {
+	load(u, INITIALIZER)
+	load(u, u.c.vm.names[.This])
+	emit_effect(u, .Call, 0, -1)
+	emit(u, .Pop)
+}
+
+// https://262.ecma-international.org/13.0/#sec-definefield
+@(private="file")
+field_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if n.a == nil {
+		discard(u, n.b)
+		return
+	}
+	load(u, u.c.vm.names[.This])
+	name := UNDEFINED
+	is_private := n.a.kind == .Private_Name
+	if is_private {
+		name = n.a.value
+		load(u, name)
+	} else if .Computed in n.flags {
+		load(u, n.value)
+	} else {
+		name, _ = key_static(u, n.a)
+	}
+	switch {
+	case is_private && n.value != UNDEFINED: load(u, n.value) // a method
+	case n.b != nil: expression(u, n.b, name if is_string(name) else UNDEFINED)
+	case: emit(u, .Undefined)
+	}
+	switch {
+	case is_private:
+		how: bit_set[Method_Flag; u8]
+		if .Getter in n.flags {
+			how = {.Getter}
+		} else if .Setter in n.flags {
+			how = {.Setter}
+		} else if n.value != UNDEFINED {
+			how = {.Fixed}
+		}
+		emit(u, .Define_Private, int(transmute(u8)how))
+	case .Computed in n.flags: emit(u, .Define_Index)
+	case: emit_name(u, .Define_Field, name)
+	}
+	emit(u, .Pop)
 }
 
 @(private="file")
@@ -1757,6 +1877,9 @@ super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
 	call_emit(u, n.b, .Super_Call, .Super_Call_Spread)
 	place := resolve(u, u.c.vm.names[.This])
 	emit(u, .Set_This if place.found == .Local else .Set_This_Cell, place.index)
+	if .Has_Initializer in around.node.traits {
+		initializer_emit(u)
+	}
 }
 
 @(private="file")
@@ -1846,7 +1969,7 @@ place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
 		expression(u, n.a)
 		expression(u, n.b)
 		emit(u, .Dup_2)
-		emit(u, .Get_Index)
+		emit_index(u, n, .Get_Index)
 		return 2
 	case .Super_Member, .Super_Index:
 		super_place(u, n)
@@ -1864,7 +1987,7 @@ place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
 	#partial switch n.kind {
 	case .Name:   store(u, n.value, false, false)
 	case .Member: emit_name(u, .Set_Property, n.value)
-	case .Index:  emit(u, .Set_Index)
+	case .Index:  emit_index(u, n, .Set_Index)
 	case .Super_Member, .Super_Index: emit(u, .Set_Super)
 	}
 }

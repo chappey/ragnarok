@@ -8,6 +8,7 @@ import "lib:fmt"
 Token :: enum u8 {
 	End,
 	Name,
+	Private_Name, // # and a name
 	Number,
 	String,
 	Template, // a part of one, up to ${ or its end
@@ -58,7 +59,7 @@ Lexer :: struct {
 	newline: bool, // there was one in front of the token
 	escaped: bool, // the name was written with an escape, or the string with an old octal one
 	last:    bool, // the part of a template is its last
-	value:   Value, // of a Name the atom, of a String or Template the text, of a Number the number
+	value:   Value, // of a Name the atom, of a Private_Name too, with the #, of a String or Template the text, of a Number the number
 	flags:   string, // of a Regexp. Its value is the pattern.
 	failed:  bool,
 	why:     string,
@@ -193,6 +194,13 @@ next :: proc "contextless" (l: ^Lexer) {
 			number_read(l)
 			return
 		}
+	case '#':
+		if first := peek(l, 1); first == '\\' || is_name_byte(first) && (first < '0' || first > '9') {
+			l.at += 1
+			name_read(l)
+			l.token = .Private_Name if !l.failed else .End
+			return
+		}
 	}
 	if is_name_byte(c) || c == '\\' {
 		name_read(l)
@@ -203,7 +211,7 @@ next :: proc "contextless" (l: ^Lexer) {
 
 @(private="file")
 name_read :: proc "contextless" (l: ^Lexer) {
-	start := l.at
+	start := l.start // with the # of a private name
 	name_skip(l)
 	s: ^String
 	if peek(l) != '\\' {

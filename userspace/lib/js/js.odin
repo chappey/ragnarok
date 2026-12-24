@@ -7,9 +7,8 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are generators, async functions, modules, `with`, `eval`, tagged templates, class fields, BigInt, typed arrays,
- WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without
-getters or attributes.
+Left out are generators, async functions, modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy
+and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
 */
 package js
 
@@ -61,7 +60,7 @@ Name :: enum u8 {
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add,
+	Has, Add, Private_Constructor,
 	// Symbols
 	Iterator, To_Primitive, Has_Instance, To_String_Tag,
 	// Functions
@@ -78,7 +77,7 @@ NAMES := #partial [Name]string {
 	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function",
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
-	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add",
+	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor",
 	.Iterator = "Symbol.iterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag",
 }

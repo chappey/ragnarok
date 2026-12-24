@@ -462,6 +462,49 @@ js_inheritance :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_class_fields :: proc(t: ^testing.T) { // ES2022, 15.7
+	is(t, "class A { x = 1; y; ['z' + 1] = this.x + 1; 3 = 't'; 'a b' = () => this.x; f = function () {} } var a = new A; [Object.keys(a), a.z1, a['a b'](), a.f.name, 'y' in A.prototype].join()", "3,x,y,z1,a b,f,2,1,f,false")
+	is(t, "class A { static = 1; get; set = 2\nasync; static static = 3; static get = 4; static async\nx }; Object.keys(new A) + '|' + Object.keys(A)", "static,get,set,async,x|static,get,async")
+	is(t, "var l = []; function n(x) { l.push(x); return x } class A { [n(1)] = n(5); static [n(2)] = n(4); [n(3)]() {} constructor(a = this[1]) { n(a + 1) } } new A; l.join()", "1,2,3,4,5,6")
+	is(t, "class A { constructor(x) { this.a = x } } class B extends A { b = this.a + 1; constructor() { var f = () => super(5); f(); this.c = this.b + 1 } } class C extends B { d = this.c + super.constructor.name } JSON.stringify(new C)", `{"a":5,"b":6,"c":7,"d":"7B"}`)
+	is(t, "class A { static a = 1; static b = this.a + 1; static c = [1, 2].map(x => x + A.b); static name = 'N' } [A.b, A.c, A.name].join()", "2,3,4,N")
+	is(t, "var f = []; for (let i = 0; i < 3; i++) f.push(class { v = i; static ['k' + i] = i }); f.map(c => new c().v + Object.keys(c)).join()", "0k0,1k1,2k2")
+	is(t, "class A { set x(v) { throw 1 } } class B extends A { x = 2 } new B().x", "2") // They are defined, not set.
+	throws(t, "class A { x = y } new A", "ReferenceError")
+	throws(t, "class A { static x = null.y }", "TypeError")
+	for source in ([]string{"class A { constructor = 1 }", "class A { static prototype = 1 }", "class A { x = arguments }", "class A { x = () => arguments }", "class A { x y }", "class A { get x }", "class A { x = super() }", "class A { static prototype() {} }", "({x = 1})"}) {
+		throws(t, source, "SyntaxError")
+	}
+}
+
+@(test)
+js_class_blocks :: proc(t: ^testing.T) {
+	is(t, "class A { static a = 1; static { var b = this.a + 1; let c = b + 1; this.d = () => c + super.toString.length } static e = this.d() } [A.e, typeof b].join()", "3,undefined")
+	throws(t, "class A { static { return 1 } }", "SyntaxError")
+	throws(t, "class A { static { arguments } }", "SyntaxError")
+	throws(t, "class A { static { throw new RangeError } }", "RangeError")
+}
+
+@(test)
+js_private_names :: proc(t: ^testing.T) {
+	is(t, "class A { #x = 1; #y; get x() { return this.#x } add(n) { this.#x += n; this.#x++; this.#y ??= 5; [this.#y] = [this.#y * 2]; return this.#x + this.#y } } var a = new A; [a.add(3), a.x, Object.getOwnPropertyNames(a).length, Object.getOwnPropertySymbols(a).length, JSON.stringify(a), a['#x']].join()", "15,5,0,0,{},")
+	is(t, "class A { #m() { return this.#g * 2 } get #g() { return this.v } set #g(v) { this.v = v + 1 } r() { this.#g = 4; return this.#m() } } new A().r()", "10")
+	is(t, "class A { static #n = 1; static #m() { return ++A.#n } static r() { return this.#m() } static has(o) { return #n in o } } [A.r(), A.r(), A.has(A), A.has({})].join()", "2,3,true,false")
+	is(t, "class A { #x; constructor(v) { this.#x = v } eq(o) { return this.#x === o.#x && o?.#x === this?.#x && null?.#x === undefined } } new A(2).eq(new A(2))", "true")
+	is(t, "class A { #x = 1; B = class { #x = 2; get(o) { return o.#x } }; get(o) { return o.#x } } var a = new A, b = new a.B; var r = [a.get(a), b.get(b)]; try { b.get(a) } catch (e) { r.push(e.name) } r.join()", "1,2,TypeError")
+	is(t, "class A { constructor(o) { return o } } class B extends A { #x = 1; static get(o) { return o.#x } static set(o, v) { o.#x = v } } var o = {}; new B(o); Object.freeze(o); B.set(o, 3); [B.get(o), Object.isFrozen(o)].join()", "3,true")
+	throws(t, "class A { constructor(o) { return o } } class B extends A { #x = 1 } var o = {}; new B(o); new B(o)", "TypeError") // It has one.
+	throws(t, "class A { #x; static get(o) { return o.#x } } A.get({})", "TypeError")
+	throws(t, "class A { #x; static get(o) { return #x in o } } A.get(1)", "TypeError")
+	throws(t, "class A { #m() {} f() { this.#m = 1 } } new A().f()", "TypeError")
+	throws(t, "class A { get #m() {} f() { this.#m = 1 } } new A().f()", "TypeError")
+	throws(t, "class A { set #m(v) {} f() { this.#m } } new A().f()", "TypeError")
+	for source in ([]string{"class A { #x; #x }", "class A { #x; get #x() {} }", "class A { get #x() {} static set #x(v) {} }", "class A { get #x() {} set #x(v) {} #x }", "class A { #constructor }", "class A { f() { this.#x } }", "#x in {}", "({#x: 1})", "class A { #x; f() { delete this.#x } }", "class A { #x; f() { delete this?.#x } }", "class A { #x; f() { super.#x } }", "class A { #x; f() { #x } }", "class A { #x; f() { 1 + #x in this } }", "class A { # x }"}) {
+		throws(t, source, "SyntaxError")
+	}
+}
+
+@(test)
 js_super_in_objects :: proc(t: ^testing.T) {
 	is(t, "var a = {f() { return 'a' }}, b = {__proto__: a, f() { return super.f() + 'b' }}; b.f()", "ab")
 	throws(t, "function f() { super.x }", "SyntaxError")
@@ -853,8 +896,6 @@ js_promise_many :: proc(t: ^testing.T) {
 	later(t, "Promise.race([new Promise(() => 1), Promise.resolve(5)]).then(v => log.push(v)); Promise.allSettled([1, Promise.reject(2)]).then(v => log.push(JSON.stringify(v)))", `5,[{"status":"fulfilled","value":1},{"status":"rejected","reason":2}]`)
 }
 
-// -- What a page has besides --
-
 @(test)
 js_promise_then_of_a_script :: proc(t: ^testing.T) { // It can call both functions of an item, one of them late.
 	later(t, `
@@ -862,6 +903,8 @@ js_promise_then_of_a_script :: proc(t: ^testing.T) { // It can call both functio
 		p.then = (a, b) => { a(1); keep = b };
 		Promise.allSettled([p, 2]).then(r => { log.push(r.length); r.length = 0; keep(5); log.push(r.length) })`, "2,0")
 }
+
+// -- What a page has besides --
 
 @(test)
 js_uri :: proc(t: ^testing.T) { // 18.2.6
@@ -1206,7 +1249,7 @@ js_collects_keep :: proc(t: ^testing.T) { // What is only reached in odd ways st
 
 @(private="file")
 PROGRAM :: `
-class Queue extends Array { constructor(...a) { super(); this.push(...a) } get first() { return this[0] } }
+class Queue extends Array { #top = 0; constructor(...a) { super(); this.push(...a) } get first() { return this[this.#top] } }
 const words = "the quick brown fox jumps over the lazy dog the end".split(/\s+/), counts = new Map();
 for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
 let {a, b: [c, ...d], ...rest} = {a: 1, b: [2, 3, 4], e: 5, f: {g: 6}};

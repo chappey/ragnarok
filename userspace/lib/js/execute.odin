@@ -1046,6 +1046,71 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					if o := as_object(below(sp, 1)[0]); is_object(sp[0]) || sp[0] == NULL {
 						o.proto = as_object(sp[0]) if is_object(sp[0]) else nil // nothing can lead to it yet
 					}
+				case .To_Key:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					key, ok := to_key(vm, below(sp, 1)[0])
+					if !ok {
+						break failed
+					}
+					below(sp, 1)[0] = key
+				case .Set_Home:
+					(^Function)(as_object(below(sp, 1)[0])).home = as_object(below(sp, operand + 2)[0])
+				case .New_Private:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					name, ok := private_new(vm, constants[operand])
+					if !ok {
+						break failed
+					}
+					sp[0] = name
+					sp = sp[1:]
+				case .Get_Private, .Get_Private_Method:
+					at := below(sp, 2)
+					from, value := at[0], HOLE
+					if is_object(from) {
+						t := &as_object(from).table
+						if hint := insts[pc]; hint < t.count && t.entries[hint].key == at[1] && .Accessor not_in t.entries[hint].flags {
+							value = t.entries[hint].value
+						}
+					}
+					pc += 1
+					if value == HOLE {
+						vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+						v, ok := private_get(vm, from, at[1], &insts[pc - 1])
+						if !ok {
+							break failed
+						}
+						value = v
+					}
+					at[0] = value
+					if op == .Get_Private_Method {
+						at[1] = from
+					} else {
+						sp = at[1:]
+					}
+				case .Set_Private:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 3)
+					if !private_set(vm, at[0], at[1], at[2]) {
+						break failed
+					}
+					at[0] = at[2]
+					sp = at[1:]
+				case .Define_Private:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 3)
+					if !private_define(vm, as_object(at[0]), at[1], at[2], transmute(bit_set[Method_Flag; u8])u8(operand)) {
+						break failed
+					}
+					sp = at[1:]
+				case .Has_Private:
+					at := below(sp, 2)
+					if !is_object(at[1]) {
+						vm.top = top_of(stack, sp)
+						throw_type(vm, "Cannot use 'in' operator to search in a primitive value")
+						break failed
+					}
+					at[0] = bool_value(table_find(&as_object(at[1]).table, at[0]) != nil)
+					sp = at[1:]
 				case .Copy_Properties:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					if !copy_properties(vm, as_object(below(sp, 2)[0]), below(sp, 1)[0], nil, false) {

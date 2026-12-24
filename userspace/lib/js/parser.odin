@@ -18,7 +18,8 @@ Node_Kind :: enum u8 {
 	Array, // a: items, also Hole and Spread
 	Object, // a: Property, or Spread
 	Function, // value: its name, a: parameters, b: statements or an expression, c: the names of its variables
-	Class, // value: its name, a: what it extends, b: the constructor or nil, c: Property
+	Class, // value: its name, a: what it extends, b: the constructor, c: Property, d: Class_Private or nil
+	Class_Private, // a, b: a Function for each object and one for the class itself, or nil, c: a Name for each private one
 	Unary, // token, a
 	Update, // token, a. Prefix: ++a
 	Binary, // token, a, b
@@ -36,7 +37,9 @@ Node_Kind :: enum u8 {
 	Optional_Chain, // a: a chain that ends early if what is before a ?. in it is nothing
 	Spread, // a
 	Hole,
-	Property, // a: the key, b: the value
+	Private_Name, // value: of an Index, or in front of `in`
+	Property, // a: the key, b: the value. In a class also value: which hidden variable has the key or the private method
+	Field, // of the Function of a class. a: the key or nil for a static block, b: the value or nil, value: as above
 	// Patterns
 	Object_Pattern, // a: Property, whose b is a target, or Rest
 	Array_Pattern, // a: targets, also Hole and Rest
@@ -75,6 +78,7 @@ Node_Flag :: enum u8 {
 	Short, // {a}
 	Closures, // of a For: there are functions in its condition or update
 	Hoisted, // a function in a block, or its name: it is a variable of the function around it as well
+	Static_Block, // the function of one: there is no `return`
 }
 
 Node :: struct {
@@ -82,7 +86,7 @@ Node :: struct {
 	token:      Token,
 	flags:      bit_set[Node_Flag; u16],
 	line:       u32,
-	traits:     bit_set[Code_Flag; u8], // of a Function
+	traits:     bit_set[Code_Flag; u16], // of a Function
 	a, b, c, d: ^Node,
 	next:       ^Node, // in the same list
 	value:      Value,
@@ -400,7 +404,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		return node
 	case .Return, .Throw:
 		node := node_new(p, .Return if p.token == .Return else .Throw)
-		if node.kind == .Return && .Program in p.function.traits {
+		if node.kind == .Return && (.Program in p.function.traits || .Static_Block in p.function.flags) {
 			lexer_fail(p, "Illegal return statement")
 		}
 		next(p)
@@ -801,27 +805,54 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	expect(p, .Open_Brace)
 	members: List
+	fields: Class_Fields
 	for p.token != .Close_Brace && !p.failed {
 		if take(p, .Semicolon) {
 			continue
 		}
 		member := node_new(p, .Property)
 		if name_is(p, .Static) {
-			if ahead := ahead_is(p); ahead.token != .Open_Paren {
+			#partial switch ahead := ahead_is(p); ahead.token {
+			case .Open_Paren, .Assign, .Semicolon, .Close_Brace: // it is the name
+			case:
 				member.flags += {.Static}
 				next(p)
+				if p.token == .Open_Brace {
+					static_block_parse(p, &fields)
+					continue
+				}
 			}
 		}
 		accessor_read(p, member)
 		member.a = key_parse(p, member)
-		if p.token != .Open_Paren {
-			lexer_fail(p, "Class fields are not supported")
+		is_method := p.token == .Open_Paren
+		if is_method {
+			member.b = method_parse(p)
+		} else if member.flags & {.Getter, .Setter} != {} {
+			unexpected(p)
 		}
-		member.b = method_parse(p)
 		if p.failed { // so `member` may be the spare one, which others have written to
 			break
 		}
+		if member.a.kind == .Private_Name {
+			private_add(p, &fields, member, is_method)
+		}
+		if !is_method {
+			if field_parse(p, &fields, member) {
+				list_add(&members, member) // for its key
+			}
+			continue
+		}
+		if member.a.kind == .Private_Name {
+			hidden_name(&fields, member)
+			field_add(p, &fields, member, true)
+			list_add(&members, member)
+			continue
+		}
 		name := member.a.value if member.a.kind == .String && .Computed not_in member.flags else UNDEFINED
+		if name == p.vm.names[.Prototype] && .Static in member.flags {
+			lexer_fail(p, "Classes may not have a static property named 'prototype'")
+		}
 		if name == p.vm.names[.Constructor] && .Static not_in member.flags {
 			if node.b != nil || member.flags & {.Getter, .Setter} != {} {
 				lexer_fail(p, "A class may only have one constructor")
@@ -841,9 +872,155 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	node.b.traits -= {.Method}
 	node.b.value = node.value
+	fields_end(p, &fields, node)
 	p.strict = strict
 	expect(p, .Close_Brace)
 	return node
+}
+
+/*
+Fields and private names: https://262.ecma-international.org/13.0/#sec-runtime-semantics-classdefinitionevaluation
+
+What each new object gets is the body of a function without a name, with a Field for each, that the constructor calls. The
+same goes for the class itself. A key that is computed when the class is made, and a private method, wait for that in a
+hidden variable of the class, whose name is a number: 0 is the function for objects.
+*/
+@(private="file")
+Class_Fields :: struct {
+	functions: [2]^Node, // for objects, and for the class itself
+	methods:   [2]List, // private ones, which come first
+	fields:    [2]List,
+	names:     List,
+	count:     int, // of names
+	hidden:    i32,
+}
+
+@(private="file")
+hidden_name :: proc "contextless" (f: ^Class_Fields, member: ^Node) {
+	f.hidden += 1
+	member.value = int_value(f.hidden)
+}
+
+@(private="file")
+field_add :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node, is_method: bool) -> ^Node {
+	which := int(.Static in member.flags)
+	if f.functions[which] == nil {
+		function := node_new(p, .Function)
+		function.traits, function.value = {.Method, .Strict}, p.vm.names[.Empty]
+		f.functions[which] = function
+	}
+	node := node_new(p, .Field)
+	node.line = member.line
+	node.a, node.flags, node.value = member.a, member.flags, member.value
+	list_add(&f.methods[which] if is_method else &f.fields[which], node)
+	return node
+}
+
+// Only a getter and a setter can share a name.
+@(private="file")
+private_add :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node, is_method: bool) {
+	halves := member.flags & {.Getter, .Setter, .Static}
+	if member.a.value == p.vm.names[.Private_Constructor] {
+		lexer_fail(p, "Classes may not have a private field named '#constructor'")
+	}
+	for name := f.names.first; name != nil; name = name.next {
+		if name.value == member.a.value {
+			is_pair := halves - {.Static} != {} && name.flags ~ halves == {.Getter, .Setter}
+			if !is_pair {
+				lexer_fail(p, "Identifier has already been declared: '", name.value)
+			}
+			name.flags += {.Getter, .Setter}
+			return
+		}
+	}
+	// So many names take long to compare.
+	f.count += 1
+	if !burn(p.vm, f.count >> 3) {
+		lexer_fail(p, "")
+	}
+	name := node_new(p, .Name)
+	name.value, name.flags = member.a.value, halves
+	list_add(&f.names, name)
+}
+
+// From behind its key. True if that is computed.
+@(private="file")
+field_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node) -> bool {
+	names := &p.vm.names
+	is_computed := .Computed in member.flags
+	if !is_computed && member.a.kind == .String && (member.a.value == names[.Constructor] || .Static in member.flags && member.a.value == names[.Prototype]) {
+		lexer_fail(p, "Classes may not have a field named '", member.a.value)
+	}
+	if is_computed {
+		hidden_name(f, member)
+	}
+	node := field_add(p, f, member, false)
+	if p.token == .Assign && !p.failed {
+		function := f.functions[int(.Static in member.flags)]
+		outside := function_begin(p, function)
+		next(p)
+		node.b = assign_parse(p)
+		if p.cover {
+			lexer_fail(p, "Invalid shorthand property initializer")
+		}
+		function_end(p, outside)
+		arguments_check(p, function)
+	}
+	semicolon(p)
+	return is_computed
+}
+
+// https://262.ecma-international.org/13.0/#sec-class-definitions-static-semantics-early-errors
+@(private="file")
+arguments_check :: proc "contextless" (p: ^Parser, function: ^Node) {
+	if .Has_Arguments in function.traits {
+		lexer_fail(p, "'arguments' is not allowed in class field initializer or static initialization block")
+	}
+}
+
+// An arrow function has all that the block needs: `this` and `super` of what is around it, and variables of its own.
+@(private="file")
+static_block_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields) {
+	member := Node{kind = .Property, flags = {.Static}, line = p.line, value = UNDEFINED}
+	node := field_add(p, f, &member, false)
+	if p.failed {
+		return
+	}
+	outside := function_begin(p, f.functions[1])
+	block := node_new(p, .Function)
+	block.traits, block.flags = {.Arrow}, {.Static_Block}
+	around := function_begin(p, block)
+	next(p)
+	block.b = body_parse(p, .Close_Brace)
+	function_end(p, around)
+	function_end(p, outside)
+	arguments_check(p, f.functions[1])
+	expect(p, .Close_Brace)
+	node.b = node_new(p, .Call)
+	node.b.a = block
+}
+
+@(private="file")
+fields_end :: proc "contextless" (p: ^Parser, f: ^Class_Fields, class: ^Node) {
+	if p.failed || f.functions == {} && f.names.first == nil {
+		return
+	}
+	for function, i in f.functions {
+		if function != nil {
+			all := f.methods[i]
+			if all.first == nil {
+				all = f.fields[i]
+			} else {
+				all.last.next = f.fields[i].first
+			}
+			function.b = all.first
+		}
+	}
+	class.d = node_new(p, .Class_Private)
+	class.d.a, class.d.b, class.d.c = f.functions[0], f.functions[1], f.names.first
+	if f.functions[0] != nil {
+		class.b.traits += {.Has_Initializer}
+	}
 }
 
 // 14.6.13, 10
@@ -875,8 +1052,12 @@ accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) {
 	if !name_is(p, .Get) && !name_is(p, .Set) && !name_is(p, .Async) {
 		return
 	}
-	#partial switch ahead := ahead_is(p); ahead.token {
-	case .Open_Paren, .Comma, .Colon, .Close_Brace, .Assign, .Semicolon:
+	ahead := ahead_is(p)
+	if name_is(p, .Async) && ahead.newline {
+		return
+	}
+	#partial switch ahead.token {
+	case .Open_Paren, .Comma, .Colon, .Close_Brace, .Assign, .Semicolon, .Multiply:
 	case:
 		if name_is(p, .Async) {
 			lexer_fail(p, "Async functions are not supported")
@@ -895,6 +1076,8 @@ key_parse :: proc "contextless" (p: ^Parser, member: ^Node) -> ^Node {
 	case .String:
 	case .Number:
 		node.kind = .Number
+	case .Private_Name:
+		node.kind = .Private_Name
 	case .Open_Bracket:
 		next(p)
 		no_in := p.no_in
@@ -1076,7 +1259,17 @@ strength :: proc "contextless" (p: ^Parser) -> int {
 // Operators that bind at least so strongly: precedence climbing
 @(private="file")
 binary_parse :: proc "contextless" (p: ^Parser, least: int) -> ^Node {
-	left := unary_parse(p)
+	left: ^Node
+	if p.token == .Private_Name { // https://262.ecma-international.org/13.0/#prod-RelationalExpression
+		left = node_new(p, .Private_Name)
+		left.value = p.value
+		next(p)
+		if level := strength(p); p.token != .In || level < least || level == 0 {
+			unexpected(p)
+		}
+	} else {
+		left = unary_parse(p)
+	}
 	if is_arrow(left) {
 		return left
 	}
@@ -1134,6 +1327,9 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		if node.a.kind != .Name && !is_place(node.a) {
 			lexer_fail(p, "Invalid left-hand side expression in prefix operation")
 		}
+	}
+	if target := node.a.a if node.a.kind == .Optional_Chain else node.a; node.token == .Delete && has_private_name(target) {
+		lexer_fail(p, "Private fields can not be deleted")
 	}
 	if node.token == .Delete && node.a.kind == .Name && p.strict {
 		lexer_fail(p, "Delete of an unqualified identifier in strict mode.")
@@ -1219,8 +1415,21 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 	return node
 }
 
+// a.#b
+@(private)
+has_private_name :: proc "contextless" (n: ^Node) -> bool {
+	return n != nil && n.kind == .Index && n.b != nil && n.b.kind == .Private_Name
+}
+
 @(private="file")
 member_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	if p.token == .Private_Name {
+		node := node_new(p, .Index)
+		node.b = node_new(p, .Private_Name)
+		node.b.value = p.value
+		next(p)
+		return node
+	}
 	node := node_new(p, .Member)
 	if p.token != .Name && p.token != .In && p.token != .Instance_Of && p.token < .Break {
 		unexpected(p)
@@ -1344,6 +1553,9 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			node.b = arguments_parse(p)
 		case .Dot:
 			next(p)
+			if p.token == .Private_Name {
+				unexpected(p)
+			}
 			node.kind = .Super_Member
 			node.value = member_parse(p).value
 		case .Open_Bracket:
@@ -1404,6 +1616,9 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	member := node_new(p, .Property)
 	accessor_read(p, member)
 	may_be_short := is_name(p)
+	if p.token == .Private_Name {
+		unexpected(p)
+	}
 	member.a = key_parse(p, member)
 	if member.flags & {.Getter, .Setter} != {} {
 		member.b = method_parse(p)
