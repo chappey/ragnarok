@@ -6,7 +6,7 @@ https://www.rfc-editor.org/rfc/rfc6265.html
 
 Our choices beyond it: a cookie only goes along with what the page asks of its own host, as the caller says; SameSite
 counts as in browsers, where Lax is the usual; and a domain that looks like all of a country's or a kind of site's is
-refused, by a rule of thumb instead of the list of public suffixes. Left out: __Host- and __Secure- in names.
+refused, by a rule of thumb instead of the list of public suffixes.
 */
 package cookie
 
@@ -119,11 +119,22 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 	if secure && !from.secure || same_site == .None && !secure {
 		return false
 	}
+	// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-15.html#section-4.1.3
+	if fmt.starts_fold(name, "__Secure-") && !secure || fmt.starts_fold(name, "__Host-") && (!secure || domain != "" || path != "/") {
+		return false
+	}
 	if domain == "" {
 		domain = from.host
 	}
 	if path == "" {
 		path = default_path(from.path)
+	}
+	if !from.secure { // nor may an open line hide a safe one behind another of that name
+		for &c in jar.cookies {
+			if c.is_there && c.secure && name_of(&c) == name && (domain_match(domain, host_of(&c)) || domain_match(host_of(&c), domain)) && path_match(path, path_of(&c)) {
+				return false
+			}
+		}
 	}
 	if has_age {
 		expires, has_expires = now + age if age > 0 else 1, true
@@ -283,7 +294,7 @@ path_match :: proc "contextless" (target, path: string) -> bool {
 	if len(asked) < len(path) || asked[:len(path)] != path {
 		return false
 	}
-	return len(asked) == len(path) || path[len(path) - 1] == '/' || asked[len(path)] == '/'
+	return len(asked) == len(path) || path == "" || path[len(path) - 1] == '/' || asked[len(path)] == '/'
 }
 
 @(private)
@@ -328,12 +339,16 @@ site_of :: proc "contextless" (host: string) -> string {
 // Whether many different sites end like that: com, co.uk, com.au
 @(private)
 is_shared :: proc "contextless" (domain: string) -> bool {
+	domain := domain
+	if domain != "" && domain[len(domain) - 1] == '.' { // the root, which ends every name
+		domain = domain[:len(domain) - 1]
+	}
 	dot := index(domain, '.')
 	if dot < 0 {
 		return true
 	}
 	rest := domain[dot + 1:]
-	if index(rest, '.') >= 0 || len(rest) != 2 || dot > 3 {
+	if index(rest, '.') >= 0 || len(rest) != 2 || dot > 4 {
 		return false
 	}
 	for known in ([?]string{"co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "nom", "mil", "sch", "ltd", "plc", "me", "id", "web", "ad", "in", "info"}) {
