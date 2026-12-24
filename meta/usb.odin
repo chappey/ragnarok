@@ -54,7 +54,10 @@ usb_image_make :: proc(args: []string) {
 	write_gpt(img, {&system, &own}, guid_random())
 	fat_volume_make(system, system_tree(&key, true, drivers))
 	exfat_volume_make(own, files[:])
-	write_file(USB_IMAGE, img)
+	write_file(USB_IMAGE + ".new", img) // as with SYSTEM_IMAGE
+	if err := os.rename(USB_IMAGE + ".new", USB_IMAGE); err != nil {
+		fail("cannot replace %s, perhaps because something has it open: %v", USB_IMAGE, err)
+	}
 
 	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick", USB_IMAGE)
 	if drivers == nil {
