@@ -123,9 +123,9 @@ telemetry_fill :: proc "contextless" () {
 		row = {name_of(d.name), d.block_size, d.total_blocks}
 	}
 	for &row, i in t.partitions {
-		row = {}
+		now: ipc.Partition_Info // whole before it is there: init takes an empty row for a disk that was pulled out
 		if p, there := block.partition_at(u64(i)); there {
-			row = {
+			now = {
 				name       = p.name,
 				disk       = p.disk.row,
 				block_size = p.block_size,
@@ -135,6 +135,7 @@ telemetry_fill :: proc "contextless" () {
 				writable   = b32(block.is_writable(p)),
 			}
 		}
+		intrinsics.volatile_store(&row, now)
 	}
 	count, end := log.read(t.log[:])
 	t.log_count, t.log_end = u32(count), end
