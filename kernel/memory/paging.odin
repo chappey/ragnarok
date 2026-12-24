@@ -100,7 +100,7 @@ entry_find :: proc "contextless" (root: [^]u64, address: Virt_Addr) -> u64 {
 }
 
 is_mapped :: proc "contextless" (start, size: u64) -> bool {
-	if size == 0 || start + size < start || start + size > 1 << 47 {
+	if g_root == nil || size == 0 || start + size < start || start + size > 1 << 47 {
 		return false
 	}
 	for page := start / PAGE_SIZE; page <= (start + size - 1) / PAGE_SIZE; page += 1 {

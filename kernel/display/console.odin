@@ -1,6 +1,7 @@
 /*
-The screen before the first program and after the last: plain text straight into the framebuffer, and
-to COM1. In between it belongs to the window manager.
+The screen before the first program and after the last: plain text straight into the framebuffer. In
+between it belongs to the window manager. A full one goes on at the top, as moving text up would mean
+to read the framebuffer.
 */
 package display
 
@@ -18,7 +19,7 @@ COL_WHITE  :: u32(0x00ECEFF4)
 @(private)
 g_x, g_y: int // the cell of the next character
 @(private)
-g_fg, g_bg: u32
+g_fg, g_bg: u32 = COL_WHITE, COL_BLACK
 
 color_set :: proc "contextless" (fg, bg: u32) {
 	g_fg, g_bg = fg, bg
@@ -29,27 +30,38 @@ reset :: proc "contextless" () {
 	g_x, g_y = 0, 0
 }
 
+// To COM1 too
 putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
 		log.serial_putc('\r')
 	}
 	log.serial_putc(c)
+	draw(c)
+}
+
+draw :: proc "contextless" (c: u8) {
 	if g_screen.pixels == nil {
 		return
 	}
 	cols, rows := int(g_screen.width / (GLYPH * g_scale)), int(g_screen.height / (LINE * g_scale))
 	if c == '\n' || g_x == cols {
-		for ; g_x < cols && g_y < rows; g_x += 1 {
-			cell_draw(g_x, g_y, ' ', COL_WHITE, COL_BLACK)
-		}
+		row_clear(g_x, cols)
 		g_x = 0
-		g_y += 1
+		g_y = (g_y + 1) % max(rows, 1)
+		row_clear(0, cols) // it can have older text
 	}
 	if c != '\n' && g_y < rows {
 		cell_draw(g_x, g_y, c, g_fg, g_bg)
 		g_x += 1
 	}
 	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
+}
+
+@(private)
+row_clear :: proc "contextless" (from, cols: int) {
+	for x in from ..< cols {
+		cell_draw(x, g_y, ' ', COL_WHITE, COL_BLACK)
+	}
 }
 
 puts :: proc "contextless" (s: string) {

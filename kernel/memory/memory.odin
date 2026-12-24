@@ -74,6 +74,7 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 	if !image_map(image) {
 		boot_stop("The kernel image has no usable sections")
 	}
+	log.g_screen = nil // which is not mapped any more
 	arch.paging_enable(u64(uintptr(g_root)))
 }
 

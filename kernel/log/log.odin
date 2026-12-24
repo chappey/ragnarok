@@ -14,6 +14,8 @@ g_log_count: u64 // of all bytes ever. A byte is at its count modulo LOG_CAP
 @(private)
 g_log_lock := arch.Lock{rank = .Log}
 
+g_screen: proc "contextless" (c: u8) // gets each byte too, or nil
+
 Hex :: distinct u64
 
 Part :: union {
@@ -65,6 +67,16 @@ read :: proc "contextless" (into: []u8) -> (count: int) {
 	return
 }
 
+// Shows the log on a screen from now on, and first what it has already.
+show_on :: proc "contextless" (screen: proc "contextless" (c: u8)) {
+	interrupts := arch.lock(&g_log_lock)
+	defer arch.unlock(&g_log_lock, interrupts)
+	for at := g_log_count - min(g_log_count, LOG_CAP); at < g_log_count; at += 1 {
+		screen(g_log_buf[at % LOG_CAP])
+	}
+	g_screen = screen
+}
+
 // Everything below needs g_log_lock.
 
 @(private)
@@ -73,6 +85,9 @@ putc :: proc "contextless" (c: u8) {
 		serial_putc('\r')
 	}
 	serial_putc(c)
+	if g_screen != nil {
+		g_screen(c)
+	}
 	g_log_buf[g_log_count % LOG_CAP] = c
 	g_log_count += 1
 }

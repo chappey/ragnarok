@@ -45,16 +45,15 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	acpi.init(st)
 
 	memory_map, left := uefi.boot_services_exit(image_handle, bs)
-	if !left {
-		log.serial_puts("ERR: the firmware would not hand over the machine\n")
-		arch.poweroff()
-	}
-
 	arch.cli()
+	display.init(g_framebuffer) // there may be no COM1
+	if !left {
+		boot_give_up("the firmware would not hand over the machine")
+	}
+	log.show_on(display.draw)
 	arch.tsc_init()
 	if !arch.tsc_calibrate(acpi.g_timer_port) {
-		log.line("PANIC", "The ACPI timer does not run, so there is no clock")
-		arch.poweroff()
+		boot_give_up("the ACPI timer does not run, so there is no clock")
 	}
 	arch.interrupts_init()
 	arch.core_load(&arch.g_first_core)
@@ -75,8 +74,29 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.stack_switch(memory.stack_push(BOOT_STACK_PAGES), kernel_main)
 }
 
+// Before there is a clock, or any way to handle an exception.
+boot_give_up :: proc "contextless" (why: string) -> ! {
+	display.puts("ERR: ")
+	display.puts(why)
+	display.putc('\n')
+	if log.g_serial_present {
+		arch.poweroff()
+	}
+	for { // or nobody could read it
+		arch.hlt()
+	}
+}
+
 // Runs on our own stack and page tables; nothing of the firmware is left.
 kernel_main :: proc "c" () -> ! {
+	fb := g_framebuffer
+	if memory.device_map(u64(uintptr(fb.pixels)), u64(fb.pitch) * u64(fb.height) * size_of(u32), .Write_Combining) {
+		display.clear()
+		log.show_on(screen_log)
+	} else {
+		g_framebuffer.pixels = nil
+		display.init({})
+	}
 	interrupt.init(thread.timer_fired)
 	log.line("INFO", "Memory: ", memory.g_pages_free * memory.PAGE_SIZE / (1024 * 1024), " of ", memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024), " MiB free")
 
@@ -96,12 +116,6 @@ kernel_main :: proc "c" () -> ! {
 	usb.start()
 	hda.init()
 
-	fb := g_framebuffer
-	fb_bytes := u64(fb.pitch) * u64(fb.height) * size_of(u32)
-	if !memory.device_map(u64(uintptr(fb.pixels)), fb_bytes, .Write_Combining) {
-		fb.pixels = nil
-	}
-	display.init(fb)
 	display.clock_init()
 	hardware_run()
 }

@@ -12,6 +12,7 @@ Pe :: struct {
 	stack:    u64, // bytes it asks for
 	imports:  u32, // bytes of those, and
 	relocations: u32,
+	functions, functions_bytes: u32, // the table of all procedures, for whoever follows the stack
 	sections: dsa.Reader, // failed after the last one if they were cut off
 	left:     int,
 }
@@ -49,6 +50,11 @@ pe_open :: proc "contextless" (image: []u8) -> (pe: Pe, ok: bool) {
 	if directories := dsa.reader_read(&r, u32); directories > 1 { // each 8 bytes, with the size last
 		r.at = start + 112 + 1 * 8 + 4
 		pe.imports = dsa.reader_read(&r, u32)
+		if directories > 3 {
+			r.at = start + 112 + 3 * 8
+			pe.functions = dsa.reader_read(&r, u32)
+			pe.functions_bytes = dsa.reader_read(&r, u32)
+		}
 		if directories > 5 {
 			r.at = start + 112 + 5 * 8 + 4
 			pe.relocations = dsa.reader_read(&r, u32)

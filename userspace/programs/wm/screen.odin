@@ -70,6 +70,9 @@ screen_show :: proc "contextless" () {
 	if g_dirty_count == 0 || (!g_known.direct && intrinsics.atomic_load(&d.shown.count) != d.given.count) {
 		return
 	}
+	if g_known.direct { // from now on the kernel leaves the pixels to us
+		intrinsics.atomic_store(&d.given.count, d.given.count + 1)
+	}
 	began := ipc.now_us()
 	for r, i in g_dirty[:g_dirty_count] {
 		compose(r)

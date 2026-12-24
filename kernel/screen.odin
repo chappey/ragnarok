@@ -45,6 +45,13 @@ screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 	}
 }
 
+// The log, until a program shows its first picture
+screen_log :: proc "contextless" (c: u8) {
+	if d := g_display; d == nil || intrinsics.atomic_load(&d.given.count) == 0 {
+		display.draw(c)
+	}
+}
+
 // Writes down what size the screen wants now.
 screen_size_take :: proc "contextless" (s: ^ipc.System) -> bool {
 	monitors, width, height := virtio_gpu.monitors() or_return

@@ -225,6 +225,33 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 	return c.error
 }
 
+LOG_PATH :: "boot.log"
+
+// Writes what the kernel has said to where the settings are, if there is more of it than the last time: a machine
+// without COM1 has no other place that keeps it.
+log_save :: proc "contextless" () {
+	@(static) saved: u32
+	count := min(intrinsics.volatile_load(&g_telemetry.log_count), ipc.LOG_BYTES)
+	if count == saved || !g_began {
+		return
+	}
+	#assert(ipc.LOG_BYTES <= ipc.FILE_BYTES)
+	for v, i in g_volumes {
+		if v.state != .Ready || !v.writable || v.files.channel == nil {
+			continue
+		}
+		saved = count
+		c := v.files.channel
+		if volume_call(i, .Create, LOG_PATH) == .None {
+			c.offset, c.count = 0, count
+			copy(c.data.bytes[:count], g_telemetry.log[:count])
+			good := volume_call(i, .Write) == .None
+			volume_call(i, .Keep if good else .Forget)
+		}
+		return
+	}
+}
+
 pages_of :: proc "contextless" (bytes: u64) -> u64 {
 	return (bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
 }

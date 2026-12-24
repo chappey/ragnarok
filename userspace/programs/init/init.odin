@@ -19,6 +19,7 @@ import "lib:sys"
 PROGRAMS_MOST :: 40 // our choice
 PAGES_MOST    :: 32 * 1024 // our choice: 128 MiB for any one program
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
+LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is saved
 START_PAGES   :: size_of(ipc.Start) / sys.PAGE_BYTES
 
 Kind :: enum {
@@ -142,6 +143,10 @@ wait :: proc "contextless" () {
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
 		wm_watch()
+		if now < LOG_US {
+			log_save()
+			sys.event_raise(s.telemetry_notify) // for the next time
+		}
 	}
 	for &p, i in g_programs {
 		if p.again_us != 0 && now >= p.again_us {

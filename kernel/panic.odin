@@ -98,15 +98,21 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row("R13 ", f.r13,      "R14 ", f.r14)
 	panic_reg_row("R15 ", f.r15,      "BASE", g_image.base)
 
+	display.puts("\n  Called from (after OFF):\n  ")
+	w := walk_begin(f)
+	for i := 0; i < CALLERS_MOST && walk_up(&w); i += 1 { // from the start of the image, as meta sym shows them
+		display.put_digits(w.rip - g_image.base)
+		display.puts("\n  " if i % 4 == 3 else "  ")
+	}
+	display.putc('\n')
 	panic_end()
 }
 
+CALLERS_MOST :: 16 // our choice
+
 // Ends the machine's work for something that no program can put right.
 panic :: proc "contextless" (why: string) -> ! {
-	panic_begin()
-	display.puts(why)
-	display.putc('\n')
-	panic_end()
+	arch.stop(why)
 }
 
 panic_begin :: proc "contextless" () {

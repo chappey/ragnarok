@@ -15,13 +15,20 @@ g_screen: uefi.Framebuffer // the zero one without a usable screen
 @(private)
 g_scale: u32 // pixels per font pixel, each way
 
-// Takes the mapped framebuffer and clears all of it, also the border no cell covers.
+// Takes a mapped framebuffer. It is not cleared, which takes long before the firmware's page tables are gone.
 init :: proc "contextless" (screen: uefi.Framebuffer) {
+	g_screen = {}
 	if screen.pixels == nil || screen.pitch < screen.width {
 		return
 	}
 	g_screen = screen
 	g_scale = max((screen.height + 300) / 600, 1)
+}
+
+// All of it, also the border that no cell covers
+clear :: proc "contextless" () {
+	screen := g_screen
+	reset()
 	for y in 0 ..< int(screen.height) {
 		for x in 0 ..< int(screen.width) {
 			screen.pixels[y * int(screen.pitch) + x] = color_of(COL_BLACK)
