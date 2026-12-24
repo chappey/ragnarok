@@ -29,6 +29,8 @@ IDLE_PERIODS :: 16 // our choice: silent ones before the stream stops, a third o
 @(private)
 STUCK_US :: 1_000_000 // our choice: a running stream that no longer moves is given up
 @(private)
+JACK_MS :: 300 // our choice: how often the headphone jack is looked at
+@(private)
 STREAM_TAG :: 1 // High Definition Audio 1.0a, 3.3.35: 0 means unused
 
 @(private)
@@ -57,6 +59,15 @@ Output :: struct {
 	path:   Path,
 }
 
+// The headphones next to the speakers that play, and who asks about them.
+@(private)
+Jack :: struct {
+	controller: Controller,
+	codec:      Codec,
+	speakers:   Path,
+	headphones: Path,
+}
+
 @(private)
 g_interrupt: thread.Event // the stream's
 @(private)
@@ -67,6 +78,8 @@ g_stream: u64 // the registers of the output stream
 g_frames: [^]audio.Frame // the cyclic buffer
 @(private)
 g_list: [^]Buffer_Descriptor // one for each period
+@(private)
+g_jack: Jack
 
 init :: proc "contextless" () {
 	best: Output
@@ -237,8 +250,8 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 // Sets up the chosen path, the stream that feeds it and the thread that fills the stream.
 @(private)
 output_open :: proc "contextless" (out: ^Output) {
-	c: Controller
-	if controller_start(&c, out.device) & (1 << out.codec) == 0 {
+	c := &g_jack.controller
+	if controller_start(c, out.device) & (1 << out.codec) == 0 {
 		return
 	}
 	capabilities := arch.mmio_read16(c.registers + GCAP)
@@ -253,10 +266,18 @@ output_open :: proc "contextless" (out: ^Output) {
 		return
 	}
 
-	codec := Codec{controller = &c, address = out.codec}
-	vendor := parameter(&codec, 0, 0x00) // 7.3.4.1
-	route_apply(&codec, &out.path, STREAM_TAG)
-	rings_stop(&c) // nothing more to say to the codec
+	codec := &g_jack.codec
+	codec^ = {controller = c, address = out.codec}
+	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
+	route_apply(codec, &out.path, STREAM_TAG)
+	// Several converters may play one stream. High Definition Audio 1.0a, 2.2
+	has_jack := out.path.key >> 8 > 1 && route_find(codec, &g_jack.headphones, jack = true)
+	if has_jack {
+		g_jack.speakers = out.path
+		route_apply(codec, &g_jack.headphones, STREAM_TAG)
+	} else {
+		rings_stop(c) // nothing more to say to the codec
+	}
 	if codec.lost {
 		return
 	}
@@ -272,8 +293,36 @@ output_open :: proc "contextless" (out: ^Output) {
 
 	audio.open()
 	thread.start("audio", run, .Urgent)
+	if has_jack {
+		thread.start("audio jack", jack_run)
+	}
 
 	log.line("INFO", "Audio: codec ", log.Hex(vendor), ", pin ", u64(out.path.nodes[0]), ", converter ", u64(out.path.nodes[out.path.count - 1]))
+}
+
+/*
+Moves the sound between the speakers and the headphones. It asks rather than being told, as an answer
+nobody asked for needs the interrupt of the controller, whose vector the stream has.
+*/
+@(private)
+jack_run :: proc "contextless" () -> ! {
+	codec := &g_jack.codec
+	used := false
+	for !codec.lost {
+		codec.verbs = 0 // the limit is for a graph without an end
+		now := jack_used(codec, g_jack.headphones.nodes[0])
+		if now != used && !codec.lost {
+			used = now
+			speakers_set(codec, &g_jack.speakers, !used)
+			log.line("INFO", "Audio: headphones in" if used else "Audio: headphones out")
+		}
+		thread.sleep_ms(JACK_MS)
+	}
+	log.line("WARN", "Audio: the headphone jack is not watched any more")
+	never: thread.Event
+	for {
+		thread.wait(&never)
+	}
 }
 
 // Resets the stream, so that it starts at the start of the buffer, and describes it again.

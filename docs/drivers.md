@@ -87,6 +87,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **9.1 Output format:** `audio` exposes one fixed output stream: 48 kHz, 16-bit signed stereo, fed from a ring buffer filled by the userspace `audio` mixer (Services 6). Underruns output silence rather than replaying stale samples.
 - **9.2 HD Audio widget routing:** `hda` scans every HDA controller and codec, walks widget connections to locate a valid DAC-to-pin path, and unmutes it. One connected analog output pin is chosen in priority order: speakers -> line out -> headphones.
 - **9.3 Loop protection:** Codec widget graphs come from hardware and are walked with explicit hop/visit bounds.
+- **9.4 Headphones:** If the speakers were chosen and the same codec has a headphone jack that can tell when something is in it, both paths get the stream, and the speakers' pin is switched off while the jack is in use. The jack is asked every 300 ms. *(Trade-off: being told instead would need the controller's own interrupt, and the one message that every controller has belongs to the stream.)*
 
 ## 10 FAT32 and exFAT
 

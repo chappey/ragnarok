@@ -12,6 +12,7 @@ CONNECTION_ENTRIES :: 0xF02_00
 POWER_STATE :: 0x705_00
 STREAM_CHANNEL :: 0x706_00
 PIN_CONTROL :: 0x707_00
+PIN_SENSE :: 0xF09_00
 EAPD_ENABLE :: 0x70C_00
 CONFIG_DEFAULT :: 0xF1C_00
 CONVERTER_FORMAT :: 0x2_0000
@@ -31,6 +32,15 @@ WIDGET_OUT_AMP :: 1 << 2
 WIDGET_AMP_OVERRIDE :: 1 << 3
 WIDGET_DIGITAL :: 1 << 9
 WIDGET_POWER :: 1 << 10
+
+// Pin capabilities. High Definition Audio 1.0a, 7.3.4.9
+PIN_PRESENCE :: 1 << 2
+PIN_HEADPHONES :: 1 << 3 // it can drive them
+PIN_OUTPUT :: 1 << 4
+
+PIN_OUT :: 1 << 6 // of the pin control. High Definition Audio 1.0a, 7.3.3.13
+JACK_OVERRIDE :: 1 << 8 // the pin cannot tell after all. High Definition Audio 1.0a, 7.3.3.31
+SENSE_PRESENT :: 1 << 31 // High Definition Audio 1.0a, 7.3.3.15
 
 Widget_Type :: enum u32 {
 	Output   = 0,
@@ -134,9 +144,10 @@ path_find :: proc "contextless" (codec: ^Codec, first, end: int, pin: u8, path: 
 }
 
 // Puts into `best` the most wanted path of the codec, if it beats the one there. Speakers come
-// before line out and headphones, then the order the pins' defaults give. Drivers 9.2
+// before line out and headphones, then the order the pins' defaults give. With `jack`, only headphones
+// count whose pin can tell if something is plugged in. Drivers 9.2 and 9.4
 // High Definition Audio 1.0a, 7.3.3.31 (the default) and 7.3.4.9 (pin capabilities)
-route_find :: proc "contextless" (codec: ^Codec, best: ^Path) -> (found: bool) {
+route_find :: proc "contextless" (codec: ^Codec, best: ^Path, jack := false) -> (found: bool) {
 	group, groups_end := children(codec, 0)
 	for ; group < groups_end; group += 1 {
 		if parameter(codec, u8(group), GROUP_TYPE) & 0xFF != 0x01 { // audio. 7.3.4.4
@@ -145,8 +156,11 @@ route_find :: proc "contextless" (codec: ^Codec, best: ^Path) -> (found: bool) {
 		first, end := children(codec, u8(group))
 		for node in first ..< end {
 			caps := parameter(codec, u8(node), WIDGET_CAPS)
-			if widget_type(caps) != .Pin || caps & WIDGET_DIGITAL != 0 ||
-			   parameter(codec, u8(node), PIN_CAPS) & (1 << 4) == 0 { // cannot output
+			if widget_type(caps) != .Pin || caps & WIDGET_DIGITAL != 0 {
+				continue
+			}
+			pin_caps := parameter(codec, u8(node), PIN_CAPS)
+			if pin_caps & PIN_OUTPUT == 0 {
 				continue
 			}
 			config := verb_send(codec, u8(node), CONFIG_DEFAULT)
@@ -157,6 +171,9 @@ route_find :: proc "contextless" (codec: ^Codec, best: ^Path) -> (found: bool) {
 			case 2: rank = 1 // headphones
 			}
 			if rank == 0 || config >> 30 == 1 { // nothing is connected
+				continue
+			}
+			if jack && (rank != 1 || pin_caps & PIN_PRESENCE == 0 || config & JACK_OVERRIDE != 0) {
 				continue
 			}
 			// The lowest association, and in it the lowest sequence, is the front pair.
@@ -217,9 +234,19 @@ route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 
 	pin := path.nodes[0]
 	pin_caps := parameter(codec, pin, PIN_CAPS)
-	headphones := (verb_send(codec, pin, CONFIG_DEFAULT) >> 20) & 0xF == 2 && pin_caps & (1 << 3) != 0
-	verb_send(codec, pin, PIN_CONTROL | 1 << 6 | (1 << 7 if headphones else 0)) // out, 7.3.3.13
+	headphones := (verb_send(codec, pin, CONFIG_DEFAULT) >> 20) & 0xF == 2 && pin_caps & PIN_HEADPHONES != 0
+	verb_send(codec, pin, PIN_CONTROL | PIN_OUT | (1 << 7 if headphones else 0))
 	if pin_caps & (1 << 16) != 0 { // an external amplifier, 7.3.3.16
 		verb_send(codec, pin, EAPD_ENABLE | 1 << 1)
 	}
+}
+
+// Whether something is in the jack of a pin. High Definition Audio 1.0a, 7.3.3.15
+jack_used :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
+	return verb_send(codec, pin, PIN_SENSE) & SENSE_PRESENT != 0
+}
+
+// Lets the speakers play or not. The headphones always do, as nobody hears an empty jack.
+speakers_set :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
+	verb_send(codec, path.nodes[0], PIN_CONTROL | (PIN_OUT if on else 0))
 }
