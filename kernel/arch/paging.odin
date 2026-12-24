@@ -22,7 +22,7 @@ PAGE_UNCACHED        :: u64(3) << 3
 PAT_TYPES :: u64(0x0007_0106_0007_0106)
 
 @(private)
-MSR_PAT  :: u32(0x277)
+MSR_PAT  :: u32(0x277) // Intel SDM vol. 3, 14.12.2, with the types of its Table 14-10
 @(private)
 MSR_EFER :: u32(0xC000_0080)
 
