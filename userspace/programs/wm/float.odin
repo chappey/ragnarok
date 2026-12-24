@@ -407,7 +407,7 @@ card_dirty :: proc "contextless" (r: Rect) {
 // The picture of a window, as large as it has drawn it. Empty if what it says of that cannot be.
 window_picture :: proc "contextless" (w: int) -> draw.Surface {
 	t := g_windows[w].shared
-	width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
+	width := int(min(intrinsics.atomic_load_explicit(&t.drawn_width, .Acquire), u32(g_screen.w)))
 	height := int(min(intrinsics.volatile_load(&t.drawn_height), u32(g_screen.h)))
 	if width * height > g_windows[w].pixels {
 		width = 0

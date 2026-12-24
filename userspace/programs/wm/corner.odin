@@ -141,7 +141,7 @@ corner_look :: proc "contextless" (now: u64) {
 @(private = "file")
 corner_follow :: proc "contextless" () {
 	t, a := g_corner.shared, corner_area()
-	width, height := int(intrinsics.volatile_load(&t.drawn_width)), int(intrinsics.volatile_load(&t.drawn_height))
+	width, height := int(intrinsics.atomic_load_explicit(&t.drawn_width, .Acquire)), int(intrinsics.volatile_load(&t.drawn_height))
 	r: Rect
 	if !corner_hides() {
 		if width == 0 && !draw.is_empty(g_corner_rect) { // it is just drawing at another size

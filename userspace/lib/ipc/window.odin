@@ -278,29 +278,38 @@ Workspace :: enum u32 { // below these: its number, from 0
 	Overlay, // above all of them
 }
 
-// What the window manager last told, whole, though it may be writing there. All 0 if there is none.
+DESKTOP_TRIES :: 1000 // our choice: many times as long as one desktop_write
+
+// What the window manager last told, never half of it: if it is stopped in the middle of writing, this is what was read
+// the time before. All 0 if there is none.
 desktop_read :: proc "contextless" (d: ^Desktop) -> ^Desktop_State {
-	@(static) state: Desktop_State
-	state = {}
-	for _ in 0 ..< 1000 {
-		if d == nil {
-			break
-		}
-		version := intrinsics.atomic_load(&d.version)
-		state = d.now
-		if version & 1 == 0 && intrinsics.atomic_load(&d.version) == version {
-			break
-		}
+	@(static) state, copied: Desktop_State
+	if d == nil {
+		state = {}
+		return &state
 	}
-	state.count = min(state.count, len(state.windows))
+	for _ in 0 ..< DESKTOP_TRIES {
+		version := intrinsics.atomic_load_explicit(&d.version, .Acquire)
+		if version & 1 == 0 {
+			copied = d.now
+			intrinsics.atomic_thread_fence(.Acquire) // the copy is made before the version is read again
+			if intrinsics.atomic_load_explicit(&d.version, .Relaxed) == version {
+				state = copied
+				state.count = min(state.count, len(state.windows))
+				break
+			}
+		}
+		intrinsics.cpu_relax()
+	}
 	return &state
 }
 
 desktop_write :: proc "contextless" (d: ^Desktop, state: ^Desktop_State) {
-	version := intrinsics.atomic_load(&d.version) | 1
-	intrinsics.atomic_store(&d.version, version)
+	version := intrinsics.atomic_load_explicit(&d.version, .Relaxed) | 1
+	intrinsics.atomic_store_explicit(&d.version, version, .Relaxed)
+	intrinsics.atomic_thread_fence(.Release) // it is odd before anything changes
 	d.now = state^
-	intrinsics.atomic_store(&d.version, version + 1)
+	intrinsics.atomic_store_explicit(&d.version, version + 1, .Release)
 }
 
 // -- The program's side --
@@ -355,12 +364,14 @@ window_resize :: proc "contextless" (later := false) -> (width, height: int, new
 
 // No row is read from here on, so that none is at the wrong width.
 window_blank :: proc "contextless" () {
-	intrinsics.volatile_store(&g_window.drawn_width, 0)
+	intrinsics.atomic_store_explicit(&g_window.drawn_width, 0, .Relaxed)
+	intrinsics.atomic_thread_fence(.Release) // before any new pixel
 }
 
+// Whoever reads the new width, with .Acquire, also sees the height and the pixels.
 window_resized :: proc "contextless" (width, height: int) {
 	g_window.drawn_height = u32(height)
-	intrinsics.volatile_store(&g_window.drawn_width, u32(width))
+	intrinsics.atomic_store_explicit(&g_window.drawn_width, u32(width), .Release)
 }
 
 // How many pixels the window can ever have: those of the screen.

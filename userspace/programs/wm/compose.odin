@@ -77,7 +77,7 @@ compose_window :: proc "contextless" (r: Rect) -> bool {
 		if t == nil {
 			continue
 		}
-		width := int(min(intrinsics.volatile_load(&t.drawn_width), u32(g_screen.w)))
+		width := int(min(intrinsics.atomic_load_explicit(&t.drawn_width, .Acquire), u32(g_screen.w)))
 		height := int(min(intrinsics.volatile_load(&t.drawn_height), u32(g_screen.h)))
 		if width * height > g_windows[w].pixels || width < r.x - wr.x + r.w || height < r.y - wr.y + r.h {
 			return false
