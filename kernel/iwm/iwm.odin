@@ -144,7 +144,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		g.shared = (^Shared)(uintptr(start))
 		g.calibration = memory.boot_push(u8, CALIBRATION_BYTES)
 		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_take = firmware_take, ask = ask}
-		POLL_US :: 100_000 // our choice: to see that nothing hangs
+		POLL_US :: 1_000_000 // our choice: to see that nothing hangs, whose limits are 5 s and more
 		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, hear = hear, radio = &g.radio}, true
 	}
 	return
