@@ -306,21 +306,27 @@ color_legacy :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	return color, true
 }
 
+@(private)
+COLOR_DEPTH :: 8 // our choice: colors within each other
+
 // Behind the ( of rgb(), hsl() and their like, with commas or without
 @(private)
-color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, ok: bool) {
+color_function :: proc "contextless" (r: ^Reader, name: string, depth := 0) -> (color: u32, ok: bool) {
+	if depth > COLOR_DEPTH {
+		return
+	}
 	is_rgb := html.same(name, "rgb") || html.same(name, "rgba")
 	is_hsl := html.same(name, "hsl") || html.same(name, "hsla")
 	is_oklab, is_oklch := html.same(name, "oklab"), html.same(name, "oklch")
 	is_lab, is_lch := html.same(name, "lab"), html.same(name, "lch")
 	wide := is_oklab || is_oklch || is_lab || is_lch || html.same(name, "color")
 	if html.same(name, "color-mix") {
-		return color_mix(r)
+		return color_mix(r, depth)
 	}
 	if !is_rgb && !is_hsl && !wide {
 		if html.same(name, "light-dark") { // the first one
 			t := next_solid(r)
-			color, ok = color_token(r, &t)
+			color, ok = color_token(r, &t, depth + 1)
 			block_skip(r)
 		}
 		return
@@ -419,11 +425,11 @@ hsl_mix :: proc "contextless" (hue, saturation, lightness, alpha: f32) -> (mixed
 }
 
 @(private)
-color_token :: proc "contextless" (r: ^Reader, t: ^Token) -> (color: u32, ok: bool) {
+color_token :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (color: u32, ok: bool) {
 	#partial switch t.kind {
 	case .Hash:     return color_hex(text_of(r.c, t.text))
 	case .Ident:    return color_named(text_of(r.c, t.text))
-	case .Function: return color_function(r, text_of(r.c, t.text))
+	case .Function: return color_function(r, text_of(r.c, t.text), depth)
 	}
 	return
 }

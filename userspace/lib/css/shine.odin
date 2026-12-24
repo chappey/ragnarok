@@ -456,7 +456,7 @@ colors_mix :: proc "contextless" (a, b: u32, part: f32) -> (mixed: u32) {
 // Behind the ( of color-mix(). The space to mix in is taken for that of the screen.
 // https://www.w3.org/TR/css-color-5/#color-mix
 @(private)
-color_mix :: proc "contextless" (r: ^Reader) -> (color: u32, ok: bool) {
+color_mix :: proc "contextless" (r: ^Reader, depth: int) -> (color: u32, ok: bool) {
 	colors: [2]u32
 	parts := [2]f32{-1, -1}
 	at, commas := 0, 0
@@ -492,7 +492,7 @@ color_mix :: proc "contextless" (r: ^Reader) -> (color: u32, ok: bool) {
 			parts[at] = clamp(t.number, 0, 100)
 		case:
 			if commas > 0 {
-				colors[at] = color_token(r, &t) or_return
+				colors[at] = color_token(r, &t, depth + 1) or_return
 				has[at] = true
 			}
 		}

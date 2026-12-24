@@ -405,7 +405,10 @@ supports_inside :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (ok:
 	return
 }
 // Whether a list of media queries fits this window. https://www.w3.org/TR/mediaqueries-4/#mq-list
-media_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+media_fits :: proc "contextless" (c: ^Sheets, from, to: int, depth := 0) -> bool {
+	if depth > DEPTH_MOST {
+		return false
+	}
 	r := Reader{c, from, to}
 	any, all, empty, inverted, broken := false, true, true, false, false
 	either := false // or, where the last one was enough
@@ -432,7 +435,7 @@ media_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 				empty = false
 			}
 		case .Open:
-			ok, known := feature_fits(&r)
+			ok, known := feature_fits(&r, depth)
 			broken |= !known
 			all = all || ok if either else all && ok
 			empty = false
@@ -458,7 +461,7 @@ to_is_blank :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 // What is in one pair of ( ), as in (max-width: 640px) or (400px <= width).
 // https://www.w3.org/TR/mediaqueries-4/#mq-features
 @(private)
-feature_fits :: proc "contextless" (r: ^Reader) -> (fits, known: bool) {
+feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: bool) {
 	c := r.c
 	tokens: [16]Token
 	count := 0
@@ -475,7 +478,7 @@ feature_fits :: proc "contextless" (r: ^Reader) -> (fits, known: bool) {
 			r.at = from
 			end := Reader{c, from, r.end}
 			block_skip(&end)
-			inner := media_fits(c, from, max(end.at - 1, from))
+			inner := media_fits(c, from, max(end.at - 1, from), depth + 1)
 			r.at = end.at
 			return inner, true
 		}
