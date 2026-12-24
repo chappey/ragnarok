@@ -426,12 +426,7 @@ window_note :: proc "contextless" (parts: ..string, failed := false) {
 	note := &w.note[w.notes % NOTES]
 	count := 0
 	for part in parts {
-		for character in part {
-			if count < len(note.text) {
-				note.text[count] = ascii_fold(character)
-				count += 1
-			}
-		}
+		count += ascii_put(note.text[count:], part)
 	}
 	note.count, note.failed = u32(count), b32(failed)
 	intrinsics.atomic_store(&w.notes, w.notes + 1)
@@ -440,14 +435,33 @@ window_note :: proc "contextless" (parts: ..string, failed := false) {
 
 window_title :: proc "contextless" (text: string) {
 	w := g_window
-	count := 0
-	for character in text { // the window manager shows ASCII only
-		if count < len(w.title) {
-			w.title[count] = ascii_fold(character)
-			count += 1
+	w.title_count = u32(ascii_put(w.title[:], text))
+}
+
+// Writes text as the window manager shows it, which is in ASCII only: other characters as what is nearest to them. Ends
+// at a whole one if there is no room for more.
+@(private)
+ascii_put :: proc "contextless" (into: []u8, text: string) -> (count: int) {
+	for character in text {
+		one := [1]u8{ascii_fold(character)}
+		letters := string(one[:])
+		switch character { // those that are written as several
+		case 'Þ':      letters = "Th"
+		case 'þ':      letters = "th"
+		case 'Æ', 'Ǽ': letters = "Ae"
+		case 'æ', 'ǽ': letters = "ae"
+		case 'Œ':      letters = "Oe"
+		case 'œ':      letters = "oe"
+		case 'ß':      letters = "ss"
+		case '…':      letters = "..."
+		case '→':      letters = "->"
 		}
+		if len(letters) > len(into) - count {
+			break
+		}
+		count += copy(into[count:], letters)
 	}
-	w.title_count = u32(count)
+	return
 }
 
 @(private)
@@ -456,6 +470,24 @@ ascii_fold :: proc "contextless" (r: rune) -> u8 {
 		return u8(r)
 	}
 	switch r {
+	case '\u00A0':                         return ' '
+	case '\u2010' ..= '\u2015', '\u2212': return '-' // dashes and minus
+	case '\u2018' ..= '\u201B':            return '\''
+	case '\u201C' ..= '\u201F', '«', '»': return '"'
+	case '·', '•': return '*'
+	case '×':      return 'x'
+	case 'Ð', 'Đ': return 'D'
+	case 'ð', 'đ': return 'd'
+	case 'Ø', 'Ǫ', 'Ō', 'Ő': return 'O'
+	case 'ø', 'ǫ', 'ō', 'ő': return 'o'
+	case 'Ł':           return 'L'
+	case 'ł':           return 'l'
+	case 'Ć', 'Č':      return 'C'
+	case 'ć', 'č':      return 'c'
+	case 'Ś', 'Š':      return 'S'
+	case 'ś', 'š':      return 's'
+	case 'Ź', 'Ż', 'Ž': return 'Z'
+	case 'ź', 'ż', 'ž': return 'z'
 	case 'À' ..= 'Å': return 'A'
 	case 'à' ..= 'å': return 'a'
 	case 'Ç':         return 'C'
@@ -503,13 +535,7 @@ drop_accept :: proc "contextless" (accepts: Accepts) {
 // button is down. Whoever gets it in the end gets connections to just these, by way of init.
 drag_begin :: proc "contextless" (label: string) {
 	d := &g_window.drag
-	d.text_count, d.label_count = 0, 0
-	for character in label {
-		if d.label_count < len(d.label) {
-			d.label[d.label_count] = ascii_fold(character)
-			d.label_count += 1
-		}
-	}
+	d.text_count, d.label_count = 0, u32(ascii_put(d.label[:], label))
 }
 
 // False if there is no room for it.
