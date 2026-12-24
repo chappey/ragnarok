@@ -91,8 +91,8 @@ files_image_make :: proc(path: string) {
 		return
 	}
 	img := make([]u8, FILES_SIZE)
-	files: Partition = {type = GUID_OURS, label = "FILES", number = 3}
-	write_gpt(img, {&files}, 3)
+	files: Partition = {type = GUID_OURS, label = "FILES", guid = guid_fixed(3)}
+	write_gpt(img, {&files}, guid_fixed(4))
 	exfat_volume_make(files, samples_tree())
 	// Whole or not at all, as others may be waiting to start from it.
 	new := fmt.tprintf("%s.%d", path, os.get_pid())

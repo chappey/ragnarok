@@ -1,5 +1,6 @@
 package meta
 
+import "core:crypto"
 import "core:fmt"
 import "core:hash"
 import "core:strings"
@@ -37,8 +38,8 @@ put :: proc(b: []u8, off: int, v: $T) {
 // Microsoft FAT 1.03, "Boot Sector and BPB" and "FAT32 FSInfo Sector Structure"
 write_image :: proc(path: string, root: []Node) {
 	img := make([]u8, IMAGE_SIZE)
-	system: Partition = {type = GUID_ESP, label = LABEL, number = 1}
-	write_gpt(img, {&system}, 1)
+	system: Partition = {type = GUID_ESP, label = LABEL, guid = guid_fixed(1)}
+	write_gpt(img, {&system}, guid_fixed(2))
 	fat_volume_make(system, root)
 	write_file(path, img)
 }
@@ -95,15 +96,28 @@ fat_volume_make :: proc(p: Partition, root: []Node) {
 Partition :: struct {
 	type:   [16]u8,
 	label:  string,
-	number: u8, // makes its GUID differ from those of others
+	guid:   [16]u8, // of its own
 	size:   int, // in bytes; 0 for all that is left
 	// By write_gpt
 	start:  int, // sectors
 	bytes:  []u8,
 }
 
-// Puts partitions one after the other between the two tables, and says where. `number` is of the disk.
-write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
+// The same each time, for an image that no other disk is ever beside but those with other numbers.
+guid_fixed :: proc(number: u8) -> [16]u8 {
+	return {0 = number, 7 = 0x40, 8 = 0x80, 15 = 1}
+}
+
+// https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4, in on-disk byte order
+guid_random :: proc() -> (guid: [16]u8) {
+	crypto.rand_bytes(guid[:])
+	guid[7] = guid[7] & 0x0F | 0x40
+	guid[8] = guid[8] & 0x3F | 0x80
+	return
+}
+
+// Puts partitions one after the other between the two tables, and says where. `disk` is its GUID.
+write_gpt :: proc(img: []u8, partitions: []^Partition, disk: [16]u8) {
 	total := len(img) / SECTOR
 	part_end := total - GPT_ENTRIES_SECTORS - 2 // last usable LBA, inclusive
 
@@ -115,9 +129,6 @@ write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
 	put(img, 446 + 12, u32(total - 1))
 	put(img, 510, u16(0xAA55))
 
-	// Fixed GUIDs keep the image reproducible
-	guid := [16]u8{0 = number, 7 = 0x40, 8 = 0x80, 15 = 1}
-
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
 	entries := img[2 * SECTOR:][:GPT_ENTRIES_SECTORS * SECTOR]
 	at := PART_START
@@ -127,9 +138,8 @@ write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
 			fail("the partitions are larger than the disk")
 		}
 		entry := entries[row * 128:][:128]
-		guid[0] = p.number
 		put(entry, 0, p.type)
-		put(entry, 16, guid)
+		put(entry, 16, p.guid)
 		put(entry, 32, u64(at))
 		put(entry, 40, u64(last))
 		for c, i in p.label {
@@ -138,7 +148,6 @@ write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
 		p.start, p.bytes = at, img[at * SECTOR:(last + 1) * SECTOR]
 		at = last + 1
 	}
-	guid[0] = number + 1
 	copy(img[(total - 1 - GPT_ENTRIES_SECTORS) * SECTOR:], entries)
 
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
@@ -158,8 +167,8 @@ write_gpt :: proc(img: []u8, partitions: []^Partition, number: u8) {
 		put(h, 88, hash.crc32(entries))
 		put(h, 16, hash.crc32(h))
 	}
-	header(img, 1, total - 1, 2, part_end, guid, entries)
-	header(img, total - 1, 1, total - 1 - GPT_ENTRIES_SECTORS, part_end, guid, entries)
+	header(img, 1, total - 1, 2, part_end, disk, entries)
+	header(img, total - 1, 1, total - 1 - GPT_ENTRIES_SECTORS, part_end, disk, entries)
 }
 
 // Reserves a cluster chain and returns its first cluster and contents.

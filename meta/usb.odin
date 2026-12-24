@@ -49,9 +49,9 @@ usb_image_make :: proc(args: []string) {
 	key := key_open(stays = true)
 	build_kernel()
 	img := make([]u8, USB_SIZE)
-	system: Partition = {type = GUID_ESP, label = LABEL, number = 5, size = IMAGE_SIZE}
-	own: Partition = {type = GUID_OURS, label = "FILES", number = 6}
-	write_gpt(img, {&system, &own}, 6)
+	system: Partition = {type = GUID_ESP, label = LABEL, guid = guid_random(), size = IMAGE_SIZE}
+	own: Partition = {type = GUID_OURS, label = "FILES", guid = guid_random()}
+	write_gpt(img, {&system, &own}, guid_random())
 	fat_volume_make(system, system_tree(&key, true, drivers))
 	exfat_volume_make(own, files[:])
 	write_file(USB_IMAGE, img)
