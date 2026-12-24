@@ -1,21 +1,42 @@
 package inflate
 
-@(private)
-g_crc_table: [256]u32
+import "base:intrinsics"
 
-// The CRC-32 of PNG, gzip and ZIP: RFC 1952, 8, and RFC 2083, 15. `before` is that of the bytes in front.
+@(private)
+g_crc_table: [8][256]u32 // of a byte, and of one with so many zeroes behind it
+
+/*
+The CRC-32 of PNG, gzip and ZIP: RFC 1952, 8, and RFC 2083, 15. `before` is that of the bytes in front. Eight bytes at a
+time: the sum is linear, so that of all eight is made of that of each by itself, with as many zeroes behind it as there
+are other bytes.
+*/
 crc_32 :: proc "contextless" (bytes: []u8, before: u32 = 0) -> u32 {
-	if g_crc_table[1] == 0 {
-		for &entry, n in g_crc_table {
-			entry = u32(n)
+	if g_crc_table[7][255] == 0 { // which is the last to be made
+		for &entry, n in g_crc_table[0] {
+			c := u32(n)
 			for _ in 0 ..< 8 {
-				entry = 0xEDB88320 ~ (entry >> 1) if entry & 1 != 0 else entry >> 1
+				c = 0xEDB88320 ~ (c >> 1) if c & 1 != 0 else c >> 1
+			}
+			entry = c
+		}
+		for i in 1 ..< 8 {
+			for n in 0 ..< 256 {
+				c := g_crc_table[i - 1][n]
+				g_crc_table[i][n] = g_crc_table[0][u8(c)] ~ c >> 8
 			}
 		}
 	}
 	c := ~before
-	for b in bytes {
-		c = g_crc_table[u8(c) ~ b] ~ (c >> 8)
+	rest := bytes
+	for ; len(rest) >= 8; rest = rest[8:] {
+		x := u64(intrinsics.unaligned_load((^u64le)(raw_data(rest)))) ~ u64(c)
+		c = 0
+		for i in 0 ..< uint(8) {
+			c ~= g_crc_table[7 - i][u8(x >> (i * 8))]
+		}
+	}
+	for b in rest {
+		c = g_crc_table[0][u8(c) ~ b] ~ (c >> 8)
 	}
 	return ~c
 }

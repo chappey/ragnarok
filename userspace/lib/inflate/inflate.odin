@@ -9,7 +9,7 @@ import "base:intrinsics"
 
 RING_BYTES  :: 65536
 CHUNK_BYTES :: RING_BYTES / 2 // of the output at a time, and as far back as a distance reaches
-FAST_BITS   :: 9
+FAST_BITS   :: 10
 UNPACKED_BYTES_MOST :: 1 << 30 // our choice, for callers who do not know how much it will be: a small file can hold far more
 
 Error :: enum u8 {
@@ -278,20 +278,32 @@ symbol_read :: proc "contextless" (d: ^Decoder, h: ^Huffman, most: int) -> int {
 		bits_drop(d, length)
 		return int(entry >> 4)
 	}
-	symbol, code, first, index := -1, 0, 0, 0
-	for length := 1; length <= 15 && symbol < 0; length += 1 {
-		code |= int(bits_read(d, 1))
+	symbol, length := symbol_long(h, d.bits)
+	if length == 0 || length > d.bit_count {
+		note(d, .Truncated if d.bit_count < 15 else .Bad_Data) // that few are left only at the end
+		return 0
+	}
+	if symbol >= most {
+		note(d, .Bad_Data)
+		return 0
+	}
+	bits_drop(d, length)
+	return symbol
+}
+
+// The symbol that `bits` begin with, one bit after the other, and how many it takes. 0 if there is none.
+@(private)
+symbol_long :: proc "contextless" (h: ^Huffman, bits: u64) -> (symbol: int, taken: uint) {
+	code, first, index := 0, 0, 0
+	for length in 1 ..= uint(15) {
+		code |= int(bits >> (length - 1) & 1)
 		count := int(h.count[length])
 		if code - first < count {
-			symbol = int(h.symbol[index + code - first])
+			return int(h.symbol[index + code - first]), length
 		}
 		index, first, code = index + count, (first + count) << 1, code << 1
 	}
-	if symbol >= 0 && symbol < most {
-		return symbol
-	}
-	note(d, .Bad_Data)
-	return 0
+	return 0, 0
 }
 
 // RFC 1951, 3.2.3
@@ -324,10 +336,26 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 // Up to `end` in the output. RFC 1951, 3.2.4
 @(private)
 stored_read :: proc "contextless" (d: ^Decoder, end: int) {
-	for ; d.left > 0 && d.written < end && d.error == .None; d.left -= 1 {
-		value := bits_read(d, 8)
+	for d.left > 0 && d.written < end && d.error == .None {
+		if d.bit_count == 0 && d.at < len(d.input) && d.written < d.limit { // all that is there at once
+			n := min(d.left, end - d.written, d.limit - d.written, len(d.input) - d.at)
+			copy(d.ring[d.written & (RING_BYTES - 1):][:n], d.input[d.at:])
+			d.at += n
+			d.taken += n
+			d.written += n
+			d.left -= n
+			continue
+		}
+		value: u32
+		if d.bit_count >= 8 { // without bits_read, which would take more from the input
+			value = u32(d.bits & 255)
+			bits_drop(d, 8)
+		} else {
+			value = bits_read(d, 8)
+		}
 		if d.error == .None {
 			byte_put(d, u8(value))
+			d.left -= 1
 		}
 	}
 	if d.left == 0 {
@@ -397,25 +425,35 @@ codes_read :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
+// 3.2.5
+@(rodata)
+@(private)
+LENGTH_BASE := [29]u16{
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+	35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+}
+@(rodata)
+@(private)
+LENGTH_EXTRA := [29]u8{
+	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+	3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+}
+@(rodata)
+@(private)
+DISTANCE_BASE := [30]u16{
+	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
+	1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+}
+@(rodata)
+@(private)
+DISTANCE_EXTRA := [30]u8{
+	0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8,
+	9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+}
+
 // Up to `end` in the output, or to that of the block. RFC 1951, 3.2.5
 @(private)
 coded_read :: proc "contextless" (d: ^Decoder, end: int) {
-	@(static, rodata) LENGTH_BASE := [29]u16{
-		3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-		35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
-	}
-	@(static, rodata) LENGTH_EXTRA := [29]u8{
-		0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-		3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
-	}
-	@(static, rodata) DISTANCE_BASE := [30]u16{
-		1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
-		1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
-	}
-	@(static, rodata) DISTANCE_EXTRA := [30]u8{
-		0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8,
-		9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
-	}
 	literals := &g_fixed_literals if d.is_fixed else &d.literals
 	distances := &g_fixed_distances if d.is_fixed else &d.distances
 	for {
@@ -425,6 +463,12 @@ coded_read :: proc "contextless" (d: ^Decoder, end: int) {
 		}
 		if d.written >= end || d.error != .None {
 			return
+		}
+		if len(d.input) - d.at >= FAST_INPUT && min(end, d.limit) - d.written >= FAST_OUTPUT {
+			coded_read_fast(d, literals, distances, min(end, d.limit))
+			if d.stage != .Coded || d.error != .None {
+				return
+			}
 		}
 		symbol := symbol_read(d, literals, 286)
 		if d.error != .None {
@@ -443,6 +487,109 @@ coded_read :: proc "contextless" (d: ^Decoder, end: int) {
 		d.distance = int(DISTANCE_BASE[code]) + int(bits_read(d, uint(DISTANCE_EXTRA[code])))
 		if d.distance > d.written - d.start {
 			note(d, .Bad_Data)
+		}
+	}
+}
+
+@(private)
+FAST_INPUT :: 8 // bytes that are read at once
+@(private)
+FAST_OUTPUT :: 258 + 8 // the longest match, and what copying eight bytes at a time writes behind it
+
+/*
+The same for as long as there is so much input and room that nothing can run out within a symbol. The bits are kept in
+registers, and 48 are enough for a match: 15 + 5 for the length, and 15 + 13 for the distance. A match may write too
+much, as that place comes next anyway, and nothing looks as far back as what was there.
+*/
+@(private)
+coded_read_fast :: proc "contextless" (d: ^Decoder, literals, distances: ^Huffman, end: int) {
+	input, ring := raw_data(d.input), ([^]u8)(&d.ring)
+	bits, count, at, written := d.bits, d.bit_count, d.at, d.written
+	input_end, output_end := len(d.input) - FAST_INPUT, end - FAST_OUTPUT
+	defer {
+		d.bits, d.bit_count, d.written = bits & (1 << count - 1), count, written
+		d.taken += at - d.at
+		d.at = at
+	}
+	for written <= output_end {
+		if count < 48 {
+			if at > input_end {
+				return
+			}
+			bits |= u64(intrinsics.unaligned_load((^u64le)(&input[at]))) << count
+			at += int(63 - count) / 8
+			count |= 56
+		}
+		symbol, length: int
+		if entry := literals.fast[bits & (1 << FAST_BITS - 1)]; entry != 0 {
+			symbol, length = int(entry >> 4), int(entry & 15)
+		} else {
+			n: uint
+			symbol, n = symbol_long(literals, bits)
+			length = int(n)
+		}
+		if length == 0 || symbol >= 286 {
+			note(d, .Bad_Data)
+			return
+		}
+		bits >>= uint(length)
+		count -= uint(length)
+		if symbol < 256 {
+			ring[written & (RING_BYTES - 1)] = u8(symbol)
+			written += 1
+			continue
+		}
+		if symbol == 256 {
+			d.stage = .Block
+			return
+		}
+		extra := uint(LENGTH_EXTRA[symbol - 257])
+		size := int(LENGTH_BASE[symbol - 257]) + int(bits & (1 << extra - 1))
+		bits >>= extra
+		count -= extra
+
+		if entry := distances.fast[bits & (1 << FAST_BITS - 1)]; entry != 0 {
+			symbol, length = int(entry >> 4), int(entry & 15)
+		} else {
+			n: uint
+			symbol, n = symbol_long(distances, bits)
+			length = int(n)
+		}
+		if length == 0 || symbol >= 30 {
+			note(d, .Bad_Data)
+			return
+		}
+		bits >>= uint(length)
+		extra = uint(DISTANCE_EXTRA[symbol])
+		distance := int(DISTANCE_BASE[symbol]) + int(bits & (1 << extra - 1))
+		bits >>= extra
+		count -= uint(length) + extra
+		if distance > written - d.start {
+			note(d, .Bad_Data)
+			return
+		}
+
+		to := ring[written & (RING_BYTES - 1):]
+		from_at := (written - distance) & (RING_BYTES - 1)
+		written += size
+		if from_at > RING_BYTES - FAST_OUTPUT { // it goes on at the start of the ring
+			for i in 0 ..< size {
+				to[i] = ring[(from_at + i) & (RING_BYTES - 1)]
+			}
+			continue
+		}
+		from := ring[from_at:]
+		done := 0
+		if distance < 8 { // what is copied overlaps, so it repeats. 3.2.3
+			for i in 0 ..< 8 {
+				to[i] = from[i]
+			}
+			done = 8
+			// Behind eight bytes it also repeats after the first multiple of the distance that is no less than those.
+			from = to[-((7 + distance) / distance * distance):]
+		}
+		for ; done < size; done += 8 {
+			intrinsics.unaligned_store((^u64)(&to[done]), intrinsics.unaligned_load((^u64)(&from[done])))
 		}
 	}
 }
