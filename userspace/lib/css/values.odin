@@ -204,6 +204,24 @@ color_parse :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	if len(text) > COLOR_BYTES_MOST {
 		return
 	}
+	is_word := true // most are one, or #hex, and need none of what is below
+	for i in 0 ..< len(text) {
+		is_word &&= html.is_letter(text[i])
+	}
+	if is_word {
+		return color_named(text)
+	}
+	if text[0] == '#' {
+		if color, ok = color_hex(text[1:]); ok {
+			return
+		}
+	}
+	return color_parse_any(text)
+}
+
+// Apart, as it takes much of the stack
+@(private = "file")
+color_parse_any :: #force_no_inline proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	c: Sheets
 	c.bytes, c.used = transmute([]u8)text, len(text)
 	r := Reader{&c, 0, len(text)}
