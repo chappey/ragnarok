@@ -17,6 +17,14 @@ TAB_LEAST   :: 5
 g_field: draw.Rect // where the address is typed
 g_menu_place: draw.Rect // the button of the menu
 @(private = "file")
+DOUBLE_US :: u64(500_000) // our choice: between two clicks that are one
+@(private = "file")
+g_tab_places: [TABS_MOST]draw.Rect
+@(private = "file")
+g_strip_free: draw.Rect // behind the last tab, where nothing is
+@(private = "file")
+g_strip_us: u64 // when that was clicked
+@(private = "file")
 g_tip: struct { // what the button below the pointer does
 	about: draw.Rect,
 	text:  string,
@@ -50,7 +58,7 @@ quiet_button :: proc "contextless" (c: ^ui.Context, r: draw.Rect, tip := "", is_
 
 // Also if there is only one, so that nothing below it moves when there are more.
 tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
-	g_tip = {}
+	g_tip, g_tab_places = {}, {}
 	draw.fill(c.surface, r, theme.BG)
 	strip := draw.clipped(c.surface, r)
 	rest := draw.Rect{r.x + theme.GAP_OUT, r.y + theme.GAP_IN, r.w - 2 * theme.GAP_OUT, r.h - theme.GAP_IN}
@@ -64,6 +72,7 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 			break
 		}
 		at := draw.Rect{whole.x, whole.y, whole.w - 2, whole.h}
+		g_tab_places[i] = at
 		is_front := i == g_tab
 		over := draw.contains(at, c.pointer)
 		is_clicked := ui.button(c, at, "")
@@ -115,6 +124,39 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 		wish.what = .New
 	}
 	sign_draw(c.surface, add, .Plus, size, theme.FG)
+	end := add.x + add.w + theme.GAP_IN
+	g_strip_free = {end, r.y, max(r.x + r.w - end, 0), r.h}
+}
+
+// A button goes down on the tabs. True if it does nothing else then: the wheel closes one, and two clicks behind the
+// last one open another. Button page of HID Usage Tables 1.7
+strip_press :: proc "contextless" (at: [2]int, button: int) -> bool {
+	switch button {
+	case 1:
+		if !draw.contains(g_strip_free, at) {
+			return false
+		}
+		now := ipc.now_us()
+		if now - g_strip_us > DOUBLE_US {
+			g_strip_us = now
+			return false
+		}
+		g_strip_us = 0
+		if _, ok := tab_new(); ok {
+			bar_type(inside = true)
+		}
+		return true
+	case 3:
+		for place, i in g_tab_places {
+			if draw.contains(place, at) {
+				g_tab_places = {} // they stand elsewhere now
+				typing_leave()
+				tab_close(i)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // A square in the middle of a place.
@@ -143,7 +185,7 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 	}
 	draw.icon(c.surface, inset_square(on, size), .Arrow_Right, theme.FG if t.at + 1 < t.count else theme.BORDER_HI)
 	again := draw.split_left(&rest, side)
-	if quiet_button(c, again, "Stop (Esc)" if busy else "Load again (r)", ground = theme.SURFACE) {
+	if quiet_button(c, again, "Stop (Esc)" if busy else "Load again (F5)", ground = theme.SURFACE) {
 		wish.what = .Stop if busy else .Reload
 	}
 	if busy {

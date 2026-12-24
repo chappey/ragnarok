@@ -45,6 +45,12 @@ Tab :: struct {
 g_tabs: [^]Tab
 g_tab_count: int
 g_tab: int // the one in front
+CLOSED_MOST :: 16 // our choice: tabs that can be opened again
+@(private = "file")
+g_closed: struct { // where they were: they go around, and the oldest one makes room
+	addresses:   [CLOSED_MOST]Address,
+	next, count: int,
+}
 @(private = "file")
 g_entry_serial: u32
 
@@ -118,6 +124,7 @@ tab_new :: proc "contextless" (front := true) -> (number: int, ok: bool) {
 
 tab_close :: proc "contextless" (number: int) {
 	page_leave()
+	closed_keep(&g_tabs[number])
 	if k := g_tabs[number].pending; resource_of(k) != nil {
 		resource_stop(k.index)
 	}
@@ -132,8 +139,53 @@ tab_close :: proc "contextless" (number: int) {
 	page_show()
 }
 
+@(private = "file")
+closed_keep :: proc "contextless" (t: ^Tab) {
+	address := address_text(&t.entries[t.at].address if t.count > 0 else &t.address)
+	if fmt.starts_fold(address, SOURCE) {
+		address = address[len(SOURCE):]
+	}
+	if address == "" || address == START {
+		return
+	}
+	c := &g_closed
+	address_set(&c.addresses[c.next], address)
+	c.next, c.count = (c.next + 1) % CLOSED_MOST, min(c.count + 1, CLOSED_MOST)
+}
+
+// Opens the page again that was in the last tab that was closed.
+tab_reopen :: proc "contextless" () {
+	c := &g_closed
+	if c.count == 0 {
+		note_set("There is no closed tab to open again")
+		return
+	}
+	if g_tab_count == TABS_MOST {
+		note_set("There are 12 tabs already")
+		return
+	}
+	c.next, c.count = (c.next + CLOSED_MOST - 1) % CLOSED_MOST, c.count - 1
+	g_keys = .Page
+	address_go(address_text(&c.addresses[c.next]), "", new_tab = true, front = true)
+}
+
+// Moves the tab in front by one place, or not if it is at the end.
+tab_move :: proc "contextless" (by: int) {
+	to := g_tab + by
+	if to < 0 || to >= g_tab_count {
+		return
+	}
+	#assert(size_of(Tab) % 8 == 0) // word by word, as two of them are too much for the stack
+	a, b := ([^]u64)(&g_tabs[g_tab]), ([^]u64)(&g_tabs[to])
+	for i in 0 ..< size_of(Tab) / 8 {
+		a[i], b[i] = b[i], a[i]
+	}
+	g_tab = to
+}
+
 tab_show :: proc "contextless" (number: int) {
 	if number != g_tab {
+		typing_leave()
 		page_leave()
 		g_tab = number
 		page_show()
@@ -157,9 +209,9 @@ entry_add :: proc "contextless" (t: ^Tab, address: string, k: Key, post := false
 }
 
 // Shows the file that this program was started with. In a tab behind this one it is read once that is looked at.
-local_open :: proc "contextless" (new_tab := false) {
+local_open :: proc "contextless" (new_tab := false) -> (number: int, ok: bool) {
 	if new_tab {
-		if number, ok := tab_new(front = false); ok {
+		if number, ok = tab_new(front = false); ok {
 			t := &g_tabs[number]
 			entry_add(t, LOCAL, {})
 			t.title_count = copy(t.title[:], string(g_local.root[:g_local.root_count]))
@@ -170,6 +222,7 @@ local_open :: proc "contextless" (new_tab := false) {
 	entry_add(tab(), LOCAL, {})
 	local_load(entry())
 	page_show()
+	return g_tab, true
 }
 
 // What a person types: an address, or words to look for.
@@ -181,7 +234,7 @@ address_typed :: proc "contextless" (typed: string) {
 	for text != "" && text[len(text) - 1] == ' ' {
 		text = text[:len(text) - 1]
 	}
-	if text == "" {
+	if text == "" || text == "?" {
 		return
 	}
 	a: Address
@@ -307,8 +360,8 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 	address_set(&t.referer, referer)
 }
 
-// A new one from the same place.
-reload :: proc "contextless" () {
+// A new one from the same place. What belongs to it may still be in memory, unless `whole`.
+reload :: proc "contextless" (whole := false) {
 	e := entry()
 	if e == nil {
 		return
@@ -327,7 +380,7 @@ reload :: proc "contextless" () {
 		page_show()
 		return
 	}
-	parts_forget()
+	parts_forget(all = whole)
 	navigate(g_tab, address_text(&e.address), "", to = tab().at)
 }
 

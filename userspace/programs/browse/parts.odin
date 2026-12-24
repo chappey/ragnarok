@@ -242,11 +242,11 @@ parts_stop :: proc "contextless" () {
 	}
 }
 
-// After a reload all of them have to come again.
-parts_forget :: proc "contextless" () {
+// After a reload those that went wrong have to come again, or all of them.
+parts_forget :: proc "contextless" (all: bool) {
 	for i in 1 ..< RESOURCES_MOST {
-		if g_resources[i].part {
-			g_resources[i].stale = true
+		if r := &g_resources[i]; r.part && (all || r.state == .Failed || r.status >= 400 || r.broken) {
+			r.stale = true
 		}
 	}
 }

@@ -249,6 +249,10 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		if event.down {
 			hints_end()
 		}
+		if event.down && !is_covered && strip_press(at, int(event.code)) {
+			g_view_due = true
+			return
+		}
 		if event.down && (!is_covered || shelf_menu_covers(at)) && shelf_press(at, int(event.code)) {
 			g_view_due = true
 		} else if is_covered && event.down && event.code == 3 {
@@ -272,7 +276,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			}
 		} else if event.code == 3 && event.down && in_page { // the wheel. HID Usage Tables, 9
 			if link := link_at(at); link != 0 {
-				link_go(link, new_tab = true)
+				link_go(link, new_tab = true, front = app.shift_held())
 				g_view_due = true
 			}
 		}
@@ -342,6 +346,12 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	if shelf_menu_close() && key == keys.ESCAPE {
 		return
 	}
+	whole := key_with_shift(key) // and `key` is for what is typed
+	if everywhere_key(whole, repeats) {
+		g_choosing = 0
+		hints_end()
+		return
+	}
 	if g_choosing != 0 {
 		switch key {
 		case keys.ESCAPE:     g_choosing = 0
@@ -353,65 +363,21 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	if g_hints.is_on && hints_key(key, repeats) {
 		return
 	}
-	// These work everywhere.
-	switch key {
-	case keys.CONTROL | 'l':
-		bar_type()
-		return
-	case keys.CONTROL | 't':
-		if _, ok := tab_new(); ok {
-			bar_type(inside = true)
-		}
-		return
-	case keys.CONTROL | 'w':
-		g_keys = .Page
-		tab_close(g_tab)
-		return
-	case keys.CONTROL | keys.TAB:
-		tab_show((g_tab + 1) % g_tab_count)
-		return
-	case keys.CONTROL | keys.SHIFT | keys.TAB:
-		tab_show((g_tab + g_tab_count - 1) % g_tab_count)
-		return
-	case keys.CONTROL | 'v':
-		ipc.clip_request()
-		return
-	case keys.CONTROL | 'b':
-		if app.shift_held() {
-			shelf_flip()
-			return
-		}
-		drawer_flip(.Bookmarks)
-		return
-	case keys.CONTROL | 'h':
-		drawer_flip(.History)
-		return
-	case keys.CONTROL | 'j':
-		drawer_flip(.Downloads)
-		return
-	case keys.CONTROL | 's':
-		page_save()
-		return
-	case keys.CONTROL | 'd':
-		bookmark_flip()
-		return
-	}
 	switch g_keys {
 	case .Menu:
-		menu_key(key)
+		menu_key(whole)
 		return
 	case .Drawer:
 		drawer_key(key)
 		return
 	case .Bar:
-		if suggest_key(key) {
+		if suggest_key(whole) {
 			return
 		}
 		switch key {
 		case keys.ESCAPE: g_keys = .Page
-		case keys.ENTER:
-			g_keys = .Page
-			address_typed(typing_text(&g_bar))
+		case keys.ENTER, keys.ALT | keys.ENTER, keys.CONTROL | keys.ENTER:
+			bar_enter(key)
 		case:
 			before := address_hash(typing_text(&g_bar))
 			typing_key(&g_bar, key)
@@ -421,12 +387,13 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		}
 		return
 	case .Find:
-		switch key {
+		switch whole {
 		case keys.ESCAPE:
 			g_keys = .Page
 			g_find.count, g_find.caret = 0, 0
 			found_clear()
-		case keys.ENTER: g_keys = .Page
+		case keys.ENTER:              find_go(1)
+		case keys.SHIFT | keys.ENTER: find_go(-1)
 		case:
 			if typing_key(&g_find, key) {
 				find_all()
@@ -437,7 +404,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	case .Page:
 	}
 	if g_page.focus != 0 {
-		switch key {
+		switch whole {
 		case keys.ESCAPE:            focus_set(0)
 		case keys.TAB:               focus_next(false)
 		case keys.SHIFT | keys.TAB:  focus_next(true)
@@ -451,11 +418,11 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 			if control_key(key) || has_text(g_page.focus) {
 				return
 			}
-			page_key(key)
+			page_key(whole)
 		}
 		return
 	}
-	page_key(key)
+	page_key(whole)
 }
 
 @(private = "file")
@@ -471,9 +438,9 @@ page_key :: proc "contextless" (key: keys.Key) {
 	case keys.PAGE_UP:                          scroll_down(-step)
 	case 'g', keys.HOME:                        scroll_down(-1e8)
 	case 'G', keys.END:                         scroll_down(1e8)
-	case keys.ALT | keys.LEFT, keys.BACKSPACE:  history_go(-1)
-	case keys.ALT | keys.RIGHT:                 history_go(1)
-	case 'r', keys.CONTROL | 'r':               reload()
+	case keys.BACKSPACE:                        history_go(-1)
+	case keys.SHIFT | keys.BACKSPACE:           history_go(1)
+	case 'r':                                   reload()
 	case 'R':                                   reader_flip()
 	case 'o':                                   bar_type()
 	case '+', '=':                              zoom_set(g_zoom + 10)
@@ -488,9 +455,8 @@ page_key :: proc "contextless" (key: keys.Key) {
 	case keys.TAB:                              focus_next(false)
 	case keys.SHIFT | keys.TAB:                 focus_next(true)
 	case keys.CONTROL | 'c':                    selection_copy()
-	case '/', keys.CONTROL | 'f':
-		g_keys = .Find
-		typing_set(&g_find, typing_text(&g_find), all = true)
+	case keys.CONTROL | 'a':                    selection_all()
+	case '/':                                   find_begin()
 	case 'y':
 		text := address_text(&g_hover)
 		if e := entry(); text == "" && e != nil {
@@ -626,19 +592,19 @@ press_end :: proc "contextless" (at: [2]int) {
 		return
 	}
 	if node := node_acts(node_at(at)); node != 0 {
-		node_press(node, new_tab = app.control_held())
+		node_press(node, new_tab = app.control_held(), front = app.shift_held())
 	} else {
 		focus_set(0)
 	}
 }
 
-// A click on what node_acts has found
-node_press :: proc "contextless" (node: html.Id, new_tab: bool) {
+// A click on what node_acts has found. ront: another tab does not stay behind.
+node_press :: proc "contextless" (node: html.Id, new_tab: bool, front := false) {
 	n := &g_page.d.nodes[node]
 	#partial switch n.tag {
 	case .A:
 		focus_set(0)
-		link_go(node, new_tab)
+		link_go(node, new_tab, front)
 	case .Label:   control_press(labeled(node))
 	case .Summary:
 		html.attr_flip(&g_page.d, n.parent, "open")

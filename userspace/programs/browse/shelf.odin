@@ -185,8 +185,8 @@ bookmark_go :: proc "contextless" (number: int, new_tab: bool) {
 	address_go(address_text(&b.address), pill_title(b), new_tab)
 }
 
-// To a place that the user has picked, of ours or on the web.
-address_go :: proc "contextless" (address, title: string, new_tab: bool) {
+// To a place that the user has picked, of ours or on the web. `front`: another tab does not stay behind.
+address_go :: proc "contextless" (address, title: string, new_tab: bool, front := false) {
 	if !new_tab {
 		focus_set(0)
 	}
@@ -195,7 +195,9 @@ address_go :: proc "contextless" (address, title: string, new_tab: bool) {
 			note_set("That page is not there")
 			return
 		}
-		local_open(new_tab)
+		if number, ok := local_open(new_tab); ok && front {
+			tab_show(number)
+		}
 		return
 	}
 	if !new_tab {
@@ -203,6 +205,9 @@ address_go :: proc "contextless" (address, title: string, new_tab: bool) {
 	} else if at, ok := tab_new(front = false); ok {
 		g_tabs[at].title_count = copy(g_tabs[at].title[:], title if title != "" else address)
 		navigate(at, address, "")
+		if front {
+			tab_show(at)
+		}
 	}
 }
 

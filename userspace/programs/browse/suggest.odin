@@ -153,8 +153,13 @@ suggest_key :: proc "contextless" (key: keys.Key) -> bool {
 			g.is_on = false
 			return true
 		}
-	case keys.ENTER:
+	case keys.ENTER, keys.ALT | keys.ENTER, keys.CONTROL | keys.ENTER:
 		if is_suggesting() && g.picked > 0 {
+			if key == keys.ALT | keys.ENTER {
+				if _, ok := tab_new(); !ok {
+					return true
+				}
+			}
 			suggest_go(g.picked - 1, new_tab = false)
 			return true
 		}

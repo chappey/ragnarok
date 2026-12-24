@@ -388,7 +388,7 @@ link_address :: proc "contextless" (link: html.Id, a: ^Address) -> string {
 	return address_text(a)
 }
 
-link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
+link_go :: proc "contextless" (link: html.Id, new_tab: bool, front := false) {
 	a, from: Address
 	target := link_address(link, &a)
 	href, _ := html.attr(&g_page.d, link, "href")
@@ -410,6 +410,9 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
 		if number, ok := tab_new(front = false); ok {
 			g_tabs[number].title_count = copy(g_tabs[number].title[:], target)
 			navigate(number, target, address_text(&from))
+			if front {
+				tab_show(number)
+			}
 		}
 		return
 	}
@@ -532,6 +535,12 @@ g_has_selection: bool
 
 selection_clear :: proc "contextless" () {
 	g_has_selection = false
+}
+
+selection_all :: proc "contextless" () {
+	if count := len(page.outs(g_page)); count > 0 && !is_start() {
+		g_select_from, g_select_to, g_has_selection = {}, {count - 1, max(int)}, true
+	}
 }
 
 selection_ordered :: proc "contextless" () -> (from, to: Caret) {
