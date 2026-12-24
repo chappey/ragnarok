@@ -109,6 +109,12 @@ kernel_main :: proc "c" () -> ! {
 	}
 	log.line("INFO", "Cores running=", u64(thread.g_running), " of ", u64(len(interrupt.g_cores)))
 
+	if t, ok := arch.temperatures_read(); ok {
+		log.line("INFO", "Processor: ", u64(max(t.core, 0)), " C in the first core, ", u64(max(t.whole, 0)), " C at most, limit=", u64(t.limit), " C")
+	} else {
+		log.line("INFO", "Processor: does not tell its temperature")
+	}
+
 	block.g_system = g_image.partition
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
