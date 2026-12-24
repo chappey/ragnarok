@@ -6,7 +6,7 @@ The caller owns the text and all that points into it. Services 38
 */
 package ini
 
-import "lib:fmt"
+import "../fmt"
 
 BYTES_MOST :: 64 * 1024 // our choice: of a whole file
 
