@@ -6,17 +6,6 @@ package cipher
 import "base:intrinsics"
 import "../secret"
 
-// Intel SDM Vol. 1, 12.13 "Intel AES-NI Overview"
-@(private = "file", default_calling_convention = "none")
-foreign _ {
-	@(link_name = "llvm.x86.aesni.aesdec")
-	aesdec :: proc(state, round_key: Block) -> Block ---
-	@(link_name = "llvm.x86.aesni.aesdeclast")
-	aesdeclast :: proc(state, round_key: Block) -> Block ---
-	@(link_name = "llvm.x86.aesni.aesimc")
-	aesimc :: proc(round_key: Block) -> Block ---
-}
-
 CCM_DATA_MOST  :: 1 << 16 - 1 // what a length of 2 bytes can say
 CCM_EXTRA_MOST :: 32 // our choice: Wi-Fi has at most 30
 
@@ -135,22 +124,4 @@ key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) 
 	copy(data, data[8:])
 	secret.wipe_bytes(data[n * 8:])
 	return data[:n * 8], true
-}
-
-// The round keys of the equivalent inverse cipher. FIPS 197, 5.3.5
-@(private = "file", enable_target_feature = "aes")
-key_inverse :: proc "contextless" (k: ^Key, rounds: ^[ROUND_KEYS_MOST]Block) {
-	rounds[0], rounds[k.last] = k.rounds[k.last], k.rounds[0]
-	for i in 1 ..< k.last {
-		rounds[i] = aesimc(k.rounds[k.last - i])
-	}
-}
-
-@(private = "file", enable_target_feature = "aes")
-aes_decrypt :: proc "contextless" (rounds: ^[ROUND_KEYS_MOST]Block, last: int, block: Block) -> Block {
-	x := block ~ rounds[0]
-	for i in 1 ..< last {
-		x = aesdec(x, rounds[i])
-	}
-	return aesdeclast(x, rounds[last])
 }

@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 // AES-GCM and ChaCha20-Poly1305, in place, with a 16 byte tag. The caller owns the key.
 // Services 12
 package cipher

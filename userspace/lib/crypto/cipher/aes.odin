@@ -1,4 +1,4 @@
-// AES-128 and AES-256 encryption with the processor's AES instructions, which use no tables. Services 12.2
+// AES-128 and AES-256 with the processor's AES instructions, which use no tables. Services 12.2
 package cipher
 
 import "base:intrinsics"
@@ -12,6 +12,12 @@ foreign _ {
 	aesenc :: proc(state, round_key: Block) -> Block ---
 	@(link_name = "llvm.x86.aesni.aesenclast")
 	aesenclast :: proc(state, round_key: Block) -> Block ---
+	@(link_name = "llvm.x86.aesni.aesdec")
+	aesdec :: proc(state, round_key: Block) -> Block ---
+	@(link_name = "llvm.x86.aesni.aesdeclast")
+	aesdeclast :: proc(state, round_key: Block) -> Block ---
+	@(link_name = "llvm.x86.aesni.aesimc")
+	aesimc :: proc(round_key: Block) -> Block ---
 }
 
 ROUND_KEYS_MOST :: 15 // of AES-256: 14 rounds, and one before them. FIPS 197, 5
@@ -59,4 +65,22 @@ aes_encrypt :: proc "contextless" (k: ^Key, blocks: ^[$N]Block) {
 	for &block in blocks {
 		block = aesenclast(block, k.rounds[k.last])
 	}
+}
+
+// The round keys of the equivalent inverse cipher. FIPS 197, 5.3.5
+@(private, enable_target_feature = "aes")
+key_inverse :: proc "contextless" (k: ^Key, rounds: ^[ROUND_KEYS_MOST]Block) {
+	rounds[0], rounds[k.last] = k.rounds[k.last], k.rounds[0]
+	for i in 1 ..< k.last {
+		rounds[i] = aesimc(k.rounds[k.last - i])
+	}
+}
+
+@(private, enable_target_feature = "aes")
+aes_decrypt :: proc "contextless" (rounds: ^[ROUND_KEYS_MOST]Block, last: int, block: Block) -> Block {
+	x := block ~ rounds[0]
+	for i in 1 ..< last {
+		x = aesdec(x, rounds[i])
+	}
+	return aesdeclast(x, rounds[last])
 }

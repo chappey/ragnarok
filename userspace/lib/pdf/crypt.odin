@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "base:intrinsics"
+import "lib:crypto/cipher"
 import "lib:dsa"
 
 /*
@@ -251,10 +252,10 @@ string_open :: proc "contextless" (d: ^Document, v: Value) -> Value {
 		if len(bytes) < 32 {
 			return {kind = .Bytes}
 		}
-		a: Aes
-		aes_begin(&a, &key, bytes[:16])
+		c: cipher.Cbc // 7.6.2
+		cipher.cbc_begin(&c, key[:], bytes[:16])
 		bytes = bytes[16:len(bytes) &~ 15]
-		aes_apply(&a, bytes, bytes)
+		cipher.cbc_open(&c, bytes, bytes)
 		bytes = bytes[:padding_cut(bytes)]
 	}
 	return {kind = .Bytes, data = bytes}
@@ -293,7 +294,7 @@ Unseal :: struct {
 	bytes:  []u8, // what is left
 	is_aes: bool,
 	rc4:    Rc4,
-	aes:    Aes,
+	aes:    cipher.Cbc,
 	out:    [STAGE_BYTES]u8,
 }
 #assert(STAGE_BYTES % 16 == 0)
@@ -311,7 +312,7 @@ unseal_add :: proc "contextless" (d: ^Document, s: ^Stream, owner: Object_Id, me
 	} else if len(bytes) < 32 {
 		stage.bytes = nil
 	} else {
-		aes_begin(&stage.aes, &key, bytes[:16])
+		cipher.cbc_begin(&stage.aes, key[:], bytes[:16])
 		stage.bytes = bytes[16:len(bytes) &~ 15] // blocks are whole, whatever the file says
 	}
 	s.source = {unseal_next, stage}
@@ -326,7 +327,7 @@ unseal_next :: proc "contextless" (user_ptr: rawptr) -> []u8 {
 		return nil
 	}
 	if u.is_aes {
-		aes_apply(&u.aes, u.bytes[:count], u.out[:count])
+		cipher.cbc_open(&u.aes, u.bytes[:count], u.out[:count])
 	} else {
 		rc4_apply(&u.rc4, u.bytes[:count], u.out[:count])
 	}
@@ -443,68 +444,4 @@ rc4_apply :: proc "contextless" (r: ^Rc4, from, into: []u8) {
 		into[n] = c ~ r.table[a + b]
 	}
 	r.i, r.j = i, j
-}
-
-// -- AES-128 in CBC mode, as 7.6.2 has it. lib:crypto has none, as no protocol here wants it --
-
-@(private)
-Block :: #simd[2]u64
-
-// Intel SDM Vol. 1, 12.13 "Intel AES-NI Overview"
-@(private = "file", default_calling_convention = "none")
-foreign _ {
-	@(link_name = "llvm.x86.aesni.aesenclast")
-	aesenclast :: proc(state, round_key: Block) -> Block ---
-	@(link_name = "llvm.x86.aesni.aesdec")
-	aesdec :: proc(state, round_key: Block) -> Block ---
-	@(link_name = "llvm.x86.aesni.aesdeclast")
-	aesdeclast :: proc(state, round_key: Block) -> Block ---
-	@(link_name = "llvm.x86.aesni.aesimc")
-	aesimc :: proc(round_key: Block) -> Block ---
-}
-
-@(private)
-Aes :: struct {
-	rounds: [11]Block, // of the equivalent inverse cipher. FIPS 197, 5.3.5
-	before: Block, // what the next block is mixed with
-}
-
-@(private, enable_target_feature = "aes")
-aes_begin :: proc "contextless" (a: ^Aes, key: ^[16]u8, first: []u8) {
-	// FIPS 197, 5.2 "KeyExpansion()", with words as the bytes lie in memory
-	w: [44]u32
-	first_words := transmute([4]u32)key^
-	copy(w[:], first_words[:])
-	constant := u32(1)
-	for i in 4 ..< len(w) {
-		t := w[i - 1]
-		if i % 4 == 0 {
-			t = t >> 8 | t << 24
-			// AESENCLAST does SubWord. With four equal columns its ShiftRows changes nothing.
-			columns, added := [4]u32{t, t, t, t}, [4]u32{constant, 0, 0, 0}
-			t = (transmute([4]u32)aesenclast(transmute(Block)columns, transmute(Block)added))[0]
-			constant = (constant << 1 ~ (constant >> 7) * 0x1B) & 0xFF
-		}
-		w[i] = w[i - 4] ~ t
-	}
-	keys := transmute([11]Block)w
-	a.rounds[0], a.rounds[10] = keys[10], keys[0]
-	for i in 1 ..< 10 {
-		a.rounds[i] = aesimc(keys[10 - i])
-	}
-	a.before = intrinsics.unaligned_load((^Block)(raw_data(first)))
-}
-
-// Whole blocks only. Both can be the same bytes.
-@(private, enable_target_feature = "aes")
-aes_apply :: proc "contextless" (a: ^Aes, from, into: []u8) {
-	for at := 0; at < len(from); at += 16 {
-		given := intrinsics.unaligned_load((^Block)(&from[at]))
-		x := given ~ a.rounds[0]
-		for round in a.rounds[1:10] {
-			x = aesdec(x, round)
-		}
-		intrinsics.unaligned_store((^Block)(&into[at]), aesdeclast(x, a.rounds[10]) ~ a.before)
-		a.before = given
-	}
 }
