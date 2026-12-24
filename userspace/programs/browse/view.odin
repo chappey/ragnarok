@@ -11,6 +11,8 @@ import "lib:ui"
 
 SCROLL_BAR :: 10 // our choice
 OPTIONS_IN_SIGHT :: 12 // our choice
+@(private = "file")
+HOST_MOST :: 64 // our choice: bytes of a host that is loading. Its end says whose it is
 
 g_ui: ui.Context
 g_view: draw.Rect // of the page
@@ -267,6 +269,10 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		text = ui.phrase_text(&p)
 	} else if count := loading_count(); count > 0 {
 		ui.phrase_add(&p, "Loading ")
+		if resource_of(t.pending) != nil { // the address above is still that of the page on show
+			host := address_host(address_text(&t.address))
+			ui.phrase_add(&p, host if len(host) <= HOST_MOST else "…", host[len(host) - HOST_MOST:] if len(host) > HOST_MOST else "", "  ")
+		}
 		if r := resource_of(t.pending); r != nil && r.count > 0 {
 			ui.phrase_number(&p, u64(r.count / 1024))
 			ui.phrase_add(&p, " KiB")

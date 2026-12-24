@@ -245,8 +245,15 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 	over := draw.contains(field, c.pointer)
 	size := sign_size(c)
 	e := entry()
+	/*
+	What names a site here has sent the page below. Until an answer is there the page before it stays on show, and could
+	pass for the site that it leads to, so its own address stays as well. Only with no page of a site on show is it the
+	address that was asked for, and then it says so.
+	*/
+	has_page := e != nil && resource_of(e.key) != nil
+	is_coming := !has_page && resource_of(t.pending) != nil
 	text := ""
-	if resource_of(t.pending) != nil {
+	if is_coming {
 		text = address_text(&t.address)
 	} else if e != nil {
 		text = address_text(&e.address)
@@ -257,8 +264,8 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 	draw.rounded_box(c.surface, field, field.h / 2, 1, theme.BG, theme.ACCENT if typing else theme.BORDER_HI if over else theme.BORDER)
 	inside := draw.Rect{field.x + theme.GAP_OUT + 2, field.y, field.w - theme.GAP_OUT - 4, field.h}
 
-	if !is_start {
-		_, is_kept := bookmark_find(address_text(&e.address) if e != nil else "")
+	if !is_start && !is_coming {
+		_, is_kept := bookmark_find(text)
 		draw.split_right(&inside, theme.GAP_IN)
 		star := draw.inset(draw.split_right(&inside, field.h), 2)
 		if pill_button(c, star, "Remove the bookmark (Ctrl+D)" if is_kept else "Keep this page (Ctrl+D)", false) {
@@ -278,7 +285,11 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 	draw.split_left(&inside, theme.PADDING)
 	switch {
 	case typing || is_start: draw.icon(c.surface, inset_square(mark, size - 2), .Search, theme.MUTED_HI)
-	case text == LOCAL:      draw.icon(c.surface, inset_square(mark, size), .Folder, theme.MUTED_HI)
+	case is_coming:
+		sign_draw(c.surface, mark, .Reload, size, theme.ACCENT)
+		ui.label_next(c, &inside, "Loading  ", theme.MUTED_HI)
+	case text == LOCAL: draw.icon(c.surface, inset_square(mark, size), .Folder, theme.MUTED_HI)
+	case !has_page:     sign_draw(c.surface, mark, .Code, size, theme.MUTED_HI) // nobody has sent what is there
 	case fmt.starts_fold(text, "https://"): sign_draw(c.surface, mark, .Lock, size, theme.MUTED_HI)
 	case fmt.starts_fold(text, "http://"): // whoever is on the way can read and change it
 		sign_draw(c.surface, mark, .Shield, size, theme.WARN)
@@ -288,6 +299,7 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 	switch {
 	case typing:   typing_draw(c, inside, &g_bar)
 	case is_start: ui.label(c, inside, "Search, or type an address", theme.MUTED)
+	case is_coming, !has_page && is_web(text): ui.label(c, inside, text, theme.MUTED_HI)
 	case text == LOCAL:
 		path: [ipc.PATH_BYTES_MOST + 8]u8
 		ui.label(c, inside, app.folder_path(g_local, path[:]), theme.FG)
