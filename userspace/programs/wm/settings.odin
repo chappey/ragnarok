@@ -57,7 +57,9 @@ settings_look :: proc "contextless" (now: u64) {
 		g_settings_step = .Idle
 		size := intrinsics.volatile_load(&f.channel.size)
 		#partial switch ipc.fs_end(f) {
-		case .Not_Found: settings_apply(settings.DEFAULT)
+		case .Not_Found:
+			settings_apply(settings.DEFAULT)
+			lock_read("")
 		case .None:
 			if f.channel.is_directory || size > ini.BYTES_MOST {
 				return
@@ -73,7 +75,9 @@ settings_look :: proc "contextless" (now: u64) {
 		count := int(min(intrinsics.volatile_load(&f.channel.count), ipc.FILE_BYTES))
 		if ipc.fs_end(f) == .None && count == g_settings_size {
 			@(static) text: [ini.BYTES_MOST]u8 // our copy, as the service can still write there
-			settings_apply(settings.read(string(text[:copy(text[:], f.channel.data.bytes[:count])])))
+			copy(text[:], f.channel.data.bytes[:count])
+			settings_apply(settings.read(string(text[:count])))
+			lock_read(string(text[:count]))
 		}
 	}
 }

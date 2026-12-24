@@ -89,6 +89,7 @@ image_make :: proc "contextless" () {
 pointer_wanted :: proc "contextless" () -> Pointer {
 	sides := g_drag.sides
 	switch {
+	case g_lock.on:          return .Arrow
 	case g_snip != .Off:     return .Cross
 	case g_carry.from != 0:  return .Fist
 	case g_drag.window >= 0: // as below

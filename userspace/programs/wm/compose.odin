@@ -12,6 +12,10 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
+	if g_lock.on {
+		compose_rows(r)
+		return
+	}
 	c := draw.intersect(g_corner_rect, r)
 	if draw.is_empty(c) {
 		compose_part(r)
@@ -94,6 +98,10 @@ compose_window :: proc "contextless" (r: Rect) -> bool {
 
 // Draws what is in the clip of a surface as large as the screen, all but the pointer.
 screen_draw :: proc "contextless" (to: draw.Surface) {
+	if g_lock.on {
+		lock_draw(to)
+		return
+	}
 	wallpaper_draw(to)
 	bar_show(to)
 	for m in g_monitors[:g_monitor_count] { // all of the tiles first, as what floats can reach over to the next one
@@ -134,6 +142,9 @@ tiles_draw :: proc "contextless" (to: draw.Surface, workspace: int) {
 // Those of the workspaces, or of the one that is above them.
 floats_draw :: proc "contextless" (to: draw.Surface, above: bool) {
 	for w in g_stack[:g_stack_count] {
+		if w == g_drag.window && (g_where[w] >= WORKSPACES) == above {
+			snap_draw(to)
+		}
 		if (g_where[w] >= WORKSPACES) == above && !draw.is_empty(g_rect[w]) {
 			shadow_draw(to, draw.inset(g_rect[w], -BORDER))
 			window_draw(to, w)
@@ -142,9 +153,6 @@ floats_draw :: proc "contextless" (to: draw.Surface, above: bool) {
 }
 
 // How round the picture of a window is.
-		if w == g_drag.window && (g_where[w] >= WORKSPACES) == above {
-			snap_draw(to)
-		}
 window_radius :: proc "contextless" (w: int) -> int {
 	return theme.RADIUS_HIGH - BORDER if w == g_overlay || g_full[g_where[w]] != .Fullscreen else 0
 }

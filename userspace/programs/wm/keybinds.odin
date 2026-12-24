@@ -43,6 +43,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 	event := event
 	#partial switch event.kind {
 	case .Key:
+		if g_lock.on { // nothing gets past it, and no keybind works
+			lock_key(keys.take(&g_typing, event.code, event.down, ipc.now_us()))
+			return
+		}
 		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
 			g_repeat_us = 0
 		} else if !event.down && event.code == g_repeat_key {
@@ -82,7 +86,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		send(key_window(), event)
-	case .Pad, .Stick: send(key_window(), event)
+	case .Pad, .Stick:
+		if !g_lock.on {
+			send(key_window(), event)
+		}
 	case .Motion, .Point:
 		if event.kind == .Motion {
 			event.x, event.y = mouse_scale(event.x, event.y)
@@ -94,6 +101,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		pointer_move({g_pointer.x + int(event.x), g_pointer.y + int(event.y)})
+		if g_lock.on {
+			lock_pointer(event)
+			return
+		}
 		if g_snip != .Off {
 			snip_move()
 			return
@@ -124,6 +135,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		send_pointer(event)
 	case .Button:
 		g_held = max(g_held + (1 if event.down else -1), 0)
+		if g_lock.on {
+			lock_pointer(event)
+			return
+		}
 		if g_snip != .Off {
 			snip_button(event)
 			return
@@ -156,6 +171,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if corner_button(event) {
 			return
 		}
+		if w, sides := edge_at(g_pointer); w >= 0 && event.down && event.code == 1 && g_held == 1 {
+			drag_begin(w, event.code, sides)
+			return
+		}
 		if at := window_at(g_pointer); event.down && at >= 0 && g_floats[at] && g_overlay < 0 {
 			if g_typing.modifiers & SUPER != 0 {
 				if g_full[g_where[at]] == .None {
@@ -171,16 +190,12 @@ handle :: proc "contextless" (event: ipc.Event) {
 				return
 			}
 			if w := key_window(); w >= 0 && w == window_at(g_pointer) && g_typing.modifiers & SUPER == 0 {
-		if w, sides := edge_at(g_pointer); w >= 0 && event.down && event.code == 1 && g_held == 1 {
-			drag_begin(w, event.code, sides)
-			return
-		}
 				g_engaged = w
 			}
 		}
 		send_pointer(event)
 	case .Wheel:
-		if g_snip != .Off {
+		if g_snip != .Off || g_lock.on {
 			return
 		}
 		if part, _ := part_at(g_pointer); part == .Volume && captor() < 0 && (g_menu == .None || g_menu == .Sound) {
@@ -198,8 +213,12 @@ keys_repeat :: proc "contextless" (now: u64) {
 		handle_keybind(g_repeat_key)
 		g_repeat_us = now + 40_000 // our choice
 	}
-	if key := keys.take_repeat(&g_typing, now); key != 0 && g_menu != .None {
-		menu_key(key)
+	if key := keys.take_repeat(&g_typing, now); key != 0 {
+		if g_lock.on {
+			lock_key(key)
+		} else if g_menu != .None {
+			menu_key(key)
+		}
 	}
 }
 
@@ -255,7 +274,11 @@ handle_keybind :: proc "contextless" (key: u8) {
 			}
 		}
 	case KEY_H, KEY_J, KEY_K, KEY_L:
-		direction_handle(key, w, shift, control)
+		if key == KEY_L && g_typing.modifiers & ALT != 0 {
+			lock_begin()
+		} else {
+			direction_handle(key, w, shift, control)
+		}
 	case KEY_1 ..< KEY_1 + WORKSPACES:
 		workspace := int(key - KEY_1)
 		if !shift {

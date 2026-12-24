@@ -40,7 +40,7 @@ carry_look :: proc "contextless" (w: ^Window, i: int) {
 		return
 	}
 	w.drags = drags
-	if i != key_window() || g_held == 0 || g_carry.from != 0 || g_drag.window >= 0 || g_menu != .None || g_snip != .Off {
+	if g_lock.on || i != key_window() || g_held == 0 || g_carry.from != 0 || g_drag.window >= 0 || g_menu != .None || g_snip != .Off {
 		return
 	}
 	d, c := &w.shared.drag, &g_carry

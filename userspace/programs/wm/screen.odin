@@ -41,6 +41,7 @@ screen_follow :: proc "contextless" () {
 	toasts_fit()
 	snip_end()
 	arrange()
+	lock_fit()
 }
 
 dirty_add :: proc "contextless" (part: Rect) {

@@ -27,6 +27,12 @@ g_snip_rect: Rect // what is chosen, empty before that
 g_snip_label: Rect
 
 snip_begin :: proc "contextless" (records := false) {
+	if g_lock.on {
+		if records {
+			capture_picked({})
+		}
+		return
+	}
 	snip_end()
 	focus_leave()
 	g_snip_records = records

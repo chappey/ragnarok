@@ -93,6 +93,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		wifi_look(now)
 		mixer_look(now)
 		month_look()
+		lock_look(now)
 		pointer_look()
 		bars_look()
 		screen_show()
@@ -402,6 +403,7 @@ requests_send :: proc "contextless" () {
 	copy(g_requests[:], g_requests[1:])
 	launcher_know()
 	drop_know()
+	font_know()
 	ipc.g_start.request.id = r.id
 	if r.op == .Drop {
 		drop_ask()
@@ -415,6 +417,9 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Wallpapers {
 		ipc.run_add("wallpapers")
+	}
+	if r.op == .Font {
+		font_sent()
 	}
 	if !draw.is_empty(r.part) {
 		for side in ([4]int{r.part.x, r.part.y, r.part.w, r.part.h}) {
@@ -483,6 +488,7 @@ launcher_response :: proc "contextless" (text: string) {
 	switch word {
 	case "restart":  request_add({op = .Reboot})
 	case "poweroff": request_add({op = .Halt})
+	case "lock":     lock_begin()
 	case "screenshot": app_open(.Screenshot)
 	case "snip":       snip_begin()
 	case "wallpaper":  app_open(.Wallpapers)
@@ -649,7 +655,7 @@ focus_leave :: proc "contextless" () {
 }
 
 focus_enter :: proc "contextless" () {
-	if g_menu != .None || g_snip != .Off { // that has the keys until it ends
+	if g_menu != .None || g_snip != .Off || g_lock.on { // that has the keys until it ends
 		return
 	}
 	send(key_window(), {kind = .Focus})

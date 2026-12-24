@@ -63,13 +63,14 @@ g_keybinds := [?]string{
 	"Super+[ ]              the next one to a side",
 	"Super+Shift+V          clipboard",
 	"Super+N                notices (Shift: do not disturb)",
-	"Super+Escape           power",
+	"Super+Alt+L            lock the screen",
+	"Super+Escape           lock, restart or switch off",
 	"Super+/                this list",
 	"Super+Shift+/          the guide in the corner, or away",
 }
 
 @(rodata)
-g_power := [2]string{"Restart", "Power off"}
+g_power := [3]string{"Lock", "Restart", "Power off"}
 
 menu_fit :: proc "contextless" () {
 	menu_close()
@@ -116,8 +117,8 @@ menu_show :: proc "contextless" (menu: Menu) {
 		ipc.buffer_fit(&g_menu_buffer, menu_width() * h)
 		y := room.y + room.h - h if g_settings.bar_bottom else room.y
 		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), y, menu_width(), h}
-	}
 		toasts_fit()
+	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	#partial switch menu {
 	case .Sound: mixer_open()
@@ -139,8 +140,8 @@ popover_place :: proc "contextless" (part: Part, width, height: int) {
 	}
 	g_menu_ui.pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}
 	ipc.buffer_fit(&g_menu_buffer, w * h)
-}
 	toasts_fit()
+}
 
 popover_begin :: proc "contextless" (c: ^ui.Context) -> Rect {
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
@@ -160,8 +161,8 @@ menu_close :: proc "contextless" () {
 	if g_menu != .None {
 		g_menu = .None
 		card_dirty(g_menu_rect)
-		focus_enter()
 		toasts_fit()
+		focus_enter()
 	}
 }
 
@@ -230,7 +231,12 @@ menu_choose :: proc "contextless" () {
 	menu, at := g_menu, g_menu_list.picked
 	menu_close()
 	#partial switch menu {
-	case .Power:     request_add({op = .Reboot if at == 0 else .Halt})
+	case .Power:
+		switch at {
+		case 0: lock_begin()
+		case 1: request_add({op = .Reboot})
+		case 2: request_add({op = .Halt})
+		}
 	case .Clipboard: clip_paste(at)
 	case .Notes:
 		if at < g_told_count {
