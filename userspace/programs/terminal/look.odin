@@ -22,6 +22,7 @@ g_link_from, g_link_to: u64 // what a click would open, under the pointer
 
 find_open :: proc "contextless" () {
 	if !g_lent.on {
+		g_recall.on = false
 		g_find.on, g_find.typing, g_changed = true, true, true
 		find_go(older = true, stays = true, from = g_end)
 	}
@@ -34,9 +35,15 @@ find_key :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case keys.ESCAPE, keys.CONTROL | 'c', keys.CONTROL | 'g':
 		f.on = false
+		if g_mark.on {
+			mark_go(g_mark.at)
+		}
 		return
 	case keys.ENTER:
 		f.typing = false
+		if g_mark.on {
+			mark_go(f.at if f.matches > 0 else g_mark.at)
+		}
 		return
 	case keys.UP, keys.SHIFT | keys.ENTER:
 		find_go(older = true)
@@ -50,6 +57,7 @@ find_key :: proc "contextless" (key: keys.Key) {
 		case 'n': find_go(older = true)
 		case 'N': find_go(older = false)
 		case '/': f.typing = true
+		case 'v': mark_open()
 		case 'q': f.on = false
 		}
 		return
@@ -114,58 +122,65 @@ find_go :: proc "contextless" (older: bool, stays := false, from: u64 = 0) {
 		f.at, f.number = (newer_at if newer_number > 0 else first), max(newer_number, 1)
 	}
 	// Up to the middle of the window
-	below := 0
-	for number := g_line_count - 1; ; number -= 1 {
-		if g_lines[number % LINES] <= f.at {
-			below += rows_of(number) - int(f.at - g_lines[number % LINES]) / g_grid.columns
-			break
-		}
-		below += rows_of(number)
-	}
-	g_above = max(below - g_grid.rows / 2, 0)
+	g_above = max(rows_below(f.at) + 1 - g_grid.rows / 2, 0)
 	g_changed = true
 }
 
 // The last row says what is looked for.
 find_draw :: proc "contextless" () {
 	f := &g_find
-	if !f.on {
-		return
-	}
-	row := g_grid.wanted[(g_grid.rows - 1) * g_grid.columns:][:g_grid.columns]
-	for &cell, i in row {
-		cell = {character = ' ', color = theme.FG, ground = theme.SURFACE}
-		g_places[(g_grid.rows - 1) * g_grid.columns + i] = g_end
-	}
-	put :: proc "contextless" (at: ^int, text: string, color: u32) {
-		row := g_grid.wanted[(g_grid.rows - 1) * g_grid.columns:][:g_grid.columns]
-		for i in 0 ..< min(len(text), len(row) - at^) {
-			row[at^].character, row[at^].color = rune(text[i]), color
-			at^ += 1
-		}
-	}
+	y := g_grid.rows - 1
+	bar_begin(y, theme.SURFACE)
 	at := 1
-	put(&at, "Find ", theme.ACCENT)
+	bar_put(y, &at, "Find ", theme.ACCENT)
 	for c in f.text[:f.count] {
-		if at < len(row) {
-			row[at].character, row[at].color = c, theme.FG_HI
+		if at < g_grid.columns {
+			cell := &g_grid.wanted[y * g_grid.columns + at]
+			cell.character, cell.color = c, theme.FG_HI
 			at += 1
 		}
 	}
-	if f.typing && at < len(row) {
-		row[at].cursor, row[at].color = .Block, theme.FG_HI
+	if f.typing {
+		bar_cursor(y, at)
 	}
 	at += 2
 	text: [64]u8
 	if f.matches > 0 {
-		put(&at, fmt.bprintf(text[:], "%i of %i", f.number, f.matches), theme.FG)
+		bar_put(y, &at, fmt.bprintf(text[:], "%i of %i", f.number, f.matches), theme.FG)
 	} else if f.count > 0 {
-		put(&at, "nothing", theme.WARN)
+		bar_put(y, &at, "nothing", theme.WARN)
 	}
 	at += 2
-	put(&at, "Enter, then n older, N newer  Esc" if f.typing else "n older  N newer  / other  Esc", theme.MUTED_HI)
+	bar_put(y, &at, "Enter, then n older, N newer  Esc" if f.typing else "n older  N newer  v select  / other  Esc", theme.MUTED_HI)
 }
 
+// -- Rows that stand over what was printed --
+
+bar_begin :: proc "contextless" (y: int, ground: u32) {
+	for &cell, i in g_grid.wanted[y * g_grid.columns:][:g_grid.columns] {
+		cell = {character = ' ', color = theme.FG, ground = ground}
+		g_places[y * g_grid.columns + i] = g_end
+	}
+}
+
+// Writes ASCII from a column on, which moves along, and cuts it off at the edge.
+bar_put :: proc "contextless" (y: int, at: ^int, text: string, color: u32) {
+	for i in 0 ..< len(text) {
+		if at^ >= g_grid.columns {
+			return
+		}
+		cell := &g_grid.wanted[y * g_grid.columns + at^]
+		cell.character, cell.color = rune(text[i]), color
+		at^ += 1
+	}
+}
+
+bar_cursor :: proc "contextless" (y, at: int) {
+	if at < g_grid.columns {
+		cell := &g_grid.wanted[y * g_grid.columns + at]
+		cell.cursor, cell.color = .Block, theme.FG_HI
+	}
+}
 // -- Links --
 
 // The address or path around a character. One with a space in it cannot be told from two words.

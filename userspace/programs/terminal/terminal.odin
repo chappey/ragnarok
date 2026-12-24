@@ -58,6 +58,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		headless_run()
 	}
 	folder_start()
+	if ipc.g_window != nil {
+		history_open()
+	}
 	for {
 		if g_notice_count > 0 {
 			out_color(.Error)
@@ -73,6 +76,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			g_pending_count = 0
 		}
 		if result == .Done {
+			if !g_private {
+				history_note(line.text(&g_line))
+			}
 			g_busy = true
 			typed_run(line.text(&g_line))
 			g_busy = false
@@ -103,7 +109,26 @@ prompt :: proc "contextless" () {
 line_read :: proc "contextless" () -> line.Result {
 	for {
 		key := key_next()
+		if g_recall.on {
+			key = recall_key(key)
+			if key == 0 {
+				line.draw(&g_line, out_putc)
+				continue
+			}
+		} else if key == keys.CONTROL | 'r' && ipc.g_window != nil {
+			recall_open()
+			continue
+		}
+		place, lines := g_line.lines % len(g_line.history), g_line.lines
+		replaced := g_line.history[place]
 		result := line.edit(&g_line, key)
+		if result == .Done {
+			// A line that begins with a space is not kept, and neither is what goes on from there.
+			g_private = (g_line.count > 0 && g_line.bytes[0] == ' ') || (g_pending_count > 0 && g_private)
+			if g_private {
+				g_line.history[place], g_line.lines = replaced, lines
+			}
+		}
 		if result == .Clear {
 			screen_clear()
 			prompt()
@@ -138,8 +163,10 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 	}
 	screen_draw()
 	until := deadline_us
-	if again := g_typing.repeat_us; again != 0 && (until == 0 || again < until) {
-		until = again
+	for due in ([2]u64{g_typing.repeat_us, drag_due()}) {
+		if due != 0 && (until == 0 || due < until) {
+			until = due
+		}
 	}
 	ipc.wake_wait(until)
 	collect()
@@ -158,6 +185,7 @@ collect :: proc "contextless" () {
 		if again := g_typing.repeat_us; again != 0 && ipc.now_us() >= again {
 			key_add(keys.take_repeat(&g_typing, ipc.now_us()))
 		}
+		drag_step()
 	}
 	if s := g_serial; s != nil {
 		read := s.typed_read.count
@@ -171,8 +199,13 @@ collect :: proc "contextless" () {
 }
 
 key_add :: proc "contextless" (key: keys.Key) {
+	looks := !g_lent.on && (g_find.on || g_mark.on)
 	switch key {
-	case keys.PAGE_UP, keys.PAGE_DOWN: return // nothing to do on one line
+	case 0: return
+	case keys.PAGE_UP, keys.PAGE_DOWN:
+		if !looks && !g_recall.on { // nothing to do on one line
+			return
+		}
 	case keys.SHIFT | keys.PAGE_UP: // back, and all but one row further each time
 		screen_scroll(g_grid.rows - 1)
 		return
@@ -180,11 +213,15 @@ key_add :: proc "contextless" (key: keys.Key) {
 		screen_scroll(1 - g_grid.rows)
 		return
 	}
-	if g_find.on && key != 0 && !g_lent.on {
+	if looks && g_find.on && (g_find.typing || !g_mark.on) {
 		find_key(key)
 		return
 	}
-	if key != 0 && g_above > 0 {
+	if looks {
+		mark_key(key)
+		return
+	}
+	if g_above > 0 {
 		screen_scroll(-g_above) // back to where typing shows
 	}
 	if g_lent.on {
@@ -194,7 +231,7 @@ key_add :: proc "contextless" (key: keys.Key) {
 	if key == keys.CONTROL | 'c' && g_busy {
 		g_cancelled = true
 		g_key_count = 0
-	} else if key != 0 && g_key_count < len(g_keys) {
+	} else if g_key_count < len(g_keys) {
 		g_keys[g_key_count] = key
 		g_key_count += 1
 	}
@@ -254,11 +291,17 @@ handle :: proc "contextless" (event: ipc.Event) {
 			find_open()
 			return
 		}
+		if key == keys.CONTROL | 'm' && g_typing.modifiers & keys.SHIFT_BITS != 0 && !g_lent.on {
+			mark_open()
+			return
+		}
 		key_add(key)
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)
-	case .Close: ipc.exit()
+	case .Close:
+		history_sync() // if something still waits
+		ipc.exit()
 	case .Drop:
 		for m in ipc.message_pop() {
 			message(m)
@@ -281,7 +324,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 	case .Motion: screen_drag(event, g_dragging)
 	case .Wheel:
-		if !lent_wheel(int(event.y)) {
+		if g_recall.on {
+			g_recall.picked = clamp(g_recall.picked + int(event.y), 0, max(g_recall.fitting - 1, 0))
+			g_changed = true
+		} else if !lent_wheel(int(event.y)) {
 			screen_scroll(3 * int(event.y))
 		}
 	}

@@ -45,9 +45,6 @@ g_ink: Ink
 g_above: int // rows that the view is scrolled up
 g_changed := true
 g_places: [font.CELLS_MOST]u64 // the glyph in each cell
-g_dragging: bool
-g_drag_from, g_drag_to: u64 // the selection, both within it; none if g_selected is false
-g_selected: bool
 
 g_out: proc "contextless" (data: []u8) // where commands print instead: into a pipe or a file
 g_result_put: proc "contextless" (data: []u8) // where they do if nothing else is said; nil: to the screen
@@ -183,7 +180,7 @@ show_glyph :: proc "contextless" (c: rune) {
 		g_line_count += 1
 	}
 	// Whoever looks at what was before goes on seeing the same rows.
-	if g_above > 0 && more && (g_end - g_lines[(g_line_count - 1) % LINES]) % u64(g_grid.columns) == 0 {
+	if (g_above > 0 || (g_mark.on && !g_lent.on)) && more && (g_end - g_lines[(g_line_count - 1) % LINES]) % u64(g_grid.columns) == 0 {
 		g_above += 1
 	}
 }
@@ -267,8 +264,14 @@ screen_draw :: proc "contextless" () {
 	if g_lent.on {
 		lent_draw()
 	} else {
+		mark_keep()
 		g_above, _ = lines_draw(g_grid.rows, g_above)
-		find_draw()
+		if g_find.on && (g_find.typing || !g_mark.on) {
+			find_draw()
+		} else {
+			mark_draw()
+		}
+		recall_draw()
 	}
 	top, bottom := font.grid_show(&g_grid, target)
 	if new {
@@ -286,7 +289,7 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 	// Goes up from the end until the rows are full. The first rows of that line may be above the view, and `row` is
 	// negative then.
 	oldest := line_first()
-	least := oldest if above > 0 || g_lent.on else max(oldest, g_top_line)
+	least := oldest if above > 0 || g_lent.on || g_find.on || g_mark.on else max(oldest, g_top_line)
 	number := g_line_count - 1
 	count = rows_of(number)
 	for count < rows + above && number > least {
@@ -308,7 +311,8 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 			if find_fits(at) && (found <= 0 || at == g_find.at) {
 				found, is_shown = g_find.count, at == g_find.at
 			}
-			if y < 0 || y >= rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count) {
+			is_marked := g_mark.on && !g_lent.on && at == g_mark.at
+			if y < 0 || y >= rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count && !is_marked) {
 				continue
 			}
 			i := y * g_grid.columns + x
@@ -326,68 +330,19 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 				cell.ground = theme.SELECTED
 			}
 			if found > 0 {
-				cell.ground = theme.ACCENT if is_shown else theme.SELECTED
+				cell.ground = theme.ACCENT if is_shown else theme.FOUND
 				cell.color = theme.ON_ACCENT if is_shown else theme.FG_HI
 			}
-			if at == g_at && number + 1 == g_line_count && !g_busy {
+			if g_mark.on && !g_lent.on {
+				if is_marked {
+					cell.cursor, cell.color = .Block, theme.WARN
+					g_mark.row = y
+				}
+			} else if at == g_at && number + 1 == g_line_count && !g_busy {
 				cell.cursor, cell.color = .Block, theme.FG_HI
 			}
 		}
 		row += rows_of(number)
 	}
 	return
-}
-
-selection :: proc "contextless" () -> (from, to: u64) {
-	return min(g_drag_from, g_drag_to), max(g_drag_from, g_drag_to)
-}
-
-// Selects with the left button, and copies that once it is let go.
-screen_drag :: proc "contextless" (event: ipc.Event, down: bool) {
-	if g_grid.columns == 0 { // nothing is on show yet
-		return
-	}
-	was := g_dragging
-	g_dragging = down
-	x := clamp((int(event.x) - g_grid.padding) / g_grid.width, 0, g_grid.columns - 1)
-	y := clamp((int(event.y) - g_grid.padding) / g_grid.height, 0, g_grid.rows - 1)
-	link_look(g_places[y * g_grid.columns + x] if event.kind != .Blur else g_end)
-	if !was && !down {
-		return
-	}
-	if event.kind != .Blur {
-		at := g_places[y * g_grid.columns + x]
-		for left := x; left > 0 && at == g_end; left -= 1 { // behind the end of a line
-			at = g_places[y * g_grid.columns + left - 1]
-		}
-		if !was {
-			g_drag_from, g_selected = at, false
-		} else if at != g_drag_from {
-			g_selected = true
-		}
-		g_drag_to = at
-		g_changed = true
-	}
-	if was && !down && g_selected {
-		selection_copy()
-	} else if was && !down && event.kind == .Button {
-		link_open(g_places[y * g_grid.columns + x])
-	}
-}
-
-// Offers what is selected to the clipboard, as far as it is still remembered and has room.
-selection_copy :: proc "contextless" () {
-	@(static) bytes: [ipc.CLIP_BYTES_MOST]u8
-	count := 0
-	from, to := selection()
-	oldest := g_end - min(g_end, HISTORY)
-	for at in max(from, oldest) ..< min(to + 1, g_end) {
-		if count + 4 > len(bytes) {
-			break
-		}
-		character, length := fmt.utf8_put(g_glyphs[at % HISTORY].character)
-		count += copy(bytes[count:], character[:length])
-	}
-	count = lent_copy(from, to, bytes[:], count)
-	ipc.clip_copy(bytes[:count])
 }
