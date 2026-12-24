@@ -12,7 +12,7 @@ Icon :: enum u8 {
 	Paint, View, Read, Record,
 	Doom, Mines, Tetris, Solitaire, Chess,
 	Window, Folder, Text, Music, Archive,
-	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Restart, Power,
+	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Camera, Crop, Restart, Power,
 	Look, Equals, Command,
 }
 
@@ -52,6 +52,8 @@ g_shapes := [Icon]string {
 	.Contrast   = "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z M8 1.5v13 M8 5h5.5 M8 8h6.5 M8 11h5.5",
 	.Bar_Top    = "M1.5 2.5h13v11h-13z M1.5 5.5h13",
 	.Bar_Bottom = "M1.5 2.5h13v11h-13z M1.5 10.5h13",
+	.Camera     = "M1.5 4.5h3.5l1-2h4l1 2h3.5v9h-13z M10.5 8.8a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z",
+	.Crop       = "M4.5 1.5v10h10 M1.5 4.5h10v10",
 	.Restart    = "M13.5 8a5.5 5.5 0 1 1-1.8-4.1 M12 1.5v3h-3",
 	.Power      = "M8 1.5v6 M4.5 3.7a5.7 5.7 0 1 0 7 0",
 	.Look       = "M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0z M10.3 10.3l3.7 3.7",
