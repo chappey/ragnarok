@@ -74,6 +74,13 @@ column_at :: proc "contextless" (text: string, column: int) -> int {
 	return len(text)
 }
 
+// A label of which the characters from one to before another are selected, on a ground that says so.
+label_selected :: proc "contextless" (c: ^Context, r: draw.Rect, text: string, from, until: int, color := theme.FG) -> int {
+	x, end := r.x + columns(c, max(from, 0)), r.x + columns(c, min(until, text_columns(text)))
+	place := draw.Rect{x, r.y + (r.h - c.text.height) / 2, max(end - x, 0), c.text.height}
+	draw.rounded_rect(draw.clipped(c.surface, r), place, theme.GAP_IN / 2, theme.SELECTED)
+	return label(c, r, text, color)
+}
 // Takes the place of the text off the left of `r`, so that more can follow.
 label_next :: proc "contextless" (c: ^Context, r: ^draw.Rect, text: string, color := theme.FG) {
 	label(c, r^, text, color)
