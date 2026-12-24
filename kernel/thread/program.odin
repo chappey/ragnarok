@@ -77,6 +77,7 @@ Tlb_Request :: enum u32 {
 
 @(private)
 shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request) {
+	others := false
 	{
 		// A core that loads these tables later does so under the lock, and sees what has changed.
 		interrupts := arch.lock(&g_lock)
@@ -93,9 +94,13 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 			if u32(i) == self {
 				tlb_request_handle(&run)
 			} else {
+				others = true
 				arch.apic_interrupt(interrupt.g_cores[i], g_reschedule_vector)
 			}
 		}
+	}
+	if !others { // mostly, as a program has one thread. What other programs are up to is no reason to wait
+		return
 	}
 	for &run in g_runs {
 		for intrinsics.atomic_load_explicit(&run.request, .Acquire) != .None {
