@@ -9,7 +9,7 @@ import "../inflate"
 @(private)
 DATA_BYTES :: 32768 // our choice: in one IDAT
 
-// One picture that is being written. Some 165 KiB: a global, or memory of its own, and never on the stack.
+// One picture that is being written. Some 360 KiB: a global, or memory of its own, and never on the stack.
 Encoder :: struct {
 	write:       inflate.Write, // takes the next bytes of the file, valid until it returns. False ends the writing
 	user_ptr:    rawptr,
@@ -35,7 +35,7 @@ png_begin :: proc "contextless" (e: ^Encoder, width, height: int, write: inflate
 	chunk_send(e, "IHDR")
 	byte_put(e, 0x78) // RFC 1950, 2.2: deflate with a window of 32 KiB
 	byte_put(e, 0x01)
-	inflate.encode_begin(&e.stream, packed_put, e)
+	inflate.encode_begin(&e.stream, packed_put, e, .Fast)
 }
 
 @(private)
