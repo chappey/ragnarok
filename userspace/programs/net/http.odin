@@ -7,9 +7,9 @@ import "lib:ipc"
 import "lib:url"
 
 /*
-HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. One request goes
-over each connection. Left out: pipelining and connections that stay (9.3), trailers (7.1.2), all codings but chunked
-and gzip, and proxies. Cookies and what was asked before are the client's business. Services 4.13
+HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used
+again if it can be: keep.odin. Left out: pipelining (9.3.2), what trailers say (7.1.2), all codings but chunked and
+gzip, and proxies. Cookies and what was asked before are the client's business. Services 4.13
 https://www.rfc-editor.org/rfc/rfc9112.html
 */
 
@@ -18,6 +18,8 @@ LINE_BYTES_MOST   :: 8 * 1024 // our choice: more than the 8000 bytes that RFC 9
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
+SKIP_BYTES_MOST   :: 32 * 1024 // our choice: what is read only to keep a connection
+SKIP_US           :: SECOND / 4 // our choice: and how long that may take
 #assert(HEADER_BYTES_MOST < ipc.NET_DATA_BYTES)
 #assert(url.BYTES_MOST == ipc.NET_TEXT_BYTES_MOST)
 
@@ -36,7 +38,11 @@ Request :: struct {
 
 Response :: struct {
 	c:           ^Connection,
+	server:      Server,
 	secure:      bool,
+	heard:       bool, // the server has said something
+	stays:       bool, // the connection is for another request once all of this response is read
+	read:        bool, // which it is
 	at, count:   int,
 	header_left: int,
 	bytes:       [16 * 1024]u8,
@@ -210,25 +216,64 @@ number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, dig
 	return
 }
 
-// Gets one page and hands it over, or says where it moved.
+/*
+Gets one page and hands it over, or says where it moved. A server may end a connection that waits at any time, also just
+when we use it again, and it may have forgotten its ticket. So if nothing at all comes back then, that did not count, and
+all is new the second time. Only what can be asked twice goes over an old connection:
+https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2
+*/
 fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	r := &g_job.response
-	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
-	r.secure = from.secure
-	if r.c, problem = host_connect(from.host, from.port); problem != "" {
-		return
+	if len(from.host) > NAME_BYTES_MOST {
+		return "That is not the name of a host", "", 0
 	}
-	defer tcp_close(r.c)
-	if from.secure {
-		if problem = tls_open(r.c, from.host, ipc.now_unix()); problem != "" {
+	r.secure = from.secure
+	server_set(&r.server, from.host, from.port, from.secure)
+	g_kept.requests += 1
+	twice := g_job.request.method == .Get || g_job.request.method == .Head
+	r.c = idle_take(&r.server, &g_job.tls.live) if twice else nil
+	if r.c != nil {
+		tls_again(r.c, &r.server)
+		problem, leads, status = exchange(r, from, address, notes)
+		if problem == "" || r.heard || g_job.dropped || client_is_gone() {
 			return
 		}
 	}
-	defer if from.secure {
-		tls_close()
+	for tickets in ([2]bool{true, false}) {
+		if r.c, problem = host_connect(from.host, from.port); problem != "" {
+			return
+		}
+		g_kept.connections += 1
+		if !from.secure {
+			break
+		}
+		if problem = tls_open(r.c, &r.server, ipc.now_unix(), tickets); problem == "" {
+			break
+		}
+		tcp_close(r.c)
+		if !g_job.tls.offered || client_is_gone() {
+			return
+		}
 	}
+	return exchange(r, from, address, notes)
+}
 
-	request_send(r, from)
+// One request and its response, over a connection that is then closed or kept.
+exchange :: proc "contextless" (r: ^Response, to: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
+	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
+	r.heard, r.stays, r.read = false, false, false
+	defer {
+		quiet := r.at == r.count && (tls_is_quiet() if r.secure else r.c.in_count == 0)
+		if r.read && r.stays && quiet && r.c.state == .Open && !r.c.peer_finished {
+			idle_put(r.c, &r.server, &g_job.tls.live)
+		} else {
+			if r.secure {
+				tls_close()
+			}
+			tcp_close(r.c)
+		}
+	}
+	request_send(r, to)
 	if problem = body_send(r); problem != "" || g_job.dropped {
 		return
 	}
@@ -271,9 +316,10 @@ request_send :: proc "contextless" (r: ^Response, to: url.Url) {
 	if q.method == .Post || q.method == .Put { // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
 		add(r, &count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
-	add(r, &count, "Accept-Encoding: gzip\r\nConnection: close\r\n\r\n")
+	add(r, &count, "Accept-Encoding: gzip\r\n\r\n")
 	write(r, string(r.out[:count]))
 }
+
 // Sends the body, for all of which the client has to be asked if it is long.
 body_send :: proc "contextless" (r: ^Response) -> string {
 	q := &g_job.request
@@ -294,6 +340,7 @@ body_send :: proc "contextless" (r: ^Response) -> string {
 		write(r, string(q.part[:q.part_count]))
 		left -= u64(count)
 	}
+	r.stays = left == 0
 	return ""
 }
 
@@ -315,6 +362,7 @@ ended_why :: proc "contextless" (r: ^Response) -> string {
 fill :: proc "contextless" (r: ^Response) -> bool {
 	r.at = 0
 	r.count = tls_read(r.bytes[:]) if r.secure else tcp_read(r.c, r.bytes[:])
+	r.heard ||= r.count > 0
 	return r.count > 0
 }
 
@@ -372,6 +420,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 	switch status {
 	case 301, 302, 303, 307, 308: // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
 		if head.location != "" && g_job.request.follow {
+			body_skip(r, &head)
 			return "", head.location, status
 		}
 	}
@@ -387,6 +436,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 	}
 	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3, 1
 	if g_job.request.method == .Head || status == 204 || status == 304 {
+		r.read = true
 		return
 	}
 	return body_read(r, &head), "", status
@@ -403,6 +453,8 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		if len(line) < 12 || line[:7] != "HTTP/1." || line[8] != ' ' {
 			return head, BROKEN
 		}
+		// https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3. Older ones say if it stays, and we do not ask them to
+		r.stays &&= line[7] != '0'
 		digits: int
 		head.status, digits = number_parse(line[9:12], 10)
 		if digits != 3 || head.status < 100 || head.status == 101 { // which we never ask for
@@ -450,6 +502,12 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 			return PACKED
 		}
 		head.chunked = true
+	case fmt.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
+		for rest := value; rest != ""; {
+			end := find(rest, ',')
+			r.stays &&= !fmt.equal_fold(trim(rest[:end] if end >= 0 else rest), "close")
+			rest = rest[end + 1:] if end >= 0 else ""
+		}
 	case fmt.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
 		switch {
 		case fmt.equal_fold(value, "identity"):
@@ -491,7 +549,7 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 		return TOO_LARGE
 	}
 	first := body_next()
-	trouble := inflate.Error.None
+	trouble := ""
 	if head.packing == .Gzip && len(first) > 0 { // some servers also say so when there is nothing
 		decoder := &g_job.decoder
 		inflate.decode_begin(decoder, .Gzip, first, PAGE_BYTES_MOST, body_next)
@@ -500,24 +558,52 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 				return ""
 			}
 		}
-		trouble = decoder.error
+		trouble = inflate.error_text(decoder.error)
 	} else {
 		for part := first; len(part) > 0 && page_put(part); part = body_next() {}
 	}
 	if b.problem != "" {
 		return b.problem
 	}
-	if trouble != .None {
+	if trouble != "" {
 		text := &g_job.problem
 		count := copy(text[:], "The page does not unpack: ")
-		count += copy(text[count:], inflate.error_text(trouble))
+		count += copy(text[count:], trouble)
 		return string(text[:count])
 	}
 	if g_job.data_count > 0 && !g_job.dropped {
 		chunk_send(.Body)
 	}
+	if !g_job.dropped {
+		body_finish(r)
+	}
 	return ""
 }
+
+// Reads what may still come behind the page: the end of the chunks, or of what a decoder had no use for.
+body_finish :: proc "contextless" (r: ^Response) {
+	b := &g_job.body
+	if !r.stays || b.to_end {
+		return
+	}
+	g_job.patience = SKIP_US
+	defer g_job.patience = 0
+	for left := SKIP_BYTES_MOST; !b.ended && left > 0; {
+		left -= len(body_next())
+	}
+	r.read = b.ended && b.problem == ""
+}
+
+// For a page that nobody wants, as it only leads to another
+body_skip :: proc "contextless" (r: ^Response, head: ^Head) {
+	if g_job.request.method == .Head {
+		r.read = true
+	} else if head.chunked || head.length >= 0 && head.length <= SKIP_BYTES_MOST {
+		g_job.body = {chunked = head.chunked, room = SKIP_BYTES_MOST, left = 0 if head.chunked else head.length}
+		body_finish(r)
+	}
+}
+
 // The next part of the page as it comes in, which stays until the next call. Empty at its end.
 body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
 	r, b := &g_job.response, &g_job.body
@@ -560,6 +646,12 @@ body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	}
 	b.room -= i64(size)
 	b.left = i64(size)
+	for size == 0 { // trailers, up to an empty line. https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1.2
+		if line, ok = line_read(r); !ok || line == "" {
+			r.stays &&= ok
+			break
+		}
+	}
 	return ""
 }
 
@@ -577,6 +669,7 @@ page_put :: proc "contextless" (bytes: []u8) -> bool {
 	}
 	return true
 }
+
 trim :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && (text[first] == ' ' || text[first] == '\t') {

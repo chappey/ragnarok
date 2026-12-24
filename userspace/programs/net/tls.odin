@@ -9,7 +9,7 @@ import "lib:crypto/kem"
 import "lib:fmt"
 
 // TLS 1.3 for a client, one server for each job. RFC 8446, with X25519, alone and with
-// ML-KEM-768 (RFC 10024), AES-GCM and ChaCha20-Poly1305. No earlier version, no sessions, no early data. Services 10
+// ML-KEM-768 (RFC 10024), AES-GCM and ChaCha20-Poly1305. No earlier version, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
 SEALED_BYTES_MOST  :: RECORD_BYTES_MOST + 256 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2
@@ -101,12 +101,21 @@ Traffic :: struct {
 	on:     bool,
 }
 
+// What a secure connection is while nothing is on its way: keep.odin has it as long as no job does.
+Live :: struct {
+	suite:      ^Suite,
+	in_, out:   Traffic,
+	resumption: Secret, // what tickets are made from. https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1
+}
+
 // A connection that is secure
 Tls :: struct {
 	exchange:      Exchange,
 	c:             ^Connection,
-	suite:         ^Suite,
-	in_, out:      Traffic,
+	server:        Server,
+	using live:    Live,
+	ticket:        Ticket, // what we show the server instead of asking for its certificates
+	offered:       bool, // there is one
 	// Of all messages. Which of the two counts is only known once the server has chosen a suite.
 	transcript:    struct {
 		sha256: hash.Sha256,
@@ -120,14 +129,15 @@ Tls :: struct {
 	message_count: int, // bytes that have arrived
 	message_used:  int, // and those of the last message returned
 	sealed:        [5 + SEALED_BYTES_MOST]u8,
-	hello:         [512 + size_of(kem.Public_Key) + COOKIE_BYTES_MOST]u8,
+	hello:         [1024 + size_of(kem.Public_Key) + COOKIE_BYTES_MOST + TICKET_BYTES_MOST]u8,
 	chain:         [MESSAGE_BYTES_MOST]u8, // the server's certificates, which its key is in
 	alert:         [48]u8,
 }
 
 g_tls_last: struct { // the last connection that was secure, for `net`
-	group: ^Group,
-	suite: ^Suite,
+	group:   ^Group,
+	suite:   ^Suite,
+	resumed: bool,
 }
 
 NOT_ALLOWED  :: "The server sent something it may not"
@@ -145,24 +155,30 @@ tls_fail :: proc "contextless" (alert: Alert, problem: string) -> bool {
 
 // -- Records --
 
-// Sends up to RECORD_BYTES_MOST bytes. https://www.rfc-editor.org/rfc/rfc8446.html#section-5
+// Sends up to RECORD_BYTES_MOST bytes.
 record_send :: proc "contextless" (content: Content, data: []u8) -> bool {
 	t := &g_job.tls
-	length := copy(t.sealed[5:][:RECORD_BYTES_MOST], data)
+	return tcp_write(t.c, record_seal(&t.live, t.sealed[:], content, data))
+}
+
+// Makes a record in `into`, which has room for 22 bytes more than the data.
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-5
+record_seal :: proc "contextless" (l: ^Live, into: []u8, content: Content, data: []u8) -> []u8 {
+	length := copy(into[5:][:min(RECORD_BYTES_MOST, len(into) - 22)], data)
 	outer := content
-	if t.out.on {
-		t.sealed[5 + length] = u8(content)
+	if l.out.on {
+		into[5 + length] = u8(content)
 		length += 1
 		outer = .Data
 	}
-	total := length + (16 if t.out.on else 0)
-	t.sealed[0], t.sealed[1], t.sealed[2] = u8(outer), 3, 3
-	t.sealed[3], t.sealed[4] = u8(total >> 8), u8(total)
-	if t.out.on {
-		tag := cipher.seal(&t.out.key, nonce_next(&t.out), t.sealed[:5], t.sealed[5:][:length])
-		copy(t.sealed[5 + length:], tag[:])
+	total := length + (16 if l.out.on else 0)
+	into[0], into[1], into[2] = u8(outer), 3, 3
+	into[3], into[4] = u8(total >> 8), u8(total)
+	if l.out.on {
+		tag := cipher.seal(&l.out.key, nonce_next(&l.out), into[:5], into[5:][:length])
+		copy(into[5 + length:], tag[:])
 	}
-	return tcp_write(t.c, t.sealed[:5 + total])
+	return into[:5 + total]
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.3
@@ -402,9 +418,13 @@ message_want :: proc "contextless" (want: Message) -> (body: Reader, ok: bool) {
 }
 
 message_send :: proc "contextless" (whole: []u8) -> bool {
-	whole[1], whole[2], whole[3] = 0, u8((len(whole) - 4) >> 8), u8(len(whole) - 4)
+	message_size(whole)
 	transcript_add(whole)
 	return record_send(.Handshake, whole)
+}
+
+message_size :: proc "contextless" (whole: []u8) {
+	whole[1], whole[2], whole[3] = 0, u8((len(whole) - 4) >> 8), u8(len(whole) - 4)
 }
 
 // New keys begin with a record of their own. https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
@@ -429,14 +449,31 @@ alert_in :: proc "contextless" (data: []u8) {
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.3
 SIGNATURE_ALGORITHMS := [?]u8{4, 3, 5, 3, 8, 4, 8, 5, 4, 1, 5, 1} // the last two only in certificates
 
-// Makes a connection secure. `now` is in seconds since 1970. https://www.rfc-editor.org/rfc/rfc8446.html#section-2
-tls_open :: proc "contextless" (c: ^Connection, host: string, now: i64) -> string {
+// Goes on with a connection that is secure already, whose `live` is there.
+tls_again :: proc "contextless" (c: ^Connection, server: ^Server) {
 	t := &g_job.tls
-	t.c, t.problem, t.over = c, "", false
-	t.in_, t.out = {}, {}
+	t.c, t.server, t.problem, t.over, t.offered = c, server^, "", false, false
 	t.at, t.count, t.message_count, t.message_used = 0, 0, 0, 0
+}
+
+// Whether nothing is left that was read and not used, so that keep.odin can have it.
+tls_is_quiet :: proc "contextless" () -> bool {
+	t := &g_job.tls
+	return t.problem == "" && !t.over && t.at == t.count && t.message_used == t.message_count
+}
+
+// Makes a connection secure, with a ticket if there is one and it may be used. `now` is in seconds since 1970.
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-2
+tls_open :: proc "contextless" (c: ^Connection, server: ^Server, now: i64, tickets: bool) -> string {
+	t := &g_job.tls
+	tls_again(c, server)
+	t.live = {}
+	t.offered = tickets && ticket_take(server, &t.ticket)
+	defer if t.offered {
+		ticket_drop(&t.ticket)
+	}
 	transcript_begin()
-	if !handshake(host, now) && t.problem == "" {
+	if !handshake(string(t.server.host[:t.server.count]), now) && t.problem == "" {
 		t.problem = t.c.problem if t.c.problem != "" else "The server ends TLS"
 	}
 	return t.problem
@@ -451,16 +488,18 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	exchange_begin()
 	// Only the best share goes out at once: the other server says that it wants the other one.
 	hello := Hello{random = random_bytes(), session = random_bytes(), group = &groups[0]}
+	hello.ticket = t.offered
 	hello_send(name, &hello) or_return
 	share, retry := hello_in(&hello, false) or_return
 	if retry {
+		hello.ticket &&= t.ticket.suite.hash == t.suite.hash
 		hello_send(name, &hello) or_return
 		share, retry = hello_in(&hello, true) or_return
 	}
 	shared, count := exchange_end(hello.group, share) or_return
 
 	zero: Secret
-	early := hash.hkdf_extract(t.suite.hash, nil, whole(&zero))
+	early := hash.hkdf_extract(t.suite.hash, nil, whole(&t.ticket.secret if hello.resumed else &zero))
 	stage := secret_next(&early, shared[:count])
 	in_secret, out_secret := secret_derive(&stage, "s hs traffic"), secret_derive(&stage, "c hs traffic")
 	message_is_last() or_return
@@ -468,8 +507,12 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	stage = secret_next(&stage, whole(&zero))
 
 	extensions_in() or_return
-	key, requested := certificate_in(name, now) or_return
-	certificate_verify_in(key) or_return
+	requested := false
+	if !hello.resumed { // or else only who had the ticket's secret could answer. RFC 8446, 2.2
+		key: certificate.Public_Key
+		key, requested = certificate_in(name, now) or_return
+		certificate_verify_in(key) or_return
+	}
 
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.4
 	expected := finished_make(&in_secret)
@@ -489,9 +532,11 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	finished[0] = u8(Message.Finished)
 	proof := finished_make(&out_secret)
 	message_send(finished[:4 + copy(finished[4:], whole(&proof))]) or_return
+	t.resumption = secret_derive(&stage, "res master")
 	traffic_start(&t.in_, in_next)
 	traffic_start(&t.out, out_next)
-	g_tls_last = {hello.group, t.suite}
+	g_tls_last = {hello.group, t.suite, hello.resumed}
+	g_kept.tickets += 1 if hello.resumed else 0
 	return true
 }
 
@@ -508,6 +553,8 @@ Hello :: struct {
 	session: [32]u8,
 	group:   ^Group, // of the share
 	cookie:  []u8, // what the server wants back, in the second one only
+	ticket:  bool, // it has the one of the connection
+	resumed: bool, // and the server took it
 }
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.1.2
@@ -559,8 +606,47 @@ hello_send :: proc "contextless" (name: string, hello: ^Hello) -> bool {
 	}
 	public := curve.x25519_public(g_job.tls.exchange.secret)
 	add(&at, public[:])
-	bytes[start], bytes[start + 1] = u8((at - start - 2) >> 8), u8(at - start - 2)
+	// With new keys all the same. No server gives tickets to whoever does not say this.
+	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9
+	add(&at, {0, 45, 0, 2, 1, 1})
+	if !hello.ticket {
+		bytes[start], bytes[start + 1] = u8((at - start - 2) >> 8), u8(at - start - 2)
+		return message_send(bytes[:at])
+	}
+
+	// It has to come last. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.11
+	t := &g_job.tls.ticket
+	binder := hash.digest_bytes(t.suite.hash)
+	add(&at, {0, 41})
+	add_number(&at, 2 + 2 + t.count + 4 + 2 + 1 + binder)
+	add_number(&at, 2 + t.count + 4)
+	add_number(&at, t.count)
+	add(&at, t.bytes[:t.count])
+	age := u32((now() - t.came) / 1000) + t.add // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.11.1
+	add(&at, {u8(age >> 24), u8(age >> 16), u8(age >> 8), u8(age)})
+	end := at + 3 + binder
+	bytes[start], bytes[start + 1] = u8((end - start - 2) >> 8), u8(end - start - 2)
+	message_size(bytes[:end])
+	proof := binder_make(t, bytes[:at])
+	add_number(&at, 1 + binder)
+	add(&at, {u8(binder)})
+	add(&at, proof[:binder])
 	return message_send(bytes[:at])
+}
+
+// Shows that we have the secret of a ticket, in a ClientHello that is there up to this.
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.11.2
+binder_make :: proc "contextless" (ticket: ^Ticket, hello: []u8) -> (proof: Secret) {
+	t := &g_job.tls
+	messages, suite := t.transcript, t.suite
+	defer t.transcript, t.suite = messages, suite
+	t.suite = ticket.suite
+	early := hash.hkdf_extract(t.suite.hash, nil, whole(&ticket.secret))
+	transcript_begin()
+	key := secret_derive(&early, "res binder")
+	t.transcript = messages
+	transcript_add(hello)
+	return finished_make(&key)
 }
 
 /*
@@ -587,6 +673,7 @@ hello_in :: proc "contextless" (hello: ^Hello, again: bool) -> (share: []u8, ret
 	cookie: []u8
 	seen: bit_set[0 ..< 64]
 	strange := false // something we did not ask about, unless the server is older than that
+	others := false // it takes another ticket than the only one
 	for len(extensions.data) > 0 && !extensions.failed {
 		kind := take_number(&extensions, 2)
 		value := Reader{data = take_sized(&extensions, 2)}
@@ -601,6 +688,9 @@ hello_in :: proc "contextless" (hello: ^Hello, again: bool) -> (share: []u8, ret
 		case kind == 44 && retry:
 			cookie = take_sized(&value, 2)
 			extensions.failed |= len(cookie) == 0
+		case kind == 41 && !retry && hello.ticket: // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.11
+			hello.resumed = true
+			others |= take_number(&value, 2) != 0
 		case:
 			strange = true
 			continue
@@ -630,7 +720,7 @@ hello_in :: proc "contextless" (hello: ^Hello, again: bool) -> (share: []u8, ret
 		return
 	}
 	if !retry {
-		if group != int(hello.group.number) {
+		if group != int(hello.group.number) || others || hello.resumed && g_job.tls.suite.hash != g_job.tls.ticket.suite.hash {
 			tls_fail(.Illegal, NOT_OFFERED)
 			return
 		}
@@ -854,7 +944,11 @@ handle_post_handshake :: proc "contextless" (data: []u8) {
 			return
 		}
 		#partial switch kind {
-		case .New_Ticket: // we never come back
+		case .New_Ticket:
+			if !ticket_in(whole[4:]) {
+				tls_fail(.Decode_Error, NOT_ALLOWED)
+				return
+			}
 		case .Key_Update: // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.3
 			if len(whole) != 5 || whole[4] > 1 || !message_is_last() {
 				tls_fail(.Decode_Error, NOT_ALLOWED)

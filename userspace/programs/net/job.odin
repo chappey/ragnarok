@@ -22,6 +22,7 @@ Job :: struct {
 	op:         ipc.Net_Op,
 	data_count: int, // what we have put in its `data`; ours, as the client can write to the channel
 	dropped:    bool, // nobody wants the rest of the response
+	patience:   u64, // how long to wait for the next bytes, or 0 for SILENCE_US
 	text:       [ipc.NET_TEXT_BYTES_MOST]u8, // our copy, as the client can still write there
 	text_count: int,
 	dns:        Dns_Query,
@@ -57,7 +58,7 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 			}
 			j = (^Job)(at)
 		}
-		j.client, j.op, j.until, j.data_count, j.dropped = client, op, 0, 0, false
+		j.client, j.op, j.until, j.data_count, j.dropped, j.patience = client, op, 0, 0, false, 0
 		j.dns.result, j.echo = .Failed, {}
 		j.text_count = 0
 		if client != nil {

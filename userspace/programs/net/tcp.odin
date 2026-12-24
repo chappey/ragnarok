@@ -80,7 +80,8 @@ Range :: struct {
 
 g_connections: [CONNECTIONS]Connection
 
-// The best row for a new one, with memory: a free one, or the one that is over for the longest.
+// The best row for a new one, with memory: a free one, the one that is over for the longest, or one that only waits for
+// another request.
 connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 	for &other in g_connections {
 		if other.state == .Free {
@@ -92,7 +93,10 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 		}
 	}
 	if c == nil {
-		return nil, "Too many connections"
+		if !idle_yield() {
+			return nil, "Too many connections"
+		}
+		return connection_new()
 	}
 	if c.buffers == nil {
 		region, error := sys.region_new(BLOCK * size_of(Buffers) / sys.PAGE_BYTES)
@@ -208,7 +212,7 @@ tcp_queue :: proc "contextless" (c: ^Connection, data: []u8) -> (taken: int) {
 
 // Waits for data, and returns how much there was: 0 when there will be no more. Then state says why.
 tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
-	end := now() + SILENCE_US
+	end := now() + (g_job.patience if g_job.patience > 0 else SILENCE_US)
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
 		if gone := client_is_gone(); gone || now() >= end {
 			c.problem = GONE if gone else "The host has gone silent"

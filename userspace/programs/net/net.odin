@@ -60,7 +60,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		first = (first + 1) % len(g_clients)
 		due := sync_tick()
 		due = sooner(due, jobs_run())
-		due = sooner(sooner(due, wifi_tick()), tcp_tick())
+		due = sooner(sooner(due, wifi_tick()), sooner(tcp_tick(), idle_tick()))
 		if g_up {
 			due = sooner(sooner(due, dhcp_tick()), router_tick())
 		}
@@ -358,7 +358,17 @@ status :: proc "contextless" () {
 		put(last.group.name)
 		put(", ")
 		put(last.suite.name)
+		put(" with a ticket" if last.resumed else "")
 		put(" the last time")
+	}
+	if g_kept.requests > 0 {
+		put("\n  web    ")
+		put_number(g_kept.requests)
+		put(" requests, ")
+		put_number(g_kept.connections)
+		put(" connections, ")
+		put_number(g_kept.tickets)
+		put(" of them with a ticket")
 	}
 	put("\n  frames ")
 	put_number(g_received_read)
