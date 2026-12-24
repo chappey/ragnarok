@@ -62,7 +62,7 @@ map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr,
 			if level == 0 || (v == nil && level <= 2 && !is_table && (u64(address) | u64(target)) % span == 0 && size - done >= span) {
 				large := arch.PAGE_LARGE if level > 0 else 0
 				entry^ = u64(target) | flags | large if flags != 0 else 0
-				if old & arch.PAGE_PRESENT != 0 {
+				if v == nil && old & arch.PAGE_PRESENT != 0 { // a program's go with one shootdown for all of them
 					arch.invlpg(u64(address))
 				}
 				done += span
