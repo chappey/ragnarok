@@ -243,13 +243,26 @@ title_text :: proc "contextless" (d: ^Document, index: int) -> string {
 	return string(d.titles[e.first:][:e.count])
 }
 
-// The last entry of the outline that begins above a place, or -1. They need not be in order in a PDF.
+@(private = "file")
+MARGIN_POINTS :: f32(144) // our choice: a heading this far below the top of a page begins with the page
+
+// The last entry of the outline that begins above a place, or -1. They need not be in order in a PDF. At the top of a
+// page it is the heading below its margin.
 outline_at :: proc "contextless" (d: ^Document, p: Place) -> (index: int) {
 	index = -1
 	best: Place
 	for e, i in d.outline[:d.outline_count] {
 		if !place_is_after(e.place, p) && (index < 0 || !place_is_after(best, e.place)) {
 			index, best = i, e.place
+		}
+	}
+	if d.form != .Pages || (index >= 0 && best.unit == p.unit) {
+		return
+	}
+	limit := p.part + MARGIN_POINTS
+	for e, i in d.outline[:d.outline_count] {
+		if e.place.unit == p.unit && e.place.part < limit {
+			index, limit = i, e.place.part
 		}
 	}
 	return

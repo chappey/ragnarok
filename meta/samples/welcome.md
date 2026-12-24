@@ -5,13 +5,15 @@ calls*, and one way for programs to talk to each other.
 
 ## What to open
 
-| Try this              | With        |
-|-----------------------|-------------|
-| `ragnarok_guide.pdf`  | `read`      |
-| `welcome.html`        | `browse`    |
-| `samples.zip`         | `files`     |
-| `before.txt`          | `compare`   |
-| `mandel.wasm`         | `wasm`      |
+| Try this               | With        |
+|------------------------|-------------|
+| `apollo11_agc.pdf`     | `read`      |
+| `rfc1149_avian_ip.pdf` | `read`      |
+| `tcpip_field_ref.pdf`  | `read`      |
+| `welcome.html`         | `browse`    |
+| `samples.zip`          | `files`     |
+| `before.txt`           | `compare`   |
+| `mandel.wasm`          | `wasm`      |
 
 ## Lists
 

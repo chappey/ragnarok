@@ -54,7 +54,8 @@ edit notes.txt
 play 0:/music
 play 0:/videos/valhalla.mkv
 view 0:/wallpapers/carina.png
-read 1:/samples/ragnarok_guide.pdf
+read 1:/samples/apollo11_agc.pdf
+read 1:/samples/rfc1149_avian_ip.pdf
 compare 1:/samples/before.txt 1:/samples/after.txt
 wget https://example.com > page.html
 browse https://news.ycombinator.com

@@ -1,5 +1,5 @@
-Samples in the default system image (build/ragnarok.img) and on every new
-files disk, so that every app has something to open out of the box.
+Samples in the default system image (build/ragnarok.img) and on the files
+disk, so that every app has something to open out of the box.
 
 carina.png
   James Webb Space Telescope NIRCam Image of the "Cosmic Cliffs" in the
@@ -24,12 +24,50 @@ valhalla.mkv
   and so in the public domain. PLACEHOLDER: confirm the source and the
   license before any public release, or leave the file out of it.
 
+rfc1149_avian_ip.typ, rfc1149_avian_ip.pdf
+  The full text of two RFCs by David Waitzman, set anew, with a cover and
+  field notes made for Ragnarok (MIT).
+  RFC 1149, A Standard for the Transmission of IP Datagrams on Avian
+  Carriers, 1 April 1990. "Distribution of this memo is unlimited."
+  Source: https://www.rfc-editor.org/rfc/rfc1149.txt
+  RFC 2549, IP over Avian Carriers with Quality of Service, 1 April 1999.
+  Copyright (C) The Internet Society (1999). All Rights Reserved.
+  Source: https://www.rfc-editor.org/rfc/rfc2549.txt
+  License: may be copied and distributed without restriction, with the
+  copyright notice and the Full Copyright Statement, which are both in it.
+
+apollo11_agc.typ, apollo11_agc.pdf
+  Made for Ragnarok (MIT) from works of the United States government:
+  Apollo 11 Mission Report, MSC-00171, November 1969 (table 5-I, sections 5
+  and 16)
+  Source: https://www.nasa.gov/wp-content/uploads/static/apollo50th/pdf/A11_MissionReport.pdf
+  Luminary 99, the flight program of the lunar module, 14 July 1969, as
+  transcribed by the Virtual AGC project ("Copyright: Public domain.")
+  Source: https://www.ibiblio.org/apollo/
+  Some heights are those that the crew read out, as in the Apollo Lunar
+  Surface Journal.
+  License of the sources: Public Domain
+
+eagle.jpg
+  AS11-44-6581, the lunar module Eagle in lunar orbit, 20 July 1969, cut
+  and scaled to 640x640. It is on the first page of apollo11_agc.pdf.
+  Credit: NASA
+  Source: https://images-assets.nasa.gov/image/as11-44-6581/as11-44-6581~orig.jpg
+  License: Public Domain (NASA Image and Media Usage Guidelines)
+
+tcpip_field_ref.typ, tcpip_field_ref.pdf
+  Made for Ragnarok (MIT) after RFC 791, Internet Protocol, and RFC 793,
+  Transmission Control Protocol, September 1981, which were written for the
+  Defense Advanced Research Projects Agency. The figures are drawn anew.
+  Source: https://www.rfc-editor.org/rfc/rfc791.html
+  Source: https://www.rfc-editor.org/rfc/rfc793.html
+
 Everything else here was made for Ragnarok and has its license (MIT):
 after.txt, before.txt, bookmarks.ini, events.txt, example.ini, handbook.epub,
-mandel.odin, mandel.wasm, quick_tour.md, ragnarok_guide.typ,
-ragnarok_guide.pdf, samples.zip, satie.m3u, valknut.gif, valknut.jpg,
-welcome.html, welcome.md, worlds.json.
+mandel.odin, mandel.wasm, quick_tour.md, samples.zip, satie.m3u, valknut.gif,
+valknut.jpg, welcome.html, welcome.md, worlds.json.
 
-ragnarok_guide.pdf has parts of the fonts Liberation Sans and JetBrains Mono
-in it, which are under the SIL Open Font License 1.1.
+The PDF files have parts of fonts in them: Liberation Sans, JetBrains Mono
+and Libertinus Serif (SIL Open Font License 1.1), New Computer Modern (GUST
+Font License), and DejaVu Sans Mono (Bitstream Vera license).
 mandel.wasm has parts of the core library of Odin in it (zlib license).
