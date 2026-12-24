@@ -47,6 +47,7 @@ Clip :: struct {
 }
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
+WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
 
 // What the user has chosen, as far as programs need it. See lib:settings, which keeps it
 Preferences :: struct {

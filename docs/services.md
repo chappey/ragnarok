@@ -345,6 +345,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **21.5 Third-party volumes:** Programs on other volumes are unsigned and run under normal explicit capability grants (Security 3).
 - **21.6 Ephemeral build keys:** By default, each build generates a one-shot key (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), signs once, and discards the private key.
 - **21.7 Persistent keys:** `odin run meta -- keygen` creates `build/lms.key` (`LMS_SHA256_M32_H10`, 1024 builds), advancing and persisting the next leaf index before every signature. Never restore an old copy of `lms.key` from backup.
+- **21.8 Samples:** Every new files disk begins with something to open in each app: `1:/samples/`, a note, an event, and four bookmarks. They are in `meta/samples/` with their licenses, and are ordinary files of the user, who can change or delete them. A disk that is there already is never touched. *(Trade-off: so an older `build/files.img` does not have them; `--files=<path>` makes a new one.)*
 
 ## 22 Tool & App Registry: `userspace/lib/tool`
 
@@ -988,9 +989,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.6 Cookies: `userspace/lib/cookie`:** After RFC 6265, with `SameSite`. Up to 256. Those with a date are in `1:/cookies.ini` and outlive the window, all others do not. Who gets them is in Security 3.22. *(Trade-off: there is no list of public suffixes. A cookie for all of `co.uk` is refused by a rule of thumb, which does not know every such name.)*
 - **65.7 Feeds: `userspace/lib/feed`:** RSS 2.0 and Atom are shown as a page with a title, a date and the text of each entry.
 - **65.8 Reading:** `R` leaves out the looks of the site and shows the one `<article>`, or `<main>`, or all, in one column. `+`, `-` and `0`, or `Ctrl` and the wheel, change the size. `/`, `n` and `N` find in the page. Dragging selects, `Ctrl+C` copies, and `y` copies the address of the link below the pointer, or of the page.
-- **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out, and `Ctrl+B` lists them. Both only work if the window was opened with `Super+R`.
+- **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out. A new tab lists them, and `Ctrl+B` does with a way to remove each; the same key leads back. Both only work if the window was opened with `Super+R`.
 - **65.10 Files:** `browse <file>` shows an HTML file. From a terminal it has the network as well, and pictures with whole addresses come; those beside the file do not, as it is given only that one.
 - **65.11 Left out:** Scripts, frames, video and sound, SVG, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
+- **65.12 The page that came with the system:** `1:/samples/welcome.html` (21.8) is the one file on the disk that a window opened with `Super+R` can show, for a look without a network. Only a bookmark leads there, never a link of a page.
+- **65.13 Pictures in the page:** `data:` addresses in base64 ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397.html#section-3)) work for `<img>`, not in sheets.
 
 ## 66 WebAssembly: `userspace/lib/wasm`
 

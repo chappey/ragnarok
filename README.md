@@ -46,7 +46,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), and bundled sample media lives on `0:/`:
+Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and a new disk has something for every app in `1:/samples/`:
 
 ```
 splash
@@ -54,10 +54,13 @@ edit notes.txt
 play 0:/music
 play 0:/videos/valhalla.mkv
 view 0:/wallpapers/carina.png
+read 1:/samples/ragnarok_guide.pdf
+compare 1:/samples/before.txt 1:/samples/after.txt
 wget https://example.com > page.html
 browse https://news.ycombinator.com
 http -i -d "name=value" https://example.com/form
 ssh user@host
+wasm 1:/samples/mandel.wasm
 wasm --watch notes.md --dir 1:/ make-pdf.wasm notes.md notes.pdf
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```

@@ -3,6 +3,7 @@ package browse
 import "base:intrinsics"
 import "lib:css"
 import "lib:draw"
+import "lib:fmt"
 import "lib:html"
 import "lib:image"
 import "lib:ipc"
@@ -296,6 +297,14 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 	}
 	if reference == "" {
 		return
+	}
+	if fmt.starts_fold(reference, "data:") {
+		k = data_picture(reference) or_return
+		slot^ = {name, k}
+		if r := resource_of(k); !r.tried {
+			picture_decode(r)
+		}
+		return k, true
 	}
 	a: Address
 	text, fits := url.resolve(a.bytes[:], base, reference)

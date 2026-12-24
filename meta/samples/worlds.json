@@ -1,0 +1,11 @@
+{
+  "tree": "Yggdrasil",
+  "worlds": [
+    {"name": "Asgard", "people": "Æsir", "root": true},
+    {"name": "Vanaheim", "people": "Vanir", "root": false},
+    {"name": "Midgard", "people": "humans", "root": false},
+    {"name": "Jotunheim", "people": "giants", "root": true},
+    {"name": "Niflheim", "people": null, "root": true}
+  ],
+  "count_in_the_poems": 9
+}

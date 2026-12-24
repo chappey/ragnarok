@@ -381,6 +381,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 	}
 	music := []Node{
 		{name = "SATIE.FLAC", data = read_file("meta/samples/satie.flac")},
+		{name = "SATIE.M3U", data = read_file("meta/samples/satie.m3u")},
 	}
 	videos := []Node{
 		{name = "VALHALLA.MKV", data = read_file("meta/samples/valhalla.mkv")},
@@ -453,7 +454,7 @@ port_read :: proc(text: string) -> int {
 // takes what is there.
 prepare_vm :: proc(o: Options, debug := false) -> []string {
 	qemu, firmware := host_find_qemu()
-	files := o.files if o.files != "" else "build/empty.img" if o.ephemeral else FILES_IMAGE
+	files := o.files if o.files != "" else EMPTY_IMAGE if o.ephemeral else FILES_IMAGE
 	if o.ephemeral {
 		if !os.exists(SYSTEM_IMAGE) {
 			fail("there is no %s yet; 'odin run meta' builds it", SYSTEM_IMAGE)
@@ -469,7 +470,11 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 		build_kernel(debug)
 		build_image(&key, stays)
 	}
-	files_image_make(files)
+	if files == EMPTY_IMAGE {
+		empty_image_make()
+	} else {
+		files_image_make(files)
+	}
 	// Its own copy, so that the next build can replace the image while this machine runs.
 	system := fmt.tprintf("%s/ragnarok.img", vm_folder())
 	if err := os.copy_file(system, SYSTEM_IMAGE); err != nil {

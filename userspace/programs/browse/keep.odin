@@ -28,7 +28,7 @@ g_bookmark_count: int
 @(private = "file")
 g_bookmarks_file, g_cookies_file: ^ipc.Files
 g_saves: ^app.Folder
-g_local: ^app.Folder // the page from the disk that this program was started with
+g_local: ^app.Folder // the page from the disk: the one that this program was started with, or else the one that came with the system
 @(private = "file")
 g_text: [ini.BYTES_MOST]u8
 @(private = "file")
@@ -63,6 +63,11 @@ places_find :: proc "contextless" () {
 	cookies_load()
 }
 
+// Whether that page is what the user opened this program for, and so gets no bookmarks.
+local_is_asked :: proc "contextless" () -> bool {
+	return g_local != nil && g_bookmarks_file == nil
+}
+
 @(private = "file")
 file_text :: proc "contextless" (f: ^ipc.Files) -> string {
 	if f == nil || ipc.fs_call(f, .Open) != .None {
@@ -90,7 +95,14 @@ bookmarks_load :: proc "contextless" () {
 		}
 		switch key {
 		case "url":
-			if g_bookmark_count < BOOKMARKS_MOST && is_web(value) && address_set(&g_bookmarks[g_bookmark_count].address, value) {
+			address := value
+			path: [ipc.PATH_BYTES_MOST + 8]u8
+			if g_local != nil && fmt.equal_fold(value, app.folder_path(g_local, path[:])) {
+				address = LOCAL
+			} else if !is_web(value) {
+				address = ""
+			}
+			if address != "" && g_bookmark_count < BOOKMARKS_MOST && address_set(&g_bookmarks[g_bookmark_count].address, address) {
 				g_bookmarks[g_bookmark_count].title_count = 0
 				g_bookmark_count += 1
 			}
@@ -117,10 +129,7 @@ bookmark_flip :: proc "contextless" () {
 	added := true
 	for i in 0 ..< g_bookmark_count {
 		if address_text(&g_bookmarks[i].address) == here {
-			for at in i ..< g_bookmark_count - 1 {
-				g_bookmarks[at] = g_bookmarks[at + 1]
-			}
-			g_bookmark_count -= 1
+			bookmark_drop(i)
 			added = false
 			break
 		}
@@ -138,9 +147,38 @@ bookmark_flip :: proc "contextless" () {
 		}
 		g_bookmark_count += 1
 	}
+	bookmarks_save("Bookmark added" if added else "Bookmark removed")
+}
+
+@(private = "file")
+bookmark_drop :: proc "contextless" (number: int) {
+	for at in number ..< g_bookmark_count - 1 {
+		g_bookmarks[at] = g_bookmarks[at + 1]
+	}
+	g_bookmark_count -= 1
+}
+
+// For the page that lists them, which says the number.
+bookmark_remove :: proc "contextless" (text: string) {
+	number, ok := fmt.parse_u64(text)
+	if ok && number < u64(g_bookmark_count) && g_bookmarks_file != nil {
+		bookmark_drop(int(number))
+		bookmarks_save("Bookmark removed")
+	}
+}
+
+// How a bookmark is called in the file.
+bookmark_address :: proc "contextless" (b: ^Bookmark, path: []u8) -> string {
+	address := address_text(&b.address)
+	return app.folder_path(g_local, path) if address == LOCAL && g_local != nil else address
+}
+
+@(private = "file")
+bookmarks_save :: proc "contextless" (done: string) {
 	w := ini.Writer{into = g_text[:]}
+	path: [ipc.PATH_BYTES_MOST + 8]u8
 	for &b in g_bookmarks[:g_bookmark_count] {
-		if ini.put(&w, "bookmark", "url", address_text(&b.address)) == .None {
+		if ini.put(&w, "bookmark", "url", bookmark_address(&b, path[:])) == .None {
 			ini.put(&w, "bookmark", "title", string(b.title[:b.title_count])) // one that cannot be written stays away
 		}
 	}
@@ -148,7 +186,7 @@ bookmark_flip :: proc "contextless" () {
 		note_set("The bookmarks cannot be saved: ", ipc.fs_error_text(error))
 		return
 	}
-	note_set("Bookmark added" if added else "Bookmark removed")
+	note_set(done)
 }
 
 // -- Cookies --

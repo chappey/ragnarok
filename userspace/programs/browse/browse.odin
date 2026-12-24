@@ -81,7 +81,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	at := 0
 	word, has_word := ipc.arg_next(&at)
 	switch {
-	case g_local != nil:         local_open()
+	case local_is_asked():       local_open()
 	case has_word && word != "": address_typed(word)
 	}
 	if entry() == nil && resource_of(tab().pending) == nil {
@@ -315,7 +315,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	case keys.CONTROL | 'b':
 		g_keys = .Page
-		navigate(g_tab, BOOKMARKS, "")
+		if e := entry(); e != nil && address_text(&e.address) == BOOKMARKS && tab().at > 0 {
+			history_go(-1)
+		} else {
+			navigate(g_tab, BOOKMARKS, "")
+		}
 		return
 	case keys.CONTROL | 'd':
 		bookmark_flip()

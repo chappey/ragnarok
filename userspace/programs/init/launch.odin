@@ -305,7 +305,7 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 }
 
 // The network, and two files of its own: the bookmarks, and the cookies, which nobody else that is started by name
-// gets to see. Security 3.22
+// gets to see. It can read one page from the disk as well, and no more of it. Security 3.22
 browser_connect :: proc "contextless" (number: int) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -313,6 +313,9 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 				if files_link(number, i, name, single = true, writable = true) == nil {
 					return false
 				}
+			}
+			if files_link(number, i, ipc.WELCOME_FILE, single = true, writable = false) == nil {
+				return false
 			}
 			break
 		}

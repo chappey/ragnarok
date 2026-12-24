@@ -1,5 +1,5 @@
-Sample media bundled in the default system image (build/ragnarok.img) so
-view, Super+W wallpapers, and play can be tried out of the box.
+Samples in the default system image (build/ragnarok.img) and on every new
+files disk, so that every app has something to open out of the box.
 
 carina.png
   James Webb Space Telescope NIRCam Image of the "Cosmic Cliffs" in the
@@ -23,3 +23,13 @@ valhalla.mkv
   License: UNCONFIRMED. Believed to be a work of the U.S. federal government,
   and so in the public domain. PLACEHOLDER: confirm the source and the
   license before any public release, or leave the file out of it.
+
+Everything else here was made for Ragnarok and has its license (MIT):
+after.txt, before.txt, bookmarks.ini, events.txt, example.ini, handbook.epub,
+mandel.odin, mandel.wasm, quick_tour.md, ragnarok_guide.typ,
+ragnarok_guide.pdf, samples.zip, satie.m3u, valknut.gif, valknut.jpg,
+welcome.html, welcome.md, worlds.json.
+
+ragnarok_guide.pdf has parts of the fonts Liberation Sans and JetBrains Mono
+in it, which are under the SIL Open Font License 1.1.
+mandel.wasm has parts of the core library of Odin in it (zlib license).

@@ -2,9 +2,10 @@ package meta
 
 import "core:fmt"
 import "core:os"
+import "core:time"
 import "core:unicode"
 
-// The disk that Ragnarok may write to: one partition of its own type, with an empty exFAT volume.
+// The disk that Ragnarok may write to: one partition of its own type, with an exFAT volume that has the samples.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
 
 FILES_IMAGE   :: "build/files.img" // kept by `meta -- clean`, like lms.key
@@ -15,7 +16,49 @@ FAT_OFFSET    :: 24 // sectors
 // block.OUR_TYPE, as it is on the disk
 GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
 
-// Makes an empty disk, unless there is one.
+EMPTY_IMAGE   :: "build/empty.img" // for ephemeral machines: only what every new disk has
+
+// What every new disk has, for something to open in each app. From there on it is the user's.
+samples_tree :: proc() -> []Node {
+	nodes := make([]Node, 4)
+	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/samples/bookmarks.ini")}
+	nodes[1] = {name = "samples", children = sample_files({
+		"ragnarok_guide.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
+		"before.txt", "after.txt", "mandel.odin", "mandel.wasm", "worlds.json", "example.ini",
+	})}
+	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
+	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}
+	return nodes
+}
+
+@(private = "file")
+sample_files :: proc(names: []string) -> []Node {
+	nodes := make([]Node, len(names))
+	for name, i in names {
+		nodes[i] = {name = name, data = read_file(fmt.tprintf("meta/samples/%s", name))}
+	}
+	return nodes
+}
+
+// The disk of ephemeral machines is made again once a sample has changed. If one of them has it open, the next will.
+empty_image_make :: proc() {
+	made, missing := os.modification_time_by_path(EMPTY_IMAGE)
+	if missing == nil {
+		files, err := os.read_all_directory_by_path("meta/samples", context.allocator)
+		if err != nil {
+			fail("cannot read meta/samples: %v", err)
+		}
+		for file in files {
+			if time.diff(made, file.modification_time) > 0 {
+				os.remove(EMPTY_IMAGE)
+				break
+			}
+		}
+	}
+	files_image_make(EMPTY_IMAGE)
+}
+
+// Makes a disk with the samples, unless there is one.
 files_image_make :: proc(path: string) {
 	if os.exists(path) {
 		return
@@ -52,6 +95,9 @@ files_image_make :: proc(path: string) {
 	put(root, 32 + 20, u32(2 + bitmap_clusters))
 	put(root, 32 + 24, u64(len(upcase)))
 
+	v := Files_Volume{bitmap = part[heap * SECTOR:][:bitmap_bytes], heap = part[heap * SECTOR:], next = used, clusters = clusters}
+	entries_put(&v, root[2 * 32:CLUSTER], samples_tree())
+
 	b := part[:12 * SECTOR]
 	copy(b, "\xEB\x76\x90EXFAT   ")
 	put(b, 64, u64(PART_START))
@@ -83,6 +129,77 @@ files_image_make :: proc(path: string) {
 		if !os.exists(path) {
 			fail("cannot make %s: %v", path, err)
 		}
+	}
+}
+
+Files_Volume :: struct {
+	bitmap, heap:   []u8,
+	next, clusters: int, // the first that is free, and how many there are
+}
+
+// Puts files and folders into a folder. Each is one run of clusters, so the FAT says nothing of them.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#74-file-directory-entry
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#76-stream-extension-directory-entry
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#77-file-name-directory-entry
+@(private = "file")
+entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
+	STAMP :: u32((2026 - 1980) << 25 | 12 << 21 | 24 << 16 | 12 << 11) // our choice: so that the same samples give the same disk
+	at := 0
+	for n in nodes {
+		is_folder := n.children != nil
+		data := n.data
+		if is_folder {
+			data = make([]u8, CLUSTER)
+			entries_put(v, data, n.children)
+		}
+		names := (len(n.name) + 14) / 15
+		size := (2 + names) * 32
+		if at + size > len(into) {
+			fail("too many samples in a folder: %s", n.name)
+		}
+		first := 0
+		if len(data) > 0 {
+			first = v.next
+			v.next += (len(data) + CLUSTER - 1) / CLUSTER
+			if v.next > v.clusters {
+				fail("no room for %s", n.name)
+			}
+			copy(v.heap[first * CLUSTER:], data)
+			for i in first ..< v.next {
+				v.bitmap[i / 8] |= 1 << uint(i % 8)
+			}
+		}
+		set := into[at:][:size]
+		set[0], set[1] = 0x85, u8(1 + names)
+		put(set, 4, u16(0x10 if is_folder else 0x20))
+		for field in ([3]int{8, 12, 16}) {
+			put(set, field, STAMP)
+			set[22 + (field - 8) / 4] = 0x80 // UTC
+		}
+		stream := set[32:]
+		stream[0], stream[1], stream[3] = 0xC0, 3 if first > 0 else 1, u8(len(n.name))
+		put(stream, 8, u64(len(data)))
+		put(stream, 20, u32(first + 2 if first > 0 else 0))
+		put(stream, 24, u64(len(data)))
+		hash := u16(0) // #764-namehash-field
+		for c, i in transmute([]u8)n.name { // only ASCII
+			upper := u8(unicode.to_upper(rune(c)))
+			for half in ([2]u8{upper, 0}) {
+				hash = (hash >> 1 | hash << 15) + u16(half)
+			}
+			entry := set[64 + i / 15 * 32:]
+			entry[0] = 0xC1
+			entry[2 + i % 15 * 2] = c
+		}
+		put(stream, 4, hash)
+		sum := u16(0) // #633-setchecksum-field
+		for c, i in set {
+			if i != 2 && i != 3 {
+				sum = (sum >> 1 | sum << 15) + u16(c)
+			}
+		}
+		put(set, 2, sum)
+		at += size
 	}
 }
 
