@@ -18,7 +18,7 @@ The side-by-side task comparison format is borrowed from Ginger Bill's [Virtual 
 | Plan 9 | Syscall table entries (some retired) [6] | 52 |
 | Ragnarök | Kernel syscalls ([abi.md](abi.md), 4) | 11 |
 
-A low syscall count proves nothing on its own, and these rows do not measure the same surface. Ragnarök moves filesystems, networking, audio mixing, and windowing into userspace programs, so those operations live in `lib:ipc` instead: 10 filesystem operations, 6 network operations, 7 `init` requests, 9 window event kinds, and 7 window state fields (39 IPC names on top of the 11 syscalls). Sound, clocks, and telemetry have no request opcodes at all, only shared memory structures.
+A low syscall count proves nothing on its own, and these rows do not measure the same surface. Ragnarök moves filesystems, networking, audio mixing, and windowing into userspace programs, so those operations live in `lib:ipc` instead: 14 filesystem operations, 17 network operations, 14 `init` requests, and 13 window event kinds (58 IPC names on top of the 11 syscalls), besides the fields that a window sets to say what it wants. When this was first counted there were 32 of these. The syscalls did not grow with them, which is what the split is for, but the sum did. Sound, clocks, and telemetry have no request opcodes at all, only shared memory structures.
 
 Even counting both together, the surface is much smaller, mostly because of one architectural choice (section 4) and because we have zero backwards-compatibility debt yet.
 
@@ -45,7 +45,7 @@ Even counting both together, the surface is much smaller, mostly because of one 
 ### 2.4 Opening and writing a file
 
 - POSIX `open` takes 20+ flags [8]; Windows `CreateFileW` takes 7 parameters [15] covering sharing modes, creation dispositions, caching hints, symlink behavior, and inheritance.
-- **Ragnarök:** a program holds a connection confined to one file or folder and passes a relative path beneath it. Reads take an explicit offset. Writes create a whole new file and swap it into place atomically (`Create` -> `Write` -> `Keep`). Locks, symlinks, append mode, and exclusive-create flags are absent. That keeps the surface small, at the cost of not supporting partial edits of a file that has its name already (section 6.2).
+- **Ragnarök:** a program holds a connection confined to one file or folder and passes a relative path beneath it. Reads take an explicit offset. Writes create a whole new file and swap it into place atomically (`Create` -> `Write` -> `Keep`). For files too large to copy for a small change there are `Write_At` and `Truncate`, which work in place and give up that atomicity (Services 3.8). Locks, symlinks, append mode, and exclusive-create flags are absent.
 
 ## 3 Case Study: Mouse Capture (Pointer Lock)
 
@@ -98,8 +98,21 @@ Nothing at the moment. The last cut was `thread_new`: Call 9 used to start a thr
 | Need | Likely home | Notes |
 |---|---|---|
 | Growing virtual arenas (reserve/commit/decommit) | Kernel `Region` / ABI | `ipc.memory_new` commits all pages eagerly, so an arena needs its size up front; worth a real ABI extension if userspace arenas hit the wall |
+| How much room a volume has | `Fs_Op` | `storage` and `record` would both show it, and nothing tells them (Services 45.10, 54.11) |
+| Listening for connections | `Net_Op` | It is there (`Tcp_Listen`), but only `init` hands out the right, and only to `bridge`. `ssh -L` is what waits for it (Services 59.7); who may open the machine to others is the hard part, not the call |
 
-It might require a new syscall, and if that genuinely makes userspace memory management cleaner, adding a syscall is far better than contorting the ABI to preserve the number 11.
+The first might require a new syscall, and if that genuinely makes userspace memory management cleaner, adding a syscall is far better than contorting the ABI to preserve the number 11.
+
+What used to be in this table and is closed. None of it took a syscall:
+
+| Need | Where it went | What it cost |
+|---|---|---|
+| Several requests to the network at once | 16 jobs with stacks of their own in the one thread of `net` (Services 4.4) | The work of one handshake holds up the others for some milliseconds |
+| Hearing that a file has changed | A `generation` in `Fs_Channel`, and the wake event that a client has anyway (Services 3.7) | It says that something changed, not what |
+| Files from one window to another | `Drag` and `Accepts` in `Window`, and `Init_Op.Drop` (Services 5.21) | At most 8 at a time, and dropping never moves a file |
+| Changing a part of a file | `Write_At` and `Truncate` (Services 3.8) | A power cut can leave a part of such a write |
+| Game pads | Two event kinds, `Pad` and `Stick` (Drivers 7.5) | All pads together are one, and pads that are no HID devices do not work |
+| Two monitors | `Screen.monitors`, one picture with two parts (Drivers 4.9, Services 5.24) | Both share 3840x2160 pixels and one size of text |
 
 ### 6.3 Deliberately left out
 
