@@ -146,7 +146,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **16.3 Start and messages:** The firmware runs twice: once to measure the radio, and then for good with what that found. Commands and frames go through two queues, answers and frames come back through one, and the card can only write to memory that was allowed for it (12). A card that does not answer for 5 seconds is started again, and after 5 failures left alone.
 - **16.4 What crosses to `net`:** Frames of 802.11 as they are, with their channel and strength, and four requests: scan, join, associated, leave. Joining, keys, and encryption are Ring 3's work (Services 74). The kernel sees no passphrase and no key.
 - **16.5 Rates:** Those of 802.11a and g. It takes a slower one after frames that were not acknowledged, and tries a faster one again after many that were.
-- **16.6 One card at a time:** At the start a cable has 4 seconds to be found, and if there is none the radio is used until the machine starts again. *(Trade-off: a cable that is plugged in later does nothing, but `net` never has two networks to choose from.)*
+- **16.6 One card at a time:** At the start a cable has 4 seconds to be found, and if there is none the wired card is stopped and the radio is used until the machine starts again. *(Trade-off: a cable that is plugged in later does nothing, but `net` never has two networks to choose from.)*
 - **16.7 Left out:** 802.11n and ac, encryption by the card, scanning by asking (so hidden networks are not found), Bluetooth, and saving power beyond what the firmware does by itself. Other cards.
 
 ## 17 First Start on a Real Machine: the ThinkPad T480

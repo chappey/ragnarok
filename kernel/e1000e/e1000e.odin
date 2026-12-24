@@ -47,6 +47,8 @@ g_registers: u64
 g_rings: [card.Direction]Ring
 @(private)
 g_link: bool
+@(private)
+g_dev: ^pci.Device
 
 @(private)
 kind_of :: proc "contextless" (dev: pci.Device) -> (kind: Kind, ok: bool) {
@@ -142,7 +144,20 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 	register_write(ITR, INTERVAL)
 	register_write(IMS, CAUSE_SENT | CAUSE_LINK | CAUSE_FEW | CAUSE_OVERRUN | CAUSE_RECEIVED)
+	c.close, g_dev = close, dev
 	return c, true
+}
+
+// Mask, stop both ways, and take what was still told: the vector and the slots are for another card from here on.
+// 82574, 4.6.1 and 10.2.4.1
+@(private)
+close :: proc "contextless" () {
+	register_write(IMC, max(u32))
+	register_write(RCTL, 0)
+	register_write(TCTL, TCTL_PAD)
+	register_read(ICR) // which also waits for the writes above
+	pci.dma_forbid(g_dev)
+	g_link = false
 }
 
 // Stops what the firmware left running, and resets all but the PHY. 82574, 4.6.1 and 4.6.2; I217, 11.1.2.2.1

@@ -320,6 +320,9 @@ card_start :: proc "contextless" () -> ^ipc.Net_Card {
 // Only one of two is used, for as long as the machine runs.
 card_choose :: proc "contextless" (radio: bool) {
 	if radio {
+		if g_card_driver.close != nil { // or it would go on to wake us, and to look for slots
+			g_card_driver.close()
+		}
 		g_card_driver = g_card_radio
 	}
 	c := &g_card_driver
