@@ -65,8 +65,8 @@ month_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE, 'q':
 		menu_close()
 		return
-	case '\n':
-		calendar_go()
+	case '\n', 'c':
+		month_leave(.Calendar if key == '\n' else .Clock)
 		return
 	case keys.LEFT, keys.PAGE_UP, 'h', '[':    month_step(-1)
 	case keys.RIGHT, keys.PAGE_DOWN, 'l', ']': month_step(1)
@@ -78,25 +78,32 @@ month_key :: proc "contextless" (key: keys.Key) {
 	menu_draw()
 }
 
-// To the calendar that is open, or a new one.
+// Such as "Thursday, 24 December"
+date_phrase :: proc "contextless" (text: ^ui.Phrase, date: [3]u32) {
+	ui.phrase_add(text, g_day_names[time.weekday(date[0], date[1], date[2])], ", ")
+	ui.phrase_number(text, u64(date[2]))
+	ui.phrase_add(text, " ", g_month_names[date[1] - 1])
+}
+
+// To the calendar or the clock that is open, or a new one.
 @(private = "file")
-calendar_go :: proc "contextless" () {
+month_leave :: proc "contextless" (to: ipc.App) {
 	menu_close()
 	for &w in g_windows {
-		if w.shared != nil && ipc.name_text(&w.name) == "calendar" {
+		if w.shared != nil && ipc.name_text(&w.name) == ("calendar" if to == .Calendar else "clock") {
 			window_go(w.id)
 			return
 		}
 	}
-	app_open(.Calendar)
+	app_open(to)
 }
 
 // Another month is drawn at once.
 month_draw :: proc "contextless" () {
 	for {
-		changed, opens := month_paint()
+		changed, opens, to := month_paint()
 		if opens {
-			calendar_go()
+			month_leave(to)
 			return
 		}
 		if !changed {
@@ -106,7 +113,7 @@ month_draw :: proc "contextless" () {
 }
 
 @(private = "file")
-month_paint :: proc "contextless" () -> (changed, opens: bool) {
+month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App) {
 	c, m := &g_menu_ui, &g_month
 	area := popover_begin(c)
 	defer popover_end(c)
@@ -116,9 +123,7 @@ month_paint :: proc "contextless" () -> (changed, opens: bool) {
 	line := ui.line_height(c)
 
 	text: ui.Phrase
-	ui.phrase_add(&text, g_day_names[time.weekday(m.today[0], m.today[1], m.today[2])], ", ")
-	ui.phrase_number(&text, u64(m.today[2]))
-	ui.phrase_add(&text, " ", g_month_names[m.today[1] - 1])
+	date_phrase(&text, m.today)
 	ui.label(c, draw.split_top(&area, line), ui.phrase_text(&text), theme.ACCENT)
 	draw.split_top(&area, theme.GAP_OUT)
 
@@ -171,6 +176,12 @@ month_paint :: proc "contextless" () -> (changed, opens: bool) {
 	draw.split_top(&area, theme.GAP_OUT)
 	draw.fill(c.surface, {area.x, area.y, area.w, 1}, theme.LINE)
 	draw.split_top(&area, theme.GAP_OUT + 1)
-	opens = ui.button(c, draw.split_top(&area, line), "Open Calendar", color = theme.FG_HI)
+	foot := draw.split_top(&area, line)
+	if ui.button(c, draw.split_left(&foot, foot.w / 2), "Open Calendar", color = theme.FG_HI) {
+		opens, to = true, .Calendar
+	}
+	if ui.button(c, foot, "Open Clock", color = theme.FG_HI) {
+		opens, to = true, .Clock
+	}
 	return
 }
