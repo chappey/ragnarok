@@ -59,6 +59,7 @@ kind_of :: proc "contextless" (dev: pci.Device) -> (kind: Kind, ok: bool) {
 	case 0x100E:                         return .Old, true // 82540EM
 	case 0x10D3:                         return .Own, true // 82574L
 	case 0x15B7, 0x15B8, 0x15D7, 0x15D8: return .Chipset, true // I219-LM and I219-V, two of each
+	case 0x15BB, 0x15BC, 0x15BD, 0x15BE: return .Chipset, true // the same in the chipsets after those
 	}
 	return
 }
