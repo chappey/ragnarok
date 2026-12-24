@@ -1,0 +1,1177 @@
+package tests
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import "lib:js"
+
+/*
+What a script gives, as String() writes it, is what ECMA-262 (https://262.ecma-international.org/11.0/) says and what V8
+gives for the same text. What a script must not do to its host is after that.
+*/
+
+@(private="file")
+vm: js.VM
+@(private="file")
+memory: [4 << 20]u8
+@(private="file")
+printed: strings.Builder
+
+@(private="file")
+print :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
+	context = runtime.default_context()
+	fmt.sbprintf(&printed, "%v:%s;", level, text)
+}
+
+@(private="file")
+start :: proc(t: ^testing.T, bytes := len(memory), loc := #caller_location) {
+	testing.expect(t, js.vm_init(&vm, memory[:bytes], 1), loc = loc)
+}
+
+@(private="file")
+text_of :: proc(v: js.Value) -> string {
+	f, _ := js.vm_get_prop(&vm, js.vm_global(&vm), "String")
+	s, error := js.vm_call(&vm, f, js.UNDEFINED, v)
+	if error != .None {
+		return js.error_text(error)
+	}
+	return js.string_text(js.as_string(s), make([]u8, 4096, context.temp_allocator))
+}
+
+// Runs a script and what waits for promises then, and gives its result, or what it threw.
+@(private="file")
+run :: proc(source: string) -> string {
+	v, error := js.vm_eval(&vm, source)
+	if error != .None {
+		text := js.vm_error_text(&vm, make([]u8, 256, context.temp_allocator))
+		return text if error == .Thrown else fmt.tprint(error)
+	}
+	return text_of(v)
+}
+
+@(private="file")
+is :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+	start(t, loc = loc)
+	result := run(source)
+	testing.expectf(t, result == expected, "%s\n  gave %q\n  not  %q", source, result, expected, loc = loc)
+}
+
+// The kind of error that a script ends with
+@(private="file")
+throws :: proc(t: ^testing.T, source, kind: string, loc := #caller_location) {
+	start(t, loc = loc)
+	result := run(source)
+	testing.expectf(t, vm.error == .Thrown && strings.has_prefix(result, kind), "%s\n  gave %q\n  not  %s", source, result, kind, loc = loc)
+}
+
+// `log` has what happened, once every promise is through.
+@(private="file")
+later :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+	start(t, loc = loc)
+	run(strings.concatenate({"var log = [];", source}, context.temp_allocator))
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None, loc = loc)
+	result := run("log.join()")
+	testing.expectf(t, result == expected, "%s\n  gave %q\n  not  %q", source, result, expected, loc = loc)
+}
+
+// -- Lexical grammar: 11 --
+
+@(test)
+js_numbers_written :: proc(t: ^testing.T) {
+	is(t, "[0x1F, 0b101, 0o17, 1e3, .5, 5., 1.5e-3, 017, 089].join()", "31,5,15,1000,0.5,5,0.0015,15,89")
+	throws(t, "3in []", "SyntaxError")
+	throws(t, "0b12", "SyntaxError")
+	throws(t, "'use strict'; 017", "SyntaxError")
+}
+
+@(test)
+js_strings_written :: proc(t: ^testing.T) {
+	is(t, `"a\x41\u0042\u{43}\n\t\0\'\"\\".length`, "10")
+	is(t, `"\u{1F600}".length + "\u{1F600}"`, "2\U0001F600")
+	is(t, "'a\\\nb'", "ab")
+	throws(t, "'a\nb'", "SyntaxError")
+	throws(t, `"\u{110000}"`, "SyntaxError")
+}
+
+@(test)
+js_templates :: proc(t: ^testing.T) {
+	is(t, "`a${1 + 1}b${`n${[3]}`}`", "a2bn3")
+	is(t, "`\\${1}\n$`", "${1}\n$")
+	throws(t, "`a${1`", "SyntaxError")
+}
+
+@(test)
+js_comments_and_spaces :: proc(t: ^testing.T) {
+	is(t, "/* a\n* / */ 1 // 2\n+ /**/ 1", "2")
+	is(t, "var x\u00A0=\uFEFF1\u2028x", "1")
+	throws(t, "/* a", "SyntaxError")
+}
+
+@(test)
+js_semicolons :: proc(t: ^testing.T) { // 11.9
+	is(t, "var a = 1\nvar b = a\n++b\nb", "2")
+	is(t, "(function () { return\n1 })()", "undefined")
+	is(t, "var a = 1, b = [2]\n;[a] = b\na", "2")
+	throws(t, "var a = 1 var b", "SyntaxError")
+	throws(t, "throw\n1", "SyntaxError")
+}
+
+@(test)
+js_names :: proc(t: ^testing.T) {
+	is(t, `var \u0061b = 1, $_ = 2, \u{63} = 3; ab + $_ + c`, "6")
+	is(t, "var \u00fc = 1; \u00fc", "1")
+	is(t, "var of = 1, get = 2, async = 3; of + get + async", "6")
+	throws(t, "var class", "SyntaxError")
+}
+
+// -- Expressions: 12 --
+
+@(test)
+js_arithmetic :: proc(t: ^testing.T) {
+	is(t, "[1 + 2 * 3, 7 % -3, -7 % 3, 2 ** 3 ** 2, (-2) ** 3, 1 / 3, 0.1 + 0.2].join()", "7,1,-1,512,-8,0.3333333333333333,0.30000000000000004")
+	is(t, "[1 / 0, -1 / 0, 0 / 0, 1 / -0, 5 % 0].join()", "Infinity,-Infinity,NaN,-Infinity,NaN")
+	throws(t, "-2 ** 2", "SyntaxError")
+}
+
+@(test)
+js_whole_numbers_overflow :: proc(t: ^testing.T) { // from an int to a double and back
+	is(t, "[2147483647 + 1, -2147483648 - 1, 65536 * 65536, 2147483647 * 2147483647, -(-2147483648)].join()", "2147483648,-2147483649,4294967296,4611686014132420600,2147483648")
+	is(t, "var i = 2147483647; i++; var j = -2147483648; --j; i + ',' + j", "2147483648,-2147483649")
+	is(t, "Object.is(0 * -1, -0) && Object.is(-0 + 0, 0) && Object.is(-(0), -0) && Object.is(-4 % 2, -0)", "true")
+}
+
+@(test)
+js_bits :: proc(t: ^testing.T) {
+	is(t, "[5 & 3, 5 | 3, 5 ^ 3, ~5, 1 << 31, 1 << 32, -1 >> 1, -1 >>> 0, -1 >>> 28, 4294967297 | 0, NaN | 0, 1e21 | 0].join()", "1,7,6,-6,-2147483648,1,-1,4294967295,15,1,0,-559939584")
+}
+
+@(test)
+js_plus :: proc(t: ^testing.T) {
+	is(t, "[1 + '2', '3' - 1, [] + {}, [] + [], null + 1, undefined + 1, true + true, '' + -0].join('|')", "12|2|[object Object]||1|NaN|2|0")
+	is(t, "+'0x10' + +' 12 ' + +'' + +[5]", "33")
+}
+
+@(test)
+js_equality :: proc(t: ^testing.T) { // 7.2.15
+	is(t, "[null == undefined, null == 0, '1' == 1, true == '1', [1] == 1, NaN == NaN, '' == 0, ({}) == '[object Object]'].join()", "true,false,true,true,true,false,true,true")
+	is(t, "[1 === 1.0, '1' === 1, NaN !== NaN, 0 === -0, 'ab' === 'a' + 'b'].join()", "true,false,true,true,true")
+}
+
+@(test)
+js_order :: proc(t: ^testing.T) {
+	is(t, "['b' > 'a', 'B' < 'a', '10' < '9', '10' < 9, null >= 0, undefined >= 0, NaN < 1, 'a' < 'ab'].join()", "true,true,true,false,true,false,false,true")
+}
+
+@(test)
+js_logic :: proc(t: ^testing.T) {
+	is(t, "[0 || 'a', 0 ?? 'a', null ?? 'b', '' && 1, 1 && 2, !'' && !0].join()", "a,0,b,,2,true")
+	is(t, "var n = 0, f = () => ++n; true || f(); false && f(); 1 ?? f(); n", "0")
+	throws(t, "1 || 2 ?? 3", "SyntaxError")
+}
+
+@(test)
+js_assignment :: proc(t: ^testing.T) {
+	is(t, "var a = 5; a += 2; a -= 1; a *= 3; a /= 2; a %= 5; a **= 2; a <<= 3; a >>= 1; a >>>= 1; a |= 9; a &= 12; a ^= 5; a", "13")
+	is(t, "var a = null, b = 1, c = 0; a ??= 2; b &&= 3; c ||= 4; [a, b, c].join()", "2,3,4")
+	is(t, "var o = {n: 1}; o.n++; ++o['n']; o.n += o.n--; o.n", "6")
+	throws(t, "1 = 2", "SyntaxError")
+	throws(t, "const a = 1; a = 2", "TypeError")
+}
+
+@(test)
+js_unary :: proc(t: ^testing.T) {
+	is(t, "[typeof 1, typeof 'a', typeof null, typeof undefined, typeof {}, typeof (() => 1), typeof Symbol(), typeof missing, typeof true].join()", "number,string,object,undefined,object,function,symbol,undefined,boolean")
+	is(t, "var o = {a: 1, b: 2}; [delete o.a, 'a' in o, delete o.c, void 0].join()", "true,false,true,")
+}
+
+@(test)
+js_optional_chains :: proc(t: ^testing.T) { // 12.3.9
+	is(t, "var o = {a: {b() { return this.c }, c: 7}}, n = null; [o?.a?.b(), n?.a.b.c(), o.x?.(), o?.['a'].c, (o?.a.b)?.call({c: 1})].join()", "7,,,7,1")
+	is(t, "var o = {v: 4, f() { return this.v }}; (o?.f)()", "4")
+	is(t, "var n = 0; null?.[n++]; n", "0")
+	throws(t, "var o = {}; o?.a.b", "TypeError")
+	throws(t, "var o = {}; o?.a = 1", "SyntaxError")
+}
+
+@(test)
+js_comma_and_conditional :: proc(t: ^testing.T) {
+	is(t, "(1, 2, 3) + (0 ? 1 : '' ? 2 : 3)", "6")
+}
+
+@(test)
+js_in_and_instanceof :: proc(t: ^testing.T) {
+	is(t, "[1 in [5, 6], 2 in [5, 6], 'length' in [], [] instanceof Array, [] instanceof Object, 1 instanceof Number].join()", "true,false,true,true,true,false")
+	throws(t, "1 in 1", "TypeError")
+	throws(t, "1 instanceof 1", "TypeError")
+}
+
+@(test)
+js_evaluation_order :: proc(t: ^testing.T) {
+	is(t, "var s = '', f = (x) => (s += x, {[x]: x, valueOf() { s += x + '!'; return 1 }}); f('a') + f('b') * f('c'); s", "abcb!c!a!")
+	is(t, "var i = 0, a = []; a[i++] = i++; a[i] = i = 5; a.join()", "1,,5")
+}
+
+// -- Variables: 13.3 --
+
+@(test)
+js_block_scope :: proc(t: ^testing.T) {
+	is(t, "let a = 1; { let a = 2; { let a = 3 } a++ } a", "1")
+	is(t, "var a = 1; { var a = 2 } a", "2")
+	throws(t, "let a; let a", "SyntaxError")
+	throws(t, "let a; var a", "SyntaxError")
+	throws(t, "const a", "SyntaxError")
+}
+
+@(test)
+js_dead_zone :: proc(t: ^testing.T) {
+	throws(t, "a; let a = 1", "ReferenceError")
+	throws(t, "{ f(); let a = 1; function f() { return a } }", "ReferenceError")
+	throws(t, "let a = a", "ReferenceError")
+	throws(t, "let a = 1; { typeof a; let a }", "ReferenceError")
+	throws(t, "missing", "ReferenceError")
+}
+
+@(test)
+js_hoisting :: proc(t: ^testing.T) {
+	is(t, "typeof f + typeof v + f(); function f() { return 1 } var v = 1", "functionundefined1")
+	is(t, "var r = typeof g; { function g() {} } r + typeof g", "undefinedfunction") // B.3.3
+	is(t, "function f() { return 1 } function f() { return 2 } f()", "2")
+}
+
+@(test)
+js_globals :: proc(t: ^testing.T) {
+	is(t, "var a = 1; let b = 2; [globalThis.a, globalThis.b, this === globalThis].join()", "1,,true")
+	is(t, "(function () { x = 3 })(); x", "3")
+	throws(t, "'use strict'; x = 3", "ReferenceError")
+	throws(t, "undefined = 1; 'use strict'; (function () { 'use strict'; undefined = 1 })()", "TypeError")
+}
+
+@(test)
+js_scripts_share :: proc(t: ^testing.T) { // what one declares is there for the next
+	start(t)
+	run("var a = 1; let b = 2; const c = 3; class D {} function e() { return b++ }")
+	testing.expect_value(t, run("[a, b, c, typeof D, e(), b].join()"), "1,2,3,function,2,3")
+	testing.expect(t, strings.has_prefix(run("let b = 1"), "SyntaxError"))
+	testing.expect(t, strings.has_prefix(run("c = 1"), "TypeError"))
+}
+
+// -- Destructuring and spread: 12.15.5, 13.3.3 --
+
+@(test)
+js_destructure_arrays :: proc(t: ^testing.T) {
+	is(t, "let [a, , b = 5, [c] = [6], ...d] = [1, 2, undefined, undefined, 7, 8]; [a, b, c, d.length, d].join()", "1,5,6,2,7,8")
+	is(t, "let a = 1, b = 2; [a, b] = [b, a]; [a, b].join()", "2,1")
+	is(t, "var o = {}; [o.x, o['y']] = 'pq'; o.x + o.y", "pq")
+	throws(t, "let [a] = {}", "TypeError")
+	throws(t, "let [...a, b] = []", "SyntaxError")
+}
+
+@(test)
+js_destructure_objects :: proc(t: ^testing.T) {
+	is(t, "let {a, b: {c = 3, ...d}, ['e' + 1]: f, ...g} = {a: 1, b: {x: 4, y: 5}, e1: 6, h: 7, i: 8}; JSON.stringify([a, c, d, f, g])", `[1,3,{"x":4,"y":5},6,{"h":7,"i":8}]`)
+	is(t, "var a, b; ({a, b = 2} = {a: 1}); a + b", "3")
+	is(t, "let {length} = 'abc'; length", "3")
+	throws(t, "let {a} = null", "TypeError")
+	throws(t, "({a = 1})", "SyntaxError")
+}
+
+@(test)
+js_destructure_closes :: proc(t: ^testing.T) { // the iterator: 7.4.6
+	is(t, "var s = ''; var it = {[Symbol.iterator]: () => ({next: () => ({value: 1, done: false}), return() { s += 'r'; return {} }})}; var [a, b] = it; s + a + b", "r11")
+	is(t, "var s = ''; var it = {[Symbol.iterator]: () => ({next: () => ({done: false}), return() { s += 'r'; return {} }})}; try { var [a = (() => { throw 'e' })()] = it } catch (e) { s += e } s", "re")
+}
+
+@(test)
+js_spread :: proc(t: ^testing.T) {
+	is(t, "[...'ab', ...[1, , 2], ...new Set([3, 3])].join()", "a,b,1,,2,3")
+	is(t, "Math.max(...[1, 5], 3, ...[4])", "5")
+	is(t, "JSON.stringify({a: 1, ...{a: 2, b: 3}, ...null, ...'hi', b: 4})", `{"0":"h","1":"i","a":2,"b":4}`)
+	throws(t, "[...1]", "TypeError")
+}
+
+// -- Statements: 13 --
+
+@(test)
+js_loops :: proc(t: ^testing.T) {
+	is(t, "var s = 0; for (var i = 0; i < 5; i++) { if (i == 1) continue; if (i == 4) break; s += i } s", "5")
+	is(t, "var i = 0; while (i < 3) i++; do { i += 10 } while (i < 20); i", "23")
+	is(t, "for (;;) { break } 1", "1")
+}
+
+@(test)
+js_labels :: proc(t: ^testing.T) {
+	is(t, "var s = ''; a: for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) { if (j == 1) continue a; if (i == 2) break a; s += i + '' + j + ' ' } s", "00 10 ")
+	is(t, "a: { b: { break a } 1 } 2", "2")
+	throws(t, "a: { continue a }", "SyntaxError")
+	throws(t, "break", "SyntaxError")
+}
+
+@(test)
+js_loop_closures :: proc(t: ^testing.T) { // one variable for each round: 13.7.4.9
+	is(t, "var f = []; for (let i = 0; i < 3; i++) f.push(() => i++); f[0](); f.map(g => g()).join()", "1,1,2")
+	is(t, "var f = []; for (var i = 0; i < 3; i++) f.push(() => i); f.map(g => g()).join()", "3,3,3")
+	is(t, "var f = []; for (const x of 'abc') f.push(() => x); f.map(g => g()).join('')", "abc")
+}
+
+@(test)
+js_for_in :: proc(t: ^testing.T) {
+	is(t, "var s = ''; for (var k in {b: 1, 2: 1, a: 1, 1: 1, __proto__: {c: 1, a: 2}}) s += k; s", "12bac")
+	is(t, "var s = ''; for (let k in 'ab') s += k; for (let k in null) s += '!'; s", "01")
+	is(t, "var o = {a: 1, b: 2, c: 3}, s = ''; for (var k in o) { delete o.b; s += k } s", "ac")
+}
+
+@(test)
+js_for_of :: proc(t: ^testing.T) {
+	is(t, "var s = ''; for (const [k, v] of new Map([['a', 1], ['b', 2]])) s += k + v; s", "a1b2")
+	is(t, "var s = ''; for (const c of 'a\U0001F600') s += c.length; s", "12")
+	is(t, "var s = '', it = {[Symbol.iterator]() { var n = 0; return {next: () => ({value: n, done: n++ > 5}), return() { s += 'r'; return {} }} }}; for (var x of it) { s += x; if (x == 2) break } s", "012r")
+	throws(t, "for (var x of {}) ;", "TypeError")
+}
+
+@(test)
+js_switch :: proc(t: ^testing.T) {
+	is(t, "var f = x => { var s = ''; switch (x) { case 1: s += 'a'; default: s += 'd'; case 2: s += 'b'; break; case 3: s += 'c' } return s }; [f(1), f(2), f(3), f(4), f('1')].join()", "adb,b,c,db,db")
+	throws(t, "switch (1) { case 1: let a; case 2: let a }", "SyntaxError")
+}
+
+@(test)
+js_result_of_a_script :: proc(t: ^testing.T) {
+	is(t, "1; var a = 2;", "1")
+	is(t, "if (1) { 5 }", "5")
+}
+
+// -- Exceptions: 13.15 --
+
+@(test)
+js_try :: proc(t: ^testing.T) {
+	is(t, "var s = ''; try { s += 1; throw 2; s += 3 } catch (e) { s += e } finally { s += 4 } s", "124")
+	is(t, "try { throw {a: 1} } catch ({a}) { a }", "1")
+	is(t, "try { null.x } catch { 'c' }", "c")
+}
+
+@(test)
+js_finally_wins :: proc(t: ^testing.T) {
+	is(t, "(() => { try { return 1 } finally { return 2 } })()", "2")
+	is(t, "(() => { try { throw 1 } finally { return 2 } })()", "2")
+	is(t, "(() => { for (;;) { try { return 1 } finally { break } } return 3 })()", "3")
+	is(t, "(() => { let a = 1; try { return a } finally { a = 2 } })()", "1")
+	is(t, "var s = ''; for (var i = 0; i < 3; i++) { try { if (i == 1) continue; s += i } finally { s += 'f' } } s", "0ff2f")
+}
+
+@(test)
+js_thrown_through_calls :: proc(t: ^testing.T) {
+	is(t, "function f(n) { if (n == 0) throw new RangeError('deep'); f(n - 1) } try { f(50) } catch (e) { e.name + e.message + (e instanceof RangeError) + (e instanceof Error) }", "RangeErrordeeptruetrue")
+	is(t, "try { [1].map(() => { throw 'x' }) } catch (e) { e }", "x")
+}
+
+@(test)
+js_errors :: proc(t: ^testing.T) {
+	is(t, "[new Error('a'), TypeError('b'), new URIError, Object.prototype.toString.call(new EvalError)].join()", "Error: a,TypeError: b,URIError,[object Error]")
+	is(t, "Object.keys(new Error('a')).length", "0")
+	is(t, "class E extends Error { constructor(m) { super(m); this.name = 'E' } } var e = new E('m'); e + (e instanceof E) + (e instanceof Error)", "E: mtruetrue")
+	is(t, "Error.prototype.toString.call({name: 'N', message: ''})", "N")
+}
+
+@(test)
+js_error_line :: proc(t: ^testing.T) {
+	start(t)
+	run("var a = 1;\n\nnull.b;")
+	testing.expect_value(t, vm.error_line, 3)
+	run("var a;\nvar 1;")
+	testing.expect_value(t, vm.error_line, 2)
+}
+
+// -- Functions: 9.2, 14 --
+
+@(test)
+js_closures :: proc(t: ^testing.T) {
+	is(t, "function c() { let n = 0; return {up: () => ++n, get: () => n} } var a = c(), b = c(); a.up(); a.up(); b.up(); a.get() + ',' + b.get()", "2,1")
+	is(t, "var f = a => b => c => a + b + c; f(1)(2)(3)", "6")
+	is(t, "(function f(n) { return n < 2 ? n : f(n - 1) + f(n - 2) })(15)", "610")
+}
+
+@(test)
+js_parameters :: proc(t: ^testing.T) {
+	is(t, "function f(a, b = a + 1, {c = 3} = {}, ...d) { return [a, b, c, d.length].join() } f(1) + ';' + f(1, undefined, {c: 4}, 5, 6) + f.length", "1,2,3,0;1,2,4,21")
+	is(t, "(function (a, b) { return arguments.length + (b === undefined) })(1)", "2")
+	is(t, "(function () { return [].slice.call(arguments, 1).join() })(1, 2, 3)", "2,3")
+	throws(t, "'use strict'; function f(a, a) {}", "SyntaxError")
+	throws(t, "(a, a) => 1", "SyntaxError")
+}
+
+@(test)
+js_this :: proc(t: ^testing.T) {
+	is(t, "(function () { return this === globalThis })()", "true")
+	is(t, "(function () { 'use strict'; return typeof this })()", "undefined")
+	is(t, "var o = {a: 1, f() { return (() => this.a)() }}; o.f()", "1")
+	is(t, "(function () { return typeof this }).call(1) + (function () { 'use strict'; return typeof this }).call(1)", "objectnumber")
+}
+
+@(test)
+js_call_apply_bind :: proc(t: ^testing.T) {
+	is(t, "function f(a, b) { return this.x + a + b } var o = {x: 1}; [f.call(o, 2, 3), f.apply(o, [4, 5]), f.bind(o, 6)(7), f.bind(o, 6).length, f.bind(o).name].join()", "6,10,14,1,bound f")
+	is(t, "function P(a, b) { this.s = a + b } var B = P.bind(null, 1); var p = new B(2); p.s + ',' + (p instanceof P)", "3,true")
+}
+
+@(test)
+js_constructors :: proc(t: ^testing.T) {
+	is(t, "function P(x) { this.x = x } P.prototype.get = function () { return this.x }; var p = new P(3); [p.get(), p.constructor === P, new P instanceof P].join()", "3,true,true")
+	is(t, "function F() { return {a: 1} } function G() { return 1 } [new F().a, typeof new G].join()", "1,object")
+	is(t, "function F() { return new.target === F } [F(), new (function () { this.a = new.target !== undefined })().a].join()", "false,true")
+	throws(t, "new (() => 1)", "TypeError")
+	throws(t, "new ({f() {}}).f", "TypeError")
+}
+
+@(test)
+js_function_names :: proc(t: ^testing.T) {
+	is(t, "var a = function () {}, b = () => 1, c = class {}, o = {d() {}, e: () => 1}; [a.name, b.name, c.name, o.d.name, o.e.name, (function g() {}).name].join()", "a,b,c,d,e,g")
+}
+
+// -- Objects and classes: 12.2.6, 14.6 --
+
+@(test)
+js_object_literals :: proc(t: ^testing.T) {
+	is(t, "var x = 1, o = {x, 'a b': 2, 3: 3, ['c' + x]: 4, f() { return 5 }}; [o.x, o['a b'], o[3], o.c1, o.f()].join()", "1,2,3,4,5")
+	is(t, "Object.keys({b: 1, 10: 1, a: 1, 9: 1, '-1': 1, '01': 1}).join()", "9,10,b,a,-1,01")
+	is(t, "({__proto__: {a: 1}}).a + ',' + Object.keys({__proto__: null}).length", "1,0")
+}
+
+@(test)
+js_getters_and_setters :: proc(t: ^testing.T) {
+	is(t, "var o = {_a: 1, get a() { return this._a }, set a(v) { this._a = v * 2 }}; o.a = 4; o.a += 1; o.a", "18")
+	is(t, "var p = {get a() { return this.b }}, c = Object.create(p, {b: {value: 7}}); c.a", "7")
+	throws(t, "'use strict'; ({get a() { return 1 }}).a = 2", "TypeError")
+}
+
+@(test)
+js_classes :: proc(t: ^testing.T) {
+	is(t, "class A { constructor(x) { this.x = x } get d() { return this.x * 2 } static of(x) { return new this(x) } add(y) { return this.x + y } } var a = A.of(4); [a.d, a.add(1), typeof A, Object.keys(A.prototype).length].join()", "8,5,function,0")
+	throws(t, "class A {} A()", "TypeError")
+	throws(t, "class A { constructor() {} constructor() {} }", "SyntaxError")
+	throws(t, "new A; class A {}", "ReferenceError")
+}
+
+@(test)
+js_inheritance :: proc(t: ^testing.T) {
+	is(t, "class A { constructor(n) { this.n = n } f() { return 'A' + this.n } static s() { return 's' } } class B extends A { constructor() { super(5); this.m = 6 } f() { return super.f() + 'B' + this.m } } var b = new B; [b.f(), B.s(), b instanceof A].join()", "A5B6,s,true")
+	is(t, "class A { constructor(...a) { this.a = a.length } } class B extends A {} new B(1, 2, 3).a", "3")
+	is(t, "class L extends Array { last() { return this[this.length - 1] } } var l = new L; l.push(1, 2); [l.length, l.last(), Array.isArray(l)].join()", "2,2,true")
+	throws(t, "class A {} class B extends A { constructor() { this.a = 1 } } new B", "ReferenceError")
+	throws(t, "class B extends 1 {}", "TypeError")
+}
+
+@(test)
+js_super_in_objects :: proc(t: ^testing.T) {
+	is(t, "var a = {f() { return 'a' }}, b = {__proto__: a, f() { return super.f() + 'b' }}; b.f()", "ab")
+	throws(t, "function f() { super.x }", "SyntaxError")
+}
+
+@(test)
+js_symbols :: proc(t: ^testing.T) {
+	is(t, "var s = Symbol('d'), o = {[s]: 1, a: 2}; [o[s], Object.keys(o).length, s.toString(), s.description, Symbol('d') === s, Symbol.for('k') === Symbol.for('k')].join()", "1,1,Symbol(d),d,false,true")
+	is(t, "var o = {[Symbol.toPrimitive](h) { return h }}; [`${o}`, o + '', +o].join()", "string,default,NaN")
+	is(t, "class E { static [Symbol.hasInstance](x) { return x === 1 } } 1 instanceof E", "true")
+	throws(t, "Symbol() + ''", "TypeError")
+	throws(t, "new Symbol", "TypeError")
+}
+
+@(test)
+js_conversions :: proc(t: ^testing.T) { // 7.1.1
+	is(t, "var o = {valueOf() { return 1 }, toString() { return 's' }}; [o + 1, `${o}`, o * 2, [o] + ''].join()", "2,s,2,s")
+	throws(t, "({valueOf() { return {} }, toString() { return {} }}) + 1", "TypeError")
+}
+
+// -- Object: 19.1 --
+
+@(test)
+js_object_lists :: proc(t: ^testing.T) {
+	is(t, "var o = {a: 1, b: 2}; [Object.keys(o), Object.values(o), Object.entries(o).join(';'), JSON.stringify(Object.fromEntries([['x', 1]]))].join('|')", `a,b|1,2|a,1;b,2|{"x":1}`)
+	is(t, "Object.getOwnPropertyNames('ab').join() + Object.getOwnPropertySymbols({[Symbol.iterator]: 1}).length", "0,1,length1")
+}
+
+@(test)
+js_object_assign :: proc(t: ^testing.T) {
+	is(t, "JSON.stringify(Object.assign({a: 1}, null, {b: 2}, 'x', {a: 3}))", `{"0":"x","a":3,"b":2}`)
+}
+
+@(test)
+js_property_attributes :: proc(t: ^testing.T) {
+	is(t, "var o = {}; Object.defineProperty(o, 'a', {value: 1}); o.a = 2; delete o.a; [o.a, Object.keys(o).length, JSON.stringify(Object.getOwnPropertyDescriptor(o, 'a'))].join('|')", `1|0|{"value":1,"writable":false,"enumerable":false,"configurable":false}`)
+	throws(t, "'use strict'; var o = Object.defineProperty({}, 'a', {value: 1}); o.a = 2", "TypeError")
+	throws(t, "var o = Object.defineProperty({}, 'a', {value: 1}); Object.defineProperty(o, 'a', {value: 2})", "TypeError")
+	throws(t, "Object.defineProperty({}, 'a', {get() {}, value: 1})", "TypeError")
+}
+
+@(test)
+js_frozen :: proc(t: ^testing.T) {
+	is(t, "var o = Object.freeze({a: 1, b: {c: 1}}); o.a = 2; o.d = 3; o.b.c = 4; [o.a, o.d, o.b.c, Object.isFrozen(o), Object.isSealed(o), Object.isExtensible(o)].join()", "1,,4,true,true,false")
+	is(t, "var a = Object.freeze([1, 2]); try { a.push(3) } catch (e) { e.name + a.length }", "TypeError2")
+	is(t, "var o = Object.seal({a: 1}); o.a = 2; delete o.a; o.b = 1; o.a + ',' + o.b", "2,undefined")
+	throws(t, "'use strict'; Object.preventExtensions({}).a = 1", "TypeError")
+}
+
+@(test)
+js_prototypes :: proc(t: ^testing.T) {
+	is(t, "var p = {a: 1}, o = Object.create(p); [o.a, Object.getPrototypeOf(o) === p, p.isPrototypeOf(o), o.hasOwnProperty('a'), Object.create(null) instanceof Object].join()", "1,true,true,false,false")
+	throws(t, "var a = {}, b = Object.create(a); Object.setPrototypeOf(a, b)", "TypeError")
+	throws(t, "Object.create(1)", "TypeError")
+}
+
+// -- Array: 22.1 --
+
+@(test)
+js_array_length :: proc(t: ^testing.T) {
+	is(t, "var a = [1, 2, 3]; a.length = 1; a[3] = 4; [a.length, 1 in a, a.join('-'), new Array(3).length, Array(1, 2).length].join()", "4,false,1---4,3,2")
+	throws(t, "new Array(-1)", "RangeError")
+	throws(t, "[].length = 1.5", "RangeError")
+}
+
+@(test)
+js_array_ends :: proc(t: ^testing.T) {
+	is(t, "var a = [2]; [a.push(3, 4), a.unshift(0, 1), a.pop(), a.shift(), a.join('')].join()", "3,5,4,0,123")
+	is(t, "[[].pop(), [].shift()].join()", ",")
+}
+
+@(test)
+js_array_splice :: proc(t: ^testing.T) {
+	is(t, "var a = [1, 2, 3, 4, 5]; var r = a.splice(1, 2, 'x', 'y', 'z'); [r, a].join('|')", "2,3|1,x,y,z,4,5")
+	is(t, "var a = [1, 2, 3, 4]; [a.splice(-2), a, a.splice(0, 1), a].join('|')", "3,4|2|1|2")
+	is(t, "[1, 2, 3, 4].slice(1, -1) + '|' + [1, 2].slice(5) + '|' + [1, 2, 3].slice(-2)", "2,3||2,3")
+}
+
+@(test)
+js_array_find :: proc(t: ^testing.T) {
+	is(t, "var a = [1, NaN, 3, 1]; [a.indexOf(1, 1), a.lastIndexOf(1), a.indexOf(NaN), a.includes(NaN), a.find(x => x > 1), a.findIndex(x => x > 5)].join()", "3,3,-1,true,3,-1")
+	is(t, "[[1, 2].some(x => x > 1), [1, 2].every(x => x > 1), [].every(x => 0), [].some(x => 1)].join()", "true,false,true,false")
+}
+
+@(test)
+js_array_functional :: proc(t: ^testing.T) {
+	is(t, "[1, 2, 3, 4].filter(x => x % 2).map((x, i, a) => x * i + a.length).join() + [1, 2, 3].reduce((a, x) => a + x) + [1, 2, 3].reduceRight((a, x) => a + x, '')", "2,56321")
+	is(t, "var n = 0; [1, , 3].forEach(() => n++); n + [1, , 3].map(x => x).length", "5")
+	throws(t, "[].reduce((a, b) => a)", "TypeError")
+	throws(t, "[1].map(1)", "TypeError")
+}
+
+@(test)
+js_array_flat :: proc(t: ^testing.T) {
+	is(t, "JSON.stringify([[1, [2, [3]]].flat(), [1, [2, [3]]].flat(Infinity), [1, 2].flatMap(x => [x, [x]])])", "[[1,2,[3]],[1,2,3],[1,[1],2,[2]]]")
+	is(t, "[1].concat(2, [3, [4]]).length + [0, 0, 0].fill(7, 1, 2).join('') + [1, 2, 3].reverse().join('')", "4070321")
+}
+
+@(test)
+js_array_sort :: proc(t: ^testing.T) {
+	is(t, "[10, 9, 1, undefined, 'b', , 'a'].sort().join('|')", "1|10|9|a|b||")
+	is(t, "[3, 1, 2].sort((a, b) => b - a).join()", "3,2,1")
+	// Equal ones stay in order.
+	is(t, "var a = []; for (var i = 0; i < 200; i++) a.push({k: i * 7 % 5, i}); a.sort((x, y) => x.k - y.k); a.every((x, i) => !i || a[i - 1].k < x.k || a[i - 1].k == x.k && a[i - 1].i < x.i)", "true")
+	is(t, "var a = [3, 1, 2]; a.sort(() => { a.length = 0; return 1 }); typeof a.length", "number")
+}
+
+@(test)
+js_array_from :: proc(t: ^testing.T) {
+	is(t, "[Array.from('abc'), Array.from({length: 3}, (_, i) => i * i), Array.of(7).length, Array.from(new Set([1, 1, 2]))].join('|')", "a,b,c|0,1,4|1|1,2")
+	is(t, "[...['a', 'b'].entries()].join('|') + [...['a', 'b'].keys()]", "0,a|1,b0,1")
+}
+
+@(test)
+js_array_like :: proc(t: ^testing.T) { // the methods work on other objects too
+	is(t, "var o = {0: 'a', 1: 'b', length: 2}; Array.prototype.push.call(o, 'c'); [o.length, o[2], Array.prototype.map.call('ab', x => x + x)].join()", "3,c,aa,bb")
+	is(t, "var a = [1]; a[0] = a; a.push(2); a.join()", ",2")
+}
+
+// -- String: 21.1 --
+
+@(test)
+js_string_parts :: proc(t: ^testing.T) {
+	is(t, "var s = 'abcdef'; [s.slice(1, -1), s.slice(-2), s.substring(4, 1), s.substr(-3, 2), s.charAt(9), s[1], s.charCodeAt(0), s.at === undefined || s.at(-1) == 'f'].join('|')", "bcde|ef|bcd|de||b|97|true")
+	is(t, "['a,b,c'.split(','), 'abc'.split('').length, 'a,b,c'.split(',', 2).length, ''.split(',').length, ''.split('').length].join('|')", "a,b,c|3|2|1|0")
+}
+
+@(test)
+js_string_search :: proc(t: ^testing.T) {
+	is(t, "var s = 'abcabc'; [s.indexOf('c'), s.indexOf('c', 3), s.lastIndexOf('a'), s.indexOf('x'), s.indexOf(''), s.includes('ca'), s.startsWith('b', 1), s.endsWith('b', 2)].join()", "2,5,3,-1,0,true,true,true")
+	throws(t, "'a'.includes(/a/)", "TypeError")
+}
+
+@(test)
+js_string_change :: proc(t: ^testing.T) {
+	is(t, "[' \\u00a0a\\n'.trim(), ' a '.trimStart().length, ' a '.trimEnd().length, '5'.padStart(3, 'ab'), '5'.padEnd(4, 'ab'), 'ab'.repeat(3), 'x'.concat(1, null)].join('|')", "a|2|2|ab5|5aba|ababab|x1null")
+	throws(t, "'a'.repeat(-1)", "RangeError")
+}
+
+@(test)
+js_string_case :: proc(t: ^testing.T) {
+	is(t, "'Stra\u00dfe \u00c4\u03a3'.toUpperCase() + '\u00c4\u0416X\u039f\u03a3'.toLowerCase()", "STRASSE \u00c4\u03a3\u00e4\u0436x\u03bf\u03c2")
+}
+
+@(test)
+js_string_units :: proc(t: ^testing.T) {
+	is(t, "var s = 'a\U0001F600'; [s.length, s.codePointAt(1), s.charCodeAt(1), [...s].length, String.fromCodePoint(128512) === s.slice(1), String.fromCharCode(65, 65601)].join()", "3,128512,55357,2,true,AA")
+	throws(t, "String.fromCodePoint(-1)", "RangeError")
+}
+
+@(test)
+js_string_joining :: proc(t: ^testing.T) { // long ones are put together only when they are read
+	is(t, "var s = ''; for (var i = 0; i < 20000; i++) s += i % 10; s.length + s[19999] + s.slice(5000, 5003)", "200009012")
+	is(t, "var s = 'ab'; for (var i = 0; i < 12; i++) s = s + '\u0100' + s; [s.length, s.charCodeAt(2), s.lastIndexOf('b')].join()", "12287,256,12286")
+}
+
+// -- Number and Math: 20 --
+
+@(test)
+js_number_text :: proc(t: ^testing.T) { // 6.1.6.1.20
+	is(t, "[1e21, 123456789012345680000, 1e-6, 1e-7, 0.1, 1.7976931348623157e308, 5e-324, -1.5, 100].join()", "1e+21,123456789012345680000,0.000001,1e-7,0.1,1.7976931348623157e+308,5e-324,-1.5,100")
+	is(t, "[(255).toString(16), (-255).toString(2), (0.5).toString(2), (35).toString(36)].join()", "ff,-11111111,0.1,z")
+	throws(t, "(1).toString(1)", "RangeError")
+}
+
+@(test)
+js_number_digits :: proc(t: ^testing.T) {
+	is(t, "[(1.005).toFixed(2), (1e21).toFixed(2), (-1.5).toFixed(0), (0.000001).toFixed(7), (1234.5678).toExponential(2), (1234.5678).toPrecision(2), (0.00001).toPrecision(1), (123.456).toPrecision(4)].join()", "1.00,1e+21,-2,0.0000010,1.23e+3,1.2e+3,0.00001,123.5")
+	throws(t, "(1).toFixed(101)", "RangeError")
+}
+
+@(test)
+js_number_parse :: proc(t: ^testing.T) {
+	is(t, "[parseInt('12px'), parseInt('0x1f'), parseInt('11', 2), parseInt('z', 36), parseInt(''), parseFloat('3.14abc'), parseFloat('.5'), parseFloat('-Infinityx'), Number('1_0'), Number(' \\n'), Number('0b11')].join()", "12,31,3,35,NaN,3.14,0.5,-Infinity,NaN,0,3")
+}
+
+@(test)
+js_number_kinds :: proc(t: ^testing.T) {
+	is(t, "[Number.isInteger(5.0), Number.isSafeInteger(2 ** 53), Number.isNaN('a'), isNaN('a'), isFinite('5'), Number.isFinite('5'), Number.EPSILON > 0, Number.MAX_SAFE_INTEGER].join()", "true,false,false,true,true,false,true,9007199254740991")
+}
+
+@(test)
+js_math :: proc(t: ^testing.T) {
+	is(t, "[Math.max(), Math.min(1, NaN), Math.round(-0.5), Math.round(2.5), Math.trunc(-1.5), Math.sign(-3), Math.hypot(3, 4), Math.cbrt(27), Math.clz32(1), Math.imul(65535, 65537), Math.fround(5.5), Math.abs(-1)].join()", "-Infinity,NaN,0,3,-1,-1,5,3,31,-1,5.5,1")
+	is(t, "[Math.sin(0), Math.cos(0), Math.atan2(1, 1).toFixed(10), Math.log2(8), Math.log10(1000), Math.sqrt(2), Math.exp(0), Math.pow(2, 0.5)].join()", "0,1,0.7853981634,3,3,1.4142135623730951,1,1.4142135623730951")
+	is(t, "var ok = true; for (var i = 0; i < 1000; i++) { var r = Math.random(); ok = ok && r >= 0 && r < 1 } ok", "true")
+}
+
+// -- RegExp: 21.2 --
+
+@(test)
+js_regexp_match :: proc(t: ^testing.T) {
+	is(t, `var m = /(\d+)-(\w)?(x)?/.exec("ab 12-c"); [m.index, m.length, m[0], m[1], m[2], m[3], m.input].join("|")`, "3|4|12-c|12|c||ab 12-c")
+	is(t, `[/^a.c$/.test("abc"), /^a.c$/.test("a\nc"), /^a.c$/s.test("a\nc"), /^b/m.test("a\nb"), /ABC/i.test("xabc")].join()`, "true,false,true,true,true")
+}
+
+@(test)
+js_regexp_quantifiers :: proc(t: ^testing.T) {
+	is(t, `["aaaa".match(/a{2,3}/)[0], "aaaa".match(/a+?/)[0], "<a><b>".match(/<.*?>/)[0], "aaa".match(/a{5}|a{3}/)[0], "ab".match(/(?:a|ab)(?:c|b)?/)[0]].join()`, "aaa,a,<a>,aaa,ab")
+	is(t, `"aaba".replace(/(a*)*/, "[$1]") + JSON.stringify(/(z)((a+)?(b+)?(c))*/.exec("zaacbbbcac"))`, `[aa]ba["zaacbbbcac","z","ac","a",null,"c"]`) // the note in 21.2.2.5.1
+	throws(t, `new RegExp("a{2,1}")`, "SyntaxError")
+	throws(t, `new RegExp("*")`, "SyntaxError")
+	throws(t, `new RegExp("(")`, "SyntaxError")
+}
+
+@(test)
+js_regexp_groups :: proc(t: ^testing.T) {
+	is(t, `var m = /(?<y>\d{4})-(?<m>\d\d)/.exec("2024-05"); m.groups.y + m.groups.m + "2024-05".replace(/(?<y>\d{4})-(?<m>\d\d)/, "$<m>/$<y>")`, "20240505/2024")
+	is(t, `[/(a)\1/.test("aa"), /(?<n>a|b)\k<n>/.test("ab"), /a(?=b)/.exec("acab").index, /a(?!b)/.exec("abac").index].join()`, "true,false,2,2")
+}
+
+@(test)
+js_regexp_classes :: proc(t: ^testing.T) {
+	is(t, `["a-b_c".replace(/[^\w-]/g, "."), "x]y".match(/[\]]/)[0], /[a-c\d]+/.exec("zzb2a!")[0], /\bfoo\b/.test("a foo b"), /\Boo/.test("foo"), /[^]/.test("\n"), /\s/.test("\u00a0")].join()`, "a-b_c,],b2a,true,true,true,true")
+}
+
+@(test)
+js_regexp_unicode :: proc(t: ^testing.T) {
+	is(t, "[/^.$/.test('\U0001F600'), /^.$/u.test('\U0001F600'), /\\u{1F600}/u.test('\U0001F600'), /[\U0001F600-\U0001F610]/u.test('\U0001F605'), /\u00c4/i.test('\u00e4')].join()", "false,true,true,true,true")
+}
+
+@(test)
+js_regexp_state :: proc(t: ^testing.T) { // lastIndex
+	is(t, `var r = /a/g, s = []; while (r.exec("banana")) s.push(r.lastIndex); s.join() + r.lastIndex`, "2,4,60")
+	is(t, `var r = /a/y; r.lastIndex = 1; [r.test("ba"), r.lastIndex, r.test("ba"), r.lastIndex].join()`, "true,2,false,0")
+	is(t, `var r = new RegExp("a/b", "gi"); [r, r.source, r.flags, r.global, r.sticky].join()`, `/a\/b/gi,a\/b,gi,true,false`)
+}
+
+@(test)
+js_regexp_replace :: proc(t: ^testing.T) {
+	is(t, `["aXbX".replace(/X/g, "-"), "abc".replace(/(b)/, "[$1$&$$]"), "a1b2".replace(/\d/g, d => d * 2), "abc".replace("b", "$$"), "aaa".replace(/a/g, (m, at) => at), "a.b".split(/(\.)/).join("|")].join()`, "a-b-,a[bb$]c,a2b4,a$c,012,a|.|b")
+	is(t, `["a1b22".match(/\d+/g), "abc".match(/x/g), [..."a1b2".matchAll(/[a-z](\d)/g)].map(m => m[1]).join(""), "abc".search(/c/)].join()`, "1,22,,12,2")
+}
+
+@(test)
+js_regexp_that_backtracks :: proc(t: ^testing.T) { // for hours, if nobody stops it
+	start(t)
+	vm.fuel = 1_000_000
+	testing.expect_value(t, run(`/^(a+)+$/.test("a".repeat(40) + "b")`), "Timeout")
+	vm.fuel = 1_000_000
+	testing.expect_value(t, run(`/(.*)*\1x/.test("ab".repeat(400))`), "Timeout")
+}
+
+// -- Map and Set: 23 --
+
+@(test)
+js_map :: proc(t: ^testing.T) {
+	is(t, "var k = {}, m = new Map([[1, 'a'], [k, 'b'], [NaN, 'c'], [-0, 'd']]); m.set('1', 'e').delete(1); [m.size, m.get(1), m.get('1'), m.get(k), m.get(NaN), m.get(0), m.has({}), [...m.values()].join('')].join()", "4,,e,b,c,d,false,bcde")
+	is(t, "var m = new Map([['a', 1]]), s = ''; m.forEach((v, k) => { s += k + v; if (v < 3) { m.delete(k); m.set(k + 'x', v + 1) } }); s", "a1ax2axx3")
+	throws(t, "Map()", "TypeError")
+	throws(t, "new Map([1])", "TypeError")
+}
+
+@(test)
+js_set :: proc(t: ^testing.T) {
+	is(t, "var s = new Set([3, 1, 3, '1']); s.add(2); s.delete(1); [s.size, [...s].join(), s.has('1'), Object.prototype.toString.call(s)].join('|')", "3|3,1,2|true|[object Set]")
+	is(t, "var s = new Set; for (var i = 0; i < 1000; i++) s.add('k' + i % 300).add(i / 2); s.size", "1300")
+}
+
+// -- JSON: 24.5 --
+
+@(test)
+js_json_parse :: proc(t: ^testing.T) {
+	is(t, `var o = JSON.parse(' {"a": [1, -2.5e1, true, null, "\\u0041\\n"], "b": {}} '); [o.a.length, o.a[1], o.a[4], typeof o.b].join("|")`, "5|-25|A\n|object")
+	is(t, `JSON.stringify(JSON.parse('{"a":1,"b":[2]}', (k, v) => typeof v == "number" ? v + 1 : v))`, `{"a":2,"b":[3]}`)
+	for bad in ([]string{"", "{", "[1,]", "{a:1}", "01", "'a'", "nul", "1 2", "\\\"\\n"}) {
+		throws(t, fmt.tprintf(`JSON.parse("%s")`, bad), "SyntaxError")
+	}
+}
+
+@(test)
+js_json_write :: proc(t: ^testing.T) {
+	is(t, `JSON.stringify({a: [1, undefined, () => 1, NaN], b: undefined, c: "\u2028\n\"", d: {toJSON() { return 5 }}, e: null})`, "{\"a\":[1,null,null,null],\"c\":\"\u2028\\n\\\"\",\"d\":5,\"e\":null}")
+	is(t, `JSON.stringify({a: [1, {}], b: []}, null, 2)`, "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": []\n}")
+	is(t, `JSON.stringify({a: 1, b: 2, c: {a: 3, d: 4}}, ["a", "c"]) + JSON.stringify("\ud800") + JSON.stringify(undefined)`, `{"a":1,"c":{"a":3}}"\ud800"undefined`)
+	throws(t, "var a = []; a[0] = a; JSON.stringify(a)", "TypeError")
+}
+
+// -- Promise: 25.6 --
+
+@(test)
+js_promise_order :: proc(t: ^testing.T) {
+	later(t, "Promise.resolve(1).then(x => { log.push(x); return x + 1 }).then(x => log.push(x)); Promise.resolve().then(() => log.push('b')); log.push('a')", "a,1,b,2")
+	later(t, "new Promise(r => { log.push(1); r(new Promise(q => q(3))); log.push(2) }).then(x => log.push(x)); Promise.resolve().then(() => log.push('x')).then(() => log.push('y')).then(() => log.push('z'))", "1,2,x,y,3,z")
+}
+
+@(test)
+js_promise_errors :: proc(t: ^testing.T) {
+	later(t, "Promise.reject(1).then(() => log.push('no')).catch(e => { log.push(e); throw 2 }).finally(() => log.push('f')).catch(e => log.push(e))", "1,f,2")
+	later(t, "new Promise(() => { throw new TypeError('t') }).catch(e => log.push(e.message)); var p = new Promise((r, j) => { r(1); j(2); throw 3 }); p.then(v => log.push(v))", "t,1")
+	later(t, "var p = Promise.resolve().then(() => p); p.catch(e => log.push(e.name))", "TypeError")
+}
+
+@(test)
+js_promise_thenable :: proc(t: ^testing.T) {
+	later(t, "Promise.resolve({then(r) { log.push('t'); r('v') }}).then(v => log.push(v)); log.push('s')", "s,t,v")
+}
+
+@(test)
+js_promise_many :: proc(t: ^testing.T) {
+	later(t, "Promise.all([1, Promise.resolve(2), {then(r) { r(3) }}]).then(v => log.push(v.join('+'))); Promise.all([]).then(v => log.push(v.length)); Promise.all([1, Promise.reject('e')]).catch(e => log.push(e))", "0,e,1+2+3")
+	later(t, "Promise.race([new Promise(() => 1), Promise.resolve(5)]).then(v => log.push(v)); Promise.allSettled([1, Promise.reject(2)]).then(v => log.push(JSON.stringify(v)))", `5,[{"status":"fulfilled","value":1},{"status":"rejected","reason":2}]`)
+}
+
+// -- What a page has besides --
+
+@(test)
+js_uri :: proc(t: ^testing.T) { // 18.2.6
+	is(t, "[encodeURIComponent('a b&\u00fc\U0001F600'), encodeURI('http://a/?b=c d#e'), decodeURIComponent('%C3%BC%20'), decodeURI('%23%41')].join()", "a%20b%26%C3%BC%F0%9F%98%80,http://a/?b=c%20d#e,\u00fc ,%23A")
+	is(t, "escape('a \u00fc\u0100') + unescape('%u0041%41%zz')", "a%20%FC%u0100AA%zz") // B.2.1
+	throws(t, "decodeURIComponent('%C3')", "URIError")
+	throws(t, "encodeURIComponent('\\ud800')", "URIError")
+}
+
+@(test)
+js_url :: proc(t: ^testing.T) { // https://url.spec.whatwg.org/
+	is(t, "var u = new URL('../c?q=1#h', 'HTTP://User:pw@Example.com:80/a/b/d'); [u.href, u.origin, u.port, u.pathname, u.search, u.hash, u.host].join('|')", "http://User:pw@example.com/a/c?q=1#h|http://example.com||/a/c|?q=1|#h|example.com")
+	is(t, "[new URL('http://a/b c/\u00fc?\u00fc#x y').href, new URL('http://0x7f.1/').host, new URL('//x:81', 'https://a').href, new URL('http://a/./b/../%2e/c').pathname].join('|')", "http://a/b%20c/%C3%BC?%C3%BC#x%20y|127.0.0.1|https://x:81/|/c")
+	is(t, "var u = new URL('http://a/b'); u.pathname = '/x y'; u.search = 'z=1'; u.port = '99'; u.hash = 'q'; u.host = 'c.d'; u + ''", "http://c.d:99/x%20y?z=1#q")
+	throws(t, "new URL('/a')", "TypeError")
+	throws(t, "new URL('http://a b/')", "TypeError")
+}
+
+@(test)
+js_url_params :: proc(t: ^testing.T) {
+	is(t, "var p = new URLSearchParams('?a=1&b=2+3&a=%C3%BC&c'); p.append('d', '&='); p.set('b', 'x y'); [p.get('a'), p.getAll('a').length, p.has('c'), p.get('z'), p].join('|')", "1|2|true||a=1&b=x+y&a=%C3%BC&c=&d=%26%3D")
+	is(t, "var u = new URL('http://a/?x=1'); u.searchParams.append('y', '2'); u.searchParams.delete('x'); u.href + [...new URLSearchParams({k: 'v', l: 2})].join(';')", "http://a/?y=2k,v;l,2")
+}
+
+@(test)
+js_url_keeps :: proc(t: ^testing.T) { // An address that was read once is the same when it is read again.
+	start(t)
+	testing.expect_value(t, run("['http://a:80/%7E/../b?q#f', 'HTTPS://[::1:0:0]:444', 'mailto:x@y z', 'file:///C|/a/..', 'http://1.2.3/', 'data:a b#c d'].every(a => { var h = new URL(a).href; return new URL(h).href === h })"), "true")
+}
+
+// -- What the host sees --
+
+@(test)
+js_console :: proc(t: ^testing.T) {
+	start(t)
+	vm.console = print
+	strings.builder_reset(&printed)
+	run("console.log('a', 1, null); console.warn('w'); console.error('e')")
+	testing.expect_value(t, strings.to_string(printed), "Log:a 1 null;Warn:w;Error:e;")
+}
+
+@(private="file")
+add :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	sum := (^f64)(vm.callee.user_ptr)
+	for v in args {
+		sum^ += js.to_number(vm, v) or_return
+	}
+	return js.number_value(sum^), true
+}
+
+@(test)
+js_host_functions :: proc(t: ^testing.T) {
+	start(t)
+	sum: f64
+	f, ok := js.vm_define_native(&vm, nil, "add", add, 2, rawptr(&sum))
+	testing.expect(t, ok && f != nil)
+	testing.expect_value(t, run("add(1, 2); add('3', {valueOf: () => 4}) + add.name + add.length"), "10add2")
+	testing.expect_value(t, sum, 10)
+	testing.expect_value(t, run("try { add({valueOf() { throw 'own' }}) } catch (e) { e }"), "own")
+	testing.expect_value(t, run("[1, 2].map(add).join()"), "NaN,NaN") // with the index, and the array, which is no number
+}
+
+@(private="file")
+title_get :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	h, is_host := js.as_host(this)
+	if !is_host || h.tag != 7 {
+		return {}, js.throw_type(vm, "not a page")
+	}
+	return js.number_value((^f64)(h.user_data)^), true
+}
+
+@(private="file")
+title_set :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	h, is_host := js.as_host(this)
+	if !is_host || h.tag != 7 {
+		return {}, js.throw_type(vm, "not a page")
+	}
+	(^f64)(h.user_data)^ = js.to_number(vm, js.arg(args, 0)) or_return
+	return {}, true
+}
+
+@(test)
+js_host_objects :: proc(t: ^testing.T) {
+	start(t)
+	data := f64(5)
+	h := js.vm_new_object(&vm, nil, rawptr(&data), 7)
+	testing.expect(t, js.vm_define_accessor(&vm, h, "title", title_get, title_set))
+	testing.expect_value(t, js.vm_set_prop(&vm, js.vm_global(&vm), "page", js.object_value(h)), js.Error.None)
+	testing.expect_value(t, run("page.title += 2; page.extra = 'x'; page.title + page.extra"), "7x")
+	testing.expect_value(t, data, 7)
+	testing.expect_value(t, run("try { Object.create(page).title } catch (e) { e.message }"), "not a page")
+}
+
+@(test)
+js_host_calls :: proc(t: ^testing.T) {
+	start(t)
+	run("function f(a) { return this.k + a } var o = {k: 'k'}")
+	f, _ := js.vm_get_prop(&vm, js.vm_global(&vm), "f")
+	o, _ := js.vm_get_prop(&vm, js.vm_global(&vm), "o")
+	v, error := js.vm_call(&vm, f, o, js.number_value(3))
+	testing.expect_value(t, error, js.Error.None)
+	testing.expect_value(t, text_of(v), "k3")
+	_, error = js.vm_call(&vm, o, o)
+	testing.expect_value(t, error, js.Error.Thrown)
+	_, error = js.vm_get_prop(&vm, js.UNDEFINED, "x")
+	testing.expect_value(t, error, js.Error.Thrown)
+}
+
+@(test)
+js_host_promises :: proc(t: ^testing.T) {
+	start(t)
+	run("var got = ''")
+	p := js.promise_pending(&vm)
+	js.vm_set_prop(&vm, js.vm_global(&vm), "p", js.object_value(p))
+	run("p.then(v => { got += v })")
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("got"), "")
+	testing.expect(t, js.promise_resolve(&vm, p, js.number_value(4)))
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("got"), "4")
+}
+
+@(test)
+js_retained :: proc(t: ^testing.T) {
+	start(t)
+	v, _ := js.vm_eval(&vm, "({a: [1, 2, 3]})")
+	slot := js.vm_retain(&vm, v)
+	testing.expect(t, slot != 0)
+	run("var junk = []; for (var i = 0; i < 1e4; i++) junk = [junk.length, {}]")
+	js.vm_gc(&vm)
+	a, error := js.vm_get_prop(&vm, js.vm_retained(&vm, slot), "a")
+	testing.expect_value(t, error, js.Error.None)
+	testing.expect_value(t, text_of(a), "1,2,3")
+	js.vm_release(&vm, slot)
+	testing.expect_value(t, js.vm_retained(&vm, slot), js.HOLE)
+}
+
+// -- Limits: Security 4.1 --
+
+@(private="file")
+still_works :: proc(t: ^testing.T, loc := #caller_location) {
+	vm.fuel = 1_000_000
+	testing.expect_value(t, run("[1, 2].map(x => x * 2).join() + (() => { try { null.a } catch (e) { return e.name } })()"), "2,4TypeError", loc = loc)
+}
+
+@(test)
+js_fuel_runs_out :: proc(t: ^testing.T) {
+	for source in ([]string {
+		"for (;;) ;",
+		"while (true) { try { throw 1 } catch (e) {} finally { continue } }",
+		"function f() { try { for (;;) ; } catch (e) { f() } finally { f() } } f()",
+		"var f = () => Promise.resolve().then(f); f(); for (;;) [1].map(x => x)",
+		"[].forEach.call({length: 4e9}, x => x)",
+		"'a'.repeat(1e5).split('').sort(() => { for (;;) ; })",
+		"for (var x of {[Symbol.iterator]: () => ({next: () => ({done: false})})}) ;",
+		"[...{[Symbol.iterator]: () => ({next: () => ({done: false})})}]",
+		"JSON.parse('[1]', () => { for (;;) ; })",
+		"({toString() { for (;;) ; }}) + ''",
+		"var s = 'ab'.repeat(5e4); for (;;) s.indexOf('ba'.repeat(4e4) + 'x')",
+		"for (;;) 'a'.replace(/a/g, 'b')",
+		"var a = []; a[0] = a; a[1] = 1; a.flat(Infinity)",
+	}) {
+		start(t)
+		vm.fuel = 200_000
+		error := run(source)
+		// Some fill the memory first.
+		testing.expectf(t, error == "Timeout" || error == "Out_Of_Memory", "%s gave %s", source, error)
+		still_works(t)
+	}
+}
+
+@(test)
+js_microtasks_run_out :: proc(t: ^testing.T) {
+	start(t)
+	run("var f = () => { Promise.resolve().then(f) }; f()")
+	vm.fuel = 100_000
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Timeout)
+	still_works(t)
+}
+
+@(test)
+js_any_fuel :: proc(t: ^testing.T) { // It can end anywhere, and what is there then still holds.
+	for fuel in 0 ..< i64(400) {
+		start(t, 300_000)
+		vm.fuel = fuel * 3
+		run("var m = new Map, a = []; for (var i = 0; i < 40; i++) { m.set('k' + i, [i]); a.push(...a.slice(-2), i) } a.sort(); JSON.stringify([...m]).replace(/\\d/g, x => x + 1)")
+		js.vm_gc(&vm)
+		still_works(t)
+	}
+}
+
+@(test)
+js_fuel_ends_at_a_native :: proc(t: ^testing.T) { // that nothing else refers to
+	start(t, js.MEMORY_BYTES_LEAST)
+	for fuel in 0 ..< i64(200) {
+		vm.fuel = fuel
+		run("for (;;) (function (a, b) { return [a, b] }).bind({}, 2)(3)")
+		vm.fuel = 1_000_000
+		// The memory is used again, and collected while a native runs.
+		run("var keep = []; for (var i = 0; i < 200; i++) keep.push((function (a, b) { return [this.z, a, b] }).bind({z: 1}, 2)(3), i); keep = null")
+		js.vm_gc(&vm)
+		still_works(t)
+	}
+}
+
+@(test)
+js_recursion_ends :: proc(t: ^testing.T) {
+	for source in ([]string {
+		"function f() { f() } f()",
+		"function f() { try { f() } catch (e) { return 1 } } f()", // which it cannot catch
+		"var f = () => [1].map(f); f()",
+		"var o = {toString() { return '' + this }}; o + ''",
+		"var o = {get a() { return this.a }}; o.a",
+		"class A { constructor() { new A } } new A",
+		"var f = () => 'a'.replace(/a/, f); f()",
+		"var f = () => JSON.stringify({toJSON: f}); f()",
+		"var f = () => [2, 1].sort(f); f()",
+		"var f = function () {}; for (var i = 0; i < 600; i++) f = f.bind(); f()",
+		"var a = []; for (var i = 0; i < 1e4; i++) a = [a]; JSON.stringify(a)",
+		"var a = []; for (var i = 0; i < 1e4; i++) a = [a]; String(a)",
+		"JSON.parse('['.repeat(1e5))",
+	}) {
+		start(t)
+		error := run(source)
+		testing.expectf(t, error == "Stack_Overflow" || strings.has_prefix(error, "RangeError") || strings.has_prefix(error, "SyntaxError"), "%s gave %s", source, error)
+		still_works(t)
+	}
+}
+
+@(test)
+js_deep_source :: proc(t: ^testing.T) {
+	for parts in ([][3]string {
+		{"(", "1", ")"}, {"[", "", "]"}, {"{", "", "}"}, {"({a:", "1", "})"}, {"-", "1", ""}, {"a=>", "1", ""}, {"if(1)", ";", ""}, {"`${", "1", "}`"},
+		{"function f(){", "", "}"}, {"[a=", "1", "]=[]"}, {"a?", "1", ":2"}, {"f(", "", ")"}, {"1**", "1", ""}, {"new ", "f", ""}, {"class A extends ", "f", "{}"},
+		{"a:", ";", ""}, {"", "a", ".b"}, {"", "1", "+1"}, {"", "a", "()"}, {"", "a", "?.b"}, {"(", "1", ""}, {"for(;;)", "break", ""}, {"try{", "", "}catch{}"}, {"{for(", "", ""},
+	}) {
+		for count in ([]int{20, 50_000}) {
+			start(t)
+			vm.fuel = 100_000
+			source := strings.concatenate({strings.repeat(parts[0], count, context.temp_allocator), parts[1], strings.repeat(parts[2], count, context.temp_allocator)}, context.temp_allocator)
+			run(source)
+			still_works(t)
+		}
+		free_all(context.temp_allocator)
+	}
+	// As deep as programs are written, it has to work.
+	is(t, strings.concatenate({strings.repeat("(function () { return ", 40, context.temp_allocator), "7", strings.repeat(" })()", 40, context.temp_allocator)}, context.temp_allocator), "7")
+}
+
+@(test)
+js_deep_patterns :: proc(t: ^testing.T) { // of regular expressions
+	start(t)
+	run(`new RegExp("(".repeat(1e5) + ")".repeat(1e5))`)
+	still_works(t)
+	run(`/(?:a|b)*c/.test("ab".repeat(1e5))`)
+	still_works(t)
+}
+
+@(test)
+js_memory_runs_out :: proc(t: ^testing.T) {
+	for source in ([]string {
+		"var a = []; for (;;) a.push({a})",
+		"var s = 'x'; for (;;) s += s",
+		"var o = {}; for (var i = 0;; i++) o['k' + i] = i",
+		"var m = new Map; for (var i = 0;; i++) m.set(i, i)",
+		"var a = []; for (;;) a.push('x'.padEnd(a.length))",
+		"'x'.repeat(2 ** 30)",
+		"new Array(1e9).fill(0)",
+		"var f; for (;;) f = (g => () => g)(f)",
+		"var a = [1]; for (;;) a = a.concat(a)",
+		"var s = 'a,'; for (;;) { s += s; s.split(',') }",
+		"JSON.stringify(new Array(1e8))",
+		"Array.from({length: 1e9})",
+	}) {
+		start(t, 1 << 20)
+		error := run(source)
+		// 2 ** 30 is more than a string can have, which a script may catch.
+		testing.expectf(t, error == "Out_Of_Memory" || strings.has_prefix(error, "RangeError"), "%s gave %s", source, error)
+		// It has what the script keeps in variables, so there may be no room for more, but it must be safe to try.
+		js.vm_gc(&vm)
+		run("a = s = o = m = f = null")
+		js.vm_gc(&vm)
+		run("[1, 2].map(x => x * 2).join()")
+	}
+}
+
+@(test)
+js_any_memory :: proc(t: ^testing.T) { // It can be full at any step.
+	SOURCE := "class A { constructor(a) { this.a = a } get b() { return `${this.a}!` } } var keep = [], m = new Map; for (let i = 0; i < 300; i++) { keep.push(new A(i), () => i, 'k' + i); Promise.resolve(i).then(() => i).then(keep[i]); m.set('m' + i, {...keep[i], x: /(\\d+)/.exec('a' + i)}) } JSON.stringify(keep).length + m.size + keep.map(x => x.b || x).join().length"
+	full := 0
+	for bytes := js.MEMORY_BYTES_LEAST; bytes < js.MEMORY_BYTES_LEAST + 280_000; bytes += 1999 {
+		start(t, bytes)
+		result := run(SOURCE)
+		full += int(result == "Out_Of_Memory")
+		if result != "Out_Of_Memory" {
+			testing.expect_value(t, result, SOURCE_RESULT)
+		}
+		js.vm_drain_microtasks(&vm)
+		// Only a host can still do this, as a script needs memory for it.
+		for name in ([]string{"keep", "m"}) {
+			js.vm_set_prop(&vm, js.vm_global(&vm), name, js.NULL)
+		}
+		js.vm_gc(&vm)
+		if vm.jobs.count == 0 { // or those that are left have it
+			still_works(t)
+		} else {
+			run("1 + 1")
+		}
+	}
+	testing.expect(t, full > 0)
+	SOURCE_RESULT :: "11860" // as V8 has it
+}
+
+@(test)
+js_memory_too_small :: proc(t: ^testing.T) {
+	testing.expect(t, !js.vm_init(&vm, memory[:js.MEMORY_BYTES_LEAST - 1]))
+	testing.expect(t, !js.vm_init(&vm, nil))
+}
+
+@(test)
+js_collects :: proc(t: ^testing.T) { // hundreds of times what fits
+	start(t, js.MEMORY_BYTES_LEAST)
+	testing.expect_value(t, run("var last; for (var i = 0; i < 20000; i++) { var o = {i, s: 'n' + i, f: () => i, a: [i, [i]]}; o.self = o; last = o } last.s + last.self.a[1][0] + last.f()"), "n199991999920000")
+	testing.expect(t, vm.collections > 10)
+	js.vm_gc(&vm)
+	used := vm.used
+	run("for (var i = 0; i < 20000; i++) last = {i, s: 'n' + i, f: () => i, a: [i, [i]]}")
+	js.vm_gc(&vm)
+	testing.expectf(t, vm.used < used + 100, "%d grew to %d", used, vm.used)
+}
+
+@(test)
+js_collects_keep :: proc(t: ^testing.T) { // What is only reached in odd ways stays.
+	start(t, js.MEMORY_BYTES_LEAST)
+	run("function junk() { for (var i = 0; i < 3000; i++) ({a: [i], s: 'q' + i}) }")
+	testing.expect_value(t, run("var f = (() => { var x = {v: 1}; return () => x.v })(); var b = ((...a) => a.join()).bind(null, 'b' + 1); var m = new Map([[{}, 'm' + 1]]); var s = Symbol('s' + 1), o = {[s]: 'y' + 1, get g() { return 'g' + 1 }}; junk(); [f(), b('c'), [...m.values()][0], o[s], s.description, o.g].join()"), "1,b1,c,m1,y1,s1,g1")
+	testing.expect_value(t, run("[3, 1, 2].map(x => { junk(); return 'v' + x }).sort((a, b) => { junk(); return a < b ? -1 : 1 }).join()"), "v1,v2,v3")
+	testing.expect_value(t, run("var got = ''; Promise.resolve('p' + 1).then(v => { junk(); got = v + JSON.stringify({a: {toJSON() { junk(); return 'j' + 1 }}}) }); junk(); 'abc'.replace(/./g, c => { junk(); return c + 1 })"), "a1b1c1")
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("got"), `p1{"a":"j1"}`)
+}
+
+@(private="file")
+PROGRAM :: `
+class Queue extends Array { constructor(...a) { super(); this.push(...a) } get first() { return this[0] } }
+const words = "the quick brown fox jumps over the lazy dog the end".split(/\s+/), counts = new Map();
+for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+let {a, b: [c, ...d], ...rest} = {a: 1, b: [2, 3, 4], e: 5, f: {g: 6}};
+function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
+outer: for (let i = 0; i < 5; i++) { for (let j = 0; j < 5; j++) { if (j == 3) continue outer; if (i == 3) break outer } }
+var made = (x => { switch (x) { case 1: return "one"; default: return ` + "`${x} many ${fib(8)}`" + ` } })(d.length);
+try { null.x } catch ({name}) { made += name } finally { made += rest?.f?.g }
+Promise.all([1, 2]).then(v => { made += v });
+var q = new Queue(3, 1, 2); q.sort((x, y) => x - y);
+var sorted = [...counts].sort(([x, m], [y, n]) => n - m || (x < y ? -1 : 1)).map(([w, n]) => w + n);
+JSON.stringify({sorted, c, d, q: q.first, u: new URL("../x?y#z", "http://a/b/c/").href, r: made.replace(/(\d+)/g, "<$1>")})
+`
+
+@(test)
+js_program :: proc(t: ^testing.T) {
+	is(t, PROGRAM, `{"sorted":["the3","brown1","dog1","end1","fox1","jumps1","lazy1","over1","quick1"],"c":2,"d":[3,4],"q":1,"u":"http://a/b/x?y#z","r":"<2> many <21>TypeError<6>"}`)
+}
+
+@(test)
+js_damaged_source :: proc(t: ^testing.T) { // Whatever the text is, it ends, and the next one works.
+	d: Dice
+	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "new ", "=", ","}
+	for _ in 0 ..< 1500 {
+		source := make([dynamic]u8, context.temp_allocator)
+		append(&source, PROGRAM)
+		for _ in 0 ..< 1 + roll(&d, 4) {
+			at := roll(&d, len(source))
+			switch roll(&d, 4) {
+			case 0: damage(&d, source[:])
+			case 1: remove_range(&source, at, min(at + roll(&d, 40), len(source)))
+			case 2: inject_at(&source, at, PIECES[roll(&d, len(PIECES))])
+			case 3: resize(&source, max(at, 1))
+			}
+		}
+		start(t, js.MEMORY_BYTES_LEAST + roll(&d, 200_000))
+		vm.fuel = i64(roll(&d, 100_000))
+		run(string(source[:]))
+		vm.fuel = 10_000
+		js.vm_drain_microtasks(&vm)
+		js.vm_gc(&vm)
+		vm.fuel = 10_000
+		run("1 + 1")
+		free_all(context.temp_allocator)
+	}
+}
+
+@(test)
+js_random_source :: proc(t: ^testing.T) {
+	d: Dice
+	characters := " (){}[]=>+-*/.,;:?`$'\"\\ab01\n"
+	for _ in 0 ..< 1000 {
+		bytes := roll_bytes(&d, 1 + roll(&d, 200))
+		if roll(&d, 2) == 0 {
+			for &b in bytes {
+				b = characters[roll(&d, len(characters))]
+			}
+		}
+		start(t, js.MEMORY_BYTES_LEAST)
+		vm.fuel = 10_000
+		run(string(bytes))
+		free_all(context.temp_allocator)
+	}
+}
