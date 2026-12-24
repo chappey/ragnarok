@@ -1,4 +1,10 @@
-// What is in a PDF, for the prompt, a pipe, and the bridge. Services 55
+/*
+What is in a PDF, for the prompt, a pipe, and the bridge, and new ones from its pages. Services 55
+
+  search.odin  the lines that match a pattern
+  images.odin  its pictures as files
+  write.odin   a new PDF
+*/
 package pdf
 
 import "lib:draw"
@@ -17,18 +23,26 @@ DPI_MOST        :: 1200
 
 g_document: pdf.Document
 g_file_bytes: int
+g_file, g_file_memory: []u8 // what file_close gives back
 g_name: string
 g_buffer: [4096]u8 // for one line
 
 @(export, link_name = "program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, verb, words := tool.open(start)
+	if verb == "merge" { // which opens one after the other
+		merge(words)
+		tool.finish()
+	}
 	file_open(words[0])
 	switch verb {
 	case "info": info_put()
 	case "toc":  outline_put()
 	case "text": text_put(words[1].text if len(words) > 1 else "")
 	case "render": page_save(words[1].text)
+	case "search": search_put(words[1].text)
+	case "images": images_save()
+	case "split":  split(words[1].text)
 	}
 	tool.finish()
 }
@@ -43,15 +57,22 @@ file_open :: proc "contextless" (word: tool.Word) {
 		tool.fail(g_name, ": ", pdf.error_text(.Too_Large))
 	}
 	bytes := ipc.memory_new(max(int(size), 1))[:size]
-	g_file_bytes = int(size)
+	g_file, g_file_bytes = bytes, int(size)
 	count, error := ipc.fs_load(word.files, bytes)
 	if error != .None {
 		tool.fail(g_name, ": ", ipc.fs_error_text(error))
 	}
 	memory := ipc.memory_new(pdf.MEMORY_BYTES_GOOD)[:pdf.MEMORY_BYTES_GOOD]
+	g_file_memory = memory
 	if error := pdf.open(&g_document, bytes[:count], memory); error != .None {
 		tool.fail(g_name, ": ", pdf.error_text(error))
 	}
+}
+
+file_close :: proc "contextless" () {
+	ipc.memory_free(raw_data(g_file), max(len(g_file), 1))
+	ipc.memory_free(raw_data(g_file_memory), len(g_file_memory))
+	g_document = {}
 }
 
 // -- info --

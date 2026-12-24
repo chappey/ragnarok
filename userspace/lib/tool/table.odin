@@ -77,6 +77,7 @@ COLOR_ALWAYS :: Flag{name = "color=always", about = "with colors, also through a
 COLOR_NEVER  :: Flag{name = "color=never", about = "without colors"}
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
+PDF_OUT     :: Flag{name = "o", about = "the new PDF", value = "file", type = .Output, needed = true}
 VID_IN      :: Arg{name = "in", type = .Path, given = true}
 VID_OUT     :: Flag{name = "o", about = "the new video", value = "file", type = .Output, needed = true}
 
@@ -456,6 +457,15 @@ tools := [Id]Tool {
 				args  = {{name = "file", type = .Path, given = true}, {name = "page", type = .Number}},
 				flags = {{name = "dpi", about = "pixels per inch, 150 if not given", value = "number", type = .Number}, IMG_OUT},
 			},
+			{name = "search", about = "the lines that match a pattern, with their pages", args = {{name = "file", type = .Path, given = true}, {name = "pattern", type = .Text}}},
+			{
+				name  = "images",
+				about = "the pictures that are in it, as files",
+				args  = {{name = "file", type = .Path, given = true}},
+				flags = {{name = "o", about = "where they go", value = "folder", type = .Output_Folder, needed = true}},
+			},
+			{name = "merge", about = "one behind the other", args = {{name = "file", type = .Path, count = .Some, given = true}}, flags = {PDF_OUT}},
+			{name = "split", about = "only some of its pages, such as 3 or 2-5", args = {{name = "file", type = .Path, given = true}, {name = "pages", type = .Text}}, flags = {PDF_OUT}},
 		},
 	},
 	.Find = {
