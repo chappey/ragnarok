@@ -13,6 +13,9 @@ neither read nor change what they say, and what somebody may do is up to the mac
 
 Whoever has the sockets moves bytes: conn_feed takes what came, and conn_out has what is to be sent.
 
+No machine gets more than half of the links, streams and buffers that others need, too: whoever is in the list of the hub
+cannot keep somebody else from a machine. Two that work together can.
+
 A record is a frame: a Frame_Kind, three zeroes, the number of the stream in 4 bytes, and what belongs to it. A side may
 only send as much on a stream as it was allowed: WINDOW at first, and more with each Credit. A frame costs FRAME_COST
 beside its bytes, so small ones cannot be used to fill the memory of somebody in between.
@@ -310,6 +313,9 @@ conn_feed :: proc "contextless" (n: ^Node, c: ^Conn, bytes: []u8, now: u64) {
 				}
 			}
 			c.state = .Open
+			if !c.link.opens {
+				links_limit(n, c)
+			}
 			if c.peer >= 0 {
 				n.config.peers[c.peer].seen = now
 			}
@@ -325,6 +331,25 @@ conn_feed :: proc "contextless" (n: ^Node, c: ^Conn, bytes: []u8, now: u64) {
 				conn_end(n, c, problem)
 			}
 		}
+	}
+}
+
+// Ends the link of that machine that has been silent for the longest, if it has more than its half.
+@(private)
+links_limit :: proc "contextless" (n: ^Node, c: ^Conn) {
+	rows := n.inner if c.inner else n.outer
+	oldest: ^Conn
+	count := 0
+	for &other in rows {
+		if other.state == .Open && other.link.peer == c.link.peer {
+			count += 1
+			if &other != c && (oldest == nil || other.heard < oldest.heard) {
+				oldest = &other
+			}
+		}
+	}
+	if oldest != nil && count > max(len(rows) / 2, 1) {
+		conn_end(n, oldest, "It has too many links")
 	}
 }
 
@@ -408,6 +433,7 @@ peers_check :: proc "contextless" (n: ^Node) {
 		for &c in rows {
 			if c.state == .Greeting || c.state == .Open {
 				c.peer = peer_find(n.config, c.link.peer) if c.link.opens || c.state == .Open else -1
+				c.serves &&= c.peer >= 0 // or somebody could still ask for it by the name that it had
 				if c.peer < 0 && !c.link.opens && c.state == .Open {
 					conn_end(n, &c, "Its key is not in the list any more")
 				}
@@ -592,6 +618,9 @@ stream_in :: proc "contextless" (n: ^Node, c: ^Conn, id: u32, payload: []u8, now
 		if c.peer < 0 || service not_in n.config.peers[c.peer].rights {
 			return "This machine does not let you do that"
 		}
+		if buffers_held(n, c.link.peer) >= max(len(n.buffers) / 2, 1) {
+			return BUSY
+		}
 		s := stream_new(n, c, .Service, id)
 		if s == nil {
 			return BUSY
@@ -601,6 +630,18 @@ stream_in :: proc "contextless" (n: ^Node, c: ^Conn, id: u32, payload: []u8, now
 		return ""
 	}
 	return "There is no such service"
+}
+
+@(private)
+buffers_held :: proc "contextless" (n: ^Node, peer: Public_Key) -> (count: int) {
+	for rows in ([2][]Conn{n.inner, n.outer}) {
+		for &c in rows {
+			for &s in c.streams {
+				count += 1 if s.kind == .Service && c.link.peer == peer else 0
+			}
+		}
+	}
+	return
 }
 
 @(private)
@@ -634,7 +675,14 @@ relay_in :: proc "contextless" (n: ^Node, c: ^Conn, id: u32, name: string, now: 
 		if to.state != .Open || !to.serves || n.config.peers[to.peer].name != name {
 			continue
 		}
-		if queue_free(&to.out) < STREAMS_MOST * WINDOW / 2 + RESERVE {
+		room, held := queue_free(&to.out) - RESERVE - WINDOW, 0
+		for &s in to.streams {
+			if s.kind != .Free {
+				room -= s.may_send // what may still come for it has to fit beside what is there
+			}
+			held += 1 if s.kind == .Relay && s.other.link.peer == c.link.peer else 0
+		}
+		if room < 0 || held >= STREAMS_MOST / 2 {
 			return BUSY
 		}
 		there := stream_new(n, &to, .Relay)
@@ -723,7 +771,7 @@ stream_lose :: proc "contextless" (n: ^Node, s: ^Stream, why: string) {
 		s^ = {}
 		if to := stream_find(was.other, was.other_id); to != nil {
 			to^ = {}
-			frame_put(n, was.other, .Reset, was.other_id, transmute([]u8)why)
+			frame_put(n, was.other, .Reset, was.other_id, transmute([]u8)why[:min(len(why), WHY_MOST)])
 			conn_free(was.other)
 		}
 	case .Circuit:
