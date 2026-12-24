@@ -87,23 +87,33 @@ function_translate :: proc "contextless" (t: ^Translator, f: ^Func) -> Error {
 	label_put(t)
 	t.local_count = copy(t.locals[:SLOTS_MOST], f.type.params)
 	groups := read_count(&t.r) // a range would read it again each time
+	total := u64(0)
 	for _ in 0 ..< groups { // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-local
-		count := int(read_u32(&t.r))
+		count := read_u32(&t.r)
 		type := read_value_type(&t.r) or_return
-		if count > SLOTS_MOST - t.local_count {
-			return .Too_Large
+		total += u64(count)
+		if total <= u64(SLOTS_MOST - len(f.type.params)) {
+			for &local in t.locals[t.local_count:][:count] {
+				local = type
+			}
+			t.local_count += int(count)
 		}
-		for &local in t.locals[t.local_count:][:count] {
-			local = type
-		}
-		t.local_count += count
+	}
+	if t.r.failed || total > u64(max(u32)) {
+		return .Malformed
+	}
+	if total > u64(SLOTS_MOST - len(f.type.params)) {
+		return .Too_Large
 	}
 	f.zeroes = u32(t.local_count - len(f.type.params))
 	control_push(t, .Function, {results = f.type.results}) or_return
 	for t.control_count > 0 {
-		instruction_translate(t) or_return
-		if t.r.failed {
+		error := instruction_translate(t)
+		if t.r.failed { // then what it says of a number that could not be read means nothing
 			return .Malformed
+		}
+		if error != .None {
+			return error
 		}
 	}
 	f.slots = u32(max(t.local_count + t.count_most, len(f.type.results), 1))

@@ -129,7 +129,7 @@ module_read :: proc "contextless" (m: ^Module, r: ^Reader, scratch: []u8) -> Err
 		}
 		if error != .None || inside.failed || (section != .Custom && inside.at != end) {
 			r.at = inside.at
-			return error if error != .None else .Malformed
+			return error if error != .None && !inside.failed else .Malformed
 		}
 		r.at = end
 	}
