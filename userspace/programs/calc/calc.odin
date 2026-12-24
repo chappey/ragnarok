@@ -2,7 +2,9 @@
 Calculator, with a mode for programmers. Services 43
 
   calc.odin  what the user does: typing, the history, the modes and the clipboard
+  units.odin 5 km to mi
   view.odin  the window
+  graph.odin functions of x, and plot.odin their picture
 */
 package calc
 
@@ -22,6 +24,7 @@ Entry :: struct {
 	text_count:   int,
 	result:       [calc.FORMAT_BYTES]u8, // as it was shown then, since another width or base would change it
 	result_count: int,
+	number_count: int, // of that, without a unit
 }
 
 // What each mode has of its own.
@@ -40,7 +43,7 @@ g_signed := true
 g_base: calc.Base // that is copied, and that the history gets
 g_field: ui.Field
 g_draft: ui.Field // what was typed before an entry was recalled
-g_error: calc.Error // of the last Enter, until something is typed
+g_why: string // what was wrong with the last Enter, until something is typed
 g_error_at: int
 g_note: ui.Phrase // in the status bar, until the next key
 
@@ -53,10 +56,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	window_draw()
 	for {
-		stale, idle := false, true
+		stale, idle := g_unfinished && g_graph_on, true
 		for event, key in app.next() {
 			idle = false
 			stale |= ui.event(&g_ui, event)
+			if g_graph_on {
+				stale |= graph_event(event)
+			}
 			#partial switch event.kind {
 			case .Key, .None:
 				if key != 0 {
@@ -72,7 +78,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || idle { // waking for nothing may mean a new size
 			window_draw()
 		}
-		app.wait()
+		app.wait(ipc.now_us() if g_unfinished && g_graph_on else 0)
 	}
 }
 
@@ -83,10 +89,17 @@ window_draw :: proc "contextless" () {
 		switch click.kind {
 		case .None:
 		case .Type:   pad_take(click.text)
-		case .Mode:   mode_set(calc.Mode(click.number))
+		case .Mode:   screen_set(click.number)
 		case .Width:  g_width = uint(click.number)
 		case .Signed: g_signed = !g_signed
+		case .Bit:    bit_change(uint(click.number))
 		case .Recall: recall(click.number)
+		case .Insert: result_insert(click.number)
+		case .Function:
+			if click.number == g_function && g_lines[g_function].count > 0 {
+				g_functions[g_function].is_hidden = !g_functions[g_function].is_hidden
+			}
+			g_function = click.number
 		case .Copy:   result_copy()
 		case .Base:
 			g_base = calc.Base(click.number)
@@ -99,6 +112,10 @@ window_draw :: proc "contextless" () {
 // is empty. Only typing and going through the history repeat.
 key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	g_note = {}
+	if g_graph_on {
+		graph_key(key, repeats)
+		return
+	}
 	is_empty := g_field.count == 0
 	switch key {
 	case keys.UP:   recall_by(-1)
@@ -130,7 +147,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 
 command_take :: proc "contextless" (key: keys.Key) {
 	switch key {
-	case keys.TAB:           mode_set(.Programmer if g_mode == .Standard else .Standard)
+	case keys.TAB:           screen_set(int(g_mode) + 1)
 	case keys.CONTROL | 'y': result_copy()
 	case keys.ESCAPE:
 		if g_field.count == 0 {
@@ -152,7 +169,7 @@ command_take :: proc "contextless" (key: keys.Key) {
 
 line_clear :: proc "contextless" () {
 	g_field.count = 0
-	g_error = .None
+	g_why = ""
 	g_pages[g_mode].list.plain = true
 }
 
@@ -168,7 +185,7 @@ type :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	if ui.field_key(&g_field, key) {
-		g_error = .None
+		g_why = ""
 	}
 }
 
@@ -191,20 +208,82 @@ paste :: proc "contextless" (text: string) {
 	for len(text) > 0 && text[len(text) - 1] <= ' ' {
 		text = text[:len(text) - 1]
 	}
-	if len(text) > calc.TEXT_MOST - g_field.count {
+	field := &g_lines[g_function] if g_graph_on else &g_field
+	if len(text) > calc.TEXT_MOST - field.count {
 		ui.phrase_add(&g_note, "Too long to paste")
 		return
 	}
 	for i in 0 ..< len(text) {
 		c := text[i]
-		g_field.bytes[g_field.count] = c if c >= ' ' && c <= '~' else ' ' if c == '\n' || c == '\r' || c == '\t' else '?'
-		g_field.count += 1
+		field.bytes[field.count] = c if c >= ' ' && c <= '~' else ' ' if c == '\n' || c == '\r' || c == '\t' else '?'
+		field.count += 1
 	}
-	g_error = .None
+	if g_graph_on {
+		function_changed()
+	}
+	g_why = ""
 }
 
 setup :: proc "contextless" () -> calc.Setup {
 	return {g_mode, g_width, g_signed, g_pages[g_mode].ans}
+}
+
+// What a line comes to.
+Outcome :: struct {
+	value: calc.Value,
+	unit:  ^Unit, // of the value, or nil
+	why:   string, // there is no result
+	at:    int, // the place of that in the text
+}
+
+line_evaluate :: proc "contextless" (text: string) -> (o: Outcome) {
+	c: Conversion
+	if g_mode == .Standard {
+		is_conversion: bool
+		if c, is_conversion = conversion_read(text); is_conversion && (c.unknown != "" || c.from.quantity != c.to.quantity) {
+			if c.unknown != "" {
+				return {why = "Unknown unit", at = int(uintptr(raw_data(c.unknown)) - uintptr(raw_data(text)))}
+			}
+			return {why = "These measure different things", at = len(c.number)}
+		}
+	}
+	number := text if c.from == nil else c.number
+	error: calc.Error
+	if c.from != nil && blank(number) {
+		o.value.number = 1
+	} else {
+		o.value, error, o.at = calc.evaluate(number, setup())
+	}
+	if c.from != nil && error == .None {
+		x := o.value.number
+		if c.from.quantity == .Temperature && unit_convert(x, c.from, unit_find("K")) < 0 {
+			return {why = "Below absolute zero"}
+		}
+		o.value.number, o.unit = unit_convert(x, c.from, c.to), c.to
+		error = .Too_Large if math.is_inf(o.value.number) else .None
+	}
+	o.why = calc.error_text(error)
+	return
+}
+
+blank :: proc "contextless" (text: string) -> bool {
+	for i in 0 ..< len(text) {
+		if text[i] != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+// The result as it is shown. `count` is how long the number in it is.
+outcome_format :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, o: Outcome, base: calc.Base) -> (text: string, count: int) {
+	count = len(value_format(buffer, o.value, base))
+	end := count
+	if o.unit != nil {
+		end += copy(buffer[end:], " ")
+		end += copy(buffer[end:], unit_name(o.unit))
+	}
+	return string(buffer[:end]), count
 }
 
 // Works out the line. If that fails it stays, to be mended.
@@ -212,11 +291,12 @@ enter :: proc "contextless" () {
 	if g_field.count == 0 {
 		return
 	}
-	value, error, at := calc.evaluate(ui.field_text(&g_field), setup())
-	if error != .None {
-		g_error, g_error_at = error, at
+	o := line_evaluate(ui.field_text(&g_field))
+	if o.why != "" {
+		g_why, g_error_at = o.why, o.at
 		return
 	}
+	value := o.value
 	page := &g_pages[g_mode]
 	count := page.list.count
 	if count == ENTRIES_MOST {
@@ -226,7 +306,9 @@ enter :: proc "contextless" () {
 	entry := &page.entries[count]
 	entry.text_count = copy(entry.text[:], ui.field_text(&g_field))
 	// 64 digits would leave no room for the text.
-	entry.result_count = len(value_format(&entry.result, value, g_base if g_base != .Bin else .Hex))
+	result: string
+	result, entry.number_count = outcome_format(&entry.result, o, g_base if g_base != .Bin else .Hex)
+	entry.result_count = len(result)
 	page.list = {count = count + 1, top = count, plain = true}
 	page.ans, page.is_new = {value.number, calc.bits_extend(value.bits, g_width, g_signed)}, true
 	line_clear()
@@ -245,7 +327,50 @@ recall :: proc "contextless" (index: int) {
 	page.list.plain, page.list.picked = false, index
 	entry := &page.entries[index]
 	g_field.count = copy(g_field.bytes[:], entry.text[:entry.text_count])
-	g_error = .None
+	g_why = ""
+}
+
+// Puts a result into the line where a value can stand, or else in the place of the line.
+result_insert :: proc "contextless" (index: int) {
+	page := &g_pages[g_mode]
+	if index < 0 || index >= page.list.count {
+		return
+	}
+	entry := &page.entries[index]
+	number := string(entry.result[:entry.number_count])
+	last := g_field.count
+	for last > 0 && g_field.bytes[last - 1] == ' ' {
+		last -= 1
+	}
+	if last > 0 {
+		switch g_field.bytes[last - 1] {
+		case '+', '-', '*', '/', '%', '^', '(', '&', '|', '~', '<', '>':
+		case: g_field.count, last = 0, 0
+		}
+	}
+	signed := last > 0 && number[0] == '-'
+	if g_field.count + len(number) + 2 > len(g_field.bytes) {
+		ui.phrase_add(&g_note, "The line is full")
+		return
+	}
+	for part in ([3]string{"(" if signed else "", number, ")" if signed else ""}) {
+		g_field.count += copy(g_field.bytes[g_field.count:], part)
+	}
+	g_why = ""
+	page.list.plain = true
+}
+
+// Writes the number with one bit changed into the line.
+bit_change :: proc "contextless" (bit: uint) {
+	o := value_shown()
+	if o.why != "" || bit >= g_width {
+		return
+	}
+	buffer: [calc.FORMAT_BYTES]u8
+	text := calc.bits_format(&buffer, o.value.bits ~ (1 << bit), g_width, g_signed, g_base if g_base != .Bin else .Hex)
+	g_field.count = copy(g_field.bytes[:], text)
+	g_why = ""
+	g_pages[g_mode].list.plain = true
 }
 
 // Behind the last one is what was typed before.
@@ -262,15 +387,13 @@ recall_by :: proc "contextless" (by: int) {
 
 // -- The result --
 
-// What the line comes to, or the last result while it is empty. Not ok if it is no expression, or not yet.
-value_shown :: proc "contextless" () -> (value: calc.Value, ok: bool) {
+// What the line comes to, or the last result while it is empty. It has none if it is no expression, or not yet.
+value_shown :: proc "contextless" () -> Outcome {
 	if g_field.count == 0 {
 		ans := g_pages[g_mode].ans
-		return {ans.number, ans.bits & calc.mask(g_width)}, true
+		return {value = {ans.number, ans.bits & calc.mask(g_width)}}
 	}
-	error: calc.Error
-	value, error, _ = calc.evaluate(ui.field_text(&g_field), setup())
-	return value, error == .None
+	return line_evaluate(ui.field_text(&g_field))
 }
 
 value_format :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, value: calc.Value, base: calc.Base) -> string {
@@ -281,15 +404,28 @@ value_format :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, value: calc.
 }
 
 result_copy :: proc "contextless" () {
-	value, ok := value_shown()
-	if !ok {
+	if g_graph_on {
+		ipc.clip_copy(g_lines[g_function].bytes[:g_lines[g_function].count])
+		ui.phrase_add(&g_note, "Copied the function")
+		return
+	}
+	o := value_shown()
+	if o.why != "" {
 		ui.phrase_add(&g_note, "There is no result to copy")
 		return
 	}
 	buffer: [calc.FORMAT_BYTES]u8
-	text := value_format(&buffer, value, g_base)
+	text := value_format(&buffer, o.value, g_base)
 	ipc.clip_copy(transmute([]u8)text)
 	ui.phrase_add(&g_note, "Copied ", text)
+}
+
+// The modes in their order, of which the last one is that with graphs.
+screen_set :: proc "contextless" (number: int) {
+	g_graph_on, g_drags, g_traces = number == 2, false, false
+	if !g_graph_on {
+		mode_set(calc.Mode(number))
+	}
 }
 
 // A result that the user has just worked out goes along as `ans`, if the other mode can hold it exactly.
@@ -314,5 +450,5 @@ mode_set :: proc "contextless" (mode: calc.Mode) {
 		}
 	}
 	from.is_new, from.list.plain = false, true
-	g_mode, g_error = mode, .None
+	g_mode, g_why = mode, ""
 }

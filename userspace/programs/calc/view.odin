@@ -13,11 +13,12 @@ PAD_ROWS       :: 5
 PAD_COLUMNS    :: 7
 PAD_KEY_HEIGHT :: 56 // pixels, our choice: they grow up to that
 WIDE_COLUMNS   :: 110 // our choice: from here on the history stands beside the rest
+LOW            :: 240 // pixels, our choice: a lower window has no row with the modes
 PAD_ENTER      :: "\n"
 PAD_CLEAR      :: "\x1B"
 
 Click :: struct {
-	kind:   enum u8 {None, Type, Mode, Width, Signed, Base, Recall, Copy},
+	kind:   enum u8 {None, Type, Mode, Width, Signed, Base, Bit, Recall, Insert, Function, Copy},
 	number: int,
 	text:   string, // Type
 }
@@ -69,7 +70,13 @@ view_draw :: proc "contextless" () -> (click: Click) {
 	c := &g_ui
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	status_draw(c, ui.status_bar(c, &area), &click)
-	head_draw(c, &area, &click)
+	if c.surface.clip.h >= LOW || (g_mode == .Standard && !g_graph_on) { // else what it comes to needs the room
+		head_draw(c, &area, &click)
+	}
+	if g_graph_on {
+		graph_draw(c, area, &click)
+		return
+	}
 
 	line := ui.line_height(c)
 	pad_least := PAD_ROWS * (line + theme.GAP_IN) - theme.GAP_IN
@@ -125,14 +132,18 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) 
 		return
 	}
 	text: string
-	switch g_mode {
-	case .Standard:
+	switch {
+	case g_graph_on:
 		text = fitting(c, r.w,
-			"Enter result  Up/Down recall  Tab programmer  Ctrl+Y copy  Esc clear, quit",
+			"Up/Down function  Left/Right move  PgUp/PgDn zoom  Home  Ctrl+T hide  Tab mode",
+			"Up/Down function  PgUp/PgDn zoom  Home  Tab mode", "PgUp/PgDn zoom  Tab mode", "Tab mode")
+	case g_mode == .Standard:
+		text = fitting(c, r.w,
+			"Enter result  Up/Down recall  5 km to mi  Tab mode  Ctrl+Y copy  Esc clear, quit",
 			"Up/Down recall  Tab mode  Ctrl+Y copy  Esc quit", "Tab mode  Ctrl+Y copy  Esc quit", "Tab mode")
-	case .Programmer:
+	case:
 		text = fitting(c, r.w,
-			"Up/Down recall  Tab standard  Ctrl+W width  Ctrl+T sign  Ctrl+B base  Ctrl+Y copy  Esc clear, quit",
+			"Up/Down recall  Tab mode  Ctrl+W width  Ctrl+T sign  Ctrl+B base  Ctrl+Y copy  Esc clear, quit",
 			"Tab mode  Ctrl+W width  Ctrl+T sign  Ctrl+B base  Ctrl+Y copy", "Ctrl+W width  Ctrl+T sign  Ctrl+B base", "Tab mode")
 	}
 	ui.label(c, r, text, theme.MUTED_HI)
@@ -140,18 +151,21 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) 
 
 // The modes, and for programmers the width and sign: in the same row, or in one of their own
 head_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, click: ^Click) {
-	@(static, rodata) MODES := [calc.Mode]string{.Standard = "Standard", .Programmer = "Programmer"}
+	@(static, rodata) MODES := [3][2]string{{"Standard", "Std"}, {"Programmer", "Prog"}, {"Graph", "Graph"}}
+	MODES_COLUMNS :: 29
 	@(static, rodata) WIDTHS := [4]string{"8", "16", "32", "64"}
 	SETUP_COLUMNS :: 25 // of all widths and the sign
 	height := ui.line_height(c) + theme.GAP_IN
 	row := draw.split_top(area, height)
 	draw.split_top(area, theme.GAP_OUT)
-	for name, mode in MODES {
-		if ui.button(c, draw.split_left(&row, ui.columns(c, len(name) + 2)), name, on = mode == g_mode) {
-			click^ = {kind = .Mode, number = int(mode)}
+	is_narrow := row.w < ui.columns(c, MODES_COLUMNS)
+	for names, i in MODES {
+		name := names[1 if is_narrow else 0]
+		if ui.button(c, draw.split_left(&row, ui.columns(c, len(name) + 2)), name, on = i == (2 if g_graph_on else int(g_mode))) {
+			click^ = {kind = .Mode, number = i}
 		}
 	}
-	if g_mode == .Standard {
+	if g_mode == .Standard || g_graph_on {
 		ui.label(c, row, fitting(c, row.w - theme.GAP_OUT, "Angles in radians", "Radians"), theme.MUTED, .Right)
 		return
 	}
@@ -177,7 +191,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, click: ^Click
 history_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, click: ^Click) {
 	page := &g_pages[g_mode]
 	if page.list.count == 0 {
-		example := "Try 2 * (3 + 4) and Enter" if g_mode == .Standard else "Try 0xff & ~0b1010 and Enter"
+		example := "Try 2 * (3 + 4) or 5 km to mi" if g_mode == .Standard else "Try 0xff & ~0b1010 and Enter"
 		ui.label(c, area, fitting(c, area.w, example), theme.MUTED, .Center)
 		return
 	}
@@ -185,8 +199,10 @@ history_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, click: ^Cli
 		page.list.plain = true // else the wheel could pick another one than the line has
 	}
 	rows, picked := ui.list(c, area, &page.list)
-	if picked != .None {
-		click^ = {kind = .Recall, number = page.list.picked}
+	if picked != .None { // a result goes into the line, and what it is of takes the place of the line
+		count := page.entries[page.list.picked].result_count
+		is_result := c.pressed_at.x >= rows.area.x + rows.area.w - theme.PADDING - ui.columns(c, count)
+		click^ = {kind = .Insert if is_result else .Recall, number = page.list.picked}
 	}
 	for row, index in ui.list_row(&rows) {
 		row, entry := row, &page.entries[index]
@@ -213,9 +229,14 @@ bits_rows :: proc "contextless" (c: ^ui.Context, width: int) -> int {
 	return max(int(g_width) / in_row, 1)
 }
 
+// Whether there is room for the numbers of the bits below them.
+bits_numbered :: proc "contextless" (c: ^ui.Context) -> bool {
+	return c.surface.clip.h >= 32 * ui.line_height(c)
+}
+
 // The panel with the line, a row for errors, and the result or the four bases
 input_height :: proc "contextless" (c: ^ui.Context, width: int) -> int {
-	rows := 4 if g_mode == .Standard else 5 + bits_rows(c, width - 2 * theme.PADDING)
+	rows := 4 if g_mode == .Standard else 5 + bits_rows(c, width - 2 * theme.PADDING) * (2 if bits_numbered(c) else 1)
 	return rows * ui.line_height(c) + 2 * theme.PADDING
 }
 
@@ -224,21 +245,22 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	line := ui.line_take(c, &area)
 	ui.text_input(c, line, PROMPT, &g_field)
 	note := ui.line_take(c, &area)
-	if g_error != .None {
-		error_draw(c, note)
+	if g_why != "" {
+		error_draw(c, note, g_why, g_error_at, g_field.count, len(PROMPT))
 	}
-	if area.h < ui.line_height(c) && g_error == .None { // a low window: the result has that row
+	if area.h < ui.line_height(c) && g_why == "" { // a low window: the result has that row
 		area = note
 	}
-	value, ok := value_shown()
+	shown := value_shown()
+	value, ok := shown.value, shown.why == ""
 	if g_mode == .Programmer {
 		for base in calc.Base {
-			height := ui.line_height(c) * (bits_rows(c, area.w) if base == .Bin else 1)
+			height := ui.line_height(c) * (bits_rows(c, area.w) * (2 if bits_numbered(c) else 1) if base == .Bin else 1)
 			base_draw(c, draw.split_top(&area, height), base, value.bits, ok, click)
 		}
 	} else if ok {
 		buffer: [calc.FORMAT_BYTES]u8
-		text := calc.number_format(&buffer, value.number)
+		text, _ := outcome_format(&buffer, shown, g_base)
 		usual := c.text
 		if font.text_resize(&g_large, 2 * int(usual.size)) && len(text) * g_large.width <= area.w {
 			c.text = &g_large
@@ -250,16 +272,15 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 
 PROMPT :: "> "
 
-// Points at the character with a ^, in the row below ui.text_input.
-error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
-	text := calc.error_text(g_error)
+// Points at a character of a line of `count` with a ^, in the row below ui.text_input.
+error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, at, count, prompt: int) {
 	columns := r.w / c.text.width
-	room := columns - len(PROMPT) - 1 // the last one is for the cursor
-	at := g_error_at
-	if g_field.count > room { // the line shows only its end, behind two points
-		at = max(at - g_field.count + room, 0)
+	room := columns - prompt - 1 // the last one is for the cursor
+	at := at
+	if count > room { // the line shows only its end, behind two points
+		at = max(at - count + room, 0)
 	}
-	at += len(PROMPT)
+	at += prompt
 	place := r
 	draw.split_left(&place, ui.columns(c, at))
 	ui.label_next(c, &place, "^ ", theme.ERR)
@@ -292,12 +313,7 @@ base_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, base: calc.Base, 
 	color := theme.FG_HI if g_field.count == 0 else theme.FG
 	#partial switch base {
 	case .Bin:
-		rows := bits_rows(c, r.w)
-		length := (len(text) + 1) / rows // with the gap behind it
-		for i in 0 ..< rows {
-			ui.label(c, first, text[i * length:min((i + 1) * length, len(text))], color)
-			first.y += first.h
-		}
+		bits_draw(c, first, bits, click)
 	case:
 		ui.label_next(c, &first, text, color)
 		if base == .Dec && calc.is_negative(bits, g_width, true) { // the other sign has another number
@@ -309,6 +325,29 @@ base_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, base: calc.Base, 
 				ui.label(c, {at, first.y, first.w, first.h}, name, theme.FG)
 			}
 		}
+	}
+}
+
+// All bits, each of which a click changes.
+bits_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, bits: u64, click: ^Click) {
+	rows := bits_rows(c, r.w + ui.columns(c, BASE_COLUMNS))
+	in_row := int(g_width) / rows
+	row := r
+	for y in 0 ..< rows {
+		for x in 0 ..< in_row {
+			bit := (rows - y) * in_row - 1 - x
+			place := draw.intersect({row.x + ui.columns(c, x + x / 4), row.y, c.text.width, row.h}, row)
+			is_set := bits >> uint(bit) & 1 != 0
+			ui.label(c, place, "1" if is_set else "0", theme.ACCENT if is_set else theme.MUTED_HI)
+			if ui.clicked(c, place) {
+				click^ = {kind = .Bit, number = bit}
+			}
+			if bit % 4 == 0 && bits_numbered(c) { // its number below the last one of each four
+				below := draw.Rect{row.x + ui.columns(c, x + x / 4 - 3), row.y + row.h, ui.columns(c, 4), row.h}
+				ui.number(c, below, u64(bit), theme.MUTED)
+			}
+		}
+		row.y += row.h * (2 if bits_numbered(c) else 1)
 	}
 }
 

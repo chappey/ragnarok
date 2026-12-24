@@ -163,10 +163,12 @@ g_tips := [?]Tips {
 	}},
 	{"calc", {
 		0 = {"Enter", "work it out"},
-		1 = {"Up, Down", "earlier lines"},
-		2 = {"ans", "the last result, to go on with"},
-		3 = {"Tab", "whole numbers in hex and binary"},
-		4 = {"Ctrl+Y", "copy the result"},
+		1 = {"5 km to mi", "units, also C to F, or MiB to GB"},
+		2 = {"Tab", "for programmers, or graphs of x"},
+		3 = {"PgUp, PgDn", "a graph from closer, or further away"},
+		4 = {"Up, Down", "earlier lines"},
+		5 = {"ans", "the last result, to go on with"},
+		6 = {"Ctrl+Y", "copy the result"},
 	}},
 	{"monitor", {
 		0 = {"Tab", "the next page"},
