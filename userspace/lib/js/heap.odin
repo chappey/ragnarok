@@ -237,6 +237,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 	case .Cell:
 		c := (^Cell)(h)
 		mark(vm, c.at^)
+		mark(vm, c.closed) // or what `at` points into
 		return
 	case .Accessor:
 		a := (^Accessor)(h)
@@ -288,6 +289,13 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_block(vm, p.reactions)
 	case .Iterator:
 		mark(vm, (^Iterator)(h).target)
+	case .Generator:
+		c := (^Coroutine)(h)
+		mark_block(vm, c.function)
+		mark_values(vm, c.values, c.count)
+		for cell := c.cells; cell != nil; cell = cell.next {
+			mark_block(vm, cell)
+		}
 	case .Url:
 		u := (^Url)(h)
 		mark(vm, u.href)

@@ -56,7 +56,7 @@ call_with :: proc "contextless" (vm: ^VM, f, this: Value, args: []Value, new_tar
 
 // Takes a function, `this` and arguments from the stack. A native is done when it returns, with its result in their
 // place; for another one there is a new frame.
-@(private="file")
+@(private)
 begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: bool) {
 	at := vm.top - count - 2
 	v := vm.stack[at]
@@ -66,6 +66,9 @@ begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: boo
 	}
 	f := (^Function)(as_object(v))
 	if f.code == nil {
+		if f.resumes != .None {
+			return generator_call(vm, f.resumes, at)
+		}
 		return false, native_call(vm, f, at, UNDEFINED)
 	}
 	if f.is_class {
@@ -203,7 +206,7 @@ cell_for :: proc "contextless" (vm: ^VM, at: ^Value) -> ^Cell {
 }
 
 // Variables from there on are about to go, so their cells take the values.
-@(private="file")
+@(private)
 cells_close :: proc "contextless" (vm: ^VM, from: int) {
 	least := uintptr(&vm.stack[from])
 	for vm.open_cells != nil && uintptr(vm.open_cells.at) >= least {
@@ -223,7 +226,10 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 	}
 	f.name, f.arity = code.name, code.arity
 	f.is_class = .Class in code.traits
-	f.is_maker = code.traits & {.Arrow, .Method} == {}
+	f.is_maker = code.traits & {.Arrow, .Method, .Generator} == {}
+	if .Generator in code.traits {
+		f.proto = vm.protos[.Generator_Function]
+	}
 	if frame != nil && .Arrow in code.traits {
 		f.home = frame.function.home
 		f.data[0] = frame.new_target
@@ -319,8 +325,11 @@ unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 			}
 		}
 		cells_close(vm, frame.base - 1)
-		vm.top = frame.base - 2
 		vm.frame_count -= 1
+		if .Generator in code.traits {
+			coroutine_end(vm, frame, vm.frame_count < first)
+		}
+		vm.top = frame.base - 2
 	}
 	return false
 }
@@ -1523,7 +1532,19 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					value, done := UNDEFINED, true
 					if slots[operand] != UNDEFINED {
 						ok: bool
-						value, done, ok = iterator_next(vm, slots[operand], slots[operand + 1])
+						if op == .Iter_Next && slots[operand + 1] == vm.names[.Generator_Next] && as_object(slots[operand]).kind == .Generator {
+							frame.pc += 1
+							c := (^Coroutine)(as_object(slots[operand]))
+							done, ok = generator_begin(vm, c)
+							if ok && !done {
+								if !coroutine_push(vm, c, vm.top, .Next, UNDEFINED, true) {
+									break failed
+								}
+								continue frames
+							}
+						} else {
+							value, done, ok = iterator_next(vm, slots[operand], slots[operand + 1])
+						}
 						if !ok {
 							slots[operand] = UNDEFINED // it is not closed when it was its own fault: 7.4.6
 							break failed
@@ -1599,6 +1620,16 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						vm.error_line = line
 					}
 					break failed
+
+				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !coroutine_step(vm, frame, op, operand, first) {
+						break failed
+					}
+					if vm.frame_count < first {
+						return true
+					}
+					continue frames
 				}
 			}
 		}
@@ -1650,8 +1681,7 @@ iterator_open :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: V
 	if next == vm.names[.Iterator_Next] && as_object(iterator).kind == .Iterator {
 		next = UNDEFINED
 	} else if next == UNDEFINED {
-		throw_type(vm, "The iterator does not provide a 'next' method")
-		return
+		next = NULL // a mistake only when it is called
 	}
 	return iterator, next, true
 }
@@ -1660,6 +1690,9 @@ iterator_open :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: V
 iterator_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (value: Value, done: bool, ok: bool) {
 	if next == UNDEFINED {
 		return iterator_step(vm, (^Iterator)(as_object(iterator)))
+	}
+	if next == vm.names[.Generator_Next] && as_object(iterator).kind == .Generator {
+		return generator_next(vm, (^Coroutine)(as_object(iterator)))
 	}
 	result := call(vm, next, iterator) or_return
 	if !is_object(result) {

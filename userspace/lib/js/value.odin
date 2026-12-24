@@ -162,6 +162,7 @@ Kind :: enum u8 {
 	Regexp,
 	Promise,
 	Iterator,
+	Generator,
 	Host,
 	Url,
 	Url_Params,
@@ -207,11 +208,12 @@ Symbol :: struct {
 	description:  Value,
 }
 
-// A variable that a closure has: on the stack while its function runs, and in the cell afterwards
+// A variable that a closure has: on the stack while its function runs, in its Coroutine while that is suspended, and in the
+// cell afterwards
 Cell :: struct {
 	using header: Header,
 	at:           ^Value,
-	closed:       Value,
+	closed:       Value, // or, if `at` is in a Coroutine, the block of its values, which this keeps alive
 	next:         ^Cell, // of those still on the stack, from the top down
 }
 
@@ -279,11 +281,20 @@ Function :: struct {
 	native:       Native_Proc,
 	is_class:     bool, // can only be called with new
 	is_maker:     bool, // can be called with new
+	resumes:      Resume, // of a native one: it does not run, but goes on with a generator
 	arity:        u16,
 	name:         Value,
 	home:         ^Object, // where `super` begins to look
 	data:         [2]Value, // of a native one: whatever it needs. Of an arrow function, [0] is new.target
 	user_ptr:     rawptr,
+}
+
+// What a function that is suspended goes on with: a value, or something that is thrown there, or a return
+Resume :: enum u8 {
+	None,
+	Next,
+	Throw,
+	Return,
 }
 
 Wrapper :: struct {
@@ -334,6 +345,30 @@ Iterator :: struct {
 	what:         Iterator_Kind,
 }
 
+Coroutine_State :: enum u8 {
+	Start, // nothing but its parameters was evaluated yet
+	Suspended,
+	Running,
+	Done,
+}
+
+/*
+A function that can stop in the middle and go on later, and what a script has of it. While it runs, its variables are on the
+stack like those of any other, with this in place of the function. While it does not, they are in `values`, and so are
+those that closures have: such a Cell points there.
+*/
+Coroutine :: struct {
+	using object: Object,
+	function:     ^Function,
+	values:       [^]Value, // `this`, its slots and its operands, with room for as many as there can be
+	cells:        ^Cell, // from the top down, as `VM.open_cells`
+	count:        u32, // of the values, or 0 while it runs
+	pc:           u32, // the instruction where it stopped
+	state:        Coroutine_State,
+	flat:         bool, // whoever goes on with it wants the value, without an object around it
+	wrapped:      bool, // but it gave an object with the value, from an iterator that it passes on
+}
+
 // Something of the host, such as an element of a page
 Host :: struct {
 	using object: Object,
@@ -372,6 +407,7 @@ Code_Flag :: enum u8 {
 	Method, // cannot be called with new
 	Program,
 	Has_Initializer, // a constructor of a class with fields, which runs that for each new object
+	Generator,
 }
 
 Code :: struct {

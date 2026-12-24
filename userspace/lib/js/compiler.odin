@@ -80,6 +80,13 @@ Op :: enum u8 {
 	For_In_Next, // slot, and a word: target when it is done. -> key
 	Throw,
 	Rethrow, // the same, but it counts as thrown where it was before
+	// Of a function that can stop: coroutine.odin says how it goes on
+	Start_Generator, // gives the caller an object for the rest of the function
+	Yield, // and a word: where it goes on. value -> value
+	Yield_Inner, // slot, and a word, the same: an object that an iterator gave
+	Inner_Call, // slot, and a word: where to return if the iterator cannot. value -> what the iterator says to it
+	Inner_Result, // slot, and two words: where it goes on when the iterator is done, and where it returns. object -> object or value
+	Finish, // Return, but for these
 }
 
 // What an Op does to the number of operands. Those with 100 differ, and say it themselves.
@@ -108,6 +115,7 @@ EFFECT := [Op]i8 {
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
 	.For_In_Open = -1, .For_In_Next = 1, .Throw = -1, .Rethrow = -1,
+	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1,
 }
 
 @(private)
@@ -370,6 +378,23 @@ control_end :: proc "contextless" (u: ^Unit) {
 	land(u, c.breaks)
 }
 
+// Many ways may lead to the same place: each `yield` can return.
+@(private="file")
+exit_add :: proc "contextless" (u: ^Unit, exit: Exit) -> int {
+	for i in max(u.exits.count - 16, 0) ..< u.exits.count {
+		if u.exits.items[i] == exit {
+			return i
+		}
+	}
+	add(u, &u.exits, exit)
+	return u.exits.count - 1
+}
+
+@(private="file")
+return_emit :: proc "contextless" (u: ^Unit) {
+	emit(u, .Finish if .Generator in u.node.traits else .Return)
+}
+
 // Leads out of all statements up to the target, or out of the function if that is nil. Then the value that is returned
 // is on the stack.
 @(private="file")
@@ -381,18 +406,17 @@ leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
 			emit(u, .Iter_Close, c.slot)
 		}
 		if c.kind == .Finally {
-			add(u, &u.exits, Exit{c, kind, target})
 			if kind == .Return {
 				emit(u, .Put_Local, c.slot)
 			}
-			emit(u, .Int, u.exits.count - 1 + FIRST_EXIT)
+			emit(u, .Int, exit_add(u, {c, kind, target}) + FIRST_EXIT)
 			emit(u, .Put_Local, c.slot + 1)
 			jump(u, .Jump, &c.continues)
 			return
 		}
 	}
 	if kind == .Return {
-		emit(u, .Return)
+		return_emit(u)
 	} else {
 		jump(u, .Jump, &target.breaks if kind == .Break else &target.continues)
 	}
@@ -751,9 +775,12 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		}
 		index += 1
 	}
+	if .Generator in node.traits {
+		emit(u, .Start_Generator)
+	}
 	if .Lone_Expression in node.flags {
 		expression(u, node.b)
-		emit(u, .Return)
+		return_emit(u)
 		return
 	}
 	for name := node.c; name != nil; name = name.next {
@@ -764,7 +791,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	declare_block(u, body, node.b)
 	statements(u, node.b)
 	emit(u, .Undefined)
-	emit(u, .Return)
+	return_emit(u)
 }
 
 // No parameter, let, const or class of the whole function has this name, so a function of a block can be a variable too:
@@ -1306,6 +1333,9 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	case .Array_Pattern:
 		slot := slot_new(u, 2)
 		emit(u, .Iter_Open, slot)
+		c: Control // that a `yield` in the pattern can lead out of
+		control_begin(u, &c, .Block)
+		c.iterates, c.slot = true, slot
 		from := u.insts.count
 		for item := target.a; item != nil; item = item.next {
 			#partial switch item.kind {
@@ -1321,6 +1351,7 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 			}
 		}
 		to := u.insts.count
+		control_end(u)
 		emit(u, .Iter_Close, slot)
 		end := -1
 		jump(u, .Jump, &end)
@@ -1490,6 +1521,8 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 		call_emit(u, n.b, .New, .New_Spread)
 	case .Super_Call:
 		super_call(u, n)
+	case .Yield, .Yield_All:
+		yield_emit(u, n)
 	case .Private_Name:
 		if resolve(u, n.value).found == .Global {
 			fail(u, "Private field must be declared in an enclosing class: '", n.value)
@@ -1500,6 +1533,74 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 	case:
 		fail(u, "Unexpected token")
 		grow(u, 1)
+	}
+}
+
+/*
+https://262.ecma-international.org/11.0/#sec-generator-function-definitions-runtime-semantics-evaluation
+
+What comes behind the instruction that stops is for the case that the generator has to throw there, and then for a return,
+which takes the operands away that the expression around this one has.
+*/
+@(private="file")
+yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	line := n.line
+	if n.a != nil {
+		expression(u, n.a)
+	} else {
+		emit(u, .Undefined)
+	}
+	line_set(u, line)
+	if n.kind == .Yield {
+		emit(u, .Yield)
+		on := u.insts.count
+		word(u, 0)
+		emit(u, .Throw)
+		grow(u, 1)
+		yield_return(u)
+		word_land(u, on)
+		return
+	}
+	slot := u.slot
+	slot_new(u, 3) // an iterator, and with what the generator goes on: a Resume
+	defer u.slot = slot
+	emit(u, .Iter_Open, slot)
+	emit(u, .Int, int(Resume.Next))
+	emit(u, .Put_Local, slot + 2)
+	emit(u, .Undefined)
+	top := u.insts.count
+	grow(u, 2) // for the call
+	grow(u, -2)
+	emit(u, .Inner_Call, slot)
+	cannot := u.insts.count
+	word(u, 0)
+	emit(u, .Inner_Result, slot)
+	done := u.insts.count
+	word(u, 0)
+	word(u, 0)
+	emit(u, .Yield_Inner, slot)
+	word(u, top)
+	word_land(u, cannot)
+	word_land(u, done + 1)
+	yield_return(u)
+	word_land(u, done)
+}
+
+@(private="file")
+yield_return :: proc "contextless" (u: ^Unit) {
+	depth := u.depth
+	if depth > 1 {
+		emit_effect(u, .Nip, depth - 1, 1 - depth)
+	}
+	leave(u, .Return, nil)
+	u.depth = depth
+}
+
+// A word that says where to go on
+@(private="file")
+word_land :: proc "contextless" (u: ^Unit, at: int) {
+	if at < u.insts.count {
+		u.insts.items[at] = u32(u.insts.count)
 	}
 }
 

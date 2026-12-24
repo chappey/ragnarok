@@ -561,6 +561,74 @@ js_prototypes :: proc(t: ^testing.T) {
 	throws(t, "Object.create(1)", "TypeError")
 }
 
+// -- Generators: 25.4 --
+
+@(test)
+js_generators :: proc(t: ^testing.T) {
+	is(t, "function* f(n) { for (var i = 0; i < n; i++) yield i; return 'r' } var g = f(2); JSON.stringify([g.next(), g.next(), g.next(), g.next()]) + [...f(3)] + (g[Symbol.iterator]() === g) + g", `[{"value":0,"done":false},{"value":1,"done":false},{"value":"r","done":true},{"done":true}]0,1,2true[object Generator]`)
+	is(t, "function* f() { return `${yield 'a'}${1 + (yield 'b') * (yield 'c')}` } var g = f(); g.next(); g.next(5); g.next(3); g.next(4).value", "513")
+	is(t, "function* f(a, b = a + 1, ...c) { yield arguments.length; yield this.k + a + b + c } [...f.call({k: 1}, 1, undefined, 3, 4)].join()", "4,43,4")
+	is(t, "function* f() { for (let i = 0; i < 3; i++) yield () => i++ * 10 } var all = [...f()]; all.map(g => g() + g()).join()", "10,30,50") // The variables are where they were.
+	is(t, "var o = {*a() { yield super.toString === Object.prototype.toString }, *['b' + 1]() { yield 2 }}; class A { static *s() { yield 3 } *#p() { yield 4 } *q() { yield* this.#p() } } [...o.a(), ...o.b1(), ...A.s(), ...new A().q()].join()", "true,2,3,4")
+	is(t, "function* f() {} [Object.getPrototypeOf(f()) === f.prototype, f() instanceof f, Object.getOwnPropertyNames(f.prototype).length, typeof (function* () {}).prototype].join()", "true,true,0,object")
+	is(t, "var G = (function* () {}).constructor; [...new G('a', 'yield a; yield a * 2')(4)].join() + G.name", "4,8GeneratorFunction")
+	is(t, "function* f() { try { g.next() } catch (e) { yield e.name } } var g = f(); g.next().value + g.next().done", "TypeErrortrue") // It is running.
+	is(t, "function f() { function* yield_() { yield 1 } var yield = 2; return [...yield_(), yield] } f().join()", "1,2")
+	throws(t, "function* f() {} new f", "TypeError")
+	throws(t, "function* f({a}) {} f()", "TypeError") // before anything of it runs
+	throws(t, "(function* () {})().next.call({})", "TypeError")
+	for source in ([]string{"function* g() { function yield() {} }", "function* g(x = yield) {}", "function* g() { (x = yield) => 1 }", "(function* yield() {})", "function* g() { var yield }", "if (1) function* g() {}", "({*x: 1})", "({*x})", "class A { *constructor() {} }", "function* g() { yield\n* 2 }", "function* g() { void yield }", "function* g() { yi\\u0065ld 1 }", "'use strict'; yield"}) {
+		throws(t, source, "SyntaxError")
+	}
+}
+
+@(test)
+js_generators_end :: proc(t: ^testing.T) { // by throw and return
+	setup := "var l = []; function* f() { try { l.push(yield 1); yield 2 } catch (e) { l.push('c' + e); yield 3 } finally { l.push('f'); yield 4; l.push('g') } return 5 } var g = f(), show = (...a) => JSON.stringify(a.map(r => [r.value, r.done])) + l; "
+	with :: proc(setup, rest: string) -> string { return strings.concatenate({setup, rest}, context.temp_allocator) }
+	is(t, with(setup, "show(g.next(), g.throw(6), g.next(), g.next(), g.next())"), "[[1,false],[3,false],[4,false],[5,true],[null,true]]c6,f,g")
+	is(t, with(setup, "show(g.next(), g.return(7), g.next(), g.next())"), "[[1,false],[4,false],[7,true],[null,true]]f,g")
+	is(t, with(setup, "show(g.return(7), g.next())"), "[[7,true],[null,true]]") // It had not begun.
+	throws(t, with(setup, "g.throw(new RangeError)"), "RangeError")
+	is(t, with(setup, "for (var x of g) { l.push(x); if (x == 2) break } l.join()"), "1,,2,f")
+	is(t, with(setup, "var [a, b] = f(); [a, b, l].join()"), "1,2,,f")
+	is(t, with(setup, "try { for (var x of g) throw 8 } catch (e) { l.push(e) } l.join()"), "f,8")
+	is(t, with(setup, "o: for (var x of [1, 2]) for (var y of f()) continue o; l.join()"), "f,f")
+	is(t, "function* f() { x: try { yield 1; break x } finally { yield 2 } for (var i of [3, 4]) try { if (i == 3) continue; return i } finally { yield i } } [...f()].join()", "1,2,3,4")
+	is(t, with(setup, "var [a, b, c, d, e] = g; [l, e, Array.from(g).length, [...g].length, new Set(g).size].join()"), ",f,g,,0,0,0") // It is over.
+	is(t, "function* f() { try { return 1 } finally { yield 2 } } var g = f(); [g.next().value, g.next().value].join()", "2,1")
+	// A return leads out of a pattern, whose iterator has to be closed.
+	is(t, "var l = [], it = {[Symbol.iterator]() { return {next: () => ({done: false}), return: () => { l.push('closed'); return {} }} }}; function* f() { var [a = yield] = it } var g = f(); g.next(); g.return(3).value + l", "3closed")
+}
+
+@(test)
+js_generators_inside :: proc(t: ^testing.T) { // yield*: 14.4.14
+	is(t, "function* f() { return 1 + (yield* g()) } function* g() { yield 2; yield* 'ab'; yield* [3]; return 4 } var r = [], i = f(), x; while (!(x = i.next()).done) r.push(x.value); r.join() + x.value", "2,a,b,35")
+	is(t, "function* tree(n) { if (n) { yield* tree(n - 1); yield n; yield* tree(n - 1) } } [...tree(3)].join('') + Math.max(...tree(5)) + new Set(tree(3)).size", "121312153")
+	is(t, "var l = []; var it = {[Symbol.iterator]() { return this }, next(v) { l.push('n' + v); return {value: 1} }, return(v) { l.push('r' + v); return {value: 2, done: true} }, throw(v) { l.push('t' + v); return {value: 3, done: true} }}; function* f() { l.push(yield* it); yield* it } var g = f(); g.next(4); g.next(5); g.throw(6); l.push(g.return(7).value); l.join()", "nundefined,n5,t6,3,nundefined,r7,2")
+	is(t, "var l = []; var it = {[Symbol.iterator]() { return this }, next: () => ({}), return() { l.push('closed'); return {} }}; function* f() { try { yield* it } catch (e) { l.push(e.name) } } var g = f(); g.next(); g.throw(1); l.join()", "closed,TypeError") // It has no throw.
+	is(t, "var inner = {value: 1, done: false, more: 2}; function* f() { yield* {[Symbol.iterator]: () => ({next: () => inner})} } var r = f().next() === inner; for (var x of f()) break; [r, x].join()", "true,1")
+	throws(t, "function* f() { yield* 5 } f().next()", "TypeError")
+	throws(t, "function* f() { yield* {[Symbol.iterator]: () => ({})} } f().next()", "TypeError")
+}
+
+@(test)
+js_generators_limits :: proc(t: ^testing.T) {
+	start(t, js.MEMORY_BYTES_LEAST)
+	// Thousands that nobody finishes, some with variables that closures have for longer
+	testing.expect_value(t, run("var kept = []; function* f(i) { var o = {i}; if (i % 500 == 0) kept.push(() => o.i++ + i); try { yield o } finally { kept = 0 } } for (var i = 0; i < 20000; i++) f(i).next(); kept.map(g => { g(); return g() }).slice(0, 3).join()"), "1,1001,2001")
+	testing.expect_value(t, run("function* deep(n) { yield* deep(n + 1) } deep(0).next()"), "Stack_Overflow")
+	testing.expect_value(t, run("function* f() { for (;;) yield } for (var x of f());"), "Timeout")
+	vm.fuel = 1000
+	testing.expect_value(t, run("function* loop() { yield 1; for (;;); } var g = loop(); g.next(); g.next()"), "Timeout")
+	vm.fuel = 1000
+	testing.expect_value(t, run("g.next().done + g.return(3).value"), "4") // It is over, and does not hang.
+	run(strings.concatenate({"function* f() {", strings.repeat("yield ", 50_000, context.temp_allocator), "}"}, context.temp_allocator))
+	testing.expect(t, vm.error != .None)
+	vm.fuel = js.FUEL
+	testing.expect_value(t, run("var a = []; function* f() { var b = [1, 2, 3]; yield b } for (;;) { var g = f(); g.next(); a.push(g) }"), "Out_Of_Memory")
+}
+
 // -- Array: 22.1 --
 
 @(test)
@@ -1140,6 +1208,7 @@ js_deep_source :: proc(t: ^testing.T) {
 		{"(", "1", ")"}, {"[", "", "]"}, {"{", "", "}"}, {"({a:", "1", "})"}, {"-", "1", ""}, {"a=>", "1", ""}, {"if(1)", ";", ""}, {"`${", "1", "}`"},
 		{"function f(){", "", "}"}, {"[a=", "1", "]=[]"}, {"a?", "1", ":2"}, {"f(", "", ")"}, {"1**", "1", ""}, {"new ", "f", ""}, {"class A extends ", "f", "{}"},
 		{"a:", ";", ""}, {"", "a", ".b"}, {"", "1", "+1"}, {"", "a", "()"}, {"", "a", "?.b"}, {"(", "1", ""}, {"for(;;)", "break", ""}, {"try{", "", "}catch{}"}, {"{for(", "", ""},
+		{"function*f(){yield ", "", "}"}, {"(function*(){yield yield* yield ", "1", "})"},
 	}) {
 		for count in ([]int{20, 50_000}) {
 			start(t)
@@ -1254,6 +1323,9 @@ const words = "the quick brown fox jumps over the lazy dog the end".split(/\s+/)
 for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
 let {a, b: [c, ...d], ...rest} = {a: 1, b: [2, 3, 4], e: 5, f: {g: 6}};
 function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }
+function* walk(n) { if (!n) return; try { yield* walk(n - 1); yield n } finally { walked ??= yield; walked += n } }
+var walked = 0, walking = walk(3); for (const x of walk(4)) if (x == 2) break;
+walking.next(); walking.return(7);
 outer: for (let i = 0; i < 5; i++) { for (let j = 0; j < 5; j++) { if (j == 3) continue outer; if (i == 3) break outer } }
 var made = (x => { switch (x) { case 1: return "one"; default: return ` + "`${x} many ${fib(8)}`" + ` } })(d.length);
 try { null.x } catch ({name}) { made += name } finally { made += rest?.f?.g }
@@ -1271,7 +1343,7 @@ js_program :: proc(t: ^testing.T) {
 @(test)
 js_damaged_source :: proc(t: ^testing.T) { // Whatever the text is, it ends, and the next one works.
 	d: Dice
-	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "new ", "=", ","}
+	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "function*", "yield ", "yield*", "new ", "=", ","}
 	for _ in 0 ..< 1500 {
 		source := make([dynamic]u8, context.temp_allocator)
 		append(&source, PROGRAM)

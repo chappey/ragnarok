@@ -135,6 +135,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	string_setup(vm) or_return
 	number_setup(vm) or_return
 	map_setup(vm) or_return
+	generator_setup(vm) or_return
 	promise_setup(vm) or_return
 	date_setup(vm) or_return
 	json_setup(vm) or_return
@@ -715,10 +716,11 @@ FUNCTION_METHODS := [?]Method {
 }
 
 // 19.2.1.1: its source is put together and compiled as any other script.
-@(private="file")
+@(private)
 function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
-	put_text(&b, "(function anonymous(")
+	is_generator := vm.callee.data[0] == TRUE
+	put_text(&b, "(function* anonymous(" if is_generator else "(function anonymous(")
 	for a, i in args {
 		s := to_string(vm, a) or_return
 		if i == len(args) - 1 {

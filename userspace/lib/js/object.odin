@@ -161,10 +161,13 @@ function_fields :: proc "contextless" (vm: ^VM, f: ^Function) -> bool {
 			(entry_add(vm, f, field[0], field[1], {.Configurable}) != nil) or_return
 		}
 	}
-	if f.is_maker && !f.is_class && f.code != nil && table_find(&f.table, vm.names[.Prototype]) == nil {
-		proto := object_new(vm, Object, .Object, vm.protos[.Object])
+	is_generator := f.code != nil && .Generator in f.code.traits
+	if (f.is_maker || is_generator) && !f.is_class && f.code != nil && table_find(&f.table, vm.names[.Prototype]) == nil {
+		proto := object_new(vm, Object, .Object, vm.protos[.Generator if is_generator else .Object])
 		(proto != nil) or_return
-		(entry_add(vm, proto, vm.names[.Constructor], object_value(f), HIDDEN) != nil) or_return
+		if !is_generator {
+			(entry_add(vm, proto, vm.names[.Constructor], object_value(f), HIDDEN) != nil) or_return
+		}
 		(entry_add(vm, f, vm.names[.Prototype], object_value(proto), {.Writable}) != nil) or_return
 	}
 	return true

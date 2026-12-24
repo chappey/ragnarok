@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: generators, async functions, modules, `with`, and tagged templates.
+Left out, with a SyntaxError that says so: async functions, modules, `with`, and tagged templates.
 */
 
 Node_Kind :: enum u8 {
@@ -20,6 +20,7 @@ Node_Kind :: enum u8 {
 	Function, // value: its name, a: parameters, b: statements or an expression, c: the names of its variables
 	Class, // value: its name, a: what it extends, b: the constructor, c: Property, d: Class_Private or nil
 	Class_Private, // a, b: a Function for each object and one for the class itself, or nil, c: a Name for each private one
+	Yield, Yield_All, // a: or nil
 	Unary, // token, a
 	Update, // token, a. Prefix: ++a
 	Binary, // token, a, b
@@ -111,6 +112,7 @@ Parser :: struct {
 	functions:   int, // so many were read
 	cover:       bool, // there was a {a = 1}, which has to become a pattern
 	in_method:   bool, // so there is a `super`
+	stops:       int, // how many `yield` were in this function up to here
 }
 
 @(private)
@@ -254,7 +256,12 @@ is_use_strict :: proc "contextless" (p: ^Parser) -> bool {
 
 @(private="file")
 is_name :: proc "contextless" (p: ^Parser) -> bool {
-	return p.token == .Name || !p.strict && (p.token == .Let || p.token == .Yield || p.token == .Await)
+	#partial switch p.token {
+	case .Name:        return true
+	case .Let, .Await: return !p.strict
+	case .Yield:       return !p.strict && .Generator not_in p.function.traits
+	}
+	return false
 }
 
 @(private="file")
@@ -299,7 +306,7 @@ block_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 // B.3.3: outside of strict mode a function in a block is a variable of the whole function too.
 @(private="file")
 hoist :: proc "contextless" (p: ^Parser, node: ^Node) {
-	if p.strict || node.kind != .Function || .Statement not_in node.flags || p.failed {
+	if p.strict || node.kind != .Function || .Statement not_in node.flags || .Generator in node.traits || p.failed {
 		return
 	}
 	node.flags += {.Hoisted}
@@ -323,6 +330,9 @@ branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := statement_parse(p)
 	if !is_function {
 		return node
+	}
+	if .Generator in node.traits {
+		lexer_fail(p, "Generators can only be declared at top level or in a block")
 	}
 	hoist(p, node)
 	block := node_new(p, .Block)
@@ -357,7 +367,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		semicolon(p)
 		return node
 	case .Function:
-		node := function_parse(p)
+		node := function_parse(p, true)
 		node.flags += {.Statement}
 		return node
 	case .Class:
@@ -640,6 +650,7 @@ binding_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 params_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	expect(p, .Open_Paren)
+	stops := p.stops
 	params: List
 	for p.token != .Close_Paren && !p.failed {
 		if p.token == .Dots {
@@ -662,7 +673,17 @@ params_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		}
 	}
 	expect(p, .Close_Paren)
+	stops_check(p, stops)
 	return params.first
+}
+
+// https://262.ecma-international.org/11.0/#sec-generator-function-definitions-static-semantics-early-errors and the same for
+// arrow functions
+@(private="file")
+stops_check :: proc "contextless" (p: ^Parser, stops: int) {
+	if p.stops != stops {
+		lexer_fail(p, "Yield expression not allowed in formal parameter")
+	}
 }
 
 @(private="file")
@@ -670,11 +691,12 @@ Outside :: struct {
 	function:             ^Node,
 	strict, no_in, cover: bool,
 	in_method:            bool,
+	stops:                int,
 }
 
 @(private="file")
 function_begin :: proc "contextless" (p: ^Parser, node: ^Node) -> Outside {
-	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method}
+	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method, p.stops}
 	if .Arrow not_in node.traits {
 		p.in_method = .Method in node.traits
 	}
@@ -691,7 +713,7 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 	}
 	params_check(p, p.function)
 	p.function, p.strict, p.no_in, p.cover = outside.function, outside.strict, outside.no_in, outside.cover
-	p.in_method = outside.in_method
+	p.in_method, p.stops = outside.in_method, outside.stops
 }
 
 // 14.1.2 and 14.2.1: two of the same name are for old functions only.
@@ -741,13 +763,18 @@ function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node) {
 }
 
 @(private="file")
-function_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+function_parse :: proc "contextless" (p: ^Parser, is_statement: bool) -> ^Node {
 	node := node_new(p, .Function)
 	next(p)
-	if p.token == .Multiply {
-		lexer_fail(p, "Generators are not supported")
+	if take(p, .Multiply) {
+		node.traits = {.Generator}
 	}
-	if is_name(p) {
+	// The name of a declaration belongs to what is around it, and that of an expression to the function itself.
+	is_free := !is_statement && !p.strict && p.token == .Yield
+	if is_free && .Generator in node.traits {
+		unexpected(p)
+	}
+	if is_free || is_name(p) {
 		node.value = p.value
 		next(p)
 	}
@@ -756,9 +783,9 @@ function_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 }
 
 @(private="file")
-method_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16]) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits = {.Method}
+	node.traits = traits + {.Method}
 	function_rest_parse(p, node)
 	return node
 }
@@ -823,12 +850,12 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 				}
 			}
 		}
-		accessor_read(p, member)
+		traits := accessor_read(p, member)
 		member.a = key_parse(p, member)
 		is_method := p.token == .Open_Paren
 		if is_method {
-			member.b = method_parse(p)
-		} else if member.flags & {.Getter, .Setter} != {} {
+			member.b = method_parse(p, traits)
+		} else if member.flags & {.Getter, .Setter} != {} || traits != {} {
 			unexpected(p)
 		}
 		if p.failed { // so `member` may be the spare one, which others have written to
@@ -854,7 +881,7 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			lexer_fail(p, "Classes may not have a static property named 'prototype'")
 		}
 		if name == p.vm.names[.Constructor] && .Static not_in member.flags {
-			if node.b != nil || member.flags & {.Getter, .Setter} != {} {
+			if node.b != nil || member.flags & {.Getter, .Setter} != {} || traits != {} {
 				lexer_fail(p, "A class may only have one constructor")
 			}
 			node.b = member.b
@@ -1043,11 +1070,11 @@ default_constructor :: proc "contextless" (p: ^Parser, is_derived: bool) -> ^Nod
 	return node
 }
 
-// `get` or `set` in front of a name, unless it is the name
+// `get`, `set` or `*` in front of a name, unless it is the name
 @(private="file")
-accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) {
-	if p.token == .Multiply {
-		lexer_fail(p, "Generators are not supported")
+accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) -> (traits: bit_set[Code_Flag; u16]) {
+	if take(p, .Multiply) {
+		return {.Generator}
 	}
 	if !name_is(p, .Get) && !name_is(p, .Set) && !name_is(p, .Async) {
 		return
@@ -1065,6 +1092,7 @@ accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) {
 		member.flags += {.Getter if name_is(p, .Get) else .Setter}
 		next(p)
 	}
+	return
 }
 
 // 12.2.6
@@ -1126,6 +1154,9 @@ assign_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	cover := p.cover
 	p.cover = false
 	defer p.cover |= cover
+	if p.token == .Yield && .Generator in p.function.traits {
+		return yield_parse(p)
+	}
 	left := binary_parse(p, 1)
 	if is_arrow(left) {
 		return left
@@ -1156,6 +1187,29 @@ assign_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	next(p)
 	node.a = left
 	node.b = assign_parse(p)
+	return node
+}
+
+// https://262.ecma-international.org/11.0/#prod-YieldExpression
+@(private="file")
+yield_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	node := node_new(p, .Yield)
+	if p.escaped {
+		unexpected(p)
+	}
+	next(p)
+	p.stops += 1
+	if p.newline {
+		return node
+	}
+	#partial switch p.token {
+	case .Close_Paren, .Close_Bracket, .Close_Brace, .Comma, .Semicolon, .Colon, .In, .End:
+		return node
+	case .Multiply:
+		next(p)
+		node.kind = .Yield_All
+	}
+	node.a = assign_parse(p)
 	return node
 }
 
@@ -1537,7 +1591,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			node.b.value = string_value(s)
 		}
 	case .Function:
-		return function_parse(p)
+		return function_parse(p, false)
 	case .Class:
 		return class_parse(p)
 	case .New:
@@ -1614,20 +1668,23 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return spread_parse(p)
 	}
 	member := node_new(p, .Property)
-	accessor_read(p, member)
-	may_be_short := is_name(p)
+	traits := accessor_read(p, member)
+	may_be_short := is_name(p) && traits == {}
 	if p.token == .Private_Name {
 		unexpected(p)
 	}
 	member.a = key_parse(p, member)
 	if member.flags & {.Getter, .Setter} != {} {
-		member.b = method_parse(p)
+		member.b = method_parse(p, {})
 		return member
+	}
+	if traits != {} && p.token != .Open_Paren {
+		unexpected(p)
 	}
 	#partial switch p.token {
 	case .Open_Paren:
 		member.flags += {.Method}
-		member.b = method_parse(p)
+		member.b = method_parse(p, traits)
 	case .Colon:
 		next(p)
 		member.b = assign_parse(p)
@@ -1658,6 +1715,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	cover, no_in := p.cover, p.no_in
 	p.cover, p.no_in = false, false
+	stops := p.stops
 	next(p)
 	items: List
 	only_params := false
@@ -1683,6 +1741,7 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		params := node_new(p, .Array)
 		params.a = items.first
 		params = pattern_from(p, params, true)
+		stops_check(p, stops)
 		p.cover = cover
 		return arrow_parse(p, params.a)
 	}

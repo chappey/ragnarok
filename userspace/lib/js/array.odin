@@ -56,7 +56,8 @@ array_setup :: proc "contextless" (vm: ^VM) -> bool {
 	vm.names[.Iterator_Next] = get_name(vm, object_value(vm.protos[.Iterator]), .Next) or_return
 	itself := native_new(vm, vm.names[.Iterator], iterator_itself, 0)
 	(itself != nil) or_return
-	(entry_add(vm, vm.protos[.Iterator], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
+	(entry_add(vm, vm.protos[.Iterator_Base], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
+	vm.protos[.Iterator].proto = vm.protos[.Iterator_Base]
 	return tag_add(vm, vm.protos[.Iterator], "Iterator")
 }
 
@@ -81,6 +82,12 @@ iterator_next_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 		return UNDEFINED, throw_type(vm, "next method called on incompatible receiver")
 	}
 	value, done := iterator_step(vm, (^Iterator)(as_object(this))) or_return
+	return iterator_result(vm, value, done)
+}
+
+// https://262.ecma-international.org/11.0/#sec-createiterresultobject
+@(private)
+iterator_result :: proc "contextless" (vm: ^VM, value: Value, done: bool) -> (result: Value, ok: bool) {
 	o := plain_new(vm)
 	(o != nil) or_return
 	(entry_add(vm, o, vm.names[.Value], value, PLAIN) != nil) or_return

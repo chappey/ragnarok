@@ -1,14 +1,14 @@
 #+vet !unused-procedures
 /*
-JavaScript, as in ECMA-262, 11th edition (ES2020): https://262.ecma-international.org/11.0/
+JavaScript, as in ECMA-262, 11th edition (ES2020): https://262.ecma-international.org/11.0/, with the fields and private
+names of classes from the 13th: https://262.ecma-international.org/13.0/
 
 A script is compiled to instructions of our own, which are data, and `run` in execute.odin goes through those. No machine
 code is made: Security 4.1. Everything a script has is in memory that the caller gives to `vm_init`, with a garbage
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are generators, async functions, modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy
-and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
+Left out are async functions, modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
 */
 package js
 
@@ -60,11 +60,11 @@ Name :: enum u8 {
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor,
+	Has, Add, Private_Constructor, Throw,
 	// Symbols
 	Iterator, To_Primitive, Has_Instance, To_String_Tag,
 	// Functions
-	Array_Values, Iterator_Next, Promise_Then, Regexp_Exec,
+	Array_Values, Iterator_Next, Generator_Next, Promise_Then, Regexp_Exec,
 }
 
 @(private="file", rodata)
@@ -77,7 +77,7 @@ NAMES := #partial [Name]string {
 	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function",
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
-	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor",
+	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
 	.Iterator = "Symbol.iterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag",
 }
@@ -97,6 +97,9 @@ Proto :: enum u8 {
 	Promise,
 	Date,
 	Iterator, // of arrays, strings, maps and sets
+	Iterator_Base, // of all iterators
+	Generator,
+	Generator_Function,
 	Url,
 	Url_Params,
 	Error,
