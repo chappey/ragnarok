@@ -10,6 +10,7 @@ import "lib:ui"
 NAME_COLUMNS :: 9 // our choice, as is all below
 PICTURE_PART :: 45 // percent of the height
 SIZE_COLUMNS :: 10
+LINES_LEAST  :: 14 // that a window with a preview has
 
 @(rodata)
 g_rates := [?]int{10, 15, 20, 30, 60}
@@ -17,6 +18,8 @@ g_rates := [?]int{10, 15, 20, 30, 60}
 g_heights := [?]int{720, 1080}
 @(rodata)
 g_replays := [?]int{15, 30, 45, 60}
+@(rodata)
+g_hints := [?]string{"r record", "b buffer", "s save it", "a all", "x part", "c pointer", "m mute", "v preview", "Enter play"}
 
 view_draw :: proc "contextless" () {
 	c := &g_ui
@@ -29,23 +32,30 @@ view_draw :: proc "contextless" () {
 	switch {
 	case g_message != "":  ui.label(c, bar, g_message, theme.WARN)
 	case g_note.count > 0: ui.label(c, bar, ui.phrase_text(&g_note), theme.OK)
-	case:                  ui.label(c, bar, "r record  b buffer  s save it  a all  x part  c pointer  m mute  v preview  Enter play", theme.MUTED_HI)
+	case:
+		for hint in g_hints {
+			if ui.columns(c, len(hint)) > bar.w {
+				break
+			}
+			ui.label_next(c, &bar, hint, theme.MUTED_HI)
+			draw.split_left(&bar, ui.columns(c, 2))
+		}
 	}
 	state_draw(c, ui.line_take(c, &area), now)
 	draw.split_top(&area, theme.GAP_OUT)
-	if g_preview {
+	if g_preview && area.h >= LINES_LEAST * ui.line_height(c) {
 		preview_draw(c, draw.split_top(&area, area.h * PICTURE_PART / 100))
 		draw.split_top(&area, theme.GAP_OUT)
 	}
 
 	r := row_take(c, &area, "")
-	if button_next(c, &r, "Stop" if g_recording.active else "Record", g_recording.active) {
+	if button_next(c, &r, &area, "Stop" if g_recording.active else "Record", g_recording.active) {
 		recording_toggle()
 	}
-	if button_next(c, &r, "Buffer on" if g_replaying else "Buffer off", g_replaying) {
+	if button_next(c, &r, &area, "Buffer on" if g_replaying else "Buffer off", g_replaying) {
 		replay_set(!g_replaying)
 	}
-	if button_next(c, &r, "Save replay") {
+	if button_next(c, &r, &area, "Save replay") {
 		replay_save("")
 	}
 	r = row_take(c, &area, "Sound")
@@ -61,16 +71,16 @@ view_draw :: proc "contextless" () {
 	}
 	r = row_take(c, &area, "Source")
 	all := g_capture.part == {}
-	if button_next(c, &r, "All", all) {
+	if button_next(c, &r, &area, "All", all) {
 		part_set({})
 	}
-	if button_next(c, &r, "Part", !all) {
+	if button_next(c, &r, &area, "Part", !all) {
 		part_pick()
 	}
-	if button_next(c, &r, "Pointer", g_options.capture.pointer) {
+	if button_next(c, &r, &area, "Pointer", g_options.capture.pointer) {
 		pointer_toggle()
 	}
-	if button_next(c, &r, "Preview", g_preview) {
+	if button_next(c, &r, &area, "Preview", g_preview) {
 		g_preview = !g_preview
 	}
 	o := &g_options.capture
@@ -161,6 +171,9 @@ preview_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 }
 
 row_take :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name: string) -> draw.Rect {
+	if area.h < ui.line_height(c) { // a low window has only the first rows
+		area^ = {}
+	}
 	r := ui.line_take(c, area)
 	draw.split_top(area, theme.GAP_IN)
 	if name != "" {
@@ -169,7 +182,11 @@ row_take :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name: string) 
 	return r
 }
 
-button_next :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, text: string, on := false) -> bool {
+// Goes on in the next row if there is no more room in this one.
+button_next :: proc "contextless" (c: ^ui.Context, r, area: ^draw.Rect, text: string, on := false) -> bool {
+	if ui.columns(c, len(text) + 2) > r.w {
+		r^ = row_take(c, area, " ")
+	}
 	place := draw.split_left(r, ui.columns(c, len(text) + 2))
 	draw.split_left(r, theme.GAP_OUT)
 	if !on {
@@ -182,11 +199,13 @@ choice_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name: strin
 	r := row_take(c, area, name)
 	for value in values {
 		buffer: [20]u8
-		if button_next(c, &r, fmt.format_u64(&buffer, u64(value)), option^ == value) {
+		if button_next(c, &r, area, fmt.format_u64(&buffer, u64(value)), option^ == value) {
 			option_set(option, value)
 		}
 	}
-	ui.label(c, r, unit, theme.MUTED_HI)
+	if ui.columns(c, len(unit)) <= r.w {
+		ui.label(c, r, unit, theme.MUTED_HI)
+	}
 }
 
 // Of 60 dB below the loudest there is, in steps of 6 dB and evenly between them.

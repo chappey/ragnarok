@@ -114,7 +114,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (ch
 		changed = true
 	}
 	draw.split_left(&r, theme.GAP_OUT)
-	text := "Today (t)"
+	text := "Today (t)" if r.w >= ui.columns(c, len("September 2026") + 12) else "t"
 	if button_draw(c, draw.split_right(&r, ui.columns(c, len(text) + 2)), text, theme.MUTED if g_day == now else theme.FG) {
 		day_set(now)
 		changed = true
@@ -145,9 +145,16 @@ month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) ->
 	}
 	GAP :: 2
 	weeks := (weekday_of({g_day.year, g_day.month, 1}) + days_in(g_day) + 6) / 7
-	for &cell, i in g_cells[:weeks * 7] {
-		x, y := area.w * (i % 7) / 7, area.h * (i / 7) / weeks
-		r := draw.Rect{area.x + x, area.y + y, area.w * (i % 7 + 1) / 7 - x - GAP, area.h * (i / 7 + 1) / weeks - y - GAP}
+	// All of its weeks, or in a low window those around the day.
+	rows := clamp(area.h / (c.text.height + 2 * theme.GAP_IN + GAP), 1, weeks)
+	chosen := 0
+	for cell, i in g_cells[:weeks * 7] {
+		chosen = i / 7 if cell.date == g_day else chosen
+	}
+	first := clamp(chosen - rows / 2, 0, weeks - rows)
+	for &cell, i in g_cells[first * 7:][:rows * 7] {
+		x, y := area.w * (i % 7) / 7, area.h * (i / 7) / rows
+		r := draw.Rect{area.x + x, area.y + y, area.w * (i % 7 + 1) / 7 - x - GAP, area.h * (i / 7 + 1) / rows - y - GAP}
 		if cell.is_day && cell_draw(c, r, &cell, now) {
 			day_set(cell.date)
 			return true // the other cells are of another month now

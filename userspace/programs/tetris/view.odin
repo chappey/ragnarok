@@ -133,6 +133,9 @@ panel_draw :: proc "contextless" (canvas: draw.Surface, r: draw.Rect, cell: int)
 line_draw :: proc "contextless" (canvas: draw.Surface, r: draw.Rect, cell: int, name: string, value := "") {
 	inside := draw.clipped(canvas, r)
 	size := text_height(cell)
+	if size < 9 { // our choice: nobody could read it
+		return
+	}
 	width, _ := game.text_size(size, value)
 	game.text_draw(inside, r.x, r.y, size, name, theme.MUTED_HI)
 	game.text_draw(inside, r.x + r.w - width, r.y, size, value, theme.FG_HI)

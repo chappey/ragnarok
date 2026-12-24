@@ -399,7 +399,8 @@ strip_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 	preview_draw(draw.split_left(&area, area.h))
 	draw.split_left(&area, theme.PADDING)
 	line := ui.line_take(c, &area)
-	if side_button(draw.split_right(&line, ui.columns(c, 10)), "Copy (y)") {
+	copy_text := "Copy (y)" if line.w >= ui.columns(c, 20) else "Copy"
+	if side_button(draw.split_right(&line, ui.columns(c, len(copy_text) + 2)), copy_text) {
 		copy_picked()
 		again = true
 	}

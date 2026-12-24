@@ -62,7 +62,8 @@ world_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) {
 	area, line := area, ui.line_height(c)
 	unix, here := ipc.now_unix(), int(ipc.window_preferences().utc_offset_min)
 	d := time.date_with_offset(unix, here)
-	r := ui.panel(c, draw.split_top(&area, area.h * 3 / 10))
+	alone := area.h < 7 * line // no room for others
+	r := ui.panel(c, draw.split_top(&area, area.h if alone else area.h * 3 / 10))
 	draw.split_top(&area, theme.GAP_OUT)
 	about: ui.Phrase
 	short := r.w < ui.columns(c, 46)
@@ -78,6 +79,10 @@ world_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) {
 	clock: ui.Phrase
 	clock_add(&clock, d, seconds = true)
 	time_draw(c, &g_large, r, ui.phrase_text(&clock), half_of_day(d), theme.FG_HI)
+	if alone {
+		hints_draw(c, foot, "Tab next view", "q quit")
+		return
+	}
 
 	// All of them, or a list to scroll if they do not fit.
 	columns := clamp(area.w / (ui.columns(c, CARD_COLUMNS) + theme.GAP_OUT), 1, CARDS_MOST)

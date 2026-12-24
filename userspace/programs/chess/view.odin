@@ -103,15 +103,18 @@ view_draw :: proc "contextless" (c: ^ui.Context) -> (action: Action) {
 
 side_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> Action {
 	area := area
+	rows := 1 if area.h < 9 * ui.line_height(c) else 2
+	action := buttons_draw(c, draw.split_bottom(&area, rows * (ui.line_height(c) + theme.GAP_IN) + theme.GAP_IN), 5 if rows == 1 else 3)
+	draw.split_bottom(&area, theme.GAP_OUT)
 	status := ui.line_take(c, &area)
 	status_draw(c, &status)
 	about_draw(c, &area)
 	draw.split_top(&area, theme.GAP_OUT)
 	trays_draw(c, &area)
 	draw.split_top(&area, theme.GAP_OUT)
-	action := buttons_draw(c, draw.split_bottom(&area, 2 * (ui.line_height(c) + theme.GAP_IN) + theme.GAP_IN), 3)
-	draw.split_bottom(&area, theme.GAP_OUT)
-	moves_draw(c, area)
+	if area.h > 2 * ui.line_height(c) {
+		moves_draw(c, area)
+	}
 	return action
 }
 
@@ -199,7 +202,7 @@ buttons_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, columns: in
 		left, right := (area.w + theme.GAP_IN) * column / count, (area.w + theme.GAP_IN) * (column + 1) / count - theme.GAP_IN
 		r := draw.Rect{area.x + left, area.y + row * (height + theme.GAP_IN), right - left, height}
 		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SURFACE)
-		if ui.button(c, r, button.text) {
+		if ui.button(c, r, button.text if r.w >= ui.columns(c, 7) else button.text[2:]) {
 			action = button.action
 		}
 	}

@@ -199,8 +199,8 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 		} else {
 			workspace := SCRATCH if g_scratch_until_us > ipc.now_us() else g_workspace
 			g_scratch_until_us = 0
-			if m.cells.x > 0 && g_settings.small_float {
-				g_floats[i] = true
+			if m.cells.x > 0 { // also for later, if it does not float now
+				g_floats[i] = g_settings.small_float
 				g_place[i] = place_middle(int(m.cells.x) * g_text.width, int(m.cells.y) * g_text.height, workspace)
 			}
 			tile_add(i, workspace)

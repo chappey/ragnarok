@@ -47,6 +47,9 @@ view_draw :: proc "contextless" (has_telemetry: bool) {
 	draw.split_top(&area, theme.GAP_OUT)
 	percent_draw(memory, "MEM ", int(g_pages_used * 100 / max(g_pages_all, 1)), memory_text())
 
+	if area.h < 3 * line + 2 * theme.PADDING {
+		return // no room for a list
+	}
 	if area.w >= ui.columns(&g_ui, WIDE_COLUMNS) {
 		threads_draw(draw.split_left(&area, area.w * 3 / 5))
 		draw.split_left(&area, theme.GAP_OUT)

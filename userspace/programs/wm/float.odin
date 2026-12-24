@@ -8,8 +8,11 @@ import "lib:sys"
 // Windows above the tiles of their workspace, each where the user has put it. Services 5.18
 
 // Our choices, pixels but for the first two
-FLOAT_COLUMNS :: 20 // that a window keeps
+FLOAT_COLUMNS :: 20 // that a window keeps, and
 FLOAT_ROWS    :: 6
+FLOAT_WIDTH   :: 240 // at least this much
+FLOAT_HEIGHT  :: 160
+FLOAT_SHARE   :: 65 // of 100 of the screen, the first time
 FLOAT_IN_SIGHT :: 64 // of each, so that it can be pulled back
 FLOAT_STEP    :: 40 // of a key
 SHADOW        :: 14
@@ -101,11 +104,16 @@ place_middle :: proc "contextless" (w, h, workspace: int) -> Rect {
 	return {a.x + max(a.w - w, 0) / 2 + away, a.y + max(a.h - h, 0) / 2 + away, w, h}
 }
 
+float_least :: proc "contextless" () -> [2]int {
+	return {max(FLOAT_COLUMNS * g_text.width, FLOAT_WIDTH), max(FLOAT_ROWS * g_text.height, FLOAT_HEIGHT)}
+}
+
 // What a window gets of its wish on this screen.
 place_fit :: proc "contextless" (w: int) -> Rect {
 	r, a := g_place[w], draw.inset(area(g_where[w]), BORDER)
-	r.w = clamp(r.w, min(FLOAT_COLUMNS * g_text.width, a.w), a.w)
-	r.h = clamp(r.h, min(FLOAT_ROWS * g_text.height, a.h), a.h)
+	least := float_least()
+	r.w = clamp(r.w, min(least.x, a.w), a.w)
+	r.h = clamp(r.h, min(least.y, a.h), a.h)
 	r.x = clamp(r.x, a.x + FLOAT_IN_SIGHT - r.w, a.x + a.w - FLOAT_IN_SIGHT)
 	r.y = clamp(r.y, a.y, a.y + a.h - FLOAT_IN_SIGHT)
 	return r
@@ -133,7 +141,7 @@ float_toggle :: proc "contextless" (w: int) {
 	g_floats[w] = !g_floats[w]
 	if g_floats[w] && draw.is_empty(g_place[w]) {
 		a := area(workspace)
-		g_place[w] = place_middle(a.w * 3 / 5, a.h * 3 / 5, workspace) // our choice
+		g_place[w] = place_middle(a.w * FLOAT_SHARE / 100, a.h * FLOAT_SHARE / 100, workspace)
 	}
 	tile_add(w, workspace)
 	arrange()
@@ -178,7 +186,7 @@ drag_move :: proc "contextless" () {
 		r.x, r.y = r.x + by.x, r.y + by.y
 	}
 	// The other side stays, also at the least size.
-	least := [2]int{FLOAT_COLUMNS * g_text.width, FLOAT_ROWS * g_text.height}
+	least := float_least()
 	switch d.sides.x {
 	case 1: r.w = max(r.w + by.x, least.x)
 	case -1:

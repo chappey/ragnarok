@@ -218,6 +218,9 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	if g_error != .None {
 		error_draw(c, note)
 	}
+	if area.h < ui.line_height(c) && g_error == .None { // a low window: the result has that row
+		area = note
+	}
 	value, ok := value_shown()
 	if g_mode == .Programmer {
 		for base in calc.Base {
