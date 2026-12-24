@@ -64,6 +64,7 @@ Resource :: struct {
 	broken:      bool,
 	vector:      bool, // an SVG: it is drawn in each size that it is seen in, see vectors.odin
 	loose:       bool, // which has no size of its own
+	moves:       bool, // a GIF that may have more than one frame, see moving.odin
 	using place: Place, // of its pixels
 }
 

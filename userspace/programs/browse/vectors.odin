@@ -64,7 +64,7 @@ vectors_begin :: proc "contextless" () {
 @(private = "file")
 room_take :: proc "contextless" () -> (d: ^svg.Drawing, rest: []u8) {
 	if g_room == nil {
-		bytes := min(ROOM_MOST, g_unpack_most)
+		bytes := min(ROOM_MOST, unpack_room())
 		g_room = ipc.memory_new(bytes)[:bytes]
 	}
 	head := (size_of(svg.Drawing) + 15) / 16 * 16

@@ -319,6 +319,9 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 		} else if r.size.x == 0 && r.state == .Done && !r.broken {
 			g_undecoded = k // it had to make room for others
 		}
+		if r.moves {
+			moving_seen(k)
+		}
 	}
 	if r.size.x > 0 {
 		p.surface = draw.surface(g_pixels[r.at:], r.size.x, r.size.x, r.size.y)
@@ -411,6 +414,10 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 	data := resource_bytes(r)
 	known := r.whole
 	r.tried = true
+	r.moves = image.is_gif(data)
+	if r.moves {
+		moving_drop({intrinsics.ptr_sub(r, &g_resources[0]), r.serial}) // it begins anew
+	}
 	vector_room_drop() // both do not fit
 	if svg.is_svg(data[:min(len(data), 512)]) {
 		vector_open(r, data)
@@ -424,15 +431,15 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 			r.whole = {head.width, head.height} // its place, also if it has to stay empty
 		}
 		// Unpacked as a whole, with three bytes for a pixel, or four if it has transparency
-		if pixels := head.width * head.height; error == .None && pixels * 3 + head.work <= g_unpack_most {
-			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 + head.work <= g_unpack_most, side = side)
+		pixels := head.width * head.height
+		if error == .None && pixels * 4 + head.work > unpack_room() {
+			moving_drop_all()
+		}
+		if room := unpack_room(); error == .None && pixels * 3 + head.work <= room {
+			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 + head.work <= room, side = side)
 			if p.pixels != nil {
 				if shrink_begin(r, p.width, p.height) {
-					shape := image.shape_whole(&p)
-					for y in 0 ..< p.height {
-						image.shape_row(&p, shape, y, g_row[:])
-						shrink_row(r, y, g_row[:p.width])
-					}
+					shrink_rows(r, &p, 0, p.height)
 					r.broken = false
 				}
 				image.drop(&p)
@@ -483,19 +490,35 @@ jpeg_shrink :: proc "contextless" (r: ^Resource, data: []u8) {
 }
 
 // Makes room for a picture of that size, or for a smaller one if that is too much.
-@(private = "file")
 shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 	r.whole = {width, height}
 	r.size = {}
-	f := 1
-	for (width + f - 1) / f > SIDE_MOST || ((width + f - 1) / f) * ((height + f - 1) / f) > ONE_MOST {
-		f += 1
-	}
+	f := shrink_factor(width, height)
 	g_factor = f
 	size := [2]int{(width + f - 1) / f, (height + f - 1) / f}
 	pixels_take(r, size) or_return
 	g_sum = {}
 	return true
+}
+
+@(private = "file")
+shrink_factor :: proc "contextless" (width, height: int) -> int {
+	f := 1
+	for (width + f - 1) / f > SIDE_MOST || ((width + f - 1) / f) * ((height + f - 1) / f) > ONE_MOST {
+		f += 1
+	}
+	return f
+}
+
+// Puts some rows of a picture into the place that shrink_begin has made, and those that become one with them.
+shrink_rows :: proc "contextless" (r: ^Resource, p: ^image.Picture, from, to: int) {
+	f := shrink_factor(p.width, p.height)
+	g_factor, g_sum = f, {}
+	shape := image.shape_whole(p)
+	for y in from / f * f ..< min((to + f - 1) / f * f, p.height) {
+		image.shape_row(p, shape, y, g_row[:])
+		shrink_row(r, y, g_row[:p.width])
+	}
 }
 
 @(private = "file")

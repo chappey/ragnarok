@@ -30,8 +30,11 @@ bar_open :: proc "contextless" () {
 
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
+		g_view_due, g_sight_ok = false, false // nobody looks, and app.wait comes back once somebody does
 		return
 	}
+	g_sight_ok = true
+	moving_begin()
 	c := &g_ui
 	area := c.surface.clip
 	line := ui.line_height(c)
