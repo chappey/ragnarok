@@ -89,8 +89,12 @@ Value :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, 
 // Writes what a form sends, as application/x-www-form-urlencoded. `by` is the button that was pressed, or 0.
 form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8) -> (count: int, ok: bool) {
 	w := Encoder{into = into, ok = true}
+	own, _ := attr(d, form, "id")
 	for id := html_next(d, ROOT); id != 0; id = html_next(d, id) {
 		kind := control_of(d, id)
+		if name, has := attr(d, id, "form"); has && name != own { // most are told apart without a look through the page
+			continue
+		}
 		if kind == .None || form_of(d, id) != form || is_disabled(d, id) {
 			continue
 		}
