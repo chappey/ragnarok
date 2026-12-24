@@ -46,7 +46,7 @@ device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage
 		return
 	}
 	number := command(c, 0, TRB_ENABLE_SLOT) or_return
-	if number == 0 || int(number) >= len(c.slots) {
+	if number == 0 || int(number) >= len(c.slots) || c.contexts[number] != 0 { // none, or one that is in use
 		return
 	}
 	slot := &c.slots[number]
