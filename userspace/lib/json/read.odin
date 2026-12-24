@@ -101,6 +101,43 @@ text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	return len(rest) == 0
 }
 
+// The bytes that a string has in base64, written to `into`: with padding, and without anything else between.
+// https://www.rfc-editor.org/rfc/rfc4648.html#section-4
+base64_read :: proc "contextless" (v: Value, into: []u8) -> (bytes: []u8, ok: bool) {
+	if v.kind != .Text || (len(v.text) - 2) % 4 != 0 {
+		return
+	}
+	letters := v.text[1:len(v.text) - 1]
+	for _ in 0 ..< 2 {
+		if len(letters) > 0 && letters[len(letters) - 1] == '=' {
+			letters = letters[:len(letters) - 1]
+		}
+	}
+	count := len(letters) * 3 / 4
+	if count > len(into) {
+		return
+	}
+	group: u32
+	at := 0
+	for c, i in letters {
+		value: u8
+		switch c {
+		case 'A' ..= 'Z': value = c - 'A'
+		case 'a' ..= 'z': value = c - 'a' + 26
+		case '0' ..= '9': value = c - '0' + 52
+		case '+':         value = 62
+		case '/':         value = 63
+		case:             return
+		}
+		group = group << 6 | u32(value)
+		if i % 4 > 0 {
+			into[at] = u8(group >> uint(6 - i % 4 * 2))
+			at += 1
+		}
+	}
+	return into[:at], true
+}
+
 // Only whole numbers without a sign, a fraction or an exponent, which every implementation reads alike.
 // RFC 8259, 6
 number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {

@@ -132,7 +132,24 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		if .Power not_in p.grants {
 			return .Refused
 		}
+		if g_update_waits && update_run(writes = true) != .None {
+			serial_write("The new system could not be put in place")
+		}
 		system_call(.Reboot if op == .Reboot else .Halt)
+	case .Update: // Security 3.25
+		if p.kind != .Bridge && p.kind != .Puppet || id > 2 {
+			return .Refused
+		}
+		if id == 2 {
+			system_call(.Reboot)
+			return .Broken
+		}
+		update_run(writes = false) or_return // it says what is wrong while everything still is as it was
+		if id == 0 {
+			g_update_waits = true
+			return .None
+		}
+		return update_run(writes = true)
 	}
 	return .None
 }

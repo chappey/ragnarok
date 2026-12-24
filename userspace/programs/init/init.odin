@@ -9,6 +9,7 @@ all its clients back. Together with the kernel it is all that security rests on.
   pictures.odin what is behind the windows, and what is saved of the screen
   volumes.odin  volumes, and what is loaded from them
   system.odin   which volume the system is on
+  update.odin   another system in its place
 */
 package init
 

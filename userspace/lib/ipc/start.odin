@@ -125,6 +125,7 @@ Init_Op :: enum u32 {
 	Image, // with Clipboard: a picture of up to `id` bytes, to share with the window manager. It comes as an Image
 	Net, // another connection to the network, for a program that has one. Up to NETS_MOST in all. The response is its `id`
 	Close, // the Files, Image or Net connection `id` of the caller is not needed any more
+	Update, // from a bridge, with what is in UPDATE_FOLDER. `id` 0: check it, and put it in place of the system when the machine stops. 1: do that now. 2: start again
 	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
 }
 

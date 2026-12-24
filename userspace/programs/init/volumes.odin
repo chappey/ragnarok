@@ -92,7 +92,7 @@ volume_drop :: proc "contextless" (number: int) {
 // Starts the service of a volume. The volume stays Unread if it holds nothing that the service knows.
 volume_start :: proc "contextless" (number: int) {
 	v := &g_volumes[number]
-	s.channel, s.partition, s.writable = u32(number), v.number, b32(v.writable)
+	s.channel, s.partition, s.writable, s.system = u32(number), v.number, b32(v.writable), false
 	if !system_call(.Bind) {
 		return
 	}
@@ -132,9 +132,9 @@ volume_start :: proc "contextless" (number: int) {
 }
 
 // Waits until the service says whether it can read its volume.
-volume_is_ready :: proc "contextless" (p: ^Program) -> bool {
+volume_is_ready :: proc "contextless" (p: ^Program, limit_us := READY_US) -> bool {
 	r := &p.start.request
-	end := ipc.now_us() + READY_US
+	end := ipc.now_us() + limit_us
 	list := [2]sys.Handle{s.wake, p.task}
 	for intrinsics.atomic_load(&r.turn) != .Requested {
 		if index, error := sys.event_wait_any(list[:], end); index != 0 || error != .None {
@@ -227,12 +227,18 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 
 // Whether this machine was set up to be driven over the network: by a file where the settings are. Services 24.12
 puppet_key_is_there :: proc "contextless" () -> bool {
+	own := volume_own()
+	return own >= 0 && volume_call(own, .Open, ipc.PUPPET_KEY_FILE) == .None && g_volumes[own].files.channel.size == 32
+}
+
+// The volume with the settings, which is the first that can be written, or -1.
+volume_own :: proc "contextless" () -> int {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
-			return volume_call(i, .Open, ipc.PUPPET_KEY_FILE) == .None && v.files.channel.size == 32
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 LOG_PATH :: "boot.log"

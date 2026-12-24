@@ -36,6 +36,7 @@ Channel :: struct {
 	number:          u64,
 	partition:       block.Partition, // the zero one while it is not bound
 	writable:        bool,
+	system:          bool, // it is what the machine started from, to be replaced
 }
 
 // Whole zeroed pages that the kernel shares, and never frees.
@@ -139,7 +140,7 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	case .Bind:
 		channel := intrinsics.volatile_load(&s.channel)
 		if channel < ipc.BLOCK_CHANNELS {
-			s.ok = b32(channel_bind(&g_channels[channel], u64(intrinsics.volatile_load(&s.partition)), bool(s.writable)))
+			s.ok = b32(channel_bind(&g_channels[channel], u64(intrinsics.volatile_load(&s.partition)), bool(s.writable), bool(s.system)))
 		}
 	}
 	intrinsics.atomic_store(&s.turn, .Responded)
@@ -149,12 +150,13 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 // -- block --
 
 // Points a channel at another partition, once the disk is done with the last one. False if there is none.
-channel_bind :: proc "contextless" (c: ^Channel, number: u64, writable: bool) -> (there: bool) {
+channel_bind :: proc "contextless" (c: ^Channel, number: u64, writable, system: bool) -> (there: bool) {
 	thread.mutex_lock(&c.mutex)
 	defer thread.mutex_unlock(&c.mutex)
 	c.partition, there = block.partition_at(number)
 	c.number = number
-	c.writable = there && writable && block.is_writable(c.partition)
+	c.writable = there && writable && block.is_writable(c.partition, system)
+	c.system = system
 	c.memory.turn = .Idle
 	c.memory.block_size = c.partition.block_size
 	c.memory.blocks = c.partition.last_block - c.partition.first_block + 1 if there else 0
@@ -183,7 +185,7 @@ block_run :: proc "contextless" () -> ! {
 			to := &([^]u8)(&m.data)[at]
 			switch op {
 			case .Read:  ok = block.read(p.disk, p.first_block + first, count, to)
-			case .Write: ok = c.writable && block.write(c.number, p, first, count, to)
+			case .Write: ok = c.writable && block.write(c.number, p, first, count, to, c.system)
 			}
 		}
 		m.ok = b32(ok)

@@ -94,20 +94,29 @@ read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bo
 	return row.read(&row.device, lba, count, buf)
 }
 
-// The type of partition that is ours. This is the only thing that decides what may be written to.
+// The type of partition that is ours. This decides what may be written to, but for the one that we started from,
+// where init can ask to put a new system.
 OUR_TYPE :: uefi.GUID{0x211EF76E, 0x3128, 0x47EE, {0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}}
 
-is_writable :: proc "contextless" (p: Partition) -> bool {
+// The partition that the machine started from, or zeroes if it is not known.
+g_system: uefi.GUID
+
+is_writable :: proc "contextless" (p: Partition, system := false) -> bool {
 	_, dev, there := disk_at(u64(p.disk.row))
-	return there && dev.write != nil && p.type_guid == OUR_TYPE
+	return there && dev.write != nil && is_ours(p, system)
+}
+
+@(private)
+is_ours :: proc "contextless" (p: Partition, system: bool) -> bool {
+	return p.type_guid == OUR_TYPE || (system && g_system != {} && p.guid == g_system)
 }
 
 // Writes to the partition with that number, if it is still `p` and ours; `first` counts from its start.
 // No blocks at all mean: make what was written permanent. Drivers 13
-write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, buf: rawptr) -> bool {
+write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, buf: rawptr, system := false) -> bool {
 	now := partition_at(number) or_return
 	size := now.last_block - now.first_block + 1
-	if now.disk != p.disk || now.type_guid != OUR_TYPE || first > size || u64(count) > size - first {
+	if now.disk != p.disk || !is_ours(now, system) || first > size || u64(count) > size - first {
 		return false
 	}
 	row := enter(now.disk) or_return

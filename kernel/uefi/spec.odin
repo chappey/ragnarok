@@ -50,6 +50,22 @@ PATH_USB       :: u8(5)
 PATH_USB_CLASS :: u8(15)
 PATH_USB_WWID  :: u8(16)
 
+// https://uefi.org/specs/UEFI/2.11/10_Protocols_Device_Path_Protocol.html#hard-drive-media-device-path
+Path_Hard_Drive :: struct #packed {
+	node:           Path_Node,
+	number:         u32,
+	start, size:    u64,
+	signature:      GUID,
+	format:         u8,
+	signature_type: u8,
+}
+#assert(offset_of(Path_Hard_Drive, signature) == 24)
+#assert(size_of(Path_Hard_Drive) == 42)
+
+PATH_MEDIA      :: u8(4)
+PATH_HARD_DRIVE :: u8(1)
+SIGNATURE_GUID  :: u8(2) // the one of the partition in a GPT
+
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#industry-standard-configuration-tables
 ACPI_20_TABLE_GUID :: GUID{
 	0x8868E871, 0xE4F1, 0x11D3,

@@ -92,7 +92,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 10 FAT32 and exFAT
 
-- **10.1 Read-only FAT32:** `fat` runs in Ring 3, never writes, and accesses only the blocks of its bound partition through `block` (Kernel ABI 6.2).
+- **10.1 Read-only FAT32:** `fat` runs in Ring 3, never writes (`update` does, Services 73), and accesses only the blocks of its bound partition through `block` (Kernel ABI 6.2).
 - **10.2 Untrusted volumes:** Every cluster link is bounds-checked and capped at total cluster count so corrupted cluster cycles terminate cleanly.
 - **10.3 Case folding:** Short and long filenames match case-insensitively.
 - **10.4 Caching:** One open file or directory per client (Services 3), random-offset reads. Only the last FAT sector and active directory sector are cached; nothing else.
@@ -117,10 +117,11 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 13 Disk Write Guard
 
-- **13.1 Partition GUID lock:** The kernel refuses every disk write unless the target GPT partition carries Ragnarök's dedicated partition type GUID (`211EF76E-3128-47EE-8C92-6CD72A222131`). Because no other OS uses that GUID, a bug in Ragnarök cannot overwrite existing Windows/Linux/macOS partitions on a shared disk. The check runs inside `block.write` on every write call.
+- **13.1 Partition GUID lock:** The kernel refuses every disk write but one (13.5) unless the target GPT partition carries Ragnarök's dedicated partition type GUID (`211EF76E-3128-47EE-8C92-6CD72A222131`). Because no other OS uses that GUID, a bug in Ragnarök cannot overwrite existing Windows/Linux/macOS partitions on a shared disk. The check runs inside `block.write` on every write call.
 - **13.2 Flush:** Both NVMe and USB support writes; a zero-block write flushes the device write cache for crash consistency.
 - **13.3 Persistent test disk:** `odin run meta -- run` creates `build/files.img` (formatted exFAT with our partition GUID, with the samples of Services 21.8) on first run. Builds and runs add samples that are new and change nothing else, `clean` leaves it, and `--reset-files` makes it anew. Pass `--files=<path>` to use a different image. Only one VM may write to an image at a time; `meta` refuses a second, while ephemeral VMs may read it meanwhile.
 - **13.4 Ephemeral VMs:** `--ephemeral` runs QEMU with `snapshot=on` and redirects QEMU's temporary snapshot files into `build/vm-<pid>/` (deleted on exit), so multiple VMs can run concurrently. Every VM, ephemeral or not, boots from its own copy of `build/ragnarok.img` in that folder, so a rebuild never has to wait for a running VM. Without `--files`, ephemeral runs attach `build/empty.img`, which has only the samples and is made again when they change. The boot system disk always opens read-only (`snapshot=on`).
+- **13.5 The one exception:** `init` can bind a channel so that it also writes the partition that the machine started from, for a new system (Services 73). The kernel knows which that is from the hard drive node of the device path that the firmware gives (UEFI 2.11, 10.3.5.1), and compares GUIDs, so no other partition can ever be meant.
 
 ## 14 Host Console Channel
 

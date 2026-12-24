@@ -31,10 +31,7 @@ usb_image_make :: proc(args: []string) {
 		fail("--wifi-pass needs --wifi-ssid")
 	}
 
-	drivers: []Node
-	if path := firmware if firmware != "" else FIRMWARE_FILE; firmware != "" || os.exists(path) {
-		drivers = slice.clone([]Node{{name = "IWL8265.UCODE", data = read_file(path)}})
-	}
+	drivers := firmware_tree(firmware)
 
 	hidden: [dynamic]Node
 	append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
@@ -45,6 +42,9 @@ usb_image_make :: proc(args: []string) {
 		append(&files, Node{name = "wifi.ini", data = wifi_settings(ssid, pass)})
 	}
 
+	if !os.exists(KEY_FILE) { // or `deploy` could never replace what is on the stick
+		key_make()
+	}
 	key, stays := key_open()
 	build_kernel()
 	img := make([]u8, USB_SIZE)
@@ -62,6 +62,15 @@ usb_image_make :: proc(args: []string) {
 	if ssid != "" {
 		fmt.println("The passphrase of the network is in it, readable for whoever has the stick")
 	}
+}
+
+// What a wireless card needs, from a file that never is a part of this repository. Nil if there is none.
+firmware_tree :: proc(path := "") -> []Node {
+	from := path if path != "" else FIRMWARE_FILE
+	if path == "" && !os.exists(from) {
+		return nil
+	}
+	return slice.clone([]Node{{name = "IWL8265.UCODE", data = read_file(from)}})
 }
 
 // The secret that a machine and this computer share.

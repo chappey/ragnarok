@@ -2,6 +2,7 @@ package kernel
 
 import "kernel:acpi"
 import "kernel:arch"
+import "kernel:block"
 import "kernel:display"
 import "kernel:hda"
 import "kernel:input"
@@ -108,6 +109,7 @@ kernel_main :: proc "c" () -> ! {
 	}
 	log.line("INFO", "Cores running=", u64(thread.g_running), " of ", u64(len(interrupt.g_cores)))
 
+	block.g_system = g_image.partition
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
 

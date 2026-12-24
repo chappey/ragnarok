@@ -9,6 +9,7 @@ what the user holds, and passes on to each program it starts only what that requ
   call.odin     lines of tools, with what they are given and what comes out
   desktop.odin  windows, apps and the picture of the screen
   input.odin    keys, the mouse and the log
+  deploy.odin   another system in place of this one
   lan.odin      the same over the network, for whoever has the key
 
 Services 24, Security 3.11
@@ -78,6 +79,14 @@ g_methods := [?]Method {
 		{name = "hold_ms"},
 		{name = "down"},
 	}, input},
+	{"deploy", "bring another system in parts, then finish: it takes the place of this one when the machine stops. Or restart, for at once", {
+		{"begin", `true`},
+		{"finish", `false`},
+		{"restart", `false`},
+		{"path", `"PROGRAMS/WM.EXE"`},
+		{"offset", `0`},
+		{"data", `"base64"`},
+	}, deploy},
 	{"log", "what the kernel has said since the start, and what hardware there is", {}, log},
 }
 

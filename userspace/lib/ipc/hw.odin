@@ -34,6 +34,7 @@ System :: struct #align (4096) {
 	channel:           u32, // Bind
 	partition:         u32,
 	writable:          b32,
+	system:            b32, // Bind: it may also write what the machine started from
 	ok:                b32,
 }
 

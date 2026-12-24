@@ -40,7 +40,7 @@ Boot sequence: `efi_main` (first clears what the firmware wrote on the screen) -
 
 Three operational notes worth keeping in mind:
 
-- **Disk safety:** The kernel only permits writes to GPT partitions bearing Ragnarök's own partition type GUID (Drivers 13). Anything else on a real machine stays read-only by construction.
+- **Disk safety:** The kernel only permits writes to GPT partitions bearing Ragnarök's own partition type GUID, and to the one that it started from when a signed system replaces it (Drivers 13). Anything else on a real machine stays read-only by construction.
 - **Tickless time:** Time comes from the TSC, never from counting timer interrupts. Idle cores halt until an interrupt or deadline alarm wakes them.
 - **Thin interrupt handlers:** Device ISRs only wake a kernel thread via an `Event`. All actual device work runs in thread context, avoiding shared state between ISRs and drivers.
 
@@ -124,7 +124,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `paint` | Painting program for PNG pictures | PNG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
-| `bridge` | Host-to-guest JSON-RPC driver over virtio console | RFC 8259 |
+| `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key | RFC 8259, 7748, 8439, 5869 |
+| `update` | Puts a signed system in place of the running one | Microsoft FAT |
 | `img` | Crop, resize, turn, annotate, and convert pictures | PNG, ITU-T T.81 |
 | `record`, `rec` | Records the screen and its sound, and gives orders for that | RFC 9559, ITU-T T.81 |
 | `vid` | Cut, join, resize, and assemble Matroska videos | RFC 9559 |
@@ -152,6 +153,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:opener` | Which app a file is for, and starting it | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
+| `lib:fat` | FAT32 structures, and replacing whole folders of such a volume at once | Microsoft FAT |
+| `lib:machine` | The report on the hardware that `hw` prints | |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
 | `lib:image` | PNG and baseline JPEG, decoders and encoders, and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
 | `lib:svg` | Draws SVG at any size: shapes, groups, and gradients | SVG 2, CSS Transforms 1 |

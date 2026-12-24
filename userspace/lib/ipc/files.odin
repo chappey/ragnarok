@@ -471,10 +471,14 @@ g_block_notify, g_block_arrived: sys.Handle
 block_open :: proc "contextless" () -> bool {
 	for m in message_pop() {
 		if m.kind == .Connect && m.service == .Block {
-			g_block, g_block_notify, g_block_arrived = connect(Block_Channel, m), m.peer, m.arrived
-			break
+			return block_connect(m)
 		}
 	}
+	return false
+}
+
+block_connect :: proc "contextless" (m: ^Message) -> bool {
+	g_block, g_block_notify, g_block_arrived = connect(Block_Channel, m), m.peer, m.arrived
 	return g_block != nil
 }
 

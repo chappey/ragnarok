@@ -65,6 +65,9 @@ USAGE :: `Commands:
              send it a request, or, with --host, a machine on the network that has the same key; its port is
              47110 too; - reads the JSON from the input, and 'rpc describe'
              lists all there is
+  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot]
+             build the system and put it on a machine that runs, in place of its own. It starts with it the next
+             time, or, with --reboot, at once
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
@@ -115,6 +118,8 @@ main :: proc() {
 			fail("unknown option '%s'\n%s", rest[0], USAGE)
 		}
 		rpc(to, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
+	case "deploy":
+		deploy(rest)
 	case "asm":
 		asm_dump(argument)
 	case "sym":
@@ -206,7 +211,7 @@ package_name :: proc(path: string) -> string {
 }
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "bridge"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "bridge", "update"}
 EMBEDDED :: 2
 
 // Something to compile and then link. What the tools say goes to a file, so that no two speak at once.
@@ -424,10 +429,10 @@ system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node 
 	if firmware != nil {
 		append(&tree, Node{name = "FIRMWARE", children = firmware})
 	}
-	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, stays, tree[:])})
-	tree[0].children = programs[:]
 	boot := slice.clone([]Node{{name = "BOOTX64.EFI", data = read_file(EFI)}})
 	append(&tree, Node{name = "EFI", children = slice.clone([]Node{{name = "BOOT", children = boot}})})
+	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, stays, tree[:])})
+	tree[0].children = programs[:]
 	return tree[:]
 }
 

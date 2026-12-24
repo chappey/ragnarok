@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 The list of the files that the system consists of, each with its hash, and one signature over all of it.
 meta/ makes it, and init loads nothing from the boot volume that is not in it. Services 21

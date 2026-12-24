@@ -24,6 +24,7 @@ Partition :: struct {
 	disk:        Disk, // the zero one while the row is free
 	block_size:  u32, // of the disk
 	type_guid:   uefi.GUID,
+	guid:        uefi.GUID, // its own
 	first_block: u64,
 	last_block:  u64, // inclusive
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
@@ -196,7 +197,7 @@ header_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (h: Gpt
 entry_read :: proc "contextless" (bytes: []u8) -> (p: Partition) {
 	r := dsa.Reader{data = bytes}
 	p.type_guid = transmute(uefi.GUID)dsa.reader_read(&r, u128)
-	dsa.reader_skip(&r, 16) // its own GUID
+	p.guid = transmute(uefi.GUID)dsa.reader_read(&r, u128)
 	p.first_block = dsa.reader_read(&r, u64)
 	p.last_block = dsa.reader_read(&r, u64)
 	dsa.reader_skip(&r, 8) // attributes

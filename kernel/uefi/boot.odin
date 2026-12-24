@@ -16,6 +16,7 @@ Framebuffer :: struct {
 Image :: struct {
 	base, size: u64, // where the firmware put the kernel
 	medium:     Medium, // where it had it from
+	partition:  GUID, // the same, or zeroes if that has none of its own
 }
 
 Medium :: enum u8 {
@@ -39,33 +40,41 @@ image_find :: proc "c" (handle: Handle, bs: ^Boot_Services) -> Image {
 		return {}
 	}
 	loaded := (^Loaded_Image)(raw)
-	return {loaded.image_base, loaded.image_size, medium_of(loaded.device_handle, bs)}
+	medium, partition := origin_of(loaded.device_handle, bs)
+	return {loaded.image_base, loaded.image_size, medium, partition}
 }
 
 @(private)
-medium_of :: proc "c" (device: Handle, bs: ^Boot_Services) -> Medium {
+origin_of :: proc "c" (device: Handle, bs: ^Boot_Services) -> (medium: Medium, partition: GUID) {
 	NODES_MOST :: 64 // our choice: ten would be many
 	guid := DEVICE_PATH_PROTOCOL_GUID
 	raw: rawptr
 	if device == nil || bs.handle_protocol(device, &guid, &raw) != SUCCESS || raw == nil {
-		return .Unknown
+		return
 	}
 	at := uintptr(raw)
+	usb := false
 	for i in 0 ..< NODES_MOST {
 		node := (^Path_Node)(at)
 		length := uintptr(node.length[0]) | uintptr(node.length[1]) << 8
 		if node.type == PATH_END {
-			return .Other if i > 0 else .Unknown
+			medium = .Usb if usb else .Other if i > 0 else .Unknown
+			return
 		}
 		if node.type == PATH_MESSAGING && (node.subtype == PATH_USB || node.subtype == PATH_USB_CLASS || node.subtype == PATH_USB_WWID) {
-			return .Usb
+			usb = true
+		}
+		if node.type == PATH_MEDIA && node.subtype == PATH_HARD_DRIVE && length == size_of(Path_Hard_Drive) {
+			if drive := (^Path_Hard_Drive)(at)^; drive.signature_type == SIGNATURE_GUID {
+				partition = drive.signature
+			}
 		}
 		if length < size_of(Path_Node) {
 			break
 		}
 		at += length
 	}
-	return .Unknown
+	return .Usb if usb else .Unknown, {} // what was not read to its end proves nothing
 }
 
 framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
