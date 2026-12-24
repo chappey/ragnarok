@@ -146,7 +146,6 @@ start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, e
 	}
 }
 
-@(private)
 delay :: proc "contextless" (us: u64) {
 	end := tsc_us() + us
 	for tsc_us() < end {

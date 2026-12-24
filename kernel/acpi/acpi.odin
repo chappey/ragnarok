@@ -23,6 +23,14 @@ g_slp_typa: u16
 g_slp_typb: u16
 g_ready:    bool // poweroff knows how
 
+// Ports that say what has happened, and in their second half what of it may interrupt or wake the machine.
+@(private)
+Event_Block :: struct {
+	port, bytes: u16, // 0 if the machine has none
+}
+@(private)
+g_events: [4]Event_Block // PM1a, PM1b, GPE0 and GPE1
+
 g_has_8042: bool // the controller for a keyboard that is no USB one
 
 g_timer_port: u16 // the power management timer, 0 when the machine has none
@@ -170,6 +178,18 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	if pm1a == 0 {
 		return
 	}
+	// Where the FADT has the 32-bit address, the 64-bit one and the length of each.
+	FIELDS :: [len(g_events)][3]int{{56, 148, 88}, {60, 160, 88}, {80, 220, 92}, {84, 232, 93}}
+	for at, i in FIELDS {
+		narrow := dsa.Reader{data = table.data, at = at[0]}
+		wide   := dsa.Reader{data = table.data, at = at[1]}
+		length := dsa.Reader{data = table.data, at = at[2]}
+		port := u16(dsa.reader_read(&narrow, u32))
+		if wide_port := read_port(&wide); wide_port != 0 {
+			port = wide_port
+		}
+		g_events[i] = {port, u16(dsa.reader_read(&length, u8))}
+	}
 
 	g_pm1a_cnt = pm1a
 	g_pm1b_cnt = pm1b
@@ -239,21 +259,58 @@ init :: proc "contextless" (st: ^uefi.System_Table) {
 	}
 }
 
-// Sets the sleep type and SLP_EN, and keeps every other bit.
-// https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#pm1-control-registers-2
+// Forgets every event, and lets no general-purpose one wake the machine, or one that has already happened could
+// start it again at once.
+// https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#general-purpose-event-register-blocks
 @(private)
-sleep :: proc "contextless" (port, sleep_type: u16) {
-	arch.outw(port, (arch.inw(port) & ~u16(7 << 10)) | (sleep_type << 10) | (1 << 13))
-}
-
-// https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
-poweroff :: proc "contextless" () {
-	if g_ready {
-		arch.cli()
-		sleep(g_pm1a_cnt, g_slp_typa)
-		if g_pm1b_cnt != 0 {
-			sleep(g_pm1b_cnt, g_slp_typb)
+events_clear :: proc "contextless" () {
+	for b, i in g_events {
+		switch {
+		case b.port == 0 || b.bytes < 2:
+		case i < 2: // PM1: ones clear, and what the firmware lets wake it stays
+			arch.outw(b.port, arch.inw(b.port))
+		case:
+			half := b.bytes / 2
+			for at in b.port ..< b.port + half {
+				arch.outb(at + half, 0)
+				arch.outb(at, 0xFF)
+			}
 		}
 	}
-	arch.poweroff()
+}
+
+@(private)
+SLEEP_TYPE   :: u16(7 << 10)
+@(private)
+SLEEP_ENABLE :: u16(1 << 13)
+
+@(private)
+OFF_US :: 10_000_000 // our choice, and that of Linux: some chipsets are slow to look
+
+// Keeps every bit but those about sleep.
+// https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#pm1-control-registers-2
+@(private)
+sleep_set :: proc "contextless" (enable: u16) {
+	arch.outw(g_pm1a_cnt, arch.inw(g_pm1a_cnt) &~ (SLEEP_TYPE | SLEEP_ENABLE) | g_slp_typa << 10 | enable)
+	if g_pm1b_cnt != 0 {
+		arch.outw(g_pm1b_cnt, arch.inw(g_pm1b_cnt) &~ (SLEEP_TYPE | SLEEP_ENABLE) | g_slp_typb << 10 | enable)
+	}
+}
+
+/*
+Returns only if the machine stays on. The type goes first and alone, as some hardware needs that. The _PTS
+method that should run before is AML, for which we have no interpreter.
+https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
+https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/hwsleep.c
+*/
+poweroff :: proc "contextless" () {
+	arch.cli()
+	if g_ready {
+		events_clear()
+		sleep_set(0)
+		sleep_set(SLEEP_ENABLE)
+	} else {
+		arch.poweroff() // through the ports of virtual machines
+	}
+	arch.delay(OFF_US)
 }

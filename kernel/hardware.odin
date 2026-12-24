@@ -147,6 +147,7 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	case .Halt:
 		nvme.stop()
 		acpi.poweroff()
+		panic("the machine does not power off; hold its power button")
 	case .Firmware:
 		bytes := u64(intrinsics.volatile_load(&s.firmware_bytes))
 		if g_card_firmware != 0 && bytes <= g_card_firmware_pages * memory.PAGE_SIZE {

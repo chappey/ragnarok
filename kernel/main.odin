@@ -82,7 +82,7 @@ boot_give_up :: proc "contextless" (why: string) -> ! {
 	display.puts(why)
 	display.putc('\n')
 	if log.g_serial_present {
-		arch.poweroff()
+		acpi.poweroff()
 	}
 	for { // or nobody could read it
 		arch.hlt()

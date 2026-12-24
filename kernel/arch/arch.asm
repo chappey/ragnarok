@@ -419,10 +419,7 @@ arch_poweroff:
     out dx, ax
     mov dx, 0xB004
     out dx, ax
-    cli
-.hang:
-    hlt
-    jmp .hang
+    ret
 
 ; Returns the core that runs this. Only sure to be right while interrupts are off
 global arch_core
