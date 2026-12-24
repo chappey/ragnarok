@@ -144,13 +144,6 @@ leave :: proc "contextless" () -> ! {
 	ipc.exit()
 }
 
-// A tab that waits for its first page has none in front of it.
-@(private = "file")
-blank_show :: proc "contextless" () {
-	page.load(g_page, nil)
-	page_now(.Looks)
-}
-
 // Whether an answer came since fetch_step has looked.
 @(private = "file")
 fetch_waits :: proc "contextless" () -> bool {
@@ -198,6 +191,9 @@ stop :: proc "contextless" () {
 	}
 	t.pending = {}
 	parts_stop()
+	if entry() == nil {
+		page_show()
+	}
 	g_view_due = true
 }
 

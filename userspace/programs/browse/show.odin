@@ -59,11 +59,32 @@ page_leave :: proc "contextless" () {
 	parts_stop()
 }
 
+// A tab that waits for its first page has none in front of it, and nothing of the one that was there before.
+blank_show :: proc "contextless" () {
+	glide_stop()
+	hints_end()
+	g_hover.count, g_sheet_count = 0, 0
+	g_base, g_scroll = {}, {}
+	pictures_forget()
+	fonts_drop()
+	found_clear()
+	selection_clear()
+	page.load(g_page, nil)
+	if t := tab(); t.title_count > 0 {
+		ipc.window_title(string(t.title[:t.title_count]))
+	}
+	page_now(.Looks)
+}
+
 page_show :: proc "contextless" () {
 	t := tab()
 	e := entry()
 	if e == nil {
-		navigate(g_tab, START, "")
+		if resource_of(t.pending) == nil {
+			navigate(g_tab, START, "")
+		} else {
+			blank_show()
+		}
 		return
 	}
 	glide_stop()
