@@ -82,6 +82,7 @@ frame_find :: proc "contextless" (data: []u8, p: ^Picture) -> (f: Gif_Frame, err
 	p.width, p.height = max(p.width, f.left + f.width), max(p.height, f.top + f.height)
 	p.interlaced = f.interlaced
 	switch {
+	case f.at == 0:         return {}, .Bad_Data // no picture at all
 	case f.at >= len(data): return {}, .Truncated
 	case f.width == 0 || f.height == 0: return {}, .Bad_Header
 	case f.colors == 0: return {}, .Bad_Palette
