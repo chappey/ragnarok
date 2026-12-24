@@ -147,3 +147,15 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **16.5 Rates:** Those of 802.11a and g. It takes a slower one after frames that were not acknowledged, and tries a faster one again after many that were.
 - **16.6 One card at a time:** At the start a cable has 4 seconds to be found, and if there is none the radio is used until the machine starts again. *(Trade-off: a cable that is plugged in later does nothing, but `net` never has two networks to choose from.)*
 - **16.7 Left out:** 802.11n and ac, encryption by the card, scanning by asking (so hidden networks are not found), Bluetooth, and saving power beyond what the firmware does by itself. Other cards.
+
+## 17 First Start on a Real Machine: the ThinkPad T480
+
+This is the machine whose devices the drivers of 11.5, 15, and 16 were written for. Nothing of it has been tried there yet, so expect to need the log.
+
+1. **Firmware of the wireless card:** On its Linux, copy `/lib/firmware/iwlwifi-8265-36.ucode` to `build/firmware/iwlwifi-8265-36.ucode` here. Fedora has it compressed: `xz -dc /lib/firmware/iwlwifi-8265-36.ucode.xz > iwlwifi-8265-36.ucode`.
+2. **The stick:** `odin run meta -- usb --wifi-ssid=<name> --wifi-pass=<passphrase>` makes `build/usb.img`. Write it to a USB stick as it is, for example with Rufus in DD mode or `dd`. **That deletes all that is on the stick, so look twice which disk it is.** The stick then holds the passphrase and the key for remote control, both readable.
+3. **BIOS setup** (`F1` at the start): turn Secure Boot off, and leave USB boot and UEFI on. Then press `F12` at the start and choose the stick.
+4. **The disk inside** is not used: started from USB, the kernel does not touch NVMe disks at all (8.7).
+5. **Wireless:** The machine joins the network by itself. The icon at the top right shows the address when the pointer is over it, and `wifi status` and `net` in a terminal (`Super+Q`) say more. With a cable in at the start, that is used instead (16.6).
+6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot t480.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
+7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black.
