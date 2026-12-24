@@ -7,8 +7,8 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are generators, async functions, modules, `with`, `eval`, tagged templates, class fields, BigInt, Date, typed
-arrays, WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without
+Left out are generators, async functions, modules, `with`, `eval`, tagged templates, class fields, BigInt, typed arrays,
+ WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without
 getters or attributes.
 */
 package js
@@ -50,6 +50,9 @@ Console_Level :: enum u8 {
 
 // Gets each line that a script writes to the console. The text is gone when it returns.
 Console_Proc :: #type proc "contextless" (user_ptr: rawptr, level: Console_Level, text: string)
+
+// The time in milliseconds since 1970, in UTC
+Clock_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
 
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
@@ -93,6 +96,7 @@ Proto :: enum u8 {
 	Map,
 	Set,
 	Promise,
+	Date,
 	Iterator, // of arrays, strings, maps and sets
 	Url,
 	Url_Params,
@@ -111,6 +115,9 @@ VM :: struct {
 	stack_bytes:      int, // how much of the program's own stack a script may take, but for a few KiB
 	console:          Console_Proc, // or nil
 	console_user_ptr: rawptr,
+	clock:            Clock_Proc, // or nil: then it is always 1970
+	clock_user_ptr:   rawptr,
+	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
 
 	// Of what went wrong, until the next call
 	error:            Error,

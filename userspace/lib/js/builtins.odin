@@ -136,6 +136,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	number_setup(vm) or_return
 	map_setup(vm) or_return
 	promise_setup(vm) or_return
+	date_setup(vm) or_return
 	json_setup(vm) or_return
 	url_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
@@ -296,6 +297,7 @@ object_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 		case .Function:  name = "Function"
 		case .Error:     name = "Error"
 		case .Regexp:    name = "RegExp"
+		case .Date:      name = "Date"
 		case .Wrapper:
 			w := (^Wrapper)(o).primitive
 			name = "String" if is_string(w) else "Boolean" if is_bool(w) else "Number" if is_number(w) else "Object"

@@ -755,6 +755,78 @@ js_json_write :: proc(t: ^testing.T) {
 	throws(t, "var a = []; a[0] = a; JSON.stringify(a)", "TypeError")
 }
 
+// -- Date: 20.4 --
+
+// What a script gives where clocks show so many minutes more than UTC
+@(private="file")
+is_there :: proc(t: ^testing.T, offset: int, source, expected: string, loc := #caller_location) {
+	start(t, loc = loc)
+	vm.utc_offset = offset
+	result := run(source)
+	testing.expectf(t, result == expected, "%s\n  gave %q\n  not  %q", source, result, expected, loc = loc)
+}
+
+@(test)
+js_date_clock :: proc(t: ^testing.T) {
+	is(t, "Date.now() + new Date().getTime() + Date()", "0Thu Jan 01 1970 00:00:00 GMT+0000") // The host has none.
+	start(t)
+	vm.clock = proc "contextless" (user_ptr: rawptr) -> i64 { return (^i64)(user_ptr)^ }
+	now := i64(1608833516789)
+	vm.clock_user_ptr, vm.utc_offset = &now, -300
+	testing.expect_value(t, run("[Date.now(), +new Date, Date()].join()"), "1608833516789,1608833516789,Thu Dec 24 2020 13:11:56 GMT-0500")
+	now = max(i64)
+	testing.expect_value(t, run("Date.now()"), "NaN")
+}
+
+@(test)
+js_date_parts :: proc(t: ^testing.T) {
+	is(t, "var d = new Date(951868799999); [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()].join()", "2000,1,29,2,23,59,59,999")
+	is(t, "var d = new Date(-62198755200000); [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay()].join()", "-1,0,1,5")
+	is(t, "[8.64e15, -8.64e15, 8.64e15 + 1].map(x => new Date(x)).map(d => isNaN(d) || d.toISOString()).join()", "+275760-09-13T00:00:00.000Z,-271821-04-20T00:00:00.000Z,true")
+	is_there(t, 330, "var d = new Date(2020, 0, 31, 1, 2, 3, 4); [d.getTime(), d.getUTCDate(), d.getUTCHours(), d.getDate(), d.getHours(), d.getTimezoneOffset()].join()", "1580412723004,30,19,31,1,-330")
+	is(t, "[new Date(99, 0).getFullYear(), new Date(100, 0).getFullYear(), new Date(2020, 12).getMonth(), new Date(2020, 0, 0).getDate(), new Date(2020).getTime(), Date.UTC(2020), Date.UTC()].join()", "1999,100,0,31,2020,1577836800000,NaN")
+	is(t, "new Date(new Date(5)).getTime() + new Date('1970-01-01').getTime() + new Date({valueOf() { return 7 }}).getTime()", "12")
+	throws(t, "Date.prototype.getTime.call({})", "TypeError")
+}
+
+@(test)
+js_date_set :: proc(t: ^testing.T) {
+	is(t, "var d = new Date(Date.UTC(2020, 0, 31)); d.setUTCMonth(1); d.toISOString()", "2020-03-02T00:00:00.000Z")
+	is(t, "var d = new Date(0); [d.setFullYear(2020, 1, 29), d.setHours(1, 2, 3, 4), d.setMinutes(-1), d.setSeconds(60), d.setMilliseconds(1000), d.setDate(0), d.setTime(1.9)].join()", "1582934400000,1582938123004,1582937943004,1582938000004,1582938001000,1580432401000,1")
+	is(t, "var d = new Date(NaN); [d.setHours(1), d.setFullYear(1971), d.setMonth(), +d].join()", "NaN,31536000000,NaN,NaN")
+	is(t, "var d = new Date(0); [d.setYear(99), d.getYear(), d.setYear(NaN)].join()", "915148800000,99,NaN")
+	is_there(t, -300, "var d = new Date(0); d.setHours(0); d.toISOString()", "1969-12-31T05:00:00.000Z")
+}
+
+@(test)
+js_date_text :: proc(t: ^testing.T) {
+	is_there(t, 330, "var d = new Date(0); [d, d.toDateString(), d.toTimeString(), d.toUTCString(), JSON.stringify(d)].join()", "Thu Jan 01 1970 05:30:00 GMT+0530,Thu Jan 01 1970,05:30:00 GMT+0530,Thu, 01 Jan 1970 00:00:00 GMT,\"1970-01-01T00:00:00.000Z\"")
+	is_there(t, -300, "var d = new Date(2020, 11, 5, 13, 4, 5); [d.toLocaleString(), d.toLocaleDateString(), d.toLocaleTimeString()].join('|')", "12/5/2020, 1:04:05 PM|12/5/2020|1:04:05 PM")
+	is(t, "new Date(-62198755200000).toString() + new Date(NaN) + JSON.stringify([new Date(NaN)])", "Fri Jan 01 -0001 00:00:00 GMT+0000Invalid Date[null]")
+	is(t, "var d = new Date(5); [d + 1, d - 1, d > new Date(4), `${d}` === d.toString(), d[Symbol.toPrimitive]('number')].join()", "Thu Jan 01 1970 00:00:00 GMT+00001,4,true,true,5")
+	is(t, "Object.prototype.toString.call(new Date) + (Date.prototype.toGMTString === Date.prototype.toUTCString)", "[object Date]true")
+	throws(t, "new Date(NaN).toISOString()", "RangeError")
+	throws(t, "new Date()[Symbol.toPrimitive](1)", "TypeError")
+}
+
+@(test)
+js_date_parse :: proc(t: ^testing.T) {
+	is_there(t, -300, "['2020', '2020-02', '2020-02-03', '2020-02-03T04:05', '2020-02-03T04:05:06.789', '2020-02-03T04:05Z', '2020-02-03T04:05+01:30', '2020-01-01T24:00Z'].map(Date.parse).join()",
+		"1577836800000,1580515200000,1580688000000,1580720700000,1580720706789,1580702700000,1580697300000,1577923200000")
+	is(t, "['+002020-01-01', '-000001-01-01T00:00Z', '-000000-01-01T00:00Z', '2020-13-01', '2020-01-32', '2020-01-01T25:00', '2020-01-01T10', '+275760-09-13T00:00:00.001Z', ''].map(Date.parse).join()",
+		"1577836800000,-62198755200000,NaN,NaN,NaN,NaN,NaN,NaN,NaN")
+	is_there(t, -300, "[0, 1608833516000, -62198755200000, -5760565322489000, -59011459200000].every(x => [String(new Date(x)), new Date(x).toUTCString()].every(s => Date.parse(s) === x))", "true")
+	// What else is common, as V8 and JavaScriptCore read it
+	is_there(t, -300, "['1/2/2020', '1/2/99', '2020/1/2 3:04', 'Jan 5, 2020', '5 January 2020 10:00 PM', '12:00 AM Jan 5 2020', 'Tue, 05-Jan-2021 10:00:00 GMT', 'Jan 5 2020 10:00 +0130', 'Jan 5 2020 10:00 EST (New York)', 'Jan 2020'].map(Date.parse).join()",
+		"1577941200000,915253200000,1577952240000,1578200400000,1578279600000,1578200400000,1609840800000,1578213000000,1578236400000,1577854800000")
+	is(t, "['foo', 'Jan', '13/2/2020', 'Jan 32 2020', 'Jan 5 2020 10:00 foo', 'Jan 5 2020 13:00 PM', '1 2 3 4', '1/2/2020 +1'].every(s => isNaN(Date.parse(s)))", "true")
+}
+
+@(test)
+js_date_class :: proc(t: ^testing.T) {
+	is(t, "class D extends Date { twice() { return this.getTime() * 2 } } var d = new D(5); d.twice() + String(d instanceof Date)", "10true")
+}
+
 // -- Promise: 25.6 --
 
 @(test)

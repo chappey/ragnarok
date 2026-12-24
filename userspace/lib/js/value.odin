@@ -156,6 +156,7 @@ Kind :: enum u8 {
 	Function,
 	Error,
 	Wrapper,
+	Date, // a Wrapper around its time
 	Map,
 	Set,
 	Regexp,

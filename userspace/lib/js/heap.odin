@@ -273,7 +273,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 				mark_block(vm, f.cells[i])
 			}
 		}
-	case .Wrapper:
+	case .Wrapper, .Date:
 		mark(vm, (^Wrapper)(h).primitive)
 	case .Map, .Set:
 		mark_table(vm, &(^Map)(h).content)

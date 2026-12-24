@@ -39,6 +39,12 @@ to_primitive :: proc "contextless" (vm: ^VM, v: Value, hint: Hint) -> (result: V
 		}
 		return result, true
 	}
+	return ordinary_to_primitive(vm, v, hint)
+}
+
+// https://262.ecma-international.org/11.0/#sec-ordinarytoprimitive
+@(private)
+ordinary_to_primitive :: proc "contextless" (vm: ^VM, v: Value, hint: Hint) -> (result: Value, ok: bool) {
 	order := [2]Name{.To_String, .Value_Of} if hint == .String else [2]Name{.Value_Of, .To_String}
 	for name in order {
 		method := get_name(vm, v, name) or_return
