@@ -1,6 +1,7 @@
 package kernel
 
 import "base:intrinsics"
+import "kernel:acpi"
 import "kernel:arch"
 import "kernel:block"
 import "kernel:hda"
@@ -24,14 +25,38 @@ telemetry_start :: proc "contextless" () -> ^ipc.Telemetry {
 	return g_telemetry
 }
 
+BATTERIES_US :: u64(10_000_000) // our choice: the controller is slow, and so is a battery
+
+// What the embedded controller said last, asked every now and then
+@(private = "file")
+batteries :: proc "contextless" () -> [ipc.BATTERIES_MOST]ipc.Battery_Info {
+	@(static) known: [ipc.BATTERIES_MOST]ipc.Battery_Info
+	@(static) next_us: u64
+	if now := arch.tsc_us(); now >= next_us {
+		next_us = now + BATTERIES_US
+		known = {}
+		if there, ok := acpi.batteries_read(); ok {
+			for b, i in there {
+				if b.is_present {
+					known[i].state = .Charging if b.is_charging else .Discharging if b.is_discharging else .Idle
+				}
+			}
+		}
+	}
+	return known
+}
+
 telemetry_fill :: proc "contextless" () {
 	t := g_telemetry
+	charge := batteries() // before anybody who reads has to wait for us
 	intrinsics.atomic_add(&t.version, 1)
 	t.now_us = arch.tsc_us()
 	t.pages_free, t.pages_all = memory.g_pages_free, memory.g_pages_all
 	t.arena_bytes = u64(memory.g_boot_arena.used)
 	t.cores, t.tasks = u32(thread.g_running), task.count()
 	t.cpu = arch.cpu_name()
+	degrees, _ := arch.temperatures_read()
+	t.degrees, t.batteries = u32(max(degrees.whole, 0)), charge
 	idle := u64(0)
 	for &row, i in t.threads {
 		info := thread.info(i + 1)
