@@ -127,6 +127,7 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 		if resource_of(t.pending) != nil {
 			ui.label_next(c, &inner, "* ", theme.ACCENT)
 		}
+		icon_draw(c, &inner, t.icon)
 		ui.label(c, inner, string(t.title[:t.title_count]), theme.FG_HI if i == g_tab else theme.MUTED_HI)
 	}
 }
@@ -176,6 +177,9 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 	if text == "" {
 		ui.label(c, inside, "An address, or words to look for", theme.MUTED)
 		return
+	}
+	if !busy {
+		icon_draw(c, &inside, t.icon)
 	}
 	if len(text) > 7 && text[:7] == "http://" { // whoever is on the way can read and change it
 		ui.label_next(c, &inside, "not safe  ", theme.WARN)

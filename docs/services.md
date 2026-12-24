@@ -1003,11 +1003,12 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.8 Reading:** `R` leaves out the looks of the site and shows the one `<article>`, or `<main>`, or all, in one column. `+`, `-` and `0`, or `Ctrl` and the wheel, change the size. `/`, `n` and `N` find in the page. Dragging selects, `Ctrl+C` copies, and `y` copies the address of the link below the pointer, or of the page.
 - **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out. A new tab lists them, and `Ctrl+B` does with a way to remove each; the same key leads back. Both only work if the window was opened with `Super+R`.
 - **65.10 Files:** `browse <file>` shows an HTML file. From a terminal it has the network as well, and pictures with whole addresses come; those beside the file do not, as it is given only that one.
-- **65.11 Left out:** Scripts, frames, video and sound, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
+- **65.11 Left out:** Scripts, frames, video and sound, AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
 - **65.12 The page that came with the system:** `1:/samples/welcome.html` (21.8) is the one file on the disk that a window opened with `Super+R` can show, for a look without a network. Only a bookmark leads there, never a link of a page.
 - **65.13 Pictures in the page:** `data:` addresses ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397.html#section-3)) work for `<img>` and in sheets, in base64 or as they are.
 - **65.14 The first bookmarks:** Hacker News, Lobsters, an article of Wikipedia, and the page of 65.12 are built in, and are there as long as `1:/bookmarks.ini` is missing or has none. The first change writes all of them to the file, so one that was removed stays away. Once the last is removed, the file says so with `none = yes`.
 - **65.15 Drawings:** An SVG is drawn in just the size in which it is seen (69), so an icon is sharp at each zoom, and up to 384 of them are kept beside the other pictures (65.4). What would take longer than 0.12 s in one picture of the page comes with the next one.
+- **65.16 Icons of sites:** Tabs, the address and the bookmarks show the picture that a site gives, or its `/favicon.ico`, at 16x16. A dark one gets a light ground. *(Trade-off: they are kept until the window closes, and not on the disk; asking for those of all bookmarks would tell each site when a window opens.)*
 
 ## 66 WebAssembly: `userspace/lib/wasm`
 

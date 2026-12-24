@@ -105,6 +105,7 @@ page_show :: proc "contextless" () {
 	}
 	ipc.window_title(string(t.title[:t.title_count]))
 	sheets_find()
+	icon_find()
 	g_fresh = true
 	g_due, g_due_us = .Looks, ipc.now_us() + (FRESH_US if sheets_waiting() else 0)
 	g_scroll = e.scroll

@@ -223,6 +223,9 @@ part_arrived :: proc "contextless" (k: Key) {
 		page_due(.Looks)
 	} else if r.state == .Done {
 		picture_decode(r)
+		if k == g_icon_key {
+			icon_take(k)
+		}
 	}
 }
 
@@ -276,6 +279,11 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Svg {
 		p.surface, ok = inline_picture(ask)
 		return
+	}
+	if ask.node != 0 && resource_of(entry().key if entry() != nil else {}) == nil {
+		if source, _ := html.attr(&g_page.d, ask.node, "src"); len(source) > len(ICON_LINK) && source[:len(ICON_LINK)] == ICON_LINK {
+			return icon_picture(source)
+		}
 	}
 	k := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
@@ -370,7 +378,6 @@ picture_again :: proc "contextless" () -> bool {
 	return r.size.x > 0
 }
 
-@(private = "file")
 picture_decode :: proc "contextless" (r: ^Resource) {
 	data := resource_bytes(r)
 	known := r.whole
@@ -381,17 +388,15 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 	} else if image.is_jpeg(data) {
 		jpeg_shrink(r, data)
 	} else {
-		head, error := image.png_header(data)
-		if error != .None {
-			head, error = image.gif_header(data)
-		}
+		side := ICON_SIDE if resource_of(g_icon_key) == r else 0
+		head, error := image.header(data, side)
 		r.broken = true
 		if error == .None {
 			r.whole = {head.width, head.height} // its place, also if it has to stay empty
 		}
 		// Unpacked as a whole, with three bytes for a pixel, or four if it has transparency
-		if pixels := head.width * head.height; error == .None && pixels * 3 <= g_unpack_most {
-			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 <= g_unpack_most)
+		if pixels := head.width * head.height; error == .None && pixels * 3 + head.work <= g_unpack_most {
+			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 + head.work <= g_unpack_most, side = side)
 			if p.pixels != nil {
 				if shrink_begin(r, p.width, p.height) {
 					shape := image.shape_whole(&p)

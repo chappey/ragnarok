@@ -37,7 +37,7 @@ put_html :: proc "contextless" (w: ^Text_Writer, text: string) {
 @(private = "file")
 LOOK :: `<style>body{max-width:42em;margin:2em auto;padding:0 1em;line-height:1.5;color:#222}h1{font-size:1.6em}h2{font-size:1.1em;
 margin-top:1.8em}a{color:#1a5fb4;text-decoration:none}li{margin:.35em 0}ul{list-style:none;padding:0}small{color:#777}.x{color:#b3261e;font-size:.85em;margin-left:.6em}
-td{padding:.1em 1.2em .1em 0;vertical-align:top}kbd{background:#eee;padding:.1em .4em}</style>`
+td{padding:.1em 1.2em .1em 0;vertical-align:top}kbd{background:#eee;padding:.1em .4em}li img{vertical-align:middle;margin-right:.5em}</style>`
 
 @(private = "file")
 KEYS_TABLE :: `<h2>Keys</h2><table>
@@ -66,7 +66,11 @@ own_page :: proc "contextless" (w: ^Text_Writer, address: string, post: bool) {
 			path: [ipc.PATH_BYTES_MOST + 8]u8
 			digits: [20]u8
 			for &b, i in g_bookmarks[:g_bookmark_count] {
-				put(w, "<li><a href=\"")
+				put(w, "<li>")
+				if icon, ok := icon_number(address_text(&b.address)); ok {
+					put(w, "<img src=\"", ICON_LINK, fmt.format_u64(&digits, u64(icon)), "\" width=16 height=16>")
+				}
+				put(w, "<a href=\"")
 				put_html(w, address_text(&b.address))
 				put(w, "\">")
 				put_html(w, string(b.title[:b.title_count]) if b.title_count > 0 else bookmark_address(&b, path[:]))

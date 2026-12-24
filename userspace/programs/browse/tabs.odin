@@ -30,6 +30,7 @@ Tab :: struct {
 	count, at:   int,
 	title:       [TITLE_BYTES]u8,
 	title_count: int,
+	icon:        u64, // the name of it, see icons.odin
 	pending:     Key, // what is on its way
 	pending_to:  int, // the entry that it is for, or -1 for a new one
 	address:     Address, // of that
