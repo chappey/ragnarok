@@ -14,7 +14,8 @@ USB_IMAGE   :: "build/usb.img"
 PUPPET_NAME :: "puppet.key" // kept by `meta -- clean`
 PUPPET_FILE :: "build/" + PUPPET_NAME
 PUPPET_BYTES :: 32
-FIRMWARE_FILE :: "build/firmware/iwlwifi-8265-36.ucode"
+FIRMWARE_FOLDER :: "build/firmware"
+FIRMWARE_FILE :: FIRMWARE_FOLDER + "/iwlwifi-8265-36.ucode"
 
 usb_image_make :: proc(args: []string) {
 	ssid, pass, firmware: string

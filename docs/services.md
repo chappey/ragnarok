@@ -1235,7 +1235,8 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **73.3 The key:** `update` only takes what was signed with the key that its own system was signed with, so `build/lms.key` has to stay (21). `meta -- usb` makes one if there is none. A virtual machine takes a new system only if it was started with `run --sign`. The kernel is in the signed list too.
 - **73.4 All at once:** `userspace/lib/fat/replace` writes all files to clusters that nothing uses, then the tables, and then one sector of the root directory, which now leads to the new folders. Until that sector is on the disk the old system starts, and after it the new one. What the old one used is free after that. *(Trade-off: both have to fit beside each other, and all of the root into one sector, so 16 entries.)*
 - **73.5 What it leaves alone:** Files and folders at the top of the volume that the new system does not have. If `EFI/` has anything but `BOOT`, another system starts from there too, and nothing is changed.
-- **73.6 Left out:** Going back to the system before, sending only what has changed, and disks with sectors of 4096 bytes.
+- **73.6 Firmware:** Only what is sent is there afterwards, so the firmware of a wireless card (71.3) goes along each time. If `meta` does not find it, it sends nothing to a machine on the network, which may not be reachable without: `--firmware=<path>` says where it is, and `--no-firmware` that none is needed.
+- **73.7 Left out:** Going back to the system before, sending only what has changed, and disks with sectors of 4096 bytes.
 
 ## 74 Wi-Fi: `userspace/lib/wifi`
 

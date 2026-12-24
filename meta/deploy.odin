@@ -14,9 +14,26 @@ BACK_LIMIT :: 5 * time.Minute // our choice: for a slow stick
 
 deploy :: proc(args: []string) {
 	to, rest := rpc_target_read(args)
-	reboot := len(rest) == 1 && rest[0] == "--reboot"
-	if len(rest) > 0 && !reboot {
-		fail("unknown option '%s'\n%s", rest[0], USAGE)
+	reboot, bare := false, false
+	firmware: string
+	for arg in rest {
+		name, value := option_split(arg)
+		switch {
+		case arg == "--reboot":                    reboot = true
+		case arg == "--no-firmware":               bare = true
+		case name == "--firmware" && value != "":  firmware = value
+		case:                                      fail("unknown option '%s'\n%s", arg, USAGE)
+		}
+	}
+	if bare && firmware != "" {
+		fail("--firmware and --no-firmware do not go together")
+	}
+	drivers := firmware_tree(firmware) if !bare else nil
+	if drivers == nil && !bare {
+		// The new system has only what we send, so the wireless card would be gone, and with it perhaps the way back.
+		if to.host != "" || os.exists(FIRMWARE_FOLDER) {
+			fail("there is no %s, and without it a wireless card there stops working. Name it with --firmware=<path>, or say --no-firmware", FIRMWARE_FILE)
+		}
 	}
 	if !os.exists(KEY_FILE) {
 		fail("there is no %s, so no machine can have a system that was signed with it. Make the stick anew with 'usb'", KEY_FILE)
@@ -26,7 +43,7 @@ deploy :: proc(args: []string) {
 	}
 	key := key_open(stays = true)
 	build_kernel()
-	tree := system_tree(&key, true, firmware_tree())
+	tree := system_tree(&key, true, drivers)
 
 	wire := rpc_open(to)
 	rpc_ask(&wire, "deploy", `{"begin":true}`)

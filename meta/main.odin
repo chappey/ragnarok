@@ -67,9 +67,10 @@ USAGE :: `Commands:
              send it a request, or, with --host, a machine on the network that has the same key; its port is
              47110 too; - reads the JSON from the input, and 'rpc describe'
              lists all there is
-  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot]
+  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot] [--firmware=<path> | --no-firmware]
              build the system and put it on a machine that runs, in place of its own. It starts with it the next
-             time, or, with --reboot, at once
+             time, or, with --reboot, at once. The firmware is looked for as with 'usb', and a machine on the
+             network gets no system without it unless you say so
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
