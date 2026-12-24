@@ -115,6 +115,12 @@ vp8_begin :: proc "contextless" (b: ^Vp8_Bits, data: []u8) {
 @(private)
 vp8_bit :: #force_inline proc "contextless" (b: ^Vp8_Bits, chance: u8) -> int {
 	if b.have < 8 {
+		if len(b.data) - b.at >= 8 { // those below `have` may be there already, and come again as they are
+			b.value |= u64(intrinsics.unaligned_load((^u64be)(&b.data[b.at]))) >> uint(b.have)
+			whole := (64 - b.have) / 8
+			b.at += whole
+			b.have += whole * 8
+		}
 		for b.have <= 56 {
 			if b.at < len(b.data) {
 				b.value |= u64(b.data[b.at]) << uint(56 - b.have)
@@ -499,36 +505,45 @@ vp8_walsh :: proc "contextless" (d: ^Vp8_Decoder) {
 // Adds what a small block differs by from its prediction. 14.4, 14.5
 @(private)
 vp8_cosine_add :: proc "contextless" (f: ^[16]i16, end: u8, to: []u8, stride: int) {
-	if end <= 1 {
-		if f[0] != 0 {
-			more := (i32(f[0]) + 4) >> 3
-			for y in 0 ..< 4 {
-				for &p in to[y * stride:][:4] {
-					p = u8(clamp(i32(p) + more, 0, 255))
-				}
-			}
-		}
-		return
-	}
+	Lane :: #simd[4]i32
 	COS :: 20091 // of an eighth turn times the root of two, less one
 	SIN :: 35468
-	t: [16]i32
-	for i in 0 ..< 4 {
-		p, q, r, s := i32(f[i]), i32(f[4 + i]), i32(f[8 + i]), i32(f[12 + i])
-		a, b := p + r, p - r
-		c := (q * SIN) >> 16 - s - (s * COS) >> 16
-		e := q + (q * COS) >> 16 + (s * SIN) >> 16
-		t[i], t[12 + i], t[4 + i], t[8 + i] = a + e, a - e, b + c, b - c
+	shift :: #force_inline proc "contextless" (v: Lane, $BY: u32) -> Lane {
+		return intrinsics.simd_shr(v, (#simd[4]u32)(BY))
 	}
-	for y in 0 ..< 4 {
-		p, q, r, s := t[y * 4], t[y * 4 + 1], t[y * 4 + 2], t[y * 4 + 3]
-		a, b := p + r, p - r
-		c := (q * SIN) >> 16 - s - (s * COS) >> 16
-		e := q + (q * COS) >> 16 + (s * SIN) >> 16
-		row := to[y * stride:][:4]
-		for v, x in ([4]i32{a + e, b + c, b - c, a - e}) {
-			row[x] = u8(clamp(i32(row[x]) + (v + 4) >> 3, 0, 255))
+	rows_turn :: #force_inline proc "contextless" (v: [4]Lane) -> [4]Lane {
+		a, b := intrinsics.simd_shuffle(v[0], v[1], 0, 4, 1, 5), intrinsics.simd_shuffle(v[0], v[1], 2, 6, 3, 7)
+		c, d := intrinsics.simd_shuffle(v[2], v[3], 0, 4, 1, 5), intrinsics.simd_shuffle(v[2], v[3], 2, 6, 3, 7)
+		return {
+			intrinsics.simd_shuffle(a, c, 0, 1, 4, 5), intrinsics.simd_shuffle(a, c, 2, 3, 6, 7),
+			intrinsics.simd_shuffle(b, d, 0, 1, 4, 5), intrinsics.simd_shuffle(b, d, 2, 3, 6, 7),
 		}
+	}
+	v: [4]Lane
+	if end <= 1 {
+		if f[0] == 0 {
+			return
+		}
+		v = Lane((i32(f[0]) + 4) >> 3)
+	} else {
+		#unroll for i in 0 ..< 4 {
+			v[i] = cast(Lane)intrinsics.unaligned_load((^#simd[4]i16)(&f[i * 4]))
+		}
+		for _ in 0 ..< 2 { // the columns, and then the rows as such
+			a, b := v[0] + v[2], v[0] - v[2]
+			c := shift(v[1] * Lane(SIN), 16) - v[3] - shift(v[3] * Lane(COS), 16)
+			e := v[1] + shift(v[1] * Lane(COS), 16) + shift(v[3] * Lane(SIN), 16)
+			v = rows_turn({a + e, b + c, b - c, a - e})
+		}
+		#unroll for i in 0 ..< 4 {
+			v[i] = shift(v[i] + Lane(4), 3)
+		}
+	}
+	pixels := to[:3 * stride + 4]
+	#unroll for y in 0 ..< 4 {
+		row := (^#simd[4]u8)(&pixels[y * stride])
+		sum := cast(Lane)intrinsics.unaligned_load(row) + v[y]
+		intrinsics.unaligned_store(row, cast(#simd[4]u8)intrinsics.simd_clamp(sum, Lane(0), Lane(255)))
 	}
 }
 
@@ -724,63 +739,99 @@ vp8_block_show :: proc "contextless" (d: ^Vp8_Decoder, m: ^Vp8_Block, x, y: int)
 
 // -- The filter that smooths the edges of blocks (15) --
 
+// One edge of COUNT pixels, all at the same time. `step` leads across it, and `along` to the next pixel.
 @(private)
-vp8_near :: #force_inline proc "contextless" (v: int) -> int {
-	return clamp(v, -128, 127)
-}
+vp8_edge :: proc "contextless" ($COUNT: int, pixels: []u8, from, step, along: int, edge, inside, sharp: int, is_simple, is_large: bool) {
+	Lane :: #simd[COUNT]i16
+	Bytes :: #simd[COUNT]u8
+	near :: #force_inline proc "contextless" (v: Lane) -> Lane {
+		return intrinsics.simd_clamp(v, Lane(-128), Lane(127))
+	}
+	apart :: #force_inline proc "contextless" (a, b: Lane) -> Lane {
+		return intrinsics.simd_abs(a - b)
+	}
+	shift :: #force_inline proc "contextless" (v: Lane, $BY: u16) -> Lane {
+		return intrinsics.simd_shr(v, (#simd[COUNT]u16)(BY))
+	}
 
-@(private)
-vp8_signed_at :: #force_inline proc "contextless" (p: []u8, i: int) -> int {
-	return int(p[i]) - 128
-}
-
-// Moves the two pixels at an edge towards each other. 15.2
-@(private)
-vp8_edge_adjust :: #force_inline proc "contextless" (p: []u8, at, step: int, outer: bool) -> int {
-	p1, p0 := vp8_signed_at(p, at - 2 * step), vp8_signed_at(p, at - step)
-	q0, q1 := vp8_signed_at(p, at), vp8_signed_at(p, at + step)
-	a := vp8_near((vp8_near(p1 - q1) if outer else 0) + 3 * (q0 - p0))
-	f := vp8_near(a + 4) >> 3
-	p[at] = u8(vp8_near(q0 - f) + 128)
-	p[at - step] = u8(vp8_near(p0 + vp8_near(a + 3) >> 3) + 128)
-	return f
-}
-
-// One edge of `count` pixels. `step` leads across it, and `along` to the next pixel.
-@(private)
-vp8_edge :: proc "contextless" (p: []u8, from, step, along, count: int, edge, inside, sharp: int, is_simple, is_large: bool) {
-	at := from
-	for _ in 0 ..< count {
-		defer at += along
-		p1, p0, q0, q1 := int(p[at - 2 * step]), int(p[at - step]), int(p[at]), int(p[at + step])
-		if abs(p0 - q0) * 2 + abs(p1 - q1) >> 1 > edge {
-			continue
+	// Four pixels on each side: p3, p2, p1, p0, q0, q1, q2, q3
+	all := pixels[from - 4 * step:][:7 * step + (COUNT - 1) * along + 1]
+	bytes: [8][COUNT]u8
+	if along == 1 {
+		for &row, k in bytes {
+			row = intrinsics.unaligned_load((^[COUNT]u8)(&all[k * step]))
 		}
-		if is_simple {
-			vp8_edge_adjust(p, at, step, true)
-			continue
-		}
-		p3, p2, q2, q3 := int(p[at - 4 * step]), int(p[at - 3 * step]), int(p[at + 2 * step]), int(p[at + 3 * step]) // 15.3
-		if abs(p3 - p2) > inside || abs(p2 - p1) > inside || abs(p1 - p0) > inside || abs(q1 - q0) > inside || abs(q2 - q1) > inside || abs(q3 - q2) > inside {
-			continue
-		}
-		varies := abs(p1 - p0) > sharp || abs(q1 - q0) > sharp
-		if !is_large {
-			a := (vp8_edge_adjust(p, at, step, varies) + 1) >> 1
-			if !varies {
-				p[at + step] = u8(vp8_near(q1 - 128 - a) + 128)
-				p[at - 2 * step] = u8(vp8_near(p1 - 128 + a) + 128)
+	} else {
+		for i in 0 ..< COUNT {
+			line := intrinsics.unaligned_load((^[8]u8)(&all[i * along]))
+			#unroll for k in 0 ..< 8 {
+				bytes[k][i] = line[k]
 			}
-		} else if varies {
-			vp8_edge_adjust(p, at, step, true)
-		} else {
-			w := vp8_near(vp8_near(p1 - q1) + 3 * (q0 - p0))
-			for by, i in ([3]int{27, 18, 9}) {
-				a := vp8_near((by * w + 63) >> 7)
-				q, r := &p[at + i * step], &p[at - (i + 1) * step]
-				q^ = u8(vp8_near(int(q^) - 128 - a) + 128)
-				r^ = u8(vp8_near(int(r^) - 128 + a) + 128)
+		}
+	}
+	v: [8]Lane
+	#unroll for k in 0 ..< 8 {
+		v[k] = cast(Lane)transmute(Bytes)bytes[k]
+	}
+	p1, p0, q0, q1 := v[2], v[3], v[4], v[5]
+
+	Mask :: #simd[COUNT]u16
+	some := transmute(Mask)intrinsics.simd_lanes_le(apart(p0, q0) * Lane(2) + shift(apart(p1, q1), 1), Lane(i16(edge)))
+	varies := Mask(max(u16))
+	if !is_simple { // 15.3
+		most := apart(v[0], v[1])
+		for pair in ([5][2]int{{1, 2}, {2, 3}, {5, 4}, {6, 5}, {7, 6}}) {
+			most = intrinsics.simd_max(most, apart(v[pair[0]], v[pair[1]]))
+		}
+		some &= transmute(Mask)intrinsics.simd_lanes_le(most, Lane(i16(inside)))
+		varies = transmute(Mask)intrinsics.simd_lanes_gt(intrinsics.simd_max(apart(p1, p0), apart(q1, q0)), Lane(i16(sharp)))
+	}
+	if intrinsics.simd_reduce_or(some) == 0 {
+		return
+	}
+
+	// Moves the pixels at the edge towards each other. 15.2
+	outer := near(p1 - q1)
+	if !is_simple && !is_large {
+		outer = transmute(Lane)(transmute(Mask)outer & varies)
+	}
+	a := near(outer + Lane(3) * (q0 - p0))
+	narrow := some
+	if is_large {
+		narrow &= varies
+	}
+	f := transmute(Lane)(transmute(Mask)shift(near(a + Lane(4)), 3) & narrow)
+	v[4] -= f
+	v[3] += transmute(Lane)(transmute(Mask)shift(near(a + Lane(3)), 3) & narrow)
+	first, last := 3, 4
+	if !is_simple && !is_large {
+		more := transmute(Lane)(transmute(Mask)shift(f + Lane(1), 1) & some &~ varies)
+		v[5] -= more
+		v[2] += more
+		first, last = 2, 5
+	} else if !is_simple {
+		wide := some &~ varies
+		#unroll for i in 0 ..< 3 {
+			by := transmute(Lane)(transmute(Mask)shift(Lane(i16(27 - 9 * i)) * a + Lane(63), 7) & wide)
+			v[4 + i] -= by
+			v[3 - i] += by
+		}
+		first, last = 1, 6
+	}
+
+	for k in first ..= last {
+		bytes[k] = transmute([COUNT]u8)cast(Bytes)intrinsics.simd_clamp(v[k], Lane(0), Lane(255))
+		if along == 1 {
+			intrinsics.unaligned_store((^[COUNT]u8)(&all[k * step]), bytes[k])
+		}
+	}
+	if along != 1 {
+		for i in 0 ..< COUNT {
+			line: [8]u8
+			#unroll for k in 0 ..< 8 {
+				line[k] = bytes[k][i]
 			}
+			intrinsics.unaligned_store((^[8]u8)(&all[i * along]), line)
 		}
 	}
 }
@@ -806,22 +857,30 @@ vp8_smooth :: proc "contextless" (d: ^Vp8_Decoder, rows: int, check: Check, user
 			sharp := 2 if level >= 40 else 1 if level >= 15 else 0
 			large, small := (level + 2) * 2 + inside, level * 2 + inside
 			for &p, k in d.planes[:1 if d.is_simple else 3] {
-				size := 16 if k == 0 else 8
-				at := vp8_place(&p, x * size, y * size)
-				if x > 0 {
-					vp8_edge(p.pixels, at, 1, p.stride, size, large, inside, sharp, d.is_simple, true)
-				}
-				for i := 4; f.inner && i < size; i += 4 {
-					vp8_edge(p.pixels, at + i, 1, p.stride, size, small, inside, sharp, d.is_simple, false)
-				}
-				if y > 0 {
-					vp8_edge(p.pixels, at, p.stride, 1, size, large, inside, sharp, d.is_simple, true)
-				}
-				for i := 4; f.inner && i < size; i += 4 {
-					vp8_edge(p.pixels, at + i * p.stride, p.stride, 1, size, small, inside, sharp, d.is_simple, false)
+				if k == 0 {
+					vp8_block_smooth(16, &p, x, y, large, small, inside, sharp, d.is_simple, f.inner)
+				} else {
+					vp8_block_smooth(8, &p, x, y, large, small, inside, sharp, d.is_simple, f.inner)
 				}
 			}
 		}
+	}
+}
+
+@(private)
+vp8_block_smooth :: proc "contextless" ($SIZE: int, p: ^Vp8_Plane, x, y, large, small, inside, sharp: int, is_simple, inner: bool) {
+	at := vp8_place(p, x * SIZE, y * SIZE)
+	if x > 0 {
+		vp8_edge(SIZE, p.pixels, at, 1, p.stride, large, inside, sharp, is_simple, true)
+	}
+	for i := 4; inner && i < SIZE; i += 4 {
+		vp8_edge(SIZE, p.pixels, at + i, 1, p.stride, small, inside, sharp, is_simple, false)
+	}
+	if y > 0 {
+		vp8_edge(SIZE, p.pixels, at, p.stride, 1, large, inside, sharp, is_simple, true)
+	}
+	for i := 4; inner && i < SIZE; i += 4 {
+		vp8_edge(SIZE, p.pixels, at + i * p.stride, p.stride, 1, small, inside, sharp, is_simple, false)
 	}
 }
 
@@ -899,23 +958,57 @@ vp8_decode :: proc "contextless" (d: ^Vp8_Decoder, p: ^Picture, data, work: []u8
 // 9.2: colors as television has them, with one of each kind for four pixels. Between those they go over smoothly.
 @(private)
 vp8_colors :: proc "contextless" (d: ^Vp8_Decoder, p: ^Picture) {
+	COUNT :: 16
+	Lane :: #simd[COUNT]i32
 	last := [2]int{(p.width + 1) / 2 - 1, (p.height + 1) / 2 - 1}
 	for y in 0 ..< p.rows {
 		light := d.planes[0].pixels[vp8_place(&d.planes[0], 0, y):][:p.width]
 		near := y / 2
 		far := clamp(near + (1 if y & 1 == 1 else -1), 0, last.y)
-		u0, u1 := d.planes[1].pixels[vp8_place(&d.planes[1], 0, near):], d.planes[1].pixels[vp8_place(&d.planes[1], 0, far):]
-		v0, v1 := d.planes[2].pixels[vp8_place(&d.planes[2], 0, near):], d.planes[2].pixels[vp8_place(&d.planes[2], 0, far):]
+		rows: [2][2][]u8
+		for &row, k in rows {
+			plane := &d.planes[1 + k]
+			row = {plane.pixels[vp8_place(plane, 0, near):][:last.x + 1], plane.pixels[vp8_place(plane, 0, far):][:last.x + 1]}
+		}
 		out := p.pixels[y * p.width * 3:][:p.width * 3]
-		for l, x in light {
-			a := x / 2
-			b := clamp(a + (1 if x & 1 == 1 else -1), 0, last.x)
-			u := (9 * i32(u0[a]) + 3 * i32(u0[b]) + 3 * i32(u1[a]) + i32(u1[b]) + 8) >> 4 - 128
-			v := (9 * i32(v0[a]) + 3 * i32(v0[b]) + 3 * i32(v1[a]) + i32(v1[b]) + 8) >> 4 - 128
-			c := (i32(l) - 16) * 76309 + 32768 // 255/219, and the others of BT.601, in 1/65536
-			out[x * 3] = u8(clamp((c + 104597 * v) >> 16, 0, 255))
-			out[x * 3 + 1] = u8(clamp((c - 25675 * u - 53279 * v) >> 16, 0, 255))
-			out[x * 3 + 2] = u8(clamp((c + 132201 * u) >> 16, 0, 255))
+		for x := 0; x < p.width; x += COUNT {
+			// Each kind three parts of the near row and one of the far one, from the column before to the one behind
+			sums: [2][COUNT / 2 + 2]i32
+			for &sum, k in sums {
+				from := x / 2 - 1
+				near, far := raw_data(rows[k][0]), raw_data(rows[k][1])
+				if from >= 0 && from + len(sum) <= last.x + 1 {
+					for &s, i in sum {
+						s = 3 * i32(near[from + i]) + i32(far[from + i])
+					}
+				} else {
+					for &s, i in sum {
+						at := clamp(from + i, 0, last.x)
+						s = 3 * i32(near[at]) + i32(far[at])
+					}
+				}
+			}
+			colors: [2][COUNT]i32
+			for &color, k in colors {
+				for i in 0 ..< COUNT / 2 {
+					middle := 3 * sums[k][i + 1] + 8 - 128 << 4
+					color[i * 2] = (middle + sums[k][i]) >> 4
+					color[i * 2 + 1] = (middle + sums[k][i + 2]) >> 4
+				}
+			}
+			count := min(COUNT, p.width - x)
+			levels: [COUNT]u8
+			copy(levels[:], light[x:][:count])
+			u, v := transmute(Lane)colors[0], transmute(Lane)colors[1]
+			c := (cast(Lane)transmute(#simd[COUNT]u8)levels - Lane(16)) * Lane(76309) + Lane(32768) // 255/219, and the others of BT.601, in 1/65536
+			byte :: #force_inline proc "contextless" (v: Lane) -> [COUNT]u8 {
+				return transmute([COUNT]u8)cast(#simd[COUNT]u8)intrinsics.simd_clamp(intrinsics.simd_shr(v, (#simd[COUNT]u32)(16)), Lane(0), Lane(255))
+			}
+			red, green, blue := byte(c + Lane(104597) * v), byte(c - Lane(25675) * u - Lane(53279) * v), byte(c + Lane(132201) * u)
+			to := out[x * 3:][:count * 3]
+			for i in 0 ..< count {
+				to[i * 3], to[i * 3 + 1], to[i * 3 + 2] = red[i], green[i], blue[i]
+			}
 		}
 	}
 }
