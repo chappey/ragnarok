@@ -846,17 +846,19 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 47 Comparing Files: `userspace/programs/compare`
 
-- **47.1 Start:** `compare <old> <new>` from a terminal. It needs two files, so the launcher does not list it. It begins at the first change.
+- **47.1 Start:** `compare <old> <new>` from a terminal, with two files or two folders. It needs both, so the launcher does not list it. It begins at the first change.
 - **47.2 Rows:** `rows.odin` makes them from what `lib:diff` marked (26), and knows nothing of a window. In a change the first removed line stands opposite the first added one, and so on; the side with fewer lines stays blank. Both sides share one row number and one column, so they cannot get out of step.
 - **47.3 Views:** Side by side from 88 columns on, or else unified, where the added lines of a change stand below the removed ones. `w` switches, and stays at the same lines. With fewer than 72 columns there is only the unified view, until the window is larger again.
-- **47.4 What differs in a line:** What is left of two lines that stand opposite each other once their common start and end are cut off has a stronger ground. If only blanks are common, all of both lines differs, and nothing is marked.
+- **47.4 What differs in a line:** Words that differ have a stronger ground, and in words that are alike the characters. The words come from the longest common subsequence with weights, so that a few signs in common do not pull the rest out of step.
 - **47.5 Ends of lines:** `LF`, `CRLF`, or `no newline` stands behind two lines that differ in it, as nothing else would show why they are not equal.
-- **47.6 Keys:** `j`/`k`, `Ctrl+d`/`Ctrl+u`, Page Up/Down, `g`/`G` scroll, `h`/`l` and `0` go sideways, `n`/`p` go to the next and previous change, `q` quits. `p` first goes back to the start of a change that begins above the window.
+- **47.6 Keys:** `j`/`k`, `Ctrl+d`/`Ctrl+u`, Page Up/Down, `g`/`G` scroll, `h`/`l` and `0` go sideways, `n`/`p` go to the next and previous change, `z` folds equal lines and Enter one place of them, `r` reads both again, `q` quits. `p` first goes back to the start of a change that begins above the window.
 - **47.7 Mouse:** The wheel, the buttons at the bottom, a slider there if a line is too long, and the map at the right: all rows, with removed ones at its left half and added ones at its right. A click or a pull takes the window there.
 - **47.8 Limits:** 16 MiB for each file, and a million lines for both. A file with a zero byte, or one that is not UTF-8, is refused; `diff` (7.8) takes these as well. The comparison may take 2^26 steps, about one to three seconds; after that the rest counts as changed (26.2).
 - **47.9 Colors:** Grounds are mixed from the theme's background and its colors for errors and success, and the signs `-` and `+` say the same without color.
-- **47.10 Isolation:** Two read-only connections, each to one file, and a window (Security 3.8).
-- **47.11 Left out:** Marking several parts of one line, finding text, merging, editing, comparing folders, and following a file that changes.
+- **47.10 Isolation:** Two connections, each to one file or folder, and a window (Security 3.8). They are writable where the volume is, and it writes only by `s`.
+- **47.11 Merging:** `>` and `<` copy the change to the other side, `u` and `U` take that back and do it again, and `s` saves both sides. All bytes of a file are compared with what was read before it is written over; if something else has changed it, it stays, and `R` reads both again. There is no way to force it. With changes that are not saved `q` refuses, and `Q` drops them.
+- **47.12 Folders:** All that is in the two, with what is only in one, and files of one size compared by their bytes, a little at a time. Enter opens two texts, `q` leads back, and `z` hides what is the same.
+- **47.13 Left out:** Finding text, typing into the texts, copying whole files between folders, and following a file that changes.
 
 ## 48 Character Map: `userspace/programs/glyphs`
 

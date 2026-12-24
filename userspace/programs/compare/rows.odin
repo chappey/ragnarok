@@ -5,57 +5,89 @@ import "lib:fmt"
 
 // What stands in each row, from two texts that were compared. Nothing here knows of a window.
 
-TAB :: 4 // as in edit
+TAB        :: 4 // as in edit
+FOLD_LEAST :: 4 // our choice: fewer lines are not worth a row that stands for them
 
 Kind :: enum u8 {
 	Equal,
 	Changed, // side by side: the old line, the new one, or both
 	Removed, // unified: the old line. The new one is what stands opposite to it in the other view
 	Added, // unified: the new line, and the same
+	Copied, // both sides have this line of one of the texts now. NONE twice: both have nothing there
+	Folded, // equal lines that are not shown, from these on
 }
 
 NONE :: i32(-1)
 
 Row :: struct {
 	lines: [2]i32, // of the old and the new text, from 0, or NONE
-	hunk:  i32, // from 1: the one it is in, or else the last one before it; 0 if there is none
+	hunk:  i32, // the one it is in, or else the last one before it; 0 if there is none
+	count: i32, // of the lines, if Folded
 	kind:  Kind,
 }
 
-// Lines that differ up to the next equal one are a hunk. There have to be as many rows as both texts have lines.
-rows_build :: proc "contextless" (old, new: ^diff.Text, rows: []Row, unified: bool) -> (count, hunks: int) {
-	i, j := 0, 0
-	for i < old.count || j < new.count {
-		if i < old.count && j < new.count && !old.lines[i].changed && !new.lines[j].changed {
-			rows[count] = {{i32(i), i32(j)}, i32(hunks), .Equal}
-			count, i, j = count + 1, i + 1, j + 1
-			continue
-		}
-		removed, added := 0, 0
-		for i + removed < old.count && old.lines[i + removed].changed {
-			removed += 1
-		}
-		for j + added < new.count && new.lines[j + added].changed {
-			added += 1
-		}
-		if removed + added == 0 { // `compare` never leaves an equal line without the other
-			break
-		}
-		hunks += 1
-		for n in 0 ..< (removed + added if unified else max(removed, added)) {
-			kind, at := Kind.Changed, n
-			if unified {
-				kind, at = (.Removed if n < removed else .Added), (n if n < removed else n - removed)
+// What the window shows. There have to be as many rows as both texts have lines.
+rows_build :: proc "contextless" (m: ^Merge, rows: []Row, unified, folds: bool) -> (count: int) {
+	for &h, hunk in m.hunks {
+		number := i32(hunk)
+		removed, added := int(h.counts[0]), int(h.counts[1])
+		switch h.from {
+		case .None:
+			for n in 0 ..< (removed + added if unified else max(removed, added)) {
+				kind, at := Kind.Changed, i32(n)
+				if unified {
+					kind, at = (.Removed if n < removed else .Added), i32(n if n < removed else n - removed)
+				}
+				lines := [2]i32{h.starts[0] + at if int(at) < removed else NONE, h.starts[1] + at if int(at) < added else NONE}
+				rows[count] = {lines = lines, hunk = number, kind = kind}
+				count += 1
 			}
-			rows[count] = {{i32(i + at) if at < removed else NONE, i32(j + at) if at < added else NONE}, i32(hunks), kind}
+		case .Old, .New:
+			side := 0 if h.from == .Old else 1
+			for n in 0 ..< max(h.counts[side], 1) { // one even if there is no line, to be seen
+				lines := [2]i32{NONE, NONE}
+				if n < h.counts[side] {
+					lines[side] = h.starts[side] + n
+				}
+				rows[count] = {lines = lines, hunk = number, kind = .Copied}
+				count += 1
+			}
+		}
+
+		starts, equal := equal_lines(m, hunk)
+		before := diff.CONTEXT if hunk > 0 else 0 // that stay in sight beside the changes
+		after := diff.CONTEXT if hunk + 1 < len(m.hunks) else 0
+		folded := equal - before - after
+		if folds == h.toggled || folded < FOLD_LEAST {
+			before, folded = equal, 0
+		}
+		for n := 0; n < equal; {
+			at := i32(n)
+			row := Row{lines = starts + at, hunk = number, kind = .Equal}
+			if n == before {
+				row.kind, row.count = .Folded, i32(folded)
+				n += folded
+			} else {
+				n += 1
+			}
+			rows[count] = row
 			count += 1
 		}
-		i, j = i + removed, j + added
 	}
 	return
 }
 
-// The line that a row shows of the old text (0) or the new one (1), or NONE.
+// Whether the equal lines behind a hunk are too few to be folded.
+fold_is_small :: proc "contextless" (m: ^Merge, hunk: int) -> bool {
+	_, count := equal_lines(m, hunk)
+	return count - (diff.CONTEXT if hunk > 0 else 0) - (diff.CONTEXT if hunk + 1 < len(m.hunks) else 0) < FOLD_LEAST
+}
+
+is_changed :: proc "contextless" (row: Row) -> bool {
+	return row.kind != .Equal && row.kind != .Folded
+}
+
+// The line that a row has of the old text (0) or the new one (1), or NONE.
 row_line :: proc "contextless" (row: Row, side: int) -> i32 {
 	return NONE if row.kind == (.Added if side == 0 else .Removed) else row.lines[side]
 }
@@ -74,17 +106,23 @@ hunk_find :: proc "contextless" (rows: []Row, hunk: int) -> int {
 	return low
 }
 
-// The row of one view that shows what another row does in the other view.
+// The row that shows what another one did before the rows were made anew.
 row_find :: proc "contextless" (rows: []Row, wanted: Row) -> int {
+	first := hunk_find(rows, int(wanted.hunk))
 	side := 0 if row_line(wanted, 0) != NONE else 1
-	for row, i in rows {
-		if row_line(row, side) >= wanted.lines[side] {
-			return i
+	for row, i in rows[first:] {
+		if row.hunk != wanted.hunk {
+			return max(first + i - 1, 0)
+		}
+		if is_changed(row) != is_changed(wanted) && is_changed(row) {
+			continue
+		}
+		if row.kind == .Copied || wanted.kind == .Copied || row_line(row, side) + max(row.count - 1, 0) >= wanted.lines[side] {
+			return first + i
 		}
 	}
-	return 0
+	return max(len(rows) - 1, 0)
 }
-
 // -- Lines --
 
 End :: enum u8 {
@@ -172,31 +210,6 @@ text_measure :: proc "contextless" (bytes: []u8) -> (m: Measure, error: Text_Err
 		start = end
 	}
 	return
-}
-
-// What differs in two lines, once their common start and end are cut off: from `from` to `ends`, in whole characters.
-// Not ok if they have nothing in common but blanks, since then all of both differs.
-part_differs :: proc "contextless" (old, new: []u8) -> (from: int, ends: [2]int, ok: bool) {
-	least := min(len(old), len(new))
-	for from < least && old[from] == new[from] {
-		from += 1
-	}
-	for from > 0 && (is_inside(old, from) || is_inside(new, from)) {
-		from -= 1
-	}
-	same := 0
-	for same < least - from && old[len(old) - same - 1] == new[len(new) - same - 1] {
-		same += 1
-	}
-	for same > 0 && is_inside(old, len(old) - same) {
-		same -= 1
-	}
-	for part in ([2][]u8{old[:from], old[len(old) - same:]}) {
-		for b in part {
-			ok |= b > ' '
-		}
-	}
-	return from, {len(old) - same, len(new) - same}, ok
 }
 
 // Whether a place is in the middle of a character.

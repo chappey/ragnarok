@@ -8,35 +8,65 @@ import "lib:keys"
 import "lib:theme"
 import "lib:ui"
 
-// The window.
+// The window with two texts.
 
 FITTING_COLUMNS :: 88 // our choice: from here on both sides have room for a line of a usual text
 SIDES_COLUMNS   :: 72 // our choice: with less, there is only the unified view
 NUMBERS_COLUMNS :: 30 // our choice: with less, there are no numbers of lines
 END_COLUMNS     :: 13 // what is said of the end of a line, and a space on both sides
 SOFT            :: 36 // of 255, our choice: how much color the ground of a changed line has
-STRONG          :: 92 // and the part of it that differs
+MIDDLE          :: 60 // and a word that differs in a part
+STRONG          :: 104 // and that part, or all of the word
+CACHE_LINES     :: 512 // our choice: lines whose words were compared
 MAP_WIDTH       :: 3 * theme.GAP_IN
 MAP_HEIGHT_MOST :: 4096 // pixels
+COPIED          :: u8(4) // in g_map, beside a bit for each side
 
 // Which rows are changed, small, at the right edge: a bit for each side of a line of pixels
 g_map: [MAP_HEIGHT_MOST]u8
 g_map_height: int // that it was made for; 0: none
 
+@(private="file")
+Known :: struct {
+	lines: [2]i32, // from 1; 0: nothing is here
+	ok:    bool,
+	marks: Marks,
+}
+@(private="file")
+g_known: [CACHE_LINES]Known
+
+Button :: struct {
+	text: string,
+	key:  keys.Key,
+}
+
 // A click in the picture is as good as a key.
 window_draw :: proc "contextless" () {
-	for key := view_draw(); key != 0; key = view_draw() {
-		key_take(key)
+	for {
+		key, fold := view_draw()
+		if fold >= 0 {
+			fold_toggle(fold)
+		} else if key != 0 {
+			key_take(key)
+		} else {
+			return
+		}
 	}
 }
 
-view_draw :: proc "contextless" () -> (key: keys.Key) {
+// Returns the key of the button that was clicked, or 0, and the change before the folded lines that were, or -1.
+view_draw :: proc "contextless" () -> (key: keys.Key, fold: int) {
+	fold = -1
 	c := &g_ui
 	if !app.frame_begin(c) {
 		return
 	}
 	defer app.frame_end(c)
 	area := draw.inset(c.surface.clip, theme.PADDING)
+	if g_showing == .Folders {
+		key = overview_draw(area)
+		return
+	}
 	if g_refused != "" {
 		refused_draw(area)
 		return
@@ -84,9 +114,7 @@ view_draw :: proc "contextless" () -> (key: keys.Key) {
 	if bar.w > 0 {
 		map_pull(bar)
 	}
-	if c.wheel != 0 {
-		g_top -= c.wheel
-	}
+	g_top -= c.wheel
 	view_settle()
 
 	key = status_draw(status, columns)
@@ -95,6 +123,14 @@ view_draw :: proc "contextless" () -> (key: keys.Key) {
 		draw.fill(c.surface, {panes[1].x - theme.GAP_OUT / 2, panes[1].y, 1, panes[1].h}, theme.BORDER)
 	}
 	for row, i in g_rows[g_top:min(g_top + g_fitting, g_count)] {
+		if row.kind == .Folded {
+			last := panes[0] if g_unified else panes[1]
+			r := draw.Rect{panes[0].x, last.y + i * c.text.height, last.x + last.w - panes[0].x, c.text.height}
+			if fold_draw(draw.intersect(r, {r.x, last.y, r.w, last.h}), row) {
+				fold = int(row.hunk)
+			}
+			continue
+		}
 		for pane, side in panes {
 			r := draw.Rect{pane.x, pane.y + i * c.text.height, pane.w, c.text.height}
 			r = draw.intersect(r, pane)
@@ -115,13 +151,40 @@ view_choose :: proc "contextless" (columns: int) {
 	if unified == g_unified {
 		return
 	}
-	g_unified, g_map_height = unified, 0
-	if g_count == 0 {
-		return
+	g_unified = unified
+	if g_count > 0 {
+		rows_make()
 	}
-	at := g_rows[clamp(g_top, 0, g_count - 1)]
-	g_count, g_hunks = rows_build(&g_files[0], &g_files[1], g_rows, unified)
-	g_top = row_find(g_rows[:g_count], at)
+}
+
+// Stands for equal lines, all across. True if it was clicked.
+@(private="file")
+fold_draw :: proc "contextless" (r: draw.Rect, row: Row) -> bool {
+	text: ui.Phrase
+	ui.phrase_number(&text, u64(row.count))
+	ui.phrase_add(&text, " equal lines")
+	draw.fill(g_ui.surface, r, theme.SURFACE)
+	return ui.button(&g_ui, r, ui.phrase_text(&text), color = theme.MUTED_HI)
+}
+
+// Both texts are other ones now.
+marks_forget :: proc "contextless" () {
+	for &known in g_known {
+		known.lines = 0
+	}
+}
+
+// What differs in two lines, which is kept, as a picture needs it for each of its rows. Empty if all of both does.
+@(private="file")
+marks_of :: proc "contextless" (old, new: i32, side: int) -> []Mark {
+	known := &g_known[(u32(old) + 31 * u32(new)) % CACHE_LINES]
+	lines := [2]i32{old + 1, new + 1}
+	if known.lines != lines {
+		a, _ := line_get(&g_files[0], old)
+		b, _ := line_get(&g_files[1], new)
+		known.lines, known.ok = lines, marks_make(&known.marks, a, b)
+	}
+	return known.marks.marks[side][:known.marks.counts[side]] if known.ok else nil
 }
 
 // What there is to say instead of showing the texts
@@ -148,8 +211,10 @@ refused_draw :: proc "contextless" (area: draw.Rect) {
 		}
 	}
 	draw.split_top(&area, line / 2)
-	if g_refused != "Comparing..." {
-		ui.label(c, draw.split_top(&area, line), "q quits", theme.MUTED, .Center)
+	if g_message != "" {
+		ui.label(c, draw.split_top(&area, line), g_message, theme.OK if g_message_good else theme.WARN, .Center)
+	} else if g_refused != "Comparing..." {
+		ui.label(c, draw.split_top(&area, line), "q goes back" if g_has_folders else "q quits", theme.MUTED, .Center)
 	}
 }
 
@@ -164,22 +229,25 @@ head_draw :: proc "contextless" (r: draw.Rect) {
 	for part, side in ([2]draw.Rect{left, r}) {
 		part := part
 		ui.label_next(c, &part, "- " if side == 0 else "+ ", side_color(side))
+		if g_merge.changed[side] > 0 {
+			ui.label_next(c, &part, "* ", theme.WARN)
+		}
 		ui.label(c, part, g_files[side].name, theme.FG, .Tail)
 	}
 }
 
 // Returns the key of the button that was clicked, or 0. columns are those of the window.
 status_draw :: proc "contextless" (r: draw.Rect, columns: int) -> (key: keys.Key) {
-	Button :: struct {
-		text: string,
-		key:  keys.Key,
-	}
 	c, r := &g_ui, r
+	if g_message != "" {
+		ui.label(c, r, g_message, theme.OK if g_message_good else theme.WARN)
+		return
+	}
 	place: ui.Phrase
 	ui.phrase_add(&place, "Change ")
 	ui.phrase_number(&place, u64(g_hunk))
 	ui.phrase_add(&place, "/")
-	ui.phrase_number(&place, u64(g_hunks))
+	ui.phrase_number(&place, u64(len(g_merge.hunks) - 1))
 	ui.label_next(c, &r, ui.phrase_text(&place), theme.FG)
 	counts: [2]ui.Phrase
 	columns_left := r.w / max(c.text.width, 1)
@@ -193,22 +261,42 @@ status_draw :: proc "contextless" (r: draw.Rect, columns: int) -> (key: keys.Key
 			ui.label_next(c, &r, ui.phrase_text(&lines), side_color(side))
 		}
 	}
-	buttons := [?]Button{{"Next (n)", 'n'}, {"Previous (p)", 'p'}, {"Side by side (w)" if g_unified else "Unified (w)", 'w'}, {"Quit (q)", 'q'}}
-	for b in buttons {
-		if b.key == 'w' && g_unified && columns < SIDES_COLUMNS {
-			continue
+	// Those at the end give way first.
+	buttons: [8]Button
+	count := 0
+	if is_unsaved() {
+		buttons[0] = {"Save (s)", 's'}
+		count = 1
+	}
+	for b in ([?]Button {
+		{"Next (n)", 'n'}, {"Previous (p)", 'p'}, {"Copy >", '>'}, {"Copy <", '<'},
+		{"Side by side (w)" if g_unified else "Unified (w)", 'w'}, {"Unfold (z)" if g_folds else "Fold (z)", 'z'},
+		{"Back (q)" if g_has_folders else "Quit (q)", 'q'},
+	}) {
+		if b.key != 'w' || !g_unified || columns >= SIDES_COLUMNS {
+			buttons[count] = b
+			count += 1
 		}
+	}
+	return buttons_draw(&r, buttons[:count])
+}
+
+// As many as fit, the most important ones first, since the raven of the guide can sit on the last ones. Returns the key
+// of the one that was clicked, or 0.
+buttons_draw :: proc "contextless" (r: ^draw.Rect, buttons: []Button) -> (key: keys.Key) {
+	c := &g_ui
+	draw.split_left(r, 2 * c.text.width)
+	for b in buttons {
 		width := ui.columns(c, len(b.text) + 2)
-		if width + c.text.width > r.w {
+		if width > r.w {
 			break
 		}
-		if ui.button(c, draw.split_right(&r, width), b.text, color = theme.MUTED_HI) {
+		if ui.button(c, draw.split_left(r, width), b.text, color = theme.MUTED_HI) {
 			key = b.key
 		}
 	}
 	return
 }
-
 side_color :: proc "contextless" (side: int) -> u32 {
 	return theme.ERR if side == 0 else theme.OK
 }
@@ -228,16 +316,28 @@ row_draw :: proc "contextless" (r: draw.Rect, row: Row, side, numbers, digits: i
 	if g_unified && row.kind == .Added {
 		side = 1
 	}
+	here := is_changed(row) && int(row.hunk) == g_hunk
 	number := row_line(row, side)
-	if number == NONE { // the other side has more lines here
-		draw.fill(c.surface, r, theme.SURFACE)
+	color := side_color(side)
+	sign := "-" if side == 0 else "+"
+	from := side // the text that the line is from
+	if row.kind == .Copied {
+		from = 0 if row.lines[0] != NONE else 1
+		number, color = row.lines[from], theme.ACCENT
+		sign = ">" if g_merge.hunks[row.hunk].from == .Old else "<"
+	}
+	if number == NONE { // the other side has more lines here, or what was copied is that there are none
+		draw.fill(c.surface, r, tint(color, SOFT) if row.kind == .Copied else theme.SURFACE)
+		if row.kind == .Copied {
+			ui.label(c, r, "nothing", theme.MUTED_HI, .Center)
+		}
+		here_draw(r, here)
 		return
 	}
 	changed := row.kind != .Equal
-	color := side_color(side)
 	ground := tint(color, SOFT) if changed else theme.BG
 	draw.fill(c.surface, r, ground)
-	here := changed && int(row.hunk) == g_hunk
+	here_draw(r, here)
 	if numbers > 0 {
 		shown := theme.FG_HI if here else theme.MUTED_HI if changed else theme.MUTED
 		for s in 0 ..< 2 {
@@ -250,49 +350,62 @@ row_draw :: proc "contextless" (r: draw.Rect, row: Row, side, numbers, digits: i
 			}
 		}
 	}
-	sign := draw.split_left(&r, ui.columns(c, 2))
+	place := draw.split_left(&r, ui.columns(c, 2))
 	if changed {
-		ui.label(c, sign, "-" if side == 0 else "+", color)
+		ui.label(c, place, sign, color)
 	}
-	line, end := line_get(&g_files[side], number)
-	from, to := 0, 0
+	line, end := line_get(&g_files[from], number)
+	marks: []Mark
 	note := ""
-	if other := row.lines[1 - side]; changed && other != NONE {
-		opposite, other_end := line_get(&g_files[1 - side], other)
-		start, ends, ok := part_differs(line, opposite)
-		if ok {
-			from, to = start, ends[0]
-		}
+	if other := row.lines[1 - side]; changed && row.kind != .Copied && other != NONE {
+		_, other_end := line_get(&g_files[1 - side], other)
+		marks = marks_of(row.lines[0], row.lines[1], side)
 		note = end_text(end) if end != other_end else ""
 	} else if changed && end == .Nothing {
 		note = end_text(end)
 	}
-	line_draw(r, line, from, to, note, ground, tint(color, STRONG))
+	line_draw(r, line, marks, note, ground, color)
 }
 
-// The text from the column g_left on. What is between `from` and `to` is on `strong`, and so is the note behind it.
-line_draw :: proc "contextless" (r: draw.Rect, line: []u8, from, to: int, note: string, ground, strong: u32) {
+// A line at the edge of the change that the user is at
+@(private="file")
+here_draw :: proc "contextless" (r: draw.Rect, here: bool) {
+	if here {
+		draw.fill(g_ui.surface, {r.x, r.y, theme.BORDER_SIZE, r.h}, theme.ACCENT)
+	}
+}
+
+// The text from the column g_left on, with the note behind it.
+line_draw :: proc "contextless" (r: draw.Rect, line: []u8, marks: []Mark, note: string, ground, color: u32) {
 	c := &g_ui
 	surface := draw.clipped(c.surface, r)
 	width := c.text.width
 	last := g_left + r.w / max(width, 1) + 1
+	middle, strong := tint(color, MIDDLE), tint(color, STRONG)
 	column := 0
 	for inked in 0 ..< 2 { // first all of the ground, as characters reach over the ends of theirs
 		column = 0
+		next := 0 // the first mark that ends behind this character
 		for at := 0; at < len(line) && column < last; {
 			character, after, count := character_next(line[at:], column)
-			marked := at >= from && at < to
+			for next < len(marks) && at >= int(marks[next].to) {
+				next += 1
+			}
+			under, ink := ground, theme.FG
+			if next < len(marks) && at >= int(marks[next].from) {
+				under, ink = strong if marks[next].exact else middle, theme.FG_HI
+			}
 			if after > g_left {
 				x := r.x + (column - g_left) * width
 				if inked == 0 {
-					if marked {
-						draw.fill(surface, {x, r.y, (after - column) * width, r.h}, strong)
+					if under != ground {
+						draw.fill(surface, {x, r.y, (after - column) * width, r.h}, under)
 					}
 				} else if character != ' ' && character != '\t' {
 					if character < ' ' || (character >= 0x7F && character < 0xA0) || character == 0xFEFF {
 						character = 0xB7 // a dot in the middle, as in edit
 					}
-					font.ink_put(c.text, surface, x, r.y, character, theme.FG_HI if marked else theme.FG, strong if marked else ground)
+					font.ink_put(c.text, surface, x, r.y, character, ink, under)
 				}
 			}
 			column, at = after, at + count
@@ -307,7 +420,6 @@ line_draw :: proc "contextless" (r: draw.Rect, line: []u8, from, to: int, note: 
 		font.ink_put(c.text, surface, x + (i + 1) * width, r.y, letter, theme.FG_HI, strong)
 	}
 }
-
 digits_of :: proc "contextless" (value: int) -> int {
 	buffer: [20]u8
 	return max(len(fmt.format_u64(&buffer, u64(value))), 3)
@@ -339,6 +451,10 @@ map_draw :: proc "contextless" (r: draw.Rect) {
 	view.y = min(view.y, r.y + height - view.h)
 	draw.fill(to, view, theme.BORDER)
 	for sides, y in g_map[:height] {
+		if sides & COPIED != 0 {
+			draw.fill(to, {r.x + 2, r.y + y, r.w - 4, 1}, theme.ACCENT)
+			continue
+		}
 		for side in 0 ..< 2 {
 			if sides & (1 << uint(side)) != 0 {
 				draw.fill(to, {r.x + 2 + side * (r.w / 2 - 1), r.y + y, r.w / 2 - 3, 1}, side_color(side))
@@ -354,10 +470,13 @@ map_make :: proc "contextless" (height: int) {
 		sides = 0
 	}
 	for row, i in g_rows[:g_count] {
-		if row.kind == .Equal {
+		if !is_changed(row) {
 			continue
 		}
 		sides := (u8(1) if row_line(row, 0) != NONE else 0) | (u8(2) if row_line(row, 1) != NONE else 0)
+		if row.kind == .Copied {
+			sides = COPIED
+		}
 		first := i * height / g_count
 		for y in first ..< max((i + 1) * height / g_count, min(first + 2, height)) {
 			g_map[y] |= sides

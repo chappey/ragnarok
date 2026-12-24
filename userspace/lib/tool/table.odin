@@ -702,10 +702,9 @@ apps := [?]App {
 	},
 	{
 		name     = "compare",
-		about    = "show how two text files differ, side by side",
+		about    = "show how two text files or folders differ, and merge them",
 		category = .Utilities,
-		args     = {{"old", .Path, .One, false}, {"new", .Path, .One, false}},
-		grants   = {.Read_Only},
+		args     = {{"old", .Either, .One, false}, {"new", .Either, .One, false}},
 	},
 	{
 		name     = "storage",
