@@ -53,8 +53,11 @@ info :: proc "contextless" () {
 	}
 	@(static, rodata)
 	COLORS := [7]string{"gray", "", "rgb", "palette", "gray and alpha", "", "rgba"}
+	@(static, rodata)
+	KINDS := [image.Kind]string{.Unknown = "unknown", .Png = "png", .Jpeg = "jpeg", .Gif = "gif", .Webp = "webp", .Ico = "ico"}
 	tool.put("format  ")
-	tool.put("jpeg" if picture.is_jpeg else "png")
+	start, _ := ipc.fs_read(word.files, 0)
+	tool.put(KINDS[image.kind_of(start)])
 	tool.put("\nwidth   ")
 	tool.put_number(u64(picture.width))
 	tool.put("\nheight  ")

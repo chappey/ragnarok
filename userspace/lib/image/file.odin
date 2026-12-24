@@ -49,7 +49,6 @@ load :: proc "contextless" (files: ^ipc.Files, ground: u32, check: Check = nil, 
 	return
 }
 
-@(private)
 Kind :: enum u8 {
 	Unknown,
 	Png,
@@ -59,7 +58,7 @@ Kind :: enum u8 {
 	Ico,
 }
 
-@(private)
+// By the first bytes of a file.
 kind_of :: proc "contextless" (data: []u8) -> Kind {
 	return .Png if is_png(data) else .Jpeg if is_jpeg(data) else .Gif if is_gif(data) else .Webp if is_webp(data) else .Ico if is_ico(data) else .Unknown
 }
