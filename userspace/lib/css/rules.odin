@@ -331,7 +331,7 @@ layers_rank :: proc "contextless" (c: ^Sheets) {
 
 // -- @supports: https://www.w3.org/TR/css-conditional-3/#at-supports --
 
-// https://www.w3.org/TR/css-conditional-3/#typedef-supports-condition. What is not known, as selector(), does not fit.
+// https://www.w3.org/TR/css-conditional-3/#typedef-supports-condition. What is not known does not fit.
 @(private)
 supports_fits :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (all: bool) {
 	r := Reader{c, from, to}
@@ -350,7 +350,10 @@ supports_fits :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (all: 
 			case: return false
 			}
 			continue
-		case .Function: block_skip(&r)
+		case .Function:
+			inside := r.at
+			block_skip(&r)
+			one = html.same(text_of(c, t.text), "selector") && selector_known(c, inside, max(r.at - 1, inside))
 		case .Open:
 			inside := r.at
 			block_skip(&r)
@@ -363,6 +366,17 @@ supports_fits :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (all: 
 		count += 1
 	}
 	return false
+}
+
+// https://www.w3.org/TR/css-conditional-4/#support-definition-ext
+@(private)
+selector_known :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	selector_count, part_count, used, cut := c.selector_count, c.part_count, c.used, c.cut
+	number, end, ok := selector_read(&r, 1)
+	ok &&= end.kind == .End && c.selectors[number].pseudo != .Other
+	c.selector_count, c.part_count, c.used, c.cut = selector_count, part_count, used, cut
+	return ok
 }
 
 // What is in one pair of ( ): another condition, or a declaration, which fits if its property and value are known here.

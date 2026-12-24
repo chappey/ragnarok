@@ -33,6 +33,8 @@ Part_Kind :: enum u8 {
 	Any_Link,
 	Any, // :is(), :where() and &, of the selectors from `list` on
 	Not,
+	Has, // :has(), of the selectors from `list` on
+	Anchor, // the element that a :has() is about, at the left end of each selector in it
 	Never, // what there is nothing of here
 	// What joins two compounds. They are read from right to left, so the next one is the one before.
 	Descendant,
@@ -80,7 +82,7 @@ Selector :: struct {
 	layer:       u16,
 	specificity: u32,
 	decl_first, decl_count: u32,
-	next:        u32, // in its bucket, or in the list of :is()
+	next:        u32, // in its bucket, or in the list of :is() or :has()
 }
 
 @(private)
@@ -104,9 +106,10 @@ selectors_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	}
 }
 
-// One selector, up to a comma, a ) or the end
+// One selector, up to a comma, a ) or the end. A relative one can begin with a > + or ~, and is about an Anchor.
+// https://www.w3.org/TR/selectors-4/#relative
 @(private)
-selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end: Token, ok: bool) {
+selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -> (number: u32, end: Token, ok: bool) {
 	c := r.c
 	compounds: [PARTS_MOST]Part // in the order of the text
 	count := 0
@@ -136,6 +139,11 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end
 			count, compound_count, fresh = 1, 1, false
 			joint = .Descendant
 		}
+	}
+	if relative {
+		compounds[0] = {kind = .Anchor}
+		count, compound_count, fresh = 1, 1, false
+		joint = .Descendant
 	}
 	loop: for {
 		t := next(r)
@@ -226,7 +234,7 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end
 		compounds[count] = p
 		count += 1
 	}
-	if fresh || (joint != .Universal && joint != .Descendant) {
+	if fresh || (joint != .Universal && joint != .Descendant) || (relative && count == 1) {
 		return
 	}
 	if c.selector_count == len(c.selectors) || c.part_count + count > len(c.parts) {
@@ -386,17 +394,29 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		block_skip(r)
 		return {kind = .Never}, true
 	}
-	is_not, is_where := html.same(name, "not"), html.same(name, "where")
-	if !is_not && !is_where && !html.same(name, "is") && !html.same(name, "matches") || nest == NEST_MOST {
+	is_not, is_where, is_has := html.same(name, "not"), html.same(name, "where"), html.same(name, "has")
+	if !is_not && !is_where && !is_has && !html.same(name, "is") && !html.same(name, "matches") || nest == NEST_MOST {
 		return
 	}
-	p.kind = .Not if is_not else .Any
+	p.kind = .Not if is_not else .Has if is_has else .Any
+	if is_has { // https://www.w3.org/TR/selectors-4/#relational: there is none in another one
+		if c.in_has {
+			return
+		}
+		c.in_has = true
+	}
+	defer if is_has {
+		c.in_has = false
+	}
 	last, most := u32(0), u32(0)
 	for {
 		start := r.at
-		number, end, fine := selector_read(r, nest + 1)
+		number, end, fine := selector_read(r, nest + 1, is_has)
+		if is_has && fine && c.selectors[number].pseudo != .None {
+			return
+		}
 		if !fine {
-			if is_not {
+			if is_not || is_has {
 				return
 			}
 			// One that is not valid does not spoil the others.
@@ -539,6 +559,12 @@ STEPS_MOST     :: 50_000
 ALL_STEPS_MOST :: 30_000_000
 @(private)
 STEPS_LEAST    :: 1000
+// The same for what :has() looks at. It has a count of its own, so that a long search does not cost an element the rules
+// that are easy to find: for one :has() of one element, and for all of them.
+@(private)
+HAS_STEPS_MOST     :: 50_000
+@(private)
+HAS_ALL_STEPS_MOST :: 10_000_000
 
 @(private)
 element_before :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
@@ -602,6 +628,57 @@ parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 		return false
 	}
 	return true
+}
+
+/*
+Whether there is something in the page that one of the selectors of a :has() fits, seen from this element. The joint next
+to the Anchor says where that can be: in the element, or beside it and in what stands there.
+https://www.w3.org/TR/selectors-4/#relational
+*/
+@(private)
+has_fits :: proc "contextless" (c: ^Sheets, list: u32, id: Id) -> (found: bool) {
+	d := c.d
+	kept, all := c.steps, c.all_steps
+	from := max(STEPS_MOST - HAS_STEPS_MOST, STEPS_MOST - c.has_left)
+	c.steps, c.all_steps = from, 0
+	anchor := c.anchor
+	c.anchor = id
+	search: for number := list; number != 0; number = c.selectors[number].next {
+		s := &c.selectors[number]
+		joint := c.parts[s.first + u32(s.count) - 2].kind
+		inside := joint == .Descendant || joint == .Child
+		deep := joint == .Descendant // what it looks for can stand in one of the first elements
+		beside := joint != .Next // or in more than the first one
+		for p in c.parts[s.first:][:s.count - 2] {
+			deep |= p.kind == .Descendant || p.kind == .Child
+			beside |= p.kind == .Next || p.kind == .Later
+		}
+		first := element_after(d, id)
+		if inside {
+			first = d.nodes[id].first
+			if first != 0 && d.nodes[first].kind != .Element {
+				first = element_after(d, first)
+			}
+		}
+		for one := first; one != 0; one = element_after(d, one) {
+			for at := one; at != 0; at = html.following(d, at, one, skip = !deep) {
+				if c.steps >= STEPS_MOST {
+					break search
+				}
+				c.steps += 1
+				if d.nodes[at].kind == .Element && fits(c, number, at) {
+					found = true
+					break search
+				}
+			}
+			if !beside {
+				break
+			}
+		}
+	}
+	c.has_left = max(c.has_left - (c.steps - from), 0)
+	c.anchor, c.steps, c.all_steps = anchor, kept, all
+	return
 }
 
 @(private)
@@ -712,6 +789,8 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			}
 		}
 		return p.kind == .Not
+	case .Has:    return has_fits(c, p.list, id)
+	case .Anchor: return id == c.anchor
 	case .Never, .Descendant, .Child, .Next, .Later:
 	}
 	return false
@@ -722,6 +801,7 @@ Whether a selector could fit something else once a state of one of these element
 compound that the state stands in, so it can say yes for nothing, but never no for something.
 */
 state_matters :: proc "contextless" (c: ^Sheets, ids: []Id, states: bit_set[State]) -> bool {
+	c.has_left = HAS_ALL_STEPS_MOST
 	parts := c.parts[:c.part_count]
 	for &s in c.selectors[:c.selector_count] {
 		list := parts[s.first:][:s.count]
@@ -739,7 +819,7 @@ state_matters :: proc "contextless" (c: ^Sheets, ids: []Id, states: bit_set[Stat
 				find: for id in ids {
 					c.steps = 0
 					for &other in compound {
-						if other.kind != .State && !part_fits(c, &other, id) {
+						if other.kind != .State && other.kind != .Has && !part_fits(c, &other, id) {
 							continue find
 						}
 					}

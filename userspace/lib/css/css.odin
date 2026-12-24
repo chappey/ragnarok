@@ -17,7 +17,7 @@ Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 
 The parts that pages made of text need. Left out: animations, filters, counters, columns, fonts from the network,
-@container, @scope, revert-layer and :has(). A property or value that is not known here is passed over, as the syntax
+@container, @scope and revert-layer. A property or value that is not known here is passed over, as the syntax
 wants it, and what stood there before it counts.
 */
 package css
@@ -204,6 +204,7 @@ Sheets :: struct {
 	layers:       [LAYERS_MOST]Layer, // 0 is for all that is in none
 	layer_count:  int,
 	nest:         Nest, // the rule around the one that is being read
+	in_has:       bool, // a :has() is being read
 	passed_over:  bool, // a value had something in it that is not known here
 	buckets:      [BUCKETS]u32,
 	d:            ^html.Document,
@@ -214,6 +215,8 @@ Sheets :: struct {
 	root_size:    f32,
 	steps:        int, // of selectors, for this element
 	all_steps:    int,
+	has_left:     int, // how much more :has() can look at
+	anchor:       Id, // the element that a :has() is looked at for
 	is_made:      bool, // the styles were, since `begin`
 	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
 	winners:      [PROPERTIES]^Decl,
@@ -302,6 +305,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
 	c.cut, c.is_made = false, false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
+	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
 	c.d = d

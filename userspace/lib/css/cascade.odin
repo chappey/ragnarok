@@ -68,7 +68,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 styles_make :: proc "contextless" (c: ^Sheets) {
 	d := c.d
 	layers_rank(c)
-	c.all_steps = 0
+	c.all_steps, c.has_left = 0, HAS_ALL_STEPS_MOST
 	// What the elements add to the sheets, of which there may be some from the last time
 	if c.is_made {
 		c.used, c.decl_count = c.sheets_used, c.sheets_decls
