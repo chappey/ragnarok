@@ -210,6 +210,7 @@ App :: struct {
 }
 
 READ_STATE_FILE :: "read_state.ini" // of `read`, which finds it by this name. Services 50.17
+SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
 
 @(rodata)
 APPS := [ipc.App]App {
@@ -219,7 +220,7 @@ APPS := [ipc.App]App {
 	.Monitor    = {name = "monitor", kind = .Program, grants = {.Telemetry}},
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {name = "mines", kind = .Program},
-	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}},
+	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}, state = SCORES_FILE},
 	.Solitaire  = {name = "solitaire", kind = .Program},
 	.Chess      = {name = "chess", kind = .Program},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},

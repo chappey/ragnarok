@@ -11,7 +11,7 @@ RATE            :: 60 // ticks in a second
 COLUMNS         :: 10
 ROWS            :: 24
 ROWS_HIDDEN     :: 4 // of these, above what is shown. Our choice: nothing gets higher than a kick from the top
-NEXT_SHOWN      :: 3 // our choice
+NEXT_SHOWN      :: 5 // our choice, of up to BAG
 SOFT_DROP       :: 20 // times as fast
 LOCK_TICKS      :: RATE / 2 // on the ground, until a piece stays there
 LOCK_RESETS     :: 15 // so many moves begin that time anew
@@ -39,9 +39,24 @@ Game :: struct {
 	fall:                      f32, // of a row, since the last one
 	lowest:                    int, // row that the piece was in
 	lock_ticks, lock_resets:   int,
+	has_turned:                bool, // that was the last thing it did, which makes a T-spin
+	kick:                      int, // the number of the offset that it took
 	clear_ticks:               int, // still to wait until the full rows go
 	score, lines, level:       int,
+	combo:                     int, // pieces in a row that have cleared something
+	back_to_back:              bool, // the last rows were cleared by a tetris or a T-spin, so another one earns more
+	feat:                      Feat, // of the last piece
 	over:                      bool,
+}
+
+// A T that was turned into its place: https://tetris.wiki/T-Spin
+Spin :: enum u8 {None, Mini, Full}
+
+// What a piece has done that is worth telling
+Feat :: struct {
+	rows, points, combo:   int,
+	spin:                  Spin,
+	back_to_back, perfect: bool,
 }
 
 // What the player wants in one tick
@@ -52,7 +67,7 @@ Input :: struct {
 }
 
 // What a tick did. In a tick without any, the picture stays the same.
-Effect  :: enum u8 {Fell, Shifted, Turned, Held, Locked, Cleared, Cleared_Four, Level_Up, Ended}
+Effect  :: enum u8 {Fell, Shifted, Turned, Held, Locked, Cleared, Cleared_Four, Spun, Perfect, Level_Up, Ended}
 Effects :: bit_set[Effect]
 
 game_begin :: proc "contextless" (g: ^Game, seed: u64) {
@@ -195,7 +210,7 @@ piece_move :: proc "contextless" (g: ^Game, by: Cell) -> bool {
 	if !piece_fits(&g.board, moved) {
 		return false
 	}
-	g.piece = moved
+	g.piece, g.has_turned = moved, false
 	return true
 }
 
@@ -210,7 +225,7 @@ piece_turn :: proc "contextless" (g: ^Game, way: int) -> bool {
 		kick := from - offsets[turned.turn][i]
 		turned.at = g.piece.at + {kick.x, -kick.y}
 		if piece_fits(&g.board, turned) {
-			g.piece = turned
+			g.piece, g.has_turned, g.kick = turned, true, i
 			return true
 		}
 	}
@@ -227,6 +242,28 @@ piece_drop :: proc "contextless" (g: ^Game) -> Piece {
 	return piece
 }
 
+/*
+Three of the four corners around the middle of a T are taken, by blocks, a wall or the floor, and it was turned last.
+It is a full one with both corners beside its nose, or if only the last of the offsets had room, which takes it one
+column and two rows away.
+*/
+piece_spin :: proc "contextless" (g: ^Game) -> Spin {
+	CORNERS :: [4]Cell{{0, 0}, {2, 0}, {2, 2}, {0, 2}} // clockwise. The first two are beside the nose as it comes
+	if g.piece.kind != .T || !g.has_turned {
+		return .None
+	}
+	taken: [4]int
+	for corner, i in CORNERS {
+		at := g.piece.at + corner
+		is_taken := at.x < 0 || at.x >= COLUMNS || at.y >= ROWS || at.y >= 0 && g.board[at.y][at.x] != .None
+		taken[(i - g.piece.turn) & 3] = int(is_taken)
+	}
+	if taken[0] + taken[1] + taken[2] + taken[3] < 3 {
+		return .None
+	}
+	return .Full if taken[0] + taken[1] == 2 || g.kick == 4 else .Mini
+}
+
 // In the middle, just above what is shown, and down by one if it can. Without room the game is over.
 piece_spawn :: proc "contextless" (g: ^Game, kind: Kind) {
 	g.piece = {kind = kind, at = {(COLUMNS - g_box[kind]) / 2, ROWS_HIDDEN - 2}}
@@ -239,7 +276,7 @@ piece_spawn :: proc "contextless" (g: ^Game, kind: Kind) {
 
 // Makes the piece a part of the board, and brings the next one unless there are rows to clear first.
 piece_lock :: proc "contextless" (g: ^Game) -> (effects: Effects) {
-	@(static, rodata) SCORES := [5]int{0, 100, 300, 500, 800}
+	spin := piece_spin(g)
 	is_seen := false
 	for cell in piece_cells(g.piece) {
 		g.board[cell.y][cell.x] = g.piece.kind
@@ -250,18 +287,22 @@ piece_lock :: proc "contextless" (g: ^Game) -> (effects: Effects) {
 		g.over = true
 		return {.Locked}
 	}
-	count := 0
+	count, is_perfect := 0, true
 	for &row in g.board {
-		count += 1 if row_is_full(&row) else 0
+		if row_is_full(&row) {
+			count += 1
+		} else {
+			is_perfect &&= row == {}
+		}
 	}
+	feat_score(g, count, spin, is_perfect && count > 0)
 	if count == 0 {
 		piece_spawn(g, queue_take(g))
-		return {.Locked}
+		return {.Locked} if spin == .None else {.Locked, .Spun}
 	}
-	g.score += SCORES[count] * g.level
 	g.lines += count
 	g.clear_ticks = CLEAR_TICKS
-	effects = {.Cleared_Four} if count == 4 else {.Cleared}
+	effects = {.Perfect if is_perfect else .Cleared_Four if count == 4 else .Spun if spin != .None else .Cleared}
 	if level := g.lines / LINES_PER_LEVEL + 1; level > g.level {
 		g.level = level
 		effects += {.Level_Up}
@@ -269,6 +310,35 @@ piece_lock :: proc "contextless" (g: ^Game) -> (effects: Effects) {
 	return
 }
 
+// https://tetris.wiki/Scoring, the table of the later games. The level is the one before these rows.
+feat_score :: proc "contextless" (g: ^Game, count: int, spin: Spin, is_perfect: bool) {
+	@(static, rodata) SCORES := [Spin][5]int {
+		.None = {0, 100, 300, 500, 800},
+		.Mini = {100, 200, 400, 0, 0}, // of three rows all four corners are taken
+		.Full = {400, 800, 1200, 1600, 0},
+	}
+	@(static, rodata) PERFECT := [5]int{0, 800, 1200, 1800, 2000}
+	PERFECT_AGAIN :: 3200 // for a tetris after another
+	points := SCORES[spin][count]
+	is_hard := count > 0 && (count == 4 || spin != .None)
+	is_again := is_hard && g.back_to_back
+	if is_again {
+		points = points * 3 / 2
+	}
+	if count == 0 {
+		g.combo = 0
+	} else {
+		g.back_to_back = is_hard
+		points += 50 * g.combo // nothing for the first one
+		g.combo += 1
+	}
+	if is_perfect {
+		points += PERFECT_AGAIN if is_again && count == 4 else PERFECT[count]
+	}
+	points *= g.level
+	g.score += points
+	g.feat = {count, points, max(g.combo - 1, 0), spin, is_again, is_perfect}
+}
 // -- The board and the queue --
 
 row_is_full :: proc "contextless" (row: ^[COLUMNS]Kind) -> bool {
