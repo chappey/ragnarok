@@ -16,9 +16,9 @@ Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
 Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 
-The parts that pages made of text need. Left out: animations, filters, counters,
-columns, fonts from the network, @container, @scope, revert-layer, :has(), and whatever changes under the pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
-it counts.
+The parts that pages made of text need. Left out: animations, filters, counters, columns, fonts from the network,
+@container, @scope, revert-layer and :has(). A property or value that is not known here is passed over, as the syntax
+wants it, and what stood there before it counts.
 */
 package css
 
