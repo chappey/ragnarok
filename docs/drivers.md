@@ -138,6 +138,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **15.2 Start:** In a thread of its own, so a device that does not respond delays nothing. Every byte has 50 ms. Neither the controller nor the devices are reset, as that takes up to a second and gains nothing over setting their defaults.
 - **15.3 Scan codes:** The controller translates to set 1, and one that cannot leaves the keyboard at set 2. Both become HID usage codes (3.1). Repeats of a held key are dropped, as the window manager makes its own.
 - **15.4 Pointing device:** Packets of three bytes, or four with a wheel. A byte that cannot begin a packet is dropped, and so is an unfinished packet after 100 ms, so that one lost byte does not turn all later ones into nonsense. *(Trade-off: a touchpad works as a mouse, without gestures, as those need the protocol of each maker.)*
+- **15.5 Scrolling with the stick:** While the middle button is down, moving up or down scrolls and the pointer stays where it is, as the stick of a ThinkPad is meant to be used. If it hardly moved, letting go is a click. *(Trade-off: so that click only comes when the button goes up, and nothing can be dragged with it. Moving sideways does nothing, as no program here scrolls that way.)*
 
 ## 16 Wireless Card: `iwm`
 

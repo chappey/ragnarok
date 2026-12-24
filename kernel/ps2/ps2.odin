@@ -237,7 +237,16 @@ Mouse :: struct {
 	count:     int,
 	last_us:   u64, // when its last byte came
 	buttons:   u8,
+	scrolls:   bool, // the middle button is down, and is no click any more
+	way:       [2]int, // since it went down, or that has not become a line yet; right and up
 }
+
+@(private)
+MIDDLE       :: u8(1) << 2
+@(private)
+SCROLL_BEGIN :: 6 // our choice, as is the next: a hand that only clicks moves it less
+@(private)
+SCROLL_LINE  :: 12 // of its way for each line
 
 // "Movement Data Packet", and "Mouse Extensions" for the fourth byte
 @(private)
@@ -258,18 +267,45 @@ mouse_take :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 
 	p := m.packet
 	buttons := p[0] & 7 // left, right and middle, as USB numbers them too
-	for i in u8(0) ..< 3 {
+	for i in u8(0) ..< 2 {
 		if (buttons ~ m.buttons) & (1 << i) != 0 {
 			input.push(input.Button{number = i + 1, down = buttons & (1 << i) != 0})
 		}
 	}
-	m.buttons = buttons
 	x := i16(p[1]) - (256 if p[0] & 0x10 != 0 else 0)
 	y := i16(p[2]) - (256 if p[0] & 0x20 != 0 else 0) // up
-	if p[0] & 0xC0 == 0 && (x != 0 || y != 0) { // or it went further than it can say
+	if p[0] & 0xC0 != 0 { // it went further than it can say
+		x, y = 0, 0
+	}
+	if (buttons | m.buttons) & MIDDLE != 0 {
+		middle_take(m, buttons & MIDDLE != 0, {int(x), int(y)})
+	} else if x != 0 || y != 0 {
 		input.push(input.Motion{x = x, y = -y})
 	}
+	m.buttons = buttons
 	if lines := i16(i8(p[3])); m.has_wheel && lines != 0 {
 		input.push(input.Wheel{lines = -lines})
+	}
+}
+
+// While the middle button is down the stick of a ThinkPad scrolls, and the pointer stays where it is. So whether it is
+// a click is only known when the button goes up.
+@(private)
+middle_take :: proc "contextless" (m: ^Mouse, down: bool, by: [2]int) {
+	if m.buttons & MIDDLE == 0 {
+		m.scrolls, m.way = false, {}
+	}
+	m.way += by
+	if !m.scrolls && max(abs(m.way.x), abs(m.way.y)) > SCROLL_BEGIN {
+		m.scrolls, m.way = true, {}
+	}
+	if m.scrolls {
+		if lines := m.way.y / SCROLL_LINE; lines != 0 {
+			m.way.y -= lines * SCROLL_LINE
+			input.push(input.Wheel{lines = i16(lines)})
+		}
+	} else if !down {
+		input.push(input.Button{number = 3, down = true})
+		input.push(input.Button{number = 3, down = false})
 	}
 }
