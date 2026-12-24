@@ -10,6 +10,11 @@ import "kernel:arch"
 COM1 :: u16(0x3F8)
 
 g_serial_present: bool
+@(private)
+g_serial_stuck:   bool // it took too long, so nothing waits for it until it is ready again
+
+@(private)
+SERIAL_US :: 100_000 // our choice: the 16 bytes that the port holds leave in 1.4 ms
 
 @(private)
 g_serial_lock := arch.Lock{rank = .Serial}
@@ -40,15 +45,22 @@ serial_interrupts_on :: proc "contextless" () {
 	arch.outb(COM1 + 1, 0x01)
 }
 
+// Drops the byte if the port does not get ready in time.
 serial_putc :: proc "contextless" (c: u8) {
 	if !g_serial_present {
 		return
 	}
 	interrupts := arch.lock(&g_serial_lock)
 	defer arch.unlock(&g_serial_lock, interrupts)
-	for (arch.inb(COM1 + 5) & 0x20) == 0 {
+	end := arch.tsc_us() + SERIAL_US
+	for arch.inb(COM1 + 5) & 0x20 == 0 {
+		if g_serial_stuck || arch.tsc_us() >= end {
+			g_serial_stuck = true
+			return
+		}
 		arch.pause()
 	}
+	g_serial_stuck = false
 	arch.outb(COM1, c)
 }
 
