@@ -58,8 +58,39 @@ diff_texts :: proc "contextless" () {
 	count := diff.work_count(old, new)
 	work := ([^]i32)(ipc.memory_new(count * size_of(i32)))[:count]
 	diff.compare(old, new, work, STEPS_MOST)
-	diff.unified_write(old, new, titles[0], titles[1], put_bytes)
+	diff.unified_write(old, new, titles[0], titles[1], diff_color_put if colors_wanted() else put_bytes)
 	finish(code = 1)
+}
+
+// Each line in the color of its mark. The names come with a longer one, so a line that is gone and began with "--"
+// is no name.
+diff_color_put :: proc "contextless" (bytes: []u8) {
+	@(static) within: bool // a line
+	@(static) color: Color
+	for at := 0; at < len(bytes); {
+		if !within {
+			color = .None
+			switch start := string(bytes[at:]); start[0] {
+			case '-': color = .Bold if start == "--- " else .Red
+			case '+': color = .Bold if start == "+++ " else .Green
+			case '@': color = .Cyan
+			}
+			if color != .None {
+				color_put(color)
+			}
+			within = true
+		}
+		end := byte_find(string(bytes), at, '\n')
+		put(bytes[at:end])
+		if end < len(bytes) {
+			if color != .None {
+				color_put(.None)
+			}
+			put("\n")
+			within = false
+		}
+		at = end + 1
+	}
 }
 
 // The new file takes the place of the old one at the end, or not at all.

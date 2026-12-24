@@ -10,8 +10,15 @@ import "lib:tool"
 
 WORK_BYTES :: 8 * 1024 * 1024 // our choice
 
-g_flags: [128]bool
+OPTIONS_MOST :: 16 // our choice: of one tool
+
+g_flags: [128]bool // by the letter
 g_values: [128]string
+g_longs: [OPTIONS_MOST]struct { // those with longer names, by their place in the registry
+	given: bool,
+	value: string,
+}
+g_entry: ^tool.Tool
 g_words: [2]string
 g_usage: [128]u8
 
@@ -51,14 +58,15 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 		fail("no such tool")
 	}
 	entry := &tool.tools[id]
+	g_entry = entry
 	reader := tool.Reader{entry = entry}
-	option := u8(0)
+	value: ^string // of the option that came last
 	words := 0
 	for word in ipc.arg_next(&at) {
 		kind, _ := tool.word_read(&reader, word)
 		switch kind {
-		case .Value:            g_values[option] = word
-		case .Option, .Unknown: option = option_read(entry, word)
+		case .Value:            value^ = word
+		case .Option, .Unknown: value = option_read(entry, word)
 		case .Operand:
 			if words < len(g_words) {
 				g_words[words] = word
@@ -76,10 +84,22 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	return
 }
 
-// Returns the letter that a value in the next word is for.
-option_read :: proc "contextless" (entry: ^tool.Tool, word: string) -> (option: u8) {
+// Returns where a value in the next word goes.
+option_read :: proc "contextless" (entry: ^tool.Tool, word: string) -> (value: ^string) {
 	if word == "--" {
 		return
+	}
+	if len(word) > 2 {
+		name := word[2 if word[1] == '-' else 1:]
+		for f, i in entry.flags {
+			if f.name == name && len(name) > 1 {
+				g_longs[i].given = true
+				return &g_longs[i].value
+			}
+		}
+		if word[1] == '-' {
+			fail("no option ", word, ". Use: ", tool.usage(entry, g_usage[:]))
+		}
 	}
 	if tool.is_count(entry, word) {
 		g_values['n'] = word[1:]
@@ -93,11 +113,54 @@ option_read :: proc "contextless" (entry: ^tool.Tool, word: string) -> (option: 
 		}
 		if flag.value != "" {
 			g_values[letter] = word[i + 1:]
-			return letter
+			return &g_values[letter]
 		}
 		g_flags[letter] = true
 	}
 	return
+}
+
+// What was given for an option with a longer name.
+long :: proc "contextless" (name: string) -> (value: string, given: bool) {
+	for f, i in g_entry.flags {
+		if f.name == name {
+			return g_longs[i].value, g_longs[i].given
+		}
+	}
+	return
+}
+
+// Whether to put out colors. We cannot tell a screen from a pipe, so only if somebody says so. Services 7.12
+colors_wanted :: proc "contextless" () -> bool {
+	_, always := long("color=always")
+	_, never := long("color=never")
+	return always && !never
+}
+
+// ECMA-48, 8.3.117
+Color :: enum u8 {
+	None    = 0,
+	Bold    = 1,
+	Red     = 31,
+	Green   = 32,
+	Magenta = 35,
+	Cyan    = 36,
+}
+
+color_put :: proc "contextless" (color: Color) {
+	put("\x1B[")
+	put_number(u64(color))
+	put("m")
+}
+
+put_colored :: proc "contextless" (text: string, color: Color, colored: bool) {
+	if colored {
+		color_put(color)
+	}
+	put(text)
+	if colored {
+		color_put(.None)
+	}
 }
 
 // Before the lines of each of several files

@@ -71,6 +71,8 @@ Id :: enum u8 {
 SSH_PORT    :: Flag{name = "p", about = "the port there, and not 22", value = "port", type = .Number}
 SSH_KEY     :: Flag{name = "i", about = "a private key, and not 1:/.ssh/id_ed25519", value = "file", type = .Path}
 SSH_ACCEPT  :: Flag{name = "accept", about = "remember the key of a host that is new, without asking"}
+COLOR_ALWAYS :: Flag{name = "color=always", about = "with colors, also through a pipe or into a file"}
+COLOR_NEVER  :: Flag{name = "color=never", about = "without colors"}
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
 VID_IN      :: Arg{name = "in", type = .Path, given = true}
@@ -134,6 +136,9 @@ tools := [Id]Tool {
 			{name = "o", about = "only the parts that match"},
 			{name = "r", about = "all files in folders", feeder = true},
 			{name = "F", about = "the pattern is plain text"},
+			{name = "C", about = "with so many lines before and after each", value = "count", type = .Number},
+			COLOR_ALWAYS,
+			COLOR_NEVER,
 			{name = "E", about = "changes nothing: patterns are always extended"},
 		},
 		kind   = .Stream,
@@ -222,6 +227,7 @@ tools := [Id]Tool {
 		name   = "diff",
 		about  = "how two texts differ, as a patch",
 		args   = {{name = "old", type = .Path}, {name = "new", type = .Path}},
+		flags  = {COLOR_ALWAYS, COLOR_NEVER},
 		kind   = .Stream,
 		grants = {.Read},
 	},
