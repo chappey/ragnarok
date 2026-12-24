@@ -69,6 +69,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("It needs a folder: open it from the launcher, or give it one")
 	}
 	g_messages_seen = start.messages.popped
+	page_make(&g_page, "", g_width)
+	sheet_make(&g_sheet, &g_page, "", g_sheet_widths)
 	at, begin := 0, ""
 	for word in ipc.arg_next(&at) {
 		begin = word // behind the folder there can be the name of a note, as from the launcher

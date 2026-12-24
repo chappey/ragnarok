@@ -1,6 +1,7 @@
 package notes
 
 import "lib:fmt"
+import "lib:ipc"
 
 /*
 The text of a note: what each line is, where long ones wrap, and the changes to it. It knows nothing of files or
@@ -52,13 +53,30 @@ Row :: struct {
 	line:       u32,
 }
 
-// A text cut into lines and rows. Every row has a byte of its own, if only the line feed, so these are enough.
+// A text cut into lines and rows. Every row has a byte of its own, if only the line feed, so there are at most
+// NOTE_BYTES of either.
 Page :: struct {
-	lines:       [NOTE_BYTES]Line,
-	rows:        [NOTE_BYTES]Row,
+	lines:       []Line, // see table_fit
+	rows:        []Row,
 	line_count:  int,
 	row_count:   int,
 	tasks, done: int,
+}
+
+TABLE_LEAST :: 1024 // our choice
+
+// Makes room behind the first `count` entries. A full table moves to memory of twice the size, so most notes need some
+// KiB, and only one of nothing but line feeds needs all that NOTE_BYTES allow. No pointer into the table outlives this.
+table_fit :: proc "contextless" (table: ^[]$T, count: int) {
+	if count < len(table) {
+		return
+	}
+	old, most := table^, max(2 * len(table), TABLE_LEAST)
+	table^ = ([^]T)(ipc.memory_new(most * size_of(T)))[:most]
+	copy(table^, old)
+	if old != nil {
+		ipc.memory_free(([^]u8)(raw_data(old)), len(old) * size_of(T))
+	}
 }
 
 is_blank :: proc "contextless" (c: u8) -> bool {
@@ -170,6 +188,8 @@ text_begin :: proc "contextless" (text: string) -> int {
 // The text has at most NOTE_BYTES.
 page_make :: proc "contextless" (p: ^Page, text: string, width: int) {
 	p.line_count, p.row_count, p.tasks, p.done = 0, 0, 0, 0
+	table_fit(&p.lines, 0) // an empty text has none, but its first line and row can still be asked for
+	table_fit(&p.rows, 0)
 	fence: Fence
 	for start := text_begin(text); start < len(text); {
 		feed := start
@@ -182,6 +202,7 @@ page_make :: proc "contextless" (p: ^Page, text: string, width: int) {
 		p.tasks += 1 if m.kind == .Task || m.kind == .Done else 0
 		p.done += 1 if m.kind == .Done else 0
 		indent := min(m.indent, width / 2)
+		table_fit(&p.lines, p.line_count)
 		p.lines[p.line_count] = {
 			start   = u32(start),
 			end     = u32(end),
@@ -196,6 +217,7 @@ page_make :: proc "contextless" (p: ^Page, text: string, width: int) {
 		at := m.content
 		for {
 			next := row_end(line, at, max(width - indent - m.column, 1))
+			table_fit(&p.rows, p.row_count)
 			p.rows[p.row_count] = {u32(start + at), u32(start + next), u32(p.line_count)}
 			p.row_count += 1
 			at = next

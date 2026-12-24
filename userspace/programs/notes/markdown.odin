@@ -59,7 +59,7 @@ Sheet_Row :: struct {
 // Every row has a byte of its own, as in Page.
 Sheet :: struct {
 	looks:      [NOTE_BYTES]Looks,
-	rows:       [NOTE_BYTES]Sheet_Row,
+	rows:       []Sheet_Row, // see table_fit
 	row_count:  int,
 	links:      [LINKS_MOST]Link, // in the order of the text
 	link_count: int,
@@ -526,6 +526,7 @@ sheet_row_end :: proc "contextless" (s: ^Sheet, text: string, at, to, width: int
 // The rows of a text that `p` was made of. `widths` are the columns that there are for the rows of each shape.
 sheet_make :: proc "contextless" (s: ^Sheet, p: ^Page, text: string, widths: [Shape]int) {
 	s.row_count, s.link_count, s.scan_left = 0, 0, SCAN_MOST
+	table_fit(&s.rows, 0)
 	fence: Fence
 	for &line, index in p.lines[:p.line_count] {
 		start, end := int(line.start), int(line.end)
@@ -561,6 +562,7 @@ sheet_make :: proc "contextless" (s: ^Sheet, p: ^Page, text: string, widths: [Sh
 			end = signs if signs < last && (signs == at || is_blank(text[signs - 1])) else end
 		}
 		if row.shape == .Gap || row.shape == .Rule {
+			table_fit(&s.rows, s.row_count)
 			s.rows[s.row_count] = row
 			s.row_count += 1
 			continue
@@ -575,6 +577,7 @@ sheet_make :: proc "contextless" (s: ^Sheet, p: ^Page, text: string, widths: [Sh
 		for {
 			next := sheet_row_end(s, text, at, end, max(width, 1))
 			row.start, row.end = u32(at), u32(next)
+			table_fit(&s.rows, s.row_count)
 			s.rows[s.row_count] = row
 			s.row_count += 1
 			row.is_first = false
