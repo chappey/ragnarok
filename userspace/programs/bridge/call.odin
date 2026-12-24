@@ -208,6 +208,9 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only :=
 				}
 				folder = bool(f.channel.is_directory)
 			}
+			if type == .Either_New {
+				folder = ipc.fs_call(&f, .Open, below) == .None && bool(f.channel.is_directory)
+			}
 			fits := tool.app_give(&f, below, folder, read_only) if type == .Either else ipc.run_give(&f, below, folder, read_only)
 			return fits || refuse(TOO_LONG)
 		}

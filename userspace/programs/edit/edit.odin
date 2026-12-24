@@ -1,6 +1,6 @@
 /*
-A text editor with the essentials of Helix: select first, then act. It edits one file, in one window,
-and can reach nothing else. Services 8
+A text editor with the essentials of Helix: select first, then act. It edits the files that it was given, each in
+a tab, and can reach nothing else. Services 8
 */
 package edit
 
@@ -18,17 +18,17 @@ Mode :: enum u8 {
 	Select, // moving extends the selection
 	Command, // typing after ':'
 	Search, // typing after '/'
+	Line, // typing the number of a line
+	Open, // typing a path
+	Find, // typing what to replace
+	With, // typing what to put in its place
+	Ask, // whether to replace the match that is selected
 }
 
-g_file: ipc.Files
-g_path: string
-g_path_bytes: [ipc.PATH_BYTES_MOST + 16]u8 // of one that was dropped
 g_mode: Mode
 g_typing: keys.State
 
-// The selection is from the one to the other, with both characters. The cursor is on g_head.
-g_anchor, g_head: int
-g_column: int // where moving up and down wants to be
+g_typed: bool // something, since insert mode began or the cursor moved in it
 g_pending: keys.Key // such as 'g', if the next key completes it
 g_times: int // the number that was typed before a key, or 0
 
@@ -49,15 +49,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if app.g_folder_count == 0 {
 		ipc.exit("It needs a file")
 	}
-	at := 0
-	g_path, _ = ipc.arg_next(&at)
-	g_file = app.g_folders[0].files
-	file_load()
+	tabs_open()
 	for {
 		g_dirty |= settings.follow(&g_typing)
 		for event in ipc.event_pop(&ipc.g_window.events) {
 			handle(event)
 		}
+		disk_follow()
 		if pressed := keys.take_repeat(&g_typing, ipc.now_us()); pressed != 0 {
 			key(pressed)
 		}
@@ -86,10 +84,14 @@ handle :: proc "contextless" (event: ipc.Event) {
 	case .Blur:
 		keys.release(&g_typing)
 		g_dragging = false
-	case .Close:
-		quit(discard = false)
+	case .Close: tabs_close()
 	case .Button:
-		if event.code == 1 {
+		if tab := bar_place(int(event.x), int(event.y)); tab >= 0 && event.down && event.code <= 3 {
+			tab_show(tab)
+			if event.code != 1 { // the wheel or the right one
+				tab_close(discard = false)
+			}
+		} else if event.code == 1 {
 			g_dragging = event.down
 			if event.down {
 				point(event, extend = false)
@@ -102,11 +104,19 @@ handle :: proc "contextless" (event: ipc.Event) {
 	case .Wheel:
 		view_scroll(-3 * int(event.y))
 		g_dirty = true
-	case .Drop: file_drop()
+	case .Drop: files_drop()
 	case .Paste:
 		text := string(ipc.clip_pasted())
-		if g_mode == .Insert {
+		if g_mode in PROMPTS {
+			for i in 0 ..< len(text) {
+				if text[i] >= ' ' && text[i] != 0x7F {
+					prompt_put(text[i])
+				}
+			}
+		} else if g_mode == .Insert {
+			g.group += 1
 			insert(text)
+			g.group += 1
 		} else {
 			paste(text, g_paste_before)
 		}
@@ -116,23 +126,29 @@ handle :: proc "contextless" (event: ipc.Event) {
 }
 
 point :: proc "contextless" (event: ipc.Event, extend: bool) {
-	if g_mode == .Command || g_mode == .Search {
+	if g_mode in PROMPTS || g_mode == .Ask {
 		g_mode = .Normal
 	}
-	g_head = view_place(int(event.x), int(event.y))
+	g_typed = false
+	g.head = view_place(int(event.x), int(event.y))
 	if !extend {
-		g_anchor = g_head
+		g.anchor = g.head
 	}
-	g_column = column_of(g_head)
+	g.column = column_of(g.head)
 	g_dirty = true
 }
 
 key :: proc "contextless" (pressed: keys.Key) {
 	g_dirty = true
 	g_message = ""
+	if control_key(pressed) {
+		return
+	}
 	switch g_mode {
-	case .Insert:           insert_key(pressed)
-	case .Command, .Search: prompt_key(pressed)
+	case .Insert: insert_key(pressed)
+	case .Ask:    ask_key(pressed)
+	case .Command, .Search, .Line, .Open, .Find, .With:
+		prompt_key(pressed)
 	case .Normal, .Select:
 		pending := g_pending
 		g_pending = 0
@@ -153,6 +169,51 @@ key :: proc "contextless" (pressed: keys.Key) {
 	}
 }
 
+// The keys that do the same in every mode.
+control_key :: proc "contextless" (pressed: keys.Key) -> bool {
+	shift := g_typing.modifiers & keys.SHIFT_BITS != 0
+	switch pressed {
+	case keys.CONTROL | keys.TAB: tab_show((g_tab + (g_tab_count - 1 if shift else 1)) % g_tab_count)
+	case keys.CONTROL | 't':
+		if !has_folder() {
+			status_set("Drop a file here, or start the editor with a folder too")
+			return true
+		}
+		prompt_begin(.Open)
+	case keys.CONTROL | 'w': tab_close(discard = false)
+	case keys.CONTROL | 's': save()
+	case keys.CONTROL | 'g': prompt_begin(.Line)
+	case keys.CONTROL | 'h': prompt_begin(.Find)
+	case keys.CONTROL | 'z': undo_key(again = shift)
+	case keys.CONTROL | 'y': undo_key(again = true)
+	case keys.CONTROL | 'v': ipc.clip_request()
+	case keys.CONTROL | '/': comment_change()
+	case keys.CONTROL | 'd':
+		if !shift {
+			return false
+		}
+		lines_repeat()
+	case: return false
+	}
+	return true
+}
+
+// Undo in insert mode stays there.
+undo_key :: proc "contextless" (again: bool) {
+	inserting := g_mode == .Insert
+	from, to: int
+	ok: bool
+	if again {
+		from, to, ok = redo()
+	} else {
+		from, to, ok = undo()
+	}
+	changed(from, to, ok)
+	if inserting {
+		insert_at(to if ok else g.head)
+	}
+}
+
 // A key as often as the number before it says, or until it changes nothing, or takes too long.
 normal_keys :: proc "contextless" (pressed: keys.Key) {
 	times := 1
@@ -162,9 +223,9 @@ normal_keys :: proc "contextless" (pressed: keys.Key) {
 	}
 	end_us := ipc.now_us() + SEARCH_US
 	for _ in 0 ..< times {
-		was := [?]int{g_anchor, g_head, g_count, g_undo_last}
+		was := [?]int{g.anchor, g.head, g.count, g.undo_last}
 		normal_key(pressed)
-		if was == {g_anchor, g_head, g_count, g_undo_last} || ipc.now_us() > end_us {
+		if was == {g.anchor, g.head, g.count, g.undo_last} || ipc.now_us() > end_us {
 			break
 		}
 	}
@@ -174,27 +235,27 @@ normal_keys :: proc "contextless" (pressed: keys.Key) {
 
 // The selection as a range of bytes.
 selected :: proc "contextless" () -> (from, to: int) {
-	return min(g_anchor, g_head), next(max(g_anchor, g_head))
+	return min(g.anchor, g.head), next(max(g.anchor, g.head))
 }
 
 // Puts the cursor there. The selection is that one character, unless moving extends it.
 move :: proc "contextless" (to: int, column := true) {
-	g_head = whole(clamp(to, 0, g_count))
+	g.head = whole(clamp(to, 0, g.count))
 	if g_mode != .Select {
-		g_anchor = g_head
+		g.anchor = g.head
 	}
 	if column {
-		g_column = column_of(g_head)
+		g.column = column_of(g.head)
 	}
 }
 
 select :: proc "contextless" (from, to: int) { // up to but without `to`
-	g_anchor, g_head = whole(from), whole(max(previous(to), from))
-	g_column = column_of(g_head)
+	g.anchor, g.head = whole(from), whole(max(previous(to), from))
+	g.column = column_of(g.head)
 }
 
 move_lines :: proc "contextless" (lines: int) {
-	move(column_find(line_move(g_head, lines), g_column), column = false)
+	move(column_find(line_move(g.head, lines), g.column), column = false)
 }
 
 Class :: enum u8 {
@@ -206,6 +267,10 @@ Class :: enum u8 {
 
 class :: proc "contextless" (at: int) -> Class {
 	c, _ := character(at)
+	return class_of(c)
+}
+
+class_of :: proc "contextless" (c: rune) -> Class {
 	switch c {
 	case '\n', 0:                                     return .Line
 	case ' ', '\t', '\r':                             return .Space
@@ -217,7 +282,7 @@ class :: proc "contextless" (at: int) -> Class {
 // Selects as Helix does: from the cursor, or from the next character if a word ends there, to just
 // before the next word, or to the end of this one.
 word_next :: proc "contextless" (to_end: bool) {
-	from := g_head
+	from := g.head
 	ends :: proc "contextless" (at: int, to_end: bool) -> bool {
 		a, b := class(at), class(next(at))
 		return a != b && (a != .Space && a != .Line if to_end else b != .Space)
@@ -225,11 +290,11 @@ word_next :: proc "contextless" (to_end: bool) {
 	if ends(from, to_end) {
 		from = next(from)
 	}
-	for from < g_count && class(from) == .Line {
+	for from < g.count && class(from) == .Line {
 		from = next(from)
 	}
 	at := from
-	for at < g_count && !ends(at, to_end) {
+	for at < g.count && !ends(at, to_end) {
 		at = next(at)
 	}
 	word_select(from, at)
@@ -240,7 +305,7 @@ word_previous :: proc "contextless" () {
 		a, b := class(previous(at)), class(at)
 		return at == 0 || (a != b && b != .Space && b != .Line)
 	}
-	from := g_head
+	from := g.head
 	if starts(from) {
 		from = previous(from)
 	}
@@ -256,19 +321,19 @@ word_previous :: proc "contextless" () {
 
 word_select :: proc "contextless" (from, at: int) {
 	if g_mode != .Select {
-		g_anchor = min(from, g_count)
+		g.anchor = min(from, g.count)
 	}
-	g_head = min(at, g_count)
-	g_column = column_of(g_head)
+	g.head = min(at, g.count)
+	g.column = column_of(g.head)
 }
 
 // Whole lines; one more if it is whole lines already.
 select_lines :: proc "contextless" () {
 	from, to := selected()
 	start := line_start(from)
-	end := min(line_end(max(previous(to), from)) + 1, g_count)
+	end := min(line_end(max(previous(to), from)) + 1, g.count)
 	if from == start && to == end {
-		end = min(line_end(end) + 1, g_count)
+		end = min(line_end(end) + 1, g.count)
 	}
 	select(start, end)
 }
@@ -278,20 +343,20 @@ select_lines :: proc "contextless" () {
 normal_key :: proc "contextless" (pressed: keys.Key) {
 	from, to := selected()
 	switch pressed {
-	case 'h', keys.LEFT:     move(previous(g_head))
-	case 'l', keys.RIGHT:    move(next(g_head))
+	case 'h', keys.LEFT:     move(previous(g.head))
+	case 'l', keys.RIGHT:    move(next(g.head))
 	case 'j', keys.DOWN:     move_lines(max(g_times, 1))
 	case 'k', keys.UP:       move_lines(-max(g_times, 1))
 	case keys.CONTROL | 'd': move_lines(view_rows() / 2)
 	case keys.CONTROL | 'u': move_lines(-view_rows() / 2)
-	case keys.HOME:          move(line_start(g_head))
-	case keys.END:           move(line_last(g_head))
+	case keys.HOME:          move(line_start(g.head))
+	case keys.END:           move(line_last(g.head))
 	case 'w':                word_next(to_end = false)
 	case 'e':                word_next(to_end = true)
 	case 'b':                word_previous()
 	case 'x':                select_lines()
-	case '%':                select(0, g_count)
-	case ';':                g_anchor = g_head
+	case '%':                select(0, g.count)
+	case ';':                g.anchor = g.head
 	case 'g', 'Z', ' ', 'f', 't', 'F', 'T':
 		g_pending = pressed
 	case 'G':
@@ -304,15 +369,15 @@ normal_key :: proc "contextless" (pressed: keys.Key) {
 	case keys.ESCAPE:     g_mode, g_marking = .Normal, false
 	case 'i':             insert_at(from)
 	case 'a':             insert_at(to)
-	case 'I':             insert_at(text_start(g_head))
-	case 'A':             insert_at(line_end(g_head))
+	case 'I':             insert_at(text_start(g.head))
+	case 'A':             insert_at(line_end(g.head))
 	case 'o':
-		g_group += 1
-		line_open(line_end(g_head), g_head)
+		g.group += 1
+		line_open(line_end(g.head), g.head)
 	case 'O':
-		g_group += 1
-		start := line_start(g_head)
-		indent := text_start(g_head) - start
+		g.group += 1
+		start := line_start(g.head)
+		indent := text_start(g.head) - start
 		if replace(start, start, "\n") {
 			g_mode = .Insert
 			indent_copy(start, start + 1, indent)
@@ -323,14 +388,14 @@ normal_key :: proc "contextless" (pressed: keys.Key) {
 		g_mode = .Normal
 	case 'd':
 		yank(from, to)
-		g_group += 1
+		g.group += 1
 		replace(from, to, "")
 		g_mode = .Normal
 		move(from)
 	case 'c':
 		yank(from, to)
-		g_group += 1
-		if from == line_start(from) && to > from && g_text[to - 1] == '\n' {
+		g.group += 1
+		if from == line_start(from) && to > from && g.text[to - 1] == '\n' {
 			to -= 1 // whole lines stay a line
 		}
 		replace(from, to, "")
@@ -342,9 +407,7 @@ normal_key :: proc "contextless" (pressed: keys.Key) {
 	case 'U': changed(redo())
 	case 'n': search(forward = true)
 	case 'N': search(forward = false)
-	case '/', ':':
-		g_mode = .Search if pressed == '/' else .Command
-		g_prompt_count = 0
+	case '/', ':': prompt_begin(.Search if pressed == '/' else .Command)
 	}
 }
 
@@ -354,10 +417,10 @@ paste :: proc "contextless" (text: string, before: bool) {
 	at := from if before else to
 	whole := len(text) > 0 && text[len(text) - 1] == '\n'
 	if whole {
-		at = line_start(from) if before else min(line_end(max(previous(to), from)) + 1, g_count)
+		at = line_start(from) if before else min(line_end(max(previous(to), from)) + 1, g.count)
 	}
-	g_group += 1
-	if whole && at == g_count && at > 0 && g_text[at - 1] != '\n' && replace(at, at, "\n") {
+	g.group += 1
+	if whole && at == g.count && at > 0 && g.text[at - 1] != '\n' && replace(at, at, "\n") {
 		at += 1
 	}
 	g_mode = .Normal
@@ -370,9 +433,9 @@ close_key :: proc "contextless" (pressed: keys.Key) {
 	switch pressed {
 	case 'Z':
 		if save() {
-			quit(discard = false)
+			tab_close(discard = false)
 		}
-	case 'Q': quit(discard = true)
+	case 'Q': tab_close(discard = true)
 	}
 }
 
@@ -381,7 +444,7 @@ space_key :: proc "contextless" (pressed: keys.Key) {
 	switch pressed {
 	case 'y':
 		from, to := selected()
-		ipc.clip_copy(g_text[from:to])
+		ipc.clip_copy(g.text[from:to])
 		status_set("Copied")
 		g_mode = .Normal
 	case 'p', 'P':
@@ -393,10 +456,10 @@ space_key :: proc "contextless" (pressed: keys.Key) {
 goto_key :: proc "contextless" (pressed: keys.Key) {
 	switch pressed {
 	case 'g': move(line_move(0, g_times - 1))
-	case 'e': move(line_start(max(g_count - 1, 0)))
-	case 'h': move(line_start(g_head))
-	case 'l': move(line_last(g_head))
-	case 's': move(text_start(g_head))
+	case 'e': move(line_start(max(g.count - 1, 0)))
+	case 'h': move(line_start(g.head))
+	case 'l': move(line_last(g.head))
+	case 's': move(text_start(g.head))
 	}
 }
 
@@ -417,7 +480,7 @@ text_start :: proc "contextless" (at: int) -> int {
 }
 
 yank :: proc "contextless" (from, to: int) {
-	g_yanked_count = copy(g_yanked[:], g_text[from:to])
+	g_yanked_count = copy(g_yanked[:], g.text[from:to])
 }
 
 changed :: proc "contextless" (from, to: int, ok: bool) {
@@ -432,8 +495,8 @@ changed :: proc "contextless" (from, to: int, ok: bool) {
 // -- Insert mode --
 
 insert_at :: proc "contextless" (at: int) {
-	g_mode = .Insert
-	g_group += 1
+	g_mode, g_typed = .Insert, false
+	g.group += 1
 	move(at)
 }
 
@@ -445,12 +508,12 @@ line_open :: proc "contextless" (at, like: int) {
 	for last > start && class(last) == .Space {
 		last -= 1
 	}
-	opened := last >= start && ipc.has("([{", g_text[last]) && (at == g_count || !ipc.has(")]}", g_text[at]))
+	opened := last >= start && ipc.has("([{", g.text[last]) && (at == g.count || !ipc.has(")]}", g.text[at]))
 	if replace(at, at, "\n") {
 		g_mode = .Insert
 		indent_copy(at + 1, start, indent)
 		if opened {
-			insert("    " if indent > 0 && g_text[start] == ' ' else "\t")
+			insert("    " if indent > 0 && g.text[start] == ' ' else "\t")
 		}
 	}
 }
@@ -458,15 +521,15 @@ line_open :: proc "contextless" (at, like: int) {
 // The closing bracket before the cursor, if it is the first in its line, goes below the start of the line
 // with the opening one.
 bracket_align :: proc "contextless" () {
-	at := g_head - 1
+	at := g.head - 1
 	start, other := line_start(at), bracket_find(at)
 	if other < 0 || other >= start || text_start(at) != at {
 		return
 	}
 	like := line_start(other)
 	indent: [64]u8
-	n := copy(indent[:], g_text[like:text_start(other)])
-	if string(indent[:n]) != string(g_text[start:at]) && replace(start, at, string(indent[:n])) {
+	n := copy(indent[:], g.text[like:text_start(other)])
+	if string(indent[:n]) != string(g.text[start:at]) && replace(start, at, string(indent[:n])) {
 		move(start + n + 1)
 	}
 }
@@ -474,42 +537,48 @@ bracket_align :: proc "contextless" () {
 // Copies `count` bytes at `from` to `to`, and goes behind them.
 indent_copy :: proc "contextless" (to, from, count: int) {
 	indent: [64]u8
-	n := copy(indent[:], g_text[from:][:count])
+	n := copy(indent[:], g.text[from:][:count])
 	replace(to, to, string(indent[:n]))
 	move(to + n)
 }
 
 // Puts text before the cursor.
 insert :: proc "contextless" (text: string) {
-	if replace(g_head, g_head, text) {
-		move(g_head + len(text))
+	if replace(g.head, g.head, text) {
+		move(g.head + len(text))
 	}
 }
 
 insert_key :: proc "contextless" (pressed: keys.Key) {
-	g_anchor = g_head // the mouse may have selected something
+	g.anchor = g.head // the mouse may have selected something
 	switch pressed {
 	case keys.ESCAPE:
 		g_mode = .Normal
 		return
-	case keys.LEFT:  insert_at(previous(g_head))
-	case keys.RIGHT: insert_at(next(g_head))
-	case keys.HOME:  insert_at(line_start(g_head))
-	case keys.END:   insert_at(line_end(g_head))
+	case keys.LEFT:  insert_at(previous(g.head))
+	case keys.RIGHT: insert_at(next(g.head))
+	case keys.HOME:  insert_at(line_start(g.head))
+	case keys.END:   insert_at(line_end(g.head))
 	case keys.DOWN, keys.UP:
-		g_group += 1
+		g.group += 1
+		g_typed = false
 		move_lines(1 if pressed == keys.DOWN else -1)
 	case keys.BACKSPACE:
-		before := previous(g_head)
-		replace(before, g_head, "")
+		before := previous(g.head)
+		replace(before, g.head, "")
 		move(before)
 	case keys.DELETE:
-		replace(g_head, next(g_head), "")
-		move(g_head)
+		replace(g.head, next(g.head), "")
+		move(g.head)
 	case '\n':
-		line_open(g_head, g_head)
+		g.group += 1 if g_typed else 0
+		line_open(g.head, g.head)
 	case '\t', ' ' ..= '~':
 		character := u8(pressed)
+		if g_typed && class_of(rune(character)) == .Word && class(previous(g.head)) != .Word {
+			g.group += 1 // each word is undone by itself
+		}
+		g_typed = true
 		insert(string(([^]u8)(&character)[:1]))
 		if pressed == ')' || pressed == ']' || pressed == '}' {
 			bracket_align()
@@ -517,10 +586,27 @@ insert_key :: proc "contextless" (pressed: keys.Key) {
 	}
 }
 
-// -- The last line: commands and what to search for --
+// -- The last line: commands, and what else is typed there --
+
+PROMPTS :: bit_set[Mode]{.Command, .Search, .Line, .Open, .Find, .With}
+
+prompt_begin :: proc "contextless" (mode: Mode) {
+	g_mode, g_prompt_count = mode, 0
+	if mode == .Find { // most often it is what was looked for just now
+		g_prompt_count = copy(g_prompt[:], g_search[:g_search_count])
+		pattern_set(string(g_prompt[:g_prompt_count]))
+	}
+}
+
+prompt_put :: proc "contextless" (byte: u8) {
+	if g_prompt_count < len(g_prompt) {
+		g_prompt[g_prompt_count] = byte
+		g_prompt_count += 1
+	}
+}
 
 prompt_key :: proc "contextless" (pressed: keys.Key) {
-	defer if g_mode == .Search { // what it matches so far is marked at once
+	defer if g_mode == .Search || g_mode == .Find { // what it matches so far is marked at once
 		pattern_set(string(g_prompt[:g_prompt_count]))
 	}
 	switch pressed {
@@ -532,9 +618,20 @@ prompt_key :: proc "contextless" (pressed: keys.Key) {
 		}
 		g_prompt_count = max(g_prompt_count - 1, 0)
 	case '\n':
-		was := g_mode
+		was, text := g_mode, string(g_prompt[:g_prompt_count])
 		g_mode = .Normal
-		if was == .Search {
+		#partial switch was {
+		case .Line:
+			if text != "" {
+				line_go(text)
+			}
+		case .Open:
+			if text != "" {
+				path_open(text)
+			}
+		case .Find: find_take(text)
+		case .With: with_take(text)
+		case .Search:
 			if g_prompt_count == 0 { // the last one again
 				g_marking = false
 			} else if error := pattern_set(string(g_prompt[:g_prompt_count])); error != .None {
@@ -544,125 +641,61 @@ prompt_key :: proc "contextless" (pressed: keys.Key) {
 				g_search_count = copy(g_search[:], g_prompt[:g_prompt_count])
 			}
 			search(forward = true)
-		} else {
-			command(string(g_prompt[:g_prompt_count]))
+		case: command(text)
 		}
-	case ' ' ..= '~':
-		if g_prompt_count < len(g_prompt) {
-			g_prompt[g_prompt_count] = u8(pressed)
-			g_prompt_count += 1
-		}
+	case ' ' ..= '~': prompt_put(u8(pressed))
 	}
 }
 
 command :: proc "contextless" (text: string) {
+	if len(text) > 2 && text[1] == ' ' {
+		switch text[0] {
+		case 'o':
+			path_open(text[2:])
+			return
+		case 'w':
+			save_as(text[2:])
+			return
+		}
+	}
 	switch text {
 	case "":        return
 	case "w":       save()
-	case "q":       quit(discard = false)
-	case "q!":      quit(discard = true)
-	case "wq", "x":
-		if save() {
-			quit(discard = false)
-		}
-	case:
-		line, ok := fmt.parse_u64(text)
-		if !ok {
-			status_set("There is no such command")
-			return
-		}
-		move(line_move(0, int(min(line, TEXT_MOST)) - 1))
-	}
-}
-
-// Edits what was dropped instead, if nothing is lost by that.
-file_drop :: proc "contextless" () {
-	app.messages_read()
-	defer app.dropped_forget()
-	g_dirty = true
-	if app.g_dropped_count == 0 {
-		return
-	}
-	if g_modified {
-		status_set("There are changes: ':w' saves them, then drop it again")
-		return
-	}
-	f := &app.g_dropped[0]
-	if error := ipc.fs_call(&f.files, .Open); error != .None {
-		status_set(ipc.fs_error_text(error))
-		return
-	}
-	if f.channel.is_directory || f.channel.size > TEXT_MOST {
-		status_set("That is a folder" if f.channel.is_directory else "The file is larger than 4 MiB")
-		return
-	}
-	for &other in app.g_dropped[1:app.g_dropped_count] {
-		ipc.files_leave(&other)
-	}
-	app.g_dropped_count = 1
-	app.dropped_take()
-	g_file = app.g_folders[0].files
-	g_path = app.folder_path(&app.g_folders[0], g_path_bytes[:])
-	known_forget(0)
-	g_count, g_head, g_anchor, g_column, g_top = 0, 0, 0, 0, 0
-	g_mode, g_pending, g_times, g_dragging, g_line = .Normal, 0, 0, false, {}
-	g_undo_end, g_undo_next = 0, 0
-	g_message = ""
-	file_load()
-}
-
-file_load :: proc "contextless" () {
-	text_open()
-	language_set(g_path)
-	error := ipc.fs_call(&g_file, .Open)
-	size := int(min(g_file.channel.size, TEXT_MOST + 1))
-	#partial switch error {
-	case .Not_Found: status_set("A new file")
-	case .None:
-		if g_file.channel.is_directory {
-			ipc.exit("That is a folder")
-		}
-		if size > TEXT_MOST {
-			ipc.exit("The file is larger than 4 MiB")
-		}
-		if g_count, _ = ipc.fs_load(&g_file, g_text[:size]); g_count < size {
-			ipc.exit(ipc.fs_error_text(.Broken))
-		}
-	case:
-		ipc.exit(ipc.fs_error_text(error))
-	}
-}
-
-// The file on the disk stays as it was until the new one is complete.
-save :: proc "contextless" () -> bool {
-	error := ipc.fs_call(&g_file, .Create)
-	if error == .None {
-		for at := 0; error == .None; {
-			c := g_file.channel
-			count := copy(c.data.bytes[:], g_text[at:g_count])
-			c.count = u32(count)
-			error = ipc.fs_call(&g_file, .Write)
-			at += count
-			if count < ipc.FILE_BYTES {
-				break
+	case "w!":      save(force = true)
+	case "wa":
+		was := g_tab
+		for i in 0 ..< g_tab_count {
+			tab_show(i)
+			if is_unsaved(g) && !save() {
+				return // to see which it was
 			}
 		}
-		end := ipc.fs_call(&g_file, .Keep if error == .None else .Forget)
-		error = end if error == .None else error
+		tab_show(was)
+		status_set("Saved all")
+	case "e!":
+		if g.slot == nil {
+			return
+		}
+		if trouble := disk_read(); trouble != "" {
+			status_set(trouble)
+		}
+	case "q":       tab_close(discard = false)
+	case "q!":      tab_close(discard = true)
+	case "qa":      tabs_close()
+	case "qa!":     ipc.exit()
+	case "wq", "x":
+		if save() {
+			tab_close(discard = false)
+		}
+	case: line_go(text)
 	}
-	if error != .None {
-		status_set(ipc.fs_error_text(error))
-		return false
-	}
-	status_set("Saved")
-	g_modified = false
-	return true
 }
 
-quit :: proc "contextless" (discard: bool) {
-	if g_modified && !discard {
-		status_set("There are changes: ':w' saves them, ':q!' drops them")
+line_go :: proc "contextless" (text: string) {
+	line, ok := fmt.parse_u64(text)
+	if !ok {
+		status_set("That is no number, and no command")
 		return
 	}
-	ipc.exit()
+	move(line_move(0, int(min(line, TEXT_MOST)) - 1))
 }

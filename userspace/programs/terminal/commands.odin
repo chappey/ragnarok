@@ -150,6 +150,9 @@ run_path :: proc "contextless" (word: string, type := tool.Type.Path, read_only 
 		folder = bool(c.is_directory)
 	}
 	f, path := files_of(&p)
+	if type == .Either_New {
+		folder = f != nil && ipc.fs_call(f, .Open, path) == .None && bool(f.channel.is_directory)
+	}
 	fits := f != nil && (tool.app_give(f, path, folder, read_only) if type == .Either else ipc.run_give(f, path, folder, read_only))
 	return fits || (f != nil && error_write("That is too long\n"))
 }
@@ -185,7 +188,8 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	}
 	ipc.run_begin(grants)
 	ipc.run_add(app.name)
-	for arg, i in app.args {
+	for i in 0 ..< max(len(app.args), len(args)) {
+		arg := app.args[min(i, len(app.args) - 1)] // the last one may come more than once
 		if arg.type == .Page && (i >= len(args) || tool.is_address(args[i])) {
 			if i < len(args) && !word_add(args[i]) {
 				return

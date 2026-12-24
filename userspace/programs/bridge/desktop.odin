@@ -82,8 +82,15 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		}
 		ipc.run_begin(grants)
 		ipc.run_add(name)
-		for arg in app.args {
+		for i := 0; ; i += 1 {
+			if i >= len(app.args) && (len(app.args) == 0 || app.args[len(app.args) - 1].count < .Some) {
+				break
+			}
+			arg := app.args[min(i, len(app.args) - 1)] // the last one may come more than once
 			_, path, there := json.next(&each)
+			if !there && i >= len(app.args) {
+				break
+			}
 			if arg.type == .Page { // an address is only a word
 				word: [ipc.PATH_BYTES_MOST]u8
 				text, is_text := json.text_read(path, word[:])

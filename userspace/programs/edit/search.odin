@@ -40,7 +40,7 @@ search :: proc "contextless" (forward: bool) {
 		return
 	}
 	from, _ := selected()
-	from = min(from, g_count)
+	from = min(from, g.count)
 	first, end_us := line_start(from), ipc.now_us() + SEARCH_US
 	line, wrapped := first, false
 	for ipc.now_us() < end_us {
@@ -50,7 +50,7 @@ search :: proc "contextless" (forward: bool) {
 		if forward {
 			at, to, ok = match_next(line, end, next(from) if line == first && !wrapped else line)
 		} else {
-			at, to, ok = match_last(line, end, from if line == first && !wrapped else g_count + 1, end_us)
+			at, to, ok = match_last(line, end, from if line == first && !wrapped else g.count + 1, end_us)
 		}
 		if ipc.now_us() >= end_us {
 			break
@@ -65,10 +65,10 @@ search :: proc "contextless" (forward: bool) {
 			return
 		}
 		switch {
-		case forward && end < g_count: line = end + 1
+		case forward && end < g.count: line = end + 1
 		case forward:                  line, wrapped = 0, true
 		case line > 0:                 line = line_start(line - 1)
-		case:                          line, wrapped = line_start(g_count), true
+		case:                          line, wrapped = line_start(g.count), true
 		}
 	}
 	status_set("That takes too long")
@@ -76,13 +76,13 @@ search :: proc "contextless" (forward: bool) {
 
 // The first match in a line that begins at `from` or later.
 match_next :: proc "contextless" (line, end, from: int) -> (at, to: int, ok: bool) {
-	found := pattern.find(&g_pattern, &g_machine, g_text[line:end], from - line) or_return
+	found := pattern.find(&g_pattern, &g_machine, g.text[line:end], from - line) or_return
 	return line + int(found[0]), line + int(found[1]), true
 }
 
 // The last one that begins before `limit`.
 match_last :: proc "contextless" (line, end, limit: int, end_us: u64) -> (at, to: int, ok: bool) {
-	text := g_text[line:end]
+	text := g.text[line:end]
 	for from := 0; ipc.now_us() < end_us; {
 		match := pattern.find(&g_pattern, &g_machine, text, from) or_break
 		if line + int(match[0]) >= limit {
@@ -128,26 +128,26 @@ character_select :: proc "contextless" (how, key: keys.Key, times: int) {
 		return
 	}
 	wanted := u8(key)
-	start, end := line_start(g_head), line_end(g_head)
+	start, end := line_start(g.head), line_end(g.head)
 	till := how == 't' || how == 'T'
 	left := max(times, 1)
-	at := g_head
+	at := g.head
 	if how == 'f' || how == 't' {
-		if till && next(at) < end && g_text[next(at)] == wanted { // it is there already, so go on
+		if till && next(at) < end && g.text[next(at)] == wanted { // it is there already, so go on
 			at = next(at)
 		}
 		for left > 0 && next(at) < end {
 			at = next(at)
-			left -= 1 if g_text[at] == wanted else 0
+			left -= 1 if g.text[at] == wanted else 0
 		}
 		at = previous(at) if till else at
 	} else {
-		if till && at > start && g_text[previous(at)] == wanted {
+		if till && at > start && g.text[previous(at)] == wanted {
 			at = previous(at)
 		}
 		for left > 0 && at > start {
 			at = previous(at)
-			left -= 1 if g_text[at] == wanted else 0
+			left -= 1 if g.text[at] == wanted else 0
 		}
 		at = next(at) if till else at
 	}
@@ -155,24 +155,24 @@ character_select :: proc "contextless" (how, key: keys.Key, times: int) {
 		status_set("Not in this line")
 		return
 	}
-	word_select(g_head, at)
+	word_select(g.head, at)
 }
 
 // The place of the bracket that belongs to the one at a place, or -1. It knows nothing of strings and
 // comments.
 bracket_find :: proc "contextless" (at: int) -> int {
-	if at < 0 || at >= g_count {
+	if at < 0 || at >= g.count {
 		return -1
 	}
 	brackets := "()[]{}"
 	for i in 0 ..< len(brackets) {
-		if g_text[at] != brackets[i] {
+		if g.text[at] != brackets[i] {
 			continue
 		}
 		step := 1 if i % 2 == 0 else -1
 		depth := 0
-		for other := at; other >= 0 && other < g_count && abs(other - at) < BRACKET_BYTES; other += step {
-			switch g_text[other] {
+		for other := at; other >= 0 && other < g.count && abs(other - at) < BRACKET_BYTES; other += step {
+			switch g.text[other] {
 			case brackets[i]:     depth += 1
 			case brackets[i ~ 1]: depth -= 1
 			}

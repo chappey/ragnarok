@@ -127,18 +127,20 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 ## 8 Text Editor: `userspace/programs/edit`
 
-- **8.1 Scope:** `edit <path>` opens files up to 4 MiB.
-- **8.2 Confinement:** Receives a filesystem connection restricted to that single file.
+- **8.1 Scope:** `edit <path...>` opens up to 8 files of up to 4 MiB, each in a tab.
+- **8.2 Confinement:** Receives a filesystem connection for each file, restricted to it. A folder can be given too, and only below that can `Ctrl+T` open more. A file that is dropped on the window comes with a connection of its own, and gets a tab.
 - **8.3 Modal editing:** Helix-inspired select-then-act: `h j k l`, `w b e`, `x`, `%`, `;`, `v`, `gg ge gh gl gs`, `G`, `f t F T`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, `Ctrl+U`/`Ctrl+D`, numeric counts (`10G`), and `Space` + `y`/`p`/`P` for system clipboard.
-- **8.4 Commands:** `:w`, `:q`, `:q!`, `:wq`, `:<line>`, `ZZ`, `ZQ`. Window close maps to `:q` (refuses unsaved buffers).
-- **8.5 Mouse:** Click to place cursor, drag to select, wheel to scroll.
-- **8.6 Internals:** Relative line numbers; block/bar/underline cursor by mode. Plain flat byte buffer moved on edit, with an 8 MiB ring undo log (wraps on overflow, dropping oldest history). Status row shows mode, path, `[+]`, messages, pending keys, and line/column.
+- **8.4 Commands:** `:w`, `:w!`, `:wa`, `:w <path>` (for a text without a file), `:o <path>`, `:e!`, `:q`, `:q!`, `:wq`, `:qa`, `:qa!`, `:<line>`, `ZZ`, `ZQ`. `:q` closes a tab, and the editor with the last one. Closing the window is `:qa`, which refuses while any tab has changes.
+- **8.5 Mouse:** Click to place cursor, drag to select, wheel to scroll; click a tab to show it, or with the wheel or the right button to close it.
+- **8.6 Internals:** Relative line numbers; block/bar/underline cursor by mode. A plain flat byte buffer, moved on edit, with an undo log of up to 8 MiB (which forgets all when it is full). Both grow as needed, to 72 MiB for all tabs together. Status row shows mode, path, `[+]`, messages, pending keys, and line/column.
 - **8.7 Binary safety:** Opens arbitrary byte sequences losslessly, displaying invalid UTF-8 bytes as individual placeholders.
 - **8.8 Search:** `/` runs `lib:pattern` smart-case (case-insensitive unless uppercase appears), highlighting matches live per line. A search gives up after 1 second, checked between matches and lines.
 - **8.9 Brackets and indentation:** Highlights matching bracket; auto-indents after opening brackets and dedents leading closing brackets (purely lexical, unaware of strings/comments).
-- **8.10 Syntax highlighting:** `.odin` and `.md` only, checkpointing lexer state every 4 KiB into a fixed table (scanning up to 4 KiB per line).
-- **8.11 Left out:** Multiple cursors, additional language grammars, and non-US keyboard input.
-
+- **8.10 Syntax highlighting:** By the ending of the name: Odin, Markdown, Typst, shell scripts (70), JSON, INI (38), CSS, and HTML, SVG, and XML, with the CSS in a `<style>`. It takes a text apart into words, strings, and comments, and understands nothing. Checkpoints lexer state every 4 KiB into a fixed table (scanning up to 4 KiB per line).
+- **8.11 Left out:** Multiple cursors, colors for the script in a page, and non-US keyboard input.
+- **8.12 Keys in every mode:** `Ctrl+T` open, `Ctrl+W` close, `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Y` or `Ctrl+Shift+Z` redo, `Ctrl+G` go to a line, `Ctrl+H` replace, `Ctrl+/` make the selected lines comments or no comments, `Ctrl+Shift+D` repeat them below, `Ctrl+V` paste. Undo takes back a word of what was typed at a time. *(`Ctrl+D` alone stays half a page down, as in Helix.)*
+- **8.13 Replacing:** `Ctrl+H` asks for a pattern (16) and for what takes its place, in which `&` is the match and `\1` to `\9` are its groups, as in `sed`. Then it goes from match to match, beginning at the cursor and once around: `y` replaces, `n` does not, `a` replaces all that are left in one edit, and `Escape` ends it. One undo takes all of it back.
+- **8.14 Files that others change:** The editor is told (6), and a text without changes of its own follows the file at once. Only the part that differs is edited, so the cursor stays where it was, and undo brings back what was there. If there are changes on both sides nothing happens to either: the status row says so, `:w` refuses, `:w!` overwrites the file, and `:e!` reads it. A file that is gone leaves its text, which counts as unsaved.
 ## 9 Terminal: `terminal`
 
 - **9.1 Modes:** Each terminal window is a separate process; one headless instance serves COM1 serial for screenless operation.

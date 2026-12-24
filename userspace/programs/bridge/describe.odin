@@ -150,6 +150,7 @@ g_types := [tool.Type]string {
 	.Path          = "path",
 	.Folder        = "folder",
 	.Either        = "file or folder",
+	.Either_New    = "file or folder",
 	.Output        = "path of a file to write",
 	.Output_Folder = "folder to write to",
 	.Page          = "path of a file, or the address of a page",

@@ -10,45 +10,98 @@ everything that reads it stays simple. Every edit goes through replace, which re
 */
 
 TEXT_MOST :: 4 * 1024 * 1024 // our choice
-UNDO_MOST :: 2 * TEXT_MOST // our choice: the largest edit always fits
+UNDO_MOST :: 2 * TEXT_MOST + 4096 // our choice: the largest edit always fits
+ROOM_LEAST :: 64 * 1024 // our choice: of a text, and of its undo log
+HELD_MOST :: 72 * 1024 * 1024 // our choice: all texts and logs together, of the 128 MiB that a task has
 
-g_text: [^]u8
-g_count: int
-g_modified: bool
-g_line: struct { // a place whose line number is known; the next one asked for is usually near
-	at, number: int,
-}
+g_held: int // bytes
 
-// An edit: `removed` bytes at `at` gave way to `inserted` others. Both follow it in g_undo.
+// An edit: `removed` bytes at `at` gave way to `inserted` others. Both follow it in g.undo.
 Edit :: struct {
 	at, removed, inserted: int,
 	group:                 int, // edits that are undone together
 	before:                int, // where the edit before it starts, or -1
 }
 
-g_undo: [UNDO_MOST]u8
-g_undo_end: int
-g_undo_last: int // the edit that undo takes back, or -1
-g_undo_next: int // the one that redo does again, if it is before the end
-g_group: int
-
 // Begins with an empty text.
 text_open :: proc "contextless" () {
-	if g_text == nil {
-		g_text = ipc.memory_new(TEXT_MOST)
+	text_grow(0)
+	g.undo_last = -1
+}
+
+text_close :: proc "contextless" () {
+	if g.text != nil {
+		ipc.memory_free(g.text, g.room)
 	}
-	g_undo_last = -1
+	if g.undo != nil {
+		ipc.memory_free(raw_data(g.undo), len(g.undo))
+	}
+	g_held -= g.room + len(g.undo)
+	g.text, g.room, g.undo = nil, 0, nil
+}
+
+// How large something becomes that has to hold `bytes`: twice what it was, so that this is seldom. 0: that is too much.
+@(private="file")
+grown :: proc "contextless" (was, bytes, most: int) -> int {
+	for size in ([2]int{min(max(was * 2, bytes, ROOM_LEAST), most), bytes}) {
+		if size >= bytes && size <= most && g_held - was + size <= HELD_MOST {
+			return size
+		}
+	}
+	return 0
+}
+
+@(private="file")
+text_grow :: proc "contextless" (bytes: int) -> bool {
+	if g.text != nil && bytes <= g.room {
+		return true
+	}
+	size := grown(g.room, bytes, TEXT_MOST)
+	if size == 0 {
+		return false
+	}
+	text := ipc.memory_new(size)
+	if g.text != nil {
+		intrinsics.mem_copy_non_overlapping(text, g.text, g.count)
+		ipc.memory_free(g.text, g.room)
+	}
+	g_held += size - g.room
+	g.text, g.room = text, size
+	return true
+}
+
+@(private="file")
+undo_grow :: proc "contextless" (bytes: int) -> bool {
+	if bytes <= len(g.undo) {
+		return true
+	}
+	size := grown(len(g.undo), bytes, UNDO_MOST)
+	if size == 0 {
+		return false
+	}
+	log := ipc.memory_new(size)[:size]
+	copy(log, g.undo[:min(g.undo_end, len(g.undo))])
+	if g.undo != nil {
+		ipc.memory_free(raw_data(g.undo), len(g.undo))
+	}
+	g_held += size - len(g.undo)
+	g.undo = log
+	return true
 }
 
 // Puts `with` in place of the bytes from `from` to `to`. False if there is no room for it. `with`
 // must not be a part of the text.
 replace :: proc "contextless" (from, to: int, with: string) -> bool {
-	if g_count - (to - from) + len(with) > TEXT_MOST {
+	if g.count - (to - from) + len(with) > TEXT_MOST {
 		status_set("The text would be larger than 4 MiB")
 		return false
 	}
 	if from == to && len(with) == 0 {
 		return true
+	}
+	if !text_grow(g.count - (to - from) + len(with)) {
+		status_set("There is no room: close another file first")
+		return false
 	}
 	remember(from, to, with)
 	apply(from, to, with)
@@ -59,74 +112,74 @@ replace :: proc "contextless" (from, to: int, with: string) -> bool {
 apply :: proc "contextless" (from, to: int, with: string) {
 	line_number(from) // what is before this place stays as it is
 	known_forget(from)
-	intrinsics.mem_copy(&g_text[from + len(with)], &g_text[to], g_count - to)
-	copy(g_text[from:][:len(with)], with)
-	g_count += len(with) - (to - from)
-	g_modified = true
-	g_top = min(g_top, g_count) // the mouse may ask what is there before it is drawn again
+	intrinsics.mem_copy(&g.text[from + len(with)], &g.text[to], g.count - to)
+	copy(g.text[from:][:len(with)], with)
+	g.count += len(with) - (to - from)
+	g.modified = true
+	g.top = min(g.top, g.count) // the mouse may ask what is there before it is drawn again
 }
 
 @(private="file")
 edit_at :: proc "contextless" (at: int) -> Edit {
-	return intrinsics.unaligned_load((^Edit)(&g_undo[at]))
+	return intrinsics.unaligned_load((^Edit)(&g.undo[at]))
 }
 
 @(private="file")
 remember :: proc "contextless" (from, to: int, with: string) {
-	g_undo_end = g_undo_next // what was undone cannot be done again now
-	if g_undo_last >= 0 { // typing adds to one edit
-		e := edit_at(g_undo_last)
-		if e.group == g_group && from == to && from == e.at + e.inserted && g_undo_end + len(with) <= UNDO_MOST {
+	g.undo_end = g.undo_next // what was undone cannot be done again now
+	if g.undo_last >= 0 { // typing adds to one edit
+		e := edit_at(g.undo_last)
+		if e.group == g.group && from == to && from == e.at + e.inserted && undo_grow(g.undo_end + len(with)) {
 			e.inserted += len(with)
-			intrinsics.unaligned_store((^Edit)(&g_undo[g_undo_last]), e)
-			copy(g_undo[g_undo_end:], with)
-			g_undo_end += len(with)
-			g_undo_next = g_undo_end
+			intrinsics.unaligned_store((^Edit)(&g.undo[g.undo_last]), e)
+			copy(g.undo[g.undo_end:], with)
+			g.undo_end += len(with)
+			g.undo_next = g.undo_end
 			return
 		}
 	}
 	size := size_of(Edit) + to - from + len(with)
-	if g_undo_end + size > UNDO_MOST { // forget all, as the oldest are the most
-		g_undo_end, g_undo_last = 0, -1
-		if size > UNDO_MOST {
-			g_undo_next = 0
+	if !undo_grow(g.undo_end + size) { // forget all, as the oldest are the most
+		g.undo_end, g.undo_last = 0, -1
+		if !undo_grow(size) {
+			g.undo_next = 0
 			return
 		}
 	}
-	intrinsics.unaligned_store((^Edit)(&g_undo[g_undo_end]), Edit{from, to - from, len(with), g_group, g_undo_last})
-	copy(g_undo[g_undo_end + size_of(Edit):], g_text[from:to])
-	copy(g_undo[g_undo_end + size_of(Edit) + to - from:], with)
-	g_undo_last = g_undo_end
-	g_undo_end += size
-	g_undo_next = g_undo_end
+	intrinsics.unaligned_store((^Edit)(&g.undo[g.undo_end]), Edit{from, to - from, len(with), g.group, g.undo_last})
+	copy(g.undo[g.undo_end + size_of(Edit):], g.text[from:to])
+	copy(g.undo[g.undo_end + size_of(Edit) + to - from:], with)
+	g.undo_last = g.undo_end
+	g.undo_end += size
+	g.undo_next = g.undo_end
 }
 
 // Take back a group of edits, or do it again. They return what is changed now; false: nothing was.
 undo :: proc "contextless" () -> (from, to: int, ok: bool) {
-	group := edit_at(g_undo_last).group if g_undo_last >= 0 else 0
-	for g_undo_last >= 0 {
-		e := edit_at(g_undo_last)
+	group := edit_at(g.undo_last).group if g.undo_last >= 0 else 0
+	for g.undo_last >= 0 {
+		e := edit_at(g.undo_last)
 		if e.group != group {
 			break
 		}
-		apply(e.at, e.at + e.inserted, string(g_undo[g_undo_last + size_of(Edit):][:e.removed]))
+		apply(e.at, e.at + e.inserted, string(g.undo[g.undo_last + size_of(Edit):][:e.removed]))
 		from, to, ok = e.at, e.at + e.removed, true
-		g_undo_next, g_undo_last = g_undo_last, e.before
+		g.undo_next, g.undo_last = g.undo_last, e.before
 	}
 	return
 }
 
 redo :: proc "contextless" () -> (from, to: int, ok: bool) {
-	group := edit_at(g_undo_next).group if g_undo_next < g_undo_end else 0
-	for g_undo_next < g_undo_end {
-		e := edit_at(g_undo_next)
+	group := edit_at(g.undo_next).group if g.undo_next < g.undo_end else 0
+	for g.undo_next < g.undo_end {
+		e := edit_at(g.undo_next)
 		if e.group != group {
 			break
 		}
-		apply(e.at, e.at + e.removed, string(g_undo[g_undo_next + size_of(Edit) + e.removed:][:e.inserted]))
+		apply(e.at, e.at + e.removed, string(g.undo[g.undo_next + size_of(Edit) + e.removed:][:e.inserted]))
 		from, to, ok = e.at, e.at + e.inserted, true
-		g_undo_last = g_undo_next
-		g_undo_next += size_of(Edit) + e.removed + e.inserted
+		g.undo_last = g.undo_next
+		g.undo_next += size_of(Edit) + e.removed + e.inserted
 	}
 	return
 }
@@ -136,10 +189,10 @@ redo :: proc "contextless" () -> (from, to: int, ok: bool) {
 // The character at a place, and its bytes. A byte that is no UTF-8 is a character by itself.
 // https://www.rfc-editor.org/rfc/rfc3629.html#section-3
 character :: proc "contextless" (at: int) -> (c: rune, bytes: int) {
-	if at >= g_count {
+	if at >= g.count {
 		return 0, 0
 	}
-	if c, bytes = fmt.utf8_read(g_text[at:g_count]); bytes == 0 {
+	if c, bytes = fmt.utf8_read(g.text[at:g.count]); bytes == 0 {
 		return 0xFFFD, 1
 	}
 	return
@@ -171,7 +224,7 @@ whole :: proc "contextless" (at: int) -> int {
 
 line_start :: proc "contextless" (at: int) -> int {
 	at := at
-	for at > 0 && g_text[at - 1] != '\n' {
+	for at > 0 && g.text[at - 1] != '\n' {
 		at -= 1
 	}
 	return at
@@ -180,7 +233,7 @@ line_start :: proc "contextless" (at: int) -> int {
 // Of its line feed, or of the text.
 line_end :: proc "contextless" (at: int) -> int {
 	at := at
-	for at < g_count && g_text[at] != '\n' {
+	for at < g.count && g.text[at] != '\n' {
 		at += 1
 	}
 	return at
@@ -188,15 +241,15 @@ line_end :: proc "contextless" (at: int) -> int {
 
 // Counts from 0.
 line_number :: proc "contextless" (at: int) -> int {
-	for g_line.at < at {
-		g_line.number += 1 if g_text[g_line.at] == '\n' else 0
-		g_line.at += 1
+	for g.line.at < at {
+		g.line.number += 1 if g.text[g.line.at] == '\n' else 0
+		g.line.at += 1
 	}
-	for g_line.at > at {
-		g_line.at -= 1
-		g_line.number -= 1 if g_text[g_line.at] == '\n' else 0
+	for g.line.at > at {
+		g.line.at -= 1
+		g.line.number -= 1 if g.text[g.line.at] == '\n' else 0
 	}
-	return g_line.number
+	return g.line.number
 }
 
 // The start of the line that is `lines` further down, or up, as far as there are any.
@@ -205,7 +258,7 @@ line_move :: proc "contextless" (at, lines: int) -> int {
 	at = line_start(at)
 	for _ in 0 ..< lines {
 		end := line_end(at)
-		if end == g_count {
+		if end == g.count {
 			break
 		}
 		at = end + 1

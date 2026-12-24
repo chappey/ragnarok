@@ -5,7 +5,7 @@ import "lib:ipc"
 import "lib:theme"
 
 /*
-Colors for Odin and Markdown. This only takes a text apart into words, strings and comments, line by line,
+Colors for programs and other texts; languages.odin has the smaller ones. This only takes a text apart into words, strings and comments, line by line,
 and does not understand it. What a line begins in, such as a comment, is remembered every few KiB, so a
 picture never needs all that is above it. Nothing here can fail: any bytes have some colors.
 */
@@ -17,6 +17,12 @@ Language :: enum u8 {
 	None,
 	Odin,
 	Markdown,
+	Typst,
+	Shell,
+	Json,
+	Ini,
+	Css,
+	Html,
 }
 
 Token :: enum u8 {
@@ -51,6 +57,18 @@ State :: struct {
 	comments: u16, // that are open, one in the other
 	raw:      bool, // a string in backquotes
 	fence:    u8, // the sign that opened a block of code, or 0
+	quote:    u8, // of a value of HTML that goes on
+	inside:   Inside, // for HTML
+	element:  Inside, // what the tag that is open begins
+	depth:    u8, // blocks of CSS
+}
+
+Inside :: enum u8 {
+	Text,
+	Comment,
+	Tag,
+	Script,
+	Style,
 }
 
 Lexer :: struct {
@@ -62,60 +80,74 @@ Lexer :: struct {
 	unstrong:    bool, // and no more **
 }
 
-g_language: Language
-g_known: [TEXT_MOST / MARK_BYTES + 1]struct { // the first line that starts at this number of MARK_BYTES, or later
-	at:    int,
-	state: State,
-}
-g_known_count := 1 // those that are known; the first is the start of the text
-g_last_lex: struct {
-	valid: bool,
-	at:    int,
-	state: State,
+language_set :: proc "contextless" (path: string) {
+	Ending :: struct {
+		ending:   string,
+		language: Language,
+	}
+	@(static, rodata) ENDINGS := [?]Ending {
+		{".odin", .Odin}, {".md", .Markdown}, {".typ", .Typst}, {".rk", .Shell}, {".shell", .Shell}, {".json", .Json}, {".ini", .Ini},
+		{".css", .Css}, {".html", .Html}, {".htm", .Html}, {".svg", .Html}, {".xml", .Html},
+	}
+	g.language = .None
+	for e in ENDINGS {
+		if fmt.ends_fold(path, e.ending) {
+			g.language = e.language
+			return
+		}
+	}
 }
 
-language_set :: proc "contextless" (path: string) {
-	g_language = .Odin if fmt.ends_fold(path, ".odin") else .Markdown if fmt.ends_fold(path, ".md") else .None
+// What a comment begins with, and ends with if not with its line. Nothing: there are none.
+comment_marks :: proc "contextless" () -> (open, close: string) {
+	switch g.language {
+	case .Odin, .Typst:    return "//", ""
+	case .Shell, .Ini:     return "#", ""
+	case .Css:             return "/*", "*/"
+	case .Html, .Markdown: return "<!--", "-->"
+	case .Json, .None:
+	}
+	return "", ""
 }
 
 // The text changes from here on.
 known_forget :: proc "contextless" (from: int) {
-	for g_known_count > 1 && g_known[g_known_count - 1].at > from {
-		g_known_count -= 1
+	for g.known_count > 1 && g.known[g.known_count - 1].at > from {
+		g.known_count -= 1
 	}
-	if g_last_lex.at >= from {
-		g_last_lex.valid = false
+	if g.last_lex.at >= from {
+		g.last_lex.valid = false
 	}
 }
 
 // Begins at the start of a line, with all that is known of what is above.
 lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
-	if g_language == .None {
+	if g.language == .None {
 		return
 	}
-	if g_last_lex.valid && g_last_lex.at == line {
-		l.state = g_last_lex.state
+	if g.last_lex.valid && g.last_lex.at == line {
+		l.state = g.last_lex.state
 		return
 	}
-	mark := min(line / MARK_BYTES, g_known_count - 1)
-	for g_known[mark].at > line {
+	mark := min(line / MARK_BYTES, g.known_count - 1)
+	for g.known[mark].at > line {
 		mark -= 1
 	}
-	at := g_known[mark].at
-	l.state = g_known[mark].state
-	if g_last_lex.valid && g_last_lex.at > at && g_last_lex.at < line {
-		at, l.state = g_last_lex.at, g_last_lex.state
+	at := g.known[mark].at
+	l.state = g.known[mark].state
+	if g.last_lex.valid && g.last_lex.at > at && g.last_lex.at < line {
+		at, l.state = g.last_lex.at, g.last_lex.state
 	}
 	for at < line {
 		lexer_line(&l, at)
 		lexer_finish(&l)
 		at = line_end(at) + 1
-		for g_known_count < len(g_known) && g_known_count * MARK_BYTES <= at {
-			g_known[g_known_count] = {at, l.state}
-			g_known_count += 1
+		for g.known_count < len(g.known) && g.known_count * MARK_BYTES <= at {
+			g.known[g.known_count] = {at, l.state}
+			g.known_count += 1
 		}
 	}
-	g_last_lex = {true, line, l.state}
+	g.last_lex = {true, line, l.state}
 	return
 }
 
@@ -126,14 +158,17 @@ lexer_line :: proc "contextless" (l: ^Lexer, start: int) {
 
 // Goes through the rest of the line, for what it leaves open.
 lexer_finish :: proc "contextless" (l: ^Lexer) {
-	for g_language != .None && l.at < l.end {
+	for g.language != .None && l.at < l.end {
 		token_next(l)
+	}
+	if l.end - l.start == LEXED_BYTES && l.inside == .Tag { // most likely it is closed in what was not looked at
+		l.inside, l.quote = .Text, 0
 	}
 }
 
 // The color of a place in the line. Ask from left to right.
 lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
-	if g_language == .None || at >= l.end {
+	if g.language == .None || at >= l.end {
 		return theme.FG
 	}
 	for at >= l.at {
@@ -145,11 +180,17 @@ lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
 @(private="file")
 token_next :: proc "contextless" (l: ^Lexer) {
 	was := l.at
-	line := g_text[:l.end]
-	if g_language == .Odin {
-		l.at, l.token = odin_token(l, line, was)
-	} else {
-		l.at, l.token = markdown_token(l, line, was)
+	line := g.text[:l.end]
+	switch g.language {
+	case .Odin:     l.at, l.token = odin_token(l, line, was)
+	case .Markdown: l.at, l.token = markdown_token(l, line, was)
+	case .Typst:    l.at, l.token = typst_token(l, line, was)
+	case .Shell:    l.at, l.token = shell_token(l, line, was)
+	case .Json:     l.at, l.token = json_token(line, was)
+	case .Ini:      l.at, l.token = ini_token(l, line, was)
+	case .Css:      l.at, l.token = css_token(l, line, was)
+	case .Html:     l.at, l.token = html_token(l, line, was)
+	case .None:     l.at, l.token = l.end, .Plain
 	}
 	l.at = clamp(l.at, was + 1, l.end)
 }
@@ -230,7 +271,6 @@ odin_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int
 }
 
 // Comments can be in comments. https://odin-lang.org/docs/overview/#comments
-@(private="file")
 comment_end :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> int {
 	for at := from; at < len(text); at += 1 {
 		if starts(text, at, "/*") {

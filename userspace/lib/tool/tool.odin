@@ -16,6 +16,7 @@ Type :: enum u8 {
 	Path, // of a file or folder
 	Folder,
 	Either, // a file, or a folder and all in it, for an app: whoever starts it looks which it is
+	Either_New, // the same, or a file that is not there yet
 	Output, // a file that a stream tool makes or changes
 	Output_Folder, // the same for all in a folder
 	Far_Path, // a Path that is given, or a file on another machine, which is only a word. See is_far
@@ -239,7 +240,7 @@ is_far :: proc "contextless" (word: string) -> bool {
 }
 
 is_file :: proc "contextless" (type: Type) -> bool {
-	return type == .Path || type == .Folder || type == .Either || type == .Output || type == .Output_Folder
+	return type == .Path || type == .Folder || type == .Either || type == .Either_New || type == .Output || type == .Output_Folder
 }
 
 is_folder :: proc "contextless" (type: Type) -> bool {
