@@ -2,11 +2,13 @@
 Records what is on the screen and what is heard, to a file or into memory: then the last seconds can still be saved
 once something has happened. Services 54
 
-  screen.odin  pictures of the screen, and those that are kept
-  sound.odin   the same for what all programs play
-  writer.odin  Matroska files of both
-  view.odin    the window
-  clips.odin   the files that are there
+  screen.odin     pictures of the screen, and those that are kept
+  sound.odin      the same for what all programs play
+  gain.odin       how loud that is in the file
+  countdown.odin  three seconds to get ready
+  writer.odin     Matroska files of both
+  view.odin       the window
+  clips.odin      the files that are there
 */
 package record
 
@@ -60,6 +62,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		if app.g_closes == .Wished { // nothing that was recorded is lost
+			count_cancel()
 			recording_stop()
 			if !g_recording.active && !g_replay.active {
 				ipc.exit()
@@ -67,9 +70,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		now := ipc.now_us()
 		orders_take()
+		due |= count_step(now)
 		due |= part_look()
 		due |= sound_step(now)
 		due |= screen_step(now)
+		due |= numbers_step(now)
 		busy := writers_step(now)
 		status_tell(now)
 		if !busy && ipc.fs_changed(g_videos[0], &seen) {
@@ -145,23 +150,44 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	switch key {
-	case 'r':  recording_toggle()
+	case 'r':  recording_ask()
 	case 'b':  replay_set(!g_replaying)
 	case 's':  replay_save("")
 	case 'a':  part_set({})
 	case 'x':  part_pick()
 	case 'c':  pointer_toggle()
 	case 'm':  g_muted = !g_muted
+	case 't':  counts_toggle()
+	case '+', '=': option_set(&g_options.capture.gain_db, min(gain_db() + 1, GAIN_MOST))
+	case '-':  option_set(&g_options.capture.gain_db, max(gain_db() - 1, -GAIN_MOST))
+	case '0':  option_set(&g_options.capture.gain_db, 0)
 	case 'v':  g_preview = !g_preview
 	case '\n': clip_open()
-	case 'q', keys.ESCAPE: app.g_closes = .Wished
+	case 'q': app.g_closes = .Wished
+	case keys.ESCAPE:
+		if counting() {
+			count_cancel()
+		} else {
+			app.g_closes = .Wished
+		}
 	}
 }
 
 // -- What it can do. An empty word means that it worked --
 
+// By the button or the key of this window
+recording_ask :: proc "contextless" () {
+	if g_options.capture.countdown && !g_recording.active && !counting() {
+		count_begin()
+	} else {
+		recording_toggle()
+	}
+}
+
 recording_toggle :: proc "contextless" () {
-	if g_recording.active {
+	if counting() {
+		count_cancel()
+	} else if g_recording.active {
 		recording_stop()
 	} else if wrong := recording_start(); wrong != "" {
 		g_message = wrong
@@ -172,6 +198,7 @@ recording_start :: proc "contextless" () -> (wrong: string) {
 	if g_recording.active {
 		return "It is recording already"
 	}
+	g_begin_us = 0 // an order does not wait for the count
 	keeping_begin()
 	screen_wish_set() // a picture at once, even if nothing moves
 	if wrong = writer_begin(&g_recording, g_videos[0], "rec_", ""); wrong != "" {
@@ -247,7 +274,8 @@ orders_take :: proc "contextless" () {
 			g_saving_for = true
 			return
 		}
-		wrong = "It is not recording"
+		wrong = "" if counting() else "It is not recording"
+		count_cancel()
 	case .Replay_On:  replay_set(true)
 	case .Replay_Off: replay_set(false)
 	case .Save:

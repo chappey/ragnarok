@@ -139,8 +139,8 @@ g_tips := [?]Tips {
 		{"r", "record, or stop"},
 		{"x", "choose a part of the screen"},
 		{"a", "all of the screen again"},
-		{"b", "keep the last seconds, always"},
-		{"s", "save those seconds"},
+		{"b, s", "keep the last seconds, and save them"},
+		{"-, +", "softer, or louder, in the file"},
 		{"m", "without sound"},
 	}},
 	{"glyphs", {

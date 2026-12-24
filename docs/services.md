@@ -724,6 +724,8 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | | `jpeg_quality` | `20` to `95` | `75` |
 | | `replay_seconds` | `5` to `60` | `30` |
 | | `pointer` | `true`, `false` | `true` |
+| | `gain_db` | Of the sound in the file, `-20` to `20` | `0` |
+| | `countdown` | `true` or `false`: three seconds before a recording | `false` |
 | `browse` | `bookmarks_bar` | `true` or `false`: the row below the address (65.17) | `true` |
 | `guide` | `visible` | `true` or `false`: the raven comes with the desktop (75) | `true` |
 | | `tour_done` | `true` or `false`: it does not offer its tour at the start any more | `false` |
@@ -951,12 +953,13 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **54.2 Pictures from `wm`:** `record` wishes for one, and `wm` writes it into memory that both share as soon as something has changed since the last. So a screen on which nothing moves costs nothing, and the file has pictures of varying length. `wm` never waits. It makes the picture smaller if the screen is higher than `max_height`, taking the mean of what each new pixel covers, and draws the pointer into it if that is wished for.
 - **54.3 Keeping:** Each picture is encoded at once as a JPEG of its own (17.11) into a ring of 16 MiB. Beyond the wished seconds the oldest go, and earlier if the ring is full: large pictures full of movement at a high quality can fill it before. The one that was on the screen when a replay begins stays, however old. A picture that would replace one still to be written is left out and counted as lost.
 - **54.4 Files:** Matroska with MJPEG and 16-bit mono sound at 48 kHz (section 33), copied from the ring without encoding again. They go to `videos/` on the first writable volume, named by the time in UTC: `rec_YYYY-MM-DD_HH-MM-SS.mkv` or `replay_...`. A name that is taken gets a number, or an error if the user has chosen it. A file appears there only once it is whole (3.3). If the disk is full, it keeps what fitted, which `play` can show and `vid trim` can repair. Closing the window ends a recording properly.
-- **54.5 Sound:** It comes from `audio` (6.5) and is 100 ms behind, so the pictures wait for it. Muted, the file has silence. Without a sound card it has only pictures.
+- **54.5 Sound:** It comes from `audio` (6.5) and is 100 ms behind, so the pictures wait for it. Muted, the file has silence. Without a sound card it has only pictures. The knob on the meter, `-`, `+` and `0` change how loud it is in the file, by up to 20 dB, and never what is heard. It is never cut off at the top: before a peak the gain goes down within one block of 5 ms, and comes back slowly. A replay has the gain from when the sound came in.
 - **54.6 Source:** The whole screen, or a part that is chosen as for a screenshot (5.16). Both can change only while nothing is kept, as all pictures of a file have one size. If the display changes its size, the recording ends there.
 - **54.7 Options** are in `[capture]` of `settings.ini` (39.1). `settings`, `record`, `browse` and `guide` each keep the lines of the others.
-- **54.8 Orders:** `rec status`, `start`, `stop`, `replay on|off`, and `save [name]` go to `wm`, which hands them on, one at a time, as it does for `Super+Shift+R` and `Super+Alt+R`. `start` and `replay on` open `record` if it is closed, and `stop` and `save` wait for the file. This needs the right `record` (Security 3.18).
+- **54.8 Orders:** `rec status`, `start`, `stop`, `replay on|off`, and `save [name]` go to `wm`, which hands them on, one at a time, as it does for `Super+Shift+R` and `Super+Alt+R`. `start` and `replay on` open `record` if it is closed, and `stop` and `save` wait for the file. The count of `countdown` is only for the button and the key in the window: an order begins at once. This needs the right `record` (Security 3.18).
 - **54.9 Speed:** One processor encodes all pictures, so `fps` is what is reached at most. In QEMU without acceleration one of 1280×800 takes about 60 ms.
-- **54.10 Left out:** Microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
+- **54.10 Clips:** Each file in the list has a button that opens it in `play`, where a part can be cut out (28.11).
+- **54.11 Left out:** How much room the disk has, as no request tells it, microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
 
 ## 55 PDF: `userspace/lib/pdf` and `userspace/programs/pdf`
 

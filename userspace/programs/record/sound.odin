@@ -8,13 +8,12 @@ n is the one due at n / AUDIO_RATE seconds of the kernel's clock.
 */
 
 SOUNDS_MOST :: 1 << 22 // 87 s, more than REPLAY_S and what a file is behind
-PORTION     :: 1024 // our choice: frames that are taken over at once
 FALL        :: 3 // our choice: of 4 parts of the level, what is left of it at the next look
 
 g_tap: ^ipc.Audio_Tap // nil: there is no sound card
 g_muted: bool
 g_sound_end: u64 // the place up to which it is known
-g_level: int // the loudest lately, up to 1 << 15
+g_level: int // the loudest lately with the gain that the file gets, up to 1 << 15
 
 // True if the level looks different now.
 sound_step :: proc "contextless" (now: u64) -> bool {
@@ -29,20 +28,40 @@ sound_step :: proc "contextless" (now: u64) -> bool {
 		return false
 	}
 	peak := 0
-	for g_sound_end < end {
-		frames: [PORTION]ipc.Frame
-		count := int(min(end - g_sound_end, PORTION))
-		ipc.tap_read(g_tap, g_sound_end, frames[:count])
-		for frame, i in frames[:count] {
-			mono := (int(frame.x) + int(frame.y)) >> 1
-			peak = max(peak, abs(mono))
-			if keeping() {
-				g_memory.sounds[(g_sound_end + u64(i)) % SOUNDS_MOST] = i16(mono) if !g_muted else 0
+	factor := gain_factor(gain_db())
+	block, next: [BLOCK]i16
+	block_peak := block_read(g_sound_end, &block)
+	g_gain_now = min(g_gain_now, gain_room(block_peak)) // after a break
+	for g_sound_end + 2 * BLOCK <= end {
+		next_peak := block_read(g_sound_end + BLOCK, &next)
+		peak = max(peak, min(block_peak * factor / GAIN_ONE, 1 << 15))
+		wish := factor if !g_muted else 0
+		to := gain_next(g_gain_now, wish, block_peak, next_peak)
+		if min(gain_room(block_peak), gain_room(next_peak)) < wish {
+			g_limited_us = now
+		}
+		gain_apply(block[:], g_gain_now, to)
+		if keeping() {
+			for sound, i in block {
+				g_memory.sounds[(g_sound_end + u64(i)) % SOUNDS_MOST] = sound
 			}
 		}
-		g_sound_end += u64(count)
+		g_gain_now, block, block_peak = to, next, next_peak
+		g_sound_end += BLOCK
 	}
 	before := g_level
 	g_level = max(peak, g_level * FALL / 4)
 	return level_part(g_level) != level_part(before)
+}
+// Both channels as one, and the loudest of it.
+@(private = "file")
+block_read :: proc "contextless" (place: u64, into: ^[BLOCK]i16) -> (peak: int) {
+	frames: [BLOCK]ipc.Frame
+	ipc.tap_read(g_tap, place, frames[:])
+	for frame, i in frames {
+		mono := (int(frame.x) + int(frame.y)) >> 1
+		peak = max(peak, abs(mono))
+		into[i] = i16(mono)
+	}
+	return
 }

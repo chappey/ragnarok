@@ -185,6 +185,14 @@ kept_bytes :: proc "contextless" () -> (bytes: u64) {
 	return
 }
 
+// Pictures of the last second. None is made of a screen on which nothing moves.
+frames_lately :: proc "contextless" (now: u64) -> (count: u64) {
+	for count < g_frame_end - g_frame_first && g_frame[(g_frame_end - 1 - count) % FRAMES_MOST].at_us + 1_000_000 > now {
+		count += 1
+	}
+	return
+}
+
 buffered_us :: proc "contextless" (now: u64) -> u64 {
 	if !g_replaying || g_frame_first == g_frame_end {
 		return 0

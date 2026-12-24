@@ -42,6 +42,8 @@ Capture :: struct {
 	quality:   int, // of each JPEG
 	replay_s:  int, // what is kept in memory
 	pointer:   bool,
+	gain_db:   int, // of the sound in the file
+	countdown: bool, // three seconds before a recording
 }
 
 DEFAULT :: Settings { // our choice, all of them
@@ -65,6 +67,7 @@ FPS           :: [2]int{1, 60}
 ROWS_MOST     :: [2]int{120, 1080}
 QUALITY       :: [2]int{20, 95}
 REPLAY_S      :: [2]int{5, 60}
+GAIN_DB       :: [2]int{-20, 20}
 
 @(private)
 g_themes := [theme.Name]string{.Dark = "dark", .Light = "light", .Contrast = "contrast"}
@@ -117,6 +120,8 @@ read :: proc "contextless" (text: string) -> Settings {
 			case "jpeg_quality":   number_read(&s.capture.quality, value, QUALITY)
 			case "replay_seconds": number_read(&s.capture.replay_s, value, REPLAY_S)
 			case "pointer":        s.capture.pointer = ini.parse_bool(value) or_else s.capture.pointer
+			case "gain_db":        number_read(&s.capture.gain_db, value, GAIN_DB)
+			case "countdown":      s.capture.countdown = ini.parse_bool(value) or_else s.capture.countdown
 			}
 		case "browse":
 			switch key {
@@ -153,6 +158,9 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "capture", "jpeg_quality", fmt.bprintf(buffer[:], "%i", s.capture.quality)) or_return
 	ini.put(&w, "capture", "replay_seconds", fmt.bprintf(buffer[:], "%i", s.capture.replay_s)) or_return
 	ini.put(&w, "capture", "pointer", "true" if s.capture.pointer else "false") or_return
+	sign := "-" if s.capture.gain_db < 0 else ""
+	ini.put(&w, "capture", "gain_db", fmt.bprintf(buffer[:], "%s%i", sign, abs(s.capture.gain_db))) or_return
+	ini.put(&w, "capture", "countdown", "true" if s.capture.countdown else "false") or_return
 	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
 	ini.put(&w, "guide", "visible", "true" if s.guide.visible else "false") or_return
 	ini.put(&w, "guide", "tour_done", "true" if s.guide.tour_done else "false") or_return
