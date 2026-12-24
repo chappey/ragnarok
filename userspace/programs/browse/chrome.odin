@@ -128,8 +128,8 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 	g_strip_free = {end, r.y, max(r.x + r.w - end, 0), r.h}
 }
 
-// A button goes down on the tabs. True if it does nothing else then: the wheel closes one, and two clicks behind the
-// last one open another. Button page of HID Usage Tables 1.7
+// A button goes down on the tabs. True if it does nothing else then: the right one opens the menu of a tab, the wheel
+// closes one, and two clicks behind the last one open another. Button page of HID Usage Tables 1.7
 strip_press :: proc "contextless" (at: [2]int, button: int) -> bool {
 	switch button {
 	case 1:
@@ -146,10 +146,18 @@ strip_press :: proc "contextless" (at: [2]int, button: int) -> bool {
 			bar_type(inside = true)
 		}
 		return true
+	case 2:
+		for place, i in g_tab_places {
+			if draw.contains(place, at) {
+				popup_open(.Tab, i, place)
+				return true
+			}
+		}
 	case 3:
 		for place, i in g_tab_places {
 			if draw.contains(place, at) {
 				g_tab_places = {} // they stand elsewhere now
+				popup_close()
 				typing_leave()
 				tab_close(i)
 				return true

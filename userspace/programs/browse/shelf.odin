@@ -5,7 +5,7 @@ import "lib:fmt"
 import "lib:theme"
 import "lib:ui"
 
-// The bookmarks in a row below the address, and the menu of one. Services 65.17
+// The bookmarks in a row below the address. Services 65.17
 
 PILLS_MOST   :: 28 // our choice, like the next one
 PILL_COLUMNS :: 22 // of a title. The rest is left out
@@ -15,13 +15,6 @@ g_shelf: draw.Rect // empty if there is none
 g_pills: [PILLS_MOST]draw.Rect
 @(private = "file")
 g_pill_count: int
-@(private = "file")
-g_menu: struct {
-	is_on:  bool,
-	number: int,
-	place:  draw.Rect, // of the bookmark
-	area:   draw.Rect,
-}
 
 @(private = "file")
 pill_title :: proc "contextless" (b: ^Bookmark) -> string {
@@ -211,73 +204,20 @@ address_go :: proc "contextless" (address, title: string, new_tab: bool, front :
 	}
 }
 
-// -- The menu of a bookmark --
-
 // A button goes down. True if it does nothing else then. Buttons 2 and 3 are the right one and the wheel, by the
 // Button page of HID Usage Tables 1.7.
 shelf_press :: proc "contextless" (at: [2]int, button: int) -> bool {
-	if g_menu.is_on && draw.contains(g_menu.area, at) {
+	if popup_covers(at) {
 		return true
 	}
-	was := shelf_menu_close()
+	was := popup_close()
 	number := max(shelf_at(at), card_at(at))
 	switch {
 	case number >= 0 && button == 2:
 		place := g_pills[number] if draw.contains(g_shelf, at) else card_place(number)
-		g_menu.is_on, g_menu.number, g_menu.place = true, number, place
+		popup_open(.Bookmark, number, place)
 	case number >= 0 && button == 3: bookmark_go(number, new_tab = true)
 	case:                            return was && draw.contains(g_view, at) // this click only closes it
 	}
 	return true
-}
-
-shelf_menu_covers :: proc "contextless" (at: [2]int) -> bool {
-	return g_menu.is_on && draw.contains(g_menu.area, at)
-}
-
-// True if there was one.
-shelf_menu_close :: proc "contextless" () -> (was: bool) {
-	was, g_menu.is_on = g_menu.is_on, false
-	return
-}
-
-shelf_menu_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
-	if !g_menu.is_on || g_menu.number >= g_bookmark_count {
-		g_menu.is_on = false
-		return
-	}
-	Choice :: struct {
-		text: string,
-		sign: Sign,
-		wish: Wish,
-	}
-	choices := [3]Choice {
-		{"Open in a new tab", .Plus, {.Bookmark_Behind, g_menu.number}},
-		{"All bookmarks", .Ribbon, {.Drawer, int(Drawer.Bookmarks)}},
-		{"Remove", .Trash, {.Bookmark_Drop, g_menu.number}},
-	}
-	line, size := ui.line_height(c) + 2 * theme.GAP_IN, sign_size(c)
-	width := ui.columns(c, 18) + size + 7 * theme.GAP_IN
-	x, y := clamp(g_menu.place.x, 0, max(g_view.x + g_view.w - width, 0)), g_menu.place.y + g_menu.place.h + theme.GAP_IN
-	g_menu.area = {x, y, width, len(choices) * line + 2 * theme.GAP_IN}
-	if y + g_menu.area.h > g_view.y + g_view.h {
-		g_menu.area.y = max(g_menu.place.y - theme.GAP_IN - g_menu.area.h, 0)
-	}
-	float_draw(c, g_menu.area)
-	area := draw.inset(g_menu.area, theme.GAP_IN)
-	for choice in choices {
-		r := draw.split_top(&area, line)
-		if draw.contains(r, c.pointer) {
-			draw.rounded_rect(c.surface, r, theme.RADIUS - 2, theme.HOVER)
-		}
-		if ui.clicked(c, r) {
-			wish^ = choice.wish
-			g_menu.is_on = false
-		}
-		color := theme.ERR if choice.wish.what == .Bookmark_Drop else theme.FG
-		draw.split_left(&r, theme.PADDING)
-		sign_draw(c.surface, draw.split_left(&r, size), choice.sign, size, color)
-		draw.split_left(&r, theme.PADDING)
-		ui.label(c, r, choice.text, color)
-	}
 }

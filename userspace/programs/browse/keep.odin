@@ -128,10 +128,19 @@ shelf_flip :: proc "contextless" () {
 	g_view_due = true
 }
 
-// Opens another window, which gets just what this one was given. Security 3.22
-window_new :: proc "contextless" () {
+UNKEPT :: "unkept" // behind an address that stays out of the history of the next window too
+
+// Opens another window, which gets just what this one was given. Security 3.22. If not, there is a note that says why.
+window_new :: proc "contextless" (address := START, unkept := false) -> bool {
+	cookies_save() // it reads them when it starts
 	ipc.run_begin({.Launch, .Net} if app.g_net != nil else {.Launch})
-	fits := ipc.run_add("browse") && ipc.run_add(START)
+	fits := ipc.run_add("browse") && ipc.run_add(address)
+	if unkept {
+		fits &&= ipc.run_add(UNKEPT)
+	}
+	if address == LOCAL && g_bookmarks_file == nil && g_local != nil {
+		fits &&= ipc.run_give(&g_local.files, "", read_only = true)
+	}
 	if g_bookmarks_file != nil { // or it is only here to show a file
 		for &f in app.g_folders[:app.g_folder_count] {
 			fits &&= ipc.run_give(&f.files, "", folder = &f == g_saves)
@@ -139,14 +148,15 @@ window_new :: proc "contextless" () {
 	}
 	if !fits {
 		note_set("There is no room for all that another window needs")
-		return
+		return false
 	}
 	ipc.run_end()
 	#partial switch error := ipc.request(.Run); error {
-	case .None:
+	case .None:    return true
 	case .Refused: note_set("Another window needs browse to be opened with Super+R")
 	case:          note_set("There is no other window: ", ipc.fs_error_text(error))
 	}
+	return false
 }
 
 // Whether that page is what the user opened this program for, and so gets no bookmarks.

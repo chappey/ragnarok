@@ -88,8 +88,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	at := 0
 	word, has_word := ipc.arg_next(&at)
 	switch {
-	case local_is_asked():       local_open()
-	case has_word && word != "": address_typed(word)
+	case local_is_asked():                      local_open()
+	case word == LOCAL && g_local != nil:       local_open() // it was a tab of another window
+	case is_web(word) && has_flag(&at, UNKEPT): navigate(g_tab, word, "", unkept = true)
+	case has_word && word != "":                address_typed(word)
 	}
 	if entry() == nil && resource_of(tab().pending) == nil {
 		navigate(g_tab, START, "")
@@ -135,6 +137,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		app.wait(until if until != max(u64) else 0)
 	}
+}
+
+@(private = "file")
+has_flag :: proc "contextless" (at: ^int, flag: string) -> bool {
+	word, ok := ipc.arg_next(at)
+	return ok && word == flag
 }
 
 leave :: proc "contextless" () -> ! {
@@ -255,7 +263,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			g_view_due = true
 			return
 		}
-		if event.down && (!is_covered || shelf_menu_covers(at)) && shelf_press(at, int(event.code)) {
+		if event.down && (!is_covered || popup_covers(at)) && shelf_press(at, int(event.code)) {
 			g_view_due = true
 		} else if is_covered && event.down && event.code == 3 {
 			if g_keys == .Drawer {
@@ -345,7 +353,7 @@ paste :: proc "contextless" (text: string) {
 
 @(private = "file")
 key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
-	if shelf_menu_close() && key == keys.ESCAPE {
+	if popup_close() && key == keys.ESCAPE {
 		return
 	}
 	whole := key_with_shift(key) // and `key` is for what is typed

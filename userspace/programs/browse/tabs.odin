@@ -102,13 +102,13 @@ tab_wrong :: proc "contextless" (t: ^Tab, parts: ..string) {
 	}
 }
 
-// Opens another tab behind this one, and goes there if `front`.
-tab_new :: proc "contextless" (front := true) -> (number: int, ok: bool) {
+// Opens another tab to the right of the one in front, or of `after`, and goes there if `front`.
+tab_new :: proc "contextless" (front := true, after := -1) -> (number: int, ok: bool) {
 	if g_tab_count == TABS_MOST {
 		note_set("There are 12 tabs already")
 		return
 	}
-	number = min(g_tab + 1, g_tab_count)
+	number = min((after if after >= 0 else g_tab) + 1, g_tab_count)
 	if front { // or else the page stays, with all that is still to come for it
 		page_leave()
 	}
@@ -118,25 +118,98 @@ tab_new :: proc "contextless" (front := true) -> (number: int, ok: bool) {
 	if front {
 		g_tab = number
 		page_show()
+	} else if number <= g_tab {
+		g_tab += 1
 	}
 	return number, true
 }
 
-tab_close :: proc "contextless" (number: int) {
-	page_leave()
-	closed_keep(&g_tabs[number])
+// `is_kept`: it can be opened again.
+tab_close :: proc "contextless" (number: int, is_kept := true) {
+	is_front := number == g_tab
+	if is_front { // or else the page stays as it is
+		page_leave()
+	}
+	tab_drop(number, is_kept)
+	if g_tab_count == 0 {
+		leave()
+	}
+	if is_front {
+		page_show()
+	}
+}
+
+// Takes a tab out of the row. If it was in front, the page of the next one is yet to be shown.
+@(private = "file")
+tab_drop :: proc "contextless" (number: int, is_kept := true) {
+	if is_kept {
+		closed_keep(&g_tabs[number])
+	}
 	if k := g_tabs[number].pending; resource_of(k) != nil {
 		resource_stop(k.index)
 	}
 	g_tab_count -= 1
 	intrinsics.mem_copy(&g_tabs[number], &g_tabs[number + 1], (g_tab_count - number) * size_of(Tab))
-	if g_tab_count == 0 {
-		leave()
-	}
 	if number < g_tab || g_tab == g_tab_count {
-		g_tab -= 1
+		g_tab = max(g_tab - 1, 0)
 	}
-	page_show()
+}
+
+tab_close_others :: proc "contextless" (number: int) {
+	tab_show(number)
+	for i := g_tab_count - 1; i >= 0; i -= 1 {
+		if i != g_tab {
+			tab_drop(i)
+		}
+	}
+}
+
+// Opens a tab beside another with the same pages to go back to, and goes there.
+tab_duplicate :: proc "contextless" (number: int) {
+	scroll_keep()
+	at, ok := tab_new(front = false, after = number)
+	if !ok {
+		return
+	}
+	from, t := &g_tabs[at - 1], &g_tabs[at]
+	intrinsics.mem_copy(t, from, size_of(Tab))
+	t.pending = {}
+	for &e in t.entries[:t.count] { // what is typed into a form there is its own
+		g_entry_serial += 1
+		e.serial = g_entry_serial
+	}
+	if r := resource_of(from.pending); r != nil && !r.post { // a form is not sent twice
+		address, referer := from.address, from.referer
+		navigate(at, address_text(&address), address_text(&referer), to = from.pending_to, unkept = r.unkept)
+	}
+	tab_show(at)
+}
+
+// Moves a tab to a window of its own. It only goes from here once that window is there.
+tab_detach :: proc "contextless" (number: int) {
+	if g_tab_count < 2 {
+		return
+	}
+	t := &g_tabs[number]
+	address, post, unkept := START, false, false
+	if r := resource_of(t.pending); r != nil {
+		address, post, unkept = address_text(&t.address), r.post, r.unkept
+	} else if t.count > 0 {
+		e := &t.entries[t.at]
+		kept := resource_of(e.key)
+		address, post, unkept = address_text(&e.address), e.post, kept != nil && kept.unkept
+	}
+	if post {
+		note_set("This page is the answer to a form, so it cannot move to another window")
+		return
+	}
+	if fmt.starts_fold(address, SOURCE) {
+		address = address[len(SOURCE):]
+	}
+	if window_new(address, unkept) {
+		typing_leave()
+		tab_close(number, is_kept = false)
+	}
 }
 
 @(private = "file")

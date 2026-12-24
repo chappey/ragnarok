@@ -86,7 +86,7 @@ view_draw :: proc "contextless" () {
 	status_draw(c, area)
 	c.input = input
 	drawer_draw(c, &wish)
-	shelf_menu_draw(c, &wish)
+	popup_draw(c, &wish)
 	suggest_draw(c, &wish)
 	menu_draw(c, &wish)
 	tip_draw(c)
@@ -97,7 +97,7 @@ view_draw :: proc "contextless" () {
 
 // Whether something lies over that place, so that what is below it gets nothing.
 covers :: proc "contextless" (at: [2]int) -> bool {
-	return suggest_covers(at) || menu_covers(at) || drawer_covers(at) || shelf_menu_covers(at)
+	return suggest_covers(at) || menu_covers(at) || drawer_covers(at) || popup_covers(at)
 }
 
 // What a click asks for, once the picture is done
@@ -110,6 +110,9 @@ Wish :: struct {
 		Stop,
 		Show,
 		Close,
+		Close_Others, // but that one
+		Tab_Duplicate,
+		Tab_Detach,
 		New,
 		Type,
 		Type_Inside, // in the middle of an empty tab
@@ -146,6 +149,11 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .Stop:   stop()
 	case .Show:   tab_show(w.number)
 	case .Close:  tab_close(w.number)
+	case .Close_Others:
+		typing_leave()
+		tab_close_others(w.number)
+	case .Tab_Duplicate: tab_duplicate(w.number)
+	case .Tab_Detach:    tab_detach(w.number)
 	case .New:
 		if _, ok := tab_new(); ok {
 			bar_type(inside = true)
