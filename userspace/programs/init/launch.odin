@@ -247,6 +247,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 	g_next_id += 1
 	id = g_next_id
 	g_programs[number].run = id
+	name_set(number, app.name)
 	if !app_connect(number, app) {
 		program_discard(number)
 		return 0, .Full
@@ -470,6 +471,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		return -1, .Full
 	}
 	g_programs[number].run, g_programs[number].grants = id, grants
+	name_set(number, name)
 	if !stage_connect(number, delegations[:count], flags) {
 		program_discard(number)
 		return -1, .Full

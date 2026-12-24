@@ -43,6 +43,7 @@ Program :: struct {
 	start:        ^ipc.Start,
 	volume:       int, // of a Volume
 	run:          u32, // the number of its row, for the parent
+	name:         ipc.Name, // of its file, if somebody asked for it
 	stage:        u32,
 	parent:       int, // -1: nobody wants to know
 	stopped:      bool, // on purpose
@@ -242,6 +243,29 @@ program_row :: proc "contextless" (kind: Kind, parent := -1, volume := 0) -> int
 program_forget :: proc "contextless" (number: int) {
 	sys.handle_close(g_programs[number].wake)
 	g_programs[number] = {}
+}
+
+// From a name in /PROGRAMS/, or a path: without the folder and the ending, and in small letters.
+name_set :: proc "contextless" (number: int, path: string) {
+	name := &g_programs[number].name
+	name^ = {}
+	count := 0
+	for c in transmute([]u8)path {
+		switch {
+		case c == '/' || c == ':': name^, count = {}, 0
+		case count < len(name):    // one that is longer is cut
+			name[count] = c + 32 if c >= 'A' && c <= 'Z' else c
+			count += 1
+		}
+	}
+	for i := len(name) - 1; i > 0; i -= 1 {
+		if name[i] == '.' {
+			for &c in name[i:] {
+				c = 0
+			}
+			break
+		}
+	}
 }
 
 // A program with nothing but its Start, before it runs. -1 if that is not possible. `args` have

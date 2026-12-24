@@ -106,7 +106,7 @@ Message :: struct {
 	tunes:      b32, // the same: it can say which wireless network this machine is in
 	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row
-	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name
+	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name. Window, to the window manager: the program's name
 	text:       [TEXT_BYTES_MOST]u8,
 }
 

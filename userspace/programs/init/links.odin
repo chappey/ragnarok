@@ -132,6 +132,9 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		m.code = g_programs[link.client].run
 	}
 	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
+	if link.service == .Window && server {
+		m.text_count = u32(copy(m.text[:], ipc.name_text(&g_programs[link.client].name)))
+	}
 	// What all play is the only thing here that nobody can answer.
 	rights := sys.Rights{.Read} if link.service == .Tap && !server else {.Read, .Write}
 	grant(p, link.region, rights, &m.region) or_return
