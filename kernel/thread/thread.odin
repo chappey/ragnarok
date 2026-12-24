@@ -156,8 +156,11 @@ stack_new :: proc "contextless" () -> (top, stack: u64) {
 
 // What the calling thread of a program was started with.
 argument :: proc "contextless" () -> rawptr {
-	interrupts := arch.lock(&g_lock)
-	defer arch.unlock(&g_lock, interrupts)
+	// Needs no lock: only this core changes what it runs, and an argument stays as it was at the start.
+	interrupts := arch.interrupts_off()
+	defer if interrupts {
+		arch.sti()
+	}
 	return g_details[g_runs[arch.core().index].current].argument
 }
 
