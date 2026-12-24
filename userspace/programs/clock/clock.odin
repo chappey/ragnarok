@@ -250,8 +250,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	}
 	switch key {
-	case keys.TAB:              act(Action(int(Action.World) + (int(g_tab) + 1) % len(Tab)))
-	case keys.TAB | keys.SHIFT: act(Action(int(Action.World) + (int(g_tab) + len(Tab) - 1) % len(Tab)))
+	case keys.TAB:              act(Action(int(Action.World) + (int(g_tab) + (len(Tab) - 1 if app.shift_held() else 1)) % len(Tab)))
 	case 'w':              act(.World)
 	case 's':              act(.Stopwatch)
 	case 't':              act(.Timer)
