@@ -37,7 +37,7 @@ Task :: struct {
 	began:    bool,
 	fed:      bool, // the line has all its input
 	stopped:  bool,
-	until:    u64, // the request has to be there by then
+	until:    u64, // the request, or the next piece of a file, has to be there by then
 }
 
 g_tasks: [MESH_BUFFERS]Task
@@ -269,11 +269,17 @@ write_step :: proc "contextless" (t: ^Task, files: ^ipc.Files, below: string) ->
 	s := t.stream
 	if !t.began {
 		ipc.fs_call(files, .Create, below) or_return
-		t.began, t.files = true, files
+		t.began, t.files, t.until = true, files, ipc.now_us() + RECORD_US
 	}
-	if s.count < ipc.FILE_BYTES && !s.peer_done {
-		return // only the last piece can have less
+	if s.count < ipc.FILE_BYTES && !s.peer_done { // only the last piece can have less
+		if ipc.now_us() >= t.until { // meanwhile nobody else can write there through us
+			task_end(t, "The rest of the file does not come")
+			return true, false, .None
+		}
+		due_sooner(t.until)
+		return
 	}
+	t.until = ipc.now_us() + RECORD_US
 	count := 0
 	for count < ipc.FILE_BYTES {
 		bytes, _ := mesh.stream_look(s)
@@ -318,7 +324,7 @@ line_step :: proc "contextless" (t: ^Task) -> (moved: bool) {
 		return true
 	}
 	ended := g_run.ended // before the last look at what it wrote
-	if (s.lost && !s.peer_done || s.conn.state != .Open || peer == nil) && !t.stopped {
+	if (s.lost || s.conn.state != .Open || peer == nil) && !t.stopped {
 		t.stopped = true
 		run_stop()
 		moved = true
