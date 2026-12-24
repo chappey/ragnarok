@@ -16,6 +16,7 @@ import "lib:page"
 import "lib:ui"
 
 LINE_PIXELS :: 60 // our choice: one step
+WHEEL_PIXELS :: 100 // our choice: one of the wheel
 NOTE_US     :: u64(4_000_000) // our choice
 REACH       :: 4 // our choice: pixels that a click can move
 
@@ -285,9 +286,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			if app.control_held() {
 				zoom_set(g_zoom + 10 * int(event.y))
 			} else if app.shift_held() {
-				wheel(-int(event.y) * LINE_PIXELS, 0)
+				wheel(-int(event.y) * WHEEL_PIXELS, 0)
 			} else {
-				wheel(0, -int(event.y) * LINE_PIXELS)
+				wheel(0, -int(event.y) * WHEEL_PIXELS)
 			}
 			return
 		}

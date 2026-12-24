@@ -10,7 +10,7 @@ and more of the same adds to that. Once it is there, nothing wakes the program a
 */
 
 @(private = "file")
-SETTLE_US :: f32(45_000) // our choice: what is left after that is a third
+SETTLE_US :: f32(55_000) // our choice: what is left after that is a third
 @(private = "file")
 FRAME_US  :: u64(16_000) // our choice
 
@@ -51,7 +51,9 @@ glide_box :: proc "contextless" (frame: u16, at: [2]f32, by: [2]f32) -> bool {
 	if frame != 0 {
 		page.scroll_frame(g_page, frame, by)
 	} else {
-		page.scroll_at(g_page, at.x, at.y, by)
+		if !page.scroll_at(g_page, at.x, at.y, by) {
+			scroll_around(at, by)
+		}
 	}
 	for &one, i in g_page.scrolls {
 		if one == before[i] {
@@ -64,6 +66,39 @@ glide_box :: proc "contextless" (frame: u16, at: [2]f32, by: [2]f32) -> bool {
 	}
 	g_glide = was // it is at its end: let it get there
 	return was.is_on
+}
+
+/*
+The same where nothing of the box itself is below the pointer, such as beside a short line of a <pre>: what is drawn there
+is its ground, which belongs to what is around it, or nothing at all.
+*/
+@(private = "file")
+scroll_around :: proc "contextless" (at: [2]f32, by: [2]f32) {
+	p := g_page
+	out, is_there := page.out_at(p, at.x, at.y)
+	axis := 0 if by.x != 0 else 1
+	for i := max(p.l.frame_count, 1) - 1; i > 0; i -= 1 { // the inner ones come after those around them
+		f, seen := &p.frames[i], &p.seen[i]
+		if f.kind != .Scroll || seen.space != 0 || at.x < seen.clip.x || at.x >= seen.clip.x + seen.clip.w || at.y < seen.clip.y || at.y >= seen.clip.y + seen.clip.h {
+			continue
+		}
+		if is_there { // it has to be around the box, or else it lies over it
+			id := f.node
+			for id != 0 && id != p.outs[out].node {
+				id = p.d.nodes[id].parent
+			}
+			if id == 0 {
+				continue
+			}
+		}
+		word := p.styles[f.style].word[.Overflow_X if axis == 0 else .Overflow_Y]
+		if word == .Hidden || word == .Clip || (f.all_w <= f.w + 1 if axis == 0 else f.all_h <= f.h + 1) {
+			continue
+		}
+		if page.scroll_frame(p, u16(i), by) {
+			return
+		}
+	}
 }
 
 @(private = "file")
