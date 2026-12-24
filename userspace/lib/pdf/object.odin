@@ -20,6 +20,7 @@ Kind :: enum u8 {
 	Real,
 	String,
 	Hex, // a string as well
+	Bytes, // one that was encrypted. See string_open
 	Name,
 	Array,
 	Dict,
@@ -33,7 +34,14 @@ Value :: struct {
 	object: u32, // the number it was found by, if it is an object of its own
 	number: f64, // also the object that a Reference means, and 1 for true
 	data:   []u8, // what is between the brackets, or behind the slash
+	owner:  Object_Id, // that it stands in, if that can be encrypted
 	body:   int, // of a Stream: where its bytes begin in the file
+}
+
+// 7.3.10. All zero: none
+Object_Id :: struct {
+	number:     u32,
+	generation: u16,
 }
 
 is_number :: proc "contextless" (v: Value) -> bool {
@@ -41,7 +49,7 @@ is_number :: proc "contextless" (v: Value) -> bool {
 }
 
 is_text :: proc "contextless" (v: Value) -> bool {
-	return v.kind == .String || v.kind == .Hex
+	return v.kind == .String || v.kind == .Hex || v.kind == .Bytes
 }
 
 has_entries :: proc "contextless" (v: Value) -> bool {
@@ -293,6 +301,7 @@ item_next :: proc "contextless" (d: ^Document, array: Value, at: ^int) -> (v: Va
 	}
 	before := at^
 	v, at^, _ = value_read(array.data, before)
+	v.owner = array.owner
 	return v, charge(d, at^ - before + 1) && v.kind != .None
 }
 
@@ -329,6 +338,7 @@ entry_next :: proc "contextless" (d: ^Document, dict: Value, at: ^int) -> (key, 
 		}
 		if key.kind == .Name { // what stands where a name has to be is passed over
 			v, at^, _ = value_read(dict.data, at^)
+			v.owner = dict.owner
 			break
 		}
 	}
@@ -461,6 +471,10 @@ string_byte :: proc "contextless" (v: Value, at: ^int) -> (c: u8, ok: bool) {
 			at^ += 1
 		}
 		return c << 4 if digits == 1 else c, digits > 0 // the last one can be missing, and is 0
+	}
+	if v.kind == .Bytes && at^ < len(data) {
+		at^ += 1
+		return data[at^ - 1], true
 	}
 	if v.kind != .String {
 		return

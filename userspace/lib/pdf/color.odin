@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_pdf
 
+import "lib:dsa"
 import "lib:math"
 
 /*
@@ -112,16 +113,14 @@ space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Spa
 		s.index_most = clamp(integer(most), 0, min(255, len(s.table) / s.table_count - 1))
 		wanted := s.table[:(s.index_most + 1) * s.table_count]
 		filled := 0
+		temp := dsa.arena_temp_begin(&d.arena)
+		defer dsa.arena_temp_end(temp)
 		if table.kind == .Stream {
 			if stream, ok := stream_open(d, table); ok {
 				filled, _ = stream_load(d, &stream, wanted)
 			}
 		} else {
-			i := 0
-			for filled < len(wanted) {
-				wanted[filled] = string_byte(table, &i) or_break
-				filled += 1
-			}
+			filled = string_copy(string_open(d, table), wanted)
 		}
 		for &b in wanted[filled:] {
 			b = 0

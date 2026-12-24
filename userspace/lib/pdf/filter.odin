@@ -160,18 +160,22 @@ stream_open :: proc "contextless" (d: ^Document, v: Value) -> (s: Stream, ok: bo
 	if v.kind != .Stream {
 		return
 	}
-	return filters_open(d, v, stream_bytes(d, v)), true
+	return filters_open(d, v, stream_bytes(d, v), v.owner, stream_method(d, v)), true
 }
 
 // The same for bytes that are somewhere else, with the short names that pictures within a page may have. 8.9.7
 @(private)
-filters_open :: proc "contextless" (d: ^Document, dict: Value, bytes: []u8) -> (s: Stream) {
+filters_open :: proc "contextless" (d: ^Document, dict: Value, bytes: []u8, owner := Object_Id{}, method := Crypt_Method.None) -> (s: Stream) {
 	raw := stage_new(d, Raw)
 	if raw == nil {
 		return {source = {read = nothing_next}}
 	}
 	raw^ = {bytes = bytes}
 	s.source = {raw_next, raw}
+	if method != .None && !unseal_add(d, &s, owner, method, bytes) {
+		s.source = {nothing_next, nil}
+		return
+	}
 	filters := get_either(d, dict, "Filter", "F")
 	parameters := get_either(d, dict, "DecodeParms", "DP")
 	at, parameters_at := 0, 0
@@ -231,6 +235,7 @@ filter_add :: proc "contextless" (d: ^Document, s: ^Stream, name, parameters: Va
 	case "ASCII85Decode", "A85":   return small_add(d, s, in_, ascii85_next)
 	case "ASCIIHexDecode", "AHx":  return small_add(d, s, in_, ascii_hex_next)
 	case "RunLengthDecode", "RL":  return small_add(d, s, in_, run_length_next)
+	case "Crypt":                  return true // stream_method has seen to it
 	case "DCTDecode", "DCT":       s.codec = .Dct
 	case "JPXDecode":              s.codec = .Jpx
 	case "JBIG2Decode":            s.codec = .Jbig2

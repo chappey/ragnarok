@@ -73,7 +73,7 @@ target_read :: proc "contextless" (d: ^Document, value: Value) -> (t: Target) {
 name_find :: proc "contextless" (d: ^Document, wanted: Value) -> Value {
 	temp := dsa.arena_temp_begin(&d.arena)
 	defer dsa.arena_temp_end(temp)
-	name := hold(d, wanted)
+	name := string_open(d, hold(d, wanted))
 	catalog := get(d, d.trailer, "Root")
 	if name.kind == .Name {
 		dests := get(d, catalog, "Dests")
@@ -94,7 +94,7 @@ name_find :: proc "contextless" (d: ^Document, wanted: Value) -> Value {
 				if key.kind == .Reference {
 					key = resolve(d, key)
 				}
-				if is_text(key) && text_compare(key, name) == 0 {
+				if is_text(key) && text_order(d, key, name) == 0 {
 					return resolve(d, v)
 				}
 			}
@@ -106,7 +106,7 @@ name_find :: proc "contextless" (d: ^Document, wanted: Value) -> Value {
 			limits_at := 0
 			low, _ := item_get(d, limits, &limits_at)
 			high, _ := item_get(d, limits, &limits_at)
-			if !is_text(low) || !is_text(high) || (text_compare(low, name) <= 0 && text_compare(high, name) >= 0) {
+			if !is_text(low) || !is_text(high) || (text_order(d, low, name) <= 0 && text_order(d, high, name) >= 0) {
 				node = kid
 				continue down
 			}
@@ -114,6 +114,14 @@ name_find :: proc "contextless" (d: ^Document, wanted: Value) -> Value {
 		break
 	}
 	return {}
+}
+
+// The same as text_compare for one that may be encrypted, and one that is not.
+@(private)
+text_order :: proc "contextless" (d: ^Document, sealed, name: Value) -> int {
+	temp := dsa.arena_temp_begin(&d.arena)
+	defer dsa.arena_temp_end(temp)
+	return text_compare(string_open(d, sealed), name)
 }
 
 // Where a link or an entry of the outline goes. The address of a Uri goes into the buffer.
@@ -128,7 +136,9 @@ target_of :: proc "contextless" (d: ^Document, object: Value, buffer: []u8) -> (
 	case name_is(kind, "GoTo"): t = target_read(d, get(d, action, "D")) // 12.6.4.2
 	case name_is(kind, "URI"): // 12.6.4
 		t.kind = .Uri
-		v := get(d, action, "URI")
+		temp := dsa.arena_temp_begin(&d.arena)
+		defer dsa.arena_temp_end(temp)
+		v := string_open(d, get(d, action, "URI"))
 		at, count := 0, 0
 		for c in string_byte(v, &at) {
 			if count == len(buffer) {
@@ -192,7 +202,9 @@ outline_next :: proc "contextless" (d: ^Document, o: ^Outline, buffer: []u8) -> 
 		if v.kind != .Dict {
 			continue
 		}
-		entry = {level = o.depth - 1, title = text_decode(get(d, v, "Title"), buffer)}
+		temp := dsa.arena_temp_begin(&d.arena)
+		entry = {level = o.depth - 1, title = text_decode(string_open(d, get(d, v, "Title")), buffer)}
+		dsa.arena_temp_end(temp)
 		first := object_number(d, find(d, v, "First"))
 		nowhere: [0]u8
 		entry.target, _ = target_of(d, v, nowhere[:])

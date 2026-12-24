@@ -71,10 +71,14 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 		return false
 	}
 	raw := data
+	is_sealed := false
 	if data == nil {
 		raw = stream_bytes(d, dict)
+		is_sealed = stream_method(d, dict) != .None
+		r.stream, _ = stream_open(d, dict)
+	} else {
+		r.stream = filters_open(d, dict, raw)
 	}
-	r.stream = filters_open(d, dict, raw)
 	r.bits = integer(get_either(d, dict, "BitsPerComponent", "BPC"), 8)
 	is_stencil := get_either(d, dict, "ImageMask", "IM")
 	if is_true(is_stencil) {
@@ -88,7 +92,7 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 	#partial switch r.stream.codec {
 	case .None:
 	case .Dct:
-		if get_either(d, dict, "Filter", "F").kind == .Array { // there may be others around it
+		if is_sealed || get_either(d, dict, "Filter", "F").kind == .Array { // there may be others around it
 			room := (len(d.arena.memory) - d.arena.used) / 2
 			into := dsa.arena_reserve(&d.arena, room, 16)
 			if into == nil {

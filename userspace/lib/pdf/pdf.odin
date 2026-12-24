@@ -18,7 +18,8 @@ Error :: enum u8 {
 	None,
 	Not_Pdf,
 	Too_Large, // the file, or its table of objects for the memory there is
-	Encrypted,
+	Encrypted, // with a password, and the one that was given is not it
+	Unknown_Encryption, // in another way than those of crypt.odin
 	Damaged, // so much that not even its pages can be found
 	No_Pages,
 	No_Page, // with that number
@@ -32,7 +33,8 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .None:        return ""
 	case .Not_Pdf:     return "not a PDF file"
 	case .Too_Large:   return "the file is too large"
-	case .Encrypted:   return "the file is encrypted"
+	case .Encrypted:   return "the file is locked with a password"
+	case .Unknown_Encryption: return "the file is encrypted in a way that cannot be read here"
 	case .Damaged:     return "the file is damaged"
 	case .No_Pages:    return "there are no pages in it"
 	case .No_Page:     return "there is no such page"
@@ -57,6 +59,7 @@ Document :: struct {
 	pages:       []Page,
 	cache:       Cache,
 	fonts:       Font_Cache,
+	crypt:       Crypt,
 	work:        int, // what is left of it for this call. See `charge`
 	nesting:     int, // objects that are being looked up to find another
 	is_rebuilt:  bool, // `entries` are from a search through the file, so there is nothing better
@@ -102,9 +105,12 @@ work_begin :: proc "contextless" (d: ^Document, work: int) {
 /*
 Finds the objects and pages of a file. `memory` is aligned to 16 bytes, and MEMORY_BYTES_GOOD is a good size
 for it. With any error but None there is nothing to use.
+
+An encrypted file opens by itself if its password is the empty one, or else with that of its user or its owner.
 */
-open :: proc "contextless" (d: ^Document, bytes, memory: []u8) -> Error {
-	d^ = {bytes = bytes, arena = {memory = memory}, version = {'1', '0'}}
+open :: proc "contextless" (d: ^Document, bytes, memory: []u8, password := "") -> Error {
+	d^ = {bytes = bytes, arena = {memory = memory}, version = {'1', '0'}, crypt = {password = password}}
+	defer d.crypt.password = "" // it belongs to the caller
 	if len(bytes) > BYTES_MOST || len(memory) < MEMORY_BYTES_LEAST {
 		return .Too_Large
 	}
@@ -124,14 +130,14 @@ open :: proc "contextless" (d: ^Document, bytes, memory: []u8) -> Error {
 	error := xref_read(d)
 	for {
 		if error == .None {
-			if find(d, d.trailer, "Encrypt").kind != .None {
-				return .Encrypted
-			}
+			error = crypt_open(d, d.trailer)
+		}
+		if error == .None {
 			if error = pages_read(d); error == .None {
 				return .None
 			}
 		}
-		if error == .Too_Large || d.is_rebuilt {
+		if error == .Too_Large || error == .Encrypted || error == .Unknown_Encryption || d.is_rebuilt {
 			return error
 		}
 		if d.work <= 0 {
@@ -182,5 +188,7 @@ INFO_KEYS := [Info]string {
 // UTF-8, cut to the buffer; empty if the file does not say.
 info :: proc "contextless" (d: ^Document, which: Info, buffer: []u8) -> string {
 	work_begin(d, WORK_PAGE)
-	return text_decode(get(d, get(d, d.trailer, "Info"), INFO_KEYS[which]), buffer)
+	temp := dsa.arena_temp_begin(&d.arena)
+	defer dsa.arena_temp_end(temp)
+	return text_decode(string_open(d, get(d, get(d, d.trailer, "Info"), INFO_KEYS[which])), buffer)
 }

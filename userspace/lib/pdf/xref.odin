@@ -145,6 +145,7 @@ table_read :: proc "contextless" (d: ^Document, from: int, only_trailer: bool) -
 @(private)
 xref_stream_read :: proc "contextless" (d: ^Document, at: int, is_newest: bool) -> (v: Value, ok: bool) {
 	v = object_at(d, at, 0) or_return
+	v.owner = {} // it is never encrypted, and neither is what a trailer says. 7.5.8.2
 	if !name_is(find(d, v, "Type"), "XRef") {
 		return
 	}
@@ -256,7 +257,7 @@ object_at :: proc "contextless" (d: ^Document, offset: int, number: u32) -> (v: 
 	}
 	at := offset
 	found := digits_read(d.bytes, &at) or_return
-	digits_read(d.bytes, &at) or_return
+	generation := digits_read(d.bytes, &at) or_return
 	at = blanks_skip(d.bytes, at)
 	if (number != 0 && found != int(number)) || !begins_with(d.bytes, at, "obj") {
 		return
@@ -280,6 +281,7 @@ object_at :: proc "contextless" (d: ^Document, offset: int, number: u32) -> (v: 
 		v = {} // "endobj": nothing is in it
 	}
 	v.object = u32(min(found, OBJECTS_MOST))
+	v.owner = {v.object, u16(min(generation, int(max(u16))))}
 	return v, true
 }
 
@@ -407,6 +409,7 @@ rebuild :: proc "contextless" (d: ^Document) -> Error {
 			continue
 		}
 		v := object_at(d, offset, 0) or_continue
+		v.owner = {}
 		at = max(at, offset + 1)
 		d.entries[number] = {kind = .Plain, at = u32(offset - d.start), marks = d.entries[number].marks}
 		type := find(d, v, "Type")
@@ -421,16 +424,21 @@ rebuild :: proc "contextless" (d: ^Document) -> Error {
 			}
 		}
 	}
-	// What is packed can only be found once all streams are. A newer one of a number may be hidden by that.
-	for i in 0 ..< len(d.entries) {
-		if d.entries[i].kind == .Plain && name_is(find(d, object_load(d, u32(i)), "Type"), "ObjStm") {
-			packed_list(d, u32(i))
-		}
-	}
 	for at = bytes_find(d.bytes, 0, "trailer"); at >= 0; at = bytes_find(d.bytes, at + 7, "trailer") {
 		v, _, _ := value_read(d.bytes, at + 7)
 		if v.kind == .Dict && find(d, v, "Root").kind == .Reference {
 			trailer = v
+		}
+	}
+	if !is_open {
+		if error := crypt_open(d, trailer); error != .None {
+			return error
+		}
+	}
+	// What is packed can only be found once all streams are. A newer one of a number may be hidden by that.
+	for i in 0 ..< len(d.entries) {
+		if d.entries[i].kind == .Plain && name_is(find(d, object_load(d, u32(i)), "Type"), "ObjStm") {
+			packed_list(d, u32(i))
 		}
 	}
 	if is_open {
