@@ -8,6 +8,7 @@ package net
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
+import "lib:wifi"
 
 PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave a response unread
 
@@ -20,6 +21,7 @@ Client :: struct {
 	limited: bool, // it can only ask how the network is
 	raw:     bool, // it can open connections that are not for pages
 	listens: bool, // it can wait for connections from others
+	tunes:   bool, // it can say which wireless network we are in
 	port:    u16, // where it does, or 0
 	job:     ^Job, // that serves its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
@@ -58,8 +60,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		first = (first + 1) % len(g_clients)
 		due := sync_tick()
 		due = sooner(due, jobs_run())
-		for at in ([3]u64{dhcp_tick(), router_tick(), tcp_tick()}) {
-			due = sooner(due, at)
+		due = sooner(sooner(due, wifi_tick()), tcp_tick())
+		if g_up {
+			due = sooner(sooner(due, dhcp_tick()), router_tick())
 		}
 		streams_tell()
 		frames_flush()
@@ -75,7 +78,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 request_begin :: proc "contextless" (c: ^Client) {
 	channel := c.channel
 	op := intrinsics.volatile_load(&channel.op)
-	if c.limited && op != .None && op != .Cancel && op != .More && op != .Status {
+	if c.limited && op != .None && op != .Cancel && op != .More && op != .Status && (op < .Wifi || op > .Wifi_Leave) {
 		op = NOTHING
 	}
 	if !c.raw && (op == .Tcp_Open || !c.listens && op >= .Tcp_Send && op <= .Tcp_Close) {
@@ -97,6 +100,7 @@ request_begin :: proc "contextless" (c: ^Client) {
 		problem := listener_open(c)
 		respond(c, .Failed if problem != "" else .End, copy(channel.data[:], problem))
 	case .Tcp_Accept: listener_accept(c)
+	case .Wifi, .Wifi_Scan, .Wifi_Join, .Wifi_Leave: wifi_request(c, op)
 	case:
 		if !job_start(c, op) && !jobs_busy() {
 			respond(c, .Failed, copy(channel.data[:], "Not enough memory"))
@@ -141,8 +145,13 @@ messages_read :: proc "contextless" () {
 				ipc.wake_add(m.arrived)
 			case .Net:
 				client_add(m)
+			case .Files:
+				g_wifi.files = ipc.files_open(m)
 			}
 		case .Disconnect:
+			if m.id == g_wifi.files.id && g_wifi.files.channel != nil {
+				ipc.files_close(&g_wifi.files)
+			}
 			for &c in g_clients {
 				if c.channel != nil && c.id == m.id {
 					c.gone = true
@@ -164,7 +173,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		if channel == nil {
 			break
 		}
-		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens)}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens), tunes = bool(m.tunes)}
 		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
 			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 		}
@@ -239,8 +248,13 @@ frames_take :: proc "contextless" () {
 			break
 		}
 		item := g_card.received_list[g_received_read % ipc.SLOTS]
-		if item.slot < ipc.SLOTS && item.length <= ipc.FRAME_BYTES_MOST {
-			frame_in(g_card.received_data.slots[item.slot][ipc.FRAME_AT:][:item.length])
+		if item.slot < ipc.SLOTS && item.length <= ipc.RADIO_FRAME_BYTES_MOST {
+			frame := g_card.received_data.slots[item.slot][ipc.FRAME_AT:][:item.length]
+			if g_card.is_radio {
+				wifi_in(frame, item.channel, item.signal)
+			} else {
+				frame_in(frame)
+			}
 		}
 		g_received_read += 1
 		intrinsics.atomic_store_explicit(&g_card.received_read.count, g_received_read, .Release)
@@ -256,15 +270,34 @@ frames_flush :: proc "contextless" () {
 	}
 }
 
-// Where the next frame goes; nil if the card is behind.
+// Where the next frame goes; nil if the card is behind, or there is no network.
 frame_begin :: proc "contextless" () -> []u8 {
-	if g_sent - intrinsics.atomic_load_explicit(&g_card.sent_read.count, .Acquire) >= ipc.SLOTS {
+	slot := slot_free()
+	if slot == nil || !g_up {
 		return nil
 	}
-	return g_card.sent_data.slots[g_sent % ipc.SLOTS][ipc.FRAME_AT:][:ipc.FRAME_BYTES_MOST]
+	return slot[wifi.ETHERNET_AT if g_card.is_radio else 0:][:ipc.FRAME_BYTES_MOST]
 }
 
 frame_send :: proc "contextless" (length: int) {
+	length := length
+	if g_card.is_radio {
+		length = wifi_wrap(slot_free(), length)
+		if length == 0 { // the network is gone meanwhile
+			return
+		}
+	}
+	slot_send(length)
+}
+
+slot_free :: proc "contextless" () -> []u8 {
+	if g_sent - intrinsics.atomic_load_explicit(&g_card.sent_read.count, .Acquire) >= ipc.SLOTS {
+		return nil
+	}
+	return g_card.sent_data.slots[g_sent % ipc.SLOTS][ipc.FRAME_AT:]
+}
+
+slot_send :: proc "contextless" (length: int) {
 	g_card.sent_lengths[g_sent % ipc.SLOTS] = u32(length)
 	g_sent += 1
 	intrinsics.atomic_store_explicit(&g_card.sent.count, g_sent, .Release)
@@ -290,6 +323,10 @@ frame_in :: proc "contextless" (frame: []u8) {
 status :: proc "contextless" () {
 	put("  mac    ")
 	put_mac(g_card.mac)
+	if g_card.is_radio {
+		put("\n  wifi   ")
+		put(wifi.network_name(&g_wifi.target) if g_up else "no network")
+	}
 	put("\n  ipv4   ")
 	if g_v4.address == {} {
 		put("none yet")

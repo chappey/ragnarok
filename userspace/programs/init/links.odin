@@ -29,6 +29,7 @@ Link :: struct {
 	dropped:        bool, // Files
 	raw:            bool, // Net: it can open connections of any kind
 	listens:        bool, // Net: others can connect to it
+	tunes:          bool, // Net: it can say which wireless network the machine is in
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
@@ -119,7 +120,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
 		overlay = b32(link.overlay), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
-		raw = b32(link.raw), listens = b32(link.listens),
+		raw = b32(link.raw), listens = b32(link.listens), tunes = b32(link.tunes),
 	}
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
@@ -151,16 +152,17 @@ files_link :: proc "contextless" (client, volume: int, root: string, single, wri
 	return link_new(client, g_volumes[volume].program, .Files, size_of(ipc.Fs_Channel), {volume = volume, single = single, writable = writable}, root)
 }
 
-// The one file that the window manager can read, on the first volume that can be written. It need not be there.
-settings_link :: proc "contextless" (wm: int) {
+// The one file that the window manager can read, or that the network service has, on the first volume that can be
+// written. It need not be there.
+own_link :: proc "contextless" (service: int, file: string, writable := false) {
 	for &link in g_links {
-		if link.id != 0 && link.client == wm && link.service == .Files {
+		if link.id != 0 && link.client == service && link.service == .Files {
 			return
 		}
 	}
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
-			files_link(wm, i, ipc.SETTINGS_FILE, single = true, writable = false) // a desktop without it is better than none
+			files_link(service, i, file, single = true, writable = writable) // either is better without it than not at all
 			return
 		}
 	}
@@ -204,8 +206,8 @@ windows_grow :: proc "contextless" () {
 	}
 }
 
-net_link :: proc "contextless" (client: int, only_status := false, raw := false, listens := false) -> ^Link {
-	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw, listens = listens})
+net_link :: proc "contextless" (client: int, only_status := false, raw := false, listens := false, tunes := false) -> ^Link {
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw, listens = listens, tunes = tunes})
 }
 
 recorder_link :: proc "contextless" (client: int) -> bool {
@@ -231,7 +233,7 @@ user_links :: proc "contextless" (number: int, grants: ipc.Run_Flags) -> bool {
 			volume_link(number, i) or_return
 		}
 	}
-	return (g_net < 0 || net_link(number, raw = true) != nil) && (g_audio < 0 || audio_link(number))
+	return (g_net < 0 || net_link(number, raw = true, tunes = true) != nil) && (g_audio < 0 || audio_link(number))
 }
 
 // Between each two of them a pipe, and one at either end for the parent.

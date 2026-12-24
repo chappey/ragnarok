@@ -122,7 +122,10 @@ volume_start :: proc "contextless" (number: int) {
 		backdrop_default()
 	}
 	if g_wm >= 0 {
-		settings_link(g_wm)
+		own_link(g_wm, ipc.SETTINGS_FILE)
+	}
+	if g_net >= 0 {
+		own_link(g_net, ipc.WIFI_FILE, writable = true)
 	}
 	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
 		if (other.kind == .Terminal || other.kind == .Bridge || other.kind == .Puppet) && other.task != 0 {
@@ -335,6 +338,37 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 		sys.handle_close(region)
 	}
 	return 0, nil
+}
+
+// Gives the wireless card its firmware, if there is one that waits for it. That is checked like a program. Drivers 16.2
+firmware_give :: proc "contextless" () {
+	if s.firmware == 0 {
+		return
+	}
+	region, size := file_load(g_boot, ipc.FIRMWARE_FILE)
+	if region == 0 {
+		return
+	}
+	defer sys.handle_close(region)
+	if size > s.firmware_pages * sys.PAGE_BYTES {
+		return
+	}
+	from, no_from := sys.region_map(region, {.Read})
+	to, no_to := sys.region_map(s.firmware, {.Read, .Write})
+	if no_from == .None && no_to == .None {
+		copy(([^]u8)(to)[:size], ([^]u8)(from)[:size])
+		s.firmware_bytes = u32(size)
+		if system_call(.Firmware) {
+			sys.handle_close(s.firmware)
+			s.firmware = 0
+		}
+	}
+	if no_from == .None {
+		sys.region_unmap(from, pages_of(size))
+	}
+	if no_to == .None {
+		sys.region_unmap(to, s.firmware_pages)
+	}
 }
 
 // A font of the system, for all who have a use for it. It is read when the first of them does.

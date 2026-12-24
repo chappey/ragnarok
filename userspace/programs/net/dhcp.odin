@@ -47,6 +47,13 @@ g_dhcp: struct {
 
 SECOND :: 1_000_000
 
+// Another network, or none: all that the last one told us is worth nothing.
+network_forget :: proc "contextless" () {
+	address_set({})
+	g_dhcp, g_v6 = {}, {}
+	g_neighbors = {}
+}
+
 dhcp_tick :: proc "contextless" () -> (due: u64) {
 	d := &g_dhcp
 	at := now()

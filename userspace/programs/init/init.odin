@@ -102,6 +102,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 }
 
 services_start :: proc "contextless" () {
+	firmware_give()
 	if s.net.region != 0 {
 		g_net = service_new(.Net)
 	}
@@ -418,6 +419,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Net:
 		p.grants = NET_GRANTS
 		hardware_connect(number, .Card, s.net) or_return
+		own_link(number, ipc.WIFI_FILE, writable = true)
 	case .Audio:  hardware_connect(number, .Speaker, s.audio) or_return
 	case .Wm:
 		p.grants = WM_GRANTS
@@ -429,7 +431,10 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		if g_audio >= 0 {
 			audio_link(number) or_return
 		}
-		settings_link(number)
+		own_link(number, ipc.SETTINGS_FILE)
+		if g_net >= 0 && net_link(number, only_status = true, tunes = true) == nil {
+			return false
+		}
 		g_input.events.popped = g_input.events.pushed
 		g_backdrop_screen = {} // it has to be drawn for this one again
 	case .Terminal:

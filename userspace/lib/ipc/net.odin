@@ -27,6 +27,50 @@ Net_Op :: enum u32 {
 	// For those that may: the network can reach them. Neither of these waits
 	Tcp_Listen, // at `port` of this machine, for hosts on the same link
 	Tcp_Accept, // the response is an End, with the address in `data`, if there was a connection, which is the one of this channel now; or an empty Body, and `news` rises when there is one
+	// For those that may say which wireless network this machine is in. None of these waits
+	Wifi, // the response is an End, with a Wifi in `data`
+	Wifi_Scan, // look for networks
+	Wifi_Join, // the one in `text`, with a 0 and its passphrase behind it. Without one, the passphrase that is known
+	Wifi_Leave, // and stay out, until the machine starts again
+}
+
+WIFI_NETWORKS_MOST :: 32 // our choice: those with another name than the others
+WIFI_FILE :: "wifi.ini" // where the settings are: the network to join when the machine starts
+
+Wifi_State :: enum u32 {
+	None, // there is no wireless card, or a cable is used
+	Starting,
+	No_Firmware, // the card needs FIRMWARE_FILE
+	Blocked, // by a switch of the machine
+	Failed,
+	Idle,
+	Connecting,
+	Connected,
+}
+
+Wifi_Security :: enum u8 {
+	Open,
+	Wpa2, // with a passphrase
+	Other, // nothing we can do
+}
+
+Wifi_Network :: struct {
+	name:       [32]u8, // any bytes at all
+	name_count: u8,
+	channel:    u8,
+	signal:     i8, // dBm
+	security:   Wifi_Security,
+}
+
+Wifi :: struct {
+	state:         Wifi_State,
+	is_scanning:   b32,
+	scans:         u32, // how many have ended
+	problem_count: u32,
+	problem:       [96]u8, // why it did not work the last time
+	current:       Wifi_Network, // that we are in, or want to be in
+	count:         u32,
+	networks:      [WIFI_NETWORKS_MOST]Wifi_Network, // the strongest first
 }
 
 // What `data` holds. More may follow after a Note, a Head, a Body or a Want.
