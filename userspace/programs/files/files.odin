@@ -5,6 +5,7 @@ package files
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:ui"
@@ -44,6 +45,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	places_read()
 	folder_read("")
+	if app.g_folder_count == 1 && g.list.count > 0 && fmt.ends_fold(ui.field_text(&picked_entry().name), ".zip") {
+		alone_open()
+	}
 	if app.g_folder_count == 0 {
 		message_set("Nothing to browse: start it with --dir and a folder")
 	}

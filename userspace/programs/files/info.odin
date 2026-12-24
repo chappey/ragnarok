@@ -83,7 +83,7 @@ info_follow :: proc "contextless" () -> (new, busy: bool) {
 			i.is_short = true
 			continue
 		}
-		path_make(&i.base, picks_folder(&g_picks), name)
+		picks_path(&g_picks, name, &i.base)
 		if ipc.fs_call(files, .Open, path_text(&i.base)) != .None {
 			i.is_short = true
 		} else if files.channel.is_directory {

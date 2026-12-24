@@ -77,6 +77,9 @@ path_now :: proc "contextless" () -> string {
 // The path of something in the folder that is shown. False if no path can be that long.
 path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
 	@(static) joined: [PATH_MOST]u8
+	if is_alone() {
+		return "", true
+	}
 	slash := 1 if g.path_count > 0 else 0
 	if g.path_count + slash + len(name) > PATH_MOST {
 		message_set("The path would be too long")
@@ -98,13 +101,24 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 	return fmt.bprintf(full[:], "%i:/%s%s%s", folder.files.volume, root, "/" if root != "" && path != "" else "", path)
 }
 
-// The folders that were given are the entries, in their order and with their whole paths.
+// Which of those that were given are a file, as when an archive is opened from elsewhere. Its path is "", and there is
+// nothing beside it.
+g_given_files: [app.FOLDERS_MOST]bool
+
+// Whether what is shown is such a file.
+is_alone :: proc "contextless" () -> bool {
+	return g.at != TOP && g_given_files[g.at]
+}
+
+// What was given is the entries, in its order and with whole paths.
 given_read :: proc "contextless" () {
-	for at in 0 ..< app.g_folder_count {
-		g.entries[at] = {
-			name      = name_of(path_full(at, "")),
-			is_folder = true,
+	for &f, at in app.g_folders[:app.g_folder_count] {
+		entry := &g.entries[at]
+		entry^ = {name = name_of(path_full(at, "")), is_folder = true}
+		if ipc.fs_call(&f.files, .Open) == .None && !f.channel.is_directory {
+			entry.is_folder, entry.size, entry.modified = false, f.channel.size, f.channel.modified
 		}
+		g_given_files[at] = !entry.is_folder
 	}
 	g.count = app.g_folder_count
 }
@@ -115,6 +129,19 @@ entries_read :: proc "contextless" () {
 	g.seen = ipc.fs_watch(&folder.files)
 	if error := ipc.fs_call(&folder.files, .Open, path_now()); error != .None {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
+		return
+	}
+	if g.path_count == 0 {
+		g_given_files[g.at] = !folder.channel.is_directory
+	}
+	if is_alone() { // it is its own only entry
+		root := string(folder.root[:folder.root_count])
+		start := len(root)
+		for start > 0 && root[start - 1] != '/' {
+			start -= 1
+		}
+		g.entries[0] = {name = name_of(root[start:]), size = folder.channel.size, modified = folder.channel.modified}
+		g.count = 1
 		return
 	}
 	for {
@@ -228,6 +255,7 @@ picked_open :: proc "contextless" () {
 	if g.at == TOP {
 		g.at = int(g.shown[g.list.picked])
 		folder_show("")
+		alone_open()
 		return
 	}
 	path, ok := path_join(ui.field_text(&entry.name))
@@ -235,7 +263,7 @@ picked_open :: proc "contextless" () {
 		return
 	}
 	if !entry.is_folder {
-		file_open(path)
+		file_open(path, ui.field_text(&entry.name))
 		return
 	}
 	// Stay here if it cannot be opened.
@@ -263,11 +291,18 @@ folder_leave :: proc "contextless" () {
 	}
 }
 
-file_open :: proc "contextless" (path: string) {
-	if fmt.ends_fold(path, ".zip") {
+file_open :: proc "contextless" (path, name: string) {
+	if fmt.ends_fold(name, ".zip") {
 		archive_open(path)
 	} else {
-		program_start(opener.app_for(path), path)
+		program_start(opener.app_for(name), path)
+	}
+}
+
+// Opens the only file that is shown, if it is that.
+alone_open :: proc "contextless" () {
+	if is_alone() && g.list.count > 0 {
+		picked_open()
 	}
 }
 
@@ -277,7 +312,7 @@ picked_play :: proc "contextless" () {
 		return
 	}
 	if g.at == TOP {
-		program_start("play", "", folder = true, at = int(g.shown[g.list.picked]))
+		program_start("play", "", picked_entry().is_folder, int(g.shown[g.list.picked]))
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
 		program_start("play", path, picked_entry().is_folder)
 	}
@@ -311,7 +346,7 @@ picked_edit :: proc "contextless" () {
 	if g.list.count == 0 || g.at == TOP || picked_entry().is_folder {
 		message_set("Only a file can be edited")
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
-		program_start("paint" if fmt.ends_fold(path, ".png") else "edit", path)
+		program_start("paint" if fmt.ends_fold(ui.field_text(&picked_entry().name), ".png") else "edit", path)
 	}
 }
 
@@ -326,6 +361,10 @@ program_start :: proc "contextless" (program, path: string, folder := false, at 
 change_allowed :: proc "contextless" () -> bool {
 	if g.at == TOP {
 		message_set("Open a folder first")
+		return false
+	}
+	if is_alone() {
+		message_set("Only this file was given, and not its folder")
 		return false
 	}
 	if !app.g_folders[g.at].files.writable {

@@ -149,6 +149,15 @@ picks_folder :: proc "contextless" (p: ^Picks) -> string {
 	return string(p.folder[:p.folder_count])
 }
 
+// The path of one of them.
+picks_path :: proc "contextless" (p: ^Picks, name: string, into: ^Path_Text) -> bool {
+	if g_given_files[p.at] {
+		into.count = 0
+		return true
+	}
+	return path_make(into, picks_folder(p), name)
+}
+
 // How many there are, for a question: the name of the only one, or their number.
 picks_text :: proc "contextless" (text: ^ui.Phrase) {
 	text.count = 0
@@ -216,7 +225,7 @@ job_measure :: proc "contextless" (p: ^Picks) {
 		if !job_breathe() || p.folder_count + 1 + len(name) > PATH_MOST {
 			break
 		}
-		path_make(&path, picks_folder(p), name)
+		picks_path(p, name, &path)
 		if ipc.fs_call(files, .Open, path_text(&path)) != .None {
 			continue
 		}
@@ -514,7 +523,7 @@ held_paste :: proc "contextless" () {
 	cut := g_held_cut
 	at := 0
 	for name in picks_next(&g_held, &at) {
-		if !job_breathe() || !path_make(&source, picks_folder(&g_held), name) {
+		if !job_breathe() || !picks_path(&g_held, name, &source) {
 			break
 		}
 		if paste_one(from, path_text(&source), to, name, &target) {

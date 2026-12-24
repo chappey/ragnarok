@@ -62,8 +62,7 @@ picks_drag :: proc "contextless" () {
 	files := &app.g_folders[g.at].files
 	if g.mark_count == 0 {
 		entry := picked_entry()
-		path := path_join(ui.field_text(&entry.name)) or_else ""
-		if path != "" && ipc.drag_give(files, path, entry.is_folder) {
+		if path, ok := path_join(ui.field_text(&entry.name)); ok && ipc.drag_give(files, path, entry.is_folder) {
 			ipc.drag_show()
 		}
 		return
@@ -76,8 +75,8 @@ picks_drag :: proc "contextless" () {
 		if !g.marks[entry] {
 			continue
 		}
-		path := path_join(ui.field_text(&g.entries[entry].name)) or_else ""
-		if path == "" || !ipc.drag_give(files, path, g.entries[entry].is_folder) {
+		path, ok := path_join(ui.field_text(&g.entries[entry].name))
+		if !ok || !ipc.drag_give(files, path, g.entries[entry].is_folder) {
 			message_set("These paths are too long to drag them at once")
 			return
 		}

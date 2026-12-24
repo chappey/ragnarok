@@ -241,5 +241,5 @@ archive_status_draw :: proc "contextless" (r: draw.Rect) {
 	ui.phrase_number(&text, (g_archive_bytes + 1023) / 1024)
 	ui.phrase_add(&text, " KiB")
 	ui.label_next(&g_ui, &rest, ui.phrase_text(&text), theme.MUTED_HI)
-	ui.label(&g_ui, rest, "  x unpack  h back", theme.MUTED_HI, .Right)
+	ui.label(&g_ui, rest, "  h back  q quit" if is_alone() else "  x unpack  h back", theme.MUTED_HI, .Right)
 }
