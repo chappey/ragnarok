@@ -18,13 +18,17 @@ listener_open :: proc "contextless" (c: ^Client) -> string {
 	if port == 0 || port > 65535 {
 		return "A port is a number from 1 to 65535"
 	}
-	for &other in g_clients {
-		if other.channel != nil && &other != c && other.port == u16(port) {
+	far := bool(intrinsics.volatile_load(&c.channel.routed))
+	if far && !c.routed {
+		return "Only hosts on the same link can be let in"
+	}
+	for &other in g_clients { // the mesh is one program, which listens with all that it has. Services 4.17
+		if other.channel != nil && &other != c && other.port == u16(port) && !(other.routed && c.routed) {
 			return "Something listens there already"
 		}
 	}
 	listener_close(c)
-	c.port = u16(port)
+	c.port, c.far = u16(port), far
 	return ""
 }
 
@@ -41,17 +45,22 @@ listener_close :: proc "contextless" (c: ^Client) {
 // Somebody wants to connect. False if nothing listens there, or not for them.
 listener_in :: proc "contextless" (from, to: Address, header: ^Tcp, options: []u8) -> bool {
 	listener: ^Client
+	near := is_near(from)
+	waiting := 0
 	for &c in g_clients {
-		if c.channel != nil && c.port != 0 && c.port == u16(header.to) {
-			listener = &c
+		if c.channel == nil || c.port == 0 || c.port != u16(header.to) || !near && !c.far {
+			continue
+		}
+		count := 0
+		for other in g_connections {
+			count += 1 if other.listener == &c && other.state != .Free else 0
+		}
+		if listener == nil || (listener.stream != nil || waiting > 0) && c.stream == nil && count == 0 { // one that is free
+			listener, waiting = &c, count
 		}
 	}
-	if listener == nil || !is_near(from) {
+	if listener == nil {
 		return false
-	}
-	waiting := 0
-	for c in g_connections {
-		waiting += 1 if c.listener == listener && c.state != .Free else 0
 	}
 	if waiting >= WAITING_MOST {
 		return true // as if it was lost: the other side tries again
@@ -83,7 +92,8 @@ listener_next :: proc "contextless" (listener: ^Client) -> ^Connection {
 	return nil
 }
 
-// Whether a host is on our link: nobody further away can connect, whatever a router lets in.
+// Whether a host is on our link: nobody further away can connect, whatever a router lets in, but to whoever may ask for
+// that and does.
 is_near :: proc "contextless" (a: Address) -> bool {
 	if is_v4(a) {
 		here, there, mask := transmute(u32)g_v4.address, transmute(u32)v4_of(a), transmute(u32)g_v4.mask

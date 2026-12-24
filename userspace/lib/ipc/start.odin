@@ -104,6 +104,7 @@ Message :: struct {
 	failed:     b32, // Ended
 	raw:        b32, // Net, to the service: it can open connections of any kind
 	listens:    b32, // the same: others can connect to it
+	routed:     b32, // the same: also from beyond our link, if it asks for that. To the client as well
 	tunes:      b32, // the same: it can say which wireless network this machine is in
 	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row

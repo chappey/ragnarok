@@ -25,7 +25,7 @@ Net_Op :: enum u32 {
 	Tcp_Recv, // the response is a Body, with nothing in it if there is nothing now, or an End if there never will be
 	Tcp_Close,
 	// For those that may: the network can reach them. Neither of these waits
-	Tcp_Listen, // at `port` of this machine, for hosts on the same link
+	Tcp_Listen, // at `port` of this machine, for hosts on the same link, or with `routed` for any
 	Tcp_Accept, // the response is an End, with the address in `data`, if there was a connection, which is the one of this channel now; or an empty Body, and `news` rises when there is one
 	// For those that may say which wireless network this machine is in. None of these waits
 	Wifi, // the response is an End, with a Wifi in `data`
@@ -113,6 +113,7 @@ Net_Channel :: struct #align (4096) {
 	taken:      u32,
 	news:       u32, // rises when a Tcp_Recv that found nothing would find something, or there is room after a Tcp_Send that had too little
 	port:       u32, // from the client
+	routed:     b32, // from the client, for Tcp_Listen: hosts beyond our link can connect, too. Only for those that may. Security 3.31
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,
 }

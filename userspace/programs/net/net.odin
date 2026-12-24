@@ -22,8 +22,10 @@ Client :: struct {
 	limited: bool, // it can only ask how the network is
 	raw:     bool, // it can open connections that are not for pages
 	listens: bool, // it can wait for connections from others
+	routed:  bool, // also from beyond our link, if it asks for that. Security 3.31
 	tunes:   bool, // it can say which wireless network we are in
 	port:    u16, // where it does, or 0
+	far:     bool, // it has asked for that there
 	job:     ^Job, // that serves its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
 	starved: bool, // its last Tcp_Recv found nothing
@@ -174,7 +176,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		if channel == nil {
 			break
 		}
-		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens), tunes = bool(m.tunes)}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens), routed = bool(m.routed), tunes = bool(m.tunes)}
 		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
 			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 		}
