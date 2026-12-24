@@ -20,6 +20,7 @@ RECORD_MOST :: 16 * 1024
 Wire :: struct {
 	socket:   net.TCP_Socket,
 	secret:   bool,
+	broken:   string, // why nothing more goes over it, or ""
 	from, to: Direction,
 	rest:     []u8, // of the last record
 }
@@ -29,6 +30,7 @@ Direction :: struct {
 	count: u64,
 }
 
+// The connection is broken if it is not there, or the other end does not have our key.
 lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 	address := net.parse_address(host)
 	if address == nil {
@@ -36,7 +38,8 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 	}
 	socket, dial_err := net.dial_tcp(address, port)
 	if dial_err != nil {
-		fail("nothing answers at %s, port %d: %v", host, port, dial_err)
+		w.broken = fmt.tprintf("nothing answers at %s, port %d: %v", host, port, dial_err)
+		return
 	}
 	w.socket = socket
 	rpc_wait(w, 10 * time.Second)
@@ -46,21 +49,27 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 	crypto.rand_bytes(scalar[:])
 	copy(said[:], LAN_MAGIC)
 	x25519.scalarmult_basepoint(said[len(LAN_MAGIC):][:32], scalar[:])
-	wire_write(w, said[:len(LAN_MAGIC) + 32])
-	wire_read(w, said[len(LAN_MAGIC) + 32:])
+	wire_write(&w, said[:len(LAN_MAGIC) + 32])
+	if !wire_read(&w, said[len(LAN_MAGIC) + 32:]) {
+		return
+	}
 	secret: [64]u8
 	x25519.scalarmult(secret[:32], scalar[:], said[len(LAN_MAGIC) + 32:])
 	if mem.check_zero(secret[:32]) { // https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1
-		fail("the machine makes no sense")
+		w.broken = "the machine makes no sense"
+		return
 	}
 	copy(secret[32:], key)
 	proof := lan_prove(key, "client", said[:])
-	wire_write(w, proof[:])
+	wire_write(&w, proof[:])
 	answer: [32]u8
-	wire_read(w, answer[:], refused = true)
+	if !wire_read(&w, answer[:], refused = true) {
+		return
+	}
 	expected := lan_prove(key, "server", said[:])
 	if crypto.compare_constant_time(answer[:], expected[:]) != 1 {
-		fail("that machine does not have our key, so it is not the right one")
+		w.broken = "that machine does not have our key, so it is not the right one"
+		return
 	}
 	bytes: [32]u8
 	hkdf.extract_and_expand(.SHA256, said[:], secret[:], transmute([]u8)string("client"), bytes[:])
@@ -85,7 +94,7 @@ nonce_next :: proc(d: ^Direction) -> (nonce: [12]u8) {
 
 wire_send :: proc(w: ^Wire, bytes: []u8) {
 	if !w.secret {
-		wire_write(w^, bytes)
+		wire_write(w, bytes)
 		return
 	}
 	for rest := bytes; len(rest) > 0; {
@@ -94,12 +103,12 @@ wire_send :: proc(w: ^Wire, bytes: []u8) {
 		put(record, 0, u32le(count))
 		nonce := nonce_next(&w.to)
 		chacha20poly1305.seal(&w.to.key, record[4:][:count], record[4 + count:], nonce[:], record[:4], rest[:count])
-		wire_write(w^, record)
+		wire_write(w, record)
 		rest = rest[count:]
 	}
 }
 
-// What there is next, at least a byte. False if nothing came in time.
+// What there is next, at least a byte. False if nothing came in time, or nothing will.
 wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
 	if !w.secret {
 		n, err := net.recv_tcp(w.socket, chunk)
@@ -107,23 +116,26 @@ wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
 			return 0, false
 		}
 		if err != nil || n == 0 {
-			fail("the machine is gone")
+			w.broken = "the machine is gone"
+			return 0, false
 		}
 		return n, true
 	}
 	if len(w.rest) == 0 {
 		head: [4]u8
-		wire_read(w^, head[:])
+		wire_read(w, head[:]) or_return
 		length := int(transmute(u32le)head)
 		if length == 0 || length > RECORD_MOST {
-			fail("the machine makes no sense")
+			w.broken = "the machine makes no sense"
+			return
 		}
 		record := make([]u8, length + 16)
-		wire_read(w^, record)
+		wire_read(w, record) or_return
 		w.rest = make([]u8, length)
 		nonce := nonce_next(&w.from)
 		if !chacha20poly1305.open(&w.from.key, w.rest, nonce[:], head[:], record[:length], record[length:]) {
-			fail("somebody has changed what the machine said")
+			w.broken = "somebody has changed what the machine said"
+			return 0, false
 		}
 	}
 	count = copy(chunk, w.rest)
@@ -131,22 +143,25 @@ wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
 	return count, true
 }
 
-wire_write :: proc(w: Wire, bytes: []u8) {
+wire_write :: proc(w: ^Wire, bytes: []u8) {
 	if _, err := net.send_tcp(w.socket, bytes); err != nil {
-		fail("the machine is gone: %v", err)
+		w.broken = fmt.tprintf("the machine is gone: %v", err)
 	}
 }
 
 // All of it, or it is over. `refused`: the machine closes the connection here if our key is wrong.
-wire_read :: proc(w: Wire, into: []u8, refused := false) {
+wire_read :: proc(w: ^Wire, into: []u8, refused := false) -> (ok: bool) {
 	for rest := into; len(rest) > 0; {
 		n, err := net.recv_tcp(w.socket, rest)
 		if err == .Timeout || err == .Would_Block {
-			fail("the machine does not answer")
+			w.broken = "the machine does not answer"
+			return false
 		}
 		if err != nil || n == 0 {
-			fail("the machine has another key" if refused else "the machine is gone")
+			w.broken = "the machine has another key" if refused else "the machine is gone"
+			return false
 		}
 		rest = rest[n:]
 	}
+	return true
 }

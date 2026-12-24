@@ -77,16 +77,26 @@ rpc_target_read :: proc(args: []string) -> (to: Rpc_Target, rest: []string) {
 	return
 }
 
-rpc_open :: proc(to: Rpc_Target) -> (wire: Wire) {
+rpc_open :: proc(to: Rpc_Target) -> Wire {
+	wire := rpc_try(to, READY_TRIES)
+	if wire.broken != "" {
+		fail("%s", wire.broken)
+	}
+	return wire
+}
+
+// The same for a machine that may not be there: the connection says so then.
+rpc_try :: proc(to: Rpc_Target, tries: int) -> (wire: Wire) {
 	if to.host != "" {
 		return lan_open(to.host, to.port, puppet_key(path = to.key))
 	}
 	socket, dial_err := net.dial_tcp(net.IP4_Loopback, to.port)
 	if dial_err != nil {
-		fail("no machine listens at port %d; start one with 'run --rpc=%d'", to.port, to.port)
+		wire.broken = fmt.tprintf("no machine listens at port %d; start one with 'run --rpc=%d'", to.port, to.port)
+		return
 	}
 	wire.socket = socket
-	rpc_ready(&wire, rpc_id())
+	rpc_ready(&wire, rpc_id(), tries)
 	return
 }
 
@@ -101,7 +111,7 @@ rpc_ask :: proc(wire: ^Wire, method, params: string) -> (result: string, object:
 	rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
 	response, in_time := rpc_receive(wire, id)
 	if !in_time {
-		fail("the machine does not answer any more")
+		fail("%s", wire.broken if wire.broken != "" else "the machine does not answer any more")
 	}
 	RESULT :: "\"result\":"
 	if !strings.has_prefix(response, RESULT) {
@@ -146,15 +156,15 @@ params_line :: proc(params: string) -> string {
 
 // QEMU listens before the machine has started, and what arrives before the bridge runs is lost. So this asks
 // for something that changes nothing until there is an answer; only then is the request sent, and only once.
-rpc_ready :: proc(wire: ^Wire, id: string) {
+rpc_ready :: proc(wire: ^Wire, id: string, tries: int) {
 	rpc_wait(wire^, time.Second)
-	for _ in 0 ..< READY_TRIES {
+	for _ in 0 ..< tries {
 		rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
-		if _, in_time := rpc_receive(wire, id, "-ready"); in_time {
+		if _, in_time := rpc_receive(wire, id, "-ready"); in_time || wire.broken != "" {
 			return
 		}
 	}
-	fail("the machine does not answer: it has not started, or is busy with another request")
+	wire.broken = "the machine does not answer: it has not started, or is busy with another request"
 }
 
 // How long the socket waits for the next bytes.
@@ -177,7 +187,7 @@ rpc_send :: proc(wire: ^Wire, text: string) {
 }
 
 // Waits for the response to `id` with `kind` behind it, and returns the rest of it without its last bracket.
-// False if nothing came for as long as the socket waits. Any other line is told of, and dropped: somebody
+// False if nothing came for as long as the socket waits, or the connection is broken. Any other line is told of, and dropped: somebody
 // before us did not wait for it.
 rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 	start := fmt.tprintf("{{\"id\":\"%s%s\",", id, kind)
@@ -186,7 +196,10 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 	chunk := make([]u8, CREDIT_BYTES)
 	paid := 0
 	for {
-		count, in_time := wire_receive(wire, chunk)
+		count, in_time := 0, false
+		if wire.broken == "" { // it may be since we sent
+			count, in_time = wire_receive(wire, chunk)
+		}
 		if !in_time {
 			return "", false
 		}
@@ -204,7 +217,8 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 				return text[len(start):len(text) - 1], true
 			}
 			if strings.contains(text, "The bridge has started again") {
-				fail("the bridge failed, and has started again")
+				wire.broken = "the bridge failed, and has started again"
+				return "", false
 			}
 			if kind == "" && strings.has_prefix(text, "{\"id\":null,") { // it could not even read who asks
 				fail("the machine refused the request: %s", text)

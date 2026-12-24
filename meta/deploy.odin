@@ -10,6 +10,7 @@ import "core:time"
 // key has signed that its own system was signed with. docs/services.md, 73
 
 PART_BYTES :: 512 * 1024 // what one request brings; the bridge takes up to 1 MiB of JSON
+BACK_LIMIT :: 5 * time.Minute // our choice: for a slow stick
 
 deploy :: proc(args: []string) {
 	to, rest := rpc_target_read(args)
@@ -39,21 +40,21 @@ deploy :: proc(args: []string) {
 		return
 	}
 	fmt.println("The new system is in place, and the machine starts again")
-	command: [dynamic]string
-	append(&command, os.args[0], "rpc", fmt.tprintf("--port=%d", to.port))
-	if to.host != "" {
-		append(&command, fmt.tprintf("--host=%s", to.host), fmt.tprintf("--key=%s", to.key))
-	}
-	append(&command, "windows")
-	for time.tick_since(began) < 5 * time.Minute {
-		time.sleep(3 * time.Second)
-		state, _, _, err := os.process_exec({command = command[:]}, context.allocator)
-		if err == nil && state.exit_code == 0 {
+	restarted := time.tick_now()
+	for time.tick_since(restarted) < BACK_LIMIT {
+		time.sleep(3 * time.Second) // more than the old one goes on for
+		wire = rpc_try(to, 5)
+		if wire.broken == "" {
+			rpc_ask(&wire, "windows", "{}")
+			net.close(wire.socket)
 			fmt.println("It is back")
 			return
 		}
+		if wire.socket != 0 {
+			net.close(wire.socket)
+		}
 	}
-	fail("it did not come back in five minutes, or has another address now")
+	fail("it did not come back in five minutes, or has another address now: %s", wire.broken)
 }
 
 deploy_nodes :: proc(wire: ^Wire, nodes: []Node, folder: string) -> (bytes: int) {
