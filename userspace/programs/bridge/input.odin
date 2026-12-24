@@ -110,12 +110,12 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 		}
 		x, y = sides[0], sides[1]
 	}
-	button_code := u8(0)
+	button_code := u8(0) // from 1, as the kernel tells them: the Button page of HID Usage Tables 1.7
 	if button.kind != .None {
 		switch {
-		case json.text_is(button, "left"):   button_code = 0
-		case json.text_is(button, "right"):  button_code = 1
-		case json.text_is(button, "middle"): button_code = 2
+		case json.text_is(button, "left"):   button_code = 1
+		case json.text_is(button, "right"):  button_code = 2
+		case json.text_is(button, "middle"): button_code = 3
 		case: return refuse("mouse_button is left, right or middle")
 		}
 	}
