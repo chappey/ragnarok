@@ -125,9 +125,10 @@ grid_measure :: proc "contextless" (l: ^Layout, g: ^Grid, table: u32) {
 			for column < COLUMNS_MOST && col(g, .Spanned, column)^ > 0 {
 				column += 1
 			}
-			if column >= COLUMNS_MOST {
+			if column >= COLUMNS_MOST { // no other pass looks at a cell that is behind all columns
 				l.cut = true
-				break
+				k.column = COLUMNS_MOST
+				continue
 			}
 			span := min(int(k.columns), COLUMNS_MOST - column)
 			k.column = u16(column)
@@ -162,7 +163,7 @@ grid_measure :: proc "contextless" (l: ^Layout, g: ^Grid, table: u32) {
 	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
 		for cell := l.boxes[row].first; cell != 0; cell = l.boxes[cell].next {
 			k := &l.boxes[cell]
-			if k.kind != .Cell || k.columns < 2 {
+			if k.kind != .Cell || k.columns < 2 || int(k.column) >= g.columns {
 				continue
 			}
 			from := int(k.column)
