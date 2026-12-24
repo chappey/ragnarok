@@ -12,15 +12,17 @@ import "lib:layout"
 
 Id :: html.Id
 
-// Our choices: how much a page can have. Some 46 MiB of memory together, most of which only large pages touch
+// Our choices: how much a page can have. Some 55 MiB of memory together. The standard of HTML in one
+// page of 887 KB of text takes 15,000 styles and shows 300 KB
 NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
-TEXT_BYTES     :: 10 << 20
+TEXT_BYTES     :: 6 << 20
+SHOWN_BYTES    :: 2 << 20
 SHEET_BYTES    :: 3 << 20
 SELECTORS_MOST :: 30_000
 PARTS_MOST     :: 90_000
 DECLS_MOST     :: 60_000
-STYLES_MOST    :: 30_000
+STYLES_MOST    :: 24_000
 BOXES_MOST     :: 40_000
 ITEMS_MOST     :: 80_000
 FRAGS_MOST     :: 80_000
@@ -72,7 +74,7 @@ Memory :: struct {
 	columns:   [layout.COLUMNS_MOST * 7 * 24]f32,
 	waiting:   [4096]u32,
 	clips:     [8192]layout.Rect,
-	shown:     [TEXT_BYTES]u8,
+	shown:     [SHOWN_BYTES]u8,
 }
 
 // Memory that is all zero becomes a page.

@@ -13,7 +13,7 @@ as nobody knows at first how many there will be. What was not used for the longe
 
 RESOURCES_MOST :: 384 // our choice
 BLOCK_BYTES    :: 16 * 1024 // our choice
-BLOCKS_MOST    :: 1024 // our choice: 16 MiB
+BLOCKS_MOST    :: 1024 // our choice: 16 MiB, or fewer for a large screen: memory_plan
 FLAT_BYTES     :: 6 << 20 // our choice: the most that one can have
 
 Address :: struct {
@@ -103,10 +103,10 @@ without_fragment :: proc "contextless" (address: string) -> string {
 
 resources_open :: proc "contextless" () {
 	g_resources = ([^]Resource)(ipc.memory_new(RESOURCES_MOST * size_of(Resource)))
-	g_blocks = ([^][BLOCK_BYTES]u8)(ipc.memory_new(BLOCKS_MOST * BLOCK_BYTES))
+	g_blocks = ([^][BLOCK_BYTES]u8)(ipc.memory_new(g_blocks_most * BLOCK_BYTES))
 	g_flat = ipc.memory_new(FLAT_BYTES)[:FLAT_BYTES]
-	for i in 1 ..< BLOCKS_MOST {
-		g_block_next[i] = u16(i + 1) if i + 1 < BLOCKS_MOST else 0
+	for i in 1 ..< g_blocks_most {
+		g_block_next[i] = u16(i + 1) if i + 1 < g_blocks_most else 0
 	}
 	g_block_free = 1
 }

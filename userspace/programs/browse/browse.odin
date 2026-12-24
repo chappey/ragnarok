@@ -40,6 +40,24 @@ g_press: struct {
 	has_caret:            bool,
 }
 
+// Our choices: what a program may have (PAGES_MOST of init), and what this one takes for itself and its lists
+MEMORY_BYTES :: 128 << 20
+OWN_BYTES    :: 13 << 20
+UNPACK_LEAST :: 10 << 20
+
+g_blocks_most, g_pixels_most: int
+g_unpack_most: int // bytes that a picture can take while it is unpacked
+
+// Shares out what is left beside the page and a window as large as the screen, so that no size of it and no
+// picture can end the program.
+@(private = "file")
+memory_plan :: proc "contextless" () {
+	left := MEMORY_BYTES - OWN_BYTES - size_of(page.Page) - FLAT_BYTES - ipc.window_pixels_most() * size_of(u32)
+	kept := clamp((left - UNPACK_LEAST) / 2, 2 << 20, BLOCKS_MOST * BLOCK_BYTES)
+	g_blocks_most, g_pixels_most = kept / BLOCK_BYTES, min(kept / size_of(u32), PIXELS_MOST)
+	g_unpack_most = max(left - 2 * kept - 1 << 20, 0) // less its decoder
+}
+
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.g_closes = .Later
@@ -50,6 +68,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("The fonts of the system are missing")
 	}
 	g_page.pictures, g_page.values = picture_of, control_shows
+	memory_plan()
 	resources_open()
 	tabs_open()
 	pictures_open()

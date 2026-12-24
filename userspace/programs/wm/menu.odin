@@ -18,7 +18,7 @@ Menu :: enum {
 }
 
 MENU_COLUMNS :: 64
-MENU_ROWS    :: 30
+MENU_ROWS    :: 32
 
 g_menu: Menu
 g_menu_list: ui.List
@@ -38,24 +38,26 @@ g_keybinds := [?]string{
 	"Super+Alt+R            record, or stop that",
 	"Super+Shift+R          save the last seconds",
 	"Super+`                scratchpad (Shift: send there)",
-	"Super+M                minimize (Shift: show those)",
 	"Super+C                close the window",
 	"Super+Shift+C          end its program",
-	"Super+F                full screen",
-	"Super+Shift+F          maximize",
+	"Super+M                minimize: away, but it runs on",
+	"Super+Shift+M          show those (Super+M: bring back)",
+	"Super+Shift+F          maximize: all but the bar, or back",
+	"Super+F                full screen: no bar either, or back",
+	"Super+V                float above the tiles, or back",
+	"Super+left drag        move a floating window",
+	"Super+right drag       resize it",
 	"Super+O                turn the split",
-	"Super+V                float, or back to the tiles",
-	"Super+left, right drag move or resize a floating window",
 	"Alt+Tab                switch windows (Shift: back)",
 	"Super+H J K L          move the focus",
-	"Super+Shift+H J K L    swap windows",
-	"Super+Ctrl+H J K L     resize",
+	"Super+Shift+H J K L    swap tiles, or move one that floats",
+	"Super+Ctrl+H J K L     resize, also one that floats",
 	"Super+1..0             go to a workspace",
 	"Super+Shift+1..0       move the window there",
 	"Super+Tab              the workspace before",
 	"Super+[ ]              the next one to a side",
 	"Super+Shift+V          clipboard",
-	"Super+N                what was said (Shift: do not disturb)",
+	"Super+N                notices (Shift: do not disturb)",
 	"Super+Escape           power",
 	"Super+/                this list",
 }

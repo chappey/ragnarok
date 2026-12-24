@@ -16,10 +16,9 @@ before them, and is laid out again as they come.
 
 SHEETS_MOST  :: 96 // our choice: with those that others import
 IMPORT_DEPTH :: 4 // our choice: sheets that import others
-PIXELS_MOST  :: 4 << 20 // our choice: of all pictures together, 16 MiB
+PIXELS_MOST  :: 4 << 20 // our choice: of all pictures together, 16 MiB, or fewer for a large screen: memory_plan
 SIDE_MOST    :: 1600 // our choice: a wider picture is kept smaller, as no window is that wide
 ONE_MOST     :: 1_200_000 // our choice: pixels of one picture
-WHOLE_MOST   :: 6_000_000 // our choice: of a PNG or GIF, which is unpacked as a whole
 
 Sheet :: struct {
 	id:     u32,
@@ -250,7 +249,7 @@ g_painting: bool // or it is only laid out
 g_undecoded: Key
 
 pictures_open :: proc "contextless" () {
-	g_pixels = ([^]u32)(ipc.memory_new(PIXELS_MOST * 4))
+	g_pixels = ([^]u32)(ipc.memory_new(g_pixels_most * 4))
 }
 
 pictures_forget :: proc "contextless" () {
@@ -351,8 +350,12 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 			head, error = image.gif_header(data)
 		}
 		r.broken = true
-		if error == .None && head.width * head.height <= WHOLE_MOST {
-			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = true)
+		if error == .None {
+			r.whole = {head.width, head.height} // its place, also if it has to stay empty
+		}
+		// Unpacked as a whole, with three bytes for a pixel, or four if it has transparency
+		if pixels := head.width * head.height; error == .None && pixels * 3 <= g_unpack_most {
+			p, _ := image.load_bytes(data, 0xFFFFFF, alpha = pixels * 4 <= g_unpack_most)
 			if p.pixels != nil {
 				if shrink_begin(r, p.width, p.height) {
 					shape := image.shape_whole(&p)
@@ -433,7 +436,7 @@ shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 				oldest = other
 			}
 		}
-		if used + need <= PIXELS_MOST {
+		if used + need <= g_pixels_most {
 			break
 		}
 		if oldest == nil {
@@ -442,7 +445,7 @@ shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 		oldest.size = {}
 	}
 	r.size = {}
-	if g_pixel_count + need > PIXELS_MOST {
+	if g_pixel_count + need > g_pixels_most {
 		pixels_pack()
 	}
 	r.at, r.size = g_pixel_count, size

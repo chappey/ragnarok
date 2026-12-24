@@ -303,6 +303,11 @@ window_resize :: proc "contextless" () -> (width, height: int, new, ok: bool) {
 	return width, height, new, true
 }
 
+// How many pixels the window can ever have: those of the screen.
+window_pixels_most :: proc "contextless" () -> int {
+	return g_window_pixels
+}
+
 // Pixels for one em. It can change with the size.
 window_text_size :: proc "contextless" () -> int {
 	return int(clamp(intrinsics.volatile_load(&g_window.text_size), 8, 48))
