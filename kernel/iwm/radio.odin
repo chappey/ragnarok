@@ -344,11 +344,16 @@ beacon_keep :: proc "contextless" (frame: []u8) {
 	if frame[0] != BEACON || !g.is_joined || (^[6]u8)(&frame[16])^ != g.join.bssid || len(frame) < ELEMENTS {
 		return
 	}
-	for rest := frame[ELEMENTS:]; len(rest) >= 2 && len(rest) - 2 >= int(rest[1]); rest = rest[2 + int(rest[1]):] {
-		if rest[0] == ELEMENT_TIM && rest[1] >= 2 {
+	for rest := frame[ELEMENTS:]; len(rest) >= 2; {
+		bytes := 2 + int(intrinsics.volatile_load(&rest[1])) // once, as the card can still write here
+		if bytes > len(rest) {
+			return
+		}
+		if rest[0] == ELEMENT_TIM && bytes >= 4 {
 			g.beacon = {g.about.time, intrinsics.unaligned_load((^u64)(&frame[FRAME_HEAD_BYTES])), rest[3], rest[2]}
 			return
 		}
+		rest = rest[bytes:]
 	}
 }
 

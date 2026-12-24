@@ -785,7 +785,10 @@ calibration_keep :: proc "contextless" (body: []u8) {
 	if bytes > len(body) || bytes > len(g.calibration) - g.calibration_bytes {
 		return
 	}
-	g.calibration_bytes += copy(g.calibration[g.calibration_bytes:], body[:bytes])
+	kept := g.calibration[g.calibration_bytes:][:bytes]
+	copy(kept, body)
+	(^Calibration)(raw_data(kept))^ = c // the length that was checked, as the card can still write there
+	g.calibration_bytes += bytes
 }
 
 // The last result of a kind. Two of the kinds have one for each group of channels, whose number comes first.
