@@ -488,6 +488,7 @@ tools := [Id]Tool {
 			{name = "small", about = "the small emblem, which narrow windows get anyway"},
 			{name = "no-logo", about = "only the facts"},
 			{name = "plain", about = "without colors, as a pipe or a file gets it anyway"},
+			{name = "bench", about = "how fast it is instead, which takes a second"},
 		},
 		kind    = .Stream,
 		program = "splash",

@@ -4,6 +4,7 @@ cannot be found out is not shown. Services 68
 
   splash.odin  the words, and putting it on the screen
   facts.odin   finding out
+  bench.odin   measuring, for --bench
   art.odin     the emblem
 */
 package splash
@@ -26,7 +27,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, bare := tool.option("no-logo")
 	g_colors = columns > 0 && !plain
 	columns = max(columns - 1, 0) // a full row would have an empty one behind it
-	facts_find()
+	if _, measures := tool.option("bench"); measures {
+		bench_run()
+	} else {
+		facts_find()
+	}
 
 	art := &g_large
 	if small || !fits(art, columns, rows) {
