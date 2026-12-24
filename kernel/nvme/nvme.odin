@@ -265,6 +265,14 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 		log.line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
 		return
 	}
+	// The controller chooses how far apart the doorbells are. Two for each queue pair, and for the admin queues
+	for want > 0 && !memory.is_mapped(bar0 + DOORBELLS, 2 * u64(want + 1) * c.stride) {
+		want -= 1
+	}
+	if want == 0 {
+		log.line("WARN", "NVMe: its doorbells are outside its registers")
+		return
+	}
 	c.pairs = memory.boot_push(Pair, want)
 	if !irq_route(table, 0, &c.pairs[0].irq, cores[0]) { // the admin queue's as well
 		log.line("WARN", "NVMe: no interrupt vector left")

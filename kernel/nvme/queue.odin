@@ -62,8 +62,8 @@ queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 	return { // a new page is all zeroes
 		sq          = ([^]SQE)(uintptr(pci.dma_push(c.device, 1))),
 		cq          = ([^]CQE)(uintptr(pci.dma_push(c.device, 1))),
-		sq_doorbell = c.bar0 + 0x1000 + 2 * qid * c.stride,
-		cq_doorbell = c.bar0 + 0x1000 + (2 * qid + 1) * c.stride,
+		sq_doorbell = c.bar0 + DOORBELLS + 2 * qid * c.stride,
+		cq_doorbell = c.bar0 + DOORBELLS + (2 * qid + 1) * c.stride,
 		depth       = depth,
 		phase       = 1,
 	}
