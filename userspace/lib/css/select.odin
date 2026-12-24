@@ -684,6 +684,13 @@ has_fits :: proc "contextless" (c: ^Sheets, list: u32, id: Id) -> (found: bool) 
 	return
 }
 
+// What takes longer than most parts counts as more of them.
+@(private)
+steps_add :: proc "contextless" (c: ^Sheets, count: int) {
+	c.steps += count
+	c.all_steps += count
+}
+
 @(private)
 part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	d := c.d
@@ -717,6 +724,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		case .Attr_Starts: return want != "" && len(have) >= len(want) && part_same(have[:len(want)], want, p.folds)
 		case .Attr_Ends: return want != "" && len(have) >= len(want) && part_same(have[len(have) - len(want):], want, p.folds)
 		case .Attr_Has:
+			steps_add(c, len(have) / 16)
 			for i := 0; want != "" && i + len(want) <= len(have); i += 1 {
 				if part_same(have[i:][:len(want)], want, p.folds) {
 					return true
@@ -765,12 +773,14 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			}
 			return true
 		}
-		place := 1
+		place, passed := 1, 0
 		for at := step(d, id); at != 0; at = step(d, at) {
+			passed += 1
 			if !of_type || d.nodes[at].tag == n.tag {
 				place += 1
 			}
 		}
+		steps_add(c, passed / 16)
 		more := place - int(p.offset)
 		return more == 0 if p.step == 0 else more % int(p.step) == 0 && more / int(p.step) >= 0
 	case .Lang:
