@@ -65,6 +65,8 @@ USAGE :: `Commands:
              Behind run only:
     --ephemeral     run what was built last, and forget all that is written to the disks;
                     any number of these can run at once, each with a port of its own
+    --forward=<port>
+                    let programs on this computer connect to that port of the machine
     --headless      no window and no sound; COM1 is here, where 'halt' powers off
   rpc [--port=<port>] [--host=<ip> [--key=build/puppet.key]] <method> [json]
              send it a request, or, with --host, a machine on the network that has the same key; its port is
@@ -79,6 +81,21 @@ USAGE :: `Commands:
              network gets no system without it unless you say so
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
+  mesh <command>
+             be part of a mesh of machines that know each other by their keys, with build/mesh/mesh.ini, or
+             another folder with --dir=<folder>. A path there begins with a volume, such as 1:/notes
+    keygen [--name=<name>]          make the key of this computer, and say what others put into their lists
+    hub [--listen=:47111] [--peers=<file>]
+                                    be the one that others connect to, and through which they reach each other
+    status                          who is there, since when, and how it is reached
+    rpc --peer=<name> <method> [json]
+    deploy --peer=<name> [--reboot] as the commands of that name do
+    ls | get | put | mkdir | rm --peer=<name> <path> [<path>]
+                                    list, bring, take there, make a folder, remove
+    cpu --peer=<name> [--input] <tool> [arguments]
+                                    run a line of tools there; --input gives it what comes in here
+             All but the first two take --hub=<host:port> instead of the hub in the list, and those with a
+             --peer take --at=<host:port> to reach it without one
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
   keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
@@ -134,6 +151,8 @@ main :: proc() {
 		rpc(to, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
 	case "pair":
 		pair(rest)
+	case "mesh":
+		mesh_command(rest)
 	case "deploy":
 		deploy(rest)
 	case "asm":
@@ -468,6 +487,7 @@ Options :: struct {
 	ephemeral: bool,
 	headless:  bool,
 	sign:      bool, // with the key that stays
+	forward:   int, // a port of the machine that this computer can connect to, or 0
 }
 
 options_read :: proc(args: []string, builds := false) -> (o: Options) {
@@ -476,6 +496,7 @@ options_read :: proc(args: []string, builds := false) -> (o: Options) {
 		switch {
 		case name == "--rpc":                                         o.rpc = port_read(value) if value != "" else RPC_PORT
 		case name == "--files" && value != "":                        o.files = value
+		case name == "--forward":                                     o.forward = port_read(value)
 		case arg == "--ephemeral" && !builds:                         o.ephemeral = true
 		case arg == "--headless" && !builds:                          o.headless = true
 		case arg == "--sign":                                         o.sign = true
@@ -538,6 +559,10 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 			"-device", "virtio-serial-pci,disable-legacy=on,iommu_platform=on", "-device", "virtconsole,chardev=rpc",
 		})
 	}
+	network := "user,id=net"
+	if o.forward != 0 {
+		network = fmt.tprintf("%s,hostfwd=tcp:127.0.0.1:%d-:%d", network, o.forward, o.forward)
+	}
 	return concat({
 		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
 		"-smp", "4",
@@ -551,7 +576,7 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 		"-device", "usb-mouse,bus=xhci.0",
-		"-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
+		"-netdev", network, "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
 	}, rpc)
 }
 
@@ -645,7 +670,7 @@ sym_dump :: proc() {
 clean :: proc() {
 	files, err := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME && file.name != PUPPET_NAME && file.name != "firmware" && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
+		if err == nil && file.name != KEY_NAME && file.name != PUPPET_NAME && file.name != MESH_NAME && file.name != "firmware" && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
 			err = os.remove_all(file.fullpath)
 		}
 	}

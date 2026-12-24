@@ -2,7 +2,6 @@ package meta
 
 import "core:encoding/base64"
 import "core:fmt"
-import "core:net"
 import "core:os"
 import "core:time"
 
@@ -31,7 +30,7 @@ deploy :: proc(args: []string) {
 	drivers := firmware_tree(firmware) if !bare else nil
 	if drivers == nil && !bare {
 		// The new system has only what we send, so the wireless card would be gone, and with it perhaps the way back.
-		if to.host != "" || os.exists(FIRMWARE_FOLDER) {
+		if to.host != "" || to.mesh.peer != "" || os.exists(FIRMWARE_FOLDER) {
 			fail("there is no %s, and without it a wireless card there stops working. Name it with --firmware=<path>, or say --no-firmware", FIRMWARE_FILE)
 		}
 	}
@@ -51,7 +50,7 @@ deploy :: proc(args: []string) {
 	bytes := deploy_nodes(&wire, tree, "")
 	fmt.printfln("Sent %.1f MiB in %.1f s", f64(bytes) / (1 << 20), time.duration_seconds(time.tick_since(began)))
 	rpc_ask(&wire, "deploy", `{"restart":true}` if reboot else `{"finish":true}`)
-	net.close(wire.socket)
+	wire_close(&wire)
 	if !reboot {
 		fmt.println("It takes the place of the old one when the machine is started again or powered off from its menu")
 		return
@@ -65,13 +64,11 @@ deploy :: proc(args: []string) {
 			if to.host != "" { // on this computer it was asked already
 				rpc_ask(&wire, "windows", "{}")
 			}
-			net.close(wire.socket)
+			wire_close(&wire)
 			fmt.println("It is back")
 			return
 		}
-		if wire.socket != 0 {
-			net.close(wire.socket)
-		}
+		wire_close(&wire)
 	}
 	fail("it did not come back in five minutes, or has another address now: %s", wire.broken)
 }

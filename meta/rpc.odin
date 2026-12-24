@@ -38,7 +38,7 @@ rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 
 	wire := rpc_open(to)
 	result, object := rpc_ask(&wire, method, params)
-	net.close(wire.socket)
+	wire_close(&wire)
 	if picture != "" {
 		text, _ := object["png"].(json.String)
 		png, base64_err := base64.decode(text)
@@ -60,17 +60,21 @@ Rpc_Target :: struct {
 	host: string, // "" for this computer
 	port: int,
 	key:  string, // the file with the key that both have
+	mesh: Mesh_Options, // with a peer: that machine of the mesh
 }
 
 rpc_target_read :: proc(args: []string) -> (to: Rpc_Target, rest: []string) {
-	to, rest = {port = RPC_PORT, key = PUPPET_FILE}, args
+	to, rest = {port = RPC_PORT, key = PUPPET_FILE, mesh = {folder = MESH_FOLDER}}, args
 	for len(rest) > 0 && strings.has_prefix(rest[0], "--") {
 		name, value := option_split(rest[0])
 		switch name {
 		case "--port": to.port = port_read(value)
 		case "--host": to.host = value
 		case "--key":  to.key = value
-		case:          return
+		case:
+			if !mesh_option_read(&to.mesh, rest[0]) {
+				return
+			}
 		}
 		rest = rest[1:]
 	}
@@ -87,6 +91,10 @@ rpc_open :: proc(to: Rpc_Target) -> Wire {
 
 // The same for a machine that may not be there: the connection says so then.
 rpc_try :: proc(to: Rpc_Target, tries: int) -> (wire: Wire) {
+	if to.mesh.peer != "" {
+		m := mesh_join(to.mesh)
+		return {mesh = m, secret = true, broken = m.broken}
+	}
 	if to.host != "" {
 		return lan_open(to.host, to.port, puppet_key(path = to.key))
 	}
@@ -169,6 +177,9 @@ rpc_ready :: proc(wire: ^Wire, id: string, tries: int) {
 
 // How long the socket waits for the next bytes.
 rpc_wait :: proc(wire: Wire, limit: time.Duration) {
+	if wire.mesh != nil { // which notices itself when the other side is gone
+		return
+	}
 	if err := net.set_option(wire.socket, .Receive_Timeout, limit); err != nil {
 		fail("cannot limit how long to wait: %v", err)
 	}

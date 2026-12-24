@@ -21,6 +21,7 @@ Wire :: struct {
 	socket:   net.TCP_Socket,
 	secret:   bool,
 	broken:   string, // why nothing more goes over it, or ""
+	mesh:     ^Mesh, // instead of all of that: it goes through a mesh
 	from, to: Direction,
 	rest:     []u8, // of the last record
 }
@@ -46,6 +47,7 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 
 	said: [len(LAN_MAGIC) + 64]u8
 	scalar: [32]u8
+	defer crypto.zero_explicit(&scalar, size_of(scalar))
 	crypto.rand_bytes(scalar[:])
 	copy(said[:], LAN_MAGIC)
 	x25519.scalarmult_basepoint(said[len(LAN_MAGIC):][:32], scalar[:])
@@ -54,6 +56,7 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 		return
 	}
 	secret: [64]u8
+	defer crypto.zero_explicit(&secret, size_of(secret))
 	x25519.scalarmult(secret[:32], scalar[:], said[len(LAN_MAGIC) + 32:])
 	if mem.check_zero(secret[:32]) { // https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1
 		w.broken = "the machine makes no sense"
@@ -72,6 +75,7 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 		return
 	}
 	bytes: [32]u8
+	defer crypto.zero_explicit(&bytes, size_of(bytes))
 	hkdf.extract_and_expand(.SHA256, said[:], secret[:], transmute([]u8)string("client"), bytes[:])
 	chacha20poly1305.init(&w.to.key, bytes[:])
 	hkdf.extract_and_expand(.SHA256, said[:], secret[:], transmute([]u8)string("server"), bytes[:])
@@ -93,6 +97,10 @@ nonce_next :: proc(d: ^Direction) -> (nonce: [12]u8) {
 }
 
 wire_send :: proc(w: ^Wire, bytes: []u8) {
+	if w.mesh != nil {
+		mesh_wire_send(w.mesh, bytes)
+		return
+	}
 	if !w.secret {
 		wire_write(w, bytes)
 		return
@@ -108,8 +116,23 @@ wire_send :: proc(w: ^Wire, bytes: []u8) {
 	}
 }
 
+wire_close :: proc(w: ^Wire) {
+	if w.mesh != nil {
+		mesh_close(w.mesh)
+	} else if w.socket != 0 {
+		net.close(w.socket)
+	}
+	w^ = {broken = w.broken}
+}
+
 // What there is next, at least a byte. False if nothing came in time, or nothing will.
 wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
+	if w.mesh != nil {
+		if count, in_time = mesh_wire_receive(w.mesh, chunk); !in_time {
+			w.broken = w.mesh.broken
+		}
+		return
+	}
 	if !w.secret {
 		n, err := net.recv_tcp(w.socket, chunk)
 		if err == .Timeout || err == .Would_Block { // the second is what Linux says
