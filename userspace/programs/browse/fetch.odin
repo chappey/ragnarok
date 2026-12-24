@@ -30,6 +30,7 @@ Connection :: struct {
 	from:     url.Url, // what was asked, in `address`
 	address:  Address,
 	saves:    bool,
+	strayed:  bool, // another site was on the way
 }
 
 g_connections: [CONNECTIONS_MOST]Connection
@@ -115,7 +116,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		}
 		r := &g_resources[next]
 		r.state = .Asking
-		c.key, c.busy, c.moves, c.sent, c.saves = {next, r.serial}, true, 0, 0, false
+		c.key, c.busy, c.moves, c.sent, c.saves, c.strayed = {next, r.serial}, true, 0, 0, false, false
 		c.method = .Post if r.post else .Get
 		c.since_us = now
 		address_set(&c.address, address_text(&r.url))
@@ -216,14 +217,18 @@ ask :: proc "contextless" (c: ^Connection) {
 	}
 	if c.method == .Post {
 		field_add("Content-Type: application/x-www-form-urlencoded")
-		if has_source { // https://fetch.spec.whatwg.org/#origin-header
+		if c.strayed || !has_source { // https://fetch.spec.whatwg.org/#origin-header
+			field_add("Origin: null")
+		} else {
 			field_add("Origin: ", "https://" if source.secure else "http://", source.authority)
 		}
 	}
 	if !r.part || cookie.same_site(page.host, c.from.host) { // what other sites put into a page gets none
 		asked := cookie.Asked.Same_Site
-		if !r.part && has_source && !cookie.same_site(source.host, c.from.host) {
-			asked = .Other if c.method == .Post else .Link
+		if !r.part && c.method == .Post && (c.strayed || !has_source || !cookie.same_site(source.host, c.from.host)) { // only a page sends forms
+			asked = .Other
+		} else if !r.part && has_source && !cookie.same_site(source.host, c.from.host) {
+			asked = .Link
 		}
 		cookies: [8192]u8
 		if text := cookie.header(g_jar, c.from, asked, ipc.now_unix(), cookies[:]); text != "" {
@@ -322,6 +327,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 			c.method = .Get
 			r.post = false // the answer has an address of its own
 		}
+		c.strayed ||= !cookie.same_site(c.from.host, to.host)
 		c.address = next
 		address_set(&r.url, without_fragment(text))
 		ask(c) // which ends the answer to the last one
