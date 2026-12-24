@@ -348,12 +348,12 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 	return (g_net < 0 || net_link(number, only_status = true) != nil) && (g_audio < 0 || audio_link(number, loud = true))
 }
 
-// The network, two files of its own, which are the bookmarks and the cookies that nobody else who is started by name
-// gets to see, and the settings, to keep its own there. It can read one page from the disk as well. Security 3.22
+// The network, three files of its own, which are the bookmarks, the cookies and the history that nobody else who is
+// started by name gets to see, and the settings, to keep its own there. It can read one page from the disk as well. Security 3.22
 browser_connect :: proc "contextless" (number: int) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
-			for name in ([3]string{"bookmarks.ini", "cookies.ini", ipc.SETTINGS_FILE}) {
+			for name in ([4]string{"bookmarks.ini", "cookies.ini", "history.ini", ipc.SETTINGS_FILE}) {
 				if files_link(number, i, name, single = true, writable = true) == nil {
 					return false
 				}

@@ -49,6 +49,8 @@ Resource :: struct {
 	part:        bool, // of a page, and no page
 	post:        bool, // the answer to a form
 	stale:       bool, // the user wants a new one
+	unkept:      bool, // it stays out of the history
+	status:      u32, // of HTTP
 	serial:      u32, // no two have the same
 	first, last: u16, // blocks, 0 for none
 	count:       int, // bytes

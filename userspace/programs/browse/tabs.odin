@@ -1,6 +1,7 @@
 package browse
 
 import "base:intrinsics"
+import "lib:app"
 import "lib:feed"
 import "lib:fmt"
 import "lib:html"
@@ -22,6 +23,7 @@ Entry :: struct {
 	key:     Key, // what came from there
 	scroll:  [2]int,
 	post:    bool, // the answer to a form: it has no address of its own
+	source:  bool, // its bytes are shown as text
 	serial:  u32, // no two have the same
 }
 
@@ -101,7 +103,9 @@ tab_new :: proc "contextless" (front := true) -> (number: int, ok: bool) {
 		return
 	}
 	number = min(g_tab + 1, g_tab_count)
-	page_leave()
+	if front { // or else the page stays, with all that is still to come for it
+		page_leave()
+	}
 	intrinsics.mem_copy(&g_tabs[number + 1], &g_tabs[number], (g_tab_count - number) * size_of(Tab))
 	intrinsics.mem_zero(&g_tabs[number], size_of(Tab))
 	g_tab_count += 1
@@ -148,12 +152,20 @@ entry_add :: proc "contextless" (t: ^Tab, address: string, k: Key, post := false
 	t.count = t.at + 1
 	e := &t.entries[t.at]
 	g_entry_serial += 1
-	e.key, e.scroll, e.post, e.serial = k, {}, post, g_entry_serial
+	e.key, e.scroll, e.post, e.source, e.serial = k, {}, post, false, g_entry_serial
 	address_set(&e.address, address)
 }
 
-// Shows the file that this program was started with.
-local_open :: proc "contextless" () {
+// Shows the file that this program was started with. In a tab behind this one it is read once that is looked at.
+local_open :: proc "contextless" (new_tab := false) {
+	if new_tab {
+		if number, ok := tab_new(front = false); ok {
+			t := &g_tabs[number]
+			entry_add(t, LOCAL, {})
+			t.title_count = copy(t.title[:], string(g_local.root[:g_local.root_count]))
+		}
+		return
+	}
 	page_leave()
 	entry_add(tab(), LOCAL, {})
 	local_load(entry())
@@ -203,9 +215,46 @@ is_number :: proc "contextless" (host: string) -> bool {
 	return true
 }
 
+/*
+Shows what the server sent for this page as it came, or goes back from there. Only while it is still in memory: asking
+for it again could bring something else.
+*/
+source_flip :: proc "contextless" () {
+	e := entry()
+	if e == nil {
+		return
+	}
+	if e.source {
+		history_go(-1)
+		return
+	}
+	r := resource_of(e.key)
+	if r == nil || r.type == .Picture {
+		note_set("There is no source of this page")
+		return
+	}
+	address: Address
+	address_set(&address, SOURCE, without_fragment(address_text(&e.address)))
+	k, post := e.key, e.post
+	page_leave()
+	entry_add(tab(), address_text(&address), k, post)
+	entry().source = true
+	page_show()
+}
+
+// Shows one of our own pages, or goes back from there.
+own_flip :: proc "contextless" (address: string) {
+	g_keys = .Page
+	if e := entry(); e != nil && address_text(&e.address) == address && tab().at > 0 {
+		history_go(-1)
+	} else {
+		navigate(g_tab, address, "")
+	}
+}
+
 // Sends a tab somewhere. `referer` is the page that it was asked from, or "" for the user. `to`: an entry that is there
-// already, or -1.
-navigate :: proc "contextless" (number: int, address, referer: string, post := false, to := -1) {
+// already, or -1. `unkept`: it does not get into the history.
+navigate :: proc "contextless" (number: int, address, referer: string, post := false, to := -1, unkept := false) {
 	t := &g_tabs[number]
 	t.wrong_count = 0
 	if resource_of(t.pending) != nil {
@@ -220,7 +269,9 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 	target := address_text(&a)
 	if fmt.starts_fold(target, "about:") { // only from us, see link_go
 		if to < 0 {
-			page_leave()
+			if number == g_tab {
+				page_leave()
+			}
 			entry_add(t, target, {})
 		}
 		if number == g_tab {
@@ -250,6 +301,7 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 		return
 	}
 	g_resources[k.index].post = post
+	g_resources[k.index].unkept = post || unkept
 	if post {
 		g_post_key = k
 	}
@@ -266,6 +318,10 @@ reload :: proc "contextless" () {
 	}
 	if e.post {
 		note_set("This page is the answer to a form. Send that again instead")
+		return
+	}
+	if e.source {
+		note_set("Go back with Ctrl+U, and load the page again there")
 		return
 	}
 	if address_text(&e.address) == LOCAL {
@@ -324,7 +380,8 @@ arrived :: proc "contextless" (index: int) {
 		whole: Address
 		asked := address_text(&t.address)
 		address_set(&whole, address_text(&r.url), asked[len(without_fragment(asked)):])
-		if t.pending_to >= 0 && t.pending_to < t.count {
+		is_again := t.pending_to >= 0 && t.pending_to < t.count
+		if is_again {
 			e := &t.entries[t.pending_to]
 			e.key, e.address = k, whole
 		} else {
@@ -333,6 +390,9 @@ arrived :: proc "contextless" (index: int) {
 		visited_add(address_text(&r.asked))
 		visited_add(address_text(&r.url))
 		title_guess(&t, r)
+		if !r.unkept && r.status < 400 && visit_add(address_text(&whole), string(t.title[:t.title_count]), ipc.now_unix(), is_again) {
+			history_touch()
+		}
 		if number == g_tab {
 			page_show()
 		}
@@ -379,6 +439,17 @@ address_hash :: proc "contextless" (text: string, start := u64(0xCBF2_9CE4_8422_
 	return max(h, 1)
 }
 
+// Only the links to that page look new again.
+visited_remove :: proc "contextless" (hash: u64) {
+	for &other in g_visited {
+		other = 0 if other == hash else other
+	}
+}
+
+visited_clear :: proc "contextless" () {
+	g_visited, g_visited_count = {}, 0
+}
+
 visited_add :: proc "contextless" (address: string) {
 	if !is_visited(address) {
 		g_visited[g_visited_count % VISITED_MOST] = address_hash(without_fragment(address))
@@ -398,6 +469,99 @@ is_visited :: proc "contextless" (address: string) -> bool {
 
 // -- From what came to what is shown --
 
+// What it is, also if the server did not say so clearly.
+@(private = "file")
+type_found :: proc "contextless" (r: ^Resource) -> Type {
+	if r.type != .Unknown && r.type != .Xml && r.type != .Css {
+		return r.type
+	}
+	start := resource_bytes(r)
+	start = start[:min(len(start), 4096)]
+	if feed.is_feed(start) {
+		return .Xml
+	}
+	return .Html if r.type != .Css && (fmt.find_fold(string(start), "<html") >= 0 || fmt.find_fold(string(start), "<!doctype html") >= 0) else .Text
+}
+
+/*
+Saves what the server sent for this page, as it came and without its pictures, by the rule for all other files. A page is
+called after its title, as the end of an address seldom says much.
+*/
+page_save :: proc "contextless" () {
+	e := entry()
+	r := resource_of(e.key) if e != nil else nil
+	if r == nil {
+		note_set("This page came from browse itself, so there is nothing to save")
+		return
+	}
+	how: [160]u8
+	count := 0
+	ending := ""
+	#partial switch type_found(r) if r.type != .Picture else r.type {
+	case .Html: ending = ".html"
+	case .Xml:  ending = ".xml"
+	case .Text: // its address has one, or else this says which program is for it
+		ending = ".txt" if !ipc.has(last_name(address_text(&r.url)), '.') else ""
+	}
+	if ending != "" {
+		title: [80]u8
+		length := 0
+		if ending == ".txt" {
+			length = copy(title[:], last_name(address_text(&r.url)))
+		} else if !e.source {
+			length = title_clean(title[:], string(tab().title[:tab().title_count]))
+		}
+		if length == 0 || is_web(string(title[:length])) {
+			length = copy(title[:], host_of(address_text(&r.url)))
+		}
+		for &c in title[:length] { // these have a meaning for name_make
+			c = '_' if ipc.has("\"%/;\\", c) else c
+		}
+		count = copy(how[:], "filename=\"")
+		count += copy(how[count:], title[:length])
+		count += copy(how[count:], ending)
+		count += copy(how[count:], "\"")
+	}
+	address := address_text(&r.url)
+	path: [ipc.PATH_BYTES_MOST + 8]u8
+	if address == LOCAL && g_local != nil {
+		address = app.folder_path(g_local, path[:])
+	}
+	if wrong := save_begin(e.key, string(how[:count]), address, r.count); wrong != "" {
+		note_set(wrong)
+		return
+	}
+	save_put(resource_bytes(r)) // what goes wrong comes out at the end
+	save_end("")
+}
+
+@(private = "file")
+host_of :: proc "contextless" (address: string) -> string {
+	plain := address_plain(address)
+	for i in 0 ..< len(plain) {
+		if plain[i] == '/' || plain[i] == '?' {
+			return plain[:i]
+		}
+	}
+	return plain
+}
+
+// What comes behind the last slash of an address and before its query, if there is anything
+@(private = "file")
+last_name :: proc "contextless" (address: string) -> string {
+	plain := address_plain(address)
+	start, end := len(plain), len(plain)
+	for i in 0 ..< len(plain) {
+		if plain[i] == '/' {
+			start = i + 1
+		} else if plain[i] == '?' {
+			end = i
+			break
+		}
+	}
+	return plain[start:end] if start < end else ""
+}
+
 // The bytes of a page as HTML, whatever it is. They are in g_flat.
 page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Charset) {
 	r := resource_of(e.key)
@@ -406,16 +570,7 @@ page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Chars
 		own_page(&w, address_text(&e.address), e.post)
 		return g_flat[:w.count], .Utf8
 	}
-	type := r.type
-	if type == .Unknown || type == .Xml || type == .Css {
-		start := resource_bytes(r)
-		start = start[:min(len(start), 4096)]
-		if feed.is_feed(start) {
-			type = .Xml
-		} else {
-			type = .Html if type != .Css && (fmt.find_fold(string(start), "<html") >= 0 || fmt.find_fold(string(start), "<!doctype html") >= 0) else .Text
-		}
-	}
+	type := type_found(r) if !e.source else .Text
 	w := Text_Writer{into = g_flat}
 	#partial switch type {
 	case .Xml: // the feed at the end, and the page in front of it
@@ -435,7 +590,7 @@ page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Chars
 		return g_flat[:w.count], .Utf8
 	case .Text, .Css, .Other:
 		// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody: nothing ends a <plaintext>
-		put(&w, "<!DOCTYPE html><title>")
+		put(&w, "<!DOCTYPE html><title>", "Source of " if e.source else "")
 		put_html(&w, address_text(&r.url))
 		put(&w, "</title><style>plaintext{white-space:pre-wrap;margin:0}</style><plaintext>")
 		if w.count + r.count > FLAT_BYTES {

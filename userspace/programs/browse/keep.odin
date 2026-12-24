@@ -2,19 +2,24 @@ package browse
 
 import "lib:app"
 import "lib:cookie"
+import "lib:dsa"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
 import "lib:settings"
 
 /*
-What stays after the window is closed: bookmarks, whether they have a bar, the cookies that are meant to, and files that
-the user saves. Init gives this program just these places, and only if the window manager starts it. Security 3.22
+What stays after the window is closed: bookmarks, whether they have a bar, the cookies that are meant to, where the user
+was, and files that the user saves. Init gives this program just these places, and only if the window manager starts
+it. Security 3.22
 */
 
 BOOKMARKS_FILE :: "bookmarks.ini"
 COOKIES_FILE   :: "cookies.ini"
+HISTORY_FILE   :: "history.ini"
 SAVES_FOLDER   :: "downloads"
+LISTED_MOST    :: 200 // our choice: files in that which are shown
+LOSSES_MOST    :: 8 // our choice: files that could not be saved, and why
 BOOKMARKS_MOST :: 200 // our choice
 SETTLE_US      :: u64(2_000_000) // our choice: until cookies are written after a change
 
@@ -41,6 +46,32 @@ g_cookies_seen: u32
 @(private = "file")
 g_cookies_us: u64
 
+// What is in downloads/, the newest first
+Listed :: struct {
+	name:       [ipc.NAME_BYTES_MOST]u8,
+	name_count: int,
+	size:       u64,
+	modified:   i64,
+}
+
+g_listed: [LISTED_MOST]Listed
+g_listed_count: int
+g_losses: [LOSSES_MOST]struct {
+	name, why:             [96]u8,
+	name_count, why_count: int,
+}
+g_loss_count: int // of all since the window opened: they go around
+@(private = "file")
+g_history_file: ^ipc.Files // nil: the history ends with the window
+@(private = "file")
+g_history_us, g_history_since_us: u64 // when it is due to be written, and since when there is something to write
+@(private = "file")
+g_downloads_seen: int // of the file that is being saved, as about:downloads shows it
+@(private = "file")
+g_downloads_us: u64 // when that is looked at again
+@(private = "file")
+g_downloads_new: bool // a file has come to its end
+
 // The one file that is being saved
 g_saving: struct {
 	is_on:       bool,
@@ -54,11 +85,18 @@ g_saved_count: int
 
 places_find :: proc "contextless" () {
 	g_bookmarks = ([^]Bookmark)(ipc.memory_new(BOOKMARKS_MOST * size_of(Bookmark)))
+	g_visits = ([^]Visit)(ipc.memory_new(VISITS_MOST * size_of(Visit)))
 	for &f in app.g_folders[:app.g_folder_count] {
 		switch string(f.root[:f.root_count]) {
 		case BOOKMARKS_FILE: g_bookmarks_file = &f.files
 		case COOKIES_FILE:   g_cookies_file = &f.files
 		case SAVES_FOLDER:   g_saves = &f
+		case HISTORY_FILE: // one that can only be read is there to be looked at, like any other
+			if f.writable {
+				g_history_file = &f.files
+			} else {
+				g_local = &f
+			}
 		case ipc.SETTINGS_FILE:
 			g_settings_file = &f.files
 			g_settings, _ = settings.load(g_settings_file)
@@ -67,6 +105,7 @@ places_find :: proc "contextless" () {
 	}
 	bookmarks_load()
 	cookies_load()
+	history_load()
 }
 
 // Whether the bookmarks are below the address.
@@ -327,7 +366,191 @@ cookies_save :: proc "contextless" () {
 	}
 }
 
+// -- Where the user was --
+
+HISTORY_PAUSE_US :: u64(5_000_000) // our choice: without anything new, until it is written
+HISTORY_LATE_US  :: u64(60_000_000) // our choice: and then also without a pause
+@(private = "file")
+BUSY_TRIES       :: 20 // our choice: for what the user wants gone, as it has to be gone from the disk
+@(private = "file")
+BUSY_US          :: u64(50_000) // our choice: between two of them
+
+history_lasts :: proc "contextless" () -> bool {
+	return g_history_file != nil
+}
+
+@(private = "file")
+history_load :: proc "contextless" () {
+	if g_history_file == nil || ipc.fs_call(g_history_file, .Open) != .None {
+		return
+	}
+	count, _ := ipc.fs_load(g_history_file, g_flat[:HISTORY_BYTES])
+	history_merge(string(g_flat[:count]))
+	history_settle()
+	for &v in g_visits[:g_visit_count] {
+		visited_add(visit_address(&v))
+	}
+}
+
+// There is something new to write.
+history_touch :: proc "contextless" () {
+	if g_history_file == nil {
+		return
+	}
+	now := ipc.now_us()
+	g_history_since_us = g_history_since_us if g_history_since_us != 0 else now
+	g_history_us = min(now + HISTORY_PAUSE_US, g_history_since_us + HISTORY_LATE_US)
+}
+
+history_due :: proc "contextless" () -> u64 {
+	return g_history_us
+}
+
+history_step :: proc "contextless" (now: u64) {
+	if g_history_us != 0 && now >= g_history_us {
+		history_save()
+	}
+}
+
+history_save :: proc "contextless" () {
+	if g_history_us != 0 {
+		history_sync()
+	}
+}
+
+/*
+Reads what other windows have written, joins it with what is new here, takes out what the user wants gone, and writes
+that. From Create on nobody else can write it, so nothing is lost in between.
+*/
+@(private = "file")
+history_sync :: proc "contextless" (forget := u64(0), forget_all := false) {
+	f := g_history_file
+	error := ipc.Fs_Error.None
+	if f != nil {
+		error = ipc.save_begin(&g_file, f, "")
+		if forget != 0 || forget_all {
+			for i := 1; i < BUSY_TRIES && error == .Busy; i += 1 {
+				ipc.wake_wait(ipc.now_us() + BUSY_US)
+				error = ipc.save_begin(&g_file, f, "")
+			}
+		}
+	}
+	is_writing := f != nil && error == .None
+	if is_writing {
+		count := 0
+		if error = ipc.fs_call(f, .Open); error == .None {
+			count, error = ipc.fs_load(f, g_flat[:HISTORY_BYTES])
+		}
+		if error == .None || error == .Not_Found {
+			history_merge(string(g_flat[:count]))
+			error = .None
+		}
+	}
+	if error != .None { // then it stays in sight as well
+	} else if forget_all {
+		history_clear()
+	} else if forget != 0 {
+		visit_remove(forget)
+	}
+	if !is_writing && error == .None {
+		return
+	}
+	if is_writing {
+		if error == .None {
+			ipc.save_put(&g_file, g_flat[:history_write(g_flat[:HISTORY_BYTES])])
+			error = ipc.save_keep(&g_file)
+		} else {
+			ipc.save_forget(&g_file)
+		}
+	}
+	g_history_us, g_history_since_us = 0, 0
+	if error == .Busy && forget == 0 && !forget_all { // another window writes it just now
+		history_touch()
+		return
+	}
+	if error != .None {
+		note_set("The history cannot be saved: ", ipc.fs_error_text(error))
+		return
+	}
+	history_settle()
+}
+
+history_forget :: proc "contextless" (hash: u64) {
+	visited_remove(hash)
+	history_sync(forget = hash)
+}
+
+history_forget_all :: proc "contextless" () {
+	visited_clear()
+	history_sync(forget_all = true)
+}
+
 // -- Files --
+
+// Reads what is in downloads/. `more`: there is not room for all.
+saves_list :: proc "contextless" () -> (more: bool, error: ipc.Fs_Error) {
+	g_listed_count = 0
+	f := &g_saves.files
+	ipc.fs_call(f, .Open) or_return
+	for _ in 0 ..< 5000 { // our choice
+		if error = ipc.fs_call(f, .Next); error != .None {
+			error = .None if error == .Not_Found else error // that is the end
+			break
+		}
+		c := f.channel
+		if c.is_directory {
+			continue
+		}
+		number := g_listed_count
+		if number == LISTED_MOST { // the oldest one goes
+			more = true
+			number = 0
+			for &other, i in g_listed {
+				number = i if other.modified < g_listed[number].modified else number
+			}
+			if g_listed[number].modified >= c.modified {
+				continue
+			}
+		} else {
+			g_listed_count += 1
+		}
+		to := &g_listed[number]
+		to.size, to.modified = c.size, c.modified
+		to.name_count = copy(to.name[:], c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
+	}
+	dsa.sort(g_listed[:g_listed_count], proc "contextless" (a, b: ^Listed) -> bool {
+		return a.modified > b.modified if a.modified != b.modified else fmt.before_fold(string(a.name[:a.name_count]), string(b.name[:b.name_count]))
+	})
+	return
+}
+
+// Shows how far a file is, now and then, if somebody looks.
+downloads_step :: proc "contextless" (now: u64) {
+	if due := downloads_due(); due != 0 && now >= due {
+		g_downloads_us = now + 1_000_000
+		if g_downloads_seen != g_saving.count || g_downloads_new {
+			g_downloads_seen = g_saving.count
+			scroll_keep()
+			page_show()
+		}
+	}
+	g_downloads_new = false
+}
+
+downloads_due :: proc "contextless" () -> u64 {
+	if e := entry(); e == nil || address_text(&e.address) != DOWNLOADS {
+		return 0
+	}
+	return 1 if g_downloads_new else max(g_downloads_us, 1) if g_saving.is_on else 0
+}
+
+save_cancel :: proc "contextless" () {
+	for &c in g_connections[:g_connection_count] {
+		if c.busy && !c.leaving && c.saves {
+			resource_stop(c.key.index)
+		}
+	}
+}
 
 // Begins to save an answer. Returns why it cannot, or "".
 save_begin :: proc "contextless" (k: Key, how, address: string, bytes: int) -> string {
@@ -369,15 +592,19 @@ save_end :: proc "contextless" (why: string) {
 		return
 	}
 	s.is_on = false
+	g_downloads_new = true
+	wrong := why
 	if why != "" {
 		ipc.save_forget(&s.save)
-		ipc.window_note(saving_name(), " was not saved: ", why, failed = true)
-		note_set(saving_name(), " was not saved: ", why)
-		return
+	} else {
+		wrong = ipc.fs_error_text(ipc.save_keep(&s.save))
 	}
-	if error := ipc.save_keep(&s.save); error != .None {
-		ipc.window_note(saving_name(), " was not saved: ", ipc.fs_error_text(error), failed = true)
-		note_set(saving_name(), " was not saved: ", ipc.fs_error_text(error))
+	if wrong != "" {
+		loss := &g_losses[g_loss_count % LOSSES_MOST]
+		loss.name_count, loss.why_count = copy(loss.name[:], saving_name()), copy(loss.why[:], wrong)
+		g_loss_count += 1
+		ipc.window_note(saving_name(), " was not saved: ", wrong, failed = true)
+		note_set(saving_name(), " was not saved: ", wrong)
 		return
 	}
 	g_saved_count = copy(g_saved[:], saving_name())

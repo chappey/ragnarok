@@ -15,6 +15,7 @@ OPTIONS_IN_SIGHT :: 12 // our choice
 g_ui: ui.Context
 g_view: draw.Rect // of the page
 g_bar: Typing // the address that is being typed
+g_field: draw.Rect // where that is
 @(private = "file")
 g_bar_bytes: [2048]u8
 g_options: ui.List
@@ -37,12 +38,18 @@ view_draw :: proc "contextless" () {
 		tabs_draw(c, draw.split_top(&area, line + theme.GAP_IN), &wish)
 	}
 	bar_draw(c, draw.split_top(&area, line + 2 * theme.GAP_IN), &wish)
+	// What lies below the list of suggestions does not see the pointer.
+	input := c.input
+	if suggest_covers(c.pointer) || suggest_covers(c.pressed_at) {
+		c.input = {pointer = -1, pressed_at = -1}
+	}
 	g_shelf = {}
 	if has_shelf() {
 		g_shelf = draw.split_top(&area, line + 2 * theme.GAP_IN)
 		shelf_draw(c, &wish)
 	}
 	if area != g_view {
+		hints_end()
 		if area.w != g_view.w {
 			page_now(.Looks)
 		}
@@ -56,7 +63,8 @@ view_draw :: proc "contextless" () {
 	g_painting = true
 	vectors_begin()
 	page.paint(g_page, c.surface, g_scroll.x, g_scroll.y)
-	pictures_ahead(g_scroll.y - area.h / 2, g_scroll.y + 2 * area.h)
+	ahead := glide_goal().y
+	pictures_ahead(ahead - area.h / 2, ahead + 2 * area.h)
 	g_painting = false
 	vector_room_drop()
 	if most := int(g_page.l.page_height) - area.h; most > 0 {
@@ -66,9 +74,12 @@ view_draw :: proc "contextless" () {
 	if g_choosing != 0 {
 		options_draw(c)
 	}
+	hints_draw(c)
 	c.surface = whole
 	shelf_menu_draw(c, &wish)
 	status_draw(c, area)
+	c.input = input
+	suggest_draw(c, &wish)
 	app.frame_end(c)
 	g_view_due = false
 	wish_do(wish)
@@ -92,6 +103,7 @@ Wish :: struct {
 		Bookmark_Behind, // in another tab
 		Bookmark_Drop,
 		Bookmarks,
+		Suggestion, // that number
 	},
 	number: int,
 }
@@ -115,6 +127,7 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .Keep: bookmark_flip()
 	case .Bookmark, .Bookmark_Behind: bookmark_go(w.number, new_tab = w.what == .Bookmark_Behind)
 	case .Bookmark_Drop: bookmark_remove(w.number)
+	case .Suggestion: suggest_go(w.number, new_tab = false)
 	case .Bookmarks:
 		g_keys = .Page
 		navigate(g_tab, BOOKMARKS, "")
@@ -172,6 +185,7 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 		wish.what = .Keep
 	}
 	field := draw.Rect{rest.x + theme.GAP_IN, rest.y, rest.w - 2 * theme.GAP_IN, rest.h}
+	g_field = field
 	typing := g_keys == .Bar
 	draw.rounded_rect(c.surface, field, theme.GAP_IN, theme.ACCENT if typing else theme.BORDER)
 	draw.rounded_rect(c.surface, draw.inset(field, 1), theme.GAP_IN - 1, theme.SURFACE)
@@ -279,7 +293,10 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	t := tab()
 	p: ui.Phrase
 	text, color := "", theme.FG
-	if note := note_text(); note != "" {
+	if g_hints.is_on {
+		ui.phrase_add(&p, "Opens in a new tab" if g_hints.new_tab else "Follows", ". Esc ends it")
+		text = ui.phrase_text(&p)
+	} else if note := note_text(); note != "" {
 		text = note
 	} else if g_hover.count > 0 {
 		text = address_text(&g_hover)

@@ -1,12 +1,13 @@
 /*
 Shows pages of the web, without scripts: there is no way to run one here, and most of what is made of text does not need
 them. Reading a page is done by lib:html, lib:css, lib:layout and lib:page; all of that, and with it whatever a server
-sends, stays in this program, which has the network, three places on the disk and nothing else. Services 65
+sends, stays in this program, which has the network, a few places on the disk and nothing else. Services 65
 */
 package browse
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
@@ -42,7 +43,7 @@ g_press: struct {
 
 // Our choices: what a program may have (PAGES_MOST of init), and what this one takes for itself and its lists
 MEMORY_BYTES :: 128 << 20
-OWN_BYTES    :: 13 << 20
+OWN_BYTES    :: 15 << 20
 UNPACK_LEAST :: 10 << 20
 
 g_blocks_most, g_pixels_most: int
@@ -107,6 +108,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			g_view_due = true
 		}
 		cookies_step(now)
+		history_step(now)
+		downloads_step(now)
+		glide_step(now)
 		if g_note_count > 0 && now >= g_note_until {
 			g_note_count, g_view_due = 0, true
 		}
@@ -121,7 +125,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)
-		for due in ([3]u64{page_wait_us(), cookies_due(), g_note_until if g_note_count > 0 else 0}) {
+		for due in ([6]u64{page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
 			until = min(until, due) if due != 0 else until
 		}
 		app.wait(until if until != max(u64) else 0)
@@ -130,6 +134,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 
 leave :: proc "contextless" () -> ! {
 	cookies_save()
+	history_save()
 	if g_saving.is_on {
 		save_end("the window was closed")
 	}
@@ -177,6 +182,8 @@ bar_type :: proc "contextless" () {
 		text = address_text(&e.address)
 	}
 	typing_set(&g_bar, text, all = true)
+	suggest_end()
+	hints_end()
 	g_view_due = true
 }
 
@@ -199,18 +206,30 @@ reader_flip :: proc "contextless" () {
 
 @(private = "file")
 zoom_set :: proc "contextless" (percent: int) {
-	g_zoom = clamp(percent, 50, 300)
+	g_zoom = clamp(percent, ZOOM_LEAST, ZOOM_MOST)
+	site: [SITE_BYTES]u8
+	zoom_keep(site_of(&site, page_address()), g_zoom)
+	history_touch()
+	digits: [20]u8
+	note_set("Zoom ", fmt.format_u64(&digits, u64(g_zoom)), "%")
 	page_now(.Looks)
 }
 
 // Opens the last file that was saved, with the program that is for it.
 @(private = "file")
 saved_open :: proc "contextless" () {
-	if g_saved_count == 0 || g_saves == nil {
+	if g_saved_count == 0 {
 		note_set("Nothing was saved yet")
 		return
 	}
-	name := string(g_saved[:g_saved_count])
+	file_open(string(g_saved[:g_saved_count]))
+}
+
+// A file in downloads/
+file_open :: proc "contextless" (name: string) {
+	if g_saves == nil {
+		return
+	}
 	if wrong := opener.start(opener.app_for(name), &g_saves.files, name); wrong != "" {
 		note_set(wrong)
 	}
@@ -222,9 +241,15 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	#partial switch event.kind {
 	case .Paste: paste(string(ipc.clip_pasted()))
 	case .Button:
-		in_page := draw.contains(g_view, at)
-		if event.down && shelf_press(at, int(event.code)) {
+		is_covered := suggest_covers(at)
+		in_page := draw.contains(g_view, at) && !is_covered
+		if event.down {
+			hints_end()
+		}
+		if event.down && !is_covered && shelf_press(at, int(event.code)) {
 			g_view_due = true
+		} else if is_covered && event.down && event.code == 3 {
+			suggest_go(suggest_at(at), new_tab = true)
 		} else if event.code == 1 && !(g_choosing != 0 && event.down && draw.contains(g_options_area, at)) {
 			if event.down {
 				g_press = {}
@@ -238,6 +263,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		} else if event.code == 3 && event.down && in_page { // the wheel. HID Usage Tables, 9
 			if link := link_at(at); link != 0 {
 				link_go(link, new_tab = true)
+				g_view_due = true
 			}
 		}
 		if ui.event(&g_ui, event) {
@@ -250,7 +276,11 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		} else {
 			hover_look(at)
 		}
+	case .Blur: hover_look(-1)
 	case .Wheel:
+		if suggest_covers(g_ui.pointer) {
+			return
+		}
 		if g_choosing == 0 && draw.contains(g_view, g_ui.pointer) {
 			if app.control_held() {
 				zoom_set(g_zoom + 10 * int(event.y))
@@ -266,7 +296,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		g_view_due = true
 	}
 	if key != 0 {
-		key_take(key)
+		key_take(key, repeats = event.kind != .Key)
 		g_view_due = true
 	}
 }
@@ -274,7 +304,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 @(private = "file")
 paste :: proc "contextless" (text: string) {
 	switch {
-	case g_keys == .Bar: typing_add(&g_bar, text, false)
+	case g_keys == .Bar:
+		typing_add(&g_bar, text, false)
+		suggest_make()
 	case g_keys == .Find:
 		typing_add(&g_find, text, false)
 		find_all()
@@ -286,7 +318,7 @@ paste :: proc "contextless" (text: string) {
 }
 
 @(private = "file")
-key_take :: proc "contextless" (key: keys.Key) {
+key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	if shelf_menu_close() && key == keys.ESCAPE {
 		return
 	}
@@ -296,6 +328,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case keys.ENTER, ' ': option_take()
 		case:                 ui.list_key(&g_options, key)
 		}
+		return
+	}
+	if g_hints.is_on && hints_key(key, repeats) {
 		return
 	}
 	// These work everywhere.
@@ -326,12 +361,16 @@ key_take :: proc "contextless" (key: keys.Key) {
 			shelf_flip()
 			return
 		}
-		g_keys = .Page
-		if e := entry(); e != nil && address_text(&e.address) == BOOKMARKS && tab().at > 0 {
-			history_go(-1)
-		} else {
-			navigate(g_tab, BOOKMARKS, "")
-		}
+		own_flip(BOOKMARKS)
+		return
+	case keys.CONTROL | 'h':
+		own_flip(HISTORY)
+		return
+	case keys.CONTROL | 'j':
+		own_flip(DOWNLOADS)
+		return
+	case keys.CONTROL | 's':
+		page_save()
 		return
 	case keys.CONTROL | 'd':
 		bookmark_flip()
@@ -339,12 +378,20 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 	switch g_keys {
 	case .Bar:
+		if suggest_key(key) {
+			return
+		}
 		switch key {
 		case keys.ESCAPE: g_keys = .Page
 		case keys.ENTER:
 			g_keys = .Page
 			address_typed(typing_text(&g_bar))
-		case: typing_key(&g_bar, key)
+		case:
+			before := address_hash(typing_text(&g_bar))
+			typing_key(&g_bar, key)
+			if address_hash(typing_text(&g_bar)) != before {
+				suggest_make()
+			}
 		}
 		return
 	case .Find:
@@ -391,8 +438,8 @@ page_key :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case 'j', keys.DOWN:                        scroll_down(LINE_PIXELS)
 	case 'k', keys.UP:                          scroll_down(-LINE_PIXELS)
-	case 'l', keys.RIGHT:                       scroll_to(g_scroll + {LINE_PIXELS, 0})
-	case 'h', keys.LEFT:                        scroll_to(g_scroll - {LINE_PIXELS, 0})
+	case 'l', keys.RIGHT:                       glide_by({LINE_PIXELS, 0})
+	case 'h', keys.LEFT:                        glide_by({-LINE_PIXELS, 0})
 	case ' ':                                   scroll_down(-step if app.shift_held() else step)
 	case keys.PAGE_DOWN:                        scroll_down(step)
 	case keys.PAGE_UP:                          scroll_down(-step)
@@ -409,6 +456,9 @@ page_key :: proc "contextless" (key: keys.Key) {
 	case 'n':                                   find_go(1)
 	case 'N':                                   find_go(-1)
 	case 'x':                                   saved_open()
+	case 'f':                                   hints_begin(new_tab = false)
+	case 'F':                                   hints_begin(new_tab = true)
+	case keys.CONTROL | 'u':                    source_flip()
 	case keys.TAB:                              focus_next(false)
 	case keys.SHIFT | keys.TAB:                 focus_next(true)
 	case keys.CONTROL | 'c':                    selection_copy()
@@ -443,23 +493,19 @@ page_key :: proc "contextless" (key: keys.Key) {
 scroll_down :: proc "contextless" (by: int) {
 	if int(g_page.l.page_height) <= g_view.h {
 		if frame := page.scroll_main(g_page); frame != 0 {
-			page.scroll_frame(g_page, frame, {0, f32(by)})
-			g_view_due = true
+			glide_box(frame, {}, {0, f32(by)})
 			return
 		}
 	}
-	scroll_to(g_scroll + {0, by})
+	glide_by({0, by})
 }
 
 @(private = "file")
 wheel :: proc "contextless" (across, down: int) {
 	x, y := on_page(g_ui.pointer)
-	if page.scroll_at(g_page, x, y, {f32(across), f32(down)}) {
-		g_view_due = true
-	} else {
-		scroll_to(g_scroll + {across, down})
+	if !glide_box(0, {x, y}, {f32(across), f32(down)}) {
+		glide_by({across, down})
 	}
-	hover_look(g_ui.pointer)
 }
 
 // -- The mouse on the page --
@@ -469,9 +515,9 @@ on_page :: proc "contextless" (at: [2]int) -> (x, y: f32) {
 	return f32(at.x - g_view.x + g_scroll.x), f32(at.y - g_view.y + g_scroll.y)
 }
 
-@(private = "file")
+// What is drawn there in the page, or 0.
 node_at :: proc "contextless" (at: [2]int) -> html.Id {
-	if !draw.contains(g_view, at) {
+	if !draw.contains(g_view, at) || suggest_covers(at) || g_choosing != 0 && draw.contains(g_options_area, at) {
 		return 0
 	}
 	x, y := on_page(at)
@@ -482,6 +528,13 @@ node_at :: proc "contextless" (at: [2]int) -> html.Id {
 @(private = "file")
 link_at :: proc "contextless" (at: [2]int) -> html.Id {
 	return page.link_of(g_page, node_at(at))
+}
+
+// The page has moved below the pointer.
+pointer_look :: proc "contextless" () {
+	if !g_press.is_on {
+		hover_look(g_ui.pointer)
+	}
 }
 
 @(private = "file")
@@ -546,35 +599,25 @@ press_end :: proc "contextless" (at: [2]int) {
 	if !click {
 		return
 	}
-	node := node_at(at)
-	d := &g_page.d
-	// The innermost of those that do something. https://html.spec.whatwg.org/multipage/dom.html#interactive-content-2
-	for id := node; id != 0; id = d.nodes[id].parent {
-		n := &d.nodes[id]
-		if n.kind != .Element || n.space != .None {
-			continue
-		}
-		if kind := html.control_of(d, id); kind != .None && kind != .Hidden {
-			control_press(id)
-			return
-		}
-		#partial switch n.tag {
-		case .A:
-			if _, ok := html.attr(d, id, "href"); ok {
-				focus_set(0)
-				link_go(id, new_tab = app.control_held())
-				return
-			}
-		case .Label:
-			if control := labeled(id); control != 0 {
-				control_press(control)
-				return
-			}
-		case .Summary:
-			html.attr_flip(d, n.parent, "open")
-			page_now(.Looks)
-			return
-		}
+	if node := node_acts(node_at(at)); node != 0 {
+		node_press(node, new_tab = app.control_held())
+	} else {
+		focus_set(0)
 	}
-	focus_set(0)
+}
+
+// A click on what node_acts has found
+node_press :: proc "contextless" (node: html.Id, new_tab: bool) {
+	n := &g_page.d.nodes[node]
+	#partial switch n.tag {
+	case .A:
+		focus_set(0)
+		link_go(node, new_tab)
+	case .Label:   control_press(labeled(node))
+	case .Summary:
+		html.attr_flip(&g_page.d, n.parent, "open")
+		page_now(.Looks)
+	case:          control_press(node)
+	}
+	g_view_due = true
 }

@@ -334,6 +334,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	size, _ := ipc.http_field(head, "Content-Length", &at)
 	bytes, _ := fmt.parse_u64(size)
 	r.expected = int(min(bytes, 1 << 40))
+	r.status = status
 	r.state = .Body
 	if r.part {
 		if status != 200 {

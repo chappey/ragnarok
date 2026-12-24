@@ -73,10 +73,10 @@ g_tips := [?]Tips {
 	}},
 	{"browse", {
 		{"Ctrl+L", "type an address, or words to search for"},
-		{"Ctrl+T", "another tab"},
+		{"f", "letters on links, to follow one"},
+		{"Ctrl+T, Ctrl+H", "another tab, or the history"},
 		{"Ctrl+D", "keep the page as a bookmark"},
 		{"Ctrl+Shift+B", "show or hide the bookmarks bar"},
-		{"R", "only the text, to read"},
 		{"/", "find in the page"},
 	}},
 	{"read", {

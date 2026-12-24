@@ -109,7 +109,7 @@ shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 		if icon := icon_of_site(address_text(&b.address)); icon != 0 {
 			icon_draw(c, &inside, icon)
 		} else {
-			letter_draw(c, draw.split_left(&inside, ICON_SIDE), &b)
+			letter_draw(c, draw.split_left(&inside, ICON_SIDE), address_text(&b.address), pill_title(&b))
 			draw.split_left(&inside, theme.GAP_IN)
 		}
 		text, is_cut := title_cut(pill_title(&b))
@@ -123,18 +123,28 @@ shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 
 // Stands in for the icon of a site that nobody was at since the window opened: asking for it would tell the site.
 @(private = "file")
-letter_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, b: ^Bookmark) {
+letter_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, address, title: string) {
 	grounds := [?]u32{theme.ACCENT, theme.OK, theme.WARN, theme.ERR, theme.CODE_NUMBER, theme.CODE_CONSTANT}
 	place := draw.Rect{r.x, r.y + (r.h - ICON_SIDE) / 2, ICON_SIDE, ICON_SIDE}
-	draw.rounded_rect(c.surface, place, theme.GAP_IN, grounds[address_hash(address_text(&b.address)) % len(grounds)])
+	draw.rounded_rect(c.surface, place, theme.GAP_IN, grounds[address_hash(address) % len(grounds)])
 	letter: [1]u8 = '?'
-	for l in transmute([]u8)pill_title(b) {
+	for l in transmute([]u8)(title if title != "" else address_plain(address)) {
 		if l > ' ' && l <= '~' {
 			letter = l - 32 if l >= 'a' && l <= 'z' else l
 			break
 		}
 	}
 	ui.label(c, place, string(letter[:]), theme.ON_ACCENT, .Center)
+}
+
+// The icon of a site at the left of a place, or that letter, and takes its room off.
+site_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, address, title: string) {
+	if icon := icon_of_site(address); icon != 0 {
+		icon_draw(c, r, icon)
+		return
+	}
+	letter_draw(c, draw.split_left(r, ICON_SIDE), address, title)
+	draw.split_left(r, theme.GAP_IN)
 }
 
 // The number of the bookmark at a place, or -1.
@@ -153,27 +163,29 @@ bookmark_go :: proc "contextless" (number: int, new_tab: bool) {
 	if number >= g_bookmark_count {
 		return
 	}
-	a := g_bookmarks[number].address
+	b := &g_bookmarks[number]
 	g_keys = .Page
-	focus_set(0)
-	if address_text(&a) == LOCAL {
+	address_go(address_text(&b.address), pill_title(b), new_tab)
+}
+
+// To a place that the user has picked, of ours or on the web.
+address_go :: proc "contextless" (address, title: string, new_tab: bool) {
+	if !new_tab {
+		focus_set(0)
+	}
+	if address == LOCAL {
 		if g_local == nil {
 			note_set("That page is not there")
 			return
 		}
-		if new_tab {
-			if _, ok := tab_new(); !ok {
-				return
-			}
-		}
-		local_open()
+		local_open(new_tab)
 		return
 	}
 	if !new_tab {
-		navigate(g_tab, address_text(&a), "")
+		navigate(g_tab, address, "")
 	} else if at, ok := tab_new(front = false); ok {
-		g_tabs[at].title_count = copy(g_tabs[at].title[:], pill_title(&g_bookmarks[number]))
-		navigate(at, address_text(&a), "")
+		g_tabs[at].title_count = copy(g_tabs[at].title[:], title if title != "" else address)
+		navigate(at, address, "")
 	}
 }
 

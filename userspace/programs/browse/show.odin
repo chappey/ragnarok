@@ -45,6 +45,7 @@ page_wait_us :: proc "contextless" () -> u64 {
 
 scroll_keep :: proc "contextless" () {
 	if e := entry(); e != nil && !g_fresh {
+		glide_finish()
 		e.scroll = g_scroll
 	}
 }
@@ -66,6 +67,11 @@ page_show :: proc "contextless" () {
 		navigate(g_tab, START, "")
 		return
 	}
+	glide_stop()
+	hints_end()
+	if address_text(&e.address) == LOCAL && resource_of(e.key) == nil && g_local != nil {
+		local_load(e)
+	}
 	if resource_of(e.key) == nil && !e.post && is_web(address_text(&e.address)) && t.wrong_count == 0 && resource_of(t.pending) == nil {
 		whole := e.address
 		navigate(g_tab, address_text(&whole), "", to = t.at) // it had to make room
@@ -79,6 +85,8 @@ page_show :: proc "contextless" () {
 	d := &g_page.d
 
 	address_set(&g_base, page_address())
+	site: [SITE_BYTES]u8
+	g_zoom = zoom_of(site_of(&site, page_address()))
 	// https://html.spec.whatwg.org/multipage/semantics.html#the-base-element
 	title := html.Id(0)
 	has_base := false
@@ -104,6 +112,9 @@ page_show :: proc "contextless" () {
 		t.title_count -= 1
 	}
 	ipc.window_title(string(t.title[:t.title_count]))
+	if r := resource_of(e.key); r != nil && title != 0 && !r.unkept && r.status < 400 && visit_rename(address_text(&e.address), string(t.title[:t.title_count])) {
+		history_touch()
+	}
 	sheets_find()
 	icon_find()
 	g_fresh = true
@@ -128,7 +139,8 @@ states_show :: proc "contextless" () {
 			find_all()
 		}
 		anchor_put(kept)
-		scroll_to(g_scroll)
+		g_scroll = page_clamp(g_scroll)
+		hints_move()
 	}
 	g_view_due = true
 }
@@ -167,7 +179,8 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	} else {
 		anchor_put(kept)
 	}
-	scroll_to(g_scroll)
+	g_scroll = page_clamp(g_scroll)
+	hints_move()
 	g_view_due = true
 	return true
 }
@@ -203,11 +216,20 @@ reader_top :: proc "contextless" () -> (top: html.Id) {
 
 // -- Where it is --
 
-scroll_to :: proc "contextless" (to: [2]int) {
+page_clamp :: proc "contextless" (to: [2]int) -> [2]int {
 	most := [2]int{max(int(g_page.l.page_width) - g_view.w, 0), max(int(g_page.l.page_height) - g_view.h, 0)}
+	return {clamp(to.x, 0, most.x), clamp(to.y, 0, most.y)}
+}
+
+// Goes there at once. See glide.odin for the slower way.
+scroll_to :: proc "contextless" (to: [2]int) {
+	glide_stop()
 	was := g_scroll
-	g_scroll = {clamp(to.x, 0, most.x), clamp(to.y, 0, most.y)}
-	g_view_due |= was != g_scroll
+	g_scroll = page_clamp(to)
+	if was != g_scroll {
+		hints_end()
+		g_view_due = true
+	}
 }
 
 // The first text in sight, which stays where it is when something above it changes
@@ -248,7 +270,9 @@ anchor_put :: proc "contextless" (a: Anchor) {
 	for &o in page.outs(g_page) {
 		if o.kind == .Text && o.node == a.node {
 			if number == a.number {
-				g_scroll.y = int(page.rect_of(g_page, &o).y) - a.above
+				y := int(page.rect_of(g_page, &o).y) - a.above
+				glide_shift(y - g_scroll.y)
+				g_scroll = page_clamp({g_scroll.x, y})
 				return
 			}
 			number += 1
@@ -356,7 +380,10 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
 	}
 	if fmt.starts_fold(address_text(&entry().address), "about:") { // our own pages, which can do more
 		if href == LOCAL && g_local != nil {
-			local_open()
+			local_open(new_tab)
+			return
+		}
+		if own_link(href, new_tab) {
 			return
 		}
 		if len(href) > len(REMOVE) && href[:len(REMOVE)] == REMOVE {

@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:css"
+import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
@@ -590,6 +591,13 @@ form_send :: proc "contextless" (form, by: html.Id) {
 		return
 	}
 	address: Address
+	if e := entry(); action == HISTORY && e != nil && fmt.starts_fold(address_text(&e.address), "about:") { // our own search
+		address_set(&address, HISTORY, "?")
+		count, _ := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:])
+		address.count += count
+		navigate(g_tab, address_text(&address), "")
+		return
+	}
 	base := address_text(&g_base) if action != "" else page_address()
 	text, ok := url.resolve(address.bytes[:], base, action)
 	address.count = len(without_fragment(text))
@@ -632,7 +640,19 @@ form_send :: proc "contextless" (form, by: html.Id) {
 		note_set("That is too long for an address")
 		return
 	}
-	navigate(g_tab, address_text(&address), address_text(&referer))
+	navigate(g_tab, address_text(&address), address_text(&referer), unkept = has_password(form))
+}
+
+// Whether what a form sends has a password in it, which then stands in the address.
+@(private = "file")
+has_password :: proc "contextless" (form: html.Id) -> bool {
+	d := &g_page.d
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		if d.nodes[id].tag == .Input && html.control_of(d, id) == .Password && html.form_of(d, id) == form {
+			return true
+		}
+	}
+	return false
 }
 
 // The control that a <label> is for, or 0. https://html.spec.whatwg.org/multipage/forms.html#labeled-control
