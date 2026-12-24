@@ -391,12 +391,12 @@ mesh_join :: proc(o: Mesh_Options) -> (m: ^Mesh) {
 		m.broken = fmt.tprintf("the hub at %s: %s", hub, m.broken)
 		return
 	}
-	if o.peer == "" || o.peer == string(c.name[:c.name_count]) {
+	if o.peer != "" && wanted == nil {
+		fail("the list has no [peer %s], so its key is not known", o.peer)
+	}
+	if wanted == nil || wanted.key == m.config.hub_key { // not by the name that it gives itself, or a hub could be anybody
 		m.peer, m.way = c, "direct"
 		return
-	}
-	if wanted == nil {
-		fail("the list has no [peer %s], so its key is not known", o.peer)
 	}
 	for row in mesh_roster(m, c) {
 		if row.name != o.peer {
