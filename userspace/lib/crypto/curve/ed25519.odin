@@ -85,7 +85,8 @@ sign :: #force_no_inline proc "contextless" (seed: [32]u8, parts: [][]u8) -> (si
 	return
 }
 
-// Without the factor 8, which the RFC leaves open. Nothing here is secret.
+// Without the factor 8, which the RFC leaves open. Nothing here is secret. Keys of small order, which nobody who made one
+// from a secret has, are refused, though not by the RFC: some signatures fit any message under them.
 // https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.7
 ed25519_verify :: proc "contextless" (public: [32]u8, signature: [64]u8, parts: ..[]u8) -> bool {
 	public := public
@@ -95,6 +96,9 @@ ed25519_verify :: proc "contextless" (public: [32]u8, signature: [64]u8, parts: 
 		return false // S has to be below L, or each signature would have others
 	}
 	a := edwards_load(public) or_return
+	if fe_store(edwards_double(edwards_double(edwards_double(a))).x) == {} {
+		return false // eight times the point is nothing
+	}
 	a.x, a.t = fe_carried(fe_sub({}, a.x)), fe_carried(fe_sub({}, a.t))
 	k := scalar_of(&halves[0], &public, parts)
 	sum := edwards_add(edwards_multiply(BASE, s), edwards_multiply(a, k)) // R = [S]B - [k]A
