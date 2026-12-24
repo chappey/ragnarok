@@ -225,19 +225,35 @@ cores_reachable :: proc "contextless" (into: []u32) -> (count: int) {
 	return
 }
 
-// NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
 @(private)
-ctrl_start :: proc "contextless" (dev: ^pci.Device) {
+ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 	if g_count >= MAX_CTRLS {
 		return
 	}
+	c := &g_ctrls[g_count]
+	c^ = {}
+	if !ctrl_start(c, dev) {
+		if c.bar0 != 0 { // no wait, as it may be one that does not answer
+			arch.mmio_write32(c.bar0 + CC, arch.mmio_read32(c.bar0 + CC) &~ 1)
+		}
+		pci.dma_forbid(dev)
+		return
+	}
+	g_count += 1
+	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}); !added {
+		log.line("WARN", "NVMe: no room for another disk")
+	}
+}
+
+// NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
+@(private)
+ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	pci.enable_mmio_dma(dev, "nvme")
 	bar0 := pci.bar_map(dev, 0)
 	if bar0 == 0 {
-		return
+		return false
 	}
 	cap := arch.mmio_read64(bar0 + CAP)
-	c := &g_ctrls[g_count]
 	c^ = {
 		device   = dev,
 		bar0     = bar0,
@@ -246,15 +262,15 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 	}
 	if (cap >> 48) & 0xF != 0 { // CAP.MPSMIN, the smallest page
 		log.line("WARN", "NVMe: no support for 4 KiB pages")
-		return
+		return false
 	}
 	depth := u16(min((cap & 0xFFFF) + 1, u64(DEPTH_MOST))) // CAP.MQES, the longest I/O queue
 	if depth < 2 {
 		log.line("WARN", "NVMe: its queues are too short")
-		return
+		return false
 	}
 	if !ctrl_disable(c) {
-		return
+		return false
 	}
 
 	cores: [PAIRS_MOST]u32
@@ -263,7 +279,7 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 	want := min(reachable, table.entries, max(interrupt.vectors_free() - VECTORS_KEPT, 1))
 	if !msix || want == 0 {
 		log.line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
-		return
+		return false
 	}
 	// The controller chooses how far apart the doorbells are. Two for each queue pair, and for the admin queues
 	for want > 0 && !memory.is_mapped(bar0 + DOORBELLS, 2 * u64(want + 1) * c.stride) {
@@ -271,29 +287,25 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 	}
 	if want == 0 {
 		log.line("WARN", "NVMe: its doorbells are outside its registers")
-		return
+		return false
 	}
 	c.pairs = memory.boot_push(Pair, want)
 	if !irq_route(table, 0, &c.pairs[0].irq, cores[0]) { // the admin queue's as well
 		log.line("WARN", "NVMe: no interrupt vector left")
-		return
+		return false
 	}
 	c.admin = queue_open(c, 0, DEPTH_MOST)
 	if !ctrl_enable(c) || !ctrl_identify(c) || !pairs_create(c, table, cores[:want], depth) {
-		return
+		return false
 	}
 	log.line("INFO", "NVMe: queue pairs=", u64(len(c.pairs)), " entries=", u64(depth), " bytes a command=", c.blocks_most * u64(c.block_size))
-
-	g_count += 1
-	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}); !added {
-		log.line("WARN", "NVMe: no room for another disk")
-	}
+	return true
 }
 
 init :: proc "contextless" () {
 	for &d in pci.g_devs {
 		if d.class == 0x01 && d.subclass == 0x08 && d.progif == 0x02 {
-			ctrl_start(&d)
+			ctrl_add(&d)
 		}
 	}
 }
