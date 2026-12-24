@@ -57,6 +57,9 @@ window_put :: proc "contextless" (window: ^ipc.Desktop_Window) {
 
 // Opens an app of the registry as the prompt does, or another program as `run` does.
 open :: proc "contextless" (params: []json.Value) -> bool {
+	if line_is_there() {
+		return false
+	}
 	title, args := params[0], params[1]
 	given := Given{params[2], params[3], params[4], params[5], params[6], params[7]}
 	if args.kind != .None && args.kind != .Array {
@@ -184,6 +187,9 @@ stop :: proc "contextless" (params: []json.Value) -> bool {
 screenshot :: proc "contextless" (params: []json.Value) -> bool {
 	if g_desktop == nil {
 		return refuse("There is no screen")
+	}
+	if line_is_there() {
+		return false
 	}
 	ipc.run_begin({.Pipes, .Screen})
 	ipc.run_add("screenshot")

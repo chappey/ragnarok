@@ -38,6 +38,9 @@ Given :: struct {
 }
 
 call :: proc "contextless" (params: []json.Value) -> bool {
+	if line_is_there() {
+		return false
+	}
 	tools := params[0]
 	given := Given{params[1], params[2], params[3], params[4], params[5], params[6]}
 	stdin, save, limit := params[7], params[8], params[9]
@@ -185,11 +188,31 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only :=
 	if !ok {
 		return refuse("A path is a string of at most 1 KiB")
 	}
+	f, below, why := path_split(text)
+	if why != "" {
+		return refuse(why, text)
+	}
+	folder := type == .Folder
+	if type == .Either {
+		if error := ipc.fs_call(f, .Open, below); error != .None {
+			return refuse(ipc.fs_error_text(error), ": ", text)
+		}
+		folder = bool(f.channel.is_directory)
+	}
+	if type == .Either_New {
+		folder = ipc.fs_call(f, .Open, below) == .None && bool(f.channel.is_directory)
+	}
+	fits := tool.app_give(f, below, folder, read_only) if type == .Either else ipc.run_give(f, below, folder, read_only)
+	return fits || refuse(TOO_LONG)
+}
+
+// The volume that a path begins with, and the way down from the top of that.
+path_split :: proc "contextless" (text: string) -> (files: ^ipc.Files, below, why: string) {
 	volume, at := fmt.read_u64(text)
 	if at == 0 || at > 3 || at >= len(text) || text[at] != ':' {
-		return refuse("A path begins with the number of its volume, such as 1:/notes, and not like ", text)
+		return nil, "", "A path begins with the number of its volume, such as 1:/notes, and not like "
 	}
-	below := text[at + 1:]
+	below = text[at + 1:]
 	if below != "" && below[0] == '/' {
 		below = below[1:]
 	}
@@ -197,27 +220,15 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only :=
 		below = below[:len(below) - 1]
 	}
 	if !ipc.path_is_below(below) {
-		return refuse("No part of a path can be empty, . or .., as in ", text)
+		return nil, "", "No part of a path can be empty, . or .., as in "
 	}
 	for &f in g_files {
 		if f.channel != nil && u64(f.volume) == volume {
-			folder := type == .Folder
-			if type == .Either {
-				if error := ipc.fs_call(&f, .Open, below); error != .None {
-					return refuse(ipc.fs_error_text(error), ": ", text)
-				}
-				folder = bool(f.channel.is_directory)
-			}
-			if type == .Either_New {
-				folder = ipc.fs_call(&f, .Open, below) == .None && bool(f.channel.is_directory)
-			}
-			fits := tool.app_give(&f, below, folder, read_only) if type == .Either else ipc.run_give(&f, below, folder, read_only)
-			return fits || refuse(TOO_LONG)
+			return &f, below, ""
 		}
 	}
-	return refuse("There is no volume for ", text)
+	return nil, "", "There is no volume for "
 }
-
 // -- What runs --
 
 run_begin :: proc "contextless" () -> ipc.Fs_Error {

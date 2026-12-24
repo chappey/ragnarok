@@ -128,7 +128,7 @@ volume_start :: proc "contextless" (number: int) {
 		own_link(g_net, ipc.WIFI_FILE, writable = true)
 	}
 	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
-		if (other.kind == .Terminal || other.kind == .Bridge || other.kind == .Puppet) && other.task != 0 {
+		if (other.kind == .Terminal || other.kind in BRIDGES) && other.task != 0 {
 			volume_link(i, number)
 		}
 	}

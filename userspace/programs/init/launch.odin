@@ -79,17 +79,18 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		}
 		return .None if link_new(number, g_wm, .Image, size_of(ipc.Picture) + int(id)) != nil else .Full
 	case .Net: // it does not get more this way than it has
-		have, raw := 0, false
+		have, raw, routed := 0, false, false
 		for link in g_links {
 			if link.id != 0 && link.client == number && link.service == .Net && link.writable {
 				have += 1
 				raw ||= link.raw && !link.listens
+				routed ||= link.routed // of the mesh: that one needs a connection for each machine, and all of them can do the same
 			}
 		}
 		if have == 0 {
 			return .Refused
 		}
-		link := net_link(number, raw = raw) if have < ipc.NETS_MOST else nil
+		link := net_link(number, raw = raw, listens = routed, routed = routed) if have < ipc.NETS_MOST else nil
 		if link == nil {
 			return .Full
 		}
@@ -136,7 +137,7 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		log_finish()
 		system_call(.Reboot if op == .Reboot else .Halt)
 	case .Update: // Security 3.25
-		if p.kind != .Bridge && p.kind != .Puppet || id > 2 {
+		if p.kind not_in BRIDGES || id > 2 {
 			return .Refused
 		}
 		if id == 2 {
@@ -478,7 +479,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_at(file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
-		if k := g_programs[parent].kind; k != .Terminal && k != .Bridge && k != .Puppet {
+		if k := g_programs[parent].kind; k != .Terminal && k not_in BRIDGES {
 			return -1, .Refused
 		}
 		kind = .Terminal

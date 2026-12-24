@@ -7,7 +7,7 @@ import "lib:sys"
 // the machine has a channel to its host (Services 24.6). What the pictures cost is told to whoever has the
 // telemetry, and wakes nobody: the telling should not change what is measured. Services 5.14
 
-g_remotes: [2]Remote // one over the channel to the host, one over the network
+g_remotes: [3]Remote // one over the channel to the host, one over the network, and one for the mesh
 g_counters: ^ipc.Desktop // nil: there was no memory for it
 g_counted: ipc.Desktop_State // but for the windows, which are made anew
 g_counters_new: bool
@@ -20,7 +20,11 @@ Remote :: struct {
 }
 
 desktop_tell :: proc "contextless" () {
-	if g_remotes[0].shared == nil && g_remotes[1].shared == nil && !g_counters_new {
+	anybody := g_counters_new
+	for r in g_remotes {
+		anybody ||= r.shared != nil
+	}
+	if !anybody {
 		return
 	}
 	#assert(ipc.DESKTOP_WINDOWS == WINDOWS && u32(ipc.Workspace.Scratchpad) == SCRATCH && u32(ipc.Workspace.Minimized) == MINIMIZED)

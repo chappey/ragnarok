@@ -21,6 +21,14 @@ remote_start :: proc "contextless" () {
 	}
 }
 
+// For a machine that was set up as part of a mesh. Services 76
+mesh_start :: proc "contextless" () {
+	own := volume_own()
+	if g_net >= 0 && own >= 0 && volume_call(own, .Open, ipc.MESH_FILE) == .None {
+		g_mesh = service_new(.Mesh)
+	}
+}
+
 // Returns once it is gone, and with it everybody who was connected.
 remote_stop :: proc "contextless" () {
 	number := g_puppet

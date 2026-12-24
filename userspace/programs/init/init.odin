@@ -35,6 +35,7 @@ Kind :: enum {
 	Program, // it has what it was started with
 	Bridge, // whoever runs the machine, over the channel they attached to it. Security 3.11
 	Puppet, // the same over the network, for whoever has the key on our disk. Security 3.24
+	Mesh, // for the machines that a list on our disk names, what it lets each do. Security 3.31
 }
 
 Program :: struct {
@@ -56,6 +57,8 @@ Program :: struct {
 	again_us:     u64, // when a service that ended starts again; 0: not at all
 }
 
+BRIDGES :: bit_set[Kind]{.Bridge, .Puppet, .Mesh} // all the same program
+
 TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power, .Record}
 BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record}
 WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
@@ -69,7 +72,7 @@ g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_fonts: [ipc.Font_Name]Font_File
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
-g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet: int // programs, or -1
+g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
 UNIX_LEAST :: i64(1_767_225_600)
 UNIX_MOST  :: i64(4_102_444_799)
@@ -89,7 +92,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 		sys.task_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
-	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1, -1
+	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1, -1, -1
 
 	volumes_follow()
 	for {
@@ -127,6 +130,7 @@ services_start :: proc "contextless" () {
 		g_bridge = service_new(.Bridge)
 	}
 	remote_start() // only now, and when the user asks for it: a disk that comes later cannot open the machine to anybody
+	mesh_start() // only now, for the same reason
 }
 
 // Sleeps until something needs us, and looks after what has ended.
@@ -407,7 +411,7 @@ program_ended :: proc "contextless" (number: int) {
 
 is_service :: proc "contextless" (number: int) -> bool {
 	p := g_programs[number]
-	return number == g_wm || number == g_net || number == g_audio || number == g_serial || number == g_bridge || number == g_puppet ||
+	return number == g_wm || number == g_net || number == g_audio || number == g_serial || number == g_bridge || number == g_puppet || number == g_mesh ||
 	       (p.kind == .Volume && g_volumes[p.volume].state == .Ready && g_volumes[p.volume].program == number)
 }
 
@@ -423,7 +427,7 @@ service_new :: proc "contextless" (kind: Kind) -> int {
 // run, and is tried again a second later.
 service_start :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
-	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge"}
+	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge", .Mesh = "bridge"}
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
 	good := image != 0 && program_make(number, image, nil)
 	if good && !service_connect(number) {
@@ -466,10 +470,10 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Terminal:
 		hardware_connect(number, .Serial, s.serial) or_return
 		terminal_links(number) or_return
-	case .Bridge, .Puppet:
+	case .Bridge, .Puppet, .Mesh:
 		if p.kind == .Bridge {
 			hardware_connect(number, .Host, s.host) or_return
-		} else if net_link(number, listens = true) == nil {
+		} else if link := net_link(number, raw = p.kind == .Mesh, listens = true, routed = p.kind == .Mesh); link == nil {
 			return false
 		}
 		user_links(number, BRIDGE_GRANTS) or_return

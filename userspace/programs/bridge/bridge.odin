@@ -11,8 +11,10 @@ what the user holds, and passes on to each program it starts only what that requ
   input.odin    keys, the mouse and the log
   deploy.odin   another system in place of this one
   lan.odin      the same over the network, for whoever has the key
+  mesh.odin     links to other machines, for a third one of this program, if there is a list of those
+  serve.odin    what is done for them
 
-Services 24, Security 3.11
+Services 24 and 76, Security 3.11
 */
 package bridge
 
@@ -112,6 +114,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
 	g_telemetry = ipc.telemetry_map()
 	collect()
+	if g_meshed {
+		mesh_run()
+	}
 	if g_lan.channel != nil {
 		for {
 			request_handle(frame_read())
@@ -154,7 +159,9 @@ collect :: proc "contextless" () {
 				}
 			case .Net:
 				g_net = true // it is only passed on, but for the one that can listen
-				if m.listens {
+				if m.routed {
+					carrier_add(m)
+				} else if m.listens {
 					g_lan = ipc.net_open(m)
 				}
 			case .Audio:   g_audio = true
@@ -177,6 +184,14 @@ collect :: proc "contextless" () {
 }
 
 wait :: proc "contextless" (deadline_us: u64 = 0) {
+	if g_meshed {
+		moved := mesh_move()
+		if !tasks_run_meanwhile() && !moved {
+			mesh_sleep(deadline_us)
+		}
+		collect()
+		return
+	}
 	host_tell()
 	ipc.wake_wait(deadline_us)
 	collect()
@@ -239,6 +254,10 @@ frame_read :: proc "contextless" () -> []u8 {
 // CREDIT_BYTES the host says with an empty line that it has them. With anything else, or nothing, it has
 // given up on this response.
 host_put :: proc "contextless" (bytes: []u8) {
+	if g_meshed {
+		answer_put(bytes)
+		return
+	}
 	if g_lan.channel != nil { // which has a flow control of its own
 		lan_put(bytes)
 		return
@@ -271,7 +290,7 @@ host_put :: proc "contextless" (bytes: []u8) {
 }
 
 host_tell :: proc "contextless" () {
-	if g_lan.channel != nil {
+	if g_meshed || g_lan.channel != nil {
 		return
 	}
 	if g_told != g_sent {
@@ -377,6 +396,11 @@ error_respond :: proc "contextless" () {
 }
 
 line_end :: proc "contextless" () {
+	if g_meshed {
+		answer_put({'\n'})
+		answer_flush()
+		return
+	}
 	if g_lan.channel != nil {
 		lan_put({'\n'})
 		lan_flush()

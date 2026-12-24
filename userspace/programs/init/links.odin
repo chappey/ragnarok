@@ -30,6 +30,7 @@ Link :: struct {
 	dropped:        bool, // Files
 	raw:            bool, // Net: it can open connections of any kind
 	listens:        bool, // Net: others can connect to it
+	routed:         bool, // Net: also from beyond our link
 	tunes:          bool, // Net: it can say which wireless network the machine is in
 	// Files: what the client is confined to
 	volume:         int,
@@ -121,7 +122,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
 		overlay = b32(link.overlay), corner = b32(link.corner), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
-		raw = b32(link.raw), listens = b32(link.listens), tunes = b32(link.tunes),
+		raw = b32(link.raw), listens = b32(link.listens), routed = b32(link.routed), tunes = b32(link.tunes),
 	}
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
@@ -210,8 +211,8 @@ windows_grow :: proc "contextless" () {
 	}
 }
 
-net_link :: proc "contextless" (client: int, only_status := false, raw := false, listens := false, tunes := false) -> ^Link {
-	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw, listens = listens, tunes = tunes})
+net_link :: proc "contextless" (client: int, only_status := false, raw := false, listens := false, routed := false, tunes := false) -> ^Link {
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw, listens = listens, routed = routed, tunes = tunes})
 }
 
 recorder_link :: proc "contextless" (client: int) -> bool {
