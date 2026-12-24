@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // HMAC and HKDF over SHA-256 and SHA-384. Services 11.2
-package crypto_hash
+package lib_crypto_hash
 
 Kind :: enum u8 {Sha256, Sha384}
 

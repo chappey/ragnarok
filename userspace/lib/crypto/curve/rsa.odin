@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Checking RSA signatures, PKCS #1 v1.5 and PSS, after RFC 8017. Nothing here is secret, so the time
 taken varies with the values. Services 13.2

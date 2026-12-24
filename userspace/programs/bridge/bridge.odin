@@ -1,12 +1,15 @@
 /*
 Speaks for the machine to whoever runs it: requests come in as lines of JSON over the channel that they
-attached, and each gets one line back. init starts this program only if there is such a channel. It holds
+attached, and each gets one line back. init starts this program only if there is such a channel, and once more if
+there is a key for driving the machine over the network, which that one then does instead. It holds
 what the user holds, and passes on to each program it starts only what that request names.
 
   bridge.odin   the channel, lines, requests and responses
   describe.odin what there is
   call.odin     lines of tools, with what they are given and what comes out
   desktop.odin  windows, apps and the picture of the screen
+  input.odin    keys, the mouse and the log
+  lan.odin      the same over the network, for whoever has the key
 
 Services 24, Security 3.11
 */
@@ -65,6 +68,17 @@ g_methods := [?]Method {
 	{"screenshot", "the screen as a PNG picture in base64, or the part at x, y with a width and a height", {
 		{"rect", `[0,0,640,400]`},
 	}, screenshot},
+	{"input", "press a key, move the pointer, click, scroll or type, as if somebody sat there. down gives only one half of a press", {
+		{"key", `"r"`},
+		{"modifiers", `["super"]`},
+		{"text", `"typed after that"`},
+		{"mouse_move", `[640,360]`},
+		{"mouse_button", `"left"`},
+		{"scroll", `-3`},
+		{name = "hold_ms"},
+		{name = "down"},
+	}, input},
+	{"log", "what the kernel has said since the start, and what hardware there is", {}, log},
 }
 
 g_host: ^ipc.Host_Channel
@@ -89,6 +103,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
 	g_telemetry = ipc.telemetry_map()
 	collect()
+	if g_lan.channel != nil {
+		for {
+			request_handle(frame_read())
+		}
+	}
 	if g_host == nil {
 		ipc.exit("There is no channel to a host")
 	}
@@ -120,8 +139,15 @@ collect :: proc "contextless" () {
 						break
 					}
 				}
-			case .Desktop: g_desktop = ipc.connect(ipc.Desktop, m)
-			case .Net:     g_net = true // it is only passed on
+			case .Desktop:
+				if g_remote, g_remote_peer = ipc.connect(ipc.Remote, m), m.peer; g_remote != nil {
+					g_desktop = &g_remote.desktop
+				}
+			case .Net:
+				g_net = true // it is only passed on, but for the one that can listen
+				if m.listens {
+					g_lan = ipc.net_open(m)
+				}
 			case .Audio:   g_audio = true
 			case .Output:  ipc.pipe_open(&g_to, m)
 			case .Input:   ipc.pipe_open(&g_from, m)
@@ -172,8 +198,16 @@ host_byte_take :: proc "contextless" () {
 frame_read :: proc "contextless" () -> []u8 {
 	count := 0
 	for {
-		c, _ := host_byte()
-		host_byte_take()
+		c: u8
+		if g_lan.channel != nil {
+			fresh: bool
+			if c, fresh = lan_byte(); fresh {
+				count = 0
+			}
+		} else {
+			c, _ = host_byte()
+			host_byte_take()
+		}
 		if c != '\n' {
 			if count < len(g_frame) {
 				g_frame[count] = c
@@ -196,6 +230,10 @@ frame_read :: proc "contextless" () -> []u8 {
 // CREDIT_BYTES the host says with an empty line that it has them. With anything else, or nothing, it has
 // given up on this response.
 host_put :: proc "contextless" (bytes: []u8) {
+	if g_lan.channel != nil { // which has a flow control of its own
+		lan_put(bytes)
+		return
+	}
 	for done := 0; done < len(bytes) && !g_lost; {
 		if g_unpaid == CREDIT_BYTES {
 			c, ok := host_byte(ipc.now_us() + CREDIT_US)
@@ -224,6 +262,9 @@ host_put :: proc "contextless" (bytes: []u8) {
 }
 
 host_tell :: proc "contextless" () {
+	if g_lan.channel != nil {
+		return
+	}
 	if g_told != g_sent {
 		g_told = g_sent
 		intrinsics.atomic_store(&g_host.sent.count, g_told)
@@ -300,7 +341,7 @@ refuse :: proc "contextless" (parts: ..string) -> bool {
 
 response_begin :: proc "contextless" () {
 	g_out = {put = host_put}
-	g_unpaid, g_lost = 0, false
+	g_unpaid, g_lost = 0, g_lan.channel != nil && !g_session
 	json.object_begin(&g_out)
 	json.name(&g_out, "id")
 	json.raw_put(&g_out, g_id.text if g_id.kind != .None else transmute([]u8)string("null"))
@@ -327,6 +368,11 @@ error_respond :: proc "contextless" () {
 }
 
 line_end :: proc "contextless" () {
+	if g_lan.channel != nil {
+		lan_put({'\n'})
+		lan_flush()
+		return
+	}
 	g_unpaid, g_lost = 0, false
 	host_put({'\n'})
 	host_tell()

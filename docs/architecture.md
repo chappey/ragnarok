@@ -32,7 +32,7 @@ Three working rules guide the kernel right now:
 | Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; COM1 serial |
 | Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
-| Network | `virtio_net` frames handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3); outbound connections only, no listening sockets |
+| Network | `virtio_net` frames handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3); outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
 | Programs | Isolated Ring 3 tasks loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 

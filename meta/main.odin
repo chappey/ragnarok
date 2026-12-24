@@ -61,8 +61,9 @@ USAGE :: `Commands:
     --ephemeral     run what was built last, and forget all that is written to the disks;
                     any number of these can run at once, each with a port of its own
     --headless      no window and no sound; COM1 is here, where 'halt' powers off
-  rpc [--port=<port>] <method> [json]
-             send it a request; - reads the JSON from the input, and 'rpc describe'
+  rpc [--port=<port>] [--host=<ip> [--key=build/puppet.key]] <method> [json]
+             send it a request, or, with --host, a machine on the network that has the same key; its port is
+             47110 too; - reads the JSON from the input, and 'rpc describe'
              lists all there is
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
@@ -108,15 +109,12 @@ main :: proc() {
 	case "log":
 		vm(options_read(rest, builds = true), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
 	case "rpc":
-		port := RPC_PORT
-		if strings.has_prefix(argument, "--") {
-			name, value := option_split(argument)
-			if name != "--port" {
-				fail("unknown option '%s'\n%s", argument, USAGE)
-			}
-			port, rest = port_read(value), rest[1:]
+		to: Rpc_Target
+		to, rest = rpc_target_read(rest)
+		if len(rest) > 0 && strings.has_prefix(rest[0], "--") {
+			fail("unknown option '%s'\n%s", rest[0], USAGE)
 		}
-		rpc(port, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
+		rpc(to, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
 	case "asm":
 		asm_dump(argument)
 	case "sym":

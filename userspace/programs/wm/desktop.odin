@@ -7,15 +7,20 @@ import "lib:sys"
 // the machine has a channel to its host (Services 24.6). What the pictures cost is told to whoever has the
 // telemetry, and wakes nobody: the telling should not change what is measured. Services 5.14
 
-g_desktop: ^ipc.Desktop // nil: nobody wants to know
-g_desktop_peer: sys.Handle
-g_desktop_told: ipc.Desktop_State
+g_remotes: [2]Remote // one over the channel to the host, one over the network
 g_counters: ^ipc.Desktop // nil: there was no memory for it
 g_counted: ipc.Desktop_State // but for the windows, which are made anew
 g_counters_new: bool
 
+Remote :: struct {
+	id:           u32,
+	shared:       ^ipc.Remote, // nil: a free row
+	region, peer: sys.Handle,
+	told:         ipc.Desktop_State,
+}
+
 desktop_tell :: proc "contextless" () {
-	if g_desktop == nil && !g_counters_new {
+	if g_remotes[0].shared == nil && g_remotes[1].shared == nil && !g_counters_new {
 		return
 	}
 	#assert(ipc.DESKTOP_WINDOWS == WINDOWS && u32(ipc.Workspace.Scratchpad) == SCRATCH && u32(ipc.Workspace.Minimized) == MINIMIZED)
@@ -44,10 +49,12 @@ desktop_tell :: proc "contextless" () {
 		}
 		ascii_keep(to.title[:to.title_count])
 	}
-	if g_desktop != nil && now != g_desktop_told {
-		g_desktop_told = now
-		ipc.desktop_write(g_desktop, &now)
-		sys.event_raise(g_desktop_peer)
+	for &r in g_remotes {
+		if r.shared != nil && now != r.told {
+			r.told = now
+			ipc.desktop_write(&r.shared.desktop, &now)
+			sys.event_raise(r.peer)
+		}
 	}
 	if g_counters != nil && g_counters_new {
 		g_counters_new = false

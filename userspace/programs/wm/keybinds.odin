@@ -83,8 +83,12 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		send(key_window(), event)
 	case .Pad, .Stick: send(key_window(), event)
-	case .Motion:
-		event.x, event.y = mouse_scale(event.x, event.y)
+	case .Motion, .Point:
+		if event.kind == .Motion {
+			event.x, event.y = mouse_scale(event.x, event.y)
+		} else {
+			event = {kind = .Motion, x = event.x - i16(g_pointer.x), y = event.y - i16(g_pointer.y)}
+		}
 		if w := captor(); w >= 0 {
 			send(w, {kind = .Motion_Relative, x = event.x, y = event.y})
 			return

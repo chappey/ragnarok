@@ -24,6 +24,7 @@ Event_Kind :: enum u8 {
 	Pad, // a button of a game pad: `code` is a Pad_Button
 	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
 	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
+	Point, // from a Remote, to the window manager: the pointer goes to x, y on the screen
 }
 
 // By where they are, as every maker prints something else on them. All pads together are one.
@@ -64,6 +65,7 @@ Clip :: struct {
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
 WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
+PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24
 
 // What the user has chosen, as far as programs need it. See lib:settings, which keeps it
 Preferences :: struct {
@@ -238,6 +240,12 @@ Desktop_Window :: struct {
 	using cost:    Cost,
 }
 #assert(size_of(Desktop) == sys.PAGE_BYTES)
+
+// What whoever drives the machine from outside shares with the window manager. Services 24.6
+Remote :: struct #align (4096) {
+	desktop: Desktop, // by the window manager
+	events:  Events, // to it, as if they came from a keyboard and a mouse
+}
 
 Workspace :: enum u32 { // below these: its number, from 0
 	Scratchpad = 10,

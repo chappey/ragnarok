@@ -83,7 +83,7 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		for link in g_links {
 			if link.id != 0 && link.client == number && link.service == .Net && link.writable {
 				have += 1
-				raw ||= link.raw
+				raw ||= link.raw && !link.listens
 			}
 		}
 		if have == 0 {
@@ -428,7 +428,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_at(file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
-		if k := g_programs[parent].kind; k != .Terminal && k != .Bridge {
+		if k := g_programs[parent].kind; k != .Terminal && k != .Bridge && k != .Puppet {
 			return -1, .Refused
 		}
 		kind = .Terminal

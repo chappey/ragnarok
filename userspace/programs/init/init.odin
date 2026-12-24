@@ -31,6 +31,7 @@ Kind :: enum {
 	Terminal, // the user's own hands: it is given all volumes, the network and sound. Security 3.7
 	Program, // it has what it was started with
 	Bridge, // whoever runs the machine, over the channel they attached to it. Security 3.11
+	Puppet, // the same over the network, for whoever has the key on our disk. Security 3.24
 }
 
 Program :: struct {
@@ -64,7 +65,7 @@ g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_fonts: [ipc.Font_Name]Font_File
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
-g_wm, g_net, g_audio, g_serial, g_bridge: int // programs, or -1
+g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
 UNIX_LEAST :: i64(1_767_225_600)
 UNIX_MOST  :: i64(4_102_444_799)
@@ -84,7 +85,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 		sys.task_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
-	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1
+	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1, -1
 
 	volumes_follow()
 	for {
@@ -119,6 +120,9 @@ services_start :: proc "contextless" () {
 	}
 	if s.host.region != 0 { // only then, and nothing else ever starts it. Security 3.11
 		g_bridge = service_new(.Bridge)
+	}
+	if g_net >= 0 && puppet_key_is_there() { // only now: a disk that comes later cannot open the machine to anybody
+		g_puppet = service_new(.Puppet)
 	}
 }
 
@@ -375,7 +379,7 @@ program_ended :: proc "contextless" (number: int) {
 
 is_service :: proc "contextless" (number: int) -> bool {
 	p := g_programs[number]
-	return number == g_wm || number == g_net || number == g_audio || number == g_serial || number == g_bridge ||
+	return number == g_wm || number == g_net || number == g_audio || number == g_serial || number == g_bridge || number == g_puppet ||
 	       (p.kind == .Volume && g_volumes[p.volume].state == .Ready && g_volumes[p.volume].program == number)
 }
 
@@ -391,7 +395,7 @@ service_new :: proc "contextless" (kind: Kind) -> int {
 // run, and is tried again a second later.
 service_start :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
-	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge"}
+	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge"}
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
 	good := image != 0 && program_make(number, image, nil)
 	if good && !service_connect(number) {
@@ -430,10 +434,14 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	case .Terminal:
 		hardware_connect(number, .Serial, s.serial) or_return
 		terminal_links(number) or_return
-	case .Bridge:
-		hardware_connect(number, .Host, s.host) or_return
+	case .Bridge, .Puppet:
+		if p.kind == .Bridge {
+			hardware_connect(number, .Host, s.host) or_return
+		} else if net_link(number, listens = true) == nil {
+			return false
+		}
 		user_links(number, BRIDGE_GRANTS) or_return
-		if g_wm >= 0 && link_new(number, g_wm, .Desktop, size_of(ipc.Desktop)) == nil {
+		if g_wm >= 0 && link_new(number, g_wm, .Desktop, size_of(ipc.Remote)) == nil {
 			return false
 		}
 	}

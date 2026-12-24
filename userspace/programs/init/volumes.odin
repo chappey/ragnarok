@@ -125,7 +125,7 @@ volume_start :: proc "contextless" (number: int) {
 		settings_link(g_wm)
 	}
 	for other, i in g_programs { // those that see all volumes. One without room for it does not see it
-		if (other.kind == .Terminal || other.kind == .Bridge) && other.task != 0 {
+		if (other.kind == .Terminal || other.kind == .Bridge || other.kind == .Puppet) && other.task != 0 {
 			volume_link(i, number)
 		}
 	}
@@ -223,6 +223,16 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 	sys.event_raise(s.wake) // whatever else that was for
 	c.turn = .Idle
 	return c.error
+}
+
+// Whether this machine was set up to be driven over the network: by a file where the settings are. Services 24.12
+puppet_key_is_there :: proc "contextless" () -> bool {
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			return volume_call(i, .Open, ipc.PUPPET_KEY_FILE) == .None && v.files.channel.size == 32
+		}
+	}
+	return false
 }
 
 LOG_PATH :: "boot.log"

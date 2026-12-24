@@ -69,6 +69,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				handle(event)
 			}
 		}
+		for r in g_remotes {
+			for r.shared != nil {
+				event := ipc.event_pop(&r.shared.events) or_break
+				handle(event)
+			}
+		}
 		now := ipc.now_us()
 		keys_repeat(now)
 		for &w, i in g_windows {
@@ -136,8 +142,12 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		case .Image:      image_coming(m)
 		case .Recorder:   recorder_coming(m)
 		case .Desktop:
-			g_desktop, g_desktop_peer = ipc.connect(ipc.Desktop, m), m.peer
-			g_desktop_told = {}
+			for &r in g_remotes {
+				if r.shared == nil {
+					r = {id = m.id, shared = ipc.connect(ipc.Remote, m), region = m.region, peer = m.peer}
+					break
+				}
+			}
 		}
 	case .Disconnect:
 		wallpaper_left(m.id)
@@ -145,6 +155,12 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		settings_left(m.id)
 		image_left(m.id)
 		capture_left(m.id)
+		for &r in g_remotes {
+			if r.shared != nil && r.id == m.id {
+				ipc.connection_close(r.shared, size_of(ipc.Remote) / sys.PAGE_BYTES, r.region, r.peer)
+				r = {}
+			}
+		}
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)

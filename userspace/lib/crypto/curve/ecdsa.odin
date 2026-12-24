@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Checking ECDSA signatures on P-256 and P-384, after FIPS 186-5, 6.4.2. Nothing here is secret, so
 the time taken varies with the values. Services 13.2

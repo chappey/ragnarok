@@ -117,3 +117,14 @@ key_of :: proc "contextless" (state: State, usage: u8) -> Key {
 	c := shifted[index] if shift != (letter && state.caps_lock) && !(letter && control) else plain[index]
 	return with | Key(c) if c != 0 else 0
 }
+
+// The key that types a character, by its HID usage, and whether Shift has to be down. Not ok if there is none.
+usage_of :: proc "contextless" (c: u8) -> (usage: u8, shift, ok: bool) {
+	plain, shifted := PLAIN, SHIFTED
+	for i in 0 ..< len(plain) {
+		if c != 0 && (plain[i] == c || shifted[i] == c) {
+			return u8(0x04 + i), plain[i] != c, true
+		}
+	}
+	return
+}

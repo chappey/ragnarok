@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 // SHA-256, SHA-384, and SHA-512, fed chunk by chunk. The caller owns the state, which may be copied.
 // Services 11.1
-package crypto_hash
+package lib_crypto_hash
 
 import "base:intrinsics"
 

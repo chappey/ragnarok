@@ -17,7 +17,7 @@ READY_TRIES  :: 60 // a second each, our choice: a machine starts in less
 ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 
 // Sends one request, and prints its result. With - the params come from the input.
-rpc :: proc(port: int, method, argument, part: string) {
+rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 	params, picture := argument, ""
 	switch {
 	case method == "":
@@ -36,30 +36,9 @@ rpc :: proc(port: int, method, argument, part: string) {
 	}
 	params = params_line(params)
 
-	socket, dial_err := net.dial_tcp(net.IP4_Loopback, port)
-	if dial_err != nil {
-		fail("no machine listens at port %d; start one with 'run --rpc=%d'", port, port)
-	}
-	id := fmt.tprintf("%d-%d", os.get_pid(), time.now()._nsec)
-	rpc_ready(socket, id)
-	rpc_wait(socket, ANSWER_LIMIT)
-	rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
-	response, in_time := rpc_receive(socket, id)
-	net.close(socket)
-	if !in_time {
-		fail("the machine does not answer any more")
-	}
-
-	RESULT :: "\"result\":"
-	if !strings.has_prefix(response, RESULT) {
-		fail("%s", response)
-	}
-	result := response[len(RESULT):]
-	value, json_err := json.parse_string(result, .JSON, true)
-	object, is_object := value.(json.Object)
-	if json_err != nil || !is_object {
-		fail("the machine makes no sense: %s", result)
-	}
+	wire := rpc_open(to)
+	result, object := rpc_ask(&wire, method, params)
+	net.close(wire.socket)
 	if picture != "" {
 		text, _ := object["png"].(json.String)
 		png, base64_err := base64.decode(text)
@@ -74,6 +53,67 @@ rpc :: proc(port: int, method, argument, part: string) {
 	if !(object["ok"].(json.Boolean) or_else true) {
 		os.exit(1)
 	}
+}
+
+// The machine that is meant: one on this computer, or one on the network.
+Rpc_Target :: struct {
+	host: string, // "" for this computer
+	port: int,
+	key:  string, // the file with the key that both have
+}
+
+rpc_target_read :: proc(args: []string) -> (to: Rpc_Target, rest: []string) {
+	to, rest = {port = RPC_PORT, key = PUPPET_FILE}, args
+	for len(rest) > 0 && strings.has_prefix(rest[0], "--") {
+		name, value := option_split(rest[0])
+		switch name {
+		case "--port": to.port = port_read(value)
+		case "--host": to.host = value
+		case "--key":  to.key = value
+		case:          return
+		}
+		rest = rest[1:]
+	}
+	return
+}
+
+rpc_open :: proc(to: Rpc_Target) -> (wire: Wire) {
+	if to.host != "" {
+		return lan_open(to.host, to.port, puppet_key(path = to.key))
+	}
+	socket, dial_err := net.dial_tcp(net.IP4_Loopback, to.port)
+	if dial_err != nil {
+		fail("no machine listens at port %d; start one with 'run --rpc=%d'", to.port, to.port)
+	}
+	wire.socket = socket
+	rpc_ready(&wire, rpc_id())
+	return
+}
+
+rpc_id :: proc() -> string {
+	return fmt.tprintf("%d-%d", os.get_pid(), time.now()._nsec)
+}
+
+// Sends a request, whose params are one line, and waits for what comes of it.
+rpc_ask :: proc(wire: ^Wire, method, params: string) -> (result: string, object: json.Object) {
+	id := rpc_id()
+	rpc_wait(wire^, ANSWER_LIMIT)
+	rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
+	response, in_time := rpc_receive(wire, id)
+	if !in_time {
+		fail("the machine does not answer any more")
+	}
+	RESULT :: "\"result\":"
+	if !strings.has_prefix(response, RESULT) {
+		fail("%s", response)
+	}
+	result = response[len(RESULT):]
+	value, json_err := json.parse_string(result, .JSON, true)
+	is_object: bool
+	if object, is_object = value.(json.Object); json_err != nil || !is_object {
+		fail("the machine makes no sense: %s", result)
+	}
+	return
 }
 
 // The params as one line, which is what ends a request. A line break between two values means nothing and is
@@ -106,11 +146,11 @@ params_line :: proc(params: string) -> string {
 
 // QEMU listens before the machine has started, and what arrives before the bridge runs is lost. So this asks
 // for something that changes nothing until there is an answer; only then is the request sent, and only once.
-rpc_ready :: proc(socket: net.TCP_Socket, id: string) {
-	rpc_wait(socket, time.Second)
+rpc_ready :: proc(wire: ^Wire, id: string) {
+	rpc_wait(wire^, time.Second)
 	for _ in 0 ..< READY_TRIES {
-		rpc_send(socket, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
-		if _, in_time := rpc_receive(socket, id, "-ready"); in_time {
+		rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
+		if _, in_time := rpc_receive(wire, id, "-ready"); in_time {
 			return
 		}
 	}
@@ -118,8 +158,8 @@ rpc_ready :: proc(socket: net.TCP_Socket, id: string) {
 }
 
 // How long the socket waits for the next bytes.
-rpc_wait :: proc(socket: net.TCP_Socket, limit: time.Duration) {
-	if err := net.set_option(socket, .Receive_Timeout, limit); err != nil {
+rpc_wait :: proc(wire: Wire, limit: time.Duration) {
+	if err := net.set_option(wire.socket, .Receive_Timeout, limit); err != nil {
 		fail("cannot limit how long to wait: %v", err)
 	}
 }
@@ -132,35 +172,30 @@ json_text :: proc(text: string) -> string {
 	return string(data)
 }
 
-rpc_send :: proc(socket: net.TCP_Socket, text: string) {
-	if _, err := net.send_tcp(socket, transmute([]u8)text); err != nil {
-		fail("the machine is gone: %v", err)
-	}
+rpc_send :: proc(wire: ^Wire, text: string) {
+	wire_send(wire, transmute([]u8)text)
 }
 
 // Waits for the response to `id` with `kind` behind it, and returns the rest of it without its last bracket.
 // False if nothing came for as long as the socket waits. Any other line is told of, and dropped: somebody
 // before us did not wait for it.
-rpc_receive :: proc(socket: net.TCP_Socket, id: string, kind := "") -> (string, bool) {
+rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 	start := fmt.tprintf("{{\"id\":\"%s%s\",", id, kind)
 	ours := fmt.tprintf("{{\"id\":\"%s", id) // also what comes late to a second question of rpc_ready
 	line := strings.builder_make()
 	chunk := make([]u8, CREDIT_BYTES)
 	paid := 0
 	for {
-		count, err := net.recv_tcp(socket, chunk)
-		if err == .Timeout || err == .Would_Block { // the second is what Linux says
+		count, in_time := wire_receive(wire, chunk)
+		if !in_time {
 			return "", false
-		}
-		if err != nil || count == 0 {
-			fail("the machine is gone")
 		}
 		for c in chunk[:count] {
 			if c != '\n' {
 				strings.write_byte(&line, c)
-				if strings.builder_len(line) - paid == CREDIT_BYTES && strings.has_prefix(strings.to_string(line), start) {
+				if !wire.secret && strings.builder_len(line) - paid == CREDIT_BYTES && strings.has_prefix(strings.to_string(line), start) {
 					paid += CREDIT_BYTES
-					rpc_send(socket, "\n") // so that it goes on
+					rpc_send(wire, "\n") // so that it goes on
 				}
 				continue
 			}
