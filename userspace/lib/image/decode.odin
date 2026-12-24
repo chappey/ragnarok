@@ -306,27 +306,80 @@ pass_begin :: proc "contextless" (d: ^Decoder) {
 
 // 6.2 to 6.6, a loop for each type as it runs for every byte. `step` leads to the pixel before. PDF has the same.
 row_unfilter :: proc "contextless" (row, prior: []u8, filter: u8, step: int) {
+	above := prior[:len(row)]
+	if filter == 2 {
+		for &x, i in row {
+			x += above[i]
+		}
+		return
+	}
+	switch step if len(row) % step == 0 else 0 { // with a number that is known, most of a loop goes away
+	case 1: pixels_unfilter(1, raw_data(row), raw_data(above), len(row), filter)
+	case 2: pixels_unfilter(2, raw_data(row), raw_data(above), len(row), filter)
+	case 3: pixels_unfilter(3, raw_data(row), raw_data(above), len(row), filter)
+	case 4: pixels_unfilter(4, raw_data(row), raw_data(above), len(row), filter)
+	case:
+		for &x, i in row {
+			a, b, c := i32(0), i32(above[i]), i32(0)
+			if i >= step {
+				a, c = i32(row[i - step]), i32(above[i - step])
+			}
+			x += u8(byte_guess(a, b, c, filter))
+		}
+	}
+}
+
+@(private)
+byte_guess :: #force_inline proc "contextless" (a, b, c: i32, filter: u8) -> i32 {
+	switch filter {
+	case 1: return a
+	case 3: return (a + b) / 2
+	case 4:
+		pa, pb, pc := abs(b - c), abs(a - c), abs(a + b - 2 * c)
+		return a if pa <= pb && pa <= pc else b if pb <= pc else c
+	}
+	return 0
+}
+
+// The bytes of a pixel, of which there are STEP, at the same time
+@(private)
+pixels_unfilter :: proc "contextless" ($STEP: int, row, above: [^]u8, count: int, filter: u8) {
+	Lane :: #simd[4]i32
+	load :: #force_inline proc "contextless" (from: [^]u8) -> Lane {
+		v: [4]u8
+		#unroll for n in 0 ..< STEP {
+			v[n] = from[n]
+		}
+		return cast(Lane)transmute(#simd[4]u8)v
+	}
+	store :: #force_inline proc "contextless" (to: [^]u8, x: Lane) {
+		v := transmute([4]u8)cast(#simd[4]u8)x
+		#unroll for n in 0 ..< STEP {
+			to[n] = v[n]
+		}
+	}
+	left, corner: Lane
 	switch filter {
 	case 1:
-		for i in step ..< len(row) {
-			row[i] += row[i - step]
-		}
-	case 2:
-		for &x, i in row {
-			x += prior[i]
+		for i := 0; i < count; i += STEP {
+			left = (left + load(row[i:])) & Lane(255)
+			store(row[i:], left)
 		}
 	case 3:
-		for &x, i in row {
-			x += u8((int(row[i - step] if i >= step else 0) + int(prior[i])) / 2)
+		for i := 0; i < count; i += STEP {
+			left = (intrinsics.simd_shr(left + load(above[i:]), (#simd[4]u32)(1)) + load(row[i:])) & Lane(255)
+			store(row[i:], left)
 		}
 	case 4:
-		for &x, i in row {
-			a, b, c := 0, int(prior[i]), 0
-			if i >= step {
-				a, c = int(row[i - step]), int(prior[i - step])
-			}
-			pa, pb, pc := abs(b - c), abs(a - c), abs(a + b - 2 * c)
-			x += u8(a if pa <= pb && pa <= pc else b if pb <= pc else c)
+		for i := 0; i < count; i += STEP {
+			up := load(above[i:])
+			by_left, by_up := up - corner, left - corner
+			pa, pb, pc := intrinsics.simd_abs(by_left), intrinsics.simd_abs(by_up), intrinsics.simd_abs(by_left + by_up)
+			guess := intrinsics.simd_select(intrinsics.simd_lanes_le(pb, pc), up, corner)
+			guess = intrinsics.simd_select(intrinsics.simd_lanes_le(pa, pb) & intrinsics.simd_lanes_le(pa, pc), left, guess)
+			left = (guess + load(row[i:])) & Lane(255)
+			corner = up
+			store(row[i:], left)
 		}
 	}
 }
@@ -344,6 +397,16 @@ row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
 			for &alpha in picture.alpha[y * picture.width:][:picture.width] {
 				alpha = 255
 			}
+		}
+		picture.rows = bottom
+		return
+	}
+	if depth == 8 && !d.has_key && !picture.interlaced {
+		switch picture.color {
+		case 0: row_store_bytes(0, d, row, y)
+		case 3: row_store_bytes(3, d, row, y)
+		case 4: row_store_bytes(4, d, row, y)
+		case 6: row_store_bytes(6, d, row, y)
 		}
 		picture.rows = bottom
 		return
@@ -398,6 +461,42 @@ row_store :: proc "contextless" (d: ^Decoder, row: []u8) {
 		}
 	}
 	picture.rows = max(picture.rows, bottom)
+}
+
+// The same for what most pictures have: a byte for each sample, and nothing else to look at
+@(private)
+row_store_bytes :: proc "contextless" ($COLOR: int, d: ^Decoder, row: []u8, y: int) {
+	SIZE :: 1 when COLOR == 0 || COLOR == 3 else 2 when COLOR == 4 else 4
+	picture := d.picture
+	width := picture.width
+	from, to := raw_data(row[:width * SIZE]), picture.pixels[y * width * 3:]
+	alphas := picture.alpha[y * width:] if picture.alpha != nil else nil
+	for i in 0 ..< width {
+		c := from[i * SIZE:]
+		rgb: [3]u8
+		alpha := u8(255)
+		when COLOR == 3 {
+			entry := d.palette[c[0]]
+			rgb, alpha = entry.rgb, entry.a
+		} else when COLOR == 6 {
+			rgb, alpha = {c[0], c[1], c[2]}, c[3]
+		} else {
+			rgb = c[0]
+			when COLOR == 4 {
+				alpha = c[1]
+			}
+		}
+		if alphas != nil {
+			alphas[i] = alpha
+		} else if alpha != 255 { // 10.8
+			picture.blended = true
+			a := u32(alpha)
+			for &value, n in rgb {
+				value = u8((u32(value) * a + d.ground[n] * (255 - a) + 127) / 255)
+			}
+		}
+		to[i * 3], to[i * 3 + 1], to[i * 3 + 2] = rgb[0], rgb[1], rgb[2]
+	}
 }
 
 // Takes the filtered rows as they are inflated, in chunks of any length. False: an unknown filter type.
