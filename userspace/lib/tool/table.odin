@@ -505,6 +505,10 @@ tools := [Id]Tool {
 			{name = "H", about = "a field for the header, such as Accept: text/html", value = "field", type = .Text, many = true},
 			{name = "d", about = "a body, and POST unless there is an -X", value = "text", type = .Text},
 			{name = "data-file", about = "the same from a file", value = "file", type = .Path},
+			{name = "json", about = "a JSON body, where names and words need no quotes, such as {a:1}", value = "json", type = .Text},
+			{name = "b", about = "send the cookies in this file", value = "file", type = .Path},
+			{name = "c", about = "keep all cookies in this file", value = "file", type = .Output},
+			{name = "retry", about = "try again so many times if there is no answer, or 408, 429 or 5xx", value = "count", type = .Number},
 			{name = "i", about = "with the status and the header of the answer"},
 			{name = "L", about = "go to where the page has moved"},
 			{name = "o", about = "write to this file and not to the screen", value = "file", type = .Output},
@@ -512,6 +516,7 @@ tools := [Id]Tool {
 		kind    = .Stream,
 		program = "http",
 		grants  = {.Net},
+		colors  = true, // it has none, but shows how far a file is
 	},
 	.Ssh = {
 		name    = "ssh",

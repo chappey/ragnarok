@@ -1,46 +1,79 @@
 /*
 Asks a server for a page. The network service does the work, and this only puts the question and shows the answer, so
 it has no part in what is trusted. Services 58
+
+  http.odin       the words, each request and where it moves, and the answer
+  cookies.odin    the files of -b and -c
+  shorthand.odin  the body of --json
+  bar.odin        how far it is, on a screen
 */
 package http
 
 import "base:intrinsics"
+import "lib:cookie"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:tool"
+import "lib:url"
 
-WAIT_US :: u64(60_000_000) // our choice: for one part of the answer
+WAIT_US    :: u64(60_000_000) // our choice: for one part of the answer
+MOVES_MOST :: 5 // our choice, as for the network service
+TRIES_MOST :: 100 // our choice
+PAUSE_MOST :: 60 // our choice: seconds between two tries
 
-g_fields: [ipc.NET_HEAD_BYTES_MOST]u8
+// What is asked for, which changes when the page has moved.
+Request :: struct {
+	method:  ipc.Http_Method,
+	address: [url.BYTES_MOST]u8,
+	count:   int,
+	size:    u64, // of the body
+	is_away: bool, // from the server that the fields were for
+	is_bare: bool, // it had a body, and has none any more
+}
+
+g_fields: [ipc.NET_HEAD_BYTES_MOST]u8 // that all requests begin with
 g_field_count: int
+g_text: []u8 // the body, if it was typed
 g_body: ^ipc.Files // the file that the body comes from, or nil
 g_body_name: string
+g_out: tool.Word // the file for the answer
+g_saves, g_shows, g_follows: bool // -o, -i, -L
+g_columns: int // of the screen that the output is for, or 0
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, _, words := tool.open(start)
-	n := &tool.g_net
-	if n.channel == nil {
+	if tool.g_net.channel == nil {
 		tool.fail("there is no network")
 	}
+	g_columns, _ = tool.screen_size()
 	text, has_text := tool.option("d")
 	file, has_file := tool.option("data-file")
+	shorthand, has_json := tool.option("json")
 	method, given := tool.option("X")
-	out, saves := tool.option("o")
-	_, shows := tool.option("i")
-	_, follows := tool.option("L")
-	if has_text && has_file {
-		tool.fail("either -d or --data-file")
+	g_out, g_saves = tool.option("o")
+	_, g_shows = tool.option("i")
+	_, g_follows = tool.option("L")
+	if int(has_text) + int(has_file) + int(has_json) > 1 {
+		tool.usage_fail("takes only one of -d, --data-file and --json", "")
 	}
-	has_body := has_text || has_file
-	kind := method_read(method.text if given else "POST" if has_body else "GET")
-	if has_body && (kind == .Get || kind == .Head) {
+	has_body := has_text || has_file || has_json
+	@(static) first: Request
+	first.method = method_read(method.text if given else "POST" if has_body else "GET")
+	if has_body && (first.method == .Get || first.method == .Head) {
 		tool.fail("only POST and PUT have a body")
 	}
-	fields_read(has_body)
+	address_set(&first, words[0].text)
+	fields_read(has_body, has_json)
 
-	size := u64(len(text.text))
-	first: []u8 = transmute([]u8)text.text
+	g_text = transmute([]u8)text.text
+	if has_json {
+		ok: bool
+		if g_text, ok = shorthand_read(shorthand.text); !ok {
+			tool.fail("--json needs an object or an array, such as {name:bob,tags:[a,b]}, with quotes around words that have signs of JSON in them")
+		}
+	}
+	first.size = u64(len(g_text))
 	if has_file {
 		g_body, g_body_name = file.files, file.text
 		if error := ipc.fs_call(g_body, .Open); error != .None {
@@ -49,67 +82,222 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_body.channel.is_directory {
 			tool.fail(file.text, ": that is a folder")
 		}
-		size = g_body.channel.size
+		first.size = g_body.channel.size
 	}
-	_, ok := ipc.http_ask(n, kind, words[0].text, string(g_fields[:g_field_count]), first, size, bool(follows))
-	if !ok {
-		tool.fail("the URL is too long")
+	cookies_open()
+
+	again := u64(0)
+	if count, wanted := tool.option("retry"); wanted {
+		ok: bool
+		if again, ok = fmt.parse_u64(count.text); !ok || again > TRIES_MOST {
+			tool.fail("--retry needs a number up to 100, not ", count.text)
+		}
 	}
-	answer_take(n, out, saves, shows)
+	for number := u64(0); ; number += 1 {
+		done, pause := request_try(&first, is_last = number == again)
+		if done {
+			break
+		}
+		wait(pause if pause > 0 else min(1 << min(number, 6), PAUSE_MOST))
+	}
+	cookies_save()
 	tool.finish()
 }
+#assert(TRIES_MOST == 100) // as the message says
 
-answer_take :: proc "contextless" (n: ^ipc.Net, out: tool.Word, saves, shows: bool) {
-	sent := u64(0)
-	begun := false
-	for {
-		end := ipc.now_us() + WAIT_US
-		for !ipc.net_answered(n) {
-			if ipc.now_us() >= end {
-				tool.fail("the network does not answer")
-			}
-			ipc.wake_wait(end)
+/*
+Asks once, and follows the page if it has moved. Not done if it is worth another try: there was no answer, or one that
+says that it may be otherwise soon. Nothing was put out then. `pause`: how many seconds the server asked to wait.
+*/
+request_try :: proc "contextless" (first: ^Request, is_last: bool) -> (done: bool, pause: u64) {
+	n := &tool.g_net
+	@(static) r: Request
+	r = first^
+	for moves := 0; ; moves += 1 {
+		address := string(r.address[:r.count])
+		from, ok := url.parse(address)
+		if !ok {
+			tool.fail("that is not a URL: ", address)
 		}
-		data := ipc.net_data(n)
+		fields := fields_make(&r, from)
+		body := g_text if r.size > 0 else nil
+		if _, ok = ipc.http_ask(n, r.method, address, fields, body, r.size); !ok {
+			tool.fail("the URL is too long")
+		}
+		if data := answer_begin(n); n.channel.response == .Failed {
+			if is_last {
+				tool.fail(string(data))
+			}
+			return
+		}
+		head, status := string(ipc.net_data(n)), n.channel.status
+		cookies_take(from, head)
+		if g_follows {
+			at := 0
+			switch status { // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
+			case 301, 302, 303, 307, 308:
+				if leads, moved := ipc.http_field(head, "Location", &at); moved {
+					if moves == MOVES_MOST {
+						tool.fail("the page keeps moving")
+					}
+					request_move(&r, from, status, leads)
+					continue
+				}
+			}
+		}
+		if !is_last && (status == 408 || status == 429 || status >= 500) {
+			if seconds := pause_asked(head); seconds <= PAUSE_MOST {
+				return false, seconds
+			}
+		}
+		answer_show(n, r.method)
+		return true, 0
+	}
+}
+
+// How long a server wants us to wait, or 0. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
+pause_asked :: proc "contextless" (head: string) -> u64 {
+	at := 0
+	value, _ := ipc.http_field(head, "Retry-After", &at)
+	if seconds, digits := fmt.read_u64(value); digits > 0 && digits == len(value) {
+		return seconds
+	}
+	then, _ := cookie.date_read(value)
+	return u64(max(then - ipc.now_unix(), 0))
+}
+
+wait :: proc "contextless" (seconds: u64) {
+	for end := ipc.now_us() + seconds * 1_000_000; ipc.now_us() < end; {
+		if tool.unwanted() {
+			tool.finish()
+		}
+		ipc.wake_wait(end)
+	}
+}
+
+/*
+Changes the request for the page that the last one led to, by the rules of redirect_prepare in the network service,
+which does the same for those that do not have to see each step. Only 307 and 308 keep a POST.
+https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4
+*/
+request_move :: proc "contextless" (r: ^Request, from: url.Url, status: u32, leads: string) {
+	bytes: [url.BYTES_MOST]u8
+	text, fits := url.resolve(bytes[:], string(r.address[:r.count]), leads)
+	to, good := url.parse(text)
+	if !fits || !good || !is_web(text) {
+		tool.fail("the page moved to where we cannot go")
+	}
+	r.is_away ||= !url.same_origin(from, to)
+	if (status == 303 && r.method != .Head) || (status < 303 && r.method == .Post) {
+		r.method, r.size, r.is_bare = .Get, 0, true
+	}
+	r.count = copy(r.address[:], text)
+}
+
+// Without a scheme it is http, and a page that has moved needs to know that.
+address_set :: proc "contextless" (r: ^Request, text: string) {
+	r.count = 0 if is_web(text) else copy(r.address[:], "http://")
+	if len(text) > len(r.address) - r.count {
+		tool.fail("the URL is too long")
+	}
+	r.count += copy(r.address[r.count:], text)
+}
+
+is_web :: proc "contextless" (address: string) -> bool {
+	return fmt.starts_fold(address, "http://") || fmt.starts_fold(address, "https://")
+}
+
+// -- The answer --
+
+// Hands over the body, and returns what comes back first: the header, or why there is none.
+answer_begin :: proc "contextless" (n: ^ipc.Net) -> []u8 {
+	sent := u64(0)
+	for {
+		answer_wait(n)
 		#partial switch n.channel.response {
-		case .Head:
-			if shows {
-				tool.put("HTTP/1.1 ")
-				tool.put_number(u64(n.channel.status))
-				tool.put("\n")
-				tool.put(data)
-				tool.put("\n")
-			}
-			if saves {
-				tool.save_begin(out.files, "", out.text)
-				begun = true
-			}
-		case .Body:
-			if saves {
-				tool.save_put(data)
-			} else {
-				tool.put(data)
-				tool.flush()
-			}
 		case .Want:
 			count := body_more(n.channel.data[:], sent)
 			n.channel.data_count = u32(count)
 			sent += u64(count)
+			ipc.net_ask(n, .More)
+		case .Head, .Failed: return ipc.net_data(n)
+		case:                tool.fail("the network service makes no sense")
+		}
+	}
+}
+
+answer_wait :: proc "contextless" (n: ^ipc.Net) {
+	end := ipc.now_us() + WAIT_US
+	for !ipc.net_answered(n) {
+		if ipc.now_us() >= end {
+			bar_break()
+			tool.fail("the network does not answer")
+		}
+		ipc.wake_wait(end)
+	}
+}
+
+// Puts out an answer whose header is there, to its end.
+answer_show :: proc "contextless" (n: ^ipc.Net, method: ipc.Http_Method) {
+	head := ipc.net_data(n)
+	if g_shows {
+		tool.put("HTTP/1.1 ")
+		tool.put_number(u64(n.channel.status))
+		tool.put("\n")
+		show(head)
+		tool.put("\n")
+	}
+	if g_saves {
+		tool.save_begin(g_out.files, "", g_out.text)
+		if method != .Head {
+			bar_begin(g_out.text, string(head))
+		}
+	}
+	for {
+		ipc.net_ask(n, .More)
+		answer_wait(n)
+		data := ipc.net_data(n)
+		#partial switch n.channel.response {
+		case .Body:
+			if g_saves {
+				tool.save_put(data)
+				bar_step(len(data))
+			} else {
+				show(data)
+				tool.flush()
+			}
 		case .End:
-			if begun {
+			if g_saves {
 				tool.save_keep()
 			}
+			bar_end()
 			return
 		case .Failed:
-			if begun {
+			bar_break()
+			if g_saves {
 				tool.save_forget()
 			}
 			tool.fail(string(data))
 		case:
+			bar_break()
 			tool.fail("the network service makes no sense")
 		}
-		ipc.net_ask(n, .More)
 	}
+}
+
+// What a server says. On a screen it cannot begin a sequence, as only we may give that colors.
+show :: proc "contextless" (data: []u8) {
+	from := 0
+	if g_columns > 0 {
+		for c, i in data {
+			if c == 0x1B {
+				tool.put(data[from:i])
+				tool.put(".")
+				from = i + 1
+			}
+		}
+	}
+	tool.put(data[from:])
 }
 
 // The next part of the file. A shorter one than at the start ends the request, as its length was said already.
@@ -124,6 +312,8 @@ body_more :: proc "contextless" (into: []u8, at: u64) -> int {
 	return copy(into, data)
 }
 
+// -- The question --
+
 method_read :: proc "contextless" (text: string) -> ipc.Http_Method {
 	@(static, rodata) NAMES := [ipc.Http_Method]string{.Get = "GET", .Head = "HEAD", .Post = "POST", .Put = "PUT"}
 	for name, method in NAMES {
@@ -135,15 +325,23 @@ method_read :: proc "contextless" (text: string) -> ipc.Http_Method {
 }
 
 // All fields of the options, each as a line. The network service looks at what they say.
-fields_read :: proc "contextless" (has_body: bool) {
+fields_read :: proc "contextless" (has_body, is_json: bool) {
 	at := 0
 	for field in tool.option_next("H", &at) {
 		field_add(field.text)
 	}
-	from := 0
-	if _, typed := ipc.http_field(string(g_fields[:g_field_count]), "Content-Type", &from); has_body && !typed {
-		field_add("Content-Type: application/x-www-form-urlencoded") // as people expect from curl
+	if has_body && !field_typed("Content-Type") {
+		field_add("Content-Type: application/json" if is_json else "Content-Type: application/x-www-form-urlencoded") // as people expect from curl
 	}
+	if is_json && !field_typed("Accept") {
+		field_add("Accept: application/json")
+	}
+}
+
+field_typed :: proc "contextless" (name: string) -> bool {
+	at := 0
+	_, typed := ipc.http_field(string(g_fields[:g_field_count]), name, &at)
+	return typed
 }
 
 field_add :: proc "contextless" (text: string) {
@@ -152,4 +350,43 @@ field_add :: proc "contextless" (text: string) {
 	}
 	g_field_count += copy(g_fields[g_field_count:], text)
 	g_field_count += copy(g_fields[g_field_count:], "\r\n")
+}
+
+// The fields for one request: without those that are not for this server, or that told of a body, and with cookies.
+fields_make :: proc "contextless" (r: ^Request, to: url.Url) -> string {
+	@(static) bytes: [ipc.NET_HEAD_BYTES_MOST]u8
+	count, start := 0, 0
+	has_cookie := false
+	for i in 0 ..< g_field_count {
+		if g_fields[i] != '\n' {
+			continue
+		}
+		line := string(g_fields[start:i + 1])
+		start = i + 1
+		name := line
+		for c, at in transmute([]u8)line {
+			if c == ':' {
+				name = line[:at]
+				break
+			}
+		}
+		is_cookie := fmt.equal_fold(name, "Cookie")
+		if r.is_bare && fmt.starts_fold(name, "Content-") ||
+		   r.is_away && (is_cookie || fmt.equal_fold(name, "Authorization") || fmt.equal_fold(name, "Referer") || fmt.equal_fold(name, "Origin")) {
+			continue
+		}
+		has_cookie ||= is_cookie
+		count += copy(bytes[count:], line)
+	}
+	if has_cookie { // there is only one: https://www.rfc-editor.org/rfc/rfc6265.html#section-5.4
+		return string(bytes[:count])
+	}
+	NAME :: "Cookie: "
+	if room := len(bytes) - count - len(NAME) - 2; room > 0 {
+		if cookies := cookies_for(to, bytes[count + len(NAME):][:room]); cookies > 0 {
+			count += copy(bytes[count:], NAME) + cookies
+			count += copy(bytes[count:], "\r\n")
+		}
+	}
+	return string(bytes[:count])
 }

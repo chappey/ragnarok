@@ -991,10 +991,14 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 58 Asking servers: `userspace/programs/http`
 
-- **58.1 `http`:** `http [-X method] [-H field] [-d text | --data-file file] [-i] [-L] [-o file] <url>`. The words are those of `curl`. A body makes it a POST of the type `application/x-www-form-urlencoded`, unless `-X` or a `-H` says otherwise. `-H` can come many times.
+- **58.1 `http`:** `http [-X method] [-H field] [-d text | --data-file file | --json json] [-b file] [-c file] [--retry n] [-i] [-L] [-o file] <url>`. The words are those of `curl`. A body makes it a POST of the type `application/x-www-form-urlencoded`, unless `-X` or a `-H` says otherwise. `-H` can come many times.
 - **58.2 Codes:** An answer such as 404 is an answer: it is printed, and `-i` shows the status. Only a request without an answer fails, or one whose answer is cut short, and then `-o` leaves no file.
-- **58.3 Isolation:** It gets the network for pages, two pipes, and the files of `-o` and `--data-file`. All parsing of what servers send is done in `net`.
-- **58.4 Left out:** Cookies between calls, other methods, forms with files, and names with passwords in a URL.
+- **58.3 Isolation:** It gets the network for pages, two pipes, and the files of `-o`, `--data-file`, `-b`, and `-c`. All parsing of what servers send is done in `net`.
+- **58.4 Left out:** Other methods, forms with files, and names with passwords in a URL.
+- **58.5 Cookies:** `-b <file>` sends those in a file, and `-c <file>` writes all there are at the end, old and new, by the rules of `lib:cookie` (domain, path, `Secure`, and end). Both can name the same file, and one that is not there yet is empty. It has the format of `1:/cookies.ini`, so `-b 1:/cookies.ini` is logged in as `browse` is. Cookies that end with the browser are kept too, as a login would be of no use otherwise; `browse` passes over those. With `-H 'Cookie: ...'` only that is sent. *(Trade-off: whoever can read the file is logged in as well.)*
+- **58.6 `--json`:** `{name:bob,age:5,tags:[a,b]}` becomes `{"name":"bob","age":5,"tags":["a","b"]}`: a word that JSON knows stays what it is there, any other is a text, and quotes make a text of anything. Strict JSON goes out as it was typed. What comes out is checked by `lib:json` before anything is sent. It is a POST with `Content-Type` and `Accept: application/json`, unless `-X` or `-H` says otherwise. A word with a space, a `;`, or a `|` in it needs the quotes of the shell too (70.2).
+- **58.7 `--retry <n>`:** Up to so many tries more, if there was no answer for whatever reason, or if it was 408, 429, or 5xx. It waits 1, 2, 4 seconds and so on, 60 at most, or as long as `Retry-After` says; if that is more than 60, the answer counts. Nothing of a failed try is put out, and an answer that breaks off is not tried again, as a part of it is out already. *(Trade-off: as with `curl`, this repeats a POST too, which RFC 9110, 9.2.2 leaves to whoever knows that it does no harm: here that is who types it.)*
+- **58.8 Moves and progress:** With `-L` it goes to where the page has moved itself, up to 5 times, by the rules of 4.13, so that each step can set and get cookies. With `-o`, alone at a prompt in a window, a line shows how far the file is, and its size at the end. On such a screen an escape in what a server sends is shown as a dot, so that only tools have colors.
 
 ## 59 Other machines: `userspace/lib/ssh`, `userspace/programs/ssh`
 
