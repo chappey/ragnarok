@@ -7,8 +7,8 @@ CSS Transforms 1, for the attribute transform https://www.w3.org/TR/css-transfor
 
 Masking 1, for clips                          https://www.w3.org/TR/css-masking-1/#ClipPathElement
 
-The shapes, groups, gradients, <use>, <symbol>, clips and text, with fill, stroke and opacity, as attributes, in
-style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, patterns, markers, masks of several shapes,
+The shapes, groups, gradients, patterns, <use>, <symbol>, clips and text, with fill, stroke and opacity, as attributes, in
+style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, markers, masks of several shapes,
 filters, text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
 */
 package svg
@@ -81,6 +81,7 @@ Drawing :: struct {
 	rules:          [RULES_MOST]Rule, // the less specific ones first
 	rule_count:     int,
 	has_clips:      bool,
+	has_patterns:   bool,
 	memory_bytes:   int, // that it takes, with its text
 	// The caller can set these after `open`
 	color:          u32, // 0xAARRGGBB, for currentColor. https://www.w3.org/TR/SVG2/painting.html#SpecifyingPaint
@@ -98,7 +99,7 @@ Check :: proc "contextless" (user_ptr: rawptr)
 @(private)
 Ink :: struct {
 	kind:  enum u8 {None, Color, Current, Gradient},
-	other: enum u8 {None, Color, Current}, // if there is no such gradient
+	other: enum u8 {None, Color, Current}, // if there is no such gradient or pattern
 	color: u32, // 0xAARRGGBB
 	id:    string,
 }
@@ -137,6 +138,7 @@ State :: struct {
 Used :: struct {
 	width, height:         f64,
 	has_width, has_height: bool,
+	is_pattern:            bool, // it is one instead, whose tile is drawn
 }
 
 @(private)
@@ -148,6 +150,8 @@ Render :: struct {
 	outline:  draw.Path, // of a clip
 	masks:    []u8, // for clips
 	text:     Text,
+	inner:    ^Render, // for the tile of a pattern, or nil
+	tile:     Tile,
 	view:     [2]f64, // what 100 % is
 	shade:    Shade,
 	states:   [LEVELS_MOST]State,
@@ -171,7 +175,7 @@ is_svg :: proc "contextless" (start: []u8) -> bool {
 // Reads what has to be known first. `text` has to stay.
 open :: proc "contextless" (d: ^Drawing, text: string) -> Error {
 	d.text, d.gradient_count, d.stop_count = text, 0, 0
-	d.id_count, d.rule_count, d.has_clips, d.color, d.fonts = 0, 0, false, 0xFF000000, {}
+	d.id_count, d.rule_count, d.has_clips, d.has_patterns, d.color, d.fonts = 0, 0, false, false, 0xFF000000, {}
 	if xml.begins(text, "\xEF\xBB\xBF") {
 		d.text = text[3:]
 	}
@@ -228,7 +232,7 @@ work_most :: proc "contextless" (width, height: int) -> int {
 
 // The memory that `render` takes for a surface of this size
 render_bytes :: proc "contextless" (d: ^Drawing, width, height: int) -> int {
-	return room_bytes(width, height, POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height))
+	return room_bytes(width, height, POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height)) + tile_bytes(d)
 }
 
 @(private)
@@ -323,7 +327,7 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 	}
 	a := dsa.Arena{memory = memory}
 	r := room_open(&a, d, to.width, to.height, POINTS_MOST, EDGES_MOST, clip_bytes(d, to.width, to.height))
-	if r == nil {
+	if r == nil || d.has_patterns && !tile_open(r, &a) {
 		return .No_Memory
 	}
 	r.to, r.check, r.user_ptr = to, check, user_ptr
@@ -426,6 +430,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	case "g", "a", "switch":     is_group = true
 	case "svg":                  is_view = true
 	case "symbol":               is_view = used != nil // https://www.w3.org/TR/SVG2/struct.html#SymbolElement
+	case "pattern":              is_group = used != nil && used.is_pattern
 	case "text":                 is_text = !s.in_text
 	case "tspan":                is_text = s.in_text
 	case "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
@@ -434,7 +439,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		return
 	}
 	known := is_group || is_view || is_text
-	if !known && (s.in_text || t.name == "symbol" || t.name == "text" || t.name == "tspan") {
+	if !known && (s.in_text || t.name == "symbol" || t.name == "pattern" || t.name == "text" || t.name == "tspan") {
 		s.is_out = true
 		return
 	}
@@ -870,8 +875,17 @@ paint_make :: proc "contextless" (r: ^Render, s: ^State, ink: ^Ink, opacity: f64
 	part := opacity * s.opacity
 	if kind == .Gradient {
 		state := shade_make(r, s, ink.id)
+		is_tile := state == .Missing
+		if is_tile {
+			state = tile_make(r, s, ink.id)
+		}
 		switch state {
 		case .Shade:
+			if is_tile {
+				charge(r, 4 * area.w * area.h)
+				paint = {alpha = u8(part * 255 + 0.5), shade = tile_shade, user_ptr = &r.tile}
+				return paint, paint.alpha > 0
+			}
 			charge(r, area.w * area.h * (1 + r.shade.count / 8))
 			paint = {alpha = u8(part * 255 + 0.5), shade = gradient_shade, user_ptr = &r.shade}
 			return paint, paint.alpha > 0

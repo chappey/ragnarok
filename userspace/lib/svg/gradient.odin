@@ -73,6 +73,7 @@ defines_read :: proc "contextless" (d: ^Drawing, s: ^xml.Scanner) {
 		in_style = t.kind == .Open && t.name == "style" && !t.is_empty
 		if t.kind == .Open {
 			d.has_clips ||= t.name == "clipPath" || t.name == "mask"
+			d.has_patterns ||= t.name == "pattern"
 			id_add(d, t.attributes, at)
 		}
 		is_gradient := t.name == "linearGradient" || t.name == "radialGradient"
