@@ -48,7 +48,7 @@ fact_add :: proc "contextless" (label, format: string, args: ..any, kind := Kind
 facts_find :: proc "contextless" () {
 	fact_add("Ragnarök", "", kind = .Title)
 	fact_add("", "", kind = .Rule)
-	fact_add("OS", "Ragnarök x86_64 (Odin freestanding)")
+	fact_add("OS", "Ragnarök x86_64")
 
 	t := ipc.telemetry_map()
 	if t != nil {
@@ -61,7 +61,7 @@ facts_find :: proc "contextless" () {
 		seconds := t.now_us / SECOND
 		fact_add("Uptime", "%ih %im %is", seconds / 3600, seconds / 60 % 60, seconds % 60)
 		if thread_is_there(t, "wm") {
-			fact_add("WM", "wm (tiling + floating)")
+			fact_add("WM", "wm")
 		}
 	}
 	if s := ipc.g_start.screen; s.width > 0 && s.height > 0 {
@@ -85,7 +85,7 @@ facts_find :: proc "contextless" () {
 		fact_add("Memory", "%i / %i MiB (%i%%)", used, all, percent, kind = .Memory).percent = percent
 	}
 	if count := programs_count(tool.g_looked[0]); count > 0 {
-		fact_add("Packages", "%i (PROGRAMS)", count)
+		fact_add("Packages", "%i", count)
 	}
 	network_find(t)
 }
