@@ -80,6 +80,25 @@ blit :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, r
 	}
 }
 
+// As blit, for a picture that says in the top byte of each pixel how much it hides, up to 255.
+blit_glass :: proc "contextless" (to: Surface, x, y: int, from: Surface, part: Rect, radius: int) {
+	whole := Rect{x, y, part.w, part.h}
+	there := from.clip
+	there.x += x - part.x
+	there.y += y - part.y
+	r := intersect(intersect(whole, there), to.clip)
+	for row in r.y ..< r.y + r.h {
+		source := from.pixels[(row - y + part.y) * from.pitch + r.x - x + part.x:]
+		first, end := straight(whole, r, row, radius)
+		for &pixel, i in to.pixels[row * to.pitch + r.x:][:r.w] {
+			color := source[i]
+			mixed := blend_plain(pixel, color & 0xFFFFFF, color >> 24)
+			is_corner := r.x + i < first || r.x + i >= end
+			pixel = blend(pixel, mixed, cover(whole, r.x + i, row, radius)) if is_corner else mixed
+		}
+	}
+}
+
 // Filled, with round corners.
 rounded_rect :: proc "contextless" (to: Surface, r: Rect, radius: int, color: u32) {
 	part := intersect(r, to.clip)

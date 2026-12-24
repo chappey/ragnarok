@@ -16,12 +16,14 @@ Settings :: struct {
 	wallpaper:       [512]u8, // such as "0:/WALLPAPERS/CARINA.PNG"; empty: the one of the system
 	wallpaper_count: int,
 	font_percent:    int, // of the size that suits the screen
+	bar_bottom:      bool, // or else it is at the top
 	small_float:     bool, // windows that need little room are above the tiles
 	repeat_first_ms: int,
 	repeat_next_ms:  int,
 	mouse_percent:   int, // how far the pointer goes
 	utc_offset_min:  int,
 	hour_24:         bool,
+	seconds:         bool, // in the clock of the bar
 	capture:         Capture,
 }
 
@@ -40,7 +42,6 @@ DEFAULT :: Settings { // our choice, all of them
 	repeat_first_ms = 400,
 	repeat_next_ms  = 33,
 	mouse_percent   = 100,
-	hour_24         = true,
 	capture         = {fps = 20, rows_most = 1080, quality = 75, replay_s = 30, pointer = true},
 }
 
@@ -74,6 +75,10 @@ read :: proc "contextless" (text: string) -> Settings {
 					}
 				}
 			case "wallpaper": wallpaper_set(&s, value)
+			case "bar_position":
+				if value == "top" || value == "bottom" {
+					s.bar_bottom = value == "bottom"
+				}
 			case "font_scale":
 				if percent, ok := scale_parse(value); ok {
 					number_set(&s.font_percent, percent, FONT_PERCENT)
@@ -93,6 +98,7 @@ read :: proc "contextless" (text: string) -> Settings {
 			switch key {
 			case "utc_offset_min": number_read(&s.utc_offset_min, value, UTC_OFFSET)
 			case "hour_24":        s.hour_24 = ini.parse_bool(value) or_else s.hour_24
+			case "clock_seconds":  s.seconds = ini.parse_bool(value) or_else s.seconds
 			}
 		case "capture":
 			switch key {
@@ -115,12 +121,14 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
 	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
 	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
+	ini.put(&w, "appearance", "bar_position", "bottom" if s.bar_bottom else "top") or_return
 	ini.put(&w, "windows", "small_float", "true" if s.small_float else "false") or_return
 	ini.put(&w, "input", "repeat_delay_ms", fmt.bprintf(buffer[:], "%i", s.repeat_first_ms)) or_return
 	ini.put(&w, "input", "repeat_rate_ms", fmt.bprintf(buffer[:], "%i", s.repeat_next_ms)) or_return
 	ini.put(&w, "input", "mouse_sensitivity", fmt.bprintf(buffer[:], "%i", s.mouse_percent)) or_return
 	ini.put(&w, "clock", "utc_offset_min", fmt.bprintf(buffer[:], "%i", s.utc_offset_min)) or_return
 	ini.put(&w, "clock", "hour_24", "true" if s.hour_24 else "false") or_return
+	ini.put(&w, "clock", "clock_seconds", "true" if s.seconds else "false") or_return
 	ini.put(&w, "capture", "fps", fmt.bprintf(buffer[:], "%i", s.capture.fps)) or_return
 	ini.put(&w, "capture", "max_height", fmt.bprintf(buffer[:], "%i", s.capture.rows_most)) or_return
 	ini.put(&w, "capture", "jpeg_quality", fmt.bprintf(buffer[:], "%i", s.capture.quality)) or_return

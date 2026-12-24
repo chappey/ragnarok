@@ -302,13 +302,14 @@ search_empty :: proc "contextless" (area: draw.Rect) {
 
 search_draw :: proc "contextless" (row: draw.Rect, index: int) {
 	row := row
+	is_picked := index == g_list.picked
 	shown := &g_shown[index]
 	kind := search()
 	hit := &(&g_files if kind == .Files else &g_notes).hits[shown.hit]
 	left := draw.split_left(&row, min(ui.columns(&g_ui, NAME_COLUMNS), row.w * 6 / 10))
 	left.w -= ui.columns(&g_ui, 1)
-	ui.label(&g_ui, left, hit.name, theme.ACCENT if hit.is_folder else theme.FG)
-	ui.label(&g_ui, row, shown.line if kind == .Notes else opener.folder_of(hit.path), theme.MUTED_HI)
+	ui.label(&g_ui, left, hit.name, theme.ON_ACCENT if is_picked else theme.ACCENT if hit.is_folder else theme.FG)
+	ui.label(&g_ui, row, shown.line if kind == .Notes else opener.folder_of(hit.path), theme.ON_ACCENT if is_picked else theme.MUTED_HI)
 }
 
 search_status :: proc "contextless" (r: draw.Rect) {

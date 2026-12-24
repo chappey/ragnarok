@@ -41,6 +41,7 @@ g_told: [TOLD]Told // the newest first
 g_told_count: int
 g_toasts: [TOASTS]Toast // the oldest first, and at the top
 g_toast_count: int
+g_told_unread: bool // some of them came while nobody looked at the list
 g_quiet: bool // they only go to the list
 g_toast_press: bool // a button went down on one, and is none for the window below
 
@@ -65,6 +66,8 @@ tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0) 
 	if g_menu == .Notes {
 		g_menu_list.count = g_told_count
 		menu_draw()
+	} else {
+		g_told_unread = true
 	}
 	if g_quiet || g_menu == .Notes {
 		return
@@ -89,7 +92,7 @@ tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0) 
 }
 
 toast_drop :: proc "contextless" (index: int) {
-	dirty_add(g_toasts[index].rect)
+	card_dirty(g_toasts[index].rect)
 	gone := g_toasts[index].buffer // the memory stays
 	copy(g_toasts[index:], g_toasts[index + 1:g_toast_count])
 	g_toast_count -= 1
@@ -107,15 +110,15 @@ toasts_fit :: proc "contextless" () {
 
 @(private = "file")
 toasts_place :: proc "contextless" () {
-	y := theme.GAP_OUT
+	y := area(0).y
 	for &toast in g_toasts[:g_toast_count] {
 		r := Rect{g_screen.w - theme.GAP_OUT - toast.rect.w, y, toast.rect.w, toast.rect.h}
 		if r != toast.rect {
-			dirty_add(toast.rect)
+			card_dirty(toast.rect)
 			toast.rect = r
 		}
-		dirty_add(r)
-		y += r.h + theme.GAP_IN
+		card_dirty(r)
+		y += r.h + theme.GAP_OUT
 	}
 }
 
@@ -167,7 +170,7 @@ toast_button :: proc "contextless" (event: ipc.Event) -> bool {
 // Whether one is over a part of the screen.
 toasts_cover :: proc "contextless" (r: Rect) -> bool {
 	for toast in g_toasts[:g_toast_count] {
-		if !draw.is_empty(draw.intersect(toast.rect, r)) {
+		if !draw.is_empty(draw.intersect(draw.inset(toast.rect, -SHADOW), r)) {
 			return true
 		}
 	}
@@ -177,7 +180,8 @@ toasts_cover :: proc "contextless" (r: Rect) -> bool {
 toasts_draw :: proc "contextless" (to: draw.Surface) {
 	for toast in g_toasts[:g_toast_count] {
 		r := toast.rect
-		draw.blit(to, r.x, r.y, draw.surface(toast.buffer.pixels, r.w, r.w, r.h), {0, 0, r.w, r.h}, theme.RADIUS)
+		shadow_draw(to, r)
+		draw.blit(to, r.x, r.y, draw.surface(toast.buffer.pixels, r.w, r.w, r.h), {0, 0, r.w, r.h}, theme.RADIUS_HIGH)
 	}
 }
 
@@ -202,15 +206,14 @@ toast_paint :: proc "contextless" (toast: ^Toast) {
 	}
 	line := g_text.height + theme.GAP_IN / 2
 	pad := 2 * theme.PADDING
-	dirty_add(toast.rect)
+	card_dirty(toast.rect)
 	w, h := columns * g_text.width + 2 * pad, (count + 1) * line + 2 * pad
 	toast.rect.w, toast.rect.h = w, h
 	ipc.buffer_fit(&toast.buffer, w * h)
 
 	@(static) c: ui.Context
 	ui.begin(&c, draw.surface(toast.buffer.pixels, w, w, h), &g_text)
-	draw.fill(c.surface, {0, 0, w, h}, theme.ERR if t.failed else theme.ACCENT)
-	draw.rounded_rect(c.surface, draw.inset({0, 0, w, h}, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
+	card_draw(c.surface, c.surface.clip, theme.ERR if t.failed else theme.LINE)
 	area := draw.inset({0, 0, w, h}, pad)
 	ui.label(&c, draw.split_top(&area, line), told_title(t), theme.ERR if t.failed else theme.ACCENT)
 	for text in lines[:count] {
@@ -233,10 +236,11 @@ told_title :: proc "contextless" (t: ^Told) -> string {
 told_line :: proc "contextless" (index: int, line: ^ui.Phrase) {
 	t := &g_told[index]
 	date := time.date_with_offset(t.unix, g_settings.utc_offset_min)
-	ui.phrase_number(line, u64(date[3]), 2)
+	hour := u64(date[3])
+	ui.phrase_number(line, hour if g_settings.hour_24 else (hour + 11) % 12 + 1, 2)
 	ui.phrase_add(line, ":")
 	ui.phrase_number(line, u64(date[4]), 2)
-	ui.phrase_add(line, "  ")
+	ui.phrase_add(line, "  " if g_settings.hour_24 else " AM  " if hour < 12 else " PM  ")
 	if t.title_count > 0 {
 		ui.phrase_add(line, string(t.title[:t.title_count]), ": ")
 	}
@@ -244,7 +248,7 @@ told_line :: proc "contextless" (index: int, line: ^ui.Phrase) {
 }
 
 told_clear :: proc "contextless" () {
-	g_told_count = 0
+	g_told_count, g_told_unread = 0, false
 	toasts_clear()
 }
 

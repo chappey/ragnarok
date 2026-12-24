@@ -164,7 +164,7 @@ button :: proc "contextless" (c: ^Context, r: draw.Rect, text: string, on := fal
 	color := color
 	if on {
 		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.ACCENT)
-		color = theme.WHITE
+		color = theme.ON_ACCENT
 	} else if over {
 		held := c.down && draw.contains(r, c.pressed_at)
 		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SELECTED if held else theme.BORDER)

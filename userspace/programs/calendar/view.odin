@@ -179,7 +179,7 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now:
 	color := theme.FG_HI if inside else theme.MUTED
 	if cell.date == now {
 		draw.rounded_rect(c.surface, number, theme.GAP_IN, theme.ACCENT)
-		color = theme.WHITE
+		color = theme.ON_ACCENT
 	}
 	ui.number(c, number, u64(cell.date.day), color, .Center)
 

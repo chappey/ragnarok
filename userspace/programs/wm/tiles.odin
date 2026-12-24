@@ -173,7 +173,8 @@ tile_resize :: proc "contextless" (w: int, direction: [2]int) {
 
 // Where the tiles go. What is below the scratchpad stays in sight around it.
 area :: proc "contextless" (workspace: int) -> Rect {
-	r := Rect{theme.GAP_OUT, theme.GAP_OUT, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
+	above := 0 if g_settings.bar_bottom else g_bar.h + theme.GAP_OUT
+	r := Rect{theme.GAP_OUT, theme.GAP_OUT + above, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
 	if workspace < WORKSPACES {
 		return r
 	}

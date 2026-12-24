@@ -44,7 +44,7 @@ view_draw :: proc "contextless" () -> (action: Action) {
 		if tab == .Stopwatch && g_stopwatch.runs || tab == .Timer && g_timer.state == .Running { // a dot: it goes on
 			side := theme.GAP_OUT - 2
 			place := draw.Rect{r.x + r.w - c.text.width - side / 2, r.y + (r.h - side) / 2, side, side}
-			draw.rounded_rect(c.surface, place, side / 2, theme.WHITE if tab == g_tab else theme.ACCENT)
+			draw.rounded_rect(c.surface, place, side / 2, theme.ON_ACCENT if tab == g_tab else theme.ACCENT)
 		}
 	}
 	chosen: Action
@@ -308,12 +308,12 @@ timer_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) -> (act
 
 	rings := t.state == .Ringing
 	lit := rings && (g_now_us - min(t.end_us, g_now_us)) / BLINK_US % 2 == 0
-	color := theme.WHITE if lit else theme.ACCENT if rings else theme.FG_HI
+	color := theme.ON_ACCENT if lit else theme.ACCENT if rings else theme.FG_HI
 	r := ui.panel(c, area, theme.ACCENT if lit else theme.BG, theme.ACCENT if rings else theme.BORDER)
 	rest := timer_rest(t, g_now_us)
 	bar := draw.split_bottom(&r, theme.GAP_OUT)
 	draw.split_bottom(&r, theme.GAP_OUT)
-	ui.meter(c, bar, t.total_us - min(rest, t.total_us), t.total_us, theme.WHITE if lit else theme.ACCENT)
+	ui.meter(c, bar, t.total_us - min(rest, t.total_us), t.total_us, theme.ON_ACCENT if lit else theme.ACCENT)
 
 	about: ui.Phrase
 	switch t.state {

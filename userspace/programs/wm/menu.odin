@@ -92,13 +92,15 @@ menu_rows :: proc "contextless" () -> int {
 menu_show :: proc "contextless" (menu: Menu) {
 	focus_leave()
 	g_menu, g_menu_shown = menu, max(u64)
-	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds}
-	h := menu_height(max(menu_rows(), 1) + 1)
-	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, 0), menu_width(), min(h, g_screen.h)}
+	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds, bright = true}
+	room := area(0)
+	h := min(menu_height(max(menu_rows(), 1) + 1), room.h)
+	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, room.y), menu_width(), h}
 	if menu == .Notes { // at the side, from top to bottom, and in place of the toasts
 		toasts_clear()
+		g_told_unread = false
 		h = min(menu_height(MENU_ROWS), area(0).h)
-		g_menu_rect = {g_screen.w - theme.GAP_OUT - menu_width(), theme.GAP_OUT, menu_width(), h}
+		g_menu_rect = {g_screen.w - theme.GAP_OUT - menu_width(), area(0).y, menu_width(), h}
 	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	menu_draw()
@@ -107,7 +109,7 @@ menu_show :: proc "contextless" (menu: Menu) {
 menu_close :: proc "contextless" () {
 	if g_menu != .None {
 		g_menu = .None
-		dirty_add(g_menu_rect)
+		card_dirty(g_menu_rect)
 		focus_enter()
 	}
 }
@@ -128,7 +130,7 @@ menu_key :: proc "contextless" (key: keys.Key) {
 		if g_menu == .Notes {
 			if key == 'c' {
 				told_clear()
-				g_menu_list = {}
+				g_menu_list = {bright = true}
 			} else {
 				quiet_toggle()
 			}
@@ -184,15 +186,14 @@ menu_draw :: proc "contextless" () -> bool {
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
 	defer ui.end(c)
 	area := c.surface.clip
-	draw.fill(c.surface, area, theme.ACCENT)
-	draw.rounded_rect(c.surface, draw.inset(area, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
+	card_draw(c.surface, area)
 	area = draw.inset(area, 2 * theme.PADDING)
 	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds"}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
 			told_clear()
-			g_menu_list = {}
+			g_menu_list = {bright = true}
 		}
 		draw.split_right(&head, theme.GAP_IN)
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 7)), "DND d", on = g_quiet) {
@@ -221,9 +222,10 @@ menu_draw :: proc "contextless" () -> bool {
 			told_line(i, &told)
 			text = ui.phrase_text(&told)
 		}
-		ui.label(c, row, text, theme.ERR if g_menu == .Notes && g_told[i].failed else theme.FG_HI)
+		color := theme.ON_ACCENT if i == g_menu_list.picked && !g_menu_list.plain else theme.FG_HI
+		ui.label(c, row, text, theme.ERR if g_menu == .Notes && g_told[i].failed && i != g_menu_list.picked else color)
 	}
-	dirty_add(g_menu_rect)
+	card_dirty(g_menu_rect)
 	return click != .None && g_menu != .Keybinds
 }
 

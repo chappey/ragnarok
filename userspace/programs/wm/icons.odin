@@ -1,0 +1,80 @@
+package wm
+
+import "lib:draw"
+import "lib:svg"
+import "lib:theme"
+
+// The small pictures in the bar: lines and areas in a square of 16 by 16, so they are sharp at any size of the text.
+
+Icon :: enum {
+	Chip,
+	Memory,
+	Wired,
+	Speaker,
+	Wave_Low,
+	Wave_High,
+	Silent,
+	Bell,
+	Clapper,
+	Note,
+	Note_Heads,
+	Slash,
+	Disc,
+}
+
+// As the attribute `d` of a path. https://www.w3.org/TR/SVG2/paths.html#PathData
+@(private = "file", rodata)
+g_shapes := [Icon]string {
+	.Chip       = "M4.5 4.5h7v7h-7z M5.5 4.5v-3 M8 4.5v-3 M10.5 4.5v-3 M5.5 14.5v-3 M8 14.5v-3 M10.5 14.5v-3 M4.5 5.5h-3 M4.5 8h-3 M4.5 10.5h-3 M14.5 5.5h-3 M14.5 8h-3 M14.5 10.5h-3",
+	.Memory     = "M1.5 4h13v7h-5.5v-1.5h-2v1.5h-5.5z M4.5 6v1.8 M8 6v1.8 M11.5 6v1.8 M3 11v2 M5.5 11v2 M10.5 11v2 M13 11v2",
+	.Wired      = "M6 2h4v3.5h-4z M1.5 10.5h4v3.5h-4z M10.5 10.5h4v3.5h-4z M8 5.5v2.5 M3.5 10.5v-2.5h9v2.5",
+	.Speaker    = "M1.5 5.8h2.7l4-3.3v11l-4-3.3h-2.7z",
+	.Wave_Low   = "M10.6 5.8a3.2 3.2 0 0 1 0 4.4",
+	.Wave_High  = "M12.6 3.8a6 6 0 0 1 0 8.4",
+	.Silent     = "M11 6l4 4 M15 6l-4 4",
+	.Bell       = "M8 1.8a4.2 4.2 0 0 0-4.2 4.2v3.2l-1.5 2.3h11.4l-1.5-2.3v-3.2a4.2 4.2 0 0 0-4.2-4.2z",
+	.Clapper    = "M6.4 13.6a1.7 1.7 0 0 0 3.2 0",
+	.Note       = "M6 12v-8.5l7.5-1.7v8.5",
+	.Note_Heads = "M6.3 12a2.1 1.8 0 1 1-4.2 0a2.1 1.8 0 1 1 4.2 0z M13.8 10.3a2.1 1.8 0 1 1-4.2 0a2.1 1.8 0 1 1 4.2 0z",
+	.Slash      = "M2 14l12-12",
+	.Disc       = "M16 8a8 8 0 1 1-16 0a8 8 0 1 1 16 0z",
+}
+
+ICON_MOST  :: 96 // pixels: the bar is no higher
+ICON_EDGES :: 512 // our choice: more than any of them has
+
+@(private = "file")
+g_raster: draw.Raster
+
+icon_size :: proc "contextless" () -> int {
+	return clamp(int(g_text.size) * 4 / 5, 14, ICON_MOST)
+}
+
+// Fills the shape if `filled`, or else draws its lines.
+icon_draw :: proc "contextless" (to: draw.Surface, icon: Icon, x, y, size: int, color: u32, filled := false) {
+	@(static) memory: [ICON_EDGES * 84 + ICON_MOST * 16 + 1024]u8
+	if g_raster.edges == nil && !draw.raster_open(&g_raster, memory[:], ICON_MOST, ICON_MOST, ICON_EDGES) {
+		return
+	}
+	ops: [96]draw.Path_Op
+	points: [192][2]f64
+	path := draw.path_open(ops[:], points[:])
+	svg.path_read(&path, g_shapes[icon])
+	place := draw.mat2d_concat(draw.mat2d_scale(f64(size) / 16, f64(size) / 16), draw.mat2d_translate(f64(x), f64(y)))
+	clip := draw.clip_open(draw.intersect(to.clip, {x - 1, y - 1, size + 2, size + 2}), nil)
+	paint := draw.Paint{color = color, alpha = 255, blend = .Light}
+	if filled {
+		draw.path_fill(&g_raster, to, &clip, &path, place, .Non_Zero, &paint)
+		return
+	}
+	pen := draw.Stroke{width = 1.25, least = 1, cap = .Round, join = .Round}
+	draw.path_stroke(&g_raster, to, &clip, &path, place, &pen, &paint)
+}
+
+// A line across an icon that is off, with a gap on both sides.
+icon_strike :: proc "contextless" (to: draw.Surface, x, y, size: int, color: u32) {
+	for by in ([2]int{-1, 1}) {
+		icon_draw(to, .Slash, x + by, y + by, size, theme.SURFACE)
+	}
+	icon_draw(to, .Slash, x, y, size, color)
+}

@@ -16,6 +16,7 @@ List :: struct {
 	top:    int, // the first in sight
 	rows:   int, // in sight, as of the last picture
 	plain:  bool, // nothing is picked, one only looks
+	bright: bool, // the picked row is in ACCENT, so its text has to be in ON_ACCENT
 	shown:  [2]Shown, // the last picture, and the last one that was different
 }
 
@@ -127,7 +128,7 @@ list_row :: proc "contextless" (rows: ^Rows) -> (r: draw.Rect, index: int, ok: b
 	r = {rows.area.x, rows.area.y + rows.at * rows.height, rows.area.w, rows.height}
 	rows.at += 1
 	if index == l.picked && !l.plain {
-		draw.rounded_rect(rows.c.surface, r, theme.GAP_IN, theme.SELECTED)
+		draw.rounded_rect(rows.c.surface, r, theme.RADIUS if l.bright else theme.GAP_IN, theme.ACCENT if l.bright else theme.SELECTED)
 	} else if draw.contains(r, rows.c.pointer) {
 		draw.rounded_rect(rows.c.surface, r, theme.GAP_IN, theme.HOVER)
 	}

@@ -1,6 +1,5 @@
 package wm
 
-import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
 
@@ -162,7 +161,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if g_snip != .Off {
 			return
 		}
-		if captor() < 0 && draw.contains(volume_place(), g_pointer) {
+		if part, _ := part_at(g_pointer); part == .Volume && captor() < 0 && g_menu == .None {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu != .None {
 			menu_pointer(event)

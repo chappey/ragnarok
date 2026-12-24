@@ -457,7 +457,7 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, key: ^keys.K
 		if ui.button(c, r, "", on) {
 			key^ = keys.Key('1' + at)
 		}
-		color := theme.WHITE if on else theme.FG
+		color := theme.ON_ACCENT if on else theme.FG
 		icon_draw(c.surface, draw.split_left(&r, height), tool, color)
 		if named {
 			ui.label(c, r, name, color)

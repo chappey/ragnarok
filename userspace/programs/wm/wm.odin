@@ -546,10 +546,11 @@ border_dirty :: proc "contextless" (w: int) {
 		return
 	}
 	around := draw.inset(g_rect[w], -BORDER)
-	dirty_add({around.x, around.y, around.w, BORDER})
-	dirty_add({around.x, around.y + around.h - BORDER, around.w, BORDER})
-	dirty_add({around.x, around.y + BORDER, BORDER, max(around.h - 2 * BORDER, 0)})
-	dirty_add({around.x + around.w - BORDER, around.y + BORDER, BORDER, max(around.h - 2 * BORDER, 0)})
+	ROUND :: theme.RADIUS_HIGH // rows with a corner
+	dirty_add({around.x, around.y, around.w, ROUND})
+	dirty_add({around.x, around.y + around.h - ROUND, around.w, ROUND})
+	dirty_add({around.x, around.y + ROUND, BORDER, max(around.h - 2 * ROUND, 0)})
+	dirty_add({around.x + around.w - BORDER, around.y + ROUND, BORDER, max(around.h - 2 * ROUND, 0)})
 }
 
 // Moves the keys to another tile, which gets those modifiers that are down.

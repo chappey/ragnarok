@@ -70,6 +70,13 @@ appearance_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_number(&text, u64(g_settings.font_percent))
 	ui.phrase_add(&text, "%")
 	slider_draw(c, area, .Font, "Size of text", &g_settings.font_percent, settings.FONT_PERCENT, FONT_STEP, &text)
+	r = row_draw(c, area, .Place, "Bar")
+	for name, i in ([2]string{"Top", "Bottom"}) {
+		if button_draw(c, &r, name, (i == 1) == g_settings.bar_bottom) {
+			g_settings.bar_bottom = i == 1
+			file_save()
+		}
+	}
 	r = row_draw(c, area, .Floating, "Small apps float")
 	if on, chosen := switch_draw(c, &r, g_settings.small_float); chosen {
 		g_settings.small_float = on
@@ -163,6 +170,11 @@ clock_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := row_draw(c, area, .Hours, "24 hours")
 	if on, chosen := switch_draw(c, &r, s.hour_24); chosen {
 		s.hour_24 = on
+		file_save()
+	}
+	r = row_draw(c, area, .Seconds, "Seconds in the bar")
+	if on, chosen := switch_draw(c, &r, s.seconds); chosen {
+		s.seconds = on
 		file_save()
 	}
 	title_draw(c, area, "Now")

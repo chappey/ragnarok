@@ -87,8 +87,7 @@ carry_paint :: proc "contextless" () {
 	ipc.buffer_fit(&c.buffer, w * h)
 	@(static) u: ui.Context
 	ui.begin(&u, draw.surface(c.buffer.pixels, w, w, h), &g_text)
-	draw.fill(u.surface, {0, 0, w, h}, color)
-	draw.rounded_rect(u.surface, draw.inset({0, 0, w, h}, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
+	card_draw(u.surface, u.surface.clip, color)
 	ui.label(&u, draw.inset({0, 0, w, h}, theme.PADDING), string(c.label[:c.label_count]), theme.FG_HI, .Center)
 	ui.end(&u)
 }
@@ -104,7 +103,7 @@ carry_draw :: proc "contextless" (to: draw.Surface) {
 			draw.fill(to, side, theme.OK)
 		}
 	}
-	draw.blit(to, c.rect.x, c.rect.y, draw.surface(c.buffer.pixels, c.rect.w, c.rect.w, c.rect.h), {0, 0, c.rect.w, c.rect.h}, theme.RADIUS)
+	draw.blit(to, c.rect.x, c.rect.y, draw.surface(c.buffer.pixels, c.rect.w, c.rect.w, c.rect.h), {0, 0, c.rect.w, c.rect.h}, theme.RADIUS_HIGH)
 }
 
 // The button is up, or the user does not want to go on.

@@ -15,8 +15,8 @@ flag_next :: proc "contextless" (r: ^Reader) -> (flag, ok: bool) {
 	return
 }
 
-// Up to the first mistake: https://www.w3.org/TR/SVG2/paths.html#PathDataErrorHandling
-@(private)
+// Adds what the attribute `d` of a path has, up to the first mistake:
+// https://www.w3.org/TR/SVG2/paths.html#PathDataErrorHandling
 path_read :: proc "contextless" (p: ^draw.Path, text: string) {
 	r := Reader{text = text}
 	at, start, pull: [2]f64 // pull: the last point that a curve was drawn to but did not go to

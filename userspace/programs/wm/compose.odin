@@ -12,11 +12,16 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
-	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && g_carry.from == 0 && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
-		if compose_tile_only(r) {
+	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && g_carry.from == 0 && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+		if compose_window(r) {
 			return
 		}
 	}
+	compose_rows(r)
+}
+
+@(private = "file")
+compose_rows :: proc "contextless" (r: Rect) {
 	row := draw.Surface{&g_line[0], 0, g_screen.w, g_screen.h, r} // whichever row is asked for
 	line := g_line[r.x:][:r.w]
 	for y in r.y ..< r.y + r.h {
@@ -35,20 +40,15 @@ compose :: proc "contextless" (part: Rect) {
 	}
 }
 
-// Fast path when a dirty rect lies entirely inside one opaque tiled window, or on the border of one.
-compose_tile_only :: proc "contextless" (r: Rect) -> bool {
+// Copies the picture of a window if all of `r` is in it and nothing is above. The rows with its round corners go the
+// usual way.
+@(private = "file")
+compose_window :: proc "contextless" (r: Rect) -> bool {
 	for wr, w in g_rect {
-		if g_where[w] != g_workspace || draw.is_empty(wr) || draw.intersect(draw.inset(wr, -BORDER), r) != r {
+		if g_where[w] != g_workspace || draw.is_empty(r) || draw.intersect(wr, r) != r {
 			continue
 		}
 		if floats_cover(w, r) {
-			return false
-		}
-		if draw.is_empty(draw.intersect(wr, r)) {
-			draw.fill(draw.surface(g_pixels, int(g_known.pitch), g_screen.w, g_screen.h), r, border_color(w))
-			return true
-		}
-		if draw.intersect(wr, r) != r {
 			return false
 		}
 		t := g_windows[w].shared
@@ -61,7 +61,12 @@ compose_tile_only :: proc "contextless" (r: Rect) -> bool {
 			return false
 		}
 		src := ipc.pixels(t)
-		for y in r.y ..< r.y + r.h {
+		round := window_radius(w)
+		first := clamp(wr.y + round, r.y, r.y + r.h)
+		end := clamp(wr.y + wr.h - round, first, r.y + r.h)
+		compose_rows({r.x, r.y, r.w, first - r.y})
+		compose_rows({r.x, end, r.w, r.y + r.h - end})
+		for y in first ..< end {
 			sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], src[(y - wr.y) * width + r.x - wr.x:], r.w)
 		}
 		return true
@@ -78,10 +83,13 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	}
 	workspace_draw(to, g_workspace)
 	if g_overlay >= 0 {
-		window_draw(to, g_overlay, theme.RADIUS)
+		shadow_draw(to, draw.inset(g_rect[g_overlay], -BORDER))
+		window_draw(to, g_overlay)
 	}
+	tip_draw(to)
 	if g_menu != .None {
-		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS)
+		shadow_draw(to, g_menu_rect)
+		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS_HIGH)
 	}
 	toasts_draw(to)
 	carry_draw(to)
@@ -90,37 +98,45 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 workspace_draw :: proc "contextless" (to: draw.Surface, workspace: int) {
 	for _, w in g_rect {
 		if w != g_overlay && !g_floats[w] && g_where[w] == workspace {
-			window_draw(to, w, 0)
+			window_draw(to, w)
 		}
 	}
 	for w in g_stack[:g_stack_count] {
 		if g_where[w] == workspace && !draw.is_empty(g_rect[w]) {
 			shadow_draw(to, draw.inset(g_rect[w], -BORDER))
-			window_draw(to, w, 0)
+			window_draw(to, w)
 		}
 	}
 }
 
-border_color :: proc "contextless" (w: int) -> u32 {
-	return theme.ACCENT if w == key_window() else theme.BORDER
+// How round the picture of a window is.
+window_radius :: proc "contextless" (w: int) -> int {
+	return theme.RADIUS_HIGH - BORDER if w == g_overlay || g_full[g_where[w]] != .Fullscreen else 0
 }
 
-// A window and the border around it.
-window_draw :: proc "contextless" (to: draw.Surface, w, radius: int) {
+// A window and the border around it, which is thin unless it has the keys.
+window_draw :: proc "contextless" (to: draw.Surface, w: int) {
 	r := g_rect[w]
 	around := draw.inset(r, -BORDER)
 	if draw.is_empty(r) || draw.is_empty(draw.intersect(around, to.clip)) {
 		return
 	}
-	color := border_color(w)
-	if radius > 0 {
-		draw.rounded_rect(to, around, radius, color)
-	} else {
-		draw.stroke(to, around, BORDER, color)
+	radius := window_radius(w)
+	switch {
+	case radius == 0:
+	case w == g_overlay:   draw.rounded_rect(to, draw.inset(r, -1), radius + 1, theme.LINE)
+	case w == key_window(): draw.rounded_rect(to, around, radius + BORDER, theme.ACCENT)
+	case:                  draw.rounded_rect(to, draw.inset(r, -1), radius + 1, theme.BORDER_LO)
 	}
 	picture := window_picture(w)
 	if picture.clip.w < r.w || picture.clip.h < r.h { // it has not drawn at this size yet
-		draw.rounded_rect(to, r, radius - BORDER, theme.BG)
+		draw.rounded_rect(to, r, radius, theme.BG)
 	}
-	draw.blit(to, r.x, r.y, picture, {0, 0, r.w, r.h}, radius - BORDER)
+	draw.blit(to, r.x, r.y, picture, {0, 0, r.w, r.h}, radius)
+}
+
+// The ground of what we show above the windows ourselves. Its corners are cut when it is copied to the screen.
+card_draw :: proc "contextless" (to: draw.Surface, r: Rect, line := theme.LINE) {
+	draw.fill(to, r, line)
+	draw.rounded_rect(to, draw.inset(r, 1), theme.RADIUS_HIGH - 1, theme.SURFACE)
 }

@@ -75,8 +75,7 @@ switcher_draw :: proc "contextless" () -> (chosen: bool) {
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
 	defer ui.end(c)
 	all := c.surface.clip
-	draw.fill(c.surface, all, theme.ACCENT)
-	draw.rounded_rect(c.surface, draw.inset(all, BORDER), theme.RADIUS - BORDER, theme.SURFACE)
+	card_draw(c.surface, all)
 	area := draw.inset(all, 2 * theme.PADDING)
 	if g_switch_count == 0 {
 		ui.label(c, area, "No windows", theme.MUTED_HI, .Center)
@@ -91,7 +90,7 @@ switcher_draw :: proc "contextless" () -> (chosen: bool) {
 			g_switch_at, chosen = i, true
 		}
 		if i == g_switch_at {
-			draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SELECTED)
+			draw.rounded_rect(c.surface, r, theme.RADIUS, theme.ACCENT)
 		}
 		r = draw.inset(r, theme.PADDING)
 		line := r
@@ -107,8 +106,8 @@ switcher_draw :: proc "contextless" () -> (chosen: bool) {
 		t := g_windows[w].shared
 		title := t.title
 		ascii_keep(title[:])
-		ui.label(c, line, string(title[:min(int(t.title_count), len(title))]), theme.FG_HI if i == g_switch_at else theme.FG, .Center)
+		ui.label(c, line, string(title[:min(int(t.title_count), len(title))]), theme.ON_ACCENT if i == g_switch_at else theme.FG, .Center)
 	}
-	dirty_add(g_menu_rect)
+	card_dirty(g_menu_rect)
 	return
 }

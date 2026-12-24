@@ -45,7 +45,7 @@ g_matches: [ITEMS_MOST + len(tool.Category)]int // items, or for the title of a 
 g_found: int // matches without those titles
 g_query: ui.Field
 g_tab: Tab
-g_list: ui.List // of the matches
+g_list := ui.List{bright = true} // of the matches
 g_ui: ui.Context
 g_wrong: string // why the last choice did not start
 g_wallpapers: bool
@@ -171,7 +171,7 @@ args_read :: proc "contextless" () {
 
 matches_find :: proc "contextless" () {
 	query := ui.field_text(&g_query)
-	g_list, g_found = {}, 0
+	g_list, g_found = {bright = true}, 0
 	if search() != .None {
 		search_find()
 		return
@@ -343,9 +343,10 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
+	draw.fill(g_ui.surface, g_ui.surface.clip, theme.SURFACE)
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
 	input := draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING)
-	ui.text_input(&g_ui, ui.panel(&g_ui, input, theme.SURFACE), "> ", &g_query)
+	ui.text_input(&g_ui, ui.panel(&g_ui, input), "> ", &g_query)
 	draw.split_top(&area, theme.GAP_OUT)
 	status := ui.status_bar(&g_ui, &area)
 
@@ -367,10 +368,10 @@ view_draw :: proc "contextless" () {
 		if search() != .None {
 			search_draw(row, index)
 		} else if is_header(index) {
-			draw.fill(g_ui.surface, {area.x, row.y, row.x + row.w - area.x, row.h}, theme.BG) // no light under the pointer
+			draw.fill(g_ui.surface, {area.x, row.y, row.x + row.w - area.x, row.h}, theme.SURFACE) // no light under the pointer
 			ui.label(&g_ui, row, tool.category_names[tool.Category(g_matches[index] - HEADER)], theme.ACCENT)
 		} else {
-			item_draw(row, &g_items[g_matches[index]])
+			item_draw(row, &g_items[g_matches[index]], index == g_list.picked)
 		}
 	}
 	tab := status_draw(status)
@@ -383,13 +384,13 @@ view_draw :: proc "contextless" () {
 	}
 }
 
-item_draw :: proc "contextless" (row: draw.Rect, item: ^Item) {
+item_draw :: proc "contextless" (row: draw.Rect, item: ^Item, is_picked: bool) {
 	row := row
 	if item.folder != 0 || g_wallpapers {
 		volume: ui.Phrase
 		ui.phrase_add(&volume, "volume ")
 		ui.phrase_number(&volume, u64(app.g_folders[item.folder].volume))
-		ui.label(&g_ui, draw.split_right(&row, ui.columns(&g_ui, VOLUME_WIDTH)), ui.phrase_text(&volume), theme.MUTED, .Right)
+		ui.label(&g_ui, draw.split_right(&row, ui.columns(&g_ui, VOLUME_WIDTH)), ui.phrase_text(&volume), theme.ON_ACCENT if is_picked else theme.MUTED, .Right)
 	}
 	name := item_name(item)
 	text: [NAME_MOST]u8
@@ -397,11 +398,11 @@ item_draw :: proc "contextless" (row: draw.Rect, item: ^Item) {
 		text[i] = fmt.lower(name[i]) if item.tab == .Apps && !g_wallpapers else name[i]
 	}
 	if item.about != "" {
-		ui.label(&g_ui, draw.split_left(&row, ui.columns(&g_ui, ABOUT_COLUMN)), string(text[:len(name)]))
-		ui.label(&g_ui, row, item.about, theme.MUTED_HI)
+		ui.label(&g_ui, draw.split_left(&row, ui.columns(&g_ui, ABOUT_COLUMN)), string(text[:len(name)]), theme.ON_ACCENT if is_picked else theme.FG)
+		ui.label(&g_ui, row, item.about, theme.ON_ACCENT if is_picked else theme.MUTED_HI)
 		return
 	}
-	ui.label(&g_ui, row, string(text[:len(name)]))
+	ui.label(&g_ui, row, string(text[:len(name)]), theme.ON_ACCENT if is_picked else theme.FG)
 }
 
 // Returns the tab that was clicked, or else the one on show.

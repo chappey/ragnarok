@@ -3,7 +3,9 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
+import "lib:math"
 import "lib:sys"
+import "lib:theme"
 
 // Windows above the tiles of their workspace, each where the user has put it. Services 5.18
 
@@ -239,28 +241,41 @@ floats_cover :: proc "contextless" (below: int, r: Rect) -> bool {
 	return false
 }
 
+// Around something with round corners. It fades with the distance from them.
 shadow_draw :: proc "contextless" (to: draw.Surface, around: Rect) {
+	REACH :: theme.RADIUS_HIGH + SHADOW
+	@(static) keeps: [REACH * REACH]u16 // of 256, by the square of the distance from the middle of the corner
+	if keeps[0] == 0 {
+		for &keep, i in keeps {
+			left := f64(SHADOW) - max(math.sqrt(f64(i)) - theme.RADIUS_HIGH, 0)
+			keep = u16(256 - SHADOW_DARK * left * left / (SHADOW * SHADOW))
+		}
+	}
 	r := draw.intersect(to.clip, draw.inset(around, -SHADOW))
+	inner := draw.inset(around, theme.RADIUS_HIGH)
 	for y in r.y ..< r.y + r.h {
-		down := max(around.y - y, y - around.y - around.h + 1, 0)
+		down := max(inner.y - y, y - inner.y - inner.h + 1, 0)
 		row := to.pixels[y * to.pitch:]
 		for x := r.x; x < r.x + r.w; x += 1 {
-			away := max(around.x - x, x - around.x - around.w + 1, down)
-			if away <= 0 {
-				x = around.x + around.w - 1 // the window is there
+			side := max(inner.x - x, x - inner.x - inner.w + 1, 0)
+			if side < theme.RADIUS_HIGH && down == 0 || side == 0 && down < theme.RADIUS_HIGH {
+				x = max(inner.x + inner.w - 1, x) // it hides that itself
 				continue
 			}
-			if away >= SHADOW {
-				continue
+			if away := side * side + down * down; away < len(keeps) {
+				keep, pixel := u32(keeps[away]), row[x]
+				row[x] = (pixel & 0xFF00FF) * keep >> 8 & 0xFF00FF | (pixel & 0x00FF00) * keep >> 8 & 0x00FF00
 			}
-			left := u32(SHADOW - away)
-			keep := 256 - SHADOW_DARK * left * left / (SHADOW * SHADOW)
-			pixel := row[x]
-			row[x] = (pixel & 0xFF00FF) * keep >> 8 & 0xFF00FF | (pixel & 0x00FF00) * keep >> 8 & 0x00FF00
 		}
 	}
 }
 
+// With its shadow, for what we show above the windows.
+card_dirty :: proc "contextless" (r: Rect) {
+	if !draw.is_empty(r) {
+		dirty_add(draw.inset(r, -SHADOW))
+	}
+}
 // The picture of a window, as large as it has drawn it. Empty if what it says of that cannot be.
 window_picture :: proc "contextless" (w: int) -> draw.Surface {
 	t := g_windows[w].shared
