@@ -128,6 +128,27 @@ shelf_flip :: proc "contextless" () {
 	g_view_due = true
 }
 
+// Opens another window, which gets just what this one was given. Security 3.22
+window_new :: proc "contextless" () {
+	ipc.run_begin({.Launch, .Net} if app.g_net != nil else {.Launch})
+	fits := ipc.run_add("browse") && ipc.run_add(START)
+	if g_bookmarks_file != nil { // or it is only here to show a file
+		for &f in app.g_folders[:app.g_folder_count] {
+			fits &&= ipc.run_give(&f.files, "", folder = &f == g_saves)
+		}
+	}
+	if !fits {
+		note_set("There is no room for all that another window needs")
+		return
+	}
+	ipc.run_end()
+	#partial switch error := ipc.request(.Run); error {
+	case .None:
+	case .Refused: note_set("Another window needs browse to be opened with Super+R")
+	case:          note_set("There is no other window: ", ipc.fs_error_text(error))
+	}
+}
+
 // Whether that page is what the user opened this program for, and so gets no bookmarks.
 local_is_asked :: proc "contextless" () -> bool {
 	return g_local != nil && g_bookmarks_file == nil

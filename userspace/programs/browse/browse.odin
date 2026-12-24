@@ -96,6 +96,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		bar_type(inside = true)
 	} else if entry() == nil {
 		blank_show()
+	} else if is_start() { // another window has opened this one
+		bar_type(inside = true)
 	}
 	for {
 		idle := true

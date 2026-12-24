@@ -57,7 +57,11 @@ everywhere_key :: proc "contextless" (key: keys.Key, repeats: bool) -> bool {
 			reload(whole = true)
 		}
 
-	// Tabs
+	// Windows and tabs
+	case keys.CONTROL | 'n':
+		if !repeats {
+			window_new()
+		}
 	case keys.CONTROL | 't':
 		if _, ok := tab_new(); ok {
 			bar_type(inside = true)

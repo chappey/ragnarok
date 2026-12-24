@@ -66,6 +66,7 @@ g_keys_table := [?][2]string {
 	{"f  F", "Follow a link, here or in a tab"},
 	{"Ctrl+click", "Open a link behind this tab"},
 	{"Ctrl+T  Ctrl+W", "Open or close a tab"},
+	{"Ctrl+N", "Another window"},
 	{"Ctrl+Shift+T", "Open the last closed tab again"},
 	{"Ctrl+Tab", "The next tab, or with Shift back"},
 	{"Ctrl+1  Ctrl+9", "The first tab, up to 8, or the end"},
