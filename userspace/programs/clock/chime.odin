@@ -15,8 +15,9 @@ g_chime: [CHIME_FRAMES]ipc.Frame
 g_chime_made: bool
 g_chime_at: int // frames written since it began
 
-chime_start :: proc "contextless" () {
-	g_chime_at = 0
+// `rang` is whether it does already, for another timer.
+chime_start :: proc "contextless" (rang: bool) {
+	g_chime_at = g_chime_at % CHIME_FRAMES if rang else 0 // it goes on, and for a whole minute from here
 	if app.g_sound != nil && !g_chime_made {
 		g_chime_made = true
 		for hz, i in ([3]f64{783.99, 987.77, 1174.66}) { // G5, B5, D6

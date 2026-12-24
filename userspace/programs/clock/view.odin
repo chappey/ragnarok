@@ -18,9 +18,10 @@ months := [12]string{
 }
 SHORT :: 3 // letters of these
 
-CARD_COLUMNS  :: 25 // our choice: the least that a city needs, with its border
-CARDS_MOST    :: 4 // our choice: in a row
 TABLE_COLUMNS :: 64 // our choice: laps are hard to read if they are wider
+TIMERS_WIDE   :: 76 // our choice: columns from which on the timers stand beside the one on show
+TIMERS_COLUMNS :: 28
+TIMERS_LINES  :: 24 // lines from which on they stand below it in a narrower window
 
 g_large, g_small: Digits
 
@@ -36,163 +37,32 @@ view_draw :: proc "contextless" () -> (action: Action) {
 	head := draw.split_top(&area, ui.line_height(c) + theme.GAP_IN)
 	draw.split_top(&area, theme.GAP_OUT)
 	foot := ui.status_bar(c, &area)
+	narrow := head.w < ui.columns(c, 33) // that all three take
 	for name, tab in tab_names {
-		r := draw.split_left(&head, ui.columns(c, len(name) + 4))
+		name := "Watch" if narrow && tab == .Stopwatch else name
+		r := draw.split_left(&head, ui.columns(c, len(name) + (2 if narrow else 4)))
 		if ui.button(c, r, name, on = tab == g_tab) {
 			action = Action(int(Action.World) + int(tab))
 		}
-		if tab == .Stopwatch && g_stopwatch.runs || tab == .Timer && g_timer.state == .Running { // a dot: it goes on
+		runs := tab == .Stopwatch && g_stopwatch.runs
+		if tab == .Timer {
+			for t in timers_now() {
+				runs |= t.state == .Running
+			}
+		}
+		if runs { // a dot: it goes on
 			side := theme.GAP_OUT - 2
-			place := draw.Rect{r.x + r.w - c.text.width - side / 2, r.y + (r.h - side) / 2, side, side}
+			place := draw.Rect{r.x + r.w - (side + 2 if narrow else c.text.width + side / 2), r.y + (r.h - side) / 2, side, side}
 			draw.rounded_rect(c.surface, place, side / 2, theme.ON_ACCENT if tab == g_tab else theme.ACCENT)
 		}
 	}
 	chosen: Action
 	switch g_tab {
-	case .World:     world_draw(c, area, foot)
+	case .World:     chosen = world_draw(c, area, head, foot)
 	case .Stopwatch: chosen = stopwatch_draw(c, area, foot)
 	case .Timer:     chosen = timer_draw(c, area, foot)
 	}
 	return chosen if chosen != .None else action
-}
-
-// -- World clocks --
-
-world_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) {
-	area, line := area, ui.line_height(c)
-	unix, here := ipc.now_unix(), int(ipc.window_preferences().utc_offset_min)
-	d := time.date_with_offset(unix, here)
-	alone := area.h < 7 * line // no room for others
-	r := ui.panel(c, draw.split_top(&area, area.h if alone else area.h * 3 / 10))
-	draw.split_top(&area, theme.GAP_OUT)
-	about: ui.Phrase
-	short := r.w < ui.columns(c, 46)
-	date_add(&about, d, short)
-	if !short {
-		ui.phrase_add(&about, " ")
-		ui.phrase_number(&about, u64(d[0]))
-	}
-	ui.phrase_add(&about, "   UTC")
-	offset_add(&about, here)
-	ui.label(c, draw.split_bottom(&r, line), ui.phrase_text(&about), theme.MUTED_HI, .Center)
-	draw.split_bottom(&r, theme.GAP_IN)
-	clock: ui.Phrase
-	clock_add(&clock, d, seconds = true)
-	time_draw(c, &g_large, r, ui.phrase_text(&clock), half_of_day(d), theme.FG_HI)
-	if alone {
-		hints_draw(c, foot, "Tab next view", "q quit")
-		return
-	}
-
-	// All of them, or a list to scroll if they do not fit.
-	columns := clamp(area.w / (ui.columns(c, CARD_COLUMNS) + theme.GAP_OUT), 1, CARDS_MOST)
-	rows := (len(cities) + columns - 1) / columns
-	size := [2]int{(area.w + theme.GAP_OUT) / columns, (area.h + theme.GAP_OUT) / rows} // with the gap
-	if size.y < 2 * line + 2 * theme.PADDING + theme.GAP_OUT || columns == 1 {
-		list_draw(c, area, unix, here)
-		hints_draw(c, foot, "Tab next view", "j k scroll", "q quit")
-		return
-	}
-	for city, i in cities {
-		at := [2]int{i % columns, i / columns} * size
-		card_draw(c, {area.x + at.x, area.y + at.y, size.x - theme.GAP_OUT, size.y - theme.GAP_OUT}, city, unix, here)
-	}
-	hints_draw(c, foot, "Tab next view", "q quit")
-}
-
-// The digits stand below the name if there is room for that, and otherwise beside it.
-card_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, city: City, unix: i64, here: int) {
-	line, offset := ui.line_height(c), city_offset(city, unix)
-	d := time.date_with_offset(unix, offset)
-	date, clock, zone: ui.Phrase
-	date_add(&date, d, short = true)
-	clock_add(&clock, d)
-	ui.phrase_add(&zone, "UTC")
-	offset_add(&zone, offset)
-	later := day_text(unix, offset, here)
-
-	r := ui.panel(c, place, theme.SURFACE)
-	stacked := r.h >= 4 * line
-	side := draw.split_left(&r, ui.columns(c, len("Los Angeles") + 1)) if !stacked else {}
-	top := draw.split_top(&r, line) if stacked else draw.split_top(&side, side.h / 2)
-	bottom := draw.split_bottom(&r, line) if stacked else side
-	if stacked && city.name != "UTC" {
-		ui.label(c, top, ui.phrase_text(&zone), theme.MUTED_HI, .Right)
-	}
-	ui.label(c, top, city.name, theme.FG_HI)
-	if stacked {
-		ui.label(c, bottom, later, theme.ACCENT, .Right)
-		ui.label(c, bottom, ui.phrase_text(&date), theme.MUTED_HI)
-		r = {r.x, r.y + theme.GAP_IN, r.w, r.h - 2 * theme.GAP_IN}
-	} else {
-		ui.label_next(c, &bottom, ui.phrase_text(&zone)[len("UTC"):], theme.MUTED_HI)
-		draw.split_left(&bottom, c.text.width)
-		ui.label(c, bottom, later, theme.ACCENT)
-	}
-	time_draw(c, &g_small, r, ui.phrase_text(&clock), half_of_day(d), theme.FG_HI)
-}
-
-list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, unix: i64, here: int) {
-	rows, _ := ui.list(c, ui.panel(c, area), &g_cities)
-	for place, i in ui.list_row(&rows) {
-		r, offset := place, city_offset(cities[i], unix)
-		d := time.date_with_offset(unix, offset)
-		clock, zone: ui.Phrase
-		clock_add(&clock, d)
-		ui.phrase_add(&clock, half_of_day(d))
-		offset_add(&zone, offset)
-		wide := ui.columns(c, len("11:10") + len(half_of_day(d)) + 2)
-		ui.label(c, draw.split_right(&r, wide), ui.phrase_text(&clock), theme.FG_HI, .Right)
-		ui.label(c, draw.split_right(&r, ui.columns(c, 5)), day_text(unix, offset, here), theme.ACCENT, .Right)
-		if r.w >= ui.columns(c, len("Los Angeles") + 8) {
-			ui.label(c, draw.split_right(&r, ui.columns(c, 8)), ui.phrase_text(&zone), theme.MUTED_HI, .Right)
-		}
-		ui.label(c, r, cities[i].name)
-	}
-}
-
-// "14:05", or "2:05" for clocks of 12 hours, which half_of_day belongs to
-clock_add :: proc "contextless" (p: ^ui.Phrase, d: [6]u32, seconds := false) {
-	if ipc.window_preferences().hour_24 {
-		ui.phrase_number(p, u64(d[3]), 2)
-	} else {
-		ui.phrase_number(p, u64((d[3] + 11) % 12 + 1))
-	}
-	ui.phrase_add(p, ":")
-	ui.phrase_number(p, u64(d[4]), 2)
-	if seconds {
-		ui.phrase_add(p, ":")
-		ui.phrase_number(p, u64(d[5]), 2)
-	}
-}
-
-half_of_day :: proc "contextless" (d: [6]u32) -> string {
-	if ipc.window_preferences().hour_24 {
-		return ""
-	}
-	return " AM" if d[3] < 12 else " PM"
-}
-
-date_add :: proc "contextless" (p: ^ui.Phrase, d: [6]u32, short: bool) {
-	day, month := weekdays[time.weekday(d[0], d[1], d[2])], months[d[1] - 1]
-	ui.phrase_add(p, day[:SHORT] if short else day, " ")
-	ui.phrase_number(p, u64(d[2]))
-	ui.phrase_add(p, " ", month[:SHORT] if short else month)
-}
-
-offset_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int) {
-	ui.phrase_add(p, "-" if offset_min < 0 else "+")
-	ui.phrase_number(p, u64(abs(offset_min) / 60), 2)
-	ui.phrase_add(p, ":")
-	ui.phrase_number(p, u64(abs(offset_min) % 60), 2)
-}
-
-day_text :: proc "contextless" (unix: i64, there, here: int) -> string {
-	switch day_difference(unix, there, here) {
-	case 1:  return "+1 d"
-	case -1: return "-1 d"
-	}
-	return ""
 }
 
 // -- Stopwatch --
@@ -283,10 +153,33 @@ seconds_add :: proc "contextless" (p: ^ui.Phrase, seconds: u64) {
 // -- Timer --
 
 timer_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) -> (action: Action) {
-	area, t := area, &g_timer
+	area, t, line := area, timer_now(), ui.line_height(c)
+	if g_typing != .None {
+		r := foot
+		ui.text_input(c, r, "New timer: " if g_typing == .New else "Name and time: ", &g_typed)
+	}
+	if g_timer_list.count > 1 {
+		side: draw.Rect
+		if area.w >= ui.columns(c, TIMERS_WIDE) {
+			side = draw.split_right(&area, ui.columns(c, TIMERS_COLUMNS))
+			draw.split_right(&area, theme.GAP_OUT)
+		} else if area.h >= TIMERS_LINES * line {
+			side = draw.split_bottom(&area, min(g_timer_list.count, 5) * line + 2 * theme.PADDING)
+			draw.split_bottom(&area, theme.GAP_OUT)
+		}
+		if side.h > 0 {
+			picked := g_timer_list.picked
+			timers_draw(c, ui.panel(c, side))
+			if g_timer_list.picked != picked { // the rest of the picture is about that one
+				t = timer_now()
+				g_typing = .None if g_typing == .Change else g_typing
+			}
+		}
+	}
 	runs := t.state == .Running
-	rows := [3][]Button {
+	rows := [4][]Button {
 		{{"Pause" if runs else "Start", "Space", .Toggle, runs}, {"Reset", "r", .Reset, false}},
+		{{"New", "n", .New, false}, {"Change", "e", .Change, false}, {"Delete", "d", .Delete, false}},
 		{
 			{"-1 min", "j", .Minute_Less, false},
 			{"-10 s", "h", .Seconds_Less, false},
@@ -294,42 +187,111 @@ timer_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect) -> (act
 			{"+1 min", "k", .Minute_More, false},
 		},
 		{
-			{"5 min", "1", .Preset_1, t.total_us == presets_us[0]},
-			{"15 min", "2", .Preset_2, t.total_us == presets_us[1]},
-			{"25 min", "3", .Preset_3, t.total_us == presets_us[2]},
+			{"5 min", "1", .Preset_1, !t.pomodoro && t.total_us == presets_us[0]},
+			{"15 min", "2", .Preset_2, !t.pomodoro && t.total_us == presets_us[1]},
+			{"25 min", "3", .Preset_3, !t.pomodoro && t.total_us == presets_us[2]},
+			{"Pomodoro", "p", .Pomodoro, t.pomodoro},
 		},
 	}
 	for row in rows {
+		if area.h < 7 * line { // the time matters most, and every button has a key
+			break
+		}
 		if chosen := buttons_draw(c, &area, row); chosen != .None {
 			action = chosen
 		}
 	}
-	hints_draw(c, foot, "Tab next view", "q quit")
+	if g_message != "" && g_typing == .None {
+		ui.label(c, foot, g_message, theme.ERR)
+	} else if g_typing == .None {
+		hints_draw(c, foot, "Space start", "n new", "p Pomodoro", "[ ] others" if g_timer_list.count > 1 else "", "Tab next view", "q quit")
+	}
 
 	rings := t.state == .Ringing
 	lit := rings && (g_now_us - min(t.end_us, g_now_us)) / BLINK_US % 2 == 0
 	color := theme.ON_ACCENT if lit else theme.ACCENT if rings else theme.FG_HI
 	r := ui.panel(c, area, theme.ACCENT if lit else theme.BG, theme.ACCENT if rings else theme.BORDER)
 	rest := timer_rest(t, g_now_us)
-	bar := draw.split_bottom(&r, theme.GAP_OUT)
-	draw.split_bottom(&r, theme.GAP_OUT)
-	ui.meter(c, bar, t.total_us - min(rest, t.total_us), t.total_us, theme.ON_ACCENT if lit else theme.ACCENT)
+	title: ui.Phrase
+	title_add(&title, t)
+	has_title := (t.name_count > 0 || g_timer_list.count > 1) && r.h >= 5 * line
+	if has_title {
+		ui.label(c, ui.line_take(c, &r), ui.phrase_text(&title), color if rings else theme.FG_HI, .Center)
+	}
+	if g_typing != .None && g_message != "" && r.h >= 3 * line {
+		ui.label(c, draw.split_bottom(&r, line), g_message, theme.ERR, .Center)
+	}
+	if r.h >= 4 * line {
+		bar := draw.split_bottom(&r, theme.GAP_OUT)
+		draw.split_bottom(&r, theme.GAP_OUT)
+		ui.meter(c, bar, t.total_us - min(rest, t.total_us), t.total_us, theme.ON_ACCENT if lit else timer_color(t))
+	}
 
 	about: ui.Phrase
 	switch t.state {
 	case .Ready:   ui.phrase_add(&about, "Ready" if app.g_sound != nil else "Ready, but no sound card")
 	case .Running: moment_add(&about, "Rings at ", ipc.now_unix() + i64(seconds_left(rest)))
 	case .Paused:  ui.phrase_add(&about, "Paused")
-	case .Ringing: ui.phrase_add(&about, "Time is up. Any key stops it")
-	case .Over:    moment_add(&about, "Time was up at ", g_rung_unix)
+	case .Ringing:
+		switch {
+		case !t.pomodoro: ui.phrase_add(&about, "Time is up. Any key stops it")
+		case t.is_break:  ui.phrase_add(&about, "Any key goes on with work")
+		case:             ui.phrase_add(&about, "Any key begins the break")
+		}
+	case .Over:    moment_add(&about, "Time was up at ", g_rung_unix[g_timer_list.picked])
+	}
+	if !has_title && t.name_count > 0 && r.h < 5 * line && t.state != .Ringing { // no room for both
+		about = title
 	}
 	about_color := color if rings else theme.WARN if t.state == .Over else theme.MUTED_HI
-	ui.label(c, draw.split_bottom(&r, ui.line_height(c)), ui.phrase_text(&about), about_color, .Center)
+	ui.label(c, draw.split_bottom(&r, line), ui.phrase_text(&about), about_color, .Center)
 	draw.split_bottom(&r, theme.GAP_IN)
 	left: ui.Phrase
 	seconds_add(&left, seconds_left(rest))
 	time_draw(c, &g_large, r, ui.phrase_text(&left), "", color)
 	return
+}
+
+// All of them, each with what is left.
+timers_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
+	rows, _ := ui.list(c, area, &g_timer_list)
+	for place, i in ui.list_row(&rows) {
+		r, t := place, &g_timers[i]
+		rest := timer_rest(t, g_now_us)
+		ring := draw.split_left(&r, c.text.height)
+		rest_draw(c, {ring.x, ring.y + (ring.h - ring.w) / 2, ring.w, ring.w}, f64(rest) / f64(max(t.total_us, 1)), timer_color(t))
+		draw.split_left(&r, theme.GAP_IN)
+		left, title: ui.Phrase
+		seconds_add(&left, seconds_left(rest))
+		text := ui.phrase_text(&left)
+		ui.label(c, draw.split_right(&r, ui.columns(c, len(text) + 1)), text, timer_color(t) if t.state != .Ready else theme.MUTED_HI, .Right)
+		title_add(&title, t)
+		ui.label(c, r, ui.phrase_text(&title), theme.FG_HI if i == g_timer_list.picked else theme.FG)
+	}
+}
+
+// Embers while it runs, ice while it stands still, and fire once it is over
+timer_color :: proc "contextless" (t: ^Timer) -> u32 {
+	switch t.state {
+	case .Ready:           return theme.ACCENT
+	case .Running:         return theme.OK if t.is_break else theme.WARN
+	case .Paused:          return theme.CODE_NUMBER
+	case .Ringing, .Over:
+	}
+	return theme.ERR
+}
+
+title_add :: proc "contextless" (p: ^ui.Phrase, t: ^Timer) {
+	if t.name_count == 0 {
+		ui.phrase_add(p, "Timer of ")
+		seconds_add(p, t.total_us / SECOND)
+		return
+	}
+	ui.phrase_add(p, timer_name(t))
+	if t.pomodoro {
+		ui.phrase_add(p, ": break " if t.is_break else ": work ")
+		ui.phrase_number(p, u64(t.round))
+	}
 }
 
 moment_add :: proc "contextless" (p: ^ui.Phrase, before: string, unix: i64) {

@@ -114,7 +114,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `chess` | Chess against the computer or for two at one machine | FIDE Laws of Chess |
 | `calendar` | Calendar with events in a text file | |
 | `calc` | Calculator with units, a mode for programmers, and graphs | NIST SP 811, Handbook 44 (units) |
-| `clock` | World clocks, stopwatch, timer | IANA tz database (rules of today) |
+| `clock` | World clocks, stopwatch, timers | IANA tz database (rules of today) |
 | `notes` | Notes and tasks in plain text files | CommonMark, GitHub Flavored Markdown (tasks) |
 | `guide` | The raven in the corner: a tour of the desktop, and tips for the program in use | |
 | `glyphs` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |

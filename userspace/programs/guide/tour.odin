@@ -218,10 +218,12 @@ g_tips := [?]Tips {
 		5 = {"t", "today"},
 	}},
 	{"clock", {
-		0 = {"w, s, t", "the world, a stopwatch, or a timer"},
+		0 = {"Tab", "the world, a stopwatch, or timers"},
 		1 = {"Space", "start, or pause"},
-		2 = {"l, r", "take a lap, or begin anew"},
-		3 = {"1 to 3", "a timer of 5, 15, or 25 minutes"},
+		2 = {"n", "a new timer, such as Tea 4"},
+		3 = {"p", "25 minutes of work, 5 of rest"},
+		4 = {"l, r", "take a lap, or begin anew"},
+		5 = {"c", "choose the cities"},
 	}},
 	{"maps", {
 		0 = {"h j k l", "move. With Shift, further"},
