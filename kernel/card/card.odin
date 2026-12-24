@@ -32,4 +32,56 @@ Card :: struct {
 
 	// Before looking for slots: hears the card out, so that it interrupts again. Or nil.
 	hear:    proc "contextless" (),
+
+	radio:   ^Radio, // or nil: the card has a cable
+}
+
+RADIO_FRAME_BYTES_MOST :: SLOT_BYTES - HEADER_BYTES // which are frames of 802.11, not of Ethernet
+
+Radio_State :: enum u32 {
+	None,
+	Waiting, // for its firmware
+	Starting,
+	Ready,
+	Blocked, // by a switch of the machine
+	Failed,
+}
+
+Radio_Op :: enum u32 {
+	None,
+	Scan, // listen on every channel. scans rises at the end
+	Join, // go to a channel and listen to one access point there
+	Associated, // it has taken us in, as number id
+	Leave,
+}
+
+Radio_Request :: struct {
+	op:             Radio_Op,
+	bssid:          [6]u8,
+	channel:        u8,
+	dtim:           u8, // beacons
+	interval:       u16, // from one beacon to the next, in units of 1024 us
+	rates:          u16, // bit 0 is 1 Mbit/s, bit 11 54, in the order of 802.11b and then of 802.11g
+	rates_basic:    u16,
+	id:             u16,
+	short_preamble: bool,
+	short_slot:     bool,
+}
+
+// What a card without a cable has beyond the others. Whoever uses it speaks 802.11 itself.
+Radio :: struct {
+	state:         Radio_State,
+	mac:           [6]u8, // once it is ready
+	starts:        u32, // how often it became ready. It knows nothing of what was asked before
+	scans:         u32, // how many have ended
+	losses:        u32, // how often the access point fell silent
+	heard:         [SLOTS]Heard, // of the frame in each slot
+	firmware_most: int, // bytes that its file may have
+	firmware_take: proc "contextless" (file: []u8) -> bool, // which stays where it is
+	ask:           proc "contextless" (r: ^Radio_Request) -> bool,
+}
+
+Heard :: struct {
+	channel: u8,
+	signal:  i8, // dBm
 }

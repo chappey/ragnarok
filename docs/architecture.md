@@ -14,9 +14,9 @@ Three working rules guide the kernel right now:
 2. **Write to standards where standards exist.** NVMe, xHCI, HD Audio, UEFI, ACPI, and PCI Express cover real classes of hardware instead of one vendor's quirks. Specs are not enough on their own (real silicon routinely violates or stretches its own specs), only the sensible starting point.
 3. **No external dependencies in the kernel.** The kernel imports `base:runtime` and `base:intrinsics` and nothing else. The host harness in `meta/` is an ordinary host program and uses Odin's `core:` library freely.
 
-**The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the only network driver is `virtio_net`. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
+**The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the drivers for a real wireless card and for the network chip of real laptops have never met one. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
 
-**Out of scope for now:** POSIX compatibility, a built-in scripting language, multi-user accounts, BIOS boot, 32-bit code, GPU 3D acceleration, and Wi-Fi (the last two require huge drivers and vendor firmware blobs we are not taking on).
+**Out of scope for now:** POSIX compatibility, a built-in scripting language, multi-user accounts, BIOS boot, 32-bit code, and GPU 3D acceleration (a huge driver, with vendor firmware blobs).
 
 ## Today
 
@@ -32,7 +32,7 @@ Three working rules guide the kernel right now:
 | Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; COM1 serial |
 | Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
-| Network | `virtio_net` frames handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3); outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
+| Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3); outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
 | Programs | Isolated Ring 3 tasks loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
@@ -82,6 +82,7 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `card` | What a network card driver offers | |
 | `virtio_net` | Virtio network card driver | Virtio 1.2 |
 | `e1000e` | Intel gigabit network cards | 82574 and I217 datasheets |
+| `iwm` | Intel wireless cards, with firmware that `meta` packs and never has in the repository | OpenBSD's `iwm` (no datasheet), IEEE 802.11-2020 |
 | `virtio_console` | Virtio console channel to the host | Virtio 1.2 |
 | `virtio_gpu` | Virtio 2D display and cursor driver | Virtio 1.2 |
 | `display` | Framebuffer console for panics, screen handover, and clock | |

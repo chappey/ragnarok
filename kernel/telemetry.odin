@@ -67,7 +67,7 @@ telemetry_fill :: proc "contextless" () {
 	}
 	t.screen = g_system.screen
 	t.screen_by = name_of("virtio-gpu" if !t.screen.direct else "framebuffer")
-	t.card = {is_there = g_card != nil, mac = g_card_driver.mac}
+	t.card = {is_there = g_card != nil, is_radio = g_card != nil && g_card.is_radio, mac = g_card.mac if g_card != nil else {}}
 	t.card.is_linked = t.card.is_there && (g_card_driver.link == nil || b32(g_card_driver.link^))
 	for &row, i in t.ports {
 		row = {}

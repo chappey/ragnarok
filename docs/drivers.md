@@ -100,7 +100,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 11 Network Card
 
-- **11.1 Scope:** `card` defines what a network card driver offers. `virtio_net` drives the first virtio NIC, and `e1000e` the first Intel gigabit one if there is none (11.5), moving raw Ethernet frames with zero protocol parsing and no offload features enabled beyond reading the MAC address and using IOMMU-mapped DMA (12).
+- **11.1 Scope:** `card` defines what a network card driver offers. `virtio_net` drives the first virtio NIC, and `e1000e` the first Intel gigabit one if there is none (11.5), and `iwm` a wireless one (16), moving raw Ethernet frames with zero protocol parsing and no offload features enabled beyond reading the MAC address and using IOMMU-mapped DMA (12).
 - **11.2 Zero-copy frames:** 64 RX and 64 TX frame buffers live in memory shared with the userspace `net` service (Services 4); the NIC DMAs directly into/out of them. Virtqueues themselves stay private in kernel memory so `net` cannot redirect DMA.
 - **11.3 Untrusted ring counters:** Two slot rings connect kernel and `net`. The kernel maintains private shadow counters and slot ownership; user-written counters are validated against shadow bounds, and frame lengths are checked against valid Ethernet bounds.
 - **11.4 Threading:** One kernel thread services both RX and TX; NIC interrupts and `net` both raise its single wake event.
@@ -137,3 +137,13 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **15.2 Start:** In a thread of its own, so a device that does not respond delays nothing. Every byte has 50 ms. Neither the controller nor the devices are reset, as that takes up to a second and gains nothing over setting their defaults.
 - **15.3 Scan codes:** The controller translates to set 1, and one that cannot leaves the keyboard at set 2. Both become HID usage codes (3.1). Repeats of a held key are dropped, as the window manager makes its own.
 - **15.4 Pointing device:** Packets of three bytes, or four with a wheel. A byte that cannot begin a packet is dropped, and so is an unfinished packet after 100 ms, so that one lost byte does not turn all later ones into nonsense. *(Trade-off: a touchpad works as a mouse, without gestures, as those need the protocol of each maker.)*
+
+## 16 Wireless Card: `iwm`
+
+- **16.1 Which:** Intel's Wireless-AC 8260 and 8265. Intel publishes no datasheet for them, so the registers and messages follow OpenBSD's driver, which has a free license. *(Trade-off: where that one does something without a reason, so do we.)* The driver has only been written and not run on a card yet, as nothing emulates one; everything above it was tried with another driver in its place that carries the same frames.
+- **16.2 Firmware:** The card does nothing without a file from Intel, which is not ours to pass on (Services 71.3). `init` checks it against the signed list like a program, and copies it into a region that the kernel gave it for that. The kernel reads it as untrusted anyway: every part has to fit into it and into the card. The region stays, as the card is started again with it if it stops. The 8260 needs another file than the 8265, given to `meta` with `--firmware=`, under the same name on the disk.
+- **16.3 Start and messages:** The firmware runs twice: once to measure the radio, and then for good with what that found. Commands and frames go through two queues, answers and frames come back through one, and the card can only write to memory that was allowed for it (12). A card that does not answer for 5 seconds is started again, and after 5 failures left alone.
+- **16.4 What crosses to `net`:** Frames of 802.11 as they are, with their channel and strength, and four requests: scan, join, associated, leave. Joining, keys, and encryption are Ring 3's work (Services 74). The kernel sees no passphrase and no key.
+- **16.5 Rates:** Those of 802.11a and g. It takes a slower one after frames that were not acknowledged, and tries a faster one again after many that were.
+- **16.6 One card at a time:** At the start a cable has 4 seconds to be found, and if there is none the radio is used until the machine starts again. *(Trade-off: a cable that is plugged in later does nothing, but `net` never has two networks to choose from.)*
+- **16.7 Left out:** 802.11n and ac, encryption by the card, scanning by asking (so hidden networks are not found), Bluetooth, and saving power beyond what the firmware does by itself. Other cards.

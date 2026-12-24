@@ -9,6 +9,7 @@ import "kernel:card"
 import "kernel:display"
 import "kernel:e1000e"
 import "kernel:input"
+import "kernel:iwm"
 import "kernel:log"
 import "kernel:memory"
 import "kernel:task"
@@ -78,6 +79,10 @@ hardware_run :: proc "contextless" () -> ! {
 	if shared := card_start(); shared != nil {
 		s.net = interface(init, shared, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
 	}
+	if g_card_firmware != 0 {
+		s.firmware = auto_cast task.grant(init, memory.region_open(g_card_firmware, g_card_firmware_pages), {.Read, .Write})
+		s.firmware_pages = g_card_firmware_pages
+	}
 	if ring := audio.ring(); ring != nil {
 		s.audio = interface(init, ring, size_of(ipc.Audio_Ring), &audio.g_writable, &audio.g_queued)
 	}
@@ -137,6 +142,11 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	case .None:
 	case .Reboot: arch.reboot()
 	case .Halt:   acpi.poweroff()
+	case .Firmware:
+		bytes := u64(intrinsics.volatile_load(&s.firmware_bytes))
+		if g_card_firmware != 0 && bytes <= g_card_firmware_pages * memory.PAGE_SIZE {
+			s.ok = b32(g_card_radio.radio.firmware_take(([^]u8)(uintptr(g_card_firmware))[:bytes]))
+		}
 	case .Bind:
 		channel := intrinsics.volatile_load(&s.channel)
 		if channel < ipc.BLOCK_CHANNELS {
@@ -264,6 +274,10 @@ input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 
 g_card:         ^ipc.Net_Card
 g_card_driver:  card.Card
+g_card_radio:   card.Card // if there is one without a cable
+g_card_is_chosen: bool // between that and another
+g_card_firmware: memory.Phys_Addr // where init puts that of the radio, which stays there for each new start; or 0
+g_card_firmware_pages: u64
 g_card_wake:    thread.Event // by the card, or the service
 g_card_arrived: thread.Event // for the service
 
@@ -276,41 +290,116 @@ g_finished:          [ipc.SLOTS]bool // sent, but one before it is not
 card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	n := shared_new(ipc.Net_Card)
 	receive, send := (^card.Slots)(&n.received_data.slots), (^card.Slots)(&n.sent_data.slots)
-	c, ok := virtio_net.open(receive, send, &g_card_wake)
-	if !ok {
-		c, ok = e1000e.open(receive, send, &g_card_wake)
+	wired, radio: bool
+	g_card_driver, wired = virtio_net.open(receive, send, &g_card_wake)
+	if !wired {
+		g_card_driver, wired = e1000e.open(receive, send, &g_card_wake)
 	}
-	if !ok {
+	g_card_radio, radio = iwm.open(receive, send, &g_card_wake)
+	if !wired && !radio {
 		return nil
 	}
-	g_card_driver = c
-	n.mac = c.mac
-	for slot in u32(0) ..< ipc.SLOTS {
-		c.submit(.Receive, slot)
+	if radio {
+		g_card_firmware_pages = memory.pages_of(u64(g_card_radio.radio.firmware_most))
+		g_card_firmware = memory.Phys_Addr(memory.boot_push_pages(int(g_card_firmware_pages)))
 	}
-	c.notify(.Receive)
 	g_card = n
+	if !radio || !wired { // or the thread finds out which it will be
+		card_choose(radio)
+	}
 	thread.start("card", card_run)
 	return n
 }
 
+// Only one of two is used, for as long as the machine runs.
+card_choose :: proc "contextless" (radio: bool) {
+	if radio {
+		g_card_driver = g_card_radio
+	}
+	c := &g_card_driver
+	g_card.is_radio = b32(radio)
+	if !radio {
+		g_card.mac = c.mac
+	}
+	for slot in u32(0) ..< ipc.SLOTS {
+		c.submit(.Receive, slot)
+	}
+	c.notify(.Receive)
+	intrinsics.atomic_store(&g_card.is_ready, b32(!radio))
+	g_card_is_chosen = true
+}
+
 card_run :: proc "contextless" () -> ! {
+	CABLE_US :: 4_000_000 // our choice: a link takes up to three seconds to come up
+	if !g_card_is_chosen {
+		end := arch.tsc_us() + CABLE_US
+		has_cable := g_card_driver.link == nil || g_card_driver.link^
+		for !has_cable && arch.tsc_us() < end {
+			thread.wait(&g_card_wake, arch.tsc_us() + 100_000)
+			if g_card_driver.hear != nil {
+				g_card_driver.hear()
+			}
+			has_cable = g_card_driver.link^
+		}
+		card_choose(!has_cable)
+		thread.raise(&g_card_arrived)
+	}
 	poll_us := g_card_driver.poll_us
 	for {
 		thread.wait(&g_card_wake, arch.tsc_us() + poll_us if poll_us != 0 else 0)
 		if g_card_driver.hear != nil {
 			g_card_driver.hear()
 		}
-		if frames_move(g_card) {
+		news := frames_move(g_card) // first, so that a radio says its last words before it leaves
+		if g_card_driver.radio != nil && radio_tell(g_card, g_card_driver.radio) {
+			news = true
+			frames_move(g_card)
+		}
+		if news {
 			thread.raise(&g_card_arrived)
 		}
 	}
 }
 
+#assert(u32(max(ipc.Radio_State)) == u32(max(card.Radio_State)) && u32(ipc.Radio_State.Ready) == u32(card.Radio_State.Ready))
+#assert(u32(max(ipc.Radio_Op)) == u32(max(card.Radio_Op)) && u32(ipc.Radio_Op.Associated) == u32(card.Radio_Op.Associated))
+#assert(ipc.RADIO_FRAME_BYTES_MOST == card.RADIO_FRAME_BYTES_MOST)
+
+// Does what the service asks of a radio, and says how that is. True if there is news.
+radio_tell :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: bool) {
+	if asked := intrinsics.atomic_load_explicit(&n.asked, .Acquire); asked != n.radio.answered {
+		q := intrinsics.volatile_load(&n.request)
+		request := card.Radio_Request{
+			op             = card.Radio_Op(q.op) if q.op <= max(ipc.Radio_Op) else .None,
+			bssid          = q.bssid,
+			channel        = q.channel,
+			dtim           = q.dtim,
+			interval       = q.interval,
+			rates          = q.rates,
+			rates_basic    = q.rates_basic,
+			id             = q.id,
+			short_preamble = bool(q.short_preamble),
+			short_slot     = bool(q.short_slot),
+		}
+		n.radio.ok = b32(r.ask(&request))
+		intrinsics.atomic_store_explicit(&n.radio.answered, asked, .Release)
+		news = true
+	}
+	state := ipc.Radio_State(intrinsics.atomic_load(&r.state))
+	if n.radio.state != state || n.radio.starts != r.starts || n.radio.scans != r.scans || n.radio.losses != r.losses {
+		news = true
+	}
+	n.mac = r.mac
+	n.radio.starts, n.radio.scans, n.radio.losses = r.starts, r.scans, r.losses
+	intrinsics.atomic_store(&n.radio.state, state)
+	intrinsics.atomic_store(&n.is_ready, b32(r.starts > 0))
+	return
+}
 // Moves what can be moved in both directions. True if there is news for the service.
 frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	MASK :: ipc.SLOTS - 1
 	c := &g_card_driver
+	bytes_most := u32(card.FRAME_BYTES_MOST if c.radio == nil else card.RADIO_FRAME_BYTES_MOST)
 
 	// A count that is not between ours is a lie, and changes nothing.
 	read := intrinsics.atomic_load_explicit(&n.received_read.count, .Acquire)
@@ -324,7 +413,8 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	for {
 		slot, length := c.reap(.Receive) or_break
 		g_card_slots[g_received & MASK] = slot
-		n.received_list[g_received & MASK] = {slot, length}
+		heard := c.radio.heard[slot] if c.radio != nil else {}
+		n.received_list[g_received & MASK] = {slot, length, heard.channel, heard.signal}
 		g_received += 1
 		news = true
 	}
@@ -339,7 +429,7 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 		for _ in 0 ..< more {
 			slot := g_sent & MASK
 			length := intrinsics.volatile_load(&n.sent_lengths[slot])
-			if length >= card.FRAME_BYTES_LEAST && length <= card.FRAME_BYTES_MOST {
+			if length >= card.FRAME_BYTES_LEAST && length <= bytes_most {
 				c.submit(.Send, u32(slot), length)
 			} else {
 				g_finished[slot] = true

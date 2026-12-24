@@ -1,0 +1,349 @@
+#+private
+// What goes to the card and comes from it: commands, frames and messages. Drivers 16.3
+package iwm
+
+import "base:intrinsics"
+import "kernel:arch"
+import "kernel:card"
+import "kernel:log"
+import "kernel:thread"
+
+COMMAND_BYTES_MOST :: PAGE - 8 - 1 // with its head, what 12 bits can say
+
+entry_put :: proc "contextless" (e: ^Entry, pieces: ..[]u8) {
+	e^ = {count = u8(len(pieces))}
+	for p, i in pieces {
+		address := u64(uintptr(raw_data(p)))
+		e.pieces[i] = {u32(address), u16(address >> 32) & 0xF | u16(len(p)) << 4}
+	}
+}
+
+// The scheduler wants to know how long each frame gets, with the checksum and a delimiter, in words.
+length_put :: proc "contextless" (queue, index: int, station: u8, bytes: int) {
+	value := u16(station) << 12 | u16((bytes + 8 + 3) / 4)
+	g.shared.lengths[queue][index] = value
+	if index < LENGTHS - ENTRIES {
+		g.shared.lengths[queue][ENTRIES + index] = value
+	}
+}
+
+// -- Commands: one at a time, and each is answered --
+
+command :: proc "contextless" (code: int, data: []u8) -> (answer: []u8, ok: bool) {
+	if g.is_dead || len(data) > COMMAND_BYTES_MOST {
+		return
+	}
+	index := g.command_at
+	head := Command_Head{code = u8(code), group = u8(code >> 8), index = u8(index), queue = QUEUE_COMMANDS}
+	bytes := &g.shared.command
+	at := size_of(Command_Head)
+	if head.group == 0 {
+		(^Command_Head)(bytes)^ = head
+	} else {
+		(^Command_Head_Wide)(bytes)^ = {head = head, length = u16(len(data))}
+		at = size_of(Command_Head_Wide)
+	}
+	at += copy(bytes[at:], data)
+	entry_put(&g.shared.commands[index], bytes[:at])
+	length_put(QUEUE_COMMANDS, index, 0, 0)
+	g.command_at = (index + 1) % ENTRIES
+	g.is_waiting, g.is_answered, g.has_failed = true, false, false
+	arch.mfence()
+	write(DOORBELL, QUEUE_COMMANDS << 8 | u32(g.command_at))
+
+	ok = wait(&g.is_answered, 1000)
+	g.is_waiting = false
+	if !ok {
+		log.line("WARN", "[iwm] No answer to command ", log.Hex(code))
+		g.is_dead = true
+		return
+	}
+	return g.answer[:g.answer_bytes], !g.has_failed
+}
+
+// For those that need no more than that.
+tell :: proc "contextless" (code: int, data: ^$T) -> bool {
+	_, ok := command(code, ([^]u8)(data)[:size_of(T)])
+	return ok
+}
+
+// For those that say in a number how it went.
+tell_status :: proc "contextless" (code: int, data: ^$T) -> (status: u32, ok: bool) {
+	answer := command(code, ([^]u8)(data)[:size_of(T)]) or_return
+	if len(answer) < 4 {
+		return
+	}
+	return (^u32)(raw_data(answer))^, true
+}
+
+// Looks at what the card has to say until the flag is set.
+wait :: proc "contextless" (flag: ^bool, ms: u64) -> bool {
+	LOOK_US :: 50_000 // our choice: also without an interrupt
+	end := arch.tsc_us() + ms * 1000
+	for {
+		look()
+		now := arch.tsc_us()
+		switch {
+		case flag^:      return true
+		case g.is_dead:  return false
+		case now >= end: return false
+		}
+		thread.wait(g.event, min(end, now + LOOK_US))
+	}
+}
+
+// Takes everything that is there, and lets the card interrupt again. With nothing allowed meanwhile, whatever
+// comes later makes a new message, so none is lost.
+look :: proc "contextless" () {
+	write(INT_MASK, 0)
+	cause, dma := read(INT), read(INT_DMA)
+	if cause == 0xFFFF_FFFF || cause &~ 0xF == 0xA5A5_A5A0 { // it is not there, or without power
+		g.is_dead = true
+		return
+	}
+	if cause != 0 {
+		write(INT, cause | ~g.interrupts)
+	}
+	if dma & INT_DMA_RECEIVED != 0 {
+		write(INT_DMA, INT_DMA_RECEIVED)
+	}
+	if cause & INT_LOADED != 0 {
+		write(INT_DMA, INT_DMA_LOADED)
+		g.is_loaded = true
+	}
+	if cause & (INT_FIRMWARE_ERROR | INT_HARDWARE_ERROR) != 0 && !g.is_dead {
+		log.line("WARN", "[iwm] The firmware" if cause & INT_FIRMWARE_ERROR != 0 else "[iwm] The card", " reports an error")
+		g.is_dead = true
+	}
+	messages_take()
+	write(INT_MASK, g.interrupts)
+}
+
+// -- Messages --
+
+messages_take :: proc "contextless" () {
+	end := int(intrinsics.volatile_load(&g.shared.report.closed)) % ENTRIES
+	if g.receive_at == end {
+		return
+	}
+	for ; g.receive_at != end; g.receive_at = (g.receive_at + 1) % ENTRIES {
+		buffer := &g.shared.received[g.receive_at]
+		buffer_read(buffer[:])
+		(^u32)(buffer)^ = MESSAGE_NONE
+	}
+	arch.mfence()
+	write(RECEIVE_WRITE, u32((end + ENTRIES - 1) % ENTRIES) &~ 7) // the card takes only whole eights
+}
+
+buffer_read :: proc "contextless" (b: []u8) {
+	for at := 0; at + size_of(Message_Head) < len(b); {
+		h := intrinsics.unaligned_load((^Message_Head)(&b[at]))
+		size := int(h.size & MESSAGE_SIZE_MASK)
+		if h.size == MESSAGE_NONE || h.head == {} || size < size_of(Command_Head) || size > len(b) - at - 4 {
+			break
+		}
+		message_take(h, b[at + size_of(Message_Head):][:size - size_of(Command_Head)])
+		at += (4 + size + MESSAGE_ALIGN - 1) &~ (MESSAGE_ALIGN - 1)
+	}
+}
+
+message_take :: proc "contextless" (h: Message_Head, body: []u8) {
+	switch int(h.group) << 8 | int(h.code) {
+	case FRAME_ABOUT:
+		if len(body) >= size_of(Frame_About) {
+			g.about = (^Frame_About)(raw_data(body))^
+		}
+	case FRAME_RECEIVED:
+		frame_received(body)
+	case FRAME_SEND:
+		if h.queue == QUEUE_FRAMES && len(body) >= size_of(Frame_Sent) {
+			frame_sent((^Frame_Sent)(raw_data(body)))
+		}
+	case BEACONS_MISSED:
+		if len(body) >= size_of(Beacons_Missed) {
+			beacons_missed((^Beacons_Missed)(raw_data(body)).count)
+		}
+	case TIME_EVENT_NOTE:
+		if len(body) >= size_of(Time_Event_Note) {
+			n := (^Time_Event_Note)(raw_data(body))
+			if n.unique == g.time_event && n.action & TIME_EVENT_OVER != 0 {
+				g.has_time_event = false
+			}
+		}
+	case HEAT_CRITICAL:
+		COOL_US :: 30_000_000 // our choice
+		log.line("WARN", "[iwm] The card is too hot, and rests for half a minute")
+		g.cool_us = arch.tsc_us() + COOL_US
+		g.is_dead = true
+	case SCAN_ENDED:
+		scan_ended()
+	case ALIVE:
+		if len(body) >= size_of(Alive) {
+			a := (^Alive)(raw_data(body))
+			g.scheduler_base = a.scheduler_base
+			g.is_alive = a.status == ALIVE_OK
+		}
+	case INIT_COMPLETE:
+		g.is_calibrated = true
+	case CALIBRATED:
+		calibration_keep(body)
+	case ERROR:
+		log.line("WARN", "[iwm] The firmware refuses a command: ", log.Hex((^u32)(raw_data(body))^ if len(body) >= 4 else 0))
+	case:
+		if g.is_waiting && h.queue == QUEUE_COMMANDS && int(h.index) == (g.command_at + ENTRIES - 1) % ENTRIES {
+			g.answer_bytes = copy(g.answer[:], body)
+			g.has_failed = h.group & FAILED != 0
+			g.is_answered = true
+		}
+	}
+}
+
+// -- Frames --
+
+Slot_List :: struct { // first in, first out. There is room for all there are
+	slots:          [card.SLOTS]u32,
+	bytes:          [card.SLOTS]u32,
+	pushed, popped: u32,
+}
+
+slot_push :: proc "contextless" (l: ^Slot_List, slot: u32, bytes: u32 = 0) {
+	l.slots[l.pushed % card.SLOTS], l.bytes[l.pushed % card.SLOTS] = slot, bytes
+	l.pushed += 1
+}
+
+slot_pop :: proc "contextless" (l: ^Slot_List) -> (slot, bytes: u32, ok: bool) {
+	if l.pushed == l.popped {
+		return
+	}
+	slot, bytes = l.slots[l.popped % card.SLOTS], l.bytes[l.popped % card.SLOTS]
+	l.popped += 1
+	return slot, bytes, true
+}
+
+submit :: proc "contextless" (direction: card.Direction, slot: u32, bytes: u32 = 0) {
+	switch direction {
+	case .Receive: slot_push(&g.empty, slot)
+	case .Send:    frame_send(slot, int(bytes))
+	}
+}
+
+notify :: proc "contextless" (direction: card.Direction) {
+	if direction == .Send && g.is_joined && !g.is_dead {
+		arch.mfence()
+		write(DOORBELL, QUEUE_FRAMES << 8 | u32(g.frame_at))
+	}
+}
+
+reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32, ok: bool) {
+	return slot_pop(&g.filled if direction == .Receive else &g.sent)
+}
+
+FRAME_HEAD_BYTES :: 24 // of 802.11, with three addresses. IEEE 802.11-2020, 9.2.3
+
+// `body` is a length, the frame and how it was received.
+frame_received :: proc "contextless" (body: []u8) {
+	if len(body) < 4 {
+		return
+	}
+	count := int((^u16)(raw_data(body))^)
+	if count < FRAME_HEAD_BYTES || count > card.RADIO_FRAME_BYTES_MOST || count > len(body) - 8 {
+		return
+	}
+	frame := body[4:][:count]
+	if intrinsics.unaligned_load((^u32)(&body[4 + count])) & RECEIVED_WHOLE != RECEIVED_WHOLE {
+		return
+	}
+	beacon_keep(frame)
+	slot, _, ok := slot_pop(&g.empty)
+	if !ok {
+		return // nobody takes them so fast. It is as if nobody had heard it
+	}
+	copy(g.receive[slot][card.HEADER_BYTES:], frame)
+	// Each antenna says it for itself.
+	strongest := i8(-128)
+	for e in g.about.energy[:3] {
+		if e != 0 && e < 128 {
+			strongest = max(strongest, -i8(e))
+		}
+	}
+	g.radio.heard[slot] = {u8(g.about.channel), strongest}
+	slot_push(&g.filled, slot, u32(count))
+}
+
+// The head of the frame goes with the command, and the rest is sent from where it is.
+frame_send :: proc "contextless" (slot: u32, bytes: int) {
+	if !g.is_joined || g.is_dead || bytes <= FRAME_HEAD_BYTES || bytes > card.RADIO_FRAME_BYTES_MOST {
+		slot_push(&g.sent, slot)
+		return
+	}
+	Head :: struct #packed {
+		using head: Command_Head,
+		about:      Frame_Command,
+		frame:      [FRAME_HEAD_BYTES]u8,
+	}
+	#assert(size_of(Head) <= HEAD_BYTES)
+	FIRST_PIECE :: 16
+	frame := g.send[slot][card.HEADER_BYTES:][:bytes]
+	index := g.frame_at
+	h := (^Head)(&g.shared.heads[index])
+	h^ = {head = {code = FRAME_SEND, index = u8(index), queue = QUEUE_FRAMES}}
+	copy(h.frame[:], frame)
+	is_data := h.frame[0] & 0xC == 0x8 // 9.2.4.1
+	to_group := h.frame[4] & 1 != 0
+	tries := u64(uintptr(&h.about.tries))
+	h.about = {
+		length        = u16(bytes),
+		flags         = FRAME_NO_BLUETOOTH | FRAME_NUMBER_IT,
+		station       = OUR_STATION,
+		life          = 0xFFFF_FFFF,
+		tries_low     = u32(tries),
+		tries_high    = u8(tries >> 32),
+		requests_most = 3,
+		tries_most    = 7,
+	}
+	if !to_group {
+		h.about.flags |= FRAME_WANTS_ACK
+	}
+	if is_data && !to_group {
+		h.about.flags |= FRAME_RATE_TABLE
+	} else {
+		h.about.rate = rate_code(rate_lowest(g.join.rates_basic))
+		h.about.tries_most = 3
+	}
+	if !is_data {
+		h.about.kind = FRAME_KIND_NONE
+		h.about.timeout = 3 if h.frame[0] == 0 else 2 // a request to associate takes longer
+	}
+	start := ([^]u8)(h)
+	entry_put(&g.shared.frames[index], start[:FIRST_PIECE], start[FIRST_PIECE:size_of(Head)], frame[FRAME_HEAD_BYTES:])
+	length_put(QUEUE_FRAMES, index, OUR_STATION, bytes)
+	if g.frame_at == g.frame_done {
+		g.sent_us = arch.tsc_us()
+	}
+	g.frame_slots[index] = u8(slot)
+	g.frame_at = (index + 1) % ENTRIES
+}
+
+frame_sent :: proc "contextless" (s: ^Frame_Sent) {
+	if s.count != 1 {
+		return
+	}
+	is_ok := s.status & 0xFF == 1 || s.status & 0xFF == 2
+	rate_learn(int(s.failures), is_ok)
+	// All before that one are done. One that is not among those we wait for is a mistake of the card.
+	end := int(s.next & 0xFFF) % ENTRIES
+	if (end - g.frame_done + ENTRIES) % ENTRIES > (g.frame_at - g.frame_done + ENTRIES) % ENTRIES {
+		return
+	}
+	for ; g.frame_done != end; g.frame_done = (g.frame_done + 1) % ENTRIES {
+		slot_push(&g.sent, u32(g.frame_slots[g.frame_done]))
+	}
+	g.sent_us = arch.tsc_us()
+}
+
+// The card has stopped, and will not send these any more.
+frames_drop :: proc "contextless" () {
+	for ; g.frame_done != g.frame_at; g.frame_done = (g.frame_done + 1) % ENTRIES {
+		slot_push(&g.sent, u32(g.frame_slots[g.frame_done]))
+	}
+}
