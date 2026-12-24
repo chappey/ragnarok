@@ -136,7 +136,8 @@ telemetry_fill :: proc "contextless" () {
 			}
 		}
 	}
-	t.log_count = u32(log.read(t.log[:]))
+	count, end := log.read(t.log[:])
+	t.log_count, t.log_end = u32(count), end
 	intrinsics.atomic_add(&t.version, 1)
 }
 

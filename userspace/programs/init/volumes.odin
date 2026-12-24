@@ -244,31 +244,74 @@ volume_own :: proc "contextless" () -> int {
 	return -1
 }
 
-LOG_PATH :: "boot.log"
+LOG_PATH       :: "boot.log"
+LOG_PATH_PREV  :: "boot.prev.log" // of the start before
+LOG_BYTES_MOST :: u64(512 * 1024) // our choice: of a file, so that a device that fails all day does not fill the disk
 
-// Writes what the kernel has said to where the settings are, if there is more of it than the last time: a machine
-// without COM1 has no other place that keeps it.
+// Adds what the kernel has said since the last time to a file where the settings are: a machine without COM1 has no
+// other place that keeps it. Services 2.9
 log_save :: proc "contextless" () {
-	@(static) saved: u32
-	count := min(intrinsics.volatile_load(&g_telemetry.log_count), ipc.LOG_BYTES)
-	if count == saved || !g_began {
+	@(static) at: struct {
+		volume, serial: u32, // where the file is
+		began:          bool,
+		end:            u64, // of the log, as far as the file has it
+		size:           u64, // of the file
+	}
+	own := volume_own()
+	if own < 0 || !g_began {
 		return
 	}
-	#assert(ipc.LOG_BYTES <= ipc.FILE_BYTES)
-	for v, i in g_volumes {
-		if v.state != .Ready || !v.writable || v.files.channel == nil {
-			continue
-		}
-		saved = count
-		c := v.files.channel
-		if volume_call(i, .Create, LOG_PATH) == .None {
-			c.offset, c.count = 0, count
-			copy(c.data.bytes[:count], g_telemetry.log[:count])
-			good := volume_call(i, .Write) == .None
-			volume_call(i, .Keep if good else .Forget)
-		}
+	v := &g_volumes[own]
+	c := v.files.channel
+	version := intrinsics.atomic_load(&g_telemetry.version)
+	end, count := g_telemetry.log_end, min(g_telemetry.log_count, ipc.LOG_BYTES)
+	same := at.began && at.volume == v.number && at.serial == v.serial
+	if c == nil || version & 1 != 0 || (same && (end == at.end || at.size >= LOG_BYTES_MOST)) {
 		return
 	}
+	if !same {
+		if volume_call(own, .Open, LOG_PATH) == .None {
+			volume_call(own, .Remove, LOG_PATH_PREV)
+			c.name_count = u32(copy(c.name[:], LOG_PATH_PREV))
+			volume_call(own, .Rename, LOG_PATH)
+		}
+		if volume_call(own, .Create, LOG_PATH) != .None {
+			return
+		}
+		if volume_call(own, .Keep) != .None {
+			return
+		}
+		at = {volume = v.number, serial = v.serial, began = true}
+	}
+	LOST :: "[...]\n"
+	#assert(ipc.LOG_BYTES + len(LOST) <= ipc.FILE_BYTES)
+	fresh := u32(min(end - at.end, u64(count)))
+	used := u32(0)
+	if end - at.end > u64(count) { // more than the kernel keeps
+		used = u32(copy(c.data.bytes[:], LOST))
+	}
+	copy(c.data.bytes[used:], g_telemetry.log[count - fresh:count])
+	used += fresh
+	intrinsics.atomic_thread_fence(.Acquire)
+	if intrinsics.atomic_load(&g_telemetry.version) != version { // it was made new meanwhile. The next time, then
+		return
+	}
+	c.offset, c.count = at.size, used
+	switch volume_call(own, .Write_At, LOG_PATH) {
+	case .None:
+		at.end, at.size = end, at.size + u64(used)
+	case .Not_Found: // the user has deleted it, so it begins again
+		if volume_call(own, .Create, LOG_PATH) == .None && volume_call(own, .Keep) == .None {
+			at.size = 0
+		}
+	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy:
+	}
+}
+
+// The last of it, before the machine stops.
+log_finish :: proc "contextless" () {
+	ipc.telemetry_refresh(g_telemetry)
+	log_save()
 }
 
 pages_of :: proc "contextless" (bytes: u64) -> u64 {

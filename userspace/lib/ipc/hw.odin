@@ -315,6 +315,7 @@ Telemetry :: struct #align (4096) {
 	devices:     [DEVICES_MOST]Device_Info,
 	threads:     [THREADS_MOST]Thread_Info,
 	vectors:     [VECTORS_MOST]Vector_Info,
+	log_end:     u64, // bytes of the log ever, of which `log` has the last ones
 	log_count:   u32,
 	log:         [LOG_BYTES]u8, // oldest first
 }

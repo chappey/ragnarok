@@ -58,8 +58,9 @@ line :: proc "contextless" (level: string, parts: ..Part) {
 }
 
 // Copies the newest bytes that fit, oldest first. Lines that arrive meanwhile may garble it.
-read :: proc "contextless" (into: []u8) -> (count: int) {
-	end := g_log_count
+// `end`: how many there were ever.
+read :: proc "contextless" (into: []u8) -> (count: int, end: u64) {
+	end = g_log_count
 	count = int(min(end, LOG_CAP, u64(len(into))))
 	for &c, i in into[:count] {
 		c = g_log_buf[(end - u64(count - i)) % LOG_CAP]

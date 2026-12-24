@@ -21,7 +21,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **2.6 Hang watchdogs:** `init` kills and restarts `wm` if it stops draining input events for several seconds, and kills any filesystem service that fails to answer `init` within 2 minutes.
 - **2.7 Fatal exit:** If `init` exits, the kernel halts the machine.
 - **2.8 Fonts on request:** Every window comes with JetBrains Mono. `ipc.font_request` has `init` hand out that one, or Liberation Sans or Serif, regular or bold, as shared read-only memory, to any program. The four are read from the disk when the first program wants them (0.3 s each in the emulator) and stay in memory from then on, once for all, so they cost nothing until then. A font that cannot be read is not tried again.
-- **2.9 `boot.log`:** For the first minute `init` writes what the kernel has logged to `boot.log` at the top of the first writable volume, whenever there is more, so that a machine without COM1 leaves something to read. Each boot replaces it. A panic is only on the screen: the disk drivers are not to be trusted then.
+- **2.9 `boot.log`:** `init` adds what the kernel logs to `boot.log` at the top of the first writable volume, so that a machine without COM1 leaves something to read. It looks every two seconds in the first minute, every half a minute after that, and once more before the machine stops, and writes only if there is more. The file ends at 512 KiB, and `[...]` stands for what the kernel had already overwritten in its 16 KiB. The one of the boot before is kept as `boot.prev.log`: whoever starts a machine again because it hung finds what it said there. A panic is only on the screen: the disk drivers are not to be trusted then.
 
 ## 3 Filesystems: `fat` and `exfat`
 

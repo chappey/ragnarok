@@ -159,7 +159,7 @@ This is the machine whose devices the drivers of 11.5, 15, and 16 were written f
 4. **The disk inside** is not used: started from USB, the kernel does not touch NVMe disks at all (8.7).
 5. **Wireless:** The machine joins the network by itself. The icon at the top right shows the address when the pointer is over it, and `wifi status` and `net` in a terminal (`Super+Q`) say more. With a cable in at the start, that is used instead (16.6).
 6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot t480.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
-7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black.
+7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black. `1:/boot.prev.log` is of the start before.
 
 ## 18 Power, Temperature, and Batteries
 

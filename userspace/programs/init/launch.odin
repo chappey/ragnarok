@@ -133,12 +133,14 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			return .Refused
 		}
 		update_finish()
+		log_finish()
 		system_call(.Reboot if op == .Reboot else .Halt)
 	case .Update: // Security 3.25
 		if p.kind != .Bridge && p.kind != .Puppet || id > 2 {
 			return .Refused
 		}
 		if id == 2 {
+			log_finish()
 			system_call(.Reboot)
 			return .Broken
 		}

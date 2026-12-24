@@ -20,7 +20,8 @@ import "lib:sys"
 PROGRAMS_MOST :: 40 // our choice
 PAGES_MOST    :: 32 * 1024 // our choice: 128 MiB for any one program
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
-LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is saved
+LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is asked for with every tick, and
+LOG_LATER_US  :: u64(30_000_000) // how often after that
 START_PAGES   :: size_of(ipc.Start) / sys.PAGE_BYTES
 
 Kind :: enum {
@@ -79,7 +80,7 @@ g_screen: ipc.Screen // as the window manager knows it
 program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	s = memory
 	@(static) own: ipc.Start // what the procedures of ipc expect
-	own.wake, own.clock = s.wake, s.clock
+	own.wake, own.clock, own.telemetry_notify = s.wake, s.clock, s.telemetry_notify
 	ipc.start_open(&own)
 	telemetry, no_telemetry := sys.region_map(s.telemetry, {.Read})
 	input, no_input := sys.region_map(s.input.region, {.Read, .Write})
@@ -150,9 +151,11 @@ wait :: proc "contextless" () {
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
 		wm_watch()
-		if now < LOG_US {
-			log_save()
-			sys.event_raise(s.telemetry_notify) // for the next time
+		log_save()
+		@(static) log_us: u64
+		if now < LOG_US || now >= log_us {
+			log_us = now + LOG_LATER_US
+			ipc.telemetry_request() // for the next tick
 		}
 	}
 	for &p, i in g_programs {
