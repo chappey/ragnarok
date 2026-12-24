@@ -37,6 +37,7 @@ Type :: enum u8 {
 	Text,
 	Css,
 	Picture,
+	Font,
 	Other,
 }
 

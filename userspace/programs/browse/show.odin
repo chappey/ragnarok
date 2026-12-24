@@ -78,6 +78,7 @@ page_show :: proc "contextless" () {
 	g_hover.count = 0
 	g_sheet_count = 0
 	pictures_forget()
+	fonts_drop()
 	found_clear()
 	selection_clear()
 	page.load(g_page, page_bytes(e))

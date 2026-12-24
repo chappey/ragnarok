@@ -46,7 +46,7 @@ g_press: struct {
 
 // Our choices: what a program may have (PAGES_MOST of init), and what this one takes for itself and its lists
 MEMORY_BYTES :: 128 << 20
-OWN_BYTES    :: 15 << 20
+OWN_BYTES    :: 20 << 20
 UNPACK_LEAST :: 10 << 20
 
 g_blocks_most, g_pixels_most: int

@@ -122,6 +122,7 @@ sheets_give :: proc "contextless" () {
 				}
 			}
 		}
+		fonts_find()
 		return
 	}
 }
@@ -221,6 +222,8 @@ part_arrived :: proc "contextless" (k: Key) {
 	r := resource_of(k)
 	if sheet_uses(k.index) {
 		page_due(.Looks)
+	} else if font_arrived(k) {
+		return
 	} else if r.state == .Done {
 		picture_decode(r)
 		if k == g_icon_key {

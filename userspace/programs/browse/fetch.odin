@@ -208,7 +208,7 @@ ask :: proc "contextless" (c: ^Connection) {
 	source, has_source := url.parse(came_from)
 	g_field_count = 0
 	field_add("User-Agent: ", AGENT)
-	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
+	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
 	field_add("Accept-Language: en")
 	// Who asked is told to the same server only. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3
 	if has_source && url.same_origin(source, c.from) {
