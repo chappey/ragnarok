@@ -614,13 +614,14 @@ array_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 
 // -- Changing one --
 
-// If all items are there and can change, so that they can be moved at once
+// If all items are there and can change, so that they can be moved at once. `length` is what it was before anything of a
+// script could run, such as the valueOf of an argument or a getter, which can make an array shorter.
 @(private="file")
-is_simple :: proc "contextless" (o: ^Object) -> bool {
+is_simple :: proc "contextless" (o: ^Object, length: int) -> bool {
 	if o.kind != .Array || o.flags & {.Frozen, .Closed} != {} {
 		return false
 	}
-	return (^Array)(o).count == (^Array)(o).length
+	return (^Array)(o).count == (^Array)(o).length && int((^Array)(o).count) == length
 }
 
 // Moves an item from one index to another, or the hole that is there.
@@ -651,7 +652,7 @@ length_set :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> bool {
 @(private="file")
 array_push_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
-	if is_simple(o) {
+	if is_simple(o, length) {
 		for v in args {
 			array_push(vm, (^Array)(o), v) or_return
 		}
@@ -670,7 +671,7 @@ array_pop :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		return UNDEFINED, length_set(vm, o, 0)
 	}
 	result = get_index(vm, object_value(o), length - 1) or_return
-	if is_simple(o) {
+	if is_simple(o, length) {
 		a := (^Array)(o)
 		a.count -= 1
 		a.length -= 1
@@ -687,7 +688,7 @@ array_shift_first :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		return UNDEFINED, length_set(vm, o, 0)
 	}
 	result = get_index(vm, object_value(o), 0) or_return
-	if is_simple(o) {
+	if is_simple(o, length) {
 		return result, array_shift(vm, (^Array)(o), 0, 1, 0)
 	}
 	for i in 1 ..< length {
@@ -710,7 +711,7 @@ array_unshift :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 // Takes `remove` items out at `from` and puts others there.
 @(private="file")
 places_make :: proc "contextless" (vm: ^VM, o: ^Object, length, from, remove: int, items: []Value) -> bool {
-	if is_simple(o) {
+	if is_simple(o, length) {
 		a := (^Array)(o)
 		array_shift(vm, a, from, remove, len(items)) or_return
 		copy(a.items[from:from + len(items)], items)

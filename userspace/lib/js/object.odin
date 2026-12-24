@@ -714,10 +714,14 @@ array_of :: proc "contextless" (vm: ^VM, values: ..Value) -> ^Array {
 	return a
 }
 
-// Takes items out, and puts others in their place, which are holes at first.
+// Takes items out, and puts others in their place, which are holes at first. The caller knows that they are there: if they
+// are not, nothing is moved.
 @(private)
 array_shift :: proc "contextless" (vm: ^VM, a: ^Array, from, remove, insert: int) -> bool {
 	count := int(a.count)
+	if from < 0 || remove < 0 || from + remove > count {
+		return throw_range(vm, "Invalid array length")
+	}
 	array_room(vm, a, count - remove + insert) or_return
 	intrinsics.mem_copy(&a.items[from + insert], &a.items[from + remove], (count - from - remove) * size_of(Value))
 	for i in 0 ..< insert {

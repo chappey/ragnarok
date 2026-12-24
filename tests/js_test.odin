@@ -581,6 +581,21 @@ js_array_like :: proc(t: ^testing.T) { // the methods work on other objects too
 	is(t, "var a = [1]; a[0] = a; a.push(2); a.join()", ",2")
 }
 
+// What a script changes while a method works on it: the length was read before.
+@(test)
+js_array_changed_meanwhile :: proc(t: ^testing.T) {
+	is(t, "var a = [1, 2, 3, 4, 5, 6, 7, 8], r = a.splice(0, {valueOf() { a.length = 1; return 8 }}); r.length + '|' + r + '|' + a.length", "8|1,,,,,,,|0")
+	is(t, "var a = [1, 2, 3, 4], r = a.splice(1, {valueOf() { a.push(5, 6, 7, 8, 9, 10); return 2 }}, 'x'); r + '|' + a", "2,3|1,x,4")
+	is(t, "var a = [1, 2, 3, 4], r = a.splice({valueOf() { a.length = 0; return 1 }}, 2, 'x', 'y', 'z'); r.length + '|' + a.length + '|' + a", "2|5|,x,y,z,")
+	is(t, "var a = [1, 2, 3, 4], r = a.splice(1, {valueOf() { a[9] = 9; delete a[2]; return 2 }}); r.length + '|' + (1 in r) + '|' + a.length + '|' + a", "2|false|2|1,4")
+	is(t, "var a = [1, 2, 3, 4], e; try { a.splice(1, {valueOf() { Object.freeze(a); return 2 }}) } catch (x) { e = x.name } e + a", "TypeError1,2,3,4")
+	is(t, "Object.defineProperty(Array.prototype, 7, {get() { a.length = 0; return 'p' }}); var a = [1]; a.length = 8; a.pop() + a.length", "p7")
+	is(t, "Object.defineProperty(Array.prototype, 0, {get() { a.length = 0; return 'p' }, set() {}}); var a = [, 2]; a.shift() + a.length", "p1")
+	is(t, "Object.defineProperty(Array.prototype, 1, {get() { a.length = 1; return 'p' }}); var a = [1, , 3], r = a.splice(0, 2, 'x'); r + '|' + a.length + a[0]", "1,p|2x")
+	is(t, "var a = [3, 1, 2]; a.sort((x, y) => { a.length = 0; return x - y }); a.join()", "1,2,3")
+	is(t, "var a = [1, 2, 3, 4], n = 0; a.forEach(() => { a.length = 2; n++ }); a.map(x => { a.length = 1; return x }).length + '|' + n", "2|2")
+}
+
 // -- String: 21.1 --
 
 @(test)
