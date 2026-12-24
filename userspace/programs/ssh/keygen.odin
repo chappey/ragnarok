@@ -17,10 +17,12 @@ key_make :: proc "contextless" () -> ! {
 	comment, given := tool.option("C")
 	secret: [32]u8
 	random_fill(nil, secret[:])
+	check: [4]u8
+	random_fill(nil, check[:])
 	key := ssh.key_new(secret)
 	bytes: [2048]u8
 	tool.save_begin(tool.g_made, KEY, KEY)
-	tool.save_put(ssh.key_write(key, comment.text if given else "ragnarok", u32(random()), bytes[:]))
+	tool.save_put(ssh.key_write(key, comment.text if given else "ragnarok", transmute(u32)check, bytes[:]))
 	tool.save_keep()
 	line := ssh.key_line(key, comment.text if given else "ragnarok", bytes[:])
 	tool.save_begin(tool.g_made, KEY + ".pub", KEY + ".pub")

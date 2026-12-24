@@ -5,6 +5,7 @@ lib:wasm/wasi what the module finds around it; here are the words, the memory, a
 package wasm_tool
 
 import "base:intrinsics"
+import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
@@ -332,23 +333,9 @@ plain_put :: proc "contextless" (text: []u8) {
 	}
 }
 
-// From the generator of the processor. AMD64 APM vol. 3, RDRAND. A wasi.Streams.random.
+// A wasi.Streams.random.
 random_fill :: proc "contextless" (_: rawptr, into: []u8) {
-	for at := 0; at < len(into); {
-		if value, ok := rdrand(); ok != 0 {
-			value := value
-			at += copy(into[at:], ([^]u8)(&value)[:size_of(value)])
-		}
+	if !random.fill(into) {
+		tool.fail("the processor gives no random numbers")
 	}
-}
-
-@(default_calling_convention="none")
-foreign {
-	@(link_name="llvm.x86.rdrand.64")
-	rdrand_64 :: proc() -> (u64, u32) ---
-}
-
-@(enable_target_feature="rdrnd")
-rdrand :: proc "contextless" () -> (u64, u32) {
-	return rdrand_64()
 }

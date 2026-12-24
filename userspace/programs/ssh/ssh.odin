@@ -6,6 +6,7 @@ Services 59
 package ssh
 
 import "base:intrinsics"
+import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
 import ssh "lib:ssh"
@@ -248,30 +249,9 @@ move :: proc "contextless" () -> (moved: bool) {
 #assert(ssh.INPUT_BYTES >= ipc.NET_DATA_BYTES)
 
 random_fill :: proc "contextless" (_: rawptr, into: []u8) {
-	for at := 0; at < len(into); {
-		value := random()
-		at += copy(into[at:], ([^]u8)(&value)[:8])
+	if !random.fill(into) {
+		stop("the processor gives no random numbers, so no key would be safe")
 	}
-}
-
-// The generator of the processor. AMD64 APM vol. 3, RDRAND
-random :: proc "contextless" () -> u64 {
-	for {
-		if value, ok := rdrand(); ok != 0 {
-			return value
-		}
-	}
-}
-
-@(default_calling_convention="none")
-foreign {
-	@(link_name="llvm.x86.rdrand.64")
-	rdrand_64 :: proc() -> (u64, u32) ---
-}
-
-@(enable_target_feature="rdrnd")
-rdrand :: proc "contextless" () -> (u64, u32) {
-	return rdrand_64()
 }
 
 // -- Who is it --

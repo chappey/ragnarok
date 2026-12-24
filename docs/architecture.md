@@ -202,7 +202,7 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 - Drivers never import each other. They communicate through the shared registries (`block`, `input`, `usb`, `audio`) or get wired together in `kernel`.
 - The primary file of a package states its public interface and what it owns. Internal helpers are either marked `@(private)` (when protecting real invariants or hiding backend glue) or prefixed with `_` to signal "internal, no stability contract." Don't lock down internals out of habit when nobody else owns the codebase.
 - Spec-mandated wire formats and hardware register layouts go in `spec.odin` with spec citations and `#assert` size/offset checks, separate from logic.
-- Only `memory` hands out physical/virtual memory, and only `arch` and `lib:sys` hold assembly, with two narrow exceptions for single CPU instructions: AES/PCLMUL in `lib:crypto/cipher` and `RDRAND` in `net`, `ssh`, and `wasm`.
+- Only `memory` hands out physical/virtual memory, and only `arch` and `lib:sys` hold assembly, with two narrow exceptions for single CPU instructions: AES/PCLMUL in `lib:crypto/cipher`, and `RDRAND` in `lib:crypto/random`. (`net` and `bridge` still have their own `RDRAND` loop and should move to the library.)
 
 ## Host Tooling
 
