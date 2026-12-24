@@ -87,9 +87,9 @@ show :: proc "contextless" (art: ^Art, columns: int) {
 
 // -- The emblem --
 
-// Fire, embers and ice: 0xRRGGBB at the top. Toward the bottom they go dark, down to FADE percent.
-g_part_colors := [3]u32{0xFFBE46, 0xF55F2D, 0x6ECDF5}
-FADE :: 68
+// Slate, dark slate and ice: 0xRRGGBB at the top, matching the desktop theme. Toward the bottom they go dark, down to FADE percent.
+g_part_colors := [3]u32{0x6B7385, 0x4A5366, 0x62B0FF}
+FADE :: 76
 
 art_row_put :: proc "contextless" (art: ^Art, row: int, marks, parts: ^int) {
 	part := u8(' ')
@@ -118,7 +118,7 @@ BAR_COLUMNS   :: 12 // our choice
 fact_put :: proc "contextless" (f: ^Fact, room: int) {
 	switch f.kind {
 	case .Title:
-		color_put("33")
+		direct_color_put(0x62, 0xB0, 0xFF)
 		cut_put(f.label, room)
 	case .Rule:
 		color_put("90")
@@ -126,7 +126,7 @@ fact_put :: proc "contextless" (f: ^Fact, room: int) {
 			tool.put("─")
 		}
 	case .Fact, .Memory:
-		color_put("33")
+		direct_color_put(0x62, 0xB0, 0xFF)
 		cut_put(f.label, room)
 		spaces_put(LABEL_COLUMNS - len(f.label))
 		color_put("0")
@@ -134,7 +134,7 @@ fact_put :: proc "contextless" (f: ^Fact, room: int) {
 		if f.kind == .Memory && room >= fact_columns(f) {
 			tool.put(" ")
 			full := clamp(int(f.percent * BAR_COLUMNS + 50) / 100, 0, BAR_COLUMNS)
-			color_put("33")
+			direct_color_put(0x62, 0xB0, 0xFF)
 			for i in 0 ..< BAR_COLUMNS {
 				if i == full {
 					color_put("90")
