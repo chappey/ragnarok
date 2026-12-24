@@ -71,6 +71,7 @@ g_keys_table := [?][2]string {
 	{"Ctrl+Tab", "The next tab, or with Shift back"},
 	{"Ctrl+1  Ctrl+9", "The first tab, up to 8, or the end"},
 	{"Ctrl+Shift+PgUp", "Move the tab left. PgDn: right"},
+	{"Drag a tab", "Move it, or give it a window"},
 	{"Alt+Left  Alt+Right", "Back and on"},
 	{"Alt+Home", "The start page"},
 	{"j  k  Space", "Move down and up"},

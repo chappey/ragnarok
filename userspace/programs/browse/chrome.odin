@@ -18,8 +18,10 @@ g_field: draw.Rect // where the address is typed
 g_menu_place: draw.Rect // the button of the menu
 @(private = "file")
 DOUBLE_US :: u64(500_000) // our choice: between two clicks that are one
+g_strip: draw.Rect // of the tabs
+g_tab_places: [TABS_MOST]draw.Rect // empty for those that have no room
 @(private = "file")
-g_tab_places: [TABS_MOST]draw.Rect
+g_tab_closes: [TABS_MOST]draw.Rect // the crosses in them
 @(private = "file")
 g_strip_free: draw.Rect // behind the last tab, where nothing is
 @(private = "file")
@@ -58,7 +60,7 @@ quiet_button :: proc "contextless" (c: ^ui.Context, r: draw.Rect, tip := "", is_
 
 // Also if there is only one, so that nothing below it moves when there are more.
 tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
-	g_tip, g_tab_places = {}, {}
+	g_strip, g_tip, g_tab_places, g_tab_closes = r, {}, {}, {}
 	draw.fill(c.surface, r, theme.BG)
 	strip := draw.clipped(c.surface, r)
 	rest := draw.Rect{r.x + theme.GAP_OUT, r.y + theme.GAP_IN, r.w - 2 * theme.GAP_OUT, r.h - theme.GAP_IN}
@@ -89,6 +91,7 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 			side := size + theme.GAP_IN
 			close := draw.split_right(&inner, side)
 			close = {close.x, close.y + (close.h - side) / 2, side, side}
+			g_tab_closes[i] = close
 			hot := draw.contains(close, c.pointer)
 			if ui.button(c, close, "") {
 				wish^, is_clicked = {.Close, i}, false
@@ -133,6 +136,11 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 strip_press :: proc "contextless" (at: [2]int, button: int) -> bool {
 	switch button {
 	case 1:
+		for place, i in g_tab_places {
+			if g_tab_count > 1 && draw.contains(place, at) && !draw.contains(g_tab_closes[i], at) {
+				drag_begin(i, at)
+			}
+		}
 		if !draw.contains(g_strip_free, at) {
 			return false
 		}

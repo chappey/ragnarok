@@ -38,7 +38,7 @@ view_draw :: proc "contextless" () {
 	wish := Wish{}
 	// What lies below something else does not see the pointer.
 	input := c.input
-	if covers(c.pointer) || covers(c.pressed_at) {
+	if drag_moves() || covers(c.pointer) || covers(c.pressed_at) {
 		c.input = {pointer = -1, pressed_at = -1}
 	}
 	tabs_draw(c, draw.split_top(&area, strip_height(c)), &wish)
@@ -90,6 +90,7 @@ view_draw :: proc "contextless" () {
 	suggest_draw(c, &wish)
 	menu_draw(c, &wish)
 	tip_draw(c)
+	drag_draw(c)
 	app.frame_end(c)
 	g_view_due = false
 	wish_do(wish)

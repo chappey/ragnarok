@@ -242,18 +242,25 @@ tab_reopen :: proc "contextless" () {
 	address_go(address_text(&c.addresses[c.next]), "", new_tab = true, front = true)
 }
 
-// Moves the tab in front by one place, or not if it is at the end.
-tab_move :: proc "contextless" (by: int) {
-	to := g_tab + by
+// Moves a tab by one place, or not if it is at the end. The one in front stays that, wherever it is then.
+tab_move :: proc "contextless" (number, by: int) {
+	to := number + by
 	if to < 0 || to >= g_tab_count {
 		return
 	}
 	#assert(size_of(Tab) % 8 == 0) // word by word, as two of them are too much for the stack
-	a, b := ([^]u64)(&g_tabs[g_tab]), ([^]u64)(&g_tabs[to])
+	a, b := ([^]u64)(&g_tabs[number]), ([^]u64)(&g_tabs[to])
 	for i in 0 ..< size_of(Tab) / 8 {
 		a[i], b[i] = b[i], a[i]
 	}
-	g_tab = to
+	g_tab = to if g_tab == number else number if g_tab == to else g_tab
+}
+
+tab_move_to :: proc "contextless" (number, to: int) {
+	by := 1 if to > number else -1
+	for at := number; at != to; at += by {
+		tab_move(at, by)
+	}
 }
 
 tab_show :: proc "contextless" (number: int) {

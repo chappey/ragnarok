@@ -79,8 +79,8 @@ everywhere_key :: proc "contextless" (key: keys.Key, repeats: bool) -> bool {
 			tab_show(number)
 		}
 	case keys.CONTROL | '9':                          tab_show(g_tab_count - 1)
-	case keys.CONTROL | keys.SHIFT | keys.PAGE_UP:   tab_move(-1)
-	case keys.CONTROL | keys.SHIFT | keys.PAGE_DOWN: tab_move(1)
+	case keys.CONTROL | keys.SHIFT | keys.PAGE_UP:   tab_move(g_tab, -1)
+	case keys.CONTROL | keys.SHIFT | keys.PAGE_DOWN: tab_move(g_tab, 1)
 
 	// Finding
 	case keys.CONTROL | 'f':                              find_begin()

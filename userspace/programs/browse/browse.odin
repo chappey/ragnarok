@@ -250,6 +250,13 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	#partial switch event.kind {
 	case .Paste: paste(string(ipc.clip_pasted()))
 	case .Button:
+		if event.down {
+			drag_end()
+		} else if event.code == 1 && drag_drop(at) {
+			ui.event(&g_ui, event)
+			view_draw()
+			return
+		}
 		is_covered := covers(at)
 		in_page := draw.contains(g_view, at) && !is_covered
 		if event.down && !is_covered && (g_keys == .Menu || g_keys == .Drawer && in_page) { // this click only closes it
@@ -295,6 +302,11 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		}
 		return
 	case .Motion:
+		if drag_move(at) {
+			ui.event(&g_ui, event)
+			g_view_due = true
+			return
+		}
 		if is_ours(at) || is_ours(g_ui.pointer) {
 			g_view_due = true
 		}
@@ -303,7 +315,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		} else {
 			hover_look(at)
 		}
-	case .Blur: hover_look(-1)
+	case .Blur:
+		drag_end()
+		hover_look(-1)
 	case .Wheel:
 		if covers(g_ui.pointer) && !drawer_covers(g_ui.pointer) {
 			return
@@ -353,7 +367,7 @@ paste :: proc "contextless" (text: string) {
 
 @(private = "file")
 key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
-	if popup_close() && key == keys.ESCAPE {
+	if drag_end() && key == keys.ESCAPE || popup_close() && key == keys.ESCAPE {
 		return
 	}
 	whole := key_with_shift(key) // and `key` is for what is typed
