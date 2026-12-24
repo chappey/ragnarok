@@ -14,7 +14,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Rm        = command_rm,
 	.Mkdir     = command_mkdir,
 	.Wallpaper = command_wallpaper,
-	.Grep ..= .Wasm = nil,
+	.Grep ..= .Splash = nil,
 	.Net       = command_net,
 	.Ping      = command_ping,
 	.Wget      = command_wget,
@@ -211,6 +211,34 @@ run_made :: proc "contextless" (folder: string) -> bool {
 		}
 	}
 	return first == nil || ipc.run_give_made(&first.files, folder) || error_write("That is too long\n")
+}
+
+// Gives a program what it `looks` at, only to read: each from the first volume that has it. One that no volume has is
+// given all the same where it could be, so that the program can tell that it is missing.
+run_looks :: proc "contextless" (looks: []string) -> bool {
+	for name in looks {
+		from: ^Reach
+		path: string
+		there, folder := false, false
+		for &r in g_files {
+			if r.channel == nil {
+				continue
+			}
+			below := path_below(&r, name) or_continue
+			error := ipc.fs_call(&r.files, .Open, below)
+			found := error == .None
+			if !found && (error != .Not_Found || !r.writable) {
+				continue
+			}
+			if from == nil || (found && !there) || (found == there && r.volume < from.volume) {
+				from, path, there, folder = &r, below, found, found && bool(r.channel.is_directory)
+			}
+		}
+		if from != nil && !ipc.run_give(&from.files, path, folder, read_only = true) {
+			return error_write("That is too long\n")
+		}
+	}
+	return true
 }
 
 command_wallpaper :: proc "contextless" (args: []string) {

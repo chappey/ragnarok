@@ -7,6 +7,7 @@ import "kernel:interrupt"
 import "kernel:log"
 import "kernel:memory"
 import "kernel:pci"
+import "kernel:task"
 import "kernel:thread"
 import "lib:ipc"
 
@@ -27,7 +28,8 @@ telemetry_fill :: proc "contextless" () {
 	t.now_us = arch.tsc_us()
 	t.pages_free, t.pages_all = memory.g_pages_free, memory.g_pages_all
 	t.arena_bytes = u64(memory.g_boot_arena.used)
-	t.cores = u32(thread.g_running)
+	t.cores, t.tasks = u32(thread.g_running), task.count()
+	t.cpu = arch.cpu_name()
 	idle := u64(0)
 	for &row, i in t.threads {
 		info := thread.info(i + 1)

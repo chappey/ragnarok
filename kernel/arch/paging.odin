@@ -51,6 +51,21 @@ CR4_SMAP :: u64(1) << 21
 @(private)
 CR4_CET  :: u64(1) << 23
 
+// What the maker calls the processor. It ends at a 0, and is empty if it does not say.
+// AMD64 APM vol. 3, E.4.1 and E.4.3
+cpu_name :: proc "contextless" () -> (name: [48]u8) {
+	most: [4]u32
+	cpuid(0x8000_0000, 0, &most)
+	if most[0] >= 0x8000_0004 {
+		parts: [3][4]u32
+		for &part, i in parts {
+			cpuid(0x8000_0002 + u32(i), 0, &part)
+		}
+		name = transmute([48]u8)parts
+	}
+	return
+}
+
 // Names a processor feature we cannot do without that is missing, or returns "".
 // AMD64 APM vol. 3, E.3.2, E.3.6 and E.4.2
 cpu_missing_feature :: proc "contextless" () -> string {

@@ -23,6 +23,8 @@ g_recorder: ^ipc.Recorder // nil: it was not given
 g_recorder_peer: sys.Handle
 g_net: ipc.Net // without a channel: it was not given
 g_made: ^ipc.Files // the folder that the tool `makes`, or nil
+LOOKS_MOST :: 4 // our choice
+g_looked: [LOOKS_MOST]^ipc.Files // what the tool `looks` at, in that order; nil if nobody had it to give
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
@@ -106,6 +108,11 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 				break
 			}
 		}
+		if look := look_find(text, tools[id].looks); look >= 0 && files < g_file_count {
+			g_looked[look] = &g_files[files]
+			files += 1
+			continue
+		}
 		kind, type := word_read(&reader, text)
 		word := Word{text = text}
 		arg: Arg
@@ -152,6 +159,16 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 is_made :: proc "contextless" (text, makes: string) -> bool {
 	at := len(text) - len(makes)
 	return makes != "" && at >= 2 && text[at:] == makes && text[at - 2:at] == ":/"
+}
+
+@(private)
+look_find :: proc "contextless" (text: string, looks: []string) -> int {
+	for name, i in looks {
+		if i < LOOKS_MOST && is_made(text, name) {
+			return i
+		}
+	}
+	return -1
 }
 
 // What was given for an option, by its name without dashes.

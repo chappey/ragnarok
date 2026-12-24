@@ -142,6 +142,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:wasm` | Checks and runs WebAssembly modules | WebAssembly Core 2.0 |
 | `lib:wasm/wasi` | What such a module finds around it: files, clocks, arguments | WASI preview 1 |
 | `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
+| `splash` | This machine and how it does, beside an emblem | |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |

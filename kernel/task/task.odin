@@ -64,6 +64,16 @@ init :: proc "contextless" () {
 	interrupt.g_program_interrupted = stopping_check
 }
 
+// How many there are that have not ended.
+count :: proc "contextless" () -> (tasks: u32) {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	for &row in g_tasks {
+		tasks += 1 if row.used && !row.gone else 0
+	}
+	return
+}
+
 @(private)
 current :: proc "contextless" () -> ^Task {
 	return (^Task)(thread.argument())

@@ -34,6 +34,7 @@ Id :: enum u8 {
 	Pdf,
 	Find,
 	Wasm,
+	Splash,
 	// The network
 	Net,
 	Ping,
@@ -424,6 +425,21 @@ tools := [Id]Tool {
 		program = "wasm",
 		grants  = {.Read, .Write},
 		talks   = true,
+	},
+	.Splash = {
+		name    = "splash",
+		about   = "this machine and how it does, beside an emblem",
+		flags   = {
+			{name = "small", about = "the small emblem, which narrow windows get anyway"},
+			{name = "no-logo", about = "only the facts"},
+			{name = "plain", about = "without colors, as a pipe or a file gets it anyway"},
+		},
+		kind    = .Stream,
+		program = "splash",
+		grants  = {.Telemetry},
+		wants   = {.Net},
+		looks   = {"PROGRAMS", "settings.ini"},
+		colors  = true,
 	},
 	.Http = {
 		name    = "http",

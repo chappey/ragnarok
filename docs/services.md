@@ -156,6 +156,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.13 Headless pipeline execution:** A program with `Launch` can run `terminal` between two pipes to execute a single command line (`=` words, `|`, `>`, `<`) with explicitly granted files/folders, returning stdout as stream 1 and stderr as stream 2 (`Prompt` tools and GUI apps are refused).
 - **9.14 Lending the screen:** A tool that `talks` (22.12), such as `ssh`, can have the whole screen and every key, Ctrl+C included, if it stands alone at a prompt in a window. It says so with `raw` in its output pipe, and the terminal then takes what comes as sequences of ECMA-48 (60) and sends keys as xterm does. The title shows the tool, as it could draw a prompt like ours. Rows that leave the screen, and what is on it at the end, go behind the terminal's own lines as plain text, so scrolling and selecting work as ever.
 - **9.15 Pasting into it:** Ends of lines are only sent if the program asks for marks around pasted text; otherwise they become spaces, so nothing runs by itself. Control characters never are.
+- **9.16 Colors of tools:** Output of a tool registered with `colors` (22.13) is read for ECMA-48 colors of letters, if the tool stands alone at a prompt in a window. They stay with the lines, and what is selected is still plain text. Any other tool's escapes show as dots, as before, so a file cannot color itself. *(Trade-off: 248 colors at once, after which the oldest changes in old lines too. No grounds, no bold.)*
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 
@@ -353,12 +354,13 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **22.4 Metadata, not authority:** Required capability flags tell runners what to request; they never bypass Security 3.1 or 3.14.
 - **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`, but a path is always a word of its own), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Tools with zero defined options treat leading `-` arguments as plain text.
 - **22.6 Exhaustiveness:** Terminal dispatch maps the tool enum exhaustively so unregistered tools cannot compile and dead entries are caught at build time.
-- **22.7 Plain text output:** Tools never emit ANSI/color codes; presentation belongs to the terminal window (9.12).
+- **22.7 Plain text output:** Tools never emit ANSI/color codes; presentation belongs to the terminal window (9.12). The exception is a tool with `colors`, and only if `tool.screen_size` finds a screen (22.13).
 - **22.8 Fed vs. given arguments:** Registry marks whether a stream tool's file arguments are fed through stdin (`grep`, `sed`) or granted as confined filesystem connections: `given` ones to read only, and those of the types `Output` and `Output_Folder` to write as well. A path behind an option, such as `-o <file>`, is always granted.
 - **22.9 File-or-folder apps:** Apps accepting either (like `play`) get an exact single-file or directory connection depending on what the path resolves to.
 - **22.10 Tools in programs of their own:** What only one tool needs, such as a decoder, stays out of `tools`. Such a tool has a line in `Id`, an entry with `program`, `nil` in `g_runners`, and its folder in `PROGRAMS`. `tool.open` checks its words against the entry and pairs each path with its connection; what it puts out, how it fails, and how it saves a file is the same code as in `tools`.
 - **22.11 A folder to write to:** An entry can name one (`makes`), and whoever starts the app then gives it that folder on the first volume it can write to as a whole, as the last one, and makes it if need be. With `reads` the arguments themselves are given only to read.
 - **22.12 Tools that talk:** `talks` marks a tool that reads whatever comes in front of it, and at a prompt may ask for the screen and the keys (`tool.screen_size`, `tool.screen_take`). `makes` names a folder that it gets on the first volume that can be written, made if it is missing, as for apps. An argument of the type `Far_Path` or `Far_Output` is a file that the tool is given, unless it is `user@host:path`, which is only a word. A `Page`, for `browse`, is a file or an address with `://` in it.
+- **22.13 What a tool looks at:** `looks` names files and folders at the top of a volume that a tool gets only to read, each from the first volume that has it. `wants` is a right that it gets if whoever runs it has that, and otherwise does without. `colors` lets it put out colors (9.16).
 
 ```
 open       :: proc(start: ^ipc.Start) -> (id: Id, verb: string, operands: []Word)
@@ -1017,3 +1019,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **67.9 `--watch`:** `wasm --watch doc.md --dir 1:/ mkpdf.wasm doc.md doc.pdf` runs the module at once and again after each change of `doc.md`, or of the module itself. The service of the volume says when something has changed (3.7), so it sleeps in between. It compares contents, so a save that changes nothing runs nothing, and what the module writes beside the source does not start it again. With `edit` on the source and `read` on the PDF (50), each save shows the new page, and nobody has to touch the reader. Only that one file is followed, and not what it includes.
 - **67.10 Speed:** In QEMU without help of the processor, 150 to 370 million instructions of WebAssembly a second, and some ten times that where the processor runs it itself. Opening a module of 1.6 MB takes 5 ms there.
 - **67.11 Left out:** Sockets, signals, links, setting the times of a file, and giving up rights: these functions are there and say that they are not supported. Preview 2 and its components.
+
+## 68 About the Machine: `userspace/programs/splash`
+
+- **68.1 What it shows:** An emblem, a valknut, and beside it the system, what the kernel runs, the time since the start, screen, theme, processor, memory, programs, and network, then the 16 colors of the terminal.
+- **68.2 Where it is from:** Telemetry (5.14), the screen in its `Start`, `settings.ini`, a count of the `.exe` files in `PROGRAMS`, and the network service. What cannot be found out has no line. So a program that runs it without the network or the volumes sees fewer lines, and never a guess.
+- **68.3 Room:** With facts as wide as in QEMU the large emblem needs 91 columns and the small one 73. Below that there are only the facts, cut with `…`. `--small` and `--no-logo` choose.
+- **68.4 Colors:** `--plain` has none, and neither has a pipe, a file, or `call` of `bridge`. The names use the theme of the terminal. Only the emblem has colors of its own.
+- **68.5 Isolation:** Two pipes, telemetry, the network, and two connections that can only read. *(Trade-off: it uses the network only to ask for its state, but holds the right to all of it.)*

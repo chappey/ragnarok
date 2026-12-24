@@ -103,6 +103,9 @@ Tool :: struct {
 	program:     string, // for Stream: the one that it is alone in, or "" if it is in `tools`
 	makes:       string, // as for an App: it gets this folder behind the files among its words
 	talks:       bool, // it reads whatever comes in front of it, and at a prompt it may ask for the screen and the keys
+	wants:       Grants, // for Stream: what it gets if whoever runs it has that, and does without otherwise. Only .Net
+	looks:       []string, // for Stream: files and folders at the top of a volume that it is given to read. See LOOKS_MOST
+	colors:      bool, // for Stream: it may put out colors if tool.screen_size says that there is a screen
 }
 
 // Where the launcher lists an app.

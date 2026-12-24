@@ -229,7 +229,9 @@ Telemetry :: struct #align (4096) {
 	pages_all:   u64,
 	arena_bytes: u64,
 	cores:       u32,
+	tasks:       u32,
 	idle_us:     u64, // of all cores together
+	cpu:         [48]u8, // what its maker calls it; ends early at a 0, and is empty if it does not say
 	partitions:  [PARTITIONS_MOST]Partition_Info,
 	disks:       [DISKS_MOST]Disk_Info,
 	devices:     [DEVICES_MOST]Device_Info,

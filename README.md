@@ -49,6 +49,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), and bundled sample media lives on `0:/`:
 
 ```
+splash
 edit notes.txt
 play 0:/music
 play 0:/videos/valhalla.mkv

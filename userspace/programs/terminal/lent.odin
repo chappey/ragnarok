@@ -22,6 +22,7 @@ CELLS_MOST :: 48 * 1024 // as lib:font has
 g_lent: struct {
 	on:       bool,
 	lendable: bool, // to the program that runs now
+	colors:   bool, // the program that runs now may put some out, up to the end of its line
 	written:  bool, // its first row has gone to our lines
 	name:     string,
 	screen:   vt.Terminal,
@@ -30,14 +31,14 @@ g_lent: struct {
 	typed_count: int,
 }
 
-// Whether it can ask for it: it stands alone at a prompt in a window.
+// Whether it can ask for it, or put out colors: it stands alone at a prompt in a window.
 lent_allowed :: proc "contextless" (id: tool.Id, known: bool) -> bool {
-	return known && tool.tools[id].talks && ipc.g_window != nil && g_result_put == nil
+	return known && (tool.tools[id].talks || tool.tools[id].colors) && ipc.g_window != nil && g_result_put == nil
 }
 
 // Instead of files, the program gets the keys as its one file.
-lent_feed :: proc "contextless" (name: string) {
-	g_lent.name, g_lent.lendable, g_lent.typed_count = name, true, 0
+lent_feed :: proc "contextless" (name: string, colors: bool) {
+	g_lent.name, g_lent.lendable, g_lent.colors, g_lent.typed_count = name, true, colors, 0
 	lent_size()
 	if !file_begin("") {
 		return

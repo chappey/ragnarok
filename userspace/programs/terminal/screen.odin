@@ -26,6 +26,7 @@ Ink :: enum u8 {
 	Folder,
 	Match, // what a pattern found
 	Quiet, // what stands beside it
+	// Those behind are colors that a tool chose: see colors.odin
 }
 
 Glyph :: bit_field u32 {
@@ -295,16 +296,6 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 	row := min(rows + least_above - count, 0)
 
 	from, to := selection()
-	colors := [Ink]u32 {
-		.Plain  = theme.FG,
-		.Typed  = theme.FG_HI,
-		.Prompt = theme.ACCENT,
-		.Mark   = theme.OK,
-		.Error  = theme.ERR,
-		.Folder = theme.ACCENT,
-		.Match  = theme.WARN,
-		.Quiet  = theme.MUTED_HI,
-	}
 	for ; number < g_line_count && row < rows; number += 1 {
 		start := g_lines[number % LINES]
 		end := g_lines[(number + 1) % LINES] if number + 1 < g_line_count else g_end + 1
@@ -319,7 +310,7 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 			if at < g_end {
 				glyph := g_glyphs[at % HISTORY]
 				cell.character = glyph.character if glyph.character != '\n' else ' '
-				cell.color = colors[glyph.ink]
+				cell.color = ink_color(glyph.ink)
 			}
 			if g_selected && at >= from && at <= to {
 				cell.ground = theme.SELECTED

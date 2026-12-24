@@ -70,7 +70,7 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 	}
 	if len(programs) == 0 || stages_begin() {
 		if command == nil && len(programs) == 1 && into == "" && lent_allowed(id, known) {
-			lent_feed(name)
+			lent_feed(name, tool.tools[id].colors)
 		} else if command == nil {
 			files_feed()
 		} else {
@@ -88,6 +88,10 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 		}
 	}
 	stages_end()
+	if g_lent.colors {
+		g_lent.colors = false
+		colors_end()
+	}
 	if g_cancelled {
 		show_puts("^C\n")
 	}
@@ -205,6 +209,12 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 	} else if .Net in entry.grants {
 		ipc.g_start.request.flags += {.Net}
 	}
+	if .Net in entry.wants && g_net.channel != nil {
+		ipc.g_start.request.flags += {.Net}
+	}
+	if .Telemetry in entry.grants {
+		ipc.g_start.request.flags += {.Telemetry}
+	}
 	ipc.run_add(entry.program if entry.program != "" else "tools")
 	ipc.run_add(entry.name)
 	paths := 0
@@ -249,6 +259,7 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		buffer: [128]u8
 		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", tool.usage(verb, buffer[:]), "\n")
 	}
+	run_looks(entry.looks) or_return
 	if entry.makes != "" {
 		run_made(entry.makes) or_return
 	}
@@ -450,6 +461,8 @@ drain :: proc "contextless" () -> (moved: bool) {
 			save_put(data)
 		} else if g_result_put != nil {
 			g_result_put(data)
+		} else if g_lent.colors {
+			colors_show(data)
 		} else {
 			highlight_show(data)
 		}
