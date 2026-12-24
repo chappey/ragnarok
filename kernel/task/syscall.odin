@@ -54,9 +54,9 @@ event_create :: proc "contextless" (t: ^Task) -> i64 {
 
 @(private)
 event_raise :: proc "contextless" (t: ^Task, handle: u64) -> Error {
-	e := object_find(thread.Event, t, handle, {.Write}) or_return
-	thread.raise(e)
-	object_drop(e)
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	thread.raise(handle_look(thread.Event, t, handle, {.Write}) or_return)
 	return .None
 }
 
@@ -66,29 +66,41 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 	if count > thread.WAITS_MOST || (count == 0 && deadline_us == 0) || list % size_of(u32) != 0 {
 		return i64(Error.Bad_Argument)
 	}
-	events: [thread.WAITS_MOST]^thread.Event
-	objects: [thread.WAITS_MOST]Object
-	kept := 0
-	defer for object in objects[:kept] {
-		object_drop(object)
-	}
+	handles: [thread.WAITS_MOST]u32 = ---
 	for i in 0 ..< count {
 		at, ok := memory.vspace_find(&t.vspace, memory.Virt_Addr(list + i * size_of(u32)))
 		if !ok {
 			return i64(Error.Bad_Argument)
 		}
-		handle := u64((^u32)(uintptr(at))^)
-		if e, wrong := object_find(thread.Event, t, handle, {.Read}); wrong == .None {
-			events[i], objects[i] = e, e
-		} else if o, also := object_find(Task, t, handle, {.Read}); also == .None {
-			events[i], objects[i] = &o.ended, o
-		} else {
-			return i64(wrong)
-		}
-		kept += 1
+		handles[i] = (^u32)(uintptr(at))^
+	}
+	events: [thread.WAITS_MOST]^thread.Event = --- // only as far as the list goes
+	objects: [thread.WAITS_MOST]Object = ---
+	kept, wrong := waits_find(t, handles[:count], events[:], objects[:])
+	defer objects_drop(objects[:kept])
+	if wrong != .None {
+		return i64(wrong)
 	}
 	index := thread.wait_any(events[:count], deadline_us, can_cancel = true)
 	return i64(index) if index >= 0 else i64(Error.Timeout)
+}
+
+// What the handles stand for, up to the first that is wrong, each with one more reference.
+@(private)
+waits_find :: proc "contextless" (t: ^Task, handles: []u32, events: []^thread.Event, objects: []Object) -> (kept: int, error: Error) {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	for handle, i in handles {
+		if e, wrong := handle_look(thread.Event, t, u64(handle), {.Read}); wrong == .None {
+			events[i], objects[i] = e, e
+		} else if o, also := handle_look(Task, t, u64(handle), {.Read}); also == .None {
+			events[i], objects[i] = &o.ended, o
+		} else {
+			return i, wrong
+		}
+		object_keep(objects[i])
+	}
+	return len(handles), .None
 }
 
 // What a program has written can never run: only create maps code, from an image it has checked.

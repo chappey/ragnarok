@@ -91,11 +91,41 @@ object_drop :: proc "contextless" (object: Object) {
 	}
 }
 
+// The same for many. Events have nothing to free, so all of them go under one lock.
+@(private)
+objects_drop :: proc "contextless" (objects: []Object) {
+	{
+		interrupts := arch.lock(&g_lock)
+		defer arch.unlock(&g_lock, interrupts)
+		for &object in objects {
+			if e, ok := object.(^thread.Event); ok {
+				e.refs -= 1
+				object = nil
+			}
+		}
+	}
+	for object in objects {
+		if object != nil {
+			object_drop(object)
+		}
+	}
+}
+
 // The object behind a handle, if it is of that kind and has the rights, with one more reference.
 @(private)
 object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
+	object, error = handle_look(T, t, handle, rights)
+	if error == .None {
+		object_keep(object)
+	}
+	return
+}
+
+// The same without a reference, so that it is only good for as long as the caller holds g_lock.
+@(private)
+handle_look :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	if handle >= HANDLES_MOST {
 		return nil, .Bad_Handle
 	}
@@ -107,7 +137,6 @@ object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Ri
 	if rights - h.rights != {} {
 		return nil, .Denied
 	}
-	object_keep(h.object)
 	return found, .None
 }
 
