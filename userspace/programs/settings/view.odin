@@ -73,11 +73,16 @@ view_draw :: proc "contextless" () {
 	case .Capture:    capture_rows_draw(c, &area)
 	case .Browse:     browse_draw(c, &area)
 	case .Guide:      guide_draw(c, &area)
+	case .Network:    network_draw(c, &area)
 	case .About:      about_draw(c, &area)
 	}
 	if g_asks != .None {
 		restart := g_asks == .Restart
-		answer_take(ui.dialog(c, "Restart the machine?" if restart else "Power the machine off?", "What is not saved in other windows is lost", "Restart (y)" if restart else "Power off (y)"))
+		if g_asks == .Key_New {
+			answer_take(ui.dialog(c, "Make a new key?", "Computers with the one of now have to be told", "New key (y)"))
+		} else {
+			answer_take(ui.dialog(c, "Restart the machine?" if restart else "Power the machine off?", "What is not saved in other windows is lost", "Restart (y)" if restart else "Power off (y)"))
+		}
 	}
 	app.frame_end(c)
 }

@@ -10,6 +10,7 @@ all its clients back. Together with the kernel it is all that security rests on.
   volumes.odin  volumes, and what is loaded from them
   system.odin   which volume the system is on
   update.odin   another system in its place
+  remote.odin   who may drive this machine over the network
 */
 package init
 
@@ -59,7 +60,7 @@ TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .P
 BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record}
 WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
 NET_GRANTS      :: ipc.Run_Flags{.Clock}
-NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power} // on to another program. Security 3.14
+NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power, .Remote} // on to another program. Security 3.14
 
 s: ^ipc.System
 g_telemetry: ^ipc.Telemetry
@@ -125,9 +126,7 @@ services_start :: proc "contextless" () {
 	if s.host.region != 0 { // only then, and nothing else ever starts it. Security 3.11
 		g_bridge = service_new(.Bridge)
 	}
-	if g_net >= 0 && puppet_key_is_there() { // only now: a disk that comes later cannot open the machine to anybody
-		g_puppet = service_new(.Puppet)
-	}
+	remote_start() // only now, and when the user asks for it: a disk that comes later cannot open the machine to anybody
 }
 
 // Sleeps until something needs us, and looks after what has ended.

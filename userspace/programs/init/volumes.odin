@@ -228,12 +228,6 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 	return c.error
 }
 
-// Whether this machine was set up to be driven over the network: by a file where the settings are. Services 24.12
-puppet_key_is_there :: proc "contextless" () -> bool {
-	own := volume_own()
-	return own >= 0 && volume_call(own, .Open, ipc.PUPPET_KEY_FILE) == .None && g_volumes[own].files.channel.size == 32
-}
-
 // The volume with the settings, which is the first that can be written, or -1.
 volume_own :: proc "contextless" () -> int {
 	for v, i in g_volumes {

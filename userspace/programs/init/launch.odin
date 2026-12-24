@@ -150,6 +150,8 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			return .None
 		}
 		return update_run(writes = true)
+	case .Remote:
+		return remote_handle(p, r)
 	}
 	return .None
 }
@@ -226,7 +228,7 @@ APPS := [ipc.App]App {
 	.Chess      = {name = "chess", kind = .Program, grants = {.Clipboard, .Audio}},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
-	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power}, chooses = true},
+	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power, .Remote, .Clipboard}, chooses = true},
 	.Calendar   = {name = "calendar", kind = .Program, keeps = "calendar"},
 	.Calc       = {name = "calc", kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
 	.Clock      = {name = "clock", kind = .Program, cells = {64, 26}, grants = {.Audio}},

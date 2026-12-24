@@ -128,8 +128,13 @@ Init_Op :: enum u32 {
 	Net, // another connection to the network, for a program that has one. Up to NETS_MOST in all. The response is its `id`
 	Close, // the Files, Image or Net connection `id` of the caller is not needed any more
 	Update, // from a bridge, with what is in UPDATE_FOLDER. `id` 0: check it, and put it in place of the system when the machine stops. 1: do that now. 2: start again
+	Remote, // with Remote: whether this machine can be driven over the network. `id` is one of those below, and the key is in `text`. The response is 1 in `id` if it can, and the key in `text` if there is one
 	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
 }
+
+REMOTE_ASK :: 0
+REMOTE_ON  :: 1 // from now on, for whoever has the key in `text`, 32 bytes. Everybody who is connected has to go
+REMOTE_OFF :: 2 // and forget the key
 
 Font_Name :: enum u32 {
 	Mono, // the one that each program with a window has anyway
@@ -190,6 +195,7 @@ Run_Flag :: enum u32 {
 	Stop_Windows, // it can end the program behind any window
 	Clock, // it says what time it is
 	Power, // it can restart the machine and power it off
+	Remote, // it says who can drive the machine over the network
 }
 Run_Flags :: bit_set[Run_Flag; u32]
 

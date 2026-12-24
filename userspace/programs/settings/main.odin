@@ -9,6 +9,7 @@ file for that, the names of the pictures for behind the windows, and what it sho
   preview.odin  what a choice looks like
   picture.odin  the wallpaper in that
   about.odin    the system and the machine
+  network.odin  how it is connected, and who can drive it from elsewhere
 */
 package settings
 
@@ -26,6 +27,7 @@ Section :: enum {
 	Capture,
 	Browse,
 	Guide,
+	Network,
 	About,
 }
 
@@ -57,6 +59,10 @@ Row :: enum {
 	Shelf,
 	Raven,
 	Tour,
+	Remote,
+	Key_Show,
+	Key_New, // which only g_asks can be
+	Key_Type,
 	Restart,
 	Power_Off,
 }
@@ -70,6 +76,7 @@ section_names := [Section]string {
 	.Capture    = "Capture",
 	.Browse     = "Browse",
 	.Guide      = "Guide",
+	.Network    = "Network",
 	.About      = "About",
 }
 
@@ -79,7 +86,7 @@ g_settings: settings.Settings
 g_sections := ui.List{count = len(Section)}
 g_row: Row // that the keys change. None: they go through the sections
 g_typed: ui.Field // to try the keys
-g_asks: Row // Restart or Power_Off, while the user is asked if they mean it
+g_asks: Row // Restart, Power_Off or Key_New, while the user is asked if they mean it
 g_message: string // what is wrong
 g_ui: ui.Context
 
@@ -92,6 +99,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	file_load()
 	pictures_find()
 	machine_open()
+	at := 0
+	if arg, given := ipc.arg_next(&at); given && arg == ipc.SETTINGS_NETWORK {
+		g_sections.picked = int(Section.Network)
+	}
+	remote_ask(ipc.REMOTE_ASK)
 	g_seen = ipc.fs_watch(g_file)
 	due := u64(0)
 	for {
@@ -101,6 +113,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			stale |= ui.event(&g_ui, event)
 			if key != 0 {
 				key_take(key)
+				stale = true
+			}
+			if event.kind == .Paste && g_row == .Key_Type {
+				remote_paste()
 				stale = true
 			}
 			if event.kind == .Button {
@@ -135,6 +151,7 @@ rows_of :: proc "contextless" (s: Section) -> []Row {
 	@(static, rodata) capture := [?]Row{.Rate, .Height, .Quality, .Replay, .Pointer, .Gain, .Countdown}
 	@(static, rodata) browse := [?]Row{.Shelf}
 	@(static, rodata) guide := [?]Row{.Raven, .Tour}
+	@(static, rodata) network := [?]Row{.Remote, .Key_Show, .Key_Type}
 	@(static, rodata) about := [?]Row{.Restart, .Power_Off}
 	switch s {
 	case .Appearance: return appearance[:]
@@ -144,6 +161,7 @@ rows_of :: proc "contextless" (s: Section) -> []Row {
 	case .Capture:    return capture[:]
 	case .Browse:     return browse[:]
 	case .Guide:      return guide[:]
+	case .Network:    return network[:]
 	case .About:      return about[:]
 	}
 	return nil
@@ -157,6 +175,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 	if g_row == .Typing && key != keys.ESCAPE && key != keys.TAB && key != keys.UP && key != keys.DOWN {
 		ui.field_key(&g_typed, key)
+		return
+	}
+	if g_row == .Key_Type && remote_key(key) {
 		return
 	}
 	switch key {
@@ -242,6 +263,7 @@ row_change :: proc "contextless" (row: Row, by: int) {
 	case .Tour:         s.guide.tour_done = !s.guide.tour_done
 	case .Volume:       volume_wish(g_volume + by * VOLUME_STEP)
 	case .Mute:         mute_toggle()
+	case .Remote:       remote_toggle()
 	}
 	file_save()
 }
@@ -268,7 +290,8 @@ step :: proc "contextless" (value, by: int, range: [2]int) -> int {
 
 row_press :: proc "contextless" (row: Row) {
 	#partial switch row {
-	case .Theme, .Place, .Floating, .Hours, .Seconds, .Mute, .Pointer, .Countdown, .Shelf, .Raven, .Tour: row_change(row, 1)
+	case .Theme, .Place, .Floating, .Hours, .Seconds, .Mute, .Pointer, .Countdown, .Shelf, .Raven, .Tour, .Remote: row_change(row, 1)
+	case .Key_Show:            g_remote.reads = !g_remote.reads
 	case .Chime:               chime_play()
 	case .Restart, .Power_Off: g_asks = row
 	}
@@ -280,7 +303,9 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .None: return
 	case .No:
 	case .Yes:
-		if ipc.request(.Reboot if asked == .Restart else .Halt) != .None {
+		if asked == .Key_New {
+			remote_make()
+		} else if ipc.request(.Reboot if asked == .Restart else .Halt) != .None {
 			g_message = "The machine refuses that"
 		}
 	}

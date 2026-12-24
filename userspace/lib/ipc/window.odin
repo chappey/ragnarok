@@ -65,6 +65,7 @@ Clip :: struct {
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
 WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
+SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to begin with
 SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // there as well, for `read`
 UPDATE_FOLDER :: ".ragnarok/update" // there as well: files of a new system, with '+' for '/' in their names. Services 73
 PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24
