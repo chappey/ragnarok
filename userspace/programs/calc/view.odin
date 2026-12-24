@@ -95,6 +95,15 @@ view_draw :: proc "contextless" () -> (click: Click) {
 	return
 }
 
+// The name of a key on a pad that is too narrow for the whole one
+key_short :: proc "contextless" (name: string) -> string {
+	switch name {
+	case "clear": return "AC"
+	case "floor": return "flr"
+	}
+	return name[:min(len(name), 3)]
+}
+
 // The first of some texts that has room, or nothing
 fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> string {
 	for text in texts {
@@ -318,7 +327,7 @@ pad_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, click: ^Click) 
 			}
 			draw.rounded_rect(c.surface, r, theme.RADIUS, theme.BORDER)
 			draw.rounded_rect(c.surface, draw.inset(r, 1), theme.RADIUS - 1, theme.SURFACE)
-			if ui.button(c, r, key.name, key.look == .Enter, color) {
+			if ui.button(c, r, fitting(c, r.w, key.name, key_short(key.name)), key.look == .Enter, color) {
 				click^ = {kind = .Type, text = key.types}
 			}
 		}
