@@ -648,6 +648,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 @(private)
 VARS_MOST :: 24 // our choice: variables in variables
 @(private)
+ALL_VARS_MOST :: 1000 // our choice: of one value, as each level could double them
+@(private)
 TEXT_MOST :: 4096 // our choice: what a value can become through them
 
 // Reads a value that needed the element. Returns nil if it is not valid then.
@@ -658,6 +660,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 		c.expanded_at, c.expanded_count = c.decl_count, 0
 		at := c.used
 		scope := c.styles[c.style_count - 1].scope
+		c.replaced = 0
 		if replaced(c, d.span, scope, 0, at + TEXT_MOST) && c.used > at {
 			from, to := at, c.used
 			for from < to && html.is_space(c.bytes[from]) {
@@ -691,7 +694,8 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 // Adds a text with its variables replaced.
 @(private)
 replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: int) -> bool {
-	if depth > VARS_MOST {
+	c.replaced += 1
+	if depth > VARS_MOST || c.replaced > ALL_VARS_MOST {
 		return false
 	}
 	r := Reader{c, int(s.at), int(s.at + s.count)}

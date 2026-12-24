@@ -241,6 +241,7 @@ Sheets :: struct {
 	winners:      [PROPERTIES]^Decl,
 	expanded:     ^Decl, // whose longhands are at the end of `decls`
 	expanded_at, expanded_count: int,
+	replaced:     int, // variables of it
 }
 
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
