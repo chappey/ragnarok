@@ -423,51 +423,42 @@ block_fill :: #force_inline proc "contextless" (dc: i32, to: [^]u8) {
 }
 
 /*
-The inverse DCT of A.3.3, first of the columns and then of the rows. Of the cosines, those with an even u are the
-same in both halves of a row, and those with an odd u have the other sign, so half of the sums do. Numbers that
-no encoder makes can wrap, which gives a wrong sample and no more. The columns keep three bits of fraction.
+The inverse DCT of A.3.3, first of the columns and then of the rows, eight at the same time. Of the cosines, those with
+an even u are the same in both halves of a row, and those with an odd u have the other sign, so half of the sums do.
+Numbers that no encoder makes can wrap, which gives a wrong sample and no more. The columns keep three bits of fraction.
 */
 @(private)
 cosines_undo :: proc "contextless" (block: ^[64]i32, to: [^]u8) {
 	// cos(k * pi / 16) * 2^13
-	C1, C2, C3, C4, C5, C6, C7 :: i32(8035), i32(7568), i32(6811), i32(5793), i32(4551), i32(3135), i32(1598)
+	C1, C2, C3, C4, C5, C6, C7 :: Lane(8035), Lane(7568), Lane(6811), Lane(5793), Lane(4551), Lane(3135), Lane(1598)
 
-	half_sums :: #force_inline proc "contextless" (s0, s1, s2, s3, s4, s5, s6, s7: i32) -> (even, odd: [4]i32) {
-		a, b := (s0 + s4) * C4, (s0 - s4) * C4
-		c, d := s2 * C2 + s6 * C6, s2 * C6 - s6 * C2
-		even = {a + c, b + d, b - d, a - c}
-		odd = {
-			s1 * C1 + s3 * C3 + s5 * C5 + s7 * C7,
-			s1 * C3 - s3 * C7 - s5 * C1 - s7 * C5,
-			s1 * C5 - s3 * C1 + s5 * C7 + s7 * C3,
-			s1 * C7 - s3 * C5 + s5 * C3 - s7 * C1,
+	sums_make :: #force_inline proc "contextless" (s: ^[8]Lane, $HALF: i32, $SHIFT: u32) {
+		a, b := (s[0] + s[4]) * C4 + Lane(HALF), (s[0] - s[4]) * C4 + Lane(HALF)
+		c, d := s[2] * C2 + s[6] * C6, s[2] * C6 - s[6] * C2
+		even := [4]Lane{a + c, b + d, b - d, a - c}
+		odd := [4]Lane {
+			s[1] * C1 + s[3] * C3 + s[5] * C5 + s[7] * C7,
+			s[1] * C3 - s[3] * C7 - s[5] * C1 - s[7] * C5,
+			s[1] * C5 - s[3] * C1 + s[5] * C7 + s[7] * C3,
+			s[1] * C7 - s[3] * C5 + s[5] * C3 - s[7] * C1,
 		}
-		return
+		#unroll for y in 0 ..< 4 {
+			s[y] = intrinsics.simd_shr(even[y] + odd[y], Shift(SHIFT))
+			s[7 - y] = intrinsics.simd_shr(even[y] - odd[y], Shift(SHIFT))
+		}
 	}
 
-	for x in 0 ..< 8 {
-		s := ([^]i32)(&block[x])
-		if s[8] | s[16] | s[24] | s[32] | s[40] | s[48] | s[56] == 0 {
-			value := (s[0] * C4 + 1 << 10) >> 11
-			for y in 0 ..< 8 {
-				s[y * 8] = value
-			}
-			continue
-		}
-		even, odd := half_sums(s[0], s[8], s[16], s[24], s[32], s[40], s[48], s[56])
-		for y in 0 ..< 4 {
-			s[y * 8] = (even[y] + odd[y] + 1 << 10) >> 11
-			s[(7 - y) * 8] = (even[y] - odd[y] + 1 << 10) >> 11
-		}
+	s: [8]Lane
+	#unroll for y in 0 ..< 8 {
+		s[y] = intrinsics.unaligned_load((^Lane)(&block[y * 8]))
 	}
-	for y in 0 ..< 8 {
-		s, out := ([^]i32)(&block[y * 8]), to[y * MCU_SIDE_MOST:]
-		even, odd := half_sums(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7])
-		for x in 0 ..< 4 {
-			LEVEL :: 128 << 17 + 1 << 16 // the shift of A.3.1, and a half
-			out[x] = u8(clamp((even[x] + odd[x] + LEVEL) >> 17, 0, 255))
-			out[7 - x] = u8(clamp((even[x] - odd[x] + LEVEL) >> 17, 0, 255))
-		}
+	sums_make(&s, 1 << 10, 11)
+	transpose(&s)
+	sums_make(&s, 128 << 17 + 1 << 16, 17) // with the shift of A.3.1, and a half
+	transpose(&s)
+	#unroll for y in 0 ..< 8 {
+		row := cast(#simd[8]u8)intrinsics.simd_clamp(s[y], Lane(0), Lane(255))
+		intrinsics.unaligned_store((^#simd[8]u8)(to[y * MCU_SIDE_MOST:]), row)
 	}
 }
 
@@ -484,21 +475,21 @@ colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 	}
 	row := y >> f.shift_y * MCU_SIDE_MOST
 	blues, reds := d.samples[1][row:][:MCU_SIDE_MOST], d.samples[2][row:][:MCU_SIDE_MOST]
-	each := 1 << f.shift_x
-	for x := 0; x < len(light); x += each {
-		cb, cr := i32(blues[x >> f.shift_x]) - 128, i32(reds[x >> f.shift_x]) - 128
-		// Times 2^16, with a half for rounding
-		r := 91881 * cr + 1 << 15
-		g := -22554 * cb - 46802 * cr + 1 << 15
-		b := 116130 * cb + 1 << 15
-		for sample, i in light[x:][:each] {
-			level := i32(sample) << 16
-			red, green, blue := (level + r) >> 16, (level + g) >> 16, (level + b) >> 16
-			if (red | green | blue) & ~i32(255) != 0 {
-				red, green, blue = clamp(red, 0, 255), clamp(green, 0, 255), clamp(blue, 0, 255)
-			}
-			to[x + i] = u32(red) << 16 | u32(green) << 8 | u32(blue)
+	load :: #force_inline proc "contextless" (from: []u8) -> Lane {
+		return cast(Lane)intrinsics.unaligned_load((^#simd[8]u8)(raw_data(from[:8])))
+	}
+	byte :: #force_inline proc "contextless" (v: Lane) -> Lane {
+		return intrinsics.simd_clamp(intrinsics.simd_shr(v, Shift(16)), Lane(0), Lane(255))
+	}
+	for x := 0; x < len(light); x += 8 {
+		cb, cr := load(blues[x >> f.shift_x:]) - Lane(128), load(reds[x >> f.shift_x:]) - Lane(128)
+		for _ in 0 ..< f.shift_x {
+			cb, cr = intrinsics.simd_shuffle(cb, cb, 0, 0, 1, 1, 2, 2, 3, 3), intrinsics.simd_shuffle(cr, cr, 0, 0, 1, 1, 2, 2, 3, 3)
 		}
+		level := load(light[x:]) * Lane(1 << 16) + Lane(1 << 15) // the factors are times 2^16, and this has a half for rounding
+		red, green := byte(level + Lane(91881) * cr), byte(level - Lane(22554) * cb - Lane(46802) * cr)
+		blue := byte(level + Lane(116130) * cb)
+		intrinsics.unaligned_store((^Lane)(to[x:]), red * Lane(1 << 16) + green * Lane(1 << 8) + blue)
 	}
 }
 
