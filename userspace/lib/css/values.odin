@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package css
 
 import "lib:html"
@@ -188,6 +189,21 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 }
 
 // -- Colors: https://www.w3.org/TR/css-color-4/ --
+
+COLOR_BYTES_MOST :: 128 // our choice: no color takes more to write
+
+// A color that stands alone, as 0xAARRGGBB: #hex, a name, rgb() and hsl().
+color_parse :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
+	if len(text) > COLOR_BYTES_MOST {
+		return
+	}
+	c: Sheets
+	c.bytes, c.used = transmute([]u8)text, len(text)
+	r := Reader{&c, 0, len(text)}
+	t := next_solid(&r)
+	color = color_token(&r, &t) or_return
+	return color, next_solid(&r).kind == .End
+}
 
 @(private)
 color_named :: proc "contextless" (name: string) -> (u32, bool) {

@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package html
 
 // Makes the tree. https://html.spec.whatwg.org/multipage/parsing.html#tree-construction

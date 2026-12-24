@@ -1,12 +1,14 @@
 /*
-Puts one PNG or JPEG picture behind the windows, and ends. It has that file, memory for a picture as large as
+Puts one picture, PNG, JPEG, GIF or SVG, behind the windows, and ends. It has that file, memory for a picture as large as
 the screen, and nothing else: whatever a bad file does to it stays here. Services 17
 */
 package wallpaper
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:image"
 import "lib:ipc"
+import "lib:svg"
 import "lib:sys"
 import "lib:theme"
 
@@ -26,15 +28,31 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("Start it with: wallpaper <path>")
 	}
 	theme.set(.Dark) // what shows through a picture is as in the usual one
-	picture, error := image.load(&files, theme.BG)
-	if error != nil {
-		ipc.exit(image.load_error_text(error))
-	}
 	to.width, to.height = start.screen.width, start.screen.height
-	fill(ipc.picture_pixels(to), int(to.width), int(to.height), picture.pixels, picture.width, picture.height)
+	if drawing, wrong, _ := svg.file_open(&files); drawing != nil {
+		drawing_show(drawing, ipc.picture_pixels(to), int(to.width), int(to.height))
+	} else if wrong != .None && wrong != .Not_Svg {
+		ipc.exit(svg.error_text(wrong))
+	} else {
+		picture, error := image.load(&files, theme.BG)
+		if error != nil {
+			ipc.exit(image.load_error_text(error))
+		}
+		fill(ipc.picture_pixels(to), int(to.width), int(to.height), picture.pixels, picture.width, picture.height)
+	}
 	intrinsics.atomic_store(&to.ready, true)
 	sys.event_raise(peer)
 	ipc.exit()
+}
+
+// Draws at just the size of the screen, so it is sharp on each.
+drawing_show :: proc "contextless" (d: ^svg.Drawing, to: [^]u32, width, height: int) {
+	surface := draw.surface(to, width, width, height)
+	draw.fill(surface, surface.clip, theme.BG)
+	bytes := svg.render_bytes(width, height)
+	if error := svg.render(d, surface, width, height, ipc.memory_new(bytes)[:bytes], cover = true); error == .No_Memory {
+		ipc.exit(svg.error_text(error))
+	}
 }
 
 // Scales a picture so that it covers all of another, and cuts off what is left over at two sides.
@@ -73,7 +91,7 @@ row_shrink :: proc "contextless" (row: []u32, y: int, from: [^]u8, width, left, 
 			}
 		}
 		count := u32((end - first) * (stop - start))
-		sum = (sum + count * threshold(x, y) / 64) / count
+		sum = (sum + count * draw.threshold(x, y) / 64) / count
 		pixel = sum.r << 16 | sum.g << 8 | sum.b
 	}
 }
@@ -90,17 +108,7 @@ row_stretch :: proc "contextless" (row: []u32, y: int, from: [^]u8, width, heigh
 		for part in 0 ..< 3 {
 			high := u32(above[i + part]) * (256 - right) + u32(above[next + part]) * right
 			low := u32(below[i + part]) * (256 - right) + u32(below[next + part]) * right
-			pixel = pixel << 8 | (high * (256 - down) + low * down + threshold(x, y) << 10) >> 16
+			pixel = pixel << 8 | (high * (256 - down) + low * down + draw.threshold(x, y) << 10) >> 16
 		}
 	}
-}
-
-// What to add to a number before its fraction is cut off, in 64th, so that on average nothing is lost and a
-// slow gradient shows no steps. Ordered dithering: neighbors get numbers that are far apart.
-threshold :: proc "contextless" (x, y: int) -> (value: u32) {
-	a, b := u32(x ~ y), u32(y)
-	for bit in u32(0) ..< 3 {
-		value = value << 2 | (a >> bit & 1) << 1 | b >> bit & 1
-	}
-	return
 }

@@ -1,4 +1,4 @@
-// Shows PNG and JPEG pictures, one file or those in a folder: fitted, zoomed and panned, with a status line that
+// Shows PNG, JPEG, GIF and SVG pictures, one file or those in a folder: fitted, zoomed and panned, with a status line that
 // also has the color below the pointer. What is cut, turned or mirrored can be saved as a copy.
 // Try: run --file /a.png view
 package view
@@ -11,6 +11,7 @@ import "lib:image"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
+import "lib:svg"
 import "lib:theme"
 
 ONE          :: 1 << 16 // zoom 1:1, in 16.16
@@ -94,16 +95,25 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 // Reads and decodes the picture that is chosen, and leaves in g_refused why nothing can be shown, or "".
 picture_load :: proc "contextless" () {
 	image.drop(&g_picture) // first, as two of the largest have no room
+	drawing_drop()
 	g_error, g_fitted, g_copied, g_cutting, g_note_text, g_pasted = nil, true, false, false, "", false
 	if g_count == 0 {
 		g_refused = "Start it with --file and a picture" if app.g_folder_count == 0 else "There is no PNG or JPEG picture here"
 		return
 	}
-	if g_folder == nil {
-		g_picture, g_error = image.load(&app.g_folders[0].files, theme.SURFACE, loading_check, alpha = true)
-	} else {
-		g_picture, g_error = image.load(g_folder, theme.SURFACE, loading_check, path = name_now(), alpha = true)
+	files, path := &app.g_folders[0].files, ""
+	if g_folder != nil {
+		files, path = g_folder, name_now()
 	}
+	wrong: svg.Error
+	if g_drawing, wrong, _ = svg.file_open(files, path); g_drawing != nil {
+		g_refused = ""
+		return
+	} else if wrong != .None && wrong != .Not_Svg {
+		g_refused = svg.error_text(wrong)
+		return
+	}
+	g_picture, g_error = image.load(files, theme.SURFACE, loading_check, path = path, alpha = true)
 	g_shape = image.shape_whole(&g_picture)
 	g_refused = image.load_error_text(g_error) if g_picture.pixels == nil else ""
 }
@@ -179,10 +189,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 }
 
 zoom_step :: proc "contextless" (up: bool, around_x, around_y: int) {
-	zoom := g_zoom
+	now := drawing_zoom() if is_drawing() else g_zoom
+	zoom := now
 	for i in 0 ..< len(ZOOMS) {
 		candidate := ZOOMS[len(ZOOMS) - 1 - i if up else i]
-		if candidate != g_zoom && (candidate > g_zoom) == up {
+		if candidate != now && (candidate > now) == up {
 			zoom = candidate
 		}
 	}
@@ -191,6 +202,10 @@ zoom_step :: proc "contextless" (up: bool, around_x, around_y: int) {
 
 // The point of the picture under (around_x, around_y) stays there.
 zoom_set :: proc "contextless" (zoom, around_x, around_y: int) {
+	if is_drawing() {
+		drawing_zoom_set(zoom, around_x, around_y)
+		return
+	}
 	g_left = around_x - (around_x - g_left) * zoom / g_zoom
 	g_top = around_y - (around_y - g_top) * zoom / g_zoom
 	g_zoom = zoom
@@ -326,6 +341,7 @@ window_draw :: proc "contextless" () {
 	target, cell_height := app.g_target, app.g_grid.height
 	width, height := target.width, target.height
 	g_view_width, g_view_height = width, max(height - cell_height, 0)
+	drawing_follow()
 	view_settle()
 	draw.fill(target, target.clip, theme.BG)
 	if g_refused != "" {
@@ -407,14 +423,26 @@ status_draw :: proc "contextless" () {
 	if g_loading {
 		at = app.put(cells, at, "Loading  ", theme.MUTED_HI)
 	} else if g_picture.pixels != nil {
-		at = app.put_number(cells, at, u64((g_zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
+		zoom := int(g_scale * f64(g_zoom)) if g_drawing != nil else g_zoom
+		at = app.put_number(cells, at, u64((zoom * 100 + ONE / 2) / ONE), 1, theme.FG)
 		at = app.put(cells, at, "%  ", theme.MUTED_HI)
-		at = app.put_number(cells, at, u64(g_shape.width), 1, theme.FG)
+		size := [2]int{g_shape.width, g_shape.height}
+		if is_drawing() {
+			size = {int(g_drawing.width + 0.5), int(g_drawing.height + 0.5)}
+		}
+		at = app.put_number(cells, at, u64(size.x), 1, theme.FG)
 		at = app.put(cells, at, " x ", theme.MUTED_HI)
-		at = app.put_number(cells, at, u64(g_shape.height), 1, theme.FG)
-		at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
-		at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
-		at = app.put(cells, at, "-bit interlaced  " if g_picture.interlaced else "-bit  ", theme.MUTED_HI)
+		at = app.put_number(cells, at, u64(size.y), 1, theme.FG)
+		if g_drawing != nil {
+			at = app.put(cells, at, " SVG  ", theme.MUTED_HI)
+			if g_drawing_error != .None {
+				at = app.put(cells, at, svg.error_text(g_drawing_error), theme.WARN) + 2
+			}
+		} else {
+			at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
+			at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
+			at = app.put(cells, at, "-bit interlaced  " if g_picture.interlaced else "-bit  ", theme.MUTED_HI)
+		}
 		if g_error != nil {
 			at = app.put(cells, at, image.load_error_text(g_error), theme.WARN) + 2
 		}

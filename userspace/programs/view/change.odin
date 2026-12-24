@@ -126,6 +126,7 @@ picture_paste :: proc "contextless" () {
 	defer app.image_close()
 	count := width * height
 	image.drop(&g_picture)
+	drawing_drop()
 	clear := false
 	for pixel in pixels[:count] {
 		clear ||= pixel >> 24 != 255

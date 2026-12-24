@@ -151,6 +151,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
 | `lib:image` | PNG and baseline JPEG, decoders and encoders, and a GIF decoder | PNG, ITU-T T.81, JFIF, GIF89a |
+| `lib:svg` | Draws SVG at any size: shapes, groups, and gradients | SVG 2, CSS Transforms 1 |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:wave` | WAV reader | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |

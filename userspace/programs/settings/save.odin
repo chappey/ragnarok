@@ -65,7 +65,7 @@ pictures_find :: proc "contextless" () {
 			}
 			c := f.channel
 			name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-			if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif")) {
+			if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".svg")) {
 				continue
 			}
 			p := &g_picture[g_pictures.count]

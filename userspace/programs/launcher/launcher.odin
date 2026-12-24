@@ -53,7 +53,7 @@ g_wallpapers: bool
 @(rodata)
 PROGRAM_ENDINGS := [1]string{".exe"}
 @(rodata)
-PICTURE_ENDINGS := [4]string{".png", ".jpg", ".jpeg", ".gif"}
+PICTURE_ENDINGS := [5]string{".png", ".jpg", ".jpeg", ".gif", ".svg"}
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -353,7 +353,7 @@ view_draw :: proc "contextless" () {
 		search_empty(area)
 	} else if g_list.count == 0 {
 		empty := area
-		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No PNG or JPEG pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
+		ui.label(&g_ui, ui.line_take(&g_ui, &empty), " No pictures in /wallpapers" if g_wallpapers && g_query.count == 0 else " No matches", theme.MUTED)
 	}
 	before := g_list.picked
 	rows, click := ui.list(&g_ui, area, &g_list)

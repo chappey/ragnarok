@@ -232,3 +232,12 @@ mask_paint :: proc "contextless" (r: ^Raster, to: Surface, clip: ^Clip, x, y: in
 	}
 	return .None
 }
+// What to add to a number before its fraction is cut off, in 64th, so that on average nothing is lost and a
+// slow gradient shows no steps. Ordered dithering: neighbors get numbers that are far apart.
+threshold :: proc "contextless" (x, y: int) -> (value: u32) {
+	a, b := u32(x ~ y), u32(y)
+	for bit in u32(0) ..< 3 {
+		value = value << 2 | (a >> bit & 1) << 1 | b >> bit & 1
+	}
+	return
+}

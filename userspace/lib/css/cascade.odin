@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package css
 
 import "lib:html"
