@@ -80,7 +80,6 @@ cpu_missing_feature :: proc "contextless" () -> string {
 	case standard[2] & (1 << 25) == 0:   return "AES"
 	case structured[1] & (1 << 7) == 0:  return "SMEP"
 	case structured[1] & (1 << 20) == 0: return "SMAP"
-	case structured[2] & (1 << 2) == 0:  return "UMIP"
 	case extended[3] & (1 << 20) == 0:   return "NX"
 	case extended[3] & (1 << 26) == 0:   return "1 GiB pages"
 	}
@@ -104,5 +103,8 @@ paging_enable :: proc "contextless" (root: u64) {
 	write_cr3(root)
 	wbinvd()
 	write_cr0(read_cr0() | CR0_WP)
-	write_cr4(cr4 | CR4_PGE | CR4_UMIP | CR4_SMEP | CR4_SMAP)
+	structured: [4]u32
+	cpuid(7, 0, &structured)
+	umip := CR4_UMIP if structured[2] & (1 << 2) != 0 else 0 // Security 4.5
+	write_cr4(cr4 | CR4_PGE | umip | CR4_SMEP | CR4_SMAP)
 }

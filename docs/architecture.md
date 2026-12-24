@@ -76,6 +76,7 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `nvme` | NVMe storage driver; registers disks with `block` | NVMe |
 | `usb` | Descriptors, requests, hubs, HID, and USB mass storage over any host controller | USB 2.0/3.2, HID |
 | `xhci` | xHCI host controller driver backing `usb` | xHCI |
+| `ps2` | Keyboard and pointing device behind the PS/2 controller, feeding `input` | IBM PS/2 reference |
 | `hda` | Intel HD Audio driver feeding `audio` | HD Audio |
 | `virtio` | Common Virtio PCI transport and virtqueue mechanics | Virtio 1.2 |
 | `virtio_net` | Virtio network card driver | Virtio 1.2 |

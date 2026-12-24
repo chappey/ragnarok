@@ -125,3 +125,10 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **14.3 Ordering and backpressure:** At most one contiguous slice per ring is queued to the device at a time (up to ring wrap). If userspace stops reading, the kernel stops posting RX buffers and the host stalls naturally.
 - **14.4 Shadow validation:** Same shadow-counter rule as `virtio_net` (11.3): user counters are checked against kernel shadows, and device completion lengths are checked against posted buffer lengths.
 - **14.5 QEMU socket drop workaround:** QEMU silently drops guest-to-host console bytes if the host socket buffer fills up while the host isn't reading, so `bridge` uses explicit host acknowledgements every 32 KiB (Services 24.3).
+
+## 15 PS/2: Laptop Keyboards and Pointing Devices
+
+- **15.1 Discovery:** Laptops still have their own keyboard and pointing devices behind the controller at ports `0x60` and `0x64`. It is left alone if the ACPI tables say that there is none (`IAPC_BOOT_ARCH`), or if the port reads as all ones.
+- **15.2 Start:** In a thread of its own, so a device that does not respond delays nothing. Every byte has 50 ms. Neither the controller nor the devices are reset, as that takes up to a second and gains nothing over setting their defaults.
+- **15.3 Scan codes:** The controller translates to set 1, and one that cannot leaves the keyboard at set 2. Both become HID usage codes (3.1). Repeats of a held key are dropped, as the window manager makes its own.
+- **15.4 Pointing device:** Packets of three bytes, or four with a wheel. A byte that cannot begin a packet is dropped, and so is an unfinished packet after 100 ms, so that one lost byte does not turn all later ones into nonsense. *(Trade-off: a touchpad works as a mouse, without gestures, as those need the protocol of each maker.)*

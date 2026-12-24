@@ -23,6 +23,8 @@ g_slp_typa: u16
 g_slp_typb: u16
 g_ready:    bool // poweroff knows how
 
+g_has_8042: bool // the controller for a keyboard that is no USB one
+
 g_timer_port: u16 // the power management timer, 0 when the machine has none
 
 // The tables' entries, or empty when the machine has none.
@@ -145,6 +147,11 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 		return
 	}
 	g_timer_port = timer
+	// Tables before version 3 have no IAPC_BOOT_ARCH, and the machines with those all have one.
+	r.at = 109
+	flags := dsa.reader_read(&r, u16)
+	g_has_8042 = r.failed || table.data[8] < 3 || flags & (1 << 1) != 0
+	r.failed = false
 	r.at = 140
 	if x_dsdt := dsa.reader_read(&r, u64); x_dsdt != 0 {
 		dsdt = x_dsdt

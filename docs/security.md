@@ -83,6 +83,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **4.2 TOCTOU defense:** Shared memory is read once into a private local and validated before use (Services 1.2), assuming the peer can mutate it concurrently.
 - **4.3 Zeroing and TLB hygiene:** Every page is zeroed before handover and shot down from all cores' TLBs before reuse.
 - **4.4 Quotas and bulk reclaim:** Every task runs under an explicit page limit; all memory returns to the kernel automatically when the task exits.
+- **4.5 What the processor enforces:** NX, SMEP, and SMAP are needed to boot. UMIP is switched on where it exists: it keeps a program from reading where the kernel's descriptor tables are, and processors that do well otherwise came without it until about 2019. *(Trade-off: on those a program can learn these addresses, which it can do nothing with, as no page of the kernel is mapped for it to use.)*
 
 ## 5 Known Limits and Gaps
 

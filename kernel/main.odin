@@ -10,6 +10,7 @@ import "kernel:log"
 import "kernel:memory"
 import "kernel:nvme"
 import "kernel:pci"
+import "kernel:ps2"
 import "kernel:task"
 import "kernel:thread"
 import "kernel:uefi"
@@ -114,6 +115,7 @@ kernel_main :: proc "c" () -> ! {
 	input.init(&g_console_wake)
 	xhci.init()
 	usb.start()
+	ps2.init()
 	hda.init()
 
 	display.clock_init()
