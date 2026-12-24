@@ -58,6 +58,32 @@ empty_image_make :: proc() {
 	files_image_make(EMPTY_IMAGE)
 }
 
+// Makes a disk with the samples, or brings what is new of them to the one that is there.
+files_image_open :: proc(path: string) {
+	if os.exists(path) {
+		samples_bring(path)
+		return
+	}
+	names: [dynamic]string
+	tree_names(samples_tree(), "", &names)
+	given_write(path, names[:]) // first: without the disk it means nothing
+	files_image_make(path)
+}
+
+// Makes the disk of the user again, without anything that was on it.
+files_image_reset :: proc() {
+	if host_is_written(FILES_IMAGE) {
+		fail("a machine is using %s", FILES_IMAGE)
+	}
+	if os.exists(FILES_IMAGE) {
+		if err := os.remove(FILES_IMAGE); err != nil {
+			fail("cannot delete %s: %v", FILES_IMAGE, err)
+		}
+	}
+	files_image_open(FILES_IMAGE)
+	fmt.printfln("Made a new %s with only the samples on it", FILES_IMAGE)
+}
+
 // Makes a disk with the samples, unless there is one.
 files_image_make :: proc(path: string) {
 	if os.exists(path) {
@@ -138,24 +164,14 @@ Files_Volume :: struct {
 }
 
 // Puts files and folders into a folder. Each is one run of clusters, so the FAT says nothing of them.
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#74-file-directory-entry
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#76-stream-extension-directory-entry
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#77-file-name-directory-entry
 @(private = "file")
 entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
-	STAMP :: u32((2026 - 1980) << 25 | 12 << 21 | 24 << 16 | 12 << 11) // our choice: so that the same samples give the same disk
 	at := 0
 	for n in nodes {
-		is_folder := n.children != nil
 		data := n.data
-		if is_folder {
+		if n.children != nil {
 			data = make([]u8, CLUSTER)
 			entries_put(v, data, n.children)
-		}
-		names := (len(n.name) + 14) / 15
-		size := (2 + names) * 32
-		if at + size > len(into) {
-			fail("too many samples in a folder: %s", n.name)
 		}
 		first := 0
 		if len(data) > 0 {
@@ -169,40 +185,53 @@ entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
 				v.bitmap[i / 8] |= 1 << uint(i % 8)
 			}
 		}
-		set := into[at:][:size]
-		set[0], set[1] = 0x85, u8(1 + names)
-		put(set, 4, u16(0x10 if is_folder else 0x20))
-		for field in ([3]int{8, 12, 16}) {
-			put(set, field, STAMP)
-			set[22 + (field - 8) / 4] = 0x80 // UTC
+		set := entry_set(n, first, len(data))
+		if at + len(set) > len(into) {
+			fail("too many samples in a folder: %s", n.name)
 		}
-		stream := set[32:]
-		stream[0], stream[1], stream[3] = 0xC0, 3 if first > 0 else 1, u8(len(n.name))
-		put(stream, 8, u64(len(data)))
-		put(stream, 20, u32(first + 2 if first > 0 else 0))
-		put(stream, 24, u64(len(data)))
-		hash := u16(0) // #764-namehash-field
-		for c, i in transmute([]u8)n.name { // only ASCII
-			upper := u8(unicode.to_upper(rune(c)))
-			for half in ([2]u8{upper, 0}) {
-				hash = (hash >> 1 | hash << 15) + u16(half)
-			}
-			entry := set[64 + i / 15 * 32:]
-			entry[0] = 0xC1
-			entry[2 + i % 15 * 2] = c
-		}
-		put(stream, 4, hash)
-		sum := u16(0) // #633-setchecksum-field
-		for c, i in set {
-			if i != 2 && i != 3 {
-				sum = (sum >> 1 | sum << 15) + u16(c)
-			}
-		}
-		put(set, 2, sum)
-		at += size
+		at += copy(into[at:], set)
 	}
 }
 
+// The entries of one file or folder of `size` bytes, which is one run of clusters from `first`, counted from 0.
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#74-file-directory-entry
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#76-stream-extension-directory-entry
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#77-file-name-directory-entry
+entry_set :: proc(n: Node, first, size: int) -> []u8 {
+	STAMP :: u32((2026 - 1980) << 25 | 12 << 21 | 24 << 16 | 12 << 11) // our choice: so that the same samples give the same disk
+	names := (len(n.name) + 14) / 15
+	set := make([]u8, (2 + names) * 32)
+	set[0], set[1] = 0x85, u8(1 + names)
+	put(set, 4, u16(0x10 if n.children != nil else 0x20))
+	for field in ([3]int{8, 12, 16}) {
+		put(set, field, STAMP)
+		set[22 + (field - 8) / 4] = 0x80 // UTC
+	}
+	stream := set[32:]
+	stream[0], stream[1], stream[3] = 0xC0, 3 if size > 0 else 1, u8(len(n.name))
+	put(stream, 8, u64(size))
+	put(stream, 20, u32(first + 2 if size > 0 else 0))
+	put(stream, 24, u64(size))
+	hash := u16(0) // #764-namehash-field
+	for c, i in transmute([]u8)n.name { // only ASCII
+		upper := u8(unicode.to_upper(rune(c)))
+		for half in ([2]u8{upper, 0}) {
+			hash = (hash >> 1 | hash << 15) + u16(half)
+		}
+		entry := set[64 + i / 15 * 32:]
+		entry[0] = 0xC1
+		entry[2 + i % 15 * 2] = c
+	}
+	put(stream, 4, hash)
+	sum := u16(0) // #633-setchecksum-field
+	for c, i in set {
+		if i != 2 && i != 3 {
+			sum = (sum >> 1 | sum << 15) + u16(c)
+		}
+	}
+	put(set, 2, sum)
+	return set
+}
 sum_32 :: proc(data: []u8, boot := false) -> (sum: u32) {
 	for byte, i in data {
 		if !boot || (i != 106 && i != 107 && i != 112) {

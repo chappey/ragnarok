@@ -65,6 +65,8 @@ USAGE :: `Commands:
   keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
   roots <f>  remake the list of trusted authorities from a PEM bundle
   clean      delete all in build/ but the signing key and files.img
+  --reset-files
+             delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
 `
 
 main :: proc() {
@@ -83,6 +85,11 @@ main :: proc() {
 		key, stays := key_open()
 		build_kernel()
 		build_image(&key, stays)
+		if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
+			samples_bring(FILES_IMAGE)
+		}
+	case "--reset-files":
+		files_image_reset()
 	case "app":
 		app_build(argument)
 	case "run":
@@ -472,8 +479,8 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 	}
 	if files == EMPTY_IMAGE {
 		empty_image_make()
-	} else {
-		files_image_make(files)
+	} else if !o.ephemeral { // which only reads it
+		files_image_open(files)
 	}
 	// Its own copy, so that the next build can replace the image while this machine runs.
 	system := fmt.tprintf("%s/ragnarok.img", vm_folder())
@@ -594,7 +601,7 @@ sym_dump :: proc() {
 clean :: proc() {
 	files, err := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME && file.name != "files.img" && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
+		if err == nil && file.name != KEY_NAME && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
 			err = os.remove_all(file.fullpath)
 		}
 	}

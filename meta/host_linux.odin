@@ -3,6 +3,7 @@ package meta
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sys/linux"
 
 // Not tried on a Linux machine yet: it compiles, and says what is missing.
 
@@ -19,9 +20,15 @@ FIRMWARE :: []string{
 // There a program that runs can be replaced.
 host_step_aside :: proc() {}
 
-// QEMU locks the disks that it writes to by itself there.
+// QEMU has locks on the disks that it writes to.
 host_is_written :: proc(path: string) -> bool {
-	return false
+	file, err := linux.open(strings.clone_to_cstring(path), {.RDWR})
+	if err != .NONE {
+		return false
+	}
+	defer linux.close(file)
+	lock := linux.FLock{type = .WRLCK} // on all of it
+	return linux.fcntl_getlk(file, linux.F_GETLK, &lock) == .NONE && lock.type != .UNLCK
 }
 
 host_check_build :: proc() {

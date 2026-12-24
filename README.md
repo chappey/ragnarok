@@ -46,7 +46,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and a new disk has something for every app in `1:/samples/`:
+Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. New samples come to your disk with each build, and nothing of yours is changed. `odin run meta -- --reset-files` starts over with a fresh disk, and deletes all that was on the old one.
 
 ```
 splash

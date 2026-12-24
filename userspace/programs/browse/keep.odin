@@ -86,14 +86,37 @@ file_put :: proc "contextless" (f: ^ipc.Files, text: []u8) -> ipc.Fs_Error {
 
 // -- Bookmarks --
 
+// What there is to begin with, as on a new disk: meta/samples/bookmarks.ini.
+@(rodata)
+g_first_bookmarks := [4][2]string {
+	{"https://news.ycombinator.com", "Hacker News"},
+	{"https://lobste.rs", "Lobsters"},
+	{"https://en.wikipedia.org/wiki/Operating_system", "Wikipedia: Operating system"},
+	{LOCAL, "Welcome to Ragnarök (works offline)"},
+}
+
 @(private = "file")
 bookmarks_load :: proc "contextless" () {
+	if g_bookmarks_file == nil {
+		return
+	}
+	is_empty := false // because the user has removed all
+	defer if g_bookmark_count == 0 && !is_empty {
+		for first in g_first_bookmarks {
+			b := &g_bookmarks[g_bookmark_count]
+			if (first[0] != LOCAL || g_local != nil) && address_set(&b.address, first[0]) {
+				b.title_count = copy(b.title[:], first[1])
+				g_bookmark_count += 1
+			}
+		}
+	}
 	r := ini.reader(file_text(g_bookmarks_file))
 	for section, key, value in ini.next(&r) {
 		if section != "bookmark" {
 			continue
 		}
 		switch key {
+		case "none": is_empty = true
 		case "url":
 			address := value
 			path: [ipc.PATH_BYTES_MOST + 8]u8
@@ -181,6 +204,9 @@ bookmarks_save :: proc "contextless" (done: string) {
 		if ini.put(&w, "bookmark", "url", bookmark_address(&b, path[:])) == .None {
 			ini.put(&w, "bookmark", "title", string(b.title[:b.title_count])) // one that cannot be written stays away
 		}
+	}
+	if g_bookmark_count == 0 {
+		ini.put(&w, "bookmark", "none", "yes")
 	}
 	if error := file_put(g_bookmarks_file, g_text[:w.count]); error != .None {
 		note_set("The bookmarks cannot be saved: ", ipc.fs_error_text(error))

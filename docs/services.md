@@ -345,7 +345,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 - **21.5 Third-party volumes:** Programs on other volumes are unsigned and run under normal explicit capability grants (Security 3).
 - **21.6 Ephemeral build keys:** By default, each build generates a one-shot key (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), signs once, and discards the private key.
 - **21.7 Persistent keys:** `odin run meta -- keygen` creates `build/lms.key` (`LMS_SHA256_M32_H10`, 1024 builds), advancing and persisting the next leaf index before every signature. Never restore an old copy of `lms.key` from backup.
-- **21.8 Samples:** Every new files disk begins with something to open in each app: `1:/samples/`, a note, an event, and four bookmarks. They are in `meta/samples/` with their licenses, and are ordinary files of the user, who can change or delete them. A disk that is there already is never touched. *(Trade-off: so an older `build/files.img` does not have them; `--files=<path>` makes a new one.)*
+- **21.8 Samples:** Every files disk has something to open in each app: `1:/samples/`, a note, an event, and four bookmarks. They are in `meta/samples/` with their licenses, and are ordinary files of the user, who can change or delete them. Samples that are new since the last time are put on a disk that is there already by each build and run, into free space only: a file of the same name stays as it is. Which ones a disk has had is written down beside it (`build/files.img.samples`), so one that was deleted does not come back. `--reset-files` makes `build/files.img` anew, and all that was on it is gone. *(Trade-off: a sample that has changed since does not reach a disk with the older one.)*
 
 ## 22 Tool & App Registry: `userspace/lib/tool`
 
@@ -994,6 +994,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.11 Left out:** Scripts, frames, video and sound, SVG, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
 - **65.12 The page that came with the system:** `1:/samples/welcome.html` (21.8) is the one file on the disk that a window opened with `Super+R` can show, for a look without a network. Only a bookmark leads there, never a link of a page.
 - **65.13 Pictures in the page:** `data:` addresses in base64 ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397.html#section-3)) work for `<img>`, not in sheets.
+- **65.14 The first bookmarks:** Hacker News, Lobsters, an article of Wikipedia, and the page of 65.12 are built in, and are there as long as `1:/bookmarks.ini` is missing or has none. The first change writes all of them to the file, so one that was removed stays away. Once the last is removed, the file says so with `none = yes`.
 
 ## 66 WebAssembly: `userspace/lib/wasm`
 
