@@ -5,10 +5,11 @@ import "lib:cookie"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:settings"
 
 /*
-What stays after the window is closed: bookmarks, the cookies that are meant to, and files that the user saves. Init
-gives this program just these three places, and only if the window manager starts it. Security 3.22
+What stays after the window is closed: bookmarks, whether they have a bar, the cookies that are meant to, and files that
+the user saves. Init gives this program just these places, and only if the window manager starts it. Security 3.22
 */
 
 BOOKMARKS_FILE :: "bookmarks.ini"
@@ -26,7 +27,9 @@ Bookmark :: struct {
 g_bookmarks: [^]Bookmark
 g_bookmark_count: int
 @(private = "file")
-g_bookmarks_file, g_cookies_file: ^ipc.Files
+g_bookmarks_file, g_cookies_file, g_settings_file: ^ipc.Files
+@(private = "file")
+g_settings: settings.Settings
 g_saves: ^app.Folder
 g_local: ^app.Folder // the page from the disk: the one that this program was started with, or else the one that came with the system
 @(private = "file")
@@ -56,11 +59,33 @@ places_find :: proc "contextless" () {
 		case BOOKMARKS_FILE: g_bookmarks_file = &f.files
 		case COOKIES_FILE:   g_cookies_file = &f.files
 		case SAVES_FOLDER:   g_saves = &f
+		case ipc.SETTINGS_FILE:
+			g_settings_file = &f.files
+			g_settings, _ = settings.load(g_settings_file)
 		case:                g_local = &f
 		}
 	}
 	bookmarks_load()
 	cookies_load()
+}
+
+// Whether the bookmarks are below the address.
+has_shelf :: proc "contextless" () -> bool {
+	return g_bookmarks_file != nil && g_settings.bookmarks_bar
+}
+
+shelf_flip :: proc "contextless" () {
+	if g_bookmarks_file == nil || g_settings_file == nil {
+		note_set("Bookmarks need browse to be opened with Super+R")
+		return
+	}
+	g_settings.bookmarks_bar = !g_settings.bookmarks_bar
+	wanted := g_settings.bookmarks_bar
+	if error := settings.save(g_settings_file, &g_settings, .Browse); error != .None {
+		note_set("The bar is not remembered: ", ipc.fs_error_text(error))
+	}
+	g_settings.bookmarks_bar = wanted
+	g_view_due = true
 }
 
 // Whether that page is what the user opened this program for, and so gets no bookmarks.
@@ -139,54 +164,54 @@ bookmarks_load :: proc "contextless" () {
 }
 
 bookmark_flip :: proc "contextless" () {
-	e := entry()
-	if e == nil || !is_web(address_text(&e.address)) || e.post {
-		note_set("Only a page on the web can be a bookmark")
-		return
-	}
 	if g_bookmarks_file == nil {
 		note_set("Bookmarks need browse to be opened with Super+R")
 		return
 	}
-	here := address_text(&e.address)
-	added := true
-	for i in 0 ..< g_bookmark_count {
-		if address_text(&g_bookmarks[i].address) == here {
-			bookmark_drop(i)
-			added = false
-			break
-		}
+	e := entry()
+	here := address_text(&e.address) if e != nil else ""
+	if number, there := bookmark_find(here); there {
+		bookmark_remove(number)
+		return
 	}
-	if added {
-		if g_bookmark_count == BOOKMARKS_MOST {
-			note_set("There is no room for more bookmarks")
-			return
-		}
-		b := &g_bookmarks[g_bookmark_count]
-		address_set(&b.address, here)
-		b.title_count = copy(b.title[:], tab().title[:tab().title_count])
-		for b.title_count > 0 && b.title[b.title_count - 1] == ' ' {
-			b.title_count -= 1
-		}
-		g_bookmark_count += 1
+	if e == nil || !is_web(here) && here != LOCAL || e.post {
+		note_set("Only a page on the web can be a bookmark")
+		return
 	}
-	bookmarks_save("Bookmark added" if added else "Bookmark removed")
+	if g_bookmark_count == BOOKMARKS_MOST {
+		note_set("There is no room for more bookmarks")
+		return
+	}
+	b := &g_bookmarks[g_bookmark_count]
+	address_set(&b.address, here)
+	b.title_count = copy(b.title[:], tab().title[:tab().title_count])
+	for b.title_count > 0 && b.title[b.title_count - 1] == ' ' {
+		b.title_count -= 1
+	}
+	g_bookmark_count += 1
+	bookmarks_save("Bookmark added")
 }
 
-@(private = "file")
-bookmark_drop :: proc "contextless" (number: int) {
+bookmark_find :: proc "contextless" (address: string) -> (number: int, ok: bool) {
+	for i in 0 ..< g_bookmark_count {
+		if address_text(&g_bookmarks[i].address) == address {
+			return i, true
+		}
+	}
+	return
+}
+
+bookmark_remove :: proc "contextless" (number: int) {
+	if number < 0 || number >= g_bookmark_count || g_bookmarks_file == nil {
+		return
+	}
 	for at in number ..< g_bookmark_count - 1 {
 		g_bookmarks[at] = g_bookmarks[at + 1]
 	}
 	g_bookmark_count -= 1
-}
-
-// For the page that lists them, which says the number.
-bookmark_remove :: proc "contextless" (text: string) {
-	number, ok := fmt.parse_u64(text)
-	if ok && number < u64(g_bookmark_count) && g_bookmarks_file != nil {
-		bookmark_drop(int(number))
-		bookmarks_save("Bookmark removed")
+	bookmarks_save("Bookmark removed")
+	if e := entry(); e != nil && fmt.starts_fold(address_text(&e.address), "about:") { // it may list them
+		page_show()
 	}
 }
 

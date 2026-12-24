@@ -52,6 +52,7 @@ KEYS_TABLE :: `<h2>Keys</h2><table>
 <tr><td><kbd>R</kbd><td>Only the text, to read
 <tr><td><kbd>r</kbd> <kbd>Esc</kbd><td>Load again, or stop
 <tr><td><kbd>Ctrl+D</kbd> <kbd>Ctrl+B</kbd><td>Keep this page, show those kept
+<tr><td><kbd>Ctrl+Shift+B</kbd><td>Show or hide the bar with those kept
 <tr><td><kbd>y</kbd><td>Copy the address of the link or page
 <tr><td><kbd>Tab</kbd><td>The next field of a form
 <tr><td><kbd>x</kbd><td>Open the last file that was saved

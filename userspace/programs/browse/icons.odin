@@ -179,6 +179,12 @@ icon_take :: proc "contextless" (k: Key) {
 	g_view_due = true
 }
 
+// The name of the one that a site has shown, or 0.
+icon_of_site :: proc "contextless" (address: string) -> u64 {
+	number, ok := icon_number(address)
+	return g_icons[number].name if ok else 0
+}
+
 // Draws the one of a tab at the left of a place, and takes its room off. Nothing if there is none.
 icon_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, name: u64) {
 	icon := icon_named(name)

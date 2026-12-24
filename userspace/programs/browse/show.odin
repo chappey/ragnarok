@@ -360,8 +360,9 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
 			return
 		}
 		if len(href) > len(REMOVE) && href[:len(REMOVE)] == REMOVE {
-			bookmark_remove(href[len(REMOVE):])
-			page_show()
+			if number, ok := fmt.parse_u64(href[len(REMOVE):]); ok && number < BOOKMARKS_MOST {
+				bookmark_remove(int(number))
+			}
 			return
 		}
 	}

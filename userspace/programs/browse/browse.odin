@@ -223,7 +223,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	case .Paste: paste(string(ipc.clip_pasted()))
 	case .Button:
 		in_page := draw.contains(g_view, at)
-		if event.code == 1 && !(g_choosing != 0 && event.down && draw.contains(g_options_area, at)) {
+		if event.down && shelf_press(at, int(event.code)) {
+			g_view_due = true
+		} else if event.code == 1 && !(g_choosing != 0 && event.down && draw.contains(g_options_area, at)) {
 			if event.down {
 				g_press = {}
 				g_choosing = 0
@@ -285,6 +287,9 @@ paste :: proc "contextless" (text: string) {
 
 @(private = "file")
 key_take :: proc "contextless" (key: keys.Key) {
+	if shelf_menu_close() && key == keys.ESCAPE {
+		return
+	}
 	if g_choosing != 0 {
 		switch key {
 		case keys.ESCAPE:     g_choosing = 0
@@ -317,6 +322,10 @@ key_take :: proc "contextless" (key: keys.Key) {
 		ipc.clip_request()
 		return
 	case keys.CONTROL | 'b':
+		if app.shift_held() {
+			shelf_flip()
+			return
+		}
 		g_keys = .Page
 		if e := entry(); e != nil && address_text(&e.address) == BOOKMARKS && tab().at > 0 {
 			history_go(-1)

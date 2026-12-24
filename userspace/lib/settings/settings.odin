@@ -25,6 +25,7 @@ Settings :: struct {
 	hour_24:         bool,
 	seconds:         bool, // in the clock of the bar
 	capture:         Capture,
+	bookmarks_bar:   bool, // of `browse`, which alone changes it
 }
 
 // How `record` records. Only that program changes it.
@@ -43,6 +44,7 @@ DEFAULT :: Settings { // our choice, all of them
 	repeat_next_ms  = 33,
 	mouse_percent   = 100,
 	capture         = {fps = 20, rows_most = 1080, quality = 75, replay_s = 30, pointer = true},
+	bookmarks_bar   = true,
 }
 
 // The least and the most of each number. Our choice, but for the zones from -12:00 to +14:00.
@@ -108,6 +110,10 @@ read :: proc "contextless" (text: string) -> Settings {
 			case "replay_seconds": number_read(&s.capture.replay_s, value, REPLAY_S)
 			case "pointer":        s.capture.pointer = ini.parse_bool(value) or_else s.capture.pointer
 			}
+		case "browse":
+			switch key {
+			case "bookmarks_bar": s.bookmarks_bar = ini.parse_bool(value) or_else s.bookmarks_bar
+			}
 		}
 	}
 	return s
@@ -117,7 +123,7 @@ read :: proc "contextless" (text: string) -> Settings {
 write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: ini.Error) {
 	w := ini.Writer{into = into}
 	buffer: [24]u8
-	ini.put_comment(&w, "Written by settings and record, which keep no other lines. Services 39") or_return
+	ini.put_comment(&w, "Written by the system, which keeps no other lines. Services 39") or_return
 	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
 	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
 	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
@@ -134,6 +140,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "capture", "jpeg_quality", fmt.bprintf(buffer[:], "%i", s.capture.quality)) or_return
 	ini.put(&w, "capture", "replay_seconds", fmt.bprintf(buffer[:], "%i", s.capture.replay_s)) or_return
 	ini.put(&w, "capture", "pointer", "true" if s.capture.pointer else "false") or_return
+	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
 	return w.count, .None
 }
 
@@ -148,17 +155,20 @@ load :: proc "contextless" (file: ^ipc.Files) -> (s: Settings, error: ipc.Fs_Err
 }
 
 /*
-Puts a new file in place of the old one, all of it or nothing. Two programs write it, each only its `part`: what the
-other has written meanwhile is read again, and nobody can write it between that and the end.
+Puts a new file in place of the old one, all of it or nothing. Several programs write it, each only its `part`: what the
+others have written meanwhile is read again, and nobody can write it between that and the end.
 */
-save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture}) -> ipc.Fs_Error {
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse}) -> ipc.Fs_Error {
 	ipc.fs_call(file, .Create) or_return
 	there, error := load(file)
 	if error == .None {
-		if part == .Desktop {
-			s.capture = there.capture
-		} else {
+		switch part {
+		case .Desktop: s.capture, s.bookmarks_bar = there.capture, there.bookmarks_bar
+		case .Capture:
 			there.capture = s.capture
+			s^ = there
+		case .Browse:
+			there.bookmarks_bar = s.bookmarks_bar
 			s^ = there
 		}
 		count, wrong := write(s, file.channel.data.bytes[:])

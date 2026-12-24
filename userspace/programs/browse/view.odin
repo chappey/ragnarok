@@ -37,6 +37,11 @@ view_draw :: proc "contextless" () {
 		tabs_draw(c, draw.split_top(&area, line + theme.GAP_IN), &wish)
 	}
 	bar_draw(c, draw.split_top(&area, line + 2 * theme.GAP_IN), &wish)
+	g_shelf = {}
+	if has_shelf() {
+		g_shelf = draw.split_top(&area, line + 2 * theme.GAP_IN)
+		shelf_draw(c, &wish)
+	}
 	if area != g_view {
 		if area.w != g_view.w {
 			page_now(.Looks)
@@ -62,6 +67,7 @@ view_draw :: proc "contextless" () {
 		options_draw(c)
 	}
 	c.surface = whole
+	shelf_menu_draw(c, &wish)
 	status_draw(c, area)
 	app.frame_end(c)
 	g_view_due = false
@@ -81,6 +87,11 @@ Wish :: struct {
 		New,
 		Type,
 		Read,
+		Keep, // or not any more
+		Bookmark, // that number
+		Bookmark_Behind, // in another tab
+		Bookmark_Drop,
+		Bookmarks,
 	},
 	number: int,
 }
@@ -101,6 +112,12 @@ wish_do :: proc "contextless" (w: Wish) {
 		}
 	case .Type: bar_type()
 	case .Read: reader_flip()
+	case .Keep: bookmark_flip()
+	case .Bookmark, .Bookmark_Behind: bookmark_go(w.number, new_tab = w.what == .Bookmark_Behind)
+	case .Bookmark_Drop: bookmark_remove(w.number)
+	case .Bookmarks:
+		g_keys = .Page
+		navigate(g_tab, BOOKMARKS, "")
 	}
 	g_view_due = true
 }
@@ -150,6 +167,9 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 	}
 	if ui.button(c, draw.split_right(&rest, ui.columns(c, 6)), "Read", on = t.reader) {
 		wish.what = .Read
+	}
+	if star_draw(c, draw.split_right(&rest, small)) {
+		wish.what = .Keep
 	}
 	field := draw.Rect{rest.x + theme.GAP_IN, rest.y, rest.w - 2 * theme.GAP_IN, rest.h}
 	typing := g_keys == .Bar
@@ -263,6 +283,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		text = note
 	} else if g_hover.count > 0 {
 		text = address_text(&g_hover)
+	} else if number := shelf_at(c.pointer); number >= 0 {
+		path: [ipc.PATH_BYTES_MOST + 8]u8
+		text = bookmark_address(&g_bookmarks[number], path[:])
 	} else if t.wrong_count > 0 {
 		text, color = string(t.wrong[:t.wrong_count]), theme.ERR
 	} else if g_saving.is_on {

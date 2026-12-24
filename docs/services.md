@@ -694,8 +694,9 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | | `jpeg_quality` | `20` to `95` | `75` |
 | | `replay_seconds` | `5` to `60` | `30` |
 | | `pointer` | `true`, `false` | `true` |
+| `browse` | `bookmarks_bar` | `true` or `false`: the row below the address (65.17) | `true` |
 
-- **39.2 One reader:** Only `wm` reads the file, except for `capture`, which only `record` reads (54.7): when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
+- **39.2 One reader:** Only `wm` reads the file, except for `capture`, which only `record` reads (54.7), and `browse`, which only that program does: when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
 - **39.3 No waiting:** `wm` sends its requests with `fs_begin` and looks at the response when it wakes for it, so a slow disk never stops the desktop.
 - **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
 - **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
@@ -912,7 +913,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **54.4 Files:** Matroska with MJPEG and 16-bit mono sound at 48 kHz (section 33), copied from the ring without encoding again. They go to `videos/` on the first writable volume, named by the time in UTC: `rec_YYYY-MM-DD_HH-MM-SS.mkv` or `replay_...`. A name that is taken gets a number, or an error if the user has chosen it. A file appears there only once it is whole (3.3). If the disk is full, it keeps what fitted, which `play` can show and `vid trim` can repair. Closing the window ends a recording properly.
 - **54.5 Sound:** It comes from `audio` (6.5) and is 100 ms behind, so the pictures wait for it. Muted, the file has silence. Without a sound card it has only pictures.
 - **54.6 Source:** The whole screen, or a part that is chosen as for a screenshot (5.16). Both can change only while nothing is kept, as all pictures of a file have one size. If the display changes its size, the recording ends there.
-- **54.7 Options** are in `[capture]` of `settings.ini` (39.1). `settings` and `record` each keep the lines of the other.
+- **54.7 Options** are in `[capture]` of `settings.ini` (39.1). `settings`, `record` and `browse` each keep the lines of the others.
 - **54.8 Orders:** `rec status`, `start`, `stop`, `replay on|off`, and `save [name]` go to `wm`, which hands them on, one at a time, as it does for `Super+Shift+R` and `Super+Alt+R`. `start` and `replay on` open `record` if it is closed, and `stop` and `save` wait for the file. This needs the right `record` (Security 3.18).
 - **54.9 Speed:** One processor encodes all pictures, so `fps` is what is reached at most. In QEMU without acceleration one of 1280×800 takes about 60 ms.
 - **54.10 Left out:** Microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
@@ -1030,7 +1031,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.6 Cookies: `userspace/lib/cookie`:** After RFC 6265, with `SameSite`. Up to 256. Those with a date are in `1:/cookies.ini` and outlive the window, all others do not. Who gets them is in Security 3.22. *(Trade-off: there is no list of public suffixes. A cookie for all of `co.uk` is refused by a rule of thumb, which does not know every such name.)*
 - **65.7 Feeds: `userspace/lib/feed`:** RSS 2.0 and Atom are shown as a page with a title, a date and the text of each entry.
 - **65.8 Reading:** `R` leaves out the looks of the site and shows the one `<article>`, or `<main>`, or all, in one column. `+`, `-` and `0`, or `Ctrl` and the wheel, change the size. `/`, `n` and `N` find in the page. Dragging selects, `Ctrl+C` copies, and `y` copies the address of the link below the pointer, or of the page.
-- **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out. A new tab lists them, and `Ctrl+B` does with a way to remove each; the same key leads back. Both only work if the window was opened with `Super+R`.
+- **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D`, or the star beside the address, keeps the page in `1:/bookmarks.ini` or takes it out. A new tab lists them, and `Ctrl+B` does with a way to remove each; the same key leads back. Both only work if the window was opened with `Super+R`.
 - **65.10 Files:** `browse <file>` shows an HTML file. From a terminal it has the network as well, and pictures with whole addresses come; those beside the file do not, as it is given only that one.
 - **65.11 Left out:** Scripts, frames, video and sound, AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
 - **65.12 The page that came with the system:** `1:/samples/welcome.html` (21.8) is the one file on the disk that a window opened with `Super+R` can show, for a look without a network. Only a bookmark leads there, never a link of a page.
@@ -1038,6 +1039,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.14 The first bookmarks:** Hacker News, Lobsters, an article of Wikipedia, and the page of 65.12 are built in, and are there as long as `1:/bookmarks.ini` is missing or has none. The first change writes all of them to the file, so one that was removed stays away. Once the last is removed, the file says so with `none = yes`.
 - **65.15 Drawings:** An SVG is drawn in just the size in which it is seen (69), so an icon is sharp at each zoom, and up to 384 of them are kept beside the other pictures (65.4). What would take longer than 0.12 s in one picture of the page comes with the next one.
 - **65.16 Icons of sites:** Tabs, the address and the bookmarks show the picture that a site gives, or its `/favicon.ico`, at 16x16. A dark one gets a light ground. *(Trade-off: they are kept until the window closes, and not on the disk; asking for those of all bookmarks would tell each site when a window opens.)*
+- **65.17 Bookmarks bar: `shelf.odin`:** A row of the bookmarks below the address, as many whole pills as there is room for; `»` leads to all. A click opens one here, the middle button in another tab, and the right one has a menu to remove it. `Ctrl+Shift+B` hides or shows the row, which `settings.ini` remembers (39.1). The star is full on a page that is kept. *(Trade-off: until a site was opened in this window, its first letter stands in for its icon, for the reason in 65.16.)*
 
 ## 66 WebAssembly: `userspace/lib/wasm`
 
