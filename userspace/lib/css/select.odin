@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package css
 
 import "lib:html"
@@ -21,7 +22,7 @@ Part_Kind :: enum u8 {
 	Visited,
 	Root,
 	Empty,
-	Checked,
+	State,
 	Enabled,
 	Disabled,
 	Nth, // child, by `step` and `offset`
@@ -32,7 +33,7 @@ Part_Kind :: enum u8 {
 	Any_Link,
 	Any, // :is(), :where() and &, of the selectors from `list` on
 	Not,
-	Never, // what only the pointer or the keyboard brings about
+	Never, // what there is nothing of here
 	// What joins two compounds. They are read from right to left, so the next one is the one before.
 	Descendant,
 	Child,
@@ -48,6 +49,18 @@ Part :: struct {
 	value:  Span,
 	step, offset: i16,
 	list:   u32, // the first selector of a list in ( )
+	state:  State,
+}
+
+// What the user brings about. https://www.w3.org/TR/selectors-4/#useraction-pseudos
+State :: enum u8 {
+	Hover, // also of all that it is in, as the next two
+	Active,
+	Focus_Within,
+	Focus,
+	Focus_Visible,
+	Checked, // https://www.w3.org/TR/selectors-4/#checked
+	Placeholder_Shown,
 }
 
 @(private)
@@ -320,7 +333,13 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		case html.same(name, "visited"):     p.kind = .Visited
 		case html.same(name, "root"):        p.kind = .Root
 		case html.same(name, "empty"):       p.kind = .Empty
-		case html.same(name, "checked"):     p.kind = .Checked
+		case html.same(name, "hover"):       p.kind, p.state = .State, .Hover
+		case html.same(name, "active"):      p.kind, p.state = .State, .Active
+		case html.same(name, "focus"):       p.kind, p.state = .State, .Focus
+		case html.same(name, "focus-visible"): p.kind, p.state = .State, .Focus_Visible
+		case html.same(name, "focus-within"):  p.kind, p.state = .State, .Focus_Within
+		case html.same(name, "checked"):     p.kind, p.state = .State, .Checked
+		case html.same(name, "placeholder-shown"): p.kind, p.state = .State, .Placeholder_Shown
 		case html.same(name, "enabled"):     p.kind = .Enabled
 		case html.same(name, "disabled"):    p.kind = .Disabled
 		case html.same(name, "first-child"): p.kind, p.offset = .Nth, 1
@@ -331,8 +350,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			p.offset = 1
 		case html.same(name, "only-of-type"): p.kind, p.value = .Nth_Type, {1, 1}
 			p.offset = 1
-		case html.same(name, "hover"), html.same(name, "active"), html.same(name, "focus"), html.same(name, "focus-within"),
-		     html.same(name, "focus-visible"), html.same(name, "target"), html.same(name, "placeholder-shown"),
+		case html.same(name, "target"),
 		     html.same(name, "indeterminate"), html.same(name, "invalid"), html.same(name, "autofill"),
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
 		case html.same(name, "scope"): p.kind = .Root
@@ -630,10 +648,12 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			}
 		}
 		return true
-	case .Checked:
+	case .State:
+		if c.is_state != nil {
+			return c.is_state(c.user_ptr, id, p.state)
+		}
 		_, checked := html.attr(d, id, "checked")
-		_, selected := html.attr(d, id, "selected")
-		return checked && n.tag == .Input || selected && n.tag == .Option
+		return p.state == .Checked && checked && n.tag == .Input
 	case .Enabled, .Disabled:
 		if html.control_of(d, id) == .None && n.tag != .Option && n.tag != .Fieldset {
 			return false
@@ -686,6 +706,41 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		}
 		return p.kind == .Not
 	case .Never, .Descendant, .Child, .Next, .Later:
+	}
+	return false
+}
+
+/*
+Whether a selector could fit something else once a state of one of these elements changes. It looks only at the
+compound that the state stands in, so it can say yes for nothing, but never no for something.
+*/
+state_matters :: proc "contextless" (c: ^Sheets, ids: []Id, states: bit_set[State]) -> bool {
+	parts := c.parts[:c.part_count]
+	for &s in c.selectors[:c.selector_count] {
+		list := parts[s.first:][:s.count]
+		from := 0
+		for i in 0 ..= len(list) {
+			if i < len(list) && list[i].kind < .Descendant {
+				continue
+			}
+			compound := list[from:i]
+			from = i + 1
+			for &p in compound {
+				if p.kind != .State || p.state not_in states {
+					continue
+				}
+				find: for id in ids {
+					c.steps = 0
+					for &other in compound {
+						if other.kind != .State && !part_fits(c, &other, id) {
+							continue find
+						}
+					}
+					return true
+				}
+				break
+			}
+		}
 	}
 	return false
 }

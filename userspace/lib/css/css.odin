@@ -204,6 +204,7 @@ Sheets :: struct {
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
+	is_state:     Is_State, // nil: nothing is, but what the page says is checked
 	user_ptr:     rawptr,
 	root_size:    f32,
 	steps:        int,
@@ -212,6 +213,7 @@ Sheets :: struct {
 	expanded_at, expanded_count: int,
 }
 
+Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
 
 IMPORTS_MOST :: 32 // our choice

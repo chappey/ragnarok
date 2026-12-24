@@ -444,9 +444,10 @@ wheel :: proc "contextless" (across, down: int) {
 	x, y := on_page(g_ui.pointer)
 	if page.scroll_at(g_page, x, y, {f32(across), f32(down)}) {
 		g_view_due = true
-		return
+	} else {
+		scroll_to(g_scroll + {across, down})
 	}
-	scroll_to(g_scroll + {across, down})
+	hover_look(g_ui.pointer)
 }
 
 // -- The mouse on the page --
@@ -474,7 +475,9 @@ link_at :: proc "contextless" (at: [2]int) -> html.Id {
 @(private = "file")
 hover_look :: proc "contextless" (at: [2]int) {
 	a: Address
-	if link := link_at(at); link != 0 {
+	node := node_at(at)
+	g_states_due |= page.point(g_page, node, .Hover)
+	if link := page.link_of(g_page, node); link != 0 {
 		link_address(link, &a)
 	}
 	if address_text(&a) != address_text(&g_hover) {
@@ -493,6 +496,7 @@ press_begin :: proc "contextless" (at: [2]int) {
 		return
 	}
 	selection_clear()
+	g_states_due |= page.point(g_page, node_at(at), .Active)
 	x, y := on_page(at)
 	out, byte, ok := page.text_near(g_page, x, y)
 	g_press.caret, g_press.has_caret = {out, byte}, ok
@@ -525,6 +529,8 @@ press_move :: proc "contextless" (at: [2]int) {
 press_end :: proc "contextless" (at: [2]int) {
 	click := !g_press.moved && !g_press.on_bar
 	g_press.is_on = false
+	g_states_due |= page.point(g_page, 0, .Active)
+	hover_look(at)
 	if !click {
 		return
 	}

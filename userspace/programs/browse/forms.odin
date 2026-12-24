@@ -1,9 +1,11 @@
 package browse
 
 import "base:intrinsics"
+import "lib:css"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
+import "lib:page"
 import "lib:url"
 
 /*
@@ -389,7 +391,7 @@ option_take :: proc "contextless" () {
 // -- The keyboard --
 
 // Gives the keyboard to a control, or with 0 to the page.
-focus_set :: proc "contextless" (node: html.Id) {
+focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
 	old := g_page.focus
 	if old == node {
 		return
@@ -400,13 +402,20 @@ focus_set :: proc "contextless" (node: html.Id) {
 			text_keep(change_make(old), typing_text(&g_typed))
 		}
 	}
-	g_page.focus = 0
+	g_page.by_keys = by_keys
 	if node != 0 && has_text(node) {
 		text, _ := control_sends(nil, node)
 		typing_set(&g_typed, text)
 		g_page.caret = g_typed.caret
 	}
-	g_page.focus = node
+	g_states_due |= page.point(g_page, node, .Focus)
+}
+
+// Something was typed, or a checkbox pressed.
+@(private = "file")
+value_changed :: proc "contextless" (node: html.Id) {
+	ids := [1]html.Id{node}
+	g_states_due |= css.state_matters(&g_page.c, ids[:], {.Checked, .Placeholder_Shown})
 }
 
 // The next control that takes the keyboard, or the one before.
@@ -423,19 +432,19 @@ focus_next :: proc "contextless" (back: bool) {
 		}
 		if id == g_page.focus {
 			if back && before != 0 {
-				focus_set(before)
+				focus_set(before, true)
 				focus_reveal()
 				return
 			}
 			passed = true
 		} else if passed && !back {
-			focus_set(id)
+			focus_set(id, true)
 			focus_reveal()
 			return
 		}
 		before, last = id, id
 	}
-	focus_set(last if back else first)
+	focus_set(last if back else first, true)
 	focus_reveal()
 }
 
@@ -463,6 +472,7 @@ control_key :: proc "contextless" (key: keys.Key) -> bool {
 		}
 		used := typing_key(&g_typed, key, kind == .Area)
 		g_page.caret = g_typed.caret
+		value_changed(node)
 		return used
 	case .Checkbox, .Radio:
 		if key == ' ' {
@@ -499,6 +509,7 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Checkbox:
 		_, on := control_sends(nil, node)
 		change_make(node).on = !on
+		value_changed(node)
 		focus_set(node)
 	case .Radio: // https://html.spec.whatwg.org/multipage/input.html#radio-button-group
 		name, _ := html.attr(d, node, "name")
@@ -510,9 +521,11 @@ control_press :: proc "contextless" (node: html.Id) {
 			other, _ := html.attr(d, id, "name")
 			if _, on := control_sends(nil, id); on && other == name && name != "" && html.form_of(d, id) == form {
 				change_make(id).on = false
+				value_changed(id)
 			}
 		}
 		change_make(node).on = true
+		value_changed(node)
 		focus_set(node)
 	case .Select:
 		focus_set(node)
@@ -520,6 +533,7 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Submit, .Image: form_send(html.form_of(d, node), node)
 	case .Reset:
 		focus_set(0)
+		g_states_due = true
 		form := html.form_of(d, node)
 		e := entry()
 		for &c in g_changes {

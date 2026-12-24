@@ -749,3 +749,30 @@ content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8) -> (count
 		}
 	}
 }
+
+// A number that stays the same as long as no style changes in more than its colours.
+places_hash :: proc "contextless" (c: ^Sheets) -> (h: u64) {
+	h = u64(c.style_count) << 32 | u64(c.rare_count)
+	add :: #force_inline proc "contextless" (h: ^u64, words: []u32) {
+		for w in words {
+			h^ = (h^ ~ u64(w)) * 0x9E37_79B9_7F4A_7C15
+			h^ ~= h^ >> 29
+		}
+	}
+	#assert(size_of(Style) % 4 == 0 && size_of(Rare) % 4 == 0)
+	for &s in c.styles[:c.style_count] {
+		words := ([^]u32)(&s)[:size_of(Style) / 4]
+		from := int(offset_of(Style, color)) / 4
+		add(&h, words[:from])
+		add(&h, words[from + len(Colors):])
+		seen := u32(0) // what cannot be seen at all is not laid out
+		for color in s.color {
+			seen = seen << 1 | u32(color >> 24 != 0)
+		}
+		h = (h ~ u64(seen)) * 0x9E37_79B9_7F4A_7C15
+	}
+	for &r in c.rares[:c.rare_count] {
+		add(&h, ([^]u32)(&r)[:size_of(Rare) / 4])
+	}
+	return
+}

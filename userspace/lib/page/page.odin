@@ -40,6 +40,7 @@ Page :: struct {
 	pictures: Picture_Of,
 	values:   html.Value, // what the controls hold
 	user_ptr: rawptr,
+	using pointed: Pointed,
 	focus:    Id, // the control that has the keyboard
 	caret:    int, // where one types in what it holds
 	marks:    [MARKS_MOST]Mark, // what is selected or found
@@ -95,6 +96,7 @@ open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
+	c.is_state, c.user_ptr = is_state, p
 	c.styles, c.rares, c.scopes, c.customs = p.styles[:], p.rares[:], p.scopes[:], p.customs[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
@@ -105,7 +107,7 @@ open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
 }
 
 load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown) {
-	p.focus, p.mark_count = 0, 0
+	p.focus, p.mark_count, p.pointed = 0, 0, {}
 	p.l.out_count = 0
 	p.scrolls = {}
 	html.parse(&p.parser, &p.d, data, charset)

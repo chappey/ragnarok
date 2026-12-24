@@ -111,8 +111,32 @@ page_show :: proc "contextless" () {
 	g_view_due = true
 }
 
+g_states_due: bool // the pointer or the keyboard changed what a selector fits
+
+// Shows that at once. It costs a new layout only if more than colours changed.
+@(private = "file")
+states_show :: proc "contextless" () {
+	g_states_due = false
+	if g_due == .Looks {
+		return // that does it as well
+	}
+	kept := anchor_take()
+	if page.restyle(g_page, g_top) {
+		selection_clear()
+		if g_find.count > 0 {
+			find_all()
+		}
+		anchor_put(kept)
+		scroll_to(g_scroll)
+	}
+	g_view_due = true
+}
+
 // Lays the page out again if there is something new for it, now and then. True if it did.
 page_step :: proc "contextless" (now: u64) -> bool {
+	if g_states_due && !g_fresh && g_view.w > 0 {
+		states_show()
+	}
 	if g_due == .None || g_view.w <= 0 {
 		return false
 	}

@@ -985,6 +985,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **64.5 Drawings in a page:** The text of an `<svg>` is written anew for `lib:svg`, with what the sheets of the page say about its parts, and with those parts of other drawings that it uses. *(Trade-off: a second reading, but only one reader of SVG.)*
 - **64.6 Scrolling:** The library keeps how far each box is scrolled, for up to 64 of them, until another page is loaded. The wheel moves the innermost box that still can, and with `Shift` it moves across. The keys move the page, or the largest box if the page itself does not scroll. *(Trade-off: the thin bars at the edges only show the place, and cannot be dragged.)*
 - **64.7 Turned and scaled:** Such a part is drawn aside, on black and on white to know what shows through, and then put in its place. *(Trade-off: at most 256 Ki pixels, and none within another; what is larger is only moved to where its middle belongs.)*
+- **64.8 States:** `:hover`, `:active`, `:focus` and `:checked` are live, so menus, tabs and switches made of CSS alone work. When one changes, the page is only styled again if a selector that names it could fit one of the elements it changed for, and laid out again only if more than colours came out different. *(Trade-off: all elements are styled again then, not only those near by.)*
 
 ## 65 Web Browser: `userspace/programs/browse`
 
