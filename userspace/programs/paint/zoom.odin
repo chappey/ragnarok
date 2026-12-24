@@ -186,18 +186,23 @@ canvas_shrink :: proc "contextless" (to: draw.Surface) {
 }
 
 grid_draw :: proc "contextless" (to: draw.Surface) {
-	STRENGTH :: 96 // our choice, of 255
+	STRENGTH :: 72 // our choice, of 255
+	// A line of one color is not seen on some picture: these go away from what is below them.
+	line_over :: #force_inline proc "contextless" (below: u32) -> u32 {
+		light := (below >> 16 & 255) * 2 + (below >> 8 & 255) * 5 + (below & 255) // about how the eye weighs them
+		return draw.blend_plain(below, 0 if light >= 128 * 8 else 0xFF_FFFF, STRENGTH)
+	}
 	up, seen := ZOOMS[g_zoom][0], draw.intersect(g_place, to.clip)
 	for y in seen.y ..< seen.y + seen.h {
 		row := to.pixels[y * to.pitch + seen.x:][:seen.w]
 		if (y - g_place.y) % up == 0 {
 			for &pixel in row {
-				pixel = draw.blend_plain(pixel, theme.BORDER_HI, STRENGTH)
+				pixel = line_over(pixel)
 			}
 			continue
 		}
 		for x := (up - (seen.x - g_place.x) % up) % up; x < seen.w; x += up {
-			row[x] = draw.blend_plain(row[x], theme.BORDER_HI, STRENGTH)
+			row[x] = line_over(row[x])
 		}
 	}
 }
