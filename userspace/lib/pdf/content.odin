@@ -550,12 +550,13 @@ path_operator :: proc "contextless" (w: ^Walk, r: ^Reader, s: ^State, operator: 
 
 @(private)
 path_show :: proc "contextless" (w: ^Walk, is_filled, is_stroked: bool, rule: draw.Rule) {
+	is_clip, clip_rule := w.clip_next, w.clip_rule
+	w.clip_next = false // a pattern has paths of its own
 	if is_filled || is_stroked {
 		w.device.paint(w.device.user_ptr, w, is_filled, is_stroked, rule)
 	}
-	if w.clip_next {
-		w.device.clip(w.device.user_ptr, w, w.clip_rule)
-		w.clip_next = false
+	if is_clip {
+		w.device.clip(w.device.user_ptr, w, clip_rule)
 	}
 	draw.path_clear(w.device.path)
 }
