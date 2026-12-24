@@ -249,13 +249,13 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		text = ui.phrase_text(&p)
 	} else if note := note_text(); note != "" {
 		text = note
+	} else if t.wrong_count > 0 {
+		text, color = string(t.wrong[:t.wrong_count]), theme.ERR
 	} else if g_hover.count > 0 {
 		text = address_text(&g_hover)
 	} else if number := max(shelf_at(c.pointer), card_at(c.pointer)); number >= 0 {
 		path: [ipc.PATH_BYTES_MOST + 8]u8
 		text = bookmark_address(&g_bookmarks[number], path[:])
-	} else if t.wrong_count > 0 {
-		text, color = string(t.wrong[:t.wrong_count]), theme.ERR
 	} else if g_saving.is_on {
 		ui.phrase_add(&p, "Saving ", saving_name()[:min(g_saving.name_count, 60)], "  ")
 		ui.phrase_number(&p, u64(g_saving.count / 1024))

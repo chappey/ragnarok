@@ -266,8 +266,10 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			if event.down {
 				g_press = {}
 				g_choosing = 0
-				if in_page {
+				if in_page && !is_start() {
 					press_begin(at)
+				} else if in_page {
+					g_keys = .Page
 				}
 			} else if g_press.is_on {
 				press_end(at)
