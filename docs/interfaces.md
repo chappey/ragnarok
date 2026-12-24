@@ -120,7 +120,7 @@ All sources were checked in December 2026 against the versions live at that time
 6. [Plan 9](https://github.com/plan9foundation/plan9/blob/main/sys/src/libc/9syscall/sys.h), `sys.h`
 7. [fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) and [execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 8. [open(2)](https://man7.org/linux/man-pages/man2/open.2.html)
-9. [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-win32-processthreadsapi-createprocessw)
+9. [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)
 10. [epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html), Questions and Answers
 11. [kqueue(2)](https://man.openbsd.org/kqueue.2)
 12. [WaitForMultipleObjects](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects)
