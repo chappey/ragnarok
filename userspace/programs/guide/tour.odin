@@ -210,10 +210,12 @@ g_tips := [?]Tips {
 		5 = {"w", "side by side, or one below the other"},
 	}},
 	{"calendar", {
-		0 = {"a", "add an event"},
-		1 = {"t", "today"},
-		2 = {"[, ]", "the month before, or the next"},
-		3 = {"Tab, d", "pick an event, and delete it"},
+		0 = {"m, w, a", "the month, the week, or an agenda"},
+		1 = {"n", "a new event. Tab there repeats it"},
+		2 = {"e, d", "change it, or delete it"},
+		3 = {"Tab", "the next event of the day"},
+		4 = {"c", "one category alone"},
+		5 = {"t", "today"},
 	}},
 	{"clock", {
 		0 = {"w, s, t", "the world, a stopwatch, or a timer"},

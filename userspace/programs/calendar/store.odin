@@ -6,7 +6,7 @@ import "lib:ipc"
 // The one file. Each change reads it again first, so what somebody else has written there meanwhile stays.
 
 FILE   :: "events.txt"
-HEADER :: "# YYYY-MM-DD HH:MM <minutes> <title>, all day without a time, *-MM-DD for every year. Services 41.3\n"
+HEADER :: "# YYYY-MM-DD HH:MM <minutes> <title>, all day without a time, *-MM-DD for every year, YYYY-MM-DD/week for every week. Services 41.3\n"
 
 Store_Error :: enum u8 {
 	None,
@@ -23,6 +23,7 @@ g_text_count: int
 g_next: [TEXT_BYTES_MOST]u8 // what is to come in its place
 g_events: [EVENTS_MOST]Event
 g_event_count: int
+g_placed: int // where the line begins that was written last
 g_strange, g_strange_first: int // lines that we do not understand, and the number of the first
 
 text_now :: proc "contextless" () -> string {
@@ -46,7 +47,7 @@ store_error_text :: proc "contextless" (error: Store_Error) -> string {
 }
 
 store_load :: proc "contextless" () -> Store_Error {
-	g_text_count, g_event_count, g_strange = 0, 0, 0
+	g_text_count, g_event_count, g_strange, g_category_count = 0, 0, 0, 0
 	if app.g_folder_count == 0 {
 		return .No_Folder
 	}
@@ -80,14 +81,35 @@ store_load :: proc "contextless" () -> Store_Error {
 
 @(private)
 text_take :: proc "contextless" (count: int) {
-	g_text_count = count
+	g_text_count, g_category_count = count, 0
 	g_event_count, g_strange, g_strange_first = text_read(text_now(), g_events[:])
 }
 
 store_add :: proc "contextless" (line: string) -> Store_Error {
 	store_load() or_return
 	count, ok := text_add(text_now(), line, g_next[:])
-	return store_save(count) if ok else .Full
+	if !ok {
+		return .Full
+	}
+	store_save(count) or_return
+	g_placed = int(g_events[g_event_count - 1].line)
+	return .None
+}
+
+// Writes another line in place of one that was `at` there when the user saw it.
+store_change :: proc "contextless" (old: string, at: int, line: string) -> Store_Error {
+	store_load() or_return
+	place := line_find(text_now(), old, at)
+	if place < 0 {
+		return .Gone
+	}
+	count, ok := text_replace(text_now(), place, line, g_next[:])
+	if !ok {
+		return .Full
+	}
+	store_save(count) or_return
+	g_placed = place
+	return .None
 }
 
 // `at` is where the line was when the user saw it.

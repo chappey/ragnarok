@@ -4,15 +4,17 @@ import "lib:app"
 import "lib:draw"
 import "lib:ipc"
 import "lib:theme"
+import "lib:time"
 import "lib:ui"
 
 WIDE_COLUMNS   :: 64 // our choice, as are all of these: from here on the day is beside the month, else below it
+WEEK_WIDE_COLUMNS :: 100
 SIDE_COLUMNS   :: [2]int{30, 44}
 SIDE_LINES     :: 4 // of the day, or it is left out
 BUTTONS_FROM   :: 6 // lines that the day needs to have its buttons too
-DETAIL_LINES   :: 4 // of the picked event
-DETAIL_FROM    :: 11 // lines that the day needs for that
-NAMED_COLUMNS  :: 9 // of a day in the month, to name its events instead of only marking them
+DETAIL_LINES   :: 5 // of the picked event
+DETAIL_FROM    :: 12 // lines that the day needs for that
+NAMED_COLUMNS  :: 8 // of a day in the month, to name its events instead of only marking them
 DOT            :: 6 // pixels
 DOTS_MOST      :: 3
 
@@ -21,11 +23,17 @@ month_names := [12]string{"January", "February", "March", "April", "May", "June"
 @(rodata)
 weekday_names := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 @(rodata)
-look_hints := [?]string{"a add", "d delete", "q quit", "hjkl day", "[ ] month", "t today", "Tab next event", "{ } year"}
+look_hints := [View][]string {
+	.Month = {"w week", "a agenda", "n new", "e change", "d delete", "t today", "c category", "[ ] month", "Tab next event", "{ } year", "q quit"},
+	.Week = {"m month", "a agenda", "n new", "e change", "d delete", "t today", "c category", "J K hours", "Tab next event", "q quit"},
+	.Agenda = {"m month", "w week", "j k next", "n new", "e change", "d delete", "t today", "c category", "q quit"},
+}
 @(rodata)
-type_hints := [?]string{"Enter save", "Escape cancel", "h:mm minutes title"}
+type_hints := [?]string{"Enter save", "Tab repeat", "Esc cancel", "h:mm minutes title #category"}
 @(rodata)
-examples := [?][2]string{{"14:30 45 Dentist", "45 min"}, {"14:30 Dentist", ""}, {"Office closed", "all day"}, {"* Birthday of Ann", "yearly"}}
+view_texts := [View]string{.Month = "Month", .Week = "Week", .Agenda = "Agenda"}
+@(rodata)
+examples := [?][2]string{{"14:30 45 Dentist", "45 min"}, {"14:30 Dentist", ""}, {"Rent #home", "category"}, {"* Birthday of Ann", "yearly"}, {"/week 9:15 15 Call", "Tab"}, {"/2week/2027-06-30 Bins", "until"}}
 
 // A click on something in the picture changes what it should show.
 window_draw :: proc "contextless" () {
@@ -48,7 +56,7 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 	line := ui.line_height(c)
 
 	side: draw.Rect
-	if area.w >= ui.columns(c, WIDE_COLUMNS) {
+	if area.w >= ui.columns(c, WEEK_WIDE_COLUMNS if g_view == .Week else WIDE_COLUMNS) {
 		least, most := SIDE_COLUMNS[0], SIDE_COLUMNS[1]
 		side = draw.split_right(&area, clamp(area.w / 3, ui.columns(c, least), ui.columns(c, most)))
 		draw.split_right(&area, theme.GAP_OUT)
@@ -61,7 +69,11 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 	now := today()
 	changed |= head_draw(c, draw.split_top(&area, line + theme.GAP_IN), now)
 	draw.split_top(&area, theme.GAP_IN)
-	changed |= month_draw(c, area, now)
+	switch g_view {
+	case .Month:  changed |= month_draw(c, area, now)
+	case .Week:   changed |= week_draw(c, area, now)
+	case .Agenda: changed |= agenda_draw(c, area, now)
+	}
 	if has_side {
 		changed |= day_draw(c, ui.panel(c, side), now)
 	}
@@ -69,7 +81,7 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 
 	if g_mode == .Ask {
 		e := g_day_events[g_list.picked]
-		question := "Delete this event?" if e.year != 0 else "Delete this event of every year?"
+		question := "Delete this event?" if e.unit == .None else "Delete this event on all of its days?"
 		answer := ui.dialog(c, question, title_text(text_now(), e), "Delete (y)")
 		answer_take(answer)
 		changed |= answer != .None
@@ -80,13 +92,13 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_side: bool) {
 	r := r
 	typing := g_mode == .Type
-	hints := type_hints[:] if typing else look_hints[:]
+	hints := type_hints[:] if typing else look_hints[g_view]
 	switch {
 	case g_message != "" && !(typing && has_side): // else it is below what was typed
 		ui.label(c, r, g_message, theme.OK if g_message_good else theme.ERR)
 		return
 	case typing && !has_side:
-		ui.text_input(c, r, "Add: ", &g_typed)
+		ui.text_input(c, r, "Change: " if g_change.on else "New: ", &g_typed)
 		return
 	case g_store != .None && !has_side:
 		ui.label(c, r, store_error_text(g_store), theme.ERR)
@@ -101,20 +113,39 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_side: bool) {
 	}
 }
 
-// The name of the month, and buttons to others.
+// Back or on by as much as is in sight.
+page_turn :: proc "contextless" (by: int) {
+	if g_view == .Week {
+		by_days(7 * by)
+	} else {
+		by_months(by)
+	}
+}
+
+// The name of the month, and buttons to others and to the views.
 head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (changed: bool) {
 	r := r
 	if button_draw(c, draw.split_left(&r, ui.columns(c, 3)), "<") {
-		by_months(-1)
+		page_turn(-1)
 		changed = true
 	}
 	draw.split_left(&r, theme.GAP_IN)
 	if button_draw(c, draw.split_left(&r, ui.columns(c, 3)), ">") {
-		by_months(1)
+		page_turn(1)
 		changed = true
 	}
 	draw.split_left(&r, theme.GAP_OUT)
 	text := "Today (t)" if r.w >= ui.columns(c, len("September 2026") + 12) else "t"
+	if r.w >= ui.columns(c, len("September 2026") + 39) {
+		for i in 0 ..< len(View) {
+			other := View(len(View) - 1 - i) // from the right
+			if ui.button(c, draw.split_right(&r, ui.columns(c, len(view_texts[other]) + 2)), view_texts[other], other == g_view) && other != g_view {
+				view_set(other)
+				changed = true
+			}
+		}
+		draw.split_right(&r, theme.GAP_OUT)
+	}
 	if button_draw(c, draw.split_right(&r, ui.columns(c, len(text) + 2)), text, theme.MUTED if g_day == now else theme.FG) {
 		day_set(now)
 		changed = true
@@ -122,7 +153,17 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (ch
 	name: ui.Phrase
 	ui.phrase_add(&name, month_names[g_day.month - 1], " ")
 	ui.phrase_number(&name, u64(g_day.year))
-	ui.label(c, r, ui.phrase_text(&name), theme.FG_HI)
+	ui.label_next(c, &r, ui.phrase_text(&name), theme.FG_HI)
+	if g_only_number > 0 { // a click shows all again
+		only: ui.Phrase
+		ui.phrase_add(&only, "#", category_name(g_only_number))
+		draw.split_left(&r, theme.GAP_OUT)
+		place := draw.split_left(&r, ui.columns(c, len(ui.phrase_text(&only)) + 2))
+		if button_draw(c, place, ui.phrase_text(&only), category_color(g_only_number)) {
+			only_set(0)
+			changed = true
+		}
+	}
 	return
 }
 
@@ -204,7 +245,7 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now:
 		row := draw.split_top(&area, c.text.height)
 		draw.fill(c.surface, {row.x, row.y + 2, 3, row.h - 4}, event_color(e))
 		draw.split_left(&row, theme.GAP_OUT)
-		ui.label(c, row, title_text(text_now(), e), theme.FG if inside else theme.MUTED)
+		ui.label(c, row, title_short(title_text(text_now(), e)), theme.FG if inside else theme.MUTED)
 	}
 	if named < cell.count {
 		more: ui.Phrase
@@ -217,7 +258,21 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now:
 }
 
 event_color :: proc "contextless" (e: Event) -> u32 {
+	if e.category > 0 {
+		return category_color(e.category)
+	}
 	return theme.CODE_CONSTANT if e.year == 0 else theme.ACCENT
+}
+
+category_color :: proc "contextless" (number: u8) -> u32 {
+	switch g_categories[number - 1].color {
+	case 0: return theme.OK
+	case 1: return theme.WARN
+	case 2: return theme.ERR
+	case 3: return theme.CODE_NUMBER
+	case 4: return theme.CODE_KEYWORD
+	}
+	return theme.CODE_DIRECTIVE
 }
 
 // The chosen day: its events and all about the picked one, or a line to type a new one.
@@ -243,7 +298,7 @@ day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (
 	draw.split_left(&buttons, theme.GAP_OUT)
 	if g_mode == .Type {
 		if button_draw(c, left, "Save (Enter)") {
-			event_add()
+			typing_save()
 			changed = true
 		} else if button_draw(c, buttons, "Cancel (Esc)") {
 			g_mode, g_message = .Look, ""
@@ -252,7 +307,7 @@ day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (
 		typing_draw(c, &area)
 		return
 	}
-	if button_draw(c, left, "Add (a)") {
+	if button_draw(c, left, "New (n)") {
 		g_message = ""
 		typing_begin()
 		changed = true
@@ -276,19 +331,23 @@ day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (
 		draw.split_bottom(&area, theme.GAP_IN)
 	}
 	rows, _ := ui.list(c, area, &g_list)
-	wide := ui.columns(c, 8 if ipc.window_preferences().hour_24 else 9)
 	for place, i in ui.list_row(&rows) {
 		row, e := place, g_day_events[i]
 		at: ui.Phrase
 		time_add(&at, int(e.begin))
 		draw.fill(c.surface, {row.x - theme.GAP_IN, row.y + 4, 3, row.h - 8}, event_color(e))
 		draw.split_left(&row, theme.GAP_IN)
-		ui.label(c, draw.split_left(&row, wide), ui.phrase_text(&at) if e.begin != ALL_DAY else "all day", theme.MUTED_HI)
+		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&at) if e.begin != ALL_DAY else "all day", theme.MUTED_HI)
 		draw.split_left(&row, theme.GAP_IN)
 		ui.label(c, row, title_text(text_now(), e), theme.FG_HI if i == g_list.picked else theme.FG)
 	}
 	e := g_day_events[g_list.picked]
-	what_draw(c, &detail, {int(e.begin), int(e.minutes), title_text(text_now(), e)}, e.year == 0)
+	repeat := Repeat{unit = e.unit, every = int(e.every)}
+	if e.last != max(i32) {
+		d := time.date(i64(e.last) * time.DAY)
+		repeat.last = {int(d[0]), int(d[1]), int(d[2])}
+	}
+	what_draw(c, &detail, {repeat, int(e.begin), int(e.minutes), title_text(text_now(), e)}, int(e.day))
 	return
 }
 
@@ -302,8 +361,8 @@ typing_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		text_wrapped(c, area, g_message, theme.ERR, 3)
 		return
 	}
-	if what, yearly, error := input_parse(ui.field_text(&g_typed)); error == .None {
-		what_draw(c, area, what, yearly) // what it would be
+	if what, error := input_parse(ui.field_text(&g_typed)); error == .None {
+		what_draw(c, area, what, g_day.day) // what it would be
 		return
 	}
 	for example in examples {
@@ -319,7 +378,7 @@ typing_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 }
 
 // When, how long and how often, and the whole title.
-what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: What, yearly: bool) {
+what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: What, day: int) {
 	at: ui.Phrase
 	time_add(&at, what.begin)
 	if what.minutes > 0 {
@@ -336,11 +395,43 @@ what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: What, y
 		ui.phrase_number(&about, u64(minutes))
 		ui.phrase_add(&about, " min ")
 	}
-	ui.phrase_add(&about, "every year" if yearly else "")
+	repeat_add(&about, what.repeat, day)
 	if about.count > 0 {
-		text_wrapped(c, area, ui.phrase_text(&about), theme.MUTED_HI, 1)
+		text_wrapped(c, area, ui.phrase_text(&about), theme.MUTED_HI, 2)
 	}
 	text_wrapped(c, area, what.title, theme.FG, 3)
+}
+
+// In words. `day` is the first one, of its month.
+@(private = "file")
+repeat_add :: proc "contextless" (p: ^ui.Phrase, repeat: Repeat, day: int) {
+	unit := "year"
+	#partial switch repeat.unit {
+	case .None:  return
+	case .Day:   unit = "day"
+	case .Week:  unit = "week"
+	case .Month: unit = "month"
+	}
+	ui.phrase_add(p, "every ")
+	if repeat.every > 1 {
+		ui.phrase_number(p, u64(repeat.every))
+		ui.phrase_add(p, " ", unit, "s")
+	} else {
+		ui.phrase_add(p, unit)
+	}
+	if repeat.unit == .Month && day > 28 {
+		ui.phrase_add(p, " on ")
+		ui.phrase_number(p, u64(day))
+		ui.phrase_add(p, " or its last day")
+	}
+	if last := repeat.last; last.year > 0 {
+		ui.phrase_add(p, " until ")
+		ui.phrase_number(p, u64(last.year), 4)
+		ui.phrase_add(p, "-")
+		ui.phrase_number(p, u64(last.month), 2)
+		ui.phrase_add(p, "-")
+		ui.phrase_number(p, u64(last.day), 2)
+	}
 }
 
 // Breaks at spaces, in as many lines as there is room for. The last one is cut.
@@ -369,6 +460,10 @@ text_wrapped :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, text: stri
 		ui.label(c, ui.line_take(c, area), text[:end], color)
 		text = trim(text[end:])
 	}
+}
+
+time_width :: proc "contextless" (c: ^ui.Context) -> int {
+	return ui.columns(c, 8 if ipc.window_preferences().hour_24 else 9)
 }
 
 // As the user wants clocks, from minutes after midnight.

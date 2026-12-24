@@ -9,9 +9,12 @@ The text with the events, a line for each. Services 41.3
 
   2026-12-24 14:30 45 Dentist      a time and how many minutes, which can be left out
   2026-12-25 Office closed         all day
-  *-03-14 Birthday of Ann          every year
+  *-03-14 Birthday of Ann          every year, also before the user knew Ann
+  2026-01-31/month Rent #home      from that day on, and its category
+  2026-01-05/2week/2026-06-30 9:15 15 Stand-up     every other week, until the last date
 
-Whatever else is in it stays there: a change adds a line at the end or takes one out, and no other byte moves.
+Whatever else is in it stays there: a change adds a line at the end, takes one out, or writes one anew, and no other
+byte changes.
 */
 
 TEXT_BYTES_MOST  :: 256 * 1024 // our choice
@@ -20,6 +23,7 @@ LINE_BYTES_LEAST :: len("*-01-01 x\n")
 EVENTS_MOST      :: TEXT_BYTES_MOST / LINE_BYTES_LEAST + 1 // no text has more: the last one may lack its LF
 MINUTES_MOST     :: 24 * 60 // our choice, of one event
 YEAR_MOST        :: 9999
+EVERY_MOST       :: 999 // our choice: of days, weeks, months or years between two
 ALL_DAY          :: -1
 
 Error :: enum u8 {
@@ -29,6 +33,27 @@ Error :: enum u8 {
 	Minutes,
 	Title, // there is none
 	Characters, // control characters, or not UTF-8
+	Repeat, // how often is not understood
+	Last, // it ends before it begins
+}
+
+Unit :: enum u8 {
+	None, // once
+	Day,
+	Week,
+	Month,
+	Year,
+	Always, // every year, without a first one
+}
+
+@(private, rodata)
+unit_names := [Unit]string{.None = "", .Day = "day", .Week = "week", .Month = "month", .Year = "year", .Always = ""}
+
+// How often an event is.
+Repeat :: struct {
+	unit:  Unit,
+	every: int, // so many of these
+	last:  Date, // year 0: it does not end
 }
 
 Date :: struct {
@@ -36,17 +61,22 @@ Date :: struct {
 }
 
 Event :: struct {
-	year:       i16, // 0: every one
+	year:       i16, // 0: every one. Else this is the first day
 	month, day: u8,
+	unit:       Unit,
+	category:   u8, // 0: none
+	every:      i16,
 	begin:      i16, // minutes from midnight, or ALL_DAY
 	minutes:    i16, // 0: nobody said how long
 	line:       i32, // where it is in the text
 	line_count: i16, // without its end
 	title:      i16, // where that begins in the line
+	first, last: i32, // as day_number has them
 }
 
 // What an event is, without its day.
 What :: struct {
+	repeat:         Repeat,
 	begin, minutes: int,
 	title:          string,
 }
@@ -88,14 +118,73 @@ what_parse :: proc "contextless" (text: string) -> (what: What, error: Error) {
 	return
 }
 
-// What the user types for a day: the same, or with a `*` in front for every year.
-input_parse :: proc "contextless" (text: string) -> (what: What, yearly: bool, error: Error) {
+// What the user types for a day: the same, with a `*` in front for every year, or with a word like `/2week`.
+input_parse :: proc "contextless" (text: string) -> (what: What, error: Error) {
 	rest := trim(text)
+	repeat: Repeat
 	if rest != "" && rest[0] == '*' {
-		yearly = true
+		repeat.unit = .Always
 		rest = rest[1:]
+	} else if word := word_first(rest); is_repeat(word) {
+		repeat = repeat_parse(word) or_return
+		rest = rest[len(word):]
 	}
 	what, error = what_parse(rest)
+	what.repeat = repeat
+	return
+}
+
+// Whether a word is meant to say how often, and is not just a title that begins with a slash.
+is_repeat :: proc "contextless" (word: string) -> bool {
+	if word == "" || word[0] != '/' {
+		return false
+	}
+	rest := word[1:]
+	_, digits := fmt.read_u64(rest)
+	_, count := unit_read(rest[digits:])
+	return count > 0
+}
+
+@(private)
+unit_read :: proc "contextless" (text: string) -> (unit: Unit, count: int) {
+	end := 0
+	for end < len(text) && text[end] != '/' {
+		end += 1
+	}
+	for name, u in unit_names {
+		if name != "" && (text[:end] == name || end == len(name) + 1 && text[:len(name)] == name && text[len(name)] == 's') {
+			return u, end
+		}
+	}
+	return
+}
+
+// `/[N]day`, `week`, `month` or `year`, and then `/YYYY-MM-DD` if there is a last day
+@(private)
+repeat_parse :: proc "contextless" (word: string) -> (repeat: Repeat, error: Error) {
+	rest := word[1:]
+	repeat.every = 1
+	if every, digits := fmt.read_u64(rest); digits > 0 {
+		if every < 1 || every > EVERY_MOST {
+			return repeat, .Repeat
+		}
+		repeat.every = int(every)
+		rest = rest[digits:]
+	}
+	count: int
+	repeat.unit, count = unit_read(rest)
+	rest = rest[count:]
+	if count == 0 || rest == "/" {
+		return repeat, .Repeat
+	}
+	if rest != "" {
+		rest = rest[1:]
+		last, failed := date_take(&rest)
+		if failed != .None || rest != "" || last.year == 0 {
+			return repeat, .Repeat
+		}
+		repeat.last = last
+	}
 	return
 }
 
@@ -103,33 +192,60 @@ input_parse :: proc "contextless" (text: string) -> (what: What, yearly: bool, e
 line_parse :: proc "contextless" (line: string) -> (e: Event, error: Error) {
 	word := word_first(line)
 	rest := word
-	year := 0
-	if len(word) > 0 && word[0] == '*' {
-		rest = word[1:]
-	} else {
-		year = digits_take(&rest, 4) or_return
-		if year == 0 {
+	date := date_take(&rest) or_return
+	if len(line) > LINE_BYTES_MOST {
+		return e, .Date
+	}
+	repeat: Repeat
+	if date.year == 0 {
+		repeat.unit = .Always
+	}
+	if rest != "" {
+		if date.year == 0 || rest[0] != '/' {
 			return e, .Date
 		}
+		repeat = repeat_parse(rest) or_return
 	}
-	dash_take(&rest) or_return
-	month := digits_take(&rest, 2) or_return
-	dash_take(&rest) or_return
-	day := digits_take(&rest, 2) or_return
-	// 29 February is a day of `every year`, as it is one of year 4
-	if rest != "" || len(line) > LINE_BYTES_MOST || day < 1 || day > int(time.days_in_month(u32(year if year > 0 else 4), u32(month))) {
-		return e, .Date
+	first := day_number(date)
+	last := first if repeat.unit == .None else max(i32)
+	if repeat.last.year > 0 {
+		if last = day_number(repeat.last); last < first {
+			return e, .Last
+		}
 	}
 	what := what_parse(line[len(word):]) or_return
 	return {
-		year       = i16(year),
-		month      = u8(month),
-		day        = u8(day),
+		year       = i16(date.year),
+		month      = u8(date.month),
+		day        = u8(date.day),
+		unit       = repeat.unit,
+		every      = i16(repeat.every),
+		first      = first,
+		last       = last,
 		begin      = i16(what.begin),
 		minutes    = i16(what.minutes),
 		line_count = i16(len(line)),
 		title      = i16(uintptr(raw_data(what.title)) - uintptr(raw_data(line))),
 	}, .None
+}
+
+// `YYYY-MM-DD`, or `*-MM-DD` with a year of 0
+@(private)
+date_take :: proc "contextless" (text: ^string) -> (date: Date, error: Error) {
+	if text^ != "" && text[0] == '*' {
+		text^ = text[1:]
+	} else if date.year = digits_take(text, 4) or_return; date.year == 0 {
+		return date, .Date
+	}
+	dash_take(text) or_return
+	date.month = digits_take(text, 2) or_return
+	dash_take(text) or_return
+	date.day = digits_take(text, 2) or_return
+	// 29 February is a day of `every year`, as it is one of year 4
+	if date.day < 1 || date.day > int(time.days_in_month(u32(date.year if date.year > 0 else 4), u32(date.month))) {
+		return date, .Date
+	}
+	return
 }
 
 // Finds the events of a text, and how many lines are neither one, nor empty, nor a comment with `#`.
@@ -140,6 +256,7 @@ text_read :: proc "contextless" (text: string, events: []Event) -> (count, stran
 		number += 1
 		if e, error := line_parse(line); error == .None && count < len(events) {
 			e.line = i32(at)
+			e.category = category_of(category_find(line[e.title:]))
 			events[count] = e
 			count += 1
 		} else if word := trim(line); word != "" && word[0] != '#' {
@@ -151,6 +268,11 @@ text_read :: proc "contextless" (text: string, events: []Event) -> (count, stran
 		at = end
 	}
 	return
+}
+
+// What follows the first word
+line_rest :: proc "contextless" (line: string) -> string {
+	return line[len(word_first(line)):]
 }
 
 // The line that begins there, without its LF or CRLF, and where the next one begins.
@@ -225,17 +347,14 @@ dash_take :: proc "contextless" (text: ^string) -> Error {
 // -- Writing --
 
 // The line of an event, without its end.
-line_write :: proc "contextless" (into: ^[LINE_BYTES_MOST]u8, date: Date, yearly: bool, what: What) -> string {
+line_write :: proc "contextless" (into: ^[LINE_BYTES_MOST]u8, date: Date, what: What) -> string {
 	count := 0
-	if yearly {
-		into[0], count = '*', 1
-	} else {
-		digits_put(into[:], &count, date.year, 4)
+	date := date
+	if what.repeat.unit == .Always {
+		date.year = 0
 	}
-	count += copy(into[count:], "-")
-	digits_put(into[:], &count, date.month, 2)
-	count += copy(into[count:], "-")
-	digits_put(into[:], &count, date.day, 2)
+	date_put(into[:], &count, date)
+	repeat_put(into[:], &count, what.repeat)
 	if what.begin != ALL_DAY {
 		count += copy(into[count:], " ")
 		digits_put(into[:], &count, what.begin / 60, 2)
@@ -247,6 +366,36 @@ line_write :: proc "contextless" (into: ^[LINE_BYTES_MOST]u8, date: Date, yearly
 	count += copy(into[count:], " ")
 	count += copy(into[count:], what.title)
 	return string(into[:count])
+}
+
+@(private)
+date_put :: proc "contextless" (into: []u8, at: ^int, date: Date) {
+	if date.year == 0 {
+		at^ += copy(into[at^:], "*")
+	} else {
+		digits_put(into, at, date.year, 4)
+	}
+	at^ += copy(into[at^:], "-")
+	digits_put(into, at, date.month, 2)
+	at^ += copy(into[at^:], "-")
+	digits_put(into, at, date.day, 2)
+}
+
+// Nothing for once and for `*`, which is in the date.
+repeat_put :: proc "contextless" (into: []u8, at: ^int, repeat: Repeat) {
+	name := unit_names[repeat.unit]
+	if name == "" {
+		return
+	}
+	at^ += copy(into[at^:], "/")
+	if repeat.every > 1 {
+		digits_put(into, at, repeat.every, 1)
+	}
+	at^ += copy(into[at^:], name)
+	if repeat.last.year > 0 {
+		at^ += copy(into[at^:], "/")
+		date_put(into, at, repeat.last)
+	}
 }
 
 @(private)
@@ -283,6 +432,17 @@ text_remove :: proc "contextless" (text: string, at: int, into: []u8) -> (count:
 	return count + copy(into[count:], text[end:])
 }
 
+// The text with another line in place of the one that begins there, which keeps its end. False if there is no room.
+text_replace :: proc "contextless" (text: string, at: int, line: string, into: []u8) -> (count: int, ok: bool) {
+	old, _ := line_at(text, at)
+	if len(text) - len(old) + len(line) > len(into) {
+		return
+	}
+	count = copy(into, text[:at])
+	count += copy(into[count:], line)
+	return count + copy(into[count:], text[at + len(old):]), true
+}
+
 // Where such a line begins: at `near` if it is still there, else the first one. -1 if there is none.
 line_find :: proc "contextless" (text, line: string, near: int) -> int {
 	found := -1
@@ -303,18 +463,47 @@ line_find :: proc "contextless" (text, line: string, near: int) -> int {
 
 // -- Days --
 
-// One for 29 February is on 28 February in the years without it.
-falls_on :: proc "contextless" (e: Event, date: Date) -> bool {
-	if e.year != 0 && int(e.year) != date.year || int(e.month) != date.month {
-		return false
+// Days since 1970, or before it. The year 0 stands for every one and comes before all.
+day_number :: proc "contextless" (date: Date) -> i32 {
+	if date.year == 0 {
+		return min(i32)
 	}
-	return int(e.day) == date.day || e.year == 0 && e.month == 2 && e.day == 29 && date.day == 28 && days_in(date) == 28
+	seconds, _ := time.from_date({u32(date.year), u32(date.month), u32(date.day), 0, 0, 0})
+	return i32(seconds / time.DAY)
 }
 
-// The events of a day, those for all of it first and then by their time, as places in `events`.
-day_find :: proc "contextless" (events: []Event, date: Date, into: []Event) -> (count: int) {
+// Months and years are counted from the first day, and never from one that was moved: if a month has no such day, as
+// with the 31st or 29 February, it is on the last one that it has, so none is left out. `days` are those of the month.
+falls_on :: proc "contextless" (e: Event, date: Date, number: i32, days: int) -> bool {
+	if number < e.first || number > e.last {
+		return false
+	}
+	every := max(int(e.every), 1)
+	switch e.unit {
+	case .None: return true
+	case .Day:  return int(number - e.first) % every == 0
+	case .Week: return int(number - e.first) % (7 * every) == 0
+	case .Month:
+		if (date.year * 12 + date.month - int(e.year) * 12 - int(e.month)) % every != 0 {
+			return false
+		}
+	case .Year:
+		if int(e.month) != date.month || (date.year - int(e.year)) % every != 0 {
+			return false
+		}
+	case .Always:
+		if int(e.month) != date.month {
+			return false
+		}
+	}
+	return date.day == min(int(e.day), days)
+}
+
+// The events of a day, those for all of it first and then by their time. `category` 0 is for all of them.
+day_find :: proc "contextless" (events: []Event, date: Date, into: []Event, category: u8 = 0) -> (count: int) {
+	number, days := day_number(date), days_in(date)
 	for e in events {
-		if falls_on(e, date) && count < len(into) {
+		if (category == 0 || e.category == category) && falls_on(e, date, number, days) && count < len(into) {
 			into[count] = e
 			count += 1
 		}
