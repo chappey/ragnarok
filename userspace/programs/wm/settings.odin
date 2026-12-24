@@ -19,6 +19,7 @@ g_settings_step: enum {
 	Read,
 }
 g_settings_wish: bool // to read it, again
+g_settings_there: bool // they are those of the user
 g_settings_next_us: u64 // not before this
 g_settings_size: int
 
@@ -80,6 +81,7 @@ settings_look :: proc "contextless" (now: u64) {
 
 settings_apply :: proc "contextless" (new: settings.Settings) {
 	old := g_settings
+	g_settings_there = true
 	if new == old {
 		return
 	}

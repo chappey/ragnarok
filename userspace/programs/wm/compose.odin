@@ -12,6 +12,24 @@ g_line: [LINE_MOST]u32
 
 compose :: proc "contextless" (part: Rect) {
 	r := draw.intersect(g_screen, part)
+	c := draw.intersect(g_corner_rect, r)
+	if draw.is_empty(c) {
+		compose_part(r)
+		return
+	}
+	// Only what is behind the corner needs more than a copy, though something is always there.
+	compose_part({r.x, r.y, r.w, c.y - r.y})
+	compose_part({r.x, c.y + c.h, r.w, r.y + r.h - c.y - c.h})
+	compose_part({r.x, c.y, c.x - r.x, c.h})
+	compose_part({c.x + c.w, c.y, r.x + r.w - c.x - c.w, c.h})
+	compose_rows(c)
+}
+
+@(private = "file")
+compose_part :: proc "contextless" (r: Rect) {
+	if draw.is_empty(r) {
+		return
+	}
 	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && g_carry.from == 0 && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
 		if compose_window(r) {
 			return
@@ -86,6 +104,7 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 		tiles_draw(to, g_workspace)
 		floats_draw(to, above = true)
 	}
+	corner_draw(to)
 	if g_overlay >= 0 {
 		shadow_draw(to, draw.inset(g_rect[g_overlay], -BORDER))
 		window_draw(to, g_overlay)

@@ -149,6 +149,9 @@ float_toggle :: proc "contextless" (w: int) {
 	workspace := g_where[w]
 	tile_remove(w)
 	g_floats[w] = !g_floats[w]
+	if g_floats[w] {
+		deed_know(.Float)
+	}
 	if g_floats[w] && draw.is_empty(g_place[w]) {
 		a := area(workspace)
 		g_place[w] = place_middle(a.w * FLOAT_SHARE / 100, a.h * FLOAT_SHARE / 100, workspace)

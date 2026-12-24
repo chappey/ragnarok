@@ -197,6 +197,8 @@ App :: struct {
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
+	corner:  bool, // or above them in the corner of the screen, and it gets the settings to keep its own there
+	shows:   string, // one file on the first volume that can be written, only to read
 	cells:   [2]u16, // enough for its window, in characters. It floats then. Services 5.18
 	finds:   bool, // the first volume that can be written as well, for what the user looks for there
 	keeps:   string, // a folder that it can write to, on one volume
@@ -232,6 +234,8 @@ APPS := [ipc.App]App {
 	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents"},
 	.Browse     = {name = "browse", kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
 	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
+	.Guide      = {name = "guide", kind = .Program, corner = true},
+	.Sample     = {name = "read", kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
@@ -294,7 +298,23 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.records {
 		recorder_connect(number, app.keeps) or_return
 	}
-	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay, app.cells)
+	if app.corner {
+		first_link(number, ipc.SETTINGS_FILE, writable = true) or_return
+	}
+	if app.shows != "" {
+		first_link(number, app.shows, writable = false) or_return
+	}
+	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay, app.corner, app.cells)
+}
+
+// One file on the first volume that can be written. Without such a volume there is nothing to give.
+first_link :: proc "contextless" (number: int, file: string, writable: bool) -> bool {
+	for v, i in g_volumes {
+		if v.state == .Ready && v.writable {
+			return files_link(number, i, file, single = true, writable = writable) != nil
+		}
+	}
+	return true
 }
 
 // The file with the settings, the pictures for behind the windows, the volume of all, and how the network is.
@@ -344,15 +364,8 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 // Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
 // files at once. Security 3.18
 recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
-	for v, i in g_volumes {
-		if v.state == .Ready && v.writable {
-			if files_link(number, i, ipc.SETTINGS_FILE, single = true, writable = true) == nil {
-				return false
-			}
-			break
-		}
-	}
-	return keeping_connect(number, folder) &&
+	return first_link(number, ipc.SETTINGS_FILE, writable = true) &&
+	       keeping_connect(number, folder) &&
 	       link_new(number, g_wm, .Capture, ipc.CAPTURE_BYTES) != nil &&
 	       (g_audio < 0 || link_new(number, g_audio, .Tap, size_of(ipc.Audio_Tap)) != nil)
 }

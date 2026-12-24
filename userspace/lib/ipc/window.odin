@@ -65,6 +65,7 @@ Clip :: struct {
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
 WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
+SAMPLE_FILE   :: "samples/apollo11_agc.pdf" // there as well, for `read`
 UPDATE_FOLDER :: ".ragnarok/update" // there as well: files of a new system, with '+' for '/' in their names. Services 73
 PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24
 
@@ -105,6 +106,27 @@ Note :: struct {
 	text:   [NOTE_BYTES]u8, // ASCII
 }
 
+// What a guide to the desktop can wait for, and do in place of the user. Services 75
+Deed :: enum u32 {
+	Bar, // another workspace, or a click on the bar
+	Launcher,
+	Float,
+	Terminal,
+	Browse,
+	Read, // a document is on show
+	Picture, // of the screen
+}
+
+// Between the window manager and the one program in the corner of the screen
+Corner :: struct {
+	// By the window manager
+	focus:  Name, // the program with the keys. Never its title
+	deeds:  [Deed]u32, // how often each was done
+	// By the program
+	wish:   Deed, // to do it. Only the first one after each click in the corner counts
+	wishes: u32, // rises with each
+}
+
 Window :: struct #align (4096) {
 	// By the window manager
 	events:        Events,
@@ -129,6 +151,7 @@ Window :: struct #align (4096) {
 	drag:          Drag,
 	accepts:       Accepts,
 	plays:         b32, // there is sound from it, and the title says what
+	corner:        Corner, // if it is there: its pixels are 0xAARRGGBB then, and their number is up to the program
 	using cost:    Cost, // see window_drawn
 }
 
@@ -290,6 +313,7 @@ g_window_pages: u64
 @(private)
 g_window_pixels: int // that fit
 g_window_id: u32 // as the window manager knows it
+g_window_corner: bool // it is in the corner of the screen
 @(private)
 g_window_stale: bool // see window_repaint
 
@@ -307,7 +331,7 @@ window_open :: proc "contextless" (m: ^Message) {
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
-	g_window_id = m.id
+	g_window_id, g_window_corner = m.id, bool(m.corner)
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
 }
 

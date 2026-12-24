@@ -643,6 +643,13 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "guide",
+		about    = "the raven in the corner: a tour, and tips",
+		category = .System,
+		alone    = true,
+		overlay  = true,
+	},
+	{
 		name     = "glyphs",
 		about    = "all characters of the font, to copy",
 		category = .Utilities,

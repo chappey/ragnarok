@@ -211,7 +211,7 @@ package_name :: proc(path: string) -> string {
 }
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "bridge", "update"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "bridge", "update"}
 EMBEDDED :: 2
 
 // Something to compile and then link. What the tools say goes to a file, so that no two speak at once.

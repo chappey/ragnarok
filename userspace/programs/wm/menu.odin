@@ -63,6 +63,7 @@ g_keybinds := [?]string{
 	"Super+N                notices (Shift: do not disturb)",
 	"Super+Escape           power",
 	"Super+/                this list",
+	"Super+Shift+/          the guide in the corner, or away",
 }
 
 @(rodata)

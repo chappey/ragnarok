@@ -99,7 +99,8 @@ Message :: struct {
 	single:     b32, // Files, to the service: `text` is one file and not a folder
 	restored:   b32, // to a service: the connection is older than this run of it
 	overlay:    b32, // Window, to the window manager
-	clipboard:  b32, // the same: the program can use the clipboard by its own keys
+	corner:     b32, // Window: it is in the corner of the screen, and never gets the keys
+	clipboard:  b32, // Window, to the window manager: the program can use the clipboard by its own keys
 	failed:     b32, // Ended
 	raw:        b32, // Net, to the service: it can open connections of any kind
 	listens:    b32, // the same: others can connect to it
@@ -164,6 +165,8 @@ App :: enum u32 {
 	Record,
 	Read,
 	Browse,
+	Guide,
+	Sample, // a document that came with the system, in `read`
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

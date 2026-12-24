@@ -116,6 +116,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `calc` | Calculator, with a mode for programmers | |
 | `clock` | World clocks, stopwatch, timer | IANA tz database (rules of today) |
 | `notes` | Notes and tasks in plain text files | CommonMark, GitHub Flavored Markdown (tasks) |
+| `guide` | The raven in the corner: a tour of the desktop, and tips for the program in use | |
 | `glyphs` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |
 | `compare` | Two texts side by side, with what differs | |
 | `inspect` | Hex editor with the numbers at the cursor | |
@@ -190,7 +191,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

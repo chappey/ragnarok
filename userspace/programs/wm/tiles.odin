@@ -217,6 +217,7 @@ arrange :: proc "contextless" () {
 	for &s in g_strips {
 		s.shown = {}
 	}
+	corner_arrange()
 	dirty_add(g_screen)
 }
 
@@ -266,6 +267,7 @@ workspace_switch :: proc "contextless" (workspace: int) {
 	if workspace == g_workspace {
 		return
 	}
+	deed_know(.Bar)
 	if on := monitor_showing(workspace); workspace < WORKSPACES && on >= 0 && on != g_monitor { // it stays there
 		monitor_go(on)
 		pointer_follow()

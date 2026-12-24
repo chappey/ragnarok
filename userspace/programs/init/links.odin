@@ -24,6 +24,7 @@ Link :: struct {
 	pages:          u32,
 	writable:       bool, // Files. Audio: it can set the volume of all. Net: it can do more than ask for Status
 	overlay:        bool, // Window
+	corner:         bool, // Window
 	clipboard:      bool, // Window
 	cells:          [2]u16, // Window
 	dropped:        bool, // Files
@@ -119,7 +120,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	m := ipc.Message{
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
-		overlay = b32(link.overlay), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
+		overlay = b32(link.overlay), corner = b32(link.corner), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
 		raw = b32(link.raw), listens = b32(link.listens), tunes = b32(link.tunes),
 	}
 	if link.service == .Files {
@@ -176,9 +177,9 @@ volume_link :: proc "contextless" (client, volume: int, root := "") -> bool {
 }
 
 // A window has the number of the run of its program, so that whoever started that can tell which it is.
-window_link :: proc "contextless" (client: int, overlay := false, cells := [2]u16{}) -> bool {
+window_link :: proc "contextless" (client: int, overlay := false, corner := false, cells := [2]u16{}) -> bool {
 	font_grant(client) or_return
-	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, cells = cells, clipboard = .Clipboard in g_programs[client].grants}) != nil
+	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, corner = corner, cells = cells, clipboard = .Clipboard in g_programs[client].grants}) != nil
 }
 
 // Room for a picture as large as a monitor, in steps, so that one that grows slowly does not need new memory over and

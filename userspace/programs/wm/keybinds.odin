@@ -110,6 +110,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 			menu_pointer(event)
 			return
 		}
+		if corner_pointer(event) {
+			return
+		}
 		if g_held == 0 && g_overlay < 0 { // also to one without windows
 			monitor_go(monitor_at(g_pointer))
 		}
@@ -148,6 +151,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 			menu_pointer(event)
 			return
 		}
+		if corner_button(event) {
+			return
+		}
 		if at := window_at(g_pointer); event.down && at >= 0 && g_floats[at] && g_overlay < 0 {
 			if g_typing.modifiers & SUPER != 0 {
 				if g_full[g_where[at]] == .None {
@@ -175,7 +181,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu != .None {
 			menu_pointer(event)
-		} else {
+		} else if captor() >= 0 || !corner_at(g_pointer) {
 			send_pointer(event)
 		}
 	}
@@ -290,7 +296,9 @@ handle_keybind :: proc "contextless" (key: u8) {
 			menu_show(.Power)
 		}
 	case KEY_SLASH:
-		if menu != .Keybinds {
+		if shift {
+			corner_toggle()
+		} else if menu != .Keybinds {
 			menu_show(.Keybinds)
 		}
 	}

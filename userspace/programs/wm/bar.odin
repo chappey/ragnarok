@@ -429,6 +429,9 @@ load_read :: proc "contextless" () {
 
 bar_click :: proc "contextless" (p: [2]int, button: u8) {
 	part, tab := part_at(p)
+	if part != .None {
+		deed_know(.Bar)
+	}
 	switch part {
 	case .None:
 	case .Tabs:    workspace_switch(tab)

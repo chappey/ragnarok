@@ -26,6 +26,13 @@ Settings :: struct {
 	seconds:         bool, // in the clock of the bar
 	capture:         Capture,
 	bookmarks_bar:   bool, // of `browse`, which alone changes it
+	guide:           Guide,
+}
+
+// Only the program `guide` changes it.
+Guide :: struct {
+	visible:   bool,
+	tour_done: bool,
 }
 
 // How `record` records. Only that program changes it.
@@ -45,6 +52,7 @@ DEFAULT :: Settings { // our choice, all of them
 	mouse_percent   = 100,
 	capture         = {fps = 20, rows_most = 1080, quality = 75, replay_s = 30, pointer = true},
 	bookmarks_bar   = true,
+	guide           = {visible = true},
 }
 
 // The least and the most of each number. Our choice, but for the zones from -12:00 to +14:00.
@@ -114,6 +122,11 @@ read :: proc "contextless" (text: string) -> Settings {
 			switch key {
 			case "bookmarks_bar": s.bookmarks_bar = ini.parse_bool(value) or_else s.bookmarks_bar
 			}
+		case "guide":
+			switch key {
+			case "visible":   s.guide.visible = ini.parse_bool(value) or_else s.guide.visible
+			case "tour_done": s.guide.tour_done = ini.parse_bool(value) or_else s.guide.tour_done
+			}
 		}
 	}
 	return s
@@ -141,6 +154,8 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "capture", "replay_seconds", fmt.bprintf(buffer[:], "%i", s.capture.replay_s)) or_return
 	ini.put(&w, "capture", "pointer", "true" if s.capture.pointer else "false") or_return
 	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
+	ini.put(&w, "guide", "visible", "true" if s.guide.visible else "false") or_return
+	ini.put(&w, "guide", "tour_done", "true" if s.guide.tour_done else "false") or_return
 	return w.count, .None
 }
 
@@ -158,17 +173,20 @@ load :: proc "contextless" (file: ^ipc.Files) -> (s: Settings, error: ipc.Fs_Err
 Puts a new file in place of the old one, all of it or nothing. Several programs write it, each only its `part`: what the
 others have written meanwhile is read again, and nobody can write it between that and the end.
 */
-save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse}) -> ipc.Fs_Error {
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse, Guide}) -> ipc.Fs_Error {
 	ipc.fs_call(file, .Create) or_return
 	there, error := load(file)
 	if error == .None {
 		switch part {
-		case .Desktop: s.capture, s.bookmarks_bar = there.capture, there.bookmarks_bar
+		case .Desktop: s.capture, s.bookmarks_bar, s.guide = there.capture, there.bookmarks_bar, there.guide
 		case .Capture:
 			there.capture = s.capture
 			s^ = there
 		case .Browse:
 			there.bookmarks_bar = s.bookmarks_bar
+			s^ = there
+		case .Guide:
+			there.guide = s.guide
 			s^ = there
 		}
 		count, wrong := write(s, file.channel.data.bytes[:])

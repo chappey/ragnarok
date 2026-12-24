@@ -19,6 +19,8 @@ WINDOWS :: 32 // our choice
 Window :: struct {
 	shared:       ^ipc.Window, // nil: a free row
 	id:           u32,
+	name:         ipc.Name, // of the program
+	shows:        bool, // it is `read`, and has a document
 	region, peer: sys.Handle,
 	pages:        u64,
 	pixels:       int, // that fit there
@@ -83,6 +85,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				window_look(&w, i)
 			}
 		}
+		corner_look(now)
 		g_toast_next_us = toasts_look(now)
 		wifi_look(now)
 		pointer_look()
@@ -166,6 +169,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 				r = {}
 			}
 		}
+		corner_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)
@@ -183,6 +187,10 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 
 // A window, or larger memory for one that is there.
 window_add :: proc "contextless" (m: ^ipc.Message) {
+	if m.corner {
+		corner_add(m)
+		return
+	}
 	for &w, i in g_windows {
 		if w.shared != nil && w.id == m.id {
 			window_grow(&w, i, m)
@@ -211,6 +219,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			notes     = shared.notes,
 			drags     = shared.drags,
 		}
+		copy(w.name[:len(w.name) - 1], m.text[:min(m.text_count, len(m.text))])
 		if m.overlay {
 			overlay_close()
 			focus_leave()
@@ -222,6 +231,14 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			if m.cells.x > 0 { // also for later, if it does not float now
 				g_floats[i] = g_settings.small_float
 				g_place[i] = place_middle(int(m.cells.x) * g_text.width, int(m.cells.y) * g_text.height, workspace)
+			}
+			switch ipc.name_text(&w.name) {
+			case "terminal": deed_know(.Terminal)
+			case "browse":   deed_know(.Browse)
+			case "record":   deed_know(.Picture)
+			}
+			if g_floats[i] {
+				deed_know(.Float)
 			}
 			tile_add(i, workspace)
 			workspace_switch(workspace)
@@ -356,6 +373,12 @@ g_requests: [8]Request
 g_request_count: int
 
 request_add :: proc "contextless" (r: Request) {
+	if r.op == .App {
+		#partial switch ipc.App(r.id) {
+		case .Launcher:   deed_know(.Launcher)
+		case .Screenshot: deed_know(.Picture)
+		}
+	}
 	if g_request_count < len(g_requests) {
 		g_requests[g_request_count] = r
 		g_request_count += 1
@@ -474,6 +497,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "view":     app_open(.View)
 		case "read":     app_open(.Read)
 		case "browse":   app_open(.Browse)
+		case "guide":    corner_toggle()
 		case "record":
 			if g_capture.shared == nil {
 				app_open(.Record)
@@ -520,10 +544,12 @@ captor :: proc "contextless" () -> int {
 MOTION_KEEP :: ipc.EVENTS_MOST / 2 // our choice: places that the mouse leaves to keys, buttons and the focus
 
 send :: proc "contextless" (w: int, event: ipc.Event) {
-	if w < 0 {
-		return
+	if w >= 0 {
+		send_to(&g_windows[w], event)
 	}
-	to := &g_windows[w]
+}
+
+send_to :: proc "contextless" (to: ^Window, event: ipc.Event) {
 	if event.kind == .Motion || event.kind == .Motion_Relative {
 		before := to.motion
 		to.motion = event
