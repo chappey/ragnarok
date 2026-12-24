@@ -124,7 +124,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `storage` | What takes the space on a disk | |
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
-| `paint` | Painting program for PNG pictures | PNG |
+| `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key | RFC 8259, 7748, 8439, 5869 |
 | `update` | Puts a signed system in place of the running one | Microsoft FAT |

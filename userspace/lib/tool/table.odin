@@ -718,7 +718,7 @@ apps := [?]App {
 	},
 	{
 		name     = "paint",
-		about    = "paint a picture, or change a PNG",
+		about    = "paint a picture, or change a PNG or JPEG",
 		category = .Media,
 		args     = {{"path", .Path, .Optional, false}},
 		grants   = {.Clipboard},

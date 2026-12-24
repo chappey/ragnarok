@@ -103,6 +103,14 @@ g_tips := [?]Tips {
 		{"s, i", "the order, or all about one"},
 		{"Tab", "a second folder beside this one"},
 	}},
+	{"paint", {
+		{"b, e, g", "brush, eraser, or fill"},
+		{"m", "select a part, to move or turn it"},
+		{"N, v", "one more layer, or hide this one"},
+		{"[, ]", "a smaller brush, or a larger one"},
+		{"Ctrl+Z", "undo, and Ctrl+Y to redo"},
+		{"Ctrl+S", "save"},
+	}},
 	{"terminal", {
 		{"help", "all there is to type"},
 		{"Tab", "finish the word"},

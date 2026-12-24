@@ -3,152 +3,233 @@ package paint
 import "lib:draw"
 
 /*
-What was on the canvas before each change, for undo and redo, without a window. A change saves each tile of the
-canvas once, just before it paints there. The tiles follow each other in one arena, behind its end from its start
-again, and the oldest changes make room for new ones. Undo swaps the saved tiles with those on the canvas, so the
-same memory then has what redo needs.
+The changes, for undo and redo, without a window. A change keeps the tiles that were in a layer before it, each once,
+and what the layers were. Undo swaps them with what is there now, so the same memory then has what redo needs. The
+oldest changes make room: for the 33rd, and whenever the pool has no tile left.
 */
 
-TILE       :: 64 // our choice: pixels, each way
-TILES_MOST :: 8192 // our choice
-TILES_SIDE :: SIDE_MOST / TILE
-#assert(TILES_SIDE * TILES_SIDE <= TILES_MOST) // one change can have all of the canvas
+CHANGES_MOST :: 32 // our choice
+RECORDS_MOST :: 1 << 16 // our choice. One change has at most one for each tile of each layer
+#assert(LAYERS_MOST * TILES_SIDE * TILES_SIDE <= RECORDS_MOST)
 
-// All tiles of the largest canvas fit in any order: what is left empty at the end is less than one.
-HISTORY_PIXELS :: PIXELS_MOST + TILE * TILE
-
-Tile :: struct {
-	at:          int, // of its pixels in g_history
-	change:      u32, // that it belongs to
-	column, row: u16, // in tiles
+Layer :: struct {
+	slot:    u8, // its table
+	opacity: u8,
+	hidden:  bool,
+	number:  u8, // in its name
 }
 
-g_history: [^]u32 // HISTORY_PIXELS
-g_tiles: [TILES_MOST]Tile // a ring
-g_tiles_first: int
-g_tiles_done: int // so many are for undo,
-g_tiles_count: int // and those behind them for redo
+// Besides the tiles, all that undo brings back
+State :: struct {
+	layers:        [LAYERS_MOST]Layer, // from the bottom
+	count, active: int,
+	selection:     draw.Rect, // on the canvas, but for a part that is being moved. Empty: there is none
+}
+
+Record :: struct {
+	at:   u16, // which tile of the layer
+	tile: u16, // that is not there now
+	slot: u8,
+}
+
+Change :: struct {
+	number: u32,
+	first:  u64, // of its records
+	count:  int,
+	state:  State, // the one that is not now
+}
+
+g_state: State
+g_layers_most: int // for a canvas of this size
+g_records: [RECORDS_MOST]Record // a ring, as the changes are. The numbers only rise
+g_records_first, g_records_end: u64
+g_changes: [CHANGES_MOST]Change
+g_changes_first: int
+g_changes_done: int // so many are for undo,
+g_changes_count: int // and those behind them for redo
 g_change: u32 // the number of the last one that was begun. None is used twice
-g_change_forgotten: u32 // the last one that had to make room, or 0
-g_tiles_saved: [TILES_SIDE][TILES_SIDE]u32 // by row and column: the last change that has saved it
+g_change_forgotten: u32 // the last one that had to make room, or the one before all
+g_is_open: bool // between change_begin and change_end
+g_is_kept: bool // and it has a place in g_changes, as something is different
+g_before: State // as of change_begin
+g_touched: [LAYERS_MOST][TILES_SIDE * TILES_SIDE]u32 // the last change that has kept the tile
+g_kept_tiles: [LAYERS_MOST]Table // which one that was. Only of use for the change that is open
 
 history_reset :: proc "contextless" () {
-	g_tiles_done, g_tiles_count = 0, 0
+	g_records_first, g_records_end = 0, 0
+	g_changes_first, g_changes_done, g_changes_count = 0, 0, 0
+	g_is_open, g_is_kept = false, false
 	g_change += 1
 	g_change_forgotten = g_change
 }
 
-tile_number :: proc "contextless" (number: int) -> ^Tile {
-	return &g_tiles[(g_tiles_first + number) % TILES_MOST]
+change_at :: proc "contextless" (number: int) -> ^Change {
+	return &g_changes[(g_changes_first + number) % CHANGES_MOST]
 }
 
-tile_rect :: proc "contextless" (column, row: int) -> draw.Rect {
-	return draw.intersect({column * TILE, row * TILE, TILE, TILE}, g_canvas.clip)
+record_at :: proc "contextless" (c: ^Change, number: int) -> ^Record {
+	return &g_records[(c.first + u64(number)) % RECORDS_MOST]
 }
 
-// What is painted from here on is undone together. What was undone before cannot be done again now.
+// What happens to the layers from here on is undone together.
 change_begin :: proc "contextless" () {
-	g_tiles_count = g_tiles_done
+	change_end()
 	g_change += 1
+	g_is_open, g_before = true, g_state
+}
+
+// One that has changed nothing leaves no trace, and what was undone before can still be done again.
+change_end :: proc "contextless" () {
+	if g_is_open && (g_state.layers != g_before.layers || g_state.count != g_before.count) {
+		change_keep()
+	}
+	g_is_open, g_is_kept, g_nudging = false, false, false
+}
+
+@(private)
+change_keep :: proc "contextless" () {
+	if g_is_kept {
+		return
+	}
+	for g_changes_count > g_changes_done { // no way leads there any more
+		g_changes_count -= 1
+		c := change_at(g_changes_count)
+		for i in 0 ..< c.count {
+			tile_release(record_at(c, i).tile)
+		}
+		g_records_end = c.first
+	}
+	if g_changes_count == CHANGES_MOST {
+		oldest_forget()
+	}
+	change_at(g_changes_count)^ = {number = g_change, first = g_records_end, state = g_before}
+	g_changes_count += 1
+	g_changes_done += 1
+	g_is_kept = true
 }
 
 // The change that the canvas is as it was after. The same number stands for the same picture.
 change_now :: proc "contextless" () -> u32 {
-	return tile_number(g_tiles_done - 1).change if g_tiles_done > 0 else g_change_forgotten
+	return change_at(g_changes_done - 1).number if g_changes_done > 0 else g_change_forgotten
 }
 
-// Takes back what was painted since change_begin, and begins anew.
+// Takes back what was done since change_begin, and begins anew.
 change_restart :: proc "contextless" () {
-	for g_tiles_count > 0 && tile_number(g_tiles_count - 1).change == g_change {
-		g_tiles_count -= 1
-		tile_swap(tile_number(g_tiles_count))
+	if g_is_kept {
+		c := change_at(g_changes_done - 1)
+		change_swap(c)
+		for i in 0 ..< c.count {
+			tile_release(record_at(c, i).tile)
+		}
+		g_records_end = c.first
+		g_changes_done -= 1
+		g_changes_count -= 1
+		g_is_kept = false
+	} else {
+		state_set(g_before)
 	}
-	g_tiles_done = g_tiles_count
 	g_change += 1
+}
+
+@(private)
+state_set :: proc "contextless" (state: State) {
+	differs := state.layers != g_state.layers || state.count != g_state.count
+	g_state = state
+	if differs {
+		stale_all()
+	}
+}
+
+@(private)
+change_swap :: proc "contextless" (c: ^Change) {
+	for i := c.count - 1; i >= 0; i -= 1 {
+		r := record_at(c, i)
+		tile := &g_tables[r.slot][r.at]
+		tile^, r.tile = r.tile, tile^
+		stale_set(int(r.at))
+	}
+	state := c.state
+	c.state = g_state
+	state_set(state)
 }
 
 // False if there is nothing left to undo.
 undo :: proc "contextless" () -> bool {
-	if g_tiles_done == 0 {
+	change_end()
+	if g_changes_done == 0 {
 		return false
 	}
-	change := tile_number(g_tiles_done - 1).change
-	for g_tiles_done > 0 && tile_number(g_tiles_done - 1).change == change {
-		g_tiles_done -= 1
-		tile_swap(tile_number(g_tiles_done))
-	}
+	g_changes_done -= 1
+	change_swap(change_at(g_changes_done))
 	return true
 }
 
 redo :: proc "contextless" () -> bool {
-	if g_tiles_done == g_tiles_count {
+	change_end()
+	if g_changes_done == g_changes_count {
 		return false
 	}
-	change := tile_number(g_tiles_done).change
-	for g_tiles_done < g_tiles_count && tile_number(g_tiles_done).change == change {
-		tile_swap(tile_number(g_tiles_done))
-		g_tiles_done += 1
-	}
+	change_swap(change_at(g_changes_done))
+	g_changes_done += 1
 	return true
 }
 
-// Before pixels of `r` are painted, which has to be on the canvas.
-history_save :: proc "contextless" (r: draw.Rect) {
-	for row in r.y / TILE ..= (r.y + r.h - 1) / TILE {
-		for column in r.x / TILE ..= (r.x + r.w - 1) / TILE {
-			if g_tiles_saved[row][column] != g_change {
-				g_tiles_saved[row][column] = g_change
-				tile_save(column, row)
-			}
-		}
+// Never the one that is open. False if there is no other.
+oldest_forget :: proc "contextless" () -> bool {
+	if g_changes_done == 0 || (g_is_kept && g_changes_done == 1) {
+		return false
 	}
+	c := change_at(0)
+	for i in 0 ..< c.count {
+		tile_release(record_at(c, i).tile)
+	}
+	g_change_forgotten = c.number
+	g_records_first = c.first + u64(c.count)
+	g_changes_first = (g_changes_first + 1) % CHANGES_MOST
+	g_changes_done -= 1
+	g_changes_count -= 1
+	return true
 }
 
-tile_save :: proc "contextless" (column, row: int) {
-	r := tile_rect(column, row)
-	size, at := r.w * r.h, 0
-	if g_tiles_count > 0 {
-		last := tile_number(g_tiles_count - 1)
-		area := tile_rect(int(last.column), int(last.row))
-		at = last.at + area.w * area.h
+// -- The tiles of a layer, for the change that is open --
+
+// Before anything happens to a tile
+@(private)
+tile_keep :: proc "contextless" (slot: u8, at: int) {
+	if g_touched[slot][at] == g_change {
+		return
 	}
-	if at + size > HISTORY_PIXELS {
-		for g_tiles_count > 0 && tile_number(0).at >= at { // they are older than those at the start
-			oldest_forget()
-		}
-		at = 0
+	change_keep()
+	for g_records_end - g_records_first >= RECORDS_MOST && oldest_forget() {
 	}
-	// The next one in the arena is always the oldest.
-	for g_tiles_count > 0 {
-		if place := tile_number(0).at; g_tiles_count < TILES_MOST && (place < at || place >= at + size) {
-			break
-		}
-		oldest_forget()
-	}
-	tile_number(g_tiles_count)^ = {at, g_change, u16(column), u16(row)}
-	g_tiles_count += 1
-	g_tiles_done = g_tiles_count
-	for y in 0 ..< r.h {
-		copy(g_history[at + y * r.w:][:r.w], g_canvas.pixels[(r.y + y) * g_canvas.pitch + r.x:][:r.w])
-	}
+	g_touched[slot][at] = g_change
+	tile := g_tables[slot][at]
+	g_kept_tiles[slot][at] = tile
+	tile_hold(tile)
+	c := change_at(g_changes_done - 1)
+	record_at(c, c.count)^ = {u16(at), tile, slot}
+	c.count += 1
+	g_records_end += 1
 }
 
-// All of the oldest change, as a part of it is of no use.
-oldest_forget :: proc "contextless" () {
-	g_change_forgotten = tile_number(0).change
-	for g_tiles_count > 0 && tile_number(0).change == g_change_forgotten {
-		g_tiles_first = (g_tiles_first + 1) % TILES_MOST
-		g_tiles_count -= 1
-		g_tiles_done -= 1
+// Puts another tile there, to which the layer gets a reference of its own.
+tile_set :: proc "contextless" (slot: u8, at: int, tile: u16) {
+	if g_tables[slot][at] == tile {
+		return
 	}
+	tile_keep(slot, at)
+	tile_hold(tile)
+	tile_release(g_tables[slot][at])
+	g_tables[slot][at] = tile
+	stale_set(at)
 }
 
-tile_swap :: proc "contextless" (tile: ^Tile) {
-	r := tile_rect(int(tile.column), int(tile.row))
-	for y in 0 ..< r.h {
-		for &pixel, x in g_canvas.pixels[(r.y + y) * g_canvas.pitch + r.x:][:r.w] {
-			saved := &g_history[tile.at + y * r.w + x]
-			pixel, saved^ = saved^, pixel
-		}
+// The pixels of a tile, to paint on. Nil if there is no memory for them, and then g_short is set.
+tile_write :: proc "contextless" (slot: u8, at: int) -> [^]u32 {
+	tile_keep(slot, at)
+	if !g_shown_owned[at] { // or a step of the same stroke would copy the tile only because it is on show
+		shown_drop(at)
 	}
+	stale_set(at)
+	return table_own(&g_tables[slot], at)
 }

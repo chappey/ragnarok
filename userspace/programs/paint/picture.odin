@@ -6,11 +6,13 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:image"
 import "lib:ipc"
+import "lib:sys"
 import "lib:ui"
 
 /*
 The picture as a file: one that was given by itself, which need not be there yet, or one in the folder for pictures.
-Only a PNG that was read whole is written over. For the rest, saving makes a new file.
+Only a PNG or JPEG that was read whole is written over. For the rest, saving makes a new file. All memory of the
+program is counted here as well.
 */
 
 NEW_WIDTH     :: 800 // our choice, as the others
@@ -29,10 +31,38 @@ g_single: bool // they are the picture itself, and not a folder
 g_name: ui.Field // of the file
 g_kept: bool // saving replaces that file. Otherwise there must be none
 g_saved: u32 // the change that is on the disk, or the first one of a new picture
-g_canvas_bytes: int
-g_encoder: image.Encoder
-g_chunk_count: int // bytes that wait in the channel
-g_save_error: ipc.Fs_Error
+g_save: ipc.Save
+g_encoder: struct #raw_union {
+	png:  image.Encoder,
+	jpeg: image.Jpeg_Encoder,
+}
+g_row: [SIDE_MOST]u32
+g_told_flat: bool // that a file has no layers
+
+/*
+The 128 MiB of a task: the picture of the window before it is shown (up to a 4K screen), the mask, all else that is
+fixed, and the rest is for tiles. Those are only taken as they are needed.
+*/
+TASK_BYTES   :: 128 << 20
+FIXED_BYTES  :: 8 << 20 // globals, stack, page tables, and some to spare
+WINDOW_BYTES :: 3840 * 2160 * size_of(u32)
+#assert((TASK_BYTES - FIXED_BYTES - WINDOW_BYTES - PIXELS_MOST) / (TILE_PIXELS * size_of(u32)) >= TILES_MOST)
+
+// As ipc.memory_new, but nil if there is none, which does not end the program.
+memory_take :: proc "contextless" (bytes: int) -> [^]u32 {
+	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
+	if error != .None {
+		return nil
+	}
+	at: rawptr
+	at, error = sys.region_map(r, {.Read, .Write})
+	sys.handle_close(r) // the mapping keeps it
+	return ([^]u32)(at) if error == .None else nil
+}
+
+memory_give :: proc "contextless" (at: [^]u32, bytes: int) {
+	ipc.memory_free(([^]u8)(at), bytes)
+}
 
 g_names: [NAMES_BYTES]u8
 g_names_count: int
@@ -40,7 +70,7 @@ g_entries: [PICTURES_MOST]Entry
 g_entry_count: int
 
 is_modified :: proc "contextless" () -> bool {
-	return g_canvas.pixels != nil && change_now() != g_saved
+	return g_width > 0 && change_now() != g_saved
 }
 
 // For pictures of other names
@@ -76,17 +106,21 @@ pictures_open :: proc "contextless" () {
 		ipc.exit(ipc.fs_error_text(error))
 	}
 	if error == .Not_Found || given.channel.size == 0 {
-		if !fmt.ends_fold(path, ".png") {
-			ipc.exit("The name of a new picture has to end with .png")
+		if !fmt.ends_fold(path, ".png") && !is_jpeg_name(path) {
+			ipc.exit("The name of a new picture has to end with .png or .jpg")
 		}
-		canvas_open(NEW_WIDTH, NEW_HEIGHT)
+		if !canvas_open(NEW_WIDTH, NEW_HEIGHT) {
+			ipc.exit(refusal_text(.Memory_Short))
+		}
+		paper_put()
+		history_open()
 		g_kept = true
 	} else if why := picture_load(""); why != "" {
 		ipc.exit(why)
 	}
 }
 
-// The PNG and JPEG pictures of the folder, in the order that `files` shows them.
+// The pictures of the folder, in the order that `files` shows them.
 folder_read :: proc "contextless" () {
 	g_entry_count, g_names_count = 0, 0
 	error := ipc.fs_call(g_files, .Open)
@@ -96,7 +130,7 @@ folder_read :: proc "contextless" () {
 		}
 		c := g_files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp")) {
+		if c.is_directory || !(fmt.ends_fold(name, ".png") || is_jpeg_name(name) || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp")) {
 			continue
 		}
 		if g_entry_count < PICTURES_MOST && g_names_count + len(name) <= NAMES_BYTES {
@@ -117,6 +151,10 @@ folder_read :: proc "contextless" () {
 			g_list.picked = i + 1
 		}
 	}
+}
+
+is_jpeg_name :: proc "contextless" (name: string) -> bool {
+	return fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg")
 }
 
 entry_name :: proc "contextless" (e: ^Entry) -> string {
@@ -146,60 +184,96 @@ name_find :: proc "contextless" (base: string, plain: bool) {
 }
 
 canvas_close :: proc "contextless" () {
-	if g_canvas.pixels != nil {
-		ipc.memory_free(([^]u8)(g_canvas.pixels), g_canvas_bytes)
-		ipc.memory_free(([^]u8)(g_history), HISTORY_PIXELS * size_of(u32))
+	float_drop()
+	history_reset() // what it kept goes with the pool
+	pool_close()
+	if g_mask != nil {
+		ipc.memory_free(g_mask, g_width * g_height)
+		g_mask = nil
 	}
-	g_canvas, g_history = {}, nil
+	g_masked, g_fresh, g_state, g_width, g_height = {}, {}, {}, 0, 0
 }
 
-// An empty one. The caller has closed the last.
-canvas_open :: proc "contextless" (width, height: int) {
-	g_canvas_bytes = width * height * size_of(u32)
-	pixels := ([^]u32)(ipc.memory_new(g_canvas_bytes))
-	g_canvas = draw.surface(pixels, width, width, height)
-	draw.fill(g_canvas, g_canvas.clip, PAPER)
-	history_open()
+// An empty one with one layer. The caller has closed the last. False if there is no memory.
+canvas_open :: proc "contextless" (width, height: int) -> bool {
+	g_mask = ([^]u8)(memory_take(width * height))
+	if g_mask == nil {
+		return false
+	}
+	g_width, g_height = width, height
+	window := max(ipc.window_pixels_most() * size_of(u32), WINDOW_BYTES)
+	pool_open((TASK_BYTES - FIXED_BYTES - window - width * height) / (TILE_PIXELS * size_of(u32)))
+	layers_reset()
+	return true
 }
 
+// White in all of the layer, which takes one tile.
+paper_put :: proc "contextless" () {
+	tile := tile_new()
+	if tile == 0 {
+		return
+	}
+	for &pixel in tile_pixels(tile)[:TILE_PIXELS] {
+		pixel = 0xFF00_0000 | PAPER
+	}
+	cursor := -1
+	for at in tile_next(canvas_rect(), &cursor) {
+		tile_hold(tile)
+		g_tables[active_slot()][at] = tile
+	}
+	tile_release(tile)
+}
+
+// From here on what is there can be changed.
 history_open :: proc "contextless" () {
-	if g_history == nil {
-		g_history = ([^]u32)(ipc.memory_new(HISTORY_PIXELS * size_of(u32)))
-	}
 	history_reset()
+	stale_all()
 	g_saved = change_now()
-	g_mode, g_fitted = .Paint, true
+	g_mode, g_fitted, g_short = .Paint, true, false
 }
 
 picture_new :: proc "contextless" () {
 	canvas_close()
-	canvas_open(NEW_WIDTH, NEW_HEIGHT)
+	if !canvas_open(NEW_WIDTH, NEW_HEIGHT) {
+		ipc.exit(refusal_text(.Memory_Short))
+	}
+	paper_put()
+	history_open()
 	g_kept = false
 	name_find("paint", plain = false)
 }
 
 // -- The clipboard --
 
-picture_copy :: proc "contextless" () {
-	pixels: [^]u32
-	if g_has_clipboard {
-		pixels = app.image_begin(g_canvas.width, g_canvas.height)
+// The selection of the active layer or, if there is none, all layers together.
+picture_copy :: proc "contextless" () -> bool {
+	if !g_has_clipboard {
+		return note_set(true, "There is no clipboard here")
 	}
+	is_part := !draw.is_empty(g_state.selection)
+	r := paint_clip()
+	if draw.is_empty(r) {
+		return note_set(true, "Nothing of the selection is on the canvas")
+	}
+	pixels := app.image_begin(r.w, r.h)
 	if pixels == nil {
-		note_set(true, "Not copied: it has more than two million pixels" if g_has_clipboard else "There is no clipboard here")
-		return
+		return note_set(true, "Not copied: it has more than two million pixels")
 	}
-	for y in 0 ..< g_canvas.height {
-		for pixel, x in g_canvas.pixels[y * g_canvas.pitch:][:g_canvas.width] {
-			pixels[y * g_canvas.width + x] = pixel | 0xFF00_0000
+	for y in 0 ..< r.h {
+		row := pixels[y * r.w:][:r.w]
+		if is_part {
+			row_read(&g_tables[active_slot()], r.x, r.y + y, row)
+		} else {
+			row_compose(y, g_row[:])
+			copy(row, g_row[:r.w])
 		}
 	}
 	app.image_copy()
-	note_set(false, "Copied the picture")
+	note_set(false, "Copied the selection" if is_part else "Copied the picture")
+	return true
 }
 
-// Paints the picture from the clipboard over what is there, with the middle where the pointer is, or as a new picture
-// of its size.
+// Lets the picture from the clipboard float with the middle where the pointer is, or makes a new picture of it.
 picture_paste :: proc "contextless" (alone: bool) {
 	pixels: [^]u32
 	width, height: int
@@ -217,91 +291,95 @@ picture_paste :: proc "contextless" (alone: bool) {
 			return
 		}
 		canvas_close()
-		canvas_open(width, height)
+		if !canvas_open(width, height) {
+			note_set(true, refusal_text(.Memory_Short))
+			return
+		}
+		for y in 0 ..< height {
+			copy(g_row[:width], pixels[y * width:][:width])
+			for &pixel in g_row[:width] {
+				pixel = pixel if pixel >> 24 != 0 else 0
+			}
+			if !layer_row_put(y) {
+				canvas_close()
+				note_set(true, refusal_text(.Memory_Short))
+				return
+			}
+		}
+		history_open()
 		g_kept = false
 		name_find("paint", plain = false)
+		note_set(false, "Pasted")
+		return
 	}
 	at := [2]int{0, 0}
-	if !alone && draw.contains(g_view, g_pointer) {
+	if draw.contains(g_view, g_pointer) {
 		at = canvas_at(g_pointer) - {width / 2, height / 2}
 		// All of it, if there is room
-		at.x = clamp(at.x, min(0, g_canvas.width - width), max(0, g_canvas.width - width))
-		at.y = clamp(at.y, min(0, g_canvas.height - height), max(0, g_canvas.height - height))
+		at.x = clamp(at.x, min(0, g_width - width), max(0, g_width - width))
+		at.y = clamp(at.y, min(0, g_height - height), max(0, g_height - height))
 	}
-	change_begin()
-	r := draw.intersect({at.x, at.y, width, height}, g_canvas.clip)
-	for y in r.y ..< r.y + r.h {
-		history_save({r.x, y, r.w, 1})
-		for &pixel, i in g_canvas.pixels[y * g_canvas.pitch + r.x:][:r.w] {
-			new := pixels[(y - at.y) * width + r.x + i - at.x]
-			alpha := new >> 24
-			if alpha == 255 {
-				pixel = new & 0xFF_FFFF
-				continue
-			}
-			mixed := u32(0)
-			for shift in ([3]u32{0, 8, 16}) {
-				mixed |= ((new >> shift & 255) * alpha + (pixel >> shift & 255) * (255 - alpha) + 127) / 255 << shift
-			}
-			pixel = mixed
-		}
+	if refusal := float_paste(pixels, width, height, at); refusal != .None {
+		note_set(true, refusal_text(refusal))
+		return
 	}
-	note_set(false, "Pasted a part: the rest is outside" if r.w * r.h < width * height else "Pasted")
+	tool_set(.Select)
+	note_set(false, "Pasted: drag it to its place")
 }
 
 fits :: proc "contextless" (p: image.Picture) -> bool {
-	return p.width <= SIDE_MOST && p.height <= SIDE_MOST && p.width * p.height <= PIXELS_MOST
+	return p.width > 0 && p.height > 0 && p.width <= SIDE_MOST && p.height <= SIDE_MOST && p.width * p.height <= PIXELS_MOST
 }
 
 TOO_LARGE :: "Too large: at most 4096 pixels each way, and 8 million"
 
+// Puts a row of g_row on the first layer of a canvas that nobody has seen yet.
+layer_row_put :: proc "contextless" (y: int) -> bool {
+	for x := 0; x < g_width; x += TILE {
+		pixels := table_own(&g_tables[active_slot()], tile_at(x / TILE, y / TILE))
+		if pixels == nil {
+			return false
+		}
+		copy(pixels[y % TILE * TILE:][:TILE], g_row[x:min(x + TILE, g_width)])
+	}
+	return true
+}
+
 // Opens the picture that g_name names. Returns why it cannot be shown, or "". What was shown before is gone then.
 picture_load :: proc "contextless" (path: string) -> string {
 	canvas_close()
-	if error := ipc.fs_call(g_files, .Open, path); error != .None {
-		return ipc.fs_error_text(error)
+	picture, kind, wrong := picture_read(path)
+	if picture.pixels == nil {
+		return TOO_LARGE if wrong == nil else image.load_error_text(wrong)
 	}
-	start, error := ipc.fs_read(g_files, 0)
-	if error != .None {
-		return ipc.fs_error_text(error)
+	defer image.drop(&picture)
+	if !canvas_open(picture.width, picture.height) {
+		return refusal_text(.Memory_Short)
 	}
-	is_png := image.is_png(start)
-	if is_png {
-		if header, wrong := image.png_header(start); wrong == .None && !fits(header) { // before it takes memory
-			return TOO_LARGE
+	shape := image.shape_whole(&picture)
+	for y in 0 ..< picture.height {
+		image.shape_row(&picture, shape, y, g_row[:])
+		for &pixel in g_row[:picture.width] {
+			pixel = pixel if pixel >> 24 != 0 else 0
+		}
+		if !layer_row_put(y) {
+			canvas_close()
+			return refusal_text(.Memory_Short)
 		}
 	}
-	picture, wrong := image.load(g_files, PAPER, path = path)
-	if picture.pixels == nil {
-		return image.load_error_text(wrong)
-	}
-	bytes := picture.width * picture.height * 3
-	if !fits(picture) {
-		ipc.memory_free(picture.pixels, bytes)
-		return TOO_LARGE
-	}
-	// The history only once the picture is gone, as there is not room for all three of the largest.
-	g_canvas_bytes = picture.width * picture.height * size_of(u32)
-	g_canvas = draw.surface(([^]u32)(ipc.memory_new(g_canvas_bytes)), picture.width, picture.width, picture.height)
-	draw.fill(g_canvas, g_canvas.clip, PAPER)
-	for i in 0 ..< picture.width * min(picture.rows, picture.height) {
-		pixel := picture.pixels[3 * i:]
-		g_canvas.pixels[i] = u32(pixel[0]) << 16 | u32(pixel[1]) << 8 | u32(pixel[2])
-	}
-	ipc.memory_free(picture.pixels, bytes)
 	history_open()
 
-	g_kept = is_png && wrong == nil
+	name := g_name
+	text := ui.field_text(&name)
+	g_kept = wrong == nil && (kind == .Jpeg if is_jpeg_name(text) else kind == .Png)
 	switch {
 	case g_kept:
-		if picture.color == 4 || picture.color == 6 { // with alpha. RFC 2083, 4.1.1
-			note_set(false, "All that is transparent becomes white")
+		if picture.blended {
+			note_set(true, "There was no memory for what is transparent: it is white now")
 		}
 	case g_single:
-		note_set(true, image.load_error_text(wrong) if wrong != nil else "A JPEG cannot be saved here, only looked at")
+		note_set(true, image.load_error_text(wrong) if wrong != nil else "It cannot be saved here, only looked at: it is no PNG or JPEG, or not named so")
 	case:
-		name := g_name
-		text := ui.field_text(&name)
 		for i in 1 ..= min(5, len(text)) { // without its ending
 			if text[len(text) - i] == '.' {
 				text = text[:len(text) - i]
@@ -315,6 +393,46 @@ picture_load :: proc "contextless" (path: string) -> string {
 	return ""
 }
 
+// The pixels of a file, in memory of their own. Without them and an error it is too large. The library ends the program
+// if it finds no memory, so all that it will want is taken first, and given back.
+picture_read :: proc "contextless" (path: string) -> (picture: image.Picture, kind: image.Kind, error: image.Load_Error) {
+	ipc.fs_call(g_files, .Open, path) or_return
+	size := int(g_files.channel.size)
+	if g_files.channel.is_directory {
+		return {}, .Unknown, .Folder
+	}
+	if size <= 0 || size > image.FILE_BYTES_MOST {
+		return {}, .Unknown, .File_Too_Large if size != 0 else .Unknown_Kind
+	}
+	file := ([^]u8)(memory_take(size))
+	if file == nil {
+		return {}, .Unknown, .Too_Large
+	}
+	defer ipc.memory_free(file, size)
+	count, broken := ipc.fs_load(g_files, file[:size])
+	kind = image.kind_of(file[:count])
+	header, wrong := image.header(file[:count])
+	if wrong != .None {
+		return {}, kind, broken if broken != .None else wrong
+	}
+	if !fits(header) {
+		return {}, kind, nil
+	}
+	DECODERS :: size_of(image.Decoder) + size_of(image.Jpeg_Decoder) + size_of(image.Gif_Decoder) + size_of(image.Webp_Decoder)
+	need := header.width * header.height * 4 + header.work + DECODERS + 64 * sys.PAGE_BYTES
+	room := memory_take(need)
+	if room == nil {
+		return {}, kind, .Too_Large
+	}
+	memory_give(room, need)
+	picture, wrong = image.load_bytes(file[:count], PAPER, alpha = true)
+	if picture.pixels != nil && !fits(picture) {
+		image.drop(&picture)
+	}
+	error = broken if broken != .None else wrong
+	return
+}
+
 // The file on the disk stays as it was until the new one is complete.
 picture_save :: proc "contextless" () -> bool {
 	name := ui.field_text(&g_name)
@@ -322,7 +440,7 @@ picture_save :: proc "contextless" () -> bool {
 		return note_set(true, "There is no folder to save in")
 	}
 	if g_single && !g_kept {
-		return note_set(true, "Not saved: a JPEG or a damaged picture is never written over")
+		return note_set(true, "Not saved: a damaged picture or one of another kind is never written over")
 	}
 	if !g_kept {
 		#partial switch error := ipc.fs_call(g_files, .Open, name); error {
@@ -331,40 +449,66 @@ picture_save :: proc "contextless" () -> bool {
 		case:       return note_set(true, "Not saved: ", ipc.fs_error_text(error))
 		}
 	}
-	g_save_error = ipc.fs_call(g_files, .Create, "" if g_single else name)
-	if g_save_error == .None {
-		g_chunk_count = 0
-		image.png_begin(&g_encoder, g_canvas.width, g_canvas.height, chunk_put)
-		for y in 0 ..< g_canvas.height {
-			image.png_row(&g_encoder, g_canvas.pixels[y * g_canvas.pitch:][:g_canvas.width])
-		}
-		good := image.png_end(&g_encoder) && chunk_flush()
-		end := ipc.fs_call(g_files, .Keep if good else .Forget)
-		g_save_error = end if g_save_error == .None else g_save_error
+	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+		return ipc.save_put(&g_save, bytes)
 	}
-	if g_save_error != .None {
-		return note_set(true, "Not saved: ", ipc.fs_error_text(g_save_error))
+	error := ipc.save_begin(&g_save, g_files, "" if g_single else name)
+	if error == .None {
+		good: bool
+		if is_jpeg_name(name) {
+			good = jpeg_put(&g_encoder.jpeg, put)
+		} else {
+			good = png_put(&g_encoder.png, put)
+		}
+		if good {
+			error = ipc.save_keep(&g_save)
+		} else {
+			error = g_save.error if g_save.error != .None else .Broken
+			ipc.save_forget(&g_save)
+		}
+	}
+	if error != .None {
+		return note_set(true, "Not saved: ", ipc.fs_error_text(error))
 	}
 	g_kept, g_saved = true, change_now()
-	note_set(false, "Saved ", name)
-	return true
-}
-
-chunk_put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-	for left := bytes; len(left) > 0; {
-		n := copy(g_files.channel.data.bytes[g_chunk_count:], left)
-		g_chunk_count += n
-		left = left[n:]
-		if g_chunk_count == ipc.FILE_BYTES {
-			chunk_flush() or_return
-		}
+	if g_state.count > 1 && !g_told_flat {
+		g_told_flat = true
+		note_set(false, "Saved ", name, " as one layer. Yours stay here until you close it")
+	} else {
+		note_set(false, "Saved ", name)
 	}
 	return true
 }
 
-chunk_flush :: proc "contextless" () -> bool {
-	g_files.channel.count = u32(g_chunk_count)
-	g_chunk_count = 0
-	g_save_error = ipc.fs_call(g_files, .Write)
-	return g_save_error == .None
+// With transparency only if there is any, as the file is smaller without
+@(private)
+png_put :: proc "contextless" (e: ^image.Encoder, put: proc "contextless" (_: rawptr, _: []u8) -> bool) -> bool {
+	is_clear := false
+	for y := 0; y < g_height && !is_clear; y += 1 {
+		row_compose(y, g_row[:])
+		for pixel in g_row[:g_width] {
+			is_clear ||= pixel >> 24 != 255
+		}
+	}
+	image.png_begin(e, g_width, g_height, put, alpha = is_clear)
+	for y := 0; y < g_height && !e.failed; y += 1 {
+		row_compose(y, g_row[:])
+		image.png_row(e, g_row[:g_width])
+	}
+	return image.png_end(e)
+}
+
+// On white
+@(private)
+jpeg_put :: proc "contextless" (e: ^image.Jpeg_Encoder, put: proc "contextless" (_: rawptr, _: []u8) -> bool) -> bool {
+	QUALITY :: 92 // our choice
+	image.jpeg_begin(e, g_width, g_height, QUALITY, put, sampling = .Full)
+	for y := 0; y < g_height && !e.failed; y += 1 {
+		row_compose(y, g_row[:])
+		for &pixel in g_row[:g_width] {
+			pixel = over(0xFF00_0000 | PAPER, pixel, pixel >> 24)
+		}
+		image.jpeg_row(e, g_row[:g_width])
+	}
+	return image.jpeg_end(e)
 }
