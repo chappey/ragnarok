@@ -136,18 +136,39 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 - **8.1 Scope:** `edit <path...>` opens up to 8 files of up to 4 MiB, each in a tab.
 - **8.2 Confinement:** Receives a filesystem connection for each file, restricted to it. A folder can be given too, and only below that can `Ctrl+T` open more. A file that is dropped on the window comes with a connection of its own, and gets a tab.
-- **8.3 Modal editing:** Helix-inspired select-then-act: `h j k l`, `w b e`, `x`, `%`, `;`, `v`, `gg ge gh gl gs`, `G`, `f t F T`, `i a I A o O`, `d c y p P`, `u U`, `/ n N`, `Ctrl+U`/`Ctrl+D`, numeric counts (`10G`), and `Space` + `y`/`p`/`P` for system clipboard.
-- **8.4 Commands:** `:w`, `:w!`, `:wa`, `:w <path>` (for a text without a file), `:o <path>`, `:e!`, `:q`, `:q!`, `:wq`, `:qa`, `:qa!`, `:<line>`, `ZZ`, `ZQ`. `:q` closes a tab, and the editor with the last one. Closing the window is `:qa`, which refuses while any tab has changes.
-- **8.5 Mouse:** Click to place cursor, drag to select, wheel to scroll; click a tab to show it, or with the wheel or the right button to close it.
-- **8.6 Internals:** Relative line numbers; block/bar/underline cursor by mode. A plain flat byte buffer, moved on edit, with an undo log of up to 8 MiB (which forgets all when it is full). Both grow as needed, to 72 MiB for all tabs together. Status row shows mode, path, `[+]`, messages, pending keys, and line/column.
+- **8.3 Modal editing:** Select, then act, as in Helix, with counts (`10G`). A colored pill in the status row says `NOR`, `INS`, or `SEL`.
+
+  | Keys | What they do |
+  |---|---|
+  | `h j k l`, arrows, `w b e W B E`, `f t F T`, `Alt+.` | Move; find the same character again |
+  | `x X % _ ;` `Alt+;` `Alt+:` | Select the line, up to the bounds of lines, all; trim, collapse, flip, face forward |
+  | `v`, Escape | Select mode, normal mode |
+  | `gg ge gh gl gs gt gc gb`, `g.`, `gn gp ga`, `G` | Go to a place, the last change, another tab |
+  | `Ctrl+D`/`Ctrl+U`, `Ctrl+F`/`Ctrl+B`, `zz zc zt zb zj zk` | Half a page, a page, where the cursor stands in the window |
+  | `Ctrl+O`, `Ctrl+I` | Back and forward through the jumps |
+  | `i a I A o O`, `.` | Type; do the last insertion again |
+  | `d c` (with `Alt` nothing is copied), `y p P R`, `r` and a character | Change |
+  | `J > < ~ &`, `` ` ``, ``Alt+` ``, `Ctrl+C` | Join, indent, case, align, comment |
+  | `u U` | Undo and redo, with what was selected |
+  | `C Alt+C s S Alt+s K Alt+K` | Selections: one more below or above, matches within, split at matches or lines, keep or drop those that match |
+  | `,` `Alt+,` `(` `)` `Alt+(` `Alt+)` | Only the primary one, all but that, the next one is primary, turn their texts around |
+  | `/ n N *` | Search; for what is selected |
+  | `mm`, `ms`, `md`, `mr`, `mi`, `ma` | The other bracket; put a pair around, take it away, replace it; select within or around `w W p f g m ( [ { < " '` and `` ` `` |
+  | `[` or `]`, then `p f g Space` | Paragraph, function, change; an empty line |
+  | `Space`, then `f b s / c y p P R` | Lists (8.15), comment, the clipboard of the system |
+  | `Space w`, then `v s h j k l w q o` | Split the window, go to another part, close it or all others |
+- **8.4 Commands:** `:w`, `:w!`, `:wa`, `:w <path>` (for a text without a file), `:o <path>`, `:e!`, `:reload`, `:q`, `:q!`, `:wq`, `:qa`, `:qa!`, `:n`, `:p`, `:bc`, `:bc!`, `:<line>`, `:goto <line>`, `:vs`, `:hs`, `:sort`, `:sort!`, `:reflow <columns>`, `ZZ`, `ZQ`, and `:set` with `wrap`, `numbers`, `relative`, `guides`, `classic`, `tabwidth=1..16`, or `indent=0..16` or `tab`. Tab completes them. What `:set` changes lasts until the editor ends. With `classic` one types at once, without modes. `:q` closes a part of a split window, then a tab, and the editor with the last one. Closing the window, or `Ctrl+Q`, is `:qa`, which refuses while any tab has changes.
+- **8.5 Mouse:** Click to place the cursor, twice for a word, three times for a line; with Control or Alt it is one more cursor, or one less, and with Shift it selects up to there. Drag to select, and the wheel scrolls and leaves the cursor; click a tab to show it, or with the wheel or the right button to close it.
+- **8.6 Internals:** Up to 4096 selections in each of up to 6 parts of the window. A command is one edit over all of them, and one undo. A plain flat byte buffer, moved on edit, with an undo log of up to 8 MiB, whose oldest entries go when it is full. Both grow as needed, to 72 MiB for all tabs together. The gutter has relative line numbers and shows since the last save what was added (green) or changed (yellow), up to 1 MiB. Block/bar/underline cursor by mode. Status row shows mode, path, `[+]`, messages, pending keys, and line/column. While a key such as `Space` waits for the next one, a box says which there are.
 - **8.7 Binary safety:** Opens arbitrary byte sequences losslessly, displaying invalid UTF-8 bytes as individual placeholders.
 - **8.8 Search:** `/` runs `lib:pattern` smart-case (case-insensitive unless uppercase appears), highlighting matches live per line. A search gives up after 1 second, checked between matches and lines.
 - **8.9 Brackets and indentation:** Highlights matching bracket; auto-indents after opening brackets and dedents leading closing brackets (purely lexical, unaware of strings/comments).
-- **8.10 Syntax highlighting:** By the ending of the name: Odin, Markdown, Typst, shell scripts (70), JSON, INI (38), CSS, and HTML, SVG, and XML, with the CSS in a `<style>`. It takes a text apart into words, strings, and comments, and understands nothing. Checkpoints lexer state every 4 KiB into a fixed table (scanning up to 4 KiB per line).
-- **8.11 Left out:** Multiple cursors, colors for the script in a page, and non-US keyboard input.
-- **8.12 Keys in every mode:** `Ctrl+T` open, `Ctrl+W` close, `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Y` or `Ctrl+Shift+Z` redo, `Ctrl+G` go to a line, `Ctrl+H` replace, `Ctrl+/` make the selected lines comments or no comments, `Ctrl+Shift+D` repeat them below, `Ctrl+V` paste. Undo takes back a word of what was typed at a time. *(`Ctrl+D` alone stays half a page down, as in Helix.)*
+- **8.10 Syntax highlighting:** By the ending of the name: Odin, C, Markdown, Typst, shell scripts (70), JSON, INI (38), CSS, and HTML, SVG, and XML, with the CSS in a `<style>`. It takes a text apart into words, strings, and comments, and understands nothing. Checkpoints lexer state every 4 KiB into a fixed table (scanning up to 4 KiB per line).
+- **8.11 Left out:** Closing brackets by themselves, colors for the script in a page, and non-US keyboard input. Functions are found by how their first lines look, not by a parser.
+- **8.12 Keys in every mode:** `Ctrl+T` open, `Ctrl+W` close, `Ctrl+Tab` and `Ctrl+Shift+Tab` go through the tabs, `Ctrl+S` save, `Ctrl+Q` quit, `Ctrl+Z` undo, `Ctrl+Y` or `Ctrl+Shift+Z` redo, `Ctrl+G` go to a line, `Ctrl+H` replace, `Ctrl+/` make the selected lines comments or no comments, `Ctrl+Shift+D` repeat them below, `Ctrl+V` paste. Undo takes back a word of what was typed at a time. *(`Ctrl+D` alone stays half a page down, as in Helix.)*
 - **8.13 Replacing:** `Ctrl+H` asks for a pattern (16) and for what takes its place, in which `&` is the match and `\1` to `\9` are its groups, as in `sed`. Then it goes from match to match, beginning at the cursor and once around: `y` replaces, `n` does not, `a` replaces all that are left in one edit, and `Escape` ends it. One undo takes all of it back.
 - **8.14 Files that others change:** The editor is told (6), and a text without changes of its own follows the file at once. Only the part that differs is edited, so the cursor stays where it was, and undo brings back what was there. If there are changes on both sides nothing happens to either: the status row says so, `:w` refuses, `:w!` overwrites the file, and `:e!` reads it. A file that is gone leaves its text, which counts as unsaved.
+- **8.15 Lists:** `Space` and `f`, `b`, `s`, or `/` pick from the files of the folder, the open files, the symbols of this one, and the lines of all files, with a look at the place. Up to 16,384 files and 4096 lines, in files of up to 1 MiB. They work a few milliseconds at a time, so that keys do not wait. The files need a folder that the editor was given (8.2), as with `edit 1:/src`; a file that is opened from `files` comes alone.
 ## 9 Terminal: `terminal`
 
 - **9.1 Modes:** Each terminal window is a separate process; one headless instance serves COM1 serial for screenless operation.

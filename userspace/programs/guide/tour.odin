@@ -88,12 +88,12 @@ g_tips := [?]Tips {
 		{"i", "dark pages, or light ones"},
 	}},
 	{"edit", {
-		{"i", "type, and Escape to stop"},
-		{"Ctrl+S", "save"},
-		{"Ctrl+T", "open another file"},
-		{"Ctrl+Z", "undo"},
-		{"/", "find, then n and N"},
-		{"Ctrl+H", "replace"},
+		{"i", "type (INS), and Escape to stop (NOR)"},
+		{"w, x, %", "select a word, a line, or all"},
+		{"d, c, y, p", "cut, change, copy, or paste it"},
+		{"C, s", "one more cursor, or one at each match"},
+		{"Space", "files, symbols, and split windows"},
+		{"Ctrl+S", "save, and Ctrl+Q to quit"},
 	}},
 	{"files", {
 		{"Enter", "open, and h to go back"},

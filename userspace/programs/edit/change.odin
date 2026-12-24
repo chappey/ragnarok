@@ -1,55 +1,28 @@
 package edit
 
+import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
-import "lib:pattern"
 
-/*
-Larger changes: whole lines, comments, and replacing what a pattern matches. What is new is put together elsewhere and
-then takes the place of the old in one edit, however much it is.
-*/
+// What is done with all that is selected. Each of these is one edit, however many selections there are.
 
-g_with: [256]u8 // what takes the place of a match, as it was typed
-g_with_count: int
-g_ask: struct {
-	start, end: int, // where it began, and up to where to look: to the start, once it went on from the top
-	wrapped:    bool,
-	found:      bool, // any
-	done:       int,
-	line:       int, // of the match that is asked about,
-	from, to:   int, // and it
-	m:          pattern.Places,
+g_yanked: struct {
+	bytes: [TEXT_MOST]u8,
+	ends:  [RANGES_MOST]int, // of what each selection had
+	count: int, // of those
 }
 
-// Bytes that are put together.
-Making :: struct {
-	bytes: [^]u8,
-	room:  int,
-	count: int,
-	full:  bool,
+// What is put into the text: one value for each selection. If there are fewer, the last one is for the rest.
+Values :: struct {
+	text: string,
+	ends: []int, // nothing: it is all one
 }
 
-@(private="file")
-making_begin :: proc "contextless" (room: int) -> Making {
-	return {bytes = ipc.memory_new(max(room, 1)), room = room}
-}
-
-@(private="file")
-making_end :: proc "contextless" (m: ^Making) {
-	ipc.memory_free(m.bytes, max(m.room, 1))
-}
-
-@(private="file")
-add :: proc "contextless" (m: ^Making, text: string) {
-	n := copy(m.bytes[m.count:m.room], text)
-	m.count += n
-	m.full ||= n < len(text)
-}
-
-@(private="file")
-made :: proc "contextless" (m: ^Making) -> string {
-	return string(m.bytes[:m.count])
+Paste :: enum u8 {
+	After, // what is selected
+	Before,
+	Replace,
 }
 
 @(private="file")
@@ -57,99 +30,376 @@ text_of :: proc "contextless" (from, to: int) -> string {
 	return string(g.text[from:to])
 }
 
-// -- Lines --
-
-// All lines that the selection has a part in, without the last line feed.
+// The index of the last byte that begins a character, or 0
 @(private="file")
-lines_selected :: proc "contextless" () -> (from, to: int) {
-	first, last := selected()
-	return line_start(first), line_end(max(previous(last), first))
+last_character :: proc "contextless" (text: string) -> int {
+	at := len(text)
+	for back in 1 ..= min(4, at) {
+		if _, bytes := fmt.utf8_read(transmute([]u8)text[at - back:]); bytes == back {
+			return at - back
+		}
+	}
+	return max(at - 1, 0)
 }
 
-// Puts the selected lines below themselves once more, and goes there.
-lines_repeat :: proc "contextless" () {
-	from, to := lines_selected()
-	m := making_begin(to - from + 1)
-	defer making_end(&m)
-	add(&m, "\n")
-	add(&m, text_of(from, to))
-	g.group += 1
-	if replace(to, to, made(&m)) {
-		g.anchor += m.count
-		g.head += m.count
+// The new range for what an edit has put at `at`, in the coordinates of the new text
+@(private="file")
+range_new :: proc "contextless" (at: int, text: string, back := false) -> Range {
+	last := at + (len(text) if are_gaps() else last_character(text))
+	return {last, at, -1} if back else {at, last, -1}
+}
+
+// What the edit has put in with its changes from byte `from` on
+@(private="file")
+put_since :: proc "contextless" (from: int) -> string {
+	return string(g_edit.bytes[from:g_edit.used]) if g_edit.bytes != nil else ""
+}
+
+// -- Taking and putting --
+
+yank :: proc "contextless" () {
+	y := &g_yanked
+	y.count = 0
+	at := 0
+	for r in ranges() {
+		from, to := span(r)
+		at += copy(y.bytes[at:], g.text[from:to])
+		y.ends[y.count] = at
+		y.count += 1
 	}
+	@(static) text: [48]u8
+	status_set("Yanked" if y.count == 1 else fmt.bprintf(text[:], "Yanked %i selections", y.count))
+}
+
+yanked :: proc "contextless" () -> Values {
+	y := &g_yanked
+	return {string(y.bytes[:y.ends[y.count - 1]]), y.ends[:y.count]} if y.count > 0 else {}
+}
+
+@(private="file")
+value :: proc "contextless" (all: Values, index: int) -> string {
+	if len(all.ends) == 0 {
+		return all.text
+	}
+	i := min(index, len(all.ends) - 1)
+	return all.text[all.ends[i - 1] if i > 0 else 0:all.ends[i]]
+}
+
+// Puts what is selected on the clipboard that all programs share, each on a line of its own if there are several.
+clipboard_put :: proc "contextless" () {
+	@(static) bytes: [ipc.CLIP_BYTES_MOST]u8
+	count, all := 0, 0
+	for r, i in ranges() {
+		from, to := span(r)
+		if i > 0 && (count == 0 || bytes[count - 1] != '\n') {
+			count += copy(bytes[count:], "\n")
+			all += 1
+		}
+		count += copy(bytes[count:], g.text[from:to])
+		all += to - from
+	}
+	if all == 0 {
+		return
+	}
+	ipc.clip_copy(bytes[:count])
+	status_set("Copied" if all == count else "Copied the first 64 KiB")
+	if !g_classic {
+		mode_set(.Normal)
+	}
+}
+
+// Puts text beside each selection, or in its place, and selects it. Whole lines go between lines.
+paste :: proc "contextless" (all: Values, how: Paste, times: int) {
+	if len(all.text) == 0 {
+		status_set("There is nothing to put here")
+		return
+	}
+	lines := false
+	for _, i in ranges() {
+		text := value(all, i)
+		lines ||= len(text) > 0 && text[len(text) - 1] == '\n'
+	}
+	lines &&= how != .Replace
+	g.group += 1
+	edit_begin()
+	g_mode = .Normal
+	last_at := -1
+	outer: for r, i in ranges() {
+		text := value(all, i)
+		from, to := span(r)
+		at := from if how == .Before else to
+		if lines {
+			at = line_start(from) if how == .Before else min(line_end(max(previous(to), from)) + 1, g.count)
+		}
+		edit_open(from if how == .Replace else at, to if how == .Replace else at)
+		if lines && at == g.count && at > 0 && at != last_at && g.text[at - 1] != '\n' {
+			edit_put("\n")
+		}
+		last_at = at
+		start, first := g_edit.last + g_edit.delta, g_edit.used
+		for _ in 0 ..< times {
+			edit_put(text)
+			if g_edit.trouble != "" {
+				break outer
+			}
+		}
+		fresh_add(range_new(start, put_since(first), r.head < r.anchor && how == .Replace), is_primary(i))
+	}
+	edit_end()
+}
+
+selections_delete :: proc "contextless" (yanks: bool) {
+	if yanks {
+		yank()
+	}
+	g.group += 1
+	edit_begin()
+	g_mode = .Normal
+	for r, i in ranges() {
+		from, to := span(r)
+		fresh_add(gap(from + g_edit.delta), is_primary(i))
+		edit_add(from, to)
+	}
+	edit_end()
+}
+
+// Takes what is selected away, and types in its place. Whole lines stay a line, with its indentation.
+selections_change :: proc "contextless" (yanks: bool) {
+	if yanks {
+		yank()
+	}
+	g.group += 1
+	edit_begin()
+	for r, i in ranges() {
+		from, to := span(r)
+		if from == line_start(from) && to > from && g.text[to - 1] == '\n' {
+			to -= 1
+			from = min(text_start(from), to)
+		}
+		fresh_add(gap(from + g_edit.delta), is_primary(i))
+		edit_add(from, to)
+	}
+	g_mode, g_typed = .Insert, false
+	edit_end()
+}
+
+// Every character that is selected becomes this one, but not the ends of lines.
+characters_replace :: proc "contextless" (pressed: keys.Key) {
+	if pressed != '\n' && pressed != '\t' && (pressed < ' ' || pressed > '~') {
+		return
+	}
+	new := [1]u8{u8(pressed)}
+	g.group += 1
+	edit_begin()
+	g_mode = .Normal
+	for r, i in ranges() {
+		from, to := span(r)
+		start, first := from + g_edit.delta, g_edit.used
+		if from < to {
+			edit_open(from, to)
+		}
+		for at := from; at < to; {
+			c, bytes := character(at)
+			edit_put(string(new[:]) if c != '\n' else "\n")
+			at += bytes
+		}
+		fresh_add(range_new(start, put_since(first), r.head < r.anchor), is_primary(i))
+	}
+	edit_end()
+}
+
+Case :: enum u8 {
+	Lower,
+	Upper,
+	Switch,
+}
+
+// Letters of ASCII and Latin-1, since both forms of those have the same number of bytes.
+case_change :: proc "contextless" (to_case: Case) {
+	g.group += 1
+	edit_begin()
+	for r in ranges() {
+		from, to := span(r)
+		if from == to {
+			continue
+		}
+		edit_open(from, to)
+		for at := from; at < to; {
+			c, bytes := character(at)
+			is_lower := c >= 'a' && c <= 'z' || c >= 0xE0 && c <= 0xFE && c != 0xF7
+			is_upper := c >= 'A' && c <= 'Z' || c >= 0xC0 && c <= 0xDE && c != 0xD7
+			if bytes <= 2 && (is_lower && to_case != .Lower || is_upper && to_case != .Upper) {
+				new, count := fmt.utf8_put(c - 32 if is_lower else c + 32)
+				edit_put(string(new[:count]))
+			} else {
+				edit_put(text_of(at, at + bytes))
+			}
+			at += bytes
+		}
+	}
+	edit_end()
+	g_mode = .Normal
+}
+
+// -- Lines --
+
+// Goes through the lines that any selection has a part in, each once.
+Lines :: struct {
+	index: int, // of the range
+	at:    int, // the next line, or -1: the first one of the range
+	last:  int, // the line before it
+}
+
+lines_begin :: proc "contextless" () -> Lines {
+	return {at = -1, last = -1}
+}
+
+lines_next :: proc "contextless" (l: ^Lines) -> (line: int, ok: bool) {
+	all := ranges()
+	for l.index < len(all) {
+		from, to := span(all[l.index])
+		if l.at < 0 {
+			l.at = line_start(from)
+			if l.at <= l.last { // the range before it had this one
+				l.at = line_end(l.last) + 1
+			}
+		}
+		if l.at > max(previous(to), from) || l.at > g.count {
+			l.index += 1
+			l.at = -1
+			continue
+		}
+		line = l.at
+		l.last = line
+		l.at = line_end(line) + 1
+		return line, true
+	}
+	return
+}
+
+// In by so many steps, or out. Empty lines stay empty.
+lines_indent :: proc "contextless" (steps: int) {
+	g.group += 1
+	edit_begin()
+	g_edit.starts_stay = true
+	lines := lines_begin()
+	for line in lines_next(&lines) {
+		start := text_start(line)
+		if steps > 0 {
+			if start < line_end(line) {
+				edit_open(line, line)
+				for _ in 0 ..< min(steps, 100) {
+					edit_put(indent_text())
+				}
+			}
+			continue
+		}
+		at := line
+		for _ in 0 ..< min(-steps, 100) {
+			if at < start && g.text[at] == '\t' {
+				at += 1
+				continue
+			}
+			for _ in 0 ..< (g.indent if g.indent > 0 else g_tab_width) {
+				if at < start && g.text[at] == ' ' {
+					at += 1
+				}
+			}
+		}
+		edit_add(line, at)
+	}
+	edit_end()
+	g_mode = .Normal
+}
+
+// Makes one line of those that each selection has a part in, or of its line and the next.
+lines_join :: proc "contextless" () {
+	g.group += 1
+	edit_begin()
+	for r in ranges() {
+		from, to := span(r)
+		end := line_end(from)
+		for once := true; end < g.count && (once || end + 1 < to); once = false {
+			start := text_start(end + 1)
+			if end >= g_edit.last {
+				bare := start == line_end(start) || end == line_start(end) || class(previous(end)) == .Space
+				edit_add(end, start, "" if bare else " ")
+			}
+			end = line_end(start)
+		}
+	}
+	edit_end()
+	g_mode = .Normal
+}
+
+// Puts the lines of each selection below themselves once more, and goes there.
+lines_repeat :: proc "contextless" () {
+	g.group += 1
+	edit_begin()
+	for r, i in ranges() {
+		from, to := span(r)
+		first, end := line_start(from), line_end(max(previous(to), from))
+		edit_open(end, end)
+		edit_put("\n")
+		edit_put(text_of(first, end))
+		fresh_add({r.anchor + g_edit.delta, r.head + g_edit.delta, -1}, is_primary(i))
+	}
+	edit_end()
 	g.group += 1
 }
 
 // Makes the selected lines comments, or no comments if all of them are.
 comment_change :: proc "contextless" () {
-	open, close := comment_marks()
+	open, close := comment_marks(g.language)
 	if open == "" {
 		status_set("There are no comments in this language, or it is not known")
 		return
 	}
-	from, to := lines_selected()
-	all, any, lines, indent := true, false, 0, max(int)
-	for at := from; at <= to; at = line_end(at) + 1 {
-		lines += 1
-		if start, end := inner(at); start < end {
+	all, any, indent := true, false, max(int)
+	lines := lines_begin()
+	for line in lines_next(&lines) {
+		if start, end := inner(line); start < end {
 			any = true
-			indent = min(indent, start - at)
+			indent = min(indent, start - line)
 			all &&= is_comment(start, end, open, close)
 		}
 	}
 	if !any {
 		return
 	}
-	m := making_begin(to - from + lines * (len(open) + len(close) + 2))
-	defer making_end(&m)
-	places := [2]int{g.anchor, g.head}
-	was := places
-	keep :: proc "contextless" (m: ^Making, base, from, to: int, was: [2]int, places: ^[2]int) {
-		for place, i in was {
-			if place >= from && place <= to {
-				places[i] = base + m.count + place - from
-			}
-		}
-		add(m, text_of(from, to))
-	}
-	for at := from; at <= to; {
-		start, end := inner(at)
-		line := line_end(at)
+	g.group += 1
+	edit_begin()
+	g_edit.starts_stay = !are_gaps()
+	lines = lines_begin()
+	for line in lines_next(&lines) {
+		start, end := inner(line)
 		switch {
-		case start == end: keep(&m, from, at, line, was, &places)
+		case start == end:
 		case all:
-			keep(&m, from, at, start, was, &places)
-			start += len(open)
-			start += 1 if start < end && g.text[start] == ' ' else 0
+			behind := start + len(open)
+			before := end - len(close)
+			behind += 1 if behind < before && g.text[behind] == ' ' else 0
+			before -= 1 if close != "" && before > behind && g.text[before - 1] == ' ' else 0
+			edit_add(start, behind)
 			if close != "" {
-				end -= len(close)
-				end -= 1 if end > start && g.text[end - 1] == ' ' else 0
+				edit_add(before, end)
 			}
-			keep(&m, from, start, max(start, end), was, &places)
-			keep(&m, from, end + len(close) if close == "" else line, line, was, &places)
 		case:
-			keep(&m, from, at, at + indent, was, &places)
-			add(&m, open)
-			add(&m, " ")
-			keep(&m, from, at + indent, end, was, &places)
+			edit_open(line + indent, line + indent)
+			edit_put(open)
+			edit_put(" ")
 			if close != "" {
-				add(&m, " ")
-				add(&m, close)
+				edit_open(end, end)
+				edit_put(" ")
+				edit_put(close)
 			}
-			keep(&m, from, end, line, was, &places)
-		}
-		at = line + 1
-		if at <= to {
-			add(&m, "\n")
 		}
 	}
+	edit_end()
 	g.group += 1
-	if replace(from, to, made(&m)) {
-		g.anchor, g.head = whole(min(places[0], g.count)), whole(min(places[1], g.count))
-		g.column = column_of(g.head)
+	if g_mode == .Select {
+		g_mode = .Normal
 	}
-	g.group += 1
 }
 
 // A line without the space around what is in it.
@@ -170,182 +420,246 @@ is_comment :: proc "contextless" (start, end: int, open, close: string) -> bool 
 	return end - start >= len(open) + len(close) && text_of(start, start + len(open)) == open && text_of(end - len(close), end) == close
 }
 
-// -- Replacing --
+// -- Selections among each other --
 
-find_take :: proc "contextless" (text: string) {
-	if text == "" {
-		g_marking = false
+// Hands what each selection has to the next one, or to the one before it.
+contents_rotate :: proc "contextless" (back: bool) {
+	all := ranges()
+	if len(all) < 2 {
 		return
 	}
-	if error := pattern_set(text); error != .None {
-		status_set(pattern.error_text(error))
-		return
-	}
-	g_search_count = copy(g_search[:], text)
-	prompt_begin(.With)
-}
-
-with_take :: proc "contextless" (text: string) {
-	g_with_count = copy(g_with[:], text)
-	from, _ := selected()
-	g_ask = {start = min(from, g.count), end = g.count + 1}
 	g.group += 1
-	ask_next(g_ask.start, -1)
-}
-
-// The first match that begins at `from` or later, and before `limit`. One of nothing at `never` does not count: it
-// would be right behind another.
-@(private="file")
-match_find :: proc "contextless" (from, limit, never: int, end_us: u64) -> (line: int, m: pattern.Places, ok, late: bool) {
-	from := from
-	for from <= g.count && from < limit {
-		if ipc.now_us() > end_us {
-			return 0, {}, false, true
-		}
-		line = line_start(from)
-		end := line_end(line)
-		if m, ok = pattern.find(&g_pattern, &g_machine, g.text[line:end], from - line); !ok {
-			from = end + 1
-			continue
-		}
-		at := line + int(m[0])
-		if m[0] == m[1] && at == never {
-			from = behind(at)
-			continue
-		}
-		return line, m, at < limit, false
+	edit_begin()
+	for r, i in all {
+		other := all[(i + (1 if back else len(all) - 1)) % len(all)]
+		a, b := span(other)
+		from, to := span(r)
+		start := from + g_edit.delta
+		edit_add(from, to, text_of(a, b))
+		fresh_add(range_new(start, text_of(a, b), r.head < r.anchor), is_primary(i))
 	}
-	return 0, {}, false, false
-}
-
-// The next place, also at the end of the text
-@(private="file")
-behind :: proc "contextless" (at: int) -> int {
-	return next(at) if at < g.count else at + 1
-}
-
-// Selects the next match, and asks.
-@(private="file")
-ask_next :: proc "contextless" (from, never: int) {
-	from, never := from, never
-	end_us := ipc.now_us() + SEARCH_US
-	for {
-		line, m, ok, late := match_find(from, g_ask.end, never, end_us)
-		if ok {
-			g_ask.from, g_ask.to, g_ask.line, g_ask.m, g_ask.found = line + int(m[0]), line + int(m[1]), line, m, true
-			g.anchor, g.head = g_ask.from, max(g_ask.from, previous(g_ask.to))
-			g.column = column_of(g.head)
-			g_mode = .Ask
-			return
-		}
-		if late || g_ask.wrapped {
-			ask_end(TOO_LONG if late else "")
-			return
-		}
-		g_ask.wrapped, g_ask.end, from, never = true, g_ask.start, 0, -1
-	}
-}
-
-@(private="file")
-TOO_LONG :: "That takes too long"
-
-@(private="file")
-ask_end :: proc "contextless" (trouble: string) {
-	@(static) text: [48]u8
+	edit_end()
 	g_mode = .Normal
-	g.group += 1
-	g.anchor = g.head
-	switch {
-	case trouble != "":  status_set(trouble)
-	case !g_ask.found:   status_set("Not found")
-	case:                status_set(fmt.bprintf(text[:], "Replaced: %i", g_ask.done))
-	}
 }
 
-ask_key :: proc "contextless" (pressed: keys.Key) {
-	from, to := g_ask.from, g_ask.to
-	switch pressed {
-	case 'y':
-		m := making_begin(min((to - from + 1) * len(g_with), TEXT_MOST))
-		defer making_end(&m)
-		with_add(&m, g_ask.line, g_ask.m)
-		if m.full || !replace(from, to, made(&m)) {
-			ask_end("There is no room for that")
+@(private="file")
+g_align: struct {
+	line, column: [RANGES_MOST]int, // of each range: where its line starts, and where it will be
+	spaces:       [RANGES_MOST]int, // in front of it
+}
+
+// Puts spaces in front of the selections, so that the first ones of all lines are below each other, and so on.
+ranges_align :: proc "contextless" () {
+	a := &g_align
+	all := ranges()
+	p := patience()
+	for r, i in all {
+		from, to := span(r)
+		a.line[i] = line_start(from)
+		if to - 1 > line_end(from) {
+			status_set("Each selection has to be in one line for that")
 			return
 		}
-		g_ask.done += 1
-		if g_ask.wrapped {
-			g_ask.end += m.count - (to - from)
-		} else {
-			g_ask.end = g.count + 1
+		a.spaces[i] = 0
+		if is_late(&p) {
+			return
 		}
-		after := from + m.count
-		g.anchor, g.head = whole(after), whole(after)
-		ask_next(behind(after) if from == to else after, after)
-	case 'n', ' ':
-		ask_next(behind(to) if from == to else to, to)
-	case 'a':
-		trouble := rest_replace(from, g_ask.end)
-		if trouble == "" && !g_ask.wrapped {
-			trouble = rest_replace(0, g_ask.start)
-		}
-		g.anchor, g.head = whole(min(g.anchor, g.count)), whole(min(g.head, g.count))
-		ask_end(trouble)
-	case keys.ESCAPE, 'q': ask_end("")
 	}
-}
-
-// Replaces all matches in a part of the text, or none. Returns what is wrong.
-@(private="file")
-rest_replace :: proc "contextless" (from, limit: int) -> string {
-	end_us := ipc.now_us() + SEARCH_US
-	line, m, ok, late := match_find(from, limit, -1, end_us)
-	if !ok {
-		return TOO_LONG if late else ""
-	}
-	new := making_begin(TEXT_MOST)
-	defer making_end(&new)
-	first := line + int(m[0])
-	done, count := first, 0
-	for ok {
-		at, to := line + int(m[0]), line + int(m[1])
-		add(&new, text_of(done, at))
-		with_add(&new, line, m)
-		done = to
-		count += 1
-		line, m, ok, late = match_find(behind(to) if at == to else to, limit, to, end_us)
-	}
-	if late || new.full {
-		return TOO_LONG if late else "The text would be larger than 4 MiB"
-	}
-	if !replace(first, done, made(&new)) {
-		return "There is no room for that"
-	}
-	g_ask.done += count
-	return ""
-}
-
-// What takes the place of a match: g_with, with & and \0 for all of it, \1 to \9 for its groups, and \n and \t.
-@(private="file")
-with_add :: proc "contextless" (into: ^Making, line: int, m: pattern.Places) {
-	with := string(g_with[:g_with_count])
-	for i := 0; i < len(with) && !into.full; i += 1 {
-		group := -1
-		if with[i] == '&' {
-			group = 0
-		} else if with[i] == '\\' && i + 1 < len(with) {
-			i += 1
-			switch with[i] {
-			case '0' ..= '9': group = int(with[i] - '0')
-			case 'n':         add(into, "\n")
-			case 't':         add(into, "\t")
-			case:             add(into, with[i:][:1])
+	for number := 0; ; number += 1 { // the first of each line, then the second
+		most, any := 0, false
+		for pass in 0 ..< 2 {
+			in_line, pushed := 0, 0
+			for r, i in all {
+				if i > 0 && a.line[i] == a.line[i - 1] {
+					in_line += 1
+				} else {
+					in_line, pushed = 0, 0
+				}
+				if in_line == number {
+					column := column_of(min(r.anchor, r.head)) + pushed
+					if pass == 0 {
+						most, any = max(most, column), true
+					} else {
+						a.spaces[i] = most - column
+					}
+				}
+				pushed += a.spaces[i]
 			}
-		} else {
-			add(into, with[i:][:1])
 		}
-		if group >= 0 && group * 2 + 1 < len(m) && m[group * 2] >= 0 && m[group * 2 + 1] >= m[group * 2] {
-			add(into, text_of(line + int(m[group * 2]), line + int(m[group * 2 + 1])))
+		if !any || is_late(&p, 1) {
+			break
 		}
 	}
+	g.group += 1
+	edit_begin()
+	for r, i in all {
+		from := min(r.anchor, r.head)
+		if a.spaces[i] > 0 {
+			edit_open(from, from)
+			for left := a.spaces[i]; left > 0; left -= INDENT_MOST {
+				edit_put(g_spaces[:min(left, INDENT_MOST)])
+			}
+		}
+	}
+	edit_end()
+	g_mode = .Normal
+}
+
+// -- Commands on what is selected --
+
+@(private="file")
+SORTED_MOST :: 128 * 1024 // our choice: lines, of 8 bytes each
+@(private="file")
+Piece :: struct {
+	from, to: i32,
+}
+
+// Sorts what the selections have among them, or the lines of the only one.
+pieces_sort :: proc "contextless" (reverse: bool) {
+	pieces := ([^]Piece)(ipc.memory_new(SORTED_MOST * size_of(Piece)))
+	defer ipc.memory_free(([^]u8)(pieces), SORTED_MOST * size_of(Piece))
+	count := 0
+	all := ranges()
+	first, end: int
+	if len(all) == 1 {
+		from, to := span(all[0])
+		first, end = line_start(from), line_end(max(previous(to), from))
+		for at := first; at <= end; {
+			if count == SORTED_MOST {
+				status_set("There are too many lines for that")
+				return
+			}
+			stop := line_end(at)
+			pieces[count] = {i32(at), i32(stop)}
+			count += 1
+			at = stop + 1
+		}
+		if count < 2 {
+			status_set("Select some lines first, or several parts")
+			return
+		}
+	} else {
+		for r in all {
+			from, to := span(r)
+			pieces[count] = {i32(from), i32(to)}
+			count += 1
+		}
+	}
+	before :: proc "contextless" (a, b: ^Piece) -> bool {
+		x, y := text_of(int(a.from), int(a.to)), text_of(int(b.from), int(b.to))
+		return x < y if x != y else a.from < b.from
+	}
+	after :: proc "contextless" (a, b: ^Piece) -> bool {
+		x, y := text_of(int(a.from), int(a.to)), text_of(int(b.from), int(b.to))
+		return x > y if x != y else a.from < b.from
+	}
+	dsa.sort(pieces[:count], after if reverse else before)
+	g.group += 1
+	edit_begin()
+	if len(all) == 1 {
+		edit_open(first, end)
+		for piece, i in pieces[:count] {
+			if i > 0 {
+				edit_put("\n")
+			}
+			edit_put(text_of(int(piece.from), int(piece.to)))
+		}
+		fresh_add(range_new(first, put_since(0)), true)
+	} else {
+		for r, i in all {
+			from, to := span(r)
+			start, text := from + g_edit.delta, text_of(int(pieces[i].from), int(pieces[i].to))
+			edit_add(from, to, text)
+			fresh_add(range_new(start, text), is_primary(i))
+		}
+	}
+	edit_end()
+}
+
+REFLOW_WIDTH :: 80 // our choice, if none is given
+
+// Breaks the lines of each selection anew, so that none is wider. Empty lines stay, and so does the indentation of the
+// first line of a paragraph, with the marks of a comment.
+lines_reflow :: proc "contextless" (width: int) {
+	g.group += 1
+	edit_begin()
+	open, _ := comment_marks(g.language)
+	for r, i in ranges() {
+		from, to := span(r)
+		first, end := line_start(from), line_end(max(previous(to), from))
+		if first < g_edit.last || g_edit.count > 0 && first == g_edit.last {
+			continue
+		}
+		start, since := first + g_edit.delta, g_edit.used
+		edit_open(first, end)
+		column := -1 // -1: no line has begun
+		prefix: string
+		for line := first; line <= end; {
+			stop := line_end(line)
+			at := text_start(line)
+			if open != "" && at + len(open) <= stop && text_of(at, at + len(open)) == open {
+				at += len(open)
+				for at < stop && class(at) == .Space {
+					at += 1
+				}
+			}
+			if at >= stop { // nothing in it: a paragraph ends
+				if line > first {
+					edit_put("\n")
+				}
+				edit_put(text_of(line, stop))
+				column = -1
+				line = stop + 1
+				continue
+			}
+			if column < 0 {
+				if line > first {
+					edit_put("\n")
+				}
+				prefix = text_of(line, at)
+				edit_put(prefix)
+				column = column_of(at)
+			} else {
+				edit_put(" ")
+				column += 1
+			}
+			for at < stop {
+				word := at
+				columns := 0
+				for at < stop && class(at) != .Space {
+					at = next(at)
+					columns += 1
+				}
+				if column + columns > width && column > prefix_columns(prefix) {
+					// The space in front of it was written already
+					g_edit.used -= 1
+					g_edit.delta -= 1
+					g_edit.changes[g_edit.count - 1].inserted -= 1
+					edit_put("\n")
+					edit_put(prefix)
+					column = prefix_columns(prefix)
+				}
+				edit_put(text_of(word, at))
+				column += columns
+				for at < stop && class(at) == .Space {
+					at += 1
+				}
+				if at < stop {
+					edit_put(" ")
+					column += 1
+				}
+			}
+			line = stop + 1
+		}
+		fresh_add(range_new(start, put_since(since)), is_primary(i))
+	}
+	edit_end()
+}
+
+@(private="file")
+prefix_columns :: proc "contextless" (prefix: string) -> (columns: int) {
+	for i in 0 ..< len(prefix) {
+		columns = column_after(columns, rune(prefix[i]))
+	}
+	return
 }

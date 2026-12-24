@@ -8,111 +8,230 @@ import "lib:theme"
 
 // The picture.
 
-GUTTER :: 6 // columns: the number of the line, and a space
+GUTTER       :: 6 // columns: the number of the line, and a mark if it has changed
+GUTTER_SMALL :: 2 // without the number
+MARGIN       :: 3 // our choice: rows that are on show above and below the cursor
 
 g_tab_ends: [TABS_MOST]int // the column behind each tab in the first row; 0: it is not on show
-
-view_rows :: proc "contextless" () -> int {
-	return max(app.g_grid.rows - 1 - bar_rows(), 1)
-}
+g_cursor_row: int // in the view with the keys
 
 // The tabs have a row if there is more than one.
 bar_rows :: proc "contextless" () -> int {
-	return 1 if g_tab_count > 1 else 0
+	return 1 if g_tab_count > 1 && app.g_grid.rows > 3 else 0
+}
+
+gutter :: proc "contextless" () -> int {
+	return GUTTER if g_numbers && v.rect.columns >= 24 else GUTTER_SMALL if v.rect.columns >= 8 else 0
 }
 
 view_draw :: proc "contextless" () {
 	if !app.begin() {
 		return
 	}
-	view_follow()
-	at, number := g.top, line_number(g.top)
-	here := line_number(g.head)
-	from, to := selected()
-	other := bracket_find(g.head)
-	bracket := g.head
-	if other < 0 && g_mode == .Insert {
-		bracket = g.head - 1
-		other = bracket_find(bracket)
-	}
-	bracket = bracket if other >= 0 else -1
-	lexer := lexer_open(g.top)
+	views_place()
 	end_us := ipc.now_us() + MARKING_US
+	if g_view_count > 1 && !g_zoomed {
+		focus, mode, classic := v, g_mode, g_classic
+		for &view in g_views {
+			if view.is_used && &view != focus { // as if it had the keys
+				v, g, g_mode, g_classic = &view, view.b, .Normal, false
+				text_draw(end_us, focus = false)
+			}
+		}
+		v, g, g_mode, g_classic = focus, focus.b, mode, classic
+		borders_draw()
+	}
+	text_draw(end_us, focus = true)
 	if bar_rows() > 0 {
 		bar_draw(app.row(0, theme.SURFACE))
 	}
-	for row in bar_rows() ..< app.g_grid.rows - 1 {
-		if at < 0 {
-			break
-		}
-		line := app.row(row, theme.HOVER if number == here else theme.BG)
-		if number == here {
-			put_number(line, number + 1, theme.FG_HI)
-		} else { // how far it is to this one
-			put_number(line, abs(number - here), theme.MUTED)
-		}
-		lexer_line(&lexer, at)
-		marks := marks_begin(at, end_us)
-		for place in ([?]int{bracket, other}) { // under the rest
-			if place < at || place > marks.end {
-				continue
-			}
-			if x := GUTTER + column_of(place) - g.left; x >= GUTTER && x < len(line) {
-				line[x].ground = theme.BORDER_HI
-			}
-		}
-		at = line_draw(line, at, from, to, &lexer, &marks)
-		lexer_finish(&lexer)
-		number += 1
-	}
+	popups_draw()
 	status_draw(app.row(app.g_grid.rows - 1, theme.SURFACE))
 	title_set()
 	app.end()
 }
 
-// Moves what is on show so that the cursor is.
+// A part of a row of the window
+cells_of :: proc "contextless" (row, from, columns: int) -> []font.Cell {
+	line := app.row(row)
+	first := clamp(from, 0, len(line))
+	return line[first:clamp(from + columns, first, len(line))]
+}
+
+// Moves what is on show so that the cursor is, unless the wheel has moved it away.
 view_follow :: proc "contextless" () {
-	rows := view_rows()
-	g.top = line_start(g.top)
-	line, top := line_number(g.head), line_number(g.top)
-	if line < top || line >= top + 2 * rows {
-		g.top = line_move(g.head, -rows / 2 if line != top - 1 else 0)
-	} else if line >= top + rows {
-		g.top = line_move(g.top, line - top - rows + 1)
+	rows := v.rect.rows
+	v.top = row_start(min(v.top, g.count))
+	head := primary().head
+	if !v.loose {
+		margin := min(MARGIN, (rows - 1) / 2)
+		target := row_start(head)
+		if target < row_move(v.top, margin) {
+			far := row_move(target, rows) < v.top
+			v.top = min(row_move(target, -rows / 2 if far else -margin), v.top)
+		} else if last := row_move(v.top, rows - 1 - margin); target > last {
+			far := target > row_move(last, rows)
+			v.top = row_move(target, -rows / 2 if far else -(rows - 1 - margin))
+		}
 	}
-	column, columns := column_of(g.head), max(app.g_grid.columns - GUTTER, 1)
-	if column < g.left {
-		g.left = column
-	} else if column >= g.left + columns {
-		g.left = column - columns + 1
+	if g_wrap {
+		v.left = 0
+		return
+	}
+	if !v.loose {
+		column, columns := column_of(head), text_columns()
+		if column < v.left {
+			v.left = column
+		} else if column >= v.left + columns {
+			v.left = column - columns + 1
+		}
 	}
 }
 
-// The mouse wheel: the cursor comes along if it would be left behind.
-view_scroll :: proc "contextless" (lines: int) {
-	g.top = line_move(g.top, lines)
-	line, top := line_number(g.head), line_number(g.top)
-	if by := clamp(line, top, top + view_rows() - 1) - line; by != 0 {
-		move_lines(by)
+// The mouse wheel. The cursor stays where it is, and the next key goes back to it.
+view_scroll :: proc "contextless" (event: ipc.Event, rows: int) {
+	column, row := app.cell_at(event)
+	focus := v
+	if view := view_at(column, row); view != nil {
+		v, g = view, view.b
+	}
+	rows_scroll(rows)
+	v, g = focus, focus.b
+}
+
+rows_scroll :: proc "contextless" (rows: int) {
+	v.top = row_move(row_start(min(v.top, g.count)), rows)
+	v.loose = true
+}
+
+// The character at a cell of the window.
+view_place :: proc "contextless" (column, row: int) -> int {
+	down := clamp(row - v.rect.y, 0, max(v.rect.rows - 1, 0))
+	return row_find(row_move(row_start(min(v.top, g.count)), down), max(column - v.rect.x - gutter(), 0) + v.left)
+}
+
+@(private="file")
+text_draw :: proc "contextless" (end_us: u64, focus: bool) {
+	view_follow()
+	marks_update()
+	r := v.rect
+	if r.rows < 1 || r.columns < 1 {
+		return
+	}
+	margin := gutter()
+	head := primary().head
+	at := v.top
+	number, here := line_number(at), line_number(head)
+	other := bracket_find(head) if !are_gaps() else -1
+	bracket := head
+	if are_gaps() {
+		bracket = head - 1
+		if other = bracket_find(bracket); other < 0 {
+			bracket = head
+			other = bracket_find(head)
+		}
+	}
+	bracket = bracket if other >= 0 else -1
+
+	d := Drawing{focus = focus, bracket = bracket, other = other, left = v.left, margin = margin}
+	first := line_start(at)
+	for low, high := 0, v.count; low < high; { // the first range that ends on show
+		middle := (low + high) / 2
+		if max(v.ranges[middle].anchor, v.ranges[middle].head) < at {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+		d.range = low
+	}
+	lexer := lexer_open(first)
+	begins := at == first
+	marks: Marks
+	if !begins {
+		lexer_line(&lexer, first)
+		marks = marks_begin(first, end_us)
+		d.text = text_start(first)
+	}
+	for row in 0 ..< r.rows {
+		if at < 0 || at > g.count {
+			break
+		}
+		line := cells_of(r.y + row, r.x, r.columns)
+		if number == here {
+			for &cell in line {
+				cell.ground = theme.HOVER
+			}
+		}
+		if begins {
+			lexer_line(&lexer, at)
+			marks = marks_begin(at, end_us)
+			d.text = text_start(at)
+			if d.text >= g.count || g.text[d.text] == '\n' {
+				d.text = at // no guides in an empty line
+			}
+			if margin == GUTTER {
+				shown := number + 1 if number == here || g_absolute else abs(number - here)
+				put_number(line, shown, theme.FG_HI if number == here else theme.MUTED)
+			}
+		} else if margin == GUTTER && len(line) > 4 {
+			line[4].character, line[4].color = 0xB7, theme.MUTED // a dot in the middle: the line goes on here
+		}
+		if margin > 0 && len(line) >= margin {
+			#partial switch mark_at(number) {
+			case .Added:   line[margin - 1].character, line[margin - 1].color = 0x258E, theme.OK // the left quarter
+			case .Changed: line[margin - 1].character, line[margin - 1].color = 0x258E, theme.WARN
+			case .Gone:
+				if begins {
+					line[margin - 1].character, line[margin - 1].color = 0x2594, theme.ERR // the upper eighth
+				}
+			}
+		}
+		if focus && head >= at {
+			g_cursor_row = row
+		}
+		end, in_line := row_end(at)
+		row_draw(&d, line, at, end, &lexer, &marks)
+		at = end
+		begins = !in_line
+		if begins {
+			lexer_finish(&lexer)
+			number += 1
+		}
 	}
 }
 
-// The character at a pixel.
-view_place :: proc "contextless" (x, y: int) -> int {
-	row := clamp((y - app.g_grid.padding) / app.g_grid.height - bar_rows(), 0, view_rows() - 1)
-	return column_find(line_move(g.top, row), max((x - app.g_grid.padding) / app.g_grid.width - GUTTER, 0) + g.left)
+// What all rows of a view have in common
+@(private="file")
+Drawing :: struct {
+	focus:          bool,
+	bracket, other: int, // two that belong together, or -1
+	left, margin:   int,
+	range:          int, // the first one that does not end before the next place
+	text:           int, // the first character of the line that is no space
 }
 
-// Draws one line of the text, and returns the start of the next; -1 if there is none.
-line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, lexer: ^Lexer, marks: ^Marks) -> int {
+@(private="file")
+row_draw :: proc "contextless" (d: ^Drawing, line: []font.Cell, start, end: int, lexer: ^Lexer, marks: ^Marks) {
 	column, at := 0, start
-	for {
+	step := g.indent if g.indent > 0 else g_tab_width
+	gaps := are_gaps()
+	for at < end {
 		c, bytes := character(at)
 		after := column_after(column, c)
 		color, marked := lexer_color(lexer, at), is_marked(marks, at)
+		for d.range < v.count && max(v.ranges[d.range].anchor, v.ranges[d.range].head) < at {
+			d.range += 1
+		}
+		is_selected, cursor := false, -1
+		for i in max(d.range - 1, 0) ..< min(d.range + 2, v.count) {
+			r := v.ranges[i]
+			from, to := min(r.anchor, r.head), max(r.anchor, r.head)
+			is_selected ||= at >= from && (at < to || at == to && !gaps)
+			cursor = i if r.head == at else cursor
+		}
 		for i in column ..< after {
-			x := GUTTER + i - g.left
-			if x < GUTTER || x >= len(line) {
+			x := d.margin + i - d.left
+			if x < d.margin || x >= len(line) {
 				continue
 			}
 			cell := &line[x]
@@ -120,7 +239,10 @@ line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, lexer:
 			if marked {
 				cell.ground = theme.FOUND
 			}
-			if at >= from && at < to && (g_mode != .Insert || to - from > 1) {
+			if at == d.bracket || at == d.other {
+				cell.ground = theme.BORDER_HI
+			}
+			if is_selected {
 				cell.ground = theme.SELECTED
 			}
 			switch c {
@@ -128,30 +250,42 @@ line_draw :: proc "contextless" (line: []font.Cell, start, from, to: int, lexer:
 			case 1 ..< ' ', 0x7F: cell.character = 0xB7 // a dot in the middle
 			case:                 cell.character = c
 			}
-			if at == g.head && i == column {
-				#partial switch g_mode {
-				case .Insert: cell.cursor, cell.color = .Bar, theme.FG_HI
-				case .Select: cell.cursor, cell.color = .Underline, theme.ACCENT
-				case:         cell.cursor, cell.color, cell.ground = .Block, theme.FG_HI, theme.BG
-				}
+			if g_guides && at < d.text && i % step == 0 && (c == ' ' || c == '\t') {
+				cell.character, cell.color = 0x2502, theme.BORDER // a line from top to bottom
+			}
+			if cursor >= 0 && i == column {
+				cursor_draw(cell, d.focus, cursor == v.primary)
 			}
 		}
 		if bytes == 0 {
-			return -1
+			return
 		}
 		at += bytes
-		if c == '\n' {
-			return at
-		}
 		column = after
-		if column - g.left > len(line) {
-			end := line_end(at)
-			return end + 1 if end < g.count else -1
+		if column - d.left > len(line) {
+			return
 		}
 	}
 }
 
+@(private="file")
+cursor_draw :: proc "contextless" (cell: ^font.Cell, focus, is_primary: bool) {
+	switch {
+	case !focus || g_mode == .Pick:
+		cell.ground = theme.BORDER_HI
+	case are_gaps():
+		cell.cursor, cell.color = .Bar, theme.FG_HI if is_primary else theme.ACCENT
+	case !is_primary:
+		cell.color, cell.ground = theme.BG, theme.MUTED_HI
+	case g_mode == .Select:
+		cell.cursor, cell.color, cell.ground = .Block, theme.WARN, theme.BG
+	case:
+		cell.cursor, cell.color, cell.ground = .Block, theme.FG_HI, theme.BG
+	}
+}
+
 // So that it ends before the last column of the gutter. Only its last digits if there are more.
+@(private="file")
 put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
 	buffer: [20]u8
 	digits := fmt.format_u64(&buffer, u64(number))
@@ -159,16 +293,45 @@ put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
 	app.put(line, GUTTER - 1 - len(digits), digits, color)
 }
 
+name_of :: proc "contextless" (b: ^Buffer) -> string {
+	start := len(b.path)
+	for start > 0 && b.path[start - 1] != '/' {
+		start -= 1
+	}
+	return b.path[start:]
+}
+
+// The names of the views, and the lines between them
+@(private="file")
+borders_draw :: proc "contextless" () {
+	for &view in g_views {
+		if !view.is_used {
+			continue
+		}
+		r := view.rect
+		line := cells_of(r.y + r.rows, r.x, r.columns)
+		focus := &view == v
+		for &cell in line {
+			cell.ground = theme.SELECTED if focus else theme.SURFACE
+		}
+		x := app.put(line, 1, name_of(view.b), theme.FG_HI if focus else theme.MUTED_HI)
+		if is_unsaved(view.b) {
+			app.put(line, x + 1, "[+]", theme.WARN)
+		}
+		if r.x > 0 {
+			for y in r.y ..= r.y + r.rows {
+				for &cell in cells_of(y, r.x - 1, 1) {
+					cell = {0x2502, theme.BORDER_HI, theme.BG, .None}
+				}
+			}
+		}
+	}
+}
+
 // The names of the files. If there is no room for all, those on the left give way to the one on show.
+@(private="file")
 bar_draw :: proc "contextless" (line: []font.Cell) {
 	SIGNS :: 24 // our choice: of a name
-	name_of :: proc "contextless" (b: ^Buffer) -> string {
-		start := len(b.path)
-		for start > 0 && b.path[start - 1] != '/' {
-			start -= 1
-		}
-		return b.path[start:]
-	}
 	g_tab_ends = {}
 	first, room := g_tab, len(line)
 	for ; first >= 0; first -= 1 {
@@ -199,7 +362,7 @@ bar_place :: proc "contextless" (x, y: int) -> int {
 	if bar_rows() == 0 || y >= app.g_grid.padding + app.g_grid.height {
 		return -1
 	}
-	column := (x - app.g_grid.padding) / app.g_grid.width
+	column := (x - app.g_grid.padding) / max(app.g_grid.width, 1)
 	for end, i in g_tab_ends[:g_tab_count] {
 		if column < end {
 			return i
@@ -209,44 +372,67 @@ bar_place :: proc "contextless" (x, y: int) -> int {
 }
 
 @(rodata)
-g_prompts := #partial [Mode]string{.Command = ":", .Search = "/", .Line = "Go to line ", .Open = "Open ", .Find = "Find ", .With = "Replace with "}
+g_prompts := #partial [Mode]string {
+	.Command = ":", .Search = "/", .Line = "Go to line ", .Open = "Open ", .Find = "Find ", .With = "Replace with ",
+	.Narrow = "Select ", .Split = "Split at ", .Keep = "Keep those with ", .Drop = "Drop those with ",
+}
 
+@(private="file")
 status_draw :: proc "contextless" (line: []font.Cell) {
 	x: int
-	switch g_mode {
-	case .Normal: x = app.put(line, 1, "NOR", theme.ACCENT)
-	case .Insert: x = app.put(line, 1, "INS", theme.OK)
-	case .Select: x = app.put(line, 1, "SEL", theme.WARN)
+	#partial switch g_mode {
+	case .Insert:        x = pill_put(line, " EDIT " if g_classic else " INS ", theme.OK)
+	case .Select:        x = pill_put(line, " SEL ", theme.WARN)
 	case .Ask:
 		x = app.put(line, 1, "Replace this one?  ", theme.WARN)
 		for part, i in ([?]string{"y ", "yes  ", "n ", "no  ", "a ", "all that are left  ", "Esc ", "end"}) {
 			x = app.put(line, x, part, theme.ACCENT if i % 2 == 0 else theme.FG)
 		}
 		return
-	case .Command, .Search, .Line, .Open, .Find, .With:
+	case .Normal, .Pick: x = pill_put(line, " NOR ", theme.ACCENT)
+	case:
 		x = app.put(line, 0, g_prompts[g_mode], theme.WARN)
-		x = app.put(line, x, string(g_prompt[:g_prompt_count]), theme.FG_HI)
+		text := string(g_prompt[:g_prompt_count])
+		for len(text) > 0 && x + len(text) >= len(line) { // its end is what matters
+			text = text[1:]
+		}
+		x = app.put(line, x, text, theme.FG_HI)
 		if x < len(line) {
-			line[x].cursor = .Bar
+			line[x].cursor, line[x].color = .Bar, theme.FG_HI
+		}
+		if x + 2 + len(g_message) < len(line) {
+			app.put(line, len(line) - len(g_message) - 1, g_message, theme.WARN)
 		}
 		return
 	}
-	// On the right: the keys that wait for more, and where the cursor is. The rest has what is left.
-	buffers: [3][20]u8
-	number := fmt.format_u64(&buffers[0], u64(line_number(g.head) + 1))
-	column := fmt.format_u64(&buffers[1], u64(column_of(g.head) + 1))
-	place := len(line) - len(number) - len(column) - 2
-	if place <= x + 12 {
+	// On the right: how many cursors there are, the keys that wait for more, and where the cursor is. The rest has
+	// what is left.
+	head := primary().head
+	buffer: [64]u8
+	place := fmt.bprintf(buffer[:], "%i:%i", line_number(head) + 1, column_of(head) + 1)
+	right := len(line) - len(place) - 1
+	if right <= x + 2 {
 		return
 	}
-	app.put(line, app.put(line, app.put(line, place, number, theme.FG), ":", theme.MUTED_HI), column, theme.FG)
-	place -= 10
-	waiting := app.put(line, place, fmt.format_u64(&buffers[2], u64(g_times)), theme.WARN) if g_times > 0 else place
-	if g_pending > ' ' {
-		app.put(line, waiting, string(([^]u8)(&g_pending)[:1]), theme.WARN)
+	app.put(line, right, place, theme.FG)
+	if v.count > 1 {
+		many := fmt.bprintf(buffer[:], "%i/%i sel", v.primary + 1, v.count)
+		if right - len(many) - 2 > x + 2 {
+			right -= len(many) + 2
+			app.put(line, right, many, theme.ACCENT)
+		}
 	}
-	rest := line[:place - 1]
-	x += 2
+	if g_times > 0 || g_pending != .None {
+		key := [1]u8{u8(g_pending_key)}
+		waiting := pending_text(g_pending) if g_pending != .To_Character else string(key[:])
+		typed := fmt.bprintf(buffer[:], "%i%s", g_times, waiting) if g_times > 0 else waiting
+		if right - len(typed) - 2 > x + 2 {
+			right -= len(typed) + 2
+			app.put(line, right, typed, theme.WARN)
+		}
+	}
+	rest := line[:right - 1]
+	x += 1
 	if g_message == "" || x + len(g.path) + len(g_message) + 6 <= len(rest) {
 		x = app.put(rest, x, g.path, theme.FG)
 		x = app.put(rest, x + 1, "[+]", theme.WARN) if is_unsaved(g) else x
@@ -255,7 +441,16 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 	app.put(rest, x, g_message, theme.WARN)
 }
 
+@(private="file")
+pill_put :: proc "contextless" (line: []font.Cell, text: string, ground: u32) -> int {
+	for &cell in line[:min(len(text), len(line))] {
+		cell.ground = ground
+	}
+	return app.put(line, 0, text, theme.ON_ACCENT)
+}
+
 // Its name, and whether it has changes, for the bar.
+@(private="file")
 title_set :: proc "contextless" () {
 	w := ipc.g_window
 	n := copy(w.title[:], g.path[max(len(g.path) - len(w.title) + 4, 0):])

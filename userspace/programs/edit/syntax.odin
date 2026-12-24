@@ -5,8 +5,8 @@ import "lib:ipc"
 import "lib:theme"
 
 /*
-Colors for programs and other texts; languages.odin has the smaller ones. This only takes a text apart into words, strings and comments, line by line,
-and does not understand it. What a line begins in, such as a comment, is remembered every few KiB, so a
+Colors for programs and other texts; languages.odin has the smaller ones. This only takes a text apart into words,
+strings and comments, line by line, and does not understand it. What a line begins in, such as a comment, is remembered every few KiB, so a
 picture never needs all that is above it. Nothing here can fail: any bytes have some colors.
 */
 
@@ -23,6 +23,7 @@ Language :: enum u8 {
 	Ini,
 	Css,
 	Html,
+	C,
 }
 
 Token :: enum u8 {
@@ -73,6 +74,8 @@ Inside :: enum u8 {
 
 Lexer :: struct {
 	using state: State,
+	text:        []u8,
+	language:    Language,
 	start, end:  int, // of the line, as far as it is looked at
 	at:          int, // the end of the current token
 	token:       Token, // and what it is
@@ -80,7 +83,7 @@ Lexer :: struct {
 	unstrong:    bool, // and no more **
 }
 
-language_set :: proc "contextless" (path: string) {
+language_of :: proc "contextless" (path: string) -> Language {
 	Ending :: struct {
 		ending:   string,
 		language: Language,
@@ -88,20 +91,20 @@ language_set :: proc "contextless" (path: string) {
 	@(static, rodata) ENDINGS := [?]Ending {
 		{".odin", .Odin}, {".md", .Markdown}, {".typ", .Typst}, {".rk", .Shell}, {".shell", .Shell}, {".json", .Json}, {".ini", .Ini},
 		{".css", .Css}, {".html", .Html}, {".htm", .Html}, {".svg", .Html}, {".xml", .Html},
+		{".c", .C}, {".h", .C}, {".cc", .C}, {".cpp", .C}, {".hpp", .C}, {".glsl", .C},
 	}
-	g.language = .None
 	for e in ENDINGS {
 		if fmt.ends_fold(path, e.ending) {
-			g.language = e.language
-			return
+			return e.language
 		}
 	}
+	return .None
 }
 
 // What a comment begins with, and ends with if not with its line. Nothing: there are none.
-comment_marks :: proc "contextless" () -> (open, close: string) {
-	switch g.language {
-	case .Odin, .Typst:    return "//", ""
+comment_marks :: proc "contextless" (language: Language) -> (open, close: string) {
+	switch language {
+	case .Odin, .Typst, .C: return "//", ""
 	case .Shell, .Ini:     return "#", ""
 	case .Css:             return "/*", "*/"
 	case .Html, .Markdown: return "<!--", "-->"
@@ -122,6 +125,7 @@ known_forget :: proc "contextless" (from: int) {
 
 // Begins at the start of a line, with all that is known of what is above.
 lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
+	l.text, l.language = g.text[:g.count], g.language
 	if g.language == .None {
 		return
 	}
@@ -152,13 +156,16 @@ lexer_open :: proc "contextless" (line: int) -> (l: Lexer) {
 }
 
 lexer_line :: proc "contextless" (l: ^Lexer, start: int) {
-	end := min(line_end(start), start + LEXED_BYTES)
-	l^ = {state = l.state, start = start, end = end, at = start}
+	end := start
+	for end < min(len(l.text), start + LEXED_BYTES) && l.text[end] != '\n' {
+		end += 1
+	}
+	l^ = {state = l.state, text = l.text, language = l.language, start = start, end = end, at = start}
 }
 
 // Goes through the rest of the line, for what it leaves open.
 lexer_finish :: proc "contextless" (l: ^Lexer) {
-	for g.language != .None && l.at < l.end {
+	for l.language != .None && l.at < l.end {
 		token_next(l)
 	}
 	if l.end - l.start == LEXED_BYTES && l.inside == .Tag { // most likely it is closed in what was not looked at
@@ -168,7 +175,7 @@ lexer_finish :: proc "contextless" (l: ^Lexer) {
 
 // The color of a place in the line. Ask from left to right.
 lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
-	if g.language == .None || at >= l.end {
+	if l.language == .None || at >= l.end {
 		return theme.FG
 	}
 	for at >= l.at {
@@ -180,8 +187,8 @@ lexer_color :: proc "contextless" (l: ^Lexer, at: int) -> u32 {
 @(private="file")
 token_next :: proc "contextless" (l: ^Lexer) {
 	was := l.at
-	line := g.text[:l.end]
-	switch g.language {
+	line := l.text[:l.end]
+	switch l.language {
 	case .Odin:     l.at, l.token = odin_token(l, line, was)
 	case .Markdown: l.at, l.token = markdown_token(l, line, was)
 	case .Typst:    l.at, l.token = typst_token(l, line, was)
@@ -190,6 +197,7 @@ token_next :: proc "contextless" (l: ^Lexer) {
 	case .Ini:      l.at, l.token = ini_token(l, line, was)
 	case .Css:      l.at, l.token = css_token(l, line, was)
 	case .Html:     l.at, l.token = html_token(l, line, was)
+	case .C:        l.at, l.token = c_token(l, line, was)
 	case .None:     l.at, l.token = l.end, .Plain
 	}
 	l.at = clamp(l.at, was + 1, l.end)

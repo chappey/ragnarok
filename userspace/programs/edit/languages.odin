@@ -317,3 +317,58 @@ is_break :: proc "contextless" (c: u8) -> bool {
 	}
 	return false
 }
+
+// C, and what looks like it. https://en.cppreference.com/w/c/language
+c_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, token: Token) {
+	c := text[from]
+	switch {
+	case l.raw || starts(text, from, "/*"): // a comment
+		end = until(text, from if l.raw else from + 2, "*/")
+		l.raw = end == len(text)
+		return end + 2, .Comment
+	case starts(text, from, "//"):
+		return len(text), .Comment
+	case c == '"' || c == '\'':
+		end, _ = quote_end(text, from, true)
+		return end, .String
+	case c == '#' && space_end(text, l.start) == from:
+		return name_end(text, space_end(text, from + 1)), .Directive
+	case c == '<' && c_includes(text[l.start:from]):
+		return until(text, from, ">") + 1, .String
+	case is_digit(c):
+		for end = from + 1; end < len(text) && (is_name(text[end]) || text[end] == '.' || text[end] == '\''); {
+			end += 1
+		}
+		return end, .Number
+	case !is_name(c):
+		return from + 1, .Plain
+	}
+	end = name_end(text, from)
+	word := string(text[from:end])
+	switch word {
+	case "auto", "break", "case", "const", "constexpr", "continue", "default", "do", "else", "enum", "extern", "for", "goto", "if", "inline",
+	     "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef", "typeof", "union", "volatile", "while",
+	     "alignas", "alignof", "static_assert", "thread_local", "class", "namespace", "template", "public", "private", "protected", "virtual",
+	     "using", "new", "delete", "operator", "this", "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool":
+		return end, .Keyword
+	case "true", "false", "nullptr", "NULL":
+		return end, .Constant
+	}
+	if len(word) > 2 && word[len(word) - 2:] == "_t" {
+		return end, .Keyword
+	}
+	if starts(text, space_end(text, end), "(") {
+		return end, .Name
+	}
+	capitals := len(word) > 1
+	for i in 0 ..< len(word) {
+		capitals &&= word[i] < 'a' || word[i] > 'z'
+	}
+	return end, .Constant if capitals else .Plain
+}
+
+@(private="file")
+c_includes :: proc "contextless" (before: []u8) -> bool {
+	at := space_end(before, 0)
+	return starts(before, at, "#") && starts(before, space_end(before, at + 1), "include")
+}

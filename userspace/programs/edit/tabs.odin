@@ -1,5 +1,6 @@
 package edit
 
+import "base:intrinsics"
 import "lib:app"
 import "lib:ipc"
 
@@ -30,22 +31,31 @@ Buffer :: struct {
 	room:     int, // bytes in `text`
 	count:    int,
 	modified: bool,
+	revision: int, // another one after each edit
+	last_change: int, // where that was
 	line: struct { // a place whose line number is known; the next one asked for is usually near
 		at, number: int,
 	},
+	column_known: struct { // the same for a column
+		revision, width, at, column: int,
+	},
+	indent:   int, // spaces for one step of indentation, or 0: a tab
 
-	undo:      []u8,
-	undo_end:  int,
-	undo_last: int, // the edit that undo takes back, or -1
-	undo_next: int, // the one that redo does again, if it is before the end
-	group:     int,
+	undo:       [^]u8,
+	undo_room:  int,
+	undo_end:   int,
+	undo_last:  int, // the edit that undo takes back, or -1
+	undo_next:  int, // the one that redo does again, if it is before the end
+	undo_clean: int, // what undo_next was when the text was the same as the file, or -1
+	group:      int,
 
-	// The selection is from the one to the other, with both characters. The cursor is on `head`.
-	anchor, head: int,
-	column:       int, // where moving up and down wants to be
-	top:          int, // the start of the first line on show
-	left:         int, // the first column on show
+	kept:     Selections, // while no view shows it, and to begin with in the next one
+	kept_top: int,
 
+	saved_text:  [^]u8, // what is in the file, to mark what has changed
+	saved_room:  int,
+	saved_count: int, // -1: that is not known, or too much
+	marks:       Marks_Known,
 	language: Language,
 	known: [TEXT_MOST / MARK_BYTES + 1]struct { // the first line that starts at this number of MARK_BYTES, or later
 		at:    int,
@@ -62,7 +72,8 @@ Buffer :: struct {
 g_buffers: [TABS_MOST]Buffer
 g_tabs: [TABS_MOST]^Buffer // from left to right
 g_tab_count, g_tab: int
-g: ^Buffer // the one on show
+g: ^Buffer // the one that is worked on: that of the view with the keys, but for a moment
+g_last_shown: ^Buffer // the one before that
 g_is_folder: [app.FOLDERS_MOST]bool // of app.g_folders
 
 // Opens what the program was given.
@@ -111,7 +122,8 @@ blank_open :: proc "contextless" () {
 tab_new :: proc "contextless" () -> bool {
 	for &b in g_buffers {
 		if !b.used {
-			b = {used = true, undo_last = -1, known_count = 1}
+			intrinsics.mem_zero(&b, size_of(Buffer)) // it is too large for the stack
+			b.used, b.undo_last, b.known_count, b.saved_count = true, -1, 1, -1
 			g_tabs[g_tab_count] = &b
 			g_tab_count += 1
 			tab_show(g_tab_count - 1)
@@ -122,12 +134,30 @@ tab_new :: proc "contextless" () -> bool {
 }
 
 tab_show :: proc "contextless" (index: int) {
+	if g_mode in PROMPTS {
+		prompt_leave()
+	}
+	mode_rest()
 	g_tab = clamp(index, 0, g_tab_count - 1)
+	if g != g_tabs[g_tab] && g != nil {
+		g_last_shown = g
+	}
 	g = g_tabs[g_tab]
-	g_mode, g_pending, g_times, g_dragging, g_typed = .Normal, 0, 0, false, false
+	view_show(g)
+	g_mode, g_pending, g_times, g_mouse.is_down, g_typed = .Normal, .None, 0, false, false
+	selections_fix(&v.selections)
+	insert_when_classic()
 	g_dirty = true
 	if g.stale {
 		status_set(STALE)
+	}
+}
+
+buffer_show :: proc "contextless" (b: ^Buffer) {
+	for other, i in g_tabs[:g_tab_count] {
+		if other == b {
+			tab_show(i)
+		}
 	}
 }
 
@@ -159,14 +189,18 @@ tab_open :: proc "contextless" (slot: ^app.Folder, below: string) -> string {
 		if !blank {
 			tab_drop()
 			tab_show(was)
+			g.group += 1
 		} else {
 			g.slot, g.path = nil, "no file"
 		}
 		return trouble
 	}
-	g.undo_end, g.undo_last, g.undo_next = 0, -1, 0 // it began like this
-	g.anchor, g.head = 0, 0
-	g_mode = .Normal
+	undo_forget() // it began like this
+	undo_clean()
+	selection_set(0, 0)
+	mode_rest()
+	g.last_change = 0
+	g.indent = indent_find()
 	if !g.there {
 		status_set("A new file")
 	}
@@ -190,7 +224,23 @@ file_of :: proc "contextless" (slot: ^app.Folder, below: string) {
 	g.slot = slot
 	g.below_count = copy(g.below_bytes[:], below)
 	g.path = path_make(slot, below, g.path_bytes[:])
-	language_set(g.path)
+	g.language = language_of(g.path)
+}
+
+// How a text is indented: as the first lines are that begin with a tab or with two spaces or more.
+@(private="file")
+indent_find :: proc "contextless" () -> int {
+	LOOKED :: 256 * 1024 // our choice: bytes
+	for line := 0; line < min(g.count, LOOKED); line = line_end(line) + 1 {
+		if g.text[line] == '\t' {
+			return 0
+		}
+		spaces := text_start(line) - line
+		if spaces >= 2 && spaces <= 8 && line + spaces < g.count && g.text[line + spaces] != '\n' && g.text[line + spaces] != '*' {
+			return spaces
+		}
+	}
+	return 2 if g.language == .Json || g.language == .Css || g.language == .Html else 0
 }
 
 below_of :: proc "contextless" (b: ^Buffer) -> string {
@@ -254,21 +304,48 @@ tab_close :: proc "contextless" (discard: bool) {
 	if g_tab_count == 1 {
 		ipc.exit()
 	}
-	at := g_tab
 	tab_drop()
-	tab_show(at)
+	if g_last_shown != nil && g_last_shown.used && g_last_shown != g {
+		buffer_show(g_last_shown)
+	}
+}
+
+// Closes the view with the keys if there are others, or else the tab.
+close :: proc "contextless" (discard: bool) {
+	if !view_close() {
+		tab_close(discard)
+	}
 }
 
 // Gives back all that the tab on show has.
 @(private="file")
 tab_drop :: proc "contextless" () {
+	mode_rest()
+	jumps_forget(g)
+	if g_last_shown == g {
+		g_last_shown = nil
+	}
 	text_close()
 	if g.slot != nil && g.below_count == 0 {
 		ipc.files_leave(&g.slot.files)
 	}
-	g.used = false
+	gone := g
+	gone.used = false
 	copy(g_tabs[g_tab:], g_tabs[g_tab + 1:g_tab_count])
 	g_tab_count -= 1
+	// Whoever had it shows the next one.
+	focus := v
+	for &view in g_views {
+		if view.is_used && view.b == gone {
+			v, view.b, g = &view, nil, nil
+			tab_show(g_tab)
+		}
+	}
+	v = focus
+	g = v.b
+	for b, i in g_tabs[:g_tab_count] {
+		g_tab = i if b == g else g_tab
+	}
 }
 
 // The user wants the window closed, or `:qa`: nothing may be lost by that.
@@ -315,12 +392,13 @@ STALE :: "Changed on the disk: ':e!' reads it, ':w!' overwrites"
 // Looks after files that somebody else has changed. A text without changes of its own follows the file.
 disk_follow :: proc "contextless" () {
 	shown := g
+	defer g = shown
 	for b in g_tabs[:g_tab_count] {
 		g = b
 		if b.slot != nil && ipc.fs_changed(&b.slot.files, &b.seen) && disk_differs() {
 			g_dirty = true
-			if b.modified {
-				b.stale = true
+			if b.modified || g_mode == .Ask && b == shown { // it would change below the question
+				b.stale, b.modified = true, true
 			} else if trouble := disk_read(); trouble != "" {
 				b.there = false
 				if b == shown {
@@ -334,7 +412,6 @@ disk_follow :: proc "contextless" () {
 			}
 		}
 	}
-	g = shown
 }
 
 // Whether the file is another one than what was read or saved. Its time only counts seconds, so if that and the size
@@ -369,7 +446,9 @@ disk_read :: proc "contextless" () -> string {
 	g.seen = ipc.fs_watch(&g.slot.files)
 	error := ipc.fs_call(&g.slot.files, .Open, below_of(g))
 	if error == .Not_Found && g.count == 0 && !g.there {
-		g.modified, g.stale = false, false
+		g.stale = false
+		undo_clean()
+		saved_keep()
 		return ""
 	}
 	switch {
@@ -392,22 +471,15 @@ disk_read :: proc "contextless" () -> string {
 		for tail < min(size, g.count) - same && file[size - 1 - tail] == g.text[g.count - 1 - tail] {
 			tail += 1
 		}
-		end := g.count - tail
 		g.group += 1
-		if !replace(same, end, string(file[same:size - tail])) {
+		if !replace(same, g.count - tail, string(file[same:size - tail])) {
 			return "There is no room for the file"
-		}
-		for place in ([2]^int{&g.anchor, &g.head}) {
-			if place^ >= end {
-				place^ += size - tail - end
-			} else if place^ > same {
-				place^ = same
-			}
-			place^ = whole(clamp(place^, 0, g.count))
 		}
 	}
 	g.there, g.size, g.time = true, u64(size), time
-	g.modified, g.stale = false, false
+	g.stale = false
+	undo_clean()
+	saved_keep()
 	return ""
 }
 
@@ -447,7 +519,10 @@ save :: proc "contextless" (force := false) -> bool {
 		g.there, g.size, g.time = true, files.channel.size, files.channel.modified
 	}
 	status_set("Saved")
-	g.modified, g.stale = false, false
+	g.stale = false
+	g_typed = false
+	undo_clean()
+	saved_keep()
 	return true
 }
 
