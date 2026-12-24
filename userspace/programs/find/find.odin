@@ -1,6 +1,9 @@
 /*
-Lists the files and folders below a folder, or only some: by their names, by what is in them, or by what they are.
-Services 56
+Lists the files and folders below a folder, or only some: by their names, by what is in them, by their size, or by what
+they are. Services 56
+
+  find.odin   the words, and which entries fit
+  order.odin  -sort
 */
 package find
 
@@ -18,6 +21,8 @@ g_walk: walk.Walk
 g_pattern: pattern.Pattern
 g_machine: pattern.Machine
 g_window: [LINE_BYTES]u8
+g_above: string // the folder as it was typed
+g_colors: bool // the output is a screen that shows them
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -33,14 +38,48 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			tool.fail(pattern.error_text(error), " in ", text.text)
 		}
 	}
+	size, by_size := tool.option("size")
+	wanted: Size
+	if by_size {
+		ok: bool
+		if wanted, ok = size_read(size.text); !ok {
+			tool.fail("-size needs a number, such as +100k for more, -2M for less, or 512 for just that, and not ", size.text)
+		}
+	}
+	depth, by_depth := tool.option("maxdepth")
+	deepest := u64(max(int))
+	if by_depth {
+		ok: bool
+		if deepest, ok = fmt.parse_u64(depth.text); !ok || deepest == 0 {
+			tool.fail("-maxdepth needs a number from 1 on, not ", depth.text)
+		}
+	}
+	order, sorts := tool.option("sort")
+	if sorts {
+		order_begin(order.text)
+	}
 	if len(words) == 0 {
 		tool.fail("it needs a folder")
 	}
-	above := words[0].text
+	g_above = words[0].text
+	columns, _ := tool.screen_size()
+	g_colors = columns > 0
 	walk.begin(&g_walk, words[0].files, "", ipc.memory_new(MEMORY)[:MEMORY], hidden = true)
 	found, unread := false, 0
 	for entry in walk.next(&g_walk) {
+		if by_depth {
+			level := depth_of(entry.path)
+			if entry.is_folder && level == deepest && !g_walk.is_cut {
+				g_walk.used -= 2 + len(entry.path) // the last that was put there: nobody wants to see what is in it
+			}
+			if level > deepest {
+				continue
+			}
+		}
 		if by_type && entry.is_folder != (type.text == "d") || by_name && !name_fits(name.text, entry.name) {
+			continue
+		}
+		if by_size && (entry.is_folder || !size_fits(wanted, entry.size)) {
 			continue
 		}
 		if by_text {
@@ -54,12 +93,14 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		found = true
-		if above != "" && above != "." {
-			tool.put(above)
-			tool.put("/" if above[len(above) - 1] != '/' else "")
+		if sorts {
+			order_add(entry)
+		} else {
+			path_put(entry.path, entry.is_folder)
 		}
-		tool.put(entry.path)
-		tool.put("\n")
+	}
+	if sorts {
+		order_show()
 	}
 	if g_walk.failed + unread > 0 {
 		buffer: [96]u8
@@ -68,7 +109,67 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if g_walk.is_cut {
 		tool.fail("there is more than it can go through, so some are missing")
 	}
+	if g_order.is_full {
+		tool.fail("there is more than it can sort, so some are missing")
+	}
 	tool.finish(0 if found else 1)
+}
+
+path_put :: proc "contextless" (path: string, is_folder: bool) {
+	if g_colors && is_folder {
+		tool.put("\x1B[34m") // blue: ECMA-48, 8.3.117
+	}
+	if g_above != "" && g_above != "." {
+		tool.put(g_above)
+		tool.put("/" if g_above[len(g_above) - 1] != '/' else "")
+	}
+	tool.put(path)
+	if g_colors && is_folder {
+		tool.put("\x1B[0m")
+	}
+	tool.put("\n")
+}
+
+// 1 for what is in the folder itself
+depth_of :: proc "contextless" (path: string) -> (depth: u64) {
+	depth = 1
+	for c in transmute([]u8)path {
+		depth += 1 if c == '/' else 0
+	}
+	return
+}
+
+Size :: struct {
+	sign:  u8, // '+' for more than that, '-' for less, or 0
+	bytes: u64,
+}
+
+// To the byte, and not in blocks that are rounded up as elsewhere, where -1M finds only empty files.
+size_read :: proc "contextless" (text: string) -> (size: Size, ok: bool) {
+	rest := text
+	if rest != "" && (rest[0] == '+' || rest[0] == '-') {
+		size.sign = rest[0]
+		rest = rest[1:]
+	}
+	shift := uint(0)
+	if rest != "" {
+		switch rest[len(rest) - 1] {
+		case 'k', 'K': shift = 10
+		case 'm', 'M': shift = 20
+		case 'g', 'G': shift = 30
+		}
+	}
+	number := fmt.parse_u64(rest[:len(rest) - 1] if shift > 0 else rest) or_return
+	size.bytes = number << shift
+	return size, number <= max(u64) >> shift
+}
+
+size_fits :: proc "contextless" (wanted: Size, bytes: u64) -> bool {
+	switch wanted.sign {
+	case '+': return bytes > wanted.bytes
+	case '-': return bytes < wanted.bytes
+	}
+	return bytes == wanted.bytes
 }
 
 // `*` is any characters, `?` one, and letters match in either case, as on the disk.

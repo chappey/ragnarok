@@ -974,11 +974,14 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 56 Finding files: `userspace/lib/walk` and `userspace/programs/find`
 
-- **56.1 `find`:** `find [dir] [-name <glob>] [-grep <pattern>] [-type f|d]` prints the paths below a folder, or the current one, that fit all that is asked. In a glob `*` is any characters and `?` one, and letters match in either case, as on the disk. `-grep` takes the patterns of `grep` (`lib:pattern`) and names each file that has a matching line. The code is 0 if anything was found, 1 if not, and 2 if a part could not be read or did not fit, after all the rest was printed.
+- **56.1 `find`:** `find [dir] [-name <glob>] [-grep <pattern>] [-type f|d] [-size [+|-]<n>[k|M|G]] [-maxdepth <n>] [-sort size|name|time]` prints the paths below a folder, or the current one, that fit all that is asked. In a glob `*` is any characters and `?` one, and letters match in either case, as on the disk. `-grep` takes the patterns of `grep` (`lib:pattern`) and names each file that has a matching line. The code is 0 if anything was found, 1 if not, and 2 if a part could not be read or did not fit, after all the rest was printed.
 - **56.2 Long options:** One dash is enough for them, for `find` as its users know it. A word that names no long option as a whole is still read as letters.
 - **56.3 `lib:walk`** goes through folders near to deep, without recursion: folders that wait stand in a ring, and each is read as a whole before its names are handed out, so its user can open files between two of them on the same connection. The memory is the caller's. What has no room, and more than 1,048,576 entries, is left out and said to be missing.
 - **56.4 Isolation:** `find` gets the one folder, read-only, and two pipes.
-- **56.5 Left out:** Conditions on size and time, `-exec` (a pipe does most of it), and lines longer than 64 KiB, which are cut there.
+- **56.5 Left out:** Conditions on time, `-exec` (a pipe does most of it), and lines longer than 64 KiB, which are cut there.
+- **56.6 `-size`** counts files only, to the byte: `+100k` is more than 102,400 bytes, `-2M` less than 2 MiB, and a number without a sign just that many. *(GNU `find` rounds up to whole units first, so that its `-1M` finds only empty files.)* **`-maxdepth 1`** is only what is in the folder itself, and what is deeper is not read.
+- **56.7 `-sort`:** The largest or the newest first, or by name as in `files` (`2` before `10`); those that are alike go by name. Nothing is printed before the end then. The list has 32 MiB, which is good for some 300,000 paths. If there are more, those that were found first are sorted and printed, and then the tool fails with a word on it.
+- **56.8 Colors:** Folders are blue if it stands alone at a prompt in a window (9.16). Through a pipe, into a file, and for `bridge` it is always plain text.
 
 ## 57 Addresses: `userspace/lib/url`
 
