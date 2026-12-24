@@ -1,5 +1,6 @@
-package fat
+package fat_service
 
+import "lib:fat"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:time"
@@ -34,12 +35,12 @@ entry_name :: proc "contextless" (e: ^Entry) -> string {
 
 // Goes to a place that an earlier look at this directory has given, unless it is there.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
-	wanted := int(min(index, DIR_ENTRIES_MOST)) // never the -1 of a place that is not known
+	wanted := int(min(index, fat.DIR_ENTRIES_MOST)) // never the -1 of a place that is not known
 	if d.index == wanted {
 		return true
 	}
 	d^ = {file = d.file, index = wanted}
-	offset := u64(d.index) * size_of(Dir_Entry)
+	offset := u64(d.index) * size_of(fat.Dir_Entry)
 	if within := offset % u64(g_volume.sector_size); within != 0 {
 		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))
 		d.failed = !ok || count == 0
@@ -52,9 +53,9 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	set: Long_Set
 	for !d.done && d.file.is_directory {
-		offset := u64(d.index) * size_of(Dir_Entry)
+		offset := u64(d.index) * size_of(fat.Dir_Entry)
 		at := int(offset % u64(g_volume.sector_size))
-		if d.index == DIR_ENTRIES_MOST { // no directory is longer
+		if d.index == fat.DIR_ENTRIES_MOST { // no directory is longer
 			count, ok := chain_read(&d.file, offset, SECTOR_AT, 1)
 			d.failed = !ok || count != 0
 			break
@@ -67,15 +68,15 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 			}
 		}
 		d.index += 1
-		short := (^Dir_Entry)(&s.data.bytes[SECTOR_AT + at])
+		short := (^fat.Dir_Entry)(&s.data.bytes[SECTOR_AT + at])
 		switch {
-		case short.name[0] == NAME_END:
+		case short.name[0] == fat.NAME_END:
 			d.done = true
-		case short.name[0] == NAME_DELETED:
+		case short.name[0] == fat.NAME_DELETED:
 			set = {}
-		case short.attributes & ATTR_LONG_NAME_MASK == ATTR_LONG_NAME:
-			long_add(&set, (^Long_Entry)(short), e)
-		case short.attributes & ATTR_VOLUME_ID != 0 || short.name[0] == '.': // the label, "." and ".."
+		case short.attributes & fat.ATTR_LONG_NAME_MASK == fat.ATTR_LONG_NAME:
+			long_add(&set, (^fat.Long_Entry)(short), e)
+		case short.attributes & fat.ATTR_VOLUME_ID != 0 || short.name[0] == '.': // the label, "." and ".."
 			set = {}
 		case:
 			entry_fill(e, short, set)
@@ -88,9 +89,9 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 
 // Takes one long entry into e.name_bytes, or drops the set if it does not continue it.
 // Microsoft FAT 1.03, "FAT Long Directory Entries"
-long_add :: proc "contextless" (set: ^Long_Set, l: ^Long_Entry, e: ^Entry) {
-	order := int(l.order &~ ORDER_LAST)
-	last := l.order & ORDER_LAST != 0
+long_add :: proc "contextless" (set: ^Long_Set, l: ^fat.Long_Entry, e: ^Entry) {
+	order := int(l.order &~ fat.ORDER_LAST)
+	last := l.order & fat.ORDER_LAST != 0
 	if last {
 		set^ = {next = order, checksum = l.checksum}
 	}
@@ -98,13 +99,13 @@ long_add :: proc "contextless" (set: ^Long_Set, l: ^Long_Entry, e: ^Entry) {
 		set^ = {}
 		return
 	}
-	units: [LONG_UNITS]u16
+	units: [fat.LONG_UNITS]u16
 	name1, name2, name3 := l.name1, l.name2, l.name3
 	copy(units[0:5], name1[:])
 	copy(units[5:11], name2[:])
 	copy(units[11:13], name3[:])
 
-	start := (order - 1) * LONG_UNITS
+	start := (order - 1) * fat.LONG_UNITS
 	used := 0
 	for unit in units {
 		if unit == 0 && last { // the name ends here, and 0xFFFF fills the rest
@@ -123,8 +124,8 @@ long_add :: proc "contextless" (set: ^Long_Set, l: ^Long_Entry, e: ^Entry) {
 	set.next -= 1
 }
 
-entry_fill :: proc "contextless" (e: ^Entry, short: ^Dir_Entry, set: Long_Set) {
-	directory := short.attributes & ATTR_DIRECTORY != 0
+entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Set) {
+	directory := short.attributes & fat.ATTR_DIRECTORY != 0
 	e.file = {
 		first        = u32(short.cluster_high) << 16 | u32(short.cluster_low),
 		size         = 0 if directory else short.size,

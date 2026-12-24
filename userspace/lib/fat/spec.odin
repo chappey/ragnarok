@@ -1,6 +1,6 @@
-package fat
-
-// The structures the FAT specification lays out on the disk.
+#+vet !unused-procedures
+// What FAT32 is like on a disk, after Microsoft FAT 1.03, for whoever reads or writes a volume. Services 73
+package lib_fat
 
 // Microsoft FAT 1.03, "Boot Sector and BPB Structure"; from offset 36 on the FAT32 one.
 Boot_Sector :: struct #packed {
@@ -82,3 +82,56 @@ ATTR_LONG_NAME :: u8(0x0F)
 ATTR_LONG_NAME_MASK :: u8(0x3F)
 ORDER_LAST :: u8(0x40) // on the entry of a set that comes first on the disk
 LONG_UNITS :: 13 // characters in one entry
+
+SECTOR_BYTES_MOST  :: 4096
+CLUSTER_BYTES_MOST :: 64 * 1024 // that any system allows. Microsoft FAT 1.03, "Boot Sector and BPB Structure"
+
+// Sector numbers count from the start of the volume, in the volume's sectors.
+Volume :: struct {
+	sector_size:     u32,
+	cluster_sectors: u32,
+	table_start:     u32, // of the allocation table in use
+	data_start:      u32, // of cluster 2
+	clusters:        u32, // numbered 2 to clusters + 1
+	root:            u32,
+}
+
+// Fills in the layout of `v` if every number of the boot sector makes sense.
+volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, block_size: u32, blocks: u64) -> bool {
+	// What tells FAT32 apart from other things with this signature, NTFS among them.
+	if b.signature != BOOT_SIGNATURE || b.root_entries != 0 || b.fat_sectors_16 != 0 || b.fats == 0 {
+		return false
+	}
+	sector := u32(b.bytes_per_sector)
+	spc := u32(b.sectors_per_cluster)
+	total := u64(b.total_sectors_32)
+	fat_sectors := u64(b.fat_sectors_32)
+	data_start := u64(b.reserved_sectors) + u64(b.fats) * fat_sectors
+	ok := sector >= 512 && sector <= SECTOR_BYTES_MOST && sector & (sector - 1) == 0 &&
+	      sector >= block_size && sector % block_size == 0 &&
+	      spc != 0 && spc & (spc - 1) == 0 && spc <= CLUSTER_BYTES_MOST / sector &&
+	      b.reserved_sectors != 0 && b.total_sectors_16 == 0 &&
+	      (b.media == 0xF0 || b.media >= 0xF8) && b.version == 0 &&
+	      (b.flags & FLAGS_ONE_FAT == 0 || b.flags & 0x0F < u16(b.fats)) &&
+	      (b.info_sector < b.reserved_sectors || b.info_sector == 0xFFFF) &&
+	      (b.backup_sector < b.reserved_sectors || b.backup_sector == 0xFFFF) &&
+	      data_start < total && total * u64(sector / block_size) <= blocks
+	if ok {
+		clusters := (total - data_start) / u64(spc)
+		// The last cluster's number stays below the bad mark, and the table has an entry for it.
+		ok = clusters >= CLUSTERS_LEAST && clusters + 1 < u64(ENTRY_BAD) &&
+		     clusters + 2 <= fat_sectors * u64(sector / 4) &&
+		     b.root_cluster >= 2 && u64(b.root_cluster) <= clusters + 1
+		v.clusters = u32(clusters)
+	}
+	if !ok {
+		return false
+	}
+	v.sector_size, v.cluster_sectors, v.root = sector, spc, b.root_cluster
+	v.table_start = u32(b.reserved_sectors)
+	if b.flags & FLAGS_ONE_FAT != 0 {
+		v.table_start += u32(b.flags & 0x0F) * b.fat_sectors_32
+	}
+	v.data_start = u32(data_start)
+	return true
+}
