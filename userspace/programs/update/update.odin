@@ -65,6 +65,7 @@ replace :: proc "contextless" () -> ipc.Fs_Error {
 		error_of(fat.replace_open(r, move, nil, b.blocks, ([^]u32)(table)[:bytes / size_of(u32)])) or_return
 	}
 	kernel := false
+	@(static) chunk: [ipc.FILE_BYTES]u8 // our copy, as the service of that volume can still write there
 	for &entry in entries {
 		length := 0
 		for length < len(entry.path) && entry.path[length] != 0 {
@@ -79,7 +80,8 @@ replace :: proc "contextless" () -> ipc.Fs_Error {
 		h: hash.Sha256
 		hash.sha256_begin(&h)
 		for at := u64(0); at < bytes; {
-			data := ipc.fs_read(&g_files, at, int(min(bytes - at, ipc.FILE_BYTES))) or_return
+			shared := ipc.fs_read(&g_files, at, int(min(bytes - at, ipc.FILE_BYTES))) or_return
+			data := chunk[:copy(chunk[:], shared)]
 			if len(data) == 0 {
 				return .Broken
 			}
