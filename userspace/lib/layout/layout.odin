@@ -7,9 +7,11 @@ Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://
 Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
+Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
-Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out: columns, text from right to left, justified text, and boxes that scroll: what they hold is shown
-in full. Sticky boxes stay where they are, and fixed ones move with the page.
+Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
+columns, text from right to left, and justified text.
+What scrolls, stays in sight or is transformed is laid out as if it did not, and has a Frame that says so.
 
 The library knows neither fonts nor pictures; it asks for their sizes. All lengths are in pixels.
 */
@@ -61,6 +63,7 @@ Box :: struct {
 	above:   f32, // Table: the height of what is over it
 	item:    u32, // Lines: the first item
 	frag_first, frag_count: u32,
+	frame:   u16, // of what is in it
 }
 
 Item_Kind :: enum u8 {
@@ -110,13 +113,15 @@ Out_Kind :: enum u8 {
 	Picture,
 	Control,
 	Marker, // of a list. Without text it is a disc, a circle or a square
+	Bars, // to see how far a box is scrolled
 }
 
 // Something to draw, on the page
 Out :: struct {
 	kind:     Out_Kind,
 	ends:     bit_set[End; u8],
-	clip:     u16,
+	frame:    u16,
+	inner:    u16, // Bars: the frame that they are for
 	style:    u32,
 	node:     Id,
 	x, y, w, h: f32,
@@ -127,6 +132,26 @@ Out :: struct {
 
 Rect :: struct {
 	x, y, w, h: f32,
+}
+
+Frame_Kind :: enum u8 {
+	Cut, // only what is inside of it is seen
+	Scroll, // and what is in it can be moved
+	Fixed, // it stays where it is in the window
+	Sticky, // it stays in sight as long as the box around it is
+	Moved, // by a transform
+}
+
+// What is done to all that has it as its frame, or as one around that
+Frame :: struct {
+	kind:    Frame_Kind,
+	outer:   u16, // 0 is the page
+	node:    Id,
+	style:   u32,
+	using rect: Rect, // Cut and Scroll: the padding box. Sticky and Moved: the border box
+	all_w, all_h: f32, // Scroll: how large it is inside
+	limit:   Rect, // Sticky: where it can be
+	m:       css.Matrix, // Moved
 }
 
 Float :: struct {
@@ -155,7 +180,7 @@ Layout :: struct {
 	floats:   []Float,
 	columns:  []f32,
 	waiting:  []u32,
-	clips:    []Rect,
+	frames:   []Frame,
 	texts:    []u8, // the text of the page as it is shown
 	width, height: f32, // of the window
 	// The result
@@ -164,7 +189,7 @@ Layout :: struct {
 	ground:   u32, // the color of the page
 	cut:      bool, // there was no room for all of it
 	// While it runs
-	box_count, item_count, frag_count, float_count, column_count, waiting_count, clip_count, text_used: int,
+	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
 	laid:     int, // boxes so far, some more than once
 	spaced:   bool, // the text so far ends in a space
 }
@@ -174,9 +199,9 @@ DEPTH_MOST :: 140 // our choice, for a stack of 256 KiB: boxes in boxes. What is
 // Lays out a page, or only what is in `top`.
 page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
-	l.waiting_count, l.clip_count, l.text_used, l.out_count = 0, 1, 0, 0
+	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
 	l.cut, l.laid = false, 0
-	l.clips[0] = {-1e7, -1e7, 2e7, 2e7}
+	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
 	l.page_width, l.page_height = l.width, 0
 	top := top if top != 0 else l.d.html
 	if top == 0 || l.d.nodes[top].user == 0 {
@@ -353,17 +378,10 @@ height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around:
 }
 
 @(private)
-scrolls :: proc "contextless" (s: ^css.Style) -> bool {
-	return s.word[.Overflow_Y] == .Auto || s.word[.Overflow_Y] == .Scroll
-}
-
-@(private)
 height_limit :: proc "contextless" (l: ^Layout, box: u32, h, around: f32) -> f32 {
 	h := h
-	if !scrolls(style(l, box)) { // what would scroll is shown in full here
-		if most, ok := height_from(l, box, .Max_Height, around); ok {
-			h = min(h, most)
-		}
+	if most, ok := height_from(l, box, .Max_Height, around); ok {
+		h = min(h, most)
 	}
 	if least, ok := height_from(l, box, .Min_Height, around); ok {
 		h = max(h, least)

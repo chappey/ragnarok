@@ -12,7 +12,7 @@ import "lib:layout"
 
 Id :: html.Id
 
-// Our choices: how much a page can have. Some 56 MiB of memory together. The standard of HTML in one
+// Our choices: how much a page can have. Some 60 MiB of memory together. The standard of HTML in one
 // page of 887 KB of text takes 15,000 styles and shows 300 KB
 NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
@@ -28,6 +28,7 @@ BOXES_MOST     :: 40_000
 ITEMS_MOST     :: 80_000
 FRAGS_MOST     :: 80_000
 OUTS_MOST      :: 80_000
+FRAMES_MOST    :: 6_000
 
 Page :: struct {
 	using memory: Memory,
@@ -43,6 +44,10 @@ Page :: struct {
 	caret:    int, // where one types in what it holds
 	marks:    [MARKS_MOST]Mark, // what is selected or found
 	mark_count: int,
+	view:     layout.Rect, // the part of the page in the window
+	scrolls:  [SCROLLS_MOST]Scroll,
+	corner_count: int,
+	in_group: bool,
 	has_page: bool,
 }
 
@@ -75,7 +80,10 @@ Memory :: struct {
 	floats:    [2048]layout.Float,
 	columns:   [128 << 10]f32,
 	waiting:   [4096]u32,
-	clips:     [8192]layout.Rect,
+	frames:    [FRAMES_MOST]layout.Frame,
+	seen:      [FRAMES_MOST]Seen,
+	group:     [2][GROUP_PIXELS]u32,
+	corners:   [CORNER_PIXELS]u32,
 	shown:     [SHOWN_BYTES]u8,
 }
 
@@ -92,13 +100,14 @@ open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
 	l.measure, l.metrics, l.picture_size = measure, metrics, picture_size
 	l.boxes, l.items, l.frags, l.outs, l.floats = p.boxes[:], p.items[:], p.frags[:], p.outs[:], p.floats[:]
-	l.columns, l.waiting, l.clips, l.texts = p.columns[:], p.waiting[:], p.clips[:], p.shown[:]
+	l.columns, l.waiting, l.frames, l.texts = p.columns[:], p.waiting[:], p.frames[:], p.shown[:]
 	return true
 }
 
 load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown) {
 	p.focus, p.mark_count = 0, 0
 	p.l.out_count = 0
+	p.scrolls = {}
 	html.parse(&p.parser, &p.d, data, charset)
 	p.has_page = true
 }
@@ -111,14 +120,14 @@ style_begin :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1))
 
 lay :: proc "contextless" (p: ^Page, top := Id(0)) {
 	css.styles_make(&p.c)
-	layout.page_lay(&p.l, top)
-	p.mark_count = 0
+	lay_again(p, top)
 }
 
 // Only the places anew, for pictures that have come
 lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
 	layout.page_lay(&p.l, top)
 	p.mark_count = 0
+	look(p, p.view)
 }
 
 outs :: proc "contextless" (p: ^Page) -> []layout.Out {
@@ -155,11 +164,16 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, l
 // The last thing drawn at a place of the page
 out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
 	list := outs(p)
+	frame := u16(0)
+	at, there := local(p, 0, {x, y})
 	for i := len(list) - 1; i >= 0; i -= 1 {
 		o := &list[i]
-		clip := p.clips[o.clip]
-		if x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h && x >= clip.x && x < clip.x + clip.w && y >= clip.y && y < clip.y + clip.h {
-			if o.node != 0 || o.kind == .Text {
+		if o.frame != frame {
+			frame = o.frame
+			at, there = local(p, frame, {x, y})
+		}
+		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h {
+			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars {
 				return i, true
 			}
 		}
@@ -206,14 +220,16 @@ text_near :: proc "contextless" (p: ^Page, x, y: f32) -> (out, byte: int, ok: bo
 		if o.kind != .Text {
 			continue
 		}
-		dx := max(o.x - x, x - o.x - o.w, 0)
-		dy := max(o.y - y, y - o.y - o.h, 0)
+		r := rect_of(p, &o)
+		dx := max(r.x - x, x - r.x - r.w, 0)
+		dy := max(r.y - y, y - r.y - r.h, 0)
 		if away := dx + dy * 20; away < best {
 			best, out, ok = away, i, true
 		}
 	}
 	if ok {
-		byte = byte_at(p, out, x)
+		o := &p.outs[out]
+		byte = byte_at(p, out, x - rect_of(p, o).x + o.x)
 	}
 	return
 }
@@ -237,26 +253,25 @@ place_of :: proc "contextless" (p: ^Page, name: string) -> (y: f32, ok: bool) {
 	// The first box or text of it, or of what comes after it if it is empty
 	for box in p.boxes[1:p.l.box_count] {
 		if box.node == node {
-			x, top := f32(0), f32(0)
-			_ = x
-			top = box.y
+			r := layout.Rect{box.x, box.y, box.w, box.h}
 			for at := box.parent; at != 0; at = p.boxes[at].parent {
-				top += p.boxes[at].y
+				r.x += p.boxes[at].x
+				r.y += p.boxes[at].y
 			}
-			return top, true
+			return reveal(p, p.boxes[box.parent].frame, r).y, true
 		}
 	}
 	for &o in outs(p) {
 		for at := o.node; at != 0; at = p.d.nodes[at].parent {
 			if at == node {
-				return o.y, true
+				return reveal(p, o.frame, {o.x, o.y, o.w, o.h}).y, true
 			}
 		}
 	}
 	for at := html.following(&p.d, node); at != 0; at = html.following(&p.d, at) {
 		for &o in outs(p) {
 			if o.node == at {
-				return o.y, true
+				return reveal(p, o.frame, {o.x, o.y, o.w, o.h}).y, true
 			}
 		}
 	}

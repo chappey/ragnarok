@@ -213,9 +213,10 @@ options_draw :: proc "contextless" (c: ^ui.Context) {
 	}
 	line := ui.line_height(c)
 	size := [2]int{ui.columns(c, columns) + 5 * theme.PADDING, min(g_options.count, OPTIONS_IN_SIGHT) * line + 2 * theme.PADDING}
-	at := [2]int{g_view.x + int(o.x) - g_scroll.x, g_view.y + int(o.y + o.h) - g_scroll.y}
+	place := page.rect_of(g_page, o)
+	at := [2]int{g_view.x + int(place.x) - g_scroll.x, g_view.y + int(place.y + place.h) - g_scroll.y}
 	if at.y + size.y > g_view.y + g_view.h {
-		at.y = max(at.y - int(o.h) - size.y, g_view.y)
+		at.y = max(at.y - int(place.h) - size.y, g_view.y)
 	}
 	at.x = clamp(at.x, g_view.x, max(g_view.x + g_view.w - size.x, g_view.x))
 	g_options_area = {at.x, at.y, size.x, size.y}

@@ -35,9 +35,6 @@ wrap_of :: proc "contextless" (s: ^css.Style) -> (w: Wrap) {
 	w.keeps = white == .Pre || white == .Pre_Wrap || white == .Break_Spaces
 	w.breaks = s.word[.Overflow_Wrap] != .Normal || s.word[.Word_Break] == .Break_Word
 	w.all = s.word[.Word_Break] == .Break_All
-	if white == .Pre && (s.word[.Overflow_X] == .Auto || s.word[.Overflow_X] == .Scroll) {
-		w.wraps, w.breaks = true, true // it would scroll elsewhere
-	}
 	return
 }
 

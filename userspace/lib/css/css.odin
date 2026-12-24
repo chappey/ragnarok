@@ -14,8 +14,9 @@ Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
 Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
 Masking 1, for mask-image          https://www.w3.org/TR/css-masking-1/
+Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 
-The parts that pages made of text need. Left out: animations, transforms, shadows, filters, counters,
+The parts that pages made of text need. Left out: animations, shadows, filters, counters,
 columns, fonts from the network, @container, @scope, revert-layer, :has(), and whatever changes under the pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
 it counts.
 */
@@ -87,6 +88,7 @@ Others :: enum u8 {
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
+	Transform, Translate, Rotate, Scale, Transform_Origin,
 }
 
 // All of them in one row
@@ -158,6 +160,7 @@ Rare :: struct {
 	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
 	ground_size, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
+	transform, translate, rotate, scale, origin: Span, // see move.odin
 }
 
 rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {

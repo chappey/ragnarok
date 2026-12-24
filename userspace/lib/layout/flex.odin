@@ -29,7 +29,7 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 		bottom = flex_column(l, box, room_w, target, is_known, backwards)
 	}
 	b.baseline, b.last_line = -1, -1
-	b.h = known if is_known && !(scrolls(s) && bottom + upright(b.pad) > known) else bottom + upright(b.pad)
+	b.h = known if is_known else bottom + upright(b.pad)
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}

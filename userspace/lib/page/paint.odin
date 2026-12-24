@@ -29,68 +29,120 @@ FOCUS :: u32(0x3584E4) // our choice: around what has the keyboard
 // Draws the part of the page that begins at x and y into the clip of a surface.
 paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	area := to.clip
+	look(p, {f32(x), f32(y), f32(area.w), f32(area.h)})
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
-	top, bottom := f32(y), f32(y + area.h)
+	p.corner_count, p.in_group = 0, false
+	run_paint(p, to, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
+}
+
+/*
+Draws a part of the list. `from` is the place that is seen at `corner`, a pixel of the surface. `effect` is the
+innermost frame whose rounding or transform is already being taken care of.
+*/
+@(private)
+run_paint :: #force_no_inline proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]int, first, last: int, effect: u16, depth: int) {
 	mark := 0
-	for &o, i in outs(p) {
-		if o.y + o.h + 2 < top || o.y > bottom {
+	area := draw.Rect{corner.x, corner.y, to.clip.x + to.clip.w - corner.x, to.clip.y + to.clip.h - corner.y}
+	for i := first; i < last; {
+		o := &p.outs[i]
+		if below := effect_below(p, o.frame, effect); below != effect && depth < 8 {
+			end := i + 1
+			for end < last && effect_below(p, p.outs[end].frame, effect) == below {
+				end += 1
+			}
+			if p.frames[below].kind == .Moved {
+				group_paint(p, to, from, corner, i, end, below, depth + 1)
+			} else {
+				rounded_paint(p, to, from, corner, i, end, below, depth + 1)
+			}
+			i = end
 			continue
 		}
-		clip := p.clips[o.clip]
-		seen := draw.Rect{}
-		seen.x, seen.y = max(at_pixel(clip.x, x, area.x), area.x), max(at_pixel(clip.y, y, area.y), area.y)
-		seen.w = min(at_pixel(clip.x + clip.w, x, area.x), area.x + area.w) - seen.x
-		seen.h = min(at_pixel(clip.y + clip.h, y, area.y), area.y + area.h) - seen.y
-		if seen.w <= 0 || seen.h <= 0 {
-			continue
+		s := &p.seen[o.frame]
+		moved := o^
+		moved.x += s.shift.x
+		moved.y += s.shift.y
+		clip := pixels_of(s.clip, from, corner)
+		if seen := draw.intersect(draw.intersect(clip, to.clip), area); seen.w > 0 && seen.h > 0 {
+			out_paint(p, to, seen, from.x, from.y, area, &moved, i, &mark)
 		}
-		into := to
-		into.clip = seen
-		r: draw.Rect
-		r.x, r.y = at_pixel(o.x, x, area.x), at_pixel(o.y, y, area.y)
-		r.w, r.h = at_pixel(o.x + o.w, x, area.x) - r.x, at_pixel(o.y + o.h, y, area.y) - r.y
-		s := &p.styles[o.style]
-		switch o.kind {
-		case .Back:
-			if o.gap_w > 0 && o.gap_x > o.x { // twice, on both sides of the legend, whose own part has no border
-				thick := int(s.length[.Border_Top_Width].px) + 1
-				from, to_ := at_pixel(o.gap_x, x, area.x), at_pixel(o.gap_x + o.gap_w, x, area.x)
-				for part in ([3]draw.Rect{{r.x, r.y, from - r.x, thick}, {to_, r.y, r.x + r.w - to_, thick}, {r.x, r.y + thick, r.w, r.h - thick}}) {
-					back_paint(p, draw.clipped(into, part), r, s, o.ends)
-				}
-				continue
-			}
-			back_paint(p, into, r, s, o.ends)
-		case .Text:
-			for mark < p.mark_count && p.marks[mark].out < u32(i) {
-				mark += 1
-			}
-			for at := mark; at < p.mark_count && p.marks[at].out == u32(i); at += 1 {
-				m := p.marks[at]
-				from := f32(text_wide(&p.type, s, o.text[:m.from])) / 64
-				wide := f32(text_wide(&p.type, s, o.text[m.from:m.to])) / 64
-				left := at_pixel(o.x + from, x, area.x)
-				draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, x, area.x) - left, r.h}, m.color)
-			}
-			baseline := at_pixel(o.y + o.baseline, y, area.y)
-			color := s.color[.Color]
-			text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
-			if s.decoration != {} && color >> 24 > 40 {
-				thick := max(int(s.size / 14), 1)
-				if .Underline in s.decoration {
-					draw.fill(into, {r.x, baseline + max(int(s.size / 10), 1), r.w, thick}, color & 0xFFFFFF)
-				}
-				if .Through in s.decoration {
-					draw.fill(into, {r.x, baseline - int(s.size * 0.28), r.w, thick}, color & 0xFFFFFF)
-				}
-				if .Overline in s.decoration {
-					draw.fill(into, {r.x, r.y, r.w, thick}, color & 0xFFFFFF)
-				}
-			}
-		case .Picture: picture_paint(p, into, r, s, o.node)
-		case .Control: control_paint(p, into, r, s, o.node)
-		case .Marker: marker_paint(p, into, r, s, &o, x, area.x)
+		i += 1
+	}
+}
+
+// The outermost frame around a frame, below `effect`, that has an effect itself
+@(private)
+effect_below :: #force_inline proc "contextless" (p: ^Page, frame, effect: u16) -> u16 {
+	at := p.seen[frame].effect
+	for at != effect && at != 0 {
+		above := p.seen[p.frames[at].outer].effect
+		if above == effect || above == 0 {
+			break
 		}
+		at = above
+	}
+	return at if at != 0 else effect
+}
+
+@(private)
+pixels_of :: proc "contextless" (r: layout.Rect, from, corner: [2]int) -> (to: draw.Rect) {
+	to.x, to.y = at_pixel(r.x, from.x, corner.x), at_pixel(r.y, from.y, corner.y)
+	to.w, to.h = at_pixel(r.x + r.w, from.x, corner.x) - to.x, at_pixel(r.y + r.h, from.y, corner.y) - to.y
+	return
+}
+
+@(private)
+out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x, y: int, area: draw.Rect, o: ^layout.Out, i: int, mark: ^int) {
+	if top := f32(y + seen.y - area.y); o.y + o.h + 2 < top || o.y > top + f32(seen.h) {
+		return
+	}
+	into := to
+	into.clip = seen
+	r: draw.Rect
+	r.x, r.y = at_pixel(o.x, x, area.x), at_pixel(o.y, y, area.y)
+	r.w, r.h = at_pixel(o.x + o.w, x, area.x) - r.x, at_pixel(o.y + o.h, y, area.y) - r.y
+	s := &p.styles[o.style]
+	switch o.kind {
+	case .Back:
+		if o.gap_w > 0 && o.gap_x > o.x { // twice, on both sides of the legend, whose own part has no border
+			thick := int(s.length[.Border_Top_Width].px) + 1
+			from, to_ := at_pixel(o.gap_x, x, area.x), at_pixel(o.gap_x + o.gap_w, x, area.x)
+			for part in ([3]draw.Rect{{r.x, r.y, from - r.x, thick}, {to_, r.y, r.x + r.w - to_, thick}, {r.x, r.y + thick, r.w, r.h - thick}}) {
+				back_paint(p, draw.clipped(into, part), r, s, o.ends)
+			}
+			return
+		}
+		back_paint(p, into, r, s, o.ends)
+	case .Text:
+		for mark^ < p.mark_count && p.marks[mark^].out < u32(i) {
+			mark^ += 1
+		}
+		for at := mark^; at < p.mark_count && p.marks[at].out == u32(i); at += 1 {
+			m := p.marks[at]
+			from := f32(text_wide(&p.type, s, o.text[:m.from])) / 64
+			wide := f32(text_wide(&p.type, s, o.text[m.from:m.to])) / 64
+			left := at_pixel(o.x + from, x, area.x)
+			draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, x, area.x) - left, r.h}, m.color)
+		}
+		baseline := at_pixel(o.y + o.baseline, y, area.y)
+		color := s.color[.Color]
+		text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
+		if s.decoration != {} && color >> 24 > 40 {
+			thick := max(int(s.size / 14), 1)
+			if .Underline in s.decoration {
+				draw.fill(into, {r.x, baseline + max(int(s.size / 10), 1), r.w, thick}, color & 0xFFFFFF)
+			}
+			if .Through in s.decoration {
+				draw.fill(into, {r.x, baseline - int(s.size * 0.28), r.w, thick}, color & 0xFFFFFF)
+			}
+			if .Overline in s.decoration {
+				draw.fill(into, {r.x, r.y, r.w, thick}, color & 0xFFFFFF)
+			}
+		}
+	case .Picture: picture_paint(p, into, r, s, o.node)
+	case .Control: control_paint(p, into, r, s, o.node)
+	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
+	case .Bars: bars_paint(p, into, r, o.inner)
 	}
 }
 

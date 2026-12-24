@@ -459,6 +459,11 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Fill:              return &r.fill
 	case .Stroke:            return &r.stroke
 	case .Stroke_Width:      return &r.stroke_width
+	case .Transform:         return &r.transform
+	case .Translate:         return &r.translate
+	case .Rotate:            return &r.rotate
+	case .Scale:             return &r.scale
+	case .Transform_Origin:  return &r.origin
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -507,7 +512,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 		s.masked = from.masked
 		rare_put(c, s, p, rare_of(c, from).mask)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
-	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
+	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -564,7 +570,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		s.masked = d.span.count > 0
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
-	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
+	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
 		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span

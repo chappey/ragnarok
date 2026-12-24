@@ -110,7 +110,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		bottom = max(bottom, one.y1)
 	}
 	l.float_count = f.floats
-	b.h = known if is_known && !(scrolls(style(l, box)) && bottom + upright(b.pad) > known) else bottom + upright(b.pad)
+	b.h = known if is_known else bottom + upright(b.pad)
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
@@ -263,7 +263,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	top := f.at if f.committed else f.y + f.more + f.less
 	if is_known {
 		known = height_limit(l, box, known, height_around)
-		b.h = max(known, f.y + b.pad[.Bottom] - top) if scrolls(s) else known
+		b.h = known
 		f.y = top + b.h
 	} else if f.committed {
 		b.h = height_limit(l, box, f.y + b.pad[.Bottom] - top, height_around)
@@ -397,19 +397,27 @@ page_place :: proc "contextless" (l: ^Layout, box: u32) -> (x, y: f32) {
 	return
 }
 
+// The box that a positioned one is placed in, or 0 for the window. https://www.w3.org/TR/css-position-3/#def-cb
+@(private)
+holder_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+	is_fixed := style(l, box).word[.Position] == .Fixed
+	for holder := l.boxes[box].parent; holder != 0; holder = l.boxes[holder].parent {
+		if l.boxes[holder].kind == .Lines {
+			continue
+		}
+		s := style(l, holder)
+		if !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) {
+			return holder
+		}
+	}
+	return 0
+}
+
 @(private)
 waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	// https://www.w3.org/TR/css-position-3/#def-cb
-	holder := b.parent
-	for holder != 0 {
-		h := &l.boxes[holder]
-		if h.kind != .Lines && l.c.styles[h.style].word[.Position] != .Static && s.word[.Position] != .Fixed {
-			break
-		}
-		holder = h.parent
-	}
+	holder := holder_of(l, box)
 	area := Rect{0, 0, l.width, l.height}
 	if holder != 0 {
 		h := &l.boxes[holder]

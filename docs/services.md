@@ -961,7 +961,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
 - **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
-- **62.6 Left out:** Animations, transforms, shadows, gradients, filters, more than one picture behind a box, counters, `@container`, fonts from the network, and all that changes under the pointer.
+- **62.6 Left out:** Animations, shadows, gradients, filters, more than one picture behind a box, counters, `@container`, fonts from the network, and all that changes under the pointer.
 - **62.7 Rules in rules:** Each becomes a rule of its own, with `&` as an `:is()` of the selectors around it. *(Trade-off: declarations behind a nested rule need a copy of the selectors, which costs room in the tables, but matching stays as it was.)*
 - **62.8 `@supports` is honest:** It reads the value as if it counted, and says no if any part of it is not known here. So a site gives its simpler layout and not one that breaks.
 - **62.9 Layers of imports:** A sheet imported into a layer is read before the one that imports it, so an `@layer` statement in front of the `@import` does not change the order.
@@ -971,17 +971,20 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **63.1 What it does:** Turns a tree and its styles into a flat list of what to draw, from back to front, each with its place on the page. The same list serves drawing, finding what is under the mouse, selecting and searching. It asks its caller how wide a text is and how large a picture is.
 - **63.2 Modes:** Blocks whose margins collapse, floats, lines, tables, flex containers, grids, and positioned boxes, after CSS 2.2, Flexible Box Layout 1 and Grid Layout 1. A grid has at most 1000 tracks each way, and one inside another has tracks of its own, as `subgrid` is not known.
 - **63.3 All at once:** The whole page is laid out in one go, each time. *(Trade-off: a picture that arrives without a known size costs a new layout of all, some milliseconds for a page of 10,000 pixels; there is nothing to keep in step.)*
-- **63.4 Nothing scrolls inside:** A box that would have its own scroll bar is shown in full, and text that would run out of it to the right is broken. Fixed boxes move with the page, and sticky ones stay where they are.
+- **63.4 Frames:** What scrolls inside of its box, stays in the window or in sight, or is transformed, is laid out as if it did not. Each piece of the list names a frame, which says what happens to it, and a frame can be in another. So scrolling never needs a new layout.
 - **63.5 Limits:** 140 boxes one within the other. What is deeper stands right in the last one, so its text is still there. Sizes of all tables are the caller's, and `cut` says if one was full.
 - **63.6 Left out:** Columns, text from right to left, justified text, and hyphens at the ends of lines.
+- **63.7 Order:** In each stacking context of CSS 2.2: what has a negative `z-index`, all in the flow, floats, and the positioned boxes. *(Trade-off: floats come after the text and not before it, which only shows where a margin pulls one over the other.)*
 
 ## 64 Pages as a whole: `userspace/lib/page`
 
 - **64.1 What it does:** Puts `lib:html`, `lib:css` and `lib:layout` together with fonts, and draws a part of a page onto a surface. It also says what is under the mouse, which link that belongs to, and where a letter of the page is, for selecting and searching.
-- **64.2 Memory:** One region of its caller's holds everything of one page. *(Trade-off: about 56 MiB, all of it taken when the program starts.)*
+- **64.2 Memory:** One region of its caller's holds everything of one page. *(Trade-off: about 60 MiB, all of it taken when the program starts.)*
 - **64.3 Questions:** Pictures, what controls hold, and which one has the focus are asked of the caller while the page is laid out and drawn. The library never waits for anything.
 - **64.4 Fonts:** Liberation Sans, Liberation Serif and JetBrains Mono stand in for all others. Bold and slanted letters are made from the upright ones. Signs from the private areas of Unicode, which only a font of the page could show, are not drawn.
 - **64.5 Drawings in a page:** The text of an `<svg>` is written anew for `lib:svg`, with what the sheets of the page say about its parts, and with those parts of other drawings that it uses. *(Trade-off: a second reading, but only one reader of SVG.)*
+- **64.6 Scrolling:** The library keeps how far each box is scrolled, for up to 64 of them, until another page is loaded. The wheel moves the innermost box that still can, and with `Shift` it moves across. The keys move the page, or the largest box if the page itself does not scroll. *(Trade-off: the thin bars at the edges only show the place, and cannot be dragged.)*
+- **64.7 Turned and scaled:** Such a part is drawn aside, on black and on white to know what shows through, and then put in its place. *(Trade-off: at most 256 Ki pixels, and none within another; what is larger is only moved to where its middle belongs.)*
 
 ## 65 Web Browser: `userspace/programs/browse`
 

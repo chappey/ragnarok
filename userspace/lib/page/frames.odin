@@ -1,0 +1,276 @@
+package page
+
+import "lib:css"
+import "lib:layout"
+
+/*
+Where the frames of lib:layout are when the page is scrolled to some place. All on the page has the coordinates of the
+layout; here those get to where it is seen. What is only shifted needs just that; what is scaled or turned has a space
+of its own, that of the frame which does it, and is drawn aside first: see paint.odin.
+
+https://www.w3.org/TR/css-position-3/#stickypos-insets https://www.w3.org/TR/css-overflow-3/#scrolling
+https://www.w3.org/TR/css-transforms-1/#transform-rendering
+*/
+
+SCROLLS_MOST :: 64 // our choice: boxes that were scrolled and keep their place
+
+Scroll :: struct {
+	node: Id,
+	at:   [2]f32,
+}
+
+Seen :: struct {
+	shift:  [2]f32, // from the layout to the space that it is in
+	clip:   layout.Rect, // in that space
+	space:  u16, // the frame that made it, or 0 for the page
+	effect: u16, // the innermost frame, itself or around it, that is not only shift and clip
+	view:   layout.Rect, // Scroll: what is seen of it, before the clips around it. In the space
+}
+
+FAR :: layout.Rect{-1e7, -1e7, 2e7, 2e7}
+
+@(private)
+cut :: proc "contextless" (a, b: layout.Rect) -> layout.Rect {
+	x, y := max(a.x, b.x), max(a.y, b.y)
+	return {x, y, max(min(a.x + a.w, b.x + b.w) - x, 0), max(min(a.y + a.h, b.y + b.h) - y, 0)}
+}
+
+@(private)
+shifted :: #force_inline proc "contextless" (r: layout.Rect, by: [2]f32) -> layout.Rect {
+	return {r.x + by.x, r.y + by.y, r.w, r.h}
+}
+
+// Says which part of the page is in the window, and finds out where everything is then.
+look :: proc "contextless" (p: ^Page, view: layout.Rect) {
+	p.view = view
+	p.seen[0] = {clip = FAR, view = view}
+	for i in 1 ..< max(p.l.frame_count, 1) {
+		f, s := &p.frames[i], &p.seen[i]
+		s^ = p.seen[f.outer]
+		switch f.kind {
+		case .Cut:
+			s.clip = cut(s.clip, shifted(f.rect, s.shift))
+			if is_rounded(&p.styles[f.style]) {
+				s.effect = u16(i)
+			}
+		case .Scroll:
+			s.view = shifted(f.rect, s.shift)
+			s.clip = cut(s.clip, s.view)
+			if is_rounded(&p.styles[f.style]) {
+				s.effect = u16(i)
+			}
+			if one := scroll_of(p, f.node, false); one != nil {
+				one.at = {clamp(one.at.x, 0, max(f.all_w - f.w, 0)), clamp(one.at.y, 0, max(f.all_h - f.h, 0))}
+				s.shift -= one.at
+			}
+		case .Fixed: s^ = {shift = {view.x, view.y}, clip = view, view = view}
+		case .Sticky: s.shift += sticky_shift(p, f, s)
+		case .Moved:
+			if f.m[0] == 1 && f.m[1] == 0 && f.m[2] == 0 && f.m[3] == 1 {
+				s.shift += {f.m[4], f.m[5]}
+			} else {
+				s^ = {clip = FAR, space = u16(i), effect = u16(i), view = FAR}
+			}
+		}
+	}
+}
+
+@(private)
+sticky_shift :: proc "contextless" (p: ^Page, f: ^layout.Frame, s: ^Seen) -> (by: [2]f32) {
+	style := &p.styles[f.style]
+	at, all := [2]f32{f.x, f.y} + s.shift, [2]f32{f.w, f.h}
+	from := [2]f32{f.limit.x, f.limit.y} + s.shift
+	to := from + {f.limit.w, f.limit.h}
+	view, size := [2]f32{s.view.x, s.view.y}, [2]f32{s.view.w, s.view.h}
+	if s.space != 0 && s.view == FAR {
+		return
+	}
+	near := [2]css.Len{style.length[.Left], style.length[.Top]}
+	far := [2]css.Len{style.length[.Right], style.length[.Bottom]}
+	for i in 0 ..< 2 {
+		if v := far[i]; v.kind == .Length {
+			most := view[i] + size[i] - v.px - f32(v.part) * size[i] / 10000 - all[i]
+			by[i] = max(min(most - at[i], 0), min(from[i] - at[i], 0))
+		}
+		if v := near[i]; v.kind == .Length {
+			least := view[i] + v.px + f32(v.part) * size[i] / 10000
+			if least > at[i] + by[i] {
+				by[i] = min(least - at[i], max(to[i] - all[i] - at[i], 0))
+			}
+		}
+	}
+	return
+}
+
+@(private)
+scroll_of :: proc "contextless" (p: ^Page, node: Id, make: bool) -> ^Scroll {
+	if node == 0 {
+		return nil
+	}
+	free: ^Scroll
+	for &one in p.scrolls {
+		if one.node == node {
+			return &one
+		}
+		if free == nil && (one.node == 0 || one.at == {}) {
+			free = &one
+		}
+	}
+	if make && free != nil {
+		free^ = {node = node}
+		return free
+	}
+	return nil
+}
+
+// The transform out of the space that a frame makes, into the one around it
+@(private)
+out_of_space :: proc "contextless" (p: ^Page, space: u16) -> css.Matrix {
+	f := &p.frames[space]
+	by := p.seen[f.outer].shift
+	return css.matrix_join(f.m, {1, 0, 0, 1, by.x, by.y})
+}
+
+@(private)
+matrix_back :: proc "contextless" (m: css.Matrix) -> (back: css.Matrix, ok: bool) {
+	d := m[0] * m[3] - m[1] * m[2]
+	if abs(d) < 1e-9 {
+		return
+	}
+	back = {m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, 0, 0}
+	back[4] = -(back[0] * m[4] + back[2] * m[5])
+	back[5] = -(back[1] * m[4] + back[3] * m[5])
+	return back, true
+}
+
+@(private)
+through :: #force_inline proc "contextless" (m: css.Matrix, at: [2]f32) -> [2]f32 {
+	return {m[0] * at.x + m[2] * at.y + m[4], m[1] * at.x + m[3] * at.y + m[5]}
+}
+
+// Where a point of the page is in the coordinates of what has that frame. Not ok if that is cut off there.
+local :: proc "contextless" (p: ^Page, frame: u16, at: [2]f32) -> (where_: [2]f32, ok: bool) {
+	chain: [16]u16 // spaces in spaces; what is deeper cannot be reached
+	count := 0
+	for space := p.seen[frame].space; space != 0; space = p.seen[p.frames[space].outer].space {
+		if count == len(chain) {
+			return
+		}
+		chain[count] = space
+		count += 1
+	}
+	inside :: #force_inline proc "contextless" (r: layout.Rect, at: [2]f32) -> bool {
+		return at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h
+	}
+	at := at
+	for i := count - 1; i >= 0; i -= 1 {
+		if !inside(p.seen[p.frames[chain[i]].outer].clip, at) {
+			return
+		}
+		at = through(matrix_back(out_of_space(p, chain[i])) or_return, at)
+	}
+	s := &p.seen[frame]
+	return at - s.shift, inside(s.clip, at)
+}
+
+// Where something in a frame is on the page
+place_in :: proc "contextless" (p: ^Page, frame: u16, r: layout.Rect) -> layout.Rect {
+	at := shifted(r, p.seen[frame].shift)
+	for space := p.seen[frame].space; space != 0; space = p.seen[p.frames[space].outer].space {
+		at = layout.rect_moved(out_of_space(p, space), at)
+	}
+	return at
+}
+
+rect_of :: proc "contextless" (p: ^Page, o: ^layout.Out) -> layout.Rect {
+	return place_in(p, o.frame, {o.x, o.y, o.w, o.h})
+}
+
+// Whether it stays where it is when the page is scrolled
+is_fixed :: proc "contextless" (p: ^Page, o: ^layout.Out) -> bool {
+	for at := o.frame; at != 0; at = p.frames[at].outer {
+		if p.frames[at].kind == .Fixed || p.frames[at].kind == .Sticky {
+			return true
+		}
+	}
+	return false
+}
+
+// -- Scrolling --
+
+// Whether a box can be moved in a direction by the user. https://www.w3.org/TR/css-overflow-3/#valdef-overflow-hidden
+@(private)
+scrolls_so :: proc "contextless" (p: ^Page, f: ^layout.Frame, axis: int) -> bool {
+	if f.kind != .Scroll {
+		return false
+	}
+	word := p.styles[f.style].word[.Overflow_X if axis == 0 else .Overflow_Y]
+	return word != .Hidden && word != .Clip && (f.all_w > f.w + 1 if axis == 0 else f.all_h > f.h + 1)
+}
+
+@(private)
+scroll_by :: proc "contextless" (p: ^Page, frame: u16, by: [2]f32) -> bool {
+	f := &p.frames[frame]
+	one := scroll_of(p, f.node, true)
+	if one == nil {
+		return false
+	}
+	was := one.at
+	one.at = {clamp(one.at.x + by.x, 0, max(f.all_w - f.w, 0)), clamp(one.at.y + by.y, 0, max(f.all_h - f.h, 0))}
+	if one.at == was {
+		return false
+	}
+	look(p, p.view)
+	return true
+}
+
+// Scrolls the innermost box at a place of the page that still can, by the wheel. False if it is for the page.
+scroll_at :: proc "contextless" (p: ^Page, x, y: f32, by: [2]f32) -> bool {
+	out := out_at(p, x, y) or_return
+	axis := 0 if by.x != 0 else 1
+	for at := p.outs[out].frame; at != 0; at = p.frames[at].outer {
+		if scrolls_so(p, &p.frames[at], axis) && scroll_by(p, at, by) {
+			return true
+		}
+	}
+	return false
+}
+
+// The largest box in sight that can be scrolled down, for the keyboard if the page itself cannot. 0: there is none
+scroll_main :: proc "contextless" (p: ^Page) -> (frame: u16) {
+	best := p.view.w * p.view.h / 4 // our choice: a smaller one is not what one reads
+	for i in 1 ..< max(p.l.frame_count, 1) {
+		if scrolls_so(p, &p.frames[i], 1) {
+			if r := cut(p.seen[i].clip, p.view); p.seen[i].space == 0 && r.w * r.h > best {
+				best, frame = r.w * r.h, u16(i)
+			}
+		}
+	}
+	return
+}
+
+scroll_frame :: proc "contextless" (p: ^Page, frame: u16, by: [2]f32) -> bool {
+	return scroll_by(p, frame, by)
+}
+
+// Scrolls all boxes around something so that they show it, and says where it is on the page then.
+reveal :: proc "contextless" (p: ^Page, frame: u16, r: layout.Rect) -> layout.Rect {
+	for at := frame; at != 0; at = p.frames[at].outer {
+		f := &p.frames[at]
+		if f.kind != .Scroll || p.seen[at].space != 0 {
+			continue
+		}
+		in_page, view := place_in(p, frame, r), p.seen[at].view
+		by: [2]f32
+		if in_page.y < view.y || in_page.y + in_page.h > view.y + view.h {
+			by.y = in_page.y - view.y - view.h / 3
+		}
+		if in_page.x < view.x || in_page.x + in_page.w > view.x + view.w {
+			by.x = in_page.x - view.x - view.w / 3
+		}
+		if by != {} {
+			scroll_by(p, at, by)
+		}
+	}
+	return place_in(p, frame, r)
+}

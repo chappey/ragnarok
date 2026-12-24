@@ -644,7 +644,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		k.y = b.pad[.Top] + area_y + k.margin[.Top] + y
 		baseline_take(b, k)
 	}
-	b.h = known if is_known && !(scrolls(s) && bottom + upright(b.pad) > known) else bottom + upright(b.pad)
+	b.h = known if is_known else bottom + upright(b.pad)
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}

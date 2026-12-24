@@ -351,8 +351,10 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 // Asks for the pictures that come into sight next.
 pictures_ahead :: proc "contextless" (top, bottom: int) {
 	for &o in page.outs(g_page) {
-		if o.kind == .Picture && int(o.y + o.h) >= top && int(o.y) <= bottom {
-			picture_find(o.node, "", 0, true)
+		if o.kind == .Picture {
+			if r := page.rect_of(g_page, &o); int(r.y + r.h) >= top && int(r.y) <= bottom {
+				picture_find(o.node, "", 0, true)
+			}
 		}
 	}
 }

@@ -250,9 +250,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			if app.control_held() {
 				zoom_set(g_zoom + 10 * int(event.y))
 			} else if app.shift_held() {
-				scroll_to(g_scroll - {int(event.y) * LINE_PIXELS, 0})
+				wheel(-int(event.y) * LINE_PIXELS, 0)
 			} else {
-				scroll_to(g_scroll - {0, int(event.y) * LINE_PIXELS})
+				wheel(0, -int(event.y) * LINE_PIXELS)
 			}
 			return
 		}
@@ -377,15 +377,15 @@ key_take :: proc "contextless" (key: keys.Key) {
 page_key :: proc "contextless" (key: keys.Key) {
 	step := max(g_view.h - LINE_PIXELS, LINE_PIXELS)
 	switch key {
-	case 'j', keys.DOWN:                        scroll_to(g_scroll + {0, LINE_PIXELS})
-	case 'k', keys.UP:                          scroll_to(g_scroll - {0, LINE_PIXELS})
+	case 'j', keys.DOWN:                        scroll_down(LINE_PIXELS)
+	case 'k', keys.UP:                          scroll_down(-LINE_PIXELS)
 	case 'l', keys.RIGHT:                       scroll_to(g_scroll + {LINE_PIXELS, 0})
 	case 'h', keys.LEFT:                        scroll_to(g_scroll - {LINE_PIXELS, 0})
-	case ' ':                                   scroll_to(g_scroll + {0, -step if app.shift_held() else step})
-	case keys.PAGE_DOWN:                        scroll_to(g_scroll + {0, step})
-	case keys.PAGE_UP:                          scroll_to(g_scroll - {0, step})
-	case 'g', keys.HOME:                        scroll_to({g_scroll.x, 0})
-	case 'G', keys.END:                         scroll_to({g_scroll.x, int(g_page.l.page_height)})
+	case ' ':                                   scroll_down(-step if app.shift_held() else step)
+	case keys.PAGE_DOWN:                        scroll_down(step)
+	case keys.PAGE_UP:                          scroll_down(-step)
+	case 'g', keys.HOME:                        scroll_down(-1e8)
+	case 'G', keys.END:                         scroll_down(1e8)
 	case keys.ALT | keys.LEFT, keys.BACKSPACE:  history_go(-1)
 	case keys.ALT | keys.RIGHT:                 history_go(1)
 	case 'r', keys.CONTROL | 'r':               reload()
@@ -424,6 +424,29 @@ page_key :: proc "contextless" (key: keys.Key) {
 			parts_stop()
 		}
 	}
+}
+
+// Down or up in the page, or, if that is no longer than the window, in the box that is the page to its reader.
+@(private = "file")
+scroll_down :: proc "contextless" (by: int) {
+	if int(g_page.l.page_height) <= g_view.h {
+		if frame := page.scroll_main(g_page); frame != 0 {
+			page.scroll_frame(g_page, frame, {0, f32(by)})
+			g_view_due = true
+			return
+		}
+	}
+	scroll_to(g_scroll + {0, by})
+}
+
+@(private = "file")
+wheel :: proc "contextless" (across, down: int) {
+	x, y := on_page(g_ui.pointer)
+	if page.scroll_at(g_page, x, y, {f32(across), f32(down)}) {
+		g_view_due = true
+		return
+	}
+	scroll_to(g_scroll + {across, down})
 }
 
 // -- The mouse on the page --

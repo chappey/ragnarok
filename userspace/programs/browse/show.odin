@@ -206,8 +206,8 @@ anchor_take :: proc "contextless" () -> (a: Anchor) {
 		} else {
 			a.number += 1
 		}
-		if int(o.y) >= g_scroll.y {
-			a.above = int(o.y) - g_scroll.y
+		if y := int(page.rect_of(g_page, &o).y); y >= g_scroll.y && !page.is_fixed(g_page, &o) {
+			a.above = y - g_scroll.y
 			return
 		}
 	}
@@ -223,7 +223,7 @@ anchor_put :: proc "contextless" (a: Anchor) {
 	for &o in page.outs(g_page) {
 		if o.kind == .Text && o.node == a.node {
 			if number == a.number {
-				g_scroll.y = int(o.y) - a.above
+				g_scroll.y = int(page.rect_of(g_page, &o).y) - a.above
 				return
 			}
 			number += 1
@@ -270,7 +270,9 @@ fragment_go :: proc "contextless" () {
 }
 
 // Brings a part of the page into sight.
-reveal :: proc "contextless" (y, h: int) {
+reveal :: proc "contextless" (o: ^layout.Out) {
+	r := page.reveal(g_page, o.frame, {o.x, o.y, o.w, o.h})
+	y, h := int(r.y), int(r.h)
 	if y < g_scroll.y || y + h > g_scroll.y + g_view.h {
 		scroll_to({g_scroll.x, y - g_view.h / 3})
 	}
@@ -278,7 +280,7 @@ reveal :: proc "contextless" (y, h: int) {
 
 focus_reveal :: proc "contextless" () {
 	if o := out_of(g_page.focus); o != nil {
-		reveal(int(o.y), int(o.h))
+		reveal(o)
 	}
 	g_view_due = true
 }
@@ -447,7 +449,7 @@ find_go :: proc "contextless" (by: int, from_here := false) {
 	if from_here || g_found_at == 0 {
 		to = 1
 		for f in g_found[:g_found_count] {
-			if int(g_page.outs[f.out].y) >= g_scroll.y {
+			if int(page.rect_of(g_page, &g_page.outs[f.out]).y) >= g_scroll.y {
 				to = int(f.number)
 				break
 			}
@@ -457,7 +459,7 @@ find_go :: proc "contextless" (by: int, from_here := false) {
 	for f in g_found[:g_found_count] {
 		if int(f.number) == to {
 			o := &g_page.outs[f.out]
-			reveal(int(o.y), int(o.h))
+			reveal(o)
 			break
 		}
 	}
@@ -522,7 +524,10 @@ marks_make :: proc "contextless" () {
 	from, to := selection_ordered()
 	found := 0
 	for &o, i in page.outs(p) {
-		if o.kind != .Text || int(o.y + o.h) < g_scroll.y || int(o.y) > g_scroll.y + g_view.h {
+		if o.kind != .Text {
+			continue
+		}
+		if r := page.rect_of(p, &o); int(r.y + r.h) < g_scroll.y || int(r.y) > g_scroll.y + g_view.h {
 			continue
 		}
 		if g_has_selection && i >= from.out && i <= to.out && p.mark_count < page.MARKS_MOST {

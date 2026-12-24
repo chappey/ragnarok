@@ -520,6 +520,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if grid_is(property, short) {
 		return grid_read(c, property, short, from, to, s)
 	}
+	if short == .None && property >= of_other(.Transform) && property <= of_other(.Transform_Origin) {
+		return move_read(c, property, from, to)
+	}
 	if ground_is(property, short) {
 		return ground_read(c, property, short, from, to)
 	}
@@ -712,7 +715,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
-	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
+	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
