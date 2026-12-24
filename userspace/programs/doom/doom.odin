@@ -159,10 +159,11 @@ doom_draw :: proc "contextless" (canvas: draw.Surface) {
 	if game.is_paused() {
 		lump_draw(screen, (WIDTH - lump_width("M_PAUSE")) / 2, 4, "M_PAUSE")
 	}
-	screen_show(screen, palette_now(), canvas)
+	light := screen_light(screen, palette_now())
 	if shows_map {
-		map_draw(canvas)
+		map_draw(light)
 	}
+	light_show(canvas)
 }
 
 // The words that everybody knew

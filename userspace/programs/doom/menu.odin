@@ -29,6 +29,9 @@ g_note: string
 g_mouse_speed: int = 6 // of 15
 
 @(private="file")
+g_stick_rests: bool // it has been in the middle since it last counted
+
+@(private="file")
 Item :: struct {
 	lump, text: string, // the text is for a WAD that has no such lump
 }
@@ -45,6 +48,9 @@ g_options := []Item{{"M_SFXVOL", "Sound"}, {"M_MUSVOL", "Music"}, {"M_MSENS", "M
 ROW_HEIGHT :: 16
 
 menu_open :: proc "contextless" (page: Page) {
+	if g_page == .Closed {
+		g_stick_rests = false // the player may still be walking with it
+	}
 	g_page, g_row = page, 0
 	#partial switch page {
 	case .Closed, .Note:
@@ -78,7 +84,26 @@ row_count :: proc "contextless" () -> int {
 	return 0
 }
 
+// The left stick as four keys: one press each time that it is pushed.
+@(private="file")
+stick_push :: proc "contextless" () -> (push: [2]int) {
+	stick := game.stick(.Left)
+	far := max(abs(stick.x), abs(stick.y))
+	if far < 0.3 { // our choice, as is what follows
+		g_stick_rests = true
+	} else if far > 0.6 && g_stick_rests {
+		g_stick_rests = false
+		if abs(stick.x) > abs(stick.y) {
+			push.x = 1 if stick.x > 0 else -1
+		} else {
+			push.y = 1 if stick.y > 0 else -1
+		}
+	}
+	return
+}
+
 menu_tick :: proc "contextless" () {
+	push := stick_push()
 	yes := game.was_pressed(.Enter) || game.was_pressed(.Space) || game.was_pressed(game.Pad.South)
 	if game.was_pressed(game.Pad.Start) {
 		menu_open(.Closed)
@@ -108,18 +133,18 @@ menu_tick :: proc "contextless" () {
 	}
 	count := max(row_count(), 1)
 	was := g_row
-	if game.was_pressed(.Down) || game.was_pressed(game.Pad.Pad_Down) {
+	if game.was_pressed(.Down) || game.was_pressed(game.Pad.Pad_Down) || push.y > 0 {
 		g_row = (g_row + 1) % count
 	}
-	if game.was_pressed(.Up) || game.was_pressed(game.Pad.Pad_Up) {
+	if game.was_pressed(.Up) || game.was_pressed(game.Pad.Pad_Up) || push.y < 0 {
 		g_row = (g_row + count - 1) % count
 	}
 	if g_row != was {
 		sound_everywhere(.PSTOP)
 	}
 	if g_page == .Options && g_row < 3 {
-		by := int(game.was_pressed(game.Key.Right) || game.was_pressed(game.Pad.Pad_Right)) -
-		      int(game.was_pressed(game.Key.Left) || game.was_pressed(game.Pad.Pad_Left))
+		by := int(game.was_pressed(game.Key.Right) || game.was_pressed(game.Pad.Pad_Right) || push.x > 0) -
+		      int(game.was_pressed(game.Key.Left) || game.was_pressed(game.Pad.Pad_Left) || push.x < 0)
 		if by != 0 {
 			setting := [?]^int{&g_noise_volume, &g_music_volume, &g_mouse_speed}[g_row]
 			setting^ = clamp(setting^ + by, 0, 15)
