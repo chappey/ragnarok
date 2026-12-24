@@ -200,7 +200,7 @@ ask :: proc "contextless" (c: ^Connection) {
 	ok: bool
 	c.from, ok = url.parse(address)
 	if !ok {
-		failed(c, "That is no address of a page")
+		failed(c, "Invalid URL")
 		return
 	}
 	page, _ := url.parse(page_address())

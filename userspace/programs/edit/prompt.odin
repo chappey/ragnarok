@@ -211,7 +211,7 @@ prompt_take :: proc "contextless" () {
 line_go :: proc "contextless" (text: string) {
 	line, ok := fmt.parse_u64(text)
 	if !ok {
-		status_set("That is no number, and no command")
+		status_set("Unknown command")
 		return
 	}
 	jump_note()

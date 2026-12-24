@@ -281,7 +281,7 @@ menu_draw :: proc "contextless" () -> bool {
 	}
 	ui.label(c, head, titles[g_menu], theme.ACCENT)
 	if g_menu == .Notes && g_told_count == 0 {
-		ui.label(c, area, "Nobody has said anything", theme.MUTED_HI)
+		ui.label(c, area, "No notifications", theme.MUTED_HI)
 	}
 	if g_menu == .Clipboard && g_clip_count == 0 {
 		ui.label(c, area, "Nothing was copied yet", theme.MUTED_HI)

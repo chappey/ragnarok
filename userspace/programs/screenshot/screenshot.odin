@@ -66,7 +66,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	good := image.png_end(&g_encoder)
 	if g_pipe.pipe != nil {
 		if !good {
-			ipc.exit("Nobody wants the picture")
+			ipc.exit("No screenshot was requested")
 		}
 		ipc.pipe_end(&g_pipe, last = true)
 		ipc.exit()

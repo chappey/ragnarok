@@ -51,7 +51,7 @@ playlist_read :: proc "contextless" (name: string) {
 		return
 	}
 	if f.channel.is_directory || f.channel.size > PLAYLIST_BYTES {
-		g_message = "That is no playlist, or one with more than 256 KiB"
+		g_message = "Not a playlist, or larger than 256 KiB"
 		return
 	}
 	count, error := ipc.fs_load(f, text[:f.channel.size])

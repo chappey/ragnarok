@@ -254,7 +254,7 @@ card_paint :: proc "contextless" () -> (opens: bool) {
 		if l.count == 0 {
 			ui.label(c, field, "Passphrase", theme.MUTED)
 		}
-		text = "That was not it" if l.wrong else "Caps Lock is on" if g_typing.caps_lock else "Enter opens it"
+		text = "Wrong passphrase" if l.wrong else "Caps Lock is on" if g_typing.caps_lock else "Enter opens it"
 	}
 	draw.rounded_rect(c.surface, button, theme.RADIUS, theme.ACCENT)
 	opens = ui.clicked(c, button)

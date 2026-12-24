@@ -253,8 +253,8 @@ Key_Error :: enum u8 {
 key_error_text :: proc "contextless" (error: Key_Error) -> string {
 	switch error {
 	case .None:
-	case .Not_A_Key:  return "That is no private key of OpenSSH"
-	case .Locked:     return "That key has a passphrase, which cannot be read here"
+	case .Not_A_Key:  return "Not an OpenSSH private key"
+	case .Locked:     return "The key has a passphrase, which is not supported"
 	case .Other_Kind: return "Only Ed25519 keys can be used"
 	}
 	return ""
