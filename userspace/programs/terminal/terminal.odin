@@ -70,6 +70,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		prompt()
 		line.begin(&g_line)
 		result := line_read()
+		if result == .End {
+			if g_pending_count > 0 {
+				g_pending_count = 0
+				out_color(.Plain)
+				out_puts("\n")
+				continue
+			}
+			ipc.exit()
+		}
 		out_color(.Plain)
 		out_puts("\n" if result == .Done else "^C\n")
 		if result == .Cancelled {
@@ -137,8 +146,11 @@ line_read :: proc "contextless" () -> line.Result {
 		if key == '\t' {
 			complete()
 		}
+		if result == .End && g_pending_count == 0 && ipc.g_window == nil {
+			continue
+		}
 		line.draw(&g_line, out_putc)
-		if result == .Done || result == .Cancelled {
+		if result == .Done || result == .Cancelled || result == .End {
 			return result
 		}
 	}

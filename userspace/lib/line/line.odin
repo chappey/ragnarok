@@ -16,6 +16,7 @@ Result :: enum u8 {
 	Done, // text is complete
 	Cancelled,
 	Clear, // asks for an empty screen
+	End, // Ctrl+D on an empty line
 }
 
 Text :: struct {
@@ -95,7 +96,14 @@ edit :: proc "contextless" (e: ^Editor, key: keys.Key) -> Result {
 		if e.at > 0 {
 			remove(e, e.at - 1, e.at)
 		}
-	case keys.DELETE, keys.CONTROL | 'd':
+	case keys.DELETE:
+		if e.at < e.count {
+			remove(e, e.at, e.at + 1)
+		}
+	case keys.CONTROL | 'd':
+		if e.count == 0 {
+			return .End
+		}
 		if e.at < e.count {
 			remove(e, e.at, e.at + 1)
 		}
