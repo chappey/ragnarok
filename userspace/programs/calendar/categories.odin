@@ -3,7 +3,7 @@ package calendar
 /*
 Categories are words like `#work` in the titles, as in notes, so the file needs no list of them and older ones have
 the same meaning as before. A name has its color from its letters, so that stays when other events come and go; only
-if two would have the same one, the later name takes the next that is free. Services 41.12
+if two would have the same one, the later name takes the next that is free. Services 41.1
 */
 
 CATEGORIES_MOST      :: 32 // our choice. Events of others have none
