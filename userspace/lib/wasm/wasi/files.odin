@@ -630,6 +630,8 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 		node_keep(w, n) or_return
 	}
 	is_folder := path_look(w, &from) or_return
+	c := w.folders[from.folder].files.channel
+	size, modified := c.size, c.modified
 	if !is_folder && (from.slashed || to.slashed) {
 		return .Notdir
 	}
@@ -652,6 +654,9 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 			if other != is_folder {
 				return .Isdir if other else .Notdir
 			}
+			if c.size == size && c.modified == modified && !(is_ascii(path_text(&from)) && is_ascii(path_text(&to))) {
+				return .Exist // it may be the same one: only the volume knows the case of letters outside ASCII
+			}
 			disk_call(w, to.folder, .Remove, path_text(&to)) or_return
 		} else if error != .Noent {
 			return error
@@ -669,6 +674,16 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 		}
 	}
 	return .Success
+}
+
+@(private)
+is_ascii :: proc "contextless" (text: string) -> bool {
+	for i in 0 ..< len(text) {
+		if text[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // What is open keeps being that file or folder, also if a folder around it has another name now.
