@@ -36,6 +36,7 @@ is_changed :: proc "contextless" () -> bool {
 }
 
 turn :: proc "contextless" (times: int) {
+	drawing_fix()
 	if g_picture.pixels != nil {
 		for _ in 0 ..< times {
 			image.shape_turn(&g_shape)
@@ -45,6 +46,7 @@ turn :: proc "contextless" (times: int) {
 }
 
 mirror :: proc "contextless" (across: bool) {
+	drawing_fix()
 	if g_picture.pixels != nil {
 		image.shape_flip(&g_shape, across)
 		g_cut = {}
@@ -52,6 +54,7 @@ mirror :: proc "contextless" (across: bool) {
 }
 
 cut_begin :: proc "contextless" () {
+	drawing_fix()
 	g_cutting, g_cut = g_picture.pixels != nil, {}
 }
 
@@ -101,6 +104,7 @@ cut_draw :: proc "contextless" () {
 
 // What is shown goes to the clipboard, as it was cut, turned and mirrored.
 picture_copy :: proc "contextless" () {
+	drawing_fix()
 	if g_picture.pixels == nil {
 		return
 	}
@@ -155,6 +159,7 @@ copy_save :: proc "contextless" () {
 		note_set(true, "Not saved: this was opened only to read")
 		return
 	}
+	drawing_fix()
 	name := name_now()
 	stem := len(name)
 	for i in 0 ..< len(name) {
