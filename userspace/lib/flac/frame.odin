@@ -230,17 +230,47 @@ predicted_read :: proc "contextless" (f: ^Input, samples: []i64, depth: uint, or
 		copy(factors[:], fixed[order][:])
 	}
 	residual_read(f, samples, order) or_return
-	wrong := false
+	if !linear && order == 0 {
+		return samples_sum(0, samples, &factors, order, shift, depth)
+	}
+	switch order { // with a number that is known, there is no loop for the sum. Few encoders go above 12
+	case 1:  return samples_sum(1, samples, &factors, order, shift, depth)
+	case 2:  return samples_sum(2, samples, &factors, order, shift, depth)
+	case 3:  return samples_sum(3, samples, &factors, order, shift, depth)
+	case 4:  return samples_sum(4, samples, &factors, order, shift, depth)
+	case 5:  return samples_sum(5, samples, &factors, order, shift, depth)
+	case 6:  return samples_sum(6, samples, &factors, order, shift, depth)
+	case 7:  return samples_sum(7, samples, &factors, order, shift, depth)
+	case 8:  return samples_sum(8, samples, &factors, order, shift, depth)
+	case 9:  return samples_sum(9, samples, &factors, order, shift, depth)
+	case 10: return samples_sum(10, samples, &factors, order, shift, depth)
+	case 11: return samples_sum(11, samples, &factors, order, shift, depth)
+	case 12: return samples_sum(12, samples, &factors, order, shift, depth)
+	}
+	return samples_sum(-1, samples, &factors, order, shift, depth)
+}
+
+// Adds to each sample what those before it promise. ORDER is `order`, or -1. False if any is out of range.
+@(private)
+samples_sum :: proc "contextless" ($ORDER: int, samples: []i64, factors: ^[32]i64, order: int, shift, depth: uint) -> bool {
+	all := raw_data(samples)
+	beyond := u64(0)
 	for i in order ..< len(samples) {
 		sum := i64(0)
-		for before, j in samples[i - order:i] {
-			sum += before * factors[order - 1 - j]
+		when ORDER > 0 {
+			#unroll for j in 0 ..< ORDER {
+				sum += all[i - 1 - j] * factors[j]
+			}
+		} else when ORDER < 0 {
+			for factor, j in factors[:order] {
+				sum += all[i - 1 - j] * factor
+			}
 		}
-		sample := samples[i] + sum >> shift
-		samples[i] = sample
-		wrong |= !fits(sample, depth)
+		sample := all[i] + sum >> shift
+		all[i] = sample
+		beyond |= u64(sample + 1 << (depth - 1)) // as in `fits`
 	}
-	return !wrong
+	return beyond >> depth == 0
 }
 
 // RFC 9639, 9.2.7
@@ -263,11 +293,29 @@ residual_read :: proc "contextless" (f: ^Input, samples: []i64, order: int) -> b
 			}
 		} else {
 			most := u64(max(u32)) >> parameter // so that the whole fits 32 bits. RFC 9639, 9.2.7.3
+			word, bits := f.word, f.bits // in registers, as this is what most of a file has
 			for &sample in samples[at:end] {
-				high := unary_take(f, most) or_return
-				folded := high << parameter | bits_take(f, parameter)
+				if f.count - f.at >= 8 { // as in bits_fill
+					word |= u64(intrinsics.unaligned_load((^u64be)(&f.bytes[f.at]))) >> bits
+					whole := (64 - bits) / 8
+					f.at += int(whole)
+					bits += whole * 8
+				}
+				folded: u64
+				if high := uint(intrinsics.count_leading_zeros(word)); high + 1 + parameter <= bits && u64(high) <= most {
+					word <<= high + 1
+					folded = u64(high) << parameter | word >> 1 >> (63 - parameter)
+					word <<= parameter
+					bits -= high + 1 + parameter
+				} else {
+					f.word, f.bits = word, bits
+					above := unary_take(f, most) or_return
+					folded = above << parameter | bits_take(f, parameter)
+					word, bits = f.word, f.bits
+				}
 				sample = i64(folded >> 1) ~ -i64(folded & 1)
 			}
+			f.word, f.bits = word, bits
 		}
 		if f.over {
 			return false

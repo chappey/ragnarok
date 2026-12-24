@@ -30,7 +30,7 @@ Input :: struct {
 @(private)
 g_crc_8: [256]u8
 @(private)
-g_crc_16: [256]u16
+g_crc_16: [8][256]u16 // of a byte, and of one with so many zeroes behind it
 
 @(private)
 crc_begin :: proc "contextless" () {
@@ -40,15 +40,28 @@ crc_begin :: proc "contextless" () {
 			a = a << 1 ~ (0x07 if a & 0x80 != 0 else 0)
 			b = b << 1 ~ (0x8005 if b & 0x8000 != 0 else 0)
 		}
-		g_crc_8[i], g_crc_16[i] = a, b
+		g_crc_8[i], g_crc_16[0][i] = a, b
+	}
+	for zeroes in 1 ..< 8 {
+		for i in 0 ..< 256 {
+			before := g_crc_16[zeroes - 1][i]
+			g_crc_16[zeroes][i] = before << 8 ~ g_crc_16[0][before >> 8]
+		}
 	}
 }
 
 @(private)
 crc_add :: proc "contextless" (f: ^Input, end: int) {
 	crc := f.crc
+	for ; end - f.summed >= 8; f.summed += 8 { // the sum of all is that of each, with the others as zeroes behind it
+		x := u64(intrinsics.unaligned_load((^u64be)(&f.bytes[f.summed]))) ~ u64(crc) << 48
+		crc = 0
+		#unroll for i in 0 ..< 8 {
+			crc ~= g_crc_16[i][u8(x >> uint(i * 8))]
+		}
+	}
 	for f.summed < end {
-		crc = crc << 8 ~ g_crc_16[u8(crc >> 8) ~ f.bytes[f.summed]]
+		crc = crc << 8 ~ g_crc_16[0][u8(crc >> 8) ~ f.bytes[f.summed]]
 		f.summed += 1
 	}
 	f.crc = crc
