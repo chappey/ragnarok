@@ -88,7 +88,7 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 			c = &other
 			break
 		}
-		if other.state == .Waiting && (c == nil || other.until < c.until) {
+		if other.finished && (c == nil || other.until < c.until) { // also if the other side never says that it is, too
 			c = &other
 		}
 	}
