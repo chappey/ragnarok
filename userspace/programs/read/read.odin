@@ -212,6 +212,7 @@ file_open :: proc "contextless" (path: string) {
 	places_forget()
 	tiles_forget()
 	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
+	g_awaits, g_message, g_hover = .Nothing, "", {} // all of the last document
 	files := &app.g_folders[0].files
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
