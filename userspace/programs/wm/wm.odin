@@ -478,6 +478,9 @@ launcher_response :: proc "contextless" (text: string) {
 	switch word {
 	case "restart":  request_add({op = .Reboot})
 	case "poweroff": request_add({op = .Halt})
+	case "screenshot": app_open(.Screenshot)
+	case "snip":       snip_begin()
+	case "wallpaper":  app_open(.Wallpapers)
 	case "open":
 		switch rest {
 		case "terminal": app_open(.Terminal)
