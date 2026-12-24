@@ -32,7 +32,6 @@ Moving :: struct {
 g_moving: [MOVING_MOST]Moving
 @(private = "file")
 g_wanted: Key // one in sight that could move
-@(private = "file")
 g_sight: u32 // counts the pictures of the page
 g_sight_ok: bool // the last one was seen
 g_held_bytes: int // of g_unpack_most: what these have, and a form with files

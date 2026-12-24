@@ -222,6 +222,9 @@ part_ask :: proc "contextless" (address: string, type: Type) -> (k: Key) {
 	if k, found = resource_find(text); found {
 		return
 	}
+	if type == .Picture && was_let_go(text) {
+		return
+	}
 	k, found = resource_new(text, part = true)
 	if found {
 		g_resources[k.index].type = type
@@ -279,6 +282,12 @@ g_pixel_count: int // up to where they are in use
 g_painting: bool // or it is only laid out
 @(private = "file")
 g_undecoded: Key
+@(private = "file")
+g_let_go: [256]u64 // addresses, by their hash
+@(private = "file")
+g_let_go_count: int
+@(private = "file")
+g_page_stamp: u64 // what was used after that was used by this page
 
 pictures_open :: proc "contextless" () {
 	g_pixels = ([^]u32)(ipc.memory_new(g_pixels_most * 4))
@@ -287,6 +296,41 @@ pictures_open :: proc "contextless" () {
 pictures_forget :: proc "contextless" () {
 	g_named = {}
 	inlines_forget()
+}
+
+// All parts of the page may come again. After it was shown or scrolled.
+parts_welcome :: proc "contextless" (new_page := false) {
+	g_let_go_count = 0
+	g_page_stamp = g_stamp if new_page else g_page_stamp
+}
+
+// Something has to make room. If this page uses it too, it stays away until the user scrolls: two that do not fit
+// together would otherwise push each other out without end.
+part_let_go :: proc "contextless" (index: int) {
+	if r := &g_resources[index]; r.part && r.state != .Free && r.stamp > g_page_stamp {
+		g_let_go[g_let_go_count % len(g_let_go)] = address_hash(address_text(&r.asked))
+		g_let_go_count += 1
+	}
+}
+
+was_let_go :: proc "contextless" (address: string) -> bool {
+	hash := address_hash(address) if g_let_go_count > 0 else 0
+	for h in g_let_go[:min(g_let_go_count, len(g_let_go))] {
+		if h == hash {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether it is in the picture of the window, or in the last one while that is made.
+is_seen :: proc "contextless" (p: ^Place) -> bool {
+	return p.seen != 0 && p.seen + 1 >= g_sight
+}
+
+// Which of two makes room for others: what is not in sight, and then what was not used for longest.
+goes_first :: proc "contextless" (a, b: ^Place) -> bool {
+	return a.stamp < b.stamp if is_seen(a) == is_seen(b) else is_seen(b)
 }
 
 // The window or the size of the page has changed, so another one of several can fit better.
@@ -306,6 +350,9 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 	}
 	k, density := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
+	if r != nil && g_painting {
+		r.seen = g_sight
+	}
 	if r == nil || r.whole.x == 0 {
 		return
 	}
@@ -316,7 +363,7 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 			if ask.size != {} {
 				p.surface, _ = vector_picture(k, ask.size)
 			}
-		} else if r.size.x == 0 && r.state == .Done && !r.broken {
+		} else if r.size.x == 0 && r.state == .Done && !r.broken && !was_let_go(address_text(&r.asked)) {
 			g_undecoded = k // it had to make room for others
 		}
 		if r.moves {
@@ -425,6 +472,9 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 		jpeg_shrink(r, data)
 	} else {
 		side := ICON_SIDE if resource_of(g_icon_key) == r else 0
+		if side != 0 {
+			r.seen = g_sight
+		}
 		head, error := image.header(data, side)
 		r.broken = true
 		if error == .None {
@@ -441,6 +491,8 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 				if shrink_begin(r, p.width, p.height) {
 					shrink_rows(r, &p, 0, p.height)
 					r.broken = false
+				} else {
+					r.broken = is_seen(r) // or there may be room for it once it is in sight
 				}
 				image.drop(&p)
 			}
@@ -466,7 +518,11 @@ jpeg_shrink :: proc "contextless" (r: ^Resource, data: []u8) {
 	d := (^image.Jpeg_Decoder)(ipc.memory_new(size_of(image.Jpeg_Decoder)))
 	defer ipc.memory_free(([^]u8)(d), size_of(image.Jpeg_Decoder))
 	p, error := image.jpeg_open(d, data)
-	if error != .None || !shrink_begin(r, p.width, p.height) {
+	if error != .None {
+		return
+	}
+	if !shrink_begin(r, p.width, p.height) {
+		r.broken = is_seen(r) // or there may be room for it once it is in sight
 		return
 	}
 	pixels := p.width * image.JPEG_BAND_ROWS
@@ -531,28 +587,32 @@ place_at :: proc "contextless" (i: int) -> ^Place { // nil: it has no pixels
 	return r if i > 0 && r.state != .Free && r.size.x > 0 else nil
 }
 
-// Gives one a new place, all clear. What was not used for longest makes room.
+// Gives one a new place, all clear. Others make room, but none that is in sight for one that is not.
 pixels_take :: proc "contextless" (to: ^Place, size: [2]int) -> bool {
 	to.size = {}
 	need := size.x * size.y
 	for {
 		used := 0
 		oldest: ^Place
+		index := 0
 		for i in 1 ..< RESOURCES_MOST + VECTORS_MOST {
 			other := place_at(i)
 			if other == nil {
 				continue
 			}
 			used += other.size.x * other.size.y
-			if oldest == nil || other.stamp < oldest.stamp {
-				oldest = other
+			if oldest == nil || goes_first(other, oldest) {
+				oldest, index = other, i
 			}
 		}
 		if used + need <= g_pixels_most {
 			break
 		}
-		if oldest == nil {
+		if oldest == nil || is_seen(oldest) && !is_seen(to) {
 			return false
+		}
+		if index < RESOURCES_MOST {
+			part_let_go(index)
 		}
 		oldest.size = {}
 	}

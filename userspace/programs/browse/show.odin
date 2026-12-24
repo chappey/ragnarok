@@ -99,6 +99,7 @@ page_show :: proc "contextless" () {
 	g_hover.count = 0
 	g_sheet_count = 0
 	pictures_forget()
+	parts_welcome(new_page = true)
 	fonts_drop()
 	found_clear()
 	selection_clear()
@@ -247,6 +248,9 @@ page_clamp :: proc "contextless" (to: [2]int) -> [2]int {
 // Goes there at once. See glide.odin for the slower way.
 scroll_to :: proc "contextless" (to: [2]int) {
 	glide_stop()
+	if to != g_scroll {
+		parts_welcome()
+	}
 	was := g_scroll
 	g_scroll = page_clamp(to)
 	if was != g_scroll {

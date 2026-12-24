@@ -302,7 +302,11 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 			}
 			news = true
 		} else if !resource_add(r, data) {
+			index := c.key.index
 			failed(c, "That is more than fits here")
+			if part := &g_resources[index]; part.part && was_let_go(address_text(&part.asked)) { // it may come again
+				resource_drop(index)
+			}
 			return true
 		}
 	case .Want:

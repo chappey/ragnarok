@@ -131,7 +131,7 @@ vector_find :: proc "contextless" (name: u64, size: [2]int, color: u32) -> (s: d
 	for &v in g_vectors {
 		if v.name == name && v.drawn == size && v.color == color && v.size.x > 0 {
 			g_stamp += 1
-			v.stamp = g_stamp
+			v.stamp, v.seen = g_stamp, g_sight
 			return draw.surface(g_pixels[v.at:], v.size.x, v.size.x, v.size.y), true
 		}
 	}
@@ -165,6 +165,7 @@ vector_draw :: proc "contextless" (d: ^svg.Drawing, room: []u8, name: u64, size:
 			oldest = &v
 		}
 	}
+	oldest.seen = g_sight
 	pixels_take(oldest, used) or_return
 	oldest.name, oldest.color, oldest.drawn = name, color, size
 	all := g_pixels[oldest.at:][:used.x * used.y]

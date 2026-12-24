@@ -105,6 +105,7 @@ scroll_around :: proc "contextless" (at: [2]f32, by: [2]f32) {
 glide_go :: proc "contextless" () {
 	g := &g_glide
 	hints_end()
+	parts_welcome()
 	for size, i in ([2]int{g_view.w, g_view.h}) { // a long way only shows its end, or all pictures on it would be asked for
 		most := 1.5 * f32(max(size, 1))
 		g.at[i] = clamp(g.at[i], g.goal[i] - most, g.goal[i] + most)

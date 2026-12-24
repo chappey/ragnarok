@@ -73,6 +73,7 @@ Place :: struct {
 	at:    int,
 	size:  [2]int, // 0: it has none there
 	stamp: u64, // when it was used
+	seen:  u32, // g_sight when it was last painted
 }
 
 // Another one could be in its place by now, so the serial tells.
@@ -145,6 +146,7 @@ resource_new :: proc "contextless" (address: string, part: bool) -> (k: Key, ok:
 	if best == 0 {
 		return
 	}
+	part_let_go(best)
 	resource_drop(best)
 	r := &g_resources[best]
 	intrinsics.mem_zero(r, size_of(Resource))
@@ -195,7 +197,7 @@ resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
 	for done := 0; done < len(data); {
 		used := r.count % BLOCK_BYTES
 		if r.first == 0 || used == 0 {
-			block := block_new() or_return
+			block := block_new(r) or_return
 			if r.first == 0 {
 				r.first = block
 			} else {
@@ -211,17 +213,22 @@ resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
 }
 
 @(private = "file")
-block_new :: proc "contextless" () -> (block: u16, ok: bool) {
+block_new :: proc "contextless" (r: ^Resource) -> (block: u16, ok: bool) {
 	for g_block_free == 0 {
 		oldest := 0
 		for i in 1 ..< RESOURCES_MOST {
-			if g_resources[i].first != 0 && can_go(i) && (oldest == 0 || g_resources[i].stamp < g_resources[oldest].stamp) {
+			if g_resources[i].first != 0 && can_go(i) && (oldest == 0 || goes_first(&g_resources[i], &g_resources[oldest])) {
 				oldest = i
 			}
 		}
 		if oldest == 0 {
 			return
 		}
+		if r.part && r.type == .Picture && !is_seen(r) && is_seen(&g_resources[oldest]) {
+			part_let_go(intrinsics.ptr_sub(r, &g_resources[0]))
+			return
+		}
+		part_let_go(oldest)
 		resource_drop(oldest)
 	}
 	block = g_block_free
