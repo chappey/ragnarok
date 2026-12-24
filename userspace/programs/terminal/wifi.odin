@@ -84,6 +84,8 @@ command_wifi :: proc "contextless" (args: []string) {
 				wifi_print(&w)
 				if !typed.is_kept(name, pass) {
 					out_text(transmute([]u8)string(typed.NOT_KEPT + "\n"))
+				} else if w.save_error != .None {
+					error_write(typed.NOT_SAVED, ipc.fs_error_text(w.save_error), "\n")
 				}
 				return
 			}

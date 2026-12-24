@@ -25,6 +25,7 @@ passphrase_is_good :: proc "contextless" (text: string) -> bool {
 }
 
 NOT_KEPT :: "Its name or passphrase does not fit into wifi.ini, so it is forgotten at a restart"
+NOT_SAVED :: "It could not be saved in wifi.ini, so it is forgotten at a restart: " // and why
 
 // Whether both survive as lines of the file that keeps them. Any bytes can be a name. Services 4.18, 38
 is_kept :: proc "contextless" (name, passphrase: string) -> bool {

@@ -2,6 +2,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:sys"
@@ -61,6 +62,11 @@ wifi_look :: proc "contextless" (now: u64) {
 			info.current.name_count = min(info.current.name_count, len(info.current.name))
 			info.problem_count = min(info.problem_count, len(info.problem))
 			is_new := info != a.info
+			// Without a disk network_join has said so already
+			if info.save_error != .None && info.save_error != a.info.save_error && g_settings_file.channel != nil {
+				text: [ipc.NAME_BYTES_MOST]u8
+				tell("Wi-Fi", fmt.bprintf(text[:], "%s%s", typed.NOT_SAVED, ipc.fs_error_text(info.save_error)), true)
+			}
 			a.info = info
 			if info.current.name_count > 0 {
 				a.known = info.current

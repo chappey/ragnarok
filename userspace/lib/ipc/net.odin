@@ -68,6 +68,7 @@ Wifi :: struct {
 	scans:         u32, // how many have ended
 	problem_count: u32,
 	problem:       [96]u8, // why it did not work the last time
+	save_error:    Fs_Error, // why the network that somebody has just joined is not in wifi.ini
 	current:       Wifi_Network, // that we are in, or want to be in
 	count:         u32,
 	networks:      [WIFI_NETWORKS_MOST]Wifi_Network, // the strongest first

@@ -55,6 +55,7 @@ g_wifi: struct {
 	retry_us:   u64,
 	problem:    string, // why it did not work the last time
 	files:      ipc.Files, // the one file where that is kept
+	save_error: ipc.Fs_Error, // of the last time that it was written
 	loaded:     bool,
 }
 
@@ -241,7 +242,7 @@ wish :: proc "contextless" (name, pass: string, by_user: bool) {
 	w := &g_wifi
 	wish_end()
 	w.name_count, w.pass_count = copy(w.name[:], name), copy(w.pass[:], pass)
-	w.wanted, w.by_user, w.since = true, by_user, now()
+	w.wanted, w.by_user, w.since, w.save_error = true, by_user, now(), .None
 }
 
 wish_end :: proc "contextless" () {
@@ -299,7 +300,8 @@ wish_read :: proc "contextless" (text: string) -> (name, pass: string) {
 	return
 }
 
-// Any bytes can be a name, but not everything survives as a line of text. That is not kept, and has to be typed again.
+// Any bytes can be a name, but not everything survives as a line of text. That is not kept, and has to be typed again;
+// whoever asks to join it says so. If the file cannot be written, wifi_describe tells.
 @(private = "file")
 wish_save :: proc "contextless" () {
 	w := &g_wifi
@@ -310,9 +312,10 @@ wish_save :: proc "contextless" () {
 		return
 	}
 	save: ipc.Save
-	if ipc.save_begin(&save, &w.files, "") == .None {
+	w.save_error = .No_Volume if w.files.channel == nil else ipc.save_begin(&save, &w.files, "")
+	if w.save_error == .None {
 		ipc.save_put(&save, transmute([]u8)text)
-		ipc.save_keep(&save)
+		w.save_error = ipc.save_keep(&save)
 	}
 }
 
@@ -382,7 +385,7 @@ near_find :: proc "contextless" (name: string, at: u64) -> (best: ^wifi.Network)
 wifi_describe :: proc "contextless" (out: ^ipc.Wifi) {
 	w := &g_wifi
 	at := now()
-	out^ = {is_scanning = b32(w.scanning != 0 || w.scan_wanted), scans = w.scans}
+	out^ = {is_scanning = b32(w.scanning != 0 || w.scan_wanted), scans = w.scans, save_error = w.save_error}
 	switch intrinsics.atomic_load(&g_card.radio.state) {
 	case .None:     out.state = .None if !g_card.is_radio else .Starting
 	case .Waiting:  out.state = .No_Firmware
