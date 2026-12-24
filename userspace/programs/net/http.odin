@@ -378,7 +378,7 @@ body_send :: proc "contextless" (r: ^Response) -> string {
 		write(r, string(q.part[:q.part_count]), left == 0)
 	}
 	// A server that answers now has had enough.
-	for left > 0 && (stream_wants_more(r) if r.stream != nil else r.c.state == .Open && r.c.in_count == 0) {
+	for left > 0 && (stream_wants_more(r) if r.stream != nil else r.c.state == .Open && !(tls_has_data() if r.secure else r.c.in_count > 0)) {
 		q.sent_more = true
 		if !chunk_send(.Want) {
 			return ""

@@ -230,7 +230,7 @@ sessions_run :: proc "contextless" () -> (due: u64) {
 			session_end(s, problem if problem != "" else ENDED)
 		case s.c.state != .Open:
 			session_end(s, s.c.problem if s.c.problem != "" else ENDED)
-		case s.c.peer_finished && !session_has_record(s):
+		case s.c.peer_finished && !tls_has_record(s.c):
 			session_end(s, ENDED)
 		case s.users == 0 && (s.h2.leaving || now() >= s.until):
 			session_end(s, "")
@@ -244,18 +244,6 @@ sessions_run :: proc "contextless" () -> (due: u64) {
 @(private="file")
 ENDED :: "The server ended the connection"
 
-// Whether a whole record is there, so that reading it does not have to wait. One that is too long is its reader's problem.
-@(private="file")
-session_has_record :: proc "contextless" (s: ^Session) -> bool {
-	c := s.c
-	if c.in_count < 5 {
-		return false
-	}
-	high, low := c.in_bytes[(c.in_first + 3) % IN_BYTES], c.in_bytes[(c.in_first + 4) % IN_BYTES]
-	length := u32(high) << 8 | u32(low)
-	return length > SEALED_BYTES_MOST || c.in_count >= 5 + length
-}
-
 @(private="file")
 session_receive :: proc "contextless" (s: ^Session) {
 	ours := g_tls
@@ -265,7 +253,7 @@ session_receive :: proc "contextless" (s: ^Session) {
 	took := false
 	// What TLS or HTTP/2 has to say to it needs room, and if there is none the server has to wait. What came before a
 	// connection broke still counts, as it does for HTTP/1.1.
-	for session_has_record(s) && !s.h2.failed && (s.c.state != .Open || OUT_BYTES - s.c.out_count >= REPLY_BYTES) && h2.can_receive(&s.h2) {
+	for tls_has_record(s.c) && !s.h2.failed && (s.c.state != .Open || OUT_BYTES - s.c.out_count >= REPLY_BYTES) && h2.can_receive(&s.h2) {
 		took = true
 		if !tls_record_take() {
 			break

@@ -954,6 +954,23 @@ tls_read :: proc "contextless" (into: []u8) -> int {
 	return n
 }
 
+// Whether a whole record is there, so that reading it does not have to wait. One that is too long is its reader's problem.
+tls_has_record :: proc "contextless" (c: ^Connection) -> bool {
+	if c.in_count < 5 {
+		return false
+	}
+	high, low := c.in_bytes[(c.in_first + 3) % IN_BYTES], c.in_bytes[(c.in_first + 4) % IN_BYTES]
+	length := u32(high) << 8 | u32(low)
+	return length > SEALED_BYTES_MOST || c.in_count >= 5 + length
+}
+
+// Whether the server has said anything to us, without waiting for it. Its tickets, which come by themselves, do not count.
+tls_has_data :: proc "contextless" () -> bool {
+	t := g_tls
+	for t.at == t.count && tls_has_record(t.c) && tls_record_take() {}
+	return t.at < t.count || t.over || t.problem != ""
+}
+
 // Reads one record. Its data is in `record` then, if it is data. False when there will be no more.
 tls_record_take :: proc "contextless" () -> bool {
 	t := g_tls
