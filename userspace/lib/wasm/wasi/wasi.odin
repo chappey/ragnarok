@@ -236,6 +236,20 @@ set :: proc "contextless" (w: ^Wasi, at: u64, value: $T) -> Errno {
 	return .Success
 }
 
+// Before anything is read or written: whether all of a list is there, and how many bytes it has fit in the result.
+@(private)
+vectors_check :: proc "contextless" (w: ^Wasi, list, count: u64) -> Errno {
+	total := u64(0)
+	for i in 0 ..< count {
+		bytes := vector(w, list, i) or_return
+		total += u64(len(bytes))
+		if total > u64(max(u32)) {
+			return .Inval
+		}
+	}
+	return .Success
+}
+
 // The next of a list of #iovec or #ciovec
 @(private)
 vector :: proc "contextless" (w: ^Wasi, list, index: u64) -> (bytes: []u8, error: Errno) {
@@ -304,7 +318,12 @@ Clock :: enum u64 { // #clockid
 clock_now :: proc "contextless" (w: ^Wasi, clock: u64) -> (now: u64, error: Errno) {
 	us := ipc.now_us()
 	switch Clock(clock) {
-	case .Realtime:         return u64(ipc.now_unix()) * 1_000_000_000 + us % 1_000_000 * 1000, .Success
+	case .Realtime:
+		unix := ipc.now_unix()
+		for us / 1_000_000 != ipc.now_us() / 1_000_000 { // a second ended between the two, which would count it twice
+			us, unix = ipc.now_us(), ipc.now_unix()
+		}
+		return u64(unix) * 1_000_000_000 + us % 1_000_000 * 1000, .Success
 	case .Monotonic:        return us * 1000, .Success
 	case .Process, .Thread: return (us - w.started_us) * 1000, .Success
 	}
