@@ -1361,9 +1361,23 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					at[0] = v
 					sp = at[1:]
 				case .Regexp:
-					vm.top, frame.pc = top_of(stack, sp), pc
-					throw_error(vm, .Syntax_Error, "Regular expressions are not supported")
-					break failed
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					r: ^Regexp
+					if made := constants[insts[pc + 1]]; made != HOLE {
+						r = regexp_copy(vm, (^Regexp)(as_object(made)))
+					} else {
+						r, _ = regexp_new(vm, as_string(constants[operand]), as_string(constants[insts[pc]]), vm.protos[.Regexp])
+						if r != nil {
+							constants[insts[pc + 1]] = object_value(r)
+							r = regexp_copy(vm, r)
+						}
+					}
+					if r == nil {
+						break failed
+					}
+					pc += 2
+					sp[0] = object_value(r)
+					sp = sp[1:]
 				case .Check_Object:
 					if v := below(sp, 1)[0]; is_nullish(v) {
 						vm.top = top_of(stack, sp)

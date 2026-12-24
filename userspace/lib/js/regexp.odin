@@ -1,0 +1,1266 @@
+#+vet !unused-procedures
+package js
+
+import "lib:dsa"
+
+/*
+Regular expressions: ES2020, 21.2. A pattern becomes a program of 32-bit words for a machine that goes back when it cannot
+go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
+as deep as that and no deeper. Each step costs fuel, as there are patterns that take forever.
+
+Left out, with a SyntaxError: looking behind ((?<=), and properties of characters (\p).
+*/
+
+Regexp_Flag :: enum u8 {
+	Global,
+	Ignore_Case,
+	Multiline,
+	Dot_All,
+	Unicode,
+	Sticky,
+}
+
+Regexp_Flags :: bit_set[Regexp_Flag; u8]
+
+@(private, rodata)
+REGEXP_LETTERS := [Regexp_Flag]u8{.Global = 'g', .Ignore_Case = 'i', .Multiline = 'm', .Dot_All = 's', .Unicode = 'u', .Sticky = 'y'}
+
+@(private)
+WORDS_MOST  :: 1 << 20 // our choice: of one program
+@(private="file")
+GROUPS_MOST :: 1 << 10 // our choice
+@(private="file")
+NO_LIMIT    :: max(u32)
+
+// An operand is the upper 24 bits of a word, with a sign. Jumps are relative to the word behind the instruction, so that
+// code can move while it is made.
+@(private="file")
+Inst :: enum u8 {
+	Match,
+	// These take one character and are not longer than what they say.
+	Char, // c
+	Char_Fold, // c, as `canonical` has it
+	Any, // but the end of a line
+	All,
+	Class, // how many ranges, each of two words
+	Class_Not,
+	Class_Fold,
+	Class_Not_Fold,
+	Run, // words of the one instruction that follows, and two words: least, most. As often as it can
+	Jump, // by
+	Try, // by: goes on, and there if that fails
+	Try_There, // by: goes there, and on if that fails
+	Save, // capture: which end of which group
+	Forget, // the first group, and a word: how many. As at the start of each round: 21.2.2.5.1, 4
+	Count_Start, // register
+	Count, // register, and words: least, most, whether it is lazy, and by: to the end of the loop. The next register has where the round began
+	Count_Next, // register, and words: least, by: back to Count
+	Line_Start, Line_End, Text_Start, Text_End,
+	Word_Edge, Word_Inside,
+	Back, // group
+	Look, // register, and a word: by, to behind Look_End. What follows has to match, but is not taken
+	Look_Not, // the same, but must not
+	Look_End, // register
+	Look_Not_End,
+}
+
+// -- From the pattern to a program --
+
+@(private="file")
+Maker :: struct {
+	vm:         ^VM,
+	source:     ^String,
+	at:         int,
+	flags:      Regexp_Flags,
+	words:      [^]u32,
+	count:      int,
+	capacity:   int,
+	groups:     int, // that are open or closed already, with the whole match
+	groups_all: int,
+	has_names:  bool,
+	registers:  int,
+	names:      ^Array, // the name of a group is at its index
+	why:        string,
+}
+
+@(private="file")
+mistake :: proc "contextless" (m: ^Maker, why: string) {
+	if m.why == "" {
+		m.why = why
+	}
+	m.at = int(m.source.length)
+}
+
+@(private="file")
+put :: proc "contextless" (m: ^Maker, word: u32) {
+	if m.count == m.capacity {
+		if m.capacity >= WORDS_MOST {
+			mistake(m, "Regular expression too large")
+			return
+		}
+		capacity := max(m.capacity * 2, 32)
+		words := raw_new(m.vm, u32, capacity)
+		if words == nil {
+			mistake(m, "Out of memory")
+			return
+		}
+		copy(words[:m.count], m.words[:m.count])
+		raw_free(m.vm, m.words)
+		m.words, m.capacity = words, capacity
+	}
+	m.words[m.count] = word
+	m.count += 1
+}
+
+@(private="file")
+encode :: #force_inline proc "contextless" (inst: Inst, operand: int) -> u32 {
+	return u32(inst) | u32(i32(operand)) << 8
+}
+
+@(private="file")
+emit :: proc "contextless" (m: ^Maker, inst: Inst, operand := 0, words: ..int) {
+	put(m, encode(inst, operand))
+	for w in words {
+		put(m, u32(w))
+	}
+}
+
+// Makes room for `count` words in front of what is there from `at` on.
+@(private="file")
+insert :: proc "contextless" (m: ^Maker, at: int, words: ..u32) -> bool {
+	for _ in words {
+		put(m, 0)
+	}
+	if m.why != "" {
+		return false
+	}
+	copy(m.words[at + len(words):m.count], m.words[at:m.count - len(words)])
+	copy(m.words[at:at + len(words)], words)
+	m.vm.fuel -= i64((m.count - at) >> 6)
+	return true
+}
+
+@(private="file")
+unit :: proc "contextless" (m: ^Maker, ahead := 0) -> u16 {
+	return unit_at(m.source, m.at + ahead) if m.at + ahead < int(m.source.length) else 0
+}
+
+@(private="file")
+more :: proc "contextless" (m: ^Maker) -> bool {
+	return m.at < int(m.source.length)
+}
+
+@(private="file")
+accept :: proc "contextless" (m: ^Maker, c: u16) -> bool {
+	if more(m) && unit(m) == c {
+		m.at += 1
+		return true
+	}
+	return false
+}
+
+@(private="file")
+accept_text :: proc "contextless" (m: ^Maker, text: string) -> bool {
+	for c, i in transmute([]u8)text {
+		if m.at + i >= int(m.source.length) || unit(m, i) != u16(c) {
+			return false
+		}
+	}
+	m.at += len(text)
+	return true
+}
+
+// How many groups there are, which says what \1 means: 21.2.1.1, and B.1.4 for names
+@(private="file")
+groups_count :: proc "contextless" (m: ^Maker) {
+	in_class := false
+	m.groups_all = 1
+	for ; more(m); m.at += 1 {
+		switch unit(m) {
+		case '\\': m.at += 1
+		case '[':  in_class = true
+		case ']':  in_class = false
+		case '(':
+			if in_class {
+				continue
+			}
+			if m.at + 1 < int(m.source.length) && unit(m, 1) == '?' {
+				if unit(m, 2) != '<' || unit(m, 3) == '=' || unit(m, 3) == '!' {
+					continue
+				}
+				m.has_names = true
+			}
+			m.groups_all += 1
+		}
+	}
+	m.at = 0
+}
+
+// 21.2.1, Disjunction. It says whether it can match nothing.
+@(private="file")
+choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
+	if !stack_check(m.vm) {
+		mistake(m, "Regular expression too large")
+		return
+	}
+	last := -1 // of the jumps to the end. Each has the one before as its operand
+	for {
+		start := m.count
+		may_be_empty |= sequence_make(m)
+		if !accept(m, '|') {
+			break
+		}
+		if !insert(m, start, encode(.Try, m.count - start + 1)) {
+			return
+		}
+		emit(m, .Jump, last)
+		last = m.count - 1
+	}
+	for m.why == "" && last >= 0 {
+		before := int(i32(m.words[last]) >> 8)
+		m.words[last] = encode(.Jump, m.count - last - 1)
+		last = before
+	}
+	return
+}
+
+@(private="file")
+sequence_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
+	may_be_empty = true
+	for more(m) && unit(m) != '|' && unit(m) != ')' {
+		start, groups, registers := m.count, m.groups, m.registers
+		empty, can_repeat := term_make(m)
+		if m.why != "" {
+			return
+		}
+		least, most, lazy, has := quantifier_read(m)
+		if has {
+			if !can_repeat {
+				mistake(m, "Nothing to repeat")
+				return
+			}
+			repeat_make(m, start, groups, registers, empty, least, most, lazy)
+			empty |= least == 0
+		}
+		may_be_empty &&= empty
+	}
+	return
+}
+
+// 21.2.1, Quantifier
+@(private="file")
+quantifier_read :: proc "contextless" (m: ^Maker) -> (least, most: u32, lazy, has: bool) {
+	if !more(m) {
+		return
+	}
+	switch unit(m) {
+	case '*': least, most = 0, NO_LIMIT
+	case '+': least, most = 1, NO_LIMIT
+	case '?': least, most = 0, 1
+	case '{':
+		start := m.at
+		m.at += 1
+		number, digits := decimal_read(m)
+		least, most = number, number
+		if accept(m, ',') {
+			most = NO_LIMIT
+			if upper, more_digits := decimal_read(m); more_digits > 0 {
+				most = upper
+			}
+		}
+		if digits == 0 || !more(m) || unit(m) != '}' { // B.1.4: an ordinary character
+			m.at = start
+			return
+		}
+		if most < least {
+			mistake(m, "numbers out of order in {} quantifier")
+			return
+		}
+	case: return
+	}
+	m.at += 1
+	return least, most, accept(m, '?'), true
+}
+
+@(private="file")
+decimal_read :: proc "contextless" (m: ^Maker) -> (number: u32, digits: int) {
+	for more(m) && unit(m) >= '0' && unit(m) <= '9' {
+		number = min(number * 10 + u32(unit(m) - '0'), 1 << 24)
+		m.at += 1
+		digits += 1
+	}
+	return
+}
+
+@(private="file")
+is_single :: proc "contextless" (word: u32) -> bool {
+	inst := Inst(word & 0xFF)
+	return inst >= .Char && inst <= .Class_Not_Fold
+}
+
+@(private="file")
+single_words :: proc "contextless" (word: u32) -> int {
+	return 1 + int(word >> 8) * 2 if Inst(word & 0xFF) >= .Class else 1
+}
+
+// What was made from `start` on, so many times: 21.2.2.5
+@(private="file")
+repeat_make :: proc "contextless" (m: ^Maker, start, groups, registers: int, empty: bool, least, most: u32, lazy: bool) {
+	size := m.count - start
+	if most == 0 {
+		m.count = start
+		return
+	}
+	if size == 0 || least == 1 && most == 1 {
+		return
+	}
+	if !lazy && is_single(m.words[start]) && single_words(m.words[start]) == size {
+		insert(m, start, encode(.Run, size), least, most)
+		return
+	}
+	forget := m.groups > groups
+	if forget {
+		insert(m, start, encode(.Forget, groups), u32(m.groups - groups))
+	}
+	if m.why != "" {
+		return
+	}
+	size = m.count - start
+	first, there := Inst.Try, Inst.Try_There
+	if lazy {
+		first, there = there, first
+	}
+	switch {
+	case least == 0 && most == 1 && !empty:
+		insert(m, start, encode(first, size))
+	case least == 0 && most == NO_LIMIT && !empty:
+		insert(m, start, encode(first, size + 1))
+		emit(m, .Jump, -(m.count + 1 - start))
+	case least == 1 && most == NO_LIMIT && !empty:
+		emit(m, there, -(size + 1))
+	case:
+		r := m.registers
+		m.registers += 2
+		// The loop is: Count_Start; Count least most lazy by; ...; Count_Next least by
+		if insert(m, start, encode(.Count_Start, r), encode(.Count, r), least, most, u32(lazy), u32(size + 3)) {
+			emit(m, .Count_Next, r, int(least), 0)
+			m.words[m.count - 1] = u32(i32(start + 1 - m.count))
+		}
+	}
+}
+
+// 21.2.1, Term, but for the quantifier
+@(private="file")
+term_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) {
+	c := unit(m)
+	switch c {
+	case '^':
+		m.at += 1
+		emit(m, .Line_Start if .Multiline in m.flags else .Text_Start)
+		return true, false
+	case '$':
+		m.at += 1
+		emit(m, .Line_End if .Multiline in m.flags else .Text_End)
+		return true, false
+	case '(':
+		return group_make(m)
+	case '.':
+		m.at += 1
+		emit(m, .All if .Dot_All in m.flags else .Any)
+		return false, true
+	case '[':
+		m.at += 1
+		class_make(m)
+		return false, true
+	case '\\':
+		m.at += 1
+		return escape_make(m)
+	case '*', '+', '?':
+		mistake(m, "Nothing to repeat")
+		return
+	case '{':
+		if _, _, _, has := quantifier_read(m); has || .Unicode in m.flags {
+			mistake(m, "Nothing to repeat")
+			return
+		}
+	case '}', ']':
+		if .Unicode in m.flags {
+			mistake(m, "Lone quantifier brackets")
+			return
+		}
+	}
+	char_make(m, char_read(m))
+	return false, true
+}
+
+@(private="file")
+char_read :: proc "contextless" (m: ^Maker) -> rune {
+	c, units := rune(unit(m)), 1
+	if .Unicode in m.flags && more(m) {
+		c, units = rune_at(m.source, m.at)
+	}
+	m.at += units
+	return c
+}
+
+@(private="file")
+char_make :: proc "contextless" (m: ^Maker, c: rune) {
+	if .Ignore_Case in m.flags {
+		folded := canonical(c, .Unicode in m.flags)
+		if folded != c || lower_of(c) != c {
+			emit(m, .Char_Fold, int(folded))
+			return
+		}
+	}
+	emit(m, .Char, int(c))
+}
+
+// 21.2.2.8.2. With /u it is case folding, which is this for nearly all characters.
+@(private="file")
+canonical :: proc "contextless" (c: rune, unicode: bool) -> rune {
+	if unicode {
+		return lower_of(upper_of(c))
+	}
+	upper := upper_of(c)
+	return c if c >= 0x80 && upper < 0x80 else upper
+}
+
+@(private="file")
+group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) {
+	m.at += 1
+	switch {
+	case accept_text(m, "?:"):
+		may_be_empty = choices_make(m)
+	case accept_text(m, "?="), accept_text(m, "?!"):
+		is_not := unit_at(m.source, m.at - 1) == '!'
+		r := m.registers
+		m.registers += 1
+		start := m.count
+		emit(m, .Look_Not if is_not else .Look, r, 0)
+		choices_make(m)
+		emit(m, .Look_Not_End if is_not else .Look_End, r)
+		if m.why == "" {
+			m.words[start + 1] = u32(m.count - start - 2)
+		}
+		may_be_empty = true
+	case accept_text(m, "?<="), accept_text(m, "?<!"):
+		mistake(m, "Lookbehind is not supported")
+	case:
+		if m.groups >= GROUPS_MOST {
+			mistake(m, "Too many captures")
+			return
+		}
+		group := m.groups
+		m.groups += 1
+		if accept_text(m, "?<") {
+			name_add(m, group)
+		} else if accept(m, '?') {
+			mistake(m, "Invalid group")
+			return
+		}
+		emit(m, .Save, group * 2)
+		may_be_empty = choices_make(m)
+		emit(m, .Save, group * 2 + 1)
+	}
+	if !accept(m, ')') {
+		mistake(m, "Unterminated group")
+	}
+	return may_be_empty, true
+}
+
+// Up to the >
+@(private="file")
+name_read :: proc "contextless" (m: ^Maker) -> (name: Value, ok: bool) {
+	start := m.at
+	for more(m) && unit(m) != '>' {
+		c := unit(m)
+		if c < 0x80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c >= '0' && c <= '9' && m.at > start) {
+			break
+		}
+		m.at += 1
+	}
+	end := m.at
+	if start == end || !accept(m, '>') {
+		return
+	}
+	s := string_slice(m.vm, m.source, start, end)
+	if s != nil {
+		s = string_atom(m.vm, s)
+	}
+	return string_value(s), s != nil
+}
+
+@(private="file")
+name_add :: proc "contextless" (m: ^Maker, group: int) {
+	name, ok := name_read(m)
+	if !ok {
+		mistake(m, "Invalid capture group name")
+		return
+	}
+	if m.names == nil {
+		m.names = array_new(m.vm)
+	}
+	if m.names != nil {
+		for known in m.names.items[:m.names.count] {
+			if known == name {
+				mistake(m, "Duplicate capture group name")
+				return
+			}
+		}
+	}
+	if m.names == nil || !array_put(m.vm, m.names, group, name) {
+		mistake(m, "Out of memory")
+	}
+}
+
+// 21.2.1, AtomEscape, and what B.1.4 adds
+@(private="file")
+escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) {
+	if !more(m) {
+		mistake(m, "\\ at end of pattern")
+		return
+	}
+	c := unit(m)
+	switch c {
+	case 'b', 'B':
+		m.at += 1
+		emit(m, .Word_Edge if c == 'b' else .Word_Inside)
+		return true, false
+	case 'd', 'D', 's', 'S', 'w', 'W':
+		m.at += 1
+		set := Set{m = m, start = m.count + 1}
+		put(m, 0)
+		class_add(&set, u8(c))
+		set_done(&set, false)
+		return false, true
+	case '1' ..= '9':
+		start := m.at
+		group, _ := decimal_read(m)
+		if int(group) < m.groups_all {
+			emit(m, .Back, int(group))
+			return true, true
+		}
+		if .Unicode in m.flags {
+			mistake(m, "Invalid escape")
+			return
+		}
+		m.at = start
+	case 'k':
+		if m.has_names || .Unicode in m.flags {
+			m.at += 1
+			name: Value
+			ok := accept(m, '<')
+			if ok {
+				name, ok = name_read(m)
+			}
+			group := group_named(m, name) if ok else -1
+			if group < 0 {
+				mistake(m, "Invalid named reference")
+				return
+			}
+			emit(m, .Back, group)
+			return true, true
+		}
+	}
+	r, ok := char_escape(m, false)
+	if !ok {
+		mistake(m, "Invalid escape")
+		return
+	}
+	char_make(m, r)
+	return false, true
+}
+
+// A name may come after what refers to it, so this looks for it in the pattern.
+@(private="file")
+group_named :: proc "contextless" (m: ^Maker, name: Value) -> int {
+	at := m.at
+	defer m.at = at
+	group := 0
+	in_class := false
+	for m.at = 0; more(m); m.at += 1 {
+		switch unit(m) {
+		case '\\': m.at += 1
+		case '[':  in_class = true
+		case ']':  in_class = false
+		case '(':
+			if in_class {
+				continue
+			}
+			if unit(m, 1) != '?' {
+				group += 1
+			} else if unit(m, 2) == '<' && unit(m, 3) != '=' && unit(m, 3) != '!' {
+				group += 1
+				m.at += 3
+				if found, ok := name_read(m); ok && found == name {
+					return group
+				}
+				m.at -= 1
+			}
+		}
+	}
+	return -1
+}
+
+// The one character that an escape stands for. What is before it is taken already.
+@(private="file")
+char_escape :: proc "contextless" (m: ^Maker, in_class: bool) -> (r: rune, ok: bool) {
+	unicode := .Unicode in m.flags
+	c := unit(m)
+	m.at += 1
+	switch c {
+	case 't': return '\t', true
+	case 'n': return '\n', true
+	case 'v': return 11, true
+	case 'f': return 12, true
+	case 'r': return '\r', true
+	case 'b':
+		if in_class {
+			return 8, true
+		}
+	case '-':
+		if in_class || !unicode {
+			return '-', true
+		}
+	case 'c':
+		if letter := unit(m) | 32; more(m) && letter >= 'a' && letter <= 'z' || in_class && !unicode && more(m) && (unit(m) >= '0' && unit(m) <= '9' || unit(m) == '_') {
+			r = rune(unit(m) & 31)
+			m.at += 1
+			return r, true
+		}
+		if unicode {
+			return
+		}
+		m.at -= 1
+		return '\\', true
+	case '0' ..= '7':
+		if unicode {
+			return 0, c == '0' && !(unit(m) >= '0' && unit(m) <= '9')
+		}
+		r = rune(c - '0')
+		for _ in 0 ..< (2 if c < '4' else 1) {
+			if !more(m) || unit(m) < '0' || unit(m) > '7' {
+				break
+			}
+			r = r * 8 + rune(unit(m) - '0')
+			m.at += 1
+		}
+		return r, true
+	case 'x', 'u':
+		start := m.at
+		if c == 'u' && unicode && accept(m, '{') {
+			digits := 0
+			for ; more(m) && hex_of(unit(m)) < 16; digits += 1 {
+				r = min(r * 16 + rune(hex_of(unit(m))), 0x110000)
+				m.at += 1
+			}
+			return r, digits > 0 && r <= 0x10FFFF && accept(m, '}')
+		}
+		if r, ok = hex_take(m, 2 if c == 'x' else 4); ok {
+			if unicode && r >= 0xD800 && r < 0xDC00 && unit(m) == '\\' && unit(m, 1) == 'u' {
+				at := m.at
+				m.at += 2
+				if low, is_hex := hex_take(m, 4); is_hex && low >= 0xDC00 && low < 0xE000 {
+					return 0x10000 + (r - 0xD800) << 10 + (low - 0xDC00), true
+				}
+				m.at = at
+			}
+			return r, true
+		}
+		m.at = start
+		return rune(c), !unicode
+	case 'p', 'P':
+		if unicode {
+			m.why = "Unicode property escapes are not supported"
+			return
+		}
+	}
+	if unicode { // only what has a meaning of its own needs an escape
+		switch c {
+		case '^', '$', '\\', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '/': return rune(c), true
+		}
+		return
+	}
+	return rune(c), true
+}
+
+@(private="file")
+hex_of :: proc "contextless" (c: u16) -> int {
+	return digit_of(u8(c)) if c < 0x80 else 99
+}
+
+@(private="file")
+hex_take :: proc "contextless" (m: ^Maker, digits: int) -> (r: rune, ok: bool) {
+	for _ in 0 ..< digits {
+		if !more(m) || hex_of(unit(m)) > 15 {
+			return
+		}
+		r = r << 4 | rune(hex_of(unit(m)))
+		m.at += 1
+	}
+	return r, true
+}
+
+// -- Sets of characters --
+
+// Its ranges are the last words of the program while it is made.
+@(private="file")
+Set :: struct {
+	m:     ^Maker,
+	start: int,
+}
+
+@(private="file")
+range_add :: proc "contextless" (set: ^Set, low, high: rune) {
+	put(set.m, u32(low))
+	put(set.m, u32(high))
+}
+
+@(private="file")
+class_add :: proc "contextless" (set: ^Set, letter: u8) {
+	@(static, rodata) DIGITS := [?][2]rune{{'0', '9'}}
+	@(static, rodata) WORDS := [?][2]rune{{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}}
+	@(static, rodata) SPACES := [?][2]rune {
+		{9, 13}, {' ', ' '}, {0xA0, 0xA0}, {0x1680, 0x1680}, {0x2000, 0x200A}, {0x2028, 0x2029}, {0x202F, 0x202F},
+		{0x205F, 0x205F}, {0x3000, 0x3000}, {0xFEFF, 0xFEFF},
+	}
+	ranges := DIGITS[:]
+	switch letter | 32 {
+	case 's': ranges = SPACES[:]
+	case 'w': ranges = WORDS[:]
+	}
+	if letter >= 'a' {
+		for r in ranges {
+			range_add(set, r[0], r[1])
+		}
+		return
+	}
+	from := rune(0)
+	for r in ranges {
+		if r[0] > from {
+			range_add(set, from, r[0] - 1)
+		}
+		from = r[1] + 1
+	}
+	range_add(set, from, 0x10FFFF)
+}
+
+// Sorts the ranges, joins those that touch, and writes the instruction in front of them.
+@(private="file")
+set_done :: proc "contextless" (set: ^Set, is_not: bool) {
+	m := set.m
+	if m.why != "" {
+		return
+	}
+	ranges := ([^][2]u32)(m.words[set.start:])[:(m.count - set.start) / 2]
+	if len(ranges) > 1 {
+		dsa.sort(ranges, proc "contextless" (a, b: ^[2]u32) -> bool {
+			return a[0] < b[0]
+		})
+	}
+	m.vm.fuel -= i64(len(ranges) >> 2)
+	count := 0
+	for r in ranges {
+		if count > 0 && r[0] <= ranges[count - 1][1] + 1 {
+			ranges[count - 1][1] = max(ranges[count - 1][1], r[1])
+		} else {
+			ranges[count] = r
+			count += 1
+		}
+	}
+	m.count = set.start + count * 2
+	inst := Inst.Class_Not if is_not else .Class
+	if .Ignore_Case in m.flags {
+		inst = .Class_Not_Fold if is_not else .Class_Fold
+	}
+	m.words[set.start - 1] = encode(inst, count)
+}
+
+// 21.2.1, CharacterClass, behind the bracket
+@(private="file")
+class_make :: proc "contextless" (m: ^Maker) {
+	set := Set{m = m, start = m.count + 1}
+	put(m, 0)
+	is_not := accept(m, '^')
+	for {
+		if !more(m) {
+			mistake(m, "Unterminated character class")
+			return
+		}
+		if accept(m, ']') {
+			break
+		}
+		low, low_is_set := class_atom(m, &set)
+		if m.why != "" {
+			return
+		}
+		if !(more(m) && unit(m) == '-' && unit(m, 1) != ']' && m.at + 1 < int(m.source.length)) {
+			if !low_is_set {
+				range_add(&set, low, low)
+			}
+			continue
+		}
+		m.at += 1
+		high, high_is_set := class_atom(m, &set)
+		if m.why != "" {
+			return
+		}
+		if low_is_set || high_is_set { // B.1.4: the - is one of them
+			if .Unicode in m.flags {
+				mistake(m, "Invalid character class")
+				return
+			}
+			range_add(&set, '-', '-')
+			if !low_is_set {
+				range_add(&set, low, low)
+			}
+			if !high_is_set {
+				range_add(&set, high, high)
+			}
+			continue
+		}
+		if high < low {
+			mistake(m, "Range out of order in character class")
+			return
+		}
+		range_add(&set, low, high)
+	}
+	set_done(&set, is_not)
+}
+
+@(private="file")
+class_atom :: proc "contextless" (m: ^Maker, set: ^Set) -> (c: rune, is_set: bool) {
+	if !accept(m, '\\') {
+		return char_read(m), false
+	}
+	if !more(m) {
+		mistake(m, "\\ at end of pattern")
+		return
+	}
+	switch letter := unit(m); letter {
+	case 'd', 'D', 's', 'S', 'w', 'W':
+		m.at += 1
+		class_add(set, u8(letter))
+		return 0, true
+	}
+	ok: bool
+	c, ok = char_escape(m, true)
+	if !ok {
+		mistake(m, "Invalid escape")
+	}
+	return
+}
+
+// 21.2.3.2.2. Without flags of its own the caller gives none, or an empty string.
+@(private)
+regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Object) -> (r: ^Regexp, ok: bool) {
+	how: Regexp_Flags
+	for i in 0 ..< int(flags.length) {
+		c := unit_at(flags, i)
+		known := false
+		for letter, flag in REGEXP_LETTERS {
+			if u16(letter) == c && flag not_in how {
+				how += {flag}
+				known = true
+			}
+		}
+		if !known {
+			buffer: [32]u8
+			return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression flags '%s'", string_text(flags, buffer[:]))
+		}
+	}
+	r = object_new(vm, Regexp, .Regexp, proto)
+	(r != nil) or_return
+	defer if !ok {
+		r = nil
+	}
+	r.source, r.how = string_value(source), how
+	(entry_add(vm, r, vm.names[.Last_Index], int_value(0), {.Writable}) != nil) or_return
+	m := Maker{vm = vm, source = source, flags = how, groups = 1}
+	groups_count(&m)
+	emit(&m, .Save, 0)
+	choices_make(&m)
+	if more(&m) {
+		mistake(&m, "Unmatched ')'")
+	}
+	emit(&m, .Save, 1)
+	emit(&m, .Match)
+	if m.why != "" {
+		buffer: [100]u8
+		return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression: /%s/: %s", string_text(source, buffer[:]), m.why)
+	}
+	r.program, r.length = m.words, u32(m.count)
+	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
+	return r, burn(vm, 1 + m.count >> 4)
+}
+
+// Another object for the same expression, as a literal makes one each time
+@(private)
+regexp_copy :: proc "contextless" (vm: ^VM, from: ^Regexp) -> ^Regexp {
+	r := object_new(vm, Regexp, .Regexp, vm.protos[.Regexp])
+	if r == nil || entry_add(vm, r, vm.names[.Last_Index], int_value(0), {.Writable}) == nil {
+		return nil
+	}
+	r.source, r.how, r.program, r.length = from.source, from.how, from.program, from.length
+	r.groups, r.registers, r.names = from.groups, from.registers, from.names
+	return r
+}
+
+// -- The machine --
+
+// What is needed to go back, in two words of the stack of values
+@(private="file")
+Undo_Kind :: enum u32 {
+	Choice, // goes on at `pc` with `position`
+	Run, // the same, and once more with each position down to `old`
+	Cell, // cell `pc` was `old`
+	Look, // where one begins: nothing to go on with
+}
+
+@(private="file")
+Undo :: struct {
+	kind:     Undo_Kind,
+	pc:       u32,
+	position: i32,
+	old:      i32,
+}
+
+@(private="file")
+Machine :: struct {
+	text:     ^String,
+	length:   int,
+	words:    [^]u32,
+	unicode:  bool,
+	cells:    [^]i32, // both ends of each group, and behind them the registers
+	first_register: int,
+	fold:     bool,
+	fuel:     ^i64,
+	undo:     [^]Undo,
+	count:    int, // of undo
+	most:     int,
+	full:     bool,
+	steps:    int,
+}
+
+@(private="file")
+undo_push :: #force_inline proc "contextless" (x: ^Machine, u: Undo) {
+	if x.count == x.most {
+		x.full = true
+		return
+	}
+	x.undo[x.count] = u
+	x.count += 1
+}
+
+@(private="file")
+cell_set :: #force_inline proc "contextless" (x: ^Machine, cell: int, value: int) {
+	undo_push(x, {.Cell, u32(cell), 0, x.cells[cell]})
+	x.cells[cell] = i32(value)
+}
+
+@(private="file")
+char_at :: #force_inline proc "contextless" (x: ^Machine, at: int) -> (c: rune, units: int) {
+	if !x.unicode {
+		return rune(unit_at(x.text, at)), 1
+	}
+	return rune_at(x.text, at)
+}
+
+@(private="file")
+in_ranges :: proc "contextless" (ranges: [^][2]u32, count: int, c: rune) -> bool {
+	low, high := 0, count
+	for low < high {
+		middle := (low + high) / 2
+		if u32(c) > ranges[middle][1] {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low < count && ranges[low][0] <= u32(c)
+}
+
+// How many units the instruction takes at that position, or 0 if it does not match
+@(private="file")
+single_match :: proc "contextless" (x: ^Machine, pc, at: int) -> int {
+	if at >= x.length {
+		return 0
+	}
+	word := x.words[pc]
+	c, units := char_at(x, at)
+	matches: bool
+	#partial switch Inst(word & 0xFF) {
+	case .Char:      matches = u32(c) == word >> 8
+	case .Char_Fold: matches = u32(canonical(c, x.unicode)) == word >> 8
+	case .Any:       matches = !is_line_end(c)
+	case .All:       matches = true
+	case .Class:     matches = in_ranges(([^][2]u32)(x.words[pc + 1:]), int(word >> 8), c)
+	case .Class_Not: matches = !in_ranges(([^][2]u32)(x.words[pc + 1:]), int(word >> 8), c)
+	case .Class_Fold, .Class_Not_Fold:
+		ranges, count := ([^][2]u32)(x.words[pc + 1:]), int(word >> 8)
+		folded := canonical(c, x.unicode)
+		matches = in_ranges(ranges, count, c) || in_ranges(ranges, count, folded) || in_ranges(ranges, count, lower_of(folded)) || in_ranges(ranges, count, upper_of(folded))
+		matches = matches == (Inst(word & 0xFF) == .Class_Fold)
+	}
+	return units if matches else 0
+}
+
+@(private="file")
+is_line_end :: #force_inline proc "contextless" (c: rune) -> bool {
+	return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029
+}
+
+@(private="file")
+is_word_at :: proc "contextless" (x: ^Machine, at: int) -> bool {
+	if at < 0 || at >= x.length {
+		return false
+	}
+	switch unit_at(x.text, at) {
+	case '0' ..= '9', 'A' ..= 'Z', 'a' ..= 'z', '_': return true
+	}
+	return false
+}
+
+// Whether it matches at exactly that position. What it captured is in the cells then.
+@(private="file")
+match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
+	pc, at := 0, start
+	x.count = 0
+	for {
+		x.steps += 1
+		word := x.words[pc]
+		operand := int(i32(word) >> 8)
+		pc += 1
+		fails := false
+		switch Inst(word & 0xFF) {
+		case .Match:
+			return true
+		case .Char, .Char_Fold, .Any, .All, .Class, .Class_Not, .Class_Fold, .Class_Not_Fold:
+			units := single_match(x, pc - 1, at)
+			at += units
+			pc += single_words(word) - 1
+			fails = units == 0
+		case .Run:
+			least, most := int(x.words[pc]), int(x.words[pc + 1])
+			pc += 2
+			count := 0
+			lowest := at // the shortest that it may be
+			for count < most {
+				units := single_match(x, pc, at)
+				if units == 0 {
+					break
+				}
+				at += units
+				count += 1
+				if count == least {
+					lowest = at
+				}
+			}
+			x.steps += count >> 1
+			fails = count < least
+			pc += operand
+			if !fails && at > lowest {
+				undo_push(x, {.Run, u32(pc), i32(at), i32(lowest)})
+			}
+		case .Jump:
+			pc += operand
+		case .Try:
+			undo_push(x, {.Choice, u32(pc + operand), i32(at), 0})
+		case .Try_There:
+			undo_push(x, {.Choice, u32(pc), i32(at), 0})
+			pc += operand
+		case .Save:
+			cell_set(x, operand, at)
+		case .Forget:
+			for cell in operand * 2 ..< (operand + int(x.words[pc])) * 2 {
+				if x.cells[cell] >= 0 {
+					cell_set(x, cell, -1)
+				}
+			}
+			pc += 1
+		case .Count_Start:
+			cell_set(x, register(x, operand), 0)
+			cell_set(x, register(x, operand + 1), at)
+		case .Count:
+			least, most, lazy, by := x.words[pc], x.words[pc + 1], x.words[pc + 2] != 0, int(x.words[pc + 3])
+			pc += 4
+			done := u32(x.cells[register(x, operand)])
+			cell_set(x, register(x, operand + 1), at)
+			switch {
+			case done < least:
+			case done >= most:
+				pc += by
+				continue
+			case lazy:
+				undo_push(x, {.Choice, u32(pc), i32(at), 0})
+				pc += by
+				continue
+			case:
+				undo_push(x, {.Choice, u32(pc + by), i32(at), 0})
+			}
+		case .Count_Next:
+			count := x.cells[register(x, operand)]
+			// A round beyond the least that took nothing would go on forever: 21.2.2.5.1, 2
+			fails = u32(count) >= x.words[pc] && int(x.cells[register(x, operand + 1)]) == at
+			cell_set(x, register(x, operand), int(min(count, 1 << 30)) + 1)
+			pc += 2 + int(i32(x.words[pc + 1]))
+		case .Text_Start:
+			fails = at != 0
+		case .Text_End:
+			fails = at != x.length
+		case .Line_Start:
+			fails = at != 0 && !is_line_end(rune(unit_at(x.text, at - 1)))
+		case .Line_End:
+			fails = at != x.length && !is_line_end(rune(unit_at(x.text, at)))
+		case .Word_Edge:
+			fails = is_word_at(x, at - 1) == is_word_at(x, at)
+		case .Word_Inside:
+			fails = is_word_at(x, at - 1) != is_word_at(x, at)
+		case .Back:
+			from, to := int(x.cells[operand * 2]), int(x.cells[operand * 2 + 1])
+			if from < 0 || to < 0 {
+				break
+			}
+			fails = at + to - from > x.length
+			for i := 0; !fails && i < to - from; i += 1 {
+				a, b := rune(unit_at(x.text, from + i)), rune(unit_at(x.text, at + i))
+				fails = a != b && (!x.fold || canonical(a, x.unicode) != canonical(b, x.unicode))
+			}
+			x.steps += (to - from) >> 2
+			at += to - from
+		case .Look, .Look_Not:
+			by := int(x.words[pc])
+			pc += 1
+			cell_set(x, register(x, operand), x.count + 1) // where the next one goes
+			undo_push(x, {.Choice if Inst(word & 0xFF) == .Look_Not else .Look, u32(pc + by), i32(at), 0})
+		case .Look_End:
+			// It matched. Other ways to do that do not matter, but its captures can still be undone.
+			first := int(x.cells[register(x, operand)])
+			at = int(x.undo[first].position)
+			count := first
+			for u in x.undo[first:x.count] {
+				if u.kind == .Cell {
+					x.undo[count] = u
+					count += 1
+				}
+			}
+			x.steps += (x.count - first) >> 2
+			x.count = count
+		case .Look_Not_End:
+			first := int(x.cells[register(x, operand)])
+			for x.count > first {
+				x.count -= 1
+				if u := x.undo[x.count]; u.kind == .Cell {
+					x.cells[u.pc] = u.old
+				}
+			}
+			fails = true
+		}
+		if x.full {
+			return false
+		}
+		if !fails {
+			continue
+		}
+		back: for {
+			if x.count == 0 {
+				return false
+			}
+			x.count -= 1
+			u := &x.undo[x.count]
+			switch u.kind {
+			case .Cell:
+				x.cells[u.pc] = u.old
+			case .Look:
+			case .Choice:
+				pc, at = int(u.pc), int(u.position)
+				break back
+			case .Run:
+				pc, at = int(u.pc), int(u.position) - 1
+				if x.unicode && at > int(u.old) {
+					if _, units := rune_at(x.text, at - 1); units == 2 {
+						at -= 1
+					}
+				}
+				if at > int(u.old) {
+					u.position = i32(at)
+					x.count += 1
+				}
+				break back
+			}
+		}
+		if x.steps > 1 << 12 && x.fuel^ - i64(x.steps >> 2) <= 0 {
+			return false
+		}
+	}
+}
+
+@(private="file")
+register :: #force_inline proc "contextless" (x: ^Machine, index: int) -> int {
+	return x.first_register + index
+}
+
+/*
+Looks for the first match from `start` on, or only there if `exactly`. Both ends of each group are in `ends` then, or -1
+for one that took no part. They are on the unused part of the stack, and gone as soon as anything of a script runs.
+*/
+@(private)
+regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: int, exactly: bool) -> (ends: [^]i32, found: bool, ok: bool) {
+	cells := int(r.groups) * 2 + int(r.registers)
+	from := vm.top + 1
+	room := vm.stack_size - from - cells
+	if room < 64 {
+		return nil, false, abort(vm, .Stack_Overflow)
+	}
+	x := Machine {
+		text           = text,
+		length         = int(text.length),
+		words          = r.program,
+		unicode        = .Unicode in r.how,
+		fold           = .Ignore_Case in r.how,
+		cells          = ([^]i32)(vm.stack[from:]),
+		first_register = int(r.groups) * 2,
+		undo           = ([^]Undo)(vm.stack[from + (cells + 1) / 2:]),
+		most           = room / 2,
+		fuel           = &vm.fuel,
+	}
+	for &cell in x.cells[:cells] {
+		cell = -1
+	}
+	// Most places can be ruled out by the first character alone.
+	only := -1
+	if len := int(r.length); len > 1 && Inst(r.program[1] & 0xFF) == .Char && r.program[1] >> 8 < 0x10000 {
+		only = int(r.program[1] >> 8)
+	}
+	for at := start; at <= x.length; at += 1 {
+		if only >= 0 && !exactly {
+			begin := at
+			for at < x.length && int(unit_at(text, at)) != only {
+				at += 1
+			}
+			x.steps += (at - begin) >> 2
+			if at == x.length {
+				break
+			}
+		}
+		if match_at(&x, at) {
+			burn(vm, x.steps >> 2 + 1) or_return
+			return x.cells, true, true
+		}
+		if x.full {
+			return nil, false, throw_range(vm, "Regular expression needs too much memory")
+		}
+		if exactly {
+			break
+		}
+		if x.steps >= 1 << 12 {
+			burn(vm, x.steps >> 2) or_return
+			x.steps &= 3
+		}
+		if x.unicode && at < x.length {
+			_, units := rune_at(text, at)
+			at += units - 1
+		}
+	}
+	return nil, false, burn(vm, x.steps >> 2 + 1)
+}

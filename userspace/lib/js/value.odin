@@ -294,6 +294,17 @@ Map :: struct { // and Set
 	content:      Table,
 }
 
+Regexp :: struct {
+	using object: Object,
+	source:       Value,
+	how:          Regexp_Flags,
+	program:      [^]u32,
+	length:       u32, // of the program, in words
+	groups:       u32,
+	registers:    u32,
+	names:        ^Array, // of groups, or nil
+}
+
 Promise_State :: enum u8 {
 	Pending,
 	Fulfilled,

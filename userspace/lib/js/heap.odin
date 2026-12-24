@@ -277,6 +277,11 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark(vm, (^Wrapper)(h).primitive)
 	case .Map, .Set:
 		mark_table(vm, &(^Map)(h).content)
+	case .Regexp:
+		r := (^Regexp)(h)
+		mark(vm, r.source)
+		mark_raw(r.program)
+		mark_block(vm, r.names)
 	case .Promise:
 		p := (^Promise)(h)
 		mark(vm, p.value)
