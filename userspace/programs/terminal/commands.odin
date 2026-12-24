@@ -17,6 +17,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Wallpaper = command_wallpaper,
 	.Grep ..= .Splash = nil,
 	.Net       = command_net,
+	.Wifi      = command_wifi,
 	.Ping      = command_ping,
 	.Wget      = command_wget,
 	.Http ..= .Ssh_Keygen = nil,
@@ -50,12 +51,13 @@ args_check :: proc "contextless" (entry: ^tool.Entry, args: []string) -> bool {
 		known &&= kind != .Unknown
 	}
 	count := reader.operands
-	if known && reader.pending == nil && count >= tool.args_least(entry) && (count == 0 || tool.arg_at(entry, count - 1) != nil) {
+	verb := reader.entry
+	if known && reader.pending == nil && len(verb.verbs) == 0 && count >= tool.args_least(verb) && (count == 0 || tool.arg_at(verb, count - 1) != nil) {
 		return true
 	}
 	buffer: [128]u8
-	usage := tool.usage(entry, buffer[:])
-	return error_write("Usage: ", entry.name, " " if usage != "" else "", usage, "\n")
+	usage := tool.usage(verb, buffer[:])
+	return error_write("Usage: ", entry.name, " " if verb != entry else "", verb.name if verb != entry else "", " " if usage != "" else "", usage, "\n")
 }
 
 command_help :: proc "contextless" (args: []string) {

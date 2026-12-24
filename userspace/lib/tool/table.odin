@@ -37,6 +37,7 @@ Id :: enum u8 {
 	Splash,
 	// The network
 	Net,
+	Wifi,
 	Ping,
 	Wget,
 	Http,
@@ -400,6 +401,17 @@ tools := [Id]Tool {
 		name   = "net",
 		about  = "describe the network, or set the clock by it",
 		args   = {{"sync", .Literal, .Optional, false}, {"host", .Host, .Optional, false}},
+		grants = {.Net},
+	},
+	.Wifi = {
+		name   = "wifi",
+		about  = "which wireless networks there are, and the one to be in",
+		verbs  = {
+			{name = "status", about = "how it is"},
+			{name = "scan", about = "look for networks"},
+			{name = "connect", about = "join a network, now and whenever the machine starts", args = {{"name", .Text, .One, false}, {"passphrase", .Text, .Optional, false}}},
+			{name = "disconnect", about = "leave it, until the machine starts again"},
+		},
 		grants = {.Net},
 	},
 	.Ping = {
