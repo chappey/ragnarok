@@ -107,16 +107,20 @@ ink_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, charac
 	if character == ' ' || character == 0 {
 		return
 	}
-	slot, ramp := slot_get(t, character), ramp_get(t, color, ground)
-	left, pitch := x - t.margin, t.width + 2 * t.margin
-	r := draw.intersect({left, y, pitch, t.height}, to.clip)
+	cover_put(t, to, x - t.margin, y, slot_get(t, character), t.width + 2 * t.margin, t.height, color, ground)
+}
+
+// Draws through coverage that the caller keeps, such as what glyph_draw gave. Its top left is at (x, y).
+cover_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, cover: []u8, width, height: int, color, ground: u32) {
+	ramp := ramp_get(t, color, ground)
+	r := draw.intersect({x, y, width, height}, to.clip)
 	for row in r.y - y ..< r.y - y + r.h {
-		for column in r.x - left ..< r.x - left + r.w {
-			part := slot[row * pitch + column]
+		for column in r.x - x ..< r.x - x + r.w {
+			part := cover[row * width + column]
 			if part == 0 {
 				continue
 			}
-			pixel := &to.pixels[(y + row) * to.pitch + left + column]
+			pixel := &to.pixels[(y + row) * to.pitch + x + column]
 			pixel^ = ramp[part] if pixel^ == ground else draw.blend(pixel^, color, u32(part))
 		}
 	}
