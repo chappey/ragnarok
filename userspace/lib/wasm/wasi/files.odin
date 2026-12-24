@@ -399,7 +399,7 @@ Path :: struct {
 	folder:  int,
 	bytes:   [ipc.PATH_BYTES_MOST]u8,
 	count:   int,
-	slashed: bool, // it ends in a slash, so it can only be a folder
+	slashed: bool, // it ends in a slash or in `.`, so it can only be a folder
 }
 
 @(private)
@@ -424,7 +424,6 @@ path_read :: proc "contextless" (w: ^Wasi, fd, at, count: u64, p: ^Path) -> Errn
 	p.folder = n.folder
 	p.count = copy(p.bytes[:], node_path(n))
 	least := p.count
-	p.slashed = text[len(text) - 1] == '/'
 	for i := 0; i < len(text); {
 		end := i
 		for end < len(text) && text[end] != '/' {
@@ -435,6 +434,7 @@ path_read :: proc "contextless" (w: ^Wasi, fd, at, count: u64, p: ^Path) -> Errn
 		}
 		name := string(text[i:end])
 		i = end + 1
+		p.slashed = end < len(text) || name == "." || name == ".."
 		switch name {
 		case "", ".":
 		case "..":
@@ -475,6 +475,15 @@ path_node :: proc "contextless" (w: ^Wasi, p: ^Path) -> ^Node {
 @(private)
 path_writable :: proc "contextless" (w: ^Wasi, p: ^Path) -> Errno {
 	return .Success if w.folders[p.folder].files.writable else .Rofs
+}
+
+// How much of `path` is `folder` and the slash behind it, or 0 if it does not lie in there.
+@(private)
+path_within :: proc "contextless" (path, folder: string) -> int {
+	if len(path) > len(folder) && path[len(folder)] == '/' && fmt.equal_fold(path[:len(folder)], folder) {
+		return len(folder) + 1
+	}
+	return 0
 }
 
 // What is on the disk there
@@ -572,6 +581,9 @@ path_remove_directory :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno { // #
 	p: Path
 	path_read(w, v[0], v[1], v[2], &p) or_return
 	path_writable(w, &p) or_return
+	if p.count == 0 {
+		return .Inval
+	}
 	if path_node(w, &p) != nil || !(path_look(w, &p) or_return) {
 		return .Notdir
 	}
@@ -591,6 +603,9 @@ path_unlink_file :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno { // #path_
 		}
 		error = disk_call(w, p.folder, .Remove, path_text(&p))
 	}
+	if n != nil && p.slashed {
+		return .Notdir
+	}
 	if n != nil && (error == .Success || error == .Noent) { // it may never have been on the disk
 		n.gone = true
 		return .Success
@@ -608,16 +623,30 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 		return .Xdev
 	}
 	path_writable(w, &from) or_return
-	n := path_node(w, &from)
-	if n != nil {
+	if from.count == 0 || to.count == 0 || path_within(path_text(&to), path_text(&from)) > 0 {
+		return .Inval // the folder that was given, or a folder into itself: nothing may be removed for that
+	}
+	if n := path_node(w, &from); n != nil {
 		node_keep(w, n) or_return
 	}
 	is_folder := path_look(w, &from) or_return
+	if !is_folder && (from.slashed || to.slashed) {
+		return .Notdir
+	}
 	if path_text(&from) == path_text(&to) {
 		return .Success
 	}
+	for &n in w.nodes { // each that is open in there needs room for its new path
+		within := path_within(node_path(&n), path_text(&from))
+		if n.users > 0 && !n.gone && n.folder == from.folder && within > 0 && to.count + 1 + n.path_count - within > len(n.path) {
+			return .Nametoolong
+		}
+	}
 	if !fmt.equal_fold(path_text(&from), path_text(&to)) {
 		old := path_node(w, &to)
+		if old != nil && is_folder {
+			return .Notdir
+		}
 		other, error := path_look(w, &to)
 		if error == .Success {
 			if other != is_folder {
@@ -634,10 +663,28 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 	f := &w.folders[from.folder]
 	f.opened, f.count = 0, 0
 	errno_of(ipc.fs_move(f.files, path_text(&from), path_text(&to))) or_return
-	if n != nil {
-		n.path_count = copy(n.path[:], path_text(&to))
+	for &n in w.nodes {
+		if n.users > 0 && !n.gone && n.folder == from.folder {
+			node_move(&n, path_text(&from), path_text(&to))
+		}
 	}
 	return .Success
+}
+
+// What is open keeps being that file or folder, also if a folder around it has another name now.
+@(private)
+node_move :: proc "contextless" (n: ^Node, from, to: string) {
+	within := path_within(node_path(n), from)
+	if within == 0 && !fmt.equal_fold(node_path(n), from) {
+		return
+	}
+	rest: [ipc.PATH_BYTES_MOST]u8
+	count := copy(rest[:], n.path[within:n.path_count]) if within > 0 else 0
+	n.path_count = copy(n.path[:], to)
+	if within > 0 {
+		n.path[n.path_count] = '/'
+		n.path_count += 1 + copy(n.path[n.path_count + 1:], rest[:count])
+	}
 }
 
 @(private)
