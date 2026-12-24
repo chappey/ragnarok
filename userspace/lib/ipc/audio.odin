@@ -17,10 +17,24 @@ Audio_Stream :: struct #align (4096) {
 	volume:  u32, // of everything, in percent plus 1; 0: no wish. Not every program is heard
 	softer:  u32, // how much is taken away from this stream, of 1 << 16. That is heard within MIX_FRAMES
 	frames:  [STREAM_FRAMES]Frame,
+	window:  u32, // by the program, see audio_write: the number of its window, only to give it a name. 0: it has none
+	// The rest is only used with a program that can set the volume of all
+	wish:    u64, // by it: the Heard `id` in the upper half, and percent plus 1 for that one. 0: no wish
+	heard:   [CLIENTS_MOST]Heard, // by the service
+}
+#assert(size_of(Audio_Stream) == STREAM_FRAMES * size_of(Frame) + sys.PAGE_BYTES) // what follows the frames costs no page
+
+// One stream, for whoever sets how loud each is
+Heard :: struct {
+	id:      u32, // 0: a free row
+	window:  u32, // as its program says, so it is good for a name and for nothing else
+	percent: u32, // as the user wants it, on top of what the program does itself
+	last_us: u64, // when something of it was last played; 0: never
 }
 
 // Adds what there is room for, and returns how much that was. Not more than `most` wait there then.
 audio_write :: proc "contextless" (s: ^Audio_Stream, peer: sys.Handle, frames: []Frame, most := STREAM_FRAMES) -> (count: int) {
+	s.window = g_window_id
 	at := s.written.count
 	room := most - int(min(at - intrinsics.atomic_load(&s.read.count), STREAM_FRAMES))
 	for count < min(room, len(frames)) {

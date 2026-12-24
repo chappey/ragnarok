@@ -15,7 +15,9 @@ Stream :: struct {
 	id:     u32,
 	region: sys.Handle,
 	peer:   sys.Handle,
-	loud:   bool, // it can set the volume
+	loud:   bool, // it can set the volume, of all and of each
+	percent: int, // as the user wants this one
+	last_us: u64, // when something of it was last played; 0: never
 }
 
 // Somebody who records what all play together.
@@ -44,7 +46,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	volume_set(g_volume)
 	for {
 		messages_read()
+		wishes_read()
 		mix()
+		heard_tell()
 		ipc.wake_wait()
 	}
 }
@@ -89,7 +93,7 @@ stream_add :: proc "contextless" (m: ^ipc.Message) {
 		if stream == nil {
 			break
 		}
-		s = {stream = stream, id = m.id, region = m.region, peer = m.peer, loud = bool(m.writable)}
+		s = {stream = stream, id = m.id, region = m.region, peer = m.peer, loud = bool(m.writable), percent = 100}
 		return
 	}
 	ipc.connection_drop(m)
@@ -132,6 +136,45 @@ volume_set :: proc "contextless" (percent: int) {
 	ipc.status_set(fmt.bprintf(text[:], "%i%%", g_volume))
 }
 
+// What those want that can set the volume. Nobody else is listened to.
+wishes_read :: proc "contextless" () {
+	for &s in g_streams {
+		if s.stream == nil {
+			continue
+		}
+		all, one := intrinsics.atomic_exchange(&s.stream.volume, 0), intrinsics.atomic_exchange(&s.stream.wish, 0)
+		if !s.loud {
+			continue
+		}
+		if all != 0 {
+			volume_set(int(min(all, 101)) - 1)
+		}
+		if percent := u32(one); percent != 0 {
+			for &other in g_streams {
+				if other.stream != nil && other.id == u32(one >> 32) {
+					other.percent = int(min(percent, 101)) - 1
+				}
+			}
+		}
+	}
+}
+
+// Tells the same ones which streams there are.
+heard_tell :: proc "contextless" () {
+	for to in g_streams {
+		if to.stream == nil || !to.loud {
+			continue
+		}
+		for &s, i in g_streams {
+			row: ipc.Heard
+			if s.stream != nil {
+				row = {s.id, intrinsics.volatile_load(&s.stream.window), u32(s.percent), s.last_us}
+			}
+			intrinsics.volatile_store(&to.stream.heard[i], row)
+		}
+	}
+}
+
 // Fills the ring as far as it should be, if anybody plays.
 mix :: proc "contextless" () {
 	@(static) sums: [LEAD][2]i32
@@ -143,9 +186,7 @@ mix :: proc "contextless" () {
 		if s.stream == nil {
 			continue
 		}
-		if wish := intrinsics.atomic_exchange(&s.stream.volume, 0); wish != 0 && s.loud {
-			volume_set(int(min(wish, 101)) - 1)
-		}
+
 		read := s.stream.read.count
 		ready := intrinsics.atomic_load(&s.stream.written.count) - read
 		if ready > ipc.STREAM_FRAMES { // that cannot be: begin anew from there
@@ -160,7 +201,8 @@ mix :: proc "contextless" () {
 			sums[i] = 0
 		}
 		most = max(most, count)
-		gain := 1 << 16 - i32(min(intrinsics.volatile_load(&s.stream.softer), 1 << 16))
+		s.last_us = ipc.now_us()
+		gain := (1 << 16 - i32(min(intrinsics.volatile_load(&s.stream.softer), 1 << 16))) * i32(s.percent) / 100
 		for i in 0 ..< count {
 			frame := s.stream.frames[(read + u64(i)) % ipc.STREAM_FRAMES]
 			sums[i] += {i32(frame.x) * gain >> 16, i32(frame.y) * gain >> 16}
