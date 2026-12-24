@@ -52,7 +52,9 @@ WRITE_10         :: u8(0x2A)
 WRITE_16         :: u8(0x8A)
 SYNCHRONIZE_CACHE_10 :: u8(0x35)
 
-SENSE_BYTES   :: 18 // fixed format. SCSI Commands Reference Manual J, 2.4.1.2
+SENSE_BYTES   :: 18 // fixed format. SCSI Commands Reference Manual J, 2.4.1.2: the key is in the low half of byte 2
+SENSE_FIXED   :: u8(0x70) // byte 0 of one about this command
+SENSE_ILLEGAL :: u8(5) // ILLEGAL REQUEST. Also for a command that the device does not know, 2.1.1 and 2.4.1.5
 INQUIRY_BYTES :: 36 // SCSI Commands Reference Manual J, 3.6.2; the first byte is 0 for a disk
 
 // SCSI Commands Reference Manual J, 3.16, 3.60 and 3.51

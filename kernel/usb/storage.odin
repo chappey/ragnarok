@@ -26,6 +26,7 @@ Storage :: struct {
 	units:     [LUNS_MOST]Unit,
 	waiting:   bit_set[0 ..< LUNS_MOST], // units that are not ready
 	broken:    int, // failures in a row while they were asked
+	sense:     u8, // the key of why the last command was refused, or 0
 }
 
 WRAPPER_GAP :: 64
@@ -35,6 +36,7 @@ Unit :: struct {
 	storage: ^Storage,
 	lun:     u8,
 	disk:    block.Disk, // the zero one until it is ready
+	no_sync: bool, // it does not know SYNCHRONIZE CACHE
 }
 
 Bulk_Endpoint :: struct {
@@ -244,8 +246,19 @@ storage_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, b
 	unit := (^Unit)(dev.driver_data)
 	thread.mutex_lock(&unit.storage.mutex)
 	defer thread.mutex_unlock(&unit.storage.mutex)
+	if unit.no_sync {
+		return true
+	}
 	command := Block_Command_10{code = SYNCHRONIZE_CACHE_10} // from block 0 on, and 0 blocks are all
-	return storage_command(unit.storage, unit.lun, ([^]u8)(&command)[:size_of(command)], 0)
+	if storage_command(unit.storage, unit.lun, ([^]u8)(&command)[:size_of(command)], 0) {
+		return true
+	}
+	// Many sticks have no cache to speak of, and do not know the command. Then a write that was accepted is all there is.
+	unit.no_sync = unit.storage.sense == SENSE_ILLEGAL
+	if unit.no_sync {
+		log.line("INFO", "USB: a disk has no command to empty its cache")
+	}
+	return unit.no_sync
 }
 
 storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr, direction: Direction) -> bool {
@@ -289,6 +302,7 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 // A command that must move all of its data, tried once more if it does not. Drivers 6.3
 storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> bool {
 	for _ in 0 ..< 2 {
+		s.sense = 0
 		moved, outcome := storage_transport(s, lun, command, bytes, direction)
 		if outcome == .Good && moved == bytes {
 			return true
@@ -300,10 +314,11 @@ storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, byte
 	return false
 }
 
-// Takes what the device has to say about a failure, which also clears it.
+// Takes what the device has to say about a failure, which also clears it. Leaves the key in s.sense.
 storage_sense :: proc "contextless" (s: ^Storage, lun: u8) {
 	command := [6]u8{REQUEST_SENSE, 0, 0, 0, SENSE_BYTES, 0}
-	storage_transport(s, lun, command[:], SENSE_BYTES)
+	moved, outcome := storage_transport(s, lun, command[:], SENSE_BYTES)
+	s.sense = s.bounce[2] & 0xF if outcome == .Good && moved > 2 && s.bounce[0] & 0x7F == SENSE_FIXED else 0
 }
 
 /*
