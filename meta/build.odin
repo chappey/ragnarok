@@ -23,6 +23,9 @@ FLAGS :: []string{
 	"-strict-style",
 }
 
+// Of this program itself
+META_FLAGS :: []string{"-vet", "-strict-style"}
+
 // The same, where code is made
 CODE_FLAGS :: []string{
 	"-build-mode:obj",

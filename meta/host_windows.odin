@@ -66,12 +66,26 @@ host_is_written :: proc(path: string) -> bool {
 }
 
 // The QEMU installer does not add itself to PATH.
-host_find_qemu :: proc() -> (qemu, firmware: string) {
-	dir := fmt.tprintf("%s/qemu", os.get_env("ProgramFiles", context.allocator))
-	qemu = fmt.tprintf("%s/qemu-system-x86_64.exe", dir)
-	firmware = fmt.tprintf("%s/share/edk2-x86_64-code.fd", dir)
-	if !os.exists(qemu) || !os.exists(firmware) {
-		fail("QEMU or its UEFI firmware is missing from %s (see README.md)", dir)
+// Each is "" if it is not there.
+host_locate_qemu :: proc() -> (qemu, firmware: string) {
+	dir := qemu_folder()
+	if path := fmt.tprintf("%s/qemu-system-x86_64.exe", dir); os.exists(path) {
+		qemu = path
+	}
+	if path := fmt.tprintf("%s/share/edk2-x86_64-code.fd", dir); os.exists(path) {
+		firmware = path
 	}
 	return
+}
+
+host_find_qemu :: proc() -> (qemu, firmware: string) {
+	qemu, firmware = host_locate_qemu()
+	if qemu == "" || firmware == "" {
+		fail("QEMU or its UEFI firmware is missing from %s (see README.md)", qemu_folder())
+	}
+	return
+}
+
+qemu_folder :: proc() -> string {
+	return fmt.tprintf("%s/qemu", os.get_env("ProgramFiles", context.allocator))
 }

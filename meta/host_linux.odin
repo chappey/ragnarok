@@ -39,17 +39,26 @@ host_check_build :: proc() {
 	}
 }
 
-host_find_qemu :: proc() -> (qemu, firmware: string) {
+// Each is "" if it is not there.
+host_locate_qemu :: proc() -> (qemu, firmware: string) {
 	qemu = find_on_path("qemu-system-x86_64")
-	if qemu == "" {
-		fail("qemu-system-x86_64 is not on PATH")
-	}
 	for path in FIRMWARE {
 		if os.exists(path) {
 			return qemu, path
 		}
 	}
-	fail("no UEFI firmware found; install your distribution's OVMF package")
+	return
+}
+
+host_find_qemu :: proc() -> (qemu, firmware: string) {
+	qemu, firmware = host_locate_qemu()
+	if qemu == "" {
+		fail("qemu-system-x86_64 is not on PATH")
+	}
+	if firmware == "" {
+		fail("no UEFI firmware found; install your distribution's OVMF package")
+	}
+	return
 }
 
 // Where a tool is, or "".
