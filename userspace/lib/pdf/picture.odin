@@ -441,7 +441,9 @@ picture_draw :: proc "contextless" (user_ptr: rawptr, w: ^Walk, dict: Value, dat
 		switch ink_paint(r, w, s, &s.fill, &picture.paint) {
 		case .Nothing: return
 		case .Paint:   picture.has_paint = true
-		case .Tiles:   picture.paint, picture.has_paint = {color = 0x808080, alpha = 255}, true
+		case .Tiles:
+			picture.paint, picture.has_paint = {color = 0x808080, alpha = 255}, true
+			blend_add(r, s, &picture.paint)
 		}
 		paint.alpha, picture.paint.alpha = picture.paint.alpha, 255
 	}
@@ -478,7 +480,9 @@ picture_draw :: proc "contextless" (user_ptr: rawptr, w: ^Walk, dict: Value, dat
 	LARGER :: 3.0 // our choice
 	picture.smooth = is_true(get_either(d, dict, "Interpolate", "I")) || draw.mat2d_size(grid.back) > 1 / LARGER
 	paint.shade, paint.user_ptr = picture_shade, picture
-	blend_add(r, s, &paint)
+	if !is_stencil { // the paint of a stencil has it already, and there is only one `r.under`
+		blend_add(r, s, &paint)
+	}
 	draw.path_clear(&r.glyph)
 	draw.path_rect(&r.glyph, 0, 0, 1, 1)
 	charge(d, seen.w * seen.h / 2)
