@@ -1,16 +1,13 @@
 package launcher
 
 import "lib:app"
-import "lib:calc"
-import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:opener"
-import "lib:theme"
 import "lib:ui"
 import "lib:walk"
 
-// What the first character makes of the rest: a sum, files on the user's volume, or notes. Services 5.10
+// What the first character makes of the rest: a sum, files on the user's volume, or notes. Services 5.20
 
 // Our choices
 HITS_MOST    :: 32 * 1024 // files and folders that are known
@@ -22,7 +19,6 @@ NOTES_US     :: u64(1_000_000) // for reading them
 SHOWN_MOST   :: 512
 STEP_US      :: u64(8_000) // between two looks at the keys
 FRESH_US     :: u64(150_000) // between two looks at what was found meanwhile
-NAME_COLUMNS :: 32
 
 Search :: enum {
 	None,
@@ -51,10 +47,8 @@ g_walking: bool
 g_paths: []u8
 g_paths_used: int
 g_fresh_us: u64 // when what is shown was last made
-g_shown: [SHOWN_MOST]struct {
-	hit:  int,
-	line: string, // of a note that has the text
-}
+g_shown: [SHOWN_MOST]int // hits
+g_scores: []i16 // of all hits, while they are put in order
 
 search :: proc "contextless" () -> Search {
 	if g_wallpapers || g_query.count == 0 {
@@ -127,11 +121,11 @@ files_step :: proc "contextless" () -> bool {
 		return false
 	}
 	picked, top := g_list.picked, g_list.top
-	hit := g_shown[picked].hit
+	hit := g_shown[picked]
 	matches_find()
 	if picked > 0 { // what the user has gone to stays picked
 		for shown, i in g_shown[:g_list.count] {
-			if shown.hit == hit {
+			if shown == hit {
 				g_list.picked, g_list.top = i, max(top + i - picked, 0)
 			}
 		}
@@ -185,11 +179,13 @@ notes_read :: proc "contextless" () {
 	}
 }
 
-// Fills the list: first what begins with what was typed, then what has it in its name, then what has it anywhere.
+// Fills the list, the best first. Those that fit equally well stay as they were found, near folders first.
 search_find :: proc "contextless" () {
 	index := &g_files
 	#partial switch search() {
-	case .Sum: return
+	case .Sum:
+		sum_find()
+		return
 	case .Files: files_begin()
 	case .Notes:
 		notes_read()
@@ -200,34 +196,34 @@ search_find :: proc "contextless" () {
 	if text == "" && search() == .Files {
 		return
 	}
-	for rank in 0 ..< 3 {
-		for &hit, i in index.hits[:index.count] {
-			place := fmt.find_fold(hit.name, text)
-			line := ""
-			switch {
-			case place == 0 && rank == 0:
-			case place > 0 && rank == 1:
-			case place < 0 && rank == 2:
-				whole := hit.path if hit.text == "" else hit.text
-				at := fmt.find_fold(whole, text)
-				if at < 0 {
-					continue
-				}
-				if hit.text != "" {
-					line = line_at(whole, at)
-				}
-			case: continue
-			}
-			if g_list.count < SHOWN_MOST {
-				g_shown[g_list.count] = {i, line}
-				g_list.count += 1
-			}
-			g_found += 1
-		}
+	if g_scores == nil {
+		g_scores = ([^]i16)(ipc.memory_new(HITS_MOST * size_of(i16)))[:HITS_MOST]
 	}
+	for &hit, i in index.hits[:index.count] {
+		tier := Tier.None
+		points, marks, ok := fuzzy(hit.name, text)
+		if ok {
+			tier = tier_of(marks, len(text))
+		}
+		if tier < .Elsewhere && fmt.find_fold(hit.path if hit.text == "" else hit.text, text) >= 0 {
+			tier, points = .Elsewhere, 0
+		}
+		g_scores[i] = score_make(tier, points)
+	}
+	g_found = best_find(g_scores[:index.count], g_shown[:])
+	g_list.count = min(g_found, SHOWN_MOST)
 }
 
-line_at :: proc "contextless" (text: string, at: int) -> string {
+// The line of a note that has the text, if its name does not.
+note_line :: proc "contextless" (hit: ^Hit, text: string) -> string {
+	if text == "" || fmt.find_fold(hit.name, text) >= 0 {
+		return ""
+	}
+	at := fmt.find_fold(hit.text, text)
+	return line_at(hit.text, at) if at >= 0 else ""
+}
+
+@(private = "file")line_at :: proc "contextless" (text: string, at: int) -> string {
 	from, to := at, at
 	for from > 0 && text[from - 1] != '\n' {
 		from -= 1
@@ -242,18 +238,16 @@ line_at :: proc "contextless" (text: string, at: int) -> string {
 search_choose :: proc "contextless" () -> bool {
 	kind := search()
 	if kind == .Sum {
-		buffer: [calc.FORMAT_BYTES]u8
-		value, error, _ := calc.evaluate(search_text(), {})
-		if error == .None {
-			ipc.status_set("copy ", calc.number_format(&buffer, value.number))
+		if g_list.picked < g_list.count {
+			ipc.status_set("copy ", answer_text(&g_answers[g_list.picked])) // it needs no right to the clipboard so
 		}
-		return error == .None
+		return g_list.picked < g_list.count
 	}
 	if g_list.picked >= g_list.count {
 		return false
 	}
 	index := &g_files if kind == .Files else &g_notes
-	hit := &index.hits[g_shown[g_list.picked].hit]
+	hit := &index.hits[g_shown[g_list.picked]]
 	files := &home().files
 	switch {
 	case kind == .Notes: g_wrong = opener.start("notes", files, "notes", folder = true, word = hit.name)
@@ -267,64 +261,4 @@ search_choose :: proc "contextless" () -> bool {
 		}
 	}
 	return g_wrong == ""
-}
-
-// In place of a list that is empty
-search_empty :: proc "contextless" (area: draw.Rect) {
-	area := area
-	row := ui.line_take(&g_ui, &area)
-	row.x += ui.columns(&g_ui, 1)
-	#partial switch search() {
-	case .Sum:
-		if search_text() == "" {
-			ui.label(&g_ui, row, "A sum, such as = 3 * (4 + 5) or = sqrt(2) ^ 3", theme.MUTED)
-			return
-		}
-		value, error, _ := calc.evaluate(search_text(), {})
-		if error != .None {
-			ui.label(&g_ui, row, calc.error_text(error), theme.MUTED)
-			return
-		}
-		buffer: [calc.FORMAT_BYTES]u8
-		ui.label(&g_ui, row, calc.number_format(&buffer, value.number), theme.ACCENT)
-		ui.label(&g_ui, ui.line_take(&g_ui, &area), "  Enter copies it", theme.MUTED)
-	case .Files, .Notes:
-		text := " No matches"
-		switch {
-		case home() == nil:                                   text = " There is no volume of yours to look on"
-		case search() == .Files && search_text() == "":       text = " The name of a file or folder on your volume"
-		case search() == .Files && g_walking:                 text = " Looking ..."
-		case search() == .Notes && g_notes.count == 0:        text = " There are no notes yet"
-		}
-		ui.label(&g_ui, row, text[1:], theme.MUTED)
-	}
-}
-
-search_draw :: proc "contextless" (row: draw.Rect, index: int) {
-	row := row
-	is_picked := index == g_list.picked
-	shown := &g_shown[index]
-	kind := search()
-	hit := &(&g_files if kind == .Files else &g_notes).hits[shown.hit]
-	left := draw.split_left(&row, min(ui.columns(&g_ui, NAME_COLUMNS), row.w * 6 / 10))
-	left.w -= ui.columns(&g_ui, 1)
-	ui.label(&g_ui, left, hit.name, theme.ON_ACCENT if is_picked else theme.ACCENT if hit.is_folder else theme.FG)
-	ui.label(&g_ui, row, shown.line if kind == .Notes else opener.folder_of(hit.path), theme.ON_ACCENT if is_picked else theme.MUTED_HI)
-}
-
-search_status :: proc "contextless" (r: draw.Rect) {
-	r := r
-	line: ui.Phrase
-	kind := search()
-	cut := g_files.is_cut if kind == .Files else g_notes.is_cut
-	#partial switch kind {
-	case .Sum: ui.phrase_add(&line, "Sum")
-	case .Files, .Notes:
-		ui.phrase_add(&line, "Files" if kind == .Files else "Notes", ", more than fit here" if cut else "")
-		count: ui.Phrase
-		ui.phrase_number(&count, u64(g_found))
-		ui.phrase_add(&count, " match" if g_found == 1 else " matches")
-		ui.label(&g_ui, draw.split_right(&r, ui.columns(&g_ui, 14)), ui.phrase_text(&count), theme.MUTED_HI, .Right)
-	}
-	ui.label(&g_ui, r, ui.phrase_text(&line), theme.ACCENT)
 }
