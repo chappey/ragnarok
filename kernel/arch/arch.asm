@@ -394,21 +394,6 @@ arch_mfence:
     mfence
     ret
 
-global arch_reboot
-arch_reboot:
-    cli
-    ; Try i8042 keyboard controller CPU reset pulse
-    mov dx, 0x64
-    mov al, 0xFE
-    out dx, al
-    ; Full reset through the chipset reset control register
-    mov dx, 0xCF9
-    mov al, 0x06
-    out dx, al
-.hang:
-    hlt
-    jmp .hang
-
 global arch_poweroff
 arch_poweroff:
     ; QEMU / OVMF ACPI S5 poweroff across PIIX4 (0x404), Q35 (0x604), and Bochs (0xB004)

@@ -143,7 +143,7 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	case .None:
 	case .Reboot:
 		nvme.stop()
-		arch.reboot()
+		acpi.reboot()
 	case .Halt:
 		nvme.stop()
 		acpi.poweroff()

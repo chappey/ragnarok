@@ -1,6 +1,6 @@
 /*
-Finds the ACPI tables and powers the machine off with them. Follows ACPI 6.6.
-Others call init, before the firmware is left, then poweroff,
+Finds the ACPI tables, and powers the machine off or resets it with them. Follows ACPI 6.6.
+Others call init, before the firmware is left, then poweroff or reboot,
 and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs.
 */
 package acpi
@@ -8,6 +8,7 @@ package acpi
 import "kernel:arch"
 import "kernel:dsa"
 import "kernel:log"
+import "kernel:memory"
 import "kernel:uefi"
 
 @(private)
@@ -30,6 +31,13 @@ Event_Block :: struct {
 }
 @(private)
 g_events: [4]Event_Block // PM1a, PM1b, GPE0 and GPE1
+
+@(private)
+g_reset_port:    u16 // the reset register if it is a port, or 0
+@(private)
+g_reset_address: u64 // or if it is in memory, or 0
+@(private)
+g_reset_value:   u8
 
 g_has_8042: bool // the controller for a keyboard that is no USB one
 
@@ -159,6 +167,18 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	r.at = 109
 	flags := dsa.reader_read(&r, u16)
 	g_has_8042 = r.failed || table.data[8] < 3 || flags & (1 << 1) != 0
+	r.failed = false
+	r.at = 112
+	if dsa.reader_read(&r, u32) & (1 << 10) != 0 { // RESET_REG_SUP
+		as_port := r
+		g_reset_port = read_port(&as_port)
+		if dsa.reader_read(&r, u8) == 0 { // in memory
+			dsa.reader_skip(&r, 3)
+			g_reset_address = dsa.reader_read(&r, u64)
+		}
+		r.at = 128
+		g_reset_value = dsa.reader_read(&r, u8)
+	}
 	r.failed = false
 	r.at = 140
 	if x_dsdt := dsa.reader_read(&r, u64); x_dsdt != 0 {
@@ -313,4 +333,46 @@ poweroff :: proc "contextless" () {
 		arch.poweroff() // through the ports of virtual machines
 	}
 	arch.delay(OFF_US)
+}
+
+@(private)
+RESET_US :: 50_000 // our choice: a reset takes effect at once, or within a millisecond
+
+/*
+Starts the machine over, with the first of these that works: the register that the FADT names, the chipset's
+own, the keyboard controller, and a fault while handling a fault. A register in the configuration space
+of PCI is left out, as the chipset's does the same.
+https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#reset-register
+https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/reboot.c
+*/
+reboot :: proc "contextless" () -> ! {
+	CHIPSET  :: 0xCF9
+	KEYBOARD :: 0x64
+	arch.cli()
+	arch.write_cr3(u64(memory.root())) // those of a program would lack what is mapped only now
+	if g_reset_port != 0 {
+		arch.outb(g_reset_port, g_reset_value)
+		arch.delay(RESET_US)
+	} else if g_reset_address != 0 && memory.device_map(g_reset_address, 1, .Uncached) {
+		arch.mmio_write8(g_reset_address, g_reset_value)
+		arch.delay(RESET_US)
+	}
+
+	kept := arch.inb(CHIPSET) &~ 6
+	arch.outb(CHIPSET, kept | 2) // the kind of reset, and then the reset
+	arch.delay(50)
+	arch.outb(CHIPSET, kept | 6)
+	arch.delay(RESET_US)
+
+	if g_has_8042 {
+		for end := arch.tsc_us() + RESET_US; arch.inb(KEYBOARD) & 2 != 0 && arch.tsc_us() < end; { // it still reads
+			arch.pause()
+		}
+		arch.outb(KEYBOARD, 0xFE)
+		arch.delay(RESET_US)
+	}
+
+	nothing: [10]u8 // a table without a single handler
+	arch.load_idt(&nothing)
+	arch.trap()
 }

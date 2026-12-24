@@ -47,6 +47,5 @@ foreign {
 	hlt               :: proc "c" () ---
 	pause    :: proc "c" () ---
 	mfence   :: proc "c" () ---
-	reboot   :: proc "c" () ---
 	poweroff :: proc "c" () ---
 }
