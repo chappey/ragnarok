@@ -661,14 +661,15 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 
 ## 36 Solitaire: `userspace/programs/solitaire`
 
-- **36.1 Game:** Klondike with one deck. A window and nothing else (Security 3.8): nothing is saved, and every deal is random, so not each can be won. A card can come back from its foundation. The stock can be gone through without limit.
+- **36.1 Game:** Klondike with one deck. It gets a window and `scores.ini` (35.8, Security 3.8), where `[solitaire]` counts games, wins, streaks, and the fewest moves; a game counts once a card was moved. No game itself is saved, and every deal is random, so not each can be won. A card can come back from its foundation. The stock can be gone through without limit.
 - **36.2 Mouse:** Cards are dragged, one or a run, and go to the pile that would take them and that they cover most of; without one they go back. Or a click chooses and a second one places. A double click sends a card home, that is, to its foundation. A click on the stock deals, and on the empty stock turns the waste over.
-- **36.3 Keys:** `Space` deals, `h j k l` or arrows move a cursor (`k` also goes up a run), Enter does what a click does, `f` sends the card there home, `a` all that can go, `u` or `Ctrl+Z` undo, `d` switches between one and three cards, `r` deals anew, `q` quits.
+- **36.3 Keys:** `Space` deals, `h j k l` or arrows move a cursor (`k` also goes up a run), Enter does what a click does, `f` sends the card there home, `a` all that can go, `u` or `Ctrl+Z` undo, `t` shows a move that helps, `s` the statistics, `d` switches between one and three cards, `r` deals anew, `q` quits.
 - **36.4 One or three cards:** `d` counts from the next time the stock deals, since a new game for it would cost the one that is being played. It is a setting and no move, so undo leaves it alone.
-- **36.5 Undo:** A ring of the last 512 tables, each whole (528 bytes). Nothing is reversed, so turning a card over or the waste back needs no case of its own. `a` is one step. A new deal empties the ring.
+- **36.5 Undo:** A ring of the last 2048 tables, each whole (528 bytes). Nothing is reversed, so turning a card over or the waste back needs no case of its own. `a` is one step. A new deal empties the ring.
 - **36.6 Look:** All measures come from the width of a card, which is a seventh of the table or less, so that a card takes a fifth of the height at most. In a long column the cards face down move together first, then those face up, and it always ends inside the window. The suits are shapes, sampled once for each size; the font only has the ranks.
 - **36.7 The end:** With all 52 cards home they jump off one after another and leave trails. These are drawn right into the window over the last picture, around the banner, 40 times a second; then the program sleeps again. A new size of the window wipes the trails.
-- **36.8 Left out:** Points, a clock, hints, telling when a game is lost, saved games, and other kinds of solitaire.
+- **36.8 By itself:** Once no card is hidden and the stock can be used one by one, the rest goes home without the player. Hints look only at what the player can see and at the stock.
+- **36.9 Left out:** Points, a clock, telling when a game is lost, saved games, and other kinds of solitaire.
 
 ## 37 Chess: `userspace/programs/chess`
 

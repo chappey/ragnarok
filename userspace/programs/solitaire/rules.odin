@@ -6,7 +6,7 @@ import "lib:math"
 
 RANKS :: 13
 CARDS :: 4 * RANKS
-UNDO_MOST :: 512 // our choice: a whole game is rarely 200 moves
+UNDO_MOST :: 2048 // our choice: far more than any game has, also one that goes through the stock again and again
 
 Suit :: enum u8 {
 	Spade,
@@ -151,28 +151,6 @@ stock_deal :: proc "contextless" (t: ^Table, most: int) -> bool {
 	}
 	t.moves += 1 if count > 0 else 0
 	return count > 0
-}
-
-// Sends the top card of a pile to its foundation.
-card_send_home :: proc "contextless" (t: ^Table, pile: int) -> bool {
-	for to in FOUNDATIONS ..< COLUMNS {
-		cards_move(t, pile, t.piles[pile].count - 1, to) or_continue
-		return true
-	}
-	return false
-}
-
-// Sends home whatever can go, also what that sets free.
-all_send_home :: proc "contextless" (t: ^Table) -> (moved: bool) {
-	for again := true; again; {
-		again = false
-		for pile in WASTE ..< PILES {
-			if card_send_home(t, pile) {
-				moved, again = true, true
-			}
-		}
-	}
-	return
 }
 
 is_won :: proc "contextless" (t: ^Table) -> bool {

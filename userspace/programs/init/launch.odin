@@ -221,7 +221,7 @@ APPS := [ipc.App]App {
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {name = "mines", kind = .Program, state = SCORES_FILE},
 	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}, state = SCORES_FILE},
-	.Solitaire  = {name = "solitaire", kind = .Program},
+	.Solitaire  = {name = "solitaire", kind = .Program, state = SCORES_FILE},
 	.Chess      = {name = "chess", kind = .Program, grants = {.Clipboard, .Audio}},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},

@@ -1,4 +1,5 @@
-// Klondike, with the mouse or the keys. The rules are in rules.odin, the look of a card in cards.odin. Services 36
+// Klondike, with the mouse or the keys. The rules are in rules.odin and what a player could do in hint.odin, the look of
+// a card in cards.odin and how it moves in float.odin, and how all games went in stats.odin. Services 36
 package solitaire
 
 import "lib:app"
@@ -9,10 +10,11 @@ import "lib:math"
 import "lib:theme"
 import "lib:ui"
 
-DOUBLE_US  :: 400_000 // our choice: a second click within this time sends the card home
-DRAG_LEAST :: 4 // pixels, our choice: a click moves the pointer by less
-PARTY_US   :: 25_000 // our choice: between two pictures of the flying cards
-PARTY_NEXT :: 9 // our choice: pictures from one card that takes off to the next
+DOUBLE_US   :: 400_000 // our choice: a second click within this time sends the card home
+DRAG_LEAST  :: 4 // pixels, our choice: a click moves the pointer by less
+LINES_LEAST :: 10 // our choice: of text that the window is high, or there is no line with buttons
+PARTY_US    :: 25_000 // our choice: between two pictures of the flying cards
+PARTY_NEXT  :: 9 // our choice: pictures from one card that takes off to the next
 
 // A card on the table. An empty pile has index 0.
 Spot :: struct {
@@ -41,12 +43,21 @@ g_pressed_at, g_pointer: [2]int
 g_dragging: bool // the cards from g_pressed on hang on the pointer
 g_clicked := NOWHERE // the last click, for a double one
 g_clicked_us: u64
+g_hint: Hint // shown until the next key or click
+g_has_hint: bool
+g_shows_stats: bool
+g_auto: enum {
+	Off,
+	Home, // all that can go home does, one after another
+	Finish, // the game is solved, and the rest follows by itself
+}
 
 g_area: draw.Rect // of the table
 g_left, g_gap: int // the first column, and what is between two
 
 g_flyers: [CARDS]Flyer
 g_launched: int // of them
+g_party: bool // it has begun
 g_party_step: int // pictures so far
 g_party_us: u64 // when the next is due; 0: none is
 g_banner: draw.Rect // no card flies over this
@@ -54,76 +65,209 @@ g_banner: draw.Rect // no card flies over this
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "solitaire")
+	app.g_closes = .Later // so that the game can be counted
 	g_random = {ipc.now_us()}
+	stats_load()
 	game_begin()
+	view_draw()
 	for {
-		stale, idle := false, true
+		whole, moved, idle := false, false, true
 		for event, key in app.next() {
 			idle = false
 			seen := ui.event(&g_ui, event)
 			#partial switch event.kind {
 			case .Motion:
 				g_pointer = {int(event.x), int(event.y)}
-				stale |= seen && !is_won(&g_table) || pointer_drag()
+				whole |= seen && !g_party
+				was_dragging := g_dragging
+				if pointer_drag() {
+					moved = true
+					whole |= !was_dragging
+				}
 			case .Button:
 				if event.code == 1 {
 					g_pointer = {int(event.x), int(event.y)}
 					pointer_press(event.down)
 					view_draw() // before a second click can replace this one
 				}
-			case .Blur: g_pressed, g_dragging, stale = NOWHERE, false, g_dragging
+			case .Blur:
+				if g_dragging {
+					drag_end(-1)
+					whole = true
+				}
+				g_pressed = NOWHERE
 			}
 			if key != 0 {
 				key_take(key)
-				stale = true
+				whole = true
 			}
 		}
-		if g_party_us != 0 || is_won(&g_table) {
-			if stale {
+		if app.g_closes == .Wished {
+			game_leave()
+		}
+		due := due_us()
+		if now := ipc.now_us(); due != 0 && now >= due {
+			idle = false
+			if is_gliding() {
+				whole |= glide_step(now)
+				moved = true
+			}
+			if g_auto != .Off && !is_floating() {
+				auto_step()
+				whole = true
+			}
+			if g_stats_us != 0 && now >= g_stats_us {
+				stats_save()
+			}
+		}
+		if is_won(&g_table) && !is_floating() && !g_party {
+			g_party, g_launched, g_party_step, g_party_us = true, 0, 0, ipc.now_us()
+			game_count()
+			whole = true
+		}
+		switch {
+		case g_party:
+			if whole {
 				view_draw()
 			}
 			party_draw()
-		} else if stale || idle { // nothing to read may mean another size
-			view_draw()
+		case whole || idle: view_draw() // nothing to read may mean another size
+		case moved && is_floating():
+			if !float_draw() {
+				view_draw()
+			}
 		}
-		app.wait(g_party_us)
+		app.wait(due_us())
 	}
+}
+
+is_gliding :: proc "contextless" () -> bool {
+	return is_floating() && g_float.long_us != 0
+}
+
+// When there is something to do without the user, or 0.
+due_us :: proc "contextless" () -> (due: u64) {
+	due = max(u64)
+	if is_gliding() {
+		due = min(max(g_float.next_us, 1), due)
+	} else if g_auto != .Off {
+		due = 1
+	}
+	if g_party_us != 0 {
+		due = min(due, g_party_us)
+	}
+	if g_stats_us != 0 {
+		due = min(due, g_stats_us)
+	}
+	return due if due != max(u64) else 0
 }
 
 // -- What the user does --
 
 game_begin :: proc "contextless" () {
 	table_deal(&g_table, &g_random)
-	g_history.count = 0
+	g_history.count, g_is_begun, g_is_counted = 0, false, false
 	table_changed()
+}
+
+// Ends the program.
+game_leave :: proc "contextless" () {
+	game_count()
+	ipc.exit()
 }
 
 table_changed :: proc "contextless" () {
 	g_chosen, g_clicked, g_pressed, g_dragging = NOWHERE, NOWHERE, NOWHERE, false
-	g_party_us = 0
-	if is_won(&g_table) {
-		g_launched, g_party_step, g_party_us = 0, 0, ipc.now_us()
+	g_float.spot, g_has_hint = NOWHERE, false
+	g_party, g_party_us = false, 0
+}
+
+/*
+Moves the cards from a spot on to another pile, if that is allowed. They glide there from where they were, or from
+where the pointer has let them go. With `keep` it can be undone by itself.
+*/
+cards_play :: proc "contextless" (from: Spot, to: int, offset := [2]int{}, keep := true, long_us := u64(GLIDE_US)) -> bool {
+	before := g_table
+	start := spot_rect(from)
+	if !cards_move(&g_table, from.pile, from.index, to) {
+		return false
+	}
+	if keep {
+		history_add(&g_history, &before)
+		g_is_begun = true
+	}
+	table_changed()
+	spot := Spot{to, g_table.piles[to].count - (before.piles[from.pile].count - from.index)}
+	place := spot_rect(spot)
+	glide_start(spot, {start.x - place.x, start.y - place.y} + offset, long_us)
+	if keep && is_solved(&g_table, g_draw) {
+		g_auto = .Finish
+	}
+	return true
+}
+
+stock_play :: proc "contextless" () {
+	before := g_table
+	if !stock_deal(&g_table, g_draw) {
+		return
+	}
+	history_add(&g_history, &before)
+	g_is_begun = true
+	table_changed()
+	if waste, old := &g_table.piles[WASTE], &before.piles[WASTE]; waste.count > old.count { // from the stock
+		spot := Spot{WASTE, max(old.count, waste.count - waste_seen())}
+		glide_start(spot, {spot_rect({STOCK, 0}).x - spot_rect(spot).x, 0}, GLIDE_US)
 	}
 }
 
-// Keeps how it was before a move, if it was one.
-move_done :: proc "contextless" (before: ^Table, moved: bool) -> bool {
-	if moved {
-		history_add(&g_history, before)
-		table_changed()
+// Sends the top card of a pile to its foundation.
+home_play :: proc "contextless" (pile: int) -> bool {
+	top := top_of(pile)
+	p := &g_table.piles[pile]
+	if pile == STOCK || is_foundation(pile) || p.count == 0 {
+		return false
 	}
-	return moved
+	to := home_for(&g_table, p.cards[top.index])
+	return to >= 0 && cards_play(top, to)
+}
+
+// The next of the moves that go by themselves. All of them are one step to undo.
+auto_step :: proc "contextless" () {
+	pile, to, ok := home_find(&g_table)
+	for tries := 0; !ok && g_auto == .Finish && tries < 2 * CARDS; tries += 1 { // through the stock until one can go
+		stock_deal(&g_table, 1) or_break
+		pile, to, ok = home_find(&g_table)
+	}
+	if !ok || !cards_play(top_of(pile), to, keep = false, long_us = AUTO_US) {
+		g_auto = .Off
+	}
 }
 
 key_take :: proc "contextless" (key: keys.Key) {
-	before := g_table
-	g_pressed, g_dragging = NOWHERE, false
+	if g_dragging {
+		drag_end(-1)
+	}
+	g_pressed, g_auto, g_has_hint = NOWHERE, .Off, false
+	if g_shows_stats {
+		g_shows_stats = false
+		return
+	}
 	switch key {
-	case 'q', keys.ESCAPE: ipc.exit()
-	case 'r':              game_begin()
-	case 'd':              g_draw = 4 - g_draw
-	case 'a':              move_done(&before, all_send_home(&g_table))
-	case ' ':              move_done(&before, stock_deal(&g_table, g_draw))
+	case 'q', keys.ESCAPE: game_leave()
+	case 'r':
+		game_count()
+		game_begin()
+	case 'd': g_draw = 4 - g_draw
+	case 'a':
+		if pile, _, ok := home_find(&g_table); ok && home_play(pile) && g_auto == .Off {
+			g_auto = .Home
+		}
+	case 's': g_shows_stats, g_float.spot = true, NOWHERE
+	case 't':
+		if !is_won(&g_table) {
+			g_hint, g_has_hint = hint_find(&g_table, g_draw), true
+		}
+	case ' ': stock_play()
 	case 'u', keys.CONTROL | 'z':
 		if history_undo(&g_history, &g_table) {
 			table_changed()
@@ -142,12 +286,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 }
 
 cursor_key :: proc "contextless" (key: keys.Key) {
-	before := g_table
 	at := &g_cursor
 	place := column_of(at.pile)
 	switch key {
 	case keys.ENTER: spot_click(at^)
-	case 'f':        move_done(&before, card_send_home(&g_table, at.pile))
+	case 'f':        home_play(at.pile)
 	case 'h', keys.LEFT:
 		if at.pile != STOCK && at.pile != COLUMNS {
 			at^ = top_of(at.pile - 1)
@@ -166,21 +309,20 @@ cursor_key :: proc "contextless" (key: keys.Key) {
 		if at.pile < COLUMNS {
 			at^ = top_of(COLUMNS + place)
 		} else {
-			at.index += 1 // cursor_settle keeps it on a card
+			at.index += 1 // view_draw keeps it on a card
 		}
 	}
 }
 
 // Deals, chooses, or moves what is chosen to there.
 spot_click :: proc "contextless" (spot: Spot) {
-	before := g_table
 	chosen := g_chosen
 	g_chosen = NOWHERE
 	if spot.pile == STOCK {
-		move_done(&before, stock_deal(&g_table, g_draw))
+		stock_play()
 	} else if spot == chosen {
 		return
-	} else if chosen == NOWHERE || !move_done(&before, cards_move(&g_table, chosen.pile, chosen.index, spot.pile)) {
+	} else if chosen == NOWHERE || !cards_play(chosen, spot.pile) {
 		if can_take(&g_table, spot.pile, spot.index) {
 			g_chosen = spot
 		}
@@ -188,23 +330,27 @@ spot_click :: proc "contextless" (spot: Spot) {
 }
 
 pointer_press :: proc "contextless" (down: bool) {
+	if g_shows_stats {
+		g_shows_stats = down // the click that ends it does nothing else
+		return
+	}
 	if is_won(&g_table) {
 		return // only the buttons are left
 	}
 	if down {
-		g_cursor_on = false
+		g_cursor_on, g_auto, g_has_hint = false, .Off, false
+		if is_gliding() { // it goes on from where they belong
+			g_float.spot = NOWHERE
+		}
 		g_pressed, g_pressed_at = spot_at(g_pointer), g_pointer
 		return
 	}
-	spot, dragged := g_pressed, g_dragging
-	g_pressed, g_dragging = NOWHERE, false
-	before := g_table
-	if dragged {
-		to := drop_target(spot)
-		g_chosen = NOWHERE
-		move_done(&before, to >= 0 && cards_move(&g_table, spot.pile, spot.index, to))
+	spot := g_pressed
+	if g_dragging {
+		drag_end(drop_target(spot))
 		return
 	}
+	g_pressed = NOWHERE
 	if spot == NOWHERE || spot_at(g_pointer) != spot {
 		g_chosen = NOWHERE
 		return
@@ -213,13 +359,13 @@ pointer_press :: proc "contextless" (down: bool) {
 	again := spot == g_clicked && now - g_clicked_us < DOUBLE_US
 	g_clicked, g_clicked_us = spot, now
 	on_top := spot.index == g_table.piles[spot.pile].count - 1
-	if again && on_top && move_done(&before, card_send_home(&g_table, spot.pile)) {
+	if again && on_top && home_play(spot.pile) {
 		return
 	}
 	spot_click(spot)
 }
 
-// True if there is something new to draw.
+// True if the cards that the pointer holds are at another place now.
 pointer_drag :: proc "contextless" () -> bool {
 	if g_pressed == NOWHERE {
 		return false
@@ -228,7 +374,19 @@ pointer_drag :: proc "contextless" () -> bool {
 	if !g_dragging && max(abs(way.x), abs(way.y)) >= DRAG_LEAST {
 		g_dragging = can_take(&g_table, g_pressed.pile, g_pressed.index)
 	}
+	if g_dragging {
+		g_float = {spot = g_pressed, offset = way}
+	}
 	return g_dragging
+}
+
+// Lets go of the cards over that pile. With -1, or if it does not take them, they glide back.
+drag_end :: proc "contextless" (to: int) {
+	spot, way := g_pressed, g_float.offset
+	g_pressed, g_dragging, g_chosen = NOWHERE, false, NOWHERE
+	if to < 0 || !cards_play(spot, to, way) {
+		glide_start(spot, way, GLIDE_US)
+	}
 }
 
 // Of the piles that would take the cards, the one that they cover most of, or -1.
@@ -264,9 +422,10 @@ column_of :: proc "contextless" (pile: int) -> int {
 	return pile - COLUMNS if pile >= COLUMNS else pile + 1 if pile >= FOUNDATIONS else pile
 }
 
-table_layout :: proc "contextless" (area: draw.Rect) {
+// `part`: a card is as wide as this part of the height at most, and 7 / 5 as high
+table_layout :: proc "contextless" (area: draw.Rect, part: int) {
 	g_area = area
-	w := min(area.w * 10 / 76, area.h / 7) // so that a card takes a fifth of the height
+	w := min(area.w * 10 / 76, area.h / part)
 	face_resize(max(w, 12))
 	g_gap = clamp((area.w - 7 * g_face.w) / 6, 0, g_face.w / 4)
 	g_left = area.x + max(area.w - 7 * g_face.w - 6 * g_gap, 0) / 2
@@ -327,30 +486,7 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
-	area := draw.inset(g_ui.surface.clip, theme.PADDING)
-	status := ui.status_bar(&g_ui, &area)
-	table_layout(area)
-	at := &g_cursor
-	pile := &g_table.piles[at.pile]
-	at.index = clamp(at.index, min(pile.hidden, max(pile.count - 1, 0)), max(pile.count - 1, 0))
-	if at.pile < COLUMNS {
-		at^ = top_of(at.pile)
-	}
-	key := status_draw(status)
-	for number in 0 ..< PILES {
-		pile_draw(g_ui.surface, number)
-	}
-	if g_dragging {
-		way := g_pointer - g_pressed_at
-		for index in g_pressed.index ..< g_table.piles[g_pressed.pile].count {
-			r := spot_rect({g_pressed.pile, index})
-			card := g_table.piles[g_pressed.pile].cards[index]
-			card_draw(g_ui.surface, r.x + way.x, r.y + way.y, card, true, r.h, theme.ACCENT, 2)
-		}
-	}
-	if is_won(&g_table) && banner_draw(area) {
-		key = 'r'
-	}
+	key := parts_draw()
 	app.frame_end(&g_ui)
 	if key != 0 {
 		key_take(key)
@@ -358,27 +494,62 @@ view_draw :: proc "contextless" () {
 	}
 }
 
+// Returns the key that a button stands for, if one was clicked.
+parts_draw :: proc "contextless" () -> (key: keys.Key) {
+	area := draw.inset(g_ui.surface.clip, theme.PADDING)
+	is_tiny := area.h < LINES_LEAST * ui.line_height(&g_ui) // the cards get all of it, as there are keys for the rest
+	status: draw.Rect
+	if !is_tiny {
+		status = ui.status_bar(&g_ui, &area)
+	}
+	table_layout(area, 5 if is_tiny else 7)
+	at := &g_cursor
+	pile := &g_table.piles[at.pile]
+	at.index = clamp(at.index, min(pile.hidden, max(pile.count - 1, 0)), max(pile.count - 1, 0))
+	if at.pile < COLUMNS {
+		at^ = top_of(at.pile)
+	}
+	if !is_tiny {
+		key = status_draw(status)
+	}
+	for number in 0 ..< PILES {
+		pile_draw(g_ui.surface, number)
+	}
+	switch {
+	case g_shows_stats: g_banner = stats_draw(area)
+	case g_party:
+		if banner_draw(area) {
+			key = 'r'
+		}
+	case is_floating(): float_begin(g_ui.surface)
+	case is_tiny && g_has_hint && g_hint.kind == .None:
+		ui.label(&g_ui, draw.split_bottom(&area, ui.line_height(&g_ui)), "No move helps", theme.WARN)
+	}
+	return
+}
+
 pile_draw :: proc "contextless" (to: draw.Surface, number: int) {
 	pile := &g_table.piles[number]
-	count := g_pressed.index if g_dragging && g_pressed.pile == number else pile.count
+	count := g_float.spot.index if is_floating() && g_float.spot.pile == number else pile.count
 	first := 0
 	switch {
 	case number == STOCK: first = count - 1
 	case number == WASTE: first = min(count, pile.count - waste_seen()) - 1 // one more may be under the first
 	case number < COLUMNS:
-		if is_won(&g_table) { // the others are in the air
+		if g_party { // the others are in the air
 			count = RANKS - (g_launched + COLUMNS - 1 - number) / 4
 		}
 		first = count - 1
 	}
 	is_cursor := g_cursor_on && g_cursor.pile == number
+	is_target := g_has_hint && g_hint.kind == .Move && g_hint.to == number
 	if count <= 0 {
 		text := "" if number >= COLUMNS || number == WASTE else "A"
 		if number == STOCK {
 			text = "O" if g_table.piles[WASTE].count > 0 else "" // it can be turned over again
 		}
 		r := spot_rect({number, 0})
-		slot_draw(to, r.x, r.y, theme.WARN if is_cursor else theme.BORDER, text)
+		slot_draw(to, r.x, r.y, theme.OK if is_target || g_has_hint && g_hint.kind == .Deal && number == STOCK else theme.WARN if is_cursor else theme.BORDER, text)
 		return
 	}
 	for index in max(first, 0) ..< count {
@@ -388,7 +559,10 @@ pile_draw :: proc "contextless" (to: draw.Surface, number: int) {
 			seen = spot_rect({number, index + 1}).y - r.y + g_face.radius
 		}
 		edge, thick := EDGE, 1
-		if is_cursor && index >= g_cursor.index {
+		is_hint := g_has_hint && g_hint.kind != .None && g_hint.from.pile == number && index >= g_hint.from.index
+		if is_hint || is_target && index == count - 1 {
+			edge, thick = theme.OK, 3
+		} else if is_cursor && index >= g_cursor.index {
 			edge, thick = theme.WARN, 3
 		} else if g_chosen.pile == number && index >= g_chosen.index {
 			edge, thick = theme.ACCENT, 3
@@ -403,20 +577,26 @@ status_draw :: proc "contextless" (area: draw.Rect) -> (key: keys.Key) {
 		text: string,
 		key:  keys.Key,
 	}
-	buttons := [?]Button{{"New", 'r'}, {"Undo", 'u'}, {"Draw 1" if g_draw == 1 else "Draw 3", 'd'}, {"All home", 'a'}}
+	buttons := [?]Button{{"New", 'r'}, {"Undo", 'u'}, {"Draw 1" if g_draw == 1 else "Draw 3", 'd'}, {"Hint", 't'}, {"All home", 'a'}, {"Stats", 's'}}
 	area := area
-	moves: ui.Phrase
-	ui.phrase_number(&moves, u64(g_table.moves))
-	ui.phrase_add(&moves, " move" if g_table.moves == 1 else " moves")
-	ui.label_next(&g_ui, &area, ui.phrase_text(&moves), theme.MUTED_HI)
+	if g_has_hint && g_hint.kind == .None {
+		ui.label_next(&g_ui, &area, "No move helps ", theme.WARN)
+	}
 	for b in buttons {
 		width := ui.columns(&g_ui, len(b.text) + 2)
 		if area.w < width {
-			break
+			return
 		}
-		if ui.button(&g_ui, draw.split_right(&area, width), b.text) {
+		if ui.button(&g_ui, draw.split_left(&area, width), b.text) {
 			key = b.key
 		}
+	}
+	moves: ui.Phrase
+	ui.phrase_add(&moves, "  ")
+	ui.phrase_number(&moves, u64(g_table.moves))
+	ui.phrase_add(&moves, " move" if g_table.moves == 1 else " moves")
+	if ui.columns(&g_ui, moves.count) <= area.w {
+		ui.label(&g_ui, area, ui.phrase_text(&moves), theme.MUTED_HI)
 	}
 	return
 }
@@ -428,11 +608,22 @@ banner_draw :: proc "contextless" (area: draw.Rect) -> (again: bool) {
 	ui.phrase_add(&text, "You won in ")
 	ui.phrase_number(&text, u64(g_table.moves))
 	ui.phrase_add(&text, " moves")
+	streak: ui.Phrase
+	if g_stats.streak > 1 {
+		ui.phrase_number(&streak, u64(g_stats.streak))
+		ui.phrase_add(&streak, " games in a row")
+	} else {
+		ui.phrase_number(&streak, u64(g_stats.won))
+		ui.phrase_add(&streak, " of ")
+		ui.phrase_number(&streak, u64(g_stats.played))
+		ui.phrase_add(&streak, " games won")
+	}
 	line := ui.line_height(&g_ui)
-	w, h := min(ui.columns(&g_ui, 28), area.w), 3 * line + 2 * theme.PADDING
+	w, h := min(ui.columns(&g_ui, 28), area.w), 3 * line + theme.GAP_IN + 2 * theme.PADDING
 	g_banner = {area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h}
 	inside := ui.panel(&g_ui, g_banner, theme.SURFACE, theme.BORDER_HI)
 	ui.label(&g_ui, draw.split_top(&inside, line), ui.phrase_text(&text), theme.FG_HI, .Center)
+	ui.label(&g_ui, draw.split_top(&inside, line), ui.phrase_text(&streak), theme.MUTED_HI, .Center)
 	button := draw.split_bottom(&inside, line + theme.GAP_IN)
 	w = min(ui.columns(&g_ui, 12), button.w)
 	return ui.button(&g_ui, {button.x + (button.w - w) / 2, button.y, w, button.h}, "New game", true)
