@@ -33,7 +33,7 @@ g_next: int // all before it are listed
 tree_clear :: proc "contextless" (given: int) {
 	g_folder_count, g_names_used, g_next = given, 0, 0
 	for i in 0 ..< given {
-		g_folders[i] = {parent = NONE, given = u8(i)}
+		g_folders[i], g_kinds[i] = {parent = NONE, given = u8(i)}, {}
 	}
 }
 
@@ -75,6 +75,7 @@ folder_add :: proc "contextless" (parent: int, name: string) {
 		path_count = u16(path_count),
 		given      = p.given,
 	}
+	g_kinds[g_folder_count] = {}
 	g_folder_count += 1
 	g_names_used += copy(g_names[g_names_used:], name)
 }
@@ -93,6 +94,16 @@ files_set :: proc "contextless" (folder: int, files: int, size: u64) {
 	for at := folder; at != NONE; at = int(g_folders[at].parent) {
 		g_folders[at].files += more_files
 		g_folders[at].size += new - old // it may wrap around, and then does so back
+	}
+}
+
+// The same for all that is in a folder, or goes there, with one more or less of each.
+sums_change :: proc "contextless" (folder, files: int, size: u64, missed, sign: int) {
+	for at := folder; at != NONE; at = int(g_folders[at].parent) {
+		f := &g_folders[at]
+		f.files += sign * files
+		f.missed += sign * missed
+		f.size += size if sign > 0 else -size // as above
 	}
 }
 

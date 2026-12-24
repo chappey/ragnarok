@@ -813,16 +813,17 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 45 Disk Usage: `userspace/programs/storage`
 
-- **45.1 Parts:** `tree.odin` (the table of folders and their sums) knows nothing of a window or a disk. `scan.odin` fills it and makes the list, `draw.odin` draws the window, and `storage.odin` takes the input.
+- **45.1 Parts:** `tree.odin` (the table of folders and their sums) knows nothing of a window or a disk. `tiles.odin` lays out the rectangles and `map.odin` draws them, `trash.odin` moves things to the trash, `scan.odin` fills the table and makes the list, `draw.odin` draws the window, and `storage.odin` takes the input.
 - **45.2 What it shows:** The folders and files of one folder, the largest first, each with its size, its share of that folder, a bar for the share, and how many files are in it. Started from the launcher it has all volumes, and begins with a list of them; `storage [folder]` shows that folder, or the current one. A narrow window leaves out the number of files, then the bar, then the share.
 - **45.3 Sizes:** The bytes that the files have, not the clusters that they take. The status line has the exact number for the picked row.
 - **45.4 Scan:** The table of folders is also the queue: they are listed in the order in which they were found, with no recursion. A connection has one listing open at a time, so each one ends before the next begins, and the folders of one folder are next to each other in the table. It works for 15 ms at a time between looks at the input, so one can already go through the folders while the sums grow.
 - **45.5 Files:** Only their sums are kept. The folder that is shown is listed once more for its files, which also corrects the sums of all folders above it if a file has changed since.
 - **45.6 Limits:** 32768 folders with 1 MiB of names, paths of 1024 bytes, and 2^20 entries in one folder, as a damaged one may have no end. A folder that does not fit or cannot be read is counted: the status line says how many were not read, and `≥` stands before every sum that lacks them. Of the files in one folder the 4096 largest are shown, and the status line counts the others.
-- **45.7 Deleting:** `d` deletes the picked file or empty folder after a question (19.7), and the sums of all folders above it change at once. It has to wait for the end of the scan. A volume that can only be read says so.
-- **45.8 Keys:** `j k g G`, arrows, and Page Up/Down move, `l` or Enter opens a folder, `h` or Backspace goes up, `R` reads all anew and comes back to the same folder, `q` or Escape quits. A click picks a row, one more opens it, and the buttons do the rest.
-- **45.9 Isolation:** Its folders and a window, no network and no right to start programs (Security 3.8).
-- **45.10 Left out:** Free space, which the services do not tell, the space that clusters waste, a map of rectangles, deleting full folders, and opening files (use `files`).
+- **45.7 Deleting:** `d` moves the picked file or folder to the trash of its volume after a question, as `files` does (23.9), if the whole volume was given; `D` deletes a file or an empty folder for good (19.7). The sums of all folders above it change at once. It has to wait for the end of the scan. A volume that can only be read says so.
+- **45.8 Keys:** `j k g G`, arrows, and Page Up/Down move, `l` or Enter opens a folder, `h` or Backspace goes up, `t` or `Tab` changes between the list and the map, `o` opens the folder in `files`, `R` reads all anew and comes back to the same folder, `q` or Escape quits. A click picks a row, one more opens it, and the buttons do the rest.
+- **45.9 Isolation:** Its folders and a window, no network, and from the launcher the right to start programs, which it uses to open one folder in `files` (Security 3.8).
+- **45.10 Left out:** Free space, which the services do not tell, the space that clusters waste, and opening single files (use `files`).
+- **45.11 Map:** Rectangles within rectangles, as large as what they stand for and colored by one of eight kinds of files, laid out as in "Squarified Treemaps" (Bruls, Huizing and van Wijk). The pointer names what is below it, with its size and share, and a click goes into its folder. The 8192 largest files have tiles of their own, the others of a kind share one in their folder, and what is smaller than a pixel has none.
 
 ## 46 Hex Editor: `userspace/programs/inspect`
 

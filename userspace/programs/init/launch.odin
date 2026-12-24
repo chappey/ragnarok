@@ -231,7 +231,7 @@ APPS := [ipc.App]App {
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
 	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
 	.Maps       = {name = "maps", kind = .Program, keeps = "maps"},
-	.Storage    = {name = "storage", kind = .Program, folders = true},
+	.Storage    = {name = "storage", kind = .Program, grants = {.Launch}, folders = true},
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents", state = READ_STATE_FILE},

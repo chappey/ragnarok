@@ -60,7 +60,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `play` | One read-only file or folder (for a playlist, the folder it is in) + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
 | `compare` | Two read-only files |
-| `storage` | All volumes, or the one folder that it is started with |
+| `storage` | All volumes and `Launch`, to open `files` with a folder, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
 
 - **3.9 Clipboard:** The same rules hold for texts and for the picture (Services 5.22). Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit`, `view`, `read`, and `browse` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture or a PDF that takes over `view` or `read` could thus see what was copied last while the window has the focus, but has nowhere to send it.

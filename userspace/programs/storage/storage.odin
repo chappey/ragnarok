@@ -1,7 +1,10 @@
 /*
 What takes the space on a disk: every folder with all that is in it, the largest first. Services 45
 
-  tree.odin  the table of folders and their sums    scan.odin  fills it from the disk    draw.odin  the window
+  tree.odin   the table of folders and their sums    scan.odin  fills it from the disk
+  kind.odin   what files are for, and the largest    tiles.odin  a map of all that as rectangles
+  draw.odin   the window                             map.odin    the map in it
+  trash.odin  deleting
 */
 package storage
 
@@ -14,7 +17,14 @@ WORK_US :: 15_000 // our choice: between two looks at what the user does
 SHOW_US :: 250_000 // our choice: between two pictures while it reads
 
 g_ui: ui.Context
-g_asks: bool // if the picked row may be deleted
+Asks :: enum { // if the picked row may be deleted
+	None,
+	Trash,
+	Delete, // for good
+}
+
+g_asks: Asks
+g_as_map: bool // or else as a list
 g_message: [160]u8
 g_message_count: int
 
@@ -40,6 +50,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for event, key in app.next() {
 			idle = false
 			due |= ui.event(&g_ui, event)
+			due |= event.kind == .Motion && map_touched()
 			if key != 0 {
 				due = true
 				key_take(key, repeats = event.kind != .Key)
@@ -52,7 +63,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			idle = false
 			shown := work(ipc.now_us() + WORK_US)
 			if now := ipc.now_us(); shown || now >= show_us || !work_is_left() {
-				if !g_asks {
+				if g_asks == .None {
 					rows_build()
 				}
 				due, show_us = true, now + SHOW_US
@@ -68,7 +79,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 }
 
 key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
-	if g_asks {
+	if g_asks != .None {
 		if !repeats {
 			answer_take(ui.dialog_key(key))
 		}
@@ -87,16 +98,20 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	case 'l', keys.RIGHT, keys.ENTER:    row_open()
 	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
 	case 'R':                            scan_begin()
+	case 't', keys.TAB:                  g_as_map = !g_as_map
+	case 'o':                            folder_start()
 	case 'd', keys.DELETE:               g_asks = row_removable()
+	case 'D', keys.SHIFT | keys.DELETE:  g_asks = row_removable(for_good = true)
 	case 'q', keys.ESCAPE:               ipc.exit()
 	}
 }
 
 answer_take :: proc "contextless" (answer: ui.Answer) {
+	how := g_asks
 	if answer != .None {
-		g_asks = false
+		g_asks = .None
 	}
 	if answer == .Yes {
-		row_remove()
+		row_remove(how)
 	}
 }

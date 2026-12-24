@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:opener"
 import "lib:ui"
 
 /*
@@ -20,6 +21,7 @@ File :: struct {
 	name:       [NAME_MOST]u8,
 	name_count: int,
 	size:       u64,
+	kind:       Kind,
 }
 
 g_open := NONE // the folder that is shown, or NONE: a list of those that were given
@@ -42,12 +44,16 @@ Listing :: struct {
 	shows:   bool, // for g_files
 	files:   int,
 	size:    u64,
+	kinds:   Kind_Sizes,
 	entries: int,
 }
 g_listing := Listing{folder = NONE}
 
 g_return: [PATH_MOST]u8 // the way back to the folder that was shown before all was read anew
 g_return_at, g_return_count: int
+
+g_wanted: [KEPT_NAME_BYTES]u8 // how the name of a file begins that is to be picked once the files are there
+g_wanted_count: int
 
 work_is_left :: proc "contextless" () -> bool {
 	return g_listing.folder != NONE || g_files_due || tree_next() != NONE
@@ -74,6 +80,7 @@ scan_begin :: proc "contextless" () {
 	}
 	g_listing.folder = NONE
 	tree_clear(app.g_folder_count)
+	g_kept_count, g_trash_new = 0, {}
 	folder_show(given)
 }
 
@@ -118,8 +125,13 @@ listing_step :: proc "contextless" () -> (shown: bool) {
 	}
 	l.files += 1
 	l.size = size_add(l.size, c.size)
+	kind := kind_of(name)
+	l.kinds[kind] = size_add(l.kinds[kind], c.size)
+	if l.scans {
+		kept_add(l.folder, name, kind, c.size)
+	}
 	if l.shows {
-		file_add(name, c.size)
+		file_add(name, kind, c.size)
 	}
 	return false
 }
@@ -131,6 +143,7 @@ listing_end :: proc "contextless" (error: ipc.Fs_Error) -> (shown: bool) {
 	}
 	if error == .None || l.scans { // else what it was before is nearer to the truth
 		files_set(l.folder, l.files, l.size)
+		g_kinds[l.folder] = l.kinds
 	}
 	if error != .None && l.shows {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
@@ -157,7 +170,7 @@ return_step :: proc "contextless" () {
 	g_return_at = g_return_count
 }
 
-file_add :: proc "contextless" (name: string, size: u64) {
+file_add :: proc "contextless" (name: string, kind: Kind, size: u64) {
 	at := g_file_count
 	if at == FILES_MOST {
 		at = g_least
@@ -170,7 +183,7 @@ file_add :: proc "contextless" (name: string, size: u64) {
 		g_file_count += 1
 	}
 	f := &g_files[at]
-	f.name_count, f.size = copy(f.name[:], name), size
+	f.name_count, f.size, f.kind = copy(f.name[:], name), size, kind
 	if g_file_count == FILES_MOST {
 		g_least = 0
 		for &file, i in g_files {
@@ -189,8 +202,17 @@ folder_show :: proc "contextless" (at: int, followed := NONE) {
 	g_listing.shows = false
 	g_open, g_files_due = at, at != NONE
 	g_file_count, g_others, g_others_size = 0, 0, 0
-	g_list, g_followed = {}, Row(followed)
+	g_list, g_followed, g_wanted_count = {}, Row(followed), 0
 	rows_build()
+}
+
+// The same for the user, who may go to where something has changed since all was read.
+folder_go :: proc "contextless" (at: int, followed := NONE) {
+	g_return_at = g_return_count
+	folder_show(at, followed)
+	if trash_is_new(at) {
+		scan_begin()
+	}
 }
 
 // -- The list --
@@ -203,7 +225,11 @@ row_name :: proc "contextless" (row: Row) -> string {
 	if row < FOLDERS_MOST {
 		return folder_name(int(row))
 	}
-	f := &g_files[row - FOLDERS_MOST]
+	return file_name(int(row - FOLDERS_MOST))
+}
+
+file_name :: proc "contextless" (at: int) -> string {
+	f := &g_files[at]
 	return string(f.name[:f.name_count])
 }
 
@@ -240,6 +266,16 @@ rows_build :: proc "contextless" () {
 		count += 1
 	}
 	dsa.sort(g_rows[:count], row_before)
+	map_forget()
+	if g_wanted_count > 0 && !g_files_due && !g_listing.shows {
+		for i in 0 ..< g_file_count {
+			if fmt.starts_fold(file_name(i), string(g_wanted[:g_wanted_count])) {
+				g_followed = Row(FOLDERS_MOST + i)
+				break
+			}
+		}
+		g_wanted_count = 0
+	}
 	g_list = {count = count, picked = clamp(g_list.picked, 0, max(count - 1, 0)), top = g_list.top}
 	if g_followed != NONE {
 		for row, i in g_rows[:count] {
@@ -267,65 +303,126 @@ row_open :: proc "contextless" () {
 		message_set("That is a file")
 		return
 	}
-	g_return_at = g_return_count
-	folder_show(int(row))
+	folder_go(int(row))
+}
+
+// Goes to what was clicked on the map: into the innermost folder there, or to a file of this one.
+tile_open :: proc "contextless" (at: int) {
+	t := g_tiles[at]
+	switch t.what {
+	case .Folder:
+		folder_go(int(t.at))
+		return
+	case .Small:
+		if t.depth == 0 {
+			message_set("Too small for the map: t lists them")
+			return
+		}
+	case .File:
+		for row, i in g_rows[:g_list.count] {
+			if row == FOLDERS_MOST + t.at {
+				g_list.picked = i
+				row_follow()
+			}
+		}
+	case .Kept, .Rest, .Moved:
+	}
+	if t.depth > 0 {
+		folder_go(int(t.folder))
+		if t.what == .Kept {
+			g_wanted_count = copy(g_wanted[:], kept_name(&g_kept[t.at]))
+		}
+	}
+}
+
+// Opens the picked folder in `files`, or the one that the picked file is in.
+folder_start :: proc "contextless" () {
+	at := g_open
+	if g_list.count > 0 && g_rows[g_list.picked] < FOLDERS_MOST {
+		at = int(g_rows[g_list.picked])
+	}
+	if at == NONE {
+		return
+	}
+	path: [PATH_MOST]u8
+	if wrong := opener.start("files", files_of(at), folder_path(at, &path), folder = true); wrong != "" {
+		message_set(wrong)
+	}
 }
 
 folder_leave :: proc "contextless" () {
 	if g_open == NONE || (g_folders[g_open].parent == NONE && app.g_folder_count == 1) {
 		return
 	}
-	g_return_at = g_return_count
-	folder_show(int(g_folders[g_open].parent), g_open)
+	folder_go(int(g_folders[g_open].parent), g_open)
 }
 
-// False, and why, if the picked row cannot be deleted.
-row_removable :: proc "contextless" () -> bool {
+// How the picked row can be deleted, or None and why not. With `for_good` nothing goes to the trash.
+row_removable :: proc "contextless" (for_good := false) -> Asks {
 	if g_open == NONE {
 		message_set("Open a folder first")
-		return false
+		return .None
 	}
 	if g_list.count == 0 {
-		return false
+		return .None
 	}
 	row := g_rows[g_list.picked]
 	switch {
-	case !files_of(g_open).writable: message_set("This folder can only be read")
-	case work_is_left():             message_set("Wait until all is read")
+	case !files_of(g_open).writable:
+		message_set("This folder can only be read")
+		return .None
+	case work_is_left():
+		message_set("Wait until all is read")
+		return .None
+	case g_folders[g_open].parent == NONE && in_trash(row_name(row)):
+		message_set("That is the trash, which files empties")
+		return .None
+	case !for_good && trash_there(): return .Trash
 	case row < FOLDERS_MOST && !folder_is_empty(int(row)):
-		message_set("Only empty folders can be deleted")
-	case: return true
+		message_set("Only empty folders can be deleted for good")
+		return .None
 	}
-	return false
+	return .Delete
 }
 
-// Deletes the picked file or empty folder, and corrects the sums of all that it was in.
-row_remove :: proc "contextless" () {
+// Deletes the picked row in that way, and corrects the sums of all that it was in.
+row_remove :: proc "contextless" (how: Asks) {
 	row := g_rows[g_list.picked]
 	name := row_name(row)
-	path: [PATH_MOST]u8
-	count := len(folder_path(g_open, &path))
-	if count > 0 && count < len(path) {
-		path[count] = '/'
-		count += 1
-	}
-	if count + len(name) > len(path) {
-		message_set("The path is too long")
+	files := files_of(g_open)
+	folder: [PATH_MOST]u8
+	@(static) path: Path
+	above := folder_path(g_open, &folder)
+	if !path_set(&path, above, "/" if above != "" else "", name) {
 		return
 	}
-	count += copy(path[count:], name)
-	if error := ipc.fs_call(files_of(g_open), .Remove, string(path[:count])); error != .None {
+	if how == .Trash {
+		if !trash_put(files, path_text(&path), name) {
+			return
+		}
+	} else if error := ipc.fs_call(files, .Remove, path_text(&path)); error != .None {
 		message_set("Cannot delete it: ", ipc.fs_error_text(error))
 		return
+	} else if fmt.equal_fold(above, TRASH_FILES) && app.g_folders[g_folders[g_open].given].root_count == 0 {
+		trash_note_remove(files, name)
 	}
+	count, size, missed := 1, row_size(row), 0
 	if row < FOLDERS_MOST {
-		g_folders[row].is_removed = true
+		f := &g_folders[row]
+		f.is_removed = true
+		count, missed = f.files, f.missed
+		sums_change(g_open, count, size, missed, -1)
 	} else {
 		f := &g_folders[g_open]
 		file := &g_files[row - FOLDERS_MOST]
-		files_set(g_open, f.own_files - 1, f.own_size - min(file.size, f.own_size))
+		kept_remove(g_open, name)
+		g_kinds[g_open][file.kind] -= min(size, g_kinds[g_open][file.kind])
+		files_set(g_open, f.own_files - 1, f.own_size - min(size, f.own_size))
 		g_file_count -= 1
 		file^ = g_files[g_file_count]
+	}
+	if how == .Trash {
+		trash_count(int(g_folders[g_open].given), count, size, missed)
 	}
 	g_followed = NONE // the next one comes to its place
 	rows_build()

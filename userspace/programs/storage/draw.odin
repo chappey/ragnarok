@@ -17,15 +17,17 @@ BAR_MOST    :: 32
 Action :: enum {
 	None,
 	Up,
-	Rescan,
+	Map,
+	Files,
 	Delete,
+	Rescan,
 }
 
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
-	if g_asks {
+	if g_asks != .None {
 		ui.dialog_begin(&g_ui)
 	}
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
@@ -33,8 +35,57 @@ view_draw :: proc "contextless" () {
 	draw.split_top(&area, theme.GAP_OUT)
 	action := status_draw(ui.status_bar(&g_ui, &area))
 	head := ui.line_take(&g_ui, &area)
+	click, tile := ui.Click.None, NONE
+	if g_as_map {
+		if area.w >= ui.columns(&g_ui, legend_width()) && area.h >= 8 * ui.line_height(&g_ui) {
+			legend_draw(draw.split_bottom(&area, ui.line_height(&g_ui)))
+			draw.split_bottom(&area, theme.GAP_IN)
+		}
+		tile = map_draw(area)
+		map_head_draw(head)
+	} else {
+		click = list_draw(area, head)
+	}
+	if g_list.count == 0 && !work_is_left() && app.g_folder_count > 0 && missed_folders() == 0 {
+		ui.label(&g_ui, ui.line_take(&g_ui, &area), "Nothing is in this folder", theme.MUTED_HI, .Center)
+	}
+	answer: ui.Answer
+	if g_asks != .None {
+		row := g_rows[g_list.picked]
+		question := "Move this folder to the trash?" if row < FOLDERS_MOST else "Move this file to the trash?"
+		if g_asks == .Delete {
+			question = "Delete this empty folder for good?" if row < FOLDERS_MOST else "Delete this file for good?"
+		}
+		answer = ui.dialog(&g_ui, question, row_name(row), "Trash (y)" if g_asks == .Trash else "Delete (y)")
+	}
+	app.frame_end(&g_ui)
+
+	if answer == .None && action == .None && click == .None && tile == NONE {
+		return
+	}
+	g_message_count = 0
+	answer_take(answer)
+	if tile != NONE && answer == .None && action == .None {
+		tile_open(tile)
+	}
+	if click == .Again && g_rows[g_list.picked] < FOLDERS_MOST {
+		row_open()
+	}
+	switch action {
+	case .None:
+	case .Up:     folder_leave()
+	case .Map:    g_as_map = !g_as_map
+	case .Files:  folder_start()
+	case .Rescan: scan_begin()
+	case .Delete: g_asks = row_removable()
+	}
+	view_draw() // there is nothing clicked in this one
+}
+
+list_draw :: proc "contextless" (area, head: draw.Rect) -> (click: ui.Click) {
 	was := g_list.picked
-	rows, click := ui.list(&g_ui, area, &g_list)
+	rows: ui.Rows
+	rows, click = ui.list(&g_ui, area, &g_list)
 	if g_list.picked != was { // the wheel moves it as well
 		row_follow()
 	}
@@ -44,32 +95,7 @@ view_draw :: proc "contextless" () {
 	}
 	// As wide as the rows, which may have a bar at their side
 	head_draw({rows.area.x + theme.PADDING, head.y, max(rows.area.w - 2 * theme.PADDING, 0), head.h})
-	if g_list.count == 0 && !work_is_left() && app.g_folder_count > 0 && missed_folders() == 0 {
-		ui.label(&g_ui, ui.line_take(&g_ui, &area), "Nothing is in this folder", theme.MUTED_HI, .Center)
-	}
-	answer: ui.Answer
-	if g_asks {
-		row := g_rows[g_list.picked]
-		question := "Delete this empty folder?" if row < FOLDERS_MOST else "Delete this file for good?"
-		answer = ui.dialog(&g_ui, question, row_name(row), "Delete (y)")
-	}
-	app.frame_end(&g_ui)
-
-	if answer == .None && action == .None && click == .None {
-		return
-	}
-	g_message_count = 0
-	answer_take(answer)
-	if click == .Again && g_rows[g_list.picked] < FOLDERS_MOST {
-		row_open()
-	}
-	switch action {
-	case .None:
-	case .Up:     folder_leave()
-	case .Rescan: scan_begin()
-	case .Delete: g_asks = row_removable()
-	}
-	view_draw() // there is nothing clicked in this one
+	return
 }
 
 whole_size :: proc "contextless" () -> (size: u64) {
@@ -244,11 +270,13 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 		room -= width
 	}
 	room -= g_ui.text.width
-	@(static, rodata) names := [Action]string {
+	names := [Action]string {
 		.None   = "",
 		.Up     = "Up (h)",
-		.Rescan = "Rescan (R)",
+		.Map    = "List (t)" if g_as_map else "Map (t)",
+		.Files  = "Files (o)",
 		.Delete = "Delete (d)",
+		.Rescan = "Rescan (R)",
 	}
 	wide := 0 // of the buttons that there is room for, the first ones first
 	last := Action.None
