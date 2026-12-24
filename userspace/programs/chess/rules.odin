@@ -4,6 +4,7 @@ FIDE Laws of Chess of 1 January 2023, https://handbook.fide.com/chapter/E012023,
 */
 package chess
 
+import "base:intrinsics"
 import "lib:math"
 
 Side :: enum u8 {
@@ -47,6 +48,10 @@ Position :: struct {
 	passed: u8, // the square a pawn has passed over, if one can legally be taken there now, or NOWHERE
 	clock:  int, // moves of either side since a pawn was moved or something was taken
 	hash:   u64, // of the pieces alone
+	// The same pieces once more, so that nobody has to look at all squares: a bit for each, a1 the lowest and h8 the
+	// highest, and what they are worth together
+	bits:   [Side][Kind]u64,
+	worth:  [Side]Worth,
 }
 
 Move_Type :: enum u8 {
@@ -98,11 +103,37 @@ position_start :: proc "contextless" (p: ^Position) {
 }
 
 square_set :: proc "contextless" (p: ^Position, square: int, piece: Piece) {
-	p.hash ~= piece_hash(p.board[square], square) ~ piece_hash(piece, square)
+	bit := u64(1) << bit_of(square)
+	if old := p.board[square]; old.kind != .None {
+		p.hash ~= piece_hash(old, square)
+		p.bits[old.side][old.kind] ~= bit
+		p.bits[old.side][.None] ~= bit
+		p.worth[old.side] -= piece_worth(old, square)
+	}
+	if piece.kind != .None {
+		p.hash ~= piece_hash(piece, square)
+		p.bits[piece.side][piece.kind] ~= bit
+		p.bits[piece.side][.None] ~= bit // all of that side
+		p.worth[piece.side] += piece_worth(piece, square)
+	}
 	p.board[square] = piece
 	if piece.kind == .King {
 		p.kings[piece.side] = u8(square)
 	}
+}
+
+bit_of :: proc "contextless" (square: int) -> uint {
+	return uint(square + square & 7) >> 1
+}
+
+// Takes the lowest square out of the set.
+square_next :: proc "contextless" (bits: ^u64) -> (square: int, ok: bool) {
+	if bits^ == 0 {
+		return
+	}
+	at := int(intrinsics.count_trailing_zeros(bits^))
+	bits^ &= bits^ - 1
+	return at + at & ~int(7), true
 }
 
 hash_of :: proc "contextless" (number: u64) -> u64 {
@@ -111,7 +142,7 @@ hash_of :: proc "contextless" (number: u64) -> u64 {
 }
 
 piece_hash :: proc "contextless" (piece: Piece, square: int) -> u64 {
-	return hash_of(u64(piece.kind) << 8 | u64(piece.side) << 7 | u64(square)) if piece.kind != .None else 0
+	return hash_of(u64(piece.kind) << 8 | u64(piece.side) << 7 | u64(square))
 }
 
 // The same for two positions that are the same by 9.2.3: the same moves are possible too.
@@ -163,11 +194,9 @@ move_add :: proc "contextless" (list: ^Moves, from, to: int, promotes := Kind.No
 // something or make a queen.
 moves_list :: proc "contextless" (p: ^Position, list: ^Moves, loud := false) {
 	list.count = 0
-	for from in 0 ..< len(p.board) {
+	left := p.bits[p.turn][.None]
+	for from in square_next(&left) {
 		piece := p.board[from]
-		if piece.kind == .None || piece.side != p.turn {
-			continue
-		}
 		switch piece.kind {
 		case .None:
 		case .Pawn: pawn_moves_list(p, list, from, loud)
@@ -350,17 +379,16 @@ legal_list :: proc "contextless" (p: ^Position, list: ^Moves) {
 
 // 5.2.2, as far as the pieces alone tell: a king with one knight, or any with bishops that are all on one color
 is_dead :: proc "contextless" (p: ^Position) -> bool {
-	knights: int
-	bishops: [2]int // by the color of their squares
-	for square in 0 ..< len(p.board) {
-		switch p.board[square].kind {
-		case .None, .King:
-		case .Pawn, .Rook, .Queen: return false
-		case .Knight:              knights += 1
-		case .Bishop:              bishops[(square >> 4 + square) & 1] += 1
-		}
+	white, black := &p.bits[.White], &p.bits[.Black]
+	if white[.Pawn] | white[.Rook] | white[.Queen] | black[.Pawn] | black[.Rook] | black[.Queen] != 0 {
+		return false
 	}
-	return knights + bishops[0] == 0 || knights + bishops[1] == 0 || knights == 1 && bishops == {}
+	LIGHT :: 0x55AA55AA55AA55AA
+	knights, bishops := white[.Knight] | black[.Knight], white[.Bishop] | black[.Bishop]
+	if knights == 0 {
+		return bishops & LIGHT == 0 || bishops & ~u64(LIGHT) == 0
+	}
+	return bishops == 0 && knights & (knights - 1) == 0
 }
 
 // -- A game --

@@ -12,6 +12,7 @@ DARK_SQUARE  :: 0x647C9F
 SIDE_COLUMNS :: 24 // our choice: characters beside the board, at least
 SIDE_MOST    :: 34 // our choice
 MOVE_ROWS    :: 4 // our choice: of the list of moves below the board
+CELL_LEAST   :: 24 // our choice: pixels of a square. If they become fewer, the board gets the window for itself
 LABEL_CELL   :: 60 // our choice: pixels of a square that has room for a letter beside the piece
 
 @(rodata)
@@ -55,11 +56,17 @@ view_draw :: proc "contextless" (c: ^ui.Context) -> (action: Action) {
 	moves := MOVE_ROWS * line + 2 * theme.PADDING + theme.GAP_OUT if area.h > 24 * line else 0
 	beside := min(area.h, area.w - theme.GAP_OUT - ui.columns(c, SIDE_COLUMNS))
 	above := min(area.w, area.h - line - button - 2 * theme.GAP_OUT - moves)
-	g_cell = clamp(max(beside, above) / 8, 4, SIZE_MOST)
+	is_tiny := max(beside, above) < 8 * CELL_LEAST
+	g_cell = clamp((min(area.w, area.h) if is_tiny else max(beside, above)) / 8, 4, SIZE_MOST)
 	side := 8 * g_cell
 	sprites_make(&g_sprites, g_cell, &COLORS)
 	sprites_make(&g_tray, line, &TRAY_COLORS)
-	if beside >= above {
+	if is_tiny {
+		board := draw.split_left(&area, side)
+		board_draw(c, {board.x, board.y + (board.h - side) / 2, side, side})
+		draw.split_left(&area, theme.GAP_OUT)
+		tiny_draw(c, area)
+	} else if beside >= above {
 		width := min(area.w - side - theme.GAP_OUT, ui.columns(c, SIDE_MOST))
 		area = {area.x + (area.w - side - theme.GAP_OUT - width) / 2, area.y + (area.h - side) / 2, side + theme.GAP_OUT + width, side}
 		board_draw(c, draw.split_left(&area, side))
@@ -72,15 +79,15 @@ view_draw :: proc "contextless" (c: ^ui.Context) -> (action: Action) {
 		}
 		status := draw.split_top(&area, line)
 		status_draw(c, &status)
-		if g_game.count > 0 && !g_ui.asks {
-			played := &g_game.played[g_game.count - 1]
-			ui.label(c, status, string(played.text[:played.text_count]), theme.MUTED_HI, .Right)
+		if !c.asks {
+			ui.label(c, status, g_note if g_note != "" else last_text(), theme.MUTED_HI, .Right)
 		}
 		draw.split_top(&area, theme.GAP_OUT)
 		board := draw.split_top(&area, side)
 		board_draw(c, {board.x + (board.w - side) / 2, board.y, side, side})
 		draw.split_top(&area, theme.GAP_OUT)
-		action = buttons_draw(c, draw.split_bottom(&area, button), 5)
+		row := draw.split_bottom(&area, button)
+		action = buttons_draw(c, row, 8, is_all = row.w >= 8 * (ui.columns(c, 8) + theme.GAP_IN))
 		if moves > 0 {
 			draw.split_bottom(&area, theme.GAP_OUT)
 			right := area
@@ -99,12 +106,37 @@ view_draw :: proc "contextless" (c: ^ui.Context) -> (action: Action) {
 	return
 }
 
+last_text :: proc "contextless" () -> string {
+	if g_game.count == 0 {
+		return ""
+	}
+	played := &g_game.played[g_game.count - 1]
+	return string(played.text[:played.text_count])
+}
+
 // -- Beside the board --
+
+// In a window with room for little more than the board: whose turn it is, or how it ended, and the last move
+tiny_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
+	area := area
+	turn := g_game.turn if g_game.outcome != .Checkmate else other(g_game.turn)
+	mark := ui.line_take(c, &area)
+	sprite_draw(draw.clipped(c.surface, mark), &g_tray, {.King, turn}, mark.x, mark.y)
+	text, color := "moves", theme.MUTED_HI
+	#partial switch g_game.outcome {
+	case .Playing:   text = "thinks" if is_computer_turn() else text
+	case .Checkmate: text, color = "has won", theme.ACCENT
+	case:            text, color = "Draw", theme.WARN
+	}
+	ui.label(c, ui.line_take(c, &area), text, color)
+	ui.label(c, ui.line_take(c, &area), last_text(), theme.FG_HI)
+}
 
 side_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> Action {
 	area := area
-	rows := 1 if area.h < 9 * ui.line_height(c) else 2
-	action := buttons_draw(c, draw.split_bottom(&area, rows * (ui.line_height(c) + theme.GAP_IN) + theme.GAP_IN), 5 if rows == 1 else 3)
+	rows := 1 if area.h < 12 * ui.line_height(c) else 3
+	height := ui.line_height(c) + 2 * theme.GAP_IN // with the gap below it
+	action := buttons_draw(c, draw.split_bottom(&area, rows * height - theme.GAP_IN), 3, is_all = rows > 1)
 	draw.split_bottom(&area, theme.GAP_OUT)
 	status := ui.line_take(c, &area)
 	status_draw(c, &status)
@@ -129,11 +161,15 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 // Who plays, and how long the computer took
 about_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	@(static, rodata) MODES := [Mode]string{.White = "You play White", .Both = "Two players", .Black = "You play Black"}
-	ui.label(c, ui.line_take(c, area), MODES[g_mode], theme.MUTED_HI)
+	buffer: [64]u8
+	level := LEVELS[g_level].name if g_mode != .Both else ""
+	ui.label(c, ui.line_take(c, area), fmt.bprintf(buffer[:], "%s%s%s", MODES[g_mode], ", " if level != "" else "", level), theme.MUTED_HI)
 	r := ui.line_take(c, area)
-	if g_mode != .Both && g_think_us > 0 {
-		buffer: [64]u8
-		ui.label(c, r, fmt.bprintf(buffer[:], "Computer took %i ms", (g_think_us + 999) / 1000), theme.MUTED)
+	if g_note != "" {
+		ui.label(c, r, g_note, theme.ACCENT)
+	} else if g_mode != .Both && g_think_us > 0 {
+		ms := (g_think_us + 999) / 1000
+		ui.label(c, r, fmt.bprintf(buffer[:], "%i.%i s, %i moves ahead", ms / 1000, ms / 100 % 10, g_search.depth), theme.MUTED)
 	}
 }
 
@@ -188,21 +224,26 @@ moves_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	}
 }
 
-buttons_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, columns: int) -> (action: Action) {
+// is_all: also what has room only in a larger window. The keys do that anywhere.
+buttons_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, columns: int, is_all: bool) -> (action: Action) {
 	Button :: struct {
 		text:   string,
 		action: Action,
 	}
 	@(static, rodata)
-	BUTTONS := [5]Button{{"n New", .New}, {"u Undo", .Undo}, {"f Flip", .Flip}, {"m Mode", .Mode}, {"q Quit", .Quit}}
+	ALL := [8]Button{{"n New", .New}, {"u Undo", .Undo}, {"f Flip", .Flip}, {"m Mode", .Mode}, {"d Level", .Level}, {"c Copy", .Copy}, {"s Sound", .Sound}, {"q Quit", .Quit}}
+	@(static, rodata)
+	SOME := [5]Button{{"n New", .New}, {"u Undo", .Undo}, {"f Flip", .Flip}, {"m Mode", .Mode}, {"q Quit", .Quit}}
+	buttons := ALL[:] if is_all else SOME[:]
+	columns := columns if is_all else len(SOME)
 	height := ui.line_height(c) + theme.GAP_IN
-	for button, i in BUTTONS {
+	for button, i in buttons {
 		row, column := i / columns, i % columns
-		count := min(columns, len(BUTTONS) - row * columns) // the last row is as wide as the others
+		count := min(columns, len(buttons) - row * columns) // the last row is as wide as the others
 		left, right := (area.w + theme.GAP_IN) * column / count, (area.w + theme.GAP_IN) * (column + 1) / count - theme.GAP_IN
 		r := draw.Rect{area.x + left, area.y + row * (height + theme.GAP_IN), right - left, height}
 		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SURFACE)
-		if ui.button(c, r, button.text if r.w >= ui.columns(c, 7) else button.text[2:]) {
+		if ui.button(c, r, button.text if r.w >= ui.columns(c, len(button.text) + 1) else button.text[2:]) {
 			action = button.action
 		}
 	}

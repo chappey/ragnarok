@@ -49,6 +49,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `read` (from the tour) | One sample document, read-only + clipboard |
 | `guide` | `settings.ini` on one volume (3.27) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
+| `chess` | Clipboard, to copy a game, + audio |
 | `tetris` | Audio + `scores.ini` on one volume |
 | `calendar` | `calendar/` on one volume |
 | `calc` | Clipboard |

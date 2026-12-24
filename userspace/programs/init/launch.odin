@@ -222,7 +222,7 @@ APPS := [ipc.App]App {
 	.Mines      = {name = "mines", kind = .Program},
 	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}, state = SCORES_FILE},
 	.Solitaire  = {name = "solitaire", kind = .Program},
-	.Chess      = {name = "chess", kind = .Program},
+	.Chess      = {name = "chess", kind = .Program, grants = {.Clipboard, .Audio}},
 	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {name = "screenshot", kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
 	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power}, chooses = true},

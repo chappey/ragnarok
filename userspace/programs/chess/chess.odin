@@ -1,15 +1,18 @@
 // Chess against the computer, or for two at one machine: what the user does, and when the computer thinks.
-// rules.odin and search.odin know nothing of this. Services 37
+// rules.odin, search.odin, worth.odin and pgn.odin know nothing of this. Services 37
 package chess
 
+import "base:intrinsics"
 import "lib:app"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
+import "lib:sys"
 import "lib:theme"
+import lib_time "lib:time"
 import "lib:ui"
 
-THINK_US_MOST :: 2_000_000 // our choice: for one move
 EVENTS_US     :: 10_000 // our choice: between two looks at the events while it thinks
 
 // Who plays. A new game keeps it.
@@ -17,6 +20,26 @@ Mode :: enum {
 	White, // the user is White, the computer Black
 	Both, // two people
 	Black,
+}
+
+// How well the computer plays
+Level :: enum {
+	Casual, // it sees what can be taken, and not much more
+	Club,
+	Hard,
+}
+
+TABLE_BYTES :: 16 << 20 // our choice: of the positions that the computer remembers, and a power of 2
+
+@(rodata)
+LEVELS := [Level]struct {
+	name:    string,
+	skill:   Skill,
+	time_us: u64, // for one move at most
+} {
+	.Casual = {"Casual", {2, 60}, 1_000_000},
+	.Club   = {"Club", {5, 15}, 1_000_000},
+	.Hard   = {"Hard", {PLIES_MOST, 0}, 2_000_000},
 }
 
 Action :: enum {
@@ -27,6 +50,9 @@ Action :: enum {
 	Undo,
 	Flip,
 	Mode,
+	Level,
+	Copy,
+	Sound,
 	Quit,
 }
 
@@ -35,6 +61,8 @@ g_game: Game
 g_search: Search
 g_random: math.Random
 g_mode: Mode
+g_level := Level.Club
+g_note: string // what the last key has done, if that cannot be seen on the board
 g_changes: int // of the game or the mode: the computer has to think anew
 g_think_us: u64 // for its last move
 g_asks: bool // if the game that is not over shall be given up
@@ -52,6 +80,7 @@ PROMOTIONS := [4]Kind{.Queen, .Rook, .Bishop, .Knight}
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "chess")
 	g_random = {ipc.now_us()}
+	sounds_make()
 	game_start(&g_game)
 	window_draw()
 	for {
@@ -78,15 +107,18 @@ is_computer_turn :: proc "contextless" () -> bool {
 
 Thinking :: struct {
 	changes:     int, // as of its start
-	deadline_us: u64,
+	began_us:    u64,
+	most_us:     u64,
 	next_us:     u64, // when to look at the events
 }
 
 think :: proc "contextless" () {
 	window_draw()
+	table_open()
+	level := &LEVELS[g_level]
 	began_us := ipc.now_us()
-	t := Thinking{g_changes, began_us + THINK_US_MOST, began_us + EVENTS_US}
-	move := search_run(&g_search, &g_game, &g_random, think_poll, rawptr(&t))
+	t := Thinking{g_changes, began_us, level.time_us, began_us + EVENTS_US}
+	move := search_run(&g_search, &g_game, &g_random, level.skill, think_poll, rawptr(&t))
 	if t.changes == g_changes { // or it is an answer to something that is gone
 		g_think_us = ipc.now_us() - began_us
 		move_play(move)
@@ -94,7 +126,7 @@ think :: proc "contextless" () {
 }
 
 // The window goes on while the computer thinks: the search has a copy of all that it needs from the game.
-think_poll :: proc "contextless" (user_ptr: rawptr) -> (stop: bool) {
+think_poll :: proc "contextless" (user_ptr: rawptr, is_between: bool) -> (stop: bool) {
 	t := (^Thinking)(user_ptr)
 	now_us := ipc.now_us()
 	if now_us >= t.next_us {
@@ -103,7 +135,26 @@ think_poll :: proc "contextless" (user_ptr: rawptr) -> (stop: bool) {
 		}
 		t.next_us = ipc.now_us() + EVENTS_US
 	}
-	return now_us >= t.deadline_us || t.changes != g_changes
+	// Looking one move further takes longer than all before did, so with half of the time gone it would not be done.
+	most_us := t.most_us / 2 if is_between else t.most_us
+	return now_us - t.began_us >= most_us || t.changes != g_changes
+}
+
+// Two people need no table. If there is no memory for it, the computer only looks less far.
+table_open :: proc "contextless" () {
+	if g_search.table != nil {
+		return
+	}
+	r, error := sys.region_new(TABLE_BYTES / sys.PAGE_BYTES)
+	if error != .None {
+		return
+	}
+	at: rawptr
+	at, error = sys.region_map(r, {.Read, .Write})
+	sys.handle_close(r) // the mapping keeps it
+	if error == .None {
+		g_search.table = ([^]Entry)(at)[:TABLE_BYTES / size_of(Entry)]
+	}
 }
 
 // -- The user --
@@ -200,8 +251,19 @@ promotion_end :: proc "contextless" (kind: Kind) {
 }
 
 move_play :: proc "contextless" (m: Move) {
+	pieces := pieces_left(&g_game)
 	game_play(&g_game, m)
+	switch {
+	case g_game.outcome != .Playing:     sound_play(.End)
+	case g_game.is_checked:              sound_play(.Check)
+	case pieces_left(&g_game) != pieces: sound_play(.Capture)
+	case:                                sound_play(.Move)
+	}
 	game_changed()
+}
+
+pieces_left :: proc "contextless" (p: ^Position) -> u64 {
+	return intrinsics.count_ones(p.bits[.White][.None] | p.bits[.Black][.None])
 }
 
 // Whatever the user was about to do was for the position before.
@@ -212,6 +274,7 @@ game_changed :: proc "contextless" () {
 }
 
 key_take :: proc "contextless" (key: keys.Key) {
+	g_note = ""
 	if g_asks {
 		#partial switch ui.dialog_key(key) {
 		case .Yes: action_do(.New_Yes)
@@ -243,6 +306,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'u':                action_do(.Undo)
 	case 'f':                action_do(.Flip)
 	case 'm':                action_do(.Mode)
+	case 'd':                action_do(.Level)
+	case 's':                action_do(.Sound)
+	case 'c', keys.CONTROL | 'c': action_do(.Copy)
 	case 'q':                action_do(.Quit)
 	case keys.ENTER, ' ':
 		if g_cursor == NOWHERE {
@@ -272,8 +338,17 @@ cursor_move :: proc "contextless" (right, up: int) {
 }
 
 action_do :: proc "contextless" (action: Action) {
+	g_note = "" if action != .None else g_note
 	switch action {
 	case .None:
+	case .Copy:   game_copy()
+	case .Sound:
+		g_is_silent = !g_is_silent
+		g_note = "There is no sound" if app.g_sound == nil else "Sound is off" if g_is_silent else "Sound is on"
+		sound_play(.Move)
+	case .Level:
+		g_level = Level((int(g_level) + 1) % len(Level))
+		g_changes += 1 // if it thinks right now, it does so anew
 	case .Quit:   ipc.exit()
 	case .Flip:   g_is_flipped = !g_is_flipped
 	case .New_No: g_asks = false
@@ -304,6 +379,31 @@ action_do :: proc "contextless" (action: Action) {
 		g_is_flipped = g_mode == .Black
 		game_changed()
 	}
+}
+
+// Puts the game on the clipboard.
+game_copy :: proc "contextless" () {
+	@(static) text: [ipc.CLIP_BYTES_MOST]u8
+	computer, date: [32]u8
+	them := fmt.bprintf(computer[:], "Ragnarok, %s", LEVELS[g_level].name)
+	white, black := "You", "You"
+	switch g_mode {
+	case .White: black = them
+	case .Black: white = them
+	case .Both:  white, black = "?", "?"
+	}
+	day := "????.??.??"
+	if now := ipc.now_unix(); now > 0 {
+		d := lib_time.date(now + i64(ipc.window_preferences().utc_offset_min) * 60)
+		day = fmt.bprintf(date[:], "%i.%s%i.%s%i", d[0], "0" if d[1] < 10 else "", d[1], "0" if d[2] < 10 else "", d[2])
+	}
+	pgn, ok := pgn_write(&g_game, text[:], white, black, day)
+	if !ok {
+		g_note = "Too long to copy"
+		return
+	}
+	ipc.clip_copy(transmute([]u8)pgn)
+	g_note = "Copied as PGN"
 }
 
 // What is said of the game, and in which color
