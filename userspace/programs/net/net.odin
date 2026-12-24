@@ -6,6 +6,7 @@ program that right (listen.odin). Services 4
 package net
 
 import "base:intrinsics"
+import generator "lib:crypto/random"
 import "lib:ipc"
 import "lib:sys"
 import "lib:wifi"
@@ -221,24 +222,12 @@ now :: proc "contextless" () -> u64 {
 	return ipc.now_us()
 }
 
-// The generator of the processor. AMD64 APM vol. 3, RDRAND
-random :: proc "contextless" () -> u64 {
-	for {
-		if value, ok := rdrand(); ok != 0 {
-			return value
-		}
+// Ports, sequence numbers and the keys of TLS. Without random numbers all of them could be guessed. Services 12.6
+random :: proc "contextless" () -> (value: u64) {
+	if !generator.fill(([^]u8)(&value)[:size_of(value)]) {
+		ipc.exit("The processor gives no random numbers")
 	}
-}
-
-@(default_calling_convention="none")
-foreign {
-	@(link_name="llvm.x86.rdrand.64")
-	rdrand_64 :: proc() -> (u64, u32) ---
-}
-
-@(enable_target_feature="rdrnd")
-rdrand :: proc "contextless" () -> (u64, u32) {
-	return rdrand_64()
+	return
 }
 
 // Takes in the frames that have arrived.
