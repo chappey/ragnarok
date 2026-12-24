@@ -16,7 +16,7 @@ Three working rules guide the kernel right now:
 
 **The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the drivers for a real wireless card and for the network chip of real laptops have never met one. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
 
-**Out of scope for now:** POSIX compatibility, a built-in scripting language, multi-user accounts, BIOS boot, 32-bit code, and GPU 3D acceleration (a huge driver, with vendor firmware blobs). `lib:gpu` draws 3D, but computes every pixel on the processor: it needs no driver, and is not a step towards one (Services 77).
+**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and GPU 3D acceleration (a huge driver, with vendor firmware blobs). `lib:gpu` draws 3D, but computes every pixel on the processor: it needs no driver, and is not a step towards one (Services 77).
 
 ## Today
 
@@ -148,6 +148,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:css` | CSS parser, selector matching, and cascade | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
 | `lib:layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |
 | `lib:page` | Web page rendering and hit testing | |
+| `lib:js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size; not in `browse` yet | ECMA-262, 11th edition; URL Standard |
 | `lib:cookie` | Cookie storage and matching | RFC 6265 |
 | `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |
