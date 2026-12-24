@@ -20,6 +20,7 @@ FACES_MOST  :: 32 // our choice: fonts at one size
 @(private)
 Face :: struct {
 	family:  css.Family,
+	strong:  bool, // from a font that is
 	size:    i32,
 	used:    u64,
 	ascent, descent: f32,
@@ -37,7 +38,8 @@ Glyph :: struct {
 }
 
 Type :: struct {
-	fonts:       [css.Family]font.Font,
+	fonts, bold: [css.Family]font.Font,
+	has_bold:    bit_set[css.Family],
 	faces:       [FACES_MOST]Face,
 	face_count:  int,
 	clock:       u64,
@@ -57,13 +59,14 @@ is_strong :: proc "contextless" (s: ^css.Style) -> bool {
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	size := i32(clamp(s.size + 0.5, 4, 200))
-	if last := &t.faces[t.last]; last.size == size && last.family == s.family {
+	strong := is_strong(s) && s.family in t.has_bold
+	if last := &t.faces[t.last]; last.size == size && last.family == s.family && last.strong == strong {
 		return last
 	}
 	t.clock += 1
 	oldest := 0
 	for &f, i in t.faces[:t.face_count] {
-		if f.size == size && f.family == s.family {
+		if f.size == size && f.family == s.family && f.strong == strong {
 			f.used = t.clock
 			t.last = i
 			return &f
@@ -77,8 +80,8 @@ face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 		t.face_count += 1
 	}
 	f := &t.faces[oldest]
-	f.family, f.size, f.used, f.hinted = s.family, size, t.clock, {}
-	m := font.metrics(&t.fonts[s.family], size)
+	f.family, f.strong, f.size, f.used, f.hinted = s.family, strong, size, t.clock, {}
+	m := font.metrics(font_of(t, f, s.family), size)
 	f.ascent, f.descent = f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
 	for &w in f.widths {
 		w = 0xFFFF
@@ -87,16 +90,22 @@ face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	return f
 }
 
+// How much wider a letter is that is drawn twice, as there is no bold font for it
 @(private)
-strong_more :: #force_inline proc "contextless" (f: ^Face) -> int {
-	return int(f.size) * 64 / STRONG
+strong_more :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> int {
+	return int(f.size) * 64 / STRONG if is_strong(s) && !f.strong else 0
+}
+
+@(private)
+font_of :: #force_inline proc "contextless" (t: ^Type, f: ^Face, which: css.Family) -> ^font.Font {
+	return &t.bold[which] if f.strong && which == f.family else &t.fonts[which]
 }
 
 // The font that has a letter: that with the fixed width knows more signs.
 @(private)
-glyph_of :: proc "contextless" (t: ^Type, family: css.Family, char: rune) -> (which: css.Family, glyph: u16) {
-	if glyph = font.glyph_find(&t.fonts[family], char); glyph != 0 || family == .Mono {
-		return family, glyph
+glyph_of :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> (which: css.Family, glyph: u16) {
+	if glyph = font.glyph_find(font_of(t, f, f.family), char); glyph != 0 || f.family == .Mono {
+		return f.family, glyph
 	}
 	return .Mono, font.glyph_find(&t.fonts[.Mono], char)
 }
@@ -106,8 +115,8 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 	if char >= 0 && char < WIDTHS && f.widths[char] != 0xFFFF {
 		return int(f.widths[char])
 	}
-	which, glyph := glyph_of(t, f.family, char)
-	width := font.advance(&t.fonts[which], glyph, f.size)
+	which, glyph := glyph_of(t, f, char)
+	width := font.advance(font_of(t, f, which), glyph, f.size)
 	if char >= 0 && char < WIDTHS {
 		f.widths[char] = u16(clamp(width, 0, 0xFFFE))
 	}
@@ -134,7 +143,7 @@ rune_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
 @(private)
 text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum: int) {
 	f := face_of(t, s)
-	more := strong_more(f) if is_strong(s) else 0
+	more := strong_more(f, s)
 	for at := 0; at < len(text); {
 		c := rune_next(text, &at)
 		if c == 0x200B {
@@ -147,7 +156,7 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 
 @(private)
 glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
-	key := u64(f.size) << 32 | u64(f.family) << 24 | u64(char) & 0x1F_FFFF | 1 << 40
+	key := u64(f.size) << 32 | u64(f.family) << 24 | u64(char) & 0x1F_FFFF | 1 << 40 | u64(f.strong) << 41
 	first := u32((key * 0x9E37_79B9_7F4A_7C15) >> 52)
 	place := first
 	for {
@@ -160,15 +169,15 @@ glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
 		}
 		place += 1
 	}
-	which, glyph := glyph_of(t, f.family, char)
+	which, glyph := glyph_of(t, f, char)
 	if which not_in f.hinted {
-		f.hints[which] = font.hints_make(&t.fonts[which], f.size, &t.scratch)
+		f.hints[which] = font.hints_make(font_of(t, f, which), f.size, &t.scratch)
 		f.hinted += {which}
 	}
 	for _ in 0 ..< 2 {
 		// Lines and blocks have to meet those of the next cell, so they stay where they are.
 		hints := &f.hints[which] if char < 0x2500 || char > 0x259F else nil
-		p, ok := font.glyph_draw(&t.fonts[which], glyph, f.size, hints, &t.scratch, t.ink[t.ink_used:])
+		p, ok := font.glyph_draw(font_of(t, f, which), glyph, f.size, hints, &t.scratch, t.ink[t.ink_used:])
 		if t.glyph_count > GLYPHS_MOST / 2 || (!ok && t.ink_used > GLYPH_BYTES / 2) {
 			for &g in t.glyphs {
 				g.key = 0
@@ -193,8 +202,8 @@ glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
 @(private)
 text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y: int, text: string, color: u32) {
 	f := face_of(t, s)
-	strong, leans := is_strong(s), s.word[.Font_Style] != .Normal
-	more := (strong_more(f) if strong else 0) + int(s.length[.Letter_Spacing].px * 64)
+	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
+	more := strong_more(f, s) + int(s.length[.Letter_Spacing].px * 64)
 	pen := x
 	for at := 0; at < len(text); {
 		c := rune_next(text, &at)

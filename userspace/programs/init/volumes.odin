@@ -302,7 +302,13 @@ Font_File :: struct {
 }
 
 font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
-	@(static, rodata) paths := [ipc.Font_Name]string{.Mono = "PROGRAMS/FONT.TTF", .Sans = "PROGRAMS/SANS.TTF", .Serif = "PROGRAMS/SERIF.TTF"}
+	@(static, rodata) paths := [ipc.Font_Name]string{
+		.Mono       = "PROGRAMS/FONT.TTF",
+		.Sans       = "PROGRAMS/SANS.TTF",
+		.Serif      = "PROGRAMS/SERIF.TTF",
+		.Sans_Bold  = "PROGRAMS/SANSBOLD.TTF",
+		.Serif_Bold = "PROGRAMS/SERIFBLD.TTF",
+	}
 	font := &g_fonts[name]
 	if !font.tried {
 		region, bytes := file_load(g_boot, paths[name])

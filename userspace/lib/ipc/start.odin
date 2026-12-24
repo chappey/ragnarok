@@ -131,6 +131,8 @@ Font_Name :: enum u32 {
 	Mono, // the one that each program with a window has anyway
 	Sans, // as wide as Helvetica
 	Serif, // as wide as Times
+	Sans_Bold,
+	Serif_Bold,
 }
 
 // What the wm can open. init knows what each of them gets.

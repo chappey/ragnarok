@@ -93,11 +93,23 @@ Memory :: struct {
 	shown:     [SHOWN_BYTES]u8,
 }
 
+// Without a bold one, letters are drawn twice to be bold; the fixed one also stands in for the other two.
+Font_Files :: struct {
+	regular, bold: [css.Family][]u8,
+}
+
 // Memory that is all zero becomes a page.
-open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
-	p.type.fonts[.Mono] = font.open(mono) or_return
-	p.type.fonts[.Sans] = font.open(sans if sans != nil else mono) or_return
-	p.type.fonts[.Serif] = font.open(serif if serif != nil else mono) or_return
+open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
+	for family in css.Family {
+		file := files.regular[family]
+		p.type.fonts[family] = font.open(file if file != nil else files.regular[.Mono]) or_return
+		if files.bold[family] != nil {
+			if bold, ok := font.open(files.bold[family]); ok {
+				p.type.bold[family] = bold
+				p.type.has_bold += {family}
+			}
+		}
+	}
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
@@ -207,7 +219,7 @@ byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 	want := int((x - o.x) * 64)
 	pen := 0
 	f := face_of(&p.type, s)
-	more := (strong_more(f) if is_strong(s) else 0) + int(s.length[.Letter_Spacing].px * 64)
+	more := strong_more(f, s) + int(s.length[.Letter_Spacing].px * 64)
 	for at := 0; at < len(o.text); {
 		from := at
 		c := rune_next(o.text, &at)

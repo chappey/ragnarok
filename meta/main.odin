@@ -381,6 +381,8 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")},
 		Node{name = "SANS.TTF", data = read_file("userspace/lib/font/LiberationSans-Regular.ttf")},
 		Node{name = "SERIF.TTF", data = read_file("userspace/lib/font/LiberationSerif-Regular.ttf")},
+		Node{name = "SANSBOLD.TTF", data = read_file("userspace/lib/font/LiberationSans-Bold.ttf")},
+		Node{name = "SERIFBLD.TTF", data = read_file("userspace/lib/font/LiberationSerif-Bold.ttf")},
 	)
 	wallpapers := []Node{
 		{name = "VALKNUT.SVG", data = read_file("meta/samples/valknut.svg")},
