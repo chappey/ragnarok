@@ -59,7 +59,7 @@ Slot :: struct {
 }
 
 @(private = "file")
-g_cover: [COVER_BYTES]u8
+g_cover: []u8 // of all slots at this size, at most COVER_BYTES
 @(private = "file")
 g_slots: [CHARACTERS_MOST]Slot
 @(private = "file")
@@ -80,7 +80,12 @@ slots_check :: proc "contextless" () {
 	}
 	g_slot_size, g_slot_next, g_slot_of = g_glyphs.size, 0, {}
 	g_side = clamp(g_glyphs.height + theme.GAP_OUT, 1, SIDE_MOST)
-	g_slot_count = min(CHARACTERS_MOST, COVER_BYTES / (g_side * g_side))
+	g_slot_count = min(g_all.count + 1, CHARACTERS_MOST, COVER_BYTES / (g_side * g_side)) // one for what the font lacks
+	if g_cover != nil {
+		ipc.memory_free(raw_data(g_cover), len(g_cover))
+	}
+	bytes := g_slot_count * g_side * g_side
+	g_cover = ipc.memory_new(bytes)[:bytes]
 	g_hints = font.hints_make(&g_font, g_slot_size, &g_glyphs.scratch)
 	for &slot in g_slots {
 		slot.owner = -1
