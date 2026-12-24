@@ -193,6 +193,7 @@ pages_draw :: proc "contextless" (to: draw.Surface) {
 			break
 		}
 		page_draw(to, d, page, r, p.scales[page])
+		draw.stroke(to, draw.inset(r, -theme.BORDER_SIZE), theme.BORDER_SIZE, theme.BORDER) // white on white has no end
 		sheet := sheet_find(d, page)
 		if sheet == nil {
 			continue
