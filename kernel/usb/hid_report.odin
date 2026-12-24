@@ -2,6 +2,7 @@
 package usb
 
 // HID report descriptors: where keys, buttons and axes are in a report. Drivers 7
+// Follows HID 1.11 and the HID Usage Tables 1.7
 
 import "kernel:dsa"
 
@@ -11,16 +12,24 @@ REPORT_IDS_MOST :: 8 // our choice: reports of one interface with something we u
 USAGE_RANGES_MOST :: 32 // our choice, for one item
 PUSH_MOST :: 4 // our choice
 
-// HID Usage Tables 1.7, 3; usages from 4.1 to 4.3 and from 10
-PAGE_DESKTOP  :: u16(0x01)
-PAGE_KEYBOARD :: u16(0x07)
-PAGE_BUTTON   :: u16(0x09)
+// HID Usage Tables 1.7, 3; usages from 4.1 to 4.3, 5.3 and 10
+PAGE_DESKTOP    :: u16(0x01)
+PAGE_SIMULATION :: u16(0x02)
+PAGE_KEYBOARD   :: u16(0x07)
+PAGE_BUTTON     :: u16(0x09)
 
 USAGE_POINTER  :: u16(0x01)
 USAGE_MOUSE    :: u16(0x02)
+USAGE_JOYSTICK :: u16(0x04)
+USAGE_PAD      :: u16(0x05)
 USAGE_X        :: u16(0x30)
 USAGE_Y        :: u16(0x31)
+USAGE_RZ       :: u16(0x35) // Z, Rx and Ry are in between
 USAGE_WHEEL    :: u16(0x38)
+USAGE_HAT      :: u16(0x39)
+
+USAGE_ACCELERATOR :: u16(0xC4)
+USAGE_BRAKE       :: u16(0xC5)
 USAGE_ROLLOVER :: u16(0x01) // more keys are down than the keyboard can tell
 
 // Some elements of one main item: their usages run from first to last.
@@ -31,6 +40,7 @@ Field :: struct {
 	report:      u8, // its row in Layout.reports
 	array:       bool, // an element names a usage, instead of being its value
 	relative:    bool,
+	pad:         bool, // of a game pad, see hid_pad.odin
 	page:        u16,
 	first, last: u16,
 	low, high:   i64, // the logical range. In an array, low stands for `first`
@@ -44,6 +54,7 @@ Layout :: struct {
 	report_count: int,
 	numbered:     bool, // every report begins with its ID
 	longest:      int, // bytes of the longest input report, with the ID
+	kind:         Pad_Kind, // if it is a pad
 }
 
 Key_Set :: [4]u64 // one bit for each usage of the keyboard page up to 255
@@ -56,6 +67,7 @@ Values :: struct {
 	keys_valid:    bool, // the report tells all about its keys
 	buttons_valid: bool,
 	x, y, wheel:   i16,
+	pad:           Pad_Values,
 }
 
 // Global items. HID 1.11, 6.2.2.7
@@ -106,6 +118,7 @@ Parser :: struct {
 	bits:    [256]u32, // taken so far by the input report of each ID
 	depth:   int, // of collections
 	pointer: bool, // inside an application collection of a mouse or a pointer
+	pad:     bool, // or of a game pad or a joystick
 }
 
 // Reads a report descriptor. False if nothing in it is of use. HID 1.11, 6.2.2
@@ -132,6 +145,7 @@ report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 		longest = max(longest, b)
 	}
 	layout.longest = int((longest + 7) / 8) + int(layout.numbered)
+	layout.kind = pad_kind(layout)
 	return layout.field_count > 0
 }
 
@@ -171,11 +185,13 @@ main_item :: proc "contextless" (p: ^Parser, item: Item) {
 			first := p.locals.ranges[0]
 			page := first.page if first.page != 0 else p.globals.page
 			p.pointer = page == PAGE_DESKTOP && (first.first == USAGE_POINTER || first.first == USAGE_MOUSE)
+			p.pad = page == PAGE_DESKTOP && (first.first == USAGE_JOYSTICK || first.first == USAGE_PAD)
 		}
 		p.depth += 1
 	case 0xC0: // End Collection
 		p.depth = max(p.depth - 1, 0)
 		p.pointer &&= p.depth > 0
+		p.pad &&= p.depth > 0
 	}
 }
 
@@ -291,6 +307,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 			size     = u8(size),
 			array    = !variable,
 			relative = flags & 4 != 0,
+			pad      = p.pad,
 			page     = range.page if range.page != 0 else globals.page,
 			first    = range.first,
 			last     = range.last,
@@ -309,7 +326,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 			field.low += i64(before)
 		}
 		before += length
-		if field.count > 0 && field_understood(field, p.pointer) {
+		if field.count > 0 && field_understood(field, p.pointer, p.pad) {
 			field_add(p.layout, field, globals.id)
 		}
 	}
@@ -317,13 +334,20 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 
 // Drivers 7.3
 @(private="file")
-field_understood :: proc "contextless" (field: Field, pointer: bool) -> bool {
+field_understood :: proc "contextless" (field: Field, pointer, pad: bool) -> bool {
 	switch field.page {
 	case PAGE_KEYBOARD:
 		return true
-	case PAGE_BUTTON: // a game pad's buttons are not a mouse's
-		return pointer && field.first <= 32 && field.last >= 1
+	case PAGE_BUTTON:
+		return (pointer || pad) && field.first <= 32 && field.last >= 1
+	case PAGE_SIMULATION:
+		return pad && !field.array && field.first <= USAGE_BRAKE && field.last >= USAGE_ACCELERATOR
 	case PAGE_DESKTOP:
+		if pad {
+			has_axis := field.first <= USAGE_RZ && field.last >= USAGE_X
+			has_hat := field.first <= USAGE_HAT && field.last >= USAGE_HAT
+			return !field.array && !field.relative && (has_axis || has_hat)
+		}
 		has_axis := field.first <= USAGE_Y && field.last >= USAGE_X
 		has_wheel := field.first <= USAGE_WHEEL && field.last >= USAGE_WHEEL
 		return pointer && !field.array && field.relative && (has_axis || has_wheel)
@@ -369,20 +393,21 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 		return
 	}
 
-	has_keys, has_buttons, keys_cut, buttons_cut, rollover: bool
+	has_keys, has_buttons, keys_cut, buttons_cut, pad_cut, rollover: bool
 	x, y, wheel: i64
 	for &field in layout.fields[:layout.field_count] {
 		if int(field.report) != values.report {
 			continue
 		}
 		has_keys ||= field.page == PAGE_KEYBOARD
-		has_buttons ||= field.page == PAGE_BUTTON
+		has_buttons ||= field.page == PAGE_BUTTON && !field.pad
 		size := int(field.size)
 		for i in 0 ..< int(field.count) {
 			at := int(field.at) + i * size
 			if at + size > len(data) * 8 { // the report is shorter than it should be
 				keys_cut ||= field.page == PAGE_KEYBOARD
 				buttons_cut ||= field.page == PAGE_BUTTON
+				pad_cut ||= field.pad
 				break
 			}
 			value := bits_read(data, at, size)
@@ -397,6 +422,10 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 				}
 			} else {
 				usage = min(i64(field.first) + i64(i), i64(field.last))
+			}
+			if field.pad && field.page != PAGE_KEYBOARD {
+				pad_value(&values.pad, &field, usage, value)
+				continue
 			}
 			on := field.array || value != 0
 			switch field.page {
@@ -421,6 +450,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 	}
 	values.keys_valid = has_keys && !keys_cut && !rollover
 	values.buttons_valid = has_buttons && !buttons_cut
+	values.pad.valid &&= !pad_cut
 	values.x, values.y, values.wheel = i16(x), i16(y), i16(wheel)
 	return values, true
 }

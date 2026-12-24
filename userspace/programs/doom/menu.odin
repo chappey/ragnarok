@@ -79,8 +79,12 @@ row_count :: proc "contextless" () -> int {
 }
 
 menu_tick :: proc "contextless" () {
-	yes := game.was_pressed(.Enter) || game.was_pressed(.Space)
-	if game.was_pressed(.Escape) {
+	yes := game.was_pressed(.Enter) || game.was_pressed(.Space) || game.was_pressed(game.Pad.South)
+	if game.was_pressed(game.Pad.Start) {
+		menu_open(.Closed)
+		return
+	}
+	if game.was_pressed(.Escape) || game.was_pressed(game.Pad.East) {
 		#partial switch g_page {
 		case .Episode, .Options, .Load, .Save, .Help, .Quit: menu_open(.Main)
 		case .Skill: menu_open(.Episode if level_exists(2, 1) else .Main)
@@ -104,17 +108,18 @@ menu_tick :: proc "contextless" () {
 	}
 	count := max(row_count(), 1)
 	was := g_row
-	if game.was_pressed(.Down) {
+	if game.was_pressed(.Down) || game.was_pressed(game.Pad.Pad_Down) {
 		g_row = (g_row + 1) % count
 	}
-	if game.was_pressed(.Up) {
+	if game.was_pressed(.Up) || game.was_pressed(game.Pad.Pad_Up) {
 		g_row = (g_row + count - 1) % count
 	}
 	if g_row != was {
 		sound_everywhere(.PSTOP)
 	}
 	if g_page == .Options && g_row < 3 {
-		by := int(game.was_pressed(game.Key.Right)) - int(game.was_pressed(game.Key.Left))
+		by := int(game.was_pressed(game.Key.Right) || game.was_pressed(game.Pad.Pad_Right)) -
+		      int(game.was_pressed(game.Key.Left) || game.was_pressed(game.Pad.Pad_Left))
 		if by != 0 {
 			setting := [?]^int{&g_noise_volume, &g_music_volume, &g_mouse_speed}[g_row]
 			setting^ = clamp(setting^ + by, 0, 15)

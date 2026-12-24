@@ -78,6 +78,21 @@ weapon_choose :: proc "contextless" (number: int) {
 	}
 }
 
+// The number of the next weapon that the player has, up or down, or 0
+weapon_beside :: proc "contextless" (by: int) -> int {
+	weapon := g_player.next
+	number := int(weapon) + 1 if weapon != .Chainsaw else 1
+	for {
+		number += by
+		if number < 1 || number > 7 {
+			return 0
+		}
+		if Weapon(number - 1) in g_player.weapons {
+			return number
+		}
+	}
+}
+
 @(private="file")
 has_ammo :: proc "contextless" (weapon: Weapon) -> bool {
 	info := &g_weapons[weapon]

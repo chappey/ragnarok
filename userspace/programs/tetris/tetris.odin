@@ -7,6 +7,7 @@ import "lib:ipc"
 
 REPEAT_AFTER :: 10 // ticks that Left or Right is down, as in the Guideline
 REPEAT_EVERY :: 2
+STICK_COUNTS :: 0.6 // of the way to a side, as a direction
 
 g_game: Game
 g_paused: bool // by the player. Without the keys, lib:game pauses by itself
@@ -34,10 +35,10 @@ tick :: proc "contextless" () {
 	switch {
 	case game.was_pressed(.Escape), game.was_pressed(.Q):
 		game.quit()
-	case game.was_pressed(.R):
+	case game.was_pressed(.R), g_game.over && game.was_pressed(game.Pad.Start):
 		game_begin(&g_game, ipc.now_us())
 		g_paused, g_stale = false, true
-	case game.was_pressed(.P) && !g_game.over:
+	case (game.was_pressed(.P) || game.was_pressed(game.Pad.Start)) && !g_game.over:
 		g_paused, g_stale = !g_paused, true
 	}
 	input := input_read()
@@ -54,20 +55,25 @@ tick :: proc "contextless" () {
 input_read :: proc "contextless" () -> Input {
 	return {
 		shift = shift_read(),
-		turn  = int(game.was_pressed(.Up) || game.was_pressed(.X)) - int(game.was_pressed(.Z)),
-		soft  = game.is_down(.Down),
-		hard  = game.was_pressed(.Space),
-		hold  = game.was_pressed(.C),
+		turn  = int(game.was_pressed(.Up) || game.was_pressed(.X) || game.was_pressed(game.Pad.South)) -
+		        int(game.was_pressed(.Z) || game.was_pressed(game.Pad.East)),
+		soft  = game.is_down(.Down) || game.is_down(game.Pad.Pad_Down) || game.stick(.Left).y > STICK_COUNTS,
+		hard  = game.was_pressed(.Space) || game.was_pressed(game.Pad.Pad_Up),
+		hold  = game.was_pressed(.C) || game.was_pressed(game.Pad.Shoulder_Left) || game.was_pressed(game.Pad.Shoulder_Right),
 	}
 }
 
 // One column at once, and more after a while if the key stays down. Of both keys the later one counts.
 shift_read :: proc "contextless" () -> int {
-	way := int(game.axis(.Left, .Right))
-	if game.key_is_down(.Left) && game.key_is_down(.Right) {
+	x := game.stick(.Left).x
+	left := game.key_is_down(.Left) || game.is_down(game.Pad.Pad_Left) || x < -STICK_COUNTS
+	right := game.key_is_down(.Right) || game.is_down(game.Pad.Pad_Right) || x > STICK_COUNTS
+	way := int(right) - int(left)
+	if left && right {
 		way = g_way
 	}
-	pressed := int(game.key_was_pressed(.Right)) - int(game.key_was_pressed(.Left))
+	pressed := int(game.key_was_pressed(.Right) || game.was_pressed(game.Pad.Pad_Right)) -
+	           int(game.key_was_pressed(.Left) || game.was_pressed(game.Pad.Pad_Left))
 	if pressed != 0 {
 		way = pressed
 	}

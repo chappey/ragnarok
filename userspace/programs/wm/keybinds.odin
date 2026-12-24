@@ -80,6 +80,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		send(key_window(), event)
+	case .Pad, .Stick: send(key_window(), event)
 	case .Motion:
 		event.x, event.y = mouse_scale(event.x, event.y)
 		if w := captor(); w >= 0 {

@@ -21,8 +21,24 @@ Event_Kind :: enum u8 {
 	Blur, // the keys go elsewhere now, so none is down any more
 	Close, // the user asks for the end
 	Paste, // the user gives the text in `clip`
+	Pad, // a button of a game pad: `code` is a Pad_Button
+	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
 	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
 }
+
+// By where they are, as every maker prints something else on them. All pads together are one.
+Pad_Button :: enum u8 {
+	None,
+	South, East, West, North, // of the four under the right thumb
+	Shoulder_Left, Shoulder_Right,
+	Trigger_Left, Trigger_Right,
+	Select, Start,
+	Stick_Left, Stick_Right, // pressed down
+	Home,
+	Pad_Up, Pad_Down, Pad_Left, Pad_Right,
+}
+
+STICKS :: 2
 
 Event :: struct {
 	kind: Event_Kind,

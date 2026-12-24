@@ -21,7 +21,7 @@ map_open :: proc "contextless" () {
 
 // Tab opens it. Then + and - change its size, and F lets go of the player so that the arrows move it.
 map_tick :: proc "contextless" () {
-	if game.was_pressed(.Tab) {
+	if game.was_pressed(.Tab) || game.was_pressed(game.Pad.Select) {
 		g_map_is_open = !g_map_is_open
 	}
 	if !g_map_is_open {

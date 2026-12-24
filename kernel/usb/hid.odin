@@ -12,6 +12,8 @@ Hid :: struct {
 	layout:  Layout,
 	keys:    [REPORT_IDS_MOST]Key_Set, // by report ID, so that one report does not release
 	buttons: [REPORT_IDS_MOST]u32, // what another holds down
+	pad:     Pad_State,
+	vendor:  u16, // of a pad
 }
 
 // One HID interface, as the configuration tells of it.
@@ -126,12 +128,23 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	}
 	request(d, 0x21, SET_IDLE, 0, number) // reports only on a change. HID 1.11, 7.2.4
 
+	vendor := u16(0)
+	if layout.kind.right != {} && len(free) >= 18 { // USB 2.0, 9.6.1
+		head := free[:18]
+		for &b in head {
+			b = 0
+		}
+		if request(d, 0x80, GET_DESCRIPTOR, u16(DESCRIPTOR_DEVICE) << 8, 0, head) {
+			vendor = u16(head[8]) | u16(head[9]) << 8
+		}
+	}
+
 	second := dsa.arena_push(&d.memory, size, 64)
 	pipe.hid = device_push(d, Hid)
 	if pipe.hid == nil || second == nil {
 		return
 	}
-	pipe.hid.layout = layout
+	pipe.hid.layout, pipe.hid.vendor = layout, vendor
 	pipe.reports = {free[:size], second}
 	d.taken = min(d.taken + (size + 63) &~ 63, len(d.buffer))
 	d.host.pipe_ask(d.host, pipe)
@@ -178,6 +191,9 @@ hid_report :: proc "contextless" (hid: ^Hid, report: []u8) {
 	if values.wheel != 0 {
 		input.push(input.Wheel{lines = values.wheel})
 	}
+	if values.pad.valid {
+		pad_report(&hid.pad, pad_state(values.pad, hid.layout.kind, hid.vendor))
+	}
 }
 
 hid_release :: proc "contextless" (hid: ^Hid) {
@@ -192,6 +208,7 @@ hid_release :: proc "contextless" (hid: ^Hid) {
 			input.push(input.Button{number = i + 1})
 		}
 	}
+	pad_report(&hid.pad, {})
 }
 
 keys_down :: proc "contextless" (hid: ^Hid) -> (all: Key_Set) {

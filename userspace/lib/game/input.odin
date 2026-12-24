@@ -20,6 +20,18 @@ Key :: enum u8 {
 RIGHT :: 4
 @(private)
 BUTTONS_AT :: 0xF0 // among the keys, where that page has none
+@(private)
+PADS_AT :: 256 // behind them
+@(private)
+INPUTS :: PADS_AT + len(Pad)
+
+// What a game pad has, by place: South is A on one, and a cross on another. The triggers count as buttons.
+Pad :: ipc.Pad_Button
+
+Side :: enum u8 {
+	Left, // the numbers of ipc.Event
+	Right,
+}
 
 Button :: enum u8 {
 	Left = 1, // the numbers of ipc.Event
@@ -30,7 +42,8 @@ Button :: enum u8 {
 // What the last tick took
 @(private)
 g_input: struct {
-	down, pressed, released: [256]bool,
+	down, pressed, released: [INPUTS]bool,
+	sticks:                  [Side]math.Vector2,
 	pointer:                 [2]int, // in the window
 	motion:                  [2]int,
 	wheel:                   int,
@@ -39,7 +52,8 @@ g_input: struct {
 // What has come since then
 @(private)
 g_coming: struct {
-	down, pressed: [256]bool,
+	down, pressed: [INPUTS]bool,
+	sticks:        [Side]math.Vector2,
 	pointer:       [2]int,
 	motion:        [2]int,
 	wheel:         int,
@@ -50,16 +64,19 @@ g_coming: struct {
 is_down :: proc {
 	key_is_down,
 	button_is_down,
+	pad_is_down,
 }
 
 was_pressed :: proc {
 	key_was_pressed,
 	button_was_pressed,
+	pad_was_pressed,
 }
 
 was_released :: proc {
 	key_was_released,
 	button_was_released,
+	pad_was_released,
 }
 
 key_is_down :: proc "contextless" (key: Key) -> bool {
@@ -84,6 +101,24 @@ button_was_pressed :: proc "contextless" (button: Button) -> bool {
 
 button_was_released :: proc "contextless" (button: Button) -> bool {
 	return g_input.released[BUTTONS_AT + u8(button)]
+}
+
+pad_is_down :: proc "contextless" (button: Pad) -> bool {
+	return g_input.down[PADS_AT + int(button)]
+}
+
+pad_was_pressed :: proc "contextless" (button: Pad) -> bool {
+	return g_input.pressed[PADS_AT + int(button)]
+}
+
+pad_was_released :: proc "contextless" (button: Pad) -> bool {
+	return g_input.released[PADS_AT + int(button)]
+}
+
+// Where a stick of the game pad is: right and down, and no longer than 1. It is zero around the middle, where sticks
+// do not come to rest at one place.
+stick :: proc "contextless" (side: Side) -> math.Vector2 {
+	return g_input.sticks[side]
 }
 
 // -1, 0 or 1: `walk := game.axis(.S, .W)`
@@ -120,7 +155,7 @@ wheel :: proc "contextless" () -> int {
 }
 
 @(private)
-has :: proc "contextless" (keys: ^[256]bool, key: Key) -> bool {
+has :: proc "contextless" (keys: ^[INPUTS]bool, key: Key) -> bool {
 	return keys[key] || key >= .Control && keys[u8(key) + RIGHT]
 }
 
@@ -128,10 +163,18 @@ has :: proc "contextless" (keys: ^[256]bool, key: Key) -> bool {
 events_take :: proc "contextless" () {
 	for event in app.next() {
 		#partial switch event.kind {
-		case .Key: input_set(event.code, event.down)
+		case .Key: input_set(int(event.code), event.down)
+		case .Pad:
+			if int(event.code) < len(Pad) {
+				input_set(PADS_AT + int(event.code), event.down)
+			}
+		case .Stick:
+			if event.code < len(Side) {
+				g_coming.sticks[Side(event.code)] = stick_place({f32(event.x), f32(event.y)} / STICK_FAR)
+			}
 		case .Button:
 			if event.code < 256 - BUTTONS_AT {
-				input_set(BUTTONS_AT + event.code, event.down)
+				input_set(BUTTONS_AT + int(event.code), event.down)
 			}
 			g_coming.pointer = {int(event.x), int(event.y)}
 		case .Motion:          g_coming.pointer = {int(event.x), int(event.y)}
@@ -153,7 +196,20 @@ events_take :: proc "contextless" () {
 }
 
 @(private)
-input_set :: proc "contextless" (code: u8, down: bool) {
+STICK_FAR :: 32704 // see ipc.Event_Kind
+
+@(private)
+stick_place :: proc "contextless" (at: math.Vector2) -> math.Vector2 {
+	STILL :: 0.2 // our choice
+	length := math.length(at)
+	if length <= STILL {
+		return {}
+	}
+	return at / length * min((length - STILL) / (0.95 - STILL), 1)
+}
+
+@(private)
+input_set :: proc "contextless" (code: int, down: bool) {
 	g_coming.pressed[code] |= down
 	g_coming.down[code] = down
 }
@@ -166,6 +222,7 @@ input_take :: proc "contextless" () {
 		g_input.pressed[code] = g_coming.pressed[code]
 		g_input.released[code] = was && !down
 	}
+	g_input.sticks = g_coming.sticks
 	g_input.pointer, g_input.motion, g_input.wheel = g_coming.pointer, g_coming.motion, g_coming.wheel
 	g_coming.pressed, g_coming.motion, g_coming.wheel = {}, {}, 0
 }

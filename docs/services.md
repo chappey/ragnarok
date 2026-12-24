@@ -537,7 +537,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **31.5 Focus pause:** Pauses simulation and audio when focus leaves the window unless `runs_unseen` is set.
 - **31.6 Audio mixing:** Mixes up to 16 concurrent sound effects (volume, pan, pitch; 17th evicts oldest) plus an optional music callback, buffering 100 ms ahead automatically inside `next()`.
 - **31.7 Mouse capture:** `mouse_capture(want)` deduplicates state changes so games can simply call it every tick with their desired state; `motion()` returns per-tick deltas (5.15).
-- **31.8 Left out so far:** Gamepad input.
+- **31.8 Game pads:** `is_down`, `was_pressed`, and `was_released` also take a `game.Pad`, whose buttons go by where they are (`South` is A on one pad and a cross on another), and `stick(.Left)` tells where a stick is, up to a length of 1 and exactly 0 around the middle. The kernel makes all pads look alike (Drivers 7.5), `wm` gives them to the window with the keys, and all pads together are one. *(Trade-off: two people cannot play against each other, and the triggers are only buttons.)*
 
 ## 32 DOOM: `userspace/programs/doom`
 
@@ -547,7 +547,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **32.4 Rendering:** 320x200 indexed-color software renderer converted via palette to 4:3 window output.
 - **32.5 Compatibility:** Plays DOOM 1 (shareware, registered, Ultimate DOOM episode 4, and Freedoom Phase 1) per the Specs; it is not demo-compatible tick-for-tick with vanilla DOS DOOM. As there, the floor that ends E1M8 (sector type 11) also ends `iddqd`, since the level is over when that floor has hurt the player enough.
 - **32.6 Geometry:** Front-to-back BSP wall traversal with column-by-column floor/ceiling spans; movement tests against level linedefs directly without using the blockmap.
-- **32.7 Controls:** Arrows / `WASD` move, `Shift` run, `Alt`+arrows strafe, `Ctrl` / LMB fire, `Space` / `E` use, `1`–`7` weapons, `Tab` automap, `Escape` menu. Captures mouse for turning during gameplay and releases it in menus (5.15).
+- **32.7 Controls:** Arrows / `WASD` move, `Shift` run, `Alt`+arrows strafe, `Ctrl` / LMB fire, `Space` / `E` use, `1`–`7` weapons, `Tab` automap, `Escape` menu. Captures mouse for turning during gameplay and releases it in menus (5.15). On a game pad the sticks move and turn, the right trigger fires, the left one runs, `South` uses, the shoulders change the weapon, `Select` shows the map, and `Start` the menu.
 - **32.8 Save games:** `doom1.sav`–`doom6.sav` dump mutable level state directly as flat pointer-free POD structs, tagged with checksums of the save data, WAD, and struct layout.
 - **32.9 Audio:** 18-voice FM synthesizer (AdLib-style) driven by the WAD's `GENMIDI` instrument bank. Songs repeat, but the one of the title plays once each time the title opens.
 - **32.10 Left out:** DOOM 2 levels, PWADs, demo playback, multiplayer, par times, shrinking viewport, and mouse forward/back movement.
@@ -607,7 +607,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 - **35.2 Rules:** Those of the Tetris Guideline as `https://tetris.wiki/Tetris_Guideline` tells them. 10 by 20 cells with 4 hidden rows above, and pieces in bags of seven with the next three shown. A piece stays 0.5 s after it has landed; moving or turning it begins that time anew, but 15 times at most until it gets lower. The game is over when a new piece has no room, or when one stays entirely above what is shown.
 - **35.3 Turning:** Super Rotation System with its wall kicks, worked out from the published offsets of each turn rather than from the table of all eight turns.
 - **35.4 Speed and score:** One level per 10 lines; a row takes `(0.8 - (level - 1) * 0.007) ^ (level - 1)` seconds, and from level 20 on it gets no faster. 100, 300, 500, or 800 points for one to four lines, times the level, 1 per row of a soft drop and 2 of a hard one.
-- **35.5 Keys:** Left/Right move and repeat after 10 ticks every 2, Up/`x` turn clockwise, `z` the other way, Down soft drop, Space hard drop, `c` hold (once per piece), `p` pause, `r` new game, `q`/Escape quit. The pause lists them.
+- **35.5 Keys:** Left/Right move and repeat after 10 ticks every 2, Up/`x` turn clockwise, `z` the other way, Down soft drop, Space hard drop, `c` hold (once per piece), `p` pause, `r` new game, `q`/Escape quit. The pause lists them. On a game pad: the pad of arrows or the left stick, `South` and `East` to turn, up to drop, a shoulder to hold, and `Start` for a pause or a new game.
 - **35.6 Drawing:** The canvas is as large as the window, and all is measured in cells of the board, so text and blocks are sharp at any size.
 - **35.7 Sound:** Worked out at the start from a table of notes, and played with `sound_play` (31.6). Without audio the game is silent and otherwise the same.
 - **35.8 Left out:** Music, T-spins, combos, back-to-back bonus, saved high scores, choosing a level, and changing the keys.

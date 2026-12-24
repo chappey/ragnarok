@@ -240,12 +240,16 @@ console_run :: proc "contextless" () -> ! {
 	}
 }
 
+#assert(len(ipc.Pad_Button) == len(input.Pad_Button) && u8(ipc.Pad_Button.Pad_Right) == u8(input.Pad_Button.Pad_Right))
+
 input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 	switch e in event {
 	case input.Key:    return {kind = .Key, code = e.usage, down = e.down}
 	case input.Button: return {kind = .Button, code = e.number, down = e.down}
 	case input.Motion: return {kind = .Motion, x = e.x, y = e.y}
 	case input.Wheel:  return {kind = .Wheel, y = e.lines}
+	case input.Pad:    return {kind = .Pad, code = u8(e.button), down = e.down}
+	case input.Stick:  return {kind = .Stick, code = e.number, x = e.x, y = e.y}
 	}
 	return {}
 }

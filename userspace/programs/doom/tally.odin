@@ -41,7 +41,7 @@ tally_tick :: proc "contextless" () {
 }
 
 key_goes_on :: proc "contextless" () -> bool {
-	return game.was_pressed(.Enter) || game.was_pressed(.Space) || game.was_pressed(.E) || game.was_pressed(.Control) || game.was_pressed(game.Button.Left)
+	return game.was_pressed(game.Pad.South) || game.was_pressed(.Enter) || game.was_pressed(.Space) || game.was_pressed(.E) || game.was_pressed(.Control) || game.was_pressed(game.Button.Left)
 }
 
 @(private="file")

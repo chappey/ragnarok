@@ -1,5 +1,5 @@
 /*
-What people do with keyboards and mice, whichever driver saw it. Drivers push
+What people do with keyboards, mice and game pads, whichever driver saw it. Drivers push
 events; one reader takes them with pop. Others call init before any driver starts. Drivers 3
 */
 package input
@@ -29,11 +29,35 @@ Wheel :: struct {
 	lines: i16, // up, away from the user. HID Usage Tables 1.7, 4.3
 }
 
+// The buttons of a game pad by where they are, as every maker prints something else on them
+Pad_Button :: enum u8 {
+	None,
+	South, East, West, North, // of the four under the right thumb
+	Shoulder_Left, Shoulder_Right,
+	Trigger_Left, Trigger_Right,
+	Select, Start,
+	Stick_Left, Stick_Right, // pressed down
+	Home,
+	Pad_Up, Pad_Down, Pad_Left, Pad_Right,
+}
+
+Pad :: struct {
+	button: Pad_Button,
+	down:   bool,
+}
+
+Stick :: struct {
+	number: u8, // 0 the left one, 1 the right one
+	x, y:   i16, // right and down
+}
+
 Event :: union {
 	Key,
 	Button,
 	Motion,
 	Wheel,
+	Pad,
+	Stick,
 }
 
 @(private)

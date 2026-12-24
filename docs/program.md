@@ -218,7 +218,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 ```
 
 - **6.1 Loop structure:** Keep simulation inside `for game.tick()` (fixed timestep) and rendering inside `game.draw_begin()`.
-- **6.2 Input:** `is_down`, `was_pressed`, `was_released` take `game.Key` or `game.Button`; `pointer()` gives canvas pixels; `wheel()` gives scroll lines. Call these inside `tick()`. For mouse-look, call `mouse_capture(true)` and read `motion()`.
+- **6.2 Input:** `is_down`, `was_pressed`, `was_released` take `game.Key`, `game.Button`, or `game.Pad` (written out, as in `game.Pad.South`); `stick(.Left)` is a stick of the game pad; `pointer()` gives canvas pixels; `wheel()` gives scroll lines. Call these inside `tick()`. For mouse-look, call `mouse_capture(true)` and read `motion()`.
 - **6.3 Text:** `text_draw(canvas, x, y, size, text, color)` and `text_size(size, text)`.
 - **6.4 Pause:** `is_paused()` is `true` as long as the keys are elsewhere, unless `runs_unseen` is set. There are no ticks then, and one picture is drawn as it begins, which can say so.
 - **6.5 Audio (`--audio`):** `sound_play(sound, volume, pan, speed, loops)` mixes resampled clips; `music_play` takes a frame-generator procedure (Services 31.6). Both are no-ops without `--audio`.

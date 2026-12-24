@@ -32,7 +32,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 3 Input
 
-- **3.1 Events:** Key down/up, mouse button down/up, relative pointer delta, and scroll wheel lines. Keys use raw HID usage codes so keyboard layouts stay out of the kernel.
+- **3.1 Events:** Key down/up, mouse button down/up, relative pointer delta, scroll wheel lines, and the buttons and sticks of game pads. Keys use raw HID usage codes so keyboard layouts stay out of the kernel.
 - **3.2 Queue:** Single `Ring` shared across all input devices; if it fills, new events are dropped.
 - **3.3 Key mapping:** Translating HID usages plus modifier state into characters belongs to userspace (`userspace/lib/keys`).
 - **3.4 Forwarding:** One kernel thread drains the ring into the window manager's shared input interface (Kernel ABI 6).
@@ -69,6 +69,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **7.2 Boot fallback:** Report-descriptor parsing is used whenever valid; boot-protocol devices fall back to the fixed boot report format if their descriptor fails validation.
 - **7.3 Supported usages:** Keyboard array and bitmap fields, mouse buttons, relative X/Y axes, and scroll wheel. Unsupported fields are skipped by their bit width.
 - **7.4 Bounds:** All item sizes, report counts, collection nesting depths, and bit offsets are clamped; fields extending past the maximum report length are dropped.
+- **7.5 Game pads:** What is in a collection of a game pad or a joystick is told apart from a mouse. HID only numbers buttons and axes, so `hid_pad.odin` works out the rest: `X` and `Y` are the left stick, the right one is the pair with the same width (`Z` and `Rz`, or `Rx` and `Ry`), and the triggers are what is left, or Brake and Accelerator. Button numbers follow one of four orders, chosen by the count of buttons and, for two makers, by the vendor. Sticks are told in 64 steps to each side, so one that trembles sends little. *(Trade-off: a pad with an order of its own has some buttons in the wrong place.)* Left out: pads that are no HID devices, as wired Xbox pads and others in their mode are, pads that only report after a handshake of their own, and rumble.
 
 ## 8 NVMe
 

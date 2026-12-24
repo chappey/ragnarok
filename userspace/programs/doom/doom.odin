@@ -70,7 +70,7 @@ doom_tick :: proc "contextless" () {
 		menu_tick()
 		return
 	}
-	if game.was_pressed(.Escape) {
+	if game.was_pressed(.Escape) || game.was_pressed(game.Pad.Start) {
 		menu_open(.Main)
 		return
 	}
@@ -111,12 +111,20 @@ command_read :: proc "contextless" () -> (c: Command) {
 	if game.is_down(.Alt) { // the arrows step aside, as in 1993
 		c.side, c.turn = clamp(c.side - c.turn, -1, 1), 0
 	}
-	c.runs = game.is_down(.Shift)
+	stick := game.stick(.Left)
+	c.forward = clamp(c.forward - stick.y, -1, 1)
+	c.side = clamp(c.side + stick.x, -1, 1)
+	c.runs = game.is_down(.Shift) || game.is_down(game.Pad.Trigger_Left) || game.is_down(game.Pad.Stick_Left)
 	g_turn_ticks = g_turn_ticks + 1 if c.turn != 0 else 0
 	c.turn *= math.TAU / 65536 * (320 if g_turn_ticks < 6 else 1280 if c.runs else 640)
 	c.turn -= f32(game.motion().x) * math.radians(f32(g_mouse_speed + 1) / 100) // our choice
-	c.fires = game.is_down(.Control) || game.is_down(game.Button.Left)
-	c.uses = game.was_pressed(.Space) || game.was_pressed(.E)
+	aim := game.stick(.Right).x
+	c.turn -= aim * abs(aim) * math.TAU / 65536 * 1280 // as fast as with the keys at most, and slower near the middle
+	c.fires = game.is_down(.Control) || game.is_down(game.Button.Left) || game.is_down(game.Pad.Trigger_Right)
+	c.uses = game.was_pressed(.Space) || game.was_pressed(.E) || game.was_pressed(game.Pad.South)
+	if by := int(game.was_pressed(game.Pad.Shoulder_Right)) - int(game.was_pressed(game.Pad.Shoulder_Left)); by != 0 {
+		c.weapon = weapon_beside(by)
+	}
 	for key in game.Key.One ..= game.Key.Seven {
 		if game.was_pressed(key) {
 			c.weapon = int(key) - int(game.Key.One) + 1

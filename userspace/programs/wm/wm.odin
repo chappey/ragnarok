@@ -26,6 +26,7 @@ Window :: struct {
 	copies, pastes, saves, notes, drags: u32, // of these we know
 	touched:      bool, // got a key or a button since its last copy
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
+	sticks:       [ipc.STICKS]ipc.Event, // of a game pad, the same way
 }
 
 g_text: font.Renderer
@@ -513,6 +514,12 @@ send :: proc "contextless" (w: int, event: ipc.Event) {
 		}
 		return
 	}
+	if event.kind == .Stick {
+		if event.code < ipc.STICKS {
+			to.sticks[event.code] = event
+		}
+		return
+	}
 	motion_send(to, 1) // it came first, but does not take the last place
 	to.touched |= event.down // of a key or button
 	ipc.event_push(&to.shared.events, event)
@@ -525,6 +532,12 @@ motion_send :: proc "contextless" (w: ^Window, keep: u64) {
 	if w.motion.kind != .None && ipc.event_push(&w.shared.events, w.motion, keep) {
 		w.motion = {}
 		sys.event_raise(w.peer)
+	}
+	for &stick in w.sticks {
+		if stick.kind != .None && ipc.event_push(&w.shared.events, stick, keep) {
+			stick = {}
+			sys.event_raise(w.peer)
+		}
 	}
 }
 
