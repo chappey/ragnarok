@@ -1,3 +1,4 @@
+#+build freestanding
 package sys
 
 // What the compiler expects to find in every program and in the kernel, as there is no C library.
