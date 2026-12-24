@@ -186,7 +186,7 @@ tile_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32) {
 	for &color in colors {
 		at := p - {math.floor(p.x / size.x), math.floor(p.y / size.y)} * size
 		p += step
-		if !(at.x >= 0 && at.y >= 0) { // no number, or rounded
+		if !(at.x >= 0 && at.y >= 0 && at.x <= size.x && at.y <= size.y) { // no number, or rounded
 			at = 0
 		}
 		left, top := min(int(at.x), tile.width - 1), min(int(at.y), tile.height - 1)
