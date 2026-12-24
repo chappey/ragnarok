@@ -19,6 +19,7 @@ Direction :: enum u16 { // the numbers of the queues of virtio
 // One thread calls all of it.
 Card :: struct {
 	mac:     [6]u8,
+	link:    ^bool, // whether the cable is connected; nil if the card does not say
 	poll_us: u64, // how often to look, if the card cannot send an interrupt; or 0
 
 	// Lends a slot to the card: to fill it, or to send the `bytes` of frame in it. The card looks at

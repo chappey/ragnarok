@@ -250,3 +250,22 @@ jack_used :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
 speakers_set :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
 	verb_send(codec, path.nodes[0], PIN_CONTROL | (PIN_OUT if on else 0))
 }
+// Writes down the pins of a codec that lead somewhere.
+pins_note :: proc "contextless" (codec: ^Codec) {
+	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
+	group, groups_end := children(codec, 0)
+	for ; group < groups_end; group += 1 {
+		first, end := children(codec, u8(group))
+		for node in first ..< end {
+			if g_pin_count == PINS_MOST || widget_type(parameter(codec, u8(node), WIDGET_CAPS)) != .Pin {
+				continue
+			}
+			config := verb_send(codec, u8(node), CONFIG_DEFAULT)
+			if config >> 30 == 1 { // nothing is connected
+				continue
+			}
+			g_pins[g_pin_count] = {codec = vendor, node = u8(node), config = config}
+			g_pin_count += 1
+		}
+	}
+}

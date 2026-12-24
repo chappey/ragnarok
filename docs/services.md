@@ -1097,3 +1097,9 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **71.2 On the volume for files:** `.ragnarok/puppet.key`, 32 random bytes that `meta` keeps as `build/puppet.key`, and `wifi.ini` if a wireless network was given. *(Trade-off: whoever has the stick has both. The key is made once, not for each stick, so that one computer can drive all of its machines.)*
 - **71.3 Firmware:** What a wireless card needs is copied from `build/firmware/` to `FIRMWARE/IWL8265.UCODE` on the first volume and signed with the rest. It is not ours, so it is never in the repository.
 - **71.4 The disks inside:** They are left alone (Drivers 8.7).
+
+## 72 What Hardware There Is: `hw` and `userspace/lib/machine`
+
+- **72.1 What it tells:** The processor, memory, screen, and network card, each PCI device with the driver that took it, what is in each USB port, disks with their volumes, and the connectors for sound. It is the first thing to look at on a machine where something does not work.
+- **72.2 Where it is from:** Telemetry only (Kernel ABI 6.4), so anything that has that can make the same report. `boot.log` (2.9) tells what went wrong.
+- **72.3 `userspace/lib/machine`:** Writes the report into memory of the caller, as the terminal and `bridge` both need it.

@@ -230,6 +230,8 @@ THREADS_MOST    :: 256
 VECTORS_MOST    :: 256
 DEVICES_MOST    :: 64
 DISKS_MOST      :: 16
+PORTS_MOST      :: 32
+PINS_MOST       :: 32
 PARTITIONS_MOST :: 32 // our choice: those with a larger number are not seen
 
 Name :: [24]u8 // ends early at a 0
@@ -245,6 +247,11 @@ Telemetry :: struct #align (4096) {
 	tasks:       u32,
 	idle_us:     u64, // of all cores together
 	cpu:         [48]u8, // what its maker calls it; ends early at a 0, and is empty if it does not say
+	screen:      Screen,
+	screen_by:   Name, // what shows it
+	card:        Card_Info,
+	ports:       [PORTS_MOST]Port_Info,
+	pins:        [PINS_MOST]Pin_Info,
 	partitions:  [PARTITIONS_MOST]Partition_Info,
 	disks:       [DISKS_MOST]Disk_Info,
 	devices:     [DEVICES_MOST]Device_Info,
@@ -277,6 +284,37 @@ Device_Info :: struct {
 	bus, slot, function:       u8,
 	class, subclass, progif:   u8,
 	vendor, device:            u16, // both 0: none
+	driver:                    Name, // empty: nothing here drives it
+}
+
+Card_Info :: struct {
+	is_there, is_linked: b32,
+	mac:                 [6]u8,
+}
+
+// Something in a USB port
+Port_Info :: struct {
+	kind:            Port_Kind,
+	speed:           u8, // 1 full, 2 low, 3 high, 4 and more super
+	controller:      u8,
+	port:            u8, // of the controller; 0: none
+	route:           u32, // the ports of the hubs behind it, four bits each, the first one lowest
+	vendor, product: u16,
+}
+
+Port_Kind :: enum u8 {
+	Unused,
+	Hub,
+	Disk,
+	Input,
+}
+
+// A connector for sound
+Pin_Info :: struct {
+	codec:  u32, // its vendor and device; 0: none
+	config: u32, // High Definition Audio 1.0a, 7.3.3.31
+	node:   u8,
+	plays:  b8, // it gets the sound
 }
 
 Disk_Info :: struct {

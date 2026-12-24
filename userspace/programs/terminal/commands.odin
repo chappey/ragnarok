@@ -2,6 +2,7 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
+import "lib:machine"
 import "lib:sys"
 import "lib:tool"
 
@@ -26,6 +27,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Perf      = command_perf,
 	.Threads   = command_threads,
 	.Mem       = command_mem,
+	.Hw        = command_hw,
 	.Pci       = command_pci,
 	.Disks     = command_disks,
 	.Parts     = command_parts,
@@ -404,26 +406,9 @@ command_mem :: proc "contextless" (_: []string) {
 	out_puts(" MiB\n")
 }
 
-device_name :: proc "contextless" (class, subclass, progif: u8) -> string {
-	switch u32(class) << 16 | u32(subclass) << 8 | u32(progif) {
-	case 0x010601: return "AHCI SATA"
-	case 0x010802: return "NVMe SSD"
-	case 0x0C0300: return "UHCI USB1"
-	case 0x0C0320: return "EHCI USB2"
-	case 0x0C0330: return "xHCI USB3"
-	}
-	switch u32(class) << 8 | u32(subclass) {
-	case 0x0101: return "IDE Storage"
-	case 0x0200: return "Ethernet"
-	case 0x0300: return "VGA Display"
-	case 0x0403: return "HD Audio"
-	case 0x0600: return "Host Bridge"
-	case 0x0601: return "ISA Bridge"
-	case 0x0604: return "PCI Bridge"
-	case 0x0680: return "Bridge"
-	case 0x0C05: return "SMBus"
-	}
-	return "Device"
+command_hw :: proc "contextless" (_: []string) {
+	@(static) text: [machine.REPORT_BYTES]u8
+	out_puts(machine.report(telemetry(), text[:]))
 }
 
 command_pci :: proc "contextless" (_: []string) {
@@ -441,7 +426,7 @@ command_pci :: proc "contextless" (_: []string) {
 		out_hex(u64(d.vendor), 4)
 		out_putc(':')
 		out_hex(u64(d.device), 4)
-		out_puts("  ", device_name(d.class, d.subclass, d.progif), "\n")
+		out_puts("  ", machine.device_name(d.class, d.subclass, d.progif), "\n")
 	}
 }
 

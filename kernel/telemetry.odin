@@ -3,12 +3,14 @@ package kernel
 import "base:intrinsics"
 import "kernel:arch"
 import "kernel:block"
+import "kernel:hda"
 import "kernel:interrupt"
 import "kernel:log"
 import "kernel:memory"
 import "kernel:pci"
 import "kernel:task"
 import "kernel:thread"
+import "kernel:usb"
 import "lib:ipc"
 
 // What the kernel knows of the machine, written down whenever somebody asks for it. Only to be read.
@@ -59,8 +61,31 @@ telemetry_fill :: proc "contextless" () {
 				progif   = d.progif,
 				vendor   = d.vendor_id,
 				device   = d.device_id,
+				driver   = name_of(d.driver),
 			}
 		}
+	}
+	t.screen = g_system.screen
+	t.screen_by = name_of("virtio-gpu" if !t.screen.direct else "framebuffer")
+	t.card = {is_there = g_card != nil, mac = g_card_driver.mac}
+	t.card.is_linked = t.card.is_there && (g_card_driver.link == nil || b32(g_card_driver.link^))
+	for &row, i in t.ports {
+		row = {}
+		if p, there := usb.info(i); there {
+			row = {
+				kind       = ipc.Port_Kind(p.kind),
+				speed      = u8(p.route.speed),
+				controller = u8(p.host),
+				port       = p.route.port,
+				route      = p.route.route_string,
+				vendor     = p.vendor,
+				product    = p.product,
+			}
+		}
+	}
+	for &row, i in t.pins {
+		p := hda.g_pins[i] if i < hda.g_pin_count else {}
+		row = {p.codec, p.config, p.node, b8(p.plays)}
 	}
 	for &row, i in t.disks {
 		_, d, _ := block.disk_at(u64(i))
@@ -89,3 +114,4 @@ name_of :: proc "contextless" (text: string) -> (name: ipc.Name) {
 	return
 }
 #assert(int(max(thread.State)) == int(max(ipc.Thread_State)) && ipc.DISKS_MOST == block.DISKS_MOST)
+#assert(ipc.PINS_MOST == hda.PINS_MOST && ipc.PORTS_MOST == usb.DEVICES_MOST && int(max(usb.Kind)) == int(max(ipc.Port_Kind)))

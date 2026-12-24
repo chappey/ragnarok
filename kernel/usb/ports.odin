@@ -12,7 +12,6 @@ import "kernel:thread"
 
 @(private)
 HOSTS_MOST :: 8 // our choice
-@(private)
 DEVICES_MOST :: 32 // our choice, over all controllers
 @(private)
 PIPES_MOST :: INTERFACES_MOST + 1 // our choice: one an interface, and a hub's
@@ -46,6 +45,8 @@ Device :: struct {
 	state:      dsa.Arena, // of a Device_State
 	buffer:     []u8, // one page: control data first, then a report for each pipe
 	taken:      int, // bytes of the buffer
+	vendor:     u16,
+	product:    u16,
 	refused:    bool, // the controller did not do something it should be able to do
 	pipes:      [PIPES_MOST]^Pipe,
 	pipe_count: int,
@@ -90,6 +91,36 @@ start :: proc "contextless" () {
 		host.allow(host, u64(uintptr(raw_data(pages))), DEVICES_MOST * size_of(Device_Memory))
 	}
 	thread.start("usb ports", run)
+}
+
+Kind :: enum u8 {
+	Unused, // nothing here drives it
+	Hub,
+	Disk,
+	Input,
+}
+
+Info :: struct {
+	host:            int,
+	route:           Route,
+	vendor, product: u16,
+	kind:            Kind,
+}
+
+// What is in a row of the devices, to be shown. It may change meanwhile, so half of it can be of the last one.
+info :: proc "contextless" (row: int) -> (i: Info, ok: bool) {
+	if row < 0 || row >= len(g_devices) || !g_devices[row].used {
+		return
+	}
+	d := &g_devices[row]
+	i = {route = d.route, vendor = d.vendor, product = d.product}
+	for host, number in g_hosts[:g_host_count] {
+		if host == d.host {
+			i.host = number
+		}
+	}
+	i.kind = .Hub if d.hub_ports != 0 else .Disk if d.storage != nil else .Input if d.pipe_count != 0 else .Unused
+	return i, true
 }
 
 // Says that a port of a controller may have changed.

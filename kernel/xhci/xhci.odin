@@ -178,7 +178,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	if registers == 0 {
 		return false
 	}
-	pci.enable_mmio_dma(dev)
+	pci.enable_mmio_dma(dev, "xhci")
 	c.device = dev
 	capabilities := arch.mmio_read32(registers + HCCPARAMS)
 	registers_find(c, registers, capabilities) or_return

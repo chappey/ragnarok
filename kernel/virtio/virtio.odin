@@ -97,7 +97,7 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 	if d.common == 0 || d.notify == 0 || d.config == 0 {
 		return
 	}
-	pci.enable_mmio_dma(dev)
+	pci.enable_mmio_dma(dev, name)
 	reset(&d) or_return
 	arch.mmio_write8(d.common + STATUS, ACKNOWLEDGE | DRIVER)
 	defer if !ok {

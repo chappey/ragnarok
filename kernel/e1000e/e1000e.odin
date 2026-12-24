@@ -91,7 +91,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	if g_registers == 0 || !memory.is_mapped(g_registers, REGISTERS_BYTES) {
 		return
 	}
-	pci.enable_mmio_dma(dev)
+	pci.enable_mmio_dma(dev, "e1000e")
 
 	// The address is in the card's memory, and the firmware or the card has put it here.
 	low, high := register_read(RAL0), register_read(RAH0)
@@ -134,6 +134,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	register_write(TCTL, TCTL_ON | TCTL_PAD | TCTL_COLLISIONS)
 	register_write(RCTL, RCTL_ON | RCTL_MULTICAST | RCTL_BROADCAST | RCTL_STRIP_CRC)
 
+	c.link = &g_link
 	c.submit, c.notify, c.reap, c.hear = submit, notify, reap, hear
 	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
 	if kind == .Old || !pci.msi_enable(dev, thread.vector_claim("e1000e", arrived)) {

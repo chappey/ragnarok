@@ -231,7 +231,7 @@ ctrl_start :: proc "contextless" (dev: ^pci.Device) {
 	if g_count >= MAX_CTRLS {
 		return
 	}
-	pci.enable_mmio_dma(dev)
+	pci.enable_mmio_dma(dev, "nvme")
 	bar0 := pci.bar_map(dev, 0)
 	if bar0 == 0 {
 		return

@@ -120,6 +120,11 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 		}
 	}
 
+	if whole := descriptor_read(d, DESCRIPTOR_DEVICE, 18) or_else nil; len(whole) == 18 { // only to be shown
+		d.vendor = u16(whole[8]) | u16(whole[9]) << 8
+		d.product = u16(whole[10]) | u16(whole[11]) << 8
+	}
+
 	configuration := configuration_read(d)
 	if configuration == nil {
 		attach_failed(route, "bad configuration")

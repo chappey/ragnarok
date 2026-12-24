@@ -22,6 +22,7 @@ Device :: struct {
 	class:     u8,
 	subclass:  u8,
 	progif:    u8,
+	driver:    string, // who drives it, or ""
 }
 
 g_devs: []Device // as many as the first scan counts
@@ -162,7 +163,8 @@ no_snoop_forbid :: proc "contextless" (dev: ^Device) {
 }
 
 // Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register
-enable_mmio_dma :: proc "contextless" (dev: ^Device) {
+enable_mmio_dma :: proc "contextless" (dev: ^Device, driver: string) {
+	dev.driver = driver
 	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
 	arch.config_write32(dev.config + 0x04, cmd | 1 << 2 | 1 << 1)
 }

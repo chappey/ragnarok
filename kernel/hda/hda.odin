@@ -68,6 +68,18 @@ Jack :: struct {
 	headphones: Path,
 }
 
+// A pin with a place on the case, to be shown.
+Pin :: struct {
+	codec:  u32, // vendor and device
+	node:   u8,
+	config: u32, // where it is and what for. High Definition Audio 1.0a, 7.3.3.31
+	plays:  bool, // it gets the sound
+}
+
+PINS_MOST :: 32 // our choice
+g_pins: [PINS_MOST]Pin
+g_pin_count: int
+
 @(private)
 g_interrupt: thread.Event // the stream's
 @(private)
@@ -94,6 +106,7 @@ init :: proc "contextless" () {
 				continue
 			}
 			codec := Codec{controller = &c, address = address}
+			pins_note(&codec)
 			if route_find(&codec, &best.path) {
 				best.device, best.codec = &dev, address
 			}
@@ -116,7 +129,7 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	if c.registers == 0 || !memory.is_mapped(c.registers, STREAMS) {
 		return
 	}
-	pci.enable_mmio_dma(dev)
+	pci.enable_mmio_dma(dev, "hda")
 	pci.no_snoop_forbid(dev) // our buffers are cached, so the device has to look in the caches
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
@@ -280,6 +293,9 @@ output_open :: proc "contextless" (out: ^Output) {
 	}
 	if codec.lost {
 		return
+	}
+	for &pin in g_pins[:g_pin_count] {
+		pin.plays = pin.codec == vendor && (pin.node == out.path.nodes[0] || (has_jack && pin.node == g_jack.headphones.nodes[0]))
 	}
 
 	g_stream = c.registers + STREAMS + inputs * STREAM_STRIDE // the first output stream
