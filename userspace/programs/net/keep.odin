@@ -38,6 +38,7 @@ Ticket :: struct {
 	suite:  ^Suite, // nil: a free row
 	secret: Secret, // the PSK
 	came:   u64,
+	proven: u64, // when the server showed its certificates, which a ticket that comes after a ticket does not change
 	until:  u64,
 	add:    u32, // ticket_age_add
 	count:  int,
@@ -212,7 +213,8 @@ ticket_in :: proc "contextless" (message: []u8) -> bool {
 	}
 	ticket_drop(row)
 	row.server, row.suite, row.add, row.came = t.server, t.suite, add, now()
-	row.until = row.came + min(lifetime * SECOND, TICKET_US_MOST)
+	row.proven = t.proven
+	row.until = min(row.came + lifetime * SECOND, row.proven + TICKET_US_MOST)
 	row.count = copy(row.bytes[:], ticket)
 	label_expand(&t.resumption, "resumption", nonce, row.secret[:hash.digest_bytes(t.suite.hash)])
 	return true

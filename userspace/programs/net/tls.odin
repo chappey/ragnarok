@@ -106,6 +106,7 @@ Live :: struct {
 	suite:      ^Suite,
 	in_, out:   Traffic,
 	resumption: Secret, // what tickets are made from. https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1
+	proven:     u64, // when the server showed its certificates
 }
 
 // A connection that is secure
@@ -483,7 +484,7 @@ random_bytes :: proc "contextless" () -> [32]u8 {
 	return transmute([32]u8)[4]u64{random(), random(), random(), random()}
 }
 
-handshake :: proc "contextless" (name: string, now: i64) -> bool {
+handshake :: proc "contextless" (name: string, unix: i64) -> bool {
 	t := &g_job.tls
 	exchange_begin()
 	// Only the best share goes out at once: the other server says that it wants the other one.
@@ -510,7 +511,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	requested := false
 	if !hello.resumed { // or else only who had the ticket's secret could answer. RFC 8446, 2.2
 		key: certificate.Public_Key
-		key, requested = certificate_in(name, now) or_return
+		key, requested = certificate_in(name, unix) or_return
 		certificate_verify_in(key) or_return
 	}
 
@@ -533,6 +534,7 @@ handshake :: proc "contextless" (name: string, now: i64) -> bool {
 	proof := finished_make(&out_secret)
 	message_send(finished[:4 + copy(finished[4:], whole(&proof))]) or_return
 	t.resumption = secret_derive(&stage, "res master")
+	t.proven = t.ticket.proven if hello.resumed else now()
 	traffic_start(&t.in_, in_next)
 	traffic_start(&t.out, out_next)
 	g_tls_last = {hello.group, t.suite, hello.resumed}
