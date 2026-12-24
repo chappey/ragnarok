@@ -4,7 +4,11 @@ Notes and tasks: the .md and .txt files of one folder, each change of which is s
   notes.odin   keys, and what they do
   folder.odin  the files
   text.odin    lines, rows and changes of a text
+  markdown.odin  what a note looks like
+  search.odin  all texts, their tags, and the filter
+  links.odin   from note to note
   view.odin    the window
+  preview.odin the pane with the preview
 */
 package notes
 
@@ -16,7 +20,7 @@ import "lib:keys"
 import "lib:tool"
 import "lib:ui"
 
-LOOK_US :: u64(1_000_000) // our choice: between two looks at the note while edit has it
+SETTLE_US :: u64(200_000) // our choice: after a change from elsewhere, as many of them come together
 
 // What the keys go to: the panes, or something that is typed or answered.
 Mode :: enum {
@@ -26,6 +30,8 @@ Mode :: enum {
 	Add, // new lines
 	Change, // the picked line
 	Delete,
+	Offer, // to make the note that a link leads to
+	Follow, // one of several links
 }
 
 Action :: enum {
@@ -41,6 +47,9 @@ Action :: enum {
 	Undo,
 	Delete,
 	Quit,
+	Preview,
+	Daily,
+	Follow,
 }
 
 g_ui: ui.Context
@@ -64,9 +73,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	for word in ipc.arg_next(&at) {
 		begin = word // behind the folder there can be the name of a note, as from the launcher
 	}
+	g_seen = ipc.fs_watch(files_of())
 	list_read(begin)
-	has_focus := true
-	look_us: u64
+	look_us: u64 // when to look what others have changed
 	for {
 		stale, idle := false, true
 		for event, key in app.next() {
@@ -85,18 +94,25 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 				view_draw()
 			case .Paste: paste_take()
-			case .Blur:  has_focus = false
-			case .Focus:
-				has_focus = true
-				folder_look()
+			case .Focus: folder_look()
 			}
 		}
 		ended := edits_ended()
-		if now := ipc.now_us(); ended || (g_edits > 0 && !has_focus && now >= look_us) {
-			look_us = now + LOOK_US
-			stale |= note_look(false)
+		now := ipc.now_us()
+		if ended || ipc.fs_changed(files_of(), &g_seen) {
+			look_us = now + SETTLE_US
 		}
-		if stale || idle { // waking for nothing may mean a new size
+		if look_us != 0 && now >= look_us {
+			look_us = 0
+			folder_look()
+			stale = true
+		}
+		reads := !g_tags_known
+		stale |= texts_step()
+		if w := ipc.g_window; w.width != u32(app.g_target.width) || w.height != u32(app.g_target.height) {
+			stale = true
+		}
+		if stale || (idle && !reads) { // waking for nothing may mean new settings
 			view_draw()
 		}
 		if app.g_trouble_count > 0 { // edit has failed
@@ -104,7 +120,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			app.g_trouble_count = 0
 			view_draw()
 		}
-		app.wait(look_us if g_edits > 0 && !has_focus else 0)
+		app.wait(look_us if g_tags_known else ipc.now_us())
 	}
 }
 
@@ -146,6 +162,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Filter:               filter_key(key)
 	case .Make, .Add, .Change:  line_key(key)
 	case .Delete:               delete_answer(ui.dialog_key(key))
+	case .Offer:                offer_answer(ui.dialog_key(key))
+	case .Follow:               choice_key(key)
 	}
 }
 
@@ -158,7 +176,7 @@ key_repeat :: proc "contextless" (key: keys.Key) {
 			filter_key(key)
 		}
 	case .Make, .Add, .Change: ui.field_key(&g_field, key)
-	case .Delete:
+	case .Delete, .Offer, .Follow:
 	}
 }
 
@@ -191,6 +209,14 @@ line_follow :: proc "contextless" () {
 }
 
 pane_key :: proc "contextless" (key: keys.Key) {
+	switch key { // in front of move_key, which has other uses for them
+	case keys.CONTROL | 'p':
+		action_do(.Preview)
+		return
+	case keys.CONTROL | 'd':
+		action_do(.Daily)
+		return
+	}
 	if move_key(key) {
 		return
 	}
@@ -229,6 +255,13 @@ pane_key :: proc "contextless" (key: keys.Key) {
 	case 'e': action_do(.Edit)
 	case 'u': action_do(.Undo)
 	case 'd': action_do(.Delete)
+	case 'f': action_do(.Follow)
+	case 'b': trail_back()
+	case '#':
+		g_filter.count = 0
+		action_do(.Filter)
+		ui.field_key(&g_filter, '#')
+		filter_apply(ui.field_text(&g_open.name))
 	case 'R': folder_look()
 	case 'q': action_do(.Quit)
 	}
@@ -244,7 +277,7 @@ action_do :: proc "contextless" (action: Action) {
 		}
 	case .Filter:
 		g_mode, g_in_note = .Filter, false
-		texts_read()
+		texts_read(ipc.now_us() + TEXTS_READ_US)
 	case .Check:  task_toggle()
 	case .Add:    add_begin(g_page.line_count)
 	case .Change: change_begin()
@@ -255,7 +288,10 @@ action_do :: proc "contextless" (action: Action) {
 		if folder_can_change() && g_open.is_open {
 			g_mode = .Delete
 		}
-	case .Quit: ipc.exit()
+	case .Quit:    ipc.exit()
+	case .Preview: preview_switch()
+	case .Daily:   daily_open()
+	case .Follow:  links_offer()
 	}
 }
 
@@ -264,6 +300,14 @@ filter_key :: proc "contextless" (key: keys.Key) {
 	case '\n':                                                     g_mode = .Panes
 	case keys.UP, keys.DOWN, keys.PAGE_UP, keys.PAGE_DOWN:         move_key(key)
 	case keys.CONTROL | 'n', keys.CONTROL | 'p':                   move_key(key)
+	case keys.TAB:
+		for &tag in g_tags[g_tags_now].items[:g_tags[g_tags_now].count] {
+			if typed := tag_typed(); typed != "" && fmt.starts_fold(tag_text(&tag), typed[1:]) {
+				tag_complete(tag_text(&tag))
+				found_pick()
+				break
+			}
+		}
 	case:
 		if key == keys.ESCAPE {
 			g_mode, g_filter.count = .Panes, 0

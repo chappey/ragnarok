@@ -4,7 +4,6 @@ import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
 import "lib:ui"
 
 /*
@@ -12,12 +11,8 @@ The folder: which notes there are, which of them a filter lets through, and the 
 all of it at any time, so a change is only saved over what was read.
 */
 
-NOTES_MOST    :: 1024 // our choice
-ENTRIES_MOST  :: 4096 // our choice: looked at in the folder, as a damaged one may have no end
-SEARCH_BYTES  :: 4 * 1024 * 1024 // our choice: of all texts that the filter looks into
-CHUNK_BYTES   :: 4096 // our choice: of a line, which is searched in such parts
-TEXTS_READ_US :: u64(500_000) // our choice, as is the next one: how long a key may take
-SEARCH_US     :: u64(100_000)
+NOTES_MOST   :: 1024 // our choice
+ENTRIES_MOST :: 4096 // our choice: looked at in the folder, as a damaged one may have no end
 
 Name :: ui.Field
 #assert(ui.FIELD_BYTES == ipc.NAME_BYTES_MOST)
@@ -36,16 +31,12 @@ Buffer :: struct {
 }
 
 g_notes: [NOTES_MOST]Note
+g_notes_before: [NOTES_MOST]Note // while the folder is read again
 g_count: int
+g_seen: u64 // changes in the folder that we know of
 g_more: bool // there are notes that found no room
 g_shown: [NOTES_MOST]u16 // those that pass the filter
 g_list: ui.List // of g_shown
-g_filter: Name
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
-g_filters: bool // g_pattern counts
-g_texts: [^]u8 // SEARCH_BYTES, once there was a filter
-g_unsearched: bool // some texts were not looked into
 
 // The note that is open
 g_open: struct {
@@ -98,6 +89,8 @@ name_of :: proc "contextless" (text: string) -> (name: Name) {
 // Reads the folder, and picks the note of that name, or else the one at the same place as before.
 list_read :: proc "contextless" (pick: string) {
 	kept := name_of(pick) // it may be of an entry that is about to be overwritten
+	g_notes_before = g_notes
+	before := g_count
 	g_count, g_more = 0, false
 	files := files_of()
 	error := ipc.fs_call(files, .Open)
@@ -125,91 +118,29 @@ list_read :: proc "contextless" (pick: string) {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 	}
 	dsa.sort(g_notes[:g_count], proc "contextless" (a, b: ^Note) -> bool {
-		x, y := ui.field_text(&a.name), ui.field_text(&b.name)
-		for i in 0 ..< min(len(x), len(y)) {
-			if fmt.lower(x[i]) != fmt.lower(y[i]) {
-				return fmt.lower(x[i]) < fmt.lower(y[i])
-			}
-		}
-		return len(x) < len(y)
+		return fmt.before_fold(ui.field_text(&a.name), ui.field_text(&b.name))
 	})
+	// The texts of those that are still the same need no reading. Both lists have the same order.
+	at := 0
+	for &note in g_notes[:g_count] {
+		name := ui.field_text(&note.name)
+		for at < before && fmt.before_fold(ui.field_text(&g_notes_before[at].name), name) {
+			at += 1
+		}
+		if at == before {
+			break
+		}
+		old := &g_notes_before[at]
+		if ui.field_text(&old.name) == name && old.size == note.size && old.modified == note.modified {
+			note.text, note.count = old.text, old.count
+		}
+	}
+	g_texts_next, g_texts_holes = 0, true
+	g_tags_next, g_tags_known = 0, false
 	if g_filter.count > 0 {
-		texts_read()
+		texts_read(ipc.now_us() + TEXTS_READ_US)
 	}
 	filter_apply(ui.field_text(&kept))
-}
-
-// Takes the texts into memory, so that each key of the filter goes through them at once.
-texts_read :: proc "contextless" () {
-	if g_texts == nil {
-		g_texts = ipc.memory_new(SEARCH_BYTES)
-	}
-	files := files_of()
-	used, end_us := 0, ipc.now_us() + TEXTS_READ_US
-	for &note in g_notes[:g_count] {
-		note.count = -1
-		if note.size > NOTE_BYTES || used + int(note.size) > SEARCH_BYTES || ipc.now_us() > end_us {
-			continue
-		}
-		if ipc.fs_call(files, .Open, ui.field_text(&note.name)) != .None {
-			continue
-		}
-		if count, error := ipc.fs_load(files, g_texts[used:][:int(note.size)]); error == .None {
-			note.text, note.count = used, count
-			used += count
-		}
-	}
-}
-
-// Finds the notes with the filter in their name or text, and picks as list_read does.
-filter_apply :: proc "contextless" (pick: string) {
-	kept := name_of(pick)
-	text := ui.field_text(&g_filter)
-	exact := false
-	for i in 0 ..< len(text) {
-		exact ||= text[i] >= 'A' && text[i] <= 'Z'
-	}
-	g_filters = text != ""
-	if g_filters && pattern.compile(&g_pattern, text, any_case = !exact) != .None { // it may not be typed to its end
-		g_filters = pattern.compile(&g_pattern, text, any_case = !exact, plain = true) == .None
-	}
-	g_unsearched = false
-	g_list = {picked = g_list.picked}
-	place, end_us := -1, ipc.now_us() + SEARCH_US
-	for &note, i in g_notes[:g_count] {
-		name := ui.field_text(&note.name)
-		if g_filters {
-			_, found := pattern.find(&g_pattern, &g_machine, note.name.bytes[:note.name.count])
-			if !found && note.count >= 0 {
-				found = text_has(g_texts[note.text:][:note.count], end_us)
-			}
-			g_unsearched |= !found && (note.count < 0 || ipc.now_us() > end_us)
-			if !found {
-				continue
-			}
-		}
-		if name == ui.field_text(&kept) {
-			place = g_list.count
-		}
-		g_shown[g_list.count] = u16(i)
-		g_list.count += 1
-	}
-	g_list.picked = clamp(place if place >= 0 else g_list.picked, 0, max(g_list.count - 1, 0))
-	picked_open()
-}
-
-text_has :: proc "contextless" (text: []u8, end_us: u64) -> bool {
-	for start := 0; start < len(text) && ipc.now_us() <= end_us; {
-		end := start
-		for end < len(text) && end - start < CHUNK_BYTES && text[end] != '\n' {
-			end += 1
-		}
-		if _, found := pattern.find(&g_pattern, &g_machine, text[start:end]); found {
-			return true
-		}
-		start = end + 1 if end < len(text) && text[end] == '\n' else end
-	}
-	return false
 }
 
 // -- The note --
@@ -223,7 +154,10 @@ picked_open :: proc "contextless" () {
 			return
 		}
 	}
-	if g_mode == .Add || g_mode == .Change || g_mode == .Delete { // that was about the other one
+	if g_open.is_open && (g_mode == .Add || g_mode == .Change) && note_find(ui.field_text(&g_open.name)) >= 0 {
+		return // the filter may not find it any more, but what is being typed belongs there
+	}
+	if g_mode == .Add || g_mode == .Change || g_mode == .Delete || g_mode == .Follow { // that was about the other one
 		g_mode = .Panes
 	}
 	if name == nil {
@@ -231,24 +165,9 @@ picked_open :: proc "contextless" () {
 		return
 	}
 	g_open = {is_open = true, name = name^}
-	g_line = 0
+	g_line, g_sheet_top, g_sheet_line = 0, 0, -1
 	note_read()
 	found_pick()
-}
-
-// Picks the first line that has what the filter looks for.
-found_pick :: proc "contextless" () {
-	if !g_filters || !g_open.is_open {
-		return
-	}
-	end_us := ipc.now_us() + SEARCH_US
-	for i := 0; i < g_page.line_count && ipc.now_us() < end_us; i += 1 {
-		line := transmute([]u8)line_text(i)
-		if _, found := pattern.find(&g_pattern, &g_machine, line[:min(len(line), CHUNK_BYTES)]); found {
-			line_pick(i)
-			return
-		}
-	}
 }
 
 note_read :: proc "contextless" () {
@@ -269,11 +188,15 @@ note_read :: proc "contextless" () {
 page_fit :: proc "contextless" (width: int) {
 	g_width = width
 	page_make(&g_page, text_now(), width)
+	g_sheet_stale = true
 	g_rows = {count = g_page.row_count, top = g_rows.top}
 	line_pick(g_line)
 }
 
 line_pick :: proc "contextless" (index: int) {
+	if g_mode == .Follow { // the links to choose from are those of the line before
+		g_mode = .Panes
+	}
 	g_line = clamp(index, 0, max(g_page.line_count - 1, 0))
 	if g_page.line_count > 0 {
 		g_rows.picked = int(g_page.lines[g_line].row)
@@ -304,6 +227,7 @@ note_look :: proc "contextless" (closely: bool) -> (changed: bool) {
 		}
 	}
 	note_read()
+	text_update()
 	if g_mode == .Change { // the line may not be there any more, so what was typed becomes a new one
 		g_mode, g_add_at = .Add, g_line + 1
 	}
@@ -324,6 +248,11 @@ file_is_same :: proc "contextless" () -> (same: bool, error: ipc.Fs_Error) {
 		at += len(data)
 	}
 	return true, .None
+}
+
+// The service also tells of what we have changed ourselves, which is on show already.
+changes_forget :: proc "contextless" () {
+	ipc.fs_changed(files_of(), &g_seen)
 }
 
 folder_can_change :: proc "contextless" () -> bool {
@@ -379,12 +308,9 @@ note_save :: proc "contextless" () -> bool {
 	o.size = u64(g_buffers[g_now].count)
 	if ipc.fs_call(files, .Open, name) == .None {
 		o.modified = files.channel.modified
-		for &note in g_notes[:g_count] {
-			if ui.field_text(&note.name) == name {
-				note.size, note.modified = o.size, o.modified
-			}
-		}
 	}
+	text_update()
+	changes_forget()
 	page_fit(g_width)
 	return true
 }
@@ -456,6 +382,7 @@ note_make :: proc "contextless" (text: string) -> bool {
 		message_set("Cannot make it: ", ipc.fs_error_text(error))
 		return false
 	}
+	changes_forget()
 	g_filter.count = 0
 	list_read(ui.field_text(&name))
 	return true
@@ -466,6 +393,7 @@ note_remove :: proc "contextless" () {
 		message_set("Cannot delete: ", ipc.fs_error_text(error))
 		return
 	}
+	changes_forget()
 	g_open.is_open = false
 	list_read("")
 }

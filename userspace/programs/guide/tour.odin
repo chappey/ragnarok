@@ -154,11 +154,12 @@ g_tips := [?]Tips {
 	}},
 	{"notes", {
 		0 = {"n", "a new note"},
-		1 = {"a, o", "add lines at the end, or below this one"},
-		2 = {"Space", "tick a task off"},
-		3 = {"/", "find a note"},
-		4 = {"u", "take the last change back"},
-		5 = {"e", "open it in edit"},
+		1 = {"Ctrl+D", "the note of today"},
+		2 = {"Ctrl+P", "a preview beside the text"},
+		3 = {"f, b", "follow a [[link]], and go back"},
+		4 = {"#, /", "find by a tag, or by words"},
+		5 = {"a, o", "add lines at the end, or below this one"},
+		6 = {"Space", "tick a task off"},
 	}},
 	{"calc", {
 		0 = {"Enter", "work it out"},

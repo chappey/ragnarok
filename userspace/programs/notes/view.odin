@@ -11,16 +11,20 @@ import "lib:ui"
 
 LIST_COLUMNS :: 34 // our choice, as are all of these: with the border
 LIST_LEAST   :: 24
+ALL_LEAST    :: 104 // for the list, the text and the preview
+TAGS_LEAST   :: 12 // rows of the list, or there are no tags below it
 BOTH_LEAST   :: 70 // in a narrower window there is one pane at a time
 DATE_COLUMNS :: 12
 NAME_LEAST   :: 14
 CELLS_MOST   :: 512 // of a row
 MARKING_US   :: u64(50_000) // of a picture, for marking what the filter finds
 
+g_tag_list := ui.List{plain = true}
+
 @(rodata)
-list_actions := [?]Action{.New, .Filter, .Add, .Edit, .Undo, .Delete, .Quit}
+list_actions := [?]Action{.New, .Filter, .Daily, .Preview, .Add, .Edit, .Undo, .Delete, .Quit}
 @(rodata)
-note_actions := [?]Action{.Check, .Add, .Change, .Edit, .Cut, .Undo, .Delete, .New, .Filter, .Quit}
+note_actions := [?]Action{.Check, .Add, .Change, .Preview, .Follow, .Edit, .Cut, .Undo, .Daily, .Delete, .New, .Filter, .Quit}
 @(rodata)
 action_names := [Action]string {
 	.None   = "",
@@ -35,6 +39,9 @@ action_names := [Action]string {
 	.Undo   = "u Undo",
 	.Delete = "d Delete",
 	.Quit   = "q Quit",
+	.Preview = "^P Preview",
+	.Daily  = "^D Today",
+	.Follow = "f Follow",
 }
 
 view_draw :: proc "contextless" () {
@@ -42,41 +49,106 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(c) {
 		return
 	}
-	if g_mode == .Delete {
+	if g_mode == .Delete || g_mode == .Offer {
 		ui.dialog_begin(c)
 	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
-	has_both := area.w >= ui.columns(c, BOTH_LEAST)
+	panes := panes_choose(c, area.w)
+	has_both := panes.list && (panes.text || panes.sheet)
 	action := status_draw(c, ui.status_bar(c, &area), has_both)
 	was_in_note, again := g_in_note, false
-	if has_both || !g_in_note {
+	tag: string
+	if panes.list {
 		side := area
 		if has_both {
 			side = draw.split_left(&area, clamp(area.w * 3 / 10, ui.columns(c, LIST_LEAST), ui.columns(c, LIST_COLUMNS)))
 			draw.split_left(&area, theme.GAP_OUT)
 		}
-		click := list_draw(c, ui.panel(c, side, border = theme.BORDER if g_in_note else theme.ACCENT))
+		inside := ui.panel(c, side, border = theme.BORDER if g_in_note else theme.ACCENT)
+		tag = tags_draw(c, &inside)
+		click := list_draw(c, inside)
 		if click != .None && g_list.count > 0 {
 			g_mode, g_in_note = .Panes, click == .Again || !has_both
 			picked_open()
 			again = true
 		}
 	}
-	if has_both || g_in_note {
-		if note_draw(c, ui.panel(c, area, border = theme.ACCENT if g_in_note else theme.BORDER)) {
+	line, link := g_line, -1
+	border := theme.ACCENT if g_in_note else theme.BORDER
+	if panes.text {
+		side := draw.split_left(&area, (area.w - theme.GAP_OUT) / 2) if panes.sheet else area
+		if note_draw(c, ui.panel(c, side, border = border)) {
 			action = .Check
 		}
+		if panes.sheet {
+			draw.split_left(&area, theme.GAP_OUT)
+		}
+	}
+	if panes.sheet {
+		click := sheet_draw(c, ui.panel(c, area, border = theme.BORDER if panes.text else border))
+		link = click.link
+		tag = click.tag if click.tag != "" else tag
+		action = .Check if click.box else action
 	}
 	answer: ui.Answer
-	if g_mode == .Delete {
-		answer = ui.dialog(c, "Delete this note for good?", ui.field_text(&g_open.name), "Delete (y)")
+	#partial switch g_mode {
+	case .Delete: answer = ui.dialog(c, "Delete this note for good?", ui.field_text(&g_open.name), "Delete (y)")
+	case .Offer:  answer = ui.dialog(c, "There is no such note yet. Make it?", ui.field_text(&g_offer), "Make it (y)")
 	}
 	app.frame_end(c)
-	if answer != .None || action != .None || again || g_in_note != was_in_note {
-		delete_answer(answer)
-		action_do(action)
+	if answer != .None || action != .None || again || g_in_note != was_in_note || line != g_line || link >= 0 || tag != "" {
+		if g_mode == .Offer {
+			offer_answer(answer)
+		} else {
+			delete_answer(answer)
+		}
+		switch {
+		case tag != "":  tag_switch(tag)
+		case link >= 0:  link_follow(link)
+		case:            action_do(action)
+		}
 		view_draw()
 	}
+}
+
+// The tags of all notes below the list, those that most of them have first. Returns the one that was clicked.
+tags_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) -> (clicked: string) {
+	t := &g_tags[g_tags_now]
+	lines := area.h / ui.line_height(c)
+	if t.count == 0 || lines < TAGS_LEAST {
+		return
+	}
+	@(static) shown: [TAGS_MOST]u16
+	typed := tag_typed() if g_mode == .Filter else ""
+	count := 0
+	for &tag, i in t.items[:t.count] { // while one is typed, those that it can become
+		if typed == "" || fmt.starts_fold(tag_text(&tag), typed[1:]) {
+			shown[count] = u16(i)
+			count += 1
+		}
+	}
+	if count != g_tag_list.count {
+		g_tag_list = {count = count, plain = true}
+	}
+	place := draw.split_bottom(area, (min(count, lines / 3) + 1) * ui.line_height(c))
+	draw.split_bottom(area, theme.GAP_OUT)
+	draw.fill(c.surface, {place.x, place.y - theme.GAP_IN, place.w, 1}, theme.BORDER)
+	head := ui.line_take(c, &place)
+	ui.label(c, {head.x + theme.PADDING, head.y, max(head.w - theme.PADDING, 0), head.h}, "Tags  #", theme.MUTED_HI)
+	rows, click := ui.list(c, place, &g_tag_list)
+	if click != .None && g_tag_list.picked < count {
+		clicked = tag_text(&t.items[shown[g_tag_list.picked]])
+	}
+	for r, index in ui.list_row(&rows) {
+		tag := &t.items[shown[index]]
+		row := r
+		ui.number(c, draw.split_right(&row, ui.columns(c, 5)), u64(tag.notes), theme.MUTED_HI)
+		name := tag_text(tag)
+		color := theme.ACCENT if tag_is_wanted(name) else theme.FG
+		ui.label_next(c, &row, "#", color)
+		ui.label(c, row, name, color)
+	}
+	return
 }
 
 // What is typed, or what went wrong, or else what can be done here: each of that is a key and a button.
@@ -86,11 +158,26 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_both: bool)
 		return
 	}
 	switch g_mode {
-	case .Filter: ui.text_input(c, hint_draw(c, r, "Enter keep  Esc clear"), "/", &g_filter)
+	case .Filter: ui.text_input(c, hint_draw(c, r, "#tag or text  Enter keep  Esc clear"), "/", &g_filter)
+	case .Follow:
+		rest := r
+		for choice, i in g_choice[:g_choice_count] {
+			name: ui.Phrase
+			ui.phrase_number(&name, u64(i + 1))
+			l := &g_sheet.links[choice]
+			ui.phrase_add(&name, " ", text_now()[l.from:l.to])
+			text := ui.phrase_text(&name)
+			width := min(ui.columns(c, ui.text_columns(text) + 2), rest.w)
+			if width > 0 && ui.button(c, draw.split_left(&rest, width), text, color = theme.ACCENT) {
+				g_mode = .Panes
+				link_follow(choice)
+				break
+			}
+		}
 	case .Make:   ui.text_input(c, hint_draw(c, r, "Enter make  Esc cancel"), "New note: ", &g_field)
 	case .Add:    ui.text_input(c, hint_draw(c, r, "Enter add  Tab task  Esc end"), "Add: ", &g_field)
 	case .Change: ui.text_input(c, hint_draw(c, r, "Enter save  Tab task  Esc cancel"), "Line: ", &g_field)
-	case .Panes, .Delete:
+	case .Panes, .Delete, .Offer:
 		rest := r
 		if g_in_note && !has_both {
 			action_draw(c, &rest, .Back, &clicked)
@@ -131,7 +218,7 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 	head = {head.x + theme.PADDING, head.y, max(head.w - 2 * theme.PADDING, 0), head.h}
 	count: ui.Phrase
 	ui.phrase_number(&count, u64(g_list.count))
-	if g_filters {
+	if g_filters || g_wanted_count > 0 {
 		ui.phrase_add(&count, " of ")
 		ui.phrase_number(&count, u64(g_count))
 	}
@@ -144,7 +231,7 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 	} else {
 		ui.label(c, head, "Notes", theme.MUTED_HI)
 	}
-	if g_unsearched && g_filters { // too many or too large
+	if g_unsearched { // too many or too large
 		line := draw.split_bottom(&area, ui.line_height(c))
 		ui.label(c, {line.x + theme.PADDING, line.y, max(line.w - theme.PADDING, 0), line.h}, "Some not searched", theme.WARN)
 	}
