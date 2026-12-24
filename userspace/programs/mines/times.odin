@@ -1,0 +1,75 @@
+package mines
+
+import "lib:fmt"
+import "lib:ini"
+import "lib:ipc"
+
+// The best time of each level that has a name, in milliseconds. 0: it was never won.
+
+TIME_MOST :: 24 * 60 * 60 * 1000 // our choice: nothing in the file that is above it counts
+RETRY_US  :: 2 * SECOND_US // our choice
+
+g_best: [len(LEVELS)]int
+g_is_best: bool // the last game was
+g_best_us: u64 // when to try again to write them. 0: there is nothing to write
+
+@(private="file", rodata)
+KEYS := [len(LEVELS)]string{"beginner", "intermediate", "expert"}
+
+best_load :: proc "contextless" () {
+	scores_find()
+	if g_scores_file != nil {
+		text, _ := scores_read()
+		best_read(text)
+	}
+}
+
+// Takes over each time that is better than what is known, so nothing is lost in whichever order it is done.
+best_read :: proc "contextless" (text: string) {
+	r := ini.reader(text)
+	for section, key, value in ini.next(&r) {
+		if section != "mines" {
+			continue
+		}
+		for name, i in KEYS {
+			if key == name {
+				time := int(ini.parse_i64(value) or_else 0)
+				best_add(i, time)
+			}
+		}
+	}
+}
+
+best_add :: proc "contextless" (level, time: int) -> bool {
+	if time <= 0 || time > TIME_MOST || g_best[level] != 0 && time >= g_best[level] {
+		return false
+	}
+	g_best[level] = time
+	return true
+}
+
+// The game was won.
+best_keep :: proc "contextless" () {
+	g_is_best = g_level < len(LEVELS) && best_add(g_level, max(int((g_ended_us - g_begun_us) / 1000), 1))
+	if g_is_best {
+		best_save()
+	}
+}
+
+best_save :: proc "contextless" () {
+	g_best_us = 0
+	if g_scores_file != nil && scores_write("mines", best_put) == .Busy {
+		g_best_us = ipc.now_us() + RETRY_US
+	}
+}
+
+@(private="file")
+best_put :: proc "contextless" (text: string, w: ^ini.Writer) {
+	best_read(text)
+	for time, i in g_best {
+		if time > 0 {
+			digits: [20]u8
+			ini.put(w, "mines", KEYS[i], fmt.format_u64(&digits, u64(time)))
+		}
+	}
+}

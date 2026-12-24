@@ -219,7 +219,7 @@ APPS := [ipc.App]App {
 	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch, .Audio}, folders = true, folder = "programs", overlay = true, finds = true},
 	.Monitor    = {name = "monitor", kind = .Program, grants = {.Telemetry}},
 	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
-	.Mines      = {name = "mines", kind = .Program},
+	.Mines      = {name = "mines", kind = .Program, state = SCORES_FILE},
 	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}, state = SCORES_FILE},
 	.Solitaire  = {name = "solitaire", kind = .Program},
 	.Chess      = {name = "chess", kind = .Program, grants = {.Clipboard, .Audio}},

@@ -4,8 +4,8 @@ import "lib:math"
 
 // The rules of Minesweeper, without a window. Cells are counted row after row. The zero value has no cells.
 
-COLUMNS_MOST :: 30
-ROWS_MOST    :: 16
+COLUMNS_MOST :: 60 // our choice, of a board of one's own
+ROWS_MOST    :: 40
 CELLS_MOST   :: COLUMNS_MOST * ROWS_MOST
 
 Mark :: enum u8 {
@@ -34,6 +34,8 @@ Level :: struct {
 
 @(rodata)
 LEVELS := [3]Level{{"Beginner", 9, 9, 10}, {"Intermediate", 16, 16, 40}, {"Expert", 30, 16, 99}}
+
+CUSTOM :: len(LEVELS) // the number of a level whose size the player has chosen
 
 Game :: struct {
 	using level: Level,
