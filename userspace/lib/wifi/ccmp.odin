@@ -3,6 +3,7 @@
 package wifi
 
 import "lib:crypto/cipher"
+import "lib:crypto/secret"
 
 @(private)
 Traffic_Key :: struct {
@@ -15,13 +16,13 @@ Traffic_Key :: struct {
 
 // A key that is there already must not come again: its counters would begin anew, and so would the key stream.
 @(private)
-traffic_key_set :: proc "contextless" (k: ^Traffic_Key, secret: [16]u8, received: u64) {
-	if k.is_set && k.secret == secret {
+traffic_key_set :: proc "contextless" (k: ^Traffic_Key, key: [16]u8, received: u64) {
+	if k.is_set && secret.equal(k.secret, key) {
 		return
 	}
-	secret := secret
-	k^ = {is_set = true, secret = secret, received = received}
-	cipher.key_set(&k.key, .Aes_128_Gcm, secret[:])
+	secret.wipe(k)
+	k.is_set, k.secret, k.received = true, key, received
+	cipher.key_set(&k.key, .Aes_128_Gcm, k.secret[:])
 }
 
 // Encrypts a frame whose text begins behind the room for the CCMP header, and has room for the MIC behind it.

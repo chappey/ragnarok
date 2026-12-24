@@ -5,6 +5,7 @@ package wifi
 
 import "lib:crypto/cipher"
 import "lib:crypto/hash"
+import "lib:crypto/secret"
 
 KEY_BYTES :: 16
 
@@ -27,12 +28,14 @@ Keys :: struct {
 // section 5.2 with the name of the network as the salt, and 4096 rounds.
 master_key :: proc "contextless" (passphrase: string, name: string) -> (key: Master_Key, ok: bool) {
 	if len(passphrase) == 64 {
+		good := ~u32(0)
 		for i in 0 ..< 32 {
-			high := digit(passphrase[2 * i]) or_return
-			low := digit(passphrase[2 * i + 1]) or_return
+			high, is_high := digit(passphrase[2 * i])
+			low, is_low := digit(passphrase[2 * i + 1])
 			key[i] = high << 4 | low
+			good &= is_high & is_low
 		}
-		return key, true
+		return key, good != 0
 	}
 	if len(passphrase) < 8 || len(passphrase) > 63 {
 		return
@@ -45,13 +48,12 @@ master_key :: proc "contextless" (passphrase: string, name: string) -> (key: Mas
 	hash.pbkdf2_sha1(transmute([]u8)passphrase, transmute([]u8)name, 4096, key[:])
 	return key, true
 
-	digit :: proc "contextless" (c: u8) -> (value: u8, ok: bool) {
-		switch c {
-		case '0' ..= '9': return c - '0', true
-		case 'a' ..= 'f': return c - 'a' + 10, true
-		case 'A' ..= 'F': return c - 'A' + 10, true
-		}
-		return
+	// `good` is all ones, or 0 if it is no digit. No jump tells which one it was.
+	digit :: proc "contextless" (letter: u8) -> (value: u8, good: u32) {
+		c := u32(letter)
+		small := c | 0x20
+		number, above := secret.between(c, '0', '9'), secret.between(small, 'a', 'f')
+		return u8(number & (c - '0') | above & (small - 'a' + 10)), number | above
 	}
 }
 
@@ -140,7 +142,7 @@ key_mic :: proc "contextless" (confirm: ^[KEY_BYTES]u8, text: []u8) -> (mic: [16
 
 key_mic_is_right :: proc "contextless" (confirm: ^[KEY_BYTES]u8, text: []u8) -> bool {
 	m := (^Key_Message)(raw_data(text))
-	return transmute(u128)key_mic(confirm, text) ~ transmute(u128)m.mic == 0
+	return secret.equal(key_mic(confirm, text), m.mic)
 }
 
 @(private)
@@ -155,6 +157,7 @@ Group_Key :: struct {
 @(private)
 key_data_read :: proc "contextless" (keys: ^Pair_Keys, data: []u8) -> (group: Group_Key, rsn: []u8, ok: bool) {
 	k: cipher.Key
+	defer secret.wipe(&k)
 	cipher.key_set(&k, .Aes_128_Gcm, keys.encrypt[:])
 	rest := cipher.key_unwrap(&k, data) or_return
 	for id, e in element_next(&rest) {

@@ -3,6 +3,7 @@
 package wifi
 
 import "lib:crypto/hash"
+import "lib:crypto/secret"
 
 State :: enum u8 {
 	Idle,
@@ -71,14 +72,16 @@ Station :: struct {
 
 // Begins with asking. The card has to be on the channel already. `seed` is random.
 station_begin :: proc "contextless" (s: ^Station, mac: [6]u8, network: ^Network, passphrase: string, seed: [32]u8, now: u64, send: Send, user_ptr: rawptr) {
-	s^ = {mac = mac, network = network^, seed = seed, send = send, user_ptr = user_ptr}
+	target := network^
+	secret.wipe(s)
+	s.mac, s.network, s.seed, s.send, s.user_ptr = mac, target, seed, send, user_ptr
 	switch network.security {
 	case .Other:
 		station_fail(s, .Security)
 		return
 	case .Wpa2:
-		ok: bool
-		s.master, ok = master_key(passphrase, network_name(network))
+		ok := master_set(s, passphrase)
+		secret.stack_wipe(STACK_BYTES)
 		if !ok {
 			station_fail(s, .Bad_Passphrase)
 			return
@@ -90,6 +93,12 @@ station_begin :: proc "contextless" (s: ^Station, mac: [6]u8, network: ^Network,
 	station_tick(s, now)
 }
 
+@(private)
+master_set :: #force_no_inline proc "contextless" (s: ^Station, passphrase: string) -> (ok: bool) {
+	s.master, ok = master_key(passphrase, network_name(&s.network))
+	return
+}
+
 // Says goodbye, if there is anyone to say it to. 9.3.3.12; the reason is that we leave. 9.4.1.7
 station_end :: proc "contextless" (s: ^Station) {
 	if s.state >= .Associating && s.state <= .Connected {
@@ -98,13 +107,18 @@ station_end :: proc "contextless" (s: ^Station) {
 		frame[HEADER_BYTES] = 3
 		s.send(s.user_ptr, frame[:])
 	}
-	s^ = {}
+	secret.wipe(s)
 }
 
 @(private)
 station_fail :: proc "contextless" (s: ^Station, problem: Problem, code: u16 = 0) {
 	s.state, s.problem, s.code = .Failed, problem, code
-	s.keys, s.fresh, s.confirmed, s.master = {}, {}, {}, {}
+	secret.wipe(&s.keys)
+	secret.wipe(&s.fresh)
+	secret.wipe(&s.confirmed)
+	secret.wipe(&s.master)
+	secret.wipe(&s.seed)
+	s.pending, s.is_agreed = false, false
 	s.due_us = 0
 }
 
@@ -253,6 +267,7 @@ data_receive :: proc "contextless" (s: ^Station, frame: []u8, now: u64) -> (ethe
 	if type == ETHERTYPE_EAPOL {
 		if s.network.security == .Wpa2 && h.to == s.mac {
 			key_receive(s, text[SNAP_BYTES:], is_sealed, now)
+			secret.stack_wipe(STACK_BYTES)
 		}
 		return
 	}
@@ -295,8 +310,12 @@ data_wrap :: proc "contextless" (s: ^Station, buffer: []u8, length: int, seal: b
 
 // -- The 4-way handshake and the one for a new key of the group. 12.7.6 and 12.7.7 --
 
+// What `stack_wipe` has to reach below it: keys on their way to their places
 @(private)
-key_receive :: proc "contextless" (s: ^Station, padded: []u8, is_sealed: bool, now: u64) {
+STACK_BYTES :: 4096
+
+@(private)
+key_receive :: #force_no_inline proc "contextless" (s: ^Station, padded: []u8, is_sealed: bool, now: u64) {
 	m, data, ok := key_message_read(padded)
 	if !ok || s.state == .Associating {
 		return
@@ -332,6 +351,7 @@ key_receive :: proc "contextless" (s: ^Station, padded: []u8, is_sealed: bool, n
 			return
 		}
 		received := group_counter(m)
+		defer secret.wipe_bytes(data) // the key of the group is in it, unwrapped
 		group, rsn, is_right := key_data_read(keys, data)
 		if !is_right {
 			return
@@ -344,7 +364,8 @@ key_receive :: proc "contextless" (s: ^Station, padded: []u8, is_sealed: bool, n
 		s.replay, s.replayed = replay, true
 		key_send(s, keys, KEY_VERSION | KEY_PAIR | KEY_MIC | KEY_SECURE, replay, nil, nil, is_sealed) // 12.7.6.5
 		if s.pending {
-			s.confirmed, s.fresh = s.fresh, {}
+			s.confirmed = s.fresh
+			secret.wipe(&s.fresh)
 			s.pending, s.is_agreed = false, true
 			traffic_key_set(&s.keys.pair, s.confirmed.traffic, 0)
 		}
@@ -356,6 +377,7 @@ key_receive :: proc "contextless" (s: ^Station, padded: []u8, is_sealed: bool, n
 			return
 		}
 		received := group_counter(m)
+		defer secret.wipe_bytes(data)
 		group, _, is_right := key_data_read(&s.confirmed, data)
 		if !is_right || !group.found {
 			return
