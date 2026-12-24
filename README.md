@@ -14,7 +14,7 @@ It already boots to a working desktop with a tiling window manager, terminal, te
 
 Right now, Ragnarök is early and has only been run inside QEMU. The drivers are written against standard hardware specs rather than emulator shortcuts, but it has not been booted on real physical hardware yet.
 
-![Ragnarök desktop running terminal, play, and view](docs/screenshot.png)
+![Ragnarök desktop with splash in a terminal, chess, a PDF in read, and a picture in view](docs/screenshot.png)
 
 ## Building and Running
 
