@@ -1,7 +1,11 @@
 /*
 Puts a new system in place of the one that the machine started from. init gives it the folder with the new files, and
-the partition, if it is meant to write. It takes nothing that is not in the signed list there, and writes the list that
-it has checked and not the file, so nobody can exchange anything in between. Services 73
+the partition, if it is meant to write. What is not in the folder is as the system that runs has it, and is taken from
+there. It takes nothing, from either, that is not in the signed list, and writes the bytes that it has checked, so
+nobody can exchange anything in between. Services 73
+
+  update.odin the signed list, and what is done with it
+  source.odin where each file is read from
 */
 package update
 
@@ -17,7 +21,8 @@ KERNEL :: "EFI/BOOT/BOOTX64.EFI" // a list without it is not of a whole system
 @(rodata)
 g_key := #load("../../../build/lms.pub")
 
-g_files: ipc.Files
+g_staged: ipc.Files // the folder with the new files
+g_running: ipc.Files // the system that runs, but only while we do not write: then its volume has no service
 g_list: [manifest.FILE_BYTES_MOST]u8
 g_replacer: fat.Replacer
 
@@ -27,7 +32,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	good := true
 	for m in ipc.message_pop() {
 		if m.kind == .Connect && m.service == .Files {
-			g_files = ipc.files_open(m)
+			if m.text_count > 0 { // the one is a folder, the other a whole volume
+				g_staged = ipc.files_open(m)
+			} else {
+				g_running = ipc.files_open(m)
+			}
 		} else if m.kind == .Connect && m.service == .Block {
 			good = ipc.block_connect(m)
 		}
@@ -38,11 +47,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 }
 
 replace :: proc "contextless" () -> ipc.Fs_Error {
-	size := open(manifest.PATH) or_return
+	size := staged_open(manifest.PATH) or_return
 	if size > len(g_list) {
 		return .Refused
 	}
-	if count := ipc.fs_load(&g_files, g_list[:size]) or_return; count != int(size) {
+	if count := ipc.fs_load(&g_staged, g_list[:size]) or_return; count != int(size) {
 		return .Broken
 	}
 	entries, signed := manifest.open(g_list[:size], (^lms.Public_Key)(raw_data(g_key)))
@@ -73,26 +82,21 @@ replace :: proc "contextless" () -> ipc.Fs_Error {
 		}
 		path := string(entry.path[:length])
 		kernel ||= path == KERNEL
-		bytes := open(path) or_return
+		from := source_open(path) or_return
 		if writes {
-			error_of(fat.file_begin(r, path, bytes)) or_return
+			error_of(fat.file_begin(r, path, from.size)) or_return
 		}
 		h: hash.Sha256
 		hash.sha256_begin(&h)
-		for at := u64(0); at < bytes; {
-			shared := ipc.fs_read(&g_files, at, int(min(bytes - at, ipc.FILE_BYTES))) or_return
-			data := chunk[:copy(chunk[:], shared)]
-			if len(data) == 0 {
-				return .Broken
-			}
+		for from.at < from.size {
+			data := source_read(&from, chunk[:]) or_return
 			hash.sha256_add(&h, data)
 			if writes {
 				error_of(fat.file_add(r, data)) or_return
 			}
-			at += u64(len(data))
 		}
 		if hash.sha256_end(&h) != entry.digest {
-			return .Refused
+			return .Refused if from.is_staged else .Not_Found // what runs is no part of the new one, so that has to be brought
 		}
 	}
 	if !kernel {
@@ -104,19 +108,6 @@ replace :: proc "contextless" () -> ipc.Fs_Error {
 		error_of(fat.replace_commit(r)) or_return
 	}
 	return .None
-}
-
-open :: proc "contextless" (path: string) -> (bytes: u64, error: ipc.Fs_Error) {
-	name: [ipc.NAME_BYTES_MOST]u8
-	count := copy(name[:], path)
-	for &c in name[:count] {
-		c = '+' if c == '/' else c
-	}
-	ipc.fs_call(&g_files, .Open, string(name[:count])) or_return
-	if g_files.channel.is_directory {
-		return 0, .Not_Found
-	}
-	return g_files.channel.size, .None
 }
 
 error_of :: proc "contextless" (error: fat.Error) -> ipc.Fs_Error {

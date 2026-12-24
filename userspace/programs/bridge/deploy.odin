@@ -2,6 +2,7 @@ package bridge
 
 import "lib:ipc"
 import "lib:json"
+import "lib:manifest"
 
 // Brings the files of another system, and has init put it in place of this one. What is not signed gets no further
 // than the folder that it is brought to. Services 73
@@ -29,7 +30,7 @@ deploy :: proc "contextless" (params: []json.Value) -> bool {
 			#partial switch error {
 			case .Refused:   return refuse("It is not signed with the key of this system, or not as it was signed")
 			case .Exists:    return refuse("Another system starts from there too")
-			case .Not_Found: return refuse("A part of it is missing")
+			case .Not_Found: return refuse("A part of it was not brought, and is not here either as it was signed. deploy --full brings all of it")
 			case .Full:      return refuse("There is no room for it beside the one that is there")
 			}
 			return refuse(ipc.fs_error_text(error))
@@ -37,6 +38,9 @@ deploy :: proc "contextless" (params: []json.Value) -> bool {
 	}
 	result_begin()
 	bool_put("ok", true)
+	if begin.kind == .True {
+		manifest_put()
+	}
 	if restart.kind == .True {
 		stage_clear(files)
 		response_end()
@@ -48,6 +52,27 @@ deploy :: proc "contextless" (params: []json.Value) -> bool {
 		ipc.exit("The machine did not start again")
 	}
 	return true
+}
+
+// Tells which files are here already, by the signed list of the system, so that they need not be brought. It is only a
+// hint: `update` looks at the files themselves. Nothing is told if there is no list.
+manifest_put :: proc "contextless" () {
+	for &f in g_files {
+		if f.channel == nil || f.writable || ipc.fs_call(&f, .Open, manifest.PATH) != .None {
+			continue
+		}
+		size := f.channel.size
+		if f.channel.is_directory || size > manifest.FILE_BYTES_MOST {
+			continue
+		}
+		if count, error := ipc.fs_load(&f, g_part[:size]); error == .None && count == int(size) {
+			json.name(&g_out, "manifest")
+			json.base64_begin(&g_out)
+			json.base64_add(&g_out, g_part[:count])
+			json.base64_end(&g_out)
+			return
+		}
+	}
 }
 
 update :: proc "contextless" (what: u32) -> ipc.Fs_Error {

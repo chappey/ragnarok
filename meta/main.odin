@@ -71,10 +71,10 @@ USAGE :: `Commands:
   pair [--key=build/puppet.key] [--show]
              ask for the key that a machine shows in its settings, and keep it for 'rpc' and 'deploy'; or show
              ours, to be typed there
-  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot] [--firmware=<path> | --no-firmware]
+  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot] [--full] [--firmware=<path> | --no-firmware]
              build the system and put it on a machine that runs, in place of its own. It starts with it the next
              time, or, with --reboot, at once. The firmware is looked for as with 'usb', and a machine on the
-             network gets no system without it unless you say so
+             network gets no system without it unless you say so. Only what has changed is sent, but with --full all
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
   mesh <command>

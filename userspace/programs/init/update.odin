@@ -32,6 +32,11 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 		program_discard(number)
 		return .Full
 	}
+	// What was not brought is as it is here. One that writes reads that by itself.
+	if !writes && files_link(number, boot, "", single = false, writable = false) == nil {
+		program_discard(number)
+		return .Full
+	}
 	if writes {
 		partition := g_volumes[boot].number
 		volume_drop(boot) // nobody reads there while it changes, and wait finds it again if we go on
