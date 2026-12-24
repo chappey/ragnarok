@@ -511,6 +511,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 	d.frame, d.quantized, d.restart, d.has_scans, d.scans.specs = {}, {}, 0, false, {}
 	for i in 0 ..< 4 {
 		d.dc[i].there, d.ac[i].there = false, false
+		d.dc[i].from, d.ac[i].from = nil, nil // another file may be at the same place in memory
 	}
 	at := 2
 	for {
