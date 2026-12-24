@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+	<!--
+	The valknut of the picture stones of Gotland: three triangles of which each lies over one and under the other, so
+	that they only hold together. Made for Ragnarok (MIT), in the colors of splash.
+	-->
+	<defs>
+		<radialGradient id="ground" gradientUnits="userSpaceOnUse" cx="960" cy="540" r="1102">
+			<stop offset="0" stop-color="#22252C"/>
+			<stop offset="0.35" stop-color="#1A1C21"/>
+			<stop offset="1" stop-color="#0B0C0F"/>
+		</radialGradient>
+		<linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="0" y1="301.32" x2="0" y2="658.08">
+			<stop offset="0" stop-color="#FFBE46"/>
+			<stop offset="1" stop-color="#A8661C"/>
+		</linearGradient>
+		<linearGradient id="embers" gradientUnits="userSpaceOnUse" x1="0" y1="421.92" x2="0" y2="778.68">
+			<stop offset="0" stop-color="#F55F2D"/>
+			<stop offset="1" stop-color="#94260F"/>
+		</linearGradient>
+		<linearGradient id="ice" gradientUnits="userSpaceOnUse" x1="0" y1="361.62" x2="0" y2="718.38">
+			<stop offset="0" stop-color="#6ECDF5"/>
+			<stop offset="1" stop-color="#24628F"/>
+		</linearGradient>
+	</defs>
+	<rect width="1920" height="1080" fill="url(#ground)"/>
+	<g fill="url(#fire)">
+		<polygon points="1026.5,658.08 798.83,658.08 912.67,460.92 929.99,490.92 850.79,628.08 1009.18,628.08"/>
+		<polygon points="940.38,412.92 1004.81,301.32 1210.79,658.08 1081.93,658.08 1064.61,628.08 1158.83,628.08 1004.81,361.32 957.7,442.92"/>
+	</g>
+	<g fill="url(#embers)">
+		<polygon points="1146.36,667.08 1210.79,778.68 798.83,778.68 863.27,667.08 897.91,667.08 850.79,748.68 1158.83,748.68 1111.72,667.08"/>
+		<polygon points="890.98,619.08 1004.81,421.92 1118.65,619.08 1084.01,619.08 1004.81,481.92 925.62,619.08"/>
+	</g>
+	<g fill="url(#ice)">
+		<polygon points="992.52,521.22 1106.35,718.38 878.68,718.38 896,688.38 1054.39,688.38 975.2,551.22"/>
+		<polygon points="823.26,718.38 694.39,718.38 900.37,361.62 964.8,473.22 947.48,503.22 900.37,421.62 746.35,688.38 840.58,688.38"/>
+	</g>
+</svg>

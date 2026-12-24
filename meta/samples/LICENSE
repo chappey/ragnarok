@@ -65,7 +65,7 @@ tcpip_field_ref.typ, tcpip_field_ref.pdf
 Everything else here was made for Ragnarok and has its license (MIT):
 after.txt, before.txt, bookmarks.ini, events.txt, example.ini, handbook.epub,
 mandel.odin, mandel.wasm, quick_tour.md, samples.zip, satie.m3u, valknut.gif,
-valknut.jpg, welcome.html, welcome.md, worlds.json.
+valknut.jpg, valknut.svg, welcome.html, welcome.md, worlds.json.
 
 The PDF files have parts of fonts in them: Liberation Sans, JetBrains Mono
 and Libertinus Serif (SIL Open Font License 1.1), New Computer Modern (GUST

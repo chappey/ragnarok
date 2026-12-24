@@ -383,6 +383,7 @@ build_image :: proc(key: ^Signing_Key, stays: bool) {
 		Node{name = "SERIF.TTF", data = read_file("userspace/lib/font/LiberationSerif-Regular.ttf")},
 	)
 	wallpapers := []Node{
+		{name = "VALKNUT.SVG", data = read_file("meta/samples/valknut.svg")},
 		{name = "DEFAULT.PNG", data = wallpaper_png()},
 		{name = "CARINA.PNG", data = read_file("meta/samples/carina.png")},
 	}

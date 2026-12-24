@@ -51,7 +51,7 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 	}
 }
 
-BACKDROP_DEFAULT :: "WALLPAPERS/DEFAULT.PNG"
+BACKDROP_DEFAULT :: "WALLPAPERS/VALKNUT.SVG"
 
 // What the window manager read in the settings: a picture in the folder for them on any volume, or nothing for the
 // usual one. The window manager gets to see no more than what `wallpaper` makes of it. Services 39
