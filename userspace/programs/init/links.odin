@@ -86,6 +86,10 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 	if clients >= CLIENTS_MOST {
 		return nil
 	}
+	// Each connection keeps room for the message that it ended, so no client can fill the queue.
+	if to := g_programs[server].start; to != nil && int(to.messages.pushed - intrinsics.atomic_load(&to.messages.popped)) + clients + 2 > ipc.MESSAGES_MOST {
+		return nil
+	}
 	for &link in g_links {
 		if link.id != 0 {
 			continue
