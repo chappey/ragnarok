@@ -204,11 +204,7 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 	if deadline_us != 0 && (until == 0 || deadline_us < until) {
 		until = deadline_us
 	}
-	for g_left_out {
-		if !is_out_of_sight() {
-			g_left_out = false
-			return // as if woken for nothing, after which every program draws
-		}
+	for g_left_out && is_out_of_sight() {
 		look_us := ipc.now_us() + LOOK_US
 		if until != 0 && until <= look_us {
 			break
@@ -218,9 +214,29 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 			return
 		}
 	}
+	if is_picture_due() {
+		soon_us := ipc.now_us() + DUE_US
+		until = soon_us if until == 0 else min(until, soon_us)
+	}
 	ipc.wake_wait(until)
 }
 
+DUE_US :: u64(10_000) // our choice
+
+/*
+Whether the window has another size than its picture, or can be seen again after a picture was left out. Programs draw when
+they are woken for nothing, but what wakes them for this can come together with an event that changes nothing, such as a key
+that goes up. So they are woken again until they have drawn.
+*/
+@(private)
+is_picture_due :: proc "contextless" () -> bool {
+	w := ipc.g_window
+	width, height := intrinsics.volatile_load(&w.width), intrinsics.volatile_load(&w.height)
+	if width == 0 || height == 0 || int(width) * int(height) > ipc.window_pixels_most() { // there is more memory to come
+		return false
+	}
+	return width != w.drawn_width || height != w.drawn_height || g_left_out && !is_out_of_sight()
+}
 OUT_OF_SIGHT_US :: u64(500_000) // our choice: longer than the window manager takes for its slowest picture
 LOOK_US         :: u64(50_000) // our choice
 
