@@ -217,11 +217,27 @@ write_file :: proc(path: string, data: []u8) {
 	}
 }
 
-// Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option.
+// Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option. Each QEMU is
+// asked once.
 iommu_option :: proc(qemu: string) -> string {
-	_, stdout, stderr, _ := os.process_exec({command = {qemu, "-device", "amd-iommu,help"}}, context.allocator)
+	FILE   :: "build/.qemu-iommu"
+	OPTION :: "amd-iommu,dma-remap=on"
+	mark := file_mark(qemu) or_else ""
+	there, err := os.read_entire_file(FILE, context.allocator)
+	if err == nil && mark != "" {
+		for option in ([]string{OPTION, "amd-iommu"}) {
+			if string(there) == fmt.tprintf("%s\n%s", mark, option) {
+				return option
+			}
+		}
+	}
+	state, stdout, stderr, exec_err := os.process_exec({command = {qemu, "-device", "amd-iommu,help"}}, context.allocator)
 	known := strings.contains(string(stdout), "dma-remap") || strings.contains(string(stderr), "dma-remap")
-	return "amd-iommu,dma-remap=on" if known else "amd-iommu"
+	option := OPTION if known else "amd-iommu"
+	if exec_err == nil && state.exit_code == 0 { // or this is no answer to keep
+		write_file(FILE, transmute([]u8)fmt.tprintf("%s\n%s", mark, option))
+	}
+	return option
 }
 
 // What stands behind a command that starts a machine.
