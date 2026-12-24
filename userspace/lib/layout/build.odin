@@ -105,15 +105,15 @@ order_sort :: proc "contextless" (l: ^Layout, box: u32) {
 node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	d := l.d
 	n := &d.nodes[id]
+	if d.nodes[n.parent].tag == .Details && !details_shows(d, n.parent, id) {
+		return false
+	}
 	if n.kind == .Text {
 		parent := l.c.styles[l.items[b.above].style] if b.above != 0 else l.c.styles[l.boxes[b.box].style]
 		text_add(l, b, id, html.text_of(d, n.text), &parent, l.items[b.above].style if b.above != 0 else l.boxes[b.box].style)
 		return false
 	}
 	if n.user == 0 {
-		return false
-	}
-	if d.nodes[n.parent].tag == .Details && !details_shows(d, n.parent, id) {
 		return false
 	}
 	s := &l.c.styles[n.user]
