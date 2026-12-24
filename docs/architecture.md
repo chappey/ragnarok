@@ -140,6 +140,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:cookie` | Which cookies a server set, and which it gets back | RFC 6265 |
 | `lib:feed` | Turns a feed into a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | Checks and runs WebAssembly modules | WebAssembly Core 2.0 |
+| `lib:wasm/wasi` | What such a module finds around it: files, clocks, arguments | WASI preview 1 |
+| `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
 | `lib:walk` | Goes through a folder and all below it | |
 | `lib:calc` | Works out sums, and numbers as text | |
 | `lib:opener` | Which app a file is for, and starting it | |
@@ -185,7 +187,7 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 - Drivers never import each other. They communicate through the shared registries (`block`, `input`, `usb`, `audio`) or get wired together in `kernel`.
 - The primary file of a package states its public interface and what it owns. Internal helpers are either marked `@(private)` (when protecting real invariants or hiding backend glue) or prefixed with `_` to signal "internal, no stability contract." Don't lock down internals out of habit when nobody else owns the codebase.
 - Spec-mandated wire formats and hardware register layouts go in `spec.odin` with spec citations and `#assert` size/offset checks, separate from logic.
-- Only `memory` hands out physical/virtual memory, and only `arch` and `lib:sys` hold assembly, with two narrow exceptions for single CPU instructions: AES/PCLMUL in `lib:crypto/cipher` and `RDRAND` in `net`.
+- Only `memory` hands out physical/virtual memory, and only `arch` and `lib:sys` hold assembly, with two narrow exceptions for single CPU instructions: AES/PCLMUL in `lib:crypto/cipher` and `RDRAND` in `net`, `ssh`, and `wasm`.
 
 ## Host Tooling
 

@@ -273,6 +273,11 @@ put_bytes :: proc "contextless" (data: []u8) {
 	}
 }
 
+// Whether nobody reads the output any more, for a tool that waits for something else.
+unwanted :: proc "contextless" () -> bool {
+	return bool(intrinsics.atomic_load(&g_pipes.output.quit))
+}
+
 flush :: proc "contextless" () {
 	if g_told != g_written {
 		g_told = g_written
@@ -349,7 +354,7 @@ finish :: proc "contextless" (code: u32 = 0) -> ! {
 	ipc.exit()
 }
 
-@(private)
+// The last thing before a program ends that cannot say that its output is complete.
 leave :: proc "contextless" () {
 	flush()
 	intrinsics.atomic_store(&g_pipes.input.quit, true)

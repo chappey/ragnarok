@@ -33,6 +33,7 @@ Id :: enum u8 {
 	Rec,
 	Pdf,
 	Find,
+	Wasm,
 	// The network
 	Net,
 	Ping,
@@ -408,6 +409,21 @@ tools := [Id]Tool {
 		about  = "get a page, and save it if there is a path",
 		args   = {{"url", .Url, .One, false}, {"path", .Path, .Optional, false}},
 		grants = {.Net, .Write},
+	},
+	.Wasm = {
+		name    = "wasm",
+		about   = "run a WebAssembly program, once or each time a file changes",
+		args    = {{name = "module", type = .Path, given = true}, {"argument", .Program, .Any, false}},
+		flags   = {
+			{name = "dir", about = "a folder that it can read and write, by this name. The first is its current one", value = "folder", type = .Output_Folder, many = true},
+			{name = "env", about = "something for its environment", value = "NAME=value", type = .Text, many = true},
+			{name = "mem", about = "the most memory it can have, 64 if not said", value = "MiB", type = .Number},
+			{name = "watch", about = "run it again each time this file has changed", value = "file", type = .Path},
+		},
+		kind    = .Stream,
+		program = "wasm",
+		grants  = {.Read, .Write},
+		talks   = true,
 	},
 	.Http = {
 		name    = "http",

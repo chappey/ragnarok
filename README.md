@@ -57,6 +57,7 @@ wget https://example.com > page.html
 browse https://news.ycombinator.com
 http -i -d "name=value" https://example.com/form
 ssh user@host
+wasm --watch notes.md --dir 1:/ make-pdf.wasm notes.md notes.pdf
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```
 
