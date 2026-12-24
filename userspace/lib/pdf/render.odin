@@ -9,9 +9,8 @@ import "lib:math"
 /*
 Draws pages: the device of `page_walk` that wants all of it. Services 55.14
 
-What is drawn goes right into the pixels of the caller, one thing over the other. There are no groups that are put
-together somewhere else first, 11.4. That takes no second page of memory, and only shows where parts of a group that
-lets the ground through lie over each other.
+What is drawn goes right into the pixels of the caller, one thing over the other. What has to be put together first is
+in layer.odin.
 */
 
 RENDER_BYTES_GOOD  :: 24 << 20 // our choice: a picture as large as a page at 150 dpi keeps all its pixels
@@ -102,7 +101,8 @@ page_render :: proc "contextless" (d: ^Document, page: int, to: draw.Surface, at
 	if draw.is_empty(seen) {
 		return .None
 	}
-	draw.fill(to, seen, 0xFFFFFF)
+	draw.fill(to, seen, BLANK | 0xFFFFFF)
+	defer blanks_clear(to, seen)
 
 	arena := dsa.Arena{memory = memory}
 	r := (^Render)(raw_data(dsa.arena_push(&arena, size_of(Render), 16)))
@@ -138,6 +138,8 @@ page_render :: proc "contextless" (d: ^Document, page: int, to: draw.Surface, at
 		picture   = picture_draw,
 		text_over = text_clip,
 		mask      = soft_mask,
+		layer_begin = layer_begin,
+		layer_end = layer_end,
 		stop      = render_stop,
 	}
 	s := f64(scale)
@@ -177,11 +179,15 @@ render_goes_on :: proc "contextless" (r: ^Render, w: ^Walk) -> bool {
 path_paint :: proc "contextless" (user_ptr: rawptr, w: ^Walk, is_filled, is_stroked: bool, rule: draw.Rule) {
 	r := (^Render)(user_ptr)
 	s := &w.states[w.depth]
-	if is_filled {
+	if is_filled && !is_stroked {
 		shape_paint(r, w, s, &s.fill, w.device.path, s.ctm, rule)
 	}
 	if is_stroked {
 		stroke := stroke_make(s, s.line_width)
+		if is_filled {
+			shape_both(r, w, s, w.device.path, s.ctm, rule, &stroke)
+			return
+		}
 		shape_paint(r, w, s, &s.stroke, w.device.path, s.ctm, rule, &stroke)
 	}
 }
@@ -249,19 +255,25 @@ soft_mask :: proc "contextless" (user_ptr: rawptr, w: ^Walk, mask: Value) {
 	ground := [2]u32{0, 0xFFFFFF}
 	if is_light {
 		numbers: Numbers
-		if count := numbers_get(d, get(d, mask, "BC"), numbers[:]); count > 0 {
-			ground[0] = 0
-			if count == 1 || count == 3 {
-				ground[0] = level(numbers[0]) << 16 | level(numbers[1 % count]) << 8 | level(numbers[2 % count])
-			}
+		switch numbers_get(d, get(d, mask, "BC"), numbers[:]) { // by how many there are, as most spaces are plain ones
+		case 1: ground[0] = level(numbers[0]) * 0x010101
+		case 3: ground[0] = level(numbers[0]) << 16 | level(numbers[1]) << 8 | level(numbers[2])
+		case 4: ground[0] = cmyk_color({f32(numbers[0]), f32(numbers[1]), f32(numbers[2]), f32(numbers[3])})
 		}
 	}
-	if ground[0] == 0 && numbers_get(d, get(d, form, "BBox"), n[:4]) == 4 {
-		box := box_around(m, n[0], n[1], n[2], n[3])
-		if abs(box.x0) < 1e8 && abs(box.y0) < 1e8 && abs(box.x1) < 1e8 && abs(box.y1) < 1e8 {
-			x, y := int(math.floor(box.x0)), int(math.floor(box.y0))
-			next.rect = draw.intersect(next.rect, {x, y, int(math.ceil(box.x1)) - x, int(math.ceil(box.y1)) - y})
+	levels: [256]u8 // what the transfer function makes of each
+	transfer := hold(d, get(d, mask, "TR"))
+	fs := Functions{d = d}
+	for &out, i in levels {
+		out = u8(i)
+		numbers: Numbers
+		if has_entries(transfer) && function_eval(&fs, transfer, {f64(i) / 255}, &numbers) > 0 {
+			out = u8(level(numbers[0]))
 		}
+	}
+	if ground[0] == 0 && levels[0] == 0 && numbers_get(d, get(d, form, "BBox"), n[:4]) == 4 {
+		box := box_around(m, n[0], n[1], n[2], n[3])
+		next.rect = draw.intersect(next.rect, box_pixels(box))
 	}
 	hard := s.clip
 	if draw.is_empty(next.rect) {
@@ -289,9 +301,7 @@ soft_mask :: proc "contextless" (user_ptr: rawptr, w: ^Walk, mask: Value) {
 	pixels := ([^]u32)(raw_data(r.shared[r.programs:]))[:count * grounds]
 	for i in 0 ..< grounds {
 		into := pixels[i * count:][:count]
-		for &pixel in into {
-			pixel = ground[i]
-		}
+		blanks_fill(into, ground[i])
 		// The first pixel is where it would be on the page.
 		r.to = {pixels = intrinsics.ptr_offset(([^]u32)(raw_data(into)), -(area.y * area.w + area.x)), pitch = area.w, width = area.x + area.w, height = area.y + area.h, clip = area}
 		clip := draw.clip_open(area, r.shared[:r.programs])
@@ -317,7 +327,7 @@ soft_mask :: proc "contextless" (user_ptr: rawptr, w: ^Walk, mask: Value) {
 		} else {
 			value = 255 - min((pixels[count + i] >> 8 & 0xFF) - min(pixels[i] >> 8 & 0xFF, pixels[count + i] >> 8 & 0xFF), 255)
 		}
-		b = u8((u32(b) * value + 127) / 255)
+		b = u8((u32(b) * u32(levels[value]) + 127) / 255)
 	}
 	s.hard, s.clip, s.is_soft = hard, next, true
 }
@@ -479,12 +489,7 @@ blend_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32) {
 		}
 	}
 	for &color, i in colors {
-		ground := r.to.pixels[y * r.to.pitch + x + i]
-		result := color & 0xFF000000
-		for shift := uint(0); shift < 24; shift += 8 {
-			result |= u32(blend_level(r.mode, int(ground >> shift & 0xFF), int(color >> shift & 0xFF))) << shift
-		}
-		color = result
+		color = blend_color(r.mode, r.to.pixels[y * r.to.pitch + x + i], color)
 	}
 }
 
@@ -555,7 +560,7 @@ glyph_draw :: proc "contextless" (user_ptr: rawptr, g: ^Glyph) {
 	}
 	m = matrix_concat(to_unit, m)
 	switch s.mode {
-	case 0, 2, 4, 6: shape_paint(r, w, s, &s.fill, &r.glyph, m, .Non_Zero)
+	case 0, 4: shape_paint(r, w, s, &s.fill, &r.glyph, m, .Non_Zero)
 	}
 	switch s.mode {
 	case 1, 2, 5, 6:
@@ -565,7 +570,11 @@ glyph_draw :: proc "contextless" (user_ptr: rawptr, g: ^Glyph) {
 		for &length in s.dash[:s.dash_count] {
 			length *= scale
 		}
-		shape_paint(r, w, s, &s.stroke, &r.glyph, m, .Non_Zero, &stroke)
+		if s.mode == 2 || s.mode == 6 {
+			shape_both(r, w, s, &r.glyph, m, .Non_Zero, &stroke)
+		} else {
+			shape_paint(r, w, s, &s.stroke, &r.glyph, m, .Non_Zero, &stroke)
+		}
 		for &length in s.dash[:s.dash_count] {
 			length /= scale
 		}

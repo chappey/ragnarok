@@ -26,6 +26,9 @@ Device :: struct {
 	picture:   proc "contextless" (user_ptr: rawptr, w: ^Walk, dict: Value, data: []u8), // `data` if it is in the page
 	text_over: proc "contextless" (user_ptr: rawptr, w: ^Walk),
 	mask:      proc "contextless" (user_ptr: rawptr, w: ^Walk, mask: Value), // 11.6.5.2
+	// Around what a transparency group draws. The end only comes if the begin was true
+	layer_begin: proc "contextless" (user_ptr: rawptr, w: ^Walk, s: ^State, l: ^Layer, group, resources: Value, box: []f64) -> bool,
+	layer_end:   proc "contextless" (user_ptr: rawptr, l: ^Layer),
 	stop:      proc "contextless" (user_ptr: rawptr) -> bool, // asked after some work each. True ends the walk
 }
 
@@ -725,14 +728,22 @@ form_walk :: proc "contextless" (w: ^Walk, v, resources: Value) {
 	temp := dsa.arena_temp_begin(&d.arena)
 	defer dsa.arena_temp_end(temp)
 	form := hold(d, v)
-	own := get(d, form, "Resources")
+	own := hold(d, get(d, form, "Resources"))
+	if own.kind == .None {
+		own = resources
+	}
 	state := w.states[w.depth]
 	n: [6]f64
 	if numbers_get(d, get(d, form, "Matrix"), n[:]) == 6 {
 		state.ctm = matrix_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, state.ctm)
 	}
 	has_box := numbers_get(d, get(d, form, "BBox"), n[:4]) == 4
-	if name_is(get(d, get(d, form, "Group"), "S"), "Transparency") {
+	box := n[:4] if has_box else nil
+	layer: Layer
+	group := hold(d, get(d, form, "Group"))
+	is_group := name_is(get(d, group, "S"), "Transparency")
+	is_layer := is_group && w.device.layer_begin != nil && w.device.layer_begin(w.device.user_ptr, w, &state, &layer, group, own, box)
+	if is_group && !is_layer {
 		// 11.6.6: these begin anew in a group, and count for all of it. Here each part of it gets them.
 		state.group *= state.fill.alpha
 		if state.blend != .Normal {
@@ -743,8 +754,11 @@ form_walk :: proc "contextless" (w: ^Walk, v, resources: Value) {
 	}
 	base := w.base
 	w.base = state.ctm
-	inner_walk(w, &state, form, hold(d, own) if own.kind != .None else resources, n[:4] if has_box else nil, w.is_stencil)
+	inner_walk(w, &state, form, own, box, w.is_stencil)
 	w.base = base
+	if is_layer {
+		w.device.layer_end(w.device.user_ptr, &layer)
+	}
 }
 
 // Something that is drawn by a stream of its own, with a state of its own, and clipped to a box if there is one.
@@ -771,8 +785,9 @@ inner_walk :: proc "contextless" (w: ^Walk, state: ^State, contents, resources: 
 	w.form_depth -= 1
 	w.depth -= 1
 	w.text, w.line, w.is_stencil = text, line, was_stencil
-	w.clip_next = false
+	w.clip_next = false // one that nothing was painted for ends here
 }
+
 // What annotations look like, such as the fields of a form. 12.5.5
 @(private)
 annotations_walk :: proc "contextless" (w: ^Walk, page: u32, clip: draw.Clip) {

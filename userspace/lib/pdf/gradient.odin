@@ -304,9 +304,7 @@ tiles_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink) {
 	reach := [2]f64{math.ceil((high.x - low.x) / step.x - 1e-6) - 1, math.ceil((high.y - low.y) / step.y - 1e-6) - 1}
 	for ground in ([2]u32{0xFFFFFF, 0}) {
 		into := tile.white if ground != 0 else tile.black
-		for &pixel in into {
-			pixel = ground
-		}
+		blanks_fill(into, ground)
 		r.to = draw.surface(raw_data(into), width, width, height)
 		state.clip = draw.clip_open({0, 0, width, height}, r.shared[:r.programs])
 		state.clip.used = from
