@@ -363,10 +363,14 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 		done := u64(0)
 		for done < size {
 			c.offset, c.count = done, ipc.FILE_BYTES
-			if volume_call(volume, .Read) != .None || c.count == 0 {
+			if volume_call(volume, .Read) != .None {
 				break
 			}
-			done += u64(copy(bytes[done:], c.data.bytes[:min(c.count, ipc.FILE_BYTES)]))
+			count := min(intrinsics.volatile_load(&c.count), ipc.FILE_BYTES) // once, as the service can still write there
+			if count == 0 {
+				break
+			}
+			done += u64(copy(bytes[done:], c.data.bytes[:count]))
 		}
 		if done == size {
 			return
