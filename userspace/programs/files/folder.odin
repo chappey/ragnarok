@@ -28,7 +28,7 @@ Pane :: struct {
 	at:         int, // which of the folders that were given, or TOP
 	path:       [PATH_MOST]u8, // in that folder
 	path_count: int,
-	entries:    [ENTRIES_MOST]Entry,
+	entries:    ^[ENTRIES_MOST]Entry, // nil for the second one until the window is split
 	count:      int,
 	more:       bool, // there are entries that found no room
 	order:      [ENTRIES_MOST]u16, // the entries in the order of the list
@@ -51,6 +51,10 @@ g_split: bool
 g: ^Pane // that one, but for a moment while the other is drawn or copied into
 g_message: [512]u8
 g_message_count: int
+
+entries_new :: proc "contextless" () -> ^[ENTRIES_MOST]Entry {
+	return (^[ENTRIES_MOST]Entry)(ipc.memory_new(ENTRIES_MOST * size_of(Entry)))
+}
 
 // Says in the status line what went wrong, until the next key.
 message_set :: proc "contextless" (parts: ..string) {

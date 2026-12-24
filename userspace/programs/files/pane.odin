@@ -21,6 +21,9 @@ pane_next :: proc "contextless" () {
 		return
 	}
 	other := &g_panes[1 - g_pane]
+	if other.entries == nil {
+		other.entries = entries_new()
+	}
 	other.at, other.path, other.path_count, other.tiles = g.at, g.path, g.path_count, g.tiles
 	other.sort, other.descending = g.sort, g.descending
 	picked := g.list.picked

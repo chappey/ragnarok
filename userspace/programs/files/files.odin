@@ -38,6 +38,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
 	ipc.drop_accept(.Reads)
 	g = &g_panes[0]
+	g.entries = entries_new()
 	g.at = 0 if app.g_folder_count == 1 else TOP
 	view_read(only_pins = false)
 	for &pane in g_panes {

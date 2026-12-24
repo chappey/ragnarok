@@ -10,15 +10,16 @@ import "lib:theme"
 import "lib:ui"
 
 /*
-Folders as tiles, with small pictures of the pictures in them. A fixed number of those is kept, and the one that was not
-seen for the longest time gives way. They are made one at a time, between the keys, as only one large picture has room
-here at once. Services 23.11
+Folders as tiles, with small pictures of the pictures in them. Up to a fixed number of those is kept, in memory that
+comes as they do, and then the one that was not seen for the longest time gives way. They are made one at a time, between
+the keys, as only one large picture has room here at once. Services 23.11
 */
 
 // Our choices
 THUMB_WIDTH  :: 128
 THUMB_HEIGHT :: 96
 THUMBS_MOST  :: 64 // kept
+THUMBS_LEAST :: 8 // that there is memory for at first
 THUMB_FILE   :: 8 << 20 // larger files,
 THUMB_PIXELS :: 24 << 20 // and pictures that take more bytes, get none
 DECODER_BYTES :: 1 << 20 // more than any decoder takes for itself
@@ -32,7 +33,7 @@ Thumb :: struct {
 	pixels:        [THUMB_WIDTH * THUMB_HEIGHT]u32,
 }
 
-g_thumbs: [THUMBS_MOST]Thumb
+g_thumbs: []Thumb // only thumbs_follow moves them
 g_pictures: u64 // of the window so far
 g_wants: [THUMBS_MOST]struct { // what the last one lacked
 	key:         u64,
@@ -157,17 +158,31 @@ thumb_find :: proc "contextless" (entry: ^Entry, number: int) -> ^Thumb {
 	return nil
 }
 
+@(private="file")
+thumbs_grow :: proc "contextless" () {
+	old, most := g_thumbs, max(2 * len(g_thumbs), THUMBS_LEAST)
+	g_thumbs = ([^]Thumb)(ipc.memory_new(most * size_of(Thumb)))[:most]
+	copy(g_thumbs, old)
+	if old != nil {
+		ipc.memory_free(([^]u8)(raw_data(old)), len(old) * size_of(Thumb))
+	}
+}
+
 // Makes one of those that are wanted. True if there is a new one to show.
 thumbs_follow :: proc "contextless" () -> bool {
 	if g_want_count == 0 || g_job.what != "" || g_unpacks || g_archive_memory != nil {
 		return false
 	}
 	want := g_wants[0]
-	oldest := &g_thumbs[0]
+	oldest: ^Thumb
 	for &t in g_thumbs {
-		if t.seen < oldest.seen {
+		if oldest == nil || t.seen < oldest.seen {
 			oldest = &t
 		}
+	}
+	if count := len(g_thumbs); (oldest == nil || oldest.key != 0) && count < THUMBS_MOST {
+		thumbs_grow()
+		oldest = &g_thumbs[count]
 	}
 	if oldest.key != 0 && oldest.seen == g_pictures { // the window shows more than there is room for
 		g_want_count = 0

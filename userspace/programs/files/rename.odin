@@ -27,7 +27,7 @@ RULE_HINTS := [Rule_Part]string {
 	.Number  = "such as -001, and it counts up",
 }
 
-g_plan: Rename_Plan
+g_plan: ^Rename_Plan // 2.4 MiB, from the first time that it is needed
 g_rule: Rule
 g_rule_part: Rule_Part // that is typed
 g_rule_list: ui.List // of what would become of them
@@ -46,7 +46,10 @@ rename_many_ask :: proc "contextless" () {
 		message_set("Mark some files first, with Space or Ctrl+A. For one alone there is r")
 		return
 	}
-	p := &g_plan
+	if g_plan == nil {
+		g_plan = (^Rename_Plan)(ipc.memory_new(size_of(Rename_Plan)))
+	}
+	p := g_plan
 	p.count = 0
 	for entry in g.order[:g.count] {
 		if g.marks[entry] {
@@ -81,7 +84,7 @@ rename_many_key :: proc "contextless" (key: keys.Key) {
 		case keys.UP:             g_rule_part = Rule_Part((int(g_rule_part) + len(Rule_Part) - 1) % len(Rule_Part))
 		case:
 			if ui.field_key(&g_rule[g_rule_part], key) {
-				rename_check(&g_plan, g.entries[:g.count], &g_rule)
+				rename_check(g_plan, g.entries[:g.count], &g_rule)
 			}
 		}
 	}
@@ -89,7 +92,7 @@ rename_many_key :: proc "contextless" (key: keys.Key) {
 
 @(private="file")
 rename_many :: proc "contextless" () {
-	p := &g_plan
+	p := g_plan
 	if !rename_ready(p) {
 		return // the window says why
 	}
@@ -135,7 +138,7 @@ rename_many :: proc "contextless" () {
 
 // Returns whether the user has clicked on the button that does it, or closes it.
 rename_many_draw :: proc "contextless" () -> (does, closes: bool) {
-	p := &g_plan
+	p := g_plan
 	area := popup_begin(100, 9 + p.count)
 	line := ui.line_height(&g_ui)
 	text: ui.Phrase
