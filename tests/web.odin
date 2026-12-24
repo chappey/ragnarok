@@ -162,6 +162,29 @@ css_own :: proc(c: ^css.Sheets, id: string) -> bool {
 	return id == "four" || css_style(c, "box").color[.Color] != 0xFF010203
 }
 
+// What the browser notes in the tree has a / in its name, and no sheet may learn it.
+@(test)
+css_sees_no_attribute_of_ours :: proc(t: ^testing.T) {
+	c := css_read(CSS_PAGE, `[title^=ab]{color:#010203} [\/file^=tax]{color:#010203} [\2f file]{color:#010203} p::before{content:attr(\/file, "none") attr(title)}`)
+	node := html.Id(0)
+	for at := html.ROOT; at != 0; at = html.following(c.d, at) {
+		if value, ok := html.attr(c.d, at, "id"); ok && value == "two" {
+			node = at
+		}
+	}
+	testing.expect(t, html.attr_set(c.d, node, "/file", "tax.pdf"))
+	css.styles_make(c)
+	testing.expect(t, css_style(c, "one").color[.Color] == 0xFF010203)
+	testing.expect(t, css_style(c, "two").color[.Color] != 0xFF010203)
+	before := css_style(c, "two").before
+	if !testing.expect(t, before != 0) {
+		return
+	}
+	into: [64]u8
+	count := css.content_read(c, &c.styles[before], into[:], nil, node)
+	testing.expect_value(t, string(into[:count]), "none")
+}
+
 // https://www.w3.org/TR/css-cascade-5/#cascade-sort
 @(test)
 css_cascades :: proc(t: ^testing.T) {

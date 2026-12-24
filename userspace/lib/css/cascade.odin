@@ -842,7 +842,7 @@ attr_show :: proc "contextless" (c: ^Sheets, owner: Id, r: ^Reader, into: []u8) 
 	for i in 0 ..< len(text) {
 		folded[i] = html.lower(text[i])
 	}
-	if value, ok := html.attr(c.d, owner, string(folded[:len(text)])); ok {
+	if value, ok := html.attr(c.d, owner, string(folded[:len(text)])); ok && !name_is_ours(text) {
 		return copy(into, value)
 	}
 	for {

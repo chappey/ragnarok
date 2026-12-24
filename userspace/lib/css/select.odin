@@ -263,6 +263,18 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 	return number, end, true
 }
 
+// No attribute in HTML has a / in its name, but an escape in a sheet can make one. Those are what the browser has noted
+// in the tree, such as the name of a file that the user chose, and a picture for a rule that fits would tell it.
+@(private)
+name_is_ours :: proc "contextless" (name: string) -> bool {
+	for i in 0 ..< len(name) {
+		if name[i] == '/' {
+			return true
+		}
+	}
+	return false
+}
+
 // https://www.w3.org/TR/selectors-4/#attribute-selectors
 @(private)
 attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
@@ -273,6 +285,9 @@ attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 	p.kind, p.name = .Attr, t.text
 	for &c in r.c.bytes[t.text.at:][:t.text.count] {
 		c = html.lower(c)
+	}
+	if name_is_ours(text_of(r.c, p.name)) {
+		p.name = {} // which no element has
 	}
 	t = next_solid(r)
 	if t.kind == .Close {
