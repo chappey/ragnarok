@@ -28,13 +28,14 @@ Three working rules guide the kernel right now:
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
 | Interrupts | Local APIC in x2APIC mode with one-shot timer alarms (no periodic tick); MSI-X/MSI for PCI devices, IOAPIC for COM1 |
 | Time | TSC, calibrated once at boot against the ACPI PM timer |
-| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT parsing in kernel; Ring 3 services read FAT32 and read/write exFAT |
-| Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; COM1 serial |
-| Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize) or direct UEFI framebuffer fallback |
+| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT parsing in kernel; Ring 3 services read FAT32 and read/write exFAT, tell their clients of changes, and change files where they are |
+| Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; game pads; the PS/2 keyboards and pointing devices of laptops; COM1 serial |
+| Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize, on up to two monitors) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
-| Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3); outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
+| Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3) that serves up to 16 requests at once; outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
-| Programs | Isolated Ring 3 tasks loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
+| Power | Power-off and reset through ACPI, with NVMe disks shut down first; no sleep. Temperature and batteries are only in the kernel log |
+| Programs | 47 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
 Boot sequence: `efi_main` (first clears what the firmware wrote on the screen) -> `kernel_main` (`kernel/main.odin`) -> start `init` and service its hardware requests (`kernel/hardware.odin`).
 
@@ -65,7 +66,7 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `arch` | CPU instructions, GDT/IDT, page-table bits, interrupt/syscall entry, TSC, local APIC, ticket spinlocks | AMD64 APM |
 | `log` | Kernel log buffer, COM1 output, integer formatting, bounded timeout waits | PC16550D |
 | `uefi` | Boot services handover, memory map, firmware framebuffer | UEFI |
-| `acpi` | Table discovery/parsing, ACPI power-off | ACPI |
+| `acpi` | Table discovery/parsing, power-off, reset, and batteries behind the embedded controller | ACPI |
 | `memory` | Physical page bitmap, virtual address spaces, DMA buffers, PE loader | AMD64 APM vol. 2 ch. 5; PE |
 | `interrupt` | Core list, interrupt vector allocation, IOAPIC | ACPI, 82093AA |
 | `thread` | SMP bring-up, scheduler, events, mutexes, TLB shootdown | AMD64 APM |
@@ -106,7 +107,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `edit` | Modal text editor | |
 | `launcher`, `files`, `monitor`, `settings` | App launcher, file browser, system monitor, control center | |
 | `view` | PNG, JPEG, GIF, WebP and ICO image viewer | PNG, ITU-T T.81, GIF89a, RFC 9649 |
-| `play` | Media player for FLAC, WAV, and Matroska with MJPEG | WAVE, RFC 9559 |
+| `play` | Media player for FLAC, WAV, Matroska with MJPEG, and playlists | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
 | `tetris` | Falling pieces, and the larger example of `lib:game` | Tetris Guideline |
@@ -141,7 +142,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:url` | Takes URLs apart, and resolves references | RFC 3986 |
 | `lib:xml` | Takes XML apart into tags and text | XML 1.0 |
 | `lib:html` | The tree of an HTML page, and what its forms send | HTML Living Standard |
-| `lib:css` | The look of each element of a page | CSS Syntax 3, Selectors 4, Cascade 4 |
+| `lib:css` | The look of each element of a page | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
 | `lib:layout` | Where everything on a page goes | CSS 2.2, Flexible Box Layout 1 |
 | `lib:page` | Draws a web page, and finds what is where on it | |
 | `lib:cookie` | Which cookies a server set, and which it gets back | RFC 6265 |
@@ -159,8 +160,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
 | `lib:machine` | The report on the hardware that `hw` prints | |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
-| `lib:image` | PNG and baseline JPEG, decoders and encoders, and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
-| `lib:svg` | Draws SVG at any size: shapes, groups, and gradients | SVG 2, CSS Transforms 1 |
+| `lib:image` | PNG and JPEG, decoders (also progressive) and encoders (baseline), and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
+| `lib:svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:wave` | WAV reader | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
@@ -191,7 +192,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`, `record`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 
