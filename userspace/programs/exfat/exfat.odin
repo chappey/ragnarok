@@ -66,6 +66,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
 		if draft := draft_of(client); draft != nil {
+			g_looking = -1 // this needs SECTOR_AT, where somebody else may be in the middle of a directory
 			finish(draft, keep = false)
 		}
 		g_dirs[client] = {}
