@@ -146,7 +146,7 @@ type1_open :: proc "contextless" (file: []u8, index: []Type1_Entry) -> (f: Type1
 			}
 			number, good := type1_number(type1_word(f.file, &i))
 			entry := type1_entry(&f, &i) or_break
-			if good && number >= 0 && int(number) < count {
+			if good && number >= 0 && number < f64(count) {
 				f.subrs[int(number)] = entry
 			}
 		}
@@ -187,7 +187,7 @@ type1_entry :: proc "contextless" (f: ^Type1, at: ^int) -> (entry: Type1_Entry, 
 	count := type1_number(type1_word(f.file, at)) or_return
 	type1_word(f.file, at)
 	from := at^ + 1
-	if count < 0 || count > 65535 || from + int(count) > len(f.file) {
+	if !(count >= 0 && count <= 65535) || from + int(count) > len(f.file) { // it can also be no number
 		return
 	}
 	at^ = from + int(count)
