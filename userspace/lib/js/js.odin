@@ -307,6 +307,15 @@ vm_call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (resul
 	return leave(vm, temps, result)
 }
 
+// Runs what waits for promises, and what that leads to, until nothing is left. An event loop does this after each call.
+vm_drain_microtasks :: proc "contextless" (vm: ^VM) -> Error {
+	enter(vm)
+	temps := vm.temps_count
+	jobs_run(vm)
+	_, error := leave(vm, temps)
+	return error
+}
+
 // The global object, whose properties are the global variables
 vm_global :: proc "contextless" (vm: ^VM) -> Value {
 	return object_value(vm.global)
