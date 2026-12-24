@@ -38,6 +38,18 @@ tsc_calibrate :: proc "contextless" (pm_timer_port: u16) -> bool {
 	}
 }
 
+// Whether the processor says that the TSC keeps its rate in all power states. QEMU without a hypervisor never says so.
+// AMD64 APM vol. 3, E.4.6
+tsc_is_invariant :: proc "contextless" () -> bool {
+	most, power: [4]u32
+	cpuid(0x8000_0000, 0, &most)
+	if most[0] < 0x8000_0007 {
+		return false
+	}
+	cpuid(0x8000_0007, 0, &power)
+	return power[3] & (1 << 8) != 0
+}
+
 tsc_us :: proc "contextless" () -> u64 {
 	cycles := rdtsc() - g_tsc_boot
 	return cycles / g_tsc_khz * 1000 + cycles % g_tsc_khz * 1000 / g_tsc_khz // cycles * 1000 would overflow after weeks

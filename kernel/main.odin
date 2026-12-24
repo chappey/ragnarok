@@ -67,7 +67,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		log.line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
 	}
 
-	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz")
+	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz", "" if arch.tsc_is_invariant() else " (not said to be invariant)")
 
 	log.line("INFO", "GOP=", u64(g_framebuffer.width), "x", u64(g_framebuffer.height), " fb=", log.Hex(u64(uintptr(g_framebuffer.pixels))))
 

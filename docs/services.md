@@ -204,7 +204,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 
-- **10.1 Suites:** TLS 1.3 client only. Key exchange: X25519MLKEM768 (25.2) with fallback to X25519. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, and SSSE3 (verified at boot).
+- **10.1 Suites:** TLS 1.3 client only. Key exchange: X25519MLKEM768 (25.2) with fallback to X25519. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, SSSE3, and RDRAND (verified at boot).
 - **10.2 Strict verification:** Never transmits application data or ignores bad certificates.
 - **10.3 Root store:** `roots.bin`, generated from a Mozilla PEM bundle via `odin run meta -- roots <pem>`. Certificate validity uses the SNTP-synced clock (4.9).
 - **10.4 Truncation:** Unexpected TCP close before `close_notify` fails unless the HTTP payload already reached its known end.

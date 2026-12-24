@@ -78,6 +78,7 @@ cpu_missing_feature :: proc "contextless" () -> string {
 	case standard[2] & (1 << 9) == 0:    return "SSSE3" // this and the next two for the ciphers of TLS
 	case standard[2] & (1 << 1) == 0:    return "PCLMULQDQ"
 	case standard[2] & (1 << 25) == 0:   return "AES"
+	case standard[2] & (1 << 30) == 0:   return "RDRAND" // for keys: programs have nothing else to seed from
 	case structured[1] & (1 << 7) == 0:  return "SMEP"
 	case structured[1] & (1 << 20) == 0: return "SMAP"
 	case extended[3] & (1 << 20) == 0:   return "NX"
