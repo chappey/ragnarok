@@ -49,6 +49,15 @@ Control :: struct {
 }
 
 @(private)
+HELD_NONE :: -1
+
+// The slots with the same bits as `held` and `held_float` there, or HELD_NONE
+@(private)
+Held :: struct {
+	number, float: [2]int,
+}
+
+@(private)
 Translator :: struct {
 	m:             ^Module,
 	r:             Reader,
@@ -66,13 +75,16 @@ Translator :: struct {
 	last:          int, // the last instruction, if its result can go elsewhere, or -1
 	live:          bool, // what comes now can run
 	full:          bool, // there were more words than room
+	held:          Held, // what the registers of execute.odin have at this point
+	held_before:   Held, // the same in front of the last instruction
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-func
 @(private)
 function_translate :: proc "contextless" (t: ^Translator, f: ^Func) -> Error {
 	t.func = f
-	t.count, t.count_most, t.control_count, t.last, t.live = 0, 0, 0, -1, true
+	t.count, t.count_most, t.control_count, t.live = 0, 0, 0, true
+	label_put(t)
 	t.local_count = copy(t.locals[:SLOTS_MOST], f.type.params)
 	groups := read_count(&t.r) // a range would read it again each time
 	for _ in 0 ..< groups { // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-local
@@ -116,7 +128,102 @@ word_put :: proc "contextless" (t: ^Translator, w: Word) {
 @(private)
 emit_number :: proc "contextless" (t: ^Translator, op: int, a := 0, b := 0, c := 0) {
 	t.last = -1
+	held := t.held
+	t.held_before = held
+	op := op
+	first, second, result := op_classes(op)
+	if slot := a if op_is_store(op) else c; second != .None && slot_is_held(&held, slot, second) {
+		op |= SECOND
+	} else if first != .None && slot_is_held(&held, b, first) {
+		op |= FIRST
+	}
 	word_put(t, {value = u64(u16(op)) | u64(u16(a)) << 16 | u64(u16(b)) << 32 | u64(u16(c)) << 48})
+	if result == .None {
+		return
+	}
+	slot_change(t, a)
+	if result != .Unknown {
+		into := &t.held.float if result == .Float else &t.held.number
+		is_copy := op &~ HOLDS == int(Op.Copy) || op &~ HOLDS == int(Op.Copy_Float)
+		into^ = {a, b if is_copy && a != b else HELD_NONE}
+	}
+}
+
+// Where a branch from elsewhere can arrive: nothing is known of the registers there, and what comes before stays as it is.
+@(private)
+label_put :: proc "contextless" (t: ^Translator) {
+	t.last, t.held = -1, {HELD_NONE, HELD_NONE}
+}
+
+@(private)
+slot_is_held :: proc "contextless" (held: ^Held, slot: int, class: Class) -> bool {
+	at := held.float if class == .Float else held.number
+	return at[0] == slot || at[1] == slot
+}
+
+// Something else is in a slot now.
+@(private)
+slot_change :: proc "contextless" (t: ^Translator, slot: int) {
+	for &at in t.held.number {
+		at = at if at != slot else HELD_NONE
+	}
+	for &at in t.held.float {
+		at = at if at != slot else HELD_NONE
+	}
+}
+
+@(private)
+Class :: enum u8 {
+	None,
+	Unknown, // of a result that no register has
+	Number,
+	Float,
+}
+
+@(private)
+class_of :: proc "contextless" (type: Value_Type) -> Class {
+	return .Float if type == .F32 || type == .F64 else .Number
+}
+
+@(private)
+op_is_store :: proc "contextless" (op: int) -> bool {
+	return op & 0xFF >= int(Code.I32_Store) && op & 0xFF <= int(Code.I64_Store32)
+}
+
+/*
+Which operands an instruction can take from a register, and whether it writes the slot `a`. This has to say the same as
+handlers_fill, and as what each handler gives to the next one.
+*/
+@(private)
+op_classes :: proc "contextless" (op: int) -> (first, second, result: Class) {
+	form, code := op & FORMS, Code(op & 0xFF)
+	if op < int(Code.I32_Load) || form == 0 && op >= int(Op.Sat_I32_F32_S) {
+		#partial switch Op(op) {
+		case .Copy:                                return .Number, .None, .Number
+		case .Copy_Float:                          return .Float, .None, .Float
+		case .Const, .Const_Signed, .Const_Long:   return .None, .None, .Number
+		case .Br_If, .Br_If_Not, .Return_One:      return .Number, .None, .None
+		case .Return_One_Float:                    return .Float, .None, .None
+		case .Global_Set, .Global_Set_Import:      return .Number, .None, .None
+		case .Select:                              return .Number, .None, .Number
+		case .Global_Get, .Global_Get_Import:      return .None, .None, .Number
+		case .Sat_I32_F32_S ..= .Sat_I64_F64_U:    return .None, .None, .Number
+		case .Ref_Func, .Memory_Size, .Memory_Grow, .Table_Get, .Table_Size, .Table_Grow: return .None, .None, .Unknown
+		}
+		return
+	}
+	if code <= .I64_Store32 {
+		at := Class.Number if form != FIXED else .None
+		class := memory_shapes[code - .I32_Load].type
+		if op_is_store(op) {
+			return at, class_of(class), .None
+		}
+		return at, .None, class_of(class)
+	}
+	from, two, to := number_types(code)
+	first, result = class_of(from), class_of(to) if form < BRANCH else .None
+	second = first if two && (form == 0 || form == BRANCH || form == BRANCH_NOT) else .None
+	return
 }
 
 @(private)
@@ -139,6 +246,11 @@ emit_result :: proc "contextless" (t: ^Translator, op: int, type: Value_Type, b 
 	}
 	t.last = at if t.live && !t.full else -1
 	return operand_push(t, {type = type})
+}
+
+@(private)
+emit_copy :: proc "contextless" (t: ^Translator, to, from: int, type: Value_Type) {
+	emit(t, .Copy_Float if class_of(type) == .Float else .Copy, to, from)
 }
 
 // Puts a constant in a slot.
@@ -176,7 +288,7 @@ operand_settle :: proc "contextless" (t: ^Translator, index: int) {
 	o := &t.operands[index]
 	switch o.from {
 	case .Stack:
-	case .Local:    emit(t, .Copy, t.local_count + index, int(o.local))
+	case .Local:    emit_copy(t, t.local_count + index, int(o.local), o.type)
 	case .Constant: emit_constant(t, t.local_count + index, o.value)
 	}
 	o.from = .Stack
@@ -247,6 +359,17 @@ types_push :: proc "contextless" (t: ^Translator, types: []Value_Type) -> Error 
 	return .None
 }
 
+// What a function gives. If that is one result, it is held as well: see return_from and func_enter.
+@(private)
+results_push :: proc "contextless" (t: ^Translator, types: []Value_Type) -> Error {
+	label_put(t)
+	if len(types) == 1 {
+		into := &t.held.float if class_of(types[0]) == .Float else &t.held.number
+		into[0] = t.local_count + t.count
+	}
+	return types_push(t, types)
+}
+
 // -- Blocks --
 
 @(private)
@@ -271,7 +394,8 @@ control_check :: proc "contextless" (t: ^Translator) -> Error {
 @(private)
 control_dies :: proc "contextless" (t: ^Translator) {
 	control := &t.controls[t.control_count - 1]
-	t.count, control.unreachable, t.live, t.last = control.height, true, false, -1
+	t.count, control.unreachable, t.live = control.height, true, false
+	label_put(t)
 }
 
 // What a branch to a block brings along: to the start of a loop its parameters, and to the end of others their results.
@@ -305,6 +429,9 @@ target_put :: proc "contextless" (t: ^Translator, control: ^Control) {
 @(private)
 patches_end :: proc "contextless" (t: ^Translator, control: ^Control) {
 	t.last = -1
+	if control.patches != 0 || !t.live {
+		label_put(t)
+	}
 	for at := control.patches; at != 0; {
 		next := int(t.words[at].value)
 		t.words[at].offset = t.word_count - at
@@ -316,7 +443,7 @@ patches_end :: proc "contextless" (t: ^Translator, control: ^Control) {
 // The same for one word.
 @(private)
 patch :: proc "contextless" (t: ^Translator, at: int) {
-	t.last = -1
+	label_put(t)
 	if at != 0 && !t.full {
 		t.words[at].offset = t.word_count - at
 	}
@@ -344,7 +471,7 @@ branch_put :: proc "contextless" (t: ^Translator, control: ^Control) {
 			if top.from == .Constant {
 				emit_constant(t, from, top.value)
 			}
-			emit(t, .Return_One, 0, slot)
+			emit(t, .Return_One_Float if class_of(control.results[0]) == .Float else .Return_One, 0, slot)
 		case: emit(t, .Return_Many, 0, from, count)
 		}
 		return
@@ -353,7 +480,7 @@ branch_put :: proc "contextless" (t: ^Translator, control: ^Control) {
 		switch {
 		case count > 1:            emit(t, .Move, to, from, count)
 		case top.from == .Constant: emit_constant(t, to, top.value)
-		case:                       emit(t, .Copy, to, slot)
+		case:                       emit_copy(t, to, slot, top.type)
 		}
 	}
 	emit(t, .Br)
@@ -388,6 +515,8 @@ branch_check :: proc "contextless" (t: ^Translator, control: ^Control) -> Error 
 Condition :: struct {
 	op, not: int,
 	b, c:    int,
+	long:    bool, // `value` is in the word behind it
+	value:   u64,
 }
 
 @(private)
@@ -395,17 +524,25 @@ condition_pop :: proc "contextless" (t: ^Translator) -> (condition: Condition, e
 	o := operand_pop(t, .I32) or_return
 	if o.from == .Stack && t.last >= 0 && int(t.words[t.last].a) == t.local_count + t.count {
 		w := t.words[t.last]
-		code, form := Code(w.op & 0xFF), int(w.op) &~ 0xFF
-		if form <= SHORT && code >= .I32_Eq && code <= .F64_Ge && code != .I64_Eqz {
-			t.word_count, t.last = t.last, -1
-			op := int(w.op) + BRANCH
-			not := form + BRANCH + int(code_opposite(code)) if code < .F32_Eq else BRANCH_FLOAT_NOT + int(code)
-			return {op, not, int(w.b), int(w.c)}, .None
+		code, form := Code(w.op & 0xFF), int(w.op) & FORMS
+		if form <= LONG && code >= .I32_Eq && code <= .F64_Ge && code != .I64_Eqz {
+			value := t.words[t.last + 1].value if form == LONG else 0
+			t.word_count, t.last, t.held = t.last, -1, t.held_before
+			op := int(code) + form + BRANCH
+			not := form + BRANCH + int(code_opposite(code)) if code < .F32_Eq else (BRANCH_NOT if form == 0 else BRANCH_LONG_NOT) + int(code)
+			return {op, not, int(w.b), int(w.c), form == LONG, value}, .None
 		}
 	}
-	return {int(Op.Br_If), int(Op.Br_If_Not), operand_slot(t, o), 0}, .None
+	return {int(Op.Br_If), int(Op.Br_If_Not), operand_slot(t, o), 0, false, 0}, .None
 }
-#assert(BRANCH + SHORT == BRANCH_SHORT)
+
+@(private)
+condition_put :: proc "contextless" (t: ^Translator, condition: Condition, op: int) {
+	emit_number(t, op, 0, condition.b, condition.c)
+	if condition.long {
+		emit_value(t, condition.value)
+	}
+}
 
 // The comparison of integers that is true when this one is not
 @(private)
@@ -464,7 +601,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		operands_settle(t, WINDOW)
 		types_pop(t, type.params) or_return
 		if code == .Loop {
-			t.last = -1
+			label_put(t)
 		}
 		return control_push(t, .Block if code == .Block else .Loop, type)
 	case .If:
@@ -472,7 +609,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		condition := condition_pop(t) or_return
 		operands_settle(t, WINDOW) // which changes nothing that the condition looks at: those are above, or locals
 		types_pop(t, type.params) or_return
-		emit_number(t, condition.not, 0, condition.b, condition.c)
+		condition_put(t, condition, condition.not)
 		at := t.word_count
 		emit_value(t, 0)
 		live := t.live
@@ -518,10 +655,10 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		condition := condition_pop(t) or_return
 		branch_check(t, control) or_return
 		if is_direct(t, control) {
-			emit_number(t, condition.op, 0, condition.b, condition.c)
+			condition_put(t, condition, condition.op)
 			target_put(t, control)
 		} else {
-			emit_number(t, condition.not, 0, condition.b, condition.c)
+			condition_put(t, condition, condition.not)
 			at := t.word_count
 			emit_value(t, 0)
 			branch_put(t, control)
@@ -550,7 +687,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		types_pop(t, type.params) or_return
 		emit(t, .Call if own >= 0 else .Call_Import, 0, t.local_count + t.count)
 		word_put(t, {func = &m.own_funcs[own]} if own >= 0 else {value = u64(index)})
-		return types_push(t, type.results)
+		return results_push(t, type.results)
 	case .Call_Indirect:
 		index, table := read_u32(r), read_u32(r)
 		if int(index) >= len(m.types) || int(table) >= len(m.table_types) {
@@ -566,7 +703,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		emit(t, .Call_Indirect, 0, t.local_count + t.count, place)
 		emit_value(t, u64(uintptr(type)))
 		emit_value(t, u64(table))
-		return types_push(t, type.results)
+		return results_push(t, type.results)
 	case .Drop: // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-instr-parametric
 		operand_pop(t) or_return
 	case .Select, .Select_Typed:
@@ -679,27 +816,66 @@ local_set :: proc "contextless" (t: ^Translator, index: int, keep: bool) -> Erro
 	o := operand_pop(t, type) or_return
 	// Those further down that still mean what the local had until now
 	used := false
-	for i in max(t.count - WINDOW, 0) ..< t.count {
-		if other := &t.operands[i]; other.from == .Local && int(other.local) == index {
-			operand_settle(t, i)
-			used = true
+	for other in t.operands[max(t.count - WINDOW, 0):t.count] {
+		used |= other.from == .Local && int(other.local) == index
+	}
+	is_last := o.from == .Stack && t.last >= 0 && int(t.words[t.last].a) == t.local_count + t.count
+	if used {
+		// The last instruction can wait until those are where they belong, as it has nothing to do with their places.
+		first, second: Word
+		count := t.word_count - t.last
+		if is_last {
+			first = t.words[t.last]
+			if count == 2 {
+				second = t.words[t.last + 1]
+			}
+			t.word_count, t.held = t.last, t.held_before
+		}
+		for i in max(t.count - WINDOW, 0) ..< t.count {
+			if other := &t.operands[i]; other.from == .Local && int(other.local) == index {
+				operand_settle(t, i)
+			}
+		}
+		if is_last {
+			at := t.word_count
+			emit_number(t, int(first.op) &~ HOLDS, int(first.a), int(first.b), int(first.c))
+			if count == 2 {
+				word_put(t, second)
+			}
+			t.last = at if t.live && !t.full else -1
+			is_last = t.last >= 0
 		}
 	}
-	if !used && o.from == .Stack && t.last >= 0 && int(t.words[t.last].a) == t.local_count + t.count {
-		t.words[t.last].a = u16(index) // it goes right there
+	if is_last {
+		result_move(t, t.local_count + t.count, index)
 		t.last = -1
 		return operand_push(t, {type = type, from = .Local, local = u16(index)}) if keep else .None
 	}
 	switch {
 	case o.from == .Constant:                       emit_constant(t, index, o.value)
 	case o.from == .Local && int(o.local) == index:
-	case:                                           emit(t, .Copy, index, operand_slot(t, o))
+	case:                                           emit_copy(t, index, operand_slot(t, o), type)
 	}
 	if !keep {
 		return .None
 	}
 	o.type = type
 	return operand_push(t, o)
+}
+
+// Has the last instruction put its result somewhere else.
+@(private)
+result_move :: proc "contextless" (t: ^Translator, from, to: int) {
+	t.words[t.last].a = u16(to)
+	is_number, is_float := t.held.number[0] == from, t.held.float[0] == from
+	slot_change(t, from)
+	slot_change(t, to)
+	if is_number {
+		t.held.number[0] = to
+	}
+	if is_float {
+		t.held.float[0] = to
+	}
 }
 
 @(private)
@@ -745,6 +921,7 @@ br_table_translate :: proc "contextless" (t: ^Translator) -> Error {
 			}
 			if control.stub < first {
 				control.stub = t.word_count
+				label_put(t)
 				branch_put(t, control)
 			}
 			t.words[first + i].offset = control.stub - (first + i)
@@ -755,18 +932,23 @@ br_table_translate :: proc "contextless" (t: ^Translator) -> Error {
 	return .None
 }
 
+@(private)
+Shape :: struct {
+	type: Value_Type,
+	log2: u8, // of the bytes
+}
+
+// Of the loads and stores, in the order of their numbers
+@(private, rodata)
+memory_shapes := [?]Shape {
+	{.I32, 2}, {.I64, 3}, {.F32, 2}, {.F64, 3}, {.I32, 0}, {.I32, 0}, {.I32, 1}, {.I32, 1}, {.I64, 0}, {.I64, 0}, {.I64, 1}, {.I64, 1}, {.I64, 2}, {.I64, 2},
+	{.I32, 2}, {.I64, 3}, {.F32, 2}, {.F64, 3}, {.I32, 0}, {.I32, 1}, {.I64, 0}, {.I64, 1}, {.I64, 2},
+}
+
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-memarg
 @(private)
 memory_translate :: proc "contextless" (t: ^Translator, code: Code) -> Error {
-	Shape :: struct {
-		type: Value_Type,
-		log2: u8, // of the bytes
-	}
-	@(static, rodata) shapes := [?]Shape {
-		{.I32, 2}, {.I64, 3}, {.F32, 2}, {.F64, 3}, {.I32, 0}, {.I32, 0}, {.I32, 1}, {.I32, 1}, {.I64, 0}, {.I64, 0}, {.I64, 1}, {.I64, 1}, {.I64, 2}, {.I64, 2},
-		{.I32, 2}, {.I64, 3}, {.F32, 2}, {.F64, 3}, {.I32, 0}, {.I32, 1}, {.I64, 0}, {.I64, 1}, {.I64, 2},
-	}
-	shape := shapes[code - .I32_Load]
+	shape := memory_shapes[code - .I32_Load]
 	align, offset := read_u32(&t.r), read_u32(&t.r)
 	if align >= 32 || t.r.failed {
 		return .Malformed
@@ -856,7 +1038,7 @@ number_translate :: proc "contextless" (t: ^Translator, code: Code) -> Error {
 		case .I32_Eqz, .I64_Eqz: // the same as a comparison with 0, and after another one, the opposite of that
 			if o.from == .Stack && t.last >= 0 && int(t.words[t.last].a) == t.local_count + t.count && code == .I32_Eqz {
 				w := &t.words[t.last]
-				if have := Code(w.op & 0xFF); w.op < BRANCH && have >= .I32_Eq && have <= .I64_Ge_U && have != .I64_Eqz {
+				if have := Code(w.op & 0xFF); int(w.op) & FORMS < BRANCH && have >= .I32_Eq && have <= .I64_Ge_U && have != .I64_Eqz {
 					w.op = w.op &~ 0xFF | u16(code_opposite(have))
 					return operand_push(t, {type = .I32}) // which it was before, so `last` stays
 				}

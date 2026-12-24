@@ -34,6 +34,7 @@ Reads and checks a module. All of `memory` is its own from then on: about eight 
 never less than MEMORY_BYTES_LEAST.
 */
 open :: proc "contextless" (m: ^Module, bytes, memory: []u8) -> Error {
+	handlers_fill()
 	intrinsics.mem_zero(m, size_of(Module))
 	m.bytes, m.start, m.data_count = bytes, -1, -1
 	if len(memory) < MEMORY_BYTES_LEAST {
@@ -643,6 +644,7 @@ code_read :: proc "contextless" (m: ^Module, r: ^Reader, scratch: []u8) -> Error
 			return error
 		}
 		f.code = t.words[first:]
+		function_fuse(t.words[first:t.word_count], t.local_count)
 		r.at += size
 	}
 	m.arena.used += t.word_count * size_of(Word)

@@ -231,6 +231,7 @@ others are here, where the module has numbers for what has become something else
 Op :: enum u16 {
 	Bad,
 	Copy, // a <- b
+	Copy_Float, // the same for what will mostly be used as a float
 	Const, // a <- c << 16 | b
 	Const_Signed, // the same with its sign in 64 bits
 	Const_Long, // a <- the next word
@@ -240,6 +241,7 @@ Op :: enum u16 {
 	Br_Table, // b; the next word is a count, and one more than that follow
 	Return,
 	Return_One, // b
+	Return_One_Float, // b
 	Return_Many, // c from b on
 	Call, // with its values from b on; the next word is the Func
 	Call_Import, // the same; the next word is the number of the function
@@ -258,6 +260,14 @@ Op :: enum u16 {
 	Memory_Fill, // at a, with b, c bytes
 	Memory_Init, // to a, from b, c bytes; the next word is the segment
 	Data_Drop, // the next word
+	Sat_I32_F32_S = 0xD0, // More_Code from here on
+	Sat_I32_F32_U,
+	Sat_I32_F64_S,
+	Sat_I32_F64_U,
+	Sat_I64_F32_S,
+	Sat_I64_F32_U,
+	Sat_I64_F64_S,
+	Sat_I64_F64_U,
 	Table_Get, // a <- b; the next word is the table, as in all below
 	Table_Set, // at b, c
 	Table_Size, // a
@@ -268,28 +278,26 @@ Op :: enum u16 {
 	Elem_Drop, // the next word
 	Switch_Back, // the caller is another module
 	Finish, // so is the host
-	Sat_I32_F32_S = 0xD0, // More_Code from here on
-	Sat_I32_F32_U,
-	Sat_I32_F64_S,
-	Sat_I32_F64_U,
-	Sat_I64_F32_S,
-	Sat_I64_F32_U,
-	Sat_I64_F64_S,
-	Sat_I64_F64_U,
 }
 
-@(private)
-OPS :: 0x600
-
 // Added to a Code
-@(private) FORM        :: 0x100
-@(private) SHORT       :: 0x100 // c is a number itself, with its sign
-@(private) LONG        :: 0x200 // the next word is the second operand
-@(private) BRANCH      :: 0x300 // a comparison and a Br_If in one. a is of no use
-@(private) BRANCH_SHORT :: 0x400
-@(private) BRANCH_FLOAT_NOT :: 0x500 // goes there if the comparison is false, which for NaN is not the same as the opposite one
-@(private) FAR         :: 0x100 // of memory: the next word is the offset, and not c
-@(private) FIXED       :: 0x200 // the next word is the whole address, and b nothing
+@(private) SHORT           :: 0x100 // c is a number itself, with its sign
+@(private) LONG            :: 0x200 // the next word is the second operand
+@(private) BRANCH          :: 0x300 // a comparison and a Br_If in one. a is of no use
+@(private) BRANCH_SHORT    :: 0x400
+@(private) BRANCH_LONG     :: 0x500
+@(private) BRANCH_NOT      :: 0x600 // of floats: goes there if the comparison is false, which for NaN is not the same as the opposite one
+@(private) BRANCH_LONG_NOT :: 0x700
+@(private) FAR             :: 0x100 // of memory: the next word is the offset, and not c
+@(private) FIXED           :: 0x200 // the next word is the whole address, and b nothing
+@(private) FORMS           :: 0x700
+
+// Added to any that can read an operand from the register where the last result is, and not from its slot. b and c still
+// say which slot that is.
+@(private) FIRST  :: 0x800 // the first operand, an address, or a condition: b
+@(private) SECOND :: 0x1000 // the second one, c, or what is stored, a
+@(private) HOLDS  :: FIRST | SECOND
+#assert(BRANCH + SHORT == BRANCH_SHORT && BRANCH + LONG == BRANCH_LONG && BRANCH_NOT + LONG - SHORT == BRANCH_LONG_NOT)
 
 @(private)
 Word :: struct #raw_union {
@@ -303,4 +311,4 @@ Word :: struct #raw_union {
 	halves:  [2]u32, // the upper one is b and c
 }
 #assert(size_of(Word) == 8)
-#assert(max(Op) < Op(int(Op.Sat_I32_F32_S) + 8) && u16(Op.Finish) < u16(Code.I32_Load))
+#assert(max(Op) <= Op(0xFF) && u16(Op.Data_Drop) < u16(Code.I32_Load) && u16(Op.Sat_I32_F32_S) > u16(Code.I64_Extend32_S))

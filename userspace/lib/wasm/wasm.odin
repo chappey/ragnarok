@@ -285,7 +285,6 @@ A function `start` that it may have is only run by `start_run`.
 https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-instantiation
 */
 instantiate :: proc "contextless" (m: ^Module, memory: []u8) -> (error: Error, trap: Trap) {
-	handlers_fill()
 	at: [Kind]int
 	for &i in m.imports {
 		number := at[i.kind]
@@ -420,6 +419,7 @@ Machine :: struct {
 	module: ^Module,
 	next:   ^Func, // that is about to be called
 	trap:   Trap,
+	stack_end, frames_end: uintptr, // the first address behind each, while it runs
 }
 
 // Runs the function `start`, if the module has one.

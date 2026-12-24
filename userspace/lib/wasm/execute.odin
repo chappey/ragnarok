@@ -14,12 +14,24 @@ parameters. A call within the module only takes a Frame, and never our own stack
 
 The bytes of a module cannot be reached by it, and it cannot make the instructions here: open has checked every slot, every
 target, and every index. What is checked while it runs is what only shows then: addresses, tables, divisors, and depth.
+
+`top` is where the next Frame goes. `held` and `held_float` are what the last instruction with a result has put in its slot,
+a number or a float: the next one mostly wants just that, and memory that was written a moment ago takes several cycles to
+come back. `emit_number` in translate.odin decides which instructions may read them there.
 */
 @(private)
-Handler :: #type proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap
+Handler :: #type proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap
 
 @(private)
-g_handlers: [OPS]Handler // by handlers_fill. A constant table cannot be made of procedures with parameters
+Handlers :: struct {
+	at: [OPS]Handler,
+}
+
+@(private)
+Float :: #simd[2]f64 // only the lower half is of use, or a quarter for an f32
+
+@(private)
+g_handlers: Handlers // by handlers_fill. A constant table cannot be made of procedures with parameters
 
 @(private)
 machine_run :: proc "contextless" (vm: ^Machine, f: ^Func) -> Trap {
@@ -30,10 +42,12 @@ machine_run :: proc "contextless" (vm: ^Machine, f: ^Func) -> Trap {
 		return .Stack
 	}
 	vm.frames[0] = {ip = &finish, fp = fp, func = f}
-	vm.depth, vm.module = 1, f.module
+	vm.module = f.module
+	vm.stack_end = uintptr(fp) + uintptr(len(vm.stack)) * size_of(u64)
+	vm.frames_end = uintptr(raw_data(vm.frames)) + uintptr(len(vm.frames)) * size_of(Frame)
 	intrinsics.mem_zero(fp[len(f.type.params):], int(f.zeroes) * size_of(u64))
 	memory, size := memory_now(vm)
-	return g_handlers[f.code[0].op](vm, f.code, fp, memory, size, vm.fuel)
+	return g_handlers.at[f.code[0].op](vm, f.code, fp, memory, size, vm.fuel, &g_handlers, raw_data(vm.frames)[1:], 0, {})
 }
 
 @(private)
@@ -44,93 +58,163 @@ memory_now :: #force_inline proc "contextless" (vm: ^Machine) -> (bytes: [^]u8, 
 	return nil, 0
 }
 
+// Only the end of a run, and functions from outside, can see how deep it is.
+@(private)
+depth_set :: #force_inline proc "contextless" (vm: ^Machine, top: [^]Frame) {
+	vm.depth = int(uintptr(top) - uintptr(raw_data(vm.frames))) / size_of(Frame)
+}
+
 // Where all traps end.
 @(private)
-stop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+stop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	vm.fuel = fuel
+	depth_set(vm, top)
 	return vm.trap
 }
 
 @(private)
-bad :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
-	vm.trap = .Unreachable
-	return #must_tail stop(vm, ip, fp, memory, size, fuel)
+stop_bounds :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+	vm.trap = .Memory_Bounds
+	return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 }
 
 @(private)
-finish_run :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+stop_fuel :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+	vm.trap = .Fuel
+	return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
+}
+
+@(private)
+bad :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+	vm.trap = .Unreachable
+	return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
+}
+
+@(private)
+finish_run :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	vm.fuel = fuel
+	depth_set(vm, top)
 	return .None
 }
 
 // -- Numbers --
 
+/*
+HELD says which operand is read from `held` or `held_float` and not from its slot: FIRST, SECOND, or neither (0). FROM and
+TO are the types of the operands and of the result.
+*/
 @(private)
-binary :: proc "contextless" ($CODE: Code, $FORMED: int) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+binary :: proc "contextless" ($CODE: Code, $FORMED, $HELD: int, $FROM, $TO: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			second := operand_second(FORMED, ip, fp)
+			first := operand(HELD == FIRST, FROM, ip[0].b, fp, held, held_float)
+			second := operand_second(FORMED, HELD == SECOND, FROM, ip, fp, held, held_float)
 			when CODE >= .I32_Div_S && CODE <= .I32_Rem_U || CODE >= .I64_Div_S && CODE <= .I64_Rem_U {
-				vm.trap = division_trap(CODE, fp[ip[0].b], second)
-				if vm.trap != .None {
-					return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				if trap := division_trap(CODE, first, second); trap != .None {
+					vm.trap = trap
+					return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 				}
 			}
-			fp[ip[0].a] = binary_value(CODE, fp[ip[0].b], second)
+			value := binary_value(CODE, first, second)
+			fp[ip[0].a] = value
 			next := ip[2:] if FORMED == LONG else ip[1:]
-			return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, fuel)
+			when TO == .F32 || TO == .F64 {
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, held, float_hold(TO, value))
+			} else {
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, value, held_float)
+			}
 		}
 	}
 }
 
 @(private)
-operand_second :: #force_inline proc "contextless" ($FORMED: int, ip: [^]Word, fp: [^]u64) -> u64 {
+operand :: #force_inline proc "contextless" ($IS_HELD: bool, $TYPE: Value_Type, slot: u16, fp: [^]u64, held: u64, held_float: Float) -> u64 {
+	when !IS_HELD {
+		#no_bounds_check return fp[slot]
+	} else when TYPE == .F32 {
+		return u64(transmute(u32)intrinsics.simd_extract(transmute(#simd[4]f32)held_float, 0))
+	} else when TYPE == .F64 {
+		return transmute(u64)intrinsics.simd_extract(held_float, 0)
+	} else {
+		return held
+	}
+}
+
+@(private)
+operand_second :: #force_inline proc "contextless" ($FORMED: int, $IS_HELD: bool, $TYPE: Value_Type, ip: [^]Word, fp: [^]u64, held: u64, held_float: Float) -> u64 {
 	#no_bounds_check {
 		when FORMED == SHORT {
 			return u64(i64(i16(ip[0].c)))
 		} else when FORMED == LONG {
 			return ip[1].value
 		} else {
-			return fp[ip[0].c]
+			return operand(IS_HELD, TYPE, ip[0].c, fp, held, held_float)
 		}
+	}
+}
+
+// An f32 has zeros above it, as in a slot. The upper half is not read by anybody.
+@(private)
+float_hold :: #force_inline proc "contextless" ($TYPE: Value_Type, value: u64) -> Float {
+	when TYPE == .F32 {
+		all: #simd[4]f32
+		return transmute(Float)intrinsics.simd_replace(all, 0, transmute(f32)u32(value))
+	} else {
+		all: Float = ---
+		return intrinsics.simd_replace(all, 0, transmute(f64)value)
 	}
 }
 
 // A comparison that is a branch as well
 @(private)
-binary_branch :: proc "contextless" ($CODE: Code, $FORMED: int, $WANT: bool) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+binary_branch :: proc "contextless" ($CODE: Code, $FORMED, $HELD: int, $WANT: bool, $FROM: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+		TARGET :: 2 when FORMED == LONG else 1
 		#no_bounds_check {
-			if (binary_value(CODE, fp[ip[0].b], operand_second(FORMED, ip, fp)) != 0) == WANT {
-				return #must_tail jump(vm, ip[1:], fp, memory, size, fuel)
+			first := operand(HELD == FIRST, FROM, ip[0].b, fp, held, held_float)
+			second := operand_second(FORMED, HELD == SECOND, FROM, ip, fp, held, held_float)
+			next := ip[TARGET + 1:]
+			if (binary_value(CODE, first, second) != 0) == WANT {
+				if fuel <= 0 {
+					return #must_tail stop_fuel(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
+				}
+				next = ip[TARGET + ip[TARGET].offset:]
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel - 1, jumps, top, held, held_float)
 			}
-			return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+			return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 	}
 }
 
 @(private)
-unary :: proc "contextless" ($CODE: Code) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+unary :: proc "contextless" ($CODE: Code, $HELD: int, $FROM, $TO: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
+			first := operand(HELD == FIRST, FROM, ip[0].b, fp, held, held_float)
 			when CODE >= .I32_Trunc_F32_S && CODE <= .I32_Trunc_F64_U || CODE >= .I64_Trunc_F32_S && CODE <= .I64_Trunc_F64_U {
-				vm.trap = truncation_trap(CODE, fp[ip[0].b])
-				if vm.trap != .None {
-					return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				if trap := truncation_trap(CODE, first); trap != .None {
+					vm.trap = trap
+					return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 				}
 			}
-			fp[ip[0].a] = unary_value(CODE, fp[ip[0].b])
-			return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, size, fuel)
+			value := unary_value(CODE, first)
+			fp[ip[0].a] = value
+			when TO == .F32 || TO == .F64 {
+				return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, held, float_hold(TO, value))
+			} else {
+				return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, value, held_float)
+			}
 		}
 	}
 }
 
 @(private)
 saturate :: proc "contextless" ($CODE: More_Code) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			fp[ip[0].a] = saturated(CODE, fp[ip[0].b])
-			return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, size, fuel)
+			value := saturated(CODE, fp[ip[0].b])
+			fp[ip[0].a] = value
+			return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, value, held_float)
 		}
 	}
 }
@@ -140,62 +224,64 @@ saturate :: proc "contextless" ($CODE: More_Code) -> Handler {
 // The address is a sum of two numbers of 32 bits, in 64, so it cannot wrap around.
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-load
 @(private)
-load :: proc "contextless" ($T, $EXTENDED: typeid, $FORMED: int) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+load :: proc "contextless" ($T, $EXTENDED: typeid, $FORMED, $HELD: int, $TO: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			at := address_of(FORMED, ip, fp)
+			at := address_of(FORMED, HELD == FIRST, ip, fp, held)
 			if at + size_of(T) > size {
-				vm.trap = .Memory_Bounds
-				return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				return #must_tail stop_bounds(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 			}
-			fp[ip[0].a] = u64(EXTENDED(intrinsics.unaligned_load((^T)(memory[at:]))))
+			value := u64(EXTENDED(intrinsics.unaligned_load((^T)(memory[at:]))))
+			fp[ip[0].a] = value
 			next := ip[1:] if FORMED == 0 else ip[2:]
-			return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, fuel)
+			when TO == .F32 || TO == .F64 {
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, held, float_hold(TO, value))
+			} else {
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, value, held_float)
+			}
 		}
 	}
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-store
 @(private)
-store :: proc "contextless" ($T: typeid, $FORMED: int) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+store :: proc "contextless" ($T: typeid, $FORMED, $HELD: int, $FROM: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			at := address_of(FORMED, ip, fp)
+			at := address_of(FORMED, HELD == FIRST, ip, fp, held)
 			if at + size_of(T) > size {
-				vm.trap = .Memory_Bounds
-				return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				return #must_tail stop_bounds(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 			}
-			intrinsics.unaligned_store((^T)(memory[at:]), T(fp[ip[0].a]))
+			intrinsics.unaligned_store((^T)(memory[at:]), T(operand(HELD == SECOND, FROM, ip[0].a, fp, held, held_float)))
 			next := ip[1:] if FORMED == 0 else ip[2:]
-			return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, fuel)
+			return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 	}
 }
 
 @(private)
-address_of :: #force_inline proc "contextless" ($FORMED: int, ip: [^]Word, fp: [^]u64) -> u64 {
+address_of :: #force_inline proc "contextless" ($FORMED: int, $IS_HELD: bool, ip: [^]Word, fp: [^]u64, held: u64) -> u64 {
 	#no_bounds_check {
 		when FORMED == FIXED {
 			return ip[1].value
-		} else when FORMED == FAR {
-			return u64(u32(fp[ip[0].b])) + ip[1].value
 		} else {
-			return u64(u32(fp[ip[0].b])) + u64(ip[0].c)
+			base := u64(u32(held if IS_HELD else fp[ip[0].b]))
+			return base + (ip[1].value if FORMED == FAR else u64(ip[0].c))
 		}
 	}
 }
 
 @(private)
-memory_size :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+memory_size :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		fp[ip[0].a] = size / PAGE_BYTES
-		return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-memory-grow
 @(private)
-memory_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+memory_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		m := vm.module.memory
 		before, by := m.pages, u32(fp[ip[0].b])
@@ -207,7 +293,7 @@ memory_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memo
 			bytes += u64(by) * PAGE_BYTES
 		}
 		fp[ip[0].a] = u64(before)
-		return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, bytes, fuel)
+		return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, bytes, fuel, jumps, top, held, held_float)
 	}
 }
 
@@ -220,7 +306,7 @@ BYTES_PER_FUEL :: 256
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-memory-init
 @(private)
 memory_bulk :: proc "contextless" ($OP: Op) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
 			to, from, count := u64(u32(fp[ip[0].a])), u64(u32(fp[ip[0].b])), u64(u32(fp[ip[0].c]))
 			left := fuel - int(count / BYTES_PER_FUEL)
@@ -234,7 +320,7 @@ memory_bulk :: proc "contextless" ($OP: Op) -> Handler {
 			}
 			if to + count > size || !within {
 				vm.trap = .Memory_Bounds
-				return #must_tail stop(vm, ip, fp, memory, size, left)
+				return #must_tail stop(vm, ip, fp, memory, size, left, jumps, top, held, held_float)
 			}
 			when OP == .Memory_Init {
 				bytes_move(memory[to:], raw_data(segment)[from:], int(count))
@@ -244,7 +330,7 @@ memory_bulk :: proc "contextless" ($OP: Op) -> Handler {
 				bytes_fill(memory[to:], u8(from), int(count))
 			}
 			next := ip[2:] if OP == .Memory_Init else ip[1:]
-			return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, left)
+			return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, left, jumps, top, held, held_float)
 		}
 	}
 }
@@ -290,45 +376,53 @@ bytes_fill :: proc "contextless" (to: [^]u8, value: u8, count: int) {
 }
 
 @(private)
-data_drop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+data_drop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		vm.module.data[ip[1].value].bytes = nil
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 // -- Slots --
 
 @(private)
-copy_slot :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
-	#no_bounds_check {
-		fp[ip[0].a] = fp[ip[0].b]
-		return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, size, fuel)
-	}
-}
-
-@(private)
-constant :: proc "contextless" ($OP: Op) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+copy_slot :: proc "contextless" ($IS_HELD: bool, $TYPE: Value_Type) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			when OP == .Const_Long {
-				fp[ip[0].a] = ip[1].value
-			} else when OP == .Const_Signed {
-				fp[ip[0].a] = u64(i64(i32(ip[0].halves[1])))
+			value := operand(IS_HELD, TYPE, ip[0].b, fp, held, held_float)
+			fp[ip[0].a] = value
+			when TYPE == .F64 {
+				return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, held, float_hold(TYPE, value))
 			} else {
-				fp[ip[0].a] = u64(ip[0].halves[1])
+				return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, value, held_float)
 			}
-			next := ip[2:] if OP == .Const_Long else ip[1:]
-			return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, fuel)
 		}
 	}
 }
 
 @(private)
-move :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+constant :: proc "contextless" ($OP: Op) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+		#no_bounds_check {
+			when OP == .Const_Long {
+				value := ip[1].value
+			} else when OP == .Const_Signed {
+				value := u64(i64(i32(ip[0].halves[1])))
+			} else {
+				value := u64(ip[0].halves[1])
+			}
+			fp[ip[0].a] = value
+			next := ip[2:] if OP == .Const_Long else ip[1:]
+			return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, value, held_float)
+		}
+	}
+}
+
+@(private)
+move :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		slots_move(fp, ip[0].a, ip[0].b, ip[0].c)
-		return #must_tail g_handlers[ip[1].op](vm, ip[1:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[1].op](vm, ip[1:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
@@ -343,80 +437,83 @@ slots_move :: #force_inline proc "contextless" (fp: [^]u64, to, from, count: u16
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-select
 @(private)
-select :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
-	#no_bounds_check {
-		first, second := fp[ip[0].c], fp[ip[1].value]
-		fp[ip[0].a] = first if u32(fp[ip[0].b]) != 0 else second
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
-	}
-}
-
-@(private)
-global :: proc "contextless" ($OP: Op) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+select :: proc "contextless" ($IS_HELD: bool) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			when OP == .Global_Get {
-				fp[ip[0].a] = ip[1].global.value
-			} else when OP == .Global_Set {
-				ip[1].global.value = fp[ip[0].b]
-			} else when OP == .Global_Get_Import {
-				fp[ip[0].a] = vm.module.globals[ip[1].value].value
-			} else {
-				vm.module.globals[ip[1].value].value = fp[ip[0].b]
-			}
-			return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+			condition := u32(operand(IS_HELD, .I32, ip[0].b, fp, held, held_float))
+			first, second := fp[ip[0].c], fp[ip[1].value]
+			value := first if condition != 0 else second
+			fp[ip[0].a] = value
+			return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, value, held_float)
 		}
 	}
 }
 
 @(private)
-ref_func :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+global :: proc "contextless" ($OP: Op, $IS_HELD: bool) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
+		#no_bounds_check {
+			when OP == .Global_Get || OP == .Global_Get_Import {
+				value := ip[1].global.value if OP == .Global_Get else vm.module.globals[ip[1].value].value
+				fp[ip[0].a] = value
+				return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, value, held_float)
+			} else {
+				g := ip[1].global if OP == .Global_Set else vm.module.globals[ip[1].value]
+				g.value = operand(IS_HELD, .I64, ip[0].b, fp, held, held_float)
+				return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
+			}
+		}
+	}
+}
+
+@(private)
+ref_func :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		fp[ip[0].a] = u64(uintptr(vm.module.funcs[ip[1].value]))
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 // -- Branches, each of which costs fuel, so that nothing goes on for ever --
 
-// `ip` is the word that says where to.
 @(private)
-jump :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+br :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		if fuel <= 0 {
-			vm.trap = .Fuel
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop_fuel(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
-		next := ip[ip[0].offset:]
-		return #must_tail g_handlers[next[0].op](vm, next, fp, memory, size, fuel - 1)
+		next := ip[1 + ip[1].offset:]
+		return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel - 1, jumps, top, held, held_float)
 	}
 }
 
 @(private)
-br :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
-	#no_bounds_check {
-		return #must_tail jump(vm, ip[1:], fp, memory, size, fuel)
-	}
-}
-
-@(private)
-br_if :: proc "contextless" ($WANT: bool) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+br_if :: proc "contextless" ($WANT, $IS_HELD: bool) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			if (u32(fp[ip[0].b]) != 0) == WANT {
-				return #must_tail jump(vm, ip[1:], fp, memory, size, fuel)
+			next := ip[2:]
+			if (u32(operand(IS_HELD, .I32, ip[0].b, fp, held, held_float)) != 0) == WANT {
+				if fuel <= 0 {
+					return #must_tail stop_fuel(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
+				}
+				next = ip[1 + ip[1].offset:]
+				return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel - 1, jumps, top, held, held_float)
 			}
-			return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+			return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 	}
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-br-table
 @(private)
-br_table :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+br_table :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
-		which := min(u64(u32(fp[ip[0].b])), ip[1].value)
-		return #must_tail jump(vm, ip[2 + which:], fp, memory, size, fuel)
+		which := 2 + min(u64(u32(fp[ip[0].b])), ip[1].value)
+		if fuel <= 0 {
+			return #must_tail stop_fuel(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
+		}
+		next := ip[int(which) + ip[which].offset:]
+		return #must_tail jumps.at[next[0].op](vm, next, fp, memory, size, fuel - 1, jumps, top, held, held_float)
 	}
 }
 
@@ -424,27 +521,25 @@ br_table :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory:
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-invoke
 @(private)
-call_own :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+call_own :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		f := ip[1].func
 		slots := fp[int(ip[0].b):] // without int, the compiler takes the upper half of an u16 for numbers below 0
-		if !frame_push(vm, f, ip[2:], fp, slots, fuel) {
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+		if !frame_push(vm, f, ip[2:], fp, slots, fuel, top) {
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
-		return #must_tail g_handlers[f.code[0].op](vm, f.code, slots, memory, size, fuel - 1 - int(f.zeroes / 16))
+		return #must_tail jumps.at[f.code[0].op](vm, f.code, slots, memory, size, fuel - 1 - int(f.zeroes / 16), jumps, top[1:], held, held_float)
 	}
 }
 
 @(private)
-frame_push :: #force_inline proc "contextless" (vm: ^Machine, f: ^Func, back: [^]Word, fp, slots: [^]u64, fuel: int, other: ^Module = nil) -> bool {
+frame_push :: #force_inline proc "contextless" (vm: ^Machine, f: ^Func, back: [^]Word, fp, slots: [^]u64, fuel: int, top: [^]Frame) -> bool {
 	#no_bounds_check {
-		end := uintptr(raw_data(vm.stack)) + uintptr(len(vm.stack)) * size_of(u64)
-		if vm.depth >= len(vm.frames) || uintptr(slots) + uintptr(f.slots) * size_of(u64) > end || fuel <= 0 {
+		if uintptr(top) >= vm.frames_end || uintptr(slots) + uintptr(f.slots) * size_of(u64) > vm.stack_end || fuel <= 0 {
 			vm.trap = .Stack if fuel > 0 else .Fuel
 			return false
 		}
-		vm.frames[vm.depth] = {back, fp, f, other}
-		vm.depth += 1
+		top[0].ip, top[0].fp, top[0].func = back, fp, f // only switch_back looks at the module
 		from := slots[len(f.type.params):]
 		for i in 0 ..< int(f.zeroes) {
 			intrinsics.volatile_store(&from[i], 0) // most have few, and a call for that takes longer
@@ -455,97 +550,106 @@ frame_push :: #force_inline proc "contextless" (vm: ^Machine, f: ^Func, back: [^
 
 // One that is only known now. It may be from outside, or of another module.
 @(private)
-func_enter :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+func_enter :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		@(static) back: Word
 		back.op = u16(Op.Switch_Back)
-		f := vm.next
+		f, top := vm.next, top
 		slots := fp[int(ip[0].b):]
 		after := ip[3:] if Op(ip[0].op) == .Call_Indirect else ip[2:]
 		if f.module == nil {
 			vm.fuel = fuel
+			depth_set(vm, top)
 			vm.trap = f.host(f.user_ptr, slots[:max(len(f.type.params), len(f.type.results))])
 			if vm.trap != .None {
-				return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 			}
 			bytes, count := memory_now(vm) // it may have become more
-			return #must_tail g_handlers[after[0].op](vm, after, fp, bytes, count, fuel)
+			result := slots[0] if len(f.type.results) > 0 else 0
+			return #must_tail jumps.at[after[0].op](vm, after, fp, bytes, count, fuel, jumps, top, result, float_hold(.F64, result))
 		}
 		if f.module != vm.module { // a frame for the way back, and one for the function
-			if vm.depth + 1 >= len(vm.frames) {
+			if uintptr(top[1:]) >= vm.frames_end {
 				vm.trap = .Stack
-				return #must_tail stop(vm, ip, fp, memory, size, fuel)
+				return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 			}
-			vm.frames[vm.depth] = {after, fp, nil, vm.module}
-			vm.depth += 1
+			top[0] = {after, fp, nil, vm.module}
+			top = top[1:]
 			after = &back
 		}
-		if !frame_push(vm, f, after, fp, slots, fuel) {
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+		if !frame_push(vm, f, after, fp, slots, fuel, top) {
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		vm.module = f.module
 		bytes, count := memory_now(vm)
-		return #must_tail g_handlers[f.code[0].op](vm, f.code, slots, bytes, count, fuel - 1 - int(f.zeroes / 16))
+		return #must_tail jumps.at[f.code[0].op](vm, f.code, slots, bytes, count, fuel - 1 - int(f.zeroes / 16), jumps, top[1:], held, held_float)
 	}
 }
 
 @(private)
-switch_back :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+switch_back :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
-		vm.depth -= 1
-		frame := vm.frames[vm.depth]
+		frame := top[-1]
 		vm.module = frame.module
 		bytes, count := memory_now(vm)
-		return #must_tail g_handlers[frame.ip[0].op](vm, frame.ip, frame.fp, bytes, count, fuel)
+		return #must_tail jumps.at[frame.ip[0].op](vm, frame.ip, frame.fp, bytes, count, fuel, jumps, top[-1:], held, held_float)
 	}
 }
 
 @(private)
-call_import :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+call_import :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		vm.next = vm.module.funcs[ip[1].value]
-		return #must_tail func_enter(vm, ip, fp, memory, size, fuel)
+		return #must_tail func_enter(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-call-indirect
 @(private)
-call_indirect :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+call_indirect :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		table := vm.module.tables[ip[2].value]
 		at := u32(fp[ip[0].c])
 		if at >= table.count {
 			vm.trap = .Undefined_Element
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		f := (^Func)(uintptr(table.elements[at]))
 		if f == nil {
 			vm.trap = .Uninitialized_Element
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		if !type_equal(f.type, (^Func_Type)(uintptr(ip[1].value))^) {
 			vm.trap = .Indirect_Type
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		vm.next = f
-		return #must_tail func_enter(vm, ip, fp, memory, size, fuel)
+		return #must_tail func_enter(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
-// The results go to where the arguments were, which is where the caller wants them.
+// The results go to where the arguments were, which is where the caller wants them. A single one is held as well.
 @(private)
-return_from :: proc "contextless" ($OP: Op) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+return_from :: proc "contextless" ($OP: Op, $IS_HELD: bool) -> Handler {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
-			when OP == .Return_One {
-				fp[0] = fp[ip[0].b]
-			} else when OP == .Return_Many {
-				slots_move(fp, 0, ip[0].b, ip[0].c)
-			}
-			vm.depth -= 1
-			frame := &vm.frames[vm.depth]
+			below := top[-1:]
+			frame := &below[0]
 			next := frame.ip
-			return #must_tail g_handlers[next[0].op](vm, next, frame.fp, memory, size, fuel)
+			when OP == .Return_One {
+				value := operand(IS_HELD, .I64, ip[0].b, fp, held, held_float)
+				fp[0] = value
+				return #must_tail jumps.at[next[0].op](vm, next, frame.fp, memory, size, fuel, jumps, below, value, held_float)
+			} else when OP == .Return_One_Float {
+				value := operand(IS_HELD, .F64, ip[0].b, fp, held, held_float)
+				fp[0] = value
+				return #must_tail jumps.at[next[0].op](vm, next, frame.fp, memory, size, fuel, jumps, below, held, float_hold(.F64, value))
+			} else {
+				when OP == .Return_Many {
+					slots_move(fp, 0, ip[0].b, ip[0].c)
+				}
+				return #must_tail jumps.at[next[0].op](vm, next, frame.fp, memory, size, fuel, jumps, below, held, held_float)
+			}
 		}
 	}
 }
@@ -553,41 +657,41 @@ return_from :: proc "contextless" ($OP: Op) -> Handler {
 // -- Tables: https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#exec-instr-table --
 
 @(private)
-table_get :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+table_get :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		table, at := vm.module.tables[ip[1].value], u32(fp[ip[0].b])
 		if at >= table.count {
 			vm.trap = .Table_Bounds
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		fp[ip[0].a] = table.elements[at]
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 @(private)
-table_set :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+table_set :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		table, at := vm.module.tables[ip[1].value], u32(fp[ip[0].b])
 		if at >= table.count {
 			vm.trap = .Table_Bounds
-			return #must_tail stop(vm, ip, fp, memory, size, fuel)
+			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
 		table.elements[at] = fp[ip[0].c]
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 @(private)
-table_size :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+table_size :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		fp[ip[0].a] = u64(vm.module.tables[ip[1].value].count)
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
 @(private)
-table_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+table_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		table, value, by := vm.module.tables[ip[1].value], fp[ip[0].b], u32(fp[ip[0].c])
 		left := fuel - int(by / 32)
@@ -601,7 +705,7 @@ table_grow :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memor
 			}
 		}
 		fp[ip[0].a] = u64(before)
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, left)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, left, jumps, top, held, held_float)
 	}
 }
 
@@ -632,26 +736,26 @@ table_make_room :: proc "contextless" (table: ^Table, by: u32) -> bool {
 }
 
 @(private)
-table_fill :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+table_fill :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		table := vm.module.tables[ip[1].value]
 		at, value, count := u64(u32(fp[ip[0].a])), fp[ip[0].b], u64(u32(fp[ip[0].c]))
 		left := fuel - int(count / 32)
 		if at + count > u64(table.count) {
 			vm.trap = .Table_Bounds
-			return #must_tail stop(vm, ip, fp, memory, size, left)
+			return #must_tail stop(vm, ip, fp, memory, size, left, jumps, top, held, held_float)
 		}
 		for i in at ..< at + count {
 			table.elements[i] = value
 		}
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, left)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, left, jumps, top, held, held_float)
 	}
 }
 
 // From another table or from a segment
 @(private)
 table_bulk :: proc "contextless" ($OP: Op) -> Handler {
-	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+	return proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 		#no_bounds_check {
 			table, other := vm.module.tables[ip[1].halves[0]], ip[1].halves[1]
 			to, from, count := u64(u32(fp[ip[0].a])), u64(u32(fp[ip[0].b])), u64(u32(fp[ip[0].c]))
@@ -664,9 +768,9 @@ table_bulk :: proc "contextless" ($OP: Op) -> Handler {
 			}
 			if !table_init(table, refs, to, from, count) {
 				vm.trap = .Table_Bounds
-				return #must_tail stop(vm, ip, fp, memory, size, left)
+				return #must_tail stop(vm, ip, fp, memory, size, left, jumps, top, held, held_float)
 			}
-			return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, left)
+			return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, left, jumps, top, held, held_float)
 		}
 	}
 }
@@ -683,10 +787,10 @@ table_init :: proc "contextless" (table: ^Table, refs: []u64, to, from, count: u
 }
 
 @(private)
-elem_drop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int) -> Trap {
+elem_drop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory: [^]u8, size: u64, fuel: int, jumps: ^Handlers, top: [^]Frame, held: u64, held_float: Float) -> Trap {
 	#no_bounds_check {
 		vm.module.elements[ip[1].value].refs = nil
-		return #must_tail g_handlers[ip[2].op](vm, ip[2:], fp, memory, size, fuel)
+		return #must_tail jumps.at[ip[2].op](vm, ip[2:], fp, memory, size, fuel, jumps, top, held, held_float)
 	}
 }
 
@@ -694,21 +798,28 @@ elem_drop :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, memory
 
 @(private)
 handlers_fill :: proc "contextless" () {
-	h := &g_handlers
+	h := &g_handlers.at
 	if h[Op.Copy] != nil {
 		return
 	}
 	for &handler in h {
 		handler = bad // as Unreachable is as well
 	}
-	h[Op.Copy] = copy_slot
+	h[Op.Copy], h[FIRST + int(Op.Copy)] = copy_slot(false, .I64), copy_slot(true, .I64)
+	h[Op.Copy_Float], h[FIRST + int(Op.Copy_Float)] = copy_slot(false, .F64), copy_slot(true, .F64)
 	h[Op.Const], h[Op.Const_Signed], h[Op.Const_Long] = constant(.Const), constant(.Const_Signed), constant(.Const_Long)
-	h[Op.Br], h[Op.Br_If], h[Op.Br_If_Not], h[Op.Br_Table] = br, br_if(true), br_if(false), br_table
-	h[Op.Return], h[Op.Return_One], h[Op.Return_Many] = return_from(.Return), return_from(.Return_One), return_from(.Return_Many)
+	h[Op.Br], h[Op.Br_Table] = br, br_table
+	h[Op.Br_If], h[FIRST + int(Op.Br_If)] = br_if(true, false), br_if(true, true)
+	h[Op.Br_If_Not], h[FIRST + int(Op.Br_If_Not)] = br_if(false, false), br_if(false, true)
+	h[Op.Return], h[Op.Return_Many] = return_from(.Return, false), return_from(.Return_Many, false)
+	h[Op.Return_One], h[FIRST + int(Op.Return_One)] = return_from(.Return_One, false), return_from(.Return_One, true)
+	h[Op.Return_One_Float], h[FIRST + int(Op.Return_One_Float)] = return_from(.Return_One_Float, false), return_from(.Return_One_Float, true)
 	h[Op.Call], h[Op.Call_Import], h[Op.Call_Indirect] = call_own, call_import, call_indirect
-	h[Op.Select], h[Op.Move], h[Op.Ref_Func] = select, move, ref_func
-	h[Op.Global_Get], h[Op.Global_Set] = global(.Global_Get), global(.Global_Set)
-	h[Op.Global_Get_Import], h[Op.Global_Set_Import] = global(.Global_Get_Import), global(.Global_Set_Import)
+	h[Op.Select], h[FIRST + int(Op.Select)] = select(false), select(true)
+	h[Op.Move], h[Op.Ref_Func] = move, ref_func
+	h[Op.Global_Get], h[Op.Global_Get_Import] = global(.Global_Get, false), global(.Global_Get_Import, false)
+	h[Op.Global_Set], h[FIRST + int(Op.Global_Set)] = global(.Global_Set, false), global(.Global_Set, true)
+	h[Op.Global_Set_Import], h[FIRST + int(Op.Global_Set_Import)] = global(.Global_Set_Import, false), global(.Global_Set_Import, true)
 	h[Op.Memory_Size], h[Op.Memory_Grow], h[Op.Data_Drop] = memory_size, memory_grow, data_drop
 	h[Op.Memory_Copy], h[Op.Memory_Fill], h[Op.Memory_Init] = memory_bulk(.Memory_Copy), memory_bulk(.Memory_Fill), memory_bulk(.Memory_Init)
 	h[Op.Table_Get], h[Op.Table_Set], h[Op.Table_Size], h[Op.Table_Grow], h[Op.Table_Fill] = table_get, table_set, table_size, table_grow, table_fill
@@ -719,55 +830,99 @@ handlers_fill :: proc "contextless" () {
 	memory_fill_form(FIXED)
 	fill(int(Code.I32_Eq), int(Code.I64_Extend32_S))
 	saturate_fill(0, int(More_Code.I64_Trunc_Sat_F64_U))
+	fusions_fill()
 }
 
 @(private)
 memory_fill_form :: proc "contextless" ($FORMED: int) {
-	h := g_handlers[FORMED:]
-	h[Code.I32_Load], h[Code.I64_Load], h[Code.F32_Load], h[Code.F64_Load] = load(u32, u32, FORMED), load(u64, u64, FORMED), load(u32, u32, FORMED), load(u64, u64, FORMED)
-	h[Code.I32_Load8_S], h[Code.I32_Load8_U] = load(i8, u32, FORMED), load(u8, u32, FORMED)
-	h[Code.I32_Load16_S], h[Code.I32_Load16_U] = load(i16, u32, FORMED), load(u16, u32, FORMED)
-	h[Code.I64_Load8_S], h[Code.I64_Load8_U] = load(i8, i64, FORMED), load(u8, u64, FORMED)
-	h[Code.I64_Load16_S], h[Code.I64_Load16_U] = load(i16, i64, FORMED), load(u16, u64, FORMED)
-	h[Code.I64_Load32_S], h[Code.I64_Load32_U] = load(i32, i64, FORMED), load(u32, u64, FORMED)
-	h[Code.I32_Store], h[Code.I64_Store], h[Code.F32_Store], h[Code.F64_Store] = store(u32, FORMED), store(u64, FORMED), store(u32, FORMED), store(u64, FORMED)
-	h[Code.I32_Store8], h[Code.I32_Store16] = store(u8, FORMED), store(u16, FORMED)
-	h[Code.I64_Store8], h[Code.I64_Store16], h[Code.I64_Store32] = store(u8, FORMED), store(u16, FORMED), store(u32, FORMED)
+	memory_fill_held(FORMED, 0)
+	when FORMED != FIXED {
+		memory_fill_held(FORMED, FIRST)
+	}
+	store_fill(FORMED, SECOND)
 }
 
-// One for each number from FIRST to LAST, which have to be constants, and a loop has none
 @(private)
-fill :: proc "contextless" ($FIRST, $LAST: int) {
-	when FIRST != LAST {
-		MIDDLE :: (FIRST + LAST) / 2
-		fill(FIRST, MIDDLE)
-		fill(MIDDLE + 1, LAST)
+memory_fill_held :: proc "contextless" ($FORMED, $HELD: int) {
+	h := g_handlers.at[FORMED + HELD:]
+	h[Code.I32_Load], h[Code.I64_Load] = load(u32, u32, FORMED, HELD, .I32), load(u64, u64, FORMED, HELD, .I64)
+	h[Code.F32_Load], h[Code.F64_Load] = load(u32, u32, FORMED, HELD, .F32), load(u64, u64, FORMED, HELD, .F64)
+	h[Code.I32_Load8_S], h[Code.I32_Load8_U] = load(i8, u32, FORMED, HELD, .I32), load(u8, u32, FORMED, HELD, .I32)
+	h[Code.I32_Load16_S], h[Code.I32_Load16_U] = load(i16, u32, FORMED, HELD, .I32), load(u16, u32, FORMED, HELD, .I32)
+	h[Code.I64_Load8_S], h[Code.I64_Load8_U] = load(i8, i64, FORMED, HELD, .I64), load(u8, u64, FORMED, HELD, .I64)
+	h[Code.I64_Load16_S], h[Code.I64_Load16_U] = load(i16, i64, FORMED, HELD, .I64), load(u16, u64, FORMED, HELD, .I64)
+	h[Code.I64_Load32_S], h[Code.I64_Load32_U] = load(i32, i64, FORMED, HELD, .I64), load(u32, u64, FORMED, HELD, .I64)
+	store_fill(FORMED, HELD)
+}
+
+@(private)
+store_fill :: proc "contextless" ($FORMED, $HELD: int) {
+	h := g_handlers.at[FORMED + HELD:]
+	h[Code.I32_Store], h[Code.I64_Store] = store(u32, FORMED, HELD, .I32), store(u64, FORMED, HELD, .I64)
+	h[Code.F32_Store], h[Code.F64_Store] = store(u32, FORMED, HELD, .F32), store(u64, FORMED, HELD, .F64)
+	h[Code.I32_Store8], h[Code.I32_Store16] = store(u8, FORMED, HELD, .I32), store(u16, FORMED, HELD, .I32)
+	h[Code.I64_Store8], h[Code.I64_Store16], h[Code.I64_Store32] = store(u8, FORMED, HELD, .I64), store(u16, FORMED, HELD, .I64), store(u32, FORMED, HELD, .I64)
+}
+
+// One for each number from FIRST_CODE to LAST_CODE, which have to be constants, and a loop has none
+@(private)
+fill :: proc "contextless" ($FIRST_CODE, $LAST_CODE: int) {
+	when FIRST_CODE != LAST_CODE {
+		MIDDLE :: (FIRST_CODE + LAST_CODE) / 2
+		fill(FIRST_CODE, MIDDLE)
+		fill(MIDDLE + 1, LAST_CODE)
 	} else {
-		CODE :: Code(FIRST)
+		CODE :: Code(FIRST_CODE)
+		IS_F32 :: CODE >= .F32_Eq && CODE <= .F32_Ge || CODE >= .F32_Abs && CODE <= .F32_Copysign
+		IS_F64 :: CODE >= .F64_Eq && CODE <= .F64_Ge || CODE >= .F64_Abs && CODE <= .F64_Copysign
+		COMPARES :: CODE <= .F64_Ge
 		when CODE == .I64_Eqz { // becomes a comparison
-		} else when CODE <= .F64_Ge || CODE >= .I32_Add && CODE <= .I32_Rotr || CODE >= .I64_Add && CODE <= .I64_Rotr ||
+		} else when COMPARES || CODE >= .I32_Add && CODE <= .I32_Rotr || CODE >= .I64_Add && CODE <= .I64_Rotr ||
 		    CODE >= .F32_Add && CODE <= .F32_Copysign || CODE >= .F64_Add && CODE <= .F64_Copysign {
-			g_handlers[FIRST], g_handlers[LONG + FIRST] = binary(CODE, 0), binary(CODE, LONG)
-			when CODE < .F32_Eq || CODE > .F64_Ge && CODE < .F32_Abs {
-				g_handlers[SHORT + FIRST] = binary(CODE, SHORT)
-			}
-			when CODE <= .F64_Ge {
-				g_handlers[BRANCH + FIRST] = binary_branch(CODE, 0, true)
-			}
-			when CODE < .F32_Eq {
-				g_handlers[BRANCH_SHORT + FIRST] = binary_branch(CODE, SHORT, true)
-			} else when CODE <= .F64_Ge {
-				g_handlers[BRANCH_FLOAT_NOT + FIRST] = binary_branch(CODE, 0, false)
-			}
+			FROM :: Value_Type.F32 when IS_F32 else Value_Type.F64 when IS_F64 else Value_Type.I64
+			binary_fill(CODE, 0, FROM, COMPARES)
+			binary_fill(CODE, FIRST, FROM, COMPARES)
+			binary_fill(CODE, SECOND, FROM, COMPARES)
 		} else {
-			g_handlers[FIRST] = unary(CODE)
+			FROM_F32 :: CODE == .I32_Trunc_F32_S || CODE == .I32_Trunc_F32_U || CODE == .I64_Trunc_F32_S || CODE == .I64_Trunc_F32_U || CODE == .F64_Promote_F32
+			FROM_F64 :: CODE == .I32_Trunc_F64_S || CODE == .I32_Trunc_F64_U || CODE == .I64_Trunc_F64_S || CODE == .I64_Trunc_F64_U || CODE == .F32_Demote_F64
+			FROM :: Value_Type.F32 when IS_F32 || FROM_F32 else Value_Type.F64 when IS_F64 || FROM_F64 else Value_Type.I64
+			TO :: Value_Type.F32 when IS_F32 || CODE >= .F32_Convert_I32_S && CODE <= .F32_Demote_F64 else Value_Type.F64 when IS_F64 || CODE >= .F64_Convert_I32_S && CODE <= .F64_Promote_F32 else Value_Type.I64
+			g_handlers.at[FIRST_CODE], g_handlers.at[FIRST + FIRST_CODE] = unary(CODE, 0, FROM, TO), unary(CODE, FIRST, FROM, TO)
+		}
+	}
+}
+
+@(private)
+binary_fill :: proc "contextless" ($CODE: Code, $HELD: int, $FROM: Value_Type, $COMPARES: bool) {
+	TO :: Value_Type.I64 when COMPARES else FROM
+	h := g_handlers.at[HELD + int(CODE):]
+	h[0] = binary(CODE, 0, HELD, FROM, TO)
+	when COMPARES {
+		h[BRANCH] = binary_branch(CODE, 0, HELD, true, FROM)
+		when FROM != .I64 {
+			h[BRANCH_NOT] = binary_branch(CODE, 0, HELD, false, FROM)
+		}
+	}
+	when HELD != SECOND { // the others have a constant there
+		h[LONG] = binary(CODE, LONG, HELD, FROM, TO)
+		when FROM == .I64 {
+			h[SHORT] = binary(CODE, SHORT, HELD, FROM, TO)
+		}
+		when COMPARES {
+			h[BRANCH_LONG] = binary_branch(CODE, LONG, HELD, true, FROM)
+			when FROM == .I64 {
+				h[BRANCH_SHORT] = binary_branch(CODE, SHORT, HELD, true, FROM)
+			} else {
+				h[BRANCH_LONG_NOT] = binary_branch(CODE, LONG, HELD, false, FROM)
+			}
 		}
 	}
 }
 
 @(private)
 saturate_fill :: proc "contextless" ($FIRST, $LAST: int) {
-	g_handlers[int(Op.Sat_I32_F32_S) + FIRST] = saturate(More_Code(FIRST))
+	g_handlers.at[int(Op.Sat_I32_F32_S) + FIRST] = saturate(More_Code(FIRST))
 	when FIRST < LAST {
 		saturate_fill(FIRST + 1, LAST)
 	}
