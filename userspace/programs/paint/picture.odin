@@ -78,12 +78,12 @@ has_folder :: proc "contextless" () -> bool {
 	return g_files != nil && !g_single
 }
 
-// Finds out what was given, and shows it.
-pictures_open :: proc "contextless" () {
+// Finds out what was given, and shows it. Returns why it cannot, or "".
+pictures_open :: proc "contextless" () -> string {
 	if app.g_folder_count == 0 {
 		picture_new()
 		note_set(false, "There is no folder to save in")
-		return
+		return ""
 	}
 	given := &app.g_folders[0]
 	path := string(given.root[:given.root_count])
@@ -94,7 +94,7 @@ pictures_open :: proc "contextless" () {
 		if g_entry_count == 0 {
 			picture_new()
 		}
-		return
+		return ""
 	}
 	g_single = true
 	start := len(path)
@@ -103,21 +103,21 @@ pictures_open :: proc "contextless" () {
 	}
 	name_set(path[start:])
 	if error != .None && error != .Not_Found {
-		ipc.exit(ipc.fs_error_text(error))
+		return ipc.fs_error_text(error)
 	}
 	if error == .Not_Found || given.channel.size == 0 {
 		if !fmt.ends_fold(path, ".png") && !is_jpeg_name(path) {
-			ipc.exit("The name of a new picture has to end with .png or .jpg")
+			return "The name of a new picture has to end with .png or .jpg"
 		}
 		if !canvas_open(NEW_WIDTH, NEW_HEIGHT) {
-			ipc.exit(refusal_text(.Memory_Short))
+			return refusal_text(.Memory_Short)
 		}
 		paper_put()
 		history_open()
 		g_kept = true
-	} else if why := picture_load(""); why != "" {
-		ipc.exit(why)
+		return ""
 	}
+	return picture_load("")
 }
 
 // The pictures of the folder, in the order that `files` shows them.

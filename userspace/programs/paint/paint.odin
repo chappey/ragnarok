@@ -22,6 +22,7 @@ Mode :: enum u8 {
 	Color, // typing a color
 	Quit, // asking whether to
 	Leave, // the same, for the list
+	Take, // the same, for what was dropped here
 }
 
 Tool :: enum u8 { // in the order of the keys 1 to 9, and then those with only a letter
@@ -99,10 +100,13 @@ g_has_clipboard: bool
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "paint")
+	ipc.drop_accept(.Writes)
 	for &m in start.messages.items { // lib:app has taken them, but they are still there
 		g_has_clipboard |= m.kind == .Connect && m.service == .Window && bool(m.clipboard)
 	}
-	pictures_open()
+	if why := pictures_open(); why != "" {
+		ipc.exit(why)
+	}
 	view_draw()
 	for {
 		due := settings.follow(&g_typing)
@@ -163,6 +167,18 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 		drag_end()
 		g_space, g_pointer = false, -1
 	case .Close: leave(.Quit)
+	case .Drop:
+		app.messages_read() // it is there by now
+		if app.g_dropped_count == 0 {
+			break
+		}
+		if g_mode == .Quit || g_mode == .Leave { // one question at a time
+			app.dropped_forget()
+			break
+		}
+		g_note.count = 0
+		leave(.Take)
+		return true
 	case .Button:
 		g_pointer = {int(event.x), int(event.y)}
 		if !event.down {
@@ -445,7 +461,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case keys.ESCAPE: g_mode = .Paint
 		case:             ui.field_key(&g_input, key)
 		}
-	case .Quit, .Leave: answer_take(ui.dialog_key(key))
+	case .Quit, .Leave, .Take: answer_take(ui.dialog_key(key))
 	}
 }
 
@@ -727,14 +743,34 @@ leave :: proc "contextless" (to: Mode) {
 answer_take :: proc "contextless" (answer: ui.Answer) {
 	switch answer {
 	case .None:
-	case .No:   g_mode = .Paint
+	case .No:
+		app.dropped_forget()
+		g_mode = .Paint
 	case .Yes:
 		if g_mode == .Quit {
 			ipc.exit()
 		}
+		takes := g_mode == .Take
 		canvas_close()
 		g_mode = .List
-		folder_read()
+		if takes {
+			dropped_open()
+		} else {
+			folder_read()
+		}
+	}
+}
+
+// What was dropped takes the place of all that we were given. If it is no picture there is a new one, which can be
+// painted but not saved, as nothing is there that it could be saved as.
+@(private="file")
+dropped_open :: proc "contextless" () {
+	app.dropped_take()
+	g_files, g_single, g_kept, g_told_flat = nil, false, false, false
+	if why := pictures_open(); why != "" {
+		g_files, g_single = nil, false
+		picture_new()
+		note_set(true, "Not opened: ", why)
 	}
 }
 

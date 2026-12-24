@@ -23,7 +23,7 @@ view_draw :: proc "contextless" () {
 		return
 	}
 	c := &g_ui
-	asks := g_mode == .Quit || g_mode == .Leave
+	asks := g_mode == .Quit || g_mode == .Leave || g_mode == .Take
 	if asks {
 		ui.dialog_begin(c)
 	}
@@ -66,7 +66,11 @@ view_draw :: proc "contextless" () {
 	}
 	answer: ui.Answer
 	if asks {
-		question := "Quit and lose the changes?" if g_mode == .Quit else "Go to the list and lose the changes?"
+		question := "Quit and lose the changes?"
+		#partial switch g_mode {
+		case .Leave: question = "Go to the list and lose the changes?"
+		case .Take:  question = "Open what was dropped and lose the changes?"
+		}
 		answer = ui.dialog(c, question, ui.field_text(&g_name), "Lose them (y)")
 	}
 	app.frame_end(c)
