@@ -60,6 +60,8 @@ g_untaken_us: u64 // when the first of the rows was shown that the window manage
 g_waits: bool // the program waits by `wait`, which brings back a picture that was left out
 @(private)
 g_left_out: bool // one was: the window is out of sight
+@(private)
+g_told: bool // `wait` has returned for the picture that is due, and no event has come since that could hide it
 
 // The first thing in program_main. Without a window the program ends here.
 open :: proc "contextless" (start: ^ipc.Start, title: string) {
@@ -137,6 +139,7 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 		key = keys.take_repeat(&g_typing, ipc.now_us())
 		return event, key, key != 0
 	}
+	g_told = false
 	for e := &ipc.g_window.events; event.kind == .Motion && e.popped != intrinsics.atomic_load(&e.pushed); {
 		if e.items[e.popped % ipc.EVENTS_MOST].kind != .Motion {
 			break
@@ -205,6 +208,7 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 		until = deadline_us
 	}
 	for g_left_out && is_out_of_sight() {
+		g_told = false
 		look_us := ipc.now_us() + LOOK_US
 		if until != 0 && until <= look_us {
 			break
@@ -214,21 +218,22 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 			return
 		}
 	}
-	if is_picture_due() {
-		soon_us := ipc.now_us() + DUE_US
-		until = soon_us if until == 0 else min(until, soon_us)
+	told := g_told
+	g_told = is_picture_due()
+	if g_told && !told {
+		return
 	}
 	ipc.wake_wait(until)
 }
 
-DUE_US :: u64(10_000) // our choice
-
 /*
 Whether the window has another size than its picture, or can be seen again after a picture was left out. Programs draw when
 they are woken for nothing, but what wakes them for this can come together with an event that changes nothing, such as a key
-that goes up. So they are woken again until they have drawn.
+that goes up. So `wait` returns at once if this is so. It does that once until the next event, and not until they have
+drawn: the picture of `guide` always has another size than its corner, and it would never sleep.
+
+Only a program that waits by other means has to ask.
 */
-@(private)
 is_picture_due :: proc "contextless" () -> bool {
 	w := ipc.g_window
 	width, height := intrinsics.volatile_load(&w.width), intrinsics.volatile_load(&w.height)
@@ -237,6 +242,7 @@ is_picture_due :: proc "contextless" () -> bool {
 	}
 	return width != w.drawn_width || height != w.drawn_height || g_left_out && !is_out_of_sight()
 }
+
 OUT_OF_SIGHT_US :: u64(500_000) // our choice: longer than the window manager takes for its slowest picture
 LOOK_US         :: u64(50_000) // our choice
 

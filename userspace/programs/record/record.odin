@@ -48,9 +48,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	seen := ipc.fs_watch(g_videos[0])
 	due := true
 	for {
-		idle := true
 		for event, key in app.next() {
-			idle = false
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Key && event.down {
 				key_take(key)
@@ -81,7 +79,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			clips_read()
 			due = true
 		}
-		if (due || idle && ipc.g_window.width != u32(app.g_target.width)) && !g_capture.hidden {
+		if (due || app.is_picture_due()) && !g_capture.hidden {
 			view_draw()
 			due = false
 		}

@@ -127,7 +127,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			g_short = false
 			note_set(true, refusal_text(.Memory_Short))
 		}
-		if due || idle { // waking for nothing may mean a new size
+		if due || idle || app.is_picture_due() {
 			view_draw()
 		}
 		ipc.wake_wait(g_typing.repeat_us)
