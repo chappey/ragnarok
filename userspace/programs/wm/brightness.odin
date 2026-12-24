@@ -1,5 +1,6 @@
 package wm
 
+import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
 import "lib:theme"
@@ -57,7 +58,19 @@ brightness_dim :: proc "contextless" (pixels: []u32) {
 		return
 	}
 	keep := u32(g_brightness.percent * 256 / 100)
-	for &pixel in pixels {
+	// Four at a time, with 16 bits for each channel, which its product fits into as `keep` is below 256. The compiler
+	// would take 32 bits, which SSE2 only multiplies in two steps.
+	Four   :: #simd[4]u32
+	Halves :: #simd[8]u16
+	whole := len(pixels) &~ 3
+	for i := 0; i < whole; i += 4 {
+		at := (^Four)(&pixels[i])
+		four := intrinsics.unaligned_load(at)
+		red_blue := intrinsics.simd_shr(transmute(Halves)(four & Four(0xFF00FF)) * Halves(u16(keep)), Halves(8))
+		green := intrinsics.simd_shr(transmute(Halves)four, Halves(8)) * Halves(u16(keep))
+		intrinsics.unaligned_store(at, four & Four(0xFF000000) | transmute(Four)red_blue | transmute(Four)green & Four(0x00FF00))
+	}
+	for &pixel in pixels[whole:] {
 		red_blue, green := (pixel & 0xFF00FF) * keep >> 8, (pixel & 0x00FF00) * keep >> 8
 		pixel = pixel & 0xFF000000 | red_blue & 0xFF00FF | green & 0x00FF00
 	}
