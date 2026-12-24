@@ -4,6 +4,7 @@ package usb
 // USB disks: Bulk-Only Transport with SCSI commands, each unit a disk of block. A
 // device has one mutex, one command at a time and one buffer for its data. Drivers 6
 
+import "kernel:arch"
 import "kernel:block"
 import "kernel:dsa"
 import "kernel:log"
@@ -263,7 +264,7 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 		thread.mutex_lock(&s.mutex)
 		defer thread.mutex_unlock(&s.mutex) // at the end of this turn
 		if direction == .Out {
-			copy(s.bounce, memory)
+			arch.bytes_copy(s.bounce, memory)
 		}
 		ok: bool
 		if first + u64(blocks - 1) <= u64(max(u32)) {
@@ -278,7 +279,7 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 			return false
 		}
 		if direction == .In {
-			copy(memory, s.bounce)
+			arch.bytes_copy(memory, s.bounce)
 		}
 		done += blocks
 	}

@@ -32,6 +32,8 @@ foreign {
 	invlpg            :: proc "c" (address: u64) ---
 	wbinvd            :: proc "c" () ---
 	zero              :: proc "c" (start, bytes: u64) ---
+	@(private)
+	bytes_move        :: proc "c" (to, from: rawptr, bytes: int) ---
 	cpuid             :: proc "c" (leaf, subleaf: u32, out: ^[4]u32) ---
 	stack_switch      :: proc "c" (top: u64, entry: proc "c" () -> !) -> ! ---
 	stack_exchange    :: proc "c" (save: ^u64, stack: u64) ---
@@ -49,4 +51,12 @@ foreign {
 	pause    :: proc "c" () ---
 	mfence   :: proc "c" () ---
 	poweroff :: proc "c" () ---
+}
+
+// Copies as much as both have, which must not overlap, and returns how much that was. For anything large: the
+// built-in copy ends in a loop of Odin's runtime that moves one byte at a time.
+bytes_copy :: proc "contextless" (to, from: []u8) -> int {
+	bytes := min(len(to), len(from))
+	bytes_move(raw_data(to), raw_data(from), bytes)
+	return bytes
 }

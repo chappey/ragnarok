@@ -116,7 +116,7 @@ hardware_run :: proc "contextless" () -> ! {
 image_region :: proc "contextless" (image: []u8) -> ^memory.Region {
 	pages := memory.pages_of(u64(len(image)))
 	start := memory.boot_push_pages(int(pages))
-	copy(([^]u8)(uintptr(start))[:len(image)], image)
+	arch.bytes_copy(([^]u8)(uintptr(start))[:len(image)], image)
 	return memory.region_open(memory.Phys_Addr(start), pages)
 }
 

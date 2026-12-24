@@ -258,7 +258,7 @@ frame_received :: proc "contextless" (body: []u8) {
 	if !ok {
 		return // nobody takes them so fast. It is as if nobody had heard it
 	}
-	copy(g.receive[slot][card.HEADER_BYTES:], frame)
+	arch.bytes_copy(g.receive[slot][card.HEADER_BYTES:], frame)
 	// Each antenna says it for itself.
 	strongest := i8(-128)
 	for e in g.about.energy[:3] {
@@ -287,7 +287,7 @@ frame_send :: proc "contextless" (slot: u32, bytes: int) {
 	index := g.frame_at
 	h := (^Head)(&g.shared.heads[index])
 	h^ = {head = {code = FRAME_SEND, index = u8(index), queue = QUEUE_FRAMES}}
-	copy(h.frame[:], frame)
+	arch.bytes_copy(h.frame[:], frame)
 	is_data := h.frame[0] & 0xC == 0x8 // 9.2.4.1
 	to_group := h.frame[4] & 1 != 0
 	tries := u64(uintptr(&h.about.tries))

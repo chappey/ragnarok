@@ -136,6 +136,23 @@ arch_zero:
     pop rdi
     ret
 
+; Copies r8 bytes from rdx to rcx, which do not overlap: 8 at a time, and then what is left
+global arch_bytes_move
+arch_bytes_move:
+    push rdi
+    push rsi
+    mov rdi, rcx
+    mov rsi, rdx
+    mov rcx, r8
+    shr rcx, 3
+    rep movsq
+    mov ecx, r8d
+    and ecx, 7
+    rep movsb
+    pop rsi
+    pop rdi
+    ret
+
 global arch_wbinvd
 arch_wbinvd:
     wbinvd

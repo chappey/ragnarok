@@ -1,6 +1,5 @@
 package memory
 
-import "base:intrinsics"
 import "kernel:arch"
 
 // Whole pages that programs map and pass on. `task` counts who still has one. Kernel ABI 3.2
@@ -121,7 +120,7 @@ region_copy :: proc "contextless" (to: ^Region, to_at: u64, from: ^Region, from_
 		part := min(size - done, PAGE_SIZE - a % PAGE_SIZE, PAGE_SIZE - b % PAGE_SIZE)
 		target, _ := region_run(to, a / PAGE_SIZE, 1)
 		source, _ := region_run(from, b / PAGE_SIZE, 1)
-		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(u64(target) + a % PAGE_SIZE)), rawptr(uintptr(u64(source) + b % PAGE_SIZE)), int(part))
+		arch.bytes_copy(([^]u8)(uintptr(u64(target) + a % PAGE_SIZE))[:part], ([^]u8)(uintptr(u64(source) + b % PAGE_SIZE))[:part])
 		done += part
 	}
 }

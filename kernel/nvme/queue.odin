@@ -321,11 +321,11 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 			defer thread.mutex_unlock(&p.bounce_mutex)
 			bounce := ([^]u8)(uintptr(p.bounce))[:bytes]
 			if opcode == IO_WRITE {
-				copy(bounce, rest[:bytes])
+				arch.bytes_copy(bounce, rest[:bytes])
 			}
 			pair_run(c, p, opcode, lba + done, blocks, p.bounce, bytes) or_return
 			if opcode == IO_READ {
-				copy(rest[:bytes], bounce)
+				arch.bytes_copy(rest[:bytes], bounce)
 			}
 		}
 		done += blocks
