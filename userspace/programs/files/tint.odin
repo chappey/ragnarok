@@ -16,13 +16,14 @@ Dialect :: enum u8 {
 	Settings, // sections, keys and values
 	Markup,
 	Markdown,
+	Typst,
 }
 
 // What a line begins in.
 Tint_State :: enum u8 {
 	None,
 	Comment,
-	Block, // of code, in Markdown
+	Block, // of code, in Markdown and Typst
 }
 
 dialect_of :: proc "contextless" (name: string) -> Dialect {
@@ -32,7 +33,7 @@ dialect_of :: proc "contextless" (name: string) -> Dialect {
 	}
 	@(static, rodata) ENDINGS := [?]Ending {
 		{".odin", .Braces}, {".c", .Braces}, {".h", .Braces}, {".cpp", .Braces}, {".hpp", .Braces}, {".cs", .Braces}, {".java", .Braces},
-		{".js", .Braces}, {".ts", .Braces}, {".rs", .Braces}, {".go", .Braces}, {".zig", .Braces}, {".css", .Braces}, {".typ", .Braces}, {".json", .Braces},
+		{".js", .Braces}, {".ts", .Braces}, {".rs", .Braces}, {".go", .Braces}, {".zig", .Braces}, {".css", .Braces}, {".typ", .Typst}, {".json", .Braces},
 		{".rk", .Script}, {".shell", .Script}, {".sh", .Hash}, {".ps1", .Hash}, {".py", .Hash}, {".rb", .Hash}, {".yaml", .Hash}, {".yml", .Hash},
 		{".ini", .Settings}, {".toml", .Settings}, {".conf", .Settings}, {".cfg", .Settings},
 		{".html", .Markup}, {".htm", .Markup}, {".xml", .Markup}, {".md", .Markdown}, {".markdown", .Markdown},
@@ -113,6 +114,58 @@ tint_next :: proc "contextless" (dialect: Dialect, line: string, from: int, stat
 	case .Hash, .Script:
 		if first && (c == '#' || (dialect == .Script && starts(line, from, "//"))) {
 			return len(line), theme.MUTED_HI
+		}
+		if dialect == .Script && c == '$' {
+			for end = from + 1; end < len(line) && (is_word(line[end]) || line[end] == '#'); {
+				end += 1
+			}
+			return end, theme.CODE_CONSTANT
+		}
+	case .Typst: // https://typst.app/docs/reference/syntax/
+		if starts(line, from, "//") && (from == 0 || line[from - 1] != ':') { // else it is an address
+			return len(line), theme.MUTED_HI
+		}
+		if starts(line, from, "/*") {
+			end, found = behind(line, from + 2, "*/")
+			state^ = .None if found else .Comment
+			return end, theme.MUTED_HI
+		}
+		if starts(line, from, "```") {
+			end, found = behind(line, from + 3, "```")
+			state^ = .None if found else .Block
+			return end, theme.CODE_STRING
+		}
+		if from == 0 {
+			level := 0
+			for level < len(line) && line[level] == '=' {
+				level += 1
+			}
+			if level > 0 && starts(line, level, " ") {
+				return len(line), theme.CODE_NAME
+			}
+		}
+		if first && (starts(line, from, "- ") || starts(line, from, "+ ")) {
+			return from + 1, theme.CODE_KEYWORD
+		}
+		if c == '*' || c == '$' {
+			if end, found = behind(line, from + 1, line[from:][:1]); found {
+				return end, theme.FG_HI if c == '*' else theme.CODE_NUMBER
+			}
+		}
+		if c == '#' || c == '@' {
+			for end = from + 1; end < len(line) && (is_word(line[end]) || line[end] == '-'); {
+				end += 1
+			}
+			return end, theme.CODE_DIRECTIVE
+		}
+		if c == '\'' {
+			return from + 1, theme.FG
+		}
+		if is_word(c) { // mostly prose, where "in" and "for" mean nothing
+			for end = from + 1; end < len(line) && is_word(line[end]); {
+				end += 1
+			}
+			return end, theme.CODE_NAME if starts(line, end, ":") && c > '9' else theme.FG
 		}
 	case .Settings:
 		if from == 0 {

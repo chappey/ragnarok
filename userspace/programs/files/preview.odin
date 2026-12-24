@@ -70,6 +70,8 @@ g_look: struct {
 	lines:      [LOOK_LINES]struct { // where they begin
 		at, count: u32,
 		state:     Tint_State,
+		is_folder: bool, // these are for names
+		depth:     u8,
 	},
 	line_count: int,
 	top:        int,
@@ -253,7 +255,7 @@ text_look :: proc "contextless" (files: ^ipc.Files, name: string) {
 		if end > at && l.bytes[end - 1] == '\r' {
 			end -= 1
 		}
-		l.lines[l.line_count] = {u32(at), u32(end - at), state}
+		l.lines[l.line_count] = {at = u32(at), count = u32(end - at), state = state}
 		l.line_count += 1
 		line := string(l.bytes[at:end])
 		for to := 0; to < len(line); {
@@ -281,18 +283,80 @@ is_text :: proc "contextless" (bytes: []u8) -> bool {
 
 // -- Names --
 
-// Adds one with a sign in front for what it is. False if there is no more room.
+// Adds a path, and the folders above it that the one before did not have: an archive need not list them. False if there
+// is no more room.
 @(private="file")
-name_look :: proc "contextless" (name: string, is_folder: bool) -> bool {
+name_look :: proc "contextless" (path: string, is_folder: bool) -> bool {
 	l := &g_look
-	if l.line_count == LOOK_NAMES_MOST || l.count + 1 + len(name) > len(l.bytes) {
+	if l.count + len(path) > len(l.bytes) {
 		return false
 	}
-	l.bytes[l.count] = '/' if is_folder else ' '
-	l.lines[l.line_count] = {u32(l.count), u32(1 + copy(l.bytes[l.count + 1:], name)), .None}
-	l.count += 1 + len(name)
-	l.line_count += 1
+	before := look_line(l.line_count - 1) if l.line_count > 0 else ""
+	at := l.count
+	l.count += copy(l.bytes[at:], path)
+	for i in 0 ..= len(path) {
+		is_whole := i == len(path)
+		if !is_whole && (path[i] != '/' || i < len(before) && before[:i + 1] == path[:i + 1]) {
+			continue
+		}
+		if l.line_count == LOOK_NAMES_MOST {
+			return false
+		}
+		l.lines[l.line_count] = {at = u32(at), count = u32(i), is_folder = is_folder || !is_whole}
+		l.line_count += 1
+	}
 	return true
+}
+
+// Sorts them as a tree, with folders first in each, and leaves of each path its last part.
+@(private="file")
+names_order :: proc "contextless" () {
+	l := &g_look
+	dsa.sort(l.lines[:l.line_count], proc "contextless" (a, b: ^type_of(g_look.lines[0])) -> bool {
+		x, y := string(g_look.bytes[a.at:][:a.count]), string(g_look.bytes[b.at:][:b.count])
+		for {
+			p, q := part_next(&x), part_next(&y)
+			p_folder, q_folder := x != "" || a.is_folder, y != "" || b.is_folder
+			switch {
+			case p_folder != q_folder: return p_folder
+			case p != q:               return name_before(p, q)
+			case x == "" || y == "":   return x == "" && y != ""
+			}
+		}
+	})
+	kept := 0
+	before: string
+	for line in l.lines[:l.line_count] {
+		path := string(l.bytes[line.at:][:line.count])
+		if kept > 0 && path == before && line.is_folder == l.lines[kept - 1].is_folder {
+			continue
+		}
+		before = path
+		new := line
+		for i in 0 ..< len(path) {
+			if path[i] == '/' {
+				new.depth += 1 if new.depth < max(u8) else 0
+				new.at, new.count = line.at + u32(i + 1), line.count - u32(i + 1)
+			}
+		}
+		l.lines[kept] = new
+		kept += 1
+	}
+	l.line_count = kept
+}
+
+// Takes the first part off a path.
+@(private="file")
+part_next :: proc "contextless" (path: ^string) -> string {
+	whole := path^
+	for i in 0 ..< len(whole) {
+		if whole[i] == '/' {
+			path^ = whole[i + 1:]
+			return whole[:i]
+		}
+	}
+	path^ = ""
+	return whole
 }
 
 @(private="file")
@@ -325,10 +389,7 @@ folder_look :: proc "contextless" (files: ^ipc.Files) {
 		look_note(ipc.fs_error_text(error))
 		return
 	}
-	dsa.sort(l.lines[:l.line_count], proc "contextless" (a, b: ^type_of(g_look.lines[0])) -> bool {
-		x, y := string(g_look.bytes[a.at:][:a.count]), string(g_look.bytes[b.at:][:b.count])
-		return x[0] == '/' if x[0] != y[0] else name_before(x[1:], y[1:])
-	})
+	names_order()
 	count_look(count, count == ENTRIES_MOST)
 	l.kind = .Names
 	if count == 0 {
@@ -356,6 +417,7 @@ zip_look :: proc "contextless" (files: ^ipc.Files, size: u64) {
 		name_look(entry.name, entry.is_folder)
 		bytes += entry.size
 	}
+	names_order()
 	count_look(g_look_archive.entries, false)
 	ui.phrase_add(&g_look.about, ", ")
 	size_add(&g_look.about, bytes)
@@ -560,15 +622,34 @@ look_draw :: proc "contextless" (r: draw.Rect) {
 		l.top = clamp(l.top, 0, max(l.line_count - l.rows, 0))
 		for index in l.top ..< min(l.top + l.rows, l.line_count) {
 			row := ui.line_take(&g_ui, &area)
-			if text := look_line(index); l.kind == .Names {
-				ui.label(&g_ui, row, text[1:], theme.ACCENT if text[0] == '/' else theme.FG)
+			if text, about := look_line(index), l.lines[index]; l.kind == .Names {
+				name_line_draw(row, text, about.is_folder, int(about.depth))
 			} else {
-				text_line_draw(row, text, l.lines[index].state)
+				text_line_draw(row, text, about.state)
 			}
 		}
 	case .Bytes:
 		bytes_draw(area)
 	}
+}
+
+// A thin line leads down from each folder that it is in.
+@(private="file")
+name_line_draw :: proc "contextless" (row: draw.Rect, name: string, is_folder: bool, depth: int) {
+	STEP :: 2 // columns
+	row := row
+	for _ in 0 ..< min(depth, row.w / (2 * STEP * g_ui.text.width)) { // half of it stays for the name
+		part := draw.split_left(&row, STEP * g_ui.text.width)
+		draw.fill(g_ui.surface, {part.x + g_ui.text.width / 2, part.y, 1, part.h}, theme.BORDER_HI)
+	}
+	if is_folder {
+		slash := row
+		slash.x += min(ui.columns(&g_ui, ui.text_columns(name)), max(row.w - g_ui.text.width, 0))
+		slash.w = g_ui.text.width
+		ui.label(&g_ui, slash, "/", theme.ACCENT)
+		row.w -= g_ui.text.width
+	}
+	ui.label(&g_ui, row, name, theme.ACCENT if is_folder else theme.FG)
 }
 
 @(private="file")
