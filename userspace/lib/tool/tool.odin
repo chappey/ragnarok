@@ -134,7 +134,7 @@ App :: struct {
 	grants:      ipc.Run_Flags, // besides the files among its arguments. .Audio: if whoever starts it has that
 	alone:       bool, // it makes sense without arguments
 	overlay:     bool, // only the window manager opens it
-	direct:      bool, // it needs nothing but a window, so the launcher starts it itself instead of asking the window manager
+	direct:      bool, // it needs nothing but a window and its grants, so the launcher starts it itself instead of asking the window manager
 	makes:       string, // a folder that it writes to, on the first volume that whoever starts it can write to
 	reads:       bool, // it is only given its arguments to read
 }

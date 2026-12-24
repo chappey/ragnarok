@@ -854,6 +854,14 @@ apps := [?]App {
 		direct   = true,
 	},
 	{
+		name     = "gift",
+		about    = "a gift, to be opened on Christmas",
+		category = .Media,
+		grants   = {.Audio},
+		alone    = true,
+		direct   = true,
+	},
+	{
 		name     = "view",
 		about    = "show a PNG or JPEG picture, or all in a folder",
 		category = .Media,

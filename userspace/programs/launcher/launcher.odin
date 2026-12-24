@@ -354,7 +354,7 @@ item_open :: proc "contextless" (item: ^Item) {
 			}
 			recent_add(name)
 			if entry := tool.app_find(name); entry != nil && entry.direct {
-				ipc.run_begin({})
+				ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio}) // init refuses what is not there
 				ipc.run_add(name)
 				ipc.run_end()
 				g_wrong = opener.refusal(name, ipc.request(.Run))

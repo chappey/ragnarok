@@ -1,0 +1,969 @@
+kernel
+ 607 hardware
+ 155 main
+ 139 panic
+ 119 screen
+ 150 telemetry
+ 145 unwind
+kernel/acpi
+ 382 acpi
+ 145 ec
+kernel/arch
+ 100 apic
+ 154 core
+ 62 cpu
+ 101 interrupts
+ 62 lock
+ 38 mmio
+ 111 paging
+ 36 thermal
+ 60 time
+kernel/audio
+ 67 audio
+kernel/block
+ 161 block
+ 226 gpt
+kernel/card
+ 96 card
+kernel/display
+ 60 clock
+ 87 console
+ 202 font
+ 60 framebuffer
+kernel/dsa
+ 34 arena
+ 29 reader
+ 47 ring
+kernel/e1000e
+ 329 e1000e
+ 96 spec
+kernel/hda
+ 416 hda
+ 271 path
+ 51 spec
+kernel/input
+ 80 input
+kernel/interrupt
+ 202 interrupt
+ 42 ioapic
+kernel/iwm
+ 195 firmware
+ 899 iwm
+ 349 queue
+ 506 radio
+ 593 spec
+kernel/log
+ 27 format
+ 107 log
+ 82 serial
+ 19 wait
+kernel/memory
+ 108 memory
+ 207 pages
+ 176 paging
+ 83 pe
+ 141 region
+ 114 vspace
+kernel/nvme
+ 314 nvme
+ 339 queue
+ 105 recovery
+ 67 spec
+ 68 stop
+kernel/pci
+ 192 iommu
+ 49 iommu_spec
+ 244 pci
+kernel/ps2
+ 123 keyboard
+ 311 ps2
+kernel/task
+ 174 object
+ 232 syscall
+ 388 task
+kernel/thread
+ 77 cores
+ 123 program
+ 413 thread
+ 149 wait
+kernel/uefi
+ 120 boot
+ 216 spec
+kernel/usb
+ 63 descriptor
+ 232 hid
+ 175 hid_pad
+ 466 hid_report
+ 140 hub
+ 357 ports
+ 56 spec
+ 382 storage
+ 106 storage_spec
+ 217 usb
+kernel/virtio
+ 48 spec
+ 204 virtio
+kernel/virtio_console
+ 105 virtio_console
+kernel/virtio_gpu
+ 116 spec
+ 360 virtio_gpu
+kernel/virtio_net
+ 114 virtio_net
+kernel/xhci
+ 298 device
+ 151 ring
+ 102 spec
+ 354 xhci
+meta
+ 249 addr
+ 558 build
+ 627 conform_test262
+ 407 conform_web
+ 134 deploy
+ 334 deps
+ 90 doctor
+ 272 exfat
+ 154 host_linux
+ 151 host_windows
+ 267 image
+ 190 lan
+ 494 main
+ 794 mesh
+ 18 mesh_linux
+ 22 mesh_windows
+ 44 roots
+ 244 rpc
+ 248 samples
+ 222 sign
+ 232 test
+ 270 usb
+ 94 wallpaper
+meta/conform_js
+ 3 crash_linux
+ 16 crash_windows
+ 532 worker
+meta/conform_web
+ 562 browser
+ 84 main
+ 277 pages
+ 170 trees
+meta/samples
+ 29 mandel
+tests
+ 329 crypto
+ 91 exfat
+ 290 gpu_model_test
+ 545 gpu_test
+ 639 h2_test
+ 54 ini
+ 1177 js_test
+ 167 pack
+ 103 pdf
+ 54 tests
+ 221 volumes
+ 198 wasm
+ 286 web
+userspace/lib/app
+ 410 app
+ 88 image
+userspace/lib/brotli
+ 525 brotli
+ 377 code
+ 119 word
+userspace/lib/calc
+ 427 evaluate
+ 188 format
+userspace/lib/cookie
+ 528 cookie
+userspace/lib/crypto/certificate
+ 152 certificate
+ 122 der
+ 65 name
+ 282 parse
+ 106 signature
+userspace/lib/crypto/cipher
+ 86 aes
+ 32 cbc
+ 127 ccm
+ 70 chacha
+ 100 cipher
+ 126 gcm
+ 93 poly1305
+userspace/lib/crypto/curve
+ 222 ecdsa
+ 270 ed25519
+ 170 modular
+ 134 rsa
+ 181 x25519
+userspace/lib/crypto/hash
+ 138 hmac
+ 190 sha1
+ 173 sha2
+userspace/lib/crypto/kem
+ 407 ml_kem
+ 108 sha3
+userspace/lib/crypto/lms
+ 148 lms
+userspace/lib/crypto/random
+ 78 random
+userspace/lib/crypto/secret
+ 41 secret
+userspace/lib/css
+ 885 cascade
+ 160 colors
+ 271 container
+ 284 counters
+ 380 css
+ 82 defaults
+ 535 grid
+ 164 ground
+ 286 hints
+ 246 move
+ 313 properties
+ 814 rules
+ 884 select
+ 548 shine
+ 66 source
+ 369 tokens
+ 1255 values
+ 64 words
+userspace/lib/diff
+ 179 diff
+ 398 unified
+userspace/lib/draw
+ 269 draw
+ 132 icon
+ 78 light
+ 244 paint
+ 363 path
+ 128 picture
+ 607 raster
+ 54 rect
+ 75 run
+ 108 smooth
+ 513 stroke
+userspace/lib/dsa
+ 49 arena
+ 80 pool
+ 49 sort
+userspace/lib/fat
+ 630 replace
+ 137 spec
+userspace/lib/feed
+ 481 feed
+userspace/lib/flac
+ 321 flac
+ 326 frame
+ 177 input
+ 35 packet
+ 195 resample
+userspace/lib/fmt
+ 149 fmt
+ 176 format
+userspace/lib/font
+ 550 cff
+ 83 cff_tables
+ 435 charstring
+ 152 draw
+ 216 font
+ 351 glyf
+ 124 grid
+ 191 hint
+ 252 outline
+ 132 text
+ 568 type1
+ 645 woff2
+userspace/lib/game
+ 225 game
+ 228 input
+ 178 sound
+userspace/lib/gpu
+ 698 gltf
+ 595 gpu
+ 336 load
+ 128 math
+ 146 mesh
+ 400 obj
+ 1042 raster
+ 206 shade
+ 651 soft
+ 100 texture
+userspace/lib/h2
+ 795 h2
+ 454 hpack
+ 93 tables
+userspace/lib/html
+ 786 body
+ 184 decode
+ 274 form
+ 192 html
+ 275 names
+ 94 source
+ 300 tags
+ 537 tokens
+ 1014 tree
+userspace/lib/image
+ 591 decode
+ 115 encode
+ 182 file
+ 425 gif
+ 137 ico
+ 676 jpeg
+ 515 jpeg_encode
+ 512 jpeg_scans
+ 113 scale
+ 57 shape
+ 1014 vp8
+ 436 vp8_tables
+ 817 webp
+userspace/lib/inflate
+ 53 crc
+ 368 deflate
+ 57 gzip
+ 230 huffman
+ 595 inflate
+userspace/lib/ini
+ 211 ini
+userspace/lib/ipc
+ 61 audio
+ 500 files
+ 411 hw
+ 206 net
+ 110 record
+ 69 save
+ 523 start
+ 149 stream
+ 577 window
+userspace/lib/js
+ 628 arithmetic
+ 962 array
+ 1098 builtins
+ 132 case
+ 227 collection
+ 1965 compiler
+ 429 convert
+ 1637 execute
+ 380 heap
+ 445 js
+ 555 json
+ 610 lexer
+ 412 number
+ 730 object
+ 1512 parser
+ 416 promise
+ 1266 regexp
+ 571 string
+ 1004 text
+ 1128 url
+ 432 value
+userspace/lib/json
+ 328 read
+ 150 write
+userspace/lib/keys
+ 149 keys
+userspace/lib/layout
+ 510 build
+ 449 flex
+ 491 flow
+ 732 grid
+ 738 layout
+ 678 lines
+ 395 show
+ 578 table
+userspace/lib/line
+ 320 line
+ 89 terminal
+userspace/lib/machine
+ 143 machine
+userspace/lib/manifest
+ 46 manifest
+userspace/lib/math
+ 96 curve
+ 254 exponent
+ 276 math
+ 277 matrix
+ 40 pair
+ 145 quaternion
+ 122 random
+ 380 shape
+ 177 trigonometry
+ 212 vector
+userspace/lib/mesh
+ 245 config
+ 354 link
+ 920 node
+userspace/lib/mkv
+ 210 cut
+ 200 ebml
+ 745 mkv
+ 547 mux
+userspace/lib/opener
+ 99 opener
+userspace/lib/page
+ 506 effect
+ 276 frames
+ 301 page
+ 638 paint
+ 95 state
+ 311 svg
+ 266 type
+userspace/lib/pattern
+ 529 compile
+ 253 pattern
+userspace/lib/pdf
+ 318 color
+ 954 content
+ 447 crypt
+ 575 filter
+ 838 font
+ 395 function
+ 355 gradient
+ 276 layer
+ 262 link
+ 416 look
+ 639 object
+ 216 page
+ 194 pdf
+ 584 picture
+ 653 render
+ 640 tables
+ 139 text
+ 539 xref
+userspace/lib/settings
+ 300 settings
+userspace/lib/shell
+ 994 shell
+ 494 value
+userspace/lib/ssh
+ 340 exchange
+ 382 key
+ 178 packet
+ 273 session
+ 407 ssh
+ 128 wire
+userspace/lib/svg
+ 82 file
+ 377 gradient
+ 318 number
+ 284 path
+ 217 pattern
+ 170 sheet
+ 932 svg
+ 297 text
+userspace/lib/sys
+ 13 compiler
+ 72 processor
+ 128 sys
+userspace/lib/theme
+ 78 theme
+userspace/lib/time
+ 78 time
+userspace/lib/tool
+ 423 program
+ 876 table
+ 454 tool
+userspace/lib/ui
+ 58 dialog
+ 134 label
+ 136 list
+ 118 parts
+ 93 tiles
+ 361 ui
+userspace/lib/url
+ 279 url
+userspace/lib/vt
+ 70 keys
+ 685 vt
+userspace/lib/walk
+ 155 walk
+userspace/lib/wasm
+ 314 code
+ 1204 execute
+ 507 fuse
+ 653 module
+ 1184 translate
+ 570 wasm
+userspace/lib/wasm/wasi
+ 1104 files
+ 488 wasi
+userspace/lib/wave
+ 124 wave
+userspace/lib/wifi
+ 83 ccmp
+ 177 keys
+ 439 station
+ 229 wifi
+userspace/lib/wifi/typed
+ 35 typed
+userspace/lib/xml
+ 319 xml
+userspace/lib/zip
+ 225 write
+ 308 zip
+userspace/programs/audio
+ 227 audio
+userspace/programs/bridge
+ 427 bridge
+ 332 call
+ 131 deploy
+ 164 describe
+ 245 desktop
+ 273 input
+ 277 lan
+ 331 mesh
+ 496 serve
+userspace/programs/browse
+ 629 browse
+ 356 chrome
+ 107 data
+ 108 drag
+ 653 drawer
+ 413 fetch
+ 178 field
+ 828 forms
+ 178 glide
+ 293 hints
+ 442 history
+ 216 icons
+ 748 keep
+ 34 labels
+ 198 match
+ 92 memory
+ 137 menu
+ 233 moving
+ 108 own
+ 686 parts
+ 215 popup
+ 281 resource
+ 223 shelf
+ 154 shortcuts
+ 631 show
+ 102 signs
+ 42 source
+ 129 start
+ 231 suggest
+ 732 tabs
+ 195 vectors
+ 322 view
+ 539 webfont
+userspace/programs/calc
+ 459 calc
+ 326 graph
+ 399 plot
+ 293 units
+ 373 view
+userspace/programs/calendar
+ 166 agenda
+ 464 calendar
+ 97 categories
+ 550 events
+ 65 reminders
+ 151 store
+ 482 view
+ 330 week
+userspace/programs/chess
+ 426 chess
+ 68 pgn
+ 282 pieces
+ 522 rules
+ 477 search
+ 67 sound
+ 377 view
+ 211 worth
+userspace/programs/clock
+ 60 chime
+ 413 clock
+ 123 digits
+ 156 face
+ 213 timers
+ 348 view
+ 217 world
+ 126 zones
+userspace/programs/compare
+ 307 compare
+ 384 folders
+ 185 merge
+ 279 overview
+ 286 pair
+ 219 rows
+ 485 view
+ 211 words
+userspace/programs/doom
+ 247 chip
+ 311 doom
+ 158 hud
+ 305 kinds
+ 366 level
+ 94 map
+ 302 menu
+ 390 monsters
+ 478 move
+ 329 music
+ 66 picture
+ 462 player
+ 196 save
+ 172 screen
+ 97 sound
+ 972 specials
+ 285 tally
+ 323 texture
+ 361 things
+ 683 view
+ 96 wad
+ 366 weapons
+ 81 world
+userspace/programs/edit
+ 665 change
+ 463 edit
+ 338 insert
+ 374 languages
+ 170 marks
+ 298 normal
+ 576 objects
+ 594 picker
+ 359 popup
+ 480 prompt
+ 233 replace
+ 320 search
+ 502 select
+ 387 syntax
+ 552 tabs
+ 379 text
+ 302 undo
+ 461 view
+ 367 views
+userspace/programs/exfat
+ 160 change
+ 265 dir
+ 436 exfat
+ 176 place
+ 146 spec
+ 659 write
+userspace/programs/fat
+ 184 dir
+ 175 fat
+userspace/programs/files
+ 246 archive
+ 129 drag
+ 321 draw
+ 312 files
+ 443 folder
+ 175 info
+ 760 job
+ 185 order
+ 160 pane
+ 330 places
+ 270 plan
+ 54 popup
+ 713 preview
+ 248 rename
+ 292 thumbs
+ 260 tint
+ 205 trash
+userspace/programs/find
+ 237 find
+ 81 order
+userspace/programs/glyphs
+ 256 blocks
+ 204 cache
+ 652 glyphs
+ 236 state
+ 165 strip
+userspace/programs/guide
+ 323 bubble
+ 288 guide
+ 215 raven
+ 315 tour
+userspace/programs/http
+ 88 bar
+ 141 cookies
+ 392 http
+ 161 shorthand
+userspace/programs/img
+ 121 blur
+ 451 img
+ 130 montage
+ 152 source
+userspace/programs/init
+ 519 init
+ 616 launch
+ 282 links
+ 127 pictures
+ 96 remote
+ 73 system
+ 107 update
+ 496 volumes
+userspace/programs/inspect
+ 435 bytes
+ 325 decode
+ 267 ebml
+ 267 file
+ 487 inspect
+ 217 jpeg
+ 174 names
+ 303 pdf
+ 227 pe
+ 143 png
+ 587 templates
+ 305 tree
+ 509 view
+ 235 wasm
+ 262 zip
+userspace/programs/launcher
+ 113 commands
+ 107 icons
+ 393 launcher
+ 151 match
+ 128 recent
+ 264 search
+ 298 sum
+ 432 view
+userspace/programs/maps
+ 66 cache
+ 341 fetch
+ 464 folder
+ 275 goal
+ 424 maps
+ 138 mercator
+ 197 pins
+ 249 ruler
+ 61 sphere
+ 212 store
+ 460 view
+userspace/programs/mines
+ 113 custom
+ 395 mines
+ 176 rules
+ 97 scores
+ 104 shapes
+ 75 times
+userspace/programs/monitor
+ 195 graph
+ 72 hardware
+ 271 monitor
+ 435 view
+userspace/programs/net
+ 211 dhcp
+ 243 dns
+ 810 http
+ 310 ip
+ 139 job
+ 222 keep
+ 141 listen
+ 119 neighbor
+ 372 net
+ 21 roots
+ 283 router
+ 468 session
+ 233 sntp
+ 144 spec
+ 87 stream
+ 727 tcp
+ 157 text
+ 1057 tls
+ 523 wifi
+userspace/programs/notes
+ 399 folder
+ 202 links
+ 644 markdown
+ 490 notes
+ 290 preview
+ 407 search
+ 295 text
+ 444 view
+userspace/programs/paint
+ 398 canvas
+ 152 color
+ 132 fill
+ 235 history
+ 210 layers
+ 814 paint
+ 253 panel
+ 514 picture
+ 242 select
+ 81 text
+ 369 tiles
+ 449 view
+ 273 zoom
+userspace/programs/pdf
+ 343 images
+ 291 pdf
+ 84 search
+ 520 write
+userspace/programs/play
+ 197 clip
+ 57 clock
+ 95 fourier
+ 355 play
+ 187 playlist
+ 154 queue
+ 372 source
+ 185 spectrum
+ 150 stretch
+ 423 video
+ 307 view
+userspace/programs/read
+ 222 book
+ 388 document
+ 370 epub
+ 431 flow
+ 887 markdown
+ 388 move
+ 97 overview
+ 467 pages
+ 99 picker
+ 144 plain
+ 669 read
+ 346 search
+ 379 state
+ 77 table
+ 181 tally
+ 368 tiles
+ 206 type
+ 291 view
+ 304 xhtml
+userspace/programs/rec
+ 80 rec
+userspace/programs/record
+ 70 clips
+ 74 countdown
+ 49 gain
+ 311 record
+ 244 screen
+ 67 sound
+ 323 view
+ 224 writer
+userspace/programs/scene
+ 157 file
+ 348 scene
+ 365 showcase
+ 232 stage
+ 153 textures
+userspace/programs/screenshot
+ 149 screenshot
+userspace/programs/settings
+ 177 about
+ 132 machine
+ 313 main
+ 194 network
+ 167 picture
+ 329 preview
+ 173 save
+ 439 view
+userspace/programs/solitaire
+ 161 cards
+ 118 float
+ 150 hint
+ 179 rules
+ 97 scores
+ 702 solitaire
+ 146 stats
+userspace/programs/splash
+ 76 art
+ 100 bench
+ 194 facts
+ 222 splash
+userspace/programs/ssh
+ 187 config
+ 35 keygen
+ 270 scp
+ 510 ssh
+userspace/programs/storage
+ 306 draw
+ 167 kind
+ 203 map
+ 431 scan
+ 117 storage
+ 264 tiles
+ 159 trash
+ 200 tree
+userspace/programs/terminal
+ 133 colors
+ 578 commands
+ 449 complete
+ 307 files
+ 179 headless
+ 128 highlight
+ 302 history
+ 314 lent
+ 270 look
+ 433 mark
+ 334 paths
+ 467 pipeline
+ 311 recall
+ 350 screen
+ 114 script
+ 72 sound
+ 400 terminal
+ 250 wifi
+userspace/programs/tetris
+ 117 results
+ 382 rules
+ 97 scores
+ 108 sound
+ 119 tetris
+ 317 view
+userspace/programs/tools
+ 434 csv
+ 192 grep
+ 334 json
+ 65 pack
+ 176 patch
+ 283 sed
+ 227 sort
+ 177 stream
+ 55 text
+ 351 tools
+ 300 zip
+userspace/programs/update
+ 207 source
+ 136 update
+userspace/programs/vid
+ 122 fade
+ 392 gif
+ 164 input
+ 218 output
+ 153 sheet
+ 213 sound
+ 404 vid
+userspace/programs/view
+ 143 adjust
+ 269 change
+ 87 drawing
+ 100 folder
+ 137 glide
+ 246 info
+ 561 view
+userspace/programs/wallpaper
+ 114 wallpaper
+userspace/programs/wasm
+ 341 wasm
+ 91 watch
+userspace/programs/wm
+ 610 bar
+ 122 brightness
+ 313 capture
+ 158 carry
+ 194 compose
+ 273 corner
+ 78 desktop
+ 416 float
+ 121 icons
+ 86 image
+ 388 keybinds
+ 286 lock
+ 319 menu
+ 227 mixer
+ 119 monitors
+ 187 month
+ 136 pictures
+ 206 pointer
+ 116 screen
+ 107 settings
+ 142 snip
+ 113 switcher
+ 345 tiles
+ 287 toast
+ 388 wifi
+ 713 wm
