@@ -33,6 +33,8 @@ USAGE :: `Commands:
     --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
     --rebuild       build all of it anew, or --force
+  addr <hex> [--base=<hex>]
+             say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP
   doctor     look whether this computer has all that the other commands need
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
@@ -137,6 +139,8 @@ main :: proc() {
 		deploy(rest)
 	case "doctor":
 		doctor()
+	case "addr":
+		addr(rest)
 	case "asm":
 		asm_dump(argument)
 	case "sym":
