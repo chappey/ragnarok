@@ -541,7 +541,11 @@ json_stringify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	}
 	if space := unwrap(arg(args, 2)); is_number(space) {
 		count := to_index(vm, space, 0, 10) or_return
-		w.indent = string_slice(vm, string_static(vm, "          "), 0, count) if count > 0 else nil
+		if count > 0 {
+			blanks := string_static(vm, "          ")
+			(blanks != nil) or_return
+			w.indent = string_slice(vm, blanks, 0, count)
+		}
 	} else if is_string(space) {
 		w.indent = string_slice(vm, as_string(space), 0, min(10, int(as_string(space).length)))
 	}
