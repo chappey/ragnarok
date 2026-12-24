@@ -376,7 +376,7 @@ is_picked :: proc "contextless" (index: u32) -> bool {
 	}
 	at := index
 	for at != 0 && at != g_picked {
-		at = g_nodes[at].parent
+		at = node_get(at).parent
 	}
 	return at != 0
 }

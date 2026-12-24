@@ -42,7 +42,7 @@ is_frame :: proc "contextless" (marker: u8) -> bool {
 
 // The marker at `next_at`, or as long as `extra` is set, a part of the coded data that began at that place minus 1.
 jpeg_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	at := n.next_at
 	if n.extra > 0 { // up to the next marker but RST. B.1.1.5
 		count := bytes_get(at, g_scan[:SCAN_BYTES])
@@ -115,7 +115,7 @@ jpeg_step :: proc "contextless" (index: u32) {
 }
 
 jpeg_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	n.state = .Done
 	at, end := n.at, n.at + n.size
 	#partial switch n.kind {

@@ -11,6 +11,7 @@ CHUNK_BYTES  :: 64 << 10 // as much as one request to the file has
 CHUNK_SETS   :: 32
 CHUNK_WAYS   :: 8 // places where a chunk can be
 CACHE_BYTES  :: CHUNK_BYTES * CHUNK_SETS * CHUNK_WAYS // 16 MiB, our choice. A file up to that size is in there as a whole
+TABLE_LEAST  :: 1024 // our choice: places that a table begins with
 PATCHES_MOST :: 1 << 16 // our choice: bytes that differ from the file at a time
 EDITS_MOST   :: 1 << 16 // our choice: what can be taken back
 PATTERN_MOST :: 255 // as much as can be typed
@@ -39,14 +40,34 @@ g_size: int
 g_cache: []u8 // of cache_bytes
 g_chunks: [CHUNK_SETS][CHUNK_WAYS]Chunk
 g_clock: u64
-g_patches: [PATCHES_MOST]Patch // by their places
+g_patches: []Patch // by their places. See table_fit
 g_patch_count: int
 
-// A ring: the edits that are done, then those that were taken back.
-g_edits: [EDITS_MOST]Edit
+// A ring: the edits that are done, then those that were taken back. It only goes around once it has EDITS_MOST.
+g_edits: []Edit // see table_fit
 g_edits_first: int
 g_edits_done, g_edits_count: int
 g_edit_open: bool // the last one can take one more digit
+
+// Makes room behind the first `count` entries: a full table moves to memory of twice the size. False if there is none,
+// and then nothing has changed, since ending here would lose what is not saved.
+@(private="file")
+table_fit :: proc "contextless" (table: ^[]$T, count: int) -> bool {
+	if count < len(table) {
+		return true
+	}
+	old, most := table^, max(2 * len(table), TABLE_LEAST)
+	new := ([^]T)(memory_try(most * size_of(T)))
+	if new == nil {
+		return false
+	}
+	table^ = new[:most]
+	copy(table^, old)
+	if old != nil {
+		memory_drop(raw_data(old), len(old) * size_of(T))
+	}
+	return true
+}
 
 // -- The file --
 
@@ -144,7 +165,7 @@ byte_at :: proc "contextless" (at: int) -> (value: u8, ok: bool) {
 	return one[0], count == 1
 }
 
-// False if no more bytes can differ.
+// False if no more bytes can differ, or there is no memory for that.
 @(private="file")
 byte_put :: proc "contextless" (at: int, value: u8) -> bool {
 	index, found := patch_find(at)
@@ -158,7 +179,7 @@ byte_put :: proc "contextless" (at: int, value: u8) -> bool {
 		return true
 	}
 	from := file_bytes(at)
-	if len(from) == 0 || g_patch_count == PATCHES_MOST {
+	if len(from) == 0 || g_patch_count == PATCHES_MOST || !table_fit(&g_patches, g_patch_count) {
 		return false
 	}
 	if from[0] == value {
@@ -186,7 +207,7 @@ patches_saved :: proc "contextless" (first, count: int) {
 // Also for the one before the first, which is never used.
 @(private="file")
 edit_slot :: proc "contextless" (index: int) -> ^Edit {
-	return &g_edits[(g_edits_first + index + EDITS_MOST) % EDITS_MOST]
+	return &g_edits[(g_edits_first + index + len(g_edits)) % len(g_edits)]
 }
 
 // `again`: this is the second digit, and one edit with the first. False if nothing more can be changed before some of
@@ -197,6 +218,9 @@ byte_write :: proc "contextless" (at: int, value: u8, again := false) -> bool {
 	g_edit_open = false
 	if old == value {
 		return true
+	}
+	if g_edits_done < EDITS_MOST {
+		table_fit(&g_edits, g_edits_done) or_return
 	}
 	byte_put(at, value) or_return
 	if last := edit_slot(g_edits_done - 1); again && open && last.at == at {

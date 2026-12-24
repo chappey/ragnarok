@@ -398,7 +398,11 @@ edit_key :: proc "contextless" (key: keys.Key) {
 @(private="file")
 edit_write :: proc "contextless" (value: u8, again := false) -> bool {
 	if !byte_write(g_at, value, again) {
-		status_set("Too many bytes are changed: save them first" if g_patch_count == PATCHES_MOST else "That byte cannot be read")
+		switch {
+		case len(file_bytes(g_at)) == 0:    status_set("That byte cannot be read")
+		case g_patch_count == PATCHES_MOST: status_set("Too many bytes are changed: save them first")
+		case:                               status_set("Not enough memory for more changes: save them first")
+		}
 		return false
 	}
 	g_is_changed = true

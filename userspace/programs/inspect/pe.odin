@@ -98,7 +98,7 @@ pe_open :: proc "contextless" () -> (pe: Pe, ok: bool) {
 
 // First the headers, then the bytes of one section with each step, then what is behind them.
 pe_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	pe, ok := pe_open()
 	if !ok {
 		n.problem, n.state = .Damaged, .Done
@@ -163,7 +163,7 @@ pe_place :: proc "contextless" (pe: ^Pe, address: int) -> int {
 }
 
 pe_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	pe, ok := pe_open()
 	if !ok {
 		n.problem, n.state = .Damaged, .Done

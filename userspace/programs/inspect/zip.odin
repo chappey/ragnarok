@@ -140,7 +140,7 @@ file_add :: proc "contextless" (index: u32, at, packed, flags: int, is_64: bool)
 }
 
 zip_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	d := &g_directory
 	switch n.extra {
 	case 0:
@@ -212,7 +212,7 @@ g_entry := [?]Field {
 }
 
 zip_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	#partial switch n.kind {
 	case .Zip_File:
 		name := file_uint(n.at + 26, 2, false) or_else 0

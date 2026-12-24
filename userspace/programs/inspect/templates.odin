@@ -1,6 +1,8 @@
 package inspect
 
+import "base:intrinsics"
 import "lib:fmt"
+import "lib:ipc"
 import "lib:time"
 
 /*
@@ -10,7 +12,8 @@ is. Every number in the file may be a lie: node_add keeps each node within the f
 all have an end.
 */
 
-NODES_MOST    :: 1 << 16 // our choice: 7 MiB
+NODES_MOST    :: 1 << 16 // our choice: 8 MiB
+NODES_LEAST   :: 1024 // our choice: that there is memory for from the start
 CHILDREN_MOST :: 8192 // our choice: of one node
 DEPTH_MOST    :: 24 // our choice
 WORK_MOST     :: 1 << 24 // our choice: steps for one file
@@ -161,7 +164,11 @@ Kept :: struct {
 }
 
 g_format: Format
-g_nodes: [NODES_MOST]Node // the first one takes what has no room
+// Memory for the nodes, which comes as they do: a block has as many as all before it together, and none ever moves, so
+// a pointer to a node stays good. The first node takes what has no room.
+@(private="file")
+g_node_blocks: [7][^]Node
+#assert(NODES_LEAST << (len(g_node_blocks) - 1) == NODES_MOST)
 g_node_count: int
 g_tree_version: int // rises with every change
 g_active: [ACTIVE_MOST]u32
@@ -189,6 +196,28 @@ format_name :: proc "contextless" (format: Format) -> string {
 
 // -- The tree --
 
+@(private="file")
+node_place :: proc "contextless" (index: u32) -> (block, at: int) {
+	block = 32 - int(intrinsics.count_leading_zeros(index / NODES_LEAST))
+	return block, int(index) - (NODES_LEAST << uint(block - 1) if block > 0 else 0)
+}
+
+// Only of nodes that were added, 0, and ROOT.
+node_get :: proc "contextless" (index: u32) -> ^Node {
+	block, at := node_place(index)
+	return &g_node_blocks[block][at]
+}
+
+// Whether there is memory for one more node.
+@(private="file")
+node_fits :: proc "contextless" () -> bool {
+	block, _ := node_place(u32(g_node_count))
+	if g_node_blocks[block] == nil {
+		g_node_blocks[block] = ([^]Node)(memory_try((NODES_LEAST << uint(max(block - 1, 0))) * size_of(Node)))
+	}
+	return g_node_blocks[block] != nil
+}
+
 // By what the file begins with. Those that may have something in front of them come last.
 format_detect :: proc "contextless" () -> Format {
 	b := g_scan[:bytes_get(0, g_scan[:1024])]
@@ -208,7 +237,8 @@ format_detect :: proc "contextless" () -> Format {
 tree_begin :: proc "contextless" (keep: bool) {
 	g_kept_count = 0
 	if keep {
-		for &node in g_nodes[:g_node_count] {
+		for index in 0 ..< g_node_count {
+			node := node_get(u32(index))
 			if node.is_open && node.depth > 0 && g_kept_count < KEPT_MOST {
 				g_kept[g_kept_count] = {node.at, node.depth, node.kind}
 				g_kept_count += 1
@@ -218,13 +248,16 @@ tree_begin :: proc "contextless" (keep: bool) {
 	g_active_count, g_work = 0, 0
 	g_tree_version += 1
 	g_check = {}
-	g_nodes[0], g_nodes[ROOT] = {}, {}
+	if g_node_blocks[0] == nil {
+		g_node_blocks[0] = ([^]Node)(ipc.memory_new(NODES_LEAST * size_of(Node)))
+	}
+	node_get(0)^, node_get(ROOT)^ = {}, {}
 	g_node_count = 0
 	g_format = format_detect()
 	if g_format == .None {
 		return
 	}
-	g_nodes[ROOT] = {size = g_size, name = format_name(g_format), look = .Size, kind = .Root, state = .Unread, is_open = true}
+	node_get(ROOT)^ = {size = g_size, name = format_name(g_format), look = .Size, kind = .Root, state = .Unread, is_open = true}
 	g_node_count = int(ROOT) + 1
 	node_want(ROOT)
 }
@@ -233,14 +266,14 @@ tree_begin :: proc "contextless" (keep: bool) {
 node_add :: proc "contextless" (
 	parent: u32, name: string, at, size: int, look := Look.Nothing, kind := Kind.None, names := Names.None,
 ) -> ^Node {
-	above := &g_nodes[parent]
-	if is_full(parent) {
+	above := node_get(parent)
+	if is_full(parent) || !node_fits() {
 		above.problem = .Too_Many
-		g_nodes[0] = {}
-		return &g_nodes[0]
+		node_get(0)^ = {}
+		return node_get(0)
 	}
 	index := u32(g_node_count)
-	n := &g_nodes[index]
+	n := node_get(index)
 	n^ = {at = at, size = max(size, 0), name = name, look = look, kind = kind, names = names, parent = parent, depth = above.depth + 1}
 	if at < 0 || at > g_size {
 		n.at, n.size, n.problem = g_size, 0, .Cut_Off
@@ -252,7 +285,7 @@ node_add :: proc "contextless" (
 	if above.last == 0 {
 		above.first = index
 	} else {
-		g_nodes[above.last].next = index
+		node_get(above.last).next = index
 	}
 	above.last = index
 	above.count += 1
@@ -269,17 +302,18 @@ node_add :: proc "contextless" (
 }
 
 is_full :: proc "contextless" (parent: u32) -> bool {
-	n := &g_nodes[parent]
+	n := node_get(parent)
 	return g_node_count >= NODES_MOST || n.count >= CHILDREN_MOST || int(n.depth) >= DEPTH_MOST
 }
 
+// Of what node_add has just returned.
 index_of :: proc "contextless" (n: ^Node) -> u32 {
-	return u32((uintptr(n) - uintptr(&g_nodes[0])) / size_of(Node))
+	return 0 if n == node_get(0) else u32(g_node_count - 1)
 }
 
 // One after another, as far as the parent goes. Returns the byte behind them.
 fields_add :: proc "contextless" (parent: u32, at: int, fields: []Field) -> int {
-	at, above := at, &g_nodes[parent]
+	at, above := at, node_get(parent)
 	for field in fields {
 		if field.size > above.at + above.size - at {
 			above.problem = .Cut_Off
@@ -293,7 +327,7 @@ fields_add :: proc "contextless" (parent: u32, at: int, fields: []Field) -> int 
 
 // Has the children of a node looked for, unless they are there. Without room it is only asked for in vain.
 node_want :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	if n.state == .Unread && g_active_count < ACTIVE_MOST {
 		n.state = .Reading
 		g_active[g_active_count] = index
@@ -307,7 +341,7 @@ tree_step :: proc "contextless" () -> bool {
 		return check_step()
 	}
 	index := g_active[g_active_count - 1]
-	n := &g_nodes[index]
+	n := node_get(index)
 	g_work += 1
 	if g_work > WORK_MOST || is_full(index) {
 		n.problem, n.state = .Too_Many, .Done
@@ -333,10 +367,10 @@ tree_step :: proc "contextless" () -> bool {
 
 @(private="file")
 children_step :: proc "contextless" (index: u32) {
-	#partial switch g_nodes[index].kind {
+	#partial switch node_get(index).kind {
 	case .Root:
 		switch g_format {
-		case .None: g_nodes[index].state = .Done
+		case .None: node_get(index).state = .Done
 		case .Pe:   pe_step(index)
 		case .Png:  png_step(index)
 		case .Jpeg: jpeg_step(index)
@@ -352,7 +386,7 @@ children_step :: proc "contextless" (index: u32) {
 	case .Zip_File, .Zip_Local, .Zip_Central, .Zip_Entry:        zip_part_step(index)
 	case .Wasm_Section, .Wasm_Item:                              wasm_part_step(index)
 	case .Pdf_Entries, .Pdf_Dictionary:                          pdf_part_step(index)
-	case:                                                        g_nodes[index].state = .Done
+	case:                                                        node_get(index).state = .Done
 	}
 }
 
@@ -369,7 +403,7 @@ tree_cover :: proc "contextless" (first: int, into: []u32) {
 
 @(private="file")
 cover :: proc "contextless" (index: u32, first: int, into: []u32) { // no deeper than DEPTH_MOST
-	n := &g_nodes[index]
+	n := node_get(index)
 	from, end := max(n.at - first, 0), min(n.at + n.size - first, len(into))
 	if from >= end {
 		return
@@ -380,7 +414,7 @@ cover :: proc "contextless" (index: u32, first: int, into: []u32) { // no deeper
 	if g_node_count < NODES_MOST / 4 * 3 {
 		node_want(index)
 	}
-	for child := n.first; child != 0; child = g_nodes[child].next {
+	for child := n.first; child != 0; child = node_get(child).next {
 		cover(child, first, into)
 	}
 }

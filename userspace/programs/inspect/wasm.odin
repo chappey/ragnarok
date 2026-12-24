@@ -43,7 +43,7 @@ leb_at :: proc "contextless" (at, end: int) -> (value, width: int, ok: bool) {
 
 // https://webassembly.github.io/spec/core/binary/modules.html#binary-module
 wasm_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	at := n.next_at
 	if at == 0 {
 		node_add(index, "Magic", 0, 4, .Bytes)
@@ -74,7 +74,7 @@ wasm_step :: proc "contextless" (index: u32) {
 }
 
 wasm_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	n.state = .Done
 	if n.kind == .Wasm_Item {
 		item_open(index)
@@ -195,7 +195,7 @@ item_size :: proc "contextless" (id, at, end: int) -> (size: int, ok: bool) {
 
 @(private="file")
 item_open :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	at, end := n.at, n.at + n.size
 	for i in 0 ..< (2 if n.extra == IMPORTS else 1) {
 		text, behind, ok := name_skip(at, end)

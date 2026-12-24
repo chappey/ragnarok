@@ -135,7 +135,7 @@ number_of :: proc "contextless" (b: []u8, from: int) -> (value: int, ok: bool) {
 }
 
 pdf_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	switch Phase(n.extra) {
 	case .Start:
 		b := g_scan[:bytes_get(0, g_scan[:1024])]
@@ -176,8 +176,8 @@ pdf_step :: proc "contextless" (index: u32) {
 		n.state = .Done
 		b := g_scan[:bytes_get(n.next_at, g_scan[:DICTIONARY_MOST])]
 		from, end := token_next(b, 0)
-		for child := n.first; child != 0; child = g_nodes[child].next { // /Prev can lead around in a circle
-			if g_nodes[child].at == n.next_at + from && g_nodes[child].name != "Header" {
+		for child := n.first; child != 0; child = node_get(child).next { // /Prev can lead around in a circle
+			if node_get(child).at == n.next_at + from && node_get(child).name != "Header" {
 				return
 			}
 		}
@@ -218,7 +218,7 @@ pdf_step :: proc "contextless" (index: u32) {
 // What begins at `from` in `b`, with its dictionary behind `end`, and where the one before it is.
 @(private="file")
 dictionary_add :: proc "contextless" (index: u32, name: string, b: []u8, base, from, end: int) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	n.state = .Done
 	open, inner := token_next(b, end)
 	if string(b[open:inner]) != "<<" {
@@ -252,7 +252,7 @@ dictionary_add :: proc "contextless" (index: u32, name: string, b: []u8, base, f
 }
 
 pdf_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	#partial switch n.kind {
 	case .Pdf_Entries:
 		AT_ONCE :: 256

@@ -175,7 +175,7 @@ head_read :: proc "contextless" (at: int) -> (id: u32, head, size: int, known, o
 
 // One element. A Cluster without a size gets one once what follows it is found, with `extra` set until then.
 ebml_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	end := n.at + n.size
 	if n.next_at == 0 {
 		n.next_at = n.at + n.head
@@ -192,7 +192,7 @@ ebml_step :: proc "contextless" (index: u32) {
 	}
 	if n.extra != 0 {
 		if ok && is_outer(id) {
-			g_nodes[n.last].size = at - g_nodes[n.last].at
+			node_get(n.last).size = at - node_get(n.last).at
 			n.extra = 0
 		} else if ok && known {
 			n.next_at = place_add(at, head + size)
@@ -242,10 +242,10 @@ ebml_step :: proc "contextless" (index: u32) {
 	if element.type == .Place && size > 0 && size <= 8 {
 		if value, value_ok := file_uint(at + head, size, true); value_ok {
 			above := index
-			for above != ROOT && g_nodes[above].name != "Segment" {
-				above = g_nodes[above].parent
+			for above != ROOT && node_get(above).name != "Segment" {
+				above = node_get(above).parent
 			}
-			node.target = place_add(place_add(g_nodes[above].at + g_nodes[above].head, value), 1)
+			node.target = place_add(place_add(node_get(above).at + node_get(above).head, value), 1)
 		}
 	}
 	if node.is_endless {

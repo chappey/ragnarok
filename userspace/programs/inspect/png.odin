@@ -30,7 +30,7 @@ png_type :: proc "contextless" (at: int, type: ^[4]u8) -> string {
 }
 
 png_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	at := n.next_at
 	if at == 0 {
 		node_add(index, "Signature", 0, len(PNG_SIGNATURE), .Bytes)
@@ -72,7 +72,7 @@ check_step :: proc "contextless" () -> bool {
 	if c.node == 0 {
 		return false
 	}
-	n := &g_nodes[c.node]
+	n := node_get(c.node)
 	end := n.at + n.size - 4
 	if n.check == .Waiting && c.at < end {
 		count := bytes_get(c.at, g_scan[:min(end - c.at, SCAN_BYTES)])
@@ -89,15 +89,15 @@ check_step :: proc "contextless" () -> bool {
 	}
 	g_tree_version += 1
 	next := n.next
-	for next != 0 && g_nodes[next].check != .Waiting {
-		next = g_nodes[next].next
+	for next != 0 && node_get(next).check != .Waiting {
+		next = node_get(next).next
 	}
-	c^ = {node = next, at = g_nodes[next].at + 4 if next != 0 else 0}
+	c^ = {node = next, at = node_get(next).at + 4 if next != 0 else 0}
 	return next != 0
 }
 
 png_part_step :: proc "contextless" (index: u32) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	n.state = .Done
 	if n.kind == .Png_Text { // a keyword, a zero, and then what it is about. https://www.w3.org/TR/png-3/#11textinfo
 		KEYWORD_MOST :: 79 // https://www.w3.org/TR/png-3/#11keywords

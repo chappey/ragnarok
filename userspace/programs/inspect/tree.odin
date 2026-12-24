@@ -61,15 +61,15 @@ rows_make :: proc "contextless" () {
 		for at := ROOT; at != 0; {
 			g_rows[count] = at
 			count += 1
-			n := &g_nodes[at]
+			n := node_get(at)
 			if n.is_open && n.first != 0 {
 				at = n.first
 				continue
 			}
-			for at != 0 && g_nodes[at].next == 0 {
-				at = g_nodes[at].parent
+			for at != 0 && node_get(at).next == 0 {
+				at = node_get(at).parent
 			}
-			at = g_nodes[at].next // the first one has none
+			at = node_get(at).next // the first one has none
 		}
 	}
 	g_list.count = count
@@ -83,8 +83,8 @@ rows_make :: proc "contextless" () {
 // Opens all that is above a node, and picks it.
 tree_show :: proc "contextless" (index: u32) {
 	g_picked = index
-	for above := g_nodes[index].parent; above != 0; above = g_nodes[above].parent {
-		g_nodes[above].is_open = true
+	for above := node_get(index).parent; above != 0; above = node_get(above).parent {
+		node_get(above).is_open = true
 	}
 	g_tree_version += 1
 	rows_make()
@@ -99,13 +99,13 @@ tree_pick :: proc "contextless" (row: int) {
 	g_picked = g_rows[row]
 	g_list.picked = row
 	if g_size > 0 {
-		move(g_nodes[g_picked].at)
+		move(node_get(g_picked).at)
 	}
 }
 
 @(private="file")
 tree_open :: proc "contextless" (index: u32, open: bool) {
-	n := &g_nodes[index]
+	n := node_get(index)
 	if n.state != .Leaf && n.is_open != open {
 		n.is_open = open
 		if open {
@@ -119,10 +119,10 @@ tree_open :: proc "contextless" (index: u32, open: bool) {
 // Goes where the node at the cursor points to, such as from an entry of a table to what it is about.
 follow :: proc "contextless" () {
 	index := g_picked if g_focus == .Tree else node_at(g_at)
-	for index != 0 && g_nodes[index].target == 0 {
-		index = g_nodes[index].parent
+	for index != 0 && node_get(index).target == 0 {
+		index = node_get(index).parent
 	}
-	target := g_nodes[index].target - 1
+	target := node_get(index).target - 1
 	switch {
 	case index == 0:       status_set("Nothing here points to a place in the file")
 	case target >= g_size: status_set("That is behind the end of the file")
@@ -156,7 +156,7 @@ focus_change :: proc "contextless" () {
 tree_key :: proc "contextless" (key: keys.Key) -> bool {
 	rows_make()
 	index := g_picked if g_picked != 0 else ROOT
-	n := &g_nodes[index]
+	n := node_get(index)
 	switch key {
 	case '\n', ' ':
 		tree_open(index, !n.is_open)
@@ -190,7 +190,7 @@ node_color :: proc "contextless" (index: u32) -> u32 {
 	colors := [COLORS]u32 {
 		theme.CODE_NAME, theme.CODE_STRING, theme.CODE_KEYWORD, theme.CODE_CONSTANT, theme.CODE_NUMBER, theme.CODE_DIRECTIVE,
 	}
-	return colors[g_nodes[index].color % COLORS]
+	return colors[node_get(index).color % COLORS]
 }
 
 // draw.blend mixes light, which is right for edges, but a little of a color over a dark ground would be much.
@@ -210,7 +210,7 @@ tree_draw :: proc "contextless" (r: draw.Rect) {
 	if click != .None && g_list.picked < g_list.count {
 		tree_pick(g_list.picked)
 		g_mode, g_focus = .Move, .Tree
-		n := &g_nodes[g_picked]
+		n := node_get(g_picked)
 		sign := r.x + theme.PADDING + ui.columns(c, 2 * indent(n) + 2)
 		if click == .Again || c.pressed_at.x < sign {
 			n.is_open = !n.is_open && n.state != .Leaf
@@ -223,7 +223,7 @@ tree_draw :: proc "contextless" (r: draw.Rect) {
 	}
 	for row, i in ui.list_row(&rows) {
 		index := g_rows[i]
-		n := &g_nodes[index]
+		n := node_get(index)
 		row := row
 		draw.split_left(&row, ui.columns(c, 2 * indent(n)))
 		sign := draw.split_left(&row, ui.columns(c, 2))
@@ -285,7 +285,7 @@ place_draw :: proc "contextless" (r: draw.Rect) {
 	index := node_at(g_at)
 	path: [DEPTH_MOST + 1]u32
 	count := 0
-	for at := index; at != 0 && at != ROOT && count < len(path); at = g_nodes[at].parent {
+	for at := index; at != 0 && at != ROOT && count < len(path); at = node_get(at).parent {
 		path[count] = at
 		count += 1
 	}
@@ -294,10 +294,10 @@ place_draw :: proc "contextless" (r: draw.Rect) {
 		return
 	}
 	buffer: [160]u8
-	value := value_text(&g_nodes[index], buffer[:])
+	value := value_text(node_get(index), buffer[:])
 	#reverse for at, i in path[:count] {
 		name: ui.Phrase
-		node_name(&g_nodes[at], &name)
+		node_name(node_get(at), &name)
 		ui.label_next(c, &rest, ui.phrase_text(&name), theme.FG_HI if i == 0 else theme.MUTED_HI)
 		ui.label_next(c, &rest, " > " if i > 0 else " = " if value != "" else "", theme.MUTED)
 	}
