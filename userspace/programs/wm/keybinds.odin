@@ -177,7 +177,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if g_snip != .Off {
 			return
 		}
-		if part, _ := part_at(g_pointer); part == .Volume && captor() < 0 && g_menu == .None {
+		if part, _ := part_at(g_pointer); part == .Volume && captor() < 0 && (g_menu == .None || g_menu == .Sound) {
 			volume_wish(g_volume + 5 * int(event.y))
 		} else if g_menu != .None {
 			menu_pointer(event)

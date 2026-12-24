@@ -25,6 +25,8 @@ Icon :: enum {
 	Air_Middle,
 	Air_High,
 	Lock,
+	Left,
+	Right,
 }
 
 // As the attribute `d` of a path. https://www.w3.org/TR/SVG2/paths.html#PathData
@@ -48,6 +50,8 @@ g_shapes := [Icon]string {
 	.Air_Middle = "M3.6 8.4a6.2 6.2 0 0 1 8.8 0",
 	.Air_High   = "M1.5 6.1a9.2 9.2 0 0 1 13 0",
 	.Lock       = "M3.5 7.5h9v6.5h-9z M5.3 7.5v-2a2.7 2.7 0 0 1 5.4 0v2",
+	.Left       = "M10 3.5l-4.5 4.5l4.5 4.5",
+	.Right      = "M6 3.5l4.5 4.5l-4.5 4.5",
 }
 
 ICON_MOST  :: 96 // pixels: the bar is no higher
@@ -79,6 +83,20 @@ icon_draw :: proc "contextless" (to: draw.Surface, icon: Icon, x, y, size: int, 
 	}
 	pen := draw.Stroke{width = 1.25, least = 1, cap = .Round, join = .Round}
 	draw.path_stroke(&g_raster, to, &clip, &path, place, &pen, &paint)
+}
+
+// The speaker, with waves for how loud it is.
+speaker_draw :: proc "contextless" (to: draw.Surface, x, y, size, percent: int) {
+	color := theme.FG_HI if percent > 0 else theme.MUTED
+	icon_draw(to, .Speaker, x, y, size, color)
+	if percent == 0 {
+		icon_draw(to, .Silent, x, y, size, color)
+		return
+	}
+	icon_draw(to, .Wave_Low, x, y, size, color)
+	if percent > 50 { // our choice
+		icon_draw(to, .Wave_High, x, y, size, color)
+	}
 }
 
 // A line across an icon that is off, with a gap on both sides.

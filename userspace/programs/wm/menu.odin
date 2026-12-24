@@ -16,6 +16,8 @@ Menu :: enum {
 	Notes,
 	Keybinds,
 	Wifi, // see wifi_draw
+	Sound, // see mixer_draw
+	Month, // see month_draw
 }
 
 MENU_COLUMNS :: 64
@@ -84,7 +86,7 @@ menu_height :: proc "contextless" (rows: int) -> int {
 
 menu_rows :: proc "contextless" () -> int {
 	switch g_menu {
-	case .None, .Switch:
+	case .None, .Switch, .Sound, .Month:
 	case .Power:     return len(g_power)
 	case .Clipboard: return g_clip_count
 	case .Notes:     return g_told_count
@@ -116,7 +118,40 @@ menu_show :: proc "contextless" (menu: Menu) {
 		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), y, menu_width(), h}
 	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
+	#partial switch menu {
+	case .Sound: mixer_open()
+	case .Month: month_open()
+	}
 	menu_draw()
+}
+
+// -- What hangs below a part of the bar, or stands above it. The bar shows through its ground as well --
+
+popover_place :: proc "contextless" (part: Part, width, height: int) {
+	room, on, at := area(g_workspace_under), monitor_rect(), g_strips[g_monitor].parts[part]
+	w, h := min(width, room.w), min(height, room.h)
+	card_dirty(g_menu_rect)
+	g_menu_rect = {
+		clamp(at.x + (at.w - w) / 2, on.x + theme.GAP_OUT, on.x + on.w - theme.GAP_OUT - w),
+		room.y + room.h - h if g_settings.bar_bottom else room.y,
+		w, h,
+	}
+	g_menu_ui.pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}
+	ipc.buffer_fit(&g_menu_buffer, w * h)
+}
+
+popover_begin :: proc "contextless" (c: ^ui.Context) -> Rect {
+	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
+	card_draw(c.surface, c.surface.clip)
+	return draw.inset(c.surface.clip, 2 * theme.PADDING)
+}
+
+popover_end :: proc "contextless" (c: ^ui.Context) {
+	for &pixel in g_menu_buffer.pixels[:g_menu_rect.w * g_menu_rect.h] {
+		pixel |= (theme.GLASS_HIGH if pixel == theme.SURFACE else 255) << 24
+	}
+	ui.end(c)
+	card_dirty(g_menu_rect)
 }
 
 menu_close :: proc "contextless" () {
@@ -128,8 +163,15 @@ menu_close :: proc "contextless" () {
 }
 
 menu_key :: proc "contextless" (key: keys.Key) {
-	if g_menu == .Wifi {
+	#partial switch g_menu {
+	case .Wifi:
 		wifi_key(key)
+		return
+	case .Sound:
+		mixer_key(key)
+		return
+	case .Month:
+		month_key(key)
 		return
 	}
 	if g_menu == .Switch {
@@ -199,8 +241,15 @@ menu_draw :: proc "contextless" () -> bool {
 	if g_menu == .Switch {
 		return switcher_draw()
 	}
-	if g_menu == .Wifi {
+	#partial switch g_menu {
+	case .Wifi:
 		wifi_draw()
+		return false
+	case .Sound:
+		mixer_draw()
+		return false
+	case .Month:
+		month_draw()
 		return false
 	}
 	c := &g_menu_ui
@@ -209,7 +258,7 @@ menu_draw :: proc "contextless" () -> bool {
 	area := c.surface.clip
 	card_draw(c.surface, area)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = ""}
+	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = "", .Sound = "", .Month = ""}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
@@ -235,7 +284,7 @@ menu_draw :: proc "contextless" () -> bool {
 		text: string
 		told: ui.Phrase
 		switch g_menu {
-		case .None, .Switch, .Wifi:
+		case .None, .Switch, .Wifi, .Sound, .Month:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)

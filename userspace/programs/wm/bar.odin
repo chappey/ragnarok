@@ -53,6 +53,7 @@ Part :: enum {
 	Net,
 	Volume,
 	Clock,
+	Bell,
 }
 
 Bar :: struct {
@@ -105,13 +106,14 @@ bars_look :: proc "contextless" () {
 		tip_show("", {}, s)
 	} else if is_new {
 		text: string
+		percent := -1
 		#partial switch s.shown.over {
 		case .Net:
 			text = ipc.name_text(&s.shown.net)
 			text = text if text != "" else "offline"
-		case .Volume: text = ipc.name_text(&s.shown.audio) if g_volume > 0 else "muted"
+		case .Volume: text, percent = ipc.name_text(&s.shown.audio) if g_volume > 0 else "muted", g_volume
 		}
-		tip_show(text, s.parts[s.shown.over], s)
+		tip_show(text, s.parts[s.shown.over], s, percent)
 	}
 }
 
@@ -364,16 +366,7 @@ tray_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	}
 	if sounds {
 		at = place(s, &r, .Volume)
-		color := theme.FG_HI if g_volume > 0 else theme.MUTED
-		icon = icon_next(c, &at, .Speaker, color)
-		if g_volume == 0 {
-			icon_draw(c.surface, .Silent, icon.x, icon.y, size, color)
-			return
-		}
-		icon_draw(c.surface, .Wave_Low, icon.x, icon.y, size, color)
-		if g_volume > 50 { // our choice
-			icon_draw(c.surface, .Wave_High, icon.x, icon.y, size, color)
-		}
+		speaker_draw(c.surface, at.x, at.y + (at.h - size) / 2, size, g_volume)
 	}
 }
 
@@ -398,6 +391,7 @@ clock_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	draw.split_right(area, theme.GAP_OUT)
 	pill_draw(s, .Clock, r)
 	s.parts[.Clock] = r
+	s.parts[.Bell] = draw.split_right(&s.parts[.Clock], size + gap * 3 / 2)
 	draw.split_left(&r, gap)
 	ui.label(c, draw.split_left(&r, ui.columns(c, clock.count + 1)), ui.phrase_text(&clock), theme.FG_HI)
 	color := theme.WARN if b.quiet else theme.FG_HI
@@ -448,15 +442,14 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 			window_go(g_capture.shared.window)
 		}
 	case .Volume:
-		if g_volume > 0 {
-			g_volume_loud = g_volume
-			volume_wish(0)
-		} else {
-			volume_wish(g_volume_loud)
-		}
-	case .Clock:
 		if button == 1 {
-			menu_show(.Notes)
+			menu_show(.Sound)
+		} else {
+			volume_mute()
+		}
+	case .Clock, .Bell:
+		if button == 1 {
+			menu_show(.Month if part == .Clock else .Notes)
 		} else {
 			quiet_toggle()
 		}
@@ -472,13 +465,17 @@ g_tip: struct {
 	buffer: ipc.Buffer,
 }
 
-// Beside the bar, below the part or above it. Nothing if there is no text.
+// Beside the bar, below the part or above it. Nothing if there is no text. With `percent` also a meter in front of it.
 @(private = "file")
-tip_show :: proc "contextless" (text: string, part: Rect, s: ^Strip) {
+tip_show :: proc "contextless" (text: string, part: Rect, s: ^Strip, percent := -1) {
+	METER_COLUMNS :: 14 // our choice
 	t := &g_tip
 	r: Rect
 	if text != "" {
 		r.w, r.h = (ui.text_columns(text) + 2) * g_text.width, g_text.height + theme.GAP_OUT
+		if percent >= 0 {
+			r.w = (METER_COLUMNS + 8) * g_text.width // as wide for any number
+		}
 		r.x = clamp(part.x + (part.w - r.w) / 2, s.rect.x, max(s.rect.x + s.rect.w - r.w, s.rect.x))
 		r.y = s.rect.y - theme.GAP_IN - r.h if g_settings.bar_bottom else s.rect.y + s.rect.h + theme.GAP_IN
 	}
@@ -495,7 +492,16 @@ tip_show :: proc "contextless" (text: string, part: Rect, s: ^Strip) {
 	@(static) c: ui.Context
 	ui.begin(&c, draw.surface(t.buffer.pixels, r.w, r.w, r.h), &g_text)
 	card_draw(c.surface, c.surface.clip)
-	ui.label(&c, c.surface.clip, text, theme.FG_HI, .Center)
+	if percent < 0 {
+		ui.label(&c, c.surface.clip, text, theme.FG_HI, .Center)
+	} else {
+		rest := c.surface.clip
+		draw.split_left(&rest, g_text.width)
+		draw.split_right(&rest, g_text.width)
+		bar := draw.split_left(&rest, METER_COLUMNS * g_text.width)
+		ui.meter(&c, {bar.x, bar.y + (bar.h - theme.GAP_IN) / 2, bar.w, theme.GAP_IN}, u64(percent), 100, theme.ACCENT)
+		ui.label(&c, rest, text, theme.FG_HI, .Right)
+	}
 	ui.end(&c)
 	dirty_add(r)
 }
@@ -520,6 +526,15 @@ volume_wish :: proc "contextless" (percent: int) {
 	g_volume = clamp(percent, 0, 100)
 	intrinsics.atomic_store(&g_sound.volume, u32(g_volume) + 1)
 	sys.event_raise(g_sound_peer)
+}
+
+volume_mute :: proc "contextless" () {
+	if g_volume > 0 {
+		g_volume_loud = g_volume
+		volume_wish(0)
+	} else {
+		volume_wish(g_volume_loud)
+	}
 }
 
 // From a status such as "80%". Somebody else may have set it.

@@ -112,7 +112,12 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	tip_draw(to)
 	if g_menu != .None {
 		shadow_draw(to, g_menu_rect)
-		draw.blit(to, g_menu_rect.x, g_menu_rect.y, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), {0, 0, g_menu_rect.w, g_menu_rect.h}, theme.RADIUS_HIGH)
+		picture := draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h)
+		if g_menu == .Sound || g_menu == .Month {
+			draw.blit_glass(to, g_menu_rect.x, g_menu_rect.y, picture, picture.clip, theme.RADIUS_HIGH)
+		} else {
+			draw.blit(to, g_menu_rect.x, g_menu_rect.y, picture, picture.clip, theme.RADIUS_HIGH)
+		}
 	}
 	toasts_draw(to)
 	carry_draw(to)
