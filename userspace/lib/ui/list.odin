@@ -16,14 +16,15 @@ List :: struct {
 	top:    int, // the first in sight
 	rows:   int, // in sight, as of the last picture
 	plain:  bool, // nothing is picked, one only looks
+	across: int, // of the entries in sight, side by side, as of the last picture. See tiles.odin
 	bright: bool, // the picked row is in ACCENT, so its text has to be in ON_ACCENT
 	shown:  [2]Shown, // the last picture, and the last one that was different
 }
 
 @(private)
 Shown :: struct {
-	top, rows: int,
-	event:     u64, // the first one after it was shown
+	top, rows, across: int,
+	event:             u64, // the first one after it was shown
 }
 
 Click :: enum {
@@ -77,12 +78,12 @@ Rows :: struct {
 list :: proc "contextless" (c: ^Context, r: draw.Rect, l: ^List) -> (rows: Rows, click: Click) {
 	area, height := r, line_height(c)
 	if l.top != l.shown[0].top || l.rows != l.shown[0].rows {
-		l.shown = {{l.top, l.rows, c.shown_event}, l.shown[0]}
+		l.shown = {{l.top, l.rows, 1, c.shown_event}, l.shown[0]}
 	}
 	for &old in l.shown {
 		old.event = min(old.event, c.shown_event) // more memory for the window counts from 0 again
 	}
-	l.rows = max(r.h / height, 0)
+	l.rows, l.across = max(r.h / height, 0), 1
 	last := max(l.count - l.rows, 0) // the highest that `top` can be
 	bar := draw.split_right(&area, theme.GAP_OUT) if last > 0 && l.rows > 0 else {}
 

@@ -1,6 +1,7 @@
 package files
 
 import "lib:app"
+import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
@@ -10,7 +11,7 @@ import "lib:ui"
 ENTRIES_MOST :: 4096
 PATH_MOST    :: ipc.PATH_BYTES_MOST
 NAME_MOST    :: ipc.NAME_BYTES_MOST
-TOP          :: -1 // where g_at is when the list is of the folders that were given
+TOP          :: -1 // where g.at is when the list is of the folders that were given
 
 Name :: ui.Field // of an entry, or one that is being typed
 #assert(ui.FIELD_BYTES == NAME_MOST)
@@ -22,16 +23,30 @@ Entry :: struct {
 	is_folder: bool,
 }
 
-g_at: int // which of the folders that were given, or TOP
-g_path: [PATH_MOST]u8 // in that folder
-g_path_count: int
-g_entries: [ENTRIES_MOST]Entry
-g_count: int
-g_more: bool // there are entries that found no room
-g_order: [ENTRIES_MOST]u16 // the entries in the order of the list
-g_shown: [ENTRIES_MOST]u16 // those of them that pass the filter
-g_list: ui.List // of g_shown
-g_filter: Name
+// One folder on show. There are two if the window is split.
+Pane :: struct {
+	at:         int, // which of the folders that were given, or TOP
+	path:       [PATH_MOST]u8, // in that folder
+	path_count: int,
+	entries:    [ENTRIES_MOST]Entry,
+	count:      int,
+	more:       bool, // there are entries that found no room
+	order:      [ENTRIES_MOST]u16, // the entries in the order of the list
+	shown:      [ENTRIES_MOST]u16, // those of them that pass the filter
+	list:       ui.List, // of `shown`
+	filter:     Name,
+	marks:      [ENTRIES_MOST]bool, // of `entries`
+	mark_count: int,
+	anchor:     int, // the row that Shift goes from
+	seen:       u64, // for ipc.fs_changed
+	tiles:      bool, // pictures, and not a list
+	area:       draw.Rect, // in the last picture
+}
+
+g_panes: [2]Pane
+g_pane: int // the one that the keys go to
+g_split: bool
+g: ^Pane // that one, but for a moment while the other is drawn or copied into
 g_message: [512]u8
 g_message_count: int
 
@@ -50,18 +65,18 @@ name_of :: proc "contextless" (text: string) -> (name: Name) {
 }
 
 picked_entry :: proc "contextless" () -> ^Entry {
-	return &g_entries[g_shown[g_list.picked]]
+	return &g.entries[g.shown[g.list.picked]]
 }
 
 path_now :: proc "contextless" () -> string {
-	return string(g_path[:g_path_count])
+	return string(g.path[:g.path_count])
 }
 
 // The path of something in the folder that is shown. False if no path can be that long.
 path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
 	@(static) joined: [PATH_MOST]u8
-	slash := 1 if g_path_count > 0 else 0
-	if g_path_count + slash + len(name) > PATH_MOST {
+	slash := 1 if g.path_count > 0 else 0
+	if g.path_count + slash + len(name) > PATH_MOST {
 		message_set("The path would be too long")
 		return "", false
 	}
@@ -84,17 +99,18 @@ path_full :: proc "contextless" (at: int, path: string) -> string {
 // The folders that were given are the entries, in their order and with their whole paths.
 given_read :: proc "contextless" () {
 	for at in 0 ..< app.g_folder_count {
-		g_entries[at] = {
+		g.entries[at] = {
 			name      = name_of(path_full(at, "")),
 			is_folder = true,
 		}
 	}
-	g_count = app.g_folder_count
+	g.count = app.g_folder_count
 }
 #assert(app.FOLDERS_MOST <= ENTRIES_MOST)
 
 entries_read :: proc "contextless" () {
-	folder := &app.g_folders[g_at]
+	folder := &app.g_folders[g.at]
+	g.seen = ipc.fs_watch(&folder.files)
 	if error := ipc.fs_call(&folder.files, .Open, path_now()); error != .None {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 		return
@@ -108,56 +124,57 @@ entries_read :: proc "contextless" () {
 			message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 			return
 		}
-		if g_count == ENTRIES_MOST {
-			g_more = true
+		if g.count == ENTRIES_MOST {
+			g.more = true
 			return
 		}
 		channel := folder.channel
-		if g_path_count == 0 && folder.root_count == 0 && string(channel.name[:min(channel.name_count, NAME_MOST)]) == TRASH {
+		if g.path_count == 0 && folder.root_count == 0 && string(channel.name[:min(channel.name_count, NAME_MOST)]) == TRASH {
 			continue // T shows it
 		}
-		g_entries[g_count] = {
+		g.entries[g.count] = {
 			name      = name_of(string(channel.name[:min(channel.name_count, NAME_MOST)])),
 			size      = u64(channel.size),
 			modified  = channel.modified,
 			is_folder = bool(channel.is_directory),
 		}
-		g_count += 1
+		g.count += 1
 	}
 }
 
-// Reads the folder that g_at and g_path say, and picks the entry of that name,
+// Reads the folder that g.at and g.path say, and picks the entry of that name,
 // or else the one at that place.
 folder_read :: proc "contextless" (pick: string, place := 0) {
 	// A copy, as it may be of an entry that is about to be overwritten.
 	kept := name_of(pick)
-	g_count = 0
-	g_more = false
-	if g_at == TOP {
+	g.count = 0
+	g.more = false
+	if g.at == TOP {
 		given_read()
 	} else {
 		entries_read()
 	}
-	for i in 0 ..< g_count {
-		g_order[i] = u16(i)
+	for i in 0 ..< g.count {
+		g.order[i] = u16(i)
 	}
-	if g_at != TOP {
-		dsa.sort(g_order[:g_count], proc "contextless" (a, b: ^u16) -> bool {
-			return entry_before(&g_entries[a^], &g_entries[b^])
+	if g.at != TOP {
+		dsa.sort(g.order[:g.count], proc "contextless" (a, b: ^u16) -> bool {
+			return entry_before(&g.entries[a^], &g.entries[b^])
 		})
 	}
-	g_list = {}
+	g.list = {}
+	wants_forget()
 	marks_clear()
 	filter_apply()
-	g_list.picked = clamp(place, 0, max(g_list.count - 1, 0))
+	g.list.picked = clamp(place, 0, max(g.list.count - 1, 0))
 	picked_find(ui.field_text(&kept))
 }
 
 // Picks the entry of that name, if it is in the list.
 picked_find :: proc "contextless" (name: string) {
-	for index in 0 ..< g_list.count {
-		if ui.field_text(&g_entries[g_shown[index]].name) == name {
-			g_list.picked = index
+	for index in 0 ..< g.list.count {
+		if ui.field_text(&g.entries[g.shown[index]].name) == name {
+			g.list.picked = index
 			break
 		}
 	}
@@ -165,16 +182,18 @@ picked_find :: proc "contextless" (name: string) {
 
 // The same for another folder than before, or one where a filter could hide what is picked.
 folder_show :: proc "contextless" (pick: string, place := 0) {
-	g_filter.count = 0
+	g.filter.count = 0
 	folder_read(pick, place)
 }
 
 folder_reread :: proc "contextless" () {
 	kept: Name
-	if g_list.count > 0 {
+	if g.list.count > 0 {
 		kept = picked_entry().name
 	}
-	folder_read(ui.field_text(&kept), g_list.picked)
+	top := g.list.top
+	folder_read(ui.field_text(&kept), g.list.picked)
+	g.list.top = top // the next picture sees to it that this fits
 }
 
 // Folders first, then by name without regard to case (of ASCII letters only).
@@ -186,29 +205,29 @@ entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
 }
 
 filter_apply :: proc "contextless" () {
-	part := ui.field_text(&g_filter)
+	part := ui.field_text(&g.filter)
 	// The picked entry stays picked if it passes.
-	was := int(g_shown[g_list.picked]) if g_list.picked < g_list.count else -1
-	g_list = {picked = g_list.picked}
-	for index in g_order[:g_count] {
-		if fmt.find_fold(ui.field_text(&g_entries[index].name), part) >= 0 {
+	was := int(g.shown[g.list.picked]) if g.list.picked < g.list.count else -1
+	g.list = {picked = g.list.picked}
+	for index in g.order[:g.count] {
+		if fmt.find_fold(ui.field_text(&g.entries[index].name), part) >= 0 {
 			if int(index) == was {
-				g_list.picked = g_list.count
+				g.list.picked = g.list.count
 			}
-			g_shown[g_list.count] = index
-			g_list.count += 1
+			g.shown[g.list.count] = index
+			g.list.count += 1
 		}
 	}
-	g_list.picked = clamp(g_list.picked, 0, max(g_list.count - 1, 0))
+	g.list.picked = clamp(g.list.picked, 0, max(g.list.count - 1, 0))
 }
 
 picked_open :: proc "contextless" () {
-	if g_list.count == 0 {
+	if g.list.count == 0 {
 		return
 	}
 	entry := picked_entry()
-	if g_at == TOP {
-		g_at = int(g_shown[g_list.picked])
+	if g.at == TOP {
+		g.at = int(g.shown[g.list.picked])
 		folder_show("")
 		return
 	}
@@ -221,26 +240,26 @@ picked_open :: proc "contextless" () {
 		return
 	}
 	// Stay here if it cannot be opened.
-	if error := ipc.fs_call(&app.g_folders[g_at].files, .Open, path); error != .None {
+	if error := ipc.fs_call(&app.g_folders[g.at].files, .Open, path); error != .None {
 		message_set("Cannot open: ", ipc.fs_error_text(error))
 		return
 	}
-	g_path_count = copy(g_path[:], path)
+	g.path_count = copy(g.path[:], path)
 	folder_show("")
 }
 
 folder_leave :: proc "contextless" () {
-	if g_path_count > 0 {
-		slash := g_path_count - 1
-		for slash >= 0 && g_path[slash] != '/' {
+	if g.path_count > 0 {
+		slash := g.path_count - 1
+		for slash >= 0 && g.path[slash] != '/' {
 			slash -= 1
 		}
 		left := name_of(path_now()[slash + 1:])
-		g_path_count = max(slash, 0)
+		g.path_count = max(slash, 0)
 		folder_show(ui.field_text(&left))
-	} else if g_at != TOP && app.g_folder_count > 1 {
-		left := g_at
-		g_at = TOP
+	} else if g.at != TOP && app.g_folder_count > 1 {
+		left := g.at
+		g.at = TOP
 		folder_show("", left)
 	}
 }
@@ -255,11 +274,11 @@ file_open :: proc "contextless" (path: string) {
 
 // Plays the picked file, or all in the picked folder.
 picked_play :: proc "contextless" () {
-	if g_list.count == 0 {
+	if g.list.count == 0 {
 		return
 	}
-	if g_at == TOP {
-		program_start("play", "", folder = true, at = int(g_shown[g_list.picked]))
+	if g.at == TOP {
+		program_start("play", "", folder = true, at = int(g.shown[g.list.picked]))
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
 		program_start("play", path, picked_entry().is_folder)
 	}
@@ -267,7 +286,7 @@ picked_play :: proc "contextless" () {
 
 // Shows the bytes of the picked file, whatever it is.
 picked_inspect :: proc "contextless" () {
-	if g_list.count == 0 || g_at == TOP {
+	if g.list.count == 0 || g.at == TOP {
 		return
 	}
 	if picked_entry().is_folder {
@@ -278,7 +297,7 @@ picked_inspect :: proc "contextless" () {
 }
 
 picked_read :: proc "contextless" () {
-	if g_list.count == 0 || g_at == TOP {
+	if g.list.count == 0 || g.at == TOP {
 		return
 	}
 	if picked_entry().is_folder {
@@ -290,7 +309,7 @@ picked_read :: proc "contextless" () {
 
 // Opens the picked file to change it, whatever Enter does with it.
 picked_edit :: proc "contextless" () {
-	if g_list.count == 0 || g_at == TOP || picked_entry().is_folder {
+	if g.list.count == 0 || g.at == TOP || picked_entry().is_folder {
 		message_set("Only a file can be edited")
 	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
 		program_start("paint" if fmt.ends_fold(path, ".png") else "edit", path)
@@ -298,18 +317,19 @@ picked_edit :: proc "contextless" () {
 }
 
 // Opens an app with a file or folder in the one that is shown, or in another that was given.
-program_start :: proc "contextless" (program, path: string, folder := false, at := g_at) {
+program_start :: proc "contextless" (program, path: string, folder := false, at := TOP) {
+	at := at if at != TOP else g.at
 	if wrong := opener.start(program, &app.g_folders[at].files, path, folder); wrong != "" {
 		message_set(wrong)
 	}
 }
 
 change_allowed :: proc "contextless" () -> bool {
-	if g_at == TOP {
+	if g.at == TOP {
 		message_set("Open a folder first")
 		return false
 	}
-	if !app.g_folders[g_at].files.writable {
+	if !app.g_folders[g.at].files.writable {
 		message_set("This folder can only be read")
 		return false
 	}
@@ -328,7 +348,7 @@ name_usable :: proc "contextless" (name: string) -> bool {
 // Does one of the three changes to what is in the folder shown. False, and why, if it cannot.
 folder_change :: proc "contextless" (op: ipc.Fs_Op, entry, name, failed: string) -> bool {
 	path := path_join(entry) or_return
-	error := ipc.fs_call(&app.g_folders[g_at].files, op, path, name)
+	error := ipc.fs_call(&app.g_folders[g.at].files, op, path, name)
 	if error != .None {
 		message_set(failed, ipc.fs_error_text(error))
 	}
@@ -352,7 +372,7 @@ file_make :: proc "contextless" () {
 	if !ok {
 		return
 	}
-	files := &app.g_folders[g_at].files
+	files := &app.g_folders[g.at].files
 	error := ipc.fs_call(files, .Open, path)
 	if error == .None {
 		error = .Exists

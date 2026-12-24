@@ -42,41 +42,37 @@ g_picks: Picks // for the job that is running
 g_held: Picks // for a paste: copied or cut
 g_held_cut: bool
 
-g_marks: [ENTRIES_MOST]bool // of g_entries
-g_mark_count: int
-g_anchor: int // the row that Shift goes from
-
 // -- Marks --
 
 marks_clear :: proc "contextless" () {
-	g_marks, g_mark_count = {}, 0
+	g.marks, g.mark_count = {}, 0
 }
 
 mark_set :: proc "contextless" (row: int, on: bool) {
-	entry := g_shown[row]
-	if g_marks[entry] != on {
-		g_marks[entry] = on
-		g_mark_count += 1 if on else -1
+	entry := g.shown[row]
+	if g.marks[entry] != on {
+		g.marks[entry] = on
+		g.mark_count += 1 if on else -1
 	}
 }
 
 mark_toggle :: proc "contextless" (row: int) {
-	if g_at != TOP && row < g_list.count {
-		mark_set(row, !g_marks[g_shown[row]])
-		g_anchor = row
+	if g.at != TOP && row < g.list.count {
+		mark_set(row, !g.marks[g.shown[row]])
+		g.anchor = row
 	}
 }
 
 // All in the list, or none if all are.
 marks_all :: proc "contextless" () {
-	if g_at == TOP {
+	if g.at == TOP {
 		return
 	}
 	on := false
-	for row in 0 ..< g_list.count {
-		on ||= !g_marks[g_shown[row]]
+	for row in 0 ..< g.list.count {
+		on ||= !g.marks[g.shown[row]]
 	}
-	for row in 0 ..< g_list.count {
+	for row in 0 ..< g.list.count {
 		mark_set(row, on)
 	}
 }
@@ -84,50 +80,50 @@ marks_all :: proc "contextless" () {
 // A click with Control or Shift. False if neither is down.
 mark_click :: proc "contextless" (before: int) -> bool {
 	switch {
-	case g_at == TOP:
+	case g.at == TOP:
 		return false
 	case app.control_held():
-		if g_mark_count == 0 && before < g_list.count && before != g_list.picked { // the one that was picked belongs to it
+		if g.mark_count == 0 && before < g.list.count && before != g.list.picked { // the one that was picked belongs to it
 			mark_set(before, true)
 		}
-		mark_toggle(g_list.picked)
+		mark_toggle(g.list.picked)
 		return true
 	case app.shift_held():
-		from := g_anchor if g_mark_count > 0 else before
+		from := g.anchor if g.mark_count > 0 else before
 		marks_clear()
-		for row in min(from, g_list.picked) ..= min(max(from, g_list.picked), g_list.count - 1) {
+		for row in min(from, g.list.picked) ..= min(max(from, g.list.picked), g.list.count - 1) {
 			mark_set(row, true)
 		}
-		g_anchor = from
+		g.anchor = from
 		return true
 	}
-	g_anchor = g_list.picked
+	g.anchor = g.list.picked
 	return false
 }
 
 // Keeps the names, as the list changes meanwhile. False if there are none.
 picks_take :: proc "contextless" (p: ^Picks) -> bool {
-	if g_at == TOP || g_list.count == 0 {
-		message_set("Open a folder first" if g_at == TOP else "There is nothing here")
+	if g.at == TOP || g.list.count == 0 {
+		message_set("Open a folder first" if g.at == TOP else "There is nothing here")
 		return false
 	}
 	if p.bytes == nil {
 		p.bytes = ipc.memory_new(JOB_BYTES)[:JOB_BYTES]
 	}
-	p.at, p.folder_count, p.count = g_at, copy(p.folder[:], path_now()), 0
+	p.at, p.folder_count, p.count = g.at, copy(p.folder[:], path_now()), 0
 	add :: proc "contextless" (p: ^Picks, entry: ^Entry) {
 		p.count += copy(p.bytes[p.count:], ui.field_text(&entry.name))
 		p.bytes[p.count] = 0
 		p.count += 1
 	}
 	#assert(ENTRIES_MOST * (NAME_MOST + 1) <= JOB_BYTES)
-	if g_mark_count == 0 {
+	if g.mark_count == 0 {
 		add(p, picked_entry())
 		return true
 	}
-	for entry in g_order[:g_count] {
-		if g_marks[entry] {
-			add(p, &g_entries[entry])
+	for entry in g.order[:g.count] {
+		if g.marks[entry] {
+			add(p, &g.entries[entry])
 		}
 	}
 	return true
@@ -152,12 +148,12 @@ picks_folder :: proc "contextless" (p: ^Picks) -> string {
 // How many there are, for a question: the name of the only one, or their number.
 picks_text :: proc "contextless" (text: ^ui.Phrase) {
 	text.count = 0
-	if g_mark_count == 0 {
+	if g.mark_count == 0 {
 		ui.phrase_add(text, ui.field_text(&picked_entry().name))
 		return
 	}
-	ui.phrase_number(text, u64(g_mark_count))
-	ui.phrase_add(text, " marked" if g_mark_count > 1 else " marked one")
+	ui.phrase_number(text, u64(g.mark_count))
+	ui.phrase_add(text, " marked" if g.mark_count > 1 else " marked one")
 }
 
 // -- The job --
@@ -433,7 +429,7 @@ held_paste :: proc "contextless" () {
 	}
 	job_begin("Moving" if g_held_cut else "Copying")
 	@(static) source, target: Path_Text
-	from, to := &app.g_folders[g_held.at].files, &app.g_folders[g_at].files
+	from, to := &app.g_folders[g_held.at].files, &app.g_folders[g.at].files
 	last: Name
 	at := 0
 	for name in picks_next(&g_held, &at) {
@@ -441,7 +437,7 @@ held_paste :: proc "contextless" () {
 			break
 		}
 		if paste_one(from, path_text(&source), to, name, &target) {
-			last = name_of(path_text(&target)[g_path_count + (1 if g_path_count > 0 else 0):])
+			last = name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
 		} else {
 			break
 		}
@@ -458,7 +454,7 @@ paste_one :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	// Into itself it would never end.
 	full: [PATH_MOST + 32]u8
 	above := string(full[:copy(full[:], path_full(g_held.at, source))])
-	here := path_full(g_at, path_now())
+	here := path_full(g.at, path_now())
 	if fmt.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
 		return job_fail("A folder cannot go into itself: ", .Refused, name)
 	}
@@ -486,7 +482,7 @@ picks_delete :: proc "contextless" () {
 	}
 	job_begin("Deleting")
 	@(static) path: Path_Text
-	files := &app.g_folders[g_at].files
+	files := &app.g_folders[g.at].files
 	at := 0
 	for name in picks_next(&g_picks, &at) {
 		if !job_breathe() || !path_make(&path, path_now(), name) || !tree_remove(files, path_text(&path)) {
@@ -563,7 +559,7 @@ picks_pack :: proc "contextless" () {
 	}
 	text: [NAME_MOST + 8]u8
 	@(static) target: Path_Text
-	z.files, z.count, z.error = &app.g_folders[g_at].files, 0, .None
+	z.files, z.count, z.error = &app.g_folders[g.at].files, 0, .None
 	ok := free_name(z.files, path_now(), fmt.bprintf(text[:], "%s.zip", name), &target)
 	if ok {
 		if error := ipc.fs_call(z.files, .Create, path_text(&target)); error != .None {
@@ -579,7 +575,7 @@ picks_pack :: proc "contextless" () {
 			}
 		}
 	}
-	made := name_of(path_text(&target)[g_path_count + (1 if g_path_count > 0 else 0):])
+	made := name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
 	job_end()
 	if ok {
 		picked_find(ui.field_text(&made))

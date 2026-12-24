@@ -30,7 +30,7 @@ g_unpacks: bool // `unzip` runs
 g_unpack_stopped: bool
 
 archive_open :: proc "contextless" (path: string) {
-	f := &app.g_folders[g_at].files
+	f := &app.g_folders[g.at].files
 	if error := ipc.fs_call(f, .Open, path); error != .None {
 		message_set("Cannot open: ", ipc.fs_error_text(error))
 		return
@@ -98,7 +98,7 @@ unpack_ask :: proc "contextless" () {
 		if !ok {
 			return
 		}
-		if ipc.fs_call(&app.g_folders[g_at].files, .Open, path) == .Not_Found {
+		if ipc.fs_call(&app.g_folders[g.at].files, .Open, path) == .Not_Found {
 			g_mode = .Unpack
 			return
 		}
@@ -107,7 +107,7 @@ unpack_ask :: proc "contextless" () {
 }
 
 unpack_begin :: proc "contextless" () {
-	f := &app.g_folders[g_at].files
+	f := &app.g_folders[g.at].files
 	ipc.run_begin({.Pipes})
 	ipc.run_add("tools")
 	ipc.run_add("unzip")
@@ -167,7 +167,7 @@ unpack_follow :: proc "contextless" () -> (new: bool) {
 	if app.g_trouble_count > 0 || g_unpack_stopped {
 		// Goes only if it is empty, as it is if something was wrong with the archive.
 		if path, ok := path_join(ui.field_text(&name)); ok {
-			ipc.fs_call(&app.g_folders[g_at].files, .Remove, path)
+			ipc.fs_call(&app.g_folders[g.at].files, .Remove, path)
 		}
 		if g_unpack_stopped {
 			message_set("Stopped")

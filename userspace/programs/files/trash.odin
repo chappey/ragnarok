@@ -20,16 +20,16 @@ g_origin: struct { // of the picked entry in the trash
 }
 
 trash_shown :: proc "contextless" () -> bool {
-	return g_at != TOP && app.g_folders[g_at].root_count == 0 && path_now() == TRASH_FILES
+	return g.at != TOP && app.g_folders[g.at].root_count == 0 && path_now() == TRASH_FILES
 }
 
 // Whether something that is deleted here can go to the trash. It cannot go there twice.
 trash_there :: proc "contextless" () -> bool {
-	return app.g_folders[g_at].root_count == 0 && !fmt.starts_fold(path_now(), TRASH)
+	return app.g_folders[g.at].root_count == 0 && !fmt.starts_fold(path_now(), TRASH)
 }
 
 trash_open :: proc "contextless" () {
-	at := g_at
+	at := g.at
 	if at == TOP || app.g_folders[at].root_count > 0 || !app.g_folders[at].files.writable {
 		at = TOP
 		for &f, i in app.g_folders[:app.g_folder_count] {
@@ -45,8 +45,8 @@ trash_open :: proc "contextless" () {
 	if !trash_make(&app.g_folders[at].files) {
 		return
 	}
-	g_at = at
-	g_path_count = copy(g_path[:], TRASH_FILES)
+	g.at = at
+	g.path_count = copy(g.path[:], TRASH_FILES)
 	folder_show("")
 }
 
@@ -76,7 +76,7 @@ trash_note_remove :: proc "contextless" (files: ^ipc.Files, name: string) {
 
 // Moves them to the trash. The note comes first: then nothing lies there of which nobody knows where it was.
 picks_trash :: proc "contextless" () {
-	files := &app.g_folders[g_at].files
+	files := &app.g_folders[g.at].files
 	if !picks_take(&g_picks) || !trash_make(files) {
 		return
 	}
@@ -139,7 +139,7 @@ picked_origin :: proc "contextless" () -> string {
 	name := &picked_entry().name
 	if g_job.what == "" && ui.field_text(&g_origin.entry) != ui.field_text(name) { // a job uses the connection
 		g_origin.entry = name^
-		trash_origin(&app.g_folders[g_at].files, ui.field_text(name), &g_origin.path)
+		trash_origin(&app.g_folders[g.at].files, ui.field_text(name), &g_origin.path)
 	}
 	return path_text(&g_origin.path)
 }
@@ -149,7 +149,7 @@ picks_restore :: proc "contextless" () {
 	if !picks_take(&g_picks) {
 		return
 	}
-	files := &app.g_folders[g_at].files
+	files := &app.g_folders[g.at].files
 	job_begin("Restoring")
 	@(static) source, origin, target: Path_Text
 	at := 0
@@ -188,7 +188,7 @@ picks_restore :: proc "contextless" () {
 }
 
 trash_empty :: proc "contextless" () {
-	files := &app.g_folders[g_at].files
+	files := &app.g_folders[g.at].files
 	job_begin("Emptying the trash")
 	if tree_remove(files, TRASH_FILES) && tree_remove(files, TRASH_NOTES) {
 		g_told.count = 0

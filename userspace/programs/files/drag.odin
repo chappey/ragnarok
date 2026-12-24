@@ -53,14 +53,14 @@ press_event :: proc "contextless" (event: ipc.Event) -> bool {
 
 @(private = "file")
 picks_drag :: proc "contextless" () {
-	if g_at == TOP || trash_shown() || g_archive_memory != nil || g_list.count == 0 {
+	if g.at == TOP || trash_shown() || g_archive_memory != nil || g.list.count == 0 {
 		return
 	}
 	about: ui.Phrase
 	picks_text(&about)
 	ipc.drag_begin(ui.phrase_text(&about))
-	files := &app.g_folders[g_at].files
-	if g_mark_count == 0 {
+	files := &app.g_folders[g.at].files
+	if g.mark_count == 0 {
 		entry := picked_entry()
 		path := path_join(ui.field_text(&entry.name)) or_else ""
 		if path != "" && ipc.drag_give(files, path, entry.is_folder) {
@@ -68,16 +68,16 @@ picks_drag :: proc "contextless" () {
 		}
 		return
 	}
-	if g_mark_count > ipc.DROPS_MOST {
+	if g.mark_count > ipc.DROPS_MOST {
 		message_set("No more than 8 can be dragged at once: Ctrl+C and Ctrl+V take any number")
 		return
 	}
-	for entry in g_order[:g_count] {
-		if !g_marks[entry] {
+	for entry in g.order[:g.count] {
+		if !g.marks[entry] {
 			continue
 		}
-		path := path_join(ui.field_text(&g_entries[entry].name)) or_else ""
-		if path == "" || !ipc.drag_give(files, path, g_entries[entry].is_folder) {
+		path := path_join(ui.field_text(&g.entries[entry].name)) or_else ""
+		if path == "" || !ipc.drag_give(files, path, g.entries[entry].is_folder) {
 			message_set("These paths are too long to drag them at once")
 			return
 		}
@@ -98,7 +98,7 @@ drop_take :: proc "contextless" () {
 	}
 	job_begin("Copying")
 	last: Name
-	to := &app.g_folders[g_at].files
+	to := &app.g_folders[g.at].files
 	for &f in app.g_dropped[:app.g_dropped_count] {
 		path := string(f.root[:f.root_count])
 		name := path
@@ -114,7 +114,7 @@ drop_take :: proc "contextless" () {
 		}
 		full: [PATH_MOST + 32]u8
 		above := app.folder_path(&f, full[:])
-		here := path_full(g_at, path_now())
+		here := path_full(g.at, path_now())
 		if fmt.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
 			job_fail("A folder cannot go into itself: ", .Refused, name)
 			break
@@ -123,7 +123,7 @@ drop_take :: proc "contextless" () {
 		if !job_breathe() || !free_name(to, path_now(), name, &target) || !tree_copy(&f.files, "", to, path_text(&target)) {
 			break
 		}
-		last = name_of(path_text(&target)[g_path_count + (1 if g_path_count > 0 else 0):])
+		last = name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
 	}
 	job_end()
 	picked_find(ui.field_text(&last))

@@ -1,9 +1,10 @@
-// A file browser for the folders it was given: looks through them, opens files with
-// edit, read, view, play or inspect, makes, renames, copies, moves and packs them, and keeps what is deleted in a
-// trash. job.odin has what is done with many at once, trash.odin the trash, archive.odin what is in a ZIP archive.
+// A file browser for the folders it was given, one or two side by side, as lists or tiles. It opens files with other
+// programs, changes what is there, and keeps what is deleted in a trash. job.odin has what is done with many at once,
+// trash.odin the trash, archive.odin what is in a ZIP archive.
 package files
 
 import "lib:app"
+import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
 import "lib:ui"
@@ -18,6 +19,7 @@ Mode :: enum {
 	Remove,
 	Empty, // the trash
 	Unpack,
+	Path, // to go to
 }
 
 g_mode: Mode
@@ -28,7 +30,8 @@ g_ui: ui.Context
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
 	ipc.drop_accept(.Reads)
-	g_at = 0 if app.g_folder_count == 1 else TOP
+	g = &g_panes[0]
+	g.at = 0 if app.g_folder_count == 1 else TOP
 	folder_read("")
 	if app.g_folder_count == 0 {
 		message_set("Nothing to browse: start it with --dir and a folder")
@@ -42,13 +45,18 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 			due |= ui.event(&g_ui, event)
 			if event.kind == .Drop {
+				for pane, i in g_panes {
+					if g_split && draw.contains(pane.area, {int(event.x), int(event.y)}) {
+						pane_show(i)
+					}
+				}
 				drop_take()
 				due = true
 			}
 			if event.kind == .Key && event.down {
 				key_take(key)
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
-				ui.list_key(list_now(), key)
+				move_key(key)
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -68,8 +76,30 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if unpack_follow() { // what a drawing may have learned
 			view_draw()
 		}
-		app.wait()
+		if panes_follow() {
+			view_draw()
+		}
+		if thumbs_follow() {
+			view_draw()
+		} else {
+			app.wait()
+		}
 	}
+}
+
+// Moving about in what is on show. False if the key does something else.
+move_key :: proc "contextless" (key: keys.Key) -> bool {
+	switch {
+	case g_archive_memory != nil: return ui.list_key(&g_archive_list, key)
+	case key == 'g':              return false
+	case tiled():                 return ui.tiles_key(&g.list, key)
+	}
+	return ui.list_key(&g.list, key)
+}
+
+// The folders at the top have nothing to show but their names.
+tiled :: proc "contextless" () -> bool {
+	return g.tiles && g.at != TOP
 }
 
 key_take :: proc "contextless" (key: keys.Key) {
@@ -87,7 +117,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		line_key(key)
 		return
 	}
-	if ui.list_key(list_now(), key) {
+	if move_key(key) {
 		return
 	}
 	if g_archive_memory != nil {
@@ -98,6 +128,13 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
 	case 'l', keys.RIGHT, '\n':          picked_open()
 	case '/':                            g_mode = .Filter
+	case 'g':                            g.tiles = !g.tiles
+	case keys.HOME:                      g.list.picked = 0
+	case keys.END:                       ui.list_move(&g.list, g.list.count)
+	case keys.TAB:                       pane_next()
+	case 'c', 'm':                       picks_across(cut = key == 'm')
+	case keys.CONTROL | 'l':             path_ask()
+	case keys.CONTROL | 'w':             pane_close()
 	case 'p':                            picked_play()
 	case 'x':                            picked_inspect()
 	case 'v':                            picked_read()
@@ -109,8 +146,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 			g_input.count = 0
 		}
 	case ' ':
-		mark_toggle(g_list.picked)
-		ui.list_move(&g_list, 1)
+		mark_toggle(g.list.picked)
+		ui.list_move(&g.list, 1)
 	case keys.CONTROL | 'a':     marks_all()
 	case keys.CONTROL | 'c':     held_take(cut = false)
 	case keys.CONTROL | 'x':     held_take(cut = true)
@@ -124,12 +161,12 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'r':
 		if trash_shown() {
 			picks_restore()
-		} else if change_allowed() && g_list.count > 0 {
+		} else if change_allowed() && g.list.count > 0 {
 			g_mode = .Rename
 			g_input = picked_entry().name
 		}
 	case 'd', keys.DELETE:
-		if change_allowed() && g_list.count > 0 {
+		if change_allowed() && g.list.count > 0 {
 			if trash_there() {
 				picks_trash()
 			} else {
@@ -137,25 +174,21 @@ key_take :: proc "contextless" (key: keys.Key) {
 			}
 		}
 	case 'D', keys.SHIFT | keys.DELETE:
-		if change_allowed() && g_list.count > 0 {
+		if change_allowed() && g.list.count > 0 {
 			g_mode = .Remove
 		}
 	case keys.ESCAPE:
-		if g_mark_count > 0 {
+		if g.mark_count > 0 {
 			marks_clear()
 			return
 		}
-		if g_filter.count == 0 {
+		if g.filter.count == 0 {
 			ipc.exit()
 		}
-		g_filter.count = 0
+		g.filter.count = 0
 		filter_apply()
 	case 'q': ipc.exit()
 	}
-}
-
-list_now :: proc "contextless" () -> ^ui.List {
-	return &g_archive_list if g_archive_memory != nil else &g_list
 }
 
 line_key :: proc "contextless" (key: keys.Key) {
@@ -163,7 +196,7 @@ line_key :: proc "contextless" (key: keys.Key) {
 		dialog_answer(ui.dialog_key(key))
 		return
 	}
-	line := &g_filter if g_mode == .Filter else &g_input
+	line := &g.filter if g_mode == .Filter else &g_input
 	switch key {
 	case '\n':
 		mode := g_mode
@@ -172,11 +205,12 @@ line_key :: proc "contextless" (key: keys.Key) {
 		case .Make_File:   file_make()
 		case .Make_Folder: folder_make()
 		case .Rename:      picked_rename()
+		case .Path:        path_go()
 		}
 		return
 	case keys.ESCAPE:
 		if g_mode == .Filter {
-			g_filter.count = 0
+			g.filter.count = 0
 			filter_apply()
 		}
 		g_mode = .List

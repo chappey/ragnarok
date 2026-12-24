@@ -10,6 +10,7 @@ import "lib:ui"
 SIZE_WIDTH :: 13
 DATE_WIDTH :: 18
 NAME_LEAST :: 20 // the others give way to it
+SIDE_LEAST :: 24 // our choice: with less for each side only one is shown
 
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
@@ -18,33 +19,48 @@ view_draw :: proc "contextless" () {
 	if g_mode == .Remove || g_mode == .Empty || g_mode == .Unpack {
 		ui.dialog_begin(&g_ui)
 	}
+	g_pictures += 1
+	wants_forget()
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
-	title := ui.panel(&g_ui, draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING), theme.SURFACE)
-	if g_at == TOP {
-		ui.label(&g_ui, title, "Folders", theme.MUTED_HI)
-	} else if g_archive_memory != nil {
-		path, _ := path_join(ui.field_text(&g_archive_name))
-		ui.label(&g_ui, title, path_full(g_at, path), theme.ACCENT, .Tail)
-	} else if trash_shown() {
-		ui.label(&g_ui, title, "Trash", theme.ACCENT)
-	} else {
-		ui.label(&g_ui, title, path_full(g_at, path_now()), theme.ACCENT, .Tail)
-	}
-	draw.split_top(&area, theme.GAP_OUT)
 	status_draw(ui.status_bar(&g_ui, &area))
 	click: ui.Click
-	before := g_list.picked
-	if g_archive_memory != nil {
-		archive_draw(&area)
-	} else {
-		click = folder_draw(&area)
+	before: int
+	keep := g // a job draws while it has the other one
+	pressed := -1
+	both := g_split && area.w >= ui.columns(&g_ui, 2 * SIDE_LEAST)
+	for i in 0 ..< 2 {
+		if !both && i != g_pane {
+			g_panes[i].area = {}
+			continue
+		}
+		part := area
+		if both {
+			part = draw.split_left(&area, (area.w - theme.GAP_OUT) / 2) if i == 0 else area
+			if i == 0 {
+				draw.split_left(&area, theme.GAP_OUT)
+			}
+		}
+		g = &g_panes[i]
+		g.area = part
+		was := g.list.picked
+		found := pane_draw(part, i == g_pane)
+		if found != .None {
+			click, before, pressed = found, was, i
+		} else if g_ui.pressed && draw.contains(part, g_ui.pressed_at) && g_mode == .List {
+			pressed = i
+		}
+	}
+	g = keep
+	moved := pressed >= 0 && pressed != g_pane && g_job.what == ""
+	if moved {
+		pane_show(pressed)
 	}
 	answer: ui.Answer
 	#partial switch g_mode {
 	case .Remove:
 		about: ui.Phrase
 		picks_text(&about)
-		answer = ui.dialog(&g_ui, "Delete this folder and all in it for good?" if g_mark_count == 0 && picked_entry().is_folder else "Delete this for good?", ui.phrase_text(&about), "Delete (y)")
+		answer = ui.dialog(&g_ui, "Delete this folder and all in it for good?" if g.mark_count == 0 && picked_entry().is_folder else "Delete this for good?", ui.phrase_text(&about), "Delete (y)")
 	case .Empty:
 		answer = ui.dialog(&g_ui, "Delete all in the trash for good?", "", "Empty it (y)")
 	case .Unpack:
@@ -55,29 +71,62 @@ view_draw :: proc "contextless" () {
 		dialog_answer(answer)
 		view_draw()
 	}
-	if click != .None {
+	if click != .None && g_job.what == "" {
 		g_message_count, g_told.count = 0, 0
 		if !mark_click(before) {
-			marked := g_marks[g_shown[g_list.picked]]
-			press_begin(opens = click == .Again && g_mark_count == 0, unmarks = marked)
+			marked := g.marks[g.shown[g.list.picked]]
+			press_begin(opens = click == .Again && g.mark_count == 0, unmarks = marked)
 			if !marked {
 				marks_clear()
 			}
 		}
+	}
+	if click != .None || moved {
 		view_draw()
 	}
 }
 
+// One folder with its path above it. The other one is muted, so that it is seen where the keys go.
+pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Click) {
+	area := area
+	color := theme.ACCENT if active else theme.MUTED_HI
+	title := ui.panel(&g_ui, draw.split_top(&area, ui.line_height(&g_ui) + 2 * theme.PADDING), theme.SURFACE, theme.ACCENT if active && g_split else theme.BORDER)
+	if active && g_mode == .Path {
+		ui.text_input(&g_ui, title, "Go to ", &g_input)
+	} else if g.at == TOP {
+		ui.label(&g_ui, title, "Folders", theme.MUTED_HI)
+	} else if active && g_archive_memory != nil {
+		path, _ := path_join(ui.field_text(&g_archive_name))
+		ui.label(&g_ui, title, path_full(g.at, path), color, .Tail)
+	} else if trash_shown() {
+		ui.label(&g_ui, title, "Trash", color)
+	} else {
+		ui.label(&g_ui, title, path_full(g.at, path_now()), color, .Tail)
+	}
+	draw.split_top(&area, theme.GAP_OUT)
+	if active && g_archive_memory != nil {
+		archive_draw(&area)
+		return
+	}
+	if !tiled() {
+		return folder_draw(&area)
+	}
+	whole := g_ui.surface
+	g_ui.surface = draw.clipped(whole, area) // a tile can be larger than a small window
+	click = tiles_draw(area)
+	g_ui.surface = whole
+	return
+}
 folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
-	head := ui.line_take(&g_ui, area) if g_at != TOP else {}
-	rows, click := ui.list(&g_ui, area^, &g_list)
+	head := ui.line_take(&g_ui, area) if g.at != TOP else {}
+	rows, click := ui.list(&g_ui, area^, &g.list)
 	for row, index in ui.list_row(&rows) {
-		if g_marks[g_shown[index]] {
+		if g.marks[g.shown[index]] {
 			draw.fill(g_ui.surface, {row.x - theme.PADDING, row.y + 1, theme.GAP_IN, row.h - 2}, theme.WARN)
 		}
-		entry_draw(row, &g_entries[g_shown[index]])
+		entry_draw(row, &g.entries[g.shown[index]])
 	}
-	if g_at != TOP { // as wide as the rows, which may have a bar at their side
+	if g.at != TOP { // as wide as the rows, which may have a bar at their side
 		head = {rows.area.x + theme.PADDING, head.y, max(rows.area.w - 2 * theme.PADDING, 0), head.h}
 		size, date := columns_split(&head)
 		ui.label(&g_ui, head, "Name", theme.MUTED_HI)
@@ -101,7 +150,7 @@ columns_split :: proc "contextless" (row: ^draw.Rect) -> (size, date: draw.Rect)
 entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 	row := row
 	name := ui.field_text(&entry.name)
-	if g_at != TOP {
+	if g.at != TOP {
 		size, date := columns_split(&row)
 		if entry.modified != 0 {
 			d := time.date(entry.modified)
@@ -122,7 +171,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 		return
 	}
 	// The list of given folders shows them as paths, which have their own slash.
-	if g_at != TOP {
+	if g.at != TOP {
 		width := ui.columns(&g_ui, ui.text_columns(name) + 1)
 		row.w = min(row.w, width)
 		ui.label(&g_ui, draw.split_right(&row, g_ui.text.width), "/", theme.ACCENT)
@@ -132,8 +181,8 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove, .Empty, .Unpack: list_status_draw(r)
-	case .Filter:      ui.text_input(&g_ui, r, "/", &g_filter)
+	case .List, .Remove, .Empty, .Unpack, .Path: list_status_draw(r)
+	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
 	case .Rename:      ui.text_input(&g_ui, r, "New name: ", &g_input)
@@ -163,12 +212,12 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 		ui.label(&g_ui, r, ui.phrase_text(&g_told), theme.OK)
 		return
 	}
-	if g_mark_count > 0 {
+	if g.mark_count > 0 {
 		bytes := u64(0)
-		for entry in g_order[:g_count] {
-			bytes += g_entries[entry].size if g_marks[entry] else 0
+		for entry in g.order[:g.count] {
+			bytes += g.entries[entry].size if g.marks[entry] else 0
 		}
-		ui.phrase_number(&place, u64(g_mark_count))
+		ui.phrase_number(&place, u64(g.mark_count))
 		ui.phrase_add(&place, " marked, ")
 		ui.phrase_number(&place, (bytes + 1023) / 1024)
 		ui.phrase_add(&place, " KiB")
@@ -176,7 +225,7 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 		ui.label(&g_ui, rest, "  r restore  D delete" if trash_shown() else "  ^C copy  ^X cut  Z zip  d trash", theme.MUTED_HI, .Right)
 		return
 	}
-	if trash_shown() && g_list.count > 0 {
+	if trash_shown() && g.list.count > 0 {
 		ui.label(&g_ui, draw.split_right(&rest, ui.columns(&g_ui, 34)), "  r restore  D delete  E empty", theme.MUTED_HI, .Right)
 		if origin := picked_origin(); origin != "" {
 			ui.phrase_add(&place, "from ")
@@ -185,16 +234,19 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 			return
 		}
 	}
-	ui.phrase_number(&place, u64(g_list.picked + 1 if g_list.count > 0 else 0))
+	if g_split && g.filter.count == 0 && rest.w > ui.columns(&g_ui, 56) {
+		ui.label(&g_ui, draw.split_right(&rest, ui.columns(&g_ui, 34)), "Tab other  c copy there  m move", theme.MUTED_HI, .Right)
+	}
+	ui.phrase_number(&place, u64(g.list.picked + 1 if g.list.count > 0 else 0))
 	ui.phrase_add(&place, "/")
-	ui.phrase_number(&place, u64(g_list.count))
+	ui.phrase_number(&place, u64(g.list.count))
 	ui.phrase_add(&place, " entries")
 	ui.label_next(&g_ui, &rest, ui.phrase_text(&place), theme.MUTED_HI)
-	if g_more {
+	if g.more {
 		ui.label_next(&g_ui, &rest, ", and more that are not shown", theme.WARN)
 	}
-	if g_filter.count > 0 {
+	if g.filter.count > 0 {
 		ui.label_next(&g_ui, &rest, ", filter: ", theme.MUTED_HI)
-		ui.label(&g_ui, rest, ui.field_text(&g_filter), theme.FG, .Tail)
+		ui.label(&g_ui, rest, ui.field_text(&g.filter), theme.FG, .Tail)
 	}
 }
