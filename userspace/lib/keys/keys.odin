@@ -29,17 +29,33 @@ LEFT      :: Key(0x106)
 DOWN      :: Key(0x107)
 UP        :: Key(0x108)
 
+F1  :: Key(0x109)
+F2  :: Key(0x10A)
+F3  :: Key(0x10B)
+F4  :: Key(0x10C)
+F5  :: Key(0x10D)
+F6  :: Key(0x10E)
+F7  :: Key(0x10F)
+F8  :: Key(0x110)
+F9  :: Key(0x111)
+F10 :: Key(0x112)
+F11 :: Key(0x113)
+F12 :: Key(0x114)
+
 CONTROL_BITS :: 0x11 // both of them in State.modifiers
 SHIFT_BITS   :: 0x22
 @(private) ALT_BITS     :: 0x44
 
 // HID Usage Tables 1.7, 10
 @(private) KEY_CAPS_LOCK :: 0x39
+@(private) KEY_F1        :: 0x3A // from here to F12 without a gap
+@(private) KEY_F12       :: 0x45
 @(private) KEY_HOME      :: 0x4A // from here to the arrow up they come in the order of HOME to UP
 @(private) KEY_UP        :: 0x52
 @(private) KEY_PAD_ENTER :: 0x58
 @(private) KEY_MODIFIERS :: 0xE0 // eight: control, shift, alt and GUI, first left, then right
 #assert(KEY_UP - KEY_HOME == UP - HOME)
+#assert(KEY_F12 - KEY_F1 == F12 - F1)
 
 // By usage from 0x04, up to the slash at 0x38. HID Usage Tables 1.7, 10
 @(private)
@@ -104,6 +120,9 @@ key_of :: proc "contextless" (state: State, usage: u8) -> Key {
 	with := (CONTROL if control else 0) | (ALT if state.modifiers & ALT_BITS != 0 else 0)
 	if usage >= KEY_HOME && usage <= KEY_UP {
 		return with | (SHIFT if shift else 0) | (HOME + Key(usage - KEY_HOME))
+	}
+	if usage >= KEY_F1 && usage <= KEY_F12 {
+		return with | (SHIFT if shift else 0) | (F1 + Key(usage - KEY_F1))
 	}
 	if usage == KEY_PAD_ENTER {
 		return with | ENTER
