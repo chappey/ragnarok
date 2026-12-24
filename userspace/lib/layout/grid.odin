@@ -220,7 +220,7 @@ items_place :: proc "contextless" (l: ^Layout, p: ^Plan, room, room_h: f32) {
 			fixed: [2]bool
 			for &a, i in p.axis {
 				at[i], _, fixed[i] = lines_resolve(l, p, item, i, rooms[i])
-				at[i] += a.before
+				at[i] = max(at[i] + a.before, 0)
 			}
 			minor := 1 - major
 			kind := 0 if fixed[0] && fixed[1] else 1 if fixed[major] else 2
@@ -614,7 +614,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		area_y, area_h := area_of(rows, k, 1)
 		ks := style(l, item)
 		is_box := k.kind != .Lines
-		if is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) {
+		if is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && l.laid < 8 * l.box_count { // as flex_stretch
 			grid_item_lay(l, &p, item, area_h)
 		}
 		// https://www.w3.org/TR/css-grid-1/#alignment
