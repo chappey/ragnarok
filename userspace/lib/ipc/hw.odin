@@ -303,6 +303,8 @@ Telemetry :: struct #align (4096) {
 	tasks:       u32,
 	idle_us:     u64, // of all cores together
 	cpu:         [48]u8, // what its maker calls it; ends early at a 0, and is empty if it does not say
+	degrees:     u32, // Celsius, in the hottest place of the processor; 0: it does not say
+	batteries:   [BATTERIES_MOST]Battery_Info,
 	screen:      Screen,
 	screen_by:   Name, // what shows it
 	card:        Card_Info,
@@ -315,6 +317,20 @@ Telemetry :: struct #align (4096) {
 	vectors:     [VECTORS_MOST]Vector_Info,
 	log_count:   u32,
 	log:         [LOG_BYTES]u8, // oldest first
+}
+
+BATTERIES_MOST :: 2
+
+Battery_Info :: struct {
+	state:      Battery_State,
+	left, full: u32, // what is in it, and what would be, both in the same unit; full is 0 if that is not known
+}
+
+Battery_State :: enum u32 {
+	None, // there is no battery, or nobody knows how to ask
+	Idle,
+	Charging,
+	Discharging,
 }
 
 Thread_State :: enum u32 {

@@ -27,6 +27,8 @@ Icon :: enum {
 	Lock,
 	Left,
 	Right,
+	Battery,
+	Bolt,
 }
 
 // As the attribute `d` of a path. https://www.w3.org/TR/SVG2/paths.html#PathData
@@ -52,6 +54,8 @@ g_shapes := [Icon]string {
 	.Lock       = "M3.5 7.5h9v6.5h-9z M5.3 7.5v-2a2.7 2.7 0 0 1 5.4 0v2",
 	.Left       = "M10 3.5l-4.5 4.5l4.5 4.5",
 	.Right      = "M6 3.5l4.5 4.5l-4.5 4.5",
+	.Battery    = "M2.5 4.5h9.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M15 7v2",
+	.Bolt       = "M8 5.2l-3.2 3.3h2l-.8 2.4l3.4-3.4h-2.1z",
 }
 
 ICON_MOST  :: 96 // pixels: the bar is no higher
@@ -66,6 +70,12 @@ icon_size :: proc "contextless" () -> int {
 
 // Fills the shape if `filled`, or else draws its lines.
 icon_draw :: proc "contextless" (to: draw.Surface, icon: Icon, x, y, size: int, color: u32, filled := false) {
+	paint := draw.Paint{color = color, alpha = 255, blend = .Light}
+	shape_draw(draw.clipped(to, {x - 1, y - 1, size + 2, size + 2}), g_shapes[icon], {f64(x), f64(y)}, f64(size) / 16, 0 if filled else 1.25, paint)
+}
+
+// Any path, with its lines `pen` wide before it is scaled. 0: it is filled. The clip is up to ICON_MOST in both directions.
+shape_draw :: proc "contextless" (to: draw.Surface, shape: string, at: [2]f64, scale, pen: f64, paint: draw.Paint) {
 	@(static) memory: [ICON_EDGES * 84 + ICON_MOST * 16 + 1024]u8
 	if g_raster.edges == nil && !draw.raster_open(&g_raster, memory[:], ICON_MOST, ICON_MOST, ICON_EDGES) {
 		return
@@ -73,16 +83,15 @@ icon_draw :: proc "contextless" (to: draw.Surface, icon: Icon, x, y, size: int, 
 	ops: [96]draw.Path_Op
 	points: [192][2]f64
 	path := draw.path_open(ops[:], points[:])
-	svg.path_read(&path, g_shapes[icon])
-	place := draw.mat2d_concat(draw.mat2d_scale(f64(size) / 16, f64(size) / 16), draw.mat2d_translate(f64(x), f64(y)))
-	clip := draw.clip_open(draw.intersect(to.clip, {x - 1, y - 1, size + 2, size + 2}), nil)
-	paint := draw.Paint{color = color, alpha = 255, blend = .Light}
-	if filled {
+	svg.path_read(&path, shape)
+	place := draw.mat2d_concat(draw.mat2d_scale(scale, scale), draw.mat2d_translate(at.x, at.y))
+	clip, paint := draw.clip_open(to.clip, nil), paint
+	if pen == 0 {
 		draw.path_fill(&g_raster, to, &clip, &path, place, .Non_Zero, &paint)
 		return
 	}
-	pen := draw.Stroke{width = 1.25, least = 1, cap = .Round, join = .Round}
-	draw.path_stroke(&g_raster, to, &clip, &path, place, &pen, &paint)
+	stroke := draw.Stroke{width = pen, least = 1, cap = .Round, join = .Round}
+	draw.path_stroke(&g_raster, to, &clip, &path, place, &stroke, &paint)
 }
 
 // The speaker, with waves for how loud it is.

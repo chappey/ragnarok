@@ -33,6 +33,9 @@ g_load: struct {
 	now_us, idle_us: u64,
 	second:          i64, // when we looked last
 	percent:         int,
+	degrees:         u32,
+	battery:         ipc.Battery_State,
+	charge:          int,
 }
 
 Pill :: enum {
@@ -51,6 +54,7 @@ Part :: enum {
 	Playing,
 	Record,
 	Net,
+	Battery,
 	Volume,
 	Clock,
 	Bell,
@@ -62,6 +66,9 @@ Bar :: struct {
 	used:        [WORKSPACES]bool,
 	percent:     int,
 	mebibytes:   u64,
+	degrees:     u32, // of the processor; 0: it does not say
+	battery:     ipc.Battery_State, // of all of them; None: there is none, and nothing of it in the bar
+	charge:      int, // percent of all of them; -1: not known
 	playing:     [PLAYING_MOST]u8, // what a window plays
 	playing_count: int,
 	player:      u32, // its number
@@ -106,12 +113,23 @@ bars_look :: proc "contextless" () {
 		tip_show("", {}, s)
 	} else if is_new {
 		text: string
+		phrase: ui.Phrase
 		percent := -1
 		#partial switch s.shown.over {
 		case .Net:
 			text = ipc.name_text(&s.shown.net)
 			text = text if text != "" else "offline"
 		case .Volume: text, percent = ipc.name_text(&s.shown.audio) if g_volume > 0 else "muted", g_volume
+		case .Load:
+			if s.shown.degrees > 0 {
+				ui.phrase_add(&phrase, "Processor ")
+				ui.phrase_number(&phrase, u64(s.shown.degrees))
+				ui.phrase_add(&phrase, " °C")
+				text = ui.phrase_text(&phrase)
+			}
+		case .Battery:
+			@(static, rodata) states := [ipc.Battery_State]string{.None = "", .Idle = "plugged in", .Charging = "charging", .Discharging = "on battery"}
+			text = states[s.shown.battery]
 		}
 		tip_show(text, s.parts[s.shown.over], s, percent)
 	}
@@ -188,6 +206,7 @@ bar_read :: proc "contextless" (workspace, monitor: int) -> Bar {
 		}
 		b.percent = g_load.percent
 		b.mebibytes = (g_telemetry.pages_all - g_telemetry.pages_free) / 256
+		b.degrees, b.battery, b.charge = g_load.degrees, g_load.battery, g_load.charge
 	}
 	for &w in g_windows {
 		if w.shared != nil && bool(intrinsics.volatile_load(&w.shared.plays)) {
@@ -339,7 +358,13 @@ tray_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	size, gap := icon_size(), g_text.width
 	records, sounds := b.recording || b.replaying, g_sound != nil
 	count := 1 + (1 if records else 0) + (1 if sounds else 0)
-	r := draw.split_right(area, count * (size + gap) + gap)
+	charge: ui.Phrase
+	if b.charge >= 0 {
+		ui.phrase_number(&charge, u64(b.charge))
+		ui.phrase_add(&charge, "%")
+	}
+	width := size + gap + (ui.columns(c, charge.count) + gap if charge.count > 0 else 0) if b.battery != .None else 0
+	r := draw.split_right(area, count * (size + gap) + gap + width)
 	draw.split_right(area, theme.GAP_OUT)
 	pill_draw(s, .Tray, r)
 	r.x, r.w = r.x + gap, r.w - gap
@@ -364,9 +389,33 @@ tray_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	if !is_online {
 		icon_strike(c.surface, icon.x, icon.y, size, theme.MUTED)
 	}
+	if b.battery != .None {
+		at = draw.split_left(&r, width)
+		s.parts[.Battery] = {at.x - gap / 2, at.y, at.w, at.h}
+		battery_draw(c.surface, at.x, at.y + (at.h - size) / 2, size, b)
+		draw.split_left(&at, size + gap / 2)
+		ui.label(c, at, ui.phrase_text(&charge), theme.FG_HI if b.over == .Battery else theme.FG)
+	}
 	if sounds {
 		at = place(s, &r, .Volume)
 		speaker_draw(c.surface, at.x, at.y + (at.h - size) / 2, size, g_volume)
+	}
+}
+
+// As full as it is, yellow and red when there is little left, or with a bolt while it charges.
+@(private = "file")
+battery_draw :: proc "contextless" (to: draw.Surface, x, y, size: int, b: ^Bar) {
+	icon_draw(to, .Battery, x, y, size, theme.FG_HI)
+	if b.battery == .Charging { // both in there cannot be told apart
+		icon_draw(to, .Bolt, x, y, size, theme.OK, filled = true)
+		return
+	}
+	color := theme.ERR if b.charge <= 10 else theme.WARN if b.charge <= 20 else theme.FG_HI // our choice
+	unit := f64(size) / 16
+	left, right := x + int(3.2 * unit + 0.5), x + int(11.3 * unit + 0.5)
+	top, bottom := y + int(6.2 * unit + 0.5), y + int(9.8 * unit + 0.5)
+	if b.charge > 0 {
+		draw.fill(to, {left, top, max((right - left) * b.charge / 100, 1), bottom - top}, color)
 	}
 }
 
@@ -417,8 +466,29 @@ load_read :: proc "contextless" () {
 			g_load.percent = 100 - int(min(idle * 100 / passed, 100))
 		}
 		g_load.version, g_load.now_us, g_load.idle_us = version, t.now_us, t.idle_us
+		g_load.degrees = t.degrees
+		batteries_read()
 	}
 	ipc.telemetry_request()
+}
+
+// Takes all batteries for one. It charges if one of them does, or else gives if one of them does.
+@(private = "file")
+batteries_read :: proc "contextless" () {
+	l := &g_load
+	left, full := u64(0), u64(0)
+	l.battery, l.charge = .None, -1
+	all_known := true
+	for b in g_telemetry.batteries {
+		if b.state != .None {
+			l.battery = b.state if l.battery != .Charging && b.state != .Idle || l.battery == .None else l.battery
+			left, full = left + u64(b.left), full + u64(b.full)
+			all_known &&= b.full > 0
+		}
+	}
+	if all_known && full > 0 {
+		l.charge = int(min(left * 100 / full, 100))
+	}
 }
 
 bar_click :: proc "contextless" (p: [2]int, button: u8) {
@@ -427,7 +497,7 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 		deed_know(.Bar)
 	}
 	switch part {
-	case .None:
+	case .None, .Battery:
 	case .Tabs:    workspace_switch(tab)
 	case .Load:    app_open(.Monitor)
 	case .Playing: window_go(g_strips[g_monitor].shown.player)
