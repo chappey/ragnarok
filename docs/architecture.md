@@ -168,11 +168,12 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:ini` | Settings as text: strict reader and writer | |
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
+| `lib:brotli` | Brotli decompression | RFC 7932 |
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
-| `lib:font` | TrueType outline rasterizer, monospace cell grid, and TrueType, CFF, and Type 1 outlines as paths | OpenType, Adobe #5176, #5177, Adobe Type 1 Font Format |
+| `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
 | `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
