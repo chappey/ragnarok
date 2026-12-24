@@ -80,13 +80,8 @@ Sum :: struct {
 @(private)
 MATH_DEPTH :: 16 // our choice
 
-// Behind the ( of one of them, up to and with its )
-@(private)
-math_read :: proc "contextless" (r: ^Reader, s: ^Sizes, name: string) -> (px, percent: f32, ok: bool) {
-	sum := function_read(r, s, name, 0)
-	return sum.px, sum.percent, sum.ok
-}
-
+// Behind the ( of one of them, up to and with its ). https://www.w3.org/TR/css-values-4/#calc-func
+// https://www.w3.org/TR/css-values-4/#comp-func
 @(private)
 function_read :: proc "contextless" (r: ^Reader, s: ^Sizes, name: string, depth: int) -> (all: Sum) {
 	if depth > MATH_DEPTH {
@@ -102,6 +97,9 @@ function_read :: proc "contextless" (r: ^Reader, s: ^Sizes, name: string, depth:
 		}
 		// Which one is less when parts of a width are in them is only known later. A width of the window stands in for it.
 		value := one.px + one.percent * r.c.width / 100
+		if count > 0 && one.is_number != all.is_number { // https://www.w3.org/TR/css-values-4/#calc-type-checking
+			return {}
+		}
 		if count == 0 {
 			all = one
 		} else if have := all.px + all.percent * r.c.width / 100; (is_min && value < have) || (is_max && value > have) {
@@ -141,7 +139,7 @@ sum_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum,
 		sign := f32(-1 if end.char == '-' else 1)
 		more: Sum
 		more, end = product_read(r, s, depth)
-		sum = {sum.px + sign * more.px, sum.percent + sign * more.percent, sum.is_number && more.is_number, more.ok}
+		sum = {sum.px + sign * more.px, sum.percent + sign * more.percent, sum.is_number, more.ok && sum.is_number == more.is_number}
 	}
 	return
 }
@@ -359,9 +357,12 @@ color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, 
 			if !math_is(fn) {
 				return
 			}
-			px, percent := math_read(r, &sizes, fn) or_return
-			is_percent = percent != 0
-			value = percent if is_percent else px
+			sum := function_read(r, &sizes, fn, 0)
+			if !sum.ok {
+				return
+			}
+			is_percent = sum.percent != 0
+			value = sum.percent if is_percent else sum.px
 		case: return
 		}
 		if count == 4 {
@@ -458,19 +459,24 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 		case .Dimension:
 			unit, known := unit_find(text_of(c, t.text))
 			p.d.kind, p.d.number, p.d.unit = .Length if known else .Nothing, t.number, unit
+			c.passed_over |= !known
 		case .Function:
 			name := text_of(c, t.text)
 			if math_is(name) && s != nil {
-				px, percent := math_read(&r, s, name) or_return
-				p.d.kind, p.d.number, p.d.unit = .Length, px, .Px
-				if percent != 0 {
-					p.d.kind, p.d.number = .Percent, percent
-					p.d.color = transmute(u32)px // both of them: see length_of
+				sum := function_read(&r, s, name, 0)
+				if !sum.ok {
+					return
+				}
+				p.d.kind, p.d.number, p.d.unit, p.d.computed = .Number if sum.is_number else .Length, sum.px, .Px, true
+				if sum.percent != 0 {
+					p.d.kind, p.d.number = .Percent, sum.percent
+					p.d.color = transmute(u32)sum.px // both of them: see length_make
 				}
 			} else if color, is_color := color_function(&r, name); is_color {
 				p.d.kind, p.d.color = .Color, color
 			} else {
 				p.d.kind = .Nothing // passed over: a gradient, a counter, attr()
+				c.passed_over = true
 				r.at = int(t.text.at + t.text.count) + 1
 				block_skip(&r)
 			}
@@ -565,6 +571,13 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 	#partial switch d.kind {
 	case .Length, .Percent:
+		if d.computed && d.kind == .Length && d.number < 0 { // https://www.w3.org/TR/css-values-4/#calc-range
+			#partial switch p {
+			case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left, .Background_X, .Background_Y,
+			     .Vertical_Shift, .Text_Indent, .Letter_Spacing:
+			case: d.number = 0
+			}
+		}
 		#partial switch p {
 		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: return d.kind == .Length && d.number >= 0
 		case .Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height, .Padding_Top, .Padding_Right, .Padding_Bottom,

@@ -29,7 +29,8 @@ Part_Kind :: enum u8 {
 	Nth_Type,
 	Nth_Last_Type,
 	Lang,
-	Any, // :is() and :where(), of the selectors from `list` on
+	Any_Link,
+	Any, // :is(), :where() and &, of the selectors from `list` on
 	Not,
 	Never, // what only the pointer or the keyboard brings about
 	// What joins two compounds. They are read from right to left, so the next one is the one before.
@@ -63,6 +64,7 @@ Selector :: struct {
 	pseudo:      Pseudo,
 	top:         bool, // it is not in another one
 	origin:      Origin,
+	layer:       u16,
 	specificity: u32,
 	decl_first, decl_count: u32,
 	next:        u32, // in its bucket, or in the list of :is()
@@ -95,11 +97,33 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end
 	c := r.c
 	compounds: [PARTS_MOST]Part // in the order of the text
 	count := 0
-	s := Selector{origin = c.origin}
+	s := Selector{origin = c.origin, layer = c.layer}
 	starts: [PARTS_MOST]u8 // where each compound begins
 	compound_count := 0
 	joint := Part_Kind.Universal // Universal: there is none
 	fresh := true // no part of this compound yet
+	if nest == 0 && c.nest.inside {
+		// Without an &, or with a > in front, it is about what is in the rule around.
+		// https://www.w3.org/TR/css-nesting-1/#syntax
+		ahead := r^
+		first := next_solid(&ahead)
+		joined := first.kind == .Delim && (first.char == '>' || first.char == '+' || first.char == '~')
+		has_nest := false
+		depth := 0
+		for t := first; t.kind != .End && (t.kind != .Comma || depth > 0); t = next(&ahead) {
+			has_nest |= t.kind == .Delim && t.char == '&'
+			#partial switch t.kind {
+			case .Open, .Function: depth += 1
+			case .Close: depth -= 1
+			}
+		}
+		if first.kind != .End && first.kind != .Comma && (joined || !has_nest) {
+			compounds[0] = {kind = .Any, list = c.nest.list}
+			s.specificity = c.nest.specificity
+			count, compound_count, fresh = 1, 1, false
+			joint = .Descendant
+		}
+	}
 	loop: for {
 		t := next(r)
 		p := Part{}
@@ -130,7 +154,7 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end
 				}
 			}
 			s.specificity += 1
-			if !fresh && joint == .Universal {
+			if !fresh && joint == .Universal && !(compounds[count - 1].kind == .Any && compounds[count - 1].folds) {
 				return
 			}
 		case .Hash:
@@ -151,6 +175,9 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int) -> (number: u32, end
 		case .Delim:
 			switch t.char {
 			case '*': p.kind = .Universal
+			case '&': // https://www.w3.org/TR/css-nesting-1/#nest-selector
+				p = {kind = .Any, list = c.nest.list, folds = true} if c.nest.inside else {kind = .Root}
+				s.specificity += c.nest.specificity
 			case '.':
 				t = next(r)
 				if t.kind != .Ident {
@@ -289,7 +316,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		s.specificity += 1 << 10
 		switch {
 		case html.same(name, "link"):        p.kind = .Link
-		case html.same(name, "any-link"):    p.kind = .Any // see part_fits
+		case html.same(name, "any-link"):    p.kind = .Any_Link
 		case html.same(name, "visited"):     p.kind = .Visited
 		case html.same(name, "root"):        p.kind = .Root
 		case html.same(name, "empty"):       p.kind = .Empty
@@ -310,7 +337,8 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
 		case html.same(name, "scope"): p.kind = .Root
 		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
-		     html.same(name, "read-only"), html.same(name, "default"), html.same(name, "defined"): p.kind = .Never
+		     html.same(name, "read-only"), html.same(name, "default"), html.same(name, "defined"),
+		     html.same(name, "host"): p.kind = .Never
 		case: return
 		}
 		return p, true
@@ -335,6 +363,11 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		block_skip(r)
 		return p, t.kind == .Ident || t.kind == .String
 	}
+	if html.same(name, "host") || html.same(name, "host-context") { // there are no shadow trees here
+		s.specificity += 1 << 10
+		block_skip(r)
+		return {kind = .Never}, true
+	}
 	is_not, is_where := html.same(name, "not"), html.same(name, "where")
 	if !is_not && !is_where && !html.same(name, "is") && !html.same(name, "matches") || nest == NEST_MOST {
 		return
@@ -342,9 +375,30 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 	p.kind = .Not if is_not else .Any
 	last, most := u32(0), u32(0)
 	for {
+		start := r.at
 		number, end, fine := selector_read(r, nest + 1)
 		if !fine {
-			return
+			if is_not {
+				return
+			}
+			// One that is not valid does not spoil the others.
+			// https://www.w3.org/TR/selectors-4/#typedef-forgiving-selector-list
+			r.at = start
+			depth := 0
+			for {
+				end = next(r)
+				if end.kind == .End || (depth == 0 && (end.kind == .Comma || end.kind == .Close)) {
+					break
+				}
+				#partial switch end.kind {
+				case .Open, .Function: depth += 1
+				case .Close: depth -= 1
+				}
+			}
+			if end.kind == .Comma {
+				continue
+			}
+			break
 		}
 		if last == 0 {
 			p.list = number
@@ -428,19 +482,28 @@ hash :: proc "contextless" (kind: Part_Kind, text: string) -> u32 {
 	return (h ~ h >> 15) % BUCKETS
 }
 
-// By what is rarest in its last compound: an id, a class, or the name of the element
 @(private)
-bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
-	s := &c.selectors[number]
-	best := Part{}
+rarest :: proc "contextless" (c: ^Sheets, s: ^Selector, best: ^Part, depth: int) {
 	for p in c.parts[s.first:][:s.count] {
 		if p.kind >= .Descendant {
 			break
 		}
 		if p.kind == .Named || (p.kind == .Class && best.kind != .Named) || (p.kind == .Tag && best.kind == .Universal) {
-			best = p
+			best^ = p
+		}
+		// A list of one, as & often is, says as much as that one.
+		if p.kind == .Any && p.list != 0 && c.selectors[p.list].next == 0 && depth < DEPTH_MOST {
+			rarest(c, &c.selectors[p.list], best, depth + 1)
 		}
 	}
+}
+
+// By what is rarest in its last compound: an id, a class, or the name of the element
+@(private)
+bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
+	s := &c.selectors[number]
+	best := Part{}
+	rarest(c, s, &best, 0)
 	at := hash(.Universal, "")
 	#partial switch best.kind {
 	case .Named, .Class: at = hash(best.kind, text_of(c, best.name))
@@ -614,10 +677,8 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			}
 		}
 		return false
+	case .Any_Link: return is_link(d, id)
 	case .Any, .Not:
-		if p.list == 0 { // :any-link
-			return is_link(d, id)
-		}
 		for number := p.list; number != 0; number = c.selectors[number].next {
 			if fits(c, number, id) {
 				return p.kind == .Any

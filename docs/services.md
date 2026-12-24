@@ -957,11 +957,14 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 ## 62 Looks of pages: `userspace/lib/css`
 
 - **62.1 What it does:** Gives each element of a page its style, from the sheets of the page, its `style` attributes, its old attributes such as `bgcolor`, and what an element looks like by itself, in the order of the cascade. No memory of its own.
-- **62.2 What it knows:** The boxes, colors, fonts, floats, tables, flex containers, positions and lists that pages made of text use; selectors but for `:has()`; variables, `calc()`, `min()`, `max()` and `clamp()`; `@media` and `@import`. What it does not know is passed over, and the rule before it counts, as the syntax wants it.
+- **62.2 What it knows:** The boxes, colors, fonts, floats, tables, flex containers, positions and lists that pages made of text use; selectors but for `:has()`; variables, `env()`, `calc()`, `min()`, `max()` and `clamp()`; `@media`, `@supports`, `@layer` and `@import`; rules in rules. What it does not know is passed over, and the rule before it counts, as the syntax wants it.
 - **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
-- **62.5 Limits:** Sizes of all tables are the caller's. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
-- **62.6 Left out:** Grids (they become blocks), animations, transforms, shadows, gradients, filters, counters, `@supports`, `@layer`, fonts from the network, and all that changes under the pointer. *(Trade-off: sites that put their layout in grids stand in one long column.)*
+- **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
+- **62.6 Left out:** Grids (they become blocks), animations, transforms, shadows, gradients, filters, counters, `@container`, fonts from the network, and all that changes under the pointer. *(Trade-off: sites that put their layout in grids stand in one long column.)*
+- **62.7 Rules in rules:** Each becomes a rule of its own, with `&` as an `:is()` of the selectors around it. *(Trade-off: declarations behind a nested rule need a copy of the selectors, which costs room in the tables, but matching stays as it was.)*
+- **62.8 `@supports` is honest:** It reads the value as if it counted, and says no if any part of it is not known here. So a site gives its simpler layout and not one that breaks.
+- **62.9 Layers of imports:** A sheet imported into a layer is read before the one that imports it, so an `@layer` statement in front of the `@import` does not change the order.
 
 ## 63 Places on pages: `userspace/lib/layout`
 

@@ -24,6 +24,9 @@ ONE_MOST     :: 1_200_000 // our choice: pixels of one picture
 Sheet :: struct {
 	id:     u32,
 	parent: u32, // the sheet that imports it, or 0
+	layer:  [48]u8, // the name of the cascade layer it was imported into
+	layer_count: u8,
+	layered: bool,
 	depth:  int,
 	hash:   u64, // of its address
 	key:    Key, // what came from there. None: it is in the page
@@ -110,10 +113,10 @@ sheets_give :: proc "contextless" () {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
 			} else if r := resource_of(s.key); r != nil && r.state == .Done {
-				css.sheet_add(c, string(resource_bytes(r)), i + 1)
+				css.sheet_add(c, string(resource_bytes(r)), i + 1, string(s.layer[:s.layer_count]), s.layered)
 			}
 			for imported in c.imports[known:c.import_count] {
-				if import_add(i, css.text_of(c, imported.url)) {
+				if import_add(i, css.text_of(c, imported.url), css.text_of(c, imported.layer), imported.layered) {
 					continue again
 				}
 			}
@@ -124,8 +127,8 @@ sheets_give :: proc "contextless" () {
 
 // True if there is one more in the list now.
 @(private = "file")
-import_add :: proc "contextless" (by: int, reference: string) -> bool {
-	s := g_sheets[by]
+import_add :: proc "contextless" (by: int, reference, layer: string, layered: bool) -> bool {
+	s := g_sheets[by] // with the layer that it is in itself
 	address: Address
 	base := sheet_address(by + 1)
 	text, ok := url.resolve(address.bytes[:], base, reference)
@@ -142,7 +145,16 @@ import_add :: proc "contextless" (by: int, reference: string) -> bool {
 	intrinsics.mem_copy(&g_sheets[by + 1], &g_sheets[by], (g_sheet_count - by) * size_of(Sheet))
 	g_sheet_count += 1
 	g_sheet_id += 1
-	g_sheets[by] = {id = g_sheet_id, parent = s.id, depth = s.depth + 1, hash = h, node = s.node}
+	g_sheets[by] = {id = g_sheet_id, parent = s.id, depth = s.depth + 1, hash = h, node = s.node,
+		layer = s.layer, layer_count = s.layer_count, layered = s.layered || layered}
+	if n := int(s.layer_count); layer != "" && n + 1 + len(layer) <= len(s.layer) {
+		one := &g_sheets[by]
+		if n > 0 {
+			one.layer[n] = '.'
+			n += 1
+		}
+		one.layer_count = u8(n + copy(one.layer[n:], layer))
+	}
 	k := part_ask(address_text(&address), .Css)
 	g_sheets[by].key = k
 	return true

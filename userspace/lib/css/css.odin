@@ -3,15 +3,17 @@
 Style sheets: which look each element of a page has. Services 62
 
 CSS Syntax 3, of December 2021     https://www.w3.org/TR/css-syntax-3/
-Selectors 4, of November 2022      https://www.w3.org/TR/selectors-4/
-Cascading and Inheritance 4        https://www.w3.org/TR/css-cascade-4/
+Selectors 4, of January 2026       https://www.w3.org/TR/selectors-4/
+Cascading and Inheritance 5, of January 2022  https://www.w3.org/TR/css-cascade-5/
+Conditional Rules 3, of August 2024           https://www.w3.org/TR/css-conditional-3/
+Nesting 1, of January 2026                    https://www.w3.org/TR/css-nesting-1/
+Environment Variables 1, of September 2025    https://www.w3.org/TR/css-env-1/
 Values and Units 4                 https://www.w3.org/TR/css-values-4/
 Custom Properties 1                https://www.w3.org/TR/css-variables-1/
 Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
 
 The parts that pages made of text need. Left out: grids, animations, transforms, shadows, filters, masks, counters,
-columns, fonts from the network, @supports, @layer, @container, nested rules, :has(), and whatever changes under the
-pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
+columns, fonts from the network, @container, @scope, revert-layer, :has(), and whatever changes under the pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
 it counts.
 */
 package css
@@ -170,6 +172,11 @@ Sheets :: struct {
 	width, height: f32, // of the window
 	zoom:         f32, // how large a pixel of a sheet is
 	origin:       Origin, // of what is being read
+	layer:        u16, // and its layer, or 0
+	layers:       [LAYERS_MOST]Layer, // 0 is for all that is in none
+	layer_count:  int,
+	nest:         Nest, // the rule around the one that is being read
+	passed_over:  bool, // a value had something in it that is not known here
 	buckets:      [BUCKETS]u32,
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
@@ -185,6 +192,7 @@ Sheets :: struct {
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
 
 IMPORTS_MOST :: 32 // our choice
+LAYERS_MOST  :: 128 // our choice. Those beyond count as the layer around them
 SHEETS_MOST  :: 128 // our choice: whose pictures are found. There can be more
 @(private)
 BUCKETS      :: 1024
@@ -198,6 +206,24 @@ Sheet_End :: struct {
 Import :: struct {
 	url:   Span,
 	sheet: u32, // the number that the caller gave the sheet
+	layer: Span, // the name of the layer it goes into, for sheet_add
+	layered: bool, // it goes into one, which has no name if that is empty
+}
+
+// https://www.w3.org/TR/css-cascade-5/#layering
+@(private)
+Layer :: struct {
+	name:   Span,
+	parent: u16,
+	rank:   u16, // what is in a higher one wins
+}
+
+// What & stands for. https://www.w3.org/TR/css-nesting-1/#nest-selector
+@(private)
+Nest :: struct {
+	inside:      bool,
+	list:        u32, // selectors as in :is()
+	specificity: u32,
 }
 
 @(private)
@@ -242,6 +268,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
 	c.cut = false
+	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.buckets = {}
 	c.width, c.height = width, height
 	c.d = d
@@ -253,13 +280,20 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.origin = .Author
 }
 
-// Adds a sheet of the page, behind the others. `number` is only for its imports and pictures.
-sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0) {
+// Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
+// that was imported into one.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false) {
 	if c.sheet_count == 0 {
 		c.sheet_ends[0] = {u32(c.used), 0} // our own
 		c.sheet_count = 1
 	}
+	if layered {
+		at := c.used
+		name := keep(c, layer)
+		c.layer = layer_of(c, at, at + int(name.count))
+	}
 	sheet_read(c, text, u32(number))
+	c.layer = 0
 	if c.sheet_count < SHEETS_MOST {
 		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}
 		c.sheet_count += 1

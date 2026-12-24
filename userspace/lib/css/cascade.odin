@@ -3,14 +3,18 @@ package css
 
 import "lib:html"
 
-// Which declarations count for an element, and what comes out. https://www.w3.org/TR/css-cascade-4/#cascading
+// Which declarations count for an element, and what comes out. https://www.w3.org/TR/css-cascade-5/#cascade-sort
 
 @(private)
 MATCHES_MOST :: 256 // our choice: rules of one element
 
 @(private)
+GROUP_BITS :: 50 // of an order: above them are the origin and the layer
+#assert(LAYERS_MOST <= 1 << 12)
+
+@(private)
 Match :: struct {
-	order:  u64, // by origin, specificity and place
+	order:  u64, // by origin, layer, specificity and place
 	number: u32,
 }
 
@@ -60,6 +64,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 // The styles of what is not shown are left out.
 styles_make :: proc "contextless" (c: ^Sheets) {
 	d := c.d
+	layers_rank(c)
 	c.styles[0] = INITIAL()
 	c.styles[0].size *= c.zoom
 	c.style_count = 1
@@ -100,7 +105,8 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				continue
 			}
 			has_pseudo^ |= s.pseudo != .None
-			order := u64(s.origin) << 60 | u64(s.specificity) << 28 | u64(number)
+			order := u64(s.origin) << (GROUP_BITS + 12) | u64(c.layers[s.layer].rank) << GROUP_BITS |
+				u64(min(s.specificity, 1 << 30 - 1)) << 20 | u64(number)
 			at := count^
 			for at > 0 && matches[at - 1].order > order {
 				matches[at] = matches[at - 1]
@@ -228,23 +234,42 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	}
 	scope := Scope{parent = c.styles[made].scope, first = u32(c.custom_count)}
 	hinted := false
-	for important in ([2]bool{false, true}) {
-		for m in matches {
-			s := &c.selectors[m.number]
-			if s.pseudo != pseudo {
-				continue
-			}
-			if !hinted && s.origin == .Author { // https://www.w3.org/TR/css-cascade-4/#preshint
-				winners_take(c, c.decls[hint_first:][:hint_count], false)
-				hinted = true
-			}
-			winners_take(c, c.decls[s.decl_first:][:s.decl_count], important)
+	for m in matches {
+		s := &c.selectors[m.number]
+		if s.pseudo != pseudo {
+			continue
 		}
-		if !hinted {
+		if !hinted && s.origin == .Author { // https://www.w3.org/TR/css-cascade-5/#preshint
 			winners_take(c, c.decls[hint_first:][:hint_count], false)
 			hinted = true
 		}
-		winners_take(c, c.decls[inline_first:][:inline_count], important)
+		winners_take(c, c.decls[s.decl_first:][:s.decl_count], false)
+	}
+	if !hinted {
+		winners_take(c, c.decls[hint_first:][:hint_count], false)
+	}
+	winners_take(c, c.decls[inline_first:][:inline_count], false)
+	// With !important, the origins and the layers count the other way round, and the attribute is above all layers.
+	// https://www.w3.org/TR/css-cascade-5/#cascade-origin https://www.w3.org/TR/css-cascade-5/#layer-ordering
+	own := false
+	for to := len(matches); to > 0; {
+		from := to - 1
+		for from > 0 && matches[from - 1].order >> GROUP_BITS == matches[to - 1].order >> GROUP_BITS {
+			from -= 1
+		}
+		if !own && c.selectors[matches[from].number].origin == .Browser {
+			winners_take(c, c.decls[inline_first:][:inline_count], true)
+			own = true
+		}
+		for m in matches[from:to] {
+			if s := &c.selectors[m.number]; s.pseudo == pseudo {
+				winners_take(c, c.decls[s.decl_first:][:s.decl_count], true)
+			}
+		}
+		to = from
+	}
+	if !own {
+		winners_take(c, c.decls[inline_first:][:inline_count], true)
 	}
 	scope.count = u32(c.custom_count) - scope.first
 	if scope.count > 0 && c.scope_count < len(c.scopes) {
@@ -546,9 +571,10 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: in
 		if t.kind == .End {
 			break
 		}
-		if t.kind != .Function || !html.same(text_of(c, t.text), "var") {
+		if t.kind != .Function || !is_replaced(text_of(c, t.text)) {
 			continue
 		}
+		is_env := html.same(text_of(c, t.text), "env")
 		piece_add(c, from, int(t.at), most) or_return
 		name := next_solid(&r)
 		comma := next_solid(&r)
@@ -561,7 +587,14 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: in
 		}
 		from = r.at
 		before := c.used
-		if value, ok := custom_find(c, text_of(c, name.text), scope); ok && replaced(c, value, scope, depth + 1, most) {
+		if is_env && env_is(text_of(c, name.text)) {
+			if c.used + 3 > min(most, len(c.bytes)) {
+				return false
+			}
+			c.used += copy(c.bytes[c.used:], "0px")
+			continue
+		}
+		if value, ok := custom_find(c, text_of(c, name.text), scope); ok && !is_env && replaced(c, value, scope, depth + 1, most) {
 			continue
 		}
 		c.used = before
@@ -571,6 +604,17 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: in
 		replaced(c, span(fall_from, fall_to), scope, depth + 1, most) or_return
 	}
 	return piece_add(c, from, r.end, most)
+}
+
+// What a window can cover of a page. Here that is nothing, and nothing else is known.
+// https://www.w3.org/TR/css-env-1/#safe-area-insets https://www.w3.org/TR/css-env-1/#env-function
+@(private)
+env_is :: proc "contextless" (name: string) -> bool {
+	switch name {
+	case "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left",
+	     "safe-area-max-inset-top", "safe-area-max-inset-right", "safe-area-max-inset-bottom", "safe-area-max-inset-left": return true
+	}
+	return false
 }
 
 @(private)

@@ -4,7 +4,7 @@ import "lib:html"
 
 // From a style sheet to rules. https://www.w3.org/TR/css-syntax-3/#parse-stylesheet
 
-DEPTH_MOST :: 8 // our choice: of @media in @media
+DEPTH_MOST :: 8 // our choice: of rules and @media in one another
 
 @(private)
 sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32) {
@@ -19,109 +19,391 @@ sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32) {
 // Rules up to the end, or in a block up to its }
 @(private)
 rules_read :: proc "contextless" (r: ^Reader, number: u32, depth: int) {
-	c := r.c
 	for {
 		from := r.at
 		t := next(r)
 		#partial switch t.kind {
 		case .End: return
-		case .Space, .Semicolon: continue
+		case .Space, .Semicolon:
 		case .Close:
 			if depth > 0 && t.char == '}' {
 				return
 			}
-			continue
-		case .At:
-			at_rule_read(r, text_of(c, t.text), number, depth)
-			continue
-		}
-		// https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule
-		to := int(t.at)
-		r.at = from
-		for {
-			t = next(r)
-			if t.kind == .End {
-				return
-			}
-			to = int(t.at)
-			if t.kind == .Open && t.char == '{' {
-				break
-			}
-			if t.kind == .Open || t.kind == .Function {
-				block_skip(r)
-			}
-		}
-		first := c.selector_count
-		part_count := c.part_count
-		ok := selectors_read(c, from, to)
-		decl_first := c.decl_count
-		declarations_read(r)
-		if !ok {
-			c.selector_count, c.part_count = first, part_count
-			c.decl_count = decl_first
-			continue
-		}
-		for i in first ..< c.selector_count {
-			s := &c.selectors[i]
-			s.decl_first, s.decl_count = u32(decl_first), u32(c.decl_count - decl_first)
-			if s.top {
-				bucket_add(c, u32(i))
-			}
+		case .At: at_rule_read(r, text_of(r.c, t.text), number, depth, nil)
+		case:
+			r.at = from
+			rule_read(r, number, depth, nil)
 		}
 	}
 }
 
+// A rule while it is being read. Rules in it become rules of their own, so what it says itself can come in several parts.
 @(private)
-at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth: int) {
+Rule :: struct {
+	first, last: int, // its selectors, and those in them
+	number:      u32, // of the sheet
+	depth:       int,
+	decl_from:   int, // of the part that is being read
+	later:       bool, // something stood in it already
+	nest:        Nest, // made for the first rule in it
+}
+
+// https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule, and in another rule
+// https://www.w3.org/TR/css-nesting-1/#syntax
+@(private)
+rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^Rule) {
 	c := r.c
 	from := r.at
-	url: Span
-	fits := true
-	first := true
-	for {
+	to := from
+	loop: for {
 		t := next(r)
-		if t.kind == .Space {
+		to = int(t.at)
+		#partial switch t.kind {
+		case .End: return
+		case .Semicolon:
+			if around != nil { // it was a declaration that is not valid
+				return
+			}
+		case .Close:
+			if around != nil && t.char == '}' {
+				r.at = to
+				return
+			}
+		case .Open:
+			if t.char == '{' {
+				break loop
+			}
+			block_skip(r)
+		case .Function: block_skip(r)
+		}
+	}
+	kept := c.nest
+	if around != nil {
+		c.nest = nest_of(c, around)
+	} else {
+		c.nest = {}
+	}
+	rule := Rule{first = c.selector_count, number = number, depth = depth}
+	part_count := c.part_count
+	ok := depth <= DEPTH_MOST && selectors_read(c, from, to)
+	c.nest = kept
+	if !ok {
+		c.selector_count, c.part_count = rule.first, part_count
+		block_skip(r)
+		return
+	}
+	rule.last, rule.decl_from = c.selector_count, c.decl_count
+	declarations_read(r, &rule)
+	part_close(c, &rule)
+}
+
+// Gives the declarations so far to the selectors of a rule. Those behind another rule in it count from there.
+// https://www.w3.org/TR/css-nesting-1/#nested-declarations
+@(private)
+part_close :: proc "contextless" (c: ^Sheets, rule: ^Rule) {
+	count := c.decl_count - rule.decl_from
+	for i in rule.first ..< rule.last {
+		if count == 0 {
+			break
+		}
+		if !c.selectors[i].top {
 			continue
 		}
-		if first && (t.kind == .Url || t.kind == .String) {
-			url = t.text
-			from = r.at
+		at := i
+		if rule.later {
+			at = selector_copy(c, i)
+			if at == 0 {
+				break
+			}
+			c.selectors[at].layer = c.layer
 		}
-		first = false
+		s := &c.selectors[at]
+		s.decl_first, s.decl_count = u32(rule.decl_from), u32(count)
+		bucket_add(c, u32(at))
+	}
+	rule.later = true
+	rule.decl_from = c.decl_count
+}
+
+@(private)
+selector_copy :: proc "contextless" (c: ^Sheets, from: int) -> int {
+	if c.selector_count == len(c.selectors) {
+		c.cut = true
+		return 0
+	}
+	c.selectors[c.selector_count] = c.selectors[from]
+	c.selector_count += 1
+	return c.selector_count - 1
+}
+
+// https://www.w3.org/TR/css-nesting-1/#nest-selector: as :is() with the selectors of the rule, without those of
+// ::before and its like
+@(private)
+nest_of :: proc "contextless" (c: ^Sheets, rule: ^Rule) -> Nest {
+	if rule.nest.inside {
+		return rule.nest
+	}
+	rule.nest.inside = true
+	for i in rule.first ..< rule.last {
+		if !c.selectors[i].top || c.selectors[i].pseudo != .None {
+			continue
+		}
+		at := selector_copy(c, i)
+		if at == 0 {
+			break
+		}
+		c.selectors[at].top = false
+		c.selectors[at].next = rule.nest.list
+		rule.nest.list = u32(at)
+		rule.nest.specificity = max(rule.nest.specificity, c.selectors[at].specificity)
+	}
+	return rule.nest
+}
+
+// Behind the name. `around` is the rule that it stands in, if there is one.
+// https://www.w3.org/TR/css-nesting-1/#conditionals
+@(private)
+at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth: int, around: ^Rule) {
+	c := r.c
+	from := r.at
+	for {
+		t := next(r)
+		to := int(t.at)
 		#partial switch t.kind {
 		case .End, .Semicolon:
-			// https://www.w3.org/TR/css-cascade-4/#at-import
-			if html.same(name, "import") && url.count > 0 && media_fits(c, from, int(t.at)) && c.import_count < IMPORTS_MOST {
-				c.imports[c.import_count] = {url, number}
-				c.import_count += 1
+			if html.same(name, "import") && around == nil {
+				import_read(c, from, to, number)
+			} else if html.same(name, "layer") {
+				layers_name(c, from, to)
 			}
 			return
+		case .Function: block_skip(r)
+		case .Close:
+			if t.char == '}' && (depth > 0 || around != nil) {
+				r.at = to
+				return
+			}
 		case .Open:
 			if t.char != '{' {
 				block_skip(r)
 				continue
 			}
-			if !html.same(name, "media") || depth == DEPTH_MOST {
-				fits = false
-			} else {
-				fits = media_fits(c, from, int(t.at))
+			kept := c.layer
+			enters := false
+			switch {
+			case depth >= DEPTH_MOST:
+			case html.same(name, "media"):    enters = media_fits(c, from, to)
+			case html.same(name, "supports"): enters = supports_fits(c, from, to, 0)
+			case html.same(name, "layer"):
+				c.layer = layer_of(c, from, to)
+				enters = true
 			}
-			if fits {
-				rules_read(r, number, depth + 1)
-			} else {
+			if !enters {
 				block_skip(r)
+			} else if around != nil {
+				around.depth += 1
+				declarations_read(r, around)
+				part_close(c, around)
+				around.depth -= 1
+			} else {
+				rules_read(r, number, depth + 1)
 			}
+			c.layer = kept
 			return
-		case .Function: block_skip(r)
-		case .Close:
-			if t.char == '}' && depth > 0 {
-				r.at = int(t.at)
-				return
-			}
 		}
 	}
 }
 
+// https://www.w3.org/TR/css-cascade-5/#at-import
+@(private)
+import_read :: proc "contextless" (c: ^Sheets, from, to: int, number: u32) {
+	r := Reader{c, from, to}
+	t := next_solid(&r)
+	if t.kind != .Url && t.kind != .String || t.text.count == 0 || c.import_count == IMPORTS_MOST {
+		return
+	}
+	one := Import{url = t.text, sheet = number}
+	at := r.at
+	t = next_solid(&r)
+	if (t.kind == .Ident || t.kind == .Function) && html.same(text_of(c, t.text), "layer") {
+		one.layered = true
+		if t.kind == .Function {
+			inside := r.at
+			block_skip(&r)
+			one.layer = span(inside, max(r.at - 1, inside))
+		}
+		at = r.at
+		t = next_solid(&r)
+	}
+	if t.kind == .Function && html.same(text_of(c, t.text), "supports") {
+		inside := r.at
+		block_skip(&r)
+		if !supports_inside(c, inside, max(r.at - 1, inside), 0) {
+			return
+		}
+		at = r.at
+	}
+	if media_fits(c, at, to) {
+		if one.layered { // it has its place from here on
+			layer_of(c, int(one.layer.at), int(one.layer.at + one.layer.count))
+		}
+		c.imports[c.import_count] = one
+		c.import_count += 1
+	}
+}
+
+// -- Layers: https://www.w3.org/TR/css-cascade-5/#layering --
+
+// @layer a, b.c; only says in which order they are.
+@(private)
+layers_name :: proc "contextless" (c: ^Sheets, from, to: int) {
+	r := Reader{c, from, to}
+	begin_ := from
+	for {
+		t := next(&r)
+		if t.kind == .Comma || t.kind == .End {
+			if !to_is_blank(c, begin_, int(t.at)) {
+				layer_of(c, begin_, int(t.at))
+			}
+			begin_ = r.at
+		}
+		if t.kind == .End {
+			return
+		}
+	}
+}
+
+// The layer of a name such as a.b in the one that is open, which is made if there is none yet. Each one without a
+// name is another. https://www.w3.org/TR/css-cascade-5/#layer-names
+@(private)
+layer_of :: proc "contextless" (c: ^Sheets, from, to: int) -> u16 {
+	r := Reader{c, from, to}
+	at := c.layer
+	named := false
+	for {
+		t := next_solid(&r)
+		if t.kind == .Ident {
+			at = layer_find(c, at, t.text)
+			named = true
+		} else if t.kind == .End {
+			return at if named else layer_find(c, at, {})
+		}
+	}
+}
+
+@(private)
+layer_find :: proc "contextless" (c: ^Sheets, parent: u16, name: Span) -> u16 {
+	if name.count > 0 {
+		for i in 1 ..< c.layer_count {
+			if l := c.layers[i]; l.parent == parent && text_of(c, l.name) == text_of(c, name) {
+				return u16(i)
+			}
+		}
+	}
+	if c.layer_count == LAYERS_MOST {
+		c.cut = true
+		return parent
+	}
+	c.layers[c.layer_count] = {name = name, parent = parent}
+	c.layer_count += 1
+	return u16(c.layer_count - 1)
+}
+
+// In the order in which they first came, with what is in a layer before the rest of it, and what is in none last.
+// https://www.w3.org/TR/css-cascade-5/#layer-ordering
+@(private)
+layers_rank :: proc "contextless" (c: ^Sheets) {
+	size, free: [LAYERS_MOST]u16
+	for i := c.layer_count - 1; i >= 0; i -= 1 { // a layer has a higher number than the one around it
+		size[i] += 1
+		if i > 0 {
+			size[c.layers[i].parent] += size[i]
+		}
+	}
+	c.layers[0].rank = size[0] - 1
+	for i in 1 ..< c.layer_count {
+		l := &c.layers[i]
+		free[i] = free[l.parent]
+		free[l.parent] += size[i]
+		l.rank = free[i] + size[i] - 1
+	}
+}
+
+// -- @supports: https://www.w3.org/TR/css-conditional-3/#at-supports --
+
+// https://www.w3.org/TR/css-conditional-3/#typedef-supports-condition. What is not known, as selector(), does not fit.
+@(private)
+supports_fits :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (all: bool) {
+	r := Reader{c, from, to}
+	inverted, either := false, false
+	for count := 0; depth <= DEPTH_MOST; {
+		t := next_solid(&r)
+		one := false
+		#partial switch t.kind {
+		case .End: return
+		case .Ident:
+			word := text_of(c, t.text)
+			switch {
+			case html.same(word, "not"): inverted = true
+			case html.same(word, "and"): either = false
+			case html.same(word, "or"):  either = true
+			case: return false
+			}
+			continue
+		case .Function: block_skip(&r)
+		case .Open:
+			inside := r.at
+			block_skip(&r)
+			one = supports_inside(c, inside, max(r.at - 1, inside), depth + 1)
+		case: return false
+		}
+		one = one != inverted
+		inverted = false
+		all = one if count == 0 else all || one if either else all && one
+		count += 1
+	}
+	return false
+}
+
+// What is in one pair of ( ): another condition, or a declaration, which fits if its property and value are known here.
+// https://www.w3.org/TR/css-conditional-3/#support-definition
+@(private)
+supports_inside :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (ok: bool) {
+	r := Reader{c, from, to}
+	name := next_solid(&r)
+	if name.kind != .Ident || next_solid(&r).kind != .Colon {
+		return supports_fits(c, from, to, depth)
+	}
+	if n := text_of(c, name.text); len(n) > 2 && n[:2] == "--" {
+		return true
+	}
+	property, short := property_find(text_of(c, name.text)) or_return
+	first, last := r.at, r.at
+	for {
+		t := next(&r)
+		if t.kind == .End || (t.kind == .Delim && t.char == '!') {
+			break
+		}
+		if t.kind == .Function && is_replaced(text_of(c, t.text)) {
+			return true
+		}
+		if t.kind != .Space {
+			last = r.at
+		}
+	}
+	for first < last && html.is_space(c.bytes[first]) {
+		first += 1
+	}
+	if first == last || (short == .None && property == of_other(.Mask)) {
+		return
+	}
+	sizes := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
+	decl_count, used := c.decl_count, c.used
+	c.passed_over = false
+	ok = value_read(c, property, short, first, last, &sizes) && !c.passed_over
+	c.decl_count, c.used = decl_count, used
+	return
+}
 // Whether a list of media queries fits this window. https://www.w3.org/TR/mediaqueries-4/#mq-list
 media_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	r := Reader{c, from, to}
@@ -207,11 +489,11 @@ feature_fits :: proc "contextless" (r: ^Reader) -> (fits, known: bool) {
 				return
 			}
 			context_ := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
-			value, percent, good := math_read(r, &context_, text_of(c, t.text))
-			if !good || percent != 0 {
+			sum := function_read(r, &context_, text_of(c, t.text), 0)
+			if !sum.ok || sum.percent != 0 {
 				return
 			}
-			tokens[count - 1] = {kind = .Dimension, number = value, text = {}}
+			tokens[count - 1] = {kind = .Dimension, number = sum.px, text = {}}
 		}
 	}
 	if count == 0 {
@@ -325,18 +607,27 @@ Decl :: struct {
 	word:      Word,
 	short:     Short,
 	important: bool,
+	computed:  bool, // from a calculation, so that it is cut to what the property can have
 	number:    f32,
 	color:     u32,
 	span:      Span,
 	more:      Span,
 }
 
-// https://www.w3.org/TR/css-syntax-3/#consume-declaration, up to the } of a rule or the end
+// https://www.w3.org/TR/css-syntax-3/#consume-declaration, up to the } of a rule or the end. What is no declaration can
+// be a rule in `rule`; the attribute of an element has none.
 @(private)
-declarations_read :: proc "contextless" (r: ^Reader) {
+declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 	c := r.c
 	for {
 		t := next_solid(r)
+		start := int(t.at)
+		if rule != nil && t.kind == .At {
+			part_close(c, rule)
+			at_rule_read(r, text_of(c, t.text), rule.number, rule.depth, rule)
+			rule.decl_from = c.decl_count
+			continue
+		}
 		#partial switch t.kind {
 		case .End: return
 		case .Semicolon: continue
@@ -346,8 +637,10 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 			}
 			continue
 		case .Open, .Function:
-			block_skip(r)
-			continue
+			if rule == nil || t.char != '[' {
+				block_skip(r)
+				continue
+			}
 		}
 		name := t.text
 		is_name := t.kind == .Ident
@@ -356,6 +649,11 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 		if is_name {
 			colon = next_solid(r)
 		}
+		if rule != nil && colon.kind != .Colon {
+			r.at = start
+			nested_read(r, rule)
+			continue
+		}
 		from := r.at
 		if colon.kind != .Colon {
 			is_name = false
@@ -363,7 +661,7 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 		}
 		// The value goes to the next ; or }
 		to := from
-		raw, important, bang, nested := false, false, false, false
+		raw, computed, important, bang, nested := false, false, false, false, false
 		loop: for {
 			t = next(r)
 			#partial switch t.kind {
@@ -377,13 +675,15 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 				nested |= t.char == '{'
 				block_skip(r)
 			case .Function:
-				raw |= is_late(text_of(c, t.text))
+				raw |= is_replaced(text_of(c, t.text))
+				computed |= math_is(text_of(c, t.text))
 				depth := 1
 				for depth > 0 {
 					inner := next(r)
 					#partial switch inner.kind {
 					case .Function:
-						raw |= is_late(text_of(c, inner.text))
+						raw |= is_replaced(text_of(c, inner.text))
+						computed |= math_is(text_of(c, inner.text))
 						depth += 1
 					case .Open: depth += 1
 					case .Close: depth -= 1
@@ -405,6 +705,11 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 			bang = false
 			to = r.at
 		}
+		if rule != nil && nested && !is_custom { // a:hover { }
+			r.at = start
+			nested_read(r, rule)
+			continue
+		}
 		if !is_name || (nested && !is_custom) {
 			continue
 		}
@@ -419,6 +724,14 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 			if !known || from >= to {
 				continue
 			}
+			if computed && !raw { // whether it is valid is known now, and what it comes to only with the element
+				sizes := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
+				raw = value_read(c, property, short, from, to, &sizes)
+				c.decl_count = first
+				if !raw {
+					continue
+				}
+			}
 			if raw {
 				decl_add(c, {kind = .Raw, property = property, short = short, span = span(from, to)})
 			} else if !value_read(c, property, short, from, to, nil) {
@@ -432,6 +745,13 @@ declarations_read :: proc "contextless" (r: ^Reader) {
 }
 
 @(private)
+nested_read :: proc "contextless" (r: ^Reader, rule: ^Rule) {
+	part_close(r.c, rule)
+	rule_read(r, rule.number, rule.depth + 1, rule)
+	rule.decl_from = r.c.decl_count
+}
+
+@(private)
 decl_add :: proc "contextless" (c: ^Sheets, d: Decl) {
 	if c.decl_count == len(c.decls) {
 		c.cut = true
@@ -441,8 +761,8 @@ decl_add :: proc "contextless" (c: ^Sheets, d: Decl) {
 	c.decl_count += 1
 }
 
-// Whether a function needs to know the element, or is easier to read then
+// Whether a function stands for a text that is put in its place
 @(private)
-is_late :: proc "contextless" (name: string) -> bool {
-	return html.same(name, "var") || html.same(name, "env") || math_is(name)
+is_replaced :: proc "contextless" (name: string) -> bool {
+	return html.same(name, "var") || html.same(name, "env")
 }
