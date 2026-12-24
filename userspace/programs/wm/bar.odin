@@ -65,6 +65,7 @@ Bar :: struct {
 	playing_count: int,
 	player:      u32, // its number
 	net, audio:  ipc.Name,
+	arcs:        int, // of the icon for the network; -1: it has a cable
 	time:        i64, // of the last full minute, or second if those are shown
 	recording:   bool,
 	replaying:   bool, // the last seconds are kept
@@ -168,6 +169,7 @@ bar_read :: proc "contextless" (workspace, monitor: int) -> Bar {
 		net       = ipc.g_start.net_status,
 		audio     = ipc.g_start.audio_status,
 		time      = second if g_settings.seconds else second - second % 60,
+		arcs      = wifi_arcs(),
 		quiet     = g_quiet,
 		unread    = g_told_unread,
 	}
@@ -351,7 +353,12 @@ tray_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	}
 	at := place(s, &r, .Net)
 	is_online := ipc.name_text(&b.net) != ""
-	icon := icon_next(c, &at, .Wired, theme.FG_HI if is_online else theme.MUTED)
+	icon := [2]int{at.x, at.y + (at.h - size) / 2}
+	if b.arcs < 0 {
+		icon_draw(c.surface, .Wired, icon.x, icon.y, size, theme.FG_HI if is_online else theme.MUTED)
+	} else {
+		wifi_icon_draw(c.surface, icon.x, icon.y, size, b.arcs, theme.FG_HI if is_online else theme.MUTED, theme.MUTED)
+	}
 	if !is_online {
 		icon_strike(c.surface, icon.x, icon.y, size, theme.MUTED)
 	}
@@ -427,7 +434,12 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 	case .Tabs:    workspace_switch(tab)
 	case .Load:    app_open(.Monitor)
 	case .Playing: window_go(g_strips[g_monitor].shown.player)
-	case .Net:     app_open(.Settings)
+	case .Net:
+		if g_air.info.state == .None {
+			app_open(.Settings)
+		} else {
+			wifi_show()
+		}
 	case .Record:
 		if g_capture.shared != nil {
 			window_go(g_capture.shared.window)

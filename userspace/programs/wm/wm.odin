@@ -84,6 +84,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		g_toast_next_us = toasts_look(now)
+		wifi_look(now)
 		pointer_look()
 		bars_look()
 		screen_show()
@@ -107,6 +108,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_settings_wish && g_settings_file.channel != nil && g_settings_step == .Idle {
 			until = min(until, g_settings_next_us)
+		}
+		if g_menu == .Wifi {
+			until = min(until, g_air.next_us)
 		}
 		ipc.wake_wait(until)
 	}
@@ -134,6 +138,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 			g_pixels, g_pixels_most = ([^]u32)(at), int(m.pages) * sys.PAGE_BYTES / size_of(u32)
 		case .Window:     window_add(m)
 		case .Files:      settings_open(m)
+		case .Net:        wifi_connect(m)
 		case .Audio:
 			g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Wallpaper:  wallpaper_coming(m)

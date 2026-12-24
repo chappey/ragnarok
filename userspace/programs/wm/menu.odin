@@ -15,6 +15,7 @@ Menu :: enum {
 	Clipboard,
 	Notes,
 	Keybinds,
+	Wifi, // see wifi_draw
 }
 
 MENU_COLUMNS :: 64
@@ -87,6 +88,7 @@ menu_rows :: proc "contextless" () -> int {
 	case .Clipboard: return g_clip_count
 	case .Notes:     return g_told_count
 	case .Keybinds:  return len(g_keybinds)
+	case .Wifi:      return int(g_air.info.count)
 	}
 	return 0
 }
@@ -106,6 +108,12 @@ menu_show :: proc "contextless" (menu: Menu) {
 		ipc.buffer_fit(&g_menu_buffer, menu_width() * h)
 		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), room.y, menu_width(), h}
 	}
+	if menu == .Wifi { // where the icon is
+		h = min(menu_height(WIFI_ROWS + 4), room.h)
+		ipc.buffer_fit(&g_menu_buffer, menu_width() * h)
+		y := room.y + room.h - h if g_settings.bar_bottom else room.y
+		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), y, menu_width(), h}
+	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	menu_draw()
 }
@@ -119,6 +127,10 @@ menu_close :: proc "contextless" () {
 }
 
 menu_key :: proc "contextless" (key: keys.Key) {
+	if g_menu == .Wifi {
+		wifi_key(key)
+		return
+	}
 	if g_menu == .Switch {
 		switch key {
 		case keys.ESCAPE, keys.ALT | keys.ESCAPE: menu_close()
@@ -186,13 +198,17 @@ menu_draw :: proc "contextless" () -> bool {
 	if g_menu == .Switch {
 		return switcher_draw()
 	}
+	if g_menu == .Wifi {
+		wifi_draw()
+		return false
+	}
 	c := &g_menu_ui
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
 	defer ui.end(c)
 	area := c.surface.clip
 	card_draw(c.surface, area)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds"}
+	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = ""}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
@@ -218,7 +234,7 @@ menu_draw :: proc "contextless" () -> bool {
 		text: string
 		told: ui.Phrase
 		switch g_menu {
-		case .None, .Switch:
+		case .None, .Switch, .Wifi:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)

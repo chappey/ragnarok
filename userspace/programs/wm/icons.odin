@@ -20,6 +20,11 @@ Icon :: enum {
 	Note_Heads,
 	Slash,
 	Disc,
+	Air_Dot,
+	Air_Low,
+	Air_Middle,
+	Air_High,
+	Lock,
 }
 
 // As the attribute `d` of a path. https://www.w3.org/TR/SVG2/paths.html#PathData
@@ -38,6 +43,11 @@ g_shapes := [Icon]string {
 	.Note_Heads = "M6.3 12a2.1 1.8 0 1 1-4.2 0a2.1 1.8 0 1 1 4.2 0z M13.8 10.3a2.1 1.8 0 1 1-4.2 0a2.1 1.8 0 1 1 4.2 0z",
 	.Slash      = "M2 14l12-12",
 	.Disc       = "M16 8a8 8 0 1 1-16 0a8 8 0 1 1 16 0z",
+	.Air_Dot    = "M9.2 12.8a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z",
+	.Air_Low    = "M5.7 10.7a3.2 3.2 0 0 1 4.6 0",
+	.Air_Middle = "M3.6 8.4a6.2 6.2 0 0 1 8.8 0",
+	.Air_High   = "M1.5 6.1a9.2 9.2 0 0 1 13 0",
+	.Lock       = "M3.5 7.5h9v6.5h-9z M5.3 7.5v-2a2.7 2.7 0 0 1 5.4 0v2",
 }
 
 ICON_MOST  :: 96 // pixels: the bar is no higher
