@@ -3,6 +3,7 @@ package net
 import "base:intrinsics"
 import "lib:brotli"
 import "lib:fmt"
+import "lib:h2"
 import "lib:inflate"
 import "lib:ipc"
 import "lib:sys"
@@ -10,8 +11,9 @@ import "lib:url"
 
 /*
 HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used
-again if it can be: keep.odin. Left out: pipelining (9.3.2), what trailers say (7.1.2), all codings but chunked, gzip and
-Brotli, and proxies. Cookies and what was asked before are the client's business. Services 4.13
+again if it can be: keep.odin. A server that has HTTP/2 is asked with that: session.odin. Left out: pipelining (9.3.2),
+what trailers say (7.1.2), all codings but chunked, gzip and Brotli, and proxies. Cookies and what was asked before are
+the client's business. Services 4.13
 https://www.rfc-editor.org/rfc/rfc9112.html
 */
 
@@ -43,6 +45,8 @@ Response :: struct {
 	c:           ^Connection,
 	server:      Server,
 	secure:      bool,
+	session:     ^Session, // of HTTP/2, and what is ours of it; nil with HTTP/1.1
+	stream:      ^h2.Stream,
 	heard:       bool, // the server has said something
 	stays:       bool, // the connection is for another request once all of this response is read
 	read:        bool, // which it is
@@ -230,17 +234,39 @@ fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (pr
 	if len(from.host) > NAME_BYTES_MOST {
 		return "That is not the name of a host", "", 0
 	}
-	r.secure = from.secure
+	r.secure, r.session, r.stream = from.secure, nil, nil
 	server_set(&r.server, from.host, from.port, from.secure)
 	g_kept.requests += 1
 	twice := g_job.request.method == .Get || g_job.request.method == .Head
-	r.c = idle_take(&r.server, &g_job.tls.live) if twice else nil
+	for try in 1 ..= SESSION_TRIES {
+		s := session_find(&r.server, twice)
+		if s == nil {
+			if problem, leads, status, s = connection_use(r, from, address, notes, twice); s == nil {
+				return
+			}
+		}
+		again: bool
+		problem, leads, status, again = session_exchange(s, r, from, address, notes, twice)
+		if !again || try == SESSION_TRIES {
+			return
+		}
+	}
+	return
+}
+
+// Asks with HTTP/1.1, or makes a connection that turns out to be for HTTP/2, over which nothing was asked yet.
+connection_use :: proc "contextless" (r: ^Response, from: url.Url, address: string, notes, twice: bool) -> (problem, leads: string, status: u64, session: ^Session) {
+	r.c = idle_take(&r.server, &g_tls.live) if twice else nil
 	if r.c != nil {
 		tls_again(r.c, &r.server)
 		problem, leads, status = exchange(r, from, address, notes)
 		if problem == "" || r.heard || g_job.dropped || client_is_gone() {
 			return
 		}
+	}
+	row := session_claim(&r.server)
+	defer if session == nil {
+		session_release(row)
 	}
 	for tickets in ([2]bool{true, false}) {
 		if r.c, problem = host_connect(from.host, from.port); problem != "" {
@@ -250,15 +276,25 @@ fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (pr
 		if !from.secure {
 			break
 		}
-		if problem = tls_open(r.c, &r.server, ipc.now_unix(), tickets); problem == "" {
+		if problem = tls_open(r.c, &r.server, ipc.now_unix(), tickets, row != nil); problem == "" {
 			break
 		}
 		tcp_close(r.c)
-		if !g_job.tls.offered || client_is_gone() {
+		if !g_tls.offered || client_is_gone() {
 			return
 		}
 	}
-	return exchange(r, from, address, notes)
+	if row != nil {
+		if g_tls.multiplexed {
+			session_begin(row, r.c)
+			return "", "", 0, row
+		}
+		plain_add(&r.server)
+		session_release(row)
+		row = nil // from now on another job can have it
+	}
+	problem, leads, status = exchange(r, from, address, notes)
+	return
 }
 
 // One request and its response, over a connection that is then closed or kept.
@@ -268,7 +304,7 @@ exchange :: proc "contextless" (r: ^Response, to: url.Url, address: string, note
 	defer {
 		quiet := r.at == r.count && (tls_is_quiet() if r.secure else r.c.in_count == 0)
 		if r.read && r.stays && quiet && r.c.state == .Open && !r.c.peer_finished {
-			idle_put(r.c, &r.server, &g_job.tls.live)
+			idle_put(r.c, &r.server, &g_tls.live)
 		} else {
 			if r.secure {
 				tls_close()
@@ -287,49 +323,62 @@ exchange :: proc "contextless" (r: ^Response, to: url.Url, address: string, note
 request_send :: proc "contextless" (r: ^Response, to: url.Url) {
 	@(static, rodata) METHODS := [ipc.Http_Method]string{.Get = "GET ", .Head = "HEAD ", .Post = "POST ", .Put = "PUT "}
 	#assert(ipc.NET_HEAD_BYTES_MOST + 2 * url.BYTES_MOST + 512 < size_of(Response{}.out))
-	q := &g_job.request
 	count := 0
-	add :: proc "contextless" (r: ^Response, count: ^int, text: string) {
-		count^ += copy(r.out[count^:], text)
+	for part in ([?]string{METHODS[g_job.request.method], "/" if to.path == "" || to.path[0] != '/' else "", to.path, " HTTP/1.1\r\nHost: "}) {
+		out_put(r, &count, part)
 	}
-	// https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2: the host with its port, unless that is the usual one
+	authority_put(r, &count, to)
+	out_put(r, &count, "\r\n")
+	fields_put(r, &count)
+	out_put(r, &count, "\r\n")
+	write(r, string(r.out[:count]), false)
+}
+
+out_put :: proc "contextless" (r: ^Response, count: ^int, text: string) {
+	count^ += copy(r.out[count^:], text)
+}
+
+// The host with its port, unless that is the usual one. https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2
+authority_put :: proc "contextless" (r: ^Response, count: ^int, to: url.Url) {
 	bracket := find(to.host, ':') >= 0
-	request := [?]string {
-		METHODS[q.method], "/" if to.path == "" || to.path[0] != '/' else "", to.path, " HTTP/1.1\r\nHost: ",
-		"[" if bracket else "", to.host, "]" if bracket else "",
-	}
-	for part in request {
-		add(r, &count, part)
+	for part in ([?]string{"[" if bracket else "", to.host, "]" if bracket else ""}) {
+		out_put(r, count, part)
 	}
 	number: [40]u8
 	if to.port != (443 if to.secure else 80) {
-		add(r, &count, fmt.bprintf(number[:], ":%i", to.port))
+		out_put(r, count, fmt.bprintf(number[:], ":%i", to.port))
 	}
+}
+
+// What the client wants to say, and what it has left to us
+fields_put :: proc "contextless" (r: ^Response, count: ^int) {
+	q := &g_job.request
 	fields := string(q.fields[:q.field_count])
-	add(r, &count, "\r\n")
-	add(r, &count, fields)
+	out_put(r, count, fields)
 	at := 0
 	if _, named := ipc.http_field(fields, "User-Agent", &at); !named {
-		add(r, &count, "User-Agent: wget\r\n")
+		out_put(r, count, "User-Agent: wget\r\n")
 	}
 	at = 0
 	if _, wished := ipc.http_field(fields, "Accept", &at); !wished {
-		add(r, &count, "Accept: */*\r\n")
+		out_put(r, count, "Accept: */*\r\n")
 	}
+	number: [40]u8
 	if q.method == .Post || q.method == .Put { // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
-		add(r, &count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
+		out_put(r, count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
-	add(r, &count, "Accept-Encoding: gzip, br\r\n\r\n")
-	write(r, string(r.out[:count]))
+	out_put(r, count, "Accept-Encoding: gzip, br\r\n")
 }
 
 // Sends the body, for all of which the client has to be asked if it is long.
 body_send :: proc "contextless" (r: ^Response) -> string {
 	q := &g_job.request
-	left := q.body_bytes
-	write(r, string(q.part[:q.part_count]))
-	left -= u64(q.part_count)
-	for left > 0 && r.c.state == .Open && r.c.in_count == 0 { // a server that answers now has had enough
+	left := q.body_bytes - u64(q.part_count)
+	if q.body_bytes > 0 {
+		write(r, string(q.part[:q.part_count]), left == 0)
+	}
+	// A server that answers now has had enough.
+	for left > 0 && (stream_wants_more(r) if r.stream != nil else r.c.state == .Open && r.c.in_count == 0) {
 		q.sent_more = true
 		if !chunk_send(.Want) {
 			return ""
@@ -340,16 +389,19 @@ body_send :: proc "contextless" (r: ^Response) -> string {
 			return "The body has another length than was said"
 		}
 		q.part_count = copy(q.part[:], channel.data[:count])
-		write(r, string(q.part[:q.part_count]))
 		left -= u64(count)
+		write(r, string(q.part[:q.part_count]), left == 0)
 	}
 	r.stays = left == 0
 	return ""
 }
 
-write :: proc "contextless" (r: ^Response, text: string) {
+// last if nothing of the request comes behind it, which only HTTP/2 has to know.
+write :: proc "contextless" (r: ^Response, text: string, last: bool) {
 	// A broken connection shows when we read.
-	if r.secure {
+	if r.stream != nil {
+		stream_body_send(r, transmute([]u8)text, last)
+	} else if r.secure {
 		tls_write(transmute([]u8)text)
 	} else {
 		tcp_write(r.c, transmute([]u8)text)
@@ -358,7 +410,10 @@ write :: proc "contextless" (r: ^Response, text: string) {
 
 // Why there was nothing more to read; empty if the server was done.
 ended_why :: proc "contextless" (r: ^Response) -> string {
-	return g_job.tls.problem if r.secure else r.c.problem
+	if r.stream != nil {
+		return stream_why(r)
+	}
+	return g_tls.problem if r.secure else r.c.problem
 }
 
 // False at the end of what the server sends.
@@ -415,7 +470,11 @@ Head :: struct {
 
 response_read :: proc "contextless" (r: ^Response, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	head: Head
-	head, problem = head_read(r)
+	if r.stream != nil {
+		head, problem = stream_head_read(r)
+	} else {
+		head, problem = head_read(r)
+	}
 	status = head.status
 	if problem != "" {
 		return
@@ -593,7 +652,7 @@ body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 // Reads what may still come behind the page: the end of the chunks, or of what a decoder had no use for.
 body_finish :: proc "contextless" (r: ^Response) {
 	b := &g_job.body
-	if !r.stays || b.to_end {
+	if !r.stays || b.to_end || r.stream != nil { // a stream just ends, and the others go on
 		return
 	}
 	g_job.patience = SKIP_US
@@ -608,6 +667,8 @@ body_finish :: proc "contextless" (r: ^Response) {
 body_skip :: proc "contextless" (r: ^Response, head: ^Head) {
 	if g_job.request.method == .Head {
 		r.read = true
+	} else if r.stream != nil {
+		return
 	} else if head.chunked || head.length >= 0 && head.length <= SKIP_BYTES_MOST {
 		g_job.body = {chunked = head.chunked, room = SKIP_BYTES_MOST, left = 0 if head.chunked else head.length}
 		body_finish(r)
@@ -671,6 +732,9 @@ ring_free :: proc "contextless" (ring: []u8) {
 // The next part of the page as it comes in, which stays until the next call. Empty at its end.
 body_next :: proc "contextless" (_: rawptr = nil) -> []u8 {
 	r, b := &g_job.response, &g_job.body
+	if r.stream != nil {
+		return stream_next(r)
+	}
 	if !b.ended && b.left == 0 {
 		b.problem = body_chunk_begin(r) if b.chunked else TOO_LARGE if b.to_end else ""
 		b.ended = b.problem != "" || b.left == 0

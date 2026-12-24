@@ -2,6 +2,7 @@ package net
 
 import "base:intrinsics"
 import "lib:brotli"
+import "lib:h2"
 import "lib:inflate"
 import "lib:ipc"
 import "lib:sys"
@@ -37,10 +38,12 @@ Job :: struct {
 	ring:       [brotli.RING_LEAST]u8, // for it, as long as that is enough
 	more:       []u8, // and then this
 	tls:        Tls,
+	ring_h2:    [h2.WINDOW_BYTES]u8, // what has come for its stream: session.odin
 }
 
 g_jobs: [JOBS]^Job // nil: not needed so far
 g_job: ^Job // the one that runs
+g_tls: ^Tls // that of the job, or of the session whose connection is looked at
 g_sp: u64 // of the loop that runs them
 g_again: bool // something changed that a job may be waiting for
 
@@ -113,9 +116,9 @@ jobs_run :: proc "contextless" () -> (due: u64) {
 		if j == nil || j.sp == 0 {
 			continue
 		}
-		g_job = j
+		g_job, g_tls = j, &j.tls
 		sys.stack_switch(&g_sp, j.sp)
-		g_job = nil
+		g_job, g_tls = nil, nil
 		if j.sp != 0 {
 			due = sooner(due, j.until)
 		}

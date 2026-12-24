@@ -61,7 +61,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		first = (first + 1) % len(g_clients)
-		due := sync_tick()
+		due := sooner(sync_tick(), sessions_run())
 		due = sooner(due, jobs_run())
 		due = sooner(sooner(due, wifi_tick()), sooner(tcp_tick(), idle_tick()))
 		if g_up {
@@ -359,7 +359,9 @@ status :: proc "contextless" () {
 		put_number(g_kept.connections)
 		put(" connections, ")
 		put_number(g_kept.tickets)
-		put(" of them with a ticket")
+		put(" of them with a ticket, ")
+		put_number(g_kept.shared)
+		put(" requests over HTTP/2")
 	}
 	put("\n  frames ")
 	put_number(g_received_read)

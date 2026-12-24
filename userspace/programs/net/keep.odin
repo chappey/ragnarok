@@ -49,6 +49,7 @@ g_idle: [IDLE_MOST]Idle
 g_tickets: [TICKETS_MOST]Ticket
 g_kept: struct { // for `net`
 	requests, connections, tickets: u64,
+	shared: u64, // requests over HTTP/2
 }
 
 server_set :: proc "contextless" (s: ^Server, host: string, port: u16, secure: bool) {
@@ -183,7 +184,7 @@ ticket_take :: proc "contextless" (server: ^Server, into: ^Ticket) -> bool {
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.1. False if it makes no sense.
 ticket_in :: proc "contextless" (message: []u8) -> bool {
-	t := &g_job.tls
+	t := g_tls
 	body := Reader{data = message}
 	lifetime, add := u64(take_number(&body, 4)), u32(take_number(&body, 4))
 	nonce, ticket := take_sized(&body, 1), take_sized(&body, 2)

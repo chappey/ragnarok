@@ -93,7 +93,7 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 		}
 	}
 	if c == nil {
-		if !idle_yield() {
+		if !idle_yield() && !session_yield() {
 			return nil, "Too many connections"
 		}
 		return connection_new()
@@ -212,6 +212,9 @@ tcp_queue :: proc "contextless" (c: ^Connection, data: []u8) -> (taken: int) {
 
 // Waits for data, and returns how much there was: 0 when there will be no more. Then state says why.
 tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
+	if c.in_count > 0 { // sessions_run gets no further, as there is no job that could wait
+		return tcp_take(c, into)
+	}
 	end := now() + (g_job.patience if g_job.patience > 0 else SILENCE_US)
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
 		if gone := client_is_gone(); gone || now() >= end {
