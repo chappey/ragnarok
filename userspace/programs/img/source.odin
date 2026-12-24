@@ -29,6 +29,16 @@ pad_source :: proc "contextless" (y: int, into: []u32) {
 	}
 }
 
+// What the picture has of transparency stays as it is, unlike in pad with a color.
+border_source :: proc "contextless" (y: int, into: []u32) {
+	for &pixel in into {
+		pixel = g_pad.ground
+	}
+	if row := y - g_pad.y; row >= 0 && row < g_shape.height {
+		shape_source(row, into[g_pad.x:][:g_shape.width])
+	}
+}
+
 g_overlay_at: [2]int // of the top one, in the other
 
 overlay_source :: proc "contextless" (y: int, into: []u32) {
@@ -60,6 +70,13 @@ adjust_source :: proc "contextless" (y: int, into: []u32) {
 		}
 		l := &g_adjust.levels
 		pixel = pixel & 0xFF000000 | u32(l[r]) << 16 | u32(l[g]) << 8 | u32(l[b])
+	}
+}
+
+invert_source :: proc "contextless" (y: int, into: []u32) {
+	shape_source(y, into)
+	for &pixel in into {
+		pixel ~= 0xFFFFFF
 	}
 }
 

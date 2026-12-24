@@ -920,13 +920,16 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 52 Changing pictures: `userspace/programs/img`
 
-- **52.1 One step for each start:** `img <verb> <in> ... -o <out>`: `info`, `crop`, `resize`, `rotate`, `flip`, `pad`, `overlay`, `annotate`, `adjust`, and `convert`. The ending of the new name says if it is a PNG or a JPEG (`--quality`, 85 unless given). It is a program of its own (22.10), so that `tools` does not carry the decoders.
+- **52.1 One step for each start:** `img <verb> <in> ... -o <out>`: `info`, `crop`, `resize`, `rotate`, `flip`, `pad`, `border`, `overlay`, `montage`, `annotate`, `adjust`, `blur`, `sharpen`, `invert`, and `convert`. `<in>` can be all that `lib:image` reads, or an SVG (52.10). The ending of the new name says if it is a PNG or a JPEG (`--quality`, 85 unless given). It is a program of its own (22.10), so that `tools` does not carry the decoders.
 - **52.2 Whole or not at all:** The new file takes its place once it is complete (3.3), so `<out>` may be `<in>`. A damaged picture is refused, as nobody would see the damage in what comes out; `info` tells what is wrong and ends with code 1.
-- **52.3 Memory:** The picture is loaded whole, and what comes out is made a row at a time. So a step on the largest picture (17.7) needs little more than showing it. Only `overlay` holds two, and ends if they do not fit together.
+- **52.3 Memory:** The picture is loaded whole, and what comes out is made a row at a time. So a step on the largest picture (17.7) needs little more than showing it. Only `overlay` holds two, and ends if they do not fit together. `montage` holds what it makes and one of its pictures at a time.
 - **52.4 Sizes:** A side that shrinks takes the mean of what each new pixel covers, one that grows goes in a straight line between the middles of two pixels. Both in sRGB numbers, as most programs do. `--fit` keeps the proportions inside the given size.
 - **52.5 Transparency** stays in a PNG, and counts in `resize` and `overlay`. A JPEG has none, so white is put behind it.
 - **52.6 Numbers below zero** look like options: `img overlay a.png b.png -o c.png -- -20 -10`.
 - **52.7 Left out:** Several steps at once (each writes a file for the next), turning by other angles, reading from a pipe, and copying JPEG blocks without decoding them, so each step on a JPEG loses a little.
+- **52.8 `blur`** weighs the pixels around each one by a bell curve, first along the rows and then down the columns, which is the same as both at once and far less work. `--radius` is 4 unless given, and at most 100. Colors count by their opacity, so nothing bleeds out of transparent places. Only the rows that the radius reaches are kept. **`sharpen`** adds what a blur of radius 3 takes away. **`invert`** turns the colors around and leaves the transparency. **`border`** `<px> <color>` puts a frame around the picture.
+- **52.9 `montage`:** `img montage <files...> --cols <n> [--gap 8] -o <out>` puts up to 15 pictures into one, in rows, so that somebody can look at all of them at once. A column is as wide as its widest picture and a row as high as its highest, on white. If the whole would have more than 8 million pixels, or fewer if a large picture needs the room, all get smaller by the same part.
+- **52.10 SVG:** `lib:svg` (69) draws it once, at the size it asks for or that `--width` and `--height` of `convert` say; one of them alone keeps the proportions. At most 16 million pixels. The other kinds of pictures refuse these options and point to `resize`.
 
 ## 53 Changing videos: `userspace/programs/vid`
 

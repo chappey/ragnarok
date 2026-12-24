@@ -1,8 +1,10 @@
 /*
-Looks at PNG and JPEG pictures and changes them, one step for each start. Services 52
+Looks at pictures and changes them, one step for each start. Services 52
 
   img.odin     the verbs
   source.odin  the rows that each of them makes
+  blur.odin    rows that are made of many
+  montage.odin many pictures in one
 
 A picture is loaded whole. What comes out is made row by row and written as it is made, so that the largest one
 needs no second place in memory. The new file only takes its place once it is complete.
@@ -10,9 +12,11 @@ needs no second place in memory. The new file only takes its place once it is co
 package img
 
 import "lib:fmt"
+import "lib:font"
 import "lib:image"
 import "lib:ini"
 import "lib:ipc"
+import "lib:svg"
 import "lib:tool"
 
 QUALITY    :: 85 // our choice, of a JPEG
@@ -38,15 +42,31 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case "overlay":  overlay()
 	case "annotate": annotate()
 	case "adjust":   adjust()
-	case "convert":
+	case "convert":  convert()
+	case "blur":     blur()
+	case "sharpen":  sharpen()
+	case "invert":
 		picture_open()
-		save(g_shape.width, g_shape.height, shape_source)
+		save(g_shape.width, g_shape.height, invert_source)
+	case "border":   border()
+	case "montage":  montage()
 	}
 	tool.finish()
 }
 
 info :: proc "contextless" () {
 	word := g_words[0]
+	if d := drawing_open(word); d != nil {
+		size := drawing_size(d)
+		tool.put("format  svg\nwidth   ")
+		tool.put_number(u64(size.x))
+		tool.put("\nheight  ")
+		tool.put_number(u64(size.y))
+		tool.put("\nbytes   ")
+		tool.put_number(word.files.channel.size)
+		tool.put("\n")
+		return
+	}
 	picture, error := image.load(word.files, 0)
 	if picture.pixels == nil {
 		tool.fail(word.text, ": ", image.load_error_text(error))
@@ -75,6 +95,32 @@ info :: proc "contextless" () {
 		tool.put("\n")
 		tool.finish(code = 1)
 	}
+}
+
+convert :: proc "contextless" () {
+	size: [2]int
+	for name, i in ([2]string{"width", "height"}) {
+		if value, given := tool.option(name); given {
+			size[i] = option_number(name, value.text, 1, image.SIDE_MOST)
+		}
+	}
+	d := drawing_open(g_words[0])
+	if d == nil {
+		if size != {} {
+			tool.fail("only a drawing (SVG) has no size of its own. For a picture there is: img resize")
+		}
+		picture_open()
+	} else {
+		own := drawing_size(d)
+		switch { // one side alone keeps the proportions
+		case size == {}:   size = own
+		case size.x == 0:  size.x = clamp((own.x * size.y + own.y / 2) / own.y, 1, image.SIDE_MOST)
+		case size.y == 0:  size.y = clamp((own.y * size.x + own.x / 2) / own.x, 1, image.SIDE_MOST)
+		}
+		g_picture = drawing_draw(d, g_words[0].text, size)
+		g_shape = image.shape_whole(&g_picture)
+	}
+	save(g_shape.width, g_shape.height, shape_source)
 }
 
 crop :: proc "contextless" () {
@@ -146,6 +192,22 @@ pad :: proc "contextless" () {
 	}
 	size_check(width, height)
 	save(width, height, pad_source)
+}
+
+border :: proc "contextless" () {
+	thick := number(1)
+	if thick < 1 || thick > image.SIDE_MOST / 2 {
+		tool.fail("a border has 1 to 8192 pixels")
+	}
+	g_pad.ground = 0xFF000000 | color(g_words[2].text)
+	picture_open()
+	width, height := g_shape.width + 2 * thick, g_shape.height + 2 * thick
+	if width > image.SIDE_MOST || height > image.SIDE_MOST {
+		tool.fail("a side has 1 to 16384 pixels")
+	}
+	size_check(width, height)
+	g_pad.x, g_pad.y = thick, thick
+	save(width, height, border_source)
 }
 
 overlay :: proc "contextless" () {
@@ -267,6 +329,9 @@ picture_open :: proc "contextless" () {
 
 // Nothing is made of a damaged picture, as nobody would see it in what comes out.
 load :: proc "contextless" (word: tool.Word) -> image.Picture {
+	if d := drawing_open(word); d != nil {
+		return drawing_draw(d, word.text, drawing_size(d))
+	}
 	picture, error := image.load(word.files, 0, alpha = true)
 	if error != nil {
 		tool.fail(word.text, ": ", image.load_error_text(error))
@@ -274,6 +339,50 @@ load :: proc "contextless" (word: tool.Word) -> image.Picture {
 	if picture.blended {
 		tool.fail(word.text, ": the picture is too large to keep its transparency")
 	}
+	return picture
+}
+
+DRAWING_PIXELS :: 16_000_000 // our choice: 64 MiB, beside which there is room for all that drawing takes
+
+// Nil if it is no drawing, but maybe a picture.
+drawing_open :: proc "contextless" (word: tool.Word) -> ^svg.Drawing {
+	d, wrong, disk := svg.file_open(word.files)
+	if disk != .None {
+		tool.fail(word.text, ": ", ipc.fs_error_text(disk))
+	}
+	if d == nil && wrong != .Not_Svg && wrong != .None {
+		tool.fail(word.text, ": ", svg.error_text(wrong))
+	}
+	return d
+}
+
+// In whole pixels, as it says itself.
+drawing_size :: proc "contextless" (d: ^svg.Drawing) -> [2]int {
+	return {int(clamp(d.width, 1, f64(image.SIDE_MOST)) + 0.5), int(clamp(d.height, 1, f64(image.SIDE_MOST)) + 0.5)}
+}
+
+drawing_draw :: proc "contextless" (d: ^svg.Drawing, name: string, size: [2]int) -> image.Picture {
+	if size.x * size.y > DRAWING_PIXELS {
+		tool.fail(name, ": a drawing becomes a picture of at most 16 million pixels")
+	}
+	if fmt.find_fold(d.text, "<text") >= 0 {
+		@(static) fonts: [svg.Family]font.Font
+		@(static, rodata) FONTS := [svg.Family]ipc.Font_Name{.Sans = .Sans, .Serif = .Serif, .Mono = .Mono}
+		for which, family in FONTS {
+			if fonts[family].glyphs == 0 {
+				ok: bool
+				if fonts[family], ok = font.open(ipc.font_request(which)); !ok {
+					tool.fail("the fonts for the text in it cannot be read")
+				}
+			}
+			d.fonts[family] = &fonts[family]
+		}
+	}
+	picture, error := svg.picture(d, size.x, size.y)
+	if error != .None {
+		tool.fail(name, ": ", svg.error_text(error))
+	}
+	svg.file_drop(d)
 	return picture
 }
 

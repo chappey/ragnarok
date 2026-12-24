@@ -303,7 +303,7 @@ tools := [Id]Tool {
 	},
 	.Img = {
 		name    = "img",
-		about   = "look at PNG and JPEG pictures, and change them",
+		about   = "look at pictures of all kinds, and change them",
 		program = "img",
 		kind    = .Stream,
 		grants  = {.Read, .Write},
@@ -347,7 +347,27 @@ tools := [Id]Tool {
 				args  = {{name = "in", type = .Path, given = true}},
 				flags = {{name = "brightness", about = "-100 to 100", value = "percent", type = .Number}, {name = "contrast", about = "-100 to 100", value = "percent", type = .Number}, {name = "gray", about = "no colors"}, IMG_QUALITY, IMG_OUT},
 			},
-			{name = "convert", about = "of the kind that the new name says", args = {{name = "in", type = .Path, given = true}}, flags = {IMG_QUALITY, IMG_OUT}},
+			{
+				name  = "convert",
+				about = "of the kind that the new name says",
+				args  = {{name = "in", type = .Path, given = true}},
+				flags = {{name = "width", about = "of an SVG", value = "pixels", type = .Number}, {name = "height", about = "of an SVG", value = "pixels", type = .Number}, IMG_QUALITY, IMG_OUT},
+			},
+			{name = "blur", about = "softer", args = {{name = "in", type = .Path, given = true}}, flags = {{name = "radius", about = "how far, 4 if not given", value = "pixels", type = .Number}, IMG_QUALITY, IMG_OUT}},
+			{name = "sharpen", about = "with harder edges", args = {{name = "in", type = .Path, given = true}}, flags = {IMG_QUALITY, IMG_OUT}},
+			{name = "invert", about = "each color as its opposite", args = {{name = "in", type = .Path, given = true}}, flags = {IMG_QUALITY, IMG_OUT}},
+			{
+				name  = "border",
+				about = "a line around it, which makes it larger",
+				args  = {{name = "in", type = .Path, given = true}, {name = "pixels", type = .Number}, {name = "color", type = .Text}},
+				flags = {IMG_QUALITY, IMG_OUT},
+			},
+			{
+				name  = "montage",
+				about = "many in one, in rows",
+				args  = {{name = "in", type = .Path, count = .Some, given = true}},
+				flags = {{name = "cols", about = "how many side by side", value = "number", type = .Number, needed = true}, {name = "gap", about = "between them", value = "pixels", type = .Number}, IMG_QUALITY, IMG_OUT},
+			},
 		},
 	},
 	.Vid = {
