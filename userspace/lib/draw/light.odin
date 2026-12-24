@@ -33,31 +33,46 @@ g_light := [256]u16{
 	63795, 64372, 64952, 65535,
 }
 
+// From light back to the nearest number. The curve is so steep that no 16 lights in a row have more than two numbers, so a
+// table says the lower one of them, and one comparison the rest.
 @(private)
-number_of :: proc "contextless" (light: u32) -> u32 {
-	low, high := u32(0), u32(255) // the first number with as much light
-	for low < high {
-		middle := (low + high) / 2
-		if u32(g_light[middle]) < light {
-			low = middle + 1
-		} else {
-			high = middle
+g_numbers: struct {
+	of:   [1 << 12]u8, // by the light without its last 4 bits: the number of the first of them
+	next: [256]u32, // for each number: the light from which on it is the one after it. The last is never 0 once it is made
+}
+
+@(private)
+numbers_make :: proc "contextless" () {
+	for i in 0 ..< 255 {
+		g_numbers.next[i] = (u32(g_light[i]) + u32(g_light[i + 1]) + 1) / 2
+	}
+	g_numbers.next[255] = 1 << 16
+	number := 0
+	for &of, i in g_numbers.of {
+		for u32(i) << 4 >= g_numbers.next[number] {
+			number += 1
 		}
+		of = u8(number)
 	}
-	if low > 0 && light - u32(g_light[low - 1]) < u32(g_light[low]) - light {
-		low -= 1
-	}
-	return low
+}
+
+@(private)
+light_mix :: #force_inline proc "contextless" (a, b, part: u32) -> u32 {
+	light := (u32(g_light[a & 0xFF]) * (255 - part) + u32(g_light[b & 0xFF]) * part + 127) / 255
+	number := u32(g_numbers.of[light >> 4])
+	return number + (1 if light >= g_numbers.next[number] else 0)
 }
 
 // `part` of 255 of `b` over `a`.
-blend :: proc "contextless" (a, b, part: u32) -> (mixed: u32) {
+blend :: proc "contextless" (a, b, part: u32) -> u32 {
 	if part == 0 || part >= 255 {
 		return b if part != 0 else a
 	}
-	for shift := u32(0); shift < 24; shift += 8 {
-		light := u32(g_light[a >> shift & 0xFF]) * (255 - part) + u32(g_light[b >> shift & 0xFF]) * part
-		mixed |= number_of((light + 127) / 255) << shift
+	if (a ~ b) & 0xFFFFFF == 0 {
+		return a & 0xFFFFFF
 	}
-	return
+	if g_numbers.next[255] == 0 {
+		numbers_make()
+	}
+	return light_mix(a, b, part) | light_mix(a >> 8, b >> 8, part) << 8 | light_mix(a >> 16, b >> 16, part) << 16
 }
