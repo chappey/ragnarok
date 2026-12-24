@@ -27,6 +27,13 @@ Settings :: struct {
 	capture:         Capture,
 	bookmarks_bar:   bool, // of `browse`, which alone changes it
 	guide:           Guide,
+	lock:            Lock,
+}
+
+// What opens the lock of the screen. Only a person changes it, in the file itself.
+Lock :: struct {
+	passphrase: [128]u8, // plain, as the disk is. One that is longer counts up to here
+	count:      int, // 0: any key opens it
 }
 
 // Only the program `guide` changes it.
@@ -132,6 +139,15 @@ read :: proc "contextless" (text: string) -> Settings {
 			case "visible":   s.guide.visible = ini.parse_bool(value) or_else s.guide.visible
 			case "tour_done": s.guide.tour_done = ini.parse_bool(value) or_else s.guide.tour_done
 			}
+		case "lock":
+			switch key {
+			case "passphrase":
+				s.lock = {}
+				s.lock.count = copy(s.lock.passphrase[:], value)
+				for s.lock.count < len(value) && s.lock.count > 0 && (s.lock.passphrase[s.lock.count - 1] == ' ' || s.lock.passphrase[s.lock.count - 1] >= 0x80) {
+					s.lock.count -= 1 // or `write` would refuse what the cut has left
+				}
+			}
 		}
 	}
 	return s
@@ -164,6 +180,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
 	ini.put(&w, "guide", "visible", "true" if s.guide.visible else "false") or_return
 	ini.put(&w, "guide", "tour_done", "true" if s.guide.tour_done else "false") or_return
+	ini.put(&w, "lock", "passphrase", string(s.lock.passphrase[:s.lock.count])) or_return
 	return w.count, .None
 }
 
@@ -186,7 +203,7 @@ save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop,
 	there, error := load(file)
 	if error == .None {
 		switch part {
-		case .Desktop: s.capture, s.bookmarks_bar, s.guide = there.capture, there.bookmarks_bar, there.guide
+		case .Desktop: s.capture, s.bookmarks_bar, s.guide, s.lock = there.capture, there.bookmarks_bar, there.guide, there.lock
 		case .Capture:
 			there.capture = s.capture
 			s^ = there

@@ -59,7 +59,6 @@ settings_look :: proc "contextless" (now: u64) {
 		#partial switch ipc.fs_end(f) {
 		case .Not_Found:
 			settings_apply(settings.DEFAULT)
-			lock_read("")
 		case .None:
 			if f.channel.is_directory || size > ini.BYTES_MOST {
 				return
@@ -77,7 +76,6 @@ settings_look :: proc "contextless" (now: u64) {
 			@(static) text: [ini.BYTES_MOST]u8 // our copy, as the service can still write there
 			copy(text[:], f.channel.data.bytes[:count])
 			settings_apply(settings.read(string(text[:count])))
-			lock_read(string(text[:count]))
 		}
 	}
 }
@@ -93,6 +91,7 @@ settings_apply :: proc "contextless" (new: settings.Settings) {
 	theme.set(new.theme)
 	g_typing.repeat_first_us, g_typing.repeat_next_us = u64(new.repeat_first_ms) * 1000, u64(new.repeat_next_ms) * 1000
 	g_known = {} // so that all is worked out and drawn again
+	lock_fit()
 	if new.wallpaper != old.wallpaper {
 		request_add({op = .Backdrop})
 	}

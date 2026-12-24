@@ -2,9 +2,9 @@ package wm
 
 import "lib:draw"
 import "lib:font"
-import "lib:ini"
 import "lib:ipc"
 import "lib:keys"
+import "lib:settings"
 import "lib:sys"
 import "lib:theme"
 import "lib:time"
@@ -13,19 +13,17 @@ import "lib:ui"
 /*
 The lock: a dark screen with the time, over everything and also in pictures of the screen. Until it opens no key and no
 button goes anywhere else. It opens at a key, or with the passphrase that `settings.ini` has under [lock]. That is for
-somebody who comes by: the file is plain text on a disk that is plain text. Security 5.2
+somebody who comes by: the file is plain text on a disk that is plain text. Services 5.27, Security 5.2
 */
 
 // Our choices
-LOCK_MOST     :: 128 // characters that count
+LOCK_MOST     :: len(settings.Lock{}.passphrase) // characters that count
 LOCK_AGAIN_US :: u64(1_000_000) // after a wrong one, until the next can be tried
 LOCK_FONT_US  :: u64(1_000_000) // init has that long to give us the font
 LOCK_COLUMNS  :: 40
 
 g_lock: struct {
 	on:         bool,
-	secret:     [LOCK_MOST]u8, // the passphrase
-	secret_count: int, // 0: there is none
 	typed:      [LOCK_MOST]u8,
 	count:      int,
 	wrong:      bool,
@@ -42,21 +40,6 @@ g_lock: struct {
 g_sans: struct {
 	font:                 font.Font,
 	wanted, asked, there: bool,
-}
-
-// From the text of settings.ini. A line that is not there is as no passphrase.
-lock_read :: proc "contextless" (text: string) {
-	l := &g_lock
-	l.secret, l.secret_count = {}, 0
-	r := ini.reader(text)
-	for {
-		section, key, value := ini.next(&r) or_break
-		if section == "lock" && key == "passphrase" {
-			l.secret = {}
-			l.secret_count = copy(l.secret[:], value)
-		}
-	}
-	lock_fit()
 }
 
 lock_begin :: proc "contextless" () {
@@ -97,7 +80,7 @@ lock_try :: proc "contextless" () {
 	if now < l.next_us {
 		return
 	}
-	if string(l.typed[:l.count]) == string(l.secret[:l.secret_count]) {
+	if string(l.typed[:l.count]) == string(g_settings.lock.passphrase[:g_settings.lock.count]) {
 		lock_end()
 		return
 	}
@@ -110,14 +93,14 @@ lock_key :: proc "contextless" (key: keys.Key) {
 	l := &g_lock
 	switch {
 	case key == 0 || g_typing.modifiers & SUPER != 0: return
-	case key == '\n' || key == ' ' && l.secret_count == 0:
+	case key == '\n' || key == ' ' && g_settings.lock.count == 0:
 		lock_try()
 		return
 	case key == keys.BACKSPACE:
 		l.count = max(l.count - 1, 0)
 		l.typed[l.count] = 0
 	case key == keys.ESCAPE: l.typed, l.count = {}, 0
-	case key >= ' ' && key <= '~' && l.secret_count > 0:
+	case key >= ' ' && key <= '~' && g_settings.lock.count > 0:
 		if l.count < LOCK_MOST {
 			l.typed[l.count] = u8(key)
 			l.count += 1
@@ -259,9 +242,9 @@ card_paint :: proc "contextless" () -> (opens: bool) {
 	area := draw.inset(c.surface.clip, 2 * theme.PADDING)
 	row := draw.split_top(&area, line + 2 * theme.GAP_IN)
 	draw.split_top(&area, theme.GAP_OUT)
-	button := draw.split_right(&row, ui.columns(c, 10)) if l.secret_count > 0 else row
+	button := draw.split_right(&row, ui.columns(c, 10)) if g_settings.lock.count > 0 else row
 	text := "Enter or Space opens it as well"
-	if l.secret_count > 0 {
+	if g_settings.lock.count > 0 {
 		draw.split_right(&row, theme.GAP_OUT)
 		draw.rounded_box(c.surface, row, theme.RADIUS, 1, theme.BG, theme.ERR if l.wrong else theme.ACCENT)
 		field, dot := draw.inset(row, theme.PADDING), max(g_text.width * 3 / 4, 4)
