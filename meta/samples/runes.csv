@@ -1,0 +1,25 @@
+number,rune,code,name,sound,aett,meaning
+1,ᚠ,U+16A0,fehu,f,Freyr,"cattle, wealth"
+2,ᚢ,U+16A2,uruz,u,Freyr,aurochs
+3,ᚦ,U+16A6,thurisaz,þ,Freyr,giant
+4,ᚨ,U+16A8,ansuz,a,Freyr,a god
+5,ᚱ,U+16B1,raido,r,Freyr,"ride, journey"
+6,ᚲ,U+16B2,kaunan,k,Freyr,"sore, or torch"
+7,ᚷ,U+16B7,gebo,g,Freyr,gift
+8,ᚹ,U+16B9,wunjo,w,Freyr,joy
+9,ᚺ,U+16BA,hagalaz,h,Hagall,hail
+10,ᚾ,U+16BE,naudiz,n,Hagall,need
+11,ᛁ,U+16C1,isaz,i,Hagall,ice
+12,ᛃ,U+16C3,jera,j,Hagall,"year, harvest"
+13,ᛇ,U+16C7,iwaz,ï,Hagall,yew
+14,ᛈ,U+16C8,pertho,p,Hagall,not known
+15,ᛉ,U+16C9,algiz,z,Hagall,elk
+16,ᛊ,U+16CA,sowulo,s,Hagall,sun
+17,ᛏ,U+16CF,tiwaz,t,Tyr,the god Tyr
+18,ᛒ,U+16D2,berkanan,b,Tyr,birch
+19,ᛖ,U+16D6,ehwaz,e,Tyr,horse
+20,ᛗ,U+16D7,mannaz,m,Tyr,man
+21,ᛚ,U+16DA,laguz,l,Tyr,"water, lake"
+22,ᛜ,U+16DC,ingwaz,ŋ,Tyr,the god Ing
+23,ᛞ,U+16DE,dagaz,d,Tyr,day
+24,ᛟ,U+16DF,othalan,o,Tyr,inherited land

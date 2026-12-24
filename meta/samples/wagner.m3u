@@ -1,0 +1,7 @@
+#EXTM3U
+#EXTINF:28,Richard Wagner - Ride of the Valkyries (Die Walküre, excerpt)
+valkyries.flac
+#EXTINF:28,Richard Wagner - Siegfried's Funeral March (Götterdämmerung, excerpt)
+gotterdammerung.flac
+#EXTINF:7,Horn call after Siegfried
+horn.wav

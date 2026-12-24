@@ -705,7 +705,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | Section | Key | Values | Without it |
 |---|---|---|---|
 | `appearance` | `theme` | `dark`, `light`, `contrast` | `dark` |
-| | `wallpaper` | A file in `/wallpapers/` of any volume, such as `0:/WALLPAPERS/CARINA.PNG` | That of the system |
+| | `wallpaper` | A file in `/wallpapers/` of any volume, such as `0:/WALLPAPERS/AURORA.PNG` | That of the system |
 | | `font_scale` | `1` to `2`, with up to two decimals | `1` |
 | | `bar_position` | `top`, `bottom` | `top` |
 | `windows` | `small_float` | `true` or `false`: small apps float (5.18) | `true` |

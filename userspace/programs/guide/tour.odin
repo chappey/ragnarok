@@ -19,7 +19,7 @@ g_steps := [?]Step {
 	}, .Bar},
 	{"The launcher", {
 		"`Super+R` and a few letters open anything. It also",
-		"does sums, `= 6 * 7`, and finds files, `/apollo`.",
+		"does sums, `= 6 * 7`, and finds files, `/edda`.",
 		"One of those is the answer to everything.",
 	}, .Launcher},
 	{"Tiles that float", {
@@ -40,7 +40,7 @@ g_steps := [?]Step {
 	{"Documents", {
 		"`read` opens PDFs and books: `Tab` for the contents,",
 		"`i` for dark pages. It follows a file that changes.",
-		"Try the computer that flew to the Moon.",
+		"Try the poem that this system is named after.",
 	}, .Read},
 	{"Pictures", {
 		"`Super+S` saves the screen, `Super+Shift+S` a part",

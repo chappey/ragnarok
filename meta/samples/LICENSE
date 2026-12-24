@@ -1,28 +1,86 @@
 Samples in the default system image (build/ragnarok.img) and on the files
 disk, so that every app has something to open out of the box.
 
-carina.png
-  James Webb Space Telescope NIRCam Image of the "Cosmic Cliffs" in the
-  Carina Nebula (NGC 3324), scaled to 1280x741 PNG.
-  Credit: NASA, ESA, CSA, and STScI
-  Source: https://images-api.nasa.gov/search?nasa_id=carina_nebula
-  License: Public Domain (NASA Image and Media Usage Guidelines)
-
-satie.flac
-  Erik Satie - Gymnopedie No. 1 (30-second excerpt, faded in/out,
-  22.05 kHz 16-bit stereo FLAC).
-  Performer: Teknopazzo
-  Source: https://commons.wikimedia.org/wiki/File:Gymnopedie_No._1..ogg
+aurora.png
+  Aurora borealis over Flakstad in the Lofoten islands, Norway, 2017, cut
+  and scaled to 1280x720 PNG.
+  Credit: Johannes Groll
+  Source: https://commons.wikimedia.org/wiki/File:Lofoten,_Norway_(Unsplash).jpg
+  First published on 8 May 2017 at https://unsplash.com/photos/upXoQv5GAr8,
+  when all photos there were under CC0.
   License: CC0 1.0 Universal (Public Domain Dedication)
 
-valhalla.mkv
-  Short video clip with sound (4.7 seconds), re-encoded to 480x558 MJPEG at
-  24 frames a second with 48 kHz 24-bit mono FLAC.
-  Credit: TO BE CONFIRMED
-  Source: TO BE CONFIRMED
-  License: UNCONFIRMED. Believed to be a work of the U.S. federal government,
-  and so in the public domain. PLACEHOLDER: confirm the source and the
-  license before any public release, or leave the file out of it.
+arbo_wild_hunt.webp
+  Peter Nicolai Arbo (1831-1892), Aasgaardsreien (The Wild Hunt of Odin),
+  1872, National Museum of Norway, Oslo (NG.M.00258), cut at its edges and
+  scaled to 960x656 WebP.
+  Source: https://commons.wikimedia.org/wiki/File:La_caza_salvaje_de_Od%C3%ADn,_por_Peter_Nicolai_Arbo.jpg
+  License: Public Domain (the painter died in 1892; a faithful picture of a
+  flat painting, PD-Art)
+
+valkyries.flac
+  Richard Wagner - Ride of the Valkyries, from Die Walkuere, Act III
+  (27.5 second excerpt, faded in/out, 22.05 kHz 16-bit stereo FLAC). From
+  the "Die Walkuere" Fantasie arranged by Arthur Seidel (1849-1910), on the
+  album Music of Richard Wagner.
+  Performer: "The President's Own" United States Marine Band, Col. John R.
+  Bourgeois, conductor, December 1981
+  Source: https://web.archive.org/web/20121020064104/http://www.marineband.usmc.mil/downloads/audio/die_walkure_fantasie.mp3
+  License: Public Domain (work of the U.S. Government, 17 U.S.C. 105; the
+  booklet of the album says "All selections are in the public domain.")
+
+gotterdammerung.flac
+  Richard Wagner - Siegfried's Funeral March, from Goetterdaemmerung, Act
+  III (27.6 second excerpt, faded in/out, 22.05 kHz 16-bit stereo FLAC).
+  Transcribed for band by Howard Bowlin, on the same album.
+  Performer: "The President's Own" United States Marine Band, Col. John R.
+  Bourgeois, conductor, December 1981
+  Source: https://web.archive.org/web/20121020063415/http://www.marineband.usmc.mil/downloads/audio/siegfrieds_funeral_march_and_finale.MP3
+  License: Public Domain (as for valkyries.flac)
+
+gotterdammerung.mkv
+  Five pictures of the Ring and the Wild Hunt, moved and cross-faded for
+  Ragnarok (15.5 seconds, 640x360 MJPEG at 24 frames a second with 48 kHz
+  16-bit FLAC), to another cut of the recording in gotterdammerung.flac.
+  Arthur Rackham (1867-1939), plates for The Rhinegold & The Valkyrie, 1910:
+  Source: https://commons.wikimedia.org/wiki/File:The_Rhinegold_%26_The_Valkyrie-Rackham-223.jpg
+  Source: https://commons.wikimedia.org/wiki/File:The_Rhinegold_%26_The_Valkyrie-Rackham-237.jpg
+  and for Siegfried & The Twilight of the Gods, 1911:
+  Source: https://commons.wikimedia.org/wiki/File:Siegfried_and_the_Twilight_of_the_Gods_p_128.jpg
+  Source: https://commons.wikimedia.org/wiki/File:Siegfried_and_the_Twilight_of_the_Gods_p_180.jpg
+  License: Public Domain (the artist died more than 70 years ago, and they
+  were published before 1931)
+  Peter Nicolai Arbo (1831-1892), Aasgaardsreien, 1872, Nasjonalmuseet:
+  Source: https://commons.wikimedia.org/wiki/File:La_caza_salvaje_de_Od%C3%ADn,_por_Peter_Nicolai_Arbo.jpg
+  License: Public Domain (PD-Art: a faithful copy of a painting whose artist
+  died more than 100 years ago)
+
+voluspa_edda.typ, voluspa_edda.pdf
+  Made for Ragnarok (MIT) from works in the public domain:
+  Voluspa in Old Norse, 17 stanzas, from Sophus Bugge (1833-1907), Norroen
+  fornkvaedi, Christiania 1867, pages 1 to 11
+  Source: https://archive.org/details/norrnfornkviisl00eddagoog
+  Source: https://heimskringla.no/wiki/V%C3%B6lusp%C3%A1_I_%28Bugge%29
+  The same in English, from Henry Adams Bellows (1885-1939), The Poetic
+  Edda, New York 1923
+  Source: https://www.gutenberg.org/ebooks/73533
+  License of the sources: Public Domain (published before 1931, and their
+  authors died more than 70 years ago)
+
+rackham_norns.jpg, rackham_ravens.jpg
+  Arthur Rackham (1867-1939), "The Norns vanish" and "The ravens of Wotan",
+  plates of Richard Wagner, Siegfried & The Twilight of the Gods, London
+  1911, cut to 484x470 and 476x380. They are in voluspa_edda.pdf.
+  Source: https://www.gutenberg.org/ebooks/49507
+  License: Public Domain (published before 1931, and the artist died more
+  than 70 years ago)
+
+havamal.txt.gz, samples.zip (edda/havamal.txt), welcome.html (one stanza)
+  16 stanzas of Havamal, and one of Voluspa, from Henry Adams Bellows
+  (1885-1939), The Poetic Edda, New York 1923.
+  Source: https://www.gutenberg.org/ebooks/73533
+  License: Public Domain (published before 1931, and the author died more
+  than 70 years ago). All else in these files was made for Ragnarok (MIT).
 
 rfc1149_avian_ip.typ, rfc1149_avian_ip.pdf
   The full text of two RFCs by David Waitzman, set anew, with a cover and
@@ -36,25 +94,6 @@ rfc1149_avian_ip.typ, rfc1149_avian_ip.pdf
   License: may be copied and distributed without restriction, with the
   copyright notice and the Full Copyright Statement, which are both in it.
 
-apollo11_agc.typ, apollo11_agc.pdf
-  Made for Ragnarok (MIT) from works of the United States government:
-  Apollo 11 Mission Report, MSC-00171, November 1969 (table 5-I, sections 5
-  and 16)
-  Source: https://www.nasa.gov/wp-content/uploads/static/apollo50th/pdf/A11_MissionReport.pdf
-  Luminary 99, the flight program of the lunar module, 14 July 1969, as
-  transcribed by the Virtual AGC project ("Copyright: Public domain.")
-  Source: https://www.ibiblio.org/apollo/
-  Some heights are those that the crew read out, as in the Apollo Lunar
-  Surface Journal.
-  License of the sources: Public Domain
-
-eagle.jpg
-  AS11-44-6581, the lunar module Eagle in lunar orbit, 20 July 1969, cut
-  and scaled to 640x640. It is on the first page of apollo11_agc.pdf.
-  Credit: NASA
-  Source: https://images-assets.nasa.gov/image/as11-44-6581/as11-44-6581~orig.jpg
-  License: Public Domain (NASA Image and Media Usage Guidelines)
-
 tcpip_field_ref.typ, tcpip_field_ref.pdf
   Made for Ragnarok (MIT) after RFC 791, Internet Protocol, and RFC 793,
   Transmission Control Protocol, September 1981, which were written for the
@@ -63,11 +102,15 @@ tcpip_field_ref.typ, tcpip_field_ref.pdf
   Source: https://www.rfc-editor.org/rfc/rfc793.html
 
 Everything else here was made for Ragnarok and has its license (MIT):
-after.txt, before.txt, bookmarks.ini, events.txt, example.ini, handbook.epub,
-mandel.odin, mandel.wasm, pictures.rk, quick_tour.md, samples.zip, satie.m3u, valknut.gif,
-valknut.jpg, valknut.svg, welcome.html, welcome.md, worlds.json.
+after.txt, before.txt, bookmarks.ini, changes.patch, events.txt,
+example.ini, handbook.epub, horn.wav (Siegfried's horn call by Richard
+Wagner, 1813-1883, synthesised), mandel.odin, mandel.wasm, pictures.rk,
+quick_tour.md, ragnarok.ico, raven_alpha.png, runes.csv, samples.zip,
+valknut.gif, valknut.jpg, valknut.svg, valknut_alpha.webp, wagner.m3u,
+welcome.html, welcome.md, worlds.json.
 
-The PDF files have parts of fonts in them: Liberation Sans, JetBrains Mono
-and Libertinus Serif (SIL Open Font License 1.1), New Computer Modern (GUST
-Font License), and DejaVu Sans Mono (Bitstream Vera license).
+The PDF files have parts of fonts in them: Liberation Sans, JetBrains Mono,
+Libertinus Serif and Noto Sans Runic (SIL Open Font License 1.1), New
+Computer Modern (GUST Font License), and DejaVu Sans Mono (Bitstream Vera
+license).
 mandel.wasm has parts of the core library of Odin in it (zlib license).

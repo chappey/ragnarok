@@ -5,17 +5,28 @@ calls*, and one way for programs to talk to each other.
 
 ## What to open
 
-| Try this               | With        |
-|------------------------|-------------|
-| `apollo11_agc.pdf`     | `read`      |
-| `rfc1149_avian_ip.pdf` | `read`      |
-| `tcpip_field_ref.pdf`  | `read`      |
-| `welcome.html`         | `browse`    |
-| `samples.zip`          | `files`     |
-| `before.txt`           | `compare`   |
-| `mandel.wasm`          | `wasm`      |
-| `pictures.rk`          | `shell`     |
+| Try this                                  | With      |
+|-------------------------------------------|-----------|
+| `voluspa_edda.pdf`                        | `read`    |
+| `rfc1149_avian_ip.pdf`                    | `read`    |
+| `tcpip_field_ref.pdf`                     | `read`    |
+| `welcome.html`                            | `browse`  |
+| `arbo_wild_hunt.webp`, `ragnarok.ico`     | `view`    |
+| `raven_alpha.png`, `valknut_alpha.webp`   | `view`    |
+| `horn.wav`                                | `play`    |
+| `samples.zip`                             | `files`   |
+| `before.txt` and `after.txt`              | `compare` |
+| `mandel.wasm`                             | `wasm`    |
+| `pictures.rk`                             | `shell`   |
 
+And in a terminal, after `cd 1:/samples`:
+
+```sh
+gunzip havamal.txt.gz | head
+cut -d , -f 1,4,7- runes.csv
+cp before.txt bread.txt
+patch bread.txt changes.patch
+```
 ## Lists
 
 1. Open this file in `edit`

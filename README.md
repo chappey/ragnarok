@@ -52,9 +52,9 @@ Inside the terminal, run `help` to see all available tools and apps. Your own fi
 splash
 edit notes.txt
 play 0:/music
-play 0:/videos/valhalla.mkv
-view 0:/wallpapers/carina.png
-read 1:/samples/apollo11_agc.pdf
+play 0:/videos/gotterdammerung.mkv
+view 0:/wallpapers/aurora.png
+read 1:/samples/voluspa_edda.pdf
 read 1:/samples/rfc1149_avian_ip.pdf
 compare 1:/samples/before.txt 1:/samples/after.txt
 wget https://example.com > page.html

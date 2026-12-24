@@ -23,8 +23,9 @@ samples_tree :: proc() -> []Node {
 	nodes := make([]Node, 4)
 	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/samples/bookmarks.ini")}
 	nodes[1] = {name = "samples", children = sample_files({
-		"rfc1149_avian_ip.pdf", "apollo11_agc.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
-		"before.txt", "after.txt", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
+		"rfc1149_avian_ip.pdf", "voluspa_edda.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
+		"before.txt", "after.txt", "changes.patch", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
+		"raven_alpha.png", "valknut_alpha.webp", "arbo_wild_hunt.webp", "ragnarok.ico", "horn.wav", "havamal.txt.gz", "runes.csv",
 	})}
 	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
 	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}

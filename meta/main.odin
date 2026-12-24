@@ -410,14 +410,16 @@ system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node 
 	wallpapers := []Node{
 		{name = "VALKNUT.SVG", data = read_file("meta/samples/valknut.svg")},
 		{name = "DEFAULT.PNG", data = wallpaper_png()},
-		{name = "CARINA.PNG", data = read_file("meta/samples/carina.png")},
+		{name = "AURORA.PNG", data = read_file("meta/samples/aurora.png")},
 	}
 	music := []Node{
-		{name = "SATIE.FLAC", data = read_file("meta/samples/satie.flac")},
-		{name = "SATIE.M3U", data = read_file("meta/samples/satie.m3u")},
+		{name = "VALKYRIES.FLAC", data = read_file("meta/samples/valkyries.flac")},
+		{name = "GOTTERDAMMERUNG.FLAC", data = read_file("meta/samples/gotterdammerung.flac")},
+		{name = "HORN.WAV", data = read_file("meta/samples/horn.wav")},
+		{name = "WAGNER.M3U", data = read_file("meta/samples/wagner.m3u")},
 	}
 	videos := []Node{
-		{name = "VALHALLA.MKV", data = read_file("meta/samples/valhalla.mkv")},
+		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/samples/gotterdammerung.mkv")},
 	}
 	tree: [dynamic]Node
 	append(&tree,
