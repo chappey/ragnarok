@@ -263,12 +263,14 @@ tiles_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink) {
 	w.device.path = &r.inner // the other one may still be needed for a stroke
 	defer w.base, w.device.path = base, path
 	draw_all :: proc "contextless" (w: ^Walk, state: ^State, m: Matrix, first, last, step: [2]f64, pattern, resources: Value, box: []f64, is_stencil: bool) {
-		for y := first.y; y <= last.y; y += 1 {
-			for x := first.x; x <= last.x; x += 1 {
-				if w.d.work <= 0 {
+		// Counted apart, as adding 1 to a number over 2^53 leaves it as it is. Both are at most TILES_MOST
+		columns, rows := int(last.x - first.x) + 1, int(last.y - first.y) + 1
+		for row in 0 ..< rows {
+			for column in 0 ..< columns {
+				if !charge(w.d, 64) {
 					return
 				}
-				state.ctm = matrix_concat({1, 0, 0, 1, x * step.x, y * step.y}, m)
+				state.ctm = matrix_concat({1, 0, 0, 1, (first.x + f64(column)) * step.x, (first.y + f64(row)) * step.y}, m)
 				w.base = state.ctm
 				inner_walk(w, state, pattern, resources, box, is_stencil)
 			}
