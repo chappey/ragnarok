@@ -17,6 +17,7 @@ State :: enum u8 {
 Problem :: enum u8 {
 	None,
 	Security, // the network wants what we do not have
+	Unencrypted, // it wants no passphrase, and there is one
 	Bad_Passphrase, // it cannot be one
 	No_Answer,
 	Refused, // `code` is the status
@@ -28,6 +29,7 @@ problem_text :: proc "contextless" (p: Problem) -> string {
 	switch p {
 	case .None:
 	case .Security:         return "The network wants a kind of security or speed that is not here"
+	case .Unencrypted:      return "The network has no encryption, but there is a passphrase for it"
 	case .Bad_Passphrase:   return "A passphrase has 8 to 63 characters"
 	case .No_Answer:        return "The access point does not answer"
 	case .Refused:          return "The access point refused"
@@ -86,7 +88,11 @@ station_begin :: proc "contextless" (s: ^Station, mac: [6]u8, network: ^Network,
 			station_fail(s, .Bad_Passphrase)
 			return
 		}
-	case .Open:
+	case .Open: // anybody can give a network the name of one that we trust
+		if passphrase != "" {
+			station_fail(s, .Unencrypted)
+			return
+		}
 	}
 	s.state = .Authenticating
 	s.due_us = now
