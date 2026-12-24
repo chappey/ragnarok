@@ -78,21 +78,23 @@ connect :: proc "contextless" (whom: string) {
 	for i in 0 ..< len(whom) {
 		at = i if whom[i] == '@' else at
 	}
-	if at <= 0 || at == len(whom) - 1 {
+	if at == 0 || at == len(whom) - 1 {
 		stop("say who and where, as user@host")
 	}
-	g_user, g_host = whom[:at], whom[at + 1:]
+	g_user, g_host = whom[:max(at, 0)], whom[at + 1:]
 	if len(g_host) > 2 && g_host[0] == '[' && g_host[len(g_host) - 1] == ']' {
 		g_host = g_host[1:len(g_host) - 1]
 	}
+	alias := alias_take()
 	port := u64(PORT)
-	if typed, given := tool.option("p"); given {
+	typed, given := tool.option("p")
+	if text := typed.text if given else alias.port; text != "" || given {
 		ok: bool
-		if port, ok = fmt.parse_u64(typed.text); !ok || port == 0 || port > 0xFFFF {
-			stop("there is no port ", typed.text)
+		if port, ok = fmt.parse_u64(text); !ok || port == 0 || port > 0xFFFF {
+			stop("there is no port ", text)
 		}
 	}
-	key_open()
+	key_open(alias.key)
 
 	n := &tool.g_net
 	if n.channel == nil {
@@ -142,6 +144,32 @@ connect :: proc "contextless" (whom: string) {
 		case .Ready: return
 		}
 	}
+}
+
+// Sets who and where by what the file of other names has for the host. What was typed counts first.
+alias_take :: proc "contextless" () -> (alias: Alias) {
+	@(static) file: [CONFIG_BYTES]u8
+	line: int
+	ok: bool
+	name := g_host
+	alias, line, ok = config_find(string(file_read(tool.g_made, CONFIG, file[:])), name)
+	if !ok {
+		number: [20]u8
+		stop("line ", fmt.format_u64(&number, u64(line)), " of 1:/.ssh/config makes no sense")
+	}
+	if alias.host != "" {
+		@(static) host: [256]u8
+		if g_host, ok = host_expand(alias.host, name, host[:]); !ok {
+			stop("1:/.ssh/config has a HostName that makes no sense: ", alias.host)
+		}
+	}
+	if g_user == "" {
+		g_user = alias.user
+	}
+	if g_user == "" {
+		stop("nobody said who to be at ", name, ": type user@", name, ", or put a User into 1:/.ssh/config")
+	}
+	return
 }
 
 // The next thing that happens. With `idle` also none, and then `sleep` may follow.
@@ -293,11 +321,18 @@ host_check :: proc "contextless" (name: string, known: []u8) {
 	tool.save_keep()
 }
 
-key_open :: proc "contextless" () {
+// The one of -i, or `told` by the file of other names, or else the usual one if it is there.
+key_open :: proc "contextless" (told: string) {
 	chosen, given := tool.option("i")
 	files, path, name := tool.g_made, KEY, "1:/.ssh/" + KEY
-	if given {
-		files, path, name = chosen.files, "", chosen.text
+	switch {
+	case given: files, path, name = chosen.files, "", chosen.text
+	case fmt.equal_fold(told, "none"): return
+	case told != "":
+		if path, given = key_path(told); !given {
+			stop("an IdentityFile has to be in 1:/.ssh, and this one is not: ", told)
+		}
+		name = told
 	}
 	@(static) bytes: [ssh.KEY_FILE_BYTES_MOST]u8
 	data := file_read(files, path, bytes[:], needed = given)
