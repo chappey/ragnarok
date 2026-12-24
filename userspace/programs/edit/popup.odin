@@ -129,16 +129,23 @@ hints_draw :: proc "contextless" () {
 		about_columns = max(about_columns, len(h.about))
 	}
 	all := &app.g_grid
-	columns := min(key_columns + about_columns + 6, all.columns)
-	rows := min(len(hints) + 2, all.rows - 1)
-	if rows < 3 || columns < 10 {
+	room := all.rows - 3 // without the status and the border
+	if room < 1 || all.columns < 10 {
 		return
 	}
-	inside := box_draw({all.columns - columns, all.rows - 1 - rows, columns, rows}, title)
-	for h, i in hints[:min(len(hints), inside.rows)] {
-		line := cells_of(inside.y + i, inside.x, inside.columns)
+	// In a low window they stand side by side, as a key that is not there would seem to do nothing.
+	least := key_columns + 6
+	across := 1
+	for across * room < len(hints) && (across + 1) * least <= all.columns - 2 {
+		across += 1
+	}
+	each := min(key_columns + about_columns + 4, (all.columns - 2) / across)
+	rows := min((len(hints) + across - 1) / across, room)
+	inside := box_draw({all.columns - each * across - 2, all.rows - 3 - rows, each * across + 2, rows + 2}, title)
+	for h, i in hints[:min(len(hints), rows * across)] {
+		line := cells_of(inside.y + i % rows, inside.x + i / rows * each, each)
 		app.put(line, 1, h.key, theme.WARN)
-		app.put(line, key_columns + 3, h.about, theme.FG)
+		app.put(line[:max(len(line) - 1, 0)], key_columns + 3, h.about, theme.FG)
 	}
 }
 

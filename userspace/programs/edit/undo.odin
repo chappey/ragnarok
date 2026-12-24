@@ -241,7 +241,7 @@ undo :: proc "contextless" () -> bool {
 	for g.undo_last >= 0 && record_at(g.undo_last).group == group {
 		r = record_at(g.undo_last)
 		p, e := parts_of(r), &g_edit
-		e.count, e.shifts[0] = int(r.changes), 0
+		e.count, e.shifts[0], e.starts_stay = int(r.changes), 0, false
 		shift := i32(0)
 		for i in 0 ..< e.count {
 			c := p.changes[i]
@@ -266,7 +266,7 @@ redo :: proc "contextless" () -> bool {
 	for g.undo_next < g.undo_end && record_at(g.undo_next).group == group {
 		r = record_at(g.undo_next)
 		p, e := parts_of(r), &g_edit
-		e.count, e.shifts[0] = int(r.changes), 0
+		e.count, e.shifts[0], e.starts_stay = int(r.changes), 0, false
 		copy(e.changes[:e.count], p.changes[:e.count])
 		apply(p.inserted)
 		g.undo_last = g.undo_next

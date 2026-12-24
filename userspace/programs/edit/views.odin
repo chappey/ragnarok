@@ -145,6 +145,10 @@ view_focus :: proc "contextless" (view: ^View) {
 
 // To the view that is there, seen from the row of the cursor.
 view_go :: proc "contextless" (key: keys.Key) {
+	if g_zoomed { // the others have no place now, but this has to lead to them
+		view_next()
+		return
+	}
 	r := v.rect
 	x, y := r.x + r.columns / 2, r.y + clamp(g_cursor_row, 0, max(r.rows - 1, 0))
 	switch key {
