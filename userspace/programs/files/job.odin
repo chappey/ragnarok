@@ -1,6 +1,7 @@
 package files
 
 import "lib:app"
+import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
@@ -24,6 +25,9 @@ Job :: struct {
 	what:            string, // for the status line, or "" if there is none
 	stopped, failed: bool,
 	done:            u64, // files and folders
+	items_all:       u64, // 0: nobody knows
+	bytes, bytes_all: u64, // the same, if it is about bytes
+	name:            Name, // what it is at
 	began_us, look_us: u64,
 }
 
@@ -192,6 +196,71 @@ job_breathe :: proc "contextless" () -> bool {
 	return !g_job.stopped && !g_job.failed
 }
 
+job_name :: proc "contextless" (path: string) {
+	from := len(path)
+	for from > 0 && path[from - 1] != '/' {
+		from -= 1
+	}
+	g_job.name = name_of(path[from:])
+}
+
+// Finds out how much there is, for the bar. What cannot be read is told of when its turn comes.
+job_measure :: proc "contextless" (p: ^Picks) {
+	files := &app.g_folders[p.at].files
+	@(static) path: Path_Text
+	what := g_job.what
+	g_job.what = "Counting"
+	items, bytes := u64(0), u64(0)
+	at := 0
+	outer: for name in picks_next(p, &at) {
+		if !job_breathe() || p.folder_count + 1 + len(name) > PATH_MOST {
+			break
+		}
+		path_make(&path, picks_folder(p), name)
+		if ipc.fs_call(files, .Open, path_text(&path)) != .None {
+			continue
+		}
+		if !files.channel.is_directory {
+			items += 1
+			bytes += files.channel.size
+			continue
+		}
+		walk_start(files, path_text(&path))
+		for entry in walk.next(&g_walk) {
+			if !job_breathe() {
+				break outer
+			}
+			if !entry.is_folder {
+				items += 1
+				bytes += entry.size
+			}
+		}
+	}
+	g_job.what, g_job.items_all, g_job.bytes_all = what, items, bytes
+}
+
+job_draw :: proc "contextless" (area: draw.Rect) {
+	j := &g_job
+	about: ui.Phrase
+	ui.phrase_number(&about, min(j.done, j.items_all) if j.items_all > 0 else j.done)
+	if j.items_all > 0 {
+		ui.phrase_add(&about, " of ")
+		ui.phrase_number(&about, j.items_all)
+	}
+	part, whole := j.done, j.items_all
+	if j.bytes_all > 0 {
+		part, whole = j.bytes, j.bytes_all
+		ui.phrase_add(&about, ", ")
+		size_add(&about, j.bytes)
+		if past := ipc.now_us() - j.began_us; past > 1_000_000 {
+			ui.phrase_add(&about, ", ")
+			size_add(&about, j.bytes / (past / 1000) * 1000)
+			ui.phrase_add(&about, "/s")
+		}
+	}
+	progress_draw(area, j.what, ui.field_text(&j.name), ui.phrase_text(&about), part, whole)
+}
+
 // Notes why it cannot go on. Returns false, for the caller to do as well.
 job_fail :: proc "contextless" (what: string, error: ipc.Fs_Error, name := "") -> bool {
 	message_set(what, name, ": " if name != "" else "", ipc.fs_error_text(error))
@@ -261,6 +330,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	if error := ipc.fs_call(to, .Create, target); error != .None {
 		return job_fail("Cannot write ", error, target)
 	}
+	job_name(source if source != "" else target)
 	error := ipc.Fs_Error.None
 	offset := u64(0)
 	for {
@@ -270,6 +340,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 		}
 		count := copy(chunk[:], data)
 		offset += u64(count)
+		g_job.bytes += u64(count)
 		to.channel.count = u32(copy(to.channel.data.bytes[:], chunk[:count]))
 		if error = ipc.fs_call(to, .Write); error != .None || count < len(chunk) {
 			break
@@ -396,6 +467,7 @@ tree_remove :: proc "contextless" (files: ^ipc.Files, path: string) -> bool {
 }
 
 entry_remove :: proc "contextless" (files: ^ipc.Files, path: string) -> bool {
+	job_name(path)
 	if error := ipc.fs_call(files, .Remove, path); error != .None {
 		return job_fail("Cannot remove ", error, path)
 	}
@@ -430,7 +502,16 @@ held_paste :: proc "contextless" () {
 	job_begin("Moving" if g_held_cut else "Copying")
 	@(static) source, target: Path_Text
 	from, to := &app.g_folders[g_held.at].files, &app.g_folders[g.at].files
+	if g_held_cut && from == to { // that moves no bytes
+		for at := 0; at < g_held.count; g_job.items_all += 1 {
+			picks_next(&g_held, &at)
+		}
+	} else {
+		job_measure(&g_held)
+	}
 	last: Name
+	done := u64(0)
+	cut := g_held_cut
 	at := 0
 	for name in picks_next(&g_held, &at) {
 		if !job_breathe() || !path_make(&source, picks_folder(&g_held), name) {
@@ -438,6 +519,7 @@ held_paste :: proc "contextless" () {
 		}
 		if paste_one(from, path_text(&source), to, name, &target) {
 			last = name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
+			done += 1
 		} else {
 			break
 		}
@@ -447,6 +529,9 @@ held_paste :: proc "contextless" () {
 	}
 	job_end()
 	picked_find(ui.field_text(&last))
+	if g_message_count == 0 {
+		told_set(done, " moved" if cut else " copied")
+	}
 }
 
 @(private="file")
@@ -467,6 +552,7 @@ paste_one :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 		if error := ipc.fs_move(to, source, path_text(target)); error != .None {
 			return job_fail("Cannot move ", error, name)
 		}
+		job_name(name)
 		g_job.done += 1
 		return true
 	}
@@ -544,6 +630,7 @@ picks_pack :: proc "contextless" () {
 		z.room = ipc.memory_new(JOB_FILE)[:JOB_FILE]
 	}
 	job_begin("Packing")
+	job_measure(&g_picks)
 	// It is named after the one thing in it, or the folder.
 	at := 0
 	name, _ := picks_next(&g_picks, &at)
@@ -628,6 +715,7 @@ pack_all :: proc "contextless" () -> bool {
 @(private="file")
 pack_file :: proc "contextless" (path, name: string, modified: i64) -> bool {
 	z := &g_zip
+	job_name(path)
 	if error := ipc.fs_call(z.files, .Open, path); error != .None {
 		return job_fail("Cannot read ", error, path)
 	}
@@ -638,6 +726,7 @@ pack_file :: proc "contextless" (path, name: string, modified: i64) -> bool {
 			return job_fail("Cannot read ", error, path)
 		}
 		zip_checked(zip.write_whole(&z.writer, name, modified, z.bytes[:count], z.room)) or_return
+		g_job.bytes += u64(count)
 		g_job.done += 1
 		return job_breathe()
 	}
@@ -653,6 +742,7 @@ pack_file :: proc "contextless" (path, name: string, modified: i64) -> bool {
 		}
 		count := copy(z.bytes, data) // writing uses the same memory of the connection
 		offset += u64(count)
+		g_job.bytes += u64(count)
 		zip_checked(zip.write_data(&z.writer, z.bytes[:count])) or_return
 		job_breathe() or_return
 	}

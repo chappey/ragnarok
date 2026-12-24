@@ -218,16 +218,20 @@ archive_columns :: proc "contextless" (row: ^draw.Rect) -> (packed, size: draw.R
 	return
 }
 
+unpack_draw :: proc "contextless" (area: draw.Rect) {
+	part, whole := u64(min(g_unpacked, g_archive.entries)), u64(g_archive.entries)
+	about: ui.Phrase
+	ui.phrase_number(&about, part)
+	ui.phrase_add(&about, " of ")
+	ui.phrase_number(&about, whole)
+	progress_draw(area, "Unpacking", ui.field_text(&g_archive_name), ui.phrase_text(&about), part, whole)
+}
+
 archive_status_draw :: proc "contextless" (r: draw.Rect) {
 	rest := r
 	text: ui.Phrase
 	if g_unpacks {
-		ui.phrase_add(&text, "Unpacking ")
-		ui.phrase_number(&text, u64(min(g_unpacked, g_archive.entries)))
-		ui.phrase_add(&text, " of ")
-		ui.phrase_number(&text, u64(g_archive.entries))
-		ui.label_next(&g_ui, &rest, ui.phrase_text(&text), theme.FG)
-		ui.label(&g_ui, rest, "  Escape stops", theme.MUTED_HI)
+		ui.label(&g_ui, r, "Unpacking ...  Escape stops", theme.MUTED_HI)
 		return
 	}
 	ui.phrase_number(&text, u64(g_archive_list.picked + 1 if g_archive_list.count > 0 else 0))

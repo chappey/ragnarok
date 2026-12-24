@@ -19,6 +19,17 @@ g_origin: struct { // of the picked entry in the trash
 	path:  Path_Text,
 }
 
+told_set :: proc "contextless" (count: u64, what: string) {
+	g_told.count = 0
+	ui.phrase_number(&g_told, count)
+	ui.phrase_add(&g_told, what)
+}
+
+told_text :: proc "contextless" (parts: ..string) {
+	g_told.count = 0
+	ui.phrase_add(&g_told, ..parts)
+}
+
 trash_shown :: proc "contextless" () -> bool {
 	return g.at != TOP && app.g_folders[g.at].root_count == 0 && path_now() == TRASH_FILES
 }
@@ -31,12 +42,8 @@ trash_there :: proc "contextless" () -> bool {
 trash_open :: proc "contextless" () {
 	at := g.at
 	if at == TOP || app.g_folders[at].root_count > 0 || !app.g_folders[at].files.writable {
-		at = TOP
-		for &f, i in app.g_folders[:app.g_folder_count] {
-			if f.writable && f.root_count == 0 && (at == TOP || f.volume < app.g_folders[at].volume) {
-				at = i
-			}
-		}
+		first, i := volume_first()
+		at = i if first != nil else TOP
 	}
 	if at == TOP {
 		message_set("There is no volume here with a trash")
@@ -81,6 +88,9 @@ picks_trash :: proc "contextless" () {
 		return
 	}
 	job_begin("Deleting")
+	for at := 0; at < g_picks.count; g_job.items_all += 1 {
+		picks_next(&g_picks, &at)
+	}
 	@(static) source, target, note: Path_Text
 	at := 0
 	for name in picks_next(&g_picks, &at) {
@@ -90,6 +100,7 @@ picks_trash :: proc "contextless" () {
 		if !note_path(&note, path_text(&target)[len(TRASH_FILES) + 1:]) {
 			break
 		}
+		job_name(name)
 		if error := file_write(files, path_text(&note), path_text(&source)); error != .None {
 			job_fail("Cannot write to the trash: ", error)
 			break
@@ -104,9 +115,7 @@ picks_trash :: proc "contextless" () {
 	done := g_job.done
 	job_end()
 	if done > 0 && g_message_count == 0 {
-		g_told.count = 0
-		ui.phrase_number(&g_told, done)
-		ui.phrase_add(&g_told, " in the trash: T shows it")
+		told_set(done, " in the trash: T shows it")
 	}
 }
 
@@ -181,9 +190,7 @@ picks_restore :: proc "contextless" () {
 	done := g_job.done
 	job_end()
 	if done > 0 && g_message_count == 0 {
-		g_told.count = 0
-		ui.phrase_number(&g_told, done)
-		ui.phrase_add(&g_told, " restored")
+		told_set(done, " restored")
 	}
 }
 
@@ -191,8 +198,7 @@ trash_empty :: proc "contextless" () {
 	files := &app.g_folders[g.at].files
 	job_begin("Emptying the trash")
 	if tree_remove(files, TRASH_FILES) && tree_remove(files, TRASH_NOTES) {
-		g_told.count = 0
-		ui.phrase_add(&g_told, "The trash is empty")
+		told_text("The trash is empty")
 	}
 	trash_make(files)
 	job_end()

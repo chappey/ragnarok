@@ -40,6 +40,8 @@ Pane :: struct {
 	anchor:     int, // the row that Shift goes from
 	seen:       u64, // for ipc.fs_changed
 	tiles:      bool, // pictures, and not a list
+	sort:       Sort,
+	descending: bool,
 	area:       draw.Rect, // in the last picture
 }
 
@@ -154,14 +156,7 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	} else {
 		entries_read()
 	}
-	for i in 0 ..< g.count {
-		g.order[i] = u16(i)
-	}
-	if g.at != TOP {
-		dsa.sort(g.order[:g.count], proc "contextless" (a, b: ^u16) -> bool {
-			return entry_before(&g.entries[a^], &g.entries[b^])
-		})
-	}
+	entries_order()
 	g.list = {}
 	wants_forget()
 	marks_clear()
@@ -196,12 +191,16 @@ folder_reread :: proc "contextless" () {
 	g.list.top = top // the next picture sees to it that this fits
 }
 
-// Folders first, then by name without regard to case (of ASCII letters only).
-entry_before :: proc "contextless" (a, b: ^Entry) -> bool {
-	if a.is_folder != b.is_folder {
-		return a.is_folder
+// The folders at the top stay as they were given.
+entries_order :: proc "contextless" () {
+	for i in 0 ..< g.count {
+		g.order[i] = u16(i)
 	}
-	return fmt.before_fold(ui.field_text(&a.name), ui.field_text(&b.name))
+	if g.at != TOP {
+		dsa.sort(g.order[:g.count], proc "contextless" (a, b: ^u16) -> bool {
+			return entry_before(&g.entries[a^], &g.entries[b^], g.sort, g.descending)
+		})
+	}
 }
 
 filter_apply :: proc "contextless" () {

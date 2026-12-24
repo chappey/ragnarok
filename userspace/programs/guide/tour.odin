@@ -97,11 +97,11 @@ g_tips := [?]Tips {
 	}},
 	{"files", {
 		{"Enter", "open, and h to go back"},
-		{"/", "show only what has these letters"},
+		{"p, g", "a preview, or tiles with pictures"},
 		{"Space", "mark one for what comes next"},
-		{"Ctrl+C", "copy, and Ctrl+V to put it here"},
-		{"Tab", "the other pane"},
-		{"g", "pictures, or a list"},
+		{"R", "rename all that are marked"},
+		{"s, i", "the order, or all about one"},
+		{"Tab", "a second folder beside this one"},
 	}},
 	{"terminal", {
 		{"help", "all there is to type"},

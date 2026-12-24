@@ -1,6 +1,6 @@
-// A file browser for the folders it was given, one or two side by side, as lists or tiles. It opens files with other
-// programs, changes what is there, and keeps what is deleted in a trash. job.odin has what is done with many at once,
-// trash.odin the trash, archive.odin what is in a ZIP archive.
+// A file browser for the folders it was given, one or two side by side, as lists or tiles, with places at the left and a
+// preview at the right. It opens files with other programs, changes what is there, and keeps what is deleted in a trash.
+// Each file here has one part of that; draw.odin puts the window together.
 package files
 
 import "lib:app"
@@ -20,7 +20,13 @@ Mode :: enum {
 	Empty, // the trash
 	Unpack,
 	Path, // to go to
+	Rename_Many,
+	Sort,
+	Info,
 }
+
+// Those that ask in a window of their own, on top of the list.
+MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Info}
 
 g_mode: Mode
 g_input: Name
@@ -32,15 +38,21 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.drop_accept(.Reads)
 	g = &g_panes[0]
 	g.at = 0 if app.g_folder_count == 1 else TOP
+	view_read(only_pins = false)
+	for &pane in g_panes {
+		pane.sort, pane.descending = g_view.sort, g_view.descending
+	}
+	places_read()
 	folder_read("")
 	if app.g_folder_count == 0 {
 		message_set("Nothing to browse: start it with --dir and a folder")
 	}
+	woke := true
 	for {
-		due, idle := false, true
+		due, idle := false, woke
 		for event, key in app.next() {
 			idle = false
-			if g_mode != .List && g_mode != .Remove && g_mode != .Empty && g_mode != .Unpack && (event.kind == .Button || event.kind == .Wheel) {
+			if g_mode != .List && g_mode not_in MODES_ON_TOP && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about the entry that is picked now
 			}
 			due |= ui.event(&g_ui, event)
@@ -56,7 +68,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			if event.kind == .Key && event.down {
 				key_take(key)
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
-				move_key(key)
+				if g_side_on {
+					ui.list_key(&g_side_list, key)
+				} else if !move_key(key) {
+					look_key_take(key)
+				}
 			}
 			if event.kind == .Button {
 				view_draw()
@@ -79,12 +95,38 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if panes_follow() {
 			view_draw()
 		}
+		counted, counts := info_follow()
+		if counted {
+			view_draw()
+		}
+		looked, look_us := look_follow()
+		found, places_us := places_follow()
+		if looked || found {
+			view_draw()
+		}
+		woke = false
+		if counts || looked || found { // look at the keys first
+			continue
+		}
 		if thumbs_follow() {
 			view_draw()
-		} else {
-			app.wait()
+			continue
 		}
+		app.wait(min(look_us - 1, places_us - 1) + 1) // 0 is never, so the largest that there is
+		woke = true
 	}
+}
+
+// The preview is moved by its own keys. False if it is none of them.
+look_key_take :: proc "contextless" (key: keys.Key) -> bool {
+	switch key {
+	case 'J': look_scroll(1)
+	case 'K': look_scroll(-1)
+	case keys.SHIFT | keys.PAGE_DOWN: look_scroll(max(g_look.rows / 2, 1))
+	case keys.SHIFT | keys.PAGE_UP:   look_scroll(-max(g_look.rows / 2, 1))
+	case: return false
+	}
+	return true
 }
 
 // Moving about in what is on show. False if the key does something else.
@@ -117,7 +159,22 @@ key_take :: proc "contextless" (key: keys.Key) {
 		line_key(key)
 		return
 	}
-	if move_key(key) {
+	if g_side_on {
+		side_key(key)
+		return
+	}
+	if move_key(key) || look_key_take(key) {
+		return
+	}
+	switch key { // these are about the window, also while an archive is on show
+	case 'p':
+		look_toggle()
+		return
+	case 'b':
+		g_side_on, g_side_list.plain = true, false
+		return
+	case keys.CONTROL | 'b':
+		side_toggle()
 		return
 	}
 	if g_archive_memory != nil {
@@ -135,11 +192,15 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'c', 'm':                       picks_across(cut = key == 'm')
 	case keys.CONTROL | 'l':             path_ask()
 	case keys.CONTROL | 'w':             pane_close()
-	case 'p':                            picked_play()
+	case 'P':                            picked_play()
+	case 'B':                            picked_pin()
+	case 's':                            sort_ask()
+	case 'i':                            info_open()
+	case 'R':                            rename_many_ask()
 	case 'x':                            picked_inspect()
 	case 'v':                            picked_read()
 	case 'e':                            picked_edit()
-	case 'R':                            folder_reread()
+	case keys.CONTROL | 'r':             folder_reread()
 	case 'n', 'N':
 		if change_allowed() {
 			g_mode = .Make_File if key == 'n' else .Make_Folder
@@ -192,8 +253,18 @@ key_take :: proc "contextless" (key: keys.Key) {
 }
 
 line_key :: proc "contextless" (key: keys.Key) {
-	if g_mode == .Remove || g_mode == .Empty || g_mode == .Unpack {
+	#partial switch g_mode {
+	case .Remove, .Empty, .Unpack:
 		dialog_answer(ui.dialog_key(key))
+		return
+	case .Rename_Many:
+		rename_many_key(key)
+		return
+	case .Sort:
+		sort_key(key)
+		return
+	case .Info:
+		info_key(key)
 		return
 	}
 	line := &g.filter if g_mode == .Filter else &g_input

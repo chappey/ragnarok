@@ -22,6 +22,7 @@ pane_next :: proc "contextless" () {
 	}
 	other := &g_panes[1 - g_pane]
 	other.at, other.path, other.path_count, other.tiles = g.at, g.path, g.path_count, g.tiles
+	other.sort, other.descending = g.sort, g.descending
 	picked := g.list.picked
 	g_split = true
 	pane_show(1 - g_pane)
@@ -51,11 +52,6 @@ picks_across :: proc "contextless" (cut: bool) {
 	held_paste()
 	g = &g_panes[g_pane]
 	g_held.count = 0
-	if g_message_count == 0 {
-		g_told.count = 0
-		ui.phrase_number(&g_told, g_job.done)
-		ui.phrase_add(&g_told, " moved" if cut else " copied")
-	}
 	folder_reread()
 }
 
@@ -88,7 +84,12 @@ path_ask :: proc "contextless" () {
 
 // Goes to a path: a whole one, such as 1:/notes, or one from here. For a file, to its folder.
 path_go :: proc "contextless" () {
-	text := ui.field_text(&g_input)
+	path_show(ui.field_text(&g_input))
+}
+
+path_show :: proc "contextless" (whole: string) {
+	typed := name_of(whole)
+	text := ui.field_text(&typed)
 	for len(text) > 1 && text[len(text) - 1] == '/' && text[len(text) - 2] != ':' {
 		text = text[:len(text) - 1]
 	}
@@ -100,11 +101,11 @@ path_go :: proc "contextless" () {
 	if ipc.has(text, ':') {
 		at = TOP
 		if text[len(text) - 1] == ':' { // 1: is 1:/
-			g_input = name_of(text)
-			if !ui.field_key(&g_input, '/') {
+			typed.count = len(text)
+			if !ui.field_key(&typed, '/') {
 				return
 			}
-			text = ui.field_text(&g_input)
+			text = ui.field_text(&typed)
 		}
 		longest := -1
 		for i in 0 ..< app.g_folder_count {

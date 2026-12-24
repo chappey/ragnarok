@@ -2,6 +2,7 @@ package files
 
 import "lib:app"
 import "lib:draw"
+import "lib:keys"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -12,11 +13,15 @@ DATE_WIDTH :: 18
 NAME_LEAST :: 20 // the others give way to it
 SIDE_LEAST :: 24 // our choice: with less for each side only one is shown
 
+SIDE_ROOM  :: 72 // our choice: in a narrower window the places only come when they are asked for
+
+g_head: Maybe(Sort) // the title of a column that was clicked in this picture
+
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
-	if g_mode == .Remove || g_mode == .Empty || g_mode == .Unpack {
+	if g_mode in MODES_ON_TOP {
 		ui.dialog_begin(&g_ui)
 	}
 	g_pictures += 1
@@ -27,6 +32,19 @@ view_draw :: proc "contextless" () {
 	before: int
 	keep := g // a job draws while it has the other one
 	pressed := -1
+	whole := area
+	place := -1
+	side_width := ui.columns(&g_ui, SIDE_COLUMNS) + 2 * theme.PADDING
+	if g_side_on || (!g_view.no_side && area.w >= ui.columns(&g_ui, SIDE_ROOM)) {
+		g = &g_panes[g_pane]
+		place = side_draw(draw.split_left(&area, side_width))
+		draw.split_left(&area, theme.GAP_OUT)
+		g = keep
+	}
+	look := draw.split_right(&area, look_width(area.w))
+	if !draw.is_empty(look) {
+		draw.split_right(&area, theme.GAP_OUT)
+	}
 	both := g_split && area.w >= ui.columns(&g_ui, 2 * SIDE_LEAST)
 	for i in 0 ..< 2 {
 		if !both && i != g_pane {
@@ -50,12 +68,21 @@ view_draw :: proc "contextless" () {
 			pressed = i
 		}
 	}
+	if !draw.is_empty(look) {
+		g = &g_panes[g_pane]
+		look_draw(look)
+	}
 	g = keep
+	switch {
+	case g_job.what != "": job_draw(whole)
+	case g_unpacks:        unpack_draw(whole)
+	}
 	moved := pressed >= 0 && pressed != g_pane && g_job.what == ""
 	if moved {
 		pane_show(pressed)
 	}
 	answer: ui.Answer
+	done: keys.Key
 	#partial switch g_mode {
 	case .Remove:
 		about: ui.Phrase
@@ -65,8 +92,37 @@ view_draw :: proc "contextless" () {
 		answer = ui.dialog(&g_ui, "Delete all in the trash for good?", "", "Empty it (y)")
 	case .Unpack:
 		answer = ui.dialog(&g_ui, "Unpack all into a new folder?", ui.field_text(&g_unpack_name), "Unpack (y)")
+	case .Rename_Many:
+		does, closes := rename_many_draw()
+		done = '\n' if does else keys.ESCAPE if closes else 0
+	case .Sort:
+		if sort, ok := sort_draw(); ok {
+			g_sort_list.picked = int(sort)
+			done = '\n'
+		}
+	case .Info: done = keys.ESCAPE if info_draw() else 0
 	}
 	app.frame_end(&g_ui)
+	if done != 0 { // as its key
+		line_key(done)
+		view_draw()
+		return
+	}
+	if g_head != nil { // that of a list
+		sort_set(g_head.?)
+		g_head = nil
+		view_draw()
+		return
+	}
+	if place >= 0 && g_job.what == "" && !g_unpacks && g_mode == .List {
+		g_message_count, g_told.count = 0, 0
+		place_open(place)
+		view_draw()
+		return
+	}
+	if place < 0 && g_side_on && click != .None {
+		g_side_on = false
+	}
 	if answer != .None {
 		dialog_answer(answer)
 		view_draw()
@@ -101,6 +157,12 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	} else if trash_shown() {
 		ui.label(&g_ui, title, "Trash", color)
 	} else {
+		if title.w >= ui.columns(&g_ui, 40) {
+			count: ui.Phrase
+			ui.phrase_number(&count, u64(g.count))
+			ui.phrase_add(&count, " entry" if g.count == 1 else " entries")
+			ui.label(&g_ui, draw.split_right(&title, ui.columns(&g_ui, count.count + 1)), ui.phrase_text(&count), theme.MUTED, .Right)
+		}
 		ui.label(&g_ui, title, path_full(g.at, path_now()), color, .Tail)
 	}
 	draw.split_top(&area, theme.GAP_OUT)
@@ -117,6 +179,7 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	g_ui.surface = whole
 	return
 }
+
 folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
 	head := ui.line_take(&g_ui, area) if g.at != TOP else {}
 	rows, click := ui.list(&g_ui, area^, &g.list)
@@ -129,9 +192,12 @@ folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
 	if g.at != TOP { // as wide as the rows, which may have a bar at their side
 		head = {rows.area.x + theme.PADDING, head.y, max(rows.area.w - 2 * theme.PADDING, 0), head.h}
 		size, date := columns_split(&head)
-		ui.label(&g_ui, head, "Name", theme.MUTED_HI)
-		ui.label(&g_ui, size, "Size", theme.MUTED_HI, .Right)
-		ui.label(&g_ui, date, "Changed (UTC)", theme.MUTED_HI, .Right)
+		if g.sort == .Extension {
+			g_head = .Extension if sort_head_draw(draw.split_right(&head, ui.columns(&g_ui, 11)), "Extension", .Extension, .Right) else g_head
+		}
+		g_head = .Name if sort_head_draw(head, "Name", .Name) else g_head
+		g_head = .Size if sort_head_draw(size, "Size", .Size, .Right) else g_head
+		g_head = .Modified if sort_head_draw(date, "Changed (UTC)", .Modified, .Right) else g_head
 	}
 	return click
 }
@@ -181,7 +247,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove, .Empty, .Unpack, .Path: list_status_draw(r)
+	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Info: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
@@ -212,6 +278,10 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 		ui.label(&g_ui, r, ui.phrase_text(&g_told), theme.OK)
 		return
 	}
+	if g_side_on {
+		ui.label(&g_ui, r, "Enter opens  d unpins  b back", theme.MUTED_HI)
+		return
+	}
 	if g.mark_count > 0 {
 		bytes := u64(0)
 		for entry in g.order[:g.count] {
@@ -219,10 +289,9 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 		}
 		ui.phrase_number(&place, u64(g.mark_count))
 		ui.phrase_add(&place, " marked, ")
-		ui.phrase_number(&place, (bytes + 1023) / 1024)
-		ui.phrase_add(&place, " KiB")
+		size_add(&place, bytes)
 		ui.label_next(&g_ui, &rest, ui.phrase_text(&place), theme.WARN)
-		ui.label(&g_ui, rest, "  r restore  D delete" if trash_shown() else "  ^C copy  ^X cut  Z zip  d trash", theme.MUTED_HI, .Right)
+		ui.label(&g_ui, rest, "  r restore  D delete" if trash_shown() else "  R rename  ^C copy  ^X cut  Z zip  d trash", theme.MUTED_HI, .Right)
 		return
 	}
 	if trash_shown() && g.list.count > 0 {

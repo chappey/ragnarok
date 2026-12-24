@@ -21,6 +21,9 @@ THUMB_HEIGHT :: 96
 THUMBS_MOST  :: 64 // kept
 THUMB_FILE   :: 8 << 20 // larger files,
 THUMB_PIXELS :: 24 << 20 // and pictures that take more bytes, get none
+DECODER_BYTES :: 1 << 20 // more than any decoder takes for itself
+OWN_BYTES    :: 20 << 20 // more than this program and its globals take
+TASK_BYTES   :: 128 << 20 // PAGES_MOST of init
 
 Thumb :: struct {
 	key:           u64, // 0: none
@@ -57,7 +60,7 @@ tiles_draw :: proc "contextless" (area: draw.Rect) -> ui.Click {
 		name := draw.split_bottom(&r, ui.line_height(&g_ui))
 		name_draw(name, ui.field_text(&entry.name), theme.ACCENT if entry.is_folder else theme.FG)
 		thumb: ^Thumb
-		if !entry.is_folder && opener_shows(ui.field_text(&entry.name)) {
+		if !entry.is_folder && picture_named(ui.field_text(&entry.name)) {
 			thumb = thumb_find(entry, number)
 		}
 		if thumb == nil || thumb.width == 0 {
@@ -93,8 +96,7 @@ name_draw :: proc "contextless" (r: draw.Rect, name: string, color: u32) {
 	ui.label(&g_ui, rest, "..", theme.MUTED_HI)
 }
 
-@(private="file")
-opener_shows :: proc "contextless" (name: string) -> bool {
+picture_named :: proc "contextless" (name: string) -> bool {
 	for ending in ([?]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"}) {
 		if fmt.ends_fold(name, ending) {
 			return true
@@ -136,17 +138,10 @@ thumb_find :: proc "contextless" (entry: ^Entry, number: int) -> ^Thumb {
 	if !ok {
 		return nil
 	}
-	key := u64(0xCBF29CE484222325) // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
-	add :: proc "contextless" (key: ^u64, byte: u8) {
-		key^ = (key^ ~ u64(byte)) * 0x100000001B3
-	}
-	for i in 0 ..< len(path) {
-		add(&key, path[i])
-	}
-	for number in ([4]u64{u64(g.at), u64(entry.modified), entry.size, u64(theme.g_name)}) { // the theme is the ground behind it
-		for shift := uint(0); shift < 64; shift += 8 {
-			add(&key, u8(number >> shift))
-		}
+	key := KEY_START
+	key_add(&key, path)
+	for value in ([4]u64{u64(g.at), u64(entry.modified), entry.size, u64(theme.g_name)}) { // the theme is the ground behind it
+		key_add_number(&key, value)
 	}
 	key = max(key, 1)
 	for &t in g_thumbs {
@@ -178,20 +173,28 @@ thumbs_follow :: proc "contextless" () -> bool {
 		g_want_count = 0
 		return false
 	}
+	copy(g_wants[:], g_wants[1:g_want_count]) // now, as the window can be drawn meanwhile
+	g_want_count -= 1
 	g = &g_panes[want.pane]
 	oldest.key, oldest.seen, oldest.width, oldest.height = want.key, g_pictures, 0, 0
 	if path, ok := path_join(ui.field_text(&g.entries[want.entry].name)); ok {
-		thumb_make(oldest, &app.g_folders[g.at].files, path)
+		size, _ := picture_make(&app.g_folders[g.at].files, path, draw.surface(&oldest.pixels[0], THUMB_WIDTH, THUMB_WIDTH, THUMB_HEIGHT), THUMB_PIXELS)
+		oldest.width, oldest.height = size.x, size.y
 	}
 	g = &g_panes[g_pane]
-	copy(g_wants[:], g_wants[1:g_want_count])
-	g_want_count -= 1
 	return true
 }
 
-@(private="file")
-thumb_make :: proc "contextless" (t: ^Thumb, files: ^ipc.Files, path: string) {
+/*
+Draws the picture in a file, as large as `room` has space for but no larger than it is, at the start of `room`. A drawing
+has no size of its own and fills it. `whole` is how large it is itself. No size: there can be none.
+*/
+picture_make :: proc "contextless" (files: ^ipc.Files, path: string, room: draw.Surface, pixels_most: int) -> (size, whole: [2]int) {
 	if ipc.fs_call(files, .Open, path) != .None || files.channel.is_directory || files.channel.size > THUMB_FILE || files.channel.size == 0 {
+		return
+	}
+	bytes := int(files.channel.size)
+	if !memory_fits(bytes) {
 		return
 	}
 	if fmt.ends_fold(path, ".svg") {
@@ -200,40 +203,43 @@ thumb_make :: proc "contextless" (t: ^Thumb, files: ^ipc.Files, path: string) {
 			return
 		}
 		defer svg.file_drop(drawing)
-		width, height := fitting(max(drawing.width, 1), max(drawing.height, 1), true)
-		bytes := svg.render_bytes(drawing, width, height)
-		memory := ipc.memory_new(bytes)
-		defer ipc.memory_free(memory, bytes)
-		to := draw.surface(&t.pixels[0], THUMB_WIDTH, width, height)
+		fit := fitting(max(drawing.width, 1), max(drawing.height, 1), room, true)
+		work := svg.render_bytes(drawing, fit.x, fit.y)
+		if !memory_fits(bytes + work) {
+			return
+		}
+		memory := ipc.memory_new(work)
+		defer ipc.memory_free(memory, work)
+		to := draw.surface(room.pixels, room.pitch, fit.x, fit.y)
 		draw.fill(to, to.clip, theme.BG)
-		if svg.render(drawing, to, width, height, memory[:bytes]) == .None {
-			t.width, t.height = width, height
+		if svg.render(drawing, to, fit.x, fit.y, memory[:work], check = breathe) == .None {
+			size, whole = fit, {int(clamp(drawing.width, 1, 1e6)), int(clamp(drawing.height, 1, 1e6))}
 		}
 		return
 	}
-	size := int(files.channel.size)
-	file := ipc.memory_new(size)
-	defer ipc.memory_free(file, size)
-	if count, _ := ipc.fs_load(files, file[:size]); count < size {
+	file := ipc.memory_new(bytes)
+	defer ipc.memory_free(file, bytes)
+	if count, _ := ipc.fs_load(files, file[:bytes]); count < bytes {
 		return
 	}
-	about, wrong := image.header(file[:size], THUMB_WIDTH)
-	if wrong != .None || about.width * about.height * 3 + about.work > THUMB_PIXELS {
+	about, wrong := image.header(file[:bytes], room.width)
+	need := about.width * about.height * 3 + about.work
+	if wrong != .None || need > pixels_most || !memory_fits(bytes + need + DECODER_BYTES) {
 		return
 	}
-	picture, _ := image.load_bytes(file[:size], theme.BG, side = THUMB_WIDTH)
+	picture, _ := image.load_bytes(file[:bytes], theme.BG, breathe, side = room.width)
 	defer image.drop(&picture)
 	if picture.pixels == nil || picture.rows < picture.height {
 		return
 	}
-	t.width, t.height = fitting(f64(picture.width), f64(picture.height), false)
+	size, whole = fitting(f64(picture.width), f64(picture.height), room, false), {picture.width, picture.height}
 	// Each pixel is the middle of all that it stands for.
-	for y in 0 ..< t.height {
-		top := y * picture.height / t.height
-		end := max((y + 1) * picture.height / t.height, top + 1)
-		for x in 0 ..< t.width {
-			left := x * picture.width / t.width
-			right := max((x + 1) * picture.width / t.width, left + 1)
+	for y in 0 ..< size.y {
+		top := y * picture.height / size.y
+		end := max((y + 1) * picture.height / size.y, top + 1)
+		for x in 0 ..< size.x {
+			left := x * picture.width / size.x
+			right := max((x + 1) * picture.width / size.x, left + 1)
 			sum: [3]int
 			for row in top ..< end {
 				line := picture.pixels[(row * picture.width + left) * 3:][:(right - left) * 3]
@@ -242,17 +248,30 @@ thumb_make :: proc "contextless" (t: ^Thumb, files: ^ipc.Files, path: string) {
 				}
 			}
 			sum /= (end - top) * (right - left)
-			t.pixels[y * THUMB_WIDTH + x] = u32(sum.r) << 16 | u32(sum.g) << 8 | u32(sum.b)
+			room.pixels[y * room.pitch + x] = u32(sum.r) << 16 | u32(sum.g) << 8 | u32(sum.b)
 		}
 	}
+	return
 }
 
 // The size with the same shape that fits. Only a drawing is made larger than it is.
 @(private="file")
-fitting :: proc "contextless" (width, height: f64, grows: bool) -> (w, h: int) {
-	scale := min(THUMB_WIDTH / width, THUMB_HEIGHT / height)
+fitting :: proc "contextless" (width, height: f64, room: draw.Surface, grows: bool) -> [2]int {
+	scale := min(f64(room.width) / width, f64(room.height) / height)
 	if !grows {
 		scale = min(scale, 1)
 	}
-	return clamp(int(width * scale + 0.5), 1, THUMB_WIDTH), clamp(int(height * scale + 0.5), 1, THUMB_HEIGHT)
+	return {clamp(int(width * scale + 0.5), 1, room.width), clamp(int(height * scale + 0.5), 1, room.height)}
+}
+
+// Whether there is memory for something that is soon given back, beside a window as large as the screen. Asking for more
+// than there is would end the program.
+memory_fits :: proc "contextless" (bytes: int) -> bool {
+	taken := OWN_BYTES + ipc.window_pixels_most() * size_of(u32)
+	for some in ([?][]u8{g_picks.bytes, g_held.bytes, g_walk_memory, g_info.memory, g_zip.list, g_zip.bytes, g_zip.room}) {
+		taken += len(some)
+	}
+	taken += MEMORY_BYTES if g_archive_memory != nil else 0
+	taken += LOOK_WIDTH * LOOK_HEIGHT * size_of(u32) if g_look.pixels != nil else 0
+	return taken + bytes <= TASK_BYTES
 }
