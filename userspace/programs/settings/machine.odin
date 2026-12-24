@@ -81,7 +81,7 @@ net_look :: proc "contextless" (now: u64) -> bool {
 		return false
 	}
 	if !n.asked {
-		if now >= n.next_us && (section() == .System || section() == .Clock) {
+		if now >= n.next_us && (section() == .About || section() == .Desktop) {
 			n.asked, n.come, n.next_us = true, 0, now + 5 * SECOND
 			net_ask(.Status)
 		}

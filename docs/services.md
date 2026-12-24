@@ -738,11 +738,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 40 Settings App: `userspace/programs/settings`
 
-- **40.1 Sections:** Appearance, Audio, Input, Clock, Display, and System at the left, what is in the chosen one at the right. A change is saved and seen at once; a slider saves when it is let go. There is nothing to confirm but restarting and powering off.
-- **40.2 Keys:** `j`/`k` or `Tab` go through the sections. Enter or `l` goes into one: there `j`/`k` move from row to row, `h`/`l` change the value, Enter presses a button, and Escape goes back. `q` quits.
-- **40.3 Saving:** The whole file is written anew (`Create`, `Write`, `Keep`), so there is never half of one. Comments and unknown keys that somebody has typed into it are lost then. If saving fails, all shows what is still in the file.
+- **40.1 Sections:** Appearance, Bar & Desktop, Audio, Input, Capture, Browse, Guide, and About at the left, what is in the chosen one at the right, with a small picture of what it leads to: the desktop, what a held key types, how far the pointer goes, or a picture in the quality of a recording. A change is saved and seen at once; a slider saves when it is let go. `record` and `browse` take theirs when they are opened next, and the window says so. There is nothing to confirm but restarting and powering off.
+- **40.2 Keys:** `j`/`k`, `Tab` or `Shift+Tab` go through the sections. Enter or `l` goes into one: there `j`/`k` move from row to row, `h`/`l` change the value, Enter presses a button, and Escape goes back. Page Up and Page Down scroll About. `q` quits.
+- **40.3 Saving:** What is in the file is read first and gets only what was changed here, so what another program has written meanwhile stays, and the window follows the file. A `record` that is open writes all of `[capture]` as it knows it. The whole file is written anew (`Create`, `Write`, `Keep`), so there is never half of one. Comments and unknown keys that somebody has typed into it are lost then. If saving fails, all shows what is still in the file.
 - **40.4 Volume:** That of all sound, which is not in the file: it belongs to `audio`, and the bar sets the same one.
-- **40.5 What it shows:** Its own `Start` has the status of sound; the frame counters and all about the machine come from the telemetry (5.14). It asks the network service every 5 s while the section Clock or System is open. That connection only takes `Status`: `net` refuses every other request on it.
+- **40.5 What it shows:** Its own `Start` has the status of sound; the frame counters and all about the machine come from the telemetry (5.14). It asks the network service every 5 s while the section Bar & Desktop or About is open. That connection only takes `Status`: `net` refuses every other request on it.
 - **40.6 Started by `wm` only:** Nobody else can give it the file, so it ends with a word about that when it is started from a prompt.
 - **40.7 Left out:** Changing the size of the screen, choosing one of several sound cards, names of zones, and daylight saving time.
 

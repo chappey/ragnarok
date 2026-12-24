@@ -6,6 +6,9 @@ file for that, the names of the pictures for behind the windows, and what it sho
   save.odin     the file, and the pictures there are
   machine.odin  sound, network and telemetry
   view.odin     the window
+  preview.odin  what a choice looks like
+  picture.odin  the wallpaper in that
+  about.odin    the system and the machine
 */
 package settings
 
@@ -17,11 +20,13 @@ import "lib:ui"
 
 Section :: enum {
 	Appearance,
+	Desktop,
 	Audio,
 	Input,
-	Clock,
-	Display,
-	System,
+	Capture,
+	Browse,
+	Guide,
+	About,
 }
 
 // A line that can be changed.
@@ -42,12 +47,31 @@ Row :: enum {
 	Offset,
 	Hours,
 	Seconds,
+	Rate,
+	Height,
+	Quality,
+	Replay,
+	Pointer,
+	Gain,
+	Countdown,
+	Shelf,
+	Raven,
+	Tour,
 	Restart,
 	Power_Off,
 }
 
 @(rodata)
-section_names := [Section]string{.Appearance = "Appearance", .Audio = "Audio", .Input = "Input", .Clock = "Clock", .Display = "Display", .System = "System"}
+section_names := [Section]string {
+	.Appearance = "Appearance",
+	.Desktop    = "Bar & Desktop",
+	.Audio      = "Audio",
+	.Input      = "Input",
+	.Capture    = "Capture",
+	.Browse     = "Browse",
+	.Guide      = "Guide",
+	.About      = "About",
+}
 
 SECOND :: u64(1_000_000)
 
@@ -68,6 +92,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	file_load()
 	pictures_find()
 	machine_open()
+	g_seen = ipc.fs_watch(g_file)
 	due := u64(0)
 	for {
 		stale, idle := false, true
@@ -84,6 +109,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		now := ipc.now_us()
 		stale |= net_look(now)
+		stale |= file_look()
+		stale |= picture_look(now)
 		if now >= due { // for the clock, and what the machine does
 			due = (now / SECOND + 1) * SECOND
 			ipc.telemetry_request()
@@ -92,7 +119,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
-		app.wait(due)
+		app.wait(min(due, picture_due()))
 	}
 }
 
@@ -101,18 +128,23 @@ section :: proc "contextless" () -> Section {
 }
 
 rows_of :: proc "contextless" (s: Section) -> []Row {
-	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Place, .Floating, .Wallpaper}
+	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Wallpaper}
+	@(static, rodata) desktop := [?]Row{.Place, .Floating, .Offset, .Hours, .Seconds}
 	@(static, rodata) audio := [?]Row{.Volume, .Mute, .Chime}
 	@(static, rodata) input := [?]Row{.Repeat_First, .Repeat_Next, .Mouse, .Typing}
-	@(static, rodata) clock := [?]Row{.Offset, .Hours, .Seconds}
-	@(static, rodata) system := [?]Row{.Restart, .Power_Off}
+	@(static, rodata) capture := [?]Row{.Rate, .Height, .Quality, .Replay, .Pointer, .Gain, .Countdown}
+	@(static, rodata) browse := [?]Row{.Shelf}
+	@(static, rodata) guide := [?]Row{.Raven, .Tour}
+	@(static, rodata) about := [?]Row{.Restart, .Power_Off}
 	switch s {
 	case .Appearance: return appearance[:]
+	case .Desktop:    return desktop[:]
 	case .Audio:      return audio[:] if app.g_sound != nil else nil
 	case .Input:      return input[:]
-	case .Clock:      return clock[:]
-	case .Display:
-	case .System:     return system[:]
+	case .Capture:    return capture[:]
+	case .Browse:     return browse[:]
+	case .Guide:      return guide[:]
+	case .About:      return about[:]
 	}
 	return nil
 }
@@ -128,11 +160,16 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	switch key {
-	case keys.TAB:
-		g_sections.picked = (g_sections.picked + 1) % len(Section)
-		g_row = .None
-	case keys.TAB | keys.SHIFT:
-		g_sections.picked = (g_sections.picked + len(Section) - 1) % len(Section)
+	case keys.PAGE_DOWN, keys.PAGE_UP, keys.CONTROL | 'd', keys.CONTROL | 'u':
+		#partial switch section() {
+		case .About: ui.list_key(&g_facts_seen, key)
+		case .Appearance:
+			ui.list_key(&g_pictures, key)
+			picture_choose(g_pictures.picked)
+		}
+	case keys.TAB: // which is the same key with Shift
+		back := app.shift_held()
+		g_sections.picked = (g_sections.picked + (len(Section) - 1 if back else 1)) % len(Section)
 		g_row = .None
 	case keys.ESCAPE:
 		if g_row == .None {
@@ -193,6 +230,16 @@ row_change :: proc "contextless" (row: Row, by: int) {
 	case .Seconds:      s.seconds = !s.seconds
 	case .Place:        s.bar_bottom = !s.bar_bottom
 	case .Floating:     s.small_float = !s.small_float
+	case .Rate:         s.capture.fps = step(s.capture.fps, by * RATE_STEP, settings.FPS)
+	case .Height:       s.capture.rows_most = step(s.capture.rows_most, by * HEIGHT_STEP, settings.ROWS_MOST)
+	case .Quality:      s.capture.quality = step(s.capture.quality, by * QUALITY_STEP, settings.QUALITY)
+	case .Replay:       s.capture.replay_s = step(s.capture.replay_s, by * REPLAY_STEP, settings.REPLAY_S)
+	case .Pointer:      s.capture.pointer = !s.capture.pointer
+	case .Gain:         s.capture.gain_db = step(s.capture.gain_db, by * GAIN_STEP, settings.GAIN_DB)
+	case .Countdown:    s.capture.countdown = !s.capture.countdown
+	case .Shelf:        s.bookmarks_bar = !s.bookmarks_bar
+	case .Raven:        s.guide.visible = !s.guide.visible
+	case .Tour:         s.guide.tour_done = !s.guide.tour_done
 	case .Volume:       volume_wish(g_volume + by * VOLUME_STEP)
 	case .Mute:         mute_toggle()
 	}
@@ -204,6 +251,11 @@ REPEAT_FIRST_STEP :: 50
 REPEAT_NEXT_STEP  :: 5
 MOUSE_STEP        :: 10
 VOLUME_STEP       :: 5
+RATE_STEP         :: 1
+HEIGHT_STEP       :: 60
+QUALITY_STEP      :: 5
+REPLAY_STEP       :: 5
+GAIN_STEP         :: 1
 OFFSET_STEP       :: 15 // minutes: no zone is on anything finer
 
 // To the next multiple of the step that way, if it is in the range.
@@ -216,7 +268,7 @@ step :: proc "contextless" (value, by: int, range: [2]int) -> int {
 
 row_press :: proc "contextless" (row: Row) {
 	#partial switch row {
-	case .Theme, .Place, .Floating, .Hours, .Seconds, .Mute: row_change(row, 1)
+	case .Theme, .Place, .Floating, .Hours, .Seconds, .Mute, .Pointer, .Countdown, .Shelf, .Raven, .Tour: row_change(row, 1)
 	case .Chime:               chime_play()
 	case .Restart, .Power_Off: g_asks = row
 	}
