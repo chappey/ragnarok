@@ -31,7 +31,7 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	area := to.clip
 	look(p, {f32(x), f32(y), f32(area.w), f32(area.h)})
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
-	p.corner_count, p.in_group = 0, false
+	p.corner_count, p.in_group, p.text_ground = 0, false, {}
 	run_paint(p, to, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
 }
 
@@ -93,7 +93,11 @@ pixels_of :: proc "contextless" (r: layout.Rect, from, corner: [2]int) -> (to: d
 
 @(private)
 out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x, y: int, area: draw.Rect, o: ^layout.Out, i: int, mark: ^int) {
-	if top := f32(y + seen.y - area.y); o.y + o.h + 2 < top || o.y > top + f32(seen.h) {
+	reach := f32(2)
+	if o.kind == .Back && p.styles[o.style].shadowed {
+		reach += css.shadow_reach(&p.c, &p.styles[o.style])
+	}
+	if top := f32(y + seen.y - area.y); o.y + o.h + reach < top || o.y - reach > top + f32(seen.h) {
 		return
 	}
 	into := to
@@ -126,7 +130,11 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		baseline := at_pixel(o.y + o.baseline, y, area.y)
 		color := s.color[.Color]
-		text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
+		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
+			text_ground_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text)
+		} else {
+			text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
+		}
 		if s.decoration != {} && color >> 24 > 40 {
 			thick := max(int(s.size / 14), 1)
 			if .Underline in s.decoration {
@@ -191,42 +199,49 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		mask_paint(p, to, r, s)
 		color = 0
 	}
-	round := int(max(length_px(s.length[.Radius_Top_Left], r), length_px(s.length[.Radius_Bottom_Right], r)))
-	first := s.color[.Border_Top_Color]
-	if round > 1 && .Left in ends && .Right in ends && to_opaque(color) && to_opaque(first) {
-		same := border[.Top] == border[.Bottom] && border[.Left] == border[.Right] && border[.Top] == border[.Left]
-		if same {
-			round = min(round, r.w / 2, r.h / 2)
-			if border[.Top] > 0 {
-				draw.rounded_rect(to, r, round, first & 0xFFFFFF)
-				draw.rounded_rect(to, draw.inset(r, border[.Top]), max(round - border[.Top], 0), color & 0xFFFFFF)
-			} else {
-				draw.rounded_rect(to, r, round, color & 0xFFFFFF)
-			}
-			ground_picture(p, to, r, s)
-			return
+	radii: Radii
+	kept: Corners
+	round := is_rounded(s)
+	if round {
+		radii = radii_of(s, f32(r.w), f32(r.h))
+		if .Left not_in ends {
+			radii[0], radii[3] = {}, {}
 		}
+		if .Right not_in ends {
+			radii[1], radii[2] = {}, {}
+		}
+	}
+	if s.shadowed {
+		shadows_paint(p, to, r, &radii, s, false)
+	}
+	if round {
+		kept = corners_keep(p, to, r, &radii)
+	}
+	if css.is_text_ground(&p.c, s) {
+		p.text_ground.is_on, p.text_ground.rect, p.text_ground.style = true, r, s
+		return
 	}
 	fill(to, r, color)
 	ground_picture(p, to, r, s)
+	if s.shadowed {
+		inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
+		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
+		shadows_paint(p, to, inner, &inside, s, true)
+	}
+	zones := border_corners(to, r, &radii, border, s)
 	for side in css.Side {
 		w := border[side]
 		if w == 0 {
 			continue
 		}
 		style := s.word[css.Words(int(css.Words.Border_Top_Style) + int(side))]
-		ink := s.color[css.Colors(int(css.Colors.Border_Top_Color) + int(side))]
-		// https://www.w3.org/TR/css-backgrounds-3/#border-style
-		#partial switch style {
-		case .Inset, .Groove: ink = shade(ink, side == .Bottom || side == .Right)
-		case .Outset, .Ridge: ink = shade(ink, side == .Top || side == .Left)
-		}
+		ink := border_ink(s, side)
 		line: draw.Rect
 		switch side {
-		case .Top:    line = {r.x, r.y, r.w, w}
-		case .Bottom: line = {r.x, r.y + r.h - w, r.w, w}
-		case .Left:   line = {r.x, r.y, w, r.h}
-		case .Right:  line = {r.x + r.w - w, r.y, w, r.h}
+		case .Top:    line = {r.x + zones[0].x, r.y, r.w - zones[0].x - zones[1].x, w}
+		case .Bottom: line = {r.x + zones[3].x, r.y + r.h - w, r.w - zones[3].x - zones[2].x, w}
+		case .Left:   line = {r.x, r.y + zones[0].y, w, r.h - zones[0].y - zones[3].y}
+		case .Right:  line = {r.x + r.w - w, r.y + zones[1].y, w, r.h - zones[1].y - zones[2].y}
 		}
 		#partial switch style {
 		case .Dotted, .Dashed:
@@ -255,16 +270,20 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		case: fill(to, line, ink)
 		}
 	}
+	if round {
+		corners_put(p, to, r, &radii, &kept)
+	}
 }
 
 @(private)
-to_opaque :: #force_inline proc "contextless" (color: u32) -> bool {
-	return color >> 24 == 255
-}
-
-@(private)
-length_px :: proc "contextless" (v: css.Len, r: draw.Rect) -> f32 {
-	return v.px + f32(v.part) * f32(min(r.w, r.h)) / 10000
+border_ink :: proc "contextless" (s: ^css.Style, side: css.Side) -> u32 {
+	ink := s.color[css.Colors(int(css.Colors.Border_Top_Color) + int(side))]
+	// https://www.w3.org/TR/css-backgrounds-3/#border-style
+	#partial switch s.word[css.Words(int(css.Words.Border_Top_Style) + int(side))] {
+	case .Inset, .Groove: return shade(ink, side == .Bottom || side == .Right)
+	case .Outset, .Ridge: return shade(ink, side == .Top || side == .Left)
+	}
+	return ink
 }
 
 // The lit and the dark side of a border that looks raised
@@ -279,8 +298,15 @@ shade :: proc "contextless" (color: u32, light: bool) -> u32 {
 // https://www.w3.org/TR/css-backgrounds-3/#background-image
 @(private)
 ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
-	if s.picture.count > 0 {
-		tiles_paint(p, to, r, s, s.picture, css.rare_of(&p.c, s).ground_size, {s.length[.Background_X], s.length[.Background_Y]}, s.word[.Background_Repeat])
+	all: [css.GROUNDS_MOST]css.Ground
+	count := css.grounds_of(&p.c, s, &all)
+	for i := count - 1; i >= 0; i -= 1 {
+		g := &all[i]
+		if g.gradient.count > 0 {
+			tiles_paint(p, to, r, s, g.gradient, g.size, g.place, g.repeat, is_gradient = true)
+		} else if g.url.count > 0 {
+			tiles_paint(p, to, r, s, g.url, g.size, g.place, g.repeat)
+		}
 	}
 }
 
@@ -295,18 +321,24 @@ mask_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 
 // A picture, as often as it has to be there. With a `tint` only its shape counts.
 @(private)
-tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, url, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0)) {
-	if p.pictures == nil {
-		return
-	}
-	ask := Picture_Ask{url = css.text_of(&p.c, url), sheet = css.sheet_of(&p.c, url)}
-	from, ok := p.pictures(p.user_ptr, ask)
-	if !ok || from.whole.x <= 0 || from.whole.y <= 0 {
-		return
-	}
-	own := [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
+tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, url, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0), is_gradient := false) {
 	size := size
 	room := [2]f32{f32(r.w), f32(r.h)}
+	ask: Picture_Ask
+	from: Picture
+	ok: bool
+	own := room
+	if !is_gradient {
+		if p.pictures == nil {
+			return
+		}
+		ask = {url = css.text_of(&p.c, url), sheet = css.sheet_of(&p.c, url)}
+		from, ok = p.pictures(p.user_ptr, ask)
+		if !ok || from.whole.x <= 0 || from.whole.y <= 0 {
+			return
+		}
+		own = [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
+	}
 	if from.loose && size.count == 0 { // https://www.w3.org/TR/css-images-3/#default-sizing
 		own *= min(room.x / own.x, room.y / own.y)
 	}
@@ -315,9 +347,17 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	if one.x < 1 || one.y < 1 {
 		return
 	}
-	ask.size = one
-	if from, ok = p.pictures(p.user_ptr, ask); !ok || from.pixels == nil {
-		return
+	if is_gradient {
+		g := css.gradient_read(&p.c, s, url, {f32(one.x), f32(one.y)}) or_else {}
+		if g.count == 0 {
+			return
+		}
+		gradient_table(p, &g)
+	} else {
+		ask.size = one
+		if from, ok = p.pictures(p.user_ptr, ask); !ok || from.pixels == nil {
+			return
+		}
 	}
 	at := r
 	at.x += int(place.x.px + f32(place.x.part) * f32(r.w - one.x) / 10000)
@@ -332,7 +372,11 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	at.y = first(at.y, into.clip.y, one.y) if down else at.y
 	for top := at.y; top < into.clip.y + into.clip.h; top += one.y {
 		for left := at.x; left < into.clip.x + into.clip.w; left += one.x {
-			picture_draw(into, {left, top, one.x, one.y}, from, tint)
+			if is_gradient {
+				gradient_paint(p, into, {left, top, one.x, one.y})
+			} else {
+				picture_draw(into, {left, top, one.x, one.y}, from, tint)
+			}
 			if !across {
 				break
 			}
@@ -401,8 +445,29 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		return
 	}
 	if p.pictures != nil {
-		if from, ok := p.pictures(p.user_ptr, {node = node, size = {r.w, r.h}, color = s.color[.Color]}); ok && from.pixels != nil {
-			picture_draw(to, r, from)
+		ask := Picture_Ask{node = node, size = {r.w, r.h}, color = s.color[.Color]}
+		at := r
+		if css.rare_of(&p.c, s).fit.count > 0 {
+			if own, known := p.pictures(p.user_ptr, {node = node}); known && own.whole.x > 0 {
+				from, size := css.object_place(&p.c, s, {f32(r.w), f32(r.h)}, [2]f32{f32(own.whole.x), f32(own.whole.y)} * p.c.zoom)
+				at = {r.x + int(from.x), r.y + int(from.y), clamp(int(size.x + 0.5), 1, 20_000), clamp(int(size.y + 0.5), 1, 20_000)}
+				ask.size = {at.w, at.h}
+			}
+		}
+		if from, ok := p.pictures(p.user_ptr, ask); ok && from.pixels != nil {
+			if !is_rounded(s) {
+				picture_draw(draw.clipped(to, r), at, from)
+				return
+			}
+			less: [css.Side]f32
+			for side in css.Side {
+				less[side] = s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px + s.length[css.Lengths(int(css.Lengths.Padding_Top) + int(side))].px
+			}
+			radii := radii_of(s, f32(r.w) + less[.Left] + less[.Right], f32(r.h) + less[.Top] + less[.Bottom])
+			radii = radii_inside(radii, less[.Top], less[.Right], less[.Bottom], less[.Left])
+			kept := corners_keep(p, to, r, &radii)
+			picture_draw(draw.clipped(to, r), at, from)
+			corners_put(p, to, r, &radii, &kept)
 			return
 		}
 	}

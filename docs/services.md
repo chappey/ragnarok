@@ -961,7 +961,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
 - **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
-- **62.6 Left out:** Animations, shadows, gradients, filters, more than one picture behind a box, counters, `@container`, fonts from the network, and all that changes under the pointer.
+- **62.6 Left out:** Animations, `conic-gradient()`, shadows of text, filters, counters, `@container`, and fonts from the network. Colors are mixed in the space of the screen, whatever a sheet asks for.
 - **62.7 Rules in rules:** Each becomes a rule of its own, with `&` as an `:is()` of the selectors around it. *(Trade-off: declarations behind a nested rule need a copy of the selectors, which costs room in the tables, but matching stays as it was.)*
 - **62.8 `@supports` is honest:** It reads the value as if it counted, and says no if any part of it is not known here. So a site gives its simpler layout and not one that breaks.
 - **62.9 Layers of imports:** A sheet imported into a layer is read before the one that imports it, so an `@layer` statement in front of the `@import` does not change the order.
@@ -986,6 +986,8 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **64.6 Scrolling:** The library keeps how far each box is scrolled, for up to 64 of them, until another page is loaded. The wheel moves the innermost box that still can, and with `Shift` it moves across. The keys move the page, or the largest box if the page itself does not scroll. *(Trade-off: the thin bars at the edges only show the place, and cannot be dragged.)*
 - **64.7 Turned and scaled:** Such a part is drawn aside, on black and on white to know what shows through, and then put in its place. *(Trade-off: at most 256 Ki pixels, and none within another; what is larger is only moved to where its middle belongs.)*
 - **64.8 States:** `:hover`, `:active`, `:focus` and `:checked` are live, so menus, tabs and switches made of CSS alone work. When one changes, the page is only styled again if a selector that names it could fit one of the elements it changed for, and laid out again only if more than colours came out different. *(Trade-off: all elements are styled again then, not only those near by.)*
+- **64.9 Round corners:** What is under the four corners of a round box is kept before the box is drawn, and put back after it as far as the rounding wants, for backgrounds, pictures and all that a box cuts off alike. *(Trade-off: at most 64 Ki pixels of corners at a time; beyond that they stay square.)*
+- **64.10 Shadows:** How dark one is comes from the distance to the edge of its box, with no picture that is blurred, so a large one costs no memory.
 
 ## 65 Web Browser: `userspace/programs/browse`
 

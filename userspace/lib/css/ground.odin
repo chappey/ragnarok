@@ -3,12 +3,12 @@ package css
 
 // Pictures behind a box, and those through which it is seen: where they are and how large.
 // https://www.w3.org/TR/css-backgrounds-3/#backgrounds https://www.w3.org/TR/css-masking-1/#positioned-masks
-// Of several only the first counts. The values stay texts until something is drawn.
+// The values stay texts until something is drawn. Of masks only the first counts.
 
 // One of several, of `background` or `mask`
 @(private)
 Ground_Layer :: struct {
-	url, at, size, repeat: Span,
+	url, gradient, at, size, repeat: Span,
 }
 
 @(private)
@@ -16,7 +16,7 @@ ground_is :: proc "contextless" (property: Property, short: Short) -> bool {
 	if short != .None {
 		return short == .Mask
 	}
-	return property == of_other(.Mask) || property >= of_other(.Background_Size) && property <= of_other(.Stroke_Width)
+	return property == of_other(.Mask) || property >= of_other(.Box_Shadow) && property <= of_other(.Background_Clip) || property >= of_other(.Background_Size) && property <= of_other(.Stroke_Width)
 }
 
 @(private)
@@ -40,8 +40,12 @@ ground_layer :: proc "contextless" (c: ^Sheets, from, to: int) -> (layer: Ground
 			}
 		case .Number, .Percent, .Dimension: widen(&layer.size if sized else &layer.at, int(t.at), r.at)
 		case .Function:
-			is_size := math_is(text_of(c, t.text))
+			name := text_of(c, t.text)
+			is_size := math_is(name)
 			block_skip(&r)
+			if gradient_is(name) {
+				layer.gradient = span(int(t.text.at), r.at)
+			}
 			if is_size {
 				widen(&layer.size if sized else &layer.at, int(t.at), r.at)
 			}
@@ -67,6 +71,16 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 	p := Others(int(property) - P_OTHERS)
 	end := to
 	#partial switch p {
+	case .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
+		pieces: [PIECES_MOST]Piece
+		sizes := Sizes{16, 16, 18}
+		count, ok := pieces_read(c, from, to, &sizes, &pieces)
+		if !ok || (count != 1 && p == .Object_Fit) {
+			return false
+		}
+		if word := word_find(text_of(c, span(from, to))); word == .None && p == .Box_Shadow {
+			end = from
+		}
 	case .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat: // up to the next layer
 		r := Reader{c, from, to}
 		for {

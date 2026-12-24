@@ -464,6 +464,10 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Rotate:            return &r.rotate
 	case .Scale:             return &r.scale
 	case .Transform_Origin:  return &r.origin
+	case .Box_Shadow:        return &r.shadow
+	case .Object_Fit:        return &r.fit
+	case .Object_Position:   return &r.fit_at
+	case .Background_Clip:   return &r.ground_clip
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -508,12 +512,15 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
+	case .Box_Shadow:
+		s.shadowed = from.shadowed
+		rare_put(c, s, p, rare_of(c, from).shadow)
 	case .Mask:
 		s.masked = from.masked
 		rare_put(c, s, p, rare_of(c, from).mask)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -566,12 +573,15 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
+	case .Box_Shadow:
+		s.shadowed = d.span.count > 0
+		rare_put(c, s, p, d.span)
 	case .Mask:
 		s.masked = d.span.count > 0
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip:
 		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span

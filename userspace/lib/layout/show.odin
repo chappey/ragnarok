@@ -296,7 +296,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			k := &l.boxes[b.first]
 			out.gap_x, out.gap_w = x + k.x, k.w
 		}
-		if is_seen(s) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
+		if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
 			out_add(l, out)
 		} else if b.node == l.d.html || b.node == l.d.body {
 			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))

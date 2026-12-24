@@ -219,7 +219,7 @@ raised :: proc "contextless" (l: ^Layout, box, above: u32) -> (up: f32, ends: bi
 // The box of an inline element is only drawn if there is something to see.
 @(private)
 is_seen :: proc "contextless" (s: ^css.Style) -> bool {
-	if s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 {
+	if s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 || s.shadowed {
 		return true
 	}
 	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0

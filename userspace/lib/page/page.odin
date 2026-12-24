@@ -49,6 +49,11 @@ Page :: struct {
 	scrolls:  [SCROLLS_MOST]Scroll,
 	corner_count: int,
 	in_group: bool,
+	text_ground: Text_Ground,
+	gradient: css.Gradient, // the one in `table`
+	gradient_solid: bool,
+	table_from, table_step: f32,
+	table:    [TABLE_MOST]u32,
 	has_page: bool,
 }
 

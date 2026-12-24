@@ -98,25 +98,42 @@ rounded_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [
 	}
 	radii := radii_of(s, f.w + border[int(css.Side.Left)] + border[int(css.Side.Right)], f.h + border[int(css.Side.Top)] + border[int(css.Side.Bottom)])
 	radii = radii_inside(radii, border[int(css.Side.Top)], border[int(css.Side.Right)], border[int(css.Side.Bottom)], border[int(css.Side.Left)])
-	begin := p.corner_count
-	kept: [4]draw.Rect
+	kept := corners_keep(p, to, box, &radii)
+	run_paint(p, to, from, corner, first, last, effect, depth)
+	corners_put(p, to, box, &radii, &kept)
+}
+
+// What was at the corners of something round before it was drawn
+@(private)
+Corners :: struct {
+	at:    int, // in Page.corners
+	rects: [4]draw.Rect,
+}
+
+@(private)
+corners_keep :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect, radii: ^Radii) -> (kept: Corners) {
+	kept.at = p.corner_count
 	for i in 0 ..< 4 {
-		r := draw.intersect(corner_rect(box, &radii, i), to.clip)
+		r := draw.intersect(corner_rect(box, radii, i), to.clip)
 		if r.w <= 0 || r.h <= 0 || p.corner_count + r.w * r.h > CORNER_PIXELS {
 			continue
 		}
-		kept[i] = r
+		kept.rects[i] = r
 		for row in r.y ..< r.y + r.h {
 			copy(p.corners[p.corner_count:][:r.w], to.pixels[row * to.pitch + r.x:][:r.w])
 			p.corner_count += r.w
 		}
 	}
-	run_paint(p, to, from, corner, first, last, effect, depth)
-	at := begin
-	for r, i in kept {
+	return
+}
+
+@(private)
+corners_put :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect, radii: ^Radii, kept: ^Corners) {
+	at := kept.at
+	for r, i in kept.rects {
 		for row in r.y ..< r.y + r.h {
 			for column in r.x ..< r.x + r.w {
-				if cover := corner_cover(box, &radii, i, column, row); cover < 255 {
+				if cover := corner_cover(box, radii, i, column, row); cover < 255 {
 					pixel := &to.pixels[row * to.pitch + column]
 					pixel^ = draw.blend_plain(p.corners[at], pixel^, cover)
 				}
@@ -124,9 +141,266 @@ rounded_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [
 			}
 		}
 	}
-	p.corner_count = begin
+	p.corner_count = kept.at
 }
 
+/*
+Draws the corners of a border, where two sides meet and where they are round, and says how much of the sides that took.
+Those that are square and of one color are left to the sides. https://www.w3.org/TR/css-backgrounds-3/#corner-transitions
+*/
+@(private)
+border_corners :: proc "contextless" (to: draw.Surface, r: draw.Rect, radii: ^Radii, border: [css.Side]int, s: ^css.Style) -> (zones: [4][2]int) {
+	inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
+	inside := radii_inside(radii^, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
+	for i in 0 ..< 4 {
+		beside := css.Side.Left if i == 0 || i == 3 else css.Side.Right
+		above := css.Side.Top if i < 2 else css.Side.Bottom
+		wide, high := border[beside], border[above]
+		ink_beside, ink_above := border_ink(s, beside), border_ink(s, above)
+		if wide == 0 && high == 0 || radii[i] == {} && (ink_beside == ink_above || wide == 0 || high == 0) {
+			continue
+		}
+		zone := [2]int{min(max(wide, int(radii[i].x + 0.99)), r.w), min(max(high, int(radii[i].y + 0.99)), r.h)}
+		zones[i] = zone
+		at := draw.Rect{r.x if beside == .Left else r.x + r.w - zone.x, r.y if above == .Top else r.y + r.h - zone.y, zone.x, zone.y}
+		seen := draw.intersect(at, to.clip)
+		slope := math.sqrt(f32(wide * wide + high * high))
+		for y in seen.y ..< seen.y + seen.h {
+			for x in seen.x ..< seen.x + seen.w {
+				part := u32(255)
+				if draw.contains(inner, {x, y}) {
+					part = 255 - corner_cover(inner, &inside, i, x, y)
+					if part == 0 {
+						continue
+					}
+				}
+				dx := f32(x - r.x) + 0.5 if beside == .Left else f32(r.x + r.w - x) - 0.5
+				dy := f32(y - r.y) + 0.5 if above == .Top else f32(r.y + r.h - y) - 0.5
+				share := u32(clamp((dx * f32(high) - dy * f32(wide)) / slope + 0.5, 0, 1) * 255) if ink_above != ink_beside else 255
+				pixel := &to.pixels[y * to.pitch + x]
+				if share > 0 {
+					pixel^ = draw.blend_plain(pixel^, ink_above & 0xFFFFFF, (ink_above >> 24) * part / 255 * share / 255)
+				}
+				if share < 255 {
+					// What is left of the pixel, once the other one is on it
+					rest := (255 - share) * 255 / max(255 - share * (ink_above >> 24) / 255 * part / 255, 1)
+					pixel^ = draw.blend_plain(pixel^, ink_beside & 0xFFFFFF, (ink_beside >> 24) * part / 255 * min(rest, 255) / 255)
+				}
+			}
+		}
+	}
+	return
+}
+
+// -- Gradients --
+
+@(private)
+TABLE_MOST :: 1024 // our choice: steps of a gradient
+
+@(private)
+gradient_table :: proc "contextless" (p: ^Page, g: ^css.Gradient) {
+	p.gradient = g^
+	from, to := f32(0), f32(1)
+	if g.repeats {
+		from, to = g.stops[0].at, max(g.stops[g.count - 1].at, g.stops[0].at + 1e-4)
+	} else {
+		from, to = min(g.stops[0].at, 0), max(g.stops[g.count - 1].at, 1)
+	}
+	p.table_from, p.table_step = from, (to - from) / (TABLE_MOST - 1)
+	once := g^
+	once.repeats = false
+	p.gradient_solid = true
+	for &color, i in p.table {
+		color = css.gradient_color(&once, from + f32(i) * p.table_step)
+		p.gradient_solid &= color >> 24 == 255
+	}
+}
+
+@(private)
+table_color :: #force_inline proc "contextless" (p: ^Page, at: f32) -> u32 {
+	step := (at - p.table_from) / p.table_step
+	if p.gradient.repeats {
+		step = math.wrap(step, f32(TABLE_MOST - 1))
+	}
+	return p.table[int(clamp(step, 0, TABLE_MOST - 1) + 0.5) & (TABLE_MOST - 1)]
+}
+
+// How far the gradient is at the middle of a pixel, from the upper left corner of its box
+@(private)
+gradient_at :: #force_inline proc "contextless" (g: ^css.Gradient, x, y: int) -> f32 {
+	at := [2]f32{f32(x) + 0.5, f32(y) + 0.5}
+	if g.radial {
+		d := (at - g.center) * g.way
+		return math.sqrt(d.x * d.x + d.y * d.y)
+	}
+	return at.x * g.way.x + at.y * g.way.y + g.start
+}
+
+@(private)
+gradient_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect) {
+	seen := draw.intersect(r, to.clip)
+	g := &p.gradient
+	for y in seen.y ..< seen.y + seen.h {
+		row := to.pixels[y * to.pitch + seen.x:][:max(seen.w, 0)]
+		if !g.radial && abs(g.way.x) * f32(r.w) < p.table_step / 2 { // the whole row is of one color
+			color := table_color(p, gradient_at(g, 0, y - r.y))
+			for &pixel in row {
+				pixel = over(pixel, color)
+			}
+			continue
+		}
+		for &pixel, i in row {
+			color := table_color(p, gradient_at(g, seen.x + i - r.x, y - r.y))
+			pixel = color & 0xFFFFFF if p.gradient_solid else over(pixel, color)
+		}
+	}
+}
+
+// The background of a box that only its text shows
+@(private)
+Text_Ground :: struct {
+	is_on: bool,
+	rect:  draw.Rect,
+	style: ^css.Style,
+}
+
+// Draws text in the colors of a gradient: first aside as a shape, then through it.
+@(private)
+text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline: int, text: string) {
+	ground := &p.text_ground
+	seen := draw.intersect({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, to.clip)
+	if seen.w <= 0 || seen.h <= 0 {
+		return
+	}
+	all: [css.GROUNDS_MOST]css.Ground
+	has := false
+	if css.grounds_of(&p.c, ground.style, &all) > 0 && all[0].gradient.count > 0 {
+		if g, ok := css.gradient_read(&p.c, ground.style, all[0].gradient, {f32(ground.rect.w), f32(ground.rect.h)}); ok {
+			gradient_table(p, &g)
+			has = true
+		}
+	}
+	plain := ground.style.color[.Background_Color]
+	if p.in_group || seen.w * seen.h > GROUP_PIXELS || !has { // one color for all of it
+		if has {
+			plain = table_color(p, gradient_at(&p.gradient, r.x + r.w / 2 - ground.rect.x, r.y + r.h / 2 - ground.rect.y))
+		}
+		text_draw(&p.type, to, s, pen, baseline, text, plain if plain >> 24 > 0 else 0xFF_000000)
+		return
+	}
+	aside := draw.surface(&p.group[0][0], seen.w, seen.w, seen.h)
+	draw.fill(aside, aside.clip, 0)
+	text_draw(&p.type, aside, s, pen - seen.x * 64, baseline - seen.y, text, 0xFF_FFFFFF)
+	for y in 0 ..< seen.h {
+		for x in 0 ..< seen.w {
+			if part := p.group[0][y * seen.w + x] & 255; part > 0 {
+				color := table_color(p, gradient_at(&p.gradient, seen.x + x - ground.rect.x, seen.y + y - ground.rect.y))
+				pixel := &to.pixels[(seen.y + y) * to.pitch + seen.x + x]
+				pixel^ = draw.blend_plain(pixel^, color & 0xFFFFFF, (color >> 24) * part / 255)
+			}
+		}
+	}
+}
+
+// -- Shadows --
+
+/*
+Draws those outside of a box, or those inside of it. How dark a pixel is comes from its distance to the edge of the
+shape, as if that were straight there: at the end of a blurred corner it is a little off, which one cannot see.
+https://www.w3.org/TR/css-backgrounds-3/#shadow-blur
+*/
+@(private)
+shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, box: draw.Rect, radii: ^Radii, s: ^css.Style, inset: bool) {
+	all: [css.SHADOWS_MOST]css.Shadow
+	count := css.shadows_of(&p.c, s, &all)
+	for i := count - 1; i >= 0; i -= 1 {
+		one := &all[i]
+		if one.inset != inset {
+			continue
+		}
+		spread := -one.spread if inset else one.spread
+		left, top := f32(box.x) + one.x - spread, f32(box.y) + one.y - spread
+		w, h := f32(box.w) + 2 * spread, f32(box.h) + 2 * spread
+		if w <= 0 || h <= 0 {
+			if inset {
+				fill(to, box, one.color)
+			}
+			continue
+		}
+		sigma := one.blur / 2 // the standard deviation: #shadow-blur
+		reach := one.blur * 1.5 + 1
+		round: [4]f32
+		for &radius, k in round {
+			radius = max(radii[k].x, radii[k].y)
+			if radius > 0 || one.blur > 0 {
+				radius = max(radius + spread, sigma * 1.2, 0)
+			}
+			radius = min(radius, w / 2, h / 2)
+		}
+		area := box
+		if !inset {
+			area = {int(left - reach) - 1, int(top - reach) - 1, int(w + 2 * reach) + 3, int(h + 2 * reach) + 3}
+		}
+		seen := draw.intersect(area, to.clip)
+		alpha := f32(one.color >> 24)
+		center := [2]f32{left + w / 2, top + h / 2}
+		for y in seen.y ..< seen.y + seen.h {
+			dy := f32(y) + 0.5 - center.y
+			for x := seen.x; x < seen.x + seen.w; x += 1 {
+				hidden := u32(0) // by the box itself: https://www.w3.org/TR/css-backgrounds-3/#shadow-shape
+				if !inset && draw.contains(box, {x, y}) {
+					corner := (0 if x < box.x + box.w / 2 else 1) if y < box.y + box.h / 2 else 3 if x < box.x + box.w / 2 else 2
+					hidden = corner_cover(box, radii, corner, x, y)
+					if hidden == 255 {
+						// All up to the corner on the other side is hidden as well
+						other := 1 if y < box.y + box.h / 2 else 2
+						if stop := box.x + box.w - int(radii[other].x) - 2; x > box.x + int(radii[0].x) && x > box.x + int(radii[3].x) && x < stop {
+							x = min(stop, seen.x + seen.w - 1)
+						}
+						continue
+					}
+				}
+				dx := f32(x) + 0.5 - center.x
+				radius := round[(0 if dx < 0 else 1) if dy < 0 else 3 if dx < 0 else 2]
+				qx, qy := abs(dx) - w / 2 + radius, abs(dy) - h / 2 + radius
+				away := min(max(qx, qy), 0) - radius
+				if qx > 0 && qy > 0 {
+					away += math.sqrt(qx * qx + qy * qy)
+				} else {
+					away += max(qx, qy, 0)
+				}
+				part := clamp(0.5 - away, 0, 1)
+				if one.blur > 0.5 {
+					part = smooth_step(away / sigma)
+				}
+				if inset {
+					part = 1 - part
+				}
+				if level := u32(part * alpha + 0.5) * (255 - hidden) / 255; level > 0 {
+					pixel := &to.pixels[y * to.pitch + x]
+					pixel^ = draw.blend_plain(pixel^, one.color & 0xFFFFFF, level)
+				}
+			}
+		}
+	}
+}
+
+// How much of a blurred half is seen that many deviations from its edge: 1 - Phi(x), good to a thousandth
+@(private)
+smooth_step :: proc "contextless" (x: f32) -> f32 {
+	if x <= -3 {
+		return 1
+	}
+	if x >= 3 {
+		return 0
+	}
+	// Abramowitz and Stegun, Handbook of Mathematical Functions, 26.2.18
+	a := abs(x)
+	d := 1 + a * (0.196854 + a * (0.115194 + a * (0.000344 + a * 0.019527)))
+	d *= d
+	tail := 0.5 / (d * d)
+	return tail if x > 0 else 1 - tail
+}
 /*
 Draws a run aside, on black and on white, so that it is known what can be seen through, and then as its transform wants
 it. What is too large for that, or within another such run, is only shifted.
@@ -149,7 +423,11 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 	x0, y0, x1, y1 := f32(1e9), f32(1e9), f32(-1e9), f32(-1e9)
 	for &o in p.outs[first:last] {
 		s := &p.seen[o.frame]
-		r := layout.Rect{o.x + s.shift.x - 1, o.y + s.shift.y - 1, o.w + 2, o.h + 2}
+		reach := f32(1)
+		if o.kind == .Back && p.styles[o.style].shadowed {
+			reach += css.shadow_reach(&p.c, &p.styles[o.style])
+		}
+		r := layout.Rect{o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}
 		if s.space == effect {
 			r = cut(cut(r, s.clip), shown)
 		}

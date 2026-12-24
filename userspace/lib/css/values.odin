@@ -311,7 +311,13 @@ color_legacy :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, ok: bool) {
 	is_rgb := html.same(name, "rgb") || html.same(name, "rgba")
 	is_hsl := html.same(name, "hsl") || html.same(name, "hsla")
-	if !is_rgb && !is_hsl {
+	is_oklab, is_oklch := html.same(name, "oklab"), html.same(name, "oklch")
+	is_lab, is_lch := html.same(name, "lab"), html.same(name, "lch")
+	wide := is_oklab || is_oklch || is_lab || is_lch || html.same(name, "color")
+	if html.same(name, "color-mix") {
+		return color_mix(r)
+	}
+	if !is_rgb && !is_hsl && !wide {
 		if html.same(name, "light-dark") { // the first one
 			t := next_solid(r)
 			color, ok = color_token(r, &t)
@@ -334,6 +340,10 @@ color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, 
 			}
 			if is_hsl {
 				parts = hsl_mix(parts[0], parts[1], parts[2], parts[3])
+			} else if is_oklab || is_oklch {
+				parts = oklab_mix(polar(parts) if is_oklch else parts)
+			} else if is_lab || is_lch {
+				parts = lab_mix(polar(parts) if is_lch else parts)
 			}
 			color = u32(clamp(parts[3], 0, 1) * 255 + 0.5)
 			for p in parts[:3] {
@@ -348,7 +358,11 @@ color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, 
 			return
 		case .Number, .Percent, .Dimension:
 		case .Ident:
-			if !html.same(text_of(r.c, t.text), "none") {
+			word := text_of(r.c, t.text)
+			if wide && count == 0 && (html.same(word, "srgb") || html.same(word, "display-p3")) {
+				continue // the two are close enough for a page
+			}
+			if !html.same(word, "none") {
 				return
 			}
 			value = 0
@@ -370,6 +384,14 @@ color_function :: proc "contextless" (r: ^Reader, name: string) -> (color: u32, 
 		}
 		if count == 3 {
 			value = value / 100 if is_percent else value
+		} else if wide { // https://www.w3.org/TR/css-color-4/#ok-lab
+			full := f32(255)
+			if is_oklab || is_oklch {
+				full = 1 if count == 0 else 0.4
+			} else if is_lab || is_lch {
+				full = 100 if count == 0 else 150 if is_lch else 125
+			}
+			value = value / 100 * full if is_percent else value * (255 if full == 255 else 1)
 		} else if is_rgb && is_percent {
 			value *= 2.55
 		}
@@ -418,7 +440,7 @@ Piece :: struct {
 }
 
 @(private)
-PIECES_MOST :: 32
+PIECES_MOST :: 48
 
 @(private)
 pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces: ^[PIECES_MOST]Piece) -> (count: int, ok: bool) {
@@ -475,8 +497,9 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 			} else if color, is_color := color_function(&r, name); is_color {
 				p.d.kind, p.d.color = .Color, color
 			} else {
-				p.d.kind = .Nothing // passed over: a gradient, a counter, attr()
-				c.passed_over = true
+				p.d.kind = .Nothing // a gradient, or passed over: a counter, attr()
+				p.d.span = t.text if gradient_is(name) else {}
+				c.passed_over |= p.d.span.count == 0
 				r.at = int(t.text.at + t.text.count) + 1
 				block_skip(&r)
 			}
@@ -532,6 +555,10 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return false
 	}
 	if short == .None {
+		if property == of_other(.Background_Image) && has_picture(pieces[:count]) {
+			put(c, property, {kind = .Text, span = span(from, to)})
+			return true
+		}
 		if property == of_other(.Content) {
 			put(c, property, {kind = .Text, span = span(from, to)})
 			return true
@@ -540,6 +567,8 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	}
 	if short == .Background { // the part that needs its text
 		put(c, of_other(.Background_Size), {kind = .Text, span = ground_layer(c, from, to).size})
+		put(c, of_other(.Background_Clip), {kind = .Text})
+		return background_read(c, pieces[:count], span(from, to))
 	}
 	return shorthand_read(c, short, pieces[:count])
 }
@@ -716,7 +745,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -783,7 +812,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Radius:  return in_four(.Radius_Top_Left, p)
 	case .Border_Spacing: return p == of_length(.Spacing_X) || p == of_length(.Spacing_Y)
 	case .Background:
-		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_word(.Background_Repeat) || covers(.Background_Position, p)
+		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_other(.Background_Clip) || p == of_word(.Background_Repeat) || covers(.Background_Position, p)
 	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
@@ -828,7 +857,7 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Mask, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
+	case .None, .All, .Background, .Mask, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])
@@ -869,7 +898,6 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
 		return border_read(c, short, pieces)
 	case .Background_Position: return position_put(c, pieces)
-	case .Background: return background_read(c, pieces)
 	case .Font: return font_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside
@@ -991,11 +1019,21 @@ position_take :: proc "contextless" (pieces: []Piece) -> (both: [2]Decl, ok: boo
 	return both, true
 }
 
-// https://www.w3.org/TR/css-backgrounds-3/#background: only the first picture, and the color
+// https://www.w3.org/TR/css-backgrounds-3/#background: the color, and the place of the first picture
 @(private)
-background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+has_picture :: proc "contextless" (pieces: []Piece) -> bool {
+	for piece in pieces {
+		if piece.d.kind == .Text || piece.d.kind == .Nothing && piece.d.span.count > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -> bool {
 	color := Decl{kind = .Color}
-	image := Decl{kind = .Text}
+	image := Decl{kind = .Text, span = all if has_picture(pieces) else {}}
 	repeat := Word.Repeat
 	places: [4]Piece
 	place_count, layer := 0, 0
@@ -1008,11 +1046,7 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 		d := piece.d
 		switch {
 		case d.kind == .Color || d.kind == .Current: color = d
-		case d.kind == .Text:
-			if layer == 0 {
-				image = d
-			}
-		case d.kind == .Nothing: // a gradient
+		case d.kind == .Text, d.kind == .Nothing: // a picture or a gradient
 		case d.kind == .Word && word_fits(.Background_Repeat, d.word):
 			repeat = d.word if layer == 0 else repeat
 		case d.kind == .Word && (d.word == .Left || d.word == .Right || d.word == .Top || d.word == .Bottom || d.word == .Center),
