@@ -677,7 +677,6 @@ host_of :: proc "contextless" (address: string) -> string {
 }
 
 // What comes behind the last slash of an address and before its query, if there is anything
-@(private = "file")
 last_name :: proc "contextless" (address: string) -> string {
 	plain := address_plain(address)
 	start, end := len(plain), len(plain)

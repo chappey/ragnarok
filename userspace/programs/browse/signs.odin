@@ -6,7 +6,7 @@ import "lib:svg"
 // The signs that lib:draw has not, lines in a square of 16 by 16 like those there, and the mark of the empty tab.
 
 Sign :: enum u8 {
-	Reload, Lock, Shield, Book, Download, Dots, Plus, Clock, Ribbon, Trash, Code, Save, Star_Bar, Zoom, Keys, Copy, Window, Cross,
+	Reload, Lock, Shield, Book, Download, Dots, Plus, Clock, Ribbon, Trash, Code, Save, Star_Bar, Zoom, Keys, Copy, Window, Cross, Back, Forward,
 }
 
 @(private = "file")
@@ -36,6 +36,8 @@ g_paths := [Sign]string {
 	.Copy     = "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
 	.Window   = "M8 3.5H2.5v10h10V8M9.8 2.5h3.7v3.7M13.5 2.5L7.6 8.4",
 	.Cross    = "M4 4l8 8M12 4l-8 8",
+	.Back     = "M13 8H3M7 4L3 8l4 4",
+	.Forward  = "M3 8h10M9 4l4 4l-4 4",
 }
 
 // Each band lies over one of the others and under the next, as in meta/samples/valknut.svg.

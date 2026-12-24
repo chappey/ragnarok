@@ -140,6 +140,12 @@ Wish :: struct {
 		Bookmark_Behind, // in another tab
 		Bookmark_Drop,
 		Suggestion, // that number
+		Copy, // what is selected
+		Link_Behind, // what the menu of the page is about
+		Link_Copy,
+		Picture_Behind,
+		Picture_Copy,
+		Picture_Save,
 	},
 	number: int,
 }
@@ -183,6 +189,12 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .Bookmark, .Bookmark_Behind: bookmark_go(w.number, new_tab = w.what == .Bookmark_Behind)
 	case .Bookmark_Drop: bookmark_remove(w.number)
 	case .Suggestion: suggest_go(w.number, new_tab = false)
+	case .Copy:           selection_copy()
+	case .Link_Behind:    popup_link_open()
+	case .Link_Copy:      popup_link_copy()
+	case .Picture_Behind: popup_picture_open()
+	case .Picture_Copy:   popup_picture_copy()
+	case .Picture_Save:   popup_picture_save()
 	}
 	g_view_due = true
 }

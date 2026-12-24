@@ -407,18 +407,25 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool, front := false) {
 		note_set("That link does not work here: ", target)
 		return
 	}
-	address_set(&from, page_address() if is_web(page_address()) else "")
 	if new_tab {
-		if number, ok := tab_new(front = false); ok {
-			g_tabs[number].title_count = copy(g_tabs[number].title[:], target)
-			navigate(number, target, address_text(&from))
-			if front {
-				tab_show(number)
-			}
-		}
+		tab_behind(target, front)
 		return
 	}
+	address_set(&from, page_address() if is_web(page_address()) else "")
 	navigate(g_tab, target, address_text(&from))
+}
+
+// Opens what this page leads to in another tab, which stays behind if not `front`.
+tab_behind :: proc "contextless" (target: string, front := false) {
+	from: Address
+	address_set(&from, page_address() if is_web(page_address()) else "")
+	if number, ok := tab_new(front = false); ok {
+		g_tabs[number].title_count = copy(g_tabs[number].title[:], target)
+		navigate(number, target, address_text(&from))
+		if front {
+			tab_show(number)
+		}
+	}
 }
 
 // -- Finding --

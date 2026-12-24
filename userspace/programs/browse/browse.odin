@@ -294,6 +294,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 			} else if g_press.is_on {
 				press_end(at)
 			}
+		} else if event.code == 2 && event.down && in_page && !is_start() && entry() != nil {
+			g_choosing, g_view_due = 0, true
+			page_popup_open(at)
 		} else if event.code == 3 && event.down && in_page { // the wheel. HID Usage Tables, 9
 			if link := link_at(at); link != 0 {
 				link_go(link, new_tab = true, front = app.shift_held())
@@ -489,10 +492,7 @@ page_key :: proc "contextless" (key: keys.Key) {
 		if e := entry(); text == "" && e != nil {
 			text = address_text(&e.address)
 		}
-		if text != "" {
-			ipc.clip_copy(transmute([]u8)text)
-			note_set("Copied ", text)
-		}
+		address_copy(text)
 	case keys.ESCAPE:
 		switch {
 		case resource_of(tab().pending) != nil: stop()

@@ -1,16 +1,27 @@
 package browse
 
 import "lib:draw"
+import "lib:fmt"
+import "lib:image"
+import "lib:ipc"
+import "lib:page"
 import "lib:theme"
 import "lib:ui"
 
-// The menu of a bookmark or of a tab, which the right button opens beside it. Services 65.17 and 65.25
+// The menu of a bookmark, a tab or what is on the page, which the right button opens beside it. Services 65.17, 65.25, 65.28
 
 Popup :: enum u8 {
 	None,
 	Bookmark,
 	Tab,
+	Page,
 }
+
+// What the menu of the page is about. The page can change below it, so nothing here is a place in its tree.
+@(private = "file")
+g_link: Address
+@(private = "file")
+g_picture: Key
 
 @(private = "file")
 g_popup: struct {
@@ -30,6 +41,75 @@ Choice :: struct {
 
 popup_open :: proc "contextless" (of: Popup, number: int, place: draw.Rect) {
 	g_popup = {of, number, place, {}}
+}
+
+page_popup_open :: proc "contextless" (at: [2]int) {
+	node := node_at(at)
+	g_link, g_picture = {}, {}
+	if link := page.link_of(g_page, node); link != 0 {
+		link_address(link, &g_link)
+	}
+	if node != 0 {
+		g_picture, _, _ = picture_find(node, "", 0, asks = false)
+	}
+	popup_open(.Page, 0, {at.x, at.y - theme.GAP_IN, 0, 0})
+}
+
+// The address of the picture, or "" if it has none that could be opened: it came with the page.
+@(private = "file")
+picture_address :: proc "contextless" () -> string {
+	r := resource_of(g_picture)
+	return address_text(&r.url) if r != nil && is_web(address_text(&r.url)) else ""
+}
+
+popup_link_open :: proc "contextless" () {
+	tab_behind(address_text(&g_link))
+}
+
+popup_link_copy :: proc "contextless" () {
+	address_copy(address_text(&g_link))
+}
+
+popup_picture_open :: proc "contextless" () {
+	tab_behind(picture_address())
+}
+
+popup_picture_copy :: proc "contextless" () {
+	address_copy(picture_address())
+}
+
+popup_picture_save :: proc "contextless" () {
+	r := resource_of(g_picture)
+	if r == nil || r.state != .Done {
+		return
+	}
+	address, data := picture_address(), resource_bytes(r)
+	how: [128]u8
+	count := 0
+	if name := last_name(address); !ipc.has(name, '.') { // then what it is says which program is for it
+		count = copy(how[:], "filename=")
+		count += copy(how[count:], name[:min(len(name), 80)] if name != "" else "picture")
+		switch {
+		case image.is_gif(data):                      count += copy(how[count:], ".gif")
+		case fmt.starts_fold(string(data), "\x89PNG"): count += copy(how[count:], ".png")
+		case fmt.starts_fold(string(data), "\xFF\xD8"): count += copy(how[count:], ".jpg")
+		case fmt.starts_fold(string(data), "RIFF"):    count += copy(how[count:], ".webp")
+		case r.vector:                                count += copy(how[count:], ".svg")
+		}
+	}
+	if wrong := save_begin(g_picture, string(how[:count]), address, len(data)); wrong != "" {
+		note_set(wrong)
+		return
+	}
+	save_put(data) // what goes wrong comes out at the end
+	save_end("")
+}
+
+address_copy :: proc "contextless" (text: string) {
+	if text != "" {
+		ipc.clip_copy(transmute([]u8)text)
+		note_set("Copied ", text)
+	}
 }
 
 popup_covers :: proc "contextless" (at: [2]int) -> bool {
@@ -69,13 +149,46 @@ popup_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 		} else {
 			g_popup.of = .None
 		}
+	case .Page:
+		choices: [7]Choice
+		count := 0
+		add :: proc "contextless" (choices: ^[7]Choice, count: ^int, text: string, sign: Sign, what: type_of(Wish{}.what), is_dead := false) {
+			choices[count^] = {text, sign, {what = what}, is_dead}
+			count^ += 1
+		}
+		if g_link.count > 0 {
+			add(&choices, &count, "Open link in new tab", .Plus, .Link_Behind, !is_web(address_text(&g_link)))
+			add(&choices, &count, "Copy link address", .Copy, .Link_Copy)
+		}
+		if r := resource_of(g_picture); r != nil {
+			add(&choices, &count, "Open image in new tab", .Window, .Picture_Behind, picture_address() == "")
+			add(&choices, &count, "Save image", .Save, .Picture_Save, r.state != .Done)
+			add(&choices, &count, "Copy image address", .Copy, .Picture_Copy, picture_address() == "")
+		}
+		if g_has_selection {
+			add(&choices, &count, "Copy", .Copy, .Copy)
+		}
+		if g_link.count == 0 && resource_of(g_picture) == nil {
+			t, e := tab(), entry()
+			has_source := e != nil && resource_of(e.key) != nil
+			add(&choices, &count, "Back", .Back, .Back, t.at == 0)
+			add(&choices, &count, "Forward", .Forward, .On, t.at + 1 >= t.count)
+			add(&choices, &count, "Reload", .Reload, .Reload)
+			add(&choices, &count, "Save page", .Save, .Save, !has_source)
+			add(&choices, &count, "Back to the page" if e != nil && e.source else "View page source", .Code, .Source, !has_source)
+		}
+		choices_draw(c, wish, choices[:count])
 	}
 }
 
 @(private = "file")
 choices_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish, choices: []Choice) {
 	line, size := ui.line_height(c) + 2 * theme.GAP_IN, sign_size(c)
-	width := ui.columns(c, 19) + size + 7 * theme.GAP_IN
+	columns := 19
+	for choice in choices {
+		columns = max(columns, ui.text_columns(choice.text) + 1)
+	}
+	width := ui.columns(c, columns) + size + 7 * theme.GAP_IN
 	p := &g_popup
 	x, y := clamp(p.place.x, 0, max(g_view.x + g_view.w - width, 0)), p.place.y + p.place.h + theme.GAP_IN
 	p.area = {x, y, width, len(choices) * line + 2 * theme.GAP_IN}
