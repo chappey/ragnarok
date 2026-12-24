@@ -114,7 +114,11 @@ blank_open :: proc "contextless" () {
 	if tab_new() {
 		text_open()
 		g.path = "no file"
-		prompt_begin(.Open)
+		if has_folder() {
+			picker_open(.Files)
+		} else {
+			prompt_begin(.Open)
+		}
 	}
 }
 

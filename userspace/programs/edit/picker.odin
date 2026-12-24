@@ -392,8 +392,8 @@ file_load :: proc "contextless" (e: Entry) -> bool {
 		return false
 	}
 	p.bytes, _ = ipc.fs_load(files, p.m.file[:size])
-	for c in p.m.file[:min(p.bytes, 1024)] {
-		if c == 0 { // no text
+	for c in p.m.file[:p.bytes] { // all of it, as a PDF begins like a text
+		if c == 0 {
 			return false
 		}
 	}
