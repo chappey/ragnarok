@@ -128,6 +128,7 @@ State :: struct {
 	gap:                          f64, // between two letters
 	is_bold, leans:               bool,
 	lists:                        int, // the last of Text.lists that counts
+	overflows:                    bool, // of the element itself: what is outside of its view is seen
 	spread:                       f64, // how wide a text has to be, or 0
 }
 
@@ -437,7 +438,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		s.is_out = true
 		return
 	}
-	s.clip_id = ""
+	s.clip_id, s.overflows = "", false
 	looks_read(r, s, t)
 	if s.is_out {
 		return
@@ -497,7 +498,7 @@ link_of :: proc "contextless" (attributes: string) -> string {
 }
 
 // An <svg> in another one, or a <symbol>: https://www.w3.org/TR/SVG2/coords.html#EstablishingANewSVGViewport. What is
-// outside of its view is not cut off.
+// outside of its view is cut off, unless it says so itself. https://www.w3.org/TR/SVG2/render.html#OverflowAndClipProperties
 @(private = "file")
 view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used) {
 	x, y := length_of(r, a, "x", .Across), length_of(r, a, "y", .Down)
@@ -511,6 +512,18 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 		return
 	}
 	inner := draw.mat2d_translate(x, y)
+	if !s.overflows && !s.is_hidden {
+		p, port := &r.outline, draw.mat2d_concat(inner, s.m)
+		draw.path_clear(p)
+		draw.path_rect(p, 0, 0, width, height)
+		if port.b == 0 && port.c == 0 { // all pixels that it touches, as it has a soft edge itself
+			bounds, _ := draw.path_bounds(p, port)
+			draw.clip_rect(&s.clip, bounds)
+		} else { // without room for a mask, it is the rectangle around
+			draw.clip_path(&r.raster, &s.clip, p, port, .Non_Zero)
+			charge(r, r.raster.work + s.clip.rect.w * s.clip.rect.h)
+		}
+	}
 	if box, ok := box_read(a); ok {
 		inner = draw.mat2d_concat(fit_matrix(box, max(width, 0), max(height, 0), fit_read(a)), inner)
 	}
@@ -708,6 +721,7 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 			s.gap = v.number
 		}
 	case "baseline-shift": baseline_shift(s, value)
+	case "overflow":       s.overflows = value == "visible" || value == "auto"
 	case "text-anchor": // https://www.w3.org/TR/SVG2/text.html#TextAnchoringProperties
 		switch value {
 		case "start":  s.anchor = 0
