@@ -7,8 +7,8 @@ import "lib:ui"
 import "lib:xml"
 
 /*
-The search, and what is selected. Pages are looked through one at a time between two looks at the keys, as a long PDF
-takes a while. A match lies on one page, or in one paragraph of a book.
+The search, and what is selected. Counting all matches is in tally.odin. Pages are looked through one at a time between
+two looks at the keys, as a long PDF takes a while. A match lies on one page, or in one paragraph of a book.
 */
 
 SEARCH_US  :: u64(2_000_000) // our choice: in a book
@@ -25,12 +25,15 @@ g_machine: pattern.Machine
 g_pattern_number: u32 // each has its own
 g_marking: bool // what the pattern matches is marked
 g_found: Caret // the match that was gone to. The unit is -1 if there is none
+g_found_end: int // behind it, in a text
+g_found_index: int // of all matches on its page
 g_seeking: struct { // in the pages
 	is_on:   bool,
 	forward: bool,
 	page:    int,
 	from:    int, // the letter behind which it goes on, or before which
 	left:    int, // pages
+	more:    int, // times that it goes on from what it finds, for keys that came meanwhile
 }
 g_anchor, g_caret: Caret // what is selected is between them
 g_selecting: bool // the button is down
@@ -54,6 +57,7 @@ search_begin :: proc "contextless" (from: Place) -> bool {
 	}
 	g_pattern_number += 1
 	g_marking = true
+	tally_begin()
 	search(true, from)
 	return true
 }
@@ -71,8 +75,12 @@ search :: proc "contextless" (forward: bool, start: Place) {
 		return
 	}
 	p := &d.paged
+	if g_seeking.is_on && g_seeking.forward == forward {
+		g_seeking.more += 1
+		return
+	}
 	page, from := start.unit, -1
-	if g_found.unit >= 0 && is_in_sight(g_found) {
+	if found_is_in_sight() {
 		page, from = g_found.unit, g_found.at
 	} else {
 		for c, i in page_chars(d, page) {
@@ -82,15 +90,23 @@ search :: proc "contextless" (forward: bool, start: Place) {
 			}
 		}
 	}
-	g_seeking = {true, forward, page, from, p.count + 1}
+	g_seeking = {true, forward, page, from, p.count + 1, 0}
 }
 
-// Looks through one page. False if there is nothing to do.
+// Looks through some pages. False if there is nothing to do.
 search_step :: proc "contextless" () -> bool {
-	s, d := &g_seeking, document()
-	if !s.is_on || d.form != .Pages {
+	if !g_seeking.is_on || document().form != .Pages {
 		return false
 	}
+	for until := ipc.now_us() + SLICE_US; g_seeking.is_on && ipc.now_us() < until; {
+		page_search()
+	}
+	return true
+}
+
+@(private = "file")
+page_search :: proc "contextless" () {
+	s, d := &g_seeking, document()
 	matches := page_matches(d, s.page)
 	chosen := -1
 	for m, i in matches {
@@ -101,49 +117,59 @@ search_step :: proc "contextless" () -> bool {
 			chosen = i
 		}
 	}
+	if chosen >= 0 && s.more > 0 {
+		s.more -= 1
+		s.from, s.left = matches[chosen][0], d.paged.count + 1
+		return
+	}
 	if chosen >= 0 {
 		s.is_on = false
-		g_found = {s.page, matches[chosen][0]}
-		if !is_in_sight(g_found) {
-			box := page_chars(d, s.page)[g_found.at].box
-			place_show({s.page, 0, box.y0})
-		}
-		return true
+		g_found, g_found_index = {s.page, matches[chosen][0]}, chosen
+		box, scale := page_chars(d, s.page)[g_found.at].box, d.paged.scales[s.page]
+		pan_show(s.page, int(box.x0 * scale), int(box.x1 * scale))
+		found_show()
+		return
 	}
 	s.left -= 1
 	if s.left <= 0 {
 		s.is_on = false
 		g_message = "Not found"
-		return true
+		return
 	}
 	s.page = (s.page + (1 if s.forward else d.paged.count - 1)) % d.paged.count
 	s.from = -1 if s.forward else max(int)
-	return true
 }
 
-@(private = "file")
-is_in_sight :: proc "contextless" (c: Caret) -> bool {
+// Where the match is that was gone to, in pixels from the start of the document. It asks lib:pdf for the letters.
+found_height :: proc "contextless" () -> (y, high: int, ok: bool) {
 	d := document()
-	y, high := 0, 0
-	if d.form == .Pages {
-		chars := page_chars(d, c.unit)
-		if c.at >= len(chars) {
-			return false
-		}
-		y = d.paged.tops[c.unit] + int(chars[c.at].box.y0 * d.paged.scales[c.unit])
-	} else {
-		y = flow_find(&d.flow, block_of(&d.flow, c.at), c.at).y
-		high = line_height(.Body)
+	if g_found.unit < 0 {
+		return
 	}
-	return y >= view_top() && y + high <= view_top() + g_area.h
+	if d.form == .Pages {
+		chars := page_chars(d, g_found.unit)
+		if g_found.at >= len(chars) {
+			return
+		}
+		box, scale := chars[g_found.at].box, d.paged.scales[g_found.unit]
+		return d.paged.tops[g_found.unit] + int(box.y0 * scale), int((box.y1 - box.y0) * scale), true
+	}
+	return flow_find(&d.flow, block_of(&d.flow, g_found.at), g_found.at).y, line_height(.Body), true
+}
+
+// Whether it can be seen, or will be once the window does not move any more.
+@(private = "file")
+found_is_in_sight :: proc "contextless" () -> bool {
+	y, high := found_height() or_return
+	return y + high > int(g_goal) && y < int(g_goal) + g_area.h
 }
 
 @(private = "file")
 lines_search :: proc "contextless" (d: ^Document, forward: bool, start: Place) {
 	b := &d.flow
 	block, from := start.unit, start.at
-	if g_found.unit >= 0 && is_in_sight(g_found) {
-		block, from = block_of(b, g_found.at), g_found.at + (1 if forward else 0)
+	if found_is_in_sight() {
+		block, from = block_of(b, g_found.at), g_found_end if forward else g_found.at
 	}
 	until := ipc.now_us() + SEARCH_US
 	for step in 0 ..= b.block_count { // the first block twice: for what is on its other side
@@ -163,7 +189,7 @@ lines_search :: proc "contextless" (d: ^Document, forward: bool, start: Place) {
 			high = from - 1
 		}
 		text := b.text[first:end]
-		found := -1
+		found, found_end := -1, 0
 		for next := low - first; ipc.now_us() <= until; {
 			match := pattern.find(&g_pattern, &g_machine, text, next) or_break
 			if first + int(match[0]) > high {
@@ -171,17 +197,15 @@ lines_search :: proc "contextless" (d: ^Document, forward: bool, start: Place) {
 			}
 			next = pattern.after(text, match)
 			if match[1] > match[0] { // an empty one shows nothing
-				found = first + int(match[0])
+				found, found_end = first + int(match[0]), first + int(match[1])
 				if forward {
 					break
 				}
 			}
 		}
 		if found >= 0 {
-			g_found = {0, found}
-			if !is_in_sight(g_found) {
-				place_show({at, found, 0})
-			}
+			g_found, g_found_end = {0, found}, found_end
+			found_show()
 			return
 		}
 	}
@@ -262,7 +286,7 @@ caret_at :: proc "contextless" (at: [2]int) -> Caret {
 	if d.form == .Pages {
 		return pages_hit(at)
 	}
-	return {0, flow_hit(&d.flow, at.x - book_x(), at.y - g_area.y + view_top())}
+	return {0, flow_hit(&d.flow, at.x - book_x(), height_at(at.y))}
 }
 
 selection_copy :: proc "contextless" () {

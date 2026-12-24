@@ -45,7 +45,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `inspect` (from `files`) | That single file (read/write), without the clipboard |
 | `view` | `pictures/` on one volume + clipboard (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `browse` | network + `downloads/`, `bookmarks.ini`, `cookies.ini` and `settings.ini` on one volume + clipboard + starting programs (from a terminal: network + that single file, read-only; from `files`: only the file) |
-| `read` | `documents/` on one volume + clipboard (from `files`: that single file, read-only) |
+| `read` | `documents/` and `read_state.ini` on one volume + clipboard (from `files`: that single file, read-only, and `read_state.ini`) |
 | `read` (from the tour) | One sample document, read-only + clipboard |
 | `guide` | `settings.ini` on one volume (3.27) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |
@@ -82,6 +82,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.25 Replacing the system:** Only a bridge can ask for it, and what it brings has to be signed with the key of the system that runs. `update` checks that itself and writes what it has checked, and it alone gets to write the partition that the machine started from, which the kernel finds by its GUID (Drivers 13.5). A key holder could bring an older system that was signed once and is known to be weak: nothing counts versions.
 - **3.26 Wireless networks:** `net` can read and write `1:/wifi.ini` and no other file. The passphrase in it is not encrypted, so whatever holds the whole first volume can read it, as with the key of 3.24. Which network the machine is in can be changed from the terminal and `wm` only. Beacons and other frames come from anybody nearby: they are read in Ring 3 with every length checked, and until the keys are there nothing but the steps of joining is taken. The firmware is code that we cannot read; the IOMMU, where there is one that we drive, keeps it to the memory of its queues (Drivers 12).
 - **3.27 The guide:** `guide` stands above the windows all the time, so it gets little: it never has the keys, and `wm` tells it only the name of the program that has them and how often a few things were done, never a title. It can ask `wm` for one of seven things that a key does as well, once for each click in its corner, so it cannot act by itself. The name comes from the file of a program, and one that takes the name of another gets the wrong tips and nothing else. A hole in it could change the settings within their ranges.
+- **3.28 What was read:** `read` gets `1:/read_state.ini` whoever starts it by its name, also a program that cannot reach that volume itself; that program gets nothing back from it. A hole in `read` could see and change the list of the last 100 documents, with where in them the user was, but not open them, and it has no network. Whatever holds the whole volume can read the file too.
 
 ## 4 Memory Protections
 

@@ -2,6 +2,7 @@ package read
 
 import "lib:app"
 import "lib:draw"
+import "lib:ipc"
 import "lib:pdf"
 import "lib:theme"
 import "lib:ui"
@@ -10,6 +11,13 @@ import "lib:ui"
 OUTLINE_COLUMNS :: 34
 BESIDE_COLUMNS  :: OUTLINE_COLUMNS + 48 // from here on the contents stand beside the text, and not in its place
 
+NAME_LEAST  :: 8 // the bar has no name if there is less room for it
+TYPED_LEAST :: 16 // and no page while something is typed
+
+FLASH_US   :: u64(700_000) // our choice, of the bar after a reload
+FLASH_PART :: 90 // our choice, of 255: how much of its color there is at first
+
+g_flash_us: u64 // when that began; 0: it is over
 g_hover: pdf.Target // the link below the mouse
 g_link: [256]u8
 g_link_count: int
@@ -49,6 +57,7 @@ view_draw :: proc "contextless" () {
 		return
 	}
 	status := ui.status_bar(c, &area)
+	flash_draw(c, status)
 	part: draw.Rect
 	if g_outline_open {
 		part = area
@@ -59,7 +68,11 @@ view_draw :: proc "contextless" () {
 			area.w = 0
 		}
 	}
-	if area.w > 0 {
+	page_chosen := false
+	if area.w > 0 && g_overview {
+		settle(area)
+		page_chosen = overview_draw(c, area)
+	} else if area.w > 0 {
 		settle(area)
 		whole := c.surface
 		c.surface = draw.clipped(whole, area)
@@ -80,10 +93,25 @@ view_draw :: proc "contextless" () {
 	chosen := g_outline_open && outline_draw(c, part)
 	status_draw(c, status)
 	app.frame_end(c)
-	if chosen {
-		outline_choose()
+	if chosen || page_chosen {
+		if chosen {
+			outline_choose()
+		} else {
+			overview_choose()
+		}
 		view_draw()
 	}
+}
+
+// A new version of the file has come in: the bar lights up, and goes back to what it was.
+@(private = "file")
+flash_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	if g_flash_us == 0 {
+		return
+	}
+	left := FLASH_US - min(ipc.now_us() - g_flash_us, FLASH_US)
+	color := draw.blend(theme.SURFACE, theme.OK, u32(left * FLASH_PART / FLASH_US))
+	draw.rounded_rect(c.surface, {r.x - theme.PADDING, r.y, r.w + 2 * theme.PADDING, r.h}, theme.RADIUS, color)
 }
 
 @(private = "file")
@@ -142,23 +170,51 @@ outline_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
 	page, count := page_now()
+	last := page
+	if document().form == .Pages {
+		page, last = row_first(&document().paged, page), row_end(&document().paged, page) - 1
+	}
 	text: ui.Phrase
+	switch g_awaits {
+	case .Nothing:
+	case .Mark: ui.phrase_add(&text, "m_ ")
+	case .Go:   ui.phrase_add(&text, "'_ ")
+	}
 	ui.phrase_add(&text, "[")
+	if g_overview {
+		page = clamp(g_overview_list.picked, 0, count - 1)
+		last = page
+	}
 	if g_area.h > 0 {
 		ui.phrase_number(&text, u64(min(page + 1, count)))
+		if last > page {
+			ui.phrase_add(&text, "-")
+			ui.phrase_number(&text, u64(last + 1))
+		}
 		ui.phrase_add(&text, "/")
 		ui.phrase_number(&text, u64(count))
 	}
 	ui.phrase_add(&text, "]  ")
-	ui.phrase_number(&text, u64(zoom_now()))
-	ui.phrase_add(&text, "%")
-	if document().form == .Pages && g_fit != .None {
+	if g_overview {
+		ui.phrase_add(&text, "Enter goes there  t back")
+	} else {
+		ui.phrase_number(&text, u64(zoom_now()))
+		ui.phrase_add(&text, "%")
+	}
+	if !g_overview && document().form == .Pages && g_fit != .None {
 		ui.phrase_add(&text, "  Fit-W" if g_fit == .Width else "  Fit-P")
 	}
 	place := ui.phrase_text(&text)
+	tally: ui.Phrase
+	tally_say(&tally)
+	if tally.count > 0 && !g_overview {
+		ui.label(c, draw.split_right(&r, min(ui.columns(c, tally.count + 2), r.w / 2)), ui.phrase_text(&tally), theme.ACCENT, .Right)
+	}
 	#partial switch g_focus {
 	case .Search, .Number:
-		ui.label(c, draw.split_right(&r, ui.columns(c, len(place))), place, theme.MUTED_HI)
+		if r.w >= ui.columns(c, len(place) + TYPED_LEAST) {
+			ui.label(c, draw.split_right(&r, ui.columns(c, len(place))), place, theme.MUTED_HI)
+		}
 		if g_seeking.is_on || g_message != "" {
 			seeking_say(c, &r)
 		}
@@ -180,6 +236,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	}
 	// Right behind the name, which gives way to it
 	room := r.w - ui.columns(c, len(place))
+	if room < ui.columns(c, NAME_LEAST) {
+		room = 0
+	}
 	ui.label(c, draw.split_left(&r, clamp(ui.columns(c, ui.text_columns(g_name) + 2), 0, max(room, 0))), g_name, theme.FG)
 	ui.label(c, r, place, theme.FG_HI)
 }

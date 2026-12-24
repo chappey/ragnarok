@@ -28,6 +28,7 @@ Block :: struct {
 	left:             u8, // columns
 	gap:              u8, // empty lines in front
 	opens_chapter:    bool, // which has no heading
+	table:            u16, // the number of its table, from 1 on, or 0. See table.odin
 }
 
 Style :: bit_set[enum u8 {Strong, Emphasis, Code, Link}; u8]

@@ -81,11 +81,11 @@ g_tips := [?]Tips {
 	}},
 	{"read", {
 		{"Tab", "the contents"},
-		{"i", "dark pages, or light ones"},
+		{"d", "two pages side by side"},
+		{"t", "all pages, to choose one"},
 		{"/", "find, then n and N"},
-		{"s, a", "fit the width, or the whole page"},
-		{"g, G", "the start, or the end"},
-		{"o", "another file"},
+		{"m, '", "set a mark, or go to it, with a letter"},
+		{"i", "dark pages, or light ones"},
 	}},
 	{"edit", {
 		{"i", "type, and Escape to stop"},

@@ -146,6 +146,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 		return wrong_set("There is no text in it" if b.missing + b.damaged == 0 else "Nothing in this book can be read")
 	}
 	d.form = .Lines
+	tables_find(b)
 	d.titles = b.text
 	for block, i in b.blocks[:b.block_count] {
 		if (block.kind == .Heading || block.opens_chapter) && d.outline_count < OUTLINE_MOST {
@@ -276,25 +277,40 @@ place_is_after :: proc "contextless" (a, b: Place) -> bool {
 	return a.at > b.at if a.at != b.at else a.part > b.part + 1
 }
 
+// How much of two versions of a book is the same, in bytes: at the start, and at the end.
+Change :: struct {
+	same, same_end: int,
+}
+
+change_find :: proc "contextless" (old, new: ^Document) -> (c: Change) {
+	if old.form != .Lines || new.form != .Lines {
+		return
+	}
+	a, b := old.flow.text[:old.flow.count], new.flow.text[:new.flow.count]
+	for c.same < min(len(a), len(b)) && a[c.same] == b[c.same] {
+		c.same += 1
+	}
+	for c.same_end < min(len(a), len(b)) - c.same && a[len(a) - 1 - c.same_end] == b[len(b) - 1 - c.same_end] {
+		c.same_end += 1
+	}
+	return
+}
+
 // Where a place of the old version of a book is in the new one: what is in front of all changes keeps its distance
 // from the start, and what is behind them that from the end. Between two changes it is where the same paragraph is
 // now, or else one of the next.
-place_moved :: proc "contextless" (old, new: ^Document, p: Place) -> Place {
+place_moved :: proc "contextless" (old, new: ^Document, c: Change, p: Place) -> Place {
 	p := p
+	if new.form != old.form {
+		return {}
+	}
 	if new.form == .Pages {
 		p.unit = clamp(p.unit, 0, new.paged.count - 1)
 		return p
 	}
 	a, b := old.flow.text[:old.flow.count], new.flow.text[:new.flow.count]
-	same := 0
-	for same < min(len(a), len(b)) && a[same] == b[same] {
-		same += 1
-	}
+	same, same_end := c.same, c.same_end
 	if p.at > same {
-		same_end := 0
-		for same_end < min(len(a), len(b)) - same && a[len(a) - 1 - same_end] == b[len(b) - 1 - same_end] {
-			same_end += 1
-		}
 		if p.at >= len(a) - same_end {
 			p.at += len(b) - len(a)
 		} else {

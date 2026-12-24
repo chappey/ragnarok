@@ -205,8 +205,11 @@ App :: struct {
 	screen:  bool, // no window: it gets a picture of the screen
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
 	browses: bool, // it gets the network, and what it keeps of the web
+	recalls: bool, // it gets the file that says where each document was left
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
+
+READ_STATE_FILE :: "read_state.ini" // of `read`, which finds it by this name. Services 50.17
 
 @(rodata)
 APPS := [ipc.App]App {
@@ -231,7 +234,7 @@ APPS := [ipc.App]App {
 	.Storage    = {name = "storage", kind = .Program, folders = true},
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
-	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents"},
+	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents", recalls = true},
 	.Browse     = {name = "browse", kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
 	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 	.Guide      = {name = "guide", kind = .Program, corner = true},
@@ -294,6 +297,9 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	}
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return
+	}
+	if app.recalls {
+		first_link(number, READ_STATE_FILE, writable = true) or_return
 	}
 	if app.records {
 		recorder_connect(number, app.keeps) or_return
@@ -452,6 +458,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		return -1, .Refused
 	}
 	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard, .Record}
+	recalls := false
 	image: sys.Handle
 	switch {
 	case name[0] == ipc.FILE_MARK:
@@ -465,10 +472,11 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		kind = .Terminal
 		image = image_named(name)
 	case:
-		// The one right that comes with a name: only these ask for the clipboard by their own keys, and
+		// The clipboard comes with a name: only these ask for it by their own keys, and
 		// `files`, which starts them, does not have it.
 		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" else {}
 		image = image_named(name)
+		recalls = name == "read" // where its documents were left is for it alone, too. Security 3.28
 	}
 	if image == 0 {
 		return -1, g_load_error
@@ -485,7 +493,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	}
 	g_programs[number].run, g_programs[number].grants = id, grants
 	name_set(number, name)
-	if !stage_connect(number, delegations[:count], flags) {
+	if !stage_connect(number, delegations[:count], flags) || (recalls && !first_link(number, READ_STATE_FILE, writable = true)) {
 		program_discard(number)
 		return -1, .Full
 	}

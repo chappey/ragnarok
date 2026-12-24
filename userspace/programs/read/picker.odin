@@ -26,8 +26,10 @@ picker_show :: proc "contextless" () {
 		g_message = "There is only this one file"
 		return
 	}
+	state_end()
 	document_drop(document())
 	tiles_drop()
+	g_overview, g_awaits = false, .Nothing
 	g_name = ""
 	ipc.window_title("read")
 	picker_read()

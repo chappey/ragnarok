@@ -8,51 +8,44 @@ import "lib:pdf"
 import "lib:theme"
 
 /*
-The pages of a PDF, one below the other. A page is drawn into tiles: all of it into one if it has room there, or else
-one for each strip of it. That happens a tile at a time between two looks at the keys, and what is not drawn yet
-shows an old tile of that page, stretched, or an empty page.
+The pages of a PDF: where each is, in rows of one or two, and the letters and links of those in sight.
 
-lib:pdf does one thing at a time. While it draws a page nothing else may ask it, so view_draw only uses what is kept
-here: the tiles, and for each page in sight its letters and links.
+lib:pdf does one thing at a time. While it draws a page nothing else may ask it, so view_draw only uses what is kept:
+the tiles of tiles.odin, and the sheets here.
 */
 
-TILE_PIXELS :: 5 << 19 // our choice: a page of A4 with 1360 columns
-TILES_MOST  :: 5
-PAGE_GAP    :: 10 // our choice, pixels
-SHEETS_MOST :: 5 // one of them is for looking through other pages
-SHEET_CHARS :: 48 * 1024 // our choice. Letters of a page beyond that are not found
-LINKS_MOST  :: 256
-URI_BYTES   :: 8192
-MATCHES_MOST :: 256
+PAGE_GAP     :: 10 // our choice, pixels: between two pages, whichever way
+SPREAD_LEAST :: 48 // our choice: the narrowest window with two pages side by side, in sizes of the text
+SHEETS_MOST  :: 9 // one of them is for looking through other pages
+SHEET_CHARS  :: 48 * 1024 // our choice. Letters of a page beyond that are not found
+LINKS_MOST   :: 256
+URI_BYTES    :: 8192
+MATCHES_MOST :: 1024 // our choice: of a page
 
 Paged :: struct {
 	document: pdf.Document,
 	count:    int,
 	sizes:    [][2]f32, // points
 	scales:   []f32, // pixels for one, of each page
-	tops:     []int, // and one more, for the end
+	tops:     []int, // of the row that each is in, and one more, for the end
 	// What those are for
 	area:     [2]int,
 	fit:      Fit,
 	percent:  int,
+	spread:   Spread,
+}
+
+// How many pages are side by side
+Spread :: enum u8 {
+	Single,
+	Covered, // two, but the first page is alone on the right, so odd pages are there, as in a bound book
+	Even, // two, from the first page on
 }
 
 Fit :: enum u8 {
 	Width,
 	Page,
 	None, // but `percent`
-}
-
-Tile :: struct {
-	pixels:        [^]u32,
-	is_ready:      bool,
-	is_dark:       bool,
-	version:       u32,
-	page:          int,
-	top:           int, // the first row of the page that it has
-	width, height: int,
-	scale:         f32,
-	used:          u64, // the picture that it was last seen in
 }
 
 Sheet :: struct {
@@ -73,13 +66,8 @@ Sheet :: struct {
 	used:       u64,
 }
 
-g_tile: [TILES_MOST]Tile
 g_sheet: [SHEETS_MOST]Sheet
-g_work: []u8 // for drawing a page
-g_pictures: u64 // that were made of the window
-g_pdf_fonts: pdf.Fonts
 g_text: [SHEET_CHARS * 4]u8 // the letters of a page for a search
-g_drawing: ^Tile
 
 // -- Loading --
 
@@ -153,71 +141,77 @@ target_place :: proc "contextless" (t: pdf.Target) -> Place {
 	return {t.page, 0, max(t.y - 8, 0) if t.has_y else 0}
 }
 
-// Drawing needs memory and fonts, which nobody pays for who reads a text.
-@(private = "file")
-render_open :: proc "contextless" () -> bool {
-	if g_pdf_fonts.sans == nil {
-		g_pdf_fonts = {ipc.font_request(.Sans), ipc.font_request(.Serif), ipc.font_request(.Mono)}
-	}
-	if len(g_work) == 0 {
-		bytes := pdf.RENDER_BYTES_GOOD if memory_fits(pdf.RENDER_BYTES_GOOD + TILE_PIXELS * size_of(u32)) else pdf.RENDER_BYTES_LEAST
-		if !memory_fits(bytes) {
-			return false
-		}
-		g_work = ipc.memory_new(bytes)[:bytes]
-		g_taken += bytes
-	}
-	return true
-}
-
-@(private = "file")
-tiles_bytes :: proc "contextless" () -> (bytes: int) {
-	for &t in g_tile {
-		bytes += TILE_PIXELS * size_of(u32) if t.pixels != nil else 0
-	}
-	return bytes + len(g_work)
-}
-
-tiles_drop :: proc "contextless" () {
-	for &t in g_tile {
-		if t.pixels != nil {
-			ipc.memory_free(([^]u8)(t.pixels), TILE_PIXELS * size_of(u32))
-			g_taken -= TILE_PIXELS * size_of(u32)
-		}
-		t = {}
-	}
-	if len(g_work) > 0 {
-		ipc.memory_free(raw_data(g_work), len(g_work))
-		g_taken -= len(g_work)
-		g_work = nil
-	}
-}
-
 // -- Where the pages are --
 
-// True if they are at other places now.
+// What the user wishes, as far as the window has room for it.
+spread_fit :: proc "contextless" (p: ^Paged, width: int) -> Spread {
+	if !g_dual || p.count < 2 || width < SPREAD_LEAST * int(ipc.window_text_size()) {
+		return .Single
+	}
+	return .Covered if g_cover && p.count > 2 else .Even // of two pages none is a cover
+}
+
+// The first page of the row that a page is in.
+row_first :: proc "contextless" (p: ^Paged, page: int) -> int {
+	switch p.spread {
+	case .Single:
+	case .Covered: return page if page & 1 == 1 else max(page - 1, 0)
+	case .Even:    return page &~ 1
+	}
+	return page
+}
+
+// The page behind the last one of that row
+row_end :: proc "contextless" (p: ^Paged, page: int) -> int {
+	first := row_first(p, page)
+	is_alone := p.spread == .Single || p.spread == .Covered && first == 0
+	return min(first + (1 if is_alone else 2), p.count)
+}
+
+// True if they are at other places now. Both pages of a row have the same scale, and one that is alone in a row for
+// two is no larger than if it had another like it beside it.
 paged_settle :: proc "contextless" (p: ^Paged, area: [2]int, fit: Fit, percent: int) -> bool {
-	if p.area == area && p.fit == fit && (p.percent == percent || fit != .None) {
+	spread := spread_fit(p, area.x)
+	if p.area == area && p.fit == fit && (p.percent == percent || fit != .None) && p.spread == spread {
 		return false
 	}
-	p.area, p.fit, p.percent = area, fit, percent
+	p.area, p.fit, p.percent, p.spread = area, fit, percent, spread
 	at := 0
-	for size, i in p.sizes {
-		wide, high := f32(max(area.x - 2, 16)) / size.x, f32(max(area.y, 16)) / size.y
+	for first := 0; first < p.count; {
+		end := row_end(p, first)
+		size := p.sizes[first]
+		gap := 0
+		if spread != .Single {
+			other := p.sizes[end - 1]
+			size = {size.x + other.x, max(size.y, other.y)}
+			gap = PAGE_GAP
+		}
+		wide, high := f32(max(area.x - 2 - gap, 16)) / size.x, f32(max(area.y, 16)) / size.y
 		scale := POINT_PIXELS * f32(percent) / 100
 		switch fit {
 		case .Width: scale = wide
 		case .Page:  scale = min(wide, high)
 		case .None:
 		}
-		p.scales[i] = clamp(scale, 0.02, SCALE_MOST)
-		p.tops[i] = at
-		at += int(size.y * p.scales[i] + 0.5) + PAGE_GAP
+		height := 0
+		for page in first ..< end {
+			p.scales[page] = clamp(scale, 0.02, SCALE_MOST)
+			p.tops[page] = at
+			height = max(height, page_pixels(p, page).y)
+		}
+		at += height + PAGE_GAP
+		first = end
 	}
 	p.tops[p.count] = at
 	return true
 }
 
+page_pixels :: proc "contextless" (p: ^Paged, page: int) -> [2]int {
+	size := p.sizes[page] * p.scales[page]
+	return {int(size.x + 0.5), int(size.y + 0.5)}
+}
+
+// The last page that begins at a height or above it.
 page_at :: proc "contextless" (p: ^Paged, y: int) -> int {
 	low, high := 0, p.count - 1
 	for low < high {
@@ -231,11 +225,29 @@ page_at :: proc "contextless" (p: ^Paged, y: int) -> int {
 	return low
 }
 
+// Where a page begins in its row, and how wide that is.
+row_place :: proc "contextless" (p: ^Paged, page: int) -> (left, width: int) {
+	first, end := row_first(p, page), row_end(p, page)
+	a := page_pixels(p, first).x
+	if p.spread == .Single {
+		return 0, a
+	}
+	is_right := page > first || p.spread == .Covered && first == 0
+	return a + PAGE_GAP if is_right else 0, a + PAGE_GAP + page_pixels(p, end - 1).x
+}
+
 // Where a page is in the window now.
 page_rect :: proc "contextless" (p: ^Paged, page: int) -> draw.Rect {
-	size := p.sizes[page] * p.scales[page]
-	w, h := int(size.x + 0.5), int(size.y + 0.5)
-	return {g_area.x + (g_area.w - w) / 2 - pan_of(w), page_y(p.tops[page]), w, h}
+	size := page_pixels(p, page)
+	left, width := row_place(p, page)
+	return {g_area.x + (g_area.w - width) / 2 - pan_of(width) + left, page_y(p.tops[page]), size.x, size.y}
+}
+
+// The page at a point of the window, or the nearest one of that row.
+page_under :: proc "contextless" (p: ^Paged, at: [2]int) -> int {
+	page := page_at(p, clamp(height_at(at.y), 0, max(p.tops[p.count] - 1, 0)))
+	first := row_first(p, page)
+	return first if at.x < page_rect(p, page).x - PAGE_GAP / 2 else page
 }
 
 // A box of a page in the window.
@@ -243,172 +255,6 @@ box_rect :: proc "contextless" (p: ^Paged, page: int, r: draw.Rect, box: pdf.Box
 	s := p.scales[page]
 	x, y := r.x + int(box.x0 * s), r.y + int(box.y0 * s)
 	return {x, y, max(r.x + int(box.x1 * s + 0.999) - x, 1), max(r.y + int(box.y1 * s + 0.999) - y, 1)}
-}
-
-// -- Showing them --
-
-@(private = "file")
-rows_most :: proc "contextless" (width: int) -> int {
-	return max(TILE_PIXELS / max(width, 1), 1)
-}
-
-pages_draw :: proc "contextless" (to: draw.Surface) {
-	d := document()
-	p := &d.paged
-	g_pictures += 1
-	for page in page_at(p, view_top()) ..< p.count {
-		r := page_rect(p, page)
-		if r.y >= to.clip.y + to.clip.h {
-			break
-		}
-		page_draw(to, d, page, r)
-		sheet := sheet_find(d, page)
-		if sheet == nil {
-			continue
-		}
-		sheet.used = g_pictures
-		if g_marking && sheet.marked == g_pattern_number {
-			for m in sheet.matches[:sheet.match_count] {
-				is_found := g_found.unit == page && g_found.at == m[0]
-				chars_tint(to, p, sheet, r, m[0], m[1], 0xFF8000 if is_found else 0xFFD000, 120 if is_found else 90)
-			}
-		}
-		if first, end := selection_range(page, sheet.count); first < end {
-			chars_tint(to, p, sheet, r, first, end, theme.ACCENT, 90)
-		}
-	}
-}
-
-@(private = "file")
-page_draw :: proc "contextless" (to: draw.Surface, d: ^Document, page: int, r: draw.Rect) {
-	scale := d.paged.scales[page]
-	rows := rows_most(r.w)
-	for top := 0; top < r.h; top += rows {
-		strip := draw.Rect{r.x, r.y + top, r.w, min(rows, r.h - top)}
-		if draw.is_empty(draw.intersect(strip, to.clip)) {
-			continue
-		}
-		if t := tile_find(d, page, top, scale); t != nil {
-			t.used = g_pictures
-			draw.blit(to, strip.x, strip.y, draw.surface(t.pixels, t.width, t.width, t.height), {0, 0, t.width, t.height})
-			continue
-		}
-		draw.fill(to, strip, 0x000000 if g_dark else 0xFFFFFF)
-		for &t in g_tile {
-			if t.is_ready && t.page == page && t.is_dark == g_dark {
-				// Of the old tile, where it would be now
-				grown := scale / t.scale
-				place := draw.Rect{r.x, r.y + int(f32(t.top) * grown), r.w, int(f32(t.height) * grown + 0.5)}
-				draw.stretch(draw.clipped(to, strip), place, draw.surface(t.pixels, t.width, t.width, t.height), {0, 0, t.width, t.height})
-			}
-		}
-	}
-}
-
-@(private = "file")
-tile_find :: proc "contextless" (d: ^Document, page, top: int, scale: f32) -> ^Tile {
-	for &t in g_tile {
-		if t.is_ready && t.page == page && t.top == top && t.scale == scale && t.version == d.version && t.is_dark == g_dark {
-			return &t
-		}
-	}
-	return nil
-}
-
-// Draws one tile that is in sight, or else on a page beside those. False if there is nothing to do.
-tiles_step :: proc "contextless" () -> bool {
-	d := document()
-	if d.form != .Pages || g_area.h <= 0 {
-		return false
-	}
-	p := &d.paged
-	first := page_at(p, view_top())
-	last := page_at(p, view_top() + g_area.h - 1)
-	for page in first ..= last {
-		r := page_rect(p, page)
-		rows := rows_most(r.w)
-		for top := 0; top < r.h; top += rows {
-			strip := draw.Rect{r.x, r.y + top, r.w, min(rows, r.h - top)}
-			if !draw.is_empty(draw.intersect(strip, g_area)) && tile_find(d, page, top, p.scales[page]) == nil {
-				return tile_draw(d, page, top, is_needed = true)
-			}
-		}
-	}
-	for page in ([2]int{last + 1, first - 1}) {
-		if page < 0 || page >= p.count {
-			continue
-		}
-		r := page_rect(p, page)
-		rows := rows_most(r.w)
-		top := 0 if page > last else (r.h - 1) / rows * rows
-		if tile_find(d, page, top, p.scales[page]) == nil {
-			return tile_draw(d, page, top, is_needed = false)
-		}
-	}
-	return false
-}
-
-@(private = "file")
-tile_draw :: proc "contextless" (d: ^Document, page, top: int, is_needed: bool) -> bool {
-	if !render_open() {
-		g_message = "There is not enough memory for the pages"
-		return false
-	}
-	// The one that was not seen for the longest time, but none that is on the screen
-	chosen: ^Tile
-	for &t in g_tile {
-		if t.pixels == nil {
-			if memory_fits(TILE_PIXELS * size_of(u32)) {
-				t.pixels = ([^]u32)(ipc.memory_new(TILE_PIXELS * size_of(u32)))
-				g_taken += TILE_PIXELS * size_of(u32)
-				chosen = &t
-				break
-			}
-			continue
-		}
-		if (t.used < g_pictures || !t.is_ready) && (chosen == nil || t.used < chosen.used) {
-			chosen = &t
-		}
-	}
-	if chosen == nil {
-		return false
-	}
-	p := &d.paged
-	r := page_rect(p, page)
-	t := chosen
-	t.is_ready = false
-	t.page, t.top, t.width, t.height = page, top, r.w, min(rows_most(r.w), r.h - top)
-	t.scale, t.version, t.is_dark, t.used = p.scales[page], d.version, g_dark, 0
-	if t.width > TILE_PIXELS {
-		return false
-	}
-	draw.fill(draw.surface(t.pixels, t.width, t.width, t.height), {0, 0, t.width, t.height}, 0xFFFFFF)
-	g_drawing = t
-	error := pdf.page_render(&p.document, page, draw.surface(t.pixels, t.width, t.width, t.height), {0, -top}, t.scale, &g_pdf_fonts, g_work, meanwhile, nil)
-	g_drawing = nil
-	if error == .Stopped {
-		return true
-	}
-	if error != .None && is_needed {
-		g_message = pdf.error_text(error)
-	}
-	if t.is_dark {
-		inverted(t.pixels[:t.width * t.height])
-	}
-	t.is_ready = true
-	t.used = g_pictures - 1 if !is_needed else g_pictures
-	return true
-}
-
-// Whether what is being drawn is still near what is in sight.
-drawing_is_wanted :: proc "contextless" () -> bool {
-	t := g_drawing
-	d := document()
-	if t == nil || t.version != d.version || t.page >= d.paged.count || t.scale != d.paged.scales[t.page] || t.is_dark != g_dark {
-		return false
-	}
-	r := page_rect(&d.paged, t.page)
-	return r.y + t.top < g_area.y + 2 * g_area.h && r.y + t.top + t.height > g_area.y - g_area.h
 }
 
 // -- Letters and links --
@@ -470,8 +316,9 @@ sheets_step :: proc "contextless" () -> bool {
 		return false
 	}
 	p := &d.paged
-	last := min(page_at(p, view_top() + g_area.h - 1), page_at(p, view_top()) + SHEETS_MOST - 2)
-	for page in page_at(p, view_top()) ..= last {
+	first := row_first(p, page_at(p, view_top()))
+	last := min(page_at(p, view_top() + g_area.h - 1), first + SHEETS_MOST - 2)
+	for page in first ..= last {
 		s := sheet_find(d, page)
 		if s == nil {
 			return sheet_get(d, page) != nil
@@ -543,9 +390,14 @@ page_chars :: proc "contextless" (d: ^Document, page: int) -> []pdf.Char {
 	return s.chars[:s.count]
 }
 
-// Colors letters as a pen would, those next to each other in one go.
-@(private = "file")
-chars_tint :: proc "contextless" (to: draw.Surface, p: ^Paged, s: ^Sheet, r: draw.Rect, first, end: int, color, part: u32) {
+// Colors letters as a pen would, those next to each other in one go. A `frame` goes around each of these.
+chars_tint :: proc "contextless" (to: draw.Surface, p: ^Paged, s: ^Sheet, r: draw.Rect, first, end: int, color, part: u32, frame := false) {
+	put :: proc "contextless" (to: draw.Surface, r: draw.Rect, color, part: u32, frame: bool) {
+		tint(to, r, color, part)
+		if frame {
+			draw.stroke(to, draw.inset(r, -theme.BORDER_SIZE), theme.BORDER_SIZE, theme.ACCENT)
+		}
+	}
 	all: pdf.Box
 	is_open := false
 	for c in s.chars[first:min(end, s.count)] {
@@ -559,12 +411,12 @@ chars_tint :: proc "contextless" (to: draw.Surface, p: ^Paged, s: ^Sheet, r: dra
 				all = {min(all.x0, b.x0), min(all.y0, b.y0), max(all.x1, b.x1), max(all.y1, b.y1)}
 				continue
 			}
-			tint(to, box_rect(p, s.page, r, all), color, part)
+			put(to, box_rect(p, s.page, r, all), color, part, frame)
 		}
 		all, is_open = b, true
 	}
 	if is_open {
-		tint(to, box_rect(p, s.page, r, all), color, part)
+		put(to, box_rect(p, s.page, r, all), color, part, frame)
 	}
 }
 
@@ -572,7 +424,7 @@ chars_tint :: proc "contextless" (to: draw.Surface, p: ^Paged, s: ^Sheet, r: dra
 pages_hit :: proc "contextless" (at: [2]int) -> Caret {
 	d := document()
 	p := &d.paged
-	page := page_at(p, clamp(at.y - g_area.y + view_top(), 0, max(p.tops[p.count] - 1, 0)))
+	page := page_under(p, at)
 	s := sheet_get(d, page)
 	if s == nil {
 		return {page, 0}
@@ -600,7 +452,7 @@ link_at :: proc "contextless" (at: [2]int) -> (target: pdf.Target, uri: string, 
 		return
 	}
 	p := &d.paged
-	page := page_at(p, clamp(at.y - g_area.y + view_top(), 0, max(p.tops[p.count] - 1, 0)))
+	page := page_under(p, at)
 	s := sheet_find(d, page)
 	if s == nil {
 		return

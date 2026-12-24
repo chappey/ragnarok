@@ -8,10 +8,15 @@ Try: run --file /a.pdf read
   view.odin      the window
   picker.odin    the files of a folder
   document.odin  what is shown, and loading it
-  pages.odin     pages of a PDF
+  overview.odin  all pages of a PDF as small pictures
+  pages.odin     pages of a PDF: where they are, and their letters
+  tiles.odin     what is drawn of them
   flow.odin      lines of all others, made of the blocks of book.odin
+  table.odin     the columns of their tables
   type.odin      their letters
   search.odin    the search, and what is selected
+  tally.odin     how many matches there are
+  state.odin     where each document was left
 */
 package read
 
@@ -21,13 +26,14 @@ import "lib:keys"
 import "lib:ui"
 
 // Our choices
-LINE_PIXELS :: 60 // of a key, or a step of the wheel
-FRAME_US    :: u64(16_000)
-SETTLE_US   :: u64(40_000) // after a change of the file, for more of them
-AGAIN_US    :: u64(500_000) // until a file that is not there, or not whole, is looked for again
-AGAIN_MOST  :: 20
-NOTE_US     :: u64(1_500_000)
-CLICK_REACH :: 3 // pixels that the mouse may move in a click
+LINE_PIXELS   :: 60 // of a key, or a step of the wheel
+FRAME_US      :: u64(16_000)
+FLASH_STEP_US :: u64(50_000) // between two pictures of the bar as it fades
+SETTLE_US     :: u64(40_000) // after a change of the file, for more of them
+AGAIN_US      :: u64(500_000) // until a file that is not there, or not whole, is looked for again
+AGAIN_MOST    :: 20
+NOTE_US       :: u64(1_500_000)
+CLICK_REACH   :: 3 // pixels that the mouse may move in a click
 
 Focus :: enum u8 {
 	Text,
@@ -51,6 +57,11 @@ g_note_until: u64
 g_failed: bool // the newest version of the file cannot be shown
 g_dark: bool // turned from light to dark
 g_control, g_shift: bool
+g_awaits: enum u8 { // what the next key is the name of
+	Nothing,
+	Mark, // to set
+	Go, // to go to
+}
 
 g_seen: u64 // of the changes of the file
 g_reload_us: u64 // when to look at it again; 0: no need
@@ -73,8 +84,10 @@ g_drawn_us: u64
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "read")
 	ipc.drop_accept(.Reads)
+	app.g_closes = .Later
 	g_found.unit = -1
-	if app.g_folder_count == 0 {
+	state_find()
+	if given_count() == 0 {
 		wrong_set("Start it with a file: read <file>")
 	} else {
 		note_set("")
@@ -82,7 +95,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		view_draw()
 		begin()
 	}
-	due := true
+	due, woken := true, false
 	for {
 		idle := true
 		for _ in 0 ..< g_waiting_count { // it can only get less here
@@ -95,29 +108,54 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			idle = false
 			due |= event_take(event, key)
 		}
+		if app.g_closes == .Wished {
+			leave()
+		}
 		now := ipc.now_us()
 		due |= reload_look(now) | glide_step(now) | search_step()
 		if g_note != "" && now >= g_note_until {
 			g_note, due = "", true
 		}
-		if due || idle { // waking for nothing may mean a new size
-			view_draw()
-			due = false
+		if g_flash_us != 0 {
+			due = true
+			if now >= g_flash_us + FLASH_US {
+				g_flash_us = 0
+			}
 		}
-		if !g_seeking.is_on && g_glide_us == 0 {
-			if tiles_step() || sheets_step() {
+		if due || idle && woken { // waking for nothing may mean a new size
+			view_draw()
+		}
+		due, woken = state_look(now), false // behind the drawing, which settles where a document begins
+		if due { // it could not be kept
+			continue
+		}
+		if g_seeking.is_on {
+			due = true
+			continue
+		}
+		if tiles_step() {
+			due = true
+			continue
+		}
+		if g_glide_us == 0 {
+			if sheets_step() {
 				due = true
 				continue
 			}
-		} else {
-			due = true
-			if g_seeking.is_on {
+			if worked, shows := tally_step(); worked {
+				due = shows
 				continue
 			}
 		}
 		until := max(u64)
 		if g_glide_us != 0 {
-			until = now + FRAME_US
+			until = g_glide_us + FRAME_US
+		}
+		if g_flash_us != 0 {
+			until = min(until, now + FLASH_STEP_US)
+		}
+		if at := state_due(); at != 0 && g_glide_us == 0 {
+			until = min(until, at)
 		}
 		if g_reload_us != 0 {
 			until = min(until, g_reload_us)
@@ -126,7 +164,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			until = min(until, g_note_until)
 		}
 		app.wait(until if until != max(u64) else 0)
+		woken = true
 	}
+}
+
+// Ends the program.
+@(private = "file")
+leave :: proc "contextless" () -> ! {
+	state_end()
+	ipc.exit()
 }
 
 // Opens what we were given: a file, or the list of a folder.
@@ -164,7 +210,8 @@ file_open :: proc "contextless" (path: string) {
 	ipc.window_title(g_name)
 	document_drop(document())
 	places_forget()
-	g_failed, g_outline_open, g_focus = false, false, .Text
+	tiles_forget()
+	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
 	files := &app.g_folders[0].files
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
@@ -178,6 +225,10 @@ file_open :: proc "contextless" (path: string) {
 	g_outline_list = {count = d.outline_count}
 	if title := string(d.flow.title[:d.flow.title_count]); title != "" {
 		ipc.window_title(title)
+	}
+	state_begin(d)
+	if g_place != {} {
+		note_set("where you left it")
 	}
 }
 
@@ -234,21 +285,36 @@ reload :: proc "contextless" (wished: bool) -> bool {
 		}
 		return was || wished
 	}
-	new_place := place_moved(old, new, g_place) if new.form == old.form else Place{}
+	change := change_find(old, new)
+	new_place := place_moved(old, new, change, place_aim())
 	for &p in g_past[:g_past_count] {
-		p = place_moved(old, new, p) if new.form == old.form else Place{}
+		p = place_moved(old, new, change, p)
 	}
+	for &m in g_marks {
+		if m.is_set {
+			m.place = place_moved(old, new, change, m.place)
+		}
+	}
+	if g_left.is_set {
+		g_left.place = place_moved(old, new, change, g_left.place)
+	}
+	g_search_from = place_moved(old, new, change, g_search_from)
 	g_shown = 1 - g_shown
 	document_drop(old)
 	selection_clear()
 	g_seeking.is_on = false
 	g_found.unit = -1
+	if g_marking {
+		tally_begin()
+	}
+	g_overview &&= new.form == .Pages
 	g_outline_list.count = new.outline_count
 	if new.outline_count == 0 {
 		g_outline_open = false
 		g_focus = .Text if g_focus == .Outline else g_focus
 	}
 	place_keep(new_place)
+	g_flash_us = ipc.now_us()
 	note_set("reloaded")
 	return true
 }
@@ -267,6 +333,9 @@ loading_check :: proc "contextless" () {
 		}
 		waiting_add(event, key)
 	}
+	if app.g_closes == .Wished { // where the last document was left is written by now
+		ipc.exit()
+	}
 }
 
 @(private = "file")
@@ -283,8 +352,7 @@ meanwhile :: proc "contextless" (user_ptr: rawptr) -> bool {
 	now := ipc.now_us()
 	due := false
 	for event, key in app.next() {
-		is_move := key != 0 && g_focus == .Text && key_moves(key)
-		if g_waiting_count == 0 && (is_move || event.kind == .Wheel && !g_control || event.kind == .Motion && !g_selecting) {
+		if g_waiting_count == 0 && (key_only_moves(key) || event.kind == .Wheel && !g_control || event.kind == .Motion && !g_selecting) {
 			due |= event_take(event, key)
 		} else {
 			waiting_add(event, key)
@@ -297,7 +365,12 @@ meanwhile :: proc "contextless" (user_ptr: rawptr) -> bool {
 			g_drawn_us = ipc.now_us()
 		}
 	}
-	return g_waiting_count > 0 || !drawing_is_wanted()
+	return g_waiting_count > 0 || app.g_closes == .Wished || !drawing_is_wanted()
+}
+
+@(private = "file")
+key_only_moves :: proc "contextless" (key: keys.Key) -> bool {
+	return key != 0 && g_focus == .Text && !g_overview && g_awaits == .Nothing && !is_picking() && key_is_move(key)
 }
 
 // -- Keys and the mouse --
@@ -312,9 +385,10 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	case .Blur: g_control, g_shift, g_selecting = false, false, false
 	case .Drop:
 		if app.g_dropped_count > 0 {
+			state_end()
 			document_drop(document())
 			places_forget()
-			app.dropped_take()
+			app.dropped_take(keep_last = g_has_state)
 			g_name, g_picks, g_reload_us = "", false, 0
 			begin()
 		}
@@ -325,12 +399,12 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	is_shown := document().form != .None && !is_picking()
 	#partial switch event.kind {
 	case .Button:
-		if is_shown {
+		if is_shown && !g_overview {
 			mouse_take(event.code, event.down, at)
 		}
 		view_draw() // or a second click could take the place of the first
 	case .Motion:
-		if !is_shown {
+		if !is_shown || g_overview {
 			break
 		}
 		if g_press.is_click && max(abs(at.x - g_press.at.x), abs(at.y - g_press.at.y)) > CLICK_REACH {
@@ -344,7 +418,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 			due |= hover_look(at)
 		}
 	case .Wheel:
-		if is_shown && draw_contains_area(g_ui.pointer) {
+		if is_shown && !g_overview && draw_contains_area(g_ui.pointer) {
 			if g_control {
 				zoom_step(1 if event.y > 0 else -1, g_ui.pointer.y - g_area.y)
 			} else {
@@ -368,7 +442,7 @@ mouse_take :: proc "contextless" (button: u8, down: bool, at: [2]int) {
 	if down {
 		if draw_contains_area(at) {
 			g_message = ""
-			g_focus = .Text
+			g_focus, g_awaits = .Text, .Nothing
 			g_press.at, g_press.is_click = at, true
 			g_anchor = caret_at(at)
 			g_caret = g_anchor
@@ -390,6 +464,15 @@ mouse_take :: proc "contextless" (button: u8, down: bool, at: [2]int) {
 }
 
 // Those that only move, and so can be taken at any time.
+@(private = "file")
+key_is_move :: proc "contextless" (key: keys.Key) -> bool {
+	switch key {
+	case 'j', 'k', 'h', 'l', ' ', keys.SHIFT | ' ', keys.DOWN, keys.UP, keys.LEFT, keys.RIGHT, keys.PAGE_DOWN, keys.PAGE_UP, keys.CONTROL | 'd', keys.CONTROL | 'u':
+		return true
+	}
+	return false
+}
+
 key_moves :: proc "contextless" (key: keys.Key) -> bool {
 	page := max(g_area.h - LINE_PIXELS / 2, LINE_PIXELS)
 	switch key {
@@ -415,10 +498,18 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 	if document().form == .None {
 		switch key {
-		case 'q', keys.ESCAPE: ipc.exit()
+		case 'q', keys.ESCAPE: quit()
 		case 'r':              reload(true)
 		case 'o':              picker_show()
 		}
+		return
+	}
+	if g_awaits != .Nothing {
+		mark_key(key)
+		return
+	}
+	if g_overview {
+		overview_key(key)
 		return
 	}
 	switch g_focus {
@@ -453,17 +544,22 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case '0':                                        zoom_set(.None, 100, 0)
 	case 's':                                        zoom_set(.Width, 100, 0)
 	case 'a':                                        zoom_set(.Page, 100, 0)
+	case 'd':                                        spread_set(!g_dual, g_cover)
+	case 'D':                                        spread_set(true, !g_cover if g_dual else g_cover)
+	case 't':                                        overview_toggle()
+	case 'm':                                        g_awaits = .Mark
+	case '\'':                                       g_awaits = .Go
 	case 'i':                                        g_dark = !g_dark
 	case 'r':                                        reload(true)
 	case 'o':                                        picker_show()
-	case 'n':                                        search(true, g_place)
-	case 'N':                                        search(false, g_place)
+	case 'n':                                        search(true, place_aim())
+	case 'N':                                        search(false, place_aim())
 	case keys.TAB:                                   outline_toggle()
 	case '[', keys.BACKSPACE, keys.ALT | keys.LEFT:  past_go(-1)
 	case ']', keys.ALT | keys.RIGHT:                 past_go(1)
 	case keys.CONTROL | 'c':                         selection_copy()
 	case '/':
-		g_focus, g_field.count, g_search_from = .Search, 0, g_place
+		g_focus, g_field.count, g_search_from = .Search, 0, place_aim()
 	case ':':
 		g_focus, g_field.count = .Number, 0
 	case keys.ESCAPE:
@@ -477,13 +573,33 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 }
 
+// The key behind m or '.
 @(private = "file")
+mark_key :: proc "contextless" (key: keys.Key) {
+	awaits := g_awaits
+	g_awaits = .Nothing
+	switch key {
+	case 'a' ..= 'z':
+		if awaits == .Mark {
+			mark_set(u8(key))
+		} else {
+			mark_go(u8(key))
+		}
+	case '\'':
+		if awaits == .Go {
+			mark_left()
+		}
+	case keys.ESCAPE:
+	case: g_message = "Marks are named a to z"
+	}
+}
+
 quit :: proc "contextless" () {
 	if g_picks {
 		picker_show()
 		return
 	}
-	ipc.exit()
+	leave()
 }
 
 @(private = "file")
@@ -503,14 +619,13 @@ prompt_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE:
 		if g_focus == .Search {
 			g_marking, g_seeking.is_on = false, false
-			place_show(g_search_from)
+			height_glide(place_height(g_search_from))
 		}
 		g_focus = .Text
 	case:
 		if ui.field_key(&g_field, key) && g_focus == .Search {
-			place := g_search_from
-			if !search_begin(place) {
-				place_show(place)
+			if !search_begin(g_search_from) {
+				height_glide(place_height(g_search_from))
 			}
 		}
 	}

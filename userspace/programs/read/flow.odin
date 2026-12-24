@@ -27,11 +27,13 @@ Step :: struct {
 
 Flow :: struct {
 	using book: Book,
-	index:      []Step,
-	steps:      int, // of `index` that are used
-	width:      int, // 0: there are no lines yet
-	size:       int, // of the body, when they were made
-	height:     int, // of all of them
+	index:       []Step,
+	steps:       int, // of `index` that are used
+	width:       int, // 0: there are no lines yet
+	size:        int, // of the body, when they were made
+	height:      int, // of all of them
+	tables:      [TABLES_MOST]Table,
+	table_count: int,
 }
 
 Line :: struct {
@@ -78,10 +80,18 @@ Pen :: struct {
 	base:  Type_Name,
 	span:  int,
 	style: Style,
+	table: ^Table, // of a row that begins here, or nil
+	sign:  int, // the next one of it
+	x:     int, // so far, in 1/64 of a pixel
+	skip:  int, // how much of the width of the letter is in front of it
 }
 
 pen_open :: proc "contextless" (f: ^Flow, block: ^Block, at: int) -> Pen {
-	return {f = f, block = block, base = type_of(block), span = span_find(f, at)}
+	p := Pen{f = f, block = block, base = type_of(block), span = span_find(f, at)}
+	if block.table > 0 && at == int(block.first) {
+		p.table = &f.tables[block.table - 1]
+	}
+	return p
 }
 
 // The next letter, its type and its width.
@@ -98,7 +108,15 @@ pen_next :: proc "contextless" (p: ^Pen, at: ^int) -> (char: rune, name: Type_Na
 		char = xml.char_next(string(f.text[:p.block.end]), at)
 	}
 	name = .Code if .Code in p.style && p.base == .Body else p.base
-	return char, name, char_width(name, char, .Strong in p.style || p.block.kind == .Heading)
+	width = char_width(name, char, .Strong in p.style || p.block.kind == .Heading)
+	p.skip = 0
+	if p.table != nil && char == CELL_SIGN && p.sign < p.table.count {
+		p.skip = max(p.table.stops[p.sign] - p.x, 0)
+		p.sign += 1
+	}
+	width += p.skip
+	p.x += width
+	return char, name, width
 }
 
 // Ends a line behind the last word that has room, and says where the next begins. Only spaces and a '\n' are ever
@@ -195,6 +213,7 @@ flow_settle :: proc "contextless" (f: ^Flow, width, size: int) {
 		return
 	}
 	f.width, f.size, f.steps, f.height = width, size, 0, 0
+	tables_settle(f)
 	w: Walk
 	for count := 0;; count += 1 {
 		if count % INDEX_LINES == 0 && f.steps < len(f.index) {
@@ -348,11 +367,13 @@ line_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, line: Line, page_x,
 				mark = mark_next(f, block, line, mark[1])
 			}
 			ground := theme.SURFACE if .Code in pen.style else base
+			is_found := false // the one that the search went to
 			if mark[0] >= 0 && first >= mark[0] {
-				ground = theme.SELECTED if mark[0] == g_found.at else theme.FOUND
+				is_found = g_found.unit >= 0 && mark[0] == g_found.at
+				ground = theme.ACCENT if is_found else theme.FOUND
 			}
 			if selection_has(0, first) {
-				ground = theme.SELECTED
+				ground, is_found = theme.SELECTED, false
 			}
 			if pass == 0 {
 				if ground != base {
@@ -360,7 +381,7 @@ line_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, line: Line, page_x,
 					draw.fill(to, {from, y + 1, (pen_x + width) >> 6 - from, line.height - 2}, ground)
 				}
 			} else {
-				char_put(to, letter, (pen_x + 32) >> 6, pen_y, char, color_of(block, pen.style, char), ground, .Strong in pen.style || block.kind == .Heading, .Emphasis in pen.style)
+				char_put(to, letter, (pen_x + pen.skip + 32) >> 6, pen_y, char, theme.ON_ACCENT if is_found else color_of(block, pen.style, char), ground, .Strong in pen.style || block.kind == .Heading, .Emphasis in pen.style)
 			}
 			pen_x += width
 		}
