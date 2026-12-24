@@ -180,6 +180,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 - **11.1 Primitives:** Streaming SHA-256 and SHA-384; intermediate state structs are plain values and can be copied safely.
 - **11.2 Constructions:** HMAC and HKDF over either hash; outputs return a 48-byte array where the first `digest_bytes(kind)` bytes are active.
+- **11.3 SHA-1:** Only for the keys of Wi-Fi (74), which WPA2 makes with HMAC, PBKDF2, and a PRF over it. That collisions are known does not weaken those. Nothing else may use it.
 
 ```
 Sha256 :: struct {...}
@@ -193,6 +194,9 @@ digest_of    :: proc(kind: Kind, parts: ..[]u8) -> [48]u8
 hmac         :: proc(kind: Kind, key, data: []u8) -> [48]u8
 hkdf_extract :: proc(kind: Kind, salt, secret: []u8) -> [48]u8
 hkdf_expand  :: proc(kind: Kind, key, info, out: []u8) -> bool
+sha1_begin, sha1_add, sha1_end -> [20]u8, hmac_sha1
+pbkdf2_sha1  :: proc(password, salt: []u8, iterations: int, out: []u8)
+prf_sha1     :: proc(key: []u8, label: string, data, out: []u8)
 ```
 
 ## 12 AEAD Ciphers: `userspace/lib/crypto/cipher`
@@ -200,6 +204,7 @@ hkdf_expand  :: proc(kind: Kind, key, info, out: []u8) -> bool
 - **12.1 Algorithms:** In-place AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305 with 16-byte authentication tags.
 - **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1.
 - **12.3 Atomic verification:** `open` compares tags in constant time and leaves the data as it was, still encrypted, on failure.
+- **12.4 For Wi-Fi:** `ccm_seal` and `ccm_open` are AES-128-CCM with a tag of 8 bytes and lengths of 2, and `key_unwrap` is the AES key wrap. `ccm_open` has to decrypt before it can tell, so after a failure the data is worth nothing.
 
 ```
 Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
@@ -208,6 +213,9 @@ secret_bytes :: proc(kind: Kind) -> int
 key_set :: proc(k: ^Key, kind: Kind, secret: []u8) -> bool
 seal    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8) -> (tag: [16]u8)
 open    :: proc(k: ^Key, nonce: [12]u8, extra, data: []u8, tag: [16]u8) -> bool
+ccm_seal   :: proc(k: ^Key, nonce: [13]u8, extra, data: []u8) -> (tag: [8]u8)
+ccm_open   :: proc(k: ^Key, nonce: [13]u8, extra, data: []u8, tag: [8]u8) -> bool
+key_unwrap :: proc(k: ^Key, data: []u8) -> (key: []u8, ok: bool)
 ```
 
 ## 13 Public Key Crypto: `userspace/lib/crypto/curve`
@@ -1115,3 +1123,21 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **73.4 All at once:** `userspace/lib/fat/replace` writes all files to clusters that nothing uses, then the tables, and then one sector of the root directory, which now leads to the new folders. Until that sector is on the disk the old system starts, and after it the new one. What the old one used is free after that. *(Trade-off: both have to fit beside each other, and all of the root into one sector, so 16 entries.)*
 - **73.5 What it leaves alone:** Files and folders at the top of the volume that the new system does not have. If `EFI/` has anything but `BOOT`, another system starts from there too, and nothing is changed.
 - **73.6 Left out:** Going back to the system before, sending only what has changed, and disks with sectors of 4096 bytes.
+
+## 74 Wi-Fi: `userspace/lib/wifi`
+
+- **74.1 What it is:** All of 802.11 that a station needs, between the frames of a radio and those of Ethernet: reading beacons, joining a network, the keys of WPA2 with a passphrase, and encryption. It has no device, no clock, and no memory of its own, so it can be tried out on any machine.
+- **74.2 Networks:** Open ones, and WPA2 with a passphrase and AES. Not WPA3, the first WPA, WEP, or names and passwords for each user; networks that insist on protected management frames or on members with 802.11n or newer are refused too, before anything is sent. One that offers both WPA2 and WPA3 works.
+- **74.3 Speed:** The rates of 802.11a and g, so at most 54 Mbit/s and about half of that for what is in the frames. *(Trade-off: 802.11n and later need frames joined to larger ones, with a window of them to put in order, for what a desktop with small files does not miss.)*
+- **74.4 Keys:** The 4-way handshake proves that both sides know the passphrase, and what the access point says there about its security has to be what its beacons said. A key that comes a second time is not set again, as its counter would begin anew. Each frame has to have a higher counter than the one before. Once there are keys, nothing without encryption is taken.
+- **74.5 Encryption in software:** The processor does it, not the card. *(Trade-off: some of its time for each frame, but the code is the same for every card, the kernel never sees a key, and known answers check it.)*
+- **74.6 Left out:** Fragments, QoS, roaming from one access point to the next, and saying goodbye with proof: anyone near can end a connection of WPA2, and it is then made again.
+
+```
+beacon_read     :: proc(frame: []u8, channel: u8, signal: i8) -> (n: Network, ok: bool)
+station_begin   :: proc(s: ^Station, mac: [6]u8, network: ^Network, passphrase: string, seed: [32]u8, now: u64, send: Send, user_ptr: rawptr)
+station_tick    :: proc(s: ^Station, now: u64) -> (due_us: u64)
+station_receive :: proc(s: ^Station, frame: []u8, now: u64) -> (ethernet: []u8)
+station_wrap    :: proc(s: ^Station, buffer: []u8, length: int) -> (frame: []u8)
+station_end     :: proc(s: ^Station)
+```

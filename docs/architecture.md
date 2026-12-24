@@ -154,6 +154,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:fat` | FAT32 structures, and replacing whole folders of such a volume at once | Microsoft FAT |
+| `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
 | `lib:machine` | The report on the hardware that `hw` prints | |
 | `lib:manifest` | Signed manifest verification for what `init` loads | |
 | `lib:image` | PNG and baseline JPEG, decoders and encoders, and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
