@@ -30,14 +30,19 @@ ccm_seal :: proc "contextless" (k: ^Key, nonce: [13]u8, extra, data: []u8) -> (t
 	return
 }
 
-// Decrypts `data` in place. False if the tag is wrong, and then nobody may use what is there now.
+// Decrypts `data` in place. False if the tag is wrong, and then `data` is all zeroes, as nobody may see what it would
+// have been. SP 800-38C, 6.2
 ccm_open :: proc "contextless" (k: ^Key, nonce: [13]u8, extra, data: []u8, tag: [8]u8) -> bool {
 	if len(data) > CCM_DATA_MOST || len(extra) > CCM_EXTRA_MOST {
 		return false
 	}
 	tag := tag
 	ccm_xor(k, nonce, data, &tag)
-	return secret.equal(ccm_tag(k, nonce, extra, data), tag)
+	if !secret.equal(ccm_tag(k, nonce, extra, data), tag) {
+		secret.wipe_bytes(data)
+		return false
+	}
+	return true
 }
 
 // The CBC-MAC of the plaintext. SP 800-38C, 6.1 and A.2
@@ -104,7 +109,7 @@ ccm_xor :: proc "contextless" (k: ^Key, nonce: [13]u8, data: []u8, tag: ^[8]u8) 
 }
 
 // The unwrapped key, which is 8 bytes shorter than `data` and lies in its front. RFC 3394, section 2.2.2, by indexes.
-// False if it was not wrapped with this key.
+// False if it was not wrapped with this key, and then `data` is all zeroes.
 key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) {
 	n := len(data) / 8 - 1
 	if len(data) % 8 != 0 || n < 2 {
@@ -124,9 +129,11 @@ key_unwrap :: proc "contextless" (k: ^Key, data: []u8) -> (key: []u8, ok: bool) 
 		}
 	}
 	if a != 0xA6A6A6A6A6A6A6A6 { // section 2.2.3.1
+		secret.wipe_bytes(data)
 		return
 	}
 	copy(data, data[8:])
+	secret.wipe_bytes(data[n * 8:])
 	return data[:n * 8], true
 }
 
