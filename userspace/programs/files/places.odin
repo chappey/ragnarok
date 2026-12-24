@@ -297,7 +297,7 @@ side_draw :: proc "contextless" (r: draw.Rect) -> int {
 	for row, index in ui.list_row(&rows) {
 		row, place := row, &g_places[index]
 		row.x, row.w = row.x - theme.GAP_IN, row.w + 2 * theme.GAP_IN
-		sign := draw.split_left(&row, 3 * theme.GAP_IN)
+		sign := draw.split_left(&row, 4 * theme.GAP_IN)
 		color: u32
 		switch place.kind {
 		case .Given:  color = theme.MUTED_HI

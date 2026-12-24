@@ -207,7 +207,7 @@ look_make :: proc "contextless" () -> bool {
 		ui.phrase_number(&l.about, u64(whole.y))
 	case fmt.ends_fold(ui.field_text(&name), ".pdf"):
 		return pdf_look(files, int(min(size, LOOK_PDF + 1)))
-	case fmt.ends_fold(ui.field_text(&name), ".zip"):
+	case fmt.ends_fold(ui.field_text(&name), ".zip") || fmt.ends_fold(ui.field_text(&name), ".epub"): // a book is one too
 		zip_look(files, size)
 	case:
 		text_look(files, ui.field_text(&name))
@@ -689,7 +689,7 @@ bytes_draw :: proc "contextless" (area: draw.Rect) {
 	each := 16 if room >= 71 else 8 if room >= 39 else 4
 	l.top = clamp(l.top, 0, max((l.count + each - 1) / each - l.rows, 0))
 	@(static, rodata) DIGITS := "0123456789ABCDEF"
-	for from := l.top * each; from < l.count && area.h > 0; from += each {
+	for from := l.top * each; from < min(l.count, (l.top + l.rows) * each); from += each {
 		row := ui.line_take(&g_ui, &area)
 		place, numbers, signs: ui.Phrase
 		for shift := uint(16); shift > 0; {
