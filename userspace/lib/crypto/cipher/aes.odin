@@ -3,7 +3,7 @@ package cipher
 
 import "base:intrinsics"
 
-Block :: #simd[2]u64 // 16 bytes in an XMM register
+Block :: #simd[2]i64 // 16 bytes in an XMM register. Signed only because core:simd/x86 has it so, and meta uses both
 
 // Intel SDM Vol. 1, 12.13 "Intel AES-NI Overview"
 @(private = "file", default_calling_convention = "none")

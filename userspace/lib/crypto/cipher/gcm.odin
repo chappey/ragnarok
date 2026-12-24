@@ -38,7 +38,7 @@ product_reduce :: proc "contextless" (sum: [3]Block) -> Block {
 	zero: Block
 	low := sum[0] ~ intrinsics.simd_shuffle(zero, sum[1], 0, 2)
 	high := sum[2] ~ intrinsics.simd_shuffle(sum[1], zero, 1, 2)
-	polynomial := Block{1, 0xC200_0000_0000_0000}
+	polynomial := transmute(Block)[2]u64{1, 0xC200_0000_0000_0000}
 	for _ in 0 ..< 2 {
 		folded := pclmulqdq(low, polynomial, 0x10)
 		low = intrinsics.simd_shuffle(low, low, 1, 0) ~ folded
@@ -61,7 +61,7 @@ ghash_key :: proc "contextless" (k: ^Key) {
 	h := transmute([2]u64)reverse(transmute([16]u8)zero[0])
 	// Times x, without a branch on the bit that falls out.
 	out := -(h[1] >> 63)
-	k.powers[0] = Block{h[0] << 1 ~ (out & 1), h[1] << 1 | h[0] >> 63 ~ (out & 0xC200_0000_0000_0000)}
+	k.powers[0] = transmute(Block)[2]u64{h[0] << 1 ~ (out & 1), h[1] << 1 | h[0] >> 63 ~ (out & 0xC200_0000_0000_0000)}
 	for i in 1 ..< 4 {
 		k.powers[i] = multiply(k.powers[i - 1], k.powers[0])
 	}
@@ -117,7 +117,7 @@ gcm_xor :: proc "contextless" (k: ^Key, nonce: [12]u8, data: []u8) {
 @(enable_target_feature = "pclmul")
 gcm_tag :: proc "contextless" (k: ^Key, nonce: [12]u8, extra, data: []u8) -> [16]u8 {
 	y := ghash(k, ghash(k, {}, extra), data)
-	lengths := Block{u64(len(data)) * 8, u64(len(extra)) * 8} // already reversed
+	lengths := transmute(Block)[2]u64{u64(len(data)) * 8, u64(len(extra)) * 8} // already reversed
 	y = multiply(y ~ lengths, k.powers[0])
 	mask := [1]Block{counter_block(nonce, 1)}
 	defer secret.wipe(&mask)
