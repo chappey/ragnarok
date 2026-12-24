@@ -59,10 +59,12 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 		} else {
 			box_show(l, sh, next.box, next.x, next.y, next.frame, true)
 		}
-		if next.order < FLOAT && start > back { // behind all others but the box itself
-			turn(l.outs[back:start])
-			turn(l.outs[start:l.out_count])
-			turn(l.outs[back:l.out_count])
+		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
+			if start > back {
+				turn(l.outs[back:start])
+				turn(l.outs[start:l.out_count])
+				turn(l.outs[back:l.out_count])
+			}
 			back += l.out_count - start
 		}
 	}
