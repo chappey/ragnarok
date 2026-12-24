@@ -266,7 +266,7 @@ draft_name :: proc "contextless" (d: ^Draft) -> ipc.Fs_Error {
 // Asks for whole sectors to be written from `from` in the memory it shares with the disk.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return ipc.block_move(.Write, first * u64(per), count * per, from)
+	return g_move(.Write, first * u64(per), count * per, from)
 }
 
 // Returns once what was written so far would survive a power cut.

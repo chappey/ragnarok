@@ -40,6 +40,7 @@ File :: struct {
 }
 
 s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
+g_move := ipc.block_move // how it is read and written: tests have a disk of their own
 g_volume: Volume
 g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
 g_entry: Entry
@@ -144,7 +145,7 @@ file_size :: proc "contextless" (f: ^File) -> u64 {
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return ipc.block_move(.Read, first * u64(per), count * per, into)
+	return g_move(.Read, first * u64(per), count * per, into)
 }
 
 // Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.
@@ -153,7 +154,7 @@ volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	if s.block_size < 512 || s.block_size > ipc.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
 		return .No_Volume
 	}
-	if !ipc.block_move(.Read, 0, 1, 0) {
+	if !g_move(.Read, 0, 1, 0) {
 		return .Broken
 	}
 	main := (^Boot_Sector)(&s.data.bytes[0])
@@ -185,7 +186,7 @@ region_check :: proc "contextless" (first: u64, shift: u8, second: bool) -> bool
 	}
 	per := u64(sector / s.block_size)
 	if (first + BOOT_REGION_SECTORS) * per > s.blocks ||
-	   !ipc.block_move(.Read, first * per, u32(BOOT_REGION_SECTORS * per), 0) {
+	   !g_move(.Read, first * per, u32(BOOT_REGION_SECTORS * per), 0) {
 		return false
 	}
 	// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#34-main-and-backup-boot-checksum-sub-regions
@@ -401,11 +402,15 @@ root_file :: proc "contextless" () -> File {
 	return {first = g_volume.root, size = DIR_BYTES_MOST, is_directory = true, is_root = true}
 }
 
+// How much of the root directory is searched for them, our choice: 32768 entries. Whoever makes a volume puts them there
+// first. A damaged one could otherwise have us read 256 MiB, a sector at a time, while init waits for this service.
+ROOT_LOOK_MOST :: u64(1) << 20
+
 // The entry of the root directory for the bitmap or the up-case table, which have the same fields at the
 // same place. It lies at SECTOR_AT. Nil if there is none.
 root_entry_find :: proc "contextless" (type: u8) -> ^Upcase_Entry {
 	root := root_file()
-	for offset := u64(0); offset < root.size; offset += ENTRY_BYTES {
+	for offset := u64(0); offset < ROOT_LOOK_MOST; offset += ENTRY_BYTES {
 		at := int(offset % u64(g_volume.sector_size))
 		if at == 0 {
 			count, ok := chain_read(&root, offset, SECTOR_AT, int(g_volume.sector_size))
