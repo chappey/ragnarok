@@ -118,7 +118,7 @@ sync_begin :: proc "contextless" (host: string, by_user: bool) -> string {
 		return "The network card is busy"
 	}
 	y.server, y.port, y.nonce = to[0], u16(49152 + random() % 16384), u64be(random())
-	y.by_user, y.waiting = by_user, true
+	y.by_user, y.waiting = by_user && g_job.client.tunes, true // others that ask are a program, and stay within a day
 	// The server sends back what we say our time is, so that can be a number that nobody knows.
 	(^Ntp)(raw_data(udp_begin(&p, y.port, NTP_PORT)))^ = {leap_version_mode = 4 << 3 | 3, transmit = y.nonce}
 	udp_send(&p, size_of(Ntp))
