@@ -24,9 +24,9 @@ deploy :: proc(args: []string) {
 	if to.host != "" {
 		puppet_key(path = to.key) // before all the work
 	}
-	key, stays := key_open()
+	key := key_open(stays = true)
 	build_kernel()
-	tree := system_tree(&key, stays, firmware_tree())
+	tree := system_tree(&key, true, firmware_tree())
 
 	wire := rpc_open(to)
 	rpc_ask(&wire, "deploy", `{"begin":true}`)

@@ -45,13 +45,13 @@ usb_image_make :: proc(args: []string) {
 	if !os.exists(KEY_FILE) { // or `deploy` could never replace what is on the stick
 		key_make()
 	}
-	key, stays := key_open()
+	key := key_open(stays = true)
 	build_kernel()
 	img := make([]u8, USB_SIZE)
 	system: Partition = {type = GUID_ESP, label = LABEL, number = 5, size = IMAGE_SIZE}
 	own: Partition = {type = GUID_OURS, label = "FILES", number = 6}
 	write_gpt(img, {&system, &own}, 6)
-	fat_volume_make(system, system_tree(&key, stays, drivers))
+	fat_volume_make(system, system_tree(&key, true, drivers))
 	exfat_volume_make(own, files[:])
 	write_file(USB_IMAGE, img)
 

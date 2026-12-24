@@ -43,7 +43,8 @@ HEADLESS :: []string{
 }
 
 USAGE :: `Commands:
-  build      build the kernel and a bootable disk image (the default)
+  build [--sign]
+             build the kernel and a bootable disk image (the default)
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> --wifi-pass=<passphrase>
@@ -57,6 +58,7 @@ USAGE :: `Commands:
              Behind these three:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
+    --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
              Behind run only:
     --ephemeral     run what was built last, and forget all that is written to the disks;
                     any number of these can run at once, each with a port of its own
@@ -72,7 +74,8 @@ USAGE :: `Commands:
              save what is on its screen, or a part of it
   asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
   sym        print the kernel symbol map
-  keygen     make a signing key that stays, build/lms.key, instead of a new one for each build
+  keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
+             signed with a key for just that build, as this one has only 1024 signatures
   roots <f>  remake the list of trusted authorities from a PEM bundle
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
@@ -92,7 +95,11 @@ main :: proc() {
 	rest := os.args[min(len(os.args), 2):]
 	switch command {
 	case "build":
-		key, stays := key_open()
+		stays := argument == "--sign"
+		if argument != "" && !stays {
+			fail("unknown option '%s'\n%s", argument, USAGE)
+		}
+		key := key_open(stays)
 		build_kernel()
 		build_image(&key, stays)
 		if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
@@ -231,7 +238,7 @@ Job :: struct {
 build_kernel :: proc(debug := false) {
 	host_check_build()
 	if !os.exists(PUBLIC_FILE) {
-		key_open()
+		key_open(stays = false)
 	}
 	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
 	vet := vet_packages()
@@ -451,6 +458,7 @@ Options :: struct {
 	files:     string,
 	ephemeral: bool,
 	headless:  bool,
+	sign:      bool, // with the key that stays
 }
 
 options_read :: proc(args: []string, builds := false) -> (o: Options) {
@@ -461,8 +469,12 @@ options_read :: proc(args: []string, builds := false) -> (o: Options) {
 		case name == "--files" && value != "":                        o.files = value
 		case arg == "--ephemeral" && !builds:                         o.ephemeral = true
 		case arg == "--headless" && !builds:                          o.headless = true
+		case arg == "--sign":                                         o.sign = true
 		case:                                                         fail("unknown option '%s'\n%s", arg, USAGE)
 		}
+	}
+	if o.sign && o.ephemeral {
+		fail("--ephemeral runs what was built last, so there is nothing to --sign")
 	}
 	return
 }
@@ -496,9 +508,9 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 		if host_is_written(files) {
 			fail("another machine writes to %s; add --ephemeral, or --files=<path> for a disk of its own", files)
 		}
-		key, stays := key_open()
+		key := key_open(o.sign)
 		build_kernel(debug)
-		build_image(&key, stays)
+		build_image(&key, o.sign)
 	}
 	if files == EMPTY_IMAGE {
 		empty_image_make()

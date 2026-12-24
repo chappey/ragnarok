@@ -8,9 +8,9 @@ import "../userspace/lib/crypto/hash"
 import "../userspace/lib/crypto/lms"
 import "../userspace/lib/manifest"
 
-// Signs the files of the system. Usually each build has a key of its own, which signs once and is forgotten.
-// `keygen` makes one that stays. A leaf that has signed two messages lets anybody sign a third, so the file
-// says which leaves are used up before one is. NIST SP 800-208, 8.1; Services 21
+// Signs the files of the system. Usually each build has a key of its own, which signs once and is forgotten. One that
+// stays is for machines that take a new system later. A leaf that has signed two messages lets anybody sign a third, so
+// the file says which leaves are used up before one is. NIST SP 800-208, 8.1; Services 21
 
 KEY_NAME    :: "lms.key"
 KEY_FILE    :: "build/" + KEY_NAME
@@ -31,10 +31,12 @@ key_generate :: proc(tree_type: u32be) -> (key: Signing_Key) {
 	return
 }
 
-// The key of this build. Its public half goes to where init takes it from.
-key_open :: proc() -> (key: Signing_Key, stays: bool) {
-	stays = os.exists(KEY_FILE)
+// The key of this build: the one that stays, or one for just this time. Its public half goes to where init takes it from.
+key_open :: proc(stays: bool) -> (key: Signing_Key) {
 	if stays {
+		if !os.exists(KEY_FILE) {
+			fail("there is no %s; 'keygen' makes it", KEY_FILE)
+		}
 		key = key_read()
 		key_check_left(&key)
 	} else {
