@@ -34,6 +34,19 @@ g_drag: struct {
 	sides:      [2]int, // that move with the pointer: -1 left or top, 1 right or bottom, 0 none. Both 0: it moves
 	from:       [2]int, // where the button went down
 	place:      Rect, // before
+	snap:       Snap, // what it gets if the button goes up now
+}
+
+Snap :: enum {
+	None,
+	Left,
+	Right,
+	Whole,
+}
+
+g_snapped: [WINDOWS]struct {
+	at:     Rect, // where it was put. If it is still there, pulling it away gives it its size back
+	before: Rect,
 }
 
 workspace_used :: proc "contextless" (workspace: int) -> bool {
@@ -174,11 +187,31 @@ size_tell :: proc "contextless" (w: int) {
 
 // -- With the mouse and Super --
 
-// The left button moves, any other pulls the sides that are nearest.
-drag_begin :: proc "contextless" (w: int, button: u8) {
+// The window that floats whose border is there, or right beside it, and the sides that would move; or -1.
+edge_at :: proc "contextless" (p: [2]int) -> (w: int, sides: [2]int) {
+	if g_overlay >= 0 || g_menu != .None || g_typing.modifiers & SUPER != 0 || toast_at(p) >= 0 || corner_at(p) || captor() >= 0 {
+		return -1, {}
+	}
+	#reverse for i in g_stack[:g_stack_count] {
+		r := g_rect[i]
+		if draw.is_empty(r) || !workspace_reached(g_where[i]) || !draw.contains(draw.inset(r, -EDGE), p) {
+			continue
+		}
+		if draw.contains(r, p) || g_full[g_where[i]] != .None {
+			break
+		}
+		x := -1 if p.x < r.x + EDGE_CORNER else 1 if p.x >= r.x + r.w - EDGE_CORNER else 0
+		y := -1 if p.y < r.y + EDGE_CORNER else 1 if p.y >= r.y + r.h - EDGE_CORNER else 0
+		return i, {x, y}
+	}
+	return -1, {}
+}
+
+// The left button moves, any other pulls the sides that are nearest, unless they are known.
+drag_begin :: proc "contextless" (w: int, button: u8, sides := [2]int{}) {
 	focus_go(w)
 	r := g_rect[w]
-	g_drag = {window = w, from = g_pointer, place = r}
+	g_drag = {window = w, from = g_pointer, place = r, sides = sides}
 	if button == 1 {
 		return
 	}
@@ -192,7 +225,7 @@ drag_begin :: proc "contextless" (w: int, button: u8) {
 drag_move :: proc "contextless" () {
 	d := &g_drag
 	if g_windows[d.window].shared == nil || !g_floats[d.window] || g_where[d.window] != g_workspace {
-		d.window = -1
+		drag_end(drops = false)
 		return
 	}
 	if on := monitor_at(g_pointer); d.sides == {} && on != g_monitor && g_workspace < WORKSPACES { // it goes along
@@ -202,9 +235,15 @@ drag_move :: proc "contextless" () {
 		focus_go(w)
 	}
 	by := g_pointer - d.from
+	if s := &g_snapped[d.window]; d.sides == {} && s.at == d.place && s.at.w > 0 && max(abs(by.x), abs(by.y)) > SNAP {
+		d.place.x = d.from.x - (d.from.x - s.at.x) * s.before.w / s.at.w // the pointer stays above the same part of it
+		d.place.w, d.place.h = s.before.w, s.before.h
+		s^ = {}
+	}
 	r := d.place
 	if d.sides == {} {
 		r.x, r.y = r.x + by.x, r.y + by.y
+		drag_snap()
 	}
 	// The other side stays, also at the least size.
 	least := float_least()
@@ -221,6 +260,74 @@ drag_move :: proc "contextless" () {
 		r.y = d.place.y + d.place.h - r.h
 	}
 	float_place(d.window, r)
+}
+
+// Looks at which edge of the monitor the pointer is.
+@(private = "file")
+drag_snap :: proc "contextless" () {
+	on, snap := g_monitors[monitor_at(g_pointer)].rect, Snap.None
+	switch {
+	case g_pointer.x < on.x + SNAP:         snap = .Left
+	case g_pointer.x >= on.x + on.w - SNAP: snap = .Right
+	case g_pointer.y < on.y + SNAP:         snap = .Whole
+	}
+	if snap != g_drag.snap {
+		dirty_add(snap_rect())
+		g_drag.snap = snap
+		dirty_add(snap_rect())
+	}
+}
+
+// What the window would get, with its border.
+@(private = "file")
+snap_rect :: proc "contextless" () -> Rect {
+	a := area(g_workspace)
+	half := (a.w - GAP) / 2
+	switch g_drag.snap {
+	case .None:
+	case .Left:  return {a.x, a.y, half, a.h}
+	case .Right: return {a.x + a.w - half, a.y, half, a.h}
+	case .Whole: return a
+	}
+	return {}
+}
+
+// The button is up, or the user does not want to go on.
+drag_end :: proc "contextless" (drops: bool) {
+	d := &g_drag
+	w, snap, at := d.window, d.snap, snap_rect()
+	d.window, d.snap = -1, .None
+	dirty_add(at)
+	if w < 0 || !drops || snap == .None {
+		return
+	}
+	if snap == .Whole { // and later back to where it was
+		float_place(w, d.place)
+		g_full[g_where[w]] = .Maximized
+		arrange()
+		return
+	}
+	float_place(w, draw.inset(at, BORDER))
+	g_snapped[w] = {g_rect[w], d.place}
+}
+
+// The part of the screen that waits for the window.
+snap_draw :: proc "contextless" (to: draw.Surface) {
+	SHOWS :: 48 // our choice, of 255
+	r := snap_rect()
+	part := draw.intersect(r, to.clip)
+	if draw.is_empty(part) {
+		return
+	}
+	for y in part.y ..< part.y + part.h {
+		down := f64(max(r.y + theme.RADIUS_HIGH - y, y - (r.y + r.h - theme.RADIUS_HIGH) + 1, 0)) // into a corner
+		cut := theme.RADIUS_HIGH - int(math.sqrt(max(theme.RADIUS_HIGH * theme.RADIUS_HIGH - down * down, 0)))
+		first, end := max(part.x, r.x + cut), min(part.x + part.w, r.x + r.w - cut)
+		for &pixel in to.pixels[y * to.pitch + first:][:max(end - first, 0)] {
+			pixel = draw.blend_plain(pixel, theme.ACCENT, SHOWS)
+		}
+	}
+	draw.stroke_rounded(to, r, theme.RADIUS_HIGH, BORDER, theme.ACCENT)
 }
 
 // -- Without it --

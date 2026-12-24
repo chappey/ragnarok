@@ -30,7 +30,7 @@ compose_part :: proc "contextless" (r: Rect) {
 	if draw.is_empty(r) {
 		return
 	}
-	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && g_carry.from == 0 && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && g_carry.from == 0 && g_drag.snap == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
 		if compose_window(r) {
 			return
 		}
@@ -142,6 +142,9 @@ floats_draw :: proc "contextless" (to: draw.Surface, above: bool) {
 }
 
 // How round the picture of a window is.
+		if w == g_drag.window && (g_where[w] >= WORKSPACES) == above {
+			snap_draw(to)
+		}
 window_radius :: proc "contextless" (w: int) -> int {
 	return theme.RADIUS_HIGH - BORDER if w == g_overlay || g_full[g_where[w]] != .Fullscreen else 0
 }

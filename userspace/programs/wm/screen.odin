@@ -5,7 +5,6 @@ import "lib:draw"
 import "lib:font"
 import "lib:ipc"
 import "lib:sys"
-import "lib:theme"
 
 // The screen: its size, which can change, and how what was drawn gets there. Kernel ABI 6.3
 
@@ -36,8 +35,7 @@ screen_follow :: proc "contextless" () {
 		ipc.exit("The font has no such size")
 	}
 	monitors_follow(&screen)
-	g_pointer = pointer_place(g_pointer)
-	pointer_shape()
+	pointer_fit()
 	bar_fit()
 	menu_fit()
 	toasts_fit()
@@ -102,108 +100,5 @@ flush_look :: proc "contextless" () {
 	if g_given_us != 0 && intrinsics.atomic_load(&g_display.shown.count) == g_display.given.count {
 		g_counted.flush_wait_last_us = u32(ipc.now_us() - g_given_us)
 		g_given_us, g_counters_new = 0, true
-	}
-}
-
-// -- The pointer: the card draws it above everything, or else we do --
-
-g_pointer_hidden: bool // a window holds the mouse
-
-@(rodata)
-g_arrow := [?]string{
-	"#",
-	"##",
-	"#.#",
-	"#..#",
-	"#...#",
-	"#....#",
-	"#.....#",
-	"#......#",
-	"#.......#",
-	"#....####",
-	"#..#..#",
-	"#.# #..#",
-	"##  #..#",
-	"#    ##",
-}
-ARROW_WIDTH :: 9
-
-pointer_scale :: proc "contextless" () -> int {
-	return clamp(g_screen.h / 800, 1, ipc.POINTER_SIZE / len(g_arrow))
-}
-
-pointer_rect :: proc "contextless" (at: [2]int) -> Rect {
-	return {at.x, at.y, ARROW_WIDTH * pointer_scale(), len(g_arrow) * pointer_scale()}
-}
-
-// Hides the pointer as a window begins to hold the mouse, and shows it again in the same place.
-pointer_look :: proc "contextless" () {
-	if hidden := captor() >= 0; hidden != g_pointer_hidden {
-		g_pointer_hidden = hidden
-		dirty_add(pointer_rect(g_pointer)) // for where we draw it
-		pointer_shape()
-	}
-}
-
-// A pixel of the pointer, from its top left.
-pointer_pixel :: proc "contextless" (x, y: int) -> (color: u32, there: bool) {
-	row := y / pointer_scale()
-	column := x / pointer_scale()
-	if row >= len(g_arrow) || column >= len(g_arrow[row]) || g_arrow[row][column] == ' ' {
-		return
-	}
-	return theme.WHITE if g_arrow[row][column] == '.' else 0, true
-}
-
-// Gives the card its image, which is as large as suits the screen.
-pointer_shape :: proc "contextless" () {
-	if g_known.direct {
-		return
-	}
-	d := g_display
-	for &pixel, i in d.pointer_image.pixels {
-		color, there := pointer_pixel(i % ipc.POINTER_SIZE, i / ipc.POINTER_SIZE)
-		pixel = color | 0xFF00_0000 if there else 0
-	}
-	pointer_move(g_pointer)
-	intrinsics.volatile_store(&d.pointer_hidden, b32(g_pointer_hidden))
-	intrinsics.atomic_add(&d.pointer_shapes, 1)
-	sys.event_raise(g_display_peer)
-}
-
-// The nearest place that some monitor shows
-pointer_place :: proc "contextless" (to: [2]int) -> [2]int {
-	x := clamp(to.x, 0, g_screen.w - 1)
-	r := g_monitors[monitor_at({x, 0})].rect
-	return {clamp(x, r.x, r.x + r.w - 1), clamp(to.y, r.y, r.y + r.h - 1)}
-}
-
-pointer_move :: proc "contextless" (to: [2]int) {
-	was := g_pointer
-	g_pointer = pointer_place(to)
-	if g_pointer != was {
-		capture_know(pointer_rect(was), pointer = true)
-		capture_know(pointer_rect(g_pointer), pointer = true)
-	}
-	if g_known.direct {
-		dirty_add(pointer_rect(was))
-		dirty_add(pointer_rect(g_pointer))
-		return
-	}
-	intrinsics.atomic_store((^u32)(&g_display.pointer), transmute(u32)[2]u16{u16(g_pointer.x), u16(g_pointer.y)})
-	sys.event_raise(g_display_peer)
-}
-
-pointer_draw :: proc "contextless" (to: draw.Surface) {
-	if g_pointer_hidden {
-		return
-	}
-	r := draw.intersect(to.clip, pointer_rect(g_pointer))
-	for y in r.y ..< r.y + r.h {
-		for x in r.x ..< r.x + r.w {
-			if color, there := pointer_pixel(x - g_pointer.x, y - g_pointer.y); there {
-				draw.fill(to, {x, y, 1, 1}, color)
-			}
-		}
 	}
 }

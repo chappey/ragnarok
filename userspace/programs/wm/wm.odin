@@ -294,10 +294,10 @@ window_remove :: proc "contextless" (i: int) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w^ = {}
-	g_floats[i], g_place[i] = false, {}
+	g_floats[i], g_place[i], g_snapped[i] = false, {}, {}
 	stack_make()
 	if g_drag.window == i {
-		g_drag.window = -1
+		drag_end(drops = false)
 	}
 	if g_menu == .Switch {
 		switcher_draw()

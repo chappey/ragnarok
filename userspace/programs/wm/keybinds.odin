@@ -117,7 +117,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 			monitor_go(monitor_at(g_pointer))
 		}
 		if w := window_at(g_pointer); w >= 0 && w != focused() && g_held == 0 && g_overlay < 0 {
-			focus(w)
+			if edge, _ := edge_at(g_pointer); edge != focused() { // it is about to pull the border of that one
+				focus(w)
+			}
 		}
 		send_pointer(event)
 	case .Button:
@@ -128,7 +130,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		if g_drag.window >= 0 {
 			if g_held == 0 {
-				g_drag.window = -1
+				drag_end(drops = true)
 			}
 			return
 		}
@@ -169,6 +171,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 				return
 			}
 			if w := key_window(); w >= 0 && w == window_at(g_pointer) && g_typing.modifiers & SUPER == 0 {
+		if w, sides := edge_at(g_pointer); w >= 0 && event.down && event.code == 1 && g_held == 1 {
+			drag_begin(w, event.code, sides)
+			return
+		}
 				g_engaged = w
 			}
 		}
