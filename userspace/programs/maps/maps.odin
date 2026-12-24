@@ -1,5 +1,5 @@
 /*
-A map from tiles in a folder, as OpenStreetMap and others have them, without any network. Services 51
+A map from tiles in a folder, as OpenStreetMap and others have them, and from the server of OpenStreetMap. Services 51
 
   maps.odin      what is on show, and the keys and the mouse
   mercator.odin  where places are on the map
@@ -8,6 +8,8 @@ A map from tiles in a folder, as OpenStreetMap and others have them, without any
   cache.odin     which tiles stay in memory
   pins.odin      the lines of the file with the pins
   folder.odin    the files
+  fetch.odin     tiles from the server
+  store.odin     which of them are kept in the folder
   ruler.odin     the line that measures
   view.odin      the window
 */
@@ -22,6 +24,7 @@ import "lib:math"
 import "lib:ui"
 
 PAN_PIXELS :: 64 // our choice: a key moves by that much
+START_PLACE :: Place{40, 10} // our choice: Europe, with the north of it in sight
 PIN_REACH  :: 14 // our choice: pixels around the head of a pin that a click takes it at
 
 Drag :: struct {
@@ -59,6 +62,10 @@ g_message_good: bool
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "maps")
+	stream_open()
+	if f := folder(); f != nil {
+		store_open(f, string(app.g_folders[0].root[:app.g_folders[0].root_count]))
+	}
 	folder_reload()
 	for {
 		stale, idle := false, true
@@ -106,14 +113,22 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || idle && !g_quiet { // waking for nothing may mean a new size, and there are new tiles after a step
 			window_draw()
 		}
-		more, seen := false, false
-		if g_started {
-			more, seen = tiles_step(g_view)
-		}
-		g_quiet = more && !seen
-		if !more {
+		if !g_started {
+			g_quiet = false
 			app.wait()
+			continue
 		}
+		more, seen := tiles_step(g_view)
+		news := fetch_step(g_view)
+		g_quiet = more && !seen && !news
+		if more || news {
+			continue
+		}
+		due := fetch_due(g_view)
+		if g_waiting { // the dots move
+			due = min(due if due != 0 else max(u64), ipc.now_us() + DOTS_US)
+		}
+		app.wait(due)
 	}
 }
 
@@ -146,7 +161,7 @@ folder_reload :: proc "contextless" () {
 		g_pin = -1
 	}
 	g_at_goal = false // the pin may be another one now
-	if !g_levels[g_view.z] { // for example, they were deleted
+	if !level_there(g_view.z) { // for example, they were deleted
 		g_started = false
 	}
 	if g_pins_error != .None && g_pins_error != .No_Folder {
@@ -160,7 +175,7 @@ view_start :: proc "contextless" () {
 	if first < 0 {
 		return
 	}
-	g_view.center = level_middle(first)
+	g_view.center = point_of(START_PLACE) if g_streams else level_middle(first)
 	g_view.z = first
 	for level_side(g_view.z) < g_view.size.y {
 		next := level_next(g_view.z, 1)
@@ -239,6 +254,7 @@ look_key :: proc "contextless" (key: keys.Key) {
 	case 'm': ruler_begin()
 	case 'R':
 		tiles_forget()
+		stream_again()
 		folder_reload()
 	case 'q', keys.ESCAPE: ipc.exit()
 	}
@@ -267,6 +283,10 @@ button_take :: proc "contextless" (event: ipc.Event) {
 	g_message = ""
 	at := [2]int{int(event.x), int(event.y)}
 	if !g_started || !draw.contains(g_map, at) || draw.contains(buttons_rect(), at) {
+		return
+	}
+	if draw.contains(g_credit, at) {
+		g_message, g_message_good = STREAM_ABOUT, true
 		return
 	}
 	if event.code == 1 {
@@ -351,7 +371,7 @@ goal_go :: proc "contextless" (text: string) {
 	if goal, ok := goal_parse(text); ok {
 		if goal.level >= 0 { // or the nearest that is there, first one with more in sight
 			z := goal.level
-			if !g_levels[z] {
+			if !level_there(z) {
 				below := level_next(z, -1)
 				z = below if below >= 0 else level_next(z, 1)
 			}

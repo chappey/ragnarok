@@ -669,9 +669,10 @@ tools := [Id]Tool {
 apps := [?]App {
 	{
 		name     = "maps",
-		about    = "a map of the world from tiles on the disk",
+		about    = "a map of the world, from OpenStreetMap or your own tiles",
 		category = .Utilities,
 		args     = {{"folder", .Folder, .Optional, false}},
+		grants   = {.Net},
 		alone    = true,
 	},
 	{

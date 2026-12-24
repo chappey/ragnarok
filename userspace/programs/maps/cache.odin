@@ -9,6 +9,7 @@ are slots does without the rest, and does not load the same tiles again and agai
 State :: enum u8 {
 	None, // the slot is empty
 	Ready,
+	Awaited, // it is not in the folder, and the server is or will be asked
 	Missing, // there is no such file. This and the following are remembered too, so that nobody looks again
 	Damaged,
 	Wrong_Size, // not 256x256
@@ -18,6 +19,7 @@ State :: enum u8 {
 Slot :: struct {
 	tile:  Tile,
 	state: State,
+	is_old: bool, // Ready, and the server has to be asked whether it is still right
 	used:  u64, // the last round that it was seen in
 }
 

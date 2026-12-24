@@ -14,6 +14,7 @@ NAME_COLUMNS  :: 32 // of a pin
 LABELS_MOST   :: 64 // names in sight. Pins without one can be clicked
 PLACE_COLUMNS :: 26 // of the bar
 TILE_FROM     :: 60 // columns that are left of the bar, to name the tile too
+DOTS_US       :: u64(300_000)
 BUTTON_SIDE   :: 32
 BUTTONS_FROM  :: 160 // pixels that the map is high, to have buttons
 
@@ -56,6 +57,7 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 
 	whole := c.surface
 	c.surface = draw.clipped(whole, area)
+	g_waiting = false
 	tiles := tiles_in(g_view)
 	for tile, r in tiles_next(&tiles) {
 		tile_draw(c, tile, {r.x + area.x, r.y + area.y, r.w, r.h})
@@ -85,22 +87,25 @@ tile_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 		draw.blit(c.surface, r.x, r.y, slot_surface(i), {0, 0, TILE_SIDE, TILE_SIDE})
 		return
 	}
-	if i < 0 { // not loaded yet
+	is_awaited := i >= 0 && g_cache.slots[i].state == .Awaited
+	if i < 0 || is_awaited { // not loaded yet
 		if parent, up := parent_find(tile); parent >= 0 {
 			_, part := tile_parent(tile, up)
 			draw.stretch(c.surface, r, slot_surface(parent), part)
 		} else {
-			draw.fill(c.surface, r, theme.SURFACE)
+			empty_draw(c, r)
 		}
 		children_draw(c, tile, r)
+		if is_awaited && tile_is_fetched(tile) {
+			g_waiting = true
+			dots_draw(c, r)
+		}
 		return
 	}
-	draw.fill(c.surface, r, theme.SURFACE)
-	draw.hline(c.surface, r.x, r.y, r.w, theme.BORDER)
-	draw.fill(c.surface, {r.x, r.y, 1, r.h}, theme.BORDER)
+	empty_draw(c, r)
 	what, color := "", theme.WARN
 	switch g_cache.slots[i].state {
-	case .None, .Ready:
+	case .None, .Ready, .Awaited:
 	case .Missing:    what, color = "No tile", theme.MUTED
 	case .Damaged:    what = "Damaged"
 	case .Wrong_Size: what = "Not 256x256"
@@ -115,7 +120,7 @@ tile_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 // After zooming out the tiles of before are still there, smaller and sharper than anything from above.
 children_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 	#reverse for down in ([?]uint{1, 2}) { // our choice: from there on it would be a look at 64 of them
-		if int(tile.z) + int(down) > LEVEL_MOST || !g_levels[int(tile.z) + int(down)] {
+		if int(tile.z) + int(down) > LEVEL_MOST || !level_there(int(tile.z) + int(down)) {
 			continue
 		}
 		side, n := TILE_SIDE >> down, i32(1) << down
@@ -127,6 +132,24 @@ children_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 				draw.stretch(c.surface, place, slot_surface(slot), {0, 0, TILE_SIDE, TILE_SIDE})
 			}
 		}
+	}
+}
+
+empty_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	draw.fill(c.surface, r, theme.SURFACE)
+	draw.hline(c.surface, r.x, r.y, r.w, theme.BORDER)
+	draw.fill(c.surface, {r.x, r.y, 1, r.h}, theme.BORDER)
+}
+
+g_waiting: bool // there are dots in the last picture
+
+// Three in the middle, one of them brighter, by turns.
+dots_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	bright := int(ipc.now_us() / DOTS_US % 3)
+	for i in 0 ..< 3 {
+		at := [2]int{r.x + r.w / 2 + (i - 1) * 12, r.y + r.h / 2}
+		draw.circle(c.surface, at, 4, theme.SURFACE) // so that they show on any map
+		draw.circle(c.surface, at, 3, theme.ACCENT if i == bright else theme.MUTED)
 	}
 }
 
@@ -252,21 +275,36 @@ middle_draw :: proc "contextless" (c: ^ui.Context, at: [2]int) {
 	draw.fill(c.surface, {x, y - ARM, 1, 2 * ARM + 1}, theme.FG_HI)
 }
 
+g_credit: draw.Rect // where that is, if it can be clicked
+
+// To whom the map is owed, or nothing if nobody said.
+credit_text :: proc "contextless" () -> string {
+	if g_attribution_count > 0 {
+		return string(g_attribution[:g_attribution_count])
+	}
+	return STREAM_CREDIT if g_streams else ""
+}
+
 // At the left, as the raven of the guide sits at the right, and this has to be seen. Services 51.10
 attribution_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
-	if g_attribution_count == 0 {
+	g_credit = {}
+	text := credit_text()
+	if text == "" {
 		return
 	}
-	text := string(g_attribution[:g_attribution_count])
 	w := min(ui.columns(c, ui.text_columns(text)) + 2 * theme.GAP_IN, area.w)
 	h := c.text.height + theme.GAP_IN
-	label_draw(c, {area.x, area.y + area.h - h, w, h}, text, theme.FG, theme.BORDER)
+	r := draw.Rect{area.x, area.y + area.h - h, w, h}
+	label_draw(c, r, text, theme.FG, theme.BORDER)
+	if g_streams {
+		g_credit = r // a click tells more
+	}
 }
 
 // How long a round distance is here. It is another one further north, so it goes by the middle of the window.
 scale_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	SPAN :: 120 // pixels at most, our choice
-	below := c.text.height + theme.GAP_IN if g_attribution_count > 0 else 0
+	below := c.text.height + theme.GAP_IN if credit_text() != "" else 0
 	if area.w < SPAN + 60 || area.h < BUTTONS_FROM {
 		return
 	}
@@ -345,6 +383,10 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		} else {
 			ui.label(c, draw.split_left(&r, ui.columns(c, 5)), fmt.bprintf(level[:], "z%i", g_view.z), theme.ACCENT)
 		}
+	}
+	if badge := "The server refuses us" if g_refused != 0 else "Offline" if is_offline() else ""; badge != "" {
+		ui.label_next(c, &r, badge, theme.WARN)
+		draw.split_left(&r, ui.columns(c, 2))
 	}
 	hints_draw(c, r, look_hints[:] if g_started else {"R look again", "q quit"})
 }

@@ -121,7 +121,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `glyphs` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |
 | `compare` | Two texts side by side, with what differs, to merge them; or two folders | |
 | `inspect` | Hex editor with the numbers at the cursor and the parts of known formats | |
-| `maps` | Map viewer for tiles on the disk | Web Mercator |
+| `maps` | Map of the world, from OpenStreetMap or from tiles on the disk | Web Mercator, OSM tile usage policy |
 | `storage` | What takes the space on a disk, as a list or a map | |
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |

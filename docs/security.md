@@ -57,7 +57,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `clock` | Audio |
 | `notes` | `notes/` on one volume, `Launch` |
 | `glyphs` | `glyphs.ini` on one volume + clipboard |
-| `maps` | `maps/` on one volume |
+| `maps` | network + `maps/` on one volume (3.30) |
 | `paint` | `pictures/` on one volume + clipboard (from `files`: that single file (read/write), and no clipboard) |
 | `play` | One read-only file or folder (for a playlist, the folder it is in) + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
@@ -86,6 +86,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 - **3.27 The guide:** `guide` stands above the windows all the time, so it gets little: it never has the keys, and `wm` tells it only the name of the program that has them and how often a few things were done, never a title. It can ask `wm` for one of seven things that a key does as well, once for each click in its corner, so it cannot act by itself. The name comes from the file of a program, and one that takes the name of another gets the wrong tips and nothing else. A hole in it could change the settings within their ranges.
 - **3.28 What was read:** `read` gets `1:/read_state.ini` whoever starts it by its name, also a program that cannot reach that volume itself; that program gets nothing back from it. A hole in `read` could see and change the list of the last 100 documents, with where in them the user was, but not open them, and it has no network. Whatever holds the whole volume can read the file too.
 - **3.29 What was typed:** `1:/history.shell` holds the last 2000 lines typed in terminal windows, as plain text. Commands can hold secrets, and whatever holds the whole first volume can read it. A line that begins with a space is not kept, nor one with an argument that the registry calls `passphrase`; other secrets are, so a tool that takes one has to use that name. Delete in the list of `Ctrl+R` takes a line out, and removing the file forgets all.
+- **3.30 The map:** `maps` has the network from the start, without a question, so opening it already tells the server of OpenStreetMap the address of the machine, that it runs this program, and which tiles are wanted: roughly where the user looks, and how closely. Whoever watches the line sees the name of the server and how much is sent, but not which tiles, as all of it goes over HTTPS. Pins, their names and what is typed after `/` are not sent, but the tiles around a place that is gone to are. No cookie and no `Referer` goes along. Places seen before come from the disk and tell nobody until they are too old (Services 51.15), and what was seen can be read from `maps/` by whatever holds the whole volume. The program asks only that one server, but the right `Net` is wider than that (3.20): a hole in the picture decoders could send what is in `maps/`, pins too, anywhere, and reach no other file. *(Trade-off: a map that is there at once, against one that asks first. An `attribution.txt` that names another map keeps it from asking for any tile.)*
 
 ## 4 Memory Protections
 

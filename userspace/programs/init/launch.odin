@@ -206,6 +206,7 @@ App :: struct {
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
 	browses: bool, // it gets the network, and what it keeps of the web
 	state:   string, // one file of its own that it can write, at the top of that volume
+	online:  bool, // it gets the network, and learns whether there is one
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
@@ -231,7 +232,7 @@ APPS := [ipc.App]App {
 	.Clock      = {name = "clock", kind = .Program, cells = {64, 26}, grants = {.Audio}},
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
 	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
-	.Maps       = {name = "maps", kind = .Program, keeps = "maps"},
+	.Maps       = {name = "maps", kind = .Program, keeps = "maps", online = true},
 	.Storage    = {name = "storage", kind = .Program, grants = {.Launch}, folders = true},
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
@@ -298,6 +299,14 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	}
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return
+	}
+	if app.online {
+		p := &g_programs[number]
+		p.told = true
+		p.start.net_status, p.start.audio_status = status_of(g_net), status_of(g_audio)
+		if g_net >= 0 && net_link(number) == nil {
+			return false
+		}
 	}
 	if app.state != "" {
 		first_link(number, app.state, writable = true) or_return

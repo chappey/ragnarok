@@ -73,6 +73,7 @@ folder :: proc "contextless" () -> ^ipc.Files {
 
 folder_load :: proc "contextless" () {
 	g_levels, g_attribution_count = {}, 0
+	g_streams = g_fetch_count > 0
 	g_pins_error = pins_load()
 	f := folder()
 	if f == nil || ipc.fs_call(f, .Open) != .None {
@@ -83,6 +84,7 @@ folder_load :: proc "contextless" () {
 			g_levels[number] = true
 		}
 	}
+	defer g_streams = g_fetch_count > 0 && (g_attribution_count == 0 || fmt.find_fold(string(g_attribution[:g_attribution_count]), "openstreetmap") >= 0)
 	if ipc.fs_call(f, .Open, ATTRIBUTION_FILE) == .None && !f.channel.is_directory {
 		if data, error := ipc.fs_read(f, 0, LINE_BYTES_MOST); error == .None {
 			line, _ := line_at(string(data), 0)
@@ -92,18 +94,23 @@ folder_load :: proc "contextless" () {
 }
 
 has_levels :: proc "contextless" () -> bool {
-	for there in g_levels {
-		if there {
+	for z in 0 ..= LEVEL_MOST {
+		if level_there(z) {
 			return true
 		}
 	}
 	return false
 }
 
+// In the folder, or at the server.
+level_there :: proc "contextless" (z: int) -> bool {
+	return g_levels[z] || g_streams && z <= STREAM_LEVEL_MOST
+}
+
 // The nearest level that is there, up or down from `z` but not `z` itself. -1 if there is none.
 level_next :: proc "contextless" (z, by: int) -> int {
 	for next := z + by; next >= 0 && next <= LEVEL_MOST; next += by {
-		if g_levels[next] {
+		if level_there(next) {
 			return next
 		}
 	}
@@ -216,7 +223,7 @@ tiles_step :: proc "contextless" (v: View) -> (more, seen: bool) {
 		if slot < 0 {
 			break // more are in sight than there is memory for
 		}
-		g_cache.slots[slot].state = tile_load(wanted, tile_pixels(slot))
+		g_cache.slots[slot].state, g_cache.slots[slot].is_old = tile_load(wanted, tile_pixels(slot))
 		more = true
 		seen |= in_sight
 	}
@@ -255,7 +262,7 @@ tile_wanted :: proc "contextless" (v: View) -> (wanted: Tile, found: bool) {
 level_coarse :: proc "contextless" (z: int) -> int {
 	for up in ([?]int{2, 3, 1, 4, 5, 6}) {
 		#assert(PARENTS_MOST == 6)
-		if z - up >= 0 && g_levels[z - up] {
+		if z - up >= 0 && level_there(z - up) {
 			return z - up
 		}
 	}
@@ -284,10 +291,11 @@ tile_ahead :: proc "contextless" (v: View) -> (wanted: Tile, found: bool) {
 }
 
 @(private)
-tile_load :: proc "contextless" (tile: Tile, pixels: []u32) -> State {
+tile_load :: proc "contextless" (tile: Tile, pixels: []u32) -> (state: State, is_old: bool) {
+	can_come := g_streams && tile.z <= STREAM_LEVEL_MOST
 	f := folder()
 	if f == nil {
-		return .Missing
+		return .Awaited if can_come else .Missing, false
 	}
 	error := ipc.Fs_Error.Not_Found
 	for i in 0 ..< len(kinds) {
@@ -304,16 +312,24 @@ tile_load :: proc "contextless" (tile: Tile, pixels: []u32) -> State {
 	}
 	size := f.channel.size
 	if error == .Not_Found {
-		return .Missing
+		return .Awaited if can_come else .Missing, false
 	}
 	if error != .None || size > TILE_FILE_BYTES {
-		return .Unreadable
+		return .Unreadable, false
 	}
 	count: int
 	if count, error = ipc.fs_load(f, g_file[:size]); error != .None {
-		return .Unreadable
+		return .Unreadable, false
 	}
-	return tile_decode(g_file[:count], pixels)
+	state = tile_decode(g_file[:count], pixels)
+	i := store_find(tile)
+	if can_come && i >= 0 { // what the user put there is never old, and never written over
+		if state != .Ready {
+			return .Awaited, false
+		}
+		is_old = g_records[i].fresh_until < ipc.now_unix()
+	}
+	return
 }
 
 // By what is in the file, whatever its name says.
