@@ -383,42 +383,23 @@ file_same :: proc "contextless" () -> (same: bool, error: ipc.Fs_Error) {
 	return true, .None
 }
 
-// The file on the disk stays as it was until the new one is complete.
+// Writes only what has changed, where it is. A file that somebody has changed or removed is written as a whole, and stays
+// as it was until that is complete.
 save :: proc "contextless" (force: bool) -> bool {
 	if !g_file.writable {
 		status_set("This file can only be read")
 		return false
 	}
-	if !force {
-		same, error := file_same()
-		if error == .Not_Found {
-			status_set("The file is gone from the disk: ':w!' makes it anew")
-			return false
+	same, error := file_same()
+	if !force && !same {
+		switch {
+		case error == .Not_Found: status_set("The file is gone from the disk: ':w!' makes it anew")
+		case error != .None:      status_set(ipc.fs_error_text(error))
+		case:                     status_set("Something else has changed the file: ':w!' writes over it")
 		}
-		if error != .None {
-			status_set(ipc.fs_error_text(error))
-			return false
-		}
-		if !same {
-			status_set("Something else has changed the file: ':w!' writes over it")
-			return false
-		}
+		return false
 	}
-	error := ipc.fs_call(g_file, .Create)
-	if error == .None {
-		for at := 0; error == .None; {
-			c := g_file.channel
-			count := copy(c.data.bytes[:], g_bytes[at:])
-			c.count = u32(count)
-			error = ipc.fs_call(g_file, .Write)
-			at += count
-			if count < ipc.FILE_BYTES {
-				break
-			}
-		}
-		end := ipc.fs_call(g_file, .Keep if error == .None else .Forget)
-		error = end if error == .None else error
-	}
+	error = changes_write() if same else file_write()
 	if error != .None {
 		status_set(ipc.fs_error_text(error))
 		return false
@@ -430,6 +411,49 @@ save :: proc "contextless" (force: bool) -> bool {
 	}
 	status_set("Saved", good = true)
 	return true
+}
+
+@(private="file")
+file_write :: proc "contextless" () -> ipc.Fs_Error {
+	ipc.fs_call(g_file, .Create) or_return
+	error := ipc.Fs_Error.None
+	for at := 0; error == .None; {
+		c := g_file.channel
+		count := copy(c.data.bytes[:], g_bytes[at:])
+		c.count = u32(count)
+		error = ipc.fs_call(g_file, .Write)
+		at += count
+		if count < ipc.FILE_BYTES {
+			break
+		}
+	}
+	end := ipc.fs_call(g_file, .Keep if error == .None else .Forget)
+	return end if error == .None else error
+}
+
+// What lies close together is one write.
+@(private="file")
+changes_write :: proc "contextless" () -> ipc.Fs_Error {
+	NEAR :: 512 // our choice
+	for at := 0; at < len(g_bytes); {
+		if g_bytes[at] == g_saved[at] {
+			at += 1
+			continue
+		}
+		end := at + 1 // behind the last one that is different
+		for i := end; i < min(len(g_bytes), end + NEAR); i += 1 {
+			if g_bytes[i] != g_saved[i] {
+				end = i + 1
+			}
+		}
+		ipc.fs_write_at(g_file, "", u64(at), g_bytes[at:end]) or_return
+		for i in at ..< end { // if the next one fails, this one is there
+			g_changed -= 1 if g_bytes[i] != g_saved[i] else 0
+			g_saved[i] = g_bytes[i]
+		}
+		at = end
+	}
+	return .None
 }
 
 quit :: proc "contextless" (discard: bool) {

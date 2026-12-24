@@ -368,10 +368,10 @@ cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 	return 0, .Full
 }
 
-// Frees all clusters of a file. What the table says of a free one means nothing, so it stays.
-clusters_free :: proc "contextless" (file: File) -> bool {
+// Frees the clusters of a file, all or those behind the first `kept`. What the table says of a free one means nothing, so it stays.
+clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 	file := file
-	for i := u64(0); i * u64(g_volume.cluster_bytes) < file.size; i += 1 {
+	for i := kept; i * u64(g_volume.cluster_bytes) < file.size; i += 1 {
 		cluster := chain_cluster(&file, u32(i)) or_return
 		if cluster == 0 {
 			return false
@@ -386,15 +386,20 @@ clusters_free :: proc "contextless" (file: File) -> bool {
 // Frees the clusters of what the change took away, unless another name in the directory has them too:
 // a power cut in the middle of a change of name leaves both.
 old_free :: proc "contextless" () -> bool {
+	readers_forget(g_new.old)
+	shared := old_shared() or_return
+	return shared || clusters_free(g_new.old)
+}
+
+old_shared :: proc "contextless" () -> (shared, ok: bool) {
 	n := &g_new
-	readers_forget(n.old)
 	d := Dir{file = n.parent}
 	for dir_next(&d, &g_entry) {
 		if g_entry.file.first == n.old.first && g_entry.index != n.index {
-			return true
+			return true, true
 		}
 	}
-	return clusters_free(n.old) if !d.failed else false
+	return false, !d.failed
 }
 
 // -- The directory --
@@ -623,12 +628,16 @@ file_name :: proc "contextless" (contents: File) -> bool {
 	} else {
 		set = set_make(0)
 	}
+	set_changed(set)
+	set_contents(set, contents.first, contents.size)
+	return set_write(n.slot, set)
+}
+
+set_changed :: proc "contextless" (set: []u8) {
 	file := (^File_Entry)(&set[0])
 	file.attributes |= ATTR_ARCHIVE
 	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
 	file.accessed, file.accessed_zone = file.modified, UTC
-	set_contents(set, contents.first, contents.size)
-	return set_write(n.slot, set)
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields

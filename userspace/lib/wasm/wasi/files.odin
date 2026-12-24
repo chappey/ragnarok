@@ -5,12 +5,13 @@ import "lib:fmt"
 import "lib:ipc"
 
 /*
-Files and folders. A file that is only read comes from the disk a part at a time. One that is written is in memory from
-the first change on, and gets to the disk as a whole when it is closed or synced: nobody who follows it ever sees half
-of it, and nothing at all if the module fails before.
+Files and folders. A file that is there is read and changed on the disk, a part at a time. One that is made or emptied is
+in memory, and gets to the disk as a whole when it is closed or synced: nobody who follows it ever sees half of it, and
+nothing at all if the module fails before.
 */
 
 BLOCK_BYTES :: ipc.FILE_BYTES // what one Write takes
+GAP_MOST    :: 64 << 20 // our choice: zeros that one call puts behind a file on the disk
 
 @(private)
 Folder :: struct { // that the caller has given
@@ -47,7 +48,7 @@ Node :: struct {
 	path:       [ipc.PATH_BYTES_MOST]u8, // in there
 	path_count: int,
 	is_folder:  bool,
-	staged:     bool, // all of it is in blocks
+	staged:     bool, // all of it is in blocks, as it is new
 	dirty:      bool, // and there is something in there that is not on the disk
 	gone:       bool, // it was removed
 	first:      u16, // block, plus 1
@@ -295,35 +296,64 @@ blocks_free :: proc "contextless" (w: ^Wasi, link: ^u16) {
 	}
 }
 
-// Before the first change: brings all of a file to memory.
+// -- Files on the disk --
+
+// Before a change, which depends on how long the file is by now
 @(private)
-node_stage :: proc "contextless" (w: ^Wasi, n: ^Node) -> Errno {
-	if n.staged {
-		return .Success
+node_look :: proc "contextless" (w: ^Wasi, n: ^Node) -> Errno {
+	return node_open(w, n) if !n.staged else .Success
+}
+
+// Changes a file where it is. Without `data` it writes that many zeros.
+@(private)
+disk_write :: proc "contextless" (w: ^Wasi, n: ^Node, offset: u64, data: []u8, zeros: u64 = 0) -> Errno {
+	f := &w.folders[n.folder]
+	c := f.files.channel
+	for done, count := u64(0), max(u64(len(data)), zeros); done < count; {
+		part := int(min(count - done, BLOCK_BYTES))
+		if data == nil {
+			intrinsics.mem_zero(&c.data.bytes[0], part)
+		} else {
+			copy(c.data.bytes[:part], data[done:])
+		}
+		c.offset, c.count = offset + done, u32(part)
+		disk_call(w, n.folder, .Write_At, node_path(n)) or_return
+		done += u64(part)
+		n.size = max(n.size, offset + done)
 	}
-	node_open(w, n) or_return
-	size := n.size
-	n.size = 0
-	error := node_resize(w, n, size) // into the blocks, which node_read does not look at yet
-	n.size = size
-	for at := u64(0); error == .Success && at < size; at += BLOCK_BYTES {
-		_, error = node_read(w, n, at, block_find(w, n, int(at / BLOCK_BYTES))[:min(size - at, BLOCK_BYTES)])
+	n.modified = ipc.now_unix()
+	return .Success
+}
+
+@(private)
+disk_resize :: proc "contextless" (w: ^Wasi, n: ^Node, size: u64) -> Errno {
+	if size > n.size {
+		if size - n.size > GAP_MOST {
+			return .Fbig
+		}
+		return disk_write(w, n, n.size, nil, size - n.size)
 	}
-	if error != .Success {
-		blocks_free(w, &n.first)
-		n.last = 0
-		return error
-	}
-	n.staged = true
+	w.folders[n.folder].files.channel.offset = size
+	disk_call(w, n.folder, .Truncate, node_path(n)) or_return
+	n.size, n.modified = size, ipc.now_unix()
 	return .Success
 }
 
 @(private)
 node_write :: proc "contextless" (w: ^Wasi, n: ^Node, offset: u64, data: []u8) -> Errno {
-	node_stage(w, n) or_return
+	node_look(w, n) or_return
 	end := offset + u64(len(data))
 	if end < offset {
 		return .Overflow
+	}
+	if !n.staged {
+		if n.gone {
+			return .Io
+		}
+		if offset > n.size {
+			disk_resize(w, n, offset) or_return
+		}
+		return disk_write(w, n, offset, data)
 	}
 	if end > n.size {
 		node_resize(w, n, end) or_return
@@ -676,9 +706,12 @@ size_set :: proc "contextless" (w: ^Wasi, fd, size: u64, also_less: bool) -> Err
 	if !file.writable {
 		return .Badf
 	}
-	node_stage(w, n) or_return
+	node_look(w, n) or_return
 	if size == n.size || (size < n.size && !also_less) {
 		return .Success
+	}
+	if !n.staged {
+		return disk_resize(w, n, size) if !n.gone else .Io
 	}
 	node_resize(w, n, size) or_return
 	n.dirty, n.modified = true, ipc.now_unix()
@@ -906,7 +939,7 @@ fd_write :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno { // #fd_write
 	}
 	n := &w.nodes[fd.node]
 	if fd.flags & FLAG_APPEND != 0 {
-		node_stage(w, n) or_return // which may find another size
+		node_look(w, n) or_return // which may find another size
 		fd.offset = n.size
 	}
 	count := file_write(w, n, v, fd.offset) or_return

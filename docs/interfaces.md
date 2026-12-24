@@ -97,12 +97,11 @@ Nothing at the moment. The last cut was `thread_new`: Call 9 used to start a thr
 
 | Need | Likely home | Notes |
 |---|---|---|
-| Partial updates of a file that has its name already | `exfat` (additional `Fs_Op`) | `Patch` only reaches a file that is still being written. Whole-file rewrite does not scale to databases or large saves |
 | Gamepads | Kernel `input` (new event kind) | |
 | Multiple monitors | `display` (one interface per output) | |
 | Growing virtual arenas (reserve/commit/decommit) | Kernel `Region` / ABI | `ipc.memory_new` commits all pages eagerly, so an arena needs its size up front; worth a real ABI extension if userspace arenas hit the wall |
 
-None of the first three requires a new syscall; the fourth might, and if it genuinely makes userspace memory management cleaner, adding a syscall is far better than contorting the ABI to preserve the number 11.
+Neither of the first two requires a new syscall; the third might, and if it genuinely makes userspace memory management cleaner, adding a syscall is far better than contorting the ABI to preserve the number 11.
 
 ### 6.3 Deliberately left out
 

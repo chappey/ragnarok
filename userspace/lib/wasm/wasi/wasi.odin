@@ -63,6 +63,7 @@ Errno :: enum u16 {
 	Busy        = 10,
 	Exist       = 20,
 	Fault       = 21,
+	Fbig        = 22,
 	Ilseq       = 25,
 	Inval       = 28,
 	Io          = 29,

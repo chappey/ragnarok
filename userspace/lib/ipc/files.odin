@@ -28,6 +28,8 @@ Fs_Op :: enum u32 {
 	Rename, // what is at `path`, to `name` in the same folder
 	Make_Directory, // an empty one at `path`
 	Move, // what is at `path`, to the path that is the first `count` bytes of `data`, with all in it
+	Write_At, // the first `count` bytes of `data` into the file at `path` itself, from `offset` on, which is its end at most
+	Truncate, // cuts the file at `path` to `offset` bytes, or fewer if it has fewer
 }
 
 Fs_Error :: enum u32 {
@@ -157,6 +159,29 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 	}
 	f.channel.count = u32(copy(f.channel.data.bytes[:], to))
 	return fs_call(f, .Move, from)
+}
+
+// Writes over a part of a file, or on at its end. It is no whole new file as with Create: if the power goes in the
+// middle, a part of it is there. Services 3.8
+fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: []u8) -> Fs_Error {
+	if f.channel == nil {
+		return .Broken
+	}
+	for done := 0; done < len(bytes); {
+		count := copy(f.channel.data.bytes[:], bytes[done:])
+		f.channel.offset, f.channel.count = offset + u64(done), u32(count)
+		fs_call(f, .Write_At, path) or_return
+		done += count
+	}
+	return .None
+}
+
+fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
+	if f.channel == nil {
+		return .Broken
+	}
+	f.channel.offset = size
+	return fs_call(f, .Truncate, path)
 }
 
 // The same for whoever cannot wait: fs_begin, and once fs_busy says no, fs_end.
@@ -367,7 +392,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	}
 	if at == 0 || (at == client.root_count && !client.single) {
 		#partial switch op {
-		case .Create, .Remove, .Rename, .Make_Directory, .Move: return .Refused // its root itself
+		case .Create, .Remove, .Rename, .Make_Directory, .Move, .Write_At, .Truncate: return .Refused // its root itself
 		}
 	}
 	if client.single && (op == .Rename || op == .Move) {
@@ -380,7 +405,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 			client.making_count = copy(client.making[:], path[:at])
 		case .Keep:
 			fs_change_tell(string(client.making[:client.making_count]))
-		case .Remove, .Make_Directory:
+		case .Remove, .Make_Directory, .Write_At, .Truncate:
 			fs_change_tell(string(path[:at]))
 		case .Move:
 			fs_change_tell(string(path[:at]))
