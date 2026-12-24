@@ -78,7 +78,7 @@ login_key :: proc "contextless" (c: ^Client, key: Key) {
 	put_u8(&w, 1) // signed
 	put_text(&w, "ssh-ed25519")
 	blob: [KEY_BLOB_BYTES]u8
-	put_string(&w, key_blob(key, &blob))
+	put_string(&w, key_blob(key.public, &blob))
 	if w.full {
 		c.error = .Too_Much
 		return

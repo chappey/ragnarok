@@ -3,6 +3,7 @@ package lib_ssh
 
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:crypto/secret"
 
 /*
 Keys: those that hosts show, the one that a user has, and the files that hold both, as OpenSSH writes them.
@@ -74,12 +75,27 @@ host_signed :: proc "contextless" (kind: Host_Kind, key, signature, message: []u
 
 // -- Base64. https://www.rfc-editor.org/rfc/rfc4648.html#section-4 --
 
+// Private keys are written like this too, so there is no table here, and no jump because of a letter.
 @(private)
-LETTERS :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+base64_letter :: proc "contextless" (value: u32) -> u8 {
+	// How far ASCII is from the numbers changes at four places.
+	lower, digit := secret.between(value, 26, 63), secret.between(value, 52, 63)
+	plus, slash := secret.between(value, 62, 63), secret.between(value, 63, 63)
+	return u8(value + 'A' + (lower & 6) - (digit & 75) - (plus & 15) + (slash & 3))
+}
+
+// `good` is all ones if it is one of the 64, or else 0.
+@(private)
+base64_value :: proc "contextless" (letter: u8) -> (value, good: u32) {
+	c := u32(letter)
+	upper, lower, digit := secret.between(c, 'A', 'Z'), secret.between(c, 'a', 'z'), secret.between(c, '0', '9')
+	plus, slash := secret.between(c, '+', '+'), secret.between(c, '/', '/')
+	value = upper & (c - 'A') | lower & (c - 'a' + 26) | digit & (c - '0' + 52) | plus & 62 | slash & 63
+	return value, upper | lower | digit | plus | slash
+}
 
 @(private)
 base64_put :: proc "contextless" (w: ^Writer, bytes: []u8, pad := true) {
-	letters := LETTERS
 	for at := 0; at < len(bytes); at += 3 {
 		part := bytes[at:min(at + 3, len(bytes))]
 		word: u32
@@ -88,7 +104,7 @@ base64_put :: proc "contextless" (w: ^Writer, bytes: []u8, pad := true) {
 		}
 		for i in 0 ..< 4 {
 			if i <= len(part) {
-				put_u8(w, letters[word >> uint(18 - 6 * i) & 63])
+				put_u8(w, base64_letter(word >> uint(18 - 6 * i) & 63))
 			} else if pad {
 				put_u8(w, '=')
 			}
@@ -102,17 +118,14 @@ base64_read :: proc "contextless" (text: string, into: []u8) -> (count: int, ok:
 	word: u32
 	bits := uint(0)
 	for i in 0 ..< len(text) {
-		value: u8
-		switch c := text[i]; c {
-		case 'A' ..= 'Z': value = c - 'A'
-		case 'a' ..= 'z': value = c - 'a' + 26
-		case '0' ..= '9': value = c - '0' + 52
-		case '+':         value = 62
-		case '/':         value = 63
-		case '\r', '\n':  continue
-		case:             return count, c == '='
+		value, good := base64_value(text[i])
+		if good == 0 {
+			if text[i] == '\r' || text[i] == '\n' {
+				continue
+			}
+			return count, text[i] == '='
 		}
-		word = word << 6 | u32(value)
+		word = word << 6 | value
 		bits += 6
 		if bits >= 8 {
 			bits -= 8
@@ -251,11 +264,11 @@ KEY_BLOB_BYTES :: 4 + 11 + 4 + 32
 
 // https://www.rfc-editor.org/rfc/rfc8709.html#section-4
 @(private)
-key_blob :: proc "contextless" (key: Key, into: ^[KEY_BLOB_BYTES]u8) -> []u8 {
-	key := key
+key_blob :: proc "contextless" (public: [32]u8, into: ^[KEY_BLOB_BYTES]u8) -> []u8 {
+	public := public
 	w := Writer{into = into[:]}
 	put_text(&w, "ssh-ed25519")
-	put_string(&w, key.public[:])
+	put_string(&w, public[:])
 	return into[:w.count]
 }
 
@@ -273,6 +286,7 @@ key_read :: proc "contextless" (file: string) -> (key: Key, error: Key_Error) {
 		return {}, .Not_A_Key
 	}
 	bytes: [KEY_FILE_BYTES_MOST]u8
+	defer secret.wipe(&bytes)
 	count, _ := base64_read(rest, bytes[:]) // up to the dashes
 	r := Reader{rest = bytes[:count]}
 	if string(read_bytes(&r, len(KEY_MAGIC))) != KEY_MAGIC {
@@ -305,15 +319,17 @@ key_read :: proc "contextless" (file: string) -> (key: Key, error: Key_Error) {
 	return key, .None
 }
 
-key_new :: proc "contextless" (secret: [32]u8) -> Key {
-	return {secret, curve.ed25519_public(secret)}
+key_new :: proc "contextless" (seed: [32]u8) -> Key {
+	return {seed, curve.ed25519_public(seed)}
 }
 
 // The file with both, without a passphrase. `check` is any number. Empty if it does not fit.
 key_write :: proc "contextless" (key: Key, comment: string, check: u32, into: []u8) -> []u8 {
 	key := key
+	defer secret.wipe(&key)
 	blob: [KEY_BLOB_BYTES]u8
 	inner: [512]u8
+	defer secret.wipe(&inner)
 	p := Writer{into = inner[:]}
 	put_u32(&p, check)
 	put_u32(&p, check)
@@ -327,13 +343,14 @@ key_write :: proc "contextless" (key: Key, comment: string, check: u32, into: []
 		put_u8(&p, i)
 	}
 	outer: [1024]u8
+	defer secret.wipe(&outer)
 	o := Writer{into = outer[:]}
 	put_bytes(&o, transmute([]u8)string(KEY_MAGIC))
 	put_text(&o, "none")
 	put_text(&o, "none")
 	put_text(&o, "")
 	put_u32(&o, 1)
-	put_string(&o, key_blob(key, &blob))
+	put_string(&o, key_blob(key.public, &blob))
 	put_string(&o, p.into[:p.count])
 
 	w := Writer{into = into}
@@ -352,7 +369,7 @@ key_line :: proc "contextless" (key: Key, comment: string, into: []u8) -> []u8 {
 	blob: [KEY_BLOB_BYTES]u8
 	w := Writer{into = into}
 	put_bytes(&w, transmute([]u8)string("ssh-ed25519 "))
-	base64_put(&w, key_blob(key, &blob))
+	base64_put(&w, key_blob(key.public, &blob))
 	put_u8(&w, ' ')
 	put_bytes(&w, transmute([]u8)comment)
 	put_u8(&w, '\n')
@@ -361,5 +378,5 @@ key_line :: proc "contextless" (key: Key, comment: string, into: []u8) -> []u8 {
 
 key_fingerprint :: proc "contextless" (key: Key, into: ^[FINGERPRINT_BYTES]u8) -> string {
 	blob: [KEY_BLOB_BYTES]u8
-	return fingerprint(key_blob(key, &blob), into)
+	return fingerprint(key_blob(key.public, &blob), into)
 }
