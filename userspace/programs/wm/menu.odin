@@ -54,6 +54,8 @@ g_keybinds := [?]string{
 	"Super+Ctrl+H J K L     resize, also one that floats",
 	"Super+1..0             go to a workspace",
 	"Super+Shift+1..0       move the window there",
+	"Super+, .              the monitor to the left or right",
+	"Super+Shift+, .        move the window there",
 	"Super+Tab              the workspace before",
 	"Super+[ ]              the next one to a side",
 	"Super+Shift+V          clipboard",
@@ -71,7 +73,7 @@ menu_fit :: proc "contextless" () {
 }
 
 menu_width :: proc "contextless" () -> int {
-	return min(MENU_COLUMNS * g_text.width, g_screen.w - 4 * theme.GAP_OUT)
+	return min(MENU_COLUMNS * g_text.width, monitor_rect().w - 4 * theme.GAP_OUT)
 }
 
 menu_height :: proc "contextless" (rows: int) -> int {
@@ -93,14 +95,16 @@ menu_show :: proc "contextless" (menu: Menu) {
 	focus_leave()
 	g_menu, g_menu_shown = menu, max(u64)
 	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds, bright = true}
-	room := area(0)
+	room, on := area(g_workspace_under), monitor_rect()
 	h := min(menu_height(max(menu_rows(), 1) + 1), room.h)
-	g_menu_rect = {(g_screen.w - menu_width()) / 2, max((g_screen.h - h) / 2, room.y), menu_width(), h}
+	ipc.buffer_fit(&g_menu_buffer, menu_width() * h)
+	g_menu_rect = {on.x + (on.w - menu_width()) / 2, max(on.y + (on.h - h) / 2, room.y), menu_width(), h}
 	if menu == .Notes { // at the side, from top to bottom, and in place of the toasts
 		toasts_clear()
 		g_told_unread = false
-		h = min(menu_height(MENU_ROWS), area(0).h)
-		g_menu_rect = {g_screen.w - theme.GAP_OUT - menu_width(), area(0).y, menu_width(), h}
+		h = min(menu_height(MENU_ROWS), room.h)
+		ipc.buffer_fit(&g_menu_buffer, menu_width() * h)
+		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), room.y, menu_width(), h}
 	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	menu_draw()

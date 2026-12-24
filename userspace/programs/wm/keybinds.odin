@@ -26,6 +26,8 @@ KEY_TAB           :: 0x2B
 KEY_BRACKET_LEFT  :: 0x2F
 KEY_BRACKET_RIGHT :: 0x30
 KEY_GRAVE         :: 0x35
+KEY_COMMA         :: 0x36
+KEY_PERIOD        :: 0x37
 KEY_SLASH         :: 0x38
 KEY_MODIFIERS     :: 0xE0 // control, shift, alt and GUI, first left, then right
 CONTROL :: u8(0x11)
@@ -104,6 +106,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 			menu_pointer(event)
 			return
 		}
+		if g_held == 0 && g_overlay < 0 { // also to one without windows
+			monitor_go(monitor_at(g_pointer))
+		}
 		if w := window_at(g_pointer); w >= 0 && w != focused() && g_held == 0 && g_overlay < 0 {
 			focus(w)
 		}
@@ -141,7 +146,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		if at := window_at(g_pointer); event.down && at >= 0 && g_floats[at] && g_overlay < 0 {
 			if g_typing.modifiers & SUPER != 0 {
-				if g_full[g_workspace] == .None {
+				if g_full[g_where[at]] == .None {
 					drag_begin(at, event.code)
 				}
 				return
@@ -254,6 +259,13 @@ handle_keybind :: proc "contextless" (key: u8) {
 		} else {
 			window_send(w, g_workspace_under if g_workspace == MINIMIZED else MINIMIZED)
 		}
+	case KEY_COMMA, KEY_PERIOD:
+		by := -1 if key == KEY_COMMA else 1
+		if shift {
+			window_carry(w, by)
+		} else {
+			monitor_step(by)
+		}
 	case KEY_TAB:           workspace_switch(g_workspace_before)
 	case KEY_BRACKET_LEFT:  workspace_switch((g_workspace_under + WORKSPACES - 1) % WORKSPACES)
 	case KEY_BRACKET_RIGHT: workspace_switch((g_workspace_under + 1) % WORKSPACES)
@@ -291,7 +303,7 @@ direction_handle :: proc "contextless" (key: u8, w: int, shift, control: bool) {
 	case KEY_L: direction = {1, 0}
 	}
 	if w >= 0 && g_floats[w] && (control || shift) {
-		r, by := g_place[w], direction * FLOAT_STEP
+		r, by := place_of(w), direction * FLOAT_STEP
 		float_place(w, {r.x, r.y, r.w + by.x, r.h + by.y} if control else {r.x + by.x, r.y + by.y, r.w, r.h})
 		if g_repeat_us == 0 {
 			g_repeat_key, g_repeat_us = key, ipc.now_us() + 400_000 // our choice

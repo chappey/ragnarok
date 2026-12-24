@@ -104,6 +104,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
   | `Super+F` | Full screen | Has the bar's place too, until the same keys again |
   | `Super+V` | Floating | Stands above the tiles, where and as large as the user puts it (5.18) |
 
+- **5.24 Two monitors:** Each shows a workspace and has a bar of its own, and the ten workspaces are shared. The one with the keys has the bright workspace number; menus, toasts, and the launcher come up there. The keys follow the pointer across, also to a monitor without windows. `Super+,` and `Super+.` go to the monitor at the left or right and take the pointer along, with `Shift` they take the window too, and a floating window can be dragged over. Going to a workspace that the other monitor shows goes to that monitor. When a monitor is unplugged its workspace stays, only out of sight. The wallpaper is made for the largest one, and the others show the middle of it. *(Trade-off: a picture of the screen, or a recording of all of it, has both side by side, and both have one size of text.)*
 ## 6 Sound Mixer: `audio`
 
 - **6.1 Streams:** Each client gets a dedicated 48 kHz, 16-bit stereo ring buffer (~1.4 s capacity so large redraws don't underrun). `audio` sums active streams with saturation into the kernel audio ring (Drivers 9).

@@ -110,9 +110,9 @@ toasts_fit :: proc "contextless" () {
 
 @(private = "file")
 toasts_place :: proc "contextless" () {
-	y := area(0).y
+	y, on := area(g_workspace_under).y, monitor_rect()
 	for &toast in g_toasts[:g_toast_count] {
-		r := Rect{g_screen.w - theme.GAP_OUT - toast.rect.w, y, toast.rect.w, toast.rect.h}
+		r := Rect{on.x + on.w - theme.GAP_OUT - toast.rect.w, y, toast.rect.w, toast.rect.h}
 		if r != toast.rect {
 			card_dirty(toast.rect)
 			toast.rect = r
@@ -188,7 +188,7 @@ toasts_draw :: proc "contextless" (to: draw.Surface) {
 @(private = "file")
 toast_paint :: proc "contextless" (toast: ^Toast) {
 	t := &toast.told
-	columns := clamp(g_screen.w / 2 / g_text.width - 4, 8, TOAST_COLUMNS)
+	columns := clamp(monitor_rect().w / 2 / g_text.width - 4, 8, TOAST_COLUMNS)
 	lines: [TOAST_ROWS]string
 	count := 0
 	for rest := string(t.text[:t.count]); len(rest) > 0 && count < TOAST_ROWS; count += 1 {

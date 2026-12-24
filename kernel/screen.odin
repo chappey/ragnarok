@@ -15,7 +15,7 @@ import "lib:ipc"
 SCREEN_PIXELS_MOST :: 3840 * 2160 // our choice
 
 #assert(ipc.PARTS_MOST == virtio_gpu.PARTS_MOST && ipc.POINTER_SIZE == virtio_gpu.POINTER_SIZE)
-#assert(size_of(ipc.Part) == size_of(virtio_gpu.Rect))
+#assert(size_of(ipc.Part) == size_of(virtio_gpu.Rect) && ipc.MONITORS_MOST == virtio_gpu.MONITORS_MOST)
 
 g_display:         ^ipc.Display
 g_display_wake:    thread.Event // by the card, or the program
@@ -40,16 +40,23 @@ screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 		bytes := int(fb.pitch) * int(fb.height) * size_of(u32)
 		s.pixels, s.pixels_pages = region_grant(init, fb.pixels, bytes, {.Write_Combining, .Grant}), memory.pages_of(u64(bytes))
 		s.display = interface(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
-		s.screen = {width = fb.width, height = fb.height, pitch = fb.pitch, red_first = b32(fb.red_first), direct = true}
+		s.screen = {width = fb.width, height = fb.height, pitch = fb.pitch, red_first = b32(fb.red_first), direct = true, monitor_count = 1}
+		s.screen.monitors[0] = {0, 0, fb.width, fb.height}
 	}
 }
 
 // Writes down what size the screen wants now.
 screen_size_take :: proc "contextless" (s: ^ipc.System) -> bool {
-	width, height := virtio_gpu.size() or_return
-	if s.screen.width != width || s.screen.height != height {
-		log.line("INFO", "Screen: ", u64(width), "x", u64(height))
-		s.screen = {width = width, height = height, pitch = width}
+	monitors, width, height := virtio_gpu.monitors() or_return
+	new := ipc.Screen{width = width, height = height, pitch = width, monitor_count = u32(monitors.count)}
+	for m, i in monitors.list[:monitors.count] {
+		new.monitors[i] = ipc.Part(m.r)
+	}
+	if s.screen != new {
+		for m in new.monitors[:new.monitor_count] {
+			log.line("INFO", "Screen: ", u64(m.width), "x", u64(m.height))
+		}
+		s.screen = new
 	}
 	return true
 }

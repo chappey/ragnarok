@@ -47,6 +47,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **4.6 Panic console:** Fixed-width character grid scaled by `round(height / 600)` (minimum 1x). Reserved for panics; normally `wm` owns the display.
 - **4.7 Write-combining rule:** Framebuffer memory is mapped write-combining: write only, never read back.
 - **4.8 Panic takeover:** On kernel panic, any active `virtio_gpu` is reset first so output falls back cleanly to the raw framebuffer.
+- **4.9 Two monitors:** The first two connectors that have one show parts of the same picture, side by side from the left and all at the top. So there is one buffer, one queue of dirty rectangles, and one coordinate system, and only the driver knows which part goes where. Each connector has a cursor of its own: when the pointer crosses over, the old one is taken away first. *(Trade-off: the 3840x2160 pixels are for both together, a monitor that does not fit stays dark, and the corner below a lower one is drawn and never seen.)* The firmware's framebuffer is always one.
 
 ## 5 Partitions
 

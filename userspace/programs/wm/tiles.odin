@@ -173,8 +173,9 @@ tile_resize :: proc "contextless" (w: int, direction: [2]int) {
 
 // Where the tiles go. What is below the scratchpad stays in sight around it.
 area :: proc "contextless" (workspace: int) -> Rect {
-	above := 0 if g_settings.bar_bottom else g_bar.h + theme.GAP_OUT
-	r := Rect{theme.GAP_OUT, theme.GAP_OUT + above, g_screen.w - 2 * theme.GAP_OUT, g_screen.h - g_bar.h - 3 * theme.GAP_OUT}
+	above := 0 if g_settings.bar_bottom else bar_rows() + theme.GAP_OUT
+	m := monitor_for(workspace).rect
+	r := Rect{m.x + theme.GAP_OUT, m.y + theme.GAP_OUT + above, m.w - 2 * theme.GAP_OUT, m.h - bar_rows() - 3 * theme.GAP_OUT}
 	if workspace < WORKSPACES {
 		return r
 	}
@@ -189,15 +190,18 @@ arrange :: proc "contextless" () {
 		focus_enter()
 	}
 	g_rect = {}
-	g_bar.w = g_screen.w - 2 * theme.GAP_OUT
-	workspace_arrange(g_workspace_under)
+	for m, i in g_monitors[:g_monitor_count] {
+		g_strips[i].rect.w = m.rect.w - 2 * theme.GAP_OUT
+		workspace_arrange(m.workspace)
+	}
 	if g_workspace != g_workspace_under {
 		workspace_arrange(g_workspace)
 	}
 	if g_overlay >= 0 {
-		width := min(MENU_COLUMNS * g_text.width, g_screen.w * 9 / 10)
-		height := min(MENU_ROWS * g_text.height, g_screen.h * 8 / 10)
-		g_rect[g_overlay] = {(g_screen.w - width) / 2, (g_screen.h - height) / 2, width, height}
+		on := monitor_rect()
+		width := min(MENU_COLUMNS * g_text.width, on.w * 9 / 10)
+		height := min(MENU_ROWS * g_text.height, on.h * 8 / 10)
+		g_rect[g_overlay] = {on.x + (on.w - width) / 2, on.y + (on.h - height) / 2, width, height}
 	}
 	for r, i in g_rect {
 		t := g_windows[i].shared
@@ -210,7 +214,9 @@ arrange :: proc "contextless" () {
 		}
 		size_tell(i)
 	}
-	g_bar_shown = {}
+	for &s in g_strips {
+		s.shown = {}
+	}
 	dirty_add(g_screen)
 }
 
@@ -231,8 +237,8 @@ workspace_arrange :: proc "contextless" (workspace: int) {
 			}
 		}
 	case .Fullscreen:
-		g_rect[w] = g_screen
-		g_bar.w = 0
+		g_rect[w] = monitor_for(workspace).rect
+		g_strips[max(monitor_showing(workspace), 0)].rect.w = 0
 	case .Maximized: g_rect[w] = draw.inset(area(workspace), BORDER)
 	}
 }
@@ -260,9 +266,15 @@ workspace_switch :: proc "contextless" (workspace: int) {
 	if workspace == g_workspace {
 		return
 	}
+	if on := monitor_showing(workspace); workspace < WORKSPACES && on >= 0 && on != g_monitor { // it stays there
+		monitor_go(on)
+		pointer_follow()
+		return
+	}
 	focus_leave()
 	if workspace < WORKSPACES && workspace != g_workspace_under {
 		g_workspace_before, g_workspace_under = g_workspace_under, workspace
+		g_monitors[g_monitor].workspace = workspace
 	}
 	g_workspace = workspace
 	focus_enter()
@@ -318,12 +330,12 @@ window_at :: proc "contextless" (p: [2]int) -> int {
 		return g_overlay
 	}
 	#reverse for w in g_stack[:g_stack_count] {
-		if g_where[w] == g_workspace && draw.contains(draw.inset(g_rect[w], -BORDER if g_rect[w].w > 0 else 0), p) {
+		if workspace_reached(g_where[w]) && draw.contains(draw.inset(g_rect[w], -BORDER if g_rect[w].w > 0 else 0), p) {
 			return w
 		}
 	}
 	for r, i in g_rect {
-		if g_where[i] == g_workspace && i != g_overlay && draw.contains(r, p) {
+		if workspace_reached(g_where[i]) && i != g_overlay && draw.contains(r, p) {
 			return i
 		}
 	}

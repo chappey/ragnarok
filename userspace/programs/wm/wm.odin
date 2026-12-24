@@ -79,9 +79,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		g_toast_next_us = toasts_look(now)
 		pointer_look()
-		if bar_draw() {
-			dirty_add(g_bar)
-		}
+		bars_look()
 		screen_show()
 		capture_look()
 		orders_look(now)
@@ -568,6 +566,9 @@ border_dirty :: proc "contextless" (w: int) {
 
 // Moves the keys to another tile, which gets those modifiers that are down.
 focus :: proc "contextless" (w: int) {
+	if on := monitor_showing(g_where[w]) if w >= 0 else -1; on >= 0 {
+		monitor_go(on)
+	}
 	old := key_window()
 	if old == w && g_focus[g_workspace] == w {
 		return

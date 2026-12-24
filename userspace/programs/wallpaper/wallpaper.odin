@@ -28,7 +28,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("Start it with: wallpaper <path>")
 	}
 	theme.set(.Dark) // what shows through a picture is as in the usual one
-	to.width, to.height = start.screen.width, start.screen.height
+	to.width, to.height = ipc.screen_most(&start.screen)
 	if drawing, wrong, _ := svg.file_open(&files); drawing != nil {
 		drawing_show(drawing, ipc.picture_pixels(to), int(to.width), int(to.height))
 	} else if wrong != .None && wrong != .Not_Svg {

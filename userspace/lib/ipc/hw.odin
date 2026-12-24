@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 What two sides of shared memory tell each other: types, limits and the few procedures that keep both
 sides honest. Either side may write anything there at any time, so each value is read once and
@@ -70,6 +71,18 @@ Screen :: struct {
 	pitch:         u32, // pixels from one row to the next
 	red_first:     b32,
 	direct:        b32, // what is written there is seen at once: there are no pictures to give, and no pointer
+	monitor_count: u32, // at least 1
+	monitors:      [MONITORS_MOST]Part, // what each of them shows: they are side by side, from the left, all at the top
+}
+
+MONITORS_MOST :: 2 // our choice
+
+// Room for a picture that fills any one of the monitors
+screen_most :: proc "contextless" (s: ^Screen) -> (width, height: u32) {
+	for m in s.monitors[:min(s.monitor_count, MONITORS_MOST)] {
+		width, height = max(width, m.width), max(height, m.height)
+	}
+	return
 }
 
 // -- display: the program changes the pixels, says which, and leaves them alone until they are shown --

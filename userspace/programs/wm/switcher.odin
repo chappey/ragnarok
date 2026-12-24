@@ -49,14 +49,14 @@ switcher_open :: proc "contextless" () {
 		g_switch[at] = i
 		g_switch_count += 1
 	}
-	card, pad := card_size(), 2 * theme.PADDING
-	g_switch_across = clamp((g_screen.w - 4 * pad) / card.x, 1, max(g_switch_count, 1))
-	down := min((g_switch_count + g_switch_across - 1) / g_switch_across, max((g_screen.h - 4 * pad) / card.y, 1))
+	card, pad, on := card_size(), 2 * theme.PADDING, monitor_rect()
+	g_switch_across = clamp((on.w - 4 * pad) / card.x, 1, max(g_switch_count, 1))
+	down := min((g_switch_count + g_switch_across - 1) / g_switch_across, max((on.h - 4 * pad) / card.y, 1))
 	g_switch_count = min(g_switch_count, down * g_switch_across)
 	w, h := g_switch_across * card.x + 2 * pad, max(down, 1) * card.y + 2 * pad
 	focus_leave()
 	g_menu, g_menu_shown = .Switch, max(u64)
-	g_menu_rect = {(g_screen.w - w) / 2, (g_screen.h - h) / 2, w, h}
+	g_menu_rect = {on.x + (on.w - w) / 2, on.y + (on.h - h) / 2, w, h}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	ipc.buffer_fit(&g_menu_buffer, w * h)
 }

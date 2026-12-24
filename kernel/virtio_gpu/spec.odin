@@ -14,6 +14,7 @@ CURSOR_SIZE :: 16
 // Offsets in its configuration. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3690004
 EVENTS_READ :: 0
 EVENTS_CLEAR :: 4
+NUM_SCANOUTS :: 8
 CONFIG_BYTES :: 16
 EVENT_DISPLAY :: 1
 

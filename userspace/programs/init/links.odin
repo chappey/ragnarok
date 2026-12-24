@@ -175,11 +175,12 @@ window_link :: proc "contextless" (client: int, overlay := false, cells := [2]u1
 	return link_new(client, g_wm, .Window, window_bytes(), {id = g_programs[client].run, overlay = overlay, cells = cells, clipboard = .Clipboard in g_programs[client].grants}) != nil
 }
 
-// Room for a picture as large as the screen, in steps, so that a screen that grows slowly does not need
-// new memory over and over.
+// Room for a picture as large as a monitor, in steps, so that one that grows slowly does not need new memory over and
+// over.
 window_bytes :: proc "contextless" () -> int {
 	STEP :: 4 * 1024 * 1024 // our choice
-	pixels := int(g_screen.width) * int(g_screen.height) * size_of(u32)
+	width, height := ipc.screen_most(&g_screen)
+	pixels := int(width) * int(height) * size_of(u32)
 	return size_of(ipc.Window) + math.ceil_div(pixels, STEP) * STEP
 }
 

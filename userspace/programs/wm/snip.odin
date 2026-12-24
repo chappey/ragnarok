@@ -100,11 +100,12 @@ snip_text :: proc "contextless" () -> (text: ui.Phrase) {
 snip_label_place :: proc "contextless" () -> Rect {
 	text := snip_text()
 	r := Rect{g_pointer.x + SNIP_AWAY, g_pointer.y + SNIP_AWAY, text.count * g_text.width + 2 * theme.PADDING, g_text.height + 2 * theme.GAP_IN}
-	if r.x + r.w > g_screen.w {
-		r.x = max(g_pointer.x - SNIP_AWAY - r.w, 0)
+	on := g_monitors[monitor_at(g_pointer)].rect
+	if r.x + r.w > on.x + on.w {
+		r.x = max(g_pointer.x - SNIP_AWAY - r.w, on.x)
 	}
-	if r.y + r.h > g_screen.h {
-		r.y = max(g_pointer.y - SNIP_AWAY - r.h, 0)
+	if r.y + r.h > on.y + on.h {
+		r.y = max(g_pointer.y - SNIP_AWAY - r.h, on.y)
 	}
 	return r
 }

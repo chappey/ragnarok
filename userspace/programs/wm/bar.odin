@@ -9,19 +9,24 @@ import "lib:theme"
 import "lib:time"
 import "lib:ui"
 
-// The bar: a few pills at one side of the screen, with the desktop between them and a little behind them. Services 5.6
+// The bar: a few pills at one side of each monitor, with the desktop between them and a little behind them. Services 5.6
 
 BAR_ROWS_MOST :: 96
 PLAYING_MOST  :: 32 // our choice: characters
 PILL_ROWS     :: 10 // our choice: pixels above and below the text, together
 
-g_bar: Rect // no width while a window fills the screen
-g_bar_buffer: ipc.Buffer
-g_bar_ui: ui.Context
-g_pills: [Pill]Rect // in the bar
-g_parts: [Part]Rect // on the screen
-g_tabs: [WORKSPACES]Rect // also there; empty for one that is not shown
-g_bar_shown: Bar // to see if there is something new. Zeroes, which have no time, differ from all
+// The bar of one monitor
+Strip :: struct {
+	rect:   Rect, // no width while a window fills the monitor
+	buffer: ipc.Buffer,
+	ui:     ui.Context,
+	pills:  [Pill]Rect, // in the bar
+	parts:  [Part]Rect, // on the screen
+	tabs:   [WORKSPACES]Rect, // also there; empty for one that is not shown
+	shown:  Bar, // to see if there is something new. Zeroes, which have no time, differ from all
+}
+
+g_strips: [MONITORS]Strip
 g_telemetry: ^ipc.Telemetry
 g_load: struct {
 	version:         u64,
@@ -52,6 +57,7 @@ Part :: enum {
 
 Bar :: struct {
 	workspace:   int,
+	has_keys:    bool, // its monitor
 	used:        [WORKSPACES]bool,
 	percent:     int,
 	mebibytes:   u64,
@@ -68,78 +74,97 @@ Bar :: struct {
 	over_tab:    int,
 }
 
-// Gives it the place that suits the screen.
-bar_fit :: proc "contextless" () {
-	g_bar = {theme.GAP_OUT, theme.GAP_OUT, g_screen.w - 2 * theme.GAP_OUT, min(g_text.height + PILL_ROWS, BAR_ROWS_MOST)}
-	if g_settings.bar_bottom {
-		g_bar.y = g_screen.h - theme.GAP_OUT - g_bar.h
-	}
-	ipc.buffer_fit(&g_bar_buffer, g_bar.w * g_bar.h)
+bar_rows :: proc "contextless" () -> int {
+	return min(g_text.height + PILL_ROWS, BAR_ROWS_MOST)
 }
 
-// Draws it if it has something new to say.
-bar_draw :: proc "contextless" () -> bool {
-	if g_bar.w == 0 {
-		tip_show("", {})
+// Gives each its place at a monitor.
+bar_fit :: proc "contextless" () {
+	for m, i in g_monitors[:g_monitor_count] {
+		s := &g_strips[i]
+		s.rect = {m.rect.x + theme.GAP_OUT, m.rect.y + theme.GAP_OUT, m.rect.w - 2 * theme.GAP_OUT, bar_rows()}
+		if g_settings.bar_bottom {
+			s.rect.y = m.rect.y + m.rect.h - theme.GAP_OUT - s.rect.h
+		}
+		ipc.buffer_fit(&s.buffer, s.rect.w * s.rect.h)
+	}
+}
+
+// Draws those that have something new to say.
+bars_look :: proc "contextless" () {
+	is_new := false
+	for m, i in g_monitors[:g_monitor_count] {
+		if g_strips[i].rect.w > 0 && bar_draw(&g_strips[i], m.workspace, i) {
+			dirty_add(g_strips[i].rect)
+			is_new = true
+		}
+	}
+	s := &g_strips[monitor_at(g_pointer)]
+	if s.rect.w == 0 {
+		tip_show("", {}, s)
+	} else if is_new {
+		text: string
+		#partial switch s.shown.over {
+		case .Net:
+			text = ipc.name_text(&s.shown.net)
+			text = text if text != "" else "offline"
+		case .Volume: text = ipc.name_text(&s.shown.audio) if g_volume > 0 else "muted"
+		}
+		tip_show(text, s.parts[s.shown.over], s)
+	}
+}
+
+bar_draw :: proc "contextless" (s: ^Strip, workspace, monitor: int) -> bool {
+	b := bar_read(workspace, monitor)
+	if b == s.shown {
 		return false
 	}
-	b := bar_read()
-	if b == g_bar_shown {
-		return false
-	}
-	if b.audio != g_bar_shown.audio {
+	if b.audio != s.shown.audio {
 		volume_told(ipc.name_text(&b.audio))
 	}
-	g_bar_shown = b
-	g_pills, g_parts, g_tabs = {}, {}, {}
+	s.shown = b
+	s.pills, s.parts, s.tabs = {}, {}, {}
 
-	c := &g_bar_ui
-	ui.begin(c, draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h), &g_text)
+	c := &s.ui
+	ui.begin(c, draw.surface(s.buffer.pixels, s.rect.w, s.rect.w, s.rect.h), &g_text)
 	area := c.surface.clip
-	clock_draw(c, &area, &b)
-	tray_draw(c, &area, &b)
-	tabs_draw(c, &area, &b)
-	load_draw(c, &area, &b)
-	playing_draw(c, area, &b)
-	for &part in g_parts {
-		part.x, part.y = part.x + g_bar.x, part.y + g_bar.y
+	clock_draw(s, &area, &b)
+	tray_draw(s, &area, &b)
+	tabs_draw(s, &area, &b)
+	load_draw(s, &area, &b)
+	playing_draw(s, area, &b)
+	for &part in s.parts {
+		part.x, part.y = part.x + s.rect.x, part.y + s.rect.y
 	}
 
 	// All that is not the ground of a pill hides what is behind.
-	for p in g_pills {
+	for p in s.pills {
 		for y in p.y ..< p.y + p.h {
-			for &pixel in g_bar_buffer.pixels[y * g_bar.w + p.x:][:p.w] {
+			for &pixel in s.buffer.pixels[y * s.rect.w + p.x:][:p.w] {
 				pixel |= (theme.GLASS if pixel == theme.SURFACE else 255) << 24
 			}
 		}
 	}
-
-	text: string
-	#partial switch b.over {
-	case .Net:
-		text = ipc.name_text(&g_bar_shown.net)
-		text = text if text != "" else "offline"
-	case .Volume: text = ipc.name_text(&g_bar_shown.audio) if g_volume > 0 else "muted"
-	}
-	tip_show(text, g_parts[b.over])
 	return true
 }
 
 // What is behind shows between the pills, and through their ground.
 bar_show :: proc "contextless" (to: draw.Surface) {
-	if g_bar.w == 0 {
-		return
-	}
-	for p in g_pills {
-		draw.blit_glass(to, g_bar.x + p.x, g_bar.y + p.y, draw.surface(g_bar_buffer.pixels, g_bar.w, g_bar.w, g_bar.h), p, theme.RADIUS_HIGH)
+	for &s in g_strips[:g_monitor_count] {
+		if s.rect.w == 0 {
+			continue
+		}
+		for p in s.pills {
+			draw.blit_glass(to, s.rect.x + p.x, s.rect.y + p.y, draw.surface(s.buffer.pixels, s.rect.w, s.rect.w, s.rect.h), p, theme.RADIUS_HIGH)
+		}
 	}
 }
-
 // What it has to say now.
-bar_read :: proc "contextless" () -> Bar {
+bar_read :: proc "contextless" (workspace, monitor: int) -> Bar {
 	second := ipc.now_unix()
 	b := Bar{
-		workspace = g_workspace_under,
+		workspace = workspace,
+		has_keys  = monitor == g_monitor,
 		net       = ipc.g_start.net_status,
 		audio     = ipc.g_start.audio_status,
 		time      = second if g_settings.seconds else second - second % 60,
@@ -169,7 +194,7 @@ bar_read :: proc "contextless" () -> Bar {
 			break
 		}
 	}
-	if g_menu == .None && g_snip == .Off && g_held == 0 && g_carry.from == 0 && captor() < 0 {
+	if g_menu == .None && g_snip == .Off && g_held == 0 && g_carry.from == 0 && captor() < 0 && monitor == monitor_at(g_pointer) {
 		b.over, b.over_tab = part_at(g_pointer)
 	}
 	return b
@@ -177,17 +202,17 @@ bar_read :: proc "contextless" () -> Bar {
 
 // What of the bar is there. It goes on to the edge of the screen, which is easier to hit.
 part_at :: proc "contextless" (p: [2]int) -> (part: Part, tab: int) {
-	p := p
-	if g_bar.w == 0 || window_at(p) >= 0 {
+	p, s := p, &g_strips[monitor_at(p)]
+	if s.rect.w == 0 || window_at(p) >= 0 {
 		return
 	}
-	p.y = min(p.y, g_bar.y + g_bar.h - 1) if g_settings.bar_bottom else max(p.y, g_bar.y)
-	for r, i in g_tabs {
+	p.y = min(p.y, s.rect.y + s.rect.h - 1) if g_settings.bar_bottom else max(p.y, s.rect.y)
+	for r, i in s.tabs {
 		if draw.contains(r, p) {
 			return .Tabs, i
 		}
 	}
-	for r, i in g_parts {
+	for r, i in s.parts {
 		if draw.contains(r, p) {
 			return i, 0
 		}
@@ -198,8 +223,9 @@ part_at :: proc "contextless" (p: [2]int) -> (part: Part, tab: int) {
 // -- The pills --
 
 // The ground of one. What is on it is drawn afterwards.
-pill_draw :: proc "contextless" (c: ^ui.Context, pill: Pill, r: Rect) {
-	g_pills[pill] = r
+pill_draw :: proc "contextless" (s: ^Strip, pill: Pill, r: Rect) {
+	c := &s.ui
+	s.pills[pill] = r
 	draw.fill(c.surface, r, theme.LINE) // what is outside of its corners is cut off later
 	draw.rounded_rect(c.surface, draw.inset(r, 1), theme.RADIUS_HIGH - 1, theme.SURFACE)
 }
@@ -214,15 +240,16 @@ icon_next :: proc "contextless" (c: ^ui.Context, r: ^Rect, icon: Icon, color: u3
 }
 
 // The workspaces that have windows, and the one on show.
-tabs_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
+tabs_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
+	c := &s.ui
 	count := 0
 	for used, i in b.used {
 		count += 1 if used || i == b.workspace else 0
 	}
-	side := g_bar.h - 2 * theme.GAP_IN
+	side := s.rect.h - 2 * theme.GAP_IN
 	pill := draw.split_left(area, count * (side + theme.GAP_IN) + theme.GAP_IN)
 	draw.split_left(area, theme.GAP_OUT)
-	pill_draw(c, .Tabs, pill)
+	pill_draw(s, .Tabs, pill)
 	rest := draw.inset(pill, theme.GAP_IN)
 	for used, i in b.used {
 		if !used && i != b.workspace {
@@ -230,11 +257,11 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 		}
 		r := draw.split_left(&rest, side)
 		draw.split_left(&rest, theme.GAP_IN)
-		g_tabs[i] = {g_bar.x + r.x - theme.GAP_IN / 2, g_bar.y, r.w + theme.GAP_IN, g_bar.h}
+		s.tabs[i] = {s.rect.x + r.x - theme.GAP_IN / 2, s.rect.y, r.w + theme.GAP_IN, s.rect.h}
 		color := theme.FG_HI if b.over == .Tabs && b.over_tab == i else theme.MUTED_HI
 		if i == b.workspace {
-			icon_draw(c.surface, .Disc, r.x, r.y, r.h, theme.ACCENT, filled = true)
-			color = theme.ON_ACCENT
+			icon_draw(c.surface, .Disc, r.x, r.y, r.h, theme.ACCENT if b.has_keys else theme.LINE, filled = true)
+			color = theme.ON_ACCENT if b.has_keys else theme.FG_HI
 			ui.number(c, {r.x + 1, r.y, r.w, r.h}, u64((i + 1) % 10), color, .Center) // twice is bold
 		}
 		ui.number(c, r, u64((i + 1) % 10), color, .Center)
@@ -242,7 +269,8 @@ tabs_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 }
 
 // The load of the cores and the memory in use.
-load_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
+load_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
+	c := &s.ui
 	percent, memory: ui.Phrase
 	ui.phrase_number(&percent, u64(b.percent))
 	ui.phrase_add(&percent, "%")
@@ -263,8 +291,8 @@ load_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 	}
 	r := draw.split_left(area, width)
 	draw.split_left(area, theme.GAP_OUT)
-	pill_draw(c, .Load, r)
-	g_parts[.Load] = r
+	pill_draw(s, .Load, r)
+	s.parts[.Load] = r
 	color := theme.FG_HI if b.over == .Load else theme.FG
 	r = {r.x + gap, r.y, r.w - 2 * gap, r.h}
 	icon_next(c, &r, .Chip, theme.MUTED_HI)
@@ -278,21 +306,22 @@ load_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 }
 
 // In the middle of the screen, or not at all if there is no room for a part of the title.
-playing_draw :: proc "contextless" (c: ^ui.Context, area: Rect, b: ^Bar) {
+playing_draw :: proc "contextless" (s: ^Strip, area: Rect, b: ^Bar) {
+	c := &s.ui
 	if b.playing_count == 0 {
 		return
 	}
 	gap := g_text.width
 	around := icon_size() + 3 * gap
-	half := min(g_bar.w / 2 - area.x, area.x + area.w - g_bar.w / 2)
+	half := min(s.rect.w / 2 - area.x, area.x + area.w - s.rect.w / 2)
 	count := min(b.playing_count, (2 * half - around) / g_text.width)
 	if count < min(b.playing_count, 6) { // our choice
 		return
 	}
 	width := around + ui.columns(c, count)
-	r := Rect{(g_bar.w - width) / 2, 0, width, g_bar.h}
-	pill_draw(c, .Playing, r)
-	g_parts[.Playing] = r
+	r := Rect{(s.rect.w - width) / 2, 0, width, s.rect.h}
+	pill_draw(s, .Playing, r)
+	s.parts[.Playing] = r
 	draw.split_left(&r, gap)
 	at := icon_next(c, &r, .Note, theme.ACCENT)
 	icon_draw(c.surface, .Note_Heads, at.x, at.y, icon_size(), theme.ACCENT, filled = true)
@@ -301,32 +330,33 @@ playing_draw :: proc "contextless" (c: ^ui.Context, area: Rect, b: ^Bar) {
 }
 
 // Only what there is: no sound card, no speaker.
-tray_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
+tray_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
+	c := &s.ui
 	size, gap := icon_size(), g_text.width
 	records, sounds := b.recording || b.replaying, g_sound != nil
 	count := 1 + (1 if records else 0) + (1 if sounds else 0)
 	r := draw.split_right(area, count * (size + gap) + gap)
 	draw.split_right(area, theme.GAP_OUT)
-	pill_draw(c, .Tray, r)
+	pill_draw(s, .Tray, r)
 	r.x, r.w = r.x + gap, r.w - gap
-	place :: proc "contextless" (r: ^Rect, part: Part) -> Rect {
+	place :: proc "contextless" (s: ^Strip, r: ^Rect, part: Part) -> Rect {
 		full := draw.split_left(r, icon_size() + g_text.width)
-		g_parts[part] = {full.x - g_text.width / 2, full.y, full.w, full.h}
+		s.parts[part] = {full.x - g_text.width / 2, full.y, full.w, full.h}
 		return full
 	}
 	if records {
-		at := place(&r, .Record)
+		at := place(s, &r, .Record)
 		dot := size * 5 / 8
 		icon_draw(c.surface, .Disc, at.x + (size - dot) / 2, at.y + (at.h - dot) / 2, dot, theme.ERR if b.recording else theme.WARN, filled = true)
 	}
-	at := place(&r, .Net)
+	at := place(s, &r, .Net)
 	is_online := ipc.name_text(&b.net) != ""
 	icon := icon_next(c, &at, .Wired, theme.FG_HI if is_online else theme.MUTED)
 	if !is_online {
 		icon_strike(c.surface, icon.x, icon.y, size, theme.MUTED)
 	}
 	if sounds {
-		at = place(&r, .Volume)
+		at = place(s, &r, .Volume)
 		color := theme.FG_HI if g_volume > 0 else theme.MUTED
 		icon = icon_next(c, &at, .Speaker, color)
 		if g_volume == 0 {
@@ -341,7 +371,8 @@ tray_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 }
 
 // The time, and the bell for notices.
-clock_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
+clock_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
+	c := &s.ui
 	clock: ui.Phrase
 	date := time.date_with_offset(b.time, g_settings.utc_offset_min)
 	hour := u64(date[3])
@@ -358,8 +389,8 @@ clock_draw :: proc "contextless" (c: ^ui.Context, area: ^Rect, b: ^Bar) {
 	size, gap := icon_size(), g_text.width
 	r := draw.split_right(area, ui.columns(c, clock.count) + size + 3 * gap)
 	draw.split_right(area, theme.GAP_OUT)
-	pill_draw(c, .Clock, r)
-	g_parts[.Clock] = r
+	pill_draw(s, .Clock, r)
+	s.parts[.Clock] = r
 	draw.split_left(&r, gap)
 	ui.label(c, draw.split_left(&r, ui.columns(c, clock.count + 1)), ui.phrase_text(&clock), theme.FG_HI)
 	color := theme.WARN if b.quiet else theme.FG_HI
@@ -395,7 +426,7 @@ bar_click :: proc "contextless" (p: [2]int, button: u8) {
 	case .None:
 	case .Tabs:    workspace_switch(tab)
 	case .Load:    app_open(.Monitor)
-	case .Playing: window_go(g_bar_shown.player)
+	case .Playing: window_go(g_strips[g_monitor].shown.player)
 	case .Net:     app_open(.Settings)
 	case .Record:
 		if g_capture.shared != nil {
@@ -428,13 +459,13 @@ g_tip: struct {
 
 // Beside the bar, below the part or above it. Nothing if there is no text.
 @(private = "file")
-tip_show :: proc "contextless" (text: string, part: Rect) {
+tip_show :: proc "contextless" (text: string, part: Rect, s: ^Strip) {
 	t := &g_tip
 	r: Rect
 	if text != "" {
 		r.w, r.h = (ui.text_columns(text) + 2) * g_text.width, g_text.height + theme.GAP_OUT
-		r.x = clamp(part.x + (part.w - r.w) / 2, theme.GAP_OUT, max(g_screen.w - theme.GAP_OUT - r.w, 0))
-		r.y = g_bar.y - theme.GAP_IN - r.h if g_settings.bar_bottom else g_bar.y + g_bar.h + theme.GAP_IN
+		r.x = clamp(part.x + (part.w - r.w) / 2, s.rect.x, max(s.rect.x + s.rect.w - r.w, s.rect.x))
+		r.y = s.rect.y - theme.GAP_IN - r.h if g_settings.bar_bottom else s.rect.y + s.rect.h + theme.GAP_IN
 	}
 	if r == t.rect && text == ui.phrase_text(&t.text) {
 		return

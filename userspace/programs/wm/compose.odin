@@ -45,7 +45,7 @@ compose_rows :: proc "contextless" (r: Rect) {
 @(private = "file")
 compose_window :: proc "contextless" (r: Rect) -> bool {
 	for wr, w in g_rect {
-		if g_where[w] != g_workspace || draw.is_empty(r) || draw.intersect(wr, r) != r {
+		if draw.is_empty(r) || draw.intersect(wr, r) != r {
 			continue
 		}
 		if floats_cover(w, r) {
@@ -78,10 +78,14 @@ compose_window :: proc "contextless" (r: Rect) -> bool {
 screen_draw :: proc "contextless" (to: draw.Surface) {
 	wallpaper_draw(to)
 	bar_show(to)
-	if g_workspace_under != g_workspace {
-		workspace_draw(to, g_workspace_under)
+	for m in g_monitors[:g_monitor_count] { // all of the tiles first, as what floats can reach over to the next one
+		tiles_draw(to, m.workspace)
 	}
-	workspace_draw(to, g_workspace)
+	floats_draw(to, above = false)
+	if g_workspace_under != g_workspace {
+		tiles_draw(to, g_workspace)
+		floats_draw(to, above = true)
+	}
 	if g_overlay >= 0 {
 		shadow_draw(to, draw.inset(g_rect[g_overlay], -BORDER))
 		window_draw(to, g_overlay)
@@ -95,14 +99,18 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	carry_draw(to)
 }
 
-workspace_draw :: proc "contextless" (to: draw.Surface, workspace: int) {
+tiles_draw :: proc "contextless" (to: draw.Surface, workspace: int) {
 	for _, w in g_rect {
 		if w != g_overlay && !g_floats[w] && g_where[w] == workspace {
 			window_draw(to, w)
 		}
 	}
+}
+
+// Those of the workspaces, or of the one that is above them.
+floats_draw :: proc "contextless" (to: draw.Surface, above: bool) {
 	for w in g_stack[:g_stack_count] {
-		if g_where[w] == workspace && !draw.is_empty(g_rect[w]) {
+		if (g_where[w] >= WORKSPACES) == above && !draw.is_empty(g_rect[w]) {
 			shadow_draw(to, draw.inset(g_rect[w], -BORDER))
 			window_draw(to, w)
 		}

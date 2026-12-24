@@ -1,6 +1,7 @@
 /*
 The virtio graphics card: shows pictures that lie in memory, and a pointer above them, without 3D. The
 card has its own copy of the picture, and nothing on the screen changes before a new part is complete.
+Each monitor shows another part of the same picture.
 Follows Virtio 1.2. One thread calls everything here except stop. Drivers 4
 */
 package virtio_gpu
@@ -12,6 +13,7 @@ import "kernel:thread"
 import "kernel:virtio"
 
 PARTS_MOST :: 12 // our choice
+MONITORS_MOST :: 2 // our choice
 POINTER_SIZE :: 64 // pixels each way. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3790006
 
 @(private)
@@ -19,10 +21,22 @@ REQUESTS_MOST :: 2 * PARTS_MOST + 4 // with all that a new size takes
 @(private)
 MOVES_MOST :: 8 // our choice: of the pointer, on their way
 @(private)
+WIDTH_MOST :: 7680 // our choice, of all monitors together
+@(private)
 RESPONSE_US :: 2_000_000 // our choice: the specification sets no limit
 
 Rect :: struct {
 	x, y, width, height: u32,
+}
+
+Monitor :: struct {
+	scanout: u32, // which connector of the card
+	r:       Rect, // of the picture
+}
+
+Monitors :: struct {
+	list:  [MONITORS_MOST]Monitor,
+	count: int,
 }
 
 // What the card reads and writes besides pixels
@@ -66,6 +80,12 @@ g_pixels, g_pixels_most: u64 // where the picture is, and how many can be there
 g_picture: Resource
 @(private)
 g_width, g_height: u32
+@(private)
+g_monitors, g_shown_on: Monitors // as they are now, and at the last new picture
+@(private)
+g_scanouts: u32 // connectors that the card has
+@(private)
+g_pointer_on: u32 // the one that shows the pointer
 
 /*
 Starts the first card there is. The picture is at `pixels`, its rows without gaps, and the one of the
@@ -107,6 +127,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) 
 	}
 	virtio.ready(&g_device)
 	g_on = true
+	g_scanouts = clamp(arch.mmio_read32(g_device.config + NUM_SCANOUTS), 1, SCANOUTS_MOST)
 	resource_create(.Pointer, FORMAT_B8G8R8A8, POINTER_SIZE, POINTER_SIZE, pointer)
 	return requests_send()
 }
@@ -129,25 +150,36 @@ is_news :: proc "contextless" () -> bool {
 	return true
 }
 
-// The size that the screen wants, as much of it as a picture can have.
-size :: proc "contextless" () -> (width, height: u32, ok: bool) {
+// What monitors there are and the size they want, side by side in one picture. One for which that has no room stays dark.
+monitors :: proc "contextless" () -> (m: Monitors, width, height: u32, ok: bool) {
 	request(Header, .Get_Display_Info)
 	requests_send() or_return
-	mode := g_buffers.info.modes[0]
-	if mode.enabled == 0 || mode.r.width == 0 || mode.r.height == 0 {
-		return 1024, 768, true // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3720005
+	for mode, i in g_buffers.info.modes[:min(g_scanouts, MONITORS_MOST)] {
+		if mode.enabled == 0 || mode.r.width == 0 || mode.r.height == 0 || m.count == MONITORS_MOST {
+			continue
+		}
+		w := clamp(mode.r.width, 320, WIDTH_MOST) // our choice
+		h := clamp(mode.r.height, 200, u32(g_pixels_most / u64(w)))
+		if width + w > WIDTH_MOST || u64(width + w) * u64(max(height, h)) > g_pixels_most {
+			continue
+		}
+		m.list[m.count] = {u32(i), {width, 0, w, h}}
+		m.count += 1
+		width, height = width + w, max(height, h)
 	}
-	width = clamp(mode.r.width, 320, 7680) // our choice
-	height = clamp(mode.r.height, 200, u32(g_pixels_most / u64(width)))
-	return width, height, true
+	if m.count == 0 { // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3720005
+		width, height = 1024, 768
+		m.list[0], m.count = {0, {0, 0, width, height}}, 1
+	}
+	g_monitors = m
+	return m, width, height, true
 }
-
-// Shows parts of the picture. If it has another size than the last one, all of it is new.
+// Shows parts of the picture. If it or the monitors have another size than the last time, all of it is new.
 show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 	if width == 0 || height == 0 || u64(width) * u64(height) > g_pixels_most || len(parts) > PARTS_MOST {
 		return false
 	}
-	if width != g_width || height != g_height {
+	if width != g_width || height != g_height || g_monitors != g_shown_on {
 		return picture_replace(width, height)
 	}
 	for r in parts {
@@ -173,13 +205,23 @@ picture_replace :: proc "contextless" (width, height: u32) -> bool {
 	all := Rect{0, 0, width, height}
 	resource_create(new, FORMAT_B8G8R8X8, width, height, g_pixels)
 	transfer(new, all, width)
-	scanout := request(Scanout, .Set_Scanout)
-	scanout.r, scanout.resource = all, u32(new)
+	on := g_monitors
+	for i in 0 ..< min(g_scanouts, MONITORS_MOST) {
+		scanout := request(Scanout, .Set_Scanout)
+		scanout.scanout = i // with no resource, it is dark
+		for m in on.list[:on.count] {
+			// The program may not know of the latest size yet.
+			if m.scanout == i && m.r.x < width {
+				scanout.resource = u32(new)
+				scanout.r = {m.r.x, 0, min(m.r.width, width - m.r.x), min(m.r.height, height)}
+			}
+		}
+	}
 	flush := request(Flush, .Resource_Flush)
 	flush.r, flush.resource = all, u32(new)
 	ok := requests_send()
 	if ok {
-		g_picture, g_width, g_height = new, width, height
+		g_picture, g_width, g_height, g_shown_on = new, width, height, on
 	}
 	if unused := old if ok else new; unused != .None {
 		request(Unref, .Resource_Unref).resource = u32(unused)
@@ -216,16 +258,35 @@ pointer_change :: proc "contextless" (x, y: u32, hidden: bool) -> bool {
 		transfer(.Pointer, {0, 0, POINTER_SIZE, POINTER_SIZE}, POINTER_SIZE)
 		requests_send()
 	}
-	return pointer_send(.Update_Cursor, x, y) || !g_on
+	return pointer_place(x, y, .Update_Cursor) || !g_on
 }
 
 pointer_move :: proc "contextless" (x, y: u32) -> bool {
-	return pointer_send(.Move_Cursor, x, y)
+	return pointer_place(x, y, .Move_Cursor)
+}
+
+// Finds the monitor. Each has a pointer of its own, so the one it leaves gets none.
+@(private)
+pointer_place :: proc "contextless" (x, y: u32, command: Command) -> bool {
+	on := g_shown_on.list[0]
+	for m in g_shown_on.list[:g_shown_on.count] {
+		if x >= m.r.x && x - m.r.x < m.r.width {
+			on = m
+		}
+	}
+	command := command
+	if on.scanout != g_pointer_on {
+		pointer_send(.Update_Cursor, g_pointer_on, 0, 0, .None) or_return
+		command = .Update_Cursor
+	}
+	pointer_send(command, on.scanout, x - min(on.r.x, x), y, g_pointer) or_return
+	g_pointer_on = on.scanout
+	return true
 }
 
 // False if too many are on their way: try again after `arrived`.
 @(private)
-pointer_send :: proc "contextless" (command: Command, x, y: u32) -> bool {
+pointer_send :: proc "contextless" (command: Command, scanout, x, y: u32, image: Resource) -> bool {
 	for {
 		done, _ := virtio.queue_reap(&g_cursor) or_break
 		if done < MOVES_MOST {
@@ -237,7 +298,7 @@ pointer_send :: proc "contextless" (command: Command, x, y: u32) -> bool {
 			continue
 		}
 		moving = true
-		g_buffers.moves[i] = {header = {type = command}, x = x, y = y, resource = u32(g_pointer)}
+		g_buffers.moves[i] = {header = {type = command}, scanout = scanout, x = x, y = y, resource = u32(image)}
 		virtio.queue_submit(&g_cursor, u16(i))
 		virtio.notify(&g_cursor)
 		return true

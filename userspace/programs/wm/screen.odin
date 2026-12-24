@@ -35,7 +35,8 @@ screen_follow :: proc "contextless" () {
 	if !font.text_resize(&g_text, clamp(clamp(g_screen.h / 54, 14, 48) * g_settings.font_percent / 100, 14, 48)) {
 		ipc.exit("The font has no such size")
 	}
-	g_pointer = {clamp(g_pointer.x, 0, g_screen.w - 1), clamp(g_pointer.y, 0, g_screen.h - 1)}
+	monitors_follow(&screen)
+	g_pointer = pointer_place(g_pointer)
 	pointer_shape()
 	bar_fit()
 	menu_fit()
@@ -167,9 +168,16 @@ pointer_shape :: proc "contextless" () {
 	sys.event_raise(g_display_peer)
 }
 
+// The nearest place that some monitor shows
+pointer_place :: proc "contextless" (to: [2]int) -> [2]int {
+	x := clamp(to.x, 0, g_screen.w - 1)
+	r := g_monitors[monitor_at({x, 0})].rect
+	return {clamp(x, r.x, r.x + r.w - 1), clamp(to.y, r.y, r.y + r.h - 1)}
+}
+
 pointer_move :: proc "contextless" (to: [2]int) {
 	was := g_pointer
-	g_pointer = {clamp(to.x, 0, g_screen.w - 1), clamp(to.y, 0, g_screen.h - 1)}
+	g_pointer = pointer_place(to)
 	if g_pointer != was {
 		capture_know(pointer_rect(was), pointer = true)
 		capture_know(pointer_rect(g_pointer), pointer = true)

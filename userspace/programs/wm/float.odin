@@ -21,7 +21,7 @@ SHADOW        :: 14
 SHADOW_DARK   :: 88 // of 256, right at the border
 
 g_floats: [WINDOWS]bool
-g_place:  [WINDOWS]Rect // of the picture, as wished. It stays while the window is a tile
+g_place:  [WINDOWS]Rect // of the picture, as wished, from the top left of its monitor. It stays while the window is a tile
 g_used:   [WINDOWS]u64 // rises, for who had the keys last
 g_level:  [WINDOWS]u64 // the same, for who is above whom
 g_uses:   u64
@@ -99,11 +99,17 @@ float_around :: proc "contextless" (r: Rect) -> Rect {
 	return {} if draw.is_empty(r) else draw.inset(r, -BORDER - SHADOW)
 }
 
+// Where that is on the screen.
+place_of :: proc "contextless" (w: int) -> Rect {
+	r, on := g_place[w], monitor_for(g_where[w]).rect
+	return {r.x + on.x, r.y + on.y, r.w, r.h}
+}
+
 // In the middle, a little further each time.
 place_middle :: proc "contextless" (w, h, workspace: int) -> Rect {
-	a := area(workspace)
+	a, on := area(workspace), monitor_for(workspace).rect
 	away := (g_stack_count % 6) * 24 // our choice
-	return {a.x + max(a.w - w, 0) / 2 + away, a.y + max(a.h - h, 0) / 2 + away, w, h}
+	return {a.x - on.x + max(a.w - w, 0) / 2 + away, a.y - on.y + max(a.h - h, 0) / 2 + away, w, h}
 }
 
 float_least :: proc "contextless" () -> [2]int {
@@ -112,7 +118,7 @@ float_least :: proc "contextless" () -> [2]int {
 
 // What a window gets of its wish on this screen.
 place_fit :: proc "contextless" (w: int) -> Rect {
-	r, a := g_place[w], draw.inset(area(g_where[w]), BORDER)
+	r, a := place_of(w), draw.inset(area(g_where[w]), BORDER)
 	least := float_least()
 	r.w = clamp(r.w, min(least.x, a.w), a.w)
 	r.h = clamp(r.h, min(least.y, a.h), a.h)
@@ -123,13 +129,15 @@ place_fit :: proc "contextless" (w: int) -> Rect {
 
 // Shows it where it was put.
 float_place :: proc "contextless" (w: int, r: Rect) {
-	g_place[w] = r
-	g_place[w] = place_fit(w)
-	if g_full[g_where[w]] != .None || draw.is_empty(g_rect[w]) || g_rect[w] == g_place[w] {
+	on := monitor_for(g_where[w]).rect
+	g_place[w] = {r.x - on.x, r.y - on.y, r.w, r.h}
+	fit := place_fit(w)
+	g_place[w] = {fit.x - on.x, fit.y - on.y, fit.w, fit.h}
+	if g_full[g_where[w]] != .None || draw.is_empty(g_rect[w]) || g_rect[w] == fit {
 		return
 	}
 	dirty_add(float_around(g_rect[w]))
-	g_rect[w] = g_place[w]
+	g_rect[w] = fit
 	dirty_add(float_around(g_rect[w]))
 	size_tell(w)
 }
@@ -181,6 +189,12 @@ drag_move :: proc "contextless" () {
 	if g_windows[d.window].shared == nil || !g_floats[d.window] || g_where[d.window] != g_workspace {
 		d.window = -1
 		return
+	}
+	if on := monitor_at(g_pointer); d.sides == {} && on != g_monitor && g_workspace < WORKSPACES { // it goes along
+		w := d.window
+		window_send(w, g_monitors[on].workspace)
+		monitor_go(on)
+		focus_go(w)
 	}
 	by := g_pointer - d.from
 	r := d.place

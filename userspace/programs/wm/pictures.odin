@@ -70,11 +70,18 @@ wallpaper_left :: proc "contextless" (id: u32) {
 // What is behind everything, or a plain color.
 wallpaper_draw :: proc "contextless" (to: draw.Surface) {
 	w := g_wallpaper
-	if w.picture == nil || w.width < g_screen.w || w.height < g_screen.h {
-		draw.fill(to, to.clip, theme.BG)
-	}
-	if w.picture != nil {
-		draw.blit(to, 0, 0, draw.surface(ipc.picture_pixels(w.picture), w.width, w.width, w.height), {0, 0, w.width, w.height})
+	for m in g_monitors[:g_monitor_count] {
+		r := m.rect
+		if w.picture == nil || w.width < r.w || w.height < r.h {
+			draw.fill(to, r, theme.BG)
+		}
+		if w.picture != nil { // it suits the largest one, and the others show the middle of it
+			x, y := max(w.width - r.w, 0) / 2, max(w.height - r.h, 0) / 2
+			draw.blit(to, r.x, r.y, draw.surface(ipc.picture_pixels(w.picture), w.width, w.width, w.height), {x, y, min(r.w, w.width), min(r.h, w.height)})
+		}
+		if m.rect.h < g_screen.h { // nobody sees that, but a picture of the screen has it
+			draw.fill(to, {r.x, r.h, r.w, g_screen.h - r.h}, 0)
+		}
 	}
 }
 
