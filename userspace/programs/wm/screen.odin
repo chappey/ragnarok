@@ -50,10 +50,19 @@ dirty_add :: proc "contextless" (part: Rect) {
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
-	for old in g_dirty[:g_dirty_count] {
-		if draw.intersect(old, r) == r {
-			return
+	// One around two of them if that has fewer pixels than both: a window that is dragged is nearly where it was, and what
+	// they share would be drawn twice. Two that only touch stay apart, as one inside of a window is a mere copy.
+	for i := 0; i < g_dirty_count; {
+		old := g_dirty[i]
+		x, y := min(old.x, r.x), min(old.y, r.y)
+		both := Rect{x, y, max(old.x + old.w, r.x + r.w) - x, max(old.y + old.h, r.y + r.h) - y}
+		if both.w * both.h >= old.w * old.h + r.w * r.h {
+			i += 1
+			continue
 		}
+		g_dirty_count -= 1
+		g_dirty[i] = g_dirty[g_dirty_count]
+		r, i = both, 0 // which can suit one that did not before
 	}
 	if g_dirty_count == len(g_dirty) || r == g_screen {
 		g_dirty[0], g_dirty_count = g_screen, 1
