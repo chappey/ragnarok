@@ -16,8 +16,9 @@ Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
 Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 
-The parts that pages made of text need. Left out: animations, filters, counters, columns, fonts from the network,
+The parts that pages made of text need. Left out: animations, filters, columns, fonts from the network,
 @container, @scope and revert-layer. A property or value that is not known here is passed over, as the syntax
 wants it, and what stood there before it counts.
 */
@@ -92,7 +93,7 @@ Others :: enum u8 {
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
 	Transform, Translate, Rotate, Scale, Transform_Origin,
 	Box_Shadow, Object_Fit, Object_Position, Background_Clip,
-	Aspect_Ratio,
+	Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 }
 
 // All of them in one row
@@ -168,6 +169,7 @@ Rare :: struct {
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
 	transform, translate, rotate, scale, origin: Span, // see move.odin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
+	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
 }
@@ -209,6 +211,7 @@ Sheets :: struct {
 	layer_count:  int,
 	nest:         Nest, // the rule around the one that is being read
 	in_has:       bool, // a :has() is being read
+	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
 	buckets:      [BUCKETS]u32,
 	d:            ^html.Document,
@@ -309,6 +312,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
 	c.cut, c.is_made = false, false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
+	c.item_name = {}
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height

@@ -344,7 +344,8 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	if type != .Disc && type != .Circle && type != .Square {
 		number := item_number(l.d, b.node)
 		start := l.text_used
-		count := marker_write(type, number, l.texts[start:])
+		count := css.number_write(type, number, l.texts[start:])
+		count += copy(l.texts[start + count:], ". ")
 		l.text_used += count
 		out.text = string(l.texts[start:][:count])
 		out.w = l.measure(l.user_ptr, s, out.text)
@@ -377,62 +378,4 @@ item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
 		number = html_number(value, 1)
 	}
 	return number + back - 1
-}
-
-// https://www.w3.org/TR/css-counter-styles-3/#predefined-counters
-@(private)
-marker_write :: proc "contextless" (type: css.Word, number: int, into: []u8) -> (count: int) {
-	text: [40]u8
-	at := len(text)
-	push := proc "contextless" (text: []u8, at: ^int, c: u8) {
-		if at^ > 0 {
-			at^ -= 1
-			text[at^] = c
-		}
-	}
-	push(text[:], &at, ' ')
-	push(text[:], &at, '.')
-	n := max(number, 0)
-	#partial switch type {
-	case .Lower_Alpha, .Upper_Alpha, .Lower_Latin, .Upper_Latin:
-		first := u8('a') if type == .Lower_Alpha || type == .Lower_Latin else 'A'
-		for n > 0 {
-			n -= 1
-			push(text[:], &at, first + u8(n % 26))
-			n /= 26
-		}
-	case .Lower_Roman, .Upper_Roman:
-		@(static, rodata) values := [13]int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
-		@(static, rodata) names := [13]string{"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}
-		letters: [32]u8
-		used := 0
-		n = min(n, 3999)
-		for value, i in values {
-			for n >= value {
-				for c in transmute([]u8)names[i] {
-					if used < len(letters) {
-						letters[used] = c if type == .Lower_Roman else c - 32
-						used += 1
-					}
-				}
-				n -= value
-			}
-		}
-		for i := used - 1; i >= 0; i -= 1 {
-			push(text[:], &at, letters[i])
-		}
-	case:
-		start := at
-		for {
-			push(text[:], &at, '0' + u8(n % 10))
-			n /= 10
-			if n == 0 {
-				break
-			}
-		}
-		if type == .Decimal_Leading_Zero && start - at < 2 {
-			push(text[:], &at, '0')
-		}
-	}
-	return copy(into, text[at:])
 }

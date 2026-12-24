@@ -193,6 +193,7 @@ Layout :: struct {
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
 	laid:     int, // boxes so far, some more than once
 	spaced:   bool, // the text so far ends in a space
+	counters: css.Counters, // at the element that is being built
 }
 
 DEPTH_MOST :: 140 // our choice, for a stack of 256 KiB: boxes in boxes. What is deeper stands right in the last one
@@ -212,7 +213,11 @@ page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
 	l.boxes[0] = {}
 	l.items[0], l.frags[0] = {}, {}
 	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
+	l.counters.count = 0
+	used := l.c.used // names of counters can take some
+	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
 	children_build(l, root, top)
+	l.c.used = used
 	lay_alone(l, root, l.width)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
 	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {

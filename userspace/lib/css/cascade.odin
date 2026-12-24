@@ -475,6 +475,9 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Object_Fit:        return &r.fit
 	case .Object_Position:   return &r.fit_at
 	case .Background_Clip:   return &r.ground_clip
+	case .Counter_Reset:     return &r.counter_reset
+	case .Counter_Increment: return &r.counter_increment
+	case .Counter_Set:       return &r.counter_set
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -538,7 +541,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 		rare_put(c, s, p, rare_of(c, from).mask)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Counter_Reset, .Counter_Increment, .Counter_Set:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -600,7 +604,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Counter_Reset, .Counter_Increment, .Counter_Set:
 		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span
@@ -754,9 +759,9 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 	return made
 }
 
-// The text of ::before or ::after: its strings, without counters and pictures.
+// The text of ::before or ::after: its strings and counters, without pictures.
 // https://www.w3.org/TR/css-lists-3/#content-property
-content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8) -> (count: int) {
+content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters: ^Counters = nil) -> (count: int) {
 	r := Reader{c, int(s.content.at), int(s.content.at + s.content.count)}
 	used := c.used
 	for {
@@ -766,7 +771,12 @@ content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8) -> (count
 			c.used = used
 			return
 		case .String: count += copy(into[count:], text_of(c, t.text))
-		case .Function: block_skip(&r)
+		case .Function:
+			if name := text_of(c, t.text); counter_function_is(name) {
+				count += counter_show(c, counters, &r, len(name) == len("counters"), into[count:])
+			} else {
+				block_skip(&r)
+			}
 		case .Delim:
 			if t.char == '/' { // what follows is only for reading aloud
 				r.at = r.end

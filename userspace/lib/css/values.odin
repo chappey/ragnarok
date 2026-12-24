@@ -503,9 +503,9 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 			} else if color, is_color := color_function(&r, name); is_color {
 				p.d.kind, p.d.color = .Color, color
 			} else {
-				p.d.kind = .Nothing // a gradient, or passed over: a counter, attr()
+				p.d.kind = .Nothing // a gradient, a counter, or passed over: attr()
 				p.d.span = t.text if gradient_is(name) else {}
-				c.passed_over |= p.d.span.count == 0
+				c.passed_over |= p.d.span.count == 0 && !counter_function_is(name)
 				r.at = int(t.text.at + t.text.count) + 1
 				block_skip(&r)
 			}
@@ -558,6 +558,11 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && (property == of_word(.Clip) || property == of_word(.Clip_Path)) {
 		return clip_read(c, property, string(c.bytes[from:to]))
 	}
+	if short == .None && property >= of_other(.Counter_Reset) && property <= of_other(.Counter_Set) {
+		names := names_check(c, from, to, true) or_return
+		put(c, property, {kind = .Text, span = names})
+		return true
+	}
 	pieces: [PIECES_MOST]Piece
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
@@ -569,6 +574,11 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 			return true
 		}
 		if property == of_other(.Content) {
+			for at := from; at + len(LIST_ITEM) <= to && c.item_name.count == 0; at += 1 {
+				if string(c.bytes[at:][:len(LIST_ITEM)]) == LIST_ITEM {
+					c.item_name = span(at, at + len(LIST_ITEM))
+				}
+			}
 			put(c, property, {kind = .Text, span = span(from, to)})
 			return true
 		}
@@ -806,7 +816,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Counter_Reset, .Counter_Increment, .Counter_Set:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

@@ -20,7 +20,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	d := l.d
 	s := &l.c.styles[l.boxes[box].style]
 	if s.before != 0 {
-		generated_add(l, &b, s.before)
+		generated_add(l, &b, s.before, top)
 	}
 	id := d.nodes[top].first
 	for id != 0 {
@@ -32,6 +32,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		if descends {
 			node_leave(l, &b, id)
 		}
+		css.counters_leave(l.c, &l.counters, id)
 		for d.nodes[id].next == 0 {
 			id = d.nodes[id].parent
 			if id == top || id == 0 {
@@ -39,6 +40,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 				break
 			}
 			node_leave(l, &b, id)
+			css.counters_leave(l.c, &l.counters, id)
 		}
 		if id == 0 {
 			break
@@ -46,7 +48,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		id = d.nodes[id].next
 	}
 	if s.after != 0 {
-		generated_add(l, &b, s.after)
+		generated_add(l, &b, s.after, top)
 	}
 	lines_close(l, &b)
 	if kind := l.boxes[box].kind; kind == .Flex || kind == .Grid {
@@ -116,9 +118,12 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	}
 	s := &l.c.styles[n.user]
 	display := s.word[.Display]
-	#partial switch display {
-	case .None: return false
-	case .Contents: return true
+	if display == .None {
+		return false
+	}
+	css.counters_enter(l.c, &l.counters, s, id, n.parent, i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0)
+	if display == .Contents {
+		return true
 	}
 	if n.tag == .Br && n.space == .None {
 		item_add(l, b, {kind = .Break, node = id, style = n.user})
@@ -151,7 +156,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 				b.above = b.last
 			}
 			if s.before != 0 {
-				generated_add(l, b, s.before)
+				generated_add(l, b, s.before, id)
 			}
 			return true
 		}
@@ -235,7 +240,7 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	}
 	s := &l.c.styles[n.user]
 	if s.after != 0 {
-		generated_add(l, b, s.after)
+		generated_add(l, b, s.after, id)
 	}
 	above := l.items[b.above].above
 	if b.lines != 0 {
@@ -434,10 +439,12 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 
 // ::before and ::after. https://www.w3.org/TR/css-pseudo-4/#generated-content
 @(private)
-generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32) {
+generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: Id) {
 	s := &l.c.styles[number]
+	css.counters_enter(l.c, &l.counters, s, css.GENERATED, id)
+	defer css.counters_leave(l.c, &l.counters, css.GENERATED)
 	text: [256]u8
-	shown := string(text[:css.content_read(l.c, s, text[:])])
+	shown := string(text[:css.content_read(l.c, s, text[:], &l.counters)])
 	display := s.word[.Display]
 	out := s.word[.Position] == .Absolute || s.word[.Position] == .Fixed
 	if display == .Inline && s.word[.Float] == .None && !out {
