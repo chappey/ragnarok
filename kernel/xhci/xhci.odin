@@ -89,6 +89,8 @@ init :: proc "contextless" () {
 		if start(c, &dev) {
 			g_count += 1
 			usb.host_add(c)
+		} else {
+			pci.dma_forbid(&dev)
 		}
 	}
 	if g_count > 0 {
