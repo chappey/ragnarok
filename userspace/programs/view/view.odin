@@ -16,6 +16,7 @@ import "lib:theme"
 
 ONE          :: 1 << 16 // zoom 1:1, in 16.16
 SCREEN_MOST  :: 8192
+NAME_LEAST   :: 16 // our choice: characters of the name that go before all else
 WIDE_COLUMNS :: 100 // our choice: from here on the status line has the color in decimal as well
 SAMPLES_MOST :: 4 // per side of the block that one screen pixel averages
 
@@ -395,7 +396,7 @@ status_draw :: proc "contextless" () {
 		place_text: [24]u8
 		place := fmt.bprintf(place_text[:], "%i, %i", x, y)
 		start := len(cells) - len(place) - len(tuple) - 13 // two around the swatch of two, the color, and one at each end
-		if start >= 0 {
+		if start >= min(len(name_now()) + 2, NAME_LEAST) { // the name goes first
 			at := app.put(cells, start + 1, place, theme.MUTED_HI)
 			draw.fill(target, {(at + 1) * cell, g_view_height + 2, 2 * cell, app.g_grid.height - 4}, color)
 			app.put(cells, at + 4, "Copied " if g_copied else color_text(hex[:], color), theme.OK if g_copied else theme.FG)
@@ -420,6 +421,8 @@ status_draw :: proc "contextless" () {
 		cells_draw(cells, 0, g_view_height)
 		return
 	}
+	// What there is room for beside the name
+	room := len(cells) - at - min(len(name_now()), 2 * NAME_LEAST) - (8 if g_count > 1 else 0)
 	if g_loading {
 		at = app.put(cells, at, "Loading  ", theme.MUTED_HI)
 	} else if g_picture.pixels != nil {
@@ -430,16 +433,20 @@ status_draw :: proc "contextless" () {
 		if is_drawing() {
 			size = {int(g_drawing.width + 0.5), int(g_drawing.height + 0.5)}
 		}
-		at = app.put_number(cells, at, u64(size.x), 1, theme.FG)
-		at = app.put(cells, at, " x ", theme.MUTED_HI)
-		at = app.put_number(cells, at, u64(size.y), 1, theme.FG)
+		if room >= 18 {
+			at = app.put_number(cells, at, u64(size.x), 1, theme.FG)
+			at = app.put(cells, at, " x ", theme.MUTED_HI)
+			at = app.put_number(cells, at, u64(size.y), 1, theme.FG) + 2
+		}
 		if g_drawing != nil {
-			at = app.put(cells, at, " SVG  ", theme.MUTED_HI)
+			if room >= 24 {
+				at = app.put(cells, at - 1, "SVG  ", theme.MUTED_HI)
+			}
 			if g_drawing_error != .None {
 				at = app.put(cells, at, svg.error_text(g_drawing_error), theme.WARN) + 2
 			}
-		} else {
-			at = app.put(cells, at, KINDS[g_picture.color], theme.MUTED_HI)
+		} else if room >= 38 {
+			at = app.put(cells, at - 2, KINDS[g_picture.color], theme.MUTED_HI)
 			at = app.put_number(cells, at, u64(g_picture.depth), 1, theme.FG)
 			at = app.put(cells, at, "-bit interlaced  " if g_picture.interlaced else "-bit  ", theme.MUTED_HI)
 		}
@@ -452,7 +459,13 @@ status_draw :: proc "contextless" () {
 		at = app.put(cells, at, "/", theme.MUTED_HI)
 		at = app.put_number(cells, at, u64(g_count), 1, theme.FG) + 1
 	}
-	at = app.put(cells, at, name_now(), theme.MUTED_HI)
+	name := name_now()
+	if left := max(len(cells) - at - 1, 0); len(name) > left {
+		at = app.put(cells, at, name[:max(left - 1, 0)], theme.MUTED_HI)
+		at = app.put(cells, at, "…", theme.MUTED_HI)
+	} else {
+		at = app.put(cells, at, name, theme.MUTED_HI)
+	}
 	hint := "changed, s saves a copy" if is_changed() else "x cut  r R turn  H V mirror  s save a copy"
 	if g_picture.pixels != nil && at + 2 + len(hint) < len(cells) {
 		app.put(cells, at + 2, hint, theme.WARN if is_changed() else theme.MUTED)
