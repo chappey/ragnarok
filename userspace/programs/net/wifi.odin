@@ -364,15 +364,19 @@ near_put :: proc "contextless" (n: ^wifi.Network) {
 	row^ = {n^, now()}
 }
 
-// The strongest of that name that we can join, or else one that we cannot.
+// The strongest of that name that we can join, or else one that we cannot. With a passphrase that is also one without
+// encryption, however strong it is.
 @(private = "file")
 near_find :: proc "contextless" (name: string, at: u64) -> (best: ^wifi.Network) {
+	is_unfit :: proc "contextless" (n: ^wifi.Network) -> bool {
+		return n.security == .Other || n.security == .Open && g_wifi.pass_count > 0
+	}
 	for &row in g_near {
 		n := &row.network
 		if row.heard_us == 0 || at > row.heard_us + NEAR_US || wifi.network_name(n) != name {
 			continue
 		}
-		worse, better := n.security == .Other, best == nil || best.security == .Other
+		worse, better := is_unfit(n), best == nil || is_unfit(best)
 		if best == nil || (n.signal > best.signal if worse == better else better) {
 			best = n
 		}
