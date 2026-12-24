@@ -470,7 +470,7 @@ control_key :: proc "contextless" (key: keys.Key) -> bool {
 			form_enter(node)
 			return true
 		}
-		used := typing_key(&g_typed, key, kind == .Area)
+		used := kind == .Area && area_key(node, key) || typing_key(&g_typed, key, kind == .Area)
 		g_page.caret = g_typed.caret
 		value_changed(node)
 		return used
@@ -659,6 +659,31 @@ labeled :: proc "contextless" (label: html.Id) -> html.Id {
 		}
 	}
 	return 0
+}
+
+// What was pasted for the control that has the keyboard
+control_paste :: proc "contextless" (text: string) {
+	node := g_page.focus
+	if _, fixed := html.attr(&g_page.d, node, "readonly"); fixed || !has_text(node) {
+		return
+	}
+	typing_add(&g_typed, text, html.control_of(&g_page.d, node) == .Area)
+	g_page.caret = g_typed.caret
+	value_changed(node)
+}
+
+// Copies all of what it holds, and takes it away if `cuts`.
+control_copy :: proc "contextless" (cuts: bool) {
+	node := g_page.focus
+	if !has_text(node) || html.control_of(&g_page.d, node) == .Password || g_typed.count == 0 {
+		return
+	}
+	ipc.clip_copy(g_typed.bytes[:g_typed.count])
+	if _, fixed := html.attr(&g_page.d, node, "readonly"); cuts && !fixed {
+		typing_set(&g_typed, "")
+		g_page.caret = 0
+		value_changed(node)
+	}
 }
 
 forms_forget :: proc "contextless" () {

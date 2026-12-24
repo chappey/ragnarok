@@ -362,8 +362,7 @@ paste :: proc "contextless" (text: string) {
 		typing_add(&g_find, text, false)
 		find_all()
 	case g_page.focus != 0 && has_text(g_page.focus):
-		typing_add(&g_typed, text, html.control_of(&g_page.d, g_page.focus) == .Area)
-		g_page.caret = g_typed.caret
+		control_paste(text)
 	}
 	g_view_due = true
 }
@@ -437,10 +436,11 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		case keys.SHIFT | keys.TAB:  focus_next(true)
 		case keys.CONTROL | 'c':
 			if has_text(g_page.focus) && !g_has_selection && html.control_of(&g_page.d, g_page.focus) != .Password {
-				ipc.clip_copy(g_typed.bytes[:g_typed.count])
+				control_copy(cuts = false)
 			} else {
 				selection_copy()
 			}
+		case keys.CONTROL | 'x':      control_copy(cuts = true)
 		case:
 			if control_key(key) || has_text(g_page.focus) {
 				return
@@ -619,7 +619,12 @@ press_end :: proc "contextless" (at: [2]int) {
 		return
 	}
 	if node := node_acts(node_at(at)); node != 0 {
+		had := g_page.focus
 		node_press(node, new_tab = app.control_held(), front = app.shift_held())
+		if g_page.focus == node && has_text(node) {
+			x, y := on_page(at)
+			field_click(node, x, y, scrolled = had == node)
+		}
 	} else {
 		focus_set(0)
 	}
