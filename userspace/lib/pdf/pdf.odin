@@ -64,6 +64,7 @@ Document :: struct {
 	nesting:     int, // objects that are being looked up to find another
 	is_rebuilt:  bool, // `entries` are from a search through the file, so there is nothing better
 	is_building: bool,
+	is_wrong:    bool, // an entry was, while the file was opened
 }
 
 Matrix :: draw.Mat2D // x' = a x + c y + e, y' = b x + d y + f. 8.3.3
@@ -133,17 +134,16 @@ open :: proc "contextless" (d: ^Document, bytes, memory: []u8, password := "") -
 			error = crypt_open(d, d.trailer)
 		}
 		if error == .None {
-			if error = pages_read(d); error == .None {
-				return .None
-			}
+			error = pages_read(d)
 		}
-		if error == .Too_Large || error == .Encrypted || error == .Unknown_Encryption || d.is_rebuilt {
+		is_final := error == .None || error == .Too_Large || error == .Encrypted || error == .Unknown_Encryption
+		if d.is_rebuilt || (is_final && !d.is_wrong) {
 			return error
 		}
 		if d.work <= 0 {
 			return .Too_Complex
 		}
-		d.arena.used = tables
+		d.arena, d.pages = {memory = memory, used = tables}, nil
 		error = rebuild(d)
 	}
 }

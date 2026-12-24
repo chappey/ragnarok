@@ -245,6 +245,10 @@ object_load :: proc "contextless" (d: ^Document, number: u32) -> (v: Value) {
 			v.object = number
 			return v if ok else {}
 		}
+		if d.pages == nil { // a table made here would go with the temporary memory of whoever asks, so `open` does it
+			d.is_wrong = true
+			return {}
+		}
 		rebuild(d)
 	}
 }
