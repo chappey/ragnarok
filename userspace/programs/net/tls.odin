@@ -378,32 +378,53 @@ message_read :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) 
 	t.message_count -= t.message_used
 	t.message_used = 0
 	for {
-		if t.message_count >= 4 {
-			length := 4 + (int(t.message[1]) << 16 | int(t.message[2]) << 8 | int(t.message[3]))
-			if length > len(t.message) {
-				tls_fail(.Decode_Error, "The server's handshake is too long")
-				return
-			}
-			if t.message_count >= length {
-				t.message_used = length
-				return Message(t.message[0]), t.message[:length], true
-			}
+		if kind, whole, ok = message_take(); ok || t.problem != "" {
+			return
 		}
 		content, data := record_read() or_return
 		if content == .Alert {
 			alert_in(data)
 			return
 		}
-		if content != .Handshake || len(data) == 0 {
+		if content != .Handshake {
 			tls_fail(.Unexpected, NOT_ALLOWED)
 			return
 		}
-		if copy(t.message[t.message_count:], data) != len(data) {
-			tls_fail(.Decode_Error, "The server's handshake is too long")
-			return
-		}
-		t.message_count += len(data)
+		message_add(data) or_return
 	}
+}
+
+// Puts a record behind what has arrived of the messages. One can be cut into several, but none is empty.
+// https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
+message_add :: proc "contextless" (data: []u8) -> bool {
+	t := g_tls
+	if len(data) == 0 {
+		return tls_fail(.Unexpected, NOT_ALLOWED)
+	}
+	if copy(t.message[t.message_count:], data) != len(data) {
+		return tls_fail(.Decode_Error, "The server's handshake is too long")
+	}
+	t.message_count += len(data)
+	return true
+}
+
+// The next message, if all of it has arrived. It stays until more is added.
+message_take :: proc "contextless" () -> (kind: Message, whole: []u8, ok: bool) {
+	t := g_tls
+	rest := t.message[t.message_used:t.message_count]
+	if len(rest) < 4 {
+		return
+	}
+	length := 4 + (int(rest[1]) << 16 | int(rest[2]) << 8 | int(rest[3]))
+	if length > len(t.message) {
+		tls_fail(.Decode_Error, "The server's handshake is too long")
+		return
+	}
+	if len(rest) < length {
+		return
+	}
+	t.message_used += length
+	return Message(rest[0]), rest[:length], true
 }
 
 // The next message, without its header, added to the transcript
@@ -980,6 +1001,10 @@ tls_record_take :: proc "contextless" () -> bool {
 	content, data := record_read() or_return
 	#partial switch content {
 	case .Data:
+		if t.message_used != t.message_count { // nothing may come between the parts of a message. RFC 8446, 5.1
+			tls_fail(.Unexpected, NOT_ALLOWED)
+			break
+		}
 		t.at, t.count = 0, len(data)
 	case .Alert:
 		alert_in(data)
@@ -991,16 +1016,16 @@ tls_record_take :: proc "contextless" () -> bool {
 	return true
 }
 
-// What a server may still say after the handshake. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6
+// What a server may still say after the handshake. The end of it can come with a later record, for which nobody waits
+// here. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6
 handle_post_handshake :: proc "contextless" (data: []u8) {
 	t := g_tls
-	// message_read goes on from what has arrived, so this record comes first.
-	t.message_count, t.message_used = copy(t.message[:], data), 0
-	for {
-		kind, whole, ok := message_read()
-		if !ok {
-			return
-		}
+	t.message_count = copy(t.message[:], t.message[t.message_used:t.message_count])
+	t.message_used = 0
+	if !message_add(data) {
+		return
+	}
+	for kind, whole in message_take() {
 		#partial switch kind {
 		case .New_Ticket:
 			if !ticket_in(whole[4:]) {
@@ -1019,9 +1044,6 @@ handle_post_handshake :: proc "contextless" (data: []u8) {
 			}
 		case:
 			tls_fail(.Unexpected, NOT_ALLOWED)
-			return
-		}
-		if t.message_used == t.message_count {
 			return
 		}
 	}
