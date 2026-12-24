@@ -7,7 +7,7 @@ import "lib:page"
 import "lib:theme"
 import "lib:ui"
 
-// The window: tabs, the bar with the address, the page, and what is said at the bottom.
+// The window from top to bottom, what lies over the page, and what is said at the bottom.
 
 SCROLL_BAR :: 10 // our choice
 OPTIONS_IN_SIGHT :: 12 // our choice
@@ -15,7 +15,7 @@ OPTIONS_IN_SIGHT :: 12 // our choice
 g_ui: ui.Context
 g_view: draw.Rect // of the page
 g_bar: Typing // the address that is being typed
-g_field: draw.Rect // where that is
+g_bar_inside: bool // it is typed in the middle of an empty tab, and not in the bar
 @(private = "file")
 g_bar_bytes: [2048]u8
 g_options: ui.List
@@ -34,20 +34,19 @@ view_draw :: proc "contextless" () {
 	area := c.surface.clip
 	line := ui.line_height(c)
 	wish := Wish{}
-	if g_tab_count > 1 {
-		tabs_draw(c, draw.split_top(&area, line + theme.GAP_IN), &wish)
-	}
-	bar_draw(c, draw.split_top(&area, line + 2 * theme.GAP_IN), &wish)
-	// What lies below the list of suggestions does not see the pointer.
+	// What lies below something else does not see the pointer.
 	input := c.input
-	if suggest_covers(c.pointer) || suggest_covers(c.pressed_at) {
+	if covers(c.pointer) || covers(c.pressed_at) {
 		c.input = {pointer = -1, pressed_at = -1}
 	}
+	tabs_draw(c, draw.split_top(&area, strip_height(c)), &wish)
+	bar_draw(c, draw.split_top(&area, line + 4 * theme.GAP_IN), &wish)
 	g_shelf = {}
 	if has_shelf() {
 		g_shelf = draw.split_top(&area, line + 2 * theme.GAP_IN)
 		shelf_draw(c, &wish)
 	}
+	draw.fill(c.surface, draw.split_top(&area, 1), theme.LINE)
 	if area != g_view {
 		hints_end()
 		if area.w != g_view.w {
@@ -59,14 +58,20 @@ view_draw :: proc "contextless" () {
 	page_step(ipc.now_us())
 	whole := c.surface
 	c.surface = draw.clipped(whole, area)
-	marks_make()
-	g_painting = true
-	vectors_begin()
-	page.paint(g_page, c.surface, g_scroll.x, g_scroll.y)
-	ahead := glide_goal().y
-	pictures_ahead(ahead - area.h / 2, ahead + 2 * area.h)
-	g_painting = false
-	vector_room_drop()
+	if is_start() {
+		start_draw(c, area, &wish)
+	} else if entry() == nil { // it is still to come
+		draw.fill(c.surface, area, theme.BG)
+	} else {
+		marks_make()
+		g_painting = true
+		vectors_begin()
+		page.paint(g_page, c.surface, g_scroll.x, g_scroll.y)
+		ahead := glide_goal().y
+		pictures_ahead(ahead - area.h / 2, ahead + 2 * area.h)
+		g_painting = false
+		vector_room_drop()
+	}
 	if most := int(g_page.l.page_height) - area.h; most > 0 {
 		length := max(area.h * area.h / (area.h + most), 24)
 		draw.rounded_rect(c.surface, {area.x + area.w - 7, area.y + (area.h - length) * g_scroll.y / most, 5, length}, 2, 0x9A9A9A)
@@ -76,16 +81,24 @@ view_draw :: proc "contextless" () {
 	}
 	hints_draw(c)
 	c.surface = whole
-	shelf_menu_draw(c, &wish)
 	status_draw(c, area)
 	c.input = input
+	drawer_draw(c, &wish)
+	shelf_menu_draw(c, &wish)
 	suggest_draw(c, &wish)
+	menu_draw(c, &wish)
+	tip_draw(c)
 	app.frame_end(c)
 	g_view_due = false
 	wish_do(wish)
 }
 
-// What a click on the bar asks for, once the picture is done
+// Whether something lies over that place, so that what is below it gets nothing.
+covers :: proc "contextless" (at: [2]int) -> bool {
+	return suggest_covers(at) || menu_covers(at) || drawer_covers(at) || shelf_menu_covers(at)
+}
+
+// What a click asks for, once the picture is done
 Wish :: struct {
 	what:   enum {
 		None,
@@ -97,18 +110,31 @@ Wish :: struct {
 		Close,
 		New,
 		Type,
+		Type_Inside, // in the middle of an empty tab
+		Menu,
+		Drawer, // that one
+		Drawer_Go, // to what that row says
+		Drawer_Behind, // in another tab
+		Drawer_Drop,
+		Drawer_Sure, // to do what cannot be taken back
+		Drawer_Unsure,
+		Drawer_Folder,
+		Bar_Flip,
+		Zoom_In,
+		Zoom_Out,
+		Zoom_Whole,
+		Source,
+		Save,
 		Read,
 		Keep, // or not any more
 		Bookmark, // that number
 		Bookmark_Behind, // in another tab
 		Bookmark_Drop,
-		Bookmarks,
 		Suggestion, // that number
 	},
 	number: int,
 }
 
-@(private = "file")
 wish_do :: proc "contextless" (w: Wish) {
 	switch w.what {
 	case .None:   return
@@ -120,109 +146,34 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .Close:  tab_close(w.number)
 	case .New:
 		if _, ok := tab_new(); ok {
-			bar_type()
+			bar_type(inside = true)
 		}
-	case .Type: bar_type()
+	case .Type:          bar_type()
+	case .Type_Inside:   bar_type(inside = true)
+	case .Menu:          menu_flip()
+	case .Drawer:        drawer_flip(Drawer(w.number))
+	case .Drawer_Go:     drawer_go(w.number, new_tab = false)
+	case .Drawer_Behind: drawer_go(w.number, new_tab = true)
+	case .Drawer_Drop:   drawer_drop(w.number)
+	case .Drawer_Sure:   drawer_sure(all = true)
+	case .Drawer_Unsure: g_drawer.sure = 0
+	case .Drawer_Folder: drawer_folder()
+	case .Bar_Flip:      shelf_flip()
+	case .Zoom_In:       zoom_set(g_zoom + 10)
+	case .Zoom_Out:      zoom_set(g_zoom - 10)
+	case .Zoom_Whole:    zoom_set(100)
+	case .Source:        source_flip()
+	case .Save:          page_save()
 	case .Read: reader_flip()
 	case .Keep: bookmark_flip()
 	case .Bookmark, .Bookmark_Behind: bookmark_go(w.number, new_tab = w.what == .Bookmark_Behind)
 	case .Bookmark_Drop: bookmark_remove(w.number)
 	case .Suggestion: suggest_go(w.number, new_tab = false)
-	case .Bookmarks:
-		g_keys = .Page
-		navigate(g_tab, BOOKMARKS, "")
 	}
 	g_view_due = true
 }
 
-@(private = "file")
-tabs_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
-	draw.fill(c.surface, r, theme.BG)
-	rest := draw.inset(r, theme.GAP_IN / 2)
-	add := draw.split_right(&rest, ui.columns(c, 3))
-	if ui.button(c, add, "+") {
-		wish.what = .New
-	}
-	wide := min(rest.w / g_tab_count, ui.columns(c, 30))
-	for &t, i in g_tabs[:g_tab_count] {
-		at := draw.Rect{rest.x + i * wide, rest.y, wide - 2, rest.h}
-		draw.rounded_rect(c.surface, at, theme.GAP_IN, theme.SELECTED if i == g_tab else theme.SURFACE)
-		close := draw.split_right(&at, ui.columns(c, 3))
-		if ui.button(c, close, "x", color = theme.MUTED_HI) {
-			wish^ = {.Close, i}
-		} else if ui.clicked(c, at) {
-			wish^ = {.Show, i}
-		}
-		inner := draw.Rect{at.x + theme.GAP_IN, at.y, at.w - theme.GAP_IN, at.h}
-		if resource_of(t.pending) != nil {
-			ui.label_next(c, &inner, "* ", theme.ACCENT)
-		}
-		icon_draw(c, &inner, t.icon)
-		ui.label(c, inner, string(t.title[:t.title_count]), theme.FG_HI if i == g_tab else theme.MUTED_HI)
-	}
-}
-
-@(private = "file")
-bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
-	draw.fill(c.surface, r, theme.BG)
-	rest := draw.inset(r, theme.GAP_IN / 2)
-	t := tab()
-	small := ui.columns(c, 3)
-	if ui.button(c, draw.split_left(&rest, small), "<", color = theme.FG if t.at > 0 else theme.MUTED) {
-		wish.what = .Back
-	}
-	if ui.button(c, draw.split_left(&rest, small), ">", color = theme.FG if t.at + 1 < t.count else theme.MUTED) {
-		wish.what = .On
-	}
-	busy := resource_of(t.pending) != nil
-	if ui.button(c, draw.split_left(&rest, small), "x" if busy else "r") {
-		wish.what = .Stop if busy else .Reload
-	}
-	if ui.button(c, draw.split_right(&rest, ui.columns(c, 6)), "Read", on = t.reader) {
-		wish.what = .Read
-	}
-	if star_draw(c, draw.split_right(&rest, small)) {
-		wish.what = .Keep
-	}
-	field := draw.Rect{rest.x + theme.GAP_IN, rest.y, rest.w - 2 * theme.GAP_IN, rest.h}
-	g_field = field
-	typing := g_keys == .Bar
-	draw.rounded_rect(c.surface, field, theme.GAP_IN, theme.ACCENT if typing else theme.BORDER)
-	draw.rounded_rect(c.surface, draw.inset(field, 1), theme.GAP_IN - 1, theme.SURFACE)
-	if ui.clicked(c, field) && !typing {
-		wish.what = .Type
-	}
-	inside := draw.Rect{field.x + theme.PADDING, field.y, field.w - 2 * theme.PADDING, field.h}
-	if typing {
-		typing_draw(c, inside, &g_bar)
-		return
-	}
-	text := address_text(&t.address) if busy else ""
-	if e := entry(); !busy && e != nil {
-		text = address_text(&e.address)
-		if text == START {
-			text = ""
-		} else if text == LOCAL {
-			path: [ipc.PATH_BYTES_MOST + 8]u8
-			ui.label(c, inside, app.folder_path(g_local, path[:]), theme.FG)
-			return
-		}
-	}
-	if text == "" {
-		ui.label(c, inside, "An address, or words to look for", theme.MUTED)
-		return
-	}
-	if !busy {
-		icon_draw(c, &inside, t.icon)
-	}
-	if len(text) > 7 && text[:7] == "http://" { // whoever is on the way can read and change it
-		ui.label_next(c, &inside, "not safe  ", theme.WARN)
-	}
-	ui.label(c, inside, text, theme.FG)
-}
-
 // A line that is being typed, with its caret in sight. All characters that are typed are as wide as each other.
-@(private = "file")
 typing_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, t: ^Typing) {
 	room := max(r.w / c.text.width - 1, 1)
 	text := typing_text(t)
@@ -300,7 +251,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		text = note
 	} else if g_hover.count > 0 {
 		text = address_text(&g_hover)
-	} else if number := shelf_at(c.pointer); number >= 0 {
+	} else if number := max(shelf_at(c.pointer), card_at(c.pointer)); number >= 0 {
 		path: [ipc.PATH_BYTES_MOST + 8]u8
 		text = bookmark_address(&g_bookmarks[number], path[:])
 	} else if t.wrong_count > 0 {
@@ -328,8 +279,14 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	if text == "" {
 		return
 	}
-	r.w = min(ui.text_columns(text) * c.text.width + 2 * theme.PADDING, area.w - SCROLL_BAR)
-	draw.fill(c.surface, r, theme.SURFACE)
-	draw.fill(c.surface, {r.x, r.y - 1, r.w, 1}, theme.BORDER)
-	ui.label(c, {r.x + theme.PADDING, r.y, r.w - 2 * theme.PADDING, r.h}, text, color)
+	// It floats in the corner, and makes way for the pointer.
+	r.h = line + theme.GAP_IN
+	r.w = min(ui.text_columns(text) * c.text.width + 4 * theme.PADDING, area.w - SCROLL_BAR - 2 * theme.GAP_OUT)
+	r.x, r.y = area.x + theme.GAP_OUT, area.y + area.h - r.h - theme.GAP_OUT
+	if draw.contains(draw.inset(r, -theme.GAP_OUT), c.pointer) {
+		r.x = area.x + area.w - r.w - theme.GAP_OUT - SCROLL_BAR
+	}
+	draw.shadow(c.surface, r, r.h / 2, 12, 100, 3)
+	draw.rounded_box(c.surface, r, r.h / 2, 1, theme.SURFACE, theme.LINE)
+	ui.label(c, {r.x + 2 * theme.PADDING, r.y, r.w - 4 * theme.PADDING, r.h}, text, color)
 }

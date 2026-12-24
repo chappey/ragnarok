@@ -2,7 +2,6 @@ package browse
 
 import "lib:draw"
 import "lib:html"
-import "lib:page"
 import "lib:theme"
 import "lib:ui"
 
@@ -12,7 +11,6 @@ are seen in, for as long as the program runs. https://html.spec.whatwg.org/multi
 */
 
 ICON_SIDE :: 16 // our choice
-ICON_LINK :: "about:icon/" // and the number of one. Only a picture on our own pages
 @(private = "file")
 ICONS_MOST :: 64 // our choice
 @(private = "file")
@@ -179,12 +177,21 @@ icon_take :: proc "contextless" (k: Key) {
 	g_view_due = true
 }
 
-// The name of the one that a site has shown, or 0.
-icon_of_site :: proc "contextless" (address: string) -> u64 {
-	number, ok := icon_number(address)
-	return g_icons[number].name if ok else 0
+has_icon :: proc "contextless" (name: u64) -> bool {
+	return icon_named(name) != nil
 }
 
+// The name of the one that a site has shown, or 0.
+icon_of_site :: proc "contextless" (address: string) -> (name: u64) {
+	site := site_hash(address)
+	newest := u64(0)
+	for &i in g_icons {
+		if i.name != 0 && i.site == site && i.stamp > newest {
+			name, newest = i.name, i.stamp
+		}
+	}
+	return
+}
 // Draws the one of a tab at the left of a place, and takes its room off. Nothing if there is none.
 icon_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, name: u64) {
 	icon := icon_named(name)
@@ -206,32 +213,4 @@ icon_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, name: u64) {
 			to^ = draw.blend(to^, from & 0xFF_FFFF, from >> 24)
 		}
 	}
-}
-
-// The number of the one that a site has shown, for our own pages.
-icon_number :: proc "contextless" (address: string) -> (number: int, ok: bool) {
-	site := site_hash(address)
-	newest := u64(0)
-	for &i, at in g_icons {
-		if i.name != 0 && i.site == site && i.stamp > newest {
-			number, ok, newest = at, true, i.stamp
-		}
-	}
-	return
-}
-
-icon_picture :: proc "contextless" (link: string) -> (p: page.Picture, ok: bool) {
-	number := 0
-	for c in transmute([]u8)link[len(ICON_LINK):] {
-		if c < '0' || c > '9' || number >= ICONS_MOST {
-			return
-		}
-		number = number * 10 + int(c - '0')
-	}
-	if number >= ICONS_MOST || g_icons[number].name == 0 {
-		return
-	}
-	p.surface = draw.surface(&g_icons[number].pixels[0], ICON_SIDE, ICON_SIDE, ICON_SIDE)
-	p.whole = ICON_SIDE
-	return p, true
 }

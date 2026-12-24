@@ -1,6 +1,5 @@
 package browse
 
-import "lib:app"
 import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
@@ -361,10 +360,6 @@ link_address :: proc "contextless" (link: html.Id, a: ^Address) -> string {
 		address_set(a, address_text(&entry().address), href)
 		return address_text(a)
 	}
-	if href == LOCAL && g_local != nil && fmt.starts_fold(address_text(&entry().address), "about:") {
-		a.count = len(app.folder_path(g_local, a.bytes[:]))
-		return address_text(a)
-	}
 	if !address_from(a, href) {
 		address_set(a, href)
 	}
@@ -377,21 +372,6 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool) {
 	href, _ := html.attr(&g_page.d, link, "href")
 	if href != "" && href[0] == '#' && !new_tab && resource_of(entry().key) == nil {
 		return
-	}
-	if fmt.starts_fold(address_text(&entry().address), "about:") { // our own pages, which can do more
-		if href == LOCAL && g_local != nil {
-			local_open(new_tab)
-			return
-		}
-		if own_link(href, new_tab) {
-			return
-		}
-		if len(href) > len(REMOVE) && href[:len(REMOVE)] == REMOVE {
-			if number, ok := fmt.parse_u64(href[len(REMOVE):]); ok && number < BOOKMARKS_MOST {
-				bookmark_remove(int(number))
-			}
-			return
-		}
 	}
 	if _, ok := url.parse(target); !ok || !is_web(target) {
 		if address_text(&entry().address) == LOCAL && href != "" && href[0] == '#' {

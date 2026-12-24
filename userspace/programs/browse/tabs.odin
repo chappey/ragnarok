@@ -185,6 +185,13 @@ address_typed :: proc "contextless" (typed: string) {
 		return
 	}
 	a: Address
+	names := [Drawer]string{.Bookmarks = "about:bookmarks", .History = "about:history", .Downloads = "about:downloads", .Keys = "about:keys"}
+	for name, kind in names {
+		if fmt.equal_fold(text, name) {
+			drawer_flip(kind)
+			return
+		}
+	}
 	switch {
 	case is_web(text), fmt.starts_fold(text, "about:"): address_set(&a, text)
 	case text[0] == '?' || ipc.has(text, ' '):
@@ -242,16 +249,6 @@ source_flip :: proc "contextless" () {
 	page_show()
 }
 
-// Shows one of our own pages, or goes back from there.
-own_flip :: proc "contextless" (address: string) {
-	g_keys = .Page
-	if e := entry(); e != nil && address_text(&e.address) == address && tab().at > 0 {
-		history_go(-1)
-	} else {
-		navigate(g_tab, address, "")
-	}
-}
-
 // Sends a tab somewhere. `referer` is the page that it was asked from, or "" for the user. `to`: an entry that is there
 // already, or -1. `unkept`: it does not get into the history.
 navigate :: proc "contextless" (number: int, address, referer: string, post := false, to := -1, unkept := false) {
@@ -267,7 +264,7 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 		return
 	}
 	target := address_text(&a)
-	if fmt.starts_fold(target, "about:") { // only from us, see link_go
+	if fmt.starts_fold(target, "about:") { // only from us or from who types it: address_from takes no such link
 		if to < 0 {
 			if number == g_tab {
 				page_leave()

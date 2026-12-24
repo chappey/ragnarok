@@ -3,7 +3,7 @@ package browse
 import "lib:fmt"
 
 /*
-How well a page fits what is being typed, for the list below the address and the search in about:history. Letters of
+How well a page fits what is being typed, for the list below the address and the search of the drawer. Letters of
 ASCII count without regard to case, and all others byte by byte.
 */
 
@@ -41,6 +41,22 @@ address_plain :: proc "contextless" (address: string) -> string {
 		}
 	}
 	return rest
+}
+
+// Only the host of it, with its port
+address_host :: proc "contextless" (address: string) -> string {
+	plain := address
+	for start in ([2]string{"https://", "http://"}) {
+		if fmt.starts_fold(plain, start) {
+			plain = plain[len(start):]
+		}
+	}
+	for i in 0 ..< len(plain) {
+		if plain[i] == '/' || plain[i] == '?' || plain[i] == '#' {
+			return plain[:i]
+		}
+	}
+	return plain
 }
 
 // 0: a word is not there at all. From 1 to 120: how well all of them fit.

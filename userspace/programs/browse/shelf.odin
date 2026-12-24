@@ -1,20 +1,14 @@
 package browse
 
 import "lib:draw"
-import "lib:svg"
+import "lib:fmt"
 import "lib:theme"
 import "lib:ui"
 
-// The bookmarks in a row below the address, the menu of one, and the star that keeps a page. Services 65.17
+// The bookmarks in a row below the address, and the menu of one. Services 65.17
 
-PILLS_MOST   :: 28 // our choice, like the next ones: SPOTS_MOST of lib:ui has room for these and the tabs
+PILLS_MOST   :: 28 // our choice, like the next one
 PILL_COLUMNS :: 22 // of a title. The rest is left out
-@(private = "file")
-STAR_MOST    :: 64 // pixels
-@(private = "file")
-STAR_EDGES   :: 256
-@(private = "file")
-STAR         :: "M8 1.6l1.95 4.1 4.45.6-3.25 3.1.8 4.45L8 11.7l-3.95 2.15.8-4.45L1.6 6.3l4.45-.6z" // in 16 by 16
 
 g_shelf: draw.Rect // empty if there is none
 @(private = "file")
@@ -25,6 +19,7 @@ g_pill_count: int
 g_menu: struct {
 	is_on:  bool,
 	number: int,
+	place:  draw.Rect, // of the bookmark
 	area:   draw.Rect,
 }
 
@@ -66,16 +61,17 @@ pill_width :: proc "contextless" (c: ^ui.Context, b: ^Bookmark) -> int {
 pill_ground :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> (is_clicked: bool) {
 	is_clicked = ui.button(c, r, "")
 	over := draw.contains(r, c.pointer)
-	draw.rounded_rect(c.surface, r, r.h / 2, theme.LINE)
-	draw.rounded_rect(c.surface, draw.inset(r, 1), r.h / 2 - 1, theme.HOVER if over else theme.SURFACE)
+	draw.fill(c.surface, r, theme.SURFACE)
+	if over {
+		draw.rounded_rect(c.surface, r, r.h / 2, theme.HOVER)
+	}
 	return
 }
 
 // As many whole pills as there is room for, and then one that leads to all.
 shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
-	draw.fill(c.surface, g_shelf, theme.BG)
-	rest := draw.inset(g_shelf, theme.GAP_IN / 2)
-	rest.x, rest.w = rest.x + theme.GAP_IN / 2, max(rest.w - theme.GAP_IN, 0)
+	draw.fill(c.surface, g_shelf, theme.SURFACE)
+	rest := draw.Rect{g_shelf.x + theme.GAP_OUT, g_shelf.y, max(g_shelf.w - 2 * theme.GAP_OUT, 0), g_shelf.h - theme.GAP_IN}
 	g_pill_count = 0
 	if g_bookmark_count == 0 {
 		ui.label(c, rest, "Ctrl+D or the star keeps a page here", theme.MUTED)
@@ -87,7 +83,7 @@ shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 	}
 	if whole - theme.GAP_IN > rest.w || g_bookmark_count > PILLS_MOST {
 		if pill := draw.split_right(&rest, ui.columns(c, 3)); pill_ground(c, pill) {
-			wish.what = .Bookmarks
+			wish^ = {.Drawer, int(Drawer.Bookmarks)}
 		} else {
 			ui.label(c, pill, "»", theme.FG, .Center)
 		}
@@ -109,7 +105,7 @@ shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 		if icon := icon_of_site(address_text(&b.address)); icon != 0 {
 			icon_draw(c, &inside, icon)
 		} else {
-			letter_draw(c, draw.split_left(&inside, ICON_SIDE), address_text(&b.address), pill_title(&b))
+			letter_draw(c, inset_square(draw.split_left(&inside, ICON_SIDE), ICON_SIDE), address_text(&b.address), pill_title(&b))
 			draw.split_left(&inside, theme.GAP_IN)
 		}
 		text, is_cut := title_cut(pill_title(&b))
@@ -121,12 +117,33 @@ shelf_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 	}
 }
 
-// Stands in for the icon of a site that nobody was at since the window opened: asking for it would tell the site.
-@(private = "file")
-letter_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, address, title: string) {
+// Sites that most people have here from the start, and in which colors they know them
+@(private = "file", rodata)
+g_known := [?]struct {
+	host:         string,
+	ground, text: u32,
+} {
+	{"news.ycombinator.com", 0xFF6600, 0xFFFFFF},
+	{"lobste.rs", 0xAC130D, 0xFFFFFF},
+	{"en.wikipedia.org", 0xF8F9FA, 0x202122},
+}
+
+// Stands in, in a square, for the icon of a site that nobody was at since the window opened: asking for it would tell the
+// site.
+letter_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, address, title: string) {
+	if address == LOCAL {
+		draw.rounded_rect(c.surface, place, place.h / 4, theme.BG)
+		mark_draw(c.surface, inset_square(place, place.h * 3 / 4), theme.ACCENT)
+		return
+	}
 	grounds := [?]u32{theme.ACCENT, theme.OK, theme.WARN, theme.ERR, theme.CODE_NUMBER, theme.CODE_CONSTANT}
-	place := draw.Rect{r.x, r.y + (r.h - ICON_SIDE) / 2, ICON_SIDE, ICON_SIDE}
-	draw.rounded_rect(c.surface, place, theme.GAP_IN, grounds[address_hash(address) % len(grounds)])
+	ground, color := grounds[address_hash(address_host(address)) % len(grounds)], theme.ON_ACCENT
+	for known in g_known {
+		if fmt.equal_fold(address_host(address), known.host) {
+			ground, color = known.ground, known.text
+		}
+	}
+	draw.rounded_rect(c.surface, place, place.h / 4, ground)
 	letter: [1]u8 = '?'
 	for l in transmute([]u8)(title if title != "" else address_plain(address)) {
 		if l > ' ' && l <= '~' {
@@ -134,16 +151,16 @@ letter_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, address, title:
 			break
 		}
 	}
-	ui.label(c, place, string(letter[:]), theme.ON_ACCENT, .Center)
+	x := place.x + (place.w - c.text.width) / 2
+	ui.label(c, {x, place.y, c.text.width, place.h}, string(letter[:]), color)
 }
-
 // The icon of a site at the left of a place, or that letter, and takes its room off.
 site_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, address, title: string) {
 	if icon := icon_of_site(address); icon != 0 {
 		icon_draw(c, r, icon)
 		return
 	}
-	letter_draw(c, draw.split_left(r, ICON_SIDE), address, title)
+	letter_draw(c, inset_square(draw.split_left(r, ICON_SIDE), ICON_SIDE), address, title)
 	draw.split_left(r, theme.GAP_IN)
 }
 
@@ -198,13 +215,19 @@ shelf_press :: proc "contextless" (at: [2]int, button: int) -> bool {
 		return true
 	}
 	was := shelf_menu_close()
-	number := shelf_at(at)
+	number := max(shelf_at(at), card_at(at))
 	switch {
-	case number >= 0 && button == 2: g_menu.is_on, g_menu.number = true, number
+	case number >= 0 && button == 2:
+		place := g_pills[number] if draw.contains(g_shelf, at) else card_place(number)
+		g_menu.is_on, g_menu.number, g_menu.place = true, number, place
 	case number >= 0 && button == 3: bookmark_go(number, new_tab = true)
 	case:                            return was && draw.contains(g_view, at) // this click only closes it
 	}
 	return true
+}
+
+shelf_menu_covers :: proc "contextless" (at: [2]int) -> bool {
+	return g_menu.is_on && draw.contains(g_menu.area, at)
 }
 
 // True if there was one.
@@ -214,55 +237,42 @@ shelf_menu_close :: proc "contextless" () -> (was: bool) {
 }
 
 shelf_menu_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
-	if !g_menu.is_on || g_menu.number >= g_pill_count {
+	if !g_menu.is_on || g_menu.number >= g_bookmark_count {
 		g_menu.is_on = false
 		return
 	}
 	Choice :: struct {
 		text: string,
-		what: type_of(wish.what),
+		sign: Sign,
+		wish: Wish,
 	}
-	choices := [3]Choice{{"Open in a new tab", .Bookmark_Behind}, {"Remove", .Bookmark_Drop}, {"All bookmarks", .Bookmarks}}
-	line := ui.line_height(c) + theme.GAP_IN
-	pill := g_pills[g_menu.number]
-	width := ui.columns(c, 20) + 2 * theme.PADDING
-	g_menu.area = {clamp(pill.x, 0, max(g_view.x + g_view.w - width, 0)), pill.y + pill.h + theme.GAP_IN, width, 3 * line + 2 * theme.PADDING}
-	area := ui.panel(c, g_menu.area, theme.SURFACE, theme.LINE)
+	choices := [3]Choice {
+		{"Open in a new tab", .Plus, {.Bookmark_Behind, g_menu.number}},
+		{"All bookmarks", .Ribbon, {.Drawer, int(Drawer.Bookmarks)}},
+		{"Remove", .Trash, {.Bookmark_Drop, g_menu.number}},
+	}
+	line, size := ui.line_height(c) + 2 * theme.GAP_IN, sign_size(c)
+	width := ui.columns(c, 18) + size + 7 * theme.GAP_IN
+	x, y := clamp(g_menu.place.x, 0, max(g_view.x + g_view.w - width, 0)), g_menu.place.y + g_menu.place.h + theme.GAP_IN
+	g_menu.area = {x, y, width, len(choices) * line + 2 * theme.GAP_IN}
+	if y + g_menu.area.h > g_view.y + g_view.h {
+		g_menu.area.y = max(g_menu.place.y - theme.GAP_IN - g_menu.area.h, 0)
+	}
+	float_draw(c, g_menu.area)
+	area := draw.inset(g_menu.area, theme.GAP_IN)
 	for choice in choices {
 		r := draw.split_top(&area, line)
-		if ui.button(c, r, "") {
-			wish^ = {choice.what, g_menu.number}
+		if draw.contains(r, c.pointer) {
+			draw.rounded_rect(c.surface, r, theme.RADIUS - 2, theme.HOVER)
+		}
+		if ui.clicked(c, r) {
+			wish^ = choice.wish
 			g_menu.is_on = false
 		}
-		ui.label(c, {r.x + theme.PADDING, r.y, r.w - theme.PADDING, r.h}, choice.text, theme.ERR if choice.what == .Bookmark_Drop else theme.FG)
+		color := theme.ERR if choice.wish.what == .Bookmark_Drop else theme.FG
+		draw.split_left(&r, theme.PADDING)
+		sign_draw(c.surface, draw.split_left(&r, size), choice.sign, size, color)
+		draw.split_left(&r, theme.PADDING)
+		ui.label(c, r, choice.text, color)
 	}
-}
-
-// -- The star --
-
-// Full if the page is a bookmark.
-star_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> (is_clicked: bool) {
-	is_clicked = ui.button(c, r, "")
-	@(static) raster: draw.Raster
-	@(static) memory: [STAR_EDGES * 84 + STAR_MOST * 16 + 1024]u8
-	if raster.edges == nil && !draw.raster_open(&raster, memory[:], STAR_MOST, STAR_MOST, STAR_EDGES) {
-		return
-	}
-	e := entry()
-	_, is_kept := bookmark_find(address_text(&e.address) if e != nil else "")
-	ops: [32]draw.Path_Op
-	points: [64][2]f64
-	path := draw.path_open(ops[:], points[:])
-	svg.path_read(&path, STAR)
-	size := clamp(int(c.text.size) * 6 / 5, 16, STAR_MOST - 2)
-	x, y := r.x + (r.w - size) / 2, r.y + (r.h - size) / 2
-	place := draw.mat2d_concat(draw.mat2d_scale(f64(size) / 16, f64(size) / 16), draw.mat2d_translate(f64(x), f64(y)))
-	clip := draw.clip_open(draw.intersect(c.surface.clip, {x - 1, y - 1, size + 2, size + 2}), nil)
-	paint := draw.Paint{color = theme.WARN if is_kept else theme.MUTED_HI, alpha = 255, blend = .Light}
-	if is_kept {
-		draw.path_fill(&raster, c.surface, &clip, &path, place, .Non_Zero, &paint)
-	}
-	pen := draw.Stroke{width = 1.25, least = 1, cap = .Round, join = .Round}
-	draw.path_stroke(&raster, c.surface, &clip, &path, place, &pen, &paint)
-	return
 }

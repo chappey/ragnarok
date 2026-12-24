@@ -280,11 +280,6 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 		p.surface, ok = inline_picture(ask)
 		return
 	}
-	if ask.node != 0 && resource_of(entry().key if entry() != nil else {}) == nil {
-		if source, _ := html.attr(&g_page.d, ask.node, "src"); len(source) > len(ICON_LINK) && source[:len(ICON_LINK)] == ICON_LINK {
-			return icon_picture(source)
-		}
-	}
 	k := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
 	if r == nil || r.whole.x == 0 {

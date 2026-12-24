@@ -65,12 +65,13 @@ g_loss_count: int // of all since the window opened: they go around
 g_history_file: ^ipc.Files // nil: the history ends with the window
 @(private = "file")
 g_history_us, g_history_since_us: u64 // when it is due to be written, and since when there is something to write
+g_saves_news: enum { // what became of the last file, until somebody looks
+	None,
+	Saved,
+	Lost,
+}
 @(private = "file")
-g_downloads_seen: int // of the file that is being saved, as about:downloads shows it
-@(private = "file")
-g_downloads_us: u64 // when that is looked at again
-@(private = "file")
-g_downloads_new: bool // a file has come to its end
+g_saving_us: u64 // when it is looked at again how far a file is
 
 // The one file that is being saved
 g_saving: struct {
@@ -161,10 +162,7 @@ g_first_bookmarks := [4][2]string {
 
 @(private = "file")
 bookmarks_load :: proc "contextless" () {
-	if g_bookmarks_file == nil {
-		return
-	}
-	is_empty := false // because the user has removed all
+	is_empty := false // because the user has removed all. A file that says nothing, or none at all, does not mean that
 	defer if g_bookmark_count == 0 && !is_empty {
 		for first in g_first_bookmarks {
 			b := &g_bookmarks[g_bookmark_count]
@@ -200,6 +198,11 @@ bookmarks_load :: proc "contextless" () {
 			}
 		}
 	}
+}
+
+// Whether they are still there after this window.
+bookmarks_last :: proc "contextless" () -> bool {
+	return g_bookmarks_file != nil
 }
 
 bookmark_flip :: proc "contextless" () {
@@ -241,7 +244,11 @@ bookmark_find :: proc "contextless" (address: string) -> (number: int, ok: bool)
 }
 
 bookmark_remove :: proc "contextless" (number: int) {
-	if number < 0 || number >= g_bookmark_count || g_bookmarks_file == nil {
+	if number < 0 || number >= g_bookmark_count {
+		return
+	}
+	if g_bookmarks_file == nil {
+		note_set("Bookmarks need browse to be opened with Super+R")
 		return
 	}
 	for at in number ..< g_bookmark_count - 1 {
@@ -249,9 +256,6 @@ bookmark_remove :: proc "contextless" (number: int) {
 	}
 	g_bookmark_count -= 1
 	bookmarks_save("Bookmark removed")
-	if e := entry(); e != nil && fmt.starts_fold(address_text(&e.address), "about:") { // it may list them
-		page_show()
-	}
 }
 
 // How a bookmark is called in the file.
@@ -524,26 +528,17 @@ saves_list :: proc "contextless" () -> (more: bool, error: ipc.Fs_Error) {
 	return
 }
 
-// Shows how far a file is, now and then, if somebody looks.
+// Shows how far a file is, now and then.
 downloads_step :: proc "contextless" (now: u64) {
 	if due := downloads_due(); due != 0 && now >= due {
-		g_downloads_us = now + 1_000_000
-		if g_downloads_seen != g_saving.count || g_downloads_new {
-			g_downloads_seen = g_saving.count
-			scroll_keep()
-			page_show()
-		}
+		g_saving_us = now + 500_000 // our choice
+		g_view_due = true
 	}
-	g_downloads_new = false
 }
 
 downloads_due :: proc "contextless" () -> u64 {
-	if e := entry(); e == nil || address_text(&e.address) != DOWNLOADS {
-		return 0
-	}
-	return 1 if g_downloads_new else max(g_downloads_us, 1) if g_saving.is_on else 0
+	return max(g_saving_us, 1) if g_saving.is_on && g_keys == .Drawer && g_drawer.kind == .Downloads else 0
 }
-
 save_cancel :: proc "contextless" () {
 	for &c in g_connections[:g_connection_count] {
 		if c.busy && !c.leaving && c.saves {
@@ -592,13 +587,15 @@ save_end :: proc "contextless" (why: string) {
 		return
 	}
 	s.is_on = false
-	g_downloads_new = true
+	g_drawer.is_old, g_view_due = true, true
+	is_seen := g_keys == .Drawer && g_drawer.kind == .Downloads
 	wrong := why
 	if why != "" {
 		ipc.save_forget(&s.save)
 	} else {
 		wrong = ipc.fs_error_text(ipc.save_keep(&s.save))
 	}
+	g_saves_news = .None if is_seen else .Lost if wrong != "" else .Saved
 	if wrong != "" {
 		loss := &g_losses[g_loss_count % LOSSES_MOST]
 		loss.name_count, loss.why_count = copy(loss.name[:], saving_name()), copy(loss.why[:], wrong)

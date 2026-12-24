@@ -2,7 +2,6 @@ package browse
 
 import "base:intrinsics"
 import "lib:css"
-import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
@@ -591,13 +590,6 @@ form_send :: proc "contextless" (form, by: html.Id) {
 		return
 	}
 	address: Address
-	if e := entry(); action == HISTORY && e != nil && fmt.starts_fold(address_text(&e.address), "about:") { // our own search
-		address_set(&address, HISTORY, "?")
-		count, _ := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:])
-		address.count += count
-		navigate(g_tab, address_text(&address), "")
-		return
-	}
 	base := address_text(&g_base) if action != "" else page_address()
 	text, ok := url.resolve(address.bytes[:], base, action)
 	address.count = len(without_fragment(text))

@@ -25,6 +25,8 @@ Keys :: enum u8 {
 	Page, // or a control in it
 	Bar,
 	Find,
+	Menu,
+	Drawer,
 }
 
 g_keys: Keys
@@ -91,7 +93,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if entry() == nil && resource_of(tab().pending) == nil {
 		navigate(g_tab, START, "")
-		bar_type()
+		bar_type(inside = true)
 	} else if entry() == nil {
 		blank_show()
 	}
@@ -175,9 +177,10 @@ note_text :: proc "contextless" () -> string {
 
 // -- What the user does --
 
-bar_type :: proc "contextless" () {
+// inside: in the middle of the empty tab
+bar_type :: proc "contextless" (inside := false) {
 	focus_set(0)
-	g_keys = .Bar
+	g_keys, g_bar_inside = .Bar, inside && is_start()
 	text := ""
 	if e := entry(); e != nil && is_web(address_text(&e.address)) {
 		text = address_text(&e.address)
@@ -205,7 +208,6 @@ reader_flip :: proc "contextless" () {
 	page_now(.Looks)
 }
 
-@(private = "file")
 zoom_set :: proc "contextless" (percent: int) {
 	g_zoom = clamp(percent, ZOOM_LEAST, ZOOM_MOST)
 	site: [SITE_BYTES]u8
@@ -242,15 +244,24 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	#partial switch event.kind {
 	case .Paste: paste(string(ipc.clip_pasted()))
 	case .Button:
-		is_covered := suggest_covers(at)
+		is_covered := covers(at)
 		in_page := draw.contains(g_view, at) && !is_covered
+		if event.down && !is_covered && (g_keys == .Menu || g_keys == .Drawer && in_page) { // this click only closes it
+			g_keys, g_view_due = .Page, true
+			return
+		}
 		if event.down {
 			hints_end()
 		}
-		if event.down && !is_covered && shelf_press(at, int(event.code)) {
+		if event.down && (!is_covered || shelf_menu_covers(at)) && shelf_press(at, int(event.code)) {
 			g_view_due = true
 		} else if is_covered && event.down && event.code == 3 {
-			suggest_go(suggest_at(at), new_tab = true)
+			if g_keys == .Drawer {
+				drawer_press(at)
+			} else {
+				suggest_go(suggest_at(at), new_tab = true)
+			}
+			g_view_due = true
 		} else if event.code == 1 && !(g_choosing != 0 && event.down && draw.contains(g_options_area, at)) {
 			if event.down {
 				g_press = {}
@@ -272,6 +283,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		}
 		return
 	case .Motion:
+		if is_ours(at) || is_ours(g_ui.pointer) {
+			g_view_due = true
+		}
 		if g_press.is_on {
 			press_move(at)
 		} else {
@@ -279,10 +293,10 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		}
 	case .Blur: hover_look(-1)
 	case .Wheel:
-		if suggest_covers(g_ui.pointer) {
+		if covers(g_ui.pointer) && !drawer_covers(g_ui.pointer) {
 			return
 		}
-		if g_choosing == 0 && draw.contains(g_view, g_ui.pointer) {
+		if g_choosing == 0 && draw.contains(g_view, g_ui.pointer) && !covers(g_ui.pointer) {
 			if app.control_held() {
 				zoom_set(g_zoom + 10 * int(event.y))
 			} else if app.shift_held() {
@@ -302,9 +316,16 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	}
 }
 
+// Whether what is there is not the page, so that every move of the pointer can change how it looks.
+@(private = "file")
+is_ours :: proc "contextless" (at: [2]int) -> bool {
+	return at.y < g_view.y || is_start() || covers(at)
+}
+
 @(private = "file")
 paste :: proc "contextless" (text: string) {
 	switch {
+	case g_keys == .Drawer: drawer_paste(text)
 	case g_keys == .Bar:
 		typing_add(&g_bar, text, false)
 		suggest_make()
@@ -341,7 +362,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	case keys.CONTROL | 't':
 		if _, ok := tab_new(); ok {
-			bar_type()
+			bar_type(inside = true)
 		}
 		return
 	case keys.CONTROL | 'w':
@@ -362,13 +383,13 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 			shelf_flip()
 			return
 		}
-		own_flip(BOOKMARKS)
+		drawer_flip(.Bookmarks)
 		return
 	case keys.CONTROL | 'h':
-		own_flip(HISTORY)
+		drawer_flip(.History)
 		return
 	case keys.CONTROL | 'j':
-		own_flip(DOWNLOADS)
+		drawer_flip(.Downloads)
 		return
 	case keys.CONTROL | 's':
 		page_save()
@@ -378,6 +399,12 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	}
 	switch g_keys {
+	case .Menu:
+		menu_key(key)
+		return
+	case .Drawer:
+		drawer_key(key)
+		return
 	case .Bar:
 		if suggest_key(key) {
 			return
@@ -518,7 +545,7 @@ on_page :: proc "contextless" (at: [2]int) -> (x, y: f32) {
 
 // What is drawn there in the page, or 0.
 node_at :: proc "contextless" (at: [2]int) -> html.Id {
-	if !draw.contains(g_view, at) || suggest_covers(at) || g_choosing != 0 && draw.contains(g_options_area, at) {
+	if !draw.contains(g_view, at) || covers(at) || g_choosing != 0 && draw.contains(g_options_area, at) {
 		return 0
 	}
 	x, y := on_page(at)
