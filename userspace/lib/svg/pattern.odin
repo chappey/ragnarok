@@ -76,6 +76,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 			}
 			content = one.at if inside.kind == .Open else content
 		}
+		charge(r, scanner.at - one.at) // for each shape that is filled with it
 		one = id_find(d, link_of(t.attributes))
 	}
 	if count == 0 || r.inner == nil {

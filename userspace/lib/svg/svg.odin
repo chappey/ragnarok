@@ -354,6 +354,12 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 	for {
 		first := s.at
 		t := xml.token_next(&s) or_break
+		if uses > 0 || used != nil { // the same can be asked for again and again, also as a pattern
+			charge(r, USE_WORK + s.at - first)
+			if r.work <= 0 {
+				return
+			}
+		}
 		switch t.kind {
 		case .Text:
 			if level > base && level <= LEVELS_MOST && r.states[level - 1].in_text {
@@ -367,9 +373,6 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 			}
 			continue
 		case .Open:
-		}
-		if uses > 0 { // the same can be asked for again and again
-			charge(r, USE_WORK + len(t.attributes))
 		}
 		if level >= LEVELS_MOST {
 			r.is_cut = true
@@ -554,6 +557,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	if root.name != "clipPath" && !is_mask {
 		return
 	}
+	charge(r, scanner.at - one.at) // for each element that is cut by it, like all below
 	shapes := 0
 	m := draw.MAT2D_ONE
 	if text, ok := xml.attribute(root.attributes, "transform"); ok {
@@ -571,8 +575,9 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	rule := draw.Rule.Non_Zero
 	level := 0 if root.is_empty else 1
 	for level > 0 {
+		first_byte := scanner.at
 		t := xml.token_next(&scanner) or_break
-		charge(r, USE_WORK)
+		charge(r, USE_WORK + scanner.at - first_byte)
 		#partial switch t.kind {
 		case .Close: level -= 1
 		case .Open:
@@ -589,6 +594,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 					at := xml.Scanner{text = r.d.text, at = other.at}
 					own = draw.mat2d_concat(draw.mat2d_translate(length_of(r, t.attributes, "x", .Across), length_of(r, t.attributes, "y", .Down)), own)
 					if target, ok := xml.token_next(&at); ok {
+						charge(r, at.at - other.at)
 						if text, has := xml.attribute(target.attributes, "transform"); has {
 							own = draw.mat2d_concat(transform_read(text), own)
 						}
@@ -638,9 +644,10 @@ looks_read :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token) {
 		}
 	}
 	if r.d.rule_count > 0 {
-		charge(r, r.d.rule_count * 8)
+		charge(r, r.d.rule_count * (8 + len(class)))
 		for &rule in r.d.rules[:r.d.rule_count] {
-			if rule_fits(&rule, t.name, name, class) {
+			if r.work > 0 && rule_fits(&rule, t.name, name, class) {
+				charge(r, len(rule.list))
 				list_set(r, s, rule.list, &opacity)
 			}
 		}
