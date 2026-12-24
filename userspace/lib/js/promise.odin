@@ -327,8 +327,12 @@ several_put :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: boo
 		return UNDEFINED, true
 	}
 	shared := (^Array)(as_object(f.data[0]))
-	(^Array)(as_object(shared.items[1])).items[as_int(f.data[1]) &~ REJECTED] = v
+	index := u32(as_int(f.data[1]) &~ REJECTED)
 	f.data[1] = UNDEFINED
+	// A `then` of a script can call both functions of an item, and have the list before the last one is through.
+	if values := (^Array)(as_object(shared.items[1])); index < values.count {
+		values.items[index] = v
+	}
 	return UNDEFINED, several_count(vm, shared)
 }
 

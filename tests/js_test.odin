@@ -784,6 +784,14 @@ js_promise_many :: proc(t: ^testing.T) {
 // -- What a page has besides --
 
 @(test)
+js_promise_then_of_a_script :: proc(t: ^testing.T) { // It can call both functions of an item, one of them late.
+	later(t, `
+		var keep, p = Promise.resolve(1);
+		p.then = (a, b) => { a(1); keep = b };
+		Promise.allSettled([p, 2]).then(r => { log.push(r.length); r.length = 0; keep(5); log.push(r.length) })`, "2,0")
+}
+
+@(test)
 js_uri :: proc(t: ^testing.T) { // 18.2.6
 	is(t, "[encodeURIComponent('a b&\u00fc\U0001F600'), encodeURI('http://a/?b=c d#e'), decodeURIComponent('%C3%BC%20'), decodeURI('%23%41')].join()", "a%20b%26%C3%BC%F0%9F%98%80,http://a/?b=c%20d#e,\u00fc ,%23A")
 	is(t, "escape('a \u00fc\u0100') + unescape('%u0041%41%zz')", "a%20%FC%u0100AA%zz") // B.2.1
