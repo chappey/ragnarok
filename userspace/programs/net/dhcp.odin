@@ -148,6 +148,9 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		   ~mask & (~mask + 1) != 0 { // the mask has a hole
 			return
 		}
+		if mask == 0 { // it does not say, so only we are near, and all else is behind the router
+			lease.mask = 255
+		}
 		address_set(lease)
 		d.server = offer.server
 		d.state = .Bound
