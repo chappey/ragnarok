@@ -408,7 +408,10 @@ flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
 			#partial switch link.service {
-			case .Net:   held += {.Net, .Tcp} if link.raw else {.Net}
+			case .Net:
+				if link.writable { // or else it only sees the state of the network
+					held += {.Net, .Tcp} if link.raw else {.Net}
+				}
 			case .Audio: held += {.Audio}
 			}
 		}
