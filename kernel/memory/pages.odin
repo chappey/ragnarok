@@ -81,7 +81,7 @@ pages_alloc :: proc "contextless" (count: u64) -> (start: Phys_Addr) {
 		}
 		pages_take(start, count)
 	}
-	intrinsics.mem_zero(rawptr(uintptr(start)), int(count * PAGE_SIZE))
+	arch.zero(u64(start), count * PAGE_SIZE)
 	return start
 }
 
@@ -109,7 +109,7 @@ pages_gather :: proc "contextless" (into: []Phys_Addr) -> bool {
 		}
 	}
 	for page in into {
-		intrinsics.mem_zero(rawptr(uintptr(page)), PAGE_SIZE)
+		arch.zero(u64(page), PAGE_SIZE)
 	}
 	return true
 }

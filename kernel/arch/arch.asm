@@ -124,6 +124,18 @@ arch_invlpg:
     invlpg [rcx]
     ret
 
+; Zeroes rdx bytes at rcx, a multiple of 8, 8 at a time, which processors turn into whole cache lines
+global arch_zero
+arch_zero:
+    push rdi
+    mov rdi, rcx
+    mov rcx, rdx
+    shr rcx, 3
+    xor eax, eax
+    rep stosq
+    pop rdi
+    ret
+
 global arch_wbinvd
 arch_wbinvd:
     wbinvd

@@ -31,6 +31,7 @@ foreign {
 	wrmsr             :: proc "c" (msr: u32, value: u64) ---
 	invlpg            :: proc "c" (address: u64) ---
 	wbinvd            :: proc "c" () ---
+	zero              :: proc "c" (start, bytes: u64) ---
 	cpuid             :: proc "c" (leaf, subleaf: u32, out: ^[4]u32) ---
 	stack_switch      :: proc "c" (top: u64, entry: proc "c" () -> !) -> ! ---
 	stack_exchange    :: proc "c" (save: ^u64, stack: u64) ---
