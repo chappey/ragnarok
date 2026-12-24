@@ -126,6 +126,15 @@ g_tips := [?]Tips {
 		5 = {"Tab", "finish the word"},
 		6 = {"Ctrl+C", "stop it"},
 	}},
+	{"scene", {
+		0 = {"1 2 3", "a monument, materials, or many tori"},
+		1 = {"drag", "turn it. The right button moves it"},
+		2 = {"Shift+w a s d", "fly there, with q and e down and up"},
+		3 = {"w, m", "the wires, or another kind of light"},
+		4 = {"s, c, x", "shadows, backs, or half of the pixels"},
+		5 = {"Space, r", "stand still, or look from the front again"},
+		6 = {"h", "hide the numbers"},
+	}},
 	{"view", {
 		0 = {"n, p", "the next picture, or the one before"},
 		1 = {"Space", "a slideshow"},

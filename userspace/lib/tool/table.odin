@@ -845,6 +845,15 @@ apps := [?]App {
 		overlay  = true, // it needs what only the window manager can ask for
 	},
 	{
+		name     = "scene",
+		about    = "show 3D models and scenes of its own",
+		category = .Media,
+		args     = {{"path", .Path, .Optional, false}, {"folder", .Folder, .Optional, false}},
+		alone    = true,
+		reads    = true,
+		direct   = true,
+	},
+	{
 		name     = "view",
 		about    = "show a PNG or JPEG picture, or all in a folder",
 		category = .Media,
