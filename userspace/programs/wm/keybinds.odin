@@ -27,6 +27,8 @@ KEY_TAB           :: 0x2B
 KEY_BRACKET_LEFT  :: 0x2F
 KEY_BRACKET_RIGHT :: 0x30
 KEY_GRAVE         :: 0x35
+KEY_F5            :: 0x3E
+KEY_F6            :: 0x3F
 KEY_COMMA         :: 0x36
 KEY_PERIOD        :: 0x37
 KEY_SLASH         :: 0x38
@@ -225,6 +227,13 @@ keys_repeat :: proc "contextless" (now: u64) {
 
 // Does what a key with Super stands for.
 handle_keybind :: proc "contextless" (key: u8) {
+	if key == KEY_F5 || key == KEY_F6 { // which leaves menus and all else as they are
+		brightness_step(-1 if key == KEY_F5 else 1)
+		if g_repeat_us == 0 || g_repeat_key != key {
+			g_repeat_key, g_repeat_us = key, ipc.now_us() + 400_000 // our choice
+		}
+		return
+	}
 	shift, control := g_typing.modifiers & SHIFT != 0, g_typing.modifiers & CONTROL != 0
 	w := focused()
 	menu, snip := g_menu, g_snip

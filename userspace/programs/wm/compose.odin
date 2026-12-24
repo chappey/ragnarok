@@ -34,7 +34,7 @@ compose_part :: proc "contextless" (r: Rect) {
 	if draw.is_empty(r) {
 		return
 	}
-	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && g_carry.from == 0 && g_drag.snap == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
+	if g_overlay < 0 && g_menu == .None && g_snip == .Off && !toasts_cover(r) && !tip_covers(r) && !brightness_covers(r) && g_carry.from == 0 && g_drag.snap == .None && g_workspace_under == g_workspace && !g_known.direct && !g_known.red_first {
 		if compose_window(r) {
 			return
 		}
@@ -53,6 +53,7 @@ compose_rows :: proc "contextless" (r: Rect) {
 		if g_known.direct {
 			pointer_draw(row)
 		}
+		brightness_dim(line)
 		if g_known.red_first {
 			for &pixel in line {
 				pixel = pixel & 0x00FF00 | pixel >> 16 | (pixel & 0xFF) << 16
@@ -88,8 +89,15 @@ compose_window :: proc "contextless" (r: Rect) -> bool {
 		end := clamp(wr.y + wr.h - round, first, r.y + r.h)
 		compose_rows({r.x, r.y, r.w, first - r.y})
 		compose_rows({r.x, end, r.w, r.y + r.h - end})
+		line := g_line[r.x:][:r.w]
 		for y in first ..< end {
-			sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], src[(y - wr.y) * width + r.x - wr.x:], r.w)
+			from := src[(y - wr.y) * width + r.x - wr.x:]
+			if g_brightness.percent < 100 {
+				sys.pixels_copy(raw_data(line), from, r.w)
+				brightness_dim(line)
+				from = raw_data(line)
+			}
+			sys.pixels_copy(g_pixels[y * int(g_known.pitch) + r.x:], from, r.w)
 		}
 		return true
 	}
@@ -129,6 +137,7 @@ screen_draw :: proc "contextless" (to: draw.Surface) {
 	}
 	toasts_draw(to)
 	carry_draw(to)
+	brightness_draw(to)
 }
 
 tiles_draw :: proc "contextless" (to: draw.Surface, workspace: int) {

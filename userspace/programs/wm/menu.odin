@@ -64,6 +64,7 @@ g_keybinds := [?]string{
 	"Super+Shift+V          clipboard",
 	"Super+N                notices (Shift: do not disturb)",
 	"Super+I                wireless networks, or the network",
+	"Super+F5 F6            make the screen darker, or brighter",
 	"Super+Alt+L            lock the screen",
 	"Super+Escape           lock, restart or switch off",
 	"Super+/                this list",

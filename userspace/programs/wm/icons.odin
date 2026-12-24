@@ -29,6 +29,8 @@ Icon :: enum {
 	Right,
 	Battery,
 	Bolt,
+	Sun,
+	Rays,
 }
 
 // As the attribute `d` of a path. https://www.w3.org/TR/SVG2/paths.html#PathData
@@ -56,6 +58,8 @@ g_shapes := [Icon]string {
 	.Right      = "M6 3.5l4.5 4.5l-4.5 4.5",
 	.Battery    = "M2.5 4.5h9.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z M15 7v2",
 	.Bolt       = "M8 5.2l-3.2 3.3h2l-.8 2.4l3.4-3.4h-2.1z",
+	.Sun        = "M11 8a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
+	.Rays       = "M8 1v1.6 M8 13.4v1.6 M1 8h1.6 M13.4 8h1.6 M3.1 3.1l1.1 1.1 M11.8 11.8l1.1 1.1 M12.9 3.1l-1.1 1.1 M4.2 11.8l-1.1 1.1",
 }
 
 ICON_MOST  :: 96 // pixels: the bar is no higher

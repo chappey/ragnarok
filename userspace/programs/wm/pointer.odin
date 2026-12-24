@@ -150,11 +150,17 @@ pointer_give :: proc "contextless" (anew: bool) {
 			x, y := i % SIZE + cut.x, i / SIZE + cut.y
 			pixel = g_image.pixels[y * SIZE + x] if x < SIZE && y < SIZE else 0
 		}
+		brightness_dim(d.pointer_image.pixels[:])
 		intrinsics.volatile_store(&d.pointer_hidden, b32(g_pointer_hidden))
 		intrinsics.atomic_add(&d.pointer_shapes, 1)
 	}
 	intrinsics.atomic_store((^u32)(&d.pointer), transmute(u32)[2]u16{u16(r.x + cut.x), u16(r.y + cut.y)})
 	sys.event_raise(g_display_peer)
+}
+
+// For another brightness: the card draws it as it is.
+pointer_dim :: proc "contextless" () {
+	pointer_give(anew = true)
 }
 
 // For another size of the screen.

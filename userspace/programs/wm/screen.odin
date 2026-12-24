@@ -39,6 +39,7 @@ screen_follow :: proc "contextless" () {
 	bar_fit()
 	menu_fit()
 	toasts_fit()
+	brightness_fit()
 	snip_end()
 	arrange()
 	lock_fit()

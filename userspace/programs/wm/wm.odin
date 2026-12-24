@@ -92,6 +92,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		g_toast_next_us = toasts_look(now)
 		wifi_look(now)
 		mixer_look(now)
+		brightness_look(now)
 		month_look()
 		lock_look(now)
 		pointer_look()
@@ -120,6 +121,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_menu == .Wifi {
 			until = min(until, g_air.next_us)
+		}
+		if g_brightness.until_us != 0 {
+			until = min(until, g_brightness.until_us)
 		}
 		if g_menu == .Sound {
 			until = min(until, now + MIXER_LOOK_US)
