@@ -237,10 +237,11 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		place.y += b.y
 		return place.frame, true
 	}
-	if s.opacity < 0.05 {
+	position := s.word[.Position]
+	is_cut := s.word[.Clip_Path] == .Hidden || s.word[.Clip] == .Hidden && (position == .Absolute || position == .Fixed)
+	if s.opacity < 0.05 || is_cut {
 		return
 	}
-	position := s.word[.Position]
 	is_moved := css.moves(l.c, s)
 	if !now && sh.count < len(sh.later) && b.kind != .Cell && b.kind != .Row {
 		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)

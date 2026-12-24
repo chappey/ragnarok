@@ -43,7 +43,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Display: return .Inline
 	case .Position: return .Static
 	case .Float, .Clear, .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style, .Text_Transform: return .None
-	case .Overflow_X, .Overflow_Y, .Visibility: return .Visible
+	case .Overflow_X, .Overflow_Y, .Visibility, .Clip, .Clip_Path: return .Visible
 	case .Box_Sizing: return .Content_Box
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
@@ -68,6 +68,13 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 styles_make :: proc "contextless" (c: ^Sheets) {
 	d := c.d
 	layers_rank(c)
+	c.all_steps = 0
+	// What the elements add to the sheets, of which there may be some from the last time
+	if c.is_made {
+		c.used, c.decl_count = c.sheets_used, c.sheets_decls
+	}
+	c.is_made, c.sheets_used, c.sheets_decls = true, c.used, c.decl_count
+	c.scope_count, c.custom_count = 1, 0
 	c.styles[0] = INITIAL()
 	c.styles[0].size *= c.zoom
 	c.style_count = 1

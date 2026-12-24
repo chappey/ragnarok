@@ -139,9 +139,21 @@ rune_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
 	return
 }
 
+// A size of 0 is how some pages keep a text for those who hear it.
+@(private)
+is_hidden :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+	return s.size < 0.5
+}
+
 // How wide a text is, in 1/64 of a pixel
 @(private)
 text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum: int) {
+	if is_hidden(s) {
+		return
+	}
+	if s.family == .Icons {
+		return int(s.size * 64) if text != "" && text[0] > ' ' else 0
+	}
 	f := face_of(t, s)
 	more := strong_more(f, s)
 	for at := 0; at < len(text); {
@@ -201,6 +213,9 @@ glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
 // Draws a text whose pen begins at `x`, in 1/64 of a pixel, on the baseline `y`.
 @(private)
 text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y: int, text: string, color: u32) {
+	if is_hidden(s) || s.family == .Icons {
+		return
+	}
 	f := face_of(t, s)
 	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
 	more := strong_more(f, s) + int(s.length[.Letter_Spacing].px * 64)

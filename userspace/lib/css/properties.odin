@@ -78,6 +78,8 @@ KNOWN := [?]Known {
 	{"box-sizing", Property(P_WORDS + int(Words.Box_Sizing)), .None},
 	{"caption-side", Property(P_WORDS + int(Words.Caption_Side)), .None},
 	{"clear", Property(P_WORDS + int(Words.Clear)), .None},
+	{"clip", Property(P_WORDS + int(Words.Clip)), .None},
+	{"clip-path", Property(P_WORDS + int(Words.Clip_Path)), .None},
 	{"color", Property(P_COLORS + int(Colors.Color)), .None},
 	{"column-gap", Property(Lengths.Column_Gap), .None},
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
@@ -282,6 +284,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		case .Baseline, .Sub, .Super, .Top, .Text_Top, .Middle, .Bottom, .Text_Bottom: return true
 		}
 	case .Background_Repeat: return w == .Repeat || w == .Repeat_X || w == .Repeat_Y || w == .No_Repeat || w == .Space || w == .Round
+	case .Clip, .Clip_Path: return false // clip_read
 	case .Visibility: return w == .Visible || w == .Hidden || w == .Collapse
 	case .Font_Style: return w == .Normal || w == .Italic || w == .Oblique
 	case .Text_Align: return w == .Left || w == .Right || w == .Center || w == .Justify || w == .Start || w == .End

@@ -549,6 +549,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if ground_is(property, short) {
 		return ground_read(c, property, short, from, to)
 	}
+	if short == .None && (property == of_word(.Clip) || property == of_word(.Clip_Path)) {
+		return clip_read(c, property, string(c.bytes[from:to]))
+	}
 	pieces: [PIECES_MOST]Piece
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
@@ -571,6 +574,57 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return background_read(c, pieces[:count], span(from, to))
 	}
 	return shorthand_read(c, short, pieces[:count])
+}
+
+/*
+How pages keep a text only for those who hear it, until it has the keyboard. Shapes that leave something are not known.
+https://www.w3.org/TR/css-masking-1/#funcdef-clip-rect and https://www.w3.org/TR/css-shapes-1/#funcdef-basic-shape-inset
+*/
+@(private)
+clip_read :: proc "contextless" (c: ^Sheets, property: Property, whole: string) -> bool {
+	at, to := 0, len(whole)
+	for at < to && html.is_space(whole[at]) {
+		at += 1
+	}
+	for to > at && html.is_space(whole[to - 1]) {
+		to -= 1
+	}
+	text := whole[at:to]
+	is_path := property == of_word(.Clip_Path)
+	if html.same(text, "none" if is_path else "auto") {
+		put(c, property, {kind = .Word, word = .Visible})
+		return true
+	}
+	name := "inset(" if is_path else "rect("
+	if len(text) < len(name) || !html.same(text[:len(name)], name) {
+		return false
+	}
+	sides: [4]int // whole numbers are enough
+	count := 0
+	percent := true
+	for i := len(name); i < len(text) && text[i] != ')' && count < 4; {
+		if text[i] < '0' || text[i] > '9' {
+			if text[i] == '-' || text[i] == '.' || html.lower(text[i]) == 'a' {
+				return false
+			}
+			i += 1
+			continue
+		}
+		for ; i < len(text) && text[i] >= '0' && text[i] <= '9'; i += 1 {
+			sides[count] = min(sides[count] * 10 + int(text[i] - '0'), 1000)
+		}
+		percent &&= i < len(text) && text[i] == '%'
+		count += 1
+	}
+	if is_path {
+		if count == 0 || !percent || sides[0] < 50 {
+			return false
+		}
+	} else if count < 4 || sides[1] - sides[3] > 1 || sides[2] - sides[0] > 1 {
+		return false
+	}
+	put(c, property, {kind = .Word, word = .Hidden})
+	return true
 }
 
 @(private)
@@ -758,6 +812,7 @@ family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Fami
 	for i := 0; i < len(pieces); i += 1 {
 		name := text_of(c, pieces[i].name if pieces[i].d.kind != .Text else pieces[i].d.span)
 		switch {
+		case has_fold(name, "material icons"), has_fold(name, "material symbols"): return .Icons, true
 		case has_fold(name, "mono"), has_fold(name, "courier"), has_fold(name, "consol"), has_fold(name, "menlo"), has_fold(name, "code"),
 		     has_fold(name, "terminal"), has_fold(name, "fixed"): return .Mono, true
 		case has_fold(name, "sans"), has_fold(name, "arial"), has_fold(name, "helvetica"), has_fold(name, "verdana"), has_fold(name, "tahoma"),

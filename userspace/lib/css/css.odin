@@ -13,7 +13,7 @@ Custom Properties 1                https://www.w3.org/TR/css-variables-1/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
 Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
-Masking 1, for mask-image          https://www.w3.org/TR/css-masking-1/
+Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 
 The parts that pages made of text need. Left out: animations, filters, counters,
@@ -73,6 +73,7 @@ Words :: enum u8 {
 	Table_Layout, Vertical_Align, Background_Repeat,
 	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
+	Clip, Clip_Path, // hidden if they leave nothing
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
@@ -125,6 +126,7 @@ Family :: enum u8 {
 	Sans,
 	Serif,
 	Mono,
+	Icons, // a font of the page that draws one picture for the name of it. We only leave its place
 }
 
 Decoration :: enum u8 {
@@ -210,7 +212,10 @@ Sheets :: struct {
 	is_state:     Is_State, // nil: nothing is, but what the page says is checked
 	user_ptr:     rawptr,
 	root_size:    f32,
-	steps:        int,
+	steps:        int, // of selectors, for this element
+	all_steps:    int,
+	is_made:      bool, // the styles were, since `begin`
+	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
 	winners:      [PROPERTIES]^Decl,
 	expanded:     ^Decl, // whose longhands are at the end of `decls`
 	expanded_at, expanded_count: int,
@@ -295,7 +300,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.zoom = zoom
 	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
-	c.cut = false
+	c.cut, c.is_made = false, false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.buckets = {}
 	c.width, c.height = width, height

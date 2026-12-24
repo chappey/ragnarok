@@ -64,7 +64,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "browse")
 	g_page = (^page.Page)(ipc.memory_new(size_of(page.Page)))
 	files := page.Font_Files {
-		regular = {.Sans = ipc.font_request(.Sans), .Serif = ipc.font_request(.Serif), .Mono = ipc.font_request(.Mono)},
+		regular = #partial {.Sans = ipc.font_request(.Sans), .Serif = ipc.font_request(.Serif), .Mono = ipc.font_request(.Mono)},
 		bold    = #partial {.Sans = ipc.font_request(.Sans_Bold), .Serif = ipc.font_request(.Serif_Bold)},
 	}
 	if !page.open(g_page, &files) {

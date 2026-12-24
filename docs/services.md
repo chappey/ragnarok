@@ -962,11 +962,13 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.2 What it knows:** The boxes, colors, fonts, floats, tables, flex containers, grids, positions and lists that pages made of text use; selectors but for `:has()`; variables, `env()`, `calc()`, `min()`, `max()` and `clamp()`; `@media`, `@supports`, `@layer` and `@import`; rules in rules. What it does not know is passed over, and the rule before it counts, as the syntax wants it.
 - **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
-- **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
+- **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching takes at most 50,000 steps for one element and 30 million for a page, after which each element only gets 1,000, and a value at most 24 variables, so no sheet can hold up everything.
 - **62.6 Left out:** Animations, `conic-gradient()`, shadows of text, filters, counters, `@container`, and fonts from the network. Colors are mixed in the space of the screen, whatever a sheet asks for.
 - **62.7 Rules in rules:** Each becomes a rule of its own, with `&` as an `:is()` of the selectors around it. *(Trade-off: declarations behind a nested rule need a copy of the selectors, which costs room in the tables, but matching stays as it was.)*
 - **62.8 `@supports` is honest:** It reads the value as if it counted, and says no if any part of it is not known here. So a site gives its simpler layout and not one that breaks.
 - **62.9 Layers of imports:** A sheet imported into a layer is read before the one that imports it, so an `@layer` statement in front of the `@import` does not change the order.
+- **62.10 Fonts of icons:** A text in "Material Icons" or "Material Symbols" is the name of a picture in a font that we do not get. It is not shown, but takes the place of one letter.
+- **62.11 Clips:** `clip` and `clip-path` only count when they leave nothing, which is how pages keep a text for those who hear it.
 
 ## 63 Places on pages: `userspace/lib/layout`
 
@@ -1049,7 +1051,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 ## 69 Drawings: `userspace/lib/svg`
 
 - **69.1 What it draws:** `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>` and `<polygon>` in `<svg>`, `<g>` and `<a>`, with `viewBox`, `transform`, `fill`, `stroke` and its dashes, corners and ends, `opacity`, linear and radial gradients, `<use>`, `<symbol>`, clips and lines of text. Looks come from attributes, from `style=""`, or from a `<style>` whose selectors are names, classes, ids, or these together. The colors are those of `lib:css`, and the lines those of `lib:draw`.
-- **69.2 Left out:** Pictures, patterns, markers, masks, filters, text on paths, scripts, and motion. Such an element is not drawn, and the rest is.
+- **69.2 Left out:** Pictures, patterns, markers, masks of more than one shape, filters, text on paths, scripts, and motion. Such an element is not drawn, and the rest is.
 - **69.3 Two steps:** `open` reads the size and the gradients, which may stand behind what uses them. `render` then goes through the text once, from front to back, and draws each shape as it comes, so there is no tree and a drawing takes no more memory than its text. The caller gives all memory. A picture can be drawn in parts from `top` on.
 - **69.4 `picture`:** For whoever wants pixels with their transparency. It draws each part on black and on white, and what differs is what can be seen through. *(Trade-off: twice the work, but nothing in `lib:draw` has to know about transparent ground.)*
 - **69.5 Opacity:** That of a group or shape counts for each fill and each stroke in it. *(Trade-off: where a half-transparent shape has both, the fill shows through the inner half of the stroke, and in a browser it does not.)*
@@ -1057,5 +1059,5 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **69.7 Limits:** 8 MiB, 64 elements within each other, 64 Ki points for one path, 512 gradients with 256 stops each, and work that grows with the size of the picture. What goes beyond is not drawn, and `Too_Complex` says so.
 - **69.8 Who uses it:** `wallpaper` covers the screen with it (17.3). `view` draws it anew for each size of the window and each zoom, up to 8 million pixels. To be cut, turned, mirrored, copied or saved it becomes a picture like others, in the size that the file gives it, and is saved as a PNG. `browse` has it for files, `data:` addresses and what stands in a page (65.15).
 - **69.9 What is used twice:** `open` notes where each id is, and `<use>` draws from there again. That goes 8 deep, and each element reached so costs some of the work of 69.7, so a drawing that uses itself comes to an end.
-- **69.10 Clips:** All shapes in a `<clipPath>` count as one path. *(Trade-off: where two of them run in opposite ways and lie over each other, there is a hole.)* Three clips within each other are exact, and further ones cut only a rectangle.
+- **69.10 Clips:** All shapes in a `<clipPath>` count as one path. *(Trade-off: where two of them run in opposite ways and lie over each other, there is a hole.)* Three clips within each other are exact, and further ones cut only a rectangle. A `<mask>` of one shape, as drawing programs write icons, is taken for a clip.
 - **69.11 From the caller:** `currentColor` and fonts. Without fonts there is no text, as in `wallpaper` and `view`.

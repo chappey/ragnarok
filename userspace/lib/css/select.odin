@@ -531,8 +531,14 @@ bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
 	c.buckets[at] = number
 }
 
+// Our choices, so that no sheet can hold up everything: how often parts of selectors are held against one element, and
+// against all of them, after which each only gets a few. The front page of a project on GitHub has 8,000 and 4 million.
 @(private)
-STEPS_MOST :: 4000 // our choice: of matching one element, so that no sheet can hold up everything
+STEPS_MOST     :: 50_000
+@(private)
+ALL_STEPS_MOST :: 30_000_000
+@(private)
+STEPS_LEAST    :: 1000
 
 @(private)
 element_before :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
@@ -563,7 +569,8 @@ fits :: proc "contextless" (c: ^Sheets, number: u32, id: Id) -> bool {
 parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 	d := c.d
 	c.steps += 1
-	if c.steps > STEPS_MOST {
+	c.all_steps += 1
+	if c.steps > (STEPS_MOST if c.all_steps < ALL_STEPS_MOST else STEPS_LEAST) {
 		return false
 	}
 	for &p, i in parts {

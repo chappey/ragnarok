@@ -160,6 +160,9 @@ measure :: proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) ->
 
 @(private)
 metrics :: proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, descent: f32) {
+	if is_hidden(s) {
+		return
+	}
 	f := face_of(&(^Page)(user_ptr).type, s)
 	return f.ascent, f.descent
 }

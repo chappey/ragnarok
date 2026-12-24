@@ -8,7 +8,7 @@ CSS Transforms 1, for the attribute transform https://www.w3.org/TR/css-transfor
 Masking 1, for clips                          https://www.w3.org/TR/css-masking-1/#ClipPathElement
 
 The shapes, groups, gradients, <use>, <symbol>, clips and simple text, with fill, stroke and opacity, as attributes, in
-style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, patterns, markers, masks, filters,
+style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, patterns, markers, masks of several shapes, filters,
 text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
 */
 package svg
@@ -479,8 +479,9 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 /*
 Leaves only what the <clipPath> has inside that the element names. All shapes in it count as one path, which is not
 quite that: where two that run in opposite ways lie over each other, there is a hole. `shape` is that of the element, if
-it has one: the parts of a box can be of that.
+it has one: the parts of a box can be of that. A <mask> of one shape, as programs write icons, is taken for a clip too.
 https://www.w3.org/TR/css-masking-1/#ClipPathElement https://www.w3.org/TR/css-masking-1/#element-attrdef-clippath-clippathunits
+https://www.w3.org/TR/css-masking-1/#MaskElement
 */
 @(private = "file")
 clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
@@ -490,14 +491,16 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	}
 	scanner := xml.Scanner{text = r.d.text, at = one.at}
 	root, _ := xml.token_next(&scanner)
-	if root.name != "clipPath" {
+	is_mask := root.name == "mask"
+	if root.name != "clipPath" && !is_mask {
 		return
 	}
+	shapes := 0
 	m := draw.MAT2D_ONE
 	if text, ok := xml.attribute(root.attributes, "transform"); ok {
 		m = transform_read(text)
 	}
-	if units, _ := xml.attribute(root.attributes, "clipPathUnits"); units == "objectBoundingBox" {
+	if units, _ := xml.attribute(root.attributes, "maskContentUnits" if is_mask else "clipPathUnits"); units == "objectBoundingBox" {
 		if shape == nil {
 			return
 		}
@@ -519,7 +522,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 			if text, ok := xml.attribute(t.attributes, "transform"); ok {
 				own = transform_read(text)
 			}
-			if word, _ := xml.attribute(t.attributes, "clip-rule"); word == "evenodd" {
+			if word, _ := xml.attribute(t.attributes, "fill-rule" if is_mask else "clip-rule"); word == "evenodd" {
 				rule = .Even_Odd
 			}
 			if t.name == "use" {
@@ -539,11 +542,15 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 			for &q in p.points[first:p.point_count] {
 				q = draw.mat2d_point(own, q)
 			}
+			shapes += int(p.point_count > first)
 			level += 0 if t.is_empty else 1
 		}
 		if r.work <= 0 {
 			return
 		}
+	}
+	if is_mask && shapes != 1 {
+		return
 	}
 	if p.op_count == 0 {
 		s.clip.rect = {}
@@ -646,6 +653,7 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 		case "visible":            s.is_hidden = false
 		}
 	case "clip-path": s.clip_id = url_id(value)
+	case "mask": s.clip_id = url_id(value) if s.clip_id == "" else s.clip_id
 	case "font-size":
 		if v, ok := length_read(value); ok && v.number >= 0 {
 			s.letter = v.number / 100 * s.letter if v.is_part else v.number
