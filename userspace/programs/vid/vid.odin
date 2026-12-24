@@ -5,9 +5,13 @@ Looks at Matroska videos and changes them, one step for each start. Services 53
   input.odin   packets and pictures out of the files that it reads
   sound.odin   sound that has to become other sound
   output.odin  the new file
+  sheet.odin   one picture of all of it
+  gif.odin     a GIF that moves
+  fade.odin    from black and to black
 
 What can stay as it is gets copied, packet by packet. So cutting and joining lose nothing and take no longer than
-reading the file. Pictures are only made anew if their size changes, and sound only if its speed does.
+reading the file. Pictures are only made anew if their size or brightness changes, and sound only if its speed or
+loudness does.
 */
 package vid
 
@@ -40,6 +44,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case "speed":  speed()
 	case "mute":   mute()
 	case "audio":  audio()
+	case "sheet":  sheet()
+	case "gif":    gif()
+	case "fade":   fade()
 	}
 	tool.finish()
 }
@@ -275,11 +282,7 @@ remake :: proc "contextless" (i: ^Input, width, height, x, y: int, scaled: bool)
 	if scaled {
 		from, to := [2]int{t.width, t.height}, [2]int{width, height}
 		small = ([^]u32)(ipc.memory_new(width * height * size_of(u32)))[:width * height]
-		image.scale_begin(&scaler, from, to, ipc.memory_new(image.scale_bytes(from, to)), proc "contextless" (_: rawptr, y: int, into: []u32) {
-			for pixel, x in g_pixels[y * len(into):][:len(into)] {
-				into[x] = pixel | 0xFF000000
-			}
-		})
+		image.scale_begin(&scaler, from, to, ipc.memory_new(image.scale_bytes(from, to)), pixels_row)
 	}
 	old := [2]int{t.width, t.height}
 	t.width, t.height = width, height
@@ -311,11 +314,7 @@ remake :: proc "contextless" (i: ^Input, width, height, x, y: int, scaled: bool)
 frame :: proc "contextless" () {
 	i := &g_in
 	at := time_us(1)
-	out, _ := tool.option("o")
-	jpeg := fmt.ends_fold(out.text, ".jpg") || fmt.ends_fold(out.text, ".jpeg")
-	if !jpeg && !fmt.ends_fold(out.text, ".png") {
-		tool.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
-	}
+	out, jpeg := still_name()
 	input_open(i, g_words[0])
 	picture_need(i)
 	i.sound = -1
@@ -333,16 +332,9 @@ frame :: proc "contextless" () {
 		tool.fail(g_words[0].text, ": there is no picture in it")
 	}
 	t := &i.demuxer.tracks[i.picture]
-	count := t.width * t.height
 	pixels_open(t.width, t.height)
 	picture_decode(i, best, {t.width, t.height})
-	picture := image.Picture{width = t.width, height = t.height, rows = t.height, depth = 8, color = 2, pixels = ipc.memory_new(count * 3)}
-	for pixel, n in g_pixels[:count] {
-		picture.pixels[n * 3], picture.pixels[n * 3 + 1], picture.pixels[n * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
-	}
-	if error := image.save(out.files, "", &picture, image.shape_whole(&picture), STILL_QUALITY if jpeg else 0); error != .None {
-		tool.fail(out.text, ": ", ipc.fs_error_text(error))
-	}
+	still_save(out, jpeg, g_pixels, t.width, t.height, STILL_QUALITY)
 }
 
 distance :: proc "contextless" (a, b: u64) -> u64 {
@@ -361,9 +353,13 @@ number :: proc "contextless" (index: int) -> int {
 
 // Written in milliseconds.
 time_us :: proc "contextless" (index: int) -> u64 {
-	value, ok := fmt.parse_u64(g_words[index].text)
+	return time_read(g_words[index].text)
+}
+
+time_read :: proc "contextless" (text: string) -> u64 {
+	value, ok := fmt.parse_u64(text)
 	if !ok || value > MS_MOST {
-		tool.fail(g_words[index].text, " is not a time in milliseconds")
+		tool.fail(text, " is not a time in milliseconds")
 	}
 	return value * 1000
 }
@@ -391,13 +387,18 @@ decimal :: proc "contextless" (text: string) -> u64 {
 }
 
 quality_option :: proc "contextless" () -> int {
-	word, given := tool.option("quality")
+	return number_option("quality", QUALITY, 1, 100)
+}
+
+number_option :: proc "contextless" (name: string, other, least, most: int) -> int {
+	word, given := tool.option(name)
 	if !given {
-		return QUALITY
+		return other
 	}
 	value, ok := fmt.parse_u64(word.text)
-	if !ok || value < 1 || value > 100 {
-		tool.fail("the quality goes from 1 to 100")
+	if !ok || value < u64(least) || value > u64(most) {
+		a, b: [20]u8
+		tool.fail("--", name, " goes from ", fmt.format_u64(&a, u64(least)), " to ", fmt.format_u64(&b, u64(most)))
 	}
 	return int(value)
 }

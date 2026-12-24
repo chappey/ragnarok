@@ -111,6 +111,13 @@ picture_decode :: proc "contextless" (i: ^Input, p: mkv.Packet, size: [2]int) {
 	}
 }
 
+// A row of the last picture, for image.Scaler.
+pixels_row :: proc "contextless" (_: rawptr, y: int, into: []u32) {
+	for pixel, x in g_pixels[y * len(into):][:len(into)] {
+		into[x] = pixel | 0xFF000000
+	}
+}
+
 // -- Where a file ends --
 
 // Only the packets say when the last of them begins, and only their contents for how long it lasts.

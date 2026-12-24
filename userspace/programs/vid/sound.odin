@@ -104,7 +104,11 @@ voice_put :: proc "contextless" (until_us: u64, last := false) {
 			return
 		}
 		size := 0
-		for &frame in frames[:count] {
+		for &frame, n in frames[:count] {
+			if g_fade.end > 0 {
+				level := i64(fade_level((v.made + u64(n)) * 1_000_000 / ipc.AUDIO_RATE, g_fade.end))
+				frame = {i32(i64(frame[0]) * level / FULL), i32(i64(frame[1]) * level / FULL)}
+			}
 			for sample in frame[:1 if v.channels == 1 else 2] {
 				value := u16(i16(clamp((sample + 128) >> 8, -0x8000, 0x7FFF))) // from 24 bits
 				bytes[size], bytes[size + 1] = u8(value), u8(value >> 8)
