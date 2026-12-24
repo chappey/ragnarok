@@ -39,6 +39,9 @@ KERNEL :: "kernel"
 // disk.
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "scene", "bridge", "update"}
 EMBEDDED :: 2
+// Programs that are put away, each with its name moved here from PROGRAMS: 'check' still looks at them, so that they do
+// not rot, but no system has them, and what is in lib:tool about them counts for nothing. --all builds them all the same.
+AWAY :: []string{}
 
 RECIPE :: "1" // our choice: another one when what is done to a target changes in another way than its commands
 
@@ -66,6 +69,7 @@ Build_Options :: struct {
 	jobs:    int, // that run at once
 	profile: Profile,
 	rebuild: bool, // also what is up to date
+	all:     bool, // also what is put away
 	given:   bool, // one of these was said
 }
 
@@ -80,6 +84,7 @@ build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Bu
 		case arg == "--fast":                       o.profile = .Fast
 		case arg == "--debug":                      o.profile = .Debug
 		case arg == "--rebuild", arg == "--force":  o.rebuild = true
+		case arg == "--all":                       o.all = true
 		case name == "--jobs":                      o.jobs = jobs_read(value)
 		case strings.has_prefix(arg, "-j"):         o.jobs = jobs_read(strings.trim_prefix(arg[2:], "="))
 		case:
@@ -125,7 +130,7 @@ build_targets :: proc(o: Build_Options, only: []string = nil) {
 	if !os.exists(PUBLIC_FILE) {
 		key_open(BUILD_KEY_FILE)
 	}
-	names := PROGRAMS
+	names := programs_of(o)
 	for name in only {
 		if name != KERNEL && !slice.contains(names, name) {
 			fail("there is no target '%s'. They are kernel, %s", name, strings.join(names, ", "))
@@ -137,13 +142,31 @@ build_targets :: proc(o: Build_Options, only: []string = nil) {
 	jobs: [dynamic]Job
 	for name, i in names {
 		if only == nil || slice.contains(only, name) || has_kernel && i < EMBEDDED {
-			append(&jobs, program_job(&s, name, "userspace/programs", vet, o.profile))
+			append(&jobs, program_job(&s, name, "userspace/programs", vet, o))
 		}
 	}
 	if has_kernel {
 		append(&jobs, kernel_job(&s, vet, o.profile))
 	}
 	targets_run(&s, jobs[:], o, began)
+}
+
+programs_of :: proc(o: Build_Options) -> []string {
+	return concat(PROGRAMS, AWAY if o.all else nil)
+}
+
+// Tells lib:tool what is put away. Only a program that has that library wants to know, and the compiler takes a name
+// that nobody asks for as a mistake.
+away_flags :: proc(s: ^Sources, folder: string, o: Build_Options) -> []string {
+	if o.all || len(AWAY) == 0 {
+		return nil
+	}
+	for path in files_behind(s, package_files(s, folder)) {
+		if strings.has_prefix(path, "userspace/lib/tool/") {
+			return slice.clone([]string{fmt.tprintf("-define:AWAY=%s", strings.join(AWAY, ","))})
+		}
+	}
+	return nil
 }
 
 kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
@@ -169,7 +192,7 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 }
 
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
-program_job :: proc(s: ^Sources, name, folder, vet: string, profile: Profile) -> Job {
+program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) -> Job {
 	object, path := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
 	source := fmt.tprintf("%s/%s", folder, name)
 	link := concat({
@@ -179,11 +202,11 @@ program_job :: proc(s: ^Sources, name, folder, vet: string, profile: Profile) ->
 	commands: [dynamic][]string
 	outputs: [dynamic]string
 	append(&commands,
-		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[profile]),
+		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], away_flags(s, source, o)),
 		concat(link, {fmt.tprintf("/out:%s", path), object}),
 	)
 	append(&outputs, path)
-	if profile == .Debug { // beside it, as the machine would map and check all of that
+	if o.profile == .Debug { // beside it, as the machine would map and check all of that
 		symbols := fmt.tprintf("build/%s.sym", name)
 		append(&commands, concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
 		append(&outputs, symbols)
@@ -429,7 +452,7 @@ app_build :: proc(args: []string) {
 	}
 	host_check_build()
 	s: Sources
-	job := program_job(&s, name, folder[:at] if at > 0 else "/" if at == 0 else ".", vet_packages(&s), o.profile)
+	job := program_job(&s, name, folder[:at] if at > 0 else "/" if at == 0 else ".", vet_packages(&s), o)
 	targets_run(&s, {job}, o, began)
 	fmt.printfln("Built build/%s.exe", name)
 }
@@ -482,8 +505,7 @@ nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {
 // have none of their own, or nil.
 system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	programs: [dynamic]Node
-	names := PROGRAMS
-	for name in names[EMBEDDED:] {
+	for name in programs_of(o)[EMBEDDED:] {
 		append(&programs, Node{
 			name = fmt.tprintf("%s.EXE", strings.to_upper(name)),
 			data = read_file(fmt.tprintf("build/%s.exe", name)),

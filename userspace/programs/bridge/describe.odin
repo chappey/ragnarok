@@ -65,10 +65,11 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 
 	json.name(w, "apps")
 	json.array_begin(w)
-	for &a in tool.apps {
+	at := 0
+	for a in tool.app_next(&at) {
 		if !a.overlay {
 			json.object_begin(w)
-			entry_put(&a)
+			entry_put(a)
 			json.object_end(w)
 		}
 	}

@@ -22,7 +22,7 @@ check :: proc(args: []string) {
 	if !os.exists(PUBLIC_FILE) {
 		key_open(BUILD_KEY_FILE)
 	}
-	names := PROGRAMS
+	names := concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
 		if path := fmt.tprintf("build/%s.exe", name); !os.exists(path) {
 			write_file(path, nil)
@@ -32,7 +32,8 @@ check :: proc(args: []string) {
 	vet := vet_packages(&s)
 	jobs: [dynamic]Job
 	for name in names {
-		append(&jobs, check_job(name, {fmt.tprintf("userspace/programs/%s", name)}, FLAGS, {vet}))
+		folder := fmt.tprintf("userspace/programs/%s", name)
+		append(&jobs, check_job(name, {folder}, FLAGS, {vet}, away_flags(&s, folder, o)))
 	}
 	append(&jobs,
 		check_job(KERNEL, {"kernel"}, FLAGS, {vet}),

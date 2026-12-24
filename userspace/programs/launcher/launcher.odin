@@ -159,9 +159,10 @@ apps_read :: proc "contextless" () {
 
 // The program of the system with that name, if it makes sense when it is started by itself.
 app_alone :: proc "contextless" (name: string) -> ^tool.App {
-	for &app in tool.apps {
+	at := 0
+	for app in tool.app_next(&at) {
 		if app.alone && fmt.equal_fold(name, app.name) {
-			return &app
+			return app
 		}
 	}
 	return nil

@@ -33,6 +33,7 @@ USAGE :: `Commands:
     --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
     --rebuild       build all of it anew, or --force
+    --all           also the programs that are put away
   check      have the compiler look at everything, also at this program for Windows and Linux, without building
   test [<part of a name>]
              run the tests of the libraries in tests/ on this computer, or only some

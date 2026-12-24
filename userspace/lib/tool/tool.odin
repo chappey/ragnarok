@@ -167,10 +167,41 @@ tool_find :: proc "contextless" (name: string) -> (id: Id, ok: bool) {
 	return
 }
 
+AWAY :: #config(AWAY, "") // names of apps with commas between them, from meta/build.odin: no system has them
+
+// All apps that the system has: start with at := 0.
+app_next :: proc "contextless" (at: ^int) -> (app: ^App, ok: bool) {
+	for at^ < len(apps) {
+		app = &apps[at^]
+		at^ += 1
+		if !is_away(app.name) {
+			return app, true
+		}
+	}
+	return nil, false
+}
+
+@(private)
+is_away :: proc "contextless" (name: string) -> bool {
+	rest := AWAY
+	for rest != "" {
+		end := 0
+		for end < len(rest) && rest[end] != ',' {
+			end += 1
+		}
+		if rest[:end] == name {
+			return true
+		}
+		rest = rest[min(end + 1, len(rest)):]
+	}
+	return false
+}
+
 app_find :: proc "contextless" (name: string) -> ^App {
-	for &a in apps {
+	at := 0
+	for a in app_next(&at) {
 		if a.name == name {
-			return &a
+			return a
 		}
 	}
 	return nil

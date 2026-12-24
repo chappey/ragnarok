@@ -244,7 +244,8 @@ names_find :: proc "contextless" (word: string, only_streams: bool) {
 		}
 	}
 	if !only_streams {
-		for &a in tool.apps {
+		at := 0
+		for a in tool.app_next(&at) {
 			if !a.overlay {
 				way_add(word, ' ', a.about, a.name)
 			}

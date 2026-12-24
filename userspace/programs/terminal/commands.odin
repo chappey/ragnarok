@@ -79,8 +79,9 @@ command_help :: proc "contextless" (args: []string) {
 		}
 	}
 	out_puts("Apps, each in a window of its own:\n")
-	for &a in tool.apps {
-		help_row(&a)
+	at := 0
+	for a in tool.app_next(&at) {
+		help_row(a)
 	}
 	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more.\n")
 }
