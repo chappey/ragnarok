@@ -24,8 +24,15 @@ HEADLESS :: []string{
 }
 
 USAGE :: `Commands:
-  build [--sign]
-             build the kernel and a bootable disk image (the default)
+  build [<target>...] [--sign]
+             build the kernel and a bootable disk image (the default), but only what has changed; or only some
+             programs, or 'kernel', and no image
+             All commands that build also take:
+    --fast          compile without much optimizing: the whole system in a few seconds. It runs slower
+    --release       optimize for speed, which is what they do if nothing is said, but for 'debug'
+    --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
+    -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
+    --rebuild       build all of it anew, or --force
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> [--wifi-pass-file=<path>]
@@ -100,27 +107,18 @@ main :: proc() {
 	rest := os.args[min(len(os.args), 2):]
 	switch command {
 	case "build":
-		stays := argument == "--sign"
-		if argument != "" && !stays {
-			fail("unknown option '%s'\n%s", argument, USAGE)
-		}
-		key := key_open(stays)
-		build_kernel()
-		build_image(&key, stays)
-		if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
-			samples_bring(FILES_IMAGE)
-		}
+		build(rest)
 	case "--reset-files":
 		files_image_reset()
 	case "usb":
 		usb_image_make(rest)
 	case "app":
-		app_build(argument)
+		app_build(rest)
 	case "run":
 		o := options_read(rest)
 		vm(o, HEADLESS if o.headless else concat(WINDOW, {"-full-screen", "-serial", "none"}))
 	case "debug":
-		debug(options_read(rest, builds = true))
+		debug(options_read(rest, builds = true, profile = .Debug))
 	case "log":
 		vm(options_read(rest, builds = true), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
 	case "rpc":
@@ -153,6 +151,31 @@ main :: proc() {
 	}
 }
 
+build :: proc(args: []string) {
+	o, rest := build_options_take(args)
+	signs := false
+	targets: [dynamic]string
+	for arg in rest {
+		switch {
+		case arg == "--sign":               signs = true
+		case strings.has_prefix(arg, "-"):  fail("unknown option '%s'\n%s", arg, USAGE)
+		case:                               append(&targets, arg)
+		}
+	}
+	if len(targets) > 0 {
+		if signs {
+			fail("--sign is for the image, which has all targets in it")
+		}
+		build_targets(o, targets[:])
+		fmt.printfln("%s is as it was; 'build' without names packs it", SYSTEM_IMAGE)
+		return
+	}
+	system_build(o, signs)
+	if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
+		samples_bring(FILES_IMAGE)
+	}
+}
+
 fail :: proc(format: string, args: ..any) -> ! {
 	fmt.eprint("Error: ")
 	fmt.eprintfln(format, ..args)
@@ -170,12 +193,6 @@ start :: proc(command: []string, environment: []string = nil) -> os.Process {
 finish :: proc(p: os.Process) -> bool {
 	state, err := os.process_wait(p)
 	return err == nil && state.exit_code == 0
-}
-
-run :: proc(command: []string) {
-	if !finish(start(command)) {
-		fail("'%s' failed", command[0])
-	}
 }
 
 concat :: proc(parts: ..[]string) -> []string {
@@ -215,10 +232,13 @@ Options :: struct {
 	headless:  bool,
 	sign:      bool, // with the key that stays
 	forward:   int, // a port of the machine that this computer can connect to, or 0
+	build:     Build_Options,
 }
 
-options_read :: proc(args: []string, builds := false) -> (o: Options) {
-	for arg in args {
+options_read :: proc(args: []string, builds := false, profile := Profile.Release) -> (o: Options) {
+	rest: []string
+	o.build, rest = build_options_take(args, profile)
+	for arg in rest {
 		name, value := option_split(arg)
 		switch {
 		case name == "--rpc":                                         o.rpc = port_read(value) if value != "" else RPC_PORT
@@ -230,8 +250,8 @@ options_read :: proc(args: []string, builds := false) -> (o: Options) {
 		case:                                                         fail("unknown option '%s'\n%s", arg, USAGE)
 		}
 	}
-	if o.sign && o.ephemeral {
-		fail("--ephemeral runs what was built last, so there is nothing to --sign")
+	if o.ephemeral && (o.sign || o.build.given) {
+		fail("--ephemeral runs what was built last, so there is nothing to build or to --sign")
 	}
 	return
 }
@@ -251,7 +271,7 @@ port_read :: proc(text: string) -> int {
 
 // Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
 // takes what is there.
-prepare_vm :: proc(o: Options, debug := false) -> []string {
+prepare_vm :: proc(o: Options) -> []string {
 	qemu, firmware := host_find_qemu()
 	files := o.files if o.files != "" else EMPTY_IMAGE if o.ephemeral else FILES_IMAGE
 	if o.ephemeral {
@@ -265,9 +285,7 @@ prepare_vm :: proc(o: Options, debug := false) -> []string {
 		if host_is_written(files) {
 			fail("another machine writes to %s; add --ephemeral, or --files=<path> for a disk of its own", files)
 		}
-		key := key_open(o.sign)
-		build_kernel(debug)
-		build_image(&key, o.sign)
+		system_build(o.build, o.sign)
 	}
 	if files == EMPTY_IMAGE {
 		empty_image_make()
@@ -344,7 +362,7 @@ vm_run :: proc(command: []string) {
 }
 
 debug :: proc(o: Options) {
-	command := prepare_vm(o, debug = true)
+	command := prepare_vm(o)
 	fmt.println("QEMU paused at reset vector on gdbserver :1234 (COM1 on stdio).")
 	fmt.println("Attach with LLDB:")
 	fmt.println("  lldb -o 'target create " + EFI + "' -o 'gdb-remote localhost:1234'")
@@ -357,15 +375,16 @@ debug :: proc(o: Options) {
 
 asm_dump :: proc(symbol: string) {
 	if !os.exists(KERNEL_OBJ) {
-		build_kernel()
+		o, _ := build_options_take(nil)
+		build_targets(o, {KERNEL})
 	}
 	// The object files keep the symbol names that the linked image drops
 	state, stdout, stderr, exec_err := os.process_exec(
-		{command = {"llvm-objdump", "-d", "-M", "intel", KERNEL_OBJ, "build/arch.obj"}},
+		{command = {host_find_tool("llvm-objdump"), "-d", "-M", "intel", KERNEL_OBJ, "build/arch.obj"}},
 		context.allocator,
 	)
 	if exec_err != nil {
-		fail("cannot run llvm-objdump (LLVM must be on PATH): %v", exec_err)
+		fail("cannot run llvm-objdump, which comes with LLVM: %v", exec_err)
 	}
 	if state.exit_code != 0 {
 		fail("%s", string(stderr))
@@ -389,7 +408,8 @@ asm_dump :: proc(symbol: string) {
 
 sym_dump :: proc() {
 	if !os.exists(KERNEL_MAP) {
-		build_kernel()
+		o, _ := build_options_take(nil)
+		build_targets(o, {KERNEL})
 	}
 	os.write(os.stdout, read_file(KERNEL_MAP))
 }

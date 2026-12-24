@@ -1,184 +1,336 @@
 package meta
 
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
-// Compiles the kernel and the programs, and packs them into a system.
+// Compiles the kernel and the programs, and packs them into a system. Only what has changed, see deps.odin.
 
 // For the kernel and the programs, with vet_packages
 FLAGS :: []string{
 	"-collection:kernel=kernel",
 	"-collection:lib=userspace/lib",
 	"-target:freestanding_amd64_win64",
-	"-build-mode:obj",
-	"-use-single-module",
-	"-no-crt",
 	"-no-entry-point",
 	"-no-thread-local",
-	"-disable-red-zone",
 	"-default-to-panic-allocator",
 	"-vet",
 	"-vet-unused-procedures",
 	"-strict-style",
 }
 
-// Says which packages -vet looks at: all in kernel/ and userspace/, as their files name them, so that none
-// is left out because nobody thought of it.
-vet_packages :: proc() -> string {
-	names: [dynamic]string
-	packages_find("kernel", &names)
-	packages_find("userspace", &names)
-	slice.sort(names[:])
-	return strings.concatenate({"-vet-packages:", strings.join(slice.unique(names[:]), ",")})
+// The same, where code is made
+CODE_FLAGS :: []string{
+	"-build-mode:obj",
+	"-use-single-module",
+	"-no-crt",
+	"-disable-red-zone",
 }
 
-packages_find :: proc(folder: string, names: ^[dynamic]string) {
-	files, err := os.read_all_directory_by_path(folder, context.allocator)
-	if err != nil {
-		fail("cannot read %s: %v", folder, err)
-	}
-	for file in files {
-		if file.type == .Directory {
-			packages_find(file.fullpath, names)
-		} else if strings.has_suffix(file.name, ".odin") {
-			append(names, package_name(file.fullpath))
-		}
-	}
-}
-
-// The name in the first line that is no comment and no #+ tag.
-package_name :: proc(path: string) -> string {
-	text := string(read_file(path))
-	within := false // a comment of several lines, which has its marks at the start and the end of lines here
-	for line in strings.split_lines_iterator(&text) {
-		if within || strings.has_prefix(line, "/*") {
-			within = !strings.contains(line, "*/")
-		} else if strings.has_prefix(line, "package ") {
-			return strings.fields(line)[1]
-		} else if line != "" && !strings.has_prefix(line, "//") && !strings.has_prefix(line, "#+") {
-			break
-		}
-	}
-	fail("%s does not begin with the name of its package", path)
-}
-
+KERNEL :: "kernel"
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "wallpaper", "screenshot", "record", "bridge", "update"}
 EMBEDDED :: 2
 
-// Something to compile and then link. What the tools say goes to a file, so that no two speak at once.
-Job :: struct {
-	name:    string,
-	compile: []string,
-	link:    []string,
-	to:      string, // what comes out
-	program: bool,
-	after:   int, // so many jobs from the front have to be done first
-	stage:   enum {Waits, Compiles, Links, Done, Failed},
-	process: os.Process,
-	began:   time.Tick,
-	said:    string,
+RECIPE :: "1" // our choice: another one when what is done to a target changes in another way than its commands
+
+Profile :: enum u8 {
+	Release, // fast programs
+	Fast, // a fast build, with lines for 'addr'
+	Debug, // for a debugger
 }
 
-build_kernel :: proc(debug := false) {
+@(rodata)
+PROFILE_FLAGS := [Profile][]string {
+	.Release = {"-o:speed"},
+	.Fast    = {"-o:minimal"}, // as quick to build as -o:none, and takes less stack
+	.Debug   = {"-debug"},
+}
+
+@(rodata)
+KERNEL_FLAGS := [Profile][]string {
+	.Release = {"-o:speed"}, // -debug would make other and larger code
+	.Fast    = {"-o:minimal", "-debug"},
+	.Debug   = {"-debug"},
+}
+
+Build_Options :: struct {
+	jobs:    int, // that run at once
+	profile: Profile,
+	rebuild: bool, // also what is up to date
+	given:   bool, // one of these was said
+}
+
+// Takes the options of a build out of a list, wherever they stand, and leaves the rest.
+build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Build_Options, rest: []string) {
+	left: [dynamic]string
+	o = {jobs = clamp(os.get_processor_core_count() - 1, 2, 8), profile = profile} // each takes up to 1 GiB or so
+	for arg in args {
+		name, value := option_split(arg)
+		switch {
+		case arg == "--release":                    o.profile = .Release
+		case arg == "--fast":                       o.profile = .Fast
+		case arg == "--debug":                      o.profile = .Debug
+		case arg == "--rebuild", arg == "--force":  o.rebuild = true
+		case name == "--jobs":                      o.jobs = jobs_read(value)
+		case strings.has_prefix(arg, "-j"):         o.jobs = jobs_read(strings.trim_prefix(arg[2:], "="))
+		case:
+			append(&left, arg)
+			continue
+		}
+		o.given = true
+	}
+	return o, left[:]
+}
+
+jobs_read :: proc(text: string) -> int {
+	count, ok := strconv.parse_int(text, 10)
+	if !ok || count < 1 || count > 256 {
+		fail("'%s' is no number of jobs, from 1 to 256, as in -j4", text)
+	}
+	return count
+}
+
+// Something to make with some commands, one after the other. What they say goes to a file, so that no two speak at once.
+Job :: struct {
+	name:     string,
+	commands: [][]string,
+	from:     []string, // the files that it begins with
+	outputs:  []string, // what comes out, first what counts. Nothing: it has no stamp, and always runs
+	program:  bool,
+	after:    int, // so many jobs from the front have to be done first
+	stage:    enum {Waits, Runs, Done, Failed},
+	was_there: bool, // up to date, so nothing was done
+	at:       int, // of the commands
+	inputs:   Digest,
+	weight:   f64, // seconds that depend on it, as far as we know
+	process:  os.Process,
+	began:    time.Tick,
+	seconds:  f64,
+	said:     string,
+}
+
+// Builds these targets, or all of them if there is no name.
+build_targets :: proc(o: Build_Options, only: []string = nil) {
+	began := time.tick_now()
 	host_check_build()
 	if !os.exists(PUBLIC_FILE) {
-		key_open(stays = false)
+		key_open(BUILD_KEY_FILE)
 	}
-	run({NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"})
-	vet := vet_packages()
+	names := PROGRAMS
+	for name in only {
+		if name != KERNEL && !slice.contains(names, name) {
+			fail("there is no target '%s'. They are kernel, %s", name, strings.join(names, ", "))
+		}
+	}
+	has_kernel := only == nil || slice.contains(only, KERNEL)
+	s: Sources
+	vet := vet_packages(&s)
 	jobs: [dynamic]Job
-	for name in PROGRAMS {
-		append(&jobs, program_job(name, "userspace/programs", vet))
+	for name, i in names {
+		if only == nil || slice.contains(only, name) || has_kernel && i < EMBEDDED {
+			append(&jobs, program_job(&s, name, "userspace/programs", vet, o.profile))
+		}
 	}
-	append(&jobs, Job{
-		name    = "kernel",
-		compile = concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, {vet}, {"-debug"} if debug else {"-o:speed"}),
-		link    = concat({
-			LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
-			"/debug", "/pdb:build/kernel.pdb", "/map:" + KERNEL_MAP,
-			"/out:" + EFI, KERNEL_OBJ, "build/arch.obj",
+	if has_kernel {
+		append(&jobs, kernel_job(&s, vet, o.profile))
+	}
+	targets_run(&s, jobs[:], o, began)
+}
+
+kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
+	from: [dynamic]string
+	append(&from, ..package_files(s, "kernel"))
+	append(&from, "kernel/arch/arch.asm")
+	return {
+		name     = KERNEL,
+		commands = slice.clone([][]string{
+			slice.clone([]string{NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"}),
+			concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile]),
+			concat(
+				{LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib"},
+				// The compiler only makes DWARF for this target, so a .pdb has nothing but names.
+				{"/debug", "/pdb:build/kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
+				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, "build/arch.obj"},
+			),
 		}),
-		to      = EFI,
-		after   = EMBEDDED,
-	})
-	fmt.printfln("Building %d programs and the kernel", len(PROGRAMS))
-	jobs_run(jobs[:])
+		from     = from[:],
+		outputs  = slice.clone([]string{EFI, KERNEL_OBJ, KERNEL_MAP}),
+		after    = EMBEDDED,
+	}
 }
 
 // The address is the first that is not the kernel's, and the stack is all it will ever have.
-program_job :: proc(name, folder, vet: string) -> Job {
+program_job :: proc(s: ^Sources, name, folder, vet: string, profile: Profile) -> Job {
 	object, path := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
+	source := fmt.tprintf("%s/%s", folder, name)
+	link := concat({
+		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
+		"/base:0x400000000000", "/stack:0x40000",
+	})
+	commands: [dynamic][]string
+	outputs: [dynamic]string
+	append(&commands,
+		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[profile]),
+		concat(link, {fmt.tprintf("/out:%s", path), object}),
+	)
+	append(&outputs, path)
+	if profile == .Debug { // beside it, as the machine would map and check all of that
+		symbols := fmt.tprintf("build/%s.sym", name)
+		append(&commands, concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
+		append(&outputs, symbols)
+	}
 	return {
-		name    = name,
-		compile = concat({"odin", "build", fmt.tprintf("%s/%s", folder, name), fmt.tprintf("-out:%s", object)}, FLAGS, {vet, "-o:speed"}),
-		link    = concat({
-			LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-			"/base:0x400000000000", "/stack:0x40000", fmt.tprintf("/out:%s", path), object,
-		}),
-		to      = path,
-		program = true,
+		name     = name,
+		commands = commands[:],
+		from     = package_files(s, source),
+		outputs  = outputs[:],
+		program  = true,
 	}
 }
 
-// Runs all jobs at once, and says of each when it is done, how long it took and how large it is.
-jobs_run :: proc(jobs: []Job) {
-	done, failed := 0, 0
-	for busy := true; busy; {
-		busy = false
-		for &j in jobs {
-			switch j.stage {
-			case .Done, .Failed:
-			case .Waits:
-				ready := failed == 0 // or it would only add to the errors
+// Runs jobs that have a stamp, and says what was done.
+targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick) {
+	weights_set(s, jobs, o.profile)
+	tools := tools_mark()
+	good := jobs_run(s, jobs, o, tools)
+
+	// A file that changed after we looked at it is in there or not, and nobody knows. So that one gets no stamp.
+	now: Sources
+	built: [dynamic]string
+	for &j in jobs {
+		if j.stage != .Done || j.was_there {
+			continue
+		}
+		append(&built, j.name)
+		if job_digest(&now, j, tools) == j.inputs {
+			stamp_write(stamp_path(j.name), j.inputs, j.outputs)
+		} else {
+			fmt.printfln("%s changed while it was built, so it will be built again", j.name)
+		}
+	}
+	times_write(jobs, o.profile)
+	if !good {
+		jobs_fail(jobs)
+	}
+	FEW :: 6 // our choice
+	which := fmt.tprintf(" (%s)", strings.join(built[:], ", ")) if len(built) > 0 && len(built) <= FEW else ""
+	fmt.printfln("Up to date: %d %s, rebuilt %d%s in %.1f s", len(jobs) - len(built), "target" if len(jobs) - len(built) == 1 else "targets", len(built), which, time.duration_seconds(time.tick_since(began)))
+}
+
+job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
+	more: [dynamic]string
+	append(&more, RECIPE, tools)
+	for command in j.commands {
+		append(&more, strings.join(command, "\n"))
+	}
+	return digest_behind(s, j.from, ..more[:])
+}
+
+stamp_path :: proc(name: string) -> string {
+	return fmt.tprintf("build/%s.stamp", name)
+}
+
+/*
+Runs jobs, a few at once: each is a compiler that wants a processor and a lot of memory. Of those that can begin, the one
+goes first that takes the longest with all that waits for it, so that no long one is left alone at the end: longest
+processing time first. False if one failed, and then no other begins.
+*/
+jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> bool {
+	total, done, failed, running := len(jobs), 0, 0, 0
+	for {
+		for running < o.jobs && failed == 0 {
+			next: ^Job
+			for &j in jobs {
+				ready := j.stage == .Waits
 				for other in jobs[:j.after] {
 					ready &&= other.stage == .Done
 				}
-				if ready {
-					j.stage, j.began = .Compiles, time.tick_now()
-					job_start(&j, j.compile)
+				if ready && (next == nil || j.weight > next.weight) {
+					next = &j
 				}
-				busy ||= failed == 0
-			case .Compiles, .Links:
-				busy = true
-				state, err := os.process_wait(j.process, 0)
-				if err == .Timeout {
+			}
+			if next == nil {
+				break
+			}
+			next.began = time.tick_now()
+			if len(next.outputs) > 0 {
+				next.inputs = job_digest(s, next^, tools)
+				if !o.rebuild && stamp_fits(stamp_path(next.name), next.inputs, next.outputs) {
+					next.stage, next.was_there = .Done, true
+					total -= 1
 					continue
 				}
-				said := job_said(j)
-				j.said = strings.concatenate({j.said, string(read_file(said))})
-				os.remove(said)
-				if err != nil || state.exit_code != 0 {
-					j.stage = .Failed
-					failed += 1
-				} else if j.stage == .Compiles {
-					j.stage = .Links
-					job_start(&j, j.link)
-				} else {
-					j.stage = .Done
-					done += 1
-					image := read_file(j.to)
-					if j.program { // its name goes where the kernel looks for one. docs/abi.md, 5
-						copy(image[0x28:][:16], j.name)
-						write_file(j.to, image)
-					}
-					seconds := time.duration_seconds(time.tick_since(j.began))
-					fmt.printfln("  [%2d/%d] %-10s %5.1f s %5d KiB", done, len(jobs), j.name, seconds, (len(image) + 1023) / 1024)
-				}
+				os.remove(stamp_path(next.name)) // it is wrong from here on, whatever happens
+			}
+			next.stage = .Runs
+			running += 1
+			job_start(next)
+		}
+		if running == 0 {
+			return failed == 0
+		}
+		for &j in jobs {
+			if j.stage != .Runs {
+				continue
+			}
+			state, err := os.process_wait(j.process, 0)
+			if err == .Timeout {
+				continue
+			}
+			said := job_said(j)
+			j.said = strings.concatenate({j.said, string(read_file(said))})
+			os.remove(said)
+			j.at += 1
+			good := err == nil && state.exit_code == 0
+			if good && j.at < len(j.commands) {
+				job_start(&j)
+				continue
+			}
+			running -= 1
+			if !good {
+				j.stage = .Failed
+				failed += 1
+				continue
+			}
+			j.stage = .Done
+			j.seconds = time.duration_seconds(time.tick_since(j.began))
+			done += 1
+			if len(j.outputs) == 0 {
+				fmt.eprint(j.said)
+				continue
+			}
+			image := read_file(j.outputs[0])
+			if j.program { // its name goes where the kernel looks for one. docs/abi.md, 5
+				copy(image[0x28:][:16], j.name)
+				write_file(j.outputs[0], image)
+			}
+			fmt.printfln("  [%2d/%d] %-10s %5.1f s %5d KiB", done, total, j.name, j.seconds, (len(image) + 1023) / 1024)
+			if !strings.contains(j.said, GDB_SCRIPTS) {
+				fmt.eprint(j.said) // a warning
 			}
 		}
 		time.sleep(2 * time.Millisecond)
 	}
+}
+
+// With -debug the compiler asks LLVM for a section that only ELF has, and goes on without it.
+GDB_SCRIPTS :: ".debug_gdb_scripts"
+
+// Shows what went wrong, and ends.
+jobs_fail :: proc(jobs: []Job) -> ! {
 	names: [dynamic]string
 	for j, i in jobs {
-		if j.stage == .Failed {
-			append(&names, j.name)
+		if j.stage != .Failed {
+			continue
 		}
-		fresh := j.said != ""
+		append(&names, j.name)
+		fresh := true
 		for other in jobs[:i] {
 			fresh &&= other.said != j.said // an error in a library comes from all that use it
 		}
@@ -186,18 +338,17 @@ jobs_run :: proc(jobs: []Job) {
 			fmt.eprint(j.said)
 		}
 	}
-	if failed > 0 {
-		fail("%d of %d did not build: %s", failed, len(jobs), strings.join(names[:], ", "))
-	}
+	fail("%d of %d failed: %s", len(names), len(jobs), strings.join(names[:], ", "))
 }
 
-job_start :: proc(j: ^Job, command: []string) {
+job_start :: proc(j: ^Job) {
 	path := job_said(j^)
 	said, err := os.open(path, {.Write, .Create, .Trunc, .Inheritable})
 	if err != nil {
 		fail("cannot write %s: %v", path, err)
 	}
 	defer os.close(said)
+	command := j.commands[j.at]
 	if j.process, err = os.process_start({command = command, stdin = os.stdin, stdout = said, stderr = said}); err != nil {
 		fail("cannot run '%s': %v", command[0], err)
 	}
@@ -207,33 +358,126 @@ job_said :: proc(j: Job) -> string {
 	return fmt.tprintf("build/%s.txt", j.name)
 }
 
-// A program of its own, to be taken into the system by disk or network. docs/program.md
-app_build :: proc(folder: string) {
-	path := strings.trim_right(folder, "/\\")
-	at := strings.last_index_any(path, "/\\")
-	if name := path[at + 1:]; name != "" && os.is_dir(path) {
-		host_check_build()
-		jobs_run({program_job(name, path[:at] if at > 0 else "/" if at == 0 else ".", vet_packages())})
-		fmt.printfln("Built build/%s.exe", name)
-	} else {
-		fail("app needs the folder of a program")
+// -- How long each took the last time --
+
+TIMES_FILE :: "build/.timings"
+
+times_read :: proc() -> (times: map[string]f64) {
+	data, err := os.read_entire_file(TIMES_FILE, context.allocator)
+	text := string(data) if err == nil else ""
+	for line in strings.split_lines_iterator(&text) {
+		name, _, seconds := strings.partition(line, " ")
+		if value, ok := strconv.parse_f64(seconds); ok {
+			times[name] = value
+		}
+	}
+	return
+}
+
+times_write :: proc(jobs: []Job, profile: Profile) {
+	times := times_read()
+	for j in jobs {
+		if j.stage == .Done && !j.was_there {
+			times[time_name(j.name, profile)] = j.seconds
+		}
+	}
+	names, _ := slice.map_keys(times)
+	slice.sort(names)
+	lines: [dynamic]string
+	for name in names {
+		append(&lines, fmt.tprintf("%s %.2f\n", name, times[name]))
+	}
+	write_file(TIMES_FILE, transmute([]u8)strings.concatenate(lines[:]))
+}
+
+time_name :: proc(name: string, profile: Profile) -> string {
+	return fmt.tprintf("%s.%v", name, profile)
+}
+
+// Of what was never built here, the size of the sources says something too.
+weights_set :: proc(s: ^Sources, jobs: []Job, profile: Profile) {
+	SECONDS_PER_FILE :: 0.05 // our choice, after what browse takes
+	times := times_read()
+	for &j in jobs {
+		known: bool
+		if j.weight, known = times[time_name(j.name, profile)]; !known {
+			j.weight = SECONDS_PER_FILE * f64(len(files_behind(s, j.from)))
+		}
+	}
+	for j in jobs {
+		for &other in jobs[:j.after] {
+			other.weight += j.weight
+		}
 	}
 }
 
-build_image :: proc(key: ^Signing_Key, stays: bool) {
+// A program of its own, to be taken into the system by disk or network. docs/program.md
+app_build :: proc(args: []string) {
 	began := time.tick_now()
+	o, rest := build_options_take(args)
+	if len(rest) != 1 {
+		fail("app needs the folder of a program")
+	}
+	folder, _ := strings.replace_all(strings.trim_right(rest[0], "/\\"), "\\", "/")
+	at := strings.last_index_byte(folder, '/')
+	name := folder[at + 1:]
+	if name == "" || !os.is_dir(folder) {
+		fail("app needs the folder of a program, and '%s' is none", rest[0])
+	}
+	host_check_build()
+	s: Sources
+	job := program_job(&s, name, folder[:at] if at > 0 else "/" if at == 0 else ".", vet_packages(&s), o.profile)
+	targets_run(&s, {job}, o, began)
+	fmt.printfln("Built build/%s.exe", name)
+}
+
+// Builds the whole system, and packs it.
+system_build :: proc(o: Build_Options, signs: bool) {
+	key_path := KEY_FILE if signs else BUILD_KEY_FILE
+	key := key_open(key_path)
+	build_targets(o)
+	build_image(&key, key_path, o)
+}
+
+// Packs what was built, unless that is what the image has already. `key` is the one that init was built with.
+build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
+	began := time.tick_now()
+	files := system_files(nil, o)
+	s: Sources
+	parts: [dynamic]string
+	append(&parts, string(hex.encode(read_file(PUBLIC_FILE))))
+	nodes_name(files, "", &parts)
+	inputs := digest_behind(&s, package_files(&s, "meta"), ..parts[:]) // how it is packed counts too
+	STAMP :: SYSTEM_IMAGE + ".stamp"
+	if !o.rebuild && stamp_fits(STAMP, inputs, {SYSTEM_IMAGE}) {
+		fmt.printfln("%s has all of that already", SYSTEM_IMAGE)
+		return
+	}
 	// Under another name first, so that nobody ever finds half of one.
 	NEW :: SYSTEM_IMAGE + ".new"
-	write_image(NEW, system_tree(key, stays, nil))
+	write_image(NEW, system_sign(files, key, key_path))
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
 		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
 	}
+	stamp_write(STAMP, inputs, {SYSTEM_IMAGE})
 	fmt.printfln("Signed and packed %s in %.1f s", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
 }
 
-// All files of the volume that the machine starts from, with their signed list. `firmware` is for devices that
+nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {
+	for node in nodes {
+		path := fmt.tprintf("%s/%s", folder, node.name)
+		if node.children != nil {
+			nodes_name(node.children, path, parts)
+			continue
+		}
+		digest := digest_of(node.data)
+		append(parts, path, string(hex.encode(digest[:])))
+	}
+}
+
+// All files of the volume that the machine starts from, but for their signed list. `firmware` is for devices that
 // have none of their own, or nil.
-system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node {
+system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	programs: [dynamic]Node
 	names := PROGRAMS
 	for name in names[EMBEDDED:] {
@@ -251,7 +495,7 @@ system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node 
 	)
 	wallpapers := []Node{
 		{name = "VALKNUT.SVG", data = read_file("meta/samples/valknut.svg")},
-		{name = "DEFAULT.PNG", data = wallpaper_png()},
+		{name = "DEFAULT.PNG", data = wallpaper_cached(o)},
 		{name = "AURORA.PNG", data = read_file("meta/samples/aurora.png")},
 	}
 	music := []Node{
@@ -275,7 +519,15 @@ system_tree :: proc(key: ^Signing_Key, stays: bool, firmware: []Node) -> []Node 
 	}
 	boot := slice.clone([]Node{{name = "BOOTX64.EFI", data = read_file(EFI)}})
 	append(&tree, Node{name = "EFI", children = slice.clone([]Node{{name = "BOOT", children = boot}})})
-	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, stays, tree[:])})
-	tree[0].children = programs[:]
 	return tree[:]
+}
+
+// Adds the signed list of all files to the programs.
+system_sign :: proc(files: []Node, key: ^Signing_Key, key_path: string) -> []Node {
+	tree := slice.clone(files)
+	programs: [dynamic]Node
+	append(&programs, ..files[0].children)
+	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, key_path, files)})
+	tree[0].children = programs[:]
+	return tree
 }

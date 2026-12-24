@@ -12,7 +12,8 @@ PART_BYTES :: 512 * 1024 // what one request brings; the bridge takes up to 1 Mi
 BACK_LIMIT :: 5 * time.Minute // our choice: for a slow stick
 
 deploy :: proc(args: []string) {
-	to, rest := rpc_target_read(args)
+	build, given := build_options_take(args)
+	to, rest := rpc_target_read(given)
 	reboot, bare := false, false
 	firmware: string
 	for arg in rest {
@@ -40,9 +41,9 @@ deploy :: proc(args: []string) {
 	if to.host != "" {
 		puppet_key(path = to.key) // before all the work
 	}
-	key := key_open(stays = true)
-	build_kernel()
-	tree := system_tree(&key, true, drivers)
+	key := key_open(KEY_FILE)
+	build_targets(build)
+	tree := system_sign(system_files(drivers, build), &key, KEY_FILE)
 
 	wire := rpc_open(to)
 	rpc_ask(&wire, "deploy", `{"begin":true}`)

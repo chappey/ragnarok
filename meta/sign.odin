@@ -4,17 +4,20 @@ import "core:crypto"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:strings"
 import "../userspace/lib/crypto/hash"
 import "../userspace/lib/crypto/lms"
 import "../userspace/lib/manifest"
 
-// Signs the files of the system. Usually each build has a key of its own, which signs once and is forgotten. One that
-// stays is for machines that take a new system later. A leaf that has signed two messages lets anybody sign a third, so
-// the file says which leaves are used up before one is. NIST SP 800-208, 8.1; Services 21
+// Signs the files of the system. One key is for the builds of this computer: init has its public half in it, so a new key
+// each time would mean a new kernel each time. It has 32 signatures, and then there is another. The key that stays is for
+// machines that take a new system later. A leaf that has signed two messages lets anybody sign a third, so the file says
+// which leaves are used up before one is. NIST SP 800-208, 8.1; Services 21
 
 KEY_NAME    :: "lms.key"
 KEY_FILE    :: "build/" + KEY_NAME
-KEY_NEXT    :: "build/lms.key.new" // made by whoever takes a leaf, so there is only one at a time
+KEY_NEXT    :: ".new" // behind its path: made by whoever takes a leaf, so there is only one at a time
+BUILD_KEY_FILE :: "build/build.key"
 PUBLIC_FILE :: "build/lms.pub" // for init
 
 Signing_Key :: struct #packed {
@@ -31,37 +34,43 @@ key_generate :: proc(tree_type: u32be) -> (key: Signing_Key) {
 	return
 }
 
-// The key of this build: the one that stays, or one for just this time. Its public half goes to where init takes it from.
-key_open :: proc(stays: bool) -> (key: Signing_Key) {
-	if stays {
-		if !os.exists(KEY_FILE) {
-			fail("there is no %s; 'keygen' makes it", KEY_FILE)
-		}
-		key = key_read()
-		key_check_left(&key)
-	} else {
-		key = key_generate(lms.TREE_H5)
+// The key of this build: KEY_FILE or BUILD_KEY_FILE. Its public half goes to where init takes it from.
+key_open :: proc(path: string) -> (key: Signing_Key) {
+	if os.exists(path) {
+		key = key_read(path)
+	} else if path == KEY_FILE {
+		fail("there is no %s; 'keygen' makes it", path)
 	}
+	if path == BUILD_KEY_FILE && (key == {} || key_is_used_up(&key)) {
+		key = key_generate(lms.TREE_H5)
+		key_write(key_lock(path), &key, path)
+	}
+	key_check_left(&key, path)
 	write_file(PUBLIC_FILE, mem.ptr_to_bytes(&key.public))
 	return
 }
 
-key_read :: proc() -> (key: Signing_Key) {
-	data := read_file(KEY_FILE)
+key_read :: proc(path: string) -> (key: Signing_Key) {
+	data := read_file(path)
 	if len(data) != size_of(key) {
-		fail("%s is not a key", KEY_FILE)
+		fail("%s is not a key", path)
 	}
 	copy(mem.ptr_to_bytes(&key), data)
 	mem.zero_explicit(raw_data(data), len(data))
 	if _, _, ok := lms.parameters(&key.public); !ok {
-		fail("%s is not a key", KEY_FILE)
+		fail("%s is not a key", path)
 	}
 	return
 }
 
-key_check_left :: proc(key: ^Signing_Key) {
-	if _, height, _ := lms.parameters(&key.public); u32(key.leaf) >> height != 0 {
-		fail("all %d signatures of %s are used up; make another key", 1 << height, KEY_FILE)
+key_is_used_up :: proc(key: ^Signing_Key) -> bool {
+	_, height, _ := lms.parameters(&key.public)
+	return u32(key.leaf) >> height != 0
+}
+
+key_check_left :: proc(key: ^Signing_Key, path: string) {
+	if key_is_used_up(key) {
+		fail("all %d signatures of %s are used up; make another key", u32(key.leaf), path)
 	}
 }
 
@@ -71,20 +80,21 @@ key_make :: proc() {
 		fail("%s is there already", KEY_FILE)
 	}
 	key := key_generate(lms.TREE_H10)
-	key_write(key_lock(), &key)
+	key_write(key_lock(KEY_FILE), &key, KEY_FILE)
 	fmt.printfln("Wrote %s. Keep it secret, and never bring back an older copy: that would sign twice with one leaf", KEY_FILE)
 }
 
-key_lock :: proc() -> ^os.File {
-	f, err := os.open(KEY_NEXT, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
+key_lock :: proc(path: string) -> ^os.File {
+	next := strings.concatenate({path, KEY_NEXT})
+	f, err := os.open(next, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
 	if err != nil {
-		fail("cannot make %s: %v. If no other build is running, delete it", KEY_NEXT, err)
+		fail("cannot make %s: %v. If no other build is running, delete it", next, err)
 	}
 	return f
 }
 
 // Replaces the key file in one step, once the new one is on the disk.
-key_write :: proc(f: ^os.File, key: ^Signing_Key) {
+key_write :: proc(f: ^os.File, key: ^Signing_Key, path: string) {
 	n, err := os.write(f, mem.ptr_to_bytes(key))
 	if err == nil {
 		err = os.sync(f)
@@ -93,26 +103,26 @@ key_write :: proc(f: ^os.File, key: ^Signing_Key) {
 		err = close
 	}
 	if err == nil && n == size_of(key^) {
-		err = os.rename(KEY_NEXT, KEY_FILE)
+		err = os.rename(strings.concatenate({path, KEY_NEXT}), path)
 	}
 	if err != nil || n != size_of(key^) {
-		fail("cannot write %s: %v", KEY_FILE, err)
+		fail("cannot write %s: %v", path, err)
 	}
 }
 
-// Takes the next leaf of a key that stays. It counts as used from here on, whatever happens to the build.
-leaf_take :: proc(key: ^Signing_Key) {
-	f := key_lock()
-	now := key_read()
-	if now.public != key.public || u32(now.leaf) >> lms.TREE_HEIGHTS[now.public.tree_type] != 0 {
+// Takes the next leaf. It counts as used from here on, whatever happens to the build.
+leaf_take :: proc(key: ^Signing_Key, path: string) {
+	f := key_lock(path)
+	now := key_read(path)
+	if now.public != key.public || key_is_used_up(&now) {
 		os.close(f)
-		os.remove(KEY_NEXT)
-		key_check_left(&now)
-		fail("%s has changed during the build", KEY_FILE)
+		os.remove(strings.concatenate({path, KEY_NEXT}))
+		key_check_left(&now, path)
+		fail("%s has changed during the build", path)
 	}
 	key^ = now
 	now.leaf += 1
-	key_write(f, &now)
+	key_write(f, &now, path)
 }
 
 // https://www.rfc-editor.org/rfc/rfc8554.html#appendix-A
@@ -176,13 +186,11 @@ number_add :: proc(to: ^[dynamic]u8, number: u32be) {
 }
 
 // The list of all files below some folders of the image, signed. The key has done its work then.
-manifest_make :: proc(key: ^Signing_Key, stays: bool, folders: []Node) -> []u8 {
+manifest_make :: proc(key: ^Signing_Key, key_path: string, folders: []Node) -> []u8 {
 	entries: [dynamic]manifest.Entry
 	entries_add(&entries, folders, "")
 	body := mem.slice_to_bytes(entries[:])
-	if stays {
-		leaf_take(key)
-	}
+	leaf_take(key, key_path)
 	file: [dynamic]u8
 	append(&file, ..sign(key, body))
 	append(&file, ..body)

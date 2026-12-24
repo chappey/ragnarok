@@ -52,6 +52,11 @@ host_find_qemu :: proc() -> (qemu, firmware: string) {
 	fail("no UEFI firmware found; install your distribution's OVMF package")
 }
 
+// Where a tool is, or "".
+host_find_tool :: proc(name: string) -> string {
+	return find_on_path(name)
+}
+
 find_on_path :: proc(name: string) -> string {
 	dirs := os.get_env("PATH", context.allocator)
 	for dir in strings.split_iterator(&dirs, ":") {

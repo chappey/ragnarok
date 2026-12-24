@@ -3,6 +3,7 @@ package meta
 import "base:runtime"
 import "core:math"
 import "core:math/linalg"
+import "core:os"
 import "../userspace/lib/image"
 
 // Draws the picture that is behind the windows after a start, so that no binary of it is in the repository:
@@ -28,6 +29,19 @@ WAVES := [?]Wave{ // the farthest first
 	{0.61, 0.070, 1.25, 0.55, {0x2E, 0x43, 0x6E}, {0x21, 0x26, 0x32}},
 	{0.73, 0.055, 0.80, 0.30, {0x29, 0x37, 0x57}, {0x1F, 0x22, 0x2A}},
 	{0.85, 0.045, 1.10, 0.80, {0x24, 0x2D, 0x42}, {0x1C, 0x1D, 0x20}},
+}
+
+// It takes a while to draw, and is always the same if nobody has changed the code for it.
+wallpaper_cached :: proc(o: Build_Options) -> []u8 {
+	FILE  :: "build/default_wallpaper.png"
+	STAMP :: FILE + ".stamp"
+	s: Sources
+	inputs := digest_behind(&s, {"meta/wallpaper.odin"})
+	if !os.exists(FILE) || o.rebuild || !stamp_fits(STAMP, inputs, {FILE}) {
+		write_file(FILE, wallpaper_png())
+		stamp_write(STAMP, inputs, {FILE})
+	}
+	return read_file(FILE)
 }
 
 wallpaper_png :: proc() -> []u8 {

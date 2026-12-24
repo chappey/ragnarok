@@ -20,7 +20,8 @@ FIRMWARE_FILE :: FIRMWARE_FOLDER + "/iwlwifi-8265-36.ucode"
 usb_image_make :: proc(args: []string) {
 	ssid, pass, pass_file, firmware: string
 	bare := false
-	for arg in args {
+	build, rest := build_options_take(args)
+	for arg in rest {
 		name, value := option_split(arg)
 		switch name {
 		case "--wifi-ssid": ssid = value
@@ -64,13 +65,13 @@ usb_image_make :: proc(args: []string) {
 	if !os.exists(KEY_FILE) { // or `deploy` could never replace what is on the stick
 		key_make()
 	}
-	key := key_open(stays = true)
-	build_kernel()
+	key := key_open(KEY_FILE)
+	build_targets(build)
 	img := make([]u8, USB_SIZE)
 	system: Partition = {type = GUID_ESP, label = LABEL, guid = guid_random(), size = IMAGE_SIZE}
 	own: Partition = {type = GUID_OURS, label = "FILES", guid = guid_random()}
 	write_gpt(img, {&system, &own}, guid_random())
-	fat_volume_make(system, system_tree(&key, true, drivers))
+	fat_volume_make(system, system_sign(system_files(drivers, build), &key, KEY_FILE))
 	exfat_volume_make(own, files[:])
 	write_file(USB_IMAGE + ".new", img) // as with SYSTEM_IMAGE
 	if err := os.rename(USB_IMAGE + ".new", USB_IMAGE); err != nil {

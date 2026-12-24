@@ -29,6 +29,20 @@ host_step_aside :: proc() {
 	}
 }
 
+// Where a tool is, or "". The installer of LLVM does not add itself to PATH unless asked to.
+host_find_tool :: proc(name: string) -> string {
+	if os.is_file(name) {
+		return name
+	}
+	dirs := fmt.tprintf("%s;%s/LLVM/bin", os.get_env("PATH", context.allocator), os.get_env("ProgramFiles", context.allocator))
+	for dir in strings.split_iterator(&dirs, ";") {
+		if path := fmt.tprintf("%s/%s.exe", dir, name); os.is_file(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 // Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.
 host_is_written :: proc(path: string) -> bool {
 	file := windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, nil)
