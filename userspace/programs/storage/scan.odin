@@ -25,7 +25,7 @@ File :: struct {
 }
 
 g_open := NONE // the folder that is shown, or NONE: a list of those that were given
-g_files: [FILES_MOST]File // in it
+g_files: []File // in it. See table_fit
 g_file_count: int
 g_least: int // the smallest of them, once there is no more room
 g_others: int // files that found none
@@ -34,7 +34,7 @@ g_files_due: bool // the files of g_open are still to be listed
 
 // What is in the list: the number of a folder, or FOLDERS_MOST and the number of a file.
 Row :: i32
-g_rows: [FOLDERS_MOST + FILES_MOST]Row
+g_rows: []Row
 g_list: ui.List // of g_rows
 g_followed := Row(NONE) // the picked row, which stays so wherever it goes; NONE: the place in the list stays
 
@@ -180,13 +180,14 @@ file_add :: proc "contextless" (name: string, kind: Kind, size: u64) {
 			return
 		}
 	} else {
+		table_fit(&g_files, at)
 		g_file_count += 1
 	}
 	f := &g_files[at]
 	f.name_count, f.size, f.kind = copy(f.name[:], name), size, kind
 	if g_file_count == FILES_MOST {
 		g_least = 0
-		for &file, i in g_files {
+		for &file, i in g_files[:g_file_count] {
 			if file.size < g_files[g_least].size {
 				g_least = i
 			}
@@ -254,6 +255,7 @@ rows_build :: proc "contextless" () {
 	if g_open != NONE {
 		first, end = folders_in(g_open)
 	}
+	table_fit(&g_rows, end - first + g_file_count)
 	count := 0
 	for at in first ..< end {
 		if !g_folders[at].is_removed {

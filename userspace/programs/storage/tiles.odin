@@ -43,11 +43,10 @@ Tile :: struct {
 	has_title:  bool,
 }
 
-g_tiles: [TILES_MOST]Tile
+g_tiles: []Tile // see table_fit
 g_tile_count: int
 @(private = "file")
-g_items: [FOLDERS_MOST + KEPT_MOST + len(Kind) + 1]Item // of one folder. It has either files of g_files or of g_kept
-#assert(FILES_MOST <= KEPT_MOST)
+g_items: []Item // of one folder. It has either files of g_files or of g_kept
 @(private = "file")
 g_kept_order: [KEPT_MOST]u16 // by folder
 @(private = "file")
@@ -93,7 +92,7 @@ map_lay :: proc "contextless" (folder: int, r: draw.Rect, title, title_width: in
 			draw.split_top(&inside, title)
 		}
 		if inside.w >= SPLIT_LEAST && inside.h >= SPLIT_LEAST && tiles_fill(int(t.at), int(t.depth) + 1, inside, least, false) {
-			t.is_split, t.has_title = true, has_title
+			g_tiles[at].is_split, g_tiles[at].has_title = true, has_title // the table may have moved
 		}
 	}
 }
@@ -108,6 +107,7 @@ items_find :: proc "contextless" (folder: int, has_files: bool) -> (count: int) 
 	} else {
 		first, end = folders_in(folder)
 	}
+	table_fit(&g_items, end - first + max(g_file_count, g_kept_there) + len(Kind) + 1)
 	for at in first ..< end {
 		if f := &g_folders[at]; !f.is_removed && f.size > 0 {
 			g_items[count] = {size = f.size, at = i32(at), what = .Folder}
@@ -192,9 +192,10 @@ tiles_fill :: proc "contextless" (folder, depth: int, r: draw.Rect, least: int, 
 		g_items[large] = small
 		count = large + 1
 	}
-	if count > len(g_tiles) - g_tile_count {
+	if count > TILES_MOST - g_tile_count {
 		return false
 	}
+	table_fit(&g_tiles, g_tile_count + count)
 	return items_place(g_items[:count], shift, folder, depth, r)
 }
 

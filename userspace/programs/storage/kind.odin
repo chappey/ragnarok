@@ -84,7 +84,7 @@ kind_of :: proc "contextless" (name: string) -> Kind {
 
 Kind_Sizes :: [Kind]u64
 
-g_kinds: [FOLDERS_MOST]Kind_Sizes // of the files in each folder, without those in its folders
+g_kinds: []Kind_Sizes // of the files in each folder, without those in its folders
 
 // -- The largest files of all --
 
@@ -100,7 +100,7 @@ Kept :: struct {
 }
 
 // A heap with the smallest one on top, so that it is the one to go. Until it is full they are just in a row.
-g_kept: [KEPT_MOST]Kept
+g_kept: []Kept // see table_fit
 g_kept_count: int
 
 kept_name :: proc "contextless" (k: ^Kept) -> string {
@@ -142,6 +142,7 @@ kept_add :: proc "contextless" (folder: int, name: string, kind: Kind, size: u64
 		return
 	}
 	if g_kept_count < KEPT_MOST {
+		table_fit(&g_kept, g_kept_count)
 		g_kept[g_kept_count] = kept_make(folder, name, kind, size)
 		g_kept_count += 1
 		if g_kept_count == KEPT_MOST {

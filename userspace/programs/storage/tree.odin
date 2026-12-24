@@ -1,7 +1,10 @@
 package storage
 
-// The folders that were found, and what is in each of them, all in tables of a fixed size. It knows nothing of a window
-// or a disk: whoever lists a folder tells it what is there. A disk may be damaged, so no number from it is trusted.
+import "lib:ipc"
+
+// The folders that were found, and what is in each of them, all in tables that grow up to a fixed size. It knows nothing
+// of a window or a disk: whoever lists a folder tells it what is there. A disk may be damaged, so no number from it is
+// trusted.
 
 FOLDERS_MOST :: 32768 // our choice
 NAMES_BYTES  :: 1 << 20 // our choice: 32 for each folder
@@ -24,13 +27,34 @@ Folder :: struct {
 	is_removed: bool,
 }
 
-g_folders: [FOLDERS_MOST]Folder
+g_folders: []Folder // see table_fit
 g_folder_count: int
-g_names: [NAMES_BYTES]u8
+g_names: []u8
 g_names_used: int
 g_next: int // all before it are listed
 
+TABLE_LEAST :: 1024 // our choice
+
+// Makes room behind the first `count` entries. A full table moves to memory of twice the size or more, so a small disk
+// needs little. No pointer into the table outlives this.
+table_fit :: proc "contextless" (table: ^[]$T, count: int) {
+	if count < len(table) {
+		return
+	}
+	old, most := table^, max(2 * len(table), TABLE_LEAST)
+	for most <= count {
+		most *= 2
+	}
+	table^ = ([^]T)(ipc.memory_new(most * size_of(T)))[:most]
+	copy(table^, old)
+	if old != nil {
+		ipc.memory_free(([^]u8)(raw_data(old)), len(old) * size_of(T))
+	}
+}
+
 tree_clear :: proc "contextless" (given: int) {
+	table_fit(&g_folders, given)
+	table_fit(&g_kinds, given)
 	g_folder_count, g_names_used, g_next = given, 0, 0
 	for i in 0 ..< given {
 		g_folders[i], g_kinds[i] = {parent = NONE, given = u8(i)}, {}
@@ -57,13 +81,17 @@ folders_in :: proc "contextless" (at: int) -> (first, end: int) {
 
 // Adds a folder that was found in the one being listed. If there is no room for it, that is counted.
 folder_add :: proc "contextless" (parent: int, name: string) {
-	p := &g_folders[parent]
-	path_count := int(p.path_count) + (1 if p.path_count > 0 else 0) + len(name)
+	before := int(g_folders[parent].path_count)
+	path_count := before + (1 if before > 0 else 0) + len(name)
 	fits := len(name) <= min(NAMES_BYTES - g_names_used, int(max(u8))) && path_count <= PATH_MOST
 	if !fits || g_folder_count == FOLDERS_MOST {
 		missed_add(parent)
 		return
 	}
+	table_fit(&g_folders, g_folder_count)
+	table_fit(&g_kinds, g_folder_count)
+	table_fit(&g_names, g_names_used + len(name))
+	p := &g_folders[parent]
 	if p.count == 0 {
 		p.first = i32(g_folder_count)
 	}
