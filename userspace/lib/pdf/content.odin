@@ -607,7 +607,7 @@ space_use :: proc "contextless" (w: ^Walk, v: Value) {
 		return
 	}
 	if !space_read(w.d, v, w.resources, &w.space) {
-		w.space.kind, w.space.count, w.space.is_indexed, w.space.tint = .Gray, 1, false, {}
+		w.space.kind, w.space.count, w.space.is_indexed, w.space.is_none, w.space.tint = .Gray, 1, false, false, {}
 	}
 	of^ = v
 }
@@ -617,6 +617,9 @@ ink_color :: proc "contextless" (w: ^Walk, ink: ^Ink, numbers: []f64) {
 	temp := dsa.arena_temp_begin(&w.d.arena)
 	fs := Functions{d = w.d}
 	ink.color = space_color(&fs, &w.space, numbers)
+	if w.space.is_none {
+		ink.pattern = {kind = .Null}
+	}
 	dsa.arena_temp_end(temp)
 }
 

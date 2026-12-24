@@ -6,7 +6,8 @@ import "lib:math"
 
 /*
 Color spaces, 8.6. Every color ends as sRGB. What a file says about the exact colors of a device, such as an ICC
-profile or the gamma of CalRGB, is not used: these spaces count as the plain ones with as many numbers.
+profile, is not used: these spaces count as the plain ones with as many numbers. Only CalGray and CalRGB say it in a
+few of their own.
 */
 
 @(private)
@@ -27,8 +28,11 @@ Space :: struct {
 	table:       [256 * 4]u8, // of the others that a file may have, only the first colors count
 	table_count: int, // bytes for each color
 	tint:        Value, // the function that makes one of `kind`. 8.6.6.4 and 8.6.6.5
-	white:       [3]f64, // of Lab
-	range:       [4]f64,
+	range:       [4]f64, // of Lab
+	is_none:     bool, // no ink at all, so that nothing can be seen
+	is_cal:      bool, // 8.6.5.2 and 8.6.5.3
+	gamma:       [3]f64,
+	light:       [3][3]f64, // how much of the light of the screen each number gives
 }
 
 @(rodata)
@@ -46,7 +50,7 @@ SPACE_COUNTS := [Space_Kind]int {
 space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Space, depth := 0) -> bool {
 	v := resolve(d, given)
 	if depth == 0 {
-		s.kind, s.count, s.is_indexed, s.tint, s.white, s.range = .Gray, 1, false, {}, {}, {}
+		s.kind, s.count, s.is_indexed, s.is_none, s.is_cal, s.tint, s.range = .Gray, 1, false, false, false, {}, {}
 	}
 	if depth > 4 {
 		return false
@@ -58,9 +62,13 @@ space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Spa
 	}
 	buffer: [16]u8
 	switch text := name_text(name, buffer[:]); text {
-	case "DeviceGray", "G", "CalGray":             s.kind = .Gray
-	case "DeviceRGB", "RGB", "CalRGB", "CalCMYK":  s.kind = .Rgb if text != "CalCMYK" else .Cmyk
-	case "DeviceCMYK", "CMYK":                     s.kind = .Cmyk
+	case "DeviceGray", "G":               s.kind = .Gray
+	case "DeviceRGB", "RGB":              s.kind = .Rgb
+	case "DeviceCMYK", "CMYK", "CalCMYK": s.kind = .Cmyk
+	case "CalGray", "CalRGB":
+		s.kind = .Gray if text == "CalGray" else .Rgb
+		dict, _ := item_get(d, v, &at)
+		cal_read(d, s, dict)
 	case "Pattern":
 		if v.kind == .Array { // the color that a pattern without its own is drawn in
 			if under, ok := item_next(d, v, &at); ok && space_read(d, under, resources, s, depth + 1) {
@@ -79,7 +87,6 @@ space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Spa
 	case "Lab":
 		s.kind = .Lab
 		dict, _ := item_get(d, v, &at)
-		numbers_get(d, get(d, dict, "WhitePoint"), s.white[:])
 		if numbers_get(d, get(d, dict, "Range"), s.range[:]) != 4 {
 			s.range = {-100, 100, -100, 100}
 		}
@@ -91,13 +98,17 @@ space_read :: proc "contextless" (d: ^Document, given, resources: Value, s: ^Spa
 			return false
 		}
 		count := 1
+		is_none := name_is(names, "None") // 8.6.6.4, and 8.6.6.5 for more
 		if names.kind == .Array {
 			count = 0
 			i := 0
-			for _ in item_next(d, names, &i) {
+			is_none = true
+			for one in item_get(d, names, &i) {
 				count += 1
+				is_none &&= name_is(one, "None")
 			}
 		}
+		s.is_none = is_none
 		s.tint = tint
 		s.count = min(count, FUNCTION_NUMBERS_MOST)
 		return count > 0
@@ -182,28 +193,93 @@ space_color :: proc "contextless" (fs: ^Functions, s: ^Space, given: []f64) -> u
 @(private)
 color_make :: proc "contextless" (s: ^Space, c: Numbers) -> u32 {
 	rgb: [3]f64
+	if s.is_cal {
+		return cal_color(s, c)
+	}
 	switch s.kind {
 	case .Gray, .Pattern: rgb = c[0]
 	case .Rgb:            rgb = {c[0], c[1], c[2]}
 	case .Cmyk:           return cmyk_color({f32(c[0]), f32(c[1]), f32(c[2]), f32(c[3])})
 	case .Lab:
 		m := (clamp(c[0], 0, 100) + 16) / 116
-		l, n := m + c[1] / 500, m - c[2] / 200
+		l, n := m + clamp(c[1], s.range[0], s.range[1]) / 500, m - clamp(c[2], s.range[2], s.range[3]) / 200
 		// The white of the space becomes the white of the screen.
 		curve :: proc "contextless" (x: f64) -> f64 {
 			return x * x * x if x >= 6.0 / 29 else 108.0 / 841 * (x - 4.0 / 29)
 		}
 		x, y, z := 0.9505 * curve(l), curve(m), 1.089 * curve(n)
-		light := [3]f64 { // the primaries of sRGB
-			3.2406 * x - 1.5372 * y - 0.4986 * z,
-			-0.9689 * x + 1.8758 * y + 0.0415 * z,
-			0.0557 * x - 0.204 * y + 1.057 * z,
-		}
-		for v, i in light {
-			rgb[i] = 12.92 * v if v <= 0.0031308 else 1.055 * math.pow(v, 1 / 2.4) - 0.055
+		for v, i in light_of({x, y, z}) {
+			rgb[i] = light_number(v)
 		}
 	}
 	return level(rgb[0]) << 16 | level(rgb[1]) << 8 | level(rgb[2])
+}
+
+// From CIE XYZ to the primaries of sRGB
+@(private)
+light_of :: proc "contextless" (c: [3]f64) -> [3]f64 {
+	return {
+		3.2406 * c.x - 1.5372 * c.y - 0.4986 * c.z,
+		-0.9689 * c.x + 1.8758 * c.y + 0.0415 * c.z,
+		0.0557 * c.x - 0.204 * c.y + 1.057 * c.z,
+	}
+}
+
+@(private)
+light_number :: proc "contextless" (v: f64) -> f64 {
+	return 12.92 * v if v <= 0.0031308 else 1.055 * math.pow(min(v, 1), 1 / 2.4) - 0.055
+}
+
+/*
+Tables 63 and 64. Most files describe a screen like this one, and then the space counts as the plain one, which keeps
+its numbers exact and its pictures fast.
+*/
+@(private)
+cal_read :: proc "contextless" (d: ^Document, s: ^Space, dict: Value) {
+	white: [3]f64
+	if numbers_get(d, get(d, dict, "WhitePoint"), white[:]) != 3 || min(white.x, white.y, white.z) < 1e-3 {
+		return
+	}
+	s.gamma = 1
+	matrix_ := [9]f64{1, 0, 0, 0, 1, 0, 0, 0, 1}
+	if s.kind == .Gray {
+		if gamma := get(d, dict, "Gamma"); is_number(gamma) {
+			s.gamma = clamp(gamma.number, 0.01, 100)
+		}
+	} else {
+		given: [3]f64
+		if numbers_get(d, get(d, dict, "Gamma"), given[:]) == 3 {
+			for g, i in given {
+				s.gamma[i] = clamp(g, 0.01, 100)
+			}
+		}
+		if m: [9]f64; numbers_get(d, get(d, dict, "Matrix"), m[:]) == 9 {
+			matrix_ = m
+		}
+	}
+	is_screen := true
+	for &part, i in s.light {
+		xyz := [3]f64{matrix_[3 * i], matrix_[3 * i + 1], matrix_[3 * i + 2]}
+		if s.kind == .Gray {
+			xyz = white / 3
+		}
+		// The white of the space becomes the white of the screen.
+		part = light_of({xyz.x / white.x * 0.9505, xyz.y / white.y, xyz.z / white.z * 1.089})
+		is_screen &&= abs(s.gamma[i] - 2.2) < 0.05
+		for x, k in part {
+			is_screen &&= s.kind == .Gray || abs(x - (1 if i == k else 0)) < 0.02
+		}
+	}
+	s.is_cal = !is_screen
+}
+
+@(private)
+cal_color :: proc "contextless" (s: ^Space, c: Numbers) -> u32 {
+	light: [3]f64
+	for part, i in s.light {
+		light += part * math.pow(clamp(c[i] if s.kind == .Rgb else c[0], 0, 1), s.gamma[i])
+	}
+	return level(light_number(light.x)) << 16 | level(light_number(light.y)) << 8 | level(light_number(light.z))
 }
 
 @(private)

@@ -36,6 +36,9 @@ Rows :: struct {
 	row:           []u8,
 	decode:        [2 * FUNCTION_NUMBERS_MOST]f64,
 	is_plain:      bool, // 8 bits as they are for the screen
+	is_cal:        bool, // 8 bits of CalRGB, which go through these two
+	light:         [3][256]f32,
+	numbers:       [4096]u8, // of the screen, for a light
 	table:         [256]u32, // for one color
 	space:         Space,
 	keyed:         int, // samples whose range is not seen. 8.9.6.4
@@ -116,6 +119,7 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 		r.width, r.height, r.bits = picture.width, picture.height, 8
 		if colors := 1 if picture.color == 0 else 3; colors != r.space.count {
 			r.space.kind, r.space.count, r.space.is_indexed, r.space.tint = .Gray if colors == 1 else .Rgb, colors, false, {}
+			r.space.is_cal, r.space.is_none = false, false
 		}
 		band := dsa.arena_reserve(&d.arena, image.JPEG_BAND_ROWS * r.width * size_of(u32), 16)
 		if band == nil {
@@ -160,6 +164,17 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 		}
 	}
 	r.is_plain = r.space.kind == .Rgb && !r.space.is_indexed && r.space.tint.kind == .None && !is_changed && r.bits == 8 && r.keyed == 0
+	if r.is_plain && r.space.is_cal {
+		r.is_plain, r.is_cal = false, true
+		for &lights, i in r.light {
+			for &light, number in lights {
+				light = f32(math.pow(f64(number) / 255, r.space.gamma[i]))
+			}
+		}
+		for &number, i in r.numbers {
+			number = u8(level(light_number(f64(i) / (len(r.numbers) - 1))))
+		}
+	}
 	if r.colors == 1 {
 		steps := min(1 << uint(r.bits), 256)
 		for i in 0 ..< steps {
@@ -251,6 +266,22 @@ rows_take :: proc "contextless" (user_ptr: rawptr, y: int, into: []u32) {
 		for &pixel, x in into {
 			p := r.row[3 * (r.first + x):][:3]
 			pixel = 0xFF000000 | u32(p[0]) << 16 | u32(p[1]) << 8 | u32(p[2])
+		}
+		return
+	}
+	if r.is_cal {
+		most := f32(len(r.numbers) - 1)
+		parts: [3][3]f32
+		for &part, i in parts {
+			part = {f32(r.space.light[i].x), f32(r.space.light[i].y), f32(r.space.light[i].z)} * most
+		}
+		for &pixel, x in into {
+			p := r.row[3 * (r.first + x):][:3]
+			light := parts[0] * r.light[0][p[0]] + parts[1] * r.light[1][p[1]] + parts[2] * r.light[2][p[2]]
+			pixel = 0xFF000000
+			for one, i in light {
+				pixel |= u32(r.numbers[int(clamp(one, 0, most) + 0.5)]) << uint(16 - 8 * i)
+			}
 		}
 		return
 	}
