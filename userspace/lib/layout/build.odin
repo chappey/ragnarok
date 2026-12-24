@@ -19,6 +19,12 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	b := Builder{box = box}
 	d := l.d
 	s := &l.c.styles[l.boxes[box].style]
+	if marker_is_text(s) {
+		mark: [8]u8
+		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
+		count += copy(mark[count:], " ")
+		text_add(l, &b, top, string(mark[:count]), s, l.boxes[box].style)
+	}
 	if s.before != 0 {
 		generated_add(l, &b, s.before, top)
 	}

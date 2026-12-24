@@ -301,7 +301,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
 	case .List_Style_Type:
 		#partial switch w {
-		case .None, .Disc, .Circle, .Square, .Decimal, .Decimal_Leading_Zero, .Lower_Roman, .Upper_Roman, .Lower_Alpha,
+		case .None, .Disc, .Circle, .Square, .Disclosure_Closed, .Disclosure_Open, .Decimal, .Decimal_Leading_Zero,
+		     .Lower_Roman, .Upper_Roman, .Lower_Alpha,
 		     .Upper_Alpha, .Lower_Latin, .Upper_Latin, .Lower_Greek: return true
 		}
 	case .List_Style_Position: return w == .Inside || w == .Outside

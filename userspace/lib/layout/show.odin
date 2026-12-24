@@ -313,7 +313,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			out_add(l, out)
 			return own, false
 		}
-		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None {
+		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) {
 			marker_show(l, place.box, x, y, own)
 		}
 	}
@@ -334,6 +334,18 @@ border_seen :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0
 }
 
+// The triangle of a <summary>. https://www.w3.org/TR/css-counter-styles-3/#disclosure-open
+@(private)
+is_disclosure :: proc "contextless" (type: css.Word) -> bool {
+	return type == .Disclosure_Closed || type == .Disclosure_Open
+}
+
+// Whether the marker stands in the first line, and has its place there
+@(private)
+marker_is_text :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.word[.Display] == .List_Item && s.word[.List_Style_Position] == .Inside && is_disclosure(s.word[.List_Style_Type])
+}
+
 // The number or dot of a list item. https://www.w3.org/TR/css-lists-3/#markers
 @(private)
 marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) {
@@ -347,7 +359,7 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 		number := item_number(l.d, b.node)
 		start := l.text_used
 		count := css.number_write(type, number, l.texts[start:])
-		count += copy(l.texts[start + count:], ". ")
+		count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
 		l.text_used += count
 		out.text = string(l.texts[start:][:count])
 		out.w = l.measure(l.user_ptr, s, out.text)

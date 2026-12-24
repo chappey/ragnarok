@@ -221,6 +221,8 @@ number_write :: proc "contextless" (type: Word, number: int, into: []u8) -> int 
 	case .Disc:   return copy(into, "\u2022")
 	case .Circle: return copy(into, "\u25E6")
 	case .Square: return copy(into, "\u25AA")
+	case .Disclosure_Closed: return copy(into, "\u25B8")
+	case .Disclosure_Open:   return copy(into, "\u25BE")
 	case .Lower_Alpha, .Upper_Alpha, .Lower_Latin, .Upper_Latin, .Lower_Greek:
 		type = type if number > 0 else .Decimal
 	case .Lower_Roman, .Upper_Roman: type = type if number > 0 && number < 4000 else .Decimal
