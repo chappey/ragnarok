@@ -32,6 +32,7 @@ app_for :: proc "contextless" (path: string) -> string {
 		{".flac", "play"}, {".wav", "play"}, {".mkv", "play"}, {".m3u", "play"}, {".m3u8", "play"},
 		{".pdf", "read"}, {".epub", "read"}, {".md", "read"}, {".txt", "read"},
 		{".html", "browse"}, {".htm", "browse"},
+		{".obj", "scene"}, {".glb", "scene"},
 		{".wad", "doom"},
 		{".zip", "files"},
 	}
