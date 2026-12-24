@@ -21,6 +21,13 @@ usb_image_make :: proc(args: []string) {
 	ssid, pass, pass_file, firmware: string
 	bare := false
 	build, rest := build_options_take(args)
+	if len(rest) > 0 && rest[0] == "--list" {
+		if len(args) > 1 {
+			fail("--list goes alone")
+		}
+		usb_list()
+		return
+	}
 	for arg in rest {
 		name, value := option_split(arg)
 		switch name {
@@ -78,7 +85,7 @@ usb_image_make :: proc(args: []string) {
 		fail("cannot replace %s, perhaps because something has it open: %v", USB_IMAGE, err)
 	}
 
-	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick", USB_IMAGE)
+	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick. 'usb --list' shows which there are", USB_IMAGE)
 	if drivers == nil {
 		fmt.println("There is no firmware for a wireless card in it")
 	}
@@ -90,6 +97,54 @@ usb_image_make :: proc(args: []string) {
 	if ssid != "" {
 		fmt.println("The passphrase of the network is in it, readable for whoever has the stick")
 	}
+}
+
+// A disk that could be a stick, as host_usb_disks finds it.
+Usb_Disk :: struct {
+	device, model: string,
+	size:          i64, // 0: a reader without a card
+	parts:         []string,
+	warning:       string, // why it is none to write to, or ""
+}
+
+// Shows the disks on USB, and how one is written. It only looks: which disk is to lose all that it has is for a person
+// to say, so nothing here writes to any. Services 71.7
+usb_list :: proc() {
+	disks := host_usb_disks()
+	if len(disks) == 0 {
+		fmt.println("There is no disk on USB. Plug the stick in, and wait a moment")
+		return
+	}
+	device_width, model_width := len("Device"), len("Model")
+	for d in disks {
+		device_width = max(device_width, strings.rune_count(d.device))
+		model_width = max(model_width, strings.rune_count(d.model))
+	}
+	row :: proc(device, model, size, parts: string, device_width, model_width: int) {
+		pad :: proc(text: string, width: int) -> string {
+			return strings.concatenate({text, strings.repeat(" ", max(width - strings.rune_count(text), 0))})
+		}
+		fmt.printfln("%s  %s  %s%s  %s", pad(device, device_width), pad(model, model_width), strings.repeat(" ", max(10 - len(size), 0)), size, parts)
+	}
+	row("Device", "Model", "Size", "Partitions", device_width, model_width)
+	for d in disks {
+		parts := strings.join(d.parts, ", ") if len(d.parts) > 0 else "none"
+		if d.warning != "" {
+			parts = fmt.tprintf("%s. DO NOT WRITE TO IT: %s", parts, d.warning)
+		}
+		row(d.device, d.model, size_text(d.size) if d.size > 0 else "no medium", parts, device_width, model_width)
+	}
+	fmt.println("\nNothing was changed. A disk for backups can be on USB too, so compare the model and the size with the stick in your hand")
+	fmt.printfln("Writing %s deletes ALL that is on the disk:", USB_IMAGE)
+	fmt.println(HOST_USB_WRITE)
+}
+
+// As the makers of disks count, so that it is what is printed on the stick.
+size_text :: proc(bytes: i64) -> string {
+	if bytes < 1e9 {
+		return fmt.tprintf("%.1f MB", f64(bytes) / 1e6)
+	}
+	return fmt.tprintf("%.1f GB", f64(bytes) / 1e9)
 }
 
 // What a wireless card needs, from a file that never is a part of this repository. Nil if there is none.

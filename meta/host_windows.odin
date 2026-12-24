@@ -1,5 +1,6 @@
 package meta
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -53,6 +54,65 @@ host_find_tool :: proc(name: string) -> string {
 		}
 	}
 	return ""
+}
+
+// Windows itself has nothing that writes an image to a disk.
+HOST_USB_WRITE :: `  With Rufus (https://rufus.ie): choose the disk by its letter and size, SELECT the image, START, and then
+  "Write in DD Image mode"`
+
+// The disks on USB, by the cmdlets of Windows, which need no administrator to look.
+// https://learn.microsoft.com/en-us/powershell/module/storage/get-disk
+host_usb_disks :: proc() -> []Usb_Disk {
+	SCRIPT :: `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$disks = @(Get-Disk | Where-Object BusType -eq 'USB' | Sort-Object Number | ForEach-Object {
+	$parts = @(Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | ForEach-Object {
+		$volume = $_ | Get-Volume -ErrorAction SilentlyContinue
+		[pscustomobject]@{ letter = "$($_.DriveLetter)".Trim([char]0); label = "$($volume.FileSystemLabel)"; system = "$($volume.FileSystem)"; size = [int64]$_.Size }
+	})
+	[pscustomobject]@{ number = [int]$_.Number; model = "$($_.FriendlyName)".Trim(); size = [int64]$_.Size; runs = [bool]($_.IsBoot -or $_.IsSystem); parts = $parts }
+})
+ConvertTo-Json -InputObject $disks -Depth 4 -Compress`
+	Found :: struct {
+		number: int,
+		model:  string,
+		size:   i64,
+		runs:   bool, // Windows starts from it
+		parts:  []struct {
+			letter, label, system: string,
+			size:                  i64,
+		},
+	}
+	// By its whole path, as a folder on PATH may have another of that name
+	shell := fmt.tprintf("%s/System32/WindowsPowerShell/v1.0/powershell.exe", os.get_env("SystemRoot", context.allocator))
+	state, out, said, err := os.process_exec({command = {shell, "-NoProfile", "-NonInteractive", "-Command", SCRIPT}}, context.allocator)
+	if err != nil || state.exit_code != 0 {
+		fail("Windows does not say which disks there are: %v %s", err, string(said))
+	}
+	found: []Found
+	if json_err := json.unmarshal(out, &found); json_err != nil {
+		fail("Windows does not say which disks there are: %s", string(out))
+	}
+	disks := make([]Usb_Disk, len(found))
+	for f, i in found {
+		parts := make([]string, len(f.parts))
+		for part, n in f.parts {
+			words: [dynamic]string
+			if part.letter != "" {
+				append(&words, fmt.tprintf("%s:", part.letter))
+			}
+			if part.label != "" {
+				append(&words, fmt.tprintf("\"%s\"", part.label))
+			}
+			append(&words, part.system if part.system != "" else "unknown", size_text(part.size))
+			parts[n] = strings.join(words[:], " ")
+		}
+		disks[i] = {
+			device = fmt.tprintf("Disk %d", f.number), model = f.model, size = f.size, parts = parts,
+			warning = "Windows runs from it" if f.runs else "",
+		}
+	}
+	return disks
 }
 
 // Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.

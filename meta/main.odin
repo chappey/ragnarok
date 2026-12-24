@@ -50,6 +50,7 @@ USAGE :: `Commands:
                     nothing secret in the image, and both are set up on the screen of the machine
     --firmware=<path>
                     of the wireless card, if it is not at build/firmware/iwlwifi-8265-36.ucode
+  usb --list show the disks on USB, and how to write the image to one; it never writes to any itself
   app <dir>  build the program in a folder, as build/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234

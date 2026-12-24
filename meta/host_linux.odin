@@ -2,6 +2,8 @@ package meta
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 
@@ -29,6 +31,81 @@ host_is_written :: proc(path: string) -> bool {
 	defer linux.close(file)
 	lock := linux.FLock{type = .WRLCK} // on all of it
 	return linux.fcntl_getlk(file, linux.F_GETLK, &lock) == .NONE && lock.type != .UNLCK
+}
+
+HOST_USB_WRITE :: `  sudo dd if=build/usb.img of=/dev/<device> bs=4M conv=fsync status=progress
+  <device> is the whole disk, such as sdb and not sdb1, and none of its partitions may be mounted: umount them first`
+
+// The disks that are on USB, or that say that they can be taken out. A stick may say that it cannot, and a disk for
+// backups is on USB too. The files there: Linux, block/genhd.c, disk_attrs
+host_usb_disks :: proc() -> []Usb_Disk {
+	SYS :: "/sys/block"
+	devices, err := os.read_all_directory_by_path(SYS, context.allocator)
+	if err != nil {
+		fail("cannot read %s: %v", SYS, err)
+	}
+	mounts_data, _ := os.read_entire_file("/proc/self/mounts", context.allocator)
+	mounts := string(mounts_data)
+	disks: [dynamic]Usb_Disk
+	next: for device in devices {
+		for other in ([]string{"sr", "fd", "loop", "zram", "ram", "nbd"}) { // drives for discs and floppies, and what is no disk
+			if strings.has_prefix(device.name, other) {
+				continue next
+			}
+		}
+		folder := fmt.tprintf("%s/%s", SYS, device.name)
+		link, _ := os.read_link(folder, context.allocator) // the path of the device, through all that it hangs on
+		if !strings.contains(link, "/usb") && sys_text(folder, "removable") != "1" {
+			continue
+		}
+		disk := Usb_Disk{
+			device = fmt.tprintf("/dev/%s", device.name),
+			model = strings.trim_space(fmt.tprintf("%s %s", sys_text(folder, "device/vendor"), sys_text(folder, "device/model"))),
+			size = sys_size(folder),
+		}
+		parts: [dynamic]string
+		inside, _ := os.read_all_directory_by_path(folder, context.allocator)
+		slice.sort_by(inside, proc(a, b: os.File_Info) -> bool {return len(a.name) < len(b.name) || len(a.name) == len(b.name) && a.name < b.name})
+		for part in inside {
+			path := fmt.tprintf("%s/%s", folder, part.name)
+			if !os.exists(fmt.tprintf("%s/partition", path)) {
+				continue
+			}
+			at := mounted_at(mounts, fmt.tprintf("/dev/%s", part.name))
+			append(&parts, fmt.tprintf("%s %s%s", part.name, size_text(sys_size(path)), fmt.tprintf(" at %s", at) if at != "" else ""))
+			if at == "/" || at == "/boot" || at == "/boot/efi" {
+				disk.warning = "Linux runs from it"
+			}
+		}
+		disk.parts = parts[:]
+		append(&disks, disk)
+	}
+	slice.sort_by(disks[:], proc(a, b: Usb_Disk) -> bool {return a.device < b.device})
+	return disks[:]
+}
+
+// What a file there says, or "".
+sys_text :: proc(folder, name: string) -> string {
+	data, err := os.read_entire_file(fmt.tprintf("%s/%s", folder, name), context.allocator)
+	return strings.trim_space(string(data)) if err == nil else ""
+}
+
+// `size` counts 512 bytes, whatever the sectors of the disk have.
+sys_size :: proc(folder: string) -> i64 {
+	sectors, _ := strconv.parse_i64(sys_text(folder, "size"), 10)
+	return sectors * 512
+}
+
+// Where a device is mounted first, or "".
+mounted_at :: proc(mounts, device: string) -> string {
+	mounts := mounts
+	for line in strings.split_lines_iterator(&mounts) {
+		words := strings.fields(line)
+		if len(words) > 1 && words[0] == device {
+			return words[1]
+		}
+	}
+	return ""
 }
 
 host_check_build :: proc() {

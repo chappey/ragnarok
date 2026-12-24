@@ -1225,6 +1225,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **71.4 Room:** `deploy` (73) puts the new system beside the old one, so the first volume has more than twice what one needs.
 - **71.5 The disks inside:** They are left alone (Drivers 8.7).
 - **71.6 A key from the machine:** `meta -- pair` asks for the 64 digits that `settings` shows and writes them to `build/puppet.key`, or to the file of `--key`. It never replaces a key that is there, as other machines may have it; `pair --show` shows that one instead, to be typed into `settings`. Then `rpc` and `deploy` reach the machine with `--host=<ip>`.
+- **71.7 Which disk is the stick:** `meta -- usb --list` shows the disks on USB with their model, size, and partitions, marks one that this computer runs from, and says how the image is written. On Linux it also shows disks that say that they can be taken out. It never writes to a disk itself. *(Trade-off: one command more to type, but no mistake of ours can delete a disk for backups, which is on USB too.)*
 
 ## 72 What Hardware There Is: `hw` and `userspace/lib/machine`
 
