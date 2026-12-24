@@ -19,6 +19,7 @@ Command :: enum u32 {
 	Snip,
 	Tour,
 	Settings,
+	Lock,
 	Reboot,
 	Power_Off,
 }
@@ -39,6 +40,7 @@ g_commands := [Command]struct {
 	.Snip           = {"snip", "save a part of the screen", .Crop, "snip"},
 	.Tour           = {"tour", "let the raven show you around", .Guide, ""},
 	.Settings       = {"settings", "all there is to choose", .Settings, "open settings"},
+	.Lock           = {"lock", "nothing opens until you are back", .Lock, "lock"},
 	.Reboot         = {"reboot", "start the machine again", .Restart, "restart"},
 	.Power_Off      = {"poweroff", "switch the machine off", .Power, "poweroff"},
 }
