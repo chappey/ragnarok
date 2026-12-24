@@ -9,7 +9,7 @@ Short :: enum u8 {
 	Margin, Margin_Block, Margin_Inline, Padding, Padding_Block, Padding_Inline, Inset,
 	Border, Border_Top, Border_Right, Border_Bottom, Border_Left, Border_Width, Border_Style, Border_Color, Border_Radius,
 	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
-	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, All,
+	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, All,
 }
 
 @(private)
@@ -83,6 +83,9 @@ KNOWN := [?]Known {
 	{"clip-path", Property(P_WORDS + int(Words.Clip_Path)), .None},
 	{"color", Property(P_COLORS + int(Colors.Color)), .None},
 	{"column-gap", Property(Lengths.Column_Gap), .None},
+	{"container", 0, .Container},
+	{"container-name", Property(P_OTHERS + int(Others.Container_Name)), .None},
+	{"container-type", Property(P_OTHERS + int(Others.Container_Type)), .None},
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
 	{"counter-increment", Property(P_OTHERS + int(Others.Counter_Increment)), .None},
 	{"counter-reset", Property(P_OTHERS + int(Others.Counter_Reset)), .None},

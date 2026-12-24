@@ -198,8 +198,48 @@ Layout :: struct {
 
 DEPTH_MOST :: 140 // our choice, for a stack of 256 KiB: boxes in boxes. What is deeper stands right in the last one
 
-// Lays out a page, or only what is in `top`.
+ROUNDS_MOST :: 4 // our choice: how often containers in containers can change what is in them
+
+// Lays out a page, or only what is in `top`. If styles ask how large the containers are, it makes the styles again once
+// that is known. A container is as wide as if it was empty, so one round is enough for all that are not in another one.
+// https://www.w3.org/TR/css-contain-3/#container-queries
 page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
+	once_lay(l, top)
+	for _ in 0 ..< ROUNDS_MOST {
+		if !containers_tell(l) {
+			break
+		}
+		css.styles_make(l.c)
+		once_lay(l, top)
+	}
+}
+
+// True if some style has to change for it.
+@(private)
+containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
+	if l.c.container_count < 2 {
+		return
+	}
+	for &b in l.boxes[1:max(l.box_count, 1)] {
+		if type := contains(l, &b); type != .None {
+			w, h := max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)
+			changed |= css.container_size(l.c, css.rare_of(l.c, &l.c.styles[b.style]).container, w, h if type == .Both else 0)
+		}
+	}
+	return
+}
+
+// Whether the size of a box has nothing to do with what is in it. https://www.w3.org/TR/css-contain-3/#containment-types
+@(private)
+contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
+	#partial switch b.kind {
+	case .Block, .Flex, .Grid: return css.rare_of(l.c, &l.c.styles[b.style]).contains if b.node != 0 else .None
+	}
+	return .None
+}
+
+@(private)
+once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
 	l.cut, l.laid = false, 0
@@ -474,7 +514,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	edges_make(l, box, 0)
 	s := style(l, box)
 	least, most: f32
-	switch b.kind {
+	switch b.kind if contains(l, b) == .None else .Column {
 	case .Lines: least, most = lines_widths(l, box)
 	case .Block, .Cell, .Caption:
 		beside := f32(0) // floats stand next to each other

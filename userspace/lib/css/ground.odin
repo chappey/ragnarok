@@ -73,7 +73,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 	#partial switch p {
 	case .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
 		pieces: [PIECES_MOST]Piece
-		sizes := Sizes{16, 16, 18}
+		sizes := Sizes{16, 16, 18, {}}
 		count, ok := pieces_read(c, from, to, &sizes, &pieces)
 		if !ok || (count != 1 && p == .Object_Fit) {
 			return false
@@ -95,7 +95,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 			}
 		}
 		pieces: [PIECES_MOST]Piece
-		sizes := Sizes{16, 16, 18}
+		sizes := Sizes{16, 16, 18, {}}
 		count, ok := pieces_read(c, from, end, &sizes, &pieces)
 		if !ok || count > (4 if p == .Mask_Position else 2) {
 			return false
@@ -107,7 +107,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 
 @(private)
 sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
-	return {s.size, c.root_size, line_of(s)}
+	return {s.size, c.root_size, line_of(s), s.near}
 }
 
 // How large a picture is behind a box of the size `room`. `own` is its own size, or 0 if it has none.

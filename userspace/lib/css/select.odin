@@ -80,6 +80,7 @@ Selector :: struct {
 	top:         bool, // it is not in another one
 	origin:      Origin,
 	layer:       u16,
+	query:       u16, // the @container around it, or 0
 	specificity: u32,
 	decl_first, decl_count: u32,
 	next:        u32, // in its bucket, or in the list of :is() or :has()
@@ -113,7 +114,7 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 	c := r.c
 	compounds: [PARTS_MOST]Part // in the order of the text
 	count := 0
-	s := Selector{origin = c.origin, layer = c.layer}
+	s := Selector{origin = c.origin, layer = c.layer, query = c.query}
 	starts: [PARTS_MOST]u8 // where each compound begins
 	compound_count := 0
 	joint := Part_Kind.Universal // Universal: there is none

@@ -16,11 +16,12 @@ Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
 Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 
 The parts that pages made of text need. Left out: animations, filters, columns, fonts from the network,
-@container, @scope and revert-layer. A property or value that is not known here is passed over, as the syntax
-wants it, and what stood there before it counts.
+@scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
+stood there before it counts.
 */
 package css
 
@@ -93,7 +94,7 @@ Others :: enum u8 {
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
 	Transform, Translate, Rotate, Scale, Transform_Origin,
 	Box_Shadow, Object_Fit, Object_Position, Background_Clip,
-	Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
+	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 }
 
 // All of them in one row
@@ -159,6 +160,7 @@ Style :: struct {
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
 	rare:        u32, // its place in Sheets.rares, or 0
+	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
 }
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
@@ -172,6 +174,10 @@ Rare :: struct {
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
+	container_name: Span, // see container.odin
+	container:  u16, // its place in Sheets.containers, or 0
+	contains:   Contain,
+	_:          u8,
 }
 
 rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {
@@ -210,6 +216,12 @@ Sheets :: struct {
 	layers:       [LAYERS_MOST]Layer, // 0 is for all that is in none
 	layer_count:  int,
 	nest:         Nest, // the rule around the one that is being read
+	queries:      [QUERIES_MOST]Query, // from 1 on
+	query_count:  int,
+	query:        u16, // the @container around the rule that is being read, or 0
+	containers:   [CONTAINERS_MOST]Container, // from 1 on
+	container_count: int,
+	has_near:     bool, // a length is a part of one of them
 	in_has:       bool, // a :has() is being read
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
@@ -313,6 +325,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.cut, c.is_made = false, false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
+	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height

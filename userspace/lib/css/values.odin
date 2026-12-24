@@ -6,13 +6,13 @@ import "lib:html"
 // Values of properties. https://www.w3.org/TR/css-values-4/
 
 Unit :: enum u8 {
-	Px, Em, Rem, Ex, Ch, Lh, Vw, Vh, Vmin, Vmax, Pt, Pc, In, Cm, Mm, Q,
+	Px, Em, Rem, Ex, Ch, Lh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Cqi, Cqb, Cqmin, Cqmax, Pt, Pc, In, Cm, Mm, Q,
 }
 
 @(private, rodata)
 unit_names := [Unit]string {
 	.Px = "px", .Em = "em", .Rem = "rem", .Ex = "ex", .Ch = "ch", .Lh = "lh", .Vw = "vw", .Vh = "vh", .Vmin = "vmin",
-	.Vmax = "vmax", .Pt = "pt", .Pc = "pc", .In = "in", .Cm = "cm", .Mm = "mm", .Q = "q",
+	.Vmax = "vmax", .Cqw = "cqw", .Cqh = "cqh", .Cqi = "cqi", .Cqb = "cqb", .Cqmin = "cqmin", .Cqmax = "cqmax", .Pt = "pt", .Pc = "pc", .In = "in", .Cm = "cm", .Mm = "mm", .Q = "q",
 }
 
 @(private)
@@ -33,6 +33,7 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 @(private)
 Sizes :: struct {
 	font, root, line: f32,
+	near: [2]u16, // Style.near
 }
 
 // https://www.w3.org/TR/css-values-4/#lengths
@@ -52,6 +53,14 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	case .Vh:  return number * c.height / 100
 	case .Vmin: return number * min(c.width, c.height) / 100
 	case .Vmax: return number * max(c.width, c.height) / 100
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
+		w, h := near_size(c, s.near)
+		#partial switch unit {
+		case .Cqw, .Cqi: return number * w / 100
+		case .Cqh, .Cqb: return number * h / 100
+		case .Cqmin: return number * min(w, h) / 100
+		}
+		return number * max(w, h) / 100
 	case .Pt:  return number * 4 / 3
 	case .Pc:  return number * 16
 	case .In:  return number * 96
@@ -334,7 +343,7 @@ color_function :: proc "contextless" (r: ^Reader, name: string, depth := 0) -> (
 	parts: [4]f32
 	parts[3] = 1
 	count := 0
-	sizes := Sizes{16, 16, 16}
+	sizes := Sizes{16, 16, 16, {}}
 	for {
 		t := next_solid(r)
 		value := t.number
@@ -557,6 +566,19 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	}
 	if short == .None && (property == of_word(.Clip) || property == of_word(.Clip_Path)) {
 		return clip_read(c, property, string(c.bytes[from:to]))
+	}
+	if short == .Container {
+		return container_read(c, from, to)
+	}
+	if short == .None && property == of_other(.Container_Type) {
+		type := contain_read(c, from, to) or_return
+		put(c, property, {kind = .Number, number = f32(type)})
+		return true
+	}
+	if short == .None && property == of_other(.Container_Name) {
+		names := names_check(c, from, to, false) or_return
+		put(c, property, {kind = .Text, span = names})
+		return true
 	}
 	if short == .None && property >= of_other(.Counter_Reset) && property <= of_other(.Counter_Set) {
 		names := names_check(c, from, to, true) or_return
@@ -817,7 +839,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -934,6 +956,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Grid_Area:      return p >= of_other(.Column_Start) && p <= of_other(.Row_End)
 	case .Grid_Template:  return p == of_other(.Grid_Columns) || p == of_other(.Grid_Rows) || p == of_other(.Grid_Areas)
 	case .Grid:           return p >= of_other(.Grid_Columns) && p <= of_other(.Grid_Areas) || p == of_word(.Grid_Flow)
+	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	}
 	return false
@@ -960,7 +983,7 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Background, .Mask, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
+	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])

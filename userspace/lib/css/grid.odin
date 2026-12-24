@@ -60,7 +60,7 @@ Track_Reader :: struct {
 
 @(private)
 track_sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
-	return {s.size, c.root_size, line_of(s)}
+	return {s.size, c.root_size, line_of(s), s.near}
 }
 
 // Reads a list of tracks, and where its `nth` line with a name is, from 0 on, or -1. `room` is -1 if that is not known.
@@ -329,7 +329,7 @@ line_read :: proc "contextless" (c: ^Sheets, text: Span) -> (line: Line, ok: boo
 			if !math_is(name) {
 				return
 			}
-			sizes := Sizes{16, 16, 16}
+			sizes := Sizes{16, 16, 16, {}}
 			sum := function_read(&r, &sizes, name, 0)
 			if !sum.ok || !sum.is_number {
 				return
@@ -504,7 +504,7 @@ grid_put :: proc "contextless" (c: ^Sheets, property: Property, value: Span, s: 
 		if html.same(text, "none") || html.same(text, "auto") {
 			value = {}
 		} else if value.count > 0 {
-			t := Track_Reader{c = c, sizes = s^ if s != nil else {16, 16, 18}, times = 1, found = -1}
+			t := Track_Reader{c = c, sizes = s^ if s != nil else {16, 16, 18, {}}, times = 1, found = -1}
 			r := Reader{c, int(value.at), int(value.at + value.count)}
 			used := c.used
 			ok := tracks_take(&t, &r, 0) && t.count > 0

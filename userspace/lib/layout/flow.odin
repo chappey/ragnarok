@@ -42,7 +42,7 @@ is_apart :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	s := style(l, box)
 	return b.kind != .Block && b.kind != .Lines || s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible ||
-		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend
+		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend || contains(l, b) != .None
 }
 
 // Lays out a box whose width is `w`, or is to be found in `around`, as if it was the only one. Its place is not set.
@@ -118,6 +118,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		bottom = max(bottom, one.y1)
 	}
 	l.float_count = f.floats
+	if contains(l, b) == .Both {
+		bottom = 0
+	}
 	b.h = known if is_known else bottom + upright(b.pad)
 	if gives {
 		b.h = max(b.h, bottom + upright(b.pad))

@@ -652,6 +652,9 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		k.y = b.pad[.Top] + area_y + k.margin[.Top] + y
 		baseline_take(b, k)
 	}
+	if contains(l, b) == .Both {
+		bottom, gives = 0, false
+	}
 	b.h = known if is_known else bottom + upright(b.pad)
 	if gives {
 		b.h = max(b.h, tracks_sum(rows, rows.tracks[:rows.count]) + upright(b.pad))

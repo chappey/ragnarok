@@ -115,7 +115,7 @@ part_close :: proc "contextless" (c: ^Sheets, rule: ^Rule) {
 			if at == 0 {
 				break
 			}
-			c.selectors[at].layer = c.layer
+			c.selectors[at].layer, c.selectors[at].query = c.layer, c.query
 		}
 		s := &c.selectors[at]
 		s.decl_first, s.decl_count = u32(rule.decl_from), u32(count)
@@ -188,12 +188,15 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				block_skip(r)
 				continue
 			}
-			kept := c.layer
+			kept, kept_query := c.layer, c.query
 			enters := false
 			switch {
 			case depth >= DEPTH_MOST:
 			case html.same(name, "media"):    enters = media_fits(c, from, to)
 			case html.same(name, "supports"): enters = supports_fits(c, from, to, 0)
+			case html.same(name, "container"):
+				c.query = query_add(c, from, to)
+				enters = c.query != 0
 			case html.same(name, "layer"):
 				c.layer = layer_of(c, from, to)
 				enters = true
@@ -208,7 +211,7 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 			} else {
 				rules_read(r, number, depth + 1)
 			}
-			c.layer = kept
+			c.layer, c.query = kept, kept_query
 			return
 		}
 	}
@@ -472,11 +475,20 @@ to_is_blank :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	return true
 }
 
+// What a condition is about, if that is not the window
+@(private)
+Around :: struct {
+	w, h:         f32,
+	sizes:        Sizes,
+	is_container: bool,
+}
+
 // What is in one pair of ( ), as in (max-width: 640px) or (400px <= width).
 // https://www.w3.org/TR/mediaqueries-4/#mq-features
 @(private)
-feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: bool) {
+feature_fits :: proc "contextless" (r: ^Reader, depth: int, given: ^Around = nil) -> (fits, known: bool) {
 	c := r.c
+	around := given^ if given != nil else Around{c.width, c.height, {16 * c.zoom, 16 * c.zoom, 18 * c.zoom, {}}, false}
 	tokens: [16]Token
 	count := 0
 	from := r.at
@@ -505,8 +517,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 				block_skip(r)
 				return
 			}
-			context_ := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
-			sum := function_read(r, &context_, text_of(c, t.text), 0)
+			sum := function_read(r, &around.sizes, text_of(c, t.text), 0)
 			if !sum.ok || sum.percent != 0 {
 				return
 			}
@@ -515,6 +526,13 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 	}
 	if count == 0 {
 		return
+	}
+	for i := 0; i + 2 < count; i += 1 { // https://www.w3.org/TR/mediaqueries-4/#aspect-ratio
+		if tokens[i].kind == .Number && tokens[i + 1].kind == .Delim && tokens[i + 1].char == '/' && tokens[i + 2].kind == .Number {
+			tokens[i].number /= tokens[i + 2].number if tokens[i + 2].number > 0 else 1e-9
+			copy(tokens[i + 1:count - 2], tokens[i + 3:count])
+			count -= 2
+		}
 	}
 	at := -1 // of the name
 	for t, i in tokens[:count] {
@@ -533,14 +551,26 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 	}
 	have := f32(0)
 	switch {
-	case html.same(name, "width"), html.same(name, "device-width"): have = c.width
-	case html.same(name, "height"), html.same(name, "device-height"): have = c.height
+	case html.same(name, "width"): have = around.w
+	case html.same(name, "height"): have = around.h
+	case html.same(name, "aspect-ratio"): have = around.w / around.h if around.h > 0 else 1e9
+	case html.same(name, "orientation"):
+		word := text_of(c, tokens[count - 1].text) if count > at + 1 && tokens[count - 1].kind == .Ident else ""
+		return html.same(word, "landscape" if around.w > around.h else "portrait"), true
+	// https://www.w3.org/TR/css-contain-3/#size-container
+	case around.is_container:
+		switch {
+		case html.same(name, "inline-size"): have = around.w
+		case html.same(name, "block-size"):  have = around.h
+		case: return false, false
+		}
+	case html.same(name, "device-width"): have = c.width
+	case html.same(name, "device-height"): have = c.height
 	case html.same(name, "resolution"), html.same(name, "device-pixel-ratio"): have = 1
 	case html.same(name, "color"): have = 8
 	case:
 		word := text_of(c, tokens[count - 1].text) if count > at + 1 && tokens[count - 1].kind == .Ident else ""
 		switch {
-		case html.same(name, "orientation"): return html.same(word, "landscape" if c.width >= c.height else "portrait"), true
 		case html.same(name, "prefers-color-scheme"): return html.same(word, "light"), true
 		case html.same(name, "prefers-reduced-motion"): return word == "" || html.same(word, "reduce"), true
 		case html.same(name, "hover"), html.same(name, "any-hover"): return word == "" || html.same(word, "hover"), true
@@ -553,7 +583,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 		return have != 0, true
 	}
 	if at == 0 && tokens[1].kind == .Colon && count == 3 {
-		value := media_length(c, &tokens[2]) or_return
+		value := media_length(c, &tokens[2], &around.sizes) or_return
 		return have >= value if low else have <= value if high else have == value, true
 	}
 	// https://www.w3.org/TR/mediaqueries-4/#mq-range-context
@@ -562,7 +592,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 		if tokens[i].kind == .Ident || tokens[i].kind == .Delim {
 			continue
 		}
-		value := media_length(c, &tokens[i]) or_return
+		value := media_length(c, &tokens[i], &around.sizes) or_return
 		sign, equal := u8(0), false
 		if i < at { // the sign is behind it
 			sign = tokens[i + 1].char if i + 1 < count else 0
@@ -583,7 +613,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int) -> (fits, known: boo
 }
 
 @(private)
-media_length :: proc "contextless" (c: ^Sheets, t: ^Token) -> (value: f32, ok: bool) {
+media_length :: proc "contextless" (c: ^Sheets, t: ^Token, sizes: ^Sizes) -> (value: f32, ok: bool) {
 	if t.kind == .Number {
 		return t.number, true
 	}
@@ -594,8 +624,7 @@ media_length :: proc "contextless" (c: ^Sheets, t: ^Token) -> (value: f32, ok: b
 		return t.number, true
 	}
 	unit := unit_find(text_of(c, t.text)) or_return
-	sizes := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
-	return in_pixels(c, t.number, unit, &sizes), true
+	return in_pixels(c, t.number, unit, sizes), true
 }
 
 // -- Declarations --

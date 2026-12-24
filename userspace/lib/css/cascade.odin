@@ -81,6 +81,9 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.rares[0], c.rare_count = {}, 1
 	c.root_size = 16 * c.zoom
 	c.scopes[0] = {}
+	for &q in c.queries[:c.query_count] {
+		q.seen = 0
+	}
 	for id := html.ROOT; id != 0; {
 		n := &d.nodes[id]
 		hidden := false
@@ -113,6 +116,10 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 		for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
 			s := &c.selectors[number]
 			if s.pseudo == .Other || !fits(c, number, id) || count^ == MATCHES_MOST {
+				continue
+			}
+			// What an element is itself only counts for its ::before, and is not known yet: see declarations_gather.
+			if s.query != 0 && s.pseudo == .None && !query_fits(c, s.query, c.d.nodes[id].parent) {
 				continue
 			}
 			has_pseudo^ |= s.pseudo != .None
@@ -169,7 +176,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	}
 	matched := matches[:count]
 	decl_kept := c.decl_count
-	declarations_gather(c, id, matched, .None, made)
+	declarations_gather(c, id, matched, .None, made, id)
 	style_finish(c, made, above, id)
 	c.decl_count = decl_kept
 	if has_pseudo && c.styles[made].word[.Display] != .None {
@@ -178,7 +185,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			if one == 0 {
 				break
 			}
-			declarations_gather(c, 0, matched, pseudo, one)
+			declarations_gather(c, 0, matched, pseudo, one, id)
 			style_finish(c, one, made, 0)
 			c.decl_count = decl_kept
 			s := &c.styles[one]
@@ -217,13 +224,18 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
+	s.near = from.near
+	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
+		s.near[0] = r.container
+		s.near[1] = r.container if r.contains == .Both else s.near[1]
+	}
 	c.style_count += 1
 	return u32(c.style_count - 1), true
 }
 
 // Finds the declaration that wins for each property.
 @(private)
-declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made: u32) {
+declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made: u32, owner: Id) {
 	c.winners = {}
 	c.expanded = nil
 	// Custom properties of this element come first: others need them.
@@ -247,7 +259,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	hinted := false
 	for m in matches {
 		s := &c.selectors[m.number]
-		if s.pseudo != pseudo {
+		if s.pseudo != pseudo || pseudo != .None && s.query != 0 && !query_fits(c, s.query, owner) {
 			continue
 		}
 		if !hinted && s.origin == .Author { // https://www.w3.org/TR/css-cascade-5/#preshint
@@ -273,7 +285,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 			own = true
 		}
 		for m in matches[from:to] {
-			if s := &c.selectors[m.number]; s.pseudo == pseudo {
+			if s := &c.selectors[m.number]; s.pseudo == pseudo && (pseudo == .None || s.query == 0 || query_fits(c, s.query, owner)) {
 				winners_take(c, c.decls[s.decl_first:][:s.decl_count], true)
 			}
 		}
@@ -321,7 +333,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_of(from)}
+	sizes := Sizes{from.size, c.root_size, line_of(from), s.near}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
@@ -367,6 +379,9 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.decoration += from.decoration
 	}
 	s.opacity = clamp(s.opacity, 0, 1)
+	if r := rare_of(c, s); id != 0 && s.rare != 0 && r.contains != .None {
+		r.container = container_of(c, id)
+	}
 }
 
 @(private)
@@ -475,6 +490,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Object_Fit:        return &r.fit
 	case .Object_Position:   return &r.fit_at
 	case .Background_Clip:   return &r.ground_clip
+	case .Container_Name:    return &r.container_name
 	case .Counter_Reset:     return &r.counter_reset
 	case .Counter_Increment: return &r.counter_increment
 	case .Counter_Set:       return &r.counter_set
@@ -508,6 +524,16 @@ rare_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, text: Span) {
 }
 
 @(private)
+contain_put :: proc "contextless" (c: ^Sheets, s: ^Style, contains: Contain) {
+	if contains == .None && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.contains = contains
+	}
+}
+
+@(private)
 ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) {
 	if ratio == 0 && s.rare == 0 {
 		return
@@ -532,6 +558,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
+	case .Container_Type: contain_put(c, s, rare_of(c, from).contains)
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
@@ -542,7 +569,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -595,6 +622,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
+	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0
@@ -605,7 +633,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span

@@ -73,7 +73,7 @@ move_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) 
 	if first := next_solid(&r); first.kind == .Ident && word_find(text_of(c, first.text)) == .None && next_solid(&r).kind == .End {
 		s = {}
 	}
-	sizes := Sizes{16, 16, 18}
+	sizes := Sizes{16, 16, 18, {}}
 	m := MATRIX_ONE
 	#partial switch p := Others(int(property) - P_OTHERS); p {
 	case .Transform:                 list_apply(c, s, &sizes, 100, 100, &m) or_return
