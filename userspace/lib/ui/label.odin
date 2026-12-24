@@ -23,29 +23,55 @@ text_columns :: proc "contextless" (text: string) -> (count: int) {
 	return
 }
 
-// Returns the pixel after the text.
+// Returns the pixel after the text. What has no room gives way to one character that says so.
 label :: proc "contextless" (c: ^Context, r: draw.Rect, text: string, color := theme.FG, align := Align.Left) -> int {
-	text := text
 	to := draw.clipped(c.surface, r)
-	width := columns(c, text_columns(text))
+	count, room := text_columns(text), max(r.w, 0) / c.text.width
+	width := columns(c, count)
 	x, y := r.x, r.y + (r.h - c.text.height) / 2
+	if align == .Tail {
+		if width <= r.w {
+			return put(c, to, x, y, text, color)
+		}
+		x = put(c, to, x, y, "…", theme.MUTED)
+		return put(c, to, x, y, text[column_at(text, count - max(room - 1, 0)):], color)
+	}
+	is_cut := false
+	if width > r.w && room >= 2 {
+		seen := count
+		for i := len(text) - 1; i >= 0 && text[i] == ' '; i -= 1 { // these cannot be missed
+			seen -= 1
+		}
+		// Letters do not fill their cells, so a few pixels less cut nothing off.
+		is_cut = seen > 2 && columns(c, seen) - r.w > c.text.width / 4
+	}
+	text := text
+	if is_cut {
+		text = text[:column_at(text, room - 1)]
+		width = columns(c, room)
+	}
 	switch align {
-	case .Left:
+	case .Left, .Tail:
 	case .Center: x += max(r.w - width, 0) / 2
 	case .Right:  x += max(r.w - width, 0)
-	case .Tail:
-		if width > r.w {
-			x = put(c, to, x, y, "..", theme.MUTED)
-			over := text_columns(text) - max(r.w / c.text.width - 2, 0)
-			for ; over > 0; over -= 1 {
-				text = text[1:]
-				for len(text) > 0 && text[0] & 0xC0 == 0x80 {
-					text = text[1:]
-				}
+	}
+	x = put(c, to, x, y, text, color)
+	return put(c, to, x, y, "…", color) if is_cut else x
+}
+
+// The byte at which that character begins, or the end.
+@(private)
+column_at :: proc "contextless" (text: string, column: int) -> int {
+	column := column
+	for i in 0 ..< len(text) {
+		if text[i] & 0xC0 != 0x80 {
+			if column == 0 {
+				return i
 			}
+			column -= 1
 		}
 	}
-	return put(c, to, x, y, text, color)
+	return len(text)
 }
 
 // Takes the place of the text off the left of `r`, so that more can follow.

@@ -33,7 +33,8 @@ tiles_key :: proc "contextless" (l: ^List, key: keys.Key) -> bool {
 }
 
 tiles :: proc "contextless" (c: ^Context, r: draw.Rect, l: ^List, size: [2]int) -> (t: Tiles, click: Click) {
-	area := r
+	area, size := r, size
+	size = {max(size.x, 1), max(size.y, 1)}
 	bar := draw.split_right(&area, theme.GAP_OUT)
 	if l.top != l.shown[0].top || l.rows != l.shown[0].rows || l.across != l.shown[0].across {
 		l.shown = {{l.top, l.rows, l.across, c.shown_event}, l.shown[0]}
@@ -71,10 +72,7 @@ tiles :: proc "contextless" (c: ^Context, r: draw.Rect, l: ^List, size: [2]int) 
 	top = clamp(clamp(top, line - lines + 1, line), 0, last)
 	l.top = top * l.across
 
-	if last > 0 {
-		length := max(r.h * lines / (last + lines), size.y / 4)
-		draw.rounded_rect(c.surface, {bar.x + bar.w - theme.GAP_IN, r.y + (r.h - length) * top / last, theme.GAP_IN, length}, theme.GAP_IN / 2, theme.MUTED)
-	}
+	scrollbar(c, bar, top, lines, last + lines)
 	return {c, l, area, size, 0}, click
 }
 

@@ -27,19 +27,21 @@ dialog :: proc "contextless" (c: ^Context, question, about, yes: string) -> (ans
 	c.input, c.spot_count, c.asks = c.kept, 0, true
 	press_keep(c, c.asked)
 	r, line := c.surface.clip, line_height(c)
-	w := min(columns(c, DIALOG_COLUMNS), r.w - 2 * theme.GAP_OUT)
+	w := clamp(r.w - 2 * theme.GAP_OUT, 0, columns(c, DIALOG_COLUMNS))
 	h := min(3 * line + 6 * theme.PADDING, r.h)
-	area := panel(c, {r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h}, theme.SURFACE, theme.ACCENT)
+	place := draw.Rect{r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h}
+	draw.shadow(c.surface, place, theme.RADIUS, 3 * theme.GAP_OUT, 110, theme.GAP_IN)
+	area := panel(c, place, theme.SURFACE, theme.ACCENT)
 	area = draw.inset(area, theme.PADDING)
 	label(c, line_take(c, &area), question, theme.FG_HI)
 	label(c, line_take(c, &area), about, theme.WARN, .Tail)
 	buttons := draw.split_bottom(&area, line + theme.GAP_IN)
 	each := (buttons.w - theme.GAP_OUT) / 2
 	for text, i in ([2]string{yes, "Cancel (n)"}) {
-		place := draw.split_left(&buttons, each)
+		one := draw.split_left(&buttons, each)
 		draw.split_left(&buttons, theme.GAP_OUT)
-		draw.rounded_rect(c.surface, place, theme.RADIUS, theme.BG)
-		if button(c, place, text, color = theme.ERR if i == 0 else theme.FG) {
+		draw.rounded_box(c.surface, one, theme.RADIUS, 1, theme.BG, theme.BORDER)
+		if button(c, one, text, color = theme.ERR if i == 0 else theme.FG) {
 			answer = .Yes if i == 0 else .No
 		}
 	}

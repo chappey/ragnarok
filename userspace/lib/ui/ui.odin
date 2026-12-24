@@ -137,8 +137,7 @@ columns :: proc "contextless" (c: ^Context, count: int) -> int {
 
 // A box with a border and round corners. Returns the area inside.
 panel :: proc "contextless" (c: ^Context, r: draw.Rect, ground := theme.BG, border := theme.BORDER) -> draw.Rect {
-	draw.rounded_rect(c.surface, r, theme.RADIUS, border)
-	draw.rounded_rect(c.surface, draw.inset(r, 1), theme.RADIUS - 1, ground)
+	draw.rounded_box(c.surface, r, theme.RADIUS, 1, ground, border)
 	return draw.inset(r, theme.PADDING)
 }
 
@@ -146,7 +145,7 @@ panel :: proc "contextless" (c: ^Context, r: draw.Rect, ground := theme.BG, bord
 status_bar :: proc "contextless" (c: ^Context, area: ^draw.Rect) -> draw.Rect {
 	r := draw.split_bottom(area, line_height(c) + theme.GAP_IN)
 	draw.split_bottom(area, theme.GAP_OUT)
-	draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SURFACE)
+	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.BORDER_LO)
 	return {r.x + theme.PADDING, r.y, max(r.w - 2 * theme.PADDING, 0), r.h}
 }
 
@@ -159,18 +158,23 @@ clicked :: proc "contextless" (c: ^Context, r: draw.Rect) -> bool {
 
 // Something to click. One that is `on` stands for what is chosen now.
 button :: proc "contextless" (c: ^Context, r: draw.Rect, text: string, on := false, color := theme.FG) -> bool {
+	place := button_ground(c, r, on)
+	label(c, place, text, theme.ON_ACCENT if on else color, .Center)
+	return clicked(c, r)
+}
+
+// What a button looks like without anything on it, and where that goes: it sinks by a pixel while it is pressed.
+@(private)
+button_ground :: proc "contextless" (c: ^Context, r: draw.Rect, on: bool) -> draw.Rect {
 	spot_add(c, r, r.h)
 	over := draw.contains(r, c.pointer)
-	color := color
-	if on {
-		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.ACCENT)
-		color = theme.ON_ACCENT
-	} else if over {
-		held := c.down && draw.contains(r, c.pressed_at)
-		draw.rounded_rect(c.surface, r, theme.RADIUS, theme.SELECTED if held else theme.BORDER)
+	held := over && c.down && draw.contains(r, c.pressed_at)
+	switch {
+	case on:   draw.rounded_rect(c.surface, r, theme.RADIUS, theme.ACCENT)
+	case held: draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SELECTED, theme.ACCENT)
+	case over: draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.HOVER, theme.BORDER_HI)
 	}
-	label(c, r, text, color, .Center)
-	return clicked(c, r)
+	return draw.intersect({r.x, r.y + 1, r.w, r.h}, r) if held else r
 }
 
 // As much of the width in color as `part` is of `whole`.
@@ -196,12 +200,13 @@ slider :: proc "contextless" (c: ^Context, r: draw.Rect, part, whole: u64, color
 		slide = .Done if c.released else .Held
 		c.held = c.down
 	}
+	spot_add(c, r, r.h)
 	HEIGHT :: theme.GAP_IN
-	bar := draw.Rect{r.x, r.y + (r.h - HEIGHT) / 2, r.w, HEIGHT}
-	meter(c, bar, value, whole, color)
+	meter(c, draw.intersect({r.x, r.y + (r.h - HEIGHT) / 2, r.w, HEIGHT}, r), value, whole, color)
 	KNOB :: 3 * theme.GAP_IN
 	x := int(min(value, whole) * u64(max(r.w - KNOB, 0)) / max(whole, 1))
-	draw.rounded_rect(c.surface, {r.x + x, r.y + (r.h - KNOB) / 2, KNOB, KNOB}, KNOB / 2, theme.FG_HI if slide == .Held else color)
+	bright := slide == .Held || draw.contains(r, c.pointer)
+	draw.rounded_rect(draw.clipped(c.surface, r), {r.x + x, r.y + (r.h - KNOB) / 2, KNOB, KNOB}, KNOB / 2, theme.FG_HI if bright else color)
 	return
 }
 

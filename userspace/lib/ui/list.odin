@@ -111,11 +111,10 @@ list :: proc "contextless" (c: ^Context, r: draw.Rect, l: ^List) -> (rows: Rows,
 	}
 	l.top = clamp(l.top, 0, last)
 
-	if last > 0 && l.rows > 0 {
-		length := max(r.h * l.rows / l.count, height)
-		draw.rounded_rect(c.surface, {bar.x + bar.w - theme.GAP_IN, r.y + (r.h - length) * l.top / last, theme.GAP_IN, length}, theme.GAP_IN / 2, theme.MUTED)
-	}
 	spot_add(c, area, height)
+	if l.rows > 0 {
+		scrollbar(c, bar, l.top, l.rows, l.count)
+	}
 	return {c, l, area, height, 0}, click
 }
 
