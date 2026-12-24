@@ -291,8 +291,7 @@ pick_move :: proc "contextless" (by: int) {
 }
 
 typing_begin :: proc "contextless" (text := "") {
-	g_typed = {}
-	g_typed.count = copy(g_typed.bytes[:], text)
+	ui.field_set(&g_typed, text)
 	g_mode, g_change.on = .Type, false
 }
 
@@ -305,18 +304,13 @@ change_begin :: proc "contextless" () {
 	line := line_text(text_now(), e)
 	date := line[:len(line) - len(line_rest(line))]
 	field: ui.Field
-	put :: proc "contextless" (f: ^ui.Field, text: string) -> bool {
-		count := copy(f.bytes[f.count:], text)
-		f.count += count
-		return count == len(text)
-	}
 	ok := true
 	if e.unit == .Always {
-		ok = put(&field, "* ")
+		ok = ui.field_put(&field, "* ")
 	} else if e.unit != .None {
-		ok = put(&field, date[len("YYYY-MM-DD"):]) && put(&field, " ")
+		ok = ui.field_put(&field, date[len("YYYY-MM-DD"):]) && ui.field_put(&field, " ")
 	}
-	if !ok || !put(&field, trim(line_rest(line))) {
+	if !ok || !ui.field_put(&field, trim(line_rest(line))) {
 		g_message, g_message_good = "Too long to change here: use edit", false
 		return
 	}
@@ -363,10 +357,9 @@ paste_take :: proc "contextless" (text: []u8) {
 			continue
 		}
 		bytes, count := fmt.utf8_put(c)
-		if f.count + count > len(f.bytes) {
+		if !ui.field_put(f, string(bytes[:count])) {
 			return
 		}
-		f.count += copy(f.bytes[f.count:], bytes[:count])
 	}
 }
 

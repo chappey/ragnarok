@@ -468,10 +468,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 text_key :: proc "contextless" (key: keys.Key) {
 	switch {
 	case key == '\n' && shift_held():
-		if g_text.count < len(g_text.bytes) {
-			g_text.bytes[g_text.count] = '\n'
-			g_text.count += 1
-		}
+		ui.field_put(&g_text, "\n")
 	case key == '\n': text_end(keep = true)
 	case key == keys.ESCAPE: text_end(keep = false)
 	case ui.field_key(&g_text, key): text_show()

@@ -210,41 +210,152 @@ slider :: proc "contextless" (c: ^Context, r: draw.Rect, part, whole: u64, color
 	return
 }
 
-// A line that is being typed. Its end stays in sight.
+// A line that is being typed. The cursor stays in sight, and the end too if there is room for both.
 text_input :: proc "contextless" (c: ^Context, r: draw.Rect, prompt: string, f: ^Field, color := theme.ACCENT) {
 	rest := r
 	label_next(c, &rest, prompt, color)
 	rest.w -= c.text.width // for the cursor
-	x := label(c, rest, field_text(f), theme.FG_HI, .Tail)
-	draw.fill(c.surface, {x, r.y + (r.h - c.text.height) / 2, theme.BORDER_SIZE, c.text.height}, theme.FG_HI)
+	first := field_first(f, rest.w / c.text.width)
+	text := field_text(f)
+	at := rest.x + columns(c, text_columns(text[:field_at(f)]) - first)
+	if first > 0 {
+		label_next(c, &rest, "…", theme.MUTED)
+		at += columns(c, 1)
+	}
+	for _ in 0 ..< first {
+		text = text[character_end(text, 0):]
+	}
+	label(c, rest, text, theme.FG_HI)
+	draw.fill(draw.clipped(c.surface, r), {at, r.y + (r.h - c.text.height) / 2, theme.BORDER_SIZE, c.text.height}, theme.FG_HI)
 }
 
+// To put another text in, use field_set, which moves the cursor to its end. Emptying it by `count` alone is fine.
 Field :: struct {
 	bytes: [FIELD_BYTES]u8,
 	count: int,
+	after: int, // bytes behind the cursor. A larger number than there are is the start
 }
 
 field_text :: proc "contextless" (f: ^Field) -> string {
 	return string(f.bytes[:f.count])
 }
 
-// Types into it. False if the key does nothing there.
+// The byte that the cursor is in front of.
+field_at :: proc "contextless" (f: ^Field) -> int {
+	return max(f.count - f.after, 0)
+}
+
+// The characters that text_input leaves out at the start, with a … in their place, if it has so many columns.
+field_first :: proc "contextless" (f: ^Field, room: int) -> int {
+	CONTEXT :: 4 // our choice: columns to the left of the cursor, once it has left the end
+	text := field_text(f)
+	count, at := text_columns(text), text_columns(text[:field_at(f)])
+	if count <= room {
+		return 0
+	}
+	first := min(count - max(room - 1, 0), max(at - min(CONTEXT, max(room - 1, 0)), 0))
+	return 0 if first <= 1 && at <= room else first
+}
+
+// As much of a text as there is room for, up to a whole character.
+field_set :: proc "contextless" (f: ^Field, text: string) {
+	f.count, f.after = 0, 0
+	for at := 0; at < len(text); {
+		end := character_end(text, at)
+		field_put(f, text[at:end]) or_break
+		at = end
+	}
+}
+
+// Puts a text in front of the cursor: all of it, or nothing and false if there is no room.
+field_put :: proc "contextless" (f: ^Field, text: string) -> bool {
+	at := field_at(f)
+	if f.count + len(text) > len(f.bytes) {
+		return false
+	}
+	copy(f.bytes[at + len(text):], f.bytes[at:f.count])
+	copy(f.bytes[at:], text)
+	f.count += len(text)
+	f.after = f.count - at - len(text)
+	return true
+}
+
+// Types into it, with the keys of readline as in lib:line. False if the key does nothing there.
 field_key :: proc "contextless" (f: ^Field, key: keys.Key) -> bool {
+	text, at := field_text(f), field_at(f)
 	switch key {
-	case keys.BACKSPACE:
-		for f.count > 0 { // a whole character of UTF-8, not only its last byte
-			f.count -= 1
-			if f.bytes[f.count] & 0xC0 != 0x80 {
-				break
-			}
-		}
-	case keys.CONTROL | 'u': f.count = 0
+	case keys.CONTROL | 'a', keys.HOME:             f.after = f.count
+	case keys.CONTROL | 'e', keys.END:              f.after = 0
+	case keys.CONTROL | 'b', keys.LEFT:             f.after = f.count - character_start(text, at)
+	case keys.CONTROL | 'f', keys.RIGHT:            f.after = f.count - character_end(text, at)
+	case keys.ALT | 'b', keys.CONTROL | keys.LEFT:  f.after = f.count - word_start(text, at)
+	case keys.ALT | 'f', keys.CONTROL | keys.RIGHT: f.after = f.count - word_end(text, at)
+	case keys.BACKSPACE, keys.CONTROL | 'h':        field_cut(f, character_start(text, at), at)
+	case keys.DELETE, keys.CONTROL | 'd':           field_cut(f, at, character_end(text, at))
+	case keys.CONTROL | 'k':                        field_cut(f, at, f.count)
+	case keys.CONTROL | 'u':                        field_cut(f, 0, at)
+	case keys.ALT | 'd':                            field_cut(f, at, word_end(text, at))
+	case keys.CONTROL | 'w', keys.ALT | keys.BACKSPACE, keys.CONTROL | keys.BACKSPACE:
+		field_cut(f, word_start(text, at), at)
 	case ' ' ..= '~':
-		if f.count < len(f.bytes) {
-			f.bytes[f.count] = u8(key)
-			f.count += 1
-		}
+		c := [1]u8{u8(key)}
+		field_put(f, string(c[:]))
 	case: return false
 	}
 	return true
+}
+
+// The cursor is then where the bytes were.
+@(private)
+field_cut :: proc "contextless" (f: ^Field, from, to: int) {
+	copy(f.bytes[from:], f.bytes[to:f.count])
+	f.count -= to - from
+	f.after = f.count - from
+}
+
+// Where the character of UTF-8 in front of `at` begins.
+@(private)
+character_start :: proc "contextless" (text: string, at: int) -> int {
+	at := at
+	at = max(at - 1, 0)
+	for at > 0 && text[at] & 0xC0 == 0x80 {
+		at -= 1
+	}
+	return at
+}
+
+// Where the character at `at` ends.
+@(private)
+character_end :: proc "contextless" (text: string, at: int) -> int {
+	at := at
+	at = min(at + 1, len(text))
+	for at < len(text) && text[at] & 0xC0 == 0x80 {
+		at += 1
+	}
+	return at
+}
+
+// Words end at spaces and at the ends of lines, as in lib:line.
+@(private)
+word_start :: proc "contextless" (text: string, at: int) -> int {
+	at := at
+	for at > 0 && text[at - 1] <= ' ' {
+		at -= 1
+	}
+	for at > 0 && text[at - 1] > ' ' {
+		at -= 1
+	}
+	return at
+}
+
+@(private)
+word_end :: proc "contextless" (text: string, at: int) -> int {
+	at := at
+	for at < len(text) && text[at] <= ' ' {
+		at += 1
+	}
+	for at < len(text) && text[at] > ' ' {
+		at += 1
+	}
+	return at
 }

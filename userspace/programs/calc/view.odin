@@ -246,7 +246,7 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	ui.text_input(c, line, PROMPT, &g_field)
 	note := ui.line_take(c, &area)
 	if g_why != "" {
-		error_draw(c, note, g_why, g_error_at, g_field.count, len(PROMPT))
+		error_draw(c, note, g_why, g_error_at, &g_field, len(PROMPT))
 	}
 	if area.h < ui.line_height(c) && g_why == "" { // a low window: the result has that row
 		area = note
@@ -272,15 +272,14 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 
 PROMPT :: "> "
 
-// Points at a character of a line of `count` with a ^, in the row below ui.text_input.
-error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, at, count, prompt: int) {
+// Points at a character of a line with a ^, in the row below ui.text_input.
+error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, at: int, field: ^ui.Field, prompt: int) {
 	columns := r.w / c.text.width
-	room := columns - prompt - 1 // the last one is for the cursor
 	at := at
-	if count > room { // the line shows only its end, behind two points
-		at = max(at - count + room, 0)
+	if first := ui.field_first(field, columns - prompt - 1); first > 0 { // the last column is for the cursor, and a … comes first
+		at = max(at - first, -1) + 1
 	}
-	at += prompt
+	at = min(at + prompt, columns - 1)
 	place := r
 	draw.split_left(&place, ui.columns(c, at))
 	ui.label_next(c, &place, "^ ", theme.ERR)

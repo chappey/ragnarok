@@ -117,6 +117,10 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	}
 	is_empty := g_field.count == 0
+	if g_mode != .Programmer && (key == keys.CONTROL | 'w' || key == keys.CONTROL | 'b') { // they mean something else only there
+		type(key)
+		return
+	}
 	switch key {
 	case keys.UP:   recall_by(-1)
 	case keys.DOWN: recall_by(1)
@@ -177,7 +181,7 @@ line_clear :: proc "contextless" () {
 type :: proc "contextless" (key: keys.Key) {
 	if g_field.count == 0 && g_pages[g_mode].list.count > 0 {
 		switch key {
-		case '+', '*', '/', '%', '^', '&', '|', '<', '>': g_field.count = copy(g_field.bytes[:], "ans")
+		case '+', '*', '/', '%', '^', '&', '|', '<', '>': ui.field_set(&g_field, "ans")
 		}
 	}
 	if g_field.count == calc.TEXT_MOST && key >= ' ' && key <= '~' {
@@ -213,11 +217,12 @@ paste :: proc "contextless" (text: string) {
 		ui.phrase_add(&g_note, "Too long to paste")
 		return
 	}
+	clean: [calc.TEXT_MOST]u8
 	for i in 0 ..< len(text) {
 		c := text[i]
-		field.bytes[field.count] = c if c >= ' ' && c <= '~' else ' ' if c == '\n' || c == '\r' || c == '\t' else '?'
-		field.count += 1
+		clean[i] = c if c >= ' ' && c <= '~' else ' ' if c == '\n' || c == '\r' || c == '\t' else '?'
 	}
+	ui.field_put(field, string(clean[:len(text)]))
 	if g_graph_on {
 		function_changed()
 	}
@@ -326,7 +331,7 @@ recall :: proc "contextless" (index: int) {
 	}
 	page.list.plain, page.list.picked = false, index
 	entry := &page.entries[index]
-	g_field.count = copy(g_field.bytes[:], entry.text[:entry.text_count])
+	ui.field_set(&g_field, string(entry.text[:entry.text_count]))
 	g_why = ""
 }
 
@@ -338,7 +343,7 @@ result_insert :: proc "contextless" (index: int) {
 	}
 	entry := &page.entries[index]
 	number := string(entry.result[:entry.number_count])
-	last := g_field.count
+	last := ui.field_at(&g_field)
 	for last > 0 && g_field.bytes[last - 1] == ' ' {
 		last -= 1
 	}
@@ -354,7 +359,7 @@ result_insert :: proc "contextless" (index: int) {
 		return
 	}
 	for part in ([3]string{"(" if signed else "", number, ")" if signed else ""}) {
-		g_field.count += copy(g_field.bytes[g_field.count:], part)
+		ui.field_put(&g_field, part)
 	}
 	g_why = ""
 	page.list.plain = true
@@ -368,7 +373,7 @@ bit_change :: proc "contextless" (bit: uint) {
 	}
 	buffer: [calc.FORMAT_BYTES]u8
 	text := calc.bits_format(&buffer, o.value.bits ~ (1 << bit), g_width, g_signed, g_base if g_base != .Bin else .Hex)
-	g_field.count = copy(g_field.bytes[:], text)
+	ui.field_set(&g_field, text)
 	g_why = ""
 	g_pages[g_mode].list.plain = true
 }

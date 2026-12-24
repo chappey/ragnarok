@@ -274,11 +274,8 @@ paste_take :: proc "contextless" (text: []u8) {
 	}
 	for at := 0; at < len(text); {
 		character, count := fmt.utf8_read(text[at:])
-		if count == 0 || g_filter.count + count > len(g_filter.bytes) {
+		if count == 0 || character >= ' ' && character != 0x7F && !ui.field_put(&g_filter, string(text[at:][:count])) {
 			break
-		}
-		if character >= ' ' && character != 0x7F {
-			g_filter.count += copy(g_filter.bytes[g_filter.count:], text[at:][:count])
 		}
 		at += count
 	}

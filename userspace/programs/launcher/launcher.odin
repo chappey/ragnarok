@@ -278,6 +278,7 @@ key_handle :: proc "contextless" (key: keys.Key) {
 		letters := has_sections() // no app begins with these two
 		switch {
 		case key == keys.CONTROL | 'j' || letters && key == 'j': key = keys.DOWN
+		case key == keys.CONTROL | 'k' && ui.field_at(&g_query) < g_query.count: // there is something to delete behind the cursor
 		case key == keys.CONTROL | 'k' || letters && key == 'k': key = keys.UP
 		}
 		if g_strip_at >= 0 && strip_key(key) {

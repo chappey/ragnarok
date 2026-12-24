@@ -101,7 +101,7 @@ path_show :: proc "contextless" (whole: string) {
 	if ipc.has(text, ':') {
 		at = TOP
 		if text[len(text) - 1] == ':' { // 1: is 1:/
-			typed.count = len(text)
+			typed.count, typed.after = len(text), 0
 			if !ui.field_key(&typed, '/') {
 				return
 			}

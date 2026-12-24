@@ -336,7 +336,7 @@ act :: proc "contextless" (action: Action) {
 		g_typed, g_typing = {}, .New
 	case .Change:
 		g_typed, g_typing = {}, .Change
-		g_typed.count = copy(g_typed.bytes[:], timer_name(t))
+		ui.field_set(&g_typed, timer_name(t))
 	case .Delete:
 		if g_timer_list.count == 1 { // there is always one
 			g_timers[0] = {total_us = presets_us[0]}
@@ -400,10 +400,9 @@ paste_take :: proc "contextless" (text: []u8) {
 			continue
 		}
 		bytes, count := fmt.utf8_put(c)
-		if f.count + count > len(f.bytes) {
+		if !ui.field_put(f, string(bytes[:count])) {
 			return
 		}
-		f.count += copy(f.bytes[f.count:], bytes[:count])
 	}
 }
 

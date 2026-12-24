@@ -263,6 +263,7 @@ tag_typed :: proc "contextless" () -> string {
 tag_complete :: proc "contextless" (tag: string) {
 	f := &g_filter
 	f.count -= len(tag_typed())
+	f.after = 0
 	if f.count + len(tag) + 2 > len(f.bytes) {
 		return
 	}

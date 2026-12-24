@@ -397,9 +397,8 @@ paste_take :: proc "contextless" (text: []u8) {
 			continue
 		}
 		bytes, count := fmt.utf8_put(c)
-		if f.count + count > len(f.bytes) {
+		if !ui.field_put(f, string(bytes[:count])) {
 			return
 		}
-		f.count += copy(f.bytes[f.count:], bytes[:count])
 	}
 }

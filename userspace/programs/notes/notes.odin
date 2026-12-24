@@ -324,7 +324,7 @@ line_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE: g_mode = .Panes
 	case keys.TAB:
 		if g_mode != .Make {
-			line: ui.Field
+			line := ui.Field{after = g_field.after} // what changes is at the start
 			ok: bool
 			if line.count, ok = task_switch(line.bytes[:], ui.field_text(&g_field)); ok {
 				g_field = line
@@ -353,14 +353,17 @@ paste_take :: proc "contextless" () {
 	}
 	for bytes := ipc.clip_pasted(); len(bytes) > 0; {
 		c, count := fmt.utf8_read(bytes)
-		if count == 0 || c == '\n' || c == '\r' || f.count + count > len(f.bytes) {
+		if count == 0 || c == '\n' || c == '\r' {
 			break
 		}
+		fits := true
 		if c == '\t' {
-			f.bytes[f.count] = ' '
-			f.count += 1
+			fits = ui.field_put(f, " ")
 		} else if c >= ' ' && c != 0x7F {
-			f.count += copy(f.bytes[f.count:], bytes[:count])
+			fits = ui.field_put(f, string(bytes[:count]))
+		}
+		if !fits {
+			break
 		}
 		bytes = bytes[count:]
 	}
@@ -420,7 +423,7 @@ add_begin :: proc "contextless" (at: int) {
 	if !note_can_change() {
 		return
 	}
-	g_mode, g_in_note, g_field.count = .Add, true, 0
+	g_mode, g_in_note, g_field = .Add, true, {}
 	g_add_at = min(at, g_page.line_count)
 	if g_add_at > 0 && g_page.lines[g_add_at - 1].kind != .Code {
 		g_field.count = list_continue(g_field.bytes[:], line_text(g_add_at - 1))
@@ -455,7 +458,8 @@ change_begin :: proc "contextless" () {
 		message_set("Too long to change here: e opens edit")
 		return
 	}
-	g_mode, g_field.count = .Change, copy(g_field.bytes[:], text)
+	g_mode = .Change
+	ui.field_set(&g_field, text)
 }
 
 change_end :: proc "contextless" () {
