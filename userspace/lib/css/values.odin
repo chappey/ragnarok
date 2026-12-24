@@ -520,6 +520,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if grid_is(property, short) {
 		return grid_read(c, property, short, from, to, s)
 	}
+	if ground_is(property, short) {
+		return ground_read(c, property, short, from, to)
+	}
 	pieces: [PIECES_MOST]Piece
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
@@ -531,6 +534,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 			return true
 		}
 		return longhand_read(c, property, pieces[:count])
+	}
+	if short == .Background { // the part that needs its text
+		put(c, of_other(.Background_Size), {kind = .Text, span = ground_layer(c, from, to).size})
 	}
 	return shorthand_read(c, short, pieces[:count])
 }
@@ -699,12 +705,6 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 		d = {kind = .Number, number = f32(transmute(u8)bits)}
-	case .Mask:
-		has_picture := false
-		for piece in pieces {
-			has_picture |= piece.d.kind == .Text
-		}
-		d = {kind = .Number, number = 1 if has_picture else 0}
 	case .Background_Image:
 		if d.kind == .Word && d.word == .None || d.kind == .Nothing {
 			d = {kind = .Text}
@@ -712,7 +712,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
-	     .Row_Start, .Row_End: return false // see value_read
+	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
+		return false // see value_read
 	}
 	put(c, of_other(p), d)
 	return true
@@ -778,7 +779,8 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Radius:  return in_four(.Radius_Top_Left, p)
 	case .Border_Spacing: return p == of_length(.Spacing_X) || p == of_length(.Spacing_Y)
 	case .Background:
-		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_word(.Background_Repeat) || covers(.Background_Position, p)
+		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_word(.Background_Repeat) || covers(.Background_Position, p)
+	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
 		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style)
@@ -822,7 +824,7 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
+	case .None, .All, .Mask, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])
@@ -950,7 +952,15 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 // https://www.w3.org/TR/css-values-4/#position, of one or two values
 @(private)
 position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
-	both := [2]Decl{{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
+	both := position_take(pieces) or_return
+	put(c, of_length(.Background_X), both[0])
+	put(c, of_length(.Background_Y), both[1])
+	return true
+}
+
+@(private)
+position_take :: proc "contextless" (pieces: []Piece) -> (both: [2]Decl, ok: bool) {
+	both = {{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
 	at := 0
 	for piece in pieces {
 		if piece.comma {
@@ -964,7 +974,7 @@ position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 			case .Top:    both[1].number = 0
 			case .Bottom: both[1].number = 100
 			case .Center:
-			case: return false
+			case: return
 			}
 		} else {
 			length_fits(.Background_X, &d) or_return
@@ -974,9 +984,7 @@ position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 		}
 		at += 1
 	}
-	put(c, of_length(.Background_X), both[0])
-	put(c, of_length(.Background_Y), both[1])
-	return true
+	return both, true
 }
 
 // https://www.w3.org/TR/css-backgrounds-3/#background: only the first picture, and the color

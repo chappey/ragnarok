@@ -9,7 +9,7 @@ Short :: enum u8 {
 	Margin, Margin_Block, Margin_Inline, Padding, Padding_Block, Padding_Inline, Inset,
 	Border, Border_Top, Border_Right, Border_Bottom, Border_Left, Border_Width, Border_Style, Border_Color, Border_Radius,
 	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
-	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, All,
+	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, All,
 }
 
 @(private)
@@ -23,8 +23,11 @@ Known :: struct {
 // https://www.w3.org/TR/css-logical-1/#box
 @(private, rodata)
 KNOWN := [?]Known {
-	{"-webkit-mask", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"-webkit-mask", 0, .Mask},
 	{"-webkit-mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"-webkit-mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
+	{"-webkit-mask-repeat", Property(P_OTHERS + int(Others.Mask_Repeat)), .None},
+	{"-webkit-mask-size", Property(P_OTHERS + int(Others.Mask_Size)), .None},
 	{"align-content", Property(P_WORDS + int(Words.Align_Content)), .None},
 	{"align-items", Property(P_WORDS + int(Words.Align_Items)), .None},
 	{"align-self", Property(P_WORDS + int(Words.Align_Self)), .None},
@@ -34,6 +37,7 @@ KNOWN := [?]Known {
 	{"background-image", Property(P_OTHERS + int(Others.Background_Image)), .None},
 	{"background-position", 0, .Background_Position},
 	{"background-repeat", Property(P_WORDS + int(Words.Background_Repeat)), .None},
+	{"background-size", Property(P_OTHERS + int(Others.Background_Size)), .None},
 	{"block-size", Property(Lengths.Height), .None},
 	{"border", 0, .Border},
 	{"border-block-end", 0, .Border_Bottom},
@@ -74,6 +78,7 @@ KNOWN := [?]Known {
 	{"column-gap", Property(Lengths.Column_Gap), .None},
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
 	{"display", Property(P_WORDS + int(Words.Display)), .None},
+	{"fill", Property(P_OTHERS + int(Others.Fill)), .None},
 	{"flex", 0, .Flex},
 	{"flex-basis", Property(Lengths.Flex_Basis), .None},
 	{"flex-direction", Property(P_WORDS + int(Words.Flex_Direction)), .None},
@@ -133,8 +138,11 @@ KNOWN := [?]Known {
 	{"margin-left", Property(Lengths.Margin_Left), .None},
 	{"margin-right", Property(Lengths.Margin_Right), .None},
 	{"margin-top", Property(Lengths.Margin_Top), .None},
-	{"mask", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"mask", 0, .Mask},
 	{"mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
+	{"mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
+	{"mask-repeat", Property(P_OTHERS + int(Others.Mask_Repeat)), .None},
+	{"mask-size", Property(P_OTHERS + int(Others.Mask_Size)), .None},
 	{"max-height", Property(Lengths.Max_Height), .None},
 	{"max-inline-size", Property(Lengths.Max_Width), .None},
 	{"max-width", Property(Lengths.Max_Width), .None},
@@ -164,6 +172,8 @@ KNOWN := [?]Known {
 	{"position", Property(P_WORDS + int(Words.Position)), .None},
 	{"right", Property(Lengths.Right), .None},
 	{"row-gap", Property(Lengths.Row_Gap), .None},
+	{"stroke", Property(P_OTHERS + int(Others.Stroke)), .None},
+	{"stroke-width", Property(P_OTHERS + int(Others.Stroke_Width)), .None},
 	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
 	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
 	{"text-decoration", 0, .Text_Decoration},

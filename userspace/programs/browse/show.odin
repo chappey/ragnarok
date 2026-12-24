@@ -122,6 +122,7 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	kept := anchor_take() if !g_fresh else Anchor{}
 	if g_due == .Looks {
 		sheets_give()
+		inlines_forget()
 		g_top = reader_top() if tab().reader else 0
 		page.lay(g_page, g_top)
 	} else {

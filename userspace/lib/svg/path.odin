@@ -226,17 +226,19 @@ corners_add :: proc "contextless" (p: ^draw.Path, x, y, w, h, rx, ry: f64) {
 
 // https://www.w3.org/TR/SVG2/shapes.html#PolylineElement
 @(private)
-points_add :: proc "contextless" (p: ^draw.Path, text: string) {
+points_add :: proc "contextless" (p: ^draw.Path, text: string) -> (any: bool) {
 	r := Reader{text = text}
 	for p.error == .None {
 		x := number_next(&r) or_break
 		y := number_next(&r) or_break
-		if p.op_count == 0 {
-			draw.move_to(p, x, y)
-		} else {
+		if any {
 			draw.line_to(p, x, y)
+		} else {
+			draw.move_to(p, x, y)
 		}
+		any = true
 	}
+	return
 }
 
 // The box around a path in its own coordinates, without its stroke: x, y, width and height.

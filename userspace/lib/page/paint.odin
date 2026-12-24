@@ -10,11 +10,19 @@ import "lib:layout"
 Picture :: struct {
 	using surface: draw.Surface,
 	whole:         [2]int, // width and height
+	loose:         bool, // it has no size of its own, only this shape
 }
 
-// The picture that an element shows, or the one behind it if `url` says which, of the sheet with that number. False if
-// there is none (yet).
-Picture_Of :: #type proc "contextless" (user_ptr: rawptr, node: Id, url: string, sheet: int) -> (picture: Picture, ok: bool)
+Picture_Ask :: struct {
+	node:  Id, // the element that shows it, or 0
+	url:   string, // or this address, of the sheet with that number
+	sheet: int,
+	size:  [2]int, // in which it will be drawn, for a drawing. 0: only the size is asked for
+	color: u32, // of the text around a drawing in the page
+}
+
+// The picture that is asked for. False if there is none (yet).
+Picture_Of :: #type proc "contextless" (user_ptr: rawptr, ask: Picture_Ask) -> (picture: Picture, ok: bool)
 
 FOCUS :: u32(0x3584E4) // our choice: around what has the keyboard
 
@@ -126,7 +134,11 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 	if .Right not_in ends {
 		border[.Right] = 0
 	}
-	color := s.color[.Background_Color] if !s.masked else 0
+	color := s.color[.Background_Color]
+	if s.masked {
+		mask_paint(p, to, r, s)
+		color = 0
+	}
 	round := int(max(length_px(s.length[.Radius_Top_Left], r), length_px(s.length[.Radius_Bottom_Right], r)))
 	first := s.color[.Border_Top_Color]
 	if round > 1 && .Left in ends && .Right in ends && to_opaque(color) && to_opaque(first) {
@@ -215,52 +227,114 @@ shade :: proc "contextless" (color: u32, light: bool) -> u32 {
 // https://www.w3.org/TR/css-backgrounds-3/#background-image
 @(private)
 ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
-	if s.picture.count == 0 || p.pictures == nil {
+	if s.picture.count > 0 {
+		tiles_paint(p, to, r, s, s.picture, css.rare_of(&p.c, s).ground_size, {s.length[.Background_X], s.length[.Background_Y]}, s.word[.Background_Repeat])
+	}
+}
+
+// Its color, through the shape of a picture. https://www.w3.org/TR/css-masking-1/#the-mask-image
+@(private)
+mask_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
+	rare := css.rare_of(&p.c, s)
+	if color := s.color[.Background_Color]; color >> 24 > 0 {
+		tiles_paint(p, to, r, s, rare.mask, rare.mask_size, css.mask_place(&p.c, s), css.mask_repeat(&p.c, s), color)
+	}
+}
+
+// A picture, as often as it has to be there. With a `tint` only its shape counts.
+@(private)
+tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, url, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0)) {
+	if p.pictures == nil {
 		return
 	}
-	from, ok := p.pictures(p.user_ptr, 0, css.text_of(&p.c, s.picture), css.sheet_of(&p.c, s.picture))
-	if !ok || from.pixels == nil || from.width <= 0 || from.height <= 0 {
+	ask := Picture_Ask{url = css.text_of(&p.c, url), sheet = css.sheet_of(&p.c, url)}
+	from, ok := p.pictures(p.user_ptr, ask)
+	if !ok || from.whole.x <= 0 || from.whole.y <= 0 {
+		return
+	}
+	own := [2]f32{f32(from.whole.x), f32(from.whole.y)} * p.c.zoom
+	size := size
+	room := [2]f32{f32(r.w), f32(r.h)}
+	if from.loose && size.count == 0 { // https://www.w3.org/TR/css-images-3/#default-sizing
+		own *= min(room.x / own.x, room.y / own.y)
+	}
+	wanted := css.ground_size(&p.c, s, size, room, own)
+	one := [2]int{int(min(wanted.x, 20_000) + 0.5), int(min(wanted.y, 20_000) + 0.5)}
+	if one.x < 1 || one.y < 1 {
+		return
+	}
+	ask.size = one
+	if from, ok = p.pictures(p.user_ptr, ask); !ok || from.pixels == nil {
 		return
 	}
 	at := r
-	x, y := s.length[.Background_X], s.length[.Background_Y]
-	at.x += int(x.px + f32(x.part) * f32(r.w - from.width) / 10000)
-	at.y += int(y.px + f32(y.part) * f32(r.h - from.height) / 10000)
-	repeat := s.word[.Background_Repeat]
-	if repeat == .Repeat || repeat == .Repeat_X {
-		at.x -= (at.x - r.x + from.width - 1) / from.width * from.width if at.x > r.x else 0
-	}
-	if repeat == .Repeat || repeat == .Repeat_Y {
-		at.y -= (at.y - r.y + from.height - 1) / from.height * from.height if at.y > r.y else 0
-	}
+	at.x += int(place.x.px + f32(place.x.part) * f32(r.w - one.x) / 10000)
+	at.y += int(place.y.px + f32(place.y.part) * f32(r.h - one.y) / 10000)
+	across := repeat != .No_Repeat && repeat != .Repeat_Y
+	down := repeat != .No_Repeat && repeat != .Repeat_X
 	into := draw.clipped(to, r)
-	for top := at.y; top < into.clip.y + into.clip.h; top += from.height {
-		if top + from.height > into.clip.y {
-			for left := at.x; left < into.clip.x + into.clip.w; left += from.width {
-				if left + from.width > into.clip.x {
-					clear_blit(into, left, top, from)
-				}
-				if repeat != .Repeat && repeat != .Repeat_X {
-					break
-				}
+	first :: proc "contextless" (at, edge, step: int) -> int { // the last one that does not begin behind the edge
+		return at - (at - edge + step - 1) / step * step if at > edge else at + (edge - at) / step * step
+	}
+	at.x = first(at.x, into.clip.x, one.x) if across else at.x
+	at.y = first(at.y, into.clip.y, one.y) if down else at.y
+	for top := at.y; top < into.clip.y + into.clip.h; top += one.y {
+		for left := at.x; left < into.clip.x + into.clip.w; left += one.x {
+			picture_draw(into, {left, top, one.x, one.y}, from, tint)
+			if !across {
+				break
 			}
 		}
-		if repeat != .Repeat && repeat != .Repeat_Y {
+		if !down {
 			break
 		}
 	}
 }
 
-// Copies a picture whose pixels say in their upper byte how solid they are.
+// Draws a picture whose pixels say in their upper byte how solid they are, in a size of its own.
 @(private)
-clear_blit :: proc "contextless" (to: draw.Surface, x, y: int, from: draw.Surface) {
-	seen := draw.intersect({x, y, from.width, from.height}, to.clip)
+picture_draw :: proc "contextless" (to: draw.Surface, r: draw.Rect, from: draw.Surface, tint := u32(0)) {
+	seen := draw.intersect(r, to.clip)
+	if seen.w <= 0 || seen.h <= 0 || from.width <= 0 || from.height <= 0 {
+		return
+	}
+	if from.width == r.w && from.height == r.h {
+		for row in seen.y ..< seen.y + seen.h {
+			source := from.pixels[(row - r.y) * from.pitch + seen.x - r.x:][:seen.w]
+			for &pixel, i in to.pixels[row * to.pitch + seen.x:][:seen.w] {
+				pixel = over(pixel, source[i] if tint == 0 else tinted(source[i], tint))
+			}
+		}
+		return
+	}
+	// Each pixel is the average of those that it stands for.
 	for row in seen.y ..< seen.y + seen.h {
-		source := from.pixels[(row - y) * from.pitch + seen.x - x:][:max(seen.w, 0)]
-		for &pixel, i in to.pixels[row * to.pitch + seen.x:][:max(seen.w, 0)] {
-			pixel = over(pixel, source[i])
+		y0 := (row - r.y) * from.height / r.h
+		y1 := clamp((row - r.y + 1) * from.height / r.h, y0 + 1, y0 + 8)
+		for column in seen.x ..< seen.x + seen.w {
+			x0 := (column - r.x) * from.width / r.w
+			x1 := clamp((column - r.x + 1) * from.width / r.w, x0 + 1, x0 + 8)
+			sum: [4]u32
+			for sy in y0 ..< min(y1, from.height) {
+				for c in from.pixels[sy * from.pitch + x0:][:min(x1, from.width) - x0] {
+					alpha := c >> 24
+					sum += {(c >> 16 & 255) * alpha, (c >> 8 & 255) * alpha, (c & 255) * alpha, alpha}
+				}
+			}
+			if sum[3] > 0 {
+				count := u32((min(y1, from.height) - y0) * (min(x1, from.width) - x0))
+				mixed := (sum[3] / count) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3]
+				pixel := &to.pixels[row * to.pitch + column]
+				pixel^ = over(pixel^, mixed if tint == 0 else tinted(mixed, tint))
+			}
 		}
 	}
+}
+
+// The color of `tint`, as solid as both together
+@(private)
+tinted :: #force_inline proc "contextless" (shape, tint: u32) -> u32 {
+	return tint & 0xFFFFFF | ((shape >> 24) * (tint >> 24) + 127) / 255 << 24
 }
 
 @(private)
@@ -274,40 +348,11 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
-	from: Picture
-	ok := false
 	if p.pictures != nil {
-		from, ok = p.pictures(p.user_ptr, node, "", 0)
-	}
-	ok &&= from.pixels != nil
-	if ok && from.width == r.w && from.height == r.h {
-		clear_blit(to, r.x, r.y, from)
-		return
-	}
-	if ok && from.width > 0 && from.height > 0 { // each pixel is the average of those that it stands for
-		seen := draw.intersect(r, to.clip)
-		for row in seen.y ..< seen.y + seen.h {
-			y0 := (row - r.y) * from.height / r.h
-			y1 := clamp((row - r.y + 1) * from.height / r.h, y0 + 1, y0 + 8)
-			for column in seen.x ..< seen.x + seen.w {
-				x0 := (column - r.x) * from.width / r.w
-				x1 := clamp((column - r.x + 1) * from.width / r.w, x0 + 1, x0 + 8)
-				sum: [4]u32
-				for sy in y0 ..< min(y1, from.height) {
-					for c in from.pixels[sy * from.pitch + x0:][:min(x1, from.width) - x0] {
-						alpha := c >> 24
-						sum += {(c >> 16 & 255) * alpha, (c >> 8 & 255) * alpha, (c & 255) * alpha, alpha}
-					}
-				}
-				if sum[3] > 0 {
-					count := u32((min(y1, from.height) - y0) * (min(x1, from.width) - x0))
-					mixed := (sum[3] / count) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3]
-					pixel := &to.pixels[row * to.pitch + column]
-					pixel^ = over(pixel^, mixed)
-				}
-			}
+		if from, ok := p.pictures(p.user_ptr, {node = node, size = {r.w, r.h}, color = s.color[.Color]}); ok && from.pixels != nil {
+			picture_draw(to, r, from)
+			return
 		}
-		return
 	}
 	tag := p.d.nodes[node].tag
 	if tag == .Svg || r.w < 4 || r.h < 4 {

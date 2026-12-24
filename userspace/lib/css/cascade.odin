@@ -451,6 +451,14 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Grid_Auto_Columns: return &r.auto_columns
 	case .Grid_Auto_Rows:    return &r.auto_rows
 	case .Grid_Areas:        return &r.areas
+	case .Background_Size:   return &r.ground_size
+	case .Mask:              return &r.mask
+	case .Mask_Size:         return &r.mask_size
+	case .Mask_Position:     return &r.mask_at
+	case .Mask_Repeat:       return &r.mask_repeat
+	case .Fill:              return &r.fill
+	case .Stroke:            return &r.stroke
+	case .Stroke_Width:      return &r.stroke_width
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -494,9 +502,12 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Z_Index:     s.z, s.z_auto = from.z, from.z_auto
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
-	case .Mask:        s.masked = from.masked
 	case .Content:     s.content = from.content
-	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End:
+	case .Mask:
+		s.masked = from.masked
+		rare_put(c, s, p, rare_of(c, from).mask)
+	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
+	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -549,9 +560,12 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
-	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End:
+	case .Mask:
+		s.masked = d.span.count > 0
 		rare_put(c, s, p, d.span)
-	case .Mask:        s.masked = d.number != 0
+	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
+	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width:
+		rare_put(c, s, p, d.span)
 	case .Content:
 		s.content = d.span
 		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {

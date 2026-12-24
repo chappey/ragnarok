@@ -2,7 +2,6 @@
 #+vet !unused-procedures
 package svg
 
-import "lib:draw"
 import "lib:image"
 import "lib:ipc"
 
@@ -51,10 +50,7 @@ file_drop :: proc "contextless" (d: ^Drawing) {
 	}
 }
 
-/*
-Draws it as a picture of that size, which image.drop frees. Each part is drawn on black and on white: where they differ
-is what can be seen through. If it takes too much work, only `rows` are good.
-*/
+// Draws it as a picture of that size, which image.drop frees. If it takes too much work, only `rows` are good.
 picture :: proc "contextless" (d: ^Drawing, width, height: int, check: Check = nil, user_ptr: rawptr = nil) -> (p: image.Picture, error: Error) {
 	if width < 1 || height < 1 || width > image.SIDE_MOST || height > image.SIDE_MOST || width * height > image.PIXELS_MOST {
 		return {}, .Too_Large
@@ -62,7 +58,7 @@ picture :: proc "contextless" (d: ^Drawing, width, height: int, check: Check = n
 	p = {width = width, height = height, depth = 8, color = 6, rows = height}
 	p.pixels, p.alpha = ipc.memory_new(width * height * 3), ipc.memory_new(width * height)
 	rows := clamp(BAND_PIXELS / width, 1, height)
-	bytes := render_bytes(width, rows)
+	bytes := render_bytes(d, width, rows)
 	room := ipc.memory_new(bytes)
 	band := ([^]u32)(ipc.memory_new(2 * width * rows * size_of(u32)))
 	defer {
@@ -72,28 +68,14 @@ picture :: proc "contextless" (d: ^Drawing, width, height: int, check: Check = n
 	work := 2 * work_most(width, height)
 	for top := 0; top < height && work > 0; top += rows {
 		count := min(rows, height - top) * width
-		black, white := band[:count], band[count:][:count]
-		for i in 0 ..< count {
-			black[i], white[i] = 0, 0xFFFFFF
-		}
 		p.rows = top + count / width
-		for one in ([2][]u32{black, white}) {
-			if found := render(d, draw.surface(raw_data(one), width, width, count / width), width, height, room[:bytes], top, check = check, user_ptr = user_ptr, work = &work); found != .None {
-				error = found
-			}
+		if found := render_through(d, band[:count], band[count:][:count], width, height, room[:bytes], top, &work, check, user_ptr); found != .None {
+			error = found
 		}
-		for i in 0 ..< count {
-			// The largest of three, as each of them is rounded
-			alpha := 255
-			for shift := uint(0); shift < 24; shift += 8 {
-				alpha = min(alpha, 255 - clamp(int(white[i] >> shift & 0xFF) - int(black[i] >> shift & 0xFF), 0, 255))
-			}
+		for pixel, i in band[:count] {
 			at := top * width + i
-			p.alpha[at] = u8(alpha)
-			for k in 0 ..< 3 {
-				level := int(black[i] >> uint(16 - 8 * k) & 0xFF)
-				p.pixels[at * 3 + k] = u8(min((level * 255 + alpha / 2) / alpha, 255)) if alpha > 0 else 0
-			}
+			p.alpha[at] = u8(pixel >> 24)
+			p.pixels[at * 3], p.pixels[at * 3 + 1], p.pixels[at * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
 		}
 	}
 	return

@@ -12,8 +12,10 @@ Values and Units 4                 https://www.w3.org/TR/css-values-4/
 Custom Properties 1                https://www.w3.org/TR/css-variables-1/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
+Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
+Masking 1, for mask-image          https://www.w3.org/TR/css-masking-1/
 
-The parts that pages made of text need. Left out: animations, transforms, shadows, filters, masks, counters,
+The parts that pages made of text need. Left out: animations, transforms, shadows, filters, counters,
 columns, fonts from the network, @container, @scope, revert-layer, :has(), and whatever changes under the pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
 it counts.
 */
@@ -84,6 +86,7 @@ Others :: enum u8 {
 	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
+	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
 }
 
 // All of them in one row
@@ -142,7 +145,7 @@ Style :: struct {
 	order, z:    i16,
 	z_auto:      bool,
 	picture:     Span, // the URL of the background
-	masked:      bool, // the background is only to be seen through a picture, which nothing here can do
+	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
 	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
@@ -153,6 +156,8 @@ Style :: struct {
 Rare :: struct {
 	columns, rows, auto_columns, auto_rows, areas: Span, // of a grid, for tracks_read and areas_read
 	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
+	ground_size, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
+	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
 }
 
 rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {

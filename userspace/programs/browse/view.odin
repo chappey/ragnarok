@@ -49,9 +49,11 @@ view_draw :: proc "contextless" () {
 	c.surface = draw.clipped(whole, area)
 	marks_make()
 	g_painting = true
+	vectors_begin()
 	page.paint(g_page, c.surface, g_scroll.x, g_scroll.y)
 	pictures_ahead(g_scroll.y - area.h / 2, g_scroll.y + 2 * area.h)
 	g_painting = false
+	vector_room_drop()
 	if most := int(g_page.l.page_height) - area.h; most > 0 {
 		length := max(area.h * area.h / (area.h + most), 24)
 		draw.rounded_rect(c.surface, {area.x + area.w - 7, area.y + (area.h - length) * g_scroll.y / most, 5, length}, 2, 0x9A9A9A)

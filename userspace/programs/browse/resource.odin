@@ -50,7 +50,6 @@ Resource :: struct {
 	post:        bool, // the answer to a form
 	stale:       bool, // the user wants a new one
 	serial:      u32, // no two have the same
-	stamp:       u64, // when it was used
 	first, last: u16, // blocks, 0 for none
 	count:       int, // bytes
 	expected:    int, // or 0
@@ -60,8 +59,16 @@ Resource :: struct {
 	whole:       [2]int, // its size, once it is known
 	tried:       bool, // its bytes were looked at
 	broken:      bool,
-	at:          int, // its pixels in g_pixels
-	size:        [2]int, // of those, or 0
+	vector:      bool, // an SVG: it is drawn in each size that it is seen in, see vectors.odin
+	loose:       bool, // which has no size of its own
+	using place: Place, // of its pixels
+}
+
+// Of a picture in g_pixels
+Place :: struct {
+	at:    int,
+	size:  [2]int, // 0: it has none there
+	stamp: u64, // when it was used
 }
 
 // Another one could be in its place by now, so the serial tells.
@@ -253,7 +260,7 @@ type_read :: proc "contextless" (value: string) -> (type: Type, charset: html.Ch
 	case value == "": type = .Unknown
 	case fmt.equal_fold(kind, "text/html"), fmt.equal_fold(kind, "application/xhtml+xml"): type = .Html
 	case fmt.equal_fold(kind, "text/css"): type = .Css
-	case fmt.equal_fold(kind, "image/svg+xml"): type = .Text
+	case fmt.equal_fold(kind, "image/svg+xml"): type = .Picture
 	case fmt.starts_fold(kind, "image/"): type = .Picture
 	case fmt.ends_fold(kind, "xml"): type = .Xml
 	case fmt.starts_fold(kind, "text/"), fmt.equal_fold(kind, "application/json"), fmt.ends_fold(kind, "javascript"): type = .Text

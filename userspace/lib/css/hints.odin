@@ -12,6 +12,17 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 	#partial switch n.tag {
 	case .Body, .Table, .Thead, .Tbody, .Tfoot, .Tr, .Td, .Th, .Img, .Hr, .Font, .Div, .P, .H1, .H2, .H3, .H4, .H5, .H6, .Pre, .Br,
 	     .Caption, .Col, .Colgroup, .Iframe, .Object, .Embed, .Video, .Canvas, .Input, .Ol, .Ul, .Li, .A, .Marquee:
+	case .Svg: // https://www.w3.org/TR/SVG2/geometry.html#Sizing
+		for name, i in ([2]string{"width", "height"}) {
+			value := html.attr(d, id, name) or_continue
+			property := of_length(.Width if i == 0 else .Height)
+			if number, _, ok := number_read(value); ok && number >= 0 && value[len(value) - 1] >= '0' && value[len(value) - 1] <= '9' {
+				put(c, property, {kind = .Length, number = number})
+			} else if s := keep(c, value); s.count > 0 {
+				value_read(c, property, .None, int(s.at), int(s.at + s.count), nil)
+			}
+		}
+		return
 	case: return
 	}
 	for a in d.attrs[n.attrs:][:n.attr_count] {

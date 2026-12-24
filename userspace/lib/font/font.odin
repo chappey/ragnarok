@@ -204,9 +204,13 @@ metrics :: proc "contextless" (f: ^Font, size: i32) -> Metrics {
 // How far the pen moves, in 1/64 pixel. Glyphs past the last entry share its advance.
 // https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx#hmtx--horizontal-metrics-table
 advance :: proc "contextless" (f: ^Font, glyph: u16, size: i32) -> i32 {
+	return units_scale(f, advance_units(f, glyph), size)
+}
+
+// The same in font units
+advance_units :: proc "contextless" (f: ^Font, glyph: u16) -> i32 {
 	if u32(glyph) >= f.glyphs || f.long_metrics == 0 {
 		return 0
 	}
-	at := 4 * int(min(u32(glyph), f.long_metrics - 1))
-	return units_scale(f, i32(get_u16(f.hmtx, at)), size)
+	return i32(get_u16(f.hmtx, 4 * int(min(u32(glyph), f.long_metrics - 1))))
 }

@@ -961,7 +961,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.3 Imports:** A sheet only says which others it wants. The caller gets them and adds them in front of it, as the library has no network.
 - **62.4 One theme:** Pages are told that the screen is light and that nothing should move.
 - **62.5 Limits:** Sizes of all tables are the caller's. Rules and `@media` go 8 deep into one another, and there are at most 128 layers. Matching one element takes at most 4,000 steps, and a value at most 24 variables, so no sheet can hold up everything.
-- **62.6 Left out:** Animations, transforms, shadows, gradients, filters, counters, `@container`, fonts from the network, and all that changes under the pointer.
+- **62.6 Left out:** Animations, transforms, shadows, gradients, filters, more than one picture behind a box, counters, `@container`, fonts from the network, and all that changes under the pointer.
 - **62.7 Rules in rules:** Each becomes a rule of its own, with `&` as an `:is()` of the selectors around it. *(Trade-off: declarations behind a nested rule need a copy of the selectors, which costs room in the tables, but matching stays as it was.)*
 - **62.8 `@supports` is honest:** It reads the value as if it counted, and says no if any part of it is not known here. So a site gives its simpler layout and not one that breaks.
 - **62.9 Layers of imports:** A sheet imported into a layer is read before the one that imports it, so an `@layer` statement in front of the `@import` does not change the order.
@@ -978,9 +978,10 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 ## 64 Pages as a whole: `userspace/lib/page`
 
 - **64.1 What it does:** Puts `lib:html`, `lib:css` and `lib:layout` together with fonts, and draws a part of a page onto a surface. It also says what is under the mouse, which link that belongs to, and where a letter of the page is, for selecting and searching.
-- **64.2 Memory:** One region of its caller's holds everything of one page. *(Trade-off: about 55 MiB, all of it taken when the program starts.)*
+- **64.2 Memory:** One region of its caller's holds everything of one page. *(Trade-off: about 56 MiB, all of it taken when the program starts.)*
 - **64.3 Questions:** Pictures, what controls hold, and which one has the focus are asked of the caller while the page is laid out and drawn. The library never waits for anything.
 - **64.4 Fonts:** Liberation Sans, Liberation Serif and JetBrains Mono stand in for all others. Bold and slanted letters are made from the upright ones. Signs from the private areas of Unicode, which only a font of the page could show, are not drawn.
+- **64.5 Drawings in a page:** The text of an `<svg>` is written anew for `lib:svg`, with what the sheets of the page say about its parts, and with those parts of other drawings that it uses. *(Trade-off: a second reading, but only one reader of SVG.)*
 
 ## 65 Web Browser: `userspace/programs/browse`
 
@@ -994,10 +995,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **65.8 Reading:** `R` leaves out the looks of the site and shows the one `<article>`, or `<main>`, or all, in one column. `+`, `-` and `0`, or `Ctrl` and the wheel, change the size. `/`, `n` and `N` find in the page. Dragging selects, `Ctrl+C` copies, and `y` copies the address of the link below the pointer, or of the page.
 - **65.9 Saving:** What is no page, text or picture, or is sent as an attachment, goes to `1:/downloads/`, one file at a time, with a note at the end; `x` opens it with the app for it (23.2). `Ctrl+D` keeps the page in `1:/bookmarks.ini` or takes it out. A new tab lists them, and `Ctrl+B` does with a way to remove each; the same key leads back. Both only work if the window was opened with `Super+R`.
 - **65.10 Files:** `browse <file>` shows an HTML file. From a terminal it has the network as well, and pictures with whole addresses come; those beside the file do not, as it is given only that one.
-- **65.11 Left out:** Scripts, frames, video and sound, SVG, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
+- **65.11 Left out:** Scripts, frames, video and sound, WebP and AVIF pictures, progressive JPEG, moving GIFs, fonts of a page, passwords that are kept, `<meta http-equiv=refresh>`, and HTTP logins.
 - **65.12 The page that came with the system:** `1:/samples/welcome.html` (21.8) is the one file on the disk that a window opened with `Super+R` can show, for a look without a network. Only a bookmark leads there, never a link of a page.
-- **65.13 Pictures in the page:** `data:` addresses in base64 ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397.html#section-3)) work for `<img>`, not in sheets.
+- **65.13 Pictures in the page:** `data:` addresses ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397.html#section-3)) work for `<img>` and in sheets, in base64 or as they are.
 - **65.14 The first bookmarks:** Hacker News, Lobsters, an article of Wikipedia, and the page of 65.12 are built in, and are there as long as `1:/bookmarks.ini` is missing or has none. The first change writes all of them to the file, so one that was removed stays away. Once the last is removed, the file says so with `none = yes`.
+- **65.15 Drawings:** An SVG is drawn in just the size in which it is seen (69), so an icon is sharp at each zoom, and up to 384 of them are kept beside the other pictures (65.4). What would take longer than 0.12 s in one picture of the page comes with the next one.
 
 ## 66 WebAssembly: `userspace/lib/wasm`
 
@@ -1037,11 +1039,14 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 69 Drawings: `userspace/lib/svg`
 
-- **69.1 What it draws:** `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>` and `<polygon>` in `<svg>`, `<g>` and `<a>`, with `viewBox`, `transform`, `fill`, `stroke` and its dashes, corners and ends, `opacity`, and linear and radial gradients. Looks come from attributes or from `style=""`. The colors are those of `lib:css`, and the lines those of `lib:draw`.
-- **69.2 Left out:** Text, pictures, `<use>`, patterns, markers, clips, masks, filters, `<style>` sheets, scripts, and motion. Such an element is not drawn, and the rest is. *(Trade-off: many drawings from painting programs need clips or sheets, and look incomplete.)*
+- **69.1 What it draws:** `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>` and `<polygon>` in `<svg>`, `<g>` and `<a>`, with `viewBox`, `transform`, `fill`, `stroke` and its dashes, corners and ends, `opacity`, linear and radial gradients, `<use>`, `<symbol>`, clips and lines of text. Looks come from attributes, from `style=""`, or from a `<style>` whose selectors are names, classes, ids, or these together. The colors are those of `lib:css`, and the lines those of `lib:draw`.
+- **69.2 Left out:** Pictures, patterns, markers, masks, filters, text on paths, scripts, and motion. Such an element is not drawn, and the rest is.
 - **69.3 Two steps:** `open` reads the size and the gradients, which may stand behind what uses them. `render` then goes through the text once, from front to back, and draws each shape as it comes, so there is no tree and a drawing takes no more memory than its text. The caller gives all memory. A picture can be drawn in parts from `top` on.
 - **69.4 `picture`:** For whoever wants pixels with their transparency. It draws each part on black and on white, and what differs is what can be seen through. *(Trade-off: twice the work, but nothing in `lib:draw` has to know about transparent ground.)*
 - **69.5 Opacity:** That of a group or shape counts for each fill and each stroke in it. *(Trade-off: where a half-transparent shape has both, the fill shows through the inner half of the stroke, and in a browser it does not.)*
 - **69.6 Gradients:** Worked out for each pixel from the stops themselves, so a sharp border stays sharp at any size. Rounding is spread over neighbors, as a slow gradient on a dark ground would show steps.
 - **69.7 Limits:** 8 MiB, 64 elements within each other, 64 Ki points for one path, 512 gradients with 256 stops each, and work that grows with the size of the picture. What goes beyond is not drawn, and `Too_Complex` says so.
-- **69.8 Who uses it:** `wallpaper` covers the screen with it (17.3). `view` draws it anew for each size of the window and each zoom, up to 8 million pixels. To be cut, turned, mirrored, copied or saved it becomes a picture like others, in the size that the file gives it, and is saved as a PNG.
+- **69.8 Who uses it:** `wallpaper` covers the screen with it (17.3). `view` draws it anew for each size of the window and each zoom, up to 8 million pixels. To be cut, turned, mirrored, copied or saved it becomes a picture like others, in the size that the file gives it, and is saved as a PNG. `browse` has it for files, `data:` addresses and what stands in a page (65.15).
+- **69.9 What is used twice:** `open` notes where each id is, and `<use>` draws from there again. That goes 8 deep, and each element reached so costs some of the work of 69.7, so a drawing that uses itself comes to an end.
+- **69.10 Clips:** All shapes in a `<clipPath>` count as one path. *(Trade-off: where two of them run in opposite ways and lie over each other, there is a hole.)* Three clips within each other are exact, and further ones cut only a rectangle.
+- **69.11 From the caller:** `currentColor` and fonts. Without fonts there is no text, as in `wallpaper` and `view`.

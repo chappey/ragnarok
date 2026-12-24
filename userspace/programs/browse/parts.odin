@@ -8,6 +8,7 @@ import "lib:html"
 import "lib:image"
 import "lib:ipc"
 import "lib:page"
+import "lib:svg"
 import "lib:url"
 
 /*
@@ -55,7 +56,7 @@ sheets_find :: proc "contextless" () {
 	g_sheet_count = 0
 	for id := html.ROOT; id != 0; id = html.following(d, id) {
 		n := &d.nodes[id]
-		if n.kind != .Element || n.space != .None || n.tag != .Style && n.tag != .Link {
+		if n.kind != .Element || n.space != .None && !(n.space == .Svg && n.tag == .Style) || n.tag != .Style && n.tag != .Link {
 			continue
 		}
 		g_sheet_id += 1
@@ -267,11 +268,16 @@ pictures_open :: proc "contextless" () {
 
 pictures_forget :: proc "contextless" () {
 	g_named = {}
+	inlines_forget()
 }
 
 // For lib:page. Asks for what is painted and not there.
-picture_of :: proc "contextless" (_: rawptr, node: html.Id, address: string, sheet: int) -> (p: page.Picture, ok: bool) {
-	k := picture_find(node, address, sheet, g_painting) or_return
+picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.Picture, ok: bool) {
+	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Svg {
+		p.surface, ok = inline_picture(ask)
+		return
+	}
+	k := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
 	if r == nil || r.whole.x == 0 {
 		return
@@ -279,14 +285,18 @@ picture_of :: proc "contextless" (_: rawptr, node: html.Id, address: string, she
 	if g_painting {
 		g_stamp += 1
 		r.stamp = g_stamp
-		if r.size.x == 0 && r.state == .Done && !r.broken {
+		if r.vector {
+			if ask.size != {} {
+				p.surface, _ = vector_picture(k, ask.size)
+			}
+		} else if r.size.x == 0 && r.state == .Done && !r.broken {
 			g_undecoded = k // it had to make room for others
 		}
 	}
 	if r.size.x > 0 {
 		p.surface = draw.surface(g_pixels[r.at:], r.size.x, r.size.x, r.size.y)
 	}
-	p.whole = r.whole
+	p.whole, p.loose = r.whole, r.loose
 	return p, true
 }
 
@@ -363,7 +373,10 @@ picture_decode :: proc "contextless" (r: ^Resource) {
 	data := resource_bytes(r)
 	known := r.whole
 	r.tried = true
-	if image.is_jpeg(data) {
+	vector_room_drop() // both do not fit
+	if svg.is_svg(data[:min(len(data), 512)]) {
+		vector_open(r, data)
+	} else if image.is_jpeg(data) {
 		jpeg_shrink(r, data)
 	} else {
 		head, error := image.png_header(data)
@@ -437,19 +450,38 @@ jpeg_shrink :: proc "contextless" (r: ^Resource, data: []u8) {
 @(private = "file")
 shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 	r.whole = {width, height}
+	r.size = {}
 	f := 1
 	for (width + f - 1) / f > SIDE_MOST || ((width + f - 1) / f) * ((height + f - 1) / f) > ONE_MOST {
 		f += 1
 	}
 	g_factor = f
 	size := [2]int{(width + f - 1) / f, (height + f - 1) / f}
+	pixels_take(r, size) or_return
+	g_sum = {}
+	return true
+}
+
+@(private = "file")
+place_at :: proc "contextless" (i: int) -> ^Place { // nil: it has no pixels
+	if i >= RESOURCES_MOST {
+		v := &g_vectors[i - RESOURCES_MOST]
+		return v if v.size.x > 0 else nil
+	}
+	r := &g_resources[i]
+	return r if i > 0 && r.state != .Free && r.size.x > 0 else nil
+}
+
+// Gives one a new place, all clear. What was not used for longest makes room.
+pixels_take :: proc "contextless" (to: ^Place, size: [2]int) -> bool {
+	to.size = {}
 	need := size.x * size.y
 	for {
 		used := 0
-		oldest: ^Resource
-		for i in 1 ..< RESOURCES_MOST {
-			other := &g_resources[i]
-			if other.state == .Free || other.size.x == 0 || other == r {
+		oldest: ^Place
+		for i in 1 ..< RESOURCES_MOST + VECTORS_MOST {
+			other := place_at(i)
+			if other == nil {
 				continue
 			}
 			used += other.size.x * other.size.y
@@ -465,14 +497,12 @@ shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 		}
 		oldest.size = {}
 	}
-	r.size = {}
 	if g_pixel_count + need > g_pixels_most {
 		pixels_pack()
 	}
-	r.at, r.size = g_pixel_count, size
+	to.at, to.size = g_pixel_count, size
 	g_pixel_count += need
-	intrinsics.mem_zero(&g_pixels[r.at], need * 4)
-	g_sum = {}
+	intrinsics.mem_zero(&g_pixels[to.at], need * 4)
 	return true
 }
 
@@ -481,10 +511,10 @@ shrink_begin :: proc "contextless" (r: ^Resource, width, height: int) -> bool {
 pixels_pack :: proc "contextless" () {
 	to, from := 0, 0
 	for {
-		next: ^Resource
-		for i in 1 ..< RESOURCES_MOST {
-			r := &g_resources[i]
-			if r.state != .Free && r.size.x > 0 && r.at >= from && (next == nil || r.at < next.at) {
+		next: ^Place
+		for i in 1 ..< RESOURCES_MOST + VECTORS_MOST {
+			r := place_at(i)
+			if r != nil && r.at >= from && (next == nil || r.at < next.at) {
 				next = r
 			}
 		}

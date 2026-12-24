@@ -56,11 +56,25 @@ Shade :: struct {
 @(private)
 STOPS_HERE :: 256 // our choice: for one gradient
 
-// All of a file. They can stand behind the shapes that use them.
+// What others can use, of a whole file: it can stand behind them. These are the gradients, all that has an id, and sheets.
 @(private)
-gradients_read :: proc "contextless" (d: ^Drawing, s: ^xml.Scanner) {
+defines_read :: proc "contextless" (d: ^Drawing, s: ^xml.Scanner) {
 	g: ^Gradient
-	for t in xml.token_next(s) {
+	in_style := false
+	for {
+		at := s.at
+		t := xml.token_next(s) or_break
+		if t.kind == .Text {
+			if in_style {
+				rules_read(d, t.text)
+			}
+			continue
+		}
+		in_style = t.kind == .Open && t.name == "style" && !t.is_empty
+		if t.kind == .Open {
+			d.has_clips ||= t.name == "clipPath"
+			id_add(d, t.attributes, at)
+		}
 		is_gradient := t.name == "linearGradient" || t.name == "radialGradient"
 		switch {
 		case t.kind == .Close && is_gradient: g = nil
@@ -68,7 +82,7 @@ gradients_read :: proc "contextless" (d: ^Drawing, s: ^xml.Scanner) {
 		case is_gradient:
 			g = nil
 			if d.gradient_count == GRADIENTS_MOST {
-				return
+				continue
 			}
 			g = &d.gradients[d.gradient_count]
 			d.gradient_count += 1

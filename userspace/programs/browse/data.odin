@@ -1,8 +1,9 @@
 package browse
 
+import "lib:html"
+
 /*
 Pictures that are in the page itself, as data URLs: https://www.rfc-editor.org/rfc/rfc2397.html#section-3
-Only those in base64, as only text is ever written without it.
 */
 
 // Finds such a picture, or makes one as if it had come from a server.
@@ -12,9 +13,10 @@ data_picture :: proc "contextless" (reference: string) -> (k: Key, ok: bool) {
 		comma += 1
 	}
 	BASE64 :: ";base64"
-	if comma == len(reference) || comma < len(BASE64) || reference[comma - len(BASE64):comma] != BASE64 {
+	if comma == len(reference) {
 		return
 	}
+	is_base64 := comma >= len(BASE64) && html.same(reference[comma - len(BASE64):comma], BASE64)
 	// It is far too long to be an address, so its hash stands for it.
 	name: [len("data:") + 16]u8
 	at := copy(name[:], "data:")
@@ -31,7 +33,8 @@ data_picture :: proc "contextless" (reference: string) -> (k: Key, ok: bool) {
 	}
 	r := resource_of(k)
 	r.type, r.state = .Picture, .Body // so that nothing takes its place meanwhile
-	if base64_add(r, reference[comma + 1:]) {
+	text := reference[comma + 1:]
+	if base64_add(r, text) if is_base64 else plain_add(r, text) {
 		r.state = .Done
 	} else {
 		resource_fail(r, "The picture in the page is damaged")
@@ -67,6 +70,37 @@ base64_add :: proc "contextless" (r: ^Resource, text: string) -> bool {
 				resource_add(r, part[:]) or_return
 				count = 0
 			}
+		}
+	}
+	return resource_add(r, part[:count])
+}
+// https://url.spec.whatwg.org/#percent-decode, up to a fragment
+@(private = "file")
+plain_add :: proc "contextless" (r: ^Resource, text: string) -> bool {
+	digit :: proc "contextless" (c: u8) -> (value: u8, ok: bool) {
+		switch c {
+		case '0' ..= '9': return c - '0', true
+		case 'a' ..= 'f': return c - 'a' + 10, true
+		case 'A' ..= 'F': return c - 'A' + 10, true
+		}
+		return
+	}
+	part: [512]u8
+	count := 0
+	for at := 0; at < len(text) && text[at] != '#'; at += 1 {
+		part[count] = text[at]
+		if text[at] == '%' && at + 2 < len(text) {
+			high, is_high := digit(text[at + 1])
+			low, is_low := digit(text[at + 2])
+			if is_high && is_low {
+				part[count] = high << 4 | low
+				at += 2
+			}
+		}
+		count += 1
+		if count == len(part) {
+			resource_add(r, part[:]) or_return
+			count = 0
 		}
 	}
 	return resource_add(r, part[:count])

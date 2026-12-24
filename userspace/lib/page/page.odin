@@ -12,7 +12,7 @@ import "lib:layout"
 
 Id :: html.Id
 
-// Our choices: how much a page can have. Some 55 MiB of memory together. The standard of HTML in one
+// Our choices: how much a page can have. Some 56 MiB of memory together. The standard of HTML in one
 // page of 887 KB of text takes 15,000 styles and shows 300 KB
 NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
@@ -23,7 +23,7 @@ SELECTORS_MOST :: 30_000
 PARTS_MOST     :: 90_000
 DECLS_MOST     :: 60_000
 STYLES_MOST    :: 24_000
-RARES_MOST     :: 8_000
+RARES_MOST     :: 12_000
 BOXES_MOST     :: 40_000
 ITEMS_MOST     :: 80_000
 FRAGS_MOST     :: 80_000
@@ -137,13 +137,17 @@ metrics :: proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, desc
 }
 
 @(private)
-picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, ok: bool) {
+picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, loose, ok: bool) {
 	p := (^Page)(user_ptr)
+	if p.d.nodes[node].tag == .Svg {
+		size := svg_box(p, node) or_return
+		return size.x, size.y, true, true
+	}
 	if p.pictures == nil {
 		return
 	}
-	s := p.pictures(p.user_ptr, node, "", 0) or_return
-	return f32(s.whole.x) * p.c.zoom, f32(s.whole.y) * p.c.zoom, s.whole.x > 0 && s.whole.y > 0
+	s := p.pictures(p.user_ptr, {node = node}) or_return
+	return f32(s.whole.x) * p.c.zoom, f32(s.whole.y) * p.c.zoom, s.loose, s.whole.x > 0 && s.whole.y > 0
 }
 
 // -- What is where --

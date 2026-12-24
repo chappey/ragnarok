@@ -49,7 +49,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 drawing_show :: proc "contextless" (d: ^svg.Drawing, to: [^]u32, width, height: int) {
 	surface := draw.surface(to, width, width, height)
 	draw.fill(surface, surface.clip, theme.BG)
-	bytes := svg.render_bytes(width, height)
+	bytes := svg.render_bytes(d, width, height)
 	if error := svg.render(d, surface, width, height, ipc.memory_new(bytes)[:bytes], cover = true); error == .No_Memory {
 		ipc.exit(svg.error_text(error))
 	}

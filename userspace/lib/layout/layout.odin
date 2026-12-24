@@ -137,8 +137,8 @@ Float :: struct {
 Measure :: #type proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) -> f32
 // The heights of a font above and below the baseline
 Metrics :: #type proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, descent: f32)
-// How large a picture is, if that is known
-Picture_Size :: #type proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, ok: bool)
+// How large a picture is, if that is known. If it is `loose`, only how wide it is for its height.
+Picture_Size :: #type proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, loose, ok: bool)
 
 Layout :: struct {
 	// From the caller, with memory for all of it
@@ -481,11 +481,11 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	b := &l.boxes[box]
 	s := style(l, box)
 	own_w, own_h: f32
-	ratio := false
+	ratio, loose := false, false
 	if b.kind == .Control {
 		own_w, own_h = control_measure(l, box)
 	} else {
-		own_w, own_h, ratio = l.picture_size(l.user_ptr, b.node)
+		own_w, own_h, loose, ratio = l.picture_size(l.user_ptr, b.node)
 		if !ratio {
 			own_w, own_h = 0, 0
 			tag := l.d.nodes[b.node].tag
@@ -496,15 +496,10 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 			// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
 			attr_w, _ := html.attr(l.d, b.node, "width")
 			attr_h, _ := html.attr(l.d, b.node, "height")
-			if aw, ah := html_number(attr_w, 0), html_number(attr_h, 0); aw > 0 && ah > 0 && tag != .Svg {
+			if aw, ah := html_number(attr_w, 0), html_number(attr_h, 0); aw > 0 && ah > 0 {
 				own_w, own_h, ratio = f32(aw) * l.c.zoom, f32(ah) * l.c.zoom, true
-			} else if tag == .Iframe || tag == .Video || tag == .Object || tag == .Embed || tag == .Canvas {
+			} else if tag == .Iframe || tag == .Video || tag == .Object || tag == .Embed || tag == .Canvas || tag == .Svg {
 				own_w, own_h = 300, 150 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
-			} else if tag == .Svg {
-				value, _ := html.attr(l.d, b.node, "width")
-				own_w = f32(html_number(value, 16))
-				value, _ = html.attr(l.d, b.node, "height")
-				own_h = f32(html_number(value, int(own_w)))
 			}
 		}
 	}
@@ -513,6 +508,10 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	w, is_w = width_from(l, box, .Width, around)
 	h, is_h = height_from(l, box, .Height, height_around)
 	pw, ph := across(b.pad), upright(b.pad)
+	if loose && ratio && !is_w && !is_h { // as wide as there is room: https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
+		wide := max(around - pw - across(b.margin), 0) if around > 0 else 300
+		own_w, own_h = wide, wide * own_h / own_w
+	}
 	if !is_w {
 		w = (h - ph) * own_w / own_h + pw if is_h && ratio else own_w + pw
 	}

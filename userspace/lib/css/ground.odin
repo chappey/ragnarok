@@ -1,0 +1,150 @@
+#+vet !unused-procedures
+package css
+
+// Pictures behind a box, and those through which it is seen: where they are and how large.
+// https://www.w3.org/TR/css-backgrounds-3/#backgrounds https://www.w3.org/TR/css-masking-1/#positioned-masks
+// Of several only the first counts. The values stay texts until something is drawn.
+
+// One of several, of `background` or `mask`
+@(private)
+Ground_Layer :: struct {
+	url, at, size, repeat: Span,
+}
+
+@(private)
+ground_is :: proc "contextless" (property: Property, short: Short) -> bool {
+	if short != .None {
+		return short == .Mask
+	}
+	return property == of_other(.Mask) || property >= of_other(.Background_Size) && property <= of_other(.Stroke_Width)
+}
+
+@(private)
+ground_layer :: proc "contextless" (c: ^Sheets, from, to: int) -> (layer: Ground_Layer) {
+	r := Reader{c, from, to}
+	sized := false
+	widen :: proc "contextless" (s: ^Span, from, to: int) {
+		s^ = span(from, to) if s.count == 0 else span(int(s.at), to)
+	}
+	for {
+		t := next_solid(&r)
+		#partial switch t.kind {
+		case .End, .Comma: return
+		case .Url: layer.url = t.text
+		case .Delim: sized |= t.char == '/'
+		case .Ident:
+			#partial switch word_find(text_of(c, t.text)) {
+			case .Repeat, .Repeat_X, .Repeat_Y, .No_Repeat, .Space, .Round: layer.repeat = t.text
+			case .Contain, .Cover, .Auto: layer.size = t.text if layer.size.count == 0 else span(int(layer.size.at), r.at)
+			case .Left, .Right, .Top, .Bottom, .Center: widen(&layer.at, int(t.at), r.at)
+			}
+		case .Number, .Percent, .Dimension: widen(&layer.size if sized else &layer.at, int(t.at), r.at)
+		case .Function:
+			is_size := math_is(text_of(c, t.text))
+			block_skip(&r)
+			if is_size {
+				widen(&layer.size if sized else &layer.at, int(t.at), r.at)
+			}
+		}
+	}
+}
+
+@(private)
+ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, from, to: int) -> bool {
+	text :: proc "contextless" (c: ^Sheets, p: Others, s: Span) {
+		put(c, of_other(p), {kind = .Text, span = s})
+	}
+	if short == .Mask || property == of_other(.Mask) {
+		layer := ground_layer(c, from, to)
+		text(c, .Mask, layer.url)
+		if short == .Mask {
+			text(c, .Mask_Size, layer.size)
+			text(c, .Mask_Position, layer.at)
+			text(c, .Mask_Repeat, layer.repeat)
+		}
+		return true
+	}
+	p := Others(int(property) - P_OTHERS)
+	end := to
+	#partial switch p {
+	case .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat: // up to the next layer
+		r := Reader{c, from, to}
+		for {
+			t := next(&r)
+			if t.kind == .End {
+				break
+			} else if t.kind == .Comma {
+				end = int(t.at)
+				break
+			} else if t.kind == .Function || t.kind == .Open {
+				block_skip(&r)
+			}
+		}
+		pieces: [PIECES_MOST]Piece
+		sizes := Sizes{16, 16, 18}
+		count, ok := pieces_read(c, from, end, &sizes, &pieces)
+		if !ok || count > (4 if p == .Mask_Position else 2) {
+			return false
+		}
+	}
+	text(c, p, span(from, end))
+	return true
+}
+
+@(private)
+sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
+	return {s.size, c.root_size, line_of(s)}
+}
+
+// How large a picture is behind a box of the size `room`. `own` is its own size, or 0 if it has none.
+// https://www.w3.org/TR/css-backgrounds-3/#the-background-size
+ground_size :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, own: [2]f32) -> (size: [2]f32) {
+	size = own if own.x > 0 && own.y > 0 else room
+	if text.count == 0 {
+		return
+	}
+	ratio := size
+	pieces: [PIECES_MOST]Piece
+	sizes := sizes_of(c, s)
+	count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
+	if !ok {
+		return
+	}
+	if word := pieces[0].d.word; pieces[0].d.kind == .Word && (word == .Contain || word == .Cover) {
+		x, y := room.x / ratio.x, room.y / ratio.y
+		return ratio * (min(x, y) if word == .Contain else max(x, y))
+	}
+	is_auto := [2]bool{true, true}
+	for &piece, i in pieces[:min(count, 2)] {
+		if piece.d.kind == .Length || piece.d.kind == .Percent || piece.d.kind == .Number {
+			l := length_make(c, &piece.d, &sizes)
+			size[i], is_auto[i] = max(l.px + f32(l.part) * room[i] / 10000, 0), false
+		}
+	}
+	if is_auto.x && !is_auto.y {
+		size.x = size.y * ratio.x / ratio.y
+	} else if is_auto.y && !is_auto.x {
+		size.y = size.x * ratio.y / ratio.x
+	}
+	return
+}
+
+// Where a mask is, as Background_X and Background_Y say it for a background
+mask_place :: proc "contextless" (c: ^Sheets, s: ^Style) -> (place: [2]Len) {
+	text := rare_of(c, s).mask_at
+	pieces: [PIECES_MOST]Piece
+	sizes := sizes_of(c, s)
+	if text.count > 0 {
+		if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
+			if both, fits := position_take(pieces[:count]); fits {
+				return {length_make(c, &both[0], &sizes), length_make(c, &both[1], &sizes)}
+			}
+		}
+	}
+	return
+}
+
+mask_repeat :: proc "contextless" (c: ^Sheets, s: ^Style) -> Word {
+	word := word_find(text_of(c, rare_of(c, s).mask_repeat))
+	return word if word_fits(.Background_Repeat, word) else .Repeat
+}
