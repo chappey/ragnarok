@@ -24,6 +24,9 @@ Net_Op :: enum u32 {
 	Tcp_Send, // `data`. The response is an End, with how much of it was `taken`
 	Tcp_Recv, // the response is a Body, with nothing in it if there is nothing now, or an End if there never will be
 	Tcp_Close,
+	// For those that may: the network can reach them. Neither of these waits
+	Tcp_Listen, // at `port` of this machine, for hosts on the same link
+	Tcp_Accept, // the response is an End, with the address in `data`, if there was a connection, which is the one of this channel now; or an empty Body, and `news` rises when there is one
 }
 
 // What `data` holds. More may follow after a Note, a Head, a Body or a Want.

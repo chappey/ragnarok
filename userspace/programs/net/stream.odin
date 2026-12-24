@@ -67,6 +67,12 @@ stream_close :: proc "contextless" (c: ^Client) {
 // Wakes whoever waits for data or room.
 streams_tell :: proc "contextless" () {
 	for &c in g_clients {
+		if c.port != 0 && c.starved && listener_next(&c) != nil {
+			c.starved = false
+			intrinsics.atomic_add(&c.channel.news, 1)
+			sys.event_raise(c.peer)
+			continue
+		}
 		s := c.stream
 		if s == nil {
 			continue

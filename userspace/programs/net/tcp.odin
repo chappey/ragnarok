@@ -3,7 +3,8 @@ package net
 import "base:intrinsics"
 import "lib:sys"
 
-// TCP, for connections that we open. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10
+// TCP, for connections that we open, and those that listen.odin lets in.
+// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10
 
 CONNECTIONS :: 32 // our choice: more than can be in use, as those that are over stay for a while
 IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its way to us
@@ -20,6 +21,7 @@ LINGER_US   :: 60 * SECOND // our choice: for the other side to finish too, and 
 Connection_State :: enum u8 {
 	Free,
 	Opening,
+	Answering, // SYN-RECEIVED: the other side opened it, and has to acknowledge that we agree
 	Open,
 	Waiting, // over; only acknowledges what comes late
 	Failed, // over, and `problem` says why
@@ -28,6 +30,7 @@ Connection_State :: enum u8 {
 Connection :: struct {
 	state:         Connection_State,
 	job:           ^Job, // that opened it, unless it is finished or somebody's for longer
+	listener:      ^Client, // whose port it came to, until that one takes it
 	finished:      bool, // we have nothing more to say
 	finish_acked:  bool,
 	peer_finished: bool, // all it had to say is in `in_bytes`
@@ -52,6 +55,7 @@ Connection :: struct {
 	smooth, variance:  u64,
 	timeout, due:      u64,
 	tries:             int,
+	scales:            bool, // it understands that windows are scaled, so we may too
 	timing:            bool,
 	timed:             u32,
 	timed_at:          u64,
@@ -77,7 +81,6 @@ Range :: struct {
 g_connections: [CONNECTIONS]Connection
 
 // The best row for a new one, with memory: a free one, or the one that is over for the longest.
-@(private="file")
 connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 	for &other in g_connections {
 		if other.state == .Free {
@@ -267,7 +270,7 @@ connections_drop :: proc "contextless" (job: ^Job) {
 tcp_fail :: proc "contextless" (c: ^Connection, problem: string) {
 	c.problem = problem
 	g_again = true
-	c.state = .Free if c.finished else .Failed
+	c.state = .Free if c.finished || c.listener != nil else .Failed
 }
 
 tcp_tick :: proc "contextless" () -> (due: u64) {
@@ -276,9 +279,10 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 		if c.until != 0 && at >= c.until {
 			tcp_abort(&c)
 		}
-		if (c.state == .Opening || c.state == .Open) && c.due != 0 && at >= c.due {
+		opening := c.state == .Opening || c.state == .Answering
+		if (opening || c.state == .Open) && c.due != 0 && at >= c.due {
 			c.tries += 1
-			if c.tries > (OPEN_TRIES_MOST if c.state == .Opening else TRIES_MOST) {
+			if c.tries > (OPEN_TRIES_MOST if opening else TRIES_MOST) {
 				tcp_fail(&c, "The host does not answer")
 				continue
 			}
@@ -320,11 +324,11 @@ tcp_output :: proc "contextless" (c: ^Connection, force := false) {
 		sent := c.next - c.una
 		flags := u8(ACK)
 		length := u32(0)
-		if c.state == .Opening {
+		if c.state == .Opening || c.state == .Answering {
 			if sent != 0 {
 				break
 			}
-			flags = SYN
+			flags = SYN if c.state == .Opening else SYN | ACK
 		} else {
 			if c.finish_acked || sent > c.out_count {
 				break // even the end has gone out
@@ -375,14 +379,21 @@ segment_send :: proc "contextless" (c: ^Connection, sequence, length: u32, flags
 	if flags & SYN != 0 {
 		most := u16(1460 if is_v4(c.to) else 1440)
 		// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.2: the largest segment, nothing, the scale
-		at += copy(p.body[at:], []u8{2, 4, u8(most >> 8), u8(most), 1, 3, 3, IN_SCALE})
-		header.words = 7 << 4
+		options := [8]u8{2, 4, u8(most >> 8), u8(most), 1, 3, 3, IN_SCALE}
+		// https://www.rfc-editor.org/rfc/rfc7323.html#section-2.2: an answer only has a scale if the question had
+		at += copy(p.body[at:], options[:8 if flags & ACK == 0 || c.scales else 4])
+		header.words = u8(at / 4) << 4
 		header.window = 0xFFFF
+		if flags & ACK != 0 {
+			header.ack = u32be(c.in_next)
+			c.in_edge = c.in_next + 0xFFFF
+		}
 	} else {
 		header.ack = u32be(c.in_next)
-		window := (IN_BYTES - c.in_count) >> IN_SCALE
+		scale := uint(IN_SCALE if c.scales else 0)
+		window := min((IN_BYTES - c.in_count) >> scale, 0xFFFF)
 		header.window = u16be(window)
-		c.in_edge = c.in_next + window << IN_SCALE
+		c.in_edge = c.in_next + window << scale
 		c.ack_due = false
 	}
 	first := (c.out_first + sequence - c.una) % OUT_BYTES
@@ -448,6 +459,9 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 	sequence, ack := u32(header.sequence), u32(header.ack)
 	length := u32(len(data)) + (1 if flags & SYN != 0 else 0) + (1 if flags & FIN != 0 else 0)
 	c := connection_find(from, u16(header.to), u16(header.from))
+	if c == nil && flags & (SYN | ACK | RST) == SYN && listener_in(from, to, header, segment[size_of(Tcp):start]) {
+		return
+	}
 	if c == nil || c.from != to {
 		reset_send(from, header, length)
 		return
@@ -464,6 +478,16 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 	if flags & ACK == 0 || c.state == .Waiting {
 		c.ack_due = length > 0
 		return
+	}
+	if c.state == .Answering {
+		// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4, SYN-RECEIVED STATE of the fifth check
+		if ack != c.una + 1 {
+			reset_send(from, header, length)
+			return
+		}
+		c.state = .Open
+		c.window, c.window_seq, c.window_ack = u32(header.window) << c.scale, sequence, ack
+		acked(c, ack)
 	}
 	if after(ack, c.high) {
 		c.ack_due = true
@@ -570,6 +594,16 @@ opening_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, l
 	if header.flags & SYN == 0 {
 		return
 	}
+	options_take(c, options)
+	c.in_next = u32(header.sequence) + 1
+	c.window, c.window_seq, c.window_ack = u32(header.window), u32(header.sequence), u32(header.ack)
+	c.state = .Open
+	acked(c, u32(header.ack))
+	c.ack_due = true
+}
+
+// What the other side says about itself in its SYN. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.2
+options_take :: proc "contextless" (c: ^Connection, options: []u8) {
 	most := u32(536 if is_v4(c.to) else 1220) // section 3.7.1
 	rest := options
 	for len(rest) > 0 && rest[0] != 0 {
@@ -584,7 +618,7 @@ opening_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, l
 			most = u32(rest[2]) << 8 | u32(rest[3])
 		}
 		if rest[0] == 3 && rest[1] == 3 {
-			c.scale = min(rest[2], 14)
+			c.scale, c.scales = min(rest[2], 14), true
 		}
 		rest = rest[rest[1]:]
 	}
@@ -592,11 +626,6 @@ opening_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, l
 	c.mss = clamp(most, 64, 1460 if is_v4(c.to) else 1220)
 	c.congestion = min(4 * c.mss, max(2 * c.mss, 4380)) // https://www.rfc-editor.org/rfc/rfc5681.html#section-3.1
 	c.slow = max(u32)
-	c.in_next = u32(header.sequence) + 1
-	c.window, c.window_seq, c.window_ack = u32(header.window), u32(header.sequence), u32(header.ack)
-	c.state = .Open
-	acked(c, u32(header.ack))
-	c.ack_due = true
 }
 
 acked :: proc "contextless" (c: ^Connection, ack: u32) {

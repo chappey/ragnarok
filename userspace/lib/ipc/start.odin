@@ -75,7 +75,7 @@ Service :: enum u32 {
 	Wallpaper, // a Picture, by the client
 	Screenshot, // a Picture, by the window manager
 	Host, // a Host_Channel. `arrived` is raised by the kernel
-	Desktop, // a Desktop, by the window manager
+	Desktop, // a Remote
 	Tap, // an Audio_Tap, only to read
 	Capture, // a Capture, by the window manager
 	Recorder, // a Recorder, by the same
@@ -102,6 +102,7 @@ Message :: struct {
 	clipboard:  b32, // the same: the program can use the clipboard by its own keys
 	failed:     b32, // Ended
 	raw:        b32, // Net, to the service: it can open connections of any kind
+	listens:    b32, // the same: others can connect to it
 	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name

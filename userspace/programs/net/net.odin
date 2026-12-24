@@ -1,7 +1,7 @@
 /*
 The network service: everything from Ethernet frames up to a page on the web, in one thread. It serves up to 16
-requests at once (job.odin), and `main` waits for all of them and the card. It never lets a program in from outside,
-so nothing listens. Services 4
+requests at once (job.odin), and `main` waits for all of them and the card. Nothing listens unless init has given a
+program that right (listen.odin). Services 4
 */
 package net
 
@@ -19,6 +19,8 @@ Client :: struct {
 	gone:    bool, // but its request is still being served
 	limited: bool, // it can only ask how the network is
 	raw:     bool, // it can open connections that are not for pages
+	listens: bool, // it can wait for connections from others
+	port:    u16, // where it does, or 0
 	job:     ^Job, // that serves its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
 	starved: bool, // its last Tcp_Recv found nothing
@@ -76,7 +78,10 @@ request_begin :: proc "contextless" (c: ^Client) {
 	if c.limited && op != .None && op != .Cancel && op != .More && op != .Status {
 		op = NOTHING
 	}
-	if !c.raw && op >= .Tcp_Open && op <= .Tcp_Close {
+	if !c.raw && (op == .Tcp_Open || !c.listens && op >= .Tcp_Send && op <= .Tcp_Close) {
+		op = NOTHING
+	}
+	if !c.listens && (op == .Tcp_Listen || op == .Tcp_Accept) {
 		op = NOTHING
 	}
 	#partial switch op {
@@ -88,6 +93,10 @@ request_begin :: proc "contextless" (c: ^Client) {
 	case .Tcp_Close:
 		stream_close(c)
 		respond(c, .End, 0)
+	case .Tcp_Listen:
+		problem := listener_open(c)
+		respond(c, .Failed if problem != "" else .End, copy(channel.data[:], problem))
+	case .Tcp_Accept: listener_accept(c)
 	case:
 		if !job_start(c, op) && !jobs_busy() {
 			respond(c, .Failed, copy(channel.data[:], "Not enough memory"))
@@ -155,7 +164,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		if channel == nil {
 			break
 		}
-		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw)}
+		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens)}
 		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
 			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 		}
@@ -173,6 +182,7 @@ client_is_gone :: proc "contextless" () -> bool {
 
 client_close :: proc "contextless" (c: ^Client) {
 	stream_close(c)
+	listener_close(c)
 	ipc.connection_close(c.channel, size_of(ipc.Net_Channel) / sys.PAGE_BYTES, c.region, c.peer)
 	c^ = {}
 }

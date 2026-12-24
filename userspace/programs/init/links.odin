@@ -28,6 +28,7 @@ Link :: struct {
 	cells:          [2]u16, // Window
 	dropped:        bool, // Files
 	raw:            bool, // Net: it can open connections of any kind
+	listens:        bool, // Net: others can connect to it
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
@@ -118,7 +119,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
 		overlay = b32(link.overlay), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
-		raw = b32(link.raw),
+		raw = b32(link.raw), listens = b32(link.listens),
 	}
 	if link.service == .Files {
 		m.volume = g_volumes[link.volume].number
@@ -203,8 +204,8 @@ windows_grow :: proc "contextless" () {
 	}
 }
 
-net_link :: proc "contextless" (client: int, only_status := false, raw := false) -> ^Link {
-	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw})
+net_link :: proc "contextless" (client: int, only_status := false, raw := false, listens := false) -> ^Link {
+	return link_new(client, g_net, .Net, size_of(ipc.Net_Channel), {writable = !only_status, raw = raw, listens = listens})
 }
 
 recorder_link :: proc "contextless" (client: int) -> bool {
