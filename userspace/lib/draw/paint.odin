@@ -41,22 +41,23 @@ paint_level :: proc "contextless" (r: ^Raster, to: Surface, x, y, count: int, le
 		colors := r.colors[:count]
 		paint.shade(paint.user_ptr, x, y, colors)
 		if part == 255 && paint.blend == .Plain {
-			for &pixel, i in pixels {
-				color := colors[i]
-				pixel = color & 0xFFFFFF if color >= 0xFF000000 else blend_plain(pixel, color, color >> 24)
-			}
+			run_glass(raw_data(pixels), raw_data(colors), count)
 			return
 		}
 		for &pixel, i in pixels {
 			pixel = mix(pixel, colors[i], part_of(part, colors[i] >> 24), paint.blend)
 		}
 	} else if part == 255 {
+		run_fill(raw_data(pixels), count, paint.color)
+	} else if part != 0 && paint.blend == .Plain {
+		run_blend(raw_data(pixels), count, paint.color, part)
+	} else if part != 0 && count > 0 {
+		below, mixed := pixels[0], blend(pixels[0], paint.color & 0xFFFFFF, part)
 		for &pixel in pixels {
-			pixel = paint.color
-		}
-	} else if part != 0 {
-		for &pixel in pixels {
-			pixel = mix(pixel, paint.color, part, paint.blend)
+			if pixel != below { // most have the same ground as the one before
+				below, mixed = pixel, blend(pixel, paint.color & 0xFFFFFF, part)
+			}
+			pixel = mixed
 		}
 	}
 }
