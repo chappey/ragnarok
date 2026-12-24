@@ -82,6 +82,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **8.5 Retries:** Commands aborted by a reset retry once; a second reset fails the command. A retried write may hit media twice while the caller is still blocked waiting. We assume a controller reset does not discard previously completed writes.
 - **8.6 Give-up limit:** After 3 consecutive resets with no successful command (or if `CSTS.RDY` refuses to clear), the disk is marked dead, PCI Bus Master is cleared to stop DMA, and all future I/O fails immediately. *Honest note:* QEMU controllers always stop cleanly, so this stuck-controller path has never been tested against wedged real silicon.
 - **8.7 A system on a stick:** If the firmware's path to the disk we started from has USB in it, or there is no path, NVMe controllers are not even started. The machine then belongs to another system, whose disks we neither read nor write. There is no switch to turn this off: a system that is to use the disks inside starts from one of them.
+- **8.8 Before the power goes:** Power-off and reset first tell each controller to shut down (`CC.SHN`; NVMe Base 2.4, 3.6.1). No new command begins, those under way get 2 seconds, and the controller gets the time that it asks for, between 1 and 10 seconds. *(Trade-off: a broken disk can hold up power-off for that long, but a good one never counts an unsafe shutdown or loses what is in its cache.)*
 
 ## 9 Audio
 
@@ -159,3 +160,11 @@ This is the machine whose devices the drivers of 11.5, 15, and 16 were written f
 5. **Wireless:** The machine joins the network by itself. The icon at the top right shows the address when the pointer is over it, and `wifi status` and `net` in a terminal (`Super+Q`) say more. With a cable in at the start, that is used instead (16.6).
 6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot t480.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
 7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black.
+
+## 18 Power, Temperature, and Batteries
+
+- **18.1 Power-off:** By ACPI S5, whose values are found in the DSDT by their bytes, as there is no interpreter for AML. Events that would wake the machine at once are cleared first. The ports of virtual machines are only tried if the tables do not describe S5, as on a real chipset they belong to anything. Disks go first (8.8).
+- **18.2 Reset:** By the register that the FADT names, then port `0xCF9`, then the keyboard controller if there is one, and at last a triple fault, which no processor survives.
+- **18.3 Temperature:** The first core, the hottest place, and the limit of Intel processors, once at the start and only in the kernel log. AMD keeps its sensors in the chipset, by model, and those are not read. If the firmware has the thermal interrupt for itself, to run the fans, it keeps it.
+- **18.4 Batteries:** Whether each is there and whether it charges, once at the start and only in the log. *(Trade-off: which byte says so is up to AML, which we cannot run, so only the layout of the H8 controllers in ThinkPads is known. With any other the log says that the state is unknown.)*
+- **18.5 Left out:** Sleep, the capacity of a battery, fans, and a field in `Telemetry` for any of this. No virtual machine has a sensor or an embedded controller, so 18.3 and 18.4 have not been seen working yet.
