@@ -163,7 +163,7 @@ menu_key :: proc "contextless" (key: keys.Key) {
 
 // Takes what the mouse did, and closes the menu if that was a click beside it.
 menu_pointer :: proc "contextless" (event: ipc.Event) {
-	if event.kind == .Button && g_events.popped <= g_menu_shown {
+	if event.kind == .Button && !g_remote_event && g_events.popped <= g_menu_shown {
 		return // it was made before anybody saw the menu
 	}
 	event := event

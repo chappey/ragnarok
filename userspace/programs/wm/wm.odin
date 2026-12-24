@@ -38,6 +38,7 @@ g_overlay := -1 // the window above the tiles, if there is one
 g_typing: keys.State // which modifiers are down, and text for menus
 g_pointer: [2]int
 g_toast_next_us: u64 // when one of them ends
+g_remote_event: bool // the one at hand came from a Remote and not from g_events
 g_held: int // mouse buttons that are down
 g_engaged := -1 // the window with the keys, once the user has pressed one or clicked in it. Super ends that
 
@@ -74,7 +75,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for r in g_remotes {
 			for r.shared != nil {
 				event := ipc.event_pop(&r.shared.events) or_break
+				g_remote_event = true
 				handle(event)
+				g_remote_event = false
 			}
 		}
 		now := ipc.now_us()
