@@ -257,7 +257,7 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1
 label_expand :: proc "contextless" (secret: ^Secret, label: string, extra: []u8, out: []u8) {
-	info: [2 + 1 + 6 + 12 + 1 + hash.DIGEST_BYTES_MOST]u8
+	info: [2 + 1 + 6 + 12 + 1 + 255]u8 // the nonce of a ticket can be as long as its length can say
 	info[1], info[2] = u8(len(out)), u8(6 + len(label))
 	at := 3 + copy(info[3:], "tls13 ")
 	at += copy(info[at:], label)
@@ -580,8 +580,11 @@ hello_send :: proc "contextless" (name: string, hello: ^Hello) -> bool {
 	add(&at, {1, 0}) // no compression
 	start := at
 	add(&at, {0, 0})
-	n := u8(len(name)) // https://www.rfc-editor.org/rfc/rfc6066.html#section-3
-	add(&at, {0, 0, 0, n + 5, 0, n + 3, 0, 0, n})
+	add(&at, {0, 0}) // https://www.rfc-editor.org/rfc/rfc6066.html#section-3
+	add_number(&at, len(name) + 5)
+	add_number(&at, len(name) + 3)
+	add(&at, {0})
+	add_number(&at, len(name))
 	add(&at, transmute([]u8)name)
 	add(&at, {0, 43, 0, 3, 2, 3, 4}) // TLS 1.3 only
 	add(&at, {0, 10, 0, 2 * len(groups) + 2, 0, 2 * len(groups)})
