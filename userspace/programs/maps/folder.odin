@@ -50,6 +50,7 @@ Pins_Error :: enum u8 {
 	Read_Only,
 	Too_Large, // so nothing of it is shown, and nothing is written
 	Full,
+	Gone,
 }
 
 pins_error_text :: proc "contextless" (error: Pins_Error) -> string {
@@ -60,6 +61,7 @@ pins_error_text :: proc "contextless" (error: Pins_Error) -> string {
 	case .Read_Only: return "This folder cannot be written"
 	case .Too_Large: return PINS_FILE + " is over 256 KiB: not read, not changed"
 	case .Full:      return PINS_FILE + " is full: 256 KiB at most"
+	case .Gone:      return "That pin is not in the file any more"
 	}
 	return ""
 }
@@ -164,8 +166,8 @@ tile_pixels :: proc "contextless" (slot: int) -> []u32 {
 // Makes the one block of memory for the tiles, or a larger one if the window needs that. Only then is anything
 // loaded again that is still in it.
 tiles_fit :: proc "contextless" (size: [2]int) {
-	in_sight := (size.x / TILE_SIDE + 2) * (size.y / TILE_SIDE + 2)
-	count := clamp(in_sight * 4 / 3, SLOTS_LEAST, SLOTS_MOST) // some more, for the way back
+	// Those in sight, one more on each side, and a few of the levels around it
+	count := clamp((size.x / TILE_SIDE + 4) * (size.y / TILE_SIDE + 4) * 9 / 8, SLOTS_LEAST, SLOTS_MOST)
 	if have := len(g_cache.slots); count > have {
 		if have > 0 {
 			ipc.memory_free(([^]u8)(g_pixels), have * TILE_PIXELS * size_of(u32))
@@ -193,28 +195,21 @@ parent_find :: proc "contextless" (tile: Tile) -> (slot: int, up: int) {
 	return -1, 0
 }
 
-// Loads a few of those in sight, first the ones near the middle. False if there was nothing to do.
-tiles_step :: proc "contextless" (v: View) -> bool {
+// Loads a few, and then the caller can draw. First what stands in for many, then those in sight from the middle on, and
+// last what may come into sight next. `more` is false if there was nothing to do, `seen` if none of it is in sight.
+tiles_step :: proc "contextless" (v: View) -> (more, seen: bool) {
 	began := ipc.now_us()
 	g_cache.round += 1
-	loaded := 0
-	for ; loaded < STEP_TILES && (loaded == 0 || ipc.now_us() - began < STEP_US); loaded += 1 {
-		wanted: Tile
-		nearest := max(int)
-		tiles := tiles_in(v)
-		for tile, r in tiles_next(&tiles) {
-			if cache_use(&g_cache, tile) >= 0 {
-				continue
+	for loaded := 0; loaded < STEP_TILES && (loaded == 0 || ipc.now_us() - began < STEP_US); loaded += 1 {
+		wanted, found := tile_wanted(v)
+		in_sight := found
+		if !found {
+			if seen {
+				break // show that first
 			}
-			if parent, _ := parent_find(tile); parent >= 0 {
-				g_cache.slots[parent].used = g_cache.round // it is on show meanwhile
-			}
-			away := [2]int{r.x + r.w / 2, r.y + r.h / 2} - v.size / 2
-			if distance := away.x * away.x + away.y * away.y; distance < nearest {
-				wanted, nearest = tile, distance
-			}
+			wanted, found = tile_ahead(v)
 		}
-		if nearest == max(int) {
+		if !found {
 			break
 		}
 		slot := cache_take(&g_cache, wanted)
@@ -222,8 +217,70 @@ tiles_step :: proc "contextless" (v: View) -> bool {
 			break // more are in sight than there is memory for
 		}
 		g_cache.slots[slot].state = tile_load(wanted, tile_pixels(slot))
+		more = true
+		seen |= in_sight
 	}
-	return loaded > 0
+	return
+}
+
+@(private = "file")
+tile_wanted :: proc "contextless" (v: View) -> (wanted: Tile, found: bool) {
+	nearest := max(int)
+	coarse := level_coarse(v.z)
+	stands_in := false
+	tiles := tiles_in(v)
+	for tile, r in tiles_next(&tiles) {
+		if cache_use(&g_cache, tile) >= 0 {
+			continue
+		}
+		this, is_coarse := tile, false
+		if parent, _ := parent_find(tile); parent >= 0 {
+			g_cache.slots[parent].used = g_cache.round // it is on show meanwhile
+		} else if coarse >= 0 {
+			if above, _ := tile_parent(tile, v.z - coarse); cache_use(&g_cache, above) < 0 {
+				this, is_coarse = above, true
+			}
+		}
+		away := [2]int{r.x + r.w / 2, r.y + r.h / 2} - v.size / 2
+		if distance := away.x * away.x + away.y * away.y; is_coarse && !stands_in || is_coarse == stands_in && distance < nearest {
+			wanted, nearest, stands_in, found = this, distance, is_coarse, true
+		}
+	}
+	return
+}
+
+// The level from which one tile covers a good part of the window until the sharp ones are there: two above if there is
+// one, or else the next that can stand in. -1 if there is none.
+@(private = "file")
+level_coarse :: proc "contextless" (z: int) -> int {
+	for up in ([?]int{2, 3, 1, 4, 5, 6}) {
+		#assert(PARENTS_MOST == 6)
+		if z - up >= 0 && g_levels[z - up] {
+			return z - up
+		}
+	}
+	return -1
+}
+
+// One tile around those in sight, and what zooming out would show. All of them count as in use, so that they do not
+// push each other out if there is not enough room.
+@(private = "file")
+tile_ahead :: proc "contextless" (v: View) -> (wanted: Tile, found: bool) {
+	around, above := v, v
+	around.size += 2 * TILE_SIDE
+	above.z = level_next(v.z, -1)
+	for view in ([2]View{around, above}) {
+		if view.z < 0 {
+			continue
+		}
+		tiles := tiles_in(view)
+		for tile in tiles_next(&tiles) {
+			if cache_use(&g_cache, tile) < 0 && !found {
+				wanted, found = tile, true
+			}
+		}
+	}
+	return
 }
 
 @(private)
@@ -345,6 +402,21 @@ pin_add :: proc "contextless" (place: Place, name: string) -> Pins_Error {
 		return .Full
 	}
 	return pins_save(count)
+}
+
+// Takes out the line of a pin, wherever it is by now.
+pin_remove :: proc "contextless" (pin: Pin) -> Pins_Error {
+	if f := folder(); f != nil && !f.writable {
+		return .Read_Only
+	}
+	buffer: [LINE_BYTES_MOST]u8 // the text is read again
+	line := string(buffer[:copy(buffer[:], g_text[pin.line:][:pin.line_count])])
+	pins_load() or_return
+	at := line_find(string(g_text[:g_text_count]), line, int(pin.line))
+	if at < 0 {
+		return .Gone
+	}
+	return pins_save(text_remove(string(g_text[:g_text_count]), at, g_next[:]))
 }
 
 // Puts the first bytes of g_next in place of the file, all of them or nothing.

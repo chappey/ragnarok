@@ -8,7 +8,8 @@ The text with the pins, a line for each: latitude, longitude and a name. Service
   # a comment
   51.50740 -0.12780 London
 
-Whatever else is in it stays there: a new pin is one more line at the end, and no other byte moves.
+Whatever else is in it stays there: a new pin is one more line at the end, one that is
+deleted is a line less, and no other byte changes.
 */
 
 TEXT_BYTES_MOST :: 256 * 1024 // our choice
@@ -22,6 +23,8 @@ Pin :: struct {
 	place:      Place,
 	name:       i32, // where that is in the text
 	name_count: i32,
+	line:       i32, // and the whole line, without its end
+	line_count: i32,
 }
 
 // Finds the pins of a text.
@@ -30,7 +33,7 @@ pins_read :: proc "contextless" (text: string, pins: []Pin) -> (count: int) {
 		line, end := line_at(text, at)
 		if place, name, ok := pin_parse(line); ok {
 			from := end if name == "" else at + int(uintptr(raw_data(name)) - uintptr(raw_data(line)))
-			pins[count] = {place, i32(from), i32(len(name))}
+			pins[count] = {place, i32(from), i32(len(name)), i32(at), i32(len(line))}
 			count += 1
 		}
 		at = end
@@ -119,6 +122,31 @@ text_add :: proc "contextless" (text, line: string, into: []u8) -> (count: int, 
 	count += copy(into[count:], line)
 	count += copy(into[count:], newline)
 	return count, true
+}
+
+// The text without the line that begins there. `into` has to be as large as the text.
+text_remove :: proc "contextless" (text: string, at: int, into: []u8) -> (count: int) {
+	_, end := line_at(text, at)
+	count = copy(into, text[:at])
+	return count + copy(into[count:], text[end:])
+}
+
+// Where such a line begins: at `near` if it is still there, else the first one. -1 if there is none.
+line_find :: proc "contextless" (text, line: string, near: int) -> int {
+	found := -1
+	for at := 0; at < len(text); {
+		other, end := line_at(text, at)
+		if other == line {
+			if at == near {
+				return at
+			}
+			if found < 0 {
+				found = at
+			}
+		}
+		at = end
+	}
+	return found
 }
 
 // The line that begins there, without its LF or CRLF, and where the next one begins.

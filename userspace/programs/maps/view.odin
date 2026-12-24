@@ -18,7 +18,7 @@ BUTTON_SIDE   :: 32
 BUTTONS_FROM  :: 160 // pixels that the map is high, to have buttons
 
 @(rodata)
-look_hints := [?]string{"+ - zoom", "a add pin", "p next pin", "hjkl move", "g start", "R reload", "q quit"}
+look_hints := [?]string{"+ - zoom", "/ go to", "m measure", "a add pin", "p next pin", "d delete pin", "hjkl move", "g start", "R reload", "q quit"}
 @(rodata)
 type_hints := [?]string{"Enter save", "Escape cancel"}
 
@@ -35,12 +35,15 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 		return
 	}
 	defer app.frame_end(c)
+	if g_asks {
+		ui.dialog_begin(c)
+	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	bar := ui.status_bar(c, &area)
 	g_map = area
 	g_view.size = {area.w, area.h}
 	if !has_levels() {
-		g_started = false
+		g_started, g_asks = false, false
 		guide_draw(c, area)
 		bar_draw(c, bar)
 		return
@@ -58,13 +61,21 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 		tile_draw(c, tile, {r.x + area.x, r.y + area.y, r.w, r.h})
 	}
 	pins_draw(c)
-	if _, by_pointer := place_meant(); !by_pointer && !g_typing {
-		middle_draw(c)
+	ruler_draw(c)
+	if at, by_pointer := place_meant(); !by_pointer && g_typing != .Pin {
+		middle_draw(c, at)
 	}
 	attribution_draw(c, area)
+	scale_draw(c, area)
 	changed = buttons_draw(c)
 	c.surface = whole
 	bar_draw(c, bar)
+	if g_asks {
+		name := pin_name(g_pins[g_pin]) if g_pin >= 0 else ""
+		answer := ui.dialog(c, "Delete this pin?", name, "Delete (y)")
+		answer_take(answer)
+		changed |= answer != .None
+	}
 	return
 }
 
@@ -81,6 +92,7 @@ tile_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 		} else {
 			draw.fill(c.surface, r, theme.SURFACE)
 		}
+		children_draw(c, tile, r)
 		return
 	}
 	draw.fill(c.surface, r, theme.SURFACE)
@@ -98,6 +110,24 @@ tile_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
 	line := ui.line_height(c)
 	ui.label(c, {r.x, r.y + r.h / 2 - line, r.w, line}, what, color, .Center)
 	ui.label(c, {r.x, r.y + r.h / 2, r.w, line}, fmt.bprintf(path[:], "%i/%i/%i", tile.z, tile.x, tile.y), theme.MUTED, .Center)
+}
+
+// After zooming out the tiles of before are still there, smaller and sharper than anything from above.
+children_draw :: proc "contextless" (c: ^ui.Context, tile: Tile, r: draw.Rect) {
+	#reverse for down in ([?]uint{1, 2}) { // our choice: from there on it would be a look at 64 of them
+		if int(tile.z) + int(down) > LEVEL_MOST || !g_levels[int(tile.z) + int(down)] {
+			continue
+		}
+		side, n := TILE_SIDE >> down, i32(1) << down
+		for i in 0 ..< n * n {
+			x, y := i % n, i / n
+			slot := cache_find(&g_cache, {tile.z + i32(down), tile.x << down + x, tile.y << down + y})
+			if slot >= 0 && g_cache.slots[slot].state == .Ready {
+				place := draw.Rect{r.x + int(x) * side, r.y + int(y) * side, side, side}
+				draw.stretch(c.surface, place, slot_surface(slot), {0, 0, TILE_SIDE, TILE_SIDE})
+			}
+		}
+	}
 }
 
 slot_surface :: proc "contextless" (slot: int) -> draw.Surface {
@@ -138,7 +168,7 @@ pins_draw :: proc "contextless" (c: ^ui.Context) {
 			pin_names_draw(c, i)
 		}
 	}
-	if g_typing {
+	if g_typing == .Pin {
 		new := Pin{place = place_of(g_new)}
 		for x := pin_first(new); x < g_view.size.x + PIN_RADIUS; x += level_side(g_view.z) {
 			pin_draw(c, {g_map.x + x, g_map.y + pin_y(new)}, theme.OK)
@@ -213,8 +243,8 @@ label_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, co
 // -- What lies on the map --
 
 // A small cross: the keys zoom and add there.
-middle_draw :: proc "contextless" (c: ^ui.Context) {
-	x, y := g_map.x + g_map.w / 2, g_map.y + g_map.h / 2
+middle_draw :: proc "contextless" (c: ^ui.Context, at: [2]int) {
+	x, y := g_map.x + at.x, g_map.y + at.y
 	ARM :: 7
 	draw.fill(c.surface, {x - ARM - 1, y - 1, 2 * ARM + 3, 3}, theme.BG)
 	draw.fill(c.surface, {x - 1, y - ARM - 1, 3, 2 * ARM + 3}, theme.BG)
@@ -222,6 +252,7 @@ middle_draw :: proc "contextless" (c: ^ui.Context) {
 	draw.fill(c.surface, {x, y - ARM, 1, 2 * ARM + 1}, theme.FG_HI)
 }
 
+// At the left, as the raven of the guide sits at the right, and this has to be seen. Services 51.10
 attribution_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	if g_attribution_count == 0 {
 		return
@@ -229,7 +260,31 @@ attribution_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	text := string(g_attribution[:g_attribution_count])
 	w := min(ui.columns(c, ui.text_columns(text)) + 2 * theme.GAP_IN, area.w)
 	h := c.text.height + theme.GAP_IN
-	label_draw(c, {area.x + area.w - w, area.y + area.h - h, w, h}, text, theme.FG, theme.BORDER)
+	label_draw(c, {area.x, area.y + area.h - h, w, h}, text, theme.FG, theme.BORDER)
+}
+
+// How long a round distance is here. It is another one further north, so it goes by the middle of the window.
+scale_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
+	SPAN :: 120 // pixels at most, our choice
+	below := c.text.height + theme.GAP_IN if g_attribution_count > 0 else 0
+	if area.w < SPAN + 60 || area.h < BUTTONS_FROM {
+		return
+	}
+	lat := place_of(g_view.center).lat
+	each := math.TAU * RADIUS * math.cos(math.radians(lat)) / f64(level_side(g_view.z)) // meters in a pixel
+	round := 1.0
+	for ten := 1.0; ten < 1e8; ten *= 10 {
+		for step in ([3]f64{1, 2, 5}) {
+			round = step * ten if step * ten <= each * SPAN else round
+		}
+	}
+	text: ui.Phrase
+	distance_add(&text, round)
+	w := int(round / each)
+	box := draw.Rect{area.x + theme.GAP_IN, area.y + area.h - below - c.text.height - 12, max(w, ui.columns(c, text.count)) + 12, c.text.height + 8}
+	draw.rounded_rect(c.surface, box, theme.GAP_IN, theme.SURFACE)
+	ui.label(c, {box.x + 6, box.y, box.w - 12, c.text.height}, ui.phrase_text(&text), theme.FG)
+	draw.fill(c.surface, {box.x + 6, box.y + box.h - 4, w, 2}, theme.FG_HI)
 }
 
 // Of both together. Empty if there is no room.
@@ -265,15 +320,18 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.label(c, r, g_message, theme.OK if g_message_good else theme.ERR)
 		return
 	}
-	if g_typing {
+	if g_typing != .None {
 		hints := draw.split_right(&r, ui.columns(c, 26) if r.w >= ui.columns(c, 60) else 0)
-		ui.text_input(c, r, "Name of the pin: " if r.w >= ui.columns(c, 40) else "Name: ", &g_typed)
+		ui.text_input(c, r, ("Go to: " if g_typing == .Goal else "Name of the pin: " if r.w >= ui.columns(c, 40) else "Name: "), &g_typed)
 		hints_draw(c, hints, type_hints[:])
 		return
 	}
+	if g_ruler.on {
+		ruler_bar_draw(c, r)
+		return
+	}
 	if g_started {
-		at, _ := place_meant()
-		point := view_point(g_view, at)
+		point := point_meant()
 		place := place_of(point)
 		text: ui.Phrase
 		degrees_add(&text, place.lat, " N", " S")

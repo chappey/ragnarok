@@ -3,9 +3,12 @@ A map from tiles in a folder, as OpenStreetMap and others have them, without any
 
   maps.odin      what is on show, and the keys and the mouse
   mercator.odin  where places are on the map
+  sphere.odin    distances over the earth
+  goal.odin      coordinates as people write them
   cache.odin     which tiles stay in memory
   pins.odin      the lines of the file with the pins
   folder.odin    the files
+  ruler.odin     the line that measures
   view.odin      the window
 */
 package maps
@@ -15,6 +18,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:math"
 import "lib:ui"
 
 PAN_PIXELS :: 64 // our choice: a key moves by that much
@@ -27,6 +31,12 @@ Drag :: struct {
 	moved: bool,
 }
 
+Typing :: enum {
+	None,
+	Pin, // its name
+	Goal, // where to go: coordinates, or a part of the name of a pin
+}
+
 g_ui: ui.Context
 g_view: View
 g_map: draw.Rect // where that is in the window
@@ -34,9 +44,13 @@ g_started: bool // there is a view
 g_drag: Drag
 g_pointing: bool // the mouse was used last, so what is meant is below the pointer, and else in the middle
 g_pin := -1 // the chosen one
-// And nothing has moved since `p`. Near the ends of a low level it cannot be in the middle, but zooming in leads there.
-g_at_pin: bool
-g_typing: bool // the name of a new pin
+// Where `p` or `/` went, if nothing has moved since. Near the ends of a low level that cannot be in the middle, but it is
+// what the keys mean, and zooming in leads there.
+g_goal: Point
+g_at_goal: bool
+g_typing: Typing
+g_asks: bool // if the chosen pin shall go
+g_quiet: bool // what was loaded last is not in sight
 g_typed: ui.Field
 g_new: Point // where that will be
 g_message: string // until the next key
@@ -53,12 +67,20 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			stale |= ui.event(&g_ui, event)
 			if key != 0 {
 				g_message = ""
-				if g_typing {
+				if g_asks {
+					answer_take(ui.dialog_key(key))
+				} else if g_typing != .None {
 					typing_key(key)
-				} else {
+				} else if !ruler_key(key) {
 					look_key(key)
 				}
 				stale = true
+			}
+			if g_asks { // the mouse is for the question
+				if event.kind == .Button {
+					window_draw()
+				}
+				continue
 			}
 			#partial switch event.kind {
 			case .Button:
@@ -75,16 +97,21 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				folder_reload()
 				stale = true
 			case .Paste:
-				if g_typing {
+				if g_typing != .None {
 					paste_take(ipc.clip_pasted())
 					stale = true
 				}
 			}
 		}
-		if stale || idle { // waking for nothing may mean a new size, and there are new tiles after a step
+		if stale || idle && !g_quiet { // waking for nothing may mean a new size, and there are new tiles after a step
 			window_draw()
 		}
-		if !g_started || !tiles_step(g_view) {
+		more, seen := false, false
+		if g_started {
+			more, seen = tiles_step(g_view)
+		}
+		g_quiet = more && !seen
+		if !more {
 			app.wait()
 		}
 	}
@@ -95,7 +122,22 @@ place_meant :: proc "contextless" () -> (at: [2]int, by_pointer: bool) {
 	if g_pointing && draw.contains(g_map, g_ui.pointer) {
 		return g_ui.pointer - {g_map.x, g_map.y}, true
 	}
-	return g_view.size / 2, false
+	at = g_view.size / 2
+	if g_at_goal { // to the sides the map goes on, so there it is in the middle
+		at.y = clamp(int(math.round(g_goal.y * f64(level_side(g_view.z)))) - view_origin(g_view).y, 0, max(g_view.size.y - 1, 0))
+	}
+	return at, false
+}
+
+// The same as a point, which is exactly what was typed after `/`.
+point_meant :: proc "contextless" () -> Point {
+	at, by_pointer := place_meant()
+	return g_goal if g_at_goal && !by_pointer else view_point(g_view, at)
+}
+
+goal_show :: proc "contextless" (goal: Point) {
+	g_goal, g_at_goal, g_pointing = goal, true, false
+	view_hold(&g_view, goal, g_view.size / 2)
 }
 
 folder_reload :: proc "contextless" () {
@@ -103,7 +145,7 @@ folder_reload :: proc "contextless" () {
 	if g_pin >= g_pin_count {
 		g_pin = -1
 	}
-	g_at_pin = false // it may be another one now
+	g_at_goal = false // the pin may be another one now
 	if !g_levels[g_view.z] { // for example, they were deleted
 		g_started = false
 	}
@@ -132,7 +174,7 @@ view_start :: proc "contextless" () {
 }
 
 pan :: proc "contextless" (x, y: int) {
-	g_pointing, g_at_pin = false, false
+	g_pointing, g_at_goal = false, false
 	view_hold(&g_view, view_point(g_view, g_view.size / 2 + {x, y}), g_view.size / 2)
 }
 
@@ -141,10 +183,10 @@ zoom :: proc "contextless" (by: int) {
 	if z := level_next(g_view.z, by); g_started && z >= 0 {
 		at, by_pointer := place_meant()
 		view_zoom(&g_view, z, at)
-		if g_at_pin && !by_pointer {
-			view_hold(&g_view, point_of(g_pins[g_pin].place), g_view.size / 2)
+		if g_at_goal && !by_pointer {
+			view_hold(&g_view, g_goal, g_view.size / 2)
 		}
-		g_at_pin &&= !by_pointer
+		g_at_goal &&= !by_pointer
 		g_drag.on = false
 	}
 }
@@ -158,8 +200,7 @@ pin_go :: proc "contextless" (by: int) {
 		g_pin = 0
 	}
 	g_pin = (g_pin + by + g_pin_count) % g_pin_count
-	g_pointing, g_at_pin = false, true
-	view_hold(&g_view, point_of(g_pins[g_pin].place), g_view.size / 2)
+	goal_show(point_of(g_pins[g_pin].place))
 }
 
 look_key :: proc "contextless" (key: keys.Key) {
@@ -176,7 +217,7 @@ look_key :: proc "contextless" (key: keys.Key) {
 	case '+', '=', keys.PAGE_UP:       zoom_middle(1)
 	case '-', '_', keys.PAGE_DOWN:     zoom_middle(-1)
 	case 'g', keys.HOME:
-		g_pointing, g_at_pin = false, false
+		g_pointing, g_at_goal = false, false
 		view_start()
 	case 'G', keys.END:
 		for level_next(g_view.z, 1) >= 0 {
@@ -185,6 +226,17 @@ look_key :: proc "contextless" (key: keys.Key) {
 	case 'p': pin_go(1)
 	case 'P': pin_go(-1)
 	case 'a': typing_begin()
+	case 'd', keys.DELETE:
+		if g_pin >= 0 {
+			g_asks, g_drag = true, {}
+		} else {
+			g_message, g_message_good = "Choose a pin first: click it, or p", false
+		}
+	case '/':
+		if g_started {
+			g_typed, g_typing = {}, .Goal
+		}
+	case 'm': ruler_begin()
 	case 'R':
 		tiles_forget()
 		folder_reload()
@@ -203,7 +255,11 @@ button_take :: proc "contextless" (event: ipc.Event) {
 	g_pointing = true
 	if !event.down {
 		if g_drag.on && !g_drag.moved {
-			pin_click(g_ui.pointer - {g_map.x, g_map.y})
+			if at := g_ui.pointer - {g_map.x, g_map.y}; g_ruler.on {
+				ruler_add(place_of(view_point(g_view, at)))
+			} else {
+				pin_click(at)
+			}
 		}
 		g_drag = {}
 		return
@@ -215,7 +271,7 @@ button_take :: proc "contextless" (event: ipc.Event) {
 	}
 	if event.code == 1 {
 		g_drag = {point = view_point(g_view, at - {g_map.x, g_map.y}), from = at, on = true}
-	} else if !g_typing {
+	} else if g_typing == .None {
 		g_ui.pointer = at
 		typing_begin()
 	}
@@ -232,7 +288,7 @@ pointer_move :: proc "contextless" () -> bool {
 	by := g_ui.pointer - g_drag.from
 	g_drag.moved |= max(abs(by.x), abs(by.y)) > STILL
 	if g_drag.moved {
-		g_at_pin = false
+		g_at_goal = false
 		view_hold(&g_view, g_drag.point, g_ui.pointer - {g_map.x, g_map.y})
 	}
 	return true
@@ -244,12 +300,12 @@ pin_click :: proc "contextless" (at: [2]int) {
 		for x := pin_first(pin); x < g_view.size.x; x += level_side(g_view.z) {
 			by := at - {x, pin_y(pin) - PIN_HEIGHT}
 			if max(abs(by.x), abs(by.y)) <= PIN_REACH {
-				g_pin, g_at_pin = i, false
+				g_pin = i
 				return
 			}
 		}
 	}
-	g_pin, g_at_pin = -1, false
+	g_pin = -1
 }
 
 // -- A new pin --
@@ -261,14 +317,17 @@ typing_begin :: proc "contextless" () {
 		g_message_good = false
 		return
 	}
-	at, _ := place_meant()
-	g_new, g_typed, g_typing = view_point(g_view, at), {}, true
+	g_new, g_typed, g_typing = point_meant(), {}, .Pin
 }
 
 typing_key :: proc "contextless" (key: keys.Key) {
 	switch key {
-	case keys.ESCAPE: g_typing = false
+	case keys.ESCAPE: g_typing = .None
 	case keys.ENTER:
+		if g_typing == .Goal {
+			goal_go(trim(ui.field_text(&g_typed)))
+			return
+		}
 		name := trim(ui.field_text(&g_typed))
 		if name == "" {
 			g_message, g_message_good = "A pin needs a name", false
@@ -278,9 +337,55 @@ typing_key :: proc "contextless" (key: keys.Key) {
 			g_message, g_message_good = pins_error_text(g_pins_error), false
 			return
 		}
-		g_pin, g_at_pin, g_typing = g_pin_count - 1, false, false
+		g_pin, g_typing = g_pin_count - 1, .None
 		g_message, g_message_good = "Added to " + PINS_FILE, true
 	case: ui.field_key(&g_typed, key)
+	}
+}
+
+goal_go :: proc "contextless" (text: string) {
+	if text == "" {
+		g_typing = .None
+		return
+	}
+	if goal, ok := goal_parse(text); ok {
+		if goal.level >= 0 { // or the nearest that is there, first one with more in sight
+			z := goal.level
+			if !g_levels[z] {
+				below := level_next(z, -1)
+				z = below if below >= 0 else level_next(z, 1)
+			}
+			g_view.z = z if z >= 0 else g_view.z
+		}
+		g_typing = .None
+		goal_show(goal.point)
+		return
+	}
+	for i in 1 ..= g_pin_count { // from the chosen one on, so that the same again goes to the next
+		index := (max(g_pin, -1) + i) % g_pin_count
+		if text_find(pin_name(g_pins[index]), text) >= 0 {
+			g_pin, g_typing = index, .None
+			pin_go(0)
+			return
+		}
+	}
+	g_message, g_message_good = "No pin has that name, and it is no place: 51.5 -0.12", false
+}
+
+answer_take :: proc "contextless" (answer: ui.Answer) {
+	if answer == .None {
+		return
+	}
+	g_asks = false
+	if answer == .No || g_pin < 0 {
+		return
+	}
+	g_pins_error = pin_remove(g_pins[g_pin])
+	g_pin = -1
+	if g_pins_error != .None {
+		g_message, g_message_good = pins_error_text(g_pins_error), false
+	} else {
+		g_message, g_message_good = "Deleted", true
 	}
 }
 

@@ -226,10 +226,12 @@ g_tips := [?]Tips {
 		5 = {"c", "choose the cities"},
 	}},
 	{"maps", {
-		0 = {"h j k l", "move. With Shift, further"},
-		1 = {"+, -", "closer, or further away"},
-		2 = {"a", "put a pin"},
-		3 = {"p, P", "the next pin, or the one before"},
+		0 = {"/", "go to 51.5 -0.12, or to a pin"},
+		1 = {"m", "measure from place to place"},
+		2 = {"+, -", "closer, or further away"},
+		3 = {"a, d", "put a pin, or delete it"},
+		4 = {"p, P", "the next pin, or the one before"},
+		5 = {"h j k l", "move. With Shift, further"},
 	}},
 	{"settings", {
 		0 = {"Tab", "the next section"},
