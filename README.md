@@ -16,7 +16,7 @@ It already boots to a working desktop with a tiling and floating window manager,
 
 Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. There is no automated test suite in the repository either: changes are tested by hand and with throwaway harnesses.
 
-![Ragnarök desktop: a bar of small pills above Hacker News in browse, DOOM, a PDF in read, and a picture in view, around three woven triangles](docs/screenshot.png)
+![Ragnarök desktop: splash in terminal on the left, Hacker News in browse top-right, and live OpenStreetMap tiles in maps bottom-right](docs/screenshot.png)
 
 ## Building and Running
 
