@@ -18,27 +18,45 @@ FIRMWARE_FOLDER :: "build/firmware"
 FIRMWARE_FILE :: FIRMWARE_FOLDER + "/iwlwifi-8265-36.ucode"
 
 usb_image_make :: proc(args: []string) {
-	ssid, pass, firmware: string
+	ssid, pass, pass_file, firmware: string
+	bare := false
 	for arg in args {
 		name, value := option_split(arg)
 		switch name {
 		case "--wifi-ssid": ssid = value
-		case "--wifi-pass": pass = value
+		case "--wifi-pass":
+			pass = value
+			fmt.eprintln("Warning: a passphrase in a command stays in the history of the shell. --wifi-pass-file=<path> takes it from a file, or with - from the input")
+		case "--wifi-pass-file": pass_file = value
+		case "--no-puppet-key":  bare = true
 		case "--firmware":  firmware = value
 		case:               fail("unknown option '%s'\n%s", name, USAGE)
 		}
 	}
-	if pass != "" && ssid == "" {
-		fail("--wifi-pass needs --wifi-ssid")
+	if pass != "" && pass_file != "" {
+		fail("--wifi-pass and --wifi-pass-file do not go together")
+	}
+	if pass_file == "-" {
+		pass = line_ask("Passphrase: ")
+	} else if pass_file != "" {
+		pass = strings.trim_right(string(read_file(pass_file)), "\r\n")
+	}
+	if (pass != "" || pass_file != "") && ssid == "" {
+		fail("a passphrase needs --wifi-ssid")
+	}
+	if pass_file != "" && pass == "" {
+		fail("there is no passphrase in %s", pass_file)
 	}
 
 	drivers := firmware_tree(firmware)
 
 	hidden: [dynamic]Node
-	append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
 	files: [dynamic]Node
 	append(&files, ..samples_tree())
-	append(&files, Node{name = ".ragnarok", children = hidden[:]})
+	if !bare {
+		append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
+		append(&files, Node{name = ".ragnarok", children = hidden[:]})
+	}
 	if ssid != "" {
 		append(&files, Node{name = "wifi.ini", data = wifi_settings(ssid, pass)})
 	}
@@ -62,6 +80,11 @@ usb_image_make :: proc(args: []string) {
 	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick", USB_IMAGE)
 	if drivers == nil {
 		fmt.println("There is no firmware for a wireless card in it")
+	}
+	if bare {
+		fmt.println("It has no key, so no other computer can drive it until its user turns that on in the settings")
+	} else {
+		fmt.println("The key that lets this computer drive it is in it, readable for whoever has the stick")
 	}
 	if ssid != "" {
 		fmt.println("The passphrase of the network is in it, readable for whoever has the stick")
@@ -92,11 +115,79 @@ puppet_key :: proc(make := false, path := PUPPET_FILE) -> []u8 {
 			fail("cannot write %s: %v", path, write_err)
 		}
 	}
+	if !os.exists(path) {
+		fail("there is no %s, which has the key of the machine. 'pair' makes it from the one that the settings there show", path)
+	}
 	key := read_file(path)
 	if len(key) != PUPPET_BYTES {
 		fail("%s is not a key", path)
 	}
 	return key
+}
+
+// Takes the key that a machine shows, or shows ours for typing it there. Services 71.6
+pair :: proc(args: []string) {
+	path, shows := PUPPET_FILE, false
+	for arg in args {
+		name, value := option_split(arg)
+		switch {
+		case name == "--key" && value != "": path = value
+		case arg == "--show":                shows = true
+		case:                                fail("unknown option '%s'\n%s", arg, USAGE)
+		}
+	}
+	if shows {
+		key := puppet_key(make = true, path = path)
+		for b, i in key {
+			fmt.printf("%s%02x", " " if i > 0 && i % 4 == 0 else "", b)
+		}
+		fmt.println()
+		return
+	}
+	if os.exists(path) {
+		fail("%s is there already, for the machines that have it. --key=<path> puts another key elsewhere, and 'pair --show' shows this one, to be typed into the settings of the machine", path)
+	}
+	key: [PUPPET_BYTES]u8
+	count := 0
+	for c in transmute([]u8)line_ask("The key that the machine shows: ") {
+		digit := strings.index_byte("0123456789abcdef", c | 0x20)
+		switch {
+		case c == ' ': continue
+		case digit < 0, count == 2 * PUPPET_BYTES:
+			fail("a key has %d digits, of 0 to 9 and a to f", 2 * PUPPET_BYTES)
+		}
+		key[count / 2] = key[count / 2] << 4 | u8(digit)
+		count += 1
+	}
+	if count != 2 * PUPPET_BYTES {
+		fail("a key has %d digits, and those were %d", 2 * PUPPET_BYTES, count)
+	}
+	f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
+	if err != nil {
+		fail("cannot make %s: %v", path, err)
+	}
+	n, write_err := os.write(f, key[:])
+	os.close(f)
+	if write_err != nil || n != len(key) {
+		os.remove(path)
+		fail("cannot write %s: %v", path, write_err)
+	}
+	fmt.printfln("Wrote %s. 'rpc --host=<ip> windows' tries it, with the address that the machine shows", path)
+}
+
+// A line from the input, where no history keeps it.
+line_ask :: proc(question: string) -> string {
+	fmt.eprint(question)
+	line: [dynamic]u8
+	for {
+		c: [1]u8
+		n, err := os.read(os.stdin, c[:])
+		if err != nil || n == 0 || c[0] == '\n' {
+			break
+		}
+		append(&line, c[0])
+	}
+	return strings.trim_right(string(line[:]), "\r")
 }
 
 // As lib:ini reads it: one line each, and spaces around a value do not count.
@@ -110,8 +201,14 @@ wifi_settings :: proc(ssid, pass: string) -> []u8 {
 	if len(ssid) > 32 { // IEEE Std 802.11-2020, 9.4.2.2
 		fail("the name of a wireless network has at most 32 bytes")
 	}
-	if pass != "" && (len(pass) < 8 || len(pass) > 63) { // IEEE Std 802.11-2020, Annex J
-		fail("a passphrase has 8 to 63 characters")
+	is_key := len(pass) == 64 // or characters. As in userspace/lib/wifi/typed; IEEE Std 802.11-2020, J.4
+	for c in transmute([]u8)pass {
+		if is_key ? strings.index_byte("0123456789abcdef", c | 0x20) < 0 : c < ' ' || c > '~' {
+			fail("a passphrase has only ASCII characters, and a key of 64 only hexadecimal digits")
+		}
+	}
+	if pass != "" && (len(pass) < 8 || len(pass) > 64) {
+		fail("a passphrase has 8 to 63 characters, or is a key of 64 hexadecimal digits")
 	}
 	return transmute([]u8)fmt.tprintf("# The wireless network that the machine connects to when it starts\n[network]\nssid = %s\npassphrase = %s\n", ssid, pass)
 }

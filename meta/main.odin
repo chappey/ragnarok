@@ -47,8 +47,11 @@ USAGE :: `Commands:
              build the kernel and a bootable disk image (the default)
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
-    --wifi-ssid=<name> --wifi-pass=<passphrase>
-                    the wireless network to connect to
+    --wifi-ssid=<name> [--wifi-pass-file=<path>]
+                    the wireless network to connect to. With - the passphrase is asked for; --wifi-pass=<passphrase>
+                    works too, but stays in the history of the shell
+    --no-puppet-key leave out the key that lets this computer drive the machine. Without a network as well there is
+                    nothing secret in the image, and both are set up on the screen of the machine
     --firmware=<path>
                     of the wireless card, if it is not at build/firmware/iwlwifi-8265-36.ucode
   app <dir>  build the program in a folder, as build/<name of the folder>.exe
@@ -67,6 +70,9 @@ USAGE :: `Commands:
              send it a request, or, with --host, a machine on the network that has the same key; its port is
              47110 too; - reads the JSON from the input, and 'rpc describe'
              lists all there is
+  pair [--key=build/puppet.key] [--show]
+             ask for the key that a machine shows in its settings, and keep it for 'rpc' and 'deploy'; or show
+             ours, to be typed there
   deploy [--host=<ip> [--key=build/puppet.key]] [--reboot] [--firmware=<path> | --no-firmware]
              build the system and put it on a machine that runs, in place of its own. It starts with it the next
              time, or, with --reboot, at once. The firmware is looked for as with 'usb', and a machine on the
@@ -126,6 +132,8 @@ main :: proc() {
 			fail("unknown option '%s'\n%s", rest[0], USAGE)
 		}
 		rpc(to, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
+	case "pair":
+		pair(rest)
 	case "deploy":
 		deploy(rest)
 	case "asm":

@@ -1220,10 +1220,11 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 ## 71 A System on a USB Stick: `meta -- usb`
 
 - **71.1 What it makes:** `build/usb.img`, one disk with both volumes: 128 MiB of FAT32 that the firmware starts from, signed like any other (21), and 256 MiB of exFAT for files, with the samples. It is written to a stick as it is. The partitions and the disk get new GUIDs each time, so two sticks in one machine are told apart (Drivers 13.5).
-- **71.2 On the volume for files:** `.ragnarok/puppet.key`, 32 random bytes that `meta` keeps as `build/puppet.key`, and `wifi.ini` if a wireless network was given. *(Trade-off: whoever has the stick has both. The key is made once, not for each stick, so that one computer can drive all of its machines.)*
+- **71.2 On the volume for files:** `.ragnarok/puppet.key`, 32 random bytes that `meta` keeps as `build/puppet.key`, and `wifi.ini` if a wireless network was given. `--wifi-pass-file=<path>` takes the passphrase from a file, or with `-` from the keyboard, so that it does not stay in the history of a shell. With `--no-puppet-key` and no network nothing secret is in the image, and the user sets up both on the screen (40.8). *(Trade-off: whoever has the stick has both. The key is made once, not for each stick, so that one computer can drive all of its machines.)*
 - **71.3 Firmware:** What a wireless card needs is copied from `build/firmware/` to `FIRMWARE/IWL8265.UCODE` on the first volume and signed with the rest. It is not ours, so it is never in the repository.
 - **71.4 Room:** `deploy` (73) puts the new system beside the old one, so the first volume has more than twice what one needs.
 - **71.5 The disks inside:** They are left alone (Drivers 8.7).
+- **71.6 A key from the machine:** `meta -- pair` asks for the 64 digits that `settings` shows and writes them to `build/puppet.key`, or to the file of `--key`. It never replaces a key that is there, as other machines may have it; `pair --show` shows that one instead, to be typed into `settings`. Then `rpc` and `deploy` reach the machine with `--host=<ip>`.
 
 ## 72 What Hardware There Is: `hw` and `userspace/lib/machine`
 
