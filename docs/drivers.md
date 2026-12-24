@@ -29,6 +29,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **2.6 Removal order:** Fail all in-flight transfers and release held keys -> unregister disks from `block` -> release the controller slot. Only after all three finish is device memory reused.
 - **2.7 Device arenas:** Each USB device gets two fixed arenas (Foundations 1.1): a DMA arena for controller-writable rings/buffers, and a separate arena for driver state (12.3). Device count is bounded at boot.
 - **2.8 Controller commands:** Serialized one at a time, matched by command identity. A 5-second timeout aborts the command and advances the ring; late completions match nothing. If a command timeout happens during enumeration, the device resets and retries once.
+- **2.9 Stuck USB 3 links:** A port whose link is inactive, in compliance mode, or saw a device it could not train with gets one warm reset, as nothing else gets it out of there. If that does not help, it is left alone until the next change.
 
 ## 3 Input
 

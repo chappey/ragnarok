@@ -85,6 +85,11 @@ PORT_CONNECTED :: u32(1) << 0
 PORT_ENABLED   :: u32(1) << 1
 PORT_RESET     :: u32(1) << 4
 PORT_POWER     :: u32(1) << 9
+PORT_COLD      :: u32(1) << 24 // something is there, but the link never came up. xHCI 1.2, 4.19.8
+PORT_RESET_DONE :: u32(1) << 19 | u32(1) << 21 // a warm one, or either
+PORT_WARM      :: u32(1) << 31 // a warm reset. xHCI 1.2, 4.19.5.1
+LINK_INACTIVE  :: u32(6) // the link states, bits 5 to 8, that only a warm reset ends
+LINK_COMPLIANCE :: u32(10)
 PORT_KEEP      :: u32(0x0E00_C3E0) // the bits a write must repeat
 PORT_NEW       :: u32(1) << 17 // the connection changed
 PORT_CHANGES   :: u32(0x00FE_0000) // cleared by writing ones

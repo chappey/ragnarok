@@ -160,7 +160,7 @@ firmware_leave :: proc "contextless" (registers: u64, capabilities: u32) {
 			arch.mmio_write32(registers + offset, value | 1 << 24)
 			// Firmware that never answers must not cost us the keyboard, so carry on regardless.
 			log.mmio_wait32("USB handoff from firmware", registers + offset, 1 << 16, 0, HANDOFF_MS)
-			arch.mmio_write32(registers + offset + 4, 0) // no more SMIs
+			arch.mmio_write32(registers + offset + 4, 0xE000_0000) // no more SMIs, nor any that waits. 7.1.2
 			return
 		}
 		next := u64((value >> 8) & 0xFF) << 2
@@ -301,6 +301,14 @@ port_address :: proc "contextless" (c: ^Controller, port: u8) -> u64 {
 	return c.operational + PORTSC + u64(port - 1) * 0x10
 }
 
+// True if the link of a USB 3 port is stuck where only a warm reset gets it out. A port of USB 2 never says
+// so. xHCI 1.2, 4.19.8 and 5.4.8
+@(private)
+port_is_stuck :: proc "contextless" (status: u32) -> bool {
+	link := (status >> 5) & 0xF
+	return status & PORT_COLD != 0 || (status & PORT_POWER != 0 && (link == LINK_INACTIVE || link == LINK_COMPLIANCE))
+}
+
 // Clears every change it sees, as the next one is reported only then. xHCI 1.2, 4.19.2
 @(private)
 port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, changed: bool) {
@@ -308,6 +316,11 @@ port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, cha
 	status := arch.mmio_read32(address)
 	if status & PORT_CHANGES != 0 {
 		arch.mmio_write32(address, status & (PORT_KEEP | PORT_CHANGES))
+	}
+	// The port reports once the reset is done. If that did not help it is left alone, or this would go on forever.
+	if port_is_stuck(status) && status & (PORT_RESET | PORT_RESET_DONE) == 0 {
+		arch.mmio_write32(address, status & PORT_KEEP | PORT_WARM)
+		return false, false
 	}
 	return status & PORT_CONNECTED != 0, status & PORT_NEW != 0
 }
