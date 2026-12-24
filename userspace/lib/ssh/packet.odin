@@ -1,6 +1,7 @@
 package lib_ssh
 
 import "lib:crypto/cipher"
+import "lib:crypto/secret"
 
 /*
 Packets: a length, padding, and what keeps them secret and whole.
@@ -42,20 +43,29 @@ key_bytes :: proc "contextless" (kind: Cipher) -> int {
 }
 
 @(private)
-direction_set :: proc "contextless" (d: ^Direction, kind: Cipher, secret, nonce: []u8) {
+direction_set :: proc "contextless" (d: ^Direction, kind: Cipher, key, nonce: []u8) {
+	secrets_forget(d) // of another cipher, perhaps
 	d.kind, d.bytes = kind, 0
 	switch kind {
 	case .None:
 	case .Chacha:
-		cipher.key_set(&d.key, .Chacha20_Poly1305, secret[:32])
+		cipher.key_set(&d.key, .Chacha20_Poly1305, key[:32])
 		for &word, i in d.length {
-			b := secret[32 + 4 * i:]
+			b := key[32 + 4 * i:]
 			word = u32(b[0]) | u32(b[1]) << 8 | u32(b[2]) << 16 | u32(b[3]) << 24
 		}
 	case .Aes_256, .Aes_128:
-		cipher.key_set(&d.key, .Aes_256_Gcm if kind == .Aes_256 else .Aes_128_Gcm, secret)
+		cipher.key_set(&d.key, .Aes_256_Gcm if kind == .Aes_256 else .Aes_128_Gcm, key)
 		copy(d.nonce[:], nonce)
 	}
+}
+
+// Nothing can be sent or read with it from then on.
+@(private)
+secrets_forget :: proc "contextless" (d: ^Direction) {
+	secret.wipe(&d.key)
+	secret.wipe(&d.length)
+	secret.wipe(&d.nonce)
 }
 
 // ChaCha20 as SSH has it counts blocks in 64 bits, whose upper half is zero, before a nonce of 8 bytes.
@@ -116,7 +126,7 @@ packet_open :: proc "contextless" (d: ^Direction, data: []u8) -> (payload: []u8,
 	case .Chacha:
 		nonce := chacha_nonce(d)
 		made := cipher.poly_tag_plain(&d.key.chacha, nonce, data[:4 + length])
-		if transmute(u128)made ~ transmute(u128)expected != 0 {
+		if !secret.equal(made, expected) {
 			return nil, 0, .Tampered
 		}
 		cipher.chacha_xor(&d.key.chacha, 1, nonce, body)

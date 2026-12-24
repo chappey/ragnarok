@@ -2,6 +2,11 @@ package lib_ssh
 
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:crypto/secret"
+
+// What `stack_wipe` has to reach below the steps of an exchange: its secrets, and the keys that come of them
+@(private)
+STACK_BYTES :: 8192
 
 /*
 The exchange of keys, at the start and whenever either side wants new ones.
@@ -131,7 +136,7 @@ host_names :: proc "contextless" (c: ^Client, into: []u8) -> string {
 }
 
 @(private)
-kexinit_take :: proc "contextless" (c: ^Client, payload: []u8) {
+kexinit_take :: #force_no_inline proc "contextless" (c: ^Client, payload: []u8) {
 	if c.kex == .None && c.keyed {
 		kex_ask(c)
 	}
@@ -204,7 +209,7 @@ cipher_named :: proc "contextless" (name: string) -> Cipher {
 
 // Their public value and key, and the proof that both are theirs.
 @(private)
-reply_take :: proc "contextless" (c: ^Client, r: ^Reader) -> (event: Event) {
+reply_take :: #force_no_inline proc "contextless" (c: ^Client, r: ^Reader) -> (event: Event) {
 	if c.kex != .Waiting {
 		c.error = .Out_Of_Turn
 		return
@@ -216,6 +221,7 @@ reply_take :: proc "contextless" (c: ^Client, r: ^Reader) -> (event: Event) {
 	}
 	point: [32]u8
 	shared: [32]u8
+	defer secret.wipe(&shared)
 	ok := len(theirs) == 32
 	if ok {
 		copy(point[:], theirs)
@@ -225,7 +231,8 @@ reply_take :: proc "contextless" (c: ^Client, r: ^Reader) -> (event: Event) {
 		c.error = .Bad_Exchange
 		return
 	}
-	// An mpint: no zeroes in front, but one if it would look negative.
+	// An mpint: no zeroes in front, but one if it would look negative. So the time tells how many there are, which no code
+	// can help, as they are not hashed either. It is of no use to anybody, as c.secret makes only this one.
 	// https://www.rfc-editor.org/rfc/rfc8731.html#section-3.1
 	from := 0
 	for from < 32 && shared[from] == 0 {
@@ -242,7 +249,7 @@ reply_take :: proc "contextless" (c: ^Client, r: ^Reader) -> (event: Event) {
 
 	// https://www.rfc-editor.org/rfc/rfc5656.html#section-4
 	public := curve.x25519_public(c.secret)
-	c.secret = {}
+	secret.wipe(&c.secret)
 	hash_string(&c.exchange, key)
 	hash_string(&c.exchange, public[:])
 	hash_string(&c.exchange, theirs)
@@ -279,18 +286,20 @@ newkeys_send :: proc "contextless" (c: ^Client) {
 	w := message_begin(c, .Newkeys)
 	message_end(c, &w)
 	keys_take(c, &c.sending, c.ciphers[0], 'A', 'C')
+	secret.stack_wipe(STACK_BYTES)
 	c.kex = .Changing
 	later_send(c)
 }
 
 @(private)
-newkeys_take :: proc "contextless" (c: ^Client) {
+newkeys_take :: #force_no_inline proc "contextless" (c: ^Client) {
 	if c.kex != .Changing {
 		c.error = .Out_Of_Turn
 		return
 	}
 	keys_take(c, &c.receiving, c.ciphers[1], 'B', 'D')
-	c.shared, c.digest = {}, {}
+	secret.wipe(&c.shared)
+	secret.wipe(&c.digest)
 	c.kex = .None
 	if !c.keyed {
 		c.keyed = true
@@ -303,7 +312,7 @@ newkeys_take :: proc "contextless" (c: ^Client) {
 
 // https://www.rfc-editor.org/rfc/rfc4253.html#section-7.2
 @(private)
-keys_take :: proc "contextless" (c: ^Client, d: ^Direction, kind: Cipher, nonce_letter, key_letter: u8) {
+keys_take :: #force_no_inline proc "contextless" (c: ^Client, d: ^Direction, kind: Cipher, nonce_letter, key_letter: u8) {
 	derive :: proc "contextless" (c: ^Client, letter: u8) -> (out: [64]u8) {
 		h: hash.Sha256
 		hash.sha256_begin(&h)
@@ -313,14 +322,18 @@ keys_take :: proc "contextless" (c: ^Client, d: ^Direction, kind: Cipher, nonce_
 		hash.sha256_add(&h, {letter})
 		hash.sha256_add(&h, c.session[:])
 		first := hash.sha256_end(&h)
+		defer secret.wipe(&first)
 		hash.sha256_add(&more, first[:])
 		second := hash.sha256_end(&more)
+		defer secret.wipe(&second)
 		copy(out[:], first[:])
 		copy(out[32:], second[:])
 		return
 	}
-	secret, nonce := derive(c, key_letter), derive(c, nonce_letter)
-	direction_set(d, kind, secret[:key_bytes(kind)], nonce[:12])
+	key, nonce := derive(c, key_letter), derive(c, nonce_letter)
+	defer secret.wipe(&key)
+	defer secret.wipe(&nonce)
+	direction_set(d, kind, key[:key_bytes(kind)], nonce[:12])
 	if c.strict { // https://datatracker.ietf.org/doc/html/draft-ietf-sshm-strict-kex-03#section-3.3
 		d.sequence = 0
 	}

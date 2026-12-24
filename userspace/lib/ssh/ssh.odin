@@ -15,6 +15,7 @@ and one session. Left out: compression, forwarding, agents, certificates, keyboa
 package lib_ssh
 
 import "lib:crypto/hash"
+import "lib:crypto/secret"
 
 INPUT_BYTES  :: 128 * 1024 // our choice: two packets, and more to come
 OUTPUT_BYTES :: 96 * 1024 // our choice
@@ -230,8 +231,23 @@ next :: proc "contextless" (c: ^Client) -> Event {
 
 @(private)
 failure :: proc "contextless" (c: ^Client, data: []u8 = nil) -> Event {
-	c.phase = .Over
+	over(c)
 	return {kind = .Failed, data = data}
+}
+
+// No more messages, so no more keys. What is in the output already can still be sent.
+@(private)
+over :: proc "contextless" (c: ^Client) {
+	c.phase = .Over
+	secrets_forget(&c.sending)
+	secrets_forget(&c.receiving)
+	secret.wipe(&c.secret)
+	secret.wipe(&c.shared)
+	secret.wipe(&c.digest)
+	secret.wipe(&c.session)
+	secret.wipe(&c.exchange)
+	secret.wipe(&c.later) // there may be a password in it
+	c.late = 0
 }
 
 // https://www.rfc-editor.org/rfc/rfc4250.html#section-4.1.2
@@ -287,11 +303,15 @@ message_take :: proc "contextless" (c: ^Client, payload: []u8, sequence: u32) ->
 		return
 	case .Kexinit:
 		kexinit_take(c, payload)
+		secret.stack_wipe(STACK_BYTES)
 		return
 	case .Kex_Ecdh_Reply:
-		return reply_take(c, &r)
+		event = reply_take(c, &r)
+		secret.stack_wipe(STACK_BYTES)
+		return
 	case .Newkeys:
 		newkeys_take(c)
+		secret.stack_wipe(STACK_BYTES)
 		return
 	}
 	// https://www.rfc-editor.org/rfc/rfc4253.html#section-7.1: nothing else between their KEXINIT and NEWKEYS
@@ -326,6 +346,10 @@ message_begin :: proc "contextless" (c: ^Client, kind: Message) -> (w: Writer) {
 
 @(private)
 message_end :: proc "contextless" (c: ^Client, w: ^Writer) {
+	if c.phase == .Over { // without keys it would go out as it is
+		secret.wipe_bytes(w.into[:w.count])
+		return
+	}
 	if !w.full && waits(c, Message(w.into[0])) {
 		u32_store(c.later[c.late:], u32(w.count))
 		c.late += 4 + w.count
@@ -336,6 +360,7 @@ message_end :: proc "contextless" (c: ^Client, w: ^Writer) {
 		size = packet_seal(&c.sending, c.output[c.out:], w.count, c.random, c.user_ptr)
 	}
 	if size == 0 {
+		secret.wipe_bytes(w.into[:w.count]) // there may be a password in it
 		c.error = .Too_Much
 		return
 	}
@@ -357,6 +382,7 @@ later_send :: proc "contextless" (c: ^Client) {
 		message_end(c, &w)
 		at += 4 + count
 	}
+	secret.wipe_bytes(c.later[:c.late])
 	c.late = 0
 }
 
@@ -377,5 +403,5 @@ leave :: proc "contextless" (c: ^Client) {
 		put_text(&w, "")
 		message_end(c, &w)
 	}
-	c.phase = .Over
+	over(c)
 }
