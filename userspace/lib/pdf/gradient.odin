@@ -16,12 +16,15 @@ GRADIENT_STEPS :: 256 // our choice: colors along the way
 Gradient :: struct {
 	key:        Value, // what it was made of, as a text can ask for the same one for each letter
 	key_matrix: Matrix,
+	is_pattern: bool, // and not of the operator sh, for which some entries do not count
 	kind:       int, // the number that 8.7.4.5 has for it: 2, 3, or 0 for one color
 	back:       Matrix, // from pixels
 	from, to:   [3]f64, // x, y and the radius
 	extend:     [2]bool,
 	limits:     [4]f64, // the least and most x, and y, of triangles and patches
 	has_limits: bool,
+	box:        [4]f64, // the same, but nothing is outside of it, not even the ground
+	has_box:    bool,
 	ground:     u32, // 0xAARRGGBB, where the gradient is not
 	colors:     [GRADIENT_STEPS]u32,
 }
@@ -29,7 +32,7 @@ Gradient :: struct {
 @(private)
 gradient_make :: proc "contextless" (r: ^Render, w: ^Walk, given: Value, m: Matrix, is_pattern: bool) -> bool {
 	d, g := r.d, &r.gradient
-	if g.key.kind == .Reference && g.key.number == given.number && given.kind == .Reference && g.key_matrix == m {
+	if g.key.kind == .Reference && g.key.number == given.number && given.kind == .Reference && g.key_matrix == m && g.is_pattern == is_pattern {
 		return true
 	}
 	temp := dsa.arena_temp_begin(&d.arena)
@@ -38,7 +41,7 @@ gradient_make :: proc "contextless" (r: ^Render, w: ^Walk, given: Value, m: Matr
 	if !has_entries(shading) {
 		return false
 	}
-	g.key, g.key_matrix = {}, m
+	g.key, g.key_matrix, g.is_pattern = {}, m, is_pattern
 	ok: bool
 	if g.back, ok = draw.mat2d_invert(m); !ok {
 		return false
@@ -100,8 +103,12 @@ gradient_make :: proc "contextless" (r: ^Render, w: ^Walk, given: Value, m: Matr
 		}
 		color = 0xFF000000 | space_color(fs, space, numbers[:have])
 	}
-	g.ground = 0
-	if is_pattern {
+	g.ground, g.has_box = 0, false
+	if is_pattern { // sh has it in its clip
+		if b := &g.box; numbers_get(d, get(d, shading, "BBox"), b[:]) == 4 {
+			b^ = {min(b[0], b[2]), max(b[0], b[2]), min(b[1], b[3]), max(b[1], b[3])}
+			g.has_box = true
+		}
 		numbers: Numbers
 		if have := numbers_get(d, get(d, shading, "Background"), numbers[:]); have > 0 {
 			g.ground = 0xFF000000 | space_color(fs, space, numbers[:have])
@@ -114,6 +121,15 @@ gradient_make :: proc "contextless" (r: ^Render, w: ^Walk, given: Value, m: Matr
 @(private)
 gradient_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32) {
 	g := (^Gradient)(user_ptr)
+	defer if g.has_box {
+		p := draw.mat2d_point(g.back, {f64(x) + 0.5, f64(y) + 0.5})
+		for &color in colors {
+			if p.x < g.box[0] || p.x > g.box[1] || p.y < g.box[2] || p.y > g.box[3] {
+				color = 0
+			}
+			p += {g.back.a, g.back.b}
+		}
+	}
 	if g.kind == 0 {
 		p, l := draw.mat2d_point(g.back, {f64(x) + 0.5, f64(y) + 0.5}), g.limits
 		for &color in colors {
