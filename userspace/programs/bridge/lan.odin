@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
+import "lib:crypto/random"
 import "lib:crypto/secret"
 import "lib:ipc"
 
@@ -137,9 +138,7 @@ greet :: #force_no_inline proc "contextless" (key: ^[32]u8) -> bool {
 	theirs, scalar: [32]u8
 	defer secret.wipe(&scalar)
 	copy(theirs[:], said[len(MAGIC):])
-	for &part in (^[4]u64)(&scalar) {
-		part = random()
-	}
+	random.fill(scalar[:]) or_return
 	ours := curve.x25519_public(scalar)
 	copy(said[len(MAGIC) + 32:], ours[:])
 	mixing: [64]u8
@@ -275,24 +274,4 @@ bytes_send :: proc "contextless" (bytes: []u8) -> bool {
 		}
 	}
 	return true
-}
-
-// The generator of the processor. AMD64 APM vol. 3, RDRAND
-random :: proc "contextless" () -> u64 {
-	for {
-		if value, ok := rdrand(); ok != 0 {
-			return value
-		}
-	}
-}
-
-@(default_calling_convention="none")
-foreign {
-	@(link_name="llvm.x86.rdrand.64")
-	rdrand_64 :: proc() -> (u64, u32) ---
-}
-
-@(enable_target_feature="rdrnd")
-rdrand :: proc "contextless" () -> (u64, u32) {
-	return rdrand_64()
 }
