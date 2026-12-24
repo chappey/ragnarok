@@ -12,7 +12,7 @@ Asking servers, several at once. The network service speaks HTTP; what a browser
 page came from, and following a page that moved, as a cookie can come with that.
 */
 
-CONNECTIONS_MOST :: 6 // our choice, as browsers have for one host. The network service has 16 for all programs
+CONNECTIONS_MOST :: ipc.NETS_MOST // of the 16 that the network service has for all programs
 MOVES_MOST       :: 10 // our choice
 WAIT_US          :: u64(60_000_000) // our choice: for one part of an answer
 POST_BYTES       :: 256 * 1024 // our choice: what a form can send without its files
