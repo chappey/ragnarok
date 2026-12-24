@@ -1,7 +1,7 @@
 /*
 Finds the ACPI tables, and powers the machine off or resets it with them. Follows ACPI 6.6.
 Others call init, before the firmware is left, then poweroff or reboot,
-and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs.
+and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs. ec.odin asks about batteries.
 */
 package acpi
 
@@ -215,6 +215,7 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	g_pm1b_cnt = pm1b
 	if aml, ok := table_open(dsdt, "DSDT"); ok {
 		g_slp_typa, g_slp_typb, g_ready = parse_s5(aml)
+		ec_find(aml.data)
 	}
 }
 
@@ -238,6 +239,9 @@ walk_root :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) 
 		if madt, ok := table_open(addr, "APIC"); ok {
 			g_madt = madt
 			dsa.reader_skip(&g_madt, 8) // the APIC's address, and flags
+		}
+		if ecdt, ok := table_open(addr, "ECDT"); ok {
+			ecdt_parse(ecdt)
 		}
 		if ivrs, ok := table_open(addr, "IVRS"); ok {
 			g_ivrs = ivrs

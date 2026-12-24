@@ -115,6 +115,8 @@ kernel_main :: proc "c" () -> ! {
 		log.line("INFO", "Processor: does not tell its temperature")
 	}
 
+	batteries_log()
+
 	block.g_system = g_image.partition
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
@@ -134,4 +136,20 @@ kernel_main :: proc "c" () -> ! {
 
 	display.clock_init()
 	hardware_run()
+}
+
+batteries_log :: proc "contextless" () {
+	if acpi.g_ec_control == 0 {
+		log.line("INFO", "Battery: no embedded controller")
+		return
+	}
+	batteries, ok := acpi.batteries_read()
+	if !ok {
+		log.line("INFO", "Battery: unknown, embedded controller at port ", log.Hex(acpi.g_ec_control))
+		return
+	}
+	for b, i in batteries {
+		state := "charging" if b.is_charging else "discharging" if b.is_discharging else "idle"
+		log.line("INFO", "Battery ", u64(i), ": ", state if b.is_present else "absent")
+	}
 }
