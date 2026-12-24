@@ -239,7 +239,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	if room < ui.columns(c, NAME_LEAST) {
 		room = 0
 	}
-	ui.label(c, draw.split_left(&r, clamp(ui.columns(c, ui.text_columns(g_name) + 2), 0, max(room, 0))), g_name, theme.FG)
+	name := draw.split_left(&r, clamp(ui.columns(c, ui.text_columns(g_name) + 2), 0, max(room, 0)))
+	name.w = max(name.w - ui.columns(c, 2), 0) / c.text.width * c.text.width // whole letters, and a gap
+	ui.label(c, name, g_name, theme.FG, .Tail)
 	ui.label(c, r, place, theme.FG_HI)
 }
 
