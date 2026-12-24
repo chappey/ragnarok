@@ -28,8 +28,12 @@ file_next :: proc "contextless" () -> bool {
 		intrinsics.atomic_store(&in_.left, g_file)
 		sys.event_raise(g.before)
 	}
-	for intrinsics.atomic_load(&in_.file) == g_file {
-		if intrinsics.atomic_load(&in_.last) {
+	for {
+		last := intrinsics.atomic_load(&in_.last) // first, as one more can begin and end between the two
+		if intrinsics.atomic_load(&in_.file) != g_file {
+			break
+		}
+		if last {
 			return false
 		}
 		input_wait()
