@@ -119,7 +119,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `guide` | The raven in the corner: a tour of the desktop, and tips for the program in use | |
 | `glyphs` | All characters of the font by Unicode block, to look at and copy | Unicode Blocks.txt |
 | `compare` | Two texts side by side, with what differs | |
-| `inspect` | Hex editor with the numbers at the cursor | |
+| `inspect` | Hex editor with the numbers at the cursor and the parts of known formats | |
 | `maps` | Map viewer for tiles on the disk | Web Mercator |
 | `storage` | What takes the space on a disk, as a list or a map | |
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |

@@ -830,17 +830,19 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 46 Hex Editor: `userspace/programs/inspect`
 
-- **46.1 Scope:** `inspect <path>` shows a file of up to 4 MiB as offsets, bytes in hexadecimal, and text, and writes over its bytes. The file keeps its length. A larger one is refused, so none is ever cut.
+- **46.1 Scope:** `inspect <path>` shows a file of any size as offsets, bytes in hexadecimal, and text, and writes over its bytes. The file keeps its length. Only 16 MiB of it are in memory at a time.
 - **46.2 Confinement:** Gets that single file and a window, as `edit` does, but no clipboard (Security 3.8). It is started from a terminal or by `x` in `files`. Where a volume can only be read, so can the file.
-- **46.3 Parts:** `bytes.odin` (edits, undo, search) and `decode.odin` (what the bytes mean) know nothing of a window or of files. `view.odin` draws, `inspect.odin` takes the input, loads, and saves.
+- **46.3 Parts:** `bytes.odin` (edits, undo, search), `decode.odin` (what the bytes mean), and what tells formats apart know nothing of a window or of files. `view.odin` draws, `inspect.odin` takes the input, loads, and saves.
 - **46.4 Moving:** Arrows or `h j k l`, Page Up/Down, `Ctrl+U`/`Ctrl+D`, Home/End or `0`/`$` in the row, `g`/`G` to the start and end, `:496` or `:0x1F0` to an offset. `Tab` changes between the hexadecimal and the text column. A click goes to a byte and its column, and the wheel scrolls.
-- **46.5 Editing:** `i`, Enter, or a second click on the same byte begins it. Then two digits, or one character in the text column, replace each byte. Escape ends it. Bytes that differ from the file have a color of their own.
+- **46.5 Editing:** `i`, Enter, or a second click on the same byte begins it. Then two digits, or one character in the text column, replace each byte. Escape ends it. Bytes that differ from the file have a color and a ground of their own, 65536 of them at most.
 - **46.6 Undo:** `u` and `U` go back and forth through a ring of the last 65536 edits. The two digits of a byte are one edit. A byte that is again as in the file does not count as changed.
 - **46.7 Search:** `/` takes text as it is, with its case, or bytes as `/x:4D 5A 90`. `n`/`N` go on to the next and previous one, around the ends. It goes over each byte once (Knuth, Morris, and Pratt), so no pattern makes it slow.
-- **46.8 Saving:** `:w`, `:wq`, or the button. Only the bytes that were changed are written, where they are (3.8). If the file is not what was loaded any more, by its size, its time, or its bytes, `:w` refuses, and `:w!` writes over it. `q`, Escape, and closing the window refuse as long as something is not saved; `:q!` drops it.
-- **46.9 Inspector:** The bytes from the cursor on as `u8`, `i8`, `u16`, `u32`, and `i32` in both orders, `u64` and `f32` in little endian, and as a character of UTF-8. An `f32` has the fewest digits that lead back to it, worked out with exact decimal numbers.
+- **46.8 Saving:** `:w`, `:wq`, or the button. Only the bytes that were changed are written, where they are (3.8). If the file is not what was loaded any more, by its size, its time, or its bytes, `:w` refuses, and `:w!` writes over it. Of a file that does not fit into memory only the bytes that are to be written over are compared. `:e` reads it again. `q`, Escape, and closing the window refuse as long as something is not saved; `:q!` drops it.
+- **46.9 Inspector:** The bytes from the cursor on as `u8`, `i8`, `u16`, `u32`, and `i32` in both orders, as are `u64`, `f32`, and `f64`, as bits, and as a character of UTF-8. An `f32` or `f64` has the fewest digits that lead back to it, worked out with exact decimal numbers.
 - **46.10 Size:** 16 bytes in a row, or 8 and then 4 in a narrow window. In a low one the title goes first, then the inspector from its end.
-- **46.11 Left out:** Inserting and deleting bytes, since most binary formats have offsets in them that would no longer be right; selecting, copy and paste, and files over 4 MiB.
+- **46.11 Formats:** PE32+, PNG, JPEG, Matroska, ZIP, WebAssembly, and PDF are known by their first bytes. Their parts have colors, and a tree beside the bytes has their fields: `t` goes there, `T` hides it, and a click or Enter leads to the bytes. `f` follows an offset to what it points at, and `b` goes back. Nothing in the file is believed: parts end with the file, and depth, work, and the 65536 fields are bounded, so a damaged one gets a tree that says where.
+- **46.12 Bookmarks:** `m` sets one on the byte or takes it away, and `[`/`]` go from one to another, up to 64. They last as long as the window.
+- **46.13 Left out:** Inserting and deleting bytes, since most binary formats have offsets in them that would no longer be right; selecting, and copy and paste.
 
 ## 47 Comparing Files: `userspace/programs/compare`
 
