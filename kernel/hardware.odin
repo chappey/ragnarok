@@ -5,7 +5,9 @@ import "kernel:acpi"
 import "kernel:arch"
 import "kernel:audio"
 import "kernel:block"
+import "kernel:card"
 import "kernel:display"
+import "kernel:e1000e"
 import "kernel:input"
 import "kernel:log"
 import "kernel:memory"
@@ -72,8 +74,8 @@ hardware_run :: proc "contextless" () -> ! {
 		s.block[i] = interface(init, c.memory, size_of(ipc.Block_Channel), &c.arrived, &c.notify)
 		thread.start("block", block_run)
 	}
-	if card := card_start(); card != nil {
-		s.net = interface(init, card, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
+	if shared := card_start(); shared != nil {
+		s.net = interface(init, shared, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
 	}
 	if ring := audio.ring(); ring != nil {
 		s.audio = interface(init, ring, size_of(ipc.Audio_Ring), &audio.g_writable, &audio.g_queued)
@@ -256,10 +258,10 @@ input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 
 // -- net: frames in both directions, and no protocol. Drivers 11 --
 
-#assert(ipc.SLOTS == virtio_net.SLOTS && ipc.SLOT_BYTES == virtio_net.SLOT_BYTES)
-#assert(ipc.FRAME_AT == virtio_net.HEADER_BYTES)
+#assert(ipc.SLOTS == card.SLOTS && ipc.SLOT_BYTES == card.SLOT_BYTES && ipc.FRAME_AT == card.HEADER_BYTES)
 
 g_card:         ^ipc.Net_Card
+g_card_driver:  card.Card
 g_card_wake:    thread.Event // by the card, or the service
 g_card_arrived: thread.Event // for the service
 
@@ -271,23 +273,32 @@ g_finished:          [ipc.SLOTS]bool // sent, but one before it is not
 
 card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	n := shared_new(ipc.Net_Card)
-	mac, ok := virtio_net.open((^[virtio_net.SLOTS]virtio_net.Slot)(&n.received_data.slots), (^[virtio_net.SLOTS]virtio_net.Slot)(&n.sent_data.slots), &g_card_wake)
+	receive, send := (^card.Slots)(&n.received_data.slots), (^card.Slots)(&n.sent_data.slots)
+	c, ok := virtio_net.open(receive, send, &g_card_wake)
+	if !ok {
+		c, ok = e1000e.open(receive, send, &g_card_wake)
+	}
 	if !ok {
 		return nil
 	}
-	n.mac = mac
+	g_card_driver = c
+	n.mac = c.mac
 	for slot in u32(0) ..< ipc.SLOTS {
-		virtio_net.submit(.Receive, slot)
+		c.submit(.Receive, slot)
 	}
-	virtio_net.notify(.Receive)
+	c.notify(.Receive)
 	g_card = n
 	thread.start("card", card_run)
 	return n
 }
 
 card_run :: proc "contextless" () -> ! {
+	poll_us := g_card_driver.poll_us
 	for {
-		thread.wait(&g_card_wake)
+		thread.wait(&g_card_wake, arch.tsc_us() + poll_us if poll_us != 0 else 0)
+		if g_card_driver.hear != nil {
+			g_card_driver.hear()
+		}
 		if frames_move(g_card) {
 			thread.raise(&g_card_arrived)
 		}
@@ -297,18 +308,19 @@ card_run :: proc "contextless" () -> ! {
 // Moves what can be moved in both directions. True if there is news for the service.
 frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	MASK :: ipc.SLOTS - 1
+	c := &g_card_driver
 
 	// A count that is not between ours is a lie, and changes nothing.
 	read := intrinsics.atomic_load_explicit(&n.received_read.count, .Acquire)
 	if back := read - g_given; back != 0 && back <= g_received - g_given {
 		for _ in 0 ..< back {
-			virtio_net.submit(.Receive, g_card_slots[g_given & MASK])
+			c.submit(.Receive, g_card_slots[g_given & MASK])
 			g_given += 1
 		}
-		virtio_net.notify(.Receive)
+		c.notify(.Receive)
 	}
 	for {
-		slot, length := virtio_net.reap(.Receive) or_break
+		slot, length := c.reap(.Receive) or_break
 		g_card_slots[g_received & MASK] = slot
 		n.received_list[g_received & MASK] = {slot, length}
 		g_received += 1
@@ -317,7 +329,7 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	intrinsics.atomic_store_explicit(&n.received.count, g_received, .Release)
 
 	for {
-		slot, _ := virtio_net.reap(.Send) or_break
+		slot, _ := c.reap(.Send) or_break
 		g_finished[slot] = true
 	}
 	sent := intrinsics.atomic_load_explicit(&n.sent.count, .Acquire)
@@ -325,14 +337,14 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 		for _ in 0 ..< more {
 			slot := g_sent & MASK
 			length := intrinsics.volatile_load(&n.sent_lengths[slot])
-			if length >= virtio_net.FRAME_BYTES_LEAST && length <= virtio_net.FRAME_BYTES_MOST {
-				virtio_net.submit(.Send, u32(slot), length)
+			if length >= card.FRAME_BYTES_LEAST && length <= card.FRAME_BYTES_MOST {
+				c.submit(.Send, u32(slot), length)
 			} else {
 				g_finished[slot] = true
 			}
 			g_sent += 1
 		}
-		virtio_net.notify(.Send)
+		c.notify(.Send)
 	}
 	for g_done != g_sent && g_finished[g_done & MASK] {
 		g_finished[g_done & MASK] = false

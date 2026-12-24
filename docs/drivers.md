@@ -99,10 +99,11 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 11 Network Card
 
-- **11.1 Scope:** `virtio_net` drives the first virtio NIC, moving raw Ethernet frames with zero protocol parsing and no offload features enabled beyond reading the MAC address and using IOMMU-mapped DMA (12).
+- **11.1 Scope:** `card` defines what a network card driver offers. `virtio_net` drives the first virtio NIC, and `e1000e` the first Intel gigabit one if there is none (11.5), moving raw Ethernet frames with zero protocol parsing and no offload features enabled beyond reading the MAC address and using IOMMU-mapped DMA (12).
 - **11.2 Zero-copy frames:** 64 RX and 64 TX frame buffers live in memory shared with the userspace `net` service (Services 4); the NIC DMAs directly into/out of them. Virtqueues themselves stay private in kernel memory so `net` cannot redirect DMA.
 - **11.3 Untrusted ring counters:** Two slot rings connect kernel and `net`. The kernel maintains private shadow counters and slot ownership; user-written counters are validated against shadow bounds, and frame lengths are checked against valid Ethernet bounds.
 - **11.4 Threading:** One kernel thread services both RX and TX; NIC interrupts and `net` both raise its single wake event.
+- **11.5 Intel gigabit cards:** The 82574L, the 82540EM of many virtual machines, and the I219 of laptops and desktops, whose MAC is in the chipset. They differ in three places only: the chipset's one shares its PHY with the firmware and is asked for it first, the 82574L wants one more bit set, and the 82540EM cannot send messages and is looked at every 2 ms. The driver keeps the MAC address that is there at boot, leaves speed and duplex to the PHY, and uses one queue each way without offloads. *(Trade-off: checksums cost our processor time instead, which is little at the speed of a gigabit.)* The I219 has only been written after its datasheet and not run yet, as nothing emulates it.
 
 ## 12 DMA Isolation (IOMMU)
 

@@ -79,7 +79,9 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `ps2` | Keyboard and pointing device behind the PS/2 controller, feeding `input` | IBM PS/2 reference |
 | `hda` | Intel HD Audio driver feeding `audio` | HD Audio |
 | `virtio` | Common Virtio PCI transport and virtqueue mechanics | Virtio 1.2 |
+| `card` | What a network card driver offers | |
 | `virtio_net` | Virtio network card driver | Virtio 1.2 |
+| `e1000e` | Intel gigabit network cards | 82574 and I217 datasheets |
 | `virtio_console` | Virtio console channel to the host | Virtio 1.2 |
 | `virtio_gpu` | Virtio 2D display and cursor driver | Virtio 1.2 |
 | `display` | Framebuffer console for panics, screen handover, and clock | |

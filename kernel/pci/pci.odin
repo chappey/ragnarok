@@ -135,7 +135,6 @@ message_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 
 // NVMe over PCIe 1.4, 3.8.3 (the registers). It does not show where the data goes without 64 bit
 // addresses: that is in the PCI Local Bus Specification, which is not public.
-@(private)
 msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	capability, ok := capability_find(dev, 0x05)
 	if !ok {
