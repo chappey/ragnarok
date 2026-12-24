@@ -6,7 +6,8 @@ import "kernel:dsa"
 /*
 The embedded controller of a laptop, which knows about its batteries. Which byte of it says what is up to the
 methods _BIF and _BST, in AML that we cannot run, so batteries_read knows the layout of one family only.
-Nothing here writes to its memory, and without a controller no port is touched.
+The only byte of its memory that is written is the one that chooses what it shows of a battery, and without a
+controller no port is touched.
 https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html
 */
 
@@ -21,6 +22,8 @@ EC_OUTPUT_FULL :: u8(1 << 0) // a byte for us
 EC_INPUT_FULL  :: u8(1 << 1) // it has not read ours yet
 @(private)
 EC_READ        :: u8(0x80)
+@(private)
+EC_WRITE       :: u8(0x81)
 @(private)
 EC_US          :: 50_000 // our choice: it answers within about a millisecond
 
@@ -88,6 +91,18 @@ ec_read :: proc "contextless" (address: u8) -> (value: u8, ok: bool) {
 	return arch.inb(g_ec_data), true
 }
 
+// https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html#write-embedded-controller-wr-ec-0x81
+@(private)
+ec_write :: proc "contextless" (address, value: u8) -> bool {
+	ec_wait(EC_INPUT_FULL | EC_OUTPUT_FULL, 0) or_return
+	arch.outb(g_ec_control, EC_WRITE)
+	ec_wait(EC_INPUT_FULL, 0) or_return
+	arch.outb(g_ec_data, address)
+	ec_wait(EC_INPUT_FULL, 0) or_return
+	arch.outb(g_ec_data, value)
+	return ec_wait(EC_INPUT_FULL, 0)
+}
+
 Battery :: struct {
 	is_present, is_charging, is_discharging: bool,
 }
@@ -107,4 +122,24 @@ batteries_read :: proc "contextless" () -> (batteries: [2]Battery, ok: bool) {
 		}
 	}
 	return batteries, true
+}
+
+BATTERY_MS :: 20 // our choice: some controllers need a while until they show another battery
+
+// Has the controller show one of the batteries. After BATTERY_MS battery_charge can read it.
+// https://github.com/coreboot/coreboot/blob/26.12/src/ec/lenovo/h8/acpi/ec.asl
+battery_show :: proc "contextless" (i: int) -> bool {
+	PAGE_AT :: 0x81 // the battery in the high half, and in the low one what of it: 0 is how full it is
+	return g_ec_control != 0 && g_ec_is_h8 && ec_write(PAGE_AT, u8(i << 4))
+}
+
+// Both in the same unit, which differs by battery. Not ok if they make no sense.
+battery_charge :: proc "contextless" () -> (left, full: u32, ok: bool) {
+	CHARGE_AT :: 0xA0
+	bytes: [4]u8
+	for &b, i in bytes {
+		b = ec_read(CHARGE_AT + u8(i)) or_return
+	}
+	left, full = u32(bytes[0]) | u32(bytes[1]) << 8, u32(bytes[2]) | u32(bytes[3]) << 8
+	return left, full, full != 0 && full != 0xFFFF && left <= full + full / 8 // an old one can have a little more
 }

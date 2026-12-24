@@ -25,7 +25,7 @@ telemetry_start :: proc "contextless" () -> ^ipc.Telemetry {
 	return g_telemetry
 }
 
-BATTERIES_US :: u64(10_000_000) // our choice: the controller is slow, and so is a battery
+BATTERIES_US :: u64(30_000_000) // our choice: the controller is slow, and so is a battery
 
 // What the embedded controller said last, asked every now and then
 @(private = "file")
@@ -39,6 +39,12 @@ batteries :: proc "contextless" () -> [ipc.BATTERIES_MOST]ipc.Battery_Info {
 			for b, i in there {
 				if b.is_present {
 					known[i].state = .Charging if b.is_charging else .Discharging if b.is_discharging else .Idle
+					if acpi.battery_show(i) {
+						thread.sleep_ms(acpi.BATTERY_MS)
+						if left, full, sane := acpi.battery_charge(); sane {
+							known[i].left, known[i].full = left, full
+						}
+					}
 				}
 			}
 		}
