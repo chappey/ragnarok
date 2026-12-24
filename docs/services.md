@@ -854,16 +854,18 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 48 Character Map: `userspace/programs/glyphs`
 
-- **48.1 Parts:** `blocks.odin` (the blocks, the filter, and how characters lie in lines of cells) knows nothing of a window. `cache.odin` keeps the glyphs that were drawn. `glyphs.odin` draws and takes the input.
+- **48.1 Parts:** `blocks.odin` (the blocks, the filter, and how characters lie in lines of cells) knows nothing of a window. `cache.odin` keeps the glyphs that were drawn, `state.odin` what the user keeps. `glyphs.odin` draws and takes the input.
 - **48.2 Characters:** All that `lib:font` finds a glyph for in the font that every window is given, asked once at the start for each code up to U+10FFFF. That takes a few hundredths of a second, so `lib:font` needs no way to list them. At most 8192 are kept; the system's font has 1363.
-- **48.3 Blocks:** The names and ranges of Unicode's `Blocks.txt`, for the 38 blocks that the font has anything of. Another font may have more, which then stand under "Other".
-- **48.4 Keys:** Arrows or `h j k l` move, Page Up and Page Down or `Ctrl+U` and `Ctrl+D` by half a window, `g` and `G` to the ends, `[` and `]` from block to block. `y` or Enter copies. Escape clears the filter, and without one quits as `q` does.
+- **48.3 Blocks:** The names and ranges of Unicode's `Blocks.txt`, for the 51 blocks that one of the three fonts has anything of. What is in none of them stands under "Other".
+- **48.4 Keys:** Arrows or `h j k l` move, Page Up and Page Down or `Ctrl+U` and `Ctrl+D` by half a window, `g` and `G` to the ends, `[` and `]` from block to block. `y` or Enter copies, `f` keeps the character or forgets it, `t` goes to the next font, and `Tab` into the row of kept and recent ones and back. Escape clears the filter, and without one quits as `q` does.
 - **48.5 Mouse:** A click picks a character and a second one copies it. The wheel scrolls and leaves the picked one alone.
 - **48.6 Filter:** `/` or a click on the top line. One character finds itself, and so does each one in a text that is not all ASCII, which only a paste can bring. Other text finds a code (`2500`, `U+2500`) or how it begins, and all blocks with it in their name. If a code matches as a whole, that character is picked.
-- **48.7 Preview:** Drawn straight from the outline, up to 200 pixels for one em, as a `Renderer` ends at 48. Its frame is the cell of the font with the baseline. A combining mark lies left of the pen, so it is shown on a dotted circle. What has no ink is a small square among the others. The coverage of 1024 characters at the size of the cells, the oldest of which goes first, and that of the preview are kept. So the pointer, the keys, and the wheel read no outline again, only the first look at a character does. Of several motions in a row only the last counts, and it makes a picture only if another cell is under it.
+- **48.7 Preview:** Drawn straight from the outline, up to 200 pixels for one em, as a `Renderer` ends at 48. Its frame is the cell of the font with the baseline. A combining mark lies left of the pen, so it is shown on a dotted circle. What has no ink is a small square among the others. The coverage of the characters at the size of the cells, in 8 MiB of which the oldest goes first, and that of the preview are kept: at the usual sizes a whole font fits. So the pointer, the keys, and the wheel read no outline again, only the first look at a character does. Of several motions in a row only the last counts, and it makes a picture only if another cell is under it.
 - **48.8 Copying:** Hands the character to `wm` as UTF-8 (5.9). `terminal` takes only ASCII from a paste, `edit` takes all.
 - **48.9 Layout:** The preview is beside the characters, or below them in a narrow window, and left out in a very low one. The buttons go before it does.
-- **48.10 Left out:** Names of single characters, a list of recent ones, copying several at once, and other fonts.
+- **48.10 Kept and recent:** The row above the characters has up to 32 that the user keeps and the last 16 that were copied. With the font they are in `glyphs.ini` on the first writable volume, as codes, written a second after the last change. Two windows do not undo what the other has kept. Started from a prompt it has no such file, and all of it lasts as long as the window.
+- **48.11 Fonts:** JetBrains Mono, Liberation Sans and Liberation Serif, in cells of one size. What the font on show lacks is not in the row, but stays kept.
+- **48.12 Left out:** Names of single characters, and copying several at once.
 
 ## 49 Paint: `userspace/programs/paint`
 

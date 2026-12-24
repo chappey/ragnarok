@@ -4,7 +4,7 @@ import "lib:fmt"
 
 // Which characters there are, in groups by their Unicode block, and how those lie in lines of cells. Without a window.
 
-CHARACTERS_MOST :: 8192 // our choice: six times what the system's font has. More are left out
+CHARACTERS_MOST :: 8192 // our choice: more than three times what any font of the system has. More are left out
 GROUPS_MOST     :: 2 * len(BLOCKS) + 1 // "Other" may be between any two blocks
 
 Block :: struct {
@@ -12,10 +12,10 @@ Block :: struct {
 	name:        string,
 }
 
-// Those that the system's font has anything of, in order.
+// Those that the fonts of the system have anything of, in order.
 // https://www.unicode.org/Public/UCD/latest/ucd/Blocks.txt
 @(rodata)
-BLOCKS := [38]Block {
+BLOCKS := [?]Block {
 	{0x0000, 0x007F, "Basic Latin"},
 	{0x0080, 0x00FF, "Latin-1 Supplement"},
 	{0x0100, 0x017F, "Latin Extended-A"},
@@ -25,11 +25,18 @@ BLOCKS := [38]Block {
 	{0x0300, 0x036F, "Combining Diacritical Marks"},
 	{0x0370, 0x03FF, "Greek and Coptic"},
 	{0x0400, 0x04FF, "Cyrillic"},
+	{0x0500, 0x052F, "Cyrillic Supplement"},
+	{0x0590, 0x05FF, "Hebrew"},
 	{0x0A80, 0x0AFF, "Gujarati"},
+	{0x1D00, 0x1D7F, "Phonetic Extensions"},
+	{0x1D80, 0x1DBF, "Phonetic Extensions Supplement"},
+	{0x1DC0, 0x1DFF, "Combining Diacritical Marks Supplement"},
 	{0x1E00, 0x1EFF, "Latin Extended Additional"},
+	{0x1F00, 0x1FFF, "Greek Extended"},
 	{0x2000, 0x206F, "General Punctuation"},
 	{0x2070, 0x209F, "Superscripts and Subscripts"},
 	{0x20A0, 0x20CF, "Currency Symbols"},
+	{0x20D0, 0x20FF, "Combining Diacritical Marks for Symbols"},
 	{0x2100, 0x214F, "Letterlike Symbols"},
 	{0x2150, 0x218F, "Number Forms"},
 	{0x2190, 0x21FF, "Arrows"},
@@ -47,7 +54,13 @@ BLOCKS := [38]Block {
 	{0x2980, 0x29FF, "Miscellaneous Mathematical Symbols-B"},
 	{0x2A00, 0x2AFF, "Supplemental Mathematical Operators"},
 	{0x2B00, 0x2BFF, "Miscellaneous Symbols and Arrows"},
+	{0x2C60, 0x2C7F, "Latin Extended-C"},
+	{0x2E00, 0x2E7F, "Supplemental Punctuation"},
+	{0xA700, 0xA71F, "Modifier Tone Letters"},
+	{0xA720, 0xA7FF, "Latin Extended-D"},
 	{0xE000, 0xF8FF, "Private Use Area"},
+	{0xFB00, 0xFB4F, "Alphabetic Presentation Forms"},
+	{0xFE20, 0xFE2F, "Combining Half Marks"},
 	{0xFE50, 0xFE6F, "Small Form Variants"},
 	{0xFE70, 0xFEFF, "Arabic Presentation Forms-B"},
 	{0xFF00, 0xFFEF, "Halfwidth and Fullwidth Forms"},
@@ -155,8 +168,14 @@ code_text :: proc "contextless" (buffer: ^[6]u8, character: rune) -> string {
 	return string(buffer[:count])
 }
 
-// Where a character is in the set, or -1. Binary search
+// Where a character is in the set, or -1
 set_find :: proc "contextless" (s: ^Set, character: rune) -> int {
+	at := set_near(s, character)
+	return at if at < s.count && s.characters[at] == character else -1
+}
+
+// Where the first character is that is not before this one. Binary search
+set_near :: proc "contextless" (s: ^Set, character: rune) -> int {
 	low, high := 0, s.count
 	for low < high {
 		middle := (low + high) / 2
@@ -166,7 +185,7 @@ set_find :: proc "contextless" (s: ^Set, character: rune) -> int {
 			high = middle
 		}
 	}
-	return low if low < s.count && s.characters[low] == character else -1
+	return low
 }
 
 group_of :: proc "contextless" (s: ^Set, index: int) -> int {

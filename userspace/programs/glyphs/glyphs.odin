@@ -1,9 +1,11 @@
 /*
-All characters that the system's font has, to look at and to copy. Services 48
+All characters that a font of the system has, to look at and to copy. Services 48
 
   glyphs.odin  the window, the keys and the mouse
+  strip.odin   the row with the fonts, and the characters that are kept
   blocks.odin  the characters, their blocks and the filter
-  cache.odin   the glyphs that were drawn
+  cache.odin   the font, and the glyphs that were drawn
+  state.odin   the file with what is kept
 */
 package glyphs
 
@@ -26,15 +28,16 @@ GLYPH_BYTES   :: 512 * 1024 // of coverage: more than three times as wide and hi
 MARKED        :: '\u25CC' // a dotted circle, which a combining mark is shown on
 
 g_ui: ui.Context
-g_glyphs: font.Renderer // those in the cells
+g_glyphs: font.Renderer // the usual font at the size of the cells, which are the same for all fonts
 g_coverage: [GLYPH_BYTES]u8 // of one glyph before it is cut to its cell
 
-g_all: Set // what the font has
+g_all: Set // what g_font has
 g_set: Set // what the filter leaves of it
 g_picked: int // index in g_set
 g_filter: ui.Field
 g_typing: bool // keys go to the filter
 g_copied: bool // the picked one, just now
+g_message: string // why something could not be done, until the next key or click
 
 // As of the last picture
 g_cells: draw.Rect
@@ -47,17 +50,16 @@ g_hover := -1
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.g_closes = .Later
 	app.open(start, "glyphs")
 	if !font.text_open(&g_glyphs, ipc.font_map(), ipc.window_text_size()) {
 		ipc.exit("There is no font")
 	}
 	g_columns = 1
-	for character in rune(0) ..= 0x10FFFF {
-		if font.glyph_find(&g_glyphs.font, character) != 0 {
-			set_add(&g_all, character)
-		}
+	state_begin()
+	if !face_take(g_state.face) && !face_take(.Mono) {
+		ipc.exit("There is no font")
 	}
-	filter_apply()
 	for is_blank(picked()) && g_picked + 1 < g_set.count { // the first one to see something of
 		g_picked += 1
 	}
@@ -76,7 +78,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			#partial switch event.kind {
 			case .Button:
 				if event.code == 1 && event.down {
-					g_copied = false
+					g_copied, g_message = false, ""
 					cell_press({int(event.x), int(event.y)})
 				}
 				window_draw()
@@ -91,10 +93,57 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		stale |= motion_take(&moved)
+		if app.g_closes == .Wished {
+			quit()
+		}
+		if !state_look() {
+			g_message, stale = STATE_FILE + " cannot be written", true
+		}
 		if stale || idle { // waking for nothing may mean a new size
 			window_draw()
 		}
-		app.wait()
+		app.wait(state_due())
+	}
+}
+
+quit :: proc "contextless" () -> ! {
+	state_look(now = true)
+	ipc.exit()
+}
+
+// Shows the characters of another font. False if it is not there.
+face_take :: proc "contextless" (face: Face) -> bool {
+	was := picked()
+	face_open(face) or_return
+	g_all.count, g_all.group_count = 0, 0
+	for character in rune(0) ..= 0x10FFFF {
+		if font.glyph_find(&g_font, character) != 0 {
+			set_add(&g_all, character)
+		}
+	}
+	filter_apply()
+	pick(set_near(&g_set, was))
+	return true
+}
+
+face_choose :: proc "contextless" (face: Face) {
+	if face == g_face {
+		return
+	}
+	if face_take(face) {
+		state_change({kind = .Face, face = face})
+	} else {
+		g_message = "That font is not there"
+	}
+}
+
+// Picks a character of the font wherever it is, even if that ends the filter.
+character_show :: proc "contextless" (character: rune) {
+	if set_find(&g_set, character) < 0 {
+		filter_clear()
+	}
+	if at := set_find(&g_set, character); at >= 0 {
+		pick(at)
 	}
 }
 
@@ -160,12 +209,16 @@ copy_picked :: proc "contextless" () {
 		bytes, count := fmt.utf8_put(picked())
 		ipc.clip_copy(bytes[:count])
 		g_copied = true
+		state_change({kind = .Copied, character = picked()})
 	}
 }
 
 key_take :: proc "contextless" (key: keys.Key) {
-	g_copied = false
+	g_copied, g_message = false, ""
 	half := max(g_rows / 2, 1)
+	if g_strip.has_keys && strip_key(key) {
+		return
+	}
 	switch key {
 	case keys.LEFT:      pick(g_picked - 1)
 	case keys.RIGHT:     pick(g_picked + 1)
@@ -177,7 +230,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case keys.END:       pick(g_set.count - 1)
 	case keys.ESCAPE:
 		if !g_typing && g_filter.count == 0 {
-			ipc.exit()
+			quit()
 		}
 		filter_clear()
 	case keys.ENTER:
@@ -206,7 +259,10 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case ']':                block_move(1)
 		case 'y':                copy_picked()
 		case '/':                g_typing = true
-		case 'q':                ipc.exit()
+		case 'f':                keep_toggle()
+		case 't':                face_choose(Face((int(g_face) + 1) % len(Face)))
+		case keys.TAB:           strip_enter()
+		case 'q':                quit()
 		}
 	}
 }
@@ -249,7 +305,7 @@ cell_press :: proc "contextless" (at: [2]int) {
 	if index == g_picked {
 		copy_picked()
 	}
-	g_picked = index
+	g_picked, g_strip.has_keys = index, false
 }
 
 // -- The picture --
@@ -274,13 +330,19 @@ view_draw :: proc "contextless" () -> (again: bool) {
 
 	glyphs_resize(c.text.size)
 	cell := g_glyphs.height + theme.GAP_OUT
+	if g_strip.on_show = area.h >= (LINES_LEAST + 1) * cell + theme.GAP_OUT; g_strip.on_show {
+		again |= strip_draw(draw.split_top(&area, cell), cell)
+		draw.split_top(&area, theme.GAP_OUT)
+	} else {
+		g_strip.has_keys = false
+	}
 	side := ui.columns(c, SIDE_COLUMNS) + 2 * theme.PADDING
 	strip := STRIP_LINES * line + 2 * theme.PADDING
 	if area.w >= side + theme.GAP_OUT + CELLS_LEAST * cell && area.h >= strip + g_glyphs.height {
 		again |= side_draw(draw.split_right(&area, side))
 		draw.split_right(&area, theme.GAP_OUT)
 	} else if area.h >= strip + theme.GAP_OUT + LINES_LEAST * cell {
-		again |= strip_draw(draw.split_bottom(&area, strip))
+		again |= low_draw(draw.split_bottom(&area, strip))
 		draw.split_bottom(&area, theme.GAP_OUT)
 	}
 	cells_draw(area, cell)
@@ -328,12 +390,17 @@ filter_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 	}
 	if !g_typing && ui.clicked(c, click) {
 		g_typing, again = true, true
+		g_strip.has_keys = false
 	}
 	return
 }
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	c := &g_ui
+	if g_message != "" {
+		ui.label(c, r, g_message, theme.ERR)
+		return
+	}
 	if g_copied {
 		text: ui.Phrase
 		ui.phrase_add(&text, "Copied U+")
@@ -347,11 +414,14 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 		return
 	}
 	hints := [?]string {
-		"h j k l move  [ ] block  / filter  y or Enter copy  q quit",
-		"h j k l move  [ ] block  / filter  y copy  q quit",
+		"h j k l move  [ ] block  / filter  y copy  f keep  Tab kept  t font  q quit",
+		"[ ] block  / filter  y copy  f keep  Tab kept  t font  q quit",
 		"[ ] block  / filter  y copy  q quit",
 		"/ filter  y copy  q quit",
 		"y copy  q quit",
+	}
+	if g_strip.has_keys {
+		hints = {"h l move  y or Enter copy  f keep or not  Tab back", "h l move  y copy  f keep  Tab back", "y copy  Tab back", "Tab back", ""}
 	}
 	if g_typing {
 		hints = {"Such as 2500, box or a paste  Enter keep  Escape clear", "Enter keep  Escape clear", "Escape clear", "", ""}
@@ -401,15 +471,21 @@ side_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 		draw.split_left(&row, theme.GAP_OUT)
 	}
 	draw.split_top(&area, theme.GAP_OUT)
-	if side_button(draw.split_top(&area, button), "Copy (y)") {
+	row = draw.split_top(&area, button)
+	if side_button(draw.split_left(&row, half), "Copy (y)") {
 		copy_picked()
+		again = true
+	}
+	draw.split_left(&row, theme.GAP_OUT)
+	if side_button(draw.split_left(&row, half), "Forget (f)" if list_find(&g_state.kept, picked()) >= 0 else "Keep (f)") {
+		keep_toggle()
 		again = true
 	}
 	return
 }
 
 // The same in few lines, below the others
-strip_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
+low_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 	c := &g_ui
 	area := ui.panel(c, r)
 	if g_set.count == 0 {
@@ -473,18 +549,22 @@ name_draw :: proc "contextless" (r: draw.Rect) {
 
 // The character as large as there is room, in its cell and on its baseline
 preview_draw :: proc "contextless" (r: draw.Rect) {
-	to, f := draw.clipped(g_ui.surface, r), &g_glyphs.font
+	to, f := draw.clipped(g_ui.surface, r), &g_font
 	size := i32(min(r.h * 5 / 8, r.w * 4 / 5, PREVIEW_MOST))
 	if size < g_glyphs.size {
 		return
 	}
 	m := font.metrics(f, size)
 	ascent, height := int(m.ascent) / 64, int(m.ascent + m.descent) / 64
-	width := int(font.advance(f, font.glyph_find(f, 'M'), size)) / 64
+	marks := is_mark(picked()) && set_find(&g_all, MARKED) >= 0
+	width := int(font.advance(f, font.glyph_find(f, MARKED if marks else picked()), size)) / 64
+	if width == 0 {
+		width = int(font.advance(f, font.glyph_find(f, 'M'), size)) / 64
+	}
 	x, y := r.x + (r.w - width) / 2, r.y + (r.h - height) / 2
 	draw.stroke(to, {x, y, width, height}, 1, theme.BORDER)
 	draw.fill(to, {x, y + ascent, width, 1}, theme.BORDER)
-	if is_mark(picked()) {
+	if marks {
 		preview_glyph(to, x, y + ascent, size, MARKED, theme.MUTED, theme.BG)
 		x += width
 	}
@@ -493,13 +573,12 @@ preview_draw :: proc "contextless" (r: draw.Rect) {
 
 // True for what is drawn over the character before it, and so lies left of the pen.
 is_mark :: proc "contextless" (character: rune) -> bool {
-	f := &g_glyphs.font
-	return font.advance(f, font.glyph_find(f, character), PREVIEW_MOST) == 0 && !is_blank(character)
+	return font.advance(&g_font, font.glyph_find(&g_font, character), PREVIEW_MOST) == 0 && !is_blank(character)
 }
+
 // True for spaces and all else that leaves no ink.
 is_blank :: proc "contextless" (character: rune) -> bool {
-	f := &g_glyphs.font
-	data, ok := font.glyph_data(f, u32(font.glyph_find(f, character)))
+	data, ok := font.glyph_data(&g_font, u32(font.glyph_find(&g_font, character)))
 	return !ok || len(data) == 0
 }
 
@@ -572,18 +651,5 @@ cell_draw :: proc "contextless" (r: draw.Rect, index: int) {
 		ground = theme.SELECTED if index == g_picked else theme.HOVER
 		draw.rounded_rect(to, draw.inset(r, 1), theme.GAP_IN, ground)
 	}
-	slot := slot_get(g_set.characters[index], g_cell.y)
-	if slot.look == .Blank {
-		side := g_glyphs.width / 2
-		draw.stroke(to, {r.x + (r.w - side) / 2, r.y + (r.h - side) / 2, side, side}, 1, theme.MUTED)
-		return
-	}
-	to = draw.clipped(to, r)
-	x, y := r.x + (r.w - g_glyphs.width) / 2, r.y + (r.h - g_glyphs.height) / 2
-	if slot.look == .Mark {
-		slot_draw(to, x, y, slot_get(MARKED, g_cell.y), theme.MUTED, ground)
-		slot = slot_get(g_set.characters[index], g_cell.y)
-		x += g_glyphs.width
-	}
-	slot_draw(to, x, y, slot, theme.FG_HI if index == g_picked else theme.FG, ground)
+	glyph_put(to, r, g_set.characters[index], theme.FG_HI if index == g_picked else theme.FG, theme.MUTED, ground)
 }

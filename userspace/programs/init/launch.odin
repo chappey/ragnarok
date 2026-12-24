@@ -205,7 +205,7 @@ App :: struct {
 	screen:  bool, // no window: it gets a picture of the screen
 	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
 	browses: bool, // it gets the network, and what it keeps of the web
-	recalls: bool, // it gets the file that says where each document was left
+	state:   string, // one file of its own that it can write, at the top of that volume
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
@@ -229,12 +229,12 @@ APPS := [ipc.App]App {
 	.Calc       = {name = "calc", kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
 	.Clock      = {name = "clock", kind = .Program, cells = {64, 26}, grants = {.Audio}},
 	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
-	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}},
+	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
 	.Maps       = {name = "maps", kind = .Program, keeps = "maps"},
 	.Storage    = {name = "storage", kind = .Program, folders = true},
 	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
-	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents", recalls = true},
+	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents", state = READ_STATE_FILE},
 	.Browse     = {name = "browse", kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
 	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 	.Guide      = {name = "guide", kind = .Program, corner = true},
@@ -298,8 +298,8 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.keeps != "" {
 		keeping_connect(number, app.keeps) or_return
 	}
-	if app.recalls {
-		first_link(number, READ_STATE_FILE, writable = true) or_return
+	if app.state != "" {
+		first_link(number, app.state, writable = true) or_return
 	}
 	if app.records {
 		recorder_connect(number, app.keeps) or_return
