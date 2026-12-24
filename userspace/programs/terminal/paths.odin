@@ -44,7 +44,7 @@ files_of :: proc "contextless" (p: ^Path) -> (f: ^ipc.Files, below: string) {
 			}
 		}
 	}
-	if g_result_put == nil {
+	if !g_headless {
 		error_write("No volume with that number, or none that can be read\n")
 	} else {
 		volume: [16]u8

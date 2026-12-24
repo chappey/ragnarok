@@ -2,6 +2,7 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
+import "lib:shell"
 import "lib:tool"
 
 /*
@@ -13,6 +14,8 @@ file of the pipe, and what a person would be told as the second. Services 9.13
 NOTE_BYTES :: 4096 // our choice: more is not worth reading
 
 g_result, g_input: ipc.Pipe_End // to and from whoever started it
+g_headless: bool
+g_words: [WORDS_MOST]string
 g_input_given: bool // it has something for the first tool
 g_folder_missing: bool // no folder was given, so none is the current one
 g_result_full: bool // nobody wants more
@@ -27,13 +30,18 @@ headless_run :: proc "contextless" () -> ! {
 	}
 	g_result, g_input = g_feed, g_drain // the messages of the line's own programs come later
 	g_feed, g_drain = {}, {}
-	g_result_put, g_out = result_put, result_put
+	g_result_put, g_out, g_headless = result_put, result_put, true
 	headless_folder()
 	ipc.pipe_file(&g_result, "")
 
 	stages: [ipc.STAGES_MOST][]string
-	if count, into, ok := words_read(&stages); ok && line_allowed(stages[:count]) {
-		line_run(stages[:count], into)
+	if count, into, ok := words_read(&stages); ok {
+		l := shell.Line{stages = stages[:count], output = into}
+		scripts_open()
+		if shell.do_line(&g_shell, &l) {
+			g_code = g_shell.status
+		}
+		g_failed ||= g_shell.over
 	}
 	result_flush()
 	ipc.pipe_end(&g_result)
@@ -79,7 +87,7 @@ words_read :: proc "contextless" (stages: ^[ipc.STAGES_MOST][]string) -> (count:
 			}
 		case mark == '=':
 			if words == len(g_words) {
-				return 0, "", error_write("More than 32 words\n")
+				return 0, "", error_write("More than 128 words\n")
 			}
 			g_words[words] = arg[1:]
 			words += 1

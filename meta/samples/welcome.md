@@ -14,6 +14,7 @@ calls*, and one way for programs to talk to each other.
 | `samples.zip`          | `files`     |
 | `before.txt`           | `compare`   |
 | `mandel.wasm`          | `wasm`      |
+| `pictures.rk`          | `shell`     |
 
 ## Lists
 

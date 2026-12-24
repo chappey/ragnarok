@@ -2,17 +2,17 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:line"
+import "lib:shell"
 import "lib:sys"
 import "lib:tool"
 
 /*
-A typed line: a command or program, more programs behind |, and a file behind >. This feeds the first
-program with files or with what a command prints, takes what comes out of the last, and trusts
+A line of lib:shell: a command or program, more programs behind |, and files behind < and >. This feeds the
+first program with files or with what a command prints, takes what comes out of the last, and trusts
 neither. Services 7
 */
 
-WORDS_MOST :: 32 // our choice
+WORDS_MOST :: 128 // our choice
 FEED_BYTES :: 16 * 1024 // our choice: input that is worth waking a program for
 
 Stage :: struct {
@@ -32,24 +32,32 @@ g_fed, g_told: u64 // bytes put into its pipe, and how many of them it knows of
 g_names: bool // there may be several files
 
 g_save: Path
-g_words: [WORDS_MOST]string
+g_given: ^shell.Line // it has something for the first program: text, or a file behind <
+g_errors_out: bool // what goes wrong is told where the output goes
 g_paths: [WORDS_MOST]string // of the first tool
 
 OF_APP :: " opens a window, so it cannot be a part of a line with | or >\n"
 
-execute :: proc "contextless" (typed: string) {
-	g_failed, g_cancelled = false, false
-	stages: [ipc.STAGES_MOST][]string
-	if count, into, ok := line_split(typed, &stages); ok && count > 0 {
-		line_run(stages[:count], into)
+line_run :: proc "contextless" (l: ^shell.Line) {
+	g_failed, g_code, g_errors_out = false, 0, l.errors
+	into := l.output
+	g_given = l if l.has_text || l.input != "" else nil
+	defer g_given, g_errors_out = nil, false
+	count := len(l.stages)
+	if count > ipc.STAGES_MOST {
+		error_write("More than 4 parts\n")
+		return
 	}
-}
-
-line_run :: proc "contextless" (stages: [][]string, into: string) {
-	count := len(stages)
-	name, args := stages[0][0], stages[0][1:]
+	for words in l.stages {
+		if len(words) > WORDS_MOST {
+			error_write("More than 128 words\n")
+			return
+		}
+	}
+	name := l.stages[0][0] if count > 0 else ""
+	args := l.stages[0][1:] if count > 0 else nil
 	if app := tool.app_find(name); app != nil {
-		if count > 1 || into != "" {
+		if count > 1 || into != "" || g_given != nil {
 			error_write(name, OF_APP)
 		} else if args_check(app, args) {
 			app_start(app, args)
@@ -58,18 +66,26 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 	}
 	id, known := tool.tool_find(name)
 	command := g_runners[id] if known else nil
-	if command != nil && !args_check(&tool.tools[id], args) {
+	reads := known && id == .Cat && len(args) == 0 && g_given != nil // the one command that can
+	if command != nil && !reads && !args_check(&tool.tools[id], args) {
 		return
 	}
-	programs := stages[1 if command != nil else 0:count]
+	if command != nil && !reads && g_given != nil {
+		error_write(name, " takes nothing from a | or <\n")
+		return
+	}
+	programs := l.stages[1 if command != nil else 0:]
 	if len(programs) > 0 && !stages_prepare(programs, command == nil) {
 		return
 	}
-	if into != "" && (!path_find(&g_save, into) || !check_status(save_begin(&g_save), into)) {
+	if into != "" && (!path_find(&g_save, into) || !save_open(into, l.append)) {
 		return
 	}
-	if len(programs) == 0 || stages_begin() {
-		if command == nil && len(programs) == 1 && into == "" && lent_allowed(id, known) {
+	if count == 0 {
+		out := save_put if into != "" else g_result_put != nil ? g_result_put : show_text
+		out(transmute([]u8)l.text)
+	} else if len(programs) == 0 || stages_begin() {
+		if command == nil && len(programs) == 1 && into == "" && g_given == nil && lent_allowed(id, known) {
 			lent_feed(name, tool.tools[id].colors)
 		} else if command == nil {
 			files_feed()
@@ -96,70 +112,32 @@ line_run :: proc "contextless" (stages: [][]string, into: string) {
 		show_puts("^C\n")
 	}
 	if into != "" {
-		save_finish(into)
+		save_finish(into, l.quiet)
 	}
 }
 
-// Takes a line apart into words, without the quotes around some of them, and those into stages.
-line_split :: proc "contextless" (typed: string, stages: ^[ipc.STAGES_MOST][]string) -> (count: int, into: string, ok: bool) {
-	@(static) bytes: [line.BYTES_MOST]u8
-	used, start, words, first := 0, 0, 0, 0
-	quote := u8(0)
-	within, saves := false, false
-	for i in 0 ..= len(typed) {
-		c := typed[i] if i < len(typed) else 0
-		if quote != 0 && c != 0 {
-			if c == quote {
-				quote = 0
-				continue
-			}
-		} else if c == '"' || c == '\'' {
-			quote, within = c, true
-			continue
-		} else if c == ' ' || c == '|' || c == '>' || c == 0 {
-			if within {
-				if words == len(g_words) {
-					return 0, "", error_write("More than 32 words\n")
-				}
-				g_words[words] = string(bytes[start:used])
-				words += 1
-				start, within = used, false
-			}
-			if c == ' ' {
-				continue
-			}
-			if saves {
-				if c != 0 || words != first + 1 || g_words[first] == "" {
-					return 0, "", error_write("Behind > goes one path, and nothing else\n")
-				}
-				into = g_words[first]
-				break
-			}
-			if words == first {
-				return 0, "", c == 0 && count == 0 || error_write("Something is missing next to ", "|" if c != '>' else ">", "\n")
-			}
-			if count == len(stages) {
-				return 0, "", error_write("More than 4 parts\n")
-			}
-			stages[count] = g_words[first:words]
-			count += 1
-			first = words
-			saves = c == '>'
-			if c == 0 {
-				break
-			}
-			continue
+// Begins to save a line, behind what is in the file with `behind`.
+save_open :: proc "contextless" (into: string, behind: bool) -> bool {
+	@(static) old: Walk
+	if behind {
+		c := path_open(&g_save, allow_missing = true) or_return
+		if c.error == .None && c.is_directory {
+			return error_write("A folder: ", into, "\n")
 		}
-		bytes[used] = c
-		used += 1
-		within = true
+		old.path, old.size = g_save, c.size if c.error == .None else 0
 	}
-	if quote != 0 {
-		return 0, "", error_write("A quote is not closed\n")
+	check_status(save_begin(&g_save), into) or_return
+	for offset := u64(0); behind && offset < old.size && !line_over(); {
+		data := file_chunk(&old, offset) or_break // which has told why
+		offset += u64(len(data))
+		save_put(data)
 	}
-	return count, into, true
+	if g_failed || g_cancelled { // rather that than half of what was there
+		save_end(false)
+		return false
+	}
+	return true
 }
-
 // Writes the request to init. What the first tool reads stays here, in g_walk: a tool gets no path.
 stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -> bool {
 	g_stage_count, g_code = 0, 0
@@ -196,7 +174,6 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 	}
 	return true
 }
-#assert(line.BYTES_MOST + WORDS_MOST + 8 * ipc.STAGES_MOST <= ipc.ARGS_BYTES_MOST)
 
 // Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
 // hear of those that it is fed.
@@ -254,7 +231,7 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		run_path("", next.type, read_only = next.type == .Folder) or_return // the current one
 	}
 	// Whoever is fed nothing by name can still read the pipe, if there is one.
-	waits := !entry.talks && paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given
+	waits := !entry.talks && paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given && g_given == nil
 	if !known || len(verb.verbs) > 0 || reader.operands < tool.args_least(verb) || waits {
 		buffer: [128]u8
 		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", tool.usage(verb, buffer[:]), "\n")
@@ -299,9 +276,10 @@ stage_ended :: proc "contextless" (m: ^ipc.Message) {
 		g_code = m.code
 	}
 	if m.text_count > 0 && !g_cancelled && !g_stopping {
-		show_puts(stage.words[0], ": ")
-		show_text(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
-		show_puts("\n")
+		told_put(transmute([]u8)stage.words[0])
+		told_put({':', ' '})
+		told_put(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
+		told_put({'\n'})
 	}
 	g_failed |= bool(m.failed)
 }
@@ -352,7 +330,18 @@ line_over :: proc "contextless" () -> bool {
 
 // Feeds the files of g_walk.
 files_feed :: proc "contextless" () {
-	if len(g_walk.words) == 0 && g_input_given {
+	@(static) input: [1]string
+	if len(g_walk.words) == 0 && g_given != nil {
+		if g_given.has_text {
+			if file_begin("") {
+				feed(transmute([]u8)g_given.text)
+				file_end()
+			}
+			return
+		}
+		input[0] = g_given.input
+		g_walk.words = input[:]
+	} else if len(g_walk.words) == 0 && g_input_given {
 		input_feed()
 		return
 	}

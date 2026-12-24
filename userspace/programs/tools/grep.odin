@@ -13,14 +13,17 @@ pattern_read :: proc "contextless" (p: ^pattern.Pattern, text: string, any_case 
 grep :: proc "contextless" () {
 	@(static) p: pattern.Pattern
 	pattern_read(&p, g_words[0], g_flags['i'], g_flags['F'])
+	any := false
 	for file_next() {
 		count := grep_file(&p)
+		any |= count > 0
 		if g_flags['c'] {
 			file_prefix()
 			put_number(count)
 			put("\n")
 		}
 	}
+	finish(code = 0 if any else 1) // POSIX.1-2024, XCU grep, EXIT STATUS
 }
 
 // Shows what was asked for of one file, and returns how many lines were chosen until it was left.

@@ -31,6 +31,8 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Parts     = command_parts,
 	.Reboot    = command_reboot,
 	.Halt      = command_halt,
+	.Echo      = command_echo,
+	.Shell     = nil, // lib:shell does it before it comes here
 	.Help      = command_help,
 	.Cd        = command_cd,
 	.Run       = command_run,
@@ -278,6 +280,14 @@ command_run :: proc "contextless" (args: []string) {
 		}
 	}
 	run_start()
+}
+
+command_echo :: proc "contextless" (args: []string) {
+	for arg, i in args {
+		out_puts(" " if i > 0 else "")
+		out_text(transmute([]u8)arg)
+	}
+	out_putc('\n')
 }
 
 command_exit :: proc "contextless" (_: []string) {

@@ -169,6 +169,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:theme` | Shared UI palettes and spacing constants | |
 | `lib:settings` | What the user has chosen, from `1:/settings.ini` | |
 | `lib:tool` | Static registry of all tools and apps | |
+| `lib:shell` | The language of the prompt and of scripts | |
 | `lib:line` | Line editor and command history | |
 | `lib:keys` | HID usage codes to characters/modifiers | HID Usage Tables |
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |

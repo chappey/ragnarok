@@ -1,0 +1,40 @@
+// Tells of each picture in a folder, and makes a small copy of it.
+//   shell 1:/samples/pictures.rk [folder] [width]
+folder := "1:/samples"
+width := 160
+if $# >= 1 { folder = $1 }
+if $# >= 2 { width = $2 }
+if ! -d $folder {
+	echo "No such folder: $folder"
+	return 1
+}
+
+out := "1:/pictures/small"
+for folder_needed in "1:/pictures" $out {
+	if ! -d $folder_needed { mkdir $folder_needed }
+}
+
+// The last part of a path, without its ending
+name_of :: proc(path) {
+	echo $path | sed -E "s|.*/||; s|\.[^.]*$||"
+}
+
+count := 0
+for kind in png jpg gif {
+	for file in $(find $folder -type f -name "*.$kind") {
+		name := $(name_of $file)
+		if img resize $file $width $width --fit -o "$out/$name.png" {
+			count = $count + 1
+			echo "$count. $file"
+			img info $file
+		} else {
+			echo "Left out: $file"
+		}
+	}
+}
+
+switch $count {
+case 0: echo "There are no pictures in $folder"
+case 1: echo "One picture is now in $out"
+case:   echo "$count pictures are now in $out"
+}

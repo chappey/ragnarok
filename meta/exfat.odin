@@ -24,7 +24,7 @@ samples_tree :: proc() -> []Node {
 	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/samples/bookmarks.ini")}
 	nodes[1] = {name = "samples", children = sample_files({
 		"rfc1149_avian_ip.pdf", "apollo11_agc.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
-		"before.txt", "after.txt", "mandel.odin", "mandel.wasm", "worlds.json", "example.ini",
+		"before.txt", "after.txt", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
 	})}
 	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
 	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}

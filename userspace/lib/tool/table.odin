@@ -58,6 +58,8 @@ Id :: enum u8 {
 	Reboot,
 	Halt,
 	// The terminal
+	Echo,
+	Shell,
 	Help,
 	Cd,
 	Run,
@@ -511,6 +513,16 @@ tools := [Id]Tool {
 	.Parts   = {name = "parts", about = "list partitions", grants = {.Telemetry}},
 	.Reboot  = {name = "reboot", about = "reset the machine", grants = {.Power}},
 	.Halt    = {name = "halt", about = "power off", grants = {.Power}},
+	.Echo = {
+		name  = "echo",
+		about = "print these words",
+		args  = {{"word", .Text, .Any, false}},
+	},
+	.Shell = {
+		name  = "shell",
+		about = "do the lines of a script (.rk)",
+		args  = {{"script", .Path, .One, false}, {"argument", .Text, .Any, false}},
+	},
 	.Help = {
 		name  = "help",
 		about = "list all of this, or describe one",

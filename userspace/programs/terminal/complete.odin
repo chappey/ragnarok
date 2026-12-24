@@ -13,14 +13,14 @@ ways. The registry says what can stand there: a tool, an option, a file or a fol
 NAMES_BYTES  :: 16 * 1024 // our choice: of names that are listed
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
 
-// The part of a line that is being typed, taken apart as line_split does.
+// The part of a line that is being typed, taken apart as lib:shell does.
 Typed :: struct {
-	words:  []string, // before it, since the last | if there was one
+	words:  []string, // before it, of the same command
 	word:   string, // without its quotes
 	start:  int, // where it begins in the line, with its quotes
 	quote:  u8, // is open, or 0
 	behind: bool, // | came before
-	saves:  bool, // or >
+	path:   bool, // or > or <
 }
 
 // The ways to go on.
@@ -55,7 +55,14 @@ typed_read :: proc "contextless" (text: string) -> (t: Typed) {
 	within := false
 	for i in 0 ..< len(text) {
 		c := text[i]
-		ends := t.quote == 0 && (c == ' ' || c == '|' || c == '>')
+		next := text[i + 1] if i + 1 < len(text) else 0
+		before := text[i - 1] if i > 0 else 0
+		if t.quote == 0 && c == '(' && before == '$' { // a command within a word
+			within, count = false, 0
+			t.behind, t.path = false, false
+			continue
+		}
+		ends := t.quote == 0 && (c == ' ' || c == '|' || c == '>' || c == '<' || c == ';' || (c == '&' && (next == '&' || before == '&')))
 		if !ends {
 			if !within {
 				within, t.start, from = true, i, used
@@ -73,10 +80,15 @@ typed_read :: proc "contextless" (text: string) -> (t: Typed) {
 			words[count] = string(bytes[from:used])
 			count += 1
 			within = false
+			switch words[count - 1] {
+			case "{", "!", "if", "else": count = 0 // a command follows
+			}
 		}
-		if c != ' ' {
-			count = 0
-			t.behind, t.saves = t.behind || c == '|', c == '>'
+		if c == '>' || c == '<' {
+			count, t.path = 0, true
+		} else if c != ' ' {
+			count, t.path = 0, false
+			t.behind = c == '|' && next != '|' && before != '|'
 		}
 	}
 	if !within {
@@ -88,7 +100,7 @@ typed_read :: proc "contextless" (text: string) -> (t: Typed) {
 
 // Fills g_ways, and returns how much of the word is before the part that they replace.
 ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
-	if t.saves {
+	if t.path {
 		return files_find(t.word, .Path) if len(t.words) == 0 else 0
 	}
 	if len(t.words) == 0 {
@@ -217,17 +229,24 @@ way_add :: proc "contextless" (word: string, follows: u8, parts: ..string) {
 	}
 }
 
+// The quotes that a name needs, or 0. No name has a " in it, and one with both a $ and a ' cannot be typed.
+quote_for :: proc "contextless" (name: string) -> (quote: u8) {
+	for c, i in name {
+		switch c {
+		case '$': return '\''
+		case '\'', ' ', '|', '>', '<', ';', '&', ')': quote = '"'
+		case '#', '{', '}': quote = '"' if i == 0 else quote
+		}
+	}
+	return
+}
+
 // Puts the word into the line, in quotes if it needs any.
 word_put :: proc "contextless" (t: ^Typed, before, name: string) {
 	bytes: [line.BYTES_MOST + 4]u8
-	quote := t.quote
-	for part in ([2]string{before, name}) {
-		for i in 0 ..< len(part) {
-			switch part[i] {
-			case ' ', '|', '>': quote = quote if quote != 0 else '"'
-			case '\'':          quote = '"' // which no name has in it
-			}
-		}
+	quote := max(t.quote, quote_for(before), quote_for(name)) if t.quote != '"' else '"'
+	if quote_for(name) == '\'' { // it has a $, which only means itself there
+		quote = '\''
 	}
 	count := 0
 	if quote != 0 {

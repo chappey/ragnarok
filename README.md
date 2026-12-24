@@ -62,6 +62,8 @@ browse https://news.ycombinator.com
 http -i -d "name=value" https://example.com/form
 ssh user@host
 wasm 1:/samples/mandel.wasm
+shell 1:/samples/pictures.rk
+for f in $(find 1:/samples -name "*.pdf") { pdf info $f }
 wasm --watch notes.md --dir 1:/ make-pdf.wasm notes.md notes.pdf
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```

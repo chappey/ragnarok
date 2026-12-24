@@ -193,7 +193,7 @@ show_glyph :: proc "contextless" (c: rune) {
 show_text :: proc "contextless" (text: []u8) {
 	@(static) partial: rune
 	@(static) more: int
-	if g_result_put != nil { // whoever reads the notes sees to that
+	if g_headless { // whoever reads the notes sees to that
 		for c in text {
 			note_put(c)
 		}
@@ -268,6 +268,7 @@ screen_draw :: proc "contextless" () {
 		lent_draw()
 	} else {
 		g_above, _ = lines_draw(g_grid.rows, g_above)
+		find_draw()
 	}
 	top, bottom := font.grid_show(&g_grid, target)
 	if new {
@@ -296,11 +297,17 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 	row := min(rows + least_above - count, 0)
 
 	from, to := selection()
+	found := 0 // characters left of something that was looked for
+	is_shown := false // and it is the one to look at
 	for ; number < g_line_count && row < rows; number += 1 {
 		start := g_lines[number % LINES]
 		end := g_lines[(number + 1) % LINES] if number + 1 < g_line_count else g_end + 1
 		for at in start ..< end {
 			y, x := row + int(at - start) / g_grid.columns, int(at - start) % g_grid.columns
+			found -= 1
+			if find_fits(at) && (found <= 0 || at == g_find.at) {
+				found, is_shown = g_find.count, at == g_find.at
+			}
 			if y < 0 || y >= rows || (x == 0 && at + 1 == end && at != start && number + 1 < g_line_count) {
 				continue
 			}
@@ -312,8 +319,15 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 				cell.character = glyph.character if glyph.character != '\n' else ' '
 				cell.color = ink_color(glyph.ink)
 			}
+			if at >= g_link_from && at < g_link_to {
+				cell.cursor, cell.color = .Underline, theme.ACCENT
+			}
 			if g_selected && at >= from && at <= to {
 				cell.ground = theme.SELECTED
+			}
+			if found > 0 {
+				cell.ground = theme.ACCENT if is_shown else theme.SELECTED
+				cell.color = theme.ON_ACCENT if is_shown else theme.FG_HI
 			}
 			if at == g_at && number + 1 == g_line_count && !g_busy {
 				cell.cursor, cell.color = .Block, theme.FG_HI
@@ -335,12 +349,13 @@ screen_drag :: proc "contextless" (event: ipc.Event, down: bool) {
 	}
 	was := g_dragging
 	g_dragging = down
+	x := clamp((int(event.x) - g_grid.padding) / g_grid.width, 0, g_grid.columns - 1)
+	y := clamp((int(event.y) - g_grid.padding) / g_grid.height, 0, g_grid.rows - 1)
+	link_look(g_places[y * g_grid.columns + x] if event.kind != .Blur else g_end)
 	if !was && !down {
 		return
 	}
 	if event.kind != .Blur {
-		x := clamp((int(event.x) - g_grid.padding) / g_grid.width, 0, g_grid.columns - 1)
-		y := clamp((int(event.y) - g_grid.padding) / g_grid.height, 0, g_grid.rows - 1)
 		at := g_places[y * g_grid.columns + x]
 		for left := x; left > 0 && at == g_end; left -= 1 { // behind the end of a line
 			at = g_places[y * g_grid.columns + left - 1]
@@ -355,6 +370,8 @@ screen_drag :: proc "contextless" (event: ipc.Event, down: bool) {
 	}
 	if was && !down && g_selected {
 		selection_copy()
+	} else if was && !down && event.kind == .Button {
+		link_open(g_places[y * g_grid.columns + x])
 	}
 }
 

@@ -69,9 +69,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		result := line_read()
 		out_color(.Plain)
 		out_puts("\n" if result == .Done else "^C\n")
+		if result == .Cancelled {
+			g_pending_count = 0
+		}
 		if result == .Done {
 			g_busy = true
-			execute(line.text(&g_line))
+			typed_run(line.text(&g_line))
 			g_busy = false
 		}
 	}
@@ -79,6 +82,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 
 // Where we are, such as "1:/notes> ". The end of a deep path is enough, so that there is room to type.
 prompt :: proc "contextless" () {
+	if g_pending_count > 0 {
+		out_color(.Mark)
+		out_puts("... ")
+		out_color(.Typed)
+		return
+	}
 	room := max((g_grid.columns if ipc.g_window != nil else 80) / 2 - len("0:/../> "), 8)
 	path := path_text(&g_folder)
 	cut := path_shorten(path, room)
@@ -171,6 +180,10 @@ key_add :: proc "contextless" (key: keys.Key) {
 		screen_scroll(1 - g_grid.rows)
 		return
 	}
+	if g_find.on && key != 0 && !g_lent.on {
+		find_key(key)
+		return
+	}
 	if key != 0 && g_above > 0 {
 		screen_scroll(-g_above) // back to where typing shows
 	}
@@ -236,7 +249,12 @@ message :: proc "contextless" (m: ^ipc.Message) {
 handle :: proc "contextless" (event: ipc.Event) {
 	#partial switch event.kind {
 	case .Key:
-		key_add(keys.take(&g_typing, event.code, event.down, ipc.now_us()))
+		key := keys.take(&g_typing, event.code, event.down, ipc.now_us())
+		if key == keys.CONTROL | 'f' && g_typing.modifiers & keys.SHIFT_BITS != 0 {
+			find_open()
+			return
+		}
+		key_add(key)
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)
@@ -272,12 +290,8 @@ handle :: proc "contextless" (event: ipc.Event) {
 // Only the path of what was dropped is wanted here, and a space behind it. In quotes if it needs any.
 path_drop :: proc "contextless" (m: ^ipc.Message) {
 	name := string(m.text[:min(m.text_count, ipc.PATH_BYTES_MOST)])
-	quote := ""
-	for c in name {
-		if c == ' ' || c == '|' || c == '>' || c == '\'' {
-			quote = "\"" // which no name has in it
-		}
-	}
+	mark := [1]u8{quote_for(name)}
+	quote := string(mark[:1 if mark[0] != 0 else 0])
 	text: [ipc.PATH_BYTES_MOST + 32]u8
 	path := fmt.bprintf(text[:], "%s%i:/%s%s ", quote, m.volume, name, quote)
 	if g_dropped_count + len(path) <= len(g_dropped) {
@@ -289,11 +303,28 @@ path_drop :: proc "contextless" (m: ^ipc.Message) {
 
 // Tells the person that the line failed, wherever its output goes. Always false.
 error_write :: proc "contextless" (parts: ..string) -> bool {
+	if g_errors_out && g_out == feed_put { // the programs behind it go on, with this
+		for part in parts {
+			feed(transmute([]u8)part)
+		}
+		return false
+	}
 	g_failed = true
 	out_color(.Error)
 	for part in parts {
-		show_text(transmute([]u8)part)
+		told_put(transmute([]u8)part)
 	}
 	out_color(.Plain)
 	return false
+}
+
+// Shows what went wrong, or puts it where the line prints to if it says so.
+told_put :: proc "contextless" (text: []u8) {
+	if g_errors_out && g_saving && g_save_error == .None {
+		save_put(text)
+	} else if g_errors_out && g_result_put != nil {
+		g_result_put(text)
+	} else {
+		show_text(text)
+	}
 }

@@ -90,9 +90,12 @@ save_put :: proc "contextless" (data: []u8) {
 }
 
 // The end of a line that saves what it printed.
-save_finish :: proc "contextless" (name: string) {
-	keep := !g_failed && !g_cancelled
+save_finish :: proc "contextless" (name: string, quiet := false) {
+	keep := (!g_failed || (g_errors_out && g_save_error == .None)) && !g_cancelled
 	if check_status(save_end(keep), name) && keep {
+		if quiet {
+			return
+		}
 		text: [40]u8
 		show_puts(fmt.bprintf(text[:], "Saved %i bytes\n", g_saved_bytes))
 	} else {
@@ -149,7 +152,15 @@ command_ls :: proc "contextless" (args: []string) {
 }
 
 command_cat :: proc "contextless" (args: []string) {
-	g_walk = {words = args}
+	input: [1]string
+	if len(args) == 0 { // then something is given
+		if g_given.has_text {
+			out_text(transmute([]u8)g_given.text)
+			return
+		}
+		input[0] = g_given.input
+	}
+	g_walk = {words = args if len(args) > 0 else input[:]}
 	to_screen := g_out == nil // where nobody reads all of a large file
 	for walk_next(&g_walk) {
 		if !walk_open(&g_walk) {
