@@ -52,7 +52,7 @@ Radio_State :: enum u32 {
 
 Radio_Op :: enum u32 {
 	None,
-	Scan, // listen on every channel. scans rises at the end
+	Scan, // listen on every channel, and with a name ask for that. scans rises at the end
 	Join, // go to a channel and listen to one access point there
 	Associated, // it has taken us in, as number id
 	Leave,
@@ -69,6 +69,8 @@ Radio_Request :: struct {
 	id:             u16,
 	short_preamble: bool,
 	short_slot:     bool,
+	name_count:     u8,
+	name:           [32]u8, // to ask for in a Scan, as it may hide
 }
 
 // What a card without a cable has beyond the others. Whoever uses it speaks 802.11 itself.

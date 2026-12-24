@@ -4,8 +4,8 @@ Intel's Wireless-AC 8260 and 8265: the wireless cards of many laptops. Drivers 1
 The driver starts the card's firmware and tells it what to do; frames of 802.11 go through as they are. Authentication,
 association and encryption are the service's work. The order of everything follows OpenBSD's driver, as Intel publishes
 none: sys/dev/pci/if_iwm.c (https://cvsweb.openbsd.org/src/sys/dev/pci/if_iwm.c). Left out: 802.11n and ac with their
-aggregation, several streams and wide channels; the card's own encryption; looking for networks by asking, so hidden
-ones are not found; saving power beyond what the firmware does by itself; the light, but for on and off.
+aggregation, several streams and wide channels; the card's own encryption; saving power beyond what the firmware does by
+itself; the light, but for on and off.
 */
 package iwm
 

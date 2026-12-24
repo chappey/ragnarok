@@ -389,6 +389,8 @@ radio_tell :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: bo
 			id             = q.id,
 			short_preamble = bool(q.short_preamble),
 			short_slot     = bool(q.short_slot),
+			name_count     = q.name_count,
+			name           = q.name,
 		}
 		n.radio.ok = b32(r.ask(&request))
 		intrinsics.atomic_store_explicit(&n.radio.answered, asked, .Release)

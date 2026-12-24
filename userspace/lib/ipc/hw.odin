@@ -207,7 +207,7 @@ Radio :: struct {
 
 Radio_Op :: enum u32 {
 	None,
-	Scan, // listen on every channel. `scans` rises at the end
+	Scan, // listen on every channel, and with a name ask for that. `scans` rises at the end
 	Join, // go to a channel and listen to one access point there
 	Associated, // it has taken us in, as number `id`
 	Leave,
@@ -224,6 +224,8 @@ Radio_Request :: struct {
 	id:             u16,
 	short_preamble: b8,
 	short_slot:     b8,
+	name_count:     u8,
+	name:           [32]u8, // to ask for in a Scan, as it may hide
 }
 
 Slots :: struct #align (4096) {

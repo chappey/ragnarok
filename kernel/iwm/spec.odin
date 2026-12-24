@@ -343,10 +343,25 @@ Scan_Command :: struct #packed {
 	plans:         [2]struct #packed {interval: u16, times: u8, _: u8},
 	delay:         u16,
 	_:             u16,
-	probe:         [4]u32, // nothing in it: we only listen
-	probe_frame:   [512]u8,
-	names:         [20][34]u8,
+	probe:         Scan_Probe, // nothing in it while we only listen
+	names:         [20]Scan_Name, // to ask for. Bit i in the flags of a channel means the i-th
 }
+// A frame to ask with, and where its parts are: the head with an empty name, which the firmware fills in, and what is
+// for one band
+Scan_Probe :: struct #packed {
+	head:   Scan_Piece,
+	bands:  [2]Scan_Piece, // 2.4 GHz and 5 GHz
+	common: Scan_Piece,
+	frame:  [512]u8,
+}
+Scan_Piece :: struct #packed {
+	at, bytes: u16,
+}
+Scan_Name :: struct #packed { // an element of 802.11
+	id, count: u8,
+	bytes:     [32]u8,
+}
+#assert(size_of(Scan_Probe) == 528 && size_of(Scan_Name) == 34)
 Scan_Channel :: struct #packed {
 	flags:    u32,
 	channel:  u8,
@@ -354,7 +369,9 @@ Scan_Channel :: struct #packed {
 	interval: u16,
 }
 #assert(offset_of(Scan_Command, channels) == 48 && size_of(Scan_Command) == 48 + CHANNELS_MOST * 8 + 12 + 528 + 680)
-SCAN_GENERAL :: 1 << 2 | 1 << 3 | 1 << 5 | 1 << 13 // pass all, passive, say when it ends, adapt the time
+SCAN_GENERAL :: 1 << 2 | 1 << 5 | 1 << 13 // pass all, say when it ends, adapt the time
+SCAN_LISTENS :: 1 << 3 // and never sends
+SCAN_ASKS    :: 1 << 4 // for a network that we are about to join
 
 Edca :: struct #packed {
 	window_least, window_most: u16,

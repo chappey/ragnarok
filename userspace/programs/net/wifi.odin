@@ -42,6 +42,7 @@ g_wifi: struct {
 	scan_wanted: bool,
 	scanning:   u64, // since when, or 0
 	scanned:    u64, // when the last one ended
+	probed:     bool, // it asked for the network that we want, which may hide its name
 	// The network that we want to be in
 	wanted:     bool,
 	by_user:    bool, // asked for just now, so a failure ends it
@@ -135,11 +136,19 @@ wifi_tick :: proc "contextless" () -> (due: u64) {
 	case:
 		if n := near_find(string(w.name[:w.name_count]), at); n != nil {
 			join_begin(n)
-		} else if w.scanned > w.since {
+		} else if w.scanned <= w.since {
+			scan_begin(at)
+		} else if !w.probed && (w.by_user || near_hides(at)) {
+			if w.on_air { // while it is in a network it only listens
+				w.on_air = false
+				card_ask({op = .Leave})
+				return
+			}
+			scan_begin(at, string(w.name[:w.name_count]))
+			w.probed = true
+		} else {
 			wish_failed("There is no such network here")
 			return sooner(due, w.retry_us if w.wanted else 0)
-		} else {
-			scan_begin(at)
 		}
 	}
 	return
@@ -187,9 +196,11 @@ answer_take :: proc "contextless" (ok: bool, at: u64) {
 }
 
 @(private = "file")
-scan_begin :: proc "contextless" (at: u64) {
-	g_wifi.scan_wanted, g_wifi.scanning = false, at
-	card_ask({op = .Scan})
+scan_begin :: proc "contextless" (at: u64, name := "") {
+	g_wifi.scan_wanted, g_wifi.scanning, g_wifi.probed = false, at, false
+	request := ipc.Radio_Request{op = .Scan}
+	request.name_count = u8(copy(request.name[:], name))
+	card_ask(request)
 }
 
 @(private = "file")
@@ -351,6 +362,9 @@ wifi_in :: proc "contextless" (frame: []u8, channel: u8, signal: i8) {
 
 @(private = "file")
 near_put :: proc "contextless" (n: ^wifi.Network) {
+	if n.name == {} { // as long as the name, or empty: it hides it
+		n.name_count = 0
+	}
 	row := &g_near[0]
 	for &other in g_near {
 		if other.heard_us != 0 && other.network.bssid == n.bssid {
@@ -361,7 +375,25 @@ near_put :: proc "contextless" (n: ^wifi.Network) {
 			row = &other
 		}
 	}
+	// Only an answer to who knows the name has it, and only a beacon says when it announces broadcasts.
+	if old := &row.network; row.heard_us != 0 && old.bssid == n.bssid {
+		if n.name_count == 0 {
+			n.name, n.name_count = old.name, old.name_count
+		}
+		n.dtim = n.dtim if n.dtim != 0 else old.dtim
+	}
 	row^ = {n^, now()}
+}
+
+// Whether something near hides its name. Otherwise we do not tell everybody which network we look for.
+@(private = "file")
+near_hides :: proc "contextless" (at: u64) -> bool {
+	for &row in g_near {
+		if row.heard_us != 0 && at <= row.heard_us + NEAR_US && row.network.name_count == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // The strongest of that name that we can join, or else one that we cannot. With a passphrase that is also one without

@@ -13,7 +13,7 @@ ask :: proc "contextless" (r: ^card.Radio_Request) -> bool {
 	}
 	switch r.op {
 	case .None:
-	case .Scan:       return scan()
+	case .Scan:       return scan(r.name[:min(int(r.name_count), len(r.name))])
 	case .Join:       return join(r^)
 	case .Associated: return associated(r.id)
 	case .Leave:      return leave()
@@ -25,7 +25,9 @@ ask :: proc "contextless" (r: ^card.Radio_Request) -> bool {
 
 SCAN_US_MOST :: 15_000_000 // our choice: twice what all channels need
 
-scan :: proc "contextless" () -> bool {
+// With a name it also asks for that network on every channel where the rules allow it, as one that hides its name only
+// answers to that. Not while we are in a network.
+scan :: proc "contextless" (name: []u8) -> bool {
 	@(static) s: Scan_Command // too large for the stack
 	if g.scan_until_us != 0 {
 		return false
@@ -34,7 +36,7 @@ scan :: proc "contextless" () -> bool {
 	s = {
 		priority      = HIGH,
 		priority_too  = HIGH,
-		general       = SCAN_GENERAL,
+		general       = SCAN_GENERAL | SCAN_LISTENS,
 		dwell         = {10, 110, 44},
 		networks      = {2, 10},
 		budget        = 300,
@@ -46,10 +48,49 @@ scan :: proc "contextless" () -> bool {
 	for channel, i in g.channels[:g.channel_count] {
 		s.channels[i] = {channel = channel, times = 1}
 	}
+	if len(name) > 0 && !g.is_joined {
+		s.general, s.budget = SCAN_GENERAL | SCAN_ASKS, 100
+		for &channel in s.channels[:g.channel_count] {
+			channel.flags = 1 << 0 // the first name
+		}
+		s.names[0].count = u8(len(name))
+		copy(s.names[0].bytes[:], name)
+		probe_fill(&s.probe)
+	}
 	s.plans[0].times = 1
 	tell(SCAN, &s) or_return
 	g.scan_until_us = arch.tsc_us() + SCAN_US_MOST
 	return true
+}
+
+// The elements are those that lib:wifi reads in the frames of others. The firmware writes the channel into its element.
+probe_fill :: proc "contextless" (p: ^Scan_Probe) {
+	PROBE_REQUEST      :: 0x40
+	ELEMENT_NAME       :: 0
+	ELEMENT_RATES      :: 1
+	ELEMENT_CHANNEL    :: 3
+	ELEMENT_RATES_MORE :: 50
+	Head :: struct #packed {
+		control, duration: u16,
+		to, from, bssid:   [6]u8,
+		sequence:          u16,
+		name:              [2]u8,
+	}
+	#assert(size_of(Head) == FRAME_HEAD_BYTES + 2)
+	(^Head)(&p.frame)^ = {control = PROBE_REQUEST, to = 0xFF, from = g.mac, bssid = 0xFF, name = {ELEMENT_NAME, 0}}
+	low := [?]u8{ // in 500 kbit/s
+		ELEMENT_RATES, 8, 2, 4, 11, 22, 12, 18, 24, 36,
+		ELEMENT_RATES_MORE, 4, 48, 72, 96, 108,
+		ELEMENT_CHANNEL, 1, 0,
+	}
+	high := [?]u8{ELEMENT_RATES, 8, 12, 18, 24, 36, 48, 72, 96, 108}
+	at := size_of(Head)
+	p.head = {0, u16(at)}
+	p.bands[0] = {u16(at), len(low)}
+	at += copy(p.frame[at:], low[:])
+	p.bands[1] = {u16(at), len(high)}
+	at += copy(p.frame[at:], high[:])
+	p.common = {u16(at), 0}
 }
 
 scan_ended :: proc "contextless" () {
