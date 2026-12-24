@@ -18,7 +18,9 @@ FLOAT_SHARE   :: 65 // of 100 of the screen, the first time
 FLOAT_IN_SIGHT :: 64 // of each, so that it can be pulled back
 FLOAT_STEP    :: 40 // of a key
 SHADOW        :: 14
-SHADOW_DARK   :: 88 // of 256, right at the border
+EDGE          :: 6 // around a window, where the left button pulls its sides without Super
+EDGE_CORNER   :: 16 // from a corner on, where it pulls two of them
+SNAP          :: 8 // from the edge of a monitor on, where a window that is let go takes a part of it
 
 g_floats: [WINDOWS]bool
 g_place:  [WINDOWS]Rect // of the picture, as wished, from the top left of its monitor. It stays while the window is a tile
@@ -262,10 +264,12 @@ floats_cover :: proc "contextless" (below: int, r: Rect) -> bool {
 shadow_draw :: proc "contextless" (to: draw.Surface, around: Rect) {
 	REACH :: theme.RADIUS_HIGH + SHADOW
 	@(static) keeps: [REACH * REACH]u16 // of 256, by the square of the distance from the middle of the corner
-	if keeps[0] == 0 {
+	@(static) dark: u32 // for which they are
+	if dark != theme.SHADOW {
+		dark = theme.SHADOW
 		for &keep, i in keeps {
 			left := f64(SHADOW) - max(math.sqrt(f64(i)) - theme.RADIUS_HIGH, 0)
-			keep = u16(256 - SHADOW_DARK * left * left / (SHADOW * SHADOW))
+			keep = u16(256 - f64(dark) * left * left / (SHADOW * SHADOW))
 		}
 	}
 	r := draw.intersect(to.clip, draw.inset(around, -SHADOW))

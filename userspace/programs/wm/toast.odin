@@ -111,6 +111,9 @@ toasts_fit :: proc "contextless" () {
 @(private = "file")
 toasts_place :: proc "contextless" () {
 	y, on := area(g_workspace_under).y, monitor_rect()
+	if !g_settings.bar_bottom && (g_menu == .Sound || g_menu == .Month || g_menu == .Wifi) { // it hangs there
+		y = g_menu_rect.y + g_menu_rect.h + theme.GAP_OUT
+	}
 	for &toast in g_toasts[:g_toast_count] {
 		r := Rect{on.x + on.w - theme.GAP_OUT - toast.rect.w, y, toast.rect.w, toast.rect.h}
 		if r != toast.rect {

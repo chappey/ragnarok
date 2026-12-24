@@ -117,6 +117,7 @@ menu_show :: proc "contextless" (menu: Menu) {
 		y := room.y + room.h - h if g_settings.bar_bottom else room.y
 		g_menu_rect = {on.x + on.w - theme.GAP_OUT - menu_width(), y, menu_width(), h}
 	}
+		toasts_fit()
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
 	#partial switch menu {
 	case .Sound: mixer_open()
@@ -139,6 +140,7 @@ popover_place :: proc "contextless" (part: Part, width, height: int) {
 	g_menu_ui.pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}
 	ipc.buffer_fit(&g_menu_buffer, w * h)
 }
+	toasts_fit()
 
 popover_begin :: proc "contextless" (c: ^ui.Context) -> Rect {
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
@@ -159,6 +161,7 @@ menu_close :: proc "contextless" () {
 		g_menu = .None
 		card_dirty(g_menu_rect)
 		focus_enter()
+		toasts_fit()
 	}
 }
 
