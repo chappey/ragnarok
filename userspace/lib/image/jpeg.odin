@@ -4,10 +4,11 @@ package image
 import "base:intrinsics"
 
 /*
-JPEG pictures: baseline, 8 bits, gray or YCbCr, all in one scan. Section numbers are those of ITU-T T.81;
+JPEG pictures: baseline and progressive, 8 bits, gray or YCbCr. Section numbers are those of ITU-T T.81;
 the colors are those of JFIF 1.02. Every table and length in the file may be a lie. The rows in front of a
 damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
-tables, and then the typical ones of K.3 are meant.
+tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan;
+jpeg_scans.odin has those with several.
 */
 
 @(private)
@@ -22,6 +23,7 @@ Huffman :: struct {
 	ends:   [17]u32, // of each length, the first code that is too large, with 16 bits
 	first:  [17]i32, // of each length, what to add to a code to get its place in `values`
 	values: [256]u8,
+	from:   rawptr, // the bytes that it was made of
 }
 
 @(private)
@@ -40,9 +42,11 @@ Frame :: struct {
 	components:            [3]Component,
 	shift_x, shift_y:      uint, // how much smaller Cb and Cr are, as a power of two
 	mcu_width, mcu_height: int,
+	is_progressive:        bool,
 }
 
-// What reading one picture takes. Some 16 KiB: a global, or memory of its own.
+// What reading one picture takes. Some 800 KiB, nearly all of it for the coefficients of a picture with several
+// scans, whose pages are only touched then: a global, or memory of its own, and never on the stack.
 Jpeg_Decoder :: struct {
 	frame:        Frame,
 	quantizers:   [4][64]i32, // in zigzag order
@@ -58,6 +62,9 @@ Jpeg_Decoder :: struct {
 	bits:         int, // of `word` that count
 	padded:       int, // of those, the last ones that are not in the file
 	done:         int, // MCUs
+	// Only for several scans
+	has_scans:    bool,
+	scans:        Jpeg_Scans,
 }
 
 @(rodata)
@@ -145,9 +152,10 @@ segment_next :: proc "contextless" (data: []u8, at: ^int) -> (marker: u8, body: 
 // B.2.2. The luminance has to have all samples, and both others the same share of them.
 @(private)
 frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, error: Error) {
-	if marker != 0xC0 {
+	if marker != 0xC0 && marker != 0xC2 { // Table B.1
 		return {}, .Not_Baseline
 	}
+	f.is_progressive = marker == 0xC2
 	if len(body) < 6 || len(body) != 6 + 3 * int(body[5]) || body[0] != 8 {
 		return {}, .Bad_Header
 	}
@@ -234,6 +242,7 @@ huffmans_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
 		if used == 0 {
 			return .Bad_Chunk
 		}
+		d.scans.specs[left[0] >> 4][left[0] & 3] = left[1:][:used]
 		left = left[1 + used:]
 	}
 	return .None
@@ -253,7 +262,7 @@ huffman_make :: proc "contextless" (h: ^Huffman, spec: []u8) -> (used: int) {
 	if count > len(h.values) || count > len(spec) - 16 {
 		return 0
 	}
-	h.there = false
+	h.there, h.from = false, nil
 	h.fast = {}
 	copy(h.values[:], spec[16:16 + count])
 	code, place := 0, 0
@@ -276,19 +285,16 @@ huffman_make :: proc "contextless" (h: ^Huffman, spec: []u8) -> (used: int) {
 		h.ends[length] = u32(code) << uint(16 - length)
 		code <<= 1
 	}
-	h.there = true
+	h.there, h.from = true, raw_data(spec)
 	return 16 + count
 }
 
-// B.2.3. All components have to be in this one scan. A table that the file does not have is a typical one.
+// B.2.3, for a scan with all components. A table that the file does not have is a typical one.
 @(private)
 scan_header_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
 	f := &d.frame
-	if len(body) < 1 || len(body) != 4 + 2 * int(body[0]) {
+	if len(body) != 4 + 2 * f.count {
 		return .Bad_Chunk
-	}
-	if int(body[0]) != f.count {
-		return .Not_Baseline if body[0] == 1 else .Bad_Chunk
 	}
 	for &c, i in f.components[:f.count] {
 		id, dc, ac := body[1 + i * 2], int(body[2 + i * 2] >> 4), int(body[2 + i * 2] & 15)
@@ -398,16 +404,22 @@ block_read :: proc "contextless" (d: ^Jpeg_Decoder, c: ^Component, to: [^]u8) ->
 		return false
 	}
 	if flat {
-		sample := u8(clamp((block[0] + 4) >> 3 + 128, 0, 255))
-		for y in 0 ..< 8 {
-			for &out in to[y * MCU_SIDE_MOST:][:8] {
-				out = sample
-			}
-		}
+		block_fill(block[0], to)
 	} else {
 		cosines_undo(block, to)
 	}
 	return true
+}
+
+// The samples of a block that has nothing but DC
+@(private)
+block_fill :: #force_inline proc "contextless" (dc: i32, to: [^]u8) {
+	sample := u8(clamp((dc + 4) >> 3 + 128, 0, 255))
+	for y in 0 ..< 8 {
+		for &out in to[y * MCU_SIDE_MOST:][:8] {
+			out = sample
+		}
+	}
 }
 
 /*
@@ -496,7 +508,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 	if !is_jpeg(data) {
 		return .Not_Jpeg
 	}
-	d.frame, d.quantized, d.restart = {}, {}, 0
+	d.frame, d.quantized, d.restart, d.has_scans, d.scans.specs = {}, {}, 0, false, {}
 	for i in 0 ..< 4 {
 		d.dc[i].there, d.ac[i].there = false, false
 	}
@@ -520,10 +532,12 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 			if d.frame.count == 0 {
 				return .Bad_Chunk
 			}
-			scan_header_read(d, body) or_return
 			d.data, d.at = data, at
 			d.word, d.bits, d.padded, d.done = 0, 0, 0, 0
-			return .None
+			if d.frame.is_progressive || len(body) > 0 && int(body[0]) < d.frame.count {
+				return scans_find(d, body)
+			}
+			return scan_header_read(d, body)
 		case 0xD8, 0xD9: return .Bad_Chunk
 		}
 	}
@@ -553,6 +567,9 @@ restart_take :: proc "contextless" (d: ^Jpeg_Decoder, number: int) -> Error {
 @(private)
 band_read :: proc "contextless" (d: ^Jpeg_Decoder, top, at: int, bytes: [^]u8, words: [^]u32, pitch: int) -> Error {
 	f := &d.frame
+	if d.has_scans {
+		return scans_band_read(d, top, at, bytes, words, pitch)
+	}
 	for left := 0; left < f.width; left += f.mcu_width {
 		if d.restart != 0 && d.done != 0 && d.done % d.restart == 0 {
 			restart_take(d, d.done / d.restart - 1) or_return
@@ -566,25 +583,32 @@ band_read :: proc "contextless" (d: ^Jpeg_Decoder, top, at: int, bytes: [^]u8, w
 				}
 			}
 		}
-		count := min(f.mcu_width, f.width - left)
-		for y in 0 ..< min(f.mcu_height, f.height - top) {
-			line: [MCU_SIDE_MOST]u32
-			if words != nil && count == f.mcu_width {
-				colors_make(d, y, words[(at + y) * pitch + left:])
-				continue
-			}
-			colors_make(d, y, &line[0])
-			if words != nil {
-				copy(words[(at + y) * pitch + left:][:count], line[:count])
-				continue
-			}
-			out := bytes[((at + y) * f.width + left) * 3:]
-			for pixel, x in line[:count] {
-				out[x * 3], out[x * 3 + 1], out[x * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
-			}
-		}
+		mcu_put(d, left, top, at, bytes, words, pitch)
 	}
 	return .None
+}
+
+// Puts the samples of the MCU at `left` and `top` into the picture, as far as it reaches.
+@(private)
+mcu_put :: proc "contextless" (d: ^Jpeg_Decoder, left, top, at: int, bytes: [^]u8, words: [^]u32, pitch: int) {
+	f := &d.frame
+	count := min(f.mcu_width, f.width - left)
+	for y in 0 ..< min(f.mcu_height, f.height - top) {
+		line: [MCU_SIDE_MOST]u32
+		if words != nil && count == f.mcu_width {
+			colors_make(d, y, words[(at + y) * pitch + left:])
+			continue
+		}
+		colors_make(d, y, &line[0])
+		if words != nil {
+			copy(words[(at + y) * pitch + left:][:count], line[:count])
+			continue
+		}
+		out := bytes[((at + y) * f.width + left) * 3:]
+		for pixel, x in line[:count] {
+			out[x * 3], out[x * 3 + 1], out[x * 3 + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+		}
+	}
 }
 
 // Reads the scan. `rows` are whole and good.
@@ -598,6 +622,9 @@ scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, 
 		band_read(d, top, top, bytes, words, pitch) or_return
 		rows = min(top + f.mcu_height, f.height)
 	}
+	if d.has_scans {
+		error = d.scans.error
+	}
 	return
 }
 
@@ -609,13 +636,14 @@ jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> (picture: Pict
 	return {width = d.frame.width, height = d.frame.height, depth = 8, color = 0 if d.frame.count == 1 else 2, is_jpeg = true}, .None
 }
 
-// The next rows as 0x00RRGGBB, of which `into` has room for JPEG_BAND_ROWS. None at the end, or with an error.
+// The next rows as 0x00RRGGBB, of which `into` has room for JPEG_BAND_ROWS. None at the end, or with an error. If only
+// some of the scans are damaged, all rows come, less sharp, and the error at the end.
 jpeg_band :: proc "contextless" (d: ^Jpeg_Decoder, into: []u32) -> (rows: int, error: Error) {
 	f := &d.frame
 	across := (f.width + f.mcu_width - 1) / f.mcu_width
 	top := d.done / across * f.mcu_height
 	if top >= f.height {
-		return 0, .None
+		return 0, d.scans.error if d.has_scans else .None
 	}
 	rows = min(f.mcu_height, f.height - top)
 	if len(into) < rows * f.width {
