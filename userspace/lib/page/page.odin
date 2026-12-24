@@ -23,6 +23,7 @@ SELECTORS_MOST :: 30_000
 PARTS_MOST     :: 90_000
 DECLS_MOST     :: 60_000
 STYLES_MOST    :: 24_000
+RARES_MOST     :: 8_000
 BOXES_MOST     :: 40_000
 ITEMS_MOST     :: 80_000
 FRAGS_MOST     :: 80_000
@@ -64,6 +65,7 @@ Memory :: struct {
 	parts:     [PARTS_MOST]css.Part,
 	decls:     [DECLS_MOST]css.Decl,
 	styles:    [STYLES_MOST]css.Style,
+	rares:     [RARES_MOST]css.Rare,
 	scopes:    [2048]css.Scope,
 	customs:   [16_384]css.Custom,
 	boxes:     [BOXES_MOST]layout.Box,
@@ -71,7 +73,7 @@ Memory :: struct {
 	frags:     [FRAGS_MOST]layout.Frag,
 	outs:      [OUTS_MOST]layout.Out,
 	floats:    [2048]layout.Float,
-	columns:   [layout.COLUMNS_MOST * 7 * 24]f32,
+	columns:   [128 << 10]f32,
 	waiting:   [4096]u32,
 	clips:     [8192]layout.Rect,
 	shown:     [SHOWN_BYTES]u8,
@@ -85,7 +87,7 @@ open :: proc "contextless" (p: ^Page, sans, serif, mono: []u8) -> bool {
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
-	c.styles, c.scopes, c.customs = p.styles[:], p.scopes[:], p.customs[:]
+	c.styles, c.rares, c.scopes, c.customs = p.styles[:], p.rares[:], p.scopes[:], p.customs[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
 	l.measure, l.metrics, l.picture_size = measure, metrics, picture_size

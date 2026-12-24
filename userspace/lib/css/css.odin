@@ -10,9 +10,10 @@ Nesting 1, of January 2026                    https://www.w3.org/TR/css-nesting-
 Environment Variables 1, of September 2025    https://www.w3.org/TR/css-env-1/
 Values and Units 4                 https://www.w3.org/TR/css-values-4/
 Custom Properties 1                https://www.w3.org/TR/css-variables-1/
+Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
 
-The parts that pages made of text need. Left out: grids, animations, transforms, shadows, filters, masks, counters,
+The parts that pages made of text need. Left out: animations, transforms, shadows, filters, masks, counters,
 columns, fonts from the network, @container, @scope, revert-layer, :has(), and whatever changes under the pointer. A property or value that is not known here is passed over, as the syntax wants it, and what stood there before
 it counts.
 */
@@ -68,9 +69,9 @@ Words :: enum u8 {
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat,
 	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
-	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side,
+	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 }
-WORDS_INHERITED :: bit_set[Words; u32] {
+WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side,
 }
@@ -82,6 +83,7 @@ Colors :: enum u8 {
 Others :: enum u8 {
 	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
 	Background_Image, Mask, Content,
+	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 }
 
 // All of them in one row
@@ -144,6 +146,17 @@ Style :: struct {
 	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
+	rare:        u32, // its place in Sheets.rares, or 0
+}
+
+// What few elements have. All of it is as in a sheet, and empty if that says nothing.
+Rare :: struct {
+	columns, rows, auto_columns, auto_rows, areas: Span, // of a grid, for tracks_read and areas_read
+	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
+}
+
+rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {
+	return &c.rares[s.rare]
 }
 
 NONE :: Span{} // `content: none`, and no picture
@@ -160,6 +173,8 @@ Sheets :: struct {
 	decl_count:   int,
 	styles:       []Style, // 0 is what the root inherits
 	style_count:  int,
+	rares:        []Rare, // 0 is empty
+	rare_count:   int,
 	scopes:       []Scope,
 	scope_count:  int,
 	customs:      []Custom,

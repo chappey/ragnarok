@@ -49,6 +49,9 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Flex_Wrap: return .Nowrap
 	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break: return .Normal
 	case .Align_Self, .Table_Layout: return .Auto
+	case .Justify_Items: return .Normal
+	case .Justify_Self: return .Auto
+	case .Grid_Flow: return .Row
 	case .Vertical_Align: return .Baseline
 	case .Background_Repeat: return .Repeat
 	case .Text_Align: return .Start
@@ -68,6 +71,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.styles[0] = INITIAL()
 	c.styles[0].size *= c.zoom
 	c.style_count = 1
+	c.rares[0], c.rare_count = {}, 1
 	c.root_size = 16 * c.zoom
 	c.scopes[0] = {}
 	for id := html.ROOT; id != 0; {
@@ -347,7 +351,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		blockify(s)
 	}
 	#partial switch from.word[.Display] {
-	case .Flex, .Inline_Flex:
+	case .Flex, .Inline_Flex, .Grid, .Inline_Grid:
 		blockify(s)
 		s.word[.Float] = .None
 	}
@@ -364,6 +368,7 @@ blockify :: proc "contextless" (s: ^Style) {
 	case .Inline, .Inline_Block, .Table_Cell, .Table_Row, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
 	     .Table_Caption, .Table_Column, .Table_Column_Group: s.word[.Display] = .Block
 	case .Inline_Flex:  s.word[.Display] = .Flex
+	case .Inline_Grid:  s.word[.Display] = .Grid
 	case .Inline_Table: s.word[.Display] = .Table
 	}
 }
@@ -402,7 +407,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		case at < P_WORDS:  s.length[Lengths(at)] = source.length[Lengths(at)]
 		case at < P_COLORS: s.word[Words(at - P_WORDS)] = source.word[Words(at - P_WORDS)]
 		case at < P_OTHERS: s.color[Colors(at - P_COLORS)] = source.color[Colors(at - P_COLORS)]
-		case: other_copy(s, source, Others(at - P_OTHERS))
+		case: other_copy(c, s, source, Others(at - P_OTHERS))
 		}
 		return
 	}
@@ -437,8 +442,46 @@ length_make :: proc "contextless" (c: ^Sheets, d: ^Decl, sizes: ^Sizes) -> Len {
 	return {px = in_pixels(c, d.number, d.unit, sizes)}
 }
 
+// Where a property is that few have
 @(private)
-other_copy :: proc "contextless" (s, from: ^Style, p: Others) {
+rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
+	#partial switch p {
+	case .Grid_Columns:      return &r.columns
+	case .Grid_Rows:         return &r.rows
+	case .Grid_Auto_Columns: return &r.auto_columns
+	case .Grid_Auto_Rows:    return &r.auto_rows
+	case .Grid_Areas:        return &r.areas
+	}
+	return &r.lines[int(p) - int(Others.Column_Start)]
+}
+
+// The rare properties of a style, for writing
+@(private)
+rare_make :: proc "contextless" (c: ^Sheets, s: ^Style) -> (r: ^Rare, ok: bool) {
+	if s.rare == 0 {
+		if c.rare_count >= len(c.rares) {
+			c.cut = true
+			return
+		}
+		s.rare = u32(c.rare_count)
+		c.rare_count += 1
+		c.rares[s.rare] = {}
+	}
+	return &c.rares[s.rare], true
+}
+
+@(private)
+rare_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, text: Span) {
+	if text.count == 0 && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		rare_text(r, p)^ = text
+	}
+}
+
+@(private)
+other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	switch p {
 	case .Font_Size:   s.size = from.size
 	case .Font_Weight: s.weight = from.weight
@@ -453,6 +496,8 @@ other_copy :: proc "contextless" (s, from: ^Style, p: Others) {
 	case .Background_Image: s.picture = from.picture
 	case .Mask:        s.masked = from.masked
 	case .Content:     s.content = from.content
+	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End:
+		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
 
@@ -504,6 +549,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
+	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End:
+		rare_put(c, s, p, d.span)
 	case .Mask:        s.masked = d.number != 0
 	case .Content:
 		s.content = d.span

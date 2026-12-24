@@ -517,6 +517,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		}
 		return true
 	}
+	if grid_is(property, short) {
+		return grid_read(c, property, short, from, to, s)
+	}
 	pieces: [PIECES_MOST]Piece
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
@@ -537,9 +540,18 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	if len(pieces) == 0 {
 		return false
 	}
+	pieces := pieces
+	at := int(property)
+	if len(pieces) == 2 && at >= P_WORDS && at < P_COLORS { // https://www.w3.org/TR/css-align-3/#overflow-values
+		#partial switch Words(at - P_WORDS) {
+		case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
+			switch text_of(c, pieces[0].name) {
+			case "safe", "unsafe", "first": pieces = pieces[1:]
+			}
+		}
+	}
 	first := &pieces[0]
 	d := first.d
-	at := int(property)
 	switch {
 	case at < P_WORDS:
 		if len(pieces) != 1 {
@@ -699,7 +711,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		} else if d.kind != .Text {
 			return false
 		}
-	case .Content: return false // see value_read
+	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
+	     .Row_Start, .Row_End: return false // see value_read
 	}
 	put(c, of_other(p), d)
 	return true
@@ -776,6 +789,13 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
 	case .Text_Decoration: return p == of_other(.Decoration)
 	case .Vertical_Align: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
+	case .Place_Items:    return p == of_word(.Align_Items) || p == of_word(.Justify_Items)
+	case .Place_Self:     return p == of_word(.Align_Self) || p == of_word(.Justify_Self)
+	case .Grid_Column:    return p == of_other(.Column_Start) || p == of_other(.Column_End)
+	case .Grid_Row:       return p == of_other(.Row_Start) || p == of_other(.Row_End)
+	case .Grid_Area:      return p >= of_other(.Column_Start) && p <= of_other(.Row_End)
+	case .Grid_Template:  return p == of_other(.Grid_Columns) || p == of_other(.Grid_Rows) || p == of_other(.Grid_Areas)
+	case .Grid:           return p >= of_other(.Grid_Columns) && p <= of_other(.Grid_Areas) || p == of_word(.Grid_Flow)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	}
 	return false
@@ -802,7 +822,10 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All: return false
+	case .None, .All, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
+	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
+	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
+	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])
 	case .Margin:         return sides_put(c, of_length(.Margin_Top), pieces)
 	case .Margin_Block:   return sides_put(c, of_length(.Margin_Top), pieces, 2, 2)
 	case .Padding:        return sides_put(c, of_length(.Padding_Top), pieces)

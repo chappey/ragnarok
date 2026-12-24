@@ -5,10 +5,10 @@ Where everything on a page goes: from the tree and the styles of its elements to
 CSS 2.2, of April 2016             https://www.w3.org/TR/CSS22/
 Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://www.w3.org/TR/css-box-3/ https://www.w3.org/TR/css-sizing-3/
 Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
+Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
 
-Blocks with margins that collapse, floats, lines, tables, flex containers and positioned boxes. Left out: grids, which
-become blocks; columns, order, text from right to left, justified text, and boxes that scroll: what they hold is shown
+Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out: columns, text from right to left, justified text, and boxes that scroll: what they hold is shown
 in full. Sticky boxes stay where they are, and fixed ones move with the page.
 
 The library knows neither fonts nor pictures; it asks for their sizes. All lengths are in pixels.
@@ -30,6 +30,7 @@ Kind :: enum u8 {
 	Caption,
 	Column,
 	Flex,
+	Grid,
 	Picture, // anything that brings its own size
 	Control,
 }
@@ -46,7 +47,7 @@ Box :: struct {
 	line_wide: bool, // in a line
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
-	column:  u16,
+	column, row: u16, // where a cell or an item of a grid begins
 	parent, first, last, next: u32,
 	x, y, w, h: f32, // the border box, from that of the parent
 	margin:  [css.Side]f32,
@@ -425,6 +426,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 			count += 1
 		}
+	case .Grid: least, most = grid_widths(l, box)
 	case .Table: least, most = table_widths(l, box)
 	case .Picture, .Control:
 		w, _ := picture_measure(l, box, 0, -1)

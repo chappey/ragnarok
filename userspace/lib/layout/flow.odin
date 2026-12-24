@@ -78,6 +78,10 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	case .Flex:
 		flex_lay(l, box, h, height_around)
 		return
+	case .Grid:
+		if grid_lay(l, box, h, height_around) {
+			return
+		} // without room for its tracks, it is a block
 	}
 	known, is_known := height_from(l, box, .Height, height_around)
 	if h >= 0 {
@@ -190,7 +194,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		least := f32(0)
 		if sized {
 			least = width_limit(l, box, w, around)
-		} else if b.kind == .Table || b.kind == .Flex || b.kind == .Picture || b.kind == .Control {
+		} else if b.kind == .Table || b.kind == .Flex || b.kind == .Grid || b.kind == .Picture || b.kind == .Control {
 			widths_find(l, box)
 			edges_make(l, box, around)
 			least = b.least
@@ -221,7 +225,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	spare := around - w - across(b.margin)
 	left_auto, right_auto := s.length[.Margin_Left].kind == .Auto, s.length[.Margin_Right].kind == .Auto
 	above := l.boxes[b.parent]
-	centered := above.kind != .Flex && above.node != 0 && l.c.styles[above.style].word[.Text_Align] == .Center && is_centering(l, above.node)
+	centered := above.kind != .Flex && above.kind != .Grid && above.node != 0 && l.c.styles[above.style].word[.Text_Align] == .Center && is_centering(l, above.node)
 	if left_auto && spare > 0 {
 		b.margin[.Left] = spare / 2 if right_auto else spare
 	} else if centered && !right_auto && spare > 0 && b.margin[.Left] == 0 && b.margin[.Right] == 0 {

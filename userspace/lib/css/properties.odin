@@ -9,7 +9,7 @@ Short :: enum u8 {
 	Margin, Margin_Block, Margin_Inline, Padding, Padding_Block, Padding_Inline, Inset,
 	Border, Border_Top, Border_Right, Border_Bottom, Border_Left, Border_Width, Border_Style, Border_Color, Border_Radius,
 	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
-	Vertical_Align, Place_Content, All,
+	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, All,
 }
 
 @(private)
@@ -88,9 +88,24 @@ KNOWN := [?]Known {
 	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
 	{"gap", 0, .Gap},
+	{"grid", 0, .Grid},
+	{"grid-area", 0, .Grid_Area},
+	{"grid-auto-columns", Property(P_OTHERS + int(Others.Grid_Auto_Columns)), .None},
+	{"grid-auto-flow", Property(P_WORDS + int(Words.Grid_Flow)), .None},
+	{"grid-auto-rows", Property(P_OTHERS + int(Others.Grid_Auto_Rows)), .None},
+	{"grid-column", 0, .Grid_Column},
+	{"grid-column-end", Property(P_OTHERS + int(Others.Column_End)), .None},
 	{"grid-column-gap", Property(Lengths.Column_Gap), .None},
+	{"grid-column-start", Property(P_OTHERS + int(Others.Column_Start)), .None},
 	{"grid-gap", 0, .Gap},
+	{"grid-row", 0, .Grid_Row},
+	{"grid-row-end", Property(P_OTHERS + int(Others.Row_End)), .None},
 	{"grid-row-gap", Property(Lengths.Row_Gap), .None},
+	{"grid-row-start", Property(P_OTHERS + int(Others.Row_Start)), .None},
+	{"grid-template", 0, .Grid_Template},
+	{"grid-template-areas", Property(P_OTHERS + int(Others.Grid_Areas)), .None},
+	{"grid-template-columns", Property(P_OTHERS + int(Others.Grid_Columns)), .None},
+	{"grid-template-rows", Property(P_OTHERS + int(Others.Grid_Rows)), .None},
 	{"height", Property(Lengths.Height), .None},
 	{"inline-size", Property(Lengths.Width), .None},
 	{"inset", 0, .Inset},
@@ -99,6 +114,8 @@ KNOWN := [?]Known {
 	{"inset-inline-end", Property(Lengths.Right), .None},
 	{"inset-inline-start", Property(Lengths.Left), .None},
 	{"justify-content", Property(P_WORDS + int(Words.Justify_Content)), .None},
+	{"justify-items", Property(P_WORDS + int(Words.Justify_Items)), .None},
+	{"justify-self", Property(P_WORDS + int(Words.Justify_Self)), .None},
 	{"left", Property(Lengths.Left), .None},
 	{"letter-spacing", Property(Lengths.Letter_Spacing), .None},
 	{"line-height", Property(P_OTHERS + int(Others.Line_Height)), .None},
@@ -142,6 +159,8 @@ KNOWN := [?]Known {
 	{"padding-right", Property(Lengths.Padding_Right), .None},
 	{"padding-top", Property(Lengths.Padding_Top), .None},
 	{"place-content", 0, .Place_Content},
+	{"place-items", 0, .Place_Items},
+	{"place-self", 0, .Place_Self},
 	{"position", Property(P_WORDS + int(Words.Position)), .None},
 	{"right", Property(Lengths.Right), .None},
 	{"row-gap", Property(Lengths.Row_Gap), .None},
@@ -216,7 +235,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
 		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-		     .Contents, .Flow_Root: return true
+		     .Contents, .Flow_Root, .Grid, .Inline_Grid: return true
 		}
 	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
 	case .Float:     return w == .None || w == .Left || w == .Right
@@ -229,11 +248,12 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		}
 	case .Flex_Direction: return w == .Row || w == .Row_Reverse || w == .Column || w == .Column_Reverse
 	case .Flex_Wrap: return w == .Nowrap || w == .Wrap || w == .Wrap_Reverse
-	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content:
+	case .Grid_Flow: return w == .Row || w == .Column || w == .Dense || w == .Column_Dense
+	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
 		#partial switch w {
 		case .Normal, .Stretch, .Start, .End, .Flex_Start, .Flex_End, .Center, .Left, .Right, .Baseline, .Space_Between,
 		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End: return true
-		case .Auto: return p == .Align_Self
+		case .Auto: return p == .Align_Self || p == .Justify_Self
 		}
 	case .Table_Layout: return w == .Auto || w == .Fixed
 	case .Vertical_Align:

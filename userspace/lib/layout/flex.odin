@@ -3,7 +3,7 @@ package layout
 import "lib:css"
 
 // Flex containers. https://www.w3.org/TR/css-flexbox-1/#layout-algorithm
-// Left out: order, lines in reverse, and align-content other than from the start.
+// Left out: lines in reverse, and align-content other than from the start.
 
 @(private)
 flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
@@ -42,6 +42,7 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 			baseline_take(b, k)
 		}
 	}
+	baseline_own(l, b, item_next(l, b.first))
 }
 
 @(private)
@@ -201,7 +202,7 @@ flex_rows :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, backwa
 @(private)
 flex_stretch :: proc "contextless" (l: ^Layout, item: u32, room, h: f32) {
 	k := &l.boxes[item]
-	if k.kind == .Flex && l.laid < 8 * l.box_count { // our choice
+	if (k.kind == .Flex || k.kind == .Grid) && l.laid < 8 * l.box_count { // our choice
 		x, margins := k.x, k.margin
 		lay_alone(l, item, room, k.w, h)
 		k.x, k.margin = x, margins

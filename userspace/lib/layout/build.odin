@@ -49,9 +49,52 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		generated_add(l, &b, s.after)
 	}
 	lines_close(l, &b)
+	if kind := l.boxes[box].kind; kind == .Flex || kind == .Grid {
+		order_sort(l, box)
+	}
 	if first := l.boxes[box].first; first != 0 && d.nodes[top].tag == .Fieldset {
 		k := &l.boxes[first]
 		l.boxes[box].has_legend = k.kind == .Block && d.nodes[k.node].tag == .Legend && !k.floats && !k.out
+	}
+}
+
+// Puts the items of a container in the order that they ask for. https://www.w3.org/TR/css-display-4/#order-modified-document-order
+@(private)
+order_sort :: proc "contextless" (l: ^Layout, box: u32) {
+	order_of :: proc "contextless" (l: ^Layout, item: u32) -> i16 {
+		return 0 if l.boxes[item].kind == .Lines else style(l, item).order
+	}
+	b := &l.boxes[box]
+	any := false
+	for item := b.first; item != 0; item = l.boxes[item].next {
+		any |= order_of(l, item) != 0
+	}
+	if !any {
+		return
+	}
+	item := b.first
+	b.first, b.last = 0, 0
+	for count := 0; item != 0; count += 1 {
+		next := l.boxes[item].next
+		mine := order_of(l, item)
+		after := b.last
+		if after != 0 && order_of(l, after) > mine && count < 1000 { // our choice, as this looks at all before it
+			after = 0
+			for at := b.first; at != 0 && order_of(l, at) <= mine; at = l.boxes[at].next {
+				after = at
+			}
+		}
+		if after == 0 {
+			l.boxes[item].next = b.first
+			b.first = item
+		} else {
+			l.boxes[item].next = l.boxes[after].next
+			l.boxes[after].next = item
+		}
+		if l.boxes[item].next == 0 {
+			b.last = item
+		}
+		item = next
 	}
 }
 
@@ -113,10 +156,11 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			return true
 		}
 		in_line = true
-	case .Inline_Block, .Inline_Flex, .Inline_Table: in_line = true
+	case .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Table: in_line = true
 	}
 	#partial switch display {
 	case .Flex, .Inline_Flex: kind = .Flex if !own else kind
+	case .Grid, .Inline_Grid: kind = .Grid if !own else kind
 	case .Table, .Inline_Table: kind = .Table if !own else kind
 	case .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group: kind = .Group
 	case .Table_Row: kind = .Row
@@ -413,7 +457,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32) {
 	if within := l.boxes[b.box].kind; within == .Table || within == .Group || within == .Row {
 		return
 	}
-	in_line := display == .Inline_Block || display == .Inline_Flex || b.lines != 0 && (s.word[.Float] != .None || out)
+	in_line := display == .Inline_Block || display == .Inline_Flex || display == .Inline_Grid || b.lines != 0 && (s.word[.Float] != .None || out)
 	if !in_line {
 		lines_close(l, b)
 	} else if b.lines == 0 {
