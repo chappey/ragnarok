@@ -8,6 +8,7 @@ pixel itself, and is made for a processor that is emulated. All memory is the ca
   math.odin     vectors and matrices, by the names that 3D code has for them
   texture.odin  smaller copies of a texture
   mesh.odin     spheres, boxes and the like
+  load.odin     building a model, whatever its file is; obj.odin and gltf.odin read those
   soft.odin     the backend: from the vertices of a draw to triangles on the screen, with clipping
   shade.odin    light
   raster.odin   from triangles to pixels

@@ -6,7 +6,7 @@ import "lib:math"
 
 /*
 lib:gpu draws into memory, so all of it can be looked at here: which pixels a triangle has, what is in front, and what
-is cut off.
+is cut off. How models are read is in gpu_model_test.odin.
 */
 
 @(private="file")
