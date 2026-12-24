@@ -73,7 +73,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
-		grants := app.grants
+		grants := app.grants - {.Clipboard} // which we do not have. Security 3.11
 		if !g_audio {
 			grants -= {.Audio}
 		}
