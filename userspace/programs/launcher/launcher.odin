@@ -351,6 +351,17 @@ item_open :: proc "contextless" (item: ^Item) {
 				character = fmt.lower(character)
 			}
 			recent_add(name)
+			if entry := tool.app_find(name); entry != nil && entry.direct {
+				ipc.run_begin({})
+				ipc.run_add(name)
+				ipc.run_end()
+				error := ipc.request(.Run)
+				g_wrong = ipc.fs_error_text(error)
+				if error != .None {
+					return
+				}
+				break
+			}
 			ipc.status_set("open ", name)
 			break
 		}
