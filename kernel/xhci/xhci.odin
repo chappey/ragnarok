@@ -253,6 +253,9 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 	arch.mmio_write32(c.operational + USBCMD, arch.mmio_read32(c.operational + USBCMD) &~ 1)
 	log.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) or_return
 	arch.mmio_write32(c.operational + USBCMD, 1 << 1)
+	// Those of Intel can stop the whole machine if a register is read sooner.
+	// https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci.c#L217-L225
+	thread.sleep_ms(1)
 	log.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) or_return
 	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
 	// Scratchpad buffers are pages of the controller's own size. xHCI 1.2, 5.4.3
