@@ -337,9 +337,11 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 	if t.kind == .Ident {
 		s.specificity += 1 << 10
 		switch {
-		case html.same(name, "link"):        p.kind = .Link
+		// Where the user was is only for our own sheet, or a page could ask for it with a picture.
+		// https://www.w3.org/TR/selectors-4/#link
+		case html.same(name, "link"):        p.kind = .Link if c.origin == .Browser else .Any_Link
 		case html.same(name, "any-link"):    p.kind = .Any_Link
-		case html.same(name, "visited"):     p.kind = .Visited
+		case html.same(name, "visited"):     p.kind = .Visited if c.origin == .Browser else .Never
 		case html.same(name, "root"):        p.kind = .Root
 		case html.same(name, "empty"):       p.kind = .Empty
 		case html.same(name, "hover"):       p.kind, p.state = .State, .Hover
