@@ -178,9 +178,10 @@ function_samples :: proc "contextless" (fs: ^Functions, f: Value, x, domain, ran
 	low: [INPUTS_MOST]int
 	part: [INPUTS_MOST]f64
 	for value, i in x {
-		last := clamp(size[i], 1, 1 << 20) - 1
+		size[i] = clamp(size[i], 1, 1 << 20) // a file can say anything, even less than none
+		last := size[i] - 1
 		e := between(value, domain[2 * i], domain[2 * i + 1], encode[2 * i], encode[2 * i + 1]) if has_encode else between(value, domain[2 * i], domain[2 * i + 1], 0, last)
-		e = clamp(e, 0, last)
+		e = clamp(e, 0, last) if e == e else 0 // it is no number if what the file says is out of all bounds
 		low[i] = min(int(e), max(int(last) - 1, 0))
 		part[i] = e - f64(low[i])
 	}
