@@ -68,6 +68,8 @@ State :: enum u8 {
 }
 
 PARAMETERS_MOST :: 32 // our choice
+@(private)
+TAB :: 8 // columns from one to the next
 
 Terminal :: struct {
 	columns, rows: int,
@@ -235,7 +237,7 @@ control :: proc "contextless" (t: ^Terminal, byte: u8) {
 		t.at.column = max(t.at.column - 1, 0)
 		t.at.wraps = false
 	case '\t': // 8.3.60
-		t.at.column = min(t.at.column | 7 + 1, t.columns - 1)
+		t.at.column = min((t.at.column / TAB + 1) * TAB, t.columns - 1)
 		t.at.wraps = false
 	case '\n', 0x0B, 0x0C: // 8.3.74, 8.3.161, 8.3.51
 		line_feed(t)
@@ -351,6 +353,10 @@ sequence_do :: proc "contextless" (t: ^Terminal, byte: u8) {
 	case 'G', '`': // 8.3.9, 8.3.57
 		t.at.column, t.at.wraps = min(n, t.columns) - 1, false
 	case 'H', 'f': go(t, n - 1, parameter(t, 1) - 1) // 8.3.21, 8.3.63
+	case 'I': // 8.3.10
+		t.at.column, t.at.wraps = min((t.at.column / TAB + n) * TAB, t.columns - 1), false
+	case 'Z': // 8.3.7
+		t.at.column, t.at.wraps = max(((t.at.column + TAB - 1) / TAB - n) * TAB, 0), false
 	case 'J': // 8.3.39
 		switch parameter(t, 0, 0) {
 		case 0: clear(t, here, t.columns * t.rows)

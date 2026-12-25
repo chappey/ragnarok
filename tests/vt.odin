@@ -20,6 +20,8 @@ vt_sequences :: proc(t: ^testing.T) {
 			{"abc", "abc|||", 0, 3},
 			{"ab\r\ncd\be", "ab|ce||", 1, 2},
 			{"a\tb", "a       b|||", 0, 9},
+			{"abcdefghi\x1B[Zx\x1B[2Zy", "ybcdefghx|||", 0, 1},
+			{"a\x1B[Ib\x1B[99999Zc\x1B[99999Id", "c       bd|||", 0, 9},
 			{"0123456789", "0123456789|||", 0, 9}, // the next row begins with the next character
 			{"0123456789a", "0123456789|a||", 1, 1},
 			{"0123456789\ra", "a123456789|||", 0, 1},
@@ -157,7 +159,7 @@ vt_stays_within :: proc(t: ^testing.T) {
 		case 3: strings.write_string(&b, strings.repeat("\x1B[6n\x1B[5n\x1B[c", 1 + roll(&dice, 8), context.temp_allocator)) // more than fit
 		case 4: strings.write_string(&b, others[roll(&dice, len(others))])
 		case 5: strings.write_string(&b, string(roll_bytes(&dice, roll(&dice, 8))))
-		case 6: strings.write_string(&b, strings.repeat("x", roll(&dice, 40), context.temp_allocator))
+		case 6: strings.write_string(&b, strings.repeat("x" if roll(&dice, 2) == 0 else "漢", roll(&dice, 40), context.temp_allocator))
 		case:
 			strings.write_string(&b, "\x1B[")
 			if roll(&dice, 20) == 0 {
