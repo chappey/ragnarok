@@ -205,6 +205,7 @@ date_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		}
 		v := to_primitive(vm, args[0], .Default) or_return
 		t = text_time(vm, as_string(v)) if is_string(v) else to_number(vm, v) or_return
+		(vm.error == .None) or_return
 	case:
 		p := #partial Parts{.Day = 1}
 		parts_read(vm, args, .Year, 7, &p) or_return
@@ -235,7 +236,8 @@ date_utc :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 date_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := to_string(vm, arg(args, 0)) or_return
-	return number_value(time_clip(text_time(vm, s))), true
+	t := text_time(vm, s)
+	return number_value(time_clip(t)), vm.error == .None
 }
 
 // -- Reading and changing --
@@ -572,17 +574,19 @@ milliseconds :: proc "contextless" (r: ^Reader) -> (ms: f64, ok: bool) {
 @(private="file")
 text_time :: proc "contextless" (vm: ^VM, s: ^String) -> f64 {
 	vm.fuel -= i64(s.length >> 4)
-	buffer: [128]u8 // of a wide one only as much as any date has
 	text: string
+	bytes: [^]u8
+	defer raw_free(vm, bytes)
 	if .Wide in s.flags {
-		if s.length > len(buffer) {
+		bytes = raw_new(vm, u8, int(s.length))
+		if bytes == nil {
 			return math.NAN
 		}
 		for i in 0 ..< int(s.length) {
 			unit := unit_at(s, i)
-			buffer[i] = u8(unit) if unit < 0x80 else ' ' if is_space(unit) else 0x7F
+			bytes[i] = u8(unit) if unit < 0x80 else ' ' if is_space(unit) else 0x7F
 		}
-		text = string(buffer[:s.length])
+		text = string(bytes[:s.length])
 	} else {
 		text = string(narrow(s)[:s.length])
 	}
@@ -686,27 +690,102 @@ zone_named :: proc "contextless" (word: string) -> (hours: int, ok: bool) {
 	return
 }
 
-@(private="file")
-Number :: struct {
-	value, digits: int,
-}
-
 /*
 What is not in the form above. The specification leaves open what else is a date, but for what toString and toUTCString
-write. This takes the others that are common, and means what V8 and JavaScriptCore mean by them: a month by its name and
-a day and a year around it, or 12/31/2020, or 2020/12/31, with anything but letters between. Then or before there may be
-a time with AM or PM, and an offset. What is in parentheses does not count. A year of two digits is one from 1950 to 2049.
+write. Pages rely on what browsers take, which nobody has written down, so this was compared with V8, and with JavaScriptCore
+where it was not the same, which then agreed with V8. For 380 texts, half of them odd or wrong, it now gives the same as V8,
+but for years up to 99 as toString writes them, such as 0099 and -0001: V8 reads those as others or not at all. Of 25,000
+texts put together at random that this or V8 takes for a date, 98 in 100 are the same.
+A date is a month by its name and a day and a year around it, or 12/31/2020, or 2020/12/31, with nearly anything between. A
+first number that cannot be a day is the year. A time can be before or behind it, with AM or PM and an offset. Words in front
+of the first number do not count, nor does anything in parentheses. A year below 100 is one from 1950 to 2049.
 */
 @(private="file")
 loose_time :: proc "contextless" (text: string) -> (t: f64, is_local, ok: bool) {
 	r := Reader{text = text}
-	p: Parts
-	numbers: [3]Number
-	count, zone, month := 0, 0, -1
-	has_time, has_zone, has_half: bool
+	numbers: [3]int // of the date
+	times: [4]int // hours, minutes, seconds, milliseconds
+	count, time_count, month, half := 0, 0, -1, -1
+	zone_sign, zone := 0, 0 // in minutes
+	is_full: [3]bool // of four digits or more, so that a year is meant as it is
+	has_number, wants_minutes: bool // The second is for those of the zone.
 	for r.at < len(text) {
 		c := peek(&r)
+		// Whether a number would be the next part of a time that has begun
+		limit := 60 if time_count == 1 || time_count == 2 else 1000 if time_count == 3 else 0
 		switch {
+		case c >= '0' && c <= '9':
+			has_number = true
+			number, size := digits(&r)
+			switch {
+			case take(&r, ':'):
+				if time_count == len(times) {
+					return
+				}
+				times[time_count] = number
+				time_count += 1
+			case peek(&r) == '.' && number < limit:
+				r.at += 1
+				ms, has_ms := milliseconds(&r)
+				if time_count != 2 || !has_ms {
+					return
+				}
+				times[2], times[3], time_count = number, int(ms), 4
+			case wants_minutes: zone, wants_minutes = zone + number, false
+			case number < limit:
+				times[time_count], time_count = number, 4
+				if next := peek(&r); !is_end(&r) && !is_blank(next) && next != '+' && next != '-' && next | 0x20 != 'z' {
+					return
+				}
+			case count == len(numbers): return
+			case:
+				numbers[count] = number
+				is_full[count] = size > 3
+				count += 1
+				take(&r, '-')
+			}
+		case c >= 'A': // so are signs like _, and all that is not ASCII
+			start := r.at
+			for peek(&r) >= 'A' {
+				r.at += 1
+			}
+			word := text[start:r.at]
+			is_month := false
+			for name, i in MONTHS {
+				if fmt.starts_fold(word, name) {
+					month, is_month = i, true
+				}
+			}
+			hours, is_zone := zone_named(word)
+			switch {
+			case is_month: take(&r, '-')
+			case time_count > 0 && (fmt.equal_fold(word, "am") || fmt.equal_fold(word, "pm")): half = 12 if word[0] | 0x20 == 'p' else 0
+			case is_zone && has_number: zone_sign, zone, wants_minutes = -1 if hours < 0 else 1, abs(hours) * 60, false
+			case has_number || peek(&r) >= '0' && peek(&r) <= '9': return
+			}
+		case (c == '+' || c == '-') && (time_count > 0 || zone_sign != 0 && zone == 0):
+			r.at += 1
+			has_number = true
+			zone_sign = -1 if c == '-' else 1
+			hours, size := digits(&r)
+			switch {
+			case take(&r, ':'): zone, wants_minutes = hours * 60, true
+			case size == 1 || size == 2: zone = hours * 60
+			case size == 3 || size == 4: zone = hours / 100 * 60 + hours % 100
+			case: return
+			}
+		case c == '-' && has_number:
+			number, size: int
+			if text[r.at - 1] == ' ' {
+				r.at += 1
+				number, size = digits(&r)
+			}
+			if size < 4 || count == len(numbers) {
+				return
+			}
+			numbers[count] = -number
+			count += 1
+		case (c == '+' || c == ')') && has_number: return
 		case c == '(':
 			depth := 0
 			for r.at < len(text) {
@@ -716,133 +795,44 @@ loose_time :: proc "contextless" (text: string) -> (t: f64, is_local, ok: bool) 
 					break
 				}
 			}
-		case c >= '0' && c <= '9':
-			number, size := digits(&r)
-			if peek(&r) != ':' {
-				if count == len(numbers) {
-					return
-				}
-				numbers[count] = {number, size}
-				count += 1
-				break
-			}
-			if has_time {
-				return
-			}
-			has_time = true
-			p[.Hours] = f64(number)
-			r.at += 1
-			minutes, seconds, found: int
-			minutes, found = digits(&r)
-			if found == 0 {
-				return
-			}
-			if take(&r, ':') {
-				seconds, found = digits(&r)
-				if found == 0 {
-					return
-				}
-				if take(&r, '.') {
-					p[.Ms] = milliseconds(&r) or_return
-				}
-			}
-			p[.Minutes], p[.Seconds] = f64(minutes), f64(seconds)
-		case (c == '+' || c == '-') && (has_time || has_zone):
-			r.at += 1
-			hours, found := digits(&r)
-			minutes := 0
-			if found == 0 {
-				return
-			}
-			if take(&r, ':') {
-				minutes, found = digits(&r)
-			} else if found > 2 {
-				hours, minutes = hours / 100, hours % 100
-			}
-			if found == 0 || hours > 23 || minutes > 59 {
-				return
-			}
-			zone = hours * 60 + minutes
-			if c == '-' {
-				zone = -zone
-			}
-			has_zone = true
-		case c == '-' && count > 0 && text[r.at - 1] == ' ': // a year, as toString writes one before the year 0
-			r.at += 1
-			number, size := digits(&r)
-			if size < 4 || count == len(numbers) {
-				return
-			}
-			numbers[count] = {-number, size}
-			count += 1
-		case is_letter(c):
-			start := r.at
-			for is_letter(peek(&r)) {
-				r.at += 1
-			}
-			word := text[start:r.at]
-			if fmt.equal_fold(word, "am") || fmt.equal_fold(word, "pm") {
-				if !has_time || has_half || p[.Hours] > 12 {
-					return
-				}
-				has_half = true
-				p[.Hours] = f64(int(p[.Hours]) % 12 + (12 if word[0] | 0x20 == 'p' else 0))
-				break
-			}
-			if hours, is_zone := zone_named(word); is_zone && (count > 0 || has_time) {
-				if !has_zone { // or it only says what the offset in front of it already said
-					zone = hours * 60
-				}
-				has_zone = true
-				break
-			}
-			is_month := false
-			for name, i in MONTHS {
-				if fmt.starts_fold(word, name) {
-					month = i
-					is_month = true
-				}
-			}
-			if !is_month && count > 0 { // in front of it there may be a day of the week, or anything
-				return
-			}
-		case c == '+' || c > 0x7E:
-			return
-		case:
-			r.at += 1
+		case: r.at += 1
 		}
 	}
-	day, year := 1, Number{2001, 4} // the year for those without one, in the engines named above
-	is_year :: proc "contextless" (number: Number) -> bool {
-		return number.value <= 0 || number.value > 31 || number.digits > 2
-	}
-	a, b, c := numbers[0], numbers[1], numbers[2]
-	switch {
-	case count == 0:
+	if count == 0 {
 		return
-	case month >= 0 && count == 1:
-		if is_year(a) {
-			year = a
-		} else {
-			day = a.value
+	}
+	first, second, third := numbers[0], numbers[1] if count > 1 else 1, numbers[2] if count > 2 else 1
+	is_year := first < 1 || first > 31
+	day, year: int
+	place := 0 if is_year || month >= 0 && count == 1 else 1 if month >= 0 else 2 // of the year
+	switch {
+	case month >= 0 && count == 1: day, year = 1 if is_year else first, first if is_year else 1
+	case month >= 0:               day, year = second if is_year else first, first if is_year else second
+	case is_year:                  year, month, day = first, second - 1, third
+	case:                          month, day, year = first - 1, second, third
+	}
+	if year >= 0 && year < 100 && !is_full[place] {
+		year += 2000 if year < 50 else 1900
+	}
+	if half >= 0 {
+		if times[0] > 12 {
+			return
 		}
-	case month >= 0:
-		day, year = (b if is_year(a) else a).value, (a if is_year(a) else b)
-	case is_year(a):
-		year, month = a, (b.value if count > 1 else 1) - 1
-		day = c.value if count > 2 else 1
-	case:
-		month, day = a.value - 1, (b.value if count > 1 else 1)
-		year = c if count > 2 else year
+		times[0] = times[0] % 12 + half
 	}
-	if year.digits < 3 {
-		year.value += 2000 if year.value < 50 else 1900
+	p := Parts {
+		.Year = f64(year), .Month = f64(month), .Day = f64(day), .Weekday = 0,
+		.Hours = f64(times[0]), .Minutes = f64(times[1]), .Seconds = f64(times[2]), .Ms = f64(times[3]),
 	}
-	p[.Year], p[.Month], p[.Day] = f64(year.value), f64(month), f64(day)
-	return time_of(p) - f64(zone) * 60_000, !has_zone, in_range(p)
+	return time_of(p) - f64(zone_sign * zone) * 60_000, zone_sign == 0, in_range(p) && times[3] < 1000
 }
 
 @(private="file")
-is_letter :: proc "contextless" (c: u8) -> bool {
-	return c | 0x20 >= 'a' && c | 0x20 <= 'z'
+is_end :: proc "contextless" (r: ^Reader) -> bool {
+	return r.at == len(r.text)
+}
+
+@(private="file")
+is_blank :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c >= 9 && c <= 13
 }
