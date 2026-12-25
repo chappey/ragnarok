@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7006
-fail 3121
+pass 7034
+fail 3093
 blank 28
 crash 0
 hang 0
@@ -259,8 +259,6 @@ fail shand-border-001.xht
 
 css/CSS2/box-display/
 fail block-in-inline-007.xht
-fail block-in-inline-relpos-001.xht
-fail block-in-inline-relpos-002.xht
 fail block-in-inline-self-collapsing-only-child.html
 fail block-in-inline-zero-height-margin-collapse.html
 fail box-generation-002.xht
@@ -325,7 +323,6 @@ fail c5504-imrgn-l-003.xht
 fail c5504-imrgn-l-005.xht
 fail c5504-imrgn-l-006.xht
 fail c5505-imrgn-000.xht
-fail c5505-mrgn-003.xht
 fail c5507-ipadn-r-002.xht
 fail c5507-ipadn-r-003.xht
 fail c5507-ipadn-r-004.xht
@@ -371,7 +368,6 @@ fail float-replaced-height-007.xht
 fail float-replaced-width-007.xht
 fail float-replaced-width-008.xht
 fail float-replaced-width-009.xht
-fail floats-153.xht
 fail floats-bfc-003.html
 fail margin-collapse-033.xht
 fail margin-collapse-034.xht
@@ -500,7 +496,6 @@ fail quotes-applies-to-015.xht
 
 css/CSS2/linebox/
 fail baseline-block-with-overflow-001.html
-fail inline-box-002.xht
 fail inline-formatting-context-023.xht
 fail line-height-080.xht
 fail line-height-083.xht
@@ -515,7 +510,6 @@ fail vertical-align-baseline-004a.xht
 fail vertical-align-baseline-005a.xht
 fail vertical-align-middle-001.html
 fail vertical-align-middle-002.html
-fail vertical-align-negative-leading-001.html
 fail vertical-align-sub-001.xht
 fail vertical-align-super-001.xht
 
@@ -609,7 +603,6 @@ fail block-in-inline-align-last-001.html
 fail block-in-inline-empty-002.xht
 fail block-in-inline-empty-004.xht
 fail block-in-inline-first-line-002.html
-fail block-in-inline-float-between-001.xht
 fail block-in-inline-margins-002a.xht
 fail block-in-inline-margins-002b.xht
 fail block-in-inline-nested-002.xht
@@ -753,44 +746,25 @@ fail absolute-replaced-width-076.xht
 fail abspos-024.xht
 fail abspos-containing-block-005.xht
 fail abspos-containing-block-006.xht
-fail abspos-float-with-inline-container.html
-fail abspos-inline-007.xht
-fail abspos-inline-008.xht
 fail abspos-negative-margin-001.html
 fail bottom-091.xht
 fail bottom-092.xht
-fail bottom-103.xht
-fail bottom-104.xht
-fail bottom-113.xht
 fail left-091.xht
 fail left-092.xht
-fail left-103.xht
-fail left-104.xht
-fail left-113.xht
 fail left-offset-003.xht
 fail left-offset-percentage-001.xht
 fail position-006.xht
 fail position-absolute-007.xht
 fail position-relative-010.xht
-fail position-relative-032.xht
-fail position-relative-033.xht
 fail position-relative-035.xht
 fail position-relative-038.xht
 fail position-relative-nested-001.xht
-fail relpos-calcs-001.xht
-fail relpos-calcs-002.xht
 fail relpos-calcs-006.xht
-fail relpos-calcs-007.xht
 fail right-091.xht
 fail right-092.xht
-fail right-103.xht
-fail right-104.xht
 fail right-113.xht
 fail top-091.xht
 fail top-092.xht
-fail top-103.xht
-fail top-104.xht
-fail top-113.xht
 
 css/CSS2/sec5/
 fail first-line-000.xht
@@ -1579,13 +1553,10 @@ fail overflow-applies-to-001.xht
 css/CSS2/visuren/
 fail emptyspan-2.html
 fail emptyspan-4.html
-fail float-inside-inline-between-blocks-1.html
-fail inherit-static-offset-002.xht
 fail left-offset-position-fixed-001.xht
 fail position-absolute-percentage-inherit-001.xht
 fail split-inner-inline-2.html
 fail table-pseudo-in-part3-1.html
-fail top-114.xht
 
 css/CSS2/zindex/
 fail stack-floats-001.xht
@@ -2932,6 +2903,7 @@ blank row-line-names-017.html
 css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/
 fail overflow-hidden-does-not-prohibit-subgrid.html
 fail row-item-percentage-height-001.html
+fail row-subgrid-abs-pos-001.html
 fail row-subgrid-abs-pos-002.html
 fail row-subgrid-button.html
 fail row-subgrid-ignores-height-001.html

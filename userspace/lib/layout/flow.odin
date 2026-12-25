@@ -422,29 +422,77 @@ page_place :: proc "contextless" (l: ^Layout, box: u32) -> (x, y: f32) {
 	return
 }
 
-// The box that a positioned one is placed in, or 0 for the window. https://www.w3.org/TR/css-position-3/#def-cb
+// The box that a positioned one is placed in, or 0 for the window, and the inline element in that box if it is one.
+// https://www.w3.org/TR/css-position-3/#def-cb
 @(private)
-holder_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 	is_fixed := style(l, box).word[.Position] == .Fixed
-	for holder := l.boxes[box].parent; holder != 0; holder = l.boxes[holder].parent {
+	for inner := box; inner != 0; inner = holder {
+		holder = l.boxes[inner].parent
 		if l.boxes[holder].kind == .Lines {
-			continue
+			holder = l.boxes[holder].parent
 		}
-		s := style(l, holder)
-		if !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) {
-			return holder
+		for item = l.boxes[inner].item; item != 0 && !is_fixed; item = l.items[item].above {
+			if l.c.styles[l.items[item].style].word[.Position] != .Static {
+				return
+			}
+		}
+		if holder == 0 {
+			break
+		}
+		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) {
+			return holder, 0
 		}
 	}
-	return 0
+	return 0, 0
+}
+
+// The padding boxes of an inline element, from the first to the last. https://www.w3.org/TR/css-position-3/#def-cb
+@(private)
+inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect, ok: bool) {
+	node, style_ := l.items[item].node, l.items[item].style
+	right, bottom: f32
+	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
+		b := &l.boxes[child]
+		if b.kind != .Lines {
+			continue
+		}
+		for &frag in l.frags[b.frag_first:][:b.frag_count] {
+			if frag.kind != .Back || frag.node != node || frag.style != style_ {
+				continue
+			}
+			x, y := b.x + frag.x, b.y + frag.y
+			if !ok {
+				area, ok = {x = x, y = y}, true
+			}
+			right, bottom = x + frag.w, y + frag.h
+		}
+	}
+	s := &l.c.styles[style_]
+	area.x += s.length[.Border_Left_Width].px
+	area.y += s.length[.Border_Top_Width].px
+	area.w = max(right - s.length[.Border_Right_Width].px - area.x, 0)
+	area.h = max(bottom - s.length[.Border_Bottom_Width].px - area.y, 0)
+	return
 }
 
 @(private)
 waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	holder := holder_of(l, box)
+	holder, item := holder_of(l, box)
 	area := Rect{0, 0, l.width, l.height}
-	if holder != 0 {
+	px, py := page_place(l, b.parent)
+	if item != 0 {
+		x, y := page_place(l, holder)
+		ok: bool
+		if area, ok = inline_area(l, holder, item); ok {
+			area.x += x
+			area.y += y
+		} else { // nothing is in it that makes a line
+			area = {px + b.x, py + b.y, 0, 0}
+		}
+	} else if holder != 0 {
 		h := &l.boxes[holder]
 		hs := &l.c.styles[h.style]
 		area.x, area.y = page_place(l, holder)
@@ -454,7 +502,6 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		area.w = h.w - left - hs.length[.Border_Right_Width].px
 		area.h = h.h - top - hs.length[.Border_Bottom_Width].px
 	}
-	px, py := page_place(l, b.parent)
 	left, right, top, bottom := s.length[.Left], s.length[.Right], s.length[.Top], s.length[.Bottom]
 	edges_make(l, box, area.w)
 	w, h := f32(-1), f32(-1)

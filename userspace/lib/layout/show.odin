@@ -214,10 +214,11 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 	if frag.box != 0 {
 		return frag.box
 	}
+	dx, dy := moved_by(l, frag.above, l.boxes[place.box].parent)
 	if s := &l.c.styles[frag.style]; s.word[.Visibility] == .Visible && s.opacity >= 0.05 {
 		out_add(l, {
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
-			x = place.x + frag.x, y = place.y + frag.y, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
+			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
 		})
 	}
 	return 0
@@ -249,7 +250,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
 		if is_late || b.floats {
 			if position == .Absolute || position == .Fixed { // nothing cuts it off between it and that box
-				holder := holder_of(l, place.box)
+				holder, _ := holder_of(l, place.box)
 				place.frame = l.boxes[holder].frame if holder != 0 else 0
 			}
 			place.order = FLOAT
@@ -264,11 +265,15 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	px, py := place.x, place.y
 	place.x += b.x
 	place.y += b.y
-	if position == .Relative { // https://www.w3.org/TR/css-position-3/#relpos-insets
-		around := l.boxes[b.parent].w if b.parent != 0 else l.width
-		left, right, top, bottom := s.length[.Left], s.length[.Right], s.length[.Top], s.length[.Bottom]
-		place.x += length(left, around) if !is_auto(left) else -length(right, around)
-		place.y += length(top, 0) if !is_auto(top) else -length(bottom, 0)
+	if b.item != 0 || position == .Relative {
+		around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
+		dx, dy := moved_by(l, b.item, around)
+		if position == .Relative {
+			x, y := relative_by(l, s, around)
+			dx, dy = dx + x, dy + y
+		}
+		place.x += dx
+		place.y += dy
 	}
 	x, y := place.x, place.y
 	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}

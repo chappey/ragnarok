@@ -62,7 +62,7 @@ Box :: struct {
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
 	fixed:   bool, // and that this is the last word
 	above:   f32, // Table: the height of what is over it
-	item:    u32, // Lines: the first item
+	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32,
 	frame:   u16, // of what is in it
 }
@@ -98,6 +98,7 @@ Frag :: struct {
 	node:  Id,
 	style: u32,
 	box:   u32,
+	above: u32, // the inline element that it is of, or 0
 	x, y, w, h: f32, // y is the way up from the baseline until the line is done
 	ascent: f32,
 	text:  string,

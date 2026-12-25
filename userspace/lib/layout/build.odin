@@ -202,7 +202,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 				lines_open(l, b)
 			}
 			l.boxes[made].parent = b.lines
-			l.boxes[made].floats, l.boxes[made].out, l.boxes[made].line_wide = floats, out, true
+			l.boxes[made].floats, l.boxes[made].out, l.boxes[made].line_wide, l.boxes[made].item = floats, out, true, b.above
 			item_add(l, b, {kind = .Float if floats else .Out if out else .Atom, node = id, style = n.user, box = made})
 			l.boxes[made].depth = l.boxes[b.lines].depth + 2 // laying it out takes more of the stack
 			inner_build(l, made, id)
@@ -218,7 +218,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if made == 0 {
 		return false
 	}
-	l.boxes[made].floats, l.boxes[made].out = floats, out
+	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item = floats, out, b.above
 	if kind == .Cell || kind == .Column { // https://html.spec.whatwg.org/multipage/tables.html#attr-tdth-colspan
 		value, _ := html.attr(d, id, "colspan" if kind == .Cell else "span")
 		l.boxes[made].columns = u16(clamp(html_number(value, 1), 1, 1000))
@@ -488,7 +488,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if made == 0 {
 		return
 	}
-	l.boxes[made].floats, l.boxes[made].out = s.word[.Float] != .None, out
+	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item = s.word[.Float] != .None, out, b.above
 	if in_line {
 		l.boxes[made].parent, l.boxes[made].line_wide = b.lines, true
 		item_add(l, b, {kind = .Out if out else .Float if s.word[.Float] != .None else .Atom, style = number, box = made})

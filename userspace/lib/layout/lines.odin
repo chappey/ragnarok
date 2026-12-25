@@ -293,12 +293,45 @@ is_seen :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0
 }
 
+// How far the inline elements around something move it from its place, without a change to what is beside it.
+// https://www.w3.org/TR/css-position-3/#relpos-insets
+@(private)
+moved_by :: proc "contextless" (l: ^Layout, above, holder: u32) -> (x, y: f32) {
+	for at := above; at != 0; at = l.items[at].above {
+		if s := &l.c.styles[l.items[at].style]; s.word[.Position] == .Relative {
+			dx, dy := relative_by(l, s, holder)
+			x += dx
+			y += dy
+		}
+	}
+	return
+}
+
+// The same for one that is positioned itself, in the box `holder`
+@(private)
+relative_by :: proc "contextless" (l: ^Layout, s: ^css.Style, holder: u32) -> (x, y: f32) {
+	w, h := l.width, l.height
+	if holder != 0 {
+		b := &l.boxes[holder]
+		w = max(b.w - across(b.pad), 0)
+		h = max(b.h - upright(b.pad), 0) if !is_auto(style(l, holder).length[.Height]) else -1
+	}
+	left, right := s.length[.Left], s.length[.Right]
+	x = length(left, w) if !is_auto(left) else -length(right, w)
+	if top, ok := height_of(s.length[.Top], h); ok {
+		y = top
+	} else if bottom, is_known := height_of(s.length[.Bottom], h); is_known {
+		y = -bottom
+	}
+	return
+}
+
 @(private)
 open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, around: f32, begins: bool) {
 	item := &l.items[number]
 	s := &l.c.styles[item.style]
 	item.frag = 0
-	seen := is_seen(s)
+	seen := is_seen(s) || s.word[.Position] != .Static // what is positioned in it needs its place
 	if l.d.quirks && !seen { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
 		return
 	}
@@ -314,7 +347,7 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	bottom := length(s.length[.Padding_Bottom], around) + s.length[.Border_Bottom_Width].px
 	item.frag = frag_add(l, {
 		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
-		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart,
+		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, above = number,
 	})
 }
 
@@ -626,7 +659,7 @@ text_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item
 	} else {
 		frag^ = frag_add(l, {
 			kind = .Text, node = item.node, style = item.style, x = line.x, y = up + ascent, w = wide, h = ascent + descent,
-			ascent = ascent, text = item.text[from:to], apart = apart,
+			ascent = ascent, text = item.text[from:to], apart = apart, above = item.above,
 		})
 	}
 	line.x += wide
