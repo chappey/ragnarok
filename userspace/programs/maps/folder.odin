@@ -406,15 +406,37 @@ pins_load :: proc "contextless" () -> Pins_Error {
 	return .None
 }
 
-// Reads the file again first, so what somebody else has written there meanwhile stays.
+// Reads the file while nobody else can write it, which lasts until pins_save or pins_leave.
+@(private)
+pins_take :: proc "contextless" () -> Pins_Error {
+	f := folder()
+	if f == nil {
+		return .No_Folder
+	}
+	if g_files_error = ipc.replace_begin(f, PINS_FILE); g_files_error != .None {
+		return .Files
+	}
+	error := pins_load()
+	if error != .None {
+		pins_leave()
+	}
+	return error
+}
+
+@(private)
+pins_leave :: proc "contextless" () {
+	ipc.fs_call(folder(), .Forget)
+}
+
 pin_add :: proc "contextless" (place: Place, name: string) -> Pins_Error {
 	if f := folder(); f != nil && !f.writable {
 		return .Read_Only
 	}
-	pins_load() or_return
+	pins_take() or_return
 	line: [LINE_BYTES_MOST]u8
 	count, ok := text_add(string(g_text[:g_text_count]), pin_write(&line, place, name), g_next[:])
 	if !ok {
+		pins_leave()
 		return .Full
 	}
 	return pins_save(count)
@@ -427,9 +449,10 @@ pin_remove :: proc "contextless" (pin: Pin) -> Pins_Error {
 	}
 	buffer: [LINE_BYTES_MOST]u8 // the text is read again
 	line := string(buffer[:copy(buffer[:], g_text[pin.line:][:pin.line_count])])
-	pins_load() or_return
+	pins_take() or_return
 	at := line_find(string(g_text[:g_text_count]), line, int(pin.line))
 	if at < 0 {
+		pins_leave()
 		return .Gone
 	}
 	return pins_save(text_remove(string(g_text[:g_text_count]), at, g_next[:]))
@@ -438,23 +461,7 @@ pin_remove :: proc "contextless" (pin: Pin) -> Pins_Error {
 // Puts the first bytes of g_next in place of the file, all of them or nothing.
 @(private)
 pins_save :: proc "contextless" (count: int) -> Pins_Error {
-	f := folder()
-	error := ipc.fs_call(f, .Create, PINS_FILE)
-	if error == .None {
-		for at := 0; error == .None; {
-			c := f.channel
-			chunk := copy(c.data.bytes[:], g_next[at:count])
-			c.count = u32(chunk)
-			error = ipc.fs_call(f, .Write)
-			at += chunk
-			if chunk < ipc.FILE_BYTES {
-				break
-			}
-		}
-		if end := ipc.fs_call(f, .Keep if error == .None else .Forget); error == .None {
-			error = end
-		}
-	}
+	error := ipc.replace_end(folder(), g_next[:count])
 	if g_files_error = error; error != .None {
 		return .Files
 	}

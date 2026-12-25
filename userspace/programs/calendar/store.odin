@@ -85,10 +85,32 @@ text_take :: proc "contextless" (count: int) {
 	g_event_count, g_strange, g_strange_first = text_read(text_now(), g_events[:])
 }
 
+// Reads the file while nobody else can write it, which lasts until store_save or store_leave.
+@(private)
+store_take :: proc "contextless" () -> Store_Error {
+	if app.g_folder_count == 0 {
+		return store_load()
+	}
+	if g_files_error = ipc.replace_begin(&app.g_folders[0].files, FILE); g_files_error != .None {
+		return .Files
+	}
+	error := store_load()
+	if error != .None {
+		store_leave()
+	}
+	return error
+}
+
+@(private)
+store_leave :: proc "contextless" () {
+	ipc.fs_call(&app.g_folders[0].files, .Forget)
+}
+
 store_add :: proc "contextless" (line: string) -> Store_Error {
-	store_load() or_return
+	store_take() or_return
 	count, ok := text_add(text_now(), line, g_next[:])
 	if !ok {
+		store_leave()
 		return .Full
 	}
 	store_save(count) or_return
@@ -98,13 +120,15 @@ store_add :: proc "contextless" (line: string) -> Store_Error {
 
 // Writes another line in place of one that was `at` there when the user saw it.
 store_change :: proc "contextless" (old: string, at: int, line: string) -> Store_Error {
-	store_load() or_return
+	store_take() or_return
 	place := line_find(text_now(), old, at)
 	if place < 0 {
+		store_leave()
 		return .Gone
 	}
 	count, ok := text_replace(text_now(), place, line, g_next[:])
 	if !ok {
+		store_leave()
 		return .Full
 	}
 	store_save(count) or_return
@@ -114,9 +138,10 @@ store_change :: proc "contextless" (old: string, at: int, line: string) -> Store
 
 // `at` is where the line was when the user saw it.
 store_remove :: proc "contextless" (line: string, at: int) -> Store_Error {
-	store_load() or_return
+	store_take() or_return
 	place := line_find(text_now(), line, at)
 	if place < 0 {
+		store_leave()
 		return .Gone
 	}
 	return store_save(text_remove(text_now(), place, g_next[:]))
@@ -125,23 +150,7 @@ store_remove :: proc "contextless" (line: string, at: int) -> Store_Error {
 // Puts the first bytes of g_next in place of the file, all of them or nothing.
 @(private)
 store_save :: proc "contextless" (count: int) -> Store_Error {
-	f := &app.g_folders[0].files
-	error := ipc.fs_call(f, .Create, FILE)
-	if error == .None {
-		for at := 0; error == .None; {
-			c := f.channel
-			chunk := copy(c.data.bytes[:], g_next[at:count])
-			c.count = u32(chunk)
-			error = ipc.fs_call(f, .Write)
-			at += chunk
-			if chunk < ipc.FILE_BYTES {
-				break
-			}
-		}
-		if end := ipc.fs_call(f, .Keep if error == .None else .Forget); error == .None {
-			error = end
-		}
-	}
+	error := ipc.replace_end(&app.g_folders[0].files, g_next[:count])
 	if g_files_error = error; error != .None {
 		return .Files
 	}
