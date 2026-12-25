@@ -10,10 +10,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	RegExp-trailing-escape-BMP.js
 - annexB/built-ins/RegExp/buffer-boundaries/
 - annexB/built-ins/RegExp/legacy-accessors/
-- annexB/built-ins/RegExp/named-groups/
-	non-unicode-malformed.js
 + annexB/built-ins/RegExp/prototype/compile/
-	duplicate-named-capturing-groups-syntax.js
 	this-cross-realm-instance.js
 	this-subclass-instance.js
 - annexB/built-ins/String/prototype/match/
@@ -233,7 +230,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm-one.js
 	proto-from-ctor-realm-two.js
 	proto-from-ctor-realm-zero.js
-- built-ins/Date/prototype/toTemporalInstant/
 - built-ins/DisposableStack/
 + built-ins/Error/
 	proto-from-ctor-realm.js
@@ -352,113 +348,14 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	trap-is-not-callable-realm.js
 + built-ins/RegExp/
 	duplicate-flags.js
-	duplicate-named-capturing-groups-syntax.js
-	early-err-modifiers-code-point-repeat-i-1.js
-	early-err-modifiers-code-point-repeat-i-2.js
-	early-err-modifiers-other-code-point-arbitrary.js
-	early-err-modifiers-other-code-point-combining-i.js
-	early-err-modifiers-other-code-point-combining-m.js
-	early-err-modifiers-other-code-point-combining-s.js
-	early-err-modifiers-other-code-point-d.js
-	early-err-modifiers-other-code-point-g.js
-	early-err-modifiers-other-code-point-non-display-1.js
-	early-err-modifiers-other-code-point-non-display-2.js
-	early-err-modifiers-other-code-point-non-flag.js
-	early-err-modifiers-other-code-point-u.js
-	early-err-modifiers-other-code-point-uppercase-I.js
-	early-err-modifiers-other-code-point-y.js
-	early-err-modifiers-other-code-point-zwj.js
-	early-err-modifiers-other-code-point-zwnbsp.js
-	early-err-modifiers-other-code-point-zwnj.js
-	early-err-modifiers-should-not-case-fold-i.js
-	early-err-modifiers-should-not-case-fold-m.js
-	early-err-modifiers-should-not-case-fold-s.js
-	early-err-modifiers-should-not-unicode-case-fold-i.js
-	early-err-modifiers-should-not-unicode-case-fold-s.js
 	proto-from-ctor-realm.js
-	syntax-err-arithmetic-modifiers-add-remove-i.js
-	syntax-err-arithmetic-modifiers-add-remove-m.js
-	syntax-err-arithmetic-modifiers-add-remove-multi-duplicate.js
-	syntax-err-arithmetic-modifiers-add-remove-s-escape.js
-	syntax-err-arithmetic-modifiers-add-remove-s.js
-	syntax-err-arithmetic-modifiers-both-empty.js
-	syntax-err-arithmetic-modifiers-code-point-repeat-i-1.js
-	syntax-err-arithmetic-modifiers-code-point-repeat-i-2.js
-	syntax-err-arithmetic-modifiers-other-code-point-arbitrary.js
-	syntax-err-arithmetic-modifiers-other-code-point-combining-i.js
-	syntax-err-arithmetic-modifiers-other-code-point-combining-m.js
-	syntax-err-arithmetic-modifiers-other-code-point-combining-s.js
-	syntax-err-arithmetic-modifiers-other-code-point-d.js
-	syntax-err-arithmetic-modifiers-other-code-point-g.js
-	syntax-err-arithmetic-modifiers-other-code-point-non-display-1.js
-	syntax-err-arithmetic-modifiers-other-code-point-non-display-2.js
-	syntax-err-arithmetic-modifiers-other-code-point-non-flag.js
-	syntax-err-arithmetic-modifiers-other-code-point-u.js
-	syntax-err-arithmetic-modifiers-other-code-point-uppercase-I.js
-	syntax-err-arithmetic-modifiers-other-code-point-y.js
-	syntax-err-arithmetic-modifiers-other-code-point-zwj.js
-	syntax-err-arithmetic-modifiers-other-code-point-zwnbsp.js
-	syntax-err-arithmetic-modifiers-other-code-point-zwnj.js
-	syntax-err-arithmetic-modifiers-reverse-add-remove-i.js
-	syntax-err-arithmetic-modifiers-reverse-add-remove-m.js
-	syntax-err-arithmetic-modifiers-reverse-add-remove-multi-duplicate.js
-	syntax-err-arithmetic-modifiers-reverse-add-remove-s-escape.js
-	syntax-err-arithmetic-modifiers-reverse-add-remove-s.js
-	syntax-err-arithmetic-modifiers-reverse-code-point-repeat-i-1.js
-	syntax-err-arithmetic-modifiers-reverse-code-point-repeat-i-2.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-arbitrary.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-combining-i.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-combining-m.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-combining-s.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-d.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-g.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-non-display-1.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-non-display-2.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-non-flag.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-u.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-uppercase-I.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-y.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-zwj.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-zwnbsp.js
-	syntax-err-arithmetic-modifiers-reverse-other-code-point-zwnj.js
-	syntax-err-arithmetic-modifiers-reverse-should-not-case-fold-i.js
-	syntax-err-arithmetic-modifiers-reverse-should-not-case-fold-m.js
-	syntax-err-arithmetic-modifiers-reverse-should-not-case-fold-s.js
-	syntax-err-arithmetic-modifiers-reverse-should-not-unicode-case-fold-i.js
-	syntax-err-arithmetic-modifiers-reverse-should-not-unicode-case-fold-s.js
-	syntax-err-arithmetic-modifiers-should-not-case-fold-i.js
-	syntax-err-arithmetic-modifiers-should-not-case-fold-m.js
-	syntax-err-arithmetic-modifiers-should-not-case-fold-s.js
-	syntax-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js
-	syntax-err-arithmetic-modifiers-should-not-unicode-case-fold-s.js
-	unicode_restricted_quantifiable_assertion.js
 - built-ins/RegExp/CharacterClassEscapes/
 - built-ins/RegExp/buffer-boundaries/
 + built-ins/RegExp/escape/
 	cross-realm.js
-- built-ins/RegExp/lookBehind/
 - built-ins/RegExp/match-indices/
 + built-ins/RegExp/named-groups/
-	duplicate-names-exec.js
-	duplicate-names-group-property-enumeration-order.js
 	duplicate-names-match-indices.js
-	duplicate-names-match.js
-	duplicate-names-matchall.js
-	duplicate-names-replace.js
-	duplicate-names-replaceall.js
-	duplicate-names-search.js
-	duplicate-names-split.js
-	duplicate-names-test.js
-	lookbehind.js
-	non-unicode-property-names-invalid.js
-	non-unicode-property-names-valid.js
-	non-unicode-property-names.js
-	unicode-property-names-invalid.js
-	unicode-property-names-valid.js
-	unicode-property-names.js
-- built-ins/RegExp/property-escapes/
-	character-class.js
-	special-property-value-Script_Extensions-Unknown.js
 + built-ins/RegExp/property-escapes/generated/
 	White_Space.js
 - built-ins/RegExp/property-escapes/generated/strings/
@@ -467,7 +364,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/RegExp/prototype/dotAll/
 	cross-realm.js
 + built-ins/RegExp/prototype/exec/
-	duplicate-named-groups-properties.js
 	duplicate-named-indices-groups-properties.js
 	regexp-builtin-exec-v-u-flag.js
 	u-lastindex-mid-surrogate-indices.js
@@ -492,7 +388,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/RegExp/prototype/unicode/
 	cross-realm.js
 - built-ins/RegExp/prototype/unicodeSets/
-- built-ins/RegExp/regexp-modifiers/
 - built-ins/RegExp/unicodeSets/
 + built-ins/Set/
 	proto-from-ctor-realm.js
@@ -504,7 +399,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/String/prototype/localeCompare/
 	15.5.4.9_CE.js
 + built-ins/String/prototype/match/
-	duplicate-named-groups-properties.js
 	duplicate-named-indices-groups-properties.js
 	regexp-prototype-match-v-u-flag.js
 + built-ins/String/prototype/matchAll/
@@ -567,6 +461,131 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - built-ins/Symbol/unscopables/
 	prop-desc.js
 - built-ins/Temporal/
+	keys.js
+	prop-desc.js
++ built-ins/Temporal/Duration/
++ built-ins/Temporal/Duration/compare/
+	basic.js
+	blank-duration.js
+	calendar-possibly-required.js
+	calendar-temporal-object.js
+	duration-out-of-range-added-to-relativeto.js
+	exhaustive.js
+	order-of-operations.js
+	relativeto-hour.js
+	relativeto-month.js
+	relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range.js
+	relativeto-year.js
+	relativeto-zoneddatetime-negative-epochnanoseconds.js
+	throws-when-target-zoned-date-time-outside-valid-limits.js
++ built-ins/Temporal/Duration/prototype/round/
+	balances-days-up-to-both-years-and-months.js
+	balances-up-to-next-unit-after-rounding.js
+	balances-up-to-weeks.js
+	blank-duration.js
+	bubble-time-unit.js
+	calendar-possibly-required.js
+	calendar-temporal-object.js
+	case-where-relativeto-affects-rounding-mode-half-even.js
+	does-not-balance-up-to-weeks-if-largest-unit-is-larger-than-weeks.js
+	durations-do-not-balance-beyond-largest-unit.js
+	end-of-month-round-up.js
+	exact-multiple-of-larger-unit-plaindate.js
+	exact-multiple-of-larger-unit-zoned.js
+	february-leap-year.js
+	half-expand-is-default.js
+	invalid-increments.js
+	largestunit-plurals-accepted.js
+	largestunit-smallestunit-default.js
+	largestunit-smallestunit-mismatch.js
+	next-day-out-of-range.js
+	order-of-operations.js
+	out-of-range-nudged-epochns.js
+	relativeto-balances-down-differently-depending-on-relative-date.js
+	relativeto-balances-up-differently-depending-on-relative-date.js
+	relativeto-days-24-hours-relative-to-plain-date.js
+	relativeto-days-24-hours-relative-to-zoned-date-time.js
+	relativeto-duration-out-of-range-added-to-relative-date.js
+	relativeto-largestunit-smallestunit-combinations.js
+	relativeto-plaindate-large-time-component-out-of-range.js
+	relativeto-propertybag-calendar-wrong-type.js
+	relativeto-propertybag-timezone-large-time-component-out-of-range.js
+	relativeto-rounding-date.js
+	relativeto-rounding-near-minimum-date.js
+	relativeto-wrong-type.js
+	relativeto-zoneddatetime-at-limits.js
+	relativeto-zoneddatetime-large-time-component-out-of-range.js
+	relativeto-zoneddatetime-negative-epochnanoseconds.js
+	relativeto-zoneddatetime-slots.js
+	round-and-balance-calendar-units-with-increment-disallowed.js
+	round-cross-unit-boundary.js
+	rounding-increment-relativeto.js
+	rounding-increments.js
+	rounding-is-noop.js
+	rounding-window.js
+	roundingincrement-days-large.js
+	roundingincrement-non-integer.js
+	roundingincrement-out-of-range.js
+	roundingmode-ceil.js
+	roundingmode-expand.js
+	roundingmode-floor.js
+	roundingmode-halfCeil.js
+	roundingmode-halfEven.js
+	roundingmode-halfExpand.js
+	roundingmode-halfFloor.js
+	roundingmode-halfTrunc.js
+	roundingmode-trunc.js
+	singular-units.js
+	smallestunit-plurals-accepted.js
+	total-duration-nanoseconds-too-large-with-zoned-datetime.js
+	valid-increments.js
+	zero-duration.js
++ built-ins/Temporal/Duration/prototype/toString/
+	smallestunit-plurals-accepted.js
++ built-ins/Temporal/Duration/prototype/total/
+	balances-days-up-to-both-years-and-months.js
+	blank-duration.js
+	calendar-possibly-required.js
+	calendar-temporal-object.js
+	no-dst-day-length.js
+	order-of-operations.js
+	relativeto-calendar-units-depend-on-relative-date.js
+	relativeto-duration-out-of-range-added-to-relative-date.js
+	relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range.js
+	relativeto-plaindate-large-time-component-out-of-range.js
+	relativeto-plaindatetime.js
+	relativeto-propertybag-calendar-wrong-type.js
+	relativeto-propertybag-timezone-large-time-component-out-of-range.js
+	relativeto-total-of-each-unit.js
+	relativeto-unit-weeks-balances-hours-into-days.js
+	relativeto-wrong-type.js
+	relativeto-zoneddatetime-at-limits.js
+	relativeto-zoneddatetime-large-time-component-out-of-range.js
+	relativeto-zoneddatetime-negative-epochnanoseconds.js
+	relativeto-zoneddatetime-with-fractional-days.js
+	rounding-window.js
+	throws-if-date-time-invalid-with-plaindate-relative.js
+	throws-if-date-time-invalid-with-zoneddatetime-relative.js
+	throws-if-target-nanoseconds-outside-valid-limits.js
+	unit-plurals-accepted-string.js
+	unit-plurals-accepted.js
+	zero-duration.js
++ built-ins/Temporal/Instant/
++ built-ins/Temporal/Instant/compare/
+	argument-zoneddatetime.js
++ built-ins/Temporal/Instant/from/
+	argument-zoneddatetime.js
++ built-ins/Temporal/Instant/prototype/equals/
+	argument-zoneddatetime.js
++ built-ins/Temporal/Instant/prototype/since/
+	argument-zoneddatetime.js
++ built-ins/Temporal/Instant/prototype/toString/
+	smallestunit-plurals-accepted.js
+- built-ins/Temporal/Instant/prototype/toZonedDateTimeISO/
+	timezone-missing.js
++ built-ins/Temporal/Instant/prototype/until/
+	argument-zoneddatetime.js
++ built-ins/Temporal/toStringTag/
 + built-ins/ThrowTypeError/
 	distinct-cross-realm.js
 + built-ins/TypedArray/prototype/copyWithin/
@@ -914,70 +933,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	numeric-separator-literal-lol-07-err.js
 	numeric-separator-literal-nonoctal-08-err.js
 	numeric-separator-literal-nonoctal-09-err.js
-- language/literals/regexp/
-	7.8.5-1.js
-	7.8.5-1gs.js
-	7.8.5-2gs.js
-	S7.8.5_A1.1_T1.js
-	S7.8.5_A1.2_T1.js
-	S7.8.5_A1.2_T2.js
-	S7.8.5_A1.2_T3.js
-	S7.8.5_A1.2_T4.js
-	S7.8.5_A1.3_T1.js
-	S7.8.5_A1.3_T2.js
-	S7.8.5_A1.3_T3.js
-	S7.8.5_A1.3_T4.js
-	S7.8.5_A1.3_T5.js
-	S7.8.5_A1.3_T6.js
-	S7.8.5_A1.4_T1.js
-	S7.8.5_A1.5_T1.js
-	S7.8.5_A1.5_T2.js
-	S7.8.5_A1.5_T3.js
-	S7.8.5_A1.5_T4.js
-	S7.8.5_A2.1_T1.js
-	S7.8.5_A2.2_T1.js
-	S7.8.5_A2.2_T2.js
-	S7.8.5_A2.3_T1.js
-	S7.8.5_A2.3_T2.js
-	S7.8.5_A2.3_T3.js
-	S7.8.5_A2.3_T4.js
-	S7.8.5_A2.3_T5.js
-	S7.8.5_A2.3_T6.js
-	S7.8.5_A2.4_T1.js
-	S7.8.5_A2.5_T1.js
-	S7.8.5_A2.5_T2.js
-	S7.8.5_A2.5_T3.js
-	S7.8.5_A2.5_T4.js
-	S7.8.5_A3.1_T1.js
-	S7.8.5_A3.1_T2.js
-	S7.8.5_A3.1_T3.js
-	S7.8.5_A3.1_T4.js
-	S7.8.5_A3.1_T5.js
-	S7.8.5_A3.1_T6.js
-	S7.8.5_A4.1.js
-	S7.8.5_A4.2.js
-	early-err-flags-unicode-escape.js
-	inequality.js
-	lastIndex.js
-	mongolian-vowel-separator-eval.js
-	mongolian-vowel-separator.js
-	regexp-first-char-no-line-separator.js
-	regexp-first-char-no-paragraph-separator.js
-	regexp-source-char-no-line-separator.js
-	regexp-source-char-no-paragraph-separator.js
-	u-astral-char-class-invert.js
-	u-astral.js
-	u-case-mapping.js
-	u-null-character-escape.js
-	u-surrogate-pairs-atom-char-class.js
-	u-surrogate-pairs-atom-dot.js
-	u-surrogate-pairs-atom-escape-char-class.js
-	u-surrogate-pairs-atom-escape-decimal.js
-	u-surrogate-pairs.js
-	u-unicode-esc.js
-	y-assertion-start.js
-- language/literals/regexp/named-groups/
-	forward-reference.js
++ language/literals/regexp/
+	S7.8.5_A1.1_T2.js
+	S7.8.5_A1.4_T2.js
+	S7.8.5_A2.1_T2.js
+	S7.8.5_A2.4_T2.js
 + language/literals/string/
 	S7.8.4_A4.3_T1.js
 	S7.8.4_A4.3_T2.js
@@ -1215,7 +1175,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
 - staging/Temporal/
-- staging/built-ins/RegExp/named-groups/
 - staging/decorators/
 - staging/explicit-resource-management/
 + staging/sm/Array/
@@ -1283,7 +1242,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	ownKeys.js
 	set.js
 + staging/sm/RegExp/
-	7.8.5-01.js
 	constructor-constructor.js
 	constructor-regexp.js
 	cross-compartment-getter.js
@@ -1291,12 +1249,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	flags.js
 	prototype-different-global.js
 	prototype.js
-	unicode-back-reference.js
 	unicode-braced.js
 	unicode-class-braced.js
 	unicode-class-raw.js
-	unicode-disallow-extended.js
-	unicode-ignoreCase-word-boundary.js
 	unicode-raw.js
 + staging/sm/String/
 	iterator_edge_cases.js

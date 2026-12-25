@@ -123,7 +123,7 @@ dom/events/
 
 dom/events/scrolling/
 0/2 save-iframe-scroll-offset-when-display-none.html
-0/4 scroll-event-fired-to-element.html
+1/4 scroll-event-fired-to-element.html
 0/4 scroll-event-fired-to-iframe.html
 0/1 scroll-event-not-fired-on-ancestor-style-change.html
 0/2 scroll-events-fired-once-per-frame-across-display-none.html
