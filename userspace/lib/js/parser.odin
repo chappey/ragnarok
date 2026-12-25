@@ -317,7 +317,7 @@ unexpected :: proc "contextless" (p: ^Parser) {
 	case .Number: lexer_fail(p, "Unexpected number")
 	case .String: lexer_fail(p, "Unexpected string")
 	case:
-		s := string_new(p.vm, p.source[p.start:min(p.at, len(p.source))])
+		s := string_new(p.vm, p.source[p.start:min(p.at, len(p.source))], true)
 		lexer_fail(p, "Unexpected token '", string_value(s) if s != nil else UNDEFINED)
 	}
 }

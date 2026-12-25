@@ -1159,7 +1159,7 @@ function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u1
 	END :: "\n})"
 	put_text(&b, END)
 	source := builder_done(&b) or_return
-	text := string_utf8(vm, as_string(source)) or_return
+	text := string_utf8(vm, as_string(source), true) or_return
 	size := string_bytes(body) if .Wide in body.flags else int(body.length)
 	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes))
 	(f != nil) or_return
@@ -1174,7 +1174,7 @@ global_eval :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		return arg(args, 0), true
 	}
 	may_evaluate(vm) or_return
-	text := string_utf8(vm, as_string(args[0])) or_return
+	text := string_utf8(vm, as_string(args[0]), true) or_return
 	f := function_from_source(vm, text, "", 1, .Eval)
 	(f != nil) or_return
 	return call(vm, object_value(f), object_value(vm.global))
@@ -1192,7 +1192,7 @@ direct_eval :: proc "contextless" (vm: ^VM, called, text: Value, scope: ^Functio
 		return called, true
 	}
 	may_evaluate(vm) or_return
-	made := function_from_source(vm, string_utf8(vm, as_string(text)) or_return, "", 1, .Eval, around = scope)
+	made := function_from_source(vm, string_utf8(vm, as_string(text), true) or_return, "", 1, .Eval, around = scope)
 	return object_value(made), made != nil
 }
 
@@ -1301,7 +1301,7 @@ function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	callable_check(vm, this) or_return
 	f := (^Function)(as_object(this))
 	if f.code != nil && f.code.to != 0 {
-		s := string_new(vm, source_text(f.code.source)[f.code.from:f.code.to])
+		s := string_new(vm, source_text(f.code.source)[f.code.from:f.code.to], true)
 		return string_value(s) if s != nil else UNDEFINED, s != nil
 	}
 	b := builder(vm)

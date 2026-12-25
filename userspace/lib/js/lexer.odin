@@ -193,7 +193,7 @@ is_no_name :: proc "contextless" (r: rune) -> bool {
 	switch r {
 	case 0x80 ..= 0xA9, 0xAB ..= 0xB4, 0xB6, 0xB8, 0xB9, 0xBB ..= 0xBF, 0xD7, 0xF7: return true
 	case 0x180E, 0x2000 ..= 0x200B, 0x200E ..= 0x203E, 0x2041 ..= 0x2053, 0x2055 ..= 0x2070: return true
-	case 0x2190 ..= 0x2BFF, 0x2E00 ..= 0x3004, 0x3008 ..= 0x3020, 0x3030, 0xE000 ..= 0xF8FF: return true
+	case 0x2190 ..= 0x2BFF, 0x2E00 ..= 0x3004, 0x3008 ..= 0x3020, 0x3030, 0xD800 ..= 0xF8FF: return true
 	case 0xFE10 ..= 0xFE1F, 0xFE50 ..= 0xFE6F, 0xFF01 ..= 0xFF0F, 0xFF1A ..= 0xFF20, 0xFFE0 ..= 0xFFFC, 0x1F000 ..= 0x1FBEF: return true
 	}
 	return r <= 0xFFFF && is_space(u16(r))
@@ -207,11 +207,11 @@ name_skip :: proc "contextless" (l: ^Lexer, start := -1) {
 			l.at += 1
 			continue
 		}
-		r, size := fmt.utf8_read(transmute([]u8)l.source[l.at:])
-		if is_no_name(r) || l.at == start && (r == 0x200C || r == 0x200D) {
+		rest := l.source[l.at:]
+		if r := rune_next(&rest, true); is_no_name(r) || l.at == start && (r == 0x200C || r == 0x200D) {
 			return
 		}
-		l.at += max(size, 1)
+		l.at = len(l.source) - len(rest)
 	}
 }
 
@@ -288,7 +288,7 @@ name_read :: proc "contextless" (l: ^Lexer) {
 			if l.source[l.at] != '\\' {
 				from := l.at
 				name_skip(l)
-				put_text(&b, l.source[from:l.at])
+				put_text(&b, l.source[from:l.at], true)
 				if l.at == from {
 					break
 				}
@@ -438,7 +438,7 @@ string_read :: proc "contextless" (l: ^Lexer, quote: u8) {
 		l.at += 1
 	}
 	if peek(l) == quote {
-		s := atom_new(l.vm, l.source[from:l.at]) // most are used as keys, or more than once
+		s := atom_new(l.vm, l.source[from:l.at], true) // most are used as keys, or more than once
 		if s == nil {
 			lexer_fail(l, "")
 			return
@@ -448,7 +448,7 @@ string_read :: proc "contextless" (l: ^Lexer, quote: u8) {
 		return
 	}
 	b := builder(l.vm)
-	put_text(&b, l.source[from:l.at])
+	put_text(&b, l.source[from:l.at], true)
 	for {
 		if l.at >= len(l.source) || l.source[l.at] == '\n' || l.source[l.at] == '\r' {
 			lexer_fail(l, "Invalid or unexpected token")
@@ -467,7 +467,7 @@ string_read :: proc "contextless" (l: ^Lexer, quote: u8) {
 			continue
 		}
 		rest := l.source[l.at:]
-		put_rune(&b, rune_next(&rest))
+		put_rune(&b, rune_next(&rest, true))
 		l.at = len(l.source) - len(rest)
 	}
 	s, ok := builder_done(&b)
@@ -530,7 +530,7 @@ escape_read :: proc "contextless" (l: ^Lexer, b: ^Builder, in_template: bool) ->
 			return false
 		}
 		rest := l.source[l.at:]
-		if r := rune_next(&rest); r != 0x2028 && r != 0x2029 {
+		if r := rune_next(&rest, true); r != 0x2028 && r != 0x2029 {
 			put_rune(b, r)
 		}
 		l.at = len(l.source) - len(rest)
@@ -579,7 +579,7 @@ template_read :: proc "contextless" (l: ^Lexer) {
 			continue
 		case:
 			rest := l.source[l.at:]
-			put_rune(&b, rune_next(&rest))
+			put_rune(&b, rune_next(&rest, true))
 			l.at = len(l.source) - len(rest)
 			continue
 		}
@@ -600,7 +600,7 @@ template_read :: proc "contextless" (l: ^Lexer) {
 template_raw :: proc "contextless" (l: ^Lexer) -> Value {
 	b := builder(l.vm)
 	for rest := l.raw; len(rest) > 0; {
-		r := rune_next(&rest)
+		r := rune_next(&rest, true)
 		if r == '\r' {
 			if len(rest) > 0 && rest[0] == '\n' {
 				continue
@@ -645,7 +645,7 @@ regexp_read :: proc "contextless" (l: ^Lexer) {
 		}
 		l.at += 1
 	}
-	s := string_new(l.vm, l.source[l.start + 1:l.at])
+	s := string_new(l.vm, l.source[l.start + 1:l.at], true)
 	if s == nil {
 		lexer_fail(l, "")
 		return

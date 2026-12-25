@@ -52,8 +52,8 @@ is_ascii :: proc "contextless" (text: string) -> bool {
 	return true
 }
 
-// From UTF-8. What is none becomes U+FFFD.
-string_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
+// From UTF-8. What is none becomes U+FFFD, but see `rune_next` for `halves`.
+string_new :: proc "contextless" (vm: ^VM, text: string, halves := false) -> ^String {
 	if is_ascii(text) {
 		if len(text) == 1 && vm.characters[text[0]] != nil {
 			return vm.characters[text[0]]
@@ -66,7 +66,7 @@ string_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
 	}
 	units := 0
 	for rest := text; rest != ""; {
-		c := rune_next(&rest)
+		c := rune_next(&rest, halves)
 		units += 2 if c > 0xFFFF else 1
 	}
 	s := string_reserve(vm, units, true)
@@ -75,15 +75,19 @@ string_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
 	}
 	at := 0
 	for rest := text; rest != ""; {
-		at += units_put(wide(s)[at:], rune_next(&rest))
+		at += units_put(wide(s)[at:], rune_next(&rest, halves))
 	}
 	return s
 }
 
-// The first character, or U+FFFD in place of a byte that begins none
+// The first character, or U+FFFD in place of a byte that begins none. A script can evaluate a string that has half a pair of
+// surrogates in it, which UTF-8 cannot say. `string_utf8` writes that as if it could, and with `halves` it is read again.
 @(private)
-rune_next :: proc "contextless" (text: ^string) -> rune {
+rune_next :: proc "contextless" (text: ^string, halves := false) -> rune {
 	c, size := fmt.utf8_read(transmute([]u8)text^)
+	if size == 0 && halves && len(text) >= 3 && text[0] == 0xED && text[1] >= 0xA0 && text[1] < 0xC0 && text[2] & 0xC0 == 0x80 {
+		c, size = 0xD000 | rune(text[1] & 0x3F) << 6 | rune(text[2] & 0x3F), 3
+	}
 	if size == 0 {
 		c, size = 0xFFFD, 1
 	}
@@ -129,14 +133,14 @@ rune_at :: proc "contextless" (s: ^String, index: int) -> (c: rune, units: int) 
 A string as UTF-8. If it is ASCII, that is the string itself, valid as long as it is; otherwise it is put into the
 buffer, and cut if it does not fit. `string_bytes` says how much it takes.
 */
-string_text :: proc "contextless" (s: ^String, buffer: []u8) -> string {
+string_text :: proc "contextless" (s: ^String, buffer: []u8, halves := false) -> string {
 	if .Wide not_in s.flags {
 		return string(narrow(s)[:s.length])
 	}
 	count := 0
 	for at := 0; at < int(s.length); {
 		c, units := rune_at(s, at)
-		bytes, size := fmt.utf8_put(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
+		bytes, size := fmt.utf8_put(0xFFFD if !halves && c >= 0xD800 && c < 0xE000 else c)
 		if count + size > len(buffer) {
 			break
 		}
@@ -148,7 +152,7 @@ string_text :: proc "contextless" (s: ^String, buffer: []u8) -> string {
 
 // The same in memory of the VM, which is noted, so it stays until the native returns.
 @(private)
-string_utf8 :: proc "contextless" (vm: ^VM, s: ^String) -> (text: string, ok: bool) {
+string_utf8 :: proc "contextless" (vm: ^VM, s: ^String, halves := false) -> (text: string, ok: bool) {
 	keep(vm, string_value(s))
 	if .Wide not_in s.flags {
 		return string_text(s, nil), true
@@ -163,7 +167,7 @@ string_utf8 :: proc "contextless" (vm: ^VM, s: ^String) -> (text: string, ok: bo
 	}
 	bytes := raw_new(vm, u8, size)
 	(bytes != nil) or_return
-	return string_text(s, bytes[:size]), true
+	return string_text(s, bytes[:size], halves), true
 }
 
 // 0 if it needs no buffer
@@ -418,7 +422,7 @@ string_atom :: proc "contextless" (vm: ^VM, s: ^String) -> ^String {
 
 // The atom of a text of a script. Most were there before, so a string is only made if there is none.
 @(private)
-atom_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
+atom_new :: proc "contextless" (vm: ^VM, text: string, halves := false) -> ^String {
 	if is_ascii(text) && vm.atom_capacity > 0 {
 		s := String{data = raw_data(text), length = u32(len(text))}
 		hash := string_hash(&s)
@@ -431,7 +435,7 @@ atom_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
 			}
 		}
 	}
-	s := string_new(vm, text)
+	s := string_new(vm, text, halves)
 	return string_atom(vm, s) if s != nil else nil
 }
 
@@ -593,9 +597,9 @@ put_part :: proc "contextless" (b: ^Builder, s: ^String, from, to: int) {
 
 // In UTF-8
 @(private)
-put_text :: proc "contextless" (b: ^Builder, text: string) {
+put_text :: proc "contextless" (b: ^Builder, text: string, halves := false) {
 	for rest := text; rest != ""; {
-		put_rune(b, rune_next(&rest))
+		put_rune(b, rune_next(&rest, halves))
 	}
 }
 

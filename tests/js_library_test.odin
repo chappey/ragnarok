@@ -41,6 +41,7 @@ run :: proc(source: string) -> string {
 @(private="file")
 prints :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
 	testing.expect(t, js.vm_init(&vm, memory[:], 1), loc = loc)
+	vm.can_evaluate = true
 	run("var log = (...a) => console.log(a.join(' ')), fails = f => { try { f(); return 'nothing' } catch (e) { return e.name } }")
 	result := run(source)
 	testing.expectf(t, result == expected, "%s\n  gave %q\n  not  %q", source, result, expected, loc = loc)
@@ -723,4 +724,11 @@ js_pattern_last :: proc(t: ^testing.T) {
 js_error_limit :: proc(t: ^testing.T) {
 	prints(t, `var f = n => n ? f(n - 1) : new Error("q").stack.split("\n").length - 1; log(Error.stackTraceLimit, f(50)); for (var most of [3, 0, 30, -1, NaN, 2.9, "5", undefined]) { Error.stackTraceLimit = most; log(String(most), f(40)) } Error.stackTraceLimit = 1e9; log(f(300)); delete Error.stackTraceLimit; log(f(5), "stackTraceLimit" in Error); Object.defineProperty(Error, "stackTraceLimit", {get() { log("asked") }}); log(f(5))`, "10 10;3 3;0 0;30 30;-1 0;NaN 0;2.9 2;5 0;undefined 0;200;0 false;0;")
 	prints(t, `var o = {}; Error.stackTraceLimit = 1; (function outer() { (function inner() { Error.captureStackTrace(o) })() })(); log(o.stack.split("\n").length); Error.stackTraceLimit = 0; var e = new Error("m"); log(e.stack); try { throw e } catch (x) { log(x.stack) } try { null.x } catch (x) { log(x.stack.split("\n").length) }`, "2;Error: m;Error: m;1;")
+}
+
+// Half a pair of surrogates stays what it is in a text that a script evaluates.
+@(test)
+js_source_halves :: proc(t: ^testing.T) {
+	prints(t, `var half = '\ud800', low = '\udc00', q = String.fromCharCode(96), hex = s => [...Array(s.length).keys()].map(i => s.charCodeAt(i).toString(16)).join(); log([eval("'" + half + "'"), eval('"a\\n' + low + 'b"'), eval("'\\" + half + "'"), eval(q + half + '${1}' + low + q), eval('/' + half + 'a/').source, eval('/[\\' + half + ']/').source, eval('String.raw' + q + low + q), Function('return "' + half + '"')(), eval('(function () { "' + half + '" })').toString().slice(15, -3), eval("'\ud83d\ude00'")].map(hex).join('|')); log(eval('({"' + half + '": 1})')[half], (0, eval)('"' + low + '"') == low)`, "d800|61,a,dc00,62|d800|d800,31,dc00|d800,61|5b,5c,d800,5d|dc00|d800|d800|d83d,de00;1 true;")
+	prints(t, `log(['\ud800', 'var a\udc00', 'a.\ud800', '\\ud800'].map(s => fails(() => eval(s))).join(), eval('/^[\ud83d\ude00]$/u').test('\u{1F600}'), eval('/^\ud83d$/').test('\ud83d'), eval('/* \ud800 */ 5 // \udc00'))`, "SyntaxError,SyntaxError,SyntaxError,SyntaxError true true 5;")
 }
