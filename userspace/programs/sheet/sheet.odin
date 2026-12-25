@@ -32,7 +32,7 @@ Question :: enum u8 {
 	Leave, // for the list
 	New,
 	Take, // what was dropped here or chosen
-	Loss, // a CSV cannot keep all of it
+	Loss, // a CSV or workbook cannot keep all of it
 }
 
 Whole :: enum u8 { // what is selected goes to the end of the sheet
@@ -228,8 +228,8 @@ compute_some :: proc "contextless" () -> bool {
 compute_stop :: proc "contextless" () {
 	g_computes, g_stopped = false, true
 	if g_save_waits {
-		note_set(true, "Not saved, as a CSV needs all results. F9 goes on with them")
-		csv_forget()
+		note_set(true, "Not saved: this kind of file needs all results. F9 computes the rest")
+		waiting_save_drop()
 	}
 }
 

@@ -278,14 +278,14 @@ look_there :: proc "contextless" (s: ^Sheet, c: ^Record) -> (look: Look_There) {
 	if c.kind != .Number {
 		return
 	}
-	if look.style == .Auto {
+	if look.style == .Auto || look.style == .Text && !c.is_formula { // as text it would be 46381 there, and not a date
 		switch c.look {
 		case .Date:   look.style = .Date
 		case .Time:   look.style = .Time
 		case .Moment: look.style = .Moment
 		case .None:
-			if !c.is_formula {
-				look.format = format_typed(calc.trim(text_of(s, c.source)), s.comma)
+			if typed := format_typed(calc.trim(text_of(s, c.source)), s.comma); !c.is_formula && typed != {} {
+				look.format = typed
 			}
 		}
 	}
@@ -431,8 +431,8 @@ sheet_write :: proc "contextless" (s: ^Sheet, e: ^Export, is_open: bool) {
 		count := calc.cell_write(name[:], s.frozen)
 		output_put(o, fmt.bprintf(line[:], " topLeftCell=\"%s\" activePane=\"%s\" state=\"frozen\"/></sheetView></sheetViews>", string(name[:count]), pane))
 	}
-	output_put(o, fmt.bprintf(line[:], "<sheetFormatPr defaultColWidth=\"%i\" defaultRowHeight=\"15\"/>", WIDTH))
-	has_widths := false
+	output_put(o, fmt.bprintf(line[:], "<sheetFormatPr defaultColWidth=\"%i.71\" defaultRowHeight=\"15\"/>", WIDTH))
+	has_widths := false // each with a margin of 5 pixels, where a digit has 7. 18.3.1.13
 	for first := 0; first < len(s.widths); { // those beside each other with the same width together
 		last := first
 		for last + 1 < len(s.widths) && s.widths[last + 1] == s.widths[first] {
@@ -440,7 +440,7 @@ sheet_write :: proc "contextless" (s: ^Sheet, e: ^Export, is_open: bool) {
 		}
 		if width := s.widths[first]; width > 0 {
 			output_put(o, "" if has_widths else "<cols>")
-			output_put(o, fmt.bprintf(line[:], "<col min=\"%i\" max=\"%i\" width=\"%i\" customWidth=\"1\"/>", first + 1, last + 1, width))
+			output_put(o, fmt.bprintf(line[:], "<col min=\"%i\" max=\"%i\" width=\"%i.71\" customWidth=\"1\"/>", first + 1, last + 1, width))
 			has_widths = true
 		}
 		first = last + 1

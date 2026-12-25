@@ -132,7 +132,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `browse` | Web browser with tabs, scripts for the sites that the user allows, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, EPUB books, and office files, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0, ECMA-376 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
-| `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own, and saved as a PDF | RFC 4180 (CSV) |
+| `sheet` | Spreadsheet with formulas and charts, for `.xlsx`, CSV and a format of its own, and saved as a PDF | ECMA-376-1, 18 (`.xlsx`), RFC 4180 (CSV) |
 | `remind` | Tells of events, alarms and timers, without a window | |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key; this machine's part in a mesh | RFC 8259, 7748, 8439, 5869 |
@@ -146,7 +146,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `backup` | Copies of a folder on another disk, and files as they were | |
 | `crash` | What programs were doing when the processor ended them | |
 | `doc` | What these documents say, by section or by words | |
-| `git` | What a repository of git has, and what has changed in it, without writing to it | gitformat-pack(5), gitformat-index(5) |
+| `git` | The history of a git repository, what has changed in it, and new commits | gitformat-pack(5), gitformat-index(5) |
 | `http` | HTTP client with method, headers, and body | RFC 9110 |
 | `lib:vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
 | `ssh` | SSH client: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |

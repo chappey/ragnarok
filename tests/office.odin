@@ -136,7 +136,7 @@ xlsx_has_values_as_they_are :: proc(t: ^testing.T) {
 	cells_expect(t, s, {"A1", "Rent & more"}, {"B1", "two\nlines_x"}, {"C1", "in line"}, {"A2", "$1,234.50"}, {"B2", "2026-12-24"}, {"C2", "24 Dec 2026"}, {"D2", "14:30"},
 		{"E2", "2026-12-24 14:30"}, {"A3", "0.3"}, {"B3", "13%"}, {"C3", "TRUE"}, {"D3", "#N/A"}, {"E3", "1976-11-22 08:30"}, {"B10", "=1+1"}, {"C10", "007.50"}, {"D10", "420"}, {"E10", "plain"}, {"G10", "1e20"})
 	sources_expect(t, s, {"B2", "2026-12-24"}, {"B10", "'=1+1"}, {"D3", "=#N/A"}, {"A3", "0.3"}, {"D2", "14:30"})
-	testing.expect_value(t, s.widths[0], 25)
+	testing.expect_value(t, s.widths[0], 24) // characters, and 5 pixels of margin
 	testing.expect_value(t, s.widths[3], 6)
 	testing.expect_value(t, s.frozen, calc.Cell{1, 1})
 	testing.expect_value(t, m.extras[.Hidden_Rows], 1)
@@ -425,5 +425,161 @@ xlsx_with_many_rows :: proc(t: ^testing.T) {
 	error, refusal, row := sheet.import_read(m, 0, s)
 	testing.expect(t, error == .None && refusal == .Cells && row == 131_073 && s.filled == 0)
 	import_free(m)
+	free_all(context.temp_allocator)
+}
+
+// -- Workbooks that we write --
+
+@(private="file")
+workbook_make :: proc(s: ^Sheet_Test) -> ^Office_File {
+	sheet.compute_all(s)
+	f := new(Office_File, context.temp_allocator)
+	f.bytes = make([dynamic]u8, context.temp_allocator)
+	Sink :: struct {
+		file:     ^Office_File,
+		context_: runtime.Context,
+	}
+	sink := Sink{f, context}
+	e := new(sheet.Export)
+	defer free(e)
+	ok := sheet.workbook_write(s, e, true, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
+		s := (^Sink)(user_ptr)
+		context = s.context_
+		append(&s.file.bytes, ..bytes)
+		return true
+	}, &sink)
+	assert(ok)
+	return f
+}
+
+// What all cells of all sheets show, and what is in them
+@(private="file")
+all_shown :: proc(s: ^Sheet_Test, sources: bool) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	open := s.tab
+	for i in 0 ..< s.list.count {
+		s.tab = sheet.tab_at(s, i)
+		fmt.sbprintf(&b, "[%s] %v\n", sheet.tab_name(s.tab), s.frozen)
+		for row in 0 ..< s.row_end {
+			for column in 0 ..< s.column_end {
+				c := sheet.cell_find(s, {i32(column), i32(row)})
+				if c == nil {
+					continue
+				}
+				buffer: [sheet.SHOW_BYTES]u8
+				fmt.sbprintf(&b, "%d,%d %v %s", column, row, c.kind, sheet.cell_show(s, c, 60, true, &buffer))
+				if sources && c.is_formula {
+					fmt.sbprintf(&b, " %s", sheet.source_of(s, {i32(column), i32(row)}))
+				}
+				strings.write_byte(&b, '\n')
+			}
+		}
+	}
+	s.tab = open
+	return strings.to_string(b)
+}
+
+WORKBOOK_TEXT :: `sheet 2
+show Costs & <more>
+tab Year 2026
+A1 7
+A2 =A1*'Costs & <more>'!B2
+tab Costs & <more>
+freeze 1 2
+width A 24
+format B2:B4 dollar 2
+format C1:C3 percent 1
+format D1:D2 date
+format E1 moment
+format G1:G6 text
+A1 <a> & "b" 'c' é ᚱ
+A2 '=SUM(1)
+A3 '007
+A4 _x0041_ stays
+A5 two\nlines
+A6 ' blanks at both ends 
+B2 12.5
+B3 -3
+B4 =SUM(B2:B3)
+C1 0.125
+C2 =C1*2
+D1 2026-12-25
+D2 =D1+30
+E1 2026-12-25 14:30
+F1 =-2^2
+F2 =2^3^2
+F3 =(1+2)*3-4/5&"x"
+F4 =IF(B2>=12,"yes","no ""quotes"" & <signs>")
+F5 =VLOOKUP(7,'Year 2026'!A1:A2,1,FALSE)
+F6 =1/0
+F7 =IFERROR(F6,#N/A)
+F8 =SUM(B:B)
+F9 =TRUE
+F10 =$B$2+B$3+$B4
+F11 =50%
+F12 =-B2^2
+F13 =1<>2
+F14 =ROUND(1.005,2)
+G1 1.50
+G2 FALSE
+G3 1e300
+G4 1e-7
+G5 2026-12-25
+G6 12
+`
+
+@(test)
+xlsx_is_the_same_when_read_again :: proc(t: ^testing.T) {
+	s, again := sheet_make(), sheet_make()
+	defer sheet_free(s)
+	defer sheet_free(again)
+	error, line := sheet.file_read(s, transmute([]u8)string(WORKBOOK_TEXT))
+	testing.expect_value(t, error, sheet.Read_Error.None)
+	testing.expect_value(t, line, 0)
+	f := workbook_make(s)
+	testing.expect_value(t, sheet.workbook_loss(s), sheet.Workbook_Loss{})
+	first := all_shown(s, false)
+	for round in 0 ..< 2 { // the second time from what was read
+		m := new(sheet.Import)
+		testing.expect_value(t, sheet.import_open(m, u64(len(f.bytes)), office_read, f, again.memory), office.Error.None)
+		wrong, refusal, _ := sheet.import_read(m, -1, again)
+		testing.expect(t, wrong == .None && refusal == .None)
+		sheet.compute_all(again)
+		sheet.kept_compare(m, again)
+		testing.expect_value(t, m.losses, sheet.Losses{})
+		testing.expect_value(t, all_shown(again, false), first)
+		testing.expect_value(t, sheet.tab_name(again.tab), "Costs & <more>")
+		testing.expect_value(t, again.widths[0], 24)
+		import_free(m)
+		if round == 0 {
+			first_sources := all_shown(again, true)
+			f = workbook_make(again)
+			testing.expect(t, strings.contains(first_sources, "=SUM(B2:B3)"))
+		}
+	}
+	sources_expect(t, again, {"F10", "=$B$2+B$3+$B4"}, {"F8", "=SUM(B:B)"})
+	free_all(context.temp_allocator)
+}
+
+// What a workbook cannot say is counted before, and its result stands there.
+@(test)
+xlsx_says_what_it_loses :: proc(t: ^testing.T) {
+	s, again := sheet_make(), sheet_make()
+	defer sheet_free(s)
+	defer sheet_free(again)
+	long := strings.repeat("x", sheet.LITERAL_MOST + 1, context.temp_allocator)
+	text := fmt.tprintf("sheet 2\ntab One\nchart bars A1:A2\nformat C1 date\nA1 1\nA2 2\nB1 =LEN(\"%s\")\nB2 =Gone!A1\nC1 =5\n", long)
+	error, _ := sheet.file_read(s, transmute([]u8)text)
+	testing.expect_value(t, error, sheet.Read_Error.None)
+	sheet.compute_all(s)
+	loss := sheet.workbook_loss(s)
+	testing.expect_value(t, loss.results, 2)
+	testing.expect_value(t, loss.texts, 0)
+	testing.expect_value(t, loss.first, cell_named("B1"))
+	testing.expect_value(t, loss.why, sheet.Untold.Long)
+	testing.expect_value(t, loss.charts, 1)
+	testing.expect_value(t, loss.early, 1)
+	import_free(import_make(t, workbook_make(s), again))
+	sources_expect(t, again, {"A2", "2"}, {"B1", "256"})
 	free_all(context.temp_allocator)
 }

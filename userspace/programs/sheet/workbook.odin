@@ -15,7 +15,7 @@ import "lib:xml"
 
 /*
 Workbooks of other programs (.xlsx). lib:sheet reads all sheets of them into ours. Here is the choice of one if they are too
-much together, and the list of what did not come along. The file is never written to: saving makes a new .sheet or CSV.
+much together, and the list of what did not come along. The file that was opened is never written to by itself: it becomes a new .sheet.
 */
 
 REPORT_BYTES :: 4096
@@ -351,6 +351,10 @@ report_make :: proc "contextless" () {
 	if l.cut > 0 {
 		report_count(l.cut, "text is", "texts are")
 		report_add(" cut to 32,766 bytes.\n")
+	}
+	if l.blank > 0 {
+		report_count(l.blank, "empty cell has", "empty cells have")
+		report_add(" lost the number format, as there are too many cells.\n")
 	}
 	x := &m.extras
 	if x[.Merged] > 0 {

@@ -140,13 +140,17 @@ view_draw :: proc "contextless" () {
 		case .New:   question = "Begin a new sheet and lose the changes?"
 		case .Take:  question = "Open the other file and lose the changes?"
 		case .Loss:
-			question = "A CSV only has the values of one sheet. Save it all the same?" if g_sheet.list.count > 1 else "A CSV only has the values. Save it all the same?"
+			is_csv := is_csv_name(ui.field_text(&g_name))
+			question = "A workbook cannot keep all of this. Save it anyway?"
+			if is_csv {
+				question = "A CSV only has the values of one sheet. Save it anyway?" if g_sheet.list.count > 1 else "A CSV only has the values. Save it anyway?"
+			}
 			yes = "Save it (y)"
-			text := loss_text()
+			text := csv_loss_text() if is_csv else workbook_loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
 		if (g_save_waits || paper.is_writing()) && g_question != .Loss {
-			question, yes = "Go on without the PDF?" if paper.is_writing() else "Go on without the CSV?", "Go on (y)"
+			question, yes = "Go on without the PDF?" if paper.is_writing() else "Go on without saving?", "Go on (y)"
 		}
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
@@ -378,7 +382,7 @@ progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	text := progress_text(sheet.compute_progress(&g_sheet))
 	ui.label_next(c, &r, ui.phrase_text(&text), theme.WARN if g_stopped else theme.FG)
 	if g_save_waits {
-		ui.label_next(c, &r, ", then the CSV is saved", theme.FG)
+		ui.label_next(c, &r, ", then it is saved", theme.FG)
 	}
 	ui.label(c, r, "  F9 goes on" if g_stopped else "  Esc stops it", theme.MUTED_HI)
 }

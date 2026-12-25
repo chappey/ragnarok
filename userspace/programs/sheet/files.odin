@@ -17,7 +17,7 @@ end in file_load and save_to.
 */
 
 ENDINGS_READ  :: ".sheet .csv .tsv .xlsx .xlsm .xltx .xltm .txt"
-ENDINGS_SAVED :: ".sheet .csv .tsv"
+ENDINGS_SAVED :: ".sheet .xlsx .csv .tsv"
 
 FILE_MOST     :: 32 << 20 // our choice, as the others. More does not fit beside the cells
 TEXT_LONG     :: 2 << 20 // from here on the window says that it reads
@@ -43,8 +43,8 @@ g_stamp: struct {
 }
 g_overwrites: bool // the user was told that somebody else has changed the file
 g_csv := sheet.Csv{separator = ',', crlf = true}
-g_loss_told: bool // the user knows what this CSV does not keep
-g_save_waits: bool // a CSV is saved once all is computed
+g_loss_told: bool // the user knows what this CSV or workbook does not keep
+g_save_waits: bool // a CSV or workbook is saved once all is computed
 g_before: struct { // what the file was before the user chose another to save in
 	is_set:       bool,
 	name:         ui.Field,
@@ -66,6 +66,11 @@ g_output: [4096]u8
 
 is_csv_name :: proc "contextless" (name: string) -> bool {
 	return fmt.ends_fold(name, ".csv") || fmt.ends_fold(name, ".tsv")
+}
+
+// What a file of that name is written as
+kind_of :: proc "contextless" (name: string) -> enum u8 {Sheet, Csv, Workbook} {
+	return .Csv if is_csv_name(name) else .Workbook if fmt.ends_fold(name, ".xlsx") else .Sheet
 }
 
 is_sheet_name :: proc "contextless" (name: string) -> bool {
@@ -391,32 +396,52 @@ save :: proc "contextless" () {
 		save_ask()
 		return
 	}
-	if is_csv_name(name) && !g_loss_told {
-		if loss := sheet.csv_loss(&g_sheet); loss != {} {
-			g_question = .Loss
-			return
-		}
+	kind := kind_of(name)
+	if !g_loss_told && loses(kind) {
+		g_question = .Loss
+		return
 	}
-	if is_csv_name(name) {
+	if kind == .Csv {
 		if size := sheet.csv_size(&g_sheet); size > FILE_MOST {
 			megabytes: ui.Phrase
 			ui.phrase_number(&megabytes, u64(size >> 20))
 			note_set(true, "Not saved: a CSV with all places up to the last cell would have ", ui.phrase_text(&megabytes), " MiB, and 32 is the most")
 			return
 		}
-		if sheet.is_computing(&g_sheet) { // it has the results and nothing else
-			compute_wanted()
-			g_save_waits = true
-			return
-		}
+	}
+	if kind != .Sheet && sheet.is_computing(&g_sheet) { // the results are in it
+		compute_wanted()
+		g_save_waits = true
+		return
 	}
 	if save_to(g_files, name, g_single, is_new = !g_kept) {
 		g_kept = true
 	}
 }
 
-// The question before a CSV loses something
-loss_text :: proc "contextless" () -> (text: ui.Phrase) {
+loses :: proc "contextless" (kind: type_of(kind_of(""))) -> bool {
+	return kind == .Csv && sheet.csv_loss(&g_sheet) != {} || kind == .Workbook && sheet.workbook_loss(&g_sheet) != {}
+}
+
+// What a workbook would not keep
+workbook_loss_text :: proc "contextless" () -> (text: ui.Phrase) {
+	loss := sheet.workbook_loss(&g_sheet)
+	next :: proc "contextless" (text: ^ui.Phrase, count: int, one, more: string) {
+		if count > 0 {
+			ui.phrase_add(text, ", " if text.count > 0 else "")
+			ui.phrase_number(text, u64(count))
+			ui.phrase_add(text, one if count == 1 else more)
+		}
+	}
+	next(&text, loss.results, " formula becomes its result", " formulas become their results")
+	next(&text, loss.texts, " formula becomes text", " formulas become text")
+	next(&text, loss.charts, " chart is lost", " charts are lost")
+	next(&text, loss.early, " date before March 1900 changes", " dates before March 1900 change")
+	return
+}
+
+// What a CSV would not keep
+csv_loss_text :: proc "contextless" () -> (text: ui.Phrase) {
 	loss := sheet.csv_loss(&g_sheet)
 	left := (1 if loss.sheets > 0 else 0) + (1 if loss.formulas > 0 else 0) + (1 if loss.formats else 0) + (1 if loss.chart else 0)
 	next :: proc "contextless" (text: ^ui.Phrase, left: ^int) {
@@ -452,10 +477,10 @@ is_unsaved :: proc "contextless" () -> bool {
 // Does not save what was to be saved once all is computed.
 save_forget :: proc "contextless" () {
 	paper.stop()
-	csv_forget()
+	waiting_save_drop()
 }
 
-csv_forget :: proc "contextless" () {
+waiting_save_drop :: proc "contextless" () {
 	if g_save_waits {
 		g_save_waits = false
 		name_restore()
@@ -464,17 +489,17 @@ csv_forget :: proc "contextless" () {
 
 ASKED :: "First choose the file that was asked for before"
 
-// Asks where to save. If a CSV would lose something, it offers the ending that keeps everything.
+// Asks where to save. If the kind of file that it is would lose something, it offers the ending that keeps everything.
 save_ask :: proc "contextless" () {
 	if app.is_choosing() {
 		note_set(true, ASKED)
 		return
 	}
-	csv_forget()
+	waiting_save_drop()
 	name := g_name
 	text := ui.field_text(&name)
-	if loss := sheet.csv_loss(&g_sheet); is_csv_name(text) && loss != {} {
-		name.count -= len(".csv")
+	if kind := kind_of(text); loses(kind) {
+		name.count -= len(".csv") if kind == .Csv else len(".xlsx")
 		ui.field_put(&name, ".sheet")
 	}
 	app.choose_save(ui.field_text(&name), ENDINGS_SAVED)
@@ -512,6 +537,22 @@ name_restore :: proc "contextless" () {
 	}
 }
 
+// Puts the workbook into g_save. Returns why it cannot, or "".
+workbook_put :: proc "contextless" () -> string {
+	memory := memory_take(size_of(sheet.Export)) // only while it is written, as few files are saved like this
+	if memory == nil {
+		return "there is not enough memory"
+	}
+	defer memory_drop(memory)
+	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+		return ipc.save_put(&g_save, bytes)
+	}
+	if !sheet.workbook_write(&g_sheet, (^sheet.Export)(raw_data(memory)), bool(ipc.window_preferences().hour_24), put) {
+		return ipc.fs_error_text(g_save.error) if g_save.error != .None else "it is too large for a workbook"
+	}
+	return ""
+}
+
 // Writes the sheet in the format that the name asks for. The file on the disk stays as it was until the new one is whole.
 save_to :: proc "contextless" (files: ^ipc.Files, name: string, is_single, is_new: bool) -> bool {
 	path := "" if is_single else name
@@ -532,10 +573,14 @@ save_to :: proc "contextless" (files: ^ipc.Files, name: string, is_single, is_ne
 		return ipc.save_put(&g_save, bytes)
 	}}
 	if error = ipc.save_begin(&g_save, files, path); error == .None {
-		if is_csv_name(name) {
-			sheet.csv_write(&g_sheet, g_csv, &o)
-		} else {
-			sheet.file_write(&g_sheet, &o)
+		switch kind_of(name) {
+		case .Sheet: sheet.file_write(&g_sheet, &o)
+		case .Csv:   sheet.csv_write(&g_sheet, g_csv, &o)
+		case .Workbook:
+			if why := workbook_put(); why != "" {
+				ipc.save_forget(&g_save)
+				return note_set(true, "Not saved: ", why)
+			}
 		}
 		error = ipc.save_keep(&g_save)
 	}

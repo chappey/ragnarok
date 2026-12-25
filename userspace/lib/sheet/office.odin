@@ -302,7 +302,7 @@ sheets_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 		}
 		for width, column in m.widths[:min(len(m.widths), calc.COLUMNS_MOST)] {
 			if width > 0 {
-				s.widths[column] = u8(clamp(math.round(f64(width)), 1, WIDTH_MOST))
+				s.widths[column] = u8(clamp(math.ceil(f64(width) - 0.72), 1, WIDTH_MOST)) // without the margin that workbook_write adds
 			}
 		}
 		if m.frozen[0] < calc.COLUMNS_MOST && m.frozen[1] < calc.ROWS_MOST {

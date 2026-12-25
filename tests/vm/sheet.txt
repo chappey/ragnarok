@@ -96,13 +96,31 @@ says show Stalls
 says B2 5
 run ls 1:/sheets
 says yule_market.xlsx
+# All of it as a workbook for others, which loses nothing when it is opened again.
+key control+shift+s
+wait window files
+wait still 500
+key control+u
+type market.xlsx
+key enter
+wait gone files
+wait window market.xlsx
+shows Saved market.xlsx
+run unzip -l 1:/market.xlsx
+says xl/worksheets/sheet2.xml
+open sheet 1:/market.xlsx
+wait window market.sheet
+shows This is a copy
+key super+c
+wait gone market.sheet
+wait window market.xlsx
 # One from elsewhere is opened by the user's choice, and changed there. Escape changes nothing.
 key control+shift+o
 wait window files
 wait still
 key escape
 wait gone files
-wait window yule_market.sheet
+wait window market.xlsx
 key control+shift+o
 wait window files
 wait still 500

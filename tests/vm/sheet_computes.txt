@@ -72,7 +72,7 @@ key super+c
 wait window sheet-2.csv [+]
 key n
 key escape
-shows Not saved, as a CSV needs all results
+shows Not saved: this kind of file needs all results
 run head -n 2 1:/sheets/sheet-2.csv
 says A1 41
 key super+c
