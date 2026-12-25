@@ -65,6 +65,7 @@ g_messages_seen: u64
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.g_closes = .Later
 	app.open(start, "notes")
 	if app.g_folder_count == 0 {
 		ipc.exit("It needs a folder: open it from the launcher, or give it one")
@@ -99,6 +100,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			case .Paste: paste_take()
 			case .Focus: folder_look()
 			}
+		}
+		if app.g_closes == .Wished {
+			app.g_closes = .Later
+			if typed_keep() {
+				ipc.exit()
+			}
+			stale = true
 		}
 		ended := edits_ended()
 		now := ipc.now_us()
@@ -428,23 +436,33 @@ add_begin :: proc "contextless" (at: int) {
 	}
 }
 
+// Saves the line that is being typed, as the window is about to close. False, and why, if that cannot be: then the window
+// stays, and Escape drops the line.
+typed_keep :: proc "contextless" () -> bool {
+	#partial switch g_mode {
+	case .Add:    return add_end()
+	case .Change: return change_end()
+	}
+	return true
+}
+
 // Saves a line, and goes on with the next one. A line with nothing in it is the end.
-add_end :: proc "contextless" () {
+add_end :: proc "contextless" () -> bool {
 	typed := ui.field_text(&g_field)
 	none: Fence
 	m := line_parse(typed, &none)
 	if blanks_skip(typed, m.content) == len(typed) && m.kind != .Code && m.kind != .Heading && m.kind != .Quote {
 		g_mode = .Panes
-		return
+		return true
 	}
 	at := len(text_now())
 	if g_add_at < g_page.line_count {
 		at = int(g_page.lines[g_add_at].start)
 	}
-	if change_save(line_insert(g_buffers[g_next].bytes[:], text_now(), at, typed)) {
-		line_pick(g_add_at)
-		add_begin(g_line + 1)
-	}
+	change_save(line_insert(g_buffers[g_next].bytes[:], text_now(), at, typed)) or_return
+	line_pick(g_add_at)
+	add_begin(g_line + 1)
+	return true
 }
 
 change_begin :: proc "contextless" () {
@@ -460,13 +478,15 @@ change_begin :: proc "contextless" () {
 	ui.field_set(&g_field, text)
 }
 
-change_end :: proc "contextless" () {
+change_end :: proc "contextless" () -> bool {
 	line := g_page.lines[g_line]
 	typed := ui.field_text(&g_field)
 	into := g_buffers[g_next].bytes[:]
-	if typed == line_text(g_line) || change_save(text_splice(into, text_now(), int(line.start), int(line.end), typed)) {
-		g_mode = .Panes
+	if typed != line_text(g_line) {
+		change_save(text_splice(into, text_now(), int(line.start), int(line.end), typed)) or_return
 	}
+	g_mode = .Panes
+	return true
 }
 
 // Opens the note in edit, which gets this one file and nothing else.

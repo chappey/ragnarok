@@ -72,6 +72,7 @@ g_strange_text: ui.Phrase
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.g_closes = .Later
 	app.open(start, "calendar")
 	day_set(today())
 	if app.g_folder_count > 0 {
@@ -99,6 +100,18 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 					stale = true
 				}
 			}
+		}
+		if app.g_closes == .Wished { // what is being typed is saved, or the window stays and says why not
+			app.g_closes = .Later
+			if g_mode == .Type && trim(ui.field_text(&g_typed)) != "" {
+				typing_save()
+			} else {
+				g_mode = .Look
+			}
+			if g_mode != .Type {
+				ipc.exit()
+			}
+			stale = true
 		}
 		if app.g_folder_count > 0 && ipc.fs_changed(&app.g_folders[0].files, &g_seen) {
 			look_us = ipc.now_us() + SETTLE_US
