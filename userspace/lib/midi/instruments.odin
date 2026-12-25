@@ -151,3 +151,14 @@ drum_of :: proc "contextless" (key: u8) -> Drum_Key {
 	}
 	return KEYS[key - 35]
 }
+
+// A drum by its number in General MIDI, for whoever plays it without a file
+Drum_Sound :: struct {
+	patch: synth.Patch,
+	key:   f32,
+}
+
+drum_sound :: proc "contextless" (number: u8) -> Drum_Sound {
+	drum := drum_of(number)
+	return {patch_make(g_drum_recipes[drum.kind]), drum.key}
+}

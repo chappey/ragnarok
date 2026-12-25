@@ -186,6 +186,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:flac` | FLAC decoder and encoder, and 48 kHz sinc resampler | RFC 9639 |
 | `lib:mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
 | `lib:midi` | Standard MIDI Files, and playing them with `lib:synth` | (Services 84.1) |
+| `lib:beat` | A drum machine: patterns of steps, when each begins, and playing them | (Services 95) |
 | `lib:song` | Songs of patterns on 16 tracks, as text and as sound | (Services 88) |
 | `lib:studio` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
 | `lib:symbols` | Names of procedures by their addresses, and the crashes in a log | LEB128 |
