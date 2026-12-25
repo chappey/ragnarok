@@ -1,7 +1,7 @@
 /*
 Shows a PDF, a Markdown file, a plain text, an EPUB book or a file of an office program to read. It follows the
 file: a new version takes the place of the old one at the same place, so it can stand beside whatever writes it. It
-cannot change anything. Services 50
+cannot change what it reads, and saves a text as a PDF where the user wants it. Services 50
 Try: run --file /a.pdf read
 
   read.odin      the keys, the mouse, and following the file
@@ -17,6 +17,7 @@ Try: run --file /a.pdf read
   table.odin     the columns of their tables
   type.odin      their letters
   picture.odin   the pictures in them
+  paper.odin     saving them as a PDF
   search.odin    the search, and what is selected
   tally.odin     how many matches there are
   state.odin     where each document was left
@@ -26,6 +27,7 @@ package read
 import "lib:app"
 import "lib:ipc"
 import "lib:keys"
+import "lib:paper"
 import "lib:ui"
 
 // Our choices
@@ -251,6 +253,7 @@ file_open :: proc "contextless" (path: string) {
 	tiles_forget()
 	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
 	g_awaits, g_message, g_hover = .Nothing, "", {} // all of the last document
+	paper.stop()
 	files := &given().files
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
@@ -449,7 +452,11 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 		}
 		return true
 	case .Chosen:
-		chosen_open()
+		if paper.takes_chosen() {
+			paper_save()
+		} else {
+			chosen_open()
+		}
 		return true
 	case .Paste:
 		if g_focus == .Search || g_focus == .Number {
@@ -463,7 +470,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	is_shown := document().form != .None && !is_picking()
 	#partial switch event.kind {
 	case .Button:
-		if is_shown && !g_overview {
+		if is_shown && !g_overview && !paper.is_asking() {
 			mouse_take(event.code, event.down, at)
 		}
 		view_draw() // or a second click could take the place of the first
@@ -562,6 +569,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 		picker_key(key)
 		return
 	}
+	if paper.is_asking() {
+		paper.key(key)
+		paper_say()
+		return
+	}
 	if document().form == .None {
 		switch key {
 		case 'q', keys.ESCAPE:        quit()
@@ -630,6 +642,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case '[', keys.BACKSPACE, keys.ALT | keys.LEFT:  past_go(-1)
 	case ']', keys.ALT | keys.RIGHT:                 past_go(1)
 	case keys.CONTROL | 'c':                         selection_copy()
+	case keys.CONTROL | 'p':                         paper_ask()
 	case '/':
 		g_focus, g_field.count, g_search_from = .Search, 0, place_aim()
 	case ':':

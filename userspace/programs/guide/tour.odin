@@ -86,9 +86,9 @@ g_tips := [?]Tips {
 		1 = {"d", "two pages side by side, as in a book"},
 		2 = {"t", "all pages as small pictures"},
 		3 = {"m, '", "set a mark, or go to it, with a letter"},
-		4 = {"i", "dark pages, or light ones"},
-		5 = {"/", "find, then n and N"},
-		6 = {"o, O", "another file, here or from elsewhere"},
+		4 = {"/", "find, then n and N"},
+		5 = {"o, O", "another file, here or from elsewhere"},
+		6 = {"Ctrl+P", "a text as a PDF, to print or to send"},
 	}},
 	{"edit", {
 		0 = {"i, Escape", "type (INS), and back (NOR)"},

@@ -1,0 +1,158 @@
+package read
+
+import "lib:fmt"
+import "lib:paper"
+import "lib:pdf"
+import "lib:ui"
+import "lib:xml"
+
+// A text as a PDF. lib:pdf gives it its pages, and here it is said what each block of the book is.
+
+@(private = "file")
+LONG_BYTES :: 1 << 20 // our choice: from here on it says that it counts
+
+@(private = "file")
+g_marker: [24]u8
+@(private = "file")
+g_ids: [PICTURES_MOST]u32 // of the pictures, in the document that is being made
+
+paper_ask :: proc "contextless" () {
+	if document().form == .Pages {
+		g_message = "This is a PDF already"
+		return
+	}
+	if document().flow.count > LONG_BYTES {
+		g_message = "Counting the pages …"
+		view_draw()
+		g_message = ""
+	}
+	paper.ask(paper_source(), g_name)
+	paper_say()
+}
+
+// Writes it if the user has chosen a file.
+paper_save :: proc "contextless" () {
+	d := document()
+	title := string(d.flow.title[:d.flow.title_count])
+	paper.chosen_save(paper_source(), title if title != "" else g_name, pictures_put, proc "contextless" (pages: int) {
+		g_message = "Writing the PDF …"
+		view_draw()
+		g_message = ""
+	})
+	paper_say()
+}
+
+paper_say :: proc "contextless" () {
+	if paper.g_note.count > 0 {
+		g_message = ui.phrase_text(&paper.g_note)
+	}
+}
+
+// Whether what is in the bar says that it is done
+paper_is_saved :: proc "contextless" () -> bool {
+	return raw_data(g_message) == &paper.g_note.bytes[0] && !paper.g_is_trouble
+}
+
+@(private = "file")
+paper_source :: proc "contextless" () -> pdf.Prose_Source {
+	d := document()
+	return {d, d.flow.block_count if d.form == .Lines else 0, block_get, look_get}
+}
+
+@(private = "file")
+pictures_put :: proc "contextless" (p: ^pdf.Paper) {
+	f := &document().flow
+	next: for &picture, i in f.pictures[:f.picture_count] {
+		g_ids[i] = 0
+		if picture.pixels == nil {
+			continue
+		}
+		for other, j in f.pictures[:i] { // the same one again
+			if other.pixels == picture.pixels {
+				g_ids[i] = g_ids[j]
+				continue next
+			}
+		}
+		g_ids[i] = pdf.paper_picture_new(p, picture.pixels[:picture.size.x * picture.size.y], picture.size.x, picture.size.y, picture.size.x, false)
+	}
+}
+
+@(private = "file")
+block_get :: proc "contextless" (user_ptr: rawptr, index: int) -> (to: pdf.Prose_Block) {
+	f := &(^Document)(user_ptr).flow
+	block := &f.blocks[index]
+	to = {
+		kind       = .Paragraph,
+		text       = string(f.text[block.first:block.end]),
+		left       = int(block.left),
+		bars       = block.bars,
+		gap        = int(block.gap),
+		table      = int(block.table),
+		opens_page = block.gap >= GAP_CHAPTER, // a chapter of a book
+		is_entry   = block.kind == .Heading || block.opens_chapter,
+		level      = int(block.level),
+	}
+	switch block.kind {
+	case .Paragraph:
+	case .Heading: to.kind = .Heading
+	case .Code:    to.kind = .Code
+	case .Row:     to.kind = .Row
+	case .Rule:    to.kind = .Rule
+	case .Picture:
+		p := &f.pictures[block.number]
+		to.kind, to.picture, to.text = .Picture, g_ids[block.number], ""
+		size := p.natural if p.natural.x > 0 && p.natural.y > 0 else p.size
+		to.size = {f64(size.x), f64(size.y)} * 0.75 // 1/96 of an inch
+		return
+	}
+	switch block.number {
+	case 0:      to.marker = string(block.marker[:block.marker_count])
+	case BULLET: to.marker = "•" if block.left <= 3 else "◦"
+	case:
+		digits: [20]u8
+		count := copy(g_marker[:], fmt.format_u64(&digits, u64(block.number)))
+		g_marker[count] = '.'
+		to.marker = string(g_marker[:count + 1])
+	}
+	return
+}
+
+@(private = "file")
+look_get :: proc "contextless" (user_ptr: rawptr, index, at: int) -> (look: pdf.Prose_Look) {
+	f := &(^Document)(user_ptr).flow
+	block := &f.blocks[index]
+	place, end := int(block.first) + at, int(block.end)
+	if span := span_find(f, place); span < f.span_count {
+		if s := f.spans[span]; int(s.first) > place {
+			end = min(end, int(s.first))
+		} else {
+			end = min(end, int(s.end))
+			look.style += {.Strong} if .Strong in s.style else {}
+			look.style += {.Emphasis} if .Emphasis in s.style else {}
+			look.style += {.Code} if .Code in s.style else {}
+			if .Link in s.style {
+				look.uri, end = link_uri(f, place, end)
+			}
+		}
+	}
+	look.end = end - int(block.first)
+	return
+}
+
+// Where a letter leads on the web, and up to where, but not behind `most`. On paper no other link can be followed.
+@(private = "file")
+link_uri :: proc "contextless" (f: ^Flow, at, most: int) -> (uri: string, end: int) {
+	end = most
+	for link in f.links[:f.link_count] {
+		if at < int(link.first) {
+			end = min(end, int(link.first))
+		} else if at < int(link.end) {
+			end = min(end, int(link.end))
+			address := string(f.addresses[link.address:][:link.count])
+			for scheme in ([3]string{"https://", "http://", "mailto:"}) {
+				uri = address if xml.begins(address, scheme) && link.target == 0 else uri
+			}
+		}
+	}
+	return
+}

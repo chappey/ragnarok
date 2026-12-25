@@ -35,6 +35,21 @@ key enter
 wait gone files
 wait still
 shows elsewhere.md
+# Its pages, for others. The file for them is not the one to read next.
+key control+p
+wait still
+shows Letter
+key enter
+wait window files
+wait still 500
+key control+u
+type pages.pdf
+key enter
+wait gone files
+shows Saved pages.pdf, 1 page
+shows elsewhere.md
+run pdf text 1:/far/pages.pdf
+says Ragnar
 key shift+f
 wait window files
 wait still

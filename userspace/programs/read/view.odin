@@ -3,6 +3,7 @@ package read
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
+import "lib:paper"
 import "lib:pdf"
 import "lib:theme"
 import "lib:ui"
@@ -57,6 +58,7 @@ view_draw :: proc "contextless" () {
 		return
 	}
 	status := ui.status_bar(c, &area)
+	whole_area := area
 	flash_draw(c, status)
 	part: draw.Rect
 	if g_outline_open {
@@ -92,7 +94,13 @@ view_draw :: proc "contextless" () {
 	}
 	chosen := g_outline_open && outline_draw(c, part)
 	status_draw(c, status)
+	paper_ended := paper.panel_draw(c, whole_area)
 	app.frame_end(c)
+	if paper_ended {
+		paper_say()
+		view_draw()
+		return
+	}
 	if chosen || page_chosen {
 		if chosen {
 			outline_choose()
@@ -169,6 +177,10 @@ outline_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 @(private = "file")
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
+	if paper.is_asking() {
+		ui.label(c, r, "Save as a PDF for which paper?  Enter where  Esc back", theme.MUTED_HI)
+		return
+	}
 	page, count := page_now()
 	last := page
 	if document().form == .Pages {
@@ -254,7 +266,7 @@ seeking_say :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect) {
 		ui.phrase_add(&text, "Looking at page ")
 		ui.phrase_number(&text, u64(g_seeking.page + 1))
 	}
-	ui.label(c, draw.split_right(r, min(ui.columns(c, text.count + 2), r.w * 2 / 3)), ui.phrase_text(&text), theme.WARN if g_message != "" else theme.MUTED_HI, .Right)
+	ui.label(c, draw.split_right(r, min(ui.columns(c, text.count + 2), r.w * 2 / 3)), ui.phrase_text(&text), theme.MUTED_HI if g_message == "" else theme.OK if paper_is_saved() else theme.WARN, .Right)
 }
 
 // What is not here of the document
