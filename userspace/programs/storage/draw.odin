@@ -227,7 +227,7 @@ row_draw :: proc "contextless" (r: draw.Rect, row: Row, whole: u64) {
 // What went wrong, or what it reads now, or else where in the list one is and what is not in it. The buttons, which
 // also tell their keys, get what is left.
 status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
-	text, bytes, warning: ui.Phrase
+	text, room, bytes, warning: ui.Phrase
 	color := theme.MUTED_HI
 	reads := work_is_left()
 	if g_message_count > 0 {
@@ -250,6 +250,12 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 			ui.phrase_number(&bytes, row_size(g_rows[g_list.picked]))
 			ui.phrase_add(&bytes, " bytes")
 		}
+		if given := int(g_folders[g_open].given) if g_open != NONE else int(g_rows[g_list.picked]) if g_list.count > 0 else NONE; given != NONE {
+			if r := g_rooms[given]; r.total > 0 { // of the volume, whatever folder of it is shown
+				free, total := size_text(r.free, false), size_text(r.total, false)
+				ui.phrase_add(&room, "  ", ui.phrase_text(&free), " of ", ui.phrase_text(&total), " free")
+			}
+		}
 	}
 	if g_message_count == 0 {
 		if missed := missed_folders(); missed > 0 {
@@ -264,12 +270,14 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 		}
 	}
 	rest := r
-	room := r.w - ui.columns(&g_ui, ui.text_columns(ui.phrase_text(&text)) + ui.text_columns(ui.phrase_text(&warning)))
-	if width := ui.columns(&g_ui, bytes.count); width <= room {
-		ui.phrase_add(&text, ui.phrase_text(&bytes))
-		room -= width
+	left := r.w - ui.columns(&g_ui, ui.text_columns(ui.phrase_text(&text)) + ui.text_columns(ui.phrase_text(&warning)))
+	for more in ([2]^ui.Phrase{&room, &bytes}) {
+		if width := ui.columns(&g_ui, more.count); width <= left {
+			ui.phrase_add(&text, ui.phrase_text(more))
+			left -= width
+		}
 	}
-	room -= g_ui.text.width
+	left -= g_ui.text.width
 	names := [Action]string {
 		.None   = "",
 		.Up     = "Up (h)",
@@ -282,7 +290,7 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 	last := Action.None
 	for name, which in names {
 		width := ui.columns(&g_ui, len(name) + 2)
-		if which != .None && wide + width > room {
+		if which != .None && wide + width > left {
 			break
 		}
 		wide += width if which != .None else 0

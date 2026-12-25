@@ -873,8 +873,9 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **45.7 Deleting:** `d` moves the picked file or folder to the trash of its volume after a question, as `files` does (23.9), if the whole volume was given; `D` deletes a file or an empty folder for good (19.7). The sums of all folders above it change at once. It has to wait for the end of the scan. A volume that can only be read says so.
 - **45.8 Keys:** `j k g G`, arrows, and Page Up/Down move, `l` or Enter opens a folder, `h` or Backspace goes up, `t` or `Tab` changes between the list and the map, `o` opens the folder in `files`, `R` reads all anew and comes back to the same folder, `q` or Escape quits. A click picks a row, one more opens it, and the buttons do the rest.
 - **45.9 Isolation:** Its folders and a window, no network, and from the launcher the right to start programs, which it uses to open one folder in `files` (Security 3.8).
-- **45.10 Left out:** Free space, which the services do not tell, the space that clusters waste, and opening single files (use `files`).
+- **45.10 Left out:** The space that clusters waste, and opening single files (use `files`).
 - **45.11 Map:** Rectangles within rectangles, as large as what they stand for and colored by one of eight kinds of files, laid out as in "Squarified Treemaps" (Bruls, Huizing and van Wijk). The pointer names what is below it, with its size and share, and a click goes into its folder. The 8192 largest files have tiles of their own, the others of a kind share one in their folder, and what is smaller than a pixel has none.
+- **45.12 Free space:** The status line says how much of the volume is free, for the picked one in the list of all, as it was when all was read or something was deleted here (3.10).
 
 ## 46 Hex Editor: `userspace/programs/inspect`
 

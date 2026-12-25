@@ -80,8 +80,17 @@ scan_begin :: proc "contextless" () {
 	}
 	g_listing.folder = NONE
 	tree_clear(app.g_folder_count)
+	rooms_read()
 	g_kept_count, g_trash_new = 0, {}
 	folder_show(given)
+}
+
+g_rooms: [app.FOLDERS_MOST]ipc.Fs_Room // `total` 0: it was not given as a whole, or nothing can be put there
+
+rooms_read :: proc "contextless" () {
+	for &f, i in app.g_folders[:app.g_folder_count] {
+		g_rooms[i], _ = ipc.fs_room(&f.files)
+	}
 }
 
 files_of :: proc "contextless" (folder: int) -> ^ipc.Files {
@@ -427,5 +436,6 @@ row_remove :: proc "contextless" (how: Asks) {
 		trash_count(int(g_folders[g_open].given), count, size, missed)
 	}
 	g_followed = NONE // the next one comes to its place
+	rooms_read()
 	rows_build()
 }
