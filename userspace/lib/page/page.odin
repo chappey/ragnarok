@@ -232,7 +232,8 @@ picture_size :: proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, l
 
 // -- What is where --
 
-// The last thing drawn at a place of the page
+// The last thing drawn at a place of the page that does not let the pointer through
+// https://www.w3.org/TR/css-ui-4/#pointer-events-control
 out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
 	list := outs(p)
 	frame := u16(0)
@@ -244,12 +245,23 @@ out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
 			at, there = local(p, frame, {x, y})
 		}
 		if there && at.x >= o.x && at.x < o.x + o.w && at.y >= o.y && at.y < o.y + o.h {
-			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars {
+			if (o.node != 0 || o.kind == .Text) && o.kind != .Bars && p.styles[o.style].word[.Pointer_Events] != .None && !is_inert(p, o.node) {
 				return i, true
 			}
 		}
 	}
 	return
+}
+
+// Whether a node is in a part of the page that takes neither clicks nor the keyboard.
+// https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute
+is_inert :: proc "contextless" (p: ^Page, node: Id) -> bool {
+	for at := node; at != 0; at = p.d.nodes[at].parent {
+		if _, ok := html.attr(&p.d, at, "inert"); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // The link around a node, or 0

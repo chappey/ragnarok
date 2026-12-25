@@ -63,6 +63,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Caption_Side: return .Top
 	case .Text_Overflow: return .Clip
 	case .Box_Orient: return .Horizontal
+	case .Pointer_Events: return .Auto
 	}
 	return .None
 }

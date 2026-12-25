@@ -239,6 +239,7 @@ KNOWN := [?]Known {
 	{"place-content", 0, .Place_Content},
 	{"place-items", 0, .Place_Items},
 	{"place-self", 0, .Place_Self},
+	{"pointer-events", Property(P_WORDS + int(Words.Pointer_Events)), .None},
 	{"position", Property(P_WORDS + int(Words.Position)), .None},
 	{"quotes", Property(P_OTHERS + int(Others.Quotes)), .None},
 	{"right", Property(Lengths.Right), .None},
@@ -369,6 +370,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Caption_Side: return w == .Top || w == .Bottom
 	case .Text_Overflow: return w == .Clip || w == .Ellipsis
 	case .Box_Orient: return w == .Horizontal || w == .Vertical || w == .Inline_Axis || w == .Block_Axis
+	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
 	}
 	return false
 }

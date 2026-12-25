@@ -80,10 +80,11 @@ Words :: enum u8 {
 	Clip, Clip_Path, // hidden if they leave nothing
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
+	Pointer_Events, // none if it lets the pointer through
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
-	.List_Style_Position, .Border_Collapse, .Caption_Side,
+	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events,
 }
 
 Colors :: enum u8 {

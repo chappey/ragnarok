@@ -118,6 +118,37 @@ page_forgets_what_was_freed :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// What lets the pointer through leaves it to what is below, and nothing in an inert part gets it.
+@(test)
+page_lets_the_pointer_through :: proc(t: ^testing.T) {
+	SHEET :: "body { margin: 0 } a { display: block; height: 40px } .over { position: absolute; left: 0; top: 0; width: 100px; height: 40px; background: red }"
+	p := page_new()
+	defer free(p)
+	for c in ([][2]string{
+		{"<a id=a href=x>a</a><div class=over></div>", ""}, {"<a id=a href=x>a</a><div class=over style='pointer-events:none'></div>", "a"},
+		{"<a id=a href=x>a</a><div class=over style='pointer-events:none'><b style='display:block;height:40px'>b</b></div>", "a"}, // inherited
+		{"<a id=a href=x>a</a><div class=over style='pointer-events:none'><a id=b href=y style='pointer-events:auto'>b</a></div>", "b"},
+		{"<a id=a href=x style='pointer-events:none'>a</a>", ""}, {"<a id=a href=x style='pointer-events:none'><b style='pointer-events:all'>a</b></a>", "a"},
+		{"<a id=a href=x style='pointer-events:none;pointer-events:other'>a</a>", ""},
+		{"<div inert><a id=a href=x style='pointer-events:auto'>a</a></div>", ""}, {"<a id=a href=x>a</a><div class=over inert></div>", "a"},
+	}) {
+		page_read(p, strings.concatenate({"<!DOCTYPE html><body>", c[0]}, context.temp_allocator), SHEET)
+		found := ""
+		if out, ok := page.out_at(p, 3, 12); ok {
+			found, _ = html.attr(&p.d, page.link_of(p, p.outs[out].node), "id")
+		}
+		testing.expectf(t, found == c[1], "%s: %q", c[0], found)
+	}
+	// Such a change needs no new layout.
+	page_read(p, "<!DOCTYPE html><body><a id=a href=x>a</a>", SHEET + " .k { pointer-events: none }")
+	link := html.named(&p.d, "a")
+	testing.expect(t, html.attr_set(&p.d, link, "class", "k") && page.attr_changed(p, link, "class", ""))
+	testing.expect(t, page.restyle(p, 0) == .Colors)
+	if out, ok := page.out_at(p, 3, 12); ok {
+		testing.expect(t, page.link_of(p, p.outs[out].node) == 0)
+	}
+}
+
 // -- Two ways to the same looks --
 
 // What two pages with the same tree show has to be the same, but not the numbers of their tables. Says what is not.
@@ -324,7 +355,7 @@ style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool
 		"text-decoration: underline", "opacity: 0.5", "visibility: hidden", "color: inherit", "border-width: inherit", "transform: rotate(3deg)", "overflow: hidden; height: 20px",
 		"list-style: square", "counter-increment: n", "quotes: '<' '>'", "outline: 1px solid red", "box-shadow: 1px 1px red", "background-image: url(x.png)", "all-is: unknown", "line-height: 2",
 		"container-type: inline-size", "container: big / inline-size", "width: 10cqw", "font-weight: bold", "background: var(--v)", "border-left: 2px dashed var(--v)", "aspect-ratio: 2",
-		"animation: a 1s forwards", "animation: b 1s infinite", "animation: a 1s 2 alternate both, b 1s forwards", "animation-fill-mode: none", "opacity: 0", "overflow: hidden; width: 40px; white-space: nowrap; text-overflow: ellipsis", "display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1",
+		"animation: a 1s forwards", "animation: b 1s infinite", "animation: a 1s 2 alternate both, b 1s forwards", "animation-fill-mode: none", "opacity: 0", "pointer-events: none", "overflow: hidden; width: 40px; white-space: nowrap; text-overflow: ellipsis", "display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1",
 	}
 	b := strings.builder_make(context.temp_allocator)
 	for _ in 0 ..< rules {

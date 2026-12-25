@@ -555,7 +555,7 @@ takes_keys :: proc "contextless" (id: html.Id) -> bool {
 	#partial switch html.control_of(&g_page.d, id) {
 	case .None, .Hidden, .Button: return false
 	}
-	return !html.is_disabled(&g_page.d, id)
+	return !html.is_disabled(&g_page.d, id) && !page.is_inert(g_page, id)
 }
 
 // A key for the control that has the keyboard. False if it does nothing there.

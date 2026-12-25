@@ -685,7 +685,8 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 			return .Places
 		}
 	}
-	a.color, a.decoration = b.color, b.decoration // only painting reads these
+	a.color, a.decoration = b.color, b.decoration // only painting reads these, and the pointer the next one
+	a.word[.Pointer_Events] = b.word[.Pointer_Events]
 	return .Colors if a == b else .Places
 }
 

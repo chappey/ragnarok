@@ -105,7 +105,7 @@ hint_node :: proc "contextless" (node: html.Id) -> html.Id {
 	if id != 0 && d.nodes[id].tag == .Label {
 		id = labeled(id)
 	}
-	if id != 0 && html.control_of(d, id) != .None && html.is_disabled(d, id) {
+	if id != 0 && (html.control_of(d, id) != .None && html.is_disabled(d, id) || page.is_inert(g_page, id)) {
 		return 0
 	}
 	return id
