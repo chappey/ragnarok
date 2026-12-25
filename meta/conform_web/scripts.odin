@@ -225,6 +225,10 @@ g_version: u32 // of the tree that was last laid out
 // What browse does for a script that asks for sizes
 places_now :: proc() {
 	p := g_script_page
+	if g_dom.trees_due && !g_dom.sheets_due && g_version != 0 {
+		g_dom.sheets_due = !page.trees_give(p, adds = false)
+	}
+	g_dom.trees_due = false
 	if g_dom.sheets_due || g_version == 0 {
 		g_dom.sheets_due = false
 		page.style_begin(p, WIDTH, HEIGHT)
@@ -236,6 +240,7 @@ places_now :: proc() {
 			}
 		}
 		dom.adopted_give(g_dom)
+		page.trees_give(p, adds = true)
 		page.restyle(p, 0)
 	} else if !page.is_laid(p) {
 		page.restyle(p, 0)

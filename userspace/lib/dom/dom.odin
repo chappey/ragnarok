@@ -23,7 +23,7 @@ A script is hostile. These rules keep it away from memory that is not its own an
 - What looks at many things costs fuel for each of them, with `spend` or `js.burn`. Whoever can go on for longer than once
   through the page has to burn within the loop, and to stop when that says so.
 
-Left out until browse needs them: observers, ranges, other documents, shadow trees, custom elements, what a control holds,
+Left out until browse needs them: observers, ranges, other documents, what a control holds,
 styles and sizes, and everything that goes over the network. Of a click that a script makes nothing follows but the event.
 */
 package dom
@@ -210,6 +210,12 @@ Dom :: struct {
 	block:     css.Block, // for one `style` at a time: it is too large for the stack
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
 	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
+	sheet_serial: i32,
+	// Shadow trees, see shadow.odin
+	adoptions: Value, // a list with one of sheets for each tree that a script gave some, or UNDEFINED
+	adoptions_most: int, // when it is time to look for those of trees that are gone
+	slots_due, slots_run: Value, // slots that show others now, or UNDEFINED, and the native that tells them
+	trees_due: bool, // some shadow tree is new or has other sheets, so page.trees_give has to run
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
 	awaited_names: Value, // names and promises of whenDefined, or UNDEFINED
 	sights:    ^js.Array, // observers of places and sizes that look at something, or nil. See sight.odin
@@ -277,6 +283,8 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
+	d.sheet_serial = 0
+	shadows_open(d)
 	pictures_open(d)
 	asks_open(d)
 	modules_open(d)
@@ -496,10 +504,10 @@ above :: #force_inline proc "contextless" (doc: ^html.Document, id: Id) -> Id {
 	return n.content if n.kind == .Fragment else n.parent
 }
 
-// The next node within `top`, also in what a <template> has
+// The next node within `top`, also in what a <template> has, and in shadow trees
 @(private)
 following_deep :: proc "contextless" (doc: ^html.Document, id, top: Id) -> Id {
-	if inner := html.inside(doc, id); inner != id {
+	if inner := html.inner(doc, id); inner != id {
 		return inner
 	}
 	if first := doc.nodes[id].first; first != 0 {
@@ -511,7 +519,7 @@ following_deep :: proc "contextless" (doc: ^html.Document, id, top: Id) -> Id {
 		}
 		is_content := doc.nodes[at].kind == .Fragment
 		at = above(doc, at)
-		if first := doc.nodes[at].first; is_content && first != 0 { // a <template> can have children of its own as well
+		if first := doc.nodes[at].first; is_content && first != 0 { // a <template> can have children of its own as well, and a host mostly has
 			return first
 		}
 	}
@@ -588,6 +596,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	modules_mark(d)
 	customs_mark(d)
 	sheets_mark(d)
+	shadows_mark(d)
 	js.vm_mark(vm, d.observers_run)
 	for w in d.watches {
 		if w.observer != nil && html.find(doc(d), w.node) != 0 {

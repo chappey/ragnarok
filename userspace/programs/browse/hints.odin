@@ -74,7 +74,7 @@ hints_move :: proc "contextless" () {
 // https://html.spec.whatwg.org/multipage/dom.html#interactive-content-2
 node_acts :: proc "contextless" (node: html.Id) -> html.Id {
 	d := &g_page.d
-	for id := node; id != 0; id = d.nodes[id].parent {
+	for id := node; id != 0; id = html.flat_parent(d, id) {
 		n := &d.nodes[id]
 		if n.kind != .Element || n.space != .None {
 			continue

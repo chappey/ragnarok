@@ -35,19 +35,20 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	if s.before != 0 {
 		generated_add(l, &b, s.before, top)
 	}
-	id := d.nodes[top].first
+	id := html.flat_first(d, top)
 	for id != 0 {
 		descends := node_build(l, &b, id)
-		if descends && d.nodes[id].first != 0 {
-			id = d.nodes[id].first
+		if first := html.flat_first(d, id); descends && first != 0 {
+			id = first
 			continue
 		}
 		if descends {
 			node_leave(l, &b, id)
 		}
 		css.counters_leave(l.c, &l.counters, id)
-		for d.nodes[id].next == 0 {
-			id = d.nodes[id].parent
+		next := html.flat_next(d, id)
+		for ; next == 0; next = html.flat_next(d, id) {
+			id = html.flat_parent(d, id)
 			if id == top || id == 0 {
 				id = 0
 				break
@@ -58,7 +59,7 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		if id == 0 {
 			break
 		}
-		id = d.nodes[id].next
+		id = next
 	}
 	if s.after != 0 {
 		generated_add(l, &b, s.after, top)
@@ -137,7 +138,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	if display == .None {
 		return false
 	}
-	css.counters_enter(l.c, &l.counters, s, id, n.parent, i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0)
+	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0)
 	if display == .Contents {
 		return true
 	}

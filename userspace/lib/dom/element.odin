@@ -76,11 +76,19 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	}
 	custom_attr_note(d, id, name, before, had)
 	tag := doc(d).nodes[id].tag
+	if doc(d).has_shadows && (name == "slot" || name == "name") {
+		host := doc(d).nodes[id].parent if name == "slot" else html.host_of(doc(d), top_of(d, id)) if tag == .Slot else 0
+		if host != 0 {
+			slots_again(d, host)
+		}
+	}
 	if is_in_page(d, id) {
 		work := d.view.c.work
 		page.attr_changed(d.view, id, name, before)
 		spend(d, d.view.c.work - work)
-		d.sheets_due |= tag == .Link || tag == .Style && name == "media"
+		if tag == .Link || tag == .Style && name == "media" {
+			sheet_moved(d, id)
+		}
 		if tag == .Link && (name == "href" || name == "rel") {
 			sheet_forget(d, id)
 		}
@@ -335,7 +343,7 @@ LINK_WORDS :: " fetch audio document embed font image manifest object report scr
 
 @(private, rodata)
 REFLECTS := [?]Reflect {
-	{on = .Element, name = "id", attr = "id"}, {on = .Element, name = "className", attr = "class"}, {on = .Element, name = "slot", attr = "slot"},
+	{on = .Element, name = "id", attr = "id"}, {on = .Element, name = "className", attr = "class"}, {on = .Element, name = "slot", attr = "slot"}, {on = .Slot, name = "name", attr = "name"},
 	{on = .Html_Element, name = "title", attr = "title"}, {on = .Html_Element, name = "lang", attr = "lang"},
 	{on = .Html_Element, name = "dir", attr = "dir", kind = .Word, words = " ltr rtl auto"},
 	{on = .Html_Element, name = "hidden", attr = "hidden", kind = .Flag}, {on = .Html_Element, name = "inert", attr = "inert", kind = .Flag},
@@ -617,7 +625,7 @@ markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool) -> (v: Value, ok
 
 // Reads text as it would be read in `host`. What comes out has nothing that keeps it yet.
 @(private)
-markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String) -> (fragment: Id, ok: bool) {
+markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false) -> (fragment: Id, ok: bool) {
 	js.burn(&d.vm, int(s.length) / 4) or_return
 	for again in 0 ..< 2 {
 		taken := 0
@@ -627,7 +635,7 @@ markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String) -> (fragmen
 		if doc.used + 4 * len(text) + 256 <= len(doc.bytes) {
 			bytes := doc.bytes
 			doc.bytes = bytes[:len(bytes) - taken]
-			fragment = html.fragment_read(&d.parser, doc, host, text)
+			fragment = html.fragment_read(&d.parser, doc, host, text, shadows)
 			doc.bytes = bytes
 			if fragment != 0 {
 				return fragment, true

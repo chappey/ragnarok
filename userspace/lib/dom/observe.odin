@@ -311,6 +311,9 @@ nodes_static :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (v: Value, ok: bool
 @(private)
 observers_tell :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
+	if d.observers_due == js.UNDEFINED { // slots_tell had them told already.
+		return js.UNDEFINED, true
+	}
 	due := (^js.Array)(js.as_object(js.keep(vm, d.observers_due)))
 	d.observers_due = js.UNDEFINED // what changes from here on is for the next time
 	mark := vm.temps_count

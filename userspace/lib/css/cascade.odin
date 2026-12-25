@@ -10,7 +10,14 @@ import "lib:html"
 MATCHES_MOST :: 256 // our choice: rules of one element
 
 @(private)
-GROUP_BITS :: 50 // of an order: above them are the origin and the layer
+GROUP_BITS :: 50 // of an order: above them are the origin, whether it is the tree of the element, and the layer
+@(private)
+TREE_BITS :: 60
+@(private)
+ORIGIN_BITS :: 62
+@(private)
+NUMBER_BITS :: 15 // for the number of a selector, and above that the place of its sheet in a shadow tree
+#assert(LAYERS_MOST <= 1 << (TREE_BITS - GROUP_BITS) && PLACES_MOST <= 1 << (20 - NUMBER_BITS))
 #assert(LAYERS_MOST <= 1 << 12)
 
 @(private)
@@ -109,21 +116,35 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		}
 		if hidden {
 			styles_drop(c, id)
-		} else if n.first != 0 {
+		} else if first := html.flat_first(d, id); first != 0 || n.shadow != 0 {
+			unshown_drop(c, id)
+			if first == 0 {
+				id = after(c, id)
+				continue
+			}
 			above_note(c, id, true)
-			id = n.first
+			id = first
 			continue
 		}
-		for id != 0 && d.nodes[id].next == 0 {
-			id = d.nodes[id].parent
-			if id != 0 {
-				above_note(c, id, false)
-			}
-		}
-		id = d.nodes[id].next
+		id = after(c, id)
 	}
 	c.made_count = c.style_count
 	marks_clear(c)
+}
+
+// What comes next when all in this one is done
+@(private)
+after :: proc "contextless" (c: ^Sheets, id: Id) -> Id {
+	for at := id; at != 0; {
+		if next := html.flat_next(c.d, at); next != 0 {
+			return next
+		}
+		at = html.flat_parent(c.d, at)
+		if at != 0 {
+			above_note(c, at, false)
+		}
+	}
+	return 0
 }
 
 style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
@@ -133,80 +154,18 @@ style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
 @(private)
 style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	d := c.d
-	matches: [MATCHES_MOST]Match
-	count := 0
 	c.steps = 0
 	n := &d.nodes[id]
 	names_note(c, id)
-	pseudos: bit_set[Pseudo]
-	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, pseudos: ^bit_set[Pseudo]) {
-		search: for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
-			s := &c.selectors[number]
-			for has in s.above {
-				if has != 0 && c.above[has] == 0 {
-					continue search
-				}
-			}
-			if s.pseudo == .Other || !fits(c, number, id) || count^ == MATCHES_MOST {
-				continue
-			}
-			// What an element is itself only counts for its ::before, and is not known yet: see declarations_gather.
-			if s.query != 0 && s.pseudo == .None && !query_fits(c, s.query, c.d.nodes[id].parent) {
-				continue
-			}
-			pseudos^ += {s.pseudo}
-			order := u64(s.origin) << (GROUP_BITS + 12) | u64(c.layers[s.layer].rank) << GROUP_BITS |
-				u64(min(s.specificity, 1 << 30 - 1)) << 20 | u64(number)
-			at := count^
-			for at > 0 && matches[at - 1].order > order {
-				matches[at] = matches[at - 1]
-				at -= 1
-			}
-			matches[at] = {order, number}
-			count^ += 1
-		}
-	}
-	add(c, id, hash(.Universal, ""), &matches, &count, &pseudos)
-	if n.tag != .Unknown {
-		add(c, id, hash(.Tag, html.tag_names[n.tag]), &matches, &count, &pseudos)
-	}
-	if name, ok := html.attr(d, id, "id"); ok {
-		add(c, id, hash(.Named, name), &matches, &count, &pseudos)
-	}
-	if list, ok := html.attr(d, id, "class"); ok {
-		seen: [32]u32 // two classes of one bucket would find its rules twice
-		seen_count := 0
-		loop: for at := 0; at < len(list); {
-			for at < len(list) && html.is_space(list[at]) {
-				at += 1
-			}
-			from := at
-			for at < len(list) && !html.is_space(list[at]) {
-				at += 1
-			}
-			if at == from {
-				break
-			}
-			bucket := hash(.Class, list[from:at])
-			for other in seen[:seen_count] {
-				if other == bucket {
-					continue loop
-				}
-			}
-			if seen_count < len(seen) {
-				seen[seen_count] = bucket
-				seen_count += 1
-			}
-			add(c, id, bucket, &matches, &count, &pseudos)
-		}
-	}
-	parent := d.nodes[id].parent
-	above := d.nodes[parent].user
+	f := Finder{id = id}
+	matches_find(c, &f)
+	pseudos := f.pseudos
+	above := d.nodes[html.flat_parent(d, id)].user
 	made := style_add(c, above) or_else 0
 	if made == 0 {
 		return 0
 	}
-	matched := matches[:count]
+	matched := f.matches[:f.count]
 	decl_kept := c.decl_count
 	declarations_gather(c, id, matched, .None, made, id)
 	style_finish(c, made, above, id)

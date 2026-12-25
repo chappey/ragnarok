@@ -43,6 +43,7 @@ Page :: struct {
 	values:   html.Value, // what the controls hold
 	is_defined: proc "contextless" (user_ptr: rawptr, id: Id) -> bool, // whether a script made a class for this element, if not nil
 	defined_user_ptr: rawptr,
+	trees:    Trees, // for the program to set after `load`
 	user_ptr: rawptr,
 	using pointed: Pointed,
 	caret:    int, // where one types in what it holds
@@ -148,7 +149,7 @@ load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unkno
 	p.l.out_count = 0
 	p.scrolls = {}
 	p.places_due = false
-	p.is_defined, p.defined_user_ptr = nil, nil
+	p.is_defined, p.defined_user_ptr, p.trees = nil, nil, {}
 	p.c.scripts = scripts
 	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles
 	html.parse(&p.parser, &p.d, data, said, scripts)
@@ -276,7 +277,7 @@ out_at :: proc "contextless" (p: ^Page, x, y: f32) -> (out: int, ok: bool) {
 // Whether a node is in a part of the page that takes neither clicks nor the keyboard.
 // https://html.spec.whatwg.org/multipage/interaction.html#the-inert-attribute
 is_inert :: proc "contextless" (p: ^Page, node: Id) -> bool {
-	for at := node; at != 0; at = p.d.nodes[at].parent {
+	for at := node; at != 0; at = html.flat_parent(&p.d, at) {
 		if _, ok := html.attr(&p.d, at, "inert"); ok {
 			return true
 		}
@@ -286,7 +287,7 @@ is_inert :: proc "contextless" (p: ^Page, node: Id) -> bool {
 
 // The link around a node, or 0
 link_of :: proc "contextless" (p: ^Page, node: Id) -> Id {
-	for at := node; at != 0; at = p.d.nodes[at].parent {
+	for at := node; at != 0; at = html.flat_parent(&p.d, at) {
 		if n := &p.d.nodes[at]; n.kind == .Element && n.tag == .A {
 			if _, ok := html.attr(&p.d, at, "href"); ok {
 				return at

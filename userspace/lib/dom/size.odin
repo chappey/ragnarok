@@ -2,6 +2,7 @@
 package dom
 
 import "lib:css"
+import "lib:html"
 import "lib:js"
 import "lib:layout"
 import "lib:page"
@@ -353,7 +354,7 @@ element_scroll_into_view :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 @(private)
 document_from_point :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
-	d := of(vm)
+	d, top := this_node(vm, this) or_return
 	x := (number_in(vm, args[0]) or_return) * zoom_of(d)
 	y := (number_in(vm, args[1]) or_return) * zoom_of(d)
 	if !look_now(d) || x < 0 || y < 0 || x >= d.view.view.w || y >= d.view.view.h {
@@ -363,9 +364,12 @@ document_from_point :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	id := doc.html
 	spend(d, d.view.l.out_count >> 3)
 	if at, has := page.out_at(d.view, d.view.view.x + x, d.view.view.y + y); has {
-		for id = page.outs(d.view)[at].node; id != 0 && doc.nodes[id].kind != .Element; id = doc.nodes[id].parent {}
+		for id = page.outs(d.view)[at].node; id != 0 && doc.nodes[id].kind != .Element; id = html.flat_parent(doc, id) {}
 	}
-	return wrap(d, id if id != 0 else doc.html)
+	if id = seen_from(d, id, top); id != 0 || top != html.ROOT {
+		return wrap(d, id)
+	}
+	return wrap(d, doc.html)
 }
 
 // -- getComputedStyle -- https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle

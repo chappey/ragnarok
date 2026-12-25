@@ -98,7 +98,7 @@ query_fits :: proc "contextless" (c: ^Sheets, number: u16, from: Id) -> bool {
 
 @(private)
 query_one_fits :: proc "contextless" (c: ^Sheets, q: ^Query, from: Id) -> bool {
-	for id := from; c.d.nodes[id].kind == .Element; id = c.d.nodes[id].parent {
+	for id := from; c.d.nodes[id].kind == .Element; id = html.flat_parent(c.d, id) {
 		s := style_of(c, id)
 		r := rare_of(c, s)
 		if s.rare == 0 || q.wide && r.contains == .None || q.tall && r.contains != .Both {

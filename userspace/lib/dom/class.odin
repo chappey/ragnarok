@@ -9,7 +9,7 @@ import "lib:js"
 @(private)
 Interface :: enum u8 {
 	None,
-	Event_Target, Node, Attr, Character_Data, Text, Comment, Instruction, Doctype, Fragment, Document,
+	Event_Target, Node, Attr, Character_Data, Text, Comment, Instruction, Doctype, Fragment, Shadow_Root, Document,
 	Element, Svg_Element, Math_Element, Html_Element,
 	Anchor, Area, Audio, Base, Body, Br, Button, Canvas, Data, Datalist, Details, Dialog, Directory, Div, Dlist, Embed, Fieldset, Font, Form, Frame,
 	Frameset, Heading, Head, Hr, Html, Iframe, Image, Input, Label, Legend, Li, Link, Map, Marquee, Media, Menu, Meta, Meter, Mod, Object, Ol,
@@ -33,7 +33,7 @@ Kind :: struct {
 KINDS := [Interface]Kind {
 	.None = {}, .Event_Target = {"EventTarget", .None}, .Node = {"Node", .Event_Target}, .Attr = {"Attr", .Node},
 	.Character_Data = {"CharacterData", .Node}, .Text = {"Text", .Character_Data}, .Comment = {"Comment", .Character_Data},
-	.Instruction = {"ProcessingInstruction", .Character_Data}, .Doctype = {"DocumentType", .Node}, .Fragment = {"DocumentFragment", .Node},
+	.Instruction = {"ProcessingInstruction", .Character_Data}, .Doctype = {"DocumentType", .Node}, .Fragment = {"DocumentFragment", .Node}, .Shadow_Root = {"ShadowRoot", .Fragment},
 	.Document = {"Document", .Node}, .Element = {"Element", .Node}, .Svg_Element = {"SVGElement", .Element}, .Math_Element = {"MathMLElement", .Element},
 	.Html_Element = {"HTMLElement", .Element},
 	.Anchor = {"HTMLAnchorElement", .Html_Element}, .Area = {"HTMLAreaElement", .Html_Element}, .Audio = {"HTMLAudioElement", .Media},
@@ -95,7 +95,7 @@ interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 	case .Comment:     return .Comment
 	case .Doctype:     return .Doctype
 	case .Instruction: return .Instruction
-	case .Fragment:    return .Fragment
+	case .Fragment:    return .Shadow_Root if html.host_of(doc, id) != 0 else .Fragment
 	case .Free:        return .Node
 	case .Element:
 	}
@@ -156,6 +156,7 @@ interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 	case .Q, .Blockquote: return .Quote
 	case .Script: return .Script
 	case .Select: return .Select
+	case .Slot: return .Slot
 	case .Source: return .Source
 	case .Span: return .Span
 	case .Style: return .Style
@@ -174,11 +175,7 @@ interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 	case .Video: return .Video
 	case .Applet, .Bgsound, .Image, .Keygen, .Mglyph, .Mi, .Mn, .Mo, .Ms, .Mtext, .Annotation_Xml, .Desc, .Foreignobject, .Math, .Svg: return .Unknown
 	case .Unknown:
-		name := html.name_of(doc, id)
-		if name == "slot" {
-			return .Slot
-		}
-		for c in transmute([]u8)name {
+		for c in transmute([]u8)html.name_of(doc, id) {
 			if c == '-' { // https://html.spec.whatwg.org/multipage/dom.html#htmlunknownelement
 				return .Html_Element
 			}
@@ -277,6 +274,7 @@ classes_fill :: proc "contextless" () {
 	of(.Instruction, {}, INSTRUCTION_ROWS[:])
 	of(.Doctype, CHILD_METHODS[:], DOCTYPE_ROWS[:])
 	of(.Fragment, PARENT_METHODS[:], PARENT_ROWS[:])
+	of(.Shadow_Root, SHADOW_METHODS[:], SHADOW_ROWS[:])
 	of(.Document, DOCUMENT_METHODS[:], DOCUMENT_ROWS[:])
 	of(.Element, ELEMENT_METHODS[:], ELEMENT_ROWS[:])
 	of(.Html_Element, HTML_METHODS[:], HTML_ROWS[:])
@@ -299,6 +297,7 @@ classes_fill :: proc "contextless" () {
 		case .Table:    of(which, {}, TABLE_ROWS[:])
 		case .Section:  of(which, {}, SECTION_ROWS[:])
 		case .Row:      of(which, {}, ROW_ROWS[:])
+		case .Slot:     of(which, SLOT_METHODS[:], {})
 		case .Template: of(which, {}, TEMPLATE_ROWS[:])
 		case .Option:   of(which, {}, OPTION_ROWS[:])
 		case .Output:   of(which, {}, OUTPUT_ROWS[:])
@@ -459,7 +458,7 @@ DATA_ROWS := [?]js.Accessor_Row {
 @(private)
 TEXT_METHODS := [?]js.Method{{"splitText", text_split, 1}}
 @(private)
-TEXT_ROWS := [?]js.Accessor_Row{{"wholeText", text_whole, nil, 0}}
+TEXT_ROWS := [?]js.Accessor_Row{{"assignedSlot", node_get_slot, nil, 0}, {"wholeText", text_whole, nil, 0}}
 @(private)
 INSTRUCTION_ROWS := [?]js.Accessor_Row{{"target", node_get, nil, i32(Node_Get.Name)}}
 @(private)
@@ -475,6 +474,19 @@ PARENT_ROWS := [?]js.Accessor_Row {
 	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
 	{"firstElementChild", node_get, nil, i32(Node_Get.First_Element)}, {"lastElementChild", node_get, nil, i32(Node_Get.Last_Element)},
 }
+
+@(private)
+SHADOW_METHODS := [?]js.Method{{"elementFromPoint", document_from_point, 2}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}}
+@(private)
+SHADOW_ROWS := [?]js.Accessor_Row {
+	{"activeElement", shadow_get, nil, i32(Shadow_Get.Active)}, {"adoptedStyleSheets", shadow_get_adopted, shadow_set_adopted, 0},
+	{"clonable", shadow_get, nil, i32(Shadow_Get.Clonable)}, {"delegatesFocus", shadow_get, nil, i32(Shadow_Get.Delegates)},
+	{"host", shadow_get, nil, i32(Shadow_Get.Host)}, {"innerHTML", shadow_get, shadow_set, i32(Shadow_Get.Markup)},
+	{"mode", shadow_get, nil, i32(Shadow_Get.Mode)}, {"serializable", shadow_get, nil, i32(Shadow_Get.Serializable)},
+	{"slotAssignment", shadow_get, nil, i32(Shadow_Get.Assignment)}, {"styleSheets", document_get_sheets, nil, 0},
+}
+@(private)
+SLOT_METHODS := [?]js.Method{{"assign", nothing, 0}, {"assignedElements", slot_elements, 0}, {"assignedNodes", slot_nodes, 0}}
 
 @(private)
 DOCUMENT_METHODS := [?]js.Method {
@@ -510,7 +522,7 @@ DOCUMENT_ROWS := [?]js.Accessor_Row {
 
 @(private)
 ELEMENT_METHODS := [?]js.Method {
-	{"after", node_after, 0}, {"append", node_append, 0}, {"before", node_before, 0}, {"closest", element_closest, 1},
+	{"after", node_after, 0}, {"append", node_append, 0}, {"attachShadow", element_attach_shadow, 1}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}, {"before", node_before, 0}, {"closest", element_closest, 1},
 	{"getAttribute", element_get_attribute, 1}, {"getAttributeNS", element_get_attribute_ns, 2}, {"getAttributeNames", element_get_attribute_names, 0},
 	{"getAttributeNode", element_get_attribute_node, 1}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
 	{"getElementsByTagNameNS", node_get_by_tag_ns, 2}, {"hasAttribute", element_has_attribute, 1}, {"hasAttributeNS", element_has_attribute_ns, 2},
@@ -527,6 +539,7 @@ ELEMENT_METHODS := [?]js.Method {
 @(private)
 ELEMENT_ROWS := [?]js.Accessor_Row {
 	{"tagName", element_get, nil, 0}, {"localName", element_get, nil, 1}, {"namespaceURI", element_get, nil, 2}, {"prefix", element_get, nil, 5},
+	{"assignedSlot", node_get_slot, nil, 0}, {"shadowRoot", element_get_shadow, nil, 0},
 	{"attributes", element_get_attributes, nil, 0}, {"classList", element_get_tokens, element_set_tokens, 0},
 	{"innerHTML", element_get_inner, element_set_inner, 0}, {"outerHTML", element_get_outer, element_set_outer, 0},
 	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},

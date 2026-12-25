@@ -9,6 +9,7 @@ source, track, audio, [hidden], input[type=hidden i] { display: none }
 html, body, address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
 plaintext, pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, search, dir, dd, dl, dt, menu, ol, ul,
 details, summary, fieldset, optgroup, frameset, frame { display: block }
+slot { display: contents }
 body { margin: 8px }
 p, dl, blockquote, figure, listing, plaintext, pre, xmp, dir, menu, ol, ul { margin-top: 1em; margin-bottom: 1em }
 blockquote, figure { margin-left: 40px; margin-right: 40px }

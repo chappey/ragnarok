@@ -344,6 +344,7 @@ sheets_give :: proc() {
 				}
 			}
 		}
+		page.trees_give(g_page, adds = true)
 		return
 	}
 }

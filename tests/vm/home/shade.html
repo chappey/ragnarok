@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<title>Shade</title>
+<style>p { color: red } button { width: 90px }</style>
+<x-card id=card><b slot=name>Ragnar</b> was here</x-card>
+<section id=ready><template shadowrootmode=open><style>i { display: block; width: 77px }</style><i>Seen</i></template></section>
+<p id=out>No script ran</p>
+<script>
+'use strict'
+// A part with a shadow tree, as sites make them: its sheet is only for what is in it, and what the page puts into it stands
+// in its slots. The button in it is pressed by the user.
+const out = document.getElementById('out'), css = (e, name) => getComputedStyle(e)[name]
+const shared = new CSSStyleSheet()
+shared.replaceSync('p { color: rgb(0, 0, 200) } button { width: 160px } ::slotted(b) { color: rgb(0, 120, 0) }')
+customElements.define('x-card', class extends HTMLElement {
+	constructor() {
+		super()
+		const root = this.attachShadow({mode: 'open'})
+		root.innerHTML = '<p>Card of <slot name=name></slot></p><button>Press</button><div><slot></slot></div><form><input name=q value=in></form>'
+		root.adoptedStyleSheets = [shared]
+	}
+	connectedCallback() {
+		const root = this.shadowRoot
+		root.querySelector('button').onclick = e => { root.querySelector('p').append(' pressed') }
+	}
+})
+const card = document.getElementById('card'), root = card.shadowRoot
+document.addEventListener('click', e => {
+	out.textContent = 'Clicked: ' + e.target.id + ' ' + (e.composedPath()[0].localName) + ' ' + [css(root.querySelector('p'), 'color'), css(out, 'color'),
+		css(root.querySelector('button'), 'width'), css(card.querySelector('b'), 'color'), css(document.getElementById('ready').shadowRoot.querySelector('i'), 'width')].join(' ')
+})
+out.textContent = 'Ready: ' + root.querySelector('slot').assignedNodes().length + ' ' + new FormData(root.querySelector('form')).get('q')
+</script>

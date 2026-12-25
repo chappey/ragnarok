@@ -20,7 +20,7 @@ in a sheet that a script made, changes of a list of media, and rules in the bloc
 
 // The slots of a sheet, and of a rule, which is one with a text
 @(private)
-K_KIDS, K_LIST, K_OWNER, K_SHEET, K_TEXT, K_STYLE, K_MEDIA, K_DISABLED, K_CHANGED, K_HREF :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+K_KIDS, K_LIST, K_OWNER, K_SHEET, K_TEXT, K_STYLE, K_MEDIA, K_DISABLED, K_CHANGED, K_HREF, K_SERIAL :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
 /*
 K_KIDS:  its rules, or UNDEFINED if nobody has asked yet. Each is a Rule or, before anybody wants it as such, only its text
 K_LIST:  the same as Rules, for scripts, or UNDEFINED
@@ -28,6 +28,7 @@ K_OWNER: of a sheet its element, or NULL if a script has made it. Of a rule the 
 K_SHEET: of a rule
 K_TEXT:  of a rule: a string if it is ASCII, or a buffer with UTF-8
 K_STYLE: of a rule: the object for its declarations, or NULL
+K_SERIAL: of a sheet: another number after each change to it
 */
 
 Sheet_State :: enum u8 {
@@ -48,6 +49,12 @@ RULE_CLASSES := [Rule_Kind]Interface {
 // https://drafts.csswg.org/cssom/#dom-cssrule-type
 @(private = "file", rodata)
 RULE_TYPES := [Rule_Kind]i32{.Other = 0, .Style = 1, .Media = 4, .Supports = 12, .Keyframes = 7, .Keyframe = 8, .Font_Face = 5, .Import = 3, .Container = 0, .Layer = 0}
+
+@(private = "file")
+serial_next :: proc "contextless" (d: ^Dom) -> Value {
+	d.sheet_serial += 1
+	return js.int_value(d.sheet_serial)
+}
 
 @(private)
 sheets_mark :: proc "contextless" (d: ^Dom) {
@@ -150,13 +157,13 @@ sheet_new :: proc "contextless" (d: ^Dom, owner, media, href: Value, proto: ^js.
 	if on == nil {
 		on = proto_of(d, .Css_Sheet) or_return
 	}
-	h = record_on(d, on, .Sheet, &RECORD_CLASS, js.UNDEFINED, js.UNDEFINED, owner, js.NULL, js.UNDEFINED, js.NULL, media, js.FALSE, js.FALSE, href) or_return
+	h = record_on(d, on, .Sheet, &RECORD_CLASS, js.UNDEFINED, js.UNDEFINED, owner, js.NULL, js.UNDEFINED, js.NULL, media, js.FALSE, js.FALSE, href, serial_next(d)) or_return
 	js.keep(&d.vm, js.object_value(h))
 	return h, true
 }
 
 // That of an element, if a script has asked for it before
-@(private = "file")
+@(private)
 sheet_known :: proc "contextless" (d: ^Dom, id: Id) -> (h: ^js.Host, at: int) {
 	if d.sheet_list == js.UNDEFINED {
 		return nil, -1
@@ -367,7 +374,7 @@ rules_changed :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	if slot(at, K_KIDS)^ == js.UNDEFINED {
 		kids_of(d, at) or_return
 	}
-	slot(at, K_CHANGED)^ = js.TRUE
+	slot(at, K_CHANGED)^, slot(at, K_SERIAL)^ = js.TRUE, serial_next(d)
 	d.sheets_due = true
 	return true
 }
@@ -380,7 +387,7 @@ the program has to do that with what the page says.
 */
 sheet_give :: proc "contextless" (d: ^Dom, id: Id, number := 0) -> bool {
 	h, _ := sheet_known(d, id)
-	if h == nil || slot(h, K_CHANGED)^ != js.TRUE && slot(h, K_DISABLED)^ != js.TRUE {
+	if h == nil || !sheet_is_own(h) {
 		return false
 	}
 	give(d, h, number)
@@ -400,21 +407,32 @@ adopted_give :: proc "contextless" (d: ^Dom) {
 	}
 }
 
-@(private = "file")
-give :: proc "contextless" (d: ^Dom, h: ^js.Host, number: int) {
+// Whether what the page says about it no longer counts
+@(private)
+sheet_is_own :: proc "contextless" (h: ^js.Host) -> bool {
+	return slot(h, K_CHANGED)^ == js.TRUE || slot(h, K_DISABLED)^ == js.TRUE
+}
+
+@(private)
+sheet_counts :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	if slot(h, K_DISABLED)^ == js.TRUE || slot(h, K_KIDS)^ == js.UNDEFINED {
-		return
+		return false
 	}
-	c := &d.view.c
 	if media := js.as_string(slot(h, K_MEDIA)^); slot(h, K_OWNER)^ == js.NULL && media.length > 0 {
 		buffer: [1024]u8
-		if int(media.length) * 3 > len(buffer) || !css.sheet_fits(c, js.string_text(media, buffer[:])) {
-			return
-		}
+		return int(media.length) * 3 <= len(buffer) && css.sheet_fits(&d.view.c, js.string_text(media, buffer[:]))
+	}
+	return true
+}
+
+@(private)
+give :: proc "contextless" (d: ^Dom, h: ^js.Host, number: int) {
+	if !sheet_counts(d, h) {
+		return
 	}
 	kids := (^js.Array)(js.as_object(slot(h, K_KIDS)^))
 	for v in kids.items[:kids.count] {
-		css.sheet_add(c, rule_text(v), number)
+		css.sheet_add(&d.view.c, rule_text(v), number)
 	}
 }
 
@@ -460,19 +478,27 @@ document_get_adopted :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 @(private)
 document_set_adopted :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, _ := this_node(vm, this) or_return
-	list := js.list_from(vm, js.arg(args, 0)) or_return
+	list := sheets_check(d, js.arg(args, 0)) or_return
+	d.adopted, d.sheets_due = js.object_value(list), true
+	return js.UNDEFINED, true
+}
+
+// A list of sheets that a page or a shadow tree can adopt
+@(private)
+sheets_check :: proc "contextless" (d: ^Dom, from: Value) -> (list: ^js.Array, ok: bool) {
+	vm := &d.vm
+	list = js.list_from(vm, from) or_return
 	js.keep(vm, js.object_value(list))
 	for v in list.items[:list.count] {
 		h, is_sheet := host_in(v, .Sheet)
 		if !is_sheet {
-			return js.UNDEFINED, js.throw_type(vm, "This is not a CSSStyleSheet")
+			return nil, js.throw_type(vm, "This is not a CSSStyleSheet")
 		}
 		if slot(h, K_CHANGED)^ != js.TRUE || slot(h, K_OWNER)^ != js.NULL {
-			return js.UNDEFINED, throw_dom(d, .Not_Allowed, "Only a sheet that a script has made can be adopted")
+			return nil, throw_dom(d, .Not_Allowed, "Only a sheet that a script has made can be adopted")
 		}
 	}
-	d.adopted, d.sheets_due = js.object_value(list), true
-	return js.UNDEFINED, true
+	return list, true
 }
 
 @(private)

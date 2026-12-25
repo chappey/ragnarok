@@ -127,7 +127,7 @@ held :: proc "contextless" (alt := false) -> (held: dom.Modifiers) {
 // The element that an event about a node is for
 @(private = "file")
 element_at :: proc "contextless" (node: html.Id) -> html.Id {
-	for id := node; id != 0; id = g_page.d.nodes[id].parent {
+	for id := node; id != 0; id = html.flat_parent(&g_page.d, id) {
 		if g_page.d.nodes[id].kind == .Element {
 			return id
 		}
@@ -139,7 +139,7 @@ element_at :: proc "contextless" (node: html.Id) -> html.Id {
 // follows is not wanted. https://www.w3.org/TR/uievents/#event-type-click
 told_mouse :: proc "contextless" (node: html.Id, type: string, at := [2]int{-1, -1}) -> bool {
 	id := element_at(node)
-	for up := id; up != 0; up = g_page.d.nodes[up].parent {
+	for up := id; up != 0; up = html.flat_parent(&g_page.d, up) {
 		if html.control_of(&g_page.d, up) != .None && html.is_disabled(&g_page.d, up) {
 			return true
 		}

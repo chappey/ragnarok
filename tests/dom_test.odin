@@ -123,6 +123,10 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			return !strings.has_suffix(c.address, "/refused")
 		},
 		look     = proc "contextless" (user_ptr: rawptr) -> bool {
+			if the_page.c.is_made && the_dom.trees_due && !the_dom.sheets_due {
+				the_dom.sheets_due = !page.trees_give(the_page, adds = false)
+			}
+			the_dom.trees_due = false
 			if !the_page.c.is_made || the_dom.sheets_due {
 				the_dom.sheets_due = false
 				page.style_begin(the_page, 800, 600)
@@ -132,6 +136,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 					}
 				}
 				dom.adopted_give(the_dom)
+				page.trees_give(the_page, adds = true)
 				page.restyle(the_page, 0)
 			}
 			if !page.is_laid(the_page) {
@@ -373,6 +378,42 @@ dom_restyles_after_what_is_gone :: proc(t: ^testing.T) {
 		{`var i = document.querySelector('i'), b = document.querySelector('b'), color = e => getComputedStyle(e).color; console.log(color(i), color(b)); document.querySelector('u').remove(); console.log(color(i), color(b))`,
 			"rgb(255, 0, 0) rgb(0, 0, 255);rgb(0, 0, 0) rgb(0, 0, 0);"},
 	}, `<!DOCTYPE html><style>i:where(u ~ i) { color: red } b:is(u + b) { color: blue }</style><p><u></u><b></b><i></i></p>`)
+}
+
+// https://dom.spec.whatwg.org/#shadow-trees
+@(test)
+dom_has_shadow_trees :: proc(t: ^testing.T) {
+	PAGE :: `<!DOCTYPE html><style>p { color: red } #a { color: green }</style><body><div id=a><p id=p>one</p><b id=b slot=x>two</b>text</div><section id=s><template shadowrootmode=open><i>in</i><slot></slot></template>light</section>`
+	all(t, {
+		{`var $ = i => document.getElementById(i), a = $('a'), h = a.attachShadow({mode: 'open'}), css = (e, n) => getComputedStyle(e)[n];
+			console.log(h === a.shadowRoot, h.host === a, h.mode, h instanceof ShadowRoot, h instanceof DocumentFragment, String(h), h.nodeType, h.parentNode)`,
+			"true true open true true [object ShadowRoot] 11 null;"},
+		{`h.innerHTML = '<style>p { color: blue } :host { width: 50px } ::slotted(b) { color: rgb(1, 2, 3) }</style><p id=p>shade</p><slot name=x id=sx></slot><slot id=sd>none</slot>';
+			console.log(document.querySelectorAll('p').length, h.querySelector('p').textContent, $('p').textContent, a.innerHTML)`,
+			"1 shade one <p id=\"p\">one</p><b id=\"b\" slot=\"x\">two</b>text;"},
+		{`console.log(css($('p'), 'color'), css(h.getElementById('p'), 'color'), css(a, 'width'), css($('b'), 'color'))`, "rgb(255, 0, 0) rgb(0, 0, 255) 50px rgb(1, 2, 3);"},
+		{`var sx = h.getElementById('sx'), sd = h.getElementById('sd'); console.log($('b').assignedSlot === sx, sd.assignedNodes().length, sd.assignedElements()[0].id, sx.name)`, "true 2 p x;"},
+		{`sx.addEventListener('slotchange', e => console.log('sx', sx.assignedNodes().length)); sd.addEventListener('slotchange', e => console.log('sd', sd.assignedNodes().length)); $('b').slot = ''; console.log('now')`,
+			"now;sx 0;sd 3;"},
+		{`$('b').slot = 'x'; h.addEventListener('t', e => console.log('in', e.target.id, e.eventPhase, e.composedPath().length)); a.addEventListener('t', e => console.log('host', e.target.id, e.eventPhase));
+			document.addEventListener('t', e => console.log('page', e.target.id)); h.getElementById('p').dispatchEvent(new Event('t', {bubbles: true}))`, "in p 3 2;sx 1;sd 2;"},
+		{`var e = new Event('t', {composed: true}); h.getElementById('p').dispatchEvent(e); console.log(e.target.id)`, "host a 2;a;"},
+		{`h.getElementById('p').dispatchEvent(new Event('t', {composed: true, bubbles: true}))`, "in p 3 7;host a 2;page a;"},
+		{`$('b').dispatchEvent(new Event('t', {bubbles: true}))`, "in b 3 8;host b 3;page b;"},
+		{`console.log(h.isConnected, h.firstChild.getRootNode() === h, h.firstChild.getRootNode({composed: true}) === document); try { a.attachShadow({mode: 'open'}) } catch (e) { console.log(e.name) }`, "true true true;NotSupportedError;"},
+		{`try { document.createElement('img').attachShadow({mode: 'open'}) } catch (e) { console.log(e.name) } try { document.createElement('p').attachShadow({}) } catch (e) { console.log(e.name) }`, "NotSupportedError;TypeError;"},
+		{`var c = document.createElement('x-c'); var k = c.attachShadow({mode: 'closed'}); k.innerHTML = '<u></u>'; console.log(c.shadowRoot, k.mode); a.append(c);
+			c.addEventListener('t', e => console.log(e.target === c, e.composedPath()[0] === c)); k.firstChild.dispatchEvent(new Event('t', {composed: true}))`, "null closed;true true;sd 3;"},
+		{`c.remove(); var o = new CSSStyleSheet; o.replaceSync('p { color: rgb(9, 9, 9) !important } :host { height: 7px }'); h.adoptedStyleSheets = [o]; console.log(css(h.getElementById('p'), 'color'), css(a, 'height'), css($('p'), 'color'))`,
+			"rgb(9, 9, 9) 7px rgb(255, 0, 0);sd 2;"},
+		{`o.replaceSync('p { color: rgb(8, 8, 8) }'); console.log(css(h.getElementById('p'), 'color'), css(a, 'width')); h.adoptedStyleSheets = []; console.log(css(h.getElementById('p'), 'color'))`, "rgb(8, 8, 8) 50px;rgb(0, 0, 255);"},
+		{`console.log(css(a, 'color')); h.firstChild.textContent = ':host { color: blue !important }'; console.log(css(a, 'color'))`, "rgb(0, 128, 0);rgb(0, 0, 255);"},
+		{`var s = $('s'); console.log(s.shadowRoot.innerHTML, s.innerHTML, s.shadowRoot.lastChild.assignedNodes()[0].data)`, "<i>in</i><slot></slot> light light;"},
+		{`s.innerHTML = '<div><template shadowrootmode=open>x</template></div>'; console.log(s.firstChild.shadowRoot); s.setHTMLUnsafe('<div><template shadowrootmode=open>x</template></div>'); console.log(s.firstChild.shadowRoot.innerHTML)`, "null;x;"},
+		{`customElements.define('x-d', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<x-e></x-e>' } connectedCallback() { console.log('d') } });
+			customElements.define('x-e', class extends HTMLElement { connectedCallback() { console.log('e', this.isConnected) } disconnectedCallback() { console.log('gone') } });
+			var x = document.createElement('x-d'); document.body.append(x); x.remove()`, "d;e true;gone;"},
+	}, PAGE)
 }
 
 @(test)
@@ -665,7 +706,7 @@ CHANCE :: `
 var seed = SEED, held = [], count = 0, depth = 0, steps = 0;
 function r(n) { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x1b873593 | 0; return (seed >>> 8) % n }
 function pick(a) { return a[r(a.length)] }
-var tags = ['div', 'p', 'b', 'i', 'li', 'ul', 'span', 'section', 'template', 'table', 'td', 'svg', 'x-y', 'select', 'option'];
+var tags = ['div', 'p', 'b', 'i', 'li', 'ul', 'span', 'section', 'template', 'table', 'td', 'svg', 'x-y', 'select', 'option', 'slot', 'slot'];
 var classes = ['a', 'b', 'c', 'd', 'a b', 'b c d', ''];
 function mark(n) {
 	var m = ++count;
@@ -707,6 +748,10 @@ function markup(d) {
 	}
 	return s;
 }
+var shades = [':host { color: red } ::slotted(.a) { color: blue } .b { width: 30px }', ':host(.a) { display: block; --v: blue } slot { font-size: 20px } b { color: var(--v) }',
+	':host-context(.b) .a { color: green } ::slotted(*) { padding: 1px !important } div > slot::slotted(b) { margin: 2px }', ':host > * { border: 1px solid } i + slot::slotted(:not(.c)) { color: red } :host b { display: none }',
+	'slot[name=a]::slotted(li) { display: block } :first-child { color: blue } :host(:first-child) .c { width: 9px }', ''];
+function shade() { return '<style>' + pick(shades) + '</style>' + markup(1) + (r(3) ? '<slot m=' + (++count) + '>w</slot>' : '') + (r(3) ? '<p m=' + (++count) + '><slot name=a m=' + (++count) + '></slot></p>' : '') }
 function act() {
 	if (depth > 3 || ++steps > 3000) return;
 	depth++;
@@ -717,7 +762,7 @@ function step(a, b) {
 	check(a); check(b);
 	if (r(6) == 0) { for (var x of document.querySelectorAll('*')) x.attributes.length && x.attributes[0]; x = null } // wrappers that nobody has any more
 	if (r(3) == 0) soon(r(r(2) ? 12 : 200));
-	switch (r(41)) {
+	switch (r(50)) {
 	case 0: case 1: case 2: a.appendChild(make()); break;
 	case 3: case 4: a.appendChild(b); break;
 	case 5: a.insertBefore(b, a.childNodes[r(4)] || null); break;
@@ -750,9 +795,15 @@ function step(a, b) {
 	case 33: a.setAttribute('onx', pick(['act()', 'this.remove()', 'gc(); act()', '}{'])); a.onx && a.onx(); break;
 	case 34: a[pick(['before', 'after', 'replaceWith', 'append', 'prepend'])]({toString() { act(); soon(r(12)); return 'w' }}, 'v', b); break;
 	case 35: if (a.nodeType == 1) { var o = a.attributes[r(a.attributes.length)], g = o.name, v = o.value; if (g == 'm') break; soon(r(12)); if (a.removeAttributeNode(o) != o || o.value !== v || o.name !== g) throw new Error('mark: attribute'); if (b.nodeType == 1) { soon(r(12)); b.setAttributeNode(o); if (b.getAttribute(g) !== v) throw new Error('mark: moved') } } break;
-	case 36: var at = a.getRootNode(), p = [], e = new Event('z'), f = e => p = e.composedPath(); a.addEventListener('z', f); soon(r(20)); try { a.dispatchEvent(e) } finally { a.removeEventListener('z', f) } for (at = a; at; at = at.parentNode) if (p.shift() !== at) throw new Error('mark: path'); break;
+	case 36: var at = a.getRootNode(), p = [], e = new Event('z'), f = e => p = e.composedPath(); a.addEventListener('z', f); soon(r(20)); try { a.dispatchEvent(e) } finally { a.removeEventListener('z', f) } for (var top = at, at = a; at; at = at.assignedSlot || at.parentNode || at != top && at.host) if (p.shift() !== at) throw new Error('mark: path'); break;
 	case 37: if (a.nodeType == 1) { var l = a.closest('*'), q = a.matches('.a'); if (l !== a || q !== a.classList.contains('a')) throw new Error('mark: closest') } break;
 	case 38: var u = document.createElement('template'); mark(u); u.content.append(b); keep(u); if (r(2)) a.appendChild(u); break;
+	case 41: case 42: case 43: var h = mark(a.attachShadow({mode: 'open'})); keep(h); h.innerHTML = shade(); break;
+	case 44: case 45: if (a.shadowRoot) { keep(a.shadowRoot); if (r(3)) a.shadowRoot.appendChild(r(2) ? b : make()); else a.shadowRoot.innerHTML = shade() } break;
+	case 46: a.slot = pick(['', 'a', 'b']); break;
+	case 47: a.name = pick(['', 'a', 'b']); if (a.assignedNodes) for (var n of a.assignedNodes({flatten: r(2) == 0})) check(n); break;
+	case 48: for (var s of document.querySelectorAll('*')) if (s.shadowRoot) { a = s.shadowRoot.firstElementChild; if (a && r(2)) { a.textContent = pick(shades); break } } break;
+	case 49: a.addEventListener('slotchange', e => { check(e.target); if (r(3) == 0) act() }); break;
 	case 40: var g = pick([new Image(r(9)), a]); g.src = pick(['x', 'bad', 'slow']); g.onload = g.onerror = () => { if (r(2)) act() }; g.complete; break;
 	case 39: a.style[pick(['color', 'display', 'margin', 'marginLeft'])] = {toString() { if (r(3) == 0) act(); soon(r(12)); return pick(['', 'none', 'red', '1px', '1px 2px']) }}; break;
 	}
@@ -816,6 +867,15 @@ tree_is_whole :: proc(d: ^html.Document) -> string {
 				return fmt.tprintf("%d is free and has a wrapper", id)
 			}
 			continue
+		}
+		if n.shadow != 0 && html.host_of(d, n.shadow) != id {
+			return fmt.tprintf("the shadow tree %d is not that of %d", n.shadow, id)
+		}
+		if slot := &d.nodes[n.slot]; n.slot != 0 && (!html.is_slot(slot) || slot.content == 0 || d.nodes[slot.content].slot != n.slot || html.host_of(d, html.root_of(d, n.slot)) != n.parent) {
+			return fmt.tprintf("%d is in %d, which is no slot for it", id, n.slot)
+		}
+		if html.is_slot(n) && n.content != 0 && d.nodes[n.content].slot != id {
+			return fmt.tprintf("the slot %d has %d, which is not in it", id, n.content)
 		}
 		before := html.Id(0)
 		for at := n.first; at != 0; at = d.nodes[at].next {
@@ -893,6 +953,7 @@ dom_survives_chance :: proc(t: ^testing.T) {
 			}
 		}
 		dom.read_end(the_dom)
+		page.trees_give(p, adds = true)
 		page.lay(p)
 		for step in 0 ..< 25 {
 			dom.pictures_tell(the_dom)
@@ -906,9 +967,16 @@ dom_survives_chance :: proc(t: ^testing.T) {
 			}
 			page.room_make(p)
 			page_copy(other, p)
+			if the_dom.trees_due && !page.trees_give(p, adds = false) {
+				page.style_begin(p, PAGE_WIDE, PAGE_HIGH)
+				css.sheet_add(&p.c, sheet)
+				page.trees_give(p, adds = true)
+			}
+			the_dom.trees_due = false
 			counts[page.restyle(p, 0)] += 1
 			page.style_begin(other, PAGE_WIDE, PAGE_HIGH)
 			css.sheet_add(&other.c, sheet)
+			page.trees_give(other, adds = true)
 			page.lay(other)
 			if what := page_differs(p, other); what != "" {
 				testing.expectf(t, false, "round %d, step %d: %s\n%s\n%s", round, step, what, strings.to_string(text), sheet)

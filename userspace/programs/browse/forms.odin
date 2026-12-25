@@ -459,7 +459,7 @@ file_sends :: proc "contextless" (_: rawptr, node: html.Id, into: []u8) -> (name
 @(private = "file")
 files_size :: proc "contextless" (form: html.Id) -> (bytes: int, ok: bool) {
 	d := &g_page.d
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
+	for id := html.ROOT; id != 0; id = html.all_following(d, id) {
 		if d.nodes[id].tag != .Input || html.control_of(d, id) != .File || html.form_of(d, id) != form {
 			continue
 		}
@@ -556,7 +556,7 @@ focus_next :: proc "contextless" (back: bool) {
 	d := &g_page.d
 	before, first, last: html.Id
 	passed := page.focused(g_page) == 0
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
+	for id := html.ROOT; id != 0; id = html.flat_following(d, id) {
 		if d.nodes[id].user == 0 || !takes_keys(id) {
 			continue
 		}
@@ -787,7 +787,7 @@ form_enter :: proc "contextless" (node: html.Id) {
 	if form == 0 {
 		return
 	}
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
+	for id := html.ROOT; id != 0; id = html.all_following(d, id) {
 		#partial switch html.control_of(d, id) {
 		case .Submit, .Image:
 			if html.form_of(d, id) == form {
@@ -907,7 +907,7 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 @(private = "file")
 has_password :: proc "contextless" (form: html.Id) -> bool {
 	d := &g_page.d
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
+	for id := html.ROOT; id != 0; id = html.all_following(d, id) {
 		if d.nodes[id].tag == .Input && html.control_of(d, id) == .Password && html.form_of(d, id) == form {
 			return true
 		}
@@ -919,7 +919,7 @@ has_password :: proc "contextless" (form: html.Id) -> bool {
 labeled :: proc "contextless" (label: html.Id) -> html.Id {
 	d := &g_page.d
 	if name, ok := html.attr(d, label, "for"); ok {
-		return html.named(d, name)
+		return html.named(d, name, label)
 	}
 	for at := html.following(d, label, label); at != 0; at = html.following(d, at, label) {
 		if kind := html.control_of(d, at); kind != .None && kind != .Hidden {

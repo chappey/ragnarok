@@ -154,7 +154,10 @@ page_lets_the_pointer_through :: proc(t: ^testing.T) {
 
 // What two pages with the same tree show has to be the same, but not the numbers of their tables. Says what is not.
 page_differs :: proc(a, b: ^page.Page) -> string {
-	for id := html.ROOT; id != 0; id = html.following(&a.d, id) {
+	for id := html.ROOT; id != 0; id = html.all_following(&a.d, id) {
+		if a.d.nodes[id].kind == .Fragment { // that has the list of its sheets
+			continue
+		}
 		one, other := a.d.nodes[id].user, b.d.nodes[id].user
 		if (one == 0) != (other == 0) {
 			return fmt.tprintf("node %d %s has a style in one only: %d and %d", id, html.name_of(&a.d, id), one, other)

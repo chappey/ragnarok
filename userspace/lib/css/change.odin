@@ -96,14 +96,14 @@ marked :: #force_inline proc "contextless" (bits: []u64, id: Id) -> bool {
 mark :: proc "contextless" (c: ^Sheets, id: Id) {
 	c.marks.any = true
 	c.marks.looks[id / 64] |= 1 << (id % 64)
-	for up := c.d.nodes[id].parent; up != 0 && !marked(c.marks.paths, up); up = c.d.nodes[up].parent {
+	for up := html.flat_parent(c.d, id); up != 0 && !marked(c.marks.paths, up); up = html.flat_parent(c.d, up) {
 		c.marks.paths[up / 64] |= 1 << (up % 64)
 	}
 }
 
 @(private)
 mark_inside :: proc "contextless" (c: ^Sheets, top: Id) {
-	for at := html.following(c.d, top, top); at != 0; at = html.following(c.d, at, top) {
+	for at := html.flat_following(c.d, top, top); at != 0; at = html.flat_following(c.d, at, top) {
 		c.work += 1
 		if c.d.nodes[at].kind == .Element {
 			mark(c, at)
@@ -120,7 +120,7 @@ node_added :: proc "contextless" (c: ^Sheets, id: Id) {
 	if up == 0 {
 		return
 	}
-	if c.d.nodes[id].kind == .Element && c.d.nodes[up].user != 0 {
+	if around := html.flat_parent(c.d, id); c.d.nodes[id].kind == .Element && around != 0 && c.d.nodes[around].user != 0 {
 		mark(c, id)
 	}
 	kids_changed(c, up)
@@ -162,7 +162,7 @@ kids_read :: proc "contextless" (c: ^Sheets, number: u32, depth: int) -> (reads:
 		case .Nth, .Nth_Last, .Nth_Type, .Nth_Last_Type, .Next, .Later: reads += {.Order}
 		case .Empty: reads += {.Filled}
 		case .Has:   reads += {.Has}
-		case .Any, .Not:
+		case .Any, .Not, .Host:
 			for other := p.list; other != 0; other = c.selectors[other].next {
 				reads += kids_read(c, other, depth + 1)
 			}
@@ -206,8 +206,9 @@ kids_mark :: proc "contextless" (c: ^Sheets) {
 
 	one :: proc "contextless" (c: ^Sheets, listed: []u32, reads: []Reads, id: Id, what: ^Subject, is: Reads) {
 		found: Found
+		who := speaks_find(c, id)
 		for number, i in listed {
-			if reads[i] & is == {} {
+			if reads[i] & is == {} || !speaks(c, &who, &c.selectors[number]) {
 				continue
 			}
 			reach, fits_it := selector_reads(c, number, what, id, 0)
@@ -226,10 +227,15 @@ kids_mark :: proc "contextless" (c: ^Sheets) {
 	for word, i in c.marks.kids {
 		for left := word; left != 0; left &= left - 1 {
 			up := Id(i * 64) + Id(intrinsics.count_trailing_zeros(left))
-			if d.nodes[up].kind != .Element || d.nodes[up].user == 0 {
+			host := html.host_of(d, up) // what is in the root of a shadow tree has an order too
+			if host == 0 && d.nodes[up].kind != .Element || d.nodes[host if host != 0 else up].user == 0 {
 				continue
 			}
 			if count > LISTED_MOST {
+				if host != 0 {
+					mark_inside(c, host)
+					continue
+				}
 				mark(c, up)
 				if after := element_after(c, up); after != 0 {
 					mark_inside(c, d.nodes[up].parent) // :empty + p
@@ -237,7 +243,9 @@ kids_mark :: proc "contextless" (c: ^Sheets) {
 				mark_inside(c, up)
 				continue
 			}
-			one(c, listed[:count], reads[:count], up, &filled, {.Filled})
+			if host == 0 {
+				one(c, listed[:count], reads[:count], up, &filled, {.Filled})
+			}
 			for at := d.nodes[up].first; at != 0; at = d.nodes[at].next {
 				if d.nodes[at].kind == .Element {
 					one(c, listed[:count], reads[:count], at, &order, {.Order})
@@ -293,9 +301,10 @@ elements_changed :: proc "contextless" (c: ^Sheets, ids: []Id, what: ^Subject) -
 	c.has_left = HAS_ALL_STEPS_MOST
 	for id in ids {
 		found: Found
+		who := speaks_find(c, id)
 		for number in 1 ..< u32(c.selector_count) {
 			s := &c.selectors[number]
-			if !s.top || s.pseudo == .Other {
+			if !s.top || s.pseudo == .Other || !speaks(c, &who, s) {
 				continue
 			}
 			reach, reads := selector_reads(c, number, what, id, 0)
@@ -340,14 +349,14 @@ reach_mark :: proc "contextless" (c: ^Sheets, found: ^Found, what: ^Subject, id:
 		}
 	}
 	if .Page in found.all {
-		for at := html.ROOT; at != 0; at = html.following(d, at) {
+		for at := html.ROOT; at != 0; at = html.flat_following(d, at) {
 			look(c, found, what, at, {})
 		}
 		return
 	}
 	look(c, found, what, id, {})
 	if .Inside in found.all {
-		for at := html.following(d, id, id); at != 0; at = html.following(d, at, id) {
+		for at := html.flat_following(d, id, id); at != 0; at = html.flat_following(d, at, id) {
 			look(c, found, what, at, {.Inside})
 		}
 	}
@@ -355,7 +364,7 @@ reach_mark :: proc "contextless" (c: ^Sheets, found: ^Found, what: ^Subject, id:
 		for next := element_after(c, id); next != 0; next = element_after(c, next) {
 			look(c, found, what, next, {.Beside})
 			if .Inside in found.all {
-				for at := html.following(d, next, next); at != 0; at = html.following(d, at, next) {
+				for at := html.flat_following(d, next, next); at != 0; at = html.flat_following(d, at, next) {
 					look(c, found, what, at, {.Inside, .Beside})
 				}
 			}
@@ -385,7 +394,7 @@ compound_fits :: proc "contextless" (c: ^Sheets, parts: []Part, what: ^Subject, 
 @(private)
 can_ask :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject, depth: int) -> bool {
 	#partial switch p.kind {
-	case .Has, .Anchor: return false
+	case .Has, .Anchor, .Host: return false
 	case .Any, .Not:
 		if depth > DEPTH_MOST {
 			return false
@@ -466,7 +475,7 @@ selector_reads :: proc "contextless" (c: ^Sheets, number: u32, what: ^Subject, i
 				}
 				direct = true
 			}
-			if p.kind == .Any || p.kind == .Not || p.kind == .Has {
+			if p.kind == .Any || p.kind == .Not || p.kind == .Has || p.kind == .Host {
 				for other := p.list; other != 0; other = c.selectors[other].next {
 					inner, inside := selector_reads(c, other, what, id, depth + 1)
 					if !inside {
@@ -474,6 +483,10 @@ selector_reads :: proc "contextless" (c: ^Sheets, number: u32, what: ^Subject, i
 					}
 					if p.kind == .Has {
 						inner = {.Page}
+					}
+					if p.kind == .Host && p.folds { // the hosts in it
+						inner += {.Inside}
+						direct = true
 					}
 					if inner == {} {
 						direct = true
@@ -539,18 +552,12 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 			}
 		}
 		is_shown := n.kind != .Element || n.user != 0 && c.styles[n.user].word[.Display] != .None
-		if n.first != 0 && is_shown && marked(c.marks.paths, id) {
+		if first := html.flat_first(d, id); first != 0 && is_shown && marked(c.marks.paths, id) {
 			above_note(c, id, true)
-			id = n.first
+			id = first
 			continue
 		}
-		for id != 0 && d.nodes[id].next == 0 {
-			id = d.nodes[id].parent
-			if id != 0 {
-				above_note(c, id, false)
-			}
-		}
-		id = d.nodes[id].next
+		id = after(c, id)
 	}
 	marks_clear(c)
 	return
@@ -633,7 +640,7 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 	case id == c.d.html && size != now.size, is_container && (changed == .Places || size != now.size):
 		mark_inside(c, id)
 	case:
-		for at := n.first; at != 0; at = c.d.nodes[at].next {
+		for at := html.flat_first(c.d, id); at != 0; at = html.flat_next(c.d, at) {
 			if c.d.nodes[at].kind == .Element {
 				mark(c, at)
 			}
@@ -642,12 +649,25 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 	return
 }
 
-// What is in something that is not shown has no style.
+// What is in something that is not shown has no style, and neither has what a slot in there shows, which is in another tree.
 @(private)
 styles_drop :: proc "contextless" (c: ^Sheets, top: Id) {
-	for at := html.following(c.d, top, top); at != 0; at = html.following(c.d, at, top) {
+	d := c.d
+	for at := top; at != 0; at = html.all_following(d, at, top) {
 		c.work += 1
-		c.d.nodes[at].user = 0
+		n := &d.nodes[at]
+		if at != top && n.kind != .Fragment { // that has the sheets of its tree
+			n.user = 0
+		}
+		if !html.is_slot(n) {
+			continue
+		}
+		for shown := n.content; shown != 0; shown = html.flat_next(d, shown) {
+			if d.nodes[shown].user != 0 { // or hosts in hosts would be gone through twice as often with each
+				d.nodes[shown].user = 0
+				styles_drop(c, shown)
+			}
+		}
 	}
 }
 

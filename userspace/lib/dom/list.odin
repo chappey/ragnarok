@@ -96,7 +96,7 @@ is_of_form :: proc "contextless" (d: ^Dom, w: ^Wanted, id: Id) -> bool {
 			}
 			if w.is_named == .Unknown {
 				spend(d, 2 * doc.node_count)
-				w.is_named = .Yes if html.named(doc, name) == w.root else .No
+				w.is_named = .Yes if html.named(doc, name, w.root) == w.root else .No
 			}
 			return w.is_named == .Yes
 		}

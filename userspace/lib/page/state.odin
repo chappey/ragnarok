@@ -20,12 +20,12 @@ focused :: proc "contextless" (p: ^Page) -> Id {
 
 // Whether a node is in the page, and not only taken out of it.
 is_there :: proc "contextless" (p: ^Page, id: Id) -> bool {
-	return is_in(p, id, html.ROOT)
+	return id != 0 && html.root_of(&p.d, id, whole = true) == html.ROOT
 }
 
 @(private)
 is_in :: proc "contextless" (p: ^Page, inner, outer: Id) -> bool {
-	for at := inner; at != 0; at = p.d.nodes[at].parent {
+	for at := inner; at != 0; at = html.flat_parent(&p.d, at) {
 		if at == outer {
 			return true
 		}
@@ -79,7 +79,7 @@ point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 	changed: [CHAIN_MOST]Id
 	count := 0
 	for pair in ([2][2]Id{{from, to}, {to, from}}) {
-		for id := pair[0]; id != 0 && count < len(changed); id = p.d.nodes[id].parent {
+		for id := pair[0]; id != 0 && count < len(changed); id = html.flat_parent(&p.d, id) {
 			if is_in(p, pair[1], id) && (state != .Focus || id != pair[0]) { // :focus is about this one alone
 				break // and so is all around it
 			}
@@ -136,12 +136,13 @@ node_removed :: proc "contextless" (p: ^Page, id, up: Id) {
 // Another text, in `up`
 text_changed :: proc "contextless" (p: ^Page, up: Id) {
 	css.kids_changed(&p.c, up)
-	p.places_due |= p.d.nodes[up].user != 0
+	kids_changed(p, up)
 }
 
 @(private)
 kids_changed :: proc "contextless" (p: ^Page, up: Id) {
-	p.places_due |= p.d.nodes[up].user != 0 || up == html.ROOT
+	host := html.host_of(&p.d, up)
+	p.places_due |= p.d.nodes[host if host != 0 else up].user != 0 || up == html.ROOT
 }
 
 // Makes room for new nodes and text in the middle of a script. What was drawn is forgotten, as it named some of the old

@@ -85,7 +85,7 @@ scroll_around :: proc "contextless" (at: [2]f32, by: [2]f32) {
 		if is_there { // it has to be around the box, or else it lies over it
 			id := f.node
 			for id != 0 && id != p.outs[out].node {
-				id = p.d.nodes[id].parent
+				id = html.flat_parent(&p.d, id)
 			}
 			if id == 0 {
 				continue

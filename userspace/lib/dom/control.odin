@@ -378,7 +378,7 @@ labeled :: proc "contextless" (d: ^Dom, label: Id) -> Id {
 	doc := doc(d)
 	if name, has := attr_of(d, label, "for"); has {
 		spend(d, doc.node_count)
-		return html.named(doc, name)
+		return html.named(doc, name, label)
 	}
 	for at := html.following(doc, label, label); at != 0; at = html.following(doc, at, label) {
 		spend(d, 1)
@@ -487,7 +487,7 @@ focus_send :: proc "contextless" (d: ^Dom, id: Id, gains: bool) {
 // The element that a click on `id` is for, or 0. https://dom.spec.whatwg.org/#eventtarget-activation-behavior
 @(private)
 acts_for :: proc "contextless" (d: ^Dom, id: Id) -> Id {
-	for at := id; at != 0; at = doc(d).nodes[at].parent {
+	for at := id; at != 0; at = event_above(d, at, 0, true) {
 		n := &doc(d).nodes[at]
 		if n.kind != .Element || n.space != .None {
 			continue

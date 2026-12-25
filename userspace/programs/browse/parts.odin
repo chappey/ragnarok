@@ -34,6 +34,7 @@ Sheet :: struct {
 	hash:   u64, // of its address
 	key:    Key, // what came from there. None: it is in the page
 	node:   html.Ref,
+	shaded: bool, // it is in a shadow tree. Another tree can have the same one
 }
 
 g_sheets: [SHEETS_MOST]Sheet // in the order in which they count
@@ -56,13 +57,16 @@ sheet_uses :: proc "contextless" (index: int) -> bool {
 sheets_find :: proc "contextless" () {
 	d := &g_page.d
 	g_sheet_count = 0
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
+	each: for id := html.ROOT; id != 0; id = html.all_following(d, id) {
 		n := &d.nodes[id]
 		if n.kind != .Element || n.space != .None && !(n.space == .Svg && n.tag == .Style) || n.tag != .Style && n.tag != .Link {
 			continue
 		}
 		g_sheet_id += 1
-		s := Sheet{id = g_sheet_id, node = html.ref_of(d, id)}
+		s := Sheet{id = g_sheet_id, node = html.ref_of(d, id), shaded = d.has_shadows && html.root_of(d, id) != html.ROOT}
+		if s.shaded && n.tag == .Style { // page.trees_give reads those itself
+			continue
+		}
 		if n.tag == .Link {
 			rel, _ := html.attr(d, id, "rel")
 			href, there := html.attr(d, id, "href")
@@ -74,6 +78,13 @@ sheets_find :: proc "contextless" () {
 				continue
 			}
 			s.hash = address_hash(address_text(&address))
+			if s.shaded {
+				for other in g_sheets[:g_sheet_count] {
+					if other.shaded && other.hash == s.hash {
+						continue each
+					}
+				}
+			}
 			s.key = part_ask(address_text(&address), .Css)
 		}
 		if g_sheet_count < SHEETS_MOST {
@@ -107,7 +118,7 @@ sheets_give :: proc "contextless" () {
 		for i in 0 ..< g_sheet_count {
 			s := &g_sheets[i]
 			node := html.find(d, s.node)
-			if node == 0 {
+			if node == 0 || s.shaded {
 				continue
 			}
 			media, limited := html.attr(d, node, "media")
@@ -131,9 +142,27 @@ sheets_give :: proc "contextless" () {
 			}
 		}
 		scripts_sheets_give()
+		page.trees_give(g_page, adds = true)
 		fonts_find()
 		return
 	}
+}
+
+// The sheet of a <link> in a shadow tree, for page.trees_give. What it imports is left out.
+tree_link :: proc "contextless" (_: rawptr, link: html.Id) -> (text: string, number: int, said: charset.Encoding, ok: bool) {
+	href, _ := html.attr(&g_page.d, link, "href")
+	address: Address
+	if !address_from(&address, href) {
+		return
+	}
+	h := address_hash(address_text(&address))
+	for &s, i in g_sheets[:g_sheet_count] {
+		if s.shaded && s.hash == h {
+			text, said, ok = sheet_text(&s)
+			return text, i + 1, said, ok
+		}
+	}
+	return
 }
 
 // Whether the same sheet follows once more. Some sites name one for each part of the page that wants it.

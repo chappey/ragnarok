@@ -686,7 +686,7 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 	temps := vm.temps_count
 	note(d, list, up) or_return
 	for at := first; at != 0; at = doc.nodes[at].next {
-		for one := at; one != 0; one = html.following(doc, one, at) {
+		for one := at; one != 0; one = html.all_following(doc, one, at) {
 			spend(d, 1)
 			note(d, list, one) or_return
 			vm.temps_count = temps
@@ -905,7 +905,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	case .Body:    return wrap(d, document_part(d, id, .Body))
 	case .Active:
 		if at := page.focused(d.view); is_main && at != 0 && page.is_there(d.view, at) {
-			return wrap(d, at)
+			return wrap(d, seen_from(d, at, id))
 		}
 		return wrap(d, document_part(d, id, .Body))
 	case .Title:
@@ -1079,6 +1079,9 @@ document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
 	}
+	if html.host_of(doc(d), id) != 0 {
+		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A shadow root cannot be copied")
+	}
 	made := clone_make(d, id, js.to_boolean(js.arg(args, 1))) or_return
 	customs_note(d, made, .Upgrade)
 	return wrap(d, made)
@@ -1091,6 +1094,9 @@ document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	id := arg_node(vm, args, 0) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
+	}
+	if html.host_of(doc(d), id) != 0 {
+		return js.UNDEFINED, throw_dom(d, .Hierarchy_Request, "A shadow root stays with its element")
 	}
 	take_out(d, id)
 	return args[0], true

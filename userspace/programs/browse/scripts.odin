@@ -420,8 +420,38 @@ scripts_grown :: proc "contextless" () {
 	s := &g_scripts
 	if s.dom != nil && (s.grown || s.dom.sheets_due) {
 		s.grown, s.dom.sheets_due = false, false
+		s.dom.trees_due = false
 		page_grown()
+	} else if s.dom != nil && s.dom.trees_due {
+		s.dom.trees_due = false
+		if g_due != .Looks && !g_fresh && (trees_link(&g_page.d) || !page.trees_give(g_page, adds = false)) {
+			page_grown()
+		}
 	}
+}
+
+// Whether a shadow tree has a <link>, whose sheet may not have been asked for yet
+@(private = "file")
+trees_link :: proc "contextless" (d: ^html.Document) -> bool {
+	for id in 1 ..< d.node_count {
+		n := &d.nodes[id]
+		if n.kind == .Element && n.tag == .Link && html.host_of(d, html.root_of(d, html.Id(id))) != 0 {
+			known := false
+			href, _ := html.attr(d, html.Id(id), "href")
+			address: Address
+			if !address_from(&address, href) {
+				continue
+			}
+			h := address_hash(address_text(&address))
+			for &s in g_sheets[:g_sheet_count] {
+				known |= s.shaded && s.hash == h
+			}
+			if !known {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Whether those who look at places can be told of them: all that changed is laid out.

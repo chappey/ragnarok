@@ -17,7 +17,15 @@ NODE_TYPES := [html.Kind]i32{.Document = 9, .Element = 1, .Text = 3, .Comment = 
 
 @(private)
 is_in_page :: proc "contextless" (d: ^Dom, id: Id) -> bool {
-	return id != 0 && top_of(d, id) == html.ROOT
+	at := id
+	for at != 0 {
+		top := top_of(d, at)
+		if top == html.ROOT {
+			return true
+		}
+		at = html.host_of(doc(d), top)
+	}
+	return false
 }
 
 @(private)
@@ -56,24 +64,28 @@ element_first :: proc "contextless" (d: ^Dom, up: Id, back := false) -> Id {
 @(private)
 Load :: struct {
 	height:    int, // with what is in a <template>, whose content is one step as well
-	has_sheet: bool,
 	has_picture: bool,
+	has_sheet, has_slot: bool, // not in one of its shadow trees
+	has_shadow: bool,
 }
 
 @(private)
 load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 	doc := doc(d)
-	depth, apart := 1, 0 // and in how many <template>s it is
+	depth, apart, shaded := 1, 0, 0 // and in how many <template>s and shadow trees it is
 	for at := top; at != 0; {
 		n := &doc.nodes[at]
 		spend(d, 1)
 		l.height = max(l.height, depth)
-		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0
+		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0 && shaded == 0
 		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source) && apart == 0
-		if inner := html.inside(doc, at); inner != at {
+		l.has_slot |= html.is_slot(n) && apart == 0 && shaded == 0
+		if inner := html.inner(doc, at); inner != at {
+			l.has_shadow |= n.shadow != 0 && apart == 0
+			apart += int(n.shadow == 0)
+			shaded += int(n.shadow != 0)
 			at = inner
 			depth += 1
-			apart += 1
 			continue
 		}
 		if n.first != 0 {
@@ -95,7 +107,8 @@ load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 			if !is_content {
 				continue
 			}
-			apart -= 1
+			apart -= int(doc.nodes[at].shadow == 0)
+			shaded -= int(doc.nodes[at].shadow != 0)
 			if first := doc.nodes[at].first; first != 0 { // a <template> can have children of its own as well
 				at = first
 				depth += 1
@@ -197,22 +210,39 @@ take_out :: proc "contextless" (d: ^Dom, id: Id) {
 // The same for one of many out of the same node. `roots_find` is for the end.
 @(private)
 take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
+	slot := doc(d).nodes[id].slot
+	defer if doc(d).has_shadows {
+		if slot != 0 {
+			slot_changed(d, slot, false)
+		}
+		slots_look(d, id, up)
+	}
 	html.unlink(doc(d), id)
 	spend(d, 1)
 	d.version += 1
 	if was_there {
 		customs_note(d, id, .Disconnected)
-		if load_of(d, id).has_sheet {
-			d.sheets_due = true
+		if load := load_of(d, id); load.has_sheet || load.has_shadow {
+			if load.has_sheet {
+				sheet_moved(d, up)
+			}
 			sheets_forget_gone(d)
 		}
 		if n := &doc(d).nodes[up]; n.kind == .Element && n.tag == .Style {
-			d.sheets_due = true
+			sheet_moved(d, up)
 			sheet_forget(d, up)
 		}
 		work := d.view.c.work
 		page.node_removed(d.view, id, up)
 		spend(d, d.view.c.work - work)
+	}
+}
+
+// What came to or left `up` may have slots of the shadow tree that this is in.
+@(private)
+slots_look :: proc "contextless" (d: ^Dom, id, up: Id) {
+	if host := html.host_of(doc(d), top_of(d, up)); host != 0 && load_of(d, id).has_slot {
+		slots_again(d, host)
 	}
 }
 
@@ -230,11 +260,21 @@ roots_find :: proc "contextless" (d: ^Dom, up: Id, is_there: bool) {
 put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	doc := doc(d)
 	one :: proc "contextless" (d: ^Dom, id, parent, next: Id, is_there: bool) {
+		looked := doc(d).work
 		html.link(doc(d), id, parent, next)
-		spend(d, 1)
+		spend(d, 1 + doc(d).work - looked)
+		defer if doc(d).has_shadows {
+			if slot := doc(d).nodes[id].slot; slot != 0 {
+				slot_changed(d, slot, doc(d).nodes[slot].content == id && html.flat_next(doc(d), id) == 0)
+			}
+			slots_look(d, id, parent)
+		}
 		if is_there {
 			load := load_of(d, id)
-			d.sheets_due |= load.has_sheet
+			d.trees_due |= load.has_shadow
+			if load.has_sheet {
+				sheet_moved(d, parent)
+			}
 			d.pictures_due |= load.has_picture
 			work := d.view.c.work
 			page.node_added(d.view, id)
@@ -254,8 +294,13 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 		}
 	}
 	if doc.nodes[id].kind == .Fragment {
+		is_shadow, was_there := html.host_of(doc, id) != 0, is_in_page(d, id)
 		for doc.nodes[id].first != 0 {
-			one(d, doc.nodes[id].first, parent, next, is_there)
+			first := doc.nodes[id].first
+			if is_shadow {
+				take_one(d, first, id, was_there)
+			}
+			one(d, first, parent, next, is_there)
 		}
 	} else {
 		take_out(d, id)
@@ -264,7 +309,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	}
 	roots_find(d, parent, is_there)
 	if up := &doc.nodes[parent]; is_there && up.kind == .Element && up.tag == .Style {
-		d.sheets_due = true
+		sheet_moved(d, parent)
 		sheet_forget(d, parent)
 	}
 }
@@ -450,7 +495,7 @@ data_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
 	if up := doc.nodes[id].parent; doc.nodes[id].kind == .Text && is_in_page(d, up) {
 		page.text_changed(d.view, up)
 		if doc.nodes[up].tag == .Style {
-			d.sheets_due = true
+			sheet_moved(d, up)
 			sheet_forget(d, up)
 		}
 	}
@@ -652,6 +697,9 @@ node_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "There is only one document")
 	}
+	if html.host_of(doc(d), id) != 0 {
+		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A shadow tree cannot be copied")
+	}
 	top := top_of(d, id)
 	made := clone_make(d, id, js.to_boolean(js.arg(args, 0))) or_return
 	if above(doc(d), top) == 0 { // and not in a <template>, whose elements wait until they are put into the page
@@ -663,7 +711,15 @@ node_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 @(private)
 node_get_root :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_node(vm, this) or_return
-	return wrap(d, top_of(d, id))
+	composed := false
+	if options := js.arg(args, 0); js.is_object(options) {
+		composed = js.to_boolean(option_get(vm, options, "composed") or_return)
+	}
+	top := top_of(d, id)
+	for composed && html.host_of(doc(d), top) != 0 {
+		top = top_of(d, html.host_of(doc(d), top))
+	}
+	return wrap(d, top)
 }
 
 @(private)

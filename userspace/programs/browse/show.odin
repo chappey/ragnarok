@@ -116,6 +116,7 @@ page_show :: proc "contextless" () {
 	runs := scripts_open(is_site)
 	from := ipc.now_us()
 	page.load(g_page, data, said, scripts = runs)
+	g_page.trees.link = tree_link
 	cost_note(.Reading, from)
 	r := resource_of(e.key)
 	g_page_short = r != nil && r.short

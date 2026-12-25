@@ -285,6 +285,9 @@ event_path :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	if slot(e, E_PATH)^ != js.NULL && slot(e, E_CURRENT)^ != js.NULL {
 		path := (^js.Array)(js.as_object(slot(e, E_PATH)^))
 		for i in 0 ..< int(path.count) {
+			if !path_shows(d, path.items[i], slot(e, E_CURRENT)^) {
+				continue
+			}
 			js.array_push(vm, list, target_shown(d, path.items[i])) or_return
 		}
 	}
@@ -601,10 +604,30 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 	(path != nil) or_return
 	flags_set(e, flags_of(e) + {.Runs})
 	slot(e, E_TARGET)^, slot(e, E_PATH)^ = js.object_value(target), js.object_value(path)
-	if at, is_node := node_in(d, js.object_value(target)); is_node {
+	at, is_node := node_in(d, js.object_value(target))
+	parts := is_node && doc(d).has_shadows // what some may see is not what others may
+	seen := seen_open(e, js.object_value(target)) if parts else {}
+	if parts && !(seen_set(d, e, &seen, js.object_value(target)) or_return) { // It came from outside, to the same place outside.
+		flags_set(e, flags_of(e) - {.Runs})
+		return true, true
+	}
+	seen_by := at // the node that the last ones on the path take for the target
+	if is_node {
 		temps := vm.temps_count
-		for doc(d).nodes[at].parent != 0 {
-			at = doc(d).nodes[at].parent
+		first_root := top_of(d, at) if parts else 0
+		root := first_root
+		for {
+			up := event_above(d, at, first_root, .Composed in flags_of(e))
+			if up == 0 {
+				break
+			}
+			if parts && !holds_tree(d, root, up) { // Out of a shadow tree it only goes if it is not from there to there.
+				if other := seen_related(d, &seen, up) or_return; other == up {
+					break
+				}
+				seen_by, root = up, top_of(d, up)
+			}
+			at = up
 			v := wrap(d, at) or_return
 			js.array_push(vm, path, v) or_return
 			vm.temps_count = temps
@@ -617,13 +640,29 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 	}
 	bubbles := .Bubbles in flags_of(e)
 	last := int(path.count) - 1
+	temps := vm.temps_count
 	for i := last; i >= 0; i -= 1 {
-		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 else 1)
+		vm.temps_count = temps
+		if parts && !(seen_set(d, e, &seen, path.items[i]) or_return) {
+			continue
+		}
+		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 || slot(e, E_TARGET)^ == path.items[i] else 1)
 		invoke(d, e, path.items[i], type, true) or_return
 	}
-	for i in 0 ..= (last if bubbles else 0) {
-		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 else 3)
+	for i in 0 ..= (last if bubbles || parts else 0) {
+		vm.temps_count = temps
+		if parts && !(seen_set(d, e, &seen, path.items[i]) or_return) {
+			continue
+		}
+		is_target := i == 0 || slot(e, E_TARGET)^ == path.items[i]
+		if !bubbles && !is_target {
+			continue
+		}
+		slot(e, E_PHASE)^ = js.int_value(2 if is_target else 3)
 		invoke(d, e, path.items[i], type, false) or_return
+	}
+	if parts { // https://dom.spec.whatwg.org/#concept-event-dispatch, step 11: nothing in a shadow tree is told afterwards
+		seen_end(d, e, &seen, seen_by) or_return
 	}
 	flags := flags_of(e)
 	flags_set(e, flags - {.Runs, .Stopped, .Stopped_Now})

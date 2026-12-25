@@ -281,6 +281,13 @@ Sheets :: struct {
 	in_has:       bool, // a :has() is being read
 	scope:        Id, // of the Question that is being asked, or 0
 	scripts:      bool, // of the page are run. For the caller to set
+	local:        u16, // the sheet for shadow trees that is being read, or 0. See shadow.odin
+	locals:       [LOCALS_MOST]u64, // the keys of those
+	local_count:  int,
+	uses:         [USES_MOST]Use,
+	use_count:    int,
+	has_context:  bool, // some rule has a :host-context()
+	root, host:   Id, // of the shadow tree whose rules are held against an element, or 0
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
 	asked:        [ASKED_MOST]Asked, // the media queries that the sheets have, and what came out
@@ -423,6 +430,7 @@ empty :: proc "contextless" (c: ^Sheets, d: ^html.Document) {
 	c.d = d
 	c.used, c.selector_count, c.part_count = 1, 1, 0
 	c.cut, c.is_made = false, false
+	c.local, c.root, c.host = 0, 0, 0
 }
 
 // Begins anew, for a window of that size.
@@ -438,6 +446,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
 	c.keyframes_count = 0
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
+	trees_forget(c)
 	c.animate_left = ANIMATE_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height

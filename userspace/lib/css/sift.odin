@@ -45,7 +45,7 @@ sift_begin :: proc "contextless" (c: ^Sheets) {
 		}
 	}
 	c.misses, c.lacks = false, false
-	for id := html.ROOT; id != 0; id = html.following(c.d, id) {
+	for id := html.ROOT; id != 0; id = html.all_following(c.d, id) {
 		names_each(c, id, c.names, true)
 	}
 }

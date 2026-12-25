@@ -37,11 +37,13 @@ Part_Kind :: enum u8 {
 	Scope, // the element that a question is about: see Question
 	Anchor, // the element that a :has() is about, at the left end of each selector in it
 	Never, // what there is nothing of here
+	Host, // :host, and with a list :host() or, if it `folds`, :host-context(). See shadow.odin
 	// What joins two compounds. They are read from right to left, so the next one is the one before.
 	Descendant,
 	Child,
 	Next,
 	Later,
+	Slotted, // the <slot> that shows it
 }
 
 Part :: struct {
@@ -88,7 +90,9 @@ Selector :: struct {
 	next:        u32, // in its bucket, or in the list of :is() or :has()
 	pseudo:      Pseudo,
 	top:         bool, // it is not in another one
+	slotted:     bool, // it has a ::slotted()
 	origin:      Origin,
+	local:       u16, // the sheet for shadow trees that it is in, or 0 for the page
 }
 
 @(private)
@@ -128,7 +132,7 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 	c := r.c
 	compounds: [PARTS_MOST]Part = --- // in the order of the text
 	count := 0
-	s := Selector{origin = c.origin, layer = c.layer, query = c.query}
+	s := Selector{origin = c.origin, layer = c.layer, query = c.query, local = c.local}
 	starts: [PARTS_MOST]u8 // where each compound begins
 	compound_count := 0
 	joint := Part_Kind.Universal // Universal: there is none
@@ -202,7 +206,22 @@ selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -
 			if !part_ok {
 				return
 			}
-		case .Open:
+			if p.kind == .Slotted { // `a::slotted(b)`: a b that is in the slot a
+				if fresh || joint != .Universal { // any slot
+					if count + 2 >= PARTS_MOST {
+						return
+					}
+					if !fresh {
+						compounds[count] = {kind = joint}
+						count += 1
+					}
+					starts[compound_count] = u8(count)
+					compounds[count] = {kind = .Universal}
+					count += 1
+					compound_count += 1
+				}
+				p.kind, joint, fresh = .Any, .Slotted, false
+			}		case .Open:
 			if t.char != '[' {
 				return
 			}
@@ -396,6 +415,14 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 	is_before, is_after := html.same(name, "before"), html.same(name, "after")
 	if element || (t.kind == .Ident && (is_before || is_after || html.same(name, "first-line") || html.same(name, "first-letter"))) {
 		if t.kind == .Function {
+			if element && nest == 0 && s.pseudo == .None && html.same(name, "slotted") { // https://drafts.csswg.org/css-scoping-1/#slotted-pseudo
+				most: u32
+				p.kind = .Slotted
+				p.list, most = list_read(r, nest, false, false) or_return
+				s.specificity += 1 + most
+				s.slotted = true
+				return p, true
+			}
 			block_skip(r)
 		} else if t.kind != .Ident {
 			return
@@ -437,8 +464,8 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
 		case html.same(name, "scope"): p.kind = .Scope if c.scope != 0 else .Root
 		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
-		     html.same(name, "read-only"), html.same(name, "default"),
-		     html.same(name, "host"): p.kind = .Never
+		     html.same(name, "read-only"), html.same(name, "default"): p.kind = .Never
+		case html.same(name, "host"): p.kind = .Host
 		case: return
 		}
 		return p, true
@@ -463,10 +490,13 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		block_skip(r)
 		return p, t.kind == .Ident || t.kind == .String
 	}
-	if html.same(name, "host") || html.same(name, "host-context") { // there are no shadow trees here
-		s.specificity += 1 << 10
-		block_skip(r)
-		return {kind = .Never}, true
+	if is_context := html.same(name, "host-context"); (is_context || html.same(name, "host")) && nest < NEST_MOST {
+		most: u32
+		p.kind, p.folds = .Host, is_context
+		p.list, most = list_read(r, nest, false, false) or_return
+		s.specificity += 1 << 10 + most
+		c.has_context |= is_context
+		return p, true
 	}
 	is_not, is_where, is_has := html.same(name, "not"), html.same(name, "where"), html.same(name, "has")
 	if !is_not && !is_where && !is_has && !html.same(name, "is") && !html.same(name, "matches") || nest == NEST_MOST {
@@ -482,15 +512,27 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 	defer if is_has {
 		c.in_has = false
 	}
-	last, most := u32(0), u32(0)
+	most: u32
+	p.list, most = list_read(r, nest, !is_not && !is_has, is_has) or_return
+	if !is_where {
+		s.specificity += most
+	}
+	return p, true
+}
+
+// The selectors in the ( ) of a function, up to its end, and the highest specificity of them
+@(private)
+list_read :: proc "contextless" (r: ^Reader, nest: int, forgives, relative: bool) -> (list, most: u32, ok: bool) {
+	c := r.c
+	last := u32(0)
 	for {
 		start := r.at
-		number, end, fine := selector_read(r, nest + 1, is_has)
-		if is_has && fine && c.selectors[number].pseudo != .None {
+		number, end, fine := selector_read(r, nest + 1, relative)
+		if relative && fine && c.selectors[number].pseudo != .None {
 			return
 		}
 		if !fine {
-			if is_not || is_has {
+			if !forgives {
 				return
 			}
 			// One that is not valid does not spoil the others.
@@ -513,7 +555,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			break
 		}
 		if last == 0 {
-			p.list = number
+			list = number
 		} else {
 			c.selectors[last].next = number
 		}
@@ -526,10 +568,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			return
 		}
 	}
-	if !is_where {
-		s.specificity += most
-	}
-	return p, true
+	return list, most, true
 }
 
 // https://www.w3.org/TR/css-syntax-3/#anb-syntax
@@ -591,6 +630,13 @@ hash :: proc "contextless" (kind: Part_Kind, text: string) -> u32 {
 	for c in transmute([]u8)text {
 		h = (h ~ u32(c)) * 0x0100_0193
 	}
+	return h
+}
+
+// Where the rules with that hash are. Each sheet for shadow trees has its own, so that no element looks at those of others.
+@(private)
+bucket_of :: #force_inline proc "contextless" (hash: u32, local: u16) -> u32 {
+	h := (hash ~ u32(local) * 0x9E37_79B1) * 0x0100_0193 if local != 0 else hash
 	return (h ~ h >> 15) % BUCKETS
 }
 
@@ -599,6 +645,10 @@ rarest :: proc "contextless" (c: ^Sheets, s: ^Selector, best: ^Part, depth: int)
 	for p in c.parts[s.first:][:s.count] {
 		if p.kind >= .Descendant {
 			break
+		}
+		if p.kind == .Host {
+			best^ = p
+			return
 		}
 		if p.kind == .Named || (p.kind == .Class && best.kind != .Named) || (p.kind == .Tag && best.kind == .Universal) {
 			best^ = p
@@ -618,12 +668,14 @@ bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
 	rarest(c, s, &best, 0)
 	at := hash(.Universal, "")
 	#partial switch best.kind {
+	case .Host: at = hash(.Host, "")
 	case .Named, .Class: at = hash(best.kind, text_of(c, best.name))
 	case .Tag: at = hash(.Tag, html.tag_names[best.tag]) if best.tag != .Unknown else at
 	}
 	above_find(c, s)
-	s.next = c.buckets[at]
-	c.buckets[at] = number
+	bucket := bucket_of(at, s.local)
+	s.next = c.buckets[bucket]
+	c.buckets[bucket] = number
 }
 
 /*
@@ -686,7 +738,7 @@ above_find :: proc "contextless" (c: ^Sheets, s: ^Selector) {
 	is_above := false
 	for &p in c.parts[s.first:][:s.count] {
 		#partial switch p.kind {
-		case .Descendant, .Child: is_above = true
+		case .Descendant, .Child, .Slotted: is_above = true
 		case .Next, .Later: is_above = false
 		case .Tag, .Named, .Class:
 			if is_above && count < len(s.above) {
@@ -741,7 +793,6 @@ fits :: proc "contextless" (c: ^Sheets, number: u32, id: Id) -> bool {
 
 @(private)
 parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
-	d := c.d
 	c.steps += 1
 	c.all_steps += 1
 	c.work += 1
@@ -756,8 +807,8 @@ parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 		rest := parts[i + 1:]
 		#partial switch p.kind {
 		case .Child:
-			up := d.nodes[id].parent
-			return d.nodes[up].kind == .Element && parts_fit(c, rest, up)
+			up := element_above(c, id, rest)
+			return up != 0 && parts_fit(c, rest, up)
 		case .Next:
 			before := element_before(c, id)
 			return before != 0 && parts_fit(c, rest, before)
@@ -768,8 +819,11 @@ parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 				}
 			}
 			return false
+		case .Slotted:
+			slot := slot_in(c, id)
+			return slot != 0 && parts_fit(c, rest, slot)
 		}
-		for up := d.nodes[id].parent; d.nodes[up].kind == .Element; up = d.nodes[up].parent {
+		for up := element_above(c, id, rest); up != 0; up = element_above(c, up, rest) {
 			if parts_fit(c, rest, up) {
 				return true
 			}
@@ -958,9 +1012,10 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			}
 		}
 		return p.kind == .Not
+	case .Host:   return host_fits(c, p, id)
 	case .Has:    return has_fits(c, p.list, id)
 	case .Anchor: return id == c.anchor
-	case .Never, .Descendant, .Child, .Next, .Later:
+	case .Never, .Descendant, .Child, .Next, .Later, .Slotted:
 	}
 	return false
 }

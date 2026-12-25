@@ -291,7 +291,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
 	l.counters.count, l.counters.quoted, l.letter = 0, 0, 0
 	used := l.c.used // names of counters can take some
-	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
+	css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
 	children_build(l, root, top)
 	l.c.used = used
 	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that

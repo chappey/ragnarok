@@ -328,7 +328,7 @@ customs_note :: proc "contextless" (d: ^Dom, top: Id, what: Reaction) {
 	d.is_changing = true
 	defer d.is_changing = was
 	doc := doc(d)
-	for at := top; at != 0; at = html.following(doc, at, top) {
+	for at := top; at != 0; at = html.all_following(doc, at, top) {
 		spend(d, 1)
 		if doc.nodes[at].tag != .Unknown {
 			continue
