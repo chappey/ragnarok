@@ -94,7 +94,7 @@ usual_for :: proc "contextless" (path: string) -> string {
 		{".pdf", "read"}, {".epub", "read"}, {".docx", "read"}, {".docm", "read"}, {".md", "read"}, {".txt", "read"},
 		{".html", "browse"}, {".htm", "browse"},
 		{".sheet", "sheet"}, {".csv", "sheet"}, {".tsv", "sheet"}, {".xlsx", "sheet"}, {".xlsm", "sheet"},
-		{".obj", "scene"}, {".glb", "scene"}, {".synth", "synth"},
+		{".obj", "scene"}, {".glb", "scene"}, {".synth", "synth"}, {".song", "tracker"},
 		{".wad", "doom"},
 		{".zip", "files"},
 	}

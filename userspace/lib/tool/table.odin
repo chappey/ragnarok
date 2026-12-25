@@ -916,6 +916,15 @@ apps := [?]App {
 		direct   = true,
 	},
 	{
+		name     = "tracker",
+		about    = "write songs from notes, row by row",
+		category = .Media,
+		args     = {{"path", .Path, .Optional, false}},
+		grants   = {.Audio, .Clipboard},
+		alone    = true,
+		direct   = true,
+	},
+	{
 		name     = "scene",
 		about    = "show 3D models and scenes of its own",
 		category = .Media,

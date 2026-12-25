@@ -272,6 +272,14 @@ g_tips := [?]Tips {
 		4 = {"Shift", "let the notes sound on"},
 		5 = {"Ctrl+E", "the loops as a WAV file"},
 	}},
+	{"tracker", {
+		0 = {"Space, Enter", "play the song, or this pattern again and again"},
+		1 = {"z to m, q to ]", "write a note, with the sound that is picked"},
+		2 = {"1, Delete", "end a note, or clear it"},
+		3 = {"Ctrl+Up, Down", "another sound"},
+		4 = {"F6, F8", "a new pattern, or a copy of this one"},
+		5 = {"Ctrl+Z", "undo"},
+	}},
 	{"chess", {
 		0 = {"Enter", "pick a piece, and put it down"},
 		1 = {"d", "Casual, Club or Hard"},

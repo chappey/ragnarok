@@ -10,7 +10,7 @@ Icon :: enum u8 {
 	Terminal, Files, Monitor, Settings, Storage, Guide,
 	Calc, Calendar, Clock, Notes, Glyphs, Maps, Browse,
 	Paint, Sheet, View, Read, Record, Inspect, Compare,
-	Doom, Mines, Tetris, Solitaire, Chess, Scene, Gift, Synth,
+	Doom, Mines, Tetris, Solitaire, Chess, Scene, Gift, Synth, Tracker,
 	Window, Folder, Text, Music, Archive,
 	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Camera, Crop, Lock, Restart, Power,
 	Look, Equals, Command,
@@ -48,6 +48,7 @@ g_shapes := [Icon]string {
 	.Scene      = "M8 1.5l6 3.2v6.6l-6 3.2l-6-3.2v-6.6z M2 4.7l6 3.3l6-3.3 M8 8v6.5",
 	.Gift       = "M2.5 7.5h11v7h-11z M1.5 4.5h13v3h-13z M8 4.5v10 M8 4.5c-1-3.5-5-4-5-1.5c0 1 1 1.5 2 1.5 M8 4.5c1-3.5 5-4 5-1.5c0 1-1 1.5-2 1.5",
 	.Synth      = "M1.5 2.5h13v11h-13z M5.8 8.5v5 M10.2 8.5v5 M4.5 2.5v6h2.6v-6 M8.9 2.5v6h2.6v-6",
+	.Tracker    = "M1.5 2.5h13v11h-13z M5.8 2.5v11 M10.2 2.5v11 M3 5.5h1.4 M7.3 8h1.4 M11.7 10.5h1.4",
 	.Window     = "M1.5 2.5h13v11h-13z M1.5 5.5h13 M3.5 4v0 M5.5 4v0",
 	.Folder     = "M1.5 13.5v-11h4.5l1.5 2h7v9z",
 	.Text       = "M3 1.5h6.5l3.5 3.5v9.5h-10z M9.5 1.5v3.5h3.5",
@@ -82,7 +83,7 @@ app_icon :: proc "contextless" (name: string) -> Icon {
 		{"maps", .Maps}, {"browse", .Browse}, {"paint", .Paint}, {"view", .View}, {"read", .Read}, {"record", .Record},
 		{"play", .Music}, {"edit", .Text}, {"doom", .Doom}, {"mines", .Mines}, {"tetris", .Tetris}, {"solitaire", .Solitaire},
 		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift}, {"sheet", .Sheet}, {"inspect", .Inspect}, {"compare", .Compare},
-		{"synth", .Synth},
+		{"synth", .Synth}, {"tracker", .Tracker},
 	}
 	for n in NAMES {
 		if n.name == name {

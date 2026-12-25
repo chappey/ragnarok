@@ -38,7 +38,7 @@ CODE_FLAGS :: []string{
 KERNEL :: "kernel"
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "tracker", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
 EMBEDDED :: 2
 // Programs that are put away, each with its name moved here from PROGRAMS: 'check' still looks at them, so that they do
 // not rot, but no system has them, and what is in lib:tool about them counts for nothing. --all builds them all the same.

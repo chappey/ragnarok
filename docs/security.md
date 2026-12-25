@@ -65,6 +65,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `compare` | The two files or folders that are typed, writable where the volume is, to save what was merged; what is dropped on it or chosen for it, read-only, and where the user chooses to save (3.32) |
 | `gift` | A window + audio |
 | `synth` | A window + audio + clipboard (from `files`: that single file (read/write)), and what the user chooses for it or drops on it (3.32) |
+| `tracker` | A window + audio + clipboard (from `files`: that single file (read/write)), and what the user chooses for it or drops on it (3.32) |
 | `scene` | Nothing but a window (from `files`: that single file and the folder it is in, both read-only, as an OBJ names files beside it; what is dropped on it, read-only) |
 | `storage` | All volumes, `Launch` and the clipboard, to open `files` with a folder, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
