@@ -250,6 +250,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_raw(c.captures)
 		mark_raw(c.handlers)
 		mark_raw(c.lines)
+		mark_raw(c.source)
 		mark_values(vm, c.constants, c.constant_count)
 		mark(vm, c.name)
 		return

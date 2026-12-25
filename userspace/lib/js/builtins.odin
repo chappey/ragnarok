@@ -846,18 +846,21 @@ bound_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return construct(vm, f.data[0], list.items[:list.count], f.data[0] if new_target == object_value(f) else new_target)
 }
 
-// The source is gone once it is compiled, so this only has what scripts look for
 // https://262.ecma-international.org/11.0/#sec-function.prototype.tostring
 @(private="file")
 function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	callable_check(vm, this) or_return
 	f := (^Function)(as_object(this))
+	if f.code != nil && f.code.source != nil {
+		s := string_new(vm, string(f.code.source[f.code.from:f.code.to]))
+		return string_value(s) if s != nil else UNDEFINED, s != nil
+	}
 	b := builder(vm)
-	put_text(&b, "class " if f.is_class else "function ")
-	if is_string(f.name) {
+	put_text(&b, "function ")
+	if is_string(f.name) && f.native != bound_call {
 		put_string(&b, as_string(f.name))
 	}
-	put_text(&b, " { }" if f.is_class else "() { [native code] }")
+	put_text(&b, "() { [native code] }")
 	return builder_done(&b)
 }
 

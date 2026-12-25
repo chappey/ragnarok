@@ -243,6 +243,7 @@ Compiler :: struct {
 	vm:     ^VM,
 	p:      ^Parser,
 	locals: Buffer(Local), // of all functions that are open
+	source: [^]u8, // a copy that stays
 }
 
 @(private="file")
@@ -728,6 +729,9 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 	}
 	u := Unit{c = c, parent = parent, node = node, locals = c.locals.count}
 	code.name = name
+	if node.to != 0 {
+		code.source, code.from, code.to = c.source, node.from, u32(node.to)
+	}
 	code.traits = node.traits
 	if .Arrow in node.traits {
 		code.traits -= {.Has_Arguments}
@@ -2464,6 +2468,15 @@ compile :: proc "contextless" (vm: ^VM, p: ^Parser) -> ^Code {
 	program := parse_program(p)
 	c := Compiler{vm = vm, p = p}
 	code: ^Code
+	if !p.failed && p.functions > 0 { // A script may ask for the source of its functions.
+		c.source = raw_new(vm, u8, len(p.source))
+		if c.source == nil {
+			lexer_fail(p, "")
+		} else {
+			copy(c.source[:len(p.source)], p.source)
+			burn(vm, len(p.source) >> 6)
+		}
+	}
 	if !p.failed {
 		code = function_compile(&c, nil, program, vm.names[.Empty])
 	}

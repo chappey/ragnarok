@@ -91,7 +91,12 @@ Node :: struct {
 	flags:      bit_set[Node_Flag; u16],
 	line:       u32,
 	traits:     bit_set[Code_Flag; u16], // of a Function
-	a, b, c, d: ^Node,
+	from:       u32, // where it began in the source
+	a, b, c:    ^Node,
+	using _:    struct #raw_union {
+		d:  ^Node,
+		to: uint, // of a Function: where it ended in the source, or 0 if no script has written it
+	},
 	next:       ^Node, // in the same list
 	value:      Value,
 }
@@ -134,7 +139,7 @@ node_new :: proc "contextless" (p: ^Parser, kind: Node_Kind) -> ^Node {
 	}
 	node := &(^Chunk)(p.chunk).nodes[p.chunk_used]
 	p.chunk_used += 1
-	node.kind, node.line = kind, p.line
+	node.kind, node.line, node.from = kind, p.line, u32(p.start)
 	return node
 }
 
@@ -394,7 +399,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		semicolon(p)
 		return node
 	case .Function:
-		node := function_parse(p, true, {})
+		node := function_parse(p, true, {}, u32(p.start))
 		node.flags += {.Statement}
 		return node
 	case .Class:
@@ -498,8 +503,9 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .Name, .Await, .Yield:
 		ahead := ahead_is(p)
 		if name_is(p, .Async) && ahead.token == .Function && !ahead.newline {
+			from := u32(p.start)
 			next(p)
-			node := function_parse(p, true, {.Async})
+			node := function_parse(p, true, {.Async}, from)
 			node.flags += {.Statement}
 			return node
 		}
@@ -834,12 +840,13 @@ function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node) {
 	node.b = body_parse(p, .Close_Brace)
 	function_end(p, outside)
 	expect(p, .Close_Brace)
+	node.to = uint(p.ended)
 }
 
 @(private="file")
-function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bit_set[Code_Flag; u16]) -> ^Node {
+function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bit_set[Code_Flag; u16], from: u32) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits = traits
+	node.traits, node.from = traits, from
 	next(p)
 	if take(p, .Multiply) {
 		node.traits += {.Generator}
@@ -858,18 +865,18 @@ function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bi
 }
 
 @(private="file")
-method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16]) -> ^Node {
+method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16], from: u32) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits = traits + {.Method}
+	node.traits, node.from = traits + {.Method}, from
 	function_rest_parse(p, node)
 	return node
 }
 
 // From the arrow on
 @(private="file")
-arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, traits: bit_set[Code_Flag; u16] = {}) -> ^Node {
+arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits: bit_set[Code_Flag; u16] = {}) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits = traits + {.Arrow}
+	node.traits, node.from = traits + {.Arrow}, from
 	node.a = params
 	no_in := p.no_in
 	outside := function_begin(p, node)
@@ -878,11 +885,13 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, traits: bit_set[Co
 		node.b = body_parse(p, .Close_Brace)
 		function_end(p, outside)
 		expect(p, .Close_Brace)
+		node.to = uint(p.ended)
 		return node
 	}
 	p.no_in = no_in
 	node.flags += {.Lone_Expression}
 	node.b = assign_parse(p)
+	node.to = uint(p.ended)
 	if p.strict {
 		node.traits += {.Strict}
 	}
@@ -895,6 +904,7 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, traits: bit_set[Co
 @(private="file")
 class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := node_new(p, .Class)
+	p.functions += 1
 	strict := p.strict
 	p.strict = true
 	next(p)
@@ -922,6 +932,7 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			case:
 				member.flags += {.Static}
 				next(p)
+				member.from = u32(p.start)
 				if p.token == .Open_Brace {
 					static_block_parse(p, &fields)
 					continue
@@ -932,7 +943,7 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		member.a = key_parse(p, member)
 		is_method := p.token == .Open_Paren
 		if is_method {
-			member.b = method_parse(p, traits)
+			member.b = method_parse(p, traits, member.from)
 		} else if member.flags & {.Getter, .Setter} != {} || traits != {} {
 			unexpected(p)
 		}
@@ -980,6 +991,7 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	fields_end(p, &fields, node)
 	p.strict = strict
 	expect(p, .Close_Brace)
+	node.b.from, node.b.to = node.from, uint(p.ended) // The constructor stands for all of the class.
 	return node
 }
 
@@ -1570,7 +1582,7 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 					lexer_fail(p, "'await' is not allowed in the parameters of an async function")
 				}
 				p.cover = cover
-				return arrow_parse(p, params.a, {.Async})
+				return arrow_parse(p, params.a, first.from, {.Async})
 			}
 		case .Open_Bracket:
 			link = index_parse(p)
@@ -1695,7 +1707,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 				node.flags += {.Parens} // so it is only a name
 			} else if !ahead.newline && ahead.token == .Function {
 				next(p)
-				return function_parse(p, false, {.Async})
+				return function_parse(p, false, {.Async}, node.from)
 			} else if !ahead.newline && (ahead.token == .Name || ahead.token >= .Break) {
 				next(&ahead)
 				if ahead.token == .Arrow && !ahead.newline { // async x => ...
@@ -1705,14 +1717,14 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 						unexpected(p)
 					}
 					next(p)
-					return arrow_parse(p, node, {.Async})
+					return arrow_parse(p, node, node.from, {.Async})
 				}
 			}
 		}
 		node.kind = .Name
 		next(p)
 		if p.token == .Arrow && !p.newline {
-			return arrow_parse(p, node)
+			return arrow_parse(p, node, node.from)
 		}
 		if node.value == p.vm.names[.Arguments] {
 			p.function.traits += {.Has_Arguments}
@@ -1740,7 +1752,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			node.b.value = string_value(s)
 		}
 	case .Function:
-		return function_parse(p, false, {})
+		return function_parse(p, false, {}, node.from)
 	case .Class:
 		return class_parse(p)
 	case .New:
@@ -1828,7 +1840,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		p.awaits = awaits // It was no name of a variable.
 	}
 	if member.flags & {.Getter, .Setter} != {} {
-		member.b = method_parse(p, {})
+		member.b = method_parse(p, {}, member.from)
 		return member
 	}
 	if traits != {} && p.token != .Open_Paren {
@@ -1837,7 +1849,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	#partial switch p.token {
 	case .Open_Paren:
 		member.flags += {.Method}
-		member.b = method_parse(p, traits)
+		member.b = method_parse(p, traits, member.from)
 	case .Colon:
 		next(p)
 		member.b = assign_parse(p)
@@ -1870,7 +1882,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	cover, no_in := p.cover, p.no_in
 	p.cover, p.no_in = false, false
-	stops := p.stops
+	stops, from := p.stops, u32(p.start)
 	next(p)
 	items: List
 	only_params := false
@@ -1898,7 +1910,7 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		params = pattern_from(p, params, true)
 		stops_check(p, stops)
 		p.cover = cover
-		return arrow_parse(p, params.a)
+		return arrow_parse(p, params.a, from)
 	}
 	p.cover |= cover
 	if only_params {

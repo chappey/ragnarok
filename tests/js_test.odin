@@ -464,6 +464,17 @@ js_arguments_mapped :: proc(t: ^testing.T) { // 9.4.4
 }
 
 @(test)
+js_function_source :: proc(t: ^testing.T) { // 19.2.3.5
+	is(t, "function /* a */ f ( x ) { return `é${x}` } // b\nf.toString()", "function /* a */ f ( x ) { return `é${x}` }")
+	is(t, "[async  x => x, (a, b) => (a), async (y) => {}, async function* g() {}, class A { b() {} }, class{}].map(String).join('|')",
+	   "async  x => x|(a, b) => (a)|async (y) => {}|async function* g() {}|class A { b() {} }|class{}")
+	is(t, "var o = {async *a() {}, get  [1] () { return 1 }, set b(x) {}, c: function () {}}; [o.a, Object.getOwnPropertyDescriptor(o, 1).get, Object.getOwnPropertyDescriptor(o, 'b').set, o.c].join('|')", "async *a() {}|get  [1] () { return 1 }|set b(x) {}|function () {}")
+	is(t, "class A { static /* a */ async m ( ) { } static { this.n = () => 1 } #p() {} static q(a) { return a.#p } }; A.m + ';' + A.n + ';' + A.q(new A)", "async m ( ) { };() => 1;#p() {}")
+	is(t, "Function('a', 'b', 'return a').toString()", "function anonymous(a,b\n) {\nreturn a\n}")
+	is(t, "[Math.max, function f() {}.bind()].join()", "function max() { [native code] },function () { [native code] }")
+}
+
+@(test)
 js_this :: proc(t: ^testing.T) {
 	is(t, "(function () { return this === globalThis })()", "true")
 	is(t, "(function () { 'use strict'; return typeof this })()", "undefined")

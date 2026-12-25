@@ -434,6 +434,8 @@ Code :: struct {
 	captures:     [^]Capture,
 	handlers:     [^]Handler,
 	lines:        [^]Line,
+	source:       [^]u8, // of the whole script, in UTF-8. All its functions share it.
+	from, to:     u32, // the part of it that is this function
 	name:         Value,
 	inst_count:   u32,
 	constant_count, capture_count, handler_count, line_count: u32,

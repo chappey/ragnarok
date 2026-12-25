@@ -55,6 +55,7 @@ Lexer :: struct {
 	source:  string,
 	at:      int, // behind the token
 	start:   int, // of the token
+	ended:   int, // where the one before did
 	line:    u32, // of the token
 	line_at: u32, // at `at`
 	token:   Token,
@@ -200,6 +201,7 @@ next :: proc "contextless" (l: ^Lexer) {
 		return
 	}
 	l.newline, l.escaped = false, false
+	l.ended = l.at
 	space_skip(l)
 	l.begun = true
 	l.start, l.line = l.at, l.line_at
