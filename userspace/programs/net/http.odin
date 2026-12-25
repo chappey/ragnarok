@@ -550,6 +550,9 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 			}
 		}
 	}
+	// The chunks count, but who says both may want what follows to be taken for the next answer.
+	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+	r.stays &&= !head.chunked || head.length < 0
 	return
 }
 
@@ -570,6 +573,9 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 	case fmt.equal_fold(name, "Transfer-Encoding"):
 		if !fmt.equal_fold(value, "chunked") {
 			return PACKED
+		}
+		if head.chunked { // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.1
+			return BROKEN
 		}
 		head.chunked = true
 	case fmt.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6

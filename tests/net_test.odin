@@ -2,11 +2,13 @@ package tests
 
 import "base:intrinsics"
 import "core:slice"
+import "core:strings"
 import "core:testing"
 import "../userspace/lib/ipc"
 import "../userspace/programs/net"
 import "lib:crypto/cipher"
 import "lib:h2"
+import "lib:url"
 
 /*
 The network service without a card, a kernel, or anything that waits: the test takes the place of its main loop and of the
@@ -363,4 +365,51 @@ net_keeps_requests_from_home :: proc(t: ^testing.T) {
 		testing.expectf(t, c == nil && problem == net.NOT_PUBLIC, "%s: %s", host, problem)
 	}
 	testing.expect(t, net.g_sent == 0) // not even a question who has that address
+}
+
+/*
+A connection is kept for the next request only if there is no doubt where this answer ends. One with both a length and
+chunks may be two answers to somebody on the way, and the second one would be taken for that of the next request.
+https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+*/
+@(test)
+net_keeps_only_clear_connections :: proc(t: ^testing.T) {
+	CHUNKED :: "Transfer-Encoding: chunked\r\n"
+	Case :: struct {
+		version, fields, body: string,
+		kept:                  bool,
+	}
+	for c in ([]Case {
+		{"1.1", "Content-Length: 5\r\n", "hello", true},
+		{"1.1", CHUNKED, "5\r\nhello\r\n0\r\n\r\n", true},
+		{"1.1", CHUNKED + "Content-Length: 5\r\n", "5\r\nhello\r\n0\r\n\r\n", false},
+		{"1.1", "Content-Length: 15\r\n" + CHUNKED, "5\r\nhello\r\n0\r\n\r\n", false},
+		{"1.1", "Content-Length: 0\r\n" + CHUNKED, "0\r\n\r\n", false},
+		{"1.1", CHUNKED + CHUNKED, "5\r\nhello\r\n0\r\n\r\n", false}, // twice means nothing. RFC 9112, 6.1
+		{"1.1", "Content-Length: 5\r\nConnection: close\r\n", "hello", false},
+		{"1.0", "Content-Length: 5\r\n", "hello", false},
+	}) {
+		w := net_begin()
+		defer net_end(w)
+		j := new(net.Job)
+		defer free(j)
+		net.g_job, net.g_tls = j, &j.tls
+		defer net.g_job, net.g_tls = nil, nil
+		j.request.follow = true
+		r := &j.response
+		r.c = w.c
+		net.server_set(&r.server, "h.example", 80, false)
+		net_server_says(w, 65535, transmute([]u8)strings.concatenate({"HTTP/", c.version, " 302 Moved\r\nLocation: /next\r\n", c.fields, "\r\n", c.body}, context.temp_allocator))
+		to, _ := url.parse("http://h.example/")
+		problem, leads, status := net.exchange(r, to, "http://h.example/", false)
+		if c.fields != CHUNKED + CHUNKED {
+			testing.expectf(t, problem == "" && leads == "/next" && status == 302, "%s: %s", c.fields, problem)
+		}
+		kept := false
+		for &i in net.g_idle {
+			kept ||= i.c != nil
+			i = {}
+		}
+		testing.expectf(t, kept == c.kept, "HTTP/%s, %s: kept %v", c.version, c.fields, kept)
+	}
 }
