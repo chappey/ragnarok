@@ -31,6 +31,7 @@ Job :: enum i32 {
 	// https://262.ecma-international.org/11.0/#sec-newpromiseresolvethenablejob
 	Then, // a promise, an object, and the `then` of that, which decides about the promise
 	Call, // of vm_queue_microtask: a function, its arguments in an array or undefined
+	Module, // to run, and the promise for that
 }
 
 @(private="file")
@@ -221,7 +222,7 @@ capability_decide :: proc "contextless" (vm: ^VM, c: Capability, state: Promise_
 
 // What happens once it is decided: one of the functions is called, or none if that is undefined, and `derived` gets the
 // result: a Promise, or an array with the two functions that decide about one of another class. A Coroutine in place of that
-// goes on instead.
+// or a Module goes on instead.
 // https://262.ecma-international.org/11.0/#sec-performpromisethen
 @(private)
 promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, fulfilled, rejected: Value, derived: ^Object) -> bool {
@@ -699,6 +700,10 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 		}
 		return true
 	}
+	if job == .Module {
+		p, _ := as_promise(b)
+		return module_job(vm, (^Module)(as_object(a)), p)
+	}
 	derived := Capability{promise = c}
 	#partial switch as_object(c).kind {
 	case .Promise:
@@ -707,6 +712,8 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 		derived.resolve, derived.reject = both.items[0], both.items[1]
 	case .From_Async:
 		return from_async_resume(vm, (^From_Async)(as_object(c)), job == .Fulfilled, b)
+	case .Module:
+		return module_settled(vm, (^Module)(as_object(c)), job == .Fulfilled, b)
 	case:
 		return async_resume(vm, (^Coroutine)(as_object(c)), job == .Fulfilled, b)
 	}

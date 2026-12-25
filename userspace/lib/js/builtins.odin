@@ -684,7 +684,7 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	o := as_object(v)
-	if .Proxy in o.flags {
+	if .Proxy in o.flags || o.kind == .Module {
 		_ = extensions_prevent(vm, o, true) or_return
 		keys := own_keys(vm, o, .All, true) or_return
 		mark := vm.temps_count
@@ -758,7 +758,7 @@ is_closed :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> (is: bool, 
 		return true, true
 	}
 	o := as_object(v)
-	if .Proxy not_in o.flags {
+	if .Proxy not_in o.flags && o.kind != .Module {
 		return is_closed_ordinary(o, frozen), true
 	}
 	if is_extensible(vm, o) or_return {

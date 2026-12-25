@@ -11,8 +11,8 @@ deep it can go.
 SharedArrayBuffer is only there if the host says so, with `vm_define_shared_buffer`, as threads that share one make a precise
 clock. `Atomics.wait` throws unless the host can wait (`VM.on_wait`), as a page must not hold up its window.
 
-Left out are modules. A script that uses one gets an error. `eval` and `new Function` are there, but the host has to allow
-them (`VM.can_evaluate`).
+Modules are in module.odin, without `import()` and `import.meta` so far: a script that uses one of these gets an error. `eval` and
+`new Function` are there, but the host has to allow them (`VM.can_evaluate`).
 */
 package js
 
@@ -80,7 +80,7 @@ Name :: enum u8 {
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor, Throw, Callee,
+	Has, Add, Private_Constructor, Throw, Callee, As, From, Default_Export,
 	// With Get, Set and Has the traps of a Proxy
 	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
 	Prevent_Extensions, Set_Prototype_Of,
@@ -107,7 +107,7 @@ NAMES := #partial [Name]string {
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Source = "source", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
-	.Callee = "callee",
+	.Callee = "callee", .As = "as", .From = "from", .Default_Export = "*default*", // which no name in a script can be
 	.Apply = "apply", .Construct = "construct", .Define_Property = "defineProperty", .Delete_Property = "deleteProperty",
 	.Get_Own_Property_Descriptor = "getOwnPropertyDescriptor", .Get_Prototype_Of = "getPrototypeOf", .Is_Extensible = "isExtensible",
 	.Own_Keys = "ownKeys", .Prevent_Extensions = "preventExtensions", .Set_Prototype_Of = "setPrototypeOf",
@@ -210,6 +210,7 @@ VM :: struct {
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
 	host_user_ptr:    rawptr, // for all three
 	can_evaluate:     bool, // text that a script has made itself, with `eval` and `new Function`. Off at first
+	modules_most:     u32, // that the host may have at a time, up to 65,535
 
 	// Of what went wrong, until the next call
 	error:            Error,
@@ -265,6 +266,10 @@ VM :: struct {
 	rejections:       ^Array, // promises for vm_rejection_next
 	waiters:          ^Array, // of Atomics.waitAsync, or nil. atomics.odin
 	retained:         ^Array, // by the host
+	modules:          ^Array, // for the host, by their Module_Id, or nil
+	module_stamp:     u32, // of the last search through modules
+	async_order:      u32, // of the last module that had to wait
+	evaluating:       bool, // modules, and one can run a script
 	classes:          ^Object, // the constructor of each Class that is made, or nil
 	has_buffers:      bool, // buffers_ready is through
 	random:           math.Random, // for Math.random
@@ -294,7 +299,7 @@ vm_init :: proc "contextless" (vm: ^VM, memory: []u8, seed: u64 = 0) -> bool {
 	vm.frontier = 1
 	vm.limit = vm.granules / 2
 	vm.lexical_version = 1
-	vm.fuel, vm.stack_bytes = FUEL, STACK_BYTES
+	vm.fuel, vm.stack_bytes, vm.modules_most = FUEL, STACK_BYTES, MODULES_MOST
 	vm.random.state = seed
 	return setup(vm)
 }
@@ -395,13 +400,14 @@ Goal :: enum u8 {
 	Script,
 	Eval, // https://262.ecma-international.org/11.0/#sec-performeval
 	Function, // one in parentheses, and nothing else
+	Module, // https://262.ecma-international.org/16.0/#prod-Module
 }
 
 // A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its
 // body behind `brace`: whatever else the text is, it is none if there are others or it ends earlier. `around` is what a direct
-// `eval` is in.
+// `eval` is in. `module` gets what the text of one says about others.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -416,6 +422,10 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 		return nil
 	}
 	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace, withs = scopes}
+	if module != nil {
+		source.module, module.source = module, source
+		p.module, p.is_module, p.strict = module, true, true
+	}
 	if around != nil {
 		lazy := around.code.lazy
 		p.withs, p.vars, p.around, p.names = int(lazy.withs), int(lazy.vars), lazy.around, lazy_names(lazy)
@@ -504,6 +514,9 @@ vm_call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (resul
 // The functions of a FinalizationRegistry are called here too. What one of them throws is returned, and the rest is left for
 // the next time.
 vm_drain_microtasks :: proc "contextless" (vm: ^VM) -> Error {
+	if vm.evaluating { // A module calls the host, which calls this. A job could go on with modules that are gone through now.
+		return .None
+	}
 	enter(vm)
 	temps := vm.temps_count
 	vm.depth += 1 // What it tells the host can call back.

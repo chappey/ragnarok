@@ -166,7 +166,13 @@ async_catch :: proc "contextless" (vm: ^VM, frame: ^Frame) -> (result: Value, ok
 @(private)
 async_resume :: proc "contextless" (vm: ^VM, c: ^Coroutine, is_fulfilled: bool, value: Value) -> bool {
 	if c.state != .Ending {
-		coroutine_run(vm, c, .Next if is_fulfilled else .Throw, value, false) or_return
+		module := c.function.code.source.module if .Program in c.function.code.traits else nil
+		if _, ok := coroutine_run(vm, c, .Next if is_fulfilled else .Throw, value, false); !ok {
+			if module != nil && vm.error > .Thrown { // It cannot tell those that wait for it any more.
+				module_reject(vm, module)
+			}
+			return false
+		}
 	} else {
 		c.state = .Done
 		if is_fulfilled {

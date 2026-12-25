@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: modules.
+What a module says about others is in lists beside its tree, and `module_finish` makes what a Module needs of them.
 */
 
 Node_Kind :: enum u8 {
@@ -67,6 +67,10 @@ Node_Kind :: enum u8 {
 	Case, // a: or nil, b: statements
 	Labelled, // value, a
 	Empty,
+	// In the lists of a module: https://262.ecma-international.org/16.0/#sec-modules
+	Module_Request, // value: the text
+	Module_Import, // value: the name there, or HOLE for all of it, a: Name, to: which request
+	Module_Export, // value: the name, or HOLE for all, a: Name of what it is, or that is HOLE, to: 0 if it is its own, or 1 + which request
 }
 
 Node_Flag :: enum u8 {
@@ -102,7 +106,7 @@ Node :: struct {
 	},
 	using _:    struct #raw_union {
 		d:  ^Node,
-		to: uint, // of a Function: where it ended in the source, or 0 if no script has written it
+		to: uint, // of a Function: where it ended in the source, or 0 if no script has written it. For a module as above
 		// Of an Array or Object of nothing but constants: twice how many Values it takes, and 1 if there is any inside that
 		// is no Array or Object. A pattern has none of those.
 		constant: uint,
@@ -145,6 +149,10 @@ Parser :: struct {
 	names:       []Local, // of the text of a direct `eval`: what is around it
 	vars:        int, // these are the same as in Lazy
 	around:      bit_set[Around_Flag; u8],
+	module:      ^Module, // that is read, or nil
+	requests:    List,
+	imports:     List,
+	exports:     List,
 }
 
 /*
@@ -347,7 +355,7 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 		line_skip(p)
 	}
 	program := node_new(p, .Function)
-	program.traits = {.Program}
+	program.traits = {.Program} if p.goal != .Module else {.Program, .Async}
 	if p.goal == .Eval {
 		program.traits += {.Eval_Vars}
 	}
@@ -368,6 +376,9 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 			}
 		}
 		vars_check(p, nil, &names)
+	}
+	if p.goal == .Module && !p.failed {
+		module_finish(p, program)
 	}
 	if p.goal == .Function && !p.failed {
 		only := program.b
@@ -406,7 +417,8 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 			}
 			has_octal |= p.escaped
 		}
-		list_add(&statements, statement_parse(p))
+		is_item := (p.token == .Import || p.token == .Export) && p.goal == .Module && .Program in p.function.traits
+		list_add(&statements, module_item_parse(p) if is_item else statement_parse(p))
 	}
 	if p.strict {
 		p.function.traits += {.Strict}
@@ -439,9 +451,9 @@ is_name :: proc "contextless" (p: ^Parser) -> bool {
 	case .Name:        return !p.strict || !is_strict_word(p.value)
 	case .Let:         return !p.strict
 	case .Yield:       return !p.strict && .Generator not_in p.function.traits
-	case .Await: // which only modules reserve
+	case .Await:
 		p.awaits += 1
-		return .Async not_in p.function.traits
+		return .Async not_in p.function.traits && !p.is_module
 	}
 	return false
 }
@@ -528,15 +540,16 @@ hoist_all :: proc "contextless" (p: ^Parser, statements: ^Node) {
 	}
 }
 
-// Notes what the statements of a block declare for it alone. Those of a script or function have their functions as variables.
+// Notes what the statements of a block declare for it alone. Those of a script or function have their functions as variables, and a
+// module does not.
 @(private="file")
-block_names_add :: proc "contextless" (p: ^Parser, names: ^Name_Set, statements: ^Node, is_body := false) {
+block_names_add :: proc "contextless" (p: ^Parser, names: ^Name_Set, statements: ^Node, is_body := false, is_module := false) {
 	for n := statements; n != nil && !p.failed; n = n.next {
 		if n.kind == .Declare && n.token != .Var {
 			for d := n.a; d != nil; d = d.next {
 				target_names_add(p, names, d.a, is_body)
 			}
-		} else if (n.kind == .Class || n.kind == .Function && !is_body) && .Statement in n.flags {
+		} else if (n.kind == .Class || n.kind == .Function && (!is_body || is_module)) && .Statement in n.flags {
 			block_name_add(p, names, n.value, n.from, is_body)
 		}
 	}
@@ -823,7 +836,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		p.withs -= 1
 		return node
 	case .Import, .Export:
-		lexer_fail(p, "Modules are not supported")
+		lexer_fail(p, "Cannot use import and export statements outside a module, or inside of others")
 	case .Name, .Await, .Yield:
 		#partial switch what_follows(p) {
 		case .Function:
@@ -2239,7 +2252,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return group_parse(p)
 	case .Open_Bracket, .Open_Brace: literal_parse(p, node)
 	case .Import:
-		lexer_fail(p, "Modules are not supported")
+		lexer_fail(p, "import() and import.meta are not supported")
 	case: unexpected(p)
 	}
 	next(p)
@@ -2661,4 +2674,374 @@ template_parse :: proc "contextless" (p: ^Parser, tagged: bool) -> (first, value
 	p.no_in = no_in
 	next(p)
 	return parts.first, between.first
+}
+
+// -- Modules --
+
+/*
+An `import` or `export`, which is only one outside of all others. What it says goes to the lists of the parser, and what it declares is
+a statement as any other: `export default` followed by a value is a constant whose name no script can have.
+https://262.ecma-international.org/16.0/#sec-imports
+https://262.ecma-international.org/16.0/#sec-exports
+*/
+@(private="file")
+module_item_parse :: #force_no_inline proc "contextless" (p: ^Parser) -> ^Node {
+	node := import_parse(p) if p.token == .Import else export_parse(p)
+	if p.cover {
+		lexer_fail(p, COVER_WHY)
+	}
+	return node
+}
+
+// Which of the others `from "..."` means. The same text always means the same one.
+// https://262.ecma-international.org/16.0/#sec-static-semantics-modulerequests
+@(private="file")
+request_parse :: proc "contextless" (p: ^Parser) -> (index: uint) {
+	if p.token != .String {
+		unexpected(p)
+		return
+	}
+	if p.escaped {
+		octal_fail(p)
+	}
+	node := node_new(p, .Module_Request)
+	s := string_atom(p.vm, as_string(p.value))
+	if s == nil {
+		lexer_fail(p, "")
+		return
+	}
+	node.value = string_value(s)
+	next(p)
+	for r := p.requests.first; r != nil; r = r.next {
+		if r.value == node.value {
+			return
+		}
+		index += 1
+	}
+	if !burn(p.vm, int(index) >> 3) {
+		lexer_fail(p, "")
+	}
+	list_add(&p.requests, node)
+	return
+}
+
+@(private="file")
+from_parse :: proc "contextless" (p: ^Parser) -> uint {
+	if !name_is(p, .From) {
+		unexpected(p)
+	}
+	next(p)
+	return request_parse(p)
+}
+
+// What is imported or exported is called by any name, also a reserved one, or by a string.
+// https://262.ecma-international.org/16.0/#prod-ModuleExportName
+@(private="file")
+module_name_parse :: proc "contextless" (p: ^Parser) -> (name: Value) {
+	#partial switch p.token {
+	case .String:
+		if p.escaped {
+			octal_fail(p)
+		}
+		if s := as_string(p.value); .Wide in s.flags {
+			for i := 0; i < int(s.length); i += 1 {
+				c := unit_at(s, i)
+				if c & 0xFC00 == 0xD800 && i + 1 < int(s.length) && unit_at(s, i + 1) & 0xFC00 == 0xDC00 {
+					i += 1
+				} else if c & 0xF800 == 0xD800 {
+					lexer_fail(p, "Invalid module export name: contains unpaired surrogate character")
+					return
+				}
+			}
+		}
+	case .Name, .In, .Instance_Of, .Break ..= .Escaped:
+	case:
+		unexpected(p)
+		return
+	}
+	ok: bool
+	if name, ok = to_key(p.vm, p.value); !ok {
+		lexer_fail(p, "")
+	}
+	next(p)
+	return
+}
+
+// `name` is what it is called there.
+@(private="file")
+import_add :: proc "contextless" (p: ^Parser, first: ^^Node, name: Value) {
+	node := node_new(p, .Module_Import)
+	node.value = name
+	if !is_name(p) {
+		unexpected(p)
+	}
+	node.a = binding_parse(p)
+	list_add(&p.imports, node)
+	if first^ == nil {
+		first^ = node
+	}
+}
+
+@(private="file")
+import_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	#partial switch ahead_is(p).token {
+	case .Open_Paren, .Dot: return statement_parse(p)
+	}
+	node := node_new(p, .Empty)
+	next(p)
+	if p.token == .String {
+		request_parse(p)
+		semicolon(p)
+		return node
+	}
+	first: ^Node
+	has_more := true
+	if is_name(p) {
+		import_add(p, &first, p.vm.names[.Default])
+		has_more = take(p, .Comma)
+	}
+	if has_more && take(p, .Multiply) {
+		if !name_is(p, .As) {
+			unexpected(p)
+		}
+		next(p)
+		import_add(p, &first, HOLE)
+	} else if has_more {
+		expect(p, .Open_Brace)
+		for p.token != .Close_Brace && !p.failed {
+			ahead := ahead_is(p)
+			if ahead.token == .Name && !ahead.escaped && ahead.value == p.vm.names[.As] {
+				from := u32(p.start)
+				name := module_name_parse(p)
+				next(p)
+				import_add(p, &first, name)
+				p.imports.last.from = from
+			} else {
+				import_add(p, &first, p.value)
+			}
+			if p.token != .Close_Brace {
+				expect(p, .Comma)
+			}
+		}
+		expect(p, .Close_Brace)
+	}
+	request := from_parse(p)
+	for n := first; n != nil; n = n.next {
+		n.to = request
+	}
+	semicolon(p)
+	return node
+}
+
+// `from` is where an error is.
+@(private="file")
+export_add :: proc "contextless" (p: ^Parser, name, value: Value, from: u32) -> ^Node {
+	node := node_new(p, .Module_Export)
+	node.value, node.from = name, from
+	node.a = node_new(p, .Name)
+	node.a.value = value
+	list_add(&p.exports, node)
+	return node
+}
+
+// All names in what is declared
+@(private="file")
+export_target :: proc "contextless" (p: ^Parser, target: ^Node) {
+	#partial switch target.kind {
+	case .Name: export_add(p, target.value, target.value, target.from)
+	case .Default, .Rest: export_target(p, target.a)
+	case .Property: export_target(p, target.b)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil && !p.failed; item = item.next {
+			export_target(p, item)
+		}
+	}
+}
+
+@(private="file")
+export_parse :: proc "contextless" (p: ^Parser) -> (node: ^Node) {
+	next(p)
+	from := u32(p.start)
+	#partial switch p.token {
+	case .Multiply:
+		node = node_new(p, .Empty)
+		next(p)
+		each := export_add(p, HOLE, HOLE, from)
+		if name_is(p, .As) {
+			next(p)
+			each.from = u32(p.start)
+			each.value = module_name_parse(p)
+		}
+		each.to = 1 + from_parse(p)
+		semicolon(p)
+	case .Open_Brace:
+		node = node_new(p, .Empty)
+		next(p)
+		first, wrong: ^Node // names that cannot be those of a variable
+		for p.token != .Close_Brace && !p.failed {
+			at := u32(p.start)
+			is_right := p.token != .String && is_name(p)
+			name := module_name_parse(p)
+			value := name
+			if name_is(p, .As) {
+				next(p)
+				name = module_name_parse(p)
+			}
+			each := export_add(p, name, value, at)
+			first = each if first == nil else first
+			wrong = each if wrong == nil && !is_right else wrong
+			if p.token != .Close_Brace {
+				expect(p, .Comma)
+			}
+		}
+		expect(p, .Close_Brace)
+		if name_is(p, .From) {
+			request := 1 + from_parse(p)
+			for n := first; n != nil; n = n.next {
+				n.to = request
+			}
+		} else if wrong != nil && !p.failed {
+			lexer_fail(p, "Only variables can be exported without 'from'")
+			p.why_at = int(wrong.from)
+		}
+		semicolon(p)
+	case .Default:
+		next(p)
+		name := p.vm.names[.Default_Export]
+		is_async := p.token == .Name && what_follows(p) == .Function
+		#partial switch p.token {
+		case .Function, .Name:
+			if p.token == .Function || is_async {
+				at := u32(p.start)
+				if is_async {
+					next(p)
+				}
+				node = function_parse(p, true, {.Async} if is_async else {}, at)
+			}
+		case .Class:
+			node = class_parse(p)
+			node.flags += {.Statement}
+		}
+		if node != nil {
+			if node.value == UNDEFINED {
+				node.value = name
+			}
+			name = node.value
+		} else {
+			node = node_new(p, .Declare)
+			node.token = .Const
+			node.a = node_new(p, .Declarator)
+			node.a.a = node_new(p, .Name)
+			node.a.a.value = name
+			node.a.b = assign_parse(p)
+			semicolon(p)
+		}
+		export_add(p, p.vm.names[.Default], name, from)
+	case .Var, .Const, .Let, .Function, .Class, .Name:
+		if p.token == .Name && what_follows(p) != .Function {
+			unexpected(p)
+		}
+		node = statement_parse(p)
+		if node.kind == .Declare {
+			for d := node.a; d != nil && !p.failed; d = d.next {
+				export_target(p, d.a)
+			}
+		} else {
+			export_add(p, node.value, node.value, node.from)
+		}
+	case:
+		unexpected(p)
+		node = node_new(p, .Empty)
+	}
+	return
+}
+
+/*
+Checks what the lists say together, and puts it into the Module. What it imports is outside of its function, like what is around the
+text of an `eval`.
+https://262.ecma-international.org/16.0/#sec-module-semantics-static-semantics-early-errors
+https://262.ecma-international.org/16.0/#sec-parsemodule
+*/
+@(private="file")
+module_finish :: #force_no_inline proc "contextless" (p: ^Parser, program: ^Node) {
+	length :: proc "contextless" (list: List) -> (count: int) {
+		for n := list.first; n != nil; n = n.next {
+			count += 1
+		}
+		return
+	}
+	vm, m := p.vm, p.module
+	m.has_await = p.stops > 0
+	requests, imports, exports := length(p.requests), length(p.imports), length(p.exports)
+	m.requests, m.imports, m.exports = raw_new(vm, Requested, requests), raw_new(vm, Imported, imports), raw_new(vm, Exported, exports)
+	m.stars = raw_new(vm, u32, exports)
+	names := raw_new(vm, Local, imports)
+	if m.requests == nil || m.imports == nil || m.exports == nil || m.stars == nil || names == nil || !burn(vm, requests + imports + exports) {
+		lexer_fail(p, "")
+		return
+	}
+	p.names = names[:imports]
+	for n := p.requests.first; n != nil; n = n.next {
+		m.requests[m.request_count] = {specifier = n.value, at = n.from}
+		m.request_count += 1
+	}
+
+	lexical, vars: Name_Set
+	imported: Name_Map
+	for n := p.imports.first; n != nil && !p.failed; n = n.next {
+		block_name_add(p, &lexical, n.a.value, n.a.from, true)
+		at := name_add(vm, &imported, n.a.value)
+		if at == nil {
+			lexer_fail(p, "")
+			break
+		}
+		at^ = int(m.import_count)
+		names[m.import_count] = {name = n.a.value, slot = i32(m.import_count), kind = .Const}
+		m.imports[m.import_count] = {n.value, u32(n.to), n.from}
+		m.import_count += 1
+	}
+	block_names_add(p, &lexical, program.b, true, true)
+	for name := program.c; name != nil && !p.failed; name = name.next {
+		if _, has := set_has(vm, &vars, name.value); !has && !set_add(vm, &vars, name.value) {
+			lexer_fail(p, "")
+		}
+	}
+	for n := p.exports.first; n != nil && !p.failed; n = n.next {
+		if n.value == HOLE {
+			m.stars[m.star_count] = u32(n.to) - 1
+			m.star_count += 1
+			continue
+		}
+		at := name_add(vm, &m.index, n.value)
+		if at == nil {
+			lexer_fail(p, "")
+			break
+		}
+		if at^ >= 0 {
+			lexer_fail(p, "Duplicate export of '", n.value)
+			p.why_at = int(n.from)
+			break
+		}
+		at^ = int(m.export_count)
+		each := Exported{name = n.value, from = n.a.value, request = u32(n.to) - 1 if n.to != 0 else OWN}
+		each.at = n.from
+		if n.to == 0 {
+			_, is_lexical := set_has(vm, &lexical, n.a.value)
+			_, is_var := set_has(vm, &vars, n.a.value)
+			if !is_lexical && !is_var {
+				lexer_fail(p, "Export is not defined in module: '", n.a.value)
+				p.why_at = int(n.from)
+			} else if from := name_at(vm, &imported, n.a.value); from != nil { // It goes on from there.
+				each.from, each.request = m.imports[from^].name, m.imports[from^].request
+			}
+		}
+		m.exports[m.export_count] = each
+		m.export_count += 1
+	}
+	names_free(vm, &vars.more)
+	names_free(vm, &imported)
+	if m.export_count <= FEW_NAMES {
+		names_free(vm, &m.index)
+	}
+	vars_check(p, nil, &lexical)
 }

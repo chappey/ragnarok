@@ -20,6 +20,7 @@ Source :: struct {
 	name:         Value, // where it is from, as the host says: an address, or ""
 	line:         u32, // the number of its first line. For a function of the host that is not in the page, and so 0 or 2^32 - 1
 	length:       u32,
+	module:       ^Module, // that it is the text of, or nil
 }
 
 Place :: struct {

@@ -829,7 +829,7 @@ super_class :: proc "contextless" (vm: ^VM, frame: ^Frame) -> (class: Value, ok:
 	return object_value(f.proto) if f.proto != nil else NULL, true // The arguments come before it has to be a constructor.
 }
 
-@(private="file")
+@(private)
 hole_throw :: proc "contextless" (vm: ^VM, name: Value) -> bool {
 	if name == vm.names[.This] {
 		return throw_error(vm, .Reference_Error, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor")
@@ -1959,6 +1959,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					break failed
 
+				case .Export:
+					cell_tie(vm, frame.function.code.source.module.cells[insts[pc]], &slots[operand])
+					pc += 1
 				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish, .Await, .Await_Inner,
 				     .Iter_Open_Async, .Iter_Call, .Iter_Result, .Iter_Close_Async, .Iter_Closed:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc

@@ -153,6 +153,13 @@ coroutine_step :: proc "contextless" (vm: ^VM, frame: ^Frame, op: Op, operand, f
 	top := &vm.stack[vm.top - 1]
 	#partial switch op {
 	case .Start_Generator:
+		if .Program in frame.function.code.traits { // a module
+			c := coroutine_new(vm, frame, .Coroutine, nil)
+			(c != nil) or_return
+			coroutine_stop(vm, c, frame, pc, .Start)
+			vm.stack[vm.top - 1] = object_value(c)
+			break
+		}
 		is_async := .Async in frame.function.code.traits
 		proto := proto_for(vm, object_value(frame.function), .Async_Generator if is_async else .Generator) or_return
 		c := coroutine_new(vm, frame, .Async_Generator if is_async else .Generator, proto)

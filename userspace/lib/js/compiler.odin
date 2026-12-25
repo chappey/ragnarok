@@ -112,6 +112,7 @@ Op :: enum u8 {
 	Iter_Close_Async, // slot, and a word: where to go if there is nothing to call. -> what `return` of the iterator gives
 	Iter_Closed, // object ->
 	Await, // value -> value. A Throw is behind it, for the case that it has to throw that
+	Export, // slot, and a word: which of the cells of the module is this variable
 }
 
 // What an Op does to the number of operands. Those with 100 differ, and say it themselves.
@@ -140,7 +141,7 @@ EFFECT := [Op]i8 {
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
 	.For_In_Open = -1, .For_In_Next = 1, .Throw_Place = 0, .Throw = -1, .Rethrow = -1,
-	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0,
+	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0, .Export = 0,
 	.Await_Inner = 0, .Iter_Open_Async = -1, .Iter_Call = 1, .Iter_Result = 0, .Iter_Close_Async = 1, .Iter_Closed = -1,
 }
 
@@ -284,6 +285,7 @@ Unit :: struct {
 	result:     int, // slot of the value of a script
 	is_global:  bool, // what is declared now is outside of all functions and blocks
 	is_eval:    bool, // but not what `let`, `const` and `class` declare
+	has_result: bool, // the last expression gives one
 	scans:      bool, // for mistakes and names only: nothing is made
 	vars:       i32, // which `with` has the variables that an `eval` in it declares. 0: they are global
 	in_params:  bool, // its parameters are compiled now
@@ -785,9 +787,12 @@ declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_s
 			declare(u, s, n.value, .Var).is_in = .Block_Once if once else .Block
 		}
 	}
+	if is_body && .Program in u.node.traits && u.c.p.goal == .Module {
+		exports_emit(u)
+	}
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Function && .Statement in n.flags {
-			function_emit(u, n, n.value)
+			function_emit(u, n, shown_name(u, n.value))
 			if u.is_global && u.is_eval {
 				eval_var_emit(u, n.value, true)
 			} else if u.is_global {
@@ -1383,6 +1388,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 	p := Parser{vm = vm, source = source_text(code.source)[:code.to], is_known = true}
 	c := Compiler{vm = vm, p = &p, source = code.source}
 	p.compiler = &c
+	p.is_module = code.source.module != nil
 	p.at, p.begun, p.withs, p.strict, p.state = int(lazy.at), true, int(lazy.withs), .Strict in code.traits, lazy.around & {.In_Function, .In_Method, .In_Field}
 	outside := Node{kind = .Function}
 	p.function = &outside
@@ -1431,7 +1437,12 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 
 @(private="file")
 program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
+	if u.c.p.goal == .Module {
+		module_body(u)
+		return
+	}
 	u.is_eval = u.c.p.goal == .Eval
+	u.has_result = true
 	u.is_global = !u.is_eval || .Strict not_in code.traits
 	if u.is_eval {
 		u.vars = i32(u.c.p.vars)
@@ -1464,6 +1475,68 @@ program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	statements(u, u.node.b)
 	emit(u, .Get_Local, u.result)
 	emit(u, .Return)
+}
+
+/*
+A module is an async function without a name. It begins when it is linked, and stops as a generator does once its variables and functions
+are there. It goes on when it is run.
+https://262.ecma-international.org/16.0/#sec-source-text-module-record-initialize-environment steps 18 to 24
+https://262.ecma-international.org/16.0/#sec-source-text-module-record-execute-module
+*/
+@(private="file")
+module_body :: proc "contextless" (u: ^Unit) {
+	scope := scope_begin(u)
+	for name := u.node.c; name != nil; name = name.next {
+		declare(u, scope, name.value, .Var)
+	}
+	declare_block(u, scope, u.node.b, is_body = true)
+	emit(u, .Start_Generator)
+	statements(u, u.node.b)
+	emit(u, .Undefined)
+	emit(u, .Finish)
+}
+
+// The variables that a module exports get the cells that others may have already. From the first to the last, so that each is the
+// uppermost when it comes.
+@(private="file")
+exports_emit :: proc "contextless" (u: ^Unit) {
+	m := u.c.p.module
+	cells := raw_new(u.c.vm, i32, u.slot) // which one a slot has, or 0
+	if cells == nil || !burn(u.c.vm, u.slot >> 3) {
+		fail(u, "")
+		return
+	}
+	for &e in m.exports[:m.export_count] {
+		if e.request == OWN {
+			l := local_find(u, e.from, u.locals, u.c.locals.count)
+			if l == nil {
+				fail(u, "Internal error: an export is not there")
+				return
+			}
+			e.from, e.cell = UNDEFINED, u32(l.slot)
+			cells[l.slot] = 1
+		}
+	}
+	for &cell, slot in cells[:u.slot] {
+		if cell != 0 {
+			emit(u, .Export, slot)
+			word(u, int(m.cell_count))
+			cell = i32(m.cell_count)
+			m.cell_count += 1
+		}
+	}
+	for &e in m.exports[:m.export_count] {
+		if e.request == OWN {
+			e.cell = u32(cells[e.cell])
+		}
+	}
+	raw_free(u.c.vm, cells)
+}
+
+// What a function or class of a module is called that is only exported as `default`
+@(private="file")
+shown_name :: proc "contextless" (u: ^Unit, name: Value) -> Value {
+	return name if name != u.c.vm.names[.Default_Export] else u.c.vm.names[.Default]
 }
 
 // What a `var` of the text of a sloppy `eval` meets on its way out to the function or script that it belongs to
@@ -1919,7 +1992,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 	#partial switch n.kind {
 	case .Empty:
 	case .Expression:
-		if .Program not_in u.node.traits {
+		if !u.has_result {
 			discard(u, n.a)
 		} else {
 			expression(u, n.a)
@@ -1940,7 +2013,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 				emit(u, .Pop)
 				continue
 			} else {
-				expression(u, d.b, d.a.value if d.a.kind == .Name else UNDEFINED)
+				expression(u, d.b, shown_name(u, d.a.value) if d.a.kind == .Name else UNDEFINED)
 			}
 			if n.token != .Var {
 				pattern(u, d.a, true)
@@ -1955,7 +2028,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 			hoisted_emit(u, n.value)
 		}
 	case .Class:
-		class_emit(u, n, n.value)
+		class_emit(u, n, shown_name(u, n.value))
 		store(u, n.value, true, true)
 	case .Block:
 		block(u, n.a)
@@ -2078,7 +2151,7 @@ label_find :: proc "contextless" (u: ^Unit, name: Value) -> bool {
 // https://262.ecma-international.org/11.0/#sec-updateempty
 @(private="file")
 result_clear :: proc "contextless" (u: ^Unit) {
-	if .Program in u.node.traits {
+	if u.has_result {
 		emit(u, .Undefined)
 		emit(u, .Put_Local, u.result)
 	}
@@ -2293,7 +2366,7 @@ handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
 try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope := scope_begin(u)
 	c: Control
-	is_program := .Program in u.node.traits
+	is_program := u.has_result
 	if n.d != nil {
 		control_begin(u, &c, .Finally)
 		c.slot = slot_new(u, 3 if is_program else 2)

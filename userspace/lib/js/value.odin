@@ -181,6 +181,7 @@ Kind :: enum u8 {
 	Async_Generator,
 	Coroutine, // an async function that waits. No script ever has it
 	Host,
+	Module, // module.odin
 	Url,
 	Url_Params,
 	Buffer, // buffer.odin, with the next two

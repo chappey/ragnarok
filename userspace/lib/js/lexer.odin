@@ -69,6 +69,7 @@ Lexer :: struct {
 	token:   Token,
 	newline: bool, // there was one in front of the token
 	begun:   bool, // this is not the first token
+	is_module: bool,
 	escaped: bool, // the name was written with an escape, or the string with an old octal one
 	last:    bool, // the part of a template is its last
 	value:   Value, // of a Name the atom, of a Private_Name too, with the #, of a String or Template the text, of a Number the number
@@ -97,7 +98,7 @@ peek :: #force_inline proc "contextless" (l: ^Lexer, ahead := 0) -> u8 {
 }
 
 // White space, comments and ends of lines. Old pages hide their scripts from browsers without any: <!-- begins a comment,
-// and so does --> if nothing but space and comments is in front of it on its line.
+// and so does --> if nothing but space and comments is in front of it on its line. Modules came later and have neither.
 // https://262.ecma-international.org/11.0/#sec-white-space
 // https://262.ecma-international.org/11.0/#sec-line-terminators
 // https://262.ecma-international.org/11.0/#sec-comments
@@ -113,12 +114,12 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 			l.newline = true
 			l.at += 1
 		case '<':
-			if !text_ahead(l, "<!--") {
+			if l.is_module || !text_ahead(l, "<!--") {
 				return
 			}
 			line_skip(l)
 		case '-':
-			if !l.newline && l.begun || !text_ahead(l, "-->") {
+			if l.is_module || !l.newline && l.begun || !text_ahead(l, "-->") {
 				return
 			}
 			line_skip(l)

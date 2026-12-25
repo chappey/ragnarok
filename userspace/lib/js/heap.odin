@@ -320,6 +320,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		return
 	case .Source:
 		mark(vm, (^Source)(h).name)
+		mark_block(vm, (^Source)(h).module)
 		return
 	case .Big_Int: return
 	case .Values:
@@ -412,6 +413,39 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 	case .Host:
 		if class := (^Host)(h).class; class != nil && class.trace != nil {
 			class.trace(vm, (^Host)(h))
+		}
+	case .Module:
+		m := (^Module)(h)
+		mark_block(vm, m.source)
+		mark_block(vm, m.function)
+		mark_block(vm, m.body)
+		mark_block(vm, m.itself)
+		mark_block(vm, m.promise)
+		mark_block(vm, m.root)
+		mark_block(vm, m.later)
+		mark_block(vm, m.parents)
+		mark(vm, m.error)
+		mark_raw(m.requests)
+		for r in m.requests[:m.request_count] {
+			mark(vm, r.specifier)
+			mark_block(vm, r.module)
+		}
+		mark_raw(m.imports)
+		for i in m.imports[:m.import_count] {
+			mark(vm, i.name)
+		}
+		mark_raw(m.exports)
+		for e in m.exports[:m.export_count] {
+			mark(vm, e.name)
+			mark(vm, e.from)
+		}
+		mark_raw(m.stars)
+		mark_raw(m.index.entries)
+		if m.cells != nil {
+			mark_raw(m.cells)
+			for cell in m.cells[:m.cell_count] {
+				mark_block(vm, cell)
+			}
 		}
 	case .Url:
 		u := (^Url)(h)
@@ -576,6 +610,7 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark_block(vm, vm.rejections)
 	mark_block(vm, vm.waiters)
 	mark_block(vm, vm.retained)
+	mark_block(vm, vm.modules)
 	mark_block(vm, vm.classes)
 	mark_raw(vm.atoms)
 	for r := vm.registries; r != nil; r = r.later {

@@ -199,6 +199,7 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 				return
 			}
 		}
+	case .Module: return module_find(vm, o, key)
 	case .View:
 		if index, is_number := view_key(vm, key); is_number {
 			value, has := view_load(vm, (^View)(o), index)
@@ -483,6 +484,9 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 				return done, true
 			}
 		}
+		if from.kind == .Module { // even if there is no such name in it, and it is only above the object
+			return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
+		}
 		if o == from && o.kind == .Host {
 			taken := host_put(vm, o, key, value) or_return
 			if taken {
@@ -538,7 +542,7 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 	if o == nil {
 		return refuse(vm, strict, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
 	}
-	is_proxy := .Proxy in o.flags
+	is_proxy := .Proxy in o.flags || o.kind == .Module
 	if o != from {
 		found, has = find_own(vm, o, key)
 		(vm.error == .None) or_return
@@ -596,13 +600,13 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 
 /*
 What the objects from there up have under a key. At the end of the search are typed arrays, for keys that are numbers: what
-they do not have is not there, and is not put anywhere either. A Proxy ends it too: it is `behind`, and has to be asked for
-what the caller wants to do.
+they do not have is not there, and is not put anywhere either. A Proxy ends it too, and a module, which nothing can be put into:
+it is `behind`, and has to be asked for what the caller wants to do.
 */
 @(private)
 find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has, is_end: bool, behind: ^Object) {
 	for o := from; o != nil; o = o.proto {
-		if .Proxy in o.flags {
+		if .Proxy in o.flags || o.kind == .Module {
 			return {}, false, false, o
 		}
 		if found, has = find_own(vm, o, key); has || vm.error != .None {
@@ -687,6 +691,9 @@ define_own :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags:
 	is_index &&= is_list
 	if has {
 		same := value == found.value && flags == found.flags
+		if o.kind == .Module && .Accessor not_in flags {
+			same = same_value(vm, value, found.value) && flags == found.flags
+		}
 		only_value := .Writable in found.flags && .Accessor not_in flags && flags - {.Writable} == found.flags - {.Writable}
 		if .Configurable not_in found.flags && !same && !only_value {
 			return refuse(vm, strict, "Cannot redefine property: %s", key_text(key, buffer[:]))
@@ -776,8 +783,11 @@ delete_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value, strict: bo
 	if deleted {
 		return true, true
 	}
-	found, has := find_own(vm, o, key)
-	if vm.error != .None {
+	found: Found
+	has: bool
+	if o.kind == .Module { // not what is in it, which may be nothing yet
+		has = table_find(&o.table, key) != nil
+	} else if found, has = find_own(vm, o, key); vm.error != .None {
 		return
 	}
 	if !has {
@@ -805,6 +815,9 @@ has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 			if !ok || is_done {
 				return has
 			}
+		}
+		if o.kind == .Module {
+			return table_find(&o.table, key) != nil // It has nothing above.
 		}
 		if _, has := find_own(vm, o, key); has || vm.error != .None {
 			return has
@@ -837,6 +850,9 @@ Own :: enum u8 {
 own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false) -> (list: ^Array, ok: bool) {
 	if .Proxy in o.flags {
 		return proxy_keys(vm, o, what, as_keys)
+	}
+	if o.kind == .Module {
+		return module_keys(vm, o, what, as_keys)
 	}
 	is_all := what == .All_Strings || what == .All
 	list = array_new(vm)
