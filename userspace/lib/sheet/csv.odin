@@ -22,6 +22,8 @@ Read_Error :: enum u8 {
 	Not_Sheet, // it does not begin as file.odin wants it
 	Bad_Line, // nobody knows what it means
 	Formats, // they go over the same cells again and again
+	Name, // of a sheet, and `fault` says what is wrong with it
+	Tabs, // more than TABS_MOST
 }
 
 // How a file was written, and how it is written again
@@ -247,8 +249,9 @@ output_flush :: proc "contextless" (o: ^Output) -> bool {
 	return !o.failed
 }
 
-// What a CSV cannot keep, but for how wide columns are
+// What a CSV cannot keep, but for how wide columns are. It has only the open sheet.
 Loss :: struct {
+	sheets:   int, // others with something in them
 	formulas: int,
 	formats:  bool,
 	chart:    bool,
@@ -257,7 +260,10 @@ Loss :: struct {
 csv_loss :: proc "contextless" (s: ^Sheet) -> (loss: Loss) {
 	loss.formulas = s.formulas
 	for &c in s.cells.items[:s.cells.count] {
-		loss.formats |= c.row >= 0 && c.format != {}
+		loss.formats |= c.row >= 0 && c.tab == s.tab.index && c.format != {}
+	}
+	for index in s.list.order[:s.list.count] {
+		loss.sheets += 1 if index != s.tab.index && s.tabs[index].filled > 0 else 0
 	}
 	loss.chart = s.chart != .None
 	return
@@ -310,7 +316,7 @@ csv_write :: proc "contextless" (s: ^Sheet, how: Csv, o: ^Output) -> bool {
 csv_size :: proc "contextless" (s: ^Sheet) -> (bytes: int) {
 	bytes = s.row_end * s.column_end
 	for &c in s.cells.items[:s.cells.count] {
-		bytes += int(c.result.count if c.is_formula else c.source.count) if c.row >= 0 else 0
+		bytes += int(c.result.count if c.is_formula else c.source.count) if c.row >= 0 && c.tab == s.tab.index else 0
 	}
 	return
 }
@@ -361,7 +367,7 @@ range_write :: proc "contextless" (s: ^Sheet, range: calc.Range, separator: u8, 
 	}
 }
 
-read_error_text :: proc "contextless" (error: Read_Error, refusal: Refusal) -> string {
+read_error_text :: proc "contextless" (error: Read_Error, refusal: Refusal, fault := Name_Fault.None) -> string {
 	switch error {
 	case .None:       return ""
 	case .Not_Text:   return "This is not a text in UTF-8"
@@ -373,6 +379,8 @@ read_error_text :: proc "contextless" (error: Read_Error, refusal: Refusal) -> s
 	case .Not_Sheet:  return "This is not a sheet, or one of a later version"
 	case .Bad_Line:   return "This line means nothing in a sheet"
 	case .Formats:    return "The formats of this sheet are for too many cells"
+	case .Name:       return name_fault_text(fault)
+	case .Tabs:       return refusal_text(.Tabs)
 	}
 	return ""
 }

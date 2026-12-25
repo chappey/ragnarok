@@ -108,7 +108,7 @@ pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64) {
 		}
 	}
 	for &c in s.cells.items[:s.cells.count] {
-		if c.row >= 0 && c.source.count > 0 {
+		if c.row >= 0 && c.tab == s.tab.index && c.source.count > 0 {
 			word, bit := page_bit(plan, int(part_of[c.column]), max(int(c.row - plan.held.row), 0) / plan.each)
 			plan.cells += 0 if word^ & bit != 0 else 1
 			word^ |= bit

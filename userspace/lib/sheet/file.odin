@@ -19,24 +19,70 @@ of them can be compared line by line:
 	B2 =B1*1.05
 
 Behind the name of a cell comes what was typed into it, with \n for a line break, \r, and \\ for a \.
+
+One with several sheets, or a name for its only one, begins with another number, so that a program that knows of none does not
+read it, and could not save it without them. `show` has the one that was open; all lines from `tab` on are of that sheet:
+
+	sheet 2
+	decimal comma
+	show Costs
+	tab Rooms
+	A1 Rent
+	tab Costs
+	B2 =SUM(Rooms!B1:B9)
 */
 
-FILE_HEAD :: "sheet 1"
+FILE_HEAD   :: "sheet 1"
+FILE_HEAD_2 :: "sheet 2"
 
 FORMATTED_MOST :: 4 * CELLS_MOST // our choice: cells that all lines with formats have together
 
-is_sheet :: proc "contextless" (data: []u8) -> bool {
+// Which of both a file is, or 0. A higher number, of a later version, is below 0.
+file_version :: proc "contextless" (data: []u8) -> int {
+	WORD :: "sheet "
 	head := len(FILE_HEAD)
-	return len(data) >= head && string(data[:head]) == FILE_HEAD && (len(data) == head || data[head] == '\n' || data[head] == '\r')
+	if len(data) < head || string(data[:len(WORD)]) != WORD || len(data) > head && data[head] != '\n' && data[head] != '\r' {
+		return 0
+	}
+	switch data[head - 1] {
+	case '1', '2':     return int(data[head - 1] - '0')
+	case '3' ..= '9': return -1
+	}
+	return 0
+}
+
+is_sheet :: proc "contextless" (data: []u8) -> bool {
+	return file_version(data) != 0
 }
 
 file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
-	line: [128]u8
-	names: [2][calc.REFERENCE_BYTES]u8
-	output_put(o, FILE_HEAD + "\n")
+	output_put(o, FILE_HEAD + "\n" if is_only(s) else FILE_HEAD_2 + "\n")
 	if s.comma {
 		output_put(o, "decimal comma\n")
 	}
+	if is_only(s) {
+		tab_write(s, o)
+		return output_flush(o)
+	}
+	output_put(o, "show ")
+	output_put(o, tab_name(s.tab))
+	output_put(o, "\n")
+	open := s.tab
+	defer s.tab = open
+	for index in s.list.order[:s.list.count] {
+		s.tab = &s.tabs[index]
+		output_put(o, "tab ")
+		output_put(o, tab_name(s.tab))
+		output_put(o, "\n")
+		tab_write(s, o)
+	}
+	return output_flush(o)
+}
+
+@(private="file")
+tab_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
+	line: [128]u8
+	names: [2][calc.REFERENCE_BYTES]u8
 	if s.frozen != {} {
 		output_put(o, fmt.bprintf(line[:], "freeze %i %i\n", s.frozen.column, s.frozen.row))
 	}
@@ -69,7 +115,6 @@ file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
 		output_put(o, text[first:])
 		output_put(o, "\n")
 	}
-	return output_flush(o)
 }
 
 // Column by column, and cells below each other with the same format together
@@ -107,9 +152,18 @@ format_write :: proc "contextless" (o: ^Output, range: calc.Range, format: Forma
 	}
 }
 
+@(private="file")
+Reader :: struct {
+	version:   int,
+	formatted: int, // cells that got a format
+	is_begun:  bool, // there was a `tab`
+	show:      string,
+}
+
 file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, line: int) {
 	clear(s)
-	if !is_sheet(data) {
+	f := Reader{version = file_version(data)}
+	if f.version <= 0 {
 		return .Not_Sheet, 1
 	}
 	defer if error != .None {
@@ -117,7 +171,6 @@ file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, l
 	}
 	graph_stale(s) // it is made once all are there
 	text := string(data)
-	formatted := 0
 	for at := 0; at < len(text); {
 		first := at
 		for at < len(text) && text[at] != '\n' {
@@ -135,9 +188,18 @@ file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, l
 		if line == 1 || end == first {
 			continue
 		}
-		line_error := line_read(s, text[first:end], &formatted)
+		line_error := line_read(s, text[first:end], &f)
 		if line_error != .None {
 			return line_error, line
+		}
+	}
+	if f.version == 2 {
+		if !f.is_begun {
+			return .Bad_Line, line
+		}
+		// One that is not there is no reason to refuse all others
+		if s.tab = tab_find(s, f.show); s.tab == nil {
+			s.tab = tab_at(s, 0)
 		}
 	}
 	if !graph_make(s) {
@@ -160,11 +222,44 @@ word_next :: proc "contextless" (rest: ^string) -> string {
 }
 
 @(private="file")
-line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Read_Error {
+line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Error {
 	rest := line
 	first := word_next(&rest)
 	if first == "" {
 		return .Bad_Line
+	}
+	if f.version == 2 {
+		switch first {
+		case "tab":
+			if s.fault = name_check(s, rest, s.tab if !f.is_begun else nil); s.fault != .None {
+				return .Name
+			}
+			if f.is_begun {
+				if s.list.count == TABS_MOST {
+					return .Tabs
+				}
+				s.tab = &s.tabs[s.list.count]
+				s.list.order[s.list.count] = s.tab.index
+				s.list.count += 1
+			}
+			f.is_begun = true
+			s.name_count = copy(s.name_bytes[:], rest)
+			return .None
+		case "show":
+			if f.is_begun || f.show != "" {
+				return .Bad_Line
+			}
+			f.show = rest
+			return .None
+		case "decimal":
+			if f.is_begun {
+				return .Bad_Line
+			}
+		case:
+			if !f.is_begun {
+				return .Bad_Line
+			}
+		}
 	}
 	if first[0] >= 'A' && first[0] <= 'Z' {
 		r, ok := calc.reference_read(first)
@@ -253,7 +348,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Re
 		}
 		range := calc.range_make(r.first, r.last)
 		columns, rows := calc.range_size(range)
-		if formatted^ += columns * rows; formatted^ > FORMATTED_MOST {
+		if f.formatted += columns * rows; f.formatted > FORMATTED_MOST {
 			return .Formats
 		}
 		for row in range.first.row ..= range.last.row {

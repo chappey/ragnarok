@@ -217,7 +217,7 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	if read != .None {
 		ui.phrase_add(&said, "Line ")
 		ui.phrase_number(&said, u64(line))
-		ui.phrase_add(&said, ": ", sheet.read_error_text(read, g_sheet.refusal))
+		ui.phrase_add(&said, ": ", sheet.read_error_text(read, g_sheet.refusal, g_sheet.fault))
 		return ui.phrase_text(&said)
 	}
 	g_files, g_single, g_name = files, is_single, copied

@@ -386,7 +386,7 @@ error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: calc.Erro
 			reason.count = len(sheet.circle_text(&g_sheet, g_cursor, reason.circle[:]))
 		}
 		if reason.count == 0 {
-			reason.from = sheet.error_origin(&g_sheet, g_cursor)
+			reason.from, _ = sheet.error_origin(&g_sheet, g_cursor)
 		}
 	}
 	r := r

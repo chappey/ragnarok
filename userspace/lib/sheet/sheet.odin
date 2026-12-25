@@ -4,8 +4,9 @@ package lib_sheet
 import "lib:calc"
 
 /*
-A sheet of cells with texts, numbers, dates and formulas. Nothing here makes a system call: memory comes from whoever has
-the sheet, and files are bytes.
+Sheets of cells with texts, numbers, dates and formulas. Nothing here makes a system call: memory comes from whoever has
+them, and files are bytes. A Sheet can have several, of which tabs.odin has the names and the order; one is open, and all that
+says nothing else is about that one.
 
 Only cells with something in them take room. A table finds each by its place, and graph.odin knows which formulas read
 it. All changes go through change.odin, which can take them back, also halfway if there is no room for the rest of one.
@@ -45,6 +46,7 @@ Refusal :: enum u8 {
 	Outside, // it would leave the sheet
 	History, // too much to be taken back
 	Waiting, // it needs results that are still to come
+	Tabs, // more than TABS_MOST
 }
 
 Text :: struct {
@@ -53,6 +55,7 @@ Text :: struct {
 
 Record :: struct {
 	using at:      calc.Cell, // with a row below 0 if the record is free
+	tab:           u8, // the index of its sheet
 	number:        f64,
 	source:        Text, // as it was typed
 	result:        Text, // if that is a text
@@ -89,20 +92,16 @@ Sheet :: struct {
 	free_count:     int,
 	table:          Room(u32), // the places of cells. Its length is a power of two
 	texts:          Room(u8),
-	rows:           Room(u16), // how many cells of each are not blank
-	columns:        [calc.COLUMNS_MOST]u32, // the same
-	row_end:        int, // no row from here on has any
-	column_end:     int,
-	filled:         int, // all of those
-	formulas:       int,
-	widths:         [calc.COLUMNS_MOST]u8, // 0: WIDTH
-	using settings: Settings,
+	tabs:           [TABS_MOST]Tab,
+	list:           Tab_List, // those that are there
+	using tab:      ^Tab, // the open one. It points into `tabs`, so a Sheet stays where it is
 	comma:          bool, // decimals are behind a comma
 	now:            f64, // set by the one who has it
 	revision:       u64, // grows with whatever changes
 	graph:          Graph,
 	using history:  History,
 	refusal:        Refusal, // why the last change was not made
+	fault:          Name_Fault, // what was wrong with the name of a sheet in a file
 	scratch:        Block, // for what moves within the sheet
 	sorting:        [2]Room(u32), // cells in the order of a file
 	work_at_once:   int, // cells that may be read for a change before others compute the rest with compute_go
@@ -111,7 +110,11 @@ Sheet :: struct {
 
 make_empty :: proc "contextless" (s: ^Sheet, memory: Memory) -> bool {
 	s.memory, s.work_at_once = memory, WORK_AT_ONCE
-	return room_make(s, &s.table, 1024, 1024) && room_make(s, &s.rows, calc.ROWS_MOST, calc.ROWS_MOST)
+	for &t, i in s.tabs {
+		t.index = u8(i)
+	}
+	tabs_clear(s)
+	return room_make(s, &s.table, 1024, 1024)
 }
 
 // After a file that could not be read
@@ -128,11 +131,7 @@ clear :: proc "contextless" (s: ^Sheet) {
 	for &slot in s.table.items {
 		slot = 0
 	}
-	for &count in s.rows.items[:s.row_end] {
-		count = 0
-	}
-	s.columns, s.widths, s.settings = {}, {}, {}
-	s.row_end, s.column_end, s.filled, s.formulas = 0, 0, 0, 0
+	tabs_clear(s)
 	s.comma = false
 	graph_clear(s)
 	history_clear(s)
@@ -259,14 +258,16 @@ texts_room :: proc "contextless" (s: ^Sheet, extra: int, text := "") -> bool {
 // -- Finding cells --
 
 @(private="file")
-slot_of :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> int {
-	key := u64(u32(at.row)) << 10 | u64(u32(at.column))
+slot_of :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: u8) -> int {
+	key := u64(tab) << 28 | u64(u32(at.row)) << 10 | u64(u32(at.column))
 	return int(key * 0x9E37_79B9_7F4A_7C15 >> 32) & (len(s.table.items) - 1) // the golden ratio spreads what is close
 }
 
-cell_find :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> ^Record {
-	for slot := slot_of(s, at); s.table.items[slot] != 0; slot = (slot + 1) & (len(s.table.items) - 1) {
-		if c := &s.cells.items[s.table.items[slot] - 1]; c.at == at {
+// On the open sheet if there is no other `tab`, as everywhere
+cell_find :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: ^Tab = nil) -> ^Record {
+	index := tab.index if tab != nil else s.tab.index
+	for slot := slot_of(s, at, index); s.table.items[slot] != 0; slot = (slot + 1) & (len(s.table.items) - 1) {
+		if c := &s.cells.items[s.table.items[slot] - 1]; c.at == at && c.tab == index {
 			return c
 		}
 	}
@@ -280,7 +281,7 @@ index_of :: proc "contextless" (s: ^Sheet, c: ^Record) -> int {
 
 @(private="file")
 table_add :: proc "contextless" (s: ^Sheet, index: int) {
-	slot := slot_of(s, s.cells.items[index].at)
+	slot := slot_of(s, s.cells.items[index].at, s.cells.items[index].tab)
 	for s.table.items[slot] != 0 {
 		slot = (slot + 1) & (len(s.table.items) - 1)
 	}
@@ -289,14 +290,15 @@ table_add :: proc "contextless" (s: ^Sheet, index: int) {
 
 // Fills the gap with one that comes later but belongs before it, and goes on with the gap that this leaves.
 @(private="file")
-table_remove :: proc "contextless" (s: ^Sheet, at: calc.Cell) {
+table_remove :: proc "contextless" (s: ^Sheet, index: int) {
 	mask := len(s.table.items) - 1
-	gap := slot_of(s, at)
-	for s.cells.items[s.table.items[gap] - 1].at != at {
+	gap := slot_of(s, s.cells.items[index].at, s.cells.items[index].tab)
+	for s.table.items[gap] != u32(index + 1) {
 		gap = (gap + 1) & mask
 	}
 	for slot := (gap + 1) & mask; s.table.items[slot] != 0; slot = (slot + 1) & mask {
-		wanted := slot_of(s, s.cells.items[s.table.items[slot] - 1].at)
+		c := &s.cells.items[s.table.items[slot] - 1]
+		wanted := slot_of(s, c.at, c.tab)
 		if (slot - wanted) & mask >= (slot - gap) & mask {
 			s.table.items[gap] = s.table.items[slot]
 			gap = slot
@@ -360,8 +362,8 @@ counts_change :: proc "contextless" (s: ^Sheet, at: calc.Cell, by: int) {
 	}
 }
 
-// Puts a text into a cell and finds out what it is. Does nothing if there is no room. Nobody else may change a cell: this
-// keeps the table, the counts and the graph right. Formulas are computed later.
+// Puts a text into a cell of the open sheet and finds out what it is. Does nothing if there is no room. Nobody else may change
+// a cell: this keeps the table, the counts and the graph right. Formulas are computed later.
 @(private)
 cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format: Format) -> bool {
 	if len(source) > CELL_TEXT_MOST {
@@ -377,16 +379,16 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 			counts_change(s, at, -1)
 		}
 		s.formulas -= 1 if c.is_formula else 0
-		edges_remove(s, index_of(s, c))
-		table_remove(s, at)
 		index := index_of(s, c)
+		edges_remove(s, index)
+		table_remove(s, index)
 		c^ = {at = {0, -1}, first_edge = s.free_first}
 		s.free_first = u32(index + 1)
 		s.free_count += 1
 		return true
 	}
 	is_same := c != nil && text_of(s, c.source) == source
-	if c == nil && !cells_room(s, 1) {
+	if c == nil && !cells_room(s, 1) || source != "" && !rows_room(s, s.tab, int(at.row) + 1) {
 		return false
 	}
 	if !is_same {
@@ -399,13 +401,13 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 			counts_change(s, at, -1)
 			s.formulas -= 1 if c.is_formula else 0
 			edges_remove(s, index_of(s, c))
-			c^ = {at = at, kind = .Blank}
+			c^ = {at = at, tab = s.tab.index, kind = .Blank}
 		}
 		c.format = format
 		return true
 	}
 	is_formula := len(source) > 1 && source[0] == '='
-	if is_formula && !s.graph.is_stale && !edges_room(s, source[1:]) {
+	if is_formula && !s.graph.is_stale && !edges_room(s, source[1:], s.tab) {
 		return false
 	}
 	put := text_put(s, source) or_return
@@ -416,7 +418,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 		was_filled = c.source.count > 0
 		s.formulas -= 1 if c.is_formula else 0
 		edges_remove(s, index_of(s, c))
-		c^ = {at = at}
+		c^ = {at = at, tab = s.tab.index}
 	}
 	if !was_filled {
 		counts_change(s, at, 1)
@@ -450,7 +452,7 @@ cell_new :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> ^Record {
 		s.cells.count += 1
 	}
 	c := &s.cells.items[index]
-	c^ = {at = at, kind = .Blank}
+	c^ = {at = at, tab = s.tab.index, kind = .Blank}
 	table_add(s, index)
 	return c
 }
@@ -472,11 +474,12 @@ source_of_text :: proc "contextless" (text: string, into: []u8) -> string {
 	return string(into[:1 + copy(into[1:], text)])
 }
 
-// Everything from a row or column on moves by so many. What would fall out must be blank.
+// Everything from a row or column of the open sheet on moves by so many. What would fall out must be blank, and there must be
+// room for the rows.
 @(private)
 cells_shift :: proc "contextless" (s: ^Sheet, axis: Axis, from, by: int) {
 	for &c in s.cells.items[:s.cells.count] {
-		if c.row < 0 {
+		if c.row < 0 || c.tab != s.tab.index {
 			continue
 		}
 		place := &c.column if axis == .Columns else &c.row
@@ -490,7 +493,7 @@ cells_shift :: proc "contextless" (s: ^Sheet, axis: Axis, from, by: int) {
 	}
 	s.columns, s.filled, s.row_end, s.column_end = {}, 0, 0, 0
 	for &c in s.cells.items[:s.cells.count] {
-		if c.row >= 0 && c.source.count > 0 {
+		if c.row >= 0 && c.tab == s.tab.index && c.source.count > 0 {
 			counts_change(s, c.at, 1)
 		}
 	}
@@ -532,26 +535,27 @@ cell_next :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk)
 }
 
 // The same, but it stops once it has looked at so many places, and can go on there later.
-cell_step :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk, left: ^int) -> (c: ^Record, stopped: bool) {
+cell_step :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk, left: ^int, tab: ^Tab = nil) -> (c: ^Record, stopped: bool) {
+	t := tab if tab != nil else s.tab
 	if !walk.started {
 		walk.at, walk.started = range.first, true
 	}
-	row_end, column_end := min(int(range.last.row) + 1, s.row_end), min(int(range.last.column) + 1, s.column_end)
+	row_end, column_end := min(int(range.last.row) + 1, t.row_end), min(int(range.last.column) + 1, t.column_end)
 	for int(walk.row) < row_end {
 		if left^ <= 0 {
 			return nil, true
 		}
 		left^ -= 1
-		if s.rows.items[walk.row] > 0 {
+		if t.rows.items[walk.row] > 0 {
 			for int(walk.column) < column_end {
 				if left^ <= 0 {
 					return nil, true
 				}
 				at := walk.at
 				walk.column += 1
-				if s.columns[at.column] > 0 {
+				if t.columns[at.column] > 0 {
 					left^ -= 1
-					if c = cell_find(s, at); c != nil && c.source.count > 0 {
+					if c = cell_find(s, at, t); c != nil && c.source.count > 0 {
 						return c, false
 					}
 				}
@@ -562,14 +566,15 @@ cell_step :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk,
 	return nil, false
 }
 
-// The places in the store of all cells, row by row or column by column. Going through all places between the first and the
-// last cell instead can be a hundred million of them for two cells. Valid until something changes, or the next call.
+// The places in the store of all cells of the open sheet, row by row or column by column. Going through all places between the
+// first and the last cell instead can be a hundred million of them for two cells. Valid until something changes, or the next
+// call.
 @(private)
 cells_sorted :: proc "contextless" (s: ^Sheet, by_column: bool) -> []u32 {
 	from, to := &s.sorting[0], &s.sorting[1]
 	from.count = 0
 	for i in 0 ..< s.cells.count {
-		if s.cells.items[i].row >= 0 {
+		if s.cells.items[i].row >= 0 && s.cells.items[i].tab == s.tab.index {
 			room_add(from, u32(i))
 		}
 	}
@@ -611,13 +616,14 @@ refusal_text :: proc "contextless" (why: Refusal) -> string {
 	switch why {
 	case .None:       return ""
 	case .Memory:     return "There is not enough memory for that"
-	case .Cells:      return "A sheet has at most 262,144 filled cells"
-	case .Texts:      return "The texts of a sheet are at most 24 MiB"
+	case .Cells:      return "All sheets together have at most 262,144 filled cells"
+	case .Texts:      return "The texts of all sheets are at most 24 MiB"
 	case .Long:       return "A cell has at most 32,767 characters"
 	case .References: return "The formulas would read too many ranges"
 	case .Outside:    return "That would leave the sheet, which ends at ZZ262144"
 	case .History:    return "That is too much for one change"
 	case .Waiting:    return "This needs results that are still being computed"
+	case .Tabs:       return "A file has at most 64 sheets"
 	}
 	return ""
 }

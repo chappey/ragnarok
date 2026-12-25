@@ -25,13 +25,16 @@ Entry_Kind :: enum u8 {
 	Delete,
 	Width,
 	Settings,
+	Name, // of a sheet
+	Tabs, // which there are, and in which order
 }
 
-// In front of the two texts of a cell, or of two Settings
+// In front of the two texts of a cell, or of two Settings, two names or two Tab_Lists
 @(private)
 Entry :: struct {
 	kind:           Entry_Kind,
 	axis:           Axis,
+	tab:            u8, // that it is about
 	format:         [2]Format, // before and after, as the next one
 	counts:         [2]u32, // bytes
 	at:             calc.Cell, // or the first line in both
@@ -44,6 +47,7 @@ Step_Mark :: struct {
 	first, end: u32, // in the list
 	last:       u32, // where the last entry is
 	range:      calc.Range, // what was selected, to go back there
+	tabs:       [2]u8, // which sheet was open before it, and after it
 }
 
 @(private)
@@ -89,7 +93,7 @@ step_begin :: proc "contextless" (s: ^Sheet, selected: calc.Range) {
 		s.saved = -1 if s.saved > s.done else s.saved
 	}
 	s.is_open, s.has_failed, s.has_entries, s.needs_all, s.held = true, false, false, false, 0
-	s.open = {first = u32(s.log.count), range = selected}
+	s.open = {first = u32(s.log.count), range = selected, tabs = s.tab.index}
 }
 
 // False if it was taken back, and `refusal` has the reason.
@@ -108,6 +112,7 @@ step_end :: proc "contextless" (s: ^Sheet) -> bool {
 			graph_stale(s) // made anew it needs no more memory than it had
 			step_apply(s, s.open, back = true)
 		}
+		s.tab = &s.tabs[s.open.tabs[0]]
 		s.log.count = int(s.open.first)
 		finish(s)
 		s.refusal = why
@@ -117,6 +122,7 @@ step_end :: proc "contextless" (s: ^Sheet) -> bool {
 	if !s.has_entries {
 		return true
 	}
+	s.open.tabs[1] = s.tab.index
 	s.open.end, s.open.last = u32(s.log.count), s.entry_last
 	if s.steps.count == STEPS_MOST || !room_make(s, &s.steps, 1, STEPS_MOST) {
 		steps_forget(s, max(s.steps.count / 4, min(s.steps.count, 1)))
@@ -139,7 +145,7 @@ step_join :: proc "contextless" (s: ^Sheet) {
 	}
 	first, last := &s.steps.items[s.done - 2], s.steps.items[s.done - 1]
 	(^Entry)(&s.log.items[last.first]).back = last.first - first.last
-	first.end, first.last = last.end, last.last
+	first.end, first.last, first.tabs[1] = last.end, last.last, last.tabs[1]
 	s.steps.count -= 1
 	s.done -= 1
 	s.saved = s.done if s.saved == s.done + 1 else -1 if s.saved == s.done else s.saved
@@ -187,6 +193,7 @@ steps_forget :: proc "contextless" (s: ^Sheet, count: int) {
 @(private="file")
 entry_add :: proc "contextless" (s: ^Sheet, entry: Entry, before, after: string) -> bool {
 	entry := entry
+	entry.tab = s.tab.index
 	size := (size_of(Entry) + len(before) + len(after) + 7) &~ 7
 	for s.log.count + size > HISTORY_MOST && s.steps.count > 0 {
 		steps_forget(s, max(s.steps.count / 4, 1))
@@ -207,6 +214,7 @@ entry_add :: proc "contextless" (s: ^Sheet, entry: Entry, before, after: string)
 	return true
 }
 
+// Which sheet is open afterwards is for the caller to say.
 @(private="file")
 step_apply :: proc "contextless" (s: ^Sheet, step: Step_Mark, back: bool) {
 	at := step.last if back else step.first
@@ -215,10 +223,20 @@ step_apply :: proc "contextless" (s: ^Sheet, step: Step_Mark, back: bool) {
 		bytes := string(s.log.items[int(at) + size_of(Entry):][:entry.counts[0] + entry.counts[1]])
 		way := 0 if back else 1
 		text := bytes[:entry.counts[0]] if back else bytes[entry.counts[0]:]
+		s.tab = &s.tabs[entry.tab]
 		switch entry.kind {
 		case .Cell:     cell_put(s, entry.at, text, entry.format[way])
 		case .Width:    s.widths[entry.at.column] = u8(entry.number[way])
 		case .Settings: s.settings = (^Settings)(raw_data(text))^
+		case .Name:
+			s.name_count = copy(s.name_bytes[:], text)
+			names_changed(s)
+		case .Tabs:
+			list := (^Tab_List)(raw_data(text))^
+			if list.count != s.list.count {
+				names_changed(s)
+			}
+			s.list = list
 		case .Insert, .Delete:
 			line, count := int(entry.at.column if entry.axis == .Columns else entry.at.row), int(entry.number[0])
 			if (entry.kind == .Insert) != back {
@@ -246,8 +264,8 @@ step_room :: proc "contextless" (s: ^Sheet, step: Step_Mark) -> bool {
 	return texts_room(s, int(step.end - step.first)) && cells_room(s, cells)
 }
 
-// Takes back the last step, or does it again. Tells what was selected then. False if there is none, or no memory, which
-// `refusal` tells then.
+// Takes back the last step, or does it again, and opens the sheet that was open then. Tells what was selected there before the
+// step. False if there is none, or no memory, which `refusal` tells then.
 undo :: proc "contextless" (s: ^Sheet) -> (range: calc.Range, ok: bool) {
 	s.refusal = .None
 	if s.done == 0 || !step_room(s, s.steps.items[s.done - 1]) {
@@ -256,6 +274,7 @@ undo :: proc "contextless" (s: ^Sheet) -> (range: calc.Range, ok: bool) {
 	s.done -= 1
 	step := s.steps.items[s.done]
 	step_apply(s, step, back = true)
+	s.tab = &s.tabs[step.tabs[0]]
 	finish(s)
 	return step.range, true
 }
@@ -268,6 +287,7 @@ redo :: proc "contextless" (s: ^Sheet) -> (range: calc.Range, ok: bool) {
 	step := s.steps.items[s.done]
 	s.done += 1
 	step_apply(s, step, back = false)
+	s.tab = &s.tabs[step.tabs[1]]
 	finish(s)
 	return step.range, true
 }
@@ -320,19 +340,49 @@ width_set :: proc "contextless" (s: ^Sheet, column, width: int) -> bool {
 	return true
 }
 
+@(private="file")
+as_text :: proc "contextless" (value: ^$T) -> string {
+	return string(([^]u8)(value)[:size_of(T)])
+}
+
 settings_set :: proc "contextless" (s: ^Sheet, settings: Settings) -> bool {
 	settings := settings
 	if s.has_failed || settings == s.settings {
 		return !s.has_failed
-	}
-	as_text :: proc "contextless" (settings: ^Settings) -> string {
-		return string(([^]u8)(settings)[:size_of(Settings)])
 	}
 	if !entry_add(s, {kind = .Settings}, as_text(&s.settings), as_text(&settings)) {
 		s.has_failed = true
 		return false
 	}
 	s.settings = settings
+	return true
+}
+
+@(private)
+name_set :: proc "contextless" (s: ^Sheet, t: ^Tab, name: string) -> bool {
+	open := s.tab
+	s.tab = t
+	defer s.tab = open
+	if s.has_failed || !entry_add(s, {kind = .Name}, tab_name(t), name) {
+		s.has_failed = true
+		return false
+	}
+	t.name_count = copy(t.name_bytes[:], name)
+	names_changed(s)
+	return true
+}
+
+@(private)
+list_set :: proc "contextless" (s: ^Sheet, list: Tab_List) -> bool {
+	list := list
+	if s.has_failed || !entry_add(s, {kind = .Tabs}, as_text(&s.list), as_text(&list)) {
+		s.has_failed = true
+		return false
+	}
+	if list.count != s.list.count {
+		names_changed(s)
+	}
+	s.list = list
 	return true
 }
 
@@ -380,7 +430,7 @@ cell_each :: proc "contextless" (s: ^Sheet, range: calc.Range, each: ^Each) -> (
 		for each.at < s.cells.count {
 			c = &s.cells.items[each.at]
 			each.at += 1
-			if c.row >= 0 && calc.range_has(range, c.at) {
+			if c.row >= 0 && c.tab == s.tab.index && calc.range_has(range, c.at) {
 				return c, true
 			}
 		}
@@ -410,6 +460,10 @@ lines_insert :: proc "contextless" (s: ^Sheet, axis: Axis, at, count: int) -> bo
 		s.has_failed = true
 		return refuse(s, .Outside)
 	}
+	if axis == .Rows && end > at && !rows_room(s, s.tab, end + count) {
+		s.has_failed = true
+		return false
+	}
 	range_clear(s, lines_range(axis, most - count, count), formats = true) or_return // of what is blank only the formats fall out
 	if axis == .Columns {
 		widths_clear(s, most - count, count) or_return
@@ -419,7 +473,7 @@ lines_insert :: proc "contextless" (s: ^Sheet, axis: Axis, at, count: int) -> bo
 		return false
 	}
 	cells_shift(s, axis, at, count)
-	return formulas_rewrite(s, {kind = .Insert, axis = axis, at = i32(at), count = i32(count)})
+	return formulas_rewrite(s, {kind = .Insert, tab = s.tab.index, axis = axis, at = i32(at), count = i32(count)})
 }
 
 lines_delete :: proc "contextless" (s: ^Sheet, axis: Axis, at, count: int) -> bool {
@@ -436,10 +490,10 @@ lines_delete :: proc "contextless" (s: ^Sheet, axis: Axis, at, count: int) -> bo
 		return false
 	}
 	cells_shift(s, axis, at + count, -count)
-	return formulas_rewrite(s, {kind = .Delete, axis = axis, at = i32(at), count = i32(count)})
+	return formulas_rewrite(s, {kind = .Delete, tab = s.tab.index, axis = axis, at = i32(at), count = i32(count)})
 }
 
-@(private="file")
+@(private)
 widths_clear :: proc "contextless" (s: ^Sheet, at, count: int) -> bool {
 	for column in at ..< at + count {
 		if s.widths[column] == 0 {
@@ -471,10 +525,12 @@ lines_range :: proc "contextless" (axis: Axis, at, count: int) -> calc.Range {
 @(private)
 Rule_Kind :: enum u8 {
 	Copy, // the formula was copied `by`, and what is not fixed goes with it
-	Insert, // of lines before `at`
-	Delete, // of lines from `at` on
-	Move, // of all cells of `range`, `by`
+	Insert, // of lines before `at` on `tab`
+	Delete, // of lines from `at` on, there
+	Move, // of all cells of `range`, `by`, from `tab` to `to_tab`
+	Carry, // the formula itself went with them to another sheet: what it read without a name has to have one
 	Row, // from the row `at` to another one, as the whole row was sorted: only what is in it goes with it
+	Rename, // `tab` was called `name`
 }
 
 @(private)
@@ -485,6 +541,9 @@ Rule :: struct {
 	count: i32,
 	range: calc.Range,
 	by:    calc.Cell,
+	tab:   u8,
+	to_tab: u8,
+	name:  string,
 }
 
 // A reference after such a change, and whether it is another one now
@@ -510,7 +569,8 @@ reference_move :: proc "contextless" (r: ^calc.Reference, rule: Rule) -> (change
 			r.first.row += rule.by.row
 			r.last.row += rule.by.row
 		}
-	case .Move:
+	case .Rename:
+	case .Move, .Carry:
 		whole := calc.range_make(r.first, r.last)
 		if calc.range_has(rule.range, whole.first) && calc.range_has(rule.range, whole.last) {
 			r.first = {r.first.column + rule.by.column, r.first.row + rule.by.row}
@@ -543,22 +603,60 @@ reference_move :: proc "contextless" (r: ^calc.Reference, rule: Rule) -> (change
 	return r^ != before
 }
 
-// The same formula with its references moved. The same text if none does, and false if it gets too long.
+// The same formula with its references moved. The same text if none does, and false if it gets too long. `own` is the sheet that
+// it is on now.
 @(private)
-formula_rewrite :: proc "contextless" (source: string, rule: Rule, into: []u8) -> (text: string, ok: bool) {
+formula_rewrite :: proc "contextless" (s: ^Sheet, source: string, own: ^Tab, rule: Rule, into: []u8) -> (text: string, ok: bool) {
 	at, done, count := 0, 0, 0
 	for {
 		r, start := calc.reference_next(source, &at) or_break
-		if r.prefix > 0 || !reference_move(&r, rule) {
+		prefix := source[start:][:r.prefix]
+		names: [PREFIX_BYTES]u8
+		is_other := false
+		switch rule.kind {
+		case .Copy: is_other = reference_move(&r, rule)
+		case .Row:
+			is_other = (prefix == "" || tab_of_prefix(s, prefix) == own) && reference_move(&r, rule)
+		case .Insert, .Delete:
+			on := own if prefix == "" else tab_of_prefix(s, prefix)
+			is_other = on != nil && on.index == rule.tab && reference_move(&r, rule)
+		case .Move:
+			on := own if prefix == "" else tab_of_prefix(s, prefix)
+			if on == nil || on.index != rule.tab || r.is_broken {
+				break
+			}
+			is_other = reference_move(&r, rule)
+			if range := calc.range_make(r.first, r.last); rule.to_tab != rule.tab && (is_other || rule.by == {} && calc.range_has(rule.range, range.first) && calc.range_has(rule.range, range.last)) {
+				is_other = true
+				prefix = calc.prefix_write(names[:], tab_name(&s.tabs[rule.to_tab])) if own.index != rule.to_tab else ""
+			}
+		case .Carry:
+			if prefix != "" || r.is_broken {
+				break
+			}
+			is_other = reference_move(&r, rule)
+			if range := calc.range_make(r.first, r.last); !is_other && !(rule.by == {} && calc.range_has(rule.range, range.first) && calc.range_has(rule.range, range.last)) {
+				is_other = true
+				prefix = calc.prefix_write(names[:], tab_name(&s.tabs[rule.tab]))
+			}
+		case .Rename:
+			name: [NAME_BYTES]u8
+			if prefix != "" && names_equal(prefix_name(prefix, &name), rule.name) {
+				is_other = true
+				prefix = calc.prefix_write(names[:], tab_name(&s.tabs[rule.tab]))
+			}
+		}
+		if !is_other {
 			continue
 		}
 		buffer: [calc.REFERENCE_BYTES]u8
-		name := calc.reference_write(&buffer, r)
-		if count + start - done + len(name) > len(into) {
+		cells := calc.reference_write(&buffer, r)
+		if count + start - done + len(prefix) + len(cells) > len(into) {
 			return "", false
 		}
 		count += copy(into[count:], source[done:start])
-		count += copy(into[count:], name)
+		count += copy(into[count:], prefix)
+		count += copy(into[count:], cells)
 		done = at
 	}
 	if done == 0 {
@@ -571,21 +669,26 @@ formula_rewrite :: proc "contextless" (source: string, rule: Rule, into: []u8) -
 	return string(into[:count]), true
 }
 
-@(private="file")
+@(private)
 formulas_rewrite :: proc "contextless" (s: ^Sheet, rule: Rule) -> bool {
+	open := s.tab
+	defer s.tab = open
 	for i in 0 ..< s.cells.count {
 		c := &s.cells.items[i]
 		if c.row < 0 || !c.is_formula {
 			continue
 		}
-		text, ok := formula_rewrite(text_of(s, c.source), rule, s.made[:calc.FORMULA_MOST])
+		s.tab = &s.tabs[c.tab]
+		text, ok := formula_rewrite(s, text_of(s, c.source), s.tab, rule, s.made[:calc.FORMULA_MOST])
 		if !ok {
 			s.has_failed = true
 			return refuse(s, .Long)
 		}
 		cell_set(s, c.at, text, c.format) or_return
 	}
-	if s.chart != .None {
+	// A chart stays with its sheet, even if the cells go to another one
+	s.tab = &s.tabs[rule.tab]
+	if s.chart != .None && !(rule.kind == .Move && rule.to_tab != rule.tab) {
 		settings := s.settings
 		r := calc.Reference{cells = settings.chart_range, is_range = true}
 		if reference_move(&r, rule) {
@@ -640,9 +743,10 @@ block_text :: proc "contextless" (b: ^Block, c: Block_Cell) -> string {
 	return string(b.bytes.items[c.text.first:][:c.text.count])
 }
 
-// Puts the block down once, with its corner there. Where it is blank, so is the sheet then.
+// Puts the block down once, with its corner there. Where it is blank, so is the sheet then. `moved_from` is the sheet that it
+// was on if it is gone there, and nil for a copy.
 @(private="file")
-block_put :: proc "contextless" (s: ^Sheet, b: ^Block, to: calc.Cell, moved: bool) -> bool {
+block_put :: proc "contextless" (s: ^Sheet, b: ^Block, to: calc.Cell, moved_from: ^Tab) -> bool {
 	columns, rows := calc.range_size(b.range)
 	range := calc.Range{to, {to.column + i32(columns) - 1, to.row + i32(rows) - 1}}
 	if range.last.column >= calc.COLUMNS_MOST || range.last.row >= calc.ROWS_MOST {
@@ -657,8 +761,12 @@ block_put :: proc "contextless" (s: ^Sheet, b: ^Block, to: calc.Cell, moved: boo
 	by := calc.Cell{to.column - b.range.first.column, to.row - b.range.first.row}
 	for c in b.cells.items[:b.cells.count] {
 		text, ok := block_text(b, c), true
-		if len(text) > 1 && text[0] == '=' && !moved {
-			text, ok = formula_rewrite(text, {kind = .Copy, by = by}, s.made[:calc.FORMULA_MOST])
+		if len(text) > 1 && text[0] == '=' && moved_from != s.tab {
+			rule := Rule{kind = .Copy, by = by}
+			if moved_from != nil {
+				rule.kind, rule.range, rule.tab = .Carry, b.range, moved_from.index
+			}
+			text, ok = formula_rewrite(s, text, s.tab, rule, s.made[:calc.FORMULA_MOST])
 		}
 		if !ok {
 			s.has_failed = true
@@ -677,24 +785,31 @@ block_paste :: proc "contextless" (s: ^Sheet, b: ^Block, into: calc.Range) -> (r
 	range = {into.first, {into.first.column + i32(across * columns) - 1, into.first.row + i32(down * rows) - 1}}
 	for y in 0 ..< down {
 		for x in 0 ..< across {
-			block_put(s, b, {into.first.column + i32(x * columns), into.first.row + i32(y * rows)}, moved = false) or_return
+			block_put(s, b, {into.first.column + i32(x * columns), into.first.row + i32(y * rows)}, moved_from = nil) or_return
 		}
 	}
 	return range, true
 }
 
-// Moves a range, and all references to its cells with it. What was there is gone.
-range_move :: proc "contextless" (s: ^Sheet, range: calc.Range, to: calc.Cell) -> bool {
-	if s.has_failed || range.first == to {
+// Moves a range of the open sheet or of another one to a place in the open one, and all references to its cells with it. What
+// was there is gone.
+range_move :: proc "contextless" (s: ^Sheet, range: calc.Range, to: calc.Cell, from: ^Tab = nil) -> bool {
+	open := s.tab
+	from := from if from != nil else open
+	if s.has_failed || range.first == to && from == open {
 		return !s.has_failed
 	}
-	if !block_copy(s, &s.scratch, range) {
-		s.has_failed = true
+	s.tab = from
+	is_clear := block_copy(s, &s.scratch, range)
+	s.has_failed = !is_clear
+	is_clear &&= range_clear(s, range, formats = true)
+	s.tab = open
+	if !is_clear {
 		return false
 	}
-	range_clear(s, range, formats = true) or_return
-	block_put(s, &s.scratch, to, moved = true) or_return
-	return formulas_rewrite(s, {kind = .Move, range = range, by = {to.column - range.first.column, to.row - range.first.row}})
+	block_put(s, &s.scratch, to, moved_from = from) or_return
+	by := calc.Cell{to.column - range.first.column, to.row - range.first.row}
+	return formulas_rewrite(s, {kind = .Move, range = range, by = by, tab = from.index, to_tab = open.index})
 }
 
 // Continues the first `count` lines of a range to its end, by rows or by columns. With `series`, a constant step between
@@ -735,7 +850,7 @@ range_fill :: proc "contextless" (s: ^Sheet, range: calc.Range, axis: Axis, coun
 			text, ok := block_text(b, c), true
 			buffer: [calc.FORMAT_BYTES]u8
 			if len(text) > 1 && text[0] == '=' {
-				text, ok = formula_rewrite(text, {kind = .Copy, by = {to.column - at.column, to.row - at.row}}, s.made[:calc.FORMULA_MOST])
+				text, ok = formula_rewrite(s, text, s.tab, {kind = .Copy, by = {to.column - at.column, to.row - at.row}}, s.made[:calc.FORMULA_MOST])
 			} else if series {
 				if first, step, goes_on := series_find(s, from, axis, at, count); goes_on {
 					first.number = calc.number_round(first.number + step * f64(line), 12, .Near)
@@ -840,7 +955,7 @@ range_sort :: proc "contextless" (s: ^Sheet, range: calc.Range, column: i32, bac
 		row := places.items[c.at.row]
 		text, ok := block_text(b, c), true
 		if len(text) > 1 && text[0] == '=' {
-			text, ok = formula_rewrite(text, {kind = .Row, at = range.first.row + c.at.row, by = {0, row - c.at.row}}, s.made[:calc.FORMULA_MOST])
+			text, ok = formula_rewrite(s, text, s.tab, {kind = .Row, at = range.first.row + c.at.row, by = {0, row - c.at.row}}, s.made[:calc.FORMULA_MOST])
 		}
 		if !ok {
 			s.has_failed = true
@@ -867,8 +982,11 @@ now_update :: proc "contextless" (s: ^Sheet) {
 	if is_computing(s) || !uses_now(s) {
 		return
 	}
+	open := s.tab
+	defer s.tab = open
 	for &c in s.cells.items[:s.cells.count] {
 		if c.row >= 0 && c.uses_now {
+			s.tab = &s.tabs[c.tab]
 			changed_add(s, c.at)
 		}
 	}

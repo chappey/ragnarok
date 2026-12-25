@@ -58,7 +58,9 @@ sheet_free :: proc(s: ^Sheet_Test) {
 	drop(s.cells.items)
 	drop(s.table.items)
 	drop(s.texts.items)
-	drop(s.rows.items)
+	for &tab in s.tabs {
+		drop(tab.rows.items)
+	}
 	drop(s.graph.edges.items)
 	drop(s.graph.blocks.items)
 	drop(s.graph.slots.items)
@@ -155,7 +157,8 @@ sheet_computes_what_depends_on_a_change :: proc(t: ^testing.T) {
 	cells_expect(t, s, {"A3", "200"}, {"B3", "240"})
 	type(s, "A2 =1/0")
 	cells_expect(t, s, {"A2", "#DIV/0!"}, {"C3", "#DIV/0!"})
-	testing.expect_value(t, sheet.error_origin(s, cell_named("C3")), cell_named("A2"))
+	origin, _ := sheet.error_origin(s, cell_named("C3"))
+	testing.expect_value(t, origin, cell_named("A2"))
 	type(s, "A2 ")
 	cells_expect(t, s, {"A2", ""}, {"A3", "200"})
 	// Whole columns, and a cell that did not exist before
@@ -373,12 +376,18 @@ sheet_file_comes_back_as_it_was :: proc(t: ^testing.T) {
 @(private="file")
 sheet_state :: proc(s: ^Sheet_Test) -> string {
 	b := strings.builder_make(context.temp_allocator)
+	open := s.tab
+	defer s.tab = open
+	s.tab = sheet.tab_at(s, 0) // which one is open is no change
 	strings.write_string(&b, file_text(s))
-	walk: calc.Walk
-	for c in sheet.cell_next(s, sheet.extent(s), &walk) {
-		if c.is_formula {
-			v := sheet.value_of(s, c)
-			fmt.sbprintf(&b, "%d,%d %v %v %v %x %s\n", c.column, c.row, v.kind, v.look, v.error, transmute(u64)v.number, v.text)
+	for place in 0 ..< s.list.count {
+		s.tab = sheet.tab_at(s, place)
+		walk: calc.Walk
+		for c in sheet.cell_next(s, sheet.extent(s), &walk) {
+			if c.is_formula {
+				v := sheet.value_of(s, c)
+				fmt.sbprintf(&b, "%d: %d,%d %v %v %v %x %s\n", place, c.column, c.row, v.kind, v.look, v.error, transmute(u64)v.number, v.text)
+			}
 		}
 	}
 	return strings.to_string(b)
@@ -410,8 +419,14 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		count := calc.cell_write(buffer[:], c, {roll(dice, 4) == 0, roll(dice, 4) == 0})
 		return strings.clone(string(buffer[:count]), context.temp_allocator)
 	}
+	TABS := [?]string{"Sheet1", "Two", "O'Neil 3", "Größe", "B2"}
+	prefix_random :: proc(dice: ^Dice) -> string {
+		prefixes := [?]string{"", "", "", "", "Sheet1!", "two!", "'O''Neil 3'!", "GRÖßE!", "'B2'!"}
+		return prefixes[roll(dice, len(prefixes))]
+	}
 	source_random :: proc(dice: ^Dice) -> string {
 		a, b, c := name_random(dice), name_random(dice), name_random(dice)
+		a = strings.concatenate({prefix_random(dice), a}, context.temp_allocator)
 		switch roll(dice, 19) {
 		case 0:  return ""
 		case 1:  return fmt.tprint("text", roll(dice, 9))
@@ -426,9 +441,9 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		case 10: return fmt.tprintf("=SUM(%s", a)
 		case 11: return fmt.tprintf("=MEDIAN(%s:%s, 3)", a, b)
 		case 12: return fmt.tprintf("=LEN(CONCAT(%s:%s, %s))&CONCAT(%s:%s)", a, b, c, b, c)
-		case 13: return fmt.tprintf("=IFERROR(MATCH(%s, A:A, 0), MATCH(%s, B$2:B$40, 0))", a, b)
+		case 13: return fmt.tprintf("=IFERROR(MATCH(%s, A:A, 0), MATCH(%s, %sB$2:B$40, 0))", a, b, prefix_random(dice))
 		case 14: return fmt.tprintf("=VLOOKUP(%s, A$1:D$30, 3, 0)&SUM(A$1:%s)", a, b)
-		case 15: return fmt.tprintf("=COUNTIF(%s:%s, \">1\")+SUMIF(A:B, %s, C:D)", a, b, c)
+		case 15: return fmt.tprintf("=COUNTIF(%s:%s, \">1\")+SUMIF(A:B, %s, %sC:D)", a, b, c, prefix_random(dice))
 		}
 		return fmt.tprintf("%d.%d", roll(dice, 100), roll(dice, 10))
 	}
@@ -452,9 +467,26 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		circles, waited := 0, 0
 		for edit in 0 ..< 250 {
 			s.work_at_once = 1 + roll(&dice, 400) if is_sliced else max(int)
+			kind := roll(&dice, 22)
+			if roll(&dice, 3) == 0 {
+				sheet.tab_open(s, sheet.tab_at(s, roll(&dice, s.list.count)))
+			}
 			sheet.step_begin(s, {})
-			kind := roll(&dice, 16)
 			switch kind {
+			case 16, 17, 18:
+				name := TABS[roll(&dice, len(TABS))]
+				t := sheet.tab_at(s, roll(&dice, s.list.count))
+				if sheet.name_check(s, name, t if kind == 18 else nil) != .None {
+					break
+				}
+				if kind == 18 {
+					sheet.tab_rename(s, t, name)
+				} else {
+					sheet.tab_add(s, name, roll(&dice, 4))
+				}
+			case 19: sheet.tab_delete(s, sheet.tab_at(s, roll(&dice, s.list.count)))
+			case 20: sheet.tab_move(s, sheet.tab_at(s, roll(&dice, s.list.count)), roll(&dice, 4))
+			case 21: sheet.range_move(s, range_random(&dice), at_random(&dice), sheet.tab_at(s, roll(&dice, s.list.count)))
 			case 0:  sheet.lines_insert(s, .Rows, roll(&dice, ROWS), 1 + roll(&dice, 2))
 			case 1:  sheet.lines_delete(s, .Rows, roll(&dice, ROWS), 1 + roll(&dice, 2))
 			case 2:  sheet.lines_insert(s, .Columns, roll(&dice, COLUMNS), 1)
@@ -493,14 +525,17 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 			if is_sliced {
 				sheet.compute_go(s, 1 + roll(&dice, 1000))
 				// Whatever is not said to be still to come has to be right
-				each: calc.Walk
-				for c in sheet.cell_next(s, sheet.extent(s), &each) {
+				for &c in s.cells.items[:s.cells.count] {
+					if c.row < 0 {
+						continue
+					}
+					other := &fresh.tabs[sheet.tab_place(s, &s.tabs[c.tab])]
 					buffers: [2][sheet.SHOW_BYTES]u8
-					if sheet.is_waiting(s, c) {
+					if sheet.is_waiting(s, &c) {
 						waited += 1
 						continue
 					}
-					now, right := sheet.cell_show(s, c, 100, true, &buffers[0]), sheet.cell_show(fresh, sheet.cell_find(fresh, c.at), 100, true, &buffers[1])
+					now, right := sheet.cell_show(s, &c, 100, true, &buffers[0]), sheet.cell_show(fresh, sheet.cell_find(fresh, c.at, other), 100, true, &buffers[1])
 					if now != right {
 						testing.expectf(t, false, "round %d, edit %d of kind %d: %v shows %q, not %q", round, edit, kind, c.at, now, right)
 						return
@@ -516,9 +551,8 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 				testing.expectf(t, false, "round %d, edit %d of kind %d: step by step\n%s\nfrom nothing\n%s", round, edit, kind, state, again)
 				return
 			}
-			walk: calc.Walk
-			for c in sheet.cell_next(s, sheet.extent(s), &walk) {
-				circles += 1 if c.is_circle else 0
+			for c in s.cells.items[:s.cells.count] {
+				circles += 1 if c.row >= 0 && c.is_circle else 0
 			}
 		}
 		testing.expect(t, circles > 0 && (waited > 0) == is_sliced)
@@ -538,6 +572,222 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 	}
 }
 
+@(private="file")
+tab_named :: proc(s: ^Sheet_Test, name: string) {
+	sheet.tab_open(s, sheet.tab_find(s, name))
+}
+
+@(test)
+sheet_reads_other_sheets :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	step :: proc(s: ^Sheet_Test, name: string, place: int) {
+		sheet.step_begin(s, {})
+		sheet.tab_add(s, name, place)
+		sheet.step_end(s)
+	}
+	type(s, "A1 1", "A2 2", "A3 =Costs!A1")
+	cells_expect(t, s, {"A3", "#NAME?"}) // which it is before there is one, too
+	into: [sheet.NAME_BYTES]u8
+	testing.expect_value(t, sheet.missing_name(s, cell_named("A3"), s.tab, &into), "Costs")
+	step(s, "Costs", 1)
+	type(s, "A1 10", "A2 =SUM(sheet1!A1:A2)*A1", "B5 =SUM(Sheet1!A:A)", "B6 =\"Sheet1!A1\"")
+	cells_expect(t, s, {"A2", "30"}, {"B5", "13"})
+	tab_named(s, "sheet1")
+	cells_expect(t, s, {"A3", "10"})
+	type(s, "A1 5")
+	tab_named(s, "Costs")
+	cells_expect(t, s, {"A2", "70"}, {"B5", "17"})
+
+	// Another name
+	sheet.step_begin(s, {})
+	testing.expect(t, sheet.tab_rename(s, sheet.tab_find(s, "Sheet1"), "Year 2026"))
+	testing.expect(t, sheet.step_end(s))
+	sources_expect(t, s, {"A2", "=SUM('Year 2026'!A1:A2)*A1"}, {"B5", "=SUM('Year 2026'!A:A)"}, {"B6", "=\"Sheet1!A1\""})
+	cells_expect(t, s, {"A2", "70"})
+
+	// Rows of one move what reads them on another, and nothing else
+	tab_named(s, "year 2026")
+	sheet.step_begin(s, {})
+	sheet.lines_insert(s, .Rows, 0, 2)
+	testing.expect(t, sheet.step_end(s))
+	sources_expect(t, s, {"A5", "=Costs!A1"})
+	tab_named(s, "Costs")
+	sources_expect(t, s, {"A2", "=SUM('Year 2026'!A3:A4)*A1"})
+
+	// What is cut goes along, with what it reads
+	tab_named(s, "Year 2026")
+	type(s, "D1 =A3+D2", "D2 7", "D3 =D2")
+	tab_named(s, "Costs")
+	sheet.step_begin(s, {})
+	sheet.range_move(s, range("D1:D2"), cell_named("F1"), sheet.tab_find(s, "Year 2026"))
+	testing.expect(t, sheet.step_end(s))
+	sources_expect(t, s, {"F1", "='Year 2026'!A3+F2"}, {"F2", "7"})
+	cells_expect(t, s, {"F1", "12"})
+	tab_named(s, "Year 2026")
+	sources_expect(t, s, {"D1", ""}, {"D3", "=Costs!F2"})
+	cells_expect(t, s, {"D3", "7"})
+
+	// A circle through both
+	type(s, "A3 =Costs!F1")
+	cells_expect(t, s, {"A3", "#CIRCLE!"}, {"A5", "10"})
+	buffer: [sheet.CIRCLE_BYTES]u8 // as in the window
+	testing.expect_value(t, sheet.circle_text(s, cell_named("A3"), buffer[:]), "A3 > Costs!F1 > A3")
+	tab_named(s, "Costs")
+	testing.expect_value(t, sheet.circle_text(s, cell_named("F1"), buffer[:]), "F1 > 'Year 2026'!A3 > F1")
+	sheet.undo(s)
+	testing.expect_value(t, sheet.tab_name(s.tab), "Year 2026")
+	cells_expect(t, s, {"D3", "7"})
+
+	// One that is gone, and back
+	before := sheet_state(s)
+	type(s, "A4 =1/0")
+	sheet.undo(s)
+	sheet.step_begin(s, {})
+	sheet.tab_delete(s, sheet.tab_find(s, "Costs"))
+	testing.expect(t, sheet.step_end(s))
+	cells_expect(t, s, {"D3", "#NAME?"}, {"A5", "#NAME?"})
+	sources_expect(t, s, {"D3", "=Costs!F2"})
+	type(s, "E1 =D3+1")
+	origin, _ := sheet.error_origin(s, cell_named("E1"))
+	testing.expect_value(t, origin, cell_named("D3"))
+	testing.expect_value(t, sheet.missing_name(s, origin, s.tab, &into), "Costs")
+	sheet.undo(s)
+	sheet.undo(s)
+	testing.expect_value(t, sheet_state(s), before)
+	cells_expect(t, s, {"D3", "7"})
+	testing.expect_value(t, sheet.csv_loss(s), sheet.Loss{sheets = 1, formulas = 2})
+
+	// Up to as many as there can be
+	for i in s.list.count ..< sheet.TABS_MOST {
+		step(s, sheet.name_next(s, &into), i)
+	}
+	testing.expect_value(t, s.list.count, sheet.TABS_MOST)
+	sheet.step_begin(s, {})
+	sheet.tab_add(s, "more", 0)
+	testing.expect(t, !sheet.step_end(s) && s.refusal == .Tabs)
+}
+
+// Many names that are as long as they can be do not all fit, and one that does not need all of that is not left out.
+@(test)
+sheet_circles_say_what_has_room :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	long := strings.repeat("\u5bb6", 30, context.temp_allocator)
+	file := strings.builder_make(context.temp_allocator)
+	strings.write_string(&file, "sheet 2\ntab first\nA1 ='\u5bb60'!A1\n")
+	for i in 0 ..< 9 {
+		name := "\u5bb60" if i == 0 else fmt.tprintf("%s%d", long, i)
+		next := fmt.tprintf("%s%d", long, i + 1) if i < 8 else "first"
+		fmt.sbprintf(&file, "tab %s\nA1 ='%s'!A1\n", name, next)
+	}
+	error, _ := sheet.file_read(s, transmute([]u8)strings.to_string(file))
+	testing.expect_value(t, error, sheet.Read_Error.None)
+	buffer: [sheet.CIRCLE_BYTES]u8
+	text := sheet.circle_text(s, {}, buffer[:])
+	testing.expect(t, strings.has_prefix(text, "A1 > \u5bb60!A1 > ") || strings.has_prefix(text, "A1 > '\u5bb60'!A1 > "), text)
+	testing.expect(t, strings.count(text, long) >= 4 && strings.has_suffix(text, " > ... > A1"), text)
+	for size in 0 ..< len(buffer) { // however little there is
+		text = sheet.circle_text(s, {}, buffer[:size])
+		testing.expect(t, text == "" && size < 8 || strings.has_suffix(text, "... > A1"), text)
+	}
+}
+
+// A sheet that formulas have waited for can make them read more than there is room for. Then it is not added, and all stays.
+@(test)
+sheet_refuses_names_that_read_too_much :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	PARTS :: 250
+	for prefix, i in ([2]string{"Gone!", ""}) {
+		source := strings.builder_make(context.temp_allocator)
+		strings.write_string(&source, "=1+0*SUM(")
+		for part in 0 ..< PARTS {
+			fmt.sbprintf(&source, "%s%sB2:B262143", "" if part == 0 else ",", prefix)
+		}
+		strings.write_string(&source, ")")
+		sheet.step_begin(s, {})
+		for row in 0 ..< i32(70) {
+			sheet.source_set(s, {i32(3 * i), row}, strings.to_string(source))
+		}
+		testing.expect(t, sheet.step_end(s), "the two halves alone have room")
+	}
+	type(s, "F1 =D1+1")
+	cells_expect(t, s, {"D70", "1"}, {"F1", "2"}, {"A1", "#NAME?"})
+	before := sheet_state(s)
+	for round in 0 ..< 2 {
+		sheet.step_begin(s, {})
+		if round == 0 {
+			sheet.tab_add(s, "Gone", 1)
+		} else {
+			sheet.tab_rename(s, s.tab, "Gone")
+		}
+		testing.expect(t, !sheet.step_end(s) && s.refusal == .References)
+		sheet.compute_all(s)
+		testing.expect(t, sheet_state(s) == before)
+	}
+}
+
+@(test)
+sheet_names_are_what_others_take :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	THIRTY :: "123456789 123456789 123456789 "
+	for c in ([]struct {
+		name:  string,
+		fault: sheet.Name_Fault,
+		made:  string,
+	} {
+		{"Costs", .None, "Costs"}, {"Year 2026, a&b (c)!", .None, "Year 2026, a&b (c)!"}, {"it's", .None, "it's"}, {THIRTY + "1", .None, THIRTY + "1"}, {THIRTY + "12", .Long, THIRTY + "1"},
+		{THIRTY + "ä", .None, THIRTY + "ä"}, {THIRTY + "😀", .Long, THIRTY}, {"a/b", .Sign, "a_b"}, {"a[1]", .Sign, "a_1_"}, {"'a'", .Quote, "_a_"}, {"", .Blank, "Sheet2"}, {"  ", .Blank, "Sheet2"},
+		{"history", .History, "history 2"}, {"SHEET1", .Taken, "SHEET1 2"}, {"a\nb", .Sign, "a_b"}, {"a\xFFb", .Sign, "a_b"},
+	}) {
+		into: [sheet.NAME_BYTES]u8
+		testing.expectf(t, sheet.name_check(s, c.name) == c.fault, "%q is %v", c.name, sheet.name_check(s, c.name))
+		name, is_other := sheet.name_make(s, c.name, &into)
+		testing.expectf(t, name == c.made && is_other == (c.fault != .None) && sheet.name_check(s, name) == .None, "%q becomes %q, not %q", c.name, name, c.made)
+	}
+	sheet.step_begin(s, {})
+	sheet.tab_add(s, "ÄRGER Ω Ж", 1)
+	sheet.step_end(s)
+	testing.expect_value(t, sheet.name_check(s, "ärger ω ж"), sheet.Name_Fault.Taken)
+	testing.expect_value(t, sheet.name_check(s, "ärger ω ж", s.tab), sheet.Name_Fault.None)
+}
+
+@(test)
+sheet_file_has_several_sheets :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	text := "sheet 2\ndecimal comma\nshow Year 2026\ntab Costs\nfreeze 0 1\nwidth A 24\nformat B2:B3 dollar 2\nA1 Rent\nB2 1200\ntab empty\n" +
+		"tab Year 2026\nchart bars A1:B12\nB2 =SUM(Costs!B1:B9)\nB3 ='Year 2025'!B3\n"
+	error, line := sheet.file_read(s, transmute([]u8)text)
+	testing.expectf(t, error == .None, "%v in line %d", error, line)
+	testing.expect_value(t, file_text(s), text)
+	cells_expect(t, s, {"B2", "1200"}, {"B3", "#NAME?"})
+	// A single one has the first form, unless it has a name of its own
+	for c in ([][2]string{{"sheet 2\ntab Sheet1\nA1 x\n", "sheet 1\nA1 x\n"}, {"sheet 2\nshow b\ntab a\nA1 x\n", "sheet 2\nshow a\ntab a\nA1 x\n"}, {"sheet 2\ntab a\ntab b\n", "sheet 2\nshow a\ntab a\ntab b\n"}}) {
+		error, line = sheet.file_read(s, transmute([]u8)c[0])
+		testing.expectf(t, error == .None && file_text(s) == c[1], "%q: %v in line %d, and it is %q", c[0], error, line, file_text(s))
+	}
+	many := strings.builder_make(context.temp_allocator)
+	strings.write_string(&many, "sheet 2\n")
+	for i in 0 ..= sheet.TABS_MOST {
+		fmt.sbprintf(&many, "tab %d\n", i)
+	}
+	for c in ([]struct {
+		text:  string,
+		error: sheet.Read_Error,
+		line:  int,
+	} {
+		{"sheet 3\ntab a", .Not_Sheet, 1}, {"sheet 2\nA1 x\ntab a", .Bad_Line, 2}, {"sheet 2\ntab a\ntab A", .Name, 3}, {"sheet 2\ntab ", .Name, 2}, {"sheet 2\ntab a:b", .Name, 2}, {"sheet 2\ntab a\nshow a", .Bad_Line, 3},
+		{"sheet 2\ntab a\ndecimal comma", .Bad_Line, 3}, {"sheet 2\n", .Bad_Line, 1}, {"sheet 1\ntab a", .Bad_Line, 2}, {"sheet 1\nshow a", .Bad_Line, 2}, {strings.to_string(many), .Tabs, 66},
+	}) {
+		error, line = sheet.file_read(s, transmute([]u8)c.text)
+		testing.expectf(t, error == c.error && line == c.line, "%q: %v in line %d", c.text, error, line)
+		testing.expect(t, sheet.is_only(s) && s.filled == 0)
+	}
+}
+
 // What has no room is refused, and leaves the sheet as it was.
 @(test)
 sheet_takes_back_what_has_no_room :: proc(t: ^testing.T) {
@@ -554,7 +804,12 @@ sheet_takes_back_what_has_no_room :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expect(t, sheet.step_end(s))
-		for edit in 0 ..< 3 {
+		sheet.step_begin(s, {})
+		sheet.tab_add(s, "Two", 1)
+		sheet.source_set(s, {0, 0}, "=SUM(Sheet1!A:A)")
+		sheet.step_end(s)
+		for edit in 0 ..< 6 {
+			sheet.tab_open(s, sheet.tab_find(s, "Sheet1"))
 			before := sheet_state(s)
 			memory_left = left
 			sheet.step_begin(s, {})
@@ -562,6 +817,11 @@ sheet_takes_back_what_has_no_room :: proc(t: ^testing.T) {
 			case 0: sheet.lines_insert(s, .Rows, 100, 5)
 			case 1: sheet.range_sort(s, range("A1:C400"), 0, back = true)
 			case 2: sheet.range_fill(s, range("C2:C4000"), .Rows, 1, series = false)
+			case 3: sheet.tab_delete(s, sheet.tab_find(s, "Two"))
+			case 4: sheet.tab_rename(s, s.tab, "Another")
+			case 5:
+				sheet.tab_add(s, "Third", 0)
+				sheet.range_move(s, range("A1:C300"), {5, 3000}, sheet.tab_find(s, "Sheet1"))
 			}
 			ok := sheet.step_end(s)
 			memory_left = 0
@@ -572,6 +832,10 @@ sheet_takes_back_what_has_no_room :: proc(t: ^testing.T) {
 			}
 			sheet.compute_all(s)
 			testing.expect(t, ok || sheet_state(s) == before)
+			if edit >= 3 && ok {
+				sheet.undo(s)
+				testing.expect(t, sheet_state(s) == before)
+			}
 		}
 		free_all(context.temp_allocator)
 	}
@@ -584,16 +848,17 @@ sheet_survives_damaged_files :: proc(t: ^testing.T) {
 	dice := Dice{state = 7}
 	s := sheet_make()
 	defer sheet_free(s)
-	files := [2]string {
+	files := [3]string {
+		"sheet 2\ndecimal comma\nshow b\ntab a\nfreeze 0 1\nA1 =b!B2*2\ntab b\nwidth A 24\nB2 1200\nB3 =SUM(a!A1:A2)\ntab c\nB9 ='b'!B3&A1\n",
 		"sheet 1\nfreeze 0 1\nchart bars A1:B3\nwidth A 24\nformat B2:B3 dollar 2\nA1 x\\n\nB2 1200\nB3 =SUM(B1:B2)*IF(A1=\"x\",1.05,B9)\nC1 =B3&A1\n",
 		"a,\"b\"\"c\",\"d\ne\"\r\n1,2.5,2026-12-24\r\n=A1,'x,\"\"\r\n",
 	}
 	for i in 0 ..< 6000 {
-		file := transmute([]u8)strings.clone(files[i % 2], context.temp_allocator)
+		file := transmute([]u8)strings.clone(files[i % 3], context.temp_allocator)
 		for _ in 0 ..< 1 + roll(&dice, 4) {
 			file[roll(&dice, len(file))] = u8(roll(&dice, 256)) if roll(&dice, 2) == 0 else file[roll(&dice, len(file))]
 		}
-		if i % 2 == 0 {
+		if i % 3 != 2 {
 			sheet.file_read(s, file)
 		} else {
 			sheet.csv_read(s, file)

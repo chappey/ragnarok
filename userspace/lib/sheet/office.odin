@@ -417,7 +417,7 @@ formula_take :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) 
 			t.why, t.name = m.losses.why, "" // that of the other one, more or less
 			break
 		}
-		text, fits := formula_rewrite(text_of(s, master.source), {kind = .Copy, by = {at.column - from.column, at.row - from.row}}, s.made[:calc.FORMULA_MOST])
+		text, fits := formula_rewrite(s, text_of(s, master.source), s.tab, {kind = .Copy, by = {at.column - from.column, at.row - from.row}}, s.made[:calc.FORMULA_MOST])
 		if fits {
 			return text, true
 		}
@@ -807,7 +807,7 @@ timed_find :: proc "contextless" (s: ^Sheet) -> u32 {
 		}
 	}
 	for done := 0; done < g.order.count; done += 1 {
-		readers := Readers{at = s.cells.items[g.order.items[done]].at}
+		readers := Readers{at = place_of(&s.cells.items[g.order.items[done]])}
 		for i in reader_next(s, &readers) {
 			mark_timed(s, i)
 		}

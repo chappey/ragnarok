@@ -27,6 +27,7 @@ Lookup_Slot :: struct {
 @(private)
 Lookup :: struct {
 	column:  i32,
+	tab:     u8, // its sheet
 	rows:    [2]i32, // the first, and the one after the last
 	entries: Room(Lookup_Entry),
 	slots:   Room(Lookup_Slot), // a table with a power of two of places
@@ -36,7 +37,7 @@ Lookup :: struct {
 @(private)
 Lookups :: struct {
 	tables: [LOOKUPS_MOST]Lookup,
-	asked:  [calc.COLUMNS_MOST]u8, // searches that had no table
+	asked:  [1024]u8, // searches that had no table. Columns of several sheets can share one, which only makes a table earlier
 	clock:  u32,
 }
 
@@ -71,25 +72,25 @@ slot_find :: proc "contextless" (t: ^Lookup, key: u64) -> ^Lookup_Slot {
 
 // A table for a column, or nil if there is none yet, or no memory for it
 @(private="file")
-lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Range) -> ^Lookup {
+lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Area) -> ^Lookup {
 	l := &s.graph.lookups
 	l.clock += 1
 	oldest := &l.tables[0]
 	for &t in l.tables {
-		if t.used != 0 && t.column == r.first.column {
+		if t.used != 0 && t.column == r.first.column && i32(t.tab) == r.tab {
 			t.used = l.clock
 			return &t
 		}
 		oldest = &t if t.used < oldest.used else oldest
 	}
-	asked := &l.asked[r.first.column]
+	asked := &l.asked[(r.first.column + 97 * r.tab) % len(l.asked)]
 	if asked^ < LOOKUPS_FIRST {
 		asked^ += 1
 		return nil
 	}
 	asked^ = 0
 	lookup_drop(s, oldest)
-	count, size := int(s.columns[r.first.column]), 16
+	count, size := int(s.tabs[r.tab].columns[r.first.column]), 16
 	for size < 2 * count {
 		size *= 2
 	}
@@ -97,7 +98,7 @@ lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Range) -> ^Lookup {
 		lookup_drop(s, oldest)
 		return nil
 	}
-	oldest.column, oldest.rows, oldest.used = r.first.column, r.first.row, l.clock
+	oldest.column, oldest.tab, oldest.rows, oldest.used = r.first.column, u8(r.tab), r.first.row, l.clock
 	return oldest
 }
 
@@ -115,14 +116,14 @@ lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: cal
 		s.graph.left -= len(t.slots.items) / 16
 		t.entries.count, t.rows = 0, r.first.row
 	}
-	for end := min(r.last.row + 1, i32(s.row_end)); t.rows[1] < end; t.rows[1] += 1 {
+	for end := min(r.last.row + 1, i32(s.tabs[r.tab].row_end)); t.rows[1] < end; t.rows[1] += 1 {
 		left := left_of(&s.graph)
 		if left^ <= 0 {
 			cells.stopped = true
 			return
 		}
 		left^ -= 1
-		c := cell_find(s, {t.column, t.rows[1]})
+		c := cell_find(s, {t.column, t.rows[1]}, &s.tabs[r.tab])
 		if c == nil || c.source.count == 0 {
 			continue
 		}

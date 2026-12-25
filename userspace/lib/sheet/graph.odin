@@ -9,7 +9,7 @@ Which formulas read a cell, and the order to compute them in.
 A formula with SUM(A1:A50000) would need 50000 links to its cells. Instead its rows are cut into blocks of 1, 2, 4 and so
 on, each of which begins at a multiple of its size, so there are at most two of each size. A cell is in one block of each
 size, and finds all formulas that read it by looking at those 19. The blocks of ranges of one column are kept for that
-column, and the others for all columns, one behind the other.
+column, and the others for all columns, one behind the other. All that is on another sheet has other blocks.
 
 A change marks whatever depends on it, counts for each formula how many of those it has to wait for, and computes one
 once that is 0 (Kahn's algorithm). It is blocks that formulas wait for, and blocks that wait for the cells in them, or
@@ -38,6 +38,18 @@ Edge :: struct {
 	block:    u32, // its index
 }
 
+// A cell of any sheet
+@(private)
+Tab_Cell :: struct {
+	using at: calc.Cell,
+	tab:      u8,
+}
+
+@(private)
+place_of :: proc "contextless" (c: ^Record) -> Tab_Cell {
+	return {c.at, c.tab}
+}
+
 // Some rows of some columns that formulas read
 @(private)
 Row_Block :: struct {
@@ -64,7 +76,7 @@ Graph :: struct {
 	slots:       Room(Block_Slot), // a table of them with a power of two of places
 	levels:      [LEVELS]u32, // edges with blocks of that size
 	is_stale:    bool, // it is made anew before anything is computed
-	changed:     Room(calc.Cell), // since the last time
+	changed:     Room(Tab_Cell), // since the last time
 	order, ready: Room(u32), // of cells, while computing
 	round:       u32,
 	calc_cells:  calc.Cells,
@@ -143,7 +155,7 @@ changed_add :: proc "contextless" (s: ^Sheet, at: calc.Cell) {
 		s.refusal, s.needs_all = refusal, true
 		return
 	}
-	room_add(&s.graph.changed, at)
+	room_add(&s.graph.changed, Tab_Cell{at, s.tab.index})
 }
 
 // -- Edges --
@@ -156,13 +168,13 @@ Span :: struct {
 }
 
 @(private="file")
-block_key :: proc "contextless" (level, index: int, column: i32) -> u64 { // with column -1 for all
-	return 1 << 40 | u64(level) << 32 | u64(index) << 10 | u64(column + 1)
+block_key :: proc "contextless" (level, index: int, column: i32, tab: u8) -> u64 { // with column -1 for all
+	return 1 << 48 | u64(tab) << 40 | u64(level) << 32 | u64(index) << 10 | u64(column + 1)
 }
 
 // The next block of the rows from `low` up to but without `high`, of which the ones before are taken away
 @(private="file")
-span_next :: proc "contextless" (r: calc.Range, low, high, level: ^int) -> (span: Span, ok: bool) {
+span_next :: proc "contextless" (r: calc.Range, tab: u8, low, high, level: ^int) -> (span: Span, ok: bool) {
 	for low^ < high^ {
 		index := -1
 		if low^ & 1 != 0 {
@@ -174,7 +186,7 @@ span_next :: proc "contextless" (r: calc.Range, low, high, level: ^int) -> (span
 		}
 		if index >= 0 {
 			column := r.first.column if r.first.column == r.last.column else -1
-			return {level^, index, block_key(level^, index, column), {i16(r.first.column), i16(r.last.column)}}, true
+			return {level^, index, block_key(level^, index, column, tab), {i16(r.first.column), i16(r.last.column)}}, true
 		}
 		low^ >>= 1
 		high^ >>= 1
@@ -183,19 +195,22 @@ span_next :: proc "contextless" (r: calc.Range, low, high, level: ^int) -> (span
 	return
 }
 
-// Room for all edges of a formula
+// Room for all edges of a formula on the sheet `own`. They are counted as edges_add makes them, so that a graph that had room
+// for all has it again when it is made anew, in whatever order the formulas come then. A name that no sheet has takes none: once
+// there is one, the graph is made anew within that step, which is refused if it was too much.
 @(private)
-edges_room :: proc "contextless" (s: ^Sheet, formula: string) -> bool {
+edges_room :: proc "contextless" (s: ^Sheet, formula: string, own: ^Tab) -> bool {
 	g := &s.graph
 	count, at := 0, 0
 	for {
-		r, _ := calc.reference_next(formula, &at) or_break
-		if !r.is_broken && r.prefix == 0 {
-			range := calc.range_make(r.first, r.last)
-			low, high, level := int(range.first.row), int(range.last.row) + 1, 0
-			for _ in span_next(range, &low, &high, &level) {
-				count += 1
-			}
+		r, start := calc.reference_next(formula, &at) or_break
+		if r.is_broken || tab_read(s, formula, start, r, own) == nil {
+			continue
+		}
+		range := calc.range_make(r.first, r.last)
+		low, high, level := int(range.first.row), int(range.last.row) + 1, 0
+		for _ in span_next(range, 0, &low, &high, &level) {
+			count += 1
 		}
 	}
 	if g.edges.count - g.free_count + count > EDGES_MOST {
@@ -284,14 +299,16 @@ block_of :: proc "contextless" (g: ^Graph, span: Span) -> (index: int) {
 edges_add :: proc "contextless" (s: ^Sheet, index: int) {
 	g := &s.graph
 	formula, at := text_of(s, s.cells.items[index].source)[1:], 0
+	own := &s.tabs[s.cells.items[index].tab]
 	for {
-		r, _ := calc.reference_next(formula, &at) or_break
-		if r.is_broken || r.prefix > 0 {
+		r, start := calc.reference_next(formula, &at) or_break
+		tab := tab_read(s, formula, start, r, own) if !r.is_broken else nil
+		if tab == nil {
 			continue
 		}
 		range := calc.range_make(r.first, r.last)
 		low, high, level := int(range.first.row), int(range.last.row) + 1, 0
-		for span in span_next(range, &low, &high, &level) {
+		for span in span_next(range, tab.index, &low, &high, &level) {
 			e := g.free_first
 			if e != 0 {
 				g.free_first = g.edges.items[e - 1].next
@@ -340,7 +357,7 @@ edges_remove :: proc "contextless" (s: ^Sheet, index: int) {
 // The blocks that a cell is in, one after the other
 @(private)
 Blocks_At :: struct {
-	at:    calc.Cell,
+	at:    Tab_Cell,
 	step:  int, // two for each size of blocks
 	block: u32,
 }
@@ -365,7 +382,7 @@ block_next :: proc "contextless" (s: ^Sheet, w: ^Blocks_At) -> ^Row_Block {
 			w.step = 2 * (level + 1)
 			continue
 		}
-		key := block_key(level, int(w.at.row) >> uint(level), w.at.column if w.step % 2 == 0 else -1)
+		key := block_key(level, int(w.at.row) >> uint(level), w.at.column if w.step % 2 == 0 else -1, w.at.tab)
 		w.step += 1
 		w.block = slot_find(g.slots.items, key).first
 		g.left -= 1
@@ -404,7 +421,7 @@ graph_make :: proc "contextless" (s: ^Sheet) -> bool {
 	for i in 0 ..< s.cells.count {
 		c := &s.cells.items[i]
 		if c.row >= 0 && c.is_formula {
-			if !edges_room(s, text_of(s, c.source)[1:]) {
+			if !edges_room(s, text_of(s, c.source)[1:], &s.tabs[c.tab]) {
 				s.graph.is_stale = false // so that the first ones go too
 				graph_stale(s)
 				return false
@@ -474,7 +491,7 @@ compute_go :: proc "contextless" (s: ^Sheet, work: int) -> bool {
 			for ; g.at < g.changed.count; g.at += 1 {
 				at := g.changed.items[g.at]
 				if !g.item_open {
-					if c := cell_find(s, at); c != nil && c.is_formula {
+					if c := cell_find(s, at, &s.tabs[at.tab]); c != nil && c.is_formula {
 						mark_changed(s, index_of(s, c))
 					}
 				}
@@ -484,13 +501,13 @@ compute_go :: proc "contextless" (s: ^Sheet, work: int) -> bool {
 			phase_set(g, .Spread)
 		case .Spread:
 			for ; g.at < g.order.count; g.at += 1 {
-				blocks_go(s, s.cells.items[g.order.items[g.at]].at, block_new, mark) or_return
+				blocks_go(s, place_of(&s.cells.items[g.order.items[g.at]]), block_new, mark) or_return
 			}
 			phase_set(g, .Count)
 			g.round += 1
 		case .Count:
 			for ; g.at < g.order.count; g.at += 1 {
-				blocks_go(s, s.cells.items[g.order.items[g.at]].at, proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool {
+				blocks_go(s, place_of(&s.cells.items[g.order.items[g.at]]), proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool {
 					if block_new(s, block) {
 						block.waiting = 0
 					}
@@ -577,7 +594,7 @@ is_waiting :: proc "contextless" (s: ^Sheet, c: ^Record) -> bool {
 range_waiting :: proc "contextless" (s: ^Sheet, range: calc.Range) -> bool {
 	if is_computing(s) {
 		for &c in s.cells.items[:s.cells.count] {
-			if c.row >= 0 && is_waiting(s, &c) && calc.range_has(range, c.at) {
+			if c.row >= 0 && c.tab == s.tab.index && is_waiting(s, &c) && calc.range_has(range, c.at) {
 				return true
 			}
 		}
@@ -619,7 +636,7 @@ block_new :: proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool {
 // Asks for each block that a cell is in, and if that is true does something for each formula that reads it. False if it has
 // to go on later, which it does with the next one.
 @(private="file")
-blocks_go :: proc "contextless" (s: ^Sheet, at: calc.Cell, wants: proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool, visit: proc "contextless" (s: ^Sheet, index: int)) -> bool {
+blocks_go :: proc "contextless" (s: ^Sheet, at: Tab_Cell, wants: proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool, visit: proc "contextless" (s: ^Sheet, index: int)) -> bool {
 	g := &s.graph
 	if !g.item_open {
 		g.item_open, g.touched, g.edge = true, {at = at}, 0
@@ -659,7 +676,7 @@ ready_compute :: proc "contextless" (s: ^Sheet) -> bool {
 			s.cells.items[index].is_pending = false
 			g.computed += 1
 		}
-		blocks_go(s, s.cells.items[index].at, proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool {
+		blocks_go(s, place_of(&s.cells.items[index]), proc "contextless" (s: ^Sheet, block: ^Row_Block) -> bool {
 			block.waiting -= 1
 			return block.waiting == 0
 		}, proc "contextless" (s: ^Sheet, index: int) {
@@ -691,23 +708,28 @@ formula_compute :: proc "contextless" (s: ^Sheet, index: int) -> bool {
 	}
 	g.progress.at, g.least = 0, LEAST_WORK
 	cells := &g.calc_cells
-	cells^ = {user_ptr = s, here = c.at, now = g.progress_now, texts = s.made[:CELL_TEXT_MOST], progress = &g.progress, find = lookup_find}
-	cells.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell, _: i32) -> calc.Value {
+	cells^ = {user_ptr = s, here = c.at, tab = i32(c.tab), now = g.progress_now, texts = s.made[:CELL_TEXT_MOST], progress = &g.progress, find = lookup_find}
+	cells.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell, tab: i32) -> calc.Value {
 		s := (^Sheet)(cells.user_ptr)
 		s.graph.left -= 1
-		return value_of(s, cell_find(s, at))
+		return value_of(s, cell_find(s, at, &s.tabs[tab]))
+	}
+	cells.tab_find = proc "contextless" (cells: ^calc.Cells, prefix: string) -> i32 {
+		tab := tab_of_prefix((^Sheet)(cells.user_ptr), prefix)
+		return i32(tab.index) if tab != nil else -1
 	}
 	cells.next = proc "contextless" (cells: ^calc.Cells, range: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
 		s := (^Sheet)(cells.user_ptr)
+		tab := &s.tabs[range.tab]
 		c: ^Record
 		if cells.can_stop {
-			c, cells.stopped = cell_step(s, range, walk, left_of(&s.graph))
+			c, cells.stopped = cell_step(s, range, walk, left_of(&s.graph), tab)
 			if cells.stopped && s.graph.least > 0 {
-				c, cells.stopped = cell_step(s, range, walk, &s.graph.least)
+				c, cells.stopped = cell_step(s, range, walk, &s.graph.least, tab)
 			}
 		} else {
 			left := max(int)
-			c, _ = cell_step(s, range, walk, &left)
+			c, _ = cell_step(s, range, walk, &left, tab)
 			s.graph.left -= max(int) - left
 		}
 		if c == nil {
@@ -808,7 +830,7 @@ circles_mark :: proc "contextless" (s: ^Sheet) -> bool {
 			if s.cells.items[root].waiting == 0 || places[root].number != 0 || s.cells.items[root].is_circle {
 				continue
 			}
-			room_add(&k.steps, Step{root, {at = s.cells.items[root].at}})
+			room_add(&k.steps, Step{root, {at = place_of(&s.cells.items[root])}})
 			k.found += 1
 			places[root] = {k.found, k.found, true}
 			room_add(&k.open, root)
@@ -827,7 +849,7 @@ circles_mark :: proc "contextless" (s: ^Sheet) -> bool {
 					k.found += 1
 					next^ = {k.found, k.found, true}
 					room_add(&k.open, u32(i))
-					room_add(&k.steps, Step{u32(i), {at = s.cells.items[i].at}})
+					room_add(&k.steps, Step{u32(i), {at = place_of(&s.cells.items[i])}})
 				} else if next.is_open {
 					place.low = min(place.low, next.number)
 				}
@@ -845,7 +867,7 @@ circles_mark :: proc "contextless" (s: ^Sheet) -> bool {
 			is_alone := k.open.items[k.open.count - 1] == index
 			reads_itself := false
 			if is_alone {
-				readers := Readers{at = s.cells.items[index].at}
+				readers := Readers{at = place_of(&s.cells.items[index])}
 				for i in reader_next(s, &readers) {
 					reads_itself |= i == int(index)
 				}
@@ -868,10 +890,12 @@ circles_mark :: proc "contextless" (s: ^Sheet) -> bool {
 
 // -- For the user --
 
-LOOK_MOST :: 200_000 // our choice: cells and edges to look at for the next two, before they give up
+LOOK_MOST    :: 200_000 // our choice: cells and edges to look at for the next two, before they give up
+CIRCLE_BYTES :: 512 // our choice: for circle_text, which has a few of the longest names in that
 
-// The cells of the shortest circle through one that is on a circle, each of which reads the next, such as "B1 > C4 > B1".
-// Nothing if that is not easy to find, or while something is computed.
+// The cells of the shortest circle through one that is on a circle, each of which reads the next, such as "B1 > C4 > B1", or
+// "B1 > Costs!C4 > B1" if it goes through another sheet. If there is no room for all, "..." stands for the rest. Nothing if that
+// is not easy to find, or while something is computed.
 circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> string {
 	g := &s.graph
 	start := cell_find(s, at)
@@ -890,7 +914,7 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 	}
 	first := index_of(s, start)
 	last := -1
-	readers := Readers{at = at}
+	readers := Readers{at = {at, s.tab.index}}
 	for i in reader_next(s, &readers) {
 		mark_only(s, i, max(u32))
 	}
@@ -899,7 +923,7 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 			last = done
 			break
 		}
-		readers = {at = s.cells.items[g.order.items[done]].at}
+		readers = {at = place_of(&s.cells.items[g.order.items[done]])}
 		for i in reader_next(s, &readers) {
 			mark_only(s, i, u32(done))
 			if g.left <= 0 {
@@ -907,53 +931,80 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 			}
 		}
 	}
+	MORE :: "... > "
+	name: [PREFIX_BYTES + calc.REFERENCE_BYTES]u8
+	end: [calc.REFERENCE_BYTES]u8
+	end_count := calc.cell_write(end[:], at)
+	if len(MORE) + end_count > len(buffer) {
+		return ""
+	}
 	count := 0
 	for last >= 0 {
 		c := &s.cells.items[g.order.items[last]]
-		if count + 32 > len(buffer) {
-			count += copy(buffer[count:], "... > ")
+		size := 0
+		if c.tab != s.tab.index {
+			size = len(calc.prefix_write(name[:], tab_name(&s.tabs[c.tab])))
+		}
+		size += calc.cell_write(name[size:], c.at)
+		if count + size + len(" > ") + len(MORE) + end_count > len(buffer) {
+			count += copy(buffer[count:], MORE)
 			break
 		}
-		count += calc.cell_write(buffer[count:], c.at)
+		count += copy(buffer[count:], name[:size])
 		count += copy(buffer[count:], " > ")
 		last = int(c.waiting) if c.waiting != max(u32) else -1
 	}
-	if count + 12 > len(buffer) {
-		return ""
-	}
-	return string(buffer[:count + calc.cell_write(buffer[count:], at)])
+	return string(buffer[:count + copy(buffer[count:], end[:end_count])])
 }
 
-// The cell that an error comes from, which can be the one itself. As far as that is easy to find
-error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> calc.Cell {
-	origin, left := at, LOOK_MOST
+// The cell that an error comes from, and its sheet, which can be the one itself. As far as that is easy to find
+error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> (origin: calc.Cell, tab: ^Tab) {
+	left := LOOK_MOST
+	origin, tab = at, s.tab
 	next: for _ in 0 ..< 1000 { // our choice
-		c := cell_find(s, origin)
+		c := cell_find(s, origin, tab)
 		if c == nil || c.kind != .Error || !c.is_formula || c.is_circle {
 			break
 		}
 		formula, place := text_of(s, c.source)[1:], 0
 		for {
-			r, _ := calc.reference_next(formula, &place) or_break
-			if r.is_broken || r.prefix > 0 {
+			r, start := calc.reference_next(formula, &place) or_break
+			on := tab_read(s, formula, start, r, tab) if !r.is_broken else nil
+			if on == nil {
 				continue
 			}
 			walk: calc.Walk
 			for {
-				read, stopped := cell_step(s, calc.range_make(r.first, r.last), &walk, &left)
+				read, stopped := cell_step(s, calc.range_make(r.first, r.last), &walk, &left, on)
 				if stopped {
-					return origin
+					return
 				}
 				if read == nil {
 					break
 				}
 				if read.kind == .Error && read.error == c.error && !is_waiting(s, read) {
-					origin = read.at
+					origin, tab = read.at, on
 					continue next
 				}
 			}
 		}
 		break
 	}
-	return origin
+	return
+}
+
+// The first name of a sheet in a formula that no sheet has, or nothing
+missing_name :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: ^Tab, into: ^[NAME_BYTES]u8) -> string {
+	c := cell_find(s, at, tab)
+	if c == nil || !c.is_formula {
+		return ""
+	}
+	formula, place := text_of(s, c.source)[1:], 0
+	for {
+		r, start := calc.reference_next(formula, &place) or_break
+		if r.prefix > 0 && tab_of_prefix(s, formula[start:][:r.prefix]) == nil {
+			return prefix_name(formula[start:][:r.prefix], into)
+		}
+	}
+	return ""
 }
