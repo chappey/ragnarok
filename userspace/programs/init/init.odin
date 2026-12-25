@@ -8,6 +8,7 @@ all its clients back. Together with the kernel it is all that security rests on.
   launch.odin   what programs ask for
   pictures.odin what is behind the windows, and what is saved of the screen
   volumes.odin  volumes, and what is loaded from them
+  log.odin      what the kernel says, on a disk
   system.odin   which volume the system is on
   update.odin   another system in its place
   remote.odin   who may drive this machine over the network
@@ -158,13 +159,14 @@ wait :: proc "contextless" () {
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
 		wm_watch()
-		log_save()
+		log_follow(begins = true)
 		@(static) log_us: u64
 		if now < LOG_US || now >= log_us {
 			log_us = now + LOG_LATER_US
 			ipc.telemetry_request() // for the next tick
 		}
 	}
+	log_follow(begins = false)
 	for &p, i in g_programs {
 		if p.again_us != 0 && now >= p.again_us {
 			p.again_us = 0

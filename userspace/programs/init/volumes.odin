@@ -115,10 +115,7 @@ volume_start :: proc "contextless" (number: int) {
 		return
 	}
 	v.state, v.program = .Ready, program
-	if link := files_link(-1, number, "", single = false, writable = v.writable); link != nil { // without it we load nothing from there
-		m := ipc.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = p.wake, region = link.region}
-		v.files = ipc.files_open(&m)
-	}
+	v.files = volume_files(number) // without it we load nothing from there
 	request_end(p, .None)
 	if g_boot < 0 && v.is_fat && system_open(number) {
 		g_boot = number
@@ -135,6 +132,17 @@ volume_start :: proc "contextless" (number: int) {
 			volume_link(i, number)
 		}
 	}
+}
+
+// A connection of our own, or one without a channel.
+volume_files :: proc "contextless" (number: int) -> ipc.Files {
+	v := &g_volumes[number]
+	link := files_link(-1, number, "", single = false, writable = v.writable)
+	if link == nil {
+		return {}
+	}
+	m := ipc.Message{id = link.id, volume = v.number, writable = b32(v.writable), peer = g_programs[v.program].wake, region = link.region}
+	return ipc.files_open(&m)
 }
 
 // Waits until the service says whether it can read its volume.
@@ -162,6 +170,9 @@ volume_end :: proc "contextless" (number: int) {
 	}
 	if was.files.channel != nil {
 		sys.region_unmap(was.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
+	}
+	if g_log.volume == number {
+		log_leave()
 	}
 	p := &g_programs[was.program]
 	for &link in g_links {
@@ -239,76 +250,6 @@ volume_own :: proc "contextless" () -> int {
 		}
 	}
 	return -1
-}
-
-LOG_PATH       :: "boot.log"
-LOG_PATH_PREV  :: "boot.prev.log" // of the start before
-LOG_BYTES_MOST :: u64(512 * 1024) // our choice: of a file, so that a device that fails all day does not fill the disk
-
-// Adds what the kernel has said since the last time to a file where the settings are: a machine without COM1 has no
-// other place that keeps it. Services 2.9
-log_save :: proc "contextless" () {
-	@(static) at: struct {
-		volume, serial: u32, // where the file is
-		began:          bool,
-		end:            u64, // of the log, as far as the file has it
-		size:           u64, // of the file
-	}
-	own := volume_own()
-	if own < 0 || !g_began {
-		return
-	}
-	v := &g_volumes[own]
-	c := v.files.channel
-	version := intrinsics.atomic_load(&g_telemetry.version)
-	end, count := g_telemetry.log_end, min(g_telemetry.log_count, ipc.LOG_BYTES)
-	same := at.began && at.volume == v.number && at.serial == v.serial
-	if c == nil || version & 1 != 0 || (same && (end == at.end || at.size >= LOG_BYTES_MOST)) {
-		return
-	}
-	if !same {
-		if volume_call(own, .Open, LOG_PATH) == .None {
-			volume_call(own, .Remove, LOG_PATH_PREV)
-			c.name_count = u32(copy(c.name[:], LOG_PATH_PREV))
-			volume_call(own, .Rename, LOG_PATH)
-		}
-		if volume_call(own, .Create, LOG_PATH) != .None {
-			return
-		}
-		if volume_call(own, .Keep) != .None {
-			return
-		}
-		at = {volume = v.number, serial = v.serial, began = true}
-	}
-	LOST :: "[...]\n"
-	#assert(ipc.LOG_BYTES + len(LOST) <= ipc.FILE_BYTES)
-	fresh := u32(min(end - at.end, u64(count)))
-	used := u32(0)
-	if end - at.end > u64(count) { // more than the kernel keeps
-		used = u32(copy(c.data.bytes[:], LOST))
-	}
-	copy(c.data.bytes[used:], g_telemetry.log[count - fresh:count])
-	used += fresh
-	intrinsics.atomic_thread_fence(.Acquire)
-	if intrinsics.atomic_load(&g_telemetry.version) != version { // it was made new meanwhile. The next time, then
-		return
-	}
-	c.offset, c.count = at.size, used
-	switch volume_call(own, .Write_At, LOG_PATH) {
-	case .None:
-		at.end, at.size = end, at.size + u64(used)
-	case .Not_Found: // the user has deleted it, so it begins again
-		if volume_call(own, .Create, LOG_PATH) == .None && volume_call(own, .Keep) == .None {
-			at.size = 0
-		}
-	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy, .No_Memory, .Not_Open:
-	}
-}
-
-// The last of it, before the machine stops.
-log_finish :: proc "contextless" () {
-	ipc.telemetry_refresh(g_telemetry)
-	log_save()
 }
 
 pages_of :: proc "contextless" (bytes: u64) -> u64 {
