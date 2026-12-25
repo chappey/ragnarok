@@ -2,6 +2,7 @@
 package js
 
 import "lib:math"
+import "lib:time"
 
 // Temporal.ZonedDateTime: https://tc39.es/proposal-temporal/#sec-temporal-zoneddatetime-objects
 
@@ -85,11 +86,11 @@ make_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 
 // What the three options say that all ways to make one have, in the order in which they are read
 @(private="file")
-options_read :: proc "contextless" (vm: ^VM, options: Value, usual: Offset_Use) -> (how: Offset_Use, rejects: bool, ok: bool) {
-	option_disambiguation(vm, options) or_return
+options_read :: proc "contextless" (vm: ^VM, options: Value, usual: Offset_Use) -> (which: Which_Time, how: Offset_Use, rejects: bool, ok: bool) {
+	which = option_disambiguation(vm, options) or_return
 	how = option_offset(vm, options, usual) or_return
 	rejects = option_overflow(vm, options) or_return
-	return how, rejects, true
+	return which, how, rejects, true
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-totemporalzoneddatetime
@@ -104,11 +105,11 @@ to_zoned :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (ns:
 		}
 		calendar_read(vm, v) or_return
 		f := fields_read(vm, v, DATE_FIELDS + TIME_FIELDS + {.Offset, .Time_Zone}, {.Time_Zone}) or_return
-		how, rejects := options_read(vm, options, .Check) or_return
+		which, how, rejects := options_read(vm, options, .Check) or_return
 		t: Iso_Date_Time
 		t.date = fields_date(vm, &f, rejects) or_return
 		t.time = fields_time(vm, &f, rejects) or_return
-		ns = zoned_ns(vm, t, true, how if .Offset in f.has else .Ignore, i64(f.numbers[.Offset]), f.zone) or_return
+		ns = zoned_ns(vm, t, true, how if .Offset in f.has else .Ignore, i64(f.numbers[.Offset]), f.zone, which) or_return
 		return ns, f.zone, true
 	}
 	if !is_string(v) {
@@ -121,13 +122,13 @@ to_zoned :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (ns:
 	}
 	zone = zone_named(vm, p.zone) or_return
 	calendar_check(vm, p.calendar) or_return
-	how, _ := options_read(vm, options, .Check) or_return
+	which, how, _ := options_read(vm, options, .Check) or_return
 	switch {
 	case p.is_utc:                               how = .Use
 	case !p.has_offset:                          how = .Ignore
 	case how == .Check && !p.offset_has_seconds: how = .Check_Minutes
 	}
-	ns = zoned_ns(vm, {p.date, p.time}, p.has_time, how, p.offset, zone) or_return
+	ns = zoned_ns(vm, {p.date, p.time}, p.has_time, how, p.offset, zone, which) or_return
 	return ns, zone, true
 }
 
@@ -141,12 +142,11 @@ this_zoned :: proc "contextless" (vm: ^VM, this: Value) -> (z: ^Zoned, ok: bool)
 	return (^Zoned)(as_object(this)), true
 }
 
-// The first and the last moment of a day, which has to be in range as a whole.
-// https://tc39.es/proposal-temporal/#sec-temporal-getstartofday
+// Where a day begins and ends. It has to be in range as a whole.
 @(private="file")
 day_bounds :: proc "contextless" (vm: ^VM, zone: Zone, d: Iso_Date) -> (from, to: i128, ok: bool) {
-	from = zone_ns(vm, zone, {date = d}) or_return
-	to = zone_ns(vm, zone, {date = days_date(date_days(d) + 1)}) or_return
+	from = zone_day(vm, zone, d) or_return
+	to = zone_day(vm, zone, days_date(date_days(d) + 1)) or_return
 	return from, to, true
 }
 
@@ -166,7 +166,7 @@ apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool
 	z := this_zoned(vm, this) or_return
 	ns, zone := to_zoned(vm, arg(args, 0)) or_return
 	d := difference_read(vm, arg(args, 1), is_since, DATE_UNITS + TIME_UNITS, .Nanosecond, .Hour) or_return
-	if d.largest <= .Day && zone != z.zone {
+	if d.largest <= .Day && !zone_same(zone, z.zone) {
 		return UNDEFINED, throw_range(vm, "Days and longer units need the same time zone")
 	}
 	s: Span
@@ -189,7 +189,7 @@ text_of :: proc "contextless" (vm: ^VM, ns: i128, zone: Zone, shown: int, calend
 	b := builder(vm)
 	put_date_time(&b, zone_date_time(zone, ns), shown)
 	if has_offset {
-		put_offset(&b, zone_offset(zone))
+		put_offset(&b, zone_offset(zone, ns))
 	}
 	if zone_shown != .Never {
 		put_text(&b, "[!" if zone_shown == .Critical else "[")
@@ -233,7 +233,7 @@ get_hours_in_day :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 @(private="file")
 get_offset_nanoseconds :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	return number_value(f64(zone_offset(z.zone))), true
+	return number_value(f64(zone_offset(z.zone, z.ns))), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.offset
@@ -241,7 +241,9 @@ get_offset_nanoseconds :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 get_offset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	b := builder(vm)
-	put_offset(&b, zone_offset(z.zone))
+	offset := zone_offset(z.zone, z.ns) // It is not rounded here, unlike in a text with a date.
+	put_unit(&b, '-' if offset < 0 else '+')
+	put_time(&b, abs(offset), DIGITS_MINUTE if offset % UNIT_NS[.Minute] == 0 else DIGITS_AUTO)
 	return builder_done(&b)
 }
 
@@ -289,7 +291,7 @@ since :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 equals :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	ns, zone := to_zoned(vm, arg(args, 0)) or_return
-	return bool_value(z.ns == ns && z.zone == zone), true
+	return bool_value(z.ns == ns && zone_same(z.zone, zone)), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.with
@@ -302,12 +304,12 @@ with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Val
 	if others.has == {} {
 		return UNDEFINED, throw_type(vm, "The object has nothing to change")
 	}
-	how, rejects := options_read(vm, arg(args, 1), .Prefer) or_return
+	which, how, rejects := options_read(vm, arg(args, 1), .Prefer) or_return
 	f := fields_merge(.Zoned_Date_Time, t, others)
-	offset := i64(others.numbers[.Offset]) if .Offset in others.has else zone_offset(z.zone)
+	offset := i64(others.numbers[.Offset]) if .Offset in others.has else zone_offset(z.zone, z.ns)
 	t.date = fields_date(vm, &f, rejects) or_return
 	t.time = fields_time(vm, &f, rejects) or_return
-	ns := zoned_ns(vm, t, true, how, offset, z.zone) or_return
+	ns := zoned_ns(vm, t, true, how, offset, z.zone, which) or_return
 	return zoned_new(vm, ns, z.zone)
 }
 
@@ -316,12 +318,12 @@ with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Val
 with_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	t := this_plain(vm, this, .Zoned_Date_Time) or_return
-	t.time = 0
-	if v := arg(args, 0); v != UNDEFINED {
-		other := to_plain(vm, v, .Plain_Time) or_return
-		t.time = other.time
+	if arg(args, 0) == UNDEFINED {
+		ns := zone_day(vm, z.zone, t.date) or_return
+		return zoned_new(vm, ns, z.zone)
 	}
-	ns := zone_ns(vm, z.zone, t) or_return
+	other := to_plain(vm, args[0], .Plain_Time) or_return
+	ns := zone_ns(vm, z.zone, {t.date, other.time}) or_return
 	return zoned_new(vm, ns, z.zone)
 }
 
@@ -351,10 +353,11 @@ round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 	switch {
 	case unit == .Day:
 		from, to := day_bounds(vm, z.zone, t.date) or_return
-		ns = from + ns_round(ns - from, to - from, mode)
+		// If the clocks go back over midnight, the next day has begun once already before this one is over.
+		ns = from + ns_round(min(ns - from, to - from - 1), to - from, mode)
 	case unit != .Nanosecond || increment != 1:
 		t = time_carry(t.date, time_round(t.time, unit, increment, mode))
-		ns = zoned_ns(vm, t, true, .Prefer, zone_offset(z.zone), z.zone) or_return
+		ns = zoned_ns(vm, t, true, .Prefer, zone_offset(z.zone, z.ns), z.zone) or_return
 	}
 	return zoned_new(vm, ns, z.zone)
 }
@@ -363,25 +366,41 @@ round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 @(private="file")
 start_of_day :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	ns := zone_ns(vm, z.zone, {date = zone_date_time(z.zone, z.ns).date}) or_return
+	ns := zone_day(vm, z.zone, zone_date_time(z.zone, z.ns).date) or_return
 	return zoned_new(vm, ns, z.zone)
 }
 
-// None of the zones here has a change to find.
+// When the clocks are changed next, or were the last time before. null if never, as with UTC and offsets
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.gettimezonetransition
 @(private="file")
 transition :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	this_zoned(vm, this) or_return
+	z := this_zoned(vm, this) or_return
 	options := arg(args, 0)
 	options_check_short(vm, options) or_return
 	@(static, rodata)
 	WAYS := [?]string{"next", "previous"}
+	way: int
 	if is_string(options) {
-		if text_index(options, WAYS[:]) < 0 {
+		way = text_index(options, WAYS[:])
+		if way < 0 {
 			return UNDEFINED, throw_range(vm, "Invalid direction")
 		}
 	} else {
-		option_text(vm, options, "direction", WAYS[:], -1) or_return
+		way = option_text(vm, options, "direction", WAYS[:], -1) or_return
+	}
+	if z.zone < .Named {
+		return NULL, true
+	}
+	index, second := int(z.zone - .Named), i128(UNIT_NS[.Second])
+	at: i64
+	found: bool
+	if way == 0 {
+		at, found = time.zone_next(index, i64(math.floor_div(z.ns, second)))
+	} else {
+		at, found = time.zone_previous(index, i64(-math.floor_div(-z.ns, second))) // Within a second, its beginning is before this.
+	}
+	if ns := i128(at) * second; found && abs(ns) <= INSTANT_MOST {
+		return zoned_new(vm, ns, z.zone)
 	}
 	return NULL, true
 }

@@ -181,11 +181,13 @@ to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if has_both {
 		time = field_get(vm, arg(args, 0), "plainTime") or_return
 	}
-	if time != UNDEFINED {
-		other := to_plain(vm, time, .Plain_Time) or_return
-		t.time = other.time
-		date_time_check(vm, t) or_return
+	if time == UNDEFINED {
+		ns := zone_day(vm, zone, t.date) or_return
+		return zoned_new(vm, ns, zone)
 	}
+	other := to_plain(vm, time, .Plain_Time) or_return
+	t.time = other.time
+	date_time_check(vm, t) or_return
 	ns := zone_ns(vm, zone, t) or_return
 	return zoned_new(vm, ns, zone)
 }

@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package js
 
+import "lib:time"
+
 // What Temporal reads and writes as text: https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
 
 // All of the grammar is ASCII, so any other text comes out empty, which nothing in it is.
@@ -396,10 +398,13 @@ zone_named :: proc "contextless" (vm: ^VM, name: string) -> (zone: Zone, ok: boo
 	if is_same_word(name, "utc") {
 		return .Utc, true
 	}
+	if index, is_name := time.zone_find(name); is_name {
+		return .Named + Zone(index), true
+	}
 	r := Iso_Reader{text = name}
 	offset, has_seconds, is_offset := offset_read(&r)
 	if !is_offset || has_seconds || !is_end(&r) {
-		return .None, throw_range(vm, "The time zone is neither UTC nor an offset in minutes")
+		return .None, throw_range(vm, "There is no such time zone")
 	}
 	return zone_from_minutes(int(offset / UNIT_NS[.Minute])), true
 }
@@ -563,20 +568,21 @@ put_calendar :: proc "contextless" (b: ^Builder, shown: Calendar_Shown) {
 	}
 }
 
-// https://tc39.es/proposal-temporal/#sec-temporal-formatoffsettimezoneidentifier
+// https://tc39.es/proposal-temporal/#sec-temporal-formatdatetimeutcoffsetrounded
 @(private)
 put_offset :: proc "contextless" (b: ^Builder, offset: i64) {
-	put_unit(b, '-' if offset < 0 else '+')
-	put_time(b, abs(offset), DIGITS_MINUTE)
+	minutes := i64(ns_round(i128(offset), i128(UNIT_NS[.Minute]), .Half_Expand))
+	put_unit(b, '-' if minutes < 0 else '+')
+	put_time(b, abs(minutes), DIGITS_MINUTE)
 }
 
-// UTC, or an offset
+// UTC, an offset, or the name as the table has it, which is not replaced by the primary one
 @(private)
 put_zone :: proc "contextless" (b: ^Builder, zone: Zone) {
-	if zone == .Utc {
-		put_text(b, "UTC")
-	} else {
-		put_offset(b, zone_offset(zone))
+	switch {
+	case zone == .Utc:   put_text(b, "UTC")
+	case zone >= .Named: put_text(b, time.zone_name(int(zone - .Named)))
+	case:                put_offset(b, zone_offset(zone, 0))
 	}
 }
 

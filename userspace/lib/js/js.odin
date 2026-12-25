@@ -203,7 +203,8 @@ VM :: struct {
 	random_user_ptr:  rawptr,
 	on_wait:          Wait_Proc, // or nil: then Atomics.wait throws
 	wait_user_ptr:    rawptr,
-	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
+	utc_offset:       int, // minutes that local time is ahead of UTC, for all dates, if there is no zone
+	zone:             Zone, // of the user, by `zone_set`
 	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it

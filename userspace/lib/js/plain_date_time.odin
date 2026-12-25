@@ -191,7 +191,7 @@ to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Date_Time) or_return
 	zone := to_zone(vm, arg(args, 0)) or_return
-	option_disambiguation(vm, arg(args, 1)) or_return
-	ns := zone_ns(vm, zone, t) or_return
+	which := option_disambiguation(vm, arg(args, 1)) or_return
+	ns := zone_ns(vm, zone, t, which) or_return
 	return zoned_new(vm, ns, zone)
 }

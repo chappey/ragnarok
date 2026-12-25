@@ -12,9 +12,8 @@ in temporal_math.odin, what is read and written as text in temporal_text.odin, a
 A type is read into plain numbers before anything else happens, so a script that runs in between, such as a getter among the
 options, can change nothing that is still needed. An exact time and a length of time are whole nanoseconds in an i128.
 
-There is one calendar, iso8601, so no object notes which one it has. A time zone is UTC or a fixed offset. Others have a
-name, and need a table of what their clocks have shown. There is none yet, so a name is a RangeError: a wrong time would be
-worse.
+There is one calendar, iso8601, so no object notes which one it has. A time zone is UTC, a fixed offset, or a
+name that lib:time has.
 */
 
 @(private)
@@ -151,13 +150,13 @@ option_overflow :: proc "contextless" (vm: ^VM, options: Value) -> (rejects: boo
 	return which == 1, true
 }
 
-// Which of two times is meant when the clocks go back, or none when they go forward. Here they never do, so it is only read.
+// What to do with a time that the clocks show twice, or leave out
 // https://tc39.es/proposal-temporal/#sec-temporal-gettemporaldisambiguationoption
 @(private)
-option_disambiguation :: proc "contextless" (vm: ^VM, options: Value) -> bool {
+option_disambiguation :: proc "contextless" (vm: ^VM, options: Value) -> (which: Which_Time, ok: bool) {
 	options_check(vm, options) or_return
-	option_text(vm, options, "disambiguation", {"compatible", "earlier", "later", "reject"}, 0) or_return
-	return true
+	index := option_text(vm, options, "disambiguation", {"compatible", "earlier", "later", "reject"}, 0) or_return // as in Which_Time
+	return Which_Time(index), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-gettemporaloffsetoption

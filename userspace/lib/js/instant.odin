@@ -245,7 +245,7 @@ instant_text :: proc "contextless" (vm: ^VM, ns: i128, zone: Zone, shown: int) -
 	if zone == .None {
 		put_unit(&b, 'Z')
 	} else {
-		put_offset(&b, zone_offset(zone))
+		put_offset(&b, zone_offset(zone, ns))
 	}
 	return builder_done(&b)
 }

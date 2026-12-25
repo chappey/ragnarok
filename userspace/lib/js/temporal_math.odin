@@ -3,6 +3,7 @@ package js
 
 import "base:intrinsics"
 import "lib:math"
+import "lib:time"
 
 // The arithmetic of Temporal, on plain numbers. Nothing here runs a script.
 
@@ -360,17 +361,23 @@ date_span_days :: proc "contextless" (vm: ^VM, s: Date_Span, from: Iso_Date) -> 
 
 // -- Time zones --
 
-// The offset of one in minutes, or one of these
+// One of these, or an offset, or a name
 @(private)
 Zone :: enum i16 {
-	None = 0, // the zero value, which is not a time zone
-	Utc  = 1,
-	Zero = 5000, // +00:00. Others are this and their offset.
+	None  = 0, // the zero value, which is not a time zone
+	Utc   = 1,
+	Zero  = 5000, // +00:00. Others are this and their offset in minutes.
+	Named = 10000, // and from here on those of lib:time
 }
 
+// Nanoseconds that the clocks there are ahead of UTC at a time
 @(private)
-zone_offset :: proc "contextless" (zone: Zone) -> i64 {
-	return 0 if zone <= .Utc else i64(zone - .Zero) * UNIT_NS[.Minute]
+zone_offset :: proc "contextless" (zone: Zone, ns: i128) -> i64 {
+	switch {
+	case zone >= .Named: return time.zone_offset(int(zone - .Named), i64(math.floor_div(ns, i128(UNIT_NS[.Second])))) * UNIT_NS[.Second]
+	case zone <= .Utc:   return 0
+	}
+	return i64(zone - .Zero) * UNIT_NS[.Minute]
 }
 
 @(private)
@@ -378,30 +385,98 @@ zone_from_minutes :: proc "contextless" (minutes: int) -> Zone {
 	return .Zero + Zone(minutes)
 }
 
+// Whether a script has to take two zones for the same one. UTC has several names, but +00:00 is none of them.
+// https://tc39.es/proposal-temporal/#sec-temporal-timezoneequals
+@(private)
+zone_same :: proc "contextless" (one, two: Zone) -> bool {
+	primary :: proc "contextless" (zone: Zone) -> Zone {
+		if zone < .Named {
+			return zone
+		}
+		index := time.zone_primary(int(zone - .Named))
+		return .Utc if time.zone_name(index) == "UTC" else .Named + Zone(index)
+	}
+	return primary(one) == primary(two)
+}
+
 /*
-The zone of the system. The host says how far local time is ahead of UTC, and that is all that is known: neither where the
-user is nor when the clocks there change. So this is the offset itself, which the proposal allows, and not the name of some
-place that has it now: a script would take that for its rules, and get other times than from Date, which has the same offset
-for all dates. Without one, UTC is the honest name. An offset of 24 hours or more is none that a script could give back.
+The zone of the system. A host that knows its name has given it with `zone_set`. One that only says how far local time is
+ahead of UTC knows neither where the user is nor when the clocks there change. Then this is the offset itself, which the
+proposal allows, and not the name of some place that has it now: a script would take that for its rules, and get other times
+than from Date. Without an offset, UTC is the honest name. One of 24 hours or more is none that a script could give back.
 https://tc39.es/proposal-temporal/#sec-systemtimezoneidentifier
 */
 @(private)
 zone_system :: proc "contextless" (vm: ^VM) -> Zone {
+	if vm.zone != .None {
+		return vm.zone
+	}
 	return .Utc if vm.utc_offset == 0 || abs(vm.utc_offset) >= 24 * 60 else zone_from_minutes(vm.utc_offset)
+}
+
+// For the host: the zone of the user, by its name in the tz database, for Date as well as for Temporal. It counts instead of
+// `utc_offset`, also for scripts that run already. An empty name takes it back. False if there is none of that name.
+zone_set :: proc "contextless" (vm: ^VM, name: string) -> bool {
+	if name == "" {
+		vm.zone = .None
+		return true
+	}
+	index := time.zone_find(name) or_return
+	vm.zone = .Utc if time.zone_name(index) == "UTC" else .Named + Zone(index)
+	return true
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-getisodatetimefor
 @(private)
 zone_date_time :: proc "contextless" (zone: Zone, ns: i128) -> Iso_Date_Time {
-	return ns_date_time(ns + i128(zone_offset(zone)))
+	return ns_date_time(ns + i128(zone_offset(zone, ns)))
 }
 
-// Each time of day is there once in a zone whose offset never changes. Without a zone it is as in UTC, and not checked.
+// When the clocks of a zone show a time, in seconds. In one whose offset never changes that is once.
+// https://tc39.es/proposal-temporal/#sec-temporal-getpossibleepochnanoseconds
+@(private)
+zone_when :: proc "contextless" (zone: Zone, local: i64) -> time.Zone_Times {
+	if zone >= .Named {
+		return time.zone_when(int(zone - .Named), local)
+	}
+	at := local - zone_offset(zone, 0) / UNIT_NS[.Second]
+	return {count = 1, first = at, last = at}
+}
+
+// Which time is meant if the clocks show it twice or not at all
+@(private)
+Which_Time :: enum u8 {
+	Compatible, // the first of two, and by the offset before the change if it is left out
+	Earlier,
+	Later,
+	Reject,
+}
+
+// Without a zone it is as in UTC, and not checked.
 // https://tc39.es/proposal-temporal/#sec-temporal-getepochnanosecondsfor
 @(private)
-zone_ns :: proc "contextless" (vm: ^VM, zone: Zone, t: Iso_Date_Time) -> (ns: i128, ok: bool) {
-	ns = date_time_ns(t) - i128(zone_offset(zone))
-	return ns, zone == .None || instant_check(vm, ns)
+zone_ns :: proc "contextless" (vm: ^VM, zone: Zone, t: Iso_Date_Time, which := Which_Time.Compatible) -> (ns: i128, ok: bool) {
+	local := date_time_ns(t)
+	if zone == .None {
+		return local, true
+	}
+	second := math.floor_div(local, i128(UNIT_NS[.Second]))
+	w := zone_when(zone, i64(second))
+	if w.count != 1 && which == .Reject {
+		return 0, throw_range(vm, "The clocks of the time zone show that time twice or not at all")
+	}
+	is_last := which == .Later || which == .Compatible && w.count == 0
+	ns = local + (i128(w.last if is_last else w.first) - second) * i128(UNIT_NS[.Second])
+	return ns, instant_check(vm, ns)
+}
+
+// The first moment of a day, which is not midnight if the clocks go forward then.
+// https://tc39.es/proposal-temporal/#sec-temporal-getstartofday
+@(private)
+zone_day :: proc "contextless" (vm: ^VM, zone: Zone, date: Iso_Date) -> (ns: i128, ok: bool) {
+	w := zone_when(zone, i64(date_days(date)) * 24 * 60 * 60)
+	ns = i128(w.first if w.count > 0 else w.change) * i128(UNIT_NS[.Second])
+	return ns, instant_check(vm, ns)
 }
 
 // What an offset that is given with a time zone is for
@@ -411,23 +486,43 @@ Offset_Use :: enum u8 {
 	Use,
 	Prefer, // if it is one that the zone has then
 	Check, // it has to be one, which is called reject
-	Check_Minutes, // the same, but rounded to minutes it fits too
+	Check_Minutes, // the same, but one that is rounded to minutes fits too
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-interpretisodatetimeoffset
 @(private)
-zoned_ns :: proc "contextless" (vm: ^VM, t: Iso_Date_Time, has_time: bool, how: Offset_Use, offset: i64, zone: Zone) -> (ns: i128, ok: bool) {
-	if !has_time || how == .Ignore {
-		return zone_ns(vm, zone, {t.date, t.time if has_time else 0})
+zoned_ns :: proc "contextless" (vm: ^VM, t: Iso_Date_Time, has_time: bool, how: Offset_Use, offset: i64, zone: Zone, which := Which_Time.Compatible) -> (ns: i128, ok: bool) {
+	if !has_time {
+		return zone_day(vm, zone, t.date)
 	}
-	if how == .Use {
-		ns = date_time_ns(t) - i128(offset)
+	local := date_time_ns(t)
+	switch how {
+	case .Ignore: return zone_ns(vm, zone, t, which)
+	case .Use:
+		ns = local - i128(offset)
 		return ns, instant_check(vm, ns)
+	case .Prefer, .Check, .Check_Minutes:
 	}
-	// The offsets here are whole minutes, so nothing is left to round.
 	instant_check(vm, i128(date_days(t.date)) * NS_PER_DAY) or_return
-	ns = zone_ns(vm, zone, t) or_return
-	return ns, how == .Prefer || offset == zone_offset(zone) || throw_range(vm, "The offset does not fit the time zone")
+	second := i64(math.floor_div(local, i128(UNIT_NS[.Second])))
+	w := zone_when(zone, second)
+	for at, i in ([2]i64{w.first, w.last}) {
+		if i >= w.count {
+			break
+		}
+		theirs := (second - at) * UNIT_NS[.Second]
+		if how == .Check_Minutes && theirs != offset {
+			theirs = i64(ns_round(i128(theirs), i128(UNIT_NS[.Minute]), .Half_Expand))
+		}
+		if theirs == offset {
+			ns = local - i128(second - at) * i128(UNIT_NS[.Second])
+			return ns, instant_check(vm, ns)
+		}
+	}
+	if how != .Prefer {
+		return 0, throw_range(vm, "The offset does not fit the time zone")
+	}
+	return zone_ns(vm, zone, t, which)
 }
 
 // -- Differences --
@@ -512,13 +607,16 @@ zoned_until :: proc "contextless" (vm: ^VM, one, two: i128, zone: Zone, largest:
 	if date_order(first.date, last.date) == 0 {
 		return {time = two - one}, true
 	}
-	// Days that are longer or shorter would need a second look, but there are none.
 	sign := 1 if two > one else -1
 	until := last.date
 	if sign_of(last.time - first.time) == -sign {
 		until = days_date(date_days(until) - sign)
 	}
 	between := zone_ns(vm, zone, {until, first.time}) or_return
+	if sign_of(two - between) == -sign { // as the clocks were changed on that day
+		until = days_date(date_days(until) - sign)
+		between = zone_ns(vm, zone, {until, first.time}) or_return
+	}
 	return {date_until(first.date, until, min(largest, .Day)), two - between}, true
 }
 

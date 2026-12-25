@@ -8,8 +8,8 @@ import "lib:math"
 Date: https://262.ecma-international.org/11.0/#sec-date-objects
 
 A date is a time value: milliseconds since 1970 in UTC, or NaN. What time it is and how far local time is from UTC, the
-host says in `VM.clock` and `VM.utc_offset`. The offset is one for all dates, as everywhere in the OS: there are no rules
-for summer time. The toLocale methods always write as in the United States, and ignore their arguments.
+host says: in `VM.clock`, and by `zone_set` or in `VM.utc_offset`. With a zone, each date has the offset that was right then;
+the other one is the same for all dates. The toLocale methods always write as in the United States, and ignore their arguments.
 */
 
 @(private="file") MS_PER_DAY :: 86_400_000
@@ -160,10 +160,29 @@ time_clip :: proc "contextless" (t: f64) -> f64 {
 	return math.trunc(t) + 0 if abs(t) <= TIME_MOST else math.NAN
 }
 
-// Milliseconds that local time is ahead of UTC
+// What the clocks of the user show at a time, which is not NaN
+// https://262.ecma-international.org/17.0/#sec-localtime
 @(private="file")
-offset :: proc "contextless" (vm: ^VM) -> f64 {
-	return f64(vm.utc_offset) * 60_000
+local_time :: proc "contextless" (vm: ^VM, t: f64) -> f64 {
+	if vm.zone == .None {
+		return t + f64(vm.utc_offset) * 60_000
+	}
+	return t + f64(zone_offset(vm.zone, i128(t) * 1_000_000) / 1_000_000)
+}
+
+// When they show it. If that is twice it is the first time, and if they go over it, it is by the offset before that.
+// https://262.ecma-international.org/17.0/#sec-utc-t
+@(private="file")
+utc_time :: proc "contextless" (vm: ^VM, local: f64) -> f64 {
+	if vm.zone == .None {
+		return local - f64(vm.utc_offset) * 60_000
+	}
+	if !(abs(local) <= TIME_MOST + MS_PER_DAY) { // NaN, or not in range in any zone
+		return math.NAN
+	}
+	second := math.floor(local / 1000)
+	w := zone_when(vm.zone, i64(second))
+	return local + (f64(w.last if w.count == 0 else w.first) - second) * 1000
 }
 
 @(private="file")
@@ -217,7 +236,7 @@ date_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		p := #partial Parts{.Day = 1}
 		parts_read(vm, args, .Year, 7, &p) or_return
 		p[.Year] = year_full(p[.Year])
-		t = time_of(p) - offset(vm)
+		t = utc_time(vm, time_of(p))
 	}
 	proto := proto_for(vm, new_target, .Date) or_return
 	d := object_new(vm, Wrapper, .Date, proto)
@@ -273,7 +292,7 @@ date_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		return number_value(t), true
 	}
 	how := as_int(vm.callee.data[0])
-	p := parts_of(t if how & IS_UTC != 0 else t + offset(vm))
+	p := parts_of(t if how & IS_UTC != 0 else local_time(vm, t))
 	return number_value(p[Part(how &~ IS_UTC)]), true
 }
 
@@ -281,14 +300,14 @@ date_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 date_get_timezone_offset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	_, t := this_date(vm, this) or_return
-	return number_value(t if t != t else f64(-vm.utc_offset)), true
+	return number_value(t if t != t else (t - local_time(vm, t)) / 60_000 + 0), true
 }
 
 // https://262.ecma-international.org/11.0/#sec-date.prototype.getyear
 @(private="file")
 date_get_year :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	_, t := this_date(vm, this) or_return
-	return number_value(t if t != t else parts_of(t + offset(vm))[.Year] - 1900), true
+	return number_value(t if t != t else parts_of(local_time(vm, t))[.Year] - 1900), true
 }
 
 @(private="file")
@@ -313,16 +332,16 @@ https://262.ecma-international.org/11.0/#sec-date.prototype.setfullyear
 @(private="file")
 date_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	how := as_int(vm.callee.data[0])
-	first, ahead := Part(how &~ IS_UTC), 0 if how & IS_UTC != 0 else offset(vm)
+	first, is_utc := Part(how &~ IS_UTC), how & IS_UTC != 0
 	d, t := this_date(vm, this) or_return
 	is_date := t == t
-	p := parts_of(t + ahead if is_date else 0)
+	p := parts_of(0 if !is_date else t if is_utc else local_time(vm, t))
 	given := args if len(args) > 0 else {UNDEFINED}
 	parts_read(vm, given, first, int(DATE_PARTS[first][2].arity), &p) or_return
 	if !is_date && first != .Year {
 		return number_value(math.NAN), true
 	}
-	return time_set(d, time_of(p) - ahead), true
+	return time_set(d, time_of(p) if is_utc else utc_time(vm, time_of(p))), true
 }
 
 // https://262.ecma-international.org/11.0/#sec-date.prototype.setyear
@@ -330,9 +349,9 @@ date_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 date_set_year :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, t := this_date(vm, this) or_return
 	year := to_number(vm, arg(args, 0)) or_return
-	p := parts_of(t + offset(vm) if t == t else 0)
+	p := parts_of(local_time(vm, t) if t == t else 0)
 	p[.Year] = year_full(year)
-	return time_set(d, time_of(p) - offset(vm)), true
+	return time_set(d, utc_time(vm, time_of(p))), true
 }
 
 // https://262.ecma-international.org/11.0/#sec-date.prototype-@@toprimitive
@@ -409,7 +428,8 @@ date_text :: proc "contextless" (vm: ^VM, t: f64, form: Date_Form) -> (result: V
 		put_text(&b, "Invalid Date")
 		return builder_done(&b)
 	}
-	p := parts_of(t if form == .Utc else t + offset(vm))
+	local := t if form == .Utc else local_time(vm, t)
+	p := parts_of(local)
 	weekday, month := WEEKDAYS[int(p[.Weekday])], MONTHS[int(p[.Month])]
 	switch form {
 	case .Full, .Day, .Time:
@@ -427,8 +447,8 @@ date_text :: proc "contextless" (vm: ^VM, t: f64, form: Date_Form) -> (result: V
 		}
 		if form != .Day {
 			put_clock(&b, p, p[.Hours], 2)
-			put_text(&b, " GMT-" if vm.utc_offset < 0 else " GMT+")
-			minutes := abs(vm.utc_offset)
+			put_text(&b, " GMT-" if local < t else " GMT+")
+			minutes := int(abs(local - t) / 60_000)
 			put_digits(&b, f64(minutes / 60 * 100 + minutes % 60), 4)
 		}
 	case .Utc:
@@ -598,10 +618,10 @@ text_time :: proc "contextless" (vm: ^VM, s: ^String) -> f64 {
 		text = string(narrow(s)[:s.length])
 	}
 	if t, is_local, ok := iso_time(text); ok {
-		return t - offset(vm) if is_local else t
+		return utc_time(vm, t) if is_local else t
 	}
 	if t, is_local, ok := loose_time(text); ok {
-		return t - offset(vm) if is_local else t
+		return utc_time(vm, t) if is_local else t
 	}
 	return math.NAN
 }
