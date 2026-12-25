@@ -42,7 +42,8 @@ Page :: struct {
 	pictures: Picture_Of,
 	values:   html.Value, // what the controls hold
 	is_defined: proc "contextless" (user_ptr: rawptr, id: Id) -> bool, // whether a script made a class for this element, if not nil
-	defined_user_ptr: rawptr,
+	has_state:  proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // whether that class gave it this state
+	defined_user_ptr: rawptr, // for both
 	trees:    Trees, // for the program to set after `load`
 	user_ptr: rawptr,
 	using pointed: Pointed,
@@ -130,7 +131,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	}
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
-	c.is_state, c.user_ptr = is_state, p
+	c.is_state, c.has_state, c.user_ptr = is_state, has_state, p
 	if sifts {
 		css.sift_open(c, p.names[:])
 	}
@@ -149,7 +150,7 @@ load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unkno
 	p.l.out_count = 0
 	p.scrolls = {}
 	p.places_due = false
-	p.is_defined, p.defined_user_ptr, p.trees = nil, nil, {}
+	p.is_defined, p.has_state, p.defined_user_ptr, p.trees = nil, nil, nil, {}
 	p.c.scripts = scripts
 	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles
 	html.parse(&p.parser, &p.d, data, said, scripts)

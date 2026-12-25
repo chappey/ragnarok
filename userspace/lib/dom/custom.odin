@@ -24,6 +24,12 @@ Def :: enum {
 	Disconnected,
 	Changed,
 	Observed, // a list of the attributes that Changed is told of, or UNDEFINED
+	Form_Told, // functions, or UNDEFINED. Only for a control of forms, as the next two
+	Reset_Told,
+	Off_Told,
+	Is_Field, // TRUE if it is a control of forms, see internals.odin
+	No_Internals, // TRUE if its class does not want them,
+	No_Shadow, // or no shadow tree
 }
 @(private)
 DEF_VALUES :: len(Def)
@@ -52,6 +58,8 @@ Reaction :: enum i32 {
 	Connected,
 	Disconnected,
 	Changed,
+	Field, // its form, or whether it is disabled, may have changed
+	Reset, // its form was
 }
 @(private)
 REACTION_VALUES :: 5 // which, the element, and for Changed the name, the old and the new value
@@ -68,7 +76,8 @@ customs_open :: proc "contextless" (d: ^Dom) {
 	d.defs, d.reactions, d.awaited_names = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED
 	d.def_places, d.customs = {}, {}
 	d.vm.host_due, d.vm.on_host_due = false, reactions_run
-	d.view.is_defined, d.view.defined_user_ptr = is_defined, d
+	d.view.is_defined, d.view.has_state, d.view.defined_user_ptr = is_defined, has_state, d
+	d.hidden, d.has_fields = js.UNDEFINED, false
 }
 
 @(private)
@@ -76,6 +85,7 @@ customs_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.defs)
 	js.vm_mark(&d.vm, d.reactions)
 	js.vm_mark(&d.vm, d.awaited_names)
+	js.vm_mark(&d.vm, d.hidden)
 }
 
 // -- Definitions --
@@ -187,6 +197,30 @@ customs_define :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			}
 		}
 	}
+	if v := js.keep(vm, js.get(vm, maker, js.key_of(vm, "disabledFeatures") or_return) or_return); v != js.UNDEFINED {
+		from := js.list_from(vm, v) or_return
+		js.keep(vm, js.object_value(from))
+		for i := u32(0); i < from.count; i += 1 {
+			feature: [16]u8
+			text := js.to_string(vm, from.items[i]) or_return
+			if js.string_bytes(text) <= len(feature) {
+				switch js.string_text(text, feature[:]) {
+				case "internals": parts[Def.No_Internals] = js.TRUE
+				case "shadow":    parts[Def.No_Shadow] = js.TRUE
+				}
+			}
+		}
+	}
+	if js.to_boolean(js.get(vm, maker, js.key_of(vm, "formAssociated") or_return) or_return) {
+		parts[Def.Is_Field] = js.TRUE
+		for called, i in ([3]string{"formAssociatedCallback", "formResetCallback", "formDisabledCallback"}) {
+			f := js.keep(vm, js.get(vm, proto, js.key_of(vm, called) or_return) or_return)
+			if f != js.UNDEFINED && !js.is_callable(f) {
+				return js.UNDEFINED, js.throw_type(vm, "The callbacks of a custom element have to be functions")
+			}
+			parts[int(Def.Form_Told) + i] = f
+		}
+	}
 	// Only now, as the getters of the class can define others.
 	if def_of(d, name) != 0 {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "This name has a class already")
@@ -203,6 +237,7 @@ customs_define :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	hash := hash_of(name)
 	d.def_hashes[d.def_count] = hash
 	d.def_count += 1
+	d.has_fields |= parts[Def.Is_Field] == js.TRUE
 	at := hash % len(d.def_places)
 	for d.def_places[at] != 0 {
 		at = (at + 1) % len(d.def_places)
@@ -291,6 +326,10 @@ custom_of :: proc "contextless" (d: ^Dom, id: Id) -> int {
 @(private)
 custom_set :: proc "contextless" (d: ^Dom, id: Id, def: int) {
 	d.customs[id] = {u16(def), doc(d).nodes[id].serial}
+	if def != BROKEN && def_part(d, def, .Is_Field) == js.TRUE {
+		doc(d).nodes[id].marks += {.Field}
+		d.version += 1 // it is in lists of controls now
+	}
 	if def != BROKEN && is_in_page(d, id) {
 		page.defined_changed(d.view, id)
 	}
@@ -334,10 +373,13 @@ customs_note :: proc "contextless" (d: ^Dom, top: Id, what: Reaction) {
 			continue
 		}
 		if custom_of(d, at) != 0 {
-			if what != .Upgrade {
+			if what != .Upgrade && what != .Field {
 				reaction_note(d, what, at)
 			}
-		} else if what != .Disconnected && def_for(d, at) != 0 {
+			if what != .Upgrade && .Field in doc.nodes[at].marks {
+				reaction_note(d, .Field, at)
+			}
+		} else if what != .Disconnected && what != .Field && def_for(d, at) != 0 {
 			reaction_note(d, .Upgrade, at)
 		}
 	}
@@ -379,6 +421,9 @@ is_observed :: proc "contextless" (d: ^Dom, def: int, name: string) -> bool {
 custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had: bool) {
 	if d.def_count == 0 || d.ended != .None {
 		return
+	}
+	if d.has_fields && (name == "disabled" || name == "form") {
+		customs_note(d, id, .Field)
 	}
 	def := custom_of(d, id)
 	if def == 0 || !is_observed(d, def, name) {
@@ -433,6 +478,10 @@ react :: proc "contextless" (d: ^Dom, what: Reaction, element: Value, more: []Va
 	def := custom_of(d, id) if id != 0 else 0
 	if def == 0 {
 		return true
+	}
+	#partial switch what {
+	case .Field: return field_react(d, id, element)
+	case .Reset: return field_call(d, def, .Reset_Told, element)
 	}
 	f := def_part(d, def, .Connected if what == .Connected else .Disconnected if what == .Disconnected else .Changed)
 	if f == js.UNDEFINED {
@@ -491,7 +540,10 @@ element_upgrade :: proc "contextless" (d: ^Dom, element: Value) -> bool {
 	for i := 0; i < int(news.count); i += 3 {
 		react(d, .Changed, element, news.items[i:][:3]) or_return
 	}
-	return react(d, .Connected, element, nil) if was_there else true
+	if was_there {
+		react(d, .Connected, element, nil) or_return
+	}
+	return react(d, .Field, element, nil) if def_part(d, def, .Is_Field) == js.TRUE else true
 }
 
 // https://dom.spec.whatwg.org/#concept-create-element, for one that has a class

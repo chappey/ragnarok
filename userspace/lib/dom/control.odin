@@ -22,6 +22,7 @@ Act :: enum u8 {
 	Send, // a form, then too, without asking the page
 	Ask_Send, // the same as by its button `other`, if that is not 0
 	Reset, // a form
+	Report, // it says `text` to the user, as what this holds is not right
 }
 
 Action :: struct {
@@ -41,6 +42,9 @@ act :: proc "contextless" (d: ^Dom, id: Id, a: Action) {
 // What it holds, which can be the next change of anything away. `is_on` is for those that can be.
 @(private)
 holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
+	if html.control_of(doc(d), id) == .Custom {
+		return field_sends(d, id)
+	}
 	if d.hooks.sends != nil {
 		return d.hooks.sends(d.hooks.user_ptr, id)
 	}
@@ -53,7 +57,7 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 
 @(private)
 Control_Get :: enum i32 {
-	Value, Checked, Start, End, Form, Label_Control, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index,
+	Value, Checked, Start, End, Form, Labels, Label_Control, Label_Form, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index,
 }
 
 @(private)
@@ -87,7 +91,19 @@ control_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		spend(d, doc(d).node_count)
 		form := html.form_of(doc(d), id)
 		return wrap(d, form)
+	case .Labels:
+		if html.control_of(doc(d), id) == .Hidden {
+			return js.NULL, true
+		}
+		return list_of(d, this, .Labels)
 	case .Label_Control: return wrap(d, labeled(d, id))
+	case .Label_Form: // https://html.spec.whatwg.org/multipage/forms.html#dom-label-form
+		control := labeled(d, id)
+		if control == 0 || html.control_of(doc(d), control) == .None {
+			return js.NULL, true
+		}
+		spend(d, doc(d).node_count)
+		return wrap(d, html.form_of(doc(d), control))
 	case .Type:          return text_value(vm, "textarea" if doc(d).nodes[id].tag == .Textarea else "select-multiple" if has_attr(d, id, "multiple") else "select-one")
 	case .Select_Value:
 		if option := choice_of(d, id); option != 0 {
@@ -368,7 +384,9 @@ form_reset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	type := text_value(vm, "reset") or_return
 	e := event_make(d, .Event, type, {.Ready, .Trusted, .Bubbles, .Cancelable}) or_return
 	if dispatch(d, h, e) or_return {
+		id, _ = node_in(d, this)
 		act(d, id, {act = .Reset})
+		fields_reset(d, id)
 	}
 	return js.UNDEFINED, true
 }
@@ -401,7 +419,11 @@ takes_focus :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	#partial switch html.control_of(doc, id) {
 	case .None:
 	case .Hidden: return false
-	case:         return !html.is_disabled(doc, id)
+	case .Custom:
+		if html.is_disabled(doc, id) {
+			return false
+		}
+	case: return !html.is_disabled(doc, id)
 	}
 	n := &doc.nodes[id]
 	return has_attr(d, id, "tabindex") || has_attr(d, id, "contenteditable") || n.tag == .A && has_attr(d, id, "href") || n.tag == .Summary
@@ -492,7 +514,7 @@ acts_for :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 		if n.kind != .Element || n.space != .None {
 			continue
 		}
-		if kind := html.control_of(doc(d), at); kind != .None && kind != .Hidden {
+		if kind := html.control_of(doc(d), at); kind != .None && kind != .Hidden && kind != .Custom {
 			return at
 		}
 		#partial switch n.tag {

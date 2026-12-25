@@ -564,7 +564,7 @@ value_of :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, on:
 	context = g_context
 	d := &g_page.d
 	switch html.control_of(d, node) {
-	case .None:
+	case .None, .Custom:
 	case .Checkbox, .Radio:
 		value, _ = html.attr(d, node, "value")
 		_, on = html.attr(d, node, "checked")

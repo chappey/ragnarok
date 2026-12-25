@@ -321,6 +321,11 @@ control_sends :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string
 		value, named = html.attr(d, option, "value")
 		return value if named else label_of(option), true
 	case .File: return string(g_kept[c.at:][:c.count]) if c != nil else "", true
+	case .Custom:
+		if g_scripts.dom != nil {
+			return dom.field_sends(g_scripts.dom, node)
+		}
+		return
 	}
 	value, _ = html.attr(d, node, "value")
 	return value, true
@@ -584,8 +589,8 @@ focus_next :: proc "contextless" (back: bool) {
 @(private = "file")
 takes_keys :: proc "contextless" (id: html.Id) -> bool {
 	#partial switch html.control_of(&g_page.d, id) {
-	case .None, .Hidden: return false
-	case .Button:        return g_scripts.state == .On
+	case .None, .Hidden, .Custom: return false
+	case .Button: return g_scripts.state == .On
 	}
 	return !html.is_disabled(&g_page.d, id) && !page.is_inert(g_page, id)
 }
@@ -655,7 +660,17 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Submit, .Image: form_send(html.form_of(d, node), node)
 	case .Reset:
 		focus_set(0)
-		form_reset(html.form_of(d, node))
+		form := html.form_of(d, node)
+		if g_scripts.state != .On || g_scripts.dom == nil || form == 0 {
+			form_reset(form)
+			return
+		}
+		ref := html.ref_of(d, form)
+		if dom.reset_send(g_scripts.dom, form) {
+			form = html.find(d, ref) // a script may have changed all of the page
+			form_reset(form)
+			dom.reset_over(g_scripts.dom, form)
+		}
 	case .Button:
 		#partial switch g_scripts.state {
 		case .On:  focus_set(node) // and all else is up to the page
@@ -775,6 +790,7 @@ control_act :: proc "contextless" (_: rawptr, node: html.Id, a: dom.Action) {
 	case .Send:     tell_control(node, {.Send})
 	case .Ask_Send: tell_control(a.other if a.other != 0 else node, {.Ask_Send})
 	case .Reset:    form_reset(node)
+	case .Report:   note_set(a.text)
 	}
 }
 

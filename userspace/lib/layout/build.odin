@@ -157,7 +157,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	#partial switch n.tag {
 	case .Img, .Iframe, .Video, .Canvas, .Svg, .Object, .Embed: own = n.space == .None || n.tag == .Svg
 	case .Button: own = false
-	case: own = control != .None
+	case: own = control != .None && control != .Custom // that shows what is in it
 	}
 	if own {
 		kind = .Control if control != .None && control != .Image else .Picture

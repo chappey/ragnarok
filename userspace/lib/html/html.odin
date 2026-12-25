@@ -35,7 +35,7 @@ Node :: struct {
 	kind:        Kind,
 	tag:         Tag,
 	space:       Space,   // it is part of a drawing or a formula
-	shares:      bool, // another node may have the same attributes, so none of them is changed in its place
+	marks:       Marks,
 	parent, first, last, before, next: Id,
 	shadow:      Id, // the root of its shadow tree, or 0. See shadow.odin
 	slot:        Id, // which shows it in the shadow tree of its parent, or 0
@@ -48,6 +48,12 @@ Node :: struct {
 	attr_count:  u16,
 	serial:      u16, // of what has this number: one more each time that a node is freed
 	user:        u32, // of whoever reads the tree
+}
+
+Marks :: bit_set[Mark; u8]
+Mark :: enum u8 {
+	Shares, // another node may have the same attributes, so none of them is changed in its place
+	Field, // an element of a script that counts as a control of a form
 }
 
 // The namespace of an element. https://infra.spec.whatwg.org/#namespaces

@@ -798,7 +798,7 @@ control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 			}
 		}
 		return min(w, 400) + 18, line * rows
-	case .None, .Text, .Password, .Hidden:
+	case .None, .Text, .Password, .Hidden, .Custom:
 	}
 	return attr(l, b.node, "size", 20) * letter + 4, line
 }

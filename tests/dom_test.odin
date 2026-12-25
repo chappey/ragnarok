@@ -1425,6 +1425,28 @@ control_acts :: proc "contextless" (user_ptr: rawptr, id: html.Id, a: dom.Action
 }
 
 @(test)
+dom_has_internals :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><style>x-a { width: 10px; display: block } x-a:state(big) { width: 90px } x-a:state(--b):disabled { width: 50px }</style><body><form id=f><fieldset id=s><label id=l for=a>L</label><x-a id=a name=n></x-a></fieldset><input name=i value=1></form><form id=g></form>`)
+	read()
+	says(t, run(`class A extends HTMLElement { static formAssociated = true; constructor() { super(); this.i = this.attachInternals() } connectedCallback() { console.log('in') }
+		formAssociatedCallback(f) { console.log('form', f && f.id) } formDisabledCallback(is) { console.log('off', is) } formResetCallback() { console.log('reset') } }
+		customElements.define('x-a', A); var a = document.getElementById('a'); console.log(a.i.form === f, f.elements.length, f.elements[1] === a, a.i.labels.length, a.i.labels[0] === l, l.control === a, a.i.shadowRoot)`),
+		"in;form f;true 3 true 1 true true null;")
+	says(t, run(`a.i.setFormValue('é&='); console.log(new URLSearchParams(new FormData(f)).toString()); let d = new FormData; d.append('p', '1 2'); d.append('', 'é'); a.i.setFormValue(d); console.log([...new FormData(f)].join('|')); a.i.setFormValue(null); console.log([...new FormData(f)].join('|'))`),
+		"n=%C3%A9%26%3D&i=1;p,1 2|,é|i,1;i,1;")
+	says(t, run(`s.disabled = true; s.disabled = false`), "off true;off false;")
+	says(t, run(`g.append(a); console.log(a.i.form === g); a.remove(); console.log(a.i.form); f.append(a); f.reset()`), "form g;in;true;form null;null;in;form f;reset;")
+	says(t, run(`let v = a.i.validity; a.oninvalid = e => console.log(e.type, e.bubbles); console.log(v.valid, a.i.checkValidity()); a.i.setValidity({tooLong: 1}, 'no'); console.log(v === a.i.validity, v.valid, v.tooLong, v.customError, a.i.validationMessage, a.i.checkValidity()); a.i.setValidity({}); console.log(v.valid, a.i.validationMessage === '')`),
+		"true true;invalid false;true false true false no false;true true;")
+	says(t, run(`try { a.i.setValidity({badInput: 1}) } catch (e) { console.log(e.name) } try { a.i.setValidity({badInput: 1}, 'x', f) } catch (e) { console.log(e.name) } try { a.attachInternals() } catch (e) { console.log(e.name) } try { f.attachInternals() } catch (e) { console.log(e.name) }`),
+		"TypeError;NotFoundError;NotSupportedError;NotSupportedError;")
+	says(t, run(`let w = () => getComputedStyle(a).width; let st = a.i.states; console.log(w()); st.add('big'); console.log(w(), a.matches(':state(big)'), [...st].join(), st.size, st instanceof CustomStateSet); st.delete('big'); st.add('--b'); console.log(w()); a.setAttribute('disabled', ''); console.log(w()); st.clear(); console.log(w(), a.i.willValidate); try { CustomStateSet.prototype.add.call(new Set, 'x') } catch (e) { console.log(e.name) }`),
+		"10px;90px true big 1 true;10px;off true;50px;10px false;TypeError;")
+	says(t, run(`customElements.define('x-n', class extends HTMLElement { static disabledFeatures = ['internals', 'shadow'] }); for (let f of ['attachInternals', 'attachShadow']) try { document.createElement('x-n')[f]({mode: 'open'}) } catch (e) { console.log(e.name) }
+		customElements.define('x-o', class extends HTMLElement { constructor() { super(); this.i = this.attachInternals() } }); let o = document.createElement('x-o'); console.log(o.i.states.size); try { o.i.setFormValue('') } catch (e) { console.log(e.name) }`),
+		"NotSupportedError;NotSupportedError;0;NotSupportedError;")
+}
+@(test)
 dom_has_controls :: proc(t: ^testing.T) {
 	kept, chosen, logs_acts = {}, 0, true
 	defer logs_acts = false
@@ -1436,6 +1458,8 @@ dom_has_controls :: proc(t: ^testing.T) {
 		"5;Caret Input 1 7;Caret Input 0 8;null;q;")
 	says(t, run(`var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; Object.defineProperty(a, 'value', {set(v) { console.log('seen', v) }, configurable: true}); a.value = 1; set.call(a, 2); delete a.value; console.log(a.value)`),
 		"seen 1;2;")
+	says(t, run(`console.log(a.labels.length, a.labels[0] === l, a.labels === a.labels, l.form === f, b.labels.length); d.innerHTML = '<fieldset disabled id=fs><legend><input id=x1></legend><legend><input id=x2></legend><input id=x3><p><output></output></p></fieldset>'; console.log([x1, x2, x3].map(x => x.matches(':disabled')).join(), fs.elements.length, fs.elements[2] === x3); d.innerHTML = ''`),
+		"1 true true true 0;false,true,true 4 true;")
 	// A listener sees the new state, and a cancelled click takes it back.
 	says(t, run(`c.onclick = () => console.log('now', c.checked); c.oninput = c.onchange = e => console.log(e.type, e.bubbles); c.click(); c.onclick = e => { console.log('no', c.checked); e.preventDefault() }; c.click(); console.log(c.checked)`),
 		"now true;input true;change true;no false;true;")

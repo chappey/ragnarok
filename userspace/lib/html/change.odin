@@ -130,9 +130,11 @@ span_new :: proc "contextless" (d: ^Document, text: string) -> (s: Span, ok: boo
 clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 	one :: proc "contextless" (d: ^Document, id: Id) -> Id {
 		n := &d.nodes[id]
-		n.shares ||= n.attr_count > 0
+		if n.attr_count > 0 {
+			n.marks += {.Shares}
+		}
 		return node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = n.text if has_text(n) else {},
-			attrs = n.attrs, attr_count = n.attr_count, shares = n.shares})
+			attrs = n.attrs, attr_count = n.attr_count, marks = n.marks & {.Shares}})
 	}
 	made := one(d, id)
 	if !deep || made == 0 {
@@ -381,14 +383,15 @@ attrs_own :: proc "contextless" (d: ^Document, id: Id, more: bool) -> bool {
 	n := &d.nodes[id]
 	count := int(n.attr_count)
 	is_last := int(n.attrs) + count == d.attr_count
-	if !n.shares && (!more || is_last && d.attr_count < len(d.attrs)) {
+	if .Shares not_in n.marks && (!more || is_last && d.attr_count < len(d.attrs)) {
 		return true
 	}
 	if d.attr_count + count + int(more) > len(d.attrs) {
 		return false
 	}
 	copy(d.attrs[d.attr_count:], d.attrs[n.attrs:][:count])
-	n.attrs, n.shares = u32(d.attr_count), false
+	n.attrs = u32(d.attr_count)
+	n.marks -= {.Shares}
 	d.attr_count += count
 	return true
 }

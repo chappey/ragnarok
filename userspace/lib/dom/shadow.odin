@@ -11,7 +11,7 @@ Shadow trees for scripts. https://dom.spec.whatwg.org/#interface-shadowroot
 lib:html has the trees, and lib:css their styles. Here is what a script can do with them, what an event says to those outside
 of a tree, and which sheets a script gave to one.
 
-Left out: `slotAssignment: "manual"`, copies of shadow trees by `cloneNode`, `ElementInternals`, and `getHTML` with the
+Left out: `slotAssignment: "manual"`, copies of shadow trees by `cloneNode`, and `getHTML` with the
 shadow trees in it.
 */
 
@@ -250,7 +250,7 @@ element_attach_shadow :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	}
 	flags += {.Closed} if is_closed else {}
 	_, _ = option_word(vm, args[0], "slotAssignment", "named", "manual") or_return
-	if !html.can_host(doc(d), id) {
+	if def := custom_of(d, id); !html.can_host(doc(d), id) || def != 0 && def_part(d, def, .No_Shadow) == js.TRUE {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "This element cannot have a shadow tree")
 	}
 	if root := doc(d).nodes[id].shadow; root != 0 {

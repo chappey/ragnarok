@@ -62,8 +62,15 @@ is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> b
 		}
 		return value == ""
 	case .Defined: return p.is_defined == nil || p.is_defined(p.defined_user_ptr, id) // without scripts nothing waits for one
+	case .Custom: // see has_state
 	}
 	return false
+}
+
+@(private)
+has_state :: proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool {
+	p := (^Page)(user_ptr)
+	return p.has_state != nil && p.has_state(p.defined_user_ptr, id, name)
 }
 
 CHAIN_MOST :: 2 * html.DEPTH_MOST
@@ -106,6 +113,12 @@ value_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 defined_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 	ids := [1]Id{id}
 	return css.states_changed(&p.c, ids[:], {.Defined})
+}
+
+// It gave the element another state, or took one away.
+custom_state_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
+	ids := [1]Id{id}
+	return css.states_changed(&p.c, ids[:], {.Custom})
 }
 
 // An attribute was set or removed. `before` is what it was, or "". True as in `point`.

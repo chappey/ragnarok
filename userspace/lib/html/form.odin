@@ -18,6 +18,7 @@ Control :: enum u8 {
 	File,
 	Area, // <textarea>
 	Select,
+	Custom, // an element of a script with .Field. What it holds is as `field_encode` reads it
 }
 
 control_of :: proc "contextless" (d: ^Document, id: Id) -> Control {
@@ -27,6 +28,7 @@ control_of :: proc "contextless" (d: ^Document, id: Id) -> Control {
 	}
 	type, _ := attr(d, id, "type")
 	#partial switch n.tag {
+	case .Unknown:  return .Custom if .Field in n.marks else .None
 	case .Textarea: return .Area
 	case .Select:   return .Select
 	case .Button: // https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-type
@@ -152,9 +154,15 @@ form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, use
 				}
 			}
 			continue
-		case .Text, .Password, .Hidden, .Checkbox, .Radio, .Area, .Select:
+		case .Text, .Password, .Hidden, .Checkbox, .Radio, .Area, .Select, .Custom:
 		}
 		content, on := value(user_ptr, id)
+		if kind == .Custom {
+			if on {
+				field_encode(&w, content, name)
+			}
+			continue
+		}
 		if name == "" || !on {
 			continue
 		}
@@ -172,14 +180,60 @@ is_disabled :: proc "contextless" (d: ^Document, id: Id) -> bool {
 	if _, off := attr(d, id, "disabled"); off {
 		return true
 	}
+	from := id
 	for up := d.nodes[id].parent; up != 0; up = d.nodes[up].parent {
 		if d.nodes[up].tag == .Fieldset {
-			if _, off := attr(d, up, "disabled"); off {
+			if _, off := attr(d, up, "disabled"); off && from != legend_of(d, up) {
 				return true
 			}
 		}
+		from = up
 	}
 	return false
+}
+
+/*
+What an element of a script holds: '=' and a text, which goes under the name of the element, or '&' and any number of pairs,
+each of which is the lengths of its name and its text, in four bytes each, and then these two.
+https://html.spec.whatwg.org/multipage/custom-elements.html#dom-elementinternals-setformvalue
+*/
+@(private)
+field_encode :: proc "contextless" (w: ^Encoder, content, name: string) {
+	if content == "" {
+		return
+	}
+	rest := content[1:]
+	if content[0] == '=' {
+		if name != "" {
+			pair_encode(w, rest, name)
+		}
+		return
+	}
+	for len(rest) >= 8 {
+		sizes: [2]int
+		for &size, i in sizes {
+			for shift in 0 ..< 4 {
+				size |= int(rest[i * 4 + shift]) << uint(shift * 8)
+			}
+		}
+		rest = rest[8:]
+		if sizes[0] > len(rest) || sizes[1] > len(rest) - sizes[0] {
+			return
+		}
+		pair_encode(w, rest[sizes[0]:][:sizes[1]], rest[:sizes[0]])
+		rest = rest[sizes[0] + sizes[1]:]
+	}
+}
+
+// The first <legend> right in a <fieldset>, or 0. What is in it stays on when all else is off.
+@(private)
+legend_of :: proc "contextless" (d: ^Document, fieldset: Id) -> Id {
+	for at := d.nodes[fieldset].first; at != 0; at = d.nodes[at].next {
+		if d.nodes[at].tag == .Legend {
+			return at
+		}
+	}
+	return 0
 }
 
 @(private)

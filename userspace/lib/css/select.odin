@@ -67,6 +67,7 @@ State :: enum u8 {
 	Checked, // https://www.w3.org/TR/selectors-4/#checked
 	Placeholder_Shown,
 	Defined, // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-defined
+	Custom, // :state(), with the name in the value. https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom
 }
 
 @(private)
@@ -489,6 +490,13 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		p.kind, p.value = .Lang, t.text
 		block_skip(r)
 		return p, t.kind == .Ident || t.kind == .String
+	}
+	if html.same(name, "state") {
+		s.specificity += 1 << 10
+		t = next_solid(r)
+		p.kind, p.state, p.value = .State, .Custom, t.text
+		end := next_solid(r)
+		return p, t.kind == .Ident && end.kind == .Close
 	}
 	if is_context := html.same(name, "host-context"); (is_context || html.same(name, "host")) && nest < NEST_MOST {
 		most: u32
@@ -954,6 +962,9 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		}
 		return true
 	case .State:
+		if p.state == .Custom {
+			return c.has_state != nil && c.has_state(c.user_ptr, id, text_of(c, p.value))
+		}
 		if c.is_state != nil {
 			return c.is_state(c.user_ptr, id, p.state)
 		}

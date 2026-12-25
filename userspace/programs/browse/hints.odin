@@ -79,7 +79,7 @@ node_acts :: proc "contextless" (node: html.Id) -> html.Id {
 		if n.kind != .Element || n.space != .None {
 			continue
 		}
-		if kind := html.control_of(d, id); kind != .None && kind != .Hidden {
+		if kind := html.control_of(d, id); kind != .None && kind != .Hidden && kind != .Custom { // that is up to what is in it
 			return id
 		}
 		#partial switch n.tag {

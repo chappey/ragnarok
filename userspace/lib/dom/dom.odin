@@ -84,6 +84,8 @@ What :: enum u32 {
 	Resizes, // a ResizeObserver
 	Entry, // what one of those two tells
 	Plain, // an object with nothing in it
+	Internals, // of an element of a script
+	Validity, // what is wrong with what that holds
 }
 
 Listener :: struct {
@@ -206,6 +208,8 @@ Dom :: struct {
 	def_count: int,
 	customs:   [page.NODES_MOST]Custom,
 	building:  ^Building,
+	hidden:    Value, // the name that the record of an element has at its object, or UNDEFINED. See internals.odin
+	has_fields: bool, // some definition is for a control of forms
 	styled:    html.Ref, // whose attribute `style` was last written by style.odin
 	block:     css.Block, // for one `style` at a time: it is too large for the stack
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin

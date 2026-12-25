@@ -98,3 +98,23 @@ private_define :: proc "contextless" (vm: ^VM, o: ^Object, name, value: Value, h
 	}
 	return true
 }
+
+// For the program around: what it keeps at an object, where no script sees it. `name` is from `hidden_name`, and has to be
+// marked by whoever has it.
+
+hidden_name :: proc "contextless" (vm: ^VM) -> (name: Value, ok: bool) {
+	return private_new(vm, UNDEFINED)
+}
+
+hidden_get :: proc "contextless" (o: ^Object, name: Value) -> Value {
+	entry := table_find(&o.table, name)
+	return entry.value if entry != nil else UNDEFINED
+}
+
+hidden_set :: proc "contextless" (vm: ^VM, o: ^Object, name, value: Value) -> bool {
+	if entry := table_find(&o.table, name); entry != nil {
+		entry.value = value
+		return true
+	}
+	return entry_add(vm, o, name, value, {.Writable}) != nil
+}

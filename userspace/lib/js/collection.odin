@@ -345,3 +345,49 @@ map_group_by :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		return list != nil && map_put(vm, into, key, object_value(list))
 	})
 }
+
+// -- For the program around: a Set of a class of its own --
+
+own_set_new :: proc "contextless" (vm: ^VM, proto: ^Object) -> ^Object {
+	return object_new(vm, Map, .Set, proto)
+}
+
+own_set_in :: proc "contextless" (v: Value) -> (o: ^Object, ok: bool) {
+	return as_object(v) if is_object(v) else nil, is_object(v) && as_object(v).kind == .Set
+}
+
+own_set_add :: proc "contextless" (vm: ^VM, o: ^Object, v: Value) -> bool {
+	return map_put(vm, o, v, UNDEFINED)
+}
+
+own_set_has :: proc "contextless" (vm: ^VM, o: ^Object, v: Value) -> (has: bool, ok: bool) {
+	return table_find(content_of(o), map_key(vm, content_of(o), v) or_return) != nil, true
+}
+
+own_set_remove :: proc "contextless" (vm: ^VM, o: ^Object, v: Value) -> (had: bool, ok: bool) {
+	entry := table_find(content_of(o), map_key(vm, content_of(o), v) or_return)
+	if entry != nil {
+		table_remove(content_of(o), entry)
+	}
+	return entry != nil, true
+}
+
+own_set_clear :: proc "contextless" (vm: ^VM, o: ^Object) {
+	content := content_of(o)
+	raw_free(vm, content.entries)
+	content^ = {order = content.order}
+}
+
+own_set_count :: proc "contextless" (o: ^Object) -> int {
+	return int(content_of(o).live)
+}
+
+// The next one, from `index` and `order`, which begin at 0. It may change in between.
+own_set_next :: proc "contextless" (vm: ^VM, o: ^Object, index, order: ^u32) -> (v: Value, ok: bool) {
+	entry := table_next(vm, content_of(o), index, order)
+	return entry.key if entry != nil else UNDEFINED, entry != nil
+}
+
+own_set_iterate :: proc "contextless" (vm: ^VM, o: ^Object, pairs: bool) -> (result: Value, ok: bool) {
+	return iterator_new(vm, object_value(o), .Entries if pairs else .Values)
+}

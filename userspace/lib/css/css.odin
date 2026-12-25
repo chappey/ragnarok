@@ -310,6 +310,7 @@ Sheets :: struct {
 	misses, sifts, lacks: bool, // one bit of `missed` is set; rules are left out now; and one of those is needed
 	repeats:      bool, // this sheet comes again, so only the order of its layers counts
 	is_state:     Is_State, // nil: nothing is, but what the page says is checked
+	has_state:    proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // one that a script gave its element
 	user_ptr:     rawptr,
 	root_size:    f32,
 	steps:        int, // of selectors, for this element

@@ -279,16 +279,16 @@ css/cssom/
 custom-elements/
 4/5 CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html
 2/4 CustomElementRegistry-getName.html
-30/46 CustomElementRegistry.html
+34/46 CustomElementRegistry.html
 1/4 Document-createElement-customized-builtins.html
 9/36 Document-createElement.html
 1/3 Document-createElementNS-customized-builtins.html
 0/3 Document-createElementNS-prefix-timing.html
 2/4 Document-createElementNS.html
-0/0 ElementInternals-accessibility-values.html
-0/0 ElementInternals-accessibility.html
-0/0 ElementInternals-accessibility.tentative.html
-0/4 HTMLElement-attachInternals.html
+0/49 ElementInternals-accessibility-values.html
+1/50 ElementInternals-accessibility.html
+0/3 ElementInternals-accessibility.tentative.html
+4/4 HTMLElement-attachInternals.html
 0/2 HTMLElement-constructor-customized-builtins.html
 9/12 HTMLElement-constructor.html
 2/71 adopted-callback.html
@@ -304,36 +304,36 @@ custom-elements/
 0/6 custom-element-reaction-queue.html
 0/5 customized-built-in-constructor-exceptions.html
 13/40 disconnected-callbacks.html
-0/7 element-internals-aria-element-reflection-shadow-including-root.tentative.html
-6/18 element-internals-behaviors.tentative.html
-0/7 element-internals-shadowroot.html
+4/7 element-internals-aria-element-reflection-shadow-including-root.tentative.html
+1/18 element-internals-behaviors.tentative.html
+6/7 element-internals-shadowroot.html
 0/8 enqueue-custom-element-callback-reactions-inside-another-callback.html
 
 custom-elements/form-associated/
-0/1 ElementInternals-NotSupportedError.html
-0/0 ElementInternals-form.html
-0/3 ElementInternals-labels.html
-0/0 ElementInternals-setFormValue-nullish-value.html
-0/55 ElementInternals-setFormValue.html
+1/1 ElementInternals-NotSupportedError.html
+2/2 ElementInternals-form.html
+2/3 ElementInternals-labels.html
+2/2 ElementInternals-setFormValue-nullish-value.html
+1/55 ElementInternals-setFormValue.html
 0/2 ElementInternals-setValidity-normalize-newlines.html
 0/3 ElementInternals-submit-behavior-default-invalidation.tentative.html
 0/0 ElementInternals-submit-behavior-dialog.tentative.html
 0/1 ElementInternals-target-element-is-held-strongly.html
-0/14 ElementInternals-validation.html
-0/0 disabled-delegatesFocus.html
-0/1 fieldset-elements-after-upgrade.html
-0/1 fieldset-elements-during-construction.html
-0/1 fieldset-elements.html
+11/14 ElementInternals-validation.html
+0/1 disabled-delegatesFocus.html
+1/1 fieldset-elements-after-upgrade.html
+1/1 fieldset-elements-during-construction.html
+1/1 fieldset-elements.html
 0/1 focusability.html
 0/3 form-associated-callback-form-attribute-removal.html
 0/3 form-associated-callback-order-move.html
-0/6 form-associated-callback-order.html
-0/0 form-associated-callback.html
-1/10 form-disabled-callback.html
-0/6 form-disabled-legend.html
+6/6 form-associated-callback-order.html
+2/5 form-associated-callback.html
+7/10 form-disabled-callback.html
+5/6 form-disabled-legend.html
 0/3 form-elements-namedItem.html
-0/3 form-reset-callback.html
-0/6 form-upgrade-reactions.html
+1/3 form-reset-callback.html
+6/6 form-upgrade-reactions.html
 0/5 upgrade-pseudo-class-invalidation.html
 
 custom-elements/
@@ -439,7 +439,7 @@ custom-elements/registries/
 0/3 CustomElementRegistry-define.html
 0/13 CustomElementRegistry-initialize.html
 0/2 CustomElementRegistry-multi-register.html
-0/0 CustomElementRegistry-upgrade.html
+0/5 CustomElementRegistry-upgrade.html
 0/0 Document-createElement.html
 0/0 Document-createElementNS.html
 0/4 Document-customElementRegistry.html
@@ -494,13 +494,13 @@ custom-elements/
 1/2 shadow-descendant-lifecycle-order.html
 
 custom-elements/state/
-0/4 ElementInternals-states.html
-0/0 custom-state-set-strong-ref.html
+4/4 ElementInternals-states.html
+1/1 custom-state-set-strong-ref.html
 0/6 state-css-selector-invalidation.html
-0/0 state-css-selector-nth-of.html
-0/0 state-css-selector-shadow-dom.html
-0/0 state-css-selector.html
-2/8 state-pseudo-class.html
+1/3 state-css-selector-nth-of.html
+3/3 state-css-selector-shadow-dom.html
+10/10 state-css-selector.html
+5/8 state-pseudo-class.html
 
 custom-elements/
 0/11 throw-on-dynamic-markup-insertion-counter-construct.html
@@ -1513,7 +1513,7 @@ shadow-dom/
 3/8 Document-prototype-currentScript.html
 2/2 Document-prototype-importNode.html
 6/41 DocumentOrShadowRoot-prototype-elementFromPoint.html
-4/6 Element-interface-attachShadow-custom-element.html
+5/6 Element-interface-attachShadow-custom-element.html
 6/6 Element-interface-attachShadow.html
 3/3 Element-interface-shadowRoot-attribute.html
 16/16 Extensions-to-Event-Interface.html
@@ -1533,7 +1533,7 @@ shadow-dom/declarative/
 0/1 declarative-after-attachshadow.html
 1/1 declarative-parser-interaction.html
 654/654 declarative-shadow-dom-attachment.html
-0/0 declarative-shadow-dom-available-to-element-internals.html
+1/1 declarative-shadow-dom-available-to-element-internals.html
 10/22 declarative-shadow-dom-basic.html
 109/120 declarative-shadow-dom-opt-in.html
 1/1 declarative-shadow-dom-repeats-2.html

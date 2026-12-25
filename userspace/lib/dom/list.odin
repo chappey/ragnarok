@@ -25,6 +25,8 @@ List :: enum i32 {
 	Rows,
 	Bodies,
 	Cells,
+	Labels, // of a control
+	Fields, // the controls in a <fieldset>
 	Static, // as it was found once
 }
 
@@ -44,7 +46,7 @@ list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDE
 			return js.object_value(h), true
 		}
 	}
-	is_nodes := kind == .Kids || kind == .Name || kind == .Static
+	is_nodes := kind == .Kids || kind == .Name || kind == .Static || kind == .Labels
 	h := record_new(d, .Node_List if is_nodes else .Html_Collection, .List, &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
 		js.UNDEFINED, js.UNDEFINED) or_return
 	if what == js.UNDEFINED {
@@ -61,7 +63,7 @@ Wanted :: struct {
 	name:   string,
 	folded: string, // in small letters
 	buffers: [2][256]u8,
-	// For .Controls
+	// For .Controls and .Labels
 	top:      Id, // of the tree that the form is in
 	is_named: enum u8 {Unknown, No, Yes}, // if form="" with its id means it
 	is_open:  bool, // it is empty and the last form so far, as one that was closed before its controls came
@@ -75,7 +77,7 @@ wanted_of :: proc "contextless" (d: ^Dom, h: ^js.Host, w: ^Wanted) -> bool {
 		w.name, _ = name_take(js.as_string(what), &w.buffers[0], false)
 		w.folded, _ = name_take(js.as_string(what), &w.buffers[1], true)
 	}
-	if w.kind == .Controls {
+	if w.kind == .Controls || w.kind == .Labels {
 		w.top = top_of(d, w.root)
 	}
 	return w.root != 0
@@ -154,6 +156,20 @@ is_wanted :: proc "contextless" (d: ^Dom, w: ^Wanted, id: Id) -> bool {
 	case .Controls:
 		control := html.control_of(doc, id)
 		return (control != .None && control != .Image || n.tag == .Fieldset || n.tag == .Output) && is_of_form(d, w, id)
+	case .Fields:
+		control := html.control_of(doc, id)
+		return control != .None && control != .Image || is_plain && (n.tag == .Fieldset || n.tag == .Output)
+	case .Labels:
+		if !is_plain || n.tag != .Label {
+			return false
+		}
+		if name, has := attr_of(d, id, "for"); has { // most are told apart without a look through the page
+			own, _ := attr_of(d, w.root, "id")
+			if name == "" || name != own {
+				return false
+			}
+		}
+		return labeled(d, id) == w.root
 	case .Options: return is_plain && n.tag == .Option
 	case .Bodies:  return is_plain && n.tag == .Tbody
 	case .Cells:   return is_plain && (n.tag == .Td || n.tag == .Th)
@@ -194,7 +210,7 @@ has_word :: proc "contextless" (text, word: string, folds := false) -> bool {
 @(private)
 wanted_next :: proc "contextless" (d: ^Dom, w: ^Wanted, at: Id) -> (next: Id, ok: bool) {
 	doc := doc(d)
-	top := w.top if w.kind == .Controls else w.root
+	top := w.top if w.kind == .Controls || w.kind == .Labels else w.root
 	is_flat := w.kind == .Kids || w.kind == .Children || w.kind == .Bodies || w.kind == .Cells
 	next = at
 	for {

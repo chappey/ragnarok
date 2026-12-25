@@ -220,6 +220,9 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 	html.unlink(doc(d), id)
 	spend(d, 1)
 	d.version += 1
+	if !was_there && d.has_fields {
+		customs_note(d, id, .Field)
+	}
 	if was_there {
 		customs_note(d, id, .Disconnected)
 		if load := load_of(d, id); load.has_sheet || load.has_shadow {
@@ -280,6 +283,8 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 			page.node_added(d.view, id)
 			spend(d, d.view.c.work - work)
 			customs_note(d, id, .Connected)
+		} else if d.has_fields {
+			customs_note(d, id, .Field)
 		}
 	}
 	is_there := is_in_page(d, parent)

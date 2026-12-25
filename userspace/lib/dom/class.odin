@@ -21,6 +21,7 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
+	Element_Internals, Validity_State, Custom_State_Set,
 }
 
 @(private)
@@ -83,6 +84,7 @@ KINDS := [Interface]Kind {
 	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
 	.Error_Event = {"ErrorEvent", .Event}, .Rejection_Event = {"PromiseRejectionEvent", .Event}, .Message_Event = {"MessageEvent", .Event},
 	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Progress_Event = {"ProgressEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
+	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
 }
 
 // What stands for a node
@@ -190,7 +192,7 @@ interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 @(private)
 classes: [Interface]js.Class
 @(private)
-rows: [1024]js.Accessor_Row // of all classes
+rows: [2048]js.Accessor_Row // of all classes
 @(private)
 row_count: int
 @(private)
@@ -291,7 +293,8 @@ classes_fill :: proc "contextless" () {
 		case .Input:    of(which, CARET_METHODS[:], INPUT_ROWS[:])
 		case .Textarea: of(which, CARET_METHODS[:], AREA_ROWS[:])
 		case .Label:    of(which, {}, LABEL_ROWS[:])
-		case .Button, .Fieldset: of(which, {}, OWNED_ROWS[:])
+		case .Button:   of(which, {}, OWNED_ROWS[:])
+		case .Fieldset: of(which, {}, FIELDSET_ROWS[:])
 		case .Select:   of(which, {}, SELECT_ROWS[:])
 		case .Datalist: of(which, {}, DATALIST_ROWS[:])
 		case .Table:    of(which, {}, TABLE_ROWS[:])
@@ -321,6 +324,9 @@ classes_fill :: proc "contextless" () {
 	of(.Css_Keyframe_Rule, {}, KEYFRAME_RULE_ROWS[:])
 	of(.Css_Font_Rule, {}, STYLE_RULE_ROWS[:1])
 	of(.Custom_Elements, CUSTOM_METHODS[:], {})
+	of(.Element_Internals, INTERNALS_METHODS[:], INTERNALS_ROWS[:])
+	of(.Validity_State, {}, VALIDITY_ROWS[:])
+	of(.Custom_State_Set, STATES_METHODS[:], STATES_ROWS[:])
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
@@ -394,6 +400,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Xhr].constants = XHR_CONSTANTS[:]
 	classes[.Css_Rule].constants = RULE_CONSTANTS[:]
 	classes[.Headers].iterates = "entries"
+	classes[.Custom_State_Set].iterates = "values"
 	classes[.Form_Data].iterates = "entries"
 	classes[.Dom_Exception].above = .Error
 	classes[.Node].constants = NODE_CONSTANTS[:]
@@ -551,7 +558,7 @@ ELEMENT_ROWS := [?]js.Accessor_Row {
 	{"scrollLeft", size_get, size_set, i32(Size_Get.Scroll_Left)}, {"scrollTop", size_get, size_set, i32(Size_Get.Scroll_Top)},
 }
 @(private)
-HTML_METHODS := [?]js.Method{{"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0}}
+HTML_METHODS := [?]js.Method{{"attachInternals", element_attach_internals, 0}, {"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0}}
 @(private)
 HTML_ROWS := [?]js.Accessor_Row {
 	{"offsetLeft", size_get, nil, i32(Size_Get.Offset_Left)}, {"offsetTop", size_get, nil, i32(Size_Get.Offset_Top)},
@@ -616,18 +623,22 @@ FORM_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Contro
 @(private)
 FORM_METHODS := [?]js.Method{{"requestSubmit", form_request_submit, 0}, {"reset", form_reset, 0}, {"submit", form_submit, 0}}
 @(private)
-OWNED_ROWS := [?]js.Accessor_Row{{"form", control_get, nil, i32(Control_Get.Form)}}
+OWNED_ROWS := [?]js.Accessor_Row{{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)}}
 @(private)
-LABEL_ROWS := [?]js.Accessor_Row{{"control", control_get, nil, i32(Control_Get.Label_Control)}}
+FIELDSET_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Fields)}, {"form", control_get, nil, i32(Control_Get.Form)}}
+@(private)
+LABEL_ROWS := [?]js.Accessor_Row{{"control", control_get, nil, i32(Control_Get.Label_Control)}, {"form", control_get, nil, i32(Control_Get.Label_Form)}}
 @(private)
 INPUT_ROWS := [?]js.Accessor_Row {
 	{"checked", control_get, control_set, i32(Control_Get.Checked)}, {"form", control_get, nil, i32(Control_Get.Form)},
+	{"labels", control_get, nil, i32(Control_Get.Labels)},
 	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
 	{"value", control_get, control_set, i32(Control_Get.Value)},
 }
 @(private)
 AREA_ROWS := [?]js.Accessor_Row {
 	{"defaultValue", node_get, node_value_set, i32(Node_Get.Text)}, {"form", control_get, nil, i32(Control_Get.Form)},
+	{"labels", control_get, nil, i32(Control_Get.Labels)},
 	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
 	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Value)},
 }
@@ -637,7 +648,8 @@ CARET_METHODS := [?]js.Method{{"select", control_select, 0}, {"setSelectionRange
 DATALIST_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}
 @(private)
 SELECT_ROWS := [?]js.Accessor_Row {
-	{"form", control_get, nil, i32(Control_Get.Form)}, {"length", control_get, nil, i32(Control_Get.Select_Length)},
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)},
+	{"length", control_get, nil, i32(Control_Get.Select_Length)},
 	{"options", node_get_list, nil, i32(List.Options)}, {"selectedIndex", control_get, control_set, i32(Control_Get.Select_Index)},
 	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Select_Value)},
 }
