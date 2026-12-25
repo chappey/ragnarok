@@ -10,6 +10,7 @@ EDGES_MOST :: 6656
 CROSSINGS_MOST :: 256 // of one line with the outline
 WIDTH_MOST :: 2048 // the widest glyph seen is 5.4 em
 HEIGHT_MOST :: 1024 // the tallest is 2.3 em
+WORK_MOST :: 8192 // our choice: steps for one glyph, times its size and 32
 
 // All a drawing needs besides the picture. It need not be cleared.
 Scratch :: struct {
@@ -22,6 +23,7 @@ Scratch :: struct {
 	flat_count: int,
 	parts:      int,
 	points:     int,
+	work:       int, // that is left for this glyph
 }
 #assert(size_of(Scratch) < 128 * 1024)
 
@@ -40,6 +42,7 @@ outline_start :: proc "contextless" (f: ^Font, glyph: u16, size: i32, scratch: ^
 		return false
 	}
 	scratch.count, scratch.flat_count, scratch.parts, scratch.points = 0, 0, 0, 0
+	scratch.work = WORK_MOST * (int(size) + 32)
 	return outline(f, u32(glyph), size, {xx = 1 << 16, yy = 1 << 16}, 0, scratch)
 }
 
@@ -90,6 +93,7 @@ row_draw :: proc "contextless" (scratch: ^Scratch, left, top: i32, out: []u8) ->
 			reaching += 1
 		}
 	}
+	scratch.work -= scratch.count / 8 + SAMPLES * reaching + len(out)
 	line := scratch.line[:len(out)]
 	for &sum in line {
 		sum = 0
@@ -113,7 +117,11 @@ row_draw :: proc "contextless" (scratch: ^Scratch, left, top: i32, out: []u8) ->
 				scratch.crossings[at] = scratch.crossings[at - 1]
 			}
 			scratch.crossings[at] = crossing
+			scratch.work -= count - at
 			count += 1
+		}
+		if scratch.work < 0 {
+			return false
 		}
 		winding := 0
 		from: i32

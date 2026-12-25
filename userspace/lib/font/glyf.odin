@@ -323,6 +323,9 @@ curve_add :: proc "contextless" (scratch: ^Scratch, a, control, b: Point) -> boo
 	for n < 64 && n * n * 64 < i64(bend) {
 		n += 1
 	}
+	if scratch.work -= 8 + 4 * int(n); scratch.work < 0 {
+		return false
+	}
 	// Level at an end: a straight line, whose control point is on it, or the top or bottom of a curve
 	if control.y == a.y {
 		flat_add(scratch, a.y, control.x - a.x)
