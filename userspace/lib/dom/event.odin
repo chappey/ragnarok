@@ -808,7 +808,16 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 	}
 	params := [?]string{"event", "source", "lineno", "colno", "error"}
 	is_error := h == d.names && name == "onerror"
-	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, d.address)
+	// Names in it are those of the element, its form and the document first.
+	scopes := [3]Value{js.UNDEFINED, js.UNDEFINED, js.UNDEFINED}
+	if h != d.names {
+		scopes[0] = wrap(d, html.ROOT) or_else js.UNDEFINED
+		if form := html.form_of(doc(d), id) if doc(d).nodes[id].space == .None && html.control_of(doc(d), id) != .None else 0; form != 0 {
+			scopes[1] = wrap(d, form) or_else js.UNDEFINED
+		}
+		scopes[2] = js.object_value(h)
+	}
+	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, d.address, 1, ..scopes[:])
 	if error != .None {
 		if error != .Thrown {
 			return js.NULL

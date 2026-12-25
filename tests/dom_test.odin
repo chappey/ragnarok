@@ -673,3 +673,19 @@ dom_survives_chance :: proc(t: ^testing.T) {
 	testing.expectf(t, ended < DOM_ROUNDS / 2 && counts[.Places] > DOM_ROUNDS, "%d of %d ended early, %v", ended, DOM_ROUNDS, counts)
 	when DOM_ROUNDS > 100 {fmt.eprintln(ended, counts)}
 }
+
+// Names in a handler are those of the element, its form and the document before those of the page.
+// https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
+@(test)
+dom_handlers_have_scopes :: proc(t: ^testing.T) {
+	all(t, {
+		{`var title = 'page', b = document.getElementById('b'), name = 'n', id = 'page';
+			b.setAttribute('onclick', "console.log(id, tagName, title === document.title, typeof querySelector, typeof appendChild)"); b.click()`, "b BUTTON false function function;"},
+		{`b.setAttribute('onclick', "id = 'c'; title = 'here'; var action = 1; console.log(this === event.target, event.type)"); b.click(); console.log(id, b.id, title, b.title)`,
+			"true click;page c page here;"},
+		{`document.body.setAttribute('onresize', "console.log(typeof tagName, id, this === window)"); window.dispatchEvent(new Event('resize'))`, "undefined page true;"},
+		{`var p = document.getElementById('p'); p.setAttribute('onclick', "console.log(nodeName, createElement('a').nodeName)"); p.click()`, "P A;"},
+		{`b.id = 'b'; b.setAttribute('onclick', "with ({id: 'inner'}) { console.log(id) }"); b.click()`, "inner;"},
+		{`f.mark = 'form'; b.setAttribute('onclick', "console.log(mark)"); b.click(); b.mark = 'own'; b.click()`, "form;own;"},
+	}, `<!DOCTYPE html><title>T</title><form id=f><button id=b>x</button></form><p id=p></p>`)
+}
