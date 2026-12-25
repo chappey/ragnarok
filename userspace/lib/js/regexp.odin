@@ -56,8 +56,8 @@ Inst :: enum u8 {
 	Count, // register, and words: least, most, whether it is lazy, and by: to the end of the loop. The next register has where the round began
 	Count_Next, // register, and words: least, by: back to Count
 	Line_Start, Line_End, Text_Start, Text_End,
-	Word_Edge, Word_Inside,
-	Back, // group
+	Word_Edge, Word_Inside, // whether two more characters are of words, as `has_more_words` says
+	Back, // group * 2, and one if case does not matter
 	Look, // register, and a word: by, to behind Look_End. What follows has to match, but is not taken
 	Look_Not, // the same, but must not
 	Look_End, // register
@@ -438,6 +438,14 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 	switch {
 	case accept_text(m, "?:"):
 		may_be_empty = choices_make(m)
+	case accept_text(m, "?-"), unit(m) == '?' && (unit(m, 1) == 'i' || unit(m, 1) == 'm' || unit(m, 1) == 's'):
+		if unit_at(m.source, m.at - 1) != '-' {
+			m.at += 1
+		}
+		before := m.flags
+		m.flags = modifiers_read(m)
+		may_be_empty = choices_make(m)
+		m.flags = before
 	case accept_text(m, "?="), accept_text(m, "?!"):
 		is_not := unit_at(m.source, m.at - 1) == '!'
 		r := m.registers
@@ -473,6 +481,52 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 		mistake(m, "Unterminated group")
 	}
 	return may_be_empty, true
+}
+
+/*
+Other flags for a part: those before the minus are added, those behind it taken away. Behind the question mark, and the
+minus if it comes at once, up to the colon.
+https://262.ecma-international.org/16.0/#sec-patterns-static-semantics-early-errors
+https://262.ecma-international.org/16.0/#sec-updatemodifiers
+*/
+@(private="file")
+modifiers_read :: proc "contextless" (m: ^Maker) -> Regexp_Flags {
+	taken := unit_at(m.source, m.at - 1) == '-'
+	flags := m.flags
+	known: Regexp_Flags
+	for !accept(m, ':') {
+		flag: Regexp_Flag
+		switch unit(m) {
+		case 'i': flag = .Ignore_Case
+		case 'm': flag = .Multiline
+		case 's': flag = .Dot_All
+		case '-':
+			if !taken {
+				taken = true
+				m.at += 1
+				continue
+			}
+			fallthrough
+		case:
+			mistake(m, "Invalid group")
+			return flags
+		}
+		if flag in known {
+			mistake(m, "Repeated flag in a group")
+			return flags
+		}
+		m.at += 1
+		known += {flag}
+		if taken {
+			flags -= {flag}
+		} else {
+			flags += {flag}
+		}
+	}
+	if known == {} {
+		mistake(m, "Invalid group")
+	}
+	return flags
 }
 
 // Up to the >
@@ -533,7 +587,7 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 	switch c {
 	case 'b', 'B':
 		m.at += 1
-		emit(m, .Word_Edge if c == 'b' else .Word_Inside)
+		emit(m, .Word_Edge if c == 'b' else .Word_Inside, int(has_more_words(m)))
 		return true, false
 	case 'd', 'D', 's', 'S', 'w', 'W':
 		m.at += 1
@@ -555,7 +609,7 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 		start := m.at
 		group, _ := decimal_read(m)
 		if int(group) < m.groups_all {
-			emit(m, .Back, int(group))
+			emit(m, .Back, back_operand(m, int(group)))
 			return true, true
 		}
 		if .Unicode in m.flags {
@@ -576,7 +630,7 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 				mistake(m, "Invalid named reference")
 				return
 			}
-			emit(m, .Back, group)
+			emit(m, .Back, back_operand(m, group))
 			return true, true
 		}
 	}
@@ -587,6 +641,18 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 	}
 	char_make(m, r)
 	return false, true
+}
+
+@(private="file")
+back_operand :: proc "contextless" (m: ^Maker, group: int) -> int {
+	return group * 2 + int(.Ignore_Case in m.flags)
+}
+
+// Folding makes an s and a k of two characters outside of ASCII.
+// https://262.ecma-international.org/16.0/#sec-runtime-semantics-wordcharacters-abstract-operation
+@(private="file")
+has_more_words :: proc "contextless" (m: ^Maker) -> bool {
+	return m.flags & {.Ignore_Case, .Unicode} == {.Ignore_Case, .Unicode}
 }
 
 // A name may come after what refers to it, so this looks for it in the pattern.
@@ -739,8 +805,8 @@ class_add :: proc "contextless" (m: ^Maker, letter: u8) {
 	case 's': ranges = SPACES[:]
 	case 'w':
 		ranges = WORDS[:]
-		if m.flags & {.Ignore_Case, .Unicode} != {.Ignore_Case, .Unicode} {
-			ranges = ranges[:4] // The two others are an s and a k only by folding.
+		if !has_more_words(m) {
+			ranges = ranges[:4]
 		}
 	}
 	start := m.count
@@ -1157,7 +1223,6 @@ Machine :: struct {
 	unicode:  bool,
 	cells:    [^]i32, // both ends of each group, and behind them the registers
 	first_register: int,
-	fold:     bool,
 	vm:       ^VM,
 	ended:    bool, // for lack of fuel
 	undo:     [^]Undo,
@@ -1241,13 +1306,13 @@ is_line_end :: #force_inline proc "contextless" (c: rune) -> bool {
 }
 
 @(private="file")
-is_word_at :: proc "contextless" (x: ^Machine, at: int) -> bool {
+is_word_at :: proc "contextless" (x: ^Machine, at: int, has_more: bool) -> bool {
 	if at < 0 || at >= x.length {
 		return false
 	}
 	switch unit_at(x.text, at) {
 	case '0' ..= '9', 'A' ..= 'Z', 'a' ..= 'z', '_': return true
-	case 0x17F, 0x212A: return x.fold && x.unicode // Folding makes an s and a k of them.
+	case 0x17F, 0x212A: return has_more
 	}
 	return false
 }
@@ -1353,19 +1418,21 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 		case .Line_End:
 			fails = at != x.length && !is_line_end(rune(unit_at(x.text, at)))
 		case .Word_Edge:
-			fails = is_word_at(x, at - 1) == is_word_at(x, at)
+			fails = is_word_at(x, at - 1, operand != 0) == is_word_at(x, at, operand != 0)
 		case .Word_Inside:
-			fails = is_word_at(x, at - 1) != is_word_at(x, at)
+			fails = is_word_at(x, at - 1, operand != 0) != is_word_at(x, at, operand != 0)
 		case .Back:
-			from, to := int(x.cells[operand * 2]), int(x.cells[operand * 2 + 1])
+			from, to := int(x.cells[operand &~ 1]), int(x.cells[operand | 1])
 			if from < 0 || to < 0 {
 				break
 			}
 			fails = at + to - from > x.length
-			for i := 0; !fails && i < to - from; i += 1 {
-				a, b := rune(unit_at(x.text, from + i)), rune(unit_at(x.text, at + i))
-				fails = a != b && (!x.fold || canonical(a, x.unicode) != canonical(b, x.unicode))
-				if i & 15 == 15 {
+			for i, count := 0, 1; !fails && i < to - from; count += 1 {
+				a, units := char_at(x, from + i)
+				b, _ := char_at(x, at + i)
+				fails = a != b && (operand & 1 == 0 || canonical(a, x.unicode) != canonical(b, x.unicode))
+				i += units
+				if count & 15 == 0 {
 					x.steps += 4
 					if x.steps >= STEPS_MOST && !steps_burn(x) {
 						return false
@@ -1459,7 +1526,6 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 		length         = int(text.length),
 		words          = r.program,
 		unicode        = .Unicode in r.how,
-		fold           = .Ignore_Case in r.how,
 		cells          = ([^]i32)(vm.stack[from:]),
 		first_register = int(r.groups) * 2,
 		undo           = ([^]Undo)(vm.stack[from + (cells + 1) / 2:]),

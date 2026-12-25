@@ -623,3 +623,10 @@ js_json_raw :: proc(t: ^testing.T) {
 js_pattern_word_edges :: proc(t: ^testing.T) {
 	prints(t, `log(/\b\u017f/iu.test('\u017f'), /\b\u017f/i.test('\u017f'), /\b\u017f/u.test('\u017f'), 's\u017f k\u212a'.replace(/\b/giu, '|'), 's\u017f'.replace(/\B/giu, '-'))`, "true false false |s\u017f| |k\u212a| s-\u017f;")
 }
+
+@(test)
+js_pattern_modifiers :: proc(t: ^testing.T) {
+	prints(t, `log(/a(?i:b)c/.test('aBc'), /a(?i:b)c/.test('aBC'), /a(?-i:b)c/i.test('AbC'), /a(?-i:b)c/i.test('ABC'), /(?s:.)./.test('\n\n'), /(?s:.)./.test('\nx'), /a(?m:$)\n(?m:^)b$/.test('a\nb'), /(?m-i:^b)/i.exec('a\nB\nb').index)`, "true false true false false true true 4;")
+	prints(t, `log(['(?-:a)', '(?ii:a)', '(?i-i:a)', '(?g:a)', '(?i)', '(?i', '(?i--s:a)', '(?u:a)', '(?I:a)'].map(p => fails(() => new RegExp(p))).join(' ').replace(/SyntaxError/g, 'S'), fails(() => new RegExp('(?i-:a)')), fails(() => new RegExp('(?ims:a)')))`, "S S S S S S S S S nothing nothing;")
+	prints(t, `log(/(?i:\b)\u017f/u.test('\u017f'), /(?-i:\b)\u017f/iu.test('\u017f'))`, "true false;")
+}
