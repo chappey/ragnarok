@@ -28,6 +28,7 @@ Index_Entry :: struct {
 	stage:    u8, // 0, or in a conflict 1 for what both began with, 2 for ours and 3 for theirs
 	is_fixed: bool, // the user says that it does not change, or did not want it among the working files
 	is_empty: bool, // only the name was added, with "git add -N"
+	raw:      [^]u8, // it is in the file like that, or nil: it is new
 }
 
 @(private)
@@ -129,7 +130,7 @@ index_entries :: proc "contextless" (x: ^Index, bytes: []u8, version: u32) -> (a
 		}
 		b := bytes[at:]
 		flags := u32(b[60]) << 8 | u32(b[61])
-		e = {modified = big_u32(b[8:]), mode = big_u32(b[24:]), size = big_u32(b[36:]), stage = u8(flags >> 12 & 3), is_fixed = flags & 0x8000 != 0}
+		e = {modified = big_u32(b[8:]), mode = big_u32(b[24:]), size = big_u32(b[36:]), stage = u8(flags >> 12 & 3), is_fixed = flags & 0x8000 != 0, raw = raw_data(b)}
 		copy(e.id[:], b[40:])
 		at += ENTRY_BYTES
 		if flags & 0x4000 != 0 {
@@ -286,6 +287,25 @@ index_at :: proc "contextless" (x: ^Index, path: string) -> int {
 
 // Whether there is anything in a folder. `ignore_case`: also if it is written otherwise, which looks at all of them.
 index_has_below :: proc "contextless" (x: ^Index, folder: string) -> bool {
+	low := index_below(x, folder)
+	if low < len(x.entries) && is_below(x.entries[low].path, folder) {
+		return true
+	}
+	for e in x.entries {
+		if is_below(e.path, folder) {
+			return true
+		}
+	}
+	return false
+
+	is_below :: proc "contextless" (path, folder: string) -> bool {
+		return len(path) > len(folder) && path[len(folder)] == '/' && fmt.equal_fold(path[:len(folder)], folder)
+	}
+}
+
+// Where the files in a folder begin, or would.
+@(private)
+index_below :: proc "contextless" (x: ^Index, folder: string) -> int {
 	low, high := 0, len(x.entries)
 	for low < high {
 		middle := (low + high) / 2
@@ -301,17 +321,5 @@ index_has_below :: proc "contextless" (x: ^Index, folder: string) -> bool {
 			high = middle
 		}
 	}
-	if low < len(x.entries) && is_below(x.entries[low].path, folder) {
-		return true
-	}
-	for e in x.entries {
-		if is_below(e.path, folder) {
-			return true
-		}
-	}
-	return false
-
-	is_below :: proc "contextless" (path, folder: string) -> bool {
-		return len(path) > len(folder) && path[len(folder)] == '/' && fmt.equal_fold(path[:len(folder)], folder)
-	}
+	return low
 }

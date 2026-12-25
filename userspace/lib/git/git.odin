@@ -1,9 +1,10 @@
 #+vet !unused-procedures
 /*
-Reads repositories of git: objects, packs, refs, the history, the index and what differs. It writes nothing,
-and nothing that a repository says is ever run: no hook, filter or alias. A repository is input from
+Reads repositories of git: objects, packs, refs, the history, the index and what differs. Nothing that a
+repository says is ever run: no hook, filter or alias. A repository is input from
 strangers, so sizes, depths and steps have limits, and an object counts only if it has the hash that is its
-name. Files and memory come through a Host. Services 94
+name. Files and memory come through a Host, and
+only who gives a Writer as well can change anything. Services 94
 
 The formats are those that git's own manual has: gitformat-pack(5), gitformat-loose(5), gitformat-index(5),
 gitrepository-layout(5), gitrevisions(7) and gitignore(5).
@@ -36,6 +37,14 @@ Error :: enum u8 {
 	Elsewhere, // .git is not a folder, but says that the repository is somewhere else
 	Unknown_Format,
 	Wrong_Kind, // it is there, but is no commit or folder
+	Busy, // another program is writing it
+	Locked, // another git has left a file that says so
+	Moved, // it is not what it was a moment ago
+	Refused, // nothing can be written there, or have that name
+	Full,
+	Unmerged, // the index has it from both sides of a merge
+	Unfinished, // another git has begun something
+	Nothing, // is different
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
@@ -52,6 +61,14 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.Elsewhere      = "the repository itself is in another folder",
 		.Unknown_Format = "its format is not one that is read here",
 		.Wrong_Kind     = "something of another kind",
+		.Busy           = "another program is writing it",
+		.Locked         = "another git holds it",
+		.Moved          = "it has changed meanwhile",
+		.Refused        = "nothing can be written there, or have that name",
+		.Full           = "the disk is full",
+		.Unmerged       = "it is in conflict. Add it once it is resolved",
+		.Unfinished     = "a merge, cherry-pick or revert is under way",
+		.Nothing        = "there is nothing to commit",
 	}
 	return texts[error]
 }
@@ -74,6 +91,18 @@ Host :: struct {
 	give: proc "contextless" (memory: []u8), // back, all that one `take` returned
 }
 
+// What the caller does besides that for whoever changes a repository. One file is written at a time, and others are read
+// meanwhile. Whoever only reads has none of it.
+Writer :: struct {
+	folder: proc "contextless" (path: string) -> Error, // makes one. It is fine if it is there
+	// A file in place of the one that is there, if any. That one stays, and can be read, until `keep`, and nobody else can
+	// write it from here on. After an error of `put` only `forget` can follow.
+	begin:  proc "contextless" (path: string) -> Error,
+	put:    proc "contextless" (bytes: []u8) -> Error,
+	keep:   proc "contextless" () -> Error, // now it is there as a whole, also after a power cut
+	forget: proc "contextless" (),
+}
+
 CHUNK_BYTES :: 64 * 1024 // of packs and their indexes, as many as our volumes read at a time
 CHUNKS      :: 48 // our choice
 PACKS_MOST  :: 256 // our choice
@@ -82,6 +111,8 @@ DEEP_MOST   :: 4095 // deltas on deltas: as many as git itself writes at most
 // All that is needed to read objects. Some 500 KiB: a global, or memory of its own.
 Store :: struct {
 	host:         Host,
+	writer:       Writer,
+	packing:      ^Packing, // for writing objects, once there was one
 	chunks:       [CHUNKS]Chunk,
 	chunk_memory: []u8, // for all of them
 	clock:        u64, // rises with each use of a chunk
@@ -229,6 +260,36 @@ compare_bytes :: proc "contextless" (a, b: string) -> int {
 	return len(a) - len(b)
 }
 
+// -- Sorting --
+
+// A heap sort, as nobody knows how many there are.
+@(private)
+sort :: proc "contextless" (list: []$T, before: proc "contextless" (a, b: ^T) -> bool) {
+	down :: proc "contextless" (list: []T, from: int, before: proc "contextless" (a, b: ^T) -> bool) {
+		i := from
+		for {
+			last := i
+			for child in 2 * i + 1 ..= 2 * i + 2 {
+				if child < len(list) && before(&list[last], &list[child]) {
+					last = child
+				}
+			}
+			if last == i {
+				return
+			}
+			list[i], list[last] = list[last], list[i]
+			i = last
+		}
+	}
+	for i := len(list) / 2 - 1; i >= 0; i -= 1 {
+		down(list, i, before)
+	}
+	for end := len(list) - 1; end > 0; end -= 1 {
+		list[0], list[end] = list[end], list[0]
+		down(list[:end], 0, before)
+	}
+}
+
 // -- Text --
 
 // Takes a line off, without its end.
@@ -311,6 +372,58 @@ is_path :: proc "contextless" (path: string) -> bool {
 	return len(path) <= PATH_BYTES_MOST
 }
 
+// Whether a path is one that no system takes for something else: on some of them a name is .git also with blanks or points
+// behind it, with : and more, as git~1, or with characters between that nobody sees. git-config(1), core.protectNTFS and
+// core.protectHFS
+path_is_safe :: proc "contextless" (path: string) -> bool {
+	if !is_path(path) {
+		return false
+	}
+	rest := path
+	for rest != "" {
+		name := to_first(rest, '/')
+		rest = rest[min(len(name) + 1, len(rest)):]
+		for bad in ([2]string{DIR, "git~1"}) {
+			if is_like(name, bad) {
+				return false
+			}
+		}
+	}
+	return true
+
+	is_like :: proc "contextless" (name, bad: string) -> bool {
+		count := 0 // of `bad` that were there
+		for i := 0; i < len(name); {
+			if skip := unseen(name[i:]); skip > 0 {
+				i += skip
+				continue
+			}
+			c := name[i]
+			if c == ':' || c == '\\' {
+				break
+			}
+			if count < len(bad) ? fmt.lower(c) != bad[count] : c != ' ' && c != '.' {
+				return false
+			}
+			count = min(count + 1, len(bad))
+			i += 1
+		}
+		return count == len(bad)
+	}
+
+	// Those that the file system of macOS leaves out of a comparison, all of three bytes: U+200C to U+200F, U+202A to U+202E,
+	// U+206A to U+206F and U+FEFF
+	unseen :: proc "contextless" (text: string) -> int {
+		if len(text) < 3 {
+			return 0
+		}
+		if text[0] == 0xE2 && text[1] == 0x80 && ((text[2] >= 0x8C && text[2] <= 0x8F) || (text[2] >= 0xAA && text[2] <= 0xAE)) {
+			return 3
+		}
+		return 3 if (text[0] == 0xE2 && text[1] == 0x81 && text[2] >= 0xAA && text[2] <= 0xAF) || begins(text, "\uFEFF") else 0
+	}
+}
+
 // -- What the repository says about itself --
 
 // Only a few lines of its config matter, and only in this file: what it includes is not read. git-config(1)
@@ -319,40 +432,23 @@ settings_read :: proc "contextless" (s: ^Store) -> Error {
 	s.settings = {file_mode = true}
 	bytes := file_load(s, DIR + "/config", missing = true) or_return
 	defer file_give(s, bytes)
-	rest := string(bytes)
-	section := ""
+	r := Config{rest = string(bytes)}
 	version := u64(0)
 	strange := false
-	for line in line_next(&rest) {
-		text := trim(line)
-		if text == "" || text[0] == '#' || text[0] == ';' {
-			continue
-		}
-		if text[0] == '[' {
-			section = trim(to_first(text[1:], ']'))
-			continue
-		}
-		key := to_first(text, '=')
-		value := "true"
-		if len(key) < len(text) {
-			value = trim(text[len(key) + 1:])
-			if len(value) >= 2 && value[0] == '"' && value[len(value) - 1] == '"' {
-				value = value[1:len(value) - 1]
-			}
-		}
-		key = trim(key)
+	buffer: [256]u8
+	for key, value in config_next(&r, buffer[:]) {
 		yes := fmt.equal_fold(value, "true") || fmt.equal_fold(value, "yes") || fmt.equal_fold(value, "on") || value == "1"
-		if fmt.equal_fold(section, "core") {
+		if fmt.equal_fold(r.section, "core") {
 			switch {
 			case fmt.equal_fold(key, "filemode"):   s.settings.file_mode = yes
 			case fmt.equal_fold(key, "ignorecase"): s.settings.ignore_case = yes
-			case fmt.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes else .Kept
+			case fmt.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes || fmt.equal_fold(value, "input") else .Kept
 			case fmt.equal_fold(key, "repositoryformatversion"):
 				ok: bool
 				version, ok = number_read(value)
 				strange |= !ok
 			}
-		} else if fmt.equal_fold(section, "extensions") {
+		} else if fmt.equal_fold(r.section, "extensions") {
 			// Those that change nothing for whoever only reads what we read
 			known := false
 			for name in ([?]string{"noop", "preciousobjects", "partialclone", "worktreeconfig", "relativeworktrees"}) {
@@ -364,4 +460,56 @@ settings_read :: proc "contextless" (s: ^Store) -> Error {
 		}
 	}
 	return .Unknown_Format if version > 1 || strange else .None
+}
+
+// Goes through a configuration file of git. git-config(1), "Syntax"
+Config :: struct {
+	rest:    string,
+	section: string, // of the last key, with the name in quotes behind it, if it has one
+}
+
+// The next key, and its value as it is meant: without quotes, comments and escapes, and "true" if there is only the key. What
+// does not fit into `buffer` is cut off. A value that goes on in the next line ends with this one.
+config_next :: proc "contextless" (r: ^Config, buffer: []u8) -> (key, value: string, ok: bool) {
+	for line in line_next(&r.rest) {
+		text := trim(line)
+		if text == "" || text[0] == '#' || text[0] == ';' {
+			continue
+		}
+		if text[0] == '[' {
+			r.section = trim(to_first(text[1:], ']'))
+			continue
+		}
+		key = to_first(text, '=')
+		if len(key) == len(text) {
+			return text, "true", true
+		}
+		rest := trim(text[len(key) + 1:])
+		count, end := 0, 0 // `end`: without the blanks that nothing follows
+		is_quoted := false
+		for i := 0; i < len(rest) && count < len(buffer); i += 1 {
+			c := rest[i]
+			switch {
+			case c == '"':
+				is_quoted = !is_quoted
+				end = count
+				continue
+			case (c == '#' || c == ';') && !is_quoted:
+				return trim(key), string(buffer[:end]), true
+			case c == '\\' && i + 1 < len(rest):
+				i += 1
+				switch rest[i] {
+				case 'n': c = '\n'
+				case 't': c = '\t'
+				case 'b': c = '\b'
+				case:     c = rest[i]
+				}
+			}
+			buffer[count] = c
+			count += 1
+			end = count if is_quoted || (c != ' ' && c != '\t') else end
+		}
+		return trim(key), string(buffer[:end]), true
+	}
+	return
 }

@@ -269,17 +269,19 @@ run_looks :: proc "contextless" (looks: []string) -> bool {
 }
 
 // Gives a tool the nearest folder that has something of the name it asks for, from the current one or the one that its
-// words name upward, and then the way down from there. That can be a whole volume, but only to read. It never looks
-// above what was given to us.
+// words name upward, and then the way down from there. It never looks above what was given to us. To read, that can be a
+// whole volume. To write, for a verb that says so, it is always a folder in one, and one that we can write ourselves.
+// Security 3.12
 run_near :: proc "contextless" (entry: ^tool.Tool, words: []string) -> bool {
 	@(static) from, at: Path
 	start := ""
 	reader := tool.Reader{entry = entry}
 	for word in words[1:] {
-		if kind, type := tool.word_read(&reader, word); kind == .Value && type == .Near {
+		if kind, type := tool.word_read(&reader, word); (kind == .Value || kind == .Operand) && type == .Near {
 			start = word
 		}
 	}
+	writes, starts := reader.entry.writes, reader.entry.starts
 	path_find(&from, start) or_return
 	if c := path_open(&from) or_return; !c.is_directory {
 		return error_write("Not a folder: ", start, "\n")
@@ -291,19 +293,31 @@ run_near :: proc "contextless" (entry: ^tool.Tool, words: []string) -> bool {
 				continue
 			}
 			folder := path_below(&r, path_text(&at)) or_continue // whoever has only what is in it cannot give it
-			if !path_add(&at, entry.near) {
-				break
+			is_there := starts
+			if !starts {
+				if !path_add(&at, entry.near) {
+					break
+				}
+				below, _ := path_below(&r, path_text(&at))
+				is_there = history_yield(&r.files) && ipc.fs_call(&r.files, .Open, below) == .None
+				at.count = count
 			}
-			below, _ := path_below(&r, path_text(&at))
-			is_there := history_yield(&r.files) && ipc.fs_call(&r.files, .Open, below) == .None
-			at.count = count
 			if is_there {
+				if writes && count == 0 {
+					return error_write("This is the top of a volume, and ", entry.name, " is not given all of one to write. Use a folder in it\n")
+				}
+				if writes && !r.writable {
+					return error_write("Nothing can be written there\n")
+				}
 				rest := path_text(&from)[count:]
 				if rest != "" && rest[0] == '/' {
 					rest = rest[1:]
 				}
-				return (ipc.run_give(&r.files, folder, folder = true, read_only = true) && ipc.run_add("/", rest)) || error_write("That is too long\n")
+				return (ipc.run_give(&r.files, folder, folder = true, read_only = !writes) && ipc.run_add("/", rest)) || error_write("That is too long\n")
 			}
+		}
+		if starts {
+			return error_write("That folder was not given\n")
 		}
 		if count == 0 {
 			return error_write("No ", entry.near, " here, and in no folder above that this may look into\n")

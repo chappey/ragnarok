@@ -569,3 +569,337 @@ git_index_needs_paths :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// -- Changing one --
+
+@(private = "file")
+g_new: struct { // the file that is being written
+	path:   string,
+	bytes:  [dynamic]u8,
+	calls:  int, // of the writer
+	fails:  int, // from this call on nothing works, as if the power was gone. 0: never
+}
+
+@(private = "file")
+step :: proc "contextless" () -> git.Error {
+	g_new.calls += 1
+	return .Disk if g_new.fails > 0 && g_new.calls >= g_new.fails else .None
+}
+
+@(private = "file")
+DISK_WRITER :: git.Writer {
+	folder = proc "contextless" (path: string) -> git.Error {
+		return step()
+	},
+	begin = proc "contextless" (path: string) -> git.Error {
+		context = runtime.default_context()
+		g_new.path = strings.clone(path, context.temp_allocator)
+		g_new.bytes = make([dynamic]u8, context.temp_allocator)
+		return step()
+	},
+	put = proc "contextless" (bytes: []u8) -> git.Error {
+		context = runtime.default_context()
+		append(&g_new.bytes, ..bytes)
+		return step()
+	},
+	keep = proc "contextless" () -> git.Error {
+		context = runtime.default_context()
+		if error := step(); error != .None {
+			return error
+		}
+		g_disk[g_new.path] = slice.clone(g_new.bytes[:], context.temp_allocator)
+		return .None
+	},
+	forget = proc "contextless" () {},
+}
+
+@(private = "file")
+disk_open :: proc(t: ^testing.T, s: ^git.Store) {
+	s^ = {}
+	testing.expect_value(t, git.open(s, {disk_find, disk_load, disk_list, disk_take, disk_give}), git.Error.None)
+	s.writer = DISK_WRITER
+}
+
+@(private = "file")
+add_all :: proc(s: ^git.Store, paths: ..string) -> git.Error {
+	a := new(git.Adding, context.temp_allocator)
+	defer git.add_end(a)
+	return git.add(a, s, paths, 1000)
+}
+
+@(private = "file")
+commit_all :: proc(s: ^git.Store, message: string) -> (id: git.Id, error: git.Error) {
+	c := new(git.Committing, context.temp_allocator)
+	c^ = {who = "Å Name <a@b>", time = 1700000000, offset_min = -210, message = message}
+	error = git.commit(s, c)
+	return c.id, error
+}
+
+// The tree of all working files, made another way: folder by folder.
+@(private = "file")
+tree_of :: proc(folder: string) -> git.Id {
+	Entry :: struct {
+		key, name: string,
+		is_folder: bool,
+	}
+	entries := make([dynamic]Entry, context.temp_allocator)
+	at: u64
+	for {
+		found, more, _ := disk_list(folder, &at)
+		if !more {
+			break
+		}
+		if found.name != ".git" {
+			name := strings.clone(found.name, context.temp_allocator)
+			append(&entries, Entry{strings.concatenate({name, "/"}, context.temp_allocator) if found.is_folder else name, name, found.is_folder})
+		}
+	}
+	slice.sort_by(entries[:], proc(a, b: Entry) -> bool { return a.key < b.key })
+	out := make([dynamic]u8, context.temp_allocator)
+	for e in entries {
+		path := strings.concatenate({folder, "/", e.name}, context.temp_allocator) if folder != "" else e.name
+		id := tree_of(path) if e.is_folder else git.object_hash(.Blob, g_disk[path])
+		append(&out, "40000 " if e.is_folder else "100644 ")
+		append(&out, e.name)
+		append(&out, 0)
+		append(&out, ..id[:])
+	}
+	return git.object_hash(.Tree, out[:])
+}
+
+@(private = "file")
+commit_check :: proc(t: ^testing.T, s: ^git.Store, id: git.Id, message: string, parents: int, loc := #caller_location) {
+	disk_open(t, s) // so that nothing is known from before
+	head, error := git.revision_read(s, "HEAD")
+	testing.expect_value(t, error, git.Error.None, loc)
+	testing.expect_value(t, head, id, loc)
+	data, wrong := git.object_expect(s, id, .Commit)
+	testing.expect_value(t, wrong, git.Error.None, loc)
+	c, bad := git.commit_read(data)
+	testing.expect_value(t, bad, git.Error.None, loc)
+	testing.expect_value(t, c.message, message, loc)
+	testing.expect_value(t, c.author, git.Person{"Å Name <a@b>", 1700000000, -210}, loc)
+	testing.expect_value(t, c.committer, c.author, loc)
+	testing.expect_value(t, c.parent_count, parents, loc)
+	testing.expect_value(t, c.tree, tree_of(""), loc)
+}
+
+@(private = "file")
+disk_make :: proc(t: ^testing.T, s: ^git.Store) {
+	g_disk = make(map[string][]u8, context.temp_allocator)
+	g_new = {}
+	s^ = {host = {disk_find, disk_load, disk_list, disk_take, disk_give}, writer = DISK_WRITER}
+	made, error := git.init(s)
+	testing.expect(t, made && error == .None)
+	for path in ([]string{"a", "a.txt", "b/c/d/e", "b/c/f", "b.c", "b0", "\u00E9/x y"}) {
+		g_disk[path] = transmute([]u8)fmt.tprintf("this is %s\n", path)
+	}
+	g_disk["empty"] = nil
+	disk_open(t, s)
+}
+
+@(test)
+git_makes_commits :: proc(t: ^testing.T) {
+	s := new(git.Store)
+	defer free(s)
+	defer disk_free()
+	disk_make(t, s)
+	_, error := commit_all(s, "too early\n")
+	testing.expect_value(t, error, git.Error.Nothing)
+	testing.expect_value(t, add_all(s, ""), git.Error.None)
+	first, wrong := commit_all(s, "First\n")
+	testing.expect_value(t, wrong, git.Error.None)
+	commit_check(t, s, first, "First\n", 0)
+	_, error = commit_all(s, "again\n")
+	testing.expect_value(t, error, git.Error.Nothing)
+
+	// A change, a file that is gone with its folders, and a file in place of a folder
+	g_disk["a"] = transmute([]u8)string("another\n")
+	delete_key(&g_disk, "b/c/d/e")
+	delete_key(&g_disk, "b/c/f")
+	g_disk["b/c"] = transmute([]u8)string("a file now\n")
+	testing.expect_value(t, add_all(s, ""), git.Error.None)
+	g_disk[".git/HEAD"] = transmute([]u8)string("ref: refs/heads/feat/new\n") // which has no commit yet
+	g_disk[".git/packed-refs"] = transmute([]u8)fmt.tprintf("%s refs/heads/feat/new\n", hex_of(first)) // or rather only there
+	delete_key(&g_disk, ".git/refs/heads/main")
+	disk_open(t, s)
+	second, bad := commit_all(s, "Second\n\nWith more\n")
+	testing.expect_value(t, bad, git.Error.None)
+	commit_check(t, s, second, "Second\n\nWith more\n", 1)
+	testing.expect_value(t, string(g_disk[".git/refs/heads/feat/new"]), fmt.tprintf("%s\n", hex_of(second)))
+
+	// Without a branch it is HEAD that moves.
+	g_disk[".git/HEAD"] = transmute([]u8)fmt.tprintf("%s\n", hex_of(first))
+	third: git.Id
+	third, bad = commit_all(s, "Third\n")
+	testing.expect_value(t, bad, git.Error.None)
+	commit_check(t, s, third, "Third\n", 1)
+
+	// What only another git can finish, and what a repository must not make us write over
+	Case :: struct {
+		path, text: string,
+		error:      git.Error,
+	}
+	for c in ([]Case {
+		{".git/MERGE_HEAD", "x", .Unfinished},
+		{".git/HEAD.lock", "", .Locked},
+		{".git/HEAD", "ref: index\n", .Damaged},
+		{".git/HEAD", "ref: ../a\n", .Damaged},
+	}) {
+		g_disk["a"] = transmute([]u8)fmt.tprintf("for %s", c.text)
+		disk_open(t, s)
+		testing.expect_value(t, add_all(s, "a"), git.Error.None)
+		before, had := g_disk[c.path]
+		index := g_disk[".git/index"]
+		g_disk[c.path] = transmute([]u8)c.text
+		_, error = commit_all(s, "no\n")
+		testing.expect_value(t, error, c.error)
+		testing.expect(t, string(g_disk[".git/index"]) == string(index))
+		if had {
+			g_disk[c.path] = before
+		} else {
+			delete_key(&g_disk, c.path)
+		}
+	}
+	g_disk[".git/index"] = index_write({{"x", "1"}, {"x/y", "2"}}, 2)
+	disk_open(t, s)
+	_, error = commit_all(s, "no\n")
+	testing.expect(t, error == .Damaged || error == .Missing)
+	free_all(context.temp_allocator)
+}
+
+// Whatever call was the last, the repository has the old commit or the new one, and can be used afterwards.
+@(test)
+git_commits_survive_power_cuts :: proc(t: ^testing.T) {
+	s := new(git.Store)
+	defer free(s)
+	defer disk_free()
+	olds, news := 0, 0
+	for fails := 1; ; fails += 1 {
+		disk_make(t, s)
+		testing.expect_value(t, add_all(s, ""), git.Error.None)
+		old, _ := commit_all(s, "Old\n")
+		g_disk["b/c/f"] = transmute([]u8)string("new\n")
+		disk_open(t, s)
+		g_new.calls, g_new.fails = 0, fails
+		id: git.Id
+		error := add_all(s, "b")
+		if error == .None {
+			id, error = commit_all(s, "New\n")
+		}
+		is_over := g_new.calls < fails
+		g_new.fails = 0
+		disk_free()
+		disk_open(t, s)
+		head, wrong := git.revision_read(s, "HEAD")
+		testing.expect_value(t, wrong, git.Error.None)
+		testing.expect(t, head == old && error != .None || head == id && error == .None)
+		olds += 1 if head == old else 0
+		news += 1 if head == id else 0
+		if head == old {
+			testing.expect_value(t, add_all(s, ""), git.Error.None)
+			id, error = commit_all(s, "New\n")
+			testing.expect_value(t, error, git.Error.None)
+		}
+		commit_check(t, s, id, "New\n", 1)
+		disk_free()
+		free_all(context.temp_allocator)
+		if is_over {
+			break
+		}
+	}
+	testing.expect(t, olds > 10 && news == 1)
+}
+
+@(test)
+git_adds_what_it_can_keep :: proc(t: ^testing.T) {
+	s := new(git.Store)
+	defer free(s)
+	defer disk_free()
+	disk_make(t, s)
+	g_disk["ends"] = transmute([]u8)string("1\r\n2\r\n")
+	g_disk["bin"] = transmute([]u8)string("1\r\n2\x00\r\n")
+	g_disk[".gitattributes"] = transmute([]u8)string("ends text\n*.x filter=lfs\n")
+	g_disk[".gitignore"] = transmute([]u8)string("*.o\n")
+	g_disk["no.o"] = nil
+	testing.expect_value(t, add_all(s, ""), git.Error.None)
+	x, error := git.index_open(s)
+	testing.expect_value(t, error, git.Error.None)
+	names := make([dynamic]string, context.temp_allocator)
+	for e in x.entries {
+		append(&names, strings.clone(e.path, context.temp_allocator))
+		if e.path == "ends" {
+			testing.expect_value(t, e.id, git.object_hash(.Blob, transmute([]u8)string("1\n2\n")))
+		} else {
+			testing.expect_value(t, e.id, git.object_hash(.Blob, g_disk[e.path]))
+		}
+	}
+	git.index_close(s, &x)
+	testing.expect_value(t, strings.join(names[:], " ", context.temp_allocator), ".gitattributes .gitignore a a.txt b.c b/c/d/e b/c/f b0 bin empty ends \u00E9/x y")
+
+	index := string(g_disk[".git/index"])
+	for path in ([]string{"big.x", "git~1/x", "no.o", "nowhere", ".git./config"}) {
+		if path != "nowhere" && path != "no.o" {
+			g_disk[path] = transmute([]u8)string("x")
+		}
+		error = add_all(s, path)
+		testing.expectf(t, error == (.Missing if path == "nowhere" else .Refused), "%s: %v", path, error)
+		if path != "no.o" {
+			delete_key(&g_disk, path)
+		}
+	}
+	g_disk[".git/index.lock"] = nil
+	g_disk["a"] = nil
+	testing.expect_value(t, add_all(s, "a"), git.Error.Locked)
+	delete_key(&g_disk, ".git/index.lock")
+	testing.expect(t, string(g_disk[".git/index"]) == index)
+
+	// And back, first to nothing and then to a commit
+	a := new(git.Adding, context.temp_allocator)
+	d := new(git.Tree_Diff, context.temp_allocator)
+	testing.expect_value(t, git.unstage(a, s, d, nil, {"b", "a"}, 1000), git.Error.None)
+	git.add_end(a)
+	id, _ := commit_all(s, "Some\n")
+	tree, _, _ := git.peel(s, id, .Tree)
+	item, _ := git.tree_find(s, tree, "b")
+	testing.expect_value(t, item.mode, 0)
+	testing.expect_value(t, add_all(s, "a", "b"), git.Error.None)
+	a^ = {}
+	testing.expect_value(t, git.unstage(a, s, d, &tree, {""}, 1000), git.Error.None)
+	git.add_end(a)
+	_, error = commit_all(s, "None\n")
+	testing.expect_value(t, error, git.Error.Nothing)
+	testing.expect_value(t, g_wrong_gives, 0)
+	free_all(context.temp_allocator)
+}
+
+@(test)
+git_knows_who_and_why :: proc(t: ^testing.T) {
+	Case :: struct {
+		config, who: string,
+	}
+	buffer: [600]u8
+	for c in ([]Case {
+		{"[user]\n\tname = A B\n\temail = a@b\n", "A B <a@b>"},
+		{"[USER]\r\nName=\"A # B \" ; x\r\nEmail = a@b # y\r\n", "A # B  <a@b>"},
+		{"[user]\nname = \"A \\\"B\\\"\"\nemail = a@b\n[user \"x\"]\nname = C\n", "A \"B\" <a@b>"},
+		{"[user]\nname = A\nemail = a@b\nname = Last\n", "Last <a@b>"},
+		{"[user]\nname = A\n", ""},
+		{"[user]\nname = A <x>\nemail = a@b\n", ""},
+		{"[user]\nname = \"A\\nB\"\nemail = a@b\n", ""},
+		{"name = A\nemail = a@b\n", ""},
+		{"", ""},
+	}) {
+		who, ok := git.person_write(c.config, buffer[:])
+		testing.expect_value(t, who, c.who)
+		testing.expect_value(t, ok, c.who != "")
+	}
+	for c in ([][2]string {
+		{"a", "a\n"},
+		{"\n \n a  \n\n\n\nb\t\n\n", " a\n\nb\n"},
+		{" \n\t", ""},
+		{"", ""},
+	}) {
+		testing.expect_value(t, git.message_clean(c[0], buffer[:]), c[1])
+	}
+}

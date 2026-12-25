@@ -40,6 +40,7 @@ Status :: struct {
 	names:           []Name, // in the folder that is being looked at
 	text:            Text_Arena,
 	entry_count:     int,
+	lists_all:       bool, // set it before status_scan: each new file is in `untracked`, and folders only if they have a repository of their own
 	buffer:          []u8, // of a working file
 }
 
@@ -76,7 +77,7 @@ status_open :: proc "contextless" (st: ^Status, s: ^Store) -> Error {
 	if n := len(st.index.entries); n > 0 {
 		st.states = ([^]State)(raw_data(take(s, n) or_return))[:n]
 	}
-	st.buffer = take(s, CHUNK_BYTES) or_return
+	st.buffer = take(s, CHUNK_BYTES + 1) or_return
 	return .None
 }
 
@@ -93,7 +94,7 @@ status_scan :: proc "contextless" (st: ^Status, paths: []string, new_ones: bool)
 			folder_scan(st, f, paths, new_ones) or_return
 		}
 	}
-	untracked_sort(st.untracked[:st.untracked_count])
+	sort(st.untracked[:st.untracked_count], untracked_before)
 	return .None
 }
 
@@ -154,6 +155,9 @@ folder_scan :: proc "contextless" (st: ^Status, folder: Folder, paths: []string,
 		st.names[count] = {found = found}
 		count += 1
 	}
+	if is_other && st.lists_all {
+		return untracked_add(st, {path = folder.path, is_folder = true, is_there = true})
+	}
 	if is_other && folder.untracked >= 0 {
 		st.untracked[folder.untracked].is_there = true
 		return .None
@@ -192,19 +196,25 @@ folder_scan :: proc "contextless" (st: ^Status, folder: Folder, paths: []string,
 				return .None // which is all that is told of that folder
 			}
 			is_whole := len(paths) == 0 || paths_have(paths, path) // or else only something in it is wanted
-			if untracked < 0 && is_whole {
-				if st.untracked_count == len(st.untracked) {
-					grow(s, &st.untracked, 256, ENTRIES_MOST) or_return
-				}
+			if untracked < 0 && is_whole && !(st.lists_all && name.is_folder) {
 				untracked = st.untracked_count
-				st.untracked[untracked] = {path = path, is_folder = name.is_folder}
-				st.untracked_count += 1
+				untracked_add(st, {path = path, is_folder = name.is_folder}) or_return
 			}
 		}
 		if name.is_folder {
 			folder_add(st, {path, ignores, untracked, is_hidden}) or_return
 		}
 	}
+	return .None
+}
+
+@(private)
+untracked_add :: proc "contextless" (st: ^Status, u: Untracked) -> Error {
+	if st.untracked_count == len(st.untracked) {
+		grow(st.store, &st.untracked, 256, ENTRIES_MOST) or_return
+	}
+	st.untracked[st.untracked_count] = u
+	st.untracked_count += 1
 	return .None
 }
 
@@ -262,44 +272,18 @@ text_keep :: proc "contextless" (st: ^Status, folder, name: string) -> (kept: st
 	return string(room), .None
 }
 
-// By their bytes, a folder as if its name had a / at the end. A heap sort, as nobody knows how many there are.
+// By their bytes, a folder as if its name had a / at the end.
 @(private)
-untracked_sort :: proc "contextless" (list: []Untracked) {
-	before :: proc "contextless" (a, b: Untracked) -> bool {
-		n := min(len(a.path), len(b.path))
-		if order := compare_bytes(a.path[:n], b.path[:n]); order != 0 {
-			return order < 0
-		}
-		next :: proc "contextless" (u: Untracked, at: int) -> u8 {
-			return u.path[at] if at < len(u.path) else '/' if u.is_folder else 0
-		}
-		return next(a, n) < next(b, n)
+untracked_before :: proc "contextless" (a, b: ^Untracked) -> bool {
+	n := min(len(a.path), len(b.path))
+	if order := compare_bytes(a.path[:n], b.path[:n]); order != 0 {
+		return order < 0
 	}
-	down :: proc "contextless" (list: []Untracked, from: int) {
-		i := from
-		for {
-			last := i
-			for child in 2 * i + 1 ..= 2 * i + 2 {
-				if child < len(list) && before(list[last], list[child]) {
-					last = child
-				}
-			}
-			if last == i {
-				return
-			}
-			list[i], list[last] = list[last], list[i]
-			i = last
-		}
+	next :: proc "contextless" (u: ^Untracked, at: int) -> u8 {
+		return u.path[at] if at < len(u.path) else '/' if u.is_folder else 0
 	}
-	for i := len(list) / 2 - 1; i >= 0; i -= 1 {
-		down(list, i)
-	}
-	for end := len(list) - 1; end > 0; end -= 1 {
-		list[0], list[end] = list[end], list[0]
-		down(list[:end], 0)
-	}
+	return next(a, n) < next(b, n)
 }
-
 // -- One working file --
 
 @(private)
@@ -350,36 +334,56 @@ file_hash_is :: proc "contextless" (st: ^Status, path: string, size: u64, id: Id
 	h: hash.Sha1
 	hash.sha1_begin(&h)
 	hash.sha1_add(&h, header_write(&header, .Blob, size))
-	last := u8(0)
-	offset := u64(0)
-	for {
-		count := st.store.host.load(path, offset, st.buffer) or_return
-		if count == 0 {
-			break
-		}
-		offset += u64(count)
-		start := 0
-		for c, i in st.buffer[:count] {
-			if c == '\n' && last == '\r' {
-				ends += 1
-				if cut && i > 0 {
-					hash.sha1_add(&h, st.buffer[start:i - 1])
-					start = i
-				}
-			} else if cut && i == 0 && last == '\r' { // the \r that was kept back
-				hash.sha1_add(&h, {'\r'})
-			}
-			last = c
-		}
-		end := count - 1 if cut && last == '\r' else count
-		hash.sha1_add(&h, st.buffer[start:max(end, start)])
+	f := Work_File{path = path, cut = cut}
+	for !f.is_over {
+		hash.sha1_add(&h, work_next(st.store, &f, st.buffer) or_return)
 	}
-	if cut && last == '\r' {
-		hash.sha1_add(&h, {'\r'})
-	}
-	return hash.sha1_end(&h) == id, ends, .None
+	return hash.sha1_end(&h) == id, f.ends, .None
 }
 
+// A working file that is read piece by piece
+@(private)
+Work_File :: struct {
+	path:    string,
+	cut:     bool, // \n in place of \r\n
+	offset:  u64,
+	ends:    int, // how many \r\n there were
+	last:    u8,
+	is_over: bool,
+}
+
+// The next piece, in `buffer`, which can be empty. Its first byte is for a \r that was kept back until it is known what
+// follows.
+@(private)
+work_next :: proc "contextless" (s: ^Store, f: ^Work_File, buffer: []u8) -> (bytes: []u8, error: Error) {
+	count := s.host.load(f.path, f.offset, buffer[1:]) or_return
+	f.is_over = count < len(buffer) - 1
+	f.offset += u64(count)
+	bytes = buffer[1:][:count]
+	last := f.last
+	for c in bytes {
+		f.ends += 1 if c == '\n' && last == '\r' else 0
+		last = c
+	}
+	if f.cut {
+		if f.last == '\r' {
+			buffer[0] = '\r'
+			bytes = buffer[:count + 1]
+		}
+		kept := 0
+		for c, i in bytes {
+			is_end := bytes[i + 1] == '\n' if i + 1 < len(bytes) else !f.is_over // which the next piece tells
+			if c == '\r' && is_end {
+				continue
+			}
+			bytes[kept] = c
+			kept += 1
+		}
+		bytes = bytes[:kept]
+	}
+	f.last = last
+	return
+}
 // -- What to tell --
 
 // Two letters as in "git status --short": what the index has different from HEAD, and the working files from the index.

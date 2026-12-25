@@ -62,6 +62,9 @@ Entry :: struct {
 	flags: []Flag,
 	verbs: []Entry, // instead of those two: the first word says which of these the rest is for
 	bare:  bool, // it also means something without any of them
+	// For one of a tool that is `near` something: it is given that folder to write as well, but never a whole volume
+	writes: bool,
+	starts: bool, // and it makes the first such thing, so it gets the folder where it begins, whatever is in it
 }
 
 // What whoever runs a tool must hold.
@@ -109,7 +112,7 @@ Tool :: struct {
 	talks:       bool, // it reads whatever comes in front of it, and at a prompt it may ask for the screen and the keys
 	wants:       Grants, // for Stream: what it gets if whoever runs it has that, and does without otherwise. Only .Net
 	looks:       []string, // for Stream: files and folders at the top of a volume that it is given to read. See LOOKS_MOST
-	near:        string, // for Stream: it is given the nearest folder, from the current one up, that has something of this name, to read
+	near:        string, // for Stream: it is given the nearest folder, from the current one up, that has something of this name, to read, or for an Entry that `writes` also to write
 	colors:      bool, // for Stream: it may put out colors if tool.screen_size says that there is a screen
 }
 

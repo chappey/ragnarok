@@ -621,7 +621,7 @@ tools := [Id]Tool {
 	},
 	.Git = {
 		name    = "git",
-		about   = "what a repository of git has, and what has changed in it. It changes nothing",
+		about   = "the history of a repository, what has changed in it, and new commits",
 		flags   = {{name = "C", about = "begin at this folder, and not at the current one", value = "folder", type = .Near}},
 		verbs   = {
 			{
@@ -652,13 +652,40 @@ tools := [Id]Tool {
 				args  = {{name = "revision or path", type = .Text, count = .Any}},
 				flags = {{name = "cached", about = "the index in place of the working files"}, GIT_NAMES},
 			},
+			{
+				name   = "commit",
+				about  = "record what was added, on the branch that you are on",
+				flags  = {{name = "m", about = "what it is about. With more than one, each is a paragraph", value = "message", needed = true, many = true}},
+				writes = true,
+			},
 			{name = "branch", about = "the branches", flags = {{name = "a", about = "also those of other places"}}},
 			{name = "tag", about = "the tags"},
+			{
+				name   = "init",
+				about  = "make an empty repository in a folder",
+				args   = {{name = "folder", type = .Near, count = .Optional}},
+				writes = true,
+				starts = true,
+			},
+			{
+				name   = "add",
+				about  = "put files into the next commit as they are now, or as deleted. A folder stands for all in it",
+				args   = {{name = "path", type = .Text, count = .Some}},
+				writes = true,
+			},
+			{
+				name   = "restore",
+				about  = "undo add: the next commit has these files as the last one has them. The files themselves stay as they are",
+				args   = {{name = "path", type = .Text, count = .Some}},
+				flags  = {{name = "staged", about = "the next commit, and not the files", needed = true}},
+				writes = true,
+			},
 		},
 		kind    = .Stream,
 		program = "git",
-		grants  = {.Read},
+		grants  = {.Read, .Write},
 		near    = ".git",
+		looks   = {".gitconfig", "settings.ini"},
 		colors  = true,
 	},
 	.Wasm = {

@@ -1,12 +1,14 @@
 /*
-What a repository of git has: its history, what a commit changed, and what has changed since. It only reads, as the
-terminal gives it the folder of the repository to read and nothing else. Services 94
+What a repository of git has: its history, what a commit changed, and what has changed since; and what the next commit
+is to have. It holds the folder of the repository and nothing else, and only for a verb that `writes` can it write there.
+Services 94
 Try: git log --oneline -5
 
   git.odin    what was asked for, files and memory for lib:git, and text
   log.odin    commits, tags and the names of both
   patch.odin  how two files differ
   status.odin the working files
+  write.odin  what changes the repository
 */
 package git_tool
 
@@ -40,6 +42,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		tool.fail("it was given no repository")
 	}
 	g_columns, _ = tool.screen_size()
+	if verb == "init" { // so there is none to be read
+		init_put()
+		tool.finish()
+	}
 	if error := git.open(&g_store, {find, load, list, take, give}); error != .None {
 		tool.fail("the repository cannot be read: ", git.error_text(error))
 	}
@@ -59,6 +65,14 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		names_put("refs/heads/")
 	case "tag":
 		names_put("refs/tags/")
+	case "add":
+		words_read(words, only_paths = true)
+		add_put()
+	case "commit":
+		commit_make()
+	case "restore":
+		words_read(words, only_paths = true)
+		unstage_put()
 	}
 	tool.finish()
 }
