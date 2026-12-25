@@ -165,11 +165,29 @@ in_font :: proc(text: string) -> bool {
 
 /*
 XHTML as HTML, as neither lib:html nor browse reads XML: without its prolog and the marks of CDATA, with an end tag for
-each element that ends itself, and with characters in place of entities in style sheets. Always without quirks.
+each element that ends itself, and with characters in place of entities in style sheets. Always without quirks. It is in
+UTF-8 unless it says something else, which HTML has to be told: https://www.w3.org/TR/xml/#charencoding
 */
 html_from_xml :: proc(text: string) -> string {
+	MARK :: "\xEF\xBB\xBF"
+	text := text
+	text = strings.trim_prefix(text, MARK)
 	b := strings.builder_make(0, len(text) + 256, context.temp_allocator)
-	strings.write_string(&b, "<!DOCTYPE html>")
+	charset := "utf-8"
+	if strings.has_prefix(text, "<?xml") {
+		prolog := text[:max(strings.index(text, "?>"), 0)]
+		if at := strings.index(prolog, "encoding="); at >= 0 {
+			value := prolog[at + len("encoding="):]
+			if end := strings.index_byte(value[min(1, len(value)):], value[0]) if value != "" else -1; end >= 0 {
+				charset = value[1:][:end]
+			}
+		}
+	}
+	if strings.equal_fold(charset, "utf-8") {
+		strings.write_string(&b, MARK + "<!DOCTYPE html>")
+	} else {
+		fmt.sbprintf(&b, "<!DOCTYPE html><meta charset=\"%s\">", charset)
+	}
 	raw := false // in a <style> or a <script>
 	for at := 0; at < len(text); {
 		rest := text[at:]
