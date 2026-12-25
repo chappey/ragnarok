@@ -64,6 +64,7 @@ State :: enum u8 {
 	Focus_Visible,
 	Checked, // https://www.w3.org/TR/selectors-4/#checked
 	Placeholder_Shown,
+	Defined, // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-defined
 }
 
 @(private)
@@ -420,6 +421,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		case html.same(name, "focus-within"):  p.kind, p.state = .State, .Focus_Within
 		case html.same(name, "checked"):     p.kind, p.state = .State, .Checked
 		case html.same(name, "placeholder-shown"): p.kind, p.state = .State, .Placeholder_Shown
+		case html.same(name, "defined"):     p.kind, p.state = .State, .Defined
 		case html.same(name, "enabled"):     p.kind = .Enabled
 		case html.same(name, "disabled"):    p.kind = .Disabled
 		case html.same(name, "first-child"): p.kind, p.offset = .Nth, 1
@@ -435,7 +437,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
 		case html.same(name, "scope"): p.kind = .Scope if c.scope != 0 else .Root
 		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
-		     html.same(name, "read-only"), html.same(name, "default"), html.same(name, "defined"),
+		     html.same(name, "read-only"), html.same(name, "default"),
 		     html.same(name, "host"): p.kind = .Never
 		case: return
 		}

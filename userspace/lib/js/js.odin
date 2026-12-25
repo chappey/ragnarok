@@ -216,7 +216,9 @@ VM :: struct {
 	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
-	host_user_ptr:    rawptr, // for all three
+	host_due:         bool, // the host set it in a native, and wants `on_host_due` right after it
+	on_host_due:      proc "contextless" (vm: ^VM, user_ptr: rawptr) -> bool, // it can call scripts. False as in a native
+	host_user_ptr:    rawptr, // for all of these
 	can_evaluate:     bool, // text that a script has made itself, with `eval` and `new Function`. Off at first
 	modules_most:     u32, // that the host may have at a time, up to 65,535
 

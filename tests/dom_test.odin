@@ -1537,3 +1537,49 @@ dom_runs_modules :: proc(t: ^testing.T) {
 	says(t, load(files), "late;Uncaught 5 (https://example.com:8080/a/b.html?q=1#here:0);")
 	free_all(context.temp_allocator)
 }
+
+@(test)
+dom_has_custom_elements :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><style>:not(:defined) {display: none}</style><x-a id=one k=1 z=2><b>in</b></x-a><script>
+		var log = [], say = (...a) => log.push(a.join(' '));
+		class A extends HTMLElement {
+			static observedAttributes = ['k'];
+			field = 7;
+			constructor() { super(); say('new', this.id || '-', this.childNodes.length) }
+			connectedCallback() { say('in', this.id || '-') }
+			disconnectedCallback() { say('out', this.id || '-') }
+			attributeChangedCallback(n, o, v, s) { say('attr', n, o, v, s) }
+		}
+		customElements.whenDefined('x-a').then(c => { say('defined', c === A); console.log(log.join()); log = [] });
+		log.push(getComputedStyle(one).display);
+		customElements.define('x-a', A);
+		say('after', one instanceof A, one.field, getComputedStyle(one).display);
+	</script><x-a id=two></x-a><script>say('second'); console.log(log.join()); log = []</script>`)
+	strings.builder_reset(&said)
+	read()
+	says(t, strings.to_string(said), "none,new one 1,attr k  1 ,in one,after true 7 inline,defined true;new two 0,in two,second;")
+	says(t, run(`var x = document.createElement('x-a'); say('made', x.localName, x.constructor === A); x.setAttribute('k', 5); x.setAttribute('q', 5); say('set');
+		x.k = 1; x.removeAttribute('k'); document.body.append(x); say('there'); document.body.prepend(x); x.remove(); console.log(log.join()); log = []`),
+		"new - 0,made x-a true,attr k  5 ,set,attr k 5  ,in -,there,out -,in -,out -;")
+	says(t, run(`document.body.innerHTML = '<p><x-a id=three k=0></x-a></p><template><x-a id=four></x-a></template>'; say('html');
+		var t = document.querySelector('template'), c = t.content.cloneNode(true); say('clone', c.firstChild instanceof A); document.body.append(c); say('put');
+		var i = document.importNode(t.content, true); say('import', i.firstChild instanceof A); var y = new A(); y.id = 'five'; document.body.append(y); console.log(log.join()); log = []`),
+		"out one,out two,new three 0,attr k  0 ,in three,html,clone false,new four 0,in four,put,new four 0,import true,new - 0,in five;")
+	says(t, run(`var e = f => { try { f(); console.log('fine') } catch (e) { console.log(e.name) } };
+		e(() => customElements.define('x-a', class extends HTMLElement {})); e(() => customElements.define('x-b', A)); e(() => customElements.define('xb', class {}));
+		e(() => customElements.define('x-c', 5)); e(() => new HTMLElement()); e(() => HTMLElement()); e(() => new (class extends HTMLElement {})());
+		console.log(customElements.get('x-a') === A, customElements.get('x-z'), customElements.getName(A), customElements.getName(Date), window.customElements instanceof CustomElementRegistry)`),
+		"NotSupportedError;NotSupportedError;SyntaxError;TypeError;TypeError;TypeError;TypeError;true undefined x-a null true;")
+	says(t, run(`onerror = m => { console.log('told', m); return true };
+		customElements.define('x-bad', class extends HTMLElement { constructor() { super(); throw new Error('bad') } });
+		var b = document.createElement('x-bad'); console.log(b.localName, b.matches(':defined'), document.createElement('x-no').matches(':defined'), document.body.matches(':defined'));
+		customElements.define('x-odd', class extends HTMLElement { constructor() { return {} } }); document.body.innerHTML = '<x-odd></x-odd>';
+		customElements.define('x-old', function F() { return Reflect.construct(HTMLElement, [], F) }); console.log('ran')`),
+		"told Uncaught Error: bad;x-bad false false true;told Uncaught TypeError: The constructor of a custom element has to return the element;ran;")
+	// A callback can take away what others wait for, and make more of itself.
+	says(t, run(`document.body.innerHTML = ''; log = [];
+		customElements.define('x-eat', class extends HTMLElement { connectedCallback() { say('eat'); this.nextSibling?.remove(); if (log.length < 4) this.append(document.createElement('x-eat')) } });
+		document.body.innerHTML = '<x-eat></x-eat><x-a id=lost></x-a>'; for (var i = 0; i < 2000; i++) document.createElement('x-a'); console.log(log.slice(0, 6).join())`),
+		"eat,eat,eat,eat,new lost 0,new - 0;") // it has its class, but was never told to be in the page
+	free_all(context.temp_allocator)
+}

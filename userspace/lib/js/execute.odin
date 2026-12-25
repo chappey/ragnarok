@@ -20,7 +20,7 @@ call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (result: 
 	return call_with(vm, f, this, args, UNDEFINED)
 }
 
-@(private)
+// `new`, for a native
 construct :: proc "contextless" (vm: ^VM, f: Value, args: []Value, new_target: Value) -> (result: Value, ok: bool) {
 	return call_with(vm, f, UNDEFINED, args, new_target)
 }
@@ -118,7 +118,6 @@ begin_construct :: proc "contextless" (vm: ^VM, count: int, new_target: Value) -
 	return true, frame_push(vm, f, count, new_target, true)
 }
 
-@(private)
 is_constructor :: proc "contextless" (v: Value) -> bool {
 	return is_callable(v) && (^Function)(as_object(v)).is_maker
 }
@@ -152,6 +151,10 @@ native_call :: proc "contextless" (vm: ^VM, f: ^Function, at: int, new_target: V
 	}
 	vm.stack[at] = result
 	vm.top = at + 1
+	if vm.host_due && vm.on_host_due != nil {
+		vm.host_due = false
+		return vm.on_host_due(vm, vm.host_user_ptr)
+	}
 	return true
 }
 

@@ -41,6 +41,8 @@ Page :: struct {
 	l:        layout.Layout,
 	pictures: Picture_Of,
 	values:   html.Value, // what the controls hold
+	is_defined: proc "contextless" (user_ptr: rawptr, id: Id) -> bool, // whether a script made a class for this element, if not nil
+	defined_user_ptr: rawptr,
 	user_ptr: rawptr,
 	using pointed: Pointed,
 	caret:    int, // where one types in what it holds
@@ -146,6 +148,7 @@ load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unkno
 	p.l.out_count = 0
 	p.scrolls = {}
 	p.places_due = false
+	p.is_defined, p.defined_user_ptr = nil, nil
 	p.c.scripts = scripts
 	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles
 	html.parse(&p.parser, &p.d, data, said, scripts)

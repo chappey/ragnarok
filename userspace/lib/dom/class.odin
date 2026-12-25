@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Custom_Elements, Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
@@ -67,7 +67,7 @@ KINDS := [Interface]Kind {
 	.Dom_Rect = {"DOMRect", .None}, .Sight_Observer = {"IntersectionObserver", .None}, .Seen_Entry = {"IntersectionObserverEntry", .None},
 	.Resize_Observer = {"ResizeObserver", .None}, .Resized_Entry = {"ResizeObserverEntry", .None},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
-	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
+	.Custom_Elements = {"CustomElementRegistry", .None}, .Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
 	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
 	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
@@ -302,6 +302,7 @@ classes_fill :: proc "contextless" () {
 	of(.Dom_Token_List, TOKENS_METHODS[:], TOKENS_ROWS[:])
 	of(.Style_Declaration, STYLE_METHODS[:], STYLE_ROWS[:])
 	of(.Css, CSS_METHODS[:], {})
+	of(.Custom_Elements, CUSTOM_METHODS[:], {})
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
@@ -356,6 +357,7 @@ classes_fill :: proc "contextless" () {
 	maker(.Form_Data, form_construct)
 	maker(.Xhr, xhr_construct)
 	maker(.Event_Target, target_construct)
+	maker(.Html_Element, html_construct)
 	maker(.Document, document_construct)
 	maker(.Text, text_construct)
 	maker(.Image_Maker, image_construct)
@@ -663,7 +665,7 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"frames", window_get, window_replace, i32(Window_Get.Self)}, {"parent", window_get, window_replace, i32(Window_Get.Self)},
 	{"top", window_get, nil, i32(Window_Get.Self)}, {"document", window_get, nil, i32(Window_Get.Document)},
 	{"location", window_get, window_set_location, i32(Window_Get.Location)}, {"navigator", window_get, nil, i32(Window_Get.Navigator)},
-	{"history", window_get, nil, i32(Window_Get.History)}, {"screen", window_get, window_replace, i32(Window_Get.Screen)},
+	{"customElements", window_get, nil, i32(Window_Get.Customs)}, {"history", window_get, nil, i32(Window_Get.History)}, {"screen", window_get, window_replace, i32(Window_Get.Screen)},
 	{"clientInformation", window_get, window_replace, i32(Window_Get.Navigator)}, {"opener", window_get, window_replace, i32(Window_Get.Null)},
 	{"frameElement", window_get, nil, i32(Window_Get.Null)}, {"length", window_get, window_replace, i32(Window_Get.Zero)},
 	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},

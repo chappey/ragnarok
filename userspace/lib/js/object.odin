@@ -1007,7 +1007,6 @@ copy_properties :: proc "contextless" (vm: ^VM, into: ^Object, from: Value, exce
 
 // False if the chain would be a circle, or the object is not extensible.
 // https://262.ecma-international.org/11.0/#sec-ordinarysetprototypeof
-@(private)
 set_proto :: proc "contextless" (vm: ^VM, o, proto: ^Object) -> bool {
 	_, ok := proto_set_own(vm, o, proto, true)
 	return ok

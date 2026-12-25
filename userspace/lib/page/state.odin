@@ -61,6 +61,7 @@ is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> b
 			value, _ = p.values(p.user_ptr, id)
 		}
 		return value == ""
+	case .Defined: return p.is_defined == nil || p.is_defined(p.defined_user_ptr, id) // without scripts nothing waits for one
 	}
 	return false
 }
@@ -99,6 +100,12 @@ point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 value_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 	ids := [1]Id{id}
 	return css.states_changed(&p.c, ids[:], {.Checked, .Placeholder_Shown})
+}
+
+// A script has made a class for this element.
+defined_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
+	ids := [1]Id{id}
+	return css.states_changed(&p.c, ids[:], {.Defined})
 }
 
 // An attribute was set or removed. `before` is what it was, or "". True as in `point`.

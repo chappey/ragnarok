@@ -86,7 +86,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 
 @(private)
 Window_Get :: enum i32 {
-	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen,
+	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen, Customs,
 }
 
 @(private)
@@ -100,6 +100,7 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Performance: return single(d, .Performance, .Plain)
 	case .Css:         return single(d, .Css, .Plain)
 	case .History:     return single(d, .History, .History)
+	case .Customs:     return single(d, .Custom_Elements, .Plain)
 	case .Null:        return js.NULL, true
 	case .Screen: // which is only told as large as the window: https://drafts.csswg.org/cssom-view/#the-screen-interface
 		h := js.vm_new_object(vm)
@@ -567,6 +568,9 @@ jobs_run :: proc "contextless" (d: ^Dom) {
 	if vm.temps_count = 0; ended_note(d) {
 		return
 	}
+	if vm.host_due { // what the parser or the user did to elements of scripts
+		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {return true}, nil)
+	}
 	js.vm_drain_microtasks(vm)
 	for vm.error == .None {
 		r, has := js.vm_rejection_next(vm)
@@ -775,6 +779,10 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 		d.version += 1
 		d.pictures_due = true
 		d.sheets_due = true // a script in the middle of the page can ask for sizes
+		if d.def_count > 0 {
+			customs_note(d, html.ROOT, .Upgrade)
+			jobs_run(d)
+		}
 		if id == 0 {
 			return
 		}
@@ -976,6 +984,9 @@ document_create_element :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 	if !fits || !is_element_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
+	if def := def_of(d, name); def != 0 {
+		return custom_make(d, def)
+	}
 	return wrap(d, element_make(d, name) or_return)
 }
 
@@ -1011,6 +1022,9 @@ document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []
 	}
 	if !fits || !is_element_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
+	}
+	if def := def_of(d, name) if space == .None else 0; def != 0 {
+		return custom_make(d, def)
 	}
 	return wrap(d, element_make(d, name, space) or_return)
 }
@@ -1059,7 +1073,9 @@ document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
 	}
-	return wrap(d, clone_make(d, id, js.to_boolean(js.arg(args, 1))) or_return)
+	made := clone_make(d, id, js.to_boolean(js.arg(args, 1))) or_return
+	customs_note(d, made, .Upgrade)
+	return wrap(d, made)
 }
 
 @(private)

@@ -193,6 +193,15 @@ Dom :: struct {
 	module_stamp: u32,
 	waits_for_text: bool, // some may be .Wanted
 	module_names, imports, import_map: Value, // lists, or UNDEFINED
+	// Elements of scripts, see custom.odin. The first definition is number 1.
+	defs:      Value, // a list with DEF_VALUES for each of them, or UNDEFINED
+	def_hashes: [DEFS_MOST]u64, // of their names
+	def_places: [2 * DEFS_MOST]u16, // the definitions by that
+	def_count: int,
+	customs:   [page.NODES_MOST]Custom,
+	building:  ^Building,
+	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
+	awaited_names: Value, // names and promises of whenDefined, or UNDEFINED
 	sights:    ^js.Array, // observers of places and sizes that look at something, or nil. See sight.odin
 	sights_run: Value,
 	sights_new: bool, // one of them looks at something new
@@ -265,6 +274,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	vm := &d.vm
 	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught = d, roots, sweep, uncaught
 	vm.on_import, vm.import_user_ptr = import_asked, d
+	customs_open(d)
 	return window_make(d)
 }
 
@@ -565,6 +575,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	js.vm_mark(vm, d.observers_due)
 	modules_mark(d)
+	customs_mark(d)
 	js.vm_mark(vm, d.observers_run)
 	for w in d.watches {
 		if w.observer != nil && html.find(doc(d), w.node) != 0 {

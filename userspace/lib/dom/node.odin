@@ -201,6 +201,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 	spend(d, 1)
 	d.version += 1
 	if was_there {
+		customs_note(d, id, .Disconnected)
 		d.sheets_due |= load_of(d, id).has_sheet
 		work := d.view.c.work
 		page.node_removed(d.view, id, up)
@@ -231,6 +232,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 			work := d.view.c.work
 			page.node_added(d.view, id)
 			spend(d, d.view.c.work - work)
+			customs_note(d, id, .Connected)
 		}
 	}
 	is_there := is_in_page(d, parent)
@@ -639,7 +641,12 @@ node_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "There is only one document")
 	}
-	return wrap(d, clone_make(d, id, js.to_boolean(js.arg(args, 0))) or_return)
+	top := top_of(d, id)
+	made := clone_make(d, id, js.to_boolean(js.arg(args, 0))) or_return
+	if above(doc(d), top) == 0 { // and not in a <template>, whose elements wait until they are put into the page
+		customs_note(d, made, .Upgrade)
+	}
+	return wrap(d, made)
 }
 
 @(private)
