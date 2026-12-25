@@ -19,7 +19,6 @@ Sheet_Test :: struct {
 @(private="file", thread_local)
 memory_left: int
 
-@(private="file")
 sheet_make :: proc() -> ^Sheet_Test {
 	s := new(Sheet_Test)
 	sheet.make_empty(s, {
@@ -50,7 +49,6 @@ compute_in_parts :: proc(s: ^Sheet_Test, work: int) -> (parts: int) {
 	return
 }
 
-@(private="file")
 sheet_free :: proc(s: ^Sheet_Test) {
 	drop :: proc(items: []$T) {
 		mem.free_bytes(mem.slice_to_bytes(items), runtime.default_allocator())
@@ -75,8 +73,7 @@ sheet_free :: proc(s: ^Sheet_Test) {
 	free(s)
 }
 
-@(private="file")
-cell :: proc(name: string) -> calc.Cell {
+cell_named :: proc(name: string) -> calc.Cell {
 	r, _ := calc.reference_read(name)
 	return r.first
 }
@@ -93,33 +90,29 @@ type :: proc(s: ^Sheet_Test, lines: ..string) {
 	for line in lines {
 		at := strings.index_byte(line, ' ')
 		sheet.step_begin(s, {})
-		sheet.source_set(s, cell(line[:at]), line[at + 1:])
+		sheet.source_set(s, cell_named(line[:at]), line[at + 1:])
 		sheet.step_end(s)
 	}
 }
 
-@(private="file")
-shown :: proc(s: ^Sheet_Test, name: string, columns := 40) -> string {
+cell_shown :: proc(s: ^Sheet_Test, name: string, columns := 40) -> string {
 	buffer: [sheet.SHOW_BYTES]u8
-	return fmt.tprintf("%s", sheet.cell_show(s, sheet.cell_find(s, cell(name)), columns, true, &buffer))
+	return fmt.tprintf("%s", sheet.cell_show(s, sheet.cell_find(s, cell_named(name)), columns, true, &buffer))
 }
 
-@(private="file")
-source :: proc(s: ^Sheet_Test, name: string) -> string {
-	return sheet.source_of(s, cell(name))
+cell_source :: proc(s: ^Sheet_Test, name: string) -> string {
+	return sheet.source_of(s, cell_named(name))
 }
 
-@(private="file")
-expect :: proc(t: ^testing.T, s: ^Sheet_Test, pairs: ..[2]string, loc := #caller_location) {
+cells_expect :: proc(t: ^testing.T, s: ^Sheet_Test, pairs: ..[2]string, loc := #caller_location) {
 	for p in pairs {
-		testing.expectf(t, shown(s, p[0]) == p[1], "%s shows %q, not %q", p[0], shown(s, p[0]), p[1], loc = loc)
+		testing.expectf(t, cell_shown(s, p[0]) == p[1], "%s shows %q, not %q", p[0], cell_shown(s, p[0]), p[1], loc = loc)
 	}
 }
 
-@(private="file")
-expect_sources :: proc(t: ^testing.T, s: ^Sheet_Test, pairs: ..[2]string, loc := #caller_location) {
+sources_expect :: proc(t: ^testing.T, s: ^Sheet_Test, pairs: ..[2]string, loc := #caller_location) {
 	for p in pairs {
-		testing.expectf(t, source(s, p[0]) == p[1], "%s has %q, not %q", p[0], source(s, p[0]), p[1], loc = loc)
+		testing.expectf(t, cell_source(s, p[0]) == p[1], "%s has %q, not %q", p[0], cell_source(s, p[0]), p[1], loc = loc)
 	}
 }
 
@@ -154,19 +147,19 @@ sheet_computes_what_depends_on_a_change :: proc(t: ^testing.T) {
 	s := sheet_make()
 	defer sheet_free(s)
 	type(s, "A1 1200", "A2 350.5", "A3 =SUM(A1:A2)", "B3 =A3*1.2", "C3 =ROUND(B3, 1)&\" in all\"")
-	expect(t, s, {"A3", "1550.5"}, {"B3", "1860.6"}, {"C3", "1860.6 in all"})
+	cells_expect(t, s, {"A3", "1550.5"}, {"B3", "1860.6"}, {"C3", "1860.6 in all"})
 	type(s, "A1 200")
-	expect(t, s, {"A3", "550.5"}, {"B3", "660.6"}, {"C3", "660.6 in all"})
+	cells_expect(t, s, {"A3", "550.5"}, {"B3", "660.6"}, {"C3", "660.6 in all"})
 	type(s, "A2 x")
-	expect(t, s, {"A3", "200"}, {"B3", "240"})
+	cells_expect(t, s, {"A3", "200"}, {"B3", "240"})
 	type(s, "A2 =1/0")
-	expect(t, s, {"A2", "#DIV/0!"}, {"C3", "#DIV/0!"})
-	testing.expect_value(t, sheet.error_origin(s, cell("C3")), cell("A2"))
+	cells_expect(t, s, {"A2", "#DIV/0!"}, {"C3", "#DIV/0!"})
+	testing.expect_value(t, sheet.error_origin(s, cell_named("C3")), cell_named("A2"))
 	type(s, "A2 ")
-	expect(t, s, {"A2", ""}, {"A3", "200"})
+	cells_expect(t, s, {"A2", ""}, {"A3", "200"})
 	// Whole columns, and a cell that did not exist before
 	type(s, "D1 =SUM(E:E)", "E9000 7", "E3 1")
-	expect(t, s, {"D1", "8"})
+	cells_expect(t, s, {"D1", "8"})
 }
 
 @(test)
@@ -174,19 +167,19 @@ sheet_names_circles :: proc(t: ^testing.T) {
 	s := sheet_make()
 	defer sheet_free(s)
 	type(s, "A1 =B1+1", "B1 =C1+1", "C1 5", "D1 =A1*2")
-	expect(t, s, {"D1", "14"})
+	cells_expect(t, s, {"D1", "14"})
 	type(s, "C1 =A1")
-	expect(t, s, {"A1", "#CIRCLE!"}, {"B1", "#CIRCLE!"}, {"C1", "#CIRCLE!"}, {"D1", "#CIRCLE!"})
-	testing.expect(t, !sheet.cell_find(s, cell("D1")).is_circle)
+	cells_expect(t, s, {"A1", "#CIRCLE!"}, {"B1", "#CIRCLE!"}, {"C1", "#CIRCLE!"}, {"D1", "#CIRCLE!"})
+	testing.expect(t, !sheet.cell_find(s, cell_named("D1")).is_circle)
 	buffer: [128]u8
-	testing.expect_value(t, sheet.circle_text(s, cell("A1"), buffer[:]), "A1 > B1 > C1 > A1")
+	testing.expect_value(t, sheet.circle_text(s, cell_named("A1"), buffer[:]), "A1 > B1 > C1 > A1")
 	type(s, "E1 =IFERROR(A1, 3)", "C1 1")
-	expect(t, s, {"A1", "3"}, {"D1", "6"}, {"E1", "3"})
+	cells_expect(t, s, {"A1", "3"}, {"D1", "6"}, {"E1", "3"})
 	type(s, "F1 =F1", "F2 =SUM(F1:F3)")
-	expect(t, s, {"F1", "#CIRCLE!"}, {"F2", "#CIRCLE!"})
-	testing.expect_value(t, sheet.circle_text(s, cell("F1"), buffer[:]), "F1 > F1")
+	cells_expect(t, s, {"F1", "#CIRCLE!"}, {"F2", "#CIRCLE!"})
+	testing.expect_value(t, sheet.circle_text(s, cell_named("F1"), buffer[:]), "F1 > F1")
 	type(s, "F1 2")
-	expect(t, s, {"F2", "#CIRCLE!"})
+	cells_expect(t, s, {"F2", "#CIRCLE!"})
 }
 
 @(test)
@@ -198,23 +191,23 @@ sheet_moves_references :: proc(t: ^testing.T) {
 	sheet.step_begin(s, {})
 	sheet.lines_insert(s, .Rows, 1, 2)
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"B1", "=SUM(A1:A5)"}, {"B4", "=A4+$A$5"}, {"B5", "=SUM(A:A)"}, {"C1", "=\"A2\"&A4"}, {"A4", "2"}, {"A2", ""})
-	expect(t, s, {"B1", "6"}, {"B4", "5"}, {"B5", "6"})
+	sources_expect(t, s, {"B1", "=SUM(A1:A5)"}, {"B4", "=A4+$A$5"}, {"B5", "=SUM(A:A)"}, {"C1", "=\"A2\"&A4"}, {"A4", "2"}, {"A2", ""})
+	cells_expect(t, s, {"B1", "6"}, {"B4", "5"}, {"B5", "6"})
 
 	sheet.step_begin(s, {})
 	sheet.lines_delete(s, .Rows, 3, 1)
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"B1", "=SUM(A1:A4)"}, {"C1", "=\"A2\"&#REF!"}, {"A4", "3"})
-	expect(t, s, {"B1", "4"}, {"C1", "#REF!"})
+	sources_expect(t, s, {"B1", "=SUM(A1:A4)"}, {"C1", "=\"A2\"&#REF!"}, {"A4", "3"})
+	cells_expect(t, s, {"B1", "4"}, {"C1", "#REF!"})
 	sheet.undo(s)
 	sheet.undo(s)
-	expect_sources(t, s, {"B1", "=SUM(A1:A3)"}, {"B2", "=A2+$A$3"}, {"C1", "=\"A2\"&A2"})
-	expect(t, s, {"B2", "5"}, {"C1", "A22"})
+	sources_expect(t, s, {"B1", "=SUM(A1:A3)"}, {"B2", "=A2+$A$3"}, {"C1", "=\"A2\"&A2"})
+	cells_expect(t, s, {"B2", "5"}, {"C1", "A22"})
 
 	sheet.step_begin(s, {})
 	sheet.lines_insert(s, .Columns, 0, 1)
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"C1", "=SUM(B1:B3)"}, {"C3", "=SUM(B:B)"})
+	sources_expect(t, s, {"C1", "=SUM(B1:B3)"}, {"C3", "=SUM(B:B)"})
 
 	// A copy, a fill, and a move
 	block: sheet.Block
@@ -223,18 +216,18 @@ sheet_moves_references :: proc(t: ^testing.T) {
 	sheet.step_begin(s, {})
 	sheet.block_paste(s, &block, range("E4:E7"))
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"E4", "=SUM(D4:D6)"}, {"E5", "=D5+$B$3"}, {"E6", "=SUM(D6:D8)"}, {"E7", "=D7+$B$3"})
+	sources_expect(t, s, {"E4", "=SUM(D4:D6)"}, {"E5", "=D5+$B$3"}, {"E6", "=SUM(D6:D8)"}, {"E7", "=D7+$B$3"})
 	sheet.step_begin(s, {})
 	sheet.block_paste(s, &block, range("A1"))
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"A1", "=SUM(#REF!)"})
+	sources_expect(t, s, {"A1", "=SUM(#REF!)"})
 	sheet.undo(s)
 
 	sheet.step_begin(s, {})
-	sheet.range_move(s, range("B1:B3"), cell("G10"))
+	sheet.range_move(s, range("B1:B3"), cell_named("G10"))
 	testing.expect(t, sheet.step_end(s))
-	expect_sources(t, s, {"C1", "=SUM(G10:G12)"}, {"C2", "=G11+$G$12"}, {"C3", "=SUM(B:B)"}, {"B1", ""}, {"G11", "2"})
-	expect(t, s, {"C1", "6"}, {"C3", "0"})
+	sources_expect(t, s, {"C1", "=SUM(G10:G12)"}, {"C2", "=G11+$G$12"}, {"C3", "=SUM(B:B)"}, {"B1", ""}, {"G11", "2"})
+	cells_expect(t, s, {"C1", "6"}, {"C3", "0"})
 }
 
 @(test)
@@ -247,16 +240,16 @@ sheet_fills_and_sorts :: proc(t: ^testing.T) {
 		sheet.range_fill(s, range(from[0]), .Rows, 2 if from[1] == "2" else 1, series = true)
 		testing.expect(t, sheet.step_end(s))
 	}
-	expect(t, s, {"A5", "9"}, {"B2", "2026-01-31"}, {"B3", "2026-02-01"}, {"C5", "18"}, {"D5", "x"})
-	expect_sources(t, s, {"C5", "=A5*2"})
+	cells_expect(t, s, {"A5", "9"}, {"B2", "2026-01-31"}, {"B3", "2026-02-01"}, {"C5", "18"}, {"D5", "x"})
+	sources_expect(t, s, {"C5", "=A5*2"})
 	type(s, "A3 ", "D2 b", "D3 c", "D4 a", "E4 =A4+A5", "E5 =SUM($A$1:A5)")
 	sheet.step_begin(s, {})
 	sheet.range_sort(s, range("A1:E5"), 0, back = true)
 	testing.expect(t, sheet.step_end(s))
-	expect(t, s, {"A1", "9"}, {"A2", "7"}, {"A3", "3"}, {"A4", "1"}, {"A5", ""}, {"D2", "a"}, {"D5", "c"})
-	expect_sources(t, s, {"C1", "=A1*2"}, {"C5", "=A5*2"}, {"E2", "=A2+A5"})
+	cells_expect(t, s, {"A1", "9"}, {"A2", "7"}, {"A3", "3"}, {"A4", "1"}, {"A5", ""}, {"D2", "a"}, {"D5", "c"})
+	sources_expect(t, s, {"C1", "=A1*2"}, {"C5", "=A5*2"}, {"E2", "=A2+A5"})
 	sheet.undo(s)
-	expect_sources(t, s, {"A3", ""}, {"A5", "9"}, {"C5", "=A5*2"}, {"E4", "=A4+A5"})
+	sources_expect(t, s, {"A3", ""}, {"A5", "9"}, {"C5", "=A5*2"}, {"E4", "=A4+A5"})
 }
 
 @(test)
@@ -282,7 +275,7 @@ sheet_reads_csv_as_others_write_it :: proc(t: ^testing.T) {
 	}) {
 		how, error, line := sheet.csv_read(s, transmute([]u8)strings.clone(c.text, context.temp_allocator))
 		testing.expectf(t, error == .None && how.separator == c.separator, "%q: %v in line %d, with %q", c.text, error, line, rune(how.separator))
-		expect(t, s, ..c.cells)
+		cells_expect(t, s, ..c.cells)
 		testing.expect_value(t, s.formulas, 0)
 	}
 	Bad :: struct {
@@ -297,7 +290,7 @@ sheet_reads_csv_as_others_write_it :: proc(t: ^testing.T) {
 	// The decimals of a file with commas for them
 	sheet.csv_read(s, transmute([]u8)strings.clone("a;b\n1,5;1.234,25\n", context.temp_allocator))
 	type(s, "C1 =A2+B2", "D1 0,5", "D2 =D1*2+0.25")
-	expect(t, s, {"C1", "1235,75"}, {"D2", "1,25"})
+	cells_expect(t, s, {"C1", "1235,75"}, {"D2", "1,25"})
 	// Written again as it was, but for quotes that nobody needs
 	text := "a;\"b;c\";\"x\"\"y\"\r\n1,5;;\"\n\"\r\n"
 	how, _, _ := sheet.csv_read(s, transmute([]u8)strings.clone(text, context.temp_allocator))
@@ -324,12 +317,12 @@ sheet_shows_numbers_in_a_format :: proc(t: ^testing.T) {
 		{"A5", {}, 20, "2026-12-24 12:00"}, {"A5", {.Time, 0}, 12, "1113144:00"}, {"A7", {.Number, 2}, 10, "TRUE"}, {"A2", {.Date, 0}, 10, "1903-05-18"},
 	}) {
 		sheet.step_begin(s, {})
-		sheet.format_set(s, {cell(c.at), cell(c.at)}, c.format)
+		sheet.format_set(s, {cell_named(c.at), cell_named(c.at)}, c.format)
 		sheet.step_end(s)
 		if c.at == "A5" && c.format.style == .Time { // no clock shows that
 			continue
 		}
-		testing.expectf(t, shown(s, c.at, c.columns) == c.text, "%s as %v shows %q, not %q", c.at, c.format, shown(s, c.at, c.columns), c.text)
+		testing.expectf(t, cell_shown(s, c.at, c.columns) == c.text, "%s as %v shows %q, not %q", c.at, c.format, cell_shown(s, c.at, c.columns), c.text)
 	}
 	r := sheet.range_summary(s, range("A1:A3"))
 	testing.expect_value(t, r.numbers, 3)
@@ -341,18 +334,18 @@ sheet_finds_cells :: proc(t: ^testing.T) {
 	s := sheet_make()
 	defer sheet_free(s)
 	type(s, "B2 Apple", "D2 pineapple", "A5 =LEN(\"apple\")", "C5 =2+3")
-	at := cell("A1")
+	at := cell_named("A1")
 	for name in ([]string{"B2", "D2", "A5", "B2"}) {
 		ok: bool
 		at, ok = sheet.find_next(s, "APPLE", at, back = false)
-		testing.expect(t, ok && at == cell(name))
+		testing.expect(t, ok && at == cell_named(name))
 	}
 	for name in ([]string{"A5", "D2", "B2"}) {
 		at, _ = sheet.find_next(s, "apple", at, back = true)
-		testing.expect_value(t, at, cell(name))
+		testing.expect_value(t, at, cell_named(name))
 	}
-	at, _ = sheet.find_next(s, "5", cell("ZZ99"), back = false)
-	testing.expect(t, at == cell("A5") || at == cell("C5"))
+	at, _ = sheet.find_next(s, "5", cell_named("ZZ99"), back = false)
+	testing.expect(t, at == cell_named("A5") || at == cell_named("C5"))
 	_, ok := sheet.find_next(s, "pear", at, back = false)
 	testing.expect(t, !ok)
 }
@@ -366,7 +359,7 @@ sheet_file_comes_back_as_it_was :: proc(t: ^testing.T) {
 	error, line := sheet.file_read(s, transmute([]u8)text)
 	testing.expectf(t, error == .None, "%v in line %d", error, line)
 	testing.expect_value(t, file_text(s), text)
-	expect(t, s, {"B1", "a\nb\\c\r"}, {"A2", "=no formula"}, {"B3", "$1,260.00"})
+	cells_expect(t, s, {"B1", "a\nb\\c\r"}, {"A2", "=no formula"}, {"B3", "$1,260.00"})
 	testing.expect(t, !sheet.is_modified(s))
 	for c in ([][2]string{{"sheet 2\n", "1"}, {"sheet 1\nA0 x", "2"}, {"sheet 1\nA1", "2"}, {"sheet 1\n x", "2"}, {"sheet 1\nA1 \\x", "2"}, {"sheet 1\n\nwidth A 0", "3"}, {"sheet 1\nA1:B2 x", "2"}, {"sheet 1\nformat A1 pretty", "2"}, {"sheet 1\nfreeze 1", "2"}, {"sheet 1\nchart pie A1:B2", "2"}, {"sheet 1\nfuture 1", "2"}}) {
 		_, line = sheet.file_read(s, transmute([]u8)c[0])
@@ -624,13 +617,13 @@ sheet_computes_long_chains_and_wide_sums :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, sheet.step_end(s))
 	type(s, "B1 =SUM(A1:A50000)", "B2 =A50000")
-	expect(t, s, {"B1", "1250025000"}, {"B2", "50000"})
+	cells_expect(t, s, {"B1", "1250025000"}, {"B2", "50000"})
 	type(s, "A1 2")
-	expect(t, s, {"B1", "1250075000"})
+	cells_expect(t, s, {"B1", "1250075000"})
 	type(s, "A1 =B2")
-	expect(t, s, {"A777", "#CIRCLE!"}, {"B1", "#CIRCLE!"})
+	cells_expect(t, s, {"A777", "#CIRCLE!"}, {"B1", "#CIRCLE!"})
 	sheet.undo(s)
-	expect(t, s, {"B1", "1250075000"})
+	cells_expect(t, s, {"B1", "1250075000"})
 }
 
 // Work is counted here and not time: how often computing has to go on with 1000 cells at a time.
@@ -649,7 +642,7 @@ sheet_computes_usual_cases_with_little_work :: proc(t: ^testing.T) {
 	error, _ := sheet.file_read(s, transmute([]u8)strings.to_string(file))
 	testing.expect_value(t, error, sheet.Read_Error.None)
 	testing.expect(t, sheet.is_computing(s))
-	expect(t, s, {"B1", "…"}, {"A2", "2.2"})
+	cells_expect(t, s, {"B1", "…"}, {"A2", "2.2"})
 	parts := compute_in_parts(s, 1000)
 	testing.expectf(t, parts < 5000, "%d times 1000 cells for running totals", parts)
 	// The same numbers one after the other, to the last bit
@@ -693,8 +686,8 @@ sheet_computes_usual_cases_with_little_work :: proc(t: ^testing.T) {
 			}
 		}
 		at := fmt.tprintf("C%d", row + 1)
-		if shown(s, at) != found {
-			testing.expectf(t, false, "%s shows %q, not %q", at, shown(s, at), found)
+		if cell_shown(s, at) != found {
+			testing.expectf(t, false, "%s shows %q, not %q", at, cell_shown(s, at), found)
 			return
 		}
 	}
@@ -721,10 +714,10 @@ sheet_goes_on_within_a_formula :: proc(t: ^testing.T) {
 	for &f, i in formulas { // in one go
 		s.work_at_once = 1
 		type(s, fmt.tprintf("C1 %s", f[0]))
-		testing.expect_value(t, shown(s, "C1"), "…")
+		testing.expect_value(t, cell_shown(s, "C1"), "…")
 		s.work_at_once = max(int)
 		parts[i] = compute_in_parts(s, 100)
-		f[1] = strings.clone(shown(s, "C1"), context.temp_allocator)
+		f[1] = strings.clone(cell_shown(s, "C1"), context.temp_allocator)
 		testing.expectf(t, f[1][0] != '#' && parts[i] > 10, "%s is %s in %d parts", f[0], f[1], parts[i])
 	}
 	for f, i in formulas {
@@ -736,17 +729,17 @@ sheet_goes_on_within_a_formula :: proc(t: ^testing.T) {
 				type(s, fmt.tprintf("E1 %d", count), "E2 =E1+1")
 			}
 		}
-		testing.expect_value(t, shown(s, "C1"), f[1])
+		testing.expect_value(t, cell_shown(s, "C1"), f[1])
 		testing.expectf(t, count < 2 * parts[i] + 20, "%s in %d parts, not %d", f[0], count, parts[i])
 		// And after one of something that it reads it is another result
 		type(s, fmt.tprintf("C1 %s", f[0]))
 		sheet.compute_go(s, 2000)
 		type(s, "A1500 9000")
 		compute_in_parts(s, 100)
-		changed := strings.clone(shown(s, "C1"), context.temp_allocator)
+		changed := strings.clone(cell_shown(s, "C1"), context.temp_allocator)
 		s.work_at_once = max(int)
 		sheet.compute_all(s)
-		testing.expect_value(t, shown(s, "C1"), changed)
+		testing.expect_value(t, cell_shown(s, "C1"), changed)
 		sheet.undo(s)
 	}
 }
@@ -780,7 +773,7 @@ sheet_files_have_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, sheet.source_set(s, {1, 0}, strings.to_string(file)))
 	sheet.source_set(s, {1, 1}, "=FIND(A2,A1&\"b\")")
 	sheet.step_end(s)
-	expect(t, s, {"B1", "#ERROR!"}, {"B2", "29995"})
+	cells_expect(t, s, {"B1", "#ERROR!"}, {"B2", "29995"})
 	sheet.clear(s)
 
 	// Two cells far apart are two lines, however far that is

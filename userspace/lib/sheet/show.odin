@@ -79,7 +79,7 @@ cell_show :: proc "contextless" (s: ^Sheet, c: ^Record, columns: int, hour_24: b
 		case .Moment: style = .Moment
 		}
 	}
-	text = number_show(s, c.number, {style, c.format.places}, hour_24, buffer)
+	text = number_show(s.comma, c.number, {style, c.format.places}, hour_24, buffer)
 	return text if fmt_columns(text) <= columns else hashes(buffer, columns)
 }
 
@@ -115,7 +115,8 @@ comma_apply :: proc "contextless" (s: ^Sheet, text: string) {
 	}
 }
 
-number_show :: proc "contextless" (s: ^Sheet, number: f64, format: Format, hour_24: bool, buffer: ^[SHOW_BYTES]u8) -> string {
+// `comma`: 1.234,5 in place of 1,234.5
+number_show :: proc "contextless" (comma: bool, number: f64, format: Format, hour_24: bool, buffer: ^[SHOW_BYTES]u8) -> string {
 	inner: [calc.FORMAT_BYTES]u8
 	places := int(format.places)
 	front, back := "", ""
@@ -150,7 +151,9 @@ number_show :: proc "contextless" (s: ^Sheet, number: f64, format: Format, hour_
 		buffer[count] = ' '
 		return string(buffer[:count + 1 + len(calc.time_text(buffer[count + 1:], seconds / 86400, hour_24))])
 	}
-	comma_apply(s, text)
+	if comma {
+		comma_swap(transmute([]u8)text)
+	}
 	count := 0
 	if text != "" && text[0] == '-' {
 		count = copy(buffer[:], "-")

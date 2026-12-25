@@ -1,0 +1,332 @@
+package tests
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import "lib:calc"
+import "lib:office"
+import "lib:sheet"
+import "lib:zip"
+
+// Files of office programs, made here as those programs write them. Nobody in them is real.
+
+Office_File :: struct {
+	bytes: [dynamic]u8,
+}
+
+// An archive with these parts, each a path and a text
+office_file :: proc(parts: ..[2]string) -> ^Office_File {
+	f := new(Office_File, context.temp_allocator)
+	f.bytes = make([dynamic]u8, context.temp_allocator)
+	w := new(zip.Writer, context.temp_allocator)
+	most := 1 << 16
+	for p in parts {
+		most = max(most, len(p[1]) + 1024)
+	}
+	list, room := make([]u8, 1 << 16, context.temp_allocator), make([]u8, most, context.temp_allocator)
+	Sink :: struct {
+		file:    ^Office_File,
+		context_: runtime.Context,
+	}
+	sink := Sink{f, context}
+	zip.write_begin(w, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
+		s := (^Sink)(user_ptr)
+		context = s.context_
+		append(&s.file.bytes, ..bytes)
+		return true
+	}, &sink, list)
+	for p in parts {
+		zip.write_whole(w, p[0], 0, transmute([]u8)p[1], room)
+	}
+	zip.write_end(w)
+	return f
+}
+
+office_read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool {
+	f := (^Office_File)(user_ptr)
+	return offset <= u64(len(f.bytes)) && copy(into, f.bytes[offset:]) == len(into)
+}
+
+RELATIONS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+OFFICE :: `http://schemas.openxmlformats.org/officeDocument/2006/relationships/`
+
+// A workbook with one sheet, called "Costs", of these rows and what is around them
+workbook_file :: proc(head, rows: string, more: ..[2]string) -> ^Office_File {
+	parts := make([dynamic][2]string, context.temp_allocator)
+	append(&parts,
+		[2]string{"[Content_Types].xml", `<Types/>`},
+		[2]string{"_rels/.rels", RELATIONS + `<Relationship Id="rId1" Type="` + OFFICE + `officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+		[2]string{"xl/worksheets/sheet1.xml" if head != "" || rows != "" || len(more) == 0 else "none", fmt.tprintf(`<worksheet xmlns="x">%s<sheetData>%s</sheetData><pageMargins left="0.7"/></worksheet>`, head, rows)},
+	)
+	given: [3]bool
+	names := [3]string{"xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml"}
+	for m in more {
+		append(&parts, m)
+		for name, i in names {
+			given[i] |= m[0] == name
+		}
+	}
+	defaults := [3]string{
+		`<workbook xmlns:r="x"><sheets><sheet name="Costs" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		RELATIONS + `<Relationship Id="rId1" Type="` + OFFICE + `worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="` + OFFICE +
+			`styles" Target="/xl/styles.xml"/><Relationship Id="rId3" Type="` + OFFICE + `sharedStrings" Target="sharedStrings.xml"/></Relationships>`,
+		`<styleSheet><numFmts count="3"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="[$-409]d\ mmm\ yyyy;@"/>` +
+			`<numFmt numFmtId="166" formatCode="00000"/></numFmts><cellStyleXfs><xf numFmtId="9"/></cellStyleXfs>` +
+			`<cellXfs count="8"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="9"/><xf numFmtId="20"/><xf numFmtId="22"/><xf numFmtId="166"/><xf numFmtId="49"/></cellXfs></styleSheet>`,
+	}
+	for text, i in defaults {
+		if !given[i] {
+			append(&parts, [2]string{names[i], text})
+		}
+	}
+	has_strings := false
+	for p in parts {
+		has_strings |= p[0] == "xl/sharedStrings.xml"
+	}
+	if !has_strings {
+		append(&parts, [2]string{"xl/sharedStrings.xml", `<sst/>`})
+	}
+	return office_file(..parts[:])
+}
+
+import_make :: proc(t: ^testing.T, f: ^Office_File, s: ^Sheet_Test, wanted := office.Error.None, loc := #caller_location) -> ^sheet.Import {
+	m := new(sheet.Import)
+	error := sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory)
+	if error == .None {
+		error, _, _ = sheet.import_read(m, 0, s)
+	}
+	testing.expectf(t, error == wanted, "%v, not %v", error, wanted, loc = loc)
+	return m
+}
+
+import_free :: proc(m: ^sheet.Import) {
+	sheet.import_close(m)
+	free(m)
+}
+
+@(test)
+xlsx_has_values_as_they_are :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	f := workbook_file(
+		`<sheetViews><sheetView><pane xSplit="1" ySplit="1" topLeftCell="B2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="24.7109375" customWidth="1"/><col min="3" max="4" width="6.2"/></cols>`,
+		`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c t="inlineStr"><is><r><rPr><b/></rPr><t>in</t></r><r><t xml:space="preserve"> line</t></r><rPh sb="0" eb="1"><t>not this</t></rPh></is></c></row>
+		<row r="2"><c r="A2" s="1"><v>1234.5</v></c><c r="B2" s="2"><v>46380</v></c><c r="C2" s="3"><v>46380</v></c><c r="D2" s="5"><v>0.60416666666666663</v></c><c r="E2" s="6"><v>46380.604166666664</v></c></row>
+		<row><c><v>0.30000000000000004</v></c><c s="4"><v>0.125</v></c><c t="b"><v>1</v></c><c t="e"><v>#N/A</v></c><c t="d"><v>1976-11-22T08:30:00.000</v></c></row>
+		<row r="10" hidden="1"><c r="B10" t="s"><v>2</v></c><c r="C10" t="s"><v>3</v></c><c r="D10" s="7"><v>420</v></c><c r="E10" t="str"><v>plain</v></c><c r="F10" s="3"/><c r="G10"><v>1E+20</v></c></row>`,
+		{"xl/sharedStrings.xml", "<sst count=\"4\"><si><t>Rent &amp; more</t></si><si><t xml:space=\"preserve\">two\r\nlines_x000D__x005F_x</t></si><si><t>=1+1</t></si><si><t>007.50</t></si></sst>"},
+	)
+	m := import_make(t, f, s)
+	defer import_free(m)
+	cells_expect(t, s, {"A1", "Rent & more"}, {"B1", "two\nlines_x"}, {"C1", "in line"}, {"A2", "$1,234.50"}, {"B2", "2026-12-24"}, {"C2", "24 Dec 2026"}, {"D2", "14:30"},
+		{"E2", "2026-12-24 14:30"}, {"A3", "0.3"}, {"B3", "13%"}, {"C3", "TRUE"}, {"D3", "#N/A"}, {"E3", "1976-11-22 08:30"}, {"B10", "=1+1"}, {"C10", "007.50"}, {"D10", "420"}, {"E10", "plain"}, {"G10", "1e20"})
+	sources_expect(t, s, {"B2", "2026-12-24"}, {"B10", "'=1+1"}, {"D3", "=#N/A"}, {"A3", "0.3"}, {"D2", "14:30"})
+	testing.expect_value(t, s.widths[0], 25)
+	testing.expect_value(t, s.widths[3], 6)
+	testing.expect_value(t, s.frozen, calc.Cell{1, 1})
+	testing.expect_value(t, m.extras[.Hidden_Rows], 1)
+	testing.expect_value(t, m.losses, sheet.Losses{looks = 1})
+	testing.expect(t, !sheet.is_modified(s))
+	// The same without a sheet of ours, for whoever only looks
+	Shown :: struct {
+		m:     ^sheet.Import,
+		text:  [512]u8,
+		count: int,
+	}
+	shown := Shown{m = m}
+	office.workbook_read(m, 0, &shown, proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
+		s := (^Shown)(user_ptr)
+		buffer: [sheet.SHOW_BYTES]u8
+		s.count += copy(s.text[s.count:], sheet.import_show(s.m, c, true, &buffer))
+		s.count += copy(s.text[s.count:], "|")
+		return true
+	})
+	testing.expect_value(t, string(shown.text[:shown.count]), "Rent & more|two\nlines_x|in line|$1,234.50|2026-12-24|24 Dec 2026|14:30|2026-12-24 14:30|0.3|13%|TRUE|#N/A|1976-11-22T08:30:00.000|=1+1|007.50|420|plain|1e20|")
+}
+
+@(test)
+xlsx_formulas_are_the_same_here :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	f := workbook_file("", `
+		<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c><c r="C1"><f t="shared" ref="C1:C3" si="0">SUM($A$1:A1)*Rate</f><v>1</v></c></row>
+		<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f>Costs!A2+'Costs'!$A$1</f><v>5</v></c><c r="C2"><f t="shared" si="0"/><v>2.5</v></c></row>
+		<row r="3"><c r="A3"><v>5</v></c><c r="B3"><f>SUM(A1:A1048576)</f><v>10</v></c><c r="C3"><f t="shared" si="0"></f><v>5</v></c></row>
+		<row r="4"><c r="B4"><f>SUM(1:1)</f><v>7</v></c><c r="C4" t="str"><f>CONCATENATE("a ""b"" ",A1,"^-2^2")</f><v>a "b" 2^-2^2</v></c><c r="D4"><f>_xlfn.STDEV.S(All)</f><v>1.5275252316519468</v></c></row>
+		<row r="5"><c r="B5"><f>XLOOKUP(A1,A:A,B:B)</f><v>4</v></c><c r="C5"><f>-A1^2</f><v>4</v></c><c r="D5"><f>A1^2^2</f><v>16</v></c><c r="E5"><f>Other!B2</f><v>8</v></c><c r="F5"><f>[1]Other!B2</f><v>9</v></c></row>
+		<row r="6"><c r="B6"><f t="array" ref="B6:B7">A1:A2*2</f><v>4</v></c><c r="C6"><f>Table1[Price]</f></c><c r="D6"><f>2^(-A1)-A1^2</f><v>-3.75</v></c><c r="E6"><f>B5+1</f><v>5</v></c><c r="F6" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>
+		<row r="7"><c r="B7"><v>6</v></c><c r="C7"><f>Twice+1</f><v>7</v></c><c r="D7"><f>AAA1</f><v>0</v></c><c r="E7"><f>LOG10(100)</f><v>2</v></c><c r="F7"><f>TODAY()</f><v>40000</v></c><c r="G7"><f>F7+1</f><v>40001</v></c></row>`,
+		{"xl/workbook.xml", `<workbook xmlns:rel="x"><sheets><sheet name="Costs" sheetId="1" rel:id="rId1"/></sheets><definedNames><definedName name="Rate">0.5</definedName>` +
+			`<definedName name="All" localSheetId="0">Costs!$A$1:$A$3</definedName><definedName name="Twice">Costs!$A$2*2</definedName></definedNames></workbook>`},
+	)
+	m := import_make(t, f, s)
+	defer import_free(m)
+	sources_expect(t, s, {"B1", "=A1*2"}, {"C1", "=SUM($A$1:A1)*0.5"}, {"C2", "=SUM($A$1:A2)*0.5"}, {"C3", "=SUM($A$1:A3)*0.5"}, {"B2", "=A2+$A$1"}, {"B3", "=SUM(A1:A262144)"},
+		{"B4", "=SUM($A1:$ZZ1)"}, {"D4", "=STDEV($A$1:$A$3)"}, {"B5", "4"}, {"C5", "4"}, {"D5", "16"}, {"E5", "8"}, {"F5", "9"}, {"B6", "4"}, {"C6", "'=Table1[Price]"},
+		{"D6", "=2^(-A1)-A1^2"}, {"E6", "=B5+1"}, {"C7", "=($A$2*2)+1"}, {"D7", "0"}, {"E7", "=LOG10(100)"})
+	cells_expect(t, s, {"C3", "5"}, {"C4", `a "b" 2^-2^2`}, {"E6", "5"}, {"F6", "#DIV/0!"})
+	testing.expect_value(t, m.losses.unknown, 7)
+	testing.expect_value(t, m.losses.unknown_text, 1)
+	testing.expect_value(t, m.losses.first, cell_named("B5"))
+	testing.expect_value(t, string(m.losses.name[:m.losses.name_count]), "XLOOKUP")
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, m.losses.differs, 0)
+}
+
+@(test)
+xlsx_says_what_differs :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	rows := `<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>5</v></c><c r="C1"><f>B1</f><v>4</v></c><c r="D1" t="str"><f>"a"</f><v>b</v></c></row>`
+	m := import_make(t, workbook_file("", rows), s)
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, m.losses.differs, 2)
+	testing.expect_value(t, m.losses.differs_first, cell_named("B1"))
+	import_free(m)
+	// The file says that nobody has computed it
+	m = import_make(t, workbook_file("", rows, {"xl/workbook.xml", `<workbook xmlns:r="x"><sheets><sheet name="A" r:id="rId1"/></sheets><calcPr fullCalcOnLoad="1"/></workbook>`}), s)
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, m.losses.differs, 0)
+	import_free(m)
+}
+
+@(test)
+xlsx_counts_from_1904 :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	m := import_make(t, workbook_file("", `<row r="1"><c r="A1" s="2"><v>44918</v></c><c r="B1"><v>44918</v></c><c r="C1" s="2"><f>A1+1</f><v>44919</v></c><c r="D1" s="5"><v>0.5</v></c></row>`,
+		{"xl/workbook.xml", `<workbook xmlns:r="x"><workbookPr date1904="1"/><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>`}), s)
+	defer import_free(m)
+	cells_expect(t, s, {"A1", "2026-12-24"}, {"B1", "44918"}, {"C1", "2026-12-25"}, {"D1", "12:00"})
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, m.losses.differs, 0)
+}
+
+@(test)
+format_codes_mean_the_same_here :: proc(t: ^testing.T) {
+	Case :: struct {
+		code:    string,
+		format:  sheet.Format,
+		is_near: bool,
+	}
+	for c in ([]Case{
+		{"General", {}, false}, {"0", {.Number, 0}, false}, {"0.00", {.Number, 2}, false}, {"#,##0.000", {.Grouped, 3}, false}, {"0.0%", {.Percent, 1}, false},
+		{"0.00E+00", {.Scientific, 2}, false}, {"@", {.Text, 0}, false}, {"mm-dd-yy", {.Date, 0}, false}, {"d-mmm-yy", {.Date_Long, 0}, false},
+		{"h:mm AM/PM", {.Time, 0}, false}, {"[h]:mm:ss", {.Time, 0}, false}, {"mm:ss", {.Time, 0}, false}, {"yyyy\\-mm\\-dd\\ hh:mm", {.Moment, 0}, false},
+		{`_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)`, {.Dollar, 2}, false}, {`#,##0.00\ [$€-407]`, {.Euro, 2}, false}, {"£#,##0", {.Pound, 0}, false}, {"€ 0.00", {.Euro, 2}, false},
+		{`#,##0.00 "kr"`, {.Grouped, 2}, true}, {"0.0,,", {.Number, 1}, true}, {"00000", {.Number, 0}, true}, {"# ?/?", {.Number, 0}, true}, {"[Red][<0]0;0", {.Number, 0}, true},
+		{"[Blue]0.0", {.Number, 1}, false}, {";;;", {}, true}, {"yyyy", {.Date, 0}, false}, {`[$-F800]dddd\,\ mmmm\ dd\,\ yyyy`, {.Date_Long, 0}, false}, {"\"", {}, true}, {"[", {}, true}, {"\\", {}, true}, {"\xE2", {}, true},
+	}) {
+		format, is_near := sheet.format_of_code(c.code)
+		testing.expectf(t, format == c.format && is_near == c.is_near, "%s is %v, %v", c.code, format, is_near)
+	}
+}
+
+@(test)
+xlsx_from_elsewhere_is_refused_with_a_reason :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	refused :: proc(t: ^testing.T, f: ^Office_File, s: ^Sheet_Test, error: office.Error, loc := #caller_location) {
+		m := import_make(t, f, s, error, loc)
+		testing.expect(t, office.error_text(m, error) != "", loc = loc)
+		testing.expect_value(t, s.filled, 0, loc = loc)
+		import_free(m)
+	}
+	old := new(Office_File, context.temp_allocator)
+	old.bytes = make([dynamic]u8, context.temp_allocator)
+	append(&old.bytes, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 and more")
+	refused(t, old, s, .Old)
+	refused(t, office_file({"a.txt", "hello"}), s, .Not_Office)
+	refused(t, office_file({"_rels/.rels", RELATIONS + `<Relationship Id="1" Type="` + OFFICE + `officeDocument" Target="word/document.xml"/></Relationships>`}, {"word/document.xml", "<w:document/>"}), s, .Not_Workbook)
+	refused(t, office_file({"_rels/.rels", RELATIONS + `<Relationship Id="1" Type="` + OFFICE + `officeDocument" Target="xl/workbook.bin"/></Relationships>`}), s, .Binary)
+	refused(t, office_file({"_rels/.rels", RELATIONS + `<Relationship Id="1" Type="` + OFFICE + `officeDocument" TargetMode="External" Target="http://example.com/a.xlsx"/></Relationships>`}), s, .Not_Office)
+	refused(t, office_file({"_rels/.rels", RELATIONS + `<Relationship Id="1" Type="` + OFFICE + `officeDocument" Target="../../a.xml"/></Relationships>`}), s, .Not_Office)
+	refused(t, workbook_file("", `<row r="1"><c r="A1" t="s"><v>7</v></c></row>`), s, .Damaged)
+	refused(t, workbook_file("", `<row r="1"><c r="A0"><v>7</v></c></row>`), s, .Damaged)
+	refused(t, workbook_file("", `<row r="1"><c r="XFE1"><v>7</v></c></row>`), s, .Damaged)
+	refused(t, workbook_file("", `<row r="1"><c r="A1"><v>seven</v></c></row>`), s, .Damaged)
+	refused(t, workbook_file("", ``, {"xl/workbook.xml", `<workbook><sheets/></workbook>`}), s, .No_Sheets)
+	// A tag that never ends
+	refused(t, workbook_file("", fmt.tprintf(`<row %s`, strings.repeat("a", 2 << 20, context.temp_allocator))), s, .Damaged)
+	// 300 MiB of nothing in 300 KiB
+	tag := fmt.tprintf("<b %s/>", strings.repeat(" ", 1020, context.temp_allocator))
+	big := strings.repeat(tag, 300 << 10)
+	defer delete(big)
+	bomb := workbook_file("", big)
+	testing.expect(t, len(bomb.bytes) < 2 << 20)
+	refused(t, bomb, s, .Too_Long)
+	free_all(context.temp_allocator)
+}
+
+@(test)
+xlsx_survives_damage :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	head := `<cols><col min="1" max="3" width="9"/></cols>`
+	rows := `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" s="2"><f t="shared" si="1" ref="B1:B2">A1&amp;"x"</f><v>4</v></c></row><row r="2"><c r="B2"><f t="shared" si="1"/><v>1</v></c><c r="C2"><f>IF(A1&lt;3,-B1^2,'Costs'!A$1)+SUM(1:2)</f></c></row>`
+	names := [?]string{"xl/worksheets/sheet1.xml", "xl/sharedStrings.xml", "xl/workbook.xml"}
+	texts := [?]string{
+		strings.concatenate({`<worksheet>`, head, `<sheetData>`, rows, `</sheetData></worksheet>`}, context.temp_allocator),
+		`<sst><si><t>a_x0041_b</t></si><si><r><t>c</t></r></si></sst>`,
+		`<workbook xmlns:r="x"><sheets><sheet name="Costs" r:id="rId1"/></sheets><definedNames><definedName name="A">B</definedName><definedName name="B">A+1</definedName></definedNames></workbook>`,
+	}
+	dice: Dice
+	kept := make([][]u8, len(texts))
+	defer delete(kept)
+	for round in 0 ..< 1500 {
+		for text, i in texts {
+			kept[i] = make([]u8, len(text), context.temp_allocator)
+			copy(kept[i], text)
+		}
+		which := round % len(texts)
+		for _ in 0 ..= round % 3 {
+			bad := kept[which]
+			if at := roll(&dice, len(bad)); round % 2 == 0 {
+				bad[at] = u8(roll(&dice, 256))
+			} else { // a piece of it moves
+				from := roll(&dice, len(bad))
+				copy(bad[at:], bad[from:min(from + roll(&dice, 40), len(bad))])
+			}
+		}
+		f := workbook_file("", "", {names[0], string(kept[0])}, {names[1], string(kept[1])}, {names[2], string(kept[2])})
+		m := new(sheet.Import)
+		if error := sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory); error == .None {
+			for i in 0 ..< m.sheet_count {
+				if error, _, _ = sheet.import_read(m, i, s); error == .None {
+					sheet.kept_compare(m, s)
+				}
+			}
+		}
+		import_free(m)
+		free_all(context.temp_allocator)
+	}
+}
+
+@(test)
+xlsx_with_many_rows :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	b := strings.builder_make()
+	defer strings.builder_destroy(&b)
+	for row in 1 ..= 100_000 {
+		fmt.sbprintf(&b, `<row r="%d"><c r="A%d"><v>%d</v></c><c r="B%d"><f>A%d*2</f><v>%d</v></c></row>`, row, row, row, row, row, 2 * row)
+	}
+	m := import_make(t, workbook_file("", strings.to_string(b)), s)
+	cells_expect(t, s, {"B100000", "200000"})
+	testing.expect_value(t, s.filled, 200_000)
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, m.losses.differs, 0)
+	import_free(m)
+	// More cells than a sheet has
+	for row in 100_001 ..= 140_000 {
+		fmt.sbprintf(&b, `<row r="%d"><c r="A%d"><v>1</v></c><c r="B%d"><v>2</v></c></row>`, row, row, row)
+	}
+	m = new(sheet.Import)
+	f := workbook_file("", strings.to_string(b))
+	testing.expect_value(t, sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory), office.Error.None)
+	error, refusal, row := sheet.import_read(m, 0, s)
+	testing.expect(t, error == .None && refusal == .Cells && row == 131_073 && s.filled == 0)
+	import_free(m)
+	free_all(context.temp_allocator)
+}

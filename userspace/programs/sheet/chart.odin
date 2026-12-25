@@ -313,7 +313,7 @@ axis_text :: proc "contextless" (buffer: ^[sheet.SHOW_BYTES]u8, step: calc.Step,
 		format.style = .Scientific
 	}
 	format.places = u8(clamp(-step.exponent - (2 if format.style == .Percent else 0), 0, calc.PLACES_MOST))
-	return sheet.number_show(&g_sheet, number, format, true, buffer)
+	return sheet.number_show(g_sheet.comma, number, format, true, buffer)
 }
 
 // What the place is called: the cell before it, or its number

@@ -298,7 +298,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 @(private="file")
 short_show :: proc "contextless" (number: f64, format: sheet.Format, hour_24: bool, buffer: ^[sheet.SHOW_BYTES]u8) -> string {
 	if format.style != .Auto {
-		return sheet.number_show(&g_sheet, number, format, hour_24, buffer)
+		return sheet.number_show(g_sheet.comma, number, format, hour_24, buffer)
 	}
 	text := calc.number_fit((^[calc.FORMAT_BYTES]u8)(buffer), number, 14)
 	if g_sheet.comma {
