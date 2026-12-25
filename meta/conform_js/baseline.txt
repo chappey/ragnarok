@@ -12,7 +12,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - annexB/built-ins/RegExp/legacy-accessors/
 - annexB/built-ins/RegExp/named-groups/
 	non-unicode-malformed.js
-- annexB/built-ins/RegExp/prototype/
++ annexB/built-ins/RegExp/prototype/compile/
+	duplicate-named-capturing-groups-syntax.js
+	this-cross-realm-instance.js
+	this-subclass-instance.js
 - annexB/built-ins/String/prototype/match/
 - annexB/built-ins/String/prototype/matchAll/
 - annexB/built-ins/String/prototype/replace/
@@ -387,29 +390,16 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/ArrayBuffer/
 	options-maxbytelength-compared-before-object-creation.js
 	proto-from-ctor-realm.js
-+ built-ins/ArrayBuffer/prototype/byteLength/
-	this-is-sharedarraybuffer.js
-+ built-ins/ArrayBuffer/prototype/detached/
-	this-is-sharedarraybuffer-resizable.js
-	this-is-sharedarraybuffer.js
 - built-ins/ArrayBuffer/prototype/immutable/
-+ built-ins/ArrayBuffer/prototype/maxByteLength/
-	this-is-sharedarraybuffer.js
-+ built-ins/ArrayBuffer/prototype/resizable/
-	this-is-sharedarraybuffer.js
 + built-ins/ArrayBuffer/prototype/resize/
 	this-is-immutable-arraybuffer-object.js
-	this-is-sharedarraybuffer.js
 + built-ins/ArrayBuffer/prototype/slice/
 	species-returns-immutable-arraybuffer.js
-	this-is-sharedarraybuffer.js
 - built-ins/ArrayBuffer/prototype/sliceToImmutable/
 + built-ins/ArrayBuffer/prototype/transfer/
 	this-is-immutable-arraybuffer.js
-	this-is-sharedarraybuffer.js
 + built-ins/ArrayBuffer/prototype/transferToFixedLength/
 	this-is-immutable-arraybuffer.js
-	this-is-sharedarraybuffer.js
 - built-ins/ArrayBuffer/prototype/transferToImmutable/
 - built-ins/AsyncDisposableStack/
 + built-ins/AsyncFunction/
@@ -418,56 +408,131 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm-prototype.js
 	proto-from-ctor-realm.js
 - built-ins/AsyncIteratorPrototype/Symbol.asyncDispose/
-- built-ins/Atomics/
++ built-ins/Atomics/add/
+	immutable-buffer.js
++ built-ins/Atomics/and/
+	immutable-buffer.js
++ built-ins/Atomics/compareExchange/
+	immutable-buffer.js
++ built-ins/Atomics/exchange/
+	immutable-buffer.js
++ built-ins/Atomics/notify/
+	count-defaults-to-infinity-missing.js
+	count-defaults-to-infinity-undefined.js
+	immutable-buffer-returns-0.js
+	negative-count.js
+	notify-all-on-loc.js
+	notify-all.js
+	notify-in-order-one-time.js
+	notify-in-order.js
+	notify-nan.js
+	notify-one.js
+	notify-renotify-noop.js
+	notify-two.js
+	notify-with-no-agents-waiting.js
+	notify-with-no-matching-agents-waiting.js
+	notify-zero.js
+	undefined-index-defaults-to-zero.js
++ built-ins/Atomics/notify/bigint/
+	notify-all-on-loc.js
++ built-ins/Atomics/or/
+	immutable-buffer.js
++ built-ins/Atomics/store/
+	immutable-buffer.js
++ built-ins/Atomics/sub/
+	immutable-buffer.js
+- built-ins/Atomics/wait/
+	bad-range.js
+	cannot-suspend-throws.js
+	descriptor.js
+	false-for-timeout.js
+	length.js
+	name.js
+	negative-index-throws.js
+	negative-timeout.js
+	non-int32-typedarray-throws.js
+	non-shared-bufferdata-throws.js
+	not-a-typedarray-throws.js
+	not-an-object-throws.js
+	null-bufferdata-throws.js
+	null-for-timeout.js
+	object-for-timeout.js
+	out-of-range-index-throws.js
+	poisoned-object-for-timeout-throws.js
+	retrieve-length-before-index-coercion.js
+	symbol-for-index-throws.js
+	symbol-for-timeout-throws.js
+	symbol-for-value-throws.js
+	true-for-timeout.js
+	validate-arraytype-before-index-coercion.js
+	validate-arraytype-before-timeout-coercion.js
+	validate-arraytype-before-value-coercion.js
+- built-ins/Atomics/wait/bigint/
+	bad-range.js
+	cannot-suspend-throws.js
+	false-for-timeout.js
+	negative-index-throws.js
+	negative-timeout.js
+	non-bigint64-typedarray-throws.js
+	non-shared-bufferdata-throws.js
+	null-bufferdata-throws.js
+	out-of-range-index-throws.js
++ built-ins/Atomics/waitAsync/
+	false-for-timeout-agent.js
+	good-views.js
+	nan-for-timeout-agent.js
+	negative-timeout-agent.js
+	no-spurious-wakeup-no-operation.js
+	no-spurious-wakeup-on-add.js
+	no-spurious-wakeup-on-and.js
+	no-spurious-wakeup-on-compareExchange.js
+	no-spurious-wakeup-on-exchange.js
+	no-spurious-wakeup-on-or.js
+	no-spurious-wakeup-on-store.js
+	no-spurious-wakeup-on-sub.js
+	no-spurious-wakeup-on-xor.js
+	null-for-timeout-agent.js
+	object-for-timeout-agent.js
+	poisoned-object-for-timeout-throws-agent.js
+	returns-result-object-value-is-promise-resolves-to-timed-out.js
+	symbol-for-index-throws-agent.js
+	symbol-for-timeout-throws-agent.js
+	symbol-for-value-throws-agent.js
+	true-for-timeout-agent.js
+	true-for-timeout.js
+	undefined-for-timeout-agent.js
+	undefined-index-defaults-to-zero-agent.js
+	value-not-equal-agent.js
+	waiterlist-block-indexedposition-wake.js
+	was-woken-before-timeout.js
+- built-ins/Atomics/waitAsync/bigint/
+	bad-range.js
+	false-for-timeout.js
+	negative-index-throws.js
+	negative-timeout.js
+	non-bigint64-typedarray-throws.js
+	non-shared-bufferdata-throws.js
+	not-a-typedarray-throws.js
+	not-an-object-throws.js
+	null-bufferdata-throws.js
+	null-for-timeout.js
+	object-for-timeout.js
+	out-of-range-index-throws.js
+	poisoned-object-for-timeout-throws.js
+	symbol-for-index-throws.js
+	symbol-for-timeout-throws.js
+	symbol-for-value-throws.js
+	undefined-for-timeout.js
+	value-not-equal.js
++ built-ins/Atomics/xor/
+	immutable-buffer.js
 + built-ins/BigInt/prototype/valueOf/
 	cross-realm.js
 + built-ins/Boolean/
 	proto-from-ctor-realm.js
 + built-ins/DataView/
-	buffer-does-not-have-arraybuffer-data-throws-sab.js
-	buffer-reference-sab.js
-	byteoffset-is-negative-throws-sab.js
-	custom-proto-access-throws-sab.js
-	custom-proto-if-not-object-fallbacks-to-default-prototype-sab.js
-	custom-proto-if-object-is-used-sab.js
-	defined-bytelength-and-byteoffset-sab.js
-	defined-byteoffset-sab.js
-	defined-byteoffset-undefined-bytelength-sab.js
-	excessive-bytelength-throws-sab.js
-	excessive-byteoffset-throws-sab.js
-	instance-extensibility-sab.js
-	negative-bytelength-throws-sab.js
-	negative-byteoffset-throws-sab.js
-	newtarget-undefined-throws-sab.js
 	proto-from-ctor-realm-sab.js
 	proto-from-ctor-realm.js
-	return-abrupt-tonumber-bytelength-sab.js
-	return-abrupt-tonumber-bytelength-symbol-sab.js
-	return-abrupt-tonumber-byteoffset-sab.js
-	return-abrupt-tonumber-byteoffset-symbol-sab.js
-	return-instance-sab.js
-	toindex-bytelength-sab.js
-	toindex-byteoffset-sab.js
-+ built-ins/DataView/prototype/buffer/
-	return-buffer-sab.js
-	this-has-no-dataview-internal-sab.js
-+ built-ins/DataView/prototype/byteLength/
-	return-bytelength-sab.js
-	this-has-no-dataview-internal-sab.js
-+ built-ins/DataView/prototype/byteOffset/
-	return-byteoffset-sab.js
-	this-has-no-dataview-internal-sab.js
-+ built-ins/DataView/prototype/getInt32/
-	index-is-out-of-range-sab.js
-	negative-byteoffset-throws-sab.js
-	return-abrupt-from-tonumber-byteoffset-sab.js
-	return-abrupt-from-tonumber-byteoffset-symbol-sab.js
-	return-value-clean-arraybuffer-sab.js
-	return-values-custom-offset-sab.js
-	return-values-sab.js
-	this-has-no-dataview-internal-sab.js
-	to-boolean-littleendian-sab.js
-	toindex-byteoffset-sab.js
 + built-ins/DataView/prototype/setBigInt64/
 	immutable-buffer.js
 + built-ins/DataView/prototype/setBigUint64/
@@ -525,8 +590,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	get-fn-realm-recursive.js
 	get-fn-realm.js
 	proto-from-ctor-realm.js
-+ built-ins/Function/prototype/toString/
-	symbol-named-builtins.js
 + built-ins/GeneratorFunction/
 	proto-from-ctor-realm-prototype.js
 	proto-from-ctor-realm.js
@@ -568,8 +631,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Object/prototype/
 	setPrototypeOf-with-non-circular-values-__proto__.js
 	setPrototypeOf-with-non-circular-values.js
-+ built-ins/Object/seal/
-	seal-sharedarraybuffer.js
 + built-ins/Promise/
 	proto-from-ctor-realm.js
 - built-ins/Promise/allKeyed/
@@ -605,7 +666,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Proxy/deleteProperty/
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/get/
-	trap-is-missing-target-is-proxy.js
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/getOwnPropertyDescriptor/
 	result-type-is-not-object-nor-undefined-realm.js
@@ -613,7 +673,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Proxy/getPrototypeOf/
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/has/
-	trap-is-missing-target-is-proxy.js
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/isExtensible/
 	trap-is-not-callable-realm.js
@@ -632,9 +691,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Reflect/ownKeys/
 	return-on-corresponding-order-large-index.js
 + built-ins/RegExp/
-	call_with_non_regexp_same_constructor.js
-	call_with_regexp_match_falsy.js
-	call_with_regexp_not_same_constructor.js
 	duplicate-flags.js
 	duplicate-named-capturing-groups-syntax.js
 	early-err-modifiers-code-point-repeat-i-1.js
@@ -659,12 +715,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	early-err-modifiers-should-not-case-fold-s.js
 	early-err-modifiers-should-not-unicode-case-fold-i.js
 	early-err-modifiers-should-not-unicode-case-fold-s.js
-	from-regexp-like-flag-override.js
-	from-regexp-like-get-ctor-err.js
-	from-regexp-like-get-flags-err.js
-	from-regexp-like-get-source-err.js
-	from-regexp-like-short-circuit.js
-	from-regexp-like.js
 	proto-from-ctor-realm.js
 	syntax-err-arithmetic-modifiers-add-remove-i.js
 	syntax-err-arithmetic-modifiers-add-remove-m.js
@@ -724,52 +774,45 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode_full_case_folding.js
 	unicode_restricted_quantifiable_assertion.js
 - built-ins/RegExp/CharacterClassEscapes/
-- built-ins/RegExp/Symbol.species/
 - built-ins/RegExp/buffer-boundaries/
 - built-ins/RegExp/escape/
 - built-ins/RegExp/lookBehind/
 - built-ins/RegExp/match-indices/
-- built-ins/RegExp/named-groups/
-	functional-replace-global.js
-	functional-replace-non-global.js
-	groups-object-undefined.js
-	groups-object-unmatched.js
-	groups-object.js
-	groups-properties.js
-	non-unicode-match.js
-	non-unicode-references.js
-	string-replace-escaped.js
-	string-replace-get.js
-	string-replace-missing.js
-	string-replace-nocaptures.js
-	string-replace-numbered.js
-	string-replace-unclosed.js
-	string-replace-undefined.js
-	unicode-match.js
-	unicode-references.js
++ built-ins/RegExp/named-groups/
+	duplicate-names-exec.js
+	duplicate-names-group-property-enumeration-order.js
+	duplicate-names-match-indices.js
+	duplicate-names-match.js
+	duplicate-names-matchall.js
+	duplicate-names-replace.js
+	duplicate-names-replaceall.js
+	duplicate-names-search.js
+	duplicate-names-split.js
+	duplicate-names-test.js
+	lookbehind.js
+	non-unicode-property-names-invalid.js
+	non-unicode-property-names-valid.js
+	non-unicode-property-names.js
+	unicode-property-names-invalid.js
+	unicode-property-names-valid.js
+	unicode-property-names.js
 - built-ins/RegExp/property-escapes/
-- built-ins/RegExp/prototype/Symbol.match/
-- built-ins/RegExp/prototype/Symbol.matchAll/
-- built-ins/RegExp/prototype/Symbol.replace/
-- built-ins/RegExp/prototype/Symbol.search/
-- built-ins/RegExp/prototype/Symbol.split/
++ built-ins/RegExp/prototype/Symbol.split/
+	splitter-proto-from-ctor-realm.js
 + built-ins/RegExp/prototype/dotAll/
 	cross-realm.js
 + built-ins/RegExp/prototype/exec/
 	duplicate-named-groups-properties.js
 	duplicate-named-indices-groups-properties.js
 	regexp-builtin-exec-v-u-flag.js
-	u-lastindex-adv.js
 	u-lastindex-mid-surrogate-indices.js
-	u-lastindex-mid-surrogate-sticky.js
-	u-lastindex-mid-surrogate.js
 	v-lastindex-mid-surrogate-indices.js
-- built-ins/RegExp/prototype/flags/
-	length.js
-	name.js
-	prop-desc.js
-	this-val-non-obj.js
-	this-val-regexp-prototype.js
++ built-ins/RegExp/prototype/flags/
+	coercion-hasIndices.js
+	get-order.js
+	rethrow.js
+	return-order.js
+	this-val-regexp.js
 + built-ins/RegExp/prototype/global/
 	cross-realm.js
 - built-ins/RegExp/prototype/hasIndices/
@@ -786,97 +829,31 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - built-ins/RegExp/prototype/unicodeSets/
 - built-ins/RegExp/regexp-modifiers/
 - built-ins/RegExp/unicodeSets/
-- built-ins/RegExpStringIteratorPrototype/
 + built-ins/Set/
 	proto-from-ctor-realm.js
 - built-ins/ShadowRealm/
-- built-ins/SharedArrayBuffer/
++ built-ins/SharedArrayBuffer/
+	proto-from-ctor-realm.js
 + built-ins/String/
 	proto-from-ctor-realm.js
-+ built-ins/String/prototype/endsWith/
-	return-abrupt-from-searchstring-regexp-test.js
-+ built-ins/String/prototype/includes/
-	return-abrupt-from-searchstring-regexp-test.js
 + built-ins/String/prototype/localeCompare/
 	15.5.4.9_CE.js
 + built-ins/String/prototype/match/
-	cstm-matcher-get-err.js
-	cstm-matcher-invocation.js
-	cstm-matcher-is-null.js
-	cstm-matcher-on-bigint-primitive.js
-	cstm-matcher-on-boolean-primitive.js
-	cstm-matcher-on-number-primitive.js
-	cstm-matcher-on-string-primitive.js
 	duplicate-named-groups-properties.js
 	duplicate-named-indices-groups-properties.js
-	invoke-builtin-match.js
 	regexp-prototype-match-v-u-flag.js
-- built-ins/String/prototype/matchAll/
-	length.js
-	name.js
-	not-a-constructor.js
-	prop-desc.js
-	regexp-is-null.js
-	regexp-is-undefined.js
-	this-val-non-obj-coercible.js
++ built-ins/String/prototype/matchAll/
+	regexp-prototype-matchAll-v-u-flag.js
 - built-ins/String/prototype/normalize/
 	return-abrupt-from-form-as-symbol.js
 	return-abrupt-from-this-as-symbol.js
 	this-is-null-throws.js
 	this-is-undefined-throws.js
 + built-ins/String/prototype/replace/
-	cstm-replace-get-err.js
-	cstm-replace-invocation.js
-	cstm-replace-is-null.js
-	cstm-replace-on-bigint-primitive.js
-	cstm-replace-on-boolean-primitive.js
-	cstm-replace-on-number-primitive.js
-	cstm-replace-on-string-primitive.js
 	regexp-prototype-replace-v-u-flag.js
-+ built-ins/String/prototype/replaceAll/
-	cstm-replaceall-on-bigint-primitive.js
-	cstm-replaceall-on-boolean-primitive.js
-	cstm-replaceall-on-number-primitive.js
-	cstm-replaceall-on-string-primitive.js
-	getSubstitution-0x0024-0x003C.js
-	getSubstitution-0x0024N.js
-	getSubstitution-0x0024NN.js
-	searchValue-flags-no-g-throws.js
-	searchValue-flags-null-undefined-throws.js
-	searchValue-flags-toString-abrupt.js
-	searchValue-get-flags-abrupt.js
-	searchValue-isRegExp-abrupt.js
-	searchValue-replacer-RegExp-call-fn.js
-	searchValue-replacer-RegExp-call.js
-	searchValue-replacer-before-tostring.js
-	searchValue-replacer-call-abrupt.js
-	searchValue-replacer-call.js
-	searchValue-replacer-is-null.js
-	searchValue-replacer-method-abrupt.js
-	searchValue-tostring-regexp.js
 + built-ins/String/prototype/search/
-	cstm-search-get-err.js
-	cstm-search-invocation.js
-	cstm-search-is-null.js
-	cstm-search-on-bigint-primitive.js
-	cstm-search-on-boolean-primitive.js
-	cstm-search-on-number-primitive.js
-	cstm-search-on-string-primitive.js
-	invoke-builtin-search-searcher-undef.js
-	invoke-builtin-search.js
 	regexp-prototype-search-v-flag.js
 	regexp-prototype-search-v-u-flag.js
-+ built-ins/String/prototype/split/
-	cstm-split-get-err.js
-	cstm-split-invocation.js
-	cstm-split-is-null.js
-	cstm-split-on-bigint-primitive.js
-	cstm-split-on-boolean-primitive.js
-	cstm-split-on-number-primitive.js
-	cstm-split-on-string-primitive.js
-	this-value-tostring-error.js
-+ built-ins/String/prototype/startsWith/
-	return-abrupt-from-searchstring-regexp-test.js
 + built-ins/String/prototype/toLocaleLowerCase/
 	Final_Sigma_U180E.js
 	special_casing_conditional.js
@@ -907,12 +884,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Symbol/keyFor/
 	cross-realm.js
 - built-ins/Symbol/match/
+	prop-desc.js
 - built-ins/Symbol/matchAll/
+	prop-desc.js
 - built-ins/Symbol/replace/
+	prop-desc.js
 - built-ins/Symbol/search/
-- built-ins/Symbol/species/
-	basic.js
+	prop-desc.js
++ built-ins/Symbol/species/
+	cross-realm.js
 - built-ins/Symbol/split/
+	prop-desc.js
 - built-ins/Symbol/toPrimitive/
 	prop-desc.js
 - built-ins/Symbol/toStringTag/
@@ -934,45 +916,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	immutable-buffer.js
 + built-ins/TypedArray/prototype/set/
 	immutable-buffer.js
-	typedarray-arg-set-values-diff-buffer-other-type-conversions-sab.js
-	typedarray-arg-set-values-diff-buffer-other-type-sab.js
-	typedarray-arg-set-values-diff-buffer-same-type-sab.js
-	typedarray-arg-set-values-same-buffer-same-type-sab.js
-+ built-ins/TypedArray/prototype/set/BigInt/
-	typedarray-arg-set-values-diff-buffer-other-type-sab.js
-	typedarray-arg-set-values-diff-buffer-same-type-sab.js
-	typedarray-arg-set-values-same-buffer-same-type-sab.js
 + built-ins/TypedArray/prototype/slice/
 	speciesctor-destination-backed-by-immutable-buffer.js
 + built-ins/TypedArray/prototype/sort/
 	immutable-buffer.js
-- built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/
-	bufferbyteoffset-throws-from-modulo-element-size.js
-	byteoffset-is-negative-throws.js
-	byteoffset-is-negative-zero.js
-	byteoffset-is-symbol-throws.js
-	byteoffset-throws-from-modulo-element-size.js
-	byteoffset-to-number-detachbuffer.js
-	byteoffset-to-number-throws.js
-	custom-proto-access-throws.js
-	defined-length-and-offset.js
-	defined-length.js
-	defined-negative-length.js
-	defined-offset.js
-	detachedbuffer.js
-	excessive-length-throws.js
-	excessive-offset-throws.js
-	invoked-with-undefined-newtarget.js
-	is-referenced.js
-	length-access-throws.js
-	length-is-symbol-throws.js
-	length-to-number-detachbuffer.js
-	new-instance-extensibility.js
-	returns-new-instance.js
-	toindex-bytelength.js
-	toindex-byteoffset.js
-	use-custom-proto-if-object.js
-	use-default-proto-if-custom-proto-is-not-object.js
++ built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/
+	proto-from-ctor-realm-sab.js
+	proto-from-ctor-realm.js
 + built-ins/TypedArrayConstructors/ctors-bigint/length-arg/
 	proto-from-ctor-realm.js
 + built-ins/TypedArrayConstructors/ctors-bigint/no-args/
@@ -982,32 +932,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/
 	proto-from-ctor-realm.js
 + built-ins/TypedArrayConstructors/ctors/buffer-arg/
-	bufferbyteoffset-throws-from-modulo-element-size-sab.js
-	byteoffset-is-negative-throws-sab.js
-	byteoffset-is-negative-zero-sab.js
-	byteoffset-is-symbol-throws-sab.js
-	byteoffset-throws-from-modulo-element-size-sab.js
-	byteoffset-to-number-throws-sab.js
-	custom-proto-access-throws-sab.js
-	defined-length-and-offset-sab.js
-	defined-length-sab.js
-	defined-negative-length-sab.js
-	defined-offset-sab.js
-	excessive-length-throws-sab.js
-	excessive-offset-throws-sab.js
-	invoked-with-undefined-newtarget-sab.js
-	is-referenced-sab.js
-	length-access-throws-sab.js
-	length-is-symbol-throws-sab.js
-	new-instance-extensibility-sab.js
 	proto-from-ctor-realm-sab.js
 	proto-from-ctor-realm.js
-	returns-new-instance-sab.js
-	toindex-bytelength-sab.js
-	toindex-byteoffset-sab.js
-	typedarray-backed-by-sharedarraybuffer.js
-	use-custom-proto-if-object-sab.js
-	use-default-proto-if-custom-proto-is-not-object-sab.js
 + built-ins/TypedArrayConstructors/ctors/length-arg/
 	proto-from-ctor-realm.js
 + built-ins/TypedArrayConstructors/ctors/no-args/
@@ -1025,18 +951,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	detached-buffer-throws-realm.js
 + built-ins/TypedArrayConstructors/internals/Delete/
 	detached-buffer-realm.js
-	indexed-value-sab-non-strict.js
-	indexed-value-sab-strict.js
 + built-ins/TypedArrayConstructors/internals/Delete/BigInt/
 	detached-buffer-realm.js
-	indexed-value-sab-non-strict.js
-	indexed-value-sab-strict.js
 + built-ins/TypedArrayConstructors/internals/Get/
 	detached-buffer-realm.js
-	indexed-value-sab.js
 + built-ins/TypedArrayConstructors/internals/Get/BigInt/
 	detached-buffer-realm.js
-	indexed-value-sab.js
 + built-ins/TypedArrayConstructors/internals/GetOwnProperty/
 	detached-buffer-realm.js
 	immutable-buffer.js
@@ -1324,8 +1244,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	grammar-privatename-identifier-invalid-zwnj-error.js
 + language/expressions/class/elements/syntax/valid/
 	grammar-field-accessor.js
-+ language/expressions/class/subclass-builtins/
-	subclass-SharedArrayBuffer.js
 + language/expressions/coalesce/
 	tco-pos-null.js
 	tco-pos-undefined.js
@@ -1643,8 +1561,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	grammar-privatename-identifier-invalid-zwnj-error.js
 + language/statements/class/elements/syntax/valid/
 	grammar-field-accessor.js
-+ language/statements/class/subclass-builtins/
-	subclass-SharedArrayBuffer.js
 + language/statements/class/subclass/
 	default-constructor-spread-override.js
 	derived-class-return-override-catch-super-arrow.js
@@ -1855,13 +1771,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	S7.2_A5_T5.js
 	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
-- staging/
-	set-is-subset-of-empty-index.js
-	set-is-subset-on-set-like.js
-	set-is-subset-table-receiver-cleared.js
-	set-is-subset-table-transition.js
-+ staging/built-ins/Array/prototype/flatMap/
-+ staging/set-methods/
+- staging/Temporal/
+- staging/Uint8Array/fromBase64/
+- staging/built-ins/RegExp/
+- staging/decorators/
+- staging/explicit-resource-management/
 + staging/sm/
 	argumentsLengthOpt.js
 + staging/sm/Array/
@@ -1874,6 +1788,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + staging/sm/ArrayBuffer/
 	slice-species.js
 - staging/sm/Atomics/
+	detached-buffers.js
 + staging/sm/BigInt/
 	property-name.js
 + staging/sm/Date/
@@ -1891,8 +1806,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	function-name-computed-02.js
 	function-name-for.js
 	function-name-property.js
-	function-toString-builtin-name.js
-	function-toString-builtin.js
 	rest-parameter-names.js
 	strict-arguments.js
 + staging/sm/Iterator/from/
@@ -1938,65 +1851,35 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	defineProperty.js
 	ownKeys.js
 	set.js
-- staging/sm/RegExp/
-	15.10.5-01.js
-	15.10.7.5-01.js
-	character-class-escape-s.js
-	class-null.js
-	constructor-ordering-2.js
-	constructor-regexp-unicode.js
-	descriptor.js
-	empty-lookahead.js
-	exec-lastIndex-ToInteger.js
-	exec-lastIndex-negative.js
-	exec.js
-	flag-accessors.js
-	ignoreCase-multiple.js
-	instance-property-storage-introspection.js
-	lastIndex-exec.js
-	lastIndex-nonwritable.js
-	match-this.js
-	regress-576828.js
-	regress-613820-1.js
-	regress-613820-2.js
-	regress-613820-3.js
-	regress-yarr-regexp.js
-	replace-sticky-lastIndex.js
-	replace-sticky.js
-	replace-this.js
-	search-this.js
-	split-this.js
-	sticky.js
-	test-emptyMatch.js
-	test-trailing.js
-	unicode-character-class-escape.js
-	unicode-class-empty.js
-	unicode-class-ignoreCase.js
-	unicode-class-lead-trail.js
-	unicode-class-negated.js
-	unicode-class-range.js
-	unicode-everything.js
-	unicode-ignoreCase-negated.js
++ staging/sm/RegExp/
+	7.8.5-01.js
+	constructor-constructor.js
+	constructor-regexp.js
+	cross-compartment-getter.js
+	escape.js
+	flags.js
+	ignoreCase-non-latin1-to-latin1.js
+	prototype-different-global.js
+	prototype.js
+	unicode-back-reference.js
+	unicode-braced.js
+	unicode-class-braced.js
+	unicode-class-raw.js
+	unicode-disallow-extended.js
+	unicode-ignoreCase-ascii.js
+	unicode-ignoreCase-escape.js
+	unicode-ignoreCase-word-boundary.js
+	unicode-ignoreCase.js
+	unicode-raw.js
 + staging/sm/String/
-	IsRegExp.js
 	iterator_edge_cases.js
-	match-GetMethod.js
-	match.js
 	matchAll.js
-	replace-GetMethod.js
-	replace-bad-dollar-single-quote.js
 	replace-math.js
-	replace.js
 	replaceAll.js
-	search-GetMethod.js
-	search.js
-	split-GetMethod.js
-	split.js
 	string-upper-lower-mapping.js
 	unicode-braced.js
 + staging/sm/Symbol/
 	realms.js
-	species.js
 	toPrimitive.js
 	well-known.js
 + staging/sm/TypedArray/
@@ -2154,3 +2037,5 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	escaped-let-static-identifier.js
 	keyword-unescaped-requirement.js
 	yield-as-identifier.js
+- staging/source-phase-imports/
+- staging/top-level-await/
