@@ -105,7 +105,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if (g_search.is_on || version != g_tree_version) && (!more || ipc.now_us() - drawn_us > PICTURE_US) {
 			due = true
 		}
-		if due || told || now != size {
+		if due || told || ipc.shown_is_asked() || now != size {
 			due, size = false, now
 			version = g_tree_version
 			view_draw()

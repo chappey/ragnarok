@@ -68,13 +68,14 @@ grid_put :: proc "contextless" (row: []Cell, column: int, text: string, color: u
 // Draws what is new, and returns the rows of pixels it is in; none if `end` is 0.
 grid_show :: proc "contextless" (g: ^Grid, to: draw.Surface) -> (top, end: int) {
 	first, last := g.rows, -1
+	all := g_drawn != nil // somebody wants to know each character
 	for row in 0 ..< g.rows {
 		wanted := g.wanted[row * g.columns:][:g.columns]
 		shown := g.shown[row * g.columns:][:g.columns]
 		// Runs of cells that have changed, and one more on each side, as characters reach into those
 		from, until := 0, 0
 		for column in 0 ..< g.columns {
-			if wanted[column] == shown[column] {
+			if wanted[column] == shown[column] && !all {
 				continue
 			}
 			if column > until + 1 || until == 0 {

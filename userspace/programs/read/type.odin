@@ -167,6 +167,11 @@ char_put :: proc "contextless" (to: draw.Surface, name: Type_Name, x, y: int, ch
 			}
 		}
 	}
+	if font.g_drawn != nil {
+		t := &g_type[name]
+		ink := draw.Rect{x + int(g.left), y + int(g.top), int(g.width), int(g.height)}
+		font.g_drawn(to, {x, y - t.ascent, char_width(name, char, strong) >> 6, t.height}, char, ink, g_ink[g.at:][:int(g.width) * int(g.height)])
+	}
 }
 
 @(private = "file")

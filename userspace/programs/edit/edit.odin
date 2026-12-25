@@ -92,7 +92,7 @@ editor_step :: proc "contextless" () -> (deadline_us: u64) {
 	ts := ipc.g_window.text_size
 	msg := ipc.g_start.messages.popped != intrinsics.atomic_load(&ipc.g_start.messages.pushed)
 	now := ipc.now_us()
-	if g_dirty || msg || w != g_last_width || h != g_last_height || ts != g_last_text || g_marks_due_us != 0 && now >= g_marks_due_us {
+	if g_dirty || msg || ipc.shown_is_asked() || w != g_last_width || h != g_last_height || ts != g_last_text || g_marks_due_us != 0 && now >= g_marks_due_us {
 		g_dirty, g_last_width, g_last_height, g_last_text, g_marks_due_us = false, w, h, ts, 0
 		view_draw()
 	}

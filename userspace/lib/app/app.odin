@@ -12,6 +12,7 @@ import "lib:font"
 import "lib:ipc"
 import "lib:keys"
 import "lib:settings"
+import "lib:shown"
 import "lib:sys"
 import "lib:theme"
 import "lib:ui"
@@ -227,7 +228,8 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 }
 
 /*
-Whether the window has another size than its picture, or can be seen again after a picture was left out. Programs draw when
+Whether the window has another size than its picture, can be seen again after a picture was left out, or is asked what it
+shows. Programs draw when
 they are woken for nothing, but what wakes them for this can come together with an event that changes nothing, such as a key
 that goes up. So `wait` returns at once if this is so. It does that once until the next event, and not until they have
 drawn: the picture of `guide` always has another size than its corner, and it would never sleep.
@@ -240,7 +242,7 @@ is_picture_due :: proc "contextless" () -> bool {
 	if width == 0 || height == 0 || int(width) * int(height) > ipc.window_pixels_most() { // there is more memory to come
 		return false
 	}
-	return width != w.drawn_width || height != w.drawn_height || g_left_out && !is_out_of_sight()
+	return width != w.drawn_width || height != w.drawn_height || g_left_out && !is_out_of_sight() || ipc.shown_is_asked()
 }
 
 OUT_OF_SIGHT_US :: u64(500_000) // our choice: longer than the window manager takes for its slowest picture
@@ -273,6 +275,7 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 		g_new = true
 	}
 	font.grid_clear(&g_grid, theme.FG, ground)
+	shown.begin(g_target.pixels)
 	return true
 }
 
@@ -293,11 +296,13 @@ picture_begin :: proc "contextless" () -> (new, ok: bool) {
 	width, height: int
 	width, height, new = ipc.window_resize() or_return
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
+	shown.begin(g_target.pixels)
 	return new, true
 }
 
 // Shows these rows of pixels of g_target.
 picture_show :: proc "contextless" (top, end: int) {
+	shown.end()
 	if end > 0 {
 		if intrinsics.atomic_load(&ipc.g_window.changed) == 0 {
 			g_untaken_us = ipc.now_us()
@@ -328,6 +333,7 @@ frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
 	draw.fill(back, back.clip, theme.BG)
 	meanwhile()
 	ui.begin(c, back, &g_grid.renderer)
+	shown.begin(back.pixels)
 	return true
 }
 
@@ -341,6 +347,7 @@ meanwhile :: proc "contextless" () {
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
 	meanwhile()
+	shown.end()
 	width, height := g_target.width, g_target.height
 	top, end := height, 0
 	if g_new { // until here the old picture was there to see, so all of the new one comes in one go

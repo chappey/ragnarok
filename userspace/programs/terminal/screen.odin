@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
+import "lib:shown"
 import "lib:sys"
 import "lib:theme"
 
@@ -247,7 +248,7 @@ screen_draw :: proc "contextless" () {
 		return
 	}
 	width, height, new, ok := ipc.window_resize()
-	if !ok || (!new && !g_changed && g_grid.columns != 0) {
+	if !ok || (!new && !g_changed && g_grid.columns != 0 && !ipc.shown_is_asked()) {
 		return
 	}
 	g_changed = false
@@ -260,6 +261,7 @@ screen_draw :: proc "contextless" () {
 		font.grid_resize(&g_grid, target, theme.BG)
 	}
 	font.grid_clear(&g_grid, theme.FG, theme.BG)
+	shown.begin(target.pixels)
 	for &place in g_places[:g_grid.columns * g_grid.rows] {
 		place = g_end
 	}
@@ -276,6 +278,7 @@ screen_draw :: proc "contextless" () {
 		recall_draw()
 	}
 	top, bottom := font.grid_show(&g_grid, target)
+	shown.end()
 	if new {
 		top, bottom = 0, height
 	}

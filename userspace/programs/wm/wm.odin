@@ -107,6 +107,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		capture_look()
 		orders_look(now)
 		desktop_tell()
+		shown_look()
 		drop_know()
 		if g_carry.from != 0 && carry_target() != g_carry.over { // the windows have moved, and not the pointer
 			carry_move()

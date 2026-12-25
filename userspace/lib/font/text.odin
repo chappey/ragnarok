@@ -34,6 +34,10 @@ Renderer :: struct {
 	ramps:         [RAMPS_MOST]Ramp,
 }
 
+// Called for each character once it is drawn, if set: its cell, and where its coverage is. Only lib:shown sets it, while
+// somebody wants to know what a window shows, so without that it costs one comparison.
+g_drawn: proc "contextless" (to: draw.Surface, cell: draw.Rect, character: rune, ink: draw.Rect, cover: []u8)
+
 text_open :: proc "contextless" (t: ^Renderer, file: []u8, size: int) -> bool {
 	t.font = open(file) or_return
 	t.size = 0 // what it holds is of another font
@@ -112,7 +116,11 @@ ink_put :: proc "contextless" (t: ^Renderer, to: draw.Surface, x, y: int, charac
 	if character == ' ' || character == 0 {
 		return
 	}
-	cover_put(t, to, x - t.margin, y, slot_get(t, character), t.width + 2 * t.margin, t.height, color, ground)
+	cover := slot_get(t, character)
+	cover_put(t, to, x - t.margin, y, cover, t.width + 2 * t.margin, t.height, color, ground)
+	if g_drawn != nil {
+		g_drawn(to, {x, y, t.width, t.height}, character, {x - t.margin, y, t.width + 2 * t.margin, t.height}, cover)
+	}
 }
 
 // Draws through coverage that the caller keeps, such as what glyph_draw gave. Its top left is at (x, y).

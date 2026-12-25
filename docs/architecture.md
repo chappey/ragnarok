@@ -184,6 +184,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
 | `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
+| `lib:shown` | What a picture shows as text, for the bridge | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
 | `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
 | `lib:theme` | Shared UI palettes and spacing constants | |

@@ -73,6 +73,9 @@ g_methods := [?]Method {
 	{"screenshot", "the screen as a PNG picture in base64, or the part at x, y with a width and a height", {
 		{"rect", `[0,0,640,400]`},
 	}, screenshot},
+	{"text", "what a window shows as text, or the one with the keys: pieces in the order of reading, each with its place in the window", {
+		{"id", `7`},
+	}, text},
 	{"input", "press a key, move the pointer, click, scroll or type, as if somebody sat there. down gives only one half of a press", {
 		{"key", `"r"`},
 		{"modifiers", `["super"]`},

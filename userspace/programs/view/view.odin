@@ -21,6 +21,7 @@ import "lib:image"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
+import "lib:shown"
 import "lib:svg"
 import "lib:sys"
 import "lib:theme"
@@ -425,6 +426,7 @@ window_draw :: proc "contextless" () {
 		picture_draw()
 	}
 	status_draw()
+	shown.end()
 	ipc.window_show(0, height)
 }
 
@@ -438,6 +440,7 @@ status_show :: proc "contextless" () {
 		return
 	}
 	status_draw()
+	shown.end()
 	ipc.window_show(g_view_height, app.g_target.height)
 }
 

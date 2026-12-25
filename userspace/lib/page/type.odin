@@ -244,6 +244,11 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 			} else if left > to.clip.x - 400 {
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
 					glyph_show(t, to, g, (pen + 32) >> 6, y, color, strong, leans)
+					if font.g_drawn != nil { // somebody wants to know what the page shows
+						cell := draw.Rect{left, y - int(f.size), char_width(t, f, c) >> 6, int(f.size) * 5 / 4}
+						ink := draw.Rect{((pen + 32) >> 6) + int(g.left), y + int(g.top), int(g.width), int(g.height)}
+						font.g_drawn(to, cell, c, ink, t.ink[g.at:])
+					}
 				}
 			}
 		}

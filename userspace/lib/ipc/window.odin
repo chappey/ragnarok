@@ -170,6 +170,7 @@ Window :: struct #align (4096) {
 	using cost:    Cost, // see window_drawn
 	// By the window manager again, at the end so that programs from before it still fit
 	kept:          Kept,
+	shown:         Shown, // by both
 }
 
 // What the pictures of a program cost it, as it says itself.
@@ -286,6 +287,7 @@ Desktop_Window :: struct {
 Remote :: struct #align (4096) {
 	desktop: Desktop, // by the window manager
 	events:  Events, // to it, as if they came from a keyboard and a mouse
+	shown:   Remote_Shown,
 }
 
 Workspace :: enum u32 { // below these: its number, from 0
@@ -573,6 +575,7 @@ drag_show :: proc "contextless" () {
 // Offers text to the clipboard.
 clip_copy :: proc "contextless" (text: []u8) {
 	w := g_window
+	w.shown.told = 0 // what was there is no answer any more
 	w.copied.count = u32(copy(w.copied.bytes[:], text))
 	intrinsics.atomic_add(&w.copies, 1)
 	sys.event_raise(g_window_peer)
