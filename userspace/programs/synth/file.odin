@@ -158,6 +158,9 @@ song_check :: proc "contextless" (text: string) -> bool {
 // Nothing in it is trusted: what is out of bounds is left out or cut.
 @(private="file")
 song_read :: proc "contextless" (text: string) {
+	for &t in g_tracks { // for what a file does not say
+		t.patch = synth.patch_default()
+	}
 	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		number, is_number := ini.parse_i64(value)

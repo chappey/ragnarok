@@ -44,6 +44,7 @@ g_message_wrong: bool
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "synth")
 	app.g_closes = .Later
+	ipc.drop_accept(.Writes)
 	sound_open()
 	all_reset()
 	app.g_meanwhile = proc "contextless" () { // a picture of a large window takes long
@@ -51,8 +52,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	message_set("Play on the letter keys, as on the piano above")
 	if app.g_folder_count > 0 {
-		song_open(app.g_folders[0])
+		first := app.g_folders[0]
 		app.g_folder_count = 0
+		if ipc.fs_call(&first.files, .Open) == .None && first.channel.is_directory { // the one that a shell is in
+			ipc.files_leave(&first.files)
+		} else {
+			song_open(first)
+		}
 	}
 	if app.g_sound == nil {
 		message_set("There is no sound card, so nothing will be heard", wrong = true)
