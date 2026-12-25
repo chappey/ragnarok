@@ -140,13 +140,13 @@ stack_push :: proc "contextless" (pages: int) -> u64 {
 	return bottom + u64(pages + 1) * PAGE_SIZE
 }
 
-// Runs `start` for other cores while they may execute the first of the start pages.
+// Runs `start` for other cores, which begin in the first of the start pages. It stays executable: a core that comes late
+// has no way yet to handle a fault there, and that would reset the machine. AMD64 APM vol. 2, 8.2.9
 start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 	map_range(g_start_pages, PAGE_SIZE, DATA)
 	arch.start_prepare(g_start_pages, (^[512]u64)(g_root))
 	map_range(g_start_pages, PAGE_SIZE, CODE)
 	start(g_start_pages)
-	map_range(g_start_pages, PAGE_SIZE, DATA)
 }
 
 // The kernel's own page tables, which hold no program.

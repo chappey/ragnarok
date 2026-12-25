@@ -141,9 +141,14 @@ start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, e
 	wrmsr(APIC_COMMAND, target | IPI_INIT)
 	delay(10_000)
 	for _ in 0 ..< 2 { // a core that runs already ignores the second
-		wrmsr(APIC_COMMAND, target | IPI_START | pages >> 12)
+		start_core_again(pages, apic)
 		delay(200)
 	}
+}
+
+// For a core that was not ready for it yet: nobody else sends it again. Intel SDM vol. 3, 13.6.1
+start_core_again :: proc "contextless" (pages: u64, apic: u32) {
+	wrmsr(APIC_COMMAND, u64(apic) << 32 | IPI_START | pages >> 12)
 }
 
 delay :: proc "contextless" (us: u64) {

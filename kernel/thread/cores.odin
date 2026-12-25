@@ -12,7 +12,9 @@ import "kernel:memory"
 STACK_PAGES :: 8 // our choice; the page below catches an overflow
 FAULT_STACK_PAGES :: 4 // our choice
 @(private)
-START_US :: u64(100_000) // our choice: a core takes well under a millisecond
+START_US :: u64(1_000_000) // our choice: a core takes well under a millisecond, but an emulator may not get to run it
+@(private)
+START_AGAIN_US :: u64(10_000) // our choice
 
 g_running: u32 = 1 // cores that have started
 
@@ -30,7 +32,8 @@ cores_start_all :: proc "contextless" () {
 	}
 }
 
-// One after the other, as they share the start pages.
+// One after the other, as they share the start pages. One that comes after we gave up on it finds all as it was, and
+// joins then.
 @(private)
 cores_start :: proc "contextless" (pages: u64) {
 	cores := memory.boot_push(arch.Core, len(interrupt.g_cores) - 1)
@@ -42,9 +45,15 @@ cores_start :: proc "contextless" (pages: u64) {
 		}
 		before := arch.rdtsc()
 		arch.start_core(pages, interrupt.g_cores[i + 1], &c, stack, core_main)
-		end := arch.tsc_us() + START_US
+		began := arch.tsc_us()
+		again := began + START_AGAIN_US
 		for intrinsics.atomic_load_explicit(&g_running, .Acquire) != c.index + 1 {
-			if arch.tsc_us() >= end {
+			now := arch.tsc_us()
+			if now >= again {
+				arch.start_core_again(pages, interrupt.g_cores[i + 1])
+				again = now + START_AGAIN_US
+			}
+			if now >= began + START_US {
 				// It may still wake up in the start pages, so nobody else can use them.
 				log.line("WARN", "Cores: one does not start, so the rest stay off")
 				return
