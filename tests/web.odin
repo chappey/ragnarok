@@ -184,6 +184,8 @@ css_cascades :: proc(t: ^testing.T) {
 		{"@media (min-width:900px){p{color:#111111}} @media (min-width:700px){p{color:#222222}}", 0xFF222222},
 		{":root{--c:#123456} p{color:var(--c)}", 0xFF123456},
 		{"p{color:var(--none,#654321)}", 0xFF654321},
+		{":root{--a:var(--b);--b:#111111} p{--b:#222222;color:var(--a)}", 0xFF111111}, // --a is inherited as it came out there
+		{":root{--b:#111111} p{--a:var(--b);--b:#222222;color:var(--a)}", 0xFF222222},
 		{"p{color:#111111;color:nonsense}", 0xFF111111},
 		{"p{color:#111111} x{y:z;;}} @bad; {} p{color:#222222}", 0xFF222222},
 	}) {

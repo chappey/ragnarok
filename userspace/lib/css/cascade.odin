@@ -808,7 +808,8 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: in
 			c.used += copy(c.bytes[c.used:], "0px")
 			continue
 		}
-		if value, ok := custom_find(c, text_of(c, name.text), scope); ok && !is_env && replaced(c, value, scope, depth + 1, most) {
+		// The variables in it are those of the element that it is from. https://www.w3.org/TR/css-variables-1/#substitute-a-var
+		if value, at, ok := custom_find(c, text_of(c, name.text), scope); ok && !is_env && replaced(c, value, at, depth + 1, most) {
 			continue
 		}
 		c.used = before
@@ -841,17 +842,17 @@ piece_add :: proc "contextless" (c: ^Sheets, from, to, most: int) -> bool {
 }
 
 @(private)
-custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32) -> (value: Span, ok: bool) {
-	for at := scope; at != 0; at = c.scopes[at].parent {
+custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32) -> (value: Span, at: u32, ok: bool) {
+	for at = scope; at != 0; at = c.scopes[at].parent {
 		s := c.scopes[at]
 		for i := int(s.first + s.count) - 1; i >= int(s.first); i -= 1 {
 			if text_of(c, c.customs[i].name) == name {
 				value = c.customs[i].value
 				text := text_of(c, value)
 				if html.same(text, "initial") {
-					return {}, false
+					return {}, 0, false
 				}
-				return value, true
+				return value, at, true
 			}
 		}
 	}
