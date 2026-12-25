@@ -10,7 +10,7 @@ import "core:strings"
 import "core:time"
 
 // The host's end of the channel to the bridge. Only a machine that was started with --rpc has one, and only
-// programs on this computer reach it: they have all that the user of that machine has. docs/services.md, 24
+// programs on this computer reach it: they have all that the user of that machine has. Services 24
 
 RPC_PORT     :: 47110 // our choice
 CREDIT_BYTES :: 32 * 1024 // as in userspace/programs/bridge

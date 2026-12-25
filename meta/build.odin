@@ -377,7 +377,7 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				continue
 			}
 			image := read_file(j.outputs[0])
-			if j.program { // its name goes where the kernel looks for one. docs/abi.md, 5
+			if j.program { // its name goes where the kernel looks for one. ABI 5
 				copy(image[0x28:][:16], j.name)
 				write_file(j.outputs[0], image)
 			}

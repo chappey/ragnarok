@@ -42,7 +42,7 @@ doctor :: proc() {
 	}
 
 	fmt.println("For a real machine:")
-	extra(os.exists(FIRMWARE_FILE), "Wireless card", FIRMWARE_FILE, fmt.tprintf("no %s, so no wireless there (docs/drivers.md, 18)", FIRMWARE_FILE))
+	extra(os.exists(FIRMWARE_FILE), "Wireless card", FIRMWARE_FILE, fmt.tprintf("no %s, so no wireless there (docs/drivers.md, 17)", FIRMWARE_FILE))
 	extra(os.exists(PUPPET_FILE), "Its key", PUPPET_FILE, fmt.tprintf("no %s; 'usb' and 'pair' make it", PUPPET_FILE))
 	if os.exists(KEY_FILE) {
 		key := key_read(KEY_FILE)

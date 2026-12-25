@@ -10,7 +10,7 @@ import "../userspace/lib/crypto/lms"
 import "../userspace/lib/manifest"
 
 // Builds the system and puts it on a machine that runs, in place of the one there. The machine only takes what the
-// key has signed that its own system was signed with, and it keeps the files that it has already. docs/services.md, 73
+// key has signed that its own system was signed with, and it keeps the files that it has already. Services 73
 
 PART_BYTES :: 512 * 1024 // what one request brings; the bridge takes up to 1 MiB of JSON
 BACK_LIMIT :: 5 * time.Minute // our choice: for a slow stick
