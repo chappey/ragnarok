@@ -152,6 +152,48 @@ cookie_goes_when_there_are_too_many :: proc(t: ^testing.T) { // 5.7, at its end
 	testing.expect(t, len(sent(jar, "https://site.example/")) > 6 && sent(jar, "https://site.example/")[:6] == "safe=1") // though it is the oldest
 }
 
+@(test)
+cookie_that_is_http_only_is_hidden_from_scripts :: proc(t: ^testing.T) { // 5.7, 15 and 23; 5.8.3
+	jar := jar_new()
+	page := address("https://site.example/a")
+	seen :: proc(jar: ^cookie.Jar, page: url.Url) -> string {
+		into := make([]u8, 8192, context.temp_allocator)
+		return cookie.script_header(jar, page, COOKIE_NOW, into)
+	}
+	testing.expect(t, cookie.take(jar, page, "login=secret; Secure; httponly; Path=/", COOKIE_NOW))
+	testing.expect(t, cookie.take(jar, page, "color=red; Path=/", COOKIE_NOW))
+	testing.expect_value(t, sent(jar, "https://site.example/"), "login=secret; color=red")
+	testing.expect_value(t, seen(jar, page), "color=red")
+	for field in ([]string {
+		"login=mine; Path=/", "login=mine; Path=/; Secure", "login=mine; Path=/; Domain=site.example", "login=; Path=/; Max-Age=0",
+		"login=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT", "other=1; HttpOnly", "__Host-a=1; Path=/", "c=1; SameSite=None",
+	}) {
+		testing.expectf(t, !cookie.script_take(jar, page, field, COOKIE_NOW), "a script could set %s", field)
+	}
+	testing.expect(t, cookie.script_take(jar, page, "color=blue; Path=/", COOKIE_NOW))
+	testing.expect_value(t, sent(jar, "https://site.example/"), "login=secret; color=blue")
+	testing.expect(t, cookie.script_take(jar, page, "color=; Path=/; Max-Age=0", COOKIE_NOW))
+	testing.expect_value(t, sent(jar, "https://site.example/"), "login=secret")
+	// Nor can it push that out with many others.
+	for i in 0 ..< 2 * cookie.COOKIES_MOST {
+		cookie.script_take(jar, page, string([]u8{'c', u8('a' + i / 26), u8('a' + i % 26), '=', '1', ';', 'S', 'e', 'c', 'u', 'r', 'e', ';', 'P', 'a', 't', 'h', '=', '/'}), COOKIE_NOW)
+	}
+	testing.expect_value(t, sent(jar, "https://site.example/")[:12], "login=secret")
+	testing.expect(t, cookie.take(jar, page, "login=new; Path=/", COOKIE_NOW)) // but its server can change it
+	testing.expect_value(t, seen(jar, page)[:9], "login=new")
+}
+
+@(test)
+cookie_traits_come_back_from_a_file :: proc(t: ^testing.T) {
+	into: [4]u8
+	for i in 0 ..< 24 {
+		traits := cookie.Traits{host_only = i & 1 != 0, secure = i & 2 != 0, http_only = i & 4 != 0, same_site = cookie.Same_Site(i / 8)}
+		testing.expect_value(t, cookie.traits_read(cookie.traits_write(traits, &into)), traits)
+	}
+	// As the files were before HttpOnly was in them, which nobody knows of those cookies
+	testing.expect_value(t, cookie.traits_read("hes"), cookie.Traits{host_only = true, secure = true, http_only = true, same_site = .Strict})
+}
+
 @(private = "file")
 concat_test :: proc(parts: []string) -> string {
 	bytes := make([dynamic]u8, context.temp_allocator)

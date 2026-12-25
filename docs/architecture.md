@@ -149,7 +149,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |
 | `lib:page` | Web page rendering and hit testing | |
 | `lib:js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size; not in `browse` yet | ECMA-262, 11th edition; URL Standard |
-| `lib:cookie` | Cookie storage and matching | RFC 6265 |
+| `lib:cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
 | `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |
 | `lib:wasm/wasi` | WASI host functions: files, clocks, arguments | WASI preview 1 |

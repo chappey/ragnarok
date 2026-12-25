@@ -355,10 +355,9 @@ cookies_load :: proc "contextless" () {
 		case "value":   counts[3] = copy(content[:], value)
 		case "expires": expires, _ = fmt.parse_u64(value)
 		case "flags": // the last line of each
-			same_site := cookie.Same_Site.None if ipc.has(value, 'n') else .Strict if ipc.has(value, 's') else .Lax
 			if expires != 0 && expires < 1 << 40 && counts[2] > 0 {
 				cookie.put(g_jar, string(host[:counts[0]]), string(path[:counts[1]]), string(name[:counts[2]]), string(content[:counts[3]]),
-				           i64(expires), now, ipc.has(value, 'h'), ipc.has(value, 'e'), same_site)
+				           i64(expires), now, cookie.traits_read(value))
 			}
 			counts, expires = {}, 0
 		}
@@ -397,18 +396,8 @@ cookies_save :: proc "contextless" () {
 		}
 		before := w
 		flags: [4]u8
-		count := 0
-		for flag in ([4]struct {
-			on:     bool,
-			letter: u8,
-		}{{c.host_only, 'h'}, {c.secure, 'e'}, {c.same_site == .Strict, 's'}, {c.same_site == .None, 'n'}}) {
-			if flag.on {
-				flags[count] = flag.letter
-				count += 1
-			}
-		}
 		error := ini.put(&w, "cookie", "host", cookie.host_of(&c))
-		for pair in ([5][2]string{{"path", cookie.path_of(&c)}, {"name", cookie.name_of(&c)}, {"value", cookie.value_of(&c)}, {"expires", fmt.format_u64(&digits, u64(c.expires))}, {"flags", string(flags[:count])}}) {
+		for pair in ([5][2]string{{"path", cookie.path_of(&c)}, {"name", cookie.name_of(&c)}, {"value", cookie.value_of(&c)}, {"expires", fmt.format_u64(&digits, u64(c.expires))}, {"flags", cookie.traits_write(c.traits, &flags)}}) {
 			if error == .None {
 				error = ini.put(&w, "cookie", pair[0], pair[1])
 			}

@@ -29,15 +29,21 @@ Same_Site :: enum u8 {
 	None,
 }
 
+// What a cookie says about itself besides its name and value
+Traits :: struct {
+	host_only: bool,
+	secure:    bool,
+	http_only: bool, // no script may know of it
+	same_site: Same_Site,
+}
+
 Cookie :: struct {
 	bytes:      [BYTES_MOST]u8, // host, path, name and value, one behind the other
 	host_count, path_count, name_count, value_count: int,
 	expires:    i64, // Unix time. 0: until the browser ends
 	made:       u64, // rises with each new one
 	used:       u64,
-	host_only:  bool,
-	secure:     bool,
-	same_site:  Same_Site,
+	using traits: Traits,
 	is_there:   bool,
 }
 
@@ -73,6 +79,19 @@ Asked :: enum u8 {
 
 // Takes the value of one Set-Cookie from the answer of `from`, 5.2 and 5.3. `now` is Unix time.
 take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -> bool {
+	return receive(jar, from, field, now, by_script = false)
+}
+
+/*
+What a script sets as document.cookie on the page `from`: the same, but none that is HttpOnly, nor one in place of such a
+one. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.7, 15 and 23
+*/
+script_take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -> bool {
+	return receive(jar, from, field, now, by_script = true)
+}
+
+@(private)
+receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64, by_script: bool) -> bool {
 	pair, rest := cut(field, ';')
 	name, value := "", ""
 	at := index(pair, '=')
@@ -85,8 +104,8 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 	}
 	domain, path := "", ""
 	expires, age := i64(0), i64(0)
-	has_age, has_expires, secure := false, false, false
-	same_site := Same_Site.Lax
+	has_age, has_expires := false, false
+	traits: Traits
 	for rest != "" {
 		part: string
 		part, rest = cut(rest, ';')
@@ -109,24 +128,25 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 		case fmt.equal_fold(key, "Domain"):
 			domain = content[1:] if content != "" && content[0] == '.' else content
 		case fmt.equal_fold(key, "Path"): path = content if content != "" && content[0] == '/' else ""
-		case fmt.equal_fold(key, "Secure"): secure = true
+		case fmt.equal_fold(key, "Secure"): traits.secure = true
+		case fmt.equal_fold(key, "HttpOnly"): traits.http_only = true
 		case fmt.equal_fold(key, "SameSite"): // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6.7
-			same_site = .None if fmt.equal_fold(content, "None") else .Strict if fmt.equal_fold(content, "Strict") else .Lax
+			traits.same_site = .None if fmt.equal_fold(content, "None") else .Strict if fmt.equal_fold(content, "Strict") else .Lax
 		}
 	}
 	// https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3
-	host_only := domain == "" || fmt.equal_fold(domain, from.host)
+	traits.host_only = domain == "" || fmt.equal_fold(domain, from.host)
 	if fmt.equal_fold(domain, from.host) && domain != "" && !is_address(domain) && !is_shared(domain) {
-		host_only = false
+		traits.host_only = false
 	}
-	if domain != "" && (!domain_match(from.host, domain) || (is_shared(domain) && !host_only)) {
+	if domain != "" && (!domain_match(from.host, domain) || (is_shared(domain) && !traits.host_only)) {
 		return false
 	}
-	if secure && !from.secure || same_site == .None && !secure {
+	if traits.secure && !from.secure || traits.same_site == .None && !traits.secure || traits.http_only && by_script {
 		return false
 	}
 	// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.4
-	if fmt.starts_fold(name, "__Secure-") && !secure || fmt.starts_fold(name, "__Host-") && (!secure || domain != "" || path != "/") {
+	if fmt.starts_fold(name, "__Secure-") && !traits.secure || fmt.starts_fold(name, "__Host-") && (!traits.secure || domain != "" || path != "/") {
 		return false
 	}
 	if domain == "" {
@@ -145,23 +165,28 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 	if has_age {
 		expires, has_expires = now + age if age > 0 else 1, true
 	}
-	return put(jar, domain, path, name, value, expires if has_expires else 0, now, host_only, secure, same_site)
+	return put(jar, domain, path, name, value, expires if has_expires else 0, now, traits, by_script)
 }
 
 /*
 Keeps one, or with a time in the past takes away the one that is there. One for the host alone and one for all of its
 domain are two. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.7
 */
-put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, now: i64, host_only, secure: bool, same_site: Same_Site) -> bool {
+put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, now: i64, traits: Traits, by_script := false) -> bool {
 	if len(host) + len(path) + len(name) + len(value) > BYTES_MOST || host == "" || !is_plain(host) || !is_plain(path) {
 		return false
 	}
 	slot: ^Cookie
 	made := u64(0)
 	for &c in jar.cookies {
-		if c.is_there && fmt.equal_fold(host_of(&c), host) && path_of(&c) == path && name_of(&c) == name && c.host_only == host_only {
+		if !c.is_there || !fmt.equal_fold(host_of(&c), host) || path_of(&c) != path || name_of(&c) != name {
+			continue
+		}
+		if by_script && c.http_only && (c.expires == 0 || c.expires > now) { // our choice: nor beside it, for the host if that was for the domain
+			return false
+		}
+		if c.host_only == traits.host_only {
 			slot, made = &c, c.made
-			break
 		}
 	}
 	if expires != 0 && expires <= now {
@@ -172,7 +197,10 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 		return slot != nil
 	}
 	if slot == nil {
-		slot = room_make(jar, host, now)
+		slot = room_make(jar, host, now, by_script)
+		if slot == nil {
+			return false
+		}
 	}
 	jar.count += 1
 	jar.changes += 1 if expires != 0 || slot.is_there && slot.expires != 0 else 0
@@ -184,15 +212,16 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 	count += copy(slot.bytes[count:], name)
 	copy(slot.bytes[count:], value)
 	slot.host_count, slot.path_count, slot.name_count, slot.value_count = len(host), len(path), len(name), len(value)
-	slot.expires, slot.host_only, slot.secure, slot.same_site, slot.is_there = expires, host_only, secure, same_site, true
+	slot.expires, slot.traits, slot.is_there = expires, traits, true
 	slot.made, slot.used = made if made != 0 else jar.count, jar.count
 	return true
 }
 
 // A free one, or that of the longest unused: of the same host if that has many, and there first of those that are not
 // Secure, else of all. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.7, at its end
+// Our choice beyond that: a script gets no room from an HttpOnly one, or it could set many to be rid of that. Then nil.
 @(private)
-room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64) -> (slot: ^Cookie) {
+room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64, by_script: bool) -> (slot: ^Cookie) {
 	free, oldest, own: ^Cookie
 	count := 0
 	for &c in jar.cookies {
@@ -203,11 +232,15 @@ room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64) -> (slot: ^C
 			free = &c
 			continue
 		}
-		if oldest == nil || c.used < oldest.used {
+		can_go := !by_script || !c.http_only
+		if can_go && (oldest == nil || c.used < oldest.used) {
 			oldest = &c
 		}
 		if fmt.equal_fold(host_of(&c), host) {
 			count += 1
+			if !can_go {
+				continue
+			}
 			if own == nil || !c.secure && own.secure || c.secure == own.secure && c.used < own.used {
 				own = &c
 			}
@@ -218,6 +251,17 @@ room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64) -> (slot: ^C
 
 // The value of the field Cookie for a request, "" for none. https://www.rfc-editor.org/rfc/rfc6265.html#section-5.4
 header :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, into: []u8) -> string {
+	return retrieve(jar, to, asked, now, into, by_script = false)
+}
+
+// What a script on the page `at` reads as document.cookie, which has none that is HttpOnly.
+// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.8.3
+script_header :: proc "contextless" (jar: ^Jar, at: url.Url, now: i64, into: []u8) -> string {
+	return retrieve(jar, at, .Same_Site, now, into, by_script = true)
+}
+
+@(private)
+retrieve :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, into: []u8, by_script: bool) -> string {
 	taken: bit_set[0 ..< 128; u128]
 	taken_more: bit_set[0 ..< 128; u128]
 	#assert(COOKIES_MOST == 256)
@@ -226,7 +270,7 @@ header :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, in
 		// The one with the longest path that is not in it yet, and of those the first that was made
 		best := -1
 		for &c, i in jar.cookies {
-			if (i < 128 && i in taken) || (i >= 128 && i - 128 in taken_more) || !fits(&c, to, asked, now) {
+			if (i < 128 && i in taken) || (i >= 128 && i - 128 in taken_more) || by_script && c.http_only || !fits(&c, to, asked, now) {
 				continue
 			}
 			if best < 0 || c.path_count > jar.cookies[best].path_count || c.path_count == jar.cookies[best].path_count && c.made < jar.cookies[best].made {
@@ -279,6 +323,35 @@ clear :: proc "contextless" (jar: ^Jar) {
 		c.is_there = false
 	}
 	jar.changes += 1
+}
+
+// -- In a file --
+
+/*
+Letters for a line `flags = `. That a script may know of a cookie is what the file says, and not that it may not: files
+from before we kept HttpOnly do not say, and so what is in them stays hidden until its server sets it again.
+*/
+traits_write :: proc "contextless" (t: Traits, into: ^[4]u8) -> string {
+	count := 0
+	for flag in ([5]struct {
+		on:     bool,
+		letter: u8,
+	}{{t.host_only, 'h'}, {t.secure, 'e'}, {!t.http_only, 'j'}, {t.same_site == .Strict, 's'}, {t.same_site == .None, 'n'}}) {
+		if flag.on {
+			into[count] = flag.letter
+			count += 1
+		}
+	}
+	return string(into[:count])
+}
+
+traits_read :: proc "contextless" (text: string) -> Traits {
+	return {
+		host_only = index(text, 'h') >= 0,
+		secure    = index(text, 'e') >= 0,
+		http_only = index(text, 'j') < 0,
+		same_site = .None if index(text, 'n') >= 0 else .Strict if index(text, 's') >= 0 else .Lax,
+	}
 }
 
 // -- Who matches whom --
