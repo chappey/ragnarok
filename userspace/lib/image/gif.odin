@@ -17,6 +17,8 @@ specification says nothing: gif_open starts over.
 
 @(private)
 LZW_CODES :: 4096 // Appendix F: codes have 12 bits at most
+@(private)
+UNSEEN_MOST :: 4 << 20 // our choice: pixels beside the picture that are unpacked, in all frames together
 
 // Some 16 KiB
 Gif_Decoder :: struct {
@@ -31,6 +33,7 @@ Gif_Decoder :: struct {
 	count:   int, // of the frames so far
 	last:    Gif_Frame, // which has to go before the next one comes, as it says itself
 	kept:    bool, // what was below it is in the memory of the caller
+	unseen:  int, // pixels so far that were beside the picture
 }
 
 // What is to happen with a frame before the next one is drawn. Section 23
@@ -162,6 +165,7 @@ gif_decode :: proc "contextless" (d: ^Gif_Decoder, p: ^Picture, data: []u8, grou
 	f := frame_find(data, &header) or_return
 	covers := f.transparent < 0 && f.width == p.width && f.height == p.height
 	p.blended = p.alpha == nil && !covers
+	d.unseen = 0
 	area_clear(p, {0, 0, p.width, p.height}, ground)
 	done, error := frame_paint(d, p, data, &f, check, user_ptr)
 	p.rows = p.height if done == f.width * f.height || (f.interlaced && done > 0) else f.top + done / f.width
@@ -170,7 +174,7 @@ gif_decode :: proc "contextless" (d: ^Gif_Decoder, p: ^Picture, data: []u8, grou
 
 // Begins with a picture that moves, or begins anew. Tells the same as gif_header. `data` has to stay where it is.
 gif_open :: proc "contextless" (d: ^Gif_Decoder, data: []u8) -> (picture: Picture, error: Error) {
-	d.data, d.error, d.count, d.last, d.kept = data, .None, 0, {}, false
+	d.data, d.error, d.count, d.last, d.kept, d.unseen = data, .None, 0, {}, false, 0
 	d.at = len(data)
 	_ = frame_find(data, &picture) or_return
 	d.at = 13 + gif_colors(data) * 3
@@ -382,7 +386,7 @@ frame_paint :: proc "contextless" (d: ^Gif_Decoder, p: ^Picture, data: []u8, f: 
 		d.stack[count] = first
 		for rest := count + 1; rest > 0 && done < all; { // as many at once as the row has room for
 			run := min(rest, f.width - x)
-			shown := min(run, p.width - f.left - x) if f.top + y < p.height else 0
+			shown := max(min(run, p.width - f.left - x), 0) if f.top + y < p.height else 0
 			if shown > 0 {
 				to := (f.top + y) * p.width + f.left + x
 				pixels := p.pixels[to * 3:][:shown * 3]
@@ -398,6 +402,12 @@ frame_paint :: proc "contextless" (d: ^Gif_Decoder, p: ^Picture, data: []u8, f: 
 						p.alpha[to + i] = 255
 					}
 				}
+			}
+			// A frame can claim to be far larger than the picture, and a few bytes stand for thousands of its pixels.
+			d.unseen += run - shown
+			if run > shown && d.unseen > UNSEEN_MOST {
+				result = .Too_Large
+				break loop
 			}
 			rest -= run
 			done += run
