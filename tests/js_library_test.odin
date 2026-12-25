@@ -630,3 +630,13 @@ js_pattern_modifiers :: proc(t: ^testing.T) {
 	prints(t, `log(['(?-:a)', '(?ii:a)', '(?i-i:a)', '(?g:a)', '(?i)', '(?i', '(?i--s:a)', '(?u:a)', '(?I:a)'].map(p => fails(() => new RegExp(p))).join(' ').replace(/SyntaxError/g, 'S'), fails(() => new RegExp('(?i-:a)')), fails(() => new RegExp('(?ims:a)')))`, "S S S S S S S S S nothing nothing;")
 	prints(t, `log(/(?i:\b)\u017f/u.test('\u017f'), /(?-i:\b)\u017f/iu.test('\u017f'))`, "true false;")
 }
+
+@(test)
+js_pattern_behind :: proc(t: ^testing.T) {
+	prints(t, `log('$10 e20 30'.match(/(?<=\$)\d+/)[0], '$10 e20 30'.match(/(?<![\$e\d])\d+/)[0], 'abcdef'.match(/(?<=(\w){3})f/).join(), 'abb'.match(/(?<=(a.*?)(b*))$/).join(), '1053'.match(/(?<=(\d+)(\d+))$/).join(), 'abab'.match(/(?<=\1(ab))$/) + '')`, "10 30 f,c ,a,bb ,1,053 ,ab;")
+	prints(t, `log(/(?<=a(?=b)b)c/.test('abc'), /(?=a(?<=a)b)ab/.test('ab'), /(?<=^ab)c/.test('abc'), /(?<!^ab)c/.test('abc'), /(?<=\u{1F600})x/u.exec('\u{1F600}x').index, /(?<=[^x])x/u.exec('\u{1F600}x').index, 'aXbx'.replace(/(?<=x)/gi, '-'), 'a\nb'.replace(/(?<=^)/gm, '-'))`, "true true true false 2 2 aX-bx- -a\n-b;")
+	prints(t, `log(['(?<=a)*', '(?<=a){2}', '(?<!a)?', '(?<=a', '(?<a'].map(p => fails(() => new RegExp(p))).join(), fails(() => new RegExp('(?=a)*')), fails(() => new RegExp('(?=a)*', 'u')))`, "SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError nothing SyntaxError;")
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	vm.fuel = 200_000
+	testing.expect_value(t, run("/(?<=(a|aa)*b(a|aa)*)$/.test('a'.repeat(5000))"), "Timeout")
+}

@@ -9,7 +9,7 @@ Regular expressions: https://262.ecma-international.org/11.0/#sec-regexp-regular
 A pattern becomes a program of 32-bit words for a machine that goes back when it cannot go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
 as deep as that and no deeper. Each step costs fuel, as there are patterns that take forever.
 
-Left out, with a SyntaxError: looking behind ((?<=).
+All of the 16th edition is there but the flag v.
 */
 
 Regexp_Flag :: enum u8 {
@@ -58,6 +58,8 @@ Inst :: enum u8 {
 	Line_Start, Line_End, Text_Start, Text_End,
 	Word_Edge, Word_Inside, // whether two more characters are of words, as `has_more_words` says
 	Back, // group * 2, and one if case does not matter
+	Back_Before, // the same, but what the group has ends here
+	Step_Back, // one character
 	Look, // register, and a word: by, to behind Look_End. What follows has to match, but is not taken
 	Look_Not, // the same, but must not
 	Look_End, // register
@@ -78,6 +80,7 @@ Maker :: struct {
 	groups:     int, // that are open or closed already, with the whole match
 	groups_all: int,
 	has_names:  bool,
+	backwards:  bool, // in a part that looks behind, which is matched from its end to its beginning
 	registers:  int,
 	names:      ^Array, // the name of a group is at its index
 	why:        string,
@@ -230,6 +233,7 @@ choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 @(private="file")
 sequence_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 	may_be_empty = true
+	first := m.count
 	for more(m) && unit(m) != '|' && unit(m) != ')' {
 		start, groups, registers := m.count, m.groups, m.registers
 		empty, can_repeat := term_make(m)
@@ -245,9 +249,31 @@ sequence_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 			repeat_make(m, start, groups, registers, empty, least, most, lazy)
 			empty |= least == 0
 		}
+		if m.backwards && start > first && m.why == "" { // The last one is first.
+			words := m.words[first:m.count]
+			m.vm.fuel -= i64(len(words) >> 3)
+			slice_reverse(words[:start - first])
+			slice_reverse(words[start - first:])
+			slice_reverse(words)
+		}
 		may_be_empty &&= empty
 	}
 	return
+}
+
+@(private="file")
+slice_reverse :: proc "contextless" (words: []u32) {
+	for i in 0 ..< len(words) / 2 {
+		words[i], words[len(words) - 1 - i] = words[len(words) - 1 - i], words[i]
+	}
+}
+
+// What takes one character goes forwards over it. Looking behind, it steps back first, and once more when it matched.
+@(private="file")
+step_back :: proc "contextless" (m: ^Maker) {
+	if m.backwards {
+		emit(m, .Step_Back)
+	}
 }
 
 // Quantifier
@@ -373,11 +399,15 @@ term_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) 
 		return group_make(m)
 	case '.':
 		m.at += 1
+		step_back(m)
 		emit(m, .All if .Dot_All in m.flags else .Any)
+		step_back(m)
 		return false, true
 	case '[':
 		m.at += 1
+		step_back(m)
 		class_make(m)
+		step_back(m)
 		return false, true
 	case '\\':
 		m.at += 1
@@ -396,7 +426,9 @@ term_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) 
 			return
 		}
 	}
+	step_back(m)
 	char_make(m, char_read(m))
+	step_back(m)
 	return false, true
 }
 
@@ -446,8 +478,10 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 		m.flags = modifiers_read(m)
 		may_be_empty = choices_make(m)
 		m.flags = before
-	case accept_text(m, "?="), accept_text(m, "?!"):
-		is_not := unit_at(m.source, m.at - 1) == '!'
+	case accept_text(m, "?="), accept_text(m, "?!"), accept_text(m, "?<="), accept_text(m, "?<!"):
+		is_not, is_behind := unit_at(m.source, m.at - 1) == '!', unit_at(m.source, m.at - 2) == '<'
+		was := m.backwards
+		m.backwards = is_behind
 		r := m.registers
 		m.registers += 1
 		start := m.count
@@ -457,9 +491,13 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 		if m.why == "" {
 			m.words[start + 1] = u32(m.count - start - 2)
 		}
-		may_be_empty = true
-	case accept_text(m, "?<="), accept_text(m, "?<!"):
-		mistake(m, "Lookbehind is not supported")
+		m.backwards = was
+		if !accept(m, ')') {
+			mistake(m, "Unterminated group")
+		}
+		// Only looking ahead may be repeated, and only in old patterns.
+		// https://262.ecma-international.org/16.0/#sec-regular-expressions-patterns
+		return true, !is_behind && .Unicode not_in m.flags
 	case:
 		if m.groups >= GROUPS_MOST {
 			mistake(m, "Too many captures")
@@ -473,9 +511,9 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 			mistake(m, "Invalid group")
 			return
 		}
-		emit(m, .Save, group * 2)
+		emit(m, .Save, group * 2 + int(m.backwards))
 		may_be_empty = choices_make(m)
-		emit(m, .Save, group * 2 + 1)
+		emit(m, .Save, group * 2 + int(!m.backwards))
 	}
 	if !accept(m, ')') {
 		mistake(m, "Unterminated group")
@@ -591,25 +629,29 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 		return true, false
 	case 'd', 'D', 's', 'S', 'w', 'W':
 		m.at += 1
+		step_back(m)
 		start := m.count + 1
 		put(m, 0)
 		class_add(m, u8(c))
 		set_done(m, start, false)
+		step_back(m)
 		return false, true
 	case 'p', 'P':
 		if .Unicode in m.flags {
 			m.at += 1
+			step_back(m)
 			start := m.count + 1
 			put(m, 0)
 			property_add(m, c == 'P')
 			set_done(m, start, false)
+			step_back(m)
 			return false, true
 		}
 	case '1' ..= '9':
 		start := m.at
 		group, _ := decimal_read(m)
 		if int(group) < m.groups_all {
-			emit(m, .Back, back_operand(m, int(group)))
+			emit(m, .Back_Before if m.backwards else .Back, back_operand(m, int(group)))
 			return true, true
 		}
 		if .Unicode in m.flags {
@@ -630,7 +672,7 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 				mistake(m, "Invalid named reference")
 				return
 			}
-			emit(m, .Back, back_operand(m, group))
+			emit(m, .Back_Before if m.backwards else .Back, back_operand(m, group))
 			return true, true
 		}
 	}
@@ -639,7 +681,9 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 		mistake(m, "Invalid escape")
 		return
 	}
+	step_back(m)
 	char_make(m, r)
+	step_back(m)
 	return false, true
 }
 
@@ -1421,12 +1465,17 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 			fails = is_word_at(x, at - 1, operand != 0) == is_word_at(x, at, operand != 0)
 		case .Word_Inside:
 			fails = is_word_at(x, at - 1, operand != 0) != is_word_at(x, at, operand != 0)
-		case .Back:
+		case .Back, .Back_Before:
 			from, to := int(x.cells[operand &~ 1]), int(x.cells[operand | 1])
 			if from < 0 || to < 0 {
 				break
 			}
-			fails = at + to - from > x.length
+			if Inst(word & 0xFF) == .Back_Before {
+				fails = to - from > at
+				at -= to - from
+			} else {
+				fails = at + to - from > x.length
+			}
 			for i, count := 0, 1; !fails && i < to - from; count += 1 {
 				a, units := char_at(x, from + i)
 				b, _ := char_at(x, at + i)
@@ -1439,7 +1488,17 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 					}
 				}
 			}
-			at += to - from
+			if Inst(word & 0xFF) == .Back {
+				at += to - from
+			}
+		case .Step_Back:
+			fails = at == 0
+			at -= 1
+			if x.unicode && at > 0 {
+				if _, units := rune_at(x.text, at - 1); units == 2 {
+					at -= 1
+				}
+			}
 		case .Look, .Look_Not:
 			by := int(x.words[pc])
 			pc += 1
