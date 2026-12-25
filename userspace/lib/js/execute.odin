@@ -297,6 +297,21 @@ class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super:
 	return true
 }
 
+// Whether a `with` for an object has a name. The object has to be kept, as this can run a script.
+// https://262.ecma-international.org/11.0/#sec-object-environment-records-hasbinding-n
+@(private="file")
+with_has :: proc "contextless" (vm: ^VM, o: ^Object, name: Value) -> (has, ok: bool) {
+	if !has_key(vm, o, name) {
+		return false, vm.error == .None
+	}
+	hidden := keep(vm, get(vm, object_value(o), vm.names[.Unscopables]) or_return)
+	if !is_object(hidden) {
+		return true, true
+	}
+	is_hidden := get(vm, hidden, name) or_return
+	return !to_boolean(is_hidden), true
+}
+
 // -- Errors --
 
 // Finds what catches the error in the frames from `first` on, and leaves those that do not. An async function catches all:
@@ -1577,6 +1592,41 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						vm.top = top_of(stack, sp)
 						throw_type(vm, "Cannot destructure '%s' as it is %s", "null" if v == NULL else "undefined", "null" if v == NULL else "undefined")
 						break failed
+					}
+
+				case .To_Object:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					o, ok := to_object(vm, below(sp, 1)[0])
+					if !ok {
+						break failed
+					}
+					below(sp, 1)[0] = object_value(o)
+				case .With_Find:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					object := below(sp, 1)[0] // which the host can have none for
+					if !is_object(object) {
+						below(sp, 1)[0] = UNDEFINED
+						break
+					}
+					has, ok := with_has(vm, as_object(object), constants[operand])
+					if !ok {
+						break failed
+					}
+					if !has {
+						below(sp, 1)[0] = UNDEFINED
+					}
+				case .With_Check:
+					above := int(insts[pc])
+					pc += 1
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !has_key(vm, as_object(below(sp, above + 1)[0]), constants[operand]) {
+						if vm.error == .None && .Strict in frame.function.code.traits {
+							buffer: [64]u8
+							throw_error(vm, .Reference_Error, "%s is not defined", key_text(constants[operand], buffer[:]))
+						}
+						if vm.error != .None {
+							break failed
+						}
 					}
 
 				case .Jump:

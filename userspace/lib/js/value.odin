@@ -533,6 +533,7 @@ Lazy :: struct {
 	count:    u32, // variables
 	arity:    u16,
 	is_named: bool, // it can call itself by its name
+	withs:    u8, // so many are around it
 }
 
 // What a run of constants in an array or object literal is made from, with `count` of them behind this. An array or object in

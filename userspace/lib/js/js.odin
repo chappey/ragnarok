@@ -8,7 +8,7 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules, `with` and BigInt. A script that uses one gets an error. `eval` and
+Left out are modules and BigInt. A script that uses one gets an error. `eval` and
 `new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
 */
 package js
@@ -370,7 +370,7 @@ Goal :: enum u8 {
 // A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its body behind
 // `brace`: whatever else the text is, it is none if there are others or it ends earlier.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -380,7 +380,7 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 	if source == nil {
 		return nil
 	}
-	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace}
+	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace, withs = scopes}
 	code := compile(vm, &p, source)
 	if code == nil {
 		if vm.error == .None {
@@ -409,12 +409,21 @@ Makes a function from its body, as for `onclick="..."` in a page. This is for te
 `can_evaluate`. `name` and `params` are names that the host has chosen, but nothing that is in the body can get out of it.
 `source_name` and `line` say where the body begins, for errors.
 
-Not done: the element, its form and the document are no scope of it, as HTML has it, so they are only reached through
-`this` and `document`. https://html.spec.whatwg.org/#getting-the-current-value-of-the-event-handler
+What the body does not declare itself is looked for in `scopes` before the global variables, from the last to the first. HTML
+wants the document, the form that the element belongs to, and the element. One that is no object, such as the form of an
+element without one, is passed over.
+https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
 */
-vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1) -> (result: Value, error: Error) {
+vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1, scopes: ..Value) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
+	if len(scopes) > WITHS_MOST {
+		throw_error(vm, .Range_Error, "Too many scopes")
+		return leave(vm, temps, UNDEFINED)
+	}
+	for scope in scopes {
+		keep(vm, scope)
+	}
 	list := builder(vm)
 	for param, i in params {
 		put_text(&list, "," if i > 0 else "")
@@ -422,7 +431,7 @@ vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body
 	}
 	if head, ok := builder_done(&list); ok {
 		if text := string_new(vm, body); text != nil {
-			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2) // which can wrap
+			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2, ..scopes) // The line can wrap.
 		}
 	}
 	return leave(vm, temps, result)

@@ -1117,7 +1117,7 @@ may_evaluate :: proc "contextless" (vm: ^VM) -> bool {
 // `line` is that of the function itself, whose body begins two lines after it.
 // https://262.ecma-international.org/11.0/#sec-createdynamicfunction
 @(private)
-function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32) -> (result: Value, ok: bool) {
+function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32, scopes: ..Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
 	put_text(&b, "(async function" if .Async in traits else "(function")
 	put_text(&b, "* " if .Generator in traits else " ")
@@ -1131,9 +1131,9 @@ function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u1
 	source := builder_done(&b) or_return
 	text := string_utf8(vm, as_string(source)) or_return
 	size := string_bytes(body) if .Wide in body.flags else int(body.length)
-	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"))
+	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes))
 	(f != nil) or_return
-	return call(vm, object_value(f), object_value(vm.global))
+	return call(vm, object_value(f), object_value(vm.global), ..scopes)
 }
 
 // Only as if it was called by another name than `eval`: what it runs sees the global variables, not those of a function

@@ -517,6 +517,74 @@ js_functions_of_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, run("try { Function('return this')() } catch (e) { eval(7) }"), "7")
 }
 
+// A policy of a page rests on this: with `can_evaluate` off, no text that a script has can become code.
+@(test)
+js_text_never_becomes_code :: proc(t: ^testing.T) {
+	REFUSED :: "EvalError: Evaluating a string as JavaScript is not allowed here"
+	start(t)
+	vm.can_evaluate = false
+	run("var hit = 0, text = 'hit = 1'; class F extends Function { constructor() { super(text) } }")
+	for source in ([]string{
+		"Function(text)()",
+		"new Function(text)()",
+		"new Function('a = ' + text, '')()",
+		"Function.call(null, text)()",
+		"Function.apply(null, [text])()",
+		"Function.bind(null, text)()()",
+		"[text].map(Function)[0]()",
+		"(() => {}).constructor(text)()",
+		"Function.prototype.constructor(text)()",
+		"Object.getPrototypeOf(function () {}).constructor(text)()",
+		"text.at.constructor(text)()",
+		"(class {}).constructor(text)()",
+		"new F()()",
+		"new (class extends (function* () {}).constructor {})(text)().next()",
+		"(function* () {}).constructor(text)().next()",
+		"(async function () {}).constructor(text)()",
+		"(async () => {}).constructor(text)()",
+		"(async function* () {}).constructor(text)().next()",
+		"Reflect.construct(Function, [text])()",
+		"Reflect.construct(Function, [text], class {})()",
+		"Reflect.apply(Function, null, [text])()",
+		"Reflect.apply(eval, null, [text])",
+		"new Proxy(Function, {})(text)()",
+		"new (new Proxy(Function, {}))(text)()",
+		"new Proxy(eval, {})(text)",
+		"eval(text)",
+		"(0, eval)(text)",
+		"eval?.(text)",
+		"eval.call(null, text)",
+		"[text].forEach(eval)",
+		"with ({eval}) eval(text)",
+		"text.replace(/.+/, eval)",
+		"JSON.parse('[\"hit = 1\"]', (key, v) => typeof v == 'string' ? eval(v) : v)",
+		"({toString: Function}).toString(text)()",
+		"`${Function`hit = 1`()}`",
+	}) {
+		testing.expectf(t, run(source) == REFUSED && run("hit") == "0", "%s: %s", source, run(source))
+	}
+	// These take text and only ever give data, or something that runs no code of a script.
+	for source in ([]string{
+		"JSON.parse('{\"__proto__\": {\"toString\": \"hit = 1\"}}')",
+		"new RegExp('(?{hit = 1})|hit = 1').test(text)",
+		"text.replace(/hit/, '$&; hit = 1')",
+		"var f = function () { return 1 }; f.toString = () => text; f(); f + ''",
+		"Object.defineProperty(f, 'name', {value: text}); f()",
+		"({onclick: text}).onclick",
+		"Promise.resolve().then(text)",
+		"new Error(text).stack",
+	}) {
+		error := run(source)
+		js.vm_drain_microtasks(&vm)
+		testing.expectf(t, run("hit") == "0", "%s: %s", source, error)
+	}
+	// The host is not bound by it, so it has to ask itself.
+	f, error := js.vm_function(&vm, "onclick", {}, "hit = 2")
+	testing.expect_value(t, error, js.Error.None)
+	js.vm_call(&vm, f, js.UNDEFINED)
+	testing.expect_value(t, run("hit"), "2")
+}
+
 @(test)
 js_function_from_the_host :: proc(t: ^testing.T) {
 	start(t)
@@ -534,6 +602,112 @@ js_function_from_the_host :: proc(t: ^testing.T) {
 	f, error = js.vm_function(&vm, "onclick", {"event", "b"}, "}); hit = 1; (function () {", "a.html", 20)
 	testing.expectf(t, error == .Thrown && f == js.UNDEFINED && vm.error_line == 20, "%v %d:%d", error, vm.error_line, vm.error_column)
 	testing.expect_value(t, run("typeof hit"), "undefined")
+}
+
+// The names of a handler: its parameters, the element, its form, the document, the global variables
+@(test)
+js_scopes_of_a_handler :: proc(t: ^testing.T) {
+	handler :: proc(t: ^testing.T, body: string, form := true) -> string {
+		names := [3]string{"doc", "form", "button"}
+		scopes: [3]js.Value
+		for name, i in names {
+			if form || i != 1 {
+				scopes[i], _ = js.vm_eval(&vm, name)
+			}
+		}
+		f, error := js.vm_function(&vm, "onclick", {"event"}, body, "a.html", 20, ..scopes[:])
+		if error == .None {
+			js.vm_retain(&vm, f)
+			js.vm_gc(&vm)
+			result: js.Value
+			result, error = js.vm_call(&vm, f, scopes[2], js.int_value(7))
+			if error == .None {
+				js.vm_set_prop(&vm, js.object_value(vm.global), "result", result)
+				return run("String(result)")
+			}
+		}
+		return js.vm_error_text(&vm, make([]u8, 200, context.temp_allocator))
+	}
+	start(t)
+	run(`var doc = {where: "doc", inDoc: "d", title: "t", write() { return this === doc }},
+		form = {where: "form", inForm: "f", submit() { return this === form }, elements: 3},
+		button = {where: "button", value: "v", event: "no", click() { return this === button }, get lost() { delete this.value; return 1 }},
+		where = "global", all = "g"`)
+	for c in ([][2]string{
+		{"return [where, inForm, inDoc, all, event, typeof nothing, this === button].join()", "button,f,d,g,7,undefined,true"},
+		{"return [write(), submit(), click()].join()", "true,true,true"},
+		{"value = ''; elements++; title += 2; all = 'h'; made = 1; return [button.value, form.elements, doc.title, all, made, 'all' in button].join()", ",4,t2,h,1,false"},
+		{"var where = 1; let title = 2; return [where, title, button.where, doc.title].join()", "1,2,button,t2"},
+		{"return (() => where + [1].map(function () { return inForm + event })[0])()", "buttonf7"},
+		{"form.later = function () { return where + event }; button.where = 'new'; return later()", "new7"},
+		{"'use strict'; return where + (() => { try { nothing = 1 } catch (e) { return e.name } })()", "newReferenceError"},
+		{"button[Symbol.unscopables] = {where: true}; return where", "form"},
+		{"delete elements; return 'elements' in form", "false"},
+		{"return where; } function other() {", "SyntaxError: "},
+	}) {
+		got := handler(t, c[0])
+		testing.expectf(t, got == c[1] || c[1] == "SyntaxError: " && strings.has_prefix(got, c[1]), "%s: %s, not %s", c[0], got, c[1])
+	}
+	testing.expect_value(t, handler(t, "return where + typeof inForm", false), "docundefined")
+	testing.expect_value(t, run("where"), "global")
+}
+
+// https://262.ecma-international.org/11.0/#sec-with-statement
+@(test)
+js_with :: proc(t: ^testing.T) {
+	is(t, "var o = {a: 1, f() { return this === o }}, a = 5, z = 6; with (o) [a, z, f(), typeof a, typeof no, delete a, typeof a, a].join()", "1,6,true,number,undefined,true,number,5")
+	is(t, "var o = {a: 1}, a = 5, z = 6; with (o) { a = 2; a++; ++a; a *= 3; z = 7; a &&= a + 1; a ??= 0 } [o.a, a, z, 'z' in o].join()", "13,5,7,false")
+	is(t, "var o = {a: 1}; with (o) { var a = 2, b = 3; let c = 4; c++ } [o.a, a, b, typeof c].join()", "2,,3,undefined")
+	is(t, "var o = {a: 1}, z; with (o) { [a, z] = [2, 3]; ({x: a, y: z = 4} = {x: 5}); for (a of [6, 7]); for (a in {k: 1}); } o.a + z", "k4")
+	is(t, "function f() { with ({a: 1}) with ({b: 2}) return () => [a, b, () => a + b] } var g = f()(); g[0] + g[1] + g[2]()", "6")
+	is(t, "function* f() { with ({y: 1}) { yield y; y = 3; yield y } } [...f()].join()", "1,3")
+	is(t, "function f(p, q) { with ({p: 3, arguments: 4}) { p = q; return p + arguments } } f(1, 2) + '' + (() => { with ('str') return length + charAt(1) })()", "63t")
+	is(t, "with ({undefined: 5}) undefined", "5")
+	is(t, "eval('1; with ({}) {}')", "undefined")
+	is(t, "function f() { for (var i = 0; ; i++) with ({i}) { if (i < 3) continue; break } return i } f()", "3")
+	is(t, "var a = 3; with ({a: 1, [Symbol.unscopables]: {a: true}}) a", "3")
+	// What is between finding a name and using it can take it away: V8 looks for it again and writes to the global variable.
+	is(t, "var o = {a: 1}, a = 5; with (o) a = (delete o.a, 2); [o.a, a].join()", "2,5")
+	is(t, "var o = {a: 1}; with (o) (function () { 'use strict'; try { a = (delete o.a, 2) } catch (e) { return e.name + ('a' in o) } })()", "ReferenceErrorfalse")
+	// A Proxy is asked by name, and may do anything meanwhile.
+	is(t, `var log = [], p = new Proxy({a: 1}, {
+		has(t, k) { log.push("has " + String(k)); if (log.length > 9) junk = Array(9).fill({}); return k in t },
+		get(t, k) { log.push("get " + String(k)); return t[k] }}), q = 3, junk;
+		with (p) { a; q } log.join()`, "has a,get Symbol(Symbol.unscopables),has a,get a,has q")
+	is(t, "var p = new Proxy({a: 1}, {has(t, k) { if (k == 'b') throw 7; return k in t }}); with (p) { a++; try { b } catch (e) { a + e } }", "9")
+	is(t, `var target = {a: 1, b: [1, 2], c: 3}, log = "", p, junk
+		function drop() { p = null; junk = Array.from({length: 20}, (_, i) => ({i})) }
+		p = new Proxy(target, {
+			has(t, k) { drop(); return k in t },
+			get(t, k) { drop(); return k === Symbol.unscopables ? new Proxy({}, {get() { drop(); return "" }}) : t[k] },
+			set(t, k, v) { drop(); t[k] = [v, "s"].join(""); return true },
+			deleteProperty(t, k) { drop(); log += k; return delete t[k] }})
+		with (p) { a = b + "x"; a += {toString() { drop(); return "y" }}; c++; [b, a] = [a + "z", b]; delete c; (() => { b += a })() }
+		[target.a, target.b, "c" in target, log].join("|")`, "1,2s|1,2xsyszs1,2s" + "s|false|c")
+	throws(t, "with (null) ;", "TypeError")
+	throws(t, "'use strict'; with ({}) ;", "SyntaxError")
+	throws(t, "with ({}) a: b: function f() {}", "SyntaxError")
+	// More than 32 in each other are refused before what is in them is looked at, as every name there would ask all of them.
+	names := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 20_000 {
+		fmt.sbprintf(&names, "a%d;", i)
+	}
+	for count in ([]int{32, 33, 40, 300}) {
+		start(t, 4 << 20)
+		withs := strings.repeat("with ({}) ", count, context.temp_allocator)
+		body := "1" if count == 32 else strings.to_string(names)
+		source := strings.concatenate({withs, "{ function f() { ", body, " } }"}, context.temp_allocator)
+		testing.expect_value(t, run(source), "undefined" if count == 32 else "SyntaxError: Too many 'with' in each other")
+		testing.expect(t, count == 32 || vm.error_line == 1 && vm.error_column == 331) // behind the 33rd
+	}
+	start(t)
+	scopes: [33]js.Value
+	_, error := js.vm_function(&vm, "f", {}, "", "", 1, ..scopes[:])
+	testing.expect_value(t, error, js.Error.Thrown)
+	_, error = js.vm_function(&vm, "f", {}, "with ({}) ;", "", 1, ..scopes[:32])
+	testing.expect_value(t, error, js.Error.Thrown)
+	_, error = js.vm_function(&vm, "f", {}, "with ({}) ;", "", 1, ..scopes[:31])
+	testing.expect_value(t, error, js.Error.None)
 }
 
 @(test)

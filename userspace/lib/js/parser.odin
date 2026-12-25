@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: modules, and `with`.
+Left out, with a SyntaxError that says so: modules.
 */
 
 Node_Kind :: enum u8 {
@@ -58,6 +58,7 @@ Node_Kind :: enum u8 {
 	For, // a, b, c, d: body
 	For_In, For_Of, // a: Declare or a target, b: what goes through, d: body
 	While, // a, d: body
+	With, // a, d: body
 	Do, // a, d: body
 	Return, Throw, // a
 	Break, Continue, // value: a label, or HOLE
@@ -134,6 +135,7 @@ Parser :: struct {
 	supers:      int, // how many calls of `super` were read
 	called_at:   int, // 1 + where a function would begin that is called at once
 	compiler:    ^Compiler,
+	withs:       int, // so many `with` are around what is read. Those of the host are there from the start
 	goal:        Goal,
 	brace:       int, // where the body of the first function has to begin, or 0
 }
@@ -445,6 +447,12 @@ parens_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
+// Each name asks all that are around it, so with many of them a small script would become long code and take long to compile. The
+// scopes that the host gives count too.
+@(private)
+WITHS_MOST :: 32
+#assert(WITHS_MOST <= int(max(u8))) // Lazy.withs and Local.withs
+
 @(private="file")
 statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 	begins := p.token
@@ -564,7 +572,19 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		semicolon(p)
 		return node
 	case .With:
-		lexer_fail(p, "'with' is not supported")
+		if p.strict {
+			lexer_fail(p, "Strict mode code may not include a with statement")
+		}
+		node := node_new(p, .With)
+		next(p)
+		node.a = parens_parse(p)
+		p.withs += 1
+		if p.withs > WITHS_MOST {
+			lexer_fail(p, "Too many 'with' in each other")
+		}
+		node.d = body_statement_parse(p)
+		p.withs -= 1
+		return node
 	case .Import, .Export:
 		lexer_fail(p, "Modules are not supported")
 	case .Name, .Await, .Yield:

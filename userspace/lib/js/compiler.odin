@@ -73,6 +73,9 @@ Op :: enum u8 {
 	Template, // how many: strings and values -> string
 	Regexp, // index of the pattern, and two words: of the flags, and of the last object that it made
 	Check_Object, // for a pattern: nothing has no properties
+	To_Object,
+	With_Find, // name: object -> the object if a `with` for it has that name, or undefined
+	With_Check, // name, how many are above the object: asks it for the name again. Strict code throws if it has lost that
 	Jump, Loop, // target
 	Jump_If_False, Jump_If_True, Loop_If_True, // these take the value away
 	Jump_If_False_Keep, Jump_If_True_Keep, Jump_If_Value_Keep, Jump_If_Defined_Keep, // these only if they do not jump
@@ -124,7 +127,7 @@ EFFECT := [Op]i8 {
 	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
 	.New_Target = 1, .Callee = 1, .Return = -1,
 	.Negate ..= .Typeof = 0, .Increment_Local = 0, .Decrement_Local = 0,
-	.Template = 100, .Regexp = 1, .Check_Object = 0,
+	.Template = 100, .Regexp = 1, .Check_Object = 0, .To_Object = 0, .With_Find = 0, .With_Check = 0,
 	.Jump = 0, .Loop = 0, .Jump_If_False = -1, .Jump_If_True = -1, .Loop_If_True = -1,
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
@@ -163,9 +166,18 @@ Local :: struct {
 	slot:      i32, // -1 is `this`
 	kind:      Local_Kind,
 	ready:     bool, // whatever comes from here on runs after its declaration
-	in_switch: bool, // which can jump over a declaration
-	in_block:  bool, // a function of a block
+	is_in:     Local_In,
+	withs:     u8, // so many `with` are around its declaration
 }
+
+@(private)
+Local_In :: enum u8 {
+	None,
+	Switch, // which can jump over a declaration
+	Block, // a function of one
+}
+
+#assert(size_of(Local) == 16) // Each function that waits to be compiled has some.
 
 @(private="file")
 Control_Kind :: enum u8 {
@@ -255,6 +267,7 @@ Compiler :: struct {
 	needed: Buffer(Local), // by the function that is scanned, from those around it
 	source: ^Source,
 	from:   u32, // where in it is what is compiled
+	withs:  int, // so many `with` are around that, also in the functions outside
 }
 
 @(private="file")
@@ -548,7 +561,7 @@ declare :: proc "contextless" (u: ^Unit, s: Scope, name: Value, kind: Local_Kind
 		}
 		fail(u, "Identifier has already been declared: '", name)
 	}
-	add(u, &u.c.locals, Local{name = name, slot = i32(slot_new(u)), kind = kind, ready = kind == .Var})
+	add(u, &u.c.locals, Local{name = name, slot = i32(slot_new(u)), kind = kind, ready = kind == .Var, withs = u8(u.c.withs)})
 	if u.c.p.failed {
 		@(static) nobody: Local
 		return &nobody
@@ -569,7 +582,7 @@ declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Lo
 			line_set(u, target.from)
 			emit_name(u, .Define_Constant if kind == .Const else .Define_Lexical, target.value)
 		} else {
-			declare(u, s, target.value, kind).in_switch = in_switch
+			declare(u, s, target.value, kind).is_in = .Switch if in_switch else .None
 		}
 	case .Default, .Rest: declare_names(u, s, target.a, kind, in_switch)
 	case .Property: declare_names(u, s, target.b, kind, in_switch)
@@ -601,7 +614,7 @@ declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_s
 	}
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Function && .Statement in n.flags && !u.is_global {
-			declare(u, s, n.value, .Var).in_block = .Hoisted in n.flags
+			declare(u, s, n.value, .Var).is_in = .Block if .Hoisted in n.flags else .None
 		}
 	}
 	for n := statements; n != nil; n = n.next {
@@ -629,12 +642,13 @@ Place :: struct {
 	index:   int,
 	checked: bool, // it may be before its declaration
 	kind:    Local_Kind,
+	withs:   int, // as in Local
 }
 
 @(private="file")
 resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 	if l := local_find(u, name, u.locals, u.c.locals.count); l != nil {
-		return {.Local, int(l.slot), !l.ready || l.in_switch, l.kind}
+		return {.Local, int(l.slot), !l.ready || l.is_in == .Switch, l.kind, int(l.withs)}
 	}
 	index, l := capture(u, name, u.locals)
 	if l == nil {
@@ -643,7 +657,7 @@ resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 		}
 		return
 	}
-	return {.Cell, index, !l.ready || l.in_switch, l.kind}
+	return {.Cell, index, !l.ready || l.is_in == .Switch, l.kind, int(l.withs)}
 }
 
 // A variable of a function around this one, whose locals end where those of this one begin
@@ -699,6 +713,89 @@ load :: proc "contextless" (u: ^Unit, name: Value, maybe := false, from: u32 = 0
 	case .Cell:
 		emit_checked(u, .Get_Cell, .Get_Cell_Checked, place, name)
 	}
+}
+
+/*
+Inside of a `with`, a name can be a property of its object, which is only known when it is used. So what reads or writes one
+first looks into the objects of all `with` between here and the declaration, and has one of those or undefined on the stack,
+which is an object of the kind that Get_Property and the like take, or says that the name is what it would be without them.
+The objects are in hidden variables, which functions take with them as any other. Their name is a number, from 1 on.
+https://262.ecma-international.org/11.0/#sec-object-environment-records
+*/
+@(private="file")
+is_in_with :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	return u.c.withs > 0 && resolve(u, name).withs < u.c.withs
+}
+
+@(private="file")
+with_declare :: proc "contextless" (u: ^Unit, s: Scope) -> (slot: int) {
+	u.c.withs += 1
+	l := declare(u, s, int_value(i32(u.c.withs)), .Const)
+	l.ready = true
+	return int(l.slot)
+}
+
+// -> object or undefined. Only if `is_in_with`
+@(private="file")
+with_find :: proc "contextless" (u: ^Unit, name: Value) {
+	end := -1
+	last := resolve(u, name).withs
+	for at := u.c.withs; at > last; at -= 1 {
+		load(u, int_value(i32(at)))
+		emit_name(u, .With_Find, name)
+		if at > last + 1 {
+			jump(u, .Jump_If_Defined_Keep, &end)
+		}
+	}
+	land(u, end)
+}
+
+// What is between finding a name and using it can take it away.
+// https://262.ecma-international.org/11.0/#sec-object-environment-records-getbindingvalue-n-s
+@(private="file")
+with_check :: proc "contextless" (u: ^Unit, name: Value, above: int) {
+	emit_name(u, .With_Check, name)
+	word(u, above)
+}
+
+// Reads a name of the script. `load` is for those that no `with` can have.
+@(private="file")
+name_load :: proc "contextless" (u: ^Unit, name: Value, maybe := false, from: u32 = 0) {
+	if !is_in_with(u, name) {
+		load(u, name, maybe, from)
+		return
+	}
+	with_find(u, name)
+	name_get(u, name, maybe, from)
+}
+
+// object or undefined -> value
+@(private="file")
+name_get :: proc "contextless" (u: ^Unit, name: Value, maybe := false, from: u32 = 0) {
+	found, done := -1, -1
+	jump(u, .Jump_If_Defined_Keep, &found)
+	load(u, name, maybe, from)
+	jump(u, .Jump, &done)
+	land(u, found)
+	with_check(u, name, 0)
+	emit_name(u, .Get_Property, name)
+	land(u, done)
+}
+
+// object or undefined, value -> value
+@(private="file")
+name_put :: proc "contextless" (u: ^Unit, name: Value) {
+	found, done := -1, -1
+	jump(u, .Jump_If_Value, &found)
+	word(u, 1)
+	store(u, name, false, false)
+	emit_effect(u, .Nip, 1, -1)
+	jump(u, .Jump, &done)
+	land(u, found)
+	grow(u, 1)
+	with_check(u, name, 1)
+	emit_name(u, .Set_Property, name)
+	land(u, done)
 }
 
 @(private="file")
@@ -836,7 +933,7 @@ lazy_names :: proc "contextless" (lazy: ^Lazy) -> []Local {
 @(private)
 function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 	c := p.compiler
-	c.locals.count, c.needed.count = 0, 0
+	c.locals.count, c.needed.count, c.withs = 0, 0, p.withs
 	code: Code
 	u := Unit{c = c, node = node, scans = true}
 	unit_run(&u, &code)
@@ -849,7 +946,7 @@ function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 		return nil
 	}
 	lazy := (^Lazy)(bytes)
-	lazy.count, lazy.arity = u32(c.needed.count), code.arity
+	lazy.count, lazy.arity, lazy.withs = u32(c.needed.count), code.arity, u8(p.withs)
 	copy(lazy_names(lazy), c.needed.items[:c.needed.count])
 	return lazy
 }
@@ -901,7 +998,7 @@ around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
 			}
 			continue
 		}
-		names[count] = {name = l.name, slot = i32(place.index), kind = place.kind, ready = !place.checked}
+		names[count] = {name = l.name, slot = i32(place.index), kind = place.kind, ready = !place.checked, withs = u8(place.withs)}
 		count += 1
 	}
 	node.lazy.count = count
@@ -950,7 +1047,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 	p := Parser{vm = vm, source = source_text(code.source)[:code.to]}
 	c := Compiler{vm = vm, p = &p, source = code.source}
 	p.compiler = &c
-	p.at, p.begun, p.strict, p.in_method = int(lazy.at), true, .Strict in code.traits, true
+	p.at, p.begun, p.withs, p.strict, p.in_method = int(lazy.at), true, int(lazy.withs), .Strict in code.traits, true
 	outside := Node{kind = .Function}
 	p.function = &outside
 	next(&p)
@@ -970,6 +1067,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 			lexer_fail(&p, "Internal error: a function is another one now")
 		} else {
 			node.traits += code.traits - {.Lazy}
+			c.withs = int(lazy.withs)
 			u := Unit{c = &c, node = node, around = lazy_names(lazy)}
 			unit_run(&u, &made)
 		}
@@ -989,6 +1087,10 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 
 @(private="file")
 program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
+	for _ in 0 ..< u.c.p.withs { // objects that the host gives as arguments
+		with_declare(u, scope_begin(u))
+		code.params += 1
+	}
 	u.result = slot_new(u)
 	scope := scope_begin(u)
 	u.is_eval = u.c.p.goal == .Eval
@@ -1038,7 +1140,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		code.rest_slot = u32(slot_new(u))
 	}
 	if node.value != UNDEFINED && .Statement not_in node.flags && node.traits & {.Arrow, .Method, .Class} == {} {
-		add(u, &u.c.locals, Local{name = node.value, slot = i32(slot_new(u)), kind = .Function_Name, ready = true})
+		add(u, &u.c.locals, Local{name = node.value, slot = i32(slot_new(u)), kind = .Function_Name, ready = true, withs = u8(u.c.withs)})
 		emit(u, .Callee)
 		emit(u, .Put_Local, u.slot - 1)
 	}
@@ -1052,7 +1154,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	is_scoped := scoped < code.params + u32(.Has_Rest in code.traits)
 	if .Has_Arguments in code.traits && !param_named(u, names[.Arguments]) && (is_scoped || is_free(u, names[.Arguments])) {
 		code.arguments_slot = u32(slot_new(u))
-		add(u, &u.c.locals, Local{name = names[.Arguments], slot = i32(code.arguments_slot), ready = true})
+		add(u, &u.c.locals, Local{name = names[.Arguments], slot = i32(code.arguments_slot), ready = true, withs = u8(u.c.withs)})
 	} else {
 		code.traits -= {.Has_Arguments}
 	}
@@ -1061,7 +1163,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	for param := node.a; param != nil; param = param.next {
 		target := param_target(param)
 		if target.kind == .Name && index < scoped {
-			add(u, &u.c.locals, Local{name = target.value, slot = i32(index), ready = true})
+			add(u, &u.c.locals, Local{name = target.value, slot = i32(index), ready = true, withs = u8(u.c.withs)})
 		} else if index >= scoped {
 			before := u.c.locals.count
 			declare_names(u, body, target, .Var, false)
@@ -1222,7 +1324,7 @@ hoisted_emit :: proc "contextless" (u: ^Unit, name: Value) {
 	}
 	for i := u.c.locals.count - 1; i >= u.locals; i -= 1 {
 		l := u.c.locals.items[i]
-		if l.name != name || l.in_block {
+		if l.name != name || l.is_in == .Block {
 			continue
 		}
 		if l.kind == .Var {
@@ -1299,6 +1401,12 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 					continue
 				}
 				emit(u, .Undefined)
+			} else if n.token == .Var && d.a.kind == .Name && is_in_with(u, d.a.value) {
+				with_find(u, d.a.value)
+				expression(u, d.b, d.a.value)
+				name_put(u, d.a.value)
+				emit(u, .Pop)
+				continue
 			} else {
 				expression(u, d.b, d.a.value if d.a.kind == .Name else UNDEFINED)
 			}
@@ -1325,6 +1433,19 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		for_emit(u, n)
 	case .For_In, .For_Of:
 		for_each_emit(u, n)
+	case .With: // https://262.ecma-international.org/11.0/#sec-with-statement
+		expression(u, n.a)
+		line_set(u, n.from)
+		emit(u, .To_Object)
+		if .Program in u.node.traits { // It gives undefined if what is in it gives nothing.
+			emit(u, .Undefined)
+			emit(u, .Put_Local, u.result)
+		}
+		scope := scope_begin(u)
+		emit(u, .Put_Local, with_declare(u, scope))
+		statement(u, n.d)
+		u.c.withs -= 1
+		scope_end(u, scope)
 	case .While, .Do:
 		c: Control
 		control_begin(u, &c, .Loop)
@@ -1741,6 +1862,13 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	}
 	#partial switch target.kind {
 	case .Name:
+		if !begins && is_in_with(u, target.value) {
+			with_find(u, target.value)
+			emit(u, .Roll, 1)
+			name_put(u, target.value)
+			emit(u, .Pop)
+			return
+		}
 		store(u, target.value, begins, true)
 	case .Default:
 		default_emit(u, target)
@@ -1776,11 +1904,11 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 				emit(u, .Iter_Step, slot)
 				emit(u, .Pop)
 			case .Rest:
-				below := member_begin(u, item.a)
+				below := member_begin(u, item.a, begins)
 				emit(u, .Iter_Rest, slot)
 				part_store(u, item.a, begins, below)
 			case:
-				below := member_begin(u, item)
+				below := member_begin(u, item, begins)
 				emit(u, .Iter_Step, slot)
 				part_store(u, item, begins, below)
 			}
@@ -1802,12 +1930,17 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	}
 }
 
-// What says where a part of a pattern goes, if that is a member. It is found before the value is, and stays below that.
+// What says where a part of a pattern goes, if that is a member or can be one. It is found before the value is, and stays below that.
 // https://262.ecma-international.org/11.0/#sec-runtime-semantics-keyeddestructuringassignmentevaluation, step 1
 @(private="file")
-member_begin :: proc "contextless" (u: ^Unit, part: ^Node) -> (below: int) {
+member_begin :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool) -> (below: int) {
 	target := part.a if part.kind == .Default else part
 	#partial switch target.kind {
+	case .Name:
+		if !begins && is_in_with(u, target.value) {
+			with_find(u, target.value)
+			return 1
+		}
 	case .Member:
 		expression(u, target.a)
 		return 1
@@ -1847,7 +1980,7 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	first := u.slot
 	for item := target.a; item != nil; item = item.next {
 		if item.kind == .Rest {
-			below := member_begin(u, item.a)
+			below := member_begin(u, item.a, begins)
 			emit(u, .Pick, below)
 			at := first
 			count := 0
@@ -1873,14 +2006,14 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 			if has_rest {
 				emit(u, .Set_Local, slot_new(u))
 			}
-			below := member_begin(u, item.b)
+			below := member_begin(u, item.b, begins)
 			emit(u, .Pick, below + 1)
 			emit(u, .Pick, below + 1)
 			emit(u, .Get_Index)
 			part_store(u, item.b, begins, below)
 			emit(u, .Pop)
 		} else {
-			below := member_begin(u, item.b)
+			below := member_begin(u, item.b, begins)
 			emit(u, .Pick, below)
 			key_get(u, item.a)
 			part_store(u, item.b, begins, below)
@@ -1918,12 +2051,12 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 	case .Number, .String: emit_value(u, n.value)
 	case .Name:
 		if n.value == u.c.vm.names[.Undefined] {
-			if resolve(u, n.value).found == .Global {
+			if resolve(u, n.value).found == .Global && u.c.withs == 0 {
 				emit(u, .Undefined)
 				return
 			}
 		}
-		load(u, n.value, from = n.from)
+		name_load(u, n.value, from = n.from)
 	case .This:  load(u, u.c.vm.names[.This])
 	case .Null:  emit(u, .Null)
 	case .True:  emit(u, .True)
@@ -2118,7 +2251,7 @@ word_land :: proc "contextless" (u: ^Unit, at: int) {
 @(private="file")
 discard :: proc "contextless" (u: ^Unit, n: ^Node) {
 	if n.kind == .Update && n.a.kind == .Name {
-		if place := resolve(u, n.a.value); place.found == .Local && !place.checked && (place.kind == .Var || place.kind == .Let) {
+		if place := resolve(u, n.a.value); place.found == .Local && place.withs == u.c.withs && !place.checked && (place.kind == .Var || place.kind == .Let) {
 			u.written |= place.index < u.params
 			emit(u, .Increment_Local if n.token == .Plus_Plus else .Decrement_Local, place.index)
 			return
@@ -2211,6 +2344,20 @@ base_emit :: proc "contextless" (u: ^Unit, n: ^Node) -> bool {
 	}
 	if n.kind == .Optional_Chain && (n.a.kind == .Member || n.a.kind == .Index) { // (a?.b)() has the a too
 		optional_emit(u, n.a, true)
+		return true
+	}
+	if n.kind == .Name && is_in_with(u, n.value) { // Then the object is `this`.
+		with_find(u, n.value)
+		found, done := -1, -1
+		jump(u, .Jump_If_Defined_Keep, &found)
+		load(u, n.value, from = n.from)
+		emit(u, .Undefined)
+		jump(u, .Jump, &done)
+		grow(u, -1)
+		land(u, found)
+		with_check(u, n.value, 0)
+		emit_name(u, .Get_Method, n.value)
+		land(u, done)
 		return true
 	}
 	expression(u, n)
@@ -2549,7 +2696,7 @@ unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	#partial switch n.token {
 	case .Typeof:
 		if n.a.kind == .Name {
-			load(u, n.a.value, true)
+			name_load(u, n.a.value, true)
 		} else {
 			expression(u, n.a)
 		}
@@ -2579,8 +2726,19 @@ unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			delete_emit(u, target)
 			return
 		}
-		if target.kind == .Name { // only a property of the global object can go
+		if target.kind == .Name { // only a property of the global object can go, or one of a `with`
+			if !is_in_with(u, target.value) {
+				emit(u, .False)
+				return
+			}
+			with_find(u, target.value)
+			found, done := -1, -1
+			jump(u, .Jump_If_Defined_Keep, &found)
 			emit(u, .False)
+			jump(u, .Jump, &done)
+			land(u, found)
+			emit_name(u, .Delete_Property, target.value)
+			land(u, done)
 			return
 		}
 		expression(u, target)
@@ -2620,6 +2778,12 @@ delete_emit :: proc "contextless" (u: ^Unit, target: ^Node) {
 place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
 	#partial switch n.kind {
 	case .Name:
+		if is_in_with(u, n.value) {
+			with_find(u, n.value)
+			emit(u, .Dup)
+			name_get(u, n.value, from = n.from)
+			return 1
+		}
 		load(u, n.value)
 		return 0
 	case .Member:
@@ -2650,7 +2814,12 @@ place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
 @(private="file")
 place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
 	#partial switch n.kind {
-	case .Name:   store(u, n.value, false, false)
+	case .Name:
+		if is_in_with(u, n.value) {
+			name_put(u, n.value)
+		} else {
+			store(u, n.value, false, false)
+		}
 	case .Member: emit_name(u, .Set_Property, n.value)
 	case .Index:  emit_index(u, n, .Set_Index)
 	case .Super_Member, .Super_Index: emit(u, .Set_Super)
@@ -2683,10 +2852,14 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 	case n.token == .Assign:
 		#partial switch target.kind {
 		case .Name:
+			if !is_in_with(u, name) {
+				expression(u, n.b, name)
+				line_set(u, n.from)
+				store(u, name, false, pops)
+				return
+			}
+			with_find(u, name)
 			expression(u, n.b, name)
-			line_set(u, n.from)
-			store(u, name, false, pops)
-			return
 		case .Member:
 			expression(u, target.a)
 			expression(u, n.b)
@@ -2747,7 +2920,7 @@ compile :: proc "contextless" (vm: ^VM, p: ^Parser, source: ^Source) -> ^Code {
 	program := parse_program(p)
 	code: ^Code
 	if !p.failed {
-		c.locals.count = 0
+		c.locals.count, c.withs = 0, 0
 		code = function_compile(&c, nil, program, vm.names[.Empty])
 	}
 	raw_free(vm, c.locals.items)
