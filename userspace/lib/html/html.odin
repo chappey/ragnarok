@@ -7,7 +7,7 @@ https://html.spec.whatwg.org/multipage/parsing.html
 https://html.spec.whatwg.org/multipage/named-characters.html
 
 This is the whole algorithm for a page, with or without scripts, and for a part of one. Left out: `document.write`,
-shadow trees, and the encodings for Chinese, Japanese and Korean.
+and the encodings for Chinese, Japanese and Korean.
 */
 package html
 
@@ -37,9 +37,12 @@ Node :: struct {
 	space:       Space,   // it is part of a drawing or a formula
 	shares:      bool, // another node may have the same attributes, so none of them is changed in its place
 	parent, first, last, before, next: Id,
+	shadow:      Id, // the root of its shadow tree, or 0. See shadow.odin
+	slot:        Id, // which shows it in the shadow tree of its parent, or 0
 	using _: struct #raw_union {
 		text:    Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
-		content: Id, // of a <template>: the Fragment with what is in it, which has the <template> here
+		content: Id, // of a <template>: the Fragment with what is in it, which has the <template> here. Of a shadow root its host,
+		             // and of a <slot> the first that it shows, or 0
 	},
 	attrs:       u32, // the first of them. For a Doctype and an Instruction it is what `pair_of` gives
 	attr_count:  u16,
@@ -72,6 +75,8 @@ Document :: struct {
 	serial:     u16, // of a node in a place that was not used before
 	free, dead: Id, // of the lists of what can be used again, now and later
 	packed_used, packed_attrs: int, // how much there was after the last `compact`
+	has_shadows: bool, // some element has or had a shadow tree
+	work:       int, // grows with what was looked at for slots, so that a caller can say what something cost
 }
 
 ROOT :: Id(1) // the Document itself

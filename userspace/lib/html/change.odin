@@ -131,7 +131,7 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 	one :: proc "contextless" (d: ^Document, id: Id) -> Id {
 		n := &d.nodes[id]
 		n.shares ||= n.attr_count > 0
-		return node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = {} if inside(d, id) != id || n.kind == .Fragment else n.text,
+		return node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = n.text if has_text(n) else {},
 			attrs = n.attrs, attr_count = n.attr_count, shares = n.shares})
 	}
 	made := one(d, id)
@@ -172,7 +172,7 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 	}
 }
 
-// Where a node is in, and for one right in a <template> that is the <template>.
+// Where a node is in, and for one right in a <template> that is the <template>. In a shadow tree it is the host.
 around :: proc "contextless" (d: ^Document, id: Id) -> Id {
 	up := d.nodes[id].parent
 	return d.nodes[up].content if up != 0 && d.nodes[up].kind == .Fragment && d.nodes[up].content != 0 else up
@@ -184,7 +184,7 @@ around_in :: proc "contextless" (d: ^Document, id, top: Id) -> Id {
 	return top if d.nodes[id].parent == top else around(d, id)
 }
 
-// Whether a node is `top` or somewhere in it, also in a <template> there: then `top` cannot go into that node.
+// Whether a node is `top` or somewhere in it, also in a <template> or a shadow tree there: then `top` cannot go into that node.
 is_within :: proc "contextless" (d: ^Document, id, top: Id) -> bool {
 	for at := id; at != 0; {
 		if at == top {
@@ -201,6 +201,9 @@ unlink :: proc "contextless" (d: ^Document, id: Id) {
 	n := &d.nodes[id]
 	if n.parent == 0 {
 		return
+	}
+	if n.slot != 0 {
+		slot_leave(d, id)
 	}
 	if n.before != 0 {
 		d.nodes[n.before].next = n.next
@@ -232,6 +235,9 @@ link :: proc "contextless" (d: ^Document, id, parent, next: Id) {
 	} else {
 		d.nodes[parent].last = id
 	}
+	if d.nodes[parent].shadow != 0 {
+		slot_join(d, id, parent)
+	}
 }
 
 // Finds the elements anew that all pages have, after a change to the Document or its <html>. Returns how many it looked at.
@@ -262,7 +268,7 @@ tree_free :: proc "contextless" (d: ^Document, top: Id) {
 			at = first
 			continue
 		}
-		if holder := inside(d, at); holder != at { // of a <template>, which can have both
+		if holder := inner(d, at); holder != at { // of a <template> or a host, which can have both
 			if first := d.nodes[holder].first; first != 0 {
 				at = first
 				continue
@@ -284,6 +290,9 @@ place_free :: proc "contextless" (d: ^Document, id: Id) {
 		}
 	}
 	n := &d.nodes[id]
+	if is_slot(n) {
+		slot_empty(d, id)
+	}
 	n^ = {kind = .Free, serial = n.serial + 1}
 	if n.serial != 0 { // or one from the start could be taken for it, so the place stays empty
 		n.next, d.dead = d.dead, id
@@ -457,6 +466,7 @@ compact :: proc "contextless" (d: ^Document, memory: []u8, p: ^Parser = nil) {
 	d.packed_used, d.packed_attrs = d.used, d.attr_count
 }
 
+// Or a name
 @(private="file")
 has_text :: proc "contextless" (n: ^Node) -> bool {
 	return n.kind == .Text || n.kind == .Comment || n.kind == .Doctype || n.kind == .Element && n.tag == .Unknown

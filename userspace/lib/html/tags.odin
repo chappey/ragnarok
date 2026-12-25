@@ -12,7 +12,7 @@ Tag :: enum u8 {
 	Img, Input, Ins, Kbd, Keygen, Label, Legend, Li, Link, Listing, Main, Map, Mark, Marquee, Math, Menu, Meta,
 	Meter, Mglyph, Mi, Mn, Mo, Ms, Mtext, Nav, Nobr, Noembed, Noframes, Noscript, Object, Ol, Optgroup, Option,
 	Output, P, Param, Picture, Plaintext, Pre, Progress, Q, Rb, Rp, Rt, Rtc, Ruby, S, Samp, Script, Search, Section,
-	Select, Small, Source, Span, Strike, Strong, Style, Sub, Summary, Sup, Svg, Table, Tbody, Td, Template,
+	Select, Slot, Small, Source, Span, Strike, Strong, Style, Sub, Summary, Sup, Svg, Table, Tbody, Td, Template,
 	Textarea, Tfoot, Th, Thead, Time, Title, Tr, Track, Tt, U, Ul, Var, Video, Wbr, Xmp,
 }
 
@@ -136,6 +136,7 @@ tag_names := [Tag]string {
 	.Search = "search",
 	.Section = "section",
 	.Select = "select",
+	.Slot = "slot",
 	.Small = "small",
 	.Source = "source",
 	.Span = "span",

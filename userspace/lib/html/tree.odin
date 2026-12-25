@@ -50,6 +50,7 @@ Parser :: struct {
 	host:          Id, // the element that a part of a page is for, or 0
 	script:        Id, // the one that waits to be run, or 0
 	scripts:       bool, // they are run: #scripting-flag
+	shadows:       bool, // a <template> can be a shadow tree: #allow-declarative-shadow-roots
 	framed:        bool, // #frameset-ok-flag, the other way around
 	foster:        bool, // #foster-parent
 	line_skip:     bool, // an end of line at the start of a <pre> does not count
@@ -64,8 +65,9 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, said := chars
 	d.quirks, d.cut = false, false
 	d.html, d.head, d.body = 0, 0, 0
 	d.free, d.dead, d.serial = 0, 0, 0
+	d.has_shadows, d.work = false, 0
 	p^ = {}
-	p.d = d
+	p.d, p.shadows = d, true
 	input_take(d, data, said)
 	p.end = d.used
 	d.packed_used, d.packed_attrs = d.used, 0
@@ -969,7 +971,9 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 			raw_begin(p, .Script)
 			return false
 		case .Template:
-			insert(p)
+			if !shadow_begin(p) {
+				insert(p)
+			}
 			marker_add(p)
 			p.framed = true
 			p.mode = .In_Template
@@ -987,6 +991,12 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 		case .Template:
 			if is_open(p, .Template) {
 				implied_end(p, all = true)
+				for i := p.open_count - 1; i >= 0; i -= 1 {
+					if tag_at(p, i) == .Template {
+						shadow_end(p, p.open[i])
+						break
+					}
+				}
 				pop_until(p, .Template)
 				marker_clear(p)
 				p.template_count = max(p.template_count - 1, 0)
@@ -998,6 +1008,49 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 	}
 	pop(p)
 	return go(p, .After_Head)
+}
+
+/*
+A <template> that says that what is in it is the shadow tree of the element around, and stands nowhere itself. `innerHTML`
+does not do that. False if it is one like any other.
+https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inhead:attr-template-shadowrootmode
+*/
+@(private)
+shadow_begin :: proc "contextless" (p: ^Parser) -> bool {
+	d, t := p.d, &p.token
+	flags := Shadow_Flags{.Declared}
+	is_declared := false
+	for a in d.attrs[t.attrs:][:t.attr_count] {
+		switch text_of(d, a.name) {
+		case "shadowrootmode":
+			value := text_of(d, a.value)
+			is_closed := same(value, "closed")
+			is_declared = is_closed || same(value, "open")
+			flags += {.Closed} if is_closed else {}
+		case "shadowrootdelegatesfocus": flags += {.Delegates}
+		case "shadowrootclonable":       flags += {.Clonable}
+		case "shadowrootserializable":   flags += {.Serializable}
+		}
+	}
+	host := current(p)
+	if !is_declared || !p.shadows || d.nodes[host].shadow != 0 || !can_host(d, host) {
+		return false
+	}
+	id := node_new(d, {kind = .Element, tag = .Template, attrs = t.attrs, attr_count = t.attr_count})
+	if id == 0 {
+		p.over = true
+		return true
+	}
+	shadow_set(d, host, d.nodes[id].content, flags)
+	push(p, id)
+	return true
+}
+
+@(private)
+shadow_end :: proc "contextless" (p: ^Parser, id: Id) {
+	if host := host_of(p.d, inside(p.d, id)); host != 0 {
+		slots_assign(p.d, host)
+	}
 }
 
 @(private)

@@ -51,16 +51,16 @@ control_of :: proc "contextless" (d: ^Document, id: Id) -> Control {
 // The form that a control belongs to, or 0. https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-owner
 // A form in a table can be closed before its controls come, and then it is the last one before them.
 form_of :: proc "contextless" (d: ^Document, id: Id) -> Id {
-	if name, ok := attr(d, id, "form"); ok {
-		return named(d, name)
+	if name, ok := attr(d, id, "form"); ok && root_of(d, id, whole = true) == ROOT { // out of the page it does not count
+		return named(d, name, id)
 	}
 	for up := d.nodes[id].parent; up != 0; up = d.nodes[up].parent {
 		if d.nodes[up].tag == .Form {
 			return up
 		}
 	}
-	form := Id(0)
-	for at := ROOT; at != 0 && at != id; at = following(d, at) {
+	form, top := Id(0), root_of(d, id)
+	for at := top; at != 0 && at != id; at = following(d, at, top) {
 		if d.nodes[at].tag == .Form {
 			form = at if d.nodes[at].first == 0 else 0
 		}
@@ -68,12 +68,13 @@ form_of :: proc "contextless" (d: ^Document, id: Id) -> Id {
 	return form
 }
 
-// The first element with an id, or 0.
-named :: proc "contextless" (d: ^Document, name: string) -> Id {
+// The first element with an id, or 0. Only the tree that `near` is in has it: another one can have the same names.
+named :: proc "contextless" (d: ^Document, name: string, near := ROOT) -> Id {
 	if name == "" {
 		return 0
 	}
-	for at := ROOT; at != 0; at = following(d, at) {
+	top := root_of(d, near)
+	for at := top; at != 0; at = following(d, at, top) {
 		if d.nodes[at].kind == .Element {
 			if value, _ := attr(d, at, "id"); value == name {
 				return at
@@ -93,8 +94,8 @@ radio_on :: proc "contextless" (d: ^Document, id: Id, values: Value, user_ptr: r
 	if name == "" {
 		return 0
 	}
-	form := form_of(d, id)
-	for at := ROOT; at != 0; at = following(d, at) {
+	form, top := form_of(d, id), root_of(d, id)
+	for at := top; at != 0; at = following(d, at, top) {
 		if at == id || d.nodes[at].tag != .Input || control_of(d, at) != .Radio {
 			continue
 		}
@@ -123,7 +124,8 @@ File :: #type proc "contextless" (user_ptr: rawptr, id: Id, into: []u8) -> (name
 form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8, boundary := "", file: File = nil) -> (count: int, ok: bool) {
 	w := Encoder{into = into, ok = true, boundary = boundary}
 	own, _ := attr(d, form, "id")
-	for id := following(d, ROOT); id != 0; id = following(d, id) {
+	top := root_of(d, form)
+	for id := following(d, top, top); id != 0; id = following(d, id, top) {
 		kind := control_of(d, id)
 		if name, has := attr(d, id, "form"); has && name != own { // most are told apart without a look through the page
 			continue

@@ -8,9 +8,10 @@ import "lib:charset"
 /*
 Reads a text as if it stood in `context`, which is an element, and gives a Fragment that is nowhere yet; or 0 if there is no
 room for all of it. Nothing in it is found from the page. `p` is not the parser of a page that was not read to its end.
+With `shadows` it can bring shadow trees with it.
 https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments
 */
-fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string) -> Id {
+fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string, shadows := false) -> Id {
 	Kept :: struct {
 		html, head, body: Id,
 		cut, quirks:      bool,
@@ -33,7 +34,7 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	names := p.names // which take longer to find than most of what scripts read here
 	p^ = {}
 	p.d, p.at, p.end, p.names = d, from, d.used, names
-	p.host = host
+	p.host, p.shadows = host, shadows
 	push(p, root)
 	n := &d.nodes[host]
 	if n.space == .None {
