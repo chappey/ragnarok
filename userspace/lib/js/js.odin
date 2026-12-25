@@ -132,6 +132,8 @@ VM :: struct {
 	clock:            Clock_Proc, // or nil: then it is always 1970
 	clock_user_ptr:   rawptr,
 	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
+	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
+	host_user_ptr:    rawptr, // for it
 
 	// Of what went wrong, until the next call
 	error:            Error,
@@ -263,7 +265,7 @@ array_keep :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 }
 
 // Ready for a call from the host. What went wrong before does not matter any more.
-@(private="file")
+@(private)
 enter :: proc "contextless" (vm: ^VM) {
 	if vm.depth == 0 {
 		here: u8 = ---
@@ -273,7 +275,7 @@ enter :: proc "contextless" (vm: ^VM) {
 }
 
 // Forgets what was noted since `temps`, but not the result.
-@(private="file")
+@(private)
 leave :: proc "contextless" (vm: ^VM, temps: int, result := UNDEFINED) -> (value: Value, error: Error) {
 	if vm.depth == 0 {
 		vm.job_count += 1
@@ -343,7 +345,9 @@ vm_call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (resul
 vm_drain_microtasks :: proc "contextless" (vm: ^VM) -> Error {
 	enter(vm)
 	temps := vm.temps_count
+	vm.depth += 1 // What it tells the host can call back.
 	jobs_run(vm)
+	vm.depth -= 1
 	_, error := leave(vm, temps)
 	return error
 }
@@ -359,7 +363,9 @@ vm_get_prop :: proc "contextless" (vm: ^VM, from: Value, name: string) -> (value
 	temps := vm.temps_count
 	keep(vm, from) // It may be the exception, which nothing else has any more.
 	if key, ok := key_of(vm, name); ok {
+		vm.depth += 1
 		value, _ = get(vm, from, key)
+		vm.depth -= 1
 	}
 	vm.temps_count = temps
 	return keep(vm, value), vm.error
@@ -372,7 +378,9 @@ vm_set_prop :: proc "contextless" (vm: ^VM, to: Value, name: string, value: Valu
 	keep(vm, to)
 	keep(vm, value)
 	if key, ok := key_of(vm, name); ok {
+		vm.depth += 1
 		set(vm, to, key, value)
+		vm.depth -= 1
 	}
 	return vm.error
 }

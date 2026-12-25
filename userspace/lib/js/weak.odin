@@ -167,8 +167,10 @@ registries_run :: proc "contextless" (vm: ^VM) -> bool {
 		r.cells[i] = r.cells[r.count]
 		vm.job_count += 1
 		if _, ok := call(vm, r.cleanup, UNDEFINED, held); !ok {
-			registry_queue(vm, r) // for what is left
-			return false
+			if !uncaught_tell(vm) {
+				registry_queue(vm, r) // for what is left
+				return false
+			}
 		}
 	}
 	return true

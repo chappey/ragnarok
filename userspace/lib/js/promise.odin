@@ -22,12 +22,13 @@ PROMISE_STATICS := [?]Method {
 }
 
 // Each job is four values in `vm.jobs`: which one it is, and what it needs.
-@(private="file")
+@(private)
 Job :: enum i32 {
 	Fulfilled, // a function or undefined, its argument, the promise of its result
 	Rejected, // the same
 	// https://262.ecma-international.org/11.0/#sec-newpromiseresolvethenablejob
 	Then, // a promise, an object, and the `then` of that, which decides about the promise
+	Call, // of vm_queue_microtask: a function, its arguments in an array or undefined
 }
 
 @(private="file")
@@ -54,7 +55,7 @@ as_promise :: proc "contextless" (v: Value) -> (p: ^Promise, ok: bool) {
 	return (^Promise)(as_object(v)), true
 }
 
-@(private="file")
+@(private)
 job_add :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 	values := [JOB_VALUES]Value{int_value(i32(job)), a, b, c}
 	return array_push_all(vm, vm.jobs, ..values[:])
@@ -550,6 +551,15 @@ rejections_clean :: proc "contextless" (vm: ^VM) {
 
 @(private="file")
 job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
+	if job == .Call {
+		args: []Value
+		if is_object(b) {
+			list := (^Array)(as_object(b))
+			args = list.items[:list.count]
+		}
+		_, called := call(vm, a, UNDEFINED, ..args)
+		return called || uncaught_tell(vm)
+	}
 	if job == .Then {
 		p, _ := as_promise(a)
 		resolve, reject := deciders_new(vm, p) or_return
