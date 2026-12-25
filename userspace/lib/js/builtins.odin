@@ -2,6 +2,7 @@
 package js
 
 import "lib:fmt"
+import "lib:math"
 
 // What a global object has, and the parts of the library that belong to no other file: Object, Function, Symbol,
 // Boolean, Error and console. ES2020, 18 and 19
@@ -163,6 +164,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	class_add(vm, "Object", object_make, 1, .Object, OBJECT_METHODS[:], OBJECT_STATICS[:]) or_return
 	getter_add(vm, vm.protos[.Object], "__proto__", proto_get, proto_set) or_return
 	class_add(vm, "Function", function_make, 1, .Function, FUNCTION_METHODS[:]) or_return
+	function_setup(vm) or_return
 	class_add(vm, "Boolean", boolean_make, 1, .Boolean, BOOLEAN_METHODS[:]) or_return
 	poison_setup(vm) or_return
 	errors_setup(vm) or_return
@@ -213,6 +215,10 @@ callable_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 
 @(private="file", rodata)
 OBJECT_METHODS := [?]Method {
+	{"__defineGetter__", object_define_getter, 2}, // these four: B.2.2
+	{"__defineSetter__", object_define_setter, 2},
+	{"__lookupGetter__", object_lookup_getter, 1},
+	{"__lookupSetter__", object_lookup_setter, 1},
 	{"hasOwnProperty", object_has_own_property, 1},
 	{"isPrototypeOf", object_is_prototype_of, 1},
 	{"propertyIsEnumerable", object_property_is_enumerable, 1},
@@ -235,7 +241,8 @@ OBJECT_STATICS := [?]Method {
 	{"getOwnPropertyNames", object_names, 1},
 	{"getOwnPropertySymbols", object_symbols, 1},
 	{"getPrototypeOf", object_proto_get, 1},
-	{"hasOwn", object_has_own, 2}, // of a later edition
+	{"groupBy", object_group_by, 2}, // 15th edition
+	{"hasOwn", object_has_own, 2}, // 13th
 	{"is", object_is, 2},
 	{"isExtensible", object_is_extensible, 1},
 	{"isFrozen", object_is_frozen, 1},
@@ -268,16 +275,20 @@ object_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 }
 
 @(private="file")
-own_check :: proc "contextless" (vm: ^VM, v, name: Value) -> (found: Found, has: bool, ok: bool) {
-	key := to_key(vm, name) or_return
+own_check :: proc "contextless" (vm: ^VM, v, name: Value, key_first := false) -> (found: Found, has: bool, ok: bool) {
+	name := name
+	if key_first {
+		name = to_key(vm, name) or_return
+	}
 	o := to_object(vm, v) or_return
+	key := to_key(vm, name) or_return
 	found, has = find_own(vm, o, key)
 	return found, has, vm.error == .None
 }
 
 @(private="file")
 object_has_own_property :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	_, has := own_check(vm, this, arg(args, 0)) or_return
+	_, has := own_check(vm, this, arg(args, 0), true) or_return
 	return bool_value(has), true
 }
 
@@ -289,8 +300,54 @@ object_has_own :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 @(private="file")
 object_property_is_enumerable :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	found, has := own_check(vm, this, arg(args, 0)) or_return
+	found, has := own_check(vm, this, arg(args, 0), true) or_return
 	return bool_value(has && .Enumerable in found.flags), true
+}
+
+// https://262.ecma-international.org/11.0/#sec-object.prototype.__defineGetter__
+// https://262.ecma-international.org/11.0/#sec-object.prototype.__defineSetter__
+@(private="file")
+half_define :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_getter: bool) -> (result: Value, ok: bool) {
+	o := to_object(vm, this) or_return
+	f := arg(args, 1)
+	callable_check(vm, f) or_return
+	key := to_key(vm, arg(args, 0)) or_return
+	return UNDEFINED, define_accessor(vm, o, key, f if is_getter else UNDEFINED, UNDEFINED if is_getter else f, HIDDEN + {.Enumerable})
+}
+
+@(private="file")
+object_define_getter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return half_define(vm, this, args, true)
+}
+
+@(private="file")
+object_define_setter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return half_define(vm, this, args, false)
+}
+
+// https://262.ecma-international.org/11.0/#sec-object.prototype.__lookupGetter__
+// https://262.ecma-international.org/11.0/#sec-object.prototype.__lookupSetter__
+@(private="file")
+half_find :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (accessor: Accessor, ok: bool) {
+	o := to_object(vm, this) or_return
+	key := to_key(vm, arg(args, 0)) or_return
+	found, _ := find_above(vm, o, key)
+	if .Accessor in found.flags {
+		accessor = (^Accessor)(as_pointer(found.value))^
+	}
+	return accessor, vm.error == .None
+}
+
+@(private="file")
+object_lookup_getter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	accessor := half_find(vm, this, args) or_return
+	return accessor.get, true
+}
+
+@(private="file")
+object_lookup_setter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	accessor := half_find(vm, this, args) or_return
+	return accessor.set, true
 }
 
 @(private="file")
@@ -369,6 +426,9 @@ proto_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 @(private="file")
 proto_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	to := arg(args, 0)
+	if is_nullish(this) {
+		return UNDEFINED, throw_type(vm, "Object.prototype.__proto__ called on null or undefined")
+	}
 	if !is_object(this) || !is_object(to) && to != NULL {
 		return UNDEFINED, true
 	}
@@ -459,7 +519,7 @@ own_values :: proc "contextless" (vm: ^VM, args: []Value, with_keys: bool) -> (r
 	for i in 0 ..< keys.count {
 		vm.temps_count = mark
 		key := keys.items[i]
-		if _, has := find_own(vm, o, key); !has { // a getter before took it away
+		if found, has := find_own(vm, o, key); !has || .Enumerable not_in found.flags { // a getter before changed it
 			(vm.error == .None) or_return
 			continue
 		}
@@ -492,6 +552,48 @@ object_from_entries :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 			return
 		}
 	}
+}
+
+/*
+Calls a function for each item of something, and gives each to `put` with the key that the function returned.
+https://262.ecma-international.org/15.0/#sec-groupby
+*/
+@(private)
+group :: proc "contextless" (vm: ^VM, args: []Value, into: ^Object, put: proc "contextless" (vm: ^VM, into: ^Object, key, v: Value) -> bool) -> bool {
+	from, f := arg(args, 0), arg(args, 1)
+	if is_nullish(from) {
+		return throw_type(vm, "%s is not iterable", "null" if from == NULL else "undefined")
+	}
+	callable_check(vm, f) or_return
+	iterator, next := iterator_open(vm, from) or_return
+	mark := vm.temps_count
+	for i := 0;; i += 1 {
+		vm.temps_count = mark
+		v, done := iterator_next(vm, iterator, next) or_return
+		if done {
+			return true
+		}
+		key, called := call(vm, f, UNDEFINED, v, count_value(i))
+		if !called || !put(vm, into, key, v) {
+			iterator_close(vm, iterator, true)
+			return false
+		}
+	}
+}
+
+// https://262.ecma-international.org/15.0/#sec-object.groupby
+@(private="file")
+object_group_by :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o := object_new(vm, Object, .Object, nil)
+	(o != nil) or_return
+	return object_value(o), group(vm, args, o, proc "contextless" (vm: ^VM, into: ^Object, key, v: Value) -> bool {
+		name := to_key(vm, key) or_return
+		if entry := table_find(&into.table, name); entry != nil {
+			return array_push(vm, (^Array)(as_object(entry.value)), v)
+		}
+		list := array_of(vm, v)
+		return list != nil && entry_add(vm, into, name, object_value(list), PLAIN) != nil
+	})
 }
 
 @(private="file")
@@ -781,6 +883,22 @@ FUNCTION_METHODS := [?]Method {
 	{"toString", function_to_string, 0},
 }
 
+@(private="file")
+function_setup :: proc "contextless" (vm: ^VM) -> bool {
+	proto := vm.protos[.Function]
+	is := native_new(vm, vm.names[.Has_Instance], function_has_instance, 1)
+	(is != nil) or_return
+	(entry_add(vm, proto, vm.names[.Has_Instance], object_value(is), {}) != nil) or_return
+	return true
+}
+
+// https://262.ecma-international.org/11.0/#sec-function.prototype-@@hasinstance
+@(private)
+function_has_instance :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	is := has_instance(vm, this, arg(args, 0)) or_return
+	return bool_value(is), true
+}
+
 // Its source is put together and compiled as any other script.
 // https://262.ecma-international.org/11.0/#sec-function-p1-p2-pn-body
 @(private)
@@ -857,6 +975,13 @@ length_of :: proc "contextless" (vm: ^VM, v: Value) -> (length: int, ok: bool) {
 function_bind :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	callable_check(vm, this) or_return
 	target := (^Function)(as_object(this))
+	length := f64(0)
+	if _, has := find_own(vm, target, vm.names[.Length]); has {
+		if v := get_name(vm, this, .Length) or_return; is_number(v) && as_number(v) == as_number(v) {
+			length = max(math.trunc(as_number(v)) - f64(max(len(args) - 1, 0)), 0)
+		}
+	}
+	(vm.error == .None) or_return
 	given := array_of(vm, arg(args, 0))
 	(given != nil) or_return
 	for a in args[min(len(args), 1):] {
@@ -869,10 +994,13 @@ function_bind :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		put_string(&b, as_string(name))
 	}
 	name = builder_done(&b) or_return
-	f := native_new(vm, name, bound_call, max(int(target.arity) - max(len(args) - 1, 0), 0))
+	f := native_new(vm, name, bound_call, int(min(length, f64(max(u16)))))
 	(f != nil) or_return
 	f.data = {this, object_value(given)}
 	f.is_maker = target.is_maker
+	if length > f64(max(u16)) { // where only a test gets to
+		return object_value(f), define(vm, f, vm.names[.Length], number_value(length), {.Configurable})
+	}
 	return object_value(f), true
 }
 
@@ -907,8 +1035,9 @@ function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	}
 	b := builder(vm)
 	put_text(&b, "function ")
-	if is_string(f.name) && f.native != bound_call {
-		put_string(&b, as_string(f.name))
+	if name := f.name; f.native != bound_call && (is_string(name) || is_symbol(name)) {
+		text := function_name(vm, f) or_return
+		put_string(&b, as_string(text))
 	}
 	put_text(&b, "() { [native code] }")
 	return builder_done(&b)
@@ -974,6 +1103,10 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.data[0] = object_value(registry)
 	getter_add(vm, vm.protos[.Symbol], "description", symbol_description) or_return
 	tag_add(vm, vm.protos[.Symbol], "Symbol") or_return
+	// https://262.ecma-international.org/11.0/#sec-symbol.prototype-@@toprimitive
+	itself := native_new(vm, vm.names[.To_Primitive], symbol_value_of, 1)
+	(itself != nil) or_return
+	(entry_add(vm, vm.protos[.Symbol], vm.names[.To_Primitive], object_value(itself), {.Configurable}) != nil) or_return
 	names := [?]struct {
 		text: string,
 		name: Name,

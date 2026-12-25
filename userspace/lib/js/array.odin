@@ -525,7 +525,7 @@ array_find_index :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	}
 }
 
-// From the end on: https://262.ecma-international.org/14.0/#sec-findfromlast
+// From the end on. The same with findLastIndex: https://262.ecma-international.org/14.0/#sec-array.prototype.findlast
 @(private="file")
 find_last :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (index: int, v: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return

@@ -172,10 +172,25 @@ js_array_changed_by_callbacks :: proc(t: ^testing.T) {
 	prints(t, "var a = [1, 2, 3, 4], b = {valueOf() { a.length = 1; return 0 }}; log(a.slice(b)); a = [1, 2, 3, 4]; log(a.splice(b, 3, 'x'), a); a = [1, 2, 3, 4]; log(a.copyWithin(b, 2), a.length); a = [1, 2, 3]; log(a.toSpliced(b, 1), a.fill(7, 0, 3))", "1,,,;1,, x,; 1;, 7;")
 	prints(t, "var a = [1, 2, 3, 4], C = function(n) { a.length = 0; return [] }; a.constructor = {[Symbol.species]: C}; log(a.slice(1).length, a.length); var i = [1, 2][Symbol.iterator](), o = {get length() { if (!o.x) { o.x = 1; j.next() } return 3 }, 0: 'a', 1: 'b'}, j = [].values.call(o); log(j.next().value, j.next().value)", "3 0;a b;")
 }
-// -- Numbers and JSON --
+// -- What else was missing in Object, Function, Symbol, Map and String --
+
+@(test)
+js_group_by :: proc(t: ^testing.T) {
+	prints(t, "var g = Object.groupBy([1, 2, 3, 4], (x, i) => x % 2 ? 'odd' : i); log(Object.keys(g), g.odd, Object.getPrototypeOf(g)); var m = Map.groupBy([1, -0, 0, 'a'], x => x == 0 ? x : 'other'); log([...m.keys()], m.get(0).length, m.get('other'), Object.is([...m.keys()][1], 0))", "1,3,odd 1,3 ;other,0 2 1,a true;")
+	prints(t, "var ends = 0, i = {[Symbol.iterator]() { return this }, next() { return {value: 1, done: false} }, return() { ends++; return {} }}; log(fails(() => Object.groupBy(i, () => { throw new RangeError() })), ends, fails(() => Object.groupBy(null, x => x)), fails(() => Object.groupBy([], 1)))", "RangeError 1 TypeError TypeError;")
+}
+
+@(test)
+js_objects_of_old_code :: proc(t: ^testing.T) {
+	prints(t, "var o = {}; o.__defineGetter__('x', () => 5); o.__defineSetter__('x', v => { o.y = v }); o.x = 7; var p = Object.create(o); log(o.x, o.y, p.__lookupGetter__('x')(), typeof p.__lookupSetter__('x'), p.__lookupGetter__('y'))", "5 7 5 function ;")
+	prints(t, "function f() {} log(f.caller, f.arguments, fails(() => (() => 1).caller), fails(() => { 'use strict'; return (function() { 'use strict' }).caller }), Object.getOwnPropertyNames(f).length > 2)", "  TypeError TypeError true;")
+	prints(t, "log(Function.prototype[Symbol.hasInstance].call(Array, []), [] instanceof Array.bind(), Symbol('a')[Symbol.toPrimitive]().description, 'a'.link('\"b'), 'x'.trimLeft.name, String.raw({raw: ['a', 'b', 'c']}, 1, 2, 3))", "true true a <a href=\"&quot;b\">a</a> trimStart a1b2c;")
+	prints(t, "log('a\\ud800b'.isWellFormed(), 'a\\ud83d\\ude00'.isWellFormed(), 'a\\ud800b'.toWellFormed() == 'a\\ufffdb', '\\u0130'.toLowerCase().length, fails(() => 'a'.repeat(-1)), 'ab'.repeat(-0.5) == '')", "false true true 2 RangeError true;")
+}
 
 @(test)
 js_numbers_converted_once :: proc(t: ^testing.T) {
 	prints(t, "var n = 0, x = {valueOf() { n++; return 3 }}; log(Math.hypot(x, 4), n, Math.hypot(), Math.hypot(-0), Math.hypot(NaN, Infinity), Math.hypot(1, NaN))", "5 1 0 0 Infinity NaN;")
 	prints(t, "log(JSON.stringify([1], null, Object(2)) == '[\\n  1\\n]', JSON.parse('[1,2]', function(k, v) { if (k == 0) Object.defineProperty(this, 1, {configurable: false}); return k == 1 ? 9 : v }))", "true 1,2;")
+	prints(t, "log(((a, b, c) => 1).bind(0, 1).length, fails(() => Object.hasOwn(null, {toString() { throw new RangeError() }})), Object.values({get a() { Object.defineProperty(this, 'b', {enumerable: false}); return 1 }, b: 2}))", "2 TypeError 1;")
 }

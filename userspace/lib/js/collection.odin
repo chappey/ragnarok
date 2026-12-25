@@ -32,6 +32,9 @@ SET_METHODS := [?]Method {
 }
 
 @(private="file", rodata)
+MAP_STATICS := [?]Method{{"groupBy", map_group_by, 2}} // 15th edition
+
+@(private="file", rodata)
 WEAK_MAP_METHODS := [?]Method{{"delete", map_delete, 1}, {"get", map_get, 1}, {"has", map_has, 1}, {"set", map_set, 2}}
 
 @(private="file", rodata)
@@ -41,6 +44,7 @@ WEAK_SET_METHODS := [?]Method{{"add", set_add, 1}, {"delete", map_delete, 1}, {"
 map_setup :: proc "contextless" (vm: ^VM) -> bool {
 	map_class := class_add(vm, "Map", map_make, 0, .Map, MAP_METHODS[:], data = int(Kind.Map)) or_return
 	set_class := class_add(vm, "Set", map_make, 0, .Set, SET_METHODS[:], data = int(Kind.Set)) or_return
+	methods_add(vm, map_class, MAP_STATICS[:]) or_return
 	species_add(vm, map_class) or_return
 	species_add(vm, set_class) or_return
 	class_add(vm, "WeakMap", map_make, 0, .Weak_Map, WEAK_MAP_METHODS[:], data = int(Kind.Weak_Map)) or_return
@@ -265,4 +269,18 @@ map_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 @(private="file")
 map_entries :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return map_iterator(vm, this, .Entries)
+}
+
+// https://262.ecma-international.org/15.0/#sec-map.groupby
+@(private="file")
+map_group_by :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	m := object_new(vm, Map, .Map, vm.protos[.Map])
+	(m != nil) or_return
+	return object_value(m), group(vm, args, m, proc "contextless" (vm: ^VM, into: ^Object, key, v: Value) -> bool {
+		if entry := table_find(content_of(into), map_key(vm, key) or_return); entry != nil {
+			return array_push(vm, (^Array)(as_object(entry.value)), v)
+		}
+		list := array_of(vm, v)
+		return list != nil && map_put(vm, into, key, object_value(list))
+	})
 }

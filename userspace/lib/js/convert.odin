@@ -343,17 +343,26 @@ same_value :: proc "contextless" (a, b: Value) -> bool {
 }
 
 // https://262.ecma-international.org/11.0/#sec-instanceofoperator
-// https://262.ecma-international.org/11.0/#sec-ordinaryhasinstance
 instance_of :: proc "contextless" (vm: ^VM, v, class: Value) -> (is: bool, ok: bool) {
 	if !is_object(class) {
 		return false, throw_type(vm, "Right-hand side of 'instanceof' is not an object")
 	}
-	if exotic := get_name(vm, class, .Has_Instance) or_return; !is_nullish(exotic) {
+	exotic := get_name(vm, class, .Has_Instance) or_return
+	if !is_nullish(exotic) && !(is_callable(exotic) && (^Function)(as_object(exotic)).native == function_has_instance) {
 		result := call(vm, exotic, class, v) or_return
 		return to_boolean(result), true
 	}
 	if !is_callable(class) {
 		return false, throw_type(vm, "Right-hand side of 'instanceof' is not callable")
+	}
+	return has_instance(vm, class, v)
+}
+
+// https://262.ecma-international.org/11.0/#sec-ordinaryhasinstance
+@(private)
+has_instance :: proc "contextless" (vm: ^VM, class, v: Value) -> (is: bool, ok: bool) {
+	if !is_callable(class) {
+		return false, true
 	}
 	if f := (^Function)(as_object(class)); f.native == bound_call {
 		return instance_of(vm, v, f.data[0])

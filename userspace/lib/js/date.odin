@@ -84,9 +84,8 @@ date_setup :: proc "contextless" (vm: ^VM) -> bool {
 	}
 	// https://262.ecma-international.org/11.0/#sec-date.prototype.togmtstring
 	method_share(vm, p, "toUTCString", p, key_of(vm, "toGMTString") or_return) or_return
-	name := string_static(vm, "[Symbol.toPrimitive]")
-	(name != nil) or_return
-	f := native_new(vm, string_value(name), date_to_primitive, 1)
+	f := native_new(vm, vm.names[.To_Primitive], date_to_primitive, 1)
+
 	(f != nil) or_return
 	return entry_add(vm, p, vm.names[.To_Primitive], object_value(f), {.Configurable}) != nil
 }

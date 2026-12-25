@@ -244,7 +244,7 @@ function_fields :: proc "contextless" (vm: ^VM, f: ^Function) -> bool {
 }
 
 // https://262.ecma-international.org/11.0/#sec-setfunctionname
-@(private="file")
+@(private)
 function_name :: proc "contextless" (vm: ^VM, f: ^Function) -> (name: Value, ok: bool) {
 	b := builder(vm)
 	put_text(&b, "" if f.prefix == .None else "get " if f.prefix == .Get else "set ")
@@ -467,7 +467,7 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 }
 
 // What the objects from there up have under a key
-@(private="file")
+@(private)
 find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has: bool) {
 	for o := from; o != nil; o = o.proto {
 		found = find_own(vm, o, key) or_continue

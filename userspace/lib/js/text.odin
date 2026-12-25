@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package js
 
+import "lib:math"
+
 // String and RegExp. The two know each other directly: there is no Symbol.match, Symbol.replace,
 // Symbol.search or Symbol.split.
 // https://262.ecma-international.org/11.0/#sec-string-objects
@@ -8,11 +10,13 @@ package js
 
 @(private="file", rodata)
 STRING_METHODS := [?]Method {
-	{"at", string_at, 1}, // of a later edition
+	{"at", string_at, 1}, // 13th edition
 	{"charAt", string_char_at, 1},
 	{"charCodeAt", string_char_code_at, 1},
 	{"codePointAt", string_code_point_at, 1},
 	{"concat", string_concat, 1},
+	{"isWellFormed", string_is_well_formed, 0}, // 15th edition
+	{"toWellFormed", string_to_well_formed, 0}, // 15th
 	{"endsWith", string_ends_with, 1},
 	{"includes", string_includes, 1},
 	{"indexOf", string_index_of, 1},
@@ -24,7 +28,7 @@ STRING_METHODS := [?]Method {
 	{"padStart", string_pad_start, 1},
 	{"repeat", string_repeat, 1},
 	{"replace", string_replace, 2},
-	{"replaceAll", string_replace_all, 2}, // of a later edition
+	{"replaceAll", string_replace_all, 2}, // 12th
 	{"search", string_search, 1},
 	{"slice", string_slice_native, 2},
 	{"split", string_split, 2},
@@ -45,12 +49,33 @@ STRING_METHODS := [?]Method {
 @(private="file", rodata)
 STRING_STATICS := [?]Method{{"fromCharCode", string_from_char_code, 1}, {"fromCodePoint", string_from_code_point, 1}, {"raw", string_raw, 1}}
 
+// Those that put a string into a tag, and an argument into an attribute
+// https://262.ecma-international.org/11.0/#sec-additional-properties-of-the-string.prototype-object
+@(private="file", rodata)
+TAG_METHODS := [?]Method {
+	{"anchor", string_in_tag, 1}, {"big", string_in_tag, 0}, {"blink", string_in_tag, 0}, {"bold", string_in_tag, 0},
+	{"fixed", string_in_tag, 0}, {"fontcolor", string_in_tag, 1}, {"fontsize", string_in_tag, 1}, {"italics", string_in_tag, 0},
+	{"link", string_in_tag, 1}, {"small", string_in_tag, 0}, {"strike", string_in_tag, 0}, {"sub", string_in_tag, 0},
+	{"sup", string_in_tag, 0},
+}
+
+@(private="file", rodata)
+TAGS := [len(TAG_METHODS)][2]string {
+	{"a", "name"}, {"big", ""}, {"blink", ""}, {"b", ""}, {"tt", ""}, {"font", "color"}, {"font", "size"}, {"i", ""}, {"a", "href"},
+	{"small", ""}, {"strike", ""}, {"sub", ""}, {"sup", ""},
+}
+
 @(private="file", rodata)
 REGEXP_METHODS := [?]Method{{"exec", regexp_exec, 1}, {"test", regexp_test, 1}, {"toString", regexp_to_string, 0}}
 
 @(private)
 string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	class_add(vm, "String", string_make, 1, .String, STRING_METHODS[:], STRING_STATICS[:]) or_return
+	for i in 0 ..< len(TAG_METHODS) {
+		methods_add(vm, vm.protos[.String], TAG_METHODS[i:i + 1], i) or_return
+	}
+	method_share(vm, vm.protos[.String], "trimStart", vm.protos[.String], key_of(vm, "trimLeft") or_return) or_return
+	method_share(vm, vm.protos[.String], "trimEnd", vm.protos[.String], key_of(vm, "trimRight") or_return) or_return
 	itself := native_new(vm, vm.names[.Iterator], string_iterator, 0)
 	(itself != nil) or_return
 	(entry_add(vm, vm.protos[.String], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
@@ -137,21 +162,98 @@ string_from_code_point :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 // https://262.ecma-international.org/11.0/#sec-string.raw
 @(private="file")
 string_raw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	cooked := to_object(vm, arg(args, 0)) or_return
-	keep(vm, object_value(cooked))
-	raw := to_object(vm, get_name(vm, object_value(cooked), .Raw) or_return) or_return
-	keep(vm, object_value(raw))
-	length := length_of(vm, object_value(raw)) or_return
+	template := to_object(vm, arg(args, 0)) or_return
+	raw := get_name(vm, object_value(template), .Raw) or_return
+	raw = object_value(to_object(vm, raw) or_return)
+	length := length_of(vm, raw) or_return
 	b := builder(vm)
 	mark := vm.temps_count
 	for i in 0 ..< length {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		item := get_index(vm, object_value(raw), i) or_return
-		put_string(&b, to_string(vm, item) or_return)
+		v := get_index(vm, raw, i) or_return
+		put_string(&b, to_string(vm, v) or_return)
 		if i + 1 < length && i + 1 < len(args) {
 			put_string(&b, to_string(vm, args[i + 1]) or_return)
 		}
+		(!b.failed) or_return
+	}
+	return builder_done(&b)
+}
+
+// https://262.ecma-international.org/11.0/#sec-createhtml
+@(private="file")
+string_in_tag :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	tag := TAGS[as_int(vm.callee.data[0])]
+	s := this_string(vm, this) or_return
+	b := builder(vm)
+	put_unit(&b, '<')
+	put_text(&b, tag[0])
+	if tag[1] != "" {
+		value := to_string(vm, arg(args, 0)) or_return
+		put_unit(&b, ' ')
+		put_text(&b, tag[1])
+		put_text(&b, `="`)
+		burn(vm, int(value.length) >> 4) or_return
+		for i in 0 ..< int(value.length) {
+			if unit := unit_at(value, i); unit == '"' {
+				put_text(&b, "&quot;")
+			} else {
+				put_unit(&b, unit)
+			}
+		}
+		put_unit(&b, '"')
+	}
+	put_unit(&b, '>')
+	put_string(&b, s)
+	put_text(&b, "</")
+	put_text(&b, tag[0])
+	put_unit(&b, '>')
+	return builder_done(&b)
+}
+
+// Whether that is half a pair without the other half
+@(private="file")
+is_lone :: proc "contextless" (s: ^String, at: int) -> bool {
+	c, units := rune_at(s, at)
+	return units == 1 && c >= 0xD800 && c < 0xE000
+}
+
+@(private="file")
+lone_find :: proc "contextless" (vm: ^VM, s: ^String) -> (at: int, ok: bool) {
+	burn(vm, int(s.length) >> 4) or_return
+	if .Wide not_in s.flags {
+		return int(s.length), true
+	}
+	for at < int(s.length) && !is_lone(s, at) {
+		_, units := rune_at(s, at)
+		at += units
+	}
+	return at, true
+}
+
+// https://262.ecma-international.org/15.0/#sec-string.prototype.iswellformed
+@(private="file")
+string_is_well_formed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	s := this_string(vm, this) or_return
+	at := lone_find(vm, s) or_return
+	return bool_value(at == int(s.length)), true
+}
+
+// https://262.ecma-international.org/15.0/#sec-string.prototype.towellformed
+@(private="file")
+string_to_well_formed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	s := this_string(vm, this) or_return
+	at := lone_find(vm, s) or_return
+	if at == int(s.length) {
+		return string_value(s), true
+	}
+	b := builder(vm, int(s.length) * 2)
+	put_part(&b, s, 0, at)
+	for at < int(s.length) {
+		c, units := rune_at(s, at)
+		put_rune(&b, 0xFFFD if is_lone(s, at) else c)
+		at += units
 	}
 	return builder_done(&b)
 }
@@ -245,7 +347,7 @@ string_concat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 string_repeat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return
 	f := to_number(vm, arg(args, 0)) or_return
-	if f < 0 || f > 1e300 {
+	if f <= -1 || f == math.INF {
 		return UNDEFINED, throw_range(vm, "Invalid count value")
 	}
 	count := to_index(vm, number_value(f), 0, 1 << 53) or_return
@@ -367,6 +469,9 @@ case_change :: proc "contextless" (vm: ^VM, this: Value, upper: bool) -> (result
 		c, units := rune_at(s, at)
 		if upper && c == 0xDF {
 			put_text(&b, "SS")
+		} else if !upper && c == 0x130 {
+			put_unit(&b, 'i') // SpecialCasing.txt: the dot becomes a character of its own
+			put_unit(&b, 0x307)
 		} else if !upper && c == 0x3A3 && at > 0 && is_letter(s, at - 1) && !(at + 1 < length && is_letter(s, at + 1)) {
 			put_unit(&b, 0x3C2) // the sigma at the end of a word: SpecialCasing.txt, Final_Sigma
 		} else {
