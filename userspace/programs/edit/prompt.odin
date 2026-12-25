@@ -11,7 +11,9 @@ PROMPTS :: bit_set[Mode]{.Command, .Search, .Line, .Open, .Find, .With, .Narrow,
 @(private="file")
 SHOWN_AT_ONCE :: bit_set[Mode]{.Search, .Narrow, .Split, .Keep, .Drop} // what they select
 
-g_prompt: [256]u8
+PROMPT_BYTES :: ipc.PATH_BYTES_MOST + 16 // a path, and the command in front of it
+
+g_prompt: [PROMPT_BYTES]u8
 g_prompt_count: int
 g_prompt_typed: int // bytes of it, by the user and not by Tab
 @(private="file")
@@ -25,7 +27,7 @@ g_before: struct { // the prompt
 	mode:       Mode,
 }
 @(private="file")
-g_last_command: [256]u8
+g_last_command: [PROMPT_BYTES]u8
 @(private="file")
 g_last_command_count: int
 
@@ -79,14 +81,37 @@ mode_before :: proc "contextless" () {
 	}
 }
 
-prompt_put :: proc "contextless" (byte: u8) {
-	if g_mode == .Pick {
-		picker_put(byte)
-	} else if g_prompt_count < len(g_prompt) {
-		g_prompt[g_prompt_count] = byte
-		g_prompt_count += 1
-		g_prompt_typed, g_completion = g_prompt_count, -1
+// Adds what is typed or pasted, but for control characters: all of it or nothing, as a part of a path is another path.
+prompt_add :: proc "contextless" (text: string) {
+	count := 0
+	for i in 0 ..< len(text) {
+		count += 1 if text[i] >= ' ' && text[i] != 0x7F else 0
 	}
+	if g_prompt_count + count > len(g_prompt) {
+		status_set("Too long") // short, as the text takes most of the line
+		return
+	}
+	for i in 0 ..< len(text) {
+		if text[i] >= ' ' && text[i] != 0x7F {
+			g_prompt[g_prompt_count] = text[i]
+			g_prompt_count += 1
+		}
+	}
+	g_prompt_typed, g_completion = g_prompt_count, -1
+	prompt_changed()
+}
+
+// The end of what is typed, which is what matters, with no more characters than there are cells for it.
+prompt_end_of :: proc "contextless" (room: int) -> string {
+	text := string(g_prompt[:g_prompt_count])
+	from, left := len(text), max(room, 0)
+	for from > 0 && left > 0 {
+		for from -= 1; from > 0 && text[from] & 0xC0 == 0x80; {
+			from -= 1
+		}
+		left -= 1
+	}
+	return text[from:]
 }
 
 // Shows what the pattern does so far.
@@ -148,8 +173,8 @@ prompt_key :: proc "contextless" (pressed: keys.Key) {
 		}
 	case '\n': prompt_take()
 	case ' ' ..= '~':
-		prompt_put(u8(pressed))
-		prompt_changed()
+		typed := [1]u8{u8(pressed)}
+		prompt_add(string(typed[:]))
 	}
 }
 

@@ -12,7 +12,7 @@ MARKING_US    :: u64(50_000) // our choice: of a picture, for marking matches
 MARKED_BYTES  :: 4096 // our choice: of a line, in which matches are marked
 BRACKET_BYTES :: 256 * 1024 // our choice: how far away the other one is looked for
 
-g_search: [256]u8 // the last pattern that was looked for
+g_search: [PROMPT_BYTES]u8 // the last pattern that was looked for
 g_search_count: int
 g_pattern: pattern.Pattern
 g_machine: pattern.Machine

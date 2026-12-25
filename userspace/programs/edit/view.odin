@@ -392,11 +392,11 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 	case .Normal, .Pick: x = pill_put(line, " NOR ", theme.ACCENT)
 	case:
 		x = app.put(line, 0, g_prompts[g_mode], theme.WARN)
-		text := string(g_prompt[:g_prompt_count])
-		for len(text) > 0 && x + len(text) >= len(line) { // its end is what matters
-			text = text[1:]
+		room := len(line) - x - 1
+		if left := room - len(g_message) - 2; g_message != "" && left >= 8 {
+			room = left
 		}
-		x = app.put(line, x, text, theme.FG_HI)
+		x = app.put(line, x, prompt_end_of(room), theme.FG_HI)
 		if x < len(line) {
 			line[x].cursor, line[x].color = .Bar, theme.FG_HI
 		}

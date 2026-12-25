@@ -141,12 +141,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 	case .Paste:
 		text := string(ipc.clip_pasted())
 		if g_mode in PROMPTS || g_mode == .Pick {
-			for i in 0 ..< len(text) {
-				if text[i] >= ' ' && text[i] != 0x7F {
-					prompt_put(text[i])
-				}
-			}
-			prompt_changed()
+			prompt_add(text)
 		} else if are_gaps() {
 			g.group += 1
 			insert_text(text)

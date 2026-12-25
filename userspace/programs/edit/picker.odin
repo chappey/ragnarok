@@ -241,13 +241,6 @@ picker_changed :: proc "contextless" () {
 	}
 }
 
-picker_put :: proc "contextless" (byte: u8) {
-	if g_prompt_count < len(g_prompt) {
-		g_prompt[g_prompt_count] = byte
-		g_prompt_count += 1
-	}
-}
-
 @(private="file")
 entries_score :: proc "contextless" () {
 	p := &g_pick
@@ -435,8 +428,8 @@ picker_key :: proc "contextless" (pressed: keys.Key) {
 			picker_changed()
 		}
 	case ' ' ..= '~':
-		picker_put(u8(pressed))
-		picker_changed()
+		typed := [1]u8{u8(pressed)}
+		prompt_add(string(typed[:]))
 	}
 }
 

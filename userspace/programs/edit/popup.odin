@@ -221,16 +221,12 @@ picker_draw :: proc "contextless" () {
 		all := p.file_count if p.kind == .Files else p.hit_count
 		about = fmt.bprintf(buffer[:], "%i%s", p.shown_count, more) if p.kind == .Contents else fmt.bprintf(buffer[:], "%i/%i%s", p.shown_count, all, more)
 	}
-	typed := string(g_prompt[:g_prompt_count])
 	room := len(line) - len(about) - 4
-	for len(typed) > 0 && len(typed) > max(room, 4) {
-		typed = typed[1:]
-	}
-	x := app.put(line, 1, typed, theme.FG_HI)
+	x := app.put(line, 1, prompt_end_of(max(room, 4)), theme.FG_HI)
 	if x < len(line) {
 		line[x].cursor, line[x].color = .Bar, theme.FG_HI
 	}
-	if room > len(typed) {
+	if room >= x {
 		app.put(line, len(line) - len(about) - 1, about, theme.WARN if p.trouble != "" else theme.MUTED_HI)
 	}
 	if inside.rows > 1 {

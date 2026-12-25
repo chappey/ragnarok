@@ -10,7 +10,7 @@ Replacing what a pattern matches, after a question for each match or all at once
 elsewhere and then takes the place of the old in one edit, however much it is.
 */
 
-g_with: [256]u8 // what takes the place of a match, as it was typed
+g_with: [PROMPT_BYTES]u8 // what takes the place of a match, as it was typed
 g_with_count: int
 g_ask: struct {
 	start, end: int, // where it began, and up to where to look: to the start, once it went on from the top
@@ -149,7 +149,7 @@ ask_key :: proc "contextless" (pressed: keys.Key) {
 	from, to := g_ask.from, g_ask.to
 	switch pressed {
 	case 'y':
-		m := making_begin(min((to - from + 1) * len(g_with), TEXT_MOST))
+		m := making_begin(min((to - from + 1) * g_with_count, TEXT_MOST))
 		defer making_end(&m)
 		with_add(&m, g_ask.line, g_ask.m)
 		if m.full || !replace(from, to, made(&m)) {
