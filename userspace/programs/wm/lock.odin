@@ -66,6 +66,11 @@ lock_knows :: proc "contextless" () -> bool {
 	return g_settings_there || ipc.g_start.lock == .Without_Key
 }
 
+// Whether only a passphrase opens it, or that cannot be ruled out.
+lock_needs_key :: proc "contextless" () -> bool {
+	return g_lock.on && ipc.g_start.lock != .Without_Key
+}
+
 lock_begin :: proc "contextless" () {
 	l := &g_lock
 	if l.on {

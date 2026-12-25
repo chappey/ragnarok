@@ -58,7 +58,10 @@ settings_look :: proc "contextless" (now: u64) {
 		size := intrinsics.volatile_load(&f.channel.size)
 		#partial switch ipc.fs_end(f) {
 		case .Not_Found:
-			settings_apply(settings.DEFAULT)
+			// Programs that replace a file by removing it first leave a moment without it. That must not open the lock.
+			if !lock_needs_key() {
+				settings_apply(settings.DEFAULT)
+			}
 		case .None:
 			if f.channel.is_directory || size > ini.BYTES_MOST {
 				return
