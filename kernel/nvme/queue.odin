@@ -306,8 +306,8 @@ pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, add
 					if tries > 0 {
 						error_log(c, opcode, lba, blocks, failed, "; it went well after that")
 					}
-					if intrinsics.atomic_load(&c.resets) != 0 {
-						intrinsics.atomic_store(&c.resets, 0)
+					if intrinsics.atomic_load(&c.resets) != 0 && intrinsics.atomic_exchange(&c.resets, 0) != 0 {
+						log.line("INFO", "NVMe: the controller works again")
 					}
 					return true
 				}

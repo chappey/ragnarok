@@ -41,8 +41,7 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 	}
 	for stopped && intrinsics.atomic_load(&c.resets) < RESETS_MOST {
 		intrinsics.atomic_add(&c.resets, 1)
-		if ctrl_restart(c) {
-			log.line("INFO", "NVMe: the controller works again")
+		if ctrl_restart(c) { // whether it works again shows with the next command that succeeds
 			return
 		}
 		stopped = ctrl_disable(c)
