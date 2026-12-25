@@ -659,3 +659,15 @@ js_pattern_literals :: proc(t: ^testing.T) {
 	}
 	prints(t, `log(fails(() => { eval }), /[/\]]+/.exec('a/]')[0], (() => /a/gimsuy.flags)(), /\//.source, 4 / 2 / 1)`, "nothing /] gimsuy \\/ 2;")
 }
+
+// https://tc39.es/proposal-await-dictionary/
+@(test)
+js_promise_keyed :: proc(t: ^testing.T) {
+	prints(t, "var y = Symbol('y'), o = {b: Promise.resolve(1), a: 2, 7: 3, [y]: 4}; Object.defineProperty(o, 'hidden', {value: 5}); Promise.allKeyed(o).then(r => log(JSON.stringify(r), r[y], Object.getPrototypeOf(r), 'hidden' in r)); Promise.allKeyed({}).then(r => log(JSON.stringify(r)))",
+		"{};{\"7\":3,\"b\":1,\"a\":2} 4  false;")
+	prints(t, "Promise.allSettledKeyed({a: Promise.reject(1), ['__proto__']: 2}).then(r => log(JSON.stringify(r))); Promise.allKeyed({a: Promise.reject(3), b: 4}).catch(e => log(e)); Promise.allKeyed('ab').catch(e => log(e.name)); Promise.allKeyed({get a() { throw 5 }}).catch(e => log(e))",
+		"TypeError;5;{\"a\":{\"status\":\"rejected\",\"reason\":1},\"__proto__\":{\"status\":\"fulfilled\",\"value\":2}};3;")
+	// What is taken away on the way is not there, and one that answers twice only counts once.
+	prints(t, "var o = {get a() { delete this.b; return 1 }, b: 2, c: 3}, twice = {then(yes) { yes(1); yes(2) }}; twice.constructor = Promise; Promise.allKeyed(o).then(r => log(JSON.stringify(r))); Promise.allKeyed({x: twice, y: 3}).then(r => log(JSON.stringify(r)))",
+		"{\"a\":1,\"c\":3};{\"x\":1,\"y\":3};")
+}

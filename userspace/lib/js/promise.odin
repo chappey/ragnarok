@@ -12,7 +12,9 @@ PROMISE_METHODS := [?]Method{{"catch", promise_catch, 1}, {"finally", promise_fi
 @(private="file", rodata)
 PROMISE_STATICS := [?]Method {
 	{"all", promise_all, 1},
+	{"allKeyed", promise_all_keyed, 1}, // stage 3, as allSettledKeyed
 	{"allSettled", promise_all_settled, 1},
+	{"allSettledKeyed", promise_all_settled_keyed, 1},
 	{"any", promise_any, 1}, // 12th edition
 	{"race", promise_race, 1},
 	{"reject", promise_reject_static, 1},
@@ -346,6 +348,8 @@ promise_reject_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 // https://262.ecma-international.org/11.0/#sec-promise.allsettled
 // https://262.ecma-international.org/11.0/#sec-promise.race
 // https://262.ecma-international.org/12.0/#sec-promise.any
+// And two that take an object and give one with the same keys, which are at stage 3:
+// https://tc39.es/proposal-await-dictionary/#sec-performpromiseallkeyed
 
 @(private="file")
 Several :: enum i32 {
@@ -356,12 +360,12 @@ Several :: enum i32 {
 }
 
 // What the functions for the items of one call share is in an array: what decides at the end, the values, and how many are
-// missing. For `any` that are the errors, and the end is that all of them failed.
+// missing. For `any` that are the errors, and the end is that all of them failed. The last is TRUE for that, or a list of keys.
 @(private="file")
-several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (result: Value, ok: bool) {
+several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several, keyed := false) -> (result: Value, ok: bool) {
 	c := capability_new(vm, class) or_return
 	capability_functions(vm, &c) or_return
-	if !several_begin(vm, c, class, from, how) {
+	if !several_begin(vm, c, class, from, how, keyed) {
 		error := exception_take(vm) or_return
 		call(vm, c.reject, UNDEFINED, error) or_return
 	}
@@ -369,7 +373,7 @@ several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (re
 }
 
 @(private="file")
-several_begin :: proc "contextless" (vm: ^VM, c: Capability, class, from: Value, how: Several) -> bool {
+several_begin :: proc "contextless" (vm: ^VM, c: Capability, class, from: Value, how: Several, keyed: bool) -> bool {
 	values := array_new(vm)
 	(values != nil) or_return
 	shared := array_of(vm, c.reject if how == .Any else c.resolve, object_value(values), int_value(1), bool_value(how == .Any))
@@ -377,6 +381,9 @@ several_begin :: proc "contextless" (vm: ^VM, c: Capability, class, from: Value,
 	// https://262.ecma-international.org/12.0/#sec-getpromiseresolve: a script can have a `resolve` of its own.
 	turn := get_name(vm, class, .Resolve) or_return
 	callable_check(vm, turn) or_return
+	if keyed {
+		return several_keyed(vm, c, shared, class, turn, from, how)
+	}
 	iterator, next := iterator_open(vm, from) or_return
 	mark := vm.temps_count
 	for index := i32(0); index < max(i32); index += 1 {
@@ -391,6 +398,45 @@ several_begin :: proc "contextless" (vm: ^VM, c: Capability, class, from: Value,
 		}
 	}
 	return how == .Race || several_count(vm, shared)
+}
+
+@(private="file")
+several_keyed :: proc "contextless" (vm: ^VM, c: Capability, shared: ^Array, class, turn, from: Value, how: Several) -> bool {
+	if !is_object(from) {
+		return throw_type(vm, "The promises are not in an object")
+	}
+	keys := array_new(vm)
+	(keys != nil) or_return
+	shared.items[3] = object_value(keys)
+	source := as_object(from)
+	all := own_keys(vm, source, .All, true) or_return
+	mark := vm.temps_count
+	for i in 0 ..< all.count {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		key := all.items[i]
+		found, has := find_own(vm, source, key) // a getter before may have changed it
+		if !has || .Enumerable not_in found.flags {
+			(vm.error == .None) or_return
+			continue
+		}
+		item := keep(vm, get(vm, from, key) or_return)
+		array_push(vm, keys, key) or_return
+		several_add(vm, shared, class, turn, item, how, i32(keys.count - 1), c.resolve, c.reject) or_return
+	}
+	return several_count(vm, shared)
+}
+
+// What comes out for keys, without a prototype, as any key can be in it
+@(private="file")
+keyed_object :: proc "contextless" (vm: ^VM, keys, values: ^Array) -> (result: Value, ok: bool) {
+	burn(vm, int(keys.count)) or_return
+	o := object_new(vm, Object, .Object, nil)
+	(o != nil) or_return
+	for i in 0 ..< keys.count {
+		define(vm, o, keys.items[i], values.items[i]) or_return
+	}
+	return object_value(o), true
 }
 
 @(private="file")
@@ -430,6 +476,8 @@ several_count :: proc "contextless" (vm: ^VM, shared: ^Array) -> bool {
 		(entry_add(vm, e, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
 		(entry_add(vm, e, key_of(vm, "errors") or_return, v, HIDDEN) != nil) or_return
 		v = object_value(e)
+	} else if is_object(shared.items[3]) {
+		v = keyed_object(vm, (^Array)(as_object(shared.items[3])), (^Array)(as_object(v))) or_return
 	}
 	call(vm, shared.items[0], UNDEFINED, v) or_return
 	return true
@@ -512,6 +560,16 @@ promise_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private="file")
 promise_all_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return several(vm, this, arg(args, 0), .All_Settled)
+}
+
+@(private="file")
+promise_all_keyed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return several(vm, this, arg(args, 0), .All, true)
+}
+
+@(private="file")
+promise_all_settled_keyed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return several(vm, this, arg(args, 0), .All_Settled, true)
 }
 
 @(private="file")
