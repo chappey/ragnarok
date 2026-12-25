@@ -23,6 +23,7 @@ File :: struct {
 }
 
 g_table_kept: u32 // the sector at TABLE_AT; 0, the boot sector, means none
+g_move := ipc.block_move // how it is read: tests have a disk of their own
 s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
 g_volume: fat.Volume
 g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
@@ -30,20 +31,22 @@ g_entry: Entry
 g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
 g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
 
-@(export, link_name="program_main")
-program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	ipc.start_open(start)
-	good := ipc.block_open()
-	s = ipc.g_block
-	good = good && volume_open()
-	start.request.error = .None if good else .No_Volume
-	ipc.request(.Ready)
-	if !good {
-		ipc.exit()
+when !#config(HOST, false) { // the tests have the other service too, and one name for both cannot be
+	@(export, link_name="program_main")
+	program_main :: proc "c" (start: ^ipc.Start) -> ! {
+		ipc.start_open(start)
+		good := ipc.block_open()
+		s = ipc.g_block
+		good = good && volume_open()
+		start.request.error = .None if good else .No_Volume
+		ipc.request(.Ready)
+		if !good {
+			ipc.exit()
+		}
+		ipc.fs_serve(request_handle, proc "contextless" (client: int) {
+			g_dirs[client] = {}
+		})
 	}
-	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
-		g_dirs[client] = {}
-	})
 }
 
 // A ipc.Fs_Handler.
@@ -90,11 +93,11 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return ipc.block_move(.Read, u64(first) * u64(per), count * per, into)
+	return g_move(.Read, u64(first) * u64(per), count * per, into)
 }
 
 volume_open :: proc "contextless" () -> bool {
-	return s.blocks > 0 && ipc.block_move(.Read, 0, 1, SECTOR_AT) && fat.volume_check(&g_volume, (^fat.Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
+	return s.blocks > 0 && g_move(.Read, 0, 1, SECTOR_AT) && fat.volume_check(&g_volume, (^fat.Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
 }
 
 // The table's entry for `cluster`: the next cluster of its chain, or fat.ENTRY_END and above.

@@ -13,6 +13,8 @@ import "core:time"
 // Finds mistakes without a machine: `check` has the compiler look at everything, and `test` runs tests/ on this computer.
 // `test --vm` starts machines, and has each do what a file in tests/vm/ says. scenario.odin
 
+// This one says that a program of the system is only looked at from outside, and so needs no program_main.
+HOST_FLAG :: "-define:HOST=true"
 TEST_FLAGS :: []string{"-collection:lib=userspace/lib", "-vet", "-strict-style"}
 
 check :: proc(args: []string) {
@@ -49,7 +51,7 @@ check :: proc(args: []string) {
 // What a build of the system does not look at.
 host_checks :: proc() -> []Job {
 	return slice.clone([]Job{
-		check_job("tests", {"tests", "-no-entry-point"}, TEST_FLAGS),
+		check_job("tests", {"tests", "-no-entry-point", HOST_FLAG}, TEST_FLAGS),
 		check_job("conform-web", {"meta/conform_web"}, TEST_FLAGS),
 		check_job("conform-js on Windows", {"meta/conform_js", "-target:windows_amd64"}, TEST_FLAGS),
 		check_job("conform-js on Linux", {"meta/conform_js", "-target:linux_amd64"}, TEST_FLAGS),
@@ -104,7 +106,7 @@ test :: proc(args: []string) {
 // One thread: the libraries make their tables when they are first used, as each program of the system has only one.
 test_command :: proc() -> []string {
 	return concat({
-		"odin", "test", "tests", "-out:build/tests.exe", "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning",
+		"odin", "test", "tests", "-out:build/tests.exe", HOST_FLAG, "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning",
 	}, TEST_FLAGS)
 }
 

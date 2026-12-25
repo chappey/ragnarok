@@ -59,6 +59,7 @@ Dir_Entry :: struct #packed {
 
 NAME_END :: 0x00 // this entry and all after it are free
 NAME_DELETED :: 0xE5
+NAME_E5 :: 0x05 // as the first character of a name: 0xE5, which is one of Japanese
 ATTR_VOLUME_ID :: u8(0x08)
 ATTR_DIRECTORY :: u8(0x10)
 DIR_ENTRIES_MOST :: 65536 // Microsoft FAT 1.03, "Other Notes Relating to FAT Directories"
