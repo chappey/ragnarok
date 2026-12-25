@@ -22,7 +22,7 @@ text is, see pdf.Prose_Source. All that takes long is done in steps between its 
 	if paper.is_working() {                           // behind that, and then no waiting for events
 		if paper.step(source_make()) { draw again }
 	}
-	case .Chosen: if paper.takes_chosen() { paper.chosen_save(source_make(), "Title") } else { ... }
+	case .Chosen: if paper.takes_chosen() { paper.chosen_save(source_make(), "welcome.md", "Title") } else { ... }
 
 What went wrong stands in the panel. What went well is in g_note, for the program to show. Services 55.26
 */
@@ -68,7 +68,7 @@ g_list: ui.List
 @(private)
 g_pages: [len(g_papers)]int // -1: not known yet
 @(private)
-g_file: ui.Field // the name to suggest
+g_file: ui.Field // what the text comes from, as of the last question
 @(private)
 g_is_asked: bool // the last question where to save was ours
 @(private)
@@ -119,7 +119,7 @@ ask :: proc "contextless" (source: pdf.Prose_Source, file: string) {
 	note_clear()
 	picked := g_list.picked if g_list.count > 0 else 1 if prefers_letter() else 0
 	g_pages = -1
-	g_file = name_make(file)
+	ui.field_set(&g_file, file)
 	g_list = {count = len(g_papers), picked = picked}
 	g_panel = .List
 	if count_begin(.Count, picked, g_papers[picked].size) {
@@ -197,7 +197,8 @@ paper_pick :: proc "contextless" () {
 		trouble_say("That would be more than 16384 pages")
 		return
 	}
-	if !app.choose_save(ui.field_text(&g_file), ".pdf") {
+	name := name_make(ui.field_text(&g_file))
+	if !app.choose_save(ui.field_text(&name), ".pdf") {
 		trouble_say("First choose the file that was asked for before")
 		return
 	}
@@ -212,14 +213,21 @@ takes_chosen :: proc "contextless" () -> bool {
 }
 
 // Writes the text into the file that the user has chosen, if they have. What was there before stays until the new one is
-// whole. `prepare` can put pictures into the document in front of all pages: it is called with 0, 1, and so on, for as long
-// as it returns true.
-chosen_save :: proc "contextless" (source: pdf.Prose_Source, title: string, prepare: proc "contextless" (p: ^pdf.Paper, index: int) -> bool = nil) {
+// whole. `file` is as for `ask`: if another one is open by now, nothing is written, as the name was chosen for that text.
+// `prepare` can put pictures into the document in front of all pages: it is called with 0, 1, and so on, for as long as it
+// returns true.
+chosen_save :: proc "contextless" (source: pdf.Prose_Source, file, title: string, prepare: proc "contextless" (p: ^pdf.Paper, index: int) -> bool = nil) {
 	stop()
 	note_clear()
 	w := &g_work
 	ok: bool
 	if w.target, ok = app.chosen_take(); !ok {
+		return
+	}
+	asked: ui.Field
+	ui.field_set(&asked, file) // cut as the other one, if at all
+	if ui.field_text(&asked) != ui.field_text(&g_file) {
+		trouble_say("Not saved, as something else is open now than ", ui.field_text(&g_file))
 		return
 	}
 	w.prepare = prepare

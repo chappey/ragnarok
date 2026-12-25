@@ -48,7 +48,7 @@ title_of :: proc "contextless" (d: ^Document) -> string {
 
 // Writes it if the user has chosen a file.
 paper_save :: proc "contextless" () {
-	paper.chosen_save(paper_source(), title_of(document()), picture_put)
+	paper.chosen_save(paper_source(), g_name, title_of(document()), picture_put)
 	paper_say()
 }
 

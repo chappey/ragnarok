@@ -33,7 +33,7 @@ paper_save :: proc "contextless" () {
 	source := paper_source()
 	g_title.count = 0
 	title_make(&g_title)
-	paper.chosen_save(source, ui.field_text(&g_title))
+	paper.chosen_save(source, ui.field_text(&g_open.name), ui.field_text(&g_title))
 	paper_say()
 }
 
