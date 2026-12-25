@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Texts that are not UTF-8: which encoding a label or the first bytes name, and their characters. Pure: it needs nothing
 and keeps nothing. https://encoding.spec.whatwg.org/. Services 61.2
@@ -32,7 +33,7 @@ find :: proc "contextless" (label: string, other := Encoding.Utf8) -> Encoding {
 			}
 		}
 	}
-	return .Windows_1252 if other == .Utf8 && len(name) >= 9 && fmt.equal_fold(name[:9], "iso-8859-") else other
+	return other
 }
 
 @(private)
@@ -99,6 +100,71 @@ read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: i
 		return
 	}
 	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1
+}
+
+// A character in an encoding. `size` is 0 if that has no place for it. https://encoding.spec.whatwg.org/#single-byte-encoder
+put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: int) {
+	#partial switch encoding {
+	case .Utf8, .Unknown: return fmt.utf8_put(c)
+	case .Utf16_Le, .Utf16_Be:
+		units: [2]u16
+		count := 1
+		if units[0] = u16(c); c >= 0x10000 {
+			units, count = {u16(0xD800 + (c - 0x10000) >> 10), u16(0xDC00 + (c - 0x10000) & 0x3FF)}, 2
+		}
+		for unit, i in units[:count] {
+			low, high := u8(unit), u8(unit >> 8)
+			bytes[2 * i], bytes[2 * i + 1] = high if encoding == .Utf16_Be else low, low if encoding == .Utf16_Be else high
+		}
+		return bytes, 2 * count
+	}
+	if c < 0x80 {
+		return {0 = u8(c)}, 1
+	}
+	if c != 0xFFFD { // it stands for the bytes that mean nothing
+		for other, i in g_tables[encoding] {
+			if rune(other) == c {
+				return {0 = u8(0x80 + i)}, 1
+			}
+		}
+	}
+	return
+}
+
+// Writes UTF-8 in another encoding. `wrong` is where the first character is that it has no place for, or that is none, or
+// -1; then nothing in `into` counts. It may need twice as many bytes as the text has.
+encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (count, wrong: int) {
+	for at := 0; at < len(text); {
+		c, size := fmt.utf8_read(text[at:])
+		if size == 0 {
+			return count, at
+		}
+		bytes, wide := put(c, encoding)
+		if wide == 0 || count + wide > len(into) {
+			return count, at
+		}
+		count += copy(into[count:], bytes[:wide])
+		at += size
+	}
+	return count, -1
+}
+
+// Whether a text in UTF-8, written in an encoding, is these bytes and no others.
+is_same :: proc "contextless" (data, text: []u8, encoding: Encoding) -> bool {
+	done := 0
+	for at := 0; at < len(text); {
+		c, size := fmt.utf8_read(text[at:])
+		if size == 0 {
+			return false
+		}
+		bytes, wide := put(c, encoding)
+		if wide == 0 || done + wide > len(data) || string(data[done:][:wide]) != string(bytes[:wide]) {
+			return false
+		}
+		done += wide
+		at += size
+	}
+	return done == len(data)
 }
 
 // Writes a text as UTF-8, with \n at the end of each line unless it keeps them. `cut` if there is no room for all of it.
