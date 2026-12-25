@@ -91,7 +91,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.Exists    = "Something has that name already",
 		.Not_Empty = "The folder is not empty",
 		.Full      = "There is no room left",
-		.Busy      = "Another program is writing that, or too many files at once",
+		.Busy      = "Another program is writing there, or too many files at once",
 		.No_Memory = "Not enough memory",
 		.Not_Open  = "The file was replaced, or its volume restarted",
 	}

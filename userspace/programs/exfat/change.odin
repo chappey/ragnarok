@@ -7,7 +7,7 @@ import "lib:ipc"
 // Removes a file or an empty directory.
 remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_new
-	if draft_there(path) {
+	if draft_within(path) { // a folder may look empty, and have a file that is not complete yet
 		return .Busy
 	}
 	if error := change_find(path); error != .None {
@@ -38,7 +38,7 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 	}
 	count := copy(target[:], path[:above])
 	count += copy(target[count:], name)
-	if draft_there(path) || draft_there(string(target[:count])) {
+	if draft_within(path) || draft_there(string(target[:count])) {
 		return .Busy
 	}
 	if error := change_find(path); error != .None {
@@ -72,13 +72,11 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 // Puts a file or directory, with all in it, below another one of the volume. For a moment it is in both.
 move :: proc "contextless" (path, target: string) -> ipc.Fs_Error {
 	n := &g_new
-	if draft_there(path) || draft_there(target) {
+	if draft_within(path) || draft_there(target) {
 		return .Busy
 	}
-	for c, i in transmute([]u8)target {
-		if c == '/' && paths_same(path, target[:i]) { // into itself, where nobody would find it again
-			return .Refused
-		}
+	if _, below := path_leads(path, target); below { // into itself, where nobody would find it again
+		return .Refused
 	}
 	if error := change_find(path); error != .None {
 		return error

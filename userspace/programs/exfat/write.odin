@@ -124,26 +124,43 @@ draft_of :: proc "contextless" (client: int) -> ^Draft {
 // the old one and be sure that it stays the same until the new one takes its place.
 draft_there :: proc "contextless" (path: string) -> bool {
 	for &d in g_drafts {
-		if d.open && paths_same(string(d.path[:d.path_count]), path) {
+		if d.open {
+			if there, below := path_leads(path, string(d.path[:d.path_count])); there && !below {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The same, or below it: a file that is being written gets its name by its whole path, so no folder on the way may
+// lose its own until then.
+draft_within :: proc "contextless" (path: string) -> bool {
+	for &d in g_drafts {
+		if d.open && path_leads(path, string(d.path[:d.path_count])) {
 			return true
 		}
 	}
 	return false
 }
 
-paths_same :: proc "contextless" (a, b: string) -> bool {
-	a, b := a, b
+// Whether a path is that of `to`, or of something below it.
+path_leads :: proc "contextless" (to, path: string) -> (there, below: bool) #optional_ok {
+	to, path := to, path
 	for {
-		x, more_x := ipc.path_next(&a)
-		y, more_y := ipc.path_next(&b)
-		if !more_x || !more_y {
-			return more_x == more_y
+		x, more := ipc.path_next(&to)
+		y, deeper := ipc.path_next(&path)
+		if !more {
+			return true, deeper
+		}
+		if !deeper {
+			return
 		}
 		one, other: [NAME_UNITS_MOST]u16
 		count, _ := name_utf16(x, &one)
 		length, _ := name_utf16(y, &other)
 		if count != length || name_upper(one[:count]) != name_upper(other[:length]) || one != other {
-			return false
+			return
 		}
 	}
 }

@@ -2,6 +2,7 @@ package tests
 
 import "core:mem"
 import "core:slice"
+import "core:strings"
 import "core:testing"
 import "../userspace/lib/ipc"
 import "../userspace/programs/exfat"
@@ -188,5 +189,163 @@ exfat_says_what_is_not_open :: proc(t: ^testing.T) {
 	expect(t, n, error, 0, .None)
 	testing.expect_value(t, ex_call(1, c, .Open, "folder"), ipc.Fs_Error.None)
 	testing.expect_value(t, ex_call(1, c, .Next), ipc.Fs_Error.Not_Found)
+	free_all(context.temp_allocator)
+}
+
+// -- Another look at the volume, that has nothing of the service --
+
+Ex_Found :: struct {
+	path:         string,
+	first:        u32,
+	size:         u64,
+	is_directory: bool,
+	data:         []u8, // of a file
+}
+
+// What there is, and how the bitmap compares with what the names lead to. In temporary memory.
+Ex_Report :: struct {
+	found:   [dynamic]Ex_Found,
+	uses:    [EX_CLUSTERS + 2]int, // names that lead to each cluster
+	leaked:  int, // clusters that are taken, and nothing leads there
+	missing: int, // those that something leads to, but which are free
+	shared:  int, // those that more than one thing leads to
+	broken:  int, // sets and chains that make no sense
+	dirty:   bool,
+}
+
+ex_look :: proc(disk: []u8) -> ^Ex_Report {
+	r := new(Ex_Report, context.temp_allocator)
+	r.found = make([dynamic]Ex_Found, context.temp_allocator)
+	r.dirty = (^exfat.Boot_Sector)(raw_data(disk)).flags & exfat.FLAGS_DIRTY != 0
+	r.uses[EX_BITMAP], r.uses[EX_UPCASE] = 1, 1
+	ex_look_folder(r, disk, "", EX_ROOT, 0, false)
+	bitmap := ex_cluster(disk, EX_BITMAP)
+	for count, cluster in r.uses[2:] {
+		taken := bitmap[cluster / 8] >> uint(cluster % 8) & 1 != 0
+		r.leaked += int(taken && count == 0)
+		r.missing += int(!taken && count > 0)
+		r.shared += int(count > 1)
+	}
+	return r
+}
+
+@(private="file")
+ex_look_folder :: proc(r: ^Ex_Report, disk: []u8, above: string, first: u32, size: u64, contiguous: bool) {
+	if strings.count(above, "/") > 8 {
+		r.broken += 1
+		return
+	}
+	entries := ex_look_chain(r, disk, first, size, contiguous, above == "")
+	for at := 0; at + 32 <= len(entries) && entries[at] != 0; at += 32 {
+		if entries[at] != exfat.TYPE_FILE {
+			continue
+		}
+		file := (^exfat.File_Entry)(&entries[at])
+		length := (1 + int(file.secondary)) * 32
+		if at + length > len(entries) {
+			r.broken += 1
+			continue
+		}
+		set := entries[at:][:length]
+		stream := (^exfat.Stream_Entry)(&set[32])
+		if exfat.set_sum(set) != file.checksum || stream.type != exfat.TYPE_STREAM {
+			r.broken += 1
+			continue
+		}
+		name := make([]u8, int(stream.name_length), context.temp_allocator)
+		for &c, i in name { // only ASCII
+			c = set[64 + i / 15 * 32 + 2 + i % 15 * 2]
+		}
+		f := Ex_Found {
+			path         = strings.concatenate({above, string(name)}, context.temp_allocator),
+			first        = stream.first,
+			size         = stream.bytes,
+			is_directory = file.attributes & exfat.ATTR_DIRECTORY != 0,
+		}
+		is_whole := stream.flags & exfat.FLAG_NO_FAT_CHAIN != 0
+		if f.is_directory {
+			ex_look_folder(r, disk, strings.concatenate({f.path, "/"}, context.temp_allocator), f.first, f.size, is_whole)
+		} else {
+			f.data = ex_look_chain(r, disk, f.first, f.size, is_whole, false)
+			slice.zero(f.data[min(stream.valid_bytes, u64(len(f.data))):])
+		}
+		append(&r.found, f)
+		at += length - 32
+	}
+}
+
+// All bytes of a file or folder, in memory of their own.
+@(private="file")
+ex_look_chain :: proc(r: ^Ex_Report, disk: []u8, first: u32, size: u64, contiguous, is_root: bool) -> []u8 {
+	data := make([dynamic]u8, context.temp_allocator)
+	table := ex_table(disk)
+	at := first
+	for is_root || u64(len(data)) < size {
+		if at < 2 || at >= EX_CLUSTERS + 2 || len(data) > len(disk) {
+			r.broken += 1
+			break
+		}
+		r.uses[at] += 1
+		append(&data, ..ex_cluster(disk, at))
+		if is_root && table[at] == exfat.ENTRY_END {
+			break
+		}
+		at = at + 1 if contiguous else table[at]
+	}
+	return data[:] if is_root else data[:min(u64(len(data)), size)]
+}
+
+ex_find :: proc(r: ^Ex_Report, path: string) -> (f: Ex_Found, ok: bool) {
+	for one in r.found {
+		if one.path == path {
+			return one, true
+		}
+	}
+	return
+}
+
+// Whether there is a file of that many letters, and of nothing else.
+ex_has :: proc(r: ^Ex_Report, path: string, letter: u8, size: int) -> bool {
+	f, ok := ex_find(r, path)
+	if !ok || len(f.data) != size {
+		return false
+	}
+	for b in f.data {
+		if b != letter {
+			return false
+		}
+	}
+	return true
+}
+
+ex_expect_sound :: proc(t: ^testing.T, r: ^Ex_Report, what: string, loc := #caller_location) {
+	is_sound := r.leaked == 0 && r.missing == 0 && r.shared == 0 && r.broken == 0
+	testing.expectf(t, is_sound, "%s: %d clusters leaked, %d missing, %d shared, %d broken", what, r.leaked, r.missing, r.shared, r.broken, loc = loc)
+}
+
+// What is written below a folder keeps that folder where it is.
+@(test)
+exfat_keeps_the_folder_of_a_file_being_written :: proc(t: ^testing.T) {
+	ex_make(t)
+	defer ex_delete()
+	a, b := new(ipc.Fs_Channel, context.temp_allocator), new(ipc.Fs_Channel, context.temp_allocator)
+	for path in ([]string{"videos", "videos/deep", "other"}) {
+		testing.expect_value(t, ex_call(0, a, .Make_Directory, path), ipc.Fs_Error.None)
+	}
+	testing.expect_value(t, ex_call(1, b, .Create, "videos/deep/a"), ipc.Fs_Error.None)
+	b.count = 1000
+	slice.fill(b.data.bytes[:b.count], 'v')
+	testing.expect_value(t, ex_call(1, b, .Write), ipc.Fs_Error.None)
+	for path in ([]string{"videos", "VIDEOS", "videos/deep", "videos/deep/a"}) {
+		testing.expect_value(t, ex_call(0, a, .Rename, path, "new"), ipc.Fs_Error.Busy)
+		testing.expect_value(t, ex_call(0, a, .Move, path, "other/new"), ipc.Fs_Error.Busy)
+	}
+	testing.expect_value(t, ex_call(0, a, .Remove, "videos/deep"), ipc.Fs_Error.Busy) // though it looks empty
+	testing.expect_value(t, ex_call(0, a, .Rename, "other", "video"), ipc.Fs_Error.None) // a name that only begins like it
+	testing.expect_value(t, ex_call(1, b, .Keep), ipc.Fs_Error.None)
+	r := ex_look(g_ex.bytes)
+	testing.expect(t, ex_has(r, "videos/deep/a", 'v', 1000))
+	ex_expect_sound(t, r, "after it")
+	testing.expect_value(t, ex_call(0, a, .Rename, "videos", "new"), ipc.Fs_Error.None)
 	free_all(context.temp_allocator)
 }
