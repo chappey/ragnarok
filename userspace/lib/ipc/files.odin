@@ -89,7 +89,7 @@ File_Data :: struct #align (4096) {
 fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 	@(static, rodata) texts := [Fs_Error]string {
 		.None      = "",
-		.No_Volume = "No FAT32 or exFAT volume there",
+		.No_Volume = "No FAT or exFAT volume there",
 		.Not_Found = "Not found",
 		.Broken    = "The volume is damaged or the disk failed",
 		.Refused   = "Nothing can be changed there, or have that name",

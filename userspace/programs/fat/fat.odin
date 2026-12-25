@@ -1,5 +1,5 @@
 /*
-The service of a FAT32 volume, after Microsoft FAT 1.03: it reads for many clients and never writes.
+The service of a volume with FAT32, FAT16 or FAT12, after Microsoft FAT 1.03: it reads for many clients and never writes.
 It has no way to a disk but to ask for blocks of its one partition. Drivers 10
 */
 package fat_service
@@ -16,6 +16,7 @@ File :: struct {
 	first:        u32, // cluster
 	size:         u32, // bytes; 0 for a directory
 	is_directory: bool,
+	is_root:      bool,
 	modified:     i64, // as in ipc.Fs_Channel; its zone is not on the disk, so it is taken as UTC
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
@@ -101,20 +102,40 @@ volume_open :: proc "contextless" () -> bool {
 }
 
 // The table's entry for `cluster`: the next cluster of its chain, or fat.ENTRY_END and above.
-// False for anything else: free, bad or outside the volume.
+// False for anything else: free, bad or outside the volume. Microsoft FAT 1.03, "FAT Type Determination"
 table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 	v := &g_volume
-	per := v.sector_size / 4
-	sector := v.table_start + cluster / per
+	mask := fat.ENTRY_MASK
+	switch v.kind {
+	case .Fat32:
+		next = u32((^u32le)(table_bytes(cluster * 4) or_return)^) & mask
+	case .Fat16:
+		next, mask = u32((^u16le)(table_bytes(cluster * 2) or_return)^), 0xFFFF
+	case .Fat12: // one and a half bytes, which can begin in one sector and end in the next
+		at := cluster + cluster / 2
+		low := u32((table_bytes(at) or_return)^)
+		both := low | u32((table_bytes(at + 1) or_return)^) << 8
+		next, mask = both >> 4 if cluster & 1 != 0 else both & 0xFFF, 0xFFF
+	}
+	if next >= fat.ENTRY_END & mask {
+		return fat.ENTRY_END, true
+	}
+	return next, next >= 2 && next <= v.clusters + 1
+}
+
+// Brings the sector with that byte of the table to TABLE_AT.
+table_bytes :: proc "contextless" (offset: u32) -> (at: ^u8, ok: bool) {
+	sector := g_volume.table_start + offset / g_volume.sector_size
 	if g_table_kept != sector {
 		g_table_kept = 0
-		if !sectors_read(sector, 1, TABLE_AT) {
-			return
-		}
+		sectors_read(sector, 1, TABLE_AT) or_return
 		g_table_kept = sector
 	}
-	next = ([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per] & fat.ENTRY_MASK
-	return next, next >= fat.ENTRY_END || (next >= 2 && next <= v.clusters + 1)
+	return &s.data.bytes[TABLE_AT + int(offset % g_volume.sector_size)], true
+}
+
+root_file :: proc "contextless" () -> File {
+	return {first = g_volume.root, is_directory = true, is_root = true}
 }
 
 // The cluster that is number `index` of the chain; 0 if the chain ends before it.
@@ -141,7 +162,7 @@ chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok:
 	return f.at_cluster, true
 }
 
-// Brings `length` bytes of the chain to `into` in the memory it shares with the disk, less only where the chain ends.
+// Brings `length` bytes of the chain, or of a root that has none, to `into` in the memory it shares with the disk, less only where the chain ends.
 // What is not a whole sector passes through SECTOR_AT, where a single sector may also stay.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
 	v := &g_volume
@@ -149,16 +170,23 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 	cluster_size := u64(v.cluster_sectors) * u64(v.sector_size)
 	for count < length {
 		at := offset + u64(count)
-		cluster := chain_cluster(f, u32(at / cluster_size)) or_return
-		if cluster == 0 {
-			break
+		first, within, run := v.root_start, int(at), int(v.data_start - v.root_start) * sector_size
+		if f.is_root && v.kind != .Fat32 {
+			if at >= u64(run) {
+				break
+			}
+		} else {
+			cluster := chain_cluster(f, u32(at / cluster_size)) or_return
+			if cluster == 0 {
+				break
+			}
+			first, within, run = v.data_start + (cluster - 2) * v.cluster_sectors, int(at % cluster_size), int(cluster_size)
 		}
-		within := int(at % cluster_size)
-		sector := v.data_start + (cluster - 2) * v.cluster_sectors + u32(within / sector_size)
+		sector := first + u32(within / sector_size)
 		skip := within % sector_size
 		// Whole sectors go where they belong, if a disk can write there.
 		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
-			whole := min(length - count, int(cluster_size) - within) / sector_size
+			whole := min(length - count, run - within) / sector_size
 			sectors_read(sector, u32(whole), into + count) or_return
 			count += whole * sector_size
 		} else {

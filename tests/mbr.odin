@@ -119,9 +119,24 @@ mbr_knows_volumes :: proc(t: ^testing.T) {
 	mbr_expect(t, d, .Volume, whole)
 	mbr_entry(d, 0, 0, 0x0C, 100, 100) // code of it that looks like this
 	mbr_expect(t, d, .Volume, whole)
-	d.sectors[0][17] = 0xE0 // FAT16 has its root there
+	d.sectors[0][17] = 0xE0 // FAT16 has its root there, but not without a table
 	d.sectors[0][446] = 0x12
 	mbr_expect(t, d, .None, {})
+
+	for size in ([]Fat_Size{{clusters = 2847, sector = 512, spc = 1, root = 224}, {clusters = 60000, sector = 512, spc = 4, root = 512}, {clusters = 5000, sector = 4096, spc = 1, root = 512}}) {
+		boot = fat_small_boot(size)
+		copy(d.sectors[0][:], slice.bytes_from_ptr(&boot, size_of(boot)))
+		mbr_expect(t, d, .Volume, whole)
+		mbr_entry(d, 0, 0, 0x06, 100, 100)
+		mbr_expect(t, d, .Volume, whole)
+		// The same bytes in front of a table, without what a volume begins with
+		d.sectors[0][0] = 0x33
+		mbr_expect(t, d, .Table, {{100, 199}})
+	}
+	// Code to start a machine that leaves room for such numbers, and has none
+	d.sectors[0] = {0 = 0xEB, 1 = 0x63, 2 = 0x90}
+	mbr_entry(d, 0, 0, 0x06, 100, 100)
+	mbr_expect(t, d, .Table, {{100, 199}})
 
 	d.sectors[0] = {}
 	copy(d.sectors[0][3:], "EXFAT   ")

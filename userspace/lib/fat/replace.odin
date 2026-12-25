@@ -73,7 +73,7 @@ replace_open :: proc "contextless" (r: ^Replacer, move: Move, user_ptr: rawptr, 
 	if !move(user_ptr, false, 0, r.buffer[:SECTOR]) {
 		return .Disk
 	}
-	if !volume_check(&r.volume, b, SECTOR, sectors) || b.flags & FLAGS_ONE_FAT != 0 || r.volume.sector_size != SECTOR ||
+	if !volume_check(&r.volume, b, SECTOR, sectors) || b.flags & FLAGS_ONE_FAT != 0 || r.volume.kind != .Fat32 || r.volume.sector_size != SECTOR ||
 	   r.volume.clusters > CLUSTERS_MOST - 2 || r.volume.cluster_sectors * SECTOR > RUN_BYTES {
 		return .No_Volume
 	}

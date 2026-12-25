@@ -29,7 +29,7 @@ Three working rules guide the kernel right now:
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
 | Interrupts | Local APIC in x2APIC mode with one-shot timer alarms (no periodic tick); MSI-X/MSI for PCI devices, IOAPIC for COM1 |
 | Time | TSC, calibrated once at boot against the ACPI PM timer |
-| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT and MBR parsing in kernel; Ring 3 services read FAT32 and read/write exFAT, tell their clients of changes, and change files where they are |
+| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT and MBR parsing in kernel; Ring 3 services read FAT and read/write exFAT, tell their clients of changes, and change files where they are |
 | Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; game pads; the PS/2 keyboards and pointing devices of laptops; COM1 serial |
 | Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize, on up to two monitors) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
@@ -99,7 +99,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | Program or library | Responsibility | Primary reference |
 |---|---|---|
 | `init` | Launches every other program and grants all handles/connections | |
-| `fat` | Read-only FAT32 filesystem service | Microsoft FAT |
+| `fat` | Read-only FAT12, FAT16 and FAT32 filesystem service | Microsoft FAT |
 | `exfat` | Read/write exFAT filesystem service | Microsoft exFAT |
 | `net` | Full userspace network stack from Ethernet frames to HTTPS | Cited RFCs |
 | `audio` | Mixes per-program audio streams into the kernel sound ring | |
@@ -163,7 +163,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:opener` | File type associations and launching | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
-| `lib:fat` | FAT32 structures, and replacing whole folders of such a volume at once | Microsoft FAT |
+| `lib:fat` | FAT structures, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
 | `lib:mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
 | `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
 | `lib:machine` | The report on the hardware that `hw` prints | |

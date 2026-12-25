@@ -214,7 +214,12 @@ fat_checks_the_boot_sector :: proc(t: ^testing.T) {
 		damage(&dice, bytes[11:])
 		if fat.volume_check(&v, &b, 512, FAT_TOTAL) {
 			end := (u64(v.data_start) + u64(v.clusters) * u64(v.cluster_sectors)) * u64(v.sector_size)
-			is_good := end <= FAT_TOTAL * 512 && v.table_start < v.data_start && v.root >= 2 && v.root <= v.clusters + 1
+			is_good := end <= FAT_TOTAL * 512 && v.table_start < v.data_start
+			if v.kind == .Fat32 {
+				is_good &&= v.root >= 2 && v.root <= v.clusters + 1 && v.root_entries == 0
+			} else {
+				is_good &&= v.root_start > v.table_start && v.root_entries > 0 && v.root_start + (v.root_entries + 15) / 16 <= v.data_start
+			}
 			testing.expectf(t, is_good, "%v from %v", v, b)
 		}
 	}

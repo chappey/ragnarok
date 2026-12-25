@@ -61,6 +61,9 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	for !d.done && d.file.is_directory {
 		offset := u64(d.index) * size_of(fat.Dir_Entry)
 		at := int(offset % u64(g_volume.sector_size))
+		if d.file.is_root && d.index == int(g_volume.root_entries) && d.index > 0 { // all that such a root can have
+			break
+		}
 		if d.index == fat.DIR_ENTRIES_MOST { // no directory is longer
 			count, ok := chain_read(&d.file, offset, SECTOR_AT, 1)
 			d.failed = !ok || count != 0
@@ -133,10 +136,14 @@ long_add :: proc "contextless" (set: ^Long_Set, l: ^fat.Long_Entry, e: ^Entry) {
 entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Set) {
 	directory := short.attributes & fat.ATTR_DIRECTORY != 0
 	e.file = {
-		first        = u32(short.cluster_high) << 16 | u32(short.cluster_low),
+		first        = u32(short.cluster_low),
 		size         = 0 if directory else short.size,
 		is_directory = directory,
 		modified     = time.from_packed(u32(short.written_date) << 16 | u32(short.written_time)),
+	}
+
+	if g_volume.kind == .Fat32 { // the others have no such numbers, and what is there may be of another system
+		e.file.first |= u32(short.cluster_high) << 16
 	}
 
 	// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.
@@ -278,7 +285,7 @@ g_page_437 := [128]u16 {
 // A name matches the long or the short one of an entry. Drivers 10.3
 open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	g_dir = {}
-	g_dir.file = {first = g_volume.root, is_directory = true}
+	g_dir.file = root_file()
 	path := path
 	for name in ipc.path_next(&path) {
 		units: [NAME_UNITS_MOST]u16

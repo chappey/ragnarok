@@ -65,7 +65,7 @@ table_read :: proc "contextless" (sector: ^[512]u8) -> (entries: [4]Entry, ok: b
 	return intrinsics.unaligned_load((^[4]Entry)(&sector[ENTRIES_AT])), true
 }
 
-// Whether that is the first sector of a FAT32 or exFAT volume, from what no code to start a machine has at these places.
+// Whether that is the first sector of a FAT or exFAT volume, from what no code to start a machine has at these places.
 // Their services check all of it. A FAT volume ends in the same two bytes as a table, so this has to be asked first.
 // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31-main-and-backup-boot-sector-sub-regions
@@ -85,11 +85,16 @@ is_volume :: proc "contextless" (sector: ^[512]u8) -> bool {
 		return true
 	}
 	bytes, clusters := u16_at(sector, 11), sector[13]
-	return (sector[0] == 0xEB || sector[0] == 0xE9) &&
-	       bytes >= 512 && bytes <= 4096 && bytes & (bytes - 1) == 0 && clusters != 0 && clusters & (clusters - 1) == 0 &&
-	       u16_at(sector, 14) != 0 && sector[16] != 0 && // reserved sectors, tables
-	       u16_at(sector, 17) == 0 && u16_at(sector, 19) == 0 && u16_at(sector, 22) == 0 && // what only FAT12 and FAT16 have
-	       (sector[21] == 0xF0 || sector[21] >= 0xF8) && u16_at(sector, 36) | u16_at(sector, 38) != 0 // the sectors of a table
+	if sector[0] != 0xEB && sector[0] != 0xE9 || bytes < 512 || bytes > 4096 || bytes & (bytes - 1) != 0 ||
+	   clusters == 0 || clusters & (clusters - 1) != 0 || u16_at(sector, 14) == 0 || sector[16] == 0 || // reserved sectors, tables
+	   sector[21] != 0xF0 && sector[21] < 0xF8 {
+		return false
+	}
+	root, small, large := u16_at(sector, 17), u16_at(sector, 19), u16_at(sector, 32) | u16_at(sector, 34) // sectors of all
+	if u16_at(sector, 22) != 0 { // the sectors of a table, of FAT12 and FAT16
+		return root != 0 && small | large != 0
+	}
+	return root == 0 && small == 0 && large != 0 && u16_at(sector, 36) | u16_at(sector, 38) != 0
 }
 
 // Looks at a disk of so many blocks. Whatever is on it, `ranges` are on the disk, and this reads at most 1 + LINKS_MOST
@@ -114,7 +119,7 @@ look :: proc "contextless" (l: ^Layout, blocks: u64, read: Read, user_ptr: rawpt
 			l.kind = .Gpt
 			return
 		}
-		if e.flag & 0x7F != 0 { // then these are not entries, but part of something else, such as a FAT16 volume
+		if e.flag & 0x7F != 0 { // then these are not entries, but part of something else, such as a volume of a kind that we do not know
 			return
 		}
 		any ||= e.type != 0
