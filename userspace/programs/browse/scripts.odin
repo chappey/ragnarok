@@ -211,6 +211,7 @@ scripts_flip :: proc "contextless" () {
 	on := g_scripts.state == .Off
 	scripts_keep(name, on)
 	history_touch()
+	history_save() // now: another window that opens meanwhile has to know as well
 	page_leave()
 	page_show() // from memory, so it works for the answer to a form as well
 	if g_scripts.state != .Ended {
