@@ -1,12 +1,13 @@
 #+vet !unused-procedures
 /*
-FLAC: from a file to samples, and from samples of any rate to those of the sound card. The caller owns all
+FLAC: from a file to samples and back, and from samples of any rate to those of the sound card. The caller owns all
 memory and reads the file, of which nothing is trusted. Whole numbers only. RFC 9639, Services 27
 
   flac.odin      what is in front of the frames, going through them, and finding a place
   frame.odin     one frame
   packet.odin    frames that come one by one out of another kind of file
   input.odin     bits and sums
+  write.odin     from samples to frames
   resample.odin  two channels at 48 kHz from whatever there is
 */
 package flac

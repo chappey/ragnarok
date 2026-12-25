@@ -586,6 +586,7 @@ unified_apply :: proc(old, patch: proc() -> (line: []u8, whole, ok: bool), put: 
 - **27.6 Downmix:** Mixes up to 8 channels to 24-bit stereo (surround channels at 0.71, LFE omitted, scaled to prevent clipping).
 - **27.7 Left out:** Ogg-FLAC, whole-file MD5 check, embedded artwork, cue sheets, mid-stream rate/channel changes (RFC 9639, 9), and seeking in variable-block files from before July 2007, which do not say that they are such (RFC 9639, B.1): they play, but most seeks in them return `Damaged`, and `play` then goes on from the start of the track.
 - **27.8 Packets:** For a FLAC track in another kind of file (RFC 9639, 10.2), `open_header` reads the metadata from memory, and `decode_packet` decodes one frame, again from memory. A packet is checked like a frame of a file. If it is damaged, only that packet is lost. The file around it does the seeking.
+- **27.9 Writing:** `frame_write` makes a frame of up to 4096 samples of 16-bit stereo, and `head_write` what a file begins with. It takes the best of the five fixed predictors, up to 32 parts with their own Rice parameter, and the best of the four ways to store two sides (RFC 9639, 4.2 and 9.2). There are no linear predictors and no MD5 sum. A song of `tracker` was 4.4 % larger than what `ffmpeg` made of it, which gave back the same samples.
 
 ```
 Read  :: #type proc(user_ptr: rawptr, offset: u64, into: []u8) -> int
