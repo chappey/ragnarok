@@ -932,6 +932,29 @@ net_tells_what_came_early :: proc(t: ^testing.T) {
 }
 
 /*
+A small segment is lost while more waits to be sent. What goes out again must not have more than went out before, or the
+server acknowledges what we never sent as far as we know, and we would never believe it.
+https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.7.4
+*/
+@(test)
+net_sends_again_what_it_sent :: proc(t: ^testing.T) {
+	for sacks in ([]bool{false, true}) {
+		w := net_wire_begin()
+		defer net_wire_end(w)
+		w.c.sacks = sacks
+		w.c.window = 100
+		net.tcp_queue(w.c, make([]u8, 1000, context.temp_allocator))
+		s, _ := net_segment_next(w)
+		testing.expect(t, len(s.data) == 100 && w.c.high == 1100)
+		w.c.finished = true
+		w.c.recovering, w.c.first_due, w.c.recover, w.c.resent = true, true, 1100, 1000
+		net.tcp_output(w.c)
+		s, _ = net_segment_next(w)
+		testing.expectf(t, s.sequence == 1000 && len(s.data) == 100 && s.flags & net.FIN == 0, "%d again, %x", len(s.data), s.flags)
+	}
+}
+
+/*
 A server that loses, doubles and mixes up what we send, and says what it has, truly or not. All has to arrive as it was
 sent, and only a server that lies may get much of it twice.
 */

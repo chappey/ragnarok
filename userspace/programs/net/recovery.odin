@@ -258,17 +258,17 @@ hole_send :: proc "contextless" (c: ^Connection, last_resort: bool) -> bool {
 	return false
 }
 
-// Returns how many sequence numbers it has.
+// Returns how many sequence numbers it has. Never more than went out before: nobody would believe the acknowledgment.
 segment_again :: proc "contextless" (c: ^Connection, at: u32) -> u32 {
 	offset := at - c.una
-	length := min(c.out_count - min(offset, c.out_count), c.mss)
+	length := min(c.out_count - min(offset, c.out_count), c.mss, c.high - at)
 	for r in c.sacked.all[:c.sacked.count] {
 		if after(r.from, at) {
 			length = min(length, r.from - at)
 			break
 		}
 	}
-	is_end := c.finished && offset + length == c.out_count
+	is_end := c.finished && offset + length == c.out_count && after(c.high, at + length)
 	segment_send(c, at, length, ACK | (FIN if is_end else 0))
 	c.due = now() + c.timeout // https://www.rfc-editor.org/rfc/rfc6675.html#section-6
 	return length + (1 if is_end else 0)
