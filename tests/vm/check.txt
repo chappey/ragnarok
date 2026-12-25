@@ -5,8 +5,8 @@ wait volume 2:/
 run check 2:/
 says All of it is as it should be
 run cp 1:/samples/raven_alpha.png 2:/
-begin cp 1:/samples/voluspa_edda.pdf 2:/
-cut 300
+begin cp 1:/samples/horn.wav 2:/
+cut 1500
 wait volume 2:/
 run check 2:/
 says A change to it did not come to its end
