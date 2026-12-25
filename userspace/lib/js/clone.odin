@@ -157,8 +157,8 @@ value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bo
 			return UNDEFINED, clone_refuse(vm, "A detached ArrayBuffer")
 		}
 		into := buffer_new(vm, int(b.length), int(b.most) if b.is_resizable else -1) or_return
-		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes, int(b.length))
 		burn(vm, int(b.length) >> 8) or_return
+		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes, int(b.length))
 		made = into
 	case .View, .Data_View:
 		from := (^View)(o)

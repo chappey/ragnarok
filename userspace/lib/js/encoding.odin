@@ -85,14 +85,41 @@ encoder_encode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		s = to_string(vm, args[0]) or_return
 		keep(vm, string_value(s))
 	}
-	size := string_bytes(s) if .Wide in s.flags else int(s.length)
+	_, size := units_encode(vm, s, nil, true) or_return
 	v := view_new(vm, .Uint8, size) or_return
-	bytes := view_bytes(v)
-	text := string_text(s, bytes)
-	if .Wide not_in s.flags {
-		copy(bytes, text)
+	units_encode(vm, s, view_bytes(v)) or_return
+	return object_value(v), true
+}
+
+// UTF-8 for as much of a string as there is room for, or only the size of all of it. No character is cut.
+@(private="file")
+units_encode :: proc "contextless" (vm: ^VM, s: ^String, into: []u8, is_count := false) -> (read, written: int, ok: bool) {
+	length := int(s.length)
+	if .Wide not_in s.flags { // ASCII
+		if is_count {
+			return length, length, true
+		}
+		burn(vm, min(length, len(into)) >> 8) or_return
+		read = copy(into, narrow(s)[:length])
+		return read, read, true
 	}
-	return object_value(v), burn(vm, size >> 4)
+	for next := 0; read < length; {
+		if read >= next {
+			burn_portion(vm, 0, length - read, 3 if is_count else 2) or_return
+			next = read + PORTION
+		}
+		c, units := rune_at(s, read)
+		code, size := fmt.utf8_put(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
+		if !is_count {
+			if written + size > len(into) {
+				break
+			}
+			copy(into[written:], code[:size])
+		}
+		written += size
+		read += units
+	}
+	return read, written, true
 }
 
 // As much as there is room for. No character is cut.
@@ -106,18 +133,7 @@ encoder_into :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if !is_object(to) || as_object(to).kind != .View || (^View)(as_object(to)).item != .Uint8 {
 		return UNDEFINED, throw_type(vm, "The second argument is not a Uint8Array")
 	}
-	bytes := view_bytes((^View)(as_object(to)))
-	read, written := 0, 0
-	for read < int(s.length) {
-		c, units := rune_at(s, read)
-		code, size := fmt.utf8_put(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
-		if written + size > len(bytes) {
-			break
-		}
-		written += copy(bytes[written:], code[:size])
-		read += units
-	}
-	burn(vm, read >> 3) or_return
+	read, written := units_encode(vm, s, view_bytes((^View)(as_object(to)))) or_return
 	o := plain_new(vm)
 	(o != nil) or_return
 	value_add(vm, o, "read", count_value(read), PLAIN) or_return
@@ -196,7 +212,7 @@ decoder_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	d.goes_on = flags[0]
 	// The last script has run, so the bytes stay as they are.
 	bytes, _ := vm_bytes(input)
-	burn(vm, len(bytes) >> 3) or_return
+	burn(vm, len(bytes) >> 7) or_return
 	is_ascii := d.needed == 0
 	for byte in bytes {
 		is_ascii &&= byte < 0x80
@@ -209,7 +225,12 @@ decoder_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		return string_value(s), true
 	}
 	b := builder(vm, max(len(bytes), 16))
+	next := 0
 	for i := 0; i < len(bytes); {
+		if i >= next {
+			burn_portion(vm, 0, len(bytes) - i, 2) or_return
+			next = i + PORTION
+		}
 		byte := bytes[i]
 		if d.needed == 0 {
 			i += 1
@@ -291,10 +312,10 @@ base64_encode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	length := int(s.length)
 	made := string_reserve(vm, (length + 2) / 3 * 4, false)
 	(made != nil) or_return
-	burn(vm, length >> 3) or_return
 	digits := BASE64
 	text, at := narrow(made), 0
 	for i := 0; i < length; i += 3 {
+		burn_portion(vm, i / 3, (length + 2) / 3, 3) or_return
 		bits := u32(0)
 		for j in 0 ..< 3 {
 			unit := unit_at(s, i + j) if i + j < length else 0
@@ -320,10 +341,10 @@ base64_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	s := to_string(vm, args[0]) or_return
 	keep(vm, string_value(s))
 	b := builder(vm, max(int(s.length) / 4 * 3, 16))
-	burn(vm, int(s.length) >> 3) or_return
 	bits, digits, padding := u32(0), 0, 0
 	is_right := true
 	for i in 0 ..< int(s.length) {
+		burn_portion(vm, i, int(s.length), 3) or_return
 		value: u32
 		switch c := unit_at(s, i); c {
 		case ' ', '\t', '\n', '\f', '\r': continue
@@ -402,6 +423,7 @@ crypto_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if len(bytes) > 65536 {
 		return UNDEFINED, throw_named(vm, "QuotaExceededError", "More than 65536 random bytes were asked for at once")
 	}
+	burn(vm, len(bytes) >> 5) or_return
 	return v, random_fill(vm, bytes)
 }
 

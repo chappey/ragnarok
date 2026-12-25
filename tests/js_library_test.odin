@@ -332,6 +332,43 @@ js_buffers_and_memory :: proc(t: ^testing.T) {
 	testing.expect(t, int(vm.used) * js.GRANULE < 300 << 10)
 }
 
+@(private="file")
+looks, looks_left: int
+
+@(private="file")
+look :: proc "contextless" (user_ptr: rawptr) -> i64 {
+	looks += 1
+	looks_left -= 1
+	return 2000 if looks_left > 0 else 0
+}
+
+// The host is asked in the middle of long work on bytes, not only before or after it, and can end it there. Then there is
+// time for nothing, though there is room, and the VM goes on with the next script.
+@(test)
+js_bytes_and_fuel :: proc(t: ^testing.T) {
+	WORK := [?]string {
+		"f.set(v)", "v.set(f)", "new Float32Array(v)", "v.sort()", "v.toSorted()", "v.toReversed()", "f.slice()", "new TextDecoder().decode(v.fill(200))",
+		"new TextEncoder().encode(wide)", "new TextEncoder().encodeInto(wide, v)", "btoa(text + text + text)", "atob(text)", "Uint8Array.from(text)", "v.subarray(0, 5e4).filter(x => 1)",
+	}
+	for work in WORK {
+		testing.expect(t, js.vm_init(&vm, memory[:], 1))
+		run("var v = new Uint8Array(2e5), f = new Float32Array(2e5), text = 'YWJj'.repeat(2e4), wide = '\\u20ac'.repeat(6e4); f.constructor = {[Symbol.species]: Float64Array}")
+		vm.on_fuel = look
+		vm.fuel, looks, looks_left = 2000, 0, 1000
+		testing.expectf(t, run(work) == "" && looks >= 4, "%s: %d looks", work, looks)
+		for left in 1 ..= 3 {
+			vm.fuel, looks_left = 2000, left
+			testing.expectf(t, run(work) == "Timeout", "%s goes on", work)
+			vm.fuel, looks_left = 2000, 1000
+			testing.expect_value(t, run("console.log(new Uint8Array([1, 2]).fill(3))"), "3,3;")
+		}
+	}
+}
+
+@(test)
+js_library_errors_have_a_place :: proc(t: ^testing.T) {
+	prints(t, "for (var f of [() => structuredClone(f), () => atob('*'), () => new Uint8Array(-1), () => crypto.randomUUID()]) try { f() } catch (e) { log(e.stack.split('\\n').length, e.stack.startsWith(e.name + ': ' + e.message + '\\n    at <anonymous>:1:')) }", "3 true;3 true;3 true;3 true;")
+}
 @(test)
 js_buffers_of_the_host :: proc(t: ^testing.T) {
 	testing.expect(t, js.vm_init(&vm, memory[:], 1))
@@ -348,6 +385,9 @@ js_buffers_of_the_host :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(bytes), "Ade")
 	_, ok = js.vm_new_view(&vm, .Uint16, b, 2, 3)
 	testing.expect(t, !ok && js.vm_error_text(&vm, make([]u8, 64, context.temp_allocator)) != "")
+	_, ok = js.vm_new_buffer(&vm, -1)
+	testing.expect(t, !ok)
+	vm.error = .None
 	testing.expect(t, js.vm_detach(js.object_value(b)) && !js.vm_detach(js.NULL))
 	testing.expect_value(t, run("console.log(given.length)"), "0;")
 }

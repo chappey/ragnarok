@@ -219,14 +219,14 @@ typed_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .View:
 		source, count := view_check(vm, from) or_return
 		v = view_new(vm, item, count, proto) or_return
-		view_copy(v, 0, source, count)
-		burn(vm, count >> 4) or_return
+		view_copy(vm, v, 0, source, count) or_return
 	case:
 		method := get(vm, from, vm.names[.Iterator]) or_return
 		if !is_nullish(method) {
 			list := iterated(vm, from, method) or_return
 			v = view_new(vm, item, int(list.count), proto) or_return
 			for i in 0 ..< int(list.count) {
+				burn(vm, 1) or_return
 				view_store(vm, v, i, list.items[i]) or_return
 			}
 			break
@@ -334,6 +334,7 @@ typed_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	v := view_by(vm, this, {count_value(len(args))}, len(args)) or_return
 	for value, i in args {
+		burn(vm, 1) or_return
 		view_store(vm, v, i, value) or_return
 	}
 	return object_value(v), true
@@ -390,7 +391,9 @@ view_key :: proc "contextless" (vm: ^VM, key: Value) -> (index: int, is_number: 
 	}
 	text := string(narrow(s)[:s.length])
 	buffer: [NUMBER_TEXT]u8
-	return -1, text == "-0" || number_text(buffer[:], string_number(vm, s)) == text
+	number := string_number(vm, s)
+	vm.fuel -= i64(number_text_cost(number))
+	return -1, text == "-0" || number_text(buffer[:], number) == text
 }
 
 // Whether what it has can change without an assignment, so that nobody can promise that it does not
@@ -405,23 +408,26 @@ view_changes :: proc "contextless" (o: ^Object) -> bool {
 // Puts items of one behind `at` of another. Both have room for them, and are in different buffers, or the items are of the
 // same sort.
 @(private="file")
-view_copy :: proc "contextless" (to: ^View, at: int, from: ^View, count: int) {
+view_copy :: proc "contextless" (vm: ^VM, to: ^View, at: int, from: ^View, count: int) -> bool {
 	if count <= 0 {
-		return
+		return true
 	}
 	target := raw_data(view_bytes(to)[at << ITEM_SHIFTS[to.item]:])
-	items_copy(target, to.item, raw_data(view_bytes(from)), from.item, count)
+	return items_copy(vm, target, to.item, raw_data(view_bytes(from)), from.item, count)
 }
 
 @(private="file")
-items_copy :: proc "contextless" (to: [^]u8, to_item: View_Item, from: [^]u8, from_item: View_Item, count: int) {
+items_copy :: proc "contextless" (vm: ^VM, to: [^]u8, to_item: View_Item, from: [^]u8, from_item: View_Item, count: int) -> bool {
 	if to_item == from_item {
+		burn(vm, count << ITEM_SHIFTS[to_item] >> 8) or_return
 		intrinsics.mem_copy(to, from, count << ITEM_SHIFTS[to_item])
-		return
+		return true
 	}
 	for i in 0 ..< count {
+		burn_portion(vm, i, count, 3) or_return
 		item_write(&to[i << ITEM_SHIFTS[to_item]], to_item, item_read(&from[i << ITEM_SHIFTS[from_item]], from_item))
 	}
+	return true
 }
 
 // https://262.ecma-international.org/16.0/#sec-%typedarray%.prototype.set
@@ -455,15 +461,15 @@ typed_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	if at + count > room {
 		return UNDEFINED, throw_range(vm, "offset is out of bounds")
 	}
-	burn(vm, count >> 4) or_return
 	if source.buffer != v.buffer || source.item == v.item {
-		view_copy(v, at, source, count)
+		view_copy(vm, v, at, source, count) or_return
 	} else if count > 0 { // What is written could be read again.
 		bytes := count << ITEM_SHIFTS[source.item]
 		copied := raw_new(vm, u8, bytes)
 		(copied != nil) or_return
+		burn(vm, bytes >> 8) or_return
 		intrinsics.mem_copy_non_overlapping(copied, raw_data(view_bytes(source)), bytes)
-		items_copy(raw_data(view_bytes(v)[at << ITEM_SHIFTS[v.item]:]), v.item, copied, source.item, count)
+		items_copy(vm, raw_data(view_bytes(v)[at << ITEM_SHIFTS[v.item]:]), v.item, copied, source.item, count) or_return
 	}
 	return UNDEFINED, true
 }
@@ -482,18 +488,21 @@ typed_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	_, length = view_check(vm, this) or_return
 	there, _ := view_count(made)
 	count = min(count, length - from, there)
-	burn(vm, max(count, 0) >> 4) or_return
 	if made.item != v.item {
 		for i in 0 ..< count {
+			burn_portion(vm, i, count, 2) or_return
 			value, _ := view_load(v, from + i)
 			view_put(made, i, as_number(value))
 		}
 	} else if count > 0 {
 		source, target := view_bytes(v)[from << ITEM_SHIFTS[v.item]:], view_bytes(made)
+		size := count << ITEM_SHIFTS[v.item]
 		if made.buffer != v.buffer {
-			intrinsics.mem_copy_non_overlapping(raw_data(target), raw_data(source), count << ITEM_SHIFTS[v.item])
+			burn(vm, size >> 8) or_return
+			intrinsics.mem_copy_non_overlapping(raw_data(target), raw_data(source), size)
 		} else { // One byte after the other, as it says, which can be seen if they overlap.
-			for i in 0 ..< count << ITEM_SHIFTS[v.item] {
+			for i in 0 ..< size {
+				burn_portion(vm, i, size, 5) or_return
 				target[i] = source[i]
 			}
 		}
@@ -533,8 +542,8 @@ typed_copy_within :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	count = min(count, length - from, length - to)
 	if count > 0 {
 		bytes, shift := view_bytes(v), ITEM_SHIFTS[v.item]
+		burn(vm, count << shift >> 8) or_return
 		intrinsics.mem_copy(raw_data(bytes[to << shift:]), raw_data(bytes[from << shift:]), count << shift)
-		burn(vm, count >> 5) or_return
 	}
 	return this, true
 }
@@ -550,11 +559,12 @@ typed_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	to = min(to, length)
 	if from < to {
 		shift := ITEM_SHIFTS[v.item]
-		bytes := raw_data(view_bytes(v))
-		for i in from ..< to {
-			item_write(&bytes[i << shift], v.item, number)
+		bytes := view_bytes(v)[from << shift:to << shift]
+		burn(vm, len(bytes) >> 8) or_return
+		item_write(raw_data(bytes), v.item, number)
+		for done := 1 << shift; done < len(bytes); done *= 2 { // twice as many each time
+			copy(bytes[done:], bytes[:done])
 		}
-		burn(vm, (to - from) >> 4) or_return
 	}
 	return this, true
 }
@@ -598,6 +608,7 @@ typed_filter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	vm.temps_count = mark
 	made := view_species(vm, v, {count_value(int(list.count))}, int(list.count)) or_return
 	for i in 0 ..< int(list.count) {
+		burn(vm, 1) or_return
 		view_store(vm, made, i, list.items[i]) or_return // numbers, or undefined, so no script runs
 	}
 	return object_value(made), true
@@ -611,8 +622,8 @@ typed_filter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 numbers_in_order :: proc "contextless" (vm: ^VM, v: ^View, count: int) -> (keys: [^]i64, ok: bool) {
 	keys = raw_new(vm, i64, count)
 	(keys != nil) or_return
-	burn(vm, count * int(bits_for(u32(count))) >> 3) or_return
 	for i in 0 ..< count {
+		burn_portion(vm, i, count, 3) or_return
 		value, _ := view_load(v, i)
 		keys[i] = key_flip(transmute(i64)as_number(value))
 	}
@@ -636,9 +647,11 @@ numbers_in_order :: proc "contextless" (vm: ^VM, v: ^View, count: int) -> (keys:
 		keys[at] = key
 	}
 	for i := count / 2 - 1; i >= 0; i -= 1 {
+		burn(vm, 1) or_return
 		sink(keys[:count], i)
 	}
 	for end := count - 1; end > 0; end -= 1 {
+		burn(vm, 2) or_return // about 100 ns for a million
 		keys[0], keys[end] = keys[end], keys[0]
 		sink(keys[:end], 0)
 	}
@@ -663,6 +676,7 @@ sort_into :: proc "contextless" (vm: ^VM, v, to: ^View, count: int, f: Value) ->
 		if count > 0 {
 			keys := numbers_in_order(vm, v, count) or_return
 			for i in 0 ..< count {
+				burn_portion(vm, i, count, 3) or_return
 				view_put(to, i, transmute(f64)key_flip(keys[i]))
 			}
 		}
@@ -670,9 +684,10 @@ sort_into :: proc "contextless" (vm: ^VM, v, to: ^View, count: int, f: Value) ->
 	}
 	list, _, there, _ := sorted(vm, v, count, f, false) or_return
 	for i in 0 ..< there {
+		burn_portion(vm, i, there, 3) or_return
 		view_put(to, i, as_number(list.items[i]))
 	}
-	return burn(vm, there >> 2)
+	return true
 }
 
 @(private="file")
@@ -695,10 +710,11 @@ typed_to_reversed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	v, count := view_check(vm, this) or_return
 	made := view_new(vm, v.item, count) or_return
 	for i in 0 ..< count {
+		burn_portion(vm, i, count, 2) or_return
 		value, _ := view_load(v, count - 1 - i)
 		view_put(made, i, as_number(value))
 	}
-	return object_value(made), burn(vm, count >> 3)
+	return object_value(made), true
 }
 
 // https://262.ecma-international.org/16.0/#sec-%typedarray%.prototype.with
@@ -713,10 +729,11 @@ typed_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		return UNDEFINED, throw_range(vm, "Invalid index")
 	}
 	made := view_new(vm, v.item, count) or_return
-	view_copy(made, 0, v, min(count, there))
+	view_copy(vm, made, 0, v, min(count, there)) or_return
 	for i in there ..< count { // what is not there any more is undefined
+		burn_portion(vm, i - there, count - there, 4) or_return
 		view_put(made, i, transmute(f64)u64(0x7FF8 << 48))
 	}
 	view_put(made, at, number)
-	return object_value(made), burn(vm, count >> 4)
+	return object_value(made), true
 }

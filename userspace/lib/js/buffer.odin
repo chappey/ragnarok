@@ -64,6 +64,9 @@ ITEM_SHIFTS := [View_Item]u8 {
 
 // All 0. Throws if there is no room, which a script can catch.
 vm_new_buffer :: proc "contextless" (vm: ^VM, length: int) -> (b: ^Buffer, ok: bool) {
+	if length < 0 {
+		return nil, throw_range(vm, "Invalid array buffer length")
+	}
 	buffers_ready(vm) or_return
 	return buffer_new(vm, length)
 }
@@ -141,6 +144,16 @@ buffer_detach :: proc "contextless" (b: ^Buffer) {
 buffer_move :: proc "contextless" (from, to: ^Buffer) {
 	to.bytes, to.length, to.most, to.is_resizable = from.bytes, from.length, from.most, from.is_resizable
 	buffer_detach(from)
+}
+
+@(private)
+PORTION :: 1 << 14
+
+// Fuel for a loop over many items, before every so many of them: the host may only wait for a part of it. An item takes as
+// long as 1 / 2^share instructions.
+@(private)
+burn_portion :: #force_inline proc "contextless" (vm: ^VM, at, count: int, share: uint) -> bool {
+	return at & (PORTION - 1) != 0 || burn(vm, min(count - at, PORTION) >> share + 1)
 }
 
 // Like a length, but what cannot be one is a mistake.
@@ -272,9 +285,10 @@ buffer_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	attached_check(vm, b) or_return
 	count = min(count, int(b.length) - from) // It may be shorter now.
 	if count > 0 {
+		burn(vm, count >> 8) or_return
 		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes[from:], count)
 	}
-	return made, burn(vm, max(count, 0) >> 8)
+	return made, true
 }
 
 // What is cut off is 0 when it comes back.
@@ -292,10 +306,11 @@ buffer_resize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	}
 	cut := int(b.length) - length
 	if cut > 0 {
+		burn(vm, cut >> 8) or_return
 		intrinsics.mem_zero(b.bytes[length:], cut)
 	}
 	b.length = u32(length)
-	return UNDEFINED, burn(vm, max(cut, 0) >> 8)
+	return UNDEFINED, true
 }
 
 // https://262.ecma-international.org/16.0/#sec-arraybuffercopyanddetach
@@ -318,11 +333,12 @@ transferred :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_fixed
 	}
 	made := buffer_new(vm, length, most) or_return
 	count := min(length, int(b.length))
+	burn(vm, count >> 8) or_return
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(made.bytes, b.bytes, count)
 	}
 	buffer_detach(b)
-	return object_value(made), burn(vm, count >> 8)
+	return object_value(made), true
 }
 
 @(private="file")
