@@ -580,7 +580,8 @@ picture_block :: proc "contextless" (r: ^Reader, index: int) {
 EXTRA_NAMES :: [?]struct {
 	extra: office.Extra,
 	name:  string,
-}{{.Charts, "charts"}, {.Pictures, "pictures"}, {.Comments, "comments"}, {.Objects, "objects"}, {.Controls, "controls"}, {.Foreign, "files in it"}, {.Headers, "headers and footers"}}
+}{{.Charts, "charts"}, {.Pictures, "pictures"}, {.Comments, "comments"}, {.Objects, "objects"}, {.Controls, "controls"}, {.Foreign, "files in it"}, {.Headers, "headers and footers"}, {.Notes, "notes after the first 4096"}}
+#assert(office.NOTES_MOST == 4096)
 
 // The last lines, as the bar has not always room for all of it.
 @(private = "file")

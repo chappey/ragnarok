@@ -1018,7 +1018,11 @@ note_place :: proc "contextless" (d: ^Document, id: int, is_end: bool) -> (at: i
 note_hand :: proc "contextless" (d: ^Document, id: int, is_end: bool, kind: Piece_Kind) -> Error {
 	at, is_there := note_place(d, id, is_end)
 	if !is_there {
-		if kind == .Note_Text || d.note_count == NOTES_MOST {
+		if kind == .Note_Text {
+			return .None
+		}
+		if d.note_count == NOTES_MOST {
+			d.extras[.Notes] += 1
 			return .None
 		}
 		d.note_totals[int(is_end)] += 1

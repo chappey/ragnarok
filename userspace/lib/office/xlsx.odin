@@ -64,6 +64,7 @@ Extra :: enum u8 {
 	Equations, // which are written in one line
 	Foreign, // parts that are files of another kind
 	Headers, // and footers
+	Notes, // for which there was no room
 }
 
 Workbook :: struct {

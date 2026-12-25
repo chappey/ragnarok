@@ -229,6 +229,21 @@ docx_has_links_and_notes :: proc(t: ^testing.T) {
 }
 
 @(test)
+docx_says_that_notes_are_missing :: proc(t: ^testing.T) {
+	w := word_make()
+	defer word_free(w)
+	body := strings.builder_make(context.temp_allocator)
+	strings.write_string(&body, "<w:p><w:r>")
+	for i in 1 ..= office.NOTES_MOST + 3 {
+		fmt.sbprintf(&body, `<w:footnoteReference w:id="%d"/>`, i)
+	}
+	strings.write_string(&body, `<w:footnoteReference w:id="1"/></w:r></w:p>`) // that one has a place
+	text, error := word_read(t, w, word_file(strings.to_string(body)))
+	testing.expect_value(t, error, office.Error.None)
+	testing.expect(t, strings.contains(text, "[^4095][^4096][^1]\n"))
+	testing.expect_value(t, w.d.extras[.Notes], 3)
+}
+@(test)
 docx_has_pictures_and_boxes :: proc(t: ^testing.T) {
 	w := word_make()
 	defer word_free(w)
