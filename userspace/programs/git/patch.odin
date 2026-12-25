@@ -135,20 +135,15 @@ patch_put :: proc "contextless" (path: string, old, new: Side) {
 	}
 	diff.compare(&texts[0], &texts[1], g_work[:count], STEPS_MOST)
 	diff.settle(&texts[0], &texts[1])
-	names: [2][git.PATH_BYTES_MOST + 2]u8
-	name :: proc "contextless" (buffer: []u8, before, path: string, mode: u32) -> string {
-		if mode == 0 {
-			return "/dev/null"
+	buffers: [2][git.QUOTED_BYTES_MOST]u8
+	names := [2]string{"/dev/null", "/dev/null"}
+	for mode, i in ([2]u32{old.mode, new.mode}) {
+		if mode != 0 {
+			names[i] = git.path_quote("a/" if i == 0 else "b/", path, &buffers[i], with_blanks = false, for_screen = g_columns > 0)
 		}
-		n := copy(buffer, before)
-		n += copy(buffer[n:], path)
-		for &c in buffer[:n] { // the lines above have such a name as it is
-			c = '?' if c < ' ' else c
-		}
-		return string(buffer[:n])
 	}
 	g_patch = {at_start = true}
-	diff.unified_write(&texts[0], &texts[1], name(names[0][:], "a/", path, old.mode), name(names[1][:], "b/", path, new.mode), patch_text_put, heads = true)
+	diff.unified_write(&texts[0], &texts[1], names[0], names[1], patch_text_put, heads = true)
 }
 
 // Whether there is room for all lines of a text.
