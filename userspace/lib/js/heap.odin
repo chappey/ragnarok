@@ -17,6 +17,10 @@ BINS       :: SMALL_MOST + 26
 TEMPS_MOST :: 256 // our choice. With more than that nothing is collected until there are less again
 TRIES_MOST :: 32 // our choice: blocks looked at in a list of large ones before the next one is taken
 
+// To test natives: a collection at every chance, and what it frees is overwritten. A value that a native forgot to keep is
+// gone at once then, and not once in a million runs. `odin build ... -define:JS_COLLECT_ALWAYS=true`
+COLLECT_ALWAYS :: #config(JS_COLLECT_ALWAYS, false)
+
 @(private)
 block_at :: #force_inline proc "contextless" (vm: ^VM, at: u32) -> ^Header {
 	return (^Header)(vm.heap[int(at) * GRANULE:])
@@ -107,6 +111,11 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 		return nil
 	}
 	granules := u32((bytes + GRANULE - 1) / GRANULE)
+	when COLLECT_ALWAYS {
+		if vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+			collect(vm)
+		}
+	}
 	h := block_take(vm, granules, vm.limit, false)
 	if h == nil {
 		if vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
@@ -190,6 +199,9 @@ mark_raw :: #force_inline proc "contextless" (raw: rawptr) {
 mark_block :: proc "contextless" (vm: ^VM, h: ^Header) {
 	if h == nil || .Marked in h.flags {
 		return
+	}
+	if .Awaited in h.flags {
+		entries_ready(vm, h)
 	}
 	h.flags += {.Marked}
 	if h.kind != .Raw && h.kind != .Free {
@@ -286,6 +298,8 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark(vm, (^Wrapper)(h).primitive)
 	case .Map, .Set:
 		mark_table(vm, &(^Map)(h).content)
+	case .Weak_Map, .Weak_Set, .Weak_Ref, .Finalization_Registry:
+		mark_weak(vm, (^Weak)(h))
 	case .Regexp:
 		r := (^Regexp)(h)
 		mark(vm, r.source)
@@ -314,6 +328,118 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_block(vm, p.list)
 		mark_block(vm, p.url)
 	}
+}
+
+// -- What does not keep what it refers to --
+
+@(private="file")
+entry_index :: proc "contextless" (vm: ^VM, entry: ^Entry) -> u32 {
+	return u32((uintptr(entry) - uintptr(vm.heap)) / align_of(Entry))
+}
+
+@(private="file")
+entry_at :: proc "contextless" (vm: ^VM, index: u32) -> ^Entry {
+	return (^Entry)(vm.heap[int(index) * align_of(Entry):])
+}
+
+@(private="file")
+is_marked :: proc "contextless" (v: Value) -> bool {
+	return .Marked in header_value(v).flags
+}
+
+/*
+The value of an entry of a WeakMap is kept if both the map and the key are, so it is only marked once both have been: such
+a pair is an ephemeron, https://en.wikipedia.org/wiki/Ephemeron. To go through all maps again and again until nothing is
+new takes quadratic time for a chain of keys. So an entry whose key is not marked yet is put in a list of that key, in the
+field that only a marked block needs, and each entry is looked at twice at most.
+*/
+@(private="file")
+mark_weak :: proc "contextless" (vm: ^VM, w: ^Weak) {
+	w.next, vm.weak = vm.weak, w
+	#partial switch w.kind {
+	case .Weak_Set:
+		mark_raw((^Weak_Map)(w).content.entries)
+	case .Weak_Map:
+		t := &(^Weak_Map)(w).content
+		mark_raw(t.entries)
+		for i in 0 ..< t.count {
+			entry := &t.entries[i]
+			if entry.key == HOLE {
+				continue
+			}
+			if is_marked(entry.key) {
+				mark(vm, entry.value)
+				continue
+			}
+			key := header_value(entry.key)
+			entry.wait = key.link if .Awaited in key.flags else 0
+			key.link = entry_index(vm, entry)
+			key.flags += {.Awaited}
+		}
+	case .Weak_Ref:
+		if r := (^Weak_Ref)(w); r.job == vm.job_count {
+			mark(vm, r.target)
+		}
+	case .Finalization_Registry:
+		r := (^Finalization_Registry)(w)
+		mark(vm, r.cleanup)
+		mark_raw(r.cells)
+		for i in 0 ..< r.count {
+			mark(vm, r.cells[i].held)
+		}
+	}
+}
+
+// A key that entries wait for is about to be marked. Their values are marked later, as this has no end otherwise.
+@(private="file")
+entries_ready :: proc "contextless" (vm: ^VM, key: ^Header) {
+	for at := key.link; at != 0; {
+		entry := entry_at(vm, at)
+		at, entry.wait, vm.ready = entry.wait, vm.ready, at
+	}
+	key.link = 0
+	key.flags -= {.Awaited}
+}
+
+// Forgets what is not there after this collection.
+@(private="file")
+weak_clear :: proc "contextless" (vm: ^VM) {
+	for w := vm.weak; w != nil; w = w.next {
+		#partial switch w.kind {
+		case .Weak_Map, .Weak_Set:
+			t := &(^Weak_Map)(w).content
+			for i in 0 ..< t.count {
+				if entry := &t.entries[i]; entry.key != HOLE && !is_marked(entry.key) {
+					entry.key = HOLE
+					t.live -= 1
+				}
+			}
+			if t.live < t.count {
+				table_pack(t)
+			}
+		case .Weak_Ref:
+			if r := (^Weak_Ref)(w); r.target != UNDEFINED && !is_marked(r.target) {
+				r.target = UNDEFINED
+			}
+		case .Finalization_Registry:
+			r := (^Finalization_Registry)(w)
+			has_lost := false
+			for &cell in r.cells[:r.count] {
+				if cell.token != UNDEFINED && !is_marked(cell.token) {
+					cell.token = UNDEFINED
+				}
+				if cell.target != HOLE && !is_marked(cell.target) {
+					cell.target = HOLE
+				}
+				has_lost |= cell.target == HOLE
+			}
+			if has_lost && !r.is_queued {
+				r.is_queued = true
+				r.later, vm.registries = vm.registries, r
+			}
+		}
+	}
+	vm.weak = nil
 }
 
 // Mark and sweep. McCarthy, Recursive Functions of Symbolic Expressions (1960), with a list through the headers in
@@ -351,12 +477,24 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark_block(vm, vm.rejections)
 	mark_block(vm, vm.retained)
 	mark_raw(vm.atoms)
-	for vm.gray != 0 {
-		h := block_at(vm, vm.gray)
-		vm.gray = h.link
-		h.link = 0
-		mark_inside(vm, h)
+	for r := vm.registries; r != nil; r = r.later {
+		mark_block(vm, r)
 	}
+	for {
+		if vm.gray != 0 {
+			h := block_at(vm, vm.gray)
+			vm.gray = h.link
+			h.link = 0
+			mark_inside(vm, h)
+		} else if vm.ready != 0 {
+			entry := entry_at(vm, vm.ready)
+			vm.ready = entry.wait
+			mark(vm, entry.value)
+		} else {
+			break
+		}
+	}
+	weak_clear(vm)
 	// A key that nothing has any more is forgotten.
 	for i in 0 ..< vm.atom_capacity {
 		if s := vm.atoms[i]; uintptr(s) > ATOM_DELETED && .Marked not_in s.flags {
@@ -385,8 +523,15 @@ sweep :: proc "contextless" (vm: ^VM) {
 				bin_push(vm, free_from, at - free_from)
 				free_from = 0
 			}
-		} else if free_from == 0 {
-			free_from = at
+		} else {
+			if free_from == 0 {
+				free_from = at
+			}
+			when COLLECT_ALWAYS {
+				for &byte in ([^]u8)(h)[:int(size) * GRANULE] {
+					byte = 0xDD
+				}
+			}
 		}
 		at += size
 	}

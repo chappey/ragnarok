@@ -159,6 +159,10 @@ Kind :: enum u8 {
 	Date, // a Wrapper around its time
 	Map,
 	Set,
+	Weak_Map,
+	Weak_Set,
+	Weak_Ref,
+	Finalization_Registry,
 	Regexp,
 	Promise,
 	Iterator,
@@ -178,6 +182,8 @@ Flag :: enum u16 {
 	Frozen, // Array: its items cannot change either
 	Has_Fields, // Function: name, length and prototype are among its properties
 	Private, // Symbol: a #name, which only code in its class can use as a key
+	Registered, // Symbol: of Symbol.for, which anyone can ask for again
+	Awaited, // while collecting: `link` leads to the entries of WeakMaps that have it as their key
 }
 
 // In front of each block of the heap
@@ -245,6 +251,7 @@ Entry :: struct {
 	using _: struct #raw_union {
 		flags: Property_Flags, // of a property
 		order: u32, // of an entry in a Map or Set
+		wait:  u32, // of an entry in a WeakMap, while collecting: the next one that waits, as `entry_index` counts
 	},
 }
 
@@ -316,6 +323,39 @@ Wrapper :: struct {
 Map :: struct { // and Set
 	using object: Object,
 	content:      Table,
+}
+
+// Something that refers to others without keeping them: a WeakMap, WeakSet, WeakRef or FinalizationRegistry
+Weak :: struct {
+	using object: Object,
+	next:         ^Weak, // that was marked, while collecting
+}
+
+Weak_Map :: struct { // and WeakSet
+	using weak: Weak,
+	content:    Table,
+}
+
+Weak_Ref :: struct {
+	using weak: Weak,
+	target:     Value, // UNDEFINED once it is gone
+	job:        u32, // the last one that has seen the target, which has to stay until that is through
+}
+
+Finalization_Registry :: struct {
+	using weak: Weak,
+	cleanup:    Value,
+	cells:      [^]Registry_Cell,
+	count:      u32,
+	capacity:   u32,
+	later:      ^Finalization_Registry, // the next one in `VM.registries`
+	is_queued:  bool,
+}
+
+Registry_Cell :: struct {
+	target: Value, // HOLE once it is gone
+	token:  Value, // UNDEFINED if it is gone, or there was none
+	held:   Value,
 }
 
 Regexp :: struct {

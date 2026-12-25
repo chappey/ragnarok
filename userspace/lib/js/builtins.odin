@@ -61,11 +61,20 @@ method_share :: proc "contextless" (vm: ^VM, on: ^Object, name: string, from: ^O
 }
 
 @(private)
-getter_add :: proc "contextless" (vm: ^VM, on: ^Object, name: string, getter: Native_Proc, setter: Native_Proc = nil) -> bool {
+getter_add :: proc "contextless" (vm: ^VM, on: ^Object, name: string, getter: Native_Proc, setter: Native_Proc = nil, data := -1) -> bool {
 	mark := vm.temps_count
 	defer vm.temps_count = mark
 	vm_define_accessor(vm, on, name, getter, setter) or_return
-	on.table.entries[on.table.count - 1].flags -= {.Enumerable}
+	entry := &on.table.entries[on.table.count - 1]
+	entry.flags -= {.Enumerable}
+	if data >= 0 {
+		a := (^Accessor)(as_pointer(entry.value))
+		for f in ([2]Value{a.get, a.set}) {
+			if is_object(f) {
+				(^Function)(as_object(f)).data[0] = int_value(i32(data))
+			}
+		}
+	}
 	return true
 }
 
@@ -77,20 +86,23 @@ value_add :: proc "contextless" (vm: ^VM, on: ^Object, name: string, value: Valu
 	return entry_add(vm, on, key, value, flags) != nil
 }
 
-// The function of the global object that belongs to a prototype
+// The function of the global object that belongs to a prototype. `data` is for it and those of the prototype.
 @(private)
-class_add :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, arity: int, proto: Proto, methods: []Method, statics: []Method = nil) -> (f: ^Function, ok: bool) {
+class_add :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, arity: int, proto: Proto, methods: []Method, statics: []Method = nil, data := -1) -> (f: ^Function, ok: bool) {
 	mark := vm.temps_count
 	defer vm.temps_count = mark
 	key := key_of(vm, name) or_return
 	f = native_new(vm, key, native, arity)
 	(f != nil) or_return
 	f.is_maker = true
+	if data >= 0 {
+		f.data[0] = int_value(i32(data))
+	}
 	p := vm.protos[proto]
 	(entry_add(vm, f, vm.names[.Prototype], object_value(p), {}) != nil) or_return
 	(entry_add(vm, p, vm.names[.Constructor], object_value(f), HIDDEN) != nil) or_return
 	(entry_add(vm, vm.global, key, object_value(f), HIDDEN) != nil) or_return
-	methods_add(vm, p, methods) or_return
+	methods_add(vm, p, methods, data) or_return
 	methods_add(vm, f, statics) or_return
 	return f, true
 }
@@ -151,6 +163,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	string_setup(vm) or_return
 	number_setup(vm) or_return
 	map_setup(vm) or_return
+	weak_setup(vm) or_return
 	generator_setup(vm) or_return
 	async_setup(vm) or_return
 	promise_setup(vm) or_return
@@ -985,6 +998,7 @@ symbol_for :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		return entry.value, true
 	}
 	v := symbol_new(vm, string_value(atom)) or_return
+	header_value(v).flags += {.Registered}
 	return v, entry_add(vm, registry, string_value(atom), v, PLAIN) != nil
 }
 

@@ -100,6 +100,39 @@ table_remove :: proc "contextless" (t: ^Table, entry: ^Entry) {
 	t.live -= 1
 }
 
+// Takes out the deleted entries where it is, for the collector, which must not allocate. What it needs no more of its
+// block becomes one of its own, for the sweep that follows to find.
+@(private)
+table_pack :: proc "contextless" (t: ^Table) {
+	count := u32(0)
+	for i in 0 ..< t.count {
+		if t.entries[i].key != HOLE {
+			t.entries[count] = t.entries[i]
+			count += 1
+		}
+	}
+	t.count, t.live = count, count
+	for t.capacity > 4 && t.live <= t.capacity / 4 {
+		t.capacity /= 2
+	}
+	buckets := int(t.capacity) if t.capacity > FEW else 0
+	h := header_of(t.entries)
+	size := u32((size_of(Header) + int(t.capacity) * size_of(Entry) + buckets * size_of(u32) + GRANULE - 1) / GRANULE)
+	if size < h.size {
+		rest := (^Header)(uintptr(h) + uintptr(size) * GRANULE)
+		rest^ = {size = h.size - size, kind = .Free}
+		h.size = size
+	}
+	if buckets == 0 {
+		return
+	}
+	intrinsics.mem_zero(buckets_of(t), buckets * size_of(u32))
+	for i in 0 ..< count {
+		bucket := bucket_of(t, t.entries[i].key)
+		t.entries[i].next, bucket^ = bucket^, i + 1
+	}
+}
+
 // -- Properties --
 
 // What an object has under a key itself

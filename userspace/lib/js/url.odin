@@ -60,14 +60,8 @@ url_setup :: proc "contextless" (vm: ^VM) -> bool {
 	proto := vm.protos[.Url]
 	tag_add(vm, proto, "URL") or_return
 	for name, part in PART_NAMES {
-		getter_add(vm, proto, name, part_get, part_set if part != .Origin else nil) or_return
-		entry := &proto.table.entries[proto.table.count - 1]
-		entry.flags += {.Enumerable} // as Web IDL has it
-		a := (^Accessor)(as_pointer(entry.value))
-		(^Function)(as_object(a.get)).data[0] = int_value(i32(part))
-		if is_object(a.set) {
-			(^Function)(as_object(a.set)).data[0] = int_value(i32(part))
-		}
+		getter_add(vm, proto, name, part_get, part_set if part != .Origin else nil, int(part)) or_return
+		proto.table.entries[proto.table.count - 1].flags += {.Enumerable} // as Web IDL has it
 	}
 	getter_add(vm, proto, "searchParams", url_search_params) or_return
 	class_add(vm, "URLSearchParams", params_make, 0, .Url_Params, PARAMS_METHODS[:]) or_return

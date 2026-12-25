@@ -1,15 +1,15 @@
 #+vet !unused-procedures
 /*
 JavaScript, as in ECMA-262, 11th edition (ES2020): https://262.ecma-international.org/11.0/, with the fields and private
-names of classes from the 13th: https://262.ecma-international.org/13.0/
+names of classes from the 13th: https://262.ecma-international.org/13.0/. What of the library is from a later one says so.
 
 A script is compiled to instructions of our own, which are data, and `run` in execute.odin goes through those. No machine
 code is made: Security 4.1. Everything a script has is in memory that the caller gives to `vm_init`, with a garbage
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules, `with`, `eval`, BigInt, typed arrays, WeakMap, Proxy and Reflect. A script that uses one gets an
-error. The items of an array are plain values, without getters or attributes.
+Left out are modules, `with`, `eval`, BigInt, typed arrays, Proxy and Reflect. A script that uses one gets an error. The
+items of an array are plain values, without getters or attributes.
 */
 package js
 
@@ -94,6 +94,10 @@ Proto :: enum u8 {
 	Regexp,
 	Map,
 	Set,
+	Weak_Map,
+	Weak_Set,
+	Weak_Ref,
+	Finalization_Registry,
 	Promise,
 	Date,
 	Iterator, // of arrays, strings, maps and sets
@@ -137,6 +141,10 @@ VM :: struct {
 	bins:             [BINS]u32, // free blocks by size
 	bins_used:        u64, // of those below SMALL_MOST
 	gray:             u32, // marked blocks that were not looked into yet
+	ready:            u32, // entries of a WeakMap whose key was just marked, as `entry_index` counts
+	weak:             ^Weak, // what was marked that refers to something without keeping it
+	job_count:        u32, // which job runs, for WeakRef
+	registries:       ^Finalization_Registry, // that have to call their functions
 	used:             u32, // granules that were in use after the last collection
 	collections:      u32,
 	compiling:        int,
@@ -262,6 +270,9 @@ enter :: proc "contextless" (vm: ^VM) {
 // Forgets what was noted since `temps`, but not the result.
 @(private="file")
 leave :: proc "contextless" (vm: ^VM, temps: int, result := UNDEFINED) -> (value: Value, error: Error) {
+	if vm.depth == 0 {
+		vm.job_count += 1
+	}
 	vm.temps_count = temps if vm.depth > 0 else 0
 	return keep(vm, result), vm.error
 }
@@ -322,6 +333,8 @@ vm_call :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -> (resul
 }
 
 // Runs what waits for promises, and what that leads to, until nothing is left. An event loop does this after each call.
+// The functions of a FinalizationRegistry are called here too. What one of them throws is returned, and the rest is left for
+// the next time.
 vm_drain_microtasks :: proc "contextless" (vm: ^VM) -> Error {
 	enter(vm)
 	temps := vm.temps_count

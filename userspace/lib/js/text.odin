@@ -64,9 +64,8 @@ string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	getter_add(vm, proto, "source", regexp_source) or_return
 	getter_add(vm, proto, "flags", regexp_flags) or_return
 	for name, flag in FLAGS {
-		getter_add(vm, proto, name, regexp_flag) or_return
-		entry := &proto.table.entries[proto.table.count - 1]
-		(^Function)(as_object((^Accessor)(as_pointer(entry.value)).get)).data[0] = int_value(i32(flag))
+		getter_add(vm, proto, name, regexp_flag, data = int(flag)) or_return
+
 	}
 	return true
 }

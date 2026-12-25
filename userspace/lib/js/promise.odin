@@ -401,8 +401,12 @@ promise_race :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 	mark := vm.temps_count
-	for vm.jobs_done < vm.jobs.count {
+	for vm.jobs_done < vm.jobs.count || vm.registries != nil {
 		vm.temps_count = mark
+		if vm.jobs_done == vm.jobs.count {
+			registries_run(vm) or_return
+			continue
+		}
 		at := vm.jobs_done
 		job: [JOB_VALUES]Value
 		copy(job[:], vm.jobs.items[at:at + JOB_VALUES])
@@ -417,6 +421,7 @@ jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 			vm.jobs_done = 0
 		}
 		burn(vm, 1) or_return
+		vm.job_count += 1
 		job_run(vm, Job(as_int(job[0])), job[1], job[2], job[3]) or_return
 	}
 	rejections_clean(vm)

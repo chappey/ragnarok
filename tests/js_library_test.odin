@@ -67,3 +67,67 @@ js_methods_made_with_little_memory :: proc(t: ^testing.T) {
 		testing.expect_value(t, run("console.log(Math.max(1, 2), [3].map(x => x + 1).join())"), "2 4;")
 	}
 }
+// -- What does not keep its keys: 23.3, 23.4, and 26 of the 12th edition --
+
+@(test)
+js_weak_map :: proc(t: ^testing.T) {
+	prints(t, "var a = {}, b = Symbol(), m = new WeakMap([[a, 1], [b, 2]]); log(m.get(a), m.get(b), m.has({}), m.get(1), m.delete(a), m.delete(a), m.has(a), m.set(a, 3) === m, m)", "1 2 false  true false false true [object WeakMap];")
+	prints(t, "log(fails(() => new WeakMap([[1, 1]])), fails(() => new WeakSet().add('a')), fails(() => new WeakMap().set(Symbol.for('a'), 1)), fails(() => WeakMap()), fails(() => Map.prototype.get.call(new WeakMap, {})))", "TypeError TypeError TypeError TypeError TypeError;")
+	prints(t, "var a = {}, s = new WeakSet([a, a]); log(s.has(a), s.delete(a), s.has(a), 'size' in s)", "true true false false;")
+}
+
+@(test)
+js_weak_map_forgets :: proc(t: ^testing.T) {
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var m = new WeakMap, s = new WeakSet")
+	js.vm_gc(&vm)
+	before := vm.used
+	// Each value has its own key, so nothing but the entry itself keeps the two.
+	run("(() => { for (var i = 0; i < 3000; i++) { var k = {}; m.set(k, {k, text: 'n' + i}); s.add(k) } })()")
+	js.vm_gc(&vm)
+	testing.expectf(t, vm.used < before + 100, "%d granules became %d", before, vm.used)
+	// Every second one goes, and the others can still be found.
+	result := run("var keys = []; for (var i = 0; i < 100; i++) { var k = {}; m.set(k, 'v' + i); s.add(k); if (i % 2) keys.push(k) }")
+	testing.expect_value(t, result, "")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("console.log(keys.every((k, i) => m.get(k) == 'v' + (i * 2 + 1) && s.has(k)))"), "true;")
+}
+
+@(test)
+js_weak_map_chains :: proc(t: ^testing.T) { // The key of each entry is only there because of the one before, in another map.
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var first = {}, maps = []; (() => { var k = first; for (var i = 0; i < 500; i++) { var next = {i}, m = new WeakMap([[k, next]]); maps.unshift(m); k = next } })()")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("var k = first; for (var i = 499; i >= 0; i--) k = maps[i].get(k); console.log(k.i)"), "499;")
+	run("k = null; first = maps[499].get(first)") // the first link is gone, and nothing else
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("var k = first; for (var i = 498; i >= 0; i--) k = maps[i].get(k); console.log(first.i, k.i)"), "0 499;")
+}
+
+@(test)
+js_weak_ref :: proc(t: ^testing.T) {
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var o = {a: 1}, kept = new WeakRef(o), lost = new WeakRef({})")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("console.log(kept.deref() === o, lost.deref())"), "true undefined;")
+	// Within one job it stays.
+	run("lost = new WeakRef({b: 2}); Promise.resolve().then(() => { var a = lost.deref(); for (var i = 0; i < 1e5; i++) [i]; console.log(a === lost.deref()) })")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("console.log(lost.deref())"), "undefined;")
+}
+
+@(test)
+js_finalization :: proc(t: ^testing.T) {
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var r = new FinalizationRegistry(held => { console.log(held); r.register({}, 'again') }), o = {}, token = {}; r.register(o, 'o', token); r.register({}, 'a'); r.register({}, 'b', token); r.register({}, 'c')")
+	testing.expect_value(t, run("console.log(r.unregister(token), r.unregister(token))"), "true false;")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("o = null"), "a;c;")
+	js.vm_gc(&vm)
+	testing.expect_value(t, run(""), "again;again;")
+	run("r = new FinalizationRegistry(held => { throw held }); r.register({}, 'x'); r.register({}, 'y')")
+	js.vm_gc(&vm)
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Thrown) // one is left for the next time
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Thrown)
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+}

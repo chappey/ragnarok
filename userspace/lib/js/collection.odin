@@ -1,9 +1,11 @@
 #+vet !unused-procedures
 package js
 
-// Map and Set
+// Map and Set, and those that do not keep their keys. What the collector does with these is in heap.odin.
 // https://262.ecma-international.org/11.0/#sec-map-objects
 // https://262.ecma-international.org/11.0/#sec-set-objects
+// https://262.ecma-international.org/11.0/#sec-weakmap-objects
+// https://262.ecma-international.org/11.0/#sec-weakset-objects
 
 @(private="file", rodata)
 MAP_METHODS := [?]Method {
@@ -29,31 +31,46 @@ SET_METHODS := [?]Method {
 	{"values", map_values, 0},
 }
 
+@(private="file", rodata)
+WEAK_MAP_METHODS := [?]Method{{"delete", map_delete, 1}, {"get", map_get, 1}, {"has", map_has, 1}, {"set", map_set, 2}}
+
+@(private="file", rodata)
+WEAK_SET_METHODS := [?]Method{{"add", set_add, 1}, {"delete", map_delete, 1}, {"has", map_has, 1}}
+
 @(private)
 map_setup :: proc "contextless" (vm: ^VM) -> bool {
-	f := class_add(vm, "Map", map_make, 0, .Map, MAP_METHODS[:]) or_return
-	f.data[0] = TRUE
-	class_add(vm, "Set", map_make, 0, .Set, SET_METHODS[:]) or_return
+	class_add(vm, "Map", map_make, 0, .Map, MAP_METHODS[:], data = int(Kind.Map)) or_return
+	class_add(vm, "Set", map_make, 0, .Set, SET_METHODS[:], data = int(Kind.Set)) or_return
+	class_add(vm, "WeakMap", map_make, 0, .Weak_Map, WEAK_MAP_METHODS[:], data = int(Kind.Weak_Map)) or_return
+	class_add(vm, "WeakSet", map_make, 0, .Weak_Set, WEAK_SET_METHODS[:], data = int(Kind.Weak_Set)) or_return
 	for proto in ([2]Proto{.Map, .Set}) {
 		o := vm.protos[proto]
-		getter_add(vm, o, "size", map_size) or_return
-		tag_add(vm, o, "Map" if proto == .Map else "Set") or_return
+		getter_add(vm, o, "size", map_size, data = int(Kind.Map if proto == .Map else Kind.Set)) or_return
 		method_share(vm, o, "entries" if proto == .Map else "values", o, vm.names[.Iterator]) or_return
 		if proto == .Set { // the same function: https://262.ecma-international.org/11.0/#sec-set.prototype.keys
 			method_share(vm, o, "values", o, key_of(vm, "keys") or_return) or_return
 		}
 	}
-	return true
+	tag_add(vm, vm.protos[.Map], "Map") or_return
+	tag_add(vm, vm.protos[.Set], "Set") or_return
+	tag_add(vm, vm.protos[.Weak_Map], "WeakMap") or_return
+	return tag_add(vm, vm.protos[.Weak_Set], "WeakSet")
+}
+
+// The entries of what a method was called on. Its data say for which kind of object it is, as Map and Set share procedures
+// but do not take each other.
+@(private="file")
+this_map :: proc "contextless" (vm: ^VM, this: Value) -> (content: ^Table, ok: bool) {
+	if is_object(this) && as_object(this).kind == Kind(as_int(vm.callee.data[0])) {
+		return content_of(as_object(this)), true
+	}
+	return nil, throw_type(vm, "Method called on incompatible receiver")
 }
 
 @(private="file")
-this_map :: proc "contextless" (vm: ^VM, this: Value) -> (m: ^Map, ok: bool) {
-	if is_object(this) && (as_object(this).kind == .Map || as_object(this).kind == .Set) {
-		return (^Map)(as_object(this)), true
-	}
-	return nil, throw_type(vm, "Method called on incompatible receiver, which is no Map or Set")
+content_of :: proc "contextless" (o: ^Object) -> ^Table {
+	return &(^Weak_Map)(o).content if o.kind == .Weak_Map || o.kind == .Weak_Set else &(^Map)(o).content
 }
-
 // In the one form in which two are the same if their bits are
 // https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private="file")
@@ -69,38 +86,58 @@ map_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
 }
 
 @(private="file")
-map_put :: proc "contextless" (vm: ^VM, m: ^Map, v, value: Value) -> bool {
+map_put :: proc "contextless" (vm: ^VM, o: ^Object, v, value: Value) -> bool {
+	if (o.kind == .Weak_Map || o.kind == .Weak_Set) && !can_be_weak(v) {
+		return throw_type(vm, "Invalid value used as weak key")
+	}
+	content := content_of(o)
 	key := map_key(vm, v) or_return
-	if entry := table_find(&m.content, key); entry != nil {
+	if entry := table_find(content, key); entry != nil {
 		entry.value = value
 		return true
 	}
 	keep(vm, key)
-	entry := table_add(vm, &m.content, key, value)
+	entry := table_add(vm, content, key, value)
 	(entry != nil) or_return
-	m.content.order += 1
-	entry.order = m.content.order
+	content.order += 1
+	entry.order = content.order
 	return true
 }
 
 // https://262.ecma-international.org/11.0/#sec-map-iterable
 // https://262.ecma-international.org/11.0/#sec-set-iterable
+// https://262.ecma-international.org/11.0/#sec-weakmap-iterable
+// https://262.ecma-international.org/11.0/#sec-weakset-iterable
 @(private="file")
 map_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	kind := Kind.Map if vm.callee.data[0] == TRUE else .Set
+	kind := Kind(as_int(vm.callee.data[0]))
 	if vm.new_target == UNDEFINED {
 		return UNDEFINED, throw_type(vm, "Constructor requires 'new'")
 	}
-	proto := proto_for(vm, vm.new_target, .Map if kind == .Map else .Set) or_return
-	m := object_new(vm, Map, kind, proto)
+	is_map := kind == .Map || kind == .Weak_Map
+	usual: Proto
+	#partial switch kind {
+	case .Map:      usual = .Map
+	case .Set:      usual = .Set
+	case .Weak_Map: usual = .Weak_Map
+	case:           usual = .Weak_Set
+	}
+	proto := proto_for(vm, vm.new_target, usual) or_return
+	m: ^Object
+	if kind == .Map || kind == .Set {
+		m = object_new(vm, Map, kind, proto)
+	} else {
+		m = object_new(vm, Weak_Map, kind, proto)
+	}
 	(m != nil) or_return
 	from := arg(args, 0)
 	if is_nullish(from) {
 		return object_value(m), true
 	}
-	adder := get_name(vm, object_value(m), .Set if kind == .Map else .Add) or_return
+	adder := get_name(vm, object_value(m), .Set if is_map else .Add) or_return
 	callable_check(vm, adder) or_return
-	is_own := (^Function)(as_object(adder)).native == (map_set if kind == .Map else set_add)
+	f := (^Function)(as_object(adder))
+	is_own := f.native == (map_set if is_map else set_add) && f.data[0] == int_value(i32(kind))
 	iterator, next := iterator_open(vm, from) or_return
 	mark := vm.temps_count
 	for {
@@ -117,8 +154,8 @@ map_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 }
 
 @(private="file")
-entry_take :: proc "contextless" (vm: ^VM, m: ^Map, adder: Value, is_own: bool, v: Value) -> bool {
-	if m.kind == .Set {
+entry_take :: proc "contextless" (vm: ^VM, m: ^Object, adder: Value, is_own: bool, v: Value) -> bool {
+	if m.kind == .Set || m.kind == .Weak_Set {
 		if is_own {
 			return map_put(vm, m, v, UNDEFINED)
 		}
@@ -139,71 +176,71 @@ entry_take :: proc "contextless" (vm: ^VM, m: ^Map, adder: Value, is_own: bool, 
 
 @(private="file")
 map_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
+	content := this_map(vm, this) or_return
 	key := map_key(vm, arg(args, 0)) or_return
-	entry := table_find(&m.content, key)
+	entry := table_find(content, key)
 	return entry.value if entry != nil else UNDEFINED, true
 }
 
 @(private="file")
 map_has :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
+	content := this_map(vm, this) or_return
 	key := map_key(vm, arg(args, 0)) or_return
-	return bool_value(table_find(&m.content, key) != nil), true
+	return bool_value(table_find(content, key) != nil), true
 }
 
 @(private="file")
 map_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
-	return this, map_put(vm, m, arg(args, 0), arg(args, 1))
+	this_map(vm, this) or_return
+	return this, map_put(vm, as_object(this), arg(args, 0), arg(args, 1))
 }
 
 @(private="file")
 set_add :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
-	return this, map_put(vm, m, arg(args, 0), UNDEFINED)
+	this_map(vm, this) or_return
+	return this, map_put(vm, as_object(this), arg(args, 0), UNDEFINED)
 }
 
 @(private="file")
 map_delete :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
+	content := this_map(vm, this) or_return
 	key := map_key(vm, arg(args, 0)) or_return
-	entry := table_find(&m.content, key)
+	entry := table_find(content, key)
 	if entry == nil {
 		return FALSE, true
 	}
-	table_remove(&m.content, entry)
+	table_remove(content, entry)
 	return TRUE, true
 }
 
 @(private="file")
 map_clear :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
-	raw_free(vm, m.content.entries)
-	m.content = {order = m.content.order} // iterators that are open go by the order, which only grows
+	content := this_map(vm, this) or_return
+	raw_free(vm, content.entries)
+	content^ = {order = content.order} // iterators that are open go by the order, which only grows
 	return UNDEFINED, true
 }
 
 @(private="file")
 map_size :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
-	return int_value(i32(m.content.live)), true
+	content := this_map(vm, this) or_return
+	return int_value(i32(content.live)), true
 }
 
 @(private="file")
 map_for_each :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	m := this_map(vm, this) or_return
+	content := this_map(vm, this) or_return
 	callable_check(vm, arg(args, 0)) or_return
 	index, order: u32
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		entry := table_next(vm, &m.content, &index, &order)
+		entry := table_next(vm, content, &index, &order)
 		if entry == nil {
 			return UNDEFINED, true
 		}
-		call(vm, args[0], arg(args, 1), entry.key if m.kind == .Set else entry.value, entry.key, this) or_return
+		call(vm, args[0], arg(args, 1), entry.key if as_object(this).kind == .Set else entry.value, entry.key, this) or_return
 	}
 }
 
