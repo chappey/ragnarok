@@ -370,6 +370,9 @@ floats_cover :: proc "contextless" (below: int, r: Rect) -> bool {
 
 // Around something with round corners. It fades with the distance from them.
 shadow_draw :: proc "contextless" (to: draw.Surface, around: Rect) {
+	if draw.is_empty(around) { // there was no memory for it
+		return
+	}
 	REACH :: theme.RADIUS_HIGH + SHADOW
 	@(static) keeps: [REACH * REACH]u16 // of 256, by the square of the distance from the middle of the corner
 	@(static) dark: u32 // for which they are

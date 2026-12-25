@@ -108,6 +108,9 @@ menu_rows :: proc "contextless" () -> int {
 }
 
 menu_show :: proc "contextless" (menu: Menu) {
+	if g_lock.on { // it draws where menus do, and what was asked for before it came can still arrive
+		return
+	}
 	hold_end(spent = menu == .Lead || menu == .Leave) // those can come by themselves
 	focus_leave()
 	if menu != .Leave {

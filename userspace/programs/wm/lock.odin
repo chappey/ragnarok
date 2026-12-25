@@ -15,6 +15,9 @@ import "lib:ui"
 The lock: a dark screen with the time, over everything and also in pictures of the screen. Until it opens no key and no
 button goes anywhere else. It opens at a key, or with the passphrase that `settings.ini` has under [lock]. That is for
 somebody who comes by: the file is plain text on a disk that is plain text. Services 5.27, Security 5.2
+
+It has to come up without any memory left. So the card is drawn into the pixels of the menus, which are there from the
+start and which no menu needs meanwhile, and without memory for the time that is left out.
 */
 
 // Our choices
@@ -33,7 +36,6 @@ g_lock: struct {
 	minute:     i64, // that the face shows; 0: it has to be drawn
 	face, card: Rect, // the time and the date, and below them what opens it
 	cover:      ipc.Buffer, // how much of each pixel of the face, up to 255
-	buffer:     ipc.Buffer, // of the card
 	ui:         ui.Context,
 }
 
@@ -262,8 +264,10 @@ face_paint :: proc "contextless" (now: u64) {
 	margin := small / 2
 	w := min(max(wide + 2 * wide_half, wide_day) + 2 * margin, on.w)
 	h := large + 2 * small + margin
+	if !ipc.buffer_try(&l.cover, w * h) {
+		return
+	}
 	l.face = {on.x + (on.w - w) / 2, on.y + on.h * 2 / 5 - h / 2, w, h}
-	ipc.buffer_fit(&l.cover, w * h)
 	for &pixel in l.cover.pixels[:w * h] {
 		pixel = 0
 	}
@@ -282,11 +286,14 @@ card_paint :: proc "contextless" () -> (opens: bool) {
 	line := g_text.height + theme.GAP_IN
 	w := min(LOCK_COLUMNS * g_text.width, on.w - 4 * theme.GAP_OUT)
 	h := 2 * line + 2 * theme.GAP_IN + theme.GAP_OUT + 4 * theme.PADDING
+	l.card = {}
+	if !ipc.buffer_try(&g_menu_buffer, w * h) { // it opens all the same
+		return
+	}
 	l.card = {on.x + (on.w - w) / 2, on.y + on.h * 13 / 20, w, h}
 	card_dirty(l.card)
-	ipc.buffer_fit(&l.buffer, w * h)
 	c := &l.ui
-	ui.begin(c, draw.surface(l.buffer.pixels, w, w, h), &g_text)
+	ui.begin(c, draw.surface(g_menu_buffer.pixels, w, w, h), &g_text)
 	defer ui.end(c)
 	card_draw(c.surface, c.surface.clip)
 	if !lock_knows() {
@@ -339,5 +346,5 @@ lock_draw :: proc "contextless" (to: draw.Surface) {
 		}
 	}
 	shadow_draw(to, l.card)
-	draw.blit(to, l.card.x, l.card.y, draw.surface(l.buffer.pixels, l.card.w, l.card.w, l.card.h), {0, 0, l.card.w, l.card.h}, theme.RADIUS_HIGH)
+	draw.blit(to, l.card.x, l.card.y, draw.surface(g_menu_buffer.pixels, l.card.w, l.card.w, l.card.h), {0, 0, l.card.w, l.card.h}, theme.RADIUS_HIGH)
 }

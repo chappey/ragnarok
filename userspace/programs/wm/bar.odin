@@ -555,7 +555,10 @@ tip_show :: proc "contextless" (text: string, part: Rect, s: ^Strip, percent := 
 		return
 	}
 	ui.phrase_add(&t.text, text)
-	ipc.buffer_fit(&t.buffer, r.w * r.h)
+	if !ipc.buffer_try(&t.buffer, r.w * r.h) {
+		t.rect = {}
+		return
+	}
 	@(static) c: ui.Context
 	ui.begin(&c, draw.surface(t.buffer.pixels, r.w, r.w, r.h), &g_text)
 	card_draw(c.surface, c.surface.clip)

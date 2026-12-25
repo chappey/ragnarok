@@ -75,7 +75,11 @@ image_keep :: proc "contextless" (from: [^]u32, width, height: int, opaque := fa
 	if width * height * size_of(u32) > ipc.IMAGE_BYTES {
 		return
 	}
-	ipc.buffer_fit(&g_image.buffer, width * height)
+	if !ipc.buffer_try(&g_image.buffer, width * height) { // nor is the one before pasted in its place
+		g_image.width, g_image.height = 0, 0
+		tell("Clipboard", "The picture was not copied: not enough memory", true)
+		return
+	}
 	intrinsics.mem_copy_non_overlapping(g_image.buffer.pixels, from, width * height * size_of(u32))
 	g_image.width, g_image.height = width, height
 	if opaque { // what the screen shows says nothing of transparency

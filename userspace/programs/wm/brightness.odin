@@ -99,7 +99,10 @@ brightness_paint :: proc "contextless" () {
 	card_dirty(b.rect)
 	b.rect = {on.x + (on.w - w) / 2, on.y + on.h - on.h / 8 - h, w, h}
 	card_dirty(b.rect)
-	ipc.buffer_fit(&b.buffer, w * h)
+	if !ipc.buffer_try(&b.buffer, w * h) { // the screen is as bright all the same
+		b.rect = {}
+		return
+	}
 
 	@(static) c: ui.Context
 	ui.begin(&c, draw.surface(b.buffer.pixels, w, w, h), &g_text)

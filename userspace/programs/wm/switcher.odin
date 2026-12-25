@@ -57,8 +57,10 @@ switcher_open :: proc "contextless" () {
 	focus_leave()
 	g_menu, g_menu_shown = .Switch, max(u64)
 	g_menu_rect = {on.x + (on.w - w) / 2, on.y + (on.h - h) / 2, w, h}
+	if !ipc.buffer_try(&g_menu_buffer, w * h) { // the keys go from one to the next all the same
+		g_menu_rect = {}
+	}
 	g_menu_ui = {pointer = g_pointer - {g_menu_rect.x, g_menu_rect.y}}
-	ipc.buffer_fit(&g_menu_buffer, w * h)
 }
 
 switcher_choose :: proc "contextless" () {

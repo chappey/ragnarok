@@ -371,6 +371,25 @@ buffer_fit :: proc "contextless" (b: ^Buffer, count: int) {
 	b.pixels, b.pages = ([^]u32)(memory_new(int(pages) * sys.PAGE_BYTES)), pages
 }
 
+// The same, for whoever can go on without it. It keeps the old pixels until it has the new ones, and if it gets none.
+buffer_try :: proc "contextless" (b: ^Buffer, count: int) -> bool {
+	more: Buffer
+	more.pages = u64(count * size_of(u32) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+	if more.pages <= b.pages {
+		return true
+	}
+	at, error := memory_try(int(more.pages) * sys.PAGE_BYTES)
+	if error != .None {
+		return false
+	}
+	if b.pages != 0 {
+		sys.region_unmap(b.pixels, b.pages)
+	}
+	more.pixels = ([^]u32)(at)
+	b^ = more
+	return true
+}
+
 // The font, if it was granted.
 font_map :: proc "contextless" () -> []u8 {
 	at, error := sys.region_map(g_start.font, {.Read})

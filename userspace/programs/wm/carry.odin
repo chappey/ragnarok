@@ -94,7 +94,10 @@ carry_paint :: proc "contextless" () {
 	color := theme.OK if c.over >= 0 else theme.MUTED
 	w, h := c.label_count * g_text.width + 4 * theme.PADDING, g_text.height + 2 * theme.PADDING
 	c.rect.w, c.rect.h = w, h
-	ipc.buffer_fit(&c.buffer, w * h)
+	if !ipc.buffer_try(&c.buffer, w * h) { // it is dragged without its label
+		c.rect.w, c.rect.h = 0, 0
+		return
+	}
 	@(static) u: ui.Context
 	ui.begin(&u, draw.surface(c.buffer.pixels, w, w, h), &g_text)
 	card_draw(u.surface, u.surface.clip, color)
