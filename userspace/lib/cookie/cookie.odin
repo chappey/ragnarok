@@ -1,8 +1,10 @@
 #+vet !unused-procedures
 /*
 Cookies: what a server asked to be told again. RFC 6265 (April 2011): reading Set-Cookie (5.2), which requests get them
-(5.1, 5.4), and how they are kept (5.3). Services 65
+(5.1, 5.4), and how they are kept (5.3). Where its successor, a draft of December 2025, says otherwise, that counts, as
+browsers do what it says. Services 65
 https://www.rfc-editor.org/rfc/rfc6265.html
+https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html
 
 Our choices beyond it: a cookie only goes along with what the page asks of its own host, as the caller says; SameSite
 counts as in browsers, where Lax is the usual; and a domain that looks like all of a country's or a kind of site's is
@@ -16,7 +18,10 @@ import "lib:url"
 
 COOKIES_MOST :: 256 // our choice
 HOST_MOST    :: 50 // our choice: of one host
-BYTES_MOST   :: 4096 + 256 // 6.1 wants 4096 for name, value and attributes
+BYTES_MOST   :: PAIR_MOST + 256
+PAIR_MOST    :: 4096 // of name and value. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6
+VALUE_MOST   :: 1024 // of an attribute; a longer one does not count. The same section
+AGE_MOST     :: 400 * 86400 // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.5
 
 Same_Site :: enum u8 {
 	Lax,
@@ -75,7 +80,7 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 		return false
 	}
 	name, value = trim(pair[:at]), trim(pair[at + 1:])
-	if name == "" || !is_plain(name) || !is_plain(value) {
+	if name == "" || len(name) + len(value) > PAIR_MOST || !is_plain(field) {
 		return false
 	}
 	domain, path := "", ""
@@ -89,22 +94,23 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 		if at = index(part, '='); at >= 0 {
 			key, content = trim(part[:at]), trim(part[at + 1:])
 		}
+		if len(content) > VALUE_MOST {
+			continue
+		}
 		switch {
 		case fmt.equal_fold(key, "Expires"):
 			if t, ok := date_read(content); ok {
-				expires, has_expires = t, true
+				expires, has_expires = clamp(t, 1, now + AGE_MOST), true // 0 is the usual way to delete one, and here it means no date
 			}
 		case fmt.equal_fold(key, "Max-Age"): // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.2
 			if n, ok := number_read(content); ok {
 				age, has_age = n, true
 			}
 		case fmt.equal_fold(key, "Domain"):
-			if content != "" {
-				domain = content[1:] if content[0] == '.' else content
-			}
+			domain = content[1:] if content != "" && content[0] == '.' else content
 		case fmt.equal_fold(key, "Path"): path = content if content != "" && content[0] == '/' else ""
 		case fmt.equal_fold(key, "Secure"): secure = true
-		case fmt.equal_fold(key, "SameSite"): // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-15.html#section-5.6.7
+		case fmt.equal_fold(key, "SameSite"): // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6.7
 			same_site = .None if fmt.equal_fold(content, "None") else .Strict if fmt.equal_fold(content, "Strict") else .Lax
 		}
 	}
@@ -119,7 +125,7 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 	if secure && !from.secure || same_site == .None && !secure {
 		return false
 	}
-	// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-15.html#section-4.1.3
+	// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.4
 	if fmt.starts_fold(name, "__Secure-") && !secure || fmt.starts_fold(name, "__Host-") && (!secure || domain != "" || path != "/") {
 		return false
 	}
@@ -142,7 +148,10 @@ take :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64) -
 	return put(jar, domain, path, name, value, expires if has_expires else 0, now, host_only, secure, same_site)
 }
 
-// Keeps one. With a time in the past it takes away the one that is there.
+/*
+Keeps one, or with a time in the past takes away the one that is there. One for the host alone and one for all of its
+domain are two. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.7
+*/
 put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, now: i64, host_only, secure: bool, same_site: Same_Site) -> bool {
 	if len(host) + len(path) + len(name) + len(value) > BYTES_MOST || host == "" || !is_plain(host) || !is_plain(path) {
 		return false
@@ -150,10 +159,7 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 	slot: ^Cookie
 	made := u64(0)
 	for &c in jar.cookies {
-		if c.is_there && fmt.equal_fold(host_of(&c), host) && path_of(&c) == path && name_of(&c) == name {
-			if c.secure && !secure { // only a safe connection may change it
-				return false
-			}
+		if c.is_there && fmt.equal_fold(host_of(&c), host) && path_of(&c) == path && name_of(&c) == name && c.host_only == host_only {
 			slot, made = &c, c.made
 			break
 		}
@@ -183,8 +189,8 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 	return true
 }
 
-// A free one, or that of the longest unused: of the same host if that has many, else of all.
-// https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3, at its end
+// A free one, or that of the longest unused: of the same host if that has many, and there first of those that are not
+// Secure, else of all. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.7, at its end
 @(private)
 room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64) -> (slot: ^Cookie) {
 	free, oldest, own: ^Cookie
@@ -202,7 +208,7 @@ room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64) -> (slot: ^C
 		}
 		if fmt.equal_fold(host_of(&c), host) {
 			count += 1
-			if own == nil || c.used < own.used {
+			if own == nil || !c.secure && own.secure || c.secure == own.secure && c.used < own.used {
 				own = &c
 			}
 		}
@@ -482,7 +488,7 @@ number_read :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 		if c < '0' || c > '9' {
 			return
 		}
-		value = min(value * 10 + i64(c - '0'), 400 * 86400) // our choice, as browsers have it: no more than 400 days
+		value = min(value * 10 + i64(c - '0'), AGE_MOST)
 	}
 	return -value if len(digits) != len(text) else value, digits != ""
 }
@@ -520,7 +526,7 @@ trim :: proc "contextless" (text: string) -> string {
 @(private)
 is_plain :: proc "contextless" (text: string) -> bool {
 	for c in transmute([]u8)text {
-		if c < ' ' || c == 0x7F {
+		if c < ' ' && c != '\t' || c == 0x7F {
 			return false
 		}
 	}

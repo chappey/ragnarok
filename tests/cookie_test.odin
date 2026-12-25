@@ -1,0 +1,162 @@
+package tests
+
+import "core:testing"
+import "lib:cookie"
+import "lib:url"
+
+// The rules, and most of the examples, are those of
+// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html
+
+COOKIE_NOW :: i64(1_800_000_000) // in January 2027
+
+@(private = "file")
+jar_new :: proc() -> ^cookie.Jar {
+	return new(cookie.Jar, context.temp_allocator)
+}
+
+@(private = "file")
+address :: proc(text: string) -> url.Url {
+	u, ok := url.parse(text)
+	assert(ok, "no address")
+	return u
+}
+
+// What a request to that address gets.
+@(private = "file")
+sent :: proc(jar: ^cookie.Jar, to: string, asked := cookie.Asked.Same_Site, now := COOKIE_NOW) -> string {
+	into := make([]u8, 8192, context.temp_allocator)
+	return cookie.header(jar, address(to), asked, now, into)
+}
+
+@(test)
+cookie_goes_where_it_belongs :: proc(t: ^testing.T) { // 3.1, 5.1.3, 5.1.4
+	jar := jar_new()
+	for field in ([]string{"SID=31d4d96e407aad42; Path=/; Secure", "lang=en-US; Path=/; Domain=site.example", "deep=1; Path=/a"}) {
+		testing.expect(t, cookie.take(jar, address("https://www.site.example/a/b"), field, COOKIE_NOW))
+	}
+	testing.expect_value(t, sent(jar, "https://www.site.example/"), "SID=31d4d96e407aad42; lang=en-US")
+	testing.expect_value(t, sent(jar, "https://www.site.example/a/c?d"), "deep=1; SID=31d4d96e407aad42; lang=en-US") // the longest path first
+	testing.expect_value(t, sent(jar, "https://www.site.example/ab"), "SID=31d4d96e407aad42; lang=en-US")
+	testing.expect_value(t, sent(jar, "http://www.site.example/"), "lang=en-US")
+	testing.expect_value(t, sent(jar, "https://other.site.example/"), "lang=en-US")
+	testing.expect_value(t, sent(jar, "https://othersite.example/"), "")
+	testing.expect(t, !cookie.take(jar, address("https://www.site.example/"), "a=1; Domain=other.example", COOKIE_NOW))
+	testing.expect(t, !cookie.take(jar, address("https://www.site.example/"), "a=1; Domain=example", COOKIE_NOW))
+}
+
+@(test)
+cookie_names_with_a_prefix_keep_their_word :: proc(t: ^testing.T) { // 5.4
+	refused := []string {
+		"__Secure-SID=12345; Domain=site.example", "__secure-SID=12345; Domain=site.example", "__SECURE-SID=12345; Domain=site.example",
+		"__Host-SID=12345", "__host-SID=12345; Secure", "__host-SID=12345; Domain=site.example", "__HOST-SID=12345; Domain=site.example; Path=/",
+		"__Host-SID=12345; Secure; Domain=site.example; Path=/", "__host-SID=12345; Secure; Domain=site.example; Path=/",
+	}
+	taken := []string {
+		"__Secure-SID=12345; Domain=site.example; Secure", "__secure-SID=12345; Domain=site.example; Secure",
+		"__Host-SID=12345; Secure; Path=/", "__HOST-SID=12345; Secure; Path=/",
+	}
+	for field in refused {
+		testing.expectf(t, !cookie.take(jar_new(), address("https://site.example/"), field, COOKIE_NOW), "%s was taken", field)
+	}
+	for field in taken {
+		testing.expectf(t, cookie.take(jar_new(), address("https://site.example/"), field, COOKIE_NOW), "%s was refused", field)
+		testing.expectf(t, !cookie.take(jar_new(), address("http://site.example/"), field, COOKIE_NOW), "%s was taken without TLS", field)
+	}
+}
+
+@(test)
+cookie_of_an_open_line_never_hides_a_safe_one :: proc(t: ^testing.T) { // 5.7, 16, whose example this is
+	jar := jar_new()
+	testing.expect(t, cookie.take(jar, address("https://site.example/"), "a=safe; Secure; Path=/login", COOKIE_NOW))
+	for path, i in ([]string{"/login", "/login/en", "/", "/foo"}) {
+		field := []string{"a=1; Path=", path}
+		taken := cookie.take(jar, address("http://site.example/"), concat_test(field), COOKIE_NOW)
+		testing.expectf(t, taken == (i >= 2), "%s: %v", path, taken)
+	}
+	testing.expect(t, !cookie.take(jar, address("http://site.example/"), "b=1; Secure", COOKIE_NOW))
+}
+
+@(test)
+cookie_ends_when_it_should :: proc(t: ^testing.T) { // 5.5, 5.6.1, 5.6.2
+	DAY :: 86400
+	here := address("https://site.example/")
+	for field in ([]string {
+		"a=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", "a=; Expires=Thu, 01-Jan-1970 00:00:01 GMT", "a=; Max-Age=0", "a=; Max-Age=-1",
+		"a=; Max-Age=0; Expires=Wed, 09 Jun 2027 10:18:14 GMT",
+	}) {
+		jar := jar_new()
+		testing.expect(t, cookie.take(jar, here, "a=1; Secure", COOKIE_NOW))
+		cookie.take(jar, here, field, COOKIE_NOW) // which need not say Secure, as the connection is
+		testing.expectf(t, sent(jar, "https://site.example/") == "", "%s leaves it", field)
+	}
+	for field in ([]string{"a=1; Max-Age=99999999999", "a=1; Expires=Wed, 09 Jun 2100 10:18:14 GMT"}) {
+		jar := jar_new()
+		testing.expect(t, cookie.take(jar, here, field, COOKIE_NOW))
+		testing.expect_value(t, sent(jar, "https://site.example/", now = COOKIE_NOW + 400 * DAY - 1), "a=1")
+		testing.expect_value(t, sent(jar, "https://site.example/", now = COOKIE_NOW + 400 * DAY), "")
+	}
+}
+
+@(test)
+cookie_follows_same_site :: proc(t: ^testing.T) { // 5.8.3
+	jar := jar_new()
+	for field in ([]string{"d=1", "l=1; SameSite=Lax", "s=1; SameSite=strict", "n=1; SameSite=None; Secure", "x=1; SameSite=odd"}) {
+		testing.expect(t, cookie.take(jar, address("https://site.example/"), field, COOKIE_NOW))
+	}
+	testing.expect(t, !cookie.take(jar, address("https://site.example/"), "m=1; SameSite=None", COOKIE_NOW)) // 5.7, 19
+	testing.expect_value(t, sent(jar, "https://site.example/"), "d=1; l=1; s=1; n=1; x=1")
+	testing.expect_value(t, sent(jar, "https://site.example/", .Link), "d=1; l=1; n=1; x=1")
+	testing.expect_value(t, sent(jar, "https://site.example/", .Other), "n=1")
+}
+
+@(test)
+cookie_for_the_host_and_one_for_the_domain_are_two :: proc(t: ^testing.T) { // 5.7, 23
+	jar := jar_new()
+	here := address("https://site.example/")
+	cookie.take(jar, here, "a=host", COOKIE_NOW)
+	cookie.take(jar, here, "a=domain; Domain=site.example", COOKIE_NOW)
+	testing.expect_value(t, sent(jar, "https://site.example/"), "a=host; a=domain")
+	cookie.take(jar, here, "a=; Domain=site.example; Max-Age=0", COOKIE_NOW)
+	testing.expect_value(t, sent(jar, "https://site.example/"), "a=host")
+}
+
+@(test)
+cookie_that_is_too_long_or_broken_is_refused :: proc(t: ^testing.T) { // 5.6
+	here := address("https://site.example/")
+	long := make([]u8, 5000, context.temp_allocator)
+	for &c in long {
+		c = 'x'
+	}
+	testing.expect(t, cookie.take(jar_new(), here, concat_test({"a=", string(long[:4095])}), COOKIE_NOW))
+	testing.expect(t, !cookie.take(jar_new(), here, concat_test({"a=", string(long[:4096])}), COOKIE_NOW))
+	testing.expect(t, !cookie.take(jar_new(), here, "a=1; Foo=\x01", COOKIE_NOW))
+	jar := jar_new()
+	testing.expect(t, cookie.take(jar, here, concat_test({"a=1; Path=/", string(long[:1024])}), COOKIE_NOW)) // that attribute does not count
+	testing.expect_value(t, sent(jar, "https://site.example/"), "a=1")
+}
+
+@(test)
+cookie_goes_when_there_are_too_many :: proc(t: ^testing.T) { // 5.7, at its end
+	jar := jar_new()
+	here := address("https://site.example/")
+	cookie.take(jar, here, "safe=1; Secure", COOKIE_NOW)
+	for i in 0 ..< 2 * cookie.HOST_MOST {
+		name := []u8{'c', u8('a' + i / 26), u8('a' + i % 26), '=', '1'}
+		testing.expect(t, cookie.take(jar, here, string(name), COOKIE_NOW))
+	}
+	count := 0
+	for &c in jar.cookies {
+		count += 1 if c.is_there else 0
+	}
+	testing.expect_value(t, count, cookie.HOST_MOST)
+	testing.expect(t, len(sent(jar, "https://site.example/")) > 6 && sent(jar, "https://site.example/")[:6] == "safe=1") // though it is the oldest
+}
+
+@(private = "file")
+concat_test :: proc(parts: []string) -> string {
+	bytes := make([dynamic]u8, context.temp_allocator)
+	for part in parts {
+		append(&bytes, part)
+	}
+	return string(bytes[:])
+}
