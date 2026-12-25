@@ -283,10 +283,19 @@ ask :: proc "contextless" (c: ^Connection) {
 		failed(c, "What the form sent is not there any more")
 		return
 	}
-	c.sent, ok = ipc.http_ask(&c.net, c.method, without_fragment(address), string(g_fields[:g_field_count]), body, u64(len(body)))
+	c.sent, ok = ipc.http_ask(&c.net, c.method, without_fragment(address), string(g_fields[:g_field_count]), body, u64(len(body)), public_only = r.part && !is_near())
 	if !ok {
 		failed(c, "That address is too long")
 	}
+}
+
+// Whether the page on show came from home. One from the internet must not reach what is there through its parts, and
+// nobody knows who wrote one from the disk. Security 3.34
+@(private = "file")
+is_near :: proc "contextless" () -> bool {
+	e := entry()
+	r := resource_of(e.key) if e != nil else nil
+	return r != nil && r.near
 }
 
 @(private = "file")
@@ -387,7 +396,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	size, _ := ipc.http_field(head, "Content-Length", &at)
 	bytes, _ := fmt.parse_u64(size)
 	r.expected = int(min(bytes, 1 << 40))
-	r.status = status
+	r.status, r.near = status, bool(c.net.channel.near)
 	r.state = .Body
 	if r.part {
 		if status != 200 {

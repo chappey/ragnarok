@@ -51,6 +51,7 @@ Resource :: struct {
 	post:        bool, // the answer to a form
 	stale:       bool, // the user wants a new one
 	unkept:      bool, // it stays out of the history
+	near:        bool, // it came from home, so what it asks for can be at home, too
 	status:      u32, // of HTTP
 	serial:      u32, // no two have the same
 	first, last: u16, // blocks, 0 for none
