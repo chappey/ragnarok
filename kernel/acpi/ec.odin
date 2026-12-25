@@ -55,7 +55,8 @@ ec_find :: proc "contextless" (dsdt: []u8) {
 		g_ec_control, g_ec_data = 0x66, 0x62
 	}
 	_, has_hotkeys := bytes_find(dsdt, transmute([]u8)HOTKEYS)
-	g_ec_is_h8 = string(dsdt[10:16]) == "LENOVO" && has_hotkeys
+	MAKER := [6]u8{0x4C, 0x45, 0x4E, 0x4F, 0x56, 0x4F} // OEMID: whose firmware has a controller with that layout
+	g_ec_is_h8 = string(dsdt[10:16]) == string(MAKER[:]) && has_hotkeys
 }
 
 @(private)
@@ -108,7 +109,7 @@ Battery :: struct {
 }
 
 // Not ok if there is no controller, it does not answer, or its layout is not known.
-// https://github.com/coreboot/coreboot/blob/26.12/src/ec/lenovo/h8/acpi/battery.asl
+// The layout: h8/acpi/battery.asl in src/ec/ of coreboot 26.12
 batteries_read :: proc "contextless" () -> (batteries: [2]Battery, ok: bool) {
 	BATTERIES_AT :: 0x38
 	if g_ec_control == 0 || !g_ec_is_h8 {
@@ -127,7 +128,7 @@ batteries_read :: proc "contextless" () -> (batteries: [2]Battery, ok: bool) {
 BATTERY_MS :: 20 // our choice: some controllers need a while until they show another battery
 
 // Has the controller show one of the batteries. After BATTERY_MS battery_charge can read it.
-// https://github.com/coreboot/coreboot/blob/26.12/src/ec/lenovo/h8/acpi/ec.asl
+// The layout: h8/acpi/ec.asl in src/ec/ of coreboot 26.12
 battery_show :: proc "contextless" (i: int) -> bool {
 	PAGE_AT :: 0x81 // the battery in the high half, and in the low one what of it: 0 is how full it is
 	return g_ec_control != 0 && g_ec_is_h8 && ec_write(PAGE_AT, u8(i << 4))
