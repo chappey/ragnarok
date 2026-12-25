@@ -51,6 +51,49 @@ allows :: proc "contextless" (text: string, ask: Ask, in_page := false) -> bool 
 	return true
 }
 
+/*
+Whether a file is the one that a page means, by what stands in `integrity`: digests of it, of which those of the strongest
+kind count. True if there is none that can be read, as the page is right in all else then.
+https://www.w3.org/TR/SRI/#does-response-match-metadatalist
+*/
+is_intact :: proc "contextless" (integrity: string, data: []u8) -> bool {
+	best, has := hash.Kind.Sha256, false
+	quoted: [160]u8 // as it would stand in a policy
+	read :: proc "contextless" (word: string, quoted: ^[160]u8) -> (kind: hash.Kind, digest: string, ok: bool) {
+		word := word
+		for i in 0 ..< len(word) { // options, of which there are none yet
+			if word[i] == '?' {
+				word = word[:i]
+				break
+			}
+		}
+		if len(word) + 2 > len(quoted) {
+			return
+		}
+		quoted[0] = '\''
+		count := 1 + copy(quoted[1:], word)
+		quoted[count] = '\''
+		return hash_read(string(quoted[:count + 1]))
+	}
+	for pass in 0 ..< 2 {
+		digest: [hash.DIGEST_BYTES_MOST]u8
+		if pass == 1 {
+			has or_break
+			digest = hash.digest_of(best, data)
+		}
+		rest := integrity
+		for word := word_next(&rest); word != ""; word = word_next(&rest) {
+			kind, wanted := read(word, &quoted) or_continue
+			if pass == 0 {
+				best, has = max(best, kind), true
+			} else if kind == best && is_digest(wanted, digest[:hash.digest_bytes(kind)]) {
+				return true
+			}
+		}
+	}
+	return !has
+}
+
 @(private)
 allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bool {
 	names := [3]string{"script-src-attr" if ask.kind == .Handler else "script-src-elem", "script-src", "default-src"}

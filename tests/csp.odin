@@ -85,3 +85,27 @@ csp_scripts :: proc(t: ^testing.T) {
 	testing.expect(t, csp.allows("sandbox", inline(), in_page = true))
 	testing.expect(t, !csp.allows("script-src 'self',", inline(), in_page = true))
 }
+
+// The digests of "alert('Hello, world.');" are those of the standard. https://www.w3.org/TR/SRI/#integrity-metadata-description
+@(test)
+csp_knows_a_file :: proc(t: ^testing.T) {
+	FILE :: "alert('Hello, world.');"
+	GOOD :: "sha384-H8BRh8j48O9oYatfu5AZzq6A9RINhZO5H16dQZngK7T62em8MUt1FLm52t+eX6xO"
+	WEAK :: "sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng="
+	for c in ([?]struct {
+		integrity: string,
+		fits:      bool,
+	}{
+		{"", true},
+		{GOOD, true},
+		{"  " + GOOD + "?ct=x ", true},
+		{WEAK, true},
+		{"sha384-AAAA" + " " + WEAK, false}, // the stronger one counts
+		{"sha384-AAAA " + GOOD, true},
+		{"sha256-AAAA", false},
+		{"md5-AAAA", true},
+	}) {
+		testing.expectf(t, csp.is_intact(c.integrity, transmute([]u8)string(FILE)) == c.fits, "%q", c.integrity)
+		testing.expect(t, c.integrity == "" || c.integrity == "md5-AAAA" || !csp.is_intact(c.integrity, transmute([]u8)string("alert('Hello')")))
+	}
+}
