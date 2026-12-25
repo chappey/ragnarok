@@ -4,8 +4,8 @@ package image
 import "base:intrinsics"
 
 /*
-JPEG pictures: baseline and progressive, 8 bits, gray or YCbCr. Section numbers are those of ITU-T T.81;
-the colors are those of JFIF 1.02. Every table and length in the file may be a lie. The rows in front of a
+JPEG pictures: baseline and progressive, 8 bits, gray, YCbCr or RGB. Section numbers are those of ITU-T T.81;
+the colors are those of JFIF 1.02, and which ones a file has is told as in ITU-T T.872. Every table and length in the file may be a lie. The rows in front of a
 damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
 tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan;
 jpeg_scans.odin has those with several.
@@ -43,6 +43,7 @@ Frame :: struct {
 	shift_x, shift_y:      uint, // how much smaller Cb and Cr are, as a power of two
 	mcu_width, mcu_height: int,
 	is_progressive:        bool,
+	is_rgb:                bool, // the three are red, green and blue as they are
 }
 
 // What reading one picture takes. Some 800 KiB, nearly all of it for the coefficients of a picture with several
@@ -52,6 +53,9 @@ Jpeg_Decoder :: struct {
 	quantizers:   [4][64]i32, // in zigzag order
 	quantized:    bit_set[0 ..< 4], // those that are there
 	dc, ac:       [4]Huffman,
+	is_jfif:      bool, // there is a marker of JFIF, whose colors are always YCbCr
+	has_adobe:    bool, // and one of Adobe, which says if they are
+	adobe_rgb:    bool,
 	restart:      int, // MCUs between two restart markers, or 0
 	coefficients: [64]i32,
 	samples:      [3][MCU_SIDE_MOST * MCU_SIDE_MOST]u8, // of one MCU
@@ -475,6 +479,12 @@ colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 	}
 	row := y >> f.shift_y * MCU_SIDE_MOST
 	blues, reds := d.samples[1][row:][:MCU_SIDE_MOST], d.samples[2][row:][:MCU_SIDE_MOST]
+	if f.is_rgb { // the order is that of T.872, 6.3
+		for red, x in light {
+			to[x] = u32(red) << 16 | u32(blues[x >> f.shift_x]) << 8 | u32(reds[x >> f.shift_x])
+		}
+		return
+	}
 	load :: #force_inline proc "contextless" (from: []u8) -> Lane {
 		return cast(Lane)intrinsics.unaligned_load((^#simd[8]u8)(raw_data(from[:8])))
 	}
@@ -500,6 +510,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 		return .Not_Jpeg
 	}
 	d.frame, d.quantized, d.restart, d.has_scans, d.scans.specs = {}, {}, 0, false, {}
+	d.is_jfif, d.has_adobe, d.adobe_rgb = false, false, false
 	for i in 0 ..< 4 {
 		d.dc[i].there, d.ac[i].there = false, false
 		d.dc[i].from, d.ac[i].from = nil, nil // another file may be at the same place in memory
@@ -513,6 +524,11 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 				return .Bad_Chunk
 			}
 			d.frame = frame_header_read(marker, body) or_return
+		case 0xE0: d.is_jfif ||= len(body) >= 5 && string(body[:5]) == "JFIF\x00"
+		case 0xEE: // T.872, 6.5.3
+			if len(body) >= 12 && string(body[:6]) == "Adobe\x00" {
+				d.has_adobe, d.adobe_rgb = true, body[11] == 0
+			}
 		case 0xC4: huffmans_read(d, body) or_return
 		case 0xDB: quantizers_read(d, body) or_return
 		case 0xDD: // B.2.4.4
@@ -526,6 +542,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 			}
 			d.data, d.at = data, at
 			d.word, d.bits, d.padded, d.done = 0, 0, 0, 0
+			d.frame.is_rgb = is_rgb(d)
 			if d.frame.is_progressive || len(body) > 0 && int(body[0]) < d.frame.count {
 				return scans_find(d, body)
 			}
@@ -533,6 +550,18 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 		case 0xD8, 0xD9: return .Bad_Chunk
 		}
 	}
+}
+
+// T.872, 6.1. As in libjpeg, https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jdapimin.c, JFIF counts more, and
+// without any marker the names of the components do.
+@(private)
+is_rgb :: proc "contextless" (d: ^Jpeg_Decoder) -> bool {
+	c := &d.frame.components
+	switch {
+	case d.is_jfif:   return false
+	case d.has_adobe: return d.adobe_rgb
+	}
+	return c[0].id == 'R' && c[1].id == 'G' && c[2].id == 'B'
 }
 
 // Goes behind the marker that ends a restart interval, and starts anew. E.2.4
@@ -622,9 +651,13 @@ scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, 
 
 JPEG_BAND_ROWS :: MCU_SIDE_MOST
 
-// For a picture that is too large to have as a whole: this first, and then jpeg_band until all rows have come.
-jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> (picture: Picture, error: Error) {
+// For a picture that is too large to have as a whole: this first, and then jpeg_band until all rows have come. What a PDF
+// says about the colors counts unless there is a marker of Adobe: 0 for RGB, 1 for YCbCr. ISO 32000-1, Table 13
+jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8, transform := -1) -> (picture: Picture, error: Error) {
 	headers_read(d, data) or_return
+	if !d.has_adobe && transform >= 0 {
+		d.frame.is_rgb = transform == 0
+	}
 	return {width = d.frame.width, height = d.frame.height, depth = 8, color = 0 if d.frame.count == 1 else 2, is_jpeg = true}, .None
 }
 

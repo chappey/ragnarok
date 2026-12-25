@@ -95,6 +95,7 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 	#partial switch r.stream.codec {
 	case .None:
 	case .Dct:
+		transform := integer(get(d, r.stream.parameters, "ColorTransform"), -1) // Table 13
 		if is_sealed || get_either(d, dict, "Filter", "F").kind == .Array { // there may be others around it
 			room := (len(d.arena.memory) - d.arena.used) / 2
 			into := dsa.arena_reserve(&d.arena, room, 16)
@@ -112,7 +113,7 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 		if r.jpeg == nil {
 			return false
 		}
-		picture, error := image.jpeg_open(r.jpeg, raw)
+		picture, error := image.jpeg_open(r.jpeg, raw, transform)
 		if error != .None || picture.width > PICTURE_SIDE_MOST || picture.height > PICTURE_SIDE_MOST {
 			return false
 		}

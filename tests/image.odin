@@ -71,3 +71,55 @@ gif_unpacks_little_that_is_not_seen :: proc(t: ^testing.T) {
 	_, more := image.gif_next(d, &picture, 0)
 	testing.expect(t, !more)
 }
+
+// A picture of 8 x 8 in one color, whose three components are 255, 1 and 128. Tables that are missing are those of
+// ITU-T T.81, K.3. Are they RGB or YCbCr?
+@(private = "file")
+jpeg_color :: proc(t: ^testing.T, marker: []u8, ids: [3]u8, transform := -1) -> u32 {
+	file := make([dynamic]u8, context.temp_allocator)
+	append(&file, 0xFF, 0xD8)
+	append(&file, ..marker)
+	append(&file, 0xFF, 0xDB, 0, 67, 0)
+	for _ in 0 ..< 64 {
+		append(&file, 8) // so that DC is the level, less 128
+	}
+	append(&file, 0xFF, 0xC0, 0, 17, 8, 0, 8, 0, 8, 3)
+	for id in ids {
+		append(&file, id, 0x11, 0)
+	}
+	append(&file, 0xFF, 0xDA, 0, 12, 3, ids[0], 0, ids[1], 0, ids[2], 0, 0, 63, 0)
+	// 11110 1111111 for 127, 11110 0000000 for -127, 00 for 0, and 1010 behind each for the end of a block
+	append(&file, 0xF7, 0xFA, 0xF0, 0x0A, 0x2B, 0xFF, 0xD9)
+	d := new(image.Jpeg_Decoder, context.temp_allocator)
+	_, error := image.jpeg_open(d, file[:], transform)
+	testing.expect_value(t, error, image.Error.None)
+	pixels := make([]u32, 8 * image.JPEG_BAND_ROWS, context.temp_allocator)
+	rows, wrong := image.jpeg_band(d, pixels)
+	testing.expect_value(t, rows, 8)
+	testing.expect_value(t, wrong, image.Error.None)
+	return pixels[0]
+}
+
+@(test)
+jpeg_tells_rgb_from_ycbcr :: proc(t: ^testing.T) {
+	RGB :: 0xFF0180
+	YCBCR :: 0xFFFF1E
+	JFIF :: "\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+	ADOBE :: "\xFF\xEE\x00\x0EAdobe\x00\x64\x00\x00\x00\x00" // without the last byte, the transform
+	numbers, names := [3]u8{1, 2, 3}, [3]u8{'R', 'G', 'B'}
+	none := transmute([]u8)string("")
+	plain := transmute([]u8)string(ADOBE + "\x00")
+	changed := transmute([]u8)string(ADOBE + "\x01")
+	jfif := transmute([]u8)string(JFIF)
+
+	testing.expect_value(t, jpeg_color(t, none, numbers), YCBCR)
+	testing.expect_value(t, jpeg_color(t, none, names), RGB)
+	testing.expect_value(t, jpeg_color(t, jfif, numbers), YCBCR)
+	testing.expect_value(t, jpeg_color(t, jfif, names), YCBCR)
+	testing.expect_value(t, jpeg_color(t, plain, numbers), RGB)
+	testing.expect_value(t, jpeg_color(t, changed, names), YCBCR)
+	// ISO 32000-1, Table 13
+	testing.expect_value(t, jpeg_color(t, none, numbers, transform = 0), RGB)
+	testing.expect_value(t, jpeg_color(t, changed, numbers, transform = 0), YCBCR)
+	testing.expect_value(t, jpeg_color(t, plain, numbers, transform = 1), RGB)
+}
