@@ -77,6 +77,7 @@ this_map :: proc "contextless" (vm: ^VM, this: Value) -> (content: ^Table, ok: b
 content_of :: proc "contextless" (o: ^Object) -> ^Table {
 	return &(^Weak_Map)(o).content if o.kind == .Weak_Map || o.kind == .Weak_Set else &(^Map)(o).content
 }
+
 // In the one form in which two are the same if their bits are
 // https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private="file")
@@ -91,7 +92,7 @@ map_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
 	return v, true
 }
 
-@(private="file")
+@(private)
 map_put :: proc "contextless" (vm: ^VM, o: ^Object, v, value: Value) -> bool {
 	if (o.kind == .Weak_Map || o.kind == .Weak_Set) && !can_be_weak(v) {
 		return throw_type(vm, "Invalid value used as weak key")

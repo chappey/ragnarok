@@ -179,6 +179,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	promise_setup(vm) or_return
 	date_setup(vm) or_return
 	json_setup(vm) or_return
+	clone_setup(vm) or_return
 	url_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
 	vm.temps_count = 0

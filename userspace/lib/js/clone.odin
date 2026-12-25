@@ -1,0 +1,177 @@
+package js
+
+// structuredClone: a copy of a value with all that is in it, where what was the same object, or a circle, is so again
+// https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone
+
+@(private="file", rodata)
+CLONE_METHODS := [?]Method{{"structuredClone", structured_clone, 1}}
+
+@(private)
+clone_setup :: proc "contextless" (vm: ^VM) -> bool {
+	return methods_add(vm, vm.global, CLONE_METHODS[:])
+}
+
+@(private="file")
+Cloner :: struct {
+	vm:   ^VM,
+	seen: ^Object, // its table has the copy of each object
+	open: ^Array, // objects whose copies are still empty, each with its copy. A list, as they can be as deep as they want
+}
+
+@(private="file")
+structured_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if len(args) == 0 {
+		return UNDEFINED, throw_type(vm, "structuredClone needs a value")
+	}
+	c := Cloner{vm = vm}
+	c.seen = plain_new(vm)
+	(c.seen != nil) or_return
+	c.open = array_new(vm)
+	(c.open != nil) or_return
+	result = value_clone(&c, args[0]) or_return
+	mark := vm.temps_count
+	for c.open.count > 0 {
+		vm.temps_count = mark
+		from, to := keep(vm, c.open.items[c.open.count - 2]), keep(vm, c.open.items[c.open.count - 1])
+		c.open.count -= 2
+		c.open.length = c.open.count
+		content_clone(&c, as_object(from), as_object(to)) or_return
+	}
+	return result, true
+}
+
+@(private="file")
+clone_refuse :: proc "contextless" (vm: ^VM, what: string) -> bool {
+	throw_error(vm, .Error, "%s could not be cloned", what)
+	if vm.error == .Thrown { // a browser has a DOMException with this name
+		s := string_static(vm, "DataCloneError")
+		(s != nil) or_return
+		(entry_add(vm, as_object(vm.exception), vm.names[.Name], string_value(s), HIDDEN) != nil) or_return
+	}
+	return false
+}
+
+// The copy of an object is empty at first, but for what no script can see being made.
+// https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal
+@(private="file")
+value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bool) {
+	vm := c.vm
+	burn(vm, 1) or_return
+	if is_symbol(v) {
+		return UNDEFINED, clone_refuse(vm, "A symbol")
+	}
+	if !is_object(v) {
+		return v, true
+	}
+	if entry := table_find(&c.seen.table, v); entry != nil {
+		return entry.value, true
+	}
+	o := as_object(v)
+	made: ^Object
+	has_more := false
+	#partial switch o.kind {
+	case .Object, .Arguments:
+		made = plain_new(vm)
+		has_more = true
+	case .Array:
+		a := array_new(vm)
+		(a != nil) or_return
+		a.length = (^Array)(o).length
+		made = a
+		has_more = true
+	case .Map, .Set:
+		made = object_new(vm, Map, o.kind, vm.protos[.Map if o.kind == .Map else .Set])
+		has_more = true
+	case .Date, .Wrapper:
+		primitive := (^Wrapper)(o).primitive
+		if is_symbol(primitive) {
+			return UNDEFINED, clone_refuse(vm, "A symbol")
+		}
+		proto := Proto.Date if o.kind == .Date else .String if is_string(primitive) else .Boolean if is_bool(primitive) else .Number
+		w := object_new(vm, Wrapper, o.kind, vm.protos[proto])
+		(w != nil) or_return
+		w.primitive = primitive
+		made = w
+	case .Regexp:
+		b := builder(vm, 16)
+		for letter, flag in REGEXP_LETTERS {
+			if flag in (^Regexp)(o).how {
+				put_unit(&b, u16(letter))
+			}
+		}
+		flags := builder_done(&b) or_return
+		made = regexp_new(vm, as_string((^Regexp)(o).source), as_string(flags), vm.protos[.Regexp]) or_return
+	case .Error:
+		made = error_clone(vm, o) or_return
+		has_more = true
+	case:
+		return UNDEFINED, clone_refuse(vm, "A function" if o.kind == .Function else "An object of this class")
+	}
+	(made != nil) or_return
+	copy = object_value(made)
+	(table_add(vm, &c.seen.table, v, copy) != nil) or_return
+	return copy, !has_more || array_push_all(vm, c.open, v, copy)
+}
+@(private="file")
+content_clone :: proc "contextless" (c: ^Cloner, from, to: ^Object) -> bool {
+	vm := c.vm
+	mark := vm.temps_count
+	#partial switch from.kind {
+	case .Map, .Set:
+		// The name of an error in there can be a getter, which changes this Map.
+		index, order: u32
+		for {
+			vm.temps_count = mark
+			entry := table_next(vm, &(^Map)(from).content, &index, &order)
+			if entry == nil {
+				return true
+			}
+			from_value := keep(vm, entry.value)
+			key := value_clone(c, keep(vm, entry.key)) or_return
+			value := value_clone(c, from_value) or_return
+			map_put(vm, to, key, value) or_return
+		}
+	case .Error:
+		key := key_of(vm, "cause") or_return
+		if found, has := find_own(vm, from, key); has && .Accessor not_in found.flags {
+			cause := value_clone(c, found.value) or_return
+			(entry_add(vm, to, key, cause, HIDDEN) != nil) or_return
+		}
+		return true
+	}
+	keys := own_keys(vm, from, .Strings, true) or_return
+	mark = vm.temps_count
+	for i in 0 ..< keys.count {
+		vm.temps_count = mark
+		key := keys.items[i]
+		if found, has := find_own(vm, from, key); !has || .Enumerable not_in found.flags { // a getter before took it away
+			(vm.error == .None) or_return
+			continue
+		}
+		v := get(vm, object_value(from), key) or_return
+		value := value_clone(c, v) or_return
+		define(vm, to, key, value) or_return
+	}
+	return true
+}
+
+@(private="file")
+error_clone :: proc "contextless" (vm: ^VM, o: ^Object) -> (made: ^Object, ok: bool) {
+	name := get_name(vm, object_value(o), .Name) or_return
+	text := string_atom(vm, to_string(vm, name) or_return)
+	(text != nil) or_return
+	proto := Proto.Error
+	// Not an AggregateError, whose list would be missing
+	for which in ([?]Proto{.Type_Error, .Range_Error, .Reference_Error, .Syntax_Error, .Uri_Error, .Eval_Error}) {
+		if entry := table_find(&vm.protos[which].table, vm.names[.Name]); entry != nil && entry.value == string_value(text) {
+			proto = which
+		}
+	}
+	made = object_new(vm, Object, .Error, vm.protos[proto])
+	(made != nil) or_return
+	if found, has := find_own(vm, o, vm.names[.Message]); has && .Accessor not_in found.flags {
+		s := to_string(vm, found.value) or_return
+		(entry_add(vm, made, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
+	}
+	return made, true
+}

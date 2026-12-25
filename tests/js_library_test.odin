@@ -211,3 +211,28 @@ js_all_settled_counts_an_item_once :: proc(t: ^testing.T) {
 js_error_cause :: proc(t: ^testing.T) {
 	prints(t, "var e = new TypeError('a', {cause: 5}); log(e.cause, Object.keys(e), 'cause' in new Error('a', {}), new Error('a', {cause: undefined}).hasOwnProperty('cause')); var a = new AggregateError([1, 2], 'm', {cause: e}); log(a, a.errors, a.cause === e, a instanceof Error, AggregateError.length, Object.getPrototypeOf(AggregateError) === Error)", "5  false true;AggregateError: m 1,2 true true 2 true;")
 }
+// -- structuredClone --
+
+@(test)
+js_structured_clone :: proc(t: ^testing.T) {
+	prints(t, "var o = {a: [1, , 'x'], d: new Date(5), r: /a/gi, m: new Map([[{k: 1}, new Set([1])]]), n: Object(5), u: undefined}; o.self = o; o.a.back = o; var c = structuredClone(o); log(c !== o, c.self === c, c.a.back === c, 1 in c.a, c.a.length, c.d.getTime(), c.r, [...c.m][0][0].k, [...c.m][0][1].has(1), typeof c.n, 'u' in c)", "true true true false 3 5 /a/gi 1 true object true;")
+	prints(t, "class P { constructor() { this.x = 1 } get y() { return 2 } } var c = structuredClone(new P); log(c.constructor === Object, c.x, c.y); var e = structuredClone(new RangeError('no', {cause: {z: 1}})); log(e instanceof RangeError, e, e.cause.z); class Q extends Error { name = 'Q' } e = structuredClone(new Q('m')); log(e, e.constructor === Error)", "true 1 ;true RangeError: no 1;Error: m true;")
+	prints(t, "log(fails(() => structuredClone(() => 1)), fails(() => structuredClone({a: Symbol()})), fails(() => structuredClone(new WeakMap)), fails(() => structuredClone()), fails(() => structuredClone({get a() { throw new EvalError() }})))", "DataCloneError DataCloneError DataCloneError TypeError EvalError;")
+	prints(t, "var deep = []; for (var i = 0; i < 5000; i++) deep = [deep]; var c = structuredClone(deep), n = 0; while (c.length) { c = c[0]; n++ } log(n); var o = {get a() { delete o.b; return 1 }, b: 2, c: 3}; log(JSON.stringify(structuredClone(o)))", "5000;{\"a\":1,\"c\":3};")
+}
+
+// A getter of the name of an error empties the Map that is being copied.
+@(test)
+js_structured_clone_of_what_changes :: proc(t: ^testing.T) {
+	prints(t, "var m = new Map, e = new Error('x'); for (var i = 0; i < 20; i++) m.set(i, i); m.set('e', e); m.set('last', 1); Object.defineProperty(e, 'name', {get() { m.clear(); for (var i = 0; i < 99; i++) m.set({}, []); return 'Error' }}); log(structuredClone(m).get(3))", "3;")
+}
+
+// -- The arguments of a function, whose items are tied to its parameters --
+
+@(test)
+js_arguments_in_array_methods :: proc(t: ^testing.T) {
+	prints(t, "function f(a, b) { var slice = Array.prototype.slice; a = 9; log(slice.call(arguments), Array.from(arguments), [...arguments], Array.prototype.map.call(arguments, x => x * 2)); Array.prototype.reverse.call(arguments); log(a, b); arguments[0] = 7; log(a, Array.prototype.shift.call(arguments), a, arguments.length) } f(1, 2)", "9,2 9,2 9,2 18,4;2 9;7 7 9 1;")
+	prints(t, "function f(a, b, c) { Object.defineProperty(arguments, 0, {get() { return 'got' }, configurable: true}); a = 5; log(arguments[0], Array.prototype.join.call(arguments)); delete arguments[1]; b = 6; arguments[1] = 8; log(b, arguments[1]); Object.freeze(arguments); c = 1; arguments[2] = 4; log(c, arguments[2], Object.isFrozen(arguments)); arguments[7] = 1; log(7 in arguments) } f(1, 2, 3)", "got got,2,3;6 8;1 3 true;false;")
+	prints(t, "function f(a) { Object.defineProperty(arguments, 0, {writable: false}); a = 2; log(arguments[0]); var o = Object.create(arguments); o[1] = 5; log(o[1], arguments[1], Object.keys(arguments)); Object.preventExtensions(arguments); arguments[3] = 1; log(3 in arguments) } f(1)", "1;5  0;false;")
+	prints(t, "function f(a, b) { log([].concat(arguments).length, Array.prototype.splice.call(arguments, 0, 1), a, b, arguments.length); arguments[Symbol.isConcatSpreadable] = true; log([].concat(arguments)) } f(1, 2)", "1 1 2 2 1;2;")
+}
