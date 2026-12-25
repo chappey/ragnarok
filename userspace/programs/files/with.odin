@@ -28,7 +28,7 @@ with_ask :: proc "contextless" () {
 	}
 	with_look()
 	name := picked_entry().name
-	now, usual := opener.app_for(ui.field_text(&name)), opener.usual_for(ui.field_text(&name))
+	now, usual := opener.app_for(name), opener.usual_for(name)
 	g_with_list = {}
 	at := 0
 	for a in tool.app_next(&at) {
@@ -52,13 +52,13 @@ with_key :: proc "contextless" (key: keys.Key) {
 		program := g_with[g_with_list.picked].name
 		if key == 'a' {
 			first, _ := volume_first()
-			wrong := opener.choice_keep(&first.files, ui.field_text(&name), program) if first != nil else "There is no volume to remember it on"
+			wrong := opener.choice_keep(&first.files, name, program) if first != nil else "There is no volume to remember it on"
 			if wrong != "" {
 				message_set(wrong)
 				return
 			}
 		}
-		path, ok := path_join(ui.field_text(&name))
+		path, ok := path_join(name)
 		switch {
 		case !ok:
 		case program == "files": archive_open(path)
@@ -76,9 +76,9 @@ with_draw :: proc "contextless" () -> (key: keys.Key) {
 	name := picked_entry().name
 	head := ui.line_take(c, &area)
 	ui.label_next(c, &head, "Open with  ", theme.FG_HI)
-	ui.label(c, head, ui.field_text(&name), theme.MUTED_HI, .Tail)
+	ui.label(c, head, name, theme.MUTED_HI, .Tail)
 	foot := draw.split_bottom(&area, ui.line_height(c))
-	ending := opener.ending_of(ui.field_text(&name))
+	ending := opener.ending_of(name)
 	if ending != "" {
 		text: ui.Phrase
 		ui.phrase_add(&text, "Always for .", ending, " (a)")
@@ -88,7 +88,7 @@ with_draw :: proc "contextless" () -> (key: keys.Key) {
 	}
 	ui.label(c, foot, "Enter once", theme.MUTED_HI)
 	draw.split_bottom(&area, theme.GAP_IN)
-	now := opener.app_for(ui.field_text(&name))
+	now := opener.app_for(name)
 	rows, click := ui.list(c, area, &g_with_list)
 	for row, i in ui.list_row(&rows) {
 		row, a := row, g_with[i]

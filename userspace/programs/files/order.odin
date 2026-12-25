@@ -31,7 +31,7 @@ entry_before :: proc "contextless" (a, b: ^Entry, sort: Sort, descending: bool) 
 	x, y := (b if descending else a), (a if descending else b)
 	switch sort {
 	case .Name:
-		return name_before(ui.field_text(&x.name), ui.field_text(&y.name))
+		return name_before(x.name, y.name)
 	case .Size:
 		if x.size != y.size && !a.is_folder { // no size of a folder is shown
 			return x.size < y.size
@@ -41,12 +41,12 @@ entry_before :: proc "contextless" (a, b: ^Entry, sort: Sort, descending: bool) 
 			return x.modified < y.modified
 		}
 	case .Extension:
-		p, q := ending_of(ui.field_text(&x.name)), ending_of(ui.field_text(&y.name))
+		p, q := ending_of(x.name), ending_of(y.name)
 		if !a.is_folder && !fmt.equal_fold(p, q) {
 			return fmt.before_fold(p, q)
 		}
 	}
-	return name_before(ui.field_text(&a.name), ui.field_text(&b.name))
+	return name_before(a.name, b.name)
 }
 
 // As people count: 2 in front of 10.

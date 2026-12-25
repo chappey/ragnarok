@@ -13,7 +13,7 @@ import "lib:zip"
 // job_breathe looks at the window now and then, so that the user can stop it. Services 23.7
 
 // Our choices
-JOB_BYTES     :: 4 << 20 // for the names of what it is done with
+JOB_BYTES     :: 64 << 10 // the least for the names of what it is done with
 JOB_WALK      :: 1 << 20
 JOB_LIST      :: 4 << 20 // the central directory of an archive
 JOB_FILE      :: 4 << 20 // a file up to here is packed in memory
@@ -112,16 +112,23 @@ picks_take :: proc "contextless" (p: ^Picks) -> bool {
 		message_set("Open a folder first" if g.at == TOP else "There is nothing here")
 		return false
 	}
-	if p.bytes == nil {
-		p.bytes = ipc.memory_new(JOB_BYTES)[:JOB_BYTES]
+	bytes := len(picked_entry().name) + 1
+	for entry, i in g.entries[:g.count] {
+		bytes += len(entry.name) + 1 if g.marks[i] else 0
+	}
+	if bytes > len(p.bytes) {
+		if p.bytes != nil {
+			ipc.memory_free(raw_data(p.bytes), len(p.bytes))
+		}
+		bytes = max(2 * len(p.bytes), bytes, JOB_BYTES)
+		p.bytes = ipc.memory_new(bytes)[:bytes]
 	}
 	p.at, p.folder_count, p.count = g.at, copy(p.folder[:], path_now()), 0
 	add :: proc "contextless" (p: ^Picks, entry: ^Entry) {
-		p.count += copy(p.bytes[p.count:], ui.field_text(&entry.name))
+		p.count += copy(p.bytes[p.count:], entry.name)
 		p.bytes[p.count] = 0
 		p.count += 1
 	}
-	#assert(ENTRIES_MOST * (NAME_MOST + 1) <= JOB_BYTES)
 	if g.mark_count == 0 {
 		add(p, picked_entry())
 		return true
@@ -163,7 +170,7 @@ picks_path :: proc "contextless" (p: ^Picks, name: string, into: ^Path_Text) -> 
 picks_text :: proc "contextless" (text: ^ui.Phrase) {
 	text.count = 0
 	if g.mark_count == 0 {
-		ui.phrase_add(text, ui.field_text(&picked_entry().name))
+		ui.phrase_add(text, picked_entry().name)
 		return
 	}
 	ui.phrase_number(text, u64(g.mark_count))

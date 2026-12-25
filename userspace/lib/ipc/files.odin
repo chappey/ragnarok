@@ -172,6 +172,44 @@ name_numbered :: proc "contextless" (into: ^[NAME_BYTES_MOST]u8, name: string, n
 	return fmt.bprintf(into[:], "%s%s%s", name_cut(name[:dot], left - name_units(name[dot:])), behind, name[dot:])
 }
 
+/*
+Many names one after another, as lists of files have them: most take 20 bytes or so, and none of them 765. What names_add
+returns stays where it is until names_clear, which keeps the memory. For up to NAMES_MOST names.
+*/
+Names :: struct {
+	parts: [5][^]u8, // of NAMES_LEAST bytes, and each has twice as many as the one before
+	at:    int, // the part that is being filled
+	used:  int, // bytes of that
+}
+NAMES_MOST  :: 4096
+NAMES_LEAST :: 128 << 10
+#assert(NAMES_LEAST * 31 >= (NAMES_MOST + 5) * NAME_BYTES_MOST) // all parts, each with room left for a name that did not fit
+
+names_clear :: proc "contextless" (n: ^Names) {
+	n.at, n.used = 0, 0
+}
+
+// What it has taken so far.
+names_memory :: proc "contextless" (n: ^Names) -> (bytes: int) {
+	for part, i in n.parts {
+		bytes += NAMES_LEAST << uint(i) if part != nil else 0
+	}
+	return
+}
+
+names_add :: proc "contextless" (n: ^Names, name: string) -> string {
+	count := min(len(name), NAME_BYTES_MOST)
+	if n.used + count > NAMES_LEAST << uint(n.at) {
+		n.at, n.used = n.at + 1, 0
+	}
+	if n.parts[n.at] == nil {
+		n.parts[n.at] = memory_new(NAMES_LEAST << uint(n.at))
+	}
+	at := n.parts[n.at][n.used:]
+	n.used += copy(at[:count], name)
+	return string(at[:count])
+}
+
 // -- The client --
 
 // A connection to one volume, as its message told.

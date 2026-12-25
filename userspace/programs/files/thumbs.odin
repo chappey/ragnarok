@@ -59,9 +59,9 @@ tiles_draw :: proc "contextless" (area: draw.Rect) -> ui.Click {
 			draw.stroke(g_ui.surface, r, 2, theme.WARN)
 		}
 		name := draw.split_bottom(&r, ui.line_height(&g_ui))
-		name_draw(name, ui.field_text(&entry.name), theme.ACCENT if entry.is_folder else theme.FG)
+		name_draw(name, entry.name, theme.ACCENT if entry.is_folder else theme.FG)
 		thumb: ^Thumb
-		if !entry.is_folder && picture_named(ui.field_text(&entry.name)) {
+		if !entry.is_folder && picture_named(entry.name) {
 			thumb = thumb_find(entry, number)
 		}
 		if thumb == nil || thumb.width == 0 {
@@ -119,7 +119,7 @@ sign_draw :: proc "contextless" (r: draw.Rect, entry: ^Entry) {
 	}
 	draw.rounded_rect(to, {middle.x - 26, middle.y - 34, 52, 68}, 5, theme.BORDER_HI)
 	draw.rounded_rect(to, {middle.x - 25, middle.y - 33, 50, 66}, 4, theme.SURFACE)
-	name := ui.field_text(&entry.name)
+	name := entry.name
 	dot := len(name)
 	for i := len(name) - 1; i > 0; i -= 1 {
 		if name[i] == '.' {
@@ -135,7 +135,7 @@ sign_draw :: proc "contextless" (r: draw.Rect, entry: ^Entry) {
 // The picture for an entry of the pane that is drawn, or nil: then it is wanted.
 @(private="file")
 thumb_find :: proc "contextless" (entry: ^Entry, number: int) -> ^Thumb {
-	path, ok := path_join(ui.field_text(&entry.name))
+	path, ok := path_join(entry.name)
 	if !ok {
 		return nil
 	}
@@ -192,7 +192,7 @@ thumbs_follow :: proc "contextless" () -> bool {
 	g_want_count -= 1
 	g = &g_panes[want.pane]
 	oldest.key, oldest.seen, oldest.width, oldest.height = want.key, g_pictures, 0, 0
-	if path, ok := path_join(ui.field_text(&g.entries[want.entry].name)); ok {
+	if path, ok := path_join(g.entries[want.entry].name); ok {
 		size, _ := picture_make(&app.g_folders[g.at].files, path, draw.surface(&oldest.pixels[0], THUMB_WIDTH, THUMB_WIDTH, THUMB_HEIGHT), THUMB_PIXELS)
 		oldest.width, oldest.height = size.x, size.y
 	}
@@ -286,6 +286,8 @@ memory_fits :: proc "contextless" (bytes: int) -> bool {
 	for some in ([?][]u8{g_picks.bytes, g_held.bytes, g_walk_memory, g_info.memory, g_zip.list, g_zip.bytes, g_zip.room}) {
 		taken += len(some)
 	}
+	taken += ipc.names_memory(&g_panes[0].names) + ipc.names_memory(&g_panes[1].names)
+	taken += ipc.names_memory(&g_plan.old_names) + ipc.names_memory(&g_plan.new_names) if g_plan != nil else 0
 	taken += MEMORY_BYTES if g_archive_memory != nil else 0
 	taken += LOOK_WIDTH * LOOK_HEIGHT * size_of(u32) if g_look.pixels != nil else 0
 	return taken + bytes <= TASK_BYTES

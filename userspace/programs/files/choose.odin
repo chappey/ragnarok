@@ -207,7 +207,7 @@ ending_add :: proc "contextless" (name: ^Name) {
 }
 
 choose_shows :: proc "contextless" (entry: ^Entry) -> bool {
-	return !g_choose.on || g_choose.all || entry.is_folder || ending_fits(ui.field_text(&entry.name))
+	return !g_choose.on || g_choose.all || entry.is_folder || ending_fits(entry.name)
 }
 
 // -- The keys --
@@ -328,7 +328,7 @@ choose_file :: proc "contextless" (path: string) {
 // Puts the name of the picked file into the line, to save over it or beside it.
 choose_name :: proc "contextless" () {
 	if g_choose.saves && g.at != TOP && g.list.count > 0 && !picked_entry().is_folder {
-		ui.field_set(&g_choose.name, ui.field_text(&picked_entry().name))
+		ui.field_set(&g_choose.name, picked_entry().name)
 	}
 }
 
@@ -390,7 +390,7 @@ choose_give :: proc "contextless" (path := "", marked := false) {
 				message_set("No more than 8 files can be opened at once")
 				return
 			}
-			one := path_join(ui.field_text(&g.entries[entry].name)) or_else ""
+			one := path_join(g.entries[entry].name) or_else ""
 			fits &&= ipc.drag_give(files, one, false)
 		}
 	} else {
@@ -495,7 +495,7 @@ choose_foot_draw :: proc "contextless" (area: ^draw.Rect) -> (clicked: Choose_Bu
 		ui.phrase_add(&text, " marked")
 		ui.label(&g_ui, inside, ui.phrase_text(&text), theme.WARN)
 	case g.list.count > 0 && g.at != TOP && !picked_entry().is_folder:
-		ui.label(&g_ui, inside, ui.field_text(&picked_entry().name), theme.FG_HI, .Tail)
+		ui.label(&g_ui, inside, picked_entry().name, theme.FG_HI, .Tail)
 	}
 	if c.saves && ui.clicked(&g_ui, r) {
 		clicked = .Name

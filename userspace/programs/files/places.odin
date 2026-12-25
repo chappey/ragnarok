@@ -249,7 +249,7 @@ picked_pin :: proc "contextless" () {
 		path = path_full(int(g.shown[g.list.picked]), "")
 	case g.at == TOP: return
 	case g.list.count > 0 && picked_entry().is_folder:
-		path = path_full(g.at, path_join(ui.field_text(&picked_entry().name)) or_else "")
+		path = path_full(g.at, path_join(picked_entry().name) or_else "")
 	case:
 		path = path_full(g.at, path_now())
 	}

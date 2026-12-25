@@ -29,7 +29,7 @@ Trouble :: enum u8 {
 }
 
 Rename :: struct {
-	old, new:  Name,
+	old, new:  string,
 	is_folder: bool,
 	trouble:   Trouble,
 	now:       enum u8 {Old, Aside, New}, // which name it has
@@ -46,6 +46,8 @@ Rename_Step :: struct {
 Rename_Plan :: struct {
 	items:      [ENTRIES_MOST]Rename,
 	count:      int,
+	old_names:  ipc.Names, // of the items. Its own, as the folder is read again when it is done
+	new_names:  ipc.Names,
 	steps:      [ENTRIES_MOST * 3 / 2]Rename_Step, // a circle has at least two, and takes one step more
 	step_count: int,
 	troubles:   [Trouble]int,
@@ -55,20 +57,19 @@ Rename_Plan :: struct {
 
 // Hashed by the letters without regard to case, with open addresses. Twice as many places as names, so there is an end.
 Name_Table :: [2 * ENTRIES_MOST]struct {
-	name: ^Name, // nil: free
+	name: string, // "": free
 	item: u16, // + 1, or 0 for what is not renamed
 }
 
 // Gives the place of a name in a table, which is free if the name is not there.
 @(private="file")
-table_place :: proc "contextless" (t: ^Name_Table, name: ^Name) -> int {
-	text := ui.field_text(name)
+table_place :: proc "contextless" (t: ^Name_Table, text: string) -> int {
 	hash := u64(0xCBF29CE484222325) // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
 	for i in 0 ..< len(text) {
 		hash = (hash ~ u64(fmt.lower(text[i]))) * 0x100000001B3
 	}
 	at := int((hash ~ hash >> 32) % u64(len(t)))
-	for t[at].name != nil && !fmt.equal_fold(ui.field_text(t[at].name), text) {
+	for t[at].name != "" && !fmt.equal_fold(t[at].name, text) {
 		at = (at + 1) % len(t)
 	}
 	return at
@@ -148,21 +149,22 @@ rename_check :: proc "contextless" (p: ^Rename_Plan, entries: []Entry, rule: ^Ru
 	p.there = {} // one at a time: together they would go through the stack, which has no room for them
 	p.wanted = {}
 	p.troubles, p.step_count = {}, 0
+	ipc.names_clear(&p.new_names)
 	for &e in entries {
-		if at := table_place(&p.there, &e.name); p.there[at].name == nil {
-			p.there[at] = {&e.name, 0}
+		if at := table_place(&p.there, e.name); p.there[at].name == "" {
+			p.there[at] = {e.name, 0}
 		}
 	}
 	for &item, i in p.items[:p.count] {
-		if at := table_place(&p.there, &item.old); p.there[at].name != nil {
+		if at := table_place(&p.there, item.old); p.there[at].name != "" {
 			p.there[at].item = u16(i + 1)
 		}
-		ok: bool
-		item.new, ok = rename_apply(rule, ui.field_text(&item.old), item.is_folder, i)
+		new, ok := rename_apply(rule, item.old, item.is_folder, i)
+		item.new = ipc.names_add(&p.new_names, ui.field_text(&new))
 		item.trouble, item.now, item.waits, item.placed = .None, .Old, 0, false
-		if !ok || !name_good(ui.field_text(&item.new)) {
+		if !ok || !name_good(item.new) {
 			item.trouble = .Bad
-		} else if ui.field_text(&item.new) == ui.field_text(&item.old) {
+		} else if item.new == item.old {
 			item.trouble = .Same
 		}
 	}
@@ -170,8 +172,8 @@ rename_check :: proc "contextless" (p: ^Rename_Plan, entries: []Entry, rule: ^Ru
 		if item.trouble == .Bad {
 			continue
 		}
-		if at := table_place(&p.wanted, &item.new); p.wanted[at].name == nil {
-			p.wanted[at] = {&item.new, u16(i + 1)}
+		if at := table_place(&p.wanted, item.new); p.wanted[at].name == "" {
+			p.wanted[at] = {item.new, u16(i + 1)}
 		} else {
 			first := &p.items[p.wanted[at].item - 1]
 			first.trouble = .Twice if first.trouble != .Same else .Same
@@ -180,7 +182,7 @@ rename_check :: proc "contextless" (p: ^Rename_Plan, entries: []Entry, rule: ^Ru
 	}
 	for &item, i in p.items[:p.count] {
 		if item.trouble == .None {
-			if at := table_place(&p.there, &item.new); p.there[at].name != nil {
+			if at := table_place(&p.there, item.new); p.there[at].name != "" {
 				holder := int(p.there[at].item) - 1
 				if holder < 0 {
 					item.trouble = .Taken
@@ -252,15 +254,15 @@ rename_run :: proc "contextless" (p: ^Rename_Plan, aside: string, rename: Rename
 			first = at
 		}
 		item := &p.items[step.item]
-		from := aside if step.kind == .Back else ui.field_text(&item.old)
-		to := aside if step.kind == .Aside else ui.field_text(&item.new)
+		from := aside if step.kind == .Back else item.old
+		to := aside if step.kind == .Aside else item.new
 		if rename(user_ptr, from, to, step.begins) {
 			item.now = .Aside if step.kind == .Aside else .New
 			continue
 		}
 		for back := at - 1; back >= first && !p.steps[at].begins; back -= 1 {
 			undone := &p.items[p.steps[back].item]
-			if !rename(user_ptr, aside if undone.now == .Aside else ui.field_text(&undone.new), ui.field_text(&undone.old), false) {
+			if !rename(user_ptr, aside if undone.now == .Aside else undone.new, undone.old, false) {
 				break
 			}
 			undone.now = .Old

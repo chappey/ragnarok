@@ -241,7 +241,7 @@ columns_split :: proc "contextless" (row: ^draw.Rect) -> (size, date: draw.Rect)
 
 entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 	row := row
-	name := ui.field_text(&entry.name)
+	name := entry.name
 	if g.at != TOP {
 		size, date := columns_split(&row)
 		if entry.modified != 0 {

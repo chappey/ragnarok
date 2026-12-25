@@ -46,7 +46,7 @@ archive_open :: proc "contextless" (path: string) {
 	}
 	g_archive_memory = memory
 	g_archive_rows = (^[zip.ENTRIES_MOST]u32)(memory[ARCHIVE_BYTES:])
-	g_archive_name = picked_entry().name
+	g_archive_name = name_of(picked_entry().name)
 	g_archive_list = {count = g_archive.entries}
 	g_archive_bytes = 0
 	at := 0

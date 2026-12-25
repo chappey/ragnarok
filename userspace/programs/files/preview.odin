@@ -97,7 +97,7 @@ look_at :: proc "contextless" () -> (at: int, path: string, entry: ^Entry, ok: b
 	if g.at == TOP {
 		return int(g.shown[g.list.picked]), "", entry, true
 	}
-	name := ui.field_text(&entry.name)
+	name := entry.name
 	if g.path_count + 1 + len(name) > PATH_MOST {
 		return
 	}
@@ -131,7 +131,7 @@ look_key :: proc "contextless" () -> (key, place: u64) {
 	place = max(key, 1)
 	key_add_number(&key, u64(entry.modified))
 	key_add_number(&key, entry.size)
-	name := ui.field_text(&entry.name)
+	name := entry.name
 	if entry.is_folder {
 		key_add_number(&key, g.seen)
 	} else if picture_named(name) || fmt.ends_fold(name, ".pdf") {
@@ -180,7 +180,7 @@ look_make :: proc "contextless" () -> bool {
 		return true
 	}
 	path.count = copy(path.bytes[:], joined)
-	name := name_of(ui.field_text(&entry.name))
+	name := name_of(entry.name)
 	files := &app.g_folders[at].files
 	if error := ipc.fs_call(files, .Open, path_text(&path)); error != .None {
 		return look_note(ipc.fs_error_text(error))
@@ -585,7 +585,7 @@ look_draw :: proc "contextless" (r: draw.Rect) {
 	there := l.key != 0 && (l.key == key || l.place == place)
 
 	draw.hline(g_ui.surface, about.x, about.y - theme.GAP_IN, about.w if about.h > 0 else 0, theme.BORDER)
-	name := ui.field_text(&entry.name)
+	name := entry.name
 	ui.label(&g_ui, ui.line_take(&g_ui, &about), name, theme.ACCENT if entry.is_folder else theme.FG_HI, .Tail)
 	text: ui.Phrase
 	ui.phrase_add(&text, "Volume" if g.at == TOP else kind_text(name, entry.is_folder))

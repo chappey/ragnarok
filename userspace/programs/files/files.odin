@@ -50,7 +50,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	places_read()
 	folder_read("")
-	if app.g_folder_count == 1 && g.list.count > 0 && fmt.ends_fold(ui.field_text(&picked_entry().name), ".zip") {
+	if app.g_folder_count == 1 && g.list.count > 0 && fmt.ends_fold(picked_entry().name, ".zip") {
 		alone_open()
 	}
 	if g_choose.on {
@@ -252,7 +252,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 			picks_restore()
 		} else if change_allowed() && g.list.count > 0 {
 			g_mode = .Rename
-			g_input = picked_entry().name
+			g_input = name_of(picked_entry().name)
 		}
 	case 'd', keys.DELETE:
 		if change_allowed() && g.list.count > 0 {

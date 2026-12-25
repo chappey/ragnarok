@@ -27,7 +27,7 @@ RULE_HINTS := [Rule_Part]string {
 	.Number  = "such as -001, and it counts up",
 }
 
-g_plan: ^Rename_Plan // 6.5 MiB, from the first time that it is needed
+g_plan: ^Rename_Plan // 0.7 MiB and its names, from the first time that it is needed
 g_rule: Rule
 g_rule_part: Rule_Part // that is typed
 g_rule_list: ui.List // of what would become of them
@@ -51,10 +51,11 @@ rename_many_ask :: proc "contextless" () {
 	}
 	p := g_plan
 	p.count = 0
+	ipc.names_clear(&p.old_names)
 	for entry in g.order[:g.count] {
 		if g.marks[entry] {
 			e := &g.entries[entry]
-			p.items[p.count] = {old = e.name, is_folder = e.is_folder}
+			p.items[p.count] = {old = ipc.names_add(&p.old_names, e.name), is_folder = e.is_folder}
 			p.count += 1
 		}
 	}
@@ -125,12 +126,12 @@ rename_many :: proc "contextless" () {
 	first := p.items[0].new
 	job_end()
 	if good && failed < 0 {
-		picked_find(ui.field_text(&first))
+		picked_find(first)
 		told_set(u64(p.troubles[.None]), " renamed")
 		return
 	}
 	if stopped {
-		message_set("Stopped before ", ui.field_text(&p.items[max(failed, 0)].old))
+		message_set("Stopped before ", p.items[max(failed, 0)].old)
 	}
 	g_mode, g_rule_done = .Rename_Many, true
 	g_rule_list = {count = p.count, plain = true}
@@ -216,7 +217,7 @@ rename_many_draw :: proc "contextless" () -> (does, closes: bool) {
 rename_row_draw :: proc "contextless" (row: draw.Rect, item: ^Rename) {
 	right := row
 	left := draw.split_left(&right, row.w * 9 / 20)
-	old, new := ui.field_text(&item.old), ui.field_text(&item.new)
+	old, new := item.old, item.new
 	about, color := "", theme.OK
 	switch item.trouble {
 	case .None:

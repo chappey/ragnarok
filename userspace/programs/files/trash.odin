@@ -147,10 +147,10 @@ trash_origin :: proc "contextless" (files: ^ipc.Files, name: string, into: ^Path
 
 // For the status line. It is read once for each entry that is picked.
 picked_origin :: proc "contextless" () -> string {
-	name := &picked_entry().name
-	if g_job.what == "" && ui.field_text(&g_origin.entry) != ui.field_text(name) { // a job uses the connection
-		g_origin.entry = name^
-		trash_origin(&app.g_folders[g.at].files, ui.field_text(name), &g_origin.path)
+	name := picked_entry().name
+	if g_job.what == "" && ui.field_text(&g_origin.entry) != name { // a job uses the connection
+		g_origin.entry = name_of(name)
+		trash_origin(&app.g_folders[g.at].files, name, &g_origin.path)
 	}
 	return path_text(&g_origin.path)
 }

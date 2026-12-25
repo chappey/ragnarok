@@ -19,6 +19,7 @@ INFO_DRAW_US    :: u64(100_000)
 
 g_info: struct {
 	entry:          Entry, // the only one, if there is one
+	name:           Name, // that it has, as the list can be read again meanwhile
 	count:          int, // that are asked about
 	files, folders: u64, // in them, and they themselves
 	bytes:          u64,
@@ -49,6 +50,8 @@ info_open :: proc "contextless" () {
 			}
 		}
 	}
+	i.name = name_of(i.entry.name)
+	i.entry.name = ui.field_text(&i.name)
 	i.files, i.folders, i.bytes, i.at = 0, 0, 0, 0
 	i.walks, i.is_done, i.is_short, i.draw_us = false, false, false, 0
 	g_mode = .Info
@@ -118,7 +121,7 @@ info_draw :: proc "contextless" () -> bool {
 		ui.label(&g_ui, row, text, theme.FG, align)
 	}
 	text: ui.Phrase
-	name := ui.field_text(&i.entry.name)
+	name := i.entry.name
 	if i.count == 1 {
 		line(&area, "Name", name, .Tail)
 		line(&area, "Kind", kind_text(name, i.entry.is_folder))

@@ -17,7 +17,7 @@ Name :: ui.Field // of an entry, or one that is being typed
 #assert(ui.FIELD_BYTES == NAME_MOST)
 
 Entry :: struct {
-	name:      Name,
+	name:      string, // in the `names` of its pane
 	size:      u64,
 	modified:  i64, // as in ipc.Fs_Channel
 	is_folder: bool,
@@ -29,6 +29,7 @@ Pane :: struct {
 	path:       [PATH_MOST]u8, // in that folder
 	path_count: int,
 	entries:    ^[ENTRIES_MOST]Entry, // nil for the second one until the window is split
+	names:      ipc.Names,
 	count:      int,
 	more:       bool, // there are entries that found no room
 	order:      [ENTRIES_MOST]u16, // the entries in the order of the list
@@ -118,7 +119,7 @@ is_alone :: proc "contextless" () -> bool {
 given_read :: proc "contextless" () {
 	for &f, at in app.g_folders[:app.g_folder_count] {
 		entry := &g.entries[at]
-		entry^ = {name = name_of(path_full(at, "")), is_folder = true}
+		entry^ = {name = ipc.names_add(&g.names, path_full(at, "")), is_folder = true}
 		if ipc.fs_call(&f.files, .Open) == .None && !f.channel.is_directory {
 			entry.is_folder, entry.size, entry.modified = false, f.channel.size, f.channel.modified
 		}
@@ -126,7 +127,7 @@ given_read :: proc "contextless" () {
 	}
 	g.count = app.g_folder_count
 }
-#assert(app.FOLDERS_MOST <= ENTRIES_MOST)
+#assert(app.FOLDERS_MOST <= ENTRIES_MOST && ENTRIES_MOST <= ipc.NAMES_MOST)
 
 entries_read :: proc "contextless" () {
 	folder := &app.g_folders[g.at]
@@ -144,7 +145,7 @@ entries_read :: proc "contextless" () {
 		for start > 0 && root[start - 1] != '/' {
 			start -= 1
 		}
-		g.entries[0] = {name = name_of(root[start:]), size = folder.channel.size, modified = folder.channel.modified}
+		g.entries[0] = {name = ipc.names_add(&g.names, root[start:]), size = folder.channel.size, modified = folder.channel.modified}
 		g.count = 1
 		return
 	}
@@ -166,7 +167,7 @@ entries_read :: proc "contextless" () {
 			continue // T shows it
 		}
 		g.entries[g.count] = {
-			name      = name_of(string(channel.name[:min(channel.name_count, NAME_MOST)])),
+			name      = ipc.names_add(&g.names, string(channel.name[:min(channel.name_count, NAME_MOST)])),
 			size      = u64(channel.size),
 			modified  = channel.modified,
 			is_folder = bool(channel.is_directory),
@@ -182,6 +183,7 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	kept := name_of(pick)
 	g_choose.moved = false
 	g.count = 0
+	ipc.names_clear(&g.names)
 	g.more = false
 	if g.at == TOP {
 		given_read()
@@ -204,7 +206,7 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 // Picks the entry of that name, if it is in the list.
 picked_find :: proc "contextless" (name: string) {
 	for index in 0 ..< g.list.count {
-		if ui.field_text(&g.entries[g.shown[index]].name) == name {
+		if g.entries[g.shown[index]].name == name {
 			g.list.picked = index
 			break
 		}
@@ -220,7 +222,7 @@ folder_show :: proc "contextless" (pick: string, place := 0) {
 folder_reread :: proc "contextless" () {
 	kept: Name
 	if g.list.count > 0 {
-		kept = picked_entry().name
+		kept = name_of(picked_entry().name)
 	}
 	top := g.list.top
 	folder_read(ui.field_text(&kept), g.list.picked)
@@ -245,7 +247,7 @@ filter_apply :: proc "contextless" () {
 	was := int(g.shown[g.list.picked]) if g.list.picked < g.list.count else -1
 	g.list = {picked = g.list.picked}
 	for index in g.order[:g.count] {
-		if fmt.find_fold(ui.field_text(&g.entries[index].name), part) >= 0 && choose_shows(&g.entries[index]) {
+		if fmt.find_fold(g.entries[index].name, part) >= 0 && choose_shows(&g.entries[index]) {
 			if int(index) == was {
 				g.list.picked = g.list.count
 			}
@@ -267,12 +269,12 @@ picked_open :: proc "contextless" () {
 		alone_open()
 		return
 	}
-	path, ok := path_join(ui.field_text(&entry.name))
+	path, ok := path_join(entry.name)
 	if !ok {
 		return
 	}
 	if !entry.is_folder {
-		file_open(path, ui.field_text(&entry.name))
+		file_open(path, entry.name)
 		return
 	}
 	// Stay here if it cannot be opened.
@@ -327,7 +329,7 @@ picked_play :: proc "contextless" () {
 	}
 	if g.at == TOP {
 		program_start("play", "", picked_entry().is_folder, int(g.shown[g.list.picked]))
-	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+	} else if path, ok := path_join(picked_entry().name); ok {
 		program_start("play", path, picked_entry().is_folder)
 	}
 }
@@ -339,7 +341,7 @@ picked_inspect :: proc "contextless" () {
 	}
 	if picked_entry().is_folder {
 		message_set("Only a file can be opened in inspect")
-	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+	} else if path, ok := path_join(picked_entry().name); ok {
 		program_start("inspect", path)
 	}
 }
@@ -350,7 +352,7 @@ picked_read :: proc "contextless" () {
 	}
 	if picked_entry().is_folder {
 		message_set("Only a file can be read")
-	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
+	} else if path, ok := path_join(picked_entry().name); ok {
 		program_start("read", path)
 	}
 }
@@ -359,8 +361,8 @@ picked_read :: proc "contextless" () {
 picked_edit :: proc "contextless" () {
 	if g.list.count == 0 || g.at == TOP || picked_entry().is_folder {
 		message_set("Only a file can be edited")
-	} else if path, ok := path_join(ui.field_text(&picked_entry().name)); ok {
-		program_start("paint" if fmt.ends_fold(ui.field_text(&picked_entry().name), ".png") else "edit", path)
+	} else if path, ok := path_join(picked_entry().name); ok {
+		program_start("paint" if fmt.ends_fold(picked_entry().name, ".png") else "edit", path)
 	}
 }
 
@@ -446,7 +448,7 @@ file_make :: proc "contextless" () {
 
 picked_rename :: proc "contextless" () {
 	name := ui.field_text(&g_input)
-	old := ui.field_text(&picked_entry().name)
+	old := picked_entry().name
 	if name != old && name_usable(name) && folder_change(.Rename, old, name, "Cannot rename: ") {
 		folder_show(name)
 	}
