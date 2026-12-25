@@ -844,3 +844,190 @@ net_socket_checks_the_response :: proc(t: ^testing.T) {
 	testing.expect(t, net.fields_check(ASKED + "Cookie: a=b\r\n"))
 	testing.expect(t, !net.fields_check("Origin: a\r\n\r\nGET / HTTP/1.1\r\n"))
 }
+
+// What net_begin has with a route, so that segments get into the ring of the card
+@(private="file")
+net_wire_begin :: proc() -> ^Net_World {
+	w := net_begin()
+	net.g_v4 = {address = {192, 0, 2, 2}, mask = {255, 255, 255, 0}}
+	net.g_neighbors[0] = {address = SERVER_ADDRESS, known = true, fresh = max(u64), used = 1}
+	w.c.sacks = true
+	return w
+}
+
+@(private="file")
+net_wire_end :: proc(w: ^Net_World) {
+	net.g_v4, net.g_neighbors = {}, {}
+	net_end(w)
+}
+
+Net_Segment :: struct {
+	sequence, ack: u32,
+	flags:         u8,
+	options, data: []u8,
+}
+
+// Takes the next segment off the wire.
+@(private="file")
+net_segment_next :: proc(w: ^Net_World) -> (s: Net_Segment, ok: bool) {
+	at := w.card.sent_read.count
+	if at == net.g_sent {
+		return
+	}
+	w.card.sent_read.count += 1
+	frame := w.card.sent_data.slots[at % ipc.SLOTS][ipc.FRAME_AT:][:w.card.sent_lengths[at % ipc.SLOTS]]
+	segment := frame[14 + 20:14 + int(frame[16]) << 8 + int(frame[17])]
+	header := (^net.Tcp)(raw_data(segment))^
+	start := int(header.words >> 4) * 4
+	return {u32(header.sequence), u32(header.ack), header.flags, segment[size_of(net.Tcp):start], segment[start:]}, true
+}
+
+// The blocks of its option, which stands behind two that mean nothing
+@(private="file")
+net_blocks :: proc(s: Net_Segment) -> (blocks: [dynamic][2]u32) {
+	blocks = make([dynamic][2]u32, context.temp_allocator)
+	if len(s.options) >= 4 && s.options[2] == 5 {
+		for i := 4; i < 2 + int(s.options[3]); i += 8 {
+			pair := (^[2]u32be)(raw_data(s.options[i:]))^
+			append(&blocks, [2]u32{u32(pair[0]), u32(pair[1])})
+		}
+	}
+	return
+}
+
+/*
+What we say about data behind a gap: the examples of https://www.rfc-editor.org/rfc/rfc2018.html#section-7, segments of 500
+bytes from 5000 on, of which some are lost.
+*/
+@(test)
+net_tells_what_came_early :: proc(t: ^testing.T) {
+	Step :: struct {
+		sequence, ack: u32,
+		blocks:        [][2]u32,
+	}
+	examples := [][]Step{
+		{{5000, 5500, {}}, {5500, 6000, {}}, {6000, 6500, {}}, {6500, 7000, {}}},
+		{
+			{5500, 5000, {{5500, 6000}}}, {6000, 5000, {{5500, 6500}}}, {6500, 5000, {{5500, 7000}}}, {7000, 5000, {{5500, 7500}}},
+			{7500, 5000, {{5500, 8000}}}, {8000, 5000, {{5500, 8500}}}, {8500, 5000, {{5500, 9000}}},
+		},
+		{
+			{5000, 5500, {}}, {6000, 5500, {{6000, 6500}}}, {7000, 5500, {{7000, 7500}, {6000, 6500}}},
+			{8000, 5500, {{8000, 8500}, {7000, 7500}, {6000, 6500}}}, {6500, 5500, {{6000, 7500}, {8000, 8500}}},
+			{5500, 7500, {{8000, 8500}}},
+		},
+	}
+	for example, i in examples {
+		w := net_wire_begin()
+		defer net_wire_end(w)
+		for step in example {
+			w.seq = step.sequence
+			net_server_says(w, 65535, make([]u8, 500, context.temp_allocator))
+			net.tcp_acks_send()
+			s, ok := net_segment_next(w)
+			blocks := net_blocks(s)
+			testing.expectf(t, ok && s.ack == step.ack && slice.equal(blocks[:], step.blocks), "%d, %d: %d %v", i, step.sequence, s.ack, blocks)
+		}
+	}
+}
+
+/*
+A server that loses, doubles and mixes up what we send, and says what it has, truly or not. All has to arrive as it was
+sent, and only a server that lies may get much of it twice.
+*/
+@(test)
+net_fills_gaps :: proc(t: ^testing.T) {
+	BYTES :: 300_000
+	Server :: enum {
+		Plain,
+		Sacks,
+		Lies,
+	}
+	dice: Dice
+	for how in Server {
+		w := net_wire_begin()
+		defer net_wire_end(w)
+		w.c.sacks = how != .Plain
+		w.c.congestion = 4 * 1460
+		body := roll_bytes(&dice, BYTES)
+		arrived, has := make([]u8, BYTES, context.temp_allocator), make([]bool, BYTES + 1, context.temp_allocator)
+		queued, lost, sent, timeouts := 0, 0, 0, 0
+		at, idle := u64(1_000_000), 0
+		for turn := 0; w.taken < 1000 + BYTES && turn < 20_000; turn += 1 {
+			queued += net.tcp_queue(w.c, body[queued:])
+			some := false
+			for {
+				s := net_segment_next(w) or_break
+				some = true
+				sent += len(s.data)
+				if roll(&dice, 100) < 5 {
+					lost += len(s.data)
+					continue
+				}
+				from := int(s.sequence - 1000)
+				if !testing.expect(t, from >= 0 && from + len(s.data) <= queued) {
+					return
+				}
+				copy(arrived[from:], s.data)
+				slice.fill(has[from:][:len(s.data)], true)
+				for has[w.taken - 1000] {
+					w.taken += 1
+				}
+				net_server_acks(w, has, from, &dice, how == .Lies)
+				if roll(&dice, 20) == 0 {
+					net_server_acks(w, has, from, &dice, how == .Lies)
+				}
+			}
+			idle = 0 if some else idle + 1
+			at += 20_000
+			if idle > 0 { // nothing is on its way, so only the timer goes on
+				timeouts += 1
+				at += 2 * w.c.timeout
+			}
+			net_time_set(w, at)
+			net.tcp_tick()
+		}
+		testing.expectf(t, w.taken == 1000 + BYTES && slice.equal(arrived, body), "%v: %d arrived", how, w.taken - 1000)
+		if how == .Sacks {
+			testing.expectf(t, sent - BYTES - lost < BYTES / 20 && timeouts < 10, "%d sent, %d lost, %d timeouts", sent, lost, timeouts)
+		}
+	}
+}
+
+// Acknowledges as RFC 2018 wants it, or with ranges that make no sense or that are not there.
+@(private="file")
+net_server_acks :: proc(w: ^Net_World, has: []bool, came: int, dice: ^Dice, lies: bool) {
+	blocks := make([dynamic][2]u32be, context.temp_allocator)
+	if lies {
+		near := u32(roll(dice, 200_000)) - 50_000 + w.taken
+		append(&blocks, [2]u32be{u32be(near), u32be(near + u32(roll(dice, 60_000)) - 20_000)}, [2]u32be{u32be(roll(dice, 1 << 32)), u32be(roll(dice, 1 << 32))})
+	} else if w.c.sacks {
+		for i := int(w.taken) - 1000; i < len(has); {
+			for i < len(has) && !has[i] {
+				i += 1
+			}
+			from := i
+			for i < len(has) && has[i] {
+				i += 1
+			}
+			if i > from {
+				if came >= from && came < i {
+					inject_at(&blocks, 0, [2]u32be{u32be(from + 1000), u32be(i + 1000)})
+				} else {
+					append(&blocks, [2]u32be{u32be(from + 1000), u32be(i + 1000)})
+				}
+			}
+		}
+	}
+	count := min(len(blocks), 4)
+	segment := make([]u8, size_of(net.Tcp) + (4 + 8 * count if count > 0 else 0), context.temp_allocator)
+	(^net.Tcp)(raw_data(segment))^ = {
+		from = 443, to = 40000, sequence = u32be(w.seq), ack = u32be(w.taken), words = u8(len(segment) / 4) << 4, flags = net.ACK, window = 65535,
+	}
+	if count > 0 {
+		option := segment[size_of(net.Tcp):]
+		copy(option, []u8{1, 1, 5, u8(2 + 8 * count)})
+		copy(option[4:], slice.to_bytes(blocks[:count]))
+	}
+	net.tcp_in(SERVER_ADDRESS, OUR_ADDRESS, segment)
+}

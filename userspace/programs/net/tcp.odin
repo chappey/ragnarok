@@ -11,7 +11,6 @@ IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its 
 OUT_BYTES   :: 32 * 1024
 BLOCK       :: 4 // our choice: connections that get their memory together
 IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
-RANGES      :: 8 // our choice: separate chunks that came too early
 TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
 SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes
@@ -50,7 +49,15 @@ Connection :: struct {
 	window_seq, window_ack: u32, // of the segment that said so
 	scale:             u8,
 	congestion, slow:  u32, // cwnd and ssthresh
-	repeats:           int,
+	repeats:           int, // of the same acknowledgment
+	// Of recovery.odin
+	sacks:             bool, // both sides know selective acknowledgments
+	sacked:            Ranges, // what the other side has beyond a hole, in order
+	recovering:        bool, // from a loss, until all up to `recover` is acknowledged
+	recover:           u32,
+	resent:            u32, // up to where holes were filled since then
+	first_due:         bool, // the first hole has to go out again now
+	rescued:           bool,
 	// https://www.rfc-editor.org/rfc/rfc6298.html
 	smooth, variance:  u64,
 	timeout, due:      u64,
@@ -65,17 +72,13 @@ Connection :: struct {
 	in_next:       u32, // the first missing
 	in_edge:       u32, // where the window that we last told ends
 	in_first, in_count: u32,
-	early:         [RANGES]Range, // empty if both ends are equal
+	early:         Ranges, // what came before that, the latest first
 	using buffers: ^Buffers, // last, and it stays
 }
 
 Buffers :: struct {
 	in_bytes:  [IN_BYTES]u8,
 	out_bytes: [OUT_BYTES]u8,
-}
-
-Range :: struct {
-	from, to: u32,
 }
 
 g_connections: [CONNECTIONS]Connection
@@ -142,7 +145,7 @@ tcp_open :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, prob
 	c.port = port_next()
 	// https://www.rfc-editor.org/rfc/rfc6528.html#section-3 wants what nobody can guess. This is that.
 	c.una = u32(random())
-	c.next, c.high = c.una, c.una
+	c.next, c.high, c.recover = c.una, c.una, c.una
 	c.state = .Opening
 	c.timeout = SECOND
 	tcp_output(c)
@@ -279,6 +282,8 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 			if c.tries == 1 {
 				c.slow = max((c.high - c.una) / 2, 2 * c.mss)
 			}
+			// It may have thrown away what it had, and all is sent again. RFC 6675, 5.1
+			c.recovering, c.recover, c.sacked.count = false, c.high, 0
 			c.congestion = c.mss
 			c.timeout = min(c.timeout * 2, 60 * SECOND)
 			c.next, c.due, c.timing, c.repeats = c.una, 0, false, 0
@@ -310,50 +315,74 @@ tcp_output :: proc "contextless" (c: ^Connection, force := false) {
 			c.held = true
 			return
 		}
-		sent := c.next - c.una
-		flags := u8(ACK)
-		length := u32(0)
 		if c.state == .Opening || c.state == .Answering {
-			if sent != 0 {
+			if c.next != c.una {
 				break
 			}
-			flags = SYN if c.state == .Opening else SYN | ACK
-		} else {
-			if c.finish_acked || sent > c.out_count {
-				break // even the end has gone out
-			}
-			window := min(c.window, c.congestion)
-			if force && window == 0 {
-				window = 1
-			}
-			left := c.out_count - sent
-			length = min(left, c.mss, window - sent if window > sent else 0)
-			if length < left && length < c.mss && sent > 0 {
-				break // wait for a window that takes a whole one
-			}
-			if length == left && c.finished {
-				flags |= FIN
-			} else if length == 0 {
-				break
-			}
-			if length == left {
-				flags |= PSH
-			}
+			segment_next(c, 0, SYN if c.state == .Opening else SYN | ACK)
+			break
 		}
-		segment_send(c, c.next, length, flags)
-		if c.next == c.high && !c.timing {
-			c.timing, c.timed, c.timed_at = true, c.next, now()
-		}
-		c.next += length + (1 if flags & (SYN | FIN) != 0 else 0)
-		if after(c.next, c.high) {
-			c.high = c.next
-		}
-		if c.due == 0 {
-			c.due = now() + c.timeout
+		if !hole_send(c, last_resort = false) && !data_send(c, force) && !hole_send(c, last_resort = true) {
+			break
 		}
 	}
 	if c.due == 0 && c.state == .Open && c.out_count > 0 {
 		c.due = now() + c.timeout // to try a closed window
+	}
+}
+
+// Sends the next segment, if there is one and the windows have room for it.
+data_send :: proc "contextless" (c: ^Connection, force: bool) -> bool {
+	for r in c.sacked.all[:c.sacked.count] { // after a timeout, what is there already
+		if !after(r.from, c.next) && after(r.to, c.next) {
+			c.next = r.to
+		}
+	}
+	sent := c.next - c.una
+	if c.finish_acked || sent > c.out_count {
+		return false // even the end has gone out
+	}
+	window, flight := c.window, in_flight(c)
+	if force && window == 0 {
+		window = 1
+	}
+	room := min(window - min(sent, window), c.congestion - min(flight, c.congestion))
+	left := c.out_count - sent
+	length := min(left, c.mss, room)
+	if length < left && length < c.mss && sent > 0 {
+		return false // wait for a window that takes a whole one
+	}
+	flags := u8(ACK)
+	if length == left && c.finished {
+		flags |= FIN
+	} else if length == 0 {
+		return false
+	}
+	if length == left {
+		flags |= PSH
+	}
+	for r in c.sacked.all[:c.sacked.count] {
+		if after(r.from, c.next) && r.from - c.next < length {
+			length, flags = r.from - c.next, ACK
+			break
+		}
+	}
+	segment_next(c, length, flags)
+	return true
+}
+
+// Sends the segment at `next`, and goes on behind it.
+segment_next :: proc "contextless" (c: ^Connection, length: u32, flags: u8) {
+	segment_send(c, c.next, length, flags)
+	if c.next == c.high && !c.timing {
+		c.timing, c.timed, c.timed_at = true, c.next, now()
+	}
+	c.next += length + (1 if flags & (SYN | FIN) != 0 else 0)
+	if after(c.next, c.high) {
+		c.high = c.next
+	}
+	if c.due == 0 {
+		c.due = now() + c.timeout
 	}
 }
 
@@ -363,15 +392,23 @@ segment_send :: proc "contextless" (c: ^Connection, sequence, length: u32, flags
 		return // as good as lost on the way
 	}
 	header := (^Tcp)(raw_data(p.body))
-	header^ = {from = u16be(c.port), to = u16be(c.peer), sequence = u32be(sequence), words = 5 << 4, flags = flags}
+	header^ = {from = u16be(c.port), to = u16be(c.peer), sequence = u32be(sequence), flags = flags}
 	at := size_of(Tcp)
 	if flags & SYN != 0 {
 		most := u16(1460 if is_v4(c.to) else 1440)
 		// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.2: the largest segment, nothing, the scale
-		options := [8]u8{2, 4, u8(most >> 8), u8(most), 1, 3, 3, IN_SCALE}
-		// https://www.rfc-editor.org/rfc/rfc7323.html#section-2.2: an answer only has a scale if the question had
-		at += copy(p.body[at:], options[:8 if flags & ACK == 0 || c.scales else 4])
-		header.words = u8(at / 4) << 4
+		options := [?]u8{2, 4, u8(most >> 8), u8(most)}
+		at += copy(p.body[at:], options[:])
+		// An answer only has these if the question had: https://www.rfc-editor.org/rfc/rfc7323.html#section-2.2 and
+		// https://www.rfc-editor.org/rfc/rfc2018.html#section-4
+		if flags & ACK == 0 || c.scales {
+			options = {1, 3, 3, IN_SCALE}
+			at += copy(p.body[at:], options[:])
+		}
+		if flags & ACK == 0 || c.sacks {
+			options = {1, 1, 4, 2}
+			at += copy(p.body[at:], options[:])
+		}
 		header.window = 0xFFFF
 		if flags & ACK != 0 {
 			header.ack = u32be(c.in_next)
@@ -384,7 +421,11 @@ segment_send :: proc "contextless" (c: ^Connection, sequence, length: u32, flags
 		header.window = u16be(window)
 		c.in_edge = c.in_next + window << scale
 		c.ack_due = false
+		if length == 0 { // one with data does not count as a repeated one
+			at += sack_put(c, p.body[at:])
+		}
 	}
+	header.words = u8(at / 4) << 4
 	first := (c.out_first + sequence - c.una) % OUT_BYTES
 	n := u32(copy(p.body[at:], c.out_bytes[first:][:min(length, OUT_BYTES - first)]))
 	copy(p.body[at + int(n):], c.out_bytes[:length - n])
@@ -482,7 +523,7 @@ tcp_in :: proc "contextless" (from, to: Address, segment: []u8) {
 		c.ack_due = true
 		return
 	}
-	ack_in(c, header, length)
+	ack_in(c, header, segment[size_of(Tcp):start], length)
 	if c.finished && len(data) > 0 {
 		tcp_abort(c) // nobody will read it. Section 3.6.1
 		return
@@ -528,12 +569,15 @@ sequence_check :: proc "contextless" (c: ^Connection, flags: u8, sequence, lengt
 }
 
 // Takes what a segment acknowledges, and the window that it tells.
-ack_in :: proc "contextless" (c: ^Connection, header: ^Tcp, length: u32) {
+ack_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, length: u32) {
 	sequence, ack := u32(header.sequence), u32(header.ack)
 	told := u32(header.window) << c.scale
-	if after(ack, c.una) {
+	is_new := after(ack, c.una)
+	if is_new {
 		acked(c, ack)
-	} else if ack == c.una && length == 0 && told == c.window && c.high != c.una {
+	}
+	// https://www.rfc-editor.org/rfc/rfc6675.html#section-2, and for others https://www.rfc-editor.org/rfc/rfc5681.html#section-2
+	if sack_in(c, options) || !c.sacks && !is_new && ack == c.una && length == 0 && told == c.window && c.high != c.una {
 		repeated(c)
 	}
 	if after(sequence, c.window_seq) || (sequence == c.window_seq && !after(c.window_ack, ack)) {
@@ -609,6 +653,9 @@ options_take :: proc "contextless" (c: ^Connection, options: []u8) {
 		if rest[0] == 3 && rest[1] == 3 {
 			c.scale, c.scales = min(rest[2], 14), true
 		}
+		if rest[0] == 4 && rest[1] == 2 {
+			c.sacks = true
+		}
 		rest = rest[rest[1]:]
 	}
 	// What every IPv6 link carries, so that no packet of ours is ever too big. RFC 8200, 5
@@ -628,6 +675,7 @@ acked :: proc "contextless" (c: ^Connection, ack: u32) {
 	if after(c.una, c.next) {
 		c.next = c.una
 	}
+	sacked_trim(c)
 	c.tries = 0
 	if c.timing && after(ack, c.timed) { // https://www.rfc-editor.org/rfc/rfc6298.html#section-2
 		c.timing = false
@@ -641,8 +689,8 @@ acked :: proc "contextless" (c: ^Connection, ack: u32) {
 		c.timeout = clamp(c.smooth + 4 * c.variance, SECOND, 60 * SECOND)
 	}
 	c.due = 0 if c.una == c.high else now() + c.timeout
-	if c.repeats >= 3 {
-		c.congestion = c.slow
+	if c.recovering {
+		recovery_step(c, n)
 	} else if c.congestion < c.slow {
 		c.congestion += min(n, c.mss)
 	} else {
@@ -650,20 +698,8 @@ acked :: proc "contextless" (c: ^Connection, ack: u32) {
 	}
 	c.congestion = min(c.congestion, OUT_BYTES)
 	c.repeats = 0
-}
-
-// The same acknowledgment again: something behind the hole did arrive.
-// https://www.rfc-editor.org/rfc/rfc5681.html#section-3.2
-repeated :: proc "contextless" (c: ^Connection) {
-	c.repeats += 1
-	if c.repeats == 3 {
-		c.slow = max((c.high - c.una) / 2, 2 * c.mss)
-		length := min(c.out_count, c.mss)
-		segment_send(c, c.una, length, ACK | (FIN if c.finished && length == c.out_count else 0))
-		c.congestion = c.slow + 3 * c.mss
-		c.timing = false
-	} else if c.repeats > 3 {
-		c.congestion += c.mss
+	if !c.recovering && after(c.una, c.recover) {
+		c.recover = c.una // so that it never falls too far behind to compare
 	}
 }
 
@@ -674,36 +710,11 @@ data_in :: proc "contextless" (c: ^Connection, at: u32, data: []u8) {
 	copy(c.in_bytes[:], data[n:])
 	new := Range{c.in_next + at, c.in_next + at + u32(len(data))}
 	if at > 0 {
+		early_add(&c.early, new)
 		tcp_acks_send() // at once, as the other side counts them. RFC 5681, 4.2
-		room: ^Range
-		for &r in c.early {
-			if r.from == r.to {
-				room = &r
-			} else if !after(new.from, r.to) && !after(r.from, new.to) {
-				new.from = r.from if after(new.from, r.from) else new.from
-				new.to = r.to if after(r.to, new.to) else new.to
-				r = {}
-				room = &r
-			}
-		}
-		if room != nil {
-			room^ = new
-		}
 		return
 	}
-	end := new.to
-	for again := true; again; {
-		again = false
-		for &r in c.early {
-			if r.from != r.to && !after(r.from, end) {
-				if after(r.to, end) {
-					end = r.to
-					again = true
-				}
-				r = {}
-			}
-		}
-	}
+	end := early_take(&c.early, new.to)
 	c.in_count += end - c.in_next
 	c.in_next = end
 }

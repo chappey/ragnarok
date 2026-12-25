@@ -74,7 +74,7 @@ listener_in :: proc "contextless" (from, to: Address, header: ^Tcp, options: []u
 	c.in_next = u32(header.sequence) + 1
 	c.window, c.window_seq = u32(header.window), u32(header.sequence)
 	c.una = u32(random()) // as in tcp_open
-	c.next, c.high = c.una, c.una
+	c.next, c.high, c.recover = c.una, c.una, c.una
 	c.state = .Answering
 	c.timeout = SECOND
 	c.until = now() + WAITING_US
