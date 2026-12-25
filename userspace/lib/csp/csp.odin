@@ -54,6 +54,34 @@ allows :: proc "contextless" (text: string, ask: Ask, in_page := false) -> bool 
 }
 
 /*
+Copies what `allows` reads of the policies in a header, and leaves out the rest: gemini.google.com says in 9 KiB where its
+pictures may come from. Not ok if there is no room for all of it.
+*/
+needed :: proc "contextless" (into: []u8, text: string) -> (count: int, ok: bool) {
+	put :: proc "contextless" (into: []u8, count: ^int, text: string, end: u8) -> bool {
+		if count^ + len(text) + 1 > len(into) {
+			return false
+		}
+		count^ += copy(into[count^:], text)
+		into[count^] = end
+		count^ += 1
+		return true
+	}
+	for rest := text; rest != ""; {
+		for policy := cut(&rest, ','); policy != ""; {
+			rule := cut(&policy, ';')
+			after := rule
+			name := word_next(&after)
+			if fmt.starts_fold(name, "script-src") || fmt.equal_fold(name, "default-src") || fmt.equal_fold(name, "connect-src") || fmt.equal_fold(name, "sandbox") {
+				put(into, &count, rule, ';') or_return
+			}
+		}
+		put(into, &count, "", ',') or_return
+	}
+	return count, true
+}
+
+/*
 Whether a file is the one that a page means, by what stands in `integrity`: digests of it, of which those of the strongest
 kind count. True if there is none that can be read, as the page is right in all else then.
 https://www.w3.org/TR/SRI/#does-response-match-metadatalist

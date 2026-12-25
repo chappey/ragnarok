@@ -18,8 +18,8 @@ the client's business. Services 4.13
 https://www.rfc-editor.org/rfc/rfc9112.html
 */
 
-HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of a response's header
-LINE_BYTES_MOST   :: 16 * 1024 // our choice: as much as with HTTP/2. Some sites say in 10 KiB what their pages may load
+HEADER_BYTES_MOST :: 48 * 1024 // our choice: all of a response's header
+LINE_BYTES_MOST   :: h2.FIELD_BYTES_MOST
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it

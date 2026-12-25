@@ -9,7 +9,7 @@ import "lib:h2"
 
 h2_unpack :: proc(table: ^h2.Table, block: []u8) -> (text: string, ok: bool) {
 	b := strings.builder_make(context.temp_allocator)
-	d := h2.Decoder{table = table, data = block, text = make([]u8, 16 * 1024, context.temp_allocator)}
+	d := h2.Decoder{table = table, data = block, text = make([]u8, h2.FIELD_BYTES_MOST, context.temp_allocator)}
 	for f in h2.field_next(&d) {
 		strings.write_string(&b, f.name)
 		strings.write_string(&b, "=")
@@ -481,7 +481,6 @@ h2_ends_what_it_may_not :: proc(t: ^testing.T) {
 		{{":status", "200"}, {"Upper", "b"}},
 		{{":status", "200"}, {"a:b", "c"}},
 		{{":status", "200"}, {"a", "b\nc: d"}},
-		{{":status", "200"}, {"a", " b"}},
 		{{":status", "200"}, {"transfer-encoding", "chunked"}},
 	}) {
 		s = h2_settled()
@@ -636,4 +635,15 @@ h2_survives_damage :: proc(t: ^testing.T) {
 		testing.expect(t, s.c.out_count <= h2.OUT_BYTES)
 		free_all(context.temp_allocator)
 	}
+}
+
+// The standard forbids the spaces: https://www.rfc-editor.org/rfc/rfc9113.html#section-8.2.1. But some sites send them.
+@(test)
+h2_takes_spaces_around_values :: proc(t: ^testing.T) {
+	s := h2_settled()
+	stream := h2_ask(s)
+	h2_drain(s)
+	h2_send(s, .Headers, h2.END_HEADERS, 1, h2_block(s, {{":status", "200"}, {"a", " b  c \t"}, {"d", "  "}}))
+	testing.expect(t, !s.c.failed && !stream.reset && stream.status == 200)
+	testing.expect_value(t, string(stream.head[:stream.head_count]), "a: b  c\nd: \n")
 }

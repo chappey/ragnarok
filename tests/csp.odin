@@ -113,3 +113,26 @@ csp_knows_a_file :: proc(t: ^testing.T) {
 		testing.expect(t, c.integrity == "" || c.integrity == "md5-AAAA" || !csp.is_intact(c.integrity, transmute([]u8)string("alert('Hello')")))
 	}
 }
+
+// What is left out of a policy must never let more through.
+@(test)
+csp_keeps_what_it_needs :: proc(t: ^testing.T) {
+	into: [128]u8
+	for pair in ([?][2]string{
+		{"img-src a b; Script-Src 'self'; font-src x;default-src 'none'", "Script-Src 'self';default-src 'none';,"},
+		{"object-src 'none', script-src-elem 'nonce-1';connect-src *;report-uri /r", ",script-src-elem 'nonce-1';connect-src *;,"},
+		{"img-src *; SandBox allow-forms; script-src *", "SandBox allow-forms; script-src *;,"},
+		{"", ""},
+	}) {
+		count, ok := csp.needed(into[:], pair[0])
+		got := string(into[:count])
+		testing.expect(t, ok)
+		for kind in csp.Kind {
+			ask := csp.Ask{kind = kind, page = "https://a.org/", address = "https://b.org/x.js", nonce = "1"}
+			testing.expect_value(t, csp.allows(got, ask), csp.allows(pair[0], ask))
+		}
+		testing.expectf(t, len(got) <= len(pair[1]) + 2, "%q", got)
+	}
+	_, ok := csp.needed(into[:20], "script-src 'self' https://example.com")
+	testing.expect(t, !ok)
+}

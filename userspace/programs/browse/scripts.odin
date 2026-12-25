@@ -744,13 +744,12 @@ policy_take :: proc "contextless" (r: ^Resource, head: string) {
 				return
 			}
 		}
-		if r.policy_count + len(value) + 1 > POLICY_BYTES {
+		count, fits := csp.needed(g_blocks[r.policy][r.policy_count:POLICY_BYTES], value)
+		if !fits {
 			r.policy_lost = true
 			return
 		}
-		into := g_blocks[r.policy][:]
-		r.policy_count += copy(into[r.policy_count:], value)
-		r.policy_count += copy(into[r.policy_count:], ",")
+		r.policy_count += count
 	}
 }
 
