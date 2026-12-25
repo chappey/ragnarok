@@ -20,7 +20,7 @@ HISTORY_FILE   :: "history.ini"
 SAVES_FOLDER   :: "downloads"
 LISTED_MOST    :: 200 // our choice: files in that which are shown
 LOSSES_MOST    :: 8 // our choice: files that could not be saved, and why
-BOOKMARKS_MOST :: 200 // our choice
+BOOKMARKS_MOST :: 200 // our choice. More in the file stay there, but are not shown
 SETTLE_US      :: u64(2_000_000) // our choice: until cookies are written after a change
 
 Bookmark :: struct {
@@ -35,6 +35,10 @@ g_bookmark_count: int
 g_bookmarks_file, g_cookies_file, g_settings_file: ^ipc.Files
 @(private = "file")
 g_bookmarks_unread: bool // the file is there and could not be read, so it is not written over
+@(private = "file")
+g_left_text: [ini.BYTES_MOST]u8
+@(private = "file")
+g_left: ini.Writer // bookmarks of the file that this window has no use for: they go back into it as they were
 @(private = "file")
 g_settings: settings.Settings
 g_saves: ^app.Folder
@@ -215,6 +219,9 @@ bookmarks_load :: proc "contextless" () {
 		g_bookmarks_unread = true
 		note_set("The bookmarks cannot be read: ", ipc.fs_error_text(error))
 	}
+	g_left = {into = g_left_text[:]}
+	is_left := false // the one that the next title is for
+	beyond := 0
 	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		if section != "bookmark" {
@@ -230,16 +237,33 @@ bookmarks_load :: proc "contextless" () {
 			} else if !is_web(value) {
 				address = ""
 			}
-			if address != "" && g_bookmark_count < BOOKMARKS_MOST && address_set(&g_bookmarks[g_bookmark_count].address, address) {
+			beyond += 1 if address != "" && g_bookmark_count == BOOKMARKS_MOST else 0
+			is_left = address == "" || g_bookmark_count == BOOKMARKS_MOST || !address_set(&g_bookmarks[g_bookmark_count].address, address)
+			if is_left {
+				left_add(key, value)
+			} else {
 				g_bookmarks[g_bookmark_count].title_count = 0
 				g_bookmark_count += 1
 			}
 		case "title":
-			if g_bookmark_count > 0 {
+			if is_left {
+				left_add(key, value)
+			} else if g_bookmark_count > 0 {
 				b := &g_bookmarks[g_bookmark_count - 1]
-				b.title_count = copy(b.title[:], value)
+				b.title_count = copy(b.title[:], title_cut(value))
 			}
 		}
+	}
+	if beyond > 0 {
+		digits: [20]u8
+		note_set(fmt.format_u64(&digits, u64(beyond)), " bookmarks are not shown, as there is no room, but stay in " + BOOKMARKS_FILE)
+	}
+}
+
+@(private = "file")
+left_add :: proc "contextless" (key, value: string) {
+	if ini.put(&g_left, "bookmark", key, value) != .None {
+		g_bookmarks_unread = true // what cannot be put back must not be written over
 	}
 }
 
@@ -269,10 +293,7 @@ bookmark_flip :: proc "contextless" () {
 	}
 	b := &g_bookmarks[g_bookmark_count]
 	address_set(&b.address, here)
-	b.title_count = copy(b.title[:], tab().title[:tab().title_count])
-	for b.title_count > 0 && b.title[b.title_count - 1] == ' ' {
-		b.title_count -= 1
-	}
+	b.title_count = copy(b.title[:], title_cut(string(tab().title[:tab().title_count])))
 	g_bookmark_count += 1
 	bookmarks_save("Bookmark added")
 }
@@ -321,6 +342,13 @@ bookmarks_save :: proc "contextless" (done: string) {
 			error = ini.put(&w, "bookmark", "title", string(b.title[:b.title_count])) // one that cannot be written stays away
 		}
 		if error == .Full {
+			note_set("There is no room for that in " + BOOKMARKS_FILE + ", so nothing was saved")
+			return
+		}
+	}
+	r := ini.reader(string(g_left_text[:g_left.count]))
+	for section, key, value in ini.next(&r) {
+		if ini.put(&w, section, key, value) != .None {
 			note_set("There is no room for that in " + BOOKMARKS_FILE + ", so nothing was saved")
 			return
 		}

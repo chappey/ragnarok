@@ -17,6 +17,15 @@ TABS_MOST    :: 12 // our choice
 ENTRIES_MOST :: 24 // our choice: pages that one can go back to
 TITLE_BYTES  :: 96
 
+// As much of a title as there is room for. With a part of a character or a blank at the end lib:ini would not take it.
+title_cut :: proc "contextless" (title: string) -> string {
+	count := min(len(title), TITLE_BYTES)
+	for count > 0 && (count < len(title) && title[count] & 0xC0 == 0x80 || title[count - 1] == ' ') {
+		count -= 1
+	}
+	return title[:count]
+}
+
 // One page of a tab
 Entry :: struct {
 	address: Address, // with a fragment

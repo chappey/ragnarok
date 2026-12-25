@@ -130,10 +130,7 @@ page_show :: proc "contextless" () {
 	}
 	text: [512]u8
 	count := html.text_collect(d, title, text[:]) if title != 0 else copy(text[:], address_text(&e.address))
-	t.title_count = copy(t.title[:], text[:count])
-	for t.title_count > 0 && t.title_count == len(t.title) && t.title[t.title_count - 1] & 0xC0 == 0x80 { // no part of a character
-		t.title_count -= 1
-	}
+	t.title_count = copy(t.title[:], title_cut(string(text[:count])))
 	ipc.window_title(string(t.title[:t.title_count]))
 	if r := resource_of(e.key); r != nil && title != 0 && !r.unkept && r.status < 400 && visit_rename(address_text(&e.address), string(t.title[:t.title_count])) {
 		history_touch()
