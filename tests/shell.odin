@@ -9,6 +9,7 @@ import "lib:shell"
 Told :: struct {
 	lines: strings.Builder, // the commands that ran
 	left:  int, // how many may run until the person stops it
+	asked: int, // how often it was looked whether they have. They do it before the 1000th time
 }
 
 @(private="file")
@@ -29,7 +30,11 @@ told_of :: proc(text: string, left: int) -> string {
 		output  = proc "contextless" (_: rawptr, _: bool) {},
 		read    = proc "contextless" (_: rawptr, _: string, _: []u8) -> (int, bool) { return 0, false },
 		look    = proc "contextless" (_: rawptr, _: string) -> shell.Look { return .None },
-		stopped = proc "contextless" (user_ptr: rawptr) -> bool { return (^Told)(user_ptr).left <= 0 },
+		stopped = proc "contextless" (user_ptr: rawptr) -> bool {
+			t := (^Told)(user_ptr)
+			t.asked += 1
+			return t.left <= 0 || t.asked >= 1000
+		},
 		fail    = proc "contextless" (_: rawptr, _: string, _: int, _: shell.Error, _: string) {},
 	}
 	shell.do_text(m, text)
@@ -44,5 +49,9 @@ shell_stops :: proc(t: ^testing.T) {
 	for line in ([]string{"a && b", "bad || b", "a; b", "if a { b }", "for i in 0..<3 { a }", "for { a }"}) {
 		wanted := "bad;" if strings.has_prefix(line, "bad") else "a;"
 		testing.expectf(t, told_of(line, 1) == wanted, "%s: %s", line, told_of(line, 1))
+	}
+	// Also a loop in which nothing runs
+	for line in ([]string{"for i in 0..<100000 { }; a", "for i in 0..=100000 { if false { b } }; a", "for { }; a"}) {
+		testing.expectf(t, told_of(line, 9) == "", "%s: %s", line, told_of(line, 9))
 	}
 }

@@ -649,6 +649,10 @@ turn :: proc "contextless" (m: ^Machine, name, value: string, run: bool) -> (goe
 	defer vars_drop(m, vars)
 	m.scope = vars
 	if run {
+		if m.host.stopped(m.host.user_ptr) { // a block with nothing in it does not ask
+			m.over = true
+			return
+		}
 		var_set(m, name, value, true) or_return
 	}
 	block_if(m, run) or_return
