@@ -169,11 +169,16 @@ sound_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			break
 		}
 	}
+	loudest := 6000 // our choice: what is softer than that looks so
+	for x in 0 ..< inner.w {
+		frame := s.frames[(at + x * 2) % ipc.STREAM_FRAMES]
+		loudest = max(loudest, abs(int(frame.x) + int(frame.y)))
+	}
 	clipped := draw.clipped(c.surface, inner)
 	last := middle
 	for x in 0 ..< inner.w {
 		frame := s.frames[(at + x * 2) % ipc.STREAM_FRAMES]
-		y := middle - (int(frame.x) + int(frame.y)) * inner.h / 25_000
+		y := middle - (int(frame.x) + int(frame.y)) * (inner.h - 2) / (2 * loudest)
 		if x > 0 {
 			draw.line(clipped, {inner.x + x - 1, last}, {inner.x + x, y}, theme.ACCENT)
 		}
