@@ -99,7 +99,12 @@ picker_open :: proc "contextless" (kind: Pick_Kind) {
 	}
 	p := &g_pick
 	if p.m == nil {
-		p.m = (^Pick_Memory)(ipc.memory_new(size_of(Pick_Memory)))
+		memory, error := ipc.memory_try(size_of(Pick_Memory))
+		if error != .None {
+			status_set(NO_ROOM)
+			return
+		}
+		p.m = (^Pick_Memory)(memory)
 	}
 	p.kind, p.slot, p.is_walking, p.is_cut = kind, -1, false, false
 	p.file_count, p.names_used, p.hit_count, p.texts_used = 0, 0, 0, 0

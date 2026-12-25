@@ -516,7 +516,12 @@ Piece :: struct {
 
 // Sorts what the selections have among them, or the lines of the only one.
 pieces_sort :: proc "contextless" (reverse: bool) {
-	pieces := ([^]Piece)(ipc.memory_new(SORTED_MOST * size_of(Piece)))
+	memory, error := ipc.memory_try(SORTED_MOST * size_of(Piece))
+	if error != .None {
+		status_set(NO_ROOM)
+		return
+	}
+	pieces := ([^]Piece)(memory)
 	defer ipc.memory_free(([^]u8)(pieces), SORTED_MOST * size_of(Piece))
 	count := 0
 	all := ranges()

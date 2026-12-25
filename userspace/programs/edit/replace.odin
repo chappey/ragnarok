@@ -32,12 +32,15 @@ Making :: struct {
 }
 @(private="file")
 making_begin :: proc "contextless" (room: int) -> Making {
-	return {bytes = ipc.memory_new(max(room, 1)), room = room}
+	bytes, error := ipc.memory_try(max(room, 1))
+	return {bytes = bytes, room = room} if error == .None else {full = true}
 }
 
 @(private="file")
 making_end :: proc "contextless" (m: ^Making) {
-	ipc.memory_free(m.bytes, max(m.room, 1))
+	if m.bytes != nil {
+		ipc.memory_free(m.bytes, max(m.room, 1))
+	}
 }
 
 @(private="file")
@@ -198,7 +201,7 @@ rest_replace :: proc "contextless" (from, limit: int) -> string {
 		line, m, ok, late = match_find(behind(to) if at == to else to, limit, to, end_us)
 	}
 	if late || new.full {
-		return TOO_LONG if late else "The text would be larger than 4 MiB"
+		return TOO_LONG if late else NO_ROOM if new.bytes == nil else "The text would be larger than 4 MiB"
 	}
 	if !replace(first, done, made(&new)) {
 		return "There is no room for that"

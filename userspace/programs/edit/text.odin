@@ -16,6 +16,8 @@ ROOM_LEAST   :: 64 * 1024 // our choice: of a text, and of its undo log
 HELD_MOST    :: 72 * 1024 * 1024 // our choice: all texts and logs together, of the 128 MiB that a task has
 CHANGES_MOST :: 32 * 1024 // our choice: of one edit. Any beyond are one with the last, and with what is between them
 
+NO_ROOM :: "There is no room: close another file first"
+
 g_held: int // bytes
 
 // `removed` bytes at `at` give way to `inserted` others. `at` counts in the text as it was before the edit.
@@ -71,8 +73,12 @@ edit_open :: proc "contextless" (from, to: int) {
 // Adds to what the last change puts in. It can be a part of the text.
 edit_put :: proc "contextless" (with: string) {
 	e := &g_edit
-	if !edit_grow(e.used + len(with)) {
+	if e.used + len(with) > 2 * TEXT_MOST {
 		e.trouble = "The text would be larger than 4 MiB"
+		return
+	}
+	if !edit_grow(e.used + len(with)) {
+		e.trouble = NO_ROOM
 		return
 	}
 	copy(e.bytes[e.used:][:len(with)], with)
@@ -94,11 +100,11 @@ edit_grow :: proc "contextless" (bytes: int) -> bool {
 	if bytes <= e.room {
 		return true
 	}
-	if bytes > 2 * TEXT_MOST {
+	room := min(max(e.room * 2, bytes, ROOM_LEAST), 2 * TEXT_MOST)
+	new, error := ipc.memory_try(room)
+	if error != .None {
 		return false
 	}
-	room := min(max(e.room * 2, bytes, ROOM_LEAST), 2 * TEXT_MOST)
-	new := ipc.memory_new(room)
 	if e.bytes != nil {
 		intrinsics.mem_copy_non_overlapping(new, e.bytes, e.used)
 		ipc.memory_free(e.bytes, e.room)
@@ -118,7 +124,7 @@ edit_end :: proc "contextless" () -> bool {
 		e.trouble = "The text would be larger than 4 MiB"
 	}
 	if e.trouble == "" && e.count > 0 && (!text_grow(g.count + e.delta) || !remember()) {
-		e.trouble = "There is no room: close another file first"
+		e.trouble = NO_ROOM
 	}
 	if e.trouble != "" {
 		status_set(e.trouble)
@@ -236,7 +242,10 @@ memory_grow :: proc "contextless" (at: ^[^]u8, room: ^int, bytes, keep, most: in
 		if size < bytes || size > most || size == 0 || g_held - room^ + size > HELD_MOST {
 			continue
 		}
-		new := ipc.memory_new(size)
+		new, error := ipc.memory_try(size)
+		if error != .None { // the smaller one may still fit
+			continue
+		}
 		if at^ != nil {
 			intrinsics.mem_copy_non_overlapping(new, at^, keep)
 			ipc.memory_free(at^, room^)

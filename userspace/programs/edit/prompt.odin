@@ -350,7 +350,7 @@ command :: proc "contextless" (text: string) {
 			status_set("This text has no file yet")
 		} else if name != "e!" && is_unsaved(g) {
 			status_set("There are changes: ':w' saves them, ':e!' drops them")
-		} else if trouble := disk_read(); trouble != "" {
+		} else if trouble, _ := disk_read(); trouble != "" {
 			status_set(trouble)
 		}
 	case "q", "quit":   close(discard = false)

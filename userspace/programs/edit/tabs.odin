@@ -190,7 +190,7 @@ tab_open :: proc "contextless" (slot: ^app.Folder, below: string) -> string {
 	}
 	text_open()
 	file_of(slot, below)
-	if trouble := disk_read(); trouble != "" {
+	if trouble, _ := disk_read(); trouble != "" {
 		g.modified = false
 		if !blank {
 			tab_drop()
@@ -471,6 +471,7 @@ file_set :: proc "contextless" (slot: ^app.Folder, below: string) {
 
 // -- The disk --
 
+NOT_READ :: "No memory to read the file: close another one first"
 STALE :: "Changed on the disk: ':e!' reads it, ':w!' overwrites"
 
 // Looks after files that somebody else has changed. A text without changes of its own follows the file.
@@ -483,11 +484,17 @@ disk_follow :: proc "contextless" () {
 			g_dirty = true
 			if b.modified || g_mode == .Ask && b == shown { // it would change below the question
 				b.stale, b.modified = true, true
-			} else if trouble := disk_read(); trouble != "" {
+			} else if trouble, is_gone := disk_read(); is_gone {
 				b.there = false
 				if b == shown {
 					status_set("The file is gone: ':w' makes it again")
 				}
+			} else if trouble != "" { // it is another one, but we do not know what is in it
+				b.stale, b.modified = true, true
+				if b == shown {
+					status_set(trouble)
+				}
+				continue
 			} else if b == shown {
 				status_set("Read again, as it has changed on the disk")
 			}
@@ -524,8 +531,8 @@ disk_differs :: proc "contextless" () -> bool {
 }
 
 // Puts what is in the file in the place of the text, as one edit of the part that differs, so the cursor stays where
-// it was and undo brings back the text. Returns what is wrong.
-disk_read :: proc "contextless" () -> string {
+// it was and undo brings back the text. Returns what is wrong, and then the text stays; and whether there is no file.
+disk_read :: proc "contextless" () -> (trouble: string, is_gone: bool) {
 	c := g.slot.channel
 	g.seen = ipc.fs_watch(&g.slot.files)
 	error := ipc.fs_call(&g.slot.files, .Open, below_of(g))
@@ -533,19 +540,22 @@ disk_read :: proc "contextless" () -> string {
 		g.stale = false
 		undo_clean()
 		saved_keep()
-		return ""
+		return
 	}
 	switch {
-	case error != .None: return ipc.fs_error_text(error)
-	case bool(c.is_directory): return "That is a folder"
-	case c.size > TEXT_MOST: return "The file is larger than 4 MiB"
+	case error != .None: return ipc.fs_error_text(error), error == .Not_Found
+	case bool(c.is_directory): return "That is a folder", true
+	case c.size > TEXT_MOST: return "The file is larger than 4 MiB", false
 	}
 	size, time := int(c.size), c.modified
 	if size > 0 || g.count > 0 {
-		file := ipc.memory_new(max(size, 1))
+		file, memory := ipc.memory_try(max(size, 1))
+		if memory != .None {
+			return NOT_READ, false
+		}
 		defer ipc.memory_free(file, max(size, 1))
 		if count, _ := ipc.fs_load(&g.slot.files, file[:size]); count < size {
-			return ipc.fs_error_text(.Broken)
+			return ipc.fs_error_text(.Broken), false
 		}
 		same := 0
 		for same < min(size, g.count) && file[same] == g.text[same] {
@@ -557,14 +567,14 @@ disk_read :: proc "contextless" () -> string {
 		}
 		g.group += 1
 		if !replace(same, g.count - tail, string(file[same:size - tail])) {
-			return "There is no room for the file"
+			return NOT_READ, false
 		}
 	}
 	g.there, g.size, g.time = true, u64(size), time
 	g.stale = false
 	undo_clean()
 	saved_keep()
-	return ""
+	return
 }
 
 // The file on the disk stays as it was until the new one is complete.
