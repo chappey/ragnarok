@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "lib:csp"
 import "lib:css"
 import "lib:dom"
 import "lib:html"
@@ -24,6 +25,9 @@ said: strings.Builder
 clock: f64
 @(private="file")
 asked: [dynamic; 16]html.Ref // scripts with an address, in the order in which they were asked for
+
+@(private="file")
+policy: string // of the page, for lib:csp
 
 @(private="file")
 log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
@@ -47,6 +51,10 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		go       = proc "contextless" (user_ptr: rawptr, address: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "go %s;", address)
+		},
+		allows   = proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
+			nonce, _ := html.attr(&the_page.d, html.find(&the_page.d, node), "nonce")
+			return csp.allows(policy, {kind = kind, page = the_dom.address, text = text, nonce = nonce})
 		},
 		complain = proc "contextless" (user_ptr: rawptr, text: string) {
 			context = runtime.default_context()
@@ -688,4 +696,76 @@ dom_handlers_have_scopes :: proc(t: ^testing.T) {
 		{`b.id = 'b'; b.setAttribute('onclick', "with ({id: 'inner'}) { console.log(id) }"); b.click()`, "inner;"},
 		{`f.mark = 'form'; b.setAttribute('onclick', "console.log(mark)"); b.click(); b.mark = 'own'; b.click()`, "form;own;"},
 	}, `<!DOCTYPE html><title>T</title><form id=f><button id=b>x</button></form><p id=p></p>`)
+}
+
+// Each way in which a text of the page becomes a script, with a policy that allows none of them, and with one that does.
+@(test)
+dom_follows_the_policy :: proc(t: ^testing.T) {
+	defer policy = ""
+	PAGE :: `<!DOCTYPE html><title>T</title><body onclick="console.log('body')"><script>console.log('inline')</script><script nonce=n>var a = document.createElement('p'),
+		b = document.createElement('script'), c = document.createElement('div');
+		a.setAttribute('onclick', "console.log('attribute')"); document.body.append(a); a.click();
+		b.textContent = "console.log('made')"; document.body.append(b);
+		c.innerHTML = "<p onclick=\"console.log('inner')\"></p>"; document.body.append(c); c.firstChild.click();
+		console.log(document.body.onclick === null); a.click(); setTimeout("console.log('text')", 0)</script>`
+	REFUSED :: "The site does not allow a script that stands in this page;"
+	HANDLER :: "The site does not allow a handler in an attribute;"
+	for c in ([][2]string{
+		{"", "inline;attribute;body;made;inner;body;false;attribute;body;link;"},
+		{"script-src 'nonce-n'", REFUSED + HANDLER + HANDLER + REFUSED + HANDLER + "true;"},
+		{"script-src-attr 'none'", "inline;" + HANDLER + HANDLER + "made;" + HANDLER + "true;link;"},
+		{"script-src 'none'", REFUSED + REFUSED},
+	}) {
+		policy = c[0]
+		open(PAGE)
+		read()
+		clock += 10
+		for dom.timer_run(the_dom) {}
+		testing.expect(t, dom.link_run(the_dom, " JavaScript:console.log(%27link%27)"))
+		testing.expect(t, !dom.link_run(the_dom, "https://example.com/"))
+		testing.expectf(t, strings.to_string(said) == c[1], "%q\n  says %q\n  not  %q", c[0], strings.to_string(said), c[1])
+	}
+	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_tells_what_the_user_does :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><form id=f><input id=i><button id=b>x</button></form>`)
+	read()
+	run(`var f = document.getElementById('f'), b = document.getElementById('b'), i = document.getElementById('i');
+		b.addEventListener('click', e => { console.log(e instanceof MouseEvent, e.isTrusted, e.clientX, e.clientY, e.button, e.ctrlKey, e.shiftKey, e.view === window); e.preventDefault() });
+		i.addEventListener('keydown', e => console.log(e.key, e.code, e.keyCode, e.altKey, e.repeat, e.bubbles));
+		f.onsubmit = e => { console.log(e.submitter === b, e.constructor.name); return false }`)
+	node :: proc(name: string) -> html.Id {return html.named(&the_page.d, name)}
+	strings.builder_reset(&said)
+	is_fine := dom.mouse_send(the_dom, node("b"), "click", {x = 3, y = 4.5, held = {.Control}})
+	testing.expect(t, !is_fine && strings.to_string(said) == "true true 3 4.5 0 true false true;", strings.to_string(said))
+	strings.builder_reset(&said)
+	is_fine = dom.key_send(the_dom, node("i"), "keydown", {key = "Enter", code = "NumpadEnter", number = 13, held = {.Alt}, repeats = true})
+	testing.expect(t, is_fine && strings.to_string(said) == "Enter NumpadEnter 13 true true true;", strings.to_string(said))
+	strings.builder_reset(&said)
+	is_fine = dom.submit_send(the_dom, node("f"), node("b"))
+	testing.expect(t, !is_fine && strings.to_string(said) == "true SubmitEvent;", strings.to_string(said))
+	free_all(context.temp_allocator)
+}
+
+// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks
+@(test)
+dom_has_frames :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html>`)
+	read()
+	clock = 100
+	run(`var a = requestAnimationFrame(at => { console.log('a', at > 100); requestAnimationFrame(() => console.log('next')) });
+		var b = requestAnimationFrame(() => console.log('b')); requestAnimationFrame(() => console.log('c')); cancelAnimationFrame(b)`)
+	strings.builder_reset(&said)
+	testing.expect(t, !dom.timer_run(the_dom))
+	due, has := dom.timer_due(the_dom)
+	testing.expect(t, has && due > 100 && due <= 117)
+	clock = due
+	for dom.timer_run(the_dom) {}
+	testing.expect(t, strings.to_string(said) == "a true;c;", strings.to_string(said))
+	clock += 17
+	for dom.timer_run(the_dom) {}
+	testing.expect(t, strings.to_string(said) == "a true;c;next;", strings.to_string(said))
+	free_all(context.temp_allocator)
 }

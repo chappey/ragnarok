@@ -4,6 +4,7 @@ package dom
 import "lib:css"
 import "lib:html"
 import "lib:js"
+import "lib:math"
 import "lib:page"
 import "lib:url"
 
@@ -371,14 +372,38 @@ timer_make :: proc "contextless" (vm: ^VM, args: []Value, repeats: bool) -> (res
 		(a != nil) or_return
 		list = js.object_value(a)
 	}
+	t := Timer{callback = f, args = list, due = now(d) + f64(delay), every = f64(delay) if repeats else -1, id = id, order = id, depth = depth}
+	return js.int_value(i32(id)), timer_add(d, t)
+}
+
+@(private)
+timer_add :: proc "contextless" (d: ^Dom, new: Timer) -> bool {
 	spend(d, TIMERS_MOST / 8)
 	for &t in d.timers {
 		if t.id == 0 {
-			t = {callback = f, args = list, due = now(d) + f64(delay), every = f64(delay) if repeats else -1, id = id, order = id, depth = depth}
-			return js.int_value(i32(id)), true
+			t = new
+			return true
 		}
 	}
-	return js.UNDEFINED, js.throw_range(vm, "The page has too many timers")
+	return js.throw_range(&d.vm, "The page has too many timers")
+}
+
+/*
+A timer for the next frame, 60 of which are in a second. All that are asked for in one frame are due together. They share
+their numbers with the other timers, and `cancelAnimationFrame` ends those as well, which no page can count on.
+https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-requestanimationframe
+*/
+@(private)
+window_request_frame :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	FRAME :: 1000.0 / 60
+	d := of(vm)
+	if !js.is_callable(js.arg(args, 0)) {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a function")
+	}
+	d.timer_serial += 1
+	due := (math.floor(now(d) / FRAME) + 1) * FRAME
+	t := Timer{callback = args[0], args = js.UNDEFINED, due = due, every = -1, id = d.timer_serial, order = d.timer_serial, frame = true}
+	return js.int_value(i32(d.timer_serial)), timer_add(d, t)
 }
 
 @(private)
@@ -447,6 +472,10 @@ timer_run :: proc "contextless" (d: ^Dom) -> (ran: bool) {
 	if t.args != js.UNDEFINED {
 		list := (^js.Array)(js.as_object(t.args))
 		args = list.items[:list.count]
+	}
+	time := [1]Value{js.number_value(now(d))}
+	if t.frame {
+		args = time[:]
 	}
 	d.timer_depth = t.depth
 	_, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global(vm), ..args)
@@ -641,7 +670,7 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 	return true
 }
 
-// Runs what stands in a <script>.
+// Runs what stands in a <script>, if the page may have it.
 @(private)
 script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	doc := doc(d)
@@ -649,13 +678,20 @@ script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	if n.first == 0 {
 		return true
 	}
+	text := ""
 	if n.first == n.last && doc.nodes[n.first].kind == .Text {
-		return script_do(d, id, html.text_of(doc, doc.nodes[n.first].text), d.address)
+		text = html.text_of(doc, doc.nodes[n.first].text)
+	} else {
+		v := text_in(d, id) or_return
+		js.keep(&d.vm, v)
+		taken := 0
+		text = text_take(d, js.as_string(v), &taken) or_return
 	}
-	v := text_in(d, id) or_return
-	js.keep(&d.vm, v)
-	taken := 0
-	return script_do(d, id, text_take(d, js.as_string(v), &taken) or_return, d.address)
+	if !is_allowed(d, .Inline, id, text) {
+		say(d, "The site does not allow a script that stands in this page")
+		return true
+	}
+	return script_do(d, id, text, d.address)
 }
 
 
@@ -724,35 +760,6 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 	if id := html.find(doc(d), script); id != 0 {
 		event_send(d, id, "error", {})
 	}
-}
-
-// Sends an event of the page itself to a node, or to the window if that is 0. Returns whether nobody canceled it.
-event_send :: proc "contextless" (d: ^Dom, id: Id, type: string, flags: Event_Flags) -> (is_fine: bool) {
-	Sent :: struct {
-		id:      Id,
-		type:    string,
-		flags:   Event_Flags,
-		is_fine: bool,
-	}
-	send :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
-		s := (^Sent)(data)
-		target := d.names
-		if s.id != 0 {
-			v := wrap(d, s.id) or_return
-			target, _ = js.as_host(v)
-		}
-		name := text_value(&d.vm, s.type) or_return
-		e := event_make(d, .Event, name, s.flags + {.Ready, .Trusted}) or_return
-		s.is_fine = dispatch(d, target, e) or_return
-		return true
-	}
-	if d.ended != .None {
-		return true
-	}
-	s := Sent{id, type, flags, true}
-	as_native(d, send, rawptr(&s))
-	jobs_run(d)
-	return s.is_fine
 }
 
 // The parser is through, and all scripts that it waited for were run.

@@ -806,6 +806,16 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 		}
 		return js.NULL
 	}
+	if !is_allowed(d, .Handler, id, source) {
+		say(d, "The site does not allow a handler in an attribute")
+		if at == 0 {
+			listener_add(d, {host = h, type = type, callback = js.NULL, handler = true}, true) // so that this is asked once
+			error_forget(vm)
+		} else {
+			d.listeners[at].callback = js.NULL
+		}
+		return js.NULL
+	}
 	params := [?]string{"event", "source", "lineno", "colno", "error"}
 	is_error := h == d.names && name == "onerror"
 	// Names in it are those of the element, its form and the document first.

@@ -24,11 +24,12 @@ A script is hostile. These rules keep it away from memory that is not its own an
   through the page has to burn within the loop, and to stop when that says so.
 
 Left out until browse needs them: observers, ranges, other documents, shadow trees, custom elements, what a control holds,
-styles and sizes, and everything that goes over the network.
+styles and sizes, and everything that goes over the network. Of a click that a script makes nothing follows but the event.
 */
 package dom
 
 import "base:intrinsics"
+import "lib:csp"
 import "lib:html"
 import "lib:js"
 import "lib:page"
@@ -83,6 +84,7 @@ Timer :: struct {
 	id:     u32, // 0: this place is free
 	order:  u32,
 	depth:  u32, // how many timers led to it
+	frame:  bool, // of requestAnimationFrame
 }
 
 // Objects that are the same one each time while a script has them, such as `classList`
@@ -99,6 +101,9 @@ Hooks :: struct {
 	now:       proc "contextless" (user_ptr: rawptr) -> f64, // milliseconds since the page began
 	// A script that has an address is in the page now. It is run with `script_run` when it is there.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
+	// Whether the page may have this script, which is not one with an address. It must not use the VM. `node` is the element
+	// that it stands in, or {}.
+	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
 	// An address that a script wants to go to
 	go:        proc "contextless" (user_ptr: rawptr, address: string),
 	// Something that nobody caught, for the console

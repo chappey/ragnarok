@@ -553,7 +553,7 @@ MEDIA_ROWS := [?]js.Accessor_Row{{"matches", media_get, nil, 1}, {"media", media
 WINDOW_METHODS := [?]js.Method {
 	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"matchMedia", window_match_media, 1},
 	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
-	{"setTimeout", window_set_timeout, 1},
+	{"setTimeout", window_set_timeout, 1}, {"requestAnimationFrame", window_request_frame, 1}, {"cancelAnimationFrame", window_clear_timer, 1},
 }
 @(private)
 WINDOW_ROWS := [?]js.Accessor_Row {
