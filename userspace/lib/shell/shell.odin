@@ -241,11 +241,14 @@ do_script :: proc "contextless" (m: ^Machine, path: string, args: []string) -> b
 	return good
 }
 
-// Takes what a command prints while Host.output is on. False if there is no room for it.
-output_add :: proc "contextless" (m: ^Machine, data: []u8) -> bool {
+// Takes what a command prints while Host.output is on. Without room for all of it nothing goes on, as the end could be
+// half of a path. That is told here.
+output_add :: proc "contextless" (m: ^Machine, data: []u8) {
 	n := copy(m.output[m.output_count:], data)
 	m.output_count += n
-	return n == len(data)
+	if n < len(data) {
+		fail(m, .Too_Long)
+	}
 }
 
 is_script :: proc "contextless" (word: string) -> bool {
@@ -288,6 +291,13 @@ fail_here :: proc "contextless" (m: ^Machine, error: Error) -> bool {
 		to += 1
 	}
 	return fail(m, error, "the end of the line" if m.source[m.at] == '\n' else string(m.source[m.at:to]))
+}
+
+// Whether the person stopped it. Then what the last command gave may not be whole, and nothing may use it.
+@(private)
+stopped :: proc "contextless" (m: ^Machine) -> bool {
+	m.over ||= m.host.stopped(m.host.user_ptr)
+	return m.over
 }
 
 // Whoever calls it takes 1 from `depth` again.
@@ -419,8 +429,7 @@ list :: proc "contextless" (m: ^Machine, close: u8) -> bool {
 			return true
 		case close == ':' && (sees_case(m) || sees(m, "}")): return true
 		}
-		if m.run && m.host.stopped(m.host.user_ptr) {
-			m.over = true
+		if m.run && stopped(m) {
 			return false
 		}
 		statement(m) or_return
@@ -560,8 +569,7 @@ for_do :: proc "contextless" (m: ^Machine) -> bool {
 		if !m.run || !yes || !loop_goes_on(m) {
 			return true
 		}
-		if m.host.stopped(m.host.user_ptr) {
-			m.over = true
+		if stopped(m) {
 			return false
 		}
 	}
@@ -650,8 +658,7 @@ turn :: proc "contextless" (m: ^Machine, name, value: string, run: bool) -> (goe
 	defer vars_drop(m, vars)
 	m.scope = vars
 	if run {
-		if m.host.stopped(m.host.user_ptr) { // a block with nothing in it does not ask
-			m.over = true
+		if stopped(m) { // a block with nothing in it does not ask
 			return
 		}
 		var_set(m, name, value, true) or_return
@@ -869,10 +876,6 @@ chain :: proc "contextless" (m: ^Machine) -> bool {
 		}
 		m.at += 2
 		goes_on(m) or_return
-		if run && m.host.stopped(m.host.user_ptr) { // what was before it may have ended early, with nothing wrong
-			m.over = true
-			return false
-		}
 		m.run = run && (m.status == 0) == both
 		pipeline(m) or_return
 	}
@@ -963,8 +966,7 @@ do_line :: proc "contextless" (m: ^Machine, line: ^Line) -> bool {
 	if p == nil && words[0] == "shell" && len(words) > 1 {
 		words = words[1:]
 	} else if p == nil && !is_script(words[0]) {
-		m.status = m.host.run(m.host.user_ptr, line)
-		return true
+		return line_run(m, line)
 	}
 	if line.input != "" {
 		return fail(m, .Not_In_Pipe, words[0])
@@ -978,10 +980,20 @@ do_line :: proc "contextless" (m: ^Machine, line: ^Line) -> bool {
 	if ok {
 		line.text, line.has_text = string(m.output[from:m.output_count]), true
 		line.stages = line.stages[1:]
-		m.status = m.host.run(m.host.user_ptr, line)
+		ok = line_run(m, line)
 	}
 	m.output_count = from
 	return ok
+}
+
+// Gives a line to the host, unless the person stopped what came before: that decided whether it runs, or made its words.
+@(private)
+line_run :: proc "contextless" (m: ^Machine, line: ^Line) -> bool {
+	if stopped(m) {
+		return false
+	}
+	m.status = m.host.run(m.host.user_ptr, line)
+	return !m.over
 }
 
 // What is printed until output_end is kept, from there on in `output`.

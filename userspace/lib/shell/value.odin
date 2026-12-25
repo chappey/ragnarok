@@ -180,8 +180,8 @@ substitute :: proc "contextless" (m: ^Machine) -> (ok: bool) {
 	output_end(m)
 	m.flow = .None
 	vars_drop(m, vars)
-	if !ok {
-		return
+	if !ok || stopped(m) {
+		return false
 	}
 	// Some signs cannot be a part of any word
 	to := from

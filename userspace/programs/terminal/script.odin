@@ -53,9 +53,7 @@ host_run :: proc "contextless" (_: rawptr, l: ^shell.Line) -> (status: u32) {
 
 host_output :: proc "contextless" (_: rawptr, on: bool) {
 	was :: proc "contextless" (data: []u8) {
-		if !shell.output_add(&g_shell, data) && !g_failed {
-			error_write("That is more output than there is room for\n")
-		}
+		shell.output_add(&g_shell, data)
 	}
 	g_result_put = was if on else result_put if g_headless else nil
 	g_out = g_result_put

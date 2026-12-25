@@ -95,8 +95,8 @@ told_of :: proc(text: string, left := 999) -> (lines: string, told: Told, answer
 @(test)
 shell_stops :: proc(t: ^testing.T) {
 	for line in ([]string{
-		"a && b", "bad || b", "a; b", "if a { b }", "for i in 0..<3 { a }", "for { a }",
-		"f :: proc() { a }; f; b",
+		"a && b", "bad || b", "a; b", "if a { b }", "for i in 0..<3 { a }", "for { a }", "if a && b { c }", "if bad || b { c }",
+		"f :: proc() { a }; f; b", "f :: proc() { a }; f > file", "f :: proc() { a }; f | b", "b $(a)", "b \"1:/$(a)\"", "b > $(a)",
 		"for i in $(a) { b }", "x := $(a); b", "if $(a) == \"\" { b }", "switch $(a) { case: b }", "if ! a { b } else { c }",
 	}) {
 		wanted := "bad;" if strings.contains(line, "bad") else "a;"
@@ -211,6 +211,9 @@ shell_errors :: proc(t: ^testing.T) {
 		{`a; f :: proc(x) { }; f; d`, .Wrong_Count, `a;`, 0},
 		{`a; f :: proc() { }; b | f; d`, .Not_In_Pipe, `a;`, 0},
 		{`a; f :: proc() { f }; f; d`, .Too_Deep, `a;`, 0},
+		{`a; b $(flood); d`, .Too_Long, `a;`, 0}, // half of it could be the path of something else
+		{`a; f :: proc() { flood }; f > file; d`, .Too_Long, `a;`, 0},
+		{`a; x := $(flood); d`, .Too_Long, `a;`, 0},
 		{`b; open.rk; d`, .Broken, `b;`, 2},
 		{`b; wrong.rk; d`, .Word_Missing, `b;`, 3},
 		{`b; late.rk c; d`, .Unknown_Name, `b;a 1 c c;`, 4},
