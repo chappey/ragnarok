@@ -47,7 +47,8 @@ hkdf_example :: proc(t: ^testing.T) {
 hkdf_is_that_of_core :: proc(t: ^testing.T) {
 	dice: Dice
 	for kind in hash.Kind {
-		theirs_kind := core_hash.Algorithm.SHA256 if kind == .Sha256 else core_hash.Algorithm.SHA384
+		theirs_kinds := [hash.Kind]core_hash.Algorithm{.Sha256 = .SHA256, .Sha384 = .SHA384, .Sha512 = .SHA512}
+		theirs_kind := theirs_kinds[kind]
 		size := hash.digest_bytes(kind)
 		for length in ([]int{1, 31, 32, 33, 48, 64, 200}) {
 			salt, secret, info := roll_bytes(&dice, length), roll_bytes(&dice, 32), roll_bytes(&dice, length / 2)

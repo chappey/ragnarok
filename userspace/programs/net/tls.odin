@@ -311,7 +311,9 @@ transcript_sum :: proc "contextless" () -> (sum: Secret) {
 		digest := hash.sha256_end(&h.sha256)
 		copy(sum[:], digest[:])
 	case .Sha384:
-		sum = hash.sha384_end(&h.sha384)
+		digest := hash.sha384_end(&h.sha384)
+		copy(sum[:], digest[:])
+	case .Sha512: // no suite has it
 	}
 	return
 }
@@ -475,7 +477,7 @@ alert_in :: proc "contextless" (data: []u8) {
 // -- The handshake --
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.3
-SIGNATURE_ALGORITHMS := [?]u8{4, 3, 5, 3, 8, 4, 8, 5, 4, 1, 5, 1} // the last two only in certificates
+SIGNATURE_ALGORITHMS := [?]u8{4, 3, 5, 3, 8, 4, 8, 5, 8, 6, 4, 1, 5, 1, 6, 1} // the last three only in certificates
 
 // Goes on with a connection that is secure already, whose `live` is there.
 tls_again :: proc "contextless" (c: ^Connection, server: ^Server) {
@@ -944,6 +946,7 @@ certificate_verify_in :: proc "contextless" (key: certificate.Public_Key) -> boo
 	case 0x0503: scheme, fits = {digest = .Sha384}, key.kind == .P384
 	case 0x0804: scheme, fits = {rsa = true, pss = true, digest = .Sha256}, key.kind == .Rsa
 	case 0x0805: scheme, fits = {rsa = true, pss = true, digest = .Sha384}, key.kind == .Rsa
+	case 0x0806: scheme, fits = {rsa = true, pss = true, digest = .Sha512}, key.kind == .Rsa
 	}
 	if !read_whole(&body) || !fits || !certificate.signature_verify(key, scheme, signed[:count], signature) {
 		return tls_fail(.Decrypt_Error, "The server does not have the key of its certificate")

@@ -8,12 +8,15 @@ import "../hash"
 // some leave out) and RFC 5480, appendix A (ECDSA, without parameters).
 SHA256_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b\x05\x00"
 SHA384_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0c\x05\x00"
+SHA512_WITH_RSA   :: "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0d\x05\x00"
 SHA256_WITH_ECDSA :: "\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02"
 SHA384_WITH_ECDSA :: "\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x03"
+SHA512_WITH_ECDSA :: "\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x04"
 OID_PSS           :: "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a"
 OID_MGF1          :: "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x08"
 OID_SHA256        :: "\x60\x86\x48\x01\x65\x03\x04\x02\x01"
 OID_SHA384        :: "\x60\x86\x48\x01\x65\x03\x04\x02\x02"
+OID_SHA512        :: "\x60\x86\x48\x01\x65\x03\x04\x02\x03"
 
 Scheme :: struct {
 	rsa, pss: bool,
@@ -26,10 +29,14 @@ scheme_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
 		return {rsa = true, digest = .Sha256}, true
 	case SHA384_WITH_RSA, SHA384_WITH_RSA[:11]:
 		return {rsa = true, digest = .Sha384}, true
+	case SHA512_WITH_RSA, SHA512_WITH_RSA[:11]:
+		return {rsa = true, digest = .Sha512}, true
 	case SHA256_WITH_ECDSA:
 		return {digest = .Sha256}, true
 	case SHA384_WITH_ECDSA:
 		return {digest = .Sha384}, true
+	case SHA512_WITH_ECDSA:
+		return {digest = .Sha512}, true
 	}
 	return pss_read(algorithm)
 }
@@ -41,11 +48,17 @@ digest_read :: proc "contextless" (d: ^Der) -> (digest: hash.Kind, ok: bool) {
 	if der_is(&inner, NULL) && len(der_read(&inner, NULL)) != 0 {
 		return
 	}
-	digest = .Sha384 if string(id) == OID_SHA384 else .Sha256
-	return digest, der_done(&inner) && (string(id) == OID_SHA256 || string(id) == OID_SHA384)
+	ok = der_done(&inner)
+	switch string(id) {
+	case OID_SHA256: digest = .Sha256
+	case OID_SHA384: digest = .Sha384
+	case OID_SHA512: digest = .Sha512
+	case:            ok = false
+	}
+	return
 }
 
-// RSASSA-PSS with SHA-256 or SHA-384, the same hash in MGF1, and a salt as long as the hash, which
+// RSASSA-PSS with one of our hashes, the same one in MGF1, and a salt as long as the hash, which
 // is what rsa_verify takes. RFC 8017, A.2.3:
 // https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.2.3
 pss_read :: proc "contextless" (algorithm: []u8) -> (s: Scheme, ok: bool) {
