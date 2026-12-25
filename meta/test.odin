@@ -3,6 +3,7 @@ package meta
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
+import "core:math/rand"
 import "core:net"
 import "core:os"
 import "core:slice"
@@ -141,6 +142,7 @@ Machine :: struct {
 	port:    int,
 	log:     string, // the file with what it says over COM1
 	said:    ^os.File,
+	errors:  string, // the file with what QEMU says itself
 	keys:    ^os.File, // to COM1
 	wire:    Wire,
 	options: Machine_Options,
@@ -280,7 +282,7 @@ vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 		machine_option_read(&o.machine, arg)
 	}
 	place_take(o.machine)
-	o.machine.control = port_free() // only now, as others look for one too
+	o.machine.control = port_free()
 	if o.rpc == 0 {
 		o.rpc = port_free()
 	}
@@ -306,8 +308,14 @@ machine_start :: proc(m: ^Machine, o: Options) {
 	if log_err != nil || pipe_err != nil {
 		fail("cannot make a place for COM1")
 	}
+	m.errors = fmt.tprintf("%s/errors.txt", vm_folder())
+	errors, errors_err := os.open(m.errors, {.Write, .Create, .Trunc, .Inheritable})
+	if errors_err != nil {
+		fail("cannot make a place for what QEMU says: %v", errors_err)
+	}
 	m.keys, m.began = keys, time.tick_now()
-	vm_start(command, typed, m.said)
+	vm_start(command, typed, m.said, errors)
+	os.close(errors)
 }
 
 // Waits until the machine has started once more, and its desktop is there.
@@ -335,8 +343,9 @@ machine_ready :: proc(m: ^Machine) {
 }
 
 machine_wait :: proc(m: ^Machine, p: ^Patience, why: string) {
-	if _, err := os.process_wait(g_vm, 0); err != .Timeout {
-		machine_fail(m, "QEMU ended")
+	if state, err := os.process_wait(g_vm, 0); err != .Timeout {
+		g_vm = {}
+		machine_fail(m, ended_text(m, state, err))
 	}
 	if bad := said_wrong(string(read_file(m.log))); strings.contains(bad, "PANIC") { // and nothing comes after it
 		machine_fail(m, bad)
@@ -375,15 +384,13 @@ machine_halt :: proc(m: ^Machine) {
 		}
 		state, err = os.process_wait(g_vm, 100 * time.Millisecond)
 	}
-	if err != nil {
-		machine_fail(m, fmt.tprintf("nobody knows how QEMU ended: %v", err))
-	}
 	g_vm = {}
 	os.close(m.said)
 	bad := said_wrong(string(read_file(m.log)))
-	if state.exit_code != 0 || bad != "" {
-		machine_fail(m, fmt.tprintf("QEMU ended with %d; %s", state.exit_code, bad))
+	if err != nil || state.exit_code != 0 || bad != "" {
+		machine_fail(m, fmt.tprintf("%s; %s", ended_text(m, state, err), bad) if bad != "" else ended_text(m, state, err))
 	}
+	fmt.eprint(string(read_file(m.errors))) // it can warn without ending
 	os.remove_all(vm_folder())
 }
 
@@ -400,16 +407,46 @@ said_wrong :: proc(log: string) -> string {
 	return ""
 }
 
-// Shows the end of what the machine said, and keeps all of it, with a picture of the screen if there still is one.
+// How QEMU ended, with what it said about that. Windows says in hexadecimal why it ended a program itself:
+// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
+ended_text :: proc(m: ^Machine, state: os.Process_State, err: os.Error) -> string {
+	if err != nil {
+		return fmt.tprintf("QEMU ended, and nobody knows how: %v", err)
+	}
+	code := u32(state.exit_code)
+	status := fmt.tprintf(" (0x%08X)", code) if code >= 0x8000_0000 else ""
+	errors, _ := os.read_entire_file(m.errors, context.allocator)
+	said := strings.trim_space(string(errors))
+	return fmt.tprintf("QEMU ended with %d%s, and said %s", state.exit_code, status, said if said != "" else "nothing")
+}
+
+// Shows the end of what the machine said, and keeps all of it, with what QEMU said and a picture of the screen if there still
+// is one.
 machine_fail :: proc(m: ^Machine, why: string) -> ! {
-	LINES :: 30 // our choice
+	LINES  :: 30 // our choices
+	ENDING :: 300 * time.Millisecond // a connection breaks before the process is gone
+	why := why
+	if g_vm.pid != 0 {
+		if state, err := os.process_wait(g_vm, ENDING); err != .Timeout {
+			g_vm = {}
+			why = fmt.tprintf("%s; %s", why, ended_text(m, state, err))
+		}
+	}
 	kept := fmt.tprintf("build/failed-%s-%d", m.name, os.get_pid())
 	if data, err := os.read_entire_file(m.log, context.allocator); err == nil {
 		lines := strings.split_lines(strings.trim_space(string(data)))
 		for line in lines[max(len(lines) - LINES, 0):] {
 			fmt.eprintln(line)
 		}
-		if os.write_entire_file(fmt.tprintf("%s.txt", kept), data) == nil {
+		more := strings.builder_make()
+		strings.write_bytes(&more, data)
+		errors, _ := os.read_entire_file(m.errors, context.allocator)
+		fmt.sbprintf(&more, "\n-- Why it failed --\n%s\n-- What QEMU wrote to its error output --\n%s\n", why, string(errors))
+		if g_vm.pid != 0 { // where its processors are, as a machine can also stop before it says anything
+			answer, wrong := control_ask(m.options.control, {"human-monitor-command", `{"command-line":"info registers -a"}`})
+			fmt.sbprintf(&more, "-- Its processors --\n%s\n", answer.(json.String) or_else wrong)
+		}
+		if os.write_entire_file(fmt.tprintf("%s.txt", kept), more.buf[:]) == nil {
 			fmt.eprintfln("All of that is in %s.txt", kept)
 		}
 	}
@@ -424,16 +461,28 @@ machine_fail :: proc(m: ^Machine, why: string) -> ! {
 	fail("%s", why)
 }
 
-// A port that nobody listens at. Another program could take it before we do, but hardly will.
+/*
+A port that nobody listens at, and that no other `meta` takes until this process ends: a file beside what the worktrees
+share stands for each, as for the places. They are below those that Windows gives to connections (49152 and up) and Linux
+(32768 and up), as it hands these out one after another, so any program could get one before QEMU listens there.
+https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/default-dynamic-port-range-tcpip-chang
+*/
 port_free :: proc() -> int {
-	socket, err := net.listen_tcp({net.IP4_Loopback, 0})
-	if err != nil {
-		fail("cannot find a free port: %v", err)
+	FIRST, COUNT :: 20480, 1024 // our choice
+	folder := shared_path("ports")
+	if folder != "" && os.make_directory_all(folder) != nil && !os.is_dir(folder) {
+		folder = ""
 	}
-	defer net.close(socket)
-	end, end_err := net.bound_endpoint(socket)
-	if end_err != nil {
-		fail("cannot find a free port: %v", end_err)
+	start := rand.int_max(COUNT)
+	for i in 0 ..< COUNT {
+		port := FIRST + (start + i) % COUNT
+		if folder != "" && !host_hold(fmt.tprintf("%s/%d", folder, port)) {
+			continue
+		}
+		if socket, err := net.listen_tcp({net.IP4_Loopback, port}); err == nil { // another program may have it
+			net.close(socket)
+			return port
+		}
 	}
-	return end.port
+	fail("cannot find a free port")
 }

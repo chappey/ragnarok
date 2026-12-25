@@ -395,7 +395,7 @@ control_give :: proc(order: [2]string) -> (answer: json.Value, why: string) {
 	text := fmt.tprintf("{{\"execute\":\"%s\",\"arguments\":%s}}\n", order[0], order[1])
 	if _, err := net.send_tcp(g_control.socket, transmute([]u8)text); err != nil {
 		control_end()
-		return nil, "QEMU ended"
+		return nil, "QEMU takes no orders any more" // machine_fail finds out whether it ended
 	}
 	for {
 		said, ok := control_line()

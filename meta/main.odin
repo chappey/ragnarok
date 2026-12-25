@@ -461,7 +461,7 @@ g_vm: os.Process // the machine that runs, if `fail` has to end it
 
 vm_run :: proc(command: []string) {
 	place_try(max(places_count() - PLACES_TESTS, 1))
-	vm_start(command, os.stdin, os.stdout)
+	vm_start(command, os.stdin, os.stdout, os.stderr)
 	fmt.printfln("QEMU is process %d", g_vm.pid)
 	good := finish(g_vm)
 	g_vm = {}
@@ -472,7 +472,7 @@ vm_run :: proc(command: []string) {
 }
 
 // QEMU puts what it is to forget into files, which it leaves behind on Windows. So they go to our folder.
-vm_start :: proc(command: []string, keys, screen: ^os.File) {
+vm_start :: proc(command: []string, keys, screen, errors: ^os.File) {
 	folder := vm_folder()
 	environment, env_err := os.environ(context.allocator)
 	path, path_err := os.get_absolute_path(folder, context.allocator)
@@ -488,7 +488,7 @@ vm_start :: proc(command: []string, keys, screen: ^os.File) {
 	}
 	append(&kept, fmt.tprintf("TMP=%s", path), fmt.tprintf("TEMP=%s", path), fmt.tprintf("TMPDIR=%s", path))
 	err: os.Error
-	if g_vm, err = os.process_start({command = command, env = kept[:], stdin = keys, stdout = screen, stderr = os.stderr}); err != nil {
+	if g_vm, err = os.process_start({command = command, env = kept[:], stdin = keys, stdout = screen, stderr = errors}); err != nil {
 		fail("cannot run '%s': %v", command[0], err)
 	}
 	host_tie(g_vm) // so that it gives its place back with us
