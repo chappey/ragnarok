@@ -216,6 +216,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |
 | `lib:time` | Unix timestamps and calendar dates, weekdays, UTC offsets, cities with their summer time | |
 | `lib:events` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
+| `lib:alarms` | Alarms and timers as text, when they are due, and their bells | (Services 91) |
 | `lib:math` | Transcendentals, vectors, matrices, quaternions, shapes, PRNG, noise | NIST DLMF, 3D Math Primer |
 | `lib:dsa` | Shared userspace heapsort, insertion sort, `Arena`, and generational `Pool` | NIST DADS |
 

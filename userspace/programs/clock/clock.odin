@@ -7,10 +7,10 @@ World clocks, a stopwatch and timers. Services 44
   timers.odin  how the stopwatch and the timers count
   face.odin    a face with hands
   digits.odin  digits of any size
-  chime.odin   the sound of the timers
 */
 package clock
 
+import "lib:alarms"
 import "lib:app"
 import "lib:ipc"
 import "lib:keys"
@@ -123,7 +123,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		if rings_any() {
-			chime_feed()
+			alarms.chime_feed(app.g_sound, app.g_sound_peer)
 		}
 		if stale || idle { // waking for nothing means that it is time for the next picture, or a new size
 			window_draw()
@@ -198,12 +198,12 @@ ring_changed :: proc "contextless" (index: int, rang: bool) {
 	case t.name_count > 0:         ipc.window_note(timer_name(t), ": the time is up")
 	case:                          ipc.window_note("The time is up")
 	}
-	chime_start(rang)
+	alarms.chime_start(app.g_sound, app.g_sound_peer, rang)
 }
 
 // All that ring, as they make one sound. A Pomodoro goes on with the break, or with work.
 ring_stop :: proc "contextless" () {
-	chime_stop()
+	alarms.chime_stop(app.g_sound)
 	now := ipc.now_us()
 	for &t in timers_now() {
 		if t.state != .Ringing {

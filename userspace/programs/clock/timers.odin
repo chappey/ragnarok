@@ -1,5 +1,6 @@
 package clock
 
+import "lib:alarms"
 import "lib:fmt"
 
 // The stopwatch and the timers, without a window. The caller tells them what time it is, in microseconds.
@@ -67,7 +68,7 @@ Timer :: struct {
 
 TIMER_LEAST :: SECOND
 TIMER_MOST  :: 24 * 60 * MINUTE // our choice
-RING_US     :: MINUTE // our choice
+RING_US     :: alarms.RING_US
 
 timer_rest :: proc "contextless" (t: ^Timer, now: u64) -> u64 {
 	switch t.state {

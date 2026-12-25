@@ -904,7 +904,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **44.3 Daylight saving time:** The rules of today for the US and Canada, the EU with the United Kingdom, Australia, and New Zealand, from the IANA tz database (2026f). A country that changes its rules needs a change here.
 - **44.4 Stopwatch:** `Space` starts and pauses, `l` takes a lap, `r` begins anew. Up to 999 laps, the last one at the top, with the change to the one before and the total; the fastest is green and the slowest red. Laps are kept in whole hundredths, so what is shown adds up.
 - **44.5 Timers:** Up to eight count beside each other, and `[`/`]` go from one to another. `n` makes one by its name and time (`Tea 4`, `Bread 1h15m`), `e` changes it, and `d` deletes it. `p` makes one that takes turns between 25 minutes of work and a break of 5: the key that stops its bell starts the next part. `1`–`3` choose 5, 15, or 25 minutes, `j`/`k` or `-`/`+` change it by a minute and `h`/`l` by 10 seconds, also while it runs, up to 24 hours. `Space` starts and pauses, `r` goes back to the beginning.
-- **44.6 The end:** The timer shows itself whichever tab is open, blinks, says so in the title of the window, and rings: three bells every 2 seconds, each made by a damped recurrence that starts and ends at 0, so nothing clicks. Any key or click stops it, does nothing else, and brings back the tab from before. After a minute it stops by itself and tells when the time was up. Without a sound card all but the sound is the same.
+- **44.6 The end:** The timer shows itself whichever tab is open, blinks, says so in the title of the window, and rings: three bells every 2 seconds, each made by a damped recurrence that starts and ends at 0, so nothing clicks (`lib:alarms`, which `remind` uses too). Any key or click stops it, does nothing else, and brings back the tab from before. After a minute it stops by itself and tells when the time was up. Without a sound card all but the sound is the same.
 - **44.7 Digits:** The outlines of the system font at up to 256 pixels for one em, past the 48 of `font.Renderer`, kept for two sizes at a time.
 - **44.8 Waking:** Both go by `ipc.now_us()` and need no ticks, so they go on behind another tab. The program wakes once a second for the clocks or a timer on show, 30 times a second for a stopwatch that runs on show, and otherwise only for the end of the timer.
 - **44.9 Other keys:** `Tab` goes to the next tab, `w`, `s`, and `t` to a certain one, and `q` or Escape quits.
@@ -1614,6 +1614,20 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **90.4 What it holds:** Two pipes and the folder `docs` of the first volume that has one, to read. So whoever uses `call` of `bridge` names `0:/` in `dir`. A system without the documents says so.
 - **90.5 `lib:cite`:** Which section a line begins (`mark_read`), and which sections a text cites (`next`), as in "Services 22.2, 22.5 and Security 3". A number alone counts only behind another one, and one without a point only if no word follows it, as "Services 3.7, 512 bytes" cites one section. It needs no system, so `meta` uses it too: `check` and `ready` fail if anything in the repository cites a section that is not there, if two sections have one number, or if a link between documents leads nowhere. In the documents (22.13) alone is a section of the same one, so for another specification its name is there as well.
 - **90.6 Left out:** Opening `read` from here, as a tool cannot start a program, and sections of other specifications.
+
+## 91 Reminders and Alarms: `userspace/lib/alarms`
+
+- **91.1 File:** `alarms.ini` on the first writable volume. It can be changed in `edit`:
+
+```
+[alarms]
+1 = 07:00 weekdays Wake up            or daily, weekend, mon,thu
+2 = off 09:15 2026-12-26 Call Ann     once, and turned off
+
+[timers]
+1 = runs 1798266600 240 - Tea         ends at this Unix time, of 240 s
+2 = rests 60 1500 work2 Pomodoro      paused with 60 s left of 1500, the second part of work
+```
 
 ## 92 Names of Procedures: `userspace/lib/symbols`, `userspace/programs/crash`
 
