@@ -11,8 +11,12 @@ key_make :: proc "contextless" () -> ! {
 	if tool.g_made == nil {
 		stop("there is no volume to write the key to")
 	}
-	if ipc.fs_call(tool.g_made, .Open, KEY) == .None {
+	#partial switch error := ipc.fs_call(tool.g_made, .Open, KEY); error {
+	case .Not_Found:
+	case .None:
 		stop("there is a key already, 1:/.ssh/" + KEY + ". Without it you may not get in where it is known, so delete it by hand if you mean it")
+	case: // there may be one that cannot be read just now, and this would take its place
+		stop("1:/.ssh/" + KEY + ": ", ipc.fs_error_text(error))
 	}
 	comment, given := tool.option("C")
 	secret: [32]u8
