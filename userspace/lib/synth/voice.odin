@@ -58,6 +58,9 @@ Voice :: struct {
 	begun:    bool, // the coefficients are from a block before
 }
 
+@(private="file")
+QUIET :: 0.0005 // 66 dB below the loudest
+
 // How far an envelope is after n frames, with so many milliseconds until it is within 1 % of where it goes.
 @(private)
 envelope_run :: proc "contextless" (e: ^Envelope, n: f32, attack, decay, sustain, release: i32) {
@@ -72,10 +75,14 @@ envelope_run :: proc "contextless" (e: ^Envelope, n: f32, attack, decay, sustain
 		if e.value >= 1 {
 			e.value, e.stage = 1, .Decay
 		}
-	case .Decay: e.value = toward(e.value, f32(sustain) / 100, n, decay)
+	case .Decay:
+		e.value = toward(e.value, f32(sustain) / 100, n, decay)
+		if sustain == 0 && e.value < QUIET { // a drum, or a string that nobody lets go
+			e.value, e.stage = 0, .Off
+		}
 	case .Release:
 		e.value = toward(e.value, 0, n, release)
-		if e.value < 0.0005 { // 66 dB below the loudest
+		if e.value < QUIET {
 			e.value, e.stage = 0, .Off
 		}
 	case .Cut:

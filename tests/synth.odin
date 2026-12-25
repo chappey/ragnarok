@@ -128,3 +128,20 @@ synth_patch_text :: proc(t: ^testing.T) {
 	testing.expect(t, synth.patch_read(&patch, "cutoff", "99999999999") && patch.values[.Cutoff] == 18_000)
 	testing.expect(t, !synth.patch_read(&patch, "wave_a", "wrong") && !synth.patch_read(&patch, "wrong", "1"))
 }
+
+// A note without sustain ends by itself, though its key is still down, and one with some goes on.
+@(test)
+synth_ends :: proc(t: ^testing.T) {
+	s := new(synth.Synth)
+	defer free(s)
+	synth.open(s)
+	drum := synth.preset(11)
+	organ := synth.preset(8)
+	short := synth.note_start(s, &drum, 60)
+	long := synth.note_start(s, &organ, 60)
+	frames: [4800]synth.Frame
+	for _ in 0 ..< 20 { // two seconds
+		synth.run(s, frames[:])
+	}
+	testing.expect(t, !synth.note_is_there(s, short) && synth.note_is_there(s, long))
+}
