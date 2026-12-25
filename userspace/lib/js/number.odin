@@ -8,7 +8,7 @@ import "lib:math"
 
 // Numbers from text and to text
 
-DIGITS_ALL  :: 800 // the most that an f64 can have, 767, in groups of 9
+DIGITS_ALL  :: 800 // the most that an f64 or the middle of two can have, 768, in groups of 9
 NUMBER_TEXT :: 128 // bytes for any number that number_text or number_fixed writes. The longest is 21 digits and 100 behind the point
 
 // 0.digits * 10^point, exactly
@@ -22,19 +22,32 @@ Decimal :: struct {
 // Of a finite number above 0. All of them end somewhere: a power of two below 1 is one of five with a point in it.
 @(private="file")
 decimal_exact :: proc "contextless" (d: ^Decimal, number: f64) {
+	mantissa, exponent := number_parts(number)
+	decimal_from_parts(d, mantissa, exponent)
+}
+
+// mantissa * 2^exponent = number, which is finite and not below 0
+@(private="file")
+number_parts :: proc "contextless" (number: f64) -> (mantissa: u64, exponent: int) {
 	bits := transmute(u64)number
-	mantissa, exponent := bits & (1 << 52 - 1), int(bits >> 52 & 0x7FF)
+	mantissa, exponent = bits & (1 << 52 - 1), int(bits >> 52 & 0x7FF)
 	if exponent == 0 {
 		exponent = 1
 	} else {
 		mantissa |= 1 << 52
 	}
-	exponent -= 1075
+	return mantissa, exponent - 1075
+}
+
+// Of a mantissa of up to 54 bits, not 0
+@(private="file")
+decimal_from_parts :: proc "contextless" (d: ^Decimal, from: u64, by: int) {
+	mantissa, exponent := from, by
 	zeroes := intrinsics.count_trailing_zeros(mantissa)
 	mantissa >>= zeroes
 	exponent += int(zeroes)
 
-	limbs: [84]u32 // 2^1024 has 32 of them, 5^1074 * 2^53 has 80
+	limbs: [84]u32 // 2^1024 has 32 of them, 5^1075 * 2^54 has 80
 	limbs[0], limbs[1] = u32(mantissa), u32(mantissa >> 32)
 	count := 2
 	multiply :: proc "contextless" (limbs: ^[84]u32, count: ^int, by: u32) {
@@ -366,7 +379,8 @@ decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 	}
 	digits := u64(0)
 	exponent, count := 0, 0
-	behind := false
+	behind, is_cut := false, false
+	start := at
 	for ; at < len(text); at += 1 {
 		c := text[at]
 		if c == '.' && !behind {
@@ -377,11 +391,12 @@ decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 			break
 		}
 		count += 1
-		if digits < 1e18 { // 19 digits fit, and more than 17 tell no more of a number
+		if digits < 1e18 { // 19 digits fit, and those behind them only matter for a value close to the middle of two numbers
 			digits = digits * 10 + u64(c - '0')
 			exponent -= int(behind)
 		} else {
 			exponent += int(!behind)
+			is_cut ||= c != '0'
 		}
 	}
 	if count == 0 {
@@ -407,8 +422,40 @@ decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 		number = f64(digits) / TENS[-exponent]
 	} else {
 		number = calc.number_from_decimal(digits, exponent)
+		if is_cut && calc.number_from_decimal(digits + 1, exponent) != number && is_past_middle(text[start:], 19 + exponent, number) {
+			number = transmute(f64)(transmute(u64)number + 1) // the next one, or infinity
+		}
 	}
 	return -number if negative else number, size
+}
+
+// Whether the digits of a text, 0.digits * 10^point without the zeroes in front, are nearer to the next number than to this one
+@(private="file")
+is_past_middle :: proc "contextless" (text: string, point: int, number: f64) -> bool {
+	mantissa, exponent := number_parts(number)
+	middle: Decimal
+	decimal_from_parts(&middle, mantissa << 1 | 1, exponent - 1)
+	if point != middle.point {
+		return point > middle.point
+	}
+	for middle.digits[middle.count - 1] == 0 {
+		middle.count -= 1
+	}
+	count := 0
+	for c in transmute([]u8)text {
+		if c == '.' || count == 0 && c == '0' {
+			continue
+		}
+		if c < '0' || c > '9' {
+			break
+		}
+		digit := middle.digits[count] if count < middle.count else 0
+		if c - '0' != digit {
+			return c - '0' > digit
+		}
+		count += 1
+	}
+	return count >= middle.count && mantissa & 1 == 1 // in the middle, to the even one
 }
 
 @(private="file", rodata)
