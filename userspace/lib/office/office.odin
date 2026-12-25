@@ -9,6 +9,7 @@ counted, and all sizes are bounded for the whole file. No system calls: memory a
 */
 package lib_office
 
+import "lib:dsa"
 import "lib:fmt"
 import "lib:parts"
 import "lib:xml"
@@ -20,6 +21,8 @@ NAMING_BYTES  :: 1 << 20 // one part that names others
 LOADED_BYTES  :: 6 << 20 // any other that is loaded as a whole
 WINDOW_BYTES  :: 1 << 20
 UNPACKED_MOST :: 256 << 20 // of all parts together, as a small archive can hold any amount of zeroes
+RELATIONS_MOST :: 1 << 15 // of one part. Those behind them lead nowhere
+WATCH_BYTES   :: 256 << 10 // of the file between two calls of a Watch
 #assert(WINDOW_BYTES >= parts.WINDOW_LEAST && LIST_BYTES >= zip.ROOM_LEAST)
 
 // `take` gives zeroes, or nil if there is none.
@@ -27,6 +30,10 @@ Memory :: struct {
 	take: proc "contextless" (bytes: int) -> []u8,
 	drop: proc "contextless" (part: []u8),
 }
+
+// Called again and again while a file is read, whether or not anything is handed out, with the user_ptr of its `read`. False
+// to stop.
+Watch :: proc "contextless" (user_ptr: rawptr) -> bool
 
 Error :: enum u8 {
 	None,
@@ -42,7 +49,7 @@ Error :: enum u8 {
 	No_Sheets,
 	Strings, // too much text
 	Memory,
-	Stopped, // by whoever takes the cells
+	Stopped, // by whoever takes the cells, or by the Watch
 }
 
 File :: struct {
@@ -55,6 +62,22 @@ File :: struct {
 	path:           [parts.PATH_MOST]u8, // of the main part
 	path_count:     int,
 	archive_error:  zip.Error,
+	named:          [RELATIONS_MOST]Named, // of the part whose relations_index was called last, in order
+	named_count:    int,
+	watch:          Watch, // or nil
+	watch_ptr:      rawptr,
+	watched:        int, // bytes since the last call
+}
+
+// A relation that can be found by its id without reading the others. `at`, `type` and `target` are places in File.naming.
+@(private)
+Named :: struct {
+	hash:                     u64, // of its id
+	at:                       u32,
+	type, type_count:         u32,
+	target, target_count:     u32,
+	entry, entry_count:       u32, // the name in the archive that it leads to, in File.list. None if that is 0 long
+	is_outside, is_looked_up: bool,
 }
 
 error_text :: proc "contextless" (f: ^File, error: Error) -> string {
@@ -89,8 +112,9 @@ is_old :: proc "contextless" (head: string) -> bool {
 
 // Opens the package and finds its main part, as Part 2, 6.5.4.1 has it. After an error too file_close has to follow.
 @(private)
-file_open :: proc "contextless" (f: ^File, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory) -> Error {
-	f.memory, f.path_count = memory, 0
+file_open :: proc "contextless" (f: ^File, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory, watch: Watch) -> Error {
+	f.memory, f.path_count, f.named_count = memory, 0, 0
+	f.watch, f.watch_ptr, f.watched = watch, user_ptr, 0
 	f.list, f.naming, f.loaded, f.window = nil, nil, nil, nil
 	head: [4]u8
 	if size < len(head) || !read(user_ptr, 0, head[:]) {
@@ -128,6 +152,17 @@ file_close :: proc "contextless" (f: ^File) {
 			part^ = nil
 		}
 	}
+}
+
+// Counts what was read, tags as if they were longer, as each is work. False if the user wants no more of it.
+@(private)
+watch_token :: proc "contextless" (f: ^File, t: ^xml.Token) -> bool {
+	f.watched += len(t.text) + len(t.attributes) + 64
+	if f.watched < WATCH_BYTES {
+		return true
+	}
+	f.watched = 0
+	return f.watch == nil || f.watch(f.watch_ptr)
 }
 
 main_path :: proc "contextless" (f: ^File) -> string {
@@ -172,6 +207,80 @@ relation_next :: proc "contextless" (s: ^xml.Scanner) -> (r: Relation, ok: bool)
 		return r, true
 	}
 	return
+}
+
+// Puts the relations of a part in an order in which relation_of finds them, as any number of elements can ask for one.
+@(private)
+relations_index :: proc "contextless" (f: ^File, s: xml.Scanner) {
+	place_of :: proc "contextless" (f: ^File, text: string) -> (at, count: u32) {
+		return u32(uintptr(raw_data(text)) - uintptr(raw_data(f.naming))) if text != "" else 0, u32(len(text))
+	}
+	f.named_count = 0
+	s := s
+	for r in relation_next(&s) {
+		if f.named_count == RELATIONS_MOST {
+			break
+		}
+		if r.id == "" {
+			continue
+		}
+		n := &f.named[f.named_count]
+		n^ = {hash = id_hash_long(r.id), is_outside = r.is_outside}
+		n.at, _ = place_of(f, r.id)
+		n.type, n.type_count = place_of(f, r.type)
+		n.target, n.target_count = place_of(f, r.target)
+		f.named_count += 1
+	}
+	dsa.sort(f.named[:f.named_count], proc "contextless" (a, b: ^Named) -> bool {
+		return a.hash < b.hash || a.hash == b.hash && a.at < b.at
+	})
+}
+
+// The first one of that id
+@(private)
+relation_of :: proc "contextless" (f: ^File, id: string) -> (r: Relation, named: ^Named, ok: bool) {
+	hash := id_hash_long(id)
+	at := 0
+	for end := f.named_count; at < end; {
+		if middle := (at + end) / 2; f.named[middle].hash < hash {
+			at = middle + 1
+		} else {
+			end = middle
+		}
+	}
+	if id == "" || at == f.named_count || f.named[at].hash != hash {
+		return
+	}
+	named = &f.named[at]
+	naming := string(f.naming)
+	return {id = id, type = naming[named.type:][:named.type_count], target = naming[named.target:][:named.target_count], is_outside = named.is_outside}, named, true
+}
+
+// The name in the archive that a relation of the part `from` leads to, or "". It is looked for once, as there can be as
+// many names as there are relations.
+@(private)
+relation_entry :: proc "contextless" (f: ^File, from: string, r: Relation, named: ^Named) -> string {
+	if !named.is_looked_up {
+		named.is_looked_up = true
+		memory: [parts.PATH_MOST]u8
+		if path, is_inside := target_path(f, from, r, memory[:]); is_inside {
+			if entry, ok := parts.find(f, path); ok {
+				named.entry = u32(uintptr(raw_data(entry.name)) - uintptr(raw_data(f.list)))
+				named.entry_count = u32(len(entry.name))
+			}
+		}
+	}
+	return string(f.list[named.entry:][:named.entry_count])
+}
+
+// FNV-1a with 64 bits, so long that two ids never have the same
+@(private = "file")
+id_hash_long :: proc "contextless" (id: string) -> u64 {
+	hash := u64(0xCBF2_9CE4_8422_2325)
+	for i in 0 ..< len(id) {
+		hash = (hash ~ u64(id[i])) * 0x100_0000_01B3
+	}
+	return hash
 }
 
 // The first part of that type that a part names. What is outside never counts.

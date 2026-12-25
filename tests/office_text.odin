@@ -128,7 +128,7 @@ word_read :: proc(t: ^testing.T, w: ^Word_Test, f: ^Office_File) -> (text: strin
 	context.user_ptr = t
 	strings.builder_reset(&w.out)
 	w.context_ = context
-	error = office.document_open(&w.d, u64(len(f.bytes)), office_read, f, w.memory)
+	error = office.document_open(&w.d, u64(len(f.bytes)), office_read, f, w.memory, office_watch)
 	if error == .None {
 		error = office.document_read(&w.d, w, word_piece)
 	}
@@ -318,6 +318,49 @@ docx_opens_tables_for_lone_cells :: proc(t: ^testing.T) {
 	defer word_free(w)
 	word_expect(t, w, `<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc>` + P + `a` + END + `</w:tc><w:tc><w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tc>` + P + `in` + END + `</w:tc></w:tbl></w:tc></w:tr></w:tbl>`,
 		"<2[0:a\n1:<1[0:in\n]>]>")
+	free_all(context.temp_allocator)
+}
+
+// Each of any number of elements finds its relation, and the reader can be stopped where nothing is handed out.
+@(test)
+docx_has_many_relations :: proc(t: ^testing.T) {
+	w := word_make()
+	defer word_free(w)
+	COUNT :: 12000
+	relations, body := strings.builder_make(context.temp_allocator), strings.builder_make(context.temp_allocator)
+	strings.write_string(&relations, `<Relationships><Relationship Id="none"/>`)
+	strings.write_string(&body, `<w:p>`)
+	for i in 0 ..< COUNT {
+		at := i * 7919 % COUNT // out of order
+		fmt.sbprintf(&relations, `<Relationship Id="r%d" Type="a/hyperlink" Target="t%d"/>`, at, at)
+		fmt.sbprintf(&body, `<w:hyperlink r:id="r%d"/><w:hyperlink r:id="r%d"></w:hyperlink>`, i, i)
+	}
+	strings.write_string(&relations, `<Relationship Id="r5" Type="a/hyperlink" Target="second"/></Relationships>`)
+	strings.write_string(&body, `<w:hyperlink r:id="none"></w:hyperlink><w:hyperlink r:id="r"></w:hyperlink></w:p>`)
+	wanted := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< COUNT {
+		fmt.sbprintf(&wanted, "(t%d )", i)
+	}
+	strings.write_byte(&wanted, '\n')
+	text, error := word_read(t, w, word_file(strings.to_string(body), {"word/_rels/document.xml.rels", strings.to_string(relations)}))
+	testing.expect_value(t, error, office.Error.None)
+	testing.expect(t, text == strings.to_string(wanted))
+
+	// Links to nowhere show nothing
+	nowhere := strings.concatenate({P + "start" + END, strings.repeat(`<w:hyperlink r:id="x"></w:hyperlink>`, 200000, context.temp_allocator)}, context.temp_allocator)
+	f := word_file(nowhere, {"word/_rels/document.xml.rels", strings.to_string(relations)})
+	text, error = word_read(t, w, f)
+	testing.expect_value(t, text, "start\n")
+	testing.expect(t, f.watched > 50)
+	f.watched, f.most = 0, 3
+	_, error = word_read(t, w, f)
+	testing.expect_value(t, error, office.Error.Stopped)
+	testing.expect_value(t, f.watched, 3)
+	// While it is opened too
+	f = word_file(P + "a" + END, {"word/styles.xml", strings.repeat(`<w:style/>`, 100000, context.temp_allocator)})
+	f.most = 2
+	_, error = word_read(t, w, f)
+	testing.expect_value(t, error, office.Error.Stopped)
 	free_all(context.temp_allocator)
 }
 

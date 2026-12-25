@@ -12,7 +12,7 @@ Workbooks: ECMA-376-1, clause 18. The main part names the sheets (18.2), and eac
 have their results beside the formulas. Texts that several cells share are in one table (18.4), and how a number looks is in
 another part (18.8). A sheet is read while it is unpacked, so its length does not matter.
 
-	workbook_open(&w, size, read, user_ptr, memory)
+	workbook_open(&w, size, read, user_ptr, memory, watch)
 	workbook_read(&w, 0, &me, take)      each cell with something in it
 	workbook_close(&w)                   after an error too
 */
@@ -127,18 +127,18 @@ Cell :: struct {
 
 Cell_Take :: proc "contextless" (user_ptr: rawptr, c: ^Cell) -> bool
 
-workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory) -> Error {
+workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory, watch: Watch = nil) -> Error {
 	w.sheet_count, w.name_count, w.format_count, w.style_count, w.kept_count = 0, 0, 0, 0, 0
 	w.strings, w.ends, w.strings_used, w.string_count, w.strings_path = nil, nil, 0, 0, ""
 	w.is_1904, w.computes_anew, w.extras = false, false, {}
-	file_open(w, size, read, user_ptr, memory) or_return
+	file_open(w, size, read, user_ptr, memory, watch) or_return
 	main := main_path(w)
 	if fmt.ends_fold(main, ".bin") {
 		return .Binary
 	}
 	styles_path := ""
-	relations, _ := relations_open(w, main)
-	s := relations
+	s, _ := relations_open(w, main)
+	relations_index(w, s)
 	for r in relation_next(&s) {
 		switch r.type {
 		case "sharedStrings": w.strings_path = path_keep(w, main, r)
@@ -147,7 +147,7 @@ workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, us
 		case "externalLink":  w.extras[.Links] += 1
 		}
 	}
-	main_read(w, relations) or_return
+	main_read(w) or_return
 	if styles_path != "" {
 		styles_read(w, styles_path) or_return
 	}
@@ -197,11 +197,14 @@ part_read :: proc "contextless" (f: ^File, path: string) -> (s: xml.Scanner, err
 
 // The sheets, the names, and what counts for all. 18.2.27
 @(private = "file")
-main_read :: proc "contextless" (w: ^Workbook, relations: xml.Scanner) -> Error {
+main_read :: proc "contextless" (w: ^Workbook) -> Error {
 	s := part_read(w, main_path(w)) or_return
 	is_first, in_name, order := true, false, 0
 	for {
 		t := xml.token_next(&s) or_break
+		if !watch_token(w, &t) {
+			return .Stopped
+		}
 		if in_name {
 			name := &w.names[w.name_count - 1]
 			if t.kind == .Text { // the pieces of it follow each other
@@ -226,12 +229,7 @@ main_read :: proc "contextless" (w: ^Workbook, relations: xml.Scanner) -> Error 
 		case "sheet": // 18.2.19
 			defer order += 1
 			id := attribute_prefixed(t.attributes, "id")
-			r: Relation
-			found := false
-			for all := relations; !found; {
-				r = relation_next(&all) or_break
-				found = r.id == id
-			}
+			r, _, found := relation_of(w, id)
 			if !found || r.type != "worksheet" {
 				w.extras[.Charts] += 1 if found && r.type == "chartsheet" else 0
 				continue
@@ -275,7 +273,11 @@ main_read :: proc "contextless" (w: ^Workbook, relations: xml.Scanner) -> Error 
 styles_read :: proc "contextless" (w: ^Workbook, path: string) -> Error {
 	s := part_read(w, path) or_return
 	in_cells := false
-	for t in xml.token_next(&s) {
+	for {
+		t := xml.token_next(&s) or_break
+		if !watch_token(w, &t) {
+			return .Stopped
+		}
 		if t.name == "cellXfs" {
 			in_cells = t.kind == .Open && !t.is_empty
 		}
@@ -373,6 +375,10 @@ strings_read :: proc "contextless" (w: ^Workbook) -> Error {
 	state := parts.tokens(w, w.strings_path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		r := (^Reader)(user_ptr)
 		w := r.w
+		if !watch_token(w, t) {
+			r.error = .Stopped
+			return false
+		}
 		if t.kind == .Text {
 			if r.is_text && !text_put(w.strings, &w.strings_used, t) {
 				r.error = .Strings
@@ -485,7 +491,7 @@ workbook_read :: proc "contextless" (w: ^Workbook, index: int, user_ptr: rawptr,
 	path := w.sheets[index].path
 	state := parts.tokens(w, path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		r := (^Reader)(user_ptr)
-		r.error = token_take(r, t)
+		r.error = token_take(r, t) if watch_token(r.w, t) else .Stopped
 		return r.error == .None
 	}, &r)
 	part_error(state, r.error) or_return

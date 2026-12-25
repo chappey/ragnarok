@@ -62,9 +62,9 @@ Import :: struct {
 	translated: [calc.FORMULA_MOST]u8,
 }
 
-import_open :: proc "contextless" (m: ^Import, size: u64, read: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool, user_ptr: rawptr, memory: Memory) -> office.Error {
+import_open :: proc "contextless" (m: ^Import, size: u64, read: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool, user_ptr: rawptr, memory: Memory, watch: office.Watch = nil) -> office.Error {
 	m.masters, m.results, m.losses = nil, {}, {}
-	office.workbook_open(m, size, read, user_ptr, {memory.take, memory.drop}) or_return
+	office.workbook_open(m, size, read, user_ptr, {memory.take, memory.drop}, watch) or_return
 	formats_read(m)
 	return .None
 }
@@ -89,12 +89,14 @@ kept_drop :: proc "contextless" (m: ^Import) {
 
 @(private="file")
 formats_read :: proc "contextless" (m: ^Import) {
+	CODE_MOST :: 1024 // our choice: looked at of one. Another program takes 255 characters
 	for id, i in m.styles[:m.style_count] {
 		if i > 0 && id == m.styles[i - 1] {
 			m.looks[i], m.near[i] = m.looks[i - 1], m.near[i - 1]
 			continue
 		}
-		m.looks[i], m.near[i] = format_of_code(office.format_code(m, int(id)))
+		code := office.format_code(m, int(id))
+		m.looks[i], m.near[i] = format_of_code(code[:min(len(code), CODE_MOST)])
 	}
 }
 

@@ -22,7 +22,7 @@ g_import: sheet.Import
 // An error if there is nothing to show, with a text about it.
 workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> (error: office.Error, text: string) {
 	m, b := &g_import, &d.flow
-	error = sheet.import_open(m, size, file_read, files, {office_take, office_drop})
+	error = sheet.import_open(m, size, file_read, files, {office_take, office_drop}, office_watch)
 	defer sheet.import_close(m)
 	if error != .None {
 		return error, office.error_text(m, error)
@@ -44,7 +44,6 @@ workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64)
 		block_end(b)
 		b.damaged += 1 if error != .None && error != .Stopped else 0
 		error = .None
-		loading_check()
 	}
 	b.next = {}
 	for count, extra in m.extras {
@@ -58,9 +57,6 @@ cell_add :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
 	r := (^Rows)(user_ptr)
 	if c.row != r.row {
 		block_end(r.b)
-		if c.row % 1024 == 0 {
-			loading_check()
-		}
 		r.row, r.column = c.row, 0
 	}
 	for _ in 0 ..< min(c.column - r.column, GAP_CELLS_MOST) {
@@ -77,6 +73,12 @@ text_add :: proc "contextless" (b: ^Book, text: string) {
 	for at := 0; at < len(text); {
 		letter_put(b, xml.char_next(text, &at, false))
 	}
+}
+
+// lib:office calls it as it goes through the file, also where there is nothing to show.
+office_watch :: proc "contextless" (_: rawptr) -> bool {
+	loading_check()
+	return true
 }
 
 // Memory only while the file is read

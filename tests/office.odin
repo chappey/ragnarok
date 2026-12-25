@@ -12,7 +12,9 @@ import "lib:zip"
 // Files of office programs, made here as those programs write them. Nobody in them is real.
 
 Office_File :: struct {
-	bytes: [dynamic]u8,
+	bytes:   [dynamic]u8,
+	watched: int, // calls of office_watch, of which the last one that is allowed says no
+	most:    int,
 }
 
 // An archive with these parts, each a path and a text
@@ -46,6 +48,12 @@ office_file :: proc(parts: ..[2]string) -> ^Office_File {
 office_read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool {
 	f := (^Office_File)(user_ptr)
 	return offset <= u64(len(f.bytes)) && copy(into, f.bytes[offset:]) == len(into)
+}
+
+office_watch :: proc "contextless" (user_ptr: rawptr) -> bool {
+	f := (^Office_File)(user_ptr)
+	f.watched += 1
+	return f.watched != f.most
 }
 
 RELATIONS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`

@@ -13,7 +13,7 @@ heading or an item of a list, stands in styles (17.7) and in definitions of list
 are the footnotes (17.11). The text is handed out while it is unpacked, one piece after another, and where a program has
 tracked changes, as if all of them were taken.
 
-	document_open(&d, size, read, user_ptr, memory)
+	document_open(&d, size, read, user_ptr, memory, watch)
 	document_read(&d, &me, take)
 	document_picture(&d, path)               afterwards, for the pictures that were named
 	document_close(&d)                       after an error too
@@ -198,7 +198,8 @@ Document :: struct {
 	extras:       [Extra]int,
 	styles:       [STYLES_KNOWN]Style,
 	style_count:  int,
-	style_table:  [2 * STYLES_KNOWN]u16, // where the hash of each leads to, from 1
+	style_keys:   [STYLES_KNOWN]Style_Key, // in the order of the hashes, each once
+	style_keys_count: int,
 	style_usual:  int, // of paragraphs that name none, or -1
 	rooms_usual:  Rooms, // of all that say nothing
 	lists:        [LISTS_MOST]List,
@@ -206,7 +207,7 @@ Document :: struct {
 	numbers:      [NUMBERS_MOST]Numbers,
 	number_count: int,
 	number_table: [NUMBER_IDS]u16, // from 1
-	notes:        [NOTES_MOST]Note,
+	notes:        [NOTES_MOST]Note, // in the order of note_key
 	note_count:   int,
 	note_totals:  [2]int,
 	note_paths:   [2][parts.PATH_MOST]u8,
@@ -215,7 +216,6 @@ Document :: struct {
 	// While it is read
 	take:         Piece_Take,
 	user_ptr:     rawptr,
-	relations:    xml.Scanner, // of the part that is read
 	error:        Error,
 	skipped:      string, // the element whose end is waited for, from SKIPPED
 	skip_depth:   int,
@@ -248,11 +248,11 @@ Document :: struct {
 	marker:       [MARKER_BYTES]u8,
 }
 
-document_open :: proc "contextless" (d: ^Document, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory) -> Error {
+document_open :: proc "contextless" (d: ^Document, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory, watch: Watch = nil) -> Error {
 	d.extras, d.style_count, d.list_count, d.number_count, d.note_count, d.note_totals = {}, 0, 0, 0, 0, {}
-	d.style_table, d.number_table, d.style_usual, d.rooms_usual = {}, {}, -1, {}
+	d.style_keys_count, d.number_table, d.style_usual, d.rooms_usual = 0, {}, -1, {}
 	d.note_lengths = {}
-	file_open(d, size, read, user_ptr, memory) or_return
+	file_open(d, size, read, user_ptr, memory, watch) or_return
 	styles, lists: [parts.PATH_MOST]u8
 	styles_path, lists_path: string
 	main := main_path(d)
@@ -388,6 +388,9 @@ looks_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	in_changes, in_run := 0, false
 	for {
 		t := xml.token_next(&s) or_break
+		if !watch_token(d, &t) {
+			return .Stopped
+		}
 		if t.kind == .Text {
 			continue
 		}
@@ -422,14 +425,10 @@ looks_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 			if usual := attribute_prefixed(t.attributes, "default"); is_paragraph && (usual == "1" || usual == "true") {
 				d.style_usual = d.style_count
 			}
-			for at := style.hash % len(d.style_table);; at = (at + 1) % len(d.style_table) {
-				if d.style_table[at] == 0 {
-					d.style_table[at] = u16(d.style_count + 1)
-					break
-				}
-				if d.styles[d.style_table[at] - 1].hash == style.hash { // the first of them counts
-					break
-				}
+			if at := style_place(d, style.hash); at == d.style_keys_count || d.style_keys[at].hash != style.hash { // the first of them counts
+				copy(d.style_keys[at + 1:], d.style_keys[at:d.style_keys_count])
+				d.style_keys[at] = {style.hash, u16(d.style_count)}
+				d.style_keys_count += 1
 			}
 			d.style_count += 1
 			continue
@@ -480,18 +479,30 @@ looks_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	return .None
 }
 
+@(private = "file")
+Style_Key :: struct {
+	hash:  u32,
+	index: u16, // in `styles`
+}
+
+// Where the key of that hash is or would be
+@(private = "file")
+style_place :: proc "contextless" (d: ^Document, hash: u32) -> (at: int) {
+	for end := d.style_keys_count; at < end; {
+		if middle := (at + end) / 2; d.style_keys[middle].hash < hash {
+			at = middle + 1
+		} else {
+			end = middle
+		}
+	}
+	return
+}
+
 // Or -1
 @(private = "file")
 style_find :: proc "contextless" (d: ^Document, hash: u32) -> int {
-	if hash == 0 {
-		return -1
-	}
-	for at := hash % len(d.style_table); d.style_table[at] != 0; at = (at + 1) % len(d.style_table) {
-		if index := int(d.style_table[at] - 1); d.styles[index].hash == hash {
-			return index
-		}
-	}
-	return -1
+	at := style_place(d, hash)
+	return int(d.style_keys[at].index) if hash != 0 && at < d.style_keys_count && d.style_keys[at].hash == hash else -1
 }
 
 // -- Lists. 17.9 --
@@ -515,6 +526,7 @@ lists_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	s := part_read(d, path) or_return
 	list: ^List
 	numbers: ^Numbers
+	numbers_named := false // they said which list they are. A second time would only cost time
 	level: ^Level
 	override := -1
 	list_new :: proc "contextless" (d: ^Document) -> ^List {
@@ -531,6 +543,9 @@ lists_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	}
 	for {
 		t := xml.token_next(&s) or_break
+		if !watch_token(d, &t) {
+			return .Stopped
+		}
 		if t.kind == .Text {
 			continue
 		}
@@ -560,10 +575,12 @@ lists_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 			}
 			numbers = &d.numbers[d.number_count]
 			numbers^ = {list = -1, counted = -1, starts = -1}
+			numbers_named = false
 			d.number_count += 1
 			d.number_table[id] = u16(d.number_count)
 		case "abstractNumId":
-			if id, ok := integer_of(value_of(&t)); ok && numbers != nil && numbers.list < 0 {
+			if id, ok := integer_of(value_of(&t)); ok && numbers != nil && !numbers_named {
+				numbers_named = true
 				for one, i in d.lists[:d.list_count] {
 					if one.id == id {
 						numbers.list, numbers.counted = i32(i), i32(i)
@@ -734,7 +751,8 @@ document_read :: proc "contextless" (d: ^Document, user_ptr: rawptr, take: Piece
 
 @(private = "file")
 pieces_read :: proc "contextless" (d: ^Document, path: string) -> Error {
-	d.relations, _ = relations_open(d, path)
+	relations, _ := relations_open(d, path)
+	relations_index(d, relations)
 	d.error, d.skipped, d.skip_depth = .None, "", 0
 	d.paragraph, d.box_count, d.boxes_deeper, d.table_count, d.tables_deeper = {}, 0, 0, 0, 0
 	d.field_count, d.fields_deeper, d.links, d.code_count = 0, 0, 0, 0
@@ -742,7 +760,7 @@ pieces_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	d.run_style = -1
 	state := parts.tokens(d, path, d.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		d := (^Document)(user_ptr)
-		d.error = piece_take(d, t)
+		d.error = piece_take(d, t) if watch_token(d, t) else .Stopped
 		return d.error == .None
 	}, d)
 	if d.error == .None { // what a damaged file has left open
@@ -912,20 +930,6 @@ link_hand :: proc "contextless" (d: ^Document, address: string, is_inside: bool,
 	return hand(d, {kind = .Link, text = address, is_inside = is_inside, is_raw = is_raw})
 }
 
-@(private = "file")
-relation_of :: proc "contextless" (d: ^Document, id: string) -> (r: Relation, ok: bool) {
-	if id == "" {
-		return
-	}
-	s := d.relations
-	for {
-		r = relation_next(&s) or_return
-		if r.id == id {
-			return r, true
-		}
-	}
-}
-
 // The code of a field, once it is whole. True if it is a link. 17.16.5.25
 @(private = "file")
 code_take :: proc "contextless" (d: ^Document, code: string) -> (is_link: bool, error: Error) {
@@ -993,46 +997,49 @@ field_pop :: proc "contextless" (d: ^Document) -> Error {
 	return hand(d, {kind = .Link_End}) if field.is_link else .None
 }
 
+// Where the note is or would be. An id has at most 12 digits.
 @(private = "file")
-note_hand :: proc "contextless" (d: ^Document, id: int, is_end: bool, kind: Piece_Kind) -> Error {
-	note: ^Note
-	for &one in d.notes[:d.note_count] {
-		if one.id == id && one.is_end == is_end {
-			note = &one
-			break
+note_place :: proc "contextless" (d: ^Document, id: int, is_end: bool) -> (at: int, is_there: bool) {
+	note_key :: proc "contextless" (id: int, is_end: bool) -> int {
+		return 2 * id + int(is_end)
+	}
+	key := note_key(id, is_end)
+	for end := d.note_count; at < end; {
+		if middle := (at + end) / 2; note_key(d.notes[middle].id, d.notes[middle].is_end) < key {
+			at = middle + 1
+		} else {
+			end = middle
 		}
 	}
-	if note == nil {
+	return at, at < d.note_count && d.notes[at].id == id && d.notes[at].is_end == is_end
+}
+
+@(private = "file")
+note_hand :: proc "contextless" (d: ^Document, id: int, is_end: bool, kind: Piece_Kind) -> Error {
+	at, is_there := note_place(d, id, is_end)
+	if !is_there {
 		if kind == .Note_Text || d.note_count == NOTES_MOST {
 			return .None
 		}
 		d.note_totals[int(is_end)] += 1
-		note = &d.notes[d.note_count]
-		note^ = {id, is_end, d.note_totals[int(is_end)]}
+		copy(d.notes[at + 1:], d.notes[at:d.note_count])
+		d.notes[at] = {id, is_end, d.note_totals[int(is_end)]}
 		d.note_count += 1
 	}
 	buffer: [NOTE_BYTES]u8
-	return hand(d, {kind = kind, text = string(buffer[:number_write(buffer[:], note.number, .Roman_Small if is_end else .Decimal)]), is_raw = true})
+	return hand(d, {kind = kind, text = string(buffer[:number_write(buffer[:], d.notes[at].number, .Roman_Small if is_end else .Decimal)]), is_raw = true})
 }
 
 // A picture that a part of the file has, or one that is somewhere else
 @(private = "file")
 picture_hand :: proc "contextless" (d: ^Document, id: string) -> Error {
-	r, ok := relation_of(d, id)
-	if !ok {
-		return .None
-	}
-	if !is_visible(d) {
+	r, named, ok := relation_of(d, id)
+	if !ok || !is_visible(d) {
 		return .None
 	}
 	piece := Piece{kind = .Picture, size = d.picture.size, about = string(d.picture.about[:d.picture.about_count]), is_raw = true}
-	path_memory: [parts.PATH_MOST]u8
 	path := main_path(d) if d.part_kind == .Body else string(d.note_paths[int(d.part_kind) - 1][:d.note_lengths[int(d.part_kind) - 1]])
-	if target, is_inside := target_path(d, path, r, path_memory[:]); is_inside {
-		if entry, is_there := parts.find(d, target); is_there {
-			piece.text = entry.name
-		}
-	}
+	piece.text = relation_entry(d, path, r, named)
 	paragraph_begin(d) or_return
 	hand(d, piece) or_return
 	d.picture = {}
@@ -1286,7 +1293,7 @@ element_open :: proc "contextless" (d: ^Document, t: ^xml.Token) -> Error {
 			return .None
 		}
 		address, is_inside := "", false
-		if r, ok := relation_of(d, attribute_prefixed(t.attributes, "id")); ok {
+		if r, _, ok := relation_of(d, attribute_prefixed(t.attributes, "id")); ok {
 			address = r.target
 		} else {
 			address, is_inside = attribute_prefixed(t.attributes, "anchor"), true
@@ -1345,10 +1352,7 @@ element_open :: proc "contextless" (d: ^Document, t: ^xml.Token) -> Error {
 	case "footnote", "endnote":
 		type := attribute_prefixed(t.attributes, "type")
 		id, ok := integer_of(attribute_prefixed(t.attributes, "id"))
-		found := false
-		for one in d.notes[:d.note_count] {
-			found |= one.id == id && one.is_end == (d.part_kind == .Endnotes)
-		}
+		_, found := note_place(d, id, d.part_kind == .Endnotes)
 		if !ok || !found || type != "" && type != "normal" { // the line above the notes is one too. 17.18.33
 			skip(d, t)
 			return .None

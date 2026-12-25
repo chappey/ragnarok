@@ -68,7 +68,6 @@ Reader :: struct {
 	has_notes:   bool,
 	waiting:     [ROW_PICTURES]u32,
 	wait_count:  int,
-	pieces:      int,
 }
 
 @(private = "file")
@@ -119,7 +118,7 @@ office_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, n
 @(private = "file")
 word_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> (error: office.Error, text: string) {
 	w, b := &g_word, &d.flow
-	error = office.document_open(w, size, file_read, files, {office_take, office_drop})
+	error = office.document_open(w, size, file_read, files, {office_take, office_drop}, office_watch)
 	defer office.document_close(w)
 	if error != .None {
 		return error, office.error_text(w, error)
@@ -209,7 +208,7 @@ row_flush :: proc "contextless" (r: ^Reader) {
 		}
 		block_end(b)
 	}
-	for is_more := !is_form; is_more; {
+	for is_more := !is_form; is_more && !b.is_cut; {
 		is_more = false
 		block_end(b)
 		b.next = {kind = .Row}
@@ -254,10 +253,6 @@ boundary :: proc "contextless" (r: ^Reader) {
 piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 	r := (^Reader)(user_ptr)
 	b := r.b
-	r.pieces += 1
-	if r.pieces % 4096 == 0 {
-		loading_check()
-	}
 	switch p.kind {
 	case .Paragraph: paragraph_begin(r, p)
 	case .Paragraph_End:
