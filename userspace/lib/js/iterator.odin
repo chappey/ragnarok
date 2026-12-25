@@ -527,16 +527,12 @@ iterator_zip_keyed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	h.keys = array_new(vm)
 	(h.keys != nil) or_return
 	from := as_object(args[0])
-	lists: [2]^Array
-	lists[0] = own_keys(vm, from, .All_Strings, true) or_return
-	lists[1] = own_keys(vm, from, .Symbols) or_return
+	list := own_keys(vm, from, .All, true) or_return
 	mark := vm.temps_count
-	for list in lists {
-		for i in 0 ..< list.count {
-			vm.temps_count = mark
-			if !zip_add_key(vm, h, from, list.items[i]) {
-				return UNDEFINED, close_all(vm, h.items)
-			}
+	for i in 0 ..< list.count {
+		vm.temps_count = mark
+		if !zip_add_key(vm, h, from, list.items[i]) {
+			return UNDEFINED, close_all(vm, h.items)
 		}
 	}
 	if mode != .Longest {

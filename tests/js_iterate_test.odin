@@ -72,6 +72,15 @@ js_iterator_several :: proc(t: ^testing.T) {
 	prints(t, "var z = Iterator.zipKeyed({a: upto(2, 'a'), b: upto(1, 'b'), c: upto(3, 'c')}); log(JSON.stringify(z.next().value), Object.getPrototypeOf(z.next())); log(fails(() => Iterator.zip([upto(1, 'x'), upto(1, 'y'), 5])))", `closed c;closed a;{"a":1,"b":1,"c":1} [object Object];closed y;closed x;TypeError;`)
 }
 
+// A Proxy of an iterator is none itself, and each question to a Proxy is a script that can do anything.
+@(test)
+js_iterator_proxy :: proc(t: ^testing.T) {
+	prints(t, "var h = upto(3).map(x => x), p = new Proxy(h, {}); log(fails(() => p.next()), fails(() => [...p]), fails(() => p.drop(1).next()), fails(() => { for (var x of p); }), h.next().value)", "TypeError TypeError TypeError TypeError 1;")
+	prints(t, "log([...new Proxy(upto(3), {}).map(x => x * 2)])", "2,4,6;")
+	prints(t, "var s = Symbol('s'), seen = [], from = new Proxy({[s]: [1], b: [2], a: [3], c: [4]}, {ownKeys(o) { seen.push('keys'); churn(); return [s, 'b', 'a', 'c'] }, getOwnPropertyDescriptor(o, k) { seen.push('own ' + String(k)); churn(); if (k == 'b') delete o.a; return Reflect.getOwnPropertyDescriptor(o, k) }, get(o, k) { seen.push('get ' + String(k)); churn(); return o[k] }}); var [r] = Iterator.zipKeyed(from); log(seen); log(Reflect.ownKeys(r).map(String), r[s], r.b, r.c)", "keys,own Symbol(s),get Symbol(s),own b,get b,own a,own c,get c;b,c,Symbol(s) 1 2 4;")
+	prints(t, "log(fails(() => Iterator.zipKeyed(new Proxy({a: upto(2, 'a'), b: 1}, {getOwnPropertyDescriptor(o, k) { if (k == 'b') throw new RangeError; return Reflect.getOwnPropertyDescriptor(o, k) }}))))", "closed a;RangeError;")
+	prints(t, "var seen = [], p = new Proxy({}, {getOwnPropertyDescriptor(o, k) { seen.push('own'); churn(); return Reflect.getOwnPropertyDescriptor(o, k) }, defineProperty(o, k, d) { seen.push('define'); churn(); return Reflect.defineProperty(o, k, d) }}); var {set} = Object.getOwnPropertyDescriptor(Iterator.prototype, Symbol.toStringTag); set.call(p, 'n' + 1); log(seen, p[Symbol.toStringTag])", "own,define n1;")
+}
 // What only the engine itself refers to while a script runs has to stay.
 @(test)
 js_iterator_keeps :: proc(t: ^testing.T) {
