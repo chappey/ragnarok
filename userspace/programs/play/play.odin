@@ -161,6 +161,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'l':             repeat_step()
 	case keys.TAB:        g_queue_shown = Queue_Shown((int(g_queue_shown) + 1) % len(Queue_Shown))
 	case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS, many = true)
+	case 'F':
+		if g_track_count > 0 {
+			t := &g_tracks[g_now]
+			app.place_show(&app.g_folders[t.given].files, path_of(t))
+		}
 	case 'v':             g_spectrum_hidden = !g_spectrum_hidden
 	case keys.LEFT:       place_move(-1)
 	case keys.RIGHT:      place_move(1)

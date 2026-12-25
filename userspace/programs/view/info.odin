@@ -123,10 +123,7 @@ file_look :: proc "contextless" () {
 	if g_pasted || g_count == 0 {
 		return
 	}
-	files, path := &app.g_folders[0].files, ""
-	if g_folder != nil {
-		files, path = g_folder, name_now()
-	}
+	files, path := picture_place()
 	if ipc.fs_call(files, .Open, path) == .None {
 		g_file.size, g_file.modified = files.channel.size, files.channel.modified
 	}

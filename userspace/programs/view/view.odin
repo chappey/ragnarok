@@ -151,10 +151,7 @@ picture_load :: proc "contextless" () {
 		g_refused = "O opens a picture" if app.g_folder_count == 0 else "There is no picture here: O opens one from elsewhere"
 		return
 	}
-	files, path := &app.g_folders[0].files, ""
-	if g_folder != nil {
-		files, path = g_folder, name_now()
-	}
+	files, path := picture_place()
 	wrong: svg.Error
 	if g_drawing, wrong, _ = svg.file_open(files, path); g_drawing != nil {
 		g_refused = ""
@@ -230,6 +227,10 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 's':              copy_save()
 	case 'S':              copy_ask()
 	case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS)
+	case 'F':
+		if g_count > 0 && !g_pasted {
+			app.place_show(picture_place())
+		}
 	case 'i':              g_info = !g_info
 	case ' ':              slides_toggle()
 	case '<':              pause_set(-1)

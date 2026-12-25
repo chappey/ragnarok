@@ -35,6 +35,14 @@ name_now :: proc "contextless" () -> string {
 	return name_text(&g_pictures[g_now]) if g_now < g_count else ""
 }
 
+// Where the picture on show is.
+picture_place :: proc "contextless" () -> (files: ^ipc.Files, path: string) {
+	if g_folder == nil {
+		return &app.g_folders[0].files, ""
+	}
+	return g_folder, name_now()
+}
+
 name_add :: proc "contextless" (name: string) {
 	if g_count < PICTURES_MOST && g_names_count + len(name) <= NAMES_BYTES {
 		g_pictures[g_count] = {u32(g_names_count), u32(len(name))}

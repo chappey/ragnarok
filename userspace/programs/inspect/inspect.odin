@@ -318,6 +318,7 @@ move_key :: proc "contextless" (key: keys.Key) {
 	case 'U':                edit_show(redo())
 	case 'O', keys.CONTROL | 'o': open_ask()
 	case 'S':                save_ask()
+	case 'F':                app.place_show(g_file)
 	case 'n':                search(forward = true)
 	case 'N':                search(forward = false)
 	case '/', ':':
