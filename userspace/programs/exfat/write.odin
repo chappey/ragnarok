@@ -31,7 +31,7 @@ g_taken: struct {
 	bitmap:    File,
 	kept:      u64, // the sector at BITMAP_AT; 0 means none
 	dirty:     bool, // it is newer than the disk
-	next:      u32, // the cluster to try first
+	next:      u32, // the cluster to try first: behind the last one taken, so that what was freed stays as it was for long
 	changes:   int, // begun and not ended, each draft among them
 	was_dirty: bool, // the volume, before the first of those
 }
@@ -92,7 +92,7 @@ change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 
 change_begin :: proc "contextless" () -> bool {
 	if g_taken.changes == 0 {
-		g_taken = {next = 2}
+		g_taken = {next = max(g_taken.next, 2)}
 		bitmap_find() or_return
 		dirty_set(true) or_return
 	}
