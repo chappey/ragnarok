@@ -306,6 +306,9 @@ lent_copy :: proc "contextless" (from, to: u64, bytes: []u8, already: int) -> (c
 			}
 		}
 		if number < last / s.columns {
+			if count == len(bytes) {
+				return
+			}
 			bytes[count] = '\n'
 			count += 1
 		}
