@@ -6,6 +6,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:office"
 import "lib:sheet"
 import "lib:ui"
 
@@ -133,6 +134,10 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	}
 	size := files.channel.size
 	stamp := files.channel.modified
+	workbook_forget()
+	if head, _ := ipc.fs_read(files, 0, 4); is_workbook_name(name) || office.is_office(string(head)) {
+		return workbook_load(files, copied, is_single, -1)
+	}
 	if size > FILE_MOST {
 		return "This file is larger than 32 MiB"
 	}
@@ -205,6 +210,7 @@ view_reset :: proc "contextless" () {
 }
 
 sheet_new :: proc "contextless" () {
+	workbook_forget()
 	sheet.clear(&g_sheet)
 	g_fitted = {}
 	g_csv = {separator = ',', crlf = true}
@@ -215,7 +221,6 @@ sheet_new :: proc "contextless" () {
 }
 
 // The first of <base>-1.sheet, <base>-2.sheet and so on that is not there, or <base>.sheet if `plain` and that is not.
-@(private="file")
 name_find :: proc "contextless" (name: string, plain: bool) {
 	base := name
 	for i in 1 ..= min(6, len(name)) { // without its ending
@@ -259,7 +264,7 @@ list_show :: proc "contextless" () {
 		}
 		c := g_folder.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !is_sheet_name(name) || g_entry_count == SHEETS_MOST || g_names_count + len(name) > NAMES_BYTES {
+		if c.is_directory || !is_sheet_name(name) && !is_workbook_name(name) || g_entry_count == SHEETS_MOST || g_names_count + len(name) > NAMES_BYTES {
 			continue
 		}
 		g_entries[g_entry_count] = {u32(g_names_count), u32(len(name))}

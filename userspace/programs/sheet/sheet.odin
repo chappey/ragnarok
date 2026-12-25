@@ -21,6 +21,8 @@ Mode :: enum u8 {
 	Go, // typing the name of a cell
 	Save_As,
 	Format, // choosing one
+	Parts, // choosing a sheet of a workbook
+	Report, // what did not come along from there
 }
 
 // What a dialog asks. The window shows the mode behind it
@@ -130,6 +132,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
+// Whether there is a list in place of a sheet
+is_listing :: proc "contextless" () -> bool {
+	return g_mode == .List || g_mode == .Parts
+}
+
 // -- Computing --
 
 // After any change: what it did not compute at once is computed between the keys of the user.
@@ -163,6 +170,7 @@ compute_some :: proc "contextless" () -> bool {
 		}
 	}
 	g_computes = false
+	workbook_compare()
 	if g_next_minute_us == 0 && sheet.uses_now(&g_sheet) {
 		g_next_minute_us = ipc.now_us() + MINUTE_US
 	}
@@ -726,6 +734,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Grid:   grid_key(key)
 	case .Type:   type_key(key)
 	case .Format: format_key(key)
+	case .Parts:  parts_key(key)
+	case .Report: report_key(key)
 	case .Find, .Go, .Save_As:
 		switch key {
 		case '\n':
@@ -841,6 +851,10 @@ grid_key :: proc "contextless" (key: keys.Key) {
 	case keys.ALT | 'f':           freeze_toggle()
 	case keys.ALT | 'c':           chart_toggle()
 	case keys.ALT | 'w':           widths_fit()
+	case keys.ALT | 'o':
+		if g_report.count > 0 {
+			report_show()
+		}
 	case '!' ..= '~':
 		c := [1]u8{u8(key)}
 		type_begin(string(c[:]))
@@ -861,11 +875,11 @@ ask :: proc "contextless" (question: Question) {
 		note_set(true, "There is no folder with other sheets")
 		return
 	}
-	if g_mode != .List {
+	if !is_listing() {
 		g_mode = .Grid
 	}
 	g_question = question
-	if g_mode == .List || !is_unsaved() {
+	if is_listing() || !is_unsaved() {
 		answer_take(.Yes)
 	}
 }

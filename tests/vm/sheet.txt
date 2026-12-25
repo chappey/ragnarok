@@ -44,3 +44,26 @@ open sheet 1:/sheets/sheet-1.sheet
 wait window sheet-1.sheet
 key super+c
 wait gone sheet-1
+# A workbook of another program is opened as a copy, says what is different, and is not written to.
+key super+r
+wait window launcher
+wait still
+type sheet
+wait still
+key enter
+wait window sheet
+wait gone launcher
+wait still
+type G
+key enter
+wait still
+key enter
+wait window yule_market.sheet
+key enter
+key control+s
+wait still
+run cat 1:/sheets/yule_market.sheet
+says C13 =SUM(C2:C11)
+says D2 4.5
+run ls 1:/sheets
+says yule_market.xlsx

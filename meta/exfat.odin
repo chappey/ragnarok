@@ -29,7 +29,7 @@ samples_tree :: proc() -> []Node {
 	})}
 	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
 	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}
-	nodes[4] = {name = "sheets", children = sample_files({"yule_feast.sheet"})}
+	nodes[4] = {name = "sheets", children = sample_files({"yule_feast.sheet", "yule_market.xlsx"})}
 	return nodes
 }
 

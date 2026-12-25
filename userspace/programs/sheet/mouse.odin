@@ -57,7 +57,7 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Button:
 		g_pointer = {int(e.x), int(e.y)}
-		if e.code != 1 || g_question != .None || g_mode == .List || g_mode == .Format {
+		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || g_mode == .Report {
 			if g_mode == .Format && e.code == 1 && e.down && g_question == .None {
 				return true // for the list
 			}
@@ -77,7 +77,7 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 			drag(g_pointer)
 			return true
 		}
-		return g_mode != .List && g_question == .None && plot_motion(g_pointer)
+		return !is_listing() && g_mode != .Report && g_question == .None && plot_motion(g_pointer)
 	}
 	return false
 }

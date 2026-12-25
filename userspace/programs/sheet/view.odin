@@ -74,6 +74,11 @@ view_draw :: proc "contextless" () {
 	if g_mode == .List {
 		g_cells = {}
 		key = list_draw(c, area)
+	} else if g_mode == .Parts {
+		g_cells = {}
+		key = parts_draw(c, area)
+	} else if g_mode == .Report {
+		report_draw(c, area)
 	} else {
 		line := ui.line_height(c)
 		head: draw.Rect
@@ -125,8 +130,8 @@ view_draw :: proc "contextless" () {
 	}
 	app.frame_end(c)
 	title: [80]u8
-	name := ui.field_text(&g_name) if g_mode != .List else "sheet"
-	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if g_mode != .List && is_unsaved() else ""))
+	name := ui.field_text(&g_name) if !is_listing() else "sheet"
+	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if !is_listing() && is_unsaved() else ""))
 	if answer != .None {
 		answer_take(answer)
 	}
@@ -138,6 +143,7 @@ view_draw :: proc "contextless" () {
 				grid_key(key)
 			}
 		case .List: list_key(key)
+		case .Parts: parts_key(key)
 		case:
 			g_mode = .Grid
 			grid_key(key)
@@ -203,6 +209,12 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	case .Format:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
+		return
+	case .Parts:
+		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
+		return
+	case .Report:
+		ui.label(c, r, fitting(c, r.w, "Enter shows the sheet  Alt+O comes back here", "Enter shows the sheet"), theme.MUTED_HI)
 		return
 	case .Type:
 		offered, count := name_offered()
@@ -380,12 +392,13 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 		{"Sort", "Rows by this column, Alt+A. From the last: Alt+Z", keys.ALT | 'a', 5},
 		{"Freeze", "What is above and left of the cell stays in sight, Alt+F", keys.ALT | 'f', 6},
 		{"Chart", "Bars, lines or none of what is selected, Alt+C", keys.ALT | 'c', 3},
+		{"Left out", "What of the workbook is different here, Alt+O", keys.ALT | 'o', 7},
 	}
 	room := r.w - ui.columns(c, 14) // for the name of the file
 	rank_last := 0
-	for rank in 1 ..= 6 {
+	for rank in 1 ..= 7 {
 		for b in buttons {
-			room -= ui.columns(c, len(b.text) + 2) if b.rank == rank else 0
+			room -= ui.columns(c, len(b.text) + 2) if b.rank == rank && (rank < 7 || g_report.count > 0) else 0
 		}
 		if room < 0 {
 			break
@@ -395,7 +408,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 	about: string
 	place: draw.Rect
 	#reverse for b in buttons {
-		if b.rank > rank_last || b.key == keys.CONTROL | 'o' && g_folder == nil {
+		if b.rank > rank_last || b.key == keys.CONTROL | 'o' && g_folder == nil || b.rank == 7 && g_report.count == 0 {
 			continue
 		}
 		at := draw.split_right(&r, ui.columns(c, len(b.text) + 2))
