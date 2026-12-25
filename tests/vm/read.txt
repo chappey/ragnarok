@@ -64,3 +64,16 @@ wait still
 shows [1/
 key super+c
 wait ended read
+# With words behind the file it begins at them, and a number is that of a section.
+open read 1:/samples/welcome.md samples.zip
+wait window welcome.md
+wait still
+shows samples.zip
+key super+c
+wait gone welcome.md
+open read 1:/samples/welcome.md nowhere
+wait window welcome.md
+wait still
+shows Not found
+key super+c
+wait gone welcome.md

@@ -63,6 +63,7 @@ g_note_until: u64
 g_failed: bool // the newest version of the file cannot be shown
 g_dark: bool // turned from light to dark
 g_control, g_shift: bool
+g_words: string // to look for once the file is there, or nothing
 g_awaits: enum u8 { // what the next key is the name of
 	Nothing,
 	Mark, // to set
@@ -100,6 +101,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		wrong_set("Loading")
 		view_draw()
 		begin()
+		g_words = words_given() if document().form != .None else ""
 	}
 	due, woken := true, false
 	for {
@@ -133,6 +135,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if due || idle && woken { // waking for nothing may mean a new size
 			view_draw()
+		}
+		if g_words != "" && g_area.h > 0 {
+			words_find()
+			due = true
+			continue
 		}
 		if paper_step() {
 			due = true
@@ -182,6 +189,22 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		app.wait(until if until != max(u64) else 0)
 		woken = true
 	}
+}
+
+// What stands behind the file: the argument that is not the path of something that we were given.
+@(private = "file")
+words_given :: proc "contextless" () -> string {
+	at := 0
+	next: for word in ipc.arg_next(&at) {
+		for &f in app.g_folders[:app.g_folder_count] {
+			path: [ipc.PATH_BYTES_MOST * 2]u8
+			if app.folder_path(&f, path[:]) == word {
+				continue next
+			}
+		}
+		return word
+	}
+	return ""
 }
 
 // Ends the program.

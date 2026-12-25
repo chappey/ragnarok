@@ -64,6 +64,76 @@ search_begin :: proc "contextless" (from: Place) -> bool {
 	return true
 }
 
+// Does what `/`, the words that we were started with, and Enter would do, once there is a text and a window for it. The
+// number of a section is looked for from its heading on, as others may name it before that.
+words_find :: proc "contextless" () {
+	if g_words == "" || g_area.h <= 0 {
+		return
+	}
+	d := document()
+	start := Place{}
+	if is_section(g_words) {
+		start = section_find(d, g_words)
+		g_field = {}
+		for i in 0 ..< len(g_words) {
+			ui.field_put(&g_field, `\.` if g_words[i] == '.' else g_words[i:i + 1])
+		}
+	} else {
+		ui.field_set(&g_field, g_words)
+	}
+	g_words, g_note = "", ""
+	height_set(0) // and not where it was left
+	past_add({})
+	search_begin(start)
+}
+
+// Whether it is a number such as 22 or 22.13
+@(private = "file")
+is_section :: proc "contextless" (words: string) -> bool {
+	was_digit := false
+	for i in 0 ..< len(words) {
+		is_digit := words[i] >= '0' && words[i] <= '9'
+		if !is_digit && (words[i] != '.' || !was_digit) {
+			return false
+		}
+		was_digit = is_digit
+	}
+	return was_digit
+}
+
+// Where the section with a number begins: a heading or an entry of the contents, or else a text with it in strong letters
+// at its start. Without one it is the start of the document.
+@(private = "file")
+section_find :: proc "contextless" (d: ^Document, number: string) -> Place {
+	for e, i in d.outline[:d.outline_count] {
+		if e.place.unit >= 0 && has_number(title_text(d, i), number) {
+			return e.place
+		}
+	}
+	b := &d.flow
+	for block, i in b.blocks[:b.block_count if d.form == .Lines else 0] {
+		if has_number(string(b.text[block.first:block.end]), number) {
+			first := int(block.first)
+			if span := span_find(b, first); span < b.span_count && int(b.spans[span].first) <= first && .Strong in b.spans[span].style {
+				return {i, first, 0}
+			}
+		}
+	}
+	return {}
+}
+
+@(private = "file")
+has_number :: proc "contextless" (text, number: string) -> bool {
+	if !xml.begins(text, number) {
+		return false
+	}
+	rest := text[len(number):]
+	for len(rest) > 0 && rest[0] == '.' { // 2. is 2, and 2.1 is not
+		rest = rest[1:]
+	}
+	return rest == "" || rest[0] < '0' || rest[0] > '9'
+}
+
 // Goes to the next match behind the last one, if that is in sight, or else from the top of the window. Then on from
 // the other end.
 search :: proc "contextless" (forward: bool, start: Place) {

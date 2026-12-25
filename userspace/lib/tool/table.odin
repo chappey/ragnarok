@@ -862,7 +862,7 @@ apps := [?]App {
 		name     = "read",
 		about    = "read a PDF, Markdown, a text, a book or an office file",
 		category = .Media,
-		args     = {{"path", .Either, .One, false}},
+		args     = {{"path", .Either, .One, false}, {"words", .Text, .Optional, false}},
 		grants   = {.Read_Only},
 		alone    = true,
 	},

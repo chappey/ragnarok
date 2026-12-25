@@ -104,6 +104,12 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 					continue
 				}
 			}
+			if arg.type == .Text {
+				if there {
+					word_add("", path) or_return
+				}
+				continue
+			}
 			if there {
 				path_give(path, arg.type, app.reads) or_return
 			} else if arg.count != .Optional || !volume_give() {

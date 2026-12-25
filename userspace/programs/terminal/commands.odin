@@ -203,6 +203,12 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 			}
 			continue
 		}
+		if arg.type == .Text { // no file, and nothing stands for one that is missing
+			if i < len(args) && !word_add(args[i]) {
+				return
+			}
+			continue
+		}
 		if !(run_path(args[i], arg.type, app.reads) if i < len(args) else run_path("", .Folder)) {
 			return
 		}
