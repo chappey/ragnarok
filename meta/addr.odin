@@ -123,6 +123,7 @@ program_addr :: proc(name: string, address: u64) {
 	}
 	fmt.println(text)
 }
+
 address_read :: proc(text: string) -> u64 {
 	digits, _ := strings.remove_all(text, "_")
 	value, ok := strconv.parse_u64(strings.trim_prefix(strings.trim_prefix(digits, "0x"), "0X"), 16)
