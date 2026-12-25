@@ -9,7 +9,12 @@ import "lib:math"
 // https://www.rfc-editor.org/rfc/rfc8259
 
 @(private="file", rodata)
-JSON_METHODS := [?]Method{{"parse", json_parse, 2}, {"stringify", json_stringify, 3}}
+JSON_METHODS := [?]Method {
+	{"isRawJSON", json_is_raw, 1}, // 17th edition
+	{"parse", json_parse, 2},
+	{"rawJSON", json_raw, 1},
+	{"stringify", json_stringify, 3},
+}
 
 @(private="file")
 JSON_NEST_MOST :: 200 // our choice: arrays and objects in each other. The stack of a program is small
@@ -28,6 +33,9 @@ Reader :: struct {
 	s:     ^String,
 	at:    int,
 	depth: int,
+	// For a function that wants to know the text of each value, see `revive`
+	notes: bool,
+	note:  Value, // on the last value
 }
 
 @(private="file")
@@ -72,6 +80,10 @@ value_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 	blanks_skip(r)
 	burn(r.vm, 1) or_return
 	stack_check(r.vm) or_return
+	start := r.at
+	defer if ok && r.notes && !is_object(value) {
+		r.note = int_value(i32(start))
+	}
 	switch c := peek(r); c {
 	case '{', '[':
 		r.depth += 1
@@ -99,22 +111,32 @@ array_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 	vm := r.vm
 	a := array_new(vm)
 	(a != nil) or_return
+	notes: ^Array
+	if r.notes {
+		notes = array_of(vm, object_value(a))
+		(notes != nil) or_return
+	}
 	mark := vm.temps_count
 	r.at += 1
 	blanks_skip(r)
 	if peek(r) == ']' {
 		r.at += 1
+		r.note = object_value(notes) if notes != nil else UNDEFINED
 		return object_value(a), true
 	}
 	for {
 		v := value_read(r) or_return
 		array_push(vm, a, v) or_return
+		if notes != nil {
+			array_push(vm, notes, r.note) or_return
+		}
 		vm.temps_count = mark
 		blanks_skip(r)
 		switch peek(r) {
 		case ',': r.at += 1
 		case ']':
 			r.at += 1
+			r.note = object_value(notes) if notes != nil else UNDEFINED
 			return object_value(a), true
 		case: return UNDEFINED, unexpected(r)
 		}
@@ -126,11 +148,20 @@ object_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 	vm := r.vm
 	o := plain_new(vm)
 	(o != nil) or_return
+	notes: ^Array
+	by_key: ^Object
+	if r.notes {
+		by_key = object_new(vm, Object, .Object, nil)
+		(by_key != nil) or_return
+		notes = array_of(vm, object_value(o), object_value(by_key))
+		(notes != nil) or_return
+	}
 	mark := vm.temps_count
 	r.at += 1
 	blanks_skip(r)
 	if peek(r) == '}' {
 		r.at += 1
+		r.note = object_value(notes) if notes != nil else UNDEFINED
 		return object_value(o), true
 	}
 	for {
@@ -148,12 +179,16 @@ object_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 		r.at += 1
 		v := value_read(r) or_return
 		define(vm, o, key, v) or_return
+		if notes != nil {
+			define(vm, by_key, key, r.note) or_return
+		}
 		vm.temps_count = mark
 		blanks_skip(r)
 		switch peek(r) {
 		case ',': r.at += 1
 		case '}':
 			r.at += 1
+			r.note = object_value(notes) if notes != nil else UNDEFINED
 			return object_value(o), true
 		case: return UNDEFINED, unexpected(r)
 		}
@@ -275,33 +310,58 @@ number_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 @(private="file")
 json_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := to_string(vm, arg(args, 0)) or_return
-	r := Reader{vm = vm, s = s}
+	reviver := arg(args, 1)
+	r := Reader{vm = vm, s = s, notes = is_callable(reviver)}
+	keep(vm, string_value(s)) // The function can read all of it again.
 	result = value_read(&r) or_return
 	blanks_skip(&r)
 	if r.at < int(s.length) {
 		return UNDEFINED, unexpected(&r)
 	}
-	if reviver := arg(args, 1); is_callable(reviver) {
+	if r.notes {
 		holder := plain_new(vm)
 		(holder != nil) or_return
 		(entry_add(vm, holder, vm.names[.Empty], result, PLAIN) != nil) or_return
-		return revive(vm, holder, vm.names[.Empty], reviver, 0)
+		return revive(&r, holder, vm.names[.Empty], reviver, r.note, 0)
 	}
 	return result, true
 }
 
-// Its recursion ends, as what it goes through has a limit too, unless the function makes it deeper.
-// https://262.ecma-international.org/11.0/#sec-internalizejsonproperty
+/*
+Its recursion ends, as what it goes through has a limit too, unless the function makes it deeper.
+
+The function also gets the text that a value was read from, if it is no object and nobody has changed it since. For that
+there is a note on each value, or UNDEFINED: where its text begins, or for an object that itself and then the notes on what
+is in it, those of an array one after the other, and the others in one object by their keys. Whether a value is still the same
+comes out of reading its text again, so it costs nothing to keep it.
+https://262.ecma-international.org/17.0/#sec-internalizejsonproperty
+*/
 @(private="file")
-revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, depth: int) -> (result: Value, ok: bool) {
+revive :: proc "contextless" (r: ^Reader, holder: ^Object, key, reviver, note: Value, depth: int) -> (result: Value, ok: bool) {
+	vm := r.vm
 	burn(vm, 1) or_return
 	stack_check(vm) or_return
 	if depth > JSON_NEST_MOST {
 		return UNDEFINED, throw_range(vm, "JSON is nested too deeply")
 	}
 	v := get(vm, object_value(holder), key) or_return
+	about := plain_new(vm)
+	(about != nil) or_return
+	if is_int(note) && !is_object(v) {
+		r.at = int(as_int(note))
+		before := value_read(r) or_return
+		if same_value(vm, before, v) {
+			s := string_slice(vm, r.s, int(as_int(note)), r.at)
+			(s != nil) or_return
+			value_add(vm, about, "source", string_value(s), PLAIN) or_return
+		}
+	}
 	if is_object(v) {
 		o := as_object(v)
+		notes: ^Array // or nil if it is another object now
+		if is_object(note) && (^Array)(as_object(note)).items[0] == v {
+			notes = (^Array)(as_object(note))
+		}
 		keys: ^Array // or nil if it is an array
 		count: int
 		if is_list(vm, v) or_return {
@@ -314,7 +374,17 @@ revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, dep
 		for i in 0 ..< count {
 			vm.temps_count = mark
 			each := keys.items[i] if keys != nil else index_key(vm, i) or_return
-			made := revive(vm, o, each, reviver, depth + 1) or_return
+			inner := UNDEFINED
+			if notes != nil && o.kind == .Array {
+				if i + 1 < int(notes.count) {
+					inner = notes.items[i + 1]
+				}
+			} else if notes != nil {
+				if entry := table_find(&as_object(notes.items[1]).table, each); entry != nil {
+					inner = entry.value
+				}
+			}
+			made := revive(r, o, each, reviver, inner, depth + 1) or_return
 			if made == UNDEFINED {
 				delete_key(vm, o, each, false) or_return
 			} else {
@@ -323,7 +393,44 @@ revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, dep
 		}
 	}
 	name := number_string(vm, key) or_return if is_int(key) else key
-	return call(vm, reviver, object_value(holder), name, v)
+	return call(vm, reviver, object_value(holder), name, v, object_value(about))
+}
+
+// -- Text that stringify takes as it is --
+
+// https://262.ecma-international.org/17.0/#sec-json.rawjson
+@(private="file")
+json_raw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	s := to_string(vm, arg(args, 0)) or_return
+	keep(vm, string_value(s))
+	first, last := u16(0), u16(0)
+	if s.length > 0 {
+		first, last = unit_at(s, 0), unit_at(s, int(s.length) - 1)
+	}
+	if first == '{' || first == '[' || first <= ' ' || last <= ' ' {
+		return UNDEFINED, throw_error(vm, .Syntax_Error, "Only the JSON of a string, number, boolean or null, without blanks around it, can be raw")
+	}
+	r := Reader{vm = vm, s = s}
+	value_read(&r) or_return
+	if r.at < int(s.length) {
+		return UNDEFINED, unexpected(&r)
+	}
+	o := object_new(vm, Object, .Object, nil)
+	(o != nil) or_return
+	value_add(vm, o, "rawJSON", string_value(s), {.Enumerable}) or_return
+	o.flags += {.Closed, .Read_Only}
+	return object_value(o), true
+}
+
+@(private="file")
+raw_is :: proc "contextless" (v: Value) -> bool {
+	return is_object(v) && as_object(v).kind == .Object && .Read_Only in as_object(v).flags
+}
+
+// https://262.ecma-international.org/17.0/#sec-json.israwjson
+@(private="file")
+json_is_raw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return bool_value(raw_is(arg(args, 0))), true
 }
 
 // -- stringify --
@@ -474,6 +581,7 @@ value_put :: proc "contextless" (w: ^Writer, holder: ^Object, key, given: Value,
 			put_text(&w.b, "null")
 		}
 	case is_big(v): return false, throw_type(vm, "Do not know how to serialize a BigInt")
+	case raw_is(v): put_string(&w.b, as_string(as_object(v).table.entries[0].value))
 	case:
 		return true, object_put(w, as_object(v))
 	}

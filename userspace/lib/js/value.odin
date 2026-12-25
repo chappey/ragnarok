@@ -193,7 +193,7 @@ Kind :: enum u8 {
 Flag :: enum u16 {
 	Marked,
 	Wide, // String: of UTF-16 units, not of ASCII
-	Read_Only, // Cell: a const
+	Read_Only, // Cell: a const. Object: what JSON.rawJSON made
 	Closed, // Object: takes no new properties
 	Sealed, // Array: none of its items can be deleted
 	Frozen, // Array: nor can any of them change
