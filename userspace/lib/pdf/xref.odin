@@ -64,7 +64,11 @@ xref_read :: proc "contextless" (d: ^Document) -> Error {
 // Reads a table with its trailer, or a stream that is both. What newer sections said stays.
 @(private)
 section_read :: proc "contextless" (d: ^Document, offset: int, is_newest: bool) -> (trailer: Value, ok: bool) {
-	at := blanks_skip(d.bytes, clamp(d.start + offset, 0, len(d.bytes)))
+	first := clamp(d.start + offset, 0, len(d.bytes))
+	at := blanks_skip(d.bytes, first)
+	if !charge(d, at - first) {
+		return
+	}
 	if begins_with(d.bytes, at, "xref") {
 		if is_newest {
 			trailer = table_read(d, at + 4, only_trailer = true) or_return
@@ -137,8 +141,8 @@ table_read :: proc "contextless" (d: ^Document, from: int, only_trailer: bool) -
 		}
 		start = at
 	}
-	trailer, _, _ = value_read(d.bytes, at + len("trailer"))
-	return trailer, trailer.kind == .Dict
+	trailer, at, _ = value_read(d.bytes, at + len("trailer"))
+	return trailer, charge(d, at - start) && trailer.kind == .Dict
 }
 
 // 7.5.8
@@ -263,25 +267,24 @@ object_at :: proc "contextless" (d: ^Document, offset: int, number: u32) -> (v: 
 		return
 	}
 	at := offset
+	defer charge(d, at - offset) // also if there is none, as blanks can be long
 	found := digits_read(d.bytes, &at) or_return
 	generation := digits_read(d.bytes, &at) or_return
 	at = blanks_skip(d.bytes, at)
 	if (number != 0 && found != int(number)) || !begins_with(d.bytes, at, "obj") {
 		return
 	}
-	end: int
-	v, end, _ = value_read(d.bytes, at + 3)
-	charge(d, end - offset)
+	v, at, _ = value_read(d.bytes, at + 3)
 	if v.kind == .Dict {
-		end = blanks_skip(d.bytes, end)
-		if begins_with(d.bytes, end, "stream") {
-			end += 6
-			if begins_with(d.bytes, end, "\r\n") {
-				end += 2
-			} else if end < len(d.bytes) && (d.bytes[end] == '\n' || d.bytes[end] == '\r') {
-				end += 1
+		at = blanks_skip(d.bytes, at)
+		if begins_with(d.bytes, at, "stream") {
+			at += 6
+			if begins_with(d.bytes, at, "\r\n") {
+				at += 2
+			} else if at < len(d.bytes) && (d.bytes[at] == '\n' || d.bytes[at] == '\r') {
+				at += 1
 			}
-			v.kind, v.body = .Stream, end
+			v.kind, v.body = .Stream, at
 		}
 	}
 	if v.kind == .Word {
@@ -432,7 +435,10 @@ rebuild :: proc "contextless" (d: ^Document) -> Error {
 		}
 	}
 	for at = bytes_find(d.bytes, 0, "trailer"); at >= 0; at = bytes_find(d.bytes, at + 7, "trailer") {
-		v, _, _ := value_read(d.bytes, at + 7)
+		v, end, _ := value_read(d.bytes, at + 7)
+		if !charge(d, end - at) { // one that is never closed goes up to the end of the file, and so do all behind it
+			break
+		}
 		if v.kind == .Dict && find(d, v, "Root").kind == .Reference {
 			trailer = v
 		}

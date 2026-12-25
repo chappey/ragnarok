@@ -231,7 +231,7 @@ machine_run :: proc "contextless" (m: ^Machine, at: ^int, depth: int) -> bool {
 	blocks: [2]int // where the last two began
 	for {
 		v, next, _ := value_read(m.bytes, at^)
-		if v.kind == .None || !charge(m.d, 32) {
+		if v.kind == .None || !charge(m.d, 32 + next - at^) {
 			return false
 		}
 		at^ = next
@@ -253,8 +253,9 @@ machine_run :: proc "contextless" (m: ^Machine, at: ^int, depth: int) -> bool {
 			blocks = {blocks[1], next}
 			nested := 1
 			for nested > 0 {
+				before := next
 				v, next, _ = value_read(m.bytes, next)
-				if v.kind == .None || !charge(m.d, 8) {
+				if v.kind == .None || !charge(m.d, 8 + next - before) {
 					return false
 				}
 				if v.kind == .Word {

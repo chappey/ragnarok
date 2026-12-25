@@ -120,4 +120,17 @@ pdf_open_counts_its_work :: proc(t: ^testing.T) {
 	// Entries of no bytes. 7.5.8.2
 	text := fmt.tprintf("%s9 0 obj<</Type/XRef/Size 10/Root 1 0 R/W[0 0 0]/Index[0 4000000000000000]/Length 3>>stream\nabc\nendstream endobj\nstartxref\n%d\n%%%%EOF", START, len(START))
 	testing.expect(t, work_of(d, text, memory) < 100_000)
+
+	// Dictionaries that are never closed: each goes up to the end.
+	COUNT :: 2000
+	text = fmt.tprintf("%s%s", START, strings.repeat("trailer<<", COUNT, context.temp_allocator))
+	testing.expect(t, work_of(d, text, memory) > COUNT * COUNT * len("trailer<<") / 2)
+
+	// A table that names itself as the one before, 4096 times, with much in front of it or in its trailer
+	LONG :: 2000
+	long := strings.repeat(" ", LONG, context.temp_allocator)
+	for parts in ([][2]string{{long, ""}, {"", long}}) {
+		text = fmt.tprintf("%s%sxref\n0 1\n0000000000 65535 f \ntrailer<</Size 3/Root 1 0 R/Prev %d/A(%s)>>\nstartxref\n%d\n%%%%EOF", START, parts[0], len(START), parts[1], len(START))
+		testing.expect(t, work_of(d, text, memory) > pdf.SECTIONS_MOST * LONG)
+	}
 }
