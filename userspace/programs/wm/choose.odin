@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:ipc"
 
 /*
-A program asks the user for a file. That opens `files` above its window, to choose one, and init then connects the program
+A program asks the user for a file or folder. That opens `files` above its window, to choose one, and init then connects the program
 to what was chosen and to nothing else. So the pick is the permission, and all here is about one thing: that it was the
 user, and that they knew for whom. Services 5.30, Security 3.32
 */
@@ -85,7 +85,7 @@ choice_ask :: proc "contextless" () {
 		return string(text)
 	}
 	ipc.run_add("choose")
-	ipc.run_add("save" if c.wish.kind == .Save else "many" if c.wish.kind == .Open_Many else "open")
+	ipc.run_add("save" if c.wish.kind == .Save else "many" if c.wish.kind == .Open_Many else "folder" if c.wish.kind == .Folder else "open")
 	if c.wish.writes {
 		ipc.run_add("writes")
 	}

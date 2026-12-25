@@ -112,6 +112,9 @@ view_draw :: proc "contextless" () {
 	case .Info: done = keys.ESCAPE if info_draw() else 0
 	case .Replace:
 		answer = ui.dialog(&g_ui, "Replace the file that is there?", ui.field_text(&g_choose.name), "Replace (y)")
+	case .Give:
+		about: [PATH_MOST + 64]u8
+		answer = ui.dialog(&g_ui, g_choose.reason, fmt.bprintf(about[:], "Give all of %s?", path_full(g.at, path_now())), "Give it (y)")
 	}
 	app.frame_end(&g_ui)
 	g_drawing = false
@@ -215,7 +218,7 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 		return
 	}
 	if g_choose.on && g.list.count == 0 && g.count > 0 && g.filter.count == 0 {
-		ui.label(&g_ui, note, "No such files here: a shows all", theme.MUTED_HI, .Center)
+		ui.label(&g_ui, note, "No folder is in this one" if g_choose.folder else "No such files here: a shows all", theme.MUTED_HI, .Center)
 		return
 	}
 	if !tiled() {
@@ -294,7 +297,7 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 		return
 	}
 	switch g_mode {
-	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Open_With, .Info, .Replace: list_status_draw(r)
+	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Open_With, .Info, .Replace, .Give: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)

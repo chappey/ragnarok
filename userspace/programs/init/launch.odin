@@ -218,6 +218,9 @@ files_give :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Err
 			return .Refused
 		}
 		d := delegation_find(from, word, path[:]) or_return
+		if how == .Chosen && !d.single && d.writable && !reads && ipc.is_started_from(d.path) {
+			return .Refused // the chooser says so before
+		}
 		want := Link{volume = d.volume, single = d.single, writable = d.writable && !reads, given = how}
 		if has + int(given) >= GIVEN_MOST || link_new(to, g_volumes[d.volume].program, .Files, size_of(ipc.Fs_Channel), want, d.path) == nil {
 			return .Full

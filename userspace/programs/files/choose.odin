@@ -11,7 +11,7 @@ import "lib:theme"
 import "lib:ui"
 
 /*
-Choosing a file for another program, which the window manager starts this one for. It looks the same but for the line at
+Choosing a file or folder for another program, which the window manager starts this one for. It looks the same but for the line at
 the top that says for whom, and the one at the bottom with the name. Nothing can be deleted, moved or opened. What is
 chosen goes to the window manager as files do that are dragged, and all else here stays unknown to who asks.
 
@@ -22,6 +22,7 @@ Security 3.32
 // Our choices
 SETTLE_US       :: u64(400_000) // keys count once none has come for that long: those before were for the other window
 SUGGESTION_MOST :: 100 // bytes of a name, but for its ending
+BUTTON_MOST     :: 24 // bytes of the name of a folder, on the button that gives it
 CHOSEN_MOST     :: 16 // programs whose last folder is kept
 
 g_choose: struct {
@@ -29,6 +30,8 @@ g_choose: struct {
 	saves:    bool,
 	many:     bool,
 	writes:   bool,
+	folder:   bool, // it gets the one on show, with all below it
+	reason:   string, // why the user is asked once more before that
 	done:     bool, // it is chosen, and the window manager closes the window
 	typing:   bool, // the keys go to the name
 	moved:    bool, // the user has picked something in this folder
@@ -62,10 +65,14 @@ choose_open :: proc "contextless" () -> bool {
 		case word == "save":                    c.saves, c.typing = true, true
 		case word == "many":                    c.many = true
 		case word == "writes":                  c.writes = true
+		case word == "folder":                  c.folder = true
 		case fmt.starts_fold(word, "for="):     c.who = name_clean(word[len("for="):])
 		case fmt.starts_fold(word, "endings="): endings_clean(word[len("endings="):])
 		case fmt.starts_fold(word, "name="):    c.name = name_clean(word[len("name="):])
 		}
+	}
+	if c.folder {
+		c.count = 0
 	}
 	if c.name.count > 0 {
 		ending_add(&c.name)
@@ -91,7 +98,7 @@ choose_begin :: proc "contextless" () {
 	}
 	if g.at == TOP {
 		if _, i := app.volume_first(); app.g_folder_count > 0 {
-			path_show(path_full(i, "pictures" if are_pictures else usual))
+			path_show(path_full(i, "" if c.folder else "pictures" if are_pictures else usual))
 			if g.at == TOP {
 				path_show(path_full(i, ""))
 			}
@@ -207,7 +214,7 @@ ending_add :: proc "contextless" (name: ^Name) {
 }
 
 choose_shows :: proc "contextless" (entry: ^Entry) -> bool {
-	return !g_choose.on || g_choose.all || entry.is_folder || ending_fits(entry.name)
+	return !g_choose.on || entry.is_folder || !g_choose.folder && (g_choose.all || ending_fits(entry.name))
 }
 
 // -- The keys --
@@ -262,6 +269,7 @@ choose_key :: proc "contextless" (key: keys.Key) {
 			picked_open()
 		}
 	case '\n':                  choose_picked()
+	case keys.CONTROL | '\n':   folder_ask()
 	case '/':                   g_mode = .Filter
 	case 'g':                   g.tiles = !g.tiles
 	case keys.HOME:             g.list.picked = 0
@@ -279,7 +287,7 @@ choose_key :: proc "contextless" (key: keys.Key) {
 			ui.list_move(&g.list, 1)
 		}
 	case 'N':
-		if c.saves && change_allowed() {
+		if (c.saves || c.folder && c.writes) && change_allowed() {
 			g_mode, g_input.count = .Make_Folder, 0
 		}
 	case 'q': ipc.exit()
@@ -371,9 +379,105 @@ choose_save_take :: proc "contextless" () {
 	choose_give(path)
 }
 
+// The user wants to give the folder on show. That is a lot more than a file, so we look first at what goes with it, as it
+// is now and not as it was when it was read. If keys can be in it, or it lets a program decide what runs, we ask once more.
+@(private = "file")
+folder_ask :: proc "contextless" () {
+	c := &g_choose
+	if !c.folder {
+		return
+	}
+	if g.at == TOP {
+		message_set("Go into a volume first")
+		return
+	}
+	folder := &app.g_folders[g.at]
+	if c.writes && !folder.writable {
+		message_set("This volume can only be read")
+		return
+	}
+	is_top := folder.root_count == 0 && g.path_count == 0
+	hides := false
+	for part in ([2]string{string(folder.root[:folder.root_count]), path_now()}) {
+		rest := part
+		for name in ipc.path_next(&rest) {
+			hides |= name[0] == '.'
+		}
+		if c.writes && ipc.is_started_from(part) {
+			message_set("Programs are started from here, so no other one gets this folder to change it")
+			return
+		}
+	}
+	if error := ipc.fs_call(&folder.files, .Open, path_now()); error != .None {
+		message_set("Cannot read the folder: ", error_text(error))
+		return
+	}
+	error: ipc.Fs_Error
+	for _ in 0 ..< ENTRIES_MOST {
+		if error = ipc.fs_call(&folder.files, .Next); error != .None {
+			break
+		}
+		name := folder.channel.name[:min(folder.channel.name_count, NAME_MOST)]
+		hides |= len(name) > 0 && name[0] == '.' && string(name) != "." && string(name) != ".."
+	}
+	if error != .None && error != .Not_Found { // that is its end
+		message_set("Cannot read the folder: ", error_text(error))
+		return
+	}
+	hides |= error == .None // there are more than we look at
+	switch {
+	case is_top && c.writes: c.reason = "It could change your programs and settings too"
+	case hides && c.writes:  c.reason = "It could change your keys and passphrases too"
+	case is_top || hides:    c.reason = "Your keys and passphrases can be in it too"
+	case:
+		folder_give()
+		return
+	}
+	g_mode, c.shown_us = .Give, 0
+}
+
+folder_give :: proc "contextless" () {
+	choose_give(path_now(), is_folder = true)
+}
+
+// What the button gives: "documents (12 files)" if that is all, or else that it is more than there is to see.
+@(private = "file")
+folder_phrase :: proc "contextless" (text: ^ui.Phrase) {
+	if g.at == TOP {
+		return
+	}
+	path := path_full(g.at, path_now())
+	if g.path_count == 0 && app.g_folders[g.at].root_count == 0 {
+		ui.phrase_add(text, "Give all of ", path)
+		return
+	}
+	start := len(path)
+	for start > 0 && path[start - 1] != '/' {
+		start -= 1
+	}
+	name := name_clean(path[start:])
+	shown := ui.field_text(&name)
+	end := min(len(shown), BUTTON_MOST)
+	for end < len(shown) && shown[end] & 0xC0 == 0x80 {
+		end -= 1
+	}
+	ui.phrase_add(text, "Give ", "." if path[start] == '.' else "", shown[:end], "..." if end < len(shown) else "")
+	folders := 0
+	for &entry in g.entries[:g.count] {
+		folders += 1 if entry.is_folder else 0
+	}
+	if folders > 0 || g.more || g.reads || g.waits || g.error != .None { // or we do not know
+		ui.phrase_add(text, " and all below")
+		return
+	}
+	ui.phrase_add(text, " (")
+	ui.phrase_number(text, u64(g.count))
+	ui.phrase_add(text, " file)" if g.count == 1 else " files)")
+}
+
 // Tells the window manager what it is.
 @(private = "file")
-choose_give :: proc "contextless" (path := "", marked := false) {
+choose_give :: proc "contextless" (path := "", marked := false, is_folder := false) {
 	files := &app.g_folders[g.at].files
 	ipc.drag_begin("")
 	count, fits := 0, true
@@ -394,7 +498,7 @@ choose_give :: proc "contextless" (path := "", marked := false) {
 			fits &&= ipc.drag_give(files, one, false)
 		}
 	} else {
-		fits = ipc.drag_give(files, path, false)
+		fits = ipc.drag_give(files, path, is_folder)
 	}
 	if !fits {
 		message_set("The path is too long")
@@ -441,6 +545,8 @@ choose_head_draw :: proc "contextless" (area: ^draw.Rect) {
 	}
 	ui.label_next(&g_ui, &r, ui.field_text(&c.who) if c.who.count > 0 else "A program", theme.ACCENT)
 	switch {
+	case c.folder && c.writes: ui.label(&g_ui, r, " wants a folder, to read and change", theme.FG_HI)
+	case c.folder:            ui.label(&g_ui, r, " wants a folder, only to read", theme.FG_HI)
 	case c.saves:             ui.label(&g_ui, r, " wants to save a file", theme.FG_HI)
 	case c.many && c.writes:  ui.label(&g_ui, r, " wants to open files, and change them", theme.FG_HI)
 	case c.many:              ui.label(&g_ui, r, " wants to open files", theme.FG_HI)
@@ -471,7 +577,13 @@ choose_foot_draw :: proc "contextless" (area: ^draw.Rect) -> (clicked: Choose_Bu
 	if press(&r, "Cancel", theme.FG, theme.BORDER) {
 		clicked = .Leave
 	}
-	if press(&r, "Save" if c.saves else "Open", theme.ACCENT, theme.ACCENT) {
+	what: ui.Phrase
+	if c.folder {
+		folder_phrase(&what)
+	} else {
+		ui.phrase_add(&what, "Save" if c.saves else "Open")
+	}
+	if what.count > 0 && press(&r, ui.phrase_text(&what), theme.ACCENT, theme.ACCENT) {
 		clicked = .Take
 	}
 	if c.count > 0 && press(&r, "All files" if !c.all else "Fitting files", theme.MUTED_HI, theme.BORDER) {
@@ -484,6 +596,8 @@ choose_foot_draw :: proc "contextless" (area: ^draw.Rect) -> (clicked: Choose_Bu
 	case c.saves:
 		ui.label_next(&g_ui, &inside, "Name: ", theme.MUTED_HI)
 		ui.label(&g_ui, inside, ui.field_text(&c.name), theme.FG, .Tail)
+	case c.folder:
+		ui.label(&g_ui, inside, path_full(g.at, path_now()) if g.at != TOP else "Go into a volume", theme.FG_HI if g.at != TOP else theme.MUTED_HI, .Tail)
 	case g.mark_count > 0:
 		text: ui.Phrase
 		ui.phrase_number(&text, u64(g.mark_count))
@@ -507,10 +621,10 @@ choose_click :: proc "contextless" (button: Choose_Button) {
 	switch button {
 	case .None:
 	case .Take:
-		if c.saves {
-			choose_save()
-		} else {
-			choose_picked()
+		switch {
+		case c.folder: folder_ask()
+		case c.saves:  choose_save()
+		case:          choose_picked()
 		}
 	case .Leave: ipc.exit()
 	case .All:   choose_all()
@@ -537,6 +651,10 @@ choose_status_draw :: proc "contextless" (r: draw.Rect) {
 		ui.label_next(&g_ui, &r, "Only ", theme.MUTED_HI)
 		ui.label_next(&g_ui, &r, string(c.endings[:c.count]), theme.FG)
 		ui.label(&g_ui, r, " a all  Space mark  Enter take  h back  b places  / find" if c.many else " a all  Enter take  h back  b places  / find  g tiles", theme.MUTED_HI)
+		return
+	}
+	if c.folder {
+		ui.label(&g_ui, r, "Ctrl+Enter give  Enter go in  h back  b places  N new folder  / find" if c.writes else "Ctrl+Enter give  Enter go in  h back  b places  / find", theme.MUTED_HI)
 		return
 	}
 	ui.label(&g_ui, r, "Space mark  Enter take  h back  b places  / find  g tiles" if c.many else "Tab name  h back  b places  N new folder  / find" if c.saves else "Enter take  h back  b places  / find  g tiles", theme.MUTED_HI)

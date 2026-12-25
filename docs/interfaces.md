@@ -110,7 +110,7 @@ What used to be in this table and is closed. None of it took a syscall:
 | Several requests to the network at once | 16 jobs with stacks of their own in the one thread of `net` (Services 4.4) | The work of one handshake holds up the others for some milliseconds |
 | Hearing that a file has changed | A `generation` in `Fs_Channel`, and the wake event that a client has anyway (Services 3.7) | It says that something changed, not what |
 | Files from one window to another | `Drag` and `Accepts` in `Window`, and `Init_Op.Drop` (Services 5.21) | At most 8 at a time, and dropping never moves a file |
-| A file that the user chooses for a program | `Choice` in `Window`, `Init_Op.Choose`, and the event `Chosen` (Services 5.30) | The program learns its path, and gets nothing beside it |
+| A file or folder that the user chooses for a program | `Choice` in `Window`, `Init_Op.Choose`, and the event `Chosen` (Services 5.30) | The program learns its path, and gets nothing beside it. A folder comes with all below it |
 | Changing a part of a file | `Write_At` and `Truncate` (Services 3.8) | A power cut can leave a part of such a write |
 | Game pads | Two event kinds, `Pad` and `Stick` (Drivers 7.5) | All pads together are one, and pads that are no HID devices do not work |
 | Two monitors | `Screen.monitors`, one picture with two parts (Drivers 4.9, Services 5.24) | Both share 3840x2160 pixels and one size of text |

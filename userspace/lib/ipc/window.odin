@@ -100,10 +100,10 @@ Drag :: struct {
 	label:       [48]u8, // ASCII, for beside the pointer
 }
 
-// A file that a program asks the user for, by way of the window manager. Services 5.30
+// A file or folder that a program asks the user for, by way of the window manager. Services 5.30
 Choice :: struct {
 	kind:          Choice_Kind,
-	writes:        b32, // Open: it wants to change them as well
+	writes:        b32, // not Save: it wants to change them as well
 	endings_count: u32,
 	endings:       [ENDINGS_BYTES]u8, // of the files that fit, with a space between, such as ".png .jpg". None: all do
 	name_count:    u32,
@@ -115,6 +115,7 @@ Choice_Kind :: enum u32 {
 	Open_Many, // up to DROPS_MOST
 	Save, // it need not be there yet, and the user knows if it is
 	Asked, // the one before, in memory that the window has no more. It only wants the answer to that
+	Folder, // with all below it
 }
 
 ENDINGS_BYTES :: 128 // our choice
@@ -654,7 +655,7 @@ picks_show :: proc "contextless" () {
 	sys.event_raise(g_window_peer)
 }
 
-// Asks the user for a file. The answer is always a Chosen with that number, and nothing more can be asked before it. It
+// Asks the user for a file or folder. The answer is always a Chosen with that number, and nothing more can be asked before it. It
 // counts as one without a file unless the window has the keys and the user has just pressed one or clicked there. It can
 // come twice if the window manager starts again or the window gets larger memory, so each wish needs another number, and
 // after larger memory the program asks for the answer with .Asked and the same one. Security 3.32

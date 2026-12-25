@@ -223,6 +223,13 @@ app_names := [App]string {
 SYSTEM_FOLDER   :: "EFI"
 PROGRAMS_FOLDER :: "programs"
 
+// Whether a path from the top of a volume is one of those, or in it.
+is_started_from :: proc "contextless" (path: string) -> bool {
+	rest := path
+	name, _ := path_next(&rest)
+	return fmt.equal_fold(name, SYSTEM_FOLDER) || fmt.equal_fold(name, PROGRAMS_FOLDER)
+}
+
 NETS_MOST   :: 8 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 

@@ -26,10 +26,11 @@ Mode :: enum {
 	Open_With,
 	Info,
 	Replace, // a file that is there, by the one that another program saves
+	Give, // a folder that has more in it than the user may think of
 }
 
 // Those that ask in a window of their own, on top of the list.
-MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Open_With, .Info, .Replace}
+MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Open_With, .Info, .Replace, .Give}
 
 g_mode: Mode
 g_input: Name
@@ -165,7 +166,7 @@ paste_take :: proc "contextless" (text: []u8) {
 		if g_choose.on && g_choose.typing && !g_side_on && !g_choose.done {
 			ui.field_paste(&g_choose.name, text)
 		}
-	case .Remove, .Empty, .Unpack, .Sort, .Open_With, .Info, .Replace:
+	case .Remove, .Empty, .Unpack, .Sort, .Open_With, .Info, .Replace, .Give:
 	}
 }
 
@@ -307,7 +308,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 
 line_key :: proc "contextless" (key: keys.Key) {
 	#partial switch g_mode {
-	case .Remove, .Empty, .Unpack, .Replace:
+	case .Remove, .Empty, .Unpack, .Replace, .Give:
 		dialog_answer(ui.dialog_key(key))
 		return
 	case .Rename_Many:
@@ -359,6 +360,7 @@ dialog_answer :: proc "contextless" (answer: ui.Answer) {
 		case .Empty:  trash_empty()
 		case .Remove: picks_delete()
 		case .Replace: choose_save_take()
+		case .Give: folder_give()
 		}
 	}
 }
