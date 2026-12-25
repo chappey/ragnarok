@@ -17,7 +17,6 @@ Sheet_Pages :: struct {
 	reader: pdf.Document,
 	file:   Paper_File,
 	memory: []u8,
-	cut:    int,
 }
 
 sheet_pages_make :: proc() -> ^Sheet_Pages {
@@ -42,7 +41,8 @@ sheet_pages_write :: proc(t: ^testing.T, s: ^sheet.Sheet, r: ^Sheet_Pages, size:
 	mono := pdf.paper_font(&r.paper, SUBSET_FONTS[0])
 	sans := pdf.paper_font(&r.paper, SUBSET_FONTS[1], mono)
 	strong := pdf.paper_font(&r.paper, SUBSET_FONTS[2], mono)
-	r.cut = sheet.pages_write(s, &r.plan, &r.chart, &r.paper, {sans, strong}, name, true)
+	for !sheet.pages_step(s, &r.plan, &r.chart, &r.paper, {sans, strong}, name, true) {
+	}
 	testing.expect_value(t, pdf.paper_end(&r.paper), pdf.Paper_Error.None)
 	file := r.file.bytes[:r.file.count]
 	if folder := os.get_env("SHEET_PAGES_OUT", context.temp_allocator); folder != "" {
@@ -95,7 +95,7 @@ sheet_pages_have_every_cell_once :: proc(t: ^testing.T) {
 		if !sheet_pages_write(t, s, r, size, "every_cell" if which == 0 else "every_cell_across") {
 			return
 		}
-		testing.expect_value(t, r.cut, 0)
+		testing.expect_value(t, r.plan.cut, 0)
 		seen: [ROWS][COLUMNS]int
 		for page in 0 ..< r.plan.pages {
 			words, places := sheet_pages_words(t, r, page)
@@ -173,7 +173,7 @@ sheet_pages_show_what_the_window_does :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(all, "A name that"))
 	testing.expect(t, strings.contains(all, "first…") && !strings.contains(all, "second"))
 	testing.expect(t, strings.contains(all, "€1,234.50|#DIV/0!|TRUE|short"), all)
-	testing.expect_value(t, r.cut, 3)
+	testing.expect_value(t, r.plan.cut, 3)
 
 	// Lines, with a hole in one and a point alone
 	sheet.step_begin(s, {})

@@ -35,6 +35,9 @@ Page_Plan :: struct {
 	cells:      int, // pages with cells
 	pages:      int, // all
 	is_too_long: bool, // and then there are none
+	next:       int, // the place that pages_step looks at first
+	made:       int, // pages, so far
+	cut:        int, // texts on those that are not there as a whole
 }
 
 // The fonts of a page: for text, and for the names above it
@@ -117,33 +120,29 @@ pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64) {
 	}
 }
 
-// Puts all pages of a plan into a document. All has to be computed, and the sheet as it was for the plan. Returns how many
-// texts are cut, as there is something beside them or the page ends.
-pages_write :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, chart: ^Chart_Data, p: ^pdf.Paper, fonts: Page_Fonts, name: string, hour_24: bool) -> (cut: int) {
-	if plan.is_too_long {
-		return
+// Puts the next page of a plan into a document. True if that was the last one. All has to be computed, and the sheet as it
+// was for the plan.
+pages_step :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, chart: ^Chart_Data, p: ^pdf.Paper, fonts: Page_Fonts, name: string, hour_24: bool) -> bool {
+	if plan.made == plan.pages || p.error != .None {
+		return true
 	}
-	number := 0
-	for part in 0 ..< plan.parts {
-		for down in 0 ..< plan.down {
-			if word, bit := page_bit(plan, part, down); word^ & bit == 0 {
-				continue
+	page_begin(p, plan, fonts, name, plan.made + 1)
+	if plan.made < plan.cells {
+		for { // to a place with something on it
+			word, bit := page_bit(plan, plan.next / plan.down, plan.next % plan.down)
+			if word^ & bit != 0 {
+				break
 			}
-			if p.error != .None {
-				return
-			}
-			number += 1
-			page_begin(p, plan, fonts, name, number)
-			cut += page_cells(s, plan, p, fonts, part, down, hour_24)
-			pdf.paper_page_end(p)
+			plan.next += 1
 		}
-	}
-	if s.chart != .None {
-		page_begin(p, plan, fonts, name, number + 1)
+		plan.cut += page_cells(s, plan, p, fonts, plan.next / plan.down, plan.next % plan.down, hour_24)
+		plan.next += 1
+	} else {
 		page_chart(s, plan, chart, p, fonts)
-		pdf.paper_page_end(p)
 	}
-	return
+	pdf.paper_page_end(p)
+	plan.made += 1
+	return plan.made == plan.pages
 }
 
 @(private="file")

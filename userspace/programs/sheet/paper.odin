@@ -154,7 +154,8 @@ paper_save :: proc "contextless" () {
 	mono := pdf.paper_font(p, fonts[0])
 	sans := pdf.paper_font(p, fonts[1], mono)
 	strong := pdf.paper_font(p, fonts[2], mono)
-	cut := sheet.pages_write(&g_sheet, &g_plan, &g_chart, p, {sans, strong}, title, bool(ipc.window_preferences().hour_24))
+	for !sheet.pages_step(&g_sheet, &g_plan, &g_chart, p, {sans, strong}, title, bool(ipc.window_preferences().hour_24)) {
+	}
 	why := pdf.paper_end(p)
 	if why != .None && g_save.error == .None {
 		ipc.save_forget(&g_save)
@@ -168,7 +169,7 @@ paper_save :: proc "contextless" () {
 	note_set(false, "Saved ", ui.field_text(&name), ", ")
 	ui.phrase_number(&g_note, u64(g_plan.pages))
 	ui.phrase_add(&g_note, " page" if g_plan.pages == 1 else " pages")
-	if cut > 0 {
+	if cut := g_plan.cut; cut > 0 {
 		ui.phrase_add(&g_note, ". ")
 		ui.phrase_number(&g_note, u64(cut))
 		ui.phrase_add(&g_note, " text is cut off" if cut == 1 else " texts are cut off")
