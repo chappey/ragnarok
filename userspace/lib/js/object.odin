@@ -203,6 +203,9 @@ entry to `find_own` and `get_from`, which come here.
 */
 @(private)
 method_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
+	if entry.flags & {.Class, .Row} != {} {
+		return lazy_make(vm, entry)
+	}
 	m := (^Method)(uintptr(entry.value))
 	f := native_new(vm, entry.key, m.native, int(m.arity))
 	(f != nil) or_return

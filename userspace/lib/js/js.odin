@@ -184,6 +184,7 @@ VM :: struct {
 	jobs_done:        u32, // of those
 	rejections:       ^Array, // promises for vm_rejection_next
 	retained:         ^Array, // by the host
+	classes:          ^Object, // the constructor of each Class that is made, or nil
 	random:           math.Random,
 	joins:            ^Join, // on the stack of the program
 }

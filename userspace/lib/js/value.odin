@@ -245,6 +245,8 @@ Property_Flag :: enum u32 {
 	Configurable,
 	Accessor, // the value is an Accessor
 	Lazy, // and so is this one not: it points to a Method, whose function is made when it is asked for. See method_make
+	Class, // with Lazy: to a Class
+	Row, // with Lazy: to an Accessor_Row
 }
 
 Property_Flags :: bit_set[Property_Flag; u32]

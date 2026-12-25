@@ -7,8 +7,7 @@ import "lib:math"
 // What a global object has, and the parts of the library that belong to no other file: Object, Function, Symbol,
 // Boolean, Error and console. ES2020, 18 and 19
 
-// One of the library, which has to stay where it is: an entry points to it
-@(private)
+// One of the library or of a Class, which has to stay where it is: an entry points to it
 Method :: struct {
 	name:   string,
 	native: Native_Proc,
@@ -38,9 +37,9 @@ native_with :: proc "contextless" (vm: ^VM, native: Native_Proc, arity: int, fir
 
 // `data` is a number that all of them find in `vm.callee.data[0]`, for natives that are more than one function.
 @(private)
-methods_add :: proc "contextless" (vm: ^VM, on: ^Object, methods: []Method, data := -1) -> bool {
+methods_add :: proc "contextless" (vm: ^VM, on: ^Object, methods: []Method, data := -1, usual := HIDDEN) -> bool {
 	mark := vm.temps_count
-	flags := transmute(Property_Flags)(transmute(u32)(HIDDEN + {.Accessor, .Lazy}) | u32(data + 1) << METHOD_DATA_SHIFT)
+	flags := transmute(Property_Flags)(transmute(u32)(usual + {.Accessor, .Lazy}) | u32(data + 1) << METHOD_DATA_SHIFT)
 	for &m in methods {
 		s := string_static(vm, m.name)
 		(s != nil) or_return

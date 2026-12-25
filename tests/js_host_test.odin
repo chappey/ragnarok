@@ -78,6 +78,42 @@ prints :: proc(t: ^testing.T, source, expected: string, loc := #caller_location)
 	testing.expectf(t, got == expected, "%s\n  gave %q\n  not  %q", source, got, expected, loc = loc)
 }
 
+@(private="file")
+nothing_much :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	return js.UNDEFINED, true
+}
+
+@(test)
+js_host_classes_cost_little :: proc(t: ^testing.T) {
+	@(static) classes: [80]js.Class
+	@(static) methods: [80][8]js.Method
+	@(static) rows: [80][5]js.Accessor_Row
+	@(static) names: [80 * 13][12]u8
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	js.vm_gc(&vm)
+	before := vm.used
+	for &class, i in classes {
+		for &m, j in methods[i] {
+			m = {fmt.bprintf(names[i * 13 + j][:], "method%d", i * 13 + j), nothing_much, 1}
+		}
+		for &row, j in rows[i] {
+			row = {fmt.bprintf(names[i * 13 + 8 + j][:], "row%d", i * 13 + j), nothing_much, nothing_much, 0}
+		}
+		class = {name = fmt.aprintf("Class%d", i, allocator = context.temp_allocator), parent = &classes[i - 1] if i % 8 != 0 else nil, methods = methods[i][:], accessors = rows[i][:]}
+		testing.expect(t, js.vm_define_class(&vm, &class))
+	}
+	js.vm_gc(&vm)
+	idle := int(vm.used - before) * js.GRANULE
+	for &class in classes {
+		_, _, ok := js.vm_class(&vm, &class)
+		testing.expect(t, ok)
+	}
+	js.vm_gc(&vm)
+	used := int(vm.used - before) * js.GRANULE
+	testing.expectf(t, idle < 16 << 10, "80 classes that nobody uses take %d bytes", idle)
+	testing.expectf(t, used < 200 << 10, "80 classes that are all used take %d bytes", used)
+}
+
 @(test)
 js_host_calls_that_throw :: proc(t: ^testing.T) {
 	prints(t, "log(tell(i => log('a', i), () => {\n throw 1 }, i => log('c', i), () => { nothing() }), fails(() => tell(5)))", "a 0;line 2;c 2;line 2;line 0;2 no error;")
