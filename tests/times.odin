@@ -47,6 +47,10 @@ summer_time :: proc(t: ^testing.T) {
 	}
 	_, found := time.city_find("Atlantis")
 	testing.expect(t, !found)
+	for city in time.CITIES {
+		_, has_zone := time.zone_find(city.zone)
+		testing.expectf(t, has_zone, "%s has the zone %s, which is none", city.name, city.zone)
+	}
 }
 
 // `odin run meta -- zones` checks every change of every zone, so this is about names and what a table cannot say.
