@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
+import "lib:settings"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -175,5 +176,5 @@ date_add :: proc "contextless" (p: ^ui.Phrase, modified: i64) {
 // As the clock of the user had it
 moment_text :: proc "contextless" (buffer: []u8, unix: i64, aligned := false) -> string {
 	wish := ipc.window_preferences()
-	return time.moment_text(buffer, time.date_with_offset(unix, int(wish.utc_offset_min)), bool(wish.hour_24), aligned = aligned)
+	return time.moment_text(buffer, settings.date_here(unix), bool(wish.hour_24), aligned = aligned)
 }

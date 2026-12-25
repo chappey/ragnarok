@@ -3,6 +3,7 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
+import "lib:settings"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -256,7 +257,7 @@ told_title :: proc "contextless" (t: ^Told) -> string {
 // One line for a row of the menu.
 told_line :: proc "contextless" (index: int, line: ^ui.Phrase) {
 	t := &g_told[index]
-	date := time.date_with_offset(t.unix, g_settings.utc_offset_min)
+	date := time.date_with_offset(t.unix, settings.offset_at(&g_settings, t.unix))
 	text: [time.TEXT_BYTES]u8
 	ui.phrase_add(line, time.clock_text(text[:], date, g_settings.hour_24, aligned = true), "  ")
 	if t.title_count > 0 {

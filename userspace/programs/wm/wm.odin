@@ -103,6 +103,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		wifi_look(now)
 		mixer_look(now)
 		brightness_look(now)
+		zone_look()
 		month_look()
 		leave_look(now)
 		lock_look(now)

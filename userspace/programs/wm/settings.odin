@@ -84,7 +84,24 @@ settings_look :: proc "contextless" (now: u64) {
 }
 #assert(ini.BYTES_MOST <= ipc.FILE_BYTES)
 
+// From here on it is the offset of now, also if it comes from a city. Before new settings are compared with the old ones.
+zone_fit :: proc "contextless" (s: ^settings.Settings) -> (new: bool) {
+	offset := settings.offset_at(s, ipc.now_unix())
+	new = offset != s.utc_offset_min
+	s.utc_offset_min = offset
+	return
+}
+
+// Summer time begins or ends.
+zone_look :: proc "contextless" () {
+	if zone_fit(&g_settings) {
+		arrange() // which tells the windows
+	}
+}
+
 settings_apply :: proc "contextless" (new: settings.Settings) {
+	new := new
+	zone_fit(&new)
 	old, first := g_settings, !g_settings_there
 	g_settings, g_settings_there = new, true
 	lock_tell()

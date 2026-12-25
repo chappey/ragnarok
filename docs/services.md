@@ -800,7 +800,8 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 | `input` | `repeat_delay_ms` | `100` to `2000` | `400` |
 | | `repeat_rate_ms` | Between two repeats, `10` to `500` | `33` |
 | | `mouse_sensitivity` | Percent, `10` to `500` | `100` |
-| `clock` | `utc_offset_min` | `-720` to `840` | `0` |
+| `clock` | `city` | A city of `lib:time`, such as `Berlin`: its clock is that of the user, with summer time | None |
+| | `utc_offset_min` | Without a city: `-720` to `840` | `0` |
 | | `hour_24` | `true`, `false` | `false` |
 | | `clock_seconds` | `true` or `false`: also the seconds in the bar | `false` |
 | `capture` | `fps` | Pictures a second at most, `1` to `60` | `20` |
@@ -818,21 +819,22 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 - **39.2 One reader:** Only `wm` reads the file, except for `capture`, which only `record` reads (54.7), `browse`, which only that program does, `open`, which whoever opens files does (23.21), and `guide`, which the raven watches (75.4): when it starts, and when a program raises `saves` in its `Window` (`ipc.settings_saved`), at most four times a second. Any program may do that, as it leads to nothing but the same file being read again.
 - **39.3 No waiting:** `wm` sends its requests with `fs_begin` and looks at the response when it wakes for it, so a slow disk never stops the desktop.
-- **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
+- **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, city, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
 - **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
-- **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC, and so do names of files with a time in them, what tools print, and dates inside of a file in `inspect`. Lists show `2026-12-25 14:05` or `2026-12-25 2:05 PM`, titles `Friday, 25 December`. There is no daylight saving time.
+- **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC, and so do names of files with a time in them, what tools print, and dates inside of a file in `inspect`. Lists show `2026-12-25 14:05` or `2026-12-25 2:05 PM`, titles `Friday, 25 December`. With a `city` the offset follows it: `wm` works out the one of now from the table in `lib:time`, looks again whenever it wakes, and tells the windows when summer time begins or ends. `settings.date_here` gives the date of another time with the offset that the city had then, so a file from July keeps its hour in December. What `calendar` keeps are days and hours as the user sees them, with no offset, so they do not move. *(Trade-off: the table knows 57 cities and only the rules of today; pages in `browse` and the tables of `sheet` use the offset of now for all times.)*
 
 ## 40 Settings App: `userspace/programs/settings`
 
-- **40.1 Sections:** Appearance, Bar & Desktop, Audio, Input, Files, Capture, Browse, Guide, and Network, and About at the left, what is in the chosen one at the right, with a small picture of what it leads to: the desktop, what a held key types, how far the pointer goes, or a picture in the quality of a recording. A change is saved and seen at once; a slider saves when it is let go. `record` and `browse` take theirs when they are opened next, and the window says so. There is nothing to confirm but restarting, powering off (5.29), and a new key.
+- **40.1 Sections:** Appearance, Bar & Desktop, Time, Audio, Input, Files, Capture, Browse, Guide, and Network, and About at the left, what is in the chosen one at the right, with a small picture of what it leads to: the desktop, what a held key types, how far the pointer goes, or a picture in the quality of a recording. A change is saved and seen at once; a slider saves when it is let go. `record` and `browse` take theirs when they are opened next, and the window says so. There is nothing to confirm but restarting, powering off (5.29), and a new key.
 - **40.2 Keys:** `j`/`k`, `Tab` or `Shift+Tab` go through the sections. Enter or `l` goes into one: there `j`/`k` move from row to row, `h`/`l` change the value, Enter presses a button, and Escape goes back. Page Up and Page Down scroll About. `q` quits.
 - **40.3 Saving:** What is in the file is read first and gets only what was changed here, so what another program has written meanwhile stays, and the window follows the file. A `record` that is open writes all of `[capture]` as it knows it. The whole file is written anew (38.7), so there is never half of one. Only lines whose value is another one change: comments, the order, and unknown keys that somebody has typed into it stay. If saving fails, all shows what is still in the file.
 - **40.4 Volume:** That of all sound, which is not in the file: it belongs to `audio`, and the bar sets the same one.
-- **40.5 What it shows:** Its own `Start` has the status of sound; the frame counters and all about the machine come from the telemetry (5.14). It asks the network service every 5 s while the section Bar & Desktop or About is open, and every 2 s in Network. That connection only takes `Status`: `net` refuses every other request on it.
+- **40.5 What it shows:** Its own `Start` has the status of sound; the frame counters and all about the machine come from the telemetry (5.14). It asks the network service every 5 s while the section Time or About is open, and every 2 s in Network. That connection only takes `Status`: `net` refuses every other request on it.
 - **40.6 Started by `wm` only:** Nobody else can give it the file, so it ends with a word about that when it is started from a prompt.
-- **40.7 Left out:** Changing the size of the screen, choosing one of several sound cards, names of zones, and daylight saving time.
+- **40.7 Left out:** Changing the size of the screen, choosing one of several sound cards, and cities that `lib:time` does not have.
 - **40.8 Remote control:** The section Network turns 24.12 on and off at once. On makes a new key of 32 random bytes and shows it as 64 digits, and `meta -- pair` on the other computer asks for them (71.6). A key from there can be typed or pasted instead. A new key and Off end the connection that is open, and Off deletes the key. The section also has the addresses, as that is what the other computer needs next, and asks for them every 2 s. `init` does all of it (`Init_Op.Remote`) and has the file; `settings` only gets the key. `> setup` in the launcher opens the section, and the wireless networks beside it if there is a card that is not connected. *(Trade-off: a short code would be easier to type, but whoever records one connection could try all of them.)*
 - **40.9 Files:** Lists the endings for which the user has chosen an app (23.21), and Enter or the button forgets the picked one.
+- **40.10 Time:** The list has all cities with their offsets of today, and before them "None" for an offset that never changes. Who pulls the slider wants such a one, so that gives the city up.
 
 ## 41 Calendar: `userspace/programs/calendar`
 
@@ -906,7 +908,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **44.7 Digits:** The outlines of the system font at up to 256 pixels for one em, past the 48 of `font.Renderer`, kept for two sizes at a time.
 - **44.8 Waking:** Both go by `ipc.now_us()` and need no ticks, so they go on behind another tab. The program wakes once a second for the clocks or a timer on show, 30 times a second for a stopwatch that runs on show, and otherwise only for the end of the timer.
 - **44.9 Other keys:** `Tab` goes to the next tab, `w`, `s`, and `t` to a certain one, and `q` or Escape quits.
-- **44.10 Left out:** Zones of the past, daylight saving time for the user's own offset, alarms at a time of day, and keeping anything after the window is closed: timers and chosen cities go with it.
+- **44.10 Left out:** Zones of the past, alarms at a time of day, and keeping anything after the window is closed: timers and chosen cities go with it.
 
 ## 45 Disk Usage: `userspace/programs/storage`
 

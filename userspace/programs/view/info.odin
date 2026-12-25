@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:settings"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -191,7 +192,7 @@ info_make :: proc "contextless" () -> (r: draw.Rect) {
 		p = {}
 		wish := ipc.window_preferences()
 		text: [time.TEXT_BYTES]u8
-		ui.phrase_add(&p, time.moment_text(text[:], time.date_with_offset(g_file.modified, int(wish.utc_offset_min)), bool(wish.hour_24)))
+		ui.phrase_add(&p, time.moment_text(text[:], settings.date_here(g_file.modified), bool(wish.hour_24)))
 		line(&area, "Changed", &p)
 	}
 	for end, i in ([2]u32{shown[0][0] + shown[1][0] + shown[2][0], shown[0][255] + shown[1][255] + shown[2][255]}) {

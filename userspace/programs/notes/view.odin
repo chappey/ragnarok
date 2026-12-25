@@ -6,6 +6,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:paper"
 import "lib:pattern"
+import "lib:settings"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -258,13 +259,12 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 		return .None
 	}
 	rows, click := ui.list(c, area, &g_list)
-	offset := int(ipc.window_preferences().utc_offset_min)
 	for place, index in ui.list_row(&rows) {
 		note := &g_notes[g_shown[index]]
 		row := place
 		if note.modified != 0 && row.w >= ui.columns(c, NAME_LEAST + DATE_COLUMNS) {
 			text: [time.TEXT_BYTES]u8
-			date := time.date_text(text[:], time.date_with_offset(note.modified, offset))
+			date := time.date_text(text[:], settings.date_here(note.modified))
 			ui.label(c, draw.split_right(&row, ui.columns(c, DATE_COLUMNS)), date, theme.MUTED_HI, .Right)
 		}
 		name := note.name

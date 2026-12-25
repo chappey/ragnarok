@@ -78,7 +78,8 @@ Preferences :: struct {
 	theme:           u32, // a theme.Name
 	repeat_first_ms: u32, // until a key that is held repeats, and between two of them. 0: as usual
 	repeat_next_ms:  u32,
-	utc_offset_min:  i32, // for times that are shown to the user
+	utc_offset_min:  i32, // of the user now
+	city:            u32, // whose clock that is, and 1 more than its place in time.CITIES. 0: none, the offset is always the same
 	hour_24:         b32,
 }
 

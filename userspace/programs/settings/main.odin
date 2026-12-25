@@ -17,11 +17,13 @@ import "lib:app"
 import "lib:ipc"
 import "lib:keys"
 import "lib:settings"
+import "lib:time"
 import "lib:ui"
 
 Section :: enum {
 	Appearance,
 	Desktop,
+	Time,
 	Audio,
 	Input,
 	Files,
@@ -47,6 +49,7 @@ Row :: enum {
 	Repeat_Next,
 	Mouse,
 	Typing,
+	City,
 	Offset,
 	Hours,
 	Seconds,
@@ -73,6 +76,7 @@ Row :: enum {
 section_names := [Section]string {
 	.Appearance = "Appearance",
 	.Desktop    = "Bar & Desktop",
+	.Time       = "Time",
 	.Audio      = "Audio",
 	.Input      = "Input",
 	.Files      = "Files",
@@ -87,6 +91,7 @@ SECOND :: u64(1_000_000)
 
 g_settings: settings.Settings
 g_sections := ui.List{count = len(Section)}
+g_cities := ui.List{count = len(time.CITIES) + 1} // the first is none
 g_row: Row // that the keys change. None: they go through the sections
 g_typed: ui.Field // to try the keys
 g_asks: Row // Restart, Power_Off or Key_New, while the user is asked if they mean it
@@ -152,7 +157,8 @@ section :: proc "contextless" () -> Section {
 
 rows_of :: proc "contextless" (s: Section) -> []Row {
 	@(static, rodata) appearance := [?]Row{.Theme, .Font, .Wallpaper}
-	@(static, rodata) desktop := [?]Row{.Place, .Floating, .Offset, .Hours, .Seconds}
+	@(static, rodata) desktop := [?]Row{.Place, .Floating}
+	@(static, rodata) times := [?]Row{.City, .Offset, .Hours, .Seconds}
 	@(static, rodata) audio := [?]Row{.Volume, .Mute, .Chime}
 	@(static, rodata) input := [?]Row{.Repeat_First, .Repeat_Next, .Mouse, .Typing}
 	@(static, rodata) files := [?]Row{.Opens}
@@ -164,6 +170,7 @@ rows_of :: proc "contextless" (s: Section) -> []Row {
 	switch s {
 	case .Appearance: return appearance[:]
 	case .Desktop:    return desktop[:]
+	case .Time:       return times[:]
 	case .Audio:      return audio[:] if app.g_sound != nil else nil
 	case .Input:      return input[:]
 	case .Files:      return files[:] if g_settings.opens.count > 0 else nil
@@ -196,6 +203,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case .Appearance:
 			ui.list_key(&g_pictures, key)
 			picture_choose(g_pictures.picked)
+		case .Time:
+			ui.list_key(&g_cities, key)
+			city_choose(g_cities.picked)
 		}
 	case keys.TAB: // which is the same key with Shift
 		back := app.shift_held()
@@ -249,6 +259,20 @@ row_move :: proc "contextless" (by: int) {
 	}
 }
 
+// Whose clock it is from now on. 0: the offset stays as it is.
+city_choose :: proc "contextless" (index: int) {
+	offset := offset_now()
+	g_settings.city = clamp(index, 0, len(time.CITIES))
+	if g_settings.city == 0 {
+		g_settings.utc_offset_min = offset
+	}
+	file_save()
+}
+
+offset_now :: proc "contextless" () -> int {
+	return settings.offset_at(&g_settings, ipc.now_unix())
+}
+
 // One step up or down.
 row_change :: proc "contextless" (row: Row, by: int) {
 	s := &g_settings
@@ -259,7 +283,10 @@ row_change :: proc "contextless" (row: Row, by: int) {
 	case .Repeat_First: s.repeat_first_ms = step(s.repeat_first_ms, by * REPEAT_FIRST_STEP, settings.REPEAT_FIRST)
 	case .Repeat_Next:  s.repeat_next_ms = step(s.repeat_next_ms, by * REPEAT_NEXT_STEP, settings.REPEAT_NEXT)
 	case .Mouse:        s.mouse_percent = step(s.mouse_percent, by * MOUSE_STEP, settings.MOUSE_PERCENT)
-	case .Offset:       s.utc_offset_min = step(s.utc_offset_min, by * OFFSET_STEP, settings.UTC_OFFSET)
+	case .City:         city_choose(g_cities.picked + by)
+	case .Offset:
+		s.utc_offset_min = step(offset_now(), by * OFFSET_STEP, settings.UTC_OFFSET)
+		s.city = 0
 	case .Hours:        s.hour_24 = !s.hour_24
 	case .Seconds:      s.seconds = !s.seconds
 	case .Place:        s.bar_bottom = !s.bar_bottom

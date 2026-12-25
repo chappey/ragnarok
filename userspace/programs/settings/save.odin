@@ -64,6 +64,7 @@ file_save :: proc "contextless" () {
 		put(&s.repeat_first_ms, n.repeat_first_ms, w.repeat_first_ms)
 		put(&s.repeat_next_ms, n.repeat_next_ms, w.repeat_next_ms)
 		put(&s.mouse_percent, n.mouse_percent, w.mouse_percent)
+		put(&s.city, n.city, w.city)
 		put(&s.utc_offset_min, n.utc_offset_min, w.utc_offset_min)
 		put(&s.hour_24, n.hour_24, w.hour_24)
 		put(&s.seconds, n.seconds, w.seconds)
@@ -81,11 +82,11 @@ file_save :: proc "contextless" () {
 	if error != .None {
 		g_message = ipc.fs_error_text(error)
 		g_settings = g_saved // so that nothing is shown that is not so
-		picture_find()
+		lists_find()
 		return
 	}
 	g_settings, g_saved = there, there
-	picture_find()
+	lists_find()
 	ipc.settings_saved()
 }
 g_opens: ui.List // apps that the user has chosen in `files`
@@ -120,12 +121,13 @@ file_look :: proc "contextless" () -> bool {
 		return false
 	}
 	g_settings, g_saved = there, there
-	picture_find()
+	lists_find()
 	return true
 }
 
-// Has the list on the picture that is chosen.
-picture_find :: proc "contextless" () {
+// Has the lists on the city and the picture that are chosen.
+lists_find :: proc "contextless" () {
+	g_cities.picked = g_settings.city
 	g_pictures.picked = 0
 	for i in 1 ..< g_pictures.count {
 		if fmt.equal_fold(picture_path(i), settings.wallpaper_text(&g_settings)) {
@@ -155,7 +157,7 @@ pictures_find :: proc "contextless" () {
 			g_pictures.count += 1
 		}
 	}
-	picture_find()
+	lists_find()
 }
 
 picture_path :: proc "contextless" (index: int) -> string {

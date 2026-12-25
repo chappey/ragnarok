@@ -11,6 +11,7 @@ import "lib:ipc"
 import "lib:keep"
 import "lib:keys"
 import "lib:theme"
+import "lib:time"
 
 Settings :: struct {
 	theme:           theme.Name,
@@ -22,7 +23,8 @@ Settings :: struct {
 	repeat_first_ms: int,
 	repeat_next_ms:  int,
 	mouse_percent:   int, // how far the pointer goes
-	utc_offset_min:  int,
+	city:            int, // whose clock is that of the user: 1 more than its place in time.CITIES. 0: none
+	utc_offset_min:  int, // without one
 	hour_24:         bool,
 	seconds:         bool, // in the clock of the bar
 	capture:         Capture,
@@ -188,6 +190,10 @@ read :: proc "contextless" (text: string) -> Settings {
 			}
 		case "clock":
 			switch key {
+			case "city":
+				if at, ok := time.city_find(value); ok {
+					s.city = at + 1
+				}
 			case "utc_offset_min": number_read(&s.utc_offset_min, value, UTC_OFFSET)
 			case "hour_24":        s.hour_24 = ini.parse_bool(value) or_else s.hour_24
 			case "clock_seconds":  s.seconds = ini.parse_bool(value) or_else s.seconds
@@ -238,6 +244,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "input", "repeat_delay_ms", fmt.bprintf(buffer[:], "%i", s.repeat_first_ms)) or_return
 	ini.put(&w, "input", "repeat_rate_ms", fmt.bprintf(buffer[:], "%i", s.repeat_next_ms)) or_return
 	ini.put(&w, "input", "mouse_sensitivity", fmt.bprintf(buffer[:], "%i", s.mouse_percent)) or_return
+	ini.put(&w, "clock", "city", city_text(s)) or_return
 	ini.put(&w, "clock", "utc_offset_min", fmt.bprintf(buffer[:], "%i", s.utc_offset_min)) or_return
 	ini.put(&w, "clock", "hour_24", "true" if s.hour_24 else "false") or_return
 	ini.put(&w, "clock", "clock_seconds", "true" if s.seconds else "false") or_return
@@ -383,12 +390,32 @@ scale_text :: proc "contextless" (buffer: []u8, percent: int) -> string {
 	return fmt.bprintf(buffer, "%i.%i", percent / 100, tenths) if rest == 0 else fmt.bprintf(buffer, "%i.%i%i", percent / 100, tenths, rest)
 }
 
+// The city of the user, or ""
+city_text :: proc "contextless" (s: ^Settings) -> string {
+	return time.CITIES[s.city - 1].name if s.city > 0 else ""
+}
+
+// How many minutes the clock of the user shows more than UTC at some time.
+offset_at :: proc "contextless" (s: ^Settings, unix: i64) -> int {
+	return time.city_offset(time.CITIES[s.city - 1], unix) if s.city > 0 else s.utc_offset_min
+}
+
+// The date and time of the user at any time, for a program with a window. Summer time is as it was then, not as it is now.
+date_here :: proc "contextless" (unix: i64) -> [6]u32 {
+	p := ipc.window_preferences()
+	if p.city > 0 && p.city <= len(time.CITIES) {
+		return time.date_with_offset(unix, time.city_offset(time.CITIES[p.city - 1], unix))
+	}
+	return time.date_with_offset(unix, int(p.utc_offset_min))
+}
+
 // What a program needs to know of them.
 preferences :: proc "contextless" (s: ^Settings) -> ipc.Preferences {
 	return {
 		theme           = u32(s.theme),
 		repeat_first_ms = u32(s.repeat_first_ms),
 		repeat_next_ms  = u32(s.repeat_next_ms),
+		city            = u32(s.city),
 		utc_offset_min  = i32(s.utc_offset_min),
 		hour_24         = b32(s.hour_24),
 	}

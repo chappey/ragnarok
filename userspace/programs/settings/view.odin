@@ -68,6 +68,7 @@ view_draw :: proc "contextless" () {
 	switch section() {
 	case .Appearance: appearance_draw(c, &area)
 	case .Desktop:    desktop_draw(c, &area)
+	case .Time:       time_section_draw(c, &area)
 	case .Audio:      audio_draw(c, &area)
 	case .Input:      input_draw(c, &area)
 	case .Files:      files_draw(c, &area)
@@ -197,22 +198,49 @@ desktop_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		}
 	}
 	flag_draw(c, area, .Floating, "Small apps float", &s.small_float)
-	offset: ui.Phrase
+	desk_draw(c, area^)
+}
+
+time_section_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
+	s := &g_settings
+	row_draw(c, area, .City, "City", alone = true)
+	low := (6 if is_narrow(c, area.w) else 3) * row_height(c) + 4 * ui.line_height(c) + theme.GAP_OUT // for what is below the list
+	r := draw.split_top(area, max(area.h - low, min(3 * ui.line_height(c), area.h)))
+	draw.split_top(area, theme.GAP_OUT)
+	rows, click := ui.list(c, r, &g_cities)
+	now := ipc.now_unix()
 	zone: [time.TEXT_BYTES]u8
-	ui.phrase_add(&offset, "UTC", time.offset_text(zone[:], s.utc_offset_min))
-	slider_draw(c, area, .Offset, "Zone", &s.utc_offset_min, settings.UTC_OFFSET, OFFSET_STEP, &offset)
+	for place, i in ui.list_row(&rows) {
+		row := place
+		color := theme.FG_HI if i == g_cities.picked else theme.FG
+		if i == 0 {
+			ui.label(c, row, "None: always the same offset", color)
+			continue
+		}
+		city := time.CITIES[i - 1]
+		ui.label(c, draw.split_right(&row, ui.columns(c, 8)), time.offset_text(zone[:], time.city_offset(city, now)), theme.MUTED_HI, .Right)
+		ui.label(c, row, city.name, color)
+	}
+	if click != .None {
+		city_choose(g_cities.picked)
+	}
+	before := offset_now()
+	offset, about := before, ui.Phrase{}
+	ui.phrase_add(&about, "UTC", time.offset_text(zone[:], offset))
+	slider_draw(c, area, .Offset, "Offset", &offset, settings.UTC_OFFSET, OFFSET_STEP, &about)
+	if offset != before { // whoever pulls it wants no city
+		s.utc_offset_min, s.city = offset, 0
+		if !c.down {
+			file_save()
+		}
+	}
 	flag_draw(c, area, .Hours, "24 hours", &s.hour_24)
 	flag_draw(c, area, .Seconds, "Seconds in the bar", &s.seconds)
-	desk: draw.Rect // it goes first where there is not room for all
-	if area.h >= 5 * ui.line_height(c) + DESK_LEAST.y {
-		desk = draw.split_bottom(area, area.h - 5 * ui.line_height(c))
-	}
-	now: ui.Phrase
-	time_add(&now, s.utc_offset_min, s.hour_24)
-	fact_draw(c, area, "Here", ui.phrase_text(&now))
-	now = {}
-	time_add(&now, 0, true)
-	fact_draw(c, area, "UTC", ui.phrase_text(&now))
+	here, utc: ui.Phrase
+	time_add(&here, offset_now(), s.hour_24)
+	fact_draw(c, area, "Here", ui.phrase_text(&here))
+	time_add(&utc, 0, true)
+	fact_draw(c, area, "UTC", ui.phrase_text(&utc))
 	at, shown := 0, false
 	for title, text in net_line(&at) { // what follows without a title belongs to the clock as well
 		shown = title == "clock" || (shown && title == "")
@@ -223,7 +251,6 @@ desktop_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if g_net.count == 0 {
 		fact_draw(c, area, "Set", "by the clock of the machine" if app.g_net == nil else "..")
 	}
-	desk_draw(c, desk)
 }
 
 capture_rows_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
@@ -431,7 +458,7 @@ fact_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name, text: s
 clock_add :: proc "contextless" (p: ^ui.Phrase) { // as the bar has it
 	s := &g_settings
 	text: [time.TEXT_BYTES]u8
-	ui.phrase_add(p, time.clock_text(text[:], time.date_with_offset(ipc.now_unix(), s.utc_offset_min), s.hour_24, s.seconds))
+	ui.phrase_add(p, time.clock_text(text[:], time.date_with_offset(ipc.now_unix(), offset_now()), s.hour_24, s.seconds))
 }
 
 time_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int, hour_24: bool) {
