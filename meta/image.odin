@@ -41,7 +41,7 @@ write_image :: proc(path: string, root: []Node) {
 	system: Partition = {type = GUID_ESP, label = LABEL, guid = guid_fixed(1)}
 	write_gpt(img, {&system}, guid_fixed(2))
 	fat_volume_make(system, root)
-	write_file(path, img)
+	image_write(path, img)
 }
 
 fat_volume_make :: proc(p: Partition, root: []Node) {

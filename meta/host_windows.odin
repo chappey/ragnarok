@@ -119,6 +119,16 @@ ConvertTo-Json -InputObject $disks -Depth 4 -Compress`
 	return disks
 }
 
+// Has a file, which is empty yet, take no room for what nobody writes. Neither has to work.
+host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
+	FSCTL_SET_SPARSE :: 0x900C4
+	count: u32
+	windows.DeviceIoControl(windows.HANDLE(os.fd(file)), FSCTL_SET_SPARSE, nil, 0, nil, 0, &count, nil)
+	if passing {
+		windows.SetFileAttributesW(windows.utf8_to_wstring(path), windows.FILE_ATTRIBUTE_TEMPORARY)
+	}
+}
+
 // Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.
 host_is_written :: proc(path: string) -> bool {
 	file := windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, nil)

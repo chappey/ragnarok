@@ -1,6 +1,7 @@
 package meta
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -268,6 +269,27 @@ concat :: proc(parts: ..[]string) -> []string {
 	return all[:]
 }
 
+// An image of a disk. What is zero is not written, as that is most of it: 100 of 128 MiB, for each machine that starts.
+// `passing`: it is gone soon, so the system need not hurry to bring it to the disk.
+image_write :: proc(path: string, image: []u8, passing := false) {
+	CHUNK :: 64 << 10 // our choice, and what NTFS gives at once
+	file, err := os.open(path, {.Write, .Create, .Trunc})
+	if err == nil {
+		host_file_thin(file, path, passing)
+		err = os.truncate(file, i64(len(image)))
+	}
+	for at := 0; at < len(image) && err == nil; at += CHUNK {
+		chunk := image[at:min(at + CHUNK, len(image))]
+		if !mem.check_zero(chunk) {
+			_, err = os.write_at(file, chunk, i64(at))
+		}
+	}
+	os.close(file)
+	if err != nil {
+		fail("cannot write %s: %v", path, err)
+	}
+}
+
 read_file :: proc(path: string) -> []u8 {
 	data, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
@@ -383,9 +405,7 @@ prepare_vm :: proc(o: Options) -> []string {
 	}
 	// Its own copy, so that the next build can replace the image while this machine runs.
 	system := fmt.tprintf("%s/ragnarok.img", vm_folder())
-	if err := os.copy_file(system, SYSTEM_IMAGE); err != nil {
-		fail("cannot copy %s: %v", SYSTEM_IMAGE, err)
-	}
+	image_write(system, read_file(SYSTEM_IMAGE), passing = true)
 	rpc: []string
 	if o.rpc != 0 {
 		rpc = concat({

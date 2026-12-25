@@ -97,7 +97,11 @@ files_image_make :: proc(path: string) {
 	exfat_volume_make(files, samples_tree())
 	// Whole or not at all, as others may be waiting to start from it.
 	new := fmt.tprintf("%s.%d", path, os.get_pid())
-	write_file(new, img)
+	if path == EMPTY_IMAGE {
+		image_write(new, img)
+	} else { // all of its room is taken now, and not when the computer of the user has none left
+		write_file(new, img)
+	}
 	if err := os.rename(new, path); err != nil {
 		os.remove(new)
 		if !os.exists(path) {

@@ -36,6 +36,9 @@ host_is_written :: proc(path: string) -> bool {
 	return linux.fcntl_getlk(file, linux.F_GETLK, &lock) == .NONE && lock.type != .UNLCK
 }
 
+// A file takes no room for what nobody writes as it is.
+host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {}
+
 HOST_USB_WRITE :: `  sudo dd if=build/usb.img of=/dev/<device> bs=4M conv=fsync status=progress
   <device> is the whole disk, such as sdb and not sdb1, and none of its partitions may be mounted: umount them first`
 

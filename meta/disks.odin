@@ -243,7 +243,7 @@ disk_make :: proc(d: Disk_Options, path: string, nodes: []Node) {
 			exfat_volume_make(parts[i], files, d.free if kind == .Ours else -1)
 		}
 	}
-	write_file(path, img)
+	image_write(path, img, passing = true)
 }
 
 FAT_LEAST :: 36 << 20 // room for the 65,525 clusters that it needs, of one sector each
@@ -295,7 +295,8 @@ machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 // https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#block-devices
 disk_nodes :: proc(d: Disk_Options, path: string) -> []string {
 	nodes: [dynamic]string
-	append(&nodes, fmt.tprintf(`{{"driver":"raw","node-name":"%s-file","file":{{"driver":"file","filename":%s}}}}`, d.name, json_text(path)))
+	thrown_away := strings.has_prefix(path, vm_folder()) // so nobody has to wait until the disk of this computer has it
+	append(&nodes, fmt.tprintf(`{{"driver":"raw","node-name":"%s-file","cache":{{"no-flush":%v}},"file":{{"driver":"file","filename":%s}}}}`, d.name, thrown_away, json_text(path)))
 	if d.rate != 0 {
 		append(&nodes, fmt.tprintf(`{{"driver":"throttle","node-name":"%s-slow","throttle-group":"%s-rate","file":"%s-file"}}`, d.name, d.name, d.name))
 	}
