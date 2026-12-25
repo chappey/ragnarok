@@ -311,6 +311,14 @@ save :: proc "contextless" () {
 			return
 		}
 	}
+	if is_csv_name(name) {
+		if size := sheet.csv_size(&g_sheet); size > FILE_MOST {
+			megabytes: ui.Phrase
+			ui.phrase_number(&megabytes, u64(size >> 20))
+			note_set(true, "Not saved: a CSV with all places up to the last cell would have ", ui.phrase_text(&megabytes), " MiB, and 32 is the most")
+			return
+		}
+	}
 	if save_to(g_files, name, g_single, is_new = !g_kept) {
 		g_kept = true
 	}

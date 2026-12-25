@@ -178,33 +178,29 @@ find_next :: proc "contextless" (s: ^Sheet, text: string, from: calc.Cell, back:
 	if text == "" || s.filled == 0 {
 		return
 	}
-	columns, rows := i32(s.column_end), i32(s.row_end)
-	at = from
-	if at.column >= columns {
-		at.column = columns - 1 if !back else columns
-	}
-	if at.row >= rows {
-		at = {columns - 1, rows - 1} if !back else {columns, rows - 1}
-	}
-	for _ in 0 ..= int(columns) * int(rows) {
-		if back {
-			if at.column -= 1; at.column < 0 {
-				at = {columns - 1, at.row - 1 if at.row > 0 else rows - 1}
-			}
-		} else if at.column += 1; at.column >= columns {
-			at = {0, at.row + 1 if at.row + 1 < rows else 0}
+	sorted := cells_sorted(s, by_column = false)
+	next := 0 // how many are before the first one to look at
+	for index in sorted {
+		c := &s.cells.items[index]
+		if c.row > from.row || c.row == from.row && (c.column > from.column || back && c.column == from.column) {
+			break
 		}
-		if s.rows.items[at.row] == 0 { // to the end of it
-			at.column = 0 if back else columns - 1
-			continue
+		next += 1
+	}
+	for i in 0 ..< len(sorted) {
+		place := next - 1 - i if back else next + i
+		if place < 0 {
+			place += len(sorted)
+		} else if place >= len(sorted) {
+			place -= len(sorted)
 		}
-		c := cell_find(s, at)
-		if c == nil || c.source.count == 0 {
+		c := &s.cells.items[sorted[place]]
+		if c.source.count == 0 {
 			continue
 		}
 		buffer: [SHOW_BYTES]u8
 		if fmt.find_fold(text_of(s, c.source), text) >= 0 || fmt.find_fold(cell_show(s, c, WIDTH_MOST, true, &buffer), text) >= 0 {
-			return at, true
+			return c.at, true
 		}
 	}
 	return

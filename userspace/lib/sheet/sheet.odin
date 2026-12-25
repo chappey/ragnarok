@@ -100,6 +100,7 @@ Sheet :: struct {
 	using history:  History,
 	refusal:        Refusal, // why the last change was not made
 	scratch:        Block, // for what moves within the sheet
+	sorting:        [2]Room(u32), // cells in the order of a file
 	made:           [CELL_TEXT_MOST + 1]u8, // texts of formulas, and formulas that are rewritten
 }
 
@@ -538,6 +539,42 @@ cell_next :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk)
 		walk.at = {range.first.column, walk.row + 1}
 	}
 	return nil, false
+}
+
+// The places in the store of all cells, row by row or column by column. Going through all places between the first and the
+// last cell instead can be a hundred million of them for two cells. Valid until something changes, or the next call.
+@(private)
+cells_sorted :: proc "contextless" (s: ^Sheet, by_column: bool) -> []u32 {
+	from, to := &s.sorting[0], &s.sorting[1]
+	from.count = 0
+	for i in 0 ..< s.cells.count {
+		if s.cells.items[i].row >= 0 {
+			room_add(from, u32(i))
+		}
+	}
+	count := from.count
+	// By the lowest digits first, in an order that keeps those of the ones before. A column and a row have 28 bits
+	for digit in 0 ..< 3 {
+		BITS :: 10
+		counts: [1 << BITS + 1]u32
+		place :: proc "contextless" (c: ^Record, by_column: bool, digit: int) -> int {
+			key := u32(c.column) << 18 | u32(c.row) if by_column else u32(c.row) << 10 | u32(c.column)
+			return int(key >> uint(digit * BITS)) & (1 << BITS - 1)
+		}
+		for index in from.items[:count] {
+			counts[place(&s.cells.items[index], by_column, digit) + 1] += 1
+		}
+		for i in 1 ..< len(counts) {
+			counts[i] += counts[i - 1]
+		}
+		for index in from.items[:count] {
+			at := &counts[place(&s.cells.items[index], by_column, digit)]
+			to.items[at^] = index
+			at^ += 1
+		}
+		from, to = to, from
+	}
+	return from.items[:count]
 }
 
 // All that is filled, from the first cell on

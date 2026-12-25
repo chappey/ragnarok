@@ -86,7 +86,12 @@ graph_stale :: proc "contextless" (s: ^Sheet) {
 graph_room :: proc "contextless" (s: ^Sheet) -> bool {
 	g := &s.graph
 	g.order.count, g.ready.count = 0, 0
-	return room_make(s, &g.order, len(s.cells.items), CELLS_MOST) && room_make(s, &g.ready, len(s.cells.items), CELLS_MOST)
+	for list in ([4]^Room(u32){&g.order, &g.ready, &s.sorting[0], &s.sorting[1]}) {
+		if count := len(s.cells.items); len(list.items) < count {
+			room_make(s, list, count - list.count, CELLS_MOST) or_return
+		}
+	}
+	return true
 }
 
 @(private)

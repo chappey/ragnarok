@@ -21,6 +21,7 @@ Read_Error :: enum u8 {
 	No_Room, // `refusal` says of what
 	Not_Sheet, // it does not begin as file.odin wants it
 	Bad_Line, // nobody knows what it means
+	Formats, // they go over the same cells again and again
 }
 
 // How a file was written, and how it is written again
@@ -262,14 +263,78 @@ csv_loss :: proc "contextless" (s: ^Sheet) -> (loss: Loss) {
 	return
 }
 
-// All rows up to the last one that is not blank, each with the same number of cells
+// All rows up to the last one that is not blank, each with the same number of cells. Results that are still to come would
+// be missing, so whoever asks waits for them.
 csv_write :: proc "contextless" (s: ^Sheet, how: Csv, o: ^Output) -> bool {
-	separator := [1]u8{how.separator if how.separator != 0 else ','}
-	for row in 0 ..< s.row_end {
-		range_write(s, {{0, i32(row)}, {i32(s.column_end) - 1, i32(row)}}, separator[0], quotes = true, o = o)
+	separator := how.separator if how.separator != 0 else ','
+	between: [64]u8
+	for &c in between {
+		c = separator
+	}
+	at := calc.Cell{}
+	go_to :: proc "contextless" (s: ^Sheet, o: ^Output, at: ^calc.Cell, column, row: int, between: string, crlf: bool) {
+		for {
+			end := column if int(at.row) == row else s.column_end - 1
+			for left := end - int(at.column); left > 0; left -= len(between) {
+				output_put(o, between[:min(left, len(between))])
+			}
+			at.column = i32(end)
+			if int(at.row) == row || o.failed {
+				return
+			}
+			if s.column_end == 1 && s.rows.items[at.row] == 0 {
+				output_put(o, "\"\"") // or it would be no cell
+			}
+			output_put(o, "\r\n" if crlf else "\n")
+			at^ = {0, at.row + 1}
+		}
+	}
+	for index in cells_sorted(s, by_column = false) {
+		c := &s.cells.items[index]
+		if c.source.count == 0 {
+			continue
+		}
+		go_to(s, o, &at, int(c.column), int(c.row), string(between[:]), how.crlf)
+		buffer: [SHOW_BYTES]u8
+		text := cell_plain(s, c, &buffer)
+		cell_put_out(o, text, separator, text == "" && s.column_end == 1)
+	}
+	if s.row_end > 0 {
+		go_to(s, o, &at, s.column_end - 1, s.row_end - 1, string(between[:]), how.crlf)
 		output_put(o, "\r\n" if how.crlf else "\n")
 	}
 	return output_flush(o)
+}
+
+// The least that a CSV of this takes. Two cells far apart can have a hundred megabytes of separators between them.
+csv_size :: proc "contextless" (s: ^Sheet) -> (bytes: int) {
+	bytes = s.row_end * s.column_end
+	for &c in s.cells.items[:s.cells.count] {
+		bytes += int(c.result.count if c.is_formula else c.source.count) if c.row >= 0 else 0
+	}
+	return
+}
+
+@(private="file")
+cell_put_out :: proc "contextless" (o: ^Output, text: string, separator: u8, needs_quotes: bool) {
+	needs_quotes := needs_quotes
+	for i in 0 ..< len(text) {
+		needs_quotes |= text[i] == '"' || text[i] == separator || text[i] == '\n' || text[i] == '\r'
+	}
+	if !needs_quotes {
+		output_put(o, text)
+		return
+	}
+	output_put(o, "\"")
+	first := 0
+	for i in 0 ..< len(text) {
+		if text[i] == '"' {
+			output_put(o, text[first:i + 1])
+			first = i // so that it comes twice
+		}
+	}
+	output_put(o, text[first:])
+	output_put(o, "\"")
 }
 
 // The cells of a range between separators, and rows between line breaks, without one at the end.
@@ -278,6 +343,9 @@ range_write :: proc "contextless" (s: ^Sheet, range: calc.Range, separator: u8, 
 	last_row := min(range.last.row, max(i32(s.row_end) - 1, range.first.row))
 	last_column := min(range.last.column, max(i32(s.column_end) - 1, range.first.column))
 	for row in range.first.row ..= last_row {
+		if o.failed {
+			return
+		}
 		if row > range.first.row {
 			output_put(o, "\n")
 		}
@@ -288,24 +356,7 @@ range_write :: proc "contextless" (s: ^Sheet, range: calc.Range, separator: u8, 
 			buffer: [SHOW_BYTES]u8
 			c := cell_find(s, {column, row})
 			text := cell_show(s, c, WIDTH_MOST, true, &buffer) if shown else cell_plain(s, c, &buffer)
-			needs_quotes := text == "" && range.first.column == last_column && quotes // or it would be no cell
-			for i in 0 ..< len(text) {
-				needs_quotes |= text[i] == '"' || text[i] == separator || text[i] == '\n' || text[i] == '\r'
-			}
-			if !needs_quotes {
-				output_put(o, text)
-				continue
-			}
-			output_put(o, "\"")
-			first := 0
-			for i in 0 ..< len(text) {
-				if text[i] == '"' {
-					output_put(o, text[first:i + 1])
-					first = i // so that it comes twice
-				}
-			}
-			output_put(o, text[first:])
-			output_put(o, "\"")
+			cell_put_out(o, text, separator, text == "" && range.first.column == last_column && quotes) // or it would be no cell
 		}
 	}
 }
@@ -321,6 +372,7 @@ read_error_text :: proc "contextless" (error: Read_Error, refusal: Refusal) -> s
 	case .No_Room:    return refusal_text(refusal)
 	case .Not_Sheet:  return "This is not a sheet, or one of a later version"
 	case .Bad_Line:   return "This line means nothing in a sheet"
+	case .Formats:    return "The formats of this sheet are for too many cells"
 	}
 	return ""
 }

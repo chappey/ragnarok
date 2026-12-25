@@ -23,6 +23,8 @@ Behind the name of a cell comes what was typed into it, with \n for a line break
 
 FILE_HEAD :: "sheet 1"
 
+FORMATTED_MOST :: 4 * CELLS_MOST // our choice: cells that all lines with formats have together
+
 is_sheet :: proc "contextless" (data: []u8) -> bool {
 	head := len(FILE_HEAD)
 	return len(data) >= head && string(data[:head]) == FILE_HEAD && (len(data) == head || data[head] == '\n' || data[head] == '\r')
@@ -48,8 +50,11 @@ file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
 		}
 	}
 	formats_write(s, o)
-	walk: calc.Walk
-	for c in cell_next(s, extent(s), &walk) {
+	for index in cells_sorted(s, by_column = false) {
+		c := &s.cells.items[index]
+		if c.source.count == 0 {
+			continue
+		}
 		count := calc.cell_write(names[0][:], c.at)
 		names[0][count] = ' '
 		output_put(o, string(names[0][:count + 1]))
@@ -70,32 +75,35 @@ file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
 // Column by column, and cells below each other with the same format together
 @(private="file")
 formats_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
-	first, end := calc.Cell{max(i32), max(i32)}, calc.Cell{} // blank cells can have one too
-	for &c in s.cells.items[:s.cells.count] {
-		if c.row >= 0 && c.format != {} {
-			first = {min(first.column, c.column), min(first.row, c.row)}
-			end = {max(end.column, c.column + 1), max(end.row, c.row + 1)}
+	open: Format
+	range: calc.Range
+	for index in cells_sorted(s, by_column = true) {
+		c := &s.cells.items[index]
+		if c.format == {} { // a blank cell can have one, too
+			continue
 		}
+		if c.format == open && c.at == {range.last.column, range.last.row + 1} {
+			range.last = c.at
+			continue
+		}
+		format_write(o, range, open)
+		range, open = {c.at, c.at}, c.format
 	}
-	for column in first.column ..< end.column {
-		open, from := Format{}, i32(0)
-		for row in first.row ..= end.row {
-			format := format_of(s, {column, row}) if row < end.row else {}
-			if format == open {
-				continue
-			}
-			if open != {} {
-				line: [128]u8
-				name: [calc.REFERENCE_BYTES]u8
-				range := calc.range_write(&name, {{column, from}, {column, row - 1}})
-				if open.style in STYLES_WITH_PLACES {
-					output_put(o, fmt.bprintf(line[:], "format %s %s %i\n", range, STYLE_NAMES[open.style], open.places))
-				} else {
-					output_put(o, fmt.bprintf(line[:], "format %s %s\n", range, STYLE_NAMES[open.style]))
-				}
-			}
-			open, from = format, row
-		}
+	format_write(o, range, open)
+}
+
+@(private="file")
+format_write :: proc "contextless" (o: ^Output, range: calc.Range, format: Format) {
+	if format == {} {
+		return
+	}
+	line: [128]u8
+	name: [calc.REFERENCE_BYTES]u8
+	where_to := calc.range_write(&name, range)
+	if format.style in STYLES_WITH_PLACES {
+		output_put(o, fmt.bprintf(line[:], "format %s %s %i\n", where_to, STYLE_NAMES[format.style], format.places))
+	} else {
+		output_put(o, fmt.bprintf(line[:], "format %s %s\n", where_to, STYLE_NAMES[format.style]))
 	}
 }
 
@@ -109,6 +117,7 @@ file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, l
 	}
 	graph_stale(s) // it is made once all are there
 	text := string(data)
+	formatted := 0
 	for at := 0; at < len(text); {
 		first := at
 		for at < len(text) && text[at] != '\n' {
@@ -126,7 +135,7 @@ file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, l
 		if line == 1 || end == first {
 			continue
 		}
-		line_error := line_read(s, text[first:end])
+		line_error := line_read(s, text[first:end], &formatted)
 		if line_error != .None {
 			return line_error, line
 		}
@@ -151,7 +160,7 @@ word_next :: proc "contextless" (rest: ^string) -> string {
 }
 
 @(private="file")
-line_read :: proc "contextless" (s: ^Sheet, line: string) -> Read_Error {
+line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Read_Error {
 	rest := line
 	first := word_next(&rest)
 	if first == "" {
@@ -197,12 +206,12 @@ line_read :: proc "contextless" (s: ^Sheet, line: string) -> Read_Error {
 		s.frozen = {i32(column), i32(row)}
 		return .None
 	case "width":
-		name: [2]u8
-		column := -1
-		for i in 0 ..< calc.COLUMNS_MOST {
-			if string(name[:calc.column_write(name[:], i32(i))]) == word {
-				column = i
+		column := -1 if len(word) == 0 || len(word) > 2 else 0
+		for i in 0 ..< len(word) {
+			if word[i] < 'A' || word[i] > 'Z' {
+				return .Bad_Line
 			}
+			column = (column + (1 if i > 0 else 0)) * 26 + int(word[i] - 'A')
 		}
 		width, ok := fmt.parse_u64(rest)
 		if column < 0 || !ok || width < 1 || width > WIDTH_MOST {
@@ -243,6 +252,10 @@ line_read :: proc "contextless" (s: ^Sheet, line: string) -> Read_Error {
 			return .Bad_Line
 		}
 		range := calc.range_make(r.first, r.last)
+		columns, rows := calc.range_size(range)
+		if formatted^ += columns * rows; formatted^ > FORMATTED_MOST {
+			return .Formats
+		}
 		for row in range.first.row ..= range.last.row {
 			for column in range.first.column ..= range.last.column {
 				if !cell_put(s, {column, row}, source_of(s, {column, row}), format) {

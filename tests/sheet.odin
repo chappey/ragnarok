@@ -54,6 +54,8 @@ sheet_free :: proc(s: ^Sheet_Test) {
 	drop(s.graph.changed.items)
 	drop(s.graph.order.items)
 	drop(s.graph.ready.items)
+	drop(s.sorting[0].items)
+	drop(s.sorting[1].items)
 	drop(s.log.items)
 	drop(s.steps.items)
 	sheet.block_drop(s, &s.scratch)
@@ -586,4 +588,57 @@ sheet_computes_long_chains_and_wide_sums :: proc(t: ^testing.T) {
 	expect(t, s, {"A777", "#CIRCLE!"}, {"B1", "#CIRCLE!"})
 	sheet.undo(s)
 	expect(t, s, {"B1", "1250075000"})
+}
+
+// Files that would take hours to read, or gigabytes to write
+@(test)
+sheet_files_have_bounds :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	file: strings.Builder
+	defer strings.builder_destroy(&file)
+	strings.write_string(&file, "sheet 1\n")
+	for _ in 0 ..< 1000 {
+		strings.write_string(&file, "format A1:A200000 percent 0\n")
+	}
+	error, line := sheet.file_read(s, transmute([]u8)strings.to_string(file))
+	strings.builder_destroy(&file)
+	testing.expect_value(t, error, sheet.Read_Error.Formats)
+	testing.expect_value(t, line, 7)
+
+	// One formula that searches a long text a thousand times
+	sheet.clear(s)
+	file = {}
+	strings.write_string(&file, "=0")
+	for _ in 0 ..< 1000 {
+		strings.write_string(&file, "+FIND(A2,A1&\"b\")")
+	}
+	sheet.step_begin(s, {})
+	sheet.source_set(s, {0, 0}, strings.repeat("a", 30000, context.temp_allocator))
+	sheet.source_set(s, {0, 1}, "=\"aaaaaab\"")
+	testing.expect(t, sheet.source_set(s, {1, 0}, strings.to_string(file)))
+	sheet.source_set(s, {1, 1}, "=FIND(A2,A1&\"b\")")
+	sheet.step_end(s)
+	expect(t, s, {"B1", "#ERROR!"}, {"B2", "29995"})
+	sheet.clear(s)
+
+	// Two cells far apart are two lines, however far that is
+	type(s, "A1 1", "ZZ262144 2")
+	for name in ([2]string{"A1", "ZZ262144"}) {
+		sheet.step_begin(s, {})
+		sheet.format_set(s, range(name), {.Percent, 0})
+		sheet.step_end(s)
+	}
+	testing.expect_value(t, file_text(s), "sheet 1\nformat A1 percent 0\nformat ZZ262144 percent 0\nA1 1\nZZ262144 2\n")
+	testing.expect_value(t, sheet.csv_size(s), 702 * 262144 + 2)
+	sheet.clear(s)
+	type(s, "B2 1", "A4 x", "C4 \"")
+	for how in ([2]sheet.Csv{{separator = ','}, {separator = ';', crlf = true}}) {
+		text := csv_text(s, how)
+		testing.expect_value(t, text, ",,\n,1,\n,,\nx,,\"\"\"\"\n" if !how.crlf else ";;\r\n;1;\r\n;;\r\nx;;\"\"\"\"\r\n")
+		testing.expect(t, len(text) >= sheet.csv_size(s))
+	}
+	sheet.clear(s)
+	type(s, "A2 1", "A4 '")
+	testing.expect_value(t, csv_text(s, {}), "\"\"\n1\n\"\"\n\"\"\n")
 }
