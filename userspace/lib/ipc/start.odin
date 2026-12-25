@@ -42,6 +42,17 @@ Start :: struct #align (4096) {
 	// By the program, with `done`: what else it has to say than that it failed. `diff` says 1 for a difference
 	code:             u32,
 	desktop:          sys.Handle, // with `telemetry`: a Desktop. 0 without a screen
+	// By the window manager, whose next run finds it there again if it fails
+	lock:             Lock,
+}
+
+// Whether the screen is locked. No other value than these is ever taken for Open, so memory that was damaged does not
+// open it.
+Lock :: enum u32 {
+	Unknown     = 0, // as Passphrase
+	Open        = 0x4F50_454E,
+	Without_Key = 0x4C4F_434B, // any key opens it
+	Passphrase  = 0x5041_5353, // only the one in the settings does
 }
 
 // From init. Pushed and popped only rise.

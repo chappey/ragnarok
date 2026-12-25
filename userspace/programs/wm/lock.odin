@@ -1,5 +1,6 @@
 package wm
 
+import "base:intrinsics"
 import "lib:draw"
 import "lib:font"
 import "lib:ipc"
@@ -42,6 +43,29 @@ g_sans: struct {
 	wanted, asked, there: bool,
 }
 
+// The run before us may have ended while the screen was locked. Then it is, before anything is drawn.
+lock_return :: proc "contextless" () {
+	if ipc.g_start.lock != .Open {
+		g_lock.on, g_lock.begun_us = true, ipc.now_us()
+		font_want()
+	}
+}
+
+// Leaves word for the run after us.
+lock_tell :: proc "contextless" () {
+	value := ipc.Lock.Open
+	if g_lock.on {
+		value = .Passphrase if g_settings.lock.count > 0 else .Without_Key
+	}
+	intrinsics.volatile_store(&ipc.g_start.lock, value)
+}
+
+// Whether we know what opens it. After a failure the settings have to be read again first.
+@(private = "file")
+lock_knows :: proc "contextless" () -> bool {
+	return g_settings_there || ipc.g_start.lock == .Without_Key
+}
+
 lock_begin :: proc "contextless" () {
 	l := &g_lock
 	if l.on {
@@ -57,10 +81,8 @@ lock_begin :: proc "contextless" () {
 	g_corner_press, g_repeat_us, g_typing.repeat_us = false, 0, 0
 	l.on, l.begun_us, l.wrong, l.next_us = true, ipc.now_us(), false, 0
 	l.typed, l.count = {}, 0
-	if !g_sans.wanted {
-		g_sans.wanted = true
-		request_add({op = .Font, id = u32(ipc.Font_Name.Sans)})
-	}
+	lock_tell()
+	font_want()
 	lock_fit()
 	dirty_add(g_screen)
 }
@@ -68,6 +90,7 @@ lock_begin :: proc "contextless" () {
 @(private = "file")
 lock_end :: proc "contextless" () {
 	g_lock.on = false
+	lock_tell()
 	g_lock.typed, g_lock.count = {}, 0
 	g_typing.repeat_us = 0
 	dirty_add(g_screen)
@@ -77,7 +100,7 @@ lock_end :: proc "contextless" () {
 @(private = "file")
 lock_try :: proc "contextless" () {
 	l, now := &g_lock, ipc.now_us()
-	if now < l.next_us {
+	if now < l.next_us || !lock_knows() {
 		return
 	}
 	if string(l.typed[:l.count]) == string(g_settings.lock.passphrase[:g_settings.lock.count]) {
@@ -92,7 +115,7 @@ lock_try :: proc "contextless" () {
 lock_key :: proc "contextless" (key: keys.Key) {
 	l := &g_lock
 	switch {
-	case key == 0 || g_typing.modifiers & SUPER != 0: return
+	case key == 0 || !lock_knows() || g_typing.modifiers & SUPER != 0: return
 	case key == '\n' || key == ' ' && g_settings.lock.count == 0:
 		lock_try()
 		return
@@ -122,12 +145,23 @@ lock_pointer :: proc "contextless" (event: ipc.Event) {
 // Draws the time anew when it is another one.
 lock_look :: proc "contextless" (now: u64) {
 	font_know()
+	if g_lock.on && !lock_knows() && now >= g_settings_next_us + LOCK_AGAIN_US {
+		g_settings_wish = true
+	}
 	if g_lock.on && ipc.now_unix() / 60 != g_lock.minute {
 		face_paint(now)
 	}
 }
 
 // -- Its font, which init reads from the disk when it is first needed --
+
+@(private = "file")
+font_want :: proc "contextless" () {
+	if !g_sans.wanted {
+		g_sans.wanted = true
+		request_add({op = .Font, id = u32(ipc.Font_Name.Sans)})
+	}
+}
 
 font_sent :: proc "contextless" () {
 	g_sans.asked = true
@@ -239,6 +273,10 @@ card_paint :: proc "contextless" () -> (opens: bool) {
 	ui.begin(c, draw.surface(l.buffer.pixels, w, w, h), &g_text)
 	defer ui.end(c)
 	card_draw(c.surface, c.surface.clip)
+	if !lock_knows() {
+		ui.label(c, draw.inset(c.surface.clip, 2 * theme.PADDING), "Reading the settings..", theme.MUTED_HI, .Center)
+		return
+	}
 	area := draw.inset(c.surface.clip, 2 * theme.PADDING)
 	row := draw.split_top(&area, line + 2 * theme.GAP_IN)
 	draw.split_top(&area, theme.GAP_OUT)

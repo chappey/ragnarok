@@ -52,6 +52,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	g_telemetry, g_counters = ipc.telemetry_map(), ipc.desktop_map({.Read, .Write})
 	g_drag.window = -1
+	lock_return()
 	for g_display == nil || g_pixels == nil { // first of all, as windows need places on it
 		m, ok := ipc.message_pop()
 		if !ok {

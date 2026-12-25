@@ -73,6 +73,7 @@ g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_fonts: [ipc.Font_Name]Font_File
 g_wm_end: ipc.Message // that the window manager has failed, for the one that comes after it. None: it has not
+g_wm_lock := ipc.Lock.Open // as the last run of the window manager has left it
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
 g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
@@ -409,6 +410,9 @@ program_ended :: proc "contextless" (number: int) {
 		message_push(p.parent, &m)
 		told ||= p.parent == g_wm || g_programs[p.parent].kind == .Terminal
 	}
+	if number == g_wm {
+		g_wm_lock = start.lock
+	}
 	if number == g_wm && m.failed {
 		g_wm_end = m // for the next one. It may be the same again, if that did not get to show it
 	} else if !told && g_wm >= 0 && p.name != {} { // the user is told by nobody else
@@ -477,7 +481,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		own_link(number, ipc.WIFI_FILE, writable = true)
 	case .Audio:  hardware_connect(number, .Speaker, s.audio) or_return
 	case .Wm:
-		p.grants = WM_GRANTS
+		p.grants, p.start.lock = WM_GRANTS, g_wm_lock
 		font_grant(number) or_return
 		telemetry_grant(number, desktop = {.Read, .Write}) or_return
 		hardware_connect(number, .Display, s.display) or_return

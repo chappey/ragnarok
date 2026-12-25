@@ -82,12 +82,15 @@ settings_look :: proc "contextless" (now: u64) {
 #assert(ini.BYTES_MOST <= ipc.FILE_BYTES)
 
 settings_apply :: proc "contextless" (new: settings.Settings) {
-	old := g_settings
-	g_settings_there = true
+	old, first := g_settings, !g_settings_there
+	g_settings, g_settings_there = new, true
+	lock_tell()
 	if new == old {
+		if first { // the lock waits for them
+			lock_fit()
+		}
 		return
 	}
-	g_settings = new
 	theme.set(new.theme)
 	g_typing.repeat_first_us, g_typing.repeat_next_us = u64(new.repeat_first_ms) * 1000, u64(new.repeat_next_ms) * 1000
 	g_known = {} // so that all is worked out and drawn again

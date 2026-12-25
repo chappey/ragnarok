@@ -24,7 +24,11 @@ g_leave: struct {
 }
 
 leave_begin :: proc "contextless" (op: ipc.Init_Op) {
-	if g_lock.on || g_leave.op != .None {
+	if g_leave.op != .None {
+		return
+	}
+	if g_lock.on { // nobody could go back, or see what stays open
+		tell("", "The screen was locked, so the machine did not stop", true)
 		return
 	}
 	menu_close()
