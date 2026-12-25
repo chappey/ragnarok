@@ -11,11 +11,11 @@ import "lib:layout"
 
 // Pages and their styles
 
-html_read :: proc(text: string) -> ^html.Document {
+html_read :: proc(text: string, bytes := 1 << 14) -> ^html.Document {
 	d := new(html.Document, context.temp_allocator)
 	d.nodes = make([]html.Node, 512, context.temp_allocator)
 	d.attrs = make([]html.Attr, 512, context.temp_allocator)
-	d.bytes = make([]u8, 1 << 14, context.temp_allocator)
+	d.bytes = make([]u8, bytes, context.temp_allocator)
 	html.parse(new(html.Parser, context.temp_allocator), d, transmute([]u8)text)
 	return d
 }
@@ -86,6 +86,60 @@ html_reads_attributes :: proc(t: ^testing.T) {
 	}
 	_, ok := html.attr(d, p, "none")
 	testing.expect(t, !ok)
+}
+
+// A page that fills all of the memory for its text must still have what stands with a reference in it.
+// https://html.spec.whatwg.org/multipage/parsing.html#character-reference-state
+@(test)
+html_needs_no_room_for_references :: proc(t: ^testing.T) {
+	PARTS := [?]string{
+		"&amp;", "&lt;", "&#x41;", "&#8364;", "&#128512;", "&eacute", "&notit;", "&", "&#", "&#x", "&q=1", "&copy=2", "x", "é", " y", "&nLt;", "&nGt;", "\x00", "&#0;", "&zwnj;",
+	}
+	dice: Dice
+	for round in 0 ..< 3000 {
+		long := round % 2 == 0 // with those that become longer
+		b := strings.builder_make(context.temp_allocator)
+		some :: proc(dice: ^Dice, b: ^strings.Builder, parts: []string) {
+			for _ in 0 ..< roll(dice, 6) {
+				strings.write_string(b, parts[roll(dice, len(parts))])
+			}
+		}
+		parts := PARTS[:] if long else PARTS[:15]
+		for _ in 0 ..< 3 {
+			strings.write_string(&b, "<p title='")
+			some(&dice, &b, parts)
+			strings.write_string(&b, "' lang=")
+			some(&dice, &b, parts)
+			strings.write_string(&b, "z>")
+			some(&dice, &b, parts)
+			strings.write_string(&b, "<!--")
+			some(&dice, &b, parts)
+			strings.write_string(&b, "--></p>")
+		}
+		text := strings.to_string(b)
+		wide, tight := html_read(text), html_read(text, len(text) + (300 if long else 0))
+		testing.expect(t, !wide.cut && !tight.cut)
+		same := html_tree(wide, wide.body) == html_tree(tight, tight.body)
+		for id := html.ROOT; id != 0; id = html.following(wide, id) {
+			for name in ([?]string{"title", "lang"}) {
+				one, _ := html.attr(wide, id, name)
+				other, _ := html.attr(tight, id, name)
+				same &&= one == other
+			}
+		}
+		if !same {
+			testing.expectf(t, false, "%q", text)
+			return
+		}
+	}
+	for c in ([][2]string{
+		{"?a=1&b=2&copy=3&amp;d&lt;", "?a=1&b=2&copy=3&d<"}, {"&nGt;&nGt;x&nLt;", "\u226B\u20D2\u226B\u20D2x\u226A\u20D2"}, {"a\x00\x00b&amp;c", "a\uFFFD\uFFFDb&c"},
+		{"&amp;&amp;&nGt;&amp;", "&&\u226B\u20D2&"}, {"&#128512;&#x80;&#0;", "\U0001F600\u20AC\uFFFD"},
+	}) {
+		d := html_read(fmt.tprintf("<p title='%s'>", c[0]))
+		value, _ := html.attr(d, d.nodes[d.body].first, "title")
+		testing.expect_value(t, value, c[1])
+	}
 }
 
 // All nodes hang together, whatever the page is.

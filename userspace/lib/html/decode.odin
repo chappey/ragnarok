@@ -1,7 +1,6 @@
 package html
 
 import "lib:charset"
-import "lib:fmt"
 
 // From the bytes of a page to UTF-8. https://html.spec.whatwg.org/multipage/parsing.html#the-input-byte-stream
 
@@ -56,13 +55,6 @@ input_take :: proc "contextless" (d: ^Document, data: []u8, said: charset.Encodi
 	count: int
 	count, d.cut = charset.decode(d.bytes[d.used:], data[size:], kind)
 	d.used += count
-}
-
-// Adds a character behind all others.
-@(private)
-rune_add :: proc "contextless" (d: ^Document, c: rune) {
-	bytes, size := fmt.utf8_put(c)
-	bytes_add(d, bytes[:size])
 }
 
 @(private)

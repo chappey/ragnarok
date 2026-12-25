@@ -1,6 +1,7 @@
 package html
 
 import "lib:charset"
+import "lib:fmt"
 
 // Takes the text of a page apart. https://html.spec.whatwg.org/multipage/parsing.html#tokenization
 // The states there are places in the procedures here, and are named where they begin.
@@ -453,8 +454,12 @@ names_index :: proc "contextless" (t: ^Tokens) {
 }
 #assert(len(NAMES) < 65536)
 
-// A part of the page with its character references replaced. If it has any, it is a copy behind all others.
-// #character-reference-state
+/*
+A part of the page with its character references replaced. What comes of them is nearly always shorter, so it takes the
+place of the text, which nobody reads again. Only where it is longer, as U+FFFD for a zero byte or &nGt;, all of it goes
+behind all others. So a page that fills the memory for its text still has its addresses.
+#character-reference-state
+*/
 @(private)
 decoded :: proc "contextless" (t: ^Tokens, from, to: int, references, in_attribute: bool) -> Span {
 	b := t.d.bytes
@@ -465,38 +470,61 @@ decoded :: proc "contextless" (t: ^Tokens, from, to: int, references, in_attribu
 	if first == to {
 		return span(from, to)
 	}
-	start := t.d.used
-	bytes_add(t.d, b[from:first])
+	w := Decoded{d = t.d, from = from, at = first}
 	for at := first; at < to; {
 		run := at
 		for at < to && b[at] != 0 && (b[at] != '&' || !references) {
 			at += 1
 		}
-		bytes_add(t.d, b[run:at])
+		decoded_add(&w, b[run:at], at)
 		if at == to {
 			break
 		}
 		if b[at] == 0 {
-			if in_attribute || t.nulls {
-				rune_add(t.d, 0xFFFD)
-			}
 			at += 1
+			if in_attribute || t.nulls {
+				bytes, size := fmt.utf8_put(0xFFFD)
+				decoded_add(&w, bytes[:size], at)
+			}
 			continue
 		}
-		used := reference_take(t, b[at + 1:to], in_attribute)
+		meant, count, used := reference_take(t, b[at + 1:to], in_attribute)
 		if used == 0 {
-			bytes_add(t.d, {'&'})
+			meant[0], count = '&', 1
 		}
 		at += 1 + used
+		decoded_add(&w, meant[:count], at)
 	}
-	return span(start, t.d.used)
+	return span(w.from, w.at if !w.moved else t.d.used)
 }
 
-// Adds what is meant by the text behind an &, and returns how much of it that was; 0 if it is no reference.
 @(private)
-reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool) -> int {
+Decoded :: struct {
+	d:        ^Document,
+	from, at: int, // what is there so far; once it has moved, it ends where all others do
+	moved:    bool,
+}
+
+// Adds to it, in front of `next`, which is still to be read.
+@(private)
+decoded_add :: proc "contextless" (w: ^Decoded, bytes: []u8, next: int) {
+	if !w.moved && w.at + len(bytes) <= next {
+		w.at += copy(w.d.bytes[w.at:], bytes)
+		return
+	}
+	if !w.moved {
+		so_far := w.d.bytes[w.from:w.at]
+		w.from, w.moved = w.d.used, true
+		bytes_add(w.d, so_far)
+	}
+	bytes_add(w.d, bytes)
+}
+
+// What is meant by the text behind an &, as UTF-8, and how much of that text it was; 0 if it is no reference.
+@(private)
+reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool) -> (meant: [8]u8, count, used: int) {
 	if len(text) == 0 {
-		return 0
+		return
 	}
 	if text[0] == '#' { // #numeric-character-reference-state
 		at := 1
@@ -519,7 +547,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 			at += 1
 		}
 		if at == first {
-			return 0
+			return
 		}
 		if at < len(text) && text[at] == ';' {
 			at += 1
@@ -531,8 +559,9 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 			c, _ := charset.read({u8(value)}, .Windows_1252)
 			value = u32(c)
 		}
-		rune_add(t.d, rune(value))
-		return at
+		bytes, size := fmt.utf8_put(rune(value))
+		count = copy(meant[:], bytes[:size])
+		return meant, count, at
 	}
 	// #named-character-reference-state: the longest name that fits
 	names := NAMES
@@ -563,7 +592,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 		if in_attribute && name[length - 1] != ';' && length < len(text) {
 			next := text[length]
 			if next == '=' || is_letter(next) || (next >= '0' && next <= '9') {
-				return 0 // as in ?a=1&copy=2
+				return // as in ?a=1&copy=2
 			}
 		}
 		value := rune(0)
@@ -573,15 +602,16 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 			case '0' ..= '9': value = value << 4 | rune(c - '0')
 			case 'A' ..= 'F': value = value << 4 | rune(c - 'A' + 10)
 			case:
-				rune_add(t.d, value)
+				bytes, size := fmt.utf8_put(value)
+				count += copy(meant[count:], bytes[:size])
 				value = 0
 				if c != ',' {
-					return length
+					return meant, count, length
 				}
 			}
 		}
 	}
-	return 0
+	return
 }
 
 @(private)
