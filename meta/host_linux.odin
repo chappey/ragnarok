@@ -36,8 +36,37 @@ host_is_written :: proc(path: string) -> bool {
 	return linux.fcntl_getlk(file, linux.F_GETLK, &lock) == .NONE && lock.type != .UNLCK
 }
 
+// Locks a file until this process ends. False if somebody has it.
+host_hold :: proc(path: string) -> bool {
+	file, err := linux.open(strings.clone_to_cstring(path), {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
+	if err != .NONE {
+		return false
+	}
+	if linux.flock(file, {.EX, .NB}) != .NONE {
+		linux.close(file)
+		return false
+	}
+	return true
+}
+
+// How much memory a program can still ask for. proc_meminfo(5)
+host_memory_free :: proc() -> i64 {
+	data, _ := os.read_entire_file("/proc/meminfo", context.allocator)
+	text := string(data)
+	for line in strings.split_lines_iterator(&text) {
+		if strings.has_prefix(line, "MemAvailable:") {
+			kib, _ := strconv.parse_i64(strings.fields(line)[1], 10)
+			return kib << 10
+		}
+	}
+	return max(i64)
+}
+
 // A file takes no room for what nobody writes as it is.
 host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {}
+
+// Nothing that os offers there ties a process to this one, so a machine goes on if `meta` is killed.
+host_tie :: proc(process: os.Process) {}
 
 HOST_USB_WRITE :: `  sudo dd if=build/usb.img of=/dev/<device> bs=4M conv=fsync status=progress
   <device> is the whole disk, such as sdb and not sdb1, and none of its partitions may be mounted: umount them first`

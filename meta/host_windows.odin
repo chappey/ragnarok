@@ -119,6 +119,17 @@ ConvertTo-Json -InputObject $disks -Depth 4 -Compress`
 	return disks
 }
 
+// Opens a file that nobody else can open until this process ends. False if somebody has it.
+host_hold :: proc(path: string) -> bool {
+	return windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, 0, nil, windows.OPEN_ALWAYS, 0, nil) != windows.INVALID_HANDLE_VALUE
+}
+
+// How much memory a program can still ask for.
+host_memory_free :: proc() -> i64 {
+	status := windows.MEMORYSTATUSEX{dwLength = size_of(windows.MEMORYSTATUSEX)}
+	return i64(status.ullAvailPageFile) if windows.GlobalMemoryStatusEx(&status) else max(i64)
+}
+
 // Has a file, which is empty yet, take no room for what nobody writes. Neither has to work.
 host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	FSCTL_SET_SPARSE :: 0x900C4
@@ -127,6 +138,41 @@ host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	if passing {
 		windows.SetFileAttributesW(windows.utf8_to_wstring(path), windows.FILE_ATTRIBUTE_TEMPORARY)
 	}
+}
+
+foreign import kernel32 "system:Kernel32.lib"
+
+@(default_calling_convention = "system")
+foreign kernel32 {
+	CreateJobObjectW :: proc(attributes: rawptr, name: windows.LPCWSTR) -> windows.HANDLE ---
+	SetInformationJobObject :: proc(job: windows.HANDLE, class: i32, information: rawptr, bytes: u32) -> windows.BOOL ---
+	AssignProcessToJobObject :: proc(job, process: windows.HANDLE) -> windows.BOOL ---
+}
+
+// https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information
+Job_Limits :: struct {
+	process_time, job_time: i64,
+	flags:                  u32,
+	least, most:            uintptr, // of the working set
+	processes:              u32,
+	affinity:               uintptr,
+	priority, scheduling:   u32,
+	io:                     [6]u64,
+	memory:                 [4]uintptr,
+}
+#assert(size_of(Job_Limits) == 144)
+
+// Has a process end when this one does, also if this one is killed. If that cannot be, all goes on without it.
+host_tie :: proc(process: os.Process) {
+	EXTENDED_LIMITS :: 9
+	KILL_ON_JOB_CLOSE :: 0x2000
+	@(static) job: windows.HANDLE // open until this process ends
+	if job == nil {
+		job = CreateJobObjectW(nil, nil)
+		limits := Job_Limits{flags = KILL_ON_JOB_CLOSE}
+		SetInformationJobObject(job, EXTENDED_LIMITS, &limits, size_of(limits))
+	}
+	AssignProcessToJobObject(job, windows.HANDLE(process.handle))
 }
 
 // Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.

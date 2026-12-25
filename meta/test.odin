@@ -198,12 +198,14 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 		said:    string,
 		began:   time.Tick,
 		runs:    bool,
+		places:  bool, // it has one
 	}
-	at_once := o.build.jobs if o.build.given else clamp(os.get_processor_core_count() / 4, 2, 8) // each has four busy threads while it starts
+	at_once := o.build.jobs if o.build.given else places_count()
 	empty_image_make() // once, before all of them want it
 	children := make([]Child, count)
 	began := time.tick_now()
 	started, running, failed := 0, 0, 0
+	told := false
 	for started < count || running > 0 {
 		for started < count && running < at_once {
 			c := &children[started]
@@ -224,6 +226,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 			if err != nil {
 				fail("cannot run %s: %v", command[0], err)
 			}
+			host_tie(c.process)
 			started += 1
 			running += 1
 		}
@@ -234,6 +237,19 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 			}
 			state, err := os.process_wait(c.process, 0)
 			if err == .Timeout {
+				if c.places {
+					continue
+				}
+				said := string(read_file(c.said))
+				c.places = strings.contains(said, PLACE_HAS)
+				if !c.places && strings.contains(said, PLACE_WAITS) {
+					c.began = time.tick_now() // so that its time is without that
+					if !told {
+						told = true
+						fmt.printfln("  Some wait: this computer has places for %d machines that are tested, and only so much memory", places_count())
+					}
+				}
+				delete(said)
 				continue
 			}
 			c.runs = false
@@ -260,13 +276,14 @@ vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 	for arg in concat(machine, wanted) { // the command line is last, so it wins
 		machine_option_read(&o.machine, arg)
 	}
-	o.machine.control = port_free()
+	place_take(o.machine)
+	o.machine.control = port_free() // only now, as others look for one too
 	if o.rpc == 0 {
 		o.rpc = port_free()
 	}
 	m := Machine{options = o.machine, port = o.rpc, name = scenario_name(file)}
 	machine_start(&m, o)
-	fmt.printfln("QEMU is process %d, at port %d", g_vm.pid, m.port)
+	fmt.printfln(PLACE_HAS + " %d, at port %d", g_vm.pid, m.port)
 	machine_ready(&m)
 	fmt.printfln("  The desktop is there after %.1f s", time.duration_seconds(time.tick_since(m.began)))
 	for step in steps {

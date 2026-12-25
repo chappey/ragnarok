@@ -383,6 +383,7 @@ port_read :: proc(text: string) -> int {
 // QEMU keeps the code that it makes of ours in a buffer, takes all of its memory at once, and begins anew when it is full.
 // Our choice: a scenario that starts three times needs 102 MiB, and a desktop with large pages and eight programs 67.
 CODE_BYTES :: 128 << 20
+QEMU_BYTES :: CODE_BYTES + 256 << 20 // our choice: what it takes besides the memory of the machine
 
 // Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
 // takes what is there.
@@ -451,6 +452,7 @@ vm_folder :: proc() -> string {
 g_vm: os.Process // the machine that runs, if `fail` has to end it
 
 vm_run :: proc(command: []string) {
+	place_try(max(places_count() - PLACES_TESTS, 1))
 	vm_start(command, os.stdin, os.stdout)
 	fmt.printfln("QEMU is process %d", g_vm.pid)
 	good := finish(g_vm)
@@ -481,6 +483,7 @@ vm_start :: proc(command: []string, keys, screen: ^os.File) {
 	if g_vm, err = os.process_start({command = command, env = kept[:], stdin = keys, stdout = screen, stderr = os.stderr}); err != nil {
 		fail("cannot run '%s': %v", command[0], err)
 	}
+	host_tie(g_vm) // so that it gives its place back with us
 }
 
 debug :: proc(o: Options) {
