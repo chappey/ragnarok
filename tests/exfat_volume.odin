@@ -605,3 +605,84 @@ exfat_finds_the_last_cluster :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.offset, 0)
 	testing.expect_value(t, ex_call(0, c, .Make_Directory, "a"), ipc.Fs_Error.Full)
 }
+
+// Whoever has a file open while it changes in place goes on with the new one: it ends where that does, and nothing of
+// another file is ever read, also when the disk fails in the middle.
+@(test)
+exfat_reads_no_other_file :: proc(t: ^testing.T) {
+	reader, writer := new(ipc.Fs_Channel), new(ipc.Fs_Channel)
+	defer {
+		free(reader)
+		free(writer)
+	}
+	ex_furnish(t, writer)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	SIZE :: 5000
+	for name in ([]string{"c", "chain"}) {
+		if name == "chain" { // the same, by the table
+			copy(g_ex.bytes, start)
+			ex_restart(t)
+			ex_write(t, 0, "chain", 'c', SIZE)
+			copy(start, g_ex.bytes)
+		}
+		for change in 0 ..< 6 {
+			for from := 0; ; from += 1 { // the last time nothing fails
+				copy(g_ex.bytes, start)
+				ex_restart(t)
+				testing.expect_value(t, ex_call(1, reader, .Open, name), ipc.Fs_Error.None)
+				reader.offset, reader.count = SIZE - 10, 10 // so that it knows a cluster at the end
+				testing.expect_value(t, ex_call(1, reader, .Read), ipc.Fs_Error.None)
+				g_ex.moves, g_ex.bad_from, g_ex.bad_to = 0, from, from + 1
+				end := SIZE
+				switch change {
+				case 0: ex_try_cut(writer, name, 0); end = 0
+				case 1: ex_try_cut(writer, name, 1500); end = 1500
+				case 2: ex_try_put(writer, name, 700, 1500)
+				case 3: ex_try_put(writer, name, 4000, 4000); end = 8000
+				case 4: ex_call(0, writer, .Remove, name)
+				case 5: ex_try_write(writer, name, 100, .Keep)
+				}
+				failed := g_ex.moves > from
+				g_ex.bad_to = 0
+				exfat.g_taken.next = 2 // so that what is free now is the first to be taken
+				ex_try_write(writer, "third", 0, .Keep)
+				for round in 0 ..< 3 { // all that is left, so that whatever was free has its bytes
+					path := [2]u8{'z', 'a' + u8(round)}
+					if ex_call(0, writer, .Create, string(path[:])) != .None {
+						break
+					}
+					for {
+						writer.count = ipc.FILE_BYTES
+						slice.fill(writer.data.bytes[:], 'X')
+						if ex_call(0, writer, .Write) != .None {
+							break
+						}
+					}
+					ex_call(0, writer, .Keep)
+				}
+				seen := 0
+				for offset := 0; offset < 9000; offset += 100 {
+					reader.offset, reader.count = u64(offset), 100
+					error := ex_call(1, reader, .Read)
+					if error != .None {
+						testing.expectf(t, failed || (change >= 4 && error == .Not_Open), "%s, change %d: %v", name, change, error)
+						continue
+					}
+					seen += int(reader.count)
+					for b in reader.data.bytes[:reader.count] {
+						if b != 'c' && b != 'n' {
+							testing.expectf(t, false, "%s, change %d, move %d fails: reads another file at %d", name, change, from, offset)
+							break
+						}
+					}
+				}
+				testing.expectf(t, failed || seen == end || change >= 4, "%s, change %d: reads %d of %d", name, change, seen, end)
+				if !failed {
+					break
+				}
+			}
+		}
+	}
+}
