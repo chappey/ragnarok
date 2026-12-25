@@ -348,6 +348,22 @@ layout_ends :: proc(t: ^testing.T) {
 	}
 }
 
+// https://encoding.spec.whatwg.org/#names-and-labels
+@(test)
+html_reads_old_encodings :: proc(t: ^testing.T) {
+	for c in ([]struct {label, bytes, text: string}{
+		{"UTF-8", "a\r\n\u00E9\xFFb\r", "a\n\u00E9\uFFFDb\n"}, {"latin1", "\x80\xE9", "\u20AC\u00E9"}, {"windows-1251", "\xCF\xF0", "\u041F\u0440"},
+		{"koi8-r", "\xF0\xD2", "\u041F\u0440"}, {" 'ISO-8859-2' ", "\xB1", "\u0105"}, {"iso-8859-7;", "\xE1", "\u03B1"},
+		{"utf-16", "a\x00\r\x00\n\x00\x3D\xD8\x00\xDE\x00\xD8z", "a\n\U0001F600\uFFFD\uFFFD"}, {"utf-16be", "\x00a\x00\r\x00\n\x20\xAC", "a\n\u20AC"},
+	}) {
+		into: [64]u8
+		count, cut := html.decode(into[:], transmute([]u8)c.bytes, html.charset_find(c.label))
+		testing.expectf(t, string(into[:count]) == c.text && !cut, "%s: %q", c.label, string(into[:count]))
+		count, cut = html.decode(into[:1], transmute([]u8)c.bytes, html.charset_find(c.label))
+		testing.expectf(t, count <= 1 && cut, "%s: there is no room", c.label)
+	}
+}
+
 // Rows without a table get one, with a style of its own. A page is laid out again for each picture that comes.
 @(test)
 layout_keeps_no_styles :: proc(t: ^testing.T) {

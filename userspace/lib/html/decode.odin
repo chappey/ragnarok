@@ -2,13 +2,7 @@ package html
 
 // From the bytes of a page to UTF-8. https://html.spec.whatwg.org/multipage/parsing.html#the-input-byte-stream
 
-Charset :: enum u8 {
-	Unknown,
-	Utf8,
-	Windows_1252,
-}
-
-// https://encoding.spec.whatwg.org/#names-and-labels. Of others the letters of ASCII are right, at least.
+// https://encoding.spec.whatwg.org/#concept-encoding-get. Of others the letters of ASCII are right, at least.
 charset_find :: proc "contextless" (label: string) -> Charset {
 	name := label
 	for len(name) > 0 && (is_space(name[0]) || name[0] == '"' || name[0] == '\'') {
@@ -19,15 +13,22 @@ charset_find :: proc "contextless" (label: string) -> Charset {
 		end += 1
 	}
 	name = name[:end]
-	switch {
-	case name == "": return .Unknown
-	case same(name, "utf-8") || same(name, "utf8"): return .Utf8
-	case len(name) >= 9 && same(name[:9], "iso-8859-") || same(name, "latin1") || same(name, "us-ascii") || same(name, "ascii") ||
-	     (len(name) >= 8 && same(name[:8], "windows-")) || same(name, "cp1252"): return .Windows_1252
+	if name == "" {
+		return .Unknown
 	}
-	return .Utf8
+	for labels, charset in charset_labels {
+		from := 0
+		for i in 0 ..= len(labels) {
+			if i == len(labels) || labels[i] == ' ' {
+				if same(name, labels[from:i]) {
+					return charset
+				}
+				from = i + 1
+			}
+		}
+	}
+	return .Windows_1252 if len(name) >= 9 && same(name[:9], "iso-8859-") else .Utf8
 }
-
 // Looks for charset= in a value such as text/html; charset=utf-8.
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#extracting-character-encodings-from-meta-elements
 charset_in :: proc "contextless" (value: string) -> Charset {
@@ -61,7 +62,7 @@ charset_guess :: proc "contextless" (data: []u8) -> Charset {
 			end += 1
 		}
 		if found := charset_in(start[i:end]); found != .Unknown {
-			return found
+			return .Utf8 if found == .Utf16_Le || found == .Utf16_Be else found // it could be read as it is
 		}
 	}
 	// A page that says nothing is an old one, unless all in it is valid.
@@ -109,60 +110,99 @@ utf8_read :: proc "contextless" (data: []u8) -> (c: rune, size: int, ok: bool) {
 	return c, needed + 1, true
 }
 
-// https://encoding.spec.whatwg.org/index-windows-1252.txt, from 0x80 to 0x9F, which is also the table of
-// https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
-@(private, rodata)
-WINDOWS_1252 := [32]u16 {
-	0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-	0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+// What the first bytes say, and how many those are. https://encoding.spec.whatwg.org/#bom-sniff
+charset_marked :: proc "contextless" (data: []u8) -> (charset: Charset, size: int) {
+	switch {
+	case len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF: return .Utf8, 3
+	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF: return .Utf16_Be, 2
+	case len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE: return .Utf16_Le, 2
+	}
+	return
 }
 
-// Puts a file into d.bytes as UTF-8, with \n at the end of each line.
-// https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream
+// Puts a file into d.bytes. https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream
 @(private)
 input_take :: proc "contextless" (d: ^Document, data: []u8, charset: Charset) {
-	data := data
-	kind := charset
-	if len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF { // https://encoding.spec.whatwg.org/#bom-sniff
-		data, kind = data[3:], .Utf8
+	kind, size := charset_marked(data)
+	if size == 0 {
+		kind = charset if charset != .Unknown else charset_guess(data)
 	}
-	if kind == .Unknown {
-		kind = charset_guess(data)
-	}
-	for at := 0; at < len(data); {
-		c := data[at]
-		if c < 0x80 {
-			at += 1
-			if c == '\r' {
-				if at < len(data) && data[at] == '\n' {
-					continue
-				}
-				c = '\n'
-			}
-			if d.used == len(d.bytes) {
-				d.cut = true
-				return
-			}
-			d.bytes[d.used] = c
-			d.used += 1
-			continue
-		}
-		character, size := rune(c), 1
-		if kind == .Windows_1252 {
-			character = rune(WINDOWS_1252[c - 0x80]) if c < 0xA0 else rune(c)
-		} else {
-			character, size, _ = utf8_read(data[at:])
-		}
-		at += size
-		rune_add(d, character)
-	}
+	d.charset = kind
+	count: int
+	count, d.cut = decode(d.bytes[d.used:], data[size:], kind)
+	d.used += count
 }
 
+// Writes a text as UTF-8, with \n at the end of each line. `cut` if there is no room for all of it.
+decode :: proc "contextless" (into: []u8, data: []u8, charset: Charset) -> (count: int, cut: bool) {
+	for at := 0; at < len(data); {
+		c := rune(data[at])
+		size := 1
+		#partial switch charset {
+		case .Utf16_Le, .Utf16_Be: c, size = utf16_read(data[at:], charset == .Utf16_Be)
+		case .Utf8, .Unknown:
+			if c >= 0x80 {
+				c, size, _ = utf8_read(data[at:])
+			}
+		case:
+			if c >= 0x80 {
+				c = rune(charset_tables[charset][c - 0x80])
+			}
+		}
+		at += size
+		if c == '\r' {
+			step := 2 if charset == .Utf16_Le || charset == .Utf16_Be else 1
+			if at + step <= len(data) && data[at if charset != .Utf16_Be else at + 1] == '\n' && (step == 1 || data[at + 1 if charset == .Utf16_Le else at] == 0) {
+				continue
+			}
+			c = '\n'
+		}
+		if c < 0x80 {
+			if count == len(into) {
+				return count, true
+			}
+			into[count] = u8(c)
+			count += 1
+			continue
+		}
+		bytes, wide := utf8_make(c)
+		if count + wide > len(into) {
+			return count, true
+		}
+		count += copy(into[count:], bytes[:wide])
+	}
+	return
+}
+
+// https://encoding.spec.whatwg.org/#shared-utf-16-decoder
+@(private)
+utf16_read :: proc "contextless" (data: []u8, big: bool) -> (c: rune, size: int) {
+	unit :: proc "contextless" (data: []u8, big: bool) -> rune {
+		return rune(data[0]) << 8 | rune(data[1]) if big else rune(data[1]) << 8 | rune(data[0])
+	}
+	if len(data) < 2 {
+		return 0xFFFD, len(data)
+	}
+	c = unit(data, big)
+	if c < 0xD800 || c > 0xDFFF {
+		return c, 2
+	}
+	if c < 0xDC00 && len(data) >= 4 {
+		if low := unit(data[2:], big); low >= 0xDC00 && low <= 0xDFFF {
+			return 0x10000 + (c - 0xD800) << 10 + (low - 0xDC00), 4
+		}
+	}
+	return 0xFFFD, 2
+}
 // Adds a character behind all others.
 @(private)
 rune_add :: proc "contextless" (d: ^Document, c: rune) {
-	bytes: [4]u8
-	size: int
+	bytes, size := utf8_make(c)
+	bytes_add(d, bytes[:size])
+}
+
+@(private)
+utf8_make :: proc "contextless" (c: rune) -> (bytes: [4]u8, size: int) {
 	switch {
 	case c < 0x80:    bytes[0], size = u8(c), 1
 	case c < 0x800:   bytes[0], bytes[1], size = u8(0xC0 | c >> 6), u8(0x80 | c & 0x3F), 2
@@ -171,9 +211,8 @@ rune_add :: proc "contextless" (d: ^Document, c: rune) {
 		bytes = {u8(0xF0 | c >> 18), u8(0x80 | c >> 12 & 0x3F), u8(0x80 | c >> 6 & 0x3F), u8(0x80 | c & 0x3F)}
 		size = 4
 	}
-	bytes_add(d, bytes[:size])
+	return
 }
-
 @(private)
 bytes_add :: proc "contextless" (d: ^Document, bytes: []u8) {
 	if d.used + len(bytes) > len(d.bytes) {

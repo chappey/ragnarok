@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8087
-fail 2039
+pass 8119
+fail 2007
 blank 29
 crash 0
 hang 0
@@ -550,7 +550,6 @@ css/CSS2/stacking-context/
 fail zindex-affects-block-in-inline.html
 
 css/CSS2/syntax/
-fail at-charset-001.xht
 fail at-charset-002.xht
 fail at-charset-003.xht
 fail at-charset-004.xht
@@ -562,32 +561,9 @@ fail at-charset-009.xht
 fail at-charset-010.xht
 fail at-charset-011.xht
 fail at-charset-012.xht
-fail at-charset-014.xht
-fail at-charset-015.xht
-fail at-charset-016.xht
-fail at-charset-019.xht
-fail at-charset-020.xht
-fail at-charset-021.xht
-fail at-charset-024.xht
 fail at-charset-025.xht
-fail at-charset-026.xht
 fail at-charset-027.xht
-fail at-charset-042.xht
-fail at-charset-043.xht
-fail at-charset-045.xht
 fail at-charset-053.xht
-fail at-charset-060.xht
-fail at-charset-071.xht
-fail at-charset-072.xht
-fail at-charset-073.xht
-fail at-charset-074.xht
-fail at-charset-075.xht
-fail at-charset-076.xht
-fail at-charset-077.xht
-fail at-charset-utf16-be-002.xht
-fail at-charset-utf16-be-003.xht
-fail at-charset-utf16-le-002.xht
-fail at-charset-utf16-le-003.xht
 fail at-rule-007.xht
 fail at-rule-013.xht
 fail at-rules-004.xht
@@ -595,14 +571,6 @@ fail blocks-001.xht
 fail case-sensitive-003.xht
 fail case-sensitive-004.xht
 fail case-sensitive-007.xht
-fail character-encoding-031.xht
-fail character-encoding-032.xht
-fail character-encoding-033.xht
-fail character-encoding-034.xht
-fail character-encoding-035.xht
-fail character-encoding-036.xht
-fail character-encoding-037.xht
-fail character-encoding-041.xht
 fail charset-attr-001.xht
 fail colors-004.xht
 fail content-type-000.xht

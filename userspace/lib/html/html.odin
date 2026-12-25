@@ -54,6 +54,7 @@ Document :: struct {
 	attr_count: int,
 	bytes:      []u8,
 	used:       int,
+	charset:    Charset, // that the page was in
 	quirks:     bool, // https://dom.spec.whatwg.org/#concept-document-quirks
 	cut:        bool, // there was no room for all of it
 	html, head, body: Id,

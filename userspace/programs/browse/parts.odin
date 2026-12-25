@@ -113,8 +113,8 @@ sheets_give :: proc "contextless" () {
 				for text := d.nodes[s.node].first; text != 0; text = d.nodes[text].next {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
-			} else if text, ok := sheet_text(s); ok {
-				css.sheet_add(c, text, i + 1, string(s.layer[:s.layer_count]), s.layered)
+			} else if text, charset, ok := sheet_text(s); ok {
+				css.sheet_add(c, text, i + 1, string(s.layer[:s.layer_count]), s.layered, charset)
 			}
 			for imported in c.imports[known:c.import_count] {
 				if import_add(i, css.text_of(c, imported.url), css.text_of(c, imported.layer), imported.layered) {
@@ -130,12 +130,12 @@ sheets_give :: proc "contextless" () {
 // What came for a sheet of its own address. Only what the server calls one, as another site could name a page here that
 // is only for the user, and read it by what it makes of it.
 // https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet
-sheet_text :: proc "contextless" (s: ^Sheet) -> (text: string, ok: bool) {
+sheet_text :: proc "contextless" (s: ^Sheet) -> (text: string, charset: html.Charset, ok: bool) {
 	r := resource_of(s.key)
 	if r == nil || r.state != .Done || r.type != .Css && !(r.type == .Unknown && r.part) {
 		return
 	}
-	return string(resource_bytes(r)), true
+	return string(resource_bytes(r)), r.charset, true
 }
 
 // True if there is one more in the list now.

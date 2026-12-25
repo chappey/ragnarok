@@ -7,13 +7,46 @@ import "lib:html"
 DEPTH_MOST :: 8 // our choice: of rules and @media in one another
 
 @(private)
-sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32) {
+sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, charset := html.Charset.Utf8) {
 	at := c.used
-	if keep(c, text).count == 0 {
+	if kind, skip := charset_of(c, text, charset); kind == .Utf8 {
+		keep(c, text[skip:])
+	} else {
+		count, cut := html.decode(c.bytes[at:], transmute([]u8)text[skip:], kind)
+		c.used += count
+		c.cut |= cut
+	}
+	if c.used == at {
 		return
 	}
 	r := Reader{c, at, c.used}
 	rules_read(&r, number, 0)
+}
+
+// How a sheet is encoded, and how many bytes in front only say that. https://www.w3.org/TR/css-syntax-3/#input-byte-stream
+@(private)
+charset_of :: proc "contextless" (c: ^Sheets, text: string, server: html.Charset) -> (charset: html.Charset, skip: int) {
+	if charset, skip = html.charset_marked(transmute([]u8)text); skip > 0 {
+		return
+	}
+	if server != .Unknown {
+		return server, 0
+	}
+	RULE :: "@charset \""
+	if len(text) > len(RULE) && text[:len(RULE)] == RULE {
+		for i in len(RULE) ..< min(len(text), 1024) {
+			if text[i] == '"' {
+				charset = html.charset_find(text[len(RULE):i])
+				break
+			}
+		}
+		#partial switch charset {
+		case .Unknown:
+		case .Utf16_Le, .Utf16_Be: return .Utf8, 0 // it could be read as it is
+		case: return
+		}
+	}
+	return c.d.charset if c.d.charset != .Unknown else .Utf8, 0
 }
 
 // Rules up to the end, or in a block up to its }

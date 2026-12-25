@@ -353,8 +353,8 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 }
 
 // Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
-// that was imported into one.
-sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false) {
+// that was imported into one. For one with a file of its own `charset` is what the server says about it, or .Unknown.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, charset := html.Charset.Utf8) {
 	if c.sheet_count == 0 {
 		c.sheet_ends[0] = {u32(c.used), 0} // our own
 		c.sheet_count = 1
@@ -364,7 +364,7 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 		name := keep(c, layer)
 		c.layer = layer_of(c, at, at + int(name.count))
 	}
-	sheet_read(c, text, u32(number))
+	sheet_read(c, text, u32(number), charset)
 	c.layer = 0
 	if c.sheet_count < SHEETS_MOST {
 		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}

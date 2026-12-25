@@ -24,6 +24,7 @@ Sheet :: struct {
 	text:       string,
 	layer:      string,
 	layered:    bool,
+	charset:    html.Charset,
 }
 
 Picture :: struct {
@@ -276,6 +277,10 @@ is_void :: proc(name: string) -> bool {
 sheet_load :: proc(s: ^Sheet) {
 	data, _ := file_read(s.path)
 	s.text, _ = ahem_rename(string(data))
+	// What the server of the tests would say: https://web-platform-tests.org/writing-tests/server-features.html#tests-requiring-special-headers
+	if headers, ok := file_read(strings.concatenate({s.path, ".headers"}, context.temp_allocator)); ok {
+		s.charset = html.charset_in(string(headers))
+	}
 }
 
 sheets_find :: proc() {
@@ -325,7 +330,7 @@ sheets_give :: proc() {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
 			} else {
-				css.sheet_add(c, s.text, i + 1, s.layer, s.layered)
+				css.sheet_add(c, s.text, i + 1, s.layer, s.layered, s.charset)
 			}
 			for imported in c.imports[known:c.import_count] {
 				if import_add(i, css.text_of(c, imported.url), css.text_of(c, imported.layer), imported.layered) {

@@ -473,7 +473,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 		// #numeric-character-reference-end-state
 		switch value {
 		case 0, 0xD800 ..= 0xDFFF, 0x110000: value = 0xFFFD
-		case 0x80 ..= 0x9F: value = u32(WINDOWS_1252[value - 0x80])
+		case 0x80 ..= 0x9F: value = u32(charset_tables[.Windows_1252][value - 0x80])
 		}
 		rune_add(t.d, rune(value))
 		return at
