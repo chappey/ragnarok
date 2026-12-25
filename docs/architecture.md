@@ -23,7 +23,7 @@ Three working rules guide the kernel right now:
 | Area | Current state |
 |---|---|
 | Boot | UEFI application; exits boot services and takes over the machine |
-| Size | About 180,000 lines of Odin (December 2026): 14,000 in the kernel with its drivers, the rest in userspace and `meta/` |
+| Size | About 390,000 lines of Odin (December 2026): 18,000 in the kernel with its drivers, the rest in userspace, `meta/` and `tests/` |
 | Memory | Custom x86-64 page tables covering RAM; W^X enforced, guard pages on stacks, one boot arena carved from the largest free memory run (never freed) |
 | Devices | AMD IOMMU isolates DMA per device where present; Intel IOMMU not yet implemented |
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
@@ -36,7 +36,7 @@ Three working rules guide the kernel right now:
 | Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3) that serves up to 16 requests at once; outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
 | Power | Power-off and reset through ACPI, with NVMe disks shut down first; no sleep. Temperature and the state of batteries where the hardware tells (Drivers 18) |
-| Programs | 50 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
+| Programs | 58 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
 Boot sequence: `efi_main` (first clears what the firmware wrote on the screen) -> `kernel_main` (`kernel/main.odin`) -> start `init` and service its hardware requests (`kernel/hardware.odin`).
 
@@ -129,7 +129,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `synth` | An instrument to play on the keyboard, with loops | |
 | `tracker` | Songs, written note by note into patterns | |
 | `gift` | A gift, to be opened on Christmas | |
-| `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
+| `browse` | Web browser with tabs, scripts for the sites that the user allows, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, EPUB books, and office files, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0, ECMA-376 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
 | `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own, and saved as a PDF | RFC 4180 (CSV) |

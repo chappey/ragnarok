@@ -60,11 +60,3 @@ tooltip :: proc "contextless" (c: ^Context, about: draw.Rect, text: string) {
 	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.LINE)
 	label(c, {r.x + theme.PADDING, r.y, max(r.w - 2 * theme.PADDING, 0), r.h}, text, theme.FG_HI)
 }
-
-// -- Scrolling that glides --
-
-Scroll :: struct {
-	at:  f64, // where it is
-	us:  u64, // of the last step, or 0 while it rests
-	set: bool, // it has been anywhere yet
-}
