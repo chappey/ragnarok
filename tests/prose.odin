@@ -71,6 +71,27 @@ fonts_begin :: proc(r: ^Prose_Test, title: string) -> pdf.Prose_Fonts {
 	return {sans, pdf.paper_font(&r.paper, SUBSET_FONTS[2], mono), mono}
 }
 
+// Makes the file once more, in steps of so few letters that they end everywhere, which has to give the same.
+@(private = "file")
+steps_check :: proc(t: ^testing.T, r: ^Prose_Test, source: pdf.Prose_Source, size: [2]f64, title: string) {
+	whole := strings.clone(string(r.file.bytes[:r.file.count]), context.temp_allocator)
+	for letters in ([]int{1, 500}) {
+		steps := 0
+		fonts := fonts_begin(r, title)
+		pdf.prose_begin(&r.prose, &r.paper, size, fonts, "", 0)
+		for !pdf.prose_step(&r.prose, source, letters) {}
+		testing.expect_value(t, r.prose.page, r.pages)
+		fonts = fonts_begin(r, title)
+		pdf.prose_begin(&r.prose, &r.paper, size, fonts, title, r.pages)
+		for !pdf.prose_step(&r.prose, source, letters) {
+			steps += 1
+		}
+		testing.expect(t, letters > 1 || steps + 1 >= len(r.blocks))
+		testing.expect_value(t, pdf.paper_end(&r.paper), pdf.Paper_Error.None)
+		testing.expectf(t, string(r.file.bytes[:r.file.count]) == whole, "%s: other bytes in steps of %d", title, letters)
+	}
+}
+
 // Counts the pages, makes them, and opens the file.
 @(private = "file")
 test_write :: proc(t: ^testing.T, r: ^Prose_Test, blocks: []pdf.Prose_Block, size: [2]f64, title: string) -> bool {
@@ -81,6 +102,7 @@ test_write :: proc(t: ^testing.T, r: ^Prose_Test, blocks: []pdf.Prose_Block, siz
 	fonts = fonts_begin(r, title)
 	pdf.prose_write(&r.prose, &r.paper, source, size, fonts, title, r.pages)
 	testing.expect_value(t, pdf.paper_end(&r.paper), pdf.Paper_Error.None)
+	steps_check(t, r, source, size, title)
 	file := r.file.bytes[:r.file.count]
 	if folder := os.get_env("PROSE_OUT", context.temp_allocator); folder != "" { // for other readers
 		_ = os.write_entire_file(fmt.tprintf("%s/%s.pdf", folder, title), file)
@@ -272,6 +294,36 @@ prose_lays_out_tables :: proc(t: ^testing.T) {
 	testing.expect_value(t, remarks, 60)
 	testing.expect_value(t, short, 4000)
 	testing.expect(t, letters >= 390, "a part of the long word is missing")
+}
+
+// No step takes much longer than it was asked to, whatever the text is made of.
+@(test)
+prose_steps_are_short :: proc(t: ^testing.T) {
+	r := test_make()
+	defer test_free(r)
+	LETTERS :: 10_000
+	rows := make([]pdf.Prose_Block, 5000, context.temp_allocator)
+	for &row, i in rows {
+		row = {kind = .Row, table = 1, text = fmt.tprintf("%d │ a few words │ and some more", i)}
+	}
+	code := strings.repeat("if a { b() }\n", 20_000, context.temp_allocator)
+	for blocks in ([][]pdf.Prose_Block{rows, {{kind = .Heading, level = 1, text = "Code"}, {kind = .Code, text = code}}, {{text = code}}}) {
+		r.blocks = blocks
+		source := pdf.Prose_Source{r, len(blocks), block_get, look_plain}
+		fonts := fonts_begin(r, "")
+		pdf.prose_begin(&r.prose, &r.paper, pdf.PAPER_A4, fonts, "", 0)
+		steps := 0
+		for !pdf.prose_step(&r.prose, source, LETTERS) {
+			testing.expectf(t, r.prose.credit > -2 * LETTERS, "a step was %d letters too long", -r.prose.credit)
+			steps += 1
+		}
+		testing.expect(t, steps > 10)
+	}
+}
+
+@(private = "file")
+look_plain :: proc "contextless" (user_ptr: rawptr, index, at: int) -> pdf.Prose_Look {
+	return {{}, len((^Prose_Test)(user_ptr).blocks[index].text), ""}
 }
 
 // Lines that begin with blanks, or have nothing else, are lines like the others.

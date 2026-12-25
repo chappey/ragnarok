@@ -13,6 +13,11 @@ like. All sizes are points, and our choice. Services 55.25
 
 	pages := prose_pages(t, p, source, PAPER_A4, fonts)              // only counts them
 	prose_write(t, p, source, PAPER_A4, fonts, "Title", pages)
+
+A long text takes seconds. For a program that has something else to do meanwhile there are steps, with the same result:
+
+	prose_begin(t, p, PAPER_A4, fonts, "Title", pages)
+	for !prose_step(t, source, 10_000) {...}
 */
 
 PROSE_EDGE   :: 68 // 24 mm
@@ -34,6 +39,8 @@ PROSE_DONE :: "✓"
 KEPT_MOST :: 8 // headings one below the other that go to another page together
 @(private = "file")
 KNOWN :: 0x250 // letters whose width is looked up only once: those of Europe
+@(private = "file")
+BLOCK_LETTERS :: 16 // our choice: a block takes as long as so many letters, even with none
 
 Prose_Kind :: enum u8 {
 	Paragraph,
@@ -109,6 +116,9 @@ Base :: struct {
 Prose :: struct {
 	p:       ^Paper,
 	source:  Prose_Source,
+	next:    int, // the block to go on with
+	at:      int, // where in its text, or -1 if nothing of it is there yet
+	credit:  int, // letters to look at before this step ends
 	size:    [2]f64,
 	fonts:   [Face]int,
 	title:   string,
@@ -118,27 +128,33 @@ Prose :: struct {
 	y:       f64, // of what comes next
 	bars:    u32, // of the block above
 	// The table that was measured last
-	table:   int, // its first block, or -1
-	table_end: int,
-	columns: int,
-	widths:  [PROSE_CELLS]f64,
+	table:       int, // its first block, or -1
+	table_end:   int, // behind those of its rows that are measured
+	is_measured: bool, // all of them are
+	is_wide:     bool, // it has too many columns
+	columns:     int,
+	widths:      [PROSE_CELLS]f64,
+	least:       [PROSE_CELLS]f64, // the longest word of each
 	letters: [Face][KNOWN]f32, // their widths for a size of 1, or -1
 }
 
 // How many pages it takes. The Paper has its fonts already, and nothing comes into it.
 prose_pages :: proc "contextless" (t: ^Prose, p: ^Paper, source: Prose_Source, size: [2]f64, fonts: Prose_Fonts) -> int {
-	prose_run(t, p, source, size, fonts, "", 0)
+	prose_begin(t, p, size, fonts, "", 0)
+	for !prose_step(t, source, max(int)) {}
 	return t.page
 }
 
 // Puts all of it into a document. `pages` is what prose_pages has said, for the numbers.
 prose_write :: proc "contextless" (t: ^Prose, p: ^Paper, source: Prose_Source, size: [2]f64, fonts: Prose_Fonts, title: string, pages: int) {
-	prose_run(t, p, source, size, fonts, title, max(pages, 1))
+	prose_begin(t, p, size, fonts, title, max(pages, 1))
+	for !prose_step(t, source, max(int)) {}
 }
 
-@(private = "file")
-prose_run :: proc "contextless" (t: ^Prose, p: ^Paper, source: Prose_Source, size: [2]f64, fonts: Prose_Fonts, title: string, pages: int) {
-	t.p, t.source, t.size, t.title, t.pages = p, source, size, title, pages
+// With 0 `pages` they are only counted, and are in t.page at the end. The title has to stay until then.
+prose_begin :: proc "contextless" (t: ^Prose, p: ^Paper, size: [2]f64, fonts: Prose_Fonts, title: string, pages: int) {
+	t.p, t.size, t.title, t.pages = p, size, title, pages
+	t.next, t.at = 0, -1
 	t.fonts = {.Sans = fonts.sans, .Strong = fonts.strong, .Mono = fonts.mono}
 	t.page, t.is_open, t.y, t.bars, t.table = 0, false, 0, 0, -1
 	for &face in t.letters {
@@ -146,14 +162,32 @@ prose_run :: proc "contextless" (t: ^Prose, p: ^Paper, source: Prose_Source, siz
 			width = -1
 		}
 	}
-	for i in 0 ..< source.count {
-		if p.error != .None || t.page > PAPER_PAGES_MOST {
-			return
+}
+
+// Goes on for about so many letters, but always for some. True once all is done, or after an error of the Paper. The source
+// has to say the same in each step.
+prose_step :: proc "contextless" (t: ^Prose, source: Prose_Source, letters: int) -> bool {
+	t.source, t.credit = source, letters
+	for t.next < source.count {
+		if t.p.error != .None || t.page > PAPER_PAGES_MOST {
+			return true
 		}
-		block := block_get(t, i)
-		block_put(t, i, &block)
+		if t.credit <= 0 || !table_ready(t, t.next) {
+			return false
+		}
+		t.credit -= BLOCK_LETTERS
+		block := block_get(t, t.next)
+		if t.at >= 0 {
+			lines_put(t, t.next, &block)
+		} else {
+			block_put(t, t.next, &block)
+		}
+		if t.at < 0 {
+			t.next += 1
+		}
 	}
 	page_close(t)
+	return true
 }
 
 // -- Pages --
@@ -304,6 +338,7 @@ letter_next :: proc "contextless" (t: ^Prose, pen: ^Pen) -> (letter: rune, width
 		pen.face, pen.size = face_of(&pen.base, &pen.look)
 	}
 	pen.first = pen.at
+	t.credit -= 1
 	letter = xml.char_next(pen.text, &pen.at)
 	switch {
 	case .Hidden in pen.look.style, letter == '\n':
@@ -548,12 +583,18 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 	left := left_of(t, block)
 	x, room := PROSE_EDGE + left, t.size.x - 2 * PROSE_EDGE - left
 	begin := text_begin(block)
+	from := begin if t.at < 0 else t.at
+	t.at = -1
 	if begin >= len(block.text) && block.marker != "" { // an item with nothing in it
 		bars_draw(t, block, block.bars, t.y, base.line)
 		marker_draw(t, block, x, t.y, base)
 		t.y += base.line
 	}
-	for at := begin; at < len(block.text); {
+	for at := from; at < len(block.text); {
+		if t.credit <= 0 && at > from { // the rest is for the next step
+			t.at = at
+			return
+		}
 		fits := max(int((bottom_of(t) - t.y + 0.01) / base.line), 0)
 		count := lines_count(t, index, block, at, fits + 2)
 		if count > fits { // never one line alone, neither here nor on the next page
@@ -644,30 +685,76 @@ cell_next :: proc "contextless" (text: string, at: ^int) -> (first, end: int, ok
 	return first, end, true
 }
 
-// Settles the widths of the table that a row belongs to: as wide as its texts are, or, if that is too much, each at least as
-// wide as its longest word and more for those with more text. No columns if it has too many of them.
+@(private = "file")
+table_has :: proc "contextless" (t: ^Prose, index: int) -> bool {
+	return t.table >= 0 && t.is_measured && index >= t.table && index < t.table_end
+}
+
+// Measures the table that a block is of, or that a heading stands above, as block_put will ask for it. A long one takes
+// several steps: false until then.
+@(private = "file")
+table_ready :: proc "contextless" (t: ^Prose, index: int) -> bool {
+	if t.table >= 0 && !t.is_measured {
+		return table_measure(t)
+	}
+	for i in index ..< min(index + KEPT_MOST, t.source.count) {
+		block := block_get(t, i)
+		if block.kind == .Row {
+			if table_has(t, i) {
+				return true
+			}
+			table_begin(t, i)
+			return table_measure(t)
+		}
+		if block.kind != .Heading {
+			break
+		}
+	}
+	return true
+}
+
+// Finds the table of a row, as `block` is.
 @(private = "file")
 table_find :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
-	if t.table >= 0 && index >= t.table && index < t.table_end {
+	if table_has(t, index) {
 		return
 	}
+	table_begin(t, index)
+	for !table_measure(t) {
+		t.credit = max(int)
+	}
+	block^ = block_get(t, index)
+}
+
+@(private = "file")
+table_begin :: proc "contextless" (t: ^Prose, index: int) {
 	t.table, t.table_end, t.columns = index, index, 0
-	base := base_of(block)
-	least: [PROSE_CELLS]f64
-	t.widths = {}
-	room := t.size.x - 2 * PROSE_EDGE - left_of(t, block)
-	is_wide := false
-	for i in index ..< t.source.count {
+	t.is_measured, t.is_wide = false, false
+	t.widths, t.least = {}, {}
+}
+
+// Settles the widths of a table: as wide as its texts are, or, if that is too much, each at least as wide as its longest
+// word and more for those with more text. No columns if it has too many of them. False if the step ends before that.
+@(private = "file")
+table_measure :: proc "contextless" (t: ^Prose) -> bool {
+	head := block_get(t, t.table)
+	table, base := head.table, base_of(&head)
+	room := t.size.x - 2 * PROSE_EDGE - left_of(t, &head)
+	for i := t.table_end; i < t.source.count; i += 1 {
+		if t.credit <= 0 {
+			return false
+		}
+		t.credit -= BLOCK_LETTERS
 		row := block_get(t, i)
-		if i > index && (row.kind != .Row || row.table != block.table || row.table == 0) {
+		if i > t.table && (row.kind != .Row || row.table != table || row.table == 0) {
 			break
 		}
 		t.table_end = i + 1
 		column := 0
-		for at := 0; !is_wide; column += 1 {
+		for at := 0; !t.is_wide; column += 1 {
 			first, end := cell_next(row.text, &at) or_break
 			if column == PROSE_CELLS {
-				is_wide = true
+				t.is_wide = true
 				break
 			}
 			for from := first; from < end; {
@@ -678,34 +765,35 @@ table_find :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 			for from := first; from < end; {
 				width: f64
 				_, from, width = line_fit(t, i, row.text, from, end, 0, base)
-				least[column] = max(least[column], width)
+				t.least[column] = max(t.least[column], width)
 			}
 		}
 		t.columns = max(t.columns, column)
 	}
-	block^ = block_get(t, index)
-	if is_wide {
+	t.is_measured = true
+	if t.is_wide {
 		t.columns = 0
-		return
+		return true
 	}
 	room -= f64(2 * PROSE_PAD * (t.columns - 1))
 	sum, sum_least := 0.0, 0.0
 	for i in 0 ..< t.columns {
-		least[i] = min(least[i], room / 3) // our choice: a longer word is broken
+		t.least[i] = min(t.least[i], room / 3) // our choice: a longer word is broken
 		sum += t.widths[i]
-		sum_least += least[i]
+		sum_least += t.least[i]
 	}
 	switch {
 	case sum <= room:
 	case sum_least >= room:
 		for i in 0 ..< t.columns {
-			t.widths[i] = max(least[i] * room / sum_least, 1)
+			t.widths[i] = max(t.least[i] * room / sum_least, 1)
 		}
 	case:
 		for i in 0 ..< t.columns {
-			t.widths[i] = least[i] + (room - sum_least) * (t.widths[i] - least[i]) / (sum - sum_least)
+			t.widths[i] = t.least[i] + (room - sum_least) * (t.widths[i] - t.least[i]) / (sum - sum_least)
 		}
 	}
+	return true
 }
 
 @(private = "file")
