@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8696
-fail 1846
+pass 8697
+fail 1845
 blank 29
 crash 0
 hang 0
@@ -724,7 +724,6 @@ fail balance-start-bias-001.html
 fail balance-start-bias-002.html
 fail balance-start-bias-003.html
 fail balance-zero-size.html
-fail webkit-box-no-balance.html
 
 css/css-flexbox/
 fail baseline-outside-flex-item.html
