@@ -1,9 +1,8 @@
 package read
 
-import "lib:fmt"
-import "lib:inflate"
-import "lib:zip"
+import "lib:parts"
 import "lib:xml"
+import "lib:zip"
 
 /*
 The text of an EPUB book, which is a ZIP archive with a list of its parts and their order. EPUB 3.3, 4.2.6.3.1 and 5.7:
@@ -17,7 +16,7 @@ PACKAGE_BYTES :: 2 << 20
 CHAPTER_BYTES :: 8 << 20
 UNPACKED_MOST :: 64 << 20 // of all chapters together
 ITEMS_MOST    :: 4096
-PATH_MOST     :: 1024
+PATH_MOST     :: parts.PATH_MOST
 EPUB_BYTES    :: LIST_BYTES + PACKAGE_BYTES + CHAPTER_BYTES // of memory while it is read
 #assert(LIST_BYTES >= zip.ROOM_LEAST)
 
@@ -65,10 +64,7 @@ Item :: struct {
 }
 
 Epub :: struct {
-	archive:    zip.Archive,
-	decoder:    inflate.Decoder,
-	hashes:     [zip.ENTRIES_MOST]u32, // of the name of each entry
-	places:     [zip.ENTRIES_MOST]u32, // of each entry in the list
+	using parts: parts.Package,
 	items:      [ITEMS_MOST]Item,
 	item_count: int,
 	folder:     [PATH_MOST]u8, // that the package document is in, with a slash at the end, or nothing
@@ -77,20 +73,14 @@ Epub :: struct {
 
 // `meanwhile` is called now and then, if it is set. `memory` has EPUB_BYTES, and nothing of it is needed afterwards.
 epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, user_ptr: rawptr, memory: []u8, meanwhile: proc "contextless" () = nil) -> Error {
-	if _, error := zip.open(&e.archive, size, read, user_ptr, memory[:LIST_BYTES]); error != .None {
+	if error := parts.open(&e.parts, size, read, user_ptr, memory[:LIST_BYTES]); error != .None {
 		return error
-	}
-	at := 0
-	for i in 0 ..< e.archive.entries {
-		e.places[i] = u32(at)
-		entry, _ := zip.entry_next(&e.archive, &at)
-		e.hashes[i] = name_hash(entry.name)
 	}
 	room := memory[LIST_BYTES:][:PACKAGE_BYTES]
 	encryption_check(e, room) or_return
 
 	path_memory: [PATH_MOST]u8
-	container, state := part_load(e, "META-INF/container.xml", room)
+	container, state := parts.load(e, "META-INF/container.xml", room)
 	#partial switch state {
 	case .Missing: return .No_Container
 	case .Damaged, .Cut: return .Package_Damaged
@@ -100,21 +90,17 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 	for t in xml.token_next(&s) {
 		if path == "" && t.kind == .Open && t.name == "rootfile" {
 			href, _ := xml.attribute(t.attributes, "full-path")
-			path, _ = path_resolve(path_memory[:], "", href)
+			path, _ = parts.path_resolve(path_memory[:], "", href)
 		}
 	}
 	package_text: string
-	package_text, state = part_load(e, path, room)
+	package_text, state = parts.load(e, path, room)
 	#partial switch state {
 	case .Missing: return .No_Package
 	case .Damaged: return .Package_Damaged
 	case .Cut:     return .Package_Too_Long
 	}
-	folder := len(path)
-	for folder > 0 && path[folder - 1] != '/' {
-		folder -= 1
-	}
-	base := string(e.folder[:copy(e.folder[:], path[:folder])])
+	base := string(e.folder[:copy(e.folder[:], parts.folder_of(path))])
 
 	// The spine comes behind the manifest. 5.7.1
 	e.item_count, e.unpacked = 0, 0
@@ -144,7 +130,7 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 			item.id, _ = xml.attribute(t.attributes, "id")
 			item.href, _ = xml.attribute(t.attributes, "href")
 			item.type, _ = xml.attribute(t.attributes, "media-type")
-			item.hash = name_hash(item.id)
+			item.hash = parts.name_hash(item.id)
 			e.item_count += 1
 		case "spine": seen_spine = true
 		case "itemref":
@@ -177,8 +163,8 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 		return
 	}
 	path_memory: [PATH_MOST]u8
-	path, _ := path_resolve(path_memory[:], base, item.href)
-	text, state := part_load(e, path, room)
+	path, _ := parts.path_resolve(path_memory[:], base, item.href)
+	text, state := parts.load(e, path, room)
 	e.unpacked += len(text)
 	if state == .Missing || xml.begins(text, "\xFE\xFF") || xml.begins(text, "\xFF\xFE") { // UTF-16 is allowed, but rare
 		b.missing += 1
@@ -204,7 +190,7 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 
 @(private = "file")
 item_find :: proc "contextless" (e: ^Epub, id: string) -> ^Item {
-	hash := name_hash(id)
+	hash := parts.name_hash(id)
 	for &item in e.items[:e.item_count] {
 		if item.hash == hash && item.id == id {
 			return &item
@@ -220,7 +206,7 @@ specification.
 */
 @(private = "file")
 encryption_check :: proc "contextless" (e: ^Epub, room: []u8) -> Error {
-	text, state := part_load(e, "META-INF/encryption.xml", room)
+	text, state := parts.load(e, "META-INF/encryption.xml", room)
 	#partial switch state {
 	case .Missing:       return nil
 	case .Damaged, .Cut: return .Encryption_Unknown
@@ -242,129 +228,4 @@ encryption_check :: proc "contextless" (e: ^Epub, room: []u8) -> Error {
 		return Epub_Error.Encrypted
 	}
 	return nil
-}
-
-// -- Parts of the archive --
-
-@(private = "file")
-Sink :: struct {
-	room:  []u8,
-	count: int,
-}
-
-@(private = "file")
-State :: enum u8 {
-	Whole,
-	Missing,
-	Damaged, // what is there may be wrong
-	Cut, // there was no more room
-}
-
-@(private = "file")
-part_load :: proc "contextless" (e: ^Epub, path: string, room: []u8) -> (text: string, state: State) {
-	hash := name_hash(path)
-	for i in 0 ..< e.archive.entries {
-		if e.hashes[i] != hash {
-			continue
-		}
-		at := int(e.places[i])
-		entry, _ := zip.entry_next(&e.archive, &at)
-		if entry.is_folder || !fmt.equal_fold(entry.name, path) {
-			continue
-		}
-		sink := Sink{room = room}
-		error := zip.entry_unpack(&e.archive, &entry, &e.decoder, sink_put, &sink)
-		#partial switch error {
-		case .None:
-		case .Stopped: state = .Cut
-		case:          state = .Damaged
-		}
-		return xml.newlines_unify(room[:sink.count]), state
-	}
-	return "", .Missing
-}
-
-@(private = "file")
-sink_put :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
-	s := (^Sink)(user_ptr)
-	count := copy(s.room[s.count:], bytes)
-	s.count += count
-	return count == len(bytes)
-}
-
-// FNV-1a, in small letters: some books do not write a name twice in the same way.
-@(private = "file")
-name_hash :: proc "contextless" (name: string) -> u32 {
-	hash := u32(2166136261)
-	for i in 0 ..< len(name) {
-		hash = (hash ~ u32(fmt.lower(name[i]))) * 16777619
-	}
-	return hash
-}
-
-/*
-The path in the archive that an address in a file of the folder `base` means, which ends with a slash. EPUB 3.3, 4.2.5
-and 5.2: https://www.w3.org/TR/epub-33/#sec-container-iri. False if it is too long, leads out of the archive, or out
-of the book. The path is only ever compared with the names in the archive.
-*/
-path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: string, ok: bool) {
-	count := 0
-	name := 0 // where the last part begins
-	add :: proc "contextless" (into: []u8, count, name: ^int, c: u8) -> bool {
-		if c == '/' {
-			switch string(into[name^:count^]) {
-			case "", ".": count^ = name^
-			case "..":
-				if name^ == 0 {
-					return false
-				}
-				name^ -= 1
-				for name^ > 0 && into[name^ - 1] != '/' {
-					name^ -= 1
-				}
-				count^ = name^
-			case:
-				if count^ == len(into) {
-					return false
-				}
-				into[count^] = '/'
-				count^ += 1
-				name^ = count^
-			}
-			return true
-		}
-		if count^ == len(into) {
-			return false
-		}
-		into[count^] = c
-		count^ += 1
-		return true
-	}
-	if !xml.begins(href, "/") {
-		for i in 0 ..< len(base) {
-			add(into, &count, &name, base[i]) or_return
-		}
-	}
-	for at := 0; at < len(href); {
-		if href[at] == '#' || href[at] == '?' {
-			break
-		}
-		if href[at] == '%' && at + 2 < len(href) {
-			high, low := fmt.hex_digit(href[at + 1]), fmt.hex_digit(href[at + 2])
-			if high < 16 && low < 16 {
-				add(into, &count, &name, high << 4 | low) or_return
-				at += 3
-				continue
-			}
-		}
-		bytes, size := fmt.utf8_put(xml.char_next(href, &at, true))
-		for c in bytes[:size] {
-			add(into, &count, &name, c) or_return
-		}
-	}
-	last := string(into[name:count])
-	if last == "" || last == "." || last == ".." {
-		return // a folder
-	}
-	return string(into[:count]), true
 }

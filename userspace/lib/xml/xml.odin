@@ -21,6 +21,7 @@ Scanner :: struct {
 	text: string,
 	at:   int,
 	ends: [enum u8 {Comment, Data, Instruction, Doctype}]bool, // there are no more of these ends
+	is_part: bool, // more follows, so that what may go on behind the end of `text` waits there, at `at`
 }
 
 token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
@@ -30,6 +31,9 @@ token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
 			end := 1
 			for end < len(rest) && rest[end] != '<' {
 				end += 1
+			}
+			if end == len(rest) && s.is_part {
+				return
 			}
 			s.at += end
 			return {text = rest[:end]}, true
@@ -54,6 +58,10 @@ token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
 				return t, true
 			}
 		}
+		if end == 0 && s.is_part && !sign_alone(rest) {
+			s.ends = {}
+			return
+		}
 		if end == 0 { // only a sign
 			s.at += 1
 			return {text = rest[:1]}, true
@@ -61,6 +69,20 @@ token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
 		s.at += end
 	}
 	return
+}
+
+// Whether a < can be no tag, whatever follows: another one comes before it ends.
+@(private = "file")
+sign_alone :: proc "contextless" (text: string) -> bool {
+	if len(text) < 2 || text[1] == '!' || text[1] == '?' {
+		return false
+	}
+	for i in 1 ..< len(text) {
+		if text[i] == '<' {
+			return true
+		}
+	}
+	return false
 }
 
 begins :: proc "contextless" (text, start: string) -> bool {
