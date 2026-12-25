@@ -333,7 +333,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/preventExtensions/
 	trap-is-not-callable-realm.js
-	trap-is-undefined-target-is-proxy.js
 + built-ins/Proxy/revocable/
 	tco-fn-realm.js
 + built-ins/Proxy/set/
@@ -511,8 +510,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm.js
 + harness/
 	assert-throws-same-realm.js
-	asyncHelpers-asyncTest-module.js
-	asyncHelpers-asyncTest-without-async-flag-module.js
 	asyncHelpers-throwsAsync-same-realm.js
 - intl402/
 + intl402/Array/prototype/toLocaleString/
@@ -582,25 +579,15 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unit-ko-KR.js
 	unit-zh-TW.js
 + intl402/TypedArray/prototype/toLocaleString/
-+ language/comments/hashbang/
-	module.js
-+ language/eval-code/direct/
-	export.js
-	import.js
 + language/eval-code/indirect/
-	export.js
-	import.js
 	realm.js
-- language/export/
 + language/expressions/
 	tco-pos.js
 + language/expressions/assignmenttargettype/
 	direct-importcall-defer.js
 	direct-importcall-source.js
-	direct-importcall.js
 	parenthesized-importcall-defer.js
 	parenthesized-importcall-source.js
-	parenthesized-importcall.js
 + language/expressions/async-generator/
 	eval-body-proto-realm.js
 + language/expressions/call/
@@ -612,12 +599,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-non-eval-global.js
 	tco-non-eval-with.js
 + language/expressions/class/
-	class-name-ident-await-escaped-module.js
-	class-name-ident-await-module.js
-	cpn-class-expr-accessors-computed-property-name-from-await-expression.js
-	cpn-class-expr-computed-property-name-from-await-expression.js
-	cpn-class-expr-fields-computed-property-name-from-await-expression.js
-	cpn-class-expr-fields-methods-computed-property-name-from-await-expression.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm.js
 	private-method-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
@@ -630,7 +611,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	private-static-setter-multiple-evaluations-of-class-realm.js
 - language/expressions/class/decorator/syntax/
 + language/expressions/class/elements/
-	class-name-static-initializer-default-export.js
 	field-definition-accessor-no-line-terminator.js
 + language/expressions/class/elements/syntax/valid/
 	grammar-field-accessor.js
@@ -652,8 +632,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-right.js
 + language/expressions/new/
 	non-ctor-err-realm.js
-+ language/expressions/object/
-	cpn-obj-lit-computed-property-name-from-await-expression.js
 + language/expressions/super/
 	realm.js
 + language/expressions/tagged-template/
@@ -662,26 +640,38 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-member.js
 + language/identifier-resolution/
 	assign-to-global-undefined.js
-- language/import/
+- language/import/import-attributes/
+- language/import/import-bytes/
+- language/import/import-defer/
 + language/literals/regexp/
 	S7.8.5_A1.1_T2.js
 	S7.8.5_A1.4_T2.js
 	S7.8.5_A2.1_T2.js
 	S7.8.5_A2.4_T2.js
-- language/module-code/
-+ language/reserved-words/
-	await-module.js
++ language/module-code/
+	verify-dfs.js
++ language/module-code/ambiguous-export-bindings/
+	namespace-unambiguous-if-import-source-and-export.js
+- language/module-code/import-attributes/
+- language/module-code/source-phase-import/
++ language/module-code/top-level-await/
+	await-dynamic-import-rejection.js
+	await-dynamic-import-resolution.js
+	dynamic-import-of-waiting-module.js
+	dynamic-import-rejection.js
+	dynamic-import-resolution.js
+	fulfillment-order.js
+	import-evaluated-non-root-module.js
+	module-graphs-does-not-hang.js
+	rejection-order.js
+	unobservable-global-async-evaluation-count-reset.js
++ language/module-code/top-level-await/syntax/
+	await-expr-dyn-import.js
+	catch-parameter.js
 - language/statements/await-using/
 + language/statements/block/
 	tco-stmt-list.js
 	tco-stmt.js
-+ language/statements/class/
-	class-name-ident-await-escaped-module.js
-	class-name-ident-await-module.js
-	cpn-class-decl-accessors-computed-property-name-from-await-expression.js
-	cpn-class-decl-computed-property-name-from-await-expression.js
-	cpn-class-decl-fields-computed-property-name-from-await-expression.js
-	cpn-class-decl-fields-methods-computed-property-name-from-await-expression.js
 - language/statements/class/decorator/syntax/
 + language/statements/class/elements/
 	field-definition-accessor-no-line-terminator.js
@@ -715,8 +705,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-if-body.js
 + language/statements/labeled/
 	tco.js
-	value-await-module-escaped.js
-	value-await-module.js
 + language/statements/return/
 	tco.js
 + language/statements/switch/
@@ -842,9 +830,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	toLocaleString.js
 	toStringTag-cross-compartment.js
 	values.js
-+ staging/sm/async-functions/
-	async-contains-unicode-escape-module.js
-	async-function-declaration-in-modules.js
 + staging/sm/class/
 	derivedConstructorArrowEvalNestedSuperCall.js
 	extendBuiltinConstructors.js
@@ -863,16 +848,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	function-properties.js
 	new-cross-compartment.js
 	quote-string-for-nul-character.js
-+ staging/sm/fields/
-	await-identifier-module-1.js
-	await-identifier-module-2.js
-	await-identifier-module-3.js
 + staging/sm/generators/
 	yield-star-throw-htmldda.js
 + staging/sm/lexical-environment/
 	block-scoped-functions-annex-b-label.js
 	block-scoped-functions-deprecated-redecl.js
-- staging/sm/module/
 + staging/sm/object/
 	setPrototypeOf-cross-realm-cycle.js
 + staging/sm/regress/
