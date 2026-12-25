@@ -311,20 +311,37 @@ number_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 json_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := to_string(vm, arg(args, 0)) or_return
 	reviver := arg(args, 1)
-	r := Reader{vm = vm, s = s, notes = is_callable(reviver)}
-	keep(vm, string_value(s)) // The function can read all of it again.
+	keep(vm, string_value(s)) // It may be read again between calls of the function.
+	r := Reader{vm = vm, s = s}
+	if is_callable(reviver) {
+		r.notes = takes_source(vm, as_object(reviver)) or_return
+	}
 	result = value_read(&r) or_return
 	blanks_skip(&r)
 	if r.at < int(s.length) {
 		return UNDEFINED, unexpected(&r)
 	}
-	if r.notes {
+	if is_callable(reviver) {
 		holder := plain_new(vm)
 		(holder != nil) or_return
 		(entry_add(vm, holder, vm.names[.Empty], result, PLAIN) != nil) or_return
 		return revive(&r, holder, vm.names[.Empty], reviver, r.note, 0)
 	}
 	return result, true
+}
+
+// Whether a function could notice that it gets no third argument. Most only have two parameters, and what goes into the third
+// takes longer than all the rest.
+@(private="file")
+takes_source :: proc "contextless" (vm: ^VM, o: ^Object) -> (takes, ok: bool) {
+	if o.kind != .Function || (^Function)(o).code == nil {
+		return true, true
+	}
+	code := (^Function)(o).code
+	if .Lazy in code.traits {
+		code_compile(vm, code) or_return // It is called soon, and what its parameters are like is not known before.
+	}
+	return code.params > 2 || code.traits & {.Simple_Parameters, .Has_Arguments, .Has_Eval, .Has_Rest} != {.Simple_Parameters}, true
 }
 
 /*
@@ -345,8 +362,11 @@ revive :: proc "contextless" (r: ^Reader, holder: ^Object, key, reviver, note: V
 		return UNDEFINED, throw_range(vm, "JSON is nested too deeply")
 	}
 	v := get(vm, object_value(holder), key) or_return
-	about := plain_new(vm)
-	(about != nil) or_return
+	about: ^Object
+	if r.notes {
+		about = plain_new(vm)
+		(about != nil) or_return
+	}
 	if is_int(note) && !is_object(v) {
 		r.at = int(as_int(note))
 		before := value_read(r) or_return
@@ -393,6 +413,9 @@ revive :: proc "contextless" (r: ^Reader, holder: ^Object, key, reviver, note: V
 		}
 	}
 	name := number_string(vm, key) or_return if is_int(key) else key
+	if about == nil {
+		return call(vm, reviver, object_value(holder), name, v)
+	}
 	return call(vm, reviver, object_value(holder), name, v, object_value(about))
 }
 
