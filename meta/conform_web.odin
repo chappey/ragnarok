@@ -99,12 +99,12 @@ conform_web :: proc(args: []string) {
 	began := time.tick_now()
 	results := wpt_run(suite, files, min(o.jobs, len(files)))
 	wpt_table(results)
-	fmt.printfln("Took %.1f s", time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("[%.1fs]", time.duration_seconds(time.tick_since(began)))
 	bad := 0
 	for r in results {
 		if r.status == .Crash || r.status == .Hang {
 			if bad == 0 {
-				fmt.println("\nMistakes that a page could use:")
+				fmt.println("\nFailures:")
 			}
 			bad += 1
 			fmt.printfln("  %v %s: %s", r.status, r.name, r.note)
@@ -119,7 +119,7 @@ conform_web :: proc(args: []string) {
 	}
 	worse := wpt_compare(results)
 	if worse > 0 {
-		fail("%d tests are worse than in %s", worse, WPT_RESULTS)
+		fail("%d regressions against %s", worse, WPT_RESULTS)
 	}
 }
 
@@ -326,7 +326,7 @@ wpt_table :: proc(results: []Wpt_Result) {
 	texts, _ := slice.map_keys(reasons)
 	slice.sort(texts)
 	for text in texts {
-		fmt.printfln("  left out: %5d %s", reasons[text], text)
+		fmt.printfln("  skipped: %5d %s", reasons[text], text)
 	}
 }
 
@@ -403,7 +403,7 @@ wpt_compare :: proc(results: []Wpt_Result) -> (worse: int) {
 			better += 1
 		} else if was == "pass" || r.status == .Crash || r.status == .Hang {
 			if worse == 0 {
-				fmt.println("\nWorse than before:")
+				fmt.println("\nRegressions:")
 			}
 			worse += 1
 			fmt.printfln("  %s, was %s: %s %s", now, was, r.name, r.note)

@@ -68,12 +68,12 @@ conform_dom :: proc(args: []string) {
 		append(&results, f)
 	}
 	dom_table(results[:])
-	fmt.printfln("Took %.1f s", time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("[%.1fs]", time.duration_seconds(time.tick_since(began)))
 	bad := 0
 	for f in results {
 		if f.status == .Crash || f.status == .Hang {
 			if bad == 0 {
-				fmt.println("\nMistakes that a page could use:")
+				fmt.println("\nFailures:")
 			}
 			bad += 1
 			fmt.printfln("  %v %s: %s", f.status, f.name, f.note)
@@ -88,7 +88,7 @@ conform_dom :: proc(args: []string) {
 	}
 	worse := dom_compare(results[:])
 	if worse > 0 {
-		fail("%d files are worse than in %s", worse, DOM_RESULTS)
+		fail("%d regressions against %s", worse, DOM_RESULTS)
 	}
 }
 
@@ -140,7 +140,7 @@ dom_table :: proc(results: []Dom_File) {
 	texts, _ := slice.map_keys(reasons)
 	slice.sort(texts)
 	for text in texts {
-		fmt.printfln("  left out: %5d %s", reasons[text], text)
+		fmt.printfln("  skipped: %5d %s", reasons[text], text)
 	}
 }
 
@@ -190,7 +190,7 @@ dom_compare :: proc(results: []Dom_File) -> (worse: int) {
 		switch {
 		case f.right < was || is_bad:
 			if worse == 0 {
-				fmt.println("\nWorse than before:")
+				fmt.println("\nRegressions:")
 			}
 			worse += 1
 			fmt.printfln("  %d of %d, was %d: %s %s", f.right, f.whole, was, f.name, f.note)

@@ -144,7 +144,7 @@ file_put :: proc(wire: ^Wire, from, to: string) {
 
 transfer_tell :: proc(path: string, size: int, began: time.Tick) {
 	seconds := time.duration_seconds(time.tick_since(began))
-	fmt.printfln("Saved %s, %s in %.1f s", path, size_text(i64(size)), seconds)
+	fmt.printfln("Saved %s, %s in %.1fs", path, size_text(i64(size)), seconds)
 }
 
 // What came of a screenshot

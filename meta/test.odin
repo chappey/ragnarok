@@ -48,7 +48,7 @@ check :: proc(args: []string) {
 		jobs_fail(jobs[:])
 	}
 	docs_fail(faults)
-	fmt.printfln("Checked %d targets in %.1f s", len(jobs), time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("Checked %d targets in %.1fs", len(jobs), time.duration_seconds(time.tick_since(began)))
 }
 
 // What a build of the system does not look at.
@@ -103,7 +103,7 @@ test :: proc(args: []string) {
 	if !finish(start(command[:])) {
 		fail("the tests failed")
 	}
-	fmt.printfln("All good in %.1f s", time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("All good in %.1fs", time.duration_seconds(time.tick_since(began)))
 }
 
 // One thread: the libraries make their tables when they are first used, as each program of the system has only one.
@@ -263,7 +263,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 			c.runs = false
 			running -= 1
 			good := err == nil && state.exit_code == 0
-			fmt.printfln("  %s %2d %-24s %5.1f s", "ok    " if good else "FAILED", i + 1, scenario_name(c.file), time.duration_seconds(time.tick_since(c.began)))
+			fmt.printfln("  %s %2d %-24s %5.1fs", "ok    " if good else "FAILED", i + 1, scenario_name(c.file), time.duration_seconds(time.tick_since(c.began)))
 			if !good {
 				failed += 1
 				fmt.eprint(string(read_file(c.said)))
@@ -274,7 +274,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 	if failed > 0 {
 		fail("%d of %d machines failed", failed, count)
 	}
-	fmt.printfln("Good: %d machines, up to %d at once, started, worked and turned themselves off in %.1f s", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("Good: %d machines, up to %d at once, started, worked and turned themselves off in %.1fs", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
 }
 
 vm_test_one :: proc(o: Options, file: string, wanted: []string) {
@@ -291,15 +291,15 @@ vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 	}
 	m := Machine{options = o.machine, port = o.rpc, name = scenario_name(file)}
 	machine_start(&m, o)
-	fmt.printfln(PLACE_HAS + " %d, at port %d", g_vm.pid, m.port)
+	fmt.printfln(PLACE_HAS + " %d (port %d)", g_vm.pid, m.port)
 	machine_ready(&m)
-	fmt.printfln("  The desktop is there after %.1f s", time.duration_seconds(time.tick_since(m.began)))
+	fmt.printfln("  The desktop is there after %.1fs", time.duration_seconds(time.tick_since(m.began)))
 	for step in steps {
 		scenario_step(&m, file, step)
 	}
 	fmt.printfln("  All %d steps of %s work", len(steps), file)
 	machine_halt(&m)
-	fmt.printfln("Good: it started, worked and turned itself off in %.1f s", time.duration_seconds(time.tick_since(m.began)))
+	fmt.printfln("Good: it started, worked and turned itself off in %.1fs", time.duration_seconds(time.tick_since(m.began)))
 }
 
 machine_start :: proc(m: ^Machine, o: Options) {

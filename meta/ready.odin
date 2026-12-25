@@ -22,7 +22,7 @@ ready :: proc(args: []string) {
 	steps: [dynamic]string
 	since := began
 	step :: proc(steps: ^[dynamic]string, since: ^time.Tick, name: string) {
-		append(steps, fmt.tprintf("%s %.1f s", name, time.duration_seconds(time.tick_since(since^))))
+		append(steps, fmt.tprintf("%s %.1fs", name, time.duration_seconds(time.tick_since(since^))))
 		since^ = time.tick_now()
 	}
 
@@ -63,7 +63,7 @@ ready :: proc(args: []string) {
 		passed_write("conform-js", digest)
 		step(&steps, &since, "conform js")
 	}
-	fmt.printfln("Ready for a commit after %.1f s: %s", time.duration_seconds(time.tick_since(began)), strings.join(steps[:], ", "))
+	fmt.printfln("Ready for a commit after %.1fs: %s", time.duration_seconds(time.tick_since(began)), strings.join(steps[:], ", "))
 }
 
 /*

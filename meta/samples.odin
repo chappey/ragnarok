@@ -17,6 +17,7 @@ GIVEN :: ".samples" // behind the path of the disk
 
 @(private = "file")
 Disk :: struct {
+	path:          string,
 	file:          ^os.File,
 	bytes:         int, // of a cluster
 	fat, heap:     int, // where they are in the file
@@ -37,7 +38,7 @@ Folder :: struct {
 
 // For a disk that nobody uses at the moment.
 samples_bring :: proc(path: string) {
-	d: Disk
+	d := Disk{path = path}
 	err: os.Error
 	if d.file, err = os.open(path, {.Read, .Write}); err != nil {
 		return // one that is only to be read
@@ -61,7 +62,7 @@ samples_bring :: proc(path: string) {
 		}
 	}
 	if d.failed || len(d.bitmap) < (d.clusters + 7) / 8 {
-		fmt.eprintfln("%s is damaged, so it gets no new samples", path)
+		fmt.eprintfln("warning: %s is corrupt; skipping assets", path)
 		return
 	}
 	list := strings.concatenate({path, GIVEN})
@@ -80,7 +81,7 @@ samples_bring :: proc(path: string) {
 		given_write(path, d.given[:])
 	}
 	if d.put > 0 {
-		fmt.printfln("Put %d new samples on %s", d.put, path)
+		fmt.printfln("  assets  %s (+%d)", path, d.put)
 	}
 }
 
@@ -175,7 +176,7 @@ clusters_take :: proc(d: ^Disk, count: int) -> int {
 			return first
 		}
 	}
-	fmt.eprintln("The files disk has no room for all new samples")
+	fmt.eprintfln("error: %s has insufficient space for assets", d.path)
 	return -1
 }
 

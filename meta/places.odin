@@ -25,8 +25,8 @@ places_count :: proc() -> int {
 }
 
 // What vm_test_all looks for
-PLACE_WAITS :: "Waits for a place"
-PLACE_HAS   :: "QEMU is process"
+PLACE_WAITS :: "  slot    waiting"
+PLACE_HAS   :: "  qemu    pid"
 
 // Takes one of the first places until this process ends, if one of them is free. Without git there is nobody to share with.
 place_try :: proc(count: int) -> bool {
@@ -51,13 +51,13 @@ place_take :: proc(m: Machine_Options) {
 	for {
 		if place_try(count) {
 			if told {
-				fmt.printfln("  There is one after %.1f s", time.duration_seconds(time.tick_since(began)))
+				fmt.printfln("  slot    acquired  [%.1fs]", time.duration_seconds(time.tick_since(began)))
 			}
 			break
 		}
 		if !told {
 			told = true
-			fmt.printfln("%s: this computer has %d for machines, and all are taken", PLACE_WAITS, count)
+			fmt.printfln("%s (%d/%d VM slots in use)", PLACE_WAITS, count, count)
 		}
 		time.sleep(time.Duration(100 + rand.int_max(200)) * time.Millisecond)
 	}
@@ -67,7 +67,7 @@ place_take :: proc(m: Machine_Options) {
 	for host_memory_free() < needed && time.tick_since(began) < MEMORY_LIMIT {
 		if !told {
 			told = true
-			fmt.printfln("%s: this computer has %s of memory left, and it needs %s", PLACE_WAITS, size_text(host_memory_free()), size_text(needed))
+			fmt.printfln("%s (need %s free RAM, have %s)", PLACE_WAITS, size_text(needed), size_text(host_memory_free()))
 		}
 		time.sleep(time.Duration(300 + rand.int_max(700)) * time.Millisecond)
 	}

@@ -67,18 +67,18 @@ patience_look :: proc(m: ^Machine, p: ^Patience) -> string {
 		return ""
 	}
 	had := host_process_seconds(g_vm.pid) - p.cpu_began
-	disk := fmt.tprintf("; the disk of this computer took %.1f s for a small write meanwhile", time.duration_seconds(p.disk_slow)) if p.disk_slow > 0 else ""
+	disk := fmt.tprintf("; the disk of this computer took %.1fs for a small write meanwhile", time.duration_seconds(p.disk_slow)) if p.disk_slow > 0 else ""
 	switch {
 	case min(waited, time.tick_since(m.seen.moved)) >= STILL_AFTER:
 		if took := disk_try(); took >= DISK_SLOW && waited < PATIENCE_TIMES * p.limit { // it waits for that, as we do
 			p.disk_slow, m.seen.moved = max(p.disk_slow, took), time.tick_now()
 			return ""
 		}
-		return fmt.tprintf("after %.0f s it stands still, and had the processor for %.1f s of that%s", time.duration_seconds(waited), had, disk)
+		return fmt.tprintf("after %.0fs it stands still, and had the processor for %.1fs of that%s", time.duration_seconds(waited), had, disk)
 	case had >= time.duration_seconds(p.limit):
-		return fmt.tprintf("after %.0f s it had the processor for %.0f s, so it is not slow but goes in circles, or waits for what never comes%s", time.duration_seconds(waited), had, disk)
+		return fmt.tprintf("after %.0fs it had the processor for %.0fs, so it is not slow but goes in circles, or waits for what never comes%s", time.duration_seconds(waited), had, disk)
 	case waited >= PATIENCE_TIMES * p.limit:
-		return fmt.tprintf("it is still busy after %.0f s, but only had the processor for %.0f s: this computer does too much else%s", time.duration_seconds(waited), had, disk)
+		return fmt.tprintf("it is still busy after %.0fs, but only had the processor for %.0fs: this computer does too much else%s", time.duration_seconds(waited), had, disk)
 	}
 	return ""
 }

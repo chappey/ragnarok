@@ -489,7 +489,7 @@ g_vm: os.Process // the machine that runs, if `fail` has to end it
 vm_run :: proc(command: []string) {
 	place_try(max(places_count() - PLACES_TESTS, 1))
 	vm_start(command, os.stdin, os.stdout, os.stderr)
-	fmt.printfln("QEMU is process %d", g_vm.pid)
+	fmt.printfln(PLACE_HAS + " %d", g_vm.pid)
 	good := finish(g_vm)
 	g_vm = {}
 	os.remove_all(vm_folder())

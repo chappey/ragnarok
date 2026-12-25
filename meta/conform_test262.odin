@@ -168,13 +168,13 @@ conform_js :: proc(args: []string) {
 		fmt.printfln("%d files pass that did not before; --update keeps that", better)
 	}
 	if len(worse) > 0 {
-		fmt.printfln("Passed before:")
+		fmt.println("Regressions:")
 		for at in worse {
 			fmt.printfln("  %s", result_text(&run, at))
 		}
-		fail("%d %s worse", len(worse), "file got" if len(worse) == 1 else "files got")
+		fail("%d %s", len(worse), "regression" if len(worse) == 1 else "regressions")
 	}
-	fmt.println("Nothing got worse")
+	fmt.println("No regressions")
 }
 
 // Without git, as that is only needed to get the suite.
@@ -471,9 +471,9 @@ report :: proc(run: ^Run, seconds: f64) {
 		}
 	}
 	ran := len(run.paths) - total[.Skip]
-	fmt.printfln("%d pass, %d fail, %d time out, %d crash and %d are skipped, in %.0f s", total[.Pass], total[.Fail], total[.Timeout], total[.Crash], total[.Skip], seconds)
-	fmt.printfln("%.2f %% of the %d files that were run pass", percent(total[.Pass], ran), ran)
-	fmt.printfln("%.2f %% of all %d files pass, which is the number to compare with other engines", percent(total[.Pass], len(run.paths)), len(run.paths))
+	fmt.printfln("%d pass, %d fail, %d time out, %d crash, %d skipped  [%.0fs]", total[.Pass], total[.Fail], total[.Timeout], total[.Crash], total[.Skip], seconds)
+	fmt.printfln("%.2f%% of %d run", percent(total[.Pass], ran), ran)
+	fmt.printfln("%.2f%% of %d total", percent(total[.Pass], len(run.paths)), len(run.paths))
 	fmt.printfln("%s has every result", RESULTS)
 }
 

@@ -284,8 +284,13 @@ targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick
 	}
 	FEW :: 6 // our choice
 	which := fmt.tprintf(" (%s)", strings.join(built[:], ", ")) if len(built) > 0 && len(built) <= FEW else ""
-	others := fmt.tprintf(" (%d from other worktrees)", shared) if shared > 0 else ""
-	fmt.printfln("Up to date: %d %s%s, rebuilt %d%s in %.1f s", targets - len(built), "target" if targets - len(built) == 1 else "targets", others, len(built), which, time.duration_seconds(time.tick_since(began)))
+	seconds, cached := time.duration_seconds(time.tick_since(began)), targets - len(built)
+	switch {
+	case len(built) > 0 && cached > 0: fmt.printfln("  build   %d built%s, %d cached  [%.1fs]", len(built), which, cached, seconds)
+	case len(built) > 0:               fmt.printfln("  build   %d built%s  [%.1fs]", len(built), which, seconds)
+	case shared > 0:                   fmt.printfln("  build   %d cached  [%.1fs]", cached, seconds)
+	case:                              fmt.printfln("  build   up to date (%d %s)  [%.1fs]", targets, "target" if targets == 1 else "targets", seconds)
+	}
 }
 
 job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
@@ -382,7 +387,7 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				write_file(j.outputs[0], image)
 			}
 			symbols_write(j)
-			fmt.printfln("  [%2d/%d] %-10s %5.1f s %5d KiB", done, total, j.name, j.seconds, (len(image) + 1023) / 1024)
+			fmt.printfln("  [%2d/%d] %-10s %5.1fs %5d KiB", done, total, j.name, j.seconds, (len(image) + 1023) / 1024)
 			if !strings.contains(j.said, GDB_SCRIPTS) {
 				fmt.eprint(j.said) // a warning
 			}
@@ -522,7 +527,7 @@ build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
 	inputs := digest_behind(&s, package_files(&s, "meta"), ..parts[:]) // how it is packed counts too
 	STAMP :: SYSTEM_IMAGE + ".stamp"
 	if !o.rebuild && stamp_fits(STAMP, inputs, {SYSTEM_IMAGE}) {
-		fmt.printfln("%s has all of that already", SYSTEM_IMAGE)
+		fmt.printfln("  image   %s  up to date", SYSTEM_IMAGE)
 		return
 	}
 	// Under another name first, so that nobody ever finds half of one.
@@ -532,7 +537,7 @@ build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
 		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
 	}
 	stamp_write(STAMP, inputs, {SYSTEM_IMAGE})
-	fmt.printfln("Signed and packed %s in %.1f s", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("  image   %s  [%.1fs]", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
 }
 
 nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {

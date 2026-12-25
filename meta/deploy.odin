@@ -59,7 +59,7 @@ deploy :: proc(args: []string) {
 	began := time.tick_now()
 	deploy_nodes(&d, tree, "")
 	MIB :: 1 << 20
-	fmt.printfln("Sent %d of %d files (%.1f MiB, skipped %.1f MiB unchanged) in %.1f s", d.sent, d.files, f64(d.sent_bytes) / MIB, f64(d.skipped_bytes) / MIB, time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("Sent %d of %d files (%.1f MiB, skipped %.1f MiB unchanged) in %.1fs", d.sent, d.files, f64(d.sent_bytes) / MIB, f64(d.skipped_bytes) / MIB, time.duration_seconds(time.tick_since(began)))
 	rpc_ask(&wire, "deploy", `{"restart":true}` if reboot else `{"finish":true}`)
 	wire_close(&wire)
 	if !reboot {

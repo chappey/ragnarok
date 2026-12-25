@@ -692,7 +692,7 @@ mesh_put :: proc(o: Mesh_Options, from, to: string) {
 
 mesh_moved :: proc(what, name: string, count: int, began: time.Tick, way: string) {
 	seconds := max(time.duration_seconds(time.tick_since(began)), 0.001)
-	fmt.printfln("%s %s: %d bytes in %.1f s, %.1f MiB/s, %s", what, name, count, seconds, f64(count) / seconds / (1 << 20), way)
+	fmt.printfln("%s %s: %d bytes in %.1fs, %.1f MiB/s, %s", what, name, count, seconds, f64(count) / seconds / (1 << 20), way)
 }
 
 mesh_change :: proc(o: Mesh_Options, what, path: string) {
