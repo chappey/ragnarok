@@ -63,6 +63,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	p.end = d.used
 	for !p.over {
 		p.cdata = p.open_count > 0 && d.nodes[current(p)].space != .None
+		p.nulls = p.cdata && !is_integration(d, current(p))
 		token_next(p)
 		if p.line_skip {
 			p.line_skip = false

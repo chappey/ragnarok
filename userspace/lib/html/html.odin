@@ -72,6 +72,38 @@ name_of :: proc "contextless" (d: ^Document, id: Id) -> string {
 	return tag_names[n.tag] if n.tag != .Unknown else text_of(d, n.text)
 }
 
+// Names lose their capitals, as in HTML, and those of SVG and MathML get them back for whoever needs them.
+// https://html.spec.whatwg.org/multipage/parsing.html#adjust-svg-attributes and creating-elements there
+capital_name :: proc "contextless" (space: Space, name: string) -> string {
+	switch space {
+	case .None:
+	case .Math: return "definitionURL" if same(name, "definitionURL") else name
+	case .Svg:
+		for one in SVG_NAMES {
+			if same(one, name) {
+				return one
+			}
+		}
+	}
+	return name
+}
+
+@(private, rodata)
+SVG_NAMES := [?]string {
+	"altGlyph", "altGlyphDef", "altGlyphItem", "animateColor", "animateMotion", "animateTransform", "attributeName",
+	"attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPath", "clipPathUnits", "diffuseConstant", "edgeMode",
+	"feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+	"feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
+	"feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting",
+	"feSpotLight", "feTile", "feTurbulence", "filterUnits", "foreignObject", "glyphRef", "gradientTransform",
+	"gradientUnits", "kernelMatrix", "kernelUnitLength", "keyPoints", "keySplines", "keyTimes", "lengthAdjust",
+	"limitingConeAngle", "linearGradient", "markerHeight", "markerUnits", "markerWidth", "maskContentUnits", "maskUnits",
+	"numOctaves", "pathLength", "patternContentUnits", "patternTransform", "patternUnits", "pointsAtX", "pointsAtY",
+	"pointsAtZ", "preserveAlpha", "preserveAspectRatio", "primitiveUnits", "radialGradient", "refX", "refY", "repeatCount",
+	"repeatDur", "requiredExtensions", "requiredFeatures", "specularConstant", "specularExponent", "spreadMethod",
+	"startOffset", "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX", "targetY",
+	"textLength", "textPath", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector", "zoomAndPan",
+}
 attr :: proc "contextless" (d: ^Document, id: Id, name: string) -> (value: string, ok: bool) {
 	n := &d.nodes[id]
 	for a in d.attrs[n.attrs:][:n.attr_count] {

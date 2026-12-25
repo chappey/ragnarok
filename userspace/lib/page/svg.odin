@@ -137,22 +137,6 @@ is_styled :: proc "contextless" (p: ^Page, node: Id) -> bool {
 	return true
 }
 
-// Names lose their capitals in HTML, and those of SVG get them back.
-// https://html.spec.whatwg.org/multipage/parsing.html#adjust-svg-attributes
-@(private)
-capital_name :: proc "contextless" (name: string) -> string {
-	NAMES := [?]string{
-		"viewBox", "preserveAspectRatio", "linearGradient", "radialGradient", "clipPath", "clipPathUnits", "gradientUnits",
-		"gradientTransform", "spreadMethod", "textLength", "lengthAdjust", "textPath", "foreignObject",
-	}
-	for one in NAMES {
-		if html.same(one, name) {
-			return one
-		}
-	}
-	return name
-}
-
 @(private)
 node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [2]int{}) {
 	d := &w.p.d
@@ -163,7 +147,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 		if n.kind == .Text {
 			put_safe(w, html.text_of(d, n.text))
 		} else if n.kind == .Element {
-			name := capital_name(html.name_of(d, id))
+			name := html.capital_name(n.space, html.name_of(d, id))
 			switch name {
 			case "style", "script", "title", "desc", "metadata", "foreignObject", "filter", "mask", "pattern": skip = true
 			}
@@ -204,7 +188,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 @(private)
 close_write :: proc "contextless" (w: ^Svg_Text, id: Id) {
 	put(w, "</")
-	put(w, capital_name(html.name_of(&w.p.d, id)))
+	put(w, html.capital_name(.Svg, html.name_of(&w.p.d, id)))
 	put(w, ">")
 }
 
@@ -221,7 +205,7 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 		}
 		has_box |= name == "viewbox"
 		put(w, " ")
-		put(w, capital_name(name))
+		put(w, html.capital_name(.Svg, name))
 		put(w, "=\"")
 		put_safe(w, value)
 		put(w, "\"")

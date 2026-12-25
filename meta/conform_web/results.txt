@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8155
-fail 1971
+pass 8193
+fail 1933
 blank 29
 crash 0
 hang 0
@@ -2155,47 +2155,9 @@ fail writing-directions-001.html
 fail writing-directions-003.html
 
 html/syntax/parsing/resources/
-fail html5test-com.dat#15
-fail namespace-sensitivity.dat#1
-fail plain-text-unsafe.dat#10
-fail plain-text-unsafe.dat#14
 fail plain-text-unsafe.dat#19
 fail plain-text-unsafe.dat#20
 fail plain-text-unsafe.dat#22
-fail plain-text-unsafe.dat#23
-fail plain-text-unsafe.dat#26
-fail plain-text-unsafe.dat#32
-fail plain-text-unsafe.dat#33
-fail plain-text-unsafe.dat#34
-fail plain-text-unsafe.dat#35
-fail plain-text-unsafe.dat#36
-fail plain-text-unsafe.dat#37
-fail plain-text-unsafe.dat#38
-fail plain-text-unsafe.dat#42
-fail tables01.dat#18
-fail template.dat#107
-fail tests10.dat#31
-fail tests10.dat#32
-fail tests10.dat#37
-fail tests10.dat#39
-fail tests10.dat#53
-fail tests10.dat#54
-fail tests11.dat#1
-fail tests11.dat#10
-fail tests11.dat#11
-fail tests11.dat#2
-fail tests11.dat#3
-fail tests11.dat#9
-fail tests12.dat#1
-fail tests12.dat#2
-fail tests19.dat#1
-fail tests20.dat#49
-fail tests26.dat#11
-fail tests26.dat#12
-fail webkit02.dat#20
-fail webkit02.dat#21
-fail webkit02.dat#24
-fail webkit02.dat#25
 fail webkit02.dat#45
 fail webkit02.dat#46
 fail webkit02.dat#47

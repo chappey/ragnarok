@@ -43,6 +43,7 @@ Tokens :: struct {
 	raw:    Raw,
 	raw_name: string, // that ends it
 	cdata:  bool, // <![CDATA[ is text here
+	nulls:  bool, // a byte that is 0 becomes U+FFFD here, and is left out elsewhere
 	token:  Token,
 	names:  [NAMES_COUNT]u16, // where each is in NAMES
 }
@@ -79,6 +80,7 @@ token_next :: proc "contextless" (t: ^Tokens) {
 				t.raw = .None
 			}
 			if to > from {
+				t.nulls = true
 				text_token(t, from, to, references)
 				return
 			}
@@ -423,7 +425,7 @@ decoded :: proc "contextless" (t: ^Tokens, from, to: int, references, in_attribu
 			break
 		}
 		if b[at] == 0 {
-			if in_attribute || t.raw != .None || t.cdata { // elsewhere the tree has no place for it
+			if in_attribute || t.nulls {
 				rune_add(t.d, 0xFFFD)
 			}
 			at += 1

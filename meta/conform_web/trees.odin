@@ -133,12 +133,12 @@ tree_write :: proc(b: ^strings.Builder, d: ^html.Document, top: html.Id, depth: 
 			continue
 		}
 		space := "" if n.space == .None else "svg " if n.space == .Svg else "math "
-		fmt.sbprintf(b, "<%s%s>\n", space, html.name_of(d, id))
+		fmt.sbprintf(b, "<%s%s>\n", space, html.capital_name(n.space, html.name_of(d, id)))
 		attrs := make([]string, n.attr_count, context.temp_allocator)
 		for a, i in d.attrs[n.attrs:][:n.attr_count] {
 			name := html.text_of(d, a.name)
 			if n.space != .None {
-				name = foreign_name(name)
+				name = foreign_name(html.capital_name(n.space, name))
 			}
 			attrs[i] = fmt.tprintf("%s=\"%s\"\n", name, html.text_of(d, a.value))
 		}
