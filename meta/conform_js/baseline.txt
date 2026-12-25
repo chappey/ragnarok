@@ -52,6 +52,209 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	argument_bigint.js
 	not-a-constructor.js
 + annexB/language/comments/
++ annexB/language/eval-code/direct/
+	func-block-decl-eval-func-init.js
+	func-block-decl-eval-func-no-skip-param.js
+	func-block-decl-eval-func-no-skip-try.js
+	func-block-decl-eval-func-skip-early-err-block.js
+	func-block-decl-eval-func-skip-early-err-for-in.js
+	func-block-decl-eval-func-skip-early-err-for-of.js
+	func-block-decl-eval-func-skip-early-err-for.js
+	func-block-decl-eval-func-skip-early-err-switch.js
+	func-block-decl-eval-func-skip-early-err-try.js
+	func-if-decl-else-decl-a-eval-func-init.js
+	func-if-decl-else-decl-a-eval-func-no-skip-param.js
+	func-if-decl-else-decl-a-eval-func-no-skip-try.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-block.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-for-in.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-for-of.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-for.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-switch.js
+	func-if-decl-else-decl-a-eval-func-skip-early-err-try.js
+	func-if-decl-else-decl-b-eval-func-init.js
+	func-if-decl-else-decl-b-eval-func-no-skip-param.js
+	func-if-decl-else-decl-b-eval-func-no-skip-try.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-block.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-for-in.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-for-of.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-for.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-switch.js
+	func-if-decl-else-decl-b-eval-func-skip-early-err-try.js
+	func-if-decl-else-stmt-eval-func-init.js
+	func-if-decl-else-stmt-eval-func-no-skip-param.js
+	func-if-decl-else-stmt-eval-func-no-skip-try.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-block.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-for-in.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-for-of.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-for.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-switch.js
+	func-if-decl-else-stmt-eval-func-skip-early-err-try.js
+	func-if-decl-no-else-eval-func-init.js
+	func-if-decl-no-else-eval-func-no-skip-param.js
+	func-if-decl-no-else-eval-func-no-skip-try.js
+	func-if-decl-no-else-eval-func-skip-early-err-block.js
+	func-if-decl-no-else-eval-func-skip-early-err-for-in.js
+	func-if-decl-no-else-eval-func-skip-early-err-for-of.js
+	func-if-decl-no-else-eval-func-skip-early-err-for.js
+	func-if-decl-no-else-eval-func-skip-early-err-switch.js
+	func-if-decl-no-else-eval-func-skip-early-err-try.js
+	func-if-stmt-else-decl-eval-func-init.js
+	func-if-stmt-else-decl-eval-func-no-skip-param.js
+	func-if-stmt-else-decl-eval-func-no-skip-try.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-block.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-for-in.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-for-of.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-for.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-switch.js
+	func-if-stmt-else-decl-eval-func-skip-early-err-try.js
+	func-switch-case-eval-func-init.js
+	func-switch-case-eval-func-no-skip-param.js
+	func-switch-case-eval-func-no-skip-try.js
+	func-switch-case-eval-func-skip-early-err-block.js
+	func-switch-case-eval-func-skip-early-err-for-in.js
+	func-switch-case-eval-func-skip-early-err-for-of.js
+	func-switch-case-eval-func-skip-early-err-for.js
+	func-switch-case-eval-func-skip-early-err-switch.js
+	func-switch-case-eval-func-skip-early-err-try.js
+	func-switch-dflt-eval-func-init.js
+	func-switch-dflt-eval-func-no-skip-param.js
+	func-switch-dflt-eval-func-no-skip-try.js
+	func-switch-dflt-eval-func-skip-early-err-block.js
+	func-switch-dflt-eval-func-skip-early-err-for-in.js
+	func-switch-dflt-eval-func-skip-early-err-for-of.js
+	func-switch-dflt-eval-func-skip-early-err-for.js
+	func-switch-dflt-eval-func-skip-early-err-switch.js
+	func-switch-dflt-eval-func-skip-early-err-try.js
+	global-block-decl-eval-global-init.js
+	global-block-decl-eval-global-no-skip-try.js
+	global-block-decl-eval-global-skip-early-err-block.js
+	global-block-decl-eval-global-skip-early-err-for-in.js
+	global-block-decl-eval-global-skip-early-err-for-of.js
+	global-block-decl-eval-global-skip-early-err-for.js
+	global-block-decl-eval-global-skip-early-err-switch.js
+	global-block-decl-eval-global-skip-early-err-try.js
+	global-if-decl-else-decl-a-eval-global-init.js
+	global-if-decl-else-decl-a-eval-global-no-skip-try.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-block.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-switch.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-try.js
+	global-if-decl-else-decl-b-eval-global-init.js
+	global-if-decl-else-decl-b-eval-global-no-skip-try.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-block.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-switch.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-try.js
+	global-if-decl-else-stmt-eval-global-init.js
+	global-if-decl-else-stmt-eval-global-no-skip-try.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-block.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-switch.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-try.js
+	global-if-decl-no-else-eval-global-init.js
+	global-if-decl-no-else-eval-global-no-skip-try.js
+	global-if-decl-no-else-eval-global-skip-early-err-block.js
+	global-if-decl-no-else-eval-global-skip-early-err-for-in.js
+	global-if-decl-no-else-eval-global-skip-early-err-for-of.js
+	global-if-decl-no-else-eval-global-skip-early-err-for.js
+	global-if-decl-no-else-eval-global-skip-early-err-switch.js
+	global-if-decl-no-else-eval-global-skip-early-err-try.js
+	global-if-stmt-else-decl-eval-global-init.js
+	global-if-stmt-else-decl-eval-global-no-skip-try.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-block.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for-in.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for-of.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-switch.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-try.js
+	global-switch-case-eval-global-init.js
+	global-switch-case-eval-global-no-skip-try.js
+	global-switch-case-eval-global-skip-early-err-block.js
+	global-switch-case-eval-global-skip-early-err-for-in.js
+	global-switch-case-eval-global-skip-early-err-for-of.js
+	global-switch-case-eval-global-skip-early-err-for.js
+	global-switch-case-eval-global-skip-early-err-switch.js
+	global-switch-case-eval-global-skip-early-err-try.js
+	global-switch-dflt-eval-global-init.js
+	global-switch-dflt-eval-global-no-skip-try.js
+	global-switch-dflt-eval-global-skip-early-err-block.js
+	global-switch-dflt-eval-global-skip-early-err-for-in.js
+	global-switch-dflt-eval-global-skip-early-err-for-of.js
+	global-switch-dflt-eval-global-skip-early-err-for.js
+	global-switch-dflt-eval-global-skip-early-err-switch.js
+	global-switch-dflt-eval-global-skip-early-err-try.js
+	script-decl-lex-no-collision.js
++ annexB/language/eval-code/indirect/
+	global-block-decl-eval-global-init.js
+	global-block-decl-eval-global-no-skip-try.js
+	global-block-decl-eval-global-skip-early-err-block.js
+	global-block-decl-eval-global-skip-early-err-for-in.js
+	global-block-decl-eval-global-skip-early-err-for-of.js
+	global-block-decl-eval-global-skip-early-err-for.js
+	global-block-decl-eval-global-skip-early-err-switch.js
+	global-block-decl-eval-global-skip-early-err-try.js
+	global-if-decl-else-decl-a-eval-global-init.js
+	global-if-decl-else-decl-a-eval-global-no-skip-try.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-block.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-for.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-switch.js
+	global-if-decl-else-decl-a-eval-global-skip-early-err-try.js
+	global-if-decl-else-decl-b-eval-global-init.js
+	global-if-decl-else-decl-b-eval-global-no-skip-try.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-block.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-for.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-switch.js
+	global-if-decl-else-decl-b-eval-global-skip-early-err-try.js
+	global-if-decl-else-stmt-eval-global-init.js
+	global-if-decl-else-stmt-eval-global-no-skip-try.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-block.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for-in.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for-of.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-for.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-switch.js
+	global-if-decl-else-stmt-eval-global-skip-early-err-try.js
+	global-if-decl-no-else-eval-global-init.js
+	global-if-decl-no-else-eval-global-no-skip-try.js
+	global-if-decl-no-else-eval-global-skip-early-err-block.js
+	global-if-decl-no-else-eval-global-skip-early-err-for-in.js
+	global-if-decl-no-else-eval-global-skip-early-err-for-of.js
+	global-if-decl-no-else-eval-global-skip-early-err-for.js
+	global-if-decl-no-else-eval-global-skip-early-err-switch.js
+	global-if-decl-no-else-eval-global-skip-early-err-try.js
+	global-if-stmt-else-decl-eval-global-init.js
+	global-if-stmt-else-decl-eval-global-no-skip-try.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-block.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for-in.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for-of.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-for.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-switch.js
+	global-if-stmt-else-decl-eval-global-skip-early-err-try.js
+	global-switch-case-eval-global-init.js
+	global-switch-case-eval-global-no-skip-try.js
+	global-switch-case-eval-global-skip-early-err-block.js
+	global-switch-case-eval-global-skip-early-err-for-in.js
+	global-switch-case-eval-global-skip-early-err-for-of.js
+	global-switch-case-eval-global-skip-early-err-for.js
+	global-switch-case-eval-global-skip-early-err-switch.js
+	global-switch-case-eval-global-skip-early-err-try.js
+	global-switch-dflt-eval-global-init.js
+	global-switch-dflt-eval-global-no-skip-try.js
+	global-switch-dflt-eval-global-skip-early-err-block.js
+	global-switch-dflt-eval-global-skip-early-err-for-in.js
+	global-switch-dflt-eval-global-skip-early-err-for-of.js
+	global-switch-dflt-eval-global-skip-early-err-for.js
+	global-switch-dflt-eval-global-skip-early-err-switch.js
+	global-switch-dflt-eval-global-skip-early-err-try.js
 - annexB/language/expressions/template-literal/
 	legacy-octal-escape-sequence-non-strict.js
 + annexB/language/function-code/
@@ -234,7 +437,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/every/
-	15.4.4.16-5-7.js
 	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
@@ -245,7 +447,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer.js
 	typed-array-resize.js
 + built-ins/Array/prototype/filter/
-	15.4.4.20-5-7.js
 	callbackfn-resize-arraybuffer.js
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
@@ -289,7 +490,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	proxy-access-count.js
 + built-ins/Array/prototype/forEach/
-	15.4.4.18-5-7.js
 	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
@@ -319,14 +519,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/lastIndexOf/
-	15.4.4.15-2-8.js
 	calls-only-has-on-prototype-after-length-zeroed.js
 	coerced-position-grow.js
 	coerced-position-shrink.js
 	not-a-constructor.js
 	resizable-buffer.js
 + built-ins/Array/prototype/map/
-	15.4.4.19-5-7.js
 	callbackfn-resize-arraybuffer.js
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
@@ -375,7 +573,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	resizable-buffer.js
 + built-ins/Array/prototype/some/
-	15.4.4.17-5-7.js
 	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
@@ -449,7 +646,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/
 	return-val.js
 + built-ins/Boolean/
-	S9.2_A1_T1.js
 	is-a-constructor.js
 	proto-from-ctor-realm.js
 + built-ins/Boolean/prototype/toString/
@@ -561,7 +757,23 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	is-a-constructor.js
 	proto-from-ctor-realm.js
 - built-ins/Error/isError/
-- built-ins/Error/prototype/stack/
++ built-ins/Error/prototype/stack/
+	getter-cross-realm.js
+	getter-foreign-new-target.js
+	getter-not-a-constructor.js
+	getter-receiver-is-proxy.js
+	setter-cross-realm.js
+	setter-existing-own-property.js
+	setter-no-argument.js
+	setter-non-string-value.js
+	setter-non-writable-stack.js
+	setter-not-a-constructor.js
+	setter-own-accessor.js
+	setter-proxy-trap-rejects.js
+	setter-proxy-trap-throws.js
+	setter-proxy-wrapping-prototype.js
+	setter-receiver-is-proxy.js
+	setter-via-assignment.js
 + built-ins/Error/prototype/toString/
 	not-a-constructor.js
 + built-ins/FinalizationRegistry/
@@ -575,12 +787,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/FinalizationRegistry/prototype/unregister/
 	not-a-constructor.js
 + built-ins/Function/
-	15.3.5.4_2-11gs.js
-	15.3.5.4_2-12gs.js
-	15.3.5.4_2-13gs.js
-	15.3.5.4_2-14gs.js
-	15.3.5.4_2-57gs.js
-	15.3.5.4_2-76gs.js
 	call-bind-this-realm-undef.js
 	call-bind-this-realm-value.js
 	is-a-constructor.js
@@ -594,8 +800,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Function/prototype/Symbol.hasInstance/
 	value-get-prototype-of-err.js
 + built-ins/Function/prototype/apply/
-	S15.3.4.3_A3_T10.js
-	S15.3.4.3_A3_T9.js
 	argarray-not-object-realm.js
 	not-a-constructor.js
 	resizable-buffer.js
@@ -609,8 +813,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	proto-from-ctor-realm.js
 + built-ins/Function/prototype/call/
-	S15.3.4.4_A3_T10.js
-	S15.3.4.4_A3_T9.js
 	not-a-constructor.js
 + built-ins/Function/prototype/toString/
 	built-in-function-object.js
@@ -867,7 +1069,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Object/fromEntries/
 	not-a-constructor.js
 + built-ins/Object/getOwnPropertyDescriptor/
-	15.2.3.3-4-4.js
 	not-a-constructor.js
 + built-ins/Object/getOwnPropertyDescriptors/
 	not-a-constructor.js
@@ -876,7 +1077,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proxy-no-ownkeys-returned-keys-order.js
 	proxy-undefined-descriptor.js
 + built-ins/Object/getOwnPropertyNames/
-	15.2.3.4-4-1.js
 	not-a-constructor.js
 	proxy-invariant-absent-not-configurable-symbol-key.js
 	proxy-invariant-duplicate-symbol-entry.js
@@ -1136,8 +1336,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resolvers.js
 	result.js
 + built-ins/RegExp/
-	S15.10.4.1_A5_T3.js
-	S15.10.4.1_A8_T11.js
 	call_with_non_regexp_same_constructor.js
 	call_with_regexp_match_falsy.js
 	call_with_regexp_not_same_constructor.js
@@ -1288,12 +1486,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/RegExp/prototype/multiline/
 	cross-realm.js
 	this-val-non-obj.js
-- built-ins/RegExp/prototype/source/
-	length.js
-	name.js
-	prop-desc.js
-	this-val-invalid-obj.js
-	this-val-regexp-prototype.js
++ built-ins/RegExp/prototype/source/
+	cross-realm.js
+	this-val-non-obj.js
 + built-ins/RegExp/prototype/sticky/
 	cross-realm.js
 	this-val-non-obj.js
@@ -1337,9 +1532,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 + built-ins/SetIteratorPrototype/
 + built-ins/String/
-	S15.5.1.1_A1_T6.js
 	S15.5.5.1_A4_T1.js
-	S9.8_A1_T1.js
 	is-a-constructor.js
 	proto-from-ctor-realm.js
 + built-ins/String/fromCharCode/
@@ -1350,10 +1543,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/String/prototype/Symbol.iterator/
 	not-a-constructor.js
 + built-ins/String/prototype/charAt/
-	S15.5.4.4_A1.1.js
 	not-a-constructor.js
 + built-ins/String/prototype/charCodeAt/
-	S15.5.4.5_A1.1.js
 	not-a-constructor.js
 + built-ins/String/prototype/codePointAt/
 	not-a-constructor.js
@@ -1366,7 +1557,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	return-abrupt-from-searchstring-regexp-test.js
 + built-ins/String/prototype/indexOf/
-	S15.5.4.7_A3_T2.js
 	not-a-constructor.js
 	position-tointeger-bigint.js
 	searchstring-tostring-bigint.js
@@ -1379,7 +1569,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	15.5.4.9_CE.js
 	not-a-constructor.js
 + built-ins/String/prototype/match/
-	S15.5.4.10_A1_T3.js
 	cstm-matcher-get-err.js
 	cstm-matcher-invocation.js
 	cstm-matcher-is-null.js
@@ -1458,7 +1647,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/String/prototype/slice/
 	not-a-constructor.js
 + built-ins/String/prototype/split/
-	checking-by-using-eval.js
 	cstm-split-get-err.js
 	cstm-split-invocation.js
 	cstm-split-is-null.js
@@ -1467,7 +1655,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cstm-split-on-number-primitive.js
 	cstm-split-on-string-primitive.js
 	not-a-constructor.js
-	separator-regexp-limit-string-via-eval.js
 	this-value-tostring-error.js
 + built-ins/String/prototype/startsWith/
 	not-a-constructor.js
@@ -1478,23 +1665,19 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 + built-ins/String/prototype/toLocaleLowerCase/
 	Final_Sigma_U180E.js
-	S15.5.4.17_A1_T3.js
 	not-a-constructor.js
 	special_casing_conditional.js
 + built-ins/String/prototype/toLocaleUpperCase/
-	S15.5.4.19_A1_T3.js
 	not-a-constructor.js
 	special_casing.js
 + built-ins/String/prototype/toLowerCase/
 	Final_Sigma_U180E.js
-	S15.5.4.16_A1_T3.js
 	not-a-constructor.js
 	special_casing_conditional.js
 + built-ins/String/prototype/toString/
 	non-generic-realm.js
 	not-a-constructor.js
 + built-ins/String/prototype/toUpperCase/
-	S15.5.4.18_A1_T3.js
 	not-a-constructor.js
 	special_casing.js
 + built-ins/String/prototype/toWellFormed/
@@ -1590,17 +1773,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 + built-ins/encodeURIComponent/
 	not-a-constructor.js
++ built-ins/eval/
+	not-a-constructor.js
 + built-ins/global/
-	S10.2.3_A1.1_T2.js
-	S10.2.3_A1.2_T2.js
-	S10.2.3_A1.3_T1.js
-	S10.2.3_A1.3_T2.js
-	S10.2.3_A1.3_T3.js
-	S10.2.3_A1.3_T4.js
-	S10.2.3_A2.3_T1.js
-	S10.2.3_A2.3_T2.js
-	S10.2.3_A2.3_T3.js
-	S10.2.3_A2.3_T4.js
 + built-ins/isFinite/
 	not-a-constructor.js
 + built-ins/isNaN/
@@ -1610,7 +1785,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/parseInt/
 	not-a-constructor.js
 + built-ins/undefined/
-	S15.1.1.3_A1.js
 + harness/
 	assert-throws-same-realm.js
 	asyncHelpers-asyncTest-module.js
@@ -1670,13 +1844,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	var-name-redeclaration-attempt-with-var.js
 + language/comments/
 	S7.4_A5.js
-	S7.4_A6.js
-	mongolian-vowel-separator-single-eval.js
 + language/comments/hashbang/
-	eval-indirect.js
-	eval.js
 	module.js
-	no-line-separator.js
 	use-strict.js
 + language/computed-property-names/class/static/
 	method-number-order.js
@@ -1687,14 +1856,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	typedarray-backed-by-resizable-buffer.js
 + language/directive-prologue/
 	10.1.1-11-s.js
-	10.1.1-12-s.js
-	10.1.1-13-s.js
 	10.1.1-14-s.js
-	10.1.1-29-s.js
 	10.1.1-2gs.js
 	10.1.1-30-s.js
-	10.1.1-31-s.js
-	10.1.1-32-s.js
 	10.1.1-5-s.js
 	10.1.1-5gs.js
 	10.1.1-8-s.js
@@ -1706,24 +1870,82 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	func-expr-no-semi-parse.js
 	func-expr-parse.js
 - language/eval-code/direct/
+	block-decl-eval-source-is-strict-nostrict.js
+	block-decl-eval-source-is-strict-onlystrict.js
+	cptn-nrml-empty-block.js
+	cptn-nrml-empty-do-while.js
+	cptn-nrml-empty-empty.js
+	cptn-nrml-empty-for.js
+	cptn-nrml-empty-if.js
+	cptn-nrml-empty-switch.js
+	cptn-nrml-empty-var.js
+	cptn-nrml-empty-while.js
+	cptn-nrml-expr-obj.js
+	cptn-nrml-expr-prim.js
+	cptn-thrw-prim.js
+	global-env-rec-eval.js
+	lex-env-distinct-cls.js
+	lex-env-distinct-const.js
+	lex-env-distinct-let.js
 	lex-env-no-init-cls.js
 	lex-env-no-init-const.js
 	lex-env-no-init-let.js
-	non-definable-function-with-function.js
-	non-definable-function-with-variable.js
+	new.target-arrow.js
+	new.target.js
+	non-definable-global-function.js
+	non-definable-global-generator.js
+	non-string-object.js
+	non-string-primitive.js
+	parse-failure-1.js
+	parse-failure-2.js
+	parse-failure-3.js
+	parse-failure-4.js
+	parse-failure-5.js
+	parse-failure-6.js
 	strictness-override.js
+	super-call-arrow.js
+	super-call-fn.js
+	super-call-method.js
+	super-call.js
+	super-prop-arrow.js
+	super-prop-dot-no-home.js
 	super-prop-expr-no-home-no-eval.js
-- language/eval-code/indirect/
-	lex-env-no-init-cls.js
-	lex-env-no-init-const.js
-	lex-env-no-init-let.js
+	super-prop-expr-no-home.js
+	super-prop.js
+	switch-case-decl-eval-source-is-strict-nostrict.js
+	switch-case-decl-eval-source-is-strict-onlystrict.js
+	switch-dflt-decl-eval-source-is-strict-nostrict.js
+	switch-dflt-decl-eval-source-is-strict-onlystrict.js
+	this-value-func-non-strict.js
+	this-value-func-strict-source.js
+	this-value-global.js
+	var-env-func-init-global-update-non-configurable.js
+	var-env-func-init-multi.js
+	var-env-func-strict-source.js
+	var-env-global-lex-non-strict.js
+	var-env-global-lex-strict-source.js
+	var-env-lower-lex-strict-caller.js
+	var-env-lower-lex-strict-source.js
+	var-env-var-init-global-exstng.js
+	var-env-var-strict-caller.js
+	var-env-var-strict-source.js
++ language/eval-code/indirect/
+	always-non-strict.js
+	export.js
+	global-env-rec-eval.js
+	global-env-rec-with.js
+	import.js
 	non-definable-function-with-function.js
 	non-definable-function-with-variable.js
+	non-definable-global-var.js
+	realm.js
+	var-env-func-init-global-new.js
+	var-env-func-init-global-update-configurable.js
+	var-env-var-init-global-new.js
 - language/export/
 + language/expressions/
 	tco-pos.js
 + language/expressions/addition/
-	S11.6.1_A1.js
 	bigint-and-number.js
 	bigint-arithmetic.js
 	bigint-errors.js
@@ -1733,15 +1955,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/arrow-function/
 	eval-var-scope-syntax-err.js
 	scope-body-lex-distinct.js
-	scope-param-elem-var-close.js
-	scope-param-elem-var-open.js
-	scope-param-rest-elem-var-close.js
-	scope-param-rest-elem-var-open.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
-- language/expressions/arrow-function/arrow/
-	concisebody-lookahead-assignmentexpression-1.js
-	concisebody-lookahead-assignmentexpression-2.js
++ language/expressions/arrow-function/arrow/
+	capturing-closure-variables-2.js
 + language/expressions/arrow-function/dstr/
 	syntax-error-ident-ref-implements-escaped.js
 	syntax-error-ident-ref-interface-escaped.js
@@ -1790,7 +2007,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unscopables-with.js
 + language/expressions/async-function/
 	named-eval-var-scope-syntax-err.js
-	named-reassign-fn-name-in-body-in-eval.js
 	named-strict-error-reassign-fn-name-in-body-in-eval.js
 	named-unscopables-with-in-nested-fn.js
 	named-unscopables-with.js
@@ -1801,7 +2017,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	eval-body-proto-realm.js
 	eval-var-scope-syntax-err.js
 	named-eval-var-scope-syntax-err.js
-	named-no-strict-reassign-fn-name-in-body-in-eval.js
 	named-strict-error-reassign-fn-name-in-body-in-eval.js
 	named-unscopables-with-in-nested-fn.js
 	named-unscopables-with.js
@@ -1810,7 +2025,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	yield-thenable-create-resolving-functions-reject.js
 	yield-thenable-create-resolving-functions-resolve.js
 + language/expressions/bitwise-and/
-	S11.10.1_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
@@ -1818,11 +2032,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-wrapped-values.js
 	bigint.js
 + language/expressions/bitwise-not/
-	S11.4.8_A1.js
 	bigint-non-primitive.js
 	bigint.js
 + language/expressions/bitwise-or/
-	S11.10.3_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
@@ -1830,7 +2042,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-wrapped-values.js
 	bigint.js
 + language/expressions/bitwise-xor/
-	S11.10.2_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
@@ -1838,14 +2049,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-wrapped-values.js
 	bigint.js
 + language/expressions/call/
-	11.2.3-3_5.js
-	S11.2.3_A1.js
-	eval-first-arg.js
-	eval-no-args.js
 	eval-realm-indirect.js
 	eval-spread-empty-leading.js
 	eval-spread-empty-trailing.js
-	eval-spread-empty.js
 	eval-spread.js
 	eval-strictness-inherit-non-strict.js
 	eval-strictness-inherit-strict.js
@@ -1866,118 +2072,46 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cpn-class-expr-fields-computed-property-name-from-await-expression.js
 	cpn-class-expr-fields-methods-computed-property-name-from-await-expression.js
 	getter-param-dflt.js
-	private-getter-brand-check-multiple-evaluations-of-class-eval-indirect.js
-	private-getter-brand-check-multiple-evaluations-of-class-eval.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm.js
-	private-method-brand-check-multiple-evaluations-of-class-eval-indirect.js
-	private-method-brand-check-multiple-evaluations-of-class-eval.js
 	private-method-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
 	private-method-brand-check-multiple-evaluations-of-class-realm.js
-	private-setter-brand-check-multiple-evaluations-of-class-eval-indirect.js
-	private-setter-brand-check-multiple-evaluations-of-class-eval.js
 	private-setter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
 	private-setter-brand-check-multiple-evaluations-of-class-realm.js
-	private-static-field-multiple-evaluations-of-class-direct-eval.js
-	private-static-field-multiple-evaluations-of-class-eval-indirect.js
 	private-static-field-multiple-evaluations-of-class-realm.js
-	private-static-getter-multiple-evaluations-of-class-direct-eval.js
-	private-static-getter-multiple-evaluations-of-class-eval-indirect.js
 	private-static-getter-multiple-evaluations-of-class-realm.js
-	private-static-method-brand-check-multiple-evaluations-of-class-direct-eval.js
-	private-static-method-brand-check-multiple-evaluations-of-class-eval-indirect.js
 	private-static-method-brand-check-multiple-evaluations-of-class-realm.js
-	private-static-setter-multiple-evaluations-of-class-direct-eval.js
-	private-static-setter-multiple-evaluations-of-class-eval-indirect.js
 	private-static-setter-multiple-evaluations-of-class-realm.js
 - language/expressions/class/decorator/syntax/
 + language/expressions/class/elements/
 	arrow-body-derived-cls-direct-eval-contains-superproperty-1.js
 	arrow-body-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall-1.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall-2.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall.js
-	arrow-body-derived-cls-indirect-eval-contains-superproperty-1.js
-	arrow-body-derived-cls-indirect-eval-contains-superproperty-2.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall-1.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall-2.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall.js
 	arrow-body-direct-eval-err-contains-arguments.js
-	arrow-body-direct-eval-err-contains-newtarget.js
 	arrow-body-indirect-eval-err-contains-newtarget.js
 	arrow-body-private-derived-cls-direct-eval-contains-superproperty-1.js
 	arrow-body-private-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall-1.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall-2.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall.js
-	arrow-body-private-derived-cls-indirect-eval-contains-superproperty-1.js
-	arrow-body-private-derived-cls-indirect-eval-contains-superproperty-2.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall.js
 	arrow-body-private-direct-eval-err-contains-arguments.js
-	arrow-body-private-direct-eval-err-contains-newtarget.js
 	arrow-body-private-indirect-eval-err-contains-newtarget.js
 	class-name-static-initializer-default-export.js
 	derived-cls-direct-eval-contains-superproperty-1.js
 	derived-cls-direct-eval-contains-superproperty-2.js
-	derived-cls-direct-eval-err-contains-supercall-1.js
-	derived-cls-direct-eval-err-contains-supercall-2.js
-	derived-cls-direct-eval-err-contains-supercall.js
-	derived-cls-indirect-eval-contains-superproperty-1.js
-	derived-cls-indirect-eval-contains-superproperty-2.js
-	derived-cls-indirect-eval-err-contains-supercall-1.js
-	derived-cls-indirect-eval-err-contains-supercall-2.js
-	derived-cls-indirect-eval-err-contains-supercall.js
 	direct-eval-err-contains-arguments.js
 	direct-eval-err-contains-newtarget.js
 	field-definition-accessor-no-line-terminator.js
 	fields-multiple-definitions-static-private-methods-proxy.js
-	indirect-eval-contains-arguments.js
-	indirect-eval-err-contains-newtarget.js
 	nested-derived-cls-direct-eval-contains-superproperty-1.js
 	nested-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-derived-cls-direct-eval-err-contains-supercall-1.js
-	nested-derived-cls-direct-eval-err-contains-supercall-2.js
-	nested-derived-cls-direct-eval-err-contains-supercall.js
-	nested-derived-cls-indirect-eval-contains-superproperty-1.js
-	nested-derived-cls-indirect-eval-contains-superproperty-2.js
-	nested-derived-cls-indirect-eval-err-contains-supercall-1.js
-	nested-derived-cls-indirect-eval-err-contains-supercall-2.js
-	nested-derived-cls-indirect-eval-err-contains-supercall.js
 	nested-direct-eval-err-contains-arguments.js
 	nested-direct-eval-err-contains-newtarget.js
-	nested-indirect-eval-contains-arguments.js
-	nested-indirect-eval-err-contains-newtarget.js
 	nested-private-derived-cls-direct-eval-contains-superproperty-1.js
 	nested-private-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall-1.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall-2.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall.js
-	nested-private-derived-cls-indirect-eval-contains-superproperty-1.js
-	nested-private-derived-cls-indirect-eval-contains-superproperty-2.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall.js
 	nested-private-direct-eval-err-contains-arguments.js
 	nested-private-direct-eval-err-contains-newtarget.js
-	nested-private-indirect-eval-contains-arguments.js
-	nested-private-indirect-eval-err-contains-newtarget.js
 	private-derived-cls-direct-eval-contains-superproperty-1.js
 	private-derived-cls-direct-eval-contains-superproperty-2.js
-	private-derived-cls-direct-eval-err-contains-supercall-1.js
-	private-derived-cls-direct-eval-err-contains-supercall-2.js
-	private-derived-cls-direct-eval-err-contains-supercall.js
-	private-derived-cls-indirect-eval-contains-superproperty-1.js
-	private-derived-cls-indirect-eval-contains-superproperty-2.js
-	private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	private-derived-cls-indirect-eval-err-contains-supercall.js
 	private-direct-eval-err-contains-arguments.js
 	private-direct-eval-err-contains-newtarget.js
 	private-fields-proxy-default-handler-throws.js
-	private-indirect-eval-contains-arguments.js
-	private-indirect-eval-err-contains-newtarget.js
 	static-field-init-with-this.js
 	static-private-fields-proxy-default-handler-throws.js
 	static-private-methods-proxy-default-handler-throws.js
@@ -2009,7 +2143,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-pos-null.js
 	tco-pos-undefined.js
 + language/expressions/comma/
-	S11.14_A1.js
 	tco-final.js
 + language/expressions/compound-assignment/
 	S11.13.2_A5.10_T1.js
@@ -2067,17 +2200,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	compound-assignment-operator-calls-putvalue-lref--v--6.js
 	compound-assignment-operator-calls-putvalue-lref--v--8.js
 	compound-assignment-operator-calls-putvalue-lref--v-.js
-+ language/expressions/concatenation/
-	S9.8_A1_T2.js
 + language/expressions/conditional/
-	S11.12_A1.js
 	tco-cond.js
 	tco-pos.js
 + language/expressions/delete/
 	11.4.1-3-1.js
 	11.4.1-4.a-5.js
 	11.4.1-4.a-6.js
-	11.4.1-4.a-7.js
 	11.4.1-4.a-8.js
 	S11.4.1_A2.2_T1.js
 	S11.4.1_A3.2_T1.js
@@ -2088,17 +2217,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	super-property-topropertykey.js
 	super-property.js
 + language/expressions/division/
-	S11.5.2_A1.js
 	bigint-and-number.js
 	bigint-arithmetic.js
 	bigint-complex-infinity.js
 	bigint-errors.js
 	bigint-toprimitive.js
 	bigint-wrapped-values.js
-	no-magic-asi-from-block-eval.js
 + language/expressions/does-not-equals/
-	S11.9.2_A1.js
-	S11.9.2_A6.1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-primitive.js
@@ -2109,8 +2234,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-string.js
 - language/expressions/dynamic-import/
 + language/expressions/equals/
-	S11.9.1_A1.js
-	S11.9.1_A6.1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-primitive.js
@@ -2129,31 +2252,18 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-zero-base-zero-exponent.js
 + language/expressions/function/
 	eval-var-scope-syntax-err.js
-	name-eval-stricteval.js
-	named-no-strict-reassign-fn-name-in-body-in-eval.js
 	named-strict-error-reassign-fn-name-in-body-in-eval.js
-	param-eval-stricteval.js
 	scope-body-lex-distinct.js
-	scope-param-elem-var-close.js
-	scope-param-elem-var-open.js
-	scope-param-rest-elem-var-close.js
-	scope-param-rest-elem-var-open.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
 + language/expressions/generators/
 	eval-body-proto-realm.js
 	eval-var-scope-syntax-err.js
-	named-no-strict-reassign-fn-name-in-body-in-eval.js
 	named-strict-error-reassign-fn-name-in-body-in-eval.js
 	scope-body-lex-distinct.js
-	scope-param-elem-var-close.js
-	scope-param-elem-var-open.js
-	scope-param-rest-elem-var-close.js
-	scope-param-rest-elem-var-open.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
 + language/expressions/greater-than-or-equal/
-	S11.8.4_A1.js
 	bigint-and-bigint.js
 	bigint-and-incomparable-string.js
 	bigint-and-non-finite.js
@@ -2161,7 +2271,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-number.js
 	bigint-and-string.js
 + language/expressions/greater-than/
-	S11.8.2_A1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-string.js
@@ -2171,16 +2280,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-string.js
 	bigint-and-symbol.js
 + language/expressions/grouping/
-	S11.1.6_A1.js
 	S11.1.6_A2_T2.js
 	S11.1.6_A3_T6.js
 - language/expressions/import.meta/
-+ language/expressions/in/
-	S11.8.7_A1.js
-+ language/expressions/instanceof/
-	S11.8.6_A1.js
 + language/expressions/left-shift/
-	S11.7.1_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
@@ -2188,7 +2291,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-wrapped-values.js
 	bigint.js
 + language/expressions/less-than-or-equal/
-	S11.8.3_A1.js
 	bigint-and-bigint.js
 	bigint-and-incomparable-string.js
 	bigint-and-non-finite.js
@@ -2196,7 +2298,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-number.js
 	bigint-and-string.js
 + language/expressions/less-than/
-	S11.8.1_A1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-string.js
@@ -2206,21 +2307,16 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-string.js
 	bigint-and-symbol.js
 + language/expressions/logical-and/
-	S11.11.1_A1.js
 	tco-right.js
 + language/expressions/logical-assignment/
 	lgcl-and-assignment-operator-bigint.js
 	lgcl-nullish-assignment-operator-bigint.js
 	lgcl-or-assignment-operator-bigint.js
 + language/expressions/logical-not/
-	S11.4.9_A1.js
-	S9.2_A1_T2.js
 	bigint.js
 + language/expressions/logical-or/
-	S11.11.2_A1.js
 	tco-right.js
 + language/expressions/modulus/
-	S11.5.3_A1.js
 	bigint-and-number.js
 	bigint-arithmetic.js
 	bigint-errors.js
@@ -2228,7 +2324,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-toprimitive.js
 	bigint-wrapped-values.js
 + language/expressions/multiplication/
-	S11.5.1_A1.js
 	bigint-and-number.js
 	bigint-arithmetic.js
 	bigint-errors.js
@@ -2239,18 +2334,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	value-via-reflect-apply.js
 	value-via-reflect-construct.js
 + language/expressions/new/
-	S11.2.2_A1.1.js
-	S11.2.2_A1.2.js
 	non-ctor-err-realm.js
 + language/expressions/object/
-	11.1.5-0-1.js
-	11.1.5-0-2.js
-	11.1.5_4-4-a-3.js
-	11.1.5_4-4-b-1.js
-	11.1.5_6-3-1.js
-	11.1.5_6-3-2.js
-	11.1.5_7-3-1.js
-	11.1.5_7-3-2.js
 	__proto__-duplicate.js
 	__proto__-fn-name.js
 	computed-property-name-topropertykey-before-value-evaluation.js
@@ -2277,16 +2362,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prop-def-id-eval-error-2.js
 	prop-def-id-eval-error.js
 	scope-gen-meth-body-lex-distinct.js
-	scope-gen-meth-param-elem-var-close.js
-	scope-gen-meth-param-elem-var-open.js
-	scope-gen-meth-param-rest-elem-var-close.js
-	scope-gen-meth-param-rest-elem-var-open.js
 	scope-getter-body-lex-distinc.js
 	scope-meth-body-lex-distinct.js
-	scope-meth-param-elem-var-close.js
-	scope-meth-param-elem-var-open.js
-	scope-meth-param-rest-elem-var-close.js
-	scope-meth-param-rest-elem-var-open.js
 	scope-setter-body-lex-distinc.js
 	setter-body-strict-inside.js
 	setter-body-strict-outside.js
@@ -2300,41 +2377,32 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	gen-meth-eval-var-scope-syntax-err.js
 	meth-eval-var-scope-syntax-err.js
 + language/expressions/optional-chaining/
-	eval-optional-call.js
 	new-target-optional-call.js
 + language/expressions/postfix-decrement/
 	S11.3.2_A5_T1.js
 	S11.3.2_A5_T2.js
 	S11.3.2_A5_T3.js
 	bigint.js
-	eval-nostrict.js
 	operator-x-postfix-decrement-calls-putvalue-lhs-newvalue-.js
 + language/expressions/postfix-increment/
 	S11.3.1_A5_T1.js
 	S11.3.1_A5_T2.js
 	S11.3.1_A5_T3.js
 	bigint.js
-	eval-nostrict.js
 	operator-x-postfix-increment-calls-putvalue-lhs-newvalue-.js
 + language/expressions/prefix-decrement/
 	S11.4.5_A5_T1.js
 	S11.4.5_A5_T2.js
 	S11.4.5_A5_T3.js
 	bigint.js
-	eval-nostrict.js
 	operator-prefix-decrement-x-calls-putvalue-lhs-newvalue-.js
 + language/expressions/prefix-increment/
 	S11.4.4_A5_T1.js
 	S11.4.4_A5_T2.js
 	S11.4.4_A5_T3.js
 	bigint.js
-	eval-nostrict.js
 	operator-prefix-increment-x-calls-putvalue-lhs-newvalue-.js
-+ language/expressions/property-accessors/
-	S11.2.1_A1.1.js
-	S11.2.1_A1.2.js
 + language/expressions/right-shift/
-	S11.7.2_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
@@ -2342,8 +2410,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-wrapped-values.js
 	bigint.js
 + language/expressions/strict-does-not-equals/
-	S11.9.5_A1.js
-	S11.9.5_A6.1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-primitive.js
@@ -2353,8 +2419,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-object.js
 	bigint-and-string.js
 + language/expressions/strict-equals/
-	S11.9.4_A1.js
-	S11.9.4_A6.1.js
 	bigint-and-bigint.js
 	bigint-and-boolean.js
 	bigint-and-incomparable-primitive.js
@@ -2364,7 +2428,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bigint-and-object.js
 	bigint-and-string.js
 + language/expressions/subtraction/
-	S11.6.2_A1.js
 	bigint-and-number.js
 	bigint-arithmetic.js
 	bigint-errors.js
@@ -2389,56 +2452,30 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prop-expr-obj-val-from-eval.js
 	realm.js
 + language/expressions/tagged-template/
-	cache-differing-expressions-eval.js
 	cache-eval-inner-function.js
-	cache-identical-source-eval.js
 	cache-realm.js
 	tco-call.js
 	tco-member.js
-+ language/expressions/template-literal/
-	mongolian-vowel-separator-eval.js
-- language/expressions/this/
-	11.1.1-1.js
-	S11.1.1_A1.js
 + language/expressions/typeof/
 	bigint.js
 	built-in-ordinary-objects-no-call.js
 	proxy.js
-	syntax.js
 + language/expressions/unary-minus/
-	S11.4.7_A1.js
 	bigint-non-primitive.js
 	bigint.js
 + language/expressions/unary-plus/
-	S11.4.6_A1.js
-	S9.3_A1_T2.js
 	bigint-throws.js
 + language/expressions/unsigned-right-shift/
-	S11.7.3_A1.js
 	bigint-and-number.js
 	bigint-errors.js
 	bigint-non-primitive.js
 	bigint-toprimitive.js
 	bigint-wrapped-values.js
 	bigint.js
-+ language/expressions/void/
-	S11.4.2_A1.js
 + language/expressions/yield/
 	from-with.js
 + language/function-code/
 	10.4.3-1-17-s.js
-	10.4.3-1-17gs.js
-	10.4.3-1-18gs.js
-	10.4.3-1-19-s.js
-	10.4.3-1-19gs.js
-	10.4.3-1-20-s.js
-	10.4.3-1-20gs.js
-	10.4.3-1-63-s.js
-	10.4.3-1-63gs.js
-	10.4.3-1-82-s.js
-	10.4.3-1-82gs.js
-	eval-param-env-with-computed-key.js
-	eval-param-env-with-prop-initializer.js
 + language/future-reserved-words/
 	implements-strict-escaped.js
 	implements-strict.js
@@ -2481,17 +2518,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	vertical-tilde-start.js
 - language/import/
 + language/line-terminators/
-	S7.3_A5.4.js
 	S7.3_A6_T3.js
 	S7.3_A6_T4.js
-	S7.3_A7_T1.js
-	S7.3_A7_T2.js
-	S7.3_A7_T3.js
-	S7.3_A7_T4.js
-	S7.3_A7_T5.js
-	S7.3_A7_T6.js
-	S7.3_A7_T7.js
-	S7.3_A7_T8.js
 - language/literals/bigint/
 - language/literals/boolean/
 	S7.8.2_A1_T1.js
@@ -2510,6 +2538,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	numeric-separator-literal-nonoctal-08-err.js
 	numeric-separator-literal-nonoctal-09-err.js
 - language/literals/regexp/
+	7.8.5-1.js
 	7.8.5-1gs.js
 	7.8.5-2gs.js
 	S7.8.5_A1.1_T1.js
@@ -2518,18 +2547,30 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	S7.8.5_A1.2_T3.js
 	S7.8.5_A1.2_T4.js
 	S7.8.5_A1.3_T1.js
+	S7.8.5_A1.3_T2.js
 	S7.8.5_A1.3_T3.js
+	S7.8.5_A1.3_T4.js
+	S7.8.5_A1.3_T5.js
+	S7.8.5_A1.3_T6.js
 	S7.8.5_A1.4_T1.js
 	S7.8.5_A1.5_T1.js
+	S7.8.5_A1.5_T2.js
 	S7.8.5_A1.5_T3.js
+	S7.8.5_A1.5_T4.js
 	S7.8.5_A2.1_T1.js
 	S7.8.5_A2.2_T1.js
 	S7.8.5_A2.2_T2.js
 	S7.8.5_A2.3_T1.js
+	S7.8.5_A2.3_T2.js
 	S7.8.5_A2.3_T3.js
+	S7.8.5_A2.3_T4.js
+	S7.8.5_A2.3_T5.js
+	S7.8.5_A2.3_T6.js
 	S7.8.5_A2.4_T1.js
 	S7.8.5_A2.5_T1.js
+	S7.8.5_A2.5_T2.js
 	S7.8.5_A2.5_T3.js
+	S7.8.5_A2.5_T4.js
 	S7.8.5_A3.1_T1.js
 	S7.8.5_A3.1_T2.js
 	S7.8.5_A3.1_T3.js
@@ -2541,6 +2582,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	early-err-flags-unicode-escape.js
 	inequality.js
 	lastIndex.js
+	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
 	regexp-first-char-no-line-separator.js
 	regexp-first-char-no-paragraph-separator.js
@@ -2576,55 +2618,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	legacy-non-octal-escape-sequence-strict.js
 	legacy-octal-escape-sequence-prologue-strict.js
 	legacy-octal-escape-sequence-strict.js
-	line-separator-eval.js
-	mongolian-vowel-separator-eval.js
-	paragraph-separator-eval.js
 - language/module-code/
 + language/reserved-words/
 	await-module.js
-- language/statementList/
-	block-array-literal-with-item.js
-	block-array-literal.js
-	block-arrow-function-assignment-expr.js
-	block-arrow-function-functionbody.js
-	block-block-with-labels.js
-	block-block.js
-	block-expr-arrow-function-boolean-literal.js
-	block-let-declaration.js
-	block-regexp-literal-flags.js
-	block-regexp-literal.js
-	block-with-statment-array-literal-with-item.js
-	block-with-statment-array-literal.js
-	block-with-statment-arrow-function-assignment-expr.js
-	block-with-statment-arrow-function-functionbody.js
-	block-with-statment-block-with-labels.js
-	block-with-statment-block.js
-	block-with-statment-expr-arrow-function-boolean-literal.js
-	block-with-statment-let-declaration.js
-	block-with-statment-regexp-literal-flags.js
-	block-with-statment-regexp-literal.js
-	class-array-literal-with-item.js
-	class-array-literal.js
-	class-arrow-function-assignment-expr.js
-	class-arrow-function-functionbody.js
-	class-block-with-labels.js
-	class-block.js
-	class-expr-arrow-function-boolean-literal.js
-	class-let-declaration.js
-	class-regexp-literal-flags.js
-	class-regexp-literal.js
-	fn-array-literal-with-item.js
-	fn-array-literal.js
-	fn-arrow-function-assignment-expr.js
-	fn-arrow-function-functionbody.js
-	fn-block-with-labels.js
-	fn-block.js
-	fn-expr-arrow-function-boolean-literal.js
-	fn-let-declaration.js
-	fn-regexp-literal-flags.js
-	fn-regexp-literal.js
 + language/statements/async-function/
-	cptn-decl.js
 	eval-var-scope-syntax-err.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
@@ -2636,8 +2633,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/statements/block/
 	tco-stmt-list.js
 	tco-stmt.js
-+ language/statements/break/
-	S12.8_A7.js
 + language/statements/class/
 	class-name-ident-await-escaped-module.js
 	class-name-ident-await-module.js
@@ -2647,7 +2642,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cpn-class-decl-computed-property-name-from-await-expression.js
 	cpn-class-decl-fields-computed-property-name-from-await-expression.js
 	cpn-class-decl-fields-methods-computed-property-name-from-await-expression.js
-	cptn-decl.js
 	getter-param-dflt.js
 	static-init-invalid-label-dup.js
 - language/statements/class/decorator/syntax/
@@ -2657,93 +2651,35 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/statements/class/elements/
 	arrow-body-derived-cls-direct-eval-contains-superproperty-1.js
 	arrow-body-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall-1.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall-2.js
-	arrow-body-derived-cls-direct-eval-err-contains-supercall.js
-	arrow-body-derived-cls-indirect-eval-contains-superproperty-1.js
-	arrow-body-derived-cls-indirect-eval-contains-superproperty-2.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall-1.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall-2.js
-	arrow-body-derived-cls-indirect-eval-err-contains-supercall.js
 	arrow-body-direct-eval-err-contains-arguments.js
-	arrow-body-direct-eval-err-contains-newtarget.js
 	arrow-body-indirect-eval-err-contains-newtarget.js
 	arrow-body-private-derived-cls-direct-eval-contains-superproperty-1.js
 	arrow-body-private-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall-1.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall-2.js
-	arrow-body-private-derived-cls-direct-eval-err-contains-supercall.js
-	arrow-body-private-derived-cls-indirect-eval-contains-superproperty-1.js
-	arrow-body-private-derived-cls-indirect-eval-contains-superproperty-2.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	arrow-body-private-derived-cls-indirect-eval-err-contains-supercall.js
 	arrow-body-private-direct-eval-err-contains-arguments.js
-	arrow-body-private-direct-eval-err-contains-newtarget.js
 	arrow-body-private-indirect-eval-err-contains-newtarget.js
 	class-field-is-observable-by-proxy.js
 	derived-cls-direct-eval-contains-superproperty-1.js
 	derived-cls-direct-eval-contains-superproperty-2.js
-	derived-cls-direct-eval-err-contains-supercall-1.js
-	derived-cls-direct-eval-err-contains-supercall-2.js
-	derived-cls-direct-eval-err-contains-supercall.js
-	derived-cls-indirect-eval-contains-superproperty-1.js
-	derived-cls-indirect-eval-contains-superproperty-2.js
-	derived-cls-indirect-eval-err-contains-supercall-1.js
-	derived-cls-indirect-eval-err-contains-supercall-2.js
-	derived-cls-indirect-eval-err-contains-supercall.js
 	direct-eval-err-contains-arguments.js
 	direct-eval-err-contains-newtarget.js
 	field-definition-accessor-no-line-terminator.js
-	indirect-eval-contains-arguments.js
-	indirect-eval-err-contains-newtarget.js
 	nested-derived-cls-direct-eval-contains-superproperty-1.js
 	nested-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-derived-cls-direct-eval-err-contains-supercall-1.js
-	nested-derived-cls-direct-eval-err-contains-supercall-2.js
-	nested-derived-cls-direct-eval-err-contains-supercall.js
-	nested-derived-cls-indirect-eval-contains-superproperty-1.js
-	nested-derived-cls-indirect-eval-contains-superproperty-2.js
-	nested-derived-cls-indirect-eval-err-contains-supercall-1.js
-	nested-derived-cls-indirect-eval-err-contains-supercall-2.js
-	nested-derived-cls-indirect-eval-err-contains-supercall.js
 	nested-direct-eval-err-contains-arguments.js
 	nested-direct-eval-err-contains-newtarget.js
-	nested-indirect-eval-contains-arguments.js
-	nested-indirect-eval-err-contains-newtarget.js
 	nested-private-derived-cls-direct-eval-contains-superproperty-1.js
 	nested-private-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall-1.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall-2.js
-	nested-private-derived-cls-direct-eval-err-contains-supercall.js
-	nested-private-derived-cls-indirect-eval-contains-superproperty-1.js
-	nested-private-derived-cls-indirect-eval-contains-superproperty-2.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	nested-private-derived-cls-indirect-eval-err-contains-supercall.js
 	nested-private-direct-eval-err-contains-arguments.js
 	nested-private-direct-eval-err-contains-newtarget.js
-	nested-private-indirect-eval-contains-arguments.js
-	nested-private-indirect-eval-err-contains-newtarget.js
 	private-class-field-on-nonextensible-objects.js
 	private-derived-cls-direct-eval-contains-superproperty-1.js
 	private-derived-cls-direct-eval-contains-superproperty-2.js
-	private-derived-cls-direct-eval-err-contains-supercall-1.js
-	private-derived-cls-direct-eval-err-contains-supercall-2.js
-	private-derived-cls-direct-eval-err-contains-supercall.js
-	private-derived-cls-indirect-eval-contains-superproperty-1.js
-	private-derived-cls-indirect-eval-contains-superproperty-2.js
-	private-derived-cls-indirect-eval-err-contains-supercall-1.js
-	private-derived-cls-indirect-eval-err-contains-supercall-2.js
-	private-derived-cls-indirect-eval-err-contains-supercall.js
 	private-direct-eval-err-contains-arguments.js
 	private-direct-eval-err-contains-newtarget.js
 	private-field-visible-to-direct-eval-on-initializer.js
 	private-field-visible-to-direct-eval.js
 	private-getter-visible-to-direct-eval-on-initializer.js
 	private-getter-visible-to-direct-eval.js
-	private-indirect-eval-contains-arguments.js
-	private-indirect-eval-err-contains-newtarget.js
 	private-method-visible-to-direct-eval-on-initializer.js
 	private-method-visible-to-direct-eval.js
 	private-setter-visible-to-direct-eval-on-initializer.js
@@ -2757,14 +2693,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	privatefieldput-primitive-receiver.js
 	privategetter-on-proxy.js
 	privatemethods-on-proxy.js
-	privatename-not-valid-eval-earlyerr-1.js
-	privatename-not-valid-eval-earlyerr-2.js
-	privatename-not-valid-eval-earlyerr-3.js
-	privatename-not-valid-eval-earlyerr-4.js
-	privatename-not-valid-eval-earlyerr-5.js
-	privatename-not-valid-eval-earlyerr-6.js
-	privatename-not-valid-eval-earlyerr-7.js
-	privatename-not-valid-eval-earlyerr-8.js
 	public-class-field-initialization-is-visible-to-proxy.js
 	static-field-init-with-this.js
 	static-private-fields-proxy-default-handler-throws.js
@@ -2810,37 +2738,22 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - language/statements/class/syntax/early-errors/
 	class-definition-evaluation-block-duplicate-binding.js
 + language/statements/const/
-	cptn-value.js
 	redeclaration-error-from-within-strict-mode-function-const.js
 + language/statements/const/syntax/
 	const-declaring-let-split-across-two-lines.js
 	with-initializer-if-expression-statement-else-statement.js
 	with-initializer-if-expression-statement.js
 	with-initializer-label-statement.js
-+ language/statements/continue/
-	S12.7_A7.js
 + language/statements/do-while/
-	S12.6.1_A3.js
-	S12.6.1_A5.js
-	S12.6.1_A7.js
-	S12.6.1_A8.js
 	cptn-abrupt-empty.js
 	cptn-normal.js
 	labelled-fn-stmt.js
 	tco-body.js
-- language/statements/empty/
-	S12.3_A1.js
-- language/statements/expression/
-	S12.4_A1.js
 + language/statements/for-await-of/
 	head-await-using-init.js
 	head-using-init.js
 	let-block-with-newline.js
 + language/statements/for-in/
-	S12.6.4_A3.1.js
-	S12.6.4_A3.js
-	S12.6.4_A4.1.js
-	S12.6.4_A4.js
 	cptn-decl-abrupt-empty.js
 	cptn-decl-itr.js
 	cptn-decl-skip-itr.js
@@ -2861,7 +2774,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	labelled-fn-stmt-var.js
 	let-block-with-newline.js
 	resizable-buffer.js
-	scope-head-var-none.js
 + language/statements/for-in/dstr/
 	array-rest-before-elision.js
 	obj-rest-before-comma-invalid.js
@@ -2904,7 +2816,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	labelled-fn-stmt-lhs.js
 	labelled-fn-stmt-var.js
 	let-block-with-newline.js
-	scope-head-var-none.js
 	typedarray-backed-by-resizable-buffer-grow-before-end.js
 	typedarray-backed-by-resizable-buffer-grow-mid-iteration.js
 	typedarray-backed-by-resizable-buffer-shrink-mid-iteration.js
@@ -2922,7 +2833,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	array-rest-before-elision.js
 	obj-rest-before-comma-invalid.js
 + language/statements/for/
-	S12.6.3_A5.js
 	cptn-decl-expr-iter.js
 	cptn-decl-expr-no-iter.js
 	cptn-expr-expr-iter.js
@@ -2939,33 +2849,14 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	labelled-fn-stmt-var.js
 	let-block-with-newline.js
 	scope-body-lex-open.js
-	scope-body-var-none.js
-	scope-head-var-none.js
 	tco-const-body.js
 	tco-let-body.js
 	tco-lhs-body.js
 	tco-var-body.js
 + language/statements/function/
-	13.0-13-s.js
-	13.0-15-s.js
-	13.0-16-s.js
-	13.0-17-s.js
-	13.0-7-s.js
 	13.0-8-s.js
-	13.1-19-s.js
 	13.1-2-s.js
-	13.1-21-s.js
-	13.1-22-s.js
-	13.1-23-s.js
-	13.1-25-s.js
-	13.1-27-s.js
-	13.1-29-s.js
-	13.1-31-s.js
-	13.1-33-s.js
-	13.1-39-s.js
 	13.1-4-s.js
-	13.1-41-s.js
-	S13.2.2_A14.js
 	S13.2.2_A17_T2.js
 	S13.2.2_A17_T3.js
 	S13.2.2_A18_T1.js
@@ -2978,36 +2869,20 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	S13.2.2_A19_T6.js
 	S13.2.2_A19_T7.js
 	S13.2.2_A19_T8.js
-	S13_A14_T1.js
-	cptn-decl.js
 	eval-var-scope-syntax-err.js
-	name-eval-stricteval.js
-	name-unicode.js
-	param-eval-stricteval.js
 	scope-body-lex-distinct.js
-	scope-param-elem-var-close.js
-	scope-param-elem-var-open.js
-	scope-param-rest-elem-var-close.js
-	scope-param-rest-elem-var-open.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
 + language/statements/generators/
-	cptn-decl.js
 	eval-var-scope-syntax-err.js
 	scope-body-lex-distinct.js
-	scope-param-elem-var-close.js
-	scope-param-elem-var-open.js
-	scope-param-rest-elem-var-close.js
-	scope-param-rest-elem-var-open.js
 	unscopables-with-in-nested-fn.js
 	unscopables-with.js
 + language/statements/if/
-	S12.5_A2.js
 	cptn-else-false-abrupt-empty.js
 	cptn-else-false-nrml.js
 	cptn-else-true-abrupt-empty.js
 	cptn-else-true-nrml.js
-	cptn-empty-statement.js
 	cptn-no-else-false.js
 	cptn-no-else-true-abrupt-empty.js
 	cptn-no-else-true-nrml.js
@@ -3031,8 +2906,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-else-body.js
 	tco-if-body.js
 + language/statements/labeled/
-	cptn-break.js
-	cptn-nrml.js
 	decl-cls.js
 	decl-const.js
 	decl-fun-strict.js
@@ -3043,7 +2916,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	value-await-module-escaped.js
 	value-await-module.js
 + language/statements/let/
-	cptn-value.js
 	redeclaration-error-from-within-strict-mode-function.js
 + language/statements/let/syntax/
 	escaped-let.js
@@ -3058,28 +2930,21 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	without-initialisers-in-statement-positions-label-statement.js
 + language/statements/return/
 	tco.js
-- language/statements/switch/
-	S12.11_A1_T1.js
-	S12.11_A1_T2.js
-	S12.11_A1_T3.js
-	S12.11_A1_T4.js
-	S12.11_A2_T1.js
-	S12.11_A3_T1.js
-	S12.11_A3_T2.js
-	S12.11_A3_T3.js
-	S12.11_A3_T4.js
-	S12.11_A3_T5.js
-	S12.11_A4_T1.js
-	scope-lex-async-function.js
-	scope-lex-async-generator.js
-	scope-lex-class.js
-	scope-lex-close-case.js
-	scope-lex-close-dflt.js
-	scope-lex-const.js
-	scope-lex-generator.js
-	scope-lex-let.js
-	scope-lex-open-case.js
-	scope-lex-open-dflt.js
++ language/statements/switch/
+	cptn-a-abrupt-empty.js
+	cptn-abrupt-empty.js
+	cptn-b-abrupt-empty.js
+	cptn-b-final.js
+	cptn-dflt-abrupt-empty.js
+	cptn-dflt-b-abrupt-empty.js
+	cptn-dflt-b-final.js
+	cptn-dflt-final.js
+	cptn-no-dflt-match-abrupt-empty.js
+	cptn-no-dflt-match-final.js
+	cptn-no-dflt-no-match.js
+	tco-case-body-dflt.js
+	tco-case-body.js
+	tco-dftl-body.js
 + language/statements/switch/syntax/redeclaration/
 	async-function-name-redeclaration-attempt-with-async-function.js
 	async-function-name-redeclaration-attempt-with-async-generator.js
@@ -3129,33 +2994,20 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cptn-try.js
 	early-catch-function.js
 	early-catch-lex.js
-	scope-catch-param-var-none.js
 	tco-catch-finally.js
 	tco-catch.js
 	tco-finally.js
 - language/statements/using/
 + language/statements/variable/
-	12.2.1-10-s.js
-	12.2.1-11.js
 	12.2.1-18-s.js
 	12.2.1-19-s.js
 	12.2.1-2-s.js
-	12.2.1-20-s.js
-	12.2.1-21-s.js
-	12.2.1-22-s.js
 	12.2.1-3-s.js
 	12.2.1-4-s.js
 	12.2.1-7-s.js
 	12.2.1-8-s.js
-	12.2.1-9-s.js
-	S12.2_A5.js
 	binding-resolution.js
-	cptn-value.js
 + language/statements/while/
-	S12.6.2_A3.js
-	S12.6.2_A5.js
-	S12.6.2_A7.js
-	S12.6.2_A8.js
 	cptn-abrupt-empty.js
 	cptn-iter.js
 	cptn-no-iter.js
@@ -3163,7 +3015,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	let-block-with-newline.js
 	tco-body.js
 - language/statements/with/
+	12.10.1-10-s.js
 	12.10.1-11gs.js
+	12.10.1-12-s.js
 	12.10.1-4-s.js
 	12.10.1-5-s.js
 	12.10.1-8-s.js
@@ -3183,29 +3037,15 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	strict-fn-method.js
 	strict-script.js
 + language/types/reference/
+	8.7.2-1-s.js
 	S8.7_A5_T2.js
 	get-value-prop-base-primitive-realm.js
 	put-value-prop-base-primitive-realm.js
 	put-value-prop-base-primitive.js
 + language/white-space/
 	S7.2_A5_T5.js
-	comment-multi-form-feed.js
-	comment-multi-horizontal-tab.js
-	comment-multi-nbsp.js
-	comment-multi-space.js
-	comment-multi-vertical-tab.js
-	comment-single-form-feed.js
-	comment-single-horizontal-tab.js
-	comment-single-nbsp.js
-	comment-single-space.js
-	comment-single-vertical-tab.js
 	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
-	string-form-feed.js
-	string-horizontal-tab.js
-	string-nbsp.js
-	string-space.js
-	string-vertical-tab.js
 + staging/built-ins/Array/prototype/flatMap/
 + staging/sm/Array/
 	change-array-by-copy-cross-compartment-create.js
@@ -3233,8 +3073,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unscopables.js
 	unshift-with-enumeration.js
 	values.js
-- staging/sm/AsyncGenerators/
-	async-generator-declaration-in-modules.js
++ staging/sm/AsyncGenerators/
+	create-function-parse-before-getprototype.js
 + staging/sm/Boolean/
 + staging/sm/Date/
 	constructor-one-Date-argument.js
@@ -3243,34 +3083,28 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	to-temporal-instant.js
 	toString-generic.js
 + staging/sm/Exceptions/
-- staging/sm/Function/
-	15.3.4.3-01.js
-	Function-prototype.js
-	arguments-caller-callee.js
-	arguments-extra-property.js
-	arguments-parameter-shadowing.js
-	arguments-property-attributes.js
-	configurable-length.js
-	function-bind.js
-	function-call.js
-	function-caller.js
-	function-constructor-toString-arguments-before-parsing-params.js
-	function-name-class.js
-	function-name.js
-	has-instance-jitted.js
-	redefine-arguments-length.js
-	regress-518103.js
-	regress-524826.js
-	regress-528082.js
-	regress-533254.js
-	regress-545980.js
-	return-finally.js
-	spread-iterator-primitive.js
-	throw-type-error.js
++ staging/sm/Function/
+	10.2.1.1.6.js
+	arguments-iterator.js
+	bound-length-and-name.js
+	bound-non-constructable.js
+	builtin-no-construct.js
+	create-function-parse-before-getprototype.js
+	function-caller-restrictions.js
+	function-name-assignment.js
+	function-name-computed-01.js
+	function-name-computed-02.js
+	function-name-for.js
+	function-name-property.js
+	function-toString-builtin-name.js
+	function-toString-builtin.js
+	has-instance.js
+	implicit-this-in-parameter-expression.js
+	rest-parameter-names.js
+	strict-arguments.js
 + staging/sm/JSON/
 	parse-mega-huge-array.js
 	parse-with-source.js
-	regress-459293.js
 + staging/sm/Map/
 - staging/sm/Math/
 	20.2.2.ToNumber.js
@@ -3287,16 +3121,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	sinh-exact.js
 	tanh-exact.js
 + staging/sm/Number/
-	0x-without-following-hexdigits.js
-	numericSeparator.js
-- staging/sm/PrivateName/
-	constructor-args.js
-	home-object-when-preceded-by-computed-key.js
-	names.js
-	nested-class-in-computed-property-key.js
-	nested-class-name-used.js
-	parse-utf8-non-ascii-identifier.js
-	unicode-names.js
++ staging/sm/PrivateName/
+	lexical-presence.js
+	modify-non-extensible.js
+	not-iterable.js
+	proxy-1.js
+	proxy-init-set.js
+	read-private-eval.js
 + staging/sm/Promise/
 	bug-1289040.js
 - staging/sm/Proxy/
@@ -3334,7 +3165,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode-character-class-escape.js
 	unicode-class-empty.js
 	unicode-class-ignoreCase.js
+	unicode-class-lead-trail.js
 	unicode-class-negated.js
+	unicode-class-range.js
 	unicode-everything.js
 	unicode-ignoreCase-negated.js
 + staging/sm/String/
@@ -3351,7 +3184,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	search-GetMethod.js
 	search.js
 	split-GetMethod.js
-	split-xregexp.js
 	split.js
 	string-pad-start-end.js
 	string-upper-lower-mapping.js
@@ -3366,17 +3198,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	typed-arrays.js
 	well-known.js
 + staging/sm/WeakMap/
-- staging/sm/async-functions/
-	constructor.js
-	inner-caller.js
-	length.js
-	property.js
-	toString.js
++ staging/sm/async-functions/
+	async-contains-unicode-escape-module.js
+	async-function-declaration-in-modules.js
+	create-function-parse-before-getprototype.js
 + staging/sm/class/
 	boundFunctionSubclassing.js
-	classHeritage.js
-	classPrototype.js
-	compPropNames.js
 	defaultConstructorDerivedSpread.js
 	derivedConstructorArrowEvalGetThis.js
 	derivedConstructorArrowEvalNestedSuperCall.js
@@ -3384,88 +3211,83 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	extendBuiltinConstructors.js
 	fields-instance-class-name-binding-eval.js
 	fields-static-class-name-binding-eval.js
-	geterNoExprClosure.js
-	methDefn.js
 	newTargetArrow.js
 	newTargetCCW.js
-	newTargetDefaults.js
 	newTargetEval.js
 	newTargetGenerators.js
 	newTargetProxyNative.js
 	strictExecution.js
 	superCallBadNewTargetPrototype.js
 	superCallBaseInvoked.js
-	superCallIllegal.js
 	superCallOrder.js
 	superElemDelete.js
 	superPropBasicGetter.js
 	superPropDelete.js
 	superPropDerivedCalls.js
 	superPropEvalInsideArrow.js
-	superPropEvalInsideNested.js
 	superPropFor.js
-	superPropHeavyweightArrow.js
 	superPropNoOverwriting.js
 	superPropOrdering.js
 	superPropProxies.js
 	superPropSkips.js
 	superPropStrictAssign.js
-- staging/sm/destructuring/
-	array-default-class.js
-	array-iterator-close.js
-	iterator-primitive.js
-- staging/sm/expressions/
-	computed-property-side-effects.js
-	constant-folded-labeled-statement.js
-	delete-constant-folded-and-or.js
-	destructuring-array-lexical.js
-	exponentiation-unparenthesised-unary.js
-	inNotObjectError.js
-	object-literal-accessor-property-name.js
-	optional-chain-class-heritage.js
-	optional-chain-first-expression.js
-	optional-chain-super-elem.js
-	optional-chain-tdz.js
-	primitive-this-boxing-behavior.js
-	short-circuit-compound-assignment-const.js
-	short-circuit-compound-assignment-property-key-evaluation.js
-	short-circuit-compound-assignment-tdz.js
-	tagged-template-constant-folding.js
-- staging/sm/extensions/
-	8.12.5-01.js
-	RegExp-error-message-skip-selfhosted-frames.js
-	String-match-flags.js
-	__proto__.js
-	array-inherited-__proto__.js
-	array-length-protochange.js
-	bug472534.js
-	builtin-function-arguments-caller.js
-	destructuring-__proto__-shorthand-assignment-before-var.js
-	destructuring-__proto__-shorthand-assignment.js
-	destructuring-__proto__-target-assignment.js
-	destructuring-for-inof-__proto__.js
-	error-tostring-function.js
-	es5ish-defineGetter-defineSetter.js
-	extension-methods-reject-null-undefined-this.js
-	getOwnPropertyNames-__proto__.js
-	keyword-unescaped-requirement.js
-	mutable-proto-special-form.js
-	new-parenthesization.js
-	newer-type-functions-caller-arguments.js
-	quote-string-for-nul-character.js
-	recursion.js
-	regress-455380.js
-	regress-469625-01.js
-	regress-480579.js
-	regress-481516.js
-	regress-591450.js
-	regress-650753.js
-	regress-bug629723.js
-	set-property-non-extensible.js
-	shareddataview.js
-	weakmap.js
++ staging/sm/destructuring/
+	order-super.js
+	order.js
+- staging/sm/eval/
+	exhaustive-fun-normalcaller-indirect-normalcode.js
+	exhaustive-fun-strictcaller-indirect-normalcode.js
+	line-terminator-paragraph-terminator.js
+	undeclared-name-in-nested-strict-eval.js
++ staging/sm/expressions/
+	ToPropertyKey-symbols.js
+	destructuring-array-default-call.js
+	destructuring-array-default-class.js
+	destructuring-array-default-function-nested.js
+	destructuring-array-default-function.js
+	destructuring-array-default-simple.js
+	destructuring-array-done.js
+	destructuring-object-__proto__-1.js
+	destructuring-object-__proto__-2.js
+	nested-delete-name-in-evalcode.js
+	nullish-coalescing.js
+	object-literal-__proto__.js
+	object-literal-accessor-arguments.js
+	object-literal-computed-property-evaluation.js
+	optional-chain-first-expression-module.js
+	optional-chain.js
+	short-circuit-compound-assignment-anon-fns.js
+	short-circuit-compound-assignment.js
++ staging/sm/extensions/
+	ArrayBuffer-slice-arguments-detaching.js
+	DataView-construct-arguments-detaching.js
+	DataView-set-arguments-detaching.js
+	TypedArray-set-object-funky-length-detaches.js
+	TypedArray-subarray-arguments-detaching.js
+	arguments-property-access-in-function.js
+	array-pop-proxy.js
+	arraybuffer-prototype.js
+	censor-strict-caller.js
+	cross-global-eval-is-indirect.js
+	dataview.js
+	destructure-accessor.js
+	element-setting-ToNumber-detaches.js
+	function-caller-skips-eval-frames.js
+	function-properties.js
+	nested-delete-name-in-evalcode.js
+	new-cross-compartment.js
+	proxy-array-target-length-definition.js
+	proxy-enumeration.js
+	proxy-strict.js
+	reviver-mutates-holder-array-nonnative.js
+	reviver-mutates-holder-array.js
+	reviver-mutates-holder-object-nonnative.js
+	reviver-mutates-holder-object.js
+	typedarray-copyWithin-arguments-detaching.js
+	typedarray-set-detach.js
+	typedarray-subarray-of-subarray.js
 - staging/sm/fields/
-	bug1587574.js
+	await-identifier-script.js
 	init-order.js
 	scopes.js
 + staging/sm/generators/
@@ -3476,20 +3298,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-366941.js
 	runtime.js
 	syntax.js
-	yield-error.js
 	yield-star-throw-htmldda.js
-- staging/sm/global/
-	bug660612.js
-	decodeURI-decodes-FFFE-FFFF.js
-	delete-global-NaN-property.js
-	direct-eval-but-not.js
-	globalThis-enumeration.js
-	parseFloat-01.js
-	parseInt-01.js
-	parseInt-default-to-decimal.js
++ staging/sm/global/
+	adding-global-var-nonextensible-error.js
+	eval-01.js
+	eval-02.js
+	eval-in-strict-eval-in-normal-function.js
+	eval-inside-with-is-direct.js
+	parenthesized-eval-is-direct.js
 - staging/sm/lexical-environment/
 	block-scoped-functions-annex-b-arguments.js
-	block-scoped-functions-annex-b-if.js
+	block-scoped-functions-annex-b-generators.js
 	block-scoped-functions-annex-b-notapplicable.js
 	block-scoped-functions-annex-b-parameter.js
 	block-scoped-functions-annex-b-same-name.js
@@ -3499,14 +3318,14 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bug-1216623.js
 	catch-body.js
 	const-declaration-in-for-loop.js
+	eval-has-lexical-environment.js
+	for-loop-with-bindings-added-at-runtime.js
++ staging/sm/literals/numeric/
 + staging/sm/misc/
 	function-definition-eval.js
 	future-reserved-words.js
 	line-paragraph-separator-parse-as-lineterminator.js
 	new-with-non-constructor.js
-	unicode-escaped-keyword.js
-	unicode-identifier-1d17.js
-	unicode-identifier-82f1.js
 + staging/sm/object/
 	accessor-arguments-rest.js
 	bug-1206700.js
@@ -3520,35 +3339,23 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	preventExtensions-proxy.js
 	property-descriptor-order.js
 	propertyIsEnumerable-proxy.js
-	propertyIsEnumerable.js
 	seal-proxy.js
 	setPrototypeOf-cross-realm-cycle.js
 	toPrimitive.js
 	values-entries-typedarray.js
 	values.js
 + staging/sm/regress/
-	regress-10278.js
 	regress-1383630.js
 	regress-162392.js
-	regress-383682.js
 	regress-383902.js
-	regress-410852.js
-	regress-428366.js
-	regress-470758-01.js
 	regress-470758-02.js
-	regress-499524.js
 	regress-541255-3.js
 	regress-551763-0.js
 	regress-551763-1.js
 	regress-554955-1.js
 	regress-554955-2.js
 	regress-554955-3.js
-	regress-554955-4.js
-	regress-554955-5.js
 	regress-554955-6.js
-	regress-559402-1.js
-	regress-559438.js
-	regress-563221.js
 	regress-569306.js
 	regress-571014.js
 	regress-577648-1.js
@@ -3558,50 +3365,31 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-586482-2.js
 	regress-586482-3.js
 	regress-586482-4.js
-	regress-588339.js
 	regress-591897.js
-	regress-593256.js
-	regress-602621.js
 	regress-610026.js
-	regress-618572.js
 	regress-619003-1.js
 	regress-636364.js
 	regress-640075.js
-	regress-643222.js
 	regress-665355.js
 	regress-672892.js
-	regress-694306.js
-	regress-698028-1.js
-	regress-699682.js
-	regress-810525.js
 + staging/sm/statements/
-	property-reference-self-assignment.js
 	regress-642975.js
 	try-completion.js
-- staging/sm/strict/
-	10.4.3.js
-	11.1.5.js
-	11.13.1.js
-	11.13.2.js
-	11.3.1.js
-	11.3.2.js
-	11.4.4.js
-	11.4.5.js
-	12.14.1.js
-	12.2.1-01.js
-	12.2.1.js
-	15.3.4.5.js
-	15.4.5.1.js
-	8.7.2-01.js
-	B.1.1.js
-	assign-to-callee-name.js
-	primitive-this-no-writeback.js
-	regress-532041.js
-	regress-532254.js
-	regress-599159.js
-	strict-this-is-not-truthy.js
-	this-for-function-expression-recursion.js
-	unbrand-this.js
++ staging/sm/strict/
+	10.4.2.js
+	12.10.1.js
+	8.7.2.js
+	B.1.2.js
+	deprecated-octal-noctal-tokens.js
+	directive-prologue-01.js
+	eval-variable-environment.js
+	primitive-assignment.js
+	primitive-this-getter.js
+	strict-function-statements.js
 - staging/sm/syntax/
+	bug1863308.js
+	class-error.js
+	linefeed-at-eof-in-unterminated-string-or-template.js
 	omitted-catch-binding.js
+	syntax-parsed-arrow-then-directive.js
 + staging/sm/types/
