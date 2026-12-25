@@ -14,9 +14,10 @@ What is shown: all that was printed, in one long row of characters that the wind
 as wide as it is now. Without a window it goes to COM1.
 */
 
-HISTORY :: 1 << 19 // our choice: characters, which are 2000 lines of 262
-LINES   :: 1 << 13 // and lines
-#assert(HISTORY & (HISTORY - 1) == 0)
+HISTORY       :: 1 << 19 // our choice: characters, which are 2000 lines of 262
+HISTORY_FIRST :: 1 << 16 // our choice: room for these at first, as few windows ever have more. Then it doubles
+LINES         :: 1 << 13 // and lines
+CELLS_STEP    :: 4096 // our choice: more than a row of any screen has
 
 Ink :: enum u8 {
 	Plain,
@@ -37,18 +38,17 @@ Glyph :: bit_field u32 {
 
 // All that only a window needs. A tool's line has none, and starts in a third of the memory without.
 Screen :: struct {
-	grid:   font.Grid,
-	cells:  [2 * font.CELLS_MOST]font.Cell, // of the grid
-	glyphs: [HISTORY]Glyph, // at their number modulo that
-	lines:  [LINES]u64, // where each begins
-	places: [font.CELLS_MOST]u64, // the glyph in each cell
+	grid:  font.Grid,
+	lines: [LINES]u64, // where each begins
 }
 
 // Into one Screen, as soon as there is a window
 g_grid: ^font.Grid
-g_glyphs: ^[HISTORY]Glyph
 g_lines: ^[LINES]u64
-g_places: ^[font.CELLS_MOST]u64
+
+g_glyphs: []Glyph // at their number modulo its length
+g_places: []u64 // the glyph in each cell
+g_cells: [^]u8 // the memory of g_places and of the cells of the grid
 
 g_top_line: u64 // after a clear, lines above it are only seen by scrolling
 g_line_count: u64 // the last one is where output goes
@@ -64,8 +64,46 @@ g_result_put: proc "contextless" (data: []u8) // where they do if nothing else i
 // Before anything else happens in the window.
 screen_new :: proc "contextless" () {
 	s := (^Screen)(ipc.memory_new(size_of(Screen)))
-	g_grid, g_glyphs, g_lines, g_places = &s.grid, &s.glyphs, &s.lines, &s.places
-	font.grid_open(g_grid, s.cells[:])
+	g_grid, g_lines = &s.grid, &s.lines
+	g_glyphs = ([^]Glyph)(ipc.memory_new(HISTORY_FIRST * size_of(Glyph)))[:HISTORY_FIRST]
+}
+
+// Doubles what is remembered, before the first character of it is forgotten. Without memory it stays as it is.
+history_grow :: proc "contextless" () {
+	count := len(g_glyphs)
+	at, error := ipc.memory_try(2 * count * size_of(Glyph))
+	if error != .None {
+		return
+	}
+	more := ([^]Glyph)(at)[:2 * count]
+	copy(more, g_glyphs)
+	ipc.memory_free(([^]u8)(raw_data(g_glyphs)), count * size_of(Glyph))
+	g_glyphs = more
+}
+
+// Room for the cells of a window of that size, once the size of the text is known. Without memory for more the grid has
+// only as many rows as fit.
+cells_fit :: proc "contextless" (width, height: int) {
+	EACH :: 2 * size_of(font.Cell) + size_of(u64)
+	count := min(max(width / g_grid.width, 1) * max(height / g_grid.height, 1), font.CELLS_MOST)
+	count = (count + CELLS_STEP - 1) / CELLS_STEP * CELLS_STEP
+	had := len(g_places)
+	if count <= had {
+		return
+	}
+	at, error := ipc.memory_try(count * EACH)
+	if error != .None {
+		if had == 0 {
+			ipc.exit("Not enough memory")
+		}
+		return
+	}
+	if had > 0 {
+		ipc.memory_free(g_cells, had * EACH)
+	}
+	g_cells = at
+	font.grid_open(g_grid, ([^]font.Cell)(at)[:2 * count])
+	g_places = ([^]u64)(at[2 * count * size_of(font.Cell):])[:count]
 }
 
 screen_open :: proc "contextless" () {
@@ -190,7 +228,10 @@ show_glyph :: proc "contextless" (c: rune) {
 			}
 		}
 	}
-	g_glyphs[g_at % HISTORY] = {character = c, ink = g_ink}
+	if g_at == u64(len(g_glyphs)) && g_end == g_at && g_at < HISTORY {
+		history_grow()
+	}
+	glyph_at(g_at)^ = {character = c, ink = g_ink}
 	g_at += 1
 	more := g_at > g_end
 	g_end = max(g_end, g_at)
@@ -239,6 +280,10 @@ show_text :: proc "contextless" (text: []u8) {
 	}
 }
 
+glyph_at :: proc "contextless" (at: u64) -> ^Glyph {
+	return &g_glyphs[at % u64(len(g_glyphs))]
+}
+
 rows_of :: proc "contextless" (number: u64) -> int {
 	from := g_lines[number % LINES]
 	end := g_lines[(number + 1) % LINES] - 1 if number + 1 < g_line_count else g_end
@@ -248,7 +293,7 @@ rows_of :: proc "contextless" (number: u64) -> int {
 // The oldest line that is still whole.
 line_first :: proc "contextless" () -> u64 {
 	number := g_line_count - min(g_line_count, LINES - 1)
-	for number + 1 < g_line_count && g_lines[number % LINES] + HISTORY <= g_end {
+	for number + 1 < g_line_count && g_lines[number % LINES] + u64(len(g_glyphs)) <= g_end {
 		number += 1
 	}
 	return number
@@ -274,6 +319,7 @@ screen_draw :: proc "contextless" () {
 		if !font.text_resize(&g_grid.renderer, ipc.window_text_size()) {
 			return
 		}
+		cells_fit(width, height)
 		font.grid_resize(g_grid, target, theme.BG)
 	}
 	font.grid_clear(g_grid, theme.FG, theme.BG)
@@ -351,7 +397,7 @@ lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int)
 			cell := &g_grid.wanted[i]
 			g_places[i] = at
 			if at < g_end {
-				glyph := g_glyphs[at % HISTORY]
+				glyph := glyph_at(at)
 				cell.character = glyph.character if glyph.character != '\n' else ' '
 				cell.color = ink_color(glyph.ink)
 			}

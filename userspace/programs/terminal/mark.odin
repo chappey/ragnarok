@@ -72,7 +72,7 @@ is_part :: proc "contextless" (at: u64) -> bool {
 	if at >= g_end {
 		return false
 	}
-	switch g_glyphs[at % HISTORY].character {
+	switch glyph_at(at).character {
 	case 0 ..= ' ', '"', '\'', '<', '>', '|', '(', ')', '[', ']', '{', '}', '`', ',', ';', 0xA0: return false
 	}
 	return true
@@ -196,12 +196,12 @@ selection_copy :: proc "contextless" () -> (copied: int) {
 	@(static) bytes: [ipc.CLIP_BYTES_MOST]u8
 	count := 0
 	from, to := selection()
-	oldest := g_end - min(g_end, HISTORY)
+	oldest := g_end - min(g_end, u64(len(g_glyphs)))
 	for at in max(from, oldest) ..< min(to + 1, g_end) {
 		if count + 4 > len(bytes) {
 			break
 		}
-		character, length := fmt.utf8_put(g_glyphs[at % HISTORY].character)
+		character, length := fmt.utf8_put(glyph_at(at).character)
 		count += copy(bytes[count:], character[:length])
 		copied += 1
 	}
@@ -325,7 +325,7 @@ mark_prompt :: proc "contextless" (forward: bool) {
 	first := line_first()
 	for number := line_of(g_mark.at); number != (g_line_count - 1 if forward else first); {
 		number = number + 1 if forward else number - 1
-		if start, end := line_span(number); start < end && g_glyphs[start % HISTORY].ink == .Prompt {
+		if start, end := line_span(number); start < end && glyph_at(start).ink == .Prompt {
 			mark_go(start)
 			return
 		}

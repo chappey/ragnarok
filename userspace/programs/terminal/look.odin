@@ -81,7 +81,7 @@ find_fits :: proc "contextless" (at: u64) -> bool {
 		return false
 	}
 	for want, i in f.text[:f.count] {
-		c := g_glyphs[(at + u64(i)) % HISTORY].character
+		c := glyph_at(at + u64(i)).character
 		if c < 0x80 {
 			c = rune(fmt.lower(u8(c)))
 		}
@@ -186,16 +186,16 @@ bar_cursor :: proc "contextless" (y, at: int) {
 // The address or path around a character. One with a space in it cannot be told from two words.
 link_at :: proc "contextless" (at: u64, bytes: []u8) -> (from, to: u64, text: string) {
 	part :: proc "contextless" (at: u64) -> bool {
-		switch g_glyphs[at % HISTORY].character {
+		switch glyph_at(at).character {
 		case 0 ..= ' ', '"', '\'', '<', '>', '|', '(', ')', '[', ']', '{', '}', '`', 0xA0: return false
 		}
 		return true
 	}
-	if at >= g_end || at + HISTORY <= g_end || !part(at) {
+	if at >= g_end || at + u64(len(g_glyphs)) <= g_end || !part(at) {
 		return
 	}
 	from, to = at, at + 1
-	for from > 0 && at - from < u64(len(bytes)) && from + HISTORY > g_end + 1 && part(from - 1) {
+	for from > 0 && at - from < u64(len(bytes)) && from + u64(len(g_glyphs)) > g_end + 1 && part(from - 1) {
 		from -= 1
 	}
 	for to < g_end && to - at < u64(len(bytes)) && part(to) {
@@ -203,7 +203,7 @@ link_at :: proc "contextless" (at: u64, bytes: []u8) -> (from, to: u64, text: st
 	}
 	count := 0
 	for i in from ..< to {
-		c := g_glyphs[i % HISTORY].character
+		c := glyph_at(i).character
 		if c >= 0x80 || count == len(bytes) { // the keys here only make ASCII as well
 			return 0, 0, ""
 		}
