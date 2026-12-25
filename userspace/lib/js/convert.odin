@@ -15,6 +15,7 @@ to_boolean :: proc "contextless" (v: Value) -> bool {
 		f := as_number(v)
 		return f == f && f != 0
 	case is_string(v): return as_string(v).length > 0
+	case is_big(v):    return as_big(v).digit_count > 0
 	}
 	return v > FALSE // what is left are objects, symbols, and true
 }
@@ -69,6 +70,7 @@ to_number :: proc "contextless" (vm: ^VM, v: Value) -> (number: f64, ok: bool) {
 		primitive := to_primitive(vm, v, .Number) or_return
 		return to_number(vm, primitive)
 	case is_symbol(v): return 0, throw_type(vm, "Cannot convert a Symbol value to a number")
+	case is_big(v):    return 0, throw_type(vm, "Cannot convert a BigInt value to a number")
 	}
 	switch v {
 	case UNDEFINED: return math.NAN, true
@@ -240,6 +242,7 @@ to_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: ^String, ok: bool) {
 		primitive := to_primitive(vm, v, .String) or_return
 		return to_string(vm, primitive)
 	case is_symbol(v): return nil, throw_type(vm, "Cannot convert a Symbol value to a string")
+	case is_big(v):    return big_text(vm, as_big(v))
 	}
 	return as_string(vm.names[special_name(v)]), true
 }
@@ -302,6 +305,7 @@ type_name :: proc "contextless" (v: Value) -> Name {
 	case is_string(v):   return .String
 	case is_number(v):   return .Number
 	case is_symbol(v):   return .Symbol
+	case is_big(v):      return .Big_Int
 	case is_callable(v): return .Function
 	case is_bool(v):     return .Boolean
 	case v == UNDEFINED: return .Undefined
@@ -319,6 +323,9 @@ strict_equal :: proc "contextless" (vm: ^VM, a, b: Value) -> bool {
 	}
 	if a == b {
 		return true
+	}
+	if is_big(a) && is_big(b) {
+		return big_equal(vm, as_big(a), as_big(b))
 	}
 	return is_string(a) && is_string(b) && string_equal(vm, as_string(a), as_string(b))
 }
@@ -340,6 +347,9 @@ loose_equal :: proc "contextless" (vm: ^VM, first, second: Value) -> (equal: boo
 		case is_object(b): b = to_primitive(vm, b, .Default) or_return
 		case is_symbol(a) || is_symbol(b):
 			return false, true
+		case is_big(a) || is_big(b):
+			order, is_order := big_order(vm, a, b) or_return
+			return is_order && order == 0, true
 		case: // a number and a string
 			x := to_number(vm, a) or_return
 			y := to_number(vm, b) or_return

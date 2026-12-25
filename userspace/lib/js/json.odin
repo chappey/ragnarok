@@ -409,7 +409,7 @@ value_put :: proc "contextless" (w: ^Writer, holder: ^Object, key, given: Value,
 	stack_check(vm) or_return
 	v := given
 	name := UNDEFINED
-	if is_object(v) {
+	if is_object(v) || is_big(v) {
 		method := get_name(vm, v, .To_Json) or_return
 		if is_callable(method) {
 			name = number_string(vm, key) or_return if is_int(key) else key
@@ -473,6 +473,7 @@ value_put :: proc "contextless" (w: ^Writer, holder: ^Object, key, given: Value,
 		} else {
 			put_text(&w.b, "null")
 		}
+	case is_big(v): return false, throw_type(vm, "Do not know how to serialize a BigInt")
 	case:
 		return true, object_put(w, as_object(v))
 	}

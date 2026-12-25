@@ -134,7 +134,7 @@ value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bo
 		if is_symbol(primitive) {
 			return UNDEFINED, clone_refuse(vm, "A symbol")
 		}
-		proto := Proto.Date if o.kind == .Date else .String if is_string(primitive) else .Boolean if is_bool(primitive) else .Number
+		proto := Proto.Date if o.kind == .Date else .String if is_string(primitive) else .Boolean if is_bool(primitive) else .Big_Int if is_big(primitive) else .Number
 		w := object_new(vm, Wrapper, o.kind, vm.protos[proto])
 		(w != nil) or_return
 		w.primitive = primitive

@@ -2027,7 +2027,7 @@ constant_size :: proc "contextless" (p: ^Parser, node: ^Node) -> (size: uint, is
 	#partial switch node.kind {
 	case .Number, .String, .Null, .True, .False: return 1, true
 	case .Unary:
-		is_constant := (node.token == .Subtract || node.token == .Not || node.token == .Void) && node.a.kind == .Number
+		is_constant := (node.token == .Subtract || node.token == .Not || node.token == .Void) && node.a.kind == .Number && is_number(node.a.value)
 		return uint(is_constant), is_constant
 	case .Array, .Object: return node.constant >> 1, node.constant & 1 != 0
 	case .Property:

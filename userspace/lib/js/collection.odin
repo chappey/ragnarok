@@ -79,13 +79,17 @@ content_of :: proc "contextless" (o: ^Object) -> ^Table {
 	return &(^Weak_Map)(o).content if o.kind == .Weak_Map || o.kind == .Weak_Set else &(^Map)(o).content
 }
 
-// In the one form in which two are the same if their bits are
+// In the one form in which two are the same if their bits are. For a BigInt that depends on the table that is asked, which may
+// have an equal one, and is good until that changes.
 // https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private)
-map_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
+map_key :: proc "contextless" (vm: ^VM, content: ^Table, v: Value) -> (key: Value, ok: bool) {
 	if is_string(v) {
 		atom := string_atom(vm, as_string(v))
 		return string_value(atom), atom != nil
+	}
+	if is_big(v) {
+		return table_big(vm, content, v)
 	}
 	if is_number(v) && !is_int(v) {
 		return number_value(as_number(v) + 0), true // -0 + 0 is 0
@@ -99,7 +103,7 @@ map_put :: proc "contextless" (vm: ^VM, o: ^Object, v, value: Value) -> bool {
 		return throw_type(vm, "Invalid value used as weak key")
 	}
 	content := content_of(o)
-	key := map_key(vm, v) or_return
+	key := map_key(vm, content, v) or_return
 	if entry := table_find(content, key); entry != nil {
 		entry.value = value
 		return true
@@ -188,7 +192,7 @@ entry_take :: proc "contextless" (vm: ^VM, m: ^Object, adder: Value, is_own: boo
 @(private="file")
 map_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	content := this_map(vm, this) or_return
-	key := map_key(vm, arg(args, 0)) or_return
+	key := map_key(vm, content, arg(args, 0)) or_return
 	entry := table_find(content, key)
 	return entry.value if entry != nil else UNDEFINED, true
 }
@@ -196,7 +200,7 @@ map_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 @(private="file")
 map_has :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	content := this_map(vm, this) or_return
-	key := map_key(vm, arg(args, 0)) or_return
+	key := map_key(vm, content, arg(args, 0)) or_return
 	return bool_value(table_find(content, key) != nil), true
 }
 
@@ -215,7 +219,7 @@ set_add :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 @(private="file")
 map_delete :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	content := this_map(vm, this) or_return
-	key := map_key(vm, arg(args, 0)) or_return
+	key := map_key(vm, content, arg(args, 0)) or_return
 	entry := table_find(content, key)
 	if entry == nil {
 		return FALSE, true
@@ -282,7 +286,7 @@ map_group_by :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	m := object_new(vm, Map, .Map, vm.protos[.Map])
 	(m != nil) or_return
 	return object_value(m), group(vm, args, m, proc "contextless" (vm: ^VM, into: ^Object, key, v: Value) -> bool {
-		if entry := table_find(content_of(into), map_key(vm, key) or_return); entry != nil {
+		if entry := table_find(content_of(into), map_key(vm, content_of(into), key) or_return); entry != nil {
 			return array_push(vm, (^Array)(as_object(entry.value)), v)
 		}
 		list := array_of(vm, v)

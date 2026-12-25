@@ -8,7 +8,7 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules and BigInt. A script that uses one gets an error. `eval` and
+Left out are modules and typed arrays of BigInt. A script that uses one gets an error. `eval` and
 `new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
 */
 package js
@@ -71,7 +71,7 @@ Name :: enum u8 {
 	Empty,
 	Args, Arguments, Async, Constructor, Default, Done, Eval, Get, Length, Message, Name, Next, Of, Proto, Prototype, Return, Set,
 	Static, Target, This, To_String, Value, Value_Of,
-	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
+	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
 	Has, Add, Private_Constructor, Throw, Callee,
 	// With Get, Set and Has the traps of a Proxy
@@ -92,7 +92,7 @@ NAMES := #partial [Name]string {
 	.Proto = "__proto__", .Prototype = "prototype", .Return = "return", .Set = "set", .Static = "static", .Target = "target",
 	.This = "this", .To_String = "toString", .Value = "value", .Value_Of = "valueOf",
 	.Undefined = "undefined", .Null = "null", .True = "true", .False = "false", .Boolean = "boolean", .Number = "number",
-	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function",
+	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function", .Big_Int = "bigint",
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
@@ -114,6 +114,7 @@ Proto :: enum u8 {
 	Number,
 	Boolean,
 	Symbol,
+	Big_Int,
 	Regexp,
 	Map,
 	Set,

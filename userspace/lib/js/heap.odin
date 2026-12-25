@@ -209,6 +209,18 @@ raw_free :: proc "contextless" (vm: ^VM, raw: rawptr) {
 	}
 }
 
+// Gives back what is behind so many bytes of a block, for one that was made before its size was known.
+@(private)
+block_trim :: proc "contextless" (vm: ^VM, h: ^Header, bytes: int) {
+	granules := u32((bytes + GRANULE - 1) / GRANULE)
+	if at := block_index(vm, h); at + h.size == vm.frontier {
+		h.size = granules
+		vm.frontier = at + granules
+	} else {
+		block_split(vm, at, granules)
+	}
+}
+
 @(private)
 object_new :: proc "contextless" (vm: ^VM, $T: typeid, kind: Kind, proto: ^Object) -> ^T {
 	o := (^T)(block_new(vm, kind, size_of(T)))
@@ -307,6 +319,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 	case .Source:
 		mark(vm, (^Source)(h).name)
 		return
+	case .Big_Int: return
 	case .Values:
 		for v in values_of((^Values)(h)) {
 			mark(vm, v)

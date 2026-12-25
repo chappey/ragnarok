@@ -73,7 +73,8 @@ number_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	new_target := vm.new_target
 	number: f64
 	if len(args) > 0 {
-		number = to_number(vm, args[0]) or_return
+		v := to_numeric(vm, args[0]) or_return
+		number = big_number(as_big(v)) if is_big(v) else as_number(v)
 	}
 	if new_target == UNDEFINED {
 		return number_value(number), true

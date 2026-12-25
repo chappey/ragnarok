@@ -320,6 +320,15 @@ hex_read :: proc "contextless" (l: ^Lexer, digits: int) -> (r: rune, ok: bool) {
 @(private="file")
 number_read :: proc "contextless" (l: ^Lexer) {
 	l.token = .Number
+	if big_literal(l) {
+		if end := l.at; !l.failed {
+			name_skip(l)
+			if l.at != end || peek(l) == '\\' {
+				lexer_fail(l, "Invalid or unexpected token")
+			}
+		}
+		return
+	}
 	text := l.source[l.at:]
 	number: f64
 	size: int

@@ -18,6 +18,7 @@ Tag :: enum u64 {
 	Object,
 	String,
 	Symbol,
+	Big_Int, // bigint.odin
 	Internal, // Cell, Accessor or Code: never seen by a script
 	Int,
 }
@@ -155,6 +156,7 @@ Kind :: enum u8 {
 	Code,
 	Values,
 	Source,
+	Big_Int,
 	// From here on it is an Object.
 	Object,
 	Array,
@@ -202,6 +204,7 @@ Flag :: enum u16 {
 	Registered, // Symbol: of Symbol.for, which anyone can ask for again
 	Held_Weakly, // Object: is or was the key or target of something weak
 	Proxy, // Object: what is asked of it runs a script. See proxy.odin
+	Negative, // Big_Int: below 0
 	Awaited, // while collecting: `link` leads to the entries of WeakMaps that have it as their key
 }
 
@@ -212,8 +215,9 @@ Header :: struct {
 	kind:  Kind,
 	flags: bit_set[Flag; u16],
 	using _: struct #raw_union {
-		extra: u32, // String: which keyword it is. Raw: the bytes that strings use of it
-		tag:   u32, // Host: for the host
+		extra:       u32, // String: which keyword it is. Raw: the bytes that strings use of it
+		tag:         u32, // Host: for the host
+		digit_count: u32, // Big_Int: of those behind this
 	},
 }
 

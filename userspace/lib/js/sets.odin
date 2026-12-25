@@ -71,11 +71,11 @@ relation_keys :: proc "contextless" (vm: ^VM, r: Relation) -> (iterator, next: V
 	return iterator, next, true
 }
 
-// The next of them, in the form that a table has
+// The next of them, in the form that this table has
 @(private="file")
-key_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (key: Value, done: bool, ok: bool) {
+key_next :: proc "contextless" (vm: ^VM, iterator, next: Value, asked: ^Table) -> (key: Value, done: bool, ok: bool) {
 	key, done = iterator_next(vm, iterator, next) or_return
-	key = keep(vm, map_key(vm, key) or_return)
+	key = keep(vm, map_key(vm, asked, key) or_return)
 	return key, done, true
 }
 
@@ -105,7 +105,7 @@ set_union :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
-		key, done := key_next(vm, iterator, next) or_return
+		key, done := key_next(vm, iterator, next, &made.content) or_return
 		if done {
 			return object_value(made), true
 		}
@@ -122,13 +122,13 @@ set_symmetric_difference :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
-		key, done := key_next(vm, iterator, next) or_return
+		key, done := key_next(vm, iterator, next, r.content) or_return
 		if done {
 			return object_value(made), true
 		}
 		if table_find(r.content, key) == nil {
 			map_put(vm, made, key, UNDEFINED) or_return
-		} else if entry := table_find(&made.content, key); entry != nil {
+		} else if entry := table_find(&made.content, map_key(vm, &made.content, key) or_return); entry != nil {
 			table_remove(&made.content, entry)
 		}
 	}
@@ -154,7 +154,7 @@ set_difference :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
-		key, done := key_next(vm, iterator, next) or_return
+		key, done := key_next(vm, iterator, next, &made.content) or_return
 		if done {
 			return object_value(made), true
 		}
@@ -187,7 +187,7 @@ set_intersection :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
-		key, done := key_next(vm, iterator, next) or_return
+		key, done := key_next(vm, iterator, next, r.content) or_return
 		if done {
 			return object_value(made), true
 		}
@@ -235,7 +235,7 @@ all_of_other_are :: proc "contextless" (vm: ^VM, r: Relation, wanted: bool) -> (
 	mark := vm.temps_count
 	for {
 		vm.temps_count = mark
-		key, done := key_next(vm, iterator, next) or_return
+		key, done := key_next(vm, iterator, next, r.content) or_return
 		if done {
 			return true, true
 		}

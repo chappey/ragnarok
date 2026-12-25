@@ -177,6 +177,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	array_setup(vm) or_return
 	string_setup(vm) or_return
 	number_setup(vm) or_return
+	big_setup(vm) or_return
 	map_setup(vm) or_return
 	weak_setup(vm) or_return
 	iterator_setup(vm) or_return

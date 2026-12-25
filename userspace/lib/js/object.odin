@@ -14,7 +14,8 @@ buckets_of :: #force_inline proc "contextless" (t: ^Table) -> [^]u32 {
 
 @(private="file")
 bucket_of :: #force_inline proc "contextless" (t: ^Table, key: Value) -> ^u32 {
-	return &buckets_of(t)[hash_mix(u64(key)) & (t.capacity - 1)]
+	hash := hash_mix(u64(key)) if !is_big(key) else big_hash(as_big(key))
+	return &buckets_of(t)[hash & (t.capacity - 1)]
 }
 
 // Keys are the same if their bits are.
@@ -36,6 +37,23 @@ table_find :: proc "contextless" (t: ^Table, key: Value) -> ^Entry {
 		at = entry.next
 	}
 	return nil
+}
+
+// Of the BigInt keys that a Map or Set can have, two are the same if their digits are. The one that is in there, or this one
+@(private)
+table_big :: proc "contextless" (vm: ^VM, t: ^Table, key: Value) -> (known: Value, ok: bool) {
+	b := as_big(key)
+	burn(vm, int(b.digit_count) >> 4) or_return // for its hash, now and when the table grows
+	few := t.capacity <= FEW
+	for at := t.count if few else bucket_of(t, key)^; at != 0; {
+		entry := &t.entries[at - 1]
+		if is_big(entry.key) && big_equal(vm, as_big(entry.key), b) {
+			return entry.key, true
+		}
+		burn(vm, 1) or_return
+		at = at - 1 if few else entry.next
+	}
+	return key, true
 }
 
 // A key that is not in there yet. The entry is where it is until the next one is added.
@@ -301,6 +319,7 @@ proto_of :: proc "contextless" (vm: ^VM, v: Value) -> ^Object {
 	case is_number(v): return vm.protos[.Number]
 	case is_bool(v):   return vm.protos[.Boolean]
 	case is_symbol(v): return vm.protos[.Symbol]
+	case is_big(v):    return vm.protos[.Big_Int]
 	}
 	return nil
 }

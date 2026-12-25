@@ -377,6 +377,11 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 	case .Less, .Greater, .Less_Equal, .Greater_Equal:
 		a = to_primitive(vm, a, .Number) or_return
 		b = to_primitive(vm, b, .Number) or_return
+		if is_big(a) || is_big(b) {
+			order, is_order := big_order(vm, a, b) or_return
+			is := order < 0 if op == .Less else order > 0 if op == .Greater else order <= 0 if op == .Less_Equal else order >= 0
+			return bool_value(is && is_order), true
+		}
 		if is_string(a) && is_string(b) {
 			order := string_compare(vm, as_string(a), as_string(b))
 			burn(vm, 0) or_return
@@ -404,8 +409,12 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 		is := instance_of(vm, a, b) or_return
 		return bool_value(is), true
 	}
-	x := to_number(vm, a) or_return
-	y := to_number(vm, b) or_return
+	a = to_numeric(vm, a) or_return
+	b = to_numeric(vm, b) or_return
+	if is_big(a) || is_big(b) {
+		return big_operate(vm, op, a, b)
+	}
+	x, y := as_number(a), as_number(b)
 	#partial switch op {
 	case .Add:       return number_value(x + y), true
 	case .Subtract:  return number_value(x - y), true
@@ -470,6 +479,7 @@ value_text :: proc "contextless" (v: Value, buffer: []u8) -> string {
 	case is_object(v): return "object"
 	case is_string(v): return "string"
 	case is_symbol(v): return "symbol"
+	case is_big(v):    return "bigint"
 	case is_int(v):    return integer_text(buffer, i64(as_int(v)))
 	case is_number(v): return "number"
 	}
@@ -1493,7 +1503,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					at[0] = v
 				case .Strict_Equal, .Strict_Not_Equal:
 					at := below(sp, 2)
-					is_text := is_string(at[0]) // which can be long
+					is_text := is_string(at[0]) || is_big(at[0]) // which can be long
 					at[0] = bool_value(strict_equal(vm, at[0], at[1]) == (op == .Strict_Equal))
 					if is_text && vm.fuel <= 0 && !fuel_more(vm) {
 						vm.top = top_of(stack, sp)
@@ -1528,10 +1538,21 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						}
 					}
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					number, ok := to_number(vm, at[0])
+					v, ok := to_numeric(vm, at[0])
+					if ok && is_big(v) {
+						if op == .To_Number && operand == 0 {
+							to_number(vm, v) // which throws
+							break failed
+						}
+						at[0], ok = big_unary(vm, op, v)
+						if ok {
+							continue
+						}
+					}
 					if !ok {
 						break failed
 					}
+					number := as_number(v)
 					#partial switch op {
 					case .Increment, .Decrement: number += f64(by)
 					case .Negate: number = -number
@@ -1544,20 +1565,30 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						continue
 					}
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					number, ok := to_number(vm, slots[operand])
+					v, ok := to_numeric(vm, slots[operand])
+					if ok && is_big(v) {
+						v, ok = big_unary(vm, op, v)
+					} else if ok {
+						v = number_value(as_number(v) + f64(by))
+					}
 					if !ok {
 						break failed
 					}
-					slots[operand] = number_value(number + f64(by))
+					slots[operand] = v
 				case .Not:
 					below(sp, 1)[0] = bool_value(!to_boolean(below(sp, 1)[0]))
 				case .Bit_Not:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					number, ok := to_int32(vm, below(sp, 1)[0])
+					v, ok := to_numeric(vm, below(sp, 1)[0])
+					if ok && is_big(v) {
+						v, ok = big_unary(vm, op, v)
+					} else if ok {
+						v = int_value(~wrap_i32(as_number(v)))
+					}
 					if !ok {
 						break failed
 					}
-					below(sp, 1)[0] = int_value(~number)
+					below(sp, 1)[0] = v
 				case .Typeof:
 					below(sp, 1)[0] = vm.names[type_name(below(sp, 1)[0])]
 				case .Template:

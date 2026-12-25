@@ -2746,7 +2746,7 @@ unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		emit(u, .True)
 		return
 	case .Subtract:
-		if n.a.kind == .Number {
+		if n.a.kind == .Number && is_number(n.a.value) {
 			emit_value(u, number_value(-as_number(n.a.value)))
 			return
 		}
@@ -2836,7 +2836,7 @@ update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		place_store(u, n.a)
 		return
 	}
-	emit(u, .To_Number)
+	emit(u, .To_Number, 1) // 1: a BigInt stays one
 	emit(u, .Insert, below)
 	emit(u, op)
 	place_store(u, n.a)
