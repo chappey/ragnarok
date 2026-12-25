@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 6881
-fail 3246
+pass 6952
+fail 3175
 blank 28
 crash 0
 hang 0
@@ -15,7 +15,6 @@ fail abspos-containing-block-initial-004d.xht
 fail abspos-containing-block-initial-009a.xht
 fail abspos-containing-block-initial-009b.xht
 fail abspos-containing-block-initial-009f.xht
-fail static-inside-inline-002.html
 
 css/CSS2/backgrounds/
 fail background-043.xht
@@ -256,9 +255,6 @@ fail border-top-width-applies-to-005.xht
 fail border-top-width-applies-to-006.xht
 fail border-width-011.xht
 fail border-width-012.xht
-fail border-width-shorthand-002.xht
-fail border-width-shorthand-003.xht
-fail border-width-shorthand-004.xht
 fail shand-border-001.xht
 
 css/CSS2/box-display/
@@ -271,7 +267,6 @@ fail box-generation-002.xht
 fail containing-block-020.xht
 fail containing-block-022.xht
 fail containing-block-023.xht
-fail containing-block-027.xht
 fail containing-block-029.xht
 fail display-012.xht
 fail display-013.xht
@@ -307,7 +302,6 @@ css/CSS2/css1/
 fail c25-pseudo-elmnt-000.xht
 fail c412-blockw-000.xht
 fail c414-flt-fit-000.xht
-fail c414-flt-fit-001.xht
 fail c44-ln-box-000.xht
 fail c44-ln-box-001.xht
 fail c44-ln-box-002.xht
@@ -405,8 +399,6 @@ fail float-nowrap-8.html
 fail float-nowrap-9.html
 fail float-nowrap-hyphen-rewind-1.html
 fail float-root.html
-fail floats-placement-002.html
-fail floats-placement-004.html
 fail floats-rule3-outside-left-002.xht
 fail floats-rule3-outside-right-002.xht
 fail floats-rule7-outside-left-001.xht
@@ -431,7 +423,6 @@ fail floats-zero-height-wrap-002.xht
 fail new-fc-beside-adjoining-float-2.html
 fail new-fc-beside-adjoining-float.html
 fail new-fc-beside-float-with-margin.html
-fail new-fc-relayout.html
 fail new-fc-separates-from-float-2.html
 fail new-fc-separates-from-float-3.html
 fail table-sizing-with-adjacent-floats.html
@@ -450,7 +441,6 @@ fail font-family-rule-002a.xht
 fail font-family-valid-characters-001.xht
 fail font-family-valid-characters-002.xht
 fail font-matching-rule-009.xht
-fail font-size-119.xht
 fail font-size-121.xht
 fail font-size-124.xht
 fail fonts-011.xht
@@ -485,7 +475,6 @@ fail content-157.xht
 fail content-158.xht
 fail content-159.xht
 fail content-173.xht
-fail content-174.xht
 fail content-175.xht
 fail content-177.xht
 fail content-attr-case-002.xht
@@ -513,66 +502,27 @@ fail quotes-applies-to-014.xht
 fail quotes-applies-to-015.xht
 
 css/CSS2/linebox/
-fail anonymous-inline-inherit-001.html
 fail baseline-block-with-overflow-001.html
-fail empty-inline-003.xht
 fail inline-box-001.xht
 fail inline-box-002.xht
 fail inline-formatting-context-002.xht
 fail inline-formatting-context-003.xht
 fail inline-formatting-context-006.xht
 fail inline-formatting-context-007.xht
-fail inline-formatting-context-022.xht
 fail inline-formatting-context-023.xht
-fail line-height-002.xht
-fail line-height-004.xht
-fail line-height-005.xht
-fail line-height-013.xht
-fail line-height-015.xht
-fail line-height-016.xht
-fail line-height-024.xht
-fail line-height-026.xht
-fail line-height-027.xht
-fail line-height-035.xht
-fail line-height-037.xht
-fail line-height-038.xht
-fail line-height-046.xht
-fail line-height-048.xht
-fail line-height-049.xht
-fail line-height-057.xht
-fail line-height-059.xht
-fail line-height-060.xht
-fail line-height-068.xht
-fail line-height-070.xht
-fail line-height-071.xht
-fail line-height-079.xht
 fail line-height-080.xht
-fail line-height-081.xht
-fail line-height-082.xht
 fail line-height-083.xht
 fail line-height-084.xht
-fail line-height-090.xht
-fail line-height-092.xht
-fail line-height-093.xht
-fail line-height-101.xht
-fail line-height-103.xht
-fail line-height-104.xht
-fail line-height-126.xht
-fail line-height-127.xht
-fail line-height-129.xht
-fail line-height-bleed-001.xht
-fail line-height-bleed-002.xht
 fail split-inline-borders.html
 fail vertical-align-091.xht
 fail vertical-align-092.xht
-fail vertical-align-117a.xht
-fail vertical-align-118a.xht
 fail vertical-align-121.xht
 fail vertical-align-122.xht
 fail vertical-align-applies-to-007.xht
 fail vertical-align-baseline-003.xht
 fail vertical-align-baseline-004a.xht
 fail vertical-align-baseline-005a.xht
+fail vertical-align-middle-001.html
 fail vertical-align-middle-002.html
 fail vertical-align-negative-leading-001.html
 fail vertical-align-sub-001.xht
@@ -614,8 +564,6 @@ fail margin-bottom-applies-to-015.xht
 fail margin-collapse-004.xht
 fail margin-collapse-008.xht
 fail margin-collapse-012.xht
-fail margin-collapse-014.xht
-fail margin-collapse-015.xht
 fail margin-collapse-016.xht
 fail margin-collapse-019.xht
 fail margin-collapse-020.xht
@@ -721,22 +669,17 @@ fail height-080.xht
 fail height-083.xht
 fail height-084.xht
 fail height-percentage-003.xht
-fail inline-block-non-replaced-height-002.xht
-fail inline-block-replaced-height-001.xht
 fail inline-block-replaced-height-004.xht
 fail inline-block-replaced-height-005.xht
 fail inline-block-replaced-height-006.xht
 fail inline-block-replaced-height-007.xht
 fail inline-block-replaced-height-009.xht
-fail inline-block-replaced-width-001.xht
 fail inline-block-replaced-width-002.xht
 fail inline-block-replaced-width-003.xht
-fail inline-block-replaced-width-006.xht
 fail inline-block-replaced-width-007.xht
 fail inline-block-replaced-width-008.xht
 fail inline-block-zorder-001.xht
 fail inline-block-zorder-002.xht
-fail inline-replaced-height-001.xht
 fail inline-replaced-height-004.xht
 fail inline-replaced-height-005.xht
 fail inline-replaced-height-006.xht
@@ -752,7 +695,6 @@ fail inline-table-002b.xht
 fail inline-table-zorder-001.xht
 fail inline-table-zorder-002.xht
 fail intrinsic-size-with-anonymous-block.html
-fail intrinsic-size-with-negative-margins.html
 fail margin-collapse-through-zero-height-block.html
 fail max-height-080.xht
 fail max-height-083.xht
@@ -1269,7 +1211,6 @@ fail first-line-pseudo-008.xht
 fail first-line-pseudo-012.xht
 fail first-line-pseudo-013.xht
 fail first-line-pseudo-014.xht
-fail first-line-pseudo-015.xht
 fail first-line-pseudo-016.xht
 fail first-line-pseudo-018.xht
 fail first-line-pseudo-019.xht
@@ -1534,7 +1475,6 @@ fail text-align-white-space-002.xht
 fail text-align-white-space-005.xht
 fail text-align-white-space-006.xht
 fail text-align-white-space-008.xht
-fail text-indent-011.xht
 fail text-indent-012.xht
 fail text-indent-014.xht
 fail text-indent-intrinsic-001.xht
@@ -1821,12 +1761,10 @@ fail flex-aspect-ratio-intrinsic-padding-001.html
 fail flex-base-size-ignores-max-width.html
 fail flex-basis-010.html
 fail flex-basis-fit-content-function-001.html
-fail flex-basis-item-margins-001.html
 fail flex-basis-stretch-function-001.html
 fail flex-child-percent-basis-resize-1.html
 fail flex-column-reverse-multiline-item-position.html
 fail flex-container-line-if-empty-vertical-writing-mode.html
-fail flex-container-margin.html
 fail flex-container-max-content-001.html
 fail flex-container-min-content-001.html
 fail flex-direction-row-vertical.html
@@ -1946,10 +1884,6 @@ fail flexbox-flex-wrap-vert-001.html
 fail flexbox-flex-wrap-vert-002.html
 fail flexbox-flex-wrap-wrap-reverse.htm
 fail flexbox-iframe-intrinsic-size-001.html
-fail flexbox-justify-content-horiz-001a.xhtml
-fail flexbox-justify-content-horiz-001b.xhtml
-fail flexbox-justify-content-horiz-003.xhtml
-fail flexbox-justify-content-horiz-005.xhtml
 fail flexbox-justify-content-horiz-006.xhtml
 fail flexbox-justify-content-vert-001a.xhtml
 fail flexbox-justify-content-vert-001b.xhtml
@@ -1975,7 +1909,6 @@ fail flexbox-min-width-auto-006.html
 fail flexbox-overflow-horiz-001.html
 fail flexbox-overflow-vert-004.html
 fail flexbox-overflow-vert-005.html
-fail flexbox-paint-ordering-002.xhtml
 fail flexbox-paint-ordering-003.html
 fail flexbox-root-node-001a.html
 fail flexbox-root-node-001b.html
@@ -2080,7 +2013,6 @@ fail min-size-auto-overflow-clip.html
 fail multiline-column-max-height.html
 fail multiline-reverse-wrap-baseline.html
 fail multiline-shrink-to-fit.html
-fail negative-margins-001.html
 fail ortho-table-item-001.html
 fail overflow-area-001.html
 fail overflow-area-002.html
@@ -2113,15 +2045,12 @@ fail select-element-zero-height-002.html
 fail stretch-flex-item-checkbox-input.html
 fail stretch-flex-item-radio-input.html
 fail stretch-input-in-column.html
-fail stretch-obeys-min-max-001.html
 fail stretch-obeys-min-max-002.html
-fail stretch-obeys-min-max-003.html
 fail stretched-child-in-nested-flexbox-002.html
 fail stretched-child-in-nested-flexbox-003.html
 fail svg-no-natural-size-grandchild.html
 fail svg-root-as-flex-item-002.html
 fail svg-root-as-flex-item-003.html
-fail synthesize-vrl-baseline.html
 fail table-as-item-auto-min-width.html
 fail table-as-item-fixed-min-width-3.html
 fail table-as-item-fixed-min-width.html

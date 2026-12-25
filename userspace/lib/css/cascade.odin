@@ -34,6 +34,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 		s.color[p] = 0xFF_000000
 	}
 	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
+	s.line_factor = LINE_NORMAL
 	return
 }
 
@@ -397,7 +398,7 @@ blockify :: proc "contextless" (s: ^Style) {
 
 // The height of a line, as far as a length needs it
 line_of :: proc "contextless" (s: ^Style) -> f32 {
-	return s.line if s.line > 0 else s.line_factor * s.size if s.line_factor > 0 else s.size * 1.15
+	return s.line if s.line_factor == 0 else s.line_factor * s.size if s.line_factor > 0 else s.size * 1.15
 }
 
 @(private)

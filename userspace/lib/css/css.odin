@@ -145,8 +145,8 @@ Style :: struct {
 	color:       [Colors]u32, // 0xAARRGGBB
 	word:        [Words]Word,
 	size:        f32, // of the font, in pixels
-	line:        f32, // the height of a line, in pixels, or 0 for what the font wants
-	line_factor: f32, // if it is given as that many times the size
+	line:        f32, // the height of a line in pixels, if line_factor is 0
+	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
 	family:      Family,
 	decoration:  bit_set[Decoration; u8],
@@ -162,6 +162,8 @@ Style :: struct {
 	rare:        u32, // its place in Sheets.rares, or 0
 	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
 }
+
+LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
 Rare :: struct {

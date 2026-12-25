@@ -815,7 +815,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		d = {kind = .Number, number = f32(family)}
 	case .Line_Height:
 		if d.kind == .Word && d.word == .Normal {
-			d.kind, d.number = .Number, 0
+			d.kind, d.number = .Number, LINE_NORMAL
 		} else if (d.kind != .Length && d.kind != .Percent && d.kind != .Number) || d.number < 0 {
 			return false
 		}
@@ -1243,7 +1243,7 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 		other_read(c, .Line_Height, pieces[at:][:1]) or_return
 		at += 1
 	} else {
-		put(c, of_other(.Line_Height), {kind = .Number})
+		put(c, of_other(.Line_Height), {kind = .Number, number = LINE_NORMAL})
 	}
 	if at >= len(pieces) {
 		return false

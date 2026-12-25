@@ -93,6 +93,7 @@ Item :: struct {
 Frag :: struct {
 	kind:  Out_Kind,
 	ends:  bit_set[End; u8],
+	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
 	node:  Id,
 	style: u32,
 	box:   u32,
@@ -104,7 +105,7 @@ Frag :: struct {
 End :: enum u8 { // of the box of an inline element: which ends are in this line
 	Left,
 	Right,
-	To_Top, // it hangs from the top of the line, or stands on its bottom
+	To_Top, // a box hangs from the top of the line, or stands on its bottom
 	To_Bottom,
 }
 
