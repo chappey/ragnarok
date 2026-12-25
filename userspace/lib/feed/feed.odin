@@ -330,6 +330,7 @@ inside :: proc "contextless" (s: ^xml.Scanner, open: xml.Token) -> (content: Con
 		}
 	}
 }
+
 // -- Helpers --
 
 @(private)
