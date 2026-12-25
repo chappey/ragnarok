@@ -81,6 +81,7 @@ scan_begin :: proc "contextless" () {
 	g_listing.folder = NONE
 	tree_clear(app.g_folder_count)
 	rooms_read()
+	marks_read()
 	g_kept_count, g_trash_new = 0, {}
 	folder_show(given)
 }

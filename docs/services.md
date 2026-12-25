@@ -891,6 +891,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **45.10 Left out:** The space that clusters waste, and opening single files (use `files`).
 - **45.11 Map:** Rectangles within rectangles, as large as what they stand for and colored by one of eight kinds of files, laid out as in "Squarified Treemaps" (Bruls, Huizing and van Wijk). The pointer names what is below it, with its size and share, and a click goes into its folder. The 8192 largest files have tiles of their own, the others of a kind share one in their folder, and what is smaller than a pixel has none.
 - **45.12 Free space:** The status line says how much of the volume is free, for the picked one in the list of all, as it was when all was read or something was deleted here (3.10).
+- **45.13 After a power cut:** If a volume is marked because a change was cut short (3.4), the status line says so, and has a button `Check`. That (or `c`, on any volume) looks over all of it (3.11), shows how far it is, and Escape stops it. If something can be put right, a question says what, and only a yes has it done (3.12). A volume that is damaged beyond that is left alone, and the line says how to find out more.
 
 ## 46 Hex Editor: `userspace/programs/inspect`
 

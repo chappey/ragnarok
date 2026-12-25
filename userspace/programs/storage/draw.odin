@@ -16,6 +16,7 @@ BAR_MOST    :: 32
 
 Action :: enum {
 	None,
+	Check, // only if there is a reason
 	Up,
 	Map,
 	Files,
@@ -50,7 +51,9 @@ view_draw :: proc "contextless" () {
 		ui.label(&g_ui, ui.line_take(&g_ui, &area), "Nothing is in this folder", theme.MUTED_HI, .Center)
 	}
 	answer: ui.Answer
-	if g_asks != .None {
+	if g_asks == .Repair {
+		answer = ui.dialog(&g_ui, "Put right what a cut change has left?", ui.phrase_text(&g_look.plan), "Repair (y)")
+	} else if g_asks != .None {
 		row := g_rows[g_list.picked]
 		question := "Move this folder to the trash?" if row < FOLDERS_MOST else "Move this file to the trash?"
 		if g_asks == .Delete {
@@ -61,6 +64,9 @@ view_draw :: proc "contextless" () {
 	app.frame_end(&g_ui)
 
 	if answer == .None && action == .None && click == .None && tile == NONE {
+		return
+	}
+	if g_look.on {
 		return
 	}
 	g_message_count = 0
@@ -77,6 +83,7 @@ view_draw :: proc "contextless" () {
 	case .Map:    g_as_map = !g_as_map
 	case .Files:  folder_start()
 	case .Rescan: scan_begin()
+	case .Check:  look_begin()
 	case .Delete: g_asks = row_removable()
 	}
 	view_draw() // there is nothing clicked in this one
@@ -232,7 +239,11 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 	reads := work_is_left()
 	if g_message_count > 0 {
 		ui.phrase_add(&text, string(g_message[:g_message_count]))
-		color = theme.ERR
+		color = theme.OK if g_message_is_good else theme.ERR
+	} else if g_look.on {
+		ui.phrase_add(&text, "Putting it right: " if g_look.repairs else "Looking over it: ")
+		ui.phrase_number(&text, g_look.percent)
+		ui.phrase_add(&text, " %" if g_look.repairs else " %, Escape stops it")
 	} else if reads {
 		files := 0
 		for &f in g_folders[:app.g_folder_count] {
@@ -250,14 +261,21 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 			ui.phrase_number(&bytes, row_size(g_rows[g_list.picked]))
 			ui.phrase_add(&bytes, " bytes")
 		}
-		if given := int(g_folders[g_open].given) if g_open != NONE else int(g_rows[g_list.picked]) if g_list.count > 0 else NONE; given != NONE {
+		if given := volume_shown(); given != NONE {
 			if r := g_rooms[given]; r.total > 0 { // of the volume, whatever folder of it is shown
 				free, total := size_text(r.free, false), size_text(r.total, false)
 				ui.phrase_add(&room, "  ", ui.phrase_text(&free), " of ", ui.phrase_text(&total), " free")
 			}
 		}
 	}
-	if g_message_count == 0 {
+	marked := false
+	if given := volume_shown(); given != NONE && !reads {
+		marked = g_marked[given]
+	}
+	if g_message_count == 0 && !g_look.on {
+		if marked {
+			ui.phrase_add(&warning, "  A change was cut short")
+		}
 		if missed := missed_folders(); missed > 0 {
 			ui.phrase_add(&warning, "  ")
 			ui.phrase_number(&warning, u64(missed))
@@ -271,8 +289,10 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 	}
 	rest := r
 	left := r.w - ui.columns(&g_ui, ui.text_columns(ui.phrase_text(&text)) + ui.text_columns(ui.phrase_text(&warning)))
+	check := "Check (c)" if marked && !g_look.on else ""
+	kept := ui.columns(&g_ui, len(check) + 2) + g_ui.text.width if check != "" else 0 // that button matters more than those
 	for more in ([2]^ui.Phrase{&room, &bytes}) {
-		if width := ui.columns(&g_ui, more.count); width <= left {
+		if width := ui.columns(&g_ui, more.count); width <= left - kept {
 			ui.phrase_add(&text, ui.phrase_text(more))
 			left -= width
 		}
@@ -280,6 +300,7 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 	left -= g_ui.text.width
 	names := [Action]string {
 		.None   = "",
+		.Check  = check,
 		.Up     = "Up (h)",
 		.Map    = "List (t)" if g_as_map else "Map (t)",
 		.Files  = "Files (o)",
@@ -289,16 +310,20 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 	wide := 0 // of the buttons that there is room for, the first ones first
 	last := Action.None
 	for name, which in names {
+		last = which
+		if name == "" {
+			continue
+		}
 		width := ui.columns(&g_ui, len(name) + 2)
-		if which != .None && wide + width > left {
+		if wide + width > left {
+			last = Action(int(which) - 1)
 			break
 		}
-		wide += width if which != .None else 0
-		last = which
+		wide += width
 	}
 	buttons := draw.split_right(&rest, wide)
 	for name, which in names {
-		if which == .None || which > last {
+		if name == "" || which > last {
 			continue
 		}
 		if ui.button(&g_ui, draw.split_left(&buttons, ui.columns(&g_ui, len(name) + 2)), name) {
