@@ -88,7 +88,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		stale, idle := false, true
 		for event, key in app.next() {
 			idle = false
-			is_typing := g_mode == .Make || g_mode == .Add || g_mode == .Change
+			is_typing := (g_mode == .Make || g_mode == .Add || g_mode == .Change) && !paper.is_open()
 			if is_typing && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about what is picked now
 			}
@@ -102,6 +102,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 				view_draw()
 			case .Paste:
+				if paper.is_open() { // it can come up while a filter is typed, and needs the note as it is
+					break
+				}
 				#partial switch g_mode {
 				case .Make, .Add, .Change: ui.field_paste(&g_field, ipc.clip_pasted())
 				case .Filter:
