@@ -93,16 +93,16 @@ host_connect :: proc "contextless" (host: string, port: u16) -> (c: ^Connection,
 			break
 		}
 		if !again {
-			pump(due)
+			pump(sooner(due, g_job.end))
 		}
-		if client_is_gone() {
+		if gone := client_is_gone(); gone || g_job.end != 0 && now() >= g_job.end {
 			for a in attempts {
 				if a.state == .Opening {
 					tcp_abort(a.c)
 					a.c.job = nil
 				}
 			}
-			return nil, GONE
+			return nil, GONE if gone else "The host takes too long"
 		}
 	}
 	if n != nil {

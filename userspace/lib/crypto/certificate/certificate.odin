@@ -62,6 +62,41 @@ chain_check :: proc "contextless" (chain: [][]u8, server: string, now: i64, root
 	return leaf.key, .None
 }
 
+// Which one of a chain without a path to a root lacks its issuer, and where that one says that it is: empty if it does
+// not. What is found there has to be one: is_issuer. RFC 5280, 4.2.2.1
+issuer_lacking :: proc "contextless" (chain: [][]u8, now: i64) -> (at: int, url: string) {
+	count := min(len(chain), CHAIN_MOST)
+	all: [CHAIN_MOST]Certificate
+	for i in 0 ..< count {
+		all[i].error = certificate_read(chain[i], &all[i])
+	}
+	seen := bit_set[0 ..< CHAIN_MOST]{0}
+	walk: for count > 0 {
+		for i in 1 ..< count {
+			if i not_in seen && issued_by(&all[at], &all[i], now) {
+				at = i
+				seen += {i}
+				continue walk
+			}
+		}
+		return at, all[at].issuer_url
+	}
+	return
+}
+
+// Whether `issuer` has signed `child`, and may. The name alone says nothing, as anybody can make one with that.
+is_issuer :: proc "contextless" (issuer, child: []u8, now: i64) -> bool {
+	above, below: Certificate
+	above.error = certificate_read(issuer, &above)
+	below.error = certificate_read(child, &below)
+	return below.error == .None && issued_by(&below, &above, now)
+}
+
+@(private)
+issued_by :: proc "contextless" (child, issuer: ^Certificate, now: i64) -> bool {
+	return string(issuer.subject) == string(child.issuer) && issuer_check(issuer, 0, now) == .None && signature_check(child, issuer.key) == .None
+}
+
 /*
 Looks for a path from all[0] to a root. The only thing that depends on the way to a certificate is
 how many intermediates are below it, and fewer is never worse. So each certificate is taken once, the

@@ -520,3 +520,55 @@ rsa_info :: proc(size: int) -> []u8 {
 	key := der(0x30, der(0x02, {0}, modulus), der(0x02, RSA_EXPONENT[:]))
 	return der(0x30, der(0x30, der_text(0x06, "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"), der(0x05)), der(0x03, {0}, key))
 }
+
+// Where a chain that ends too early says that it goes on. https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.2.1
+@(test)
+certificate_issuer_places :: proc(t: ^testing.T) {
+	o := new(Office, context.temp_allocator)
+	office_make(o)
+	access :: proc(method, name: string, tag := u8(0x86)) -> []u8 {
+		return der(0x30, der_text(0x06, method), der_text(tag, name))
+	}
+	ISSUERS :: "\x2b\x06\x01\x05\x05\x07\x30\x02"
+	OCSP :: "\x2b\x06\x01\x05\x05\x07\x30\x01"
+	ACCESS :: "\x2b\x06\x01\x05\x05\x07\x01\x01"
+	with :: proc(p: Plan, places: ..[]u8) -> Plan {
+		p := p
+		p.extensions = slice.concatenate([][][]u8{p.extensions, {extension(ACCESS, der(0x30, slice.concatenate(places, context.temp_allocator)))}}, context.temp_allocator)
+		return p
+	}
+	server, middle, stranger := plan_server(), plan_middle(), plan_middle()
+	stranger.subject = "Stranger"
+	server_places := with(server, access(OCSP, "http://a.example/ocsp"), access(ISSUERS, "ldap://a.example/"), access(ISSUERS, "http://a.example/middle", 0x82), access(ISSUERS, "http://a.example/middle"), access(ISSUERS, "http://a.example/other"))
+	middle_places := with(middle, access(ISSUERS, "http://a.example/root"))
+	loop := middle_places
+	loop.issuer = "Middle"
+	false_middle := with(middle, access(ISSUERS, "http://a.example/wrong"))
+	false_middle.key = 3
+	broken := server
+	broken.extensions = slice.concatenate([][][]u8{server.extensions, {extension(ACCESS, {0x30, 0x7F, 1})}}, context.temp_allocator)
+	for c in ([]struct {
+		what:  string,
+		plans: []Plan,
+		place: string,
+	}{
+		{"the server's alone", {server_places}, "http://a.example/middle"},
+		{"the one above it is there", {server_places, middle_places}, "http://a.example/root"},
+		{"a stranger is there", {server_places, with(stranger, access(ISSUERS, "http://a.example/wrong"))}, "http://a.example/middle"},
+		{"one with the name and another key is there", {server_places, false_middle}, "http://a.example/middle"},
+		{"no place", {server}, ""},
+		{"one that signs itself", {server_places, loop}, "http://a.example/root"},
+		{"only for OCSP", {with(server, access(OCSP, "http://a.example/ocsp"))}, ""},
+		{"only with TLS", {with(server, access(ISSUERS, "https://a.example/middle"))}, ""},
+		{"damaged", {broken}, ""},
+		{"nothing at all", {}, ""},
+	}) {
+		chain := make([dynamic][]u8, context.temp_allocator)
+		for p in c.plans {
+			append(&chain, sign(o, p))
+		}
+		_, place := certificate.issuer_lacking(chain[:], NOW)
+		testing.expectf(t, place == c.place, "%s: %s", c.what, place)
+	}
+	want(t, judge(o, broken, middle), .None, "what only helps to find something is damaged")
+}

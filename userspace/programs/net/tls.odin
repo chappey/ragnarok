@@ -961,7 +961,8 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (key: certifica
 		tls_fail(.Unexpected, OUT_OF_ORDER)
 		return
 	}
-	body.data = kept[:copy(kept[:], body.data)]
+	size := copy(kept[:], body.data)
+	body.data = kept[:size]
 	extra := take_sized(&body, 1)
 	list := Reader{data = take_sized(&body, 3)}
 	chain: [certificate.CHAIN_MOST][]u8
@@ -979,7 +980,7 @@ certificate_in :: proc "contextless" (name: string, now: i64) -> (key: certifica
 		return
 	}
 	error: certificate.Error
-	key, error = certificate.chain_check(chain[:count], name, now, roots())
+	key, error = chain_complete(&chain, count, name, now, roots(), kept[size:], issuer_fetch)
 	switch error {
 	case .None:          ok = true
 	case .Malformed:     tls_fail(.Bad_Certificate, "The server's certificate makes no sense")

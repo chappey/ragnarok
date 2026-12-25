@@ -13,6 +13,8 @@ OID_CONSTRAINTS      :: "\x55\x1d\x13" // 4.2.1.9
 OID_NAME_CONSTRAINTS :: "\x55\x1d\x1e" // 4.2.1.10
 OID_POLICIES         :: "\x55\x1d\x20" // 4.2.1.4
 OID_PURPOSES         :: "\x55\x1d\x25" // 4.2.1.12
+OID_ACCESS           :: "\x2b\x06\x01\x05\x05\x07\x01\x01" // 4.2.2.1
+OID_ISSUERS          :: "\x2b\x06\x01\x05\x05\x07\x30\x02"
 OID_ANY_PURPOSE      :: "\x55\x1d\x25\x00"
 OID_SERVER_AUTH      :: "\x2b\x06\x01\x05\x05\x07\x03\x01"
 // RFC 8017, A.1 and RFC 5480, 2.1.1
@@ -40,6 +42,7 @@ Certificate :: struct {
 	path_length: int, // -1: no limit
 	usage:       u8, // the first byte of keyUsage: bit 0 of the specification is 0x80
 	for_servers: bool, // an extendedKeyUsage that allows it
+	issuer_url:  string, // where that of its issuer is, or empty
 	error:       Error, // why it cannot be used, or None
 }
 
@@ -196,6 +199,11 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 		case OID_NAME_CONSTRAINTS:
 			error = .Unsupported
 			continue
+		case OID_ACCESS:
+			if c.issuer_url == "" {
+				c.issuer_url = issuer_url_read(&value)
+			}
+			continue
 		case OID_POLICIES: // we ask for no policy, so any set of them will do: 6.1
 			continue
 		case:
@@ -255,6 +263,23 @@ purposes_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 		}
 	}
 	return !purposes.failed
+}
+
+// The first address that begins with http://, as a server that is asked for this one by https:// may lack its own.
+// It only helps to find something, so what cannot be read is no error. RFC 5280, 4.2.2.1
+issuer_url_read :: proc "contextless" (value: ^Der) -> string {
+	URI :: CONTEXT | 6
+	START :: "http://"
+	list := Der{data = der_read(value, SEQUENCE)}
+	for der_more(&list) {
+		one := Der{data = der_read(&list, SEQUENCE)}
+		method := der_read(&one, OID)
+		tag, name, _ := der_next(&one)
+		if string(method) == OID_ISSUERS && tag == URI && fmt.starts_fold(string(name), START) {
+			return string(name)
+		}
+	}
+	return ""
 }
 
 // A time, as seconds since 1970. RFC 5280, 4.1.2.5:

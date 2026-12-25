@@ -27,6 +27,7 @@ Job :: struct {
 	is_public:  bool, // it must not reach what is at home: place.odin
 	opens:      bool, // a WebSocket to the host in `response`, and others to that host wait: socket.odin
 	patience:   u64, // how long to wait for the next bytes, or 0 for SILENCE_US
+	end:        u64, // when it stops to connect and to read in any case, or 0
 	text:       [ipc.NET_TEXT_BYTES_MOST]u8, // our copy, as the client can still write there
 	text_count: int,
 	echo:       Echo,
@@ -60,7 +61,7 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 				return false
 			}
 		}
-		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.opens, j.patience = client, op, 0, 0, false, false, false, 0
+		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.opens, j.patience, j.end = client, op, 0, 0, false, false, false, 0, 0
 		j.echo = {}
 		j.text_count = 0
 		if client != nil {

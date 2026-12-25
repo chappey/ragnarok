@@ -201,7 +201,7 @@ tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	if c.in_count > 0 { // sessions_run gets no further, as there is no job that could wait
 		return tcp_take(c, into)
 	}
-	end := silence_end(c, g_job.patience if g_job.patience > 0 else SILENCE_US)
+	end := sooner(silence_end(c, g_job.patience if g_job.patience > 0 else SILENCE_US), g_job.end)
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
 		if gone := client_is_gone(); gone || now() >= end {
 			c.problem = GONE if gone else "The host has gone silent"
