@@ -81,7 +81,7 @@ Rule :: struct {
 	nest:        Nest, // made for the first rule in it
 }
 
-// https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule, and in another rule
+// https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule. In a block a ; or } in front of its { ends it. In another rule:
 // https://www.w3.org/TR/css-nesting-1/#syntax
 @(private)
 rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^Rule) {
@@ -94,11 +94,11 @@ rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^R
 		#partial switch t.kind {
 		case .End: return
 		case .Semicolon:
-			if around != nil { // it was a declaration that is not valid
+			if around != nil || depth > 0 { // it was a declaration that is not valid
 				return
 			}
 		case .Close:
-			if around != nil && t.char == '}' {
+			if (around != nil || depth > 0) && t.char == '}' {
 				r.at = to
 				return
 			}

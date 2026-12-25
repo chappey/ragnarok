@@ -183,6 +183,7 @@ css_cascades :: proc(t: ^testing.T) {
 		{"div{color:#111111}", 0xFF111111}, // inherited
 		{"@layer a{#two{color:#111111}} p{color:#222222}", 0xFF222222},
 		{"@media (min-width:900px){p{color:#111111}} @media (min-width:700px){p{color:#222222}}", 0xFF222222},
+		{"@media screen{p;p{color:#222222}}", 0xFF222222}, {"@media screen{p}p{color:#222222}", 0xFF222222}, {"p;p{color:#222222}p{color:#333333}", 0xFF333333}, // a rule that is broken
 		{":root{--c:#123456} p{color:var(--c)}", 0xFF123456},
 		{"p{color:var(--none,#654321)}", 0xFF654321},
 		{":root{--a:var(--b);--b:#111111} p{--b:#222222;color:var(--a)}", 0xFF111111}, // --a is inherited as it came out there
