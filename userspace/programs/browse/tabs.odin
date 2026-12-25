@@ -346,10 +346,20 @@ address_typed :: proc "contextless" (typed: string) {
 		}
 	case:
 		secure := true
-		if at, ok := url.parse(text); ok { // a machine nearby seldom has a certificate
+		address_set(&a, "http://", text)
+		whole := a
+		plain, _ := url.resolve(whole.bytes[:], "", address_text(&a))
+		if at, ok := url.parse(plain); ok { // a machine nearby seldom has a certificate
 			secure = at.port == 80 && !is_number(at.host) && !fmt.equal_fold(at.host, "localhost")
 		}
 		address_set(&a, "https://" if secure else "http://", text)
+	}
+	whole: Address
+	if is_web(address_text(&a)) { // A name in any language becomes the one that all else here goes by.
+		if plain, fits := url.resolve(whole.bytes[:], "", address_text(&a)); fits {
+			whole.count = len(plain)
+			a = whole
+		}
 	}
 	navigate(g_tab, address_text(&a), "")
 }
@@ -420,6 +430,10 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 	}
 	if !is_web(target) {
 		tab_wrong(t, "That kind of address does not work here: ", target)
+		return
+	}
+	if fault := url.address_fault(target); fault != .None {
+		tab_wrong(t, url.fault_texts[fault])
 		return
 	}
 	if !post && to < 0 && t.count > 0 && len(without_fragment(target)) < len(target) { // a place on the same page

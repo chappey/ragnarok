@@ -6,6 +6,7 @@ import "lib:ipc"
 import "lib:page"
 import "lib:theme"
 import "lib:ui"
+import "lib:url"
 
 // The window from top to bottom, what lies over the page, and what is said at the bottom.
 
@@ -278,6 +279,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	}
 	t := tab()
 	p: ui.Phrase
+	whole: [SITE_SHOWN_BYTES + url.BYTES_MOST + 4]u8
 	text, color := "", theme.FG
 	if g_hints.is_on {
 		ui.phrase_add(&p, "Opens in a new tab" if g_hints.new_tab else "Follows", ". Esc ends it")
@@ -288,6 +290,13 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 		text, color = string(t.wrong[:t.wrong_count]), theme.ERR
 	} else if g_hover.count > 0 {
 		text = address_text(&g_hover)
+		shown: [SITE_SHOWN_BYTES]u8
+		room := area.w - SCROLL_BAR - 2 * theme.GAP_OUT - 4 * theme.PADDING - ui.columns(c, len("https://"))
+		if readable, is_other := site_shown(c, &shown, address_host(text), room); is_other && is_web(text) { // before the address, which stays whole
+			count := copy(whole[:], readable)
+			count += copy(whole[count:], "  ")
+			text = string(whole[:count + copy(whole[count:], text)])
+		}
 	} else if number := max(shelf_at(c.pointer), card_at(c.pointer)); number >= 0 {
 		path: [ipc.PATH_BYTES_MOST + 8]u8
 		text = bookmark_address(&g_bookmarks[number], path[:])

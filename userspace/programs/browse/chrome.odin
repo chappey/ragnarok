@@ -340,7 +340,14 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 		for end < len(rest) && rest[end] != '/' && rest[end] != '?' && rest[end] != '#' {
 			end += 1
 		}
-		ui.label_next(c, &inside, rest[:end], theme.FG_HI)
+		shown: [SITE_SHOWN_BYTES]u8
+		site, is_other := site_shown(c, &shown, rest[:end], inside.w)
+		ui.label_next(c, &inside, site, theme.FG_HI)
+		if is_other {
+			ui.label_next(c, &inside, "  ")
+			ui.label_next(c, &inside, rest[:end], theme.MUTED_HI)
+			ui.label_next(c, &inside, "  ")
+		}
 		if len(rest) > end + 1 {
 			ui.label(c, inside, rest[end:], theme.MUTED_HI)
 		}
