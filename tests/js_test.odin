@@ -434,6 +434,15 @@ js_error_place :: proc(t: ^testing.T) {
 	testing.expect(t, vm.error == .None && vm.error_line == 0 && js.vm_error_name(&vm, nil) == "")
 }
 
+// What makes UTF-8 of a long string counts it.
+@(test)
+js_text_takes_fuel :: proc(t: ^testing.T) {
+	start(t, 4 << 20)
+	vm.fuel = 100_000
+	_, error := js.vm_eval(&vm, "var s = '\u0101'.repeat(3e5); eval(')' + s)")
+	testing.expect_value(t, error, js.Error.Timeout)
+}
+
 // The place of an error that was caught is no longer that of the next one.
 @(test)
 js_error_place_after_another :: proc(t: ^testing.T) {

@@ -149,10 +149,17 @@ string_text :: proc "contextless" (s: ^String, buffer: []u8) -> string {
 // The same in memory of the VM, which is noted, so it stays until the native returns.
 @(private)
 string_utf8 :: proc "contextless" (vm: ^VM, s: ^String) -> (text: string, ok: bool) {
+	keep(vm, string_value(s))
+	if .Wide not_in s.flags {
+		return string_text(s, nil), true
+	}
+	// It is walked twice, which takes a while if it is long
+	for at := 0; at < int(s.length); at += PORTION {
+		burn_portion(vm, at, int(s.length), 1) or_return
+	}
 	size := string_bytes(s)
 	if size == 0 {
-		keep(vm, string_value(s))
-		return string_text(s, nil), true
+		return "", true
 	}
 	bytes := raw_new(vm, u8, size)
 	(bytes != nil) or_return
