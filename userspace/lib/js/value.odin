@@ -203,6 +203,7 @@ Kind :: enum u8 {
 	Date_Time_Format,
 	List_Format,
 	Relative_Time_Format,
+	Locale,
 }
 
 Flag :: enum u16 {

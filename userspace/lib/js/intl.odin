@@ -36,12 +36,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	date_time_format_setup(vm, o) or_return
 	list_format_setup(vm, o) or_return
 	relative_time_format_setup(vm, o) or_return
+	locale_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Relative_Time_Format
+@(private) INTL_LAST  :: Proto.Locale
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -122,10 +123,10 @@ service_unwrap :: proc "contextless" (vm: ^VM, this: Value, kind: Kind, class: N
 
 // -- Language tags --
 
-@(private="file") TAG_MOST :: 256 // our choice. Real ones have less than 50 characters
+@(private) TAG_MOST :: 256 // our choice. Real ones have less than 50 characters
 
 // A tag as it was given, in small letters, and as it is written
-@(private="file")
+@(private)
 Language_Tag :: struct {
 	text:     [TAG_MOST]u8,
 	parts:    [TAG_MOST + 1][2]u16, // from, to
@@ -144,14 +145,14 @@ part_at :: proc "contextless" (t: ^Language_Tag, index: int) -> string {
 	return string(t.text[p[0]:p[1]])
 }
 
-@(private="file")
+@(private)
 Letters :: enum {
 	Letters,
 	Digits,
 	Both,
 }
 
-@(private="file")
+@(private)
 is_part :: proc "contextless" (part: string, least, most: int, of: Letters) -> bool {
 	if len(part) < least || len(part) > most {
 		return false
@@ -164,17 +165,17 @@ is_part :: proc "contextless" (part: string, least, most: int, of: Letters) -> b
 	return true
 }
 
-@(private="file")
+@(private)
 is_language :: proc "contextless" (part: string) -> bool {
 	return is_part(part, 2, 3, .Letters) || is_part(part, 5, 8, .Letters)
 }
 
-@(private="file")
+@(private)
 is_region :: proc "contextless" (part: string) -> bool {
 	return is_part(part, 2, 2, .Letters) || is_part(part, 3, 3, .Digits)
 }
 
-@(private="file")
+@(private)
 is_variant :: proc "contextless" (part: string) -> bool {
 	return is_part(part, 5, 8, .Both) || is_part(part, 4, 4, .Both) && part[0] <= '9'
 }
@@ -264,7 +265,7 @@ https://402.ecma-international.org/12.0/#sec-isstructurallyvalidlanguagetag
 https://402.ecma-international.org/12.0/#sec-canonicalizeunicodelocaleid
 https://www.unicode.org/reports/tr35/#LocaleId_Canonicalization
 */
-@(private="file")
+@(private)
 tag_read :: proc "contextless" (t: ^Language_Tag, s: ^String) -> bool {
 	length := int(s.length)
 	if length == 0 || length > TAG_MOST {
@@ -415,6 +416,9 @@ locales_read :: proc "contextless" (vm: ^VM, locales: Value) -> (list: ^Array, o
 		locale_add(vm, list, as_string(locales)) or_return
 		return list, true
 	}
+	if is_object(locales) && as_object(locales).kind == .Locale {
+		return list, array_push(vm, list, (^Intl_Service)(as_object(locales)).locale)
+	}
 	o := to_object(vm, locales) or_return
 	length := length_of(vm, object_value(o)) or_return
 	mark := vm.temps_count
@@ -429,6 +433,9 @@ locales_read :: proc "contextless" (vm: ^VM, locales: Value) -> (list: ^Array, o
 		v := get(vm, object_value(o), key) or_return
 		if !is_string(v) && !is_object(v) {
 			return list, throw_type(vm, "Incorrect locale information provided")
+		}
+		if is_object(v) && as_object(v).kind == .Locale {
+			v = (^Intl_Service)(as_object(v)).locale
 		}
 		locale_add(vm, list, to_string(vm, v) or_return) or_return
 	}
@@ -523,23 +530,28 @@ locale_find :: proc "contextless" (list: ^Array, is_lookup: bool) -> (found: Fou
 		if found == .None {
 			continue
 		}
-		for i := 0; i + 3 < len(tag); i += 1 {
-			switch tag[i:i + 3] {
-			case "-x-": return
-			case "-u-":
-				extension = tag[i + 2:]
-				for j := 0; j + 2 < len(extension); j += 1 {
-					if extension[j] == '-' && extension[j + 2] == '-' {
-						extension = extension[:j]
-						break
-					}
-				}
-				return
+		from, to := extension_find(tag)
+		return found, tag[from:to]
+	}
+	return .En_Us, ""
+}
+
+// Where a tag has what follows its `-u`, or nothing at its end. All of it is private behind `-x`.
+@(private)
+extension_find :: proc "contextless" (tag: string) -> (from, to: int) {
+	for i := 0; i + 3 < len(tag) && tag[i:i + 3] != "-x-"; i += 1 {
+		if tag[i:i + 3] != "-u-" {
+			continue
+		}
+		from, to = i + 2, len(tag)
+		for j := from; j + 2 < len(tag); j += 1 {
+			if tag[j] == '-' && tag[j + 2] == '-' {
+				return from, j
 			}
 		}
 		return
 	}
-	return .En_Us, ""
+	return len(tag), len(tag)
 }
 
 // The value of a key in such an extension: "" if there is only the key
@@ -650,7 +662,11 @@ option_type :: proc "contextless" (vm: ^VM, options: Value, name: string, buffer
 	if v == UNDEFINED {
 		return "", true
 	}
-	s := to_string(vm, v) or_return
+	return type_read(vm, to_string(vm, v) or_return, name, buffer)
+}
+
+@(private)
+type_read :: proc "contextless" (vm: ^VM, s: ^String, name: string, buffer: []u8) -> (text: string, ok: bool) {
 	length := int(s.length)
 	burn(vm, length >> 3) or_return
 	size := 0

@@ -583,7 +583,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - intl402/FallbackSymbol/
 	description.js
 + intl402/Intl/getCanonicalLocales/
-	Locale-object.js
 	canonicalized-tags.js
 	complex-language-subtag-replacement.js
 	complex-region-subtag-replacement.js
@@ -604,7 +603,26 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + intl402/ListFormat/prototype/formatToParts/
 	es-es-long.js
 	es-es-short.js
-- intl402/Locale/
++ intl402/Locale/
+	constructor-apply-options-canonicalizes-twice.js
+	constructor-non-iana-canon.js
+	constructor-options-region-valid.js
+	extensions-grandfathered.js
+	getters-grandfathered.js
+	likely-subtags-grandfathered.js
+	proto-from-ctor-realm.js
+- intl402/Locale/prototype/getCalendars/
+	branding.js
+	name.js
+	output-array.js
+	prop-desc.js
++ intl402/Locale/prototype/getCollations/
+	output-array-values.js
++ intl402/Locale/prototype/getNumberingSystems/
+	selected-outputs.js
+- intl402/Locale/prototype/getTimeZones/
++ intl402/Locale/prototype/minimize/
+	removing-likely-subtags-first-adds-likely-subtags.js
 + intl402/NumberFormat/
 	proto-from-ctor-realm.js
 + intl402/NumberFormat/prototype/format/
@@ -676,14 +694,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	validates-all-locale-identifiers.js
 - intl402/Temporal/
 + intl402/Temporal/Duration/compare/
-	calendar-intl-objects.js
 	relativeto-sub-minute-offset.js
 + intl402/Temporal/Duration/prototype/round/
-	calendar-intl-objects.js
 	relativeto-infinity-throws-rangeerror.js
 	relativeto-sub-minute-offset.js
 + intl402/Temporal/Duration/prototype/total/
-	calendar-intl-objects.js
 	relativeto-infinity-throws-rangeerror.js
 	relativeto-sub-minute-offset.js
 + intl402/Temporal/Instant/prototype/
@@ -692,6 +707,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	dateStyle.js
 + intl402/Temporal/Now/
 - intl402/Temporal/PlainDate/from/
+	calendar-intl-objects.js
 	calendar-invalid-era-with-era-year.js
 + intl402/Temporal/PlainDate/prototype/toLocaleString/
 	calendar-mismatch.js
@@ -699,7 +715,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	era.js
 + intl402/Temporal/PlainDate/prototype/toZonedDateTime/
 	dst-skipped-cross-midnight.js
+- intl402/Temporal/PlainDate/prototype/withCalendar/
+	calendar-intl-objects.js
 - intl402/Temporal/PlainDateTime/from/
+	calendar-intl-objects.js
 	calendar-invalid-era-with-era-year.js
 + intl402/Temporal/PlainDateTime/prototype/toLocaleString/
 	basic.js
@@ -707,11 +726,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	dateStyle.js
 	era.js
 + intl402/Temporal/PlainDateTime/prototype/toZonedDateTime/
+- intl402/Temporal/PlainDateTime/prototype/withCalendar/
+	calendar-intl-objects.js
+- intl402/Temporal/PlainMonthDay/from/
+	calendar-intl-objects.js
 - intl402/Temporal/PlainMonthDay/prototype/toLocaleString/
 	default-does-not-include-year-time-and-time-zone-name.js
 	lone-options-accepted.js
 + intl402/Temporal/PlainTime/prototype/toLocaleString/
 	basic.js
+- intl402/Temporal/PlainYearMonth/from/
+	calendar-intl-objects.js
 - intl402/Temporal/PlainYearMonth/prototype/toLocaleString/
 	default-does-not-include-day-time-and-time-zone-name.js
 	lone-options-accepted.js
@@ -739,6 +764,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	argument-string-named-time-zone-not-valid-epoch-nanoseconds.js
 	argument-string-with-Z-and-timezone.js
 	argument-valid.js
+	calendar-intl-objects.js
 	calendar-invalid-era-with-era-year.js
 	disambiguation-undefined.js
 	do-not-canonicalize-iana-identifiers.js
@@ -805,6 +831,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	dst-option-offset-disambiguation-combinations.js
 	dst-option-offset.js
 	offset-property-sub-minute.js
+- intl402/Temporal/ZonedDateTime/prototype/withCalendar/
+	calendar-intl-objects.js
 + language/eval-code/indirect/
 	realm.js
 + language/expressions/
@@ -1335,7 +1363,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	function-caller-skips-eval-frames.js
 	function-properties.js
 	new-cross-compartment.js
-	quote-string-for-nul-character.js
 + staging/sm/generators/
 	yield-star-throw-htmldda.js
 + staging/sm/lexical-environment/

@@ -158,7 +158,7 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
-	Buffer, // From here to Relative_Time_Format they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
+	Buffer, // From here to Locale they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
@@ -184,12 +184,13 @@ Proto :: enum u8 {
 	Plain_Year_Month,
 	Plain_Month_Day,
 	Zoned_Date_Time,
-	Number_Format, // made by intl_make, up to Relative_Time_Format
+	Number_Format, // made by intl_make, up to Locale
 	Plural_Rules,
 	Collator,
 	Date_Time_Format,
 	List_Format,
 	Relative_Time_Format,
+	Locale,
 	Error,
 	Type_Error,
 	Range_Error,

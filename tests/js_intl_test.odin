@@ -167,3 +167,15 @@ js_intl_relative_time_format :: proc(t: ^testing.T) {
 	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, f = new Intl.RelativeTimeFormat('en-u-nu-thai'); console.log(f.format(10, 'day'), e(() => f.format(1, 'x')), e(() => f.format(Infinity, 'day')), e(() => Intl.RelativeTimeFormat()), String(f), JSON.stringify(f.resolvedOptions()), JSON.stringify(new Intl.RelativeTimeFormat('en').formatToParts(12, 'days')))",
 		"in \u0e51\u0e50 days RangeError RangeError TypeError [object Intl.RelativeTimeFormat] {\"locale\":\"en-u-nu-thai\",\"style\":\"long\",\"numeric\":\"always\",\"numberingSystem\":\"thai\"} [{\"type\":\"literal\",\"value\":\"in \"},{\"type\":\"integer\",\"value\":\"12\",\"unit\":\"day\"},{\"type\":\"literal\",\"value\":\" days\"}];")
 }
+
+@(test)
+js_intl_locale :: proc(t: ^testing.T) {
+	prints(t, "var l = new Intl.Locale('ZH-hant-tw-x-a', {calendar: 'roc', numeric: true, firstDayOfWeek: 1, hourCycle: 'h12'}); console.log(String(l), l.baseName, l.language, l.script, l.region, l.variants, l.calendar, l.collation, l.firstDayOfWeek, l.hourCycle, l.caseFirst, l.numeric, l.numberingSystem, Object.prototype.toString.call(l))",
+		"zh-Hant-TW-u-ca-roc-fw-mon-hc-h12-kn-x-a zh-Hant-TW zh Hant TW undefined roc undefined mon h12 undefined true undefined [object Intl.Locale];")
+	prints(t, "console.log(['en', 'zh-TW', 'pa-PK', 'und-Cyrl', 'und-419', 'sr-ME-u-ca-gregory', 'tlh', 'en-Latn-US', 'en-Shaw-GB'].map(t => new Intl.Locale(t)).map(l => l.maximize() + '=' + l.minimize()).join())",
+		"en-Latn-US=en,zh-Hant-TW=zh-TW,pa-Arab-PK=pa-PK,ru-Cyrl-RU=ru,es-Latn-419=es-419,sr-Latn-ME-u-ca-gregory=sr-ME-u-ca-gregory,tlh=tlh,en-Latn-US=en,en-Shaw-GB=en-Shaw;")
+	prints(t, "for (var t of ['en-US', 'de', 'ar-EG', 'fr-CA', 'en-u-rg-gbzzzz-fw-fri']) { var l = new Intl.Locale(t); console.log(JSON.stringify([l.getHourCycles(), l.getTextInfo().direction, l.getWeekInfo(), l.getCalendars(), l.getNumberingSystems()])) }",
+		"[[\"h12\"],\"ltr\",{\"firstDay\":7,\"weekend\":[6,7]},[\"gregory\"],[\"latn\"]];[[\"h23\"],\"ltr\",{\"firstDay\":1,\"weekend\":[6,7]},[\"gregory\"],[\"latn\"]];[[\"h12\"],\"rtl\",{\"firstDay\":6,\"weekend\":[5,6]},[\"gregory\"],[\"latn\"]];[[\"h23\"],\"ltr\",{\"firstDay\":7,\"weekend\":[6,7]},[\"gregory\"],[\"latn\"]];[[\"h23\"],\"ltr\",{\"firstDay\":5,\"weekend\":[6,7]},[\"gregory\"],[\"latn\"]];")
+	prints(t, "var e = f => { try { return String(f()) } catch (e) { return e.name } }, L = Intl.Locale; console.log(e(() => L('en')), e(() => new L()), e(() => new L('e')), e(() => new L('en', {region: 'USA'})), e(() => new L('en', {variants: '1996-1996'})), e(() => new L('en', {calendar: 'abcdefgh-'.repeat(40) + 'abc'})), e(() => new L('en', null)), e(() => new L(new L('de'), {region: 'AT'})), e(() => new L('en-a-bcd', {language: 'fr', calendar: 'islamicc'})), new Intl.NumberFormat(new L('en')).resolvedOptions().locale, Intl.getCanonicalLocales([new L('fr'), 'FR']).join())",
+		"TypeError TypeError RangeError RangeError RangeError RangeError TypeError de-AT fr-a-bcd-u-ca-islamic-civil en fr;")
+}
