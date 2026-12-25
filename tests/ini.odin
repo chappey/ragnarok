@@ -65,3 +65,48 @@ ini_sections :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, string(text[:w.count]), "[loop 1]\na = b\na = b\n\n[loop 2]\na = b\n")
 }
+
+@(test)
+ini_keeps_what_belongs_to_others :: proc(t: ^testing.T) {
+	into: [512]u8
+	old := "# mine\r\ntop = 1\r\n\r\n[a]\nk = 1\n[ b ]\nx = 1\n# of b\n\n[bad\nk = 3\n[c]\nk = 2\n\n\n"
+	w := ini.Writer{into = into[:]}
+	testing.expect_value(t, ini.put_others(&w, old, "b"), ini.Error.None)
+	testing.expect_value(t, ini.put(&w, "b", "x", "2"), ini.Error.None)
+	testing.expect_value(t, string(into[:w.count]), "# mine\r\ntop = 1\r\n\r\n[a]\nk = 1\n[bad\nk = 3\n[c]\nk = 2\n\n[b]\nx = 2\n")
+
+	// The end of a last line without one, and no room
+	w = {into = into[:]}
+	testing.expect_value(t, ini.put_others(&w, "[a]\nk = 1", "b"), ini.Error.None)
+	testing.expect_value(t, ini.put(&w, "b", "x", "2"), ini.Error.None)
+	testing.expect_value(t, string(into[:w.count]), "[a]\nk = 1\n\n[b]\nx = 2\n")
+	w = {into = into[:8]}
+	testing.expect_value(t, ini.put_others(&w, "[a]\nk = 1", "b"), ini.Error.Full)
+	testing.expect_value(t, w.count, 0)
+}
+
+@(test)
+ini_merges_and_leaves_the_rest :: proc(t: ^testing.T) {
+	Case :: struct {
+		old, new, want: string,
+	}
+	for c in ([]Case {
+		{"", "[a]\nk = 1\n", "[a]\nk = 1\n"},
+		{"[a]\nk = 1\n", "[a]\nk = 1\n", "[a]\nk = 1\n"},
+		{"[a]\n  k=1\r\n", "[a]\nk = 1\n", "[a]\n  k=1\r\n"}, // as it was typed
+		{"[a]\nk = 1", "[a]\nk = 1\nl = 2\n", "[a]\nk = 1\nl = 2\n"},
+		{"# c\n[a]\n# about k\nk = 1\nmine = 5\n\n# about b\n[b]\nm = 1\n", "[a]\nk = 2\nl = 3\n\n[b]\nm = 1\n\n[d]\nn = 4\n", "# c\n[a]\n# about k\nk = 2\nmine = 5\nl = 3\n\n# about b\n[b]\nm = 1\n\n[d]\nn = 4\n"},
+		{"[a]\nk = 1\n[b]\nm = 1\n[a]\nk = 3\n", "[a]\nk = 2\nl = 1\n", "[a]\nk = 2\n[b]\nm = 1\n[a]\nk = 2\nl = 1\n"}, // twice
+		{"[open]\nx = 1\ny = 2\n[a]\ny = 2\n", "[open]\nx = 1\n", "[open]\nx = 1\n[a]\ny = 2\n"}, // only there what is gone goes
+		{"[open]\nx = 1\n", "[a]\nk = 1\n", "[open]\n\n[a]\nk = 1\n"},
+		{"[a\nk = 1\n[a]\n", "[a]\nk = 2\n", "[a\nk = 1\n[a]\nk = 2\n"}, // nobody knows whose the first is
+	}) {
+		into: [512]u8
+		w := ini.Writer{into = into[:]}
+		testing.expect_value(t, ini.put_merged(&w, c.old, c.new, "open"), ini.Error.None)
+		testing.expect_value(t, string(into[:w.count]), c.want)
+		w = {into = into[:len(c.want) - 1]}
+		testing.expect_value(t, ini.put_merged(&w, c.old, c.new, "open"), ini.Error.Full)
+		testing.expect_value(t, w.count, 0)
+	}
+}
