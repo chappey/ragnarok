@@ -1,11 +1,12 @@
 # What was saved is still there after a restart.
 run echo kept > 1:/kept.txt
 open edit 1:/kept.txt
-wait still
+shows kept
 type ihuginn
 key space
 key escape
 key control+s
+shows Saved
 key super+c
 wait ended edit
 restart
