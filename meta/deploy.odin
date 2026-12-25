@@ -70,7 +70,7 @@ deploy :: proc(args: []string) {
 	restarted := time.tick_now()
 	for time.tick_since(restarted) < BACK_LIMIT {
 		time.sleep(3 * time.Second) // more than the old one goes on for
-		wire = rpc_try(to, 5)
+		wire = rpc_try(to, 20)
 		if wire.broken == "" {
 			if to.host != "" { // on this computer it was asked already
 				rpc_ask(&wire, "windows", "{}")

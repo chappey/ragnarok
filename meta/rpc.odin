@@ -13,7 +13,8 @@ import "core:time"
 
 RPC_PORT     :: 47110 // our choice
 CREDIT_BYTES :: 32 * 1024 // as in userspace/programs/bridge
-READY_TRIES  :: 60 // a second each, our choice: a machine starts in less
+READY_WAIT   :: 250 * time.Millisecond // our choice: what is sent before the bridge runs is lost, so this is how late we notice it
+READY_TRIES  :: 240 // our choice: a minute, and a machine starts in less
 ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 
 // Sends one request, and prints its result. With - the params come from the input.
@@ -40,12 +41,7 @@ rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 	result, object := rpc_ask(&wire, method, params)
 	wire_close(&wire)
 	if picture != "" {
-		text, _ := object["png"].(json.String)
-		png, base64_err := base64.decode(text)
-		if base64_err != nil || !(object["ok"].(json.Boolean) or_else false) {
-			fail("no picture: %v", object["stderr"])
-		}
-		write_file(picture, png)
+		picture_write(picture, object)
 		fmt.println("Saved", picture)
 		return
 	}
@@ -53,6 +49,16 @@ rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 	if !(object["ok"].(json.Boolean) or_else true) {
 		os.exit(1)
 	}
+}
+
+// What came of a screenshot
+picture_write :: proc(path: string, object: json.Object) {
+	text, _ := object["png"].(json.String)
+	png, base64_err := base64.decode(text)
+	if base64_err != nil || !(object["ok"].(json.Boolean) or_else false) {
+		fail("no picture: %v", object["stderr"])
+	}
+	write_file(path, png)
 }
 
 // The machine that is meant: one on this computer, or one on the network.
@@ -114,22 +120,31 @@ rpc_id :: proc() -> string {
 
 // Sends a request, whose params are one line, and waits for what comes of it.
 rpc_ask :: proc(wire: ^Wire, method, params: string) -> (result: string, object: json.Object) {
+	why: string
+	if result, object, why = rpc_call(wire, method, params, ANSWER_LIMIT); why != "" {
+		fail("%s", why)
+	}
+	return
+}
+
+// The same for whoever goes on without it: `why` is "" if there is a result.
+rpc_call :: proc(wire: ^Wire, method, params: string, limit: time.Duration) -> (result: string, object: json.Object, why: string) {
 	id := rpc_id()
-	rpc_wait(wire^, ANSWER_LIMIT)
+	rpc_wait(wire^, limit)
 	rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
 	response, in_time := rpc_receive(wire, id)
 	if !in_time {
-		fail("%s", wire.broken if wire.broken != "" else "the machine does not answer any more")
+		return "", nil, wire.broken if wire.broken != "" else "the machine does not answer any more"
 	}
 	RESULT :: "\"result\":"
 	if !strings.has_prefix(response, RESULT) {
-		fail("%s", response)
+		return "", nil, response
 	}
 	result = response[len(RESULT):]
 	value, json_err := json.parse_string(result, .JSON, true)
 	is_object: bool
 	if object, is_object = value.(json.Object); json_err != nil || !is_object {
-		fail("the machine makes no sense: %s", result)
+		why = fmt.tprintf("the machine makes no sense: %s", result)
 	}
 	return
 }
@@ -165,7 +180,7 @@ params_line :: proc(params: string) -> string {
 // QEMU listens before the machine has started, and what arrives before the bridge runs is lost. So this asks
 // for something that changes nothing until there is an answer; only then is the request sent, and only once.
 rpc_ready :: proc(wire: ^Wire, id: string, tries: int) {
-	rpc_wait(wire^, time.Second)
+	rpc_wait(wire^, READY_WAIT)
 	for _ in 0 ..< tries {
 		rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s-ready\",\"method\":\"windows\"}}\n", id))
 		if _, in_time := rpc_receive(wire, id, "-ready"); in_time || wire.broken != "" {
@@ -234,7 +249,8 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 			if kind == "" && strings.has_prefix(text, "{\"id\":null,") { // it could not even read who asks
 				fail("the machine refused the request: %s", text)
 			}
-			if text != "" && !strings.has_prefix(text, ours) {
+			// The firmware talks here too, and one who asked whether the machine is ready can have left before the answer
+			if strings.has_prefix(text, "{") && !strings.has_prefix(text, ours) && !strings.contains(text[:min(len(text), 64)], "-ready\",") {
 				fmt.eprintfln("Warning: dropped a response that nobody waited for: %s", text[:min(len(text), 200)])
 			}
 			strings.builder_reset(&line)
