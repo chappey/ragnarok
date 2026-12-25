@@ -10,14 +10,23 @@ import "lib:sys"
 
 FILES_MOST :: 16 // our choice: files and folders that one program is started with
 
-// Handles all that are there. False if there were none.
+// Handles all that are there. False if there were none, or only such that wait.
 requests_handle :: proc "contextless" () -> (any: bool) {
 	for &p, i in g_programs {
 		if p.start == nil || intrinsics.atomic_load(&p.start.request.turn) != .Requested {
+			images_forget(i) // it may have taken its request back
+			continue
+		}
+		op := intrinsics.volatile_load(&p.start.request.op)
+		g_can_wait = op == .Run || op == .App || op == .Font || op == .Update
+		error := request_handle(i, op, &p.start.request)
+		waits := g_waits
+		g_can_wait, g_waits = false, false
+		if waits { // for a disk. It is done anew once there is news
 			continue
 		}
 		any = true
-		error := request_handle(i, &p.start.request)
+		images_forget(i)
 		if p.start != nil {
 			request_end(&p, error)
 		}
@@ -35,10 +44,9 @@ request_end :: proc "contextless" (p: ^Program, error: ipc.Fs_Error) {
 	sys.event_raise(p.wake)
 }
 
-request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Error {
+request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Request) -> ipc.Fs_Error {
 	p := &g_programs[number]
 	id := intrinsics.volatile_load(&r.id)
-	op := intrinsics.volatile_load(&r.op)
 	switch op {
 	case .None:
 	case .Ready: // requests_handle goes on with it. A service that started again says it as well
@@ -51,7 +59,11 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		}
 		@(static) args: [ipc.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
 		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.ARGS_BYTES_MOST)])
-		r.id = app_start(ipc.App(id), number, args[:count]) or_return
+		run, error := app_start(ipc.App(id), number, args[:count])
+		if g_waits || error != .None {
+			return error // and nothing is written, as the request may still be needed
+		}
+		r.id = run
 	case .Stop:
 		found := false
 		for child, i in g_programs { // what the caller has started
@@ -275,6 +287,12 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 	if image == 0 {
 		return 0, g_start_error
 	}
+	if own := volume_own(); app.keeps != "" && own >= 0 {
+		folder_make(own, app.keeps)
+		if g_waits {
+			return 0, .Busy
+		}
+	}
 	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen)
 	if number < 0 {
 		return 0, g_start_error
@@ -283,7 +301,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 	id = g_next_id
 	g_programs[number].run = id
 	name_set(number, name)
-	if !app_connect(number, app) {
+	if !app_connect(number, app) || g_waits { // all of it is done anew then
 		program_discard(number)
 		return 0, g_start_error
 	}
@@ -412,11 +430,10 @@ recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 	       (g_audio < 0 || link_new(number, g_audio, .Tap, size_of(ipc.Audio_Tap)) != nil)
 }
 
-// The folder where an app keeps its files, on the first volume that can be written. It is made if it is not there.
+// The folder where an app keeps its files, on the first volume that can be written. app_start has made it.
 keeping_connect :: proc "contextless" (number: int, folder: string, room := false) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
-			volume_call(i, .Make_Directory, folder)
 			return link_new(number, v.program, .Files, size_of(ipc.Fs_Channel), {volume = i, writable = true, room = room}, folder) != nil
 		}
 	}
@@ -473,7 +490,7 @@ run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 		error = g_start_error
 	}
 	for number in made[:have] {
-		if error == .None {
+		if error == .None && !g_waits { // or all of it is done anew
 			program_start(number)
 		} else {
 			program_discard(number)
@@ -504,7 +521,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	case name[0] == ipc.FILE_MARK:
 		path: [ipc.PATH_BYTES_MOST]u8
 		file := delegation_find(parent, name, path[:]) or_return
-		image = image_at(file.volume, file.path)
+		image = image_at(parent, file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
 		if k := g_programs[parent].kind; k != .Terminal && k not_in BRIDGES {
 			return -1, .Refused

@@ -126,7 +126,15 @@ backdrop_follow :: proc "contextless" () {
 	   g_wm < 0 || g_programs[g_wm].start == nil {
 		return
 	}
+	before := g_backdrop_screen
 	backdrop_tried()
+	g_can_wait = true
+	defer {
+		if g_waits {
+			g_backdrop_screen = before // it was not tried before its files are there
+		}
+		g_can_wait, g_waits = false, false
+	}
 	b := g_backdrop
 	image := image_named("wallpaper")
 	if v := g_volumes[b.volume]; image == 0 || v.state != .Ready || v.serial != b.serial {
@@ -136,7 +144,7 @@ backdrop_follow :: proc "contextless" () {
 		// The program reads it again, but it can do no more than with any other picture. Security 3.10
 		region, _ := file_load(b.volume, string(b.path[:b.count]))
 		if region == 0 {
-			g_backdrop.count = 0
+			g_backdrop.count = g_backdrop.count if g_waits else 0
 			return
 		}
 		sys.handle_close(region)
@@ -147,7 +155,7 @@ backdrop_follow :: proc "contextless" () {
 		return
 	}
 	name_set(number, "wallpaper")
-	if !backdrop_connect(number, {volume = b.volume, path = string(b.path[:b.count])}) {
+	if !backdrop_connect(number, {volume = b.volume, path = string(b.path[:b.count])}) || g_waits {
 		g_backdrop_program = -1
 		program_discard(number)
 		return

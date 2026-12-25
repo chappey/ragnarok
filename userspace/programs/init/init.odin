@@ -98,7 +98,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 		sys.task_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
-	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1, -1, -1
+	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program, g_loaded_for = -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 
 	others_us: u64 // until when the services wait for volumes, to have all from the start
 	volumes_follow()
@@ -112,6 +112,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 			services_start()
 		}
 		if !requests_handle() {
+			loads_forget()
 			wait()
 		}
 	}
@@ -172,10 +173,17 @@ wait :: proc "contextless" () {
 		}
 	}
 	log_follow(begins = false)
+	for _, i in g_volumes {
+		load_follow(i)
+	}
 	for &p, i in g_programs {
 		if p.again_us != 0 && now >= p.again_us {
-			p.again_us = 0
+			p.again_us, g_can_wait = 0, true
 			service_start(i)
+			if g_waits { // for its image
+				p.again_us = now
+			}
+			g_can_wait, g_waits = false, false
 		}
 	}
 	volumes_follow()
@@ -307,6 +315,13 @@ program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, pa
 
 program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) -> bool {
 	p := &g_programs[number]
+	if p.kind == .Wm || p.kind == .Terminal || p.kind == .Program {
+		font_load(.Mono) // before anybody is told of the program, as it may have to be waited for
+		g_start_error = .Full // as program_new has it
+	}
+	if g_waits {
+		return false
+	}
 	region, error := sys.region_new(START_PAGES)
 	if error != .None {
 		start_error_know(error)
@@ -389,6 +404,9 @@ grant :: proc "contextless" (p: ^Program, handle: sys.Handle, rights: sys.Rights
 font_grant :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
 	font := font_load(.Mono)
+	if g_waits {
+		return false
+	}
 	if font.region == 0 {
 		return true
 	}
@@ -434,6 +452,7 @@ program_ended :: proc "contextless" (number: int) {
 	} else if !told && g_wm >= 0 && p.name != {} { // the user is told by nobody else
 		message_push_spare(g_wm, &m)
 	}
+	images_forget(number)
 	backdrop_ended(number, bool(start.done && !start.failed))
 	program_unmake(number)
 	for &child, i in g_programs {
@@ -479,7 +498,7 @@ service_start :: proc "contextless" (number: int) -> bool {
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
 	name_set(number, "fat" if image == s.fat else names[p.kind])
 	good := image != 0 && program_make(number, image, nil)
-	if good && !service_connect(number) {
+	if good && (!service_connect(number) || g_waits) { // all of it is done anew then
 		program_unmake(number)
 		good = false
 	}

@@ -22,6 +22,7 @@ Volume :: struct {
 	program:   int,
 	files:     ipc.Files, // our own connection
 	asked_us:  u64, // since when it is Starting
+	load:      Load, // what comes from it now
 }
 
 g_volumes: [ipc.BLOCK_CHANNELS]Volume // each on the channel with its number
@@ -186,6 +187,7 @@ volume_started :: proc "contextless" (number: int) {
 		}
 	}
 }
+
 // A connection of our own, or one without a channel.
 volume_files :: proc "contextless" (number: int) -> ipc.Files {
 	v := &g_volumes[number]
@@ -220,6 +222,7 @@ volume_end :: proc "contextless" (number: int) {
 	if was.state != .Ready {
 		return
 	}
+	load_end(&was.load)
 	if was.files.channel != nil {
 		sys.region_unmap(was.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
 	}
@@ -255,43 +258,45 @@ volume_end :: proc "contextless" (number: int) {
 // does not respond is ended, so that it cannot stop everything here. Security 1.2
 volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ipc.Fs_Error {
 	v := &g_volumes[number]
-	c := v.files.channel
-	if v.state != .Ready || c == nil || len(path) > ipc.PATH_BYTES_MOST {
+	if v.state != .Ready || v.files.channel == nil {
 		return .Not_Found
 	}
-	p := &g_programs[v.program]
-	if p.task == 0 {
-		p.again_us = 0
-		if !service_start(v.program) {
-			return .Broken
-		}
+	for v.load.state == .Asks { // the connection is the same
+		volume_wait(number)
+		load_follow(number)
 	}
-	c.op, c.path_count, c.modified = op, u32(copy(c.path[:], path)), 0
-	intrinsics.atomic_store(&c.turn, .Requested)
-	sys.event_raise(p.wake)
-	end := ipc.now_us() + CALL_US
-	for intrinsics.atomic_load(&c.turn) != .Responded {
-		list := [2]sys.Handle{s.wake, p.task}
+	ipc.fs_begin(&v.files, op, path) or_return
+	volume_wait(number)
+	return ipc.fs_end(&v.files)
+}
+
+// Waits until the service has responded.
+volume_wait :: proc "contextless" (number: int) {
+	v := &g_volumes[number]
+	p := &g_programs[v.program]
+	list := [2]sys.Handle{s.wake, 0}
+	for end := ipc.now_us() + CALL_US; ipc.fs_busy(&v.files); {
+		if p.task == 0 {
+			p.again_us = 0
+			if !service_start(v.program) {
+				v.files.channel.error = .Broken
+				intrinsics.atomic_store(&v.files.channel.turn, .Responded)
+				break
+			}
+		}
+		list[1] = p.task
 		index, error := sys.event_wait_any(list[:], end)
 		if error == .Timeout {
-			sys.task_stop(p.task)
-			c.turn = .Idle
-			return .Broken
+			sys.task_stop(p.task) // the next one responds Broken
+			end = ipc.now_us() + CALL_US
 		}
 		if index == 1 {
 			program_ended(v.program)
-			p.again_us = 0
-			if !service_start(v.program) {
-				return .Broken
-			}
-		}
-		if p.start != nil && p.start.request.turn == .Requested && p.start.request.op == .Ready { // one that started again
+		} else if p.start.request.turn == .Requested && p.start.request.op == .Ready { // one that started again
 			request_end(p, p.start.request.error)
 		}
 	}
 	sys.event_raise(s.wake) // whatever else that was for
-	c.turn = .Idle
-	return c.error
 }
 
 // The volume with the settings, which is the first that can be written, or -1.
@@ -330,54 +335,173 @@ file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 
 // The same without a check, and mapped here as well.
 file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, bytes: []u8) {
-	if volume < 0 {
+	if load := load_get(volume, .Open, path); load != nil {
+		region, bytes = load.region, load.bytes
+		if load.error == .Broken || load.error == .No_Memory || load.error == .Full {
+			g_start_error = load.error
+		}
+		load.region, load.bytes = 0, nil
+		load_end(load)
+	}
+	return
+}
+
+folder_make :: proc "contextless" (volume: int, path: string) {
+	if load := load_get(volume, .Make_Directory, path); load != nil {
+		load_end(load)
+	}
+}
+
+/*
+What a volume is asked for while everything else goes on, one thing at a time: a whole file, or to make a folder. Whoever
+needs it for a request asks for it again each time that there is news, and begins the request anew then. So nothing is kept
+of a request that waits, and it does not matter if its program ends. Services 2.12
+*/
+Load :: struct {
+	state:      enum {
+		None,
+		Asks,
+		Done, // until somebody takes it. It is forgotten if nobody does
+	},
+	op:         ipc.Fs_Op, // Open or Make_Directory
+	path_count: int,
+	path:       [ipc.PATH_BYTES_MOST]u8,
+	asked_us:   u64,
+	region:     sys.Handle, // for the file, once it is open
+	bytes:      []u8, // the same, mapped
+	done:       int,
+	error:      ipc.Fs_Error,
+	again:      bool, // it is the second try, as the service ended during the first
+}
+
+FILE_BYTES_MOST :: 32 * 1024 * 1024 // our choice
+
+g_can_wait: bool // what goes on now can be done again later, so it does not wait for a disk
+g_waits:    bool // it has to be
+
+// What was asked for, once it is there. Nil if it cannot be, or if g_waits says to come again.
+load_get :: proc "contextless" (volume: int, op: ipc.Fs_Op, path: string) -> ^Load {
+	if volume < 0 || len(path) > ipc.PATH_BYTES_MOST {
+		return nil
+	}
+	for {
+		v := &g_volumes[volume]
+		load := &v.load
+		if v.state != .Ready || v.files.channel == nil {
+			return nil
+		}
+		ours := load.op == op && string(load.path[:load.path_count]) == path
+		if load.state == .Done && ours {
+			return load
+		}
+		if load.state == .Done && !g_can_wait {
+			load_end(load)
+		}
+		if load.state == .None {
+			load.op, load.path_count = op, copy(load.path[:], path)
+			load_ask(v, op, path)
+			continue
+		}
+		if g_can_wait {
+			g_waits = true
+			return nil
+		}
+		volume_wait(volume)
+		load_follow(volume)
+	}
+}
+
+load_ask :: proc "contextless" (v: ^Volume, op: ipc.Fs_Op, path := "") {
+	v.load.state, v.load.asked_us = .Asks, ipc.now_us()
+	if error := ipc.fs_begin(&v.files, op, path); error != .None {
+		v.load.state, v.load.error = .Done, error
+	}
+}
+
+// Goes on once the service has responded.
+load_follow :: proc "contextless" (volume: int) {
+	v := &g_volumes[volume]
+	load, c := &v.load, v.files.channel
+	if load.state != .Asks {
 		return
 	}
-	FILE_BYTES_MOST :: 32 * 1024 * 1024 // our choice
-	for _ in 0 ..< 2 { // once more, if the service ended meanwhile
-		if error := volume_call(volume, .Open, path); error == .Broken {
-			g_start_error = .Broken
-			continue
-		} else if error != .None {
-			return
+	if ipc.fs_busy(&v.files) {
+		if ipc.now_us() - load.asked_us > CALL_US { // as in volume_wait
+			load.asked_us = ipc.now_us()
+			sys.task_stop(g_programs[v.program].task)
 		}
-		c := g_volumes[volume].files.channel
-		size := c.size
-		if c.is_directory || size == 0 || size > FILE_BYTES_MOST {
-			return 0, nil
-		}
-		pages := pages_of(size)
-		error: sys.Error
-		if region, error = sys.region_new(pages); error != .None {
-			start_error_know(error)
-			return 0, nil
-		}
-		at: rawptr
-		if at, error = sys.region_map(region, {.Read, .Write}); error != .None {
-			sys.handle_close(region)
-			return 0, nil
-		}
-		bytes = ([^]u8)(at)[:size]
-		done := u64(0)
-		for done < size {
-			c.offset, c.count = done, ipc.FILE_BYTES
-			if volume_call(volume, .Read) != .None {
-				g_start_error = .Broken
-				break
-			}
-			count := min(intrinsics.volatile_load(&c.count), ipc.FILE_BYTES) // once, as the service can still write there
-			if count == 0 {
-				break
-			}
-			done += u64(copy(bytes[done:], c.data.bytes[:count]))
-		}
-		if done == size {
-			return
-		}
-		sys.region_unmap(at, pages)
-		sys.handle_close(region)
+		return
 	}
-	return 0, nil
+	load.error = ipc.fs_end(&v.files)
+	if load.error == .None && load.op == .Open {
+		if load.region == 0 {
+			load.error = load_open(load, c.size, bool(c.is_directory))
+		} else {
+			count := copy(load.bytes[load.done:], c.data.bytes[:min(intrinsics.volatile_load(&c.count), ipc.FILE_BYTES)])
+			load.done += count
+			if count == 0 {
+				load.error = .Broken
+			}
+		}
+		if load.error == .None && load.done < len(load.bytes) {
+			c.offset, c.count = u64(load.done), ipc.FILE_BYTES
+			load_ask(v, .Read)
+			return
+		}
+	}
+	if load.error != .None && load.region != 0 {
+		load_free(load)
+	}
+	if (load.error == .Broken || load.error == .Not_Open) && !load.again {
+		load.again = true
+		load_ask(v, load.op, string(load.path[:load.path_count]))
+		return
+	}
+	load.state = .Done
+}
+
+// Makes room for the file.
+load_open :: proc "contextless" (load: ^Load, size: u64, is_directory: bool) -> ipc.Fs_Error {
+	if is_directory || size == 0 || size > FILE_BYTES_MOST {
+		return .Not_Found
+	}
+	region, error := sys.region_new(pages_of(size))
+	if error != .None {
+		return .No_Memory if error == .No_Memory else .Full
+	}
+	at, no_room := sys.region_map(region, {.Read, .Write})
+	if no_room != .None {
+		sys.handle_close(region)
+		return .No_Memory
+	}
+	load.region, load.bytes, load.done = region, ([^]u8)(at)[:size], 0
+	return .None
+}
+
+load_free :: proc "contextless" (load: ^Load) {
+	if load.region != 0 {
+		sys.region_unmap(raw_data(load.bytes), pages_of(u64(len(load.bytes))))
+		sys.handle_close(load.region)
+	}
+	load.region, load.bytes, load.done = 0, nil, 0
+}
+
+// Somebody else may wait for the volume.
+load_end :: proc "contextless" (load: ^Load) {
+	load_free(load)
+	if load.state != .None {
+		sys.event_raise(s.wake)
+	}
+	load.state, load.error, load.again = .None, .None, false
+}
+
+// What everybody who waited had a chance to take, and nobody did.
+loads_forget :: proc "contextless" () {
+	for &v in g_volumes {
+		if v.load.state == .Done {
+			load_end(&v.load)
+		}
+	}
 }
 
 // Gives the wireless card its firmware, if there is one that waits for it. That is checked like a program. Drivers 16.2
@@ -429,6 +553,9 @@ font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
 	font := &g_fonts[name]
 	if !font.tried {
 		region, bytes := file_load(g_boot, paths[name])
+		if g_waits {
+			return {}
+		}
 		font^ = {region, u32(bytes), true}
 	}
 	return font^
@@ -442,15 +569,46 @@ g_images: [48]struct {
 	count:  int,
 	region: sys.Handle,
 }
-g_loaded: sys.Handle // the last one from elsewhere
+g_loaded: [ipc.STAGES_MOST]struct { // those from elsewhere, for the one request that has such
+	region: sys.Handle,
+	volume: int,
+	count:  int,
+	path:   [ipc.PATH_BYTES_MOST]u8,
+}
+g_loaded_for: int // the program whose request that is, or -1
 
-// From anywhere, loaded anew each time. 0 if there is none.
-image_at :: proc "contextless" (volume: int, path: string) -> sys.Handle {
-	if g_loaded != 0 {
-		sys.handle_close(g_loaded)
+// From anywhere, loaded anew for each request. 0 if there is none.
+image_at :: proc "contextless" (number: int, volume: int, path: string) -> sys.Handle {
+	if g_loaded_for >= 0 && g_loaded_for != number {
+		g_waits = true
+		return 0
 	}
-	g_loaded, _ = file_load(volume, path)
-	return g_loaded
+	g_loaded_for = number
+	for &image in g_loaded {
+		if image.region == 0 {
+			image.region, _ = file_load(volume, path)
+			image.volume, image.count = volume, copy(image.path[:], path)
+			return image.region
+		}
+		if image.volume == volume && string(image.path[:image.count]) == path {
+			return image.region
+		}
+	}
+	return 0 // the program changes its request while it waits
+}
+
+// Once the request of a program is done, or the program is.
+images_forget :: proc "contextless" (number: int) {
+	if g_loaded_for == number {
+		for &image in g_loaded {
+			if image.region != 0 {
+				sys.handle_close(image.region)
+				image.region = 0
+			}
+		}
+		g_loaded_for = -1
+		sys.event_raise(s.wake) // another may wait for that
+	}
 }
 
 // By a name in /PROGRAMS/, of letters, digits, - and _, so that it cannot lead anywhere else.
@@ -470,24 +628,19 @@ image_named :: proc "contextless" (name: string) -> sys.Handle {
 			return image.region
 		}
 	}
-	free := -1
-	for image, i in g_images {
-		if image.region == 0 {
-			free = i
-			break
-		}
-	}
 	path: [64]u8
 	count := copy(path[:], "PROGRAMS/")
 	count += copy(path[count:], name)
 	count += copy(path[count:], ".EXE")
-	if free < 0 {
-		return image_at(g_boot, string(path[:count]))
-	}
 	region, _ := file_load(g_boot, string(path[:count]))
 	if region != 0 {
-		g_images[free].count = copy(g_images[free].name[:], name)
-		g_images[free].region = region
+		@(static) next: int // where the oldest is, once all are taken
+		image := &g_images[next]
+		if image.region != 0 {
+			sys.handle_close(image.region)
+		}
+		image.count, image.region = copy(image.name[:], name), region
+		next = (next + 1) % len(g_images)
 	}
 	return region
 }
