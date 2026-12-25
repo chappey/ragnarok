@@ -1,5 +1,6 @@
 package read
 
+import "lib:charset"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
@@ -55,6 +56,8 @@ Document :: struct {
 	version:       u32,
 	is_cut:        bool, // the disk failed before the end
 	is_workbook:   bool,
+	is_text:       bool, // a file of letters and no more
+	encoding:      charset.Encoding, // of that
 	extras:        bit_set[office.Extra], // what a workbook has that is not shown
 	pieces:        [PIECES_MOST]struct { // of memory
 		at:    [^]u8,
@@ -70,6 +73,7 @@ g_taken: int // bytes of all pieces, and of the tiles
 g_wrong: ui.Phrase // why the last one could not be loaded
 g_epub: Epub
 g_markdown: Markdown
+g_encoding: charset.Encoding // that the user wants a text read as which does not say itself; .Unknown: UTF-8
 
 document :: proc "contextless" () -> ^Document {
 	return &g_documents[g_shown]
@@ -225,12 +229,28 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 	}
 	d.is_cut = error != .None
 	d.mark = bytes_mark(memory[:count])
-	text := string(memory[:min(count, TEXT_BYTES)])
-	switch {
-	case xml.begins(text, "\xFE\xFF"), xml.begins(text, "\xFF\xFE"): return wrong_set("This text is in UTF-16, which is not known here")
-	case ipc.has(text, 0):                                   return wrong_set("This is no text")
+	bytes := memory[:min(count, TEXT_BYTES)]
+	encoding, mark := charset.marked(bytes)
+	if mark == 0 { // or else it says itself what it is. https://encoding.spec.whatwg.org/#decode
+		encoding = g_encoding
 	}
-	text = xml.newlines_unify(memory[:len(text)])
+	bytes = bytes[mark:]
+	d.is_text, d.encoding = true, encoding
+	text: string
+	if encoding != .Unknown && encoding != .Utf8 {
+		room := clamp(len(bytes) * 3, 1, TEXT_BYTES) // the most that a character of one byte becomes
+		into := piece_take(d, room)
+		if into == nil {
+			return wrong_set("There is not enough memory for it")
+		}
+		length, cut := charset.decode(into[:room], bytes, encoding)
+		text, d.flow.is_cut = string(into[:length]), cut
+	} else {
+		text = xml.newlines_unify(bytes)
+	}
+	if ipc.has(text, 0) {
+		return wrong_set("This is no text, unless it is in another encoding: E says which")
+	}
 	if is_markdown {
 		cites_begin(files, path, name, text)
 		markdown_read(&g_markdown, &d.flow, text)
@@ -238,6 +258,9 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 		plain_read(&d.flow, text)
 	}
 	d.flow.is_cut ||= count > TEXT_BYTES
+	if raw_data(text) != raw_data(bytes) { // it was in another encoding
+		piece_drop(d)
+	}
 	piece_drop(d) // the file itself
 	return true
 }

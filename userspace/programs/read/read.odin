@@ -26,6 +26,7 @@ Try: run --file /a.pdf read
 package read
 
 import "lib:app"
+import "lib:charset"
 import "lib:ipc"
 import "lib:keys"
 import "lib:paper"
@@ -46,6 +47,7 @@ Focus :: enum u8 {
 	Outline,
 	Search, // it is being typed
 	Number,
+	Encoding,
 }
 
 g_ui: ui.Context
@@ -273,8 +275,8 @@ name_of :: proc "contextless" (path: string) -> string {
 	return path
 }
 
-// Shows another file, from its start.
-file_open :: proc "contextless" (path: string) {
+// Shows another file, from its start, or `again` the one that could not be shown.
+file_open :: proc "contextless" (path: string, again := false) {
 	g_path_count = copy(g_path[:], path)
 	if path != "" {
 		g_name = name_of(string(g_path[:g_path_count]))
@@ -291,6 +293,9 @@ file_open :: proc "contextless" (path: string) {
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
 	d := document()
+	if !again {
+		g_encoding = state_encoding()
+	}
 	if !document_load(d, files, string(g_path[:g_path_count]), g_name) {
 		text := g_wrong
 		document_drop(d)
@@ -330,10 +335,10 @@ reload_look :: proc "contextless" (now: u64) -> (shows: bool) {
 	return reload(false)
 }
 
-reload :: proc "contextless" (wished: bool) -> bool {
+reload :: proc "contextless" (wished: bool, other_encoding := false) -> bool {
 	old := document()
 	if old.form == .None {
-		file_open(string(g_path[:g_path_count]))
+		file_open(string(g_path[:g_path_count]), again = true)
 		return true
 	}
 	new := &g_documents[1 - g_shown]
@@ -353,7 +358,7 @@ reload :: proc "contextless" (wished: bool) -> bool {
 	}
 	was := g_failed
 	g_failed = false
-	if new.mark == old.mark {
+	if new.mark == old.mark && !other_encoding {
 		document_drop(new)
 		if wished {
 			note_set("nothing new")
@@ -390,7 +395,7 @@ reload :: proc "contextless" (wished: bool) -> bool {
 	}
 	place_keep(new_place)
 	g_flash_us = ipc.now_us()
-	note_set("reloaded")
+	note_set(charset.names[new.encoding if new.encoding != .Unknown else .Utf8] if other_encoding else "reloaded")
 	return true
 }
 
@@ -494,7 +499,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 		}
 		return true
 	case .Paste:
-		if g_focus == .Search || g_focus == .Number {
+		if g_focus == .Search || g_focus == .Number || g_focus == .Encoding {
 			ui.field_paste(&g_field, ipc.clip_pasted())
 			prompt_changed()
 		}
@@ -612,8 +617,13 @@ key_take :: proc "contextless" (key: keys.Key) {
 		paper_say()
 		return
 	}
+	if g_focus == .Encoding {
+		prompt_key(key)
+		return
+	}
 	if document().form == .None {
 		switch key {
+		case 'E':                     encoding_ask()
 		case 'q', keys.ESCAPE:        quit()
 		case 'o':                     picker_show()
 		case 'O', keys.CONTROL | 'o': file_ask()
@@ -633,7 +643,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	switch g_focus {
-	case .Search, .Number:
+	case .Search, .Number, .Encoding:
 		prompt_key(key)
 		return
 	case .Outline:
@@ -671,6 +681,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case '\'':                                       g_awaits = .Go
 	case 'i':                                        g_dark = !g_dark
 	case 'r':                                        reload(true)
+	case 'E':                                        encoding_ask()
 	case 'o':                                        picker_show()
 	case 'O', keys.CONTROL | 'o':                    file_ask()
 	case 'F':                                        app.place_show(given(), string(g_path[:g_path_count]))
@@ -729,7 +740,9 @@ quit :: proc "contextless" () {
 prompt_key :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case '\n':
-		if g_focus == .Number {
+		if g_focus == .Encoding {
+			encoding_choose(ui.field_text(&g_field))
+		} else if g_focus == .Number {
 			if number, ok := number_read(ui.field_text(&g_field)); ok && number > 0 {
 				jump(place_of_page(number - 1))
 			} else {
@@ -749,6 +762,33 @@ prompt_key :: proc "contextless" (key: keys.Key) {
 		if ui.field_key(&g_field, key) {
 			prompt_changed()
 		}
+	}
+}
+
+@(private = "file")
+encoding_ask :: proc "contextless" () {
+	d := document()
+	switch {
+	case g_name == "":
+	case d.form != .None && !d.is_text: g_message = "This file says itself how its letters are written"
+	case:                              g_focus, g_field.count = .Encoding, 0
+	}
+}
+
+// Reads the text as another encoding, or as what it says itself. It is kept with the place.
+@(private = "file")
+encoding_choose :: proc "contextless" (label: string) {
+	encoding := charset.find(label, .Unknown)
+	if encoding == .Unknown && label != "" {
+		g_message = "Such as utf-8, utf-16, windows-1252, or koi8-r"
+		return
+	}
+	was := g_encoding
+	g_encoding = encoding
+	reload(true, other_encoding = true)
+	if g_failed && document().form != .None {
+		g_encoding, g_failed, g_reload_us = was, false, 0
+		g_message = "It cannot be read as that"
 	}
 }
 

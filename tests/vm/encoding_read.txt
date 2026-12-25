@@ -1,0 +1,77 @@
+# read knows UTF-16 by its mark, and takes any other encoding from the user, which it remembers.
+run echo "Привет, мир" > 1:/letter.txt
+open edit 1:/letter.txt
+wait still
+type :encode utf-16
+key enter
+type :w
+key enter
+shows Saved
+open read 1:/letter.txt
+wait still
+shows Привет, мир
+shows UTF-16LE
+key super+c
+wait ended read
+type :encode koi8-r
+key enter
+type :w
+key enter
+shows KOI8-R
+wait still
+key control+q
+wait ended edit
+open read 1:/letter.txt
+wait still
+type E
+type nonsense
+key enter
+shows Such as utf-8
+type Ekoi8-r
+key enter
+shows Привет, мир
+shows KOI8-R
+wait still
+key super+c
+wait ended read
+run cat 1:/read_state.ini
+says encoding = KOI8-R
+open read 1:/letter.txt
+wait still
+shows Привет, мир
+# Without a name it is what the file says, which is nothing here. One with zeros is no text, but can still be one.
+type Eutf-16
+key enter
+wait still
+type E
+key enter
+wait still
+type Ekoi8-r
+key enter
+shows Привет, мир
+key super+c
+wait ended read
+# One with zeros in it is no text, unless somebody knows better.
+run echo "hello" > 1:/zeros.txt
+open edit 1:/zeros.txt
+wait still
+type :encode utf-16
+key enter
+type :w
+key enter
+shows Saved
+key control+q
+wait ended edit
+run echo "abc" > 1:/front.txt
+run cat 1:/front.txt 1:/zeros.txt > 1:/both.txt
+open read 1:/both.txt
+shows This is no text
+type Ekoi8-r
+key enter
+shows This is no text
+type Eutf-16
+key enter
+shows hello
+shows UTF-16LE
+key super+c
+wait ended read

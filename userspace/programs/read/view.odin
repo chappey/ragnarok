@@ -1,6 +1,7 @@
 package read
 
 import "lib:app"
+import "lib:charset"
 import "lib:draw"
 import "lib:ipc"
 import "lib:paper"
@@ -14,6 +15,9 @@ BESIDE_COLUMNS  :: OUTLINE_COLUMNS + 48 // from here on the contents stand besid
 
 NAME_LEAST  :: 8 // the bar has no name if there is less room for it
 TYPED_LEAST :: 16 // and no page while something is typed
+
+@(private = "file")
+ENCODING :: "Encoding "
 
 FLASH_US   :: u64(700_000) // our choice, of the bar after a reload
 FLASH_PART :: 90 // our choice, of 255: how much of its color there is at first
@@ -141,6 +145,9 @@ wrong_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.label(c, ui.line_take(c, &area), text[:end], theme.WARN, .Center)
 		text = text[min(end + 1, len(text)):]
 	}
+	if g_focus == .Encoding {
+		ui.text_input(c, ui.line_take(c, &area), ENCODING, &g_field)
+	}
 }
 
 // How far down it is, on the right edge. It is only for looking.
@@ -213,6 +220,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	} else {
 		ui.phrase_number(&text, u64(zoom_now()))
 		ui.phrase_add(&text, "%")
+		if e := document().encoding; e != .Unknown && e != .Utf8 {
+			ui.phrase_add(&text, "  ", charset.names[e])
+		}
 	}
 	if !g_overview && document().form == .Pages && g_fit != .None {
 		ui.phrase_add(&text, "  Fit-W" if g_fit == .Width else "  Fit-P")
@@ -224,14 +234,14 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.label(c, draw.split_right(&r, min(ui.columns(c, tally.count + 2), r.w / 2)), ui.phrase_text(&tally), theme.ACCENT, .Right)
 	}
 	#partial switch g_focus {
-	case .Search, .Number:
+	case .Search, .Number, .Encoding:
 		if r.w >= ui.columns(c, len(place) + TYPED_LEAST) {
 			ui.label(c, draw.split_right(&r, ui.columns(c, len(place))), place, theme.MUTED_HI)
 		}
 		if g_seeking.is_on || g_message != "" {
 			seeking_say(c, &r)
 		}
-		ui.text_input(c, r, "/" if g_focus == .Search else ":", &g_field)
+		ui.text_input(c, r, "/" if g_focus == .Search else ENCODING if g_focus == .Encoding else ":", &g_field)
 		return
 	}
 	switch {

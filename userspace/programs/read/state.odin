@@ -1,6 +1,7 @@
 package read
 
 import "lib:app"
+import "lib:charset"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
@@ -26,6 +27,7 @@ State :: struct {
 	dual:    bool,
 	cover:   bool,
 	marks:   [MARKS_MOST]Mark,
+	encoding: charset.Encoding, // that was chosen, or .Unknown
 }
 
 g_has_state: bool // the file is the last one of app.g_folders
@@ -147,6 +149,9 @@ state_put :: proc "contextless" (w: ^ini.Writer, path: string, s: ^State) -> ini
 	fits := [Fit]string{.Width = "width", .Page = "page", .None = "free"}
 	view := fmt.bprintf(text[:], "%s %i %s %s", fits[s.fit], s.percent, "two" if s.dual else "one", "cover" if s.cover else "even")
 	ini.put(w, "document", "view", view) or_return
+	if s.encoding != .Unknown {
+		ini.put(w, "document", "encoding", charset.names[s.encoding]) or_return
+	}
 	count := 0
 	for m, i in s.marks {
 		if m.is_set {
@@ -164,6 +169,29 @@ state_put :: proc "contextless" (w: ^ini.Writer, path: string, s: ^State) -> ini
 
 // -- Reading it --
 
+// The encoding that was chosen for the document, which has to be known before it is read.
+state_encoding :: proc "contextless" () -> charset.Encoding {
+	buffer: [ipc.PATH_BYTES_MOST * 2]u8
+	path := document_path(buffer[:]) if g_has_state else ""
+	if path == "" {
+		return .Unknown
+	}
+	text, _ := keep.load(&state_file().files)
+	r := ini.reader(text)
+	is_ours := false
+	for section, key, value in ini.next(&r) {
+		if section == "document" && key == "path" {
+			if is_ours {
+				break
+			}
+			is_ours = fmt.equal_fold(value, path)
+		} else if is_ours && section == "document" && key == "encoding" {
+			return charset.find(value, .Unknown)
+		}
+	}
+	return .Unknown
+}
+
 // Goes on where the document was left, and begins to look for changes. What makes no sense in the file is passed over.
 state_begin :: proc "contextless" (d: ^Document) {
 	g_state = {}
@@ -178,7 +206,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 	g_state.is_on, g_state.is_new = true, true
 	text, _ := keep.load(&state_file().files)
 	r := ini.reader(text)
-	number, is_ours := 0, false
+	number, is_ours, kept := 0, false, charset.Encoding.Unknown
 	for section, key, value in ini.next(&r) {
 		if section != "document" {
 			continue
@@ -201,6 +229,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 				place, _ = place_fit(d, place)
 				place_keep(place)
 			}
+		case "encoding": kept = charset.find(value, .Unknown)
 		case "view":
 			for word in word_take(&value) {
 				switch word {
@@ -227,8 +256,8 @@ state_begin :: proc "contextless" (d: ^Document) {
 			}
 		}
 	}
-	if is_ours && number > 1 {
-		g_state.is_new, g_state.write_us = false, ipc.now_us() + PAUSE_US // so that it becomes the first one
+	if is_ours && number > 1 || g_encoding != kept {
+		g_state.is_new, g_state.write_us = false, ipc.now_us() + PAUSE_US // so that it becomes the first one, or has what was chosen
 	}
 }
 
@@ -236,7 +265,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 
 @(private = "file")
 state_now :: proc "contextless" () -> State {
-	return {place_aim(), g_fit, g_percent, g_dual, g_cover, g_marks}
+	return {place_aim(), g_fit, g_percent, g_dual, g_cover, g_marks, g_encoding}
 }
 
 // Writes a while after the last change. Returns true if the bar has something to say about that.
@@ -305,9 +334,9 @@ state_save :: proc "contextless" (s: ^State) -> ipc.Fs_Error {
 // Copies the lines of all other documents, as many as have room.
 @(private = "file")
 others_put :: proc "contextless" (w: ^ini.Writer, text, path: string) {
-	KEYS :: [4]string{"path", "place", "view", "marks"}
-	values: [4]string // of one document
-	put :: proc "contextless" (w: ^ini.Writer, values: ^[4]string) -> bool {
+	KEYS :: [5]string{"path", "place", "view", "encoding", "marks"}
+	values: [5]string // of one document
+	put :: proc "contextless" (w: ^ini.Writer, values: ^[5]string) -> bool {
 		before := w^
 		for key, i in KEYS {
 			if values[i] != "" && ini.put(w, "document", key, values[i]) != .None {
