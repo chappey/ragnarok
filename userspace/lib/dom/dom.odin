@@ -64,6 +64,7 @@ What :: enum u32 {
 	Signal,
 	Walker,
 	Error,
+	Storage,
 	Plain, // an object with nothing in it
 }
 
@@ -107,6 +108,12 @@ Hooks :: struct {
 	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
 	// The picture of an <img>, also in the middle of a script. If it `asks`, somebody wants it who will not see it.
 	picture:   proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> Picture,
+	// What this site keeps, for good or, if not `lasts`, for as long as its tab is open. nil if it may not. The same one each
+	// time while the page is there.
+	store:     proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^Store,
+	// `document.cookie`: those that a script may know, and one that it sets
+	cookies:   proc "contextless" (user_ptr: rawptr, into: []u8) -> string,
+	cookie_set: proc "contextless" (user_ptr: rawptr, text: string),
 	// An address that a script wants to go to
 	go:        proc "contextless" (user_ptr: rawptr, address: string),
 	// Something that nobody caught, for the console
@@ -632,6 +639,8 @@ Error :: enum u8 {
 	Namespace,
 	Abort,
 	No_Modification_Allowed,
+	Security,
+	Quota_Exceeded,
 }
 
 @(private, rodata)
@@ -647,6 +656,8 @@ ERROR_NAMES := [Error]string {
 	.Namespace = "NamespaceError",
 	.Abort = "AbortError",
 	.No_Modification_Allowed = "NoModificationAllowedError",
+	.Security = "SecurityError",
+	.Quota_Exceeded = "QuotaExceededError",
 }
 
 @(private)

@@ -42,6 +42,7 @@ Tab :: struct {
 	title:       [TITLE_BYTES]u8,
 	title_count: int,
 	icon:        u64, // the name of it, see icons.odin
+	serial:      u32, // no two have the same, for what sites keep in it
 	pending:     Key, // what is on its way
 	pending_to:  int, // the entry that it is for, or -1 for a new one
 	address:     Address, // of that
@@ -62,6 +63,8 @@ g_closed: struct { // where they were: they go around, and the oldest one makes 
 }
 @(private = "file")
 g_entry_serial: u32
+@(private = "file")
+g_tab_serial: u32 // the first tab has 0
 
 tabs_open :: proc "contextless" () {
 	g_tabs = ([^]Tab)(ipc.memory_new(TABS_MOST * size_of(Tab)))
@@ -123,6 +126,8 @@ tab_new :: proc "contextless" (front := true, after := -1) -> (number: int, ok: 
 	}
 	intrinsics.mem_copy(&g_tabs[number + 1], &g_tabs[number], (g_tab_count - number) * size_of(Tab))
 	intrinsics.mem_zero(&g_tabs[number], size_of(Tab))
+	g_tab_serial += 1
+	g_tabs[number].serial = g_tab_serial
 	g_tab_count += 1
 	if front {
 		g_tab = number
@@ -157,6 +162,7 @@ tab_drop :: proc "contextless" (number: int, is_kept := true) {
 	if k := g_tabs[number].pending; resource_of(k) != nil {
 		resource_stop(k.index)
 	}
+	sessions_forget(g_tabs[number].serial)
 	g_tab_count -= 1
 	intrinsics.mem_copy(&g_tabs[number], &g_tabs[number + 1], (g_tab_count - number) * size_of(Tab))
 	if number < g_tab || g_tab == g_tab_count {
@@ -181,7 +187,9 @@ tab_duplicate :: proc "contextless" (number: int) {
 		return
 	}
 	from, t := &g_tabs[at - 1], &g_tabs[at]
+	serial := t.serial
 	intrinsics.mem_copy(t, from, size_of(Tab))
+	t.serial = serial
 	t.pending = {}
 	for &e in t.entries[:t.count] { // what is typed into a form there is its own
 		g_entry_serial += 1

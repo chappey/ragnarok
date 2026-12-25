@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
+	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance, Storage,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
 }
@@ -64,6 +64,7 @@ KINDS := [Interface]Kind {
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
+	.Storage = {"Storage", .None},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
 	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
@@ -290,6 +291,7 @@ classes_fill :: proc "contextless" () {
 	of(.Location, LOCATION_METHODS[:], LOCATION_ROWS[:])
 	of(.Navigator, {}, NAVIGATOR_ROWS[:])
 	of(.Performance, PERFORMANCE_METHODS[:], {})
+	of(.Storage, STORAGE_METHODS[:], STORAGE_ROWS[:])
 	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
 	for which in Interface.Custom_Event ..= Interface.Submit_Event {
 		methods := EVENT_MORE_METHODS[:]
@@ -412,7 +414,7 @@ DOCUMENT_ROWS := [?]js.Accessor_Row {
 	{"characterSet", document_get, nil, i32(Document_Get.Charset)}, {"charset", document_get, nil, i32(Document_Get.Charset)},
 	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
 	{"compatMode", document_get, nil, i32(Document_Get.Compat)}, {"contentType", document_get, nil, i32(Document_Get.Type)},
-	{"cookie", document_get, nothing, i32(Document_Get.Cookie)}, {"currentScript", document_get, nil, i32(Document_Get.Script)},
+	{"cookie", cookie_get, cookie_set, 0}, {"currentScript", document_get, nil, i32(Document_Get.Script)},
 	{"defaultView", document_get, nil, i32(Document_Get.Window)}, {"doctype", document_get, nil, i32(Document_Get.Doctype)},
 	{"documentElement", document_get, nil, i32(Document_Get.Element)}, {"documentURI", document_get, nil, i32(Document_Get.Url)},
 	{"domain", document_get, nil, i32(Document_Get.Domain)}, {"embeds", node_get_list, nil, i32(List.Embeds)},
@@ -576,9 +578,18 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
 	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Empty)},
 	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
+	{"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
 }
 @(private)
 PERFORMANCE_METHODS := [?]js.Method{{"now", performance_now, 0}}
+
+@(private)
+STORAGE_METHODS := [?]js.Method {
+	{"clear", storage_clear, 0}, {"getItem", storage_get_item, 1}, {"key", storage_get_key, 1}, {"removeItem", storage_remove_item, 1},
+	{"setItem", storage_set_item, 2},
+}
+@(private)
+STORAGE_ROWS := [?]js.Accessor_Row{{"length", storage_length, nil, 0}}
 
 @(private)
 LOCATION_METHODS := [?]js.Method{{"assign", location_go, 1}, {"reload", location_reload, 0}, {"replace", location_go, 1}, {"toString", location_text, 0}}
@@ -592,7 +603,7 @@ LOCATION_ROWS := [?]js.Accessor_Row {
 NAVIGATOR_ROWS := [?]js.Accessor_Row {
 	{"userAgent", navigator_get, nil, 0}, {"language", navigator_get, nil, 1}, {"languages", navigator_get, nil, 2}, {"appName", navigator_get, nil, 3},
 	{"appCodeName", navigator_get, nil, 4}, {"product", navigator_get, nil, 5}, {"appVersion", navigator_get, nil, 6}, {"onLine", navigator_get, nil, 7},
-	{"cookieEnabled", navigator_get, nil, 8}, {"webdriver", navigator_get, nil, 8}, {"hardwareConcurrency", navigator_get, nil, 9},
+	{"cookieEnabled", navigator_get, nil, 12}, {"webdriver", navigator_get, nil, 8}, {"hardwareConcurrency", navigator_get, nil, 9},
 	{"maxTouchPoints", navigator_get, nil, 10}, {"platform", navigator_get, nil, 11}, {"vendor", navigator_get, nil, 11},
 }
 

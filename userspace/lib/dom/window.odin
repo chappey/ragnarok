@@ -304,6 +304,7 @@ navigator_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	case 6: return text_value(vm, "5.0")
 	case 7: return js.TRUE, true
 	case 8: return js.FALSE, true
+	case 12: return js.bool_value(of(vm).hooks.cookies != nil), true
 	case 9: return js.int_value(1), true
 	case 10: return js.int_value(0), true
 	}
@@ -792,7 +793,7 @@ load_end :: proc "contextless" (d: ^Dom) {
 
 @(private)
 Document_Get :: enum i32 {
-	Element, Head, Body, Title, Url, Compat, Charset, Type, Ready, Script, Window, Cookie, Referrer, Domain, Hidden, Visibility, Doctype, Active,
+	Element, Head, Body, Title, Url, Compat, Charset, Type, Ready, Script, Window, Referrer, Domain, Hidden, Visibility, Doctype, Active,
 	Implementation, Null, Location,
 }
 
@@ -857,7 +858,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 			return js.NULL, true
 		}
 		return single(d, .Location, .Location)
-	case .Cookie, .Referrer: return vm.names[.Empty], true
+	case .Referrer: return vm.names[.Empty], true
 	case .Domain:
 		return address_part(vm, d.address, 3)
 	case .Hidden:     return js.bool_value(!is_main), true

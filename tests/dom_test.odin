@@ -28,6 +28,13 @@ clock: f64
 asked: [dynamic; 16]html.Ref // scripts with an address, in the order in which they were asked for
 
 @(private="file")
+stores: [2]dom.Store
+@(private="file")
+store_bytes: [2][256]u8
+@(private="file")
+cookie_text: [64]u8
+
+@(private="file")
 policy: string // of the page, for lib:csp
 
 @(private="file")
@@ -63,6 +70,16 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			}
 			return {state = .There, width = 3, height = 4}
 		},
+		store    = proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^dom.Store {
+			return &stores[int(lasts)] if policy != "no store" else nil
+		},
+		cookies  = proc "contextless" (user_ptr: rawptr, into: []u8) -> string {
+			return string(into[:copy(into, string(cstring(&cookie_text[0])))])
+		},
+		cookie_set = proc "contextless" (user_ptr: rawptr, text: string) {
+			cookie_text = {}
+			copy(cookie_text[:len(cookie_text) - 1], text)
+		},
 		allows   = proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			nonce, _ := html.attr(&the_page.d, html.find(&the_page.d, node), "nonce")
 			return csp.allows(policy, {kind = kind, page = the_dom.address, text = text, nonce = nonce})
@@ -79,6 +96,10 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
 	assert(is_open)
 	the_dom.vm.console = log
+	for &s, i in stores {
+		s = {bytes = store_bytes[i][:]}
+	}
+	cookie_text = {}
 }
 
 // Reads the page to its end. A script with an address is found to say its address.
@@ -947,4 +968,63 @@ dom_mutes_strangers :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.to_string(said) == c[1], "%s says %q", c[0], strings.to_string(said))
 	}
 	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_storage :: proc(t: ^testing.T) { // https://html.spec.whatwg.org/multipage/webstorage.html
+	cases := [?]Case {
+		{"localStorage.setItem('a', 1); console.log(localStorage.getItem('a'), typeof localStorage.a, localStorage.length)", "1 string 1;"},
+		{"console.log(sessionStorage.getItem('a'), sessionStorage.length, localStorage === localStorage, localStorage === sessionStorage)", "null 0 true false;"},
+		{"localStorage.b = {}; localStorage[7] = 'x'; console.log(Object.keys(localStorage).join(), localStorage.key(1), localStorage.key(3))", "7,a,b b null;"},
+		{"console.log('b' in localStorage, 'c' in localStorage, localStorage.c, localStorage.b, JSON.stringify(localStorage))", "true false undefined [object Object] {\"7\":\"x\",\"a\":\"1\",\"b\":\"[object Object]\"};"},
+		{"localStorage.a = 'longer than it was'; localStorage.setItem('b', ''); console.log(localStorage.a, localStorage.b === '', localStorage[7])", "longer than it was true x;"},
+		{"localStorage.setItem('getItem', 'k'); console.log(typeof localStorage.getItem, localStorage.getItem('getItem')); localStorage.removeItem('getItem')", "function k;"},
+		{"delete localStorage.b; localStorage.removeItem('none'); console.log(localStorage.length, localStorage.getItem('b'))", "2 null;"},
+		{"localStorage.setItem('ключ', 'é€😀'); console.log(localStorage.getItem('ключ'), localStorage['ключ'].length)", "é€😀 4;"},
+		{"try {localStorage.setItem('a', 'x'.repeat(300))} catch (e) {console.log(e.name, e instanceof DOMException, localStorage.a)}", "QuotaExceededError true longer than it was;"},
+		{"localStorage.clear(); console.log(localStorage.length, localStorage.key(0), localStorage instanceof Storage, String(localStorage))", "0 null true [object Storage];"},
+		{"try {localStorage.setItem('a')} catch (e) {console.log(e.name)}; try {new Storage()} catch (e) {console.log(e.name)}", "TypeError;TypeError;"},
+	}
+	open("<p>")
+	read()
+	for c in cases {
+		testing.expect_value(t, run(c.source), c.says)
+	}
+	policy = "no store"
+	defer policy = ""
+	testing.expect_value(t, run("try {localStorage} catch (e) {console.log(e.name)}"), "SecurityError;")
+}
+
+// What a file has can be anything.
+@(test)
+dom_store_from_a_file :: proc(t: ^testing.T) {
+	bytes: [64]u8
+	s := dom.Store{bytes = bytes[:]}
+	testing.expect(t, dom.store_put(&s, "key", "value"))
+	testing.expect(t, dom.store_put(&s, "", ""))
+	testing.expect(t, dom.store_is_whole(&s))
+	whole := s.used
+	for used in 1 ..< whole {
+		s.used = used
+		testing.expect_value(t, dom.store_is_whole(&s), used == 16)
+	}
+	s.used = whole
+	for at in 0 ..< 8 {
+		was := bytes[at]
+		bytes[at] = 0xFF
+		testing.expect(t, !dom.store_is_whole(&s))
+		_, _, found := dom.store_find(&s, "")
+		testing.expect(t, !found)
+		bytes[at] = was
+	}
+	testing.expect(t, dom.store_remove(&s, "key"))
+	testing.expect_value(t, s.used, 8)
+}
+
+@(test)
+dom_cookie :: proc(t: ^testing.T) {
+	open("<p>")
+	read()
+	testing.expect_value(t, run("console.log(document.cookie === '', navigator.cookieEnabled); document.cookie = 'a=b; Path=/'; console.log(document.cookie)"), "true true;a=b; Path=/;")
+	testing.expect_value(t, run("console.log(document.implementation.createHTMLDocument('').cookie === '')"), "true;")
 }

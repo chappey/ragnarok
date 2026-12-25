@@ -158,6 +158,9 @@ scripts_start :: proc "contextless" () {
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			return policy_allows({kind = kind, text = text}, node)
 		},
+		store = store_of_page,
+		cookies = cookies_of_page,
+		cookie_set = cookie_of_page,
 		complain = proc "contextless" (_: rawptr, text: string) {
 			wrong_add(text)
 		},
@@ -203,6 +206,7 @@ scripts_close :: proc "contextless" () {
 		g_script_memory = {len(s.heap), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
+	kept_close()
 	if s.heap != nil {
 		ipc.memory_free(raw_data(s.heap), len(s.heap))
 	}

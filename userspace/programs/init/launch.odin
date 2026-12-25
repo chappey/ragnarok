@@ -300,10 +300,19 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 		return 0, g_start_error
 	}
 	if own := volume_own(); app.keeps != "" && own >= 0 {
-		folder_make(own, app.keeps)
+		// A volume is asked for one thing at a time, and all of this is done anew until both are there.
+		@(static) has_sites: bool
+		if app.browses && !has_sites {
+			folder_make(own, "sites")
+			has_sites = !g_waits
+		}
+		if !g_waits {
+			folder_make(own, app.keeps)
+		}
 		if g_waits {
 			return 0, .Busy
 		}
+		has_sites = false // the user may delete it, so the next one looks again
 	}
 	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen)
 	if number < 0 {
@@ -417,8 +426,8 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 	return (g_net < 0 || net_link(number, only_status = true) != nil) && (g_audio < 0 || audio_link(number, loud = true))
 }
 
-// The network, three files of its own, which are the bookmarks, the cookies and the history that nobody else who is
-// started by name gets to see, and the settings, to keep its own there. It can read one page from the disk as well. Security 3.22
+// The network, three files and a folder of its own, which are the bookmarks, the cookies, the history and what sites keep,
+// that nobody else who is started by name gets to see, and the settings, to keep its own there. It can read one page from the disk as well. Security 3.22
 browser_connect :: proc "contextless" (number: int) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -426,6 +435,9 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 				if files_link(number, i, name, single = true, writable = true) == nil {
 					return false
 				}
+			}
+			if files_link(number, i, "sites", single = false, writable = true) == nil {
+				return false
 			}
 			if files_link(number, i, ipc.WELCOME_FILE, single = true, writable = false) == nil {
 				return false

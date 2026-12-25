@@ -105,6 +105,7 @@ places_find :: proc "contextless" () {
 		case BOOKMARKS_FILE: g_bookmarks_file = &f.files
 		case COOKIES_FILE:   g_cookies_file = &f.files
 		case SAVES_FOLDER:   g_saves = &f
+		case SITES_FOLDER: // sites.odin
 		case HISTORY_FILE: // one that can only be read is there to be looked at, like any other
 			if f.writable {
 				g_history_file = &f.files
@@ -117,6 +118,7 @@ places_find :: proc "contextless" () {
 		case:                g_local = &f
 		}
 	}
+	sites_find()
 	bookmarks_load()
 	cookies_load()
 	history_load()
