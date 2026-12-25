@@ -1450,6 +1450,33 @@ js_deep_source :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_functions_later :: proc(t: ^testing.T) { // Each is compiled when it is called, from the source as it was.
+	start(t)
+	// What is around it is as it would have been.
+	is(t, "function f(x) { (function () { x = 5 })(); var g = function () { x = 6 }; g(); return arguments[0] } f(1)", "6")
+	is(t, "function f(x) { var g = () => { arguments[0] = 7 }; g(); return x } f(1)", "7")
+	is(t, "function f(x) { function h() { return () => { x++ } } h()(); return arguments[0] } f(1)", "2")
+	is(t, "var q = function q() { q = 1; return typeof q }; q()", "function")
+	is(t, "var e; var q = function q() { 'use strict'; q = 1 }; try { q() } catch (x) { e = x.name } e", "TypeError")
+	is(t, "class A { #v = 1; get() { return () => this.#v } } class B extends A { constructor() { var f = () => { super() }; f(); this.m = () => super.get()() } } new B().m()", "1")
+	is(t, "function N() { this.f = () => new.target === N } new N().f()", "true")
+	is(t, "function f() { return z } var e; try { f() } catch (x) { e = x.name } let z = 3; e + f()", "ReferenceError3")
+	is(t, "var f = []; for (let i = 0; i < 3; i++) f.push(() => i); f.map(g => g()).join()", "0,1,2")
+	is(t, "function f(a, b = () => a) { var a = 2; return b() } f(1)", "1")
+	is(t, "function* g(a) { yield a; yield* (() => [2, 3])() } [...g(1)].join()", "1,2,3")
+	// What can be seen of it before
+	is(t, "function f(a, b, c = 1) {} [f.length, f.name, String(f)].join()", "2,f,function f(a, b, c = 1) {}")
+	is(t, "var f = async (  a ) =>\n a; f.length + String(f)", "1async (  a ) =>\n a")
+	// Its mistakes are those of the script, which does nothing then.
+	for source in ([]string{"let x; let x", "break", "return this.#a", "super()", "a => { let a }", "'use strict'; delete a", "for (const a;;);", "function g() { let y; var y }"}) {
+		throws(t, fmt.tprintf("throw 1; function f() {{ %s }}", source), "SyntaxError")
+	}
+	// There may be no room for it then, or no stack, and later there is.
+	is(t, "function late() { return 'it' } function deep() { try { deep() } catch (e) { try { late() } catch (e) {} } } deep(); late()", "it")
+	still_works(t)
+}
+
+@(test)
 js_deep_patterns :: proc(t: ^testing.T) { // of regular expressions
 	start(t)
 	run(`new RegExp("(".repeat(1e5) + ")".repeat(1e5))`)

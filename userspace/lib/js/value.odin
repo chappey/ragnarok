@@ -480,6 +480,7 @@ Code_Flag :: enum u8 {
 	Async,
 	Simple_Parameters, // each is only a name
 	Maps_Arguments, // `arguments` is tied to them
+	Lazy, // not compiled yet: there is only what `Lazy` has
 }
 
 Code :: struct {
@@ -490,6 +491,7 @@ Code :: struct {
 	handlers:     [^]Handler,
 	lines:        [^]Line,
 	source:       [^]u8, // of the whole script, in UTF-8. All its functions share it.
+	lazy:         ^Lazy, // until it is called for the first time
 	from, to:     u32, // the part of it that is this function
 	name:         Value,
 	inst_count:   u32,
@@ -500,6 +502,15 @@ Code :: struct {
 	rest_slot, arguments_slot: u32,
 	arity:        u16,
 	traits:       bit_set[Code_Flag; u16],
+}
+
+// What a function needs to be compiled later, with the variables of the functions around it behind this. Where those are is
+// known once the function around it is compiled: the captures are in the same order.
+Lazy :: struct {
+	at, line: u32, // of its parameters, or of all of an arrow function
+	count:    u32, // variables
+	arity:    u16,
+	is_named: bool, // it can call itself by its name
 }
 
 Capture :: struct {

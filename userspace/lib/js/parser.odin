@@ -93,7 +93,11 @@ Node :: struct {
 	line:       u32,
 	traits:     bit_set[Code_Flag; u16], // of a Function
 	from:       u32, // where it began in the source
-	a, b, c:    ^Node,
+	a, b:       ^Node,
+	using _:    struct #raw_union {
+		c:    ^Node,
+		lazy: ^Lazy, // of a Function that is one
+	},
 	using _:    struct #raw_union {
 		d:  ^Node,
 		to: uint, // of a Function: where it ended in the source, or 0 if no script has written it
@@ -123,6 +127,9 @@ Parser :: struct {
 	in_method:   bool, // so there is a `super`
 	stops:       int, // how many `yield` and `await` were in this function up to here
 	awaits:      int, // how often `await` was a name in this function up to here
+	supers:      int, // how many calls of `super` were read
+	called_at:   int, // 1 + where a function would begin that is called at once
+	compiler:    ^Compiler,
 }
 
 @(private)
@@ -140,8 +147,26 @@ node_new :: proc "contextless" (p: ^Parser, kind: Node_Kind) -> ^Node {
 	}
 	node := &(^Chunk)(p.chunk).nodes[p.chunk_used]
 	p.chunk_used += 1
-	node.kind, node.line, node.from = kind, p.line, u32(p.start)
+	node^ = {kind = kind, line = p.line, from = u32(p.start)}
 	return node
+}
+
+// Where the tree ends for now
+@(private="file")
+Tree_Mark :: struct {
+	chunk: rawptr,
+	used:  int,
+}
+
+// Takes all away that was added since.
+@(private="file")
+tree_cut :: proc "contextless" (p: ^Parser, mark: Tree_Mark) {
+	for p.chunk != mark.chunk && p.chunk != nil {
+		before := (^Chunk)(p.chunk).before
+		raw_free(p.vm, p.chunk)
+		p.chunk = before
+	}
+	p.chunk_used = mark.used
 }
 
 @(private)
@@ -400,9 +425,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		semicolon(p)
 		return node
 	case .Function:
-		node := function_parse(p, true, {}, u32(p.start))
-		node.flags += {.Statement}
-		return node
+		return function_parse(p, true, {}, u32(p.start))
 	case .Class:
 		node := class_parse(p)
 		node.flags += {.Statement}
@@ -506,9 +529,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		if name_is(p, .Async) && ahead.token == .Function && !ahead.newline {
 			from := u32(p.start)
 			next(p)
-			node := function_parse(p, true, {.Async}, from)
-			node.flags += {.Statement}
-			return node
+			return function_parse(p, true, {.Async}, from)
 		}
 		if ahead.token == .Colon {
 			if !is_name(p) {
@@ -751,7 +772,7 @@ Outside :: struct {
 function_begin :: proc "contextless" (p: ^Parser, node: ^Node) -> Outside {
 	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method, p.stops, p.awaits}
 	if .Arrow not_in node.traits {
-		p.in_method = .Method in node.traits
+		p.in_method = node.traits & {.Method, .Class} != {}
 	}
 	p.function, p.no_in, p.cover = node, false, false
 	p.functions += 1
@@ -765,7 +786,7 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 		outside.function.traits += {.Has_Arguments}
 	}
 	params_check(p, p.function)
-	if .Method not_in p.function.traits && .Arrow not_in p.function.traits && p.function.value != UNDEFINED {
+	if p.function.traits & {.Method, .Class, .Arrow} == {} && p.function.value != UNDEFINED {
 		name_check(p, p.function.value)
 	}
 	p.function, p.strict, p.no_in, p.cover = outside.function, outside.strict, outside.no_in, outside.cover
@@ -833,8 +854,9 @@ name_check :: proc "contextless" (p: ^Parser, name: Value) {
 }
 
 // From the parenthesis on
-@(private="file")
-function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node) {
+@(private)
+function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node, stays := false) {
+	start := function_start(p, node)
 	outside := function_begin(p, node)
 	node.a = params_parse(p)
 	expect(p, .Open_Brace)
@@ -842,12 +864,50 @@ function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node) {
 	function_end(p, outside)
 	expect(p, .Close_Brace)
 	node.to = uint(p.ended)
+	if !stays {
+		function_put_off(p, node, start)
+	}
+}
+
+/*
+The tree of a function is large, and most functions of a page are never called. So each is only checked as soon as it is
+read, as its mistakes are those of the script, and what is kept is where it is and which variables around it it needs. It
+is read again when it is called for the first time.
+*/
+@(private="file")
+Function_Start :: struct {
+	at, line: u32,
+	mark:     Tree_Mark,
+	supers:   int,
+	is_now:   bool, // it is called at once, so nothing would be saved
+}
+
+@(private="file")
+function_start :: proc "contextless" (p: ^Parser, node: ^Node) -> Function_Start {
+	return {u32(p.start), p.line, {p.chunk, p.chunk_used}, p.supers, p.called_at == int(node.from) + 1}
+}
+
+@(private="file")
+function_put_off :: proc "contextless" (p: ^Parser, node: ^Node, start: Function_Start) {
+	// What calls `super` for the constructor around it has to be compiled with that.
+	if p.failed || start.is_now || .Arrow in node.traits && p.supers != start.supers {
+		return
+	}
+	lazy := function_scan(p, node)
+	if lazy == nil {
+		return
+	}
+	lazy.at, lazy.line = start.at, start.line
+	tree_cut(p, start.mark)
+	node.a, node.b, node.lazy = nil, nil, lazy
+	node.traits += {.Lazy}
 }
 
 @(private="file")
 function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bit_set[Code_Flag; u16], from: u32) -> ^Node {
 	node := node_new(p, .Function)
 	node.traits, node.from = traits, from
+	node.flags = {.Statement} if is_statement else {}
 	next(p)
 	if take(p, .Multiply) {
 		node.traits += {.Generator}
@@ -868,7 +928,7 @@ function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bi
 @(private="file")
 method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16], from: u32) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits, node.from = traits + {.Method}, from
+	node.traits, node.from = traits if .Class in traits else traits + {.Method}, from
 	function_rest_parse(p, node)
 	return node
 }
@@ -880,6 +940,11 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits:
 	node.traits, node.from = traits + {.Arrow}, from
 	node.a = params
 	no_in := p.no_in
+	start := function_start(p, node)
+	start.at = from
+	for c in p.source[min(int(from), p.start):p.start] { // to the line where its parameters begin
+		start.line -= 1 if c == '\n' else 0
+	}
 	outside := function_begin(p, node)
 	next(p)
 	if take(p, .Open_Brace) {
@@ -887,6 +952,7 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits:
 		function_end(p, outside)
 		expect(p, .Close_Brace)
 		node.to = uint(p.ended)
+		function_put_off(p, node, start)
 		return node
 	}
 	p.no_in = no_in
@@ -899,6 +965,9 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits:
 	cover := p.cover
 	function_end(p, outside)
 	p.cover |= cover
+	if !no_in && !cover {
+		function_put_off(p, node, start)
+	}
 	return node
 }
 
@@ -943,7 +1012,10 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		traits := accessor_read(p, member)
 		member.a = key_parse(p, member)
 		is_method := p.token == .Open_Paren
-		if is_method {
+		is_constructor := member.a.kind == .String && member.flags & {.Computed, .Static, .Getter, .Setter} == {} && member.a.value == p.vm.names[.Constructor]
+		if is_method && is_constructor && traits == {} {
+			member.b = method_parse(p, {.Class, .Strict, .Derived} if node.a != nil else {.Class, .Strict}, member.from)
+		} else if is_method {
 			member.b = method_parse(p, traits, member.from)
 		} else if member.flags & {.Getter, .Setter} != {} || traits != {} {
 			unexpected(p)
@@ -1246,7 +1318,7 @@ is_arrow :: proc "contextless" (node: ^Node) -> bool {
 	return node.kind == .Function && .Arrow in node.traits && .Parens not_in node.flags
 }
 
-@(private="file")
+@(private)
 assign_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if !nested(p) {
 		return node_new(p, .Null)
@@ -1501,6 +1573,7 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := node_new(p, .Unary)
 	node.token = p.token
 	next(p)
+	p.called_at = p.start + 1 // !function () {}()
 	node.a = unary_parse(p)
 	if node.token == .Plus_Plus || node.token == .Minus_Minus {
 		node.kind = .Update
@@ -1560,6 +1633,7 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 		return node
 	}
 	optional := false
+	called_at := p.called_at
 	loop: for !p.failed {
 		is_optional := false
 		if p.token == .Optional_Dot {
@@ -1582,7 +1656,7 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 				if p.awaits != awaits {
 					lexer_fail(p, "'await' is not allowed in the parameters of an async function")
 				}
-				p.cover = cover
+				p.cover, p.called_at = cover, called_at
 				return arrow_parse(p, params.a, first.from, {.Async})
 			}
 		case .Open_Bracket:
@@ -1772,6 +1846,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		#partial switch p.token {
 		case .Open_Paren:
 			node.kind = .Super_Call
+			p.supers += 1
 			node.b = arguments_parse(p)
 		case .Dot:
 			next(p)
@@ -1889,8 +1964,9 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	cover, no_in := p.cover, p.no_in
 	p.cover, p.no_in = false, false
-	stops, from := p.stops, u32(p.start)
+	stops, from, called_at := p.stops, u32(p.start), p.called_at
 	next(p)
+	p.called_at = p.start + 1
 	items: List
 	only_params := false
 	for p.token != .Close_Paren && !p.failed {
@@ -1917,6 +1993,7 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		params = pattern_from(p, params, true)
 		stops_check(p, stops)
 		p.cover = cover
+		p.called_at = called_at
 		return arrow_parse(p, params.a, from)
 	}
 	p.cover |= cover

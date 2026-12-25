@@ -7,6 +7,11 @@ From the tree to instructions for a stack machine. An instruction is a u32: its 
 Each function has its variables in slots of a frame, and its operands on top of them. All that a statement needs for
 longer than an expression, such as the iterator of a loop, has a slot too. So between statements there are no operands,
 and a jump out of a statement has nothing to take away.
+
+A function is not compiled with the script, but when it is called for the first time: most of those of a page never are.
+When the script is read each one goes through here all the same, without anything being made, as its mistakes are those of
+the script. That also finds the variables that it needs of the functions around it, and where those are is all that is
+kept until then, with its place in the source. Only what is called right where it is written is compiled at once.
 */
 
 Op :: enum u8 {
@@ -143,7 +148,7 @@ Buffer :: struct($T: typeid) {
 	count, capacity: int,
 }
 
-@(private="file")
+@(private)
 Local_Kind :: enum u8 {
 	Var,
 	Let,
@@ -151,7 +156,7 @@ Local_Kind :: enum u8 {
 	Function_Name, // that of a function expression, in itself. Writing to it does nothing.
 }
 
-@(private="file")
+@(private)
 Local :: struct {
 	name:      Value,
 	slot:      i32, // -1 is `this`
@@ -237,12 +242,15 @@ Unit :: struct {
 	labels:     ^Node, // in front of the statement that comes next
 	result:     int, // slot of the value of a script
 	is_global:  bool, // what is declared now is outside of all functions and blocks
+	scans:      bool, // for mistakes and names only: nothing is made
+	around:     []Local, // of a function that is compiled later: what it needs of those around it
 }
 
 Compiler :: struct {
 	vm:     ^VM,
 	p:      ^Parser,
 	locals: Buffer(Local), // of all functions that are open
+	needed: Buffer(Local), // by the function that is scanned, from those around it
 	source: [^]u8, // a copy that stays
 }
 
@@ -287,7 +295,9 @@ finish :: proc "contextless" (u: ^Unit, b: ^Buffer($T)) -> [^]T {
 
 @(private="file")
 word :: proc "contextless" (u: ^Unit, value: int) {
-	add(u, &u.insts, u32(value))
+	if !u.scans {
+		add(u, &u.insts, u32(value))
+	}
 }
 
 @(private="file")
@@ -315,6 +325,9 @@ emit_effect :: proc "contextless" (u: ^Unit, op: Op, operand, effect: int) {
 
 @(private="file")
 constant :: proc "contextless" (u: ^Unit, value: Value) -> int {
+	if u.scans {
+		return 0
+	}
 	for i in max(u.constants.count - 256, 0) ..< u.constants.count {
 		if u.constants.items[i] == value {
 			return i
@@ -364,7 +377,7 @@ emit_index :: proc "contextless" (u: ^Unit, n: ^Node, op: Op) {
 
 @(private="file")
 line_set :: proc "contextless" (u: ^Unit, line: u32) {
-	if u.lines.count == 0 || u.lines.items[u.lines.count - 1].line != line {
+	if !u.scans && (u.lines.count == 0 || u.lines.items[u.lines.count - 1].line != line) {
 		add(u, &u.lines, Line{u32(u.insts.count), line})
 	}
 }
@@ -607,6 +620,9 @@ resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 	}
 	index, l := capture(u, name, u.locals)
 	if l == nil {
+		if u.scans {
+			needed_add(u, name)
+		}
 		return
 	}
 	return {.Cell, index, !l.ready || l.in_switch, l.kind}
@@ -616,6 +632,11 @@ resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 @(private="file")
 capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, l: ^Local) {
 	if u.parent == nil {
+		for &known, i in u.around {
+			if known.name == name {
+				return i, &known
+			}
+		}
 		return
 	}
 	l = local_find(u, name, u.parent.locals, end)
@@ -631,6 +652,9 @@ capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, 
 			return
 		}
 		c = {i32(index), false}
+	}
+	if u.scans {
+		return 0, l
 	}
 	for i in 0 ..< u.captures.count {
 		if u.captures.items[i] == c {
@@ -710,7 +734,10 @@ store :: proc "contextless" (u: ^Unit, name: Value, begins, pops: bool) {
 // Compiles a function and puts it on the stack.
 @(private="file")
 function_emit :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) {
-	if code := function_compile(u.c, u, node, name); code != nil {
+	if u.scans {
+		inner_scan(u, node)
+		grow(u, 1)
+	} else if code := function_compile(u.c, u, node, name); code != nil {
 		emit(u, .Closure, constant(u, pointer_value(.Internal, code)))
 	} else {
 		emit(u, .Undefined)
@@ -722,45 +749,221 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 	if c.p.failed || !nested(c.p) {
 		return nil
 	}
+	if .Lazy in node.traits {
+		return function_later(parent, node, name)
+	}
 	code := (^Code)(block_new(c.vm, .Code, size_of(Code)))
 	if code == nil {
 		lexer_fail(c.p, "")
 		return nil
 	}
-	u := Unit{c = c, parent = parent, node = node, locals = c.locals.count}
+	u := Unit{c = c, parent = parent, node = node}
 	code.name = name
 	if node.to != 0 {
 		code.source, code.from, code.to = c.source, node.from, u32(node.to)
 	}
+	unit_run(&u, code)
+	return nil if c.p.failed else code
+}
+
+// Fills a Code that has a name and a source.
+@(private="file")
+unit_run :: proc "contextless" (u: ^Unit, code: ^Code) {
+	c, node := u.c, u.node
+	u.locals = c.locals.count
 	code.traits = node.traits
 	if .Arrow in node.traits {
 		code.traits -= {.Has_Arguments}
 	}
-	line_set(&u, node.line)
+	line_set(u, node.line)
 	if .Arrow not_in node.traits {
-		add(&u, &c.locals, Local{name = c.vm.names[.This], slot = -1, kind = .Const, ready = .Derived not_in node.traits})
+		add(u, &c.locals, Local{name = c.vm.names[.This], slot = -1, kind = .Const, ready = .Derived not_in node.traits})
 	}
 	if .Program in node.traits {
-		program_body(&u, code)
+		program_body(u, code)
 	} else {
-		function_body(&u, code)
+		function_body(u, code)
 	}
 	c.locals.count = min(u.locals, c.locals.count)
+	raw_free(c.vm, u.exits.items)
+	raw_free(c.vm, u.gaps.items)
+	if u.scans {
+		return
+	}
 
 	code.inst_count, code.constant_count = u32(u.insts.count), u32(u.constants.count)
 	code.capture_count, code.handler_count, code.line_count = u32(u.captures.count), u32(u.handlers.count), u32(u.lines.count)
-	code.insts = finish(&u, &u.insts)
-	code.constants = finish(&u, &u.constants)
-	code.captures = finish(&u, &u.captures)
-	code.handlers = finish(&u, &u.handlers)
-	code.lines = finish(&u, &u.lines)
-	raw_free(c.vm, u.exits.items)
-	raw_free(c.vm, u.gaps.items)
+	code.insts = finish(u, &u.insts)
+	code.constants = finish(u, &u.constants)
+	code.captures = finish(u, &u.captures)
+	code.handlers = finish(u, &u.handlers)
+	code.lines = finish(u, &u.lines)
 	if code.traits & {.Has_Arguments, .Simple_Parameters, .Strict} == {.Has_Arguments, .Simple_Parameters} && (u.written || u.leaks) {
 		code.traits += {.Maps_Arguments}
 	}
 	code.slots, code.stack = u32(u.slots), u32(u.stack)
-	return nil if c.p.failed else code
+}
+
+// -- Functions that are compiled when they are called --
+
+@(private)
+lazy_names :: proc "contextless" (lazy: ^Lazy) -> []Local {
+	return ([^]Local)(uintptr(lazy) + size_of(Lazy))[:lazy.count]
+}
+
+// Finds the mistakes in a function, and what it needs of those around it, which may not be read to their ends yet.
+@(private)
+function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
+	c := p.compiler
+	c.locals.count, c.needed.count = 0, 0
+	code: Code
+	u := Unit{c = c, node = node, scans = true}
+	unit_run(&u, &code)
+	if p.failed {
+		return nil
+	}
+	bytes := raw_new(p.vm, u8, size_of(Lazy) + (c.needed.count + 1) * size_of(Local)) // one more for a constructor
+	if bytes == nil {
+		fail(&u, "")
+		return nil
+	}
+	lazy := (^Lazy)(bytes)
+	lazy.count, lazy.arity = u32(c.needed.count), code.arity
+	copy(lazy_names(lazy), c.needed.items[:c.needed.count])
+	return lazy
+}
+
+// A function inside of one that is scanned
+@(private="file")
+inner_scan :: proc "contextless" (u: ^Unit, node: ^Node) {
+	if .Lazy in node.traits {
+		around_find(u, node)
+		return
+	}
+	if nested(u.c.p) {
+		unused: Code
+		inner := Unit{c = u.c, parent = u, node = node, scans = true}
+		unit_run(&inner, &unused)
+	}
+}
+
+@(private="file")
+needed_add :: proc "contextless" (u: ^Unit, name: Value) {
+	needed := &u.c.needed
+	#reverse for l in needed.items[:needed.count] {
+		if l.name == name {
+			return
+		}
+	}
+	if !burn(u.c.vm, needed.count >> 6) {
+		fail(u, "")
+	}
+	add(u, needed, Local{name = name})
+}
+
+// Looks for what a function needs that is scanned already. What is found nowhere is global.
+@(private="file")
+around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
+	if .Has_Initializer in node.traits {
+		node.lazy.count += 1
+		names := lazy_names(node.lazy)
+		names[len(names) - 1].name = INITIALIZER
+	}
+	inner = Unit{c = u.c, parent = u, node = node, locals = u.c.locals.count, scans = u.scans}
+	count := u32(0)
+	names := lazy_names(node.lazy)
+	for l in names {
+		place := resolve(&inner, l.name)
+		if place.found == .Global {
+			if !u.scans && is_string(l.name) && as_string(l.name).length > 0 && unit_at(as_string(l.name), 0) == '#' {
+				fail(u, "Private field must be declared in an enclosing class: '", l.name)
+			}
+			continue
+		}
+		names[count] = {name = l.name, slot = i32(place.index), kind = place.kind, ready = !place.checked}
+		count += 1
+	}
+	node.lazy.count = count
+	if u.scans {
+		raw_free(u.c.vm, node.lazy)
+		node.lazy = nil
+	}
+	return
+}
+
+// The Code of a function that is compiled when it is called
+@(private="file")
+function_later :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) -> ^Code {
+	inner := around_find(u, node)
+	code := (^Code)(block_new(u.c.vm, .Code, size_of(Code)))
+	if code == nil {
+		fail(u, "")
+		return nil
+	}
+	code.name, code.traits, code.arity = name, node.traits, node.lazy.arity
+	code.source, code.from, code.to = u.c.source, node.from, u32(node.to)
+	code.lazy = node.lazy
+	code.lazy.is_named = node.value != UNDEFINED && .Statement not_in node.flags
+	code.capture_count = u32(inner.captures.count)
+	code.captures = finish(u, &inner.captures)
+	return nil if u.c.p.failed else code
+}
+
+// Compiles a function that is called for the first time. It was right when it was read with the script, so this only fails
+// for lack of memory, fuel or stack. Then it stays as it is.
+@(private)
+code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
+	lazy := code.lazy
+	span := int(code.to) - int(lazy.at)
+	burn(vm, 1 + span >> 1) or_return
+	// There is no collection while it is compiled.
+	if need := u32(span + 1024) / GRANULE * 12; vm.frontier + need > vm.limit && vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+		collect(vm)
+	}
+	temps := vm.temps_count
+	vm.compiling += 1
+	defer {
+		vm.compiling -= 1
+		vm.temps_count = temps
+	}
+	p := Parser{vm = vm, source = string(code.source[:code.to])}
+	c := Compiler{vm = vm, p = &p, source = code.source}
+	p.compiler = &c
+	p.at, p.line_at, p.begun, p.strict, p.in_method = int(lazy.at), lazy.line, true, .Strict in code.traits, true
+	outside := Node{kind = .Function}
+	p.function = &outside
+	next(&p)
+	node: ^Node
+	p.called_at = p.start + 1
+	if .Arrow in code.traits {
+		node = assign_parse(&p)
+	} else {
+		node = node_new(&p, .Function)
+		node.traits = code.traits - {.Lazy}
+		node.value = code.name if lazy.is_named else UNDEFINED
+		function_rest_parse(&p, node, true)
+	}
+	made: Code
+	if !p.failed {
+		if node.kind != .Function || .Lazy in node.traits {
+			lexer_fail(&p, "Internal error: a function is another one now")
+		} else {
+			node.traits += code.traits - {.Lazy}
+			u := Unit{c = &c, node = node, around = lazy_names(lazy)}
+			unit_run(&u, &made)
+		}
+	}
+	raw_free(vm, c.locals.items)
+	raw_free(vm, c.needed.items)
+	parser_free(&p)
+	if p.failed {
+		return throw_error(vm, .Syntax_Error, "%s", p.why) // if it is not for one of those
+	}
+	made.header, made.name, made.source, made.from, made.to = code.header, code.name, code.source, code.from, code.to
+	made.captures, made.capture_count = code.captures, code.capture_count
+	code^ = made
+	raw_free(vm, lazy)
+	return true
 }
 
 @(private="file")
@@ -1348,6 +1551,9 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 
 @(private="file")
 handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
+	if u.scans {
+		return
+	}
 	first := u.gaps.count
 	for first > 0 && u.gaps.items[first - 1].from >= from {
 		first -= 1
@@ -1778,7 +1984,7 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 	case .Yield, .Yield_All:
 		yield_emit(u, n)
 	case .Private_Name:
-		if resolve(u, n.value).found == .Global {
+		if resolve(u, n.value).found == .Global && !u.scans {
 			fail(u, "Private field must be declared in an enclosing class: '", n.value)
 		}
 		load(u, n.value)
@@ -2022,6 +2228,9 @@ short_emit :: proc "contextless" (u: ^Unit, count: int, short: ^int) {
 @(private="file")
 template_object :: proc "contextless" (u: ^Unit, n: ^Node) -> Value {
 	vm := u.c.vm
+	if u.scans {
+		return UNDEFINED
+	}
 	cooked, raw := array_new(vm), array_new(vm)
 	ok := cooked != nil && raw != nil
 	for part := n.a; part != nil && ok; part = part.next {
@@ -2157,8 +2366,10 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	if .Has_Initializer in n.b.traits {
 		declare(u, scope, INITIALIZER, .Var)
 	}
-	code := function_compile(u.c, u, n.b, name)
-	if code == nil {
+	code: ^Code
+	if u.scans {
+		inner_scan(u, n.b)
+	} else if code = function_compile(u.c, u, n.b, name); code == nil && !u.scans {
 		return
 	}
 	emit_effect(u, .New_Class, constant(u, pointer_value(.Internal, code)), 1 if n.a != nil else 2)
@@ -2486,10 +2697,12 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 compile :: proc "contextless" (vm: ^VM, p: ^Parser) -> ^Code {
 	vm.compiling += 1
 	defer vm.compiling -= 1
-	program := parse_program(p)
+	temps := vm.temps_count
 	c := Compiler{vm = vm, p = p}
+	p.compiler = &c
+	program := parse_program(p)
 	code: ^Code
-	if !p.failed && p.functions > 0 { // A script may ask for the source of its functions.
+	if !p.failed && p.functions > 0 { // Its functions are compiled from this later, and a script may ask for it.
 		c.source = raw_new(vm, u8, len(p.source))
 		if c.source == nil {
 			lexer_fail(p, "")
@@ -2499,9 +2712,12 @@ compile :: proc "contextless" (vm: ^VM, p: ^Parser) -> ^Code {
 		}
 	}
 	if !p.failed {
+		c.locals.count = 0
 		code = function_compile(&c, nil, program, vm.names[.Empty])
 	}
 	raw_free(vm, c.locals.items)
+	raw_free(vm, c.needed.items)
 	parser_free(p)
+	vm.temps_count = temps
 	return code
 }

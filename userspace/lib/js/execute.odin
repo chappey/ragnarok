@@ -150,6 +150,9 @@ native_call :: proc "contextless" (vm: ^VM, f: ^Function, at: int, new_target: V
 @(private="file")
 frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target: Value, constructs: bool) -> bool {
 	code := f.code
+	if .Lazy in code.traits {
+		code_compile(vm, code) or_return
+	}
 	base := vm.top - count
 	if vm.frame_count >= vm.frames_most || base + int(code.slots + code.stack) > vm.stack_size {
 		return throw_too_deep(vm)

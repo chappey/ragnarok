@@ -276,6 +276,12 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_raw(c.source)
 		mark_values(vm, c.constants, c.constant_count)
 		mark(vm, c.name)
+		if c.lazy != nil {
+			mark_raw(c.lazy)
+			for l in lazy_names(c.lazy) {
+				mark(vm, l.name)
+			}
+		}
 		return
 	}
 	o := (^Object)(h)
