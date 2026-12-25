@@ -263,6 +263,14 @@ source_remove :: proc "contextless" (from: ^Walk) -> bool {
 
 file_copy :: proc "contextless" (from: ^Walk, to: ^Path) -> bool {
 	walk_open(from) or_return
+	f, _ := files_of(to)
+	if f == nil {
+		return false
+	}
+	if room, error := ipc.fs_room(f); error == .None && from.size > room.free { // said now, and not after most of it
+		text: [128]u8
+		return error_write(fmt.bprintf(text[:], "There is no room left: %i bytes are free, and it needs %i: ", room.free, from.size), path_text(to), "\n")
+	}
 	check_status(save_begin(to), path_text(to)) or_return
 	good := false
 	for offset := u64(0); !line_over(); {
