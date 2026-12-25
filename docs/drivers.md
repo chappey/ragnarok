@@ -62,8 +62,8 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 - **6.1 Protocol:** Bulk-Only Transport (BOT) carrying transparent SCSI commands, serialized one command at a time, registered with `block` like any NVMe disk.
 - **6.2 Command set:** Inquiry/capacity, read, write, and sync/flush only; no format or eject commands exist in the codebase. Writes reach here solely through `block.write`, which enforces our partition-type guard (13).
-- **6.3 Error recovery:** Every CSW validates signature, tag, and data residue. Short/stalled data phases clear the stall and fetch status; protocol errors or timeouts run the USB BOT Reset Recovery sequence. Failed commands retry once.
-- **6.4 Removable media:** Units reporting Not Ready (e.g., empty card readers) are polled once per second without blocking other devices.
+- **6.3 Error recovery:** Every CSW validates signature, tag, and data residue. Short/stalled data phases clear the stall and fetch status; protocol errors or timeouts run the USB BOT Reset Recovery sequence. Failed commands retry once, but for 6.4.
+- **6.4 Removable media:** Units reporting Not Ready (e.g., empty card readers) are polled once per second without blocking other devices. Once one is in use, a refused command that says Not Ready or Unit Attention, or does not say why, means that there may be another medium. The command is not tried again, since `block` still has the partitions of the old one and would write to the new one by them. The disk leaves, as if it were unplugged, and comes back with the size and the partitions that it has then. *(Trade-off: a disk that had to be reset may say Unit Attention too, and then its volumes leave for a second.)*
 
 ## 7 HID Reports
 

@@ -25,8 +25,10 @@ Storage :: struct {
 	bounce:    []u8, // aligned to its size, so that it never crosses a 64 KiB boundary
 	units:     [LUNS_MOST]Unit,
 	waiting:   bit_set[0 ..< LUNS_MOST], // units that are not ready
+	open:      bit_set[0 ..< LUNS_MOST], // units that block has, or is about to get. Under the mutex, as is the next
+	gone:      bit_set[0 ..< LUNS_MOST], // of those, the ones whose medium is not there any more, or may be another one
 	broken:    int, // failures in a row while they were asked
-	sense:     u8, // the key of why the last command was refused, or 0
+	sense:     u8, // the key of why the last command was refused, 0 for none, or SENSE_UNKNOWN
 }
 
 WRAPPER_GAP :: 64
@@ -160,9 +162,23 @@ units_find :: proc "contextless" (s: ^Storage) {
 	}
 }
 
-// Asks the units that are not ready, such as a card reader without a card. True if some are left.
+// Takes the disks away whose medium has gone, and asks the units that are not ready, such as a card reader without a
+// card. True if some are left. Drivers 6.4
 storage_poll :: proc "contextless" (s: ^Storage) -> bool {
 	for lun in 0 ..< LUNS_MOST {
+		thread.mutex_lock(&s.mutex)
+		is_gone := lun in s.gone
+		thread.mutex_unlock(&s.mutex)
+		if is_gone { // until block has let go of it, every read and write fails
+			log.line("INFO", "USB: the medium of a disk was taken out or changed")
+			block.unregister(s.units[lun].disk)
+			s.units[lun] = {}
+			thread.mutex_lock(&s.mutex)
+			s.open -= {lun}
+			s.gone -= {lun}
+			thread.mutex_unlock(&s.mutex)
+			s.waiting += {lun}
+		}
 		if lun not_in s.waiting {
 			continue
 		}
@@ -211,6 +227,9 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	}
 	unit := &s.units[lun]
 	unit.storage, unit.lun = s, lun
+	thread.mutex_lock(&s.mutex)
+	s.open += {int(lun)} // from here on nothing goes to another medium than the one with this size
+	thread.mutex_unlock(&s.mutex)
 	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, storage_write, nil})
 	if !ok {
 		log.line("WARN", "USB: no room for another disk")
@@ -246,6 +265,9 @@ storage_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, b
 	unit := (^Unit)(dev.driver_data)
 	thread.mutex_lock(&unit.storage.mutex)
 	defer thread.mutex_unlock(&unit.storage.mutex)
+	if int(unit.lun) in unit.storage.gone {
+		return false
+	}
 	if unit.no_sync {
 		return true
 	}
@@ -276,6 +298,9 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 
 		thread.mutex_lock(&s.mutex)
 		defer thread.mutex_unlock(&s.mutex) // at the end of this turn
+		if int(unit.lun) in s.gone {
+			return false
+		}
 		if direction == .Out {
 			arch.bytes_copy(s.bounce, memory)
 		}
@@ -299,7 +324,11 @@ storage_move :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, bu
 	return true
 }
 
-// A command that must move all of its data, tried once more if it does not. Drivers 6.3
+/*
+A command that must move all of its data, tried once more if it does not. Drivers 6.3
+But not if the medium of an open unit may be another one by now: block still has the partitions of the old one, and the
+second try would write to the new one by them. Drivers 6.4
+*/
 storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> bool {
 	for _ in 0 ..< 2 {
 		s.sense = 0
@@ -309,6 +338,11 @@ storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, byte
 		}
 		if outcome == .Refused {
 			storage_sense(s, lun)
+			if int(lun) in s.open && (s.sense == SENSE_NOT_READY || s.sense == SENSE_ATTENTION || s.sense == SENSE_UNKNOWN) {
+				s.gone += {int(lun)}
+				ports_changed() // storage_poll does the rest, as whoever is here is one of those it waits for
+				break
+			}
 		}
 	}
 	return false
@@ -318,7 +352,7 @@ storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, byte
 storage_sense :: proc "contextless" (s: ^Storage, lun: u8) {
 	command := [6]u8{REQUEST_SENSE, 0, 0, 0, SENSE_BYTES, 0}
 	moved, outcome := storage_transport(s, lun, command[:], SENSE_BYTES)
-	s.sense = s.bounce[2] & 0xF if outcome == .Good && moved > 2 && s.bounce[0] & 0x7F == SENSE_FIXED else 0
+	s.sense = s.bounce[2] & 0xF if outcome == .Good && moved > 2 && s.bounce[0] & 0x7F == SENSE_FIXED else SENSE_UNKNOWN
 }
 
 /*
