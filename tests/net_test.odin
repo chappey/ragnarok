@@ -548,3 +548,45 @@ net_knows_when_there_is_no_page :: proc(t: ^testing.T) {
 		net.g_idle[0] = {}
 	}
 }
+
+/*
+A name server that a router tells of is used for as long as that says, and only its own end takes it away.
+https://www.rfc-editor.org/rfc/rfc8106.html#section-6.2
+*/
+@(test)
+net_forgets_name_servers :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	defer net.g_v6 = {}
+	says :: proc(server: net.Address, seconds: u32be) {
+		body: [16 + 24]u8
+		body[0], body[16], body[17] = net.ROUTER_ADVERTISE, 25, 3
+		(^u32be)(&body[20])^ = seconds
+		server := server
+		copy(body[24:], server[:])
+		net.router_in({0 = 0xFE, 1 = 0x80, 15 = 1}, body[:])
+	}
+	one, other := net.Address{0 = 0x2A, 15 = 1}, net.Address{0 = 0x2A, 15 = 2}
+	net.g_v6.solicits, net.g_v6.router = net.SOLICITS_MOST, one // so that nothing is asked for
+	look :: proc(w: ^Net_World, second: u64) -> net.Address {
+		net_time_set(w, second * net.SECOND)
+		net.g_v6.due = 0
+		net.router_tick()
+		return net.g_v6.dns
+	}
+	net_time_set(w, 10 * net.SECOND)
+	says(one, 30)
+	testing.expect(t, look(w, 39) == one && net.g_v6.due <= 41 * net.SECOND)
+	says(one, 30) // again, which counts from now
+	testing.expect(t, look(w, 60) == one)
+	testing.expect(t, look(w, 70) == {} && look(w, 71) == {})
+	says(one, 1000)
+	says(other, 0) // not the one that we have
+	testing.expect(t, look(w, 72) == one)
+	says(other, 1000)
+	testing.expect(t, look(w, 73) == other)
+	says(other, 0)
+	testing.expect(t, look(w, 74) == {})
+	says(one, max(u32be)) // for ever
+	testing.expect(t, look(w, 1_000_000) == one)
+}

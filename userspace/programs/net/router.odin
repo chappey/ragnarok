@@ -21,6 +21,7 @@ g_v6: struct {
 	router:      Address,
 	router_until: u64,
 	dns:         Address,
+	dns_until:   u64,
 	solicits:    int,
 	due:         u64,
 }
@@ -47,7 +48,10 @@ router_tick :: proc "contextless" () -> (due: u64) {
 	if v.until != 0 && at >= v.until {
 		v.address, v.until = {}, 0
 	}
-	v.due = at + 60 * SECOND
+	if v.dns_until != 0 && at >= v.dns_until {
+		v.dns, v.dns_until = {}, 0
+	}
+	v.due = sooner(at + 60 * SECOND, v.dns_until)
 	if v.solicits < SOLICITS_MOST && v.router == {} {
 		if v.solicits > 0 && v.link != {} {
 			p: Packet
@@ -234,10 +238,13 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 			} else {
 				v.until = min(v.until, at + hours * SECOND)
 			}
-		case option[0] == 25 && len(option) >= 24: // https://www.rfc-editor.org/rfc/rfc8106.html#section-5.1
-			v.dns = {}
-			if (^u32be)(raw_data(option[4:]))^ != 0 {
-				copy(v.dns[:], option[8:24])
+		case option[0] == 25 && len(option) >= 24: // https://www.rfc-editor.org/rfc/rfc8106.html#section-6.2
+			server: Address
+			copy(server[:], option[8:24])
+			if seconds := u64((^u32be)(raw_data(option[4:]))^); seconds != 0 { // the last one goes first, and there is one place
+				v.dns, v.dns_until = server, at + seconds * SECOND
+			} else if server == v.dns {
+				v.dns, v.dns_until = {}, 0
 			}
 		}
 	}
