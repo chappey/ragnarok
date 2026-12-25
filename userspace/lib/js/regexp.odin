@@ -1283,7 +1283,7 @@ sets_make :: proc "contextless" (m: ^Maker, set_read: Set_Proc) -> (may_be_empty
 	}
 	list := raw_new(m.vm, ^String, int(strings.table.live))
 	if list == nil {
-		mistake(m, "Out of memory")
+		cannot(m, "Out of memory")
 		return
 	}
 	count := 0
@@ -1392,7 +1392,7 @@ string_add :: proc "contextless" (m: ^Maker, strings: ^Object, chars: ^Builder) 
 		}
 	}
 	if !ok {
-		mistake(m, "Out of memory")
+		cannot(m, "Out of memory")
 	}
 	m.vm.temps_count = chars.temp
 	return ok
@@ -1402,7 +1402,7 @@ string_add :: proc "contextless" (m: ^Maker, strings: ^Object, chars: ^Builder) 
 strings_new :: proc "contextless" (m: ^Maker) -> ^Object {
 	o := object_new(m.vm, Object, .Object, nil)
 	if o == nil {
-		mistake(m, "Out of memory")
+		cannot(m, "Out of memory")
 	}
 	return o
 }
@@ -1447,7 +1447,7 @@ class_escape :: proc "contextless" (m: ^Maker) -> (strings: ^Object, is_not: boo
 @(private="file")
 class_read :: proc "contextless" (m: ^Maker) -> (strings: ^Object, is_not: bool) {
 	if !stack_check(m.vm) {
-		mistake(m, "Regular expression too large")
+		cannot(m, "Regular expression too large")
 		return
 	}
 	start := m.count
@@ -1496,7 +1496,7 @@ strings_join :: proc "contextless" (m: ^Maker, a, b: ^Object) -> ^Object {
 	for i in 0 ..< b.table.count {
 		key := b.table.entries[i].key
 		if key != HOLE && table_find(&a.table, key) == nil && entry_add(m.vm, a, key, TRUE, PLAIN) == nil {
-			mistake(m, "Out of memory")
+			cannot(m, "Out of memory")
 			break
 		}
 	}
@@ -1749,30 +1749,9 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 // https://262.ecma-international.org/16.0/#sec-primary-expression-regular-expression-literals-static-semantics-early-errors
 @(private)
 regexp_mistake :: proc "contextless" (vm: ^VM, source, flags: ^String) -> (why: string) {
-	@(static, rodata) letters := [8]u8{'d', 'g', 'i', 'm', 's', 'u', 'v', 'y'} // of https://262.ecma-international.org/16.0/#sec-parsepattern and before
-	seen: [len(letters)]bool
-	how: Regexp_Flags
-	is_late := false
-	for i in 0 ..< int(flags.length) {
-		at := 0
-		for at < len(letters) && u16(letters[at]) != unit_at(flags, i) {
-			at += 1
-		}
-		if at == len(letters) || seen[at] {
-			return "Invalid regular expression flags"
-		}
-		seen[at] = true
-		known := false
-		for letter, flag in REGEXP_LETTERS {
-			if letter == letters[at] {
-				how += {flag}
-				known = true
-			}
-		}
-		is_late |= !known
-	}
-	if is_late {
-		return ""
+	how, known := flags_read(flags)
+	if !known {
+		return "Invalid regular expression flags"
 	}
 	mark := vm.temps_count
 	m := program_make(vm, source, how)

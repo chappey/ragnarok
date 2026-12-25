@@ -413,7 +413,7 @@ js_no_javascript :: proc(t: ^testing.T) { // Nothing of a script runs that has o
 		"let let = 1", "const [let] = []", "for (let let of []);", "for (let of []);", "for (a = 0 in {});", "'use strict'; for (var a = 1 in {});",
 		"for (let a = 1 in {});", "for (var [a] = 1 in {});",
 		"a: let b", "a: class B {}", "a: const b = 1", "'use strict'; a: function f() {}", "a: a: ;", "a: { a: ; }", "a: while (1) { b: a: ; }",
-		"/(/", "/a/gg", "/a/x", "/[b-a]/", "/a**/", "/\\u{110000}/u", "() => { /)/ }",
+		"/(/", "/a/gg", "/a/x", "/a/uv", "/[a--]/v", "/[b-a]/", "/a**/", "/\\u{110000}/u", "() => { /)/ }",
 	}) {
 		text, _ := strings.replace_all(source, "\\", "\\\\", context.temp_allocator)
 		is(t, strings.concatenate({"try { (0, eval)(`", text, "`); 1 } catch (e) { e.name }"}, context.temp_allocator), "SyntaxError")
@@ -426,6 +426,7 @@ js_no_javascript :: proc(t: ^testing.T) { // Nothing of a script runs that has o
 	is(t, "var let = 1; for (let; let < 3;) let++; for (let in {b: 1}); let", "b")
 	is(t, "a: { b: { break a } } a: for (;;) { b: for (;;) break a } a: { (() => { a: ; })() } '\\101' + '\\8'", "A8")
 	is(t, "var f = []; for (let i = 0, g = f.push(() => i); i < 2; i++) f.push(() => i); f.map(g => g()).join()", "0,0,1")
+	is(t, strings.concatenate({"var ok = 1; function f() { return /", strings.repeat("(", 2000, context.temp_allocator), strings.repeat(")", 2000, context.temp_allocator), "/v } try { f() } catch (e) { ok + e.name }"}, context.temp_allocator), "1SyntaxError") // our limit
 	is(t, "var café = 1, 名 = 2, ªº = 3; café + 名 + ªº", "6")
 }
 
