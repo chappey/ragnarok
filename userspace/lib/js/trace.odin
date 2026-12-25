@@ -12,7 +12,9 @@ and nobody does. The script has no other way to its own source than Function.pro
 tells it nothing new.
 */
 
-TRACE_MOST :: 10 // our choice, the same as in V8: functions in the `stack` of an error
+// Functions in the `stack` of an error, our choice. The first is what Error.stackTraceLimit is at the start, as in V8.
+TRACE_USUAL :: 10
+TRACE_MOST  :: 200
 
 // A script as it was given, in UTF-8 behind this. All that was compiled from it shares it, and compiles from it later.
 Source :: struct {
@@ -135,11 +137,27 @@ trace_take :: proc "contextless" (vm: ^VM, e: ^Error_Object, first := Place{}) -
 	return true
 }
 
+// A script can set how many are noted. Whatever is no number stands for none, as in V8.
+// https://v8.dev/docs/stack-trace-api
+@(private="file")
+steps_most :: proc "contextless" (vm: ^VM) -> int {
+	class := vm.names[.Error_Class]
+	if !is_object(class) {
+		return TRACE_USUAL // The VM is still being made.
+	}
+	entry := table_find(&as_object(class).table, vm.names[.Stack_Trace_Limit])
+	if entry == nil || .Accessor in entry.flags || !is_number(entry.value) {
+		return 0
+	}
+	most := as_number(entry.value)
+	return int(clamp(most, 0, TRACE_MOST)) if most == most else 0
+}
+
 // The functions below frame `top`, the innermost first. Only vm.temps keeps the steps.
 @(private="file")
 steps_take :: proc "contextless" (vm: ^VM, top: int, first := Place{}) -> (steps: []Trace_Step, ok: bool) {
 	begun := 1 if first.source != nil else 0
-	count := min(top + begun, TRACE_MOST)
+	count := min(top + begun, steps_most(vm))
 	if count == 0 {
 		return nil, true
 	}

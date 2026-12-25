@@ -1517,6 +1517,8 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 		(entry_add(vm, vm.protos[n.proto], vm.names[.Name], f.name, HIDDEN) != nil) or_return
 		(entry_add(vm, vm.protos[n.proto], vm.names[.Message], vm.names[.Empty], HIDDEN) != nil) or_return
 	}
+	vm.names[.Error_Class] = object_value(base)
+	(entry_add(vm, base, vm.names[.Stack_Trace_Limit], int_value(TRACE_USUAL), PLAIN) != nil) or_return
 	return getter_add(vm, vm.protos[.Error], "stack", error_stack, error_stack_set)
 }
 

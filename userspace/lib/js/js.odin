@@ -80,7 +80,7 @@ Name :: enum u8 {
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor, Throw, Callee, As, From, Default_Export,
+	Has, Add, Private_Constructor, Throw, Callee, As, From, Default_Export, Stack_Trace_Limit,
 	// With Get, Set and Has the traps of a Proxy
 	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
 	Prevent_Extensions, Set_Prototype_Of,
@@ -88,7 +88,7 @@ Name :: enum u8 {
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Match, Match_All, Replace,
 	Search, Split, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Buffer_Class, Shared_Class,
+	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Error_Class, Buffer_Class, Shared_Class,
 	Temporal, // the object, once there is one
 	Intl, // the same, and what belongs to it
 	Intl_Fallback, Number_Format_Class,
@@ -108,6 +108,7 @@ NAMES := #partial [Name]string {
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
 	.Callee = "callee", .As = "as", .From = "from", .Default_Export = "*default*", // which no name in a script can be
+	.Stack_Trace_Limit = "stackTraceLimit",
 	.Apply = "apply", .Construct = "construct", .Define_Property = "defineProperty", .Delete_Property = "deleteProperty",
 	.Get_Own_Property_Descriptor = "getOwnPropertyDescriptor", .Get_Prototype_Of = "getPrototypeOf", .Is_Extensible = "isExtensible",
 	.Own_Keys = "ownKeys", .Prevent_Extensions = "preventExtensions", .Set_Prototype_Of = "setPrototypeOf",
