@@ -78,9 +78,9 @@ PATTERN_METHODS := [?]Method {
 // `flags`, and then one for each Regexp_Flag
 @(private="file", rodata)
 REGEXP_ROWS := [?]Accessor_Row {
-	{"flags", regexp_flags, nil, 0}, {"global", regexp_flag, nil, 0}, {"ignoreCase", regexp_flag, nil, 1},
-	{"multiline", regexp_flag, nil, 2}, {"dotAll", regexp_flag, nil, 3}, {"unicode", regexp_flag, nil, 4},
-	{"sticky", regexp_flag, nil, 5}, {"source", regexp_source, nil, 0},
+	{"flags", regexp_flags, nil, 0}, {"hasIndices", regexp_flag, nil, 0}, {"global", regexp_flag, nil, 1},
+	{"ignoreCase", regexp_flag, nil, 2}, {"multiline", regexp_flag, nil, 3}, {"dotAll", regexp_flag, nil, 4},
+	{"unicode", regexp_flag, nil, 5}, {"sticky", regexp_flag, nil, 6}, {"source", regexp_source, nil, 0},
 }
 
 // Where those that `is_plain` asks for are in the table of RegExp.prototype
@@ -894,7 +894,36 @@ match_array :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String, ends: [^]i32
 	(entry_add(vm, a, vm.names[.Index], count_value(int(ends[0])), PLAIN) != nil) or_return
 	(entry_add(vm, a, vm.names[.Input], string_value(s), PLAIN) != nil) or_return
 	(entry_add(vm, a, vm.names[.Groups], groups, PLAIN) != nil) or_return
+	if .Has_Indices in r.how {
+		indices := indices_array(vm, r, ends) or_return
+		value_add(vm, a, "indices", object_value(indices), PLAIN) or_return
+	}
 	return object_value(a), true
+}
+
+// Where each group begins and ends
+// https://262.ecma-international.org/16.0/#sec-makematchindicesindexpairarray
+@(private="file")
+indices_array :: proc "contextless" (vm: ^VM, r: ^Regexp, ends: [^]i32) -> (a: ^Array, ok: bool) {
+	a = array_new(vm, int(r.groups))
+	(a != nil) or_return
+	mark := vm.temps_count
+	for i in 0 ..< int(r.groups) {
+		pair := UNDEFINED
+		if from, to := ends[i * 2], ends[i * 2 + 1]; from >= 0 && to >= 0 {
+			both := array_of(vm, int_value(from), int_value(to))
+			(both != nil) or_return
+			pair = object_value(both)
+		}
+		array_push(vm, a, pair) or_return
+		vm.temps_count = mark
+	}
+	groups := UNDEFINED
+	if r.names != nil {
+		o := groups_object(vm, r, a.items[:a.count]) or_return
+		groups = object_value(o)
+	}
+	return a, entry_add(vm, a, vm.names[.Groups], groups, PLAIN) != nil
 }
 
 @(private="file")

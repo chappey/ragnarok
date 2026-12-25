@@ -12,7 +12,8 @@ as deep as that and no deeper. Each step costs fuel, as there are patterns that 
 All of the 16th edition is there but the flag v.
 */
 
-Regexp_Flag :: enum u8 {
+Regexp_Flag :: enum u8 { // in the order of `flags`
+	Has_Indices,
 	Global,
 	Ignore_Case,
 	Multiline,
@@ -24,7 +25,7 @@ Regexp_Flag :: enum u8 {
 Regexp_Flags :: bit_set[Regexp_Flag; u8]
 
 @(private, rodata)
-REGEXP_LETTERS := [Regexp_Flag]u8{.Global = 'g', .Ignore_Case = 'i', .Multiline = 'm', .Dot_All = 's', .Unicode = 'u', .Sticky = 'y'}
+REGEXP_LETTERS := [Regexp_Flag]u8{.Has_Indices = 'd', .Global = 'g', .Ignore_Case = 'i', .Multiline = 'm', .Dot_All = 's', .Unicode = 'u', .Sticky = 'y'}
 
 @(private)
 WORDS_MOST  :: 1 << 20 // our choice: of one program

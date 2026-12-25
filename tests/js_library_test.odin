@@ -671,3 +671,10 @@ js_promise_keyed :: proc(t: ^testing.T) {
 	prints(t, "var o = {get a() { delete this.b; return 1 }, b: 2, c: 3}, twice = {then(yes) { yes(1); yes(2) }}; twice.constructor = Promise; Promise.allKeyed(o).then(r => log(JSON.stringify(r))); Promise.allKeyed({x: twice, y: 3}).then(r => log(JSON.stringify(r)))",
 		"{\"a\":1,\"c\":3};{\"x\":1,\"y\":3};")
 }
+
+@(test)
+js_pattern_indices :: proc(t: ^testing.T) {
+	prints(t, `var m = /a(?<n>b)?(c)/d.exec('xacabc'); log(m.indices.join('|'), 'n' in m.indices.groups, m.indices.groups.n, Object.getPrototypeOf(m.indices.groups), /(b)/d.exec('ab').indices[1], /b/d.exec('b').indices.groups, 'indices' in /b/.exec('b'), Array.isArray(m.indices))`, "1,3||2,3 true   1,2  false true;")
+	prints(t, `log(/a/dgimsuy.flags, /a/d.hasIndices, /a/.hasIndices, RegExp.prototype.hasIndices, fails(() => new RegExp('a', 'dd')), Object.getOwnPropertyDescriptor(RegExp.prototype, 'hasIndices').get.name); var r = /(?<a>.)/dg; log([...'xy'.matchAll(r)].map(m => m.indices.groups.a).join('|'), Object.keys(/a/d.exec('a')))`, "dgimsuy true false  SyntaxError get hasIndices;0,1|1,2 0,index,input,groups,indices;")
+	prints(t, `var m = /\u{1F600}(.)/du.exec('a\u{1F600}b'); log(m.indices.join('|')); Object.defineProperty(Array.prototype, 0, {set() { log('asked') }, configurable: true}); log(/a/d.exec('a').indices[0].length); delete Array.prototype[0]`, "1,4|3,4;2;")
+}
