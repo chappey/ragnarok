@@ -102,6 +102,7 @@ zip :: proc "contextless" () {
 	}
 	zip_check(archive.write_end(&g_writer))
 }
+
 // The path as it was typed, without its volume and anything that would lead up.
 name_make :: proc "contextless" (path: string, into: []u8) -> string {
 	rest := path

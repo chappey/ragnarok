@@ -195,6 +195,7 @@ attempt_yield :: proc "contextless" (attempts: []Attempt) -> (due: u64) {
 	oldest.state = .Over
 	return 0
 }
+
 @(private="file")
 attempts_end :: proc "contextless" (attempts: []Attempt) {
 	for a in attempts {
