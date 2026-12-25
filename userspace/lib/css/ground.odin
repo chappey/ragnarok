@@ -93,7 +93,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 		return true
 	case .Box_Shadow, .Object_Fit, .Object_Position:
 		pieces: [PIECES_MOST]Piece
-		sizes := Sizes{16, 16, 18, {}}
+		sizes := Sizes{font = 16, root = 16, line = 18}
 		count, ok := pieces_read(c, from, to, &sizes, &pieces)
 		if !ok || (count != 1 && p == .Object_Fit) {
 			return false
@@ -115,7 +115,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 			}
 		}
 		pieces: [PIECES_MOST]Piece
-		sizes := Sizes{16, 16, 18, {}}
+		sizes := Sizes{font = 16, root = 16, line = 18}
 		count, ok := pieces_read(c, from, end, &sizes, &pieces)
 		if !ok || count > (4 if p == .Mask_Position else 2) {
 			return false
@@ -127,7 +127,7 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 
 @(private)
 sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
-	return {s.size, c.root_size, line_of(s), s.near}
+	return {s.size, c.root_size, line_of(s), s.near, s.color[.Color], nil}
 }
 
 // The boxes that the pictures behind an element begin at, and that they and its color end at: Border_Box, Padding_Box or

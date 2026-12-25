@@ -5,10 +5,10 @@ import "lib:html"
 import "lib:math"
 
 /*
-What makes boxes shine: gradients, shadows, pictures that fit, and the colors of other spaces.
+What makes boxes shine: gradients, shadows, and pictures that fit.
 
-https://www.w3.org/TR/css-images-3/ https://www.w3.org/TR/css-backgrounds-3/ https://www.w3.org/TR/css-color-4/
-Left out: conic-gradient(), and spaces to mix colors in other than that of the screen.
+https://www.w3.org/TR/css-images-3/ https://www.w3.org/TR/css-backgrounds-3/
+Left out: conic-gradient().
 */
 
 GROUNDS_MOST :: 8 // our choice
@@ -89,7 +89,9 @@ is_text_ground :: proc "contextless" (c: ^Sheets, s: ^Style) -> bool {
 
 // -- Gradients --
 
-GRADIENT_STOPS :: 24 // our choice
+GRADIENT_STOPS :: 24 // our choice: that a page has
+@(private)
+SPACE_STOPS :: 48 // our choice: with those that stand in for the way between two colors in another space
 
 Stop :: struct {
 	at:    f32, // 0 is the start of the gradient, and 1 its end
@@ -101,7 +103,7 @@ Gradient :: struct {
 	radial, repeats: bool,
 	way, center: [2]f32,
 	start: f32,
-	stops: [GRADIENT_STOPS]Stop,
+	stops: [SPACE_STOPS]Stop,
 	count: int,
 }
 
@@ -134,6 +136,8 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 	sizes := sizes_of(c, s)
 	way := [2]f32{0, 1}
 	center := [2]f32{w / 2, h / 2}
+	how := Blend{}
+	has_space := false // else it is that of the screen, or Oklab with a color that is not in an old form
 	circle, extent := false, Extent.Farthest_Corner
 	radius: [2]f32
 	radius_count := 0
@@ -195,16 +199,9 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 			case html.same(word, "closest-corner"):  extent = .Closest_Corner
 			case html.same(word, "farthest-side"):   extent = .Farthest_Side
 			case html.same(word, "farthest-corner"): extent = .Farthest_Corner
-			case html.same(word, "in"): // a color space, which we do not mind
-				for {
-					before := ahead
-					one := next_solid(&ahead)
-					if one.kind == .Ident && !html.same(text_of(c, one.text), "at") {
-						continue
-					}
-					ahead = before
-					break
-				}
+			case html.same(word, "in"):
+				how = blend_read(&ahead) or_return
+				has_space = true
 			case html.same(word, "at"):
 				begin_ := ahead.at
 				end := begin_
@@ -280,15 +277,18 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 		#partial switch d.kind {
 		case .Color, .Current:
 			color, has_color = d.color if d.kind == .Color else s.color[.Color], true
+			if d.unit == .Q && !has_space {
+				how, has_space = {space = .Oklab}, true
+			}
 			if i + 1 < count && !pieces[i + 1].comma {
 				continue // its place comes next
 			}
-			if g.count < len(g.stops) {
+			if g.count < GRADIENT_STOPS {
 				g.stops[g.count] = {UNSAID, color}
 				g.count += 1
 			}
 		case .Length, .Percent, .Number:
-			if fresh || !has_color || g.count == len(g.stops) {
+			if fresh || !has_color || g.count == GRADIENT_STOPS {
 				continue // a hint for the middle
 			}
 			g.stops[g.count] = {of_side(length_make(c, d, &sizes), radius.x) / radius.x, color}
@@ -327,7 +327,35 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 			stops[k].at = stops[k - 1].at + step
 		}
 	}
+	if how.space != .Srgb {
+		stops_bend(&g, how)
+	}
 	return g, true
+}
+
+// Puts colors between those of a gradient that is mixed in another space, near enough to each other to go straight from
+// one to the next. https://www.w3.org/TR/css-images-4/#coloring-gradient-line
+@(private = "file")
+stops_bend :: proc "contextless" (g: ^Gradient, how: Blend) {
+	if g.count < 2 {
+		return
+	}
+	own := g.stops
+	count := g.count
+	steps := (SPACE_STOPS - 1) / (count - 1)
+	steps -= steps % 2 if steps > 1 else 0 // so that the middle is right
+	g.count = 0
+	for i in 0 ..< count - 1 {
+		a, b := own[i], own[i + 1]
+		from, to := tint_of(a.color), tint_of(b.color)
+		for k in 0 ..< (steps if b.at > a.at else 1) {
+			part := f32(k) / f32(steps)
+			g.stops[g.count] = {math.lerp(a.at, b.at, part), a.color if k == 0 else color_of(tints_mix(from, to, part, how))}
+			g.count += 1
+		}
+	}
+	g.stops[g.count] = own[count - 1]
+	g.count += 1
 }
 
 // The color there, mixed as if it lay on what is behind it. https://www.w3.org/TR/css-images-3/#color-stop-syntax
@@ -439,116 +467,4 @@ object_place :: proc "contextless" (c: ^Sheets, s: ^Style, box, own: [2]f32) -> 
 		at = {of_side(place.x, box.x - size.x), of_side(place.y, box.y - size.y)}
 	}
 	return
-}
-
-// -- Colors --
-
-// Between two colors, each as strong as it is solid. https://www.w3.org/TR/css-color-4/#interpolation-alpha
-@(private)
-colors_mix :: proc "contextless" (a, b: u32, part: f32) -> (mixed: u32) {
-	part_a, part_b := f32(a >> 24) * (1 - part), f32(b >> 24) * part
-	alpha := part_a + part_b
-	if alpha <= 0 {
-		return b & 0xFFFFFF
-	}
-	mixed = u32(clamp(alpha, 0, 255) + 0.5)
-	for shift in ([3]u32{16, 8, 0}) {
-		value := (f32(a >> shift & 255) * part_a + f32(b >> shift & 255) * part_b) / alpha
-		mixed = mixed << 8 | u32(clamp(value, 0, 255) + 0.5)
-	}
-	return
-}
-
-// Behind the ( of color-mix(). The space to mix in is taken for that of the screen.
-// https://www.w3.org/TR/css-color-5/#color-mix
-@(private)
-color_mix :: proc "contextless" (r: ^Reader, depth: int) -> (color: u32, ok: bool) {
-	colors: [2]u32
-	parts := [2]f32{-1, -1}
-	at, commas := 0, 0
-	has: [2]bool
-	for {
-		t := next_solid(r)
-		#partial switch t.kind {
-		case .End, .Close:
-			if !has[0] || !has[1] {
-				return
-			}
-			a, b := parts[0], parts[1]
-			a, b = a if a >= 0 else 100 - b if b >= 0 else 50, b if b >= 0 else 100 - a if a >= 0 else 50
-			sum := a + b
-			if sum <= 0 {
-				return
-			}
-			color = colors_mix(colors[0], colors[1], b / sum)
-			if sum < 100 {
-				color = color & 0xFFFFFF | u32(f32(color >> 24) * sum / 100 + 0.5) << 24
-			}
-			return color, true
-		case .Comma:
-			commas += 1
-			at = commas - 1
-			if at > 1 {
-				return
-			}
-		case .Percent:
-			if commas == 0 {
-				return
-			}
-			parts[at] = clamp(t.number, 0, 100)
-		case:
-			if commas > 0 {
-				colors[at] = color_token(r, &t, depth + 1) or_return
-				has[at] = true
-			}
-		}
-	}
-}
-
-// From how strong and in which direction to the two axes. https://www.w3.org/TR/css-color-4/#lch-to-lab
-@(private)
-polar :: proc "contextless" (p: [4]f32) -> [4]f32 {
-	sine, cosine := math.sincos(clamp(p[2], -1e5, 1e5) * math.PI / 180)
-	return {p[0], max(p[1], 0) * cosine, max(p[1], 0) * sine, p[3]}
-}
-
-// https://www.w3.org/TR/css-color-4/#color-conversion-code
-@(private)
-from_light :: proc "contextless" (r, g, b, alpha: f32) -> (mixed: [4]f32) {
-	for v, i in ([3]f32{r, g, b}) {
-		mixed[i] = 255 * (12.92 * v if v <= 0.0031308 else 1.055 * math.pow(min(v, 1), 1 / 2.4) - 0.055)
-	}
-	mixed[3] = alpha
-	return
-}
-
-@(private)
-oklab_mix :: proc "contextless" (p: [4]f32) -> [4]f32 {
-	light := clamp(p[0], 0, 1)
-	l := light + 0.3963377774 * p[1] + 0.2158037573 * p[2]
-	m := light - 0.1055613458 * p[1] - 0.0638541728 * p[2]
-	s := light - 0.0894841775 * p[1] - 1.2914855480 * p[2]
-	l, m, s = l * l * l, m * m * m, s * s * s
-	return from_light(
-		4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-		-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-		-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
-		p[3],
-	)
-}
-
-@(private)
-lab_mix :: proc "contextless" (p: [4]f32) -> [4]f32 {
-	fy := (clamp(p[0], 0, 100) + 16) / 116
-	back :: proc "contextless" (f: f32) -> f32 {
-		return f * f * f if f > 24.0 / 116 else (116 * f - 16) * 27 / 24389
-	}
-	// As it is under the white of paper, D50, with what turns that into the one of the screen
-	x, y, z := back(fy + p[1] / 500) * 0.9642957, back(fy), back(fy - p[2] / 200) * 0.8251046
-	return from_light(
-		3.1341359 * x - 1.6173864 * y - 0.4906620 * z,
-		-0.9787955 * x + 1.9162544 * y + 0.0334427 * z,
-		0.0719554 * x - 0.2289768 * y + 1.4053861 * z,
-		p[3],
-	)
 }

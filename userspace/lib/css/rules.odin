@@ -653,7 +653,7 @@ Around :: struct {
 @(private)
 feature_fits :: proc "contextless" (r: ^Reader, depth: int, given: ^Around = nil) -> (fits, known: bool) {
 	c := r.c
-	around := given^ if given != nil else Around{c.width, c.height, {16 * c.zoom, 16 * c.zoom, 18 * c.zoom, {}}, false}
+	around := given^ if given != nil else Around{c.width, c.height, {font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}, false}
 	tokens: [16]Token
 	count := 0
 	from := r.at
@@ -888,6 +888,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 			case .Function:
 				raw |= is_replaced(text_of(c, t.text))
 				computed |= math_is(text_of(c, t.text))
+				is_gradient := gradient_is(text_of(c, t.text)) // which is read with its element anyway
 				depth := 1
 				for depth > 0 {
 					inner := next(r)
@@ -896,6 +897,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 						raw |= is_replaced(text_of(c, inner.text))
 						computed |= math_is(text_of(c, inner.text))
 						depth += 1
+					case .Ident: computed |= !is_gradient && html.same(text_of(c, inner.text), "currentcolor")
 					case .Open: depth += 1
 					case .Close: depth -= 1
 					case .End: depth = 0

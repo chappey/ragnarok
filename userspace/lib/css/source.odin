@@ -11,7 +11,7 @@ source_width :: proc "contextless" (c: ^Sheets, sizes: string) -> f32 {
 	defer c.used = used
 	all := keep(c, sizes)
 	r := Reader{c, int(all.at), int(all.at + all.count)}
-	font := Sizes{16 * c.zoom, 16 * c.zoom, 18 * c.zoom, {}}
+	font := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
 	for {
 		from, last := r.at, r.at
 		value, ok := f32(0), false

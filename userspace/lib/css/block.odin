@@ -896,8 +896,8 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 			name := text_of(c, t.text)
 			if html.same(name, "rgb") || html.same(name, "rgba") || html.same(name, "hsl") || html.same(name, "hsla") {
 				inside := r.at
-				if color, ok := color_function(&r, name); ok {
-					out_color(b, color)
+				if tint, ok := tint_function(&r, name, nil); ok && !tint.modern {
+					out_color(b, color_of(tint))
 					continue
 				}
 				r.at = inside

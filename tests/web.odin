@@ -456,13 +456,61 @@ css_reads_colors :: proc(t: ^testing.T) {
 	for c in ([]struct{text: string, color: u32}{
 		{"#abc", 0xFFAABBCC}, {"#01020380", 0x80010203}, {"red", 0xFFFF0000}, {"RED", 0xFFFF0000}, {"rgb(1, 2, 3)", 0xFF010203},
 		{"rgb(1 2 3 / 0)", 0x00010203}, {"hsl(120 100% 50%)", 0xFF00FF00}, {"transparent", 0},
+		{"hsl(0.5turn, 100%, 50%, 50%)", 0x8000FFFF}, {"hwb(150 20% 10%)", 0xFF33E68C}, {"hwb(90 80 80)", 0xFF808080},
+		{"color(srgb 1 0.5 none / 0.5)", 0x80FF8000}, {"color(srgb-linear 0.5 0 0)", 0xFFBC0000}, {"color(xyz 0.3127 0.329 0.3583)", 0xFF9B9B9B},
+		{"color(display-p3 1 1 1)", 0xFFFFFFFF}, {"color(a98-rgb 1 1 1)", 0xFFFFFFFF}, {"color(prophoto-rgb 1 1 1)", 0xFFFFFFFF},
+		{"color(rec2020 1 1 1)", 0xFFFFFFFF}, {"lab(100 0 0)", 0xFFFFFFFF}, {"oklch(1 0 0)", 0xFFFFFFFF},
+		// The example of https://www.w3.org/TR/css-color-5/#color-mix-percent-norm
+		{"color-mix(in lch, purple, plum)", 0xFFAF5CAE}, {"color-mix(in lch, purple 30%, plum 30%)", 0x99AF5CAE},
+		{"color-mix(in srgb, red, blue 25%)", 0xFFBF0040}, {"color-mix(in srgb, red 40%, transparent)", 0x66FF0000},
+		{"color-mix(in hsl longer hue, red, lime)", 0xFF0000FF}, {"color-mix(in hsl, red, white)", 0xFFDF9F9F},
+		{"color-mix(in srgb, red, lime, blue, black)", 0xFF404040}, {"color-mix(red, red)", 0xFFFF0000},
+		{"rgb(from rebeccapurple r calc(g * 2) 0 / 50%)", 0x80666600}, {"hsl(from red calc(h + 120) s l)", 0xFF00FF00},
+		{"oklch(from red l 0 h / calc(alpha / 2))", 0x80888888}, {"color(from #336699 srgb b g r)", 0xFF996633}, {"alpha(from teal / 0.5)", 0x80008080},
+		{"contrast-color(navy)", 0xFFFFFFFF}, {"contrast-color(yellow)", 0xFF000000}, {"light-dark(red, blue)", 0xFFFF0000},
 	}) {
 		color, ok := css.color_parse(c.text)
 		testing.expectf(t, ok && color == c.color, "%s: 0x%x", c.text, color)
 	}
-	for text in ([]string{"", "#", "#12", "#12345", "#xyz", "rgb(1,2", "nocolor"}) {
+	for text in ([]string{"", "#", "#12", "#12345", "#xyz", "rgb(1,2", "nocolor", "rgb(1, 2 3)", "rgb(1 2 3 4)", "rgb(1, 2, 3 / 4)", "hsl(1px 2% 3%)", "hsl(10% 2% 3%)", "lab(1, 2, 3)",
+		"color(1 2 3)", "color(lab 1 2 3)", "color(srgb 1 2)", "color-mix(in srgb, red)x", "color-mix(in nowhere, red, blue)", "color-mix(in srgb red, blue)",
+		"color-mix(in srgb longer hue, red, blue)", "color-mix(in srgb, red -1%, blue)", "color-mix(in srgb, red blue)", "color-mix(in srgb, red,)",
+		"rgb(r g b)", "rgb(from red, 1, 2, 3)", "rgb(from red l g b)", "alpha(from red)", "alpha(red / 1)", "contrast-color()"}) {
 		_, ok := css.color_parse(text)
 		testing.expectf(t, !ok, "%q", text)
+	}
+}
+
+// Those that need the element, and those between the colors of a gradient
+// https://www.w3.org/TR/css-color-4/#currentcolor-color https://www.w3.org/TR/css-images-4/#coloring-gradient-line
+@(test)
+css_makes_colors_of_others :: proc(t: ^testing.T) {
+	c := css_read(CSS_PAGE, `#box{--c:#00f;color:red;background-color:color-mix(in srgb,currentcolor 50%,var(--c));border-left:1px solid rgb(from currentcolor 0 r 0);
+		background-image:linear-gradient(in hsl,red,lime)}`)
+	s := css_style(c, "box")
+	testing.expect_value(t, s.color[.Background_Color], 0xFF800080)
+	testing.expect_value(t, s.color[.Border_Left_Color], 0xFF00FF00)
+	at_half :: proc(c: ^css.Sheets, s: ^css.Style, text: string) -> u32 {
+		at := c.used
+		c.used += copy(c.bytes[c.used:], text)
+		g, _ := css.gradient_read(c, s, {u32(at), u32(len(text))}, {100, 100})
+		return css.gradient_color(&g, 0.5)
+	}
+	near :: proc(a, b: u32) -> bool {
+		off := 0
+		for shift in ([]u32{0, 8, 16, 24}) {
+			off = max(off, abs(int(a >> shift & 255) - int(b >> shift & 255)))
+		}
+		return off <= 3
+	}
+	for one in ([]struct{text: string, color: u32}{
+		{"linear-gradient(red, lime)", 0xFF808000}, {"linear-gradient(in hsl, red, lime)", 0xFFFFFF00}, {"linear-gradient(to right in hsl longer hue, red, lime)", 0xFF0000FF},
+		{"linear-gradient(in srgb-linear to right, red, lime)", 0xFFBCBC00}, {"linear-gradient(currentcolor, transparent)", 0x80FF0000},
+		{"linear-gradient(color(srgb 1 0 0), blue)", 0xFF8C53A2}, {"linear-gradient(in oklab, red, blue)", 0xFF8C53A2},
+		{"linear-gradient(in srgb, color(srgb 1 0 0), blue)", 0xFF800080}, {"radial-gradient(circle in hsl at center, red, lime)", 0xFFFFFF00},
+	}) {
+		color := at_half(c, s, one.text)
+		testing.expectf(t, near(color, one.color), "%s: 0x%x", one.text, color)
 	}
 }
 

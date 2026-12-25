@@ -481,7 +481,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_of(from), s.near}
+	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
@@ -496,6 +496,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	apply(c, s, from, line_at, &sizes)
 	sizes.line = line_of(s)
 	apply(c, s, from, color_at, &sizes)
+	sizes.color = s.color[.Color]
 	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
 		s.color[p] = s.color[.Color]
 	}

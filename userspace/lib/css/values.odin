@@ -35,6 +35,8 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 Sizes :: struct {
 	font, root, line: f32,
 	near: [2]u16, // Style.near
+	color:  u32, // what currentcolor is
+	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
 }
 
 // https://www.w3.org/TR/css-values-4/#lengths
@@ -74,9 +76,9 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 
 // -- Colors: https://www.w3.org/TR/css-color-4/ --
 
-COLOR_BYTES_MOST :: 128 // our choice: no color takes more to write
+COLOR_BYTES_MOST :: 256 // our choice: no color takes more to write
 
-// A color that stands alone, as 0xAARRGGBB: #hex, a name, rgb() and hsl().
+// A color that stands alone, as 0xAARRGGBB: #hex, a name, or a function.
 color_parse :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	if len(text) > COLOR_BYTES_MOST {
 		return
@@ -103,8 +105,8 @@ color_parse_any :: #force_no_inline proc "contextless" (text: string) -> (color:
 	c.bytes, c.used = transmute([]u8)text, len(text)
 	r := Reader{&c, 0, len(text)}
 	t := next_solid(&r)
-	color = color_token(&r, &t) or_return
-	return color, next_solid(&r).kind == .End
+	tint := tint_read(&r, &t, nil) or_return
+	return color_of(tint), next_solid(&r).kind == .End
 }
 
 @(private)
@@ -211,134 +213,6 @@ color_legacy :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	return color, true
 }
 
-@(private)
-COLOR_DEPTH :: 8 // our choice: colors within each other
-
-// Behind the ( of rgb(), hsl() and their like, with commas or without
-@(private)
-color_function :: proc "contextless" (r: ^Reader, name: string, depth := 0) -> (color: u32, ok: bool) {
-	if depth > COLOR_DEPTH {
-		return
-	}
-	is_rgb := html.same(name, "rgb") || html.same(name, "rgba")
-	is_hsl := html.same(name, "hsl") || html.same(name, "hsla")
-	is_oklab, is_oklch := html.same(name, "oklab"), html.same(name, "oklch")
-	is_lab, is_lch := html.same(name, "lab"), html.same(name, "lch")
-	wide := is_oklab || is_oklch || is_lab || is_lch || html.same(name, "color")
-	if html.same(name, "color-mix") {
-		return color_mix(r, depth)
-	}
-	if !is_rgb && !is_hsl && !wide {
-		if html.same(name, "light-dark") { // the first one
-			t := next_solid(r)
-			color, ok = color_token(r, &t, depth + 1)
-			block_skip(r)
-		}
-		return
-	}
-	parts: [4]f32
-	parts[3] = 1
-	count := 0
-	sizes := Sizes{16, 16, 16, {}}
-	for {
-		t := next_solid(r)
-		value := t.number
-		is_percent := t.kind == .Percent
-		#partial switch t.kind {
-		case .Close, .End:
-			if count < 3 || count > 4 {
-				return
-			}
-			if is_hsl {
-				parts = hsl_mix(parts[0], parts[1], parts[2], parts[3])
-			} else if is_oklab || is_oklch {
-				parts = oklab_mix(polar(parts) if is_oklch else parts)
-			} else if is_lab || is_lch {
-				parts = lab_mix(polar(parts) if is_lch else parts)
-			}
-			color = u32(clamp(parts[3], 0, 1) * 255 + 0.5)
-			for p in parts[:3] {
-				color = color << 8 | u32(clamp(p, 0, 255) + 0.5)
-			}
-			return color, true
-		case .Comma: continue
-		case .Delim:
-			if t.char == '/' {
-				continue
-			}
-			return
-		case .Number, .Percent, .Dimension:
-		case .Ident:
-			word := text_of(r.c, t.text)
-			if wide && count == 0 && (html.same(word, "srgb") || html.same(word, "display-p3")) {
-				continue // the two are close enough for a page
-			}
-			if !html.same(word, "none") {
-				return
-			}
-			value = 0
-		case .Function:
-			fn := text_of(r.c, t.text)
-			if !math_is(fn) {
-				return
-			}
-			sum := function_read(r, &sizes, fn, 0)
-			if !sum.ok {
-				return
-			}
-			is_percent = sum.percent != 0
-			value = sum.percent if is_percent else sum.px
-		case: return
-		}
-		if count == 4 {
-			return
-		}
-		if count == 3 {
-			value = value / 100 if is_percent else value
-		} else if wide { // https://www.w3.org/TR/css-color-4/#ok-lab
-			full := f32(255)
-			if is_oklab || is_oklch {
-				full = 1 if count == 0 else 0.4
-			} else if is_lab || is_lch {
-				full = 100 if count == 0 else 150 if is_lch else 125
-			}
-			value = value / 100 * full if is_percent else value * (255 if full == 255 else 1)
-		} else if is_rgb && is_percent {
-			value *= 2.55
-		}
-		parts[count] = value
-		count += 1
-	}
-}
-
-// https://www.w3.org/TR/css-color-4/#hsl-to-rgb
-@(private)
-hsl_mix :: proc "contextless" (hue, saturation, lightness, alpha: f32) -> (mixed: [4]f32) {
-	h := hue
-	for _ in 0 ..< 8 {
-		h += 360 if h < 0 else -360 if h >= 360 else 0
-	}
-	h = clamp(h, 0, 360)
-	s, l := clamp(saturation, 0, 100) / 100, clamp(lightness, 0, 100) / 100
-	for i in 0 ..< 3 {
-		k := (0 if i == 0 else 8 if i == 1 else 4) + h / 30
-		k -= 12 if k >= 12 else 0
-		mixed[i] = 255 * (l - s * min(l, 1 - l) * max(-1, min(k - 3, 9 - k, 1)))
-	}
-	mixed[3] = alpha
-	return
-}
-
-@(private)
-color_token :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (color: u32, ok: bool) {
-	#partial switch t.kind {
-	case .Hash:     return color_hex(text_of(r.c, t.text))
-	case .Ident:    return color_named(text_of(r.c, t.text))
-	case .Function: return color_function(r, text_of(r.c, t.text), depth)
-	}
-	return
-}
-
 // -- Properties --
 
 // One part of a value, with whatever functions it had read already
@@ -405,8 +279,11 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 					p.d.kind, p.d.number = .Percent, sum.percent
 					p.d.color = transmute(u32)sum.px // both of them: see length_make
 				}
-			} else if color, is_color := color_function(&r, name); is_color {
-				p.d.kind, p.d.color = .Color, color
+			} else if tint, is_color := tint_function(&r, name, s); is_color {
+				p.d.kind, p.d.color = .Color, color_of(tint)
+				if tint.modern {
+					p.d.unit = .Q // says so to a gradient
+				}
 			} else {
 				p.d.kind = .Nothing // a gradient, a counter, or passed over: attr()
 				p.d.span = t.text if gradient_is(name) else {}

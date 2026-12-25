@@ -340,6 +340,11 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 		}
 	case .Ident: // https://www.w3.org/TR/css-values-4/#calc-constants
 		word := text_of(r.c, t.text)
+		if s.origin != nil {
+			if part := origin_part(s.origin, word); part >= 0 {
+				return {s.origin.parts[part], 0, .Number, true}
+			}
+		}
 		switch {
 		case html.same(word, "e"):         return {math.E, 0, .Number, true}
 		case html.same(word, "pi"):        return {math.PI, 0, .Number, true}

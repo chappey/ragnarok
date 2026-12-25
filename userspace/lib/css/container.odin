@@ -115,7 +115,7 @@ query_one_fits :: proc "contextless" (c: ^Sheets, q: ^Query, from: Id) -> bool {
 		}
 		if q.seen != r.container {
 			one := &c.containers[r.container]
-			around := Around{one.w, one.h, {s.size, c.root_size, line_of(s), s.near}, true}
+			around := Around{one.w, one.h, sizes_of(c, s), true}
 			reader := Reader{c, int(q.condition.at), int(q.condition.at + q.condition.count)}
 			fits, known := condition_fits(&reader, &around, 0)
 			q.seen, q.fits = r.container, fits && known && one.is_known
