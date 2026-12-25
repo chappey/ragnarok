@@ -25,6 +25,7 @@ key control+s
 shows Saved sheet-1.sheet
 run cat 1:/sheets/sheet-1.sheet
 says B3 =SUM(B1:B2)
+# The window to choose a file takes keys only once none has come for 0.4 s, but Escape at once.
 key f12
 wait window files
 wait still 500
@@ -85,7 +86,7 @@ says yule_market.xlsx
 # One from elsewhere is opened by the user's choice, and changed there. Escape changes nothing.
 key control+shift+o
 wait window files
-wait still 500
+wait still
 key escape
 wait gone files
 wait window yule_market.sheet
@@ -110,7 +111,7 @@ shows A4 across
 key j
 key enter
 wait window files
-wait still
+wait still 500
 key control+u
 type feast.pdf
 key enter

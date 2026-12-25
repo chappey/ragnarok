@@ -13,9 +13,10 @@ wait window read
 wait gone launcher
 wait still
 shows near.md
+# The window to choose a file takes keys only once none has come for 0.4 s, but Escape at once.
 key shift+o
 wait window files
-wait still 500
+wait still
 key escape
 wait gone files
 wait still
@@ -36,7 +37,7 @@ wait still
 shows elsewhere.md
 key shift+f
 wait window files
-wait still 500
+wait still
 shows 1:/far
 key super+c
 wait gone files
