@@ -34,6 +34,8 @@ g_bookmark_count: int
 @(private = "file")
 g_bookmarks_file, g_cookies_file, g_settings_file: ^ipc.Files
 @(private = "file")
+g_bookmarks_unread: bool // the file is there and could not be read, so it is not written over
+@(private = "file")
 g_settings: settings.Settings
 g_saves: ^app.Folder
 g_local: ^app.Folder // the page from the disk: the one that this program was started with, or else the one that came with the system
@@ -164,13 +166,18 @@ local_is_asked :: proc "contextless" () -> bool {
 	return g_local != nil && g_bookmarks_file == nil
 }
 
+// All that is in a file; one that is not there yet is empty. Whoever writes it later loses what an error left out.
 @(private = "file")
-file_text :: proc "contextless" (f: ^ipc.Files) -> string {
-	if f == nil || ipc.fs_call(f, .Open) != .None {
-		return ""
+file_text :: proc "contextless" (f: ^ipc.Files) -> (text: string, error: ipc.Fs_Error) {
+	if f == nil {
+		return
 	}
-	count, _ := ipc.fs_load(f, g_text[:])
-	return string(g_text[:count])
+	if error = ipc.fs_call(f, .Open); error != .None {
+		return "", .None if error == .Not_Found else error
+	}
+	count: int
+	count, error = ipc.fs_load(f, g_text[:])
+	return string(g_text[:count]), error
 }
 
 @(private = "file")
@@ -203,7 +210,12 @@ bookmarks_load :: proc "contextless" () {
 			}
 		}
 	}
-	r := ini.reader(file_text(g_bookmarks_file))
+	text, error := file_text(g_bookmarks_file)
+	if error != .None {
+		g_bookmarks_unread = true
+		note_set("The bookmarks cannot be read: ", ipc.fs_error_text(error))
+	}
+	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		if section != "bookmark" {
 			continue
@@ -297,6 +309,10 @@ bookmark_address :: proc "contextless" (b: ^Bookmark, path: []u8) -> string {
 
 @(private = "file")
 bookmarks_save :: proc "contextless" (done: string) {
+	if g_bookmarks_unread {
+		note_set("The bookmarks could not be read, so they are not saved. Open browse again")
+		return
+	}
 	w := ini.Writer{into = g_text[:]}
 	path: [ipc.PATH_BYTES_MOST + 8]u8
 	for &b in g_bookmarks[:g_bookmark_count] {
@@ -318,7 +334,12 @@ bookmarks_save :: proc "contextless" (done: string) {
 
 @(private = "file")
 cookies_load :: proc "contextless" () {
-	r := ini.reader(file_text(g_cookies_file))
+	text, error := file_text(g_cookies_file)
+	if error != .None {
+		g_cookies_file = nil // it stays as it is
+		note_set("The cookies cannot be read: ", ipc.fs_error_text(error))
+	}
+	r := ini.reader(text)
 	host, path, name, content: [cookie.BYTES_MOST]u8
 	counts: [4]int
 	expires: u64
