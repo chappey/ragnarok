@@ -123,6 +123,7 @@ page_render :: proc "contextless" (d: ^Document, page: int, to: draw.Surface, at
 	r.programs_end = len(r.shared) &~ 15
 	r.programs = r.programs_end
 	r.stop, r.user_ptr = stop, user_ptr
+	r.raster.stop, r.raster.user_ptr = render_stop, r // one path can take seconds
 	if fonts != nil {
 		for bytes, i in ([3][]u8{fonts.sans, fonts.serif, fonts.mono}) {
 			system_open(&r.system[i], bytes)
@@ -164,13 +165,7 @@ render_stop :: proc "contextless" (user_ptr: rawptr) -> bool {
 // For what takes long by itself. False if it has to end.
 @(private)
 render_goes_on :: proc "contextless" (r: ^Render, w: ^Walk) -> bool {
-	if r.d.work < w.next_stop {
-		w.next_stop = r.d.work - STOP_WORK
-		if render_stop(r) {
-			r.d.work = 0
-		}
-	}
-	return r.d.work > 0
+	return walk_goes_on(w)
 }
 
 // -- Paths --
@@ -464,6 +459,10 @@ shape_fill :: proc "contextless" (r: ^Render, clip: ^draw.Clip, p: ^draw.Path, m
 	STRIPES_MOST :: 6 // our choice: halves of halves
 	error := draw.path_fill(&r.raster, r.to, clip, p, m, rule, paint)
 	if !charge(r.d, r.raster.work) || error != .Too_Complex || depth == STRIPES_MOST || clip.rect.h < 2 {
+		return
+	}
+	if render_stop(r) { // each half goes through all of the path again
+		r.d.work = 0
 		return
 	}
 	half := clip.rect.h / 2

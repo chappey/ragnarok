@@ -121,6 +121,18 @@ Walk :: struct {
 @(private)
 STOP_WORK :: 1 << 18 // our choice: about a millisecond
 
+// Asks `stop` after some work. False if the walk has to end.
+@(private)
+walk_goes_on :: proc "contextless" (w: ^Walk) -> bool {
+	if w.d.work < w.next_stop {
+		w.next_stop = w.d.work - STOP_WORK
+		if w.device.stop != nil && w.device.stop(w.device.user_ptr) {
+			w.d.work = 0
+		}
+	}
+	return w.d.work > 0
+}
+
 @(private)
 state_new :: proc "contextless" (ctm: Matrix, clip: draw.Clip) -> State {
 	return {ctm = ctm, scale = 1, line_width = 1, miter = 10, fill = {alpha = 1}, stroke = {alpha = 1}, group = 1, clip = clip}
@@ -156,6 +168,7 @@ page_walk :: proc "contextless" (d: ^Document, page: int, device: Device, to := 
 @(private)
 Reader :: struct {
 	d:           ^Document,
+	walk:        ^Walk,
 	stream:      Stream,
 	parts:       Value, // an array of streams, of which each goes on where the one before ends
 	parts_at:    int,
@@ -172,7 +185,8 @@ Reader :: struct {
 
 // `contents` is a stream or an array of them. The reader is in the arena, and so is what it reads.
 @(private)
-reader_open :: proc "contextless" (d: ^Document, contents: Value) -> ^Reader {
+reader_open :: proc "contextless" (w: ^Walk, contents: Value) -> ^Reader {
+	d := w.d
 	r := (^Reader)(raw_data(dsa.arena_reserve(&d.arena, size_of(Reader), 16)))
 	if r == nil {
 		return nil
@@ -181,7 +195,7 @@ reader_open :: proc "contextless" (d: ^Document, contents: Value) -> ^Reader {
 	if window == nil {
 		return nil
 	}
-	r.d, r.window = d, window
+	r.d, r.walk, r.window = d, w, window
 	r.stream = {source = {read = nothing_next}}
 	r.parts, r.parts_at, r.is_over, r.rest = {}, 0, false, nil
 	r.used, r.at, r.count, r.fills = 0, 0, 0, 0
@@ -203,6 +217,7 @@ reader_open :: proc "contextless" (d: ^Document, contents: Value) -> ^Reader {
 reader_fill :: proc "contextless" (r: ^Reader) {
 	left := r.used - r.at
 	r.fills += 1
+	r.is_over ||= !walk_goes_on(r.walk) // there can be megabytes without any operator
 	intrinsics.mem_copy(raw_data(r.window), raw_data(r.window[r.at:]), left)
 	charge(r.d, left)
 	r.at, r.used = 0, left
@@ -367,7 +382,7 @@ operand_last :: proc "contextless" (r: ^Reader) -> Value {
 @(private)
 content_walk :: proc "contextless" (w: ^Walk, contents, resources: Value) {
 	d := w.d
-	r := reader_open(d, contents)
+	r := reader_open(w, contents)
 	if r == nil {
 		return
 	}
@@ -378,12 +393,8 @@ content_walk :: proc "contextless" (w: ^Walk, contents, resources: Value) {
 	defer w.resources = outer
 	for operator in statement_next(r) {
 		s := &w.states[w.depth]
-		if d.work < w.next_stop {
-			w.next_stop = d.work - STOP_WORK
-			if w.device.stop != nil && w.device.stop(w.device.user_ptr) {
-				d.work = 0
-				break
-			}
+		if !walk_goes_on(w) {
+			break
 		}
 		if path_operator(w, r, s, operator) {
 			continue

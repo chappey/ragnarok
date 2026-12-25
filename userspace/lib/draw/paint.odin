@@ -158,7 +158,7 @@ clip_path :: proc "contextless" (r: ^Raster, c: ^Clip, p: ^Path, m: Mat2D, rule:
 target_begin :: proc "contextless" (r: ^Raster, clip: ^Clip, rect: Rect, t: Target) -> (seen: bool, error: Path_Error) {
 	r.target = t
 	r.target.clip, r.target.rect = clip^, rect
-	r.work = 0
+	r.work, r.asked = 0, 0
 	if is_empty(rect) {
 		return false, .None
 	}

@@ -32,6 +32,8 @@ WORK_MOST :: 1 << 22 // our choice: edges looked at for one path. After that eac
 @(private)
 WORK_ALL :: 1 << 24 // and after that nothing more is drawn, so that no path can hold a program up
 @(private)
+WORK_STOP :: 1 << 18 // our choice: about a millisecond, between two calls of Raster.stop
+@(private)
 WORK_LINE :: 1 // for each line of a path or of its curves, also one that cannot be seen
 @(private)
 WORK_STROKE :: 4 // the same for one that gets sides and a corner
@@ -77,6 +79,10 @@ Raster :: struct {
 	first, last:   int, // rows with edges
 	is_full:       bool,
 	work:          int,
+	asked:         int, // the work when `stop` was called last
+	// The caller can set these two after raster_open. True ends the path with .Too_Complex. It must not use this raster.
+	stop:          proc "contextless" (user_ptr: rawptr) -> bool,
+	user_ptr:      rawptr,
 	target:        Target,
 }
 
@@ -282,6 +288,12 @@ crossing_before :: proc "contextless" (a, b: ^Crossing) -> bool {
 raster_show :: proc "contextless" (r: ^Raster) {
 	count := 0
 	for y in r.first ..< r.last {
+		if r.stop != nil && r.work - r.asked >= WORK_STOP {
+			r.asked = r.work
+			if r.stop(r.user_ptr) {
+				r.work = WORK_ALL + 1
+			}
+		}
 		if r.work > WORK_ALL {
 			break
 		}
