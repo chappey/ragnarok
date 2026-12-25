@@ -387,7 +387,7 @@ sequence_do :: proc "contextless" (t: ^Terminal, byte: u8) {
 	case 'X': clear(t, here, min(here + n, line + t.columns)) // 8.3.38
 	case 'b': // 8.3.103
 		if t.last != 0 {
-			for _ in 0 ..< min(n, t.columns * t.rows) {
+			for _ in 0 ..< min(n, t.columns) { // our choice: more would fill the screen again and again, for a few bytes each
 				put(t, t.last)
 			}
 		}
