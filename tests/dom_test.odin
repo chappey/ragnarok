@@ -113,9 +113,9 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "stop %d;", serial)
 		},
-		sends    = proc "contextless" (user_ptr: rawptr, id: html.Id) -> (value: string, ok: bool) {
-			return html.attr(&the_page.d, id, "value")
-		},
+		sends    = control_holds,
+		choice   = proc "contextless" (user_ptr: rawptr, list: html.Id) -> html.Id {return chosen},
+		act      = control_acts,
 		complain = proc "contextless" (user_ptr: rawptr, text: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "%s;", text)
@@ -1237,5 +1237,79 @@ dom_has_xml_http_requests :: proc(t: ^testing.T) {
 	says(t, run(`x.open('GET', '/refused'); x.send(); console.log('after')`), "ask GET https://example.com:8080/refused Cors Same_Origin Follow \"\" \"none\";error 0 4;after;")
 	says(t, run(`x.open('GET', '/u', false); try { x.send() } catch (e) { console.log(e.name) } try { x.open('TRACE', '/') } catch (e) { console.log(e.name) } try { new XMLHttpRequest().send() } catch (e) { console.log(e.name) }`),
 		"NetworkError;SecurityError;InvalidStateError;")
+	free_all(context.temp_allocator)
+}
+
+// What the user and scripts have left in controls, as a browser would keep it
+@(private="file")
+Kept :: struct {
+	text:   [64]u8,
+	count:  int,
+	is_set: bool,
+	on:     bool,
+}
+@(private="file")
+kept: [256]Kept
+@(private="file")
+chosen: html.Id
+@(private="file")
+logs_acts: bool
+
+@(private="file")
+control_holds :: proc "contextless" (user_ptr: rawptr, id: html.Id) -> (value: string, ok: bool) {
+	k := &kept[int(id) % len(kept)]
+	kind := html.control_of(&the_page.d, id)
+	if kind == .Checkbox || kind == .Radio {
+		value, ok = html.attr(&the_page.d, id, "value")
+		value = value if ok else "on"
+		_, ok = html.attr(&the_page.d, id, "checked")
+		return value, k.on if k.is_set else ok
+	}
+	if k.is_set {
+		return string(k.text[:k.count]), true
+	}
+	return html.attr(&the_page.d, id, "value")
+}
+
+@(private="file")
+control_acts :: proc "contextless" (user_ptr: rawptr, id: html.Id, a: dom.Action) {
+	context = runtime.default_context()
+	k := &kept[int(id) % len(kept)]
+	#partial switch a.act {
+	case .Text:  k.is_set, k.count = true, copy(k.text[:], a.text)
+	case .On, .Off:
+		if other := html.radio_on(&the_page.d, id, control_holds, nil); other != 0 && a.act == .On && html.control_of(&the_page.d, id) == .Radio {
+			kept[int(other) % len(kept)] = {is_set = true}
+		}
+		k.is_set, k.on = true, a.act == .On
+	case .Choice: chosen = a.other
+	case .Focus:  page.point(the_page, id, .Focus)
+	case: if logs_acts do fmt.sbprintf(&said, "%v %v %d %d;", a.act, the_page.d.nodes[id].tag, a.from, a.to)
+	}
+}
+
+@(test)
+dom_has_controls :: proc(t: ^testing.T) {
+	kept, chosen, logs_acts = {}, 0, true
+	defer logs_acts = false
+	open(`<!DOCTYPE html><body><form id=f><input id=a value=x><input type=checkbox id=c><input type=radio name=r id=r1 checked><input type=radio name=r id=r2><select id=s><option value=1>One<option id=o> Two  words <option disabled>3</select><textarea id=t></textarea><button id=b>Go</button></form><label for=a id=l>L</label><a id=k href=/x><i id=i>go</i></a><div id=d></div><div id=e tabindex=-1></div>`)
+	read()
+	says(t, run(`console.log(a.value, a.defaultValue, a.form === f, b.form === f, l.control === a, t.type, s.type, a.type); a.value = 'né😀'; console.log(a.value, a.getAttribute('value')); a.value = null; console.log(a.value === '')`),
+		"x x true true true textarea select-one text;né😀 x;true;")
+	says(t, run(`a.value = 'né😀z'; console.log(a.selectionStart); a.setSelectionRange(1, 4); a.select(); console.log(c.selectionStart); b.value = 'q'; console.log(b.getAttribute('value'))`),
+		"5;Caret Input 1 7;Caret Input 0 8;null;q;")
+	says(t, run(`var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; Object.defineProperty(a, 'value', {set(v) { console.log('seen', v) }, configurable: true}); a.value = 1; set.call(a, 2); delete a.value; console.log(a.value)`),
+		"seen 1;2;")
+	// A listener sees the new state, and a cancelled click takes it back.
+	says(t, run(`c.onclick = () => console.log('now', c.checked); c.oninput = c.onchange = e => console.log(e.type, e.bubbles); c.click(); c.onclick = e => { console.log('no', c.checked); e.preventDefault() }; c.click(); console.log(c.checked)`),
+		"now true;input true;change true;no false;true;")
+	says(t, run(`r2.onclick = e => { console.log(r1.checked, r2.checked); e.preventDefault() }; r2.click(); console.log(r1.checked, r2.checked); r2.onclick = null; r2.dispatchEvent(new MouseEvent('click')); console.log(r1.checked, r2.checked)`),
+		"false true;true false;false true;")
+	says(t, run(`s.value = 'Two words'; console.log(s.value, s.selectedIndex, s.length, o.selected, o.index, o.text); s.selectedIndex = 0; console.log(s.value, o.selected); o.selected = true; console.log(s.value); s.selectedIndex = -1; console.log(s.value === '', s.selectedIndex)`),
+		"Two words 1 3 true 1 Two words;1 false;Two words;true -1;")
+	says(t, run(`for (const x of [a, e]) for (const n of ['focus', 'blur', 'focusin', 'focusout']) x.addEventListener(n, v => console.log(n, x.id, v.bubbles, v.relatedTarget && v.relatedTarget.id)); console.log(document.activeElement === document.body); a.focus(); a.focus(); d.focus(); console.log(document.activeElement.id); e.focus(); e.blur(); a.blur(); b.disabled = true; b.focus(); console.log(document.activeElement.tagName)`),
+		"true;focus a false null;focusin a true null;a;blur a false e;focusout a true e;focus e false a;focusin e true a;blur e false null;focusout e true null;BODY;")
+	says(t, run(`b.disabled = false; f.onsubmit = () => console.log('no'); f.submit(); f.requestSubmit(); f.requestSubmit(b); try { f.requestSubmit(d) } catch (x) { console.log(x.name) } f.onreset = () => false; f.reset(); f.onreset = null; f.reset(); i.click(); k.onclick = () => false; i.click(); l.click(); d.click()`),
+		"Send Form 0 0;Ask_Send Form 0 0;Ask_Send Form 0 0;TypeError;Reset Form 0 0;Press A 0 0;Press Label 0 0;")
 	free_all(context.temp_allocator)
 }

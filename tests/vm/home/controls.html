@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<title>Controls</title>
+<form id=f action=controls.html>
+<p><input id=name name=name value=old> <input type=checkbox id=box accesskey=b> <select id=pick name=pick><option value=1>One<option value=2>Two</select></p>
+<p><label for=box>Tick</label> <button id=go name=go value=1>Send</button></p>
+</form>
+<p id=held>No script ran</p>
+<p id=log>Log:</p>
+<script>
+const $ = id => document.getElementById(id)
+const log = text => $('log').textContent += ' ' + text
+const show = () => $('held').textContent = 'Held: ' + [$('name').value, $('box').checked, $('pick').value, document.activeElement.id].join(' ')
+$('name').addEventListener('input', e => { if (e.target.value == 'abc') e.target.value = 'ABC'; show() })
+$('name').addEventListener('focus', () => log('focus'))
+$('name').addEventListener('blur', () => log('blur'))
+let ticks = 0
+$('box').addEventListener('click', e => { log('sees ' + $('box').checked); if (++ticks == 2) e.preventDefault(); setTimeout(show) })
+$('f').addEventListener('submit', e => { if (e.submitter) return; e.preventDefault(); $('pick').value = 2; $('box').click(); show(); log('asked') })
+if (location.search) document.title = 'Sent', $('held').textContent = 'Got ' + location.search
+else show()
+addEventListener('keydown', e => {
+	if (e.key == 'F2') $('name').value = '', $('name').focus()
+	if (e.key == 'F4') $('f').requestSubmit()
+	if (e.key == 'F8') $('go').click()
+})
+</script>

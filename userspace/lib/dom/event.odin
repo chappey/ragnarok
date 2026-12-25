@@ -565,6 +565,12 @@ target_dispatch :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		return js.UNDEFINED, throw_dom(d, .Invalid_State, "The event is not ready, or is already dispatched")
 	}
 	flags_set(e, flags - {.Trusted})
+	if id, is_node := node_in(d, this); is_node && doc(d).nodes[id].kind == .Element && event_kind(e) == .Mouse_Event {
+		if js.is_string(slot(e, E_TYPE)^) && js.string_text(js.as_string(slot(e, E_TYPE)^), nil) == "click" {
+			is_fine := click(d, h, id, e) or_return
+			return js.bool_value(is_fine), true
+		}
+	}
 	is_fine := dispatch(d, h, e) or_return
 	return js.bool_value(is_fine), true
 }

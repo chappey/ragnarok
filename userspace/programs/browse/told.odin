@@ -19,6 +19,11 @@ USAGE_ESCAPE :: 0x29 // HID Usage Tables 1.7, 10
 News :: enum u8 {
 	Input,
 	Change,
+	Blur,
+	Focus,
+	Press, // what a script has clicked is to do what a click does
+	Send, // and a form is to be sent,
+	Ask_Send, // or that or its button, and scripts are asked
 	Scroll,
 	Resize,
 	Moved,
@@ -87,9 +92,20 @@ told_send :: proc "contextless" () -> bool {
 	if id == 0 && one.node != {} {
 		return true
 	}
-	names := [News]string{.Input = "input", .Change = "change", .Scroll = "scroll", .Resize = "resize", .Moved = ""}
+	names := #partial [News]string{.Input = "input", .Change = "change", .Scroll = "scroll", .Resize = "resize"}
 	#partial switch one.what {
 	case .Moved:                   place_send()
+	case .Blur, .Focus:
+		if id != 0 {
+			dom.focus_send(g_scripts.dom, id, one.what == .Focus)
+		}
+	case .Press:
+		if node := node_acts(id); node != 0 {
+			node_press(node, false)
+		}
+	case .Send, .Ask_Send:
+		is_form := g_page.d.nodes[id].tag == .Form
+		form_send(id if is_form else html.form_of(&g_page.d, id), 0 if is_form else id, asks = one.what == .Ask_Send)
 	case .Input, .Change, .Scroll: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles})
 	case:                          dom.event_send(g_scripts.dom, id, names[one.what], {})
 	}
@@ -117,21 +133,68 @@ element_at :: proc "contextless" (node: html.Id) -> html.Id {
 // Something the mouse did at a place of the window, or something else that is as good as a click. False if what usually
 // follows is not wanted. https://www.w3.org/TR/uievents/#event-type-click
 told_mouse :: proc "contextless" (node: html.Id, type: string, at := [2]int{-1, -1}) -> bool {
-	if !is_on() {
-		return true
-	}
 	id := element_at(node)
 	for up := id; up != 0; up = g_page.d.nodes[up].parent {
 		if html.control_of(&g_page.d, up) != .None && html.is_disabled(&g_page.d, up) {
 			return true
 		}
 	}
+	turned: Turned
+	if type == "click" {
+		turned = turn(node_acts(node))
+	}
+	if !is_on() {
+		return true
+	}
 	m := dom.Mouse{held = held(), buttons = 1 if type == "mousedown" else 0}
 	if at.x >= 0 {
 		m.x, m.y = f64(at.x - g_view.x) * 100 / f64(g_zoom), f64(at.y - g_view.y) * 100 / f64(g_zoom)
 	}
 	run_begin()
-	return dom.mouse_send(g_scripts.dom, id, type, m)
+	if !dom.mouse_send(g_scripts.dom, id, type, m) {
+		turn_back(turned)
+		return false
+	}
+	return true
+}
+
+// A checkbox or a radio button has its new state while scripts hear of the click, and the old one again if they do not want it.
+// https://html.spec.whatwg.org/multipage/input.html#input-activation-behavior
+@(private = "file")
+Turned :: struct {
+	node, before: html.Ref, // `before` is the radio button that was on
+	was:          bool,
+}
+
+@(private = "file")
+turn :: proc "contextless" (node: html.Id) -> (t: Turned) {
+	d := &g_page.d
+	if node == 0 {
+		return
+	}
+	kind := html.control_of(d, node)
+	if kind != .Checkbox && kind != .Radio {
+		return
+	}
+	t.node = html.ref_of(d, node)
+	_, t.was = control_sends(nil, node)
+	if kind == .Radio {
+		if other := html.radio_on(d, node, control_sends, nil); other != 0 {
+			t.before = html.ref_of(d, other)
+		}
+	}
+	check_set(node, kind == .Radio || !t.was)
+	return
+}
+
+@(private = "file")
+turn_back :: proc "contextless" (t: Turned) {
+	if id := html.find(&g_page.d, t.node); id != 0 {
+		check_set(id, t.was)
+	}
+	if id := html.find(&g_page.d, t.before); id != 0 {
+		check_set(id, true)
+	}
 }
 
 // A click on a control, by whatever means. False if nothing comes of it.

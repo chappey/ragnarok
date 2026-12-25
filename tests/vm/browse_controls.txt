@@ -1,0 +1,32 @@
+# A script and the user change the same controls, and each sees what the other did.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/controls.html
+key enter
+wait window Controls
+shows No script ran
+type J
+shows Held: old false 1
+key f2
+shows Log: focus
+type abc
+shows Held: ABC false 1 name
+type d
+shows Held: ABCd false 1 name
+click Tick
+shows Log: focus sees true blur
+shows Held: ABCd true 1 box
+# The second click is cancelled, so it stays as it was
+click Tick
+shows Log: focus sees true blur sees false
+shows Held: ABCd true 1 box
+key f4
+shows Held: ABCd false 2 box
+shows sees false asked
+key f8
+wait window Sent
+shows Got ?name=ABCd&pick=2&go=1

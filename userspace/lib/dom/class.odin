@@ -277,9 +277,13 @@ classes_fill :: proc "contextless" () {
 		case .Link:     of(which, {}, LINK_ROWS[:1])
 		case .Script:   of(which, {}, SCRIPT_ROWS[:])
 		case .Image:    of(which, {}, IMAGE_ROWS[:])
-		case .Form:     of(which, {}, FORM_ROWS[:])
+		case .Form:     of(which, FORM_METHODS[:], FORM_ROWS[:])
+		case .Input:    of(which, CARET_METHODS[:], INPUT_ROWS[:])
+		case .Textarea: of(which, CARET_METHODS[:], AREA_ROWS[:])
+		case .Label:    of(which, {}, LABEL_ROWS[:])
+		case .Button, .Fieldset: of(which, {}, OWNED_ROWS[:])
 		case .Select:   of(which, {}, SELECT_ROWS[:])
-		case .Datalist: of(which, {}, SELECT_ROWS[:])
+		case .Datalist: of(which, {}, DATALIST_ROWS[:])
 		case .Table:    of(which, {}, TABLE_ROWS[:])
 		case .Section:  of(which, {}, SECTION_ROWS[:])
 		case .Row:      of(which, {}, ROW_ROWS[:])
@@ -486,7 +490,7 @@ ELEMENT_ROWS := [?]js.Accessor_Row {
 	{"nextElementSibling", node_get, nil, i32(Node_Get.Next_Element)}, {"previousElementSibling", node_get, nil, i32(Node_Get.Before_Element)},
 }
 @(private)
-HTML_METHODS := [?]js.Method{{"blur", nothing, 0}, {"click", element_click, 0}, {"focus", nothing, 0}}
+HTML_METHODS := [?]js.Method{{"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0}}
 @(private)
 HTML_ROWS := [?]js.Accessor_Row {
 	{"dataset", element_get_dataset, nil, 0}, {"innerText", element_get_inner_text, element_set_inner_text, 0},
@@ -506,9 +510,39 @@ SCRIPT_ROWS := [?]js.Accessor_Row{{"async", element_get, element_set, 3}, {"text
 @(private)
 FORM_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Controls)}}
 @(private)
-SELECT_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}
+FORM_METHODS := [?]js.Method{{"requestSubmit", form_request_submit, 0}, {"reset", form_reset, 0}, {"submit", form_submit, 0}}
 @(private)
-OPTION_ROWS := [?]js.Accessor_Row{{"text", element_get_inner_text, node_value_set, i32(Node_Get.Text)}}
+OWNED_ROWS := [?]js.Accessor_Row{{"form", control_get, nil, i32(Control_Get.Form)}}
+@(private)
+LABEL_ROWS := [?]js.Accessor_Row{{"control", control_get, nil, i32(Control_Get.Label_Control)}}
+@(private)
+INPUT_ROWS := [?]js.Accessor_Row {
+	{"checked", control_get, control_set, i32(Control_Get.Checked)}, {"form", control_get, nil, i32(Control_Get.Form)},
+	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
+	{"value", control_get, control_set, i32(Control_Get.Value)},
+}
+@(private)
+AREA_ROWS := [?]js.Accessor_Row {
+	{"defaultValue", node_get, node_value_set, i32(Node_Get.Text)}, {"form", control_get, nil, i32(Control_Get.Form)},
+	{"selectionEnd", control_get, control_set, i32(Control_Get.End)}, {"selectionStart", control_get, control_set, i32(Control_Get.Start)},
+	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Value)},
+}
+@(private)
+CARET_METHODS := [?]js.Method{{"select", control_select, 0}, {"setSelectionRange", control_select_range, 2}}
+@(private)
+DATALIST_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}
+@(private)
+SELECT_ROWS := [?]js.Accessor_Row {
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"length", control_get, nil, i32(Control_Get.Select_Length)},
+	{"options", node_get_list, nil, i32(List.Options)}, {"selectedIndex", control_get, control_set, i32(Control_Get.Select_Index)},
+	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Select_Value)},
+}
+@(private)
+OPTION_ROWS := [?]js.Accessor_Row {
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"index", control_get, nil, i32(Control_Get.Option_Index)},
+	{"selected", control_get, control_set, i32(Control_Get.Option_Selected)}, {"text", option_get_text, node_value_set, i32(Node_Get.Text)},
+	{"value", control_get, control_set, i32(Control_Get.Option_Value)},
+}
 @(private)
 OUTPUT_ROWS := [?]js.Accessor_Row{{"htmlFor", element_get_tokens, element_set_tokens, 4}}
 @(private)
@@ -769,7 +803,7 @@ element_click :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	h, _ := js.as_host(this)
 	type := text_value(vm, "click") or_return
 	e := event_make(d, .Mouse_Event, type, {.Ready, .Bubbles, .Cancelable, .Composed}) or_return
-	_ = dispatch(d, h, e) or_return
+	_ = click(d, h, id, e) or_return
 	return js.UNDEFINED, true
 }
 

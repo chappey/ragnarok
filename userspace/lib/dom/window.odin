@@ -856,7 +856,11 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	case .Element: return wrap(d, document_part(d, id, .Html))
 	case .Head:    return wrap(d, document_part(d, id, .Head))
 	case .Body:    return wrap(d, document_part(d, id, .Body))
-	case .Active:  return wrap(d, document_part(d, id, .Body))
+	case .Active:
+		if at := page.focused(d.view); is_main && at != 0 && page.is_there(d.view, at) {
+			return wrap(d, at)
+		}
+		return wrap(d, document_part(d, id, .Body))
 	case .Title:
 		buffer: [1024]u8
 		title := title_find(d, id)

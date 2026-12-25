@@ -176,6 +176,9 @@ scripts_start :: proc "contextless" () {
 		ask = call_begin,
 		ask_stop = call_stop,
 		sends = control_sends,
+		choice = control_choice,
+		caret = control_caret,
+		act = control_act,
 		complain = proc "contextless" (_: rawptr, text: string) {
 			wrong_add(text)
 		},

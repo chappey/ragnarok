@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:crypto/random"
+import "lib:dom"
 import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
@@ -503,8 +504,8 @@ option_take :: proc "contextless" () {
 
 // -- The keyboard --
 
-// Gives the keyboard to a control, or with 0 to the page.
-focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
+// Gives the keyboard to a control, or with 0 to the page. `quiet`: a script does it, and tells the others itself.
+focus_set :: proc "contextless" (node: html.Id, by_keys := false, quiet := false) {
 	old := page.focused(g_page)
 	if old == node {
 		return
@@ -517,6 +518,12 @@ focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
 	}
 	if old != 0 && has_text(old) && g_typed_new {
 		tell_control(old, {.Change})
+	}
+	if old != 0 && !quiet {
+		tell_control(old, {.Blur})
+	}
+	if node != 0 && !quiet {
+		tell_control(node, {.Focus})
 	}
 	g_typed_new = false
 	g_page.by_keys = by_keys
@@ -638,27 +645,8 @@ control_press :: proc "contextless" (node: html.Id) {
 	kind := html.control_of(d, node)
 	#partial switch kind {
 	case .Text, .Password, .Area: focus_set(node)
-	case .Checkbox:
-		_, on := control_sends(nil, node)
-		change_make(node).on = !on
-		value_changed(node)
-		focus_set(node)
-		tell_control(node, {.Input, .Change})
-	case .Radio: // https://html.spec.whatwg.org/multipage/input.html#radio-button-group
-		name, _ := html.attr(d, node, "name")
-		form := html.form_of(d, node)
-		for id := html.ROOT; id != 0; id = html.following(d, id) {
-			if d.nodes[id].tag != .Input || html.control_of(d, id) != .Radio || id == node {
-				continue
-			}
-			other, _ := html.attr(d, id, "name")
-			if _, on := control_sends(nil, id); on && other == name && name != "" && html.form_of(d, id) == form {
-				change_make(id).on = false
-				value_changed(id)
-			}
-		}
-		change_make(node).on = true
-		value_changed(node)
+	case .Checkbox, .Radio:
+		// told_mouse has turned it over
 		focus_set(node)
 		tell_control(node, {.Input, .Change})
 	case .Select, .File:
@@ -667,24 +655,126 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Submit, .Image: form_send(html.form_of(d, node), node)
 	case .Reset:
 		focus_set(0)
-		form := html.form_of(d, node)
-		e := entry()
-		for &c in g_changes {
-			one := html.find(d, c.node)
-			if one != 0 && e != nil && c.entry == e.serial && html.form_of(d, one) == form {
-				if html.control_of(d, one) == .File {
-					page_due(.Places)
-				}
-				c = {}
-				value_changed(one)
-			}
-		}
+		form_reset(html.form_of(d, node))
 	case .Button:
 		#partial switch g_scripts.state {
 		case .On:  focus_set(node) // and all else is up to the page
 		case .Off: note_set("That button needs scripts, which J turns on for this site")
 		case:      note_set("That button needs scripts, which do not run here")
 		}
+	}
+}
+
+@(private = "file")
+form_reset :: proc "contextless" (form: html.Id) {
+	d := &g_page.d
+	e := entry()
+	for &c in g_changes {
+		one := html.find(d, c.node)
+		if one != 0 && e != nil && c.entry == e.serial && html.form_of(d, one) == form {
+			if html.control_of(d, one) == .File {
+				page_due(.Places)
+			}
+			c = {}
+			value_changed(one)
+			if one == page.focused(g_page) && has_text(one) {
+				before, _ := control_before(one)
+				typing_set(&g_typed, before)
+			}
+		}
+	}
+}
+
+// What a text had before anybody changed it
+@(private = "file")
+control_before :: proc "contextless" (node: html.Id) -> (value: string, ok: bool) {
+	d := &g_page.d
+	if html.control_of(d, node) == .Area {
+		text := d.nodes[node].first
+		return html.text_of(d, d.nodes[text].text) if text != 0 else "", true
+	}
+	return html.attr(d, node, "value")
+}
+
+// Turns a checkbox or a radio button on or off, and with the second the others of its group off.
+check_set :: proc "contextless" (node: html.Id, on: bool) {
+	d := &g_page.d
+	if on && html.control_of(d, node) == .Radio {
+		for i := 0; i < 64; i += 1 { // our choice: the tree itself can say that several are on
+			other := html.radio_on(d, node, control_sends, nil)
+			if other == 0 {
+				break
+			}
+			change_make(other).on = false
+			value_changed(other)
+		}
+	}
+	change_make(node).on = on
+	value_changed(node)
+}
+
+// -- For scripts, see dom.Act --
+
+control_choice :: proc "contextless" (_: rawptr, list: html.Id) -> html.Id {
+	return choice_of(list)
+}
+
+control_caret :: proc "contextless" (_: rawptr, node: html.Id) -> (from, to: int, ok: bool) {
+	if node != page.focused(g_page) || !has_text(node) {
+		return
+	}
+	return 0 if g_typed.all else g_typed.caret, g_typed.caret, true
+}
+
+control_act :: proc "contextless" (_: rawptr, node: html.Id, a: dom.Action) {
+	d := &g_page.d
+	g_view_due = true
+	switch a.act {
+	case .Text:
+		if html.control_of(d, node) == .File {
+			text_keep(change_make(node), "")
+			page_due(.Places)
+			return
+		}
+		c := change_make(node)
+		text_keep(c, a.text)
+		is_line := html.control_of(d, node) != .Area
+		count := 0
+		for at in 0 ..< c.count { // https://html.spec.whatwg.org/multipage/input.html#value-sanitization-algorithm
+			b := g_kept[c.at + at]
+			if b == '\r' && !is_line && (at + 1 == c.count || g_kept[c.at + at + 1] != '\n') {
+				b = '\n'
+			}
+			if b == '\r' || b == '\n' && is_line {
+				continue
+			}
+			g_kept[c.at + count] = b
+			count += 1
+		}
+		c.count = count
+		if node == page.focused(g_page) {
+			if text := string(g_kept[c.at:][:c.count]); text != typing_text(&g_typed) {
+				typing_set(&g_typed, text)
+			}
+			g_page.caret = g_typed.caret
+		}
+		value_changed(node)
+	case .On, .Off: check_set(node, a.act == .On)
+	case .Choice:
+		change_make(node).choice = html.ref_of(d, a.other) if a.other != 0 else {}
+		value_changed(node)
+		page_due(.Places)
+	case .Caret:
+		if node == page.focused(g_page) && has_text(node) {
+			g_typed.caret = clamp(a.to, 0, g_typed.count)
+			g_typed.all = a.from == 0 && a.to >= g_typed.count && g_typed.count > 0
+			g_page.caret = g_typed.caret
+		}
+	case .Focus:    focus_set(node, quiet = true)
+	case .Press:    tell_control(node, {.Press})
+	case .Send:     tell_control(node, {.Send})
+	case .Ask_Send: tell_control(a.other if a.other != 0 else node, {.Ask_Send})
+	case .Reset:    form_reset(node)
 	}
 }
 
@@ -712,10 +802,9 @@ form_enter :: proc "contextless" (node: html.Id) {
 }
 
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
-@(private = "file")
-form_send :: proc "contextless" (form, by: html.Id) {
+form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 	form, by := form, by
-	if form == 0 || !told_submit(&form, &by) {
+	if form == 0 || asks && !told_submit(&form, &by) {
 		return
 	}
 	d := &g_page.d

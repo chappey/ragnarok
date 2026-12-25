@@ -132,7 +132,10 @@ Hooks :: struct {
 	// Asks a server for a script, and `answered` is called later. False if it may not, or nothing more can be asked now.
 	ask:       proc "contextless" (user_ptr: rawptr, call: ^Call) -> bool,
 	ask_stop:  proc "contextless" (user_ptr: rawptr, serial: u32), // nobody waits for that any more
-	sends:     html.Value, // what a control of a form sends as the user has left it, for FormData
+	sends:     html.Value, // what a control of a form holds and sends, as the user has left it
+	choice:    proc "contextless" (user_ptr: rawptr, list: Id) -> Id, // the <option> that counts in a <select>, or 0
+	caret:     proc "contextless" (user_ptr: rawptr, id: Id) -> (from, to: int, ok: bool), // the bytes picked in the control with the keyboard
+	act:       proc "contextless" (user_ptr: rawptr, id: Id, a: Action), // see Act. It must not run a script
 	// Something that nobody caught, for the console
 	complain:  proc "contextless" (user_ptr: rawptr, text: string),
 }

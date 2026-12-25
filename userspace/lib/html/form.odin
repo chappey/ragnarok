@@ -86,6 +86,35 @@ named :: proc "contextless" (d: ^Document, name: string) -> Id {
 // What a control holds now. For a checkbox or a radio button `ok` says whether it is on.
 Value :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bool)
 
+// The radio button that is on in the group of this one, if it is another one, or 0. `values` says what is on.
+// https://html.spec.whatwg.org/multipage/input.html#radio-button-group
+radio_on :: proc "contextless" (d: ^Document, id: Id, values: Value, user_ptr: rawptr) -> Id {
+	name, _ := attr(d, id, "name")
+	if name == "" {
+		return 0
+	}
+	form := form_of(d, id)
+	for at := ROOT; at != 0; at = following(d, at) {
+		if at == id || d.nodes[at].tag != .Input || control_of(d, at) != .Radio {
+			continue
+		}
+		other, _ := attr(d, at, "name")
+		if other != name {
+			continue
+		}
+		is_on: bool
+		if values != nil {
+			_, is_on = values(user_ptr, at)
+		} else {
+			_, is_on = attr(d, at, "checked")
+		}
+		if is_on && form_of(d, at) == form {
+			return at
+		}
+	}
+	return 0
+}
+
 // The file that a control has, with what is in it if there is an `into` for that. No name: none was chosen.
 File :: #type proc "contextless" (user_ptr: rawptr, id: Id, into: []u8) -> (name, type: string, count: int, ok: bool)
 
