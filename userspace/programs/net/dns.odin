@@ -129,6 +129,56 @@ family_other :: proc "contextless" (family: Family) -> Family {
 	return .V4 if family == .V6 else .V6
 }
 
+// For `net host`: what is used for a name here, who said so, and how long that stays.
+host_show :: proc "contextless" (host: string) -> string {
+	if _, ok := address_parse(host); ok {
+		return "That is an address already"
+	}
+	n, problem := name_open(host, DNS_TRIES)
+	if problem != "" {
+		return problem
+	}
+	defer n.users -= 1
+	for {
+		due := sooner(question_step(n, .V6), question_step(n, .V4))
+		if n.questions[.V4].result != .Waiting && n.questions[.V6].result != .Waiting {
+			break
+		}
+		pump(due)
+		if client_is_gone() {
+			return GONE
+		}
+	}
+	at, is_found := now(), false
+	for q, family in n.questions {
+		put("  ipv4   " if family == .V4 else "  ipv6   ")
+		if q.asked == {} {
+			put("not asked for, as there is no such network here\n")
+			continue
+		}
+		switch q.result {
+		case .Found:
+			is_found = true
+			put_address(q.found)
+		case .None:             put("none")
+		case .Failed, .Waiting: put("no answer")
+		}
+		put("  from ")
+		put_address(q.asked)
+		if q.result != .Failed && q.until > at {
+			seconds := (q.until - at) / SECOND
+			put(", kept for ")
+			put_number(seconds if seconds < 120 else seconds / 60)
+			put(" s more" if seconds < 120 else " min more")
+		}
+		put("\n")
+	}
+	if !chunk_send(.Note) || is_found {
+		return ""
+	}
+	return name_problem(n)
+}
+
 // Why there is no address.
 name_problem :: proc "contextless" (n: ^Name) -> string {
 	for q in n.questions {

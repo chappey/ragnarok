@@ -54,7 +54,7 @@ args_check :: proc "contextless" (entry: ^tool.Entry, args: []string) -> bool {
 	}
 	count := reader.operands
 	verb := reader.entry
-	if known && reader.pending == nil && len(verb.verbs) == 0 && count >= tool.args_least(verb) && (count == 0 || tool.arg_at(verb, count - 1) != nil) {
+	if known && reader.pending == nil && (len(verb.verbs) == 0 || verb.bare) && count >= tool.args_least(verb) && (count == 0 || tool.arg_at(verb, count - 1) != nil) {
 		return true
 	}
 	buffer: [128]u8
@@ -493,15 +493,15 @@ NET_US :: u64(60_000_000) // our choice: for one response
 WGET_BYTES_MOST :: 64 * 1024 // our choice: more than anybody reads on the screen
 
 command_net :: proc "contextless" (args: []string) {
-	switch {
-	case len(args) == 0:    net_print(.Status, "")
-	case args[0] == "sync": net_print(.Sync, args[1] if len(args) == 2 else "")
-	case:                   error_write("Usage: net [sync [host]]\n")
+	if len(args) == 0 {
+		net_print(.Status, "")
+		return
 	}
-}
-
-command_ping :: proc "contextless" (args: []string) {
-	net_print(.Ping, args[0])
+	switch args[0] {
+	case "host":  net_print(.Host, args[1])
+	case "trace": trace(args[1])
+	case "sync":  net_print(.Sync, args[1] if len(args) == 2 else "")
+	}
 }
 
 command_wget :: proc "contextless" (args: []string) {
@@ -533,18 +533,8 @@ net_print :: proc "contextless" (op: ipc.Net_Op, text: string) {
 	c.op = op
 	shown := 0
 	for {
-		intrinsics.atomic_store(&c.turn, .Requested)
-		sys.event_raise(g_net.peer)
-		end := ipc.now_us() + NET_US
-		for intrinsics.atomic_load(&c.turn) != .Responded {
-			if g_cancelled || ipc.now_us() >= end {
-				net_cancel()
-				if !g_cancelled {
-					error_write("The network does not answer\n")
-				}
-				return
-			}
-			wait(end)
+		if !net_respond() {
+			return
 		}
 		data := c.data[:min(c.data_count, ipc.NET_DATA_BYTES)]
 		#partial switch c.response {
@@ -580,6 +570,25 @@ net_print :: proc "contextless" (op: ipc.Net_Op, text: string) {
 		}
 		c.op = .More
 	}
+}
+
+// Sends what is in the channel, and waits for the response. False, with nothing left to do, if there is none.
+net_respond :: proc "contextless" () -> bool {
+	c := g_net.channel
+	intrinsics.atomic_store(&c.turn, .Requested)
+	sys.event_raise(g_net.peer)
+	end := ipc.now_us() + NET_US
+	for intrinsics.atomic_load(&c.turn) != .Responded {
+		if g_cancelled || ipc.now_us() >= end {
+			net_cancel()
+			if !g_cancelled {
+				error_write("The network does not answer\n")
+			}
+			return false
+		}
+		wait(end)
+	}
+	return true
 }
 
 // The service notices, and drops what it was doing. Until then the channel is its own.

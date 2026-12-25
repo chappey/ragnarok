@@ -60,6 +60,7 @@ Entry :: struct {
 	args:  []Arg,
 	flags: []Flag,
 	verbs: []Entry, // instead of those two: the first word says which of these the rest is for
+	bare:  bool, // it also means something without any of them
 }
 
 // What whoever runs a tool must hold.
@@ -428,9 +429,9 @@ usage :: proc "contextless" (e: ^Entry, buffer: []u8) -> string {
 		}
 	}
 	for v, i in e.verbs {
-		put(buffer, &count, "|" if i > 0 else "", v.name)
+		put(buffer, &count, "|" if i > 0 else "[" if e.bare else "", v.name)
 	}
-	put(buffer, &count, " ... " if len(e.verbs) > 0 else "")
+	put(buffer, &count, "" if len(e.verbs) == 0 else " ...] " if e.bare else " ... ")
 	letters, words := false, false
 	for f in e.flags {
 		words |= len(f.name) > 1 && !f.needed

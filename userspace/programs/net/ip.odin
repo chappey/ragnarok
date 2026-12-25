@@ -181,8 +181,8 @@ transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8,
 		return
 	}
 	switch protocol {
-	case PROTOCOL_ICMP:   icmp_in(from, to, body, {8, 0, 3}, false)
-	case PROTOCOL_ICMPV6: icmp_in(from, to, body, {128, 129, 1}, from_link)
+	case PROTOCOL_ICMP:   icmp_in(from, to, body, {8, 0, 3, 11}, false)
+	case PROTOCOL_ICMPV6: icmp_in(from, to, body, {128, 129, 1, 3}, from_link)
 	case PROTOCOL_TCP:    tcp_in(from, to, body)
 	case PROTOCOL_UDP:
 		if data, ok := udp_open(from, to, body); ok {
@@ -215,13 +215,7 @@ udp_send :: proc "contextless" (p: ^Packet, length: int) {
 }
 
 Icmp_Types :: struct {
-	request, reply, unreachable: u8,
-}
-
-// A ping
-Echo :: struct {
-	id, sequence: u16, // of the last request
-	replied:      u64, // when, or 0
+	request, reply, unreachable, exceeded: u8,
 }
 
 // https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.2; https://www.rfc-editor.org/rfc/rfc4443.html
@@ -236,75 +230,34 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types,
 			packet_send(&p, len(body))
 		}
 	case types.reply:
-		for j in g_jobs {
-			if j != nil && j.sp != 0 && j.op == .Ping && u16(header.id) == j.echo.id && u16(header.sequence) == j.echo.sequence && j.echo.replied == 0 {
-				j.echo.replied = now()
-			}
-		}
-	case types.unreachable:
+		echo_ended(header, from, .Reply)
+	case types.unreachable, types.exceeded:
 		// It holds the start of the packet that did not arrive.
 		inner := body[size_of(Icmp):]
 		skip := size_of(Ipv4) if is_v4(to) else size_of(Ipv6)
-		if len(inner) >= skip + 8 {
-			target: Address
-			if is_v4(to) {
-				target = mapped((^Ipv4)(raw_data(inner)).to)
-			} else {
-				target = (^Ipv6)(raw_data(inner)).to
+		if len(inner) < skip + 8 {
+			return
+		}
+		target: Address
+		protocol: u8
+		if is_v4(to) {
+			target, protocol = mapped((^Ipv4)(raw_data(inner)).to), (^Ipv4)(raw_data(inner)).protocol
+		} else {
+			target, protocol = (^Ipv6)(raw_data(inner)).to, (^Ipv6)(raw_data(inner)).protocol
+		}
+		switch protocol {
+		case PROTOCOL_TCP:
+			if header.type == types.unreachable {
+				tcp_unreachable(target, inner[skip:])
 			}
-			tcp_unreachable(target, inner[skip:])
+		case PROTOCOL_ICMP, PROTOCOL_ICMPV6:
+			if sent := (^Icmp)(raw_data(inner[skip:])); sent.type == types.request {
+				echo_ended(sent, from, .No_Way if header.type == types.unreachable else .Too_Far)
+			}
 		}
 	case:
 		if from_link {
 			ndp_in(from, body)
 		}
 	}
-}
-
-PING_US :: 1_000_000 // between echoes, and the longest wait
-
-ping :: proc "contextless" (host: string) -> string {
-	to: [2]Address
-	if problem := host_find(host, &to); problem != "" {
-		return problem
-	}
-	echo := &g_job.echo
-	echo.id = u16(random())
-	for i in 0 ..< 4 {
-		next := now() + PING_US
-		if problem := route_ready(to[0]); problem != "" {
-			return problem
-		}
-		p: Packet
-		sent := now()
-		echo.replied = 0
-		echo.sequence += 1
-		if packet_begin(&p, to[0], PROTOCOL_ICMP if is_v4(to[0]) else PROTOCOL_ICMPV6) {
-			(^Icmp)(raw_data(p.body))^ = {
-				type     = 8 if is_v4(to[0]) else 128,
-				id       = u16be(echo.id),
-				sequence = u16be(echo.sequence),
-			}
-			intrinsics.mem_zero(raw_data(p.body[size_of(Icmp):]), 32)
-			packet_send(&p, size_of(Icmp) + 32)
-		}
-		for echo.replied == 0 && now() < next {
-			pump(next)
-		}
-		put_address(to[0])
-		if echo.replied == 0 {
-			put(": no answer\n")
-		} else {
-			put(": ")
-			put_number(echo.replied - sent)
-			put(" us\n")
-		}
-		if !chunk_send(.Note) {
-			break
-		}
-		for i < 3 && now() < next {
-			pump(next)
-		}
-	}
-	return ""
 }

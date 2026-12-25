@@ -13,7 +13,8 @@ at a time, and a program that wants several at once asks init for more channels.
 Net_Op :: enum u32 {
 	None,
 	Status, // describe the network
-	Ping, // the host in `text`
+	Ping, // one echo of the host in `text`, which ends after `hops` hosts on the way, or 0. The response is an End, with a Ping_Result as its `status`, the microseconds as `taken`, the address in `text`, and that of who responded in `data`
+	Host, // what the name in `text` stands for, as Notes for a person
 	Get, // the page at the URL in `text`, for a person: all but the page itself is a Note or a failure
 	More, // go on after a response
 	Cancel, // no more of it. This gets no response
@@ -38,6 +39,13 @@ Net_Op :: enum u32 {
 	Wifi_Scan, // look for networks
 	Wifi_Join, // the one in `text`, with a 0 and its passphrase behind it. Without one, the passphrase that is known
 	Wifi_Leave, // and stay out, until the machine starts again
+}
+
+Ping_Result :: enum u32 {
+	Silent, // for a second
+	Reply,
+	Too_Far, // the one that responded did not pass it on, as it had seen `hops` hosts
+	No_Way, // it does not know how to
 }
 
 Ws_Kind :: enum u32 {
@@ -147,6 +155,7 @@ Net_Channel :: struct #align (4096) {
 	taken:      u32,
 	news:       u32, // rises when a Tcp_Recv or Ws_Recv that found nothing would find something, or there is room after a Tcp_Send or Ws_Send that had too little
 	port:       u32, // from the client
+	hops:       u32, // from the client, for Ping
 	secure:     b32, // from the client, for Tcp_Open: the certificate has to be for that host, and all goes through TLS 1.3
 	kind:       Ws_Kind, // both ways, for Ws_Send and Ws_Recv
 	is_last:    b32,

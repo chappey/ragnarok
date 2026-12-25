@@ -534,8 +534,13 @@ tools := [Id]Tool {
 	},
 	.Net = {
 		name   = "net",
-		about  = "describe the network, or set the clock by it",
-		args   = {{"sync", .Literal, .Optional, false}, {"host", .Host, .Optional, false}},
+		about  = "describe the network, or see what is wrong with it",
+		bare   = true,
+		verbs  = {
+			{name = "host", about = "what a name stands for, and who says so", args = {{"name", .Host, .One, false}}},
+			{name = "trace", about = "the way to a host, and where it ends", args = {{"host", .Host, .One, false}}},
+			{name = "sync", about = "set the clock by a time server", args = {{"host", .Host, .Optional, false}}},
+		},
 		grants = {.Net},
 	},
 	.Wifi = {
@@ -551,8 +556,9 @@ tools := [Id]Tool {
 	},
 	.Ping = {
 		name   = "ping",
-		about  = "ask a host for four answers",
+		about  = "see each second how fast a host answers, until Ctrl+C",
 		args   = {{"host", .Host, .One, false}},
+		flags  = {{name = "c", about = "only so many times", value = "count", type = .Number}},
 		grants = {.Net},
 	},
 	.Wget = {

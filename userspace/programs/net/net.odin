@@ -131,6 +131,7 @@ request_serve :: proc "contextless" () {
 	case .More:     problem = "The answer took too long to read"
 	case .Status:   status()
 	case .Ping:     problem = ping(text)
+	case .Host:     problem = host_show(text)
 	case .Get:      problem = get(text)
 	case .Http:     problem = http(text)
 	case .Sync:
@@ -143,7 +144,7 @@ request_serve :: proc "contextless" () {
 	case:           problem = "Unknown request"
 	}
 	if !j.dropped {
-		if problem != "" || j.op != .Ws_Open {
+		if problem != "" || j.op != .Ws_Open && j.op != .Ping {
 			j.data_count = 0 // a part of a page that did not become whole
 		}
 		put(problem)

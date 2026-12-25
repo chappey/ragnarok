@@ -1061,3 +1061,48 @@ net_server_acks :: proc(w: ^Net_World, has: []bool, came: int, dice: ^Dice, lies
 	}
 	net.tcp_in(SERVER_ADDRESS, OUR_ADDRESS, segment)
 }
+
+/*
+What hosts say about an echo of ours: the reply, or a message with the start of what they did not pass on.
+https://www.rfc-editor.org/rfc/rfc792.html and https://www.rfc-editor.org/rfc/rfc4443.html#section-3
+*/
+@(test)
+net_hears_of_its_echoes :: proc(t: ^testing.T) {
+	w := net_wire_begin()
+	defer net_wire_end(w)
+	j := new(net.Job)
+	defer free(j)
+	net.g_jobs[0] = j
+	defer net.g_jobs[0] = nil
+	j.sp, j.op = 1, .Ping // as one that waits
+	ROUTER :: net.Address{0 = 0xFE, 1 = 0x80, 15 = 9}
+	ip4 := "45 00 00 3C 00 00 00 00 01 01 00 00 C0 00 02 02 C6 33 64 07" // to 198.51.100.7
+	ip6 := "60 00 00 00 00 28 3A 01" + "20 01 0D B8 00 00 00 00 00 00 00 00 00 00 00 02" + "20 01 0D B8 00 00 00 00 00 00 00 00 00 00 00 07"
+	for k in ([]struct {
+		is_v6:  bool,
+		packet: string,
+		result: ipc.Ping_Result, // Silent: it is not for us
+	}{
+		{false, "00 00 00 00 12 34 00 05", .Reply},
+		{false, "00 00 00 00 12 34 00 06", .Silent},
+		{false, "00 00 00 00 12 35 00 05", .Silent},
+		{false, strings.concatenate({"0B 00 00 00 00 00 00 00", ip4, "08 00 00 00 12 34 00 05"}, context.temp_allocator), .Too_Far},
+		{false, strings.concatenate({"03 01 00 00 00 00 00 00", ip4, "08 00 00 00 12 34 00 05"}, context.temp_allocator), .No_Way},
+		{false, strings.concatenate({"0B 00 00 00 00 00 00 00", ip4, "08 00 00 00 12 34 00 06"}, context.temp_allocator), .Silent},
+		{false, strings.concatenate({"0B 00 00 00 00 00 00 00", ip4, "00 00 00 00 12 34 00 05"}, context.temp_allocator), .Silent}, // of a reply, not of a request
+		{false, strings.concatenate({"0B 00 00 00 00 00 00 00", ip4, "08 00 00 00 12 34 00"}, context.temp_allocator), .Silent}, // cut
+		{true, "81 00 00 00 12 34 00 05", .Reply},
+		{true, "00 00 00 00 12 34 00 05", .Silent}, // what IPv4 has for a reply
+		{true, strings.concatenate({"03 00 00 00 00 00 00 00", ip6, "80 00 00 00 12 34 00 05"}, context.temp_allocator), .Too_Far},
+		{true, strings.concatenate({"01 00 00 00 00 00 00 00", ip6, "80 00 00 00 12 34 00 05"}, context.temp_allocator), .No_Way},
+	}) {
+		j.echo = {id = 0x1234, sequence = 5}
+		by := ROUTER if k.is_v6 else SERVER_ADDRESS
+		if k.is_v6 {
+			net.icmp_in(by, net.Address{0 = 0x20, 1 = 1, 15 = 2}, unhex(k.packet), {128, 129, 1, 3}, false)
+		} else {
+			net.icmp_in(by, OUR_ADDRESS, unhex(k.packet), {8, 0, 3, 11}, false)
+		}
+		testing.expectf(t, j.echo.result == k.result && (j.echo.ended != 0) == (k.result != .Silent) && (j.echo.by == by) == (k.result != .Silent), "%s: %v", k.packet, j.echo)
+	}
+}
