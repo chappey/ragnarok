@@ -517,7 +517,7 @@ adds_up :: proc "contextless" (r: calc.Range, row: i32) -> bool {
 		text, at := sheet.source_of(&g_sheet, c.at), 0
 		for {
 			ref, _ := calc.reference_next(text, &at) or_break
-			if !ref.is_broken && ref.first.row < ref.last.row && ref.first.row >= r.first.row && ref.last.row <= row {
+			if !ref.is_broken && ref.prefix == 0 && ref.first.row < ref.last.row && ref.first.row >= r.first.row && ref.last.row <= row {
 				return true
 			}
 		}
@@ -726,7 +726,7 @@ find_do :: proc "contextless" (back: bool) {
 go_do :: proc "contextless" () {
 	text := calc.trim(ui.field_text(&g_input))
 	r, ok := calc.reference_read(text)
-	if !ok || r.count != len(text) || r.is_broken {
+	if !ok || r.count != len(text) || r.is_broken || r.prefix > 0 {
 		note_set(true, "The name of a cell is such as B12, and of a range B2:D9")
 		return
 	}

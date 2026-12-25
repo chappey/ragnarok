@@ -286,7 +286,7 @@ fixed_step :: proc "contextless" () {
 		}
 		buffer: [calc.REFERENCE_BYTES]u8
 		name := calc.reference_write(&buffer, r)
-		type_cut(start + 1, place + 1)
+		type_cut(start + r.prefix + 1, place + 1)
 		type_put(name)
 		return
 	}

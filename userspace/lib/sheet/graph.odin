@@ -190,7 +190,7 @@ edges_room :: proc "contextless" (s: ^Sheet, formula: string) -> bool {
 	count, at := 0, 0
 	for {
 		r, _ := calc.reference_next(formula, &at) or_break
-		if !r.is_broken {
+		if !r.is_broken && r.prefix == 0 {
 			range := calc.range_make(r.first, r.last)
 			low, high, level := int(range.first.row), int(range.last.row) + 1, 0
 			for _ in span_next(range, &low, &high, &level) {
@@ -286,7 +286,7 @@ edges_add :: proc "contextless" (s: ^Sheet, index: int) {
 	formula, at := text_of(s, s.cells.items[index].source)[1:], 0
 	for {
 		r, _ := calc.reference_next(formula, &at) or_break
-		if r.is_broken {
+		if r.is_broken || r.prefix > 0 {
 			continue
 		}
 		range := calc.range_make(r.first, r.last)
@@ -692,12 +692,12 @@ formula_compute :: proc "contextless" (s: ^Sheet, index: int) -> bool {
 	g.progress.at, g.least = 0, LEAST_WORK
 	cells := &g.calc_cells
 	cells^ = {user_ptr = s, here = c.at, now = g.progress_now, texts = s.made[:CELL_TEXT_MOST], progress = &g.progress, find = lookup_find}
-	cells.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell) -> calc.Value {
+	cells.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell, _: i32) -> calc.Value {
 		s := (^Sheet)(cells.user_ptr)
 		s.graph.left -= 1
 		return value_of(s, cell_find(s, at))
 	}
-	cells.next = proc "contextless" (cells: ^calc.Cells, range: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
+	cells.next = proc "contextless" (cells: ^calc.Cells, range: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
 		s := (^Sheet)(cells.user_ptr)
 		c: ^Record
 		if cells.can_stop {
@@ -935,7 +935,7 @@ error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> calc.Cell {
 		formula, place := text_of(s, c.source)[1:], 0
 		for {
 			r, _ := calc.reference_next(formula, &place) or_break
-			if r.is_broken {
+			if r.is_broken || r.prefix > 0 {
 				continue
 			}
 			walk: calc.Walk

@@ -51,6 +51,7 @@ Error :: enum u8 {
 	Range_Here, // several cells, where only one makes sense
 	Range_Missing, // the other way around
 	No_Cell, // it was deleted, or is outside of the sheet
+	No_Sheet, // of the name in front of a cell
 	Not_Found,
 	Not_Date,
 	Exact, // a search for something close
@@ -478,6 +479,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .Range_Here:     return "Several cells cannot stand here"
 	case .Range_Missing:  return "A range such as A1:A9 has to stand here"
 	case .No_Cell:        return "The cell is not there any more"
+	case .No_Sheet:       return "There is no sheet of that name"
 	case .Not_Found:      return "Nothing there is equal to it"
 	case .Not_Date:       return "No such date"
 	case .Exact:          return "It only finds what is equal: FALSE or 0 has to stand here"

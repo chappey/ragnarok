@@ -35,8 +35,7 @@ Range_Step :: struct {
 @(private)
 Prefix :: struct {
 	is_there: bool,
-	first:    Cell,
-	last:     Cell,
+	area:     Area,
 	totals:   Totals,
 	used:     u32, // the last time
 }
@@ -65,11 +64,12 @@ prefixes_clear :: proc "contextless" (g: ^Progress) {
 
 // The longest beginning of a range that is known, or the one that was not used for the longest time
 @(private="file")
-prefix_find :: proc "contextless" (g: ^Progress, r: Range) -> (best: ^Prefix, ok: bool) {
+prefix_find :: proc "contextless" (g: ^Progress, r: Area) -> (best: ^Prefix, ok: bool) {
 	oldest := &g.prefixes[0]
 	for &prefix in g.prefixes {
-		if prefix.is_there && prefix.first == r.first && prefix.last.column == r.last.column && prefix.last.row <= r.last.row {
-			best = &prefix if best == nil || prefix.last.row > best.last.row else best
+		p := &prefix.area
+		if prefix.is_there && p.tab == r.tab && p.first == r.first && p.last.column == r.last.column && p.last.row <= r.last.row {
+			best = &prefix if best == nil || p.last.row > best.area.last.row else best
 		}
 		oldest = &prefix if prefix.used < oldest.used else oldest
 	}
@@ -95,7 +95,7 @@ step_take :: proc "contextless" (p: ^Parser, r: Range, always := false) -> ^Rang
 
 // The next cell of a range, where it may stop if there is a step. `p.cells.stopped` tells that from the end.
 @(private)
-step_next :: proc "contextless" (p: ^Parser, r: Range, walk: ^Walk, step: ^Range_Step) -> (value: Value, at: Cell, ok: bool) {
+step_next :: proc "contextless" (p: ^Parser, r: Area, walk: ^Walk, step: ^Range_Step) -> (value: Value, at: Cell, ok: bool) {
 	p.cells.can_stop = step != nil
 	value, at, ok = p.cells->next(r, walk)
 	p.cells.can_stop = false
@@ -104,7 +104,7 @@ step_next :: proc "contextless" (p: ^Parser, r: Range, walk: ^Walk, step: ^Range
 
 // Adds a range to totals. False if it was stopped.
 @(private)
-range_add :: proc "contextless" (p: ^Parser, t: ^Totals, r: Range, is_first: bool) -> bool {
+range_add :: proc "contextless" (p: ^Parser, t: ^Totals, r: Area, is_first: bool) -> bool {
 	step := step_take(p, r)
 	if step == nil {
 		walk: Walk
@@ -119,7 +119,7 @@ range_add :: proc "contextless" (p: ^Parser, t: ^Totals, r: Range, is_first: boo
 			if is_first {
 				if prefix, ok := prefix_find(p.cells.progress, r); ok {
 					step.totals = prefix.totals
-					step.walk = {{r.first.column, prefix.last.row + 1}, true}
+					step.walk = {{r.first.column, prefix.area.last.row + 1}, true}
 				}
 			}
 		}
@@ -134,7 +134,7 @@ range_add :: proc "contextless" (p: ^Parser, t: ^Totals, r: Range, is_first: boo
 			g := p.cells.progress
 			g.clock += 1
 			prefix, _ := prefix_find(g, r)
-			prefix^ = {true, r.first, r.last, step.totals, g.clock}
+			prefix^ = {true, r, step.totals, g.clock}
 		}
 	}
 	t^ = step.totals

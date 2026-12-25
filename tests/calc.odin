@@ -20,14 +20,20 @@ Few_Cells :: struct {
 }
 
 few_cells_make :: proc(f: ^Few_Cells, rows: []string) {
-	f.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell) -> calc.Value {
+	f.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell, tab: i32) -> calc.Value {
 		f := (^Few_Cells)(cells)
+		if tab == 1 { // the other sheet, "It's 2", has 101 to 108 in A and 201 to 208 in B
+			return {number = f64(100 * at.column + at.row + 101)} if at.column < 2 && at.row < FEW_ROWS else {sheet = {kind = .Blank}}
+		}
 		if at.column >= FEW_COLUMNS || at.row >= FEW_ROWS {
 			return {sheet = {kind = .Blank}}
 		}
 		return f.values[at.row][at.column]
 	}
-	f.next = proc "contextless" (cells: ^calc.Cells, r: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
+	f.tab_find = proc "contextless" (cells: ^calc.Cells, prefix: string) -> i32 {
+		return 1 if prefix == "'It''s 2'!" || prefix == "Other!" else 0 if prefix == "This!" else -1
+	}
+	f.next = proc "contextless" (cells: ^calc.Cells, r: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
 		if !walk.started {
 			walk.at, walk.started = r.first, true
 		}
@@ -37,7 +43,7 @@ few_cells_make :: proc(f: ^Few_Cells, rows: []string) {
 			if walk.column > r.last.column {
 				walk.at = {r.first.column, walk.row + 1}
 			}
-			if value = cells->read(at); value.kind != .Blank {
+			if value = cells->read(at, r.tab); value.kind != .Blank {
 				return value, at, true
 			}
 		}
@@ -126,6 +132,12 @@ calc_formulas_give_known_results :: proc(t: ^testing.T) {
 		{"EDATE(D3, 12)", "2025-02-28"}, {"TODAY()", "2026-12-24"}, {"NOW()", "2026-12-24 18:00"}, {"D1&\"\"", "2026-01-31"}, {"HOUR(D4)", "14"}, {"MINUTE(D4)", "30"},
 		{"D4+D4", "29:00"}, {"D4*24", "14.5"}, {"D1+D4", "2026-01-31 14:30"}, {"DATE(1900,3,1)+0-DATE(1899,12,30)", "61"}, {"D6-D1-0", "327.75"},
 		{"D1>DATE(2025,1,1)", "TRUE"}, {"DATE(1969,7,20)", "1969-07-20"},
+		// Cells of another sheet
+		{"Other!A1", "101"}, {"'It''s 2'!$B$2+A1", "203"}, {"This!A2", "2"}, {"Gone!A2", "#NAME?"}, {"Other!#REF!", "#REF!"}, {"-Other!A1^1", "-101"},
+		{"SUM(Other!A1:A3, A1:A3)", "312"}, {"SUM(A1:A3, Other!A1:A3)", "312"}, {"SUM(Other!A:A)", "836"}, {"MEDIAN(Other!A1:A3)", "102"}, {"MEDIAN(A1:A3, Other!A1:A2)", "3"},
+		{"SUMIF(A1:A3, \">1\", Other!A1:A3)", "205"}, {"SUMIF(Other!A1:A3, \">101\", A1:A3)", "5"}, {"COUNTIF(Other!B1:B3, \">201\")", "2"},
+		{"VLOOKUP(102, Other!A1:B8, 2, 0)", "202"}, {"INDEX(Other!A1:B8, 3, 2)", "203"}, {"MATCH(103, Other!A:A, 0)", "3"}, {"CONCAT(Other!A1:B1, \"x\")", "101201x"},
+		{"IFERROR(Gone!A1, 5)", "5"}, {"COUNT(Gone!A:A)", "0"}, {"Gone!#REF!", "#REF!"}, {"SUM(Gone!A:A)", "#NAME?"}, {"ROWS(Other!A1:A4)", "4"},
 	}
 	for c in cases {
 		testing.expectf(t, formula_text(f, c[0]) == c[1], "%s gives %q, not %q", c[0], formula_text(f, c[0]), c[1])
@@ -143,7 +155,8 @@ calc_formulas_name_a_mistake_and_its_place :: proc(t: ^testing.T) {
 		{"", .Unfinished, 0}, {"1+", .Unfinished, 2}, {"SUM(A1", .Unclosed, 6}, {"SUM(A1:A2", .Unclosed, 9}, {"SUM()", .Arguments, 0}, {"PI(1)", .Arguments, 0}, {"PI()", .None, 0}, {"IF(1)", .Arguments, 0},
 		{"IF(1,2,3,4)", .Arguments, 0}, {"FOO(1)", .Unknown_Name, 0}, {"1+foo", .Unknown_Name, 2}, {"SUM 1", .No_Argument, 4}, {"\"abc", .Unclosed, 0},
 		{"1 2", .Unexpected, 2}, {"A1 A2", .Unexpected, 3}, {"@", .Unexpected, 0}, {"(1", .Unclosed, 0}, {"1)", .Unexpected, 1}, {"IF(1,,2)", .Unexpected, 5},
-		{"IF(FALSE, foo, 2)", .Unknown_Name, 10},
+		{"IF(FALSE, foo, 2)", .Unknown_Name, 10}, {"'a b'!A1", .None, 0}, {"'a b' !A1", .Unexpected, 0}, {"'a b!A1", .Unexpected, 0}, {"''!A1", .Unexpected, 0},
+		{"Costs!", .Unknown_Name, 0}, {"Größe!A1", .None, 0}, {"Größe", .Unknown_Name, 0}, {"Costs!A1:B2", .None, 0}, {"2026!A1", .Unexpected, 4}, {"'2026'!A1", .None, 0},
 	}) {
 		error, at := calc.formula_check(c.text)
 		testing.expectf(t, error == c.error && at == c.at, "%q: %v at %d", c.text, error, at)
@@ -250,6 +263,31 @@ calc_finds_the_references_in_a_formula :: proc(t: ^testing.T) {
 		found += 1
 	}
 	testing.expect_value(t, found, 7)
+
+	// With the name of a sheet in front of it
+	Case :: struct {
+		text, prefix, name, cells: string,
+	}
+	for c in ([]Case {
+		{"1+Costs!B2*2", "Costs!", "Costs", "B2"}, {"SUM('Year 2026'!$B$2:C9)", "'Year 2026'!", "Year 2026", "$B$2:C9"}, {"'It''s'!A:A", "'It''s'!", "It's", "A:A"},
+		{"Sheet1!A1", "Sheet1!", "Sheet1", "A1"}, {"'B2'!A1", "'B2'!", "B2", "A1"}, {"Größe!A1", "Größe!", "Größe", "A1"}, {"-a.b_1!A1", "a.b_1!", "a.b_1", "A1"},
+		{"\"'x'!A1\"&'!'!A1", "'!'!", "!", "A1"}, {"Jan!#REF!", "Jan!", "Jan", "#REF!"}, {"'true'!A1", "'true'!", "true", "A1"},
+	}) {
+		at = 0
+		r, start, ok := calc.reference_next(c.text, &at)
+		prefix := c.text[start:][:r.prefix]
+		testing.expectf(t, ok && prefix == c.prefix && start + r.count == at, "%q has %v at %d", c.text, r, start)
+		buffer: [calc.REFERENCE_BYTES]u8
+		testing.expect_value(t, calc.reference_write(&buffer, r), c.cells)
+		name: [32]u8
+		count := 0
+		for place := 0; count < len(name); count += 1 {
+			name[count] = calc.prefix_byte(prefix, &place) or_break
+		}
+		testing.expect_value(t, string(name[:count]), c.name)
+		into: [64]u8
+		testing.expect_value(t, calc.prefix_write(into[:], c.name), c.prefix)
+	}
 }
 
 // -- Anything --
@@ -415,13 +453,13 @@ calc_totals_of_any_range :: proc(t: ^testing.T) {
 	d: Dice
 	Stopping_Cells :: struct {
 		using few: Few_Cells,
-		plain:     proc "contextless" (cells: ^calc.Cells, r: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool),
+		plain:     proc "contextless" (cells: ^calc.Cells, r: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool),
 		left:      int, // cells until it stops
 	}
 	f := new(Stopping_Cells, context.temp_allocator)
 	few_cells_make(f, {})
 	f.plain = f.next
-	f.next = proc "contextless" (cells: ^calc.Cells, r: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
+	f.next = proc "contextless" (cells: ^calc.Cells, r: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
 		f := (^Stopping_Cells)(cells)
 		f.left -= 1
 		if cells.can_stop && f.left < 0 {
@@ -522,7 +560,7 @@ calc_reads_anything :: proc(t: ^testing.T) {
 	f.progress = new(calc.Progress, context.temp_allocator)
 	parts := []string{
 		"1", "0", "2.5", "1e308", "1.7e308", "1e-308", "-1", "9999999999", "A1", "B2", "C2", "A1:F6", "A2:B3", "$B$2", "C:C", "#REF!", "\"a\"", "\"é b\"", "\">0\"", "\"\"", "TRUE",
-		"+", "-", "*", "/", "%", "^", "&", "=", "<>", "<", ">=", "(", ")", ")", ",", ",", ";", " ", "@", "e", "ans", "pi", "0x1f", "~", "<<", "|", "\x00", "\xff",
+		"+", "-", "*", "/", "%", "^", "&", "=", "<>", "<", ">=", "(", ")", ")", ",", ",", ";", " ", "@", "e", "ans", "pi", "0x1f", "~", "<<", "|", "\x00", "\xff", "Costs!A1", "'Year 2026'!A1:B2", "!",
 	}
 	setups := []calc.Setup{{}, {mode = .Programmer, width = 32, signed = true}, {cells = f}, {cells = f}, {cells = f}}
 	for round in 0 ..< #config(CALC_ROUNDS, 6000) * 3 {

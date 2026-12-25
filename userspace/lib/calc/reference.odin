@@ -1,7 +1,11 @@
 #+vet !unused-procedures
 package lib_calc
 
-// Names of cells in a formula, such as B2, $B2, B2:C9 and B:B, and finding them in one.
+import "lib:fmt"
+
+// Names of cells in a formula, such as B2, $B2, B2:C9 and B:B, and finding them in one. In front of each can be the name of
+// another sheet and a !, such as Costs!B2 or 'Year 2026'!B2:C9: in quotes if it has more than letters, digits, _ and dots,
+// or begins with a digit, and then a ' in it stands twice. ECMA-376-1, 18.17.2.3
 
 COLUMNS_MOST :: 702 // up to ZZ. Our choice, as the next
 ROWS_MOST    :: 1 << 18
@@ -15,6 +19,12 @@ Range :: struct {
 	first, last: Cell,
 }
 
+// The same on one of several sheets, which whoever has them counts
+Area :: struct {
+	using range: Range,
+	tab:         i32,
+}
+
 // As it stands in a text. The $ in front of a column or row keeps it from moving when the formula is copied.
 Reference :: struct {
 	using cells:             Range, // in the order of the text, which can be the wrong one
@@ -22,7 +32,8 @@ Reference :: struct {
 	is_range:                bool, // or else both are the same
 	is_columns:              bool, // B:C, with no rows
 	is_broken:               bool, // #REF!, or a cell outside of any sheet
-	count:                   int, // bytes
+	prefix:                  int, // bytes of the name of a sheet in front of it, with its quotes and the !
+	count:                   int, // bytes, with those
 }
 
 BROKEN          :: "#REF!" // where a cell was that is deleted
@@ -76,8 +87,95 @@ corner_read :: proc "contextless" (text: string) -> (cell: Cell, fixed: [2]bool,
 	return {column - 1, row - 1 if has_row else 0}, fixed, at if has_row else end, has_row, is_outside
 }
 
+// The bytes of the name of a sheet that a text begins with, up to and with its !, or 0.
+@(private)
+prefix_read :: proc "contextless" (text: string) -> int {
+	at := 0
+	if len(text) > 0 && text[0] == '\'' {
+		for at = 1; at < len(text) && (text[at] != '\'' || at + 1 < len(text) && text[at + 1] == '\''); {
+			at += 2 if text[at] == '\'' else 1
+		}
+		return at + 2 if at > 1 && at + 1 < len(text) && text[at + 1] == '!' else 0
+	}
+	for at < len(text) && is_sheet_name(text[at], at) {
+		at += 1
+	}
+	return at + 1 if at > 0 && at < len(text) && text[at] == '!' else 0
+}
+
+// Whether a name with that byte there can do without quotes
+@(private)
+is_sheet_name :: proc "contextless" (c: u8, at: int) -> bool {
+	return c | 0x20 >= 'a' && c | 0x20 <= 'z' || c == '_' || c >= 0x80 || at > 0 && (c >= '0' && c <= '9' || c == '.')
+}
+
+// The next byte of a name out of such a prefix, for `for`
+prefix_byte :: proc "contextless" (prefix: string, at: ^int) -> (c: u8, ok: bool) {
+	is_quoted := prefix[0] == '\''
+	at^ = max(at^, 1 if is_quoted else 0)
+	if at^ >= len(prefix) - (2 if is_quoted else 1) {
+		return
+	}
+	c = prefix[at^]
+	at^ += 2 if is_quoted && c == '\'' else 1
+	return c, true
+}
+
+// Bytes for a name of so many and what prefix_write adds
+PREFIX_MORE :: 3
+
+// The name of a sheet as it stands in front of a cell. `into` has room for twice the name and PREFIX_MORE.
+prefix_write :: proc "contextless" (into: []u8, name: string) -> string {
+	needs_quotes := false
+	for i in 0 ..< len(name) {
+		needs_quotes |= !is_sheet_name(name[i], i)
+	}
+	// Those that look like a cell, here or by R1C1, or like a value are only a name for us, but not for others
+	letters := 0
+	for letters < len(name) && name[letters] | 0x20 >= 'a' && name[letters] | 0x20 <= 'z' {
+		letters += 1
+	}
+	digits := letters
+	for digits < len(name) && (name[digits] >= '0' && name[digits] <= '9' || name[digits] | 0x20 == 'c') {
+		digits += 1
+	}
+	needs_quotes |= digits == len(name) && letters <= 3 && letters < digits
+	for word in ([5]string{"r", "c", "rc", "true", "false"}) {
+		needs_quotes |= fmt.equal_fold(name, word)
+	}
+	count := 0
+	if needs_quotes {
+		into[0], count = '\'', 1
+	}
+	for i in 0 ..< len(name) {
+		if name[i] == '\'' {
+			into[count] = '\''
+			count += 1
+		}
+		into[count] = name[i]
+		count += 1
+	}
+	if needs_quotes {
+		into[count] = '\''
+		count += 1
+	}
+	into[count] = '!'
+	return string(into[:count + 1])
+}
+
 // The one that a text begins with. No name of a function is one.
 reference_read :: proc "contextless" (text: string) -> (r: Reference, ok: bool) {
+	prefix := prefix_read(text)
+	r, ok = cells_read(text[prefix:])
+	if ok {
+		r.prefix = prefix
+		r.count += prefix
+	}
+	return
+}
+
+@(private="file")
+cells_read :: proc "contextless" (text: string) -> (r: Reference, ok: bool) {
 	if len(text) >= len(BROKEN) && text[:len(BROKEN)] == BROKEN {
 		return {is_broken = true, count = len(BROKEN)}, true
 	}
@@ -122,7 +220,7 @@ reference_next :: proc "contextless" (text: string, at: ^int) -> (r: Reference, 
 					at^ += 1
 				}
 			}
-		case is_word(c) || c == '#':
+		case is_word(c) || c == '#' || c == '\'' || c >= 0x80:
 			if r, ok = reference_read(text[start:]); ok {
 				at^ += r.count
 				return
@@ -167,6 +265,7 @@ cell_write :: proc "contextless" (into: []u8, c: Cell, fixed := [2]bool{}, has_r
 	return count + copy(into[count:], digits[first:])
 }
 
+// Without the name of a sheet
 reference_write :: proc "contextless" (buffer: ^[REFERENCE_BYTES]u8, r: Reference) -> string {
 	if r.is_broken {
 		return BROKEN

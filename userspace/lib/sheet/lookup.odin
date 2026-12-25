@@ -102,7 +102,7 @@ lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Range) -> ^Lookup {
 }
 
 @(private)
-lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Range, wanted: calc.Value) -> (at: calc.Cell, found, known: bool) {
+lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: calc.Value) -> (at: calc.Cell, found, known: bool) {
 	s := (^Sheet)(cells.user_ptr)
 	t := lookup_table(s, r)
 	if t == nil {

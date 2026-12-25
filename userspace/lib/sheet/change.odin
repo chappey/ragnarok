@@ -549,7 +549,7 @@ formula_rewrite :: proc "contextless" (source: string, rule: Rule, into: []u8) -
 	at, done, count := 0, 0, 0
 	for {
 		r, start := calc.reference_next(source, &at) or_break
-		if !reference_move(&r, rule) {
+		if r.prefix > 0 || !reference_move(&r, rule) {
 			continue
 		}
 		buffer: [calc.REFERENCE_BYTES]u8

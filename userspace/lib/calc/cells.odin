@@ -43,7 +43,7 @@ Sheet_Value :: struct {
 	look:  Look,
 	error: Error, // for .Error
 	text:  string, // for .Text, valid until the next evaluate
-	range: Range, // for .Range
+	range: Area, // for .Range
 }
 
 Walk :: struct {
@@ -54,10 +54,13 @@ Walk :: struct {
 Cells :: struct {
 	user_ptr: rawptr,
 	// The value of one cell
-	read:     proc "contextless" (cells: ^Cells, at: Cell) -> Value,
+	read:     proc "contextless" (cells: ^Cells, at: Cell, tab: i32) -> Value,
 	// The next cell of a range that is not blank, row by row
-	next:     proc "contextless" (cells: ^Cells, range: Range, walk: ^Walk) -> (value: Value, at: Cell, ok: bool),
+	next:     proc "contextless" (cells: ^Cells, area: Area, walk: ^Walk) -> (value: Value, at: Cell, ok: bool),
 	here:     Cell, // the one with the formula
+	tab:      i32, // the sheet that it is on
+	// The sheet of a name as Reference.prefix has it, or -1. Without this there is only the one
+	tab_find: proc "contextless" (cells: ^Cells, prefix: string) -> i32,
 	now:      f64, // a Moment
 	uses_now: bool, // comes back true if the result changes with the time
 	texts:    []u8, // room for texts that are made
@@ -69,7 +72,7 @@ Cells :: struct {
 	work:     int, // that long texts were, in cells that could have been read meanwhile
 	// The first cell in a range of one column that lookup_equal finds. `known` is false if it would rather be asked for
 	// all of them
-	find:     proc "contextless" (cells: ^Cells, range: Range, wanted: Value) -> (at: Cell, found, known: bool),
+	find:     proc "contextless" (cells: ^Cells, area: Area, wanted: Value) -> (at: Cell, found, known: bool),
 }
 
 @(private)
@@ -216,7 +219,7 @@ error_code :: proc "contextless" (error: Error) -> string {
 	case .Zero_Division:                         return "#DIV/0!"
 	case .Not_Number, .Range_Here, .Range_Missing: return "#VALUE!"
 	case .No_Cell:                               return "#REF!"
-	case .Unknown_Name:                          return "#NAME?"
+	case .Unknown_Name, .No_Sheet:               return "#NAME?"
 	case .Not_Found, .Exact:                     return "#N/A"
 	case .Too_Large, .Not_Real, .Not_Date:       return "#NUM!"
 	case .Circle:                                return "#CIRCLE!"
@@ -454,13 +457,16 @@ cells_value_read :: proc "contextless" (p: ^Parser, c: u8) -> (value: Value, ok:
 	if c == '"' {
 		return string_read(p)
 	}
-	if !is_word(c) && c != '#' {
+	if !is_word(c) && c != '#' && c != '\'' && c < 0x80 {
 		return {}, fail(p, .Unexpected, p.at)
 	}
 	at := p.at
 	if reference, is_reference := reference_read(p.text[at:]); is_reference {
 		p.at += reference.count
-		return reference_value(p, reference, whole = reference.is_range), true
+		return reference_value(p, reference, at, whole = reference.is_range), true
+	}
+	if !is_word(c) && c != '#' {
+		return {}, fail(p, .Unexpected, at)
 	}
 	if c == '#' {
 		error := error_read(p.text[at:]) // as it stands in a cell
@@ -551,13 +557,22 @@ string_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 }
 
 @(private="file")
-reference_value :: proc "contextless" (p: ^Parser, r: Reference, whole: bool) -> Value {
+reference_value :: proc "contextless" (p: ^Parser, r: Reference, at: int, whole: bool) -> Value {
 	switch {
 	case p.idle > 0:  return {}
 	case r.is_broken: return error_value(.No_Cell)
-	case whole:       return {sheet = {kind = .Range, range = range_make(r.first, r.last)}}
 	}
-	return p.cells->read(r.first)
+	tab := p.cells.tab
+	if r.prefix > 0 {
+		tab = p.cells->tab_find(p.text[at:][:r.prefix]) if p.cells.tab_find != nil else -1
+		if tab < 0 {
+			return error_value(.No_Sheet)
+		}
+	}
+	if whole {
+		return {sheet = {kind = .Range, range = {range_make(r.first, r.last), tab}}}
+	}
+	return p.cells->read(r.first, tab)
 }
 
 // One argument, and whether another one follows it. A single cell stays a range if one is `wanted`.
@@ -566,9 +581,10 @@ argument_read :: proc "contextless" (p: ^Parser, wanted: bool) -> (value: Value,
 	at := p.at
 	next(p)
 	if r, is_reference := reference_read(p.text[p.at:]); is_reference && wanted {
+		first := p.at
 		p.at += r.count
 		if c := next(p); c == ',' || c == ';' || c == ')' {
-			value = reference_value(p, r, whole = true)
+			value = reference_value(p, r, first, whole = true)
 		} else {
 			p.at = at
 			value = binary_read(p, LEVEL_LEAST) or_return
@@ -649,7 +665,7 @@ total_add :: proc "contextless" (t: ^Totals, v: Value, in_range: bool) {
 
 @(private="file")
 total_read :: proc "contextless" (p: ^Parser, function: Sheet_Function, at: int) -> (value: Value, ok: bool) {
-	parts: [MEDIAN_MOST]Range // for the median. A single number is its bits in `first`, with a column below 0 in `last`
+	parts: [MEDIAN_MOST]Area // for the median. A single number is its bits in `first`, with a column below 0 in `last`
 	count := 0
 	t := Totals{product = 1, all_true = true}
 	for more := true; more; count += 1 {
@@ -669,7 +685,7 @@ total_read :: proc "contextless" (p: ^Parser, function: Sheet_Function, at: int)
 			total_add(&t, v, in_range = false)
 		}
 		if function == .Median {
-			parts[count] = v.range if v.kind == .Range else {transmute(Cell)v.number, {-1, 1 if v.kind == .Number || v.kind == .Boolean else 0}}
+			parts[count] = v.range if v.kind == .Range else {range = {transmute(Cell)v.number, {-1, 1 if v.kind == .Number || v.kind == .Boolean else 0}}}
 		}
 	}
 	if p.idle > 0 {
@@ -781,7 +797,7 @@ concat_read :: proc "contextless" (p: ^Parser, at: int) -> (value: Value, ok: bo
 // The texts of a range one behind the other, of at most `room` bytes. The first error ends it, as it is the result then.
 // False if it was stopped.
 @(private="file")
-range_join :: proc "contextless" (p: ^Parser, r: Range, step: ^Range_Step, room: int) -> bool {
+range_join :: proc "contextless" (p: ^Parser, r: Area, step: ^Range_Step, room: int) -> bool {
 	g := p.cells.progress
 	if step.is_done {
 		return true
@@ -814,7 +830,7 @@ range_join :: proc "contextless" (p: ^Parser, r: Range, step: ^Range_Step, room:
 // By halving the numbers that an f64 can be, as there is no room to sort them: each of 64 steps counts those below. False
 // if it was stopped.
 @(private="file")
-median_find :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals) -> (median: f64, ok: bool) {
+median_find :: proc "contextless" (p: ^Parser, parts: []Area, t: ^Totals) -> (median: f64, ok: bool) {
 	// The order of these is that of the numbers
 	key :: proc "contextless" (x: f64) -> u64 {
 		bits := transmute(u64)(x + 0) // no -0
@@ -1132,12 +1148,13 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 	case .Columns: return {number = f64(columns)}
 	case .Count_If, .Sum_If, .Average_If:
 		condition := condition_read(v[1])
-		by: Cell // from the tested cell to the one that is added up
+		by: Cell // from the tested cell to the one that is added up, which is on `tab`
+		tab := r.tab
 		if len(v) > 2 {
 			if v[2].kind != .Range {
 				return error_value(.Range_Missing)
 			}
-			by = {v[2].range.first.column - r.first.column, v[2].range.first.row - r.first.row}
+			by, tab = {v[2].range.first.column - r.first.column, v[2].range.first.row - r.first.row}, v[2].range.tab
 		}
 		local: Range_Step
 		step := step_take(p, r)
@@ -1152,7 +1169,7 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 				if function != .Count_If {
 					from := Cell{at.column + by.column, at.row + by.row}
 					if from.column < COLUMNS_MOST && from.row < ROWS_MOST {
-						total_add(&s.totals, cell if by == {} else p.cells->read(from), in_range = true)
+						total_add(&s.totals, cell if by == {} && tab == r.tab else p.cells->read(from, tab), in_range = true)
 					}
 				}
 			}
@@ -1192,7 +1209,7 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 		if row.number < 1 || column.number < 1 || row.number >= f64(rows + 1) || column.number >= f64(columns + 1) {
 			return error_value(.No_Cell)
 		}
-		return p.cells->read({r.first.column + i32(column.number) - 1, r.first.row + i32(row.number) - 1})
+		return p.cells->read({r.first.column + i32(column.number) - 1, r.first.row + i32(row.number) - 1}, r.tab)
 	case .Match, .V_Lookup:
 		exact := v[2] if function == .Match else v[3]
 		if error := number_take(&exact); error != nil {
@@ -1240,7 +1257,7 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 		case s.found == 0:       return error_value(.Not_Found)
 		case function == .Match: return {number = f64(s.at.column - r.first.column if wide else s.at.row - r.first.row) + 1}
 		}
-		return p.cells->read({r.first.column + i32(v[2].number) - 1, s.at.row})
+		return p.cells->read({r.first.column + i32(v[2].number) - 1, s.at.row}, r.tab)
 	}
 	return error_value(.Not_Found)
 }

@@ -168,7 +168,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Re
 	}
 	if first[0] >= 'A' && first[0] <= 'Z' {
 		r, ok := calc.reference_read(first)
-		if !ok || r.is_range || r.is_broken || r.count != len(first) || rest == "" {
+		if !ok || r.is_range || r.is_broken || r.prefix > 0 || r.count != len(first) || rest == "" {
 			return .Bad_Line
 		}
 		count := 0
@@ -221,7 +221,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Re
 		return .None
 	case "chart":
 		r, ok := calc.reference_read(rest)
-		if !ok || r.is_broken || r.count != len(rest) || word != "bars" && word != "lines" {
+		if !ok || r.is_broken || r.prefix > 0 || r.count != len(rest) || word != "bars" && word != "lines" {
 			return .Bad_Line
 		}
 		s.chart = .Bars if word == "bars" else .Lines
@@ -230,7 +230,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, formatted: ^int) -> Re
 	case "format":
 		r, ok := calc.reference_read(word)
 		style := word_next(&rest)
-		if !ok || r.is_broken || r.is_columns || r.count != len(word) {
+		if !ok || r.is_broken || r.prefix > 0 || r.is_columns || r.count != len(word) {
 			return .Bad_Line
 		}
 		format: Format

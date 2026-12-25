@@ -490,7 +490,7 @@ refs_find :: proc "contextless" () {
 	text := type_text()[1:]
 	for g_ref_count < REFS_MOST {
 		r, start := calc.reference_next(text, &at) or_break
-		if r.is_broken {
+		if r.is_broken || r.prefix > 0 {
 			continue
 		}
 		ref := Ref{start + 1, at + 1, calc.range_make(r.first, r.last), 0}
