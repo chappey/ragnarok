@@ -105,7 +105,9 @@ files_image_make :: proc(path: string) {
 	}
 }
 
-exfat_volume_make :: proc(p: Partition, nodes: []Node) {
+// With `free`, a file takes all but so many bytes of it.
+exfat_volume_make :: proc(p: Partition, nodes: []Node, free := -1) {
+	nodes := nodes
 	part := p.bytes
 	sectors := len(part) / SECTOR
 	fat_sectors := sectors >> CLUSTER_SHIFT / 128 + 1
@@ -137,6 +139,13 @@ exfat_volume_make :: proc(p: Partition, nodes: []Node) {
 	put(root, 32 + 20, u32(2 + bitmap_clusters))
 	put(root, 32 + 24, u64(len(upcase)))
 
+	if free >= 0 {
+		left := (clusters - used - clusters_wanted(nodes)) * CLUSTER - free
+		if left < 0 {
+			fail("a volume of %s cannot have %s free", size_text(i64(len(part))), size_text(i64(free)))
+		}
+		nodes = concat_nodes(nodes, {{name = "filler.bin", data = make([]u8, left)}})
+	}
 	v := Files_Volume{bitmap = part[heap * SECTOR:][:bitmap_bytes], heap = part[heap * SECTOR:], next = used, clusters = clusters}
 	entries_put(&v, root[2 * 32:CLUSTER], nodes)
 
@@ -163,6 +172,21 @@ exfat_volume_make :: proc(p: Partition, nodes: []Node) {
 		put(b, 11 * SECTOR + i * 4, sum)
 	}
 	copy(part[12 * SECTOR:], b)
+}
+
+clusters_wanted :: proc(nodes: []Node) -> (count: int) {
+	for n in nodes {
+		count += 1 + clusters_wanted(n.children) if n.children != nil else (len(n.data) + CLUSTER - 1) / CLUSTER
+	}
+	return
+}
+
+concat_nodes :: proc(parts: ..[]Node) -> []Node {
+	all: [dynamic]Node
+	for p in parts {
+		append(&all, ..p)
+	}
+	return all[:]
 }
 
 Files_Volume :: struct {

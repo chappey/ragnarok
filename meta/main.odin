@@ -75,6 +75,17 @@ USAGE :: `Commands:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port; auto finds a free one
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
     --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
+             And, also with test --vm and at the top of a scenario:
+    --memory=<size> such as 256M or 2G, if not 512M
+    --cores=<n>     if not 4
+    --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
+    --no-net        no network card
+    --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,free=<size>][,rate=<size>][,nvme]
+                    one more disk on USB, up to 4, made for this machine only: with these volumes side by side, of
+                    which only ours can be written to; with a file on those that leaves only so much free; and no
+                    faster than so many bytes a second
+    --disk=<path>[,rate=<size>][,nvme]
+                    a disk that is there. It is written to, or copied first with --ephemeral
              Behind run only:
     --ephemeral     run what was built last, and forget all that is written to the disks;
                     any number of these can run at once, each with a port of its own
@@ -223,8 +234,8 @@ fail :: proc(format: string, args: ..any) -> ! {
 	if g_vm.pid != 0 { // nobody would ever end it
 		_ = os.process_kill(g_vm)
 		_, _ = os.process_wait(g_vm)
-		os.remove_all(vm_folder())
 	}
+	os.remove_all(fmt.tprintf("build/vm-%d", os.get_pid())) // if there is one
 	fmt.eprint("Error: ")
 	fmt.eprintfln(format, ..args)
 	os.exit(1)
@@ -296,6 +307,7 @@ Options :: struct {
 	headless:  bool,
 	sign:      bool, // with the key that stays
 	forward:   int, // a port of the machine that this computer can connect to, or 0
+	machine:   Machine_Options,
 	build:     Build_Options,
 }
 
@@ -314,11 +326,15 @@ options_read :: proc(args: []string, builds := false, profile := Profile.Release
 		case arg == "--ephemeral" && !builds:                         o.ephemeral = true
 		case arg == "--headless" && !builds:                          o.headless = true
 		case arg == "--sign":                                         o.sign = true
+		case machine_option_read(&o.machine, arg):
 		case:                                                         fail("unknown option '%s'\n%s", arg, USAGE)
 		}
 	}
 	if o.ephemeral && (o.sign || o.build.given) {
 		fail("--ephemeral runs what was built last, so there is nothing to build or to --sign")
+	}
+	if o.machine.no_net && o.forward != 0 {
+		fail("without a network there is no port for --forward")
 	}
 	return
 }
@@ -375,11 +391,11 @@ prepare_vm :: proc(o: Options) -> []string {
 	if o.forward != 0 {
 		network = fmt.tprintf("%s,hostfwd=tcp:127.0.0.1:%d-:%d", network, o.forward, o.forward)
 	}
+	card := []string{"-netdev", network, "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on"}
 	return concat({
-		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max", "-m", "512M",
-		"-smp", "4",
+		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max",
 		"-device", iommu_option(qemu),
-		"-nodefaults", "-device", "virtio-vga,disable-legacy=on,iommu_platform=on", "-boot", "menu=off",
+		"-nodefaults", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
 		"-drive", fmt.tprintf("if=none,id=disk,format=raw,snapshot=on,file=%s", system),
 		"-device", "nvme,serial=RAGNAROK0,drive=disk,bootindex=1,mqes=31",
@@ -388,8 +404,7 @@ prepare_vm :: proc(o: Options) -> []string {
 		"-device", "qemu-xhci,id=xhci",
 		"-device", "usb-kbd,bus=xhci.0",
 		"-device", "usb-mouse,bus=xhci.0",
-		"-netdev", network, "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on",
-	}, rpc)
+	}, machine_arguments(o.machine, o.ephemeral), {} if o.machine.no_net else card, rpc)
 }
 
 vm :: proc(o: Options, extra: ..[]string) {
