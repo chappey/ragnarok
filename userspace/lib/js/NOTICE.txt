@@ -1,5 +1,6 @@
 intl_data.odin has names and symbols of currencies and units in American English,
-intl_date_text.odin has names of months, days and their parts, and
+intl_date_text.odin has names of months, days and their parts,
+intl_relative.odin has names of lengths of time, and
 intl_zone.odin has names of time zones,
 from the Unicode Common Locale Data Repository (CLDR), release 48:
 https://github.com/unicode-org/cldr-json/tree/48.0.0

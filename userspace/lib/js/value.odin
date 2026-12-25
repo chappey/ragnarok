@@ -202,6 +202,7 @@ Kind :: enum u8 {
 	Collator,
 	Date_Time_Format,
 	List_Format,
+	Relative_Time_Format,
 }
 
 Flag :: enum u16 {

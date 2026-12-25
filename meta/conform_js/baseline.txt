@@ -657,7 +657,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	plural-categories-order.js
 + intl402/PluralRules/prototype/select/
 	notation.js
-- intl402/RelativeTimeFormat/
++ intl402/RelativeTimeFormat/constructor/constructor/
+	locales-valid.js
+	proto-from-ctor-realm.js
++ intl402/RelativeTimeFormat/prototype/format/
+	pl-pl-style-long.js
+	pl-pl-style-narrow.js
+	pl-pl-style-short.js
++ intl402/RelativeTimeFormat/prototype/formatToParts/
+	pl-pl-style-long.js
+	pl-pl-style-narrow.js
+	pl-pl-style-short.js
 - intl402/Segmenter/
 - intl402/String/prototype/toLocaleLowerCase/
 	capital_I_with_dot.js
@@ -1253,7 +1263,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bug-1289040.js
 + staging/sm/Proxy/
 	proxy-with-revoked-arguments.js
-	revoked-get-function-realm-typeerror.js
 + staging/sm/Reflect/
 	apply.js
 	construct.js

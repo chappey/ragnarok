@@ -10,7 +10,7 @@ A number is a row of decimal digits here, as a string or a BigInt may have more 
 is done to it is moving its point and rounding it once.
 */
 
-@(private="file")
+@(private)
 Style :: enum u8 {
 	Decimal,
 	Percent,
@@ -26,7 +26,7 @@ Currency_Display :: enum u8 {
 	Name,
 }
 
-@(private="file")
+@(private)
 Unit_Display :: enum u8 {
 	Short,
 	Narrow,
@@ -49,7 +49,7 @@ Grouping :: enum u8 {
 	Always,
 }
 
-@(private="file")
+@(private)
 Sign_Display :: enum u8 {
 	Auto,
 	Never,
@@ -119,7 +119,7 @@ Number_Format :: struct {
 }
 
 // What each number gets that is written without a wish
-@(private="file", rodata)
+@(private, rodata)
 RULES_USUAL := Number_Rules {
 	digits = {integer_least = 1, fraction_most = 3, has_fraction = true, mode = .Half_Expand, increment = 1},
 	grouping = .Auto, currency_display = .Symbol, unit = NO_UNIT, per = NO_UNIT, zero = '0',
@@ -147,7 +147,7 @@ currency_digits :: proc "contextless" (currency: string) -> int {
 	return 2
 }
 
-@(private="file")
+@(private)
 unit_find :: proc "contextless" (name: string) -> u8 {
 	at := u8(0)
 	for rest := string(UNITS_OF_MEASURE); rest != ""; at += 1 {
@@ -235,6 +235,29 @@ option_system :: proc "contextless" (vm: ^VM, options: Value) -> (zero: rune, ok
 	return system_zero(name) if name != "" else 0, true
 }
 
+// The locale for a service whose tag can only say which numbering system it is. `wish` is what option_system gave.
+@(private)
+locale_find_system :: proc "contextless" (list: ^Array, is_lookup: bool, wish: rune) -> (found: Found_Locale, zero: rune, follows_tag: bool) {
+	extension: string
+	found, extension = locale_find(list, is_lookup)
+	name, _ := extension_value(extension, "nu")
+	of_tag := system_zero(name)
+	follows_tag = of_tag != 0 && (wish == 0 || wish == of_tag)
+	zero = wish if wish != 0 else of_tag if of_tag != 0 else '0'
+	return
+}
+
+// The name of that
+@(private)
+locale_name_system :: proc "contextless" (vm: ^VM, found: Found_Locale, zero: rune, follows_tag: bool) -> (v: Value, ok: bool) {
+	buffer: [16]u8
+	size := 0
+	if follows_tag {
+		size = copy(buffer[:], "-nu-") + copy(buffer[4:], system_name(zero))
+	}
+	return locale_name(vm, found, string(buffer[:size]))
+}
+
 // https://402.ecma-international.org/12.0/#sec-setnfdigitoptions
 @(private)
 digit_rules_read :: proc "contextless" (vm: ^VM, options: Value, d: ^Digit_Rules, least, most: int) -> bool {
@@ -308,14 +331,7 @@ number_rules_read :: proc "contextless" (vm: ^VM, locales, wishes: Value) -> (r:
 	options := options_coerce(vm, wishes) or_return
 	is_lookup := option_matcher(vm, options) or_return
 	zero := option_system(vm, options) or_return
-	extension: string
-	found, extension = locale_find(list, is_lookup)
-	if name, has := extension_value(extension, "nu"); has {
-		of_tag := system_zero(name)
-		follows_tag = of_tag != 0 && (zero == 0 || zero == of_tag)
-		r.zero = of_tag if of_tag != 0 else '0'
-	}
-	r.zero = zero if zero != 0 else r.zero
+	found, r.zero, follows_tag = locale_find_system(list, is_lookup, zero)
 
 	r.style = Style(option_text(vm, options, "style", STYLES[:], 0) or_return)
 	v := option_get(vm, options, "currency") or_return
@@ -964,13 +980,19 @@ has_same_digits :: proc "contextless" (a, b: ^Written) -> bool {
 // https://402.ecma-international.org/12.0/#sec-partitionnumberpattern
 @(private="file")
 number_write :: proc "contextless" (vm: ^VM, r: ^Number_Rules, w: ^Written, wants_parts: bool) -> (result: Value, ok: bool) {
-	number_ready(vm, r, w) or_return
 	t := parts_begin(vm, wants_parts) or_return
-	affix_front(&t, r, w) or_return
-	number_put(&t, r, w) or_return
-	affix_back(&t, r, w) or_return
-	unit_put(&t, r, is_one(w)) or_return
+	number_add(&t, r, w) or_return
 	return parts_done(&t)
+}
+
+// The same into a text that has other parts too
+@(private)
+number_add :: proc "contextless" (t: ^Part_Text, r: ^Number_Rules, w: ^Written) -> bool {
+	number_ready(t.vm, r, w) or_return
+	affix_front(t, r, w) or_return
+	number_put(t, r, w) or_return
+	affix_back(t, r, w) or_return
+	return unit_put(t, r, is_one(w))
 }
 
 /*
@@ -1065,12 +1087,7 @@ number_format_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	(n != nil) or_return
 	n.rules = r
 	n.bound = UNDEFINED
-	buffer: [16]u8
-	followed := ""
-	if follows_tag {
-		followed = string(buffer[:copy(buffer[:], "-nu-") + copy(buffer[4:], system_name(r.zero))])
-	}
-	n.locale = locale_name(vm, found, followed) or_return
+	n.locale = locale_name_system(vm, found, r.zero, follows_tag) or_return
 	return service_chain(vm, n, new_target, this, .Number_Format_Class)
 }
 

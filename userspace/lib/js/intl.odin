@@ -35,12 +35,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	collator_setup(vm, o) or_return
 	date_time_format_setup(vm, o) or_return
 	list_format_setup(vm, o) or_return
+	relative_time_format_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.List_Format
+@(private) INTL_LAST  :: Proto.Relative_Time_Format
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -770,6 +771,30 @@ Part_Text :: struct {
 	using b: Builder,
 	list:    ^Array,
 	source:  Part_Source,
+	unit:    Part_Unit,
+}
+
+// What a part of a number says how many of there are
+@(private)
+Part_Unit :: enum u8 {
+	None,
+	Second,
+	Minute,
+	Hour,
+	Day,
+	Week,
+	Month,
+	Quarter,
+	Year,
+	Millisecond,
+	Microsecond,
+	Nanosecond,
+}
+
+@(private, rodata)
+PART_UNITS := [Part_Unit]string {
+	.None = "", .Second = "second", .Minute = "minute", .Hour = "hour", .Day = "day", .Week = "week", .Month = "month",
+	.Quarter = "quarter", .Year = "year", .Millisecond = "millisecond", .Microsecond = "microsecond", .Nanosecond = "nanosecond",
 }
 
 @(private)
@@ -789,7 +814,7 @@ part_end :: proc "contextless" (t: ^Part_Text, kind: Part_Kind) -> bool {
 	if t.list == nil {
 		return true
 	}
-	array_push(t.vm, t.list, int_value(i32(kind) | i32(t.source) << 8)) or_return
+	array_push(t.vm, t.list, int_value(i32(kind) | i32(t.source) << 8 | i32(t.unit) << 16)) or_return
 	return array_push(t.vm, t.list, count_value(t.count))
 }
 
@@ -808,8 +833,8 @@ parts_done :: proc "contextless" (t: ^Part_Text) -> (result: Value, ok: bool) {
 		return text, true
 	}
 	keep(vm, text)
-	keys: [3]Value
-	for name, i in ([3]string{"type", "value", "source"}) {
+	keys: [4]Value
+	for name, i in ([4]string{"type", "value", "source", "unit"}) {
 		keys[i] = keep(vm, key_of(vm, name) or_return)
 	}
 	all := array_new(vm)
@@ -831,10 +856,15 @@ parts_done :: proc "contextless" (t: ^Part_Text) -> (result: Value, ok: bool) {
 		(entry_add(vm, o, keys[1], string_value(value), PLAIN) != nil) or_return
 		@(static, rodata)
 		SOURCES := [Part_Source]string{.None = "", .Start = "startRange", .End = "endRange", .Shared = "shared"}
-		if source := Part_Source(what >> 8); source != .None {
+		if source := Part_Source(what >> 8 & 0xFF); source != .None {
 			s := string_static(vm, SOURCES[source])
 			(s != nil) or_return
 			(entry_add(vm, o, keys[2], string_value(s), PLAIN) != nil) or_return
+		}
+		if unit := Part_Unit(what >> 16); unit != .None {
+			s := string_static(vm, PART_UNITS[unit])
+			(s != nil) or_return
+			(entry_add(vm, o, keys[3], string_value(s), PLAIN) != nil) or_return
 		}
 		from = to
 	}
