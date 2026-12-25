@@ -186,3 +186,92 @@ net_uploads_over_http2 :: proc(t: ^testing.T) {
 	testing.expect(t, slice.equal(arrived[:], body))
 	testing.expect(t, full > 10, "the ring was hardly ever full, so this has tested little")
 }
+
+// Runs what TCP does by itself, from one time that it wants to the next, for so long or until the connection is over.
+@(private="file")
+net_run :: proc(w: ^Net_World, from, until: u64) -> (at: u64, turns: int) {
+	at = from
+	for at < until && w.c.state != .Failed && w.c.state != .Free && turns < 5000 {
+		net_time_set(w, at)
+		due := net.tcp_tick()
+		turns += 1
+		if due == 0 {
+			break
+		}
+		at = max(due, at + 1)
+	}
+	return
+}
+
+/*
+While a wireless network is gone nothing can be sent, and that counts as lost: TCP tries again at longer and longer
+intervals and gives up in the end. https://www.rfc-editor.org/rfc/rfc6298.html#section-5
+*/
+@(test)
+net_gives_up_without_a_network :: proc(t: ^testing.T) {
+	w := net_begin(up = false)
+	defer net_end(w)
+	BEGIN :: 1_000_000
+	testing.expect(t, net.tcp_queue(w.c, {1, 2, 3}) == 3)
+	at, turns := net_run(w, BEGIN, 1000 * net.SECOND)
+	testing.expectf(t, w.c.state == .Failed && w.c.problem == "The host does not answer", "%v", w.c.state)
+	testing.expectf(t, turns < 3 * net.TRIES_MOST, "%d turns", turns)
+	testing.expectf(t, at - BEGIN > 100 * net.SECOND && at - BEGIN < 400 * net.SECOND, "after %d s", (at - BEGIN) / net.SECOND)
+
+	// One that is being opened gives up sooner.
+	net_time_set(w, BEGIN)
+	w.c.state, w.c.tries, w.c.due, w.c.timeout, w.c.out_count, w.c.held = .Opening, 0, 0, net.SECOND, 0, false
+	w.c.una, w.c.next, w.c.high = 1000, 1000, 1000
+	net.tcp_output(w.c)
+	at, turns = net_run(w, BEGIN, 1000 * net.SECOND)
+	testing.expectf(t, w.c.state == .Failed && turns < 10 && at - BEGIN < 30 * net.SECOND, "%v after %d s and %d turns", w.c.state, (at - BEGIN) / net.SECOND, turns)
+}
+
+// Once the network is back, what waits goes out soon, and not after the long interval that was next.
+@(test)
+net_goes_on_when_the_network_is_back :: proc(t: ^testing.T) {
+	w := net_begin(up = false)
+	defer net_end(w)
+	net.tcp_queue(w.c, {1, 2, 3})
+	net_run(w, 1_000_000, 40 * net.SECOND)
+	testing.expect(t, w.c.state == .Open && w.c.due > 60 * net.SECOND && w.c.tries > 3)
+	net.g_up = true
+	net_time_set(w, 41 * net.SECOND)
+	due := net.tcp_tick()
+	testing.expectf(t, w.c.tries == 1 && w.c.next == w.c.una + 3 && due <= 44 * net.SECOND, "%d tries, next at %d ms", w.c.tries, due / 1000)
+	w.taken = w.c.next
+	net_server_says(w, 65535)
+	testing.expect(t, w.c.out_count == 0 && w.c.due == 0)
+}
+
+// If only the card is behind, it is asked again soon, for as long as the connection lives and no longer.
+@(test)
+net_waits_for_the_card :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	net.g_sent = ipc.SLOTS // none of which the card has taken
+	net.tcp_queue(w.c, {1, 2, 3})
+	testing.expect(t, w.c.held && w.c.next == w.c.una)
+	net_time_set(w, 2_000_000)
+	due := net.tcp_tick()
+	testing.expect(t, w.c.held && due > 2_000_000 && due < 2_000_000 + 2 * net.HELD_US)
+	w.card.sent_read.count = ipc.SLOTS
+	net.tcp_tick()
+	testing.expect(t, !w.c.held && w.c.next == w.c.una + 3)
+
+	for how in 0 ..< 3 {
+		w.card.sent_read.count = 0
+		w.c.state, w.c.held, w.c.due, w.c.until = .Open, false, 0, 0
+		net.tcp_queue(w.c, {4})
+		testing.expect(t, w.c.held)
+		switch how {
+		case 0: net.tcp_abort(w.c)
+		case 1: net.tcp_fail(w.c, "It broke")
+		case 2: w.c.finished, w.c.until = true, 1 // its time is over
+		}
+		next := w.c.next
+		w.card.sent_read.count = 1 if how == 1 else 0
+		testing.expectf(t, net.tcp_tick() == 0 && !w.c.held && w.c.next == next, "%d: %v, held %v", how, w.c.state, w.c.held)
+		w.c.finished = false
+	}
+}

@@ -242,7 +242,7 @@ tcp_abort :: proc "contextless" (c: ^Connection) {
 	if c.state == .Open {
 		segment_send(c, c.next, 0, RST | ACK)
 	}
-	c.state = .Free
+	c.state, c.held = .Free, false
 }
 
 // Ends all that a job has left behind.
@@ -256,14 +256,20 @@ connections_drop :: proc "contextless" (job: ^Job) {
 }
 
 tcp_fail :: proc "contextless" (c: ^Connection, problem: string) {
-	c.problem = problem
+	c.problem, c.held = problem, false
 	g_again = true
 	c.state = .Free if c.finished || c.listener != nil else .Failed
 }
 
 tcp_tick :: proc "contextless" () -> (due: u64) {
 	at := now()
+	@(static) was_up: bool
+	is_back := g_up && !was_up
+	was_up = g_up
 	for &c in g_connections {
+		if is_back && c.due != 0 { // what went out meanwhile is lost, and the next try can be a minute away
+			c.due, c.tries, c.timeout = at, 0, SECOND
+		}
 		if c.until != 0 && at >= c.until {
 			tcp_abort(&c)
 		}
@@ -305,7 +311,7 @@ tcp_tick :: proc "contextless" () -> (due: u64) {
 tcp_output :: proc "contextless" (c: ^Connection, force := false) {
 	c.held = false
 	for {
-		if frame_begin() == nil {
+		if g_up && slot_free() == nil { // without a network it goes out and is lost, so that the timer runs
 			c.held = true
 			return
 		}
