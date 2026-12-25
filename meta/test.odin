@@ -376,8 +376,15 @@ machine_restart :: proc(m: ^Machine) {
 }
 
 machine_halt :: proc(m: ^Machine) {
-	wire_close(&m.wire)
+	if g_vm.pid == 0 { // it did so itself
+		return
+	}
 	os.write(m.keys, transmute([]u8)string("halt\n"))
+	machine_off(m)
+}
+
+machine_off :: proc(m: ^Machine) {
+	wire_close(&m.wire)
 	p := patience_begin(m, HALT_LIMIT)
 	state, err := os.process_wait(g_vm, 100 * time.Millisecond)
 	for err == .Timeout {

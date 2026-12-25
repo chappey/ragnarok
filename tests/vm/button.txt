@@ -1,0 +1,22 @@
+# The power button asks what is open, loses nothing, and turns the machine off.
+open edit 1:/button.txt
+wait window button.txt
+type ihuginn
+key escape
+button
+button
+wait still 4000
+key n
+shows huginn
+key super+alt+l
+wait still
+button
+wait still
+key enter
+shows huginn
+key control+s
+shows Saved
+run cat 1:/button.txt
+says huginn
+button
+off

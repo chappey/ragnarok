@@ -35,6 +35,8 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
   restart                     the machine, with the same disks
   begin <line>                as run, but the next step does not wait for it if it is one of those below. Any other one
                               waits, and it may have failed: `says` has what it put out, and what it complained of
+  button                      the one for the power, pressed for a moment
+  off                         until the machine has turned itself off, which ends it
   cut [<ms>]                  the power, after so long at least, and start again. What was written to a disk is there
   unplug <disk> [<ms>]        one that --disk has made, after so long
   plug <disk>                 the same one again
@@ -135,7 +137,7 @@ step_check :: proc(s: Step, m: Machine_Options) -> string {
 		return good && len(words) == 1
 	}
 	switch s.verb {
-	case "restart":
+	case "restart", "button", "off":
 		return "nothing follows that" if s.rest != "" else ""
 	case "machine":
 		return "that stands above all steps"
@@ -338,6 +340,12 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 	case "restart":
 		begun_end(m, path, s)
 		machine_restart(m)
+	case "button":
+		if why := control(m.options.control, {"system_powerdown", "{}"}); why != "" {
+			stop(m, path, s, why)
+		}
+	case "off":
+		machine_off(m)
 	case "cut":
 		after(words)
 		if m.midway && rpc_is_there(&m.wire, m.begun) {
