@@ -457,6 +457,8 @@ line_params :: proc(line: string, m: Machine_Options) -> (params, why: string) {
 			}
 			save = fmt.tprintf(`,"save":%s`, json_text(all[i + 1]))
 			i += 1
+		case ">>", "<", "2>&1": // they would go to the tool as words
+			return "", fmt.tprintf("a step has only | and >, not %s", word)
 		case:
 			append(&words, word)
 		}
