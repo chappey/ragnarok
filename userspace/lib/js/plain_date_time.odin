@@ -78,6 +78,7 @@ apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool
 carry :: proc "contextless" (d: Iso_Date, time: i64) -> Iso_Date_Time {
 	return {d, time} if time < NS_PER_DAY else {date = days_date(date_days(d) + 1)}
 }
+
 // https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.from
 @(private="file")
 from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {

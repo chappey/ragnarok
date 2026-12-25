@@ -74,6 +74,7 @@ text_of :: proc "contextless" (vm: ^VM, d: Iso_Date, shown: Calendar_Shown) -> (
 	put_calendar(&b, shown)
 	return builder_done(&b)
 }
+
 // https://tc39.es/proposal-temporal/#sec-temporal.plaindate.from
 @(private="file")
 from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {

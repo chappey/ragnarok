@@ -67,6 +67,7 @@ text_of :: proc "contextless" (vm: ^VM, time: i64, shown: int) -> (text: Value, 
 	put_time(&b, time % NS_PER_DAY, shown)
 	return builder_done(&b)
 }
+
 // https://tc39.es/proposal-temporal/#sec-temporal.plaintime.from
 @(private="file")
 from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
