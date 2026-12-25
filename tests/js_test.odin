@@ -324,6 +324,12 @@ js_for_in :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_for_in_hidden :: proc(t: ^testing.T) { // 13.7.5.15
+	is(t, "var r = [], o = Object.create({a: 1, b: 2, 7: 0}, {a: {value: 3}, c: {value: 4, enumerable: true}}); for (var k in o) r.push(k); r.join()", "c,7,b")
+	is(t, "var r = [], o = {a: 1, b: 2, c: 3}; for (var k in o) { r.push(k); delete o.b; Object.defineProperty(o, 'c', {enumerable: false}) } r.join()", "a")
+}
+
+@(test)
 js_for_of :: proc(t: ^testing.T) {
 	is(t, "var s = ''; for (const [k, v] of new Map([['a', 1], ['b', 2]])) s += k + v; s", "a1b2")
 	is(t, "var s = ''; for (const c of 'a\U0001F600') s += c.length; s", "12")

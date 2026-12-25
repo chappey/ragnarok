@@ -597,22 +597,22 @@ for_in_open :: proc "contextless" (vm: ^VM, from: Value) -> (list: Value, ok: bo
 	first := to_object(vm, from) or_return
 	keys.items[0] = object_value(first)
 	mark := vm.temps_count
+	depth := 0
 	for o := first; o != nil; o = o.proto {
 		vm.temps_count = mark
 		more := own_keys(vm, o, .Strings, true) or_return
-		before := keys.count
-		next: for key in more.items[:more.count] {
-			if o != first {
-				burn(vm, int(before >> 2)) or_return
-				for known in keys.items[1:before] {
-					if known == key {
-						continue next
-					}
+		burn(vm, 1 + int(more.count) * (depth + 1)) or_return
+		next: for i in 0 ..< more.count {
+			// A property further down hides this one, also if it is not enumerable itself.
+			for below := first; below != o && below != nil; below = below.proto {
+				if _, has := find_own(vm, below, more.items[i]); has {
+					continue next
 				}
+				(vm.error == .None) or_return
 			}
-			array_push(vm, keys, key) or_return
+			array_push(vm, keys, more.items[i]) or_return
 		}
-		burn(vm, int(more.count)) or_return
+		depth += 1
 	}
 	return object_value(keys), true
 }
@@ -627,14 +627,15 @@ for_in_next :: proc "contextless" (vm: ^VM, list: Value, at: ^Value) -> (key: Va
 			return UNDEFINED, true, true
 		}
 		key = keys.items[index]
-		if has_key(vm, as_object(keys.items[0]), key) { // it may be gone by now
-			if is_int(key) {
-				key = number_string(vm, key) or_return
+		// It may be gone by now, or not enumerable any more.
+		for o := as_object(keys.items[0]); o != nil; o = o.proto {
+			burn(vm, 1) or_return
+			found, has := find_own(vm, o, key)
+			if has {
+				(.Enumerable in found.flags) or_break
+				return number_string(vm, key) or_return if is_int(key) else key, false, true
 			}
-			return key, false, true
-		}
-		if vm.error != .None {
-			return
+			(vm.error == .None) or_return
 		}
 	}
 }
