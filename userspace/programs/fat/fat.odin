@@ -50,16 +50,18 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	#partial switch op {
-	case .Open:
+	case .Open, .Reopen:
 		g_looking = -1
 		d^ = {}
-		if error := open(path); error != .None {
-			return error
-		}
+		open(path) or_return
+		f := &g_dir.file
+		ipc.fs_opened(c, op, {u64(f.size), f.modified, u64(f.first)}, f.is_directory) or_return
 		d^ = g_dir
-		c.size, c.is_directory, c.offset = u64(d.file.size), b32(d.file.is_directory), 0
-		c.modified = d.file.modified
+		d.is_open = true
 	case .Next:
+		if !d.is_open {
+			return .Not_Open
+		}
 		if g_looking != client {
 			d.index = -1 // so that its sector is read again
 			g_looking = client
@@ -72,6 +74,9 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 		c.name_count = u32(copy(c.name[:], entry_name(&g_entry)))
 		c.offset = u64(d.index)
 	case .Read:
+		if !d.is_open {
+			return .Not_Open
+		}
 		g_looking = -1
 		count, ok := read(&d.file, c.offset, int(min(c.count, ipc.FILE_BYTES)))
 		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))

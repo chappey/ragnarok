@@ -40,16 +40,9 @@ file_of :: proc "contextless" (t: ^Track) -> ^ipc.Files {
 	return &app.g_folders[t.given].files
 }
 
-// What there is of the current file from there on. A service that had to start again has forgotten what was
-// open, so this asks twice.
+// What there is of the current file from there on.
 source_read :: proc "contextless" (track: rawptr, offset: u64, into: []u8) -> int {
-	t := (^Track)(track)
-	f := file_of(t)
-	count := min(len(into), ipc.FILE_BYTES)
-	data, error := ipc.fs_read(f, offset, count)
-	if error != .None && ipc.fs_call(f, .Open, path_of(t)) == .None {
-		data, error = ipc.fs_read(f, offset, count)
-	}
+	data, error := ipc.fs_read(file_of((^Track)(track)), offset, min(len(into), ipc.FILE_BYTES))
 	if error != .None {
 		g_message = ipc.fs_error_text(error)
 	}

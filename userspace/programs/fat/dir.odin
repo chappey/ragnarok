@@ -11,6 +11,7 @@ Dir :: struct {
 	index:  int, // of the next 32-byte entry
 	done:   bool,
 	failed: bool, // the directory ended early: the disk failed or its chain is broken
+	is_open: bool, // by a client. All else is zero for an empty file too
 }
 
 // What dir_next found. Characters that are not ASCII are '?'. Drivers 10.3
@@ -39,7 +40,7 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	if d.index == wanted {
 		return true
 	}
-	d^ = {file = d.file, index = wanted}
+	d.index, d.done, d.failed = wanted, false, false
 	offset := u64(d.index) * size_of(fat.Dir_Entry)
 	if within := offset % u64(g_volume.sector_size); within != 0 {
 		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))

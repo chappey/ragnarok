@@ -11,6 +11,7 @@ Dir :: struct {
 	index:  int, // of the next 32-byte entry
 	done:   bool,
 	failed: bool, // something was damaged: entries may be missing, or the directory ended early
+	is_open: bool, // by a client. All else is zero for an empty file too
 }
 
 // An entry set, by the directory that has it.
@@ -39,6 +40,7 @@ Set :: struct {
 	sum, want:  u16,
 	attributes: u16,
 	modified:   i64,
+	modified_10ms: u8,
 }
 
 // Goes to a place that an earlier look at this directory has given, unless it is there.
@@ -47,7 +49,7 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	if d.index == wanted {
 		return true
 	}
-	d^ = {file = d.file, index = wanted}
+	d.index, d.done, d.failed = wanted, false, false
 	offset := u64(d.index) * ENTRY_BYTES
 	if within := offset % u64(g_volume.sector_size); within != 0 {
 		count, ok := chain_read(&d.file, offset - within, SECTOR_AT, int(g_volume.sector_size))
@@ -100,7 +102,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 				continue
 			}
 			e.index, e.entries, e.attributes = d.index - 1, 1 + int(f.secondary), f.attributes
-			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes, modified = modified_at(f)}
+			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes, modified = modified_at(f), modified_10ms = f.modified_10ms}
 		case type == TYPE_IN_USE:
 			d.failed = true
 		case type & TYPE_IN_USE != 0 && type & (TYPE_SECONDARY | TYPE_BENIGN) == 0:
@@ -147,6 +149,7 @@ set_add :: proc "contextless" (set: ^Set, e: ^Entry, raw: []u8) -> bool {
 			contiguous   = x.flags & FLAG_NO_FAT_CHAIN != 0,
 			is_directory = directory,
 			modified     = set.modified,
+			modified_10ms = set.modified_10ms,
 		}
 		if type != TYPE_STREAM || e.length == 0 || math.ceil_div(e.length, NAME_ENTRY_UNITS) > set.left ||
 		   (directory && x.bytes > DIR_BYTES_MOST) {

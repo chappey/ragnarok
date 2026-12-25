@@ -30,6 +30,7 @@ Fs_Op :: enum u32 {
 	Move, // what is at `path`, to the path that is the first `count` bytes of `data`, with all in it
 	Write_At, // the first `count` bytes of `data` into the file at `path` itself, from `offset` on, which is its end at most
 	Truncate, // cuts the file at `path` to `offset` bytes, or fewer if it has fewer
+	Reopen, // the file or folder at `path`, if it still is what `opened` says, see fs_call
 }
 
 Fs_Error :: enum u32 {
@@ -43,6 +44,14 @@ Fs_Error :: enum u32 {
 	Full,
 	Busy, // that file is being written, or the client already writes one, or too many are being written there
 	No_Memory, // from init: for what was to be started or connected
+	Not_Open, // what was open to read or to write is not any more: another file took its name, or the service started again
+}
+
+// Tells a file or folder from another that has its path later.
+Fs_Identity :: struct {
+	size:     u64, // as in the channel
+	modified: i64,
+	contents: u64, // other ones have another number, also if size and time are the same
 }
 
 Fs_Channel :: struct #align (4096) {
@@ -60,6 +69,10 @@ Fs_Channel :: struct #align (4096) {
 	modified:     i64, // in the response to Open and Next: seconds since 1970 in UTC, or 0 if it is not known
 	generation:   u64, // rises when something at or below what the client was given has changed, see fs_watch
 	watches:      b32, // by the client: it wants to be woken then
+	// What the last Open has found, and by which path. They outlive the service, for Reopen.
+	opened:            Fs_Identity,
+	opened_path_count: u32,
+	opened_path:       [PATH_BYTES_MOST]u8,
 	data:         File_Data,
 }
 #assert(offset_of(Fs_Channel, data) == 4096)
@@ -80,6 +93,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.Full      = "There is no room left",
 		.Busy      = "Another program is writing that, or too many files at once",
 		.No_Memory = "Not enough memory",
+		.Not_Open  = "The file was replaced, or its volume restarted",
 	}
 	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
 }
@@ -144,8 +158,30 @@ files_leave :: proc "contextless" (f: ^Files) {
 	}
 }
 
-// One request and its response. A service that ends meanwhile is started again, and responds Broken.
+/*
+One request and its response. A service that ends meanwhile is started again, and responds Broken. It knows nothing of
+what was open, so a Read or Next opens that once more and goes on, but only if it is still the same. If not, that is
+Not_Open, and never what an end looks like. Services 3.9
+*/
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
+	c := f.channel
+	if c == nil || (op != .Read && op != .Next) {
+		return fs_call_once(f, op, path, name)
+	}
+	offset, count := c.offset, c.count // a service that ended in the middle may have written there
+	error := fs_call_once(f, op)
+	if error != .Not_Open {
+		return error
+	}
+	if fs_call_once(f, .Reopen, string(c.opened_path[:min(c.opened_path_count, PATH_BYTES_MOST)])) != .None {
+		return .Not_Open
+	}
+	c.offset, c.count = offset, count
+	return fs_call_once(f, op)
+}
+
+@(private)
+fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
 	fs_begin(f, op, path, name) or_return
 	for fs_busy(f) {
 		sys.event_wait(g_start.wake)
@@ -200,6 +236,9 @@ fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") ->
 	if op == .Rename {
 		c.name_count = u32(copy(c.name[:], name))
 	}
+	if op == .Open {
+		c.opened_path_count = u32(copy(c.opened_path[:], path))
+	}
 	if _, ok := intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Idle, Turn.Requested); !ok {
 		return .Broken
 	}
@@ -252,7 +291,7 @@ fs_watch :: proc "contextless" (f: ^Files) -> (seen: u64) {
 }
 
 // Whether something has changed since the last time that this said so. What was open may be another file by now, or
-// gone: a Read of that has nothing, so Open it again.
+// gone: a Read of that is Not_Open, so Open it again.
 fs_changed :: proc "contextless" (f: ^Files, seen: ^u64) -> bool {
 	if f.channel == nil {
 		return false
@@ -328,12 +367,23 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		if m.restored {
 			fs_tell(&client) // it may have ended between a change and telling of it
 			if intrinsics.atomic_load(&client.channel.turn) == .Requested {
-				fs_respond(&client, .Broken)
+				op := intrinsics.volatile_load(&client.channel.op)
+				fs_respond(&client, .Not_Open if op == .Read || op == .Next else .Broken) // those two can be done again
 			}
 		}
 		return
 	}
 	connection_drop(m)
+}
+
+// The response to Open and Reopen, once the service has found what is at the path.
+fs_opened :: proc "contextless" (c: ^Fs_Channel, op: Fs_Op, found: Fs_Identity, is_directory: bool) -> Fs_Error {
+	if op == .Reopen {
+		return .None if intrinsics.volatile_load(&c.opened) == found else .Not_Open
+	}
+	c.opened = found
+	c.size, c.modified, c.is_directory, c.offset = found.size, found.modified, b32(is_directory), 0
+	return .None
 }
 
 @(private)
@@ -350,7 +400,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	c := client.channel
 	op := intrinsics.volatile_load(&c.op)
 	#partial switch op {
-	case .None, .Open, .Next, .Read:
+	case .None, .Open, .Reopen, .Next, .Read:
 	case:
 		if !client.writable || op > max(Fs_Op) {
 			return .Refused

@@ -298,7 +298,7 @@ log_save :: proc "contextless" () {
 		if volume_call(own, .Create, LOG_PATH) == .None && volume_call(own, .Keep) == .None {
 			at.size = 0
 		}
-	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy, .No_Memory:
+	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy, .No_Memory, .Not_Open:
 	}
 }
 

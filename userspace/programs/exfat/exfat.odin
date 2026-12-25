@@ -33,6 +33,7 @@ File :: struct {
 	is_directory: bool,
 	is_root:      bool,
 	modified:     i64, // as in ipc.Fs_Channel
+	modified_10ms: u8, // and how far into the two seconds that it counts in
 	// The cluster last found, so that reading on does not walk the chain from the start.
 	at_index:     u32,
 	at_cluster:   u32, // 0: none
@@ -83,15 +84,19 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	draft := draft_of(client)
 	switch op {
 	case .None:
-	case .Open:
+	case .Open, .Reopen:
 		d^ = {}
-		if error := open(path); error != .None {
-			return error
-		}
+		open(path) or_return
+		f := &g_dir.file
+		// Whatever takes the name of a file has other clusters, as those of the old one are only free after that.
+		contents := u64(f.modified_10ms) << 32 | u64(f.first)
+		ipc.fs_opened(c, op, {file_size(f), f.modified, contents}, f.is_directory) or_return
 		d^ = g_dir
-		c.size, c.is_directory, c.offset = file_size(&d.file), b32(d.file.is_directory), 0
-		c.modified = d.file.modified
+		d.is_open = true
 	case .Next:
+		if !d.is_open {
+			return .Not_Open
+		}
 		if g_looking != client {
 			d.index = -1 // so that its sector is read again
 			g_looking = client
@@ -104,17 +109,20 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 		c.name_count = u32(name_utf8(&g_entry, c.name[:]))
 		c.offset = u64(d.index)
 	case .Read:
+		if !d.is_open {
+			return .Not_Open
+		}
 		count, ok := read(&d.file, c.offset, int(min(c.count, ipc.FILE_BYTES)))
 		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))
 		return .None if ok else .Broken
 	case .Write:
 		count := int(min(c.count, ipc.FILE_BYTES))
 		copy(s.data.bytes[:], c.data.bytes[:count])
-		return append_chunk(draft, count) if draft != nil else .Refused
+		return append_chunk(draft, count) if draft != nil else .Not_Open
 	case .Patch:
-		return patch_chunk(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Refused
+		return patch_chunk(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Not_Open
 	case .Keep, .Forget:
-		return finish(draft, op == .Keep) if draft != nil else .Refused
+		return finish(draft, op == .Keep) if draft != nil else .Not_Open
 	case .Create:         return create(client, path)
 	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
@@ -126,7 +134,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	return .None
 }
 
-// Whoever has a file open that is gone now reads nothing more of it: its clusters may be another's.
+// Whoever has a file open that is gone now cannot read on: its clusters may be another's.
 readers_forget :: proc "contextless" (old: File) {
 	if old.first == 0 {
 		return

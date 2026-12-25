@@ -553,9 +553,10 @@ set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 set_make :: proc "contextless" (attributes: u16) -> []u8 {
 	set := g_set[:name_entries() * ENTRY_BYTES]
 	bytes_clear(set)
+	now, now_10ms := date()
 	(^File_Entry)(&set[0])^ = {
 		type = TYPE_FILE, attributes = attributes,
-		created = date(), modified = date(), accessed = date(),
+		created = now, modified = now, accessed = now, created_10ms = now_10ms, modified_10ms = now_10ms,
 		created_zone = UTC, modified_zone = UTC, accessed_zone = UTC,
 	}
 	set[ENTRY_BYTES] = TYPE_STREAM
@@ -636,14 +637,18 @@ file_name :: proc "contextless" (contents: File) -> bool {
 set_changed :: proc "contextless" (set: []u8) {
 	file := (^File_Entry)(&set[0])
 	file.attributes |= ATTR_ARCHIVE
-	file.modified, file.modified_10ms, file.modified_zone = date(), 0, UTC
+	file.modified, file.modified_10ms = date()
+	file.modified_zone = UTC
 	file.accessed, file.accessed_zone = file.modified, UTC
 }
 
+// The time in steps of two seconds, and the steps of 10 ms since then.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
-date :: proc "contextless" () -> u32 {
+// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#749-10msincrement-fields
+date :: proc "contextless" () -> (two_seconds: u32, tens: u8) {
 	d := time.date(ipc.now_unix())
-	return (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
+	two_seconds = (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
+	return two_seconds, u8(d[5] % 2 * 100) + u8(ipc.now_us() % 1_000_000 / 10_000)
 }
 
 // False if no file may have that name.
