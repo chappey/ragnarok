@@ -113,10 +113,16 @@ stage_draw :: proc "contextless" (r: draw.Rect) {
 		ui.phrase_add(&about, artist)
 		ui.phrase_add(&about, " - " if artist != "" && album != "" else "")
 		ui.phrase_add(&about, album)
-		@(static, rodata) NAMES := [Format]string{.Flac = "FLAC, ", .Mp3 = "MP3, ", .Wave = "WAV, ", .Matroska = "Matroska, "}
+		@(static, rodata) NAMES := [Format]string{.Flac = "FLAC, ", .Mp3 = "MP3, ", .Wave = "WAV, ", .Matroska = "Matroska, ", .Midi = "MIDI, "}
 		ui.phrase_add(&format, NAMES[s.format])
-		ui.phrase_number(&format, u64(s.mp3.bit_rate if s.format == .Mp3 else s.depth))
-		ui.phrase_add(&format, " kbit/s, " if s.format == .Mp3 else " bits, ")
+		if s.format == .Midi {
+			count := g_midi.player.song.track_count
+			ui.phrase_number(&format, u64(count))
+			ui.phrase_add(&format, " track, " if count == 1 else " tracks, ")
+		} else {
+			ui.phrase_number(&format, u64(s.mp3.bit_rate if s.format == .Mp3 else s.depth))
+			ui.phrase_add(&format, " kbit/s, " if s.format == .Mp3 else " bits, ")
+		}
 		ui.phrase_number(&format, u64(s.rate / 1000))
 		ui.phrase_add(&format, "." if s.rate % 1000 != 0 else "")
 		for part := s.rate % 1000; part != 0; part = part * 10 % 1000 {

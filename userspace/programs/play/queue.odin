@@ -3,6 +3,7 @@ package play
 import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:midi"
 import "lib:ui"
 
 // All files that can be played, in the order of their paths. The folders were given only to read.
@@ -11,7 +12,7 @@ TRACKS_MOST  :: 2048 // our choice, as the others
 FOLDERS_MOST :: 512
 ENTRIES_MOST :: 1 << 16 // that are looked at, in all folders together
 NAMES_BYTES  :: 512 * 1024
-ENDINGS      :: ".mp3 .flac .wav .mkv"
+ENDINGS      :: ".mp3 .flac .wav .mkv .mid .midi"
 
 Path :: struct {
 	at, count: u32, // its path, in g_names
@@ -96,7 +97,11 @@ queue_read :: proc "contextless" () {
 entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) -> bool {
 	name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
-	if !is_folder && !fmt.ends_fold(name, ".mp3") && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") && !fmt.ends_fold(name, ".mkv") {
+	ends := is_folder
+	for ending in ([?]string{".mp3", ".flac", ".wav", ".mkv", ".mid", ".midi"}) {
+		ends ||= fmt.ends_fold(name, ending)
+	}
+	if !ends {
 		return true
 	}
 	count := int(folder.count) + 1 + len(name)
@@ -164,6 +169,8 @@ track_tags :: proc "contextless" () -> (title, artist, album: string) {
 		case .Mp3:
 			d := &s.mp3
 			return string(d.title.bytes[:d.title.count]), string(d.artist.bytes[:d.artist.count]), string(d.album.bytes[:d.album.count])
+		case .Midi:
+			return midi.title_text(&g_midi.player.song), "", ""
 		}
 	}
 	return

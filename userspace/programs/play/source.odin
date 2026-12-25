@@ -5,6 +5,7 @@ import "lib:app"
 import "lib:flac"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:midi"
 import "lib:mp3"
 import "lib:wave"
 
@@ -17,6 +18,7 @@ Format :: enum {
 	Mp3,
 	Wave,
 	Matroska,
+	Midi,
 }
 
 Source :: struct {
@@ -40,6 +42,15 @@ Source :: struct {
 g_source: Source
 g_samples: [flac.SAMPLES_MOST]i64
 #assert(flac.SAMPLES_MOST >= mp3.SAMPLES_MOST)
+
+// Notes in the place of sound. Most never play such a file, so there is memory for it once one is opened.
+Midi_Source :: struct {
+	player: midi.Player,
+	bytes:  [midi.FILE_MOST]u8,
+}
+
+g_midi: ^Midi_Source
+#assert(midi.RATE == ipc.AUDIO_RATE)
 
 file_of :: proc "contextless" (t: ^Track) -> ^ipc.Files {
 	return &app.g_folders[t.given].files
@@ -80,6 +91,13 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
 		s.stride = wave.BLOCK
+	} else if string(head[:]) == "MThd" {
+		s.format = .Midi
+		if wrong = midi_open(t, size); wrong != "" {
+			return
+		}
+		s.rate, s.channels, s.depth, s.total = midi.RATE, 2, 16, u64(g_midi.player.total)
+		s.stride = CHUNK
 	} else if string(head[:]) != "fLaC" && !fmt.ends_fold(track_name(t), ".flac") {
 		s.format = .Mp3
 		d := &s.mp3
@@ -99,6 +117,28 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	}
 	source_begin()
 	return ""
+}
+
+@(private = "file")
+midi_open :: proc "contextless" (t: ^Track, size: u64) -> (wrong: string) {
+	if g_midi == nil {
+		g_midi = (^Midi_Source)(ipc.memory_new(size_of(Midi_Source)))
+	}
+	if size > len(g_midi.bytes) {
+		return midi.error_text(.Too_Large)
+	}
+	count := 0
+	for count < int(size) {
+		part := source_read(t, u64(count), g_midi.bytes[count:size])
+		if part == 0 {
+			break
+		}
+		count += part
+	}
+	if wrong = midi.error_text(midi.open(&g_midi.player, g_midi.bytes[:count])); wrong == "" && g_midi.player.song.damaged {
+		g_message = DAMAGED
+	}
+	return
 }
 
 @(private)
@@ -122,6 +162,7 @@ source_seek :: proc "contextless" (place: u64, again := false) -> u64 {
 	switch s.format {
 	case .Matroska: matroska_seek(sample, again)
 	case .Wave:     s.wave.at = min(sample, s.total)
+	case .Midi:     midi.seek(&g_midi.player, int(sample))
 	case .Flac:
 		status: flac.Status
 		s.at, s.count, status = flac.seek(&s.decoder, sample)
@@ -155,6 +196,19 @@ block_next :: proc "contextless" () -> bool {
 		s.count = wave.next(&s.wave)
 		s.ended = s.count == 0
 		return !s.ended
+	}
+	if s.format == .Midi {
+		p := &g_midi.player
+		if s.ended = p.at >= p.total; s.ended {
+			return false
+		}
+		frames: [CHUNK][2]i16
+		midi.run(p, frames[:])
+		for frame, i in frames {
+			g_samples[i], g_samples[CHUNK + i] = i64(frame.x), i64(frame.y)
+		}
+		s.count = CHUNK
+		return true
 	}
 	if s.format == .Mp3 {
 		before := s.mp3.sample

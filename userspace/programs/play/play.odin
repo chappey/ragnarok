@@ -1,5 +1,5 @@
 /*
-Plays MP3, FLAC, WAV and Matroska files: those it was given, and all in the folders it was given. Services 28
+Plays MP3, FLAC, WAV, MIDI and Matroska files: those it was given, and all in the folders it was given. Services 28
 
   play.odin    keys, and what plays at which place
   queue.odin   finding the files
@@ -112,7 +112,7 @@ queue_begin :: proc "contextless" () {
 		g_note = {}
 		ui.phrase_add(&g_note, "O opens music and videos")
 	} else if g_message == "" {
-		g_message = "There are no MP3, FLAC, WAV or MKV files here"
+		g_message = "There are no MP3, FLAC, WAV, MIDI or MKV files here"
 	}
 }
 
