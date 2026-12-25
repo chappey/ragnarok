@@ -5,11 +5,19 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + ./
 - annexB/built-ins/Array/from/
 - annexB/built-ins/Object/is/
-+ annexB/built-ins/RegExp/
-	RegExp-leading-escape-BMP.js
-	RegExp-trailing-escape-BMP.js
 - annexB/built-ins/RegExp/buffer-boundaries/
-- annexB/built-ins/RegExp/legacy-accessors/
++ annexB/built-ins/RegExp/legacy-accessors/index/
+	this-cross-realm-constructor.js
++ annexB/built-ins/RegExp/legacy-accessors/input/
+	this-cross-realm-constructor.js
++ annexB/built-ins/RegExp/legacy-accessors/lastMatch/
+	this-cross-realm-constructor.js
++ annexB/built-ins/RegExp/legacy-accessors/lastParen/
+	this-cross-realm-constructor.js
++ annexB/built-ins/RegExp/legacy-accessors/leftContext/
+	this-cross-realm-constructor.js
++ annexB/built-ins/RegExp/legacy-accessors/rightContext/
+	this-cross-realm-constructor.js
 + annexB/built-ins/RegExp/prototype/compile/
 	this-cross-realm-instance.js
 	this-subclass-instance.js
@@ -643,11 +651,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - language/import/import-attributes/
 - language/import/import-bytes/
 - language/import/import-defer/
-+ language/literals/regexp/
-	S7.8.5_A1.1_T2.js
-	S7.8.5_A1.4_T2.js
-	S7.8.5_A2.1_T2.js
-	S7.8.5_A2.4_T2.js
 + language/module-code/
 	verify-dfs.js
 + language/module-code/ambiguous-export-bindings/
@@ -786,8 +789,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prototype-different-global.js
 	unicode-braced.js
 	unicode-class-braced.js
-	unicode-class-raw.js
-	unicode-raw.js
 + staging/sm/String/
 	internalUsage.js
 	iterator_edge_cases.js
@@ -865,8 +866,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-586482-4.js
 	regress-610026.js
 	regress-636364.js
-+ staging/sm/statements/
-	regress-642975.js
 + staging/sm/syntax/
 	escaped-let-static-identifier.js
 	yield-as-identifier.js
