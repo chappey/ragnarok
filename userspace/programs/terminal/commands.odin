@@ -229,7 +229,14 @@ run_made :: proc "contextless" (folder: string) -> bool {
 			first = &r
 		}
 	}
-	return first == nil || ipc.run_give_made(&first.files, folder) || error_write("That is too long\n")
+	if first == nil {
+		return true
+	}
+	if !history_yield(&first.files) {
+		g_failed = true
+		return false
+	}
+	return ipc.run_give_made(&first.files, folder) || error_write("That is too long\n")
 }
 
 // Gives a program what it `looks` at, only to read: each from the first volume that has it. One that no volume has is
