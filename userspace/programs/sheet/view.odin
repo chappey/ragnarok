@@ -70,8 +70,14 @@ view_draw :: proc "contextless" () {
 	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	key: keys.Key
-	status_draw(c, ui.status_bar(c, &area))
-	if g_mode == .List {
+	bar := ui.status_bar(c, &area)
+	if g_reading.count == 0 {
+		status_draw(c, bar)
+	}
+	if g_reading.count > 0 {
+		g_cells = {}
+		ui.label(c, area, ui.phrase_text(&g_reading), theme.MUTED_HI, .Center)
+	} else if g_mode == .List {
 		g_cells = {}
 		key = list_draw(c, area)
 	} else if g_mode == .Parts {

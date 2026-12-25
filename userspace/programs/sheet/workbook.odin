@@ -54,6 +54,9 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 		sheet.import_close(m)
 	}
 	g_compares = false
+	if files.channel.size > WORKBOOK_LONG {
+		reading_show(ui.field_text(&name))
+	}
 	error := sheet.import_open(m, files.channel.size, file_read, files, {memory_take, memory_drop})
 	if error != .None {
 		ui.phrase_add(&said, "Cannot open it: " if error == .Archive else "", office.error_text(m, error))

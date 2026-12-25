@@ -16,6 +16,8 @@ that chooses files here, so that something better can take their place: they end
 */
 
 FILE_MOST     :: 32 << 20 // our choice, as the others. More does not fit beside the cells
+TEXT_LONG     :: 2 << 20 // from here on the window says that it reads
+WORKBOOK_LONG :: 64 * 1024 // the same, packed
 SHEETS_MOST   :: 1024 // in the list
 ENTRIES_MOST  :: 1 << 16 // that are looked at for it
 NAMES_BYTES   :: 64 * 1024
@@ -51,6 +53,7 @@ g_names_count: int
 g_entries: [SHEETS_MOST]Entry
 g_entry_count: int
 g_list: ui.List // a new sheet, and g_entries
+g_reading: ui.Phrase // what the window says in place of all else while it cannot answer
 g_save: ipc.Save
 g_output: [4096]u8
 
@@ -141,6 +144,9 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	if size > FILE_MOST {
 		return "This file is larger than 32 MiB"
 	}
+	if size > TEXT_LONG {
+		reading_show(name)
+	}
 	data: []u8
 	if size > 0 {
 		if data = memory_take(int(size)); data == nil {
@@ -199,6 +205,14 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	g_next_minute_us, g_save_waits, g_before.is_set = 0, false, false
 	compute_wanted()
 	return ""
+}
+
+// The window says what it does before something that takes longer than a moment, as it answers nothing meanwhile.
+reading_show :: proc "contextless" (name: string) {
+	g_note.count = 0
+	ui.phrase_add(&g_reading, "Reading ", name, " …")
+	view_draw()
+	g_reading = {}
 }
 
 view_reset :: proc "contextless" () {
