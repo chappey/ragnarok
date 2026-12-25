@@ -271,6 +271,8 @@ g_commands := [?]Command {
 	{"sort", "sort the selections, or the selected lines"},
 	{"sort!", "the same, the other way around"},
 	{"reflow", "width: break the selected lines anew"},
+	{"decode", "encoding: read the file as that, such as koi8-r"},
+	{"encode", "encoding: save it as that from now on"},
 	{"reload", "read the file again, if there are no changes"},
 	{"set", "wrap, numbers, relative, guides, tabwidth=N, indent=N, classic"},
 }
@@ -384,6 +386,8 @@ command :: proc "contextless" (text: string) {
 			path_open(rest)
 		}
 	case "goto", "g": line_go(rest)
+	case "decode": decode_as(rest)
+	case "encode": encode_as(rest)
 	case "sort":   pieces_sort(reverse = rest == "-r" || rest == "--reverse")
 	case "sort!":  pieces_sort(reverse = true)
 	case "reflow":

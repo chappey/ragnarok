@@ -2,6 +2,7 @@ package edit
 
 import "base:intrinsics"
 import "lib:app"
+import "lib:charset"
 import "lib:ipc"
 
 /*
@@ -26,6 +27,10 @@ Buffer :: struct {
 	time:   i64,
 	seen:   u64, // for fs_changed
 	stale:  bool, // it is another one by now, and there are changes here
+
+	using written: Written,
+	chosen:     charset.Encoding, // that the user wants it read as, or .Unknown
+	is_recoded: bool, // the next time that it is saved, the encoding is another one
 
 	text:     [^]u8,
 	room:     int, // bytes in `text`
@@ -129,7 +134,7 @@ tab_new :: proc "contextless" () -> bool {
 	for &b in g_buffers {
 		if !b.used {
 			intrinsics.mem_zero(&b, size_of(Buffer)) // it is too large for the stack
-			b.used, b.undo_last, b.known_count, b.saved_count = true, -1, 1, -1
+			b.used, b.undo_last, b.known_count, b.saved_count, b.encoding = true, -1, 1, -1, .Utf8
 			g_tabs[g_tab_count] = &b
 			g_tab_count += 1
 			tab_show(g_tab_count - 1)
@@ -209,6 +214,8 @@ tab_open :: proc "contextless" (slot: ^app.Folder, below: string) -> string {
 	g.indent = indent_find()
 	if !g.there {
 		status_set("A new file")
+	} else if note := encoding_note(); note != "" {
+		status_set(note)
 	}
 	return ""
 }
@@ -234,7 +241,6 @@ file_of :: proc "contextless" (slot: ^app.Folder, below: string) {
 }
 
 // How a text is indented: as the first lines are that begin with a tab or with two spaces or more.
-@(private="file")
 indent_find :: proc "contextless" () -> int {
 	LOOKED :: 256 * 1024 // our choice: bytes
 	for line := 0; line < min(g.count, LOOKED); line = line_end(line) + 1 {
@@ -496,7 +502,7 @@ disk_follow :: proc "contextless" () {
 				}
 				continue
 			} else if b == shown {
-				status_set("Read again, as it has changed on the disk")
+				status_set(encoding_note() if b.is_unsound else "Read again, as it has changed on the disk")
 			}
 			if b.stale && b == shown {
 				status_set(STALE)
@@ -517,7 +523,20 @@ disk_differs :: proc "contextless" () -> bool {
 	if c.size != g.size || c.modified != g.time {
 		return true
 	}
-	if g.modified || g.size != u64(g.count) {
+	if g.modified {
+		return false
+	}
+	if g.encoding != .Utf8 || g.has_mark {
+		size := int(c.size)
+		file, no_memory := ipc.memory_try(max(size, 1))
+		if no_memory != .None {
+			return true // disk_read says so
+		}
+		defer ipc.memory_free(file, max(size, 1))
+		count, _ := ipc.fs_load(&g.slot.files, file[:size])
+		return !is_in_file(file[:count])
+	}
+	if g.size != u64(g.count) {
 		return false
 	}
 	for at := 0; at < g.count; {
@@ -547,30 +566,40 @@ disk_read :: proc "contextless" () -> (trouble: string, is_gone: bool) {
 	case bool(c.is_directory): return "That is a folder", true
 	case c.size > TEXT_MOST: return "The file is larger than 4 MiB", false
 	}
-	size, time := int(c.size), c.modified
+	size, file_size, time := int(c.size), c.size, c.modified
 	if size > 0 || g.count > 0 {
-		file, memory := ipc.memory_try(max(size, 1))
-		if memory != .None {
+		file, no_memory := ipc.memory_try(max(size, 1))
+		if no_memory != .None {
 			return NOT_READ, false
 		}
 		defer ipc.memory_free(file, max(size, 1))
 		if count, _ := ipc.fs_load(&g.slot.files, file[:size]); count < size {
 			return ipc.fs_error_text(.Broken), false
 		}
+		text, how, memory, room, wrong := text_in(file[:size])
+		defer if memory != nil {
+			ipc.memory_free(memory, room)
+		}
+		if wrong != "" {
+			return wrong, false
+		}
+		size = len(text)
 		same := 0
-		for same < min(size, g.count) && file[same] == g.text[same] {
+		for same < min(size, g.count) && text[same] == g.text[same] {
 			same += 1
 		}
 		tail := 0
-		for tail < min(size, g.count) - same && file[size - 1 - tail] == g.text[g.count - 1 - tail] {
+		for tail < min(size, g.count) - same && text[size - 1 - tail] == g.text[g.count - 1 - tail] {
 			tail += 1
 		}
 		g.group += 1
-		if !replace(same, g.count - tail, string(file[same:size - tail])) {
+		if !replace(same, g.count - tail, string(text[same:size - tail])) {
 			return NOT_READ, false
 		}
+		g.written = how
 	}
-	g.there, g.size, g.time = true, u64(size), time
+	g.there, g.size, g.time = true, file_size, time
+	g.is_recoded = false
 	g.stale = false
 	undo_clean()
 	saved_keep()
@@ -592,7 +621,16 @@ save :: proc "contextless" (force := false) -> bool {
 			status_set(STALE)
 			return false
 		}
-		error = ipc.replace_end(files, g.text[:g.count])
+		file, memory, room, trouble := file_of_text()
+		defer if memory != nil {
+			ipc.memory_free(memory, room)
+		}
+		if trouble != "" {
+			ipc.fs_call(files, .Forget)
+			status_set(trouble)
+			return false
+		}
+		error = ipc.replace_end(files, file)
 	}
 	if error != .None {
 		status_set(ipc.fs_error_text(error))
@@ -603,6 +641,10 @@ save :: proc "contextless" (force := false) -> bool {
 		g.there, g.size, g.time = true, files.channel.size, files.channel.modified
 	}
 	status_set("Saved")
+	if g.is_recoded { // it is read as this from now on
+		g.chosen = .Unknown if g.encoding == .Utf8 || g.has_mark else g.encoding
+		g.is_recoded = false
+	}
 	g.stale = false
 	g_typed = false
 	undo_clean()

@@ -1,0 +1,89 @@
+# A text in another encoding stays what it is, and becomes another one only when told.
+run echo "Привет, мир" > 1:/letter.txt
+open edit 1:/letter.txt
+wait still
+type :encode koi8-r
+key enter
+wait still
+type :w
+key enter
+wait still
+shows Saved
+shows KOI8-R
+run sha256 1:/letter.txt
+says ba702fefffbe60ae1daccb9c603ccfa335834c12c368ffac7f288035e1730b2f
+key control+q
+wait ended edit
+# Nothing in it says what it is, so it is shown as it is, and saving that changes nothing.
+open edit 1:/letter.txt
+shows Not UTF-8
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says ba702fefffbe60ae1daccb9c603ccfa335834c12c368ffac7f288035e1730b2f
+type :decode windows-1253
+key enter
+shows mean nothing in windows-1253
+type :decode koi8-r
+key enter
+shows Привет, мир
+type Ix
+key escape
+wait still
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says 138020c181e89c5fe96d14c3fd8808da19255ef7125779fb9808ab0be2edb02e
+# What has no place in an encoding is not saved, and the file stays.
+type :encode windows-1252
+key enter
+wait still
+type :w
+key enter
+shows windows-1252 cannot hold line 1, column 2
+run sha256 1:/letter.txt
+says 138020c181e89c5fe96d14c3fd8808da19255ef7125779fb9808ab0be2edb02e
+# UTF-16 has a mark, so it is known again.
+type :encode utf-16
+key enter
+wait still
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says 62df8e11f330bbbab9af38ef96306a86d6e80787fcf6cbd539c2fee345974429
+key control+q
+wait ended edit
+open edit 1:/letter.txt
+shows xПривет, мир
+shows UTF-16LE
+type d
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says 8d59a70be7575b9165b72ba70cbd434ca289f8fe77df13e7cd62912345ff187b
+# Three bytes more, and it is no whole UTF-16: then it is shown as it is, and saved so.
+run echo "ab" > 1:/more.txt
+run cat 1:/letter.txt 1:/more.txt > 1:/both.txt
+run cat 1:/both.txt > 1:/letter.txt
+shows Its encoding has errors
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says 7806d16f92d9d13e0c65e0ee700cbe4d9100cd7bf8190408e536577ef41bbcdb
+# Another program changes it: the text follows, and so does what it is.
+run echo "hello" > 1:/letter.txt
+shows hello
+type Ix
+key escape
+type :w
+key enter
+wait still
+run sha256 1:/letter.txt
+says 073f345000eeb6aaceee4e502ac2f9cc27b38c6be3e922ea4b4de58b3d74cea2
+key control+q
+wait ended edit

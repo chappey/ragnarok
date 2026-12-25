@@ -415,6 +415,10 @@ status_draw :: proc "contextless" (line: []font.Cell) {
 		return
 	}
 	app.put(line, right, place, theme.FG)
+	if text := encoding_text(g); text != "" && right - len(text) - 2 > x + 2 {
+		right -= len(text) + 2
+		app.put(line, right, text, theme.MUTED_HI)
+	}
 	if v.count > 1 {
 		many := fmt.bprintf(buffer[:], "%i/%i sel", v.primary + 1, v.count)
 		if right - len(many) - 2 > x + 2 {
