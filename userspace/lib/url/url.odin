@@ -169,8 +169,15 @@ https://url.spec.whatwg.org/#percent-encoded-bytes
 On the web it leads where browsers go, or else people and programs could read another place out of it: a \ in front of the
 query is a /, of more than two / before a host the others do not count, and http: without // is not strict (5.2.2).
 https://url.spec.whatwg.org/#special-authority-slashes-state
+A host there in letters beyond ASCII becomes the xn-- name that all else is about: names.odin. One that cannot stays, and
+`parse` refuses it.
 */
 resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: string, ok: bool) {
+	return resolve_with(into, base, reference, host_ascii)
+}
+
+// The same with another way to such a name, for a program that is too small to carry the tables: Services 57.4
+resolve_with :: proc "contextless" (into: []u8, base, reference: string, host_reader: Host_Reader) -> (text: string, ok: bool) {
 	b, r := split(base), split(trim(reference))
 	bytes: [BYTES_MOST]u8
 	if len(reference) <= len(bytes) { // of the web, a longer one fits nowhere
@@ -234,7 +241,20 @@ resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: st
 	}
 	if t.has_authority {
 		write(&w, "//")
-		write(&w, t.authority)
+		host := t.authority
+		name: [HOST_BYTES + 1]u8
+		if web_scheme(t.scheme) && is_foreign(host) {
+			if colon := find(host, ":"); colon >= 0 {
+				host = host[:colon]
+			}
+			if ascii, fault := host_reader(name[:], host); fault == .None {
+				write(&w, ascii)
+				host = t.authority[len(host):]
+			} else {
+				host = t.authority
+			}
+		}
+		write(&w, host)
 	}
 	start := w.count
 	write(&w, before)
@@ -251,6 +271,20 @@ resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: st
 		write(&w, t.fragment)
 	}
 	return string(into[:w.count]), !w.full
+}
+
+Host_Reader :: proc "contextless" (into: []u8, host: string) -> (text: string, fault: Fault)
+
+// Whether a host is not in ASCII as it stands, and could be made so
+is_foreign :: proc "contextless" (authority: string) -> bool {
+	found := false
+	for c in transmute([]u8)authority {
+		if c == '@' || c == '[' {
+			return false
+		}
+		found ||= c >= 0x80 || c == '%'
+	}
+	return found
 }
 
 // Takes out the segments . and .. in place, 5.2.4, and returns how much is left. A path of its own keeps them, as

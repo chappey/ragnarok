@@ -142,6 +142,8 @@ USAGE :: `Commands:
              remake what lib:unicode knows of characters from files of the Unicode Character Database
   zones <folder>
              remake the time zones of lib:time from the source of the tz database
+  names <folder>
+             remake what lib:url needs for names of sites in all languages; meta/names.odin says from which files
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
@@ -218,6 +220,8 @@ main :: proc() {
 		unicode_make(argument)
 	case "zones":
 		zones_make(argument)
+	case "names":
+		names_make(argument)
 	case "clean":
 		clean()
 	case "help":
