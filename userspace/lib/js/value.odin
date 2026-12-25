@@ -337,6 +337,8 @@ Promise_State :: enum u8 {
 Promise :: struct {
 	using object: Object,
 	state:        Promise_State,
+	is_handled:   bool, // something waited for it
+	is_reported:  bool, // the host was told that nothing did
 	value:        Value,
 	reactions:    ^Array,
 }

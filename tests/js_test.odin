@@ -794,6 +794,34 @@ js_for_await :: proc(t: ^testing.T) { // 13.7.5
 }
 
 @(test)
+js_rejections :: proc(t: ^testing.T) { // that nobody handles
+	rejections :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+		run(source)
+		testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None, loc = loc)
+		told: strings.Builder
+		strings.builder_init(&told, context.temp_allocator)
+		for r in js.vm_rejection_next(&vm) {
+			fmt.sbprintf(&told, "%s%s ", text_of(r.reason), "+" if r.is_handled else "")
+		}
+		testing.expect_value(t, strings.to_string(told), expected, loc = loc)
+	}
+	start(t)
+	rejections(t, "Promise.reject(1); Promise.reject(2).catch(() => 0); var p = Promise.reject(3), q = Promise.reject(4); q.then(() => 0)", "1 3 4 ")
+	rejections(t, "p.catch(() => 0); p.catch(() => 0)", "3+ ")
+	rejections(t, "(async () => { throw 5 })(); (async () => { try { await Promise.reject(6) } catch {} })(); new Promise((_, no) => no(7)); Promise.all([Promise.reject(8)])", "5 7 8 ")
+	rejections(t, "var late = Promise.reject(9); Promise.resolve().then(() => late.catch(() => 0))", "")
+	rejections(t, "for (var i = 0; i < 5000; i++) Promise.reject(1).catch(() => 0); Promise.reject(10)", "10 ")
+	run("for (var i = 0; i < 5000; i++) Promise.reject([i])")
+	js.vm_gc(&vm)
+	count := 0
+	for r in js.vm_rejection_next(&vm) {
+		count += 1
+		testing.expect(t, !r.is_handled)
+	}
+	testing.expect_value(t, count, 256)
+}
+
+@(test)
 js_async_limits :: proc(t: ^testing.T) {
 	start(t, js.MEMORY_BYTES_LEAST)
 	// Thousands that wait for what never comes

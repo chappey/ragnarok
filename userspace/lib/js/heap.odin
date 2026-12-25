@@ -348,6 +348,7 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark(vm, vm.new_target)
 	mark(vm, vm.exception)
 	mark_block(vm, vm.jobs)
+	mark_block(vm, vm.rejections)
 	mark_block(vm, vm.retained)
 	mark_raw(vm.atoms)
 	for vm.gray != 0 {

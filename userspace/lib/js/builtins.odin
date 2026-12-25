@@ -122,6 +122,8 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	(vm.global != nil) or_return
 	vm.jobs = array_new(vm)
 	(vm.jobs != nil) or_return
+	vm.rejections = array_new(vm)
+	(vm.rejections != nil) or_return
 
 	value_add(vm, vm.global, "globalThis", object_value(vm.global), HIDDEN) or_return
 	value_add(vm, vm.global, "undefined", UNDEFINED) or_return

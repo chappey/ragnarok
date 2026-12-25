@@ -72,7 +72,7 @@ settle :: proc "contextless" (vm: ^VM, p: ^Promise, state: Promise_State, value:
 			job_add(vm, .Fulfilled if state == .Fulfilled else .Rejected, handler, value, waiting.items[i + 2]) or_return
 		}
 	}
-	return true
+	return state != .Rejected || p.is_handled || rejection_add(vm, p)
 }
 
 // Decides about a promise with a value, which may be another promise. For a host that has made one with
@@ -167,6 +167,11 @@ then_add :: proc "contextless" (vm: ^VM, p: ^Promise, on_fulfilled, on_rejected:
 // result. A Coroutine in place of that goes on instead.
 @(private)
 promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, fulfilled, rejected: Value, derived: ^Object) -> bool {
+	was_handled := p.is_handled
+	p.is_handled = true
+	if p.is_reported && !was_handled {
+		rejection_add(vm, p) or_return
+	}
 	switch p.state {
 	case .Pending:
 		if p.reactions == nil {
@@ -414,7 +419,63 @@ jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 		burn(vm, 1) or_return
 		job_run(vm, Job(as_int(job[0])), job[1], job[2], job[3]) or_return
 	}
+	rejections_clean(vm)
 	return true
+}
+
+// -- Those that nobody waits for --
+// https://262.ecma-international.org/11.0/#sec-host-promise-rejection-tracker
+// https://html.spec.whatwg.org/multipage/webappapis.html#unhandled-promise-rejections
+
+Rejection :: struct {
+	promise, reason: Value,
+	is_handled:      bool, // it was told before, and something waits for it by now
+}
+
+/*
+A rejected promise that nothing waits for, or one that was told before and has something now. A page makes the events
+`unhandledrejection` and `rejectionhandled` of them. To be called until there is none, each time that
+`vm_drain_microtasks` is through: before that, a script can still do something about it.
+*/
+vm_rejection_next :: proc "contextless" (vm: ^VM) -> (r: Rejection, ok: bool) {
+	rejections_clean(vm)
+	list := vm.rejections
+	if list.count == 0 {
+		return
+	}
+	p := as_promise(keep(vm, list.items[0])) or_return
+	array_shift(vm, list, 0, 1, 0) or_return
+	p.is_reported = !p.is_handled
+	return {object_value(p), keep(vm, p.value), p.is_handled}, true
+}
+
+@(private="file")
+REJECTIONS_MOST :: 256 // our choice: a script can make any number, and a host does not have to ask
+
+@(private="file")
+rejection_add :: proc "contextless" (vm: ^VM, p: ^Promise) -> bool {
+	if vm.rejections.count == REJECTIONS_MOST {
+		rejections_clean(vm)
+		vm.fuel -= REJECTIONS_MOST / 8
+		if vm.rejections.count == REJECTIONS_MOST {
+			return true
+		}
+	}
+	return array_push(vm, vm.rejections, object_value(p))
+}
+
+// Forgets those that are handled and were never told.
+@(private="file")
+rejections_clean :: proc "contextless" (vm: ^VM) {
+	list := vm.rejections
+	count := u32(0)
+	for v in list.items[:list.count] {
+		if p, _ := as_promise(v); p.is_reported == p.is_handled {
+			list.items[count] = v
+			count += 1
+		}
+	}
+	list.count, list.length = count, count
 }
 
 @(private="file")

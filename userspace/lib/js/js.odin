@@ -167,6 +167,7 @@ VM :: struct {
 	lexical_version:  u32, // changes with each of them, as one can hide a property of the global object
 	jobs:             ^Array, // that wait for vm_drain_microtasks
 	jobs_done:        u32, // of those
+	rejections:       ^Array, // promises for vm_rejection_next
 	retained:         ^Array, // by the host
 	random:           math.Random,
 	joins:            ^Join, // on the stack of the program
