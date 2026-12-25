@@ -806,7 +806,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 @(private)
 replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, depth, most: int) -> bool {
 	c.replaced += 1
-	if depth > VARS_MOST || c.replaced > ALL_VARS_MOST {
+	if depth > VARS_MOST || c.replaced > ALL_VARS_MOST || s.count > TEXT_MOST { // or each element would read all of it
 		return false
 	}
 	r := Reader{c, int(s.at), int(s.at + s.count)}
