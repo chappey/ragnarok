@@ -3,6 +3,7 @@ package launcher
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 
 // Which apps the user opens, how often and when last, in a file of the user. They stand in a strip at the top, and
 // come first among those that fit equally well.
@@ -29,13 +30,18 @@ g_strip_count: int
 g_strip_at := -1 // the one that is picked. -1: something in the list is
 
 recent_read :: proc "contextless" () {
-	at := home()
-	if at == nil || ipc.fs_call(&at.files, .Open, RECENT_FILE) != .None {
-		return
+	if at := home(); at != nil {
+		text, _ := keep.load(&at.files, RECENT_FILE)
+		recent_take(text)
+		strip_make()
 	}
-	@(static) text: [8 * 1024]u8 // 32 lines and room to spare
-	count, _ := ipc.fs_load(&at.files, text[:])
-	r := ini.reader(string(text[:count]))
+}
+
+// The names stay where they are in the text.
+@(private = "file")
+recent_take :: proc "contextless" (text: string) {
+	g_recent_count = 0
+	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		if section != "recent" || g_recent_count == RECENT_MOST {
 			continue
@@ -49,7 +55,6 @@ recent_read :: proc "contextless" () {
 			g_recent_count += 1
 		}
 	}
-	strip_make()
 }
 
 // How much an app is in use: launches count for more if the last one was not long ago. Our choice
@@ -93,36 +98,34 @@ recent_add :: proc "contextless" (name: string) {
 	if files == nil || !files.writable {
 		return
 	}
-	at, oldest, all := -1, 0, u64(0)
-	for r, i in g_recent[:g_recent_count] {
-		at = i if r.name == name else at
-		oldest = i if r.last < g_recent[oldest].last else oldest
-		all += r.launches
-	}
-	if at < 0 {
-		at = oldest
-		if g_recent_count < RECENT_MOST {
-			at = g_recent_count
-			g_recent_count += 1
+	name := name
+	keep.change(&files.files, RECENT_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+		name := (^string)(data)^
+		recent_take(text) // another launcher may have written it
+		at, oldest, all := -1, 0, u64(0)
+		for r, i in g_recent[:g_recent_count] {
+			at = i if r.name == name else at
+			oldest = i if r.last < g_recent[oldest].last else oldest
+			all += r.launches
 		}
-		g_recent[at] = {name = name}
-	}
-	g_recent[at].launches += 1
-	g_recent[at].last = ipc.now_unix()
-
-	if ipc.fs_call(&files.files, .Create, RECENT_FILE) != .None {
-		return
-	}
-	w := ini.Writer{into = files.channel.data.bytes[:]}
-	error := ini.put_comment(&w, "What the launcher opened: how often, and when last. It can be deleted")
-	for r in g_recent[:g_recent_count] {
-		launches := r.launches / 2 if all >= LAUNCHES_ALL else r.launches
-		value: [48]u8
-		if launches > 0 && error == .None {
-			error = ini.put(&w, "recent", r.name, fmt.bprintf(value[:], "%i %i", launches, r.last))
+		if at < 0 {
+			at = oldest
+			if g_recent_count < RECENT_MOST {
+				at = g_recent_count
+				g_recent_count += 1
+			}
+			g_recent[at] = {name = name}
 		}
-	}
-	files.channel.count = u32(w.count)
-	whole := error == .None && ipc.fs_call(&files.files, .Write) == .None
-	ipc.fs_call(&files.files, .Keep if whole else .Forget)
+		g_recent[at].launches += 1
+		g_recent[at].last = ipc.now_unix()
+		ini.put_comment(w, "What the launcher opened: how often, and when last. It can be deleted") or_return
+		for r in g_recent[:g_recent_count] {
+			launches := r.launches / 2 if all >= LAUNCHES_ALL else r.launches
+			value: [48]u8
+			if launches > 0 {
+				ini.put(w, "recent", r.name, fmt.bprintf(value[:], "%i %i", launches, r.last)) or_return
+			}
+		}
+		return .None
+	}, &name)
 }
