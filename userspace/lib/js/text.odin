@@ -3,8 +3,7 @@ package js
 
 import "lib:math"
 
-// String and RegExp. The two know each other directly: there is no Symbol.match, Symbol.replace,
-// Symbol.search or Symbol.split.
+// String and RegExp
 // https://262.ecma-international.org/11.0/#sec-string-objects
 // https://262.ecma-international.org/11.0/#sec-regexp-regular-expression-objects
 
@@ -66,7 +65,28 @@ TAGS := [len(TAG_METHODS)][2]string {
 }
 
 @(private="file", rodata)
-REGEXP_METHODS := [?]Method{{"exec", regexp_exec, 1}, {"test", regexp_test, 1}, {"toString", regexp_to_string, 0}}
+REGEXP_METHODS := [?]Method {
+	{"exec", regexp_exec, 1}, {"test", regexp_test, 1}, {"toString", regexp_to_string, 0}, {"compile", regexp_compile, 2},
+}
+
+@(private="file", rodata)
+PATTERN_METHODS := [?]Method {
+	{"", regexp_match_native, 1}, {"", regexp_match_all, 1}, {"", regexp_replace, 2}, {"", regexp_search, 1}, {"", regexp_split, 2},
+}
+
+// `flags`, and then one for each Regexp_Flag
+@(private="file", rodata)
+REGEXP_ROWS := [?]Accessor_Row {
+	{"flags", regexp_flags, nil, 0}, {"global", regexp_flag, nil, 0}, {"ignoreCase", regexp_flag, nil, 1},
+	{"multiline", regexp_flag, nil, 2}, {"dotAll", regexp_flag, nil, 3}, {"unicode", regexp_flag, nil, 4},
+	{"sticky", regexp_flag, nil, 5}, {"source", regexp_source, nil, 0},
+}
+
+// Where those that `is_plain` asks for are in the table of RegExp.prototype
+@(private="file")
+EXEC_AT  :: 1 // behind the constructor
+@(private="file")
+FLAGS_AT :: EXEC_AT + len(REGEXP_METHODS)
 
 @(private)
 string_setup :: proc "contextless" (vm: ^VM) -> bool {
@@ -80,19 +100,19 @@ string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	(itself != nil) or_return
 	(entry_add(vm, vm.protos[.String], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
 
-	class_add(vm, "RegExp", regexp_make, 2, .Regexp, REGEXP_METHODS[:]) or_return
-	FLAGS := [Regexp_Flag]string {
-		.Global = "global", .Ignore_Case = "ignoreCase", .Multiline = "multiline", .Dot_All = "dotAll", .Unicode = "unicode",
-		.Sticky = "sticky",
-	}
+	class := class_add(vm, "RegExp", regexp_make, 2, .Regexp, REGEXP_METHODS[:]) or_return
+	vm.names[.Regexp_Class] = object_value(class)
+	species_add(vm, class) or_return
 	proto := vm.protos[.Regexp]
-	getter_add(vm, proto, "source", regexp_source) or_return
-	getter_add(vm, proto, "flags", regexp_flags) or_return
-	for name, flag in FLAGS {
-		getter_add(vm, proto, name, regexp_flag, data = int(flag)) or_return
-
+	for &row in REGEXP_ROWS {
+		key := key_of(vm, row.name) or_return
+		(entry_add(vm, proto, key, Value(uintptr(&row)), {.Configurable, .Accessor, .Lazy, .Row}) != nil) or_return
 	}
-	return true
+	for &m, i in PATTERN_METHODS {
+		(entry_add(vm, proto, vm.names[Name(int(Name.Match) + i)], Value(uintptr(&m)), HIDDEN + {.Accessor, .Lazy}) != nil) or_return
+	}
+	_, untouched := is_plain(vm, object_value(regexp_new(vm, as_string(vm.names[.Empty]), as_string(vm.names[.Empty]), proto) or_return))
+	return untouched // or the places above are wrong
 }
 
 // https://262.ecma-international.org/11.0/#sec-string-constructor-string-value
@@ -519,11 +539,21 @@ string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 
 // -- Looking for something --
 
+// https://262.ecma-international.org/16.0/#sec-isregexp
+@(private="file")
+is_pattern :: proc "contextless" (vm: ^VM, v: Value) -> (is: bool, ok: bool) {
+	if !is_object(v) {
+		return false, true
+	}
+	matcher := get_name(vm, v, .Match) or_return
+	return to_boolean(matcher) if matcher != UNDEFINED else is_regexp(v), true
+}
+
 // These methods do not take a regular expression, as in step 4.
 // https://262.ecma-international.org/11.0/#sec-string.prototype.includes
 @(private="file")
 part_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: ^String, ok: bool) {
-	if is_regexp(v) {
+	if is_pattern(vm, v) or_return {
 		return nil, throw_type(vm, "First argument must not be a regular expression")
 	}
 	return to_string(vm, v)
@@ -589,32 +619,116 @@ is_regexp :: proc "contextless" (v: Value) -> bool {
 	return is_object(v) && as_object(v).kind == .Regexp
 }
 
-// https://262.ecma-international.org/11.0/#sec-regexp-pattern-flags
+/*
+Whether nothing of a script can be found by the steps that RegExp.prototype has for its strings: no `exec` of its own, no
+other flags, none of the getters replaced. Then the work is done at one go, without all the calls that a script could tell
+from this. What is asked for here has not run anything of a script.
+*/
+@(private="file")
+is_plain :: proc "contextless" (vm: ^VM, v: Value) -> (r: ^Regexp, plain: bool) {
+	proto := vm.protos[.Regexp]
+	if !is_regexp(v) || as_object(v).proto != proto || as_object(v).table.count != 1 || proto.table.count <= FLAGS_AT + len(Regexp_Flag) {
+		return
+	}
+	exec := &proto.table.entries[EXEC_AT]
+	if exec.key != vm.names[.Exec] || (.Lazy not_in exec.flags && !is_native(exec.value, regexp_exec)) {
+		return
+	}
+	for &entry, i in proto.table.entries[FLAGS_AT:][:len(Regexp_Flag) + 1] {
+		if .Row in entry.flags {
+			if uintptr(entry.value) == uintptr(&REGEXP_ROWS[i]) {
+				continue // Nobody has asked for it yet.
+			}
+			return
+		}
+		if entry.key == HOLE || entry.flags & {.Accessor, .Lazy} != {.Accessor} { // deleted, or others moved here
+			return
+		}
+		getter := (^Accessor)(as_pointer(entry.value)).get
+		if !is_native(getter, regexp_flags if i == 0 else regexp_flag) {
+			return
+		}
+		// Its own name says which one it is.
+		f := (^Function)(as_object(getter))
+		if f.name != entry.key || (i > 0 && f.data[0] != int_value(i32(i - 1))) {
+			return
+		}
+	}
+	return (^Regexp)(as_object(v)), true
+}
+
+@(private="file")
+is_native :: proc "contextless" (v: Value, native: Native_Proc) -> bool {
+	return is_object(v) && as_object(v).kind == .Function && (^Function)(as_object(v)).native == native
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp-pattern-flags
 @(private="file")
 regexp_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	new_target := vm.new_target
+	new_target, callee := vm.new_target, object_value(vm.callee)
 	from, flags := arg(args, 0), arg(args, 1)
-	if new_target == UNDEFINED && is_regexp(from) && flags == UNDEFINED {
-		return from, true
+	is_one := is_pattern(vm, from) or_return
+	if new_target == UNDEFINED {
+		if is_one && flags == UNDEFINED {
+			class := get_name(vm, from, .Constructor) or_return
+			if class == callee {
+				return from, true
+			}
+		}
+		new_target = callee
+	}
+	if is_regexp(from) {
+		r := (^Regexp)(as_object(from))
+		if flags == UNDEFINED {
+			flags = flags_value(vm, r.how) or_return
+		}
+		from = keep(vm, r.source)
+	} else if is_one {
+		object := from
+		from = get_name(vm, object, .Source) or_return
+		if flags == UNDEFINED {
+			flags = get_name(vm, object, .Flags) or_return
+		}
 	}
 	proto := proto_for(vm, new_target, .Regexp) or_return
-	source := as_string(vm.names[.Empty])
-	if is_regexp(from) {
-		source = as_string((^Regexp)(as_object(from)).source)
-		if flags == UNDEFINED {
-			flags = regexp_flags(vm, from, nil) or_return
-		}
-	} else if from != UNDEFINED {
-		source = to_string(vm, from) or_return
-	}
-	how := as_string(vm.names[.Empty])
-	if flags != UNDEFINED {
-		how = to_string(vm, flags) or_return
-	}
-	r := regexp_new(vm, source, how, proto) or_return
+	r := regexp_create(vm, from, flags, proto) or_return
 	return object_value(r), true
 }
 
+// https://262.ecma-international.org/16.0/#sec-regexpinitialize
+@(private="file")
+regexp_create :: proc "contextless" (vm: ^VM, source, flags: Value, proto: ^Object) -> (r: ^Regexp, ok: bool) {
+	texts := [2]Value{source, flags}
+	for &v in texts {
+		if v == UNDEFINED {
+			v = vm.names[.Empty]
+			continue
+		}
+		s := to_string(vm, v) or_return
+		v = string_value(s)
+	}
+	return regexp_new(vm, as_string(texts[0]), as_string(texts[1]), proto)
+}
+
+// Turns an expression into another one. What works with the old one goes on with its program.
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype.compile
+@(private="file")
+regexp_compile :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	r := this_regexp(vm, this) or_return
+	from, flags := arg(args, 0), arg(args, 1)
+	if is_regexp(from) {
+		if flags != UNDEFINED {
+			return UNDEFINED, throw_type(vm, "Flags are not allowed with a RegExp")
+		}
+		other := (^Regexp)(as_object(from))
+		flags = flags_value(vm, other.how) or_return
+		from = keep(vm, other.source)
+	}
+	made := regexp_create(vm, from, flags, r.proto) or_return
+	r.source, r.how, r.program, r.length = made.source, made.how, made.program, made.length
+	r.groups, r.registers, r.names = made.groups, made.registers, made.names
+	return this, last_index_set(vm, this, 0)
+}
 @(private="file")
 this_regexp :: proc "contextless" (vm: ^VM, this: Value) -> (r: ^Regexp, ok: bool) {
 	if !is_regexp(this) {
@@ -632,21 +746,39 @@ regexp_flag :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	return bool_value(Regexp_Flag(as_int(vm.callee.data[0])) in r.how), true
 }
 
+// https://262.ecma-international.org/16.0/#sec-get-regexp.prototype.flags
 @(private="file")
 regexp_flags :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	if this == object_value(vm.protos[.Regexp]) {
+	if r, plain := is_plain(vm, this); plain {
+		return flags_value(vm, r.how)
+	}
+	if !is_object(this) {
+		return UNDEFINED, throw_type(vm, "RegExp.prototype.flags getter called on a value that is not an object")
+	}
+	how: Regexp_Flags
+	for flag in Regexp_Flag {
+		key := key_of(vm, REGEXP_ROWS[1 + int(flag)].name) or_return
+		v := get(vm, this, key) or_return
+		if to_boolean(v) {
+			how += {flag}
+		}
+	}
+	return flags_value(vm, how)
+}
+
+@(private="file")
+flags_value :: proc "contextless" (vm: ^VM, how: Regexp_Flags) -> (v: Value, ok: bool) {
+	if how == {} {
 		return vm.names[.Empty], true
 	}
-	r := this_regexp(vm, this) or_return
 	b := builder(vm, 16)
 	for letter, flag in REGEXP_LETTERS {
-		if flag in r.how {
+		if flag in how {
 			put_unit(&b, u16(letter))
 		}
 	}
 	return builder_done(&b)
 }
-
 // As it can stand between two slashes
 // https://262.ecma-international.org/11.0/#sec-escaperegexppattern
 @(private="file")
@@ -684,38 +816,48 @@ regexp_source :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		case '\r':
 			put_text(&b, "\\r")
 			continue
+		case 0x2028, 0x2029:
+			put_text(&b, "\\u2028" if c == 0x2028 else "\\u2029")
+			continue
 		}
 		put_unit(&b, c)
 	}
 	return builder_done(&b)
 }
 
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype.tostring
 @(private="file")
 regexp_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	source := regexp_source(vm, this, nil) or_return
-	flags := vm.names[.Empty]
-	if this != object_value(vm.protos[.Regexp]) {
-		flags = regexp_flags(vm, this, nil) or_return
+	if !is_object(this) {
+		return UNDEFINED, throw_type(vm, "RegExp.prototype.toString called on a value that is not an object")
 	}
+	v := get_name(vm, this, .Source) or_return
+	source := to_string(vm, v) or_return
+	v = get_name(vm, this, .Flags) or_return
+	flags := to_string(vm, v) or_return
 	b := builder(vm)
 	put_unit(&b, '/')
-	put_string(&b, as_string(source))
+	put_string(&b, source)
 	put_unit(&b, '/')
-	put_string(&b, as_string(flags))
+	put_string(&b, flags)
 	return builder_done(&b)
 }
 
 @(private="file")
-last_index_set :: proc "contextless" (vm: ^VM, r: ^Regexp, index: int) -> bool {
-	return set_name(vm, object_value(r), .Last_Index, count_value(index))
+last_index :: proc "contextless" (vm: ^VM, r: Value) -> (index: int, ok: bool) {
+	v := get_name(vm, r, .Last_Index) or_return
+	return to_index(vm, v, 0, 1 << 53 - 1)
+}
+@(private="file")
+last_index_set :: proc "contextless" (vm: ^VM, r: Value, index: int) -> bool {
+	return set_name(vm, r, .Last_Index, count_value(index))
 }
 
 // One match, from where `lastIndex` says if there is a flag for it
 // https://262.ecma-international.org/11.0/#sec-regexpbuiltinexec
 @(private="file")
 regexp_run :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String) -> (ends: [^]i32, found: bool, ok: bool) {
-	last := get_name(vm, object_value(r), .Last_Index) or_return
-	start := to_index(vm, last, 0, 1 << 53 - 1) or_return
+	start := last_index(vm, object_value(r)) or_return
 	uses_last := r.how & {.Global, .Sticky} != {}
 	if !uses_last {
 		start = 0
@@ -727,7 +869,7 @@ regexp_run :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String) -> (ends: [^]
 		return ends, found, true
 	}
 	end := int(ends[1]) if found else 0
-	last_index_set(vm, r, end) or_return
+	last_index_set(vm, object_value(r), end) or_return
 	return ends, found, true
 }
 
@@ -780,6 +922,11 @@ groups_object :: proc "contextless" (vm: ^VM, r: ^Regexp, captures: []Value) -> 
 regexp_exec :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	r := this_regexp(vm, this) or_return
 	s := to_string(vm, arg(args, 0)) or_return
+	return regexp_result(vm, r, s)
+}
+
+@(private="file")
+regexp_result :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String) -> (result: Value, ok: bool) {
 	ends, found := regexp_run(vm, r, s) or_return
 	if !found {
 		return NULL, true
@@ -787,54 +934,116 @@ regexp_exec :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	return match_array(vm, r, s, ends)
 }
 
+// What a script put there as `exec`, or UNDEFINED if it is the one from the start, and then `r` is that expression
+@(private="file")
+exec_of :: proc "contextless" (vm: ^VM, this: Value) -> (r: ^Regexp, exec: Value, ok: bool) {
+	exec = get_name(vm, this, .Exec) or_return
+	if is_callable(exec) && !is_native(exec, regexp_exec) {
+		return nil, exec, true
+	}
+	r = this_regexp(vm, this) or_return
+	return r, UNDEFINED, true
+}
+
+// One match as an object, or NULL
+// https://262.ecma-international.org/16.0/#sec-regexpexec
+@(private="file")
+regexp_apply :: proc "contextless" (vm: ^VM, this: Value, s: ^String) -> (result: Value, ok: bool) {
+	burn(vm, 1) or_return
+	r, exec := exec_of(vm, this) or_return
+	if exec == UNDEFINED {
+		return regexp_result(vm, r, s)
+	}
+	return exec_call(vm, exec, this, s)
+}
+
+@(private="file")
+exec_call :: proc "contextless" (vm: ^VM, exec, this: Value, s: ^String) -> (result: Value, ok: bool) {
+	result = call(vm, exec, this, string_value(s)) or_return
+	return result, is_object(result) || result == NULL || throw_type(vm, "The exec of a RegExp returned neither an object nor null")
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype.test
 @(private="file")
 regexp_test :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	r := this_regexp(vm, this) or_return
+	pattern_check(vm, this) or_return
 	s := to_string(vm, arg(args, 0)) or_return
-	_, found := regexp_run(vm, r, s) or_return
-	return bool_value(found), true
-}
-
-// What `match`, `matchAll` and `search` were given, as a regular expression
-@(private="file")
-regexp_from :: proc "contextless" (vm: ^VM, v: Value, flags: string) -> (r: ^Regexp, ok: bool) {
-	if is_regexp(v) {
-		return (^Regexp)(as_object(v)), true
+	r, exec := exec_of(vm, this) or_return
+	if exec == UNDEFINED {
+		_, found := regexp_run(vm, r, s) or_return
+		return bool_value(found), true
 	}
-	source := as_string(vm.names[.Empty])
-	if v != UNDEFINED {
-		source = to_string(vm, v) or_return
-	}
-	how := string_new(vm, flags)
-	(how != nil) or_return
-	return regexp_new(vm, source, how, vm.protos[.Regexp])
-}
-
-// Where the search after a match goes on: behind it, or a character further if it was empty
-// https://262.ecma-international.org/11.0/#sec-advancestringindex
-@(private="file")
-next_start :: proc "contextless" (r: ^Regexp, s: ^String, from, to: int) -> int {
-	if from != to {
-		return to
-	}
-	if .Unicode in r.how && to < int(s.length) {
-		_, units := rune_at(s, to)
-		return to + units
-	}
-	return to + 1
+	result = exec_call(vm, exec, this, s) or_return
+	return bool_value(result != NULL), true
 }
 
 @(private="file")
-string_match :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	s := this_string(vm, this) or_return
-	r := regexp_from(vm, arg(args, 0), "") or_return
-	if .Global not_in r.how {
-		return regexp_exec(vm, object_value(r), {string_value(s)})
+pattern_check :: proc "contextless" (vm: ^VM, this: Value) -> bool {
+	return is_object(this) || throw_type(vm, "RegExp.prototype method called on a value that is not an object")
+}
+
+@(private="file")
+flags_of :: proc "contextless" (vm: ^VM, this: Value) -> (flags: ^String, ok: bool) {
+	v := get_name(vm, this, .Flags) or_return
+	return to_string(vm, v)
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexphasflag
+@(private="file")
+has_flag :: proc "contextless" (flags: ^String, letter: u16) -> bool {
+	for i in 0 ..< int(flags.length) {
+		if unit_at(flags, i) == letter {
+			return true
+		}
 	}
-	last_index_set(vm, r, 0) or_return
+	return false
+}
+
+// The text of a match, and `lastIndex` goes on if that is empty, as it would be found forever
+@(private="file")
+match_text :: proc "contextless" (vm: ^VM, this, match: Value, s: ^String, by_runes: bool) -> (text: ^String, ok: bool) {
+	v := get_index(vm, match, 0) or_return
+	text = to_string(vm, v) or_return
+	if text.length == 0 {
+		index := last_index(vm, this) or_return
+		last_index_set(vm, this, index_advance(s, index, by_runes)) or_return
+	}
+	return text, true
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype-@@match
+@(private="file")
+regexp_match_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern_check(vm, this) or_return
+	s := to_string(vm, arg(args, 0)) or_return
+	r, plain := is_plain(vm, this)
+	flags: ^String
+	if plain {
+		if .Global not_in r.how {
+			return regexp_result(vm, r, s)
+		}
+	} else {
+		flags = flags_of(vm, this) or_return
+		if !has_flag(flags, 'g') {
+			return regexp_apply(vm, this, s)
+		}
+	}
+	last_index_set(vm, this, 0) or_return
 	a := array_new(vm)
 	(a != nil) or_return
 	mark := vm.temps_count
+	if !plain {
+		by_runes := has_flag(flags, 'u')
+		for {
+			vm.temps_count = mark
+			match := regexp_apply(vm, this, s) or_return
+			if match == NULL {
+				return object_value(a) if a.count > 0 else NULL, true
+			}
+			text := match_text(vm, this, match, s, by_runes) or_return
+			array_push(vm, a, string_value(text)) or_return
+		}
+	}
 	for start := 0; start <= int(s.length); {
 		vm.temps_count = mark
 		ends, found := regexp_match(vm, r, s, start, .Sticky in r.how) or_return
@@ -848,39 +1057,107 @@ string_match :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return object_value(a) if a.count > 0 else NULL, true
 }
 
-// All matches are looked for at once, and not when the iterator comes to them.
-// https://262.ecma-international.org/11.0/#sec-string.prototype.matchall
+// What an iterator of matches has in `order`
 @(private="file")
-string_match_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	s := this_string(vm, this) or_return
-	r := regexp_from(vm, arg(args, 0), "g") or_return
-	if .Global not_in r.how {
-		return UNDEFINED, throw_type(vm, "String.prototype.matchAll called with a non-global RegExp argument")
+Matches_Flag :: enum u32 {
+	Global,
+	By_Runes,
+	Running,
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp-prototype-matchall
+@(private="file")
+regexp_match_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern_check(vm, this) or_return
+	s := to_string(vm, arg(args, 0)) or_return
+	class := species_of(vm, this, vm.names[.Regexp_Class]) or_return
+	flags := flags_of(vm, this) or_return
+	matcher := construct(vm, class, {this, string_value(flags)}, class) or_return
+	index := last_index(vm, this) or_return
+	last_index_set(vm, matcher, index) or_return
+	pair := array_of(vm, matcher, string_value(s))
+	(pair != nil) or_return
+	it := object_new(vm, Iterator, .Iterator, vm.protos[.Regexp_Iterator])
+	(it != nil) or_return
+	how: bit_set[Matches_Flag; u32]
+	if has_flag(flags, 'g') {
+		how += {.Global}
 	}
-	last := get_name(vm, object_value(r), .Last_Index) or_return
-	start := to_index(vm, last, 0, 1 << 53 - 1) or_return
-	a := array_new(vm)
-	(a != nil) or_return
-	mark := vm.temps_count
-	for start <= int(s.length) {
-		vm.temps_count = mark
-		ends, found := regexp_match(vm, r, s, start, .Sticky in r.how) or_return
-		if !found {
-			break
-		}
-		start = next_start(r, s, int(ends[0]), int(ends[1]))
-		v := match_array(vm, r, s, ends) or_return
-		array_push(vm, a, v) or_return
+	if has_flag(flags, 'u') {
+		how += {.By_Runes}
 	}
-	return iterator_new(vm, object_value(a), .Values)
+	it.target, it.source, it.order = object_value(pair), .Regexp_Iterator, transmute(u32)how
+	return object_value(it), true
+}
+
+// https://262.ecma-international.org/16.0/#sec-createregexpstringiterator
+@(private)
+regexp_iterator_step :: proc "contextless" (vm: ^VM, it: ^Iterator) -> (value: Value, done: bool, ok: bool) {
+	how := transmute(bit_set[Matches_Flag; u32])it.order
+	if .Running in how {
+		return UNDEFINED, false, throw_type(vm, "The iterator is already running")
+	}
+	if it.target == UNDEFINED {
+		return UNDEFINED, true, true
+	}
+	pair := (^Array)(as_object(it.target)) // no script has it
+	keep(vm, it.target)
+	it.target, it.order = UNDEFINED, transmute(u32)(how + {.Running}) // so it is done if anything fails
+	defer it.order = transmute(u32)how
+	matcher, s := pair.items[0], as_string(pair.items[1])
+	match := regexp_apply(vm, matcher, s) or_return
+	if match == NULL {
+		return UNDEFINED, true, true
+	}
+	if .Global in how {
+		match_text(vm, matcher, match, s, .By_Runes in how) or_return
+		it.target = object_value(pair)
+	}
+	return match, false, true
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype-@@search
+@(private="file")
+regexp_search :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern_check(vm, this) or_return
+	s := to_string(vm, arg(args, 0)) or_return
+	before := get_name(vm, this, .Last_Index) or_return
+	if !same_value(vm, before, int_value(0)) {
+		last_index_set(vm, this, 0) or_return
+	}
+	r, plain := is_plain(vm, this)
+	if plain {
+		ends, found := regexp_run(vm, r, s) or_return
+		result = int_value(ends[0] if found else -1)
+	} else {
+		result = regexp_apply(vm, this, s) or_return
+	}
+	now := get_name(vm, this, .Last_Index) or_return
+	if !same_value(vm, now, before) {
+		set_name(vm, this, .Last_Index, before) or_return
+	}
+	if plain {
+		return result, true
+	}
+	if result == NULL {
+		return int_value(-1), true
+	}
+	return get_name(vm, result, .Index)
+}
+// Where the search after a match goes on: behind it, or a character further if it was empty
+// https://262.ecma-international.org/11.0/#sec-advancestringindex
+@(private="file")
+next_start :: proc "contextless" (r: ^Regexp, s: ^String, from, to: int) -> int {
+	return to if from != to else index_advance(s, to, .Unicode in r.how)
 }
 
 @(private="file")
-string_search :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	s := this_string(vm, this) or_return
-	r := regexp_from(vm, arg(args, 0), "") or_return
-	ends, found := regexp_match(vm, r, s, 0, .Sticky in r.how) or_return
-	return int_value(ends[0] if found else -1), true
+index_advance :: proc "contextless" (s: ^String, index: int, by_runes: bool) -> int {
+	if by_runes && index < int(s.length) {
+		_, units := rune_at(s, index)
+		return index + units
+	}
+	return index + 1
 }
 
 // What $1, $& and the like stand for in the text that replaces a match
@@ -964,49 +1241,31 @@ replacement_put :: proc "contextless" (vm: ^VM, b: ^Builder, with: Value, s: ^St
 	return true
 }
 
-// https://262.ecma-international.org/11.0/#sec-string.prototype.replace
-// https://262.ecma-international.org/11.0/#sec-regexp.prototype-@@replace
+/*
+All matches are looked for before the first is replaced, so what the function does cannot be seen by the search. Where
+nothing of a script is in the way, they are replaced as they are found, with a copy of the expression, which nobody else has.
+https://262.ecma-international.org/16.0/#sec-regexp.prototype-@@replace
+*/
 @(private="file")
-replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -> (result: Value, ok: bool) {
-	s := this_string(vm, this) or_return
-	what, with := arg(args, 0), arg(args, 1)
-	if !is_regexp(what) {
-		part := to_string(vm, what) or_return
-		if !is_callable(with) {
-			text := to_string(vm, with) or_return
-			with = string_value(text)
-		}
-		b := builder(vm, max(int(s.length), 16))
-		from := 0
-		mark := vm.temps_count
-		for at := string_find(vm, s, part, 0) or_return; at >= 0; {
-			vm.temps_count = mark
-			burn(vm, 1) or_return
-			put_part(&b, s, from, at)
-			captures := array_of(vm, string_value(part))
-			(captures != nil) or_return
-			replacement_put(vm, &b, with, s, at, captures, UNDEFINED) or_return
-			from = at + int(part.length)
-			if !all {
-				break
-			}
-			next := max(from, at + 1)
-			at = string_find(vm, s, part, next) or_return if next <= int(s.length) else -1
-		}
-		put_part(&b, s, from, int(s.length))
-		return builder_done(&b)
-	}
-	r := (^Regexp)(as_object(what))
-	if all && .Global not_in r.how {
-		return UNDEFINED, throw_type(vm, "replaceAll must be called with a global RegExp")
-	}
+regexp_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern_check(vm, this) or_return
+	s := to_string(vm, arg(args, 0)) or_return
+	with := arg(args, 1)
 	if !is_callable(with) {
 		text := to_string(vm, with) or_return
 		with = string_value(text)
 	}
+	r, plain := is_plain(vm, this)
+	if !plain {
+		return regexp_replace_slowly(vm, this, s, with)
+	}
 	is_global := .Global in r.how
 	if is_global {
-		last_index_set(vm, r, 0) or_return
+		last_index_set(vm, this, 0) or_return
+		if !is_string(with) {
+			r = regexp_copy(vm, r)
+			(r != nil) or_return
+		}
 	}
 	b := builder(vm, max(int(s.length), 16))
 	from := 0
@@ -1047,6 +1306,193 @@ replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -
 	return builder_done(&b)
 }
 
+// The same with each step as it is written, since a script may see and change them all
+@(private="file")
+regexp_replace_slowly :: proc "contextless" (vm: ^VM, this: Value, s: ^String, with: Value) -> (result: Value, ok: bool) {
+	flags := flags_of(vm, this) or_return
+	is_global, by_runes := has_flag(flags, 'g'), has_flag(flags, 'u')
+	if is_global {
+		last_index_set(vm, this, 0) or_return
+	}
+	matches := array_new(vm)
+	(matches != nil) or_return
+	mark := vm.temps_count
+	for {
+		vm.temps_count = mark
+		match := regexp_apply(vm, this, s) or_return
+		if match == NULL {
+			break
+		}
+		array_push(vm, matches, match) or_return
+		if !is_global {
+			break
+		}
+		match_text(vm, this, match, s, by_runes) or_return
+	}
+	b := builder(vm, max(int(s.length), 16))
+	mark = vm.temps_count
+	from := 0
+	for i in 0 ..< int(matches.count) {
+		vm.temps_count = mark
+		match := matches.items[i]
+		count := length_of(vm, match) or_return
+		v := get_index(vm, match, 0) or_return
+		text := to_string(vm, v) or_return
+		index := get_name(vm, match, .Index) or_return
+		at := to_index(vm, index, 0, int(s.length)) or_return
+		captures := array_of(vm, string_value(text))
+		(captures != nil) or_return
+		inner := vm.temps_count
+		for n in 1 ..< count {
+			vm.temps_count = inner
+			burn(vm, 1) or_return
+			v = get_index(vm, match, n) or_return
+			if v != UNDEFINED {
+				part := to_string(vm, v) or_return
+				v = string_value(part)
+			}
+			array_push(vm, captures, v) or_return
+		}
+		vm.temps_count = inner
+		groups := get_name(vm, match, .Groups) or_return
+		if is_string(with) && groups != UNDEFINED {
+			o := to_object(vm, groups) or_return
+			groups = object_value(o)
+		}
+		if at >= from {
+			put_part(&b, s, from, at)
+			replacement_put(vm, &b, with, s, at, captures, groups) or_return
+			from = at + int(text.length)
+			continue
+		}
+		unused := builder(vm) // one that lies before the end of the last one is asked for all the same
+		replacement_put(vm, &unused, with, s, at, captures, groups) or_return
+	}
+	put_part(&b, s, from, int(s.length))
+	return builder_done(&b)
+}
+
+// The method of an object that was given for a pattern, or UNDEFINED. Steps 2 of the five below
+// https://262.ecma-international.org/16.0/#sec-getmethod
+@(private="file")
+pattern_method :: proc "contextless" (vm: ^VM, this, pattern: Value, name: Name) -> (method: Value, ok: bool) {
+	if is_nullish(this) {
+		return UNDEFINED, throw_type(vm, "String.prototype method called on null or undefined")
+	}
+	if !is_object(pattern) {
+		return UNDEFINED, true
+	}
+	method = get_name(vm, pattern, name) or_return
+	if is_nullish(method) {
+		return UNDEFINED, true
+	}
+	return method, is_callable(method) || throw_type(vm, "What a pattern has for this is not a function")
+}
+
+// Steps 3 to 5 of `match`, `matchAll` and `search`: what was given becomes a regular expression.
+@(private="file")
+pattern_call :: proc "contextless" (vm: ^VM, this, pattern: Value, name: Name) -> (result: Value, ok: bool) {
+	s := this_string(vm, this) or_return
+	flags := UNDEFINED
+	if name == .Match_All {
+		text := string_static(vm, "g")
+		(text != nil) or_return
+		flags = string_value(text)
+	}
+	r := regexp_create(vm, pattern, flags, vm.protos[.Regexp]) or_return
+	method := get_name(vm, object_value(r), name) or_return
+	return call(vm, method, object_value(r), string_value(s))
+}
+
+// https://262.ecma-international.org/16.0/#sec-string.prototype.match
+@(private="file")
+string_match :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern := arg(args, 0)
+	method := pattern_method(vm, this, pattern, .Match) or_return
+	if method != UNDEFINED {
+		return call(vm, method, pattern, this)
+	}
+	return pattern_call(vm, this, pattern, .Match)
+}
+
+// Step 2.b, for `matchAll` and `replaceAll`
+@(private="file")
+global_check :: proc "contextless" (vm: ^VM, pattern: Value) -> bool {
+	is_one := is_pattern(vm, pattern) or_return
+	if !is_one {
+		return true
+	}
+	v := get_name(vm, pattern, .Flags) or_return
+	if is_nullish(v) {
+		return throw_type(vm, "The flags of a RegExp are null or undefined")
+	}
+	flags := to_string(vm, v) or_return
+	return has_flag(flags, 'g') || throw_type(vm, "matchAll and replaceAll must be called with a global RegExp")
+}
+
+// https://262.ecma-international.org/16.0/#sec-string.prototype.matchall
+@(private="file")
+string_match_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern := arg(args, 0)
+	if !is_nullish(this) {
+		global_check(vm, pattern) or_return
+	}
+	method := pattern_method(vm, this, pattern, .Match_All) or_return
+	if method != UNDEFINED {
+		return call(vm, method, pattern, this)
+	}
+	return pattern_call(vm, this, pattern, .Match_All)
+}
+
+// https://262.ecma-international.org/16.0/#sec-string.prototype.search
+@(private="file")
+string_search :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern := arg(args, 0)
+	method := pattern_method(vm, this, pattern, .Search) or_return
+	if method != UNDEFINED {
+		return call(vm, method, pattern, this)
+	}
+	return pattern_call(vm, this, pattern, .Search)
+}
+
+// https://262.ecma-international.org/16.0/#sec-string.prototype.replace
+// https://262.ecma-international.org/16.0/#sec-string.prototype.replaceall
+@(private="file")
+replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -> (result: Value, ok: bool) {
+	what, with := arg(args, 0), arg(args, 1)
+	if all && !is_nullish(this) {
+		global_check(vm, what) or_return
+	}
+	method := pattern_method(vm, this, what, .Replace) or_return
+	if method != UNDEFINED {
+		return call(vm, method, what, this, with)
+	}
+	s := this_string(vm, this) or_return
+	part := to_string(vm, what) or_return
+	if !is_callable(with) {
+		text := to_string(vm, with) or_return
+		with = string_value(text)
+	}
+	b := builder(vm, max(int(s.length), 16))
+	from := 0
+	mark := vm.temps_count
+	for at := string_find(vm, s, part, 0) or_return; at >= 0; {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		put_part(&b, s, from, at)
+		captures := array_of(vm, string_value(part))
+		(captures != nil) or_return
+		replacement_put(vm, &b, with, s, at, captures, UNDEFINED) or_return
+		from = at + int(part.length)
+		if !all {
+			break
+		}
+		next := max(from, at + 1)
+		at = string_find(vm, s, part, next) or_return if next <= int(s.length) else -1
+	}
+	put_part(&b, s, from, int(s.length))
+	return builder_done(&b)
+}
 @(private="file")
 string_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return replace(vm, this, args, false)
@@ -1057,23 +1503,19 @@ string_replace_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	return replace(vm, this, args, true)
 }
 
-// https://262.ecma-international.org/11.0/#sec-string.prototype.split
-// https://262.ecma-international.org/11.0/#sec-regexp.prototype-@@split
+// https://262.ecma-international.org/16.0/#sec-string.prototype.split
 @(private="file")
 string_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	s := this_string(vm, this) or_return
 	by := arg(args, 0)
+	method := pattern_method(vm, this, by, .Split) or_return
+	if method != UNDEFINED {
+		return call(vm, method, by, this, arg(args, 1))
+	}
+	s := this_string(vm, this) or_return
+	limit := split_limit(vm, arg(args, 1)) or_return
+	separator := to_string(vm, by) or_return
 	a := array_new(vm)
 	(a != nil) or_return
-	limit := u32(max(u32))
-	if arg(args, 1) != UNDEFINED {
-		number := to_int32(vm, args[1]) or_return
-		limit = u32(number)
-	}
-	separator: ^String
-	if by != UNDEFINED && !is_regexp(by) {
-		separator = to_string(vm, by) or_return
-	}
 	if limit == 0 {
 		return object_value(a), true
 	}
@@ -1082,38 +1524,139 @@ string_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	}
 	length := int(s.length)
 	mark := vm.temps_count
-	from := 0
-	if separator != nil {
-		if separator.length == 0 {
-			for i in 0 ..< length {
-				vm.temps_count = mark
-				unit := string_unit(vm, unit_at(s, i))
-				(unit != nil) or_return
-				array_push(vm, a, string_value(unit)) or_return
-				if a.count == limit {
-					break
-				}
-			}
-			return object_value(a), burn(vm, length >> 2)
-		}
-		for {
+	if separator.length == 0 {
+		for i in 0 ..< length {
 			vm.temps_count = mark
+			unit := string_unit(vm, unit_at(s, i))
+			(unit != nil) or_return
+			array_push(vm, a, string_value(unit)) or_return
+			if a.count == limit {
+				break
+			}
+		}
+		return object_value(a), burn(vm, length >> 2)
+	}
+	from := 0
+	for {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		at := string_find(vm, s, separator, from) or_return if from <= length else -1
+		part := string_slice(vm, s, from, at if at >= 0 else length)
+		(part != nil) or_return
+		array_push(vm, a, string_value(part)) or_return
+		if at < 0 || a.count == limit {
+			return object_value(a), true
+		}
+		from = at + int(separator.length)
+	}
+}
+
+@(private="file")
+split_limit :: proc "contextless" (vm: ^VM, v: Value) -> (limit: u32, ok: bool) {
+	if v == UNDEFINED {
+		return max(u32), true
+	}
+	number := to_int32(vm, v) or_return
+	return u32(number), true
+}
+
+// Whether `r.constructor[Symbol.species]` is what it was from the start
+@(private="file")
+is_plain_class :: proc "contextless" (vm: ^VM) -> bool {
+	entry := table_find(&vm.protos[.Regexp].table, vm.names[.Constructor])
+	if entry == nil || !is_native(entry.value, regexp_make) {
+		return false
+	}
+	entry = table_find(&as_object(entry.value).table, vm.names[.Species])
+	return entry != nil && .Accessor in entry.flags && is_native((^Accessor)(as_pointer(entry.value)).get, iterator_itself)
+}
+
+// https://262.ecma-international.org/16.0/#sec-regexp.prototype-@@split
+@(private="file")
+regexp_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	pattern_check(vm, this) or_return
+	s := to_string(vm, arg(args, 0)) or_return
+	limit := arg(args, 1)
+	if r, plain := is_plain(vm, this); plain && (limit == UNDEFINED || is_number(limit)) && is_plain_class(vm) {
+		return regexp_split_plain(vm, r, s, split_limit(vm, limit) or_return)
+	}
+	class := species_of(vm, this, vm.names[.Regexp_Class]) or_return
+	flags := flags_of(vm, this) or_return
+	by_runes := has_flag(flags, 'u')
+	if !has_flag(flags, 'y') {
+		b := builder(vm, 16)
+		put_string(&b, flags)
+		put_unit(&b, 'y')
+		flags = as_string(builder_done(&b) or_return)
+	}
+	splitter := construct(vm, class, {this, string_value(flags)}, class) or_return
+	a := array_new(vm)
+	(a != nil) or_return
+	most := split_limit(vm, limit) or_return
+	if most == 0 {
+		return object_value(a), true
+	}
+	length := int(s.length)
+	if length == 0 {
+		match := regexp_apply(vm, splitter, s) or_return
+		return object_value(a), match != NULL || array_push(vm, a, string_value(s))
+	}
+	mark := vm.temps_count
+	from := 0
+	for at := 0; at < length; {
+		vm.temps_count = mark
+		last_index_set(vm, splitter, at) or_return
+		match := regexp_apply(vm, splitter, s) or_return
+		if match == NULL {
+			at = index_advance(s, at, by_runes)
+			continue
+		}
+		end := last_index(vm, splitter) or_return
+		end = min(end, length)
+		if end == from {
+			at = index_advance(s, at, by_runes)
+			continue
+		}
+		part := string_slice(vm, s, from, at)
+		(part != nil) or_return
+		array_push(vm, a, string_value(part)) or_return
+		if a.count == most {
+			return object_value(a), true
+		}
+		from = end
+		count := length_of(vm, match) or_return
+		inner := vm.temps_count
+		for i in 1 ..< count {
+			vm.temps_count = inner
 			burn(vm, 1) or_return
-			at := string_find(vm, s, separator, from) or_return if from <= length else -1
-			part := string_slice(vm, s, from, at if at >= 0 else length)
-			(part != nil) or_return
-			array_push(vm, a, string_value(part)) or_return
-			if at < 0 || a.count == limit {
+			v := get_index(vm, match, i) or_return
+			array_push(vm, a, v) or_return
+			if a.count == most {
 				return object_value(a), true
 			}
-			from = at + int(separator.length)
 		}
+		at = from
 	}
-	r := (^Regexp)(as_object(by))
+	rest := string_slice(vm, s, from, length)
+	(rest != nil) or_return
+	return object_value(a), array_push(vm, a, string_value(rest))
+}
+
+// With one search over the string, where the steps try each place
+@(private="file")
+regexp_split_plain :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String, limit: u32) -> (result: Value, ok: bool) {
+	a := array_new(vm)
+	(a != nil) or_return
+	if limit == 0 {
+		return object_value(a), true
+	}
+	length := int(s.length)
 	if length == 0 {
 		_, found := regexp_match(vm, r, s, 0, true) or_return
 		return object_value(a), found || array_push(vm, a, string_value(s))
 	}
+	mark := vm.temps_count
+	from := 0
 	for start := 0; start < length; {
 		vm.temps_count = mark
 		ends, found := regexp_match(vm, r, s, start, false) or_return

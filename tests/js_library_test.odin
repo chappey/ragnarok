@@ -528,3 +528,30 @@ js_promise_classes :: proc(t: ^testing.T) {
 	prints(t, "class P extends Promise {} var p = P.resolve(1); log(p instanceof P, p.then() instanceof P, p.catch() instanceof P, p.finally(() => 1) instanceof P, P.all([]) instanceof P, P.reject(1).catch(() => 1) instanceof P, P.resolve(p) === p, Promise.resolve(p) === p, P.withResolvers().promise instanceof P); P.all([p, 2, P.resolve(3)]).then(v => log(v)); P.any([P.reject(1)]).catch(e => log(e.name, e.errors)); (async () => { log(await p, await p.then(v => { throw v + 1 }).catch(v => v + 1), await p.finally(() => 9)) })()", "true true true true true true true false true;1,2,3;AggregateError 1;1 3 1;")
 	prints(t, "class Q extends Promise { static get [Symbol.species]() { return Promise } } log(Q.resolve(1).then() instanceof Q, Q.resolve(1) instanceof Q); var count = 0; class T { constructor(f) { count++; f(v => log('got', v), v => log('not', v)) } } Promise.resolve.call(T, 5); Promise.reject.call(T, 6); var p = Promise.resolve(7); p.constructor = {[Symbol.species]: T}; p.then(v => v + 1); p.then(() => { throw 8 }); log(count, fails(() => Promise.resolve.call(1, 1)), fails(() => Promise.all.call(undefined, [])), fails(() => Promise.reject.call(function (f) { f(1, 1) })), fails(() => Promise.reject.call(function (f) { f(() => 1, () => 1); f(1, 1) })))", "false true;got 5;not 6;4 TypeError TypeError TypeError TypeError;got 8;not 8;")
 }
+
+// What a pattern does is asked for by symbols: https://262.ecma-international.org/16.0/#sec-regexpexec
+@(test)
+js_pattern_symbols :: proc(t: ^testing.T) {
+	prints(t, "var p = {[Symbol.match]: s => 'm' + s, [Symbol.matchAll]: s => 'a' + s, [Symbol.replace]: (s, w) => 'r' + s + w, [Symbol.search]: s => 's' + s, [Symbol.split]: (s, n) => 'p' + s + n}; log('x'.match(p), fails(() => 'x'.matchAll(p)), 'x'.replace(p, 1), 'x'.search(p), 'x'.split(p, 2)); p[Symbol.match] = false; log('x'.matchAll(p), 'x'.replaceAll(p, 3), 'afalse'.includes(p))", "mx TypeError rx1 sx px2;ax rx3 false;")
+	prints(t, "class R extends RegExp { exec(s) { log('exec', this.lastIndex); return super.exec(s) } } var r = new R('b', 'g'); log('abab'.replace(r, x => x + '!'), 'ab'.split(new R('b')).length, 'ab'.search(r), r.test('ab'), r.lastIndex)", "exec 0;exec 2;exec 4;exec 0;exec 1;exec 0;exec 0;ab!ab! 2 1 true 2;")
+	prints(t, "var n = 0, r = /a/; r.exec = () => n++ ? null : {index: 1, 0: 'bc', 1: undefined, 2: 5, length: 3, groups: {k: 'K'}}; log('abcd'.replace(r, '<$1$2$<k>$&>')); r.exec = () => 1; log(fails(() => r.test('a'))); r.exec = 1; log(r.test('a'))", "a<5Kbc>d;TypeError;true;")
+	prints(t, "var i = 'a1b2'.matchAll(/[a-z](\\d)/g); log(i, i.next().value[1], [...i].length, i.next().done, i[Symbol.iterator]() === i); log(RegExp.prototype[Symbol.split].name, RegExp[Symbol.species] === RegExp, RegExp.prototype[Symbol.replace].length)", "[object RegExp String Iterator] 1 1 true true;[Symbol.split] true 2;")
+	prints(t, "log(new RegExp({[Symbol.match]: 1, source: 'q', flags: 'g', constructor: 1}), RegExp.prototype.toString.call({source: 1, flags: 2}), RegExp('\\u2028').source); var g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get; log(g.call({global: 1, sticky: 'a'}), /a/y.flags, RegExp.prototype.flags === '')", "/q/g /1/2 \\u2028;gy y true;")
+	prints(t, "var r = /a/g; log(r.compile('b', 'i') === r, r, r.test('B'), fails(() => r.compile(/a/, 'g')), r.compile(/c/y), r.lastIndex); log(/\\ude00/u.test('\\ud83d\\ude00'), /./gu.exec('\\u{1F600}').index); r = /^|\\udf06/gu; r.lastIndex = 1; log(r.exec('\\ud834\\udf06').index)", "true /c/y true TypeError /c/y 0;false 0;0;")
+}
+
+// The way at one go is only taken while a script changed nothing, and does not go on with what is not there any more.
+@(test)
+js_pattern_changes :: proc(t: ^testing.T) {
+	prints(t, "var r = /a/g; log('aaa'.replace(r, () => { r.compile('(b)(c)(d)|', ''); r.lastIndex = 9; return 'x' }), r); r = /(?<n>a)/g; log('aba'.replace(r, (...a) => { r.exec = null; return a[4].n + a[2] }))", "xxx /(b)(c)(d)|/;a0ba2;")
+	prints(t, "var p = RegExp.prototype, old = Object.getOwnPropertyDescriptor(p, 'flags'); delete p.flags; log(fails(() => 'a'.replaceAll(/a/g, 1)), 'aa'.replace(/a/g, 1)); Object.defineProperty(p, 'flags', {get: () => 'g', configurable: true}); log('ab'.replace(/x/g, 1)); Object.defineProperty(p, 'flags', old); log('aa'.replace(/a/g, 1))", "TypeError 1a;ab;11;")
+	prints(t, "var p = RegExp.prototype; for (var k of Object.getOwnPropertyNames(p)) if (k !== 'constructor') delete p[k]; for (var i = 0, a; i < 3e4; i++) a = {i}; log('aba'.replace(/b/g, 1), 'aba'.search(/b/), fails(() => 'aba'.split(/b/)))", "a1a 1 SyntaxError;")
+	prints(t, "var i = 'aa'.matchAll(/a/g), r; r = Object.getPrototypeOf(i); var o = {[Symbol.match]: undefined}, x = /a/g; x.constructor = {[Symbol.species]: function() { return {set lastIndex(v) {}, get lastIndex() { return 0 }, exec() { try { j.next() } catch (e) { log(e.name) } return null }} }}; var j = 'aa'.matchAll(x); log(j.next().done, j.next().done)", "TypeError;true true;")
+	prints(t, "var r = /a/; r.lastIndex = {valueOf() { r.compile('(((((((((b)))))))))|a'); return 0 }}; log(r.exec('a').length)", "10;")
+	for source in ([]string{"r.exec = () => ({0: ''}); 'a'.match(r)", "r.exec = () => ({0: ''}); 'a'.replace(r, '')", "r.exec = () => ({length: 1 / 0, 0: 'a'}); r.constructor = {[Symbol.species]: function() { return {exec: r.exec, lastIndex: 1} }}; 'ab'.split(r)"}) {
+		testing.expect(t, js.vm_init(&vm, memory[:], 1))
+		run("var r = /a/g")
+		vm.fuel = 20_000
+		testing.expect_value(t, run(source), "Timeout")
+	}
+}

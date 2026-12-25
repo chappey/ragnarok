@@ -1358,7 +1358,8 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 		text: string,
 		name: Name,
 	}{{"iterator", .Iterator}, {"asyncIterator", .Async_Iterator}, {"toPrimitive", .To_Primitive}, {"hasInstance", .Has_Instance}, {"toStringTag", .To_String_Tag},
-		{"species", .Species}, {"isConcatSpreadable", .Is_Concat_Spreadable}, {"unscopables", .Unscopables}}
+		{"species", .Species}, {"isConcatSpreadable", .Is_Concat_Spreadable}, {"match", .Match}, {"matchAll", .Match_All}, {"replace", .Replace},
+		{"search", .Search}, {"split", .Split}, {"unscopables", .Unscopables}}
 	for n in names {
 		value_add(vm, f, n.text, vm.names[n.name]) or_return
 	}

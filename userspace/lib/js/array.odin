@@ -65,7 +65,7 @@ array_setup :: proc "contextless" (vm: ^VM) -> bool {
 	itself := native_new(vm, vm.names[.Iterator], iterator_itself, 0)
 	(itself != nil) or_return
 	(entry_add(vm, vm.protos[.Iterator_Base], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
-	NAMES := [?]string{"Array Iterator", "Map Iterator", "Set Iterator", "String Iterator"}
+	NAMES := [?]string{"Array Iterator", "Map Iterator", "Set Iterator", "String Iterator", "RegExp String Iterator"}
 	for name, i in NAMES {
 		which := Proto(int(Proto.Iterator) + i)
 		p := vm.protos[which]
@@ -187,6 +187,9 @@ table_next :: proc "contextless" (vm: ^VM, t: ^Table, index, order: ^u32) -> ^En
 iterator_step :: proc "contextless" (vm: ^VM, it: ^Iterator) -> (value: Value, done: bool, ok: bool) {
 	burn(vm, 1) or_return
 	target := it.target
+	if it.source == .Regexp_Iterator {
+		return regexp_iterator_step(vm, it)
+	}
 	if target == UNDEFINED {
 		return UNDEFINED, true, true
 	}

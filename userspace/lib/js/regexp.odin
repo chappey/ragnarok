@@ -1264,10 +1264,17 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 	for &cell in x.cells[:cells] {
 		cell = -1
 	}
+	start := start
+	if x.unicode && start > 0 && start < x.length && unit_at(text, start) & 0xFC00 == 0xDC00 && unit_at(text, start - 1) & 0xFC00 == 0xD800 {
+		start -= 1 // The input is a list of characters there, and this is in the middle of one.
+	}
 	// Most places can be ruled out by the first character alone.
 	only := -1
 	if len := int(r.length); len > 1 && Inst(r.program[1] & 0xFF) == .Char && r.program[1] >> 8 < 0x10000 {
 		only = int(r.program[1] >> 8)
+		if x.unicode && only & 0xFC00 == 0xDC00 {
+			only = -1 // It may be the second half of a character.
+		}
 	}
 	for at := start; at <= x.length; at += 1 {
 		if only >= 0 && !exactly {

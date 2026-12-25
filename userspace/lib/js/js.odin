@@ -79,15 +79,16 @@ Name :: enum u8 {
 	Args, Arguments, Async, Constructor, Default, Done, Eval, Get, Length, Message, Name, Next, Of, Proto, Prototype, Return, Set,
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
-	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
+	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
 	Has, Add, Private_Constructor, Throw, Callee,
 	// With Get, Set and Has the traps of a Proxy
 	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
 	Prevent_Extensions, Set_Prototype_Of,
 	// Symbols
-	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
+	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Match, Match_All, Replace,
+	Search, Split, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class, Shared_Class,
+	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Buffer_Class, Shared_Class,
 	Int8_Class, Uint8_Class, Uint8_Clamped_Class, Int16_Class, Uint16_Class, Int32_Class, Uint32_Class, Float16_Class, Float32_Class,
 	Float64_Class, Big_Int64_Class, Big_Uint64_Class, // in the order of View_Item
 }
@@ -100,7 +101,7 @@ NAMES := #partial [Name]string {
 	.This = "this", .To_String = "toString", .Value = "value", .Value_Of = "valueOf",
 	.Undefined = "undefined", .Null = "null", .True = "true", .False = "false", .Boolean = "boolean", .Number = "number",
 	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function", .Big_Int = "bigint",
-	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Raw = "raw", .Writable = "writable",
+	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Source = "source", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
 	.Callee = "callee",
@@ -109,6 +110,7 @@ NAMES := #partial [Name]string {
 	.Own_Keys = "ownKeys", .Prevent_Extensions = "preventExtensions", .Set_Prototype_Of = "setPrototypeOf",
 	.Iterator = "Symbol.iterator", .Async_Iterator = "Symbol.asyncIterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag", .Species = "Symbol.species", .Is_Concat_Spreadable = "Symbol.isConcatSpreadable",
+	.Match = "Symbol.match", .Match_All = "Symbol.matchAll", .Replace = "Symbol.replace", .Search = "Symbol.search", .Split = "Symbol.split",
 	.Unscopables = "Symbol.unscopables",
 }
 
@@ -135,6 +137,7 @@ Proto :: enum u8 {
 	Map_Iterator,
 	Set_Iterator,
 	String_Iterator,
+	Regexp_Iterator,
 	Iterator_Base, // of all iterators
 	Iterator_Helper,
 	Iterator_Wrap,
