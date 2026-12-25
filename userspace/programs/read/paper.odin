@@ -8,8 +8,6 @@ import "lib:xml"
 
 // A text as a PDF. lib:pdf gives it its pages, and here it is said what each block of the book is.
 
-@(private = "file")
-LONG_BYTES :: 1 << 20 // our choice: from here on it says that it counts
 
 @(private = "file")
 g_marker: [24]u8
@@ -21,18 +19,16 @@ paper_ask :: proc "contextless" () {
 		g_message = "This is a PDF already"
 		return
 	}
-	if document().flow.count > LONG_BYTES {
-		g_message = "Counting the pages …"
-		view_draw()
-		g_message = ""
-	}
+
 	paper.ask(paper_source(), g_name)
 	paper_say()
 }
 
-// Counts on for the list. True if that shows.
+// Goes on with counting or writing. True if that shows.
 paper_step :: proc "contextless" () -> bool {
-	return paper.is_asking() && paper.step(paper_source())
+	shows := paper.step(paper_source())
+	paper_say()
+	return shows
 }
 
 // The name of the text: what the file says, or the heading that it begins with, or else the name of the file
@@ -52,11 +48,7 @@ title_of :: proc "contextless" (d: ^Document) -> string {
 
 // Writes it if the user has chosen a file.
 paper_save :: proc "contextless" () {
-	paper.chosen_save(paper_source(), title_of(document()), pictures_put, proc "contextless" (pages: int) {
-		g_message = "Writing the PDF …"
-		view_draw()
-		g_message = ""
-	})
+	paper.chosen_save(paper_source(), title_of(document()), picture_put)
 	paper_say()
 }
 
@@ -78,21 +70,24 @@ paper_source :: proc "contextless" () -> pdf.Prose_Source {
 }
 
 @(private = "file")
-pictures_put :: proc "contextless" (p: ^pdf.Paper) {
+picture_put :: proc "contextless" (p: ^pdf.Paper, index: int) -> bool {
 	f := &document().flow
-	next: for &picture, i in f.pictures[:f.picture_count] {
-		g_ids[i] = 0
-		if picture.pixels == nil {
-			continue
-		}
-		for other, j in f.pictures[:i] { // the same one again
-			if other.pixels == picture.pixels {
-				g_ids[i] = g_ids[j]
-				continue next
-			}
-		}
-		g_ids[i] = pdf.paper_picture_new(p, picture.pixels[:picture.size.x * picture.size.y], picture.size.x, picture.size.y, picture.size.x, false)
+	if index >= f.picture_count {
+		return false
 	}
+	picture := &f.pictures[index]
+	g_ids[index] = 0
+	if picture.pixels == nil {
+		return true
+	}
+	for other, i in f.pictures[:index] { // the same one again
+		if other.pixels == picture.pixels {
+			g_ids[index] = g_ids[i]
+			return true
+		}
+	}
+	g_ids[index] = pdf.paper_picture_new(p, picture.pixels[:picture.size.x * picture.size.y], picture.size.x, picture.size.y, picture.size.x, false)
+	return true
 }
 
 @(private = "file")

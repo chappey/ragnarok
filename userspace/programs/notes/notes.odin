@@ -110,7 +110,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 					found_pick()
 				}
 				stale = true
-			case .Focus: folder_look()
+			case .Focus: look_us = ipc.now_us()
 			case .Chosen:
 				if paper.takes_chosen() {
 					paper_save()
@@ -121,6 +121,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if app.g_closes == .Wished {
 			app.g_closes = .Later
 			if typed_keep() {
+				paper.stop()
 				ipc.exit()
 			}
 			stale = true
@@ -130,7 +131,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if ended || ipc.fs_changed(files_of(), &g_seen) {
 			look_us = now + SETTLE_US
 		}
-		if look_us != 0 && now >= look_us {
+		if look_us != 0 && now >= look_us && !paper.is_open() { // that needs the note as it is
 			look_us = 0
 			folder_look()
 			stale = true
@@ -140,13 +141,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if w := ipc.g_window; w.width != u32(app.g_target.width) || w.height != u32(app.g_target.height) {
 			stale = true
 		}
-		if stale || (idle && !reads) { // waking for nothing may mean new settings
+		if stale || (idle && !reads && !paper.is_working()) { // waking for nothing may mean new settings
 			view_draw()
 		}
-		if paper_step() {
-			view_draw()
+		if paper.is_working() {
+			if paper_step() {
+				view_draw()
+			}
+			continue
 		}
-		app.wait(look_us if g_tags_known else ipc.now_us())
+		app.wait(0 if paper.is_open() else look_us if g_tags_known else ipc.now_us())
 	}
 }
 
@@ -183,7 +187,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	g_message_count = 0
-	if paper.is_asking() {
+	if paper.is_open() {
 		paper.key(key)
 		paper_say()
 		return
@@ -200,7 +204,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 
 // Of a key that is held only moving and typing repeat.
 key_repeat :: proc "contextless" (key: keys.Key) {
-	if paper.is_asking() {
+	if paper.is_open() {
 		return
 	}
 	switch g_mode {

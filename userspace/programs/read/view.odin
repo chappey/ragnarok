@@ -178,8 +178,8 @@ outline_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 @(private = "file")
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
-	if paper.is_asking() {
-		ui.label(c, r, "Save as a PDF for which paper?  Enter where  Esc back", theme.MUTED_HI)
+	if paper.is_open() {
+		ui.label(c, r, paper.hint(), theme.MUTED_HI)
 		return
 	}
 	page, count := page_now()

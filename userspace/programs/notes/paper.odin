@@ -37,9 +37,11 @@ paper_save :: proc "contextless" () {
 	paper_say()
 }
 
-// Counts on for the list. True if that shows.
+// Goes on with counting or writing. True if that shows.
 paper_step :: proc "contextless" () -> bool {
-	return paper.is_asking() && paper.step(paper_source())
+	shows := paper.step(paper_source())
+	paper_say()
+	return shows
 }
 
 paper_say :: proc "contextless" () {

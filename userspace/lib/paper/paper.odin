@@ -13,22 +13,28 @@ import "lib:ui"
 /*
 Saving a text as a PDF, the same way in each program: Ctrl+P shows a small list of papers with how many pages the text
 takes on each, then the user says where to save, and the file is there as a whole or not at all. The program says what the
-text is, see pdf.Prose_Source.
+text is, see pdf.Prose_Source. All that takes long is done in steps between its events, and Escape ends it.
 
-	case keys.CONTROL | 'p': paper.ask(source_make(), "Title", "welcome.md")
-	if paper.is_asking() { paper.key(key) }           // while the list is there, all keys are for it
+	case keys.CONTROL | 'p': paper.ask(source_make(), "welcome.md")
+	if paper.is_open() { paper.key(key) }             // all keys are for it, and the text has to stay as it is
 	paper.panel_begin(c)                              // in front of all that is drawn
-	paper.panel_draw(c, area)                         // and behind it, as the list stands above all else
-	if paper.step(source_make()) { draw again }       // behind that
+	paper.panel_draw(c, area)                         // and behind it, as the panel stands above all else
+	if paper.is_working() {                           // behind that, and then no waiting for events
+		if paper.step(source_make()) { draw again }
+	}
 	case .Chosen: if paper.takes_chosen() { paper.chosen_save(source_make(), "Title") } else { ... }
 
-What came of it is in g_note, for the program to show. Services 55.26
+What went wrong stands in the panel. What went well is in g_note, for the program to show. Services 55.26
 */
 
-PAGES_LONG :: 100 // our choice: from here on `wait_say` is called first
+// Our choices
+FIRST_US :: u64(100_000) // the first step, in which a short text is done without a word about it
+STEP_US  :: u64(30_000)
+SHOWN_US :: u64(150_000) // between two pictures of how far it is
+LETTERS  :: 4000 // between two looks at the clock
 
 g_note: ui.Phrase // what there is to say after a call, or nothing
-g_is_trouble: bool // and it is something that went wrong
+g_is_trouble: bool // and it is not what the user wanted
 
 @(private, rodata)
 g_papers := [?]struct {
@@ -37,23 +43,55 @@ g_papers := [?]struct {
 }{{"A4", pdf.PAPER_A4}, {"Letter", pdf.PAPER_LETTER}}
 
 @(private)
+Panel :: enum u8 {
+	None,
+	List,
+	Writing,
+	Trouble,
+}
+
+@(private)
+Work :: enum u8 {
+	None,
+	Count, // the pages of a paper, for the list
+	Count_Again, // before it is written, as the text may have changed since
+	Prepare,
+	Write,
+}
+
+@(private)
+g_panel: Panel
+@(private)
+g_trouble: ui.Phrase
+@(private)
 g_list: ui.List
 @(private)
-g_pages: [len(g_papers)]int
-@(private)
-g_is_open: bool
+g_pages: [len(g_papers)]int // -1: not known yet
 @(private)
 g_file: ui.Field // the name to suggest
 @(private)
 g_is_asked: bool // the last question where to save was ours
 @(private)
 g_size: [2]f64 // for that one
+
+@(private)
+g_work: struct {
+	kind:     Work,
+	p:        ^pdf.Paper, // only for as long as there is work
+	which:    int, // of g_papers
+	pages:    int, // that are to be written
+	index:    int, // how often `prepare` was called
+	shown_us: u64,
+	fonts:    pdf.Prose_Fonts,
+	title:    [256]u8,
+	title_count: int,
+	prepare:  proc "contextless" (p: ^pdf.Paper, index: int) -> bool,
+	target:   app.Folder, // what it is written to
+}
 @(private)
 g_prose: pdf.Prose
 @(private)
 g_save: ipc.Save
-@(private)
-g_target: app.Folder // what it is written to
 
 // Whoever has the time in 12 hours, and lives in the Americas, most likely has the paper from there.
 prefers_letter :: proc "contextless" () -> bool {
@@ -77,72 +115,84 @@ name_make :: proc "contextless" (file: string) -> (name: ui.Field) {
 
 // Shows the papers, if there is anything to make pages of. `file` is the name of what the text comes from.
 ask :: proc "contextless" (source: pdf.Prose_Source, file: string) {
+	stop()
 	note_clear()
-	p := paper_take()
-	if p == nil {
-		return
-	}
-	defer paper_drop(p)
 	picked := g_list.picked if g_list.count > 0 else 1 if prefers_letter() else 0
 	g_pages = -1
-	g_pages[picked] = pages_count(p, source, g_papers[picked].size)
-	if g_pages[picked] == 0 {
-		trouble_say("There is nothing to make pages of")
-		return
-	}
 	g_file = name_make(file)
-	g_is_open = true
 	g_list = {count = len(g_papers), picked = picked}
-}
-
-// Counts the pages of one more paper while the list is there, as that can take seconds for a very long text. True if there
-// is something new to draw.
-step :: proc "contextless" (source: pdf.Prose_Source) -> bool {
-	for &pages, i in g_pages {
-		if !g_is_open || pages >= 0 {
-			continue
-		}
-		p := paper_take()
-		if p == nil {
-			g_is_open = false
-			return true
-		}
-		pages = pages_count(p, source, g_papers[i].size)
-		paper_drop(p)
-		return true
+	g_panel = .List
+	if count_begin(.Count, picked, g_papers[picked].size) {
+		steps_do(source, FIRST_US)
 	}
-	return false
 }
 
-@(private)
-pages_count :: proc "contextless" (p: ^pdf.Paper, source: pdf.Prose_Source, size: [2]f64) -> int {
-	pdf.paper_begin(p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
-	return pdf.prose_pages(&g_prose, p, source, size, fonts_add(p))
+// Whether it has the keys, for the list, for how far it is, or for what went wrong
+is_open :: proc "contextless" () -> bool {
+	return g_panel != .None
 }
 
-is_asking :: proc "contextless" () -> bool {
-	return g_is_open
+is_working :: proc "contextless" () -> bool {
+	return g_work.kind != .None
 }
 
-// Takes the list away, as the text is another one now.
+// What the keys do now, for the bar
+hint :: proc "contextless" () -> string {
+	switch g_panel {
+	case .None:
+	case .List:    return "Save as a PDF for which paper?  Enter where  Esc back"
+	case .Writing: return "Esc gives up"
+	case .Trouble: return "Esc closes"
+	}
+	return ""
+}
+
+// Goes on with what takes long. True if there is something new to draw.
+step :: proc "contextless" (source: pdf.Prose_Source) -> bool {
+	panel, pages, kind := g_panel, g_pages, g_work.kind
+	steps_do(source, STEP_US)
+	now := ipc.now_us()
+	if panel == g_panel && pages == g_pages && kind == g_work.kind && now - g_work.shown_us < SHOWN_US {
+		return false
+	}
+	g_work.shown_us = now
+	return true
+}
+
+// Gives up whatever there is. The file that was to be written stays as it was.
 stop :: proc "contextless" () {
-	g_is_open = false
+	if g_panel == .Writing {
+		note_clear()
+		ui.phrase_add(&g_note, "Stopped, not saved")
+		g_is_trouble = true
+	}
+	work_drop()
+	g_panel = .None
 }
 
 key :: proc "contextless" (key: keys.Key) {
 	note_clear()
-	if ui.list_key(&g_list, key) {
-		return
-	}
-	switch key {
-	case '\n':                                 paper_pick()
-	case keys.ESCAPE, 'q', keys.CONTROL | 'p': g_is_open = false
+	switch g_panel {
+	case .None:
+	case .Trouble: g_panel = .None
+	case .Writing:
+		if key == keys.ESCAPE || key == 'q' {
+			stop()
+		}
+	case .List:
+		if ui.list_key(&g_list, key) {
+			return
+		}
+		switch key {
+		case '\n':                                 paper_pick()
+		case keys.ESCAPE, 'q', keys.CONTROL | 'p': stop()
+		}
 	}
 }
 
 @(private)
 paper_pick :: proc "contextless" () {
-	g_is_open = false
+	stop()
 	if g_pages[g_list.picked] > pdf.PAPER_PAGES_MOST {
 		trouble_say("That would be more than 16384 pages")
 		return
@@ -154,48 +204,6 @@ paper_pick :: proc "contextless" () {
 	g_is_asked, g_size = true, g_papers[g_list.picked].size
 }
 
-// While the list is there, no click gets to what is drawn from here on.
-panel_begin :: proc "contextless" (c: ^ui.Context) {
-	if g_is_open {
-		ui.dialog_begin(c)
-	}
-}
-
-// The list, at the top right of a part of the window. True if a click has ended it.
-panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
-	if !g_is_open {
-		return false
-	}
-	c.input = c.kept
-	w := min(ui.columns(c, 28) + 2 * theme.PADDING, r.w)
-	h := min(len(g_papers) * ui.line_height(c) + 2 * theme.PADDING, r.h)
-	place := draw.Rect{r.x + r.w - w, r.y, w, h}
-	draw.shadow(c.surface, place, theme.RADIUS, 2 * theme.GAP_OUT, 100, theme.GAP_IN)
-	if c.pressed && !draw.contains(place, c.pointer) {
-		g_is_open = false
-		return true
-	}
-	rows, click := ui.list(c, ui.panel(c, place, theme.SURFACE, theme.ACCENT), &g_list)
-	for row, i in ui.list_row(&rows) {
-		text: ui.Phrase
-		if g_pages[i] < 0 {
-			ui.phrase_add(&text, "…")
-		} else if g_pages[i] > pdf.PAPER_PAGES_MOST {
-			ui.phrase_add(&text, "too many pages")
-		} else {
-			pages_say(&text, g_pages[i])
-		}
-		ui.label(c, row, ui.phrase_text(&text), theme.MUTED_HI, .Right)
-		ui.label(c, row, g_papers[i].name)
-	}
-	if click == .None {
-		return false
-	}
-	note_clear()
-	paper_pick()
-	return true
-}
-
 // Whether a Chosen event is about our question. Ask only once for each, before anything else takes the file.
 takes_chosen :: proc "contextless" () -> bool {
 	ours := g_is_asked && app.g_choosing == .Save
@@ -204,51 +212,124 @@ takes_chosen :: proc "contextless" () -> bool {
 }
 
 // Writes the text into the file that the user has chosen, if they have. What was there before stays until the new one is
-// whole. `prepare` can put pictures into the document in front of all pages.
-chosen_save :: proc "contextless" (source: pdf.Prose_Source, title: string, prepare: proc "contextless" (p: ^pdf.Paper) = nil, wait_say: proc "contextless" (pages: int) = nil) {
+// whole. `prepare` can put pictures into the document in front of all pages: it is called with 0, 1, and so on, for as long
+// as it returns true.
+chosen_save :: proc "contextless" (source: pdf.Prose_Source, title: string, prepare: proc "contextless" (p: ^pdf.Paper, index: int) -> bool = nil) {
+	stop()
 	note_clear()
+	w := &g_work
 	ok: bool
-	if g_target, ok = app.chosen_take(); !ok {
+	if w.target, ok = app.chosen_take(); !ok {
 		return
 	}
-	file := &g_target
-	defer ipc.files_leave(&file.files)
-	p := paper_take()
-	if p == nil {
-		return
+	w.prepare = prepare
+	w.title_count = copy(w.title[:], title)
+	for len(title) > w.title_count && w.title_count > 0 && title[w.title_count] & 0xC0 == 0x80 { // whole characters
+		w.title_count -= 1
 	}
-	defer paper_drop(p)
-	pages := pages_count(p, source, g_size) // it may have changed since
-	if pages == 0 || pages > pdf.PAPER_PAGES_MOST {
-		trouble_say("Not saved: there is nothing to make pages of any more" if pages == 0 else "Not saved: that would be more than 16384 pages")
-		return
+	g_panel = .Writing
+	if count_begin(.Count_Again, 0, g_size) {
+		steps_do(source, FIRST_US)
 	}
-	if pages >= PAGES_LONG && wait_say != nil {
-		wait_say(pages)
+}
+
+// -- Work --
+
+@(private)
+steps_do :: proc "contextless" (source: pdf.Prose_Source, time_us: u64) {
+	until := ipc.now_us() + time_us
+	for g_work.kind != .None {
+		work_step(source)
+		if ipc.now_us() >= until {
+			break
+		}
 	}
-	if error := ipc.save_begin(&g_save, &file.files, ""); error != .None {
-		trouble_say("Not saved: ", ipc.fs_error_text(error))
-		return
+}
+
+// False if there is no memory for it.
+@(private)
+count_begin :: proc "contextless" (kind: Work, which: int, size: [2]f64) -> bool {
+	w := &g_work
+	if w.p == nil {
+		if w.p = paper_take(); w.p == nil {
+			trouble_say("Not saved: " if kind == .Count_Again else "", "there is not enough memory for it")
+			return false
+		}
 	}
-	pdf.paper_begin(p, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-		return ipc.save_put(&g_save, bytes)
-	}, nil, title, "")
-	fonts := fonts_add(p)
-	if prepare != nil {
-		prepare(p)
+	w.kind, w.which = kind, which
+	pdf.paper_begin(w.p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
+	pdf.prose_begin(&g_prose, w.p, size, fonts_add(w.p), "", 0)
+	return true
+}
+
+@(private)
+work_step :: proc "contextless" (source: pdf.Prose_Source) {
+	w := &g_work
+	switch w.kind {
+	case .None:
+	case .Count:
+		if !pdf.prose_step(&g_prose, source, LETTERS) {
+			return
+		}
+		g_pages[w.which] = g_prose.page
+		if g_prose.page == 0 {
+			trouble_say("There is nothing to make pages of")
+			return
+		}
+		for pages, i in g_pages {
+			if pages < 0 {
+				count_begin(.Count, i, g_papers[i].size)
+				return
+			}
+		}
+		work_drop()
+	case .Count_Again:
+		if !pdf.prose_step(&g_prose, source, LETTERS) {
+			return
+		}
+		w.pages = g_prose.page
+		if w.pages == 0 || w.pages > pdf.PAPER_PAGES_MOST {
+			trouble_say("Not saved: there is nothing to make pages of any more" if w.pages == 0 else "Not saved: that would be more than 16384 pages")
+			return
+		}
+		if error := ipc.save_begin(&g_save, &w.target.files, ""); error != .None {
+			trouble_say("Not saved: ", ipc.fs_error_text(error))
+			return
+		}
+		pdf.paper_begin(w.p, proc "contextless" (_: rawptr, bytes: []u8) -> bool {
+			return ipc.save_put(&g_save, bytes)
+		}, nil, string(w.title[:w.title_count]), "")
+		w.fonts = fonts_add(w.p)
+		w.kind, w.index = .Prepare, 0
+	case .Prepare:
+		if w.prepare != nil && w.prepare(w.p, w.index) {
+			w.index += 1
+			return
+		}
+		pdf.prose_begin(&g_prose, w.p, g_size, w.fonts, string(w.title[:w.title_count]), w.pages)
+		w.kind = .Write
+	case .Write:
+		if pdf.prose_step(&g_prose, source, LETTERS) {
+			write_end()
+		}
 	}
-	pdf.prose_write(&g_prose, p, source, g_size, fonts, title, pages)
-	why := pdf.paper_end(p)
+}
+
+@(private)
+write_end :: proc "contextless" () {
+	w := &g_work
+	why := pdf.paper_end(w.p)
 	if why != .None && g_save.error == .None {
-		ipc.save_forget(&g_save)
 		trouble_say("Not saved: ", pdf.paper_error_text(why))
 		return
 	}
-	if error := ipc.save_keep(&g_save); error != .None {
+	error := ipc.save_keep(&g_save)
+	w.kind = .Count_Again // there is no new file any more
+	if error != .None {
 		trouble_say("Not saved: ", ipc.fs_error_text(error))
 		return
 	}
-	path := string(file.root[:file.root_count])
+	path := string(w.target.root[:w.target.root_count])
 	name := path
 	for i := len(path) - 1; i >= 0; i -= 1 {
 		if path[i] == '/' {
@@ -257,7 +338,27 @@ chosen_save :: proc "contextless" (source: pdf.Prose_Source, title: string, prep
 		}
 	}
 	ui.phrase_add(&g_note, "Saved ", name, ", ")
-	pages_say(&g_note, pages)
+	pages_say(&g_note, w.pages)
+	work_drop()
+	g_panel = .None
+}
+
+// Gives back all that the work has. A file that is not whole goes, and the one before stays.
+@(private)
+work_drop :: proc "contextless" () {
+	w := &g_work
+	if w.kind == .Prepare || w.kind == .Write {
+		ipc.save_forget(&g_save)
+	}
+	w.kind = .None
+	if w.target.channel != nil {
+		ipc.files_leave(&w.target.files)
+		w.target = {}
+	}
+	if w.p != nil {
+		ipc.memory_free(([^]u8)(w.p), size_of(pdf.Paper))
+		w.p = nil
+	}
 }
 
 @(private)
@@ -271,11 +372,13 @@ note_clear :: proc "contextless" () {
 	g_note, g_is_trouble = {}, false
 }
 
+// Ends the work and says why in the panel, which has room for all of it in any window.
 @(private)
 trouble_say :: proc "contextless" (parts: ..string) {
-	note_clear()
-	ui.phrase_add(&g_note, ..parts)
-	g_is_trouble = true
+	work_drop()
+	g_trouble = {}
+	ui.phrase_add(&g_trouble, ..parts)
+	g_panel = .Trouble
 }
 
 @(private)
@@ -292,7 +395,7 @@ fonts_add :: proc "contextless" (p: ^pdf.Paper) -> (fonts: pdf.Prose_Fonts) {
 	return
 }
 
-// Memory only for as long as pages are made. Nil if there is none, which g_note says.
+// Nil if there is none.
 @(private)
 paper_take :: proc "contextless" () -> ^pdf.Paper {
 	r, error := sys.region_new((size_of(pdf.Paper) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
@@ -301,14 +404,118 @@ paper_take :: proc "contextless" () -> ^pdf.Paper {
 		at, error = sys.region_map(r, {.Read, .Write})
 		sys.handle_close(r) // the mapping keeps it
 	}
-	if error != .None {
-		trouble_say("There is not enough memory for it")
-		return nil
-	}
-	return (^pdf.Paper)(at)
+	return (^pdf.Paper)(at) if error == .None else nil
 }
 
+// -- The panel --
+
+// While it is there, no click gets to what is drawn from here on.
+panel_begin :: proc "contextless" (c: ^ui.Context) {
+	if is_open() {
+		ui.dialog_begin(c)
+	}
+}
+
+// The panel, at the top right of a part of the window. True if a click has changed it.
+panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
+	if !is_open() {
+		return false
+	}
+	c.input = c.kept
+	line := ui.line_height(c)
+	w := min(ui.columns(c, 32) + 2 * theme.PADDING, r.w)
+	lines := len(g_papers)
+	trouble := ui.phrase_text(&g_trouble)
+	columns := max((w - 2 * theme.PADDING) / c.text.width, 1)
+	#partial switch g_panel {
+	case .Writing: lines = 3
+	case .Trouble:
+		lines = 0
+		for rest := trouble; rest != ""; lines += 1 {
+			_, rest = words_cut(rest, columns)
+		}
+	}
+	h := min(lines * line + 2 * theme.PADDING, r.h)
+	place := draw.Rect{r.x + r.w - w, r.y, w, h}
+	draw.shadow(c.surface, place, theme.RADIUS, 2 * theme.GAP_OUT, 100, theme.GAP_IN)
+	area := ui.panel(c, place, theme.SURFACE, theme.WARN if g_panel == .Trouble else theme.ACCENT)
+	switch g_panel {
+	case .None:
+	case .Trouble:
+		for rest := trouble; rest != ""; {
+			part: string
+			part, rest = words_cut(rest, columns)
+			ui.label(c, ui.line_take(c, &area), part, theme.WARN)
+		}
+		if c.pressed {
+			g_panel = .None
+			return true
+		}
+	case .Writing:
+		text: ui.Phrase
+		done := 0
+		if g_work.kind == .Write {
+			done = g_prose.page
+			ui.phrase_add(&text, "Writing page ")
+			ui.phrase_number(&text, u64(done))
+			ui.phrase_add(&text, " of ")
+			ui.phrase_number(&text, u64(g_work.pages))
+		} else {
+			ui.phrase_add(&text, "Counting page ")
+			ui.phrase_number(&text, u64(g_prose.page))
+		}
+		ui.label(c, ui.line_take(c, &area), ui.phrase_text(&text))
+		bar := ui.line_take(c, &area)
+		ui.meter(c, {bar.x, bar.y + (bar.h - theme.GAP_IN) / 2, bar.w, theme.GAP_IN}, u64(done), u64(max(g_work.pages, 1)), theme.ACCENT)
+		if ui.button(c, area, "Give up (Esc)") {
+			stop()
+			return true
+		}
+	case .List:
+		if c.pressed && !draw.contains(place, c.pointer) {
+			stop()
+			return true
+		}
+		rows, click := ui.list(c, area, &g_list)
+		for row, i in ui.list_row(&rows) {
+			text: ui.Phrase
+			switch {
+			case g_pages[i] < 0:                    ui.phrase_add(&text, "…")
+			case g_pages[i] > pdf.PAPER_PAGES_MOST: ui.phrase_add(&text, "too many pages")
+			case:                                   pages_say(&text, g_pages[i])
+			}
+			ui.label(c, row, ui.phrase_text(&text), theme.MUTED_HI, .Right)
+			ui.label(c, row, g_papers[i].name)
+		}
+		if click != .None {
+			note_clear()
+			paper_pick()
+			return true
+		}
+	}
+	return false
+}
+
+// As many whole words of a text as fit into a line, and what is left. A longer word is broken.
 @(private)
-paper_drop :: proc "contextless" (p: ^pdf.Paper) {
-	ipc.memory_free(([^]u8)(p), size_of(pdf.Paper))
+words_cut :: proc "contextless" (text: string, columns: int) -> (part, rest: string) {
+	most, count := len(text), 0
+	for i in 0 ..< len(text) {
+		if text[i] & 0xC0 != 0x80 {
+			if count == columns {
+				most = i
+				break
+			}
+			count += 1
+		}
+	}
+	if most == len(text) {
+		return text, ""
+	}
+	for i := most; i > 0; i -= 1 {
+		if text[i] == ' ' {
+			return text[:i], text[i + 1:]
+		}
+	}
+	return text[:most], text[most:]
 }

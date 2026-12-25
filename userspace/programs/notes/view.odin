@@ -167,8 +167,8 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_both: bool)
 		ui.label(c, r, string(g_message[:g_message_count]), theme.OK if g_message_is_good else theme.ERR)
 		return
 	}
-	if paper.is_asking() {
-		ui.label(c, r, "Save as a PDF for which paper?  Enter where  Esc back", theme.MUTED_HI)
+	if paper.is_open() {
+		ui.label(c, r, paper.hint(), theme.MUTED_HI)
 		return
 	}
 	switch g_mode {

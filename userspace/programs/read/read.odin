@@ -123,7 +123,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		g_letters_wait, g_letters_stopped = true, false
 		defer g_letters_wait = false
 		now := ipc.now_us()
-		due |= reload_look(now) | glide_step(now) | search_step()
+		if !paper.is_open() { // it needs the text as it is
+			due |= reload_look(now)
+		}
+		due |= glide_step(now) | search_step()
 		if g_note != "" && now >= g_note_until {
 			g_note, due = "", true
 		}
@@ -141,8 +144,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			due = true
 			continue
 		}
-		if paper_step() {
-			due = true
+		if paper.is_working() {
+			due, woken = paper_step(), false
 			continue
 		}
 		due, woken = state_look(now), false // behind the drawing, which settles where a document begins
@@ -180,7 +183,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if at := state_due(); at != 0 && g_glide_us == 0 {
 			until = min(until, at)
 		}
-		if g_reload_us != 0 {
+		if g_reload_us != 0 && !paper.is_open() {
 			until = min(until, g_reload_us)
 		}
 		if g_note != "" {
@@ -210,6 +213,7 @@ words_given :: proc "contextless" () -> string {
 // Ends the program.
 @(private = "file")
 leave :: proc "contextless" () -> ! {
+	paper.stop()
 	state_end()
 	ipc.exit()
 }
@@ -469,6 +473,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	case .Blur: g_control, g_shift, g_selecting = false, false, false
 	case .Drop:
 		if app.g_dropped_count > 0 {
+			paper.stop()
 			state_end()
 			document_drop(document())
 			places_forget()
@@ -476,6 +481,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 			app.dropped_take(keep_last = g_has_state)
 			g_name, g_picks, g_reload_us = "", false, 0
 			begin()
+			paper_say() // if one was being written
 		}
 		return true
 	case .Chosen:
@@ -497,7 +503,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	is_shown := document().form != .None && !is_picking()
 	#partial switch event.kind {
 	case .Button:
-		if is_shown && !g_overview && !paper.is_asking() {
+		if is_shown && !g_overview && !paper.is_open() {
 			mouse_take(event.code, event.down, at)
 		}
 		view_draw() // or a second click could take the place of the first
@@ -596,7 +602,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		picker_key(key)
 		return
 	}
-	if paper.is_asking() {
+	if paper.is_open() {
 		paper.key(key)
 		paper_say()
 		return
