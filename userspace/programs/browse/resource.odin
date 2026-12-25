@@ -179,12 +179,14 @@ blocks_drop :: proc "contextless" (r: ^Resource) {
 	r.first, r.last, r.count = 0, 0, 0
 }
 
-// The newest one from that address, if there is one that will do.
+// The newest one from that address, if there is one that will do. What a part of the page on show could not be asked for
+// is not there for it either, only because a page from home had it.
 resource_find :: proc "contextless" (address: string) -> (k: Key, ok: bool) {
 	plain := without_fragment(address)
+	at_home := is_near()
 	for i in 1 ..< RESOURCES_MOST {
 		r := &g_resources[i]
-		if r.state != .Free && !r.stale && !r.post && r.serial > k.serial && (address_text(&r.asked) == plain || address_text(&r.url) == plain) {
+		if r.state != .Free && !r.stale && !r.post && (at_home || !r.near) && r.serial > k.serial && (address_text(&r.asked) == plain || address_text(&r.url) == plain) {
 			k, ok = {i, r.serial}, true
 		}
 	}

@@ -291,7 +291,6 @@ ask :: proc "contextless" (c: ^Connection) {
 
 // Whether the page on show came from home. One from the internet must not reach what is there through its parts, and
 // nobody knows who wrote one from the disk. Security 3.34
-@(private = "file")
 is_near :: proc "contextless" () -> bool {
 	e := entry()
 	r := resource_of(e.key) if e != nil else nil
