@@ -508,6 +508,17 @@ page_sifts_what_does_not_count :: proc(t: ^testing.T) {
 		testing.expect_value(t, page_differs(a, b), "")
 		testing.expectf(t, a.c.selector_count - own == c.kept, "%s: %d", c.sheet, a.c.selector_count - own)
 	}
+	// The name of an at-rule can be escaped, in a block as well
+	for c in ([]struct{sheet: string, kept: int}{
+		{"@media all{@me\\64 ia all{.a{color:red}}.b{color:green}}", 2}, {"@media all{@me\\64 ia print{.a{color:red}}.b{color:green}.k{color:red}}i{color:red}", 2},
+		{"@media all{@supports(color:red){@me\\64 ia all{p{color:red}}i{color:red}}b{color:red}}.a{color:red}", 4},
+		{"@media all{.k{@l\\61yer x{p{color:red}}}}@layer y{i{color:red}}@layer x{i{color:blue}}", 4},
+	}) {
+		page_read(a, PAGE, c.sheet)
+		page_read(b, PAGE, c.sheet)
+		testing.expect_value(t, page_differs(a, b), "")
+		testing.expectf(t, a.c.selector_count - own == c.kept, "%s: %d", c.sheet, a.c.selector_count - own)
+	}
 	TWICE :: "@layer x{p{color:red}}@layer y{p{color:blue}}i{color:red}@media screen{b{width:1px!important}}@keyframes k{to{top:0}}"
 	for p, i in ([2]^page.Page{a, b}) {
 		page.load(p, transmute([]u8)string(PAGE))
@@ -533,6 +544,64 @@ page_sifts_what_does_not_count :: proc(t: ^testing.T) {
 		page_read(b, text, string(sheet))
 		if what := page_differs(a, b); what != "" {
 			testing.expectf(t, false, "%s\n%s\n%s", what, text, string(sheet))
+			return
+		}
+		free_all(context.temp_allocator)
+	}
+}
+
+// A rule, or an at-rule with more of them in it. Some letters in the names of at-rules are escaped.
+sheet_nest :: proc(dice: ^Dice, b: ^strings.Builder, depth: int) {
+	if depth == 0 || roll(dice, 3) == 0 {
+		tags := [?]string{".a", ".b", "p", "i", ".k", "#k", "div .c", "b", ".k p", ":is(.k, .d)"}
+		colors := [?]string{"red", "green", "blue", "lime", "navy"}
+		fmt.sbprintf(b, "%s {{ color: %s; ", tags[roll(dice, len(tags))], colors[roll(dice, len(colors))])
+		if depth > 0 && roll(dice, 5) == 0 {
+			sheet_nest(dice, b, depth - 1)
+		}
+		strings.write_string(b, "} ")
+		return
+	}
+	heads := [?]string{"@media all", "@media screen", "@media print", "@supports (color: red)", "@supports (no: way)", "@layer x", "@layer y", "@layer z", "@container (width > 9em)", "@unknown", "@keyframes a", "@layer z, x;", "@media all;"}
+	head := heads[roll(dice, len(heads))]
+	in_name := true
+	strings.write_byte(b, head[0])
+	for ch in head[1:] {
+		in_name = in_name && ch >= 'a' && ch <= 'z'
+		if in_name && roll(dice, 12) == 0 {
+			fmt.sbprintf(b, "\\%x ", ch)
+		} else {
+			strings.write_rune(b, ch)
+		}
+	}
+	if head[len(head) - 1] == ';' {
+		return
+	}
+	strings.write_string(b, " { ")
+	for _ in 0 ..= roll(dice, 3) {
+		sheet_nest(dice, b, depth - 1)
+	}
+	strings.write_string(b, "} ")
+}
+
+// A name with an escape can only be read as tokens, and nothing behind it may be lost for that, however deep it is.
+@(test)
+page_sifts_escaped_names :: proc(t: ^testing.T) {
+	a, b := page_new(true), page_new()
+	defer free(a)
+	defer free(b)
+	dice: Dice
+	for _ in 0 ..< 1500 {
+		text := tree_make(&dice, 1 + roll(&dice, 12))
+		w := strings.builder_make(context.temp_allocator)
+		for _ in 0 ..= roll(&dice, 6) {
+			sheet_nest(&dice, &w, 4)
+		}
+		sheet := strings.to_string(w)
+		page_read(a, text, sheet)
+		page_read(b, text, sheet)
+		if what := page_differs(a, b); what != "" {
+			testing.expectf(t, false, "%s\n%s\n%s", what, text, sheet)
 			return
 		}
 		free_all(context.temp_allocator)

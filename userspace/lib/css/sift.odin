@@ -313,7 +313,12 @@ skim_to :: proc "contextless" (s: ^Skim, end: Skim_End) -> (found: bool) {
 				return true
 			}
 		case '&': s.nests |= depth > 0 && open[depth - 1] == '('
-		case '@': s.nests |= len(text) - at > 5 && html.same(text[at + 1:][:5], "layer")
+		case '@':
+			end := at + 1
+			for end < len(text) && is_name(text[end]) {
+				end += 1
+			}
+			s.nests |= html.same(text[at + 1:end], "layer") || end < len(text) && text[end] == '\\' // that can be any name
 		case '\\':
 			at += 1
 			if at < len(text) && text[at] != '\n' {
@@ -327,6 +332,7 @@ skim_to :: proc "contextless" (s: ^Skim, end: Skim_End) -> (found: bool) {
 	s.is_odd |= depth > 0 || end == .Block
 	return
 }
+
 // As string_take, but without its end
 @(private)
 skim_string :: proc "contextless" (s: ^Skim, quote: u8) {
@@ -360,8 +366,8 @@ skim_url :: proc "contextless" (s: ^Skim) {
 
 // -- What of it is kept --
 
-// Rules that are in a text that is somewhere else. Returns how much of it was read: it stops where that is odd, which is
-// never inside of a block.
+// Rules that are in a text that is somewhere else. Returns how much of it was read: it stops where only the tokens
+// can tell, and whoever asked has to read the rest with them.
 @(private)
 rules_sift :: proc "contextless" (c: ^Sheets, text: string, number: u32, depth: int) -> (done: int) {
 	s := Skim{text = text}
@@ -460,7 +466,13 @@ at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_blo
 		c.used = from
 	}
 	if enters {
-		rules_sift(c, text[head + 1:len(text) - 1], number, depth + 1)
+		inside := text[head + 1:len(text) - 1]
+		if done := rules_sift(c, inside, number, depth + 1); done < len(inside) { // the rest as tokens, as sheet_read does
+			at := c.used
+			keep(c, inside[done:])
+			r := Reader{c, at, c.used}
+			rules_read(&r, number, depth + 1)
+		}
 	}
 	c.layer, c.query = kept, kept_query
 	return true

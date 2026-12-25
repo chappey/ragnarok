@@ -568,6 +568,7 @@ supports_inside :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (ok:
 	c.decl_count, c.used = decl_count, used
 	return
 }
+
 // The same for a sheet that is being read, which leaves out what does not fit. So it takes note of the answer, for `resize`.
 @(private)
 media_asked :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
