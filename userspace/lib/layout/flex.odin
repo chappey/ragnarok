@@ -735,5 +735,9 @@ fitted :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32, wanted: f32) -> f
 		return size
 	}
 	size = width_limit(l, item, size, f.room) if f.is_row else height_limit(l, item, size, f.inside)
-	return max(size, k.floor) if k.kind == .Table else size
+	// A least height such as min-content is that of what is in the item, and more than the greatest one.
+	// https://www.w3.org/TR/css-sizing-3/#valdef-width-min-content
+	least := style(l, item).length[.Min_Height].kind
+	is_least := k.kind == .Table || !f.is_row && least != .Auto && least != .Length
+	return max(size, k.floor) if is_least else size
 }
