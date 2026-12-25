@@ -1058,7 +1058,12 @@ error_forget :: proc "contextless" (vm: ^VM) {
 
 // -- AbortController -- https://dom.spec.whatwg.org/#interface-abortcontroller
 
-// The record of a signal: whether it is aborted, and why
+// The record of a signal: whether it is aborted, why, and a list of the pipes that end with it, or UNDEFINED
+@(private)
+signal_new :: proc "contextless" (d: ^Dom, is_done := js.FALSE, reason := js.UNDEFINED) -> (h: ^js.Host, ok: bool) {
+	return record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, is_done, reason, js.UNDEFINED)
+}
+
 @(private)
 signal_is_done :: proc "contextless" (h: ^js.Host) -> bool {
 	return slot(h, 0)^ == js.TRUE
@@ -1068,7 +1073,7 @@ signal_is_done :: proc "contextless" (h: ^js.Host) -> bool {
 controller_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
 	proto := proto_for_new(vm) or_return
-	signal := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	signal := signal_new(d) or_return
 	h := record_on(d, proto, .Controller, &RECORD_CLASS, js.object_value(signal)) or_return
 	return js.object_value(h), true
 }
@@ -1112,10 +1117,47 @@ signal_finish :: proc "contextless" (d: ^Dom, signal: ^js.Host, reason: Value) -
 		js.burn(vm, i & 1) or_return
 	}
 	asks_abort(d, signal, reason) or_return
+	pipes := js.keep(vm, slot(signal, 2)^)
+	slot(signal, 2)^ = js.UNDEFINED
+	if pipes != js.UNDEFINED {
+		list := (^js.Array)(js.as_object(pipes))
+		for i := 0; i < int(list.count); i += 1 {
+			pipe, _ := js.as_host(list.items[i])
+			pipe_end(d, pipe, .Both, reason, true) or_return
+		}
+	}
 	type := text_value(vm, "abort") or_return
 	e := event_make(d, .Event, type, {.Ready, .Trusted}) or_return
 	_ = dispatch(d, signal, e) or_return
 	return true
+}
+
+// Has a pipe end with a signal, before its listeners are called. https://dom.spec.whatwg.org/#abortsignal-add
+@(private)
+signal_follow :: proc "contextless" (vm: ^VM, signal: ^js.Host, pipe: Value) -> bool {
+	if slot(signal, 2)^ == js.UNDEFINED {
+		list := js.array_new(vm)
+		(list != nil) or_return
+		slot(signal, 2)^ = js.object_value(list)
+	}
+	return js.array_push(vm, (^js.Array)(js.as_object(slot(signal, 2)^)), pipe)
+}
+
+// https://dom.spec.whatwg.org/#abortsignal-remove
+@(private)
+signal_leave :: proc "contextless" (signal: ^js.Host, pipe: Value) {
+	if slot(signal, 2)^ == js.UNDEFINED {
+		return
+	}
+	list := (^js.Array)(js.as_object(slot(signal, 2)^))
+	for i in 0 ..< int(list.count) {
+		if list.items[i] == pipe {
+			copy(list.items[i:list.count], list.items[i + 1:list.count])
+			list.count -= 1
+			list.length = list.count
+			return
+		}
+	}
 }
 
 // https://dom.spec.whatwg.org/#dom-abortsignal-timeout
@@ -1133,7 +1175,7 @@ signal_timeout :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	if !(wait >= 0) {
 		return js.UNDEFINED, js.throw_type(vm, "That is no time")
 	}
-	h := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	h := signal_new(d) or_return
 	js.keep(vm, js.object_value(h))
 	id := later(d, run, js.object_value(h)) or_return
 	for &t in d.timers {
@@ -1157,7 +1199,7 @@ signal_any :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a list")
 	}
 	list := (^js.Array)(js.as_object(args[0]))
-	own := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	own := signal_new(d) or_return
 	result = js.keep(vm, js.object_value(own))
 	for i := 0; i < int(list.count); i += 1 {
 		one, is_host := js.as_host(list.items[i])
@@ -1196,6 +1238,6 @@ signal_throw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 signal_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
 	reason := arg_reason(d, args) or_return
-	h := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.TRUE, reason) or_return
+	h := signal_new(d, js.TRUE, reason) or_return
 	return js.object_value(h), true
 }

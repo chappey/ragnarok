@@ -213,7 +213,6 @@ string_slice :: proc "contextless" (vm: ^VM, s: ^String, from, to: int) -> ^Stri
 	return part
 }
 
-@(private)
 string_unit :: proc "contextless" (vm: ^VM, unit: u16) -> ^String {
 	if unit < 0x80 {
 		return vm.characters[unit]

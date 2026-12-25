@@ -1759,19 +1759,19 @@ streams/
 0/1 idlharness.any.js
 
 streams/piping/
-0/33 abort.any.js
-0/16 close-propagation-backward.any.js
-0/30 close-propagation-forward.any.js
-0/36 error-propagation-backward.any.js
-0/32 error-propagation-forward.any.js
-0/5 flow-control.any.js
-0/1 general-addition.any.js
-0/14 general.any.js
-0/9 multiple-propagation.any.js
-7/18 pipe-through.any.js
-0/2 then-interception.any.js
-0/8 throwing-options.any.js
-0/1 transform-streams.any.js
+32/33 abort.any.js
+16/16 close-propagation-backward.any.js
+30/30 close-propagation-forward.any.js
+36/36 error-propagation-backward.any.js
+32/32 error-propagation-forward.any.js
+5/5 flow-control.any.js
+1/1 general-addition.any.js
+14/14 general.any.js
+9/9 multiple-propagation.any.js
+43/43 pipe-through.any.js
+2/2 then-interception.any.js
+8/8 throwing-options.any.js
+1/1 transform-streams.any.js
 
 streams/
 0/24 queuing-strategies-size-function-navigation.window.js
@@ -1817,11 +1817,11 @@ streams/readable-streams/
 0/2 owning-type-message-port.tentative.any.js
 0/5 owning-type-video-frame.tentative.any.js
 0/5 owning-type.tentative.any.js
-4/5 patched-global.any.js
+5/5 patched-global.any.js
 1/1 read-task-handling.window.js
-9/10 reentrant-strategies.any.js
+10/10 reentrant-strategies.any.js
 26/26 tee.any.js
-90/91 templated.any.js
+91/91 templated.any.js
 
 streams/transferable/
 0/0 deserialize-error.window.js
@@ -1836,44 +1836,44 @@ streams/transferable/resources/
 streams/transferable/
 0/2 shared-worker.html
 0/10 transfer-with-messageport.window.js
-0/0 transform-stream-members.any.js
+0/4 transform-stream-members.any.js
 0/5 transform-stream.html
 0/4 window.html
 0/3 worker.html
 0/8 writable-stream.html
 
 streams/transform-streams/
-0/14 backpressure.any.js
-0/11 cancel.any.js
-0/21 errors.any.js
-0/6 flush.any.js
-0/26 general.any.js
+14/14 backpressure.any.js
+11/11 cancel.any.js
+21/21 errors.any.js
+6/6 flush.any.js
+26/26 general.any.js
 0/1 invalid-realm.tentative.window.js
-0/20 lipfuzz.any.js
-0/2 patched-global.any.js
-0/6 properties.any.js
-0/11 reentrant-strategies.any.js
-0/10 strategies.any.js
-0/6 terminate.any.js
+20/20 lipfuzz.any.js
+2/2 patched-global.any.js
+6/6 properties.any.js
+11/11 reentrant-strategies.any.js
+10/10 strategies.any.js
+6/6 terminate.any.js
 
 streams/writable-streams/
-0/65 aborting.any.js
-0/7 bad-strategies.any.js
-0/14 bad-underlying-sinks.any.js
-0/1 byte-length-queuing-strategy.any.js
-0/26 close.any.js
-0/13 constructor.any.js
-0/3 count-queuing-strategy.any.js
+65/65 aborting.any.js
+7/7 bad-strategies.any.js
+14/14 bad-underlying-sinks.any.js
+1/1 byte-length-queuing-strategy.any.js
+26/26 close.any.js
+13/13 constructor.any.js
+3/3 count-queuing-strategy.any.js
 
 streams/writable-streams/crashtests/
-0/6 garbage-collection.any.js
+6/6 garbage-collection.any.js
 
 streams/writable-streams/
-0/5 error.any.js
-0/4 floating-point-total-queue-size.any.js
-0/1 garbage-collection.any.js
-0/16 general.any.js
-0/8 properties.any.js
-0/7 reentrant-strategy.any.js
-0/8 start.any.js
-0/13 write.any.js
+5/5 error.any.js
+4/4 floating-point-total-queue-size.any.js
+1/1 garbage-collection.any.js
+16/16 general.any.js
+8/8 properties.any.js
+7/7 reentrant-strategy.any.js
+8/8 start.any.js
+13/13 write.any.js

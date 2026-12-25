@@ -97,6 +97,14 @@ What :: enum u32 {
 	Reader, // of such a stream
 	Readable_Iterator, // for `for await`
 	Tee, // two streams out of one
+	Writable, // a stream
+	Writable_Controller,
+	Writer, // to such a stream
+	Pipe, // from one stream to another
+	Transform, // two streams
+	Transform_Controller,
+	Text_Decoder, // such a pair for text
+	Text_Encoder,
 }
 
 Listener :: struct {

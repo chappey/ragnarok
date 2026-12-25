@@ -1350,6 +1350,26 @@ dom_reads_streams :: proc(t: ^testing.T) {
 }
 
 @(test)
+dom_writes_streams :: proc(t: ^testing.T) {
+	all(t, {
+		{`var c, s = new WritableStream({start(x) { c = x }, write(x) { console.log('write', x) }, close() { console.log('close') }, abort(r) { console.log('abort', r) }}), w = s.getWriter(); console.log(s.locked, w.desiredSize, String(w), String(c), c.signal.aborted); w.write(1).then(() => console.log('written')); console.log(w.desiredSize); w.close().then(() => console.log('closed')); w.write(2).catch(e => console.log(e.name))`,
+			"true 1 [object WritableStreamDefaultWriter] [object WritableStreamDefaultController] false;0;write 1;TypeError;close;written;closed;"},
+		{`s = new WritableStream({start(x) { c = x; x.signal.onabort = () => console.log('signal', x.signal.reason) }, write() { return new Promise(() => {}) }, abort(r) { console.log('abort', r) }}); s.abort('why').then(() => console.log('done')); w = s.getWriter(); w.closed.catch(e => console.log('closed', e)); w.write(1).catch(e => console.log('write', e))`,
+			"signal why;abort why;write why;done;closed why;"},
+		{`ReadableStream.from(['a', 'b']).pipeThrough(new TransformStream({transform(x, c) { c.enqueue(x + x) }, flush(c) { c.enqueue('end') }})).pipeTo(new WritableStream({write(x) { console.log(x) }, close() { console.log('close') }})).then(() => console.log('piped'))`,
+			"aa;bb;end;close;piped;"},
+		{`var a = new AbortController; ReadableStream.from([1]).pipeTo(new WritableStream({write() { a.abort('stop') }, abort(r) { console.log('abort', r) }}), {signal: a.signal}).catch(e => console.log('failed', e))`, "abort stop;failed stop;"},
+		{`(async () => { var t = new TextEncoderStream, w = t.writable.getWriter(); w.write('a\uD83D'); w.write(''); w.write('\uDE00'); w.write(5); w.write('\uD800'); w.close(); for await (var x of t.readable) console.log(x instanceof Uint8Array, x.join()) })()`,
+			"true 97;true 240,159,152,128;true 53;true 239,191,189;"},
+		{`(async () => { var t = new TextDecoderStream('UTF8', {fatal: false}), w = t.writable.getWriter(); console.log(t.encoding, t.fatal, t.ignoreBOM, String(t)); w.write(new Uint8Array([239, 187, 191, 65, 195])); w.write(new Uint8Array([169]).buffer); w.write(new Uint8Array([226, 130])); w.close(); for await (var x of t.readable) console.log(JSON.stringify(x)) })()`,
+			"utf-8 false false [object TextDecoderStream];\"A\";\"é\";\"\uFFFD\";"},
+		{`new Response; var t = new TextDecoderStream('utf-8', {fatal: true}), w = t.writable.getWriter(); w.write(new Uint8Array([255])).catch(e => console.log(e.name)); w.closed.catch(() => 0); t.readable.getReader().read().catch(e => console.log(e.name)); try { new TextDecoderStream('x') } catch (e) { console.log(e.name) }`,
+			"RangeError;TypeError;TypeError;"},
+		{`var n = 0; ReadableStream.from(function*() { for (var i = 0; i < 2000; i++) yield i }()).pipeThrough(new TransformStream).pipeTo(new WritableStream({write(x) { n += x }})).then(() => console.log(n))`, "1999000;"},
+	})
+}
+
+@(test)
 dom_fetches :: proc(t: ^testing.T) {
 	all(t, {
 		{`var h = new Headers({'X-B': ' 2 ', 'x-a': 1}); h.append('X-b', 3); console.log([...h].join('|'), h.get('x-B'), h.has('c'), h.get('c'), String(h))`,

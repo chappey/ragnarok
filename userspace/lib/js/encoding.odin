@@ -146,8 +146,15 @@ decoder_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if vm.new_target == UNDEFINED {
 		return UNDEFINED, throw_type(vm, "Constructor TextDecoder requires 'new'")
 	}
-	if arg(args, 0) != UNDEFINED {
-		s := to_string(vm, args[0]) or_return
+	proto := proto_for(vm, vm.new_target, .Text_Decoder) or_return
+	d := text_decoder_new(vm, arg(args, 0), arg(args, 1), proto) or_return
+	return object_value(d), true
+}
+
+// What `new TextDecoder` makes, also for a host that needs one. `proto`: nil for the usual one
+text_decoder_new :: proc "contextless" (vm: ^VM, label, options: Value, proto: ^Object = nil) -> (d: ^Text_Decoder, ok: bool) {
+	if label != UNDEFINED {
+		s := to_string(vm, label) or_return
 		buffer: [32]u8
 		is_known := false
 		if from, to := trimmed(vm, s); to - from <= len(buffer) {
@@ -160,18 +167,17 @@ decoder_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 			}
 		}
 		if !is_known {
-			return UNDEFINED, throw_range(vm, "The encoding '%s' is not supported", string_text(s, buffer[:]))
+			return nil, throw_range(vm, "The encoding '%s' is not supported", string_text(s, buffer[:]))
 		}
 	}
 	flags: [2]bool
-	if arg(args, 1) != NULL {
-		flags = switches_read(vm, arg(args, 1), {"fatal", "ignoreBOM"}) or_return
+	if options != NULL {
+		flags = switches_read(vm, options, {"fatal", "ignoreBOM"}) or_return
 	}
-	proto := proto_for(vm, vm.new_target, .Text_Decoder) or_return
-	d := object_new(vm, Text_Decoder, .Text_Decoder, proto)
+	d = object_new(vm, Text_Decoder, .Text_Decoder, proto if proto != nil else vm.protos[.Text_Decoder])
 	(d != nil) or_return
 	d.is_fatal, d.keeps_mark = flags[0], flags[1]
-	return object_value(d), true
+	return d, true
 }
 
 // Options that are true or false. An empty name is none.
@@ -193,11 +199,6 @@ switches_read :: proc "contextless" (vm: ^VM, options: Value, names: [2]string) 
 	return flags, true
 }
 
-/*
-Bytes that are no character become one U+FFFD for the part of a character that they could have been the beginning of. The
-byte that did not fit is looked at again.
-https://encoding.spec.whatwg.org/#utf-8-decoder
-*/
 @(private="file")
 decoder_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := (^Text_Decoder)(this_text(vm, this, .Text_Decoder) or_return)
@@ -206,11 +207,21 @@ decoder_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		return UNDEFINED, throw_type(vm, "The input is not an ArrayBuffer or a view of one")
 	}
 	flags := switches_read(vm, arg(args, 1), {"stream", ""}) or_return
+	return text_decode(vm, d, input, flags[0])
+}
+
+/*
+The text for a buffer, a view or nothing. `goes_on`: more comes, so the beginning of a character waits for its end.
+Bytes that are no character become one U+FFFD for the part of a character that they could have been the beginning of. The
+byte that did not fit is looked at again.
+https://encoding.spec.whatwg.org/#utf-8-decoder
+*/
+text_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, input: Value, goes_on: bool) -> (result: Value, ok: bool) {
 	if !d.goes_on {
 		d.needed, d.seen, d.has_begun = 0, 0, false
 	}
-	d.goes_on = flags[0]
-	// The last script has run, so the bytes stay as they are.
+	d.goes_on = goes_on
+	// No script runs from here on, so the bytes stay as they are.
 	bytes, _ := vm_bytes(input)
 	burn(vm, len(bytes) >> 7) or_return
 	is_ascii := d.needed == 0

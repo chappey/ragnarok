@@ -27,6 +27,7 @@ Interface :: enum u8 {
 	Audio_Maker, Option_Maker, File_Reader, Path,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
+	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
 }
 
 @(private)
@@ -101,6 +102,9 @@ KINDS := [Interface]Kind {
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
 	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
 	.Readable_Iterator = {"ReadableStream AsyncIterator", .None}, .Count_Strategy = {"CountQueuingStrategy", .None}, .Byte_Strategy = {"ByteLengthQueuingStrategy", .None},
+	.Writable_Stream = {"WritableStream", .None}, .Writable_Writer = {"WritableStreamDefaultWriter", .None}, .Writable_Controller = {"WritableStreamDefaultController", .None},
+	.Transform_Stream = {"TransformStream", .None}, .Transform_Controller = {"TransformStreamDefaultController", .None},
+	.Text_Decoder_Stream = {"TextDecoderStream", .None}, .Text_Encoder_Stream = {"TextEncoderStream", .None},
 }
 
 // What stands for a node
@@ -358,6 +362,13 @@ classes_fill :: proc "contextless" () {
 	of(.Readable_Iterator, READABLE_ITERATOR_METHODS[:], {})
 	of(.Count_Strategy, {}, COUNT_STRATEGY_ROWS[:])
 	of(.Byte_Strategy, {}, BYTE_STRATEGY_ROWS[:])
+	of(.Writable_Stream, WRITABLE_METHODS[:], WRITABLE_ROWS[:])
+	of(.Writable_Writer, WRITER_METHODS[:], WRITER_ROWS[:])
+	of(.Writable_Controller, SINK_METHODS[:], SINK_ROWS[:])
+	of(.Transform_Stream, {}, TRANSFORM_ROWS[:])
+	of(.Transform_Controller, TRANSFORM_METHODS[:], TRANSFORM_CONTROLLER_ROWS[:])
+	of(.Text_Decoder_Stream, {}, TEXT_STREAM_ROWS[:])
+	of(.Text_Encoder_Stream, {}, TEXT_STREAM_ROWS[:3])
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
@@ -449,6 +460,11 @@ classes_fill :: proc "contextless" () {
 	maker(.Readable_Reader, reader_construct, 1)
 	maker(.Count_Strategy, strategy_construct, 1)
 	maker(.Byte_Strategy, strategy_construct, 1)
+	maker(.Writable_Stream, writable_construct)
+	maker(.Writable_Writer, writer_construct, 1)
+	maker(.Transform_Stream, transform_construct)
+	maker(.Text_Decoder_Stream, text_decoder_construct)
+	maker(.Text_Encoder_Stream, text_encoder_construct)
 	classes[.Readable_Stream].statics = READABLE_STATICS[:]
 	classes[.Readable_Stream].iterates_async = "values"
 	classes[.Readable_Iterator].above = .Async_Iterator_Base
@@ -921,7 +937,8 @@ RESPONSE_ROWS := [?]js.Accessor_Row {
 }
 @(private)
 READABLE_METHODS := [?]js.Method {
-	{"cancel", readable_cancel_native, 0}, {"getReader", readable_get_reader, 0}, {"tee", readable_tee_native, 0}, {"values", readable_values, 0},
+	{"cancel", readable_cancel_native, 0}, {"getReader", readable_get_reader, 0}, {"pipeThrough", readable_pipe_through, 1},
+	{"pipeTo", readable_pipe_to, 1}, {"tee", readable_tee_native, 0}, {"values", readable_values, 0},
 }
 @(private)
 READABLE_STATICS := [?]js.Method{{"from", readable_from, 1}}
@@ -941,6 +958,29 @@ READABLE_ITERATOR_METHODS := [?]js.Method{{"next", iterator_next_native, 0}, {"r
 COUNT_STRATEGY_ROWS := [?]js.Accessor_Row{{"highWaterMark", strategy_get, nil, 0}, {"size", strategy_get, nil, 1}}
 @(private)
 BYTE_STRATEGY_ROWS := [?]js.Accessor_Row{{"highWaterMark", strategy_get, nil, 0}, {"size", strategy_get, nil, 2}}
+@(private)
+WRITABLE_METHODS := [?]js.Method{{"abort", writable_abort_native, 0}, {"close", writable_close_native, 0}, {"getWriter", writable_get_writer, 0}}
+@(private)
+WRITABLE_ROWS := [?]js.Accessor_Row{{"locked", writable_locked, nil, 0}}
+@(private)
+WRITER_METHODS := [?]js.Method{{"abort", writer_abort, 0}, {"close", writer_close, 0}, {"releaseLock", writer_release_native, 0}, {"write", writer_write_native, 0}}
+@(private)
+WRITER_ROWS := [?]js.Accessor_Row{{"closed", writer_get, nil, WW_CLOSED}, {"desiredSize", writer_get_desired, nil, 0}, {"ready", writer_get, nil, WW_READY}}
+@(private)
+SINK_METHODS := [?]js.Method{{"error", sink_error_native, 0}}
+@(private)
+SINK_ROWS := [?]js.Accessor_Row{{"signal", sink_get_signal, nil, 0}}
+@(private)
+TRANSFORM_ROWS := [?]js.Accessor_Row{{"readable", transform_get, nil, TS_READABLE}, {"writable", transform_get, nil, TS_WRITABLE}}
+@(private)
+TRANSFORM_METHODS := [?]js.Method{{"enqueue", transform_enqueue_native, 0}, {"error", transform_error_native, 0}, {"terminate", transform_terminate, 0}}
+@(private)
+TRANSFORM_CONTROLLER_ROWS := [?]js.Accessor_Row{{"desiredSize", transform_get_desired, nil, 0}}
+@(private)
+TEXT_STREAM_ROWS := [?]js.Accessor_Row { // a TextEncoderStream has the first three
+	{"readable", transform_get, nil, TS_READABLE}, {"writable", transform_get, nil, TS_WRITABLE}, {"encoding", text_stream_get, nil, 0},
+	{"fatal", text_stream_get, nil, 1}, {"ignoreBOM", text_stream_get, nil, 2},
+}
 @(private)
 XHR_METHODS := [?]js.Method {
 	{"abort", xhr_abort, 0}, {"getAllResponseHeaders", xhr_get_headers, 0}, {"getResponseHeader", xhr_get_header, 1}, {"open", xhr_open, 2},

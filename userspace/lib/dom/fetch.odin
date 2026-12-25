@@ -956,7 +956,7 @@ request_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	case R_CACHE:       return text_value(vm, CACHE_NAMES[int_of(h, what)])
 	case R_SIGNAL:
 		if slot(h, what)^ == js.NULL { // there always is one
-			signal := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+			signal := signal_new(d) or_return
 			slot(h, what)^ = js.object_value(signal)
 		}
 	}

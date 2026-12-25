@@ -1,4 +1,3 @@
-#+vet !unused-procedures
 package dom
 
 import "lib:js"
@@ -51,6 +50,7 @@ Source :: enum i32 {
 	Script, // the object that a script gave, and two functions or UNDEFINED
 	Tee, // the record of it, and which branch this is
 	Iterable, // an iterator and its `next`
+	Transform, // a TransformStream
 }
 
 // Who waits for a chunk. https://streams.spec.whatwg.org/#read-request
@@ -59,6 +59,7 @@ Read :: enum i32 {
 	Promise, // of `read`
 	Iterator, // a promise and the iterator
 	Tee, // the record of it
+	Pipe, // the same
 }
 
 @(private)
@@ -82,6 +83,19 @@ After :: enum i32 {
 	Tee_Failed, // the same
 	Iterable_Next, // a controller and a promise
 	Iterable_Closed, // a promise
+	Writable_Started, // a controller
+	Writable_Aborted, // a stream, and the promise of `abort`
+	Sink_Written, // a controller
+	Sink_Closed, // a stream
+	Pipe_Turn, // the record
+	Pipe_Chunk, // the same
+	Pipe_Act, // the same
+	Pipe_Acted, // the same
+	Transform_Free, // the TransformStream, a chunk and the promise for when it is written
+	Transformed, // the TransformStream and that promise
+	Transform_Aborted, // the TransformStream and the reason
+	Transform_Cancelled, // the same
+	Transform_Flushed, // the TransformStream
 }
 
 // -- Promises --
@@ -233,6 +247,37 @@ after_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 			error = type_error(vm, "The iterator did not return an object") or_return
 		}
 		return js.UNDEFINED, js.promise_reject(vm, promise_in(target), error)
+	case .Writable_Started:
+		flag_set(h, .Started, true)
+		return js.UNDEFINED, sink_advance(d, h) if fine else writable_fail(d, host_at(h, RC_STREAM), v)
+	case .Writable_Aborted:
+		h, _ = js.as_host(list[0])
+		if fine {
+			js.promise_resolve(vm, promise_in(list[1]), js.UNDEFINED) or_return
+		} else {
+			js.promise_reject(vm, promise_in(list[1]), v) or_return
+		}
+		return js.UNDEFINED, writable_reject_close(d, h)
+	case .Sink_Written: return js.UNDEFINED, sink_written(d, h, v, fine)
+	case .Sink_Closed:  return js.UNDEFINED, sink_closed(d, h, v, fine)
+	case .Pipe_Turn:    return js.UNDEFINED, pipe_turn(d, h)
+	case .Pipe_Chunk:   return js.UNDEFINED, pipe_write(d, h, v)
+	case .Pipe_Act:     return js.UNDEFINED, pipe_act(d, h)
+	case .Pipe_Acted:   return js.UNDEFINED, pipe_acted(d, h, v, fine)
+	case .Transform_Free:
+		h, _ = js.as_host(list[0])
+		return js.UNDEFINED, transform_free(d, h, list[1], list[2])
+	case .Transformed:
+		h, _ = js.as_host(list[0])
+		if fine {
+			return js.UNDEFINED, js.promise_resolve(vm, promise_in(list[1]), js.UNDEFINED)
+		}
+		transform_error(d, h, v) or_return
+		return js.UNDEFINED, js.promise_reject(vm, promise_in(list[1]), v)
+	case .Transform_Aborted, .Transform_Cancelled:
+		h, _ = js.as_host(list[0])
+		return js.UNDEFINED, transform_end(d, h, what, v, fine, list[1])
+	case .Transform_Flushed: return js.UNDEFINED, transform_end(d, h, what, v, fine)
 	}
 	return js.UNDEFINED, true
 }
@@ -792,6 +837,12 @@ read_tell :: proc "contextless" (d: ^Dom, read: Read, data: Value, event: Read_E
 		}
 		slot(h, T_READING)^ = js.FALSE
 		return event == .Error || tee_closed(d, h)
+	case .Pipe:
+		h, _ := js.as_host(data)
+		if event == .Chunk {
+			return pipe_take(d, h, v)
+		}
+		pipe_flag_set(h, .Reading, false) // and the rest once `closed` of the reader says so
 	}
 	return true
 }
@@ -889,6 +940,10 @@ source_pull :: proc "contextless" (d: ^Dom, c: ^js.Host) -> (p: Value, ok: bool)
 	case .Tee:
 		h, _ := js.as_host(object)
 		tee_pull(d, h) or_return
+	case .Transform: // https://streams.spec.whatwg.org/#transform-stream-default-source-pull
+		h, _ := js.as_host(object)
+		transform_press(d, h, false) or_return
+		return slot(h, TS_CHANGE)^, true
 	case .Iterable:
 		next := call_async(vm, pull, object) or_return
 		p = pending(vm) or_return
@@ -904,6 +959,9 @@ source_cancel :: proc "contextless" (d: ^Dom, c: ^js.Host, reason: Value) -> (p:
 	case .None:
 	case .Script:   return call_async(&d.vm, slot(c, RC_CANCEL)^, object, reason)
 	case .Iterable: return iterable_close(d, object, reason)
+	case .Transform:
+		h, _ := js.as_host(object)
+		return transform_cancel(d, h, reason)
 	case .Tee:
 		h, _ := js.as_host(object)
 		return tee_cancel(d, h, int_of(c, RC_PULL), reason)
