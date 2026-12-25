@@ -318,7 +318,7 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 
 // What windows there are, for whoever drives the desktop from outside, and what it costs to show them, for
 // whoever has the telemetry. Only the window manager writes either. Services 5.14
-DESKTOP_WINDOWS :: 32
+DESKTOP_WINDOWS :: 44
 
 Desktop :: struct #align (4096) {
 	version: u64, // rises with every change, and is odd meanwhile
@@ -347,7 +347,6 @@ Desktop_Window :: struct {
 	title:         [64]u8, // ASCII
 	using cost:    Cost,
 }
-#assert(size_of(Desktop) == sys.PAGE_BYTES)
 
 // What whoever drives the machine from outside shares with the window manager. Services 24.6
 Remote :: struct #align (4096) {

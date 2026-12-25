@@ -142,7 +142,7 @@ backdrop_follow :: proc "contextless" () {
 		sys.handle_close(region)
 		g_backdrop.system = false
 	}
-	number := program_new(.Program, image, nil, -1)
+	number := program_new(.Program, image, nil, -1, brief = true)
 	if number < 0 {
 		return
 	}

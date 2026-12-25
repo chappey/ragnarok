@@ -6,7 +6,7 @@ This interface is small because the kernel delegates almost everything to usersp
 
 ## 1 Tasks
 
-- **1.1** A task is one isolated Ring 3 address space (`64 TiB` to `128 TiB`), a handle table (255 slots), a hard page limit, and exactly one thread. Work that needs a second core goes into a second task sharing a `Region` ([interfaces.md](interfaces.md) 6.1).
+- **1.1** A task is one isolated Ring 3 address space (`64 TiB` to `128 TiB`), a handle table (255 slots, or 1023 for `init`), a hard page limit, and exactly one thread. Work that needs a second core goes into a second task sharing a `Region` ([interfaces.md](interfaces.md) 6.1).
 - **1.2** `init` is the first task and the only one permitted to call `task_new`. Every capability another task receives is explicitly granted through `init`. There are no ambient namespaces, paths, PIDs, or global permission tables in the kernel.
 - **1.3** Tasks communicate through shared `Region`s and wake each other with `Event`s. The kernel does not copy or interpret IPC messages. Both sides treat shared memory as untrusted: read each field once into a local and validate it before use.
 - **1.4** A task ends when it calls `task_exit`, when it faults, or when stopped via `task_stop`. All of its handles, mappings, and owned pages are reclaimed immediately without relying on userspace cleanup.

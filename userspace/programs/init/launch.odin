@@ -272,7 +272,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 	if image == 0 {
 		return 0, g_start_error
 	}
-	number := program_new(app.kind, image, args, parent)
+	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen)
 	if number < 0 {
 		return 0, g_start_error
 	}
@@ -524,7 +524,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	if .Wallpaper in flags && (count != 1 || !delegations[0].single) {
 		return -1, .Refused
 	}
-	number = program_new(kind, image, args[:used], parent)
+	number = program_new(kind, image, args[:used], parent, brief = flags & {.Pipes, .Screen, .Wallpaper} != {})
 	if number < 0 {
 		return -1, g_start_error
 	}

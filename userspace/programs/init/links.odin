@@ -9,12 +9,13 @@ import "lib:sys"
 // is what a program may do: whoever asks for something is asked for its rows, never for its name.
 // Services 2.2, Security 3
 
-LINKS_MOST :: 128 // our choice
-// Our choice: of one service. Each can have two messages in the queue of the window manager, that its window is gone
-// and why. When that starts again it finds one for each, and up to 6 more: it gets the screen, its pixels, the keyboard,
-// sound, the network and its settings.
-CLIENTS_MOST :: 28
-#assert(CLIENTS_MOST < ipc.CLIENTS_MOST && 2 * CLIENTS_MOST + 8 <= ipc.MESSAGES_MOST)
+LINKS_MOST :: 512 // our choice
+// Our choices: of one service, and of the window manager. Each of the latter can have two messages in the queue, that its
+// window is gone and why. When a service starts again it finds one for each, and up to 6 more: the window manager gets
+// the screen, its pixels, the keyboard, sound, the network and its settings.
+CLIENTS_MOST    :: 56
+CLIENTS_MOST_WM :: 48 // of which PROGRAMS_LEFT keeps some
+#assert(CLIENTS_MOST < ipc.CLIENTS_MOST && CLIENTS_MOST + 8 <= ipc.MESSAGES_MOST && 2 * CLIENTS_MOST_WM + 8 <= ipc.MESSAGES_MOST)
 
 // A connection. It outlives a server that ends, and not a client.
 Link :: struct {
@@ -95,11 +96,12 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 	for &link in g_links {
 		clients += 1 if link.id != 0 && link.server == server else 0
 	}
-	if clients >= CLIENTS_MOST {
+	each := 2 if server == g_wm else 1
+	if clients >= (CLIENTS_MOST_WM if server == g_wm else CLIENTS_MOST) {
 		return nil
 	}
 	// Each connection keeps room for what is said when it ends, so no client can fill the queue.
-	if to := g_programs[server].start; to != nil && int(to.messages.pushed - intrinsics.atomic_load(&to.messages.popped)) + 2 * (clients + 1) > ipc.MESSAGES_MOST {
+	if to := g_programs[server].start; to != nil && int(to.messages.pushed - intrinsics.atomic_load(&to.messages.popped)) + each * (clients + 1) > ipc.MESSAGES_MOST {
 		return nil
 	}
 	for &link in g_links {

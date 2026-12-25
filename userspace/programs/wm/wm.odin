@@ -14,7 +14,7 @@ import "lib:settings"
 import "lib:sys"
 import "lib:theme"
 
-WINDOWS :: 32 // our choice
+WINDOWS :: 44 // our choice, and more than init lets programs run beside its services
 
 Window :: struct {
 	shared:       ^ipc.Window, // nil: a free row

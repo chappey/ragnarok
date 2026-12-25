@@ -13,7 +13,7 @@ import "kernel:thread"
 import "lib:ipc"
 
 TASKS_MOST :: 64 // our choice
-MAPPINGS_MOST :: 64 // our choice, for each task
+MAPPINGS_MOST :: 128 // our choice, for each task
 #assert(thread.PROGRAM_THREADS_MOST == TASKS_MOST)
 
 // Where a task finds its memory. What lies between is not mapped, so running over an end faults.
@@ -45,7 +45,7 @@ Task :: struct {
 	pages:      u64, // that count against its limit, without page tables
 	pages_most: u64,
 	thread_id:  thread.Id, // 0 before it starts and once it ends
-	handles:    [HANDLES_MOST]Handle,
+	handles:    []Handle, // the same for whoever has this row next
 
 	stopping:   bool, // atomic
 	ended:      thread.Event, // raised for good once it is gone
@@ -61,8 +61,13 @@ g_tasks: []Task
 
 init :: proc "contextless" () {
 	g_tasks = memory.boot_push(Task, TASKS_MOST)
-	g_events = memory.boot_push(thread.Event, TASKS_MOST * HANDLES_MOST)
-	memory.regions_init(TASKS_MOST * (HANDLES_MOST + MAPPINGS_MOST))
+	handles := memory.boot_push(Handle, HANDLES_MOST_INIT + (TASKS_MOST - 1) * HANDLES_MOST)
+	g_events = memory.boot_push(thread.Event, len(handles))
+	memory.regions_init(len(handles) + TASKS_MOST * MAPPINGS_MOST)
+	for &row, i in g_tasks {
+		count := HANDLES_MOST_INIT if i == 0 else HANDLES_MOST
+		row.handles, handles = handles[:count], handles[count:]
+	}
 	interrupt.g_program_interrupted = stopping_check
 }
 
@@ -108,7 +113,7 @@ create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u6
 		for &row in g_tasks {
 			if !row.used {
 				generation := row.generation + 1
-				row = {name = name, refs = 1, generation = generation, used = true, pages_most = pages_most}
+				row = {name = name, refs = 1, generation = generation, used = true, pages_most = pages_most, handles = row.handles}
 				row.ended.forever = true
 				t = &row
 				break
@@ -402,7 +407,7 @@ teardown :: proc "contextless" (t: ^Task) {
 			mapping_drop(&m)
 		}
 	}
-	for handle in u64(1) ..< HANDLES_MOST {
+	for handle in 1 ..< u64(len(t.handles)) {
 		handle_close(t, handle)
 	}
 	// Under one lock, as the row can be used again right after it.

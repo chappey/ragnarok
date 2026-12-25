@@ -18,7 +18,8 @@ import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
 
-PROGRAMS_MOST :: 40 // our choice
+PROGRAMS_MOST :: 56 // our choice
+PROGRAMS_LEFT :: 6 // our choice: of these, for tools in a line and what is only there for a moment, so that nobody loses them with too many windows
 PAGES_MOST    :: 32 * 1024 // our choice: 128 MiB for any one program
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
 LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is asked for with every tick, and
@@ -279,8 +280,16 @@ name_set :: proc "contextless" (number: int, path: string) {
 
 // A program with nothing but its Start, before it runs. -1 if that is not possible. `args` have
 // a 0 behind each.
-program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int) -> int {
+// `brief`: it can have one of the last rows.
+program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int, brief := false) -> int {
 	g_start_error = .Full
+	free := 0
+	for p in g_programs {
+		free += 1 if p.kind == .None else 0
+	}
+	if !brief && free <= PROGRAMS_LEFT {
+		return -1
+	}
 	number := program_row(kind, parent)
 	if number >= 0 && !program_make(number, image, args) {
 		program_forget(number)

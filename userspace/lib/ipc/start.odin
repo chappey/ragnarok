@@ -14,7 +14,7 @@ VERSION :: "0.9" // of the system, for whoever asks
 
 ARGS_BYTES_MOST   :: 2048
 STATUS_BYTES_MOST :: 160
-MESSAGES_MOST     :: 64
+MESSAGES_MOST     :: 104
 TEXT_BYTES_MOST   :: PATH_BYTES_MOST + 32
 
 Start :: struct #align (4096) {

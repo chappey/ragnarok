@@ -7,7 +7,10 @@ import "lib:sys"
 
 // What handles stand for, and who still holds it. Kernel ABI 2 and 3
 
-HANDLES_MOST :: 256 // our choice, for each task, with handle 0 that is none
+// Our choices, for each task, with handle 0 that is none. The first one is init, which holds one for each connection
+// between two others.
+HANDLES_MOST      :: 256
+HANDLES_MOST_INIT :: 1024
 
 Rights :: sys.Rights
 
@@ -126,7 +129,7 @@ object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Ri
 // The same without a reference, so that it is only good for as long as the caller holds g_lock.
 @(private)
 handle_look :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
-	if handle >= HANDLES_MOST {
+	if handle >= u64(len(t.handles)) {
 		return nil, .Bad_Handle
 	}
 	h := t.handles[handle]
@@ -163,7 +166,7 @@ handle_close :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		if handle >= HANDLES_MOST || t.handles[handle].object == nil {
+		if handle >= u64(len(t.handles)) || t.handles[handle].object == nil {
 			return .Bad_Handle
 		}
 		object = t.handles[handle].object

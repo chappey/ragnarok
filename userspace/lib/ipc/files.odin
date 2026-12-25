@@ -486,7 +486,7 @@ fs_changed :: proc "contextless" (f: ^Files, seen: ^u64) -> bool {
 
 // -- The service --
 
-CLIENTS_MOST :: 32 // our choice
+CLIENTS_MOST :: 64 // our choice
 
 @(private)
 Fs_Client :: struct {
