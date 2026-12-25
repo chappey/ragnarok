@@ -17,7 +17,9 @@ CONNECTIONS_MOST :: ipc.NETS_MOST // of the 16 that the network service has for 
 MOVES_MOST       :: 10 // our choice
 WAIT_US          :: u64(60_000_000) // our choice: for one part of an answer
 POST_BYTES       :: 256 * 1024 // our choice: what a form can send without its files
-AGENT            :: "Mozilla/5.0 (compatible; Ragnarok browse)" // our choice: some sites refuse names that they do not know
+// Our choice. Sites read the words after our name in this order, and send what does not know them to an old page or to none.
+// They know few systems, too, so this names one that they do. The number of Chrome ages: raise it now and then. Services 65.33
+AGENT            :: "Mozilla/5.0 (X11; Linux x86_64) Ragnarok/1.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 
 Connection :: struct {
 	net:      ipc.Net,
@@ -255,7 +257,10 @@ ask :: proc "contextless" (c: ^Connection) {
 	g_field_count = 0
 	field_add("User-Agent: ", AGENT)
 	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "*/*" if r.type == .Script else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
-	field_add("Accept-Language: en")
+	field_add("Accept-Language: en-US,en;q=0.9") // as `navigator.languages` has it
+	if c.from.secure {
+		fetch_told(c, r, page, source, has_source)
+	}
 	// Who asked is told to the same server only. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3
 	if has_source && url.same_origin(source, c.from) {
 		field_add("Referer: ", without_fragment(came_from))
@@ -294,6 +299,22 @@ ask :: proc "contextless" (c: ^Connection) {
 	if !ok {
 		failed(c, "That address is too long")
 	}
+}
+
+// Tells a server who asks and what for, so that it can refuse what no page of its own would ask. https://www.w3.org/TR/fetch-metadata/
+@(private = "file")
+fetch_told :: proc "contextless" (c: ^Connection, r: ^Resource, page, source: url.Url, has_source: bool) {
+	from := page if r.part else source
+	site := "cross-site"
+	switch {
+	case !r.part && !has_source: site = "none" // the user typed it, or has it as a bookmark
+	case c.strayed || !cookie.same_site(from, c.from):
+	case r.strayed || !url.same_origin(from, c.from): site = "same-site"
+	case: site = "same-origin"
+	}
+	field_add("Sec-Fetch-Site: ", site)
+	field_add("Sec-Fetch-Mode: ", "navigate" if !r.part else "cors" if r.mode != .Plain || r.type == .Font else "no-cors")
+	field_add("Sec-Fetch-Dest: ", "document" if !r.part else "style" if r.type == .Css else "script" if r.type == .Script else "font" if r.type == .Font else "image")
 }
 
 // Whether the page on show came from home. One from the internet must not reach what is there through its parts, and

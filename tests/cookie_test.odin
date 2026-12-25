@@ -269,3 +269,23 @@ concat_test :: proc(parts: []string) -> string {
 	}
 	return string(bytes[:])
 }
+
+@(test)
+cookie_without_a_name :: proc(t: ^testing.T) { // 5.6, 5.8.3
+	jar := jar_new()
+	at := address("https://site.example/")
+	testing.expect(t, cookie.take(jar, at, "token; Path=/; Max-Age=60", COOKIE_NOW))
+	testing.expect(t, cookie.take(jar, at, "a=1; Path=/", COOKIE_NOW))
+	testing.expect_value(t, sent(jar, "https://site.example/"), "token; a=1")
+	testing.expect(t, cookie.take(jar, at, "=other; Path=/; Max-Age=60", COOKIE_NOW)) // the same one
+	testing.expect_value(t, sent(jar, "https://site.example/"), "other; a=1")
+	for field in ([]string{"", "=", "; Path=/", "__Secure-a=1", "=__Secure-a=1", "=__host-a=1; Secure; Path=/"}) {
+		testing.expectf(t, !cookie.take(jar, at, field, COOKIE_NOW), "%q was taken", field)
+	}
+	// It is still there when it comes back from the file.
+	text := make([]u8, cookie.FILE_BYTES_MOST, context.temp_allocator)
+	count := cookie.file_write(jar, text, COOKIE_NOW)
+	again, known := jar_new(), new(cookie.Seen, context.temp_allocator)
+	cookie.merge(again, known, string(text[:count]), COOKIE_NOW)
+	testing.expect_value(t, sent(again, "https://site.example/"), "other")
+}

@@ -296,14 +296,21 @@ navigator_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	case 1: return text_value(vm, "en-US")
 	case 2:
 		v := text_value(vm, "en-US") or_return
-		list := js.array_of(vm, v)
+		more := text_value(vm, "en") or_return
+		list := js.array_of(vm, v, more)
 		return js.object_value(list), list != nil
 	case 3: return text_value(vm, "Netscape")
 	case 4: return text_value(vm, "Mozilla")
 	case 5: return text_value(vm, "Gecko")
-	case 6: return text_value(vm, "5.0")
+	case 6: // https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-appversion
+		agent := of(vm).hooks.agent
+		MOZILLA :: "Mozilla/"
+		return text_value(vm, agent[len(MOZILLA):] if len(agent) > len(MOZILLA) && agent[:len(MOZILLA)] == MOZILLA else "5.0")
 	case 7: return js.TRUE, true
 	case 8: return js.FALSE, true
+	case 11: return text_value(vm, "Linux x86_64") // what the agent says, too
+	case 13: return text_value(vm, "Google Inc.") // the two that go with an agent that names Chrome
+	case 14: return text_value(vm, "20030107")
 	case 12: return js.bool_value(of(vm).hooks.cookies != nil), true
 	case 9: return js.int_value(1), true
 	case 10: return js.int_value(0), true

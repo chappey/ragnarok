@@ -95,11 +95,16 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 	pair, rest := cut(field, ';')
 	name, value := "", ""
 	at := index(pair, '=')
-	if at < 0 { // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2
+	// One without a name is fine for all browsers. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6
+	if at < 0 {
+		value = fmt.trim(pair)
+	} else {
+		name, value = fmt.trim(pair[:at]), fmt.trim(pair[at + 1:])
+	}
+	if name == "" && (value == "" || fmt.starts_fold(value, "__Secure-") || fmt.starts_fold(value, "__Host-")) { // which would look like a name
 		return false
 	}
-	name, value = fmt.trim(pair[:at]), fmt.trim(pair[at + 1:])
-	if name == "" || len(name) + len(value) > PAIR_MOST || !is_plain(field) {
+	if len(name) + len(value) > PAIR_MOST || !is_plain(field) {
 		return false
 	}
 	domain, path := "", ""
@@ -291,7 +296,7 @@ retrieve :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, 
 		}
 		jar.count += 1
 		c.used = jar.count
-		for part in ([4]string{"; " if count > 0 else "", name_of(c), "=", value_of(c)}) {
+		for part in ([4]string{"; " if count > 0 else "", name_of(c), "=" if c.name_count > 0 else "", value_of(c)}) {
 			count += copy(into[count:], part)
 		}
 	}

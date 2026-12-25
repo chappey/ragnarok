@@ -51,7 +51,7 @@ file_next :: proc "contextless" (r: ^File_Reader) -> (k: Kept, ok: bool) {
 			k.expires = i64(seconds)
 			good &&= is_number && seconds < 1 << 40
 		case "flags": // the last line of each
-			if good && k.host != "" && k.name != "" {
+			if good && k.host != "" && (k.name != "" || k.value != "") {
 				k.traits = traits_read(value)
 				return k, true
 			}

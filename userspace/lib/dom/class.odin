@@ -604,7 +604,7 @@ NAVIGATOR_ROWS := [?]js.Accessor_Row {
 	{"userAgent", navigator_get, nil, 0}, {"language", navigator_get, nil, 1}, {"languages", navigator_get, nil, 2}, {"appName", navigator_get, nil, 3},
 	{"appCodeName", navigator_get, nil, 4}, {"product", navigator_get, nil, 5}, {"appVersion", navigator_get, nil, 6}, {"onLine", navigator_get, nil, 7},
 	{"cookieEnabled", navigator_get, nil, 12}, {"webdriver", navigator_get, nil, 8}, {"hardwareConcurrency", navigator_get, nil, 9},
-	{"maxTouchPoints", navigator_get, nil, 10}, {"platform", navigator_get, nil, 11}, {"vendor", navigator_get, nil, 11},
+	{"maxTouchPoints", navigator_get, nil, 10}, {"platform", navigator_get, nil, 11}, {"vendor", navigator_get, nil, 13}, {"productSub", navigator_get, nil, 14},
 }
 
 @(private)
