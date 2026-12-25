@@ -66,7 +66,7 @@ Box :: struct {
 	fixed:   bool, // and that this is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
 	above, below: f32, // Table: the heights of the captions over and under it
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
-	frag_first, frag_count: u32,
+	frag_first, frag_count: u32, // Lines: its frags. Grid with a position: those in it that are in Layout.waiting
 	frame:   u16, // of what is in it
 	edges:   [css.Side]u8, // the widths of the borders that it shares, a half of which is in `pad`
 }

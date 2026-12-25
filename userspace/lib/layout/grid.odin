@@ -589,6 +589,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	p := plan_open(l, box, room, inside) or_return
 	defer plan_close(l, &p)
 	columns, rows := &p.axis[0], &p.axis[1]
+	waiting := u32(l.waiting_count)
 	fills :: proc "contextless" (word: css.Word) -> bool {
 		return word == .Normal || word == .Stretch
 	}
@@ -671,6 +672,9 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		}
 	}
 	if css.moves(l.c, s) || s.word[.Position] != .Static {
+		if b.frag_count == 0 { // the first time, as nothing waits twice
+			b.frag_first, b.frag_count = waiting, u32(l.waiting_count) - waiting
+		}
 		areas_give(l, &p)
 	}
 	return true
@@ -681,7 +685,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 @(private)
 areas_give :: proc "contextless" (l: ^Layout, p: ^Plan) {
 	b, s := &l.boxes[p.box], style(l, p.box)
-	for box in l.waiting[:l.waiting_count] {
+	for box in l.waiting[b.frag_first:][:b.frag_count] {
 		if css.rare_of(l.c, style(l, box)).lines == {} {
 			continue
 		}
