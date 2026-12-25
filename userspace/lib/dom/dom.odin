@@ -72,6 +72,7 @@ What :: enum u32 {
 	Request,
 	Response,
 	Form, // a FormData
+	Blob, // or a File
 	Xhr, // an XMLHttpRequest
 	Channel, // two ports
 	Port, // one end of a MessageChannel

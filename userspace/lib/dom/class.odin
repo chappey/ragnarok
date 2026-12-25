@@ -17,7 +17,7 @@ Interface :: enum u8 {
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
 	Custom_Elements, Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
-	Headers, Request, Response, Form_Data, Xhr_Target, Xhr, Xhr_Upload,
+	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
 }
@@ -70,6 +70,7 @@ KINDS := [Interface]Kind {
 	.Custom_Elements = {"CustomElementRegistry", .None}, .Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
 	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
+	.Blob = {"Blob", .None}, .File = {"File", .Blob},
 	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
@@ -329,6 +330,8 @@ classes_fill :: proc "contextless" () {
 	of(.Request, REQUEST_METHODS[:], REQUEST_ROWS[:])
 	of(.Response, RESPONSE_METHODS[:], RESPONSE_ROWS[:])
 	of(.Form_Data, FORM_DATA_METHODS[:], {})
+	of(.Blob, BLOB_METHODS[:], BLOB_ROWS[:])
+	of(.File, {}, FILE_ROWS[:])
 	of(.Xhr_Target, {}, {})
 	of(.Xhr, XHR_METHODS[:], XHR_ROWS[:])
 	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
@@ -355,6 +358,8 @@ classes_fill :: proc "contextless" () {
 	maker(.Request, request_construct, 1)
 	maker(.Response, response_construct)
 	maker(.Form_Data, form_construct)
+	maker(.Blob, blob_construct)
+	maker(.File, file_construct, 2)
 	maker(.Xhr, xhr_construct)
 	maker(.Event_Target, target_construct)
 	maker(.Html_Element, html_construct)
@@ -695,8 +700,16 @@ FORM_DATA_METHODS := [?]js.Method {
 	{"getAll", form_get_all, 1}, {"has", form_has, 1}, {"keys", form_keys, 0}, {"set", form_set, 2}, {"values", form_values, 0},
 }
 @(private)
+BLOB_METHODS := [?]js.Method{{"arrayBuffer", blob_buffer, 0}, {"bytes", blob_view, 0}, {"slice", blob_slice, 0}, {"text", blob_text, 0}}
+@(private)
+BLOB_ROWS := [?]js.Accessor_Row{{"size", blob_get, nil, i32(Blob_Get.Size)}, {"type", blob_get, nil, i32(Blob_Get.Type)}}
+@(private)
+FILE_ROWS := [?]js.Accessor_Row {
+	{"name", blob_get, nil, i32(Blob_Get.Name)}, {"lastModified", blob_get, nil, i32(Blob_Get.Time)}, {"webkitRelativePath", blob_get, nil, i32(Blob_Get.Folder)},
+}
+@(private)
 REQUEST_METHODS := [?]js.Method {
-	{"arrayBuffer", body_buffer, 0}, {"bytes", body_view, 0}, {"clone", request_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
+	{"arrayBuffer", body_buffer, 0}, {"blob", body_blob, 0}, {"bytes", body_view, 0}, {"clone", request_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
 }
 @(private)
 REQUEST_ROWS := [?]js.Accessor_Row {
@@ -706,7 +719,7 @@ REQUEST_ROWS := [?]js.Accessor_Row {
 }
 @(private)
 RESPONSE_METHODS := [?]js.Method {
-	{"arrayBuffer", body_buffer, 0}, {"bytes", body_view, 0}, {"clone", response_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
+	{"arrayBuffer", body_buffer, 0}, {"blob", body_blob, 0}, {"bytes", body_view, 0}, {"clone", response_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
 }
 @(private)
 RESPONSE_STATICS := [?]js.Method{{"error", response_error, 0}, {"json", response_json, 1}}

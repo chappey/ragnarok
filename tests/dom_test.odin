@@ -1228,6 +1228,22 @@ dom_fetches :: proc(t: ^testing.T) {
 			"[[\"q\",\"a b&\"]] [[\"q\",\"a b&\"],[\"go\",\"1\"]];"},
 	})
 
+	all(t, {
+		{`var b = new Blob(['grün', new Uint8Array([65, 66, 67]).subarray(1), new Blob([1]), new ArrayBuffer(1)], {type: 'Text/PLAIN'}); console.log(b.size, b.type, String(b), b.name, b instanceof File); b.text().then(x => console.log(JSON.stringify(x)))`,
+			"9 text/plain [object Blob] undefined false;\"grünBC1\\u0000\";"},
+		{`var c = b.slice(-4, -1, 'é'); console.log(c.size, c.type === ''); c.arrayBuffer().then(x => console.log(new Uint8Array(x).join())); console.log(b.slice(3, 1).size, b.slice(NaN, 1e99).size, b.slice(0, -100).size)`,
+			"3 true;0 9 0;66,67,49;"},
+		{`var f = new File([b], 'a"b.txt', {type: 'a/b', lastModified: 5.7}); console.log(f.name, f.size, f.type, f.lastModified, f instanceof Blob, new File([], 'x').lastModified <= Date.now())`, "a\"b.txt 9 a/b 5 true true;"},
+		{`for (const g of [() => new Blob('abc'), () => new Blob([], 1), () => new File([]), () => Blob([]), () => new FormData().append('a', 'b', 'c')]) try { g(); console.log('taken') } catch (e) { console.log(e.name) }`,
+			"TypeError;TypeError;TypeError;TypeError;TypeError;"},
+		{`var o = new FormData; o.append('f', new File(['x\ny'], 'q"')); o.append('g', new Blob(['z'], {type: 't/u'})); o.append('h', o.get('f'), 'n'); console.log(o.get('f').name, o.get('g').name, o.get('h').name, o.get('f') === o.get('f'))
+			new Response(o).text().then(x => { var b = x.split('\r\n')[0]; console.log(x.replaceAll(b, 'B').replaceAll('\r\n', '~').replaceAll('\n', '^')) })`,
+			"q\" blob n true;B~Content-Disposition: form-data; name=\"f\"; filename=\"q%22\"~Content-Type: application/octet-stream~~x^y~B~Content-Disposition: form-data; name=\"g\"; filename=\"blob\"~Content-Type: t/u~~z~B~Content-Disposition: form-data; name=\"h\"; filename=\"n\"~Content-Type: application/octet-stream~~x^y~B--~;"},
+		{`var r = new Response(b); console.log(r.headers.get('content-type')); r.blob().then(x => { console.log(x.size, x.type, r.bodyUsed); return r.blob() }).catch(e => console.log(e.name)); new Response().blob().then(x => console.log(x.size, x.type === ''))`,
+			"text/plain;9 text/plain true;0 true;TypeError;"},
+		{`var parts = [new Uint8Array(4), {toString() { parts[0] = null; return 't' }}]; console.log(new Blob(parts).size)`, "5;"},
+	})
+
 	open(`<!DOCTYPE html><base href="/b/"><body>`)
 	read()
 	says(t, run(`fetch('c', {method: 'PUT', body: new URLSearchParams({a: 'b c'}), credentials: 'include', headers: {'X-e': 'é'}}).then(r => { console.log(r.status, r.ok, r.url, r.redirected, r.type, [...r.headers].join('|')); return r.text() }).then(x => console.log(x)); console.log('on')`),
@@ -1262,7 +1278,7 @@ dom_has_xml_http_requests :: proc(t: ^testing.T) {
 		"readystatechange 2 undefined;readystatechange 3 undefined;progress 3 10;readystatechange 4 undefined;load 4 10;loadend 4 10;")
 	says(t, run(`console.log(x.status, x.responseText, x.response === x.responseText, x.responseURL, x.getResponseHeader('b'), x.getResponseHeader('c'), JSON.stringify(x.getAllResponseHeaders()))`),
 		"200 {\"a\": \"é\"} true https://example.com:8080/a 2 null \"b: 2\\r\\ncontent-type: text/plain; charset=iso-8859-1\\r\\n\";")
-	says(t, run(`x = new XMLHttpRequest; x.open('POST', '/j'); x.responseType = 'json'; x.responseType = 'blob'; x.timeout = 50; x.onload = () => console.log(x.responseType, x.response.a, x.response === x.response); x.onloadend = () => { try { x.responseText } catch (e) { console.log(e.name) } }; x.send(new Uint8Array([65, 66]))`),
+	says(t, run(`x = new XMLHttpRequest; x.open('POST', '/j'); x.responseType = 'json'; x.responseType = 'document'; x.timeout = 50; x.onload = () => console.log(x.responseType, x.response.a, x.response === x.response); x.onloadend = () => { try { x.responseText } catch (e) { console.log(e.name) } }; x.send(new Uint8Array([65, 66]))`),
 		"ask POST https://example.com:8080/j Cors Same_Origin Follow \"\" \"AB\";")
 	json := `{"a": 7}`
 	says(t, answer(1, {is_there = true, status = 200, body = transmute([]u8)json}), "json 7 true;InvalidStateError;")

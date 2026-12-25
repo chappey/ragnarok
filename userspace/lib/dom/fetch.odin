@@ -13,7 +13,7 @@ How scripts ask servers: `fetch` with Headers, Request, Response and FormData. X
 does the asking (`Hooks.ask`) and gives the whole answer at once, with `answered`.
 https://fetch.spec.whatwg.org/ https://xhr.spec.whatwg.org/#interface-formdata
 
-Left out: Blob and File, and so the files of a form, `response.body` as a stream, and requests that hold up the script.
+Left out: `response.body` as a stream, the files that the user has picked in a form, and requests that hold up the script.
 */
 
 ASKS_MOST :: 128 // our choice: on their way at the same time
@@ -461,9 +461,8 @@ form_pair :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (list: 
 	need(vm, args, 2) or_return
 	a := js.to_string(vm, args[0]) or_return
 	js.keep(vm, js.string_value(a))
-	b := js.to_string(vm, args[1]) or_return
-	js.keep(vm, js.string_value(b))
-	return list_in(h), js.string_value(a), js.string_value(b), true
+	value = form_value(of(vm), args[1], js.arg(args, 2)) or_return
+	return list_in(h), js.string_value(a), value, true
 }
 
 @(private)
@@ -582,14 +581,25 @@ form_write :: proc "contextless" (vm: ^VM, list: ^js.Array, boundary: string) ->
 		for i := 0; i + 1 < int(list.count); i += 2 {
 			vm.temps_count = temps
 			name := js.string_utf8(vm, js.as_string(list.items[i])) or_return
-			value := js.string_utf8(vm, js.as_string(list.items[i + 1])) or_return
-			js.burn(vm, (len(name) + len(value)) >> 4) or_return
+			value := part_bytes(vm, list.items[i + 1]) or_return
+			file, is_blob := host_in(list.items[i + 1], .Blob)
+			js.burn(vm, len(name) >> 4 + len(value) >> (uint(6) if is_blob else 4)) or_return
 			put(&w, "--")
 			put(&w, boundary)
 			put(&w, "\r\nContent-Disposition: form-data; name=\"")
 			put_text(&w, name, true)
-			put(&w, "\"\r\n\r\n")
-			put_text(&w, value, false)
+			if is_blob {
+				called, type := file_name(vm, file) or_return
+				put(&w, "\"; filename=\"")
+				put_text(&w, called, true)
+				put(&w, "\"\r\nContent-Type: ")
+				put(&w, type)
+				put(&w, "\r\n\r\n")
+				put(&w, string(value))
+			} else {
+				put(&w, "\"\r\n\r\n")
+				put_text(&w, string(value), false)
+			}
 			put(&w, "\r\n")
 		}
 		put(&w, "--")
@@ -621,6 +631,10 @@ body_take :: proc "contextless" (d: ^Dom, v: Value) -> (body, type: Value, ok: b
 		bytes, _ = js.vm_bytes(v)
 		copy(b.bytes[:b.length], bytes)
 		return js.keep(vm, js.object_value(b)), js.UNDEFINED, true
+	}
+	if h, is_blob := host_in(v, .Blob); is_blob {
+		type = slot(h, O_TYPE)^
+		return slot(h, O_BYTES)^, type if js.as_string(type).length > 0 else js.UNDEFINED, true
 	}
 	if h, is_form := host_in(v, .Form); is_form {
 		START :: "multipart/form-data; boundary="
@@ -686,6 +700,12 @@ body_read :: proc "contextless" (vm: ^VM, this: Value, how: Body_As) -> (value: 
 	}
 	body := slot(h, B_BODY)^
 	slot(h, B_USED)^ = js.bool_value(body != js.NULL)
+	return bytes_as(vm, body, how)
+}
+
+// A body in the form that a script wants. What it gets is its own.
+@(private)
+bytes_as :: proc "contextless" (vm: ^VM, body: Value, how: Body_As) -> (value: Value, ok: bool) {
 	bytes := body_bytes(vm, body) or_return
 	switch how {
 	case .Text: return bytes_text(vm, bytes)
@@ -725,6 +745,21 @@ body_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private)
 body_view :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return promised(vm, body_read(vm, this, .Bytes))
+}
+
+@(private)
+body_blob :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	read :: proc "contextless" (vm: ^VM, this: Value) -> (value: Value, ok: bool) {
+		h := this_body(vm, this) or_return
+		if slot(h, B_USED)^ == js.TRUE {
+			return js.UNDEFINED, js.throw_type(vm, "body stream already read")
+		}
+		headers, _ := js.as_host(slot(h, B_HEADERS)^)
+		value = blob_of(of(vm), slot(h, B_BODY)^, list_in(headers)) or_return
+		slot(h, B_USED)^ = js.bool_value(slot(h, B_BODY)^ != js.NULL)
+		return value, true
+	}
+	return promised(vm, read(vm, this))
 }
 
 // -- Request -- https://fetch.spec.whatwg.org/#request-class

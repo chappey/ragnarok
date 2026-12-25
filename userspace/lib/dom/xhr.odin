@@ -10,7 +10,7 @@ import "lib:wrap"
 XMLHttpRequest, on top of what fetch.odin has. https://xhr.spec.whatwg.org/
 
 The answer comes at once, so there is one `progress` for all of it. Left out: requests that the script waits for, which
-fail, and `blob` and `document` as types of an answer.
+fail, and `document` as the type of an answer.
 */
 
 // The slots of its record
@@ -21,7 +21,7 @@ X_STATE, X_SENT, X_SERIAL, X_METHOD, X_URL, X_HEADERS, X_UPLOAD, X_TYPE, X_TIMEO
 Xhr_State :: enum i32 {Unsent, Opened, Headers, Loading, Done}
 
 @(private, rodata)
-XHR_TYPES := [?]string{"", "text", "json", "arraybuffer"}
+XHR_TYPES := [?]string{"", "text", "json", "arraybuffer", "blob"}
 
 @(private)
 xhr_state :: proc "contextless" (h: ^js.Host) -> Xhr_State {
@@ -348,7 +348,7 @@ xhr_get_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 
 @(private)
 xhr_get_response :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	_, h := this_record(vm, this, .Xhr) or_return
+	d, h := this_record(vm, this, .Xhr) or_return
 	type := int_of(h, X_TYPE)
 	if type < 2 {
 		return xhr_text(vm, h)
@@ -362,6 +362,11 @@ xhr_get_response :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	if type == 3 {
 		slot(h, X_RESULT)^ = slot(h, X_BODY)^
 		return slot(h, X_BODY)^, true
+	}
+	if type == 4 {
+		value := blob_of(d, slot(h, X_BODY)^, (^js.Array)(js.as_object(slot(h, X_FIELDS)^))) or_return
+		slot(h, X_RESULT)^ = value
+		return value, true
 	}
 	bytes := body_bytes(vm, slot(h, X_BODY)^) or_return
 	text := bytes_text(vm, bytes) or_return
