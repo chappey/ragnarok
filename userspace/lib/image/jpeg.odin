@@ -156,7 +156,8 @@ segment_next :: proc "contextless" (data: []u8, at: ^int) -> (marker: u8, body: 
 // B.2.2. The luminance has to have all samples, and both others the same share of them.
 @(private)
 frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, error: Error) {
-	if marker != 0xC0 && marker != 0xC2 { // Table B.1
+	// Table B.1. An extended sequential one, 0xC1, with 8 bits differs from baseline only by its tables, which all may have
+	if marker > 0xC2 || len(body) > 0 && body[0] == 12 {
 		return {}, .Not_Baseline
 	}
 	f.is_progressive = marker == 0xC2
@@ -222,14 +223,17 @@ jpeg_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Erro
 // B.2.4.1
 @(private)
 quantizers_read :: proc "contextless" (d: ^Jpeg_Decoder, body: []u8) -> Error {
-	for left := body; len(left) > 0; left = left[65:] {
-		if len(left) < 65 || left[0] > 3 { // more than 8 bits are not for baseline
+	for left := body; len(left) > 0; {
+		which, wide := int(left[0] & 15), int(left[0] >> 4) // 1: two bytes each, as libjpeg has them at a low quality
+		if which > 3 || wide > 1 || len(left) < 1 + 64 << uint(wide) {
 			return .Bad_Chunk
 		}
-		for value, k in left[1:65] {
-			d.quantizers[left[0]][k] = i32(value)
+		left = left[1:]
+		for &q in d.quantizers[which] {
+			q = i32(left[0]) if wide == 0 else i32(left[0]) << 8 | i32(left[1])
+			left = left[1 + wide:]
 		}
-		d.quantized += {int(left[0])}
+		d.quantized += {which}
 	}
 	return .None
 }

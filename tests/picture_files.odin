@@ -445,6 +445,7 @@ jpeg_reads_what_others_wrote :: proc(t: ^testing.T) {
 		{#load("pictures/baseline_422.jpg"), 7, true},
 		{#load("pictures/baseline_420.jpg"), 9, true},
 		{#load("pictures/restart_420.jpg"), 9, true},
+		{#load("pictures/extended_420.jpg"), 9, true}, // changed to quantizers of 16 bits, and to the last two tables of codes
 		{#load("pictures/progressive_444.jpg"), 4, false},
 		{#load("pictures/progressive_420.jpg"), 9, false},
 	}

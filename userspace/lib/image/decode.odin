@@ -58,7 +58,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.Too_Little_Data = "The file has too little data for the picture",
 		.Too_Much_Data   = "The file has more data than the picture needs",
 		.Not_Jpeg        = "This is not a JPEG file",
-		.Not_Baseline    = "Only baseline and progressive JPEG files can be shown",
+		.Not_Baseline    = "JPEG files with 12 bits, without loss, or with arithmetic codes cannot be shown",
 		.Unknown_Colors  = "The file stores its colors in an unknown way",
 		.Unknown_Kind    = "Not a PNG, JPEG, GIF, WebP or ICO file",
 		.Folder          = "This is a folder, not a picture",
