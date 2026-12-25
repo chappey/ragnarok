@@ -17,6 +17,13 @@ Pe :: struct {
 	left:     int,
 }
 
+// What whoever follows a stack has to know of the image that runs on it
+Code :: struct {
+	base, size: u64,
+	functions, functions_bytes: u32, // from the base, as in Pe
+	vspace:     ^Vspace, // nil for the kernel
+}
+
 Pe_Section :: struct {
 	offset, size:           u32, // in memory
 	file_offset, file_size: u32,

@@ -53,6 +53,7 @@ Task :: struct {
 	vspace:     memory.Vspace,
 	mappings:   [MAPPINGS_MOST]Mapping,
 	begin:      [3]u64, // the entry, the stack and the argument
+	code:       memory.Code,
 }
 
 @(private)
@@ -183,6 +184,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	stack := region_create(t, memory.pages_of(pe.stack)) or_return
 	defer object_drop(stack)
 	map_part(t, stack, 0, stack.pages, STACK_AT, {.Read, .Write}) or_return
+	t.code = {u64(IMAGE_AT), u64(pe.size), pe.functions, pe.functions_bytes, &t.vspace}
 	t.begin = {u64(IMAGE_AT) + u64(pe.entry), u64(STACK_AT) + stack.pages * memory.PAGE_SIZE, 0}
 	return .None
 }
@@ -369,6 +371,11 @@ exit :: proc "contextless" () -> ! {
 	}
 	teardown(t)
 	thread.end()
+}
+
+// What the task whose thread this is runs.
+code :: proc "contextless" () -> memory.Code {
+	return current().code
 }
 
 // Ends the task whose thread this is, for something that it may not do.

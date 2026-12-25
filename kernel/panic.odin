@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "kernel:arch"
 import "kernel:display"
 import "kernel:log"
+import "kernel:memory"
 import "kernel:task"
 
 // The exception handler: a breakpoint resumes, a task ends, anything else is a panic.
@@ -66,7 +67,10 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
 	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
-		log.line("WARN", name, " at RIP=", log.Hex(f.rip), " CR2=", log.Hex(arch.read_cr2()))
+		cr2 := arch.read_cr2()
+		arch.sti() // the program has stopped for good, and other cores may want something of this one
+		log.line("WARN", name, " at RIP=", log.Hex(f.rip), " CR2=", log.Hex(cr2), " ERR=", log.Hex(f.err_code), " RSP=", log.Hex(f.rsp))
+		callers_log(f)
 		task.fault("ended by the processor")
 	}
 
@@ -99,16 +103,35 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_reg_row("R15 ", f.r15,      "BASE", g_image.base)
 
 	display.puts("\n  Called from (after OFF):\n  ")
-	w := walk_begin(f)
+	image := memory.Code{base = g_image.base, size = g_image.size}
+	if pe, ok := memory.pe_open(([^]u8)(uintptr(g_image.base))[:memory.PAGE_SIZE]); ok {
+		image.functions, image.functions_bytes = pe.functions, pe.functions_bytes
+	}
+	w := walk_begin(f, image)
 	for i := 0; i < CALLERS_MOST && walk_up(&w); i += 1 { // from the start of the image, as meta sym shows them
-		display.put_digits(w.rip - g_image.base)
+		display.put_digits(w.rip - 1 - g_image.base)
 		display.puts("\n  " if i % 4 == 3 else "  ")
 	}
 	display.putc('\n')
 	panic_end()
 }
 
-CALLERS_MOST :: 16 // our choice
+CALLERS_MOST :: 16 // our choice. Each is in its call and not behind it, where another procedure can begin
+
+// Who called what a program was doing. No registers, as they can hold a key, and the log gets to the disk.
+callers_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
+	parts: [1 + 2 * CALLERS_MOST]log.Part
+	parts[0] = "  called from"
+	count := 1
+	w := walk_begin(f, task.code())
+	for count < len(parts) && walk_up(&w) {
+		parts[count], parts[count + 1] = " ", log.Hex(w.rip - 1)
+		count += 2
+	}
+	if count > 1 {
+		log.line("WARN", ..parts[:count])
+	}
+}
 
 // Ends the machine's work for something that no program can put right.
 panic :: proc "contextless" (why: string) -> ! {
