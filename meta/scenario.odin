@@ -39,8 +39,10 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
 */
 
 SCENARIOS  :: "tests/vm"
-STEP_MS    :: 30_000 // our choice: a computer that runs many machines is slow
-STEP_LIMIT :: 60 * time.Second // our choice: then the bridge itself does not answer
+// Our choices. What comes after them goes by what the machine does: patience.odin
+STEP_LIMIT :: 30 * time.Second // for what a step waits for
+ASK_MS     :: 10_000 // for one question whether it is there
+TOOL_MS    :: 300_000 // for a line of tools, which cannot be asked again
 
 Step :: struct {
 	number:     int, // of its line
@@ -203,6 +205,26 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		return object
 	}
 
+	wait :: proc(m: ^Machine, path: string, s: Step, params: string) {
+		begun_end(m, path, s)
+		p := patience_begin(m, STEP_LIMIT)
+		for {
+			result, object, why := rpc_call(&m.wire, "wait", params, STEP_LIMIT)
+			if why != "" {
+				stop(m, path, s, why)
+			}
+			if object["ok"].(json.Boolean) or_else false {
+				return
+			}
+			if status, _ := object["status"].(json.String); status != "timeout" {
+				stop(m, path, s, result[:min(len(result), 2000)])
+			}
+			if end := patience_end(m, &p); end != "" {
+				stop(m, path, s, fmt.tprintf("%v; %s", object["stderr"], end))
+			}
+		}
+	}
+
 	words := strings.fields(s.rest)
 	switch s.verb {
 	case "run", "begin":
@@ -234,13 +256,15 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		keys := strings.split(s.rest, "+")
 		ask(m, path, s, "input", fmt.tprintf(`{{"key":%s,"modifiers":%s}}`, json_text(keys[len(keys) - 1]), json_list(keys[:len(keys) - 1])))
 	case "shows":
-		words_wait(m, path, s, ask, stop)
+		begun_end(m, path, s)
+		words_wait(m, path, s, stop)
 	case "click":
 		x, _, y := strings.partition(s.rest, " ")
 		dx, x_good := strconv.parse_int(x, 10)
 		dy, y_good := strconv.parse_int(y, 10)
 		if !x_good || !y_good {
-			dx, dy = words_wait(m, path, s, ask, stop)
+			begun_end(m, path, s)
+			dx, dy = words_wait(m, path, s, stop)
 		}
 		screen := ask(m, path, s, "windows", "{}")
 		windows, _ := screen["windows"].(json.Array)
@@ -257,9 +281,10 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 	case "wait":
 		what, _, text := strings.partition(s.rest, " ")
 		if what == "still" {
-			ask(m, path, s, "wait", fmt.tprintf(`{{"still_ms":%s,"timeout_ms":%d}}`, text if text != "" else "300", STEP_MS))
+			ms := strconv.parse_int(text, 10) or_else 300
+			wait(m, path, s, fmt.tprintf(`{{"still_ms":%d,"timeout_ms":%d}}`, ms, ASK_MS + ms))
 		} else {
-			ask(m, path, s, "wait", fmt.tprintf(`{{"%s":%s,"timeout_ms":%d}}`, what, json_text(text), STEP_MS))
+			wait(m, path, s, fmt.tprintf(`{{"%s":%s,"timeout_ms":%d}}`, what, json_text(text), ASK_MS))
 		}
 	case "picture":
 		object := ask(m, path, s, "screenshot", "{}")
@@ -292,16 +317,19 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 // Waits until the window with the keys shows the words of a step, and returns the middle of their place there.
 words_wait :: proc(
 	m: ^Machine, path: string, s: Step,
-	ask: proc(m: ^Machine, path: string, s: Step, method, params: string) -> json.Object,
 	stop: proc(m: ^Machine, path: string, s: Step, why: string) -> !,
 ) -> (x, y: int) {
 	AGAIN :: 100 * time.Millisecond // our choice
 	wanted := strings.join(strings.fields(s.rest), " ")
-	began := time.tick_now()
+	p := patience_begin(m, STEP_LIMIT)
 	for {
 		lines: [dynamic]string
 		line := strings.builder_make()
-		pieces, _ := ask(m, path, s, "text", "{}")["pieces"].(json.Array)
+		_, object, why := rpc_call(&m.wire, "text", "{}", STEP_LIMIT)
+		if m.wire.broken != "" {
+			stop(m, path, s, why)
+		}
+		pieces, _ := object["pieces"].(json.Array) // a program that is busy may not tell yet, and then `why` says so
 		ends: [dynamic][2]int // of each piece so far in this line: where it is in the text, and its number
 		for value, i in pieces {
 			piece := value.(json.Object) or_else nil
@@ -333,8 +361,8 @@ words_wait :: proc(
 			}
 		}
 		append(&lines, strings.to_string(line))
-		if time.tick_since(began) > STEP_MS * time.Millisecond {
-			stop(m, path, s, fmt.tprintf("it shows:\n%s", strings.join(lines[:], "\n")))
+		if end := patience_end(m, &p); end != "" {
+			stop(m, path, s, fmt.tprintf("it shows:\n%s\n%s\n%s", strings.join(lines[:], "\n"), why, end))
 		}
 		time.sleep(AGAIN)
 	}
@@ -368,7 +396,7 @@ line_params :: proc(line: string, m: Machine_Options) -> (params, why: string) {
 		}
 	}
 	append(&tools, json_list(words[:]))
-	return fmt.tprintf(`{{"tools":[%s],"dir":%s,"net":%v,"telemetry":true,"timeout_ms":%d%s}}`, strings.join(tools[:], ","), json_list(volumes[:]), !m.no_net, STEP_MS, save), ""
+	return fmt.tprintf(`{{"tools":[%s],"dir":%s,"net":%v,"telemetry":true,"timeout_ms":%d%s}}`, strings.join(tools[:], ","), json_list(volumes[:]), !m.no_net, TOOL_MS, save), ""
 }
 
 // At spaces, but for those between two ".

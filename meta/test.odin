@@ -132,7 +132,8 @@ tests_named :: proc(part: string) -> []string {
 
 // -- A machine --
 
-BOOT_LIMIT :: 90 * time.Second // our choice: several times what a slow computer takes
+// Our choices: several times what it takes. patience.odin says what comes after them
+BOOT_LIMIT :: 90 * time.Second
 HALT_LIMIT :: 15 * time.Second
 
 // One without a window, which a scenario drives.
@@ -147,6 +148,7 @@ Machine :: struct {
 	output:  string, // of the last line of tools
 	starts:  int,
 	began:   time.Tick,
+	seen:    Seen, // whether it did something lately
 	name:    string, // of the scenario, for the files that say why it failed
 }
 
@@ -310,14 +312,15 @@ machine_start :: proc(m: ^Machine, o: Options) {
 // Waits until the machine has started once more, and its desktop is there.
 machine_ready :: proc(m: ^Machine) {
 	m.starts += 1
-	began := time.tick_now()
+	p := patience_begin(m, BOOT_LIMIT)
 	// The firmware talks on the same channel until the kernel begins, so nobody listens before that.
 	for strings.count(string(read_file(m.log)), "=== Ragnarok ===") < m.starts {
-		machine_wait(m, began, "the kernel does not start")
+		machine_wait(m, &p, "the kernel does not start")
 	}
 	for {
 		m.wire = rpc_try({port = m.port}, 4)
 		if m.wire.broken == "" {
+			m.wire.machine = m
 			_, screen, why := rpc_call(&m.wire, "windows", "{}", BOOT_LIMIT)
 			if _, has_windows := screen["windows"].(json.Array); !has_windows {
 				machine_fail(m, fmt.tprintf("the window manager makes no sense: %s", why))
@@ -326,19 +329,19 @@ machine_ready :: proc(m: ^Machine) {
 		}
 		why := m.wire.broken
 		wire_close(&m.wire)
-		machine_wait(m, began, why)
+		machine_wait(m, &p, why)
 	}
 }
 
-machine_wait :: proc(m: ^Machine, began: time.Tick, why: string) {
+machine_wait :: proc(m: ^Machine, p: ^Patience, why: string) {
 	if _, err := os.process_wait(g_vm, 0); err != .Timeout {
 		machine_fail(m, "QEMU ended")
 	}
 	if bad := said_wrong(string(read_file(m.log))); strings.contains(bad, "PANIC") { // and nothing comes after it
 		machine_fail(m, bad)
 	}
-	if time.tick_since(began) > BOOT_LIMIT {
-		machine_fail(m, why)
+	if end := patience_end(m, p); end != "" {
+		machine_fail(m, fmt.tprintf("%s; %s", why, end))
 	}
 	time.sleep(20 * time.Millisecond)
 }
@@ -363,9 +366,16 @@ machine_restart :: proc(m: ^Machine) {
 machine_halt :: proc(m: ^Machine) {
 	wire_close(&m.wire)
 	os.write(m.keys, transmute([]u8)string("halt\n"))
-	state, err := os.process_wait(g_vm, HALT_LIMIT)
+	p := patience_begin(m, HALT_LIMIT)
+	state, err := os.process_wait(g_vm, 100 * time.Millisecond)
+	for err == .Timeout {
+		if end := patience_end(m, &p); end != "" {
+			machine_fail(m, fmt.tprintf("it does not turn itself off; %s", end))
+		}
+		state, err = os.process_wait(g_vm, 100 * time.Millisecond)
+	}
 	if err != nil {
-		machine_fail(m, "it does not turn itself off")
+		machine_fail(m, fmt.tprintf("nobody knows how QEMU ended: %v", err))
 	}
 	g_vm = {}
 	os.close(m.said)

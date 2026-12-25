@@ -236,9 +236,18 @@ rpc_begin :: proc(wire: ^Wire, method, params: string) -> (id: string) {
 }
 
 rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: string, object: json.Object, why: string) {
-	rpc_wait(wire^, limit)
-	response, in_time := rpc_receive(wire, id)
+	p: Patience
+	if wire.machine != nil {
+		p = patience_begin(wire.machine, limit)
+		rpc_wait(wire^, READY_WAIT)
+	} else {
+		rpc_wait(wire^, limit)
+	}
+	response, in_time := rpc_receive(wire, id, patience = &p if wire.machine != nil else nil)
 	if !in_time {
+		if p.why != "" {
+			return "", nil, fmt.tprintf("no answer: %s", p.why)
+		}
 		return "", nil, wire.broken if wire.broken != "" else "the machine does not answer any more"
 	}
 	RESULT :: "\"result\":"
@@ -325,7 +334,7 @@ rpc_send :: proc(wire: ^Wire, text: string) {
 // Waits for the response to `id` with `kind` behind it, and returns the rest of it without its last bracket.
 // False if nothing came for as long as the socket waits, or the connection is broken. Any other line is told of, and dropped: somebody
 // before us did not wait for it.
-rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
+rpc_receive :: proc(wire: ^Wire, id: string, kind := "", patience: ^Patience = nil) -> (string, bool) {
 	start := fmt.tprintf("{{\"id\":\"%s%s\",", id, kind)
 	ours := fmt.tprintf("{{\"id\":\"%s", id) // also what comes late to a second question of rpc_ready
 	line := strings.builder_make()
@@ -337,6 +346,11 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 			count, in_time = wire_receive(wire, chunk)
 		}
 		if !in_time {
+			if wire.broken == "" && patience != nil {
+				if patience_end(wire.machine, patience) == "" {
+					continue
+				}
+			}
 			return "", false
 		}
 		for c in chunk[:count] {

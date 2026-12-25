@@ -318,58 +318,98 @@ CONTROL_LIMIT :: 10 * time.Second // our choice
 // Gives one order, whose arguments are JSON, and returns why it did not work, or "".
 // https://www.qemu.org/docs/master/interop/qmp-spec.html
 control :: proc(port: int, orders: ..[2]string) -> string {
-	socket, err := net.dial_tcp(net.IP4_Loopback, port)
-	if err != nil {
-		return "QEMU takes no orders"
-	}
-	defer net.close(socket)
-	if net.set_option(socket, .Receive_Timeout, CONTROL_LIMIT) != nil {
-		return "cannot limit how long to wait"
-	}
-	line_next :: proc(socket: net.TCP_Socket) -> (object: json.Object, ok: bool) {
-		line: [dynamic]u8
-		for {
-			byte: [1]u8
-			if count, err := net.recv_tcp(socket, byte[:]); err != nil || count == 0 {
-				return
-			}
-			if byte[0] == '\n' {
-				value, _ := json.parse(line[:], .JSON)
-				return value.(json.Object)
-			}
-			append(&line, byte[0])
-		}
-	}
-	line_next(socket) // its greeting
-	give :: proc(socket: net.TCP_Socket, order: [2]string) -> string {
-		text := fmt.tprintf("{{\"execute\":\"%s\",\"arguments\":%s}}\n", order[0], order[1])
-		if _, err := net.send_tcp(socket, transmute([]u8)text); err != nil {
-			return "QEMU ended"
-		}
-		for {
-			said, ok := line_next(socket)
-			if !ok {
-				return "QEMU does not answer"
-			}
-			if error, bad := said["error"].(json.Object); bad {
-				return fmt.tprintf("%s: %v", order[0], error["desc"])
-			}
-			if "return" in said { // and anything else is only news
-				return ""
-			}
-		}
-	}
-	if why := give(socket, {"qmp_capabilities", "{}"}); why != "" {
-		return why
-	}
-	for order in orders {
-		if why := give(socket, order); why != "" {
-			return why
-		}
-	}
-	return ""
+	_, why := control_ask(port, ..orders)
+	return why
 }
 
+// QEMU has one who gives it orders at a time, and that is us as long as the machine runs.
+@(private = "file")
+g_control: struct {
+	port:   int, // 0: there is no connection
+	socket: net.TCP_Socket,
+	bytes:  [16 << 10]u8, // what came, and was not looked at yet
+	rest:   []u8,
+}
+
+// The same, with what QEMU answers to the last one.
+control_ask :: proc(port: int, orders: ..[2]string) -> (answer: json.Value, why: string) {
+	c := &g_control
+	if c.port != port {
+		control_end()
+		socket, err := net.dial_tcp(net.IP4_Loopback, port)
+		if err != nil {
+			return nil, "QEMU takes no orders"
+		}
+		c.port, c.socket = port, socket
+		if net.set_option(socket, .Receive_Timeout, CONTROL_LIMIT) != nil {
+			control_end()
+			return nil, "cannot limit how long to wait"
+		}
+		control_line() // its greeting
+		if _, why = control_give({"qmp_capabilities", "{}"}); why != "" {
+			return
+		}
+	}
+	for order in orders {
+		if answer, why = control_give(order); why != "" {
+			return nil, why
+		}
+	}
+	return
+}
+
+@(private = "file")
+control_end :: proc() {
+	if g_control.port != 0 {
+		net.close(g_control.socket)
+	}
+	g_control.port, g_control.rest = 0, nil
+}
+
+@(private = "file")
+control_line :: proc() -> (object: json.Object, ok: bool) {
+	c := &g_control
+	line: [dynamic]u8
+	defer delete(line)
+	for {
+		if len(c.rest) == 0 {
+			count, err := net.recv_tcp(c.socket, c.bytes[:])
+			if err != nil || count == 0 {
+				return
+			}
+			c.rest = c.bytes[:count]
+		}
+		end, found := slice.linear_search(c.rest, '\n')
+		append(&line, ..c.rest[:end if found else len(c.rest)])
+		c.rest = c.rest[end + 1:] if found else nil
+		if found {
+			value, _ := json.parse(line[:], .JSON, true)
+			return value.(json.Object)
+		}
+	}
+}
+
+@(private = "file")
+control_give :: proc(order: [2]string) -> (answer: json.Value, why: string) {
+	text := fmt.tprintf("{{\"execute\":\"%s\",\"arguments\":%s}}\n", order[0], order[1])
+	if _, err := net.send_tcp(g_control.socket, transmute([]u8)text); err != nil {
+		control_end()
+		return nil, "QEMU ended"
+	}
+	for {
+		said, ok := control_line()
+		if !ok { // what comes later would be taken for the answer to something else
+			control_end()
+			return nil, "QEMU does not answer"
+		}
+		if error, bad := said["error"].(json.Object); bad {
+			return nil, fmt.tprintf("%s: %v", order[0], error["desc"])
+		}
+		if value, is_answer := said["return"]; is_answer { // and anything else is only news
+			return value, ""
+		}
+	}
+}
 disk_unplug :: proc(port: int, d: Disk_Options) -> string {
 	if why := control(port, {"device_del", fmt.tprintf(`{{"id":"%s"}}`, d.name)}); why != "" {
 		return why

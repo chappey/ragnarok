@@ -140,6 +140,20 @@ host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	}
 }
 
+// How long the processor worked for a process, all threads together. 0 if it is gone.
+host_process_seconds :: proc(pid: int) -> f64 {
+	process := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, u32(pid))
+	if process == nil {
+		return 0
+	}
+	defer windows.CloseHandle(process)
+	created, ended, kernel, user: windows.FILETIME
+	if !windows.GetProcessTimes(process, &created, &ended, &kernel, &user) {
+		return 0
+	}
+	return f64(transmute(u64)kernel + transmute(u64)user) / 1e7 // of 100 ns
+}
+
 foreign import kernel32 "system:Kernel32.lib"
 
 @(default_calling_convention = "system")
