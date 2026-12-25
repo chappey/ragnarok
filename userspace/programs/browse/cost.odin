@@ -70,12 +70,30 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 		name:     string,
 		used, of: int,
 	}
+	d, c, l := &p.d, &p.c, &p.l
+	full := 0
 	for t in ([?]Table{
-		{"Nodes", p.d.node_count, page.NODES_MOST}, {"Attributes", p.d.attr_count, page.ATTRS_MOST}, {"Bytes of text", p.d.used, page.TEXT_BYTES},
-		{"Bytes of sheets", p.c.used, page.SHEET_BYTES}, {"Declarations", p.c.decl_count, page.DECLS_MOST}, {"Styles", p.c.made_count, page.STYLES_MOST},
-		{"Boxes", int(p.l.box_count), page.BOXES_MOST}, {"Pieces to draw", int(p.l.out_count), page.OUTS_MOST},
+		{"Nodes", d.node_count, len(d.nodes)}, {"Attributes", d.attr_count, len(d.attrs)}, {"Bytes of text", d.used, len(d.bytes)},
+		{"Bytes of sheets", c.used, len(c.bytes)}, {"Selectors", c.selector_count, len(c.selectors)}, {"Parts of selectors", c.part_count, len(c.parts)},
+		{"Declarations", c.decl_count, len(c.decls)}, {"Keyframes", c.keyframes_count, len(c.keyframes)}, {"Layers", c.layer_count, len(c.layers)},
+		{"Styles", c.made_count, len(c.styles)}, {"Rare properties", c.rare_count, len(c.rares)},
+		{"Elements with variables", c.scope_count, len(c.scopes)}, {"Their variables", c.custom_count, len(c.customs)},
+		{"Boxes", int(l.box_count), len(l.boxes)}, {"Words and pictures", l.item_count, len(l.items)}, {"Pieces to draw", int(l.out_count), len(l.outs)},
+		{"Parts that move by themselves", l.frame_count, len(l.frames)}, {"Bytes of text that is shown", l.text_used, len(l.texts)},
 	}) {
 		put(w, fmt.bprintf(line[:], "<tr><td>%s<td align=right>%i<td align=right>%i", t.name, t.used, t.of))
+		if t.used >= t.of {
+			put(w, "<td><b>full</b>")
+			full += 1
+		}
 	}
-	put(w, fmt.bprintf(line[:], "</table><p>One node takes %i bytes and one style %i. The tables of a page take %i KiB.", size_of(html.Node), size_of(css.Style), size_of(page.Page) >> 10))
+	put(w, "</table><p>")
+	if d.cut || c.cut || l.cut {
+		put(w, "<b>There was no room for all of this page.</b> What is missing: ")
+		put(w, "some of its text and elements. " if d.cut else "", "some of its looks. " if c.cut else "", "some of what it shows. " if l.cut else "")
+		put(w, "" if full > 0 else "Something did not fit into what was left of a table. ")
+	} else {
+		put(w, "There was room for all of this page. ")
+	}
+	put(w, fmt.bprintf(line[:], "<p>One node takes %i bytes and one style %i. The tables of a page take %i KiB.", size_of(html.Node), size_of(css.Style), size_of(page.Page) >> 10))
 }
