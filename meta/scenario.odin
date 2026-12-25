@@ -30,6 +30,7 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
   wait still [<ms>]           until no window has drawn for that long, or 300 ms
   wait written <disk> <size>  so much, such as 64K, went to that disk since the last `begin`. It goes on meanwhile, for a cut or
                               unplug in the middle of it, which a time cannot be sure of on a computer that is busy
+  text                        print what that window shows, to find out what `shows` and `click` can name
   picture <name>              save the screen as build/<name>.png, to look at
   restart                     the machine, with the same disks
   begin <line>                as run, but the next step does not wait for it if it is one of those below. Any other one
@@ -152,6 +153,8 @@ step_check :: proc(s: Step, m: Machine_Options) -> string {
 		case "plug":   return "" if len(words) == 1 else "it takes only a disk"
 		}
 		return "" if len(words) >= 3 else "it needs the name of a file, and what is in it"
+	case "text":
+		return "" if s.rest == "" else "nothing follows it"
 	case "run", "begin", "says", "open", "type", "key", "picture", "click", "shows":
 		return "it needs something behind it" if s.rest == "" else ""
 	case "wait":
@@ -316,6 +319,17 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		} else {
 			wait(m, path, s, fmt.tprintf(`{{"%s":%s,"timeout_ms":%d}}`, what, json_text(text), ASK_MS))
 		}
+	case "text":
+		object := ask(m, path, s, "text", "{}")
+		line := strings.builder_make()
+		for value, i in object["pieces"].(json.Array) or_else nil {
+			piece := value.(json.Object) or_else nil
+			if i > 0 {
+				strings.write_string(&line, "\n    " if piece["new_line"].(json.Boolean) or_else false else " | ")
+			}
+			strings.write_string(&line, piece["text"].(json.String) or_else "")
+		}
+		fmt.printfln("  Line %d, what the window shows:\n    %s", s.number, strings.to_string(line))
 	case "picture":
 		object := ask(m, path, s, "screenshot", "{}")
 		file := fmt.tprintf("build/%s.png", s.rest)
