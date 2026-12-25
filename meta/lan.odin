@@ -23,7 +23,8 @@ Wire :: struct {
 	broken:   string, // why nothing more goes over it, or ""
 	mesh:     ^Mesh, // instead of all of that: it goes through a mesh
 	from, to: Direction,
-	rest:     []u8, // of the last record
+	record:   []u8, // room for one that comes. Its memory is of the start, so whoever asks can free what came since
+	rest:     []u8, // of the last record, in there
 }
 
 Direction :: struct {
@@ -80,6 +81,7 @@ lan_open :: proc(host: string, port: int, key: []u8) -> (w: Wire) {
 	chacha20poly1305.init(&w.to.key, bytes[:])
 	hkdf.extract_and_expand(.SHA256, said[:], secret[:], transmute([]u8)string("server"), bytes[:])
 	chacha20poly1305.init(&w.from.key, bytes[:])
+	w.record = make([]u8, RECORD_MOST + 16)
 	w.secret = true
 	return
 }
@@ -152,14 +154,14 @@ wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
 			w.broken = "the machine makes no sense"
 			return
 		}
-		record := make([]u8, length + 16)
+		record := w.record[:length + 16]
 		wire_read(w, record) or_return
-		w.rest = make([]u8, length)
 		nonce := nonce_next(&w.from)
-		if !chacha20poly1305.open(&w.from.key, w.rest, nonce[:], head[:], record[:length], record[length:]) {
+		if !chacha20poly1305.open(&w.from.key, record[:length], nonce[:], head[:], record[:length], record[length:]) {
 			w.broken = "somebody has changed what the machine said"
 			return 0, false
 		}
+		w.rest = record[:length]
 	}
 	count = copy(chunk, w.rest)
 	w.rest = w.rest[count:]

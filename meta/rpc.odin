@@ -103,7 +103,7 @@ file_get :: proc(wire: ^Wire, from, to: string) {
 			stop(file, new, "cannot write %s: %v", new, write_err)
 		}
 		at += len(data)
-		part_end(wire, memory)
+		runtime.default_temp_allocator_temp_end(memory) // nothing else is freed here, but a large file has many parts
 	}
 	os.close(file)
 	if rename_err := os.rename(new, to); rename_err != nil {
@@ -137,17 +137,9 @@ file_put :: proc(wire: ^Wire, from, to: string) {
 		}
 		data := base64.encode(part[:count])
 		rpc_ask(wire, "file_write", fmt.tprintf(`{{"path":%s,"offset":%d,"last":%v,"data":"%s"}}`, json_text(to), at, at + count == int(size), data))
-		part_end(wire, memory)
+		runtime.default_temp_allocator_temp_end(memory) // nothing else is freed here, but a large file has many parts
 	}
 	transfer_tell(to, int(size), began)
-}
-
-// Nothing else is freed in this program, but a large file has many parts. A link that is encrypted keeps what it has not
-// handed out yet in the same memory.
-part_end :: proc(wire: ^Wire, memory: runtime.Arena_Temp) {
-	if !wire.secret {
-		runtime.default_temp_allocator_temp_end(memory)
-	}
 }
 
 transfer_tell :: proc(path: string, size: int, began: time.Tick) {
