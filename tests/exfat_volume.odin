@@ -25,6 +25,7 @@ Ex_Disk :: struct {
 	bytes:           []u8,
 	start:           ipc.Start, // has the clock
 	moves:           int, // so far
+	log: Ex_Log,
 	bad_from, bad_to: int, // of those, the ones that the disk refuses
 }
 
@@ -38,10 +39,30 @@ ex_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int
 	disk, memory := g_ex.bytes[first * EX_SECTOR:][:count * EX_SECTOR], exfat.s.data.bytes[at:][:count * EX_SECTOR]
 	if op == .Read {
 		copy(memory, disk)
-	} else {
-		copy(disk, memory)
+		return true
+	}
+	copy(disk, memory)
+	if log := &g_ex.log; log.on {
+		log.flushes += 1 if count == 0 else 0
+		for i in 0 ..< u64(count) {
+			if log.count == len(log.writes) {
+				return false
+			}
+			log.writes[log.count] = {first + i, log.flushes}
+			copy(log.kept[log.count][:], disk[i * EX_SECTOR:][:EX_SECTOR])
+			log.count += 1
+		}
 	}
 	return true
+}
+
+// What was written, one for each sector.
+Ex_Log :: struct {
+	on:      bool,
+	flushes: int,
+	count:   int,
+	writes:  [1024]Disk_Write,
+	kept:    [1024][EX_SECTOR]u8,
 }
 
 // An empty volume, with a service that knows nothing yet.
@@ -684,5 +705,117 @@ exfat_reads_no_other_file :: proc(t: ^testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// -- Power cuts --
+
+Ex_Cut :: struct {
+	disk: []u8, // as it is after that
+	at, count: int, // so many sectors of all
+	how:  string,
+}
+
+// Calls `look` with every state that a power cut can leave of the changes in the log, from `start` on. A disk writes what
+// comes between two flushes in any order: of that these are all beginnings, each sector alone, and all but each one.
+ex_cuts :: proc(start: []u8, data: rawptr, look: proc(data: rawptr, cut: Ex_Cut)) {
+	log := &g_ex.log
+	disk := slice.clone(start)
+	defer delete(disk)
+	put :: proc(disk: []u8, i: int) {
+		copy(disk[g_ex.log.writes[i].sector * EX_SECTOR:], g_ex.log.kept[i][:])
+	}
+	for from := 0; from < log.count; {
+		to := from
+		for to < log.count && log.writes[to].group == log.writes[from].group {
+			to += 1
+		}
+		before := slice.clone(disk) // all that was flushed
+		defer delete(before)
+		look(data, {disk, from, log.count, "in order"})
+		for i in from ..< to {
+			put(disk, i)
+			look(data, {disk, i + 1, log.count, "in order"})
+		}
+		if to - from > 1 {
+			some := slice.clone(before)
+			defer delete(some)
+			for i in from ..< to {
+				copy(some, before)
+				put(some, i)
+				look(data, {some, i, log.count, "alone"})
+				copy(some, before)
+				for other in from ..< to {
+					if other != i {
+						put(some, other)
+					}
+				}
+				look(data, {some, i, log.count, "all but this"})
+			}
+		}
+		from = to
+	}
+}
+
+// Does a change with the log on, and returns what is on the disk after it.
+ex_logged :: proc(t: ^testing.T, change: Ex_Change, c: ^ipc.Fs_Channel, start: []u8) -> []u8 {
+	copy(g_ex.bytes, start)
+	ex_restart(t)
+	g_ex.log.on, g_ex.log.count, g_ex.log.flushes = true, 0, 0
+	change.run(c)
+	g_ex.log.on = false
+	testing.expect(t, g_ex.log.count < len(g_ex.log.writes))
+	return slice.clone(g_ex.bytes)
+}
+
+// The power can go after any sector: whatever is there then can be read whole, nothing that something leads to is free,
+// and a volume on which anything is not as it should be says so.
+@(test)
+exfat_survives_power_cuts :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_furnish(t, c)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	Look :: struct {
+		t:          ^testing.T,
+		start, end: []u8,
+		name:       string,
+		cuts, lost, both: int,
+	}
+	for change in ex_changes {
+		end := ex_logged(t, change, c, start)
+		defer delete(end)
+		l := Look{t, start, end, change.name, 0, 0, 0}
+		ex_cuts(start, &l, proc(data: rawptr, cut: Ex_Cut) {
+			l := (^Look)(data)
+			r, before, after := ex_look(cut.disk), ex_look(l.start), ex_look(l.end)
+			l.cuts += 1
+			l.lost += int(r.leaked > 0)
+			l.both += int(r.shared > 0)
+			testing.expectf(l.t, r.missing == 0 && r.broken == 0, "%s, %d of %d %s: %d clusters missing, %d broken", l.name, cut.at, cut.count, cut.how, r.missing, r.broken)
+			testing.expectf(l.t, r.dirty || r.leaked + r.shared == 0, "%s, %d of %d %s: clean, with %d clusters leaked, %d shared", l.name, cut.at, cut.count, cut.how, r.leaked, r.shared)
+			for f in before.found {
+				_, stays := ex_find(after, f.path)
+				_, there := ex_find(r, f.path)
+				testing.expectf(l.t, there || !stays, "%s, %d of %d %s: %s is gone", l.name, cut.at, cut.count, cut.how, f.path)
+			}
+			for f in r.found {
+				old, was := ex_find(before, f.path)
+				new, will := ex_find(after, f.path)
+				is_old := was && f.is_directory == old.is_directory && (f.is_directory || f.size == old.size)
+				is_new := will && f.is_directory == new.is_directory && (f.is_directory || f.size == new.size)
+				testing.expectf(l.t, is_old || is_new, "%s, %d of %d %s: %s is neither the old nor the new", l.name, cut.at, cut.count, cut.how, f.path)
+				for b, i in f.data { // old, new, or in between where a file changes in place
+					if (i >= len(old.data) || b != old.data[i]) && (i >= len(new.data) || b != new.data[i]) {
+						testing.expectf(l.t, false, "%s, %d of %d %s: %s has something else at %d", l.name, cut.at, cut.count, cut.how, f.path, i)
+						break
+					}
+				}
+			}
+			free_all(context.temp_allocator)
+		})
+		testing.expect(t, l.cuts > 0)
 	}
 }
