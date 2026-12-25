@@ -32,6 +32,9 @@ g_named_keys := [?]Named_Key {
 	{"f7", 0x40}, {"f8", 0x41}, {"f9", 0x42}, {"f10", 0x43}, {"f11", 0x44}, {"f12", 0x45},
 	{"insert", 0x49}, {"home", 0x4A}, {"page_up", 0x4B}, {"delete", 0x4C}, {"end", 0x4D}, {"page_down", 0x4E},
 	{"right", 0x4F}, {"left", 0x50}, {"down", 0x51}, {"up", 0x52},
+	{"num_lock", 0x53}, {"pad_/", 0x54}, {"pad_*", 0x55}, {"pad_-", 0x56}, {"pad_plus", 0x57}, {"pad_enter", 0x58},
+	{"pad_1", 0x59}, {"pad_2", 0x5A}, {"pad_3", 0x5B}, {"pad_4", 0x5C}, {"pad_5", 0x5D}, {"pad_6", 0x5E},
+	{"pad_7", 0x5F}, {"pad_8", 0x60}, {"pad_9", 0x61}, {"pad_0", 0x62}, {"pad_.", 0x63}, {"pad_\\", 0x64},
 	{"control", 0xE0}, {"shift", 0xE1}, {"alt", 0xE2}, {"super", 0xE3},
 }
 
@@ -207,7 +210,7 @@ key_usage :: proc "contextless" (name: string) -> (usage: u8, shift, ok: bool) {
 			return k.usage, false, true
 		}
 	}
-	return 0, false, refuse("There is no such key. One is a character, or a name such as enter, escape, page_up, left, f5 or super")
+	return 0, false, refuse("There is no such key. One is a character, or a name such as enter, escape, page_up, left, f5, pad_7 or super")
 }
 
 // False if the window manager takes nothing any more.

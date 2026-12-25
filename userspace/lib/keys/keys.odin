@@ -52,17 +52,33 @@ SHIFT_BITS   :: 0x22
 @(private) KEY_F12       :: 0x45
 @(private) KEY_HOME      :: 0x4A // from here to the arrow up they come in the order of HOME to UP
 @(private) KEY_UP        :: 0x52
-@(private) KEY_PAD_ENTER :: 0x58
+@(private) KEY_NUM_LOCK  :: 0x53
+@(private) KEY_PAD       :: 0x54 // from here to its dot without a gap
+@(private) KEY_PAD_END   :: 0x63
+@(private) KEY_EUROPE_1  :: 0x32 // beside Enter
+@(private) KEY_EUROPE_2  :: 0x64 // beside the left Shift
+@(private) KEY_PAD_EQUAL :: 0x67
 @(private) KEY_MODIFIERS :: 0xE0 // eight: control, shift, alt and GUI, first left, then right
 #assert(KEY_UP - KEY_HOME == UP - HOME)
 #assert(KEY_F12 - KEY_F1 == F12 - F1)
 
-// By usage from 0x04, up to the slash at 0x38. HID Usage Tables 1.7, 10
+// The number pad, by usage from KEY_PAD, and what its keys do without Num Lock. 5 does nothing then, and 0 is Insert, for
+// which there is no Key.
 @(private)
-PLAIN :: "abcdefghijklmnopqrstuvwxyz1234567890\n\x1B\x08\t -=[]\\\x00;'`,./"
+PAD :: "/*-+\n1234567890."
+@(private, rodata)
+PAD_MOVES := [len(PAD)]Key{5 = END, 6 = DOWN, 7 = PAGE_DOWN, 8 = LEFT, 10 = RIGHT, 11 = HOME, 12 = UP, 13 = PAGE_UP, 15 = DELETE}
 @(private)
-SHIFTED :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\x1B\x08\t _+{}|\x00:\"~<>?"
-#assert(len(PLAIN) == 0x38 - 0x04 + 1 && len(SHIFTED) == len(PLAIN))
+PAD_DIGITS :: 5 // the first of those that change with Num Lock
+#assert(len(PAD) == KEY_PAD_END - KEY_PAD + 1 && PAD[PAD_DIGITS] == '1')
+
+// By usage from 0x04, up to the slash at 0x38. HID Usage Tables 1.7, 10. The two keys that only European keyboards have
+// type a backslash, as long as there is only this layout.
+@(private)
+PLAIN :: "abcdefghijklmnopqrstuvwxyz1234567890\n\x1B\x08\t -=[]\\\\;'`,./"
+@(private)
+SHIFTED :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\x1B\x08\t _+{}||:\"~<>?"
+#assert(len(PLAIN) == 0x38 - 0x04 + 1 && len(SHIFTED) == len(PLAIN) && PLAIN[KEY_EUROPE_1 - 0x04] == '\\')
 
 @(private)
 REPEAT_FIRST_US :: u64(400_000) // our choice, if the State has no other
@@ -72,6 +88,7 @@ REPEAT_NEXT_US  :: u64(33_000) // our choice
 State :: struct {
 	modifiers: u8, // one bit for each key from KEY_MODIFIERS on that is down
 	caps_lock: bool,
+	pad_moves: bool, // Num Lock is off. It is on at the start, as most press a number there to type it
 	held:      u8, // the key that repeats, or 0
 	repeat_us: u64, // when it does so next; 0 is never
 	repeat_first_us, repeat_next_us: u64, // by the caller, if not 0: until it repeats, and between two of them
@@ -94,13 +111,17 @@ take :: proc "contextless" (state: ^State, usage: u8, down: bool, now_us: u64) -
 		state.caps_lock = !state.caps_lock
 		return 0
 	}
+	if usage == KEY_NUM_LOCK {
+		state.pad_moves = !state.pad_moves
+		return 0
+	}
 	key := key_of(state^, usage)
 	// One that stands for nothing would only wake the program
 	state.held, state.repeat_us = usage, now_us + (state.repeat_first_us if state.repeat_first_us != 0 else REPEAT_FIRST_US) if key != 0 else 0
 	return key
 }
 
-// Takes all keys for up, as when they go to somebody else. Caps Lock stays.
+// Takes all keys for up, as when they go to somebody else. Caps Lock and Num Lock stay.
 release :: proc "contextless" (state: ^State) {
 	state.modifiers, state.held, state.repeat_us = 0, 0, 0
 }
@@ -124,10 +145,19 @@ key_of :: proc "contextless" (state: State, usage: u8) -> Key {
 	if usage >= KEY_F1 && usage <= KEY_F12 {
 		return with | (SHIFT if shift else 0) | (F1 + Key(usage - KEY_F1))
 	}
-	if usage == KEY_PAD_ENTER {
-		return with | ENTER
+	if usage >= KEY_PAD && usage <= KEY_PAD_END {
+		at := int(usage - KEY_PAD)
+		if at >= PAD_DIGITS && state.pad_moves != shift { // Shift does the other of the two
+			move := PAD_MOVES[at]
+			return with | (SHIFT if shift else 0) | move if move != 0 else 0
+		}
+		pad := PAD
+		return with | Key(pad[at])
 	}
-	index := int(usage) - 0x04
+	if usage == KEY_PAD_EQUAL {
+		return with | '='
+	}
+	index := int(usage if usage != KEY_EUROPE_2 else KEY_EUROPE_1) - 0x04
 	if index < 0 || index >= len(PLAIN) {
 		return 0
 	}
