@@ -96,6 +96,41 @@ pdf_text_can_be_stopped :: proc(t: ^testing.T) {
 	testing.expect_value(t, error, pdf.Error.Stopped)
 }
 
+// The first links count, however many a page says that it has. The last case is a page in a stream of objects.
+@(test)
+pdf_links_in_order :: proc(t: ^testing.T) {
+	d := new(pdf.Document)
+	memory := make([]u8, pdf.MEMORY_BYTES_LEAST)
+	defer {
+		free(d)
+		delete(memory)
+	}
+	links := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 200 {
+		fmt.sbprintf(&links, "<</Subtype/Text>><</Subtype/Link/Rect[%d 0 %d 10]/A<</S/URI/URI(http://a/%d)>>>>", i, i + 5, i)
+	}
+	page := fmt.tprintf("<</Type/Page/Parent 2 0 R/Annots[%s]>>", strings.to_string(links))
+	HEAD :: "%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 600 800]>>endobj\n"
+	for file in ([]string {
+			fmt.tprintf("%s3 0 obj%sendobj\ntrailer<</Size 4/Root 1 0 R>>\n", HEAD, page),
+			fmt.tprintf("%s4 0 obj<</Type/ObjStm/N 1/First 4/Length %d>>stream\n3 0 %s\nendstream endobj\ntrailer<</Size 5/Root 1 0 R>>\n", HEAD, 4 + len(page), page),
+		}) {
+		testing.expect_value(t, pdf.open(d, transmute([]u8)file, memory), pdf.Error.None)
+		buffer: [64]u8
+		used := d.arena.used
+		walk := pdf.links_begin(d, 0)
+		count := 0
+		for link in pdf.link_next(d, &walk, buffer[:]) {
+			testing.expect_value(t, link.uri, fmt.tprintf("http://a/%d", count))
+			testing.expect_value(t, int(link.box.x0), count)
+			count += 1
+		}
+		pdf.links_end(&walk)
+		testing.expect_value(t, count, 200)
+		testing.expect_value(t, d.arena.used, used)
+	}
+}
+
 // Without its table of objects a file is searched for them. What is left of a page is shown.
 @(test)
 pdf_survives_damage :: proc(t: ^testing.T) {

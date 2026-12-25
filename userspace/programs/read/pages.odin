@@ -305,9 +305,11 @@ sheet_get :: proc "contextless" (d: ^Document, page: int) -> ^Sheet {
 		return nil
 	}
 	s.used = g_pictures
-	at, used := 0, 0
+	used := 0
+	links := pdf.links_begin(&d.paged.document, page)
+	defer pdf.links_end(&links)
 	for s.link_count < LINKS_MOST {
-		link := pdf.link_next(&d.paged.document, page, &at, s.uris[used:]) or_break
+		link := pdf.link_next(&d.paged.document, &links, s.uris[used:]) or_break
 		length := copy(s.uris[used:], link.uri)
 		s.links[s.link_count] = {link.box, link.target, used, length}
 		s.link_count += 1

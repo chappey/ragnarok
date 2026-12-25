@@ -231,20 +231,43 @@ Link :: struct {
 	uri:    string, // in the buffer of the caller
 }
 
-/*
-The next link of a page:
+Links :: struct {
+	list: Value,
+	at:   int,
+	page: int,
+	temp: dsa.Temp_Arena,
+}
 
-	at := 0
-	for link in pdf.link_next(&d, page, &at, buffer[:]) {}
+/*
+Goes through the links of a page:
+
+	links := pdf.links_begin(&d, page)
+	for link in pdf.link_next(&d, &links, buffer[:]) {}
+	pdf.links_end(&links)
+
+Nothing else may use the document until the end. One budget of work is for all of them together.
 */
-link_next :: proc "contextless" (d: ^Document, page: int, at: ^int, buffer: []u8) -> (link: Link, ok: bool) {
-	if page < 0 || page >= len(d.pages) {
+links_begin :: proc "contextless" (d: ^Document, page: int) -> (l: Links) {
+	work_begin(d, WORK_PAGE)
+	l.temp = dsa.arena_temp_begin(&d.arena)
+	if page >= 0 && page < len(d.pages) {
+		l.page = page
+		l.list = hold(d, get(d, object_load(d, d.pages[page].object), "Annots"))
+	}
+	return
+}
+
+links_end :: proc "contextless" (l: ^Links) {
+	dsa.arena_temp_end(l.temp)
+}
+
+link_next :: proc "contextless" (d: ^Document, l: ^Links, buffer: []u8) -> (link: Link, ok: bool) {
+	if l.list.kind != .Array {
 		return
 	}
-	work_begin(d, WORK_PAGE)
-	p := d.pages[page]
+	p := d.pages[l.page]
 	for {
-		v := item_get(d, get(d, object_load(d, p.object), "Annots"), at) or_return
+		v := item_get(d, l.list, &l.at) or_return
 		if !name_is(get(d, v, "Subtype"), "Link") {
 			continue
 		}
