@@ -1,5 +1,6 @@
 package exfat
 
+import "lib:fat"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
@@ -226,7 +227,7 @@ append_chunk :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Err
 			d.last = cluster
 		}
 		part := min(count - done, int(u64(v.cluster_bytes) - within))
-		at := cluster_sector(d.last) + within / u64(sector)
+		at := fat.cluster_sector(&g_volume, d.last) + within / u64(sector)
 		if !sectors_write(at, u32(math.ceil_div(part, sector)), done) {
 			return .Broken
 		}
@@ -456,7 +457,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 	if cluster == 0 {
 		return
 	}
-	return cluster_sector(cluster) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
+	return fat.cluster_sector(&g_volume, cluster) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
 }
 
 // Finds unused entries in a row for a new set. The directory grows if it has to.
@@ -570,7 +571,7 @@ chain_make :: proc "contextless" (f: ^File, clusters: u32) -> bool {
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
 	bytes_clear(s.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
 	for i in 0 ..< u64(g_volume.cluster_bytes / g_volume.sector_size) {
-		sectors_write(cluster_sector(cluster) + i, 1, SECTOR_AT) or_return
+		sectors_write(fat.cluster_sector(&g_volume, cluster) + i, 1, SECTOR_AT) or_return
 	}
 	return true
 }

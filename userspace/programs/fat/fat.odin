@@ -6,7 +6,6 @@ package fat_service
 
 import "lib:fat"
 import "lib:ipc"
-import "lib:math"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: ipc.FILE_BYTES
@@ -14,14 +13,11 @@ SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
 
 // A file or directory, and the place of a reader in it.
 File :: struct {
-	first:        u32, // cluster
+	using chain:  fat.Chain,
 	size:         u32, // bytes; 0 for a directory
 	is_directory: bool,
 	is_root:      bool,
 	modified:     i64, // as in ipc.Fs_Channel; its zone is not on the disk, so it is taken as UTC
-	// The cluster last found, so that reading on does not walk the chain from the start.
-	at_index:     u32,
-	at_cluster:   u32, // 0: none
 }
 
 g_table_kept: u32 // the sector at TABLE_AT; 0, the boot sector, means none
@@ -93,17 +89,16 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 }
 
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
-sectors_read :: proc "contextless" (first, count: u32, into: int) -> bool {
+sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return g_move(.Read, u64(first) * u64(per), count * per, into)
+	return g_move(.Read, first * u64(per), count * per, into)
 }
 
 volume_open :: proc "contextless" () -> bool {
 	return s.blocks > 0 && g_move(.Read, 0, 1, SECTOR_AT) && fat.volume_check(&g_volume, (^fat.Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
 }
 
-// The table's entry for `cluster`: the next cluster of its chain, or fat.ENTRY_END and above.
-// False for anything else: free, bad or outside the volume. Microsoft FAT 1.03, "FAT Type Determination"
+// A fat.Table_Next. Microsoft FAT 1.03, "FAT Type Determination"
 table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 	v := &g_volume
 	mask := fat.ENTRY_MASK
@@ -119,7 +114,7 @@ table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 		next, mask = both >> 4 if cluster & 1 != 0 else both & 0xFFF, 0xFFF
 	}
 	if next >= fat.ENTRY_END & mask {
-		return fat.ENTRY_END, true
+		return 0, true
 	}
 	return next, next >= 2 && next <= v.clusters + 1
 }
@@ -129,7 +124,7 @@ table_bytes :: proc "contextless" (offset: u32) -> (at: ^u8, ok: bool) {
 	sector := g_volume.table_start + offset / g_volume.sector_size
 	if g_table_kept != sector {
 		g_table_kept = 0
-		sectors_read(sector, 1, TABLE_AT) or_return
+		sectors_read(u64(sector), 1, TABLE_AT) or_return
 		g_table_kept = sector
 	}
 	return &s.data.bytes[TABLE_AT + int(offset % g_volume.sector_size)], true
@@ -139,84 +134,14 @@ root_file :: proc "contextless" () -> File {
 	return {first = g_volume.root, is_directory = true, is_root = true}
 }
 
-// The cluster that is number `index` of the chain; 0 if the chain ends before it.
-// Drivers 10.2: a chain longer than the volume has clusters is a loop.
-chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok: bool) {
-	v := &g_volume
-	if f.at_cluster == 0 || index < f.at_index {
-		if f.first < 2 || f.first > v.clusters + 1 {
-			return
-		}
-		f.at_index, f.at_cluster = 0, f.first
-	}
-	for f.at_index < index {
-		next := table_next(f.at_cluster) or_return
-		if next >= fat.ENTRY_END {
-			return 0, true
-		}
-		if f.at_index + 1 >= v.clusters {
-			return
-		}
-		f.at_index += 1
-		f.at_cluster = next
-	}
-	return f.at_cluster, true
-}
-
-// Brings `length` bytes of the chain, or of a root that has none, to `into` in the memory it shares with the disk, less only where the chain ends.
-// What is not a whole sector passes through SECTOR_AT, where a single sector may also stay.
+// Brings `length` bytes of the chain to `into`, as fat.chain_read. Of a root that has none it is one sector.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
 	v := &g_volume
-	sector_size := int(v.sector_size)
-	cluster_size := u64(v.cluster_sectors) * u64(v.sector_size)
-	for count < length {
-		at := offset + u64(count)
-		first, within, run := v.root_start, int(at), int(v.data_start - v.root_start) * sector_size
-		start, cluster := u32(at / cluster_size), u32(0)
-		if f.is_root && v.kind != .Fat32 {
-			if at >= u64(run) {
-				break
-			}
-		} else {
-			cluster = chain_cluster(f, start) or_return
-			if cluster == 0 {
-				break
-			}
-			first, within, run = v.data_start + (cluster - 2) * v.cluster_sectors, int(at % cluster_size), int(cluster_size)
-			// With as many clusters behind it as follow each other on the disk, as each command takes about as long.
-			index := start
-			for next := cluster; run - within < length - count; run += int(cluster_size) {
-				index, next = index + 1, next + 1
-				if found, good := chain_cluster(f, index); !good || found != next { // the next round says what is wrong
-					break
-				}
-			}
-		}
-		sector := first + u32(within / sector_size)
-		skip := within % sector_size
-		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
-		// there still is room, and moves up.
-		to := math.ceil_div(into + count, 512) * 512
-		part := 0
-		whole := min(into + length - to, run - within) / sector_size
-		if skip == 0 && whole > 0 {
-			sectors_read(sector, u32(whole), to) or_return
-			if to != into + count {
-				copy(s.data.bytes[into + count:], s.data.bytes[to:][:whole * sector_size])
-			}
-			part = whole * sector_size
-		} else {
-			sectors_read(sector, 1, SECTOR_AT) or_return
-			part = min(length - count, sector_size - skip)
-			copy(s.data.bytes[into + count:][:part], s.data.bytes[SECTOR_AT + skip:][:part])
-		}
-		count += part
-		// A chain is only walked forwards, so the place in it must not be beyond what is still to be read of this run.
-		if ahead := u32(u64(within + part) / cluster_size); cluster != 0 && within + part < run {
-			f.at_index, f.at_cluster = start + ahead, cluster + ahead
-		}
+	if f.is_root && v.kind != .Fat32 {
+		sector := u64(v.root_start) + offset / u64(v.sector_size)
+		return (length if sector < v.heap_start else 0), sector >= v.heap_start || sectors_read(sector, 1, into)
 	}
-	return count, true
+	return fat.chain_read({v, table_next, sectors_read, s.data.bytes[:], SECTOR_AT}, f, offset, into, length)
 }
 
 // Reads the file from `offset` on to the start of that memory: up to its end, so 0 there and

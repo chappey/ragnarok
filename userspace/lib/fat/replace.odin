@@ -74,7 +74,7 @@ replace_open :: proc "contextless" (r: ^Replacer, move: Move, user_ptr: rawptr, 
 		return .Disk
 	}
 	if !volume_check(&r.volume, b, SECTOR, sectors) || b.flags & FLAGS_ONE_FAT != 0 || r.volume.kind != .Fat32 || r.volume.sector_size != SECTOR ||
-	   r.volume.clusters > CLUSTERS_MOST - 2 || r.volume.cluster_sectors * SECTOR > RUN_BYTES {
+	   r.volume.clusters > CLUSTERS_MOST - 2 || r.volume.cluster_bytes > RUN_BYTES {
 		return .No_Volume
 	}
 	r.tables, r.table_sectors = u32(b.fats), b.fat_sectors_32
@@ -154,7 +154,7 @@ file_begin :: proc "contextless" (r: ^Replacer, path: string, size: u64) -> Erro
 
 // The next part: whole clusters, but for the last one. RUN_BYTES always is.
 file_add :: proc "contextless" (r: ^Replacer, data: []u8) -> Error {
-	cluster_bytes := int(r.volume.cluster_sectors) * SECTOR
+	cluster_bytes := int(r.volume.cluster_bytes)
 	if len(data) > int(r.left) || len(data) != int(r.left) && len(data) % cluster_bytes != 0 {
 		return .Misuse
 	}
@@ -181,7 +181,7 @@ file_add :: proc "contextless" (r: ^Replacer, data: []u8) -> Error {
 		for &b in r.buffer[size:count * cluster_bytes] {
 			b = 0
 		}
-		if !r.move(r.user_ptr, true, cluster_sector(r, first), r.buffer[:count * cluster_bytes]) {
+		if !r.move(r.user_ptr, true, cluster_sector(&r.volume, first), r.buffer[:count * cluster_bytes]) {
 			return .Disk
 		}
 		done += size
@@ -209,7 +209,7 @@ replace_commit :: proc "contextless" (r: ^Replacer) -> Error {
 	flush(r) or_return
 
 	copy(r.buffer[:SECTOR], ([^]u8)(&root)[:SECTOR])
-	if !r.move(r.user_ptr, true, cluster_sector(r, r.volume.root), r.buffer[:SECTOR]) {
+	if !r.move(r.user_ptr, true, cluster_sector(&r.volume, r.volume.root), r.buffer[:SECTOR]) {
 		return .Disk
 	}
 	flush(r) or_return
@@ -227,7 +227,7 @@ replace_commit :: proc "contextless" (r: ^Replacer) -> Error {
 // says which node it is.
 @(private)
 root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -> Error {
-	if !r.move(r.user_ptr, false, cluster_sector(r, r.volume.root), r.buffer[:SECTOR]) {
+	if !r.move(r.user_ptr, false, cluster_sector(&r.volume, r.volume.root), r.buffer[:SECTOR]) {
 		return .Disk
 	}
 	old := (^[ROOT_ENTRIES]Dir_Entry)(&r.buffer)^
@@ -260,7 +260,7 @@ root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -
 		}
 		set = 0
 	}
-	if !ended && (r.volume.cluster_sectors > 1 || r.table[r.volume.root] & ENTRY_MASK < ENTRY_END) {
+	if !ended && (r.volume.cluster_bytes > SECTOR || r.table[r.volume.root] & ENTRY_MASK < ENTRY_END) {
 		return .Full
 	}
 	for i in 0 ..< count { // nobody needs them, and here they mean something else
@@ -288,7 +288,7 @@ root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -
 // Gives each folder its clusters, and then writes them, as those above and below name each other.
 @(private)
 folders_write :: proc "contextless" (r: ^Replacer) -> Error {
-	cluster_bytes := int(r.volume.cluster_sectors) * SECTOR
+	cluster_bytes := int(r.volume.cluster_bytes)
 	for &n in r.nodes[:r.count] {
 		n.entries = 2 // "." and ".."
 	}
@@ -340,7 +340,7 @@ folders_write :: proc "contextless" (r: ^Replacer) -> Error {
 		}
 		at := n.first
 		for done := 0; done < n.entries * size_of(Dir_Entry); done += cluster_bytes {
-			if !r.move(r.user_ptr, true, cluster_sector(r, at), r.buffer[done:][:cluster_bytes]) {
+			if !r.move(r.user_ptr, true, cluster_sector(&r.volume, at), r.buffer[done:][:cluster_bytes]) {
 				return .Disk
 			}
 			at = r.table[at] & ENTRY_MASK
@@ -453,11 +453,6 @@ table_entries :: proc "contextless" (r: ^Replacer) -> int {
 	return (int(r.volume.clusters) + 2 + SECTOR / 4 - 1) / (SECTOR / 4) * (SECTOR / 4) // whole sectors
 }
 
-@(private)
-cluster_sector :: proc "contextless" (r: ^Replacer, cluster: u32) -> u64 {
-	return u64(r.volume.data_start) + u64(cluster - 2) * u64(r.volume.cluster_sectors)
-}
-
 // The next one that nothing uses, or 0. It stays free until it is taken.
 @(private)
 cluster_free :: proc "contextless" (r: ^Replacer) -> u32 {
@@ -495,12 +490,12 @@ used_find :: proc "contextless" (r: ^Replacer) -> Error {
 	depth := 1
 	chain_mark(r, r.volume.root) or_return
 	r.stack[0] = r.volume.root
-	cluster_bytes := int(r.volume.cluster_sectors) * SECTOR
+	cluster_bytes := int(r.volume.cluster_bytes)
 	for depth > 0 {
 		depth -= 1
 		at := r.stack[depth]
 		folder: for at < ENTRY_BAD { // chain_mark has seen that it ends
-			if !r.move(r.user_ptr, false, cluster_sector(r, at), r.buffer[:cluster_bytes]) {
+			if !r.move(r.user_ptr, false, cluster_sector(&r.volume, at), r.buffer[:cluster_bytes]) {
 				return .Disk
 			}
 			for entry in ([^]Dir_Entry)(&r.buffer)[:cluster_bytes / size_of(Dir_Entry)] {

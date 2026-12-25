@@ -4,41 +4,32 @@ writes one whole file at a time. Services 3
 */
 package exfat
 
+import "lib:fat"
 import "lib:ipc"
-import "lib:math"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: ipc.FILE_BYTES
 SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
 #assert(BOOT_REGION_SECTORS * ipc.SECTOR_BYTES_MOST <= ipc.FILE_BYTES)
 
-// Sector numbers count from the start of the volume, in the volume's sectors.
 Volume :: struct {
-	sector_size:   u32,
-	cluster_bytes: u32,
-	table_start:   u64, // of the allocation table in use
-	heap_start:    u64, // of cluster 2
-	clusters:      u32, // numbered 2 to clusters + 1
-	root:          u32,
-	kept:          u64, // the sector at TABLE_AT; 0, the boot sector, means none
-	kept_dirty:    bool, // it is newer than the disk
-	writable:      bool,
+	using heap:  fat.Heap,
+	table_start: u64, // the sector of the allocation table in use
+	root:        u32,
+	kept:        u64, // the sector at TABLE_AT; 0, the boot sector, means none
+	kept_dirty:  bool, // it is newer than the disk
+	writable:    bool,
 }
 
 // A file or directory, and the place of a reader in it.
 File :: struct {
-	first:        u32, // cluster
+	using chain:  fat.Chain, // contiguous: NoFatChain
 	size:         u64, // bytes
 	valid:        u64, // of those, how many have been written
-	contiguous:   bool, // NoFatChain
 	is_directory: bool,
 	is_root:      bool,
 	modified:     i64, // as in ipc.Fs_Channel
 	modified_10ms: u8, // and how far into the two seconds that it counts in
-	// The cluster last found, so that reading on does not walk the chain from the start.
-	at_index:     u32,
-	at_cluster:   u32, // 0: none
-	mark:         u32, // a cluster passed earlier: meeting it again is a loop
 }
 
 s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
@@ -260,11 +251,13 @@ volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, sectors: u64, s
 	return true
 }
 
-// The table's entry for `cluster`: the next cluster of its chain, or ENTRY_END.
-// False for anything else: free, bad or outside the volume.
+// A fat.Table_Next.
 table_next :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 	next = (table_entry(cluster) or_return)^
-	return next, next == ENTRY_END || (next >= 2 && u64(next) <= u64(g_volume.clusters) + 1)
+	if next == ENTRY_END {
+		return 0, true
+	}
+	return next, next >= 2 && u64(next) <= u64(g_volume.clusters) + 1
 }
 
 // Brings the sector of an entry to TABLE_AT.
@@ -281,79 +274,15 @@ table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 	return &([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per], true
 }
 
-// The first sector of a cluster.
-cluster_sector :: proc "contextless" (cluster: u32) -> u64 {
-	return g_volume.heap_start + u64(cluster - 2) * u64(g_volume.cluster_bytes / g_volume.sector_size)
-}
-
 // The cluster that is number `index` of the file; 0 if its chain ends before that.
-// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6342-nofatchain-field
 chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok: bool) {
-	v := &g_volume
-	if f.first < 2 || u64(f.first) > u64(v.clusters) + 1 {
-		return
-	}
-	if f.contiguous {
-		at := u64(f.first) + u64(index)
-		return u32(at), at <= u64(v.clusters) + 1
-	}
-	if f.at_cluster == 0 || index < f.at_index {
-		f.at_index, f.at_cluster, f.mark = 0, f.first, f.first
-	}
-	for f.at_index < index {
-		next := table_next(f.at_cluster) or_return
-		if next == ENTRY_END {
-			return 0, true
-		}
-		// A loop: the mark moves up at every power of two, so one of any length comes back to it.
-		if next == f.mark || f.at_index + 1 >= v.clusters {
-			return
-		}
-		f.at_index += 1
-		f.at_cluster = next
-		if f.at_index & (f.at_index - 1) == 0 {
-			f.mark = next
-		}
-	}
-	return f.at_cluster, true
+	return fat.chain_cluster(&g_volume, table_next, f, u64(index))
 }
 
 // Brings `length` bytes of the file's clusters to `into` in the memory it shares with the disk, less only where the
-// chain ends. What is not a whole sector passes through SECTOR_AT.
+// chain ends.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
-	v := &g_volume
-	sector_size := int(v.sector_size)
-	for count < length {
-		at := offset + u64(count)
-		index := at / u64(v.cluster_bytes)
-		if index >= u64(v.clusters) {
-			return
-		}
-		cluster := chain_cluster(f, u32(index)) or_return
-		if cluster == 0 {
-			break
-		}
-		within := int(at % u64(v.cluster_bytes))
-		sector := cluster_sector(cluster) + u64(within / sector_size)
-		skip := within % sector_size
-		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
-		// there still is room, and moves up.
-		to := math.ceil_div(into + count, 512) * 512
-		whole := min(into + length - to, int(v.cluster_bytes) - within) / sector_size
-		if skip == 0 && whole > 0 {
-			sectors_read(sector, u32(whole), to) or_return
-			if to != into + count {
-				copy(s.data.bytes[into + count:], s.data.bytes[to:][:whole * sector_size])
-			}
-			count += whole * sector_size
-		} else {
-			sectors_read(sector, 1, SECTOR_AT) or_return
-			part := min(length - count, sector_size - skip)
-			copy(s.data.bytes[into + count:][:part], s.data.bytes[SECTOR_AT + skip:][:part])
-			count += part
-		}
-	}
-	return count, true
+	return fat.chain_read({&g_volume, table_next, sectors_read, s.data.bytes[:], SECTOR_AT}, f, offset, into, length)
 }
 
 // Reads the file from `offset` on to the start of that memory: up to its end, so 0 there and

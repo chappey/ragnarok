@@ -87,14 +87,14 @@ running_find :: proc "contextless" (path: string) -> (s: Source, error: ipc.Fs_E
 
 // The entry of a name in the folder that begins at a cluster.
 entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_Entry, error: ipc.Fs_Error) {
-	cluster_bytes := int(g_replacer.volume.cluster_sectors) * fat.SECTOR
+	cluster_bytes := int(g_replacer.volume.cluster_bytes)
 	long: fat.Long_Name // in front of the next entry
 	at := folder
 	for seen := 0; seen < fat.DIR_ENTRIES_MOST && at < fat.ENTRY_BAD; {
 		if !cluster_is_good(at) {
 			return {}, .Broken
 		}
-		if !move(nil, false, cluster_sector(at), g_folder[:cluster_bytes]) {
+		if !move(nil, false, fat.cluster_sector(&g_replacer.volume, at), g_folder[:cluster_bytes]) {
 			return {}, .Broken
 		}
 		for &entry in ([^]fat.Dir_Entry)(&g_folder)[:cluster_bytes / size_of(fat.Dir_Entry)] {
@@ -123,7 +123,7 @@ entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_
 
 // Whole clusters each time, but for the last one, and as many at once as lie behind each other.
 running_read :: proc "contextless" (s: ^Source, into: []u8, wanted: int) -> ipc.Fs_Error {
-	cluster_bytes := int(g_replacer.volume.cluster_sectors) * fat.SECTOR
+	cluster_bytes := int(g_replacer.volume.cluster_bytes)
 	for done := 0; done < wanted; {
 		first, count := s.cluster, 0
 		for done + count * cluster_bytes < wanted && s.cluster == first + u32(count) {
@@ -134,7 +134,7 @@ running_read :: proc "contextless" (s: ^Source, into: []u8, wanted: int) -> ipc.
 			count += 1
 		}
 		bytes := min(count * cluster_bytes, (wanted - done + fat.SECTOR - 1) / fat.SECTOR * fat.SECTOR)
-		if !move(nil, false, cluster_sector(first), into[done:][:bytes]) {
+		if !move(nil, false, fat.cluster_sector(&g_replacer.volume, first), into[done:][:bytes]) {
 			return .Broken
 		}
 		done += bytes
@@ -144,9 +144,4 @@ running_read :: proc "contextless" (s: ^Source, into: []u8, wanted: int) -> ipc.
 
 cluster_is_good :: proc "contextless" (cluster: u32) -> bool {
 	return cluster >= 2 && cluster <= g_replacer.volume.clusters + 1
-}
-
-cluster_sector :: proc "contextless" (cluster: u32) -> u64 {
-	v := &g_replacer.volume
-	return u64(v.data_start) + u64(cluster - 2) * u64(v.cluster_sectors)
 }

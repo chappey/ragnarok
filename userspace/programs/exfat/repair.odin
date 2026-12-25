@@ -1,6 +1,7 @@
 package exfat
 
 import "base:intrinsics"
+import "lib:fat"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
@@ -378,7 +379,7 @@ folder_build :: proc "contextless" () -> bool {
 	}
 	k.moves += 1
 	f.size += part
-	return sectors_write(cluster_sector(p.last) + within / u64(v.sector_size), u32(part) / v.sector_size, 0)
+	return sectors_write(fat.cluster_sector(&g_volume, p.last) + within / u64(v.sector_size), u32(part) / v.sector_size, 0)
 }
 
 @(private="file")

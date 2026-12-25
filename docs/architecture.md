@@ -166,7 +166,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:opener` | File type associations and launching | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
-| `lib:fat` | FAT structures, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
+| `lib:fat` | FAT structures, reading along chains of clusters, also for exFAT, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
 | `lib:mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
 | `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
 | `lib:machine` | The report on the hardware that `hw` prints | |

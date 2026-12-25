@@ -268,8 +268,8 @@ exfat_reads_from_anywhere :: proc(t: ^testing.T) {
 		g_ex.moves = 0
 		testing.expect_value(t, ex_call(0, c, .Read), ipc.Fs_Error.None)
 		testing.expectf(t, slice.equal(c.data.bytes[:c.count], part), "another part of %d from %d on", length, offset)
-		clusters := (offset % EX_CLUSTER + len(part) + EX_CLUSTER - 1) / EX_CLUSTER
-		testing.expectf(t, g_ex.moves <= clusters + 3 + 2, "%d requests for %d bytes from %d on", g_ex.moves, len(part), offset) // two for the table
+		// All clusters follow each other: the two ends, one between them that moves up and one behind that, and two for the table
+		testing.expectf(t, g_ex.moves <= 6, "%d requests for %d bytes from %d on", g_ex.moves, len(part), offset)
 	}
 	free_all(context.temp_allocator)
 }

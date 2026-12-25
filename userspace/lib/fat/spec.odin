@@ -98,15 +98,12 @@ CLUSTER_BYTES_MOST :: 64 * 1024 // that any system allows. Microsoft FAT 1.03, "
 
 // Sector numbers count from the start of the volume, in the volume's sectors.
 Volume :: struct {
-	sector_size:     u32,
-	cluster_sectors: u32,
-	table_start:     u32, // of the allocation table in use
-	data_start:      u32, // of cluster 2
-	clusters:        u32, // numbered 2 to clusters + 1
-	root:            u32, // cluster, of FAT32
-	kind:            Kind,
-	root_start:      u32, // the root of the others is in no cluster, but in sectors of its own
-	root_entries:    u32, // 0: FAT32
+	using heap:   Heap,
+	table_start:  u32, // of the allocation table in use
+	root:         u32, // cluster, of FAT32
+	kind:         Kind,
+	root_start:   u32, // the root of the others is in no cluster, but in sectors of its own
+	root_entries: u32, // 0: FAT32
 }
 
 // Fills in the layout of `v` if every number of the boot sector makes sense.
@@ -149,8 +146,8 @@ volume_check :: proc "contextless" (v: ^Volume, b: ^Boot_Sector, block_size: u32
 		table = u32(b.flags & 0x0F) if b.flags & FLAGS_ONE_FAT != 0 else 0
 	}
 	v^ = {
-		sector_size = sector, cluster_sectors = spc, clusters = u32(clusters), kind = kind,
-		table_start = u32(b.reserved_sectors) + table * u32(fat_sectors), data_start = u32(data_start),
+		heap = {sector_size = sector, cluster_bytes = spc * sector, heap_start = data_start, clusters = u32(clusters)},
+		kind = kind, table_start = u32(b.reserved_sectors) + table * u32(fat_sectors),
 		root = b.root_cluster if is_32 else 0, root_start = u32(root_start), root_entries = u32(b.root_entries),
 	}
 	return true
