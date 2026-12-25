@@ -234,14 +234,16 @@ link :: proc "contextless" (d: ^Document, id, parent, next: Id) {
 	}
 }
 
-// Finds the elements anew that all pages have, after a change to the Document or its <html>.
+// Finds the elements anew that all pages have, after a change to the Document or its <html>. Returns how many it looked at.
 // https://html.spec.whatwg.org/multipage/dom.html#dom-document-body
-roots_find :: proc "contextless" (d: ^Document) {
+roots_find :: proc "contextless" (d: ^Document) -> (steps: int) {
 	d.html, d.head, d.body = 0, 0, 0
 	for at := d.nodes[ROOT].first; at != 0 && d.html == 0; at = d.nodes[at].next {
+		steps += 1
 		d.html = at if d.nodes[at].kind == .Element else 0
 	}
-	for at := d.nodes[d.html].first; at != 0; at = d.nodes[at].next {
+	for at := d.nodes[d.html].first; at != 0 && (d.head == 0 || d.body == 0); at = d.nodes[at].next {
+		steps += 1
 		n := &d.nodes[at]
 		switch {
 		case n.kind != .Element || n.space != .None:
@@ -249,6 +251,7 @@ roots_find :: proc "contextless" (d: ^Document) {
 		case (n.tag == .Body || n.tag == .Frameset) && d.body == 0: d.body = at
 		}
 	}
+	return
 }
 
 // Frees a node and all in it. Nobody can find it any more, not even by what has its number later.
@@ -313,6 +316,9 @@ attr_set :: proc "contextless" (d: ^Document, id: Id, name, value: string) -> bo
 	}
 	attrs_own(d, id, !has) or_return
 	used := d.used
+	if used + len(name) + len(value) > len(d.bytes) {
+		return false // before anything is written, as `value` may stand where the name would come
+	}
 	called := span_new(d, name) or_return if !has else Span{}
 	s, ok := span_new(d, value)
 	if !ok {

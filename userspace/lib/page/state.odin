@@ -114,10 +114,47 @@ attr_changed :: proc "contextless" (p: ^Page, id: Id, name, before: string) -> b
 	return css.attr_changed(&p.c, id, name, before) || p.places_due
 }
 
+// A node was put into the page, or taken out of what is `up`. `restyle` has something to do then. After all such changes
+// that belong together, in the Document or its <html>, the caller has to call html.roots_find, once.
+node_added :: proc "contextless" (p: ^Page, id: Id) {
+	css.node_added(&p.c, id)
+	kids_changed(p, p.d.nodes[id].parent)
+}
+
+node_removed :: proc "contextless" (p: ^Page, id, up: Id) {
+	css.node_removed(&p.c, id, up)
+	kids_changed(p, up)
+}
+
+// Another text, in `up`
+text_changed :: proc "contextless" (p: ^Page, up: Id) {
+	css.kids_changed(&p.c, up)
+	p.places_due |= p.d.nodes[up].user != 0
+}
+
+@(private)
+kids_changed :: proc "contextless" (p: ^Page, up: Id) {
+	p.places_due |= p.d.nodes[up].user != 0 || up == html.ROOT
+}
+
+// Makes room for new nodes and text in the middle of a script. What was drawn is forgotten, as it named some of the old
+// ones, so there has to be a `restyle` before anything is painted.
+room_make :: proc "contextless" (p: ^Page) {
+	p.l.out_count, p.l.box_count, p.mark_count = 0, min(p.l.box_count, 1), 0
+	p.places_due = true
+	html.compact(&p.d, ([^]u8)(&p.group)[:size_of(p.group)], nil if p.parser.over else &p.parser)
+	html.places_reuse(&p.d)
+}
+
 // Shows what changed since the last time, with as little work as that takes. The places are only found again if
 // something about them is another one: then it is Places.
 restyle :: proc "contextless" (p: ^Page, top: Id) -> (changed: css.Changed) {
-	changed = css.styles_update(&p.c)
+	if p.c.is_made {
+		changed = css.styles_update(&p.c)
+	} else {
+		style(p)
+		p.places_due = true
+	}
 	if changed == .Places || p.places_due {
 		lay_again(p, top)
 		return .Places

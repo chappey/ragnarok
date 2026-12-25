@@ -240,6 +240,8 @@ Sheets :: struct {
 	quotes_count: int,
 	has_near:     bool, // a length is a part of one of them
 	in_has:       bool, // a :has() is being read
+	scope:        Id, // of the Question that is being asked, or 0
+	scripts:      bool, // of the page are run. For the caller to set
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
 	asked:        [ASKED_MOST]Asked, // the media queries that the sheets have, and what came out
@@ -260,6 +262,7 @@ Sheets :: struct {
 	root_size:    f32,
 	steps:        int, // of selectors, for this element
 	all_steps:    int,
+	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
 	has_left:     int, // how much more :has() can look at
 	anchor:       Id, // the element that a :has() is looked at for
 	is_made:      bool, // the styles were, since `begin`
@@ -363,12 +366,20 @@ keep :: proc "contextless" (c: ^Sheets, text: string) -> Span {
 	return span(at, c.used)
 }
 
+// Without any sheet or style: all that `question_begin` needs
+empty :: proc "contextless" (c: ^Sheets, d: ^html.Document) {
+	c.d = d
+	c.used, c.selector_count, c.part_count = 1, 1, 0
+	c.cut, c.is_made = false, false
+}
+
 // Begins anew, for a window of that size.
 begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, zoom := f32(1)) {
+	empty(c, d)
 	c.zoom = zoom
-	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
+	c.decl_count, c.style_count = 0, 0
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
-	c.cut, c.is_made, c.shows_attrs = false, false, false
+	c.shows_attrs = false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
@@ -376,11 +387,13 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
-	c.d = d
 	c.origin = .Browser
 	sheet_read(c, DEFAULTS, 0)
 	if d.quirks {
 		sheet_read(c, DEFAULTS_QUIRKS, 0)
+	}
+	if c.scripts {
+		sheet_read(c, "noscript { display: none !important }", 0)
 	}
 	c.origin = .Author
 }

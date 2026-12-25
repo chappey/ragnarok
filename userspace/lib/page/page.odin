@@ -77,7 +77,7 @@ Memory :: struct {
 	selectors: [SELECTORS_MOST]css.Selector,
 	parts:     [PARTS_MOST]css.Part,
 	decls:     [DECLS_MOST]css.Decl,
-	restyled:  [2 * ((NODES_MOST + 63) / 64)]u64,
+	restyled:  [3 * ((NODES_MOST + 63) / 64)]u64,
 	styles:    [STYLES_MOST]css.Style,
 	rares:     [RARES_MOST]css.Rare,
 	scopes:    [2048]css.Scope,
@@ -130,13 +130,25 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 	return true
 }
 
-load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown) {
+// With `scripts` it is `read_on` that reads.
+load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown, scripts := false) {
 	p.mark_count, p.pointed = 0, {}
 	p.l.out_count = 0
 	p.scrolls = {}
-	p.c.is_made, p.places_due = false, false
-	html.parse(&p.parser, &p.d, data, charset)
+	p.places_due = false
+	p.c.scripts = scripts
+	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles
+	html.parse(&p.parser, &p.d, data, charset, scripts)
 	p.has_page = true
+}
+
+// Up to a <script> that is to be run then, or to the end of the page: then it is 0.
+read_on :: proc "contextless" (p: ^Page) -> Id {
+	script := html.parse_on(&p.parser)
+	if p.c.is_made { // It was already shown, and what came is all over it.
+		p.c.is_made, p.places_due = false, true
+	}
+	return script
 }
 
 // The sheets of the page follow, with css.sheet_add, and then `lay`.

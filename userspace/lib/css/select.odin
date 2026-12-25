@@ -34,6 +34,7 @@ Part_Kind :: enum u8 {
 	Any, // :is(), :where() and &, of the selectors from `list` on
 	Not,
 	Has, // :has(), of the selectors from `list` on
+	Scope, // the element that a question is about: see Question
 	Anchor, // the element that a :has() is about, at the left end of each selector in it
 	Never, // what there is nothing of here
 	// What joins two compounds. They are read from right to left, so the next one is the one before.
@@ -314,6 +315,61 @@ attr_read :: proc "contextless" (r: ^Reader) -> (p: Part, ok: bool) {
 	return p, t.kind == .Close
 }
 
+/*
+Selectors that are no rule of a sheet, for querySelector and such: https://dom.spec.whatwg.org/#scope-match-a-selectors-string
+
+They stand behind those of the sheets, and are gone with `question_end`. Nothing may be done to the sheets and the styles
+until then.
+*/
+Question :: struct {
+	first, last: u32, // of its selectors
+	used, selector_count, part_count: int, // of the tables before
+	cut: bool,
+}
+
+@(private)
+QUESTION_STEPS_MOST :: 1_000_000 // our choice, for all selectors of one question and one element
+
+// `scope` is what :scope means. False if it is not valid, or there is no room for it, which `question_end` returns.
+question_begin :: proc "contextless" (c: ^Sheets, text: string, scope: Id) -> (q: Question, ok: bool) {
+	q = {used = c.used, selector_count = c.selector_count, part_count = c.part_count, cut = c.cut}
+	nest, origin, layer, query := c.nest, c.origin, c.layer, c.query
+	c.nest, c.origin, c.layer, c.query, c.in_has, c.scope, c.cut = {}, .Author, 0, 0, false, scope, false
+	c.all_steps, c.has_left = 0, HAS_ALL_STEPS_MOST
+	kept := keep(c, text)
+	if int(kept.count) == len(text) {
+		q.first = u32(c.selector_count)
+		ok = selectors_read(c, q.used, c.used)
+		q.last = u32(c.selector_count)
+	} else {
+		c.cut = true
+	}
+	c.nest, c.origin, c.layer, c.query = nest, origin, layer, query
+	return
+}
+
+question_fits :: proc "contextless" (c: ^Sheets, q: ^Question, id: Id) -> bool {
+	work := c.work
+	for number in q.first ..< q.last {
+		if c.work - work > QUESTION_STEPS_MOST {
+			break
+		}
+		if s := &c.selectors[number]; s.top && s.pseudo == .None {
+			c.steps = 0
+			if fits(c, number, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+question_end :: proc "contextless" (c: ^Sheets, q: ^Question) -> (had_room: bool) {
+	had_room = !c.cut
+	c.used, c.selector_count, c.part_count, c.cut, c.scope, c.in_has = q.used, q.selector_count, q.part_count, q.cut, 0, false
+	return
+}
+
 // Behind a colon
 @(private)
 pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: Part, ok: bool) {
@@ -366,7 +422,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		case html.same(name, "target"),
 		     html.same(name, "indeterminate"), html.same(name, "invalid"), html.same(name, "autofill"),
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
-		case html.same(name, "scope"): p.kind = .Root
+		case html.same(name, "scope"): p.kind = .Scope if c.scope != 0 else .Root
 		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
 		     html.same(name, "read-only"), html.same(name, "default"), html.same(name, "defined"),
 		     html.same(name, "host"): p.kind = .Never
@@ -644,19 +700,21 @@ HAS_STEPS_MOST     :: 50_000
 HAS_ALL_STEPS_MOST :: 10_000_000
 
 @(private)
-element_before :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
-	at := d.nodes[id].before
-	for at != 0 && d.nodes[at].kind != .Element {
-		at = d.nodes[at].before
+element_before :: proc "contextless" (c: ^Sheets, id: Id) -> Id {
+	at := c.d.nodes[id].before
+	for at != 0 && c.d.nodes[at].kind != .Element {
+		at = c.d.nodes[at].before
+		c.work += 1
 	}
 	return at
 }
 
 @(private)
-element_after :: proc "contextless" (d: ^html.Document, id: Id) -> Id {
-	at := d.nodes[id].next
-	for at != 0 && d.nodes[at].kind != .Element {
-		at = d.nodes[at].next
+element_after :: proc "contextless" (c: ^Sheets, id: Id) -> Id {
+	at := c.d.nodes[id].next
+	for at != 0 && c.d.nodes[at].kind != .Element {
+		at = c.d.nodes[at].next
+		c.work += 1
 	}
 	return at
 }
@@ -673,6 +731,7 @@ parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 	d := c.d
 	c.steps += 1
 	c.all_steps += 1
+	c.work += 1
 	if c.steps > (STEPS_MOST if c.all_steps < ALL_STEPS_MOST else STEPS_LEAST) {
 		return false
 	}
@@ -687,10 +746,10 @@ parts_fit :: proc "contextless" (c: ^Sheets, parts: []Part, id: Id) -> bool {
 			up := d.nodes[id].parent
 			return d.nodes[up].kind == .Element && parts_fit(c, rest, up)
 		case .Next:
-			before := element_before(d, id)
+			before := element_before(c, id)
 			return before != 0 && parts_fit(c, rest, before)
 		case .Later:
-			for at := element_before(d, id); at != 0; at = element_before(d, at) {
+			for at := element_before(c, id); at != 0; at = element_before(c, at) {
 				if parts_fit(c, rest, at) {
 					return true
 				}
@@ -730,19 +789,20 @@ has_fits :: proc "contextless" (c: ^Sheets, list: u32, id: Id) -> (found: bool) 
 			deep |= p.kind == .Descendant || p.kind == .Child
 			beside |= p.kind == .Next || p.kind == .Later
 		}
-		first := element_after(d, id)
+		first := element_after(c, id)
 		if inside {
 			first = d.nodes[id].first
 			if first != 0 && d.nodes[first].kind != .Element {
-				first = element_after(d, first)
+				first = element_after(c, first)
 			}
 		}
-		for one := first; one != 0; one = element_after(d, one) {
+		for one := first; one != 0; one = element_after(c, one) {
 			for at := one; at != 0; at = html.following(d, at, one, skip = !deep) {
 				if c.steps >= STEPS_MOST {
 					break search
 				}
 				c.steps += 1
+				c.work += 1
 				if d.nodes[at].kind == .Element && fits(c, number, at) {
 					found = true
 					break search
@@ -763,6 +823,7 @@ has_fits :: proc "contextless" (c: ^Sheets, list: u32, id: Id) -> (found: bool) 
 steps_add :: proc "contextless" (c: ^Sheets, count: int) {
 	c.steps += count
 	c.all_steps += count
+	c.work += count
 }
 
 @(private)
@@ -776,21 +837,28 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		_, ok := html.attr(d, id, "href")
 		return ok
 	}
+	// Many elements can share a very long list of attributes.
+	attr_of :: proc "contextless" (c: ^Sheets, id: Id, name: string) -> (value: string, ok: bool) {
+		c.work += int(c.d.nodes[id].attr_count >> 3)
+		return html.attr(c.d, id, name)
+	}
 	switch p.kind {
 	case .Universal: return true
 	case .Tag: return n.tag == p.tag if p.tag != .Unknown else n.tag == .Unknown && html.same(text_of(c, p.name), html.name_of(d, id))
 	case .Class:
-		value, _ := html.attr(d, id, "class")
+		value, _ := attr_of(c, id, "class")
+		c.work += len(value) / 5
 		return word_in(value, text_of(c, p.name), d.quirks)
 	case .Named:
-		value, ok := html.attr(d, id, "id")
+		value, ok := attr_of(c, id, "id")
 		return ok && value == text_of(c, p.name)
 	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has:
-		have, ok := html.attr(d, id, text_of(c, p.name))
+		have, ok := attr_of(c, id, text_of(c, p.name))
 		if !ok {
 			return false
 		}
 		want := text_of(c, p.value)
+		c.work += len(have) / 8
 		#partial switch p.kind {
 		case .Attr_Is:   return have == want || (p.folds && html.same(have, want))
 		case .Attr_Word: return word_in(have, want, p.folds)
@@ -810,6 +878,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	case .Link:    return is_link(d, id) && (c.is_visited == nil || !c.is_visited(c.user_ptr, id))
 	case .Visited: return is_link(d, id) && c.is_visited != nil && c.is_visited(c.user_ptr, id)
 	case .Root:    return id == d.html
+	case .Scope:   return id == c.scope
 	case .Empty:
 		for at := n.first; at != 0; at = d.nodes[at].next {
 			if kind := d.nodes[at].kind; kind == .Element || kind == .Text && d.nodes[at].text.count > 0 {
@@ -833,13 +902,13 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		backwards := p.kind == .Nth_Last || p.kind == .Nth_Last_Type
 		step := element_after if backwards else element_before
 		if p.step == 0 && p.offset == 1 { // the first or the last, without counting
-			for at := step(d, id); at != 0; at = step(d, at) {
+			for at := step(c, id); at != 0; at = step(c, at) {
 				if !of_type || d.nodes[at].tag == n.tag {
 					return false
 				}
 			}
 			if p.value.count == 1 { // the only one
-				for at := element_after(d, id); at != 0; at = element_after(d, at) {
+				for at := element_after(c, id); at != 0; at = element_after(c, at) {
 					if !of_type || d.nodes[at].tag == n.tag {
 						return false
 					}
@@ -848,7 +917,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 			return true
 		}
 		place, passed := 1, 0
-		for at := step(d, id); at != 0; at = step(d, at) {
+		for at := step(c, id); at != 0; at = step(c, at) {
 			passed += 1
 			if !of_type || d.nodes[at].tag == n.tag {
 				place += 1

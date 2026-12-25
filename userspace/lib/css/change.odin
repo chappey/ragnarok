@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "base:intrinsics"
 import "lib:html"
 
 /*
@@ -24,7 +25,9 @@ Changed :: enum u8 {
 Marks :: struct {
 	looks: []u64, // a bit for each node: its style has to be made
 	paths: []u64, // and one if that is so for something in it
+	kids:  []u64, // and one if something was put into it or taken out
 	any:   bool,
+	moved: bool, // one of `kids` is set
 	all:   bool, // make all styles
 }
 
@@ -34,6 +37,8 @@ Subject :: struct {
 	states: bit_set[State],
 	attr:   string, // the name of an attribute, or ""
 	before, after: string, // what it was and is
+	order:  bool, // where it stands among those beside it
+	filled: bool, // what is in it
 }
 
 @(private)
@@ -47,6 +52,9 @@ Reach :: bit_set[enum u8 {
 FOUND_MOST :: 32 // our choice: selectors that are followed from one element. With more, all in reach is marked
 
 @(private)
+WORDS_MOST :: 4096 // our choice: bytes of a class="" in which names are looked for after a change
+
+@(private)
 Found :: struct {
 	count:     int,
 	selectors: [FOUND_MOST]u32,
@@ -54,10 +62,10 @@ Found :: struct {
 	all:       Reach, // that of all together
 }
 
-// `memory` has two bits for each node, all zero.
+// `memory` has three bits for each node, all zero.
 marks_open :: proc "contextless" (c: ^Sheets, memory: []u64) {
-	half := len(memory) / 2
-	c.marks = {looks = memory[:half], paths = memory[half:]}
+	third := len(memory) / 3
+	c.marks = {looks = memory[:third], paths = memory[third:][:third], kids = memory[2 * third:]}
 }
 
 // Forgets all marks, as all styles are new.
@@ -71,7 +79,12 @@ marks_clear :: proc "contextless" (c: ^Sheets) {
 			word = 0
 		}
 	}
-	c.marks.any, c.marks.all = false, false
+	if c.marks.moved {
+		for &word in c.marks.kids {
+			word = 0
+		}
+	}
+	c.marks.any, c.marks.moved, c.marks.all = false, false, false
 }
 
 @(private)
@@ -91,10 +104,151 @@ mark :: proc "contextless" (c: ^Sheets, id: Id) {
 @(private)
 mark_inside :: proc "contextless" (c: ^Sheets, top: Id) {
 	for at := html.following(c.d, top, top); at != 0; at = html.following(c.d, at, top) {
+		c.work += 1
 		if c.d.nodes[at].kind == .Element {
 			mark(c, at)
 		}
 	}
+}
+
+/*
+A node was put into the page, with all that is in it, or taken out of what is `up`. It has no style until then, and none
+again after that. What this says about the elements around is only found out in `styles_update`, once for all such changes.
+*/
+node_added :: proc "contextless" (c: ^Sheets, id: Id) {
+	up := c.d.nodes[id].parent if c.is_made else 0
+	if up == 0 {
+		return
+	}
+	if c.d.nodes[id].kind == .Element && c.d.nodes[up].user != 0 {
+		mark(c, id)
+	}
+	kids_changed(c, up)
+}
+
+node_removed :: proc "contextless" (c: ^Sheets, id, up: Id) {
+	if c.is_made {
+		c.d.nodes[id].user = 0
+		styles_drop(c, id)
+		kids_changed(c, up)
+	}
+}
+
+// Also for a text that is empty now, or was
+kids_changed :: proc "contextless" (c: ^Sheets, up: Id) {
+	if c.is_made {
+		c.marks.any, c.marks.moved = true, true
+		c.marks.all |= up == html.ROOT
+		c.marks.kids[up / 64] |= 1 << (up % 64)
+	}
+}
+
+@(private="file")
+Reads :: bit_set[enum u8 {
+	Order,
+	Filled,
+	Has,
+}; u8]
+
+// What a selector says about other elements than those above the one that it is about
+@(private="file")
+kids_read :: proc "contextless" (c: ^Sheets, number: u32, depth: int) -> (reads: Reads) {
+	if depth > DEPTH_MOST {
+		return ~{}
+	}
+	s := &c.selectors[number]
+	for &p in c.parts[s.first:][:s.count] {
+		#partial switch p.kind {
+		case .Nth, .Nth_Last, .Nth_Type, .Nth_Last_Type, .Next, .Later: reads += {.Order}
+		case .Empty: reads += {.Filled}
+		case .Has:   reads += {.Has}
+		case .Any, .Not:
+			for other := p.list; other != 0; other = c.selectors[other].next {
+				reads += kids_read(c, other, depth + 1)
+			}
+		}
+	}
+	return
+}
+
+// Marks what goes by the order of elements that stand together, by what is in one, or by a :has().
+@(private="file")
+kids_mark :: proc "contextless" (c: ^Sheets) {
+	d := c.d
+	LISTED_MOST :: 256 // our choice: with more, all in reach is marked
+	listed: [LISTED_MOST]u32
+	reads: [LISTED_MOST]Reads
+	count := 0
+	what := Subject{order = true, filled = true}
+	having: Found
+	for number in 1 ..< u32(c.selector_count) {
+		s := &c.selectors[number]
+		if !s.top || s.pseudo == .Other {
+			continue
+		}
+		read := kids_read(c, number, 0)
+		if .Has in read {
+			if having.count < FOUND_MOST {
+				having.selectors[having.count], having.reach[having.count] = number, {.Page}
+			}
+			having.count += 1
+			having.all = {.Page}
+		}
+		if read & {.Order, .Filled} != {} {
+			if count < LISTED_MOST {
+				listed[count], reads[count] = number, read
+			}
+			count += 1
+		}
+	}
+	c.has_left = HAS_ALL_STEPS_MOST
+	reach_mark(c, &having, &what, html.ROOT)
+
+	one :: proc "contextless" (c: ^Sheets, listed: []u32, reads: []Reads, id: Id, what: ^Subject, is: Reads) {
+		found: Found
+		for number, i in listed {
+			if reads[i] & is == {} {
+				continue
+			}
+			reach, fits_it := selector_reads(c, number, what, id, 0)
+			if !fits_it {
+				continue
+			}
+			if found.count < FOUND_MOST {
+				found.selectors[found.count], found.reach[found.count] = number, reach
+			}
+			found.count += 1
+			found.all += reach
+		}
+		reach_mark(c, &found, what, id)
+	}
+	order, filled := Subject{order = true}, Subject{filled = true}
+	for word, i in c.marks.kids {
+		for left := word; left != 0; left &= left - 1 {
+			up := Id(i * 64) + Id(intrinsics.count_trailing_zeros(left))
+			if d.nodes[up].kind != .Element || d.nodes[up].user == 0 {
+				continue
+			}
+			if count > LISTED_MOST {
+				mark(c, up)
+				if after := element_after(c, up); after != 0 {
+					mark_inside(c, d.nodes[up].parent) // :empty + p
+				}
+				mark_inside(c, up)
+				continue
+			}
+			one(c, listed[:count], reads[:count], up, &filled, {.Filled})
+			for at := d.nodes[up].first; at != 0; at = d.nodes[at].next {
+				if d.nodes[at].kind == .Element {
+					one(c, listed[:count], reads[:count], at, &order, {.Order})
+				}
+			}
+		}
+	}
+	for &word in c.marks.kids {
+		word = 0
+	}
+	c.marks.moved = false
 }
 
 // One of the `states` of each of these elements is another one now. True if `styles_update` has something to do.
@@ -164,6 +318,7 @@ reach_mark :: proc "contextless" (c: ^Sheets, found: ^Found, what: ^Subject, id:
 		return
 	}
 	look :: proc "contextless" (c: ^Sheets, found: ^Found, what: ^Subject, at: Id, by: Reach) {
+		c.work += 1 + min(found.count, FOUND_MOST)
 		if c.d.nodes[at].kind != .Element {
 			return
 		}
@@ -194,7 +349,7 @@ reach_mark :: proc "contextless" (c: ^Sheets, found: ^Found, what: ^Subject, id:
 		}
 	}
 	if .Beside in found.all {
-		for next := element_after(d, id); next != 0; next = element_after(d, next) {
+		for next := element_after(c, id); next != 0; next = element_after(c, next) {
 			look(c, found, what, next, {.Beside})
 			if .Inside in found.all {
 				for at := html.following(d, next, next); at != 0; at = html.following(d, at, next) {
@@ -247,8 +402,13 @@ can_ask :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject, depth: int)
 // Whether what changed can decide about a part by itself, wherever that stands
 @(private)
 part_reads :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject) -> bool {
-	if p.kind == .State && p.state in what.states {
-		return true
+	#partial switch p.kind {
+	case .State:
+		if p.state in what.states {
+			return true
+		}
+	case .Nth, .Nth_Last, .Nth_Type, .Nth_Last_Type: return what.order
+	case .Empty: return what.filled
 	}
 	if what.attr == "" {
 		return false
@@ -256,6 +416,9 @@ part_reads :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject) -> bool 
 	#partial switch p.kind {
 	case .Class:
 		name := text_of(c, p.name)
+		if what.attr == "class" && len(what.before) + len(what.after) > WORDS_MOST {
+			return true // to look for each name in that would take longer than to look at the elements
+		}
 		return what.attr == "class" && word_in(what.before, name, c.d.quirks) != word_in(what.after, name, c.d.quirks)
 	case .Named: return what.attr == "id" && (text_of(c, p.name) == what.before || text_of(c, p.name) == what.after)
 	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has: return what.attr == text_of(c, p.name)
@@ -282,6 +445,7 @@ selector_reads :: proc "contextless" (c: ^Sheets, number: u32, what: ^Subject, i
 		return {.Page}, true
 	}
 	s := &c.selectors[number]
+	c.work += int(s.count)
 	all := c.parts[s.first:][:s.count]
 	joints: Reach // between this compound and the last one
 	for from := 0; from < len(all); {
@@ -315,6 +479,9 @@ selector_reads :: proc "contextless" (c: ^Sheets, number: u32, what: ^Subject, i
 				}
 			}
 		}
+		if what.order && to < len(all) && (all[to].kind == .Next || all[to].kind == .Later) { // another one is in front of it
+			direct = true
+		}
 		if listed || direct && compound_fits(c, all[from:to], what, id) {
 			reads = true
 			reach += joints + around
@@ -340,6 +507,9 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		return .Nothing
 	}
 	d := c.d
+	if c.marks.moved && !c.marks.all {
+		kids_mark(c)
+	}
 	// What is replaced stays in the tables, so now and then all begins anew.
 	is_full :: proc "contextless" (count, most: int) -> bool {
 		return count > most - most / 8
@@ -471,6 +641,7 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 @(private)
 styles_drop :: proc "contextless" (c: ^Sheets, top: Id) {
 	for at := html.following(c.d, top, top); at != 0; at = html.following(c.d, at, top) {
+		c.work += 1
 		c.d.nodes[at].user = 0
 	}
 }
