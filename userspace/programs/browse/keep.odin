@@ -316,8 +316,13 @@ bookmarks_save :: proc "contextless" (done: string) {
 	w := ini.Writer{into = g_text[:]}
 	path: [ipc.PATH_BYTES_MOST + 8]u8
 	for &b in g_bookmarks[:g_bookmark_count] {
-		if ini.put(&w, "bookmark", "url", bookmark_address(&b, path[:])) == .None {
-			ini.put(&w, "bookmark", "title", string(b.title[:b.title_count])) // one that cannot be written stays away
+		error := ini.put(&w, "bookmark", "url", bookmark_address(&b, path[:]))
+		if error == .None {
+			error = ini.put(&w, "bookmark", "title", string(b.title[:b.title_count])) // one that cannot be written stays away
+		}
+		if error == .Full {
+			note_set("There is no room for that in " + BOOKMARKS_FILE + ", so nothing was saved")
+			return
 		}
 	}
 	if g_bookmark_count == 0 {
