@@ -41,14 +41,19 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 		partition := g_volumes[boot].number
 		volume_drop(boot) // nobody reads there while it changes, and wait finds it again if we go on
 		s.channel, s.partition, s.writable, s.system = u32(boot), partition, true, true
-		if !system_call(.Bind) || !hardware_connect(number, .Block, s.block[boot]) {
+		good := system_call(.Bind)
+		for end := ipc.now_us() + READY_US; !good && ipc.now_us() < end; { // until the disk is done with the last command
+			sys.event_wait(s.wake, ipc.now_us() + 10_000)
+			good = system_call(.Bind)
+		}
+		if !good || !hardware_connect(number, .Block, s.block[boot]) {
 			program_discard(number)
 			return .Broken
 		}
 	}
 	program_start(number)
 	p := &g_programs[number]
-	good := volume_is_ready(p, UPDATE_US)
+	good := program_is_ready(p, UPDATE_US)
 	error := p.start.request.error
 	p.parent = -1
 	program_stop(number)

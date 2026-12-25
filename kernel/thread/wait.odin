@@ -134,6 +134,17 @@ mutex_lock :: proc "contextless" (m: ^Mutex) {
 	m.taken = true
 }
 
+// Takes it only if nobody has it.
+mutex_try :: proc "contextless" (m: ^Mutex) -> bool {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	if m.taken {
+		return false
+	}
+	m.taken = true
+	return true
+}
+
 mutex_unlock :: proc "contextless" (m: ^Mutex) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)

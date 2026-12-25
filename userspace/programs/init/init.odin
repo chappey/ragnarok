@@ -82,7 +82,8 @@ g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or 
 UNIX_LEAST :: i64(1_767_225_600)
 UNIX_MOST  :: i64(4_102_444_799)
 
-g_began: bool // the services were started
+g_began: bool // the system was found, and all volumes are being looked at
+g_serves: bool // the services were started
 g_screen: ipc.Screen // as the window manager knows it
 
 @(export, link_name="program_main")
@@ -99,11 +100,15 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
 	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program = -1, -1, -1, -1, -1, -1, -1, -1, -1
 
+	others_us: u64 // until when the services wait for volumes, to have all from the start
 	volumes_follow()
 	for {
 		if !g_began && g_boot >= 0 {
-			g_began = true
+			g_began, others_us = true, ipc.now_us() + READY_US
 			volumes_follow() // those that we only looked at
+		}
+		if g_began && !g_serves && (!volumes_start() || ipc.now_us() >= others_us) {
+			g_serves = true
 			services_start()
 		}
 		if !requests_handle() {
@@ -445,7 +450,11 @@ program_ended :: proc "contextless" (number: int) {
 		p.falls ||= bool(m.failed)
 		return
 	}
+	kind, volume := p.kind, p.volume
 	program_forget(number)
+	if v := &g_volumes[volume]; kind == .Volume && v.state == .Starting && v.program == number {
+		volume_refused(volume)
+	}
 }
 
 is_service :: proc "contextless" (number: int) -> bool {

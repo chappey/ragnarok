@@ -11,6 +11,7 @@ import "lib:sys"
 Volume :: struct {
 	state:     enum {
 		None,
+		Starting, // its service looks at it
 		Unread, // no service knows it
 		Ready,
 	},
@@ -20,22 +21,30 @@ Volume :: struct {
 	is_fat:    bool,
 	program:   int,
 	files:     ipc.Files, // our own connection
+	asked_us:  u64, // since when it is Starting
 }
 
 g_volumes: [ipc.BLOCK_CHANNELS]Volume // each on the channel with its number
+g_again_us: u64 // when partitions whose disk did not answer are looked at again
 
-READY_US :: u64(20_000_000) // our choice: for a service to look at its volume
+READY_US :: u64(20_000_000) // our choice: how long the start of everything else waits for the other volumes
 CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
 
 // Finds partitions that came or went since the last time.
 volumes_follow :: proc "contextless" () {
+	now := ipc.now_us()
 	for v, i in g_volumes {
 		if v.state != .None {
 			p := intrinsics.volatile_load(&g_telemetry.partitions[v.number])
 			if p.block_size == 0 || p.serial != v.serial {
 				volume_drop(i) // its channel may be another partition's right away
+			} else if v.state == .Starting && now - v.asked_us > CALL_US {
+				volume_again(i)
 			}
 		}
+	}
+	if now < g_again_us {
+		return
 	}
 	// FAT32 first, as the program for all others is on such a volume. Until the system is found we let go of
 	// each other one, so that they cannot take all channels.
@@ -47,11 +56,7 @@ volumes_follow :: proc "contextless" () {
 		if p.block_size == 0 || volume_is_known(number) || (!g_began && g_boot < 0 && g_looked_at[number] == p.serial) {
 			continue
 		}
-		volume := volume_new({state = .Unread, number = number, serial = p.serial, writable = bool(p.writable), is_fat = true})
-		if volume >= 0 && !g_began && g_boot < 0 {
-			g_looked_at[number] = p.serial
-			volume_drop(volume)
-		}
+		volume_new({number = number, serial = p.serial, writable = bool(p.writable), is_fat = true})
 	}
 	for &v, i in g_volumes {
 		if v.state == .Unread && v.is_fat && g_boot >= 0 {
@@ -70,56 +75,104 @@ volume_is_known :: proc "contextless" (partition: u32) -> bool {
 	return false
 }
 
-// Returns its channel, or -1 without a free one.
-volume_new :: proc "contextless" (volume: Volume) -> int {
+// Takes the first channel that is free. One that was let go of is not while the disk still has its last command.
+volume_new :: proc "contextless" (volume: Volume) {
 	for &v, i in g_volumes {
 		if v.state == .None {
 			v = volume
 			volume_start(i)
-			return i
+			if v.state != .None {
+				return
+			}
 		}
 	}
-	return -1
 }
 
 // Lets go of a volume, and returns once its program is gone: until then that can still ask for its blocks.
 volume_drop :: proc "contextless" (number: int) {
 	v := g_volumes[number]
 	volume_end(number)
-	if v.state == .Ready && g_programs[v.program].task != 0 {
+	if v.state == .Starting {
+		program_stop(v.program)
+	}
+	if (v.state == .Ready || v.state == .Starting) && g_programs[v.program].task != 0 {
 		sys.event_wait(g_programs[v.program].task)
 		program_ended(v.program)
 	}
 }
 
-// Starts the service of a volume. The volume stays Unread if it holds nothing that the service knows.
+// Lets go of one whose disk does not answer, and has it looked at again, as only the disk may be to blame.
+volume_again :: proc "contextless" (number: int) {
+	serial_write("A disk does not answer, and is asked again")
+	volume_drop(number)
+	g_again_us = ipc.now_us() + TICK_US
+}
+
+// Lets go of one that is no use while we have no system, so that such ones cannot take all channels.
+volume_pass :: proc "contextless" (number: int) {
+	g_looked_at[g_volumes[number].number] = g_volumes[number].serial
+	volume_drop(number)
+}
+
+// Starts the service of a volume. That says when it knows the volume, or it ends. Nobody waits for it, as a disk may
+// take long. Without a channel the volume is None again.
 volume_start :: proc "contextless" (number: int) {
 	v := &g_volumes[number]
 	s.channel, s.partition, s.writable, s.system = u32(number), v.number, b32(v.writable), false
 	if !system_call(.Bind) {
+		v^ = {}
 		return
 	}
+	v.state = .Unread
 	program := program_row(.Volume, volume = number)
 	if program < 0 {
+		volume_refused(number)
 		return
 	}
 	if !service_start(program) {
 		program_forget(program)
+		volume_refused(number)
 		return
 	}
-	p := &g_programs[program]
-	if !volume_is_ready(p) {
-		program_stop(program)
-		sys.event_wait(p.task)
-		program_ended(program)
-		return
+	v.state, v.program, v.asked_us = .Starting, program, ipc.now_us()
+}
+
+// Whether we do not know yet what is on some volume.
+volumes_start :: proc "contextless" () -> bool {
+	for v in g_volumes {
+		if v.state == .Starting || (v.state == .Unread && v.is_fat) {
+			return true
+		}
 	}
-	v.state, v.program = .Ready, program
+	return false
+}
+
+// Its service has ended before it was Ready, or could not start.
+volume_refused :: proc "contextless" (number: int) {
+	g_volumes[number].state = .Unread
+	if !g_began && g_boot < 0 {
+		volume_pass(number)
+	}
+}
+
+// The service of a volume knows it, and waits for requests.
+volume_started :: proc "contextless" (number: int) {
+	v := &g_volumes[number]
+	v.state = .Ready
 	v.files = volume_files(number) // without it we load nothing from there
-	request_end(p, .None)
-	if g_boot < 0 && v.is_fat && system_open(number) {
-		g_boot = number
-		backdrop_default()
+	if g_boot < 0 && v.is_fat {
+		g_start_error = .None
+		if system_open(number) {
+			g_boot = number
+			backdrop_default()
+		} else if !g_began && g_start_error == .Broken {
+			volume_again(number)
+			return
+		}
+	}
+	if !g_began && g_boot < 0 {
+		volume_pass(number)
+		return
 	}
 	if g_wm >= 0 {
 		own_link(g_wm, ipc.SETTINGS_FILE)
@@ -133,7 +186,6 @@ volume_start :: proc "contextless" (number: int) {
 		}
 	}
 }
-
 // A connection of our own, or one without a channel.
 volume_files :: proc "contextless" (number: int) -> ipc.Files {
 	v := &g_volumes[number]
@@ -145,8 +197,8 @@ volume_files :: proc "contextless" (number: int) -> ipc.Files {
 	return ipc.files_open(&m)
 }
 
-// Waits until the service says whether it can read its volume.
-volume_is_ready :: proc "contextless" (p: ^Program, limit_us := READY_US) -> bool {
+// Waits until a program says that it is Ready, and whether all is well.
+program_is_ready :: proc "contextless" (p: ^Program, limit_us: u64) -> bool {
 	r := &p.start.request
 	end := ipc.now_us() + limit_us
 	list := [2]sys.Handle{s.wake, p.task}
@@ -310,6 +362,7 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 		for done < size {
 			c.offset, c.count = done, ipc.FILE_BYTES
 			if volume_call(volume, .Read) != .None {
+				g_start_error = .Broken
 				break
 			}
 			count := min(intrinsics.volatile_load(&c.count), ipc.FILE_BYTES) // once, as the service can still write there

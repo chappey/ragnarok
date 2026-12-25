@@ -99,7 +99,7 @@ log_is_on :: proc "contextless" (v: ^Volume) -> bool {
 log_begin :: proc "contextless" () {
 	l := &g_log
 	own := volume_own()
-	if own < 0 || !g_began {
+	if own < 0 || !g_serves {
 		return
 	}
 	same := log_is_on(&g_volumes[own])

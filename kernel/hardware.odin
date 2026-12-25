@@ -165,9 +165,12 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 
 // -- block --
 
-// Points a channel at another partition, once the disk is done with the last one. False if there is none.
+// Points a channel at another partition. False if there is none, or if the disk still has the last command: that can
+// take 30 s, and nothing here waits for it.
 channel_bind :: proc "contextless" (c: ^Channel, number: u64, writable, system: bool) -> (there: bool) {
-	thread.mutex_lock(&c.mutex)
+	if !thread.mutex_try(&c.mutex) {
+		return false
+	}
 	defer thread.mutex_unlock(&c.mutex)
 	c.partition, there = block.partition_at(number)
 	c.number = number

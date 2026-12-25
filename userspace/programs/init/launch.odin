@@ -21,6 +21,9 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 		if p.start != nil {
 			request_end(&p, error)
 		}
+		if v := &g_volumes[p.volume]; p.kind == .Volume && error == .None && v.state == .Starting && v.program == i {
+			volume_started(p.volume)
+		}
 	}
 	return
 }
@@ -38,7 +41,7 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 	op := intrinsics.volatile_load(&r.op)
 	switch op {
 	case .None:
-	case .Ready: // volume_start waits for this one; a service that started again says it as well
+	case .Ready: // requests_handle goes on with it. A service that started again says it as well
 		return r.error
 	case .Run:
 		return run(number, r) if .Launch in p.grants else .Refused
