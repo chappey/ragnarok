@@ -108,6 +108,12 @@ import_make :: proc(t: ^testing.T, f: ^Office_File, s: ^Sheet_Test, wanted := of
 	return m
 }
 
+// Tags that say nothing, about so many bytes of them
+office_nothing :: proc(bytes: int) -> string {
+	tag := fmt.tprintf("<b %s/>", strings.repeat(" ", 1020, context.temp_allocator))
+	return strings.repeat(tag, bytes >> 10, context.temp_allocator)
+}
+
 import_free :: proc(m: ^sheet.Import) {
 	sheet.import_close(m)
 	free(m)
@@ -287,13 +293,17 @@ xlsx_from_elsewhere_is_refused_with_a_reason :: proc(t: ^testing.T) {
 	refused(t, workbook_file("", ``, {"xl/workbook.xml", `<workbook><sheets/></workbook>`}), s, .No_Sheets)
 	// A tag that never ends
 	refused(t, workbook_file("", fmt.tprintf(`<row %s`, strings.repeat("a", 2 << 20, context.temp_allocator))), s, .Damaged)
-	// 300 MiB of nothing in 300 KiB
-	tag := fmt.tprintf("<b %s/>", strings.repeat(" ", 1020, context.temp_allocator))
-	big := strings.repeat(tag, 300 << 10)
-	defer delete(big)
-	bomb := workbook_file("", big)
-	testing.expect(t, len(bomb.bytes) < 2 << 20)
-	refused(t, bomb, s, .Too_Long)
+	// 5 MiB of nothing in a few KiB, where 3 MiB have room. It takes no time then, and the real limit is only another number
+	bomb := workbook_file("", office_nothing(5 << 20))
+	testing.expect(t, len(bomb.bytes) < 64 << 10)
+	m := new(sheet.Import)
+	testing.expect_value(t, sheet.import_open(m, u64(len(bomb.bytes)), office_read, bomb, s.memory), office.Error.None)
+	testing.expect(t, m.left <= office.UNPACKED_MOST && m.left > office.UNPACKED_MOST - 64 << 10)
+	m.left = 3 * office.WINDOW_BYTES
+	error, _, _ := sheet.import_read(m, 0, s)
+	testing.expect_value(t, error, office.Error.Too_Long)
+	testing.expect_value(t, s.filled, 0)
+	import_free(m)
 	free_all(context.temp_allocator)
 }
 

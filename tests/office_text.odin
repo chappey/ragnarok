@@ -124,11 +124,16 @@ word_free :: proc(w: ^Word_Test) {
 	free(w)
 }
 
-word_read :: proc(t: ^testing.T, w: ^Word_Test, f: ^Office_File) -> (text: string, error: office.Error) {
+// `room`: as if so much could be unpacked at most, to be soon at the end of it
+word_read :: proc(t: ^testing.T, w: ^Word_Test, f: ^Office_File, room := 0) -> (text: string, error: office.Error) {
 	context.user_ptr = t
 	strings.builder_reset(&w.out)
 	w.context_ = context
 	error = office.document_open(&w.d, u64(len(f.bytes)), office_read, f, w.memory, office_watch)
+	if room > 0 {
+		testing.expect(t, w.d.left <= office.UNPACKED_MOST && w.d.left > office.UNPACKED_MOST - 64 << 10)
+		w.d.left = room
+	}
 	if error == .None {
 		error = office.document_read(&w.d, w, word_piece)
 	}
@@ -274,15 +279,15 @@ docx_from_elsewhere_is_refused_with_a_reason :: proc(t: ^testing.T) {
 	refused(t, w, office_file({"a.txt", "hello"}), .Not_Office)
 	refused(t, w, word_file("", {"word/document.xml", ""}), .Damaged)
 	refused(t, w, word_file("", {"word/document.xml", "plain text"}), .Damaged)
-	// 300 MiB of nothing. What came before it stays
-	tag := fmt.tprintf("<b %s/>", strings.repeat(" ", 1020, context.temp_allocator))
-	big := strings.repeat(tag, 300 << 10)
-	defer delete(big)
-	refused(t, w, word_file(strings.concatenate({P + "start" + END, big}, context.temp_allocator)), .Too_Long)
+	// 5 MiB of nothing, where 3 MiB have room. What came before it stays
+	bomb := word_file(strings.concatenate({P + "start" + END, office_nothing(5 << 20)}, context.temp_allocator))
+	_, error := word_read(t, w, bomb, 3 * office.WINDOW_BYTES)
+	testing.expect_value(t, error, office.Error.Too_Long)
 	testing.expect(t, strings.has_prefix(strings.to_string(w.out), "start\n"))
 	// Deep, and never closed. All that was opened is closed
 	deep := strings.repeat(`<w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:txbxContent><w:fldSimple w:instr="HYPERLINK a">`, 200, context.temp_allocator)
-	text, error := word_read(t, w, word_file(deep))
+	text: string
+	text, error = word_read(t, w, word_file(deep))
 	testing.expect_value(t, error, office.Error.None)
 	testing.expect_value(t, strings.count(text, "<"), strings.count(text, ">"))
 	testing.expect_value(t, strings.count(text, "["), strings.count(text, "]"))
