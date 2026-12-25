@@ -49,12 +49,12 @@ atomic_at :: proc "contextless" (vm: ^VM, args: []Value, is_waiting := false, is
 	v, count = view_check(vm, arg(args, 0)) or_return
 	fits: bool
 	switch v.item {
-	case .Int32:                                fits = true
-	case .Int8, .Uint8, .Int16, .Uint16, .Uint32: fits = !is_waiting
-	case .Uint8_Clamped, .Float16, .Float32, .Float64, .Big_Int64, .Big_Uint64:
+	case .Int32, .Big_Int64: fits = true
+	case .Int8, .Uint8, .Int16, .Uint16, .Uint32, .Big_Uint64: fits = !is_waiting
+	case .Uint8_Clamped, .Float16, .Float32, .Float64:
 	}
 	if !fits {
-		return nil, 0, throw_type(vm, "The typed array is not an Int32Array" if is_waiting else "The typed array does not have whole numbers")
+		return nil, 0, throw_type(vm, "The typed array is not an Int32Array or a BigInt64Array" if is_waiting else "The typed array does not have whole numbers")
 	}
 	if is_shared && !v.buffer.is_shared {
 		return nil, 0, throw_type(vm, "The typed array does not show a SharedArrayBuffer")
@@ -78,6 +78,17 @@ atomic_check :: proc "contextless" (vm: ^VM, v: ^View, index: int) -> bool {
 item_get :: proc "contextless" (vm: ^VM, v: ^View, index: int) -> (value: Value, ok: bool) {
 	value, _ = view_load(vm, v, index)
 	return value, vm.error == .None
+}
+
+// What a script gives for an item, for `item_write`, and that value converted. This can run a script.
+@(private="file")
+atomic_read :: proc "contextless" (vm: ^VM, v: ^View, value: Value) -> (bits: u64, converted: Value, ok: bool) {
+	if is_big_item(v.item) {
+		converted = to_big(vm, value) or_return
+		return big_low(as_big(converted)), converted, true
+	}
+	number := to_whole(vm, value) or_return
+	return transmute(u64)number, number_value(number), true
 }
 
 // Never -0
@@ -104,11 +115,15 @@ Atomic_Op :: enum u8 {
 @(private="file")
 atomic_change :: proc "contextless" (vm: ^VM, args: []Value, op: Atomic_Op) -> (result: Value, ok: bool) {
 	v, index := atomic_at(vm, args) or_return
-	number := to_whole(vm, arg(args, 2)) or_return
+	b, _ := atomic_read(vm, v, arg(args, 2)) or_return
 	atomic_check(vm, v, index) or_return
 	result = item_get(vm, v, index) or_return
-	a, b := u32(wrap_i32(as_number(result))), u32(wrap_i32(number)) // The item takes the lowest bits of what comes out.
-	switch op {
+	a, _ := view_get(v, index)
+	is_big := is_big_item(v.item)
+	if !is_big {
+		a, b = whole_bits(a), whole_bits(b)
+	}
+	switch op { // The item takes the lowest bits of what comes out.
 	case .Add:      a += b
 	case .And:      a &= b
 	case .Exchange: a = b
@@ -116,8 +131,14 @@ atomic_change :: proc "contextless" (vm: ^VM, args: []Value, op: Atomic_Op) -> (
 	case .Sub:      a -= b
 	case .Xor:      a ~= b
 	}
-	view_put(v, index, transmute(u64)f64(a))
+	view_put(v, index, a if is_big else transmute(u64)f64(u32(a & 0xFFFF_FFFF)))
 	return result, true
+}
+
+// The lowest 32 bits of a whole number
+@(private="file")
+whole_bits :: proc "contextless" (bits: u64) -> u64 {
+	return u64(u32(wrap_i32(transmute(f64)bits)))
 }
 
 // https://262.ecma-international.org/17.0/#sec-atomics.add
@@ -160,14 +181,14 @@ atomics_xor :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private="file")
 atomics_compare_exchange :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v, index := atomic_at(vm, args) or_return
-	expected := to_whole(vm, arg(args, 2)) or_return
-	replacement := to_whole(vm, arg(args, 3)) or_return
+	expected, _ := atomic_read(vm, v, arg(args, 2)) or_return
+	replacement, _ := atomic_read(vm, v, arg(args, 3)) or_return
 	atomic_check(vm, v, index) or_return
 	result = item_get(vm, v, index) or_return
 	bytes: [8]u8 // what is expected, as an item of that sort would have it
-	item_write(&bytes, v.item, transmute(u64)expected)
-	if item_read(&bytes, v.item) == transmute(u64)as_number(result) {
-		view_put(v, index, transmute(u64)replacement)
+	item_write(&bytes, v.item, expected)
+	if there, _ := view_get(v, index); item_read(&bytes, v.item) == there {
+		view_put(v, index, replacement)
 	}
 	return result, true
 }
@@ -184,10 +205,11 @@ atomics_load :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private="file")
 atomics_store :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v, index := atomic_at(vm, args) or_return
-	number := to_whole(vm, arg(args, 2)) or_return
+	bits: u64
+	bits, result = atomic_read(vm, v, arg(args, 2)) or_return
 	atomic_check(vm, v, index) or_return
-	view_put(v, index, transmute(u64)number)
-	return number_value(number), true
+	view_put(v, index, bits)
+	return result, true
 }
 
 // https://262.ecma-international.org/17.0/#sec-atomics.islockfree
@@ -311,15 +333,21 @@ item_offset :: proc "contextless" (v: ^View, index: int) -> Value {
 @(private="file")
 wait_begin :: proc "contextless" (vm: ^VM, args: []Value, can_wait: bool) -> (v: ^View, index: int, is_equal: bool, timeout: f64, ok: bool) {
 	v, index = atomic_at(vm, args, is_waiting = true, is_shared = true) or_return
-	value := wrap_i32(to_number(vm, arg(args, 2)) or_return)
+	expected: u64 // as `item_read` gives it
+	if is_big_item(v.item) {
+		big := to_big(vm, arg(args, 2)) or_return
+		expected = big_low(as_big(big))
+	} else {
+		expected = transmute(u64)f64(wrap_i32(to_number(vm, arg(args, 2)) or_return))
+	}
 	timeout = to_number(vm, arg(args, 3)) or_return
 	timeout = max(timeout, 0) if timeout == timeout else math.INF
 	if !can_wait {
 		throw_type(vm, "Atomics.wait cannot be called here, as nothing else could go on")
 		return
 	}
-	there := item_get(vm, v, index) or_return
-	return v, index, as_number(there) == f64(value), timeout, true
+	there, _ := view_get(v, index)
+	return v, index, there == expected, timeout, true
 }
 
 // https://262.ecma-international.org/17.0/#sec-atomics.wait
