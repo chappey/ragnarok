@@ -44,7 +44,7 @@ trash_there :: proc "contextless" () -> bool {
 trash_open :: proc "contextless" () {
 	at := g.at
 	if at == TOP || app.g_folders[at].root_count > 0 || !app.g_folders[at].files.writable {
-		first, i := volume_first()
+		first, i := app.volume_first()
 		at = i if first != nil else TOP
 	}
 	if at == TOP {

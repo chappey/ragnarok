@@ -1,5 +1,6 @@
 package files
 
+import "lib:app"
 import "lib:draw"
 import "lib:keys"
 import "lib:opener"
@@ -16,7 +17,7 @@ g_with_list: ui.List
 
 // Another window, or `settings`, may have changed what the user has chosen.
 with_look :: proc "contextless" () {
-	if first, _ := volume_first(); first != nil {
+	if first, _ := app.volume_first(); first != nil {
 		opener.choices_read(&first.files)
 	}
 }
@@ -51,7 +52,7 @@ with_key :: proc "contextless" (key: keys.Key) {
 		name := picked_entry().name
 		program := g_with[g_with_list.picked].name
 		if key == 'a' {
-			first, _ := volume_first()
+			first, _ := app.volume_first()
 			wrong := opener.choice_keep(&first.files, name, program) if first != nil else "There is no volume to remember it on"
 			if wrong != "" {
 				message_set(wrong)

@@ -90,7 +90,7 @@ choose_begin :: proc "contextless" () {
 		}
 	}
 	if g.at == TOP {
-		if _, i := volume_first(); app.g_folder_count > 0 {
+		if _, i := app.volume_first(); app.g_folder_count > 0 {
 			path_show(path_full(i, "pictures" if are_pictures else usual))
 			if g.at == TOP {
 				path_show(path_full(i, ""))

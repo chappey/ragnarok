@@ -132,12 +132,7 @@ start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, f
 		fits &&= ipc.run_give(files, folder_of(path), true)
 	}
 	if entry.makes != "" {
-		first: ^app.Folder
-		for &f in app.g_folders[:app.g_folder_count] {
-			if f.writable && f.root_count == 0 && (first == nil || f.volume < first.volume) {
-				first = &f
-			}
-		}
+		first, _ := app.volume_first()
 		fits &&= first == nil || ipc.run_give_made(&first.files, entry.makes)
 	}
 	if word != "" {

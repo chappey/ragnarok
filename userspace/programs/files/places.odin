@@ -46,16 +46,6 @@ g_view: struct {
 	descending: bool,
 }
 
-// The first volume that was given as a whole and can be written, or nil.
-volume_first :: proc "contextless" () -> (first: ^app.Folder, at: int) {
-	for &f, i in app.g_folders[:app.g_folder_count] {
-		if f.writable && f.root_count == 0 && (first == nil || f.volume < first.volume) {
-			first, at = &f, i
-		}
-	}
-	return
-}
-
 // -- Finding them --
 
 places_read :: proc "contextless" () {
@@ -80,7 +70,7 @@ places_read :: proc "contextless" () {
 			}
 		}
 	}
-	if f, i := volume_first(); f != nil && ipc.fs_call(&f.files, .Open, TRASH_FILES) == .None {
+	if f, i := app.volume_first(); f != nil && ipc.fs_call(&f.files, .Open, TRASH_FILES) == .None {
 		add(&count, path_full(i, TRASH_FILES), "trash", .Trash)
 	}
 	for &pin in g_pins[:g_pin_count] {
@@ -114,7 +104,7 @@ g_view_text: [ini.BYTES_MOST]u8
 
 // Not ok if there is a file that cannot be read, so it is not to be written over.
 view_read :: proc "contextless" (only_pins: bool) -> bool {
-	f, _ := volume_first()
+	f, _ := app.volume_first()
 	if f == nil {
 		return true
 	}
@@ -173,7 +163,7 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 
 // Writes all of it. Without a volume it is only kept until the end.
 view_write :: proc "contextless" () {
-	f, _ := volume_first()
+	f, _ := app.volume_first()
 	if f == nil {
 		return
 	}

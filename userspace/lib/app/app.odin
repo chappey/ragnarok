@@ -189,6 +189,16 @@ file_find :: proc "contextless" (name: string) -> ^ipc.Files {
 	return nil
 }
 
+// The first volume that was given as a whole and can be written, where programs keep what is theirs; or nil.
+volume_first :: proc "contextless" () -> (first: ^Folder, at: int) {
+	for &f, i in g_folders[:g_folder_count] {
+		if f.writable && f.root_count == 0 && (first == nil || f.volume < first.volume) {
+			first, at = &f, i
+		}
+	}
+	return
+}
+
 // Puts what was dropped in the place of g_folders, all of them or all but the last, and gives those back.
 dropped_take :: proc "contextless" (keep_last := false) {
 	last: Folder
