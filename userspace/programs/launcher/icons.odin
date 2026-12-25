@@ -9,7 +9,7 @@ Icon :: enum u8 {
 	Program,
 	Terminal, Files, Monitor, Settings, Storage, Guide,
 	Calc, Calendar, Clock, Notes, Glyphs, Maps, Browse,
-	Paint, Sheet, View, Read, Record,
+	Paint, Sheet, View, Read, Record, Inspect,
 	Doom, Mines, Tetris, Solitaire, Chess, Scene, Gift,
 	Window, Folder, Text, Music, Archive,
 	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Camera, Crop, Lock, Restart, Power,
@@ -38,6 +38,7 @@ g_shapes := [Icon]string {
 	.View       = "M1.5 2.5h13v11h-13z M1.5 11.5l3.5-4l3 3l2.5-2l4 3.5 M11.5 5.5v0",
 	.Read       = "M8 3.5c-2-1.3-4-1.5-6.5-1.2v10.5c2.5-.3 4.5 0 6.5 1.2c2-1.2 4-1.5 6.5-1.2v-10.5c-2.5-.3-4.5-.1-6.5 1.2z M8 3.5v10.5",
 	.Record     = "M1.5 4h8.5v8h-8.5z M10 7l4.5-2.5v7l-4.5-2.5",
+	.Inspect    = "M1.5 2.5h13v11h-13z M4 5.7v0 M6.3 5.7v0 M10 5.7h2 M4 8v0 M6.3 8v0 M10 8h2 M4 10.3v0 M6.3 10.3v0 M10 10.3h2",
 	.Doom       = "M3 6.5a5 5 0 0 1 10 0v3.5l-2 1v3h-6v-3l-2-1z M6 8v.5 M10 8v.5 M8 11.5v2.5",
 	.Mines      = "M12 8.5a4 4 0 1 1-8 0a4 4 0 1 1 8 0z M8 2v2.5 M8 12.5v2 M1.5 8.5h2.5 M12 8.5h2.5 M3.5 4l1.7 1.7 M12.5 4l-1.7 1.7 M3.5 13l1.7-1.7 M12.5 13l-1.7-1.7",
 	.Tetris     = "M6 3.5h4v4h4v4h-12v-4h4z M6 7.5h4v4 M6 7.5v4",
@@ -78,7 +79,7 @@ app_icon :: proc "contextless" (name: string) -> Icon {
 		{"guide", .Guide}, {"calc", .Calc}, {"calendar", .Calendar}, {"clock", .Clock}, {"notes", .Notes}, {"glyphs", .Glyphs},
 		{"maps", .Maps}, {"browse", .Browse}, {"paint", .Paint}, {"view", .View}, {"read", .Read}, {"record", .Record},
 		{"play", .Music}, {"edit", .Text}, {"doom", .Doom}, {"mines", .Mines}, {"tetris", .Tetris}, {"solitaire", .Solitaire},
-		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift}, {"sheet", .Sheet},
+		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift}, {"sheet", .Sheet}, {"inspect", .Inspect},
 	}
 	for n in NAMES {
 		if n.name == name {

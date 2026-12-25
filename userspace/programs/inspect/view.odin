@@ -185,6 +185,10 @@ picture_draw :: proc "contextless" () {
 @(private="file")
 title_draw :: proc "contextless" (r: draw.Rect) -> (saves: bool) {
 	c, rest := &g_ui, r
+	if g_path == "" {
+		ui.label(c, rest, NOTHING, theme.MUTED_HI)
+		return
+	}
 	if g_patch_count > 0 {
 		saves = ui.button(c, draw.split_right(&rest, ui.columns(c, 8)), "Save", color = theme.WARN)
 		draw.split_right(&rest, theme.GAP_OUT)
@@ -235,7 +239,7 @@ bytes_draw :: proc "contextless" (r: draw.Rect) {
 	g_top = clamp(clamp(g_top, row - l.rows + 1, row), 0, max(all - l.rows, 0))
 
 	if g_size == 0 {
-		ui.label(c, draw.split_top(&area, l.height), "The file is empty", theme.MUTED_HI, .Center)
+		ui.label(c, draw.split_top(&area, l.height), "The file is empty" if g_path != "" else "", theme.MUTED_HI, .Center)
 		return
 	}
 	first := g_top * l.bytes
@@ -480,14 +484,15 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 	draw.split_left(&rest, ui.columns(c, 2))
 	// The longest list of keys that has room
 	hints := [?]string {
-		"i edit  t tree  f follow  m mark  / find  : go to  :w save  q quit",
+		"i edit  t tree  f follow  m mark  / find  : go to  :w save  S save as  O open  q quit",
+		"i edit  t tree  / find  : go to  :w save  O open",
 		"i edit  t tree  / find  :w save",
 		"i edit  t tree",
 	}
 	if g_mode == .Edit {
-		hints = {"Tab hex/text  Backspace back  Escape done", "Tab hex/text  Escape done", "Escape done"}
+		hints = {"Tab hex/text  Backspace back  Escape done", "Tab hex/text  Escape done", "Escape done", ""}
 	} else if g_focus == .Tree {
-		hints = {"Enter open  l in  h out  f follow  t back to the bytes", "Enter open  f follow  t back", "t back"}
+		hints = {"Enter open  l in  h out  f follow  t back to the bytes", "Enter open  f follow  t back", "t back", ""}
 	}
 	for hint in hints {
 		if ui.columns(c, len(hint)) <= rest.w {
@@ -502,7 +507,7 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 title_set :: proc "contextless" () {
 	w := ipc.g_window
 	MARK :: " [+]"
-	ipc.window_title(g_path[max(len(g_path) - len(w.title) + len(MARK), 0):])
+	ipc.window_title("inspect" if g_path == "" else g_path[max(len(g_path) - len(w.title) + len(MARK), 0):])
 	if g_patch_count > 0 {
 		w.title_count += u32(copy(w.title[w.title_count:], MARK))
 	}

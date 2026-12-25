@@ -770,7 +770,8 @@ apps := [?]App {
 		name     = "inspect",
 		about    = "look at the bytes of a file and change them",
 		category = .Utilities,
-		args     = {{"path", .Path, .One, false}},
+		args     = {{"path", .Path, .Optional, false}},
+		alone    = true,
 	},
 	{
 		name     = "mines",

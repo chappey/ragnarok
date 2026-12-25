@@ -200,6 +200,7 @@ App :: enum u32 {
 	Chooser, // `files`, for a program that asks for a file
 	Edit,
 	Play,
+	Inspect,
 }
 
 // The program that each of them is, as a name in /PROGRAMS/.
@@ -210,7 +211,7 @@ app_names := [App]string {
 	.Settings = "settings", .Calendar = "calendar", .Calc = "calc", .Clock = "clock", .Notes = "notes", .Glyphs = "glyphs",
 	.Maps = "maps", .Storage = "storage", .Paint = "paint", .View = "view", .Record = "record", .Read = "read",
 	.Browse = "browse", .Sheet = "sheet", .Guide = "guide", .Sample = "read", .Chooser = "files",
-	.Edit = "edit", .Play = "play",
+	.Edit = "edit", .Play = "play", .Inspect = "inspect",
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

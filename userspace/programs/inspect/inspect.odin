@@ -37,7 +37,7 @@ MARKS_MOST :: 64
 JUMPS_MOST :: 32
 
 g_ui: ui.Context
-g_path: string
+g_path: string // "": nothing is open yet
 g_mode: Mode
 g_column: Column
 g_typing: keys.State
@@ -59,17 +59,12 @@ g_message_good: bool
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "inspect")
-	if app.g_folder_count == 0 {
-		ipc.exit("It needs a file")
-	}
 	at := 0
 	g_path, _ = ipc.arg_next(&at)
 	g_file = &app.g_folders[0].files
 	g_read = file_read
-	file_load()
-	file_changed()
-	if !g_file.writable {
-		status_set("This file can only be read")
+	if app.g_folder_count > 0 {
+		file_show()
 	}
 	due := true
 	size: [3]u32
@@ -88,6 +83,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			case .Focus:  keys.locks_set(&g_typing, event.code)
 			case .Blur:   keys.release(&g_typing)
 			case .Close:  quit(discard = false)
+			case .Chosen:
+				app.messages_read()
+				chosen_take()
+				due = true
 			case .Button:
 				if event.code == 1 && event.down {
 					press({int(event.x), int(event.y)})
@@ -317,6 +316,8 @@ move_key :: proc "contextless" (key: keys.Key) {
 	case 'i', 'R', '\n':     edit_begin()
 	case 'u':                edit_show(undo())
 	case 'U':                edit_show(redo())
+	case 'O', keys.CONTROL | 'o': open_ask()
+	case 'S':                save_ask()
 	case 'n':                search(forward = true)
 	case 'N':                search(forward = false)
 	case '/', ':':
@@ -334,7 +335,8 @@ move_key :: proc "contextless" (key: keys.Key) {
 
 edit_begin :: proc "contextless" () {
 	switch {
-	case !g_file.writable: status_set("This file can only be read")
+	case g_path == "":     open_ask()
+	case !g_file.writable: status_set(READ_ONLY)
 	case g_size == 0:      status_set("The file is empty, and bytes can only be written over")
 	case:                  g_mode, g_focus = .Edit, .Bytes
 	}

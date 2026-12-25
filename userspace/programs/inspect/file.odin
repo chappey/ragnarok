@@ -1,5 +1,6 @@
 package inspect
 
+import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
@@ -11,6 +12,8 @@ Stamp :: struct {
 	size:     u64,
 	modified: i64,
 }
+
+READ_ONLY :: "This file can only be read: S saves it as another one"
 
 g_file: ^ipc.Files
 g_stamp: Stamp // of what was loaded or saved
@@ -145,8 +148,12 @@ file_same :: proc "contextless" () -> (same: bool, error: ipc.Fs_Error) {
 // A file that somebody has changed or removed is written as a whole, and stays as it was until that is complete. One that
 // is too large for that only gets the bytes that were changed here.
 save :: proc "contextless" (force: bool) -> bool {
+	if g_path == "" {
+		status_set(NOTHING)
+		return false
+	}
 	if !g_file.writable {
-		status_set("This file can only be read")
+		status_set(READ_ONLY)
 		return false
 	}
 	same, error := file_same()
@@ -238,6 +245,10 @@ changes_write :: proc "contextless" (near: int) -> ipc.Fs_Error {
 }
 
 file_reload :: proc "contextless" (discard: bool) {
+	if g_path == "" {
+		status_set(NOTHING)
+		return
+	}
 	if g_patch_count > 0 && !discard {
 		status_set("Not saved: ':e!' drops the changes and reads the file again")
 		return
@@ -245,6 +256,88 @@ file_reload :: proc "contextless" (discard: bool) {
 	file_load()
 	file_changed()
 	status_set("Read again", good = true)
+}
+
+file_show :: proc "contextless" () {
+	file_load()
+	file_changed()
+	if !g_file.writable {
+		status_set(READ_ONLY)
+	}
+}
+
+// -- What the user chooses --
+
+NOTHING :: "Nothing is open: O opens a file"
+
+open_ask :: proc "contextless" () {
+	if g_patch_count > 0 {
+		status_set("Not saved: ':w' saves, and ':e!' drops the changes")
+		return
+	}
+	app.choose_open(writes = true)
+}
+
+save_ask :: proc "contextless" () {
+	switch {
+	case g_path == "":     status_set(NOTHING)
+	case !file_is_whole(): status_set("Only a file of up to 16 MiB can be saved as another one")
+	case:
+		start := len(g_path)
+		for start > 0 && g_path[start - 1] != '/' {
+			start -= 1
+		}
+		app.choose_save(g_path[start:])
+	}
+}
+
+chosen_take :: proc "contextless" () {
+	file, ok := app.chosen_take()
+	if !ok {
+		return
+	}
+	if app.g_choosing == .Save {
+		old := app.g_folders[0]
+		app.g_folders[0] = file
+		if error := file_write(); error != .None {
+			app.g_folders[0] = old
+			ipc.files_leave(&file)
+			status_set(ipc.fs_error_text(error))
+			return
+		}
+		ipc.files_leave(&old)
+		g_is_stale = false
+		path_set()
+		stamp_take()
+		status_set("Saved", good = true)
+		return
+	}
+	// The old one stays if the new one cannot be shown.
+	wrong := ""
+	if error := ipc.fs_call(&file, .Open); error != .None {
+		wrong = ipc.fs_error_text(error)
+	} else if file.channel.is_directory {
+		wrong = "That is a folder"
+	}
+	if wrong != "" {
+		ipc.files_leave(&file)
+		status_set(wrong)
+		return
+	}
+	if app.g_folder_count > 0 {
+		ipc.files_leave(&app.g_folders[0])
+	}
+	app.g_folders[0], app.g_folder_count = file, 1
+	path_set()
+	g_mode, g_focus, g_column, g_marking, g_search = .Move, .Bytes, .Hex, false, {}
+	g_at, g_mark_count, g_jump_count, g_half, g_full = 0, 0, 0, false, false
+	file_show()
+}
+
+@(private="file")
+path_set :: proc "contextless" () {
+	@(static) bytes: [ipc.PATH_BYTES_MOST + 24]u8
+	g_path = app.folder_path(&app.g_folders[0], bytes[:])
 }
 
 quit :: proc "contextless" (discard: bool) {
