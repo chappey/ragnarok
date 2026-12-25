@@ -237,7 +237,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - built-ins/DisposableStack/
 + built-ins/Error/
 	proto-from-ctor-realm.js
-- built-ins/Error/isError/
++ built-ins/Error/isError/
+	errors-other-realm.js
+	non-error-objects-other-realm.js
 + built-ins/Error/prototype/stack/
 	getter-cross-realm.js
 	setter-cross-realm.js
@@ -270,22 +272,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Iterator/
 	proto-from-ctor-realm.js
 - built-ins/Iterator/prototype/Symbol.dispose/
-- built-ins/JSON/isRawJSON/
-+ built-ins/JSON/parse/
-	reviver-call-args-after-forward-modification.js
-	reviver-context-source-array-literal.js
-	reviver-context-source-object-literal.js
-	reviver-context-source-primitive-literal.js
-	reviver-forward-modifies-object.js
-- built-ins/JSON/rawJSON/
 + built-ins/JSON/stringify/
 	replacer-array-proxy-revoked-realm.js
 	value-bigint-cross-realm.js
 + built-ins/Map/
 	proto-from-ctor-realm.js
-- built-ins/Map/prototype/getOrInsert/
-- built-ins/Map/prototype/getOrInsertComputed/
-- built-ins/Math/sumPrecise/
 + built-ins/NativeErrors/EvalError/
 	proto-from-ctor-realm.js
 + built-ins/NativeErrors/RangeError/
@@ -650,11 +641,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	detached-buffer-realm.js
 + built-ins/TypedArrayConstructors/of/
 	custom-ctor-returns-immutable-arraybuffer.js
-- built-ins/Uint8Array/
++ built-ins/Uint8Array/prototype/setFromBase64/
+	throws-when-target-is-backed-by-immutable-arraybuffer.js
++ built-ins/Uint8Array/prototype/setFromHex/
+	throws-when-target-is-backed-by-immutable-arraybuffer.js
 + built-ins/WeakMap/
 	proto-from-ctor-realm.js
-- built-ins/WeakMap/prototype/getOrInsert/
-- built-ins/WeakMap/prototype/getOrInsertComputed/
 + built-ins/WeakRef/
 	proto-from-ctor-realm.js
 + built-ins/WeakSet/
@@ -1223,7 +1215,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
 - staging/Temporal/
-- staging/Uint8Array/fromBase64/
 - staging/built-ins/RegExp/named-groups/
 - staging/decorators/
 - staging/explicit-resource-management/
@@ -1243,8 +1234,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	constructor-one-Date-argument.js
 	defaultvalue.js
 	to-temporal-instant.js
-- staging/sm/Error/
-	constructor-ordering.js
++ staging/sm/Error/
+	AggregateError.js
 + staging/sm/Function/
 	arguments-iterator.js
 	function-caller-restrictions.js
@@ -1336,7 +1327,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	keys.js
 	map-and-filter.js
 	of.js
-	prototype-constructor-identity.js
 	reduce-and-reduceRight.js
 	reverse.js
 	set-wrapped.js
