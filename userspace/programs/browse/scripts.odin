@@ -247,6 +247,7 @@ scripts_close :: proc "contextless" () {
 	s := &g_scripts
 	if s.dom != nil {
 		g_script_memory = {len(s.heap), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
+		dom.close(s.dom)
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
 	calls_drop()

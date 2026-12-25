@@ -301,6 +301,15 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	return window_make(d)
 }
 
+// The page goes on without scripts, and must not ask them any more. Before the memory of a Dom is given back, also of one that
+// was never opened.
+close :: proc "contextless" (d: ^Dom) {
+	if d.view != nil {
+		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = nil, nil, nil, nil
+		d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = nil, nil, nil
+	}
+}
+
 of :: #force_inline proc "contextless" (vm: ^VM) -> ^Dom {
 	return (^Dom)(vm.host_user_ptr)
 }

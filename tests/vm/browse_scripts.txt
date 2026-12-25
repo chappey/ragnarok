@@ -50,6 +50,7 @@ key enter
 wait window Hungry
 shows they need more memory than there is
 shows This text stays
+shows And this one too
 type J
 shows Scripts do not run on this site any more
 key control+l
