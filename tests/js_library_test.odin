@@ -560,3 +560,8 @@ js_pattern_changes :: proc(t: ^testing.T) {
 js_regexp_escape :: proc(t: ^testing.T) {
 	prints(t, "var t = '^$.*+?()[]{}|/\\\\,-=<>#&!%:;@~\\'`\" \\n\\t\\v\\f\\r\\u00a0\\u2028\\u3000_\\u00e9\\ud83d\\ude00\\ud800'; log(RegExp.escape(t)); log(new RegExp('^' + RegExp.escape(t) + '$', 'u').test(t), ['a1', '1a', '_a', 'Z', '-', ''].map(RegExp.escape), fails(() => RegExp.escape(1)), RegExp.escape.length)", "\\^\\$\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\/\\\\\\x2c\\x2d\\x3d\\x3c\\x3e\\x23\\x26\\x21\\x25\\x3a\\x3b\\x40\\x7e\\x27\\x60\\x22\\x20\\n\\t\\v\\f\\r\\xa0\\u2028\\u3000_é😀\\ud800;true \\x611,\\x31a,_a,\\x5a,\\x2d, TypeError 1;")
 }
+
+@(test)
+js_hyperbolic :: proc(t: ^testing.T) {
+	prints(t, "log(Math.acosh(1.0000014305114746), Math.atanh(-0.9999983310699463), Math.atanh(-1), Math.atanh(2), Math.acosh(-1), Math.acosh(-Infinity), Math.acosh(-20), Object.is(Math.atanh(-0), -0), Math.acosh(1e200))", "0.0016914556651292944 -6.998237084679027 -Infinity NaN NaN NaN NaN true 461.2101657793691;")
+}

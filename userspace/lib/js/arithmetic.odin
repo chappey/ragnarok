@@ -525,14 +525,16 @@ math_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	switch op {
 	case .Abs:   x = size
 	case .Acos:  x = math.acos(x)
-	case .Acosh: x = math.log(x + math.sqrt(x * x - 1)) if x < 1e150 else math.log(x) + math.log(f64(2))
+	case .Acosh: // by how far it is above 1, or little of it would be left near 1
+		over := x - 1
+		x = math.NAN if !(over >= 0) else math.log1p(over + math.sqrt(over * (over + 2))) if x < 1e150 else math.log(x) + math.log(f64(2))
 	case .Asin:  x = math.asin(x) if x != 0 else x
 	case .Asinh:
 		if x != 0 && size < math.INF {
 			x = math.copy_sign(math.log1p(size + size * size / (math.sqrt(size * size + 1) + 1)) if size < 1e150 else math.log(size) + math.log(f64(2)), x)
 		}
 	case .Atan:  x = math.atan(x) if x != 0 else x
-	case .Atanh: x = 0.5 * math.log1p(2 * x / (1 - x)) if x != 0 && x != 1 else x if x == 0 else math.INF
+	case .Atanh: x = math.copy_sign(0.5 * math.log1p(2 * size / (1 - size)) if size != 1 else math.INF, x) if x != 0 && size <= 1 else x if x == 0 else math.NAN
 	case .Cbrt:  x = math.cbrt(x) if x != 0 else x
 	case .Ceil:  x = math.ceil(x)
 	case .Clz32: return int_value(i32(intrinsics.count_leading_zeros(u32(wrap_i32(x))))), true
