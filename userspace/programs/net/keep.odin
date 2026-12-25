@@ -87,7 +87,7 @@ idle_put :: proc "contextless" (c: ^Connection, server: ^Server, live: ^Live) {
 idle_take :: proc "contextless" (server: ^Server, live: ^Live) -> ^Connection {
 	best: ^Idle
 	for &i in g_idle {
-		if i.c != nil && server_same(&i.server, server) && idle_ok(&i) && (best == nil || i.until > best.until) {
+		if i.c != nil && server_same(&i.server, server) && idle_ok(&i) && may_reach(i.c.to) && (best == nil || i.until > best.until) {
 			best = &i
 		}
 	}

@@ -97,6 +97,9 @@ session_find :: proc "contextless" (server: ^Server, twice: bool) -> ^Session {
 				session_end(s, "The network has changed")
 				continue
 			}
+			if !may_reach(s.c.to) {
+				continue
+			}
 			if !twice && now() - s.heard > HEARD_US_MOST {
 				s.h2.leaving = true
 				continue
@@ -325,7 +328,7 @@ session_exchange :: proc "contextless" (s: ^Session, r: ^Response, to: url.Url, 
 		}
 		pump(end)
 	}
-	r.session = s
+	r.session, r.near = s, place_now(s.c.to) == .Home
 	g_kept.shared += 1
 	session_flush(s)
 	if problem = body_send(r); problem != "" || g_job.dropped {

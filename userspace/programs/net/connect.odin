@@ -121,6 +121,10 @@ attempt_step :: proc "contextless" (a, other: ^Attempt, n: ^Name, family: Family
 		}
 		a.state, a.from = .Routing, at
 	case .Routing:
+		if !may_reach(a.to) { // here, as this is the address that is connected to, whatever the name server says later
+			a.state = .Over
+			return 0, NOT_PUBLIC
+		}
 		ready: bool
 		if ready, problem = route_check(a.to); !ready {
 			if problem == "" && at - a.from >= ROUTE_US {

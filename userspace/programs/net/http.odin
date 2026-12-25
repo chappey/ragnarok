@@ -47,6 +47,7 @@ Response :: struct {
 	secure:      bool,
 	session:     ^Session, // of HTTP/2, and what is ours of it; nil with HTTP/1.1
 	stream:      ^h2.Stream,
+	near:        bool, // it is at home
 	heard:       bool, // the server has said something
 	stays:       bool, // the connection is for another request once all of this response is read
 	read:        bool, // which it is
@@ -301,7 +302,7 @@ connection_use :: proc "contextless" (r: ^Response, from: url.Url, address: stri
 // One request and its response, over a connection that is then closed or kept.
 exchange :: proc "contextless" (r: ^Response, to: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	r.at, r.count, r.header_left = 0, 0, HEADER_BYTES_MOST
-	r.heard, r.stays, r.read = false, false, false
+	r.heard, r.stays, r.read, r.near = false, false, false, place_now(r.c.to) == .Home
 	defer {
 		quiet := r.at == r.count && (tls_is_quiet() if r.secure else r.c.in_count == 0)
 		if r.read && r.stays && quiet && r.c.state == .Open && !r.c.peer_finished {
@@ -497,7 +498,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 		return body_read(r, &head) if status / 100 == 2 else head.reason, "", status
 	}
 	channel := g_job.client.channel
-	channel.status = u32(status)
+	channel.status, channel.near = u32(status), b32(r.near)
 	channel.text_count = u32(copy(channel.text[:], address))
 	g_job.data_count = copy(channel.data[:], r.head[:r.head_count])
 	if !chunk_send(.Head) {

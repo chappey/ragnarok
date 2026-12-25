@@ -127,10 +127,12 @@ Net_Channel :: struct #align (4096) {
 	// first part of a body
 	method:     Http_Method,
 	follow:     b32, // go to where the page has moved
+	public_only: b32, // for Tcp_Open, too: fail if the host is not on the internet. For what a page from there asks for
 	head_count: u32, // bytes of the fields
 	body_bytes: u64, // of the whole body
 	// To the client
 	status:     u32,
+	near:       b32, // with a Head: it came from home, so what it asks for can be at home, too
 	taken:      u32,
 	news:       u32, // rises when a Tcp_Recv that found nothing would find something, or there is room after a Tcp_Send that had too little
 	port:       u32, // from the client
@@ -189,13 +191,13 @@ net_data :: proc "contextless" (n: ^Net) -> []u8 {
 	return n.channel.data[:min(n.channel.data_count, NET_DATA_BYTES)]
 }
 
-// Asks for a page. `body` is as much of it as fits, and the service then wants the rest. Returns how much that was.
-http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, follow := false) -> (taken: int, ok: bool) {
+// Asks for a page, or with `public_only` for one that is on the internet. `body` is as much of it as fits, and the service then wants the rest. Returns how much that was.
+http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, follow := false, public_only := false) -> (taken: int, ok: bool) {
 	c := n.channel
 	if len(fields) > NET_HEAD_BYTES_MOST {
 		return
 	}
-	c.method, c.follow = method, b32(follow)
+	c.method, c.follow, c.public_only = method, b32(follow), b32(public_only)
 	c.head_count = u32(copy(c.data[:], fields))
 	taken = copy(c.data[c.head_count:], body)
 	c.data_count = c.head_count + u32(taken)

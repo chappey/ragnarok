@@ -24,6 +24,7 @@ Job :: struct {
 	op:         ipc.Net_Op,
 	data_count: int, // what we have put in its `data`; ours, as the client can write to the channel
 	dropped:    bool, // nobody wants the rest of the response
+	is_public:  bool, // it must not reach what is at home: place.odin
 	patience:   u64, // how long to wait for the next bytes, or 0 for SILENCE_US
 	text:       [ipc.NET_TEXT_BYTES_MOST]u8, // our copy, as the client can still write there
 	text_count: int,
@@ -64,13 +65,14 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 			}
 			j = (^Job)(at)
 		}
-		j.client, j.op, j.until, j.data_count, j.dropped, j.patience = client, op, 0, 0, false, 0
+		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.patience = client, op, 0, 0, false, false, 0
 		j.echo = {}
 		j.text_count = 0
 		if client != nil {
 			client.job = j
 			c := client.channel
 			j.text_count = copy(j.text[:], c.text[:min(intrinsics.volatile_load(&c.text_count), ipc.NET_TEXT_BYTES_MOST)])
+			j.is_public = bool(intrinsics.volatile_load(&c.public_only))
 			request_take(j, c)
 		}
 		// As after a call: 8 bytes off a multiple of 16, and 32 of the caller above that. Microsoft x64

@@ -275,3 +275,92 @@ net_waits_for_the_card :: proc(t: ^testing.T) {
 		w.c.finished = false
 	}
 }
+
+/*
+What a page from the internet can reach. Each range is tried at its first and last address, and just outside, where the next
+one is something else. https://www.rfc-editor.org/rfc/rfc6890.html#section-2.2
+*/
+@(test)
+net_knows_what_is_public :: proc(t: ^testing.T) {
+	Case :: struct {
+		text:  string,
+		place: net.Place,
+	}
+	for c in ([]Case {
+		{"0.0.0.0", .Other}, {"0.255.255.255", .Other}, {"1.0.0.0", .Public},
+		{"9.255.255.255", .Public}, {"10.0.0.0", .Home}, {"10.255.255.255", .Home}, {"11.0.0.0", .Public},
+		{"100.63.255.255", .Public}, {"100.64.0.0", .Other}, {"100.127.255.255", .Other}, {"100.128.0.0", .Public},
+		{"126.255.255.255", .Public}, {"127.0.0.1", .Home}, {"127.255.255.255", .Home}, {"128.0.0.0", .Public},
+		{"169.253.255.255", .Public}, {"169.254.0.0", .Home}, {"169.254.255.255", .Home}, {"169.255.0.0", .Public},
+		{"172.15.255.255", .Public}, {"172.16.0.0", .Home}, {"172.31.255.255", .Home}, {"172.32.0.0", .Public},
+		{"191.255.255.255", .Public}, {"192.0.0.0", .Other}, {"192.0.0.255", .Other}, {"192.0.1.0", .Public},
+		{"192.0.2.0", .Other}, {"192.0.2.255", .Other}, {"192.0.3.0", .Public}, {"192.88.99.1", .Other},
+		{"192.167.255.255", .Public}, {"192.168.0.0", .Home}, {"192.168.255.255", .Home}, {"192.169.0.0", .Public},
+		{"198.17.255.255", .Public}, {"198.18.0.0", .Other}, {"198.19.255.255", .Other}, {"198.20.0.0", .Public},
+		{"198.51.99.255", .Public}, {"198.51.100.0", .Other}, {"198.51.100.255", .Other}, {"198.51.101.0", .Public},
+		{"203.0.112.255", .Public}, {"203.0.113.0", .Other}, {"203.0.113.255", .Other}, {"203.0.114.0", .Public},
+		{"223.255.255.255", .Public}, {"224.0.0.0", .Other}, {"239.255.255.255", .Other}, {"240.0.0.0", .Other}, {"255.255.255.255", .Other},
+		{"::", .Other}, {"::1", .Home}, {"::2", .Other}, {"::7f00:1", .Other}, {"::ffff:7f00:1", .Home}, {"::ffff:c0a8:101", .Home}, {"::ffff:808:808", .Public},
+		{"64:ff9b::c0a8:101", .Home}, {"64:ff9b::808:808", .Public}, {"64:ff9b:1::808:808", .Other}, {"100::1", .Other},
+		{"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", .Other}, {"2001::1", .Other}, {"2001:1ff:ffff::1", .Other}, {"2001:200::", .Public},
+		{"2001:db7:ffff::1", .Public}, {"2001:db8::1", .Other}, {"2001:db8:ffff:ffff::1", .Other}, {"2001:db9::", .Public},
+		{"2001:ffff::1", .Public}, {"2002:c0a8:101::1", .Other}, {"2002:808:808::1", .Other}, {"2003::", .Public}, {"3fff:ffff:ffff::1", .Public}, {"4000::", .Other},
+		{"fbff:ffff::1", .Other}, {"fc00::", .Home}, {"fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", .Home}, {"fe00::", .Other},
+		{"fe7f::1", .Other}, {"fe80::1", .Home}, {"febf:ffff::1", .Home}, {"fec0::1", .Other}, {"ff02::1", .Other},
+	}) {
+		a, ok := net.address_parse(c.text)
+		testing.expectf(t, ok && net.place_of(a) == c.place, "%s: %v", c.text, net.place_of(a))
+	}
+}
+
+/*
+A request that is only for the internet neither connects to a host at home nor takes a connection to one that is there from
+before, and another request does. That a host is at home can only be told by the link, too.
+*/
+@(test)
+net_keeps_requests_from_home :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	client: net.Client
+	j, s := new(net.Job), new(net.Session)
+	defer free(j)
+	defer free(s)
+	net.g_job, j.client = j, &client
+	net.g_v4.address, net.g_v4.mask, net.g_v4.router = {192, 0, 2, 2}, {255, 255, 255, 0}, {192, 0, 2, 9}
+	net.g_v6.address = {0 = 0x2A, 1 = 0x00, 7 = 5, 15 = 7}
+	defer net.g_job, net.g_v4, net.g_v6, net.g_sessions[0], net.g_idle[0] = nil, {}, {}, nil, {}
+
+	at_home, away := net.Address{0 = 0x2A, 1 = 0x00, 7 = 5, 15 = 8}, net.Address{0 = 0x2A, 1 = 0x00, 7 = 6, 15 = 8}
+	testing.expect(t, net.place_of(at_home) == .Public && net.place_now(at_home) == .Home && net.place_now(away) == .Public)
+
+	server: net.Server
+	live: net.Live
+	net.server_set(&server, "h.example", 80, false)
+	s.server = server
+	for near in ([2]bool{true, false}) {
+		// The one on our link, and one beyond the router, to which the way is the same
+		w.c.to = net.mapped({192, 0, 2, 1} if near else {8, 8, 8, 8})
+		for is_public in ([2]bool{true, false}) {
+			j.is_public = is_public
+			allowed := !(near && is_public)
+			net.g_idle[0] = {c = w.c, server = server, until = max(u64)}
+			testing.expect(t, (net.idle_take(&server, &live) == w.c) == allowed)
+			net.g_idle[0] = {}
+			s.state, s.c, s.heard = .Open, w.c, net.now()
+			net.g_sessions[0] = s
+			testing.expect(t, (net.session_find(&server, true) == s) == allowed)
+			testing.expect(t, s.state == .Open) // it is still there for others
+			net.g_sessions[0] = nil
+		}
+	}
+
+	j.is_public = true
+	for host in ([?]string{"192.0.2.1", "127.0.0.1", "10.1.2.3", "::ffff:192.168.1.1", "::ffff:c0a8:101", "64:ff9b::a00:1", "fe80::1", "fd00::1", "::1", "2a00:0:0:5::8"}) {
+		if _, ok := net.address_parse(host); !ok { // then it is asked for as a name, and what comes is looked at
+			continue
+		}
+		c, problem := net.host_connect(host, 80)
+		testing.expectf(t, c == nil && problem == net.NOT_PUBLIC, "%s: %s", host, problem)
+	}
+	testing.expect(t, net.g_sent == 0) // not even a question who has that address
+}
