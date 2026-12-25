@@ -21,15 +21,21 @@ shared_folder :: proc() -> string {
 	@(static) asked: bool
 	if !asked {
 		asked = true
-		state, out, _, err := os.process_exec({command = {"git", "rev-parse", "--git-common-dir"}}, context.allocator)
-		if err == nil && state.exit_code == 0 {
-			folder = fmt.tprintf("%s/ragnarok-built", strings.trim_space(string(out)))
+		if common, ok := git("rev-parse", "--git-common-dir"); ok {
+			folder = fmt.tprintf("%s/ragnarok-built", common)
 			if os.make_directory_all(folder) != nil && !os.is_dir(folder) {
 				folder = ""
 			}
 		}
 	}
 	return folder
+}
+
+// Runs the git of this computer. By its name alone, Windows would first look beside this program, and in `build/` is a
+// git.exe that is ours. https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw
+git :: proc(command: ..string) -> (out: string, ok: bool) {
+	state, stdout, _, err := os.process_exec({command = concat({host_find_tool("git")}, command)}, context.allocator)
+	return strings.trim_space(string(stdout)), err == nil && state.exit_code == 0
 }
 
 shared_path :: proc(name: string) -> string {

@@ -108,10 +108,6 @@ passed_digest :: proc(s: ^Sources, folder: string, others: ..string) -> string {
 
 // The files that are not as they were where this branch left master, also those that git does not know yet.
 files_changed :: proc() -> (changed: map[string]bool, ok: bool) {
-	git :: proc(command: ..string) -> (out: string, ok: bool) {
-		state, stdout, _, err := os.process_exec({command = concat({"git"}, command)}, context.allocator)
-		return strings.trim_space(string(stdout)), err == nil && state.exit_code == 0
-	}
 	base := git("merge-base", "HEAD", "master") or_return
 	tracked := git("diff", "--name-only", base) or_return
 	others := git("ls-files", "--others", "--exclude-standard") or_return

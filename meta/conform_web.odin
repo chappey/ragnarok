@@ -134,11 +134,11 @@ wpt_suite_check :: proc(suite: string, folders: []string) {
 	if !os.is_dir(suite) {
 		fail("web-platform-tests are not in %s, and --suite=<folder> does not say where they are. %s", suite, get)
 	}
-	state, stdout, _, err := os.process_exec({command = {"git", "-C", suite, "rev-parse", "HEAD"}}, context.allocator)
-	if err != nil || state.exit_code != 0 {
+	commit, ok := git("-C", suite, "rev-parse", "HEAD")
+	if !ok {
 		fail("%s is no checkout of web-platform-tests. %s", suite, get)
 	}
-	if commit := strings.trim_space(string(stdout)); commit != WPT_COMMIT {
+	if commit != WPT_COMMIT {
 		fail("%s is at %s, and the results are for %s. %s", suite, commit, WPT_COMMIT, get)
 	}
 	for folder in folders {
