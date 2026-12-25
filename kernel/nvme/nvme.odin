@@ -44,6 +44,7 @@ Ctrl :: struct {
 	stop_ms:     u64, // what a normal shutdown may take
 	lost:        bool, // it is out of use for good
 	resets:      int, // since a command last succeeded
+	errors:      u64, // commands that it said have failed
 	// Covered by recovery too. Drivers 8.9
 	health:       Health,
 	health_page:  u64, // where the controller writes it

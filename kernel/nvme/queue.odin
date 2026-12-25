@@ -7,6 +7,7 @@ package nvme
 import "base:intrinsics"
 import "kernel:arch"
 import "kernel:block"
+import "kernel:log"
 import "kernel:pci"
 import "kernel:thread"
 
@@ -274,23 +275,46 @@ is_worth_again :: proc "contextless" (opcode: u8, status: u16, tries: int, began
 	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + AGAIN_MS * 1000
 }
 
+// Says what the disk answered to a command that failed. The first 8 times, and then only when there are twice as many, so
+// that a disk that dies does not push everything else out of the log.
+@(private)
+error_log :: proc "contextless" (c: ^Ctrl, opcode: u8, lba, blocks: u64, status: u16, end: string) {
+	number := intrinsics.atomic_add(&c.errors, 1) + 1
+	if number > 8 && number & (number - 1) != 0 {
+		return
+	}
+	disk := (uintptr(c) - uintptr(&g_ctrls)) / size_of(Ctrl)
+	type, code := u64(status >> 8 & 7), log.Hex_Byte(status & 0xFF) // SCT and SC. NVMe Base 2.4, 4.2.3
+	if opcode == IO_FLUSH {
+		log.line("WARN", "NVMe disk ", u64(disk), ": error ", number, ", flush: status ", type, " ", code)
+		return
+	}
+	what := ", write from block " if opcode == IO_WRITE else ", read from block "
+	log.line("WARN", "NVMe disk ", u64(disk), ": error ", number, what, lba, " to ", lba + blocks - 1, ": status ", type, " ", code, end)
+}
+
 // Runs one command, again if that may help. One that a reset has ended runs once more, on the new queues. Drivers 8.5
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
 	began := arch.tsc_us()
-	tries := 0
+	tries, failed := 0, u16(0)
 	for runs := 0; runs < 2; {
 		if id, begun := pair_submit(p, opcode, lba, blocks, address, bytes); begun {
 			status, ended := pair_wait(c, p, id)
 			if !ended {
 				if status == 0 {
+					if tries > 0 {
+						error_log(c, opcode, lba, blocks, failed, "; it went well after that")
+					}
 					if intrinsics.atomic_load(&c.resets) != 0 {
 						intrinsics.atomic_store(&c.resets, 0)
 					}
 					return true
 				}
+				failed = status
 				tries += 1
 				if !is_worth_again(opcode, status, tries, began) {
+					error_log(c, opcode, lba, blocks, failed, "")
 					return false
 				}
 				if tries > 1 {

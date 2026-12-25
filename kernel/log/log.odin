@@ -17,11 +17,13 @@ g_log_lock := arch.Lock{rank = .Log}
 g_screen: proc "contextless" (c: u8) // gets each byte too, or nil
 
 Hex :: distinct u64
+Hex_Byte :: distinct u8
 
 Part :: union {
 	string,
 	u64,
 	Hex, // with all its digits
+	Hex_Byte,
 }
 
 // Adds a line, made of parts. It holds the lock for all of it, so that lines of two cores do not mix.
@@ -52,6 +54,10 @@ line :: proc "contextless" (level: string, parts: ..Part) {
 			buf: [16]u8
 			puts("0x")
 			puts(format_hex(&buf, u64(p)))
+		case Hex_Byte:
+			buf: [16]u8
+			puts("0x")
+			puts(format_hex(&buf, u64(p))[14:])
 		}
 	}
 	putc('\n')
