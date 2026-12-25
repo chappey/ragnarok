@@ -173,7 +173,7 @@ g_tips := [?]Tips {
 	{"notes", {
 		0 = {"n", "a new note"},
 		1 = {"Ctrl+D", "the note of today"},
-		2 = {"Ctrl+P", "a preview beside the text"},
+		2 = {"p, Ctrl+P", "a preview, or the note as a PDF"},
 		3 = {"f, b", "follow a [[link]], and go back"},
 		4 = {"#, /", "find by a tag, or by words"},
 		5 = {"a, o", "add lines at the end, or below this one"},

@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:paper"
 import "lib:pattern"
 import "lib:theme"
 import "lib:time"
@@ -22,9 +23,9 @@ MARKING_US   :: u64(50_000) // of a picture, for marking what the filter finds
 g_tag_list := ui.List{plain = true}
 
 @(rodata)
-list_actions := [?]Action{.New, .Filter, .Daily, .Preview, .Add, .Edit, .Undo, .Delete, .Quit}
+list_actions := [?]Action{.New, .Filter, .Daily, .Preview, .Add, .Edit, .Undo, .Delete, .Paper, .Quit}
 @(rodata)
-note_actions := [?]Action{.Check, .Add, .Change, .Preview, .Follow, .Edit, .Cut, .Undo, .Daily, .Delete, .New, .Filter, .Quit}
+note_actions := [?]Action{.Check, .Add, .Change, .Preview, .Follow, .Edit, .Cut, .Undo, .Daily, .Delete, .New, .Filter, .Paper, .Quit}
 @(rodata)
 action_names := [Action]string {
 	.None   = "",
@@ -39,7 +40,8 @@ action_names := [Action]string {
 	.Undo   = "u Undo",
 	.Delete = "d Delete",
 	.Quit   = "q Quit",
-	.Preview = "^P Preview",
+	.Preview = "p Preview",
+	.Paper  = "^P PDF",
 	.Daily  = "^D Today",
 	.Follow = "f Follow",
 }
@@ -52,7 +54,9 @@ view_draw :: proc "contextless" () {
 	if g_mode == .Delete || g_mode == .Offer {
 		ui.dialog_begin(c)
 	}
+	paper.panel_begin(c)
 	area := draw.inset(c.surface.clip, theme.PADDING)
+	whole := area
 	panes := panes_choose(c, area.w)
 	has_both := panes.list && (panes.text || panes.sheet)
 	action := status_draw(c, ui.status_bar(c, &area), has_both)
@@ -95,7 +99,13 @@ view_draw :: proc "contextless" () {
 	case .Delete: answer = ui.dialog(c, "Delete this note for good?", ui.field_text(&g_open.name), "Delete (y)")
 	case .Offer:  answer = ui.dialog(c, "There is no such note yet. Make it?", ui.field_text(&g_offer), "Make it (y)")
 	}
+	paper_ended := paper.panel_draw(c, whole)
 	app.frame_end(c)
+	if paper_ended {
+		paper_say()
+		view_draw()
+		return
+	}
 	if answer != .None || action != .None || again || g_in_note != was_in_note || line != g_line || link >= 0 || tag != "" {
 		if g_mode == .Offer {
 			offer_answer(answer)
@@ -154,7 +164,11 @@ tags_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) -> (clicked: 
 // What is typed, or what went wrong, or else what can be done here: each of that is a key and a button.
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_both: bool) -> (clicked: Action) {
 	if g_message_count > 0 {
-		ui.label(c, r, string(g_message[:g_message_count]), theme.ERR)
+		ui.label(c, r, string(g_message[:g_message_count]), theme.OK if g_message_is_good else theme.ERR)
+		return
+	}
+	if paper.is_asking() {
+		ui.label(c, r, "Save as a PDF for which paper?  Enter where  Esc back", theme.MUTED_HI)
 		return
 	}
 	switch g_mode {

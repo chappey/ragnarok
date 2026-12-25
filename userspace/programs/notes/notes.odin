@@ -9,6 +9,7 @@ Notes and tasks: the .md and .txt files of one folder, each change of which is s
   links.odin   from note to note
   view.odin    the window
   preview.odin the pane with the preview
+  paper.odin   the note as a PDF
 */
 package notes
 
@@ -18,6 +19,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:opener"
+import "lib:paper"
 import "lib:tool"
 import "lib:ui"
 
@@ -49,6 +51,7 @@ Action :: enum {
 	Delete,
 	Quit,
 	Preview,
+	Paper,
 	Daily,
 	Follow,
 }
@@ -59,6 +62,7 @@ g_in_note: bool // the keys go to the note, and not to the list
 g_field: ui.Field // what is typed, but for the filter
 g_add_at: int // the line that the next new one goes in front of, or the number of lines
 g_message: [512]u8 // what went wrong, until the next key
+g_message_is_good: bool // or that something is done
 g_message_count: int
 g_edits: int // programs that we have started and that run
 g_messages_seen: u64
@@ -107,6 +111,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 				stale = true
 			case .Focus: folder_look()
+			case .Chosen:
+				if paper.takes_chosen() {
+					paper_save()
+				}
+				stale = true
 			}
 		}
 		if app.g_closes == .Wished {
@@ -134,12 +143,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || (idle && !reads) { // waking for nothing may mean new settings
 			view_draw()
 		}
+		if paper_step() {
+			view_draw()
+		}
 		app.wait(look_us if g_tags_known else ipc.now_us())
 	}
 }
 
 message_set :: proc "contextless" (parts: ..string) {
-	g_message_count = 0
+	g_message_count, g_message_is_good = 0, false
 	for part in parts {
 		g_message_count += copy(g_message[g_message_count:], part)
 	}
@@ -171,6 +183,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	g_message_count = 0
+	if paper.is_asking() {
+		paper.key(key)
+		paper_say()
+		return
+	}
 	switch g_mode {
 	case .Panes:                pane_key(key)
 	case .Filter:               filter_key(key)
@@ -183,6 +200,9 @@ key_take :: proc "contextless" (key: keys.Key) {
 
 // Of a key that is held only moving and typing repeat.
 key_repeat :: proc "contextless" (key: keys.Key) {
+	if paper.is_asking() {
+		return
+	}
 	switch g_mode {
 	case .Panes:               move_key(key)
 	case .Filter:
@@ -225,7 +245,7 @@ line_follow :: proc "contextless" () {
 pane_key :: proc "contextless" (key: keys.Key) {
 	switch key { // in front of move_key, which has other uses for them
 	case keys.CONTROL | 'p':
-		action_do(.Preview)
+		action_do(.Paper)
 		return
 	case keys.CONTROL | 'd':
 		action_do(.Daily)
@@ -271,6 +291,7 @@ pane_key :: proc "contextless" (key: keys.Key) {
 	case 'd': action_do(.Delete)
 	case 'f': action_do(.Follow)
 	case 'b': trail_back()
+	case 'p': action_do(.Preview)
 	case '#':
 		g_filter.count = 0
 		action_do(.Filter)
@@ -304,6 +325,7 @@ action_do :: proc "contextless" (action: Action) {
 		}
 	case .Quit:    ipc.exit()
 	case .Preview: preview_switch()
+	case .Paper:   paper_ask()
 	case .Daily:   daily_open()
 	case .Follow:  links_offer()
 	}

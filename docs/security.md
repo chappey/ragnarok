@@ -55,7 +55,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `calendar` | `calendar/` on one volume + clipboard |
 | `calc` | Clipboard |
 | `clock` | Audio + clipboard |
-| `notes` | `notes/` on one volume, `Launch` + clipboard |
+| `notes` | `notes/` on one volume, `Launch` + clipboard, and what the user chooses for it: a PDF to write (3.32) |
 | `glyphs` | `glyphs.ini` on one volume + clipboard |
 | `maps` | network + `maps/` on one volume (3.30) + clipboard |
 | `paint` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) too) |

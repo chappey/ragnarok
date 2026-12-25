@@ -1,0 +1,37 @@
+# A note on paper: what the preview shows, with the heading as its title, and the rest of the keys as they were.
+key super+r
+wait window launcher
+wait still
+type notes
+wait still
+key enter
+wait window notes
+wait gone launcher
+wait still
+shows quick_tour
+key enter
+wait still
+key p
+wait still
+shows p Preview
+key control+p
+wait still
+shows Letter
+key escape
+wait still
+key control+p
+wait still
+key enter
+wait window files
+wait still 500
+key control+u
+type tour.pdf
+key enter
+wait gone files
+shows Saved tour.pdf, 1 page
+run pdf info 1:/tour.pdf
+says title       Quick Tour & Shortcuts
+run pdf text 1:/tour.pdf
+says Start Ragnar
+key super+c
+wait ended notes
