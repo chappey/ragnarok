@@ -10,10 +10,11 @@ import "lib:sys"
 // Services 2.2, Security 3
 
 LINKS_MOST :: 128 // our choice
-// Our choice: of one service. When it starts again it finds a message for each of them, and up to 4 more:
-// the window manager gets the screen, its pixels, the keyboard and sound.
+// Our choice: of one service. Each can have two messages in the queue of the window manager, that its window is gone
+// and why. When that starts again it finds one for each, and up to 6 more: it gets the screen, its pixels, the keyboard,
+// sound, the network and its settings.
 CLIENTS_MOST :: 28
-#assert(CLIENTS_MOST < ipc.CLIENTS_MOST && CLIENTS_MOST + 4 <= ipc.MESSAGES_MOST)
+#assert(CLIENTS_MOST < ipc.CLIENTS_MOST && 2 * CLIENTS_MOST + 8 <= ipc.MESSAGES_MOST)
 
 // A connection. It outlives a server that ends, and not a client.
 Link :: struct {
@@ -86,8 +87,8 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 	if clients >= CLIENTS_MOST {
 		return nil
 	}
-	// Each connection keeps room for the message that it ended, so no client can fill the queue.
-	if to := g_programs[server].start; to != nil && int(to.messages.pushed - intrinsics.atomic_load(&to.messages.popped)) + clients + 2 > ipc.MESSAGES_MOST {
+	// Each connection keeps room for what is said when it ends, so no client can fill the queue.
+	if to := g_programs[server].start; to != nil && int(to.messages.pushed - intrinsics.atomic_load(&to.messages.popped)) + 2 * (clients + 1) > ipc.MESSAGES_MOST {
 		return nil
 	}
 	for &link in g_links {
@@ -211,7 +212,7 @@ windows_grow :: proc "contextless" () {
 		sys.handle_close(link.region)
 		link.region, link.pages = region, u32(pages)
 		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
-			program_stop(link.client) // the two would not share anything any more
+			sys.task_stop(g_programs[link.client].task) // the two would not share anything any more. The user is told
 		}
 	}
 }

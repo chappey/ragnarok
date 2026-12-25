@@ -44,7 +44,7 @@ g_closes: enum {
 g_meanwhile: proc "contextless" () // called between the steps of a picture by frame_begin and frame_end, if set
 g_grid: font.Grid
 g_target: draw.Surface // the picture
-g_trouble: [ipc.STATUS_BYTES_MOST]u8 // why the last program that this one started has failed
+g_trouble: [ipc.STATUS_BYTES_MOST]u8 // why the one of g_awaited has failed. Of all others the window manager tells the user
 g_trouble_count: int
 @(private)
 g_typing: keys.State
@@ -88,9 +88,9 @@ messages_read :: proc "contextless" () {
 		if m.kind == .Ended {
 			if m.id == g_awaited {
 				g_awaited = 0
-			}
-			if m.failed {
-				g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
+				if m.failed {
+					g_trouble_count = copy(g_trouble[:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
+				}
 			}
 		}
 		if m.kind != .Connect {

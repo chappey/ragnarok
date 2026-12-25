@@ -14,7 +14,7 @@ VERSION :: "0.9" // of the system, for whoever asks
 
 ARGS_BYTES_MOST   :: 2048
 STATUS_BYTES_MOST :: 160
-MESSAGES_MOST     :: 32
+MESSAGES_MOST     :: 64
 TEXT_BYTES_MOST   :: PATH_BYTES_MOST + 32
 
 Start :: struct #align (4096) {
@@ -54,7 +54,7 @@ Message_Kind :: enum u32 {
 	None,
 	Connect, // a new connection, by the number `id`
 	Disconnect, // that one is over. Close its handles
-	Ended, // the program with the number `id` that you started. `text` says why if it failed
+	Ended, // the program with the number `id` that you started. `text` says why if it failed. The window manager also learns of others that failed, see init
 }
 
 Service :: enum u32 {
@@ -108,6 +108,7 @@ Message :: struct {
 	tunes:      b32, // the same: it can say which wireless network this machine is in
 	dropped:    b32, // Files, to the client: the user has let it go over its window
 	stage:      u32, // Ended: which of the programs in a row
+	name:       Name, // Ended: of the file of the program
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name. Window, to the window manager: the program's name
 	text:       [TEXT_BYTES_MOST]u8,
 }

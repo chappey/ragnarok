@@ -118,11 +118,6 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || (idle && !reads) { // waking for nothing may mean new settings
 			view_draw()
 		}
-		if app.g_trouble_count > 0 { // edit has failed
-			message_set(string(app.g_trouble[:app.g_trouble_count]))
-			app.g_trouble_count = 0
-			view_draw()
-		}
 		app.wait(look_us if g_tags_known else ipc.now_us())
 	}
 }

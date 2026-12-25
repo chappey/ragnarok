@@ -55,6 +55,7 @@ Program :: struct {
 	began_us:     u64,
 	grants:       ipc.Run_Flags, // those that lead to no connection, if it was given them
 	again_us:     u64, // when a service that ended starts again; 0: not at all
+	falls:        bool, // a service: the user knows that it ended, and it has not run for long since
 }
 
 BRIDGES :: bit_set[Kind]{.Bridge, .Puppet, .Mesh} // all the same program
@@ -71,6 +72,7 @@ g_input: ^ipc.Input
 g_programs: [PROGRAMS_MOST]Program
 g_next_id: u32
 g_fonts: [ipc.Font_Name]Font_File
+g_wm_end: ipc.Message // that the window manager has failed, for the one that comes after it. None: it has not
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
 g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
@@ -391,15 +393,26 @@ CODE_FAILED :: 2 // as POSIX has it for tools for which 1 has a meaning
 // Everything that is left of a program goes, and whoever cares is told.
 program_ended :: proc "contextless" (number: int) {
 	p := &g_programs[number]
-	start := p.start
-	if p.parent >= 0 && g_programs[p.parent].task != 0 {
-		m := ipc.Message{kind = .Ended, id = p.run, stage = p.stage, failed = start.failed || (!start.done && !b32(p.stopped))}
-		m.code = start.code if start.code != 0 || !m.failed else CODE_FAILED
+	start, now := p.start, ipc.now_us()
+	lasted := now - p.began_us > 5_000_000 // our choice
+	p.falls &&= !lasted
+	m := ipc.Message{kind = .Ended, id = p.run, stage = p.stage, name = p.name, failed = start.failed || (!start.done && !b32(p.stopped))}
+	m.code = start.code if start.code != 0 || !m.failed else CODE_FAILED
+	if start.done || !m.failed {
 		m.text_count = u32(copy(m.text[:], start.status[:min(start.status_count, ipc.STATUS_BYTES_MOST)]))
-		if m.failed && m.text_count == 0 {
-			m.text_count = u32(copy(m.text[:], "ended by the processor"))
-		}
+	}
+	if m.failed && m.text_count == 0 {
+		m.text_count = u32(copy(m.text[:], "ended unexpectedly, and was started again" if is_service(number) else "ended unexpectedly"))
+	}
+	told := p.piped || !m.failed || p.falls // the pipes lead to whoever says it
+	if p.parent >= 0 && g_programs[p.parent].task != 0 {
 		message_push(p.parent, &m)
+		told ||= p.parent == g_wm || g_programs[p.parent].kind == .Terminal
+	}
+	if number == g_wm && m.failed {
+		g_wm_end = m // for the next one. It may be the same again, if that did not get to show it
+	} else if !told && g_wm >= 0 && p.name != {} { // the user is told by nobody else
+		message_push(g_wm, &m)
 	}
 	backdrop_ended(number, bool(start.done && !start.failed))
 	program_unmake(number)
@@ -412,9 +425,9 @@ program_ended :: proc "contextless" (number: int) {
 		}
 	}
 	if is_service(number) {
-		now := ipc.now_us()
-		// At once, but not over and over.
-		p.again_us = now if now - p.began_us > 5_000_000 else now + 500_000
+		// At once, but not over and over. That is also how often the user is told.
+		p.again_us = now if lasted else now + 500_000
+		p.falls ||= bool(m.failed)
 		return
 	}
 	program_forget(number)
@@ -440,6 +453,7 @@ service_start :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
 	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge", .Mesh = "bridge"}
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
+	name_set(number, "fat" if image == s.fat else names[p.kind])
 	good := image != 0 && program_make(number, image, nil)
 	if good && !service_connect(number) {
 		program_unmake(number)
@@ -496,6 +510,10 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		if link.id != 0 && link.server == number {
 			link_tell(&link, server = true, restored = true) or_return
 		}
+	}
+	if number == g_wm && g_wm_end.kind != .None {
+		message_push(number, &g_wm_end) or_return
+		g_wm_end = {}
 	}
 	return true
 }

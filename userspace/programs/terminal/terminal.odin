@@ -62,11 +62,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		history_open()
 	}
 	for {
-		if g_notice_count > 0 {
-			out_color(.Error)
-			out_puts(string(g_notice[:g_notice_count]))
-			g_notice_count = 0
-		}
+		notice_show()
 		prompt()
 		line.begin(&g_line)
 		result := line_read()
@@ -92,6 +88,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			typed_run(line.text(&g_line))
 			g_busy = false
 		}
+	}
+}
+
+// Says that a program ended, if one did.
+notice_show :: proc "contextless" () {
+	if g_notice_count > 0 {
+		out_color(.Error)
+		out_puts(string(g_notice[:g_notice_count]))
+		g_notice_count = 0
 	}
 }
 
@@ -160,6 +165,12 @@ key_next :: proc "contextless" () -> keys.Key {
 	collect()
 	for g_key_count == 0 {
 		wait()
+		if g_notice_count > 0 && !g_busy && !g_recall.on { // at once, above what is being typed
+			out_puts("\n")
+			notice_show()
+			prompt()
+			line.redraw(&g_line)
+		}
 	}
 	key := g_keys[0]
 	g_key_count -= 1
@@ -288,7 +299,8 @@ message :: proc "contextless" (m: ^ipc.Message) {
 		if m.id == g_run_id && g_run_id != 0 {
 			stage_ended(m)
 		} else if m.failed {
-			g_notice_count = copy(g_notice[:], "A program ended: ")
+			g_notice_count = copy(g_notice[:], ipc.name_text(&m.name))
+			g_notice_count += copy(g_notice[g_notice_count:], ": ")
 			g_notice_count += copy(g_notice[g_notice_count:], m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)])
 			g_notice_count += copy(g_notice[g_notice_count:], "\n")
 		}

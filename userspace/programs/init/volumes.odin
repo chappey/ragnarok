@@ -179,7 +179,7 @@ volume_end :: proc "contextless" (number: int) {
 		link = {}
 	}
 	if p.task != 0 {
-		sys.task_stop(p.task)
+		program_stop(was.program)
 	} else { // it had just ended, and was to start again
 		program_forget(was.program)
 	}

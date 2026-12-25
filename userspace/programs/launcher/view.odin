@@ -389,9 +389,8 @@ empty_draw :: proc "contextless" (area: draw.Rect) {
 footer_draw :: proc "contextless" (r: draw.Rect) -> (tab: Tab, clicked: bool) {
 	c := &g_ui
 	r := r
-	wrong := g_wrong if g_wrong != "" else string(app.g_trouble[:app.g_trouble_count])
-	if wrong != "" {
-		text_draw(r, wrong, theme.ERR)
+	if g_wrong != "" {
+		text_draw(r, g_wrong, theme.ERR)
 		return
 	}
 	if !g_wallpapers {

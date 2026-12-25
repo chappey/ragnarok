@@ -192,8 +192,8 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		launcher_know()
 		if m.id == g_launcher && !m.failed {
 			launcher_response(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]))
-		} else if m.id != g_launcher && m.text_count > 0 {
-			tell("", string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
+		} else if m.text_count > 0 {
+			tell(ipc.name_text(&m.name), string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
 		}
 	}
 }

@@ -379,7 +379,6 @@ item_open :: proc "contextless" (item: ^Item) {
 			return
 		}
 		if g_wallpapers {
-			app.g_trouble_count = 0
 			return // it stays, to try another one
 		}
 	case .Windows:

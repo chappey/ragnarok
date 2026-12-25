@@ -117,6 +117,7 @@ backdrop_follow :: proc "contextless" () {
 	if number < 0 {
 		return
 	}
+	name_set(number, "wallpaper")
 	if !backdrop_connect(number, {volume = b.volume, path = string(b.path[:b.count])}) {
 		g_backdrop_program = -1
 		program_discard(number)
