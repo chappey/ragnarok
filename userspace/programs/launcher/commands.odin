@@ -1,7 +1,6 @@
 package launcher
 
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
 import "lib:settings"
 import "lib:theme"
@@ -65,8 +64,8 @@ command_do :: proc "contextless" (command: Command) {
 		ipc.status_set(status)
 		ipc.exit()
 	}
-	s: settings.Settings
-	if error := settings_change(command, &s); error != .None {
+	s, error := settings_change(command)
+	if error != .None {
 		g_wrong = "There is no volume of yours to keep that on" if home() == nil else ipc.fs_error_text(error)
 		return
 	}
@@ -77,27 +76,15 @@ command_do :: proc "contextless" (command: Command) {
 	ipc.settings_saved()
 }
 
-// As settings.save, but that is for a program that has only this one file. Services 39.2, 40.3
 @(private = "file")
-settings_change :: proc "contextless" (command: Command, s: ^settings.Settings) -> ipc.Fs_Error {
+settings_change :: proc "contextless" (command: Command) -> (s: settings.Settings, error: ipc.Fs_Error) {
 	at := home()
 	if at == nil {
-		return .Not_Found
+		return s, .Not_Found
 	}
-	files := &at.files
-	ipc.fs_call(files, .Create, ipc.SETTINGS_FILE) or_return // from here on nobody else can write it
-	@(static) text: [ini.BYTES_MOST]u8
-	count := 0
-	error := ipc.fs_call(files, .Open, ipc.SETTINGS_FILE)
-	if error == .None {
-		count, error = ipc.fs_load(files, text[:])
-	} else if error == .Not_Found {
-		error = .None
-	}
-	if error == .None {
-		s^ = settings.read(string(text[:count]))
-		before := s^
-		#partial switch command {
+	command := command
+	return settings.change(&at.files, ipc.SETTINGS_FILE, proc "contextless" (s: ^settings.Settings, data: rawptr) {
+		#partial switch (^Command)(data)^ {
 		case .Theme_Dark:     s.theme = theme.Name.Dark
 		case .Theme_Light:    s.theme = .Light
 		case .Theme_Contrast: s.theme = .Contrast
@@ -105,13 +92,5 @@ settings_change :: proc "contextless" (command: Command, s: ^settings.Settings) 
 		case .Bar_Bottom:     s.bar_bottom = true
 		case .Tour:           s.guide.tour_done = false
 		}
-		if before == s^ && command != .Tour { // for `guide` the same file once more means the tour
-			return ipc.fs_call(files, .Forget)
-		}
-		written, wrong := settings.write(s, files.channel.data.bytes[:])
-		files.channel.count = u32(written)
-		error = ipc.fs_call(files, .Write) if wrong == .None else .Refused
-	}
-	end := ipc.fs_call(files, .Keep if error == .None else .Forget)
-	return end if error == .None else error
+	}, &command, again = command == .Tour) // for `guide` the same file once more means the tour
 }

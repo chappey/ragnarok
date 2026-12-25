@@ -8,6 +8,7 @@ package lib_settings // the program settings is there too, and no two packages c
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 import "lib:keys"
 import "lib:theme"
 
@@ -225,11 +226,10 @@ read :: proc "contextless" (text: string) -> Settings {
 	return s
 }
 
-// The whole file, with all that can be in it.
+// All that can be in the file.
 write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: ini.Error) {
 	w := ini.Writer{into = into}
 	buffer: [24]u8
-	ini.put_comment(&w, "Written by the system, which keeps no other lines. Services 39") or_return
 	ini.put(&w, "appearance", "theme", g_themes[s.theme]) or_return
 	ini.put(&w, "appearance", "wallpaper", wallpaper_text(s)) or_return
 	ini.put(&w, "appearance", "font_scale", scale_text(buffer[:], s.font_percent)) or_return
@@ -261,45 +261,78 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 
 // What the file has, or as without one if it is not there.
 load :: proc "contextless" (file: ^ipc.Files, path := "") -> (s: Settings, error: ipc.Fs_Error) {
-	@(static) text: [ini.BYTES_MOST]u8
-	count := 0
-	if error = ipc.fs_call(file, .Open, path); error == .None {
-		count, error = ipc.fs_load(file, text[:])
-	}
-	return read(string(text[:count])), .None if error == .Not_Found else error
+	text: string
+	text, error = keep.load(file, path)
+	return read(text if error == .None else ""), error
 }
+
+Edit :: proc "contextless" (s: ^Settings, data: rawptr)
 
 /*
-Puts a new file in place of the old one, all of it or nothing. Several programs write it, each only its `part`: what the
-others have written meanwhile is read again, and nobody can write it between that and the end.
+Several programs write the file. `edit` gets what is in it now, and nobody else can write it until that is done. Only
+values that are new are written, so what a person has typed stays: comments, the order, and what this package does not
+know. Nothing is written if there is nothing new, unless `again` says so.
 */
-save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse, Guide, Opens}, path := "") -> ipc.Fs_Error {
-	ipc.fs_call(file, .Create, path) or_return
-	there, error := load(file, path)
-	if error == .None {
-		switch part {
-		case .Desktop: s.capture, s.bookmarks_bar, s.guide, s.lock, s.opens = there.capture, there.bookmarks_bar, there.guide, there.lock, there.opens
-		case .Capture:
-			there.capture = s.capture
-			s^ = there
-		case .Browse:
-			there.bookmarks_bar = s.bookmarks_bar
-			s^ = there
-		case .Guide:
-			there.guide = s.guide
-			s^ = there
-		case .Opens:
-			there.opens = s.opens
-			s^ = there
-		}
-		count, wrong := write(s, file.channel.data.bytes[:])
-		file.channel.count = u32(count)
-		error = ipc.fs_call(file, .Write) if wrong == .None else .Refused
+change :: proc "contextless" (file: ^ipc.Files, path: string, edit: Edit, data: rawptr, again := false) -> (s: Settings, error: ipc.Fs_Error) {
+	Work :: struct {
+		s:    ^Settings,
+		edit: Edit,
+		data: rawptr,
 	}
-	end := ipc.fs_call(file, .Keep if error == .None else .Forget)
-	return end if error == .None else error
+	work := Work{&s, edit, data}
+	error = keep.change(file, path, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+		work := (^Work)(data)
+		work.s^ = read(text)
+		work.edit(work.s, work.data)
+		return merge(work.s, text, w)
+	}, &work, again)
+	return
 }
 
+HEADER :: "Services 39 says what can be here. Other lines stay as they are"
+@(private)
+HEADER_BEFORE :: "# Written by the system, which keeps no other lines. Services 39\n" // which is not so any more
+
+@(private)
+merge :: proc "contextless" (s: ^Settings, old: string, w: ^ini.Writer) -> ini.Error {
+	@(static) new: [8 * 1024]u8 // all lines, each at its longest, are less
+	count := write(s, new[:]) or_return
+	old := old
+	if len(old) >= len(HEADER_BEFORE) && old[:len(HEADER_BEFORE)] == HEADER_BEFORE {
+		old = old[len(HEADER_BEFORE):]
+		ini.put_comment(w, HEADER) or_return
+	} else if old == "" {
+		ini.put_comment(w, HEADER) or_return
+	}
+	return ini.put_merged(w, old, string(new[:count]), whole = "open")
+}
+
+// Only one part of `s`, which becomes what the file has then.
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum u8 {Desktop, Capture, Browse, Guide, Opens}, path := "") -> (error: ipc.Fs_Error) {
+	Part :: struct {
+		s:    ^Settings,
+		part: type_of(part),
+	}
+	data := Part{s, part}
+	there: Settings
+	there, error = change(file, path, proc "contextless" (there: ^Settings, data: rawptr) {
+		p := (^Part)(data)
+		switch p.part {
+		case .Desktop:
+			new := p.s^
+			new.capture, new.bookmarks_bar, new.guide, new.lock, new.opens = there.capture, there.bookmarks_bar, there.guide, there.lock, there.opens
+			there^ = new
+		case .Capture: there.capture = p.s.capture
+		case .Browse:  there.bookmarks_bar = p.s.bookmarks_bar
+		case .Guide:   there.guide = p.s.guide
+		case .Opens:   there.opens = p.s.opens
+		}
+	}, &data)
+	if error == .None {
+		s^ = there
+	}
+	return
+}
 // One that is too long is not taken.
 wallpaper_set :: proc "contextless" (s: ^Settings, path: string) {
 	if len(path) <= len(s.wallpaper) {

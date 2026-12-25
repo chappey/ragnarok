@@ -181,6 +181,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:wave` | WAV reader, and the head of such a file | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
 | `lib:ini` | Settings as text: strict reader and writer | |
+| `lib:keep` | Changing such a file that other programs write too | |
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:brotli` | Brotli decompression | RFC 7932 |
