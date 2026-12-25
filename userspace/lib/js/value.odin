@@ -198,7 +198,7 @@ Flag :: enum u16 {
 	Sealed, // Array: none of its items can be deleted
 	Frozen, // Array: nor can any of them change
 	Fixed_Length, // Array: nor its length
-	Sparse, // Array: some of its items may be entries of its table
+	Sparse, // Object: some of its table's keys may be numbers, which are then items of an array that are not with the others
 	Has_Fields, // Function: name, length and prototype are among its properties
 	Private, // Symbol: a #name, which only code in its class can use as a key
 	Registered, // Symbol: of Symbol.for, which anyone can ask for again

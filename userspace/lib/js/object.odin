@@ -306,6 +306,9 @@ entry_add :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags: 
 	entry := table_add(vm, &o.table, key, value)
 	if entry != nil {
 		entry.flags = flags
+		if is_int(key) {
+			o.flags += {.Sparse}
+		}
 	}
 	return entry
 }
@@ -505,7 +508,14 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 		behind: ^Object
 		found, has, is_end, behind = find_above(vm, from.proto, key)
 		(vm.error == .None) or_return
-		if is_end {
+		if is_end { // at a typed array, which can be the one that gets the value
+			for from = from.proto; from.kind != .View; {
+				from = from.proto
+			}
+			if o == from {
+				index, _ := view_key(vm, key)
+				return true, view_store(vm, (^View)(o), index, value)
+			}
 			return true, true
 		}
 		if behind == nil {
@@ -859,7 +869,8 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 		burn(vm, int(o.table.count) >> 2) or_return // They can all be deleted.
 		numbers := 0 if .Sparse in o.flags else list.count
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_int(entry.key) && (is_all || .Enumerable in entry.flags) {
+			entry := &o.table.entries[i]
+			if _, is_index := array_index(entry.key); is_index && (is_all || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}
@@ -867,7 +878,9 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 		burn(vm, int(list.count - numbers) >> 1) or_return
 		if !as_keys {
 			for i in 0 ..< list.count {
-				list.items[i] = number_string(vm, list.items[i]) or_return
+				if is_int(list.items[i]) {
+					list.items[i] = number_string(vm, list.items[i]) or_return
+				}
 				vm.temps_count = mark
 			}
 		}
@@ -889,7 +902,8 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			}
 		}
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_string(entry.key) && (is_all || .Enumerable in entry.flags) {
+			entry := &o.table.entries[i]
+			if _, is_index := array_index(entry.key); is_string(entry.key) && !is_index && (is_all || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}
@@ -905,9 +919,13 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 	return list, true
 }
 
-// Heapsort: NIST DADS. Few objects have many keys that are numbers.
+// Heapsort: NIST DADS. Few objects have many keys that are indices, which are strings from 1 << 31 on.
 @(private="file")
 numbers_sort :: proc "contextless" (keys: []Value) {
+	index :: proc "contextless" (key: Value) -> u32 {
+		i, _ := array_index(key)
+		return i
+	}
 	sink :: proc "contextless" (keys: []Value, from: int) {
 		at := from
 		for {
@@ -915,10 +933,10 @@ numbers_sort :: proc "contextless" (keys: []Value) {
 			if child >= len(keys) {
 				return
 			}
-			if child + 1 < len(keys) && as_int(keys[child]) < as_int(keys[child + 1]) {
+			if child + 1 < len(keys) && index(keys[child]) < index(keys[child + 1]) {
 				child += 1
 			}
-			if as_int(keys[at]) >= as_int(keys[child]) {
+			if index(keys[at]) >= index(keys[child]) {
 				return
 			}
 			keys[at], keys[child] = keys[child], keys[at]
@@ -989,6 +1007,9 @@ proto_set_own :: proc "contextless" (vm: ^VM, from, proto: ^Object, strict: bool
 	}
 	if o.proto == proto {
 		return true, true
+	}
+	if o == vm.protos[.Object] { // https://262.ecma-international.org/11.0/#sec-immutable-prototype-exotic-objects
+		return refuse(vm, strict, "Cannot set the prototype of Object.prototype")
 	}
 	if .Closed in o.flags {
 		return refuse(vm, strict, "Cannot set the prototype of an object that is not extensible")

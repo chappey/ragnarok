@@ -252,10 +252,10 @@ buffer_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	}
 	length := to_size(vm, arg(args, 0), "array buffer length") or_return
 	most := most_read(vm, arg(args, 1)) or_return
-	proto := proto_for(vm, vm.new_target, .Buffer) or_return
 	if most >= 0 && length > most {
 		return UNDEFINED, throw_range(vm, "Invalid array buffer max length")
 	}
+	proto := proto_for(vm, vm.new_target, .Buffer) or_return
 	b := buffer_new(vm, length, most, proto) or_return
 	return object_value(b), true
 }

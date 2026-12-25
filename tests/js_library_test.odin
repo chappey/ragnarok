@@ -562,6 +562,14 @@ js_regexp_escape :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_library_order :: proc(t: ^testing.T) {
+	prints(t, "var a = []; Object.defineProperty(Array.prototype, 0, {set(v) { log('set', v); Object.freeze(a) }, configurable: true}); log(fails(() => a.push(1)), a.length); log([].unshift(2), [].splice(0, 0, 3).length); delete Array.prototype[0]; log([].push(1), Object.keys([].concat(5)))", "set 1;TypeError 0;set 2;set 3;1 0;1 0;")
+	prints(t, "log([].sort.call({length: 1, get 0() { log('read') }}).length, fails(() => Object.setPrototypeOf(Object.prototype, {})), Reflect.setPrototypeOf(Object.prototype, null))", "1 TypeError true;")
+	prints(t, "var o = {b: 1, 4294967295: 1, 4294967294: 1, 7: 1, 2147483648: 1, 3000000000: 1, a: 1}, x = []; x[4294967294] = 1; x[2147483648] = 2; x[3] = 3; log(Object.keys(o), Object.keys({...o}).length); log(Object.keys(x))", "7,2147483648,3000000000,4294967294,b,4294967295,a 7;3,2147483648,4294967294;")
+	prints(t, "var r = new Int32Array(4), p = Object.create(r), n = 0, v = {valueOf() { n++; return 7 }}; log(Reflect.set(p, 9, v, r), n, Reflect.set(p, 1, v, r), r, Reflect.set(p, 9, v, p), n, Object.keys(p).length); log(fails(() => Object.seal(r)), Object.isExtensible(r), Object.isSealed(r))", "true 1 true 0,7,0,0 true 2 0;TypeError false false;")
+}
+
+@(test)
 js_hyperbolic :: proc(t: ^testing.T) {
 	prints(t, "log(Math.acosh(1.0000014305114746), Math.atanh(-0.9999983310699463), Math.atanh(-1), Math.atanh(2), Math.acosh(-1), Math.acosh(-Infinity), Math.acosh(-20), Object.is(Math.atanh(-0), -0), Math.acosh(1e200))", "0.0016914556651292944 -6.998237084679027 -Infinity NaN NaN NaN NaN true 461.2101657793691;")
 }

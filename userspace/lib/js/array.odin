@@ -828,12 +828,23 @@ array_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 
 // -- Changing one --
 
-// If all items are there and can change, so that they can be moved at once. `length` is what it was before anything of a
-// script could run, such as the valueOf of an argument or a getter, which can make an array shorter.
+// If all items are there and can change, so that they can be moved at once, and new ones meet no setter in a prototype.
+// `length` is what it was before anything of a script could run, such as the valueOf of an argument or a getter, which can
+// make an array shorter.
 @(private="file")
 is_simple :: proc "contextless" (o: ^Object, length: int) -> bool {
 	if o.kind != .Array || o.flags & {.Closed, .Fixed_Length, .Sparse} != {} {
 		return false
+	}
+	steps := 0
+	for p := o.proto; p != nil; p = p.proto {
+		steps += 1
+		if steps > 8 { // The slow way pays for each.
+			return false
+		}
+		if p.flags & {.Sparse, .Proxy} != {} || p.kind != .Object && (p.kind != .Array || (^Array)(p).count > 0) {
+			return false
+		}
 	}
 	return (^Array)(o).count == (^Array)(o).length && int((^Array)(o).count) == length
 }
@@ -1245,6 +1256,9 @@ order_check :: proc "contextless" (vm: ^VM, f: Value) -> bool {
 array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	order_check(vm, arg(args, 0)) or_return
 	o, length := span_of(vm, this) or_return
+	if length <= 1 {
+		return object_value(o), true
+	}
 	list, width, count, undefined := sorted(vm, o, length, arg(args, 0), true) or_return
 	mark := vm.temps_count
 	for i in 0 ..< length {

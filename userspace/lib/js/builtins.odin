@@ -702,7 +702,14 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	// The items of a typed array can always be written: https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
-	if host_changes(o) || view_changes(o) || o.kind == .View && (^View)(o).length > 0 {
+	count := 0
+	if o.kind == .View {
+		count, _ = view_count((^View)(o))
+	}
+	if host_changes(o) || view_changes(o) || count > 0 {
+		if count > 0 && !view_changes(o) {
+			o.flags += {.Closed} // It fails at the first item, after this.
+		}
 		return throw_type(vm, "Cannot freeze or seal this object")
 	}
 	if o.kind == .Function {
