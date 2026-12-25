@@ -509,6 +509,10 @@ global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> 
 		entry.value = value
 		return true
 	}
+	if entry := table_find(&vm.global.table, name); entry != nil && entry.flags & {.Writable, .Accessor} == {.Writable} {
+		entry.value = value
+		return true
+	}
 	if strict && !has_key(vm, vm.global, name) {
 		return throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
 	}
