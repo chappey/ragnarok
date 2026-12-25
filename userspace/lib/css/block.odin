@@ -15,8 +15,10 @@ words, lengths, numbers and colors.)
 */
 
 // Our choices. With more of one of them nothing can be changed, and what is behind is not read.
-ENTRIES_MOST     :: 128 // declarations of one element,
-READS_MOST       :: 1024 // also counted if a later one takes the place of an earlier one,
+ENTRIES_MOST     :: 2048 // declarations of one element, as some sites keep all of their colors in variables of one,
+PLAIN_MOST       :: 128 // and those of them that are no variables,
+READS_MOST       :: 4096 // also counted if a later one takes the place of an earlier one,
+PLAIN_READS_MOST :: 1024
 BLOCK_BYTES_MOST :: 256 << 10 // and their text, which can have a picture in it
 CONDITION_MOST   :: 16 << 10 // bytes of what `supports` is asked: more does not fit
 
@@ -55,6 +57,9 @@ Block :: struct {
 	c:         ^Sheets,
 	entries:   [ENTRIES_MOST]Entry,
 	count:     int,
+	plain:     [PLAIN_MOST]u16, // which of them are no variables, in the same order: those two never touch each other
+	plain_count: int,
+	names:     [128]u64, // a bit for each name of a custom one that may be there, by its hash
 	full:      bool, // something did not fit, so what came out must not be used
 	work:      int, // what was done, in steps that take about as long as one of a script
 	out:       []u8,
@@ -68,9 +73,9 @@ Block :: struct {
 
 // What a Block gives as text stays there until something else is done with `c`.
 block_open :: proc "contextless" (b: ^Block, c: ^Sheets, text: string) {
-	b.c, b.count, b.full, b.out_count, b.work = c, 0, false, 0, 1
+	b.c, b.count, b.plain_count, b.full, b.out_count, b.work = c, 0, 0, false, 0, 1
 	b.bytes, b.used, b.decl_count, b.cut, b.item_name, b.passed_over = c.bytes, c.used, c.decl_count, c.cut, c.item_name, c.passed_over
-	c.cut = false
+	c.cut, b.names = false, {}
 	middle := c.used + (len(c.bytes) - c.used) / 2
 	c.bytes, b.out = b.bytes[:middle], b.bytes[middle:]
 	block_read(b, text)
@@ -94,7 +99,7 @@ is_property :: proc "contextless" (name: string) -> bool {
 
 // Whether that value would count for that property. https://drafts.csswg.org/css-conditional-3/#dom-css-supports
 supports_value :: proc "contextless" (c: ^Sheets, name, value: string) -> (fits: bool) {
-	b: Block
+	@(static) b: Block // too large for the stack
 	if len(value) > BLOCK_BYTES_MOST {
 		return
 	}
@@ -106,7 +111,7 @@ supports_value :: proc "contextless" (c: ^Sheets, name, value: string) -> (fits:
 
 // The same for a condition as `@supports` has it, with or without the ( ) around it
 supports :: proc "contextless" (c: ^Sheets, condition: string) -> (fits: bool) {
-	b: Block
+	@(static) b: Block // too large for the stack
 	if len(condition) > CONDITION_MOST {
 		return
 	}
@@ -124,9 +129,9 @@ supports :: proc "contextless" (c: ^Sheets, condition: string) -> (fits: bool) {
 // The text of all, as an attribute has it. https://drafts.csswg.org/cssom/#serialize-a-css-declaration-block
 block_text :: proc "contextless" (b: ^Block) -> string {
 	b.out_count = 0
-	written: bit_set[0 ..< ENTRIES_MOST; u128]
+	written: [ENTRIES_MOST / 64]u64
 	for &e, i in b.entries[:b.count] {
-		if i in written {
+		if written[i / 64] >> uint(i % 64) & 1 != 0 {
 			continue
 		}
 		if i > 0 {
@@ -144,7 +149,7 @@ block_text :: proc "contextless" (b: ^Block) -> string {
 					if important, is_joined = joined(b, short); is_joined {
 						for other, j in b.entries[:b.count] {
 							if other.short == .None && !other.custom && covers(short, other.property) {
-								written += {j}
+								written[j / 64] |= 1 << uint(j % 64)
 							}
 						}
 						break
@@ -328,6 +333,15 @@ entry_from :: proc "contextless" (b: ^Block, e: ^Entry, d: ^Decl) -> Entry {
 
 @(private = "file")
 entry_drop :: proc "contextless" (b: ^Block, at: int) {
+	b.work += (b.count - at) / ENTRIES_A_STEP
+	kept := 0
+	for i in b.plain[:b.plain_count] {
+		if int(i) != at {
+			b.plain[kept] = i - u16(int(i) > at)
+			kept += 1
+		}
+	}
+	b.plain_count = kept
 	copy(b.entries[at:], b.entries[at + 1:b.count])
 	b.count -= 1
 }
@@ -336,16 +350,21 @@ entry_drop :: proc "contextless" (b: ^Block, at: int) {
 @(private = "file")
 entry_add :: proc "contextless" (b: ^Block, e: Entry, wins: bool) {
 	e := e
-	b.work += 1 + b.count / ENTRIES_A_STEP
+	if e.custom {
+		custom_add(b, &e, wins)
+		return
+	}
+	b.work += 1 + b.plain_count / ENTRIES_A_STEP
 	place := -1
-	for i := 0; i < b.count; {
+	for p := 0; p < b.plain_count; {
+		i := int(b.plain[p])
 		had := &b.entries[i]
 		beats := wins || e.important || !had.important
 		switch {
 		case holds(b.c, &e, had) && beats:
 			if place < 0 && holds(b.c, had, &e) {
 				place = i
-				i += 1
+				p += 1
 			} else {
 				entry_drop(b, i)
 			}
@@ -358,20 +377,46 @@ entry_add :: proc "contextless" (b: ^Block, e: Entry, wins: bool) {
 				entry_drop(b, place)
 				place = -1
 			} else {
-				i += 1
+				p += 1
 			}
-		case: i += 1
+		case: p += 1
 		}
 	}
 	if place >= 0 {
 		b.entries[place] = e
 		return
 	}
+	if b.count == ENTRIES_MOST || b.plain_count == PLAIN_MOST {
+		b.full = true
+		return
+	}
+	b.plain[b.plain_count] = u16(b.count)
+	b.plain_count += 1
+	b.entries[b.count] = e
+	b.count += 1
+}
+
+@(private = "file")
+custom_add :: proc "contextless" (b: ^Block, e: ^Entry, wins: bool) {
+	b.work += 1
+	word, bit := &b.names[e.name_hash / 64 % len(b.names)], u64(1) << (e.name_hash % 64)
+	if word^ & bit != 0 {
+		b.work += b.count / ENTRIES_A_STEP
+		for &had in b.entries[:b.count] {
+			if had.custom && had.name_hash == e.name_hash && holds(b.c, e, &had) {
+				if wins || e.important || !had.important {
+					had = e^
+				}
+				return
+			}
+		}
+	}
+	word^ |= bit
 	if b.count == ENTRIES_MOST {
 		b.full = true
 		return
 	}
-	b.entries[b.count] = e
+	b.entries[b.count] = e^
 	b.count += 1
 }
 
@@ -386,7 +431,7 @@ split :: proc "contextless" (b: ^Block, at: int) -> bool {
 	first := c.decl_count
 	defer c.decl_count = first
 	decls := parts_of(b, &e)
-	if len(decls) == 0 || b.count - 1 + len(decls) > ENTRIES_MOST {
+	if len(decls) == 0 || b.count - 1 + len(decls) > ENTRIES_MOST || b.plain_count - 1 + len(decls) > PLAIN_MOST {
 		return false
 	}
 	for &d in decls {
@@ -397,6 +442,18 @@ split :: proc "contextless" (b: ^Block, at: int) -> bool {
 	entry_drop(b, at)
 	copy(b.entries[at + len(decls):], b.entries[at:b.count])
 	b.count += len(decls)
+	first_plain := 0
+	for first_plain < b.plain_count && int(b.plain[first_plain]) < at {
+		first_plain += 1
+	}
+	for &i in b.plain[first_plain:b.plain_count] {
+		i += u16(len(decls))
+	}
+	copy(b.plain[first_plain + len(decls):], b.plain[first_plain:b.plain_count])
+	for i in 0 ..< len(decls) {
+		b.plain[first_plain + i] = u16(at + i)
+	}
+	b.plain_count += len(decls)
 	for &d, i in decls {
 		b.entries[at + i] = entry_from(b, &e, &d)
 	}
@@ -497,6 +554,7 @@ block_read :: proc "contextless" (b: ^Block, text: string) {
 	at := c.used
 	kept := keep(c, text)
 	r := Reader{c, at, at + int(kept.count)}
+	plain_reads := 0
 	for reads := 0; !b.full; {
 		t := next_solid(&r)
 		if t.kind == .End {
@@ -517,6 +575,10 @@ block_read :: proc "contextless" (b: ^Block, text: string) {
 			continue
 		}
 		e, known := entry_named(b, text_of(c, t.text))
+		if plain_reads += int(!e.custom); plain_reads > PLAIN_READS_MOST {
+			b.full = true
+			return
+		}
 		end, ok := value_end(c, r.at, r.end, &e)
 		from, to := trimmed(c, r.at, end)
 		r.at = end

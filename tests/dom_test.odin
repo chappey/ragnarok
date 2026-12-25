@@ -305,7 +305,7 @@ dom_pays_for_long_styles :: proc(t: ^testing.T) {
 		}
 		return time.duration_microseconds(best), fuel
 	}
-	run(`var s = a.style, own = '', x; for (var i = 0; i < 100; i++) own += '--p' + i + ':1;'; function f() { for (var i = 0; i < 100000; i++) {} }`)
+	run(`var s = a.style, own = '', x; for (var i = 0; i < 2000; i++) own += '--p' + i + ':1;'; function f() { for (var i = 0; i < 100000; i++) {} }`)
 	loop_us, loop_fuel := measure("f()")
 	step := loop_us / f64(loop_fuel)
 	for c in ([][2]string{
@@ -316,7 +316,7 @@ dom_pays_for_long_styles :: proc(t: ^testing.T) {
 			testing.expect_value(t, run(fmt.tprintf("x = %s + '%s'.repeat(%d); a.setAttribute('style', x)", c[0], c[1], size / len(c[1]))), "")
 			for ask in ([]string{"s.length", "s.border", "s.cssText", "CSS.supports(x)", "CSS.supports('width', x)"}) {
 				us, fuel := measure(ask)
-				testing.expectf(t, fuel < 1_000_000 && (us < 100 || us / f64(fuel) < 60 * step), "%s of %d x %s: %.0f us for %d steps, and one is %.4f us", ask, size, c[1], us, fuel, step)
+				testing.expectf(t, fuel < 1_200_000 && (us < 100 || us / f64(fuel) < 60 * step), "%s of %d x %s: %.0f us for %d steps, and one is %.4f us", ask, size, c[1], us, fuel, step)
 			}
 		}
 	}
@@ -1643,6 +1643,8 @@ dom_has_sheets :: proc(t: ^testing.T) {
 		{`var n = new CSSStyleSheet(); n.replaceSync('/* first */ #a { color: rgb(1, 2, 3) } #a::before { content: "}ü" }'); console.log(n.cssRules.length, n.cssRules[1].cssText); c();
 			document.adoptedStyleSheets = [n]; c(); document.adoptedStyleSheets.push(new CSSStyleSheet); console.log(document.adoptedStyleSheets.length); n.insertRule('#a { width: 5px }', 2); c()`,
 			"2 #a::before { content: \"}ü\" };rgb(0, 128, 0) 800px;rgb(1, 2, 3) 800px;2;rgb(1, 2, 3) 5px;"},
+		{`for (var i = 0; i < 1500; i++) document.body.style.setProperty('--c' + i, i); console.log(document.body.style.length, document.body.style.getPropertyValue('--c1499'), getComputedStyle(document.body).getPropertyValue('--c200'))`, "1504 1499 200;"},
+		{`var bs = document.createElement("p").style; bs.setProperty("--a", 1); bs.setProperty("--ab", "x y"); bs.setProperty("--b", "2", "important"); bs.setProperty("--a", 3); bs.setProperty("--c", ")"); bs.setProperty("--ab", ""); bs.setProperty("--é", "ü"); bs.setProperty("--d", ""); bs.color = "red"; bs.setProperty("--e", " 5 "); console.log(bs.cssText, bs.length)`, "--a: 3; --b: 2 !important; --é: ü; color: red; --e: 5; 5;"},
 		{`document.adoptedStyleSheets = []; c(); for (var bad of [[1], [s.sheet]]) try { document.adoptedStyleSheets = bad } catch (e) { console.log(e.name) }`, "rgb(0, 128, 0) 800px;TypeError;NotAllowedError;"},
 		{`s.remove(); console.log(s.sheet, document.styleSheets.length); document.head.append(s); console.log(s.sheet.cssRules.length)`, "null 0;1;"},
 		// As libraries do that make styles in scripts

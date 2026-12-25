@@ -475,7 +475,7 @@ ask :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Ask) -> (re
 	had_room := css.question_end(c, &q)
 	fine or_return
 	if !is_valid {
-		return js.UNDEFINED, no_room(d) if !had_room else throw_dom(d, .Syntax, "This is not a valid selector")
+		return js.UNDEFINED, js.throw_range(vm, "The page has too many styles for this selector") if !had_room else throw_dom(d, .Syntax, "This is not a valid selector")
 	}
 	switch how {
 	case .First, .Closest: return wrap(d, found)

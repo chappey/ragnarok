@@ -71,6 +71,9 @@ is_attr_name :: proc "contextless" (name: string) -> bool {
 attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := true) {
 	change_note(d, {kind = .Attributes, target = id, name = name, old = before, has_old = had})
 	d.version += 1
+	if name == "style" {
+		d.styled = {}
+	}
 	custom_attr_note(d, id, name, before, had)
 	tag := doc(d).nodes[id].tag
 	if is_in_page(d, id) {

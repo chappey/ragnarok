@@ -29,6 +29,7 @@ styles and sizes, and everything that goes over the network. Of a click that a s
 package dom
 
 import "base:intrinsics"
+import "lib:css"
 import "lib:csp"
 import "lib:html"
 import "lib:js"
@@ -205,6 +206,8 @@ Dom :: struct {
 	def_count: int,
 	customs:   [page.NODES_MOST]Custom,
 	building:  ^Building,
+	styled:    html.Ref, // whose attribute `style` was last written by style.odin
+	block:     css.Block, // for one `style` at a time: it is too large for the stack
 	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
 	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
@@ -260,7 +263,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.view, d.hooks, d.address = p, hooks, address
 	d.version, d.sheets_due, d.is_loading, d.state = 1, false, true, .Loading
 	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
-	d.sheet_list, d.adopted = js.UNDEFINED, js.UNDEFINED
+	d.sheet_list, d.adopted, d.styled = js.UNDEFINED, js.UNDEFINED, {}
 	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
@@ -673,7 +676,14 @@ room_make :: proc "contextless" (d: ^Dom) {
 
 @(private)
 no_room :: proc "contextless" (d: ^Dom) -> bool {
-	return js.throw_range(&d.vm, "The page is too large")
+	doc := doc(d)
+	message := "The page has too much text"
+	if len(doc.nodes) - doc.node_count < 8 {
+		message = "The page has too many elements"
+	} else if len(doc.attrs) - doc.attr_count < 8 {
+		message = "The page has too many attributes"
+	}
+	return js.throw_range(&d.vm, message)
 }
 
 /*

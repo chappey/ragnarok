@@ -62,9 +62,9 @@ style_from :: proc "contextless" (d: ^Dom, place: Style_Place, v: Value) -> bool
 	s := js.to_string(&d.vm, v) or_return
 	taken := 0
 	text := text_take(d, s, &taken) or_return
-	b: css.Block
-	css.block_open(&b, &d.view.c, text)
-	return style_write(d, place, &b, taken)
+	b := &d.block
+	css.block_open(b, &d.view.c, text)
+	return style_write(d, place, b, taken)
 }
 
 @(private = "file")
@@ -104,18 +104,20 @@ style_write :: proc "contextless" (d: ^Dom, place: Style_Place, b: ^css.Block, t
 	if place.rule != nil {
 		ok := fits && rule_body_set(d, place.rule, text)
 		style_close(d, b)
-		return ok if fits else no_room(d)
+		return ok if fits else js.throw_range(&d.vm, "The style is too long")
 	}
 	id := place.id
 	style_close(d, b)
 	if !fits {
-		return no_room(d)
+		return js.throw_range(&d.vm, "The style is too long")
 	}
 	before, has := attr_of(d, id, "style")
 	if before == text && (has || text == "") {
 		return true
 	}
-	return attr_put(d, id, "style", text, taken)
+	attr_put(d, id, "style", text, taken) or_return
+	d.styled = html.ref_of(doc(d), id)
+	return true
 }
 
 // `backgroundColor` or `background-color` as the latter, if there is such a property here.
@@ -166,16 +168,16 @@ property_name :: proc "contextless" (key: Value, buffer: ^[256]u8) -> (name: str
 @(private)
 style_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: Value, flags: js.Property_Flags, has, ok: bool) {
 	d := of(vm)
-	b: css.Block
+	b := &d.block
 	flags = {.Enumerable, .Configurable}
 	if js.is_int(key) {
-		style_open(d, h, &b)
-		name := css.block_name(&b, int(js.as_int(key)))
+		style_open(d, h, b)
+		name := css.block_name(b, int(js.as_int(key)))
 		has, ok = name != "", true
 		if has {
 			value, ok = text_value(vm, name)
 		}
-		style_close(d, &b)
+		style_close(d, b)
 		return
 	}
 	buffer: [256]u8
@@ -184,10 +186,10 @@ style_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: V
 	if !has {
 		return value, flags, false, true
 	}
-	style_open(d, h, &b)
-	text, _ := css.block_get(&b, name)
+	style_open(d, h, b)
+	text, _ := css.block_get(b, name)
 	value, ok = text_value(vm, text)
-	style_close(d, &b)
+	style_close(d, b)
 	return value, js.PLAIN, true, ok
 }
 
@@ -204,14 +206,59 @@ style_put :: proc "contextless" (vm: ^VM, h: ^js.Host, key, value: Value) -> (ta
 @(private)
 style_keys :: proc "contextless" (vm: ^VM, h: ^js.Host, list: ^js.Array, all: bool) -> bool {
 	d := of(vm)
-	b: css.Block
-	style_open(d, h, &b)
+	b := &d.block
+	style_open(d, h, b)
 	count := b.count
-	style_close(d, &b)
+	style_close(d, b)
 	for i in 0 ..< count {
 		js.array_push(vm, list, js.count_value(i)) or_return
 	}
 	return true
+}
+
+/*
+Some sites set a thousand variables of one element, one by one. One that is not there yet goes to the end of the attribute, if
+that was written here and so ends where a declaration does. That takes no look at all the others.
+*/
+@(private = "file")
+style_append :: proc "contextless" (d: ^Dom, h: ^js.Host, name, text: string, important: bool, taken: int) -> (done, ok: bool) {
+	ok = true
+	place := style_place(d, h)
+	if place.id == 0 || html.ref_of(doc(d), place.id) != d.styled || len(name) < 3 || name[:2] != "--" {
+		return
+	}
+	before, _ := attr_of(d, place.id, "style")
+	size := len(before) + len(name) + len(text) + len(" :  !important;")
+	if before == "" || size > css.BLOCK_BYTES_MOST {
+		return
+	}
+	taken := taken
+	into: []u8
+	if into, ok = bytes_take(d, size, &taken); !ok {
+		return
+	}
+	before, _ = attr_of(d, place.id, "style") // that can move it
+	spend(d, len(before) / 32)
+	for i in 0 ..< len(before) - len(name) { // as `block_text` writes it
+		if before[i] == '-' && before[i + len(name)] == ':' && before[i:][:len(name)] == name {
+			return
+		}
+	}
+	b := &d.block
+	css.block_open(b, &d.view.c, "")
+	is_value := css.block_set(b, name, text, important)
+	added := css.block_text(b)
+	fits := css.block_fits(b) && len(before) + 1 + len(added) <= size
+	n := copy(into, before)
+	n += copy(into[n:], " ")
+	n += copy(into[n:], added)
+	style_close(d, b)
+	if is_value && added == "" || !fits { // it is to be removed, or there is no room
+		return false, true
+	}
+	ok = !is_value || attr_put(d, place.id, "style", string(into[:n]), taken)
+	d.styled = html.ref_of(doc(d), place.id)
+	return true, ok
 }
 
 @(private = "file")
@@ -222,13 +269,16 @@ style_change :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, value: V
 		s := js.to_string(&d.vm, value) or_return
 		text = text_take(d, s, &taken) or_return
 	}
-	b: css.Block
-	place := style_open(d, h, &b)
-	if !css.block_set(&b, name, text, important) {
-		style_close(d, &b)
+	b := &d.block
+	if done, ok := style_append(d, h, name, text, important, taken); done || !ok {
+		return ok
+	}
+	place := style_open(d, h, b)
+	if !css.block_set(b, name, text, important) {
+		style_close(d, b)
 		return true
 	}
-	return style_write(d, place, &b, taken)
+	return style_write(d, place, b, taken)
 }
 
 @(private)
@@ -238,16 +288,16 @@ style_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		return vm.names[.Empty] if what == .Css_Text else js.int_value(0) if what == .Length else js.NULL, true
 	}
 	d, h := this_record(vm, this, .Style) or_return
-	b: css.Block
+	b := &d.block
 	switch what {
 	case .Css_Text:
-		style_open(d, h, &b)
-		result, ok = text_value(vm, css.block_text(&b))
-		style_close(d, &b)
+		style_open(d, h, b)
+		result, ok = text_value(vm, css.block_text(b))
+		style_close(d, b)
 		return
 	case .Length:
-		style_open(d, h, &b)
-		style_close(d, &b)
+		style_open(d, h, b)
+		style_close(d, b)
 		return js.count_value(b.count), true
 	case .Parent_Rule:
 		if rule := style_place(d, h).rule; rule != nil {
@@ -280,14 +330,14 @@ style_ask :: proc "contextless" (vm: ^VM, this: Value, args: []Value, priority: 
 	s := arg_string(vm, args, 0) or_return
 	buffer: [256]u8
 	name, _ := name_take(s, &buffer, false)
-	b: css.Block
-	style_open(d, h, &b)
-	text, important := css.block_get(&b, name)
+	b := &d.block
+	style_open(d, h, b)
+	text, important := css.block_get(b, name)
 	if priority {
 		text = "important" if important else ""
 	}
 	result, ok = text_value(vm, text)
-	style_close(d, &b)
+	style_close(d, b)
 	return
 }
 
@@ -306,10 +356,10 @@ style_item :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	need(vm, args, 1) or_return
 	d, h := this_record(vm, this, .Style) or_return
 	index := arg_count(vm, args, 0) or_return
-	b: css.Block
-	style_open(d, h, &b)
-	result, ok = text_value(vm, css.block_name(&b, index))
-	style_close(d, &b)
+	b := &d.block
+	style_open(d, h, b)
+	result, ok = text_value(vm, css.block_name(b, index))
+	style_close(d, b)
 	return
 }
 
