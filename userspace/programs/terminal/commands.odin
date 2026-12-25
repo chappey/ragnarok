@@ -268,6 +268,49 @@ run_looks :: proc "contextless" (looks: []string) -> bool {
 	return true
 }
 
+// Gives a tool the nearest folder that has something of the name it asks for, from the current one or the one that its
+// words name upward, and then the way down from there. That can be a whole volume, but only to read. It never looks
+// above what was given to us.
+run_near :: proc "contextless" (entry: ^tool.Tool, words: []string) -> bool {
+	@(static) from, at: Path
+	start := ""
+	reader := tool.Reader{entry = entry}
+	for word in words[1:] {
+		if kind, type := tool.word_read(&reader, word); kind == .Value && type == .Near {
+			start = word
+		}
+	}
+	path_find(&from, start) or_return
+	if c := path_open(&from) or_return; !c.is_directory {
+		return error_write("Not a folder: ", start, "\n")
+	}
+	for at = from; ; at.count = len(path_above(&at)) {
+		count := at.count
+		for &r in g_files {
+			if r.channel == nil || r.volume != at.volume {
+				continue
+			}
+			folder := path_below(&r, path_text(&at)) or_continue // whoever has only what is in it cannot give it
+			if !path_add(&at, entry.near) {
+				break
+			}
+			below, _ := path_below(&r, path_text(&at))
+			is_there := history_yield(&r.files) && ipc.fs_call(&r.files, .Open, below) == .None
+			at.count = count
+			if is_there {
+				rest := path_text(&from)[count:]
+				if rest != "" && rest[0] == '/' {
+					rest = rest[1:]
+				}
+				return (ipc.run_give(&r.files, folder, folder = true, read_only = true) && ipc.run_add("/", rest)) || error_write("That is too long\n")
+			}
+		}
+		if count == 0 {
+			return error_write("No ", entry.near, " here, and in no folder above that this may look into\n")
+		}
+	}
+}
+
 command_wallpaper :: proc "contextless" (args: []string) {
 	ipc.run_begin({.Wallpaper})
 	ipc.run_add("wallpaper")

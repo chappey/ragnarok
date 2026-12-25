@@ -27,6 +27,7 @@ Type :: enum u8 {
 	Url,
 	Tool, // the name of a tool or app
 	Program, // a name or a path. All words behind it are for that program
+	Near, // a folder from which the one that the tool is `near` is looked for, in place of the current one
 }
 
 Count :: enum u8 {
@@ -108,6 +109,7 @@ Tool :: struct {
 	talks:       bool, // it reads whatever comes in front of it, and at a prompt it may ask for the screen and the keys
 	wants:       Grants, // for Stream: what it gets if whoever runs it has that, and does without otherwise. Only .Net
 	looks:       []string, // for Stream: files and folders at the top of a volume that it is given to read. See LOOKS_MOST
+	near:        string, // for Stream: it is given the nearest folder, from the current one up, that has something of this name, to read
 	colors:      bool, // for Stream: it may put out colors if tool.screen_size says that there is a screen
 }
 
@@ -428,10 +430,6 @@ usage :: proc "contextless" (e: ^Entry, buffer: []u8) -> string {
 			count^ += copy(buffer[count^:], part)
 		}
 	}
-	for v, i in e.verbs {
-		put(buffer, &count, "|" if i > 0 else "[" if e.bare else "", v.name)
-	}
-	put(buffer, &count, "" if len(e.verbs) == 0 else " ...] " if e.bare else " ... ")
 	letters, words := false, false
 	for f in e.flags {
 		words |= len(f.name) > 1 && !f.needed
@@ -447,6 +445,10 @@ usage :: proc "contextless" (e: ^Entry, buffer: []u8) -> string {
 		}
 	}
 	put(buffer, &count, "[options] " if words else "")
+	for v, i in e.verbs {
+		put(buffer, &count, "|" if i > 0 else "[" if e.bare else "", v.name)
+	}
+	put(buffer, &count, "" if len(e.verbs) == 0 else " ...] " if e.bare else " ... ")
 	@(static, rodata) before := [Count]string{.One = "<", .Optional = "[", .Some = "<", .Any = "["}
 	@(static, rodata) after := [Count]string{.One = "> ", .Optional = "] ", .Some = "...> ", .Any = "...] "}
 	for a in e.args {

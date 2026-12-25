@@ -208,6 +208,8 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 	case .Text, .Number, .Host, .Url, .Page, .Far_Path, .Far_Output: // only the user knows, but there may be options
 		if takes_options && t.word == "" {
 			options_find(entry, t)
+		} else if id, ok := tool.tool_find(t.words[0]); ok && tool.tools[id].near != "" && type == .Text {
+			return files_find(t.word, .Path) // which it can be as well
 		}
 	case .Literal: way_add(t.word, ' ', "", arg.name)
 	case .Tool:    names_find(t.word, only_streams = false)
@@ -217,6 +219,7 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 			return files_find(t.word, type)
 		}
 	case .Program: return files_find(t.word, type)
+	case .Near:    return files_find(t.word, .Folder)
 	}
 	return
 }

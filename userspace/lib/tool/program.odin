@@ -25,6 +25,8 @@ g_net: ipc.Net // without a channel: it was not given
 g_made: ^ipc.Files // the folder that the tool `makes`, or nil
 LOOKS_MOST :: 4 // our choice
 g_looked: [LOOKS_MOST]^ipc.Files // what the tool `looks` at, in that order; nil if nobody had it to give
+g_near: ^ipc.Files // the folder that the tool is `near`, or nil
+g_below: string // the way from there to where the user is
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
 	before, after: sys.Handle, // raised for whoever writes the one and reads the other
@@ -102,6 +104,14 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 	reader := Reader{entry = g_entry}
 	option: ^Word
 	files, count := 0, 0
+	if tools[id].near != "" { // before all that the user wrote come the folder and the way down from there, behind a /
+		_, _ = ipc.arg_next(&at)
+		below, ok := ipc.arg_next(&at)
+		if !ok || below == "" || g_file_count == 0 {
+			fail("it was not given a folder with ", tools[id].near)
+		}
+		g_near, g_below, files = &g_files[0], below[1:], 1
+	}
 	for text in ipc.arg_next(&at) {
 		if rest := at; files + 1 == g_file_count && is_made(text, tools[id].makes) {
 			if _, more := ipc.arg_next(&rest); !more { // it always comes last
@@ -137,7 +147,9 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 			}
 		}
 		switch kind {
-		case .Verb:    g_entry, verb = reader.entry, text
+		case .Verb:
+			g_entry, verb = reader.entry, text
+			g_options = {} // what came before it was for whoever started the tool
 		case .Unknown: usage_fail("does not know ", text)
 		case .Value:   option^ = word
 		case .Option:  option = option_take(text)

@@ -165,4 +165,5 @@ g_types := [tool.Type]string {
 	.Url           = "url",
 	.Tool          = "tool",
 	.Program       = "program",
+	.Near          = "folder",
 }

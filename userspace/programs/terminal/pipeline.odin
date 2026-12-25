@@ -197,6 +197,9 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 	}
 	ipc.run_add(entry.program if entry.program != "" else "tools")
 	ipc.run_add(entry.name)
+	if entry.near != "" {
+		run_near(entry, words) or_return
+	}
 	paths := 0
 	reader := tool.Reader{entry = entry}
 	within, known := false, true
